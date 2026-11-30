@@ -79,6 +79,9 @@ repo นี้อ่านบทเรียนจาก phai-suite ได้ �
 ## เรื่องที่รอเจ้านายตัดสินใจ
 
 1. ~~ฐานของระบบ~~ **ตัดสินแล้ว 2026-11-30: Alpine ทั้งสองรุ่น** (เจ้านาย: "เราจะเอา alpine นี้ล่ะ มาทำ desktop และ server")
+   **และ Phai AI ด้วย** (เจ้านาย: "และรวมไปถึง phai ai ด้วย") Phai AI ยังไม่เริ่มและยังไม่มี repo
+   สิ่งที่ต้องรู้ไว้: CUDA ของ NVIDIA และ ROCm ของ AMD ทำมาให้ glibc ไม่ใช่ musl ของ Alpine
+   ถ้าจะใช้การ์ดจอบน Alpine ต้องไปทาง Vulkan compute (Mesa รองรับการ์ด AMD และ Intel) หรือใช้ CPU
 2. **license** ของ Phai OS (ยังไม่ได้ใส่ไฟล์ LICENSE)
 3. **ชื่อรุ่น:** แผ่นของ Phai Suite ใช้ชื่อ "Phai Server 1.0" อยู่แล้ว รุ่น Rust จะนับรุ่นต่อจากนั้น หรือใช้ชื่อหรือเลขอื่น
 4. **Phai Suite กับ Phai Server:** วันหนึ่ง Phai Suite จะเปลี่ยนมาลงบน Phai Server หรือแยกกันไป
