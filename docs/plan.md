@@ -5,7 +5,10 @@
 
 ## เป้าหมาย
 
-> **สถานะ:** สร้างโครงไว้ก่อน เจ้านายสั่งว่ายังไม่เริ่ม (2026-11-30) ห้ามทำขั้นไหนจนกว่าเจ้านายจะสั่ง
+> **สถานะ:** เจ้านายสั่งเริ่มขั้น 1 (2026-11-30) เริ่มจาก blueprint: [blueprint-stage1.md](blueprint-stage1.md)
+> การ build ISO รอเจ้านายอนุญาตให้ดาวน์โหลด package ของ Alpine ก่อน (blueprint ข้อ 10) ขั้น 2 เป็นต้นไปยังไม่เริ่ม
+>
+> ต่างจาก Phai Desktop ตรงไหน: [../../phai-desktop/docs/editions.md](../../phai-desktop/docs/editions.md)
 
 ระบบปฏิบัติการไผ่รุ่นเซิร์ฟเวอร์ ที่คนไม่ใช่ไอทีติดตั้งและดูแลเองได้ (ติดตั้งจากจอหรือมือถือ หน้าแอดมินภาษาไทย
 สำรองข้อมูลทุกคืน หน้าจอสถานะ) ส่วนของระบบเป็นโปรแกรม Rust ของไผ่ ไม่ใช่ shell script และ PHP
@@ -27,7 +30,7 @@ repo นี้อ่านบทเรียนจาก phai-suite ได้ �
 - [x] build โปรแกรม Linux แบบ static บน Windows ได้เลย ไม่ต้องมี C toolchain
 - [x] `phai status` รันบน VM Alpine-Phai ได้จริง
 
-### ขั้น 1: แผ่น ISO ของ Phai Server
+### ขั้น 1: แผ่น ISO ของ Phai Server (blueprint: [blueprint-stage1.md](blueprint-stage1.md))
 - [ ] เอา mkimage profile จาก `phai-suite/phai-iso` มาเป็นของ repo นี้ (ชื่อ ISO, label, `/etc/os-release` ของไผ่: `ID=phai`, `VARIANT_ID=server`)
 - [ ] ใส่โปรแกรม `phai` ลงในแผ่น แล้ว `phai status` บอกชื่อ "Phai Server"
 - [ ] บูตใน VM Phai-Server-Test ได้ทั้ง BIOS และ UEFI
