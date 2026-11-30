@@ -3,6 +3,27 @@
 > เจ้านายสั่งเริ่ม 2026-11-30 · ส่วนหนึ่งของ [plan.md](plan.md) · อ่านคู่กับ
 > `D:\Project.NET\phai-suite\CLAUDE.md` หัวข้อ "Things learned the hard way"
 
+## ตอนนี้ถึงไหน (อัปเดต 2026-11-30 กลางคืน)
+
+| ขั้นตอน (ข้อ 7) | สถานะ |
+|---|---|
+| 1. ตรวจบน Alpine-Phai | **เสร็จ** `/etc/os-release` เป็นของ package จึงใช้ `/etc/phai-release` แทน |
+| 2. `iso/` | **เขียนแล้ว** ยังไม่ได้พิสูจน์ด้วยการ build จนจบ |
+| 3. overlay | **เขียนแล้ว** โลโก้ หน้า login firewall motd `/etc/phai-release` |
+| 4. `tools/iso-build.sh` | **เขียนแล้ว** build ครั้งแรกไปถึงส่วน kernel 19% แล้ว**หยุดตามที่เจ้านายสั่ง** |
+| 5. `tools/iso-test.sh` | **เขียนแล้ว** ยังไม่ได้รัน |
+| 6. HANDOFF, commit | ทำทุกครั้งที่จบช่วงงาน |
+
+เจ้านายอนุญาตให้ดาวน์โหลด package ของ Alpine แล้ว แต่สั่งให้ปิด VM ไว้ก่อน เพื่อไม่ให้ชนกับ session อื่น และ "เรายังไม่รีบ"
+
+**ทำต่อเมื่อเจ้านายสั่ง:**
+1. เช็กก่อนว่าไม่มี session อื่นใช้ VM **Alpine-Phai** อยู่ (`VBoxManage list runningvms`)
+2. `PHAI_TEST_KEY=1 sh tools/iso-build.sh` รันเบื้องหลัง ประมาณ 10 นาทีขึ้นไป
+3. `tools/iso-test.sh out/phai-server-0.1.0-x86_64-test.iso bios 2048` แล้ว `efi 2048` แล้ว `bios 1024`
+4. build อีกแผ่นโดยไม่มีกุญแจ แล้ว `tools/iso-test.sh out/phai-server-0.1.0-x86_64.iso bios 2048 nokey` (T9)
+5. ดูภาพหน้าจอ (T3/T4) จดขนาดแผ่น เวลา build และ RAM (T10) ลง HANDOFF
+6. **ปิด VM ทุกตัวที่เปิดเองเมื่อใช้เสร็จ**
+
 ## 1. เป้าหมาย
 
 แผ่น ISO ที่ **build จาก repo นี้** บูตขึ้นมาเป็นระบบที่เรียกตัวเองว่า **Phai Server** มีโปรแกรม `phai`
