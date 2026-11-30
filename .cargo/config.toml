@@ -1,0 +1,4 @@
+# Phai Desktop runs on Alpine Linux (musl). Rust's own linker builds a static Linux program on
+# Windows with no C toolchain: cargo build --release --target x86_64-unknown-linux-musl
+[target.x86_64-unknown-linux-musl]
+linker = "rust-lld"

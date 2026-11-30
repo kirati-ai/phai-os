@@ -1,0 +1,4 @@
+# Files run on Linux: LF everywhere.
+* text=auto eol=lf
+*.png binary
+*.iso binary
