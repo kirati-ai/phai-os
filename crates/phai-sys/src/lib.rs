@@ -130,6 +130,23 @@ pub fn parse_os_release(text: &str) -> OsRelease {
     }
 }
 
+/// The system's name from Phai's own release file and the OS's, Phai's first.
+///
+/// On Alpine, `/etc/os-release` (a link to `/usr/lib/os-release`) belongs to the
+/// `alpine-release` package, so an update would write over a Phai name put there (checked on
+/// Alpine 3.24.3, 2026-11-30). Phai's name lives in `/etc/phai-release` instead, in the same
+/// format. Phai Suite's `/etc/phai-release` is one plain line ("Phai Server 1.0") with no
+/// `NAME=`: such a file is not taken, and the OS's own name is used.
+pub fn parse_release(phai_release: Option<&str>, os_release: &str) -> OsRelease {
+    if let Some(text) = phai_release {
+        let pairs = parse_assignments(text);
+        if pairs.contains_key("NAME") || pairs.contains_key("PRETTY_NAME") {
+            return parse_os_release(text);
+        }
+    }
+    parse_os_release(os_release)
+}
+
 fn parse_assignments(text: &str) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     for line in text.lines() {
@@ -238,8 +255,9 @@ impl Machine {
         let read = |path: &'static str| {
             std::fs::read_to_string(path).map_err(|e| Error::Io(path, e.to_string()))
         };
+        let phai_release = std::fs::read_to_string("/etc/phai-release").ok();
         Ok(Machine {
-            os: parse_os_release(&read("/etc/os-release")?),
+            os: parse_release(phai_release.as_deref(), &read("/etc/os-release")?),
             hostname: read("/proc/sys/kernel/hostname")?.trim().to_string(),
             memory: parse_meminfo(&read("/proc/meminfo")?)?,
             uptime_seconds: parse_uptime(&read("/proc/uptime")?)?,
@@ -307,6 +325,19 @@ mod tests {
         let os = parse_os_release("NAME=\"Phai \\\"Server\\\" \\$1\"\nID=phai\n");
         assert_eq!(os.name, "Phai \"Server\" $1");
         assert_eq!(os.version, "");
+    }
+
+    #[test]
+    fn phai_release_comes_first() {
+        let alpine = "NAME=\"Alpine Linux\"\nID=alpine\nVERSION_ID=3.24.3\nPRETTY_NAME=\"Alpine Linux v3.24\"\n";
+        let phai = "NAME=\"Phai Server\"\nID=phai\nID_LIKE=alpine\nVERSION_ID=0.1\n\
+                    PRETTY_NAME=\"Phai Server 0.1\"\nVARIANT_ID=server\n";
+        let os = parse_release(Some(phai), alpine);
+        assert_eq!((os.name.as_str(), os.id.as_str(), os.version.as_str()), ("Phai Server 0.1", "phai", "0.1"));
+        // No Phai file: the OS's own name.
+        assert_eq!(parse_release(None, alpine).name, "Alpine Linux v3.24");
+        // Phai Suite's one plain line is not an os-release file: the OS's own name.
+        assert_eq!(parse_release(Some("Phai Server 1.0\n"), alpine).name, "Alpine Linux v3.24");
     }
 
     #[test]

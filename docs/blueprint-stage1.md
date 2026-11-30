@@ -32,7 +32,7 @@ phai-server/
     mkimg.phai-server.sh  mkimage profile: profile_phai_server
     genapkovl-phai.sh     overlay ที่แผ่น live ใช้ตอนบูต (ไฟล์ ค่าตั้ง service)
     overlay/              ไฟล์ที่ลงไปตามนั้น
-      etc/os-release      ชื่อของไผ่ (ข้อ 4)
+      etc/phai-release    ชื่อของไผ่ รูปแบบ os-release (ข้อ 4)
       etc/phai/logo.txt   โลโก้ ASCII
       etc/motd            ข้อความหลัง login (อังกฤษ)
       etc/local.d/phai.start   เขียน /etc/issue ตอนบูต
@@ -64,11 +64,12 @@ ANSI_COLOR="0;32"
 
 - `ID_LIKE=alpine` บอกโปรแกรมอื่นว่าใช้วิธีของ Alpine ได้ (`apk` ยังใช้ได้ตามเดิม)
 - Phai Desktop จะใช้ไฟล์เดียวกัน ต่างแค่ `NAME`, `PRETTY_NAME`, `VARIANT` และ `VARIANT_ID=desktop`
-- **ต้องตรวจก่อน (ขั้นตอน 1 ในข้อ 7):** บน Alpine 3.24 ไฟล์ `/etc/os-release` เป็นของ package ไหน
-  (`apk info --who-owns /etc/os-release`) ถ้า package เป็นเจ้าของ การอัปเดตจะเขียนทับ
-  - ถ้าไม่มีเจ้าของ: ใส่ไฟล์ของไผ่ใน overlay ได้เลย
-  - ถ้ามีเจ้าของ: ใส่ `/etc/phai-release` ในรูปแบบเดียวกัน และให้ `phai-sys` อ่าน `/etc/phai-release` ก่อน
-    `/etc/os-release` (ผมจะเพิ่ม `Machine::read` ให้ทำแบบนี้ พร้อมเทสต์)
+- **ตรวจแล้ว 2026-11-30 (ขั้นตอน 1 ในข้อ 7) บน Alpine 3.24.3:** `/etc/os-release` เป็น link ไปที่
+  `/usr/lib/os-release` และ **ทั้งสองไฟล์เป็นของ package `alpine-release`** อัปเดตเมื่อไหร่จะเขียนทับ
+  - **จึงใส่ชื่อของไผ่ไว้ที่ `/etc/phai-release`** รูปแบบเดียวกับ os-release (เนื้อหาข้างบน) ไม่แตะ `/etc/os-release`
+  - `phai-sys` อ่าน `/etc/phai-release` ก่อน (`parse_release`, มีเทสต์แล้ว) ถ้าไฟล์นั้นไม่มี `NAME=` เช่น
+    `/etc/phai-release` ของ Phai Suite ที่เป็นบรรทัดเดียว "Phai Server 1.0" จะใช้ชื่อจาก `/etc/os-release` แทน
+  - ผลคือโปรแกรมอื่นยังเห็นว่าเป็น Alpine (ซึ่งตรงกับความจริง) ส่วน `phai` และหน้าจอของไผ่บอกว่าเป็น Phai Server
 
 ## 5. โปรแกรม `phai` ในแผ่น
 
