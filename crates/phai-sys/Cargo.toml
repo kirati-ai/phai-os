@@ -1,0 +1,9 @@
+[package]
+name = "phai-sys"
+description = "What a Phai machine knows about itself: memory, uptime, load, the OS's name, status files"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]

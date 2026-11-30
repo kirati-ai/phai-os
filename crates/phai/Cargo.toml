@@ -1,0 +1,10 @@
+[package]
+name = "phai"
+description = "The phai command on a Phai machine"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+phai-sys = { path = "../phai-sys" }

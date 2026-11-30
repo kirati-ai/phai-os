@@ -1,0 +1,337 @@
+//! What a Phai machine knows about itself.
+//!
+//! Every reader is split in two: a `parse_*` function that takes the file's text (tested on any
+//! machine, Windows included) and [`Machine::read`], which opens the real files on Linux. Phai
+//! Suite's `status.php` did this job in PHP; this is its Rust replacement, shared by the `phai`
+//! command, the admin page and the status screen.
+
+use std::collections::BTreeMap;
+use std::fmt;
+
+/// What went wrong reading the machine's state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Error {
+    /// A file had no line the reader needs (the file's path or name, and the field).
+    Missing(&'static str, &'static str),
+    /// A value was there but was not a number (the field, and the text).
+    BadNumber(&'static str, String),
+    /// A file could not be opened (its path, and the system's message).
+    Io(&'static str, String),
+    /// This machine is not Linux: the files do not exist here.
+    Unsupported,
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::Missing(file, field) => write!(f, "{file} has no {field}"),
+            Error::BadNumber(field, text) => write!(f, "{field} is not a number: {text:?}"),
+            Error::Io(path, msg) => write!(f, "cannot read {path}: {msg}"),
+            Error::Unsupported => write!(f, "this works on a Phai machine (Linux) only"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// Memory, from `/proc/meminfo`, in kibibytes as the kernel gives it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Memory {
+    pub total_kib: u64,
+    /// What programs could still take without the machine swapping (`MemAvailable`).
+    pub available_kib: u64,
+}
+
+impl Memory {
+    pub fn used_kib(&self) -> u64 {
+        self.total_kib.saturating_sub(self.available_kib)
+    }
+
+    /// Used memory as a whole percentage of the total (0 when the total is 0).
+    pub fn used_percent(&self) -> u8 {
+        if self.total_kib == 0 {
+            return 0;
+        }
+        ((self.used_kib() as u128 * 100 + self.total_kib as u128 / 2) / self.total_kib as u128) as u8
+    }
+}
+
+/// Reads `/proc/meminfo`'s text. `MemAvailable` has been there since Linux 3.14.
+pub fn parse_meminfo(text: &str) -> Result<Memory, Error> {
+    let mut total = None;
+    let mut available = None;
+    for line in text.lines() {
+        let Some((key, rest)) = line.split_once(':') else { continue };
+        let slot = match key.trim() {
+            "MemTotal" => &mut total,
+            "MemAvailable" => &mut available,
+            _ => continue,
+        };
+        let number = rest.trim().trim_end_matches("kB").trim();
+        *slot = Some(
+            number
+                .parse::<u64>()
+                .map_err(|_| Error::BadNumber("meminfo", number.to_string()))?,
+        );
+    }
+    Ok(Memory {
+        total_kib: total.ok_or(Error::Missing("/proc/meminfo", "MemTotal"))?,
+        available_kib: available.ok_or(Error::Missing("/proc/meminfo", "MemAvailable"))?,
+    })
+}
+
+/// Reads `/proc/uptime`'s first number: whole seconds since the machine started.
+pub fn parse_uptime(text: &str) -> Result<u64, Error> {
+    let first = text
+        .split_whitespace()
+        .next()
+        .ok_or(Error::Missing("/proc/uptime", "uptime"))?;
+    let whole = first.split('.').next().unwrap_or(first);
+    whole
+        .parse()
+        .map_err(|_| Error::BadNumber("uptime", first.to_string()))
+}
+
+/// Reads `/proc/loadavg`'s three load averages (1, 5 and 15 minutes).
+pub fn parse_loadavg(text: &str) -> Result<[f32; 3], Error> {
+    let mut out = [0.0; 3];
+    let mut words = text.split_whitespace();
+    for slot in &mut out {
+        let word = words.next().ok_or(Error::Missing("/proc/loadavg", "load"))?;
+        *slot = word
+            .parse()
+            .map_err(|_| Error::BadNumber("loadavg", word.to_string()))?;
+    }
+    Ok(out)
+}
+
+/// The OS's name and version, from `/etc/os-release`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct OsRelease {
+    /// `PRETTY_NAME`, for example "Phai Server 1.0" (or `NAME` when there is no pretty one).
+    pub name: String,
+    /// `ID`, for example "phai" or "alpine".
+    pub id: String,
+    /// `VERSION_ID`, for example "1.0" (empty on a rolling system).
+    pub version: String,
+}
+
+/// Reads `/etc/os-release` (freedesktop.org's os-release format: shell-style `KEY=value`, where a
+/// value may be in single or double quotes and `\` escapes `"`, `\`, `$` and `` ` `` inside double
+/// quotes).
+pub fn parse_os_release(text: &str) -> OsRelease {
+    let pairs = parse_assignments(text);
+    let get = |k: &str| pairs.get(k).cloned().unwrap_or_default();
+    let pretty = get("PRETTY_NAME");
+    OsRelease {
+        name: if pretty.is_empty() { get("NAME") } else { pretty },
+        id: get("ID"),
+        version: get("VERSION_ID"),
+    }
+}
+
+fn parse_assignments(text: &str) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else { continue };
+        out.insert(key.trim().to_string(), unquote(value.trim()));
+    }
+    out
+}
+
+fn unquote(value: &str) -> String {
+    let bytes = value.as_bytes();
+    if bytes.len() >= 2 && bytes[0] == b'\'' && bytes[bytes.len() - 1] == b'\'' {
+        return value[1..value.len() - 1].to_string();
+    }
+    if bytes.len() >= 2 && bytes[0] == b'"' && bytes[bytes.len() - 1] == b'"' {
+        let inner = &value[1..value.len() - 1];
+        let mut out = String::with_capacity(inner.len());
+        let mut chars = inner.chars();
+        while let Some(c) = chars.next() {
+            if c == '\\' {
+                match chars.next() {
+                    Some(n @ ('"' | '\\' | '$' | '`')) => out.push(n),
+                    Some(n) => {
+                        out.push('\\');
+                        out.push(n);
+                    }
+                    None => out.push('\\'),
+                }
+            } else {
+                out.push(c);
+            }
+        }
+        return out;
+    }
+    value.to_string()
+}
+
+/// Reads a Phai status file: one `key=value` a line, no quotes (for example
+/// `/var/lib/phai/backup-status`, which Phai Suite's backup writes). Blank lines and `#` lines are
+/// skipped; a later key replaces an earlier one.
+pub fn parse_status(text: &str) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some((key, value)) = line.split_once('=') {
+            out.insert(key.trim().to_string(), value.trim().to_string());
+        }
+    }
+    out
+}
+
+/// A length of time in words, largest units first, at most two of them: "3 days 4 hours",
+/// "5 minutes", "less than a minute".
+pub fn duration_en(seconds: u64) -> String {
+    duration_words(seconds, ["day", "hour", "minute"], true, "less than a minute")
+}
+
+/// The same in Thai: "3 วัน 4 ชั่วโมง", "5 นาที", "ไม่ถึงนาที". For screens that can draw Thai
+/// (the status screen, the admin page) - the Linux text console cannot.
+pub fn duration_th(seconds: u64) -> String {
+    duration_words(seconds, ["วัน", "ชั่วโมง", "นาที"], false, "ไม่ถึงนาที")
+}
+
+fn duration_words(seconds: u64, units: [&str; 3], plural: bool, none: &str) -> String {
+    let counts = [seconds / 86_400, seconds % 86_400 / 3_600, seconds % 3_600 / 60];
+    let parts: Vec<String> = counts
+        .iter()
+        .zip(units)
+        .filter(|(n, _)| **n > 0)
+        .take(2)
+        .map(|(n, unit)| {
+            let s = if plural && *n != 1 { "s" } else { "" };
+            format!("{n} {unit}{s}")
+        })
+        .collect();
+    if parts.is_empty() {
+        none.to_string()
+    } else {
+        parts.join(" ")
+    }
+}
+
+/// The machine as it is now.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Machine {
+    pub os: OsRelease,
+    pub hostname: String,
+    pub memory: Memory,
+    pub uptime_seconds: u64,
+    pub load: [f32; 3],
+}
+
+impl Machine {
+    /// Reads the real files. On a machine that is not Linux this is [`Error::Unsupported`].
+    pub fn read() -> Result<Machine, Error> {
+        if !cfg!(target_os = "linux") {
+            return Err(Error::Unsupported);
+        }
+        let read = |path: &'static str| {
+            std::fs::read_to_string(path).map_err(|e| Error::Io(path, e.to_string()))
+        };
+        Ok(Machine {
+            os: parse_os_release(&read("/etc/os-release")?),
+            hostname: read("/proc/sys/kernel/hostname")?.trim().to_string(),
+            memory: parse_meminfo(&read("/proc/meminfo")?)?,
+            uptime_seconds: parse_uptime(&read("/proc/uptime")?)?,
+            load: parse_loadavg(&read("/proc/loadavg")?)?,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MEMINFO: &str = "MemTotal:        4028160 kB\nMemFree:          212340 kB\n\
+                           MemAvailable:    3021120 kB\nBuffers:           10240 kB\n";
+
+    #[test]
+    fn meminfo() {
+        let m = parse_meminfo(MEMINFO).unwrap();
+        assert_eq!(m.total_kib, 4_028_160);
+        assert_eq!(m.available_kib, 3_021_120);
+        assert_eq!(m.used_kib(), 1_007_040);
+        assert_eq!(m.used_percent(), 25);
+    }
+
+    #[test]
+    fn meminfo_without_available_is_an_error() {
+        assert_eq!(
+            parse_meminfo("MemTotal: 100 kB\n"),
+            Err(Error::Missing("/proc/meminfo", "MemAvailable"))
+        );
+        assert!(matches!(
+            parse_meminfo("MemTotal: lots kB\nMemAvailable: 1 kB\n"),
+            Err(Error::BadNumber(..))
+        ));
+    }
+
+    #[test]
+    fn empty_memory_is_zero_percent() {
+        let m = Memory { total_kib: 0, available_kib: 0 };
+        assert_eq!(m.used_percent(), 0);
+    }
+
+    #[test]
+    fn uptime_and_load() {
+        assert_eq!(parse_uptime("350735.47 234388.90\n").unwrap(), 350_735);
+        assert_eq!(parse_uptime("12\n").unwrap(), 12);
+        assert!(parse_uptime("").is_err());
+        assert_eq!(parse_loadavg("0.20 0.18 0.12 1/80 11206\n").unwrap(), [0.20, 0.18, 0.12]);
+        assert!(parse_loadavg("0.20 0.18").is_err());
+    }
+
+    #[test]
+    fn os_release_quotes() {
+        let text = "NAME=\"Alpine Linux\"\nID=alpine\nVERSION_ID=3.24.0\n\
+                    PRETTY_NAME=\"Alpine Linux v3.24\"\n# a comment\nHOME_URL='https://x/'\n";
+        let os = parse_os_release(text);
+        assert_eq!(os.name, "Alpine Linux v3.24");
+        assert_eq!(os.id, "alpine");
+        assert_eq!(os.version, "3.24.0");
+        assert_eq!(parse_assignments(text)["HOME_URL"], "https://x/");
+    }
+
+    #[test]
+    fn os_release_escapes_and_fallback() {
+        let os = parse_os_release("NAME=\"Phai \\\"Server\\\" \\$1\"\nID=phai\n");
+        assert_eq!(os.name, "Phai \"Server\" $1");
+        assert_eq!(os.version, "");
+    }
+
+    #[test]
+    fn status_file() {
+        let s = parse_status("running=0\nlast_ok=2026-11-30 02:00\n\n# x\nerror=\nrunning=1\n");
+        assert_eq!(s["running"], "1");
+        assert_eq!(s["last_ok"], "2026-11-30 02:00");
+        assert_eq!(s["error"], "");
+        assert_eq!(s.len(), 3);
+    }
+
+    #[test]
+    fn durations() {
+        assert_eq!(duration_en(30), "less than a minute");
+        assert_eq!(duration_en(60), "1 minute");
+        assert_eq!(duration_en(3 * 86_400 + 4 * 3_600 + 5 * 60), "3 days 4 hours");
+        assert_eq!(duration_en(86_400 + 120), "1 day 2 minutes");
+        assert_eq!(duration_th(3 * 86_400 + 4 * 3_600), "3 วัน 4 ชั่วโมง");
+        assert_eq!(duration_th(59), "ไม่ถึงนาที");
+    }
+
+    #[test]
+    fn read_says_unsupported_off_linux() {
+        if !cfg!(target_os = "linux") {
+            assert_eq!(Machine::read(), Err(Error::Unsupported));
+        }
+    }
+}
