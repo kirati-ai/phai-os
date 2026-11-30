@@ -3,3 +3,10 @@
 /.claude/
 # Test machines' passwords never go into git
 passwords.txt
+# What tools/iso-build.sh makes or brings back
+/out/
+/iso/out/
+/iso/VERSION
+/iso/test-key.pub
+/iso/overlay/usr/local/bin/phai
+/out-build-*.txt

@@ -1,0 +1,115 @@
+#!/bin/sh
+# Builds the Phai Server ISO (Phai OS, server edition). Run as root on Alpine
+# Linux 3.24 (x86_64) with internet; the finished ISO needs none to boot.
+#
+#   sh build-iso.sh                 # x86_64
+#   ARCH=aarch64 sh build-iso.sh    # aarch64 (stage 6; not tested yet)
+#
+# tools/iso-build.sh on Windows runs this for you: it puts the phai program in
+# overlay/usr/local/bin/ and the version in VERSION first.
+# Output: iso/out/phai-server-<version>-<arch>.iso
+# Phai Suite's build-iso.sh was the model, without its web stack and editions.
+set -eu
+
+TARGET_ARCH="${ARCH:-x86_64}"
+ALPINE_BRANCH=v3.24
+# Alpine's image scripts: GitLab is the original; GitHub mirrors the same files
+APORTS_SCRIPTS="https://gitlab.alpinelinux.org/alpine/aports/-/raw/3.24-stable/scripts https://raw.githubusercontent.com/alpinelinux/aports/3.24-stable/scripts"
+MIRROR=https://dl-cdn.alpinelinux.org/alpine
+# Alpine's mkimage refuses to run as root, so it runs as this user
+BUILD_USER=phaibuild
+
+here=$(cd "$(dirname "$0")" && pwd)
+work=/var/tmp/phai-server-iso
+out="$here/out"
+
+die() {
+	echo "build-iso: $*" >&2
+	exit 1
+}
+
+[ "$(id -u)" = 0 ] || die "run this as root"
+[ "$(apk --print-arch)" = x86_64 ] || die "this machine is not x86_64"
+case "$(cat /etc/alpine-release)" in
+3.24.*) ;;
+*) die "build on Alpine 3.24, this is $(cat /etc/alpine-release)" ;;
+esac
+[ -s "$here/VERSION" ] || die "missing $here/VERSION (tools/iso-build.sh writes it)"
+[ -s "$here/overlay/usr/local/bin/phai" ] || die "missing overlay/usr/local/bin/phai (tools/iso-build.sh puts it there)"
+PHAI_VERSION=$(tr -d ' \r\n' < "$here/VERSION")
+
+echo ">>> Installing build tools"
+tools="abuild alpine-conf apk-tools busybox fakeroot grub mkinitfs \
+	mtools squashfs-tools xorriso"
+case "$TARGET_ARCH" in
+x86*|i?86) tools="$tools syslinux" ;;
+esac
+apk add --quiet $tools
+
+if ! id "$BUILD_USER" > /dev/null 2>&1; then
+	echo ">>> Creating build user $BUILD_USER"
+	adduser -D "$BUILD_USER"
+fi
+addgroup "$BUILD_USER" abuild 2> /dev/null || true
+home=$(getent passwd "$BUILD_USER" | cut -d: -f6)
+
+# The CD's package list is signed with this key, and the key goes on the CD
+key=$(ls "$home"/.abuild/*.rsa 2> /dev/null | head -n 1)
+if [ -z "$key" ]; then
+	echo ">>> Creating a signing key"
+	su "$BUILD_USER" -s /bin/sh -c "abuild-keygen -n"
+	key=$(ls "$home"/.abuild/*.rsa | head -n 1)
+fi
+cp "$key.pub" /etc/apk/keys/
+
+echo ">>> Downloading Alpine's image scripts"
+rm -rf "$work"
+mkdir -p "$work/bin" "$work/scripts" "$work/src" "$work/out"
+for f in mkimage.sh mkimg.base.sh mkimg.standard.sh; do
+	got=
+	for base in $APORTS_SCRIPTS; do
+		wget -q -T 20 -O "$work/scripts/$f" "$base/$f" && got=1 && break
+		echo "build-iso: $base/$f failed, trying the next mirror" >&2
+	done
+	[ -n "$got" ] || die "cannot download $f from any mirror"
+done
+# A private copy of update-kernel without the whole linux-firmware, so the
+# build machine's own is not changed
+cp /usr/sbin/update-kernel "$work/bin/update-kernel"
+sed -i 's/ linux-firmware//' "$work/bin/update-kernel"
+sed -i 's/install -pD "$_btfw"/[ -e "$_btfw" ] \&\& &/' "$work/bin/update-kernel"
+chmod +x "$work/bin/update-kernel"
+cp "$here/mkimg.phai-server.sh" "$here/genapkovl-phai-server.sh" "$work/scripts/"
+chmod +x "$work/scripts/genapkovl-phai-server.sh"
+# The build user cannot read /root, so it gets its own copy of the sources
+mkdir -p "$work/src/iso"
+cp -R "$here/overlay" "$work/src/iso/"
+[ -s "$here/test-key.pub" ] && cp "$here/test-key.pub" "$work/src/iso/"
+chown -R "$BUILD_USER" "$work"
+
+echo ">>> Building the ISO, Phai Server $PHAI_VERSION $TARGET_ARCH"
+# TMPDIR on disk: /tmp is often RAM, too small for the kernel firmware
+mkdir -p "$work/tmp"
+chown "$BUILD_USER" "$work/tmp"
+su "$BUILD_USER" -s /bin/sh -c "
+	set -e
+	export PATH='$work/bin:'\"\$PATH\"
+	export PACKAGER_PRIVKEY='$key' PHAI_SRC='$work/src/iso' PHAI_VERSION='$PHAI_VERSION'
+	export TMPDIR='$work/tmp'
+	cd '$work/scripts'
+	sh mkimage.sh \
+		--tag '$PHAI_VERSION' \
+		--arch '$TARGET_ARCH' \
+		--profile phai_server \
+		--workdir '$work/mk' \
+		--outdir '$work/out' \
+		--repository '$MIRROR/$ALPINE_BRANCH/main' \
+		--repository '$MIRROR/$ALPINE_BRANCH/community'
+"
+
+iso="phai-server-$PHAI_VERSION-$TARGET_ARCH.iso"
+mkdir -p "$out"
+cp "$work/out/$iso" "$out/$iso"
+rm -rf "$work"
+echo
+echo ">>> Done: $out/$iso ($(du -h "$out/$iso" | cut -f1))"

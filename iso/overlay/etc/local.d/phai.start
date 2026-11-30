@@ -1,0 +1,56 @@
+#!/bin/sh
+# Phai Server: runs once the services are up, on every boot.
+# Writes the login screen (/etc/issue): the logo, the system's name and
+# version from /etc/phai-release, this machine's name and address.
+# (Phai Suite's phai.start was the model; this one has no web stack to set up.)
+
+# DHCP may still be running, so wait up to 15 seconds for an address
+tries=15
+while ip=$(ip -4 addr | awk '/inet / && $2 !~ /^127\./ { sub(/\/.*/, "", $2); print $2; exit }')
+	[ -z "$ip" ] && [ $tries -gt 0 ]; do
+	sleep 1
+	tries=$((tries - 1))
+done
+
+# The system's name: /etc/phai-release is os-release format (shell variables)
+PRETTY_NAME="Phai Server"
+[ -r /etc/phai-release ] && . /etc/phai-release
+title="$PRETTY_NAME - based on Alpine Linux $(cat /etc/alpine-release)"
+
+size=$(stty -F /dev/tty1 size 2> /dev/null)
+rows=${size% *}
+cols=${size#* }
+case "$rows$cols" in
+'' | *[!0-9]*) rows=25 cols=80 ;;
+esac
+
+# getty reads backslashes as escapes, so the logo's are doubled before it is
+# drawn; the width is measured on the logo as it looks
+lw=$(awk '{ if (length($0) > m) m = length($0) } END { print m }' /etc/phai/logo.txt)
+sed 's/\\/\\\\/g' /etc/phai/logo.txt | awk -v rows="$rows" -v cols="$cols" \
+	-v lw="$lw" -v ip="$ip" -v host="$(hostname)" -v title="$title" '
+	function sp(n,  s) { s = ""; while (n-- > 0) s = s " "; return s }
+	function pad(width,  n) { n = int((cols - width) / 2); return sp(n < 0 ? 0 : n) }
+	{ logo[NR] = $0 }
+	END {
+		e = "\033"
+		hint = "Log in as root. Type phai status to see this machine."
+		rw = length(hint) + 8
+		rule = ""
+		for (i = 0; i < rw; i++) rule = rule "-"
+		where = "Machine  " host "    Address  " (ip == "" ? "none yet" : ip)
+		top = int((rows - NR - 10) / 2)
+		printf "%s[2J%s[H", e, e
+		for (i = 0; i < top; i++) print ""
+		for (i = 1; i <= NR; i++) print pad(lw) e "[1;32m" logo[i] e "[0m"
+		print ""
+		print pad(rw) e "[32m" rule e "[0m"
+		print pad(length(title)) e "[1;37m" title e "[0m"
+		print ""
+		print pad(length(where)) where
+		print ""
+		print pad(length(hint)) hint
+		print pad(rw) e "[32m" rule e "[0m"
+		print ""
+		printf "%s", pad(30)
+	}' > /etc/issue

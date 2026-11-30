@@ -42,7 +42,7 @@ phai-server/
     iso-test.sh           รันบน Windows: ใส่ ISO ใน VM ทดสอบ บูต ตรวจ T3-T9 เก็บภาพหน้าจอ
 ```
 
-**รุ่นมีที่เดียว:** `version` ใน `Cargo.toml` (ตอนนี้ 0.1.0) `build-iso.sh` อ่านจากตรงนั้น
+**รุ่นมีที่เดียว:** `version` ใน `Cargo.toml` (ตอนนี้ 0.1.0 ใช้เต็มทั้งสามหลักทุกที่) `build-iso.sh` อ่านจากตรงนั้น
 `phai --version`, `/etc/os-release`, ชื่อไฟล์ ISO และโลโก้ จึงตรงกันเสมอ
 
 ## 4. ชื่อของไผ่ในระบบ
@@ -53,9 +53,9 @@ phai-server/
 NAME="Phai Server"
 ID=phai
 ID_LIKE=alpine
-VERSION_ID=0.1
-VERSION="0.1"
-PRETTY_NAME="Phai Server 0.1"
+VERSION_ID=0.1.0
+VERSION="0.1.0"
+PRETTY_NAME="Phai Server 0.1.0"
 VARIANT="Server"
 VARIANT_ID=server
 HOME_URL="https://monrak.net/"
@@ -100,10 +100,10 @@ ANSI_COLOR="0;32"
    `EDITION`, phpMyAdmin, ERP, Desk, กราฟิก และหน้าจอสถานะออก เปลี่ยนชื่อ profile เป็น `phai_server`
    และ `image_name="phai-server"`, label `phai-server <รุ่น> x86_64`, ชื่อในเมนูบูต "Phai Server <รุ่น>"
 3. **overlay:** `os-release`, โลโก้ "Phai Server" (รุ่นใส่ตอน build), `phai.start` ที่เขียน `/etc/issue`
-   (โลโก้ ชื่อเครื่อง IP และ "Phai Server 0.1 - based on Alpine Linux 3.24"), firewall เปิดแค่ port 22
+   (โลโก้ ชื่อเครื่อง IP และ "Phai Server 0.1.0 - based on Alpine Linux 3.24.x"), firewall เปิดแค่ port 22
 4. **`tools/iso-build.sh`:** build `phai` → คัดลอกลง overlay → เปิด VM ถ้าปิดอยู่ → `scp` iso/ ไป
    `/root/phai-server/` → รัน `build-iso.sh` → `scp` ISO กลับมาที่ `out/` → ปิด VM ถ้าเปิดเอง
-5. **`tools/iso-test.sh`:** ใส่ ISO ใน VM Phai-Server-Test → บูต → ตรวจ T3-T10 → เก็บภาพหน้าจอใน `out/shots/`
+5. **`tools/iso-test.sh`:** ใส่ ISO ใน VM ของตัวเองชื่อ Phai-OS-Server-Test (สร้างให้ถ้ายังไม่มี SSH ที่ port 2224 ไม่ใช้ Phai-Server-Test ของ Phai Suite) → บูต → ตรวจ T3-T10 → เก็บภาพหน้าจอใน `out/shots/`
 6. เขียน HANDOFF, commit
 
 **กุญแจ SSH สำหรับทดสอบ:** แผ่น live ไม่มีกุญแจ SSH ของใคร `iso-build.sh` ใส่ public key ของเครื่องนี้
@@ -115,11 +115,11 @@ ANSI_COLOR="0;32"
 |---|---|---|
 | T1 | เทสต์ของ Rust ผ่าน | `cargo test --offline` |
 | T2 | build ISO จากศูนย์ได้ | `tools/iso-build.sh` จบด้วย exit 0, จดขนาดและเวลา |
-| T3 | บูตแบบ BIOS ถึงหน้า login | VM firmware BIOS, `VBoxManage controlvm ... screenshotpng` เห็นโลโก้และ "Phai Server 0.1" |
+| T3 | บูตแบบ BIOS ถึงหน้า login | VM firmware BIOS, `VBoxManage controlvm ... screenshotpng` เห็นโลโก้และ "Phai Server 0.1.0" |
 | T4 | บูตแบบ UEFI ถึงหน้า login | `VBoxManage modifyvm --firmware efi` แล้วตรวจแบบเดียวกัน |
-| T5 | `phai status` บอกว่าเป็น Phai Server | ผ่าน SSH (`PHAI_TEST_KEY=1`): บรรทัดแรกมี "Phai Server 0.1" |
-| T6 | รุ่นตรงกันทุกที่ | `phai --version`, `VERSION_ID`, ชื่อไฟล์ ISO, โลโก้ = รุ่นใน Cargo.toml |
-| T7 | ยังเป็น Alpine ที่ใช้ได้ | `apk --version`, `ID_LIKE=alpine`, `rc-status` ไม่มี service ที่ล้ม |
+| T5 | `phai status` บอกว่าเป็น Phai Server | ผ่าน SSH (`PHAI_TEST_KEY=1`): บรรทัดแรกมี "Phai Server 0.1.0" |
+| T6 | รุ่นตรงกันทุกที่ | `phai --version`, `VERSION_ID` ใน `/etc/phai-release`, ชื่อไฟล์ ISO, หน้าบูต = รุ่นใน Cargo.toml |
+| T7 | ยังเป็น Alpine ที่ใช้ได้ | `apk --version`, `ID_LIKE=alpine` ใน `/etc/phai-release`, `rc-status` ไม่มี service ที่ล้ม |
 | T8 | เวลาไทย เครือข่าย firewall | `date` เป็น +07, ได้ IP จาก DHCP, `nft list ruleset` เปิดแค่ 22 |
 | T9 | เครื่อง RAM 1 GB บูตได้ และแผ่นปกติไม่มีกุญแจทดสอบ | VM 1024 MB; build อีกแผ่นโดยไม่มี `PHAI_TEST_KEY` แล้วตรวจ `/root/.ssh` ว่าง |
 | T10 | RAM ตอนว่างไม่เกิน 100 MiB (เป้าใน plan.md รอเจ้านายยืนยัน) | VM 2 GB บูตแล้วรอ 1 นาที `phai status` บรรทัด Memory จดผลลง HANDOFF พร้อม 5 process ที่ใช้มากที่สุด |

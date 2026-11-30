@@ -1,0 +1,14 @@
+# Phai Server's firewall: the ports people may reach from the network.
+#
+# Alpine's own /etc/nftables.nft (from the nftables package) includes this
+# file. It already drops everything coming in except replies, loopback, ping
+# and the IPv6 housekeeping, and forwards nothing; this only adds to its
+# "input" chain. Stage 1 has nothing but SSH to reach.
+#
+# After a change: rc-service nftables reload
+
+table inet filter {
+	chain input {
+		tcp dport 22 accept comment "SSH"
+	}
+}
