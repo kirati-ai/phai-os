@@ -1,0 +1,251 @@
+//! Installing to a disk from the CD, with no network (milestone ก3).
+//!
+//! The steps are written as data first ([`steps`]), so what will run can be read and tested on
+//! any machine; [`run`] carries them out on Linux. Until ร5 (blueprint 2.8) the file systems are
+//! made with Alpine's mkfs and the boot loaders are Alpine's syslinux (BIOS) and grub (UEFI);
+//! the disk's table is Phai's own (`gpt`). Running the whole install again on a half-installed
+//! disk starts it over cleanly, which is how a power cut in the middle is recovered.
+
+use crate::answers::Answers;
+
+/// Where the new system is assembled.
+pub const TARGET: &str = "/mnt/phai";
+/// The CD's packages (Alpine's diskless boot mounts the CD here).
+pub const CD_REPO: &str = "/media/cdrom/apks";
+/// The file systems' labels: the kernel command line and fstab find them by these.
+pub const ROOT_LABEL: &str = "phai-root";
+pub const BOOT_LABEL: &str = "PHAI-BOOT";
+/// What the kernel needs on its command line to reach the root on any disk the installer takes.
+pub const KERNEL_ARGS: &str = "root=LABEL=phai-root rootfstype=ext4 modules=sd-mod,usb-storage,ext4,vfat,nvme quiet";
+/// Packages the installed system has beyond the CD's running set (`/etc/apk/world`): the kernel,
+/// which a CD boots straight from its own files, the firmware and microcode the CD carries for
+/// mini PCs (server/iso/mkimg.phai-server.sh), the boot loaders and the file tools.
+pub const EXTRA_PACKAGES: [&str; 15] = [
+    "linux-lts",
+    "linux-firmware-none",
+    "linux-firmware-rtl_nic",
+    "linux-firmware-i915",
+    "linux-firmware-xe",
+    "linux-firmware-amdgpu",
+    "linux-firmware-radeon",
+    "intel-ucode",
+    "amd-ucode",
+    "mkinitfs",
+    "syslinux",
+    "grub-efi",
+    "efibootmgr",
+    "e2fsprogs",
+    "dosfstools",
+];
+/// What the CD's running system needs to make the file systems (it boots without them).
+pub const TOOLS: [&str; 2] = ["e2fsprogs", "dosfstools"];
+
+/// The device of partition `n` of `disk`: `/dev/sda` + 1 = `/dev/sda1`; a name ending in a digit
+/// takes a `p` (`/dev/nvme0n1p1`, `/dev/mmcblk0p1`), as the kernel names them.
+pub fn partition(disk: &str, n: u32) -> String {
+    if disk.ends_with(|c: char| c.is_ascii_digit()) {
+        format!("{disk}p{n}")
+    } else {
+        format!("{disk}{n}")
+    }
+}
+
+/// The installed system's /etc/fstab.
+pub fn fstab() -> String {
+    format!(
+        "# Phai Server, installed by phai-install\nLABEL={ROOT_LABEL}\t/\text4\trw,relatime\t0 1\nLABEL={BOOT_LABEL}\t/boot\tvfat\trw,relatime,fmask=0177,dmask=0077\t0 2\n"
+    )
+}
+
+/// syslinux's menu for a BIOS machine (the boot partition is /boot; paths are from its root).
+pub fn extlinux_conf(version: &str) -> String {
+    format!(
+        "# Phai Server {version}, installed by phai-install\nDEFAULT phai\nPROMPT 0\nTIMEOUT 20\nLABEL phai\n  MENU LABEL Phai Server {version}\n  LINUX /vmlinuz-lts\n  INITRD /amd-ucode.img,/intel-ucode.img,/initramfs-lts\n  APPEND {KERNEL_ARGS}\n"
+    )
+}
+
+/// grub's menu for a UEFI machine (the same partition, so the same paths).
+pub fn grub_cfg(version: &str) -> String {
+    format!(
+        "# Phai Server {version}, installed by phai-install\nset timeout=2\nset default=0\nmenuentry \"Phai Server {version}\" {{\n  linux /vmlinuz-lts {KERNEL_ARGS}\n  initrd /amd-ucode.img /intel-ucode.img /initramfs-lts\n}}\n"
+    )
+}
+
+/// mkinitfs's settings: what the initramfs must hold to find the root on SATA, NVMe, USB and
+/// virtual disks, and read ext4 and FAT.
+pub fn mkinitfs_conf() -> &'static str {
+    "features=\"ata base ide scsi usb virtio ext4 vfat nvme keymap kms mmc\"\n"
+}
+
+/// What `phai status` reads to say the machine runs from its disk.
+pub fn installed_file(version: &str, disk: &str, when_unix: u64) -> String {
+    format!("version={version}\ndisk={disk}\ninstalled_unix={when_unix}\n")
+}
+
+/// The services of the installed system by runlevel: the CD's, without what only a CD needs
+/// (`modloop`), with what a disk needs (`localmount` mounts /boot, `fsck` checks before it).
+pub fn runlevels() -> Vec<(&'static str, &'static str)> {
+    vec![
+        ("devfs", "sysinit"),
+        ("dmesg", "sysinit"),
+        ("mdev", "sysinit"),
+        ("hwdrivers", "sysinit"),
+        ("hwclock", "boot"),
+        ("modules", "boot"),
+        ("sysctl", "boot"),
+        ("hostname", "boot"),
+        ("bootmisc", "boot"),
+        ("syslog", "boot"),
+        ("fsck", "boot"),
+        ("root", "boot"),
+        ("localmount", "boot"),
+        ("nftables", "boot"),
+        ("networking", "boot"),
+        ("seedrng", "boot"),
+        ("acpid", "default"),
+        ("chronyd", "default"),
+        ("crond", "default"),
+        ("sshd", "default"),
+        ("phaid", "default"),
+        ("local", "default"),
+        ("mount-ro", "shutdown"),
+        ("killprocs", "shutdown"),
+        ("savecache", "shutdown"),
+    ]
+}
+
+/// One step of an install: what it is called (console English), and what it does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Step {
+    /// Phai's GPT on the disk (in-process, `gpt`).
+    Table,
+    /// A program to run, with its arguments.
+    Run(Vec<String>),
+    /// A file written with this text (path under the target).
+    Write(String, String),
+    /// A directory made (path under the target).
+    Dir(String),
+    /// The live system's files copied in (paths from `/`).
+    Copy(Vec<String>),
+    /// The services linked into their runlevels.
+    Services,
+    /// syslinux's MBR code (gptmbr.bin) put in the disk's first 440 bytes.
+    MbrCode,
+}
+
+fn run(args: &[&str]) -> Step {
+    Step::Run(args.iter().map(|s| s.to_string()).collect())
+}
+
+/// Every step for `a`, in order, each with its name.
+pub fn steps(a: &Answers, version: &str, world: &[String], when_unix: u64) -> Vec<(&'static str, Step)> {
+    let boot = partition(&a.disk, 1);
+    let root = partition(&a.disk, 2);
+    let t = TARGET;
+    let mut packages: Vec<String> = world.to_vec();
+    for p in EXTRA_PACKAGES {
+        if !packages.iter().any(|w| w == p) {
+            packages.push(p.to_string());
+        }
+    }
+    let mut apk = vec!["apk", "add", "--root", t, "--initdb", "--no-network", "--quiet", "--repository", CD_REPO, "--keys-dir", "/etc/apk/keys"];
+    apk.extend(packages.iter().map(String::as_str));
+    let mut ssh = vec![];
+    if let Some(k) = &a.ssh_key {
+        ssh.push(("Letting the given key log in as root", Step::Dir("/root/.ssh".into())));
+        ssh.push(("", Step::Write("/root/.ssh/authorized_keys".into(), format!("{k}\n"))));
+        ssh.push(("", run(&["chmod", "700", &format!("{t}/root/.ssh")])));
+        ssh.push(("", run(&["chmod", "600", &format!("{t}/root/.ssh/authorized_keys")])));
+    }
+    let mut s = vec![
+        ("Getting the installer's tools from the CD", Step::Run(["apk", "add", "--no-network", "--quiet", "--repository", CD_REPO].iter().map(|x| x.to_string()).chain(TOOLS.iter().map(|x| x.to_string())).collect())),
+        ("Letting go of anything on the disk", run(&["sh", "-c", &format!("umount {t}/boot {t}/dev {t}/proc {t}/sys {t} 2>/dev/null; true")])),
+        ("Writing the partition table", Step::Table),
+        ("Telling the kernel about it", run(&["sh", "-c", &format!("blockdev --rereadpt {d}; mdev -s; i=0; until [ -b {boot} ] && [ -b {root} ]; do i=$((i+1)); [ $i -gt 50 ] && exit 1; sleep 0.2; mdev -s; done", d = a.disk)])),
+        ("Making the boot file system (FAT32)", run(&["mkfs.vfat", "-F", "32", "-n", BOOT_LABEL, &boot])),
+        ("Making the system's file system (ext4)", run(&["mkfs.ext4", "-q", "-F", "-L", ROOT_LABEL, &root])),
+        ("Mounting them", run(&["sh", "-c", &format!("mkdir -p {t} && mount -t ext4 {root} {t} && mkdir -p {t}/boot && mount -t vfat {boot} {t}/boot")])),
+        ("Getting the package keys ready", Step::Dir("/etc/apk".into())),
+        ("", run(&["cp", "-a", "/etc/apk/keys", &format!("{t}/etc/apk/")])),
+        ("", Step::Write("/etc/apk/repositories".into(), format!("{CD_REPO}\n"))),
+        ("", Step::Dir("/etc/mkinitfs".into())),
+        // Written before the packages: linux-lts's trigger makes the initramfs with these settings.
+        ("", Step::Write("/etc/mkinitfs/mkinitfs.conf".into(), mkinitfs_conf().into())),
+        ("Installing the system from the CD", Step::Run(apk.iter().map(|x| x.to_string()).collect())),
+        ("Copying Phai's own files and settings", Step::Copy(vec!["/usr/local/bin/phai".into(), "/usr/local/bin/phaid".into(), "/usr/local/bin/phai-install".into(), "/etc/phai".into(), "/etc/init.d/phaid".into(), "/etc/local.d/phai.start".into(), "/etc/nftables.d".into(), "/etc/motd".into(), "/etc/network/interfaces".into(), "/etc/phai-release".into(), "/etc/issue".into(), "/etc/ssh/sshd_config".into(), "/etc/conf.d/chronyd".into()])),
+        ("Naming the machine and setting its time zone", Step::Write("/etc/hostname".into(), format!("{}\n", a.hostname))),
+        ("", Step::Write("/etc/hosts".into(), format!("127.0.0.1\t{h} localhost\n::1\t\tlocalhost\n", h = a.hostname))),
+        ("", Step::Write("/etc/timezone".into(), format!("{}\n", a.timezone))),
+        ("", run(&["ln", "-sf", &format!("/usr/share/zoneinfo/{}", a.timezone), &format!("{t}/etc/localtime")])),
+        ("Writing the file system table", Step::Write("/etc/fstab".into(), fstab())),
+        ("Turning on the services", Step::Services),
+    ];
+    s.extend(ssh);
+    s.extend([
+        ("Installing the BIOS boot loader (syslinux)", run(&["sh", "-c", &format!("{t}/sbin/extlinux --install {t}/boot")])),
+        ("", Step::Write("/boot/extlinux.conf".into(), extlinux_conf(version))),
+        ("", Step::MbrCode),
+        ("Installing the UEFI boot loader (grub)", run(&["sh", "-c", &format!("mount --bind /dev {t}/dev && mount -t proc proc {t}/proc && mount -t sysfs sys {t}/sys && chroot {t} grub-install --target=x86_64-efi --efi-directory=/boot --boot-directory=/boot --removable --no-nvram; r=$?; umount {t}/sys {t}/proc {t}/dev; exit $r")])),
+        ("", Step::Dir("/boot/grub".into())),
+        ("", Step::Write("/boot/grub/grub.cfg".into(), grub_cfg(version))),
+        ("Marking the system as installed", Step::Write("/etc/phai/installed".into(), installed_file(version, &a.disk, when_unix))),
+        ("Writing everything to the disk", run(&["sh", "-c", &format!("sync && umount {t}/boot && umount {t}")])),
+    ]);
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::answers::{self, Boot};
+
+    #[test]
+    fn partition_names() {
+        assert_eq!(partition("/dev/sda", 1), "/dev/sda1");
+        assert_eq!(partition("/dev/vdb", 2), "/dev/vdb2");
+        assert_eq!(partition("/dev/nvme0n1", 1), "/dev/nvme0n1p1");
+        assert_eq!(partition("/dev/mmcblk0", 2), "/dev/mmcblk0p2");
+    }
+
+    #[test]
+    fn files_the_system_boots_by() {
+        assert!(fstab().contains("LABEL=phai-root\t/\text4"));
+        assert!(fstab().contains("LABEL=PHAI-BOOT\t/boot\tvfat"));
+        let e = extlinux_conf("0.1.0");
+        assert!(e.contains("LINUX /vmlinuz-lts") && e.contains("APPEND root=LABEL=phai-root") && e.contains("Phai Server 0.1.0"));
+        let g = grub_cfg("0.1.0");
+        assert!(g.contains("linux /vmlinuz-lts root=LABEL=phai-root") && g.contains("initrd /amd-ucode.img /intel-ucode.img /initramfs-lts"));
+        assert!(BOOT_LABEL.len() <= 11, "a FAT label holds 11 characters");
+        assert_eq!(installed_file("0.1.0", "/dev/sda", 5), "version=0.1.0\ndisk=/dev/sda\ninstalled_unix=5\n");
+    }
+
+    #[test]
+    fn the_disk_needs_no_modloop_and_mounts_boot() {
+        let r = runlevels();
+        assert!(!r.iter().any(|(s, _)| *s == "modloop"), "modloop is the CD's");
+        assert!(r.contains(&("localmount", "boot")) && r.contains(&("phaid", "default")) && r.contains(&("sshd", "default")));
+    }
+
+    #[test]
+    fn the_steps_for_answers() {
+        let a = answers::parse("disk = /dev/nvme0n1\nerase = yes\nhostname = office\nssh_key = ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIabc t\n").unwrap();
+        assert_eq!(a.boot, Boot::Auto);
+        let world = vec!["alpine-base".to_string(), "openssh".to_string(), "e2fsprogs".to_string()];
+        let s = steps(&a, "0.1.0", &world, 1);
+        let names: Vec<&str> = s.iter().map(|(n, _)| *n).filter(|n| !n.is_empty()).collect();
+        assert_eq!(names.first(), Some(&"Getting the installer's tools from the CD"));
+        assert_eq!(names.last(), Some(&"Writing everything to the disk"));
+        assert!(s.iter().any(|(_, x)| *x == Step::Table));
+        let runs: Vec<String> = s.iter().filter_map(|(_, x)| if let Step::Run(v) = x { Some(v.join(" ")) } else { None }).collect();
+        assert!(runs.iter().any(|r| r == "mkfs.vfat -F 32 -n PHAI-BOOT /dev/nvme0n1p1"), "{runs:?}");
+        assert!(runs.iter().any(|r| r == "mkfs.ext4 -q -F -L phai-root /dev/nvme0n1p2"));
+        assert_eq!(runs[0], "apk add --no-network --quiet --repository /media/cdrom/apks e2fsprogs dosfstools");
+        let apk = runs.iter().find(|r| r.starts_with("apk add --root")).unwrap();
+        assert!(apk.contains("--no-network") && apk.contains("--repository /media/cdrom/apks") && apk.contains("alpine-base openssh e2fsprogs linux-lts linux-firmware-none") && apk.contains("syslinux grub-efi"), "{apk}");
+        assert_eq!(apk.matches("e2fsprogs").count(), 1, "a package once");
+        assert!(s.iter().any(|(_, x)| *x == Step::Write("/etc/hostname".into(), "office\n".into())));
+        assert!(s.iter().any(|(_, x)| matches!(x, Step::Write(p, k) if p == "/root/.ssh/authorized_keys" && k.starts_with("ssh-ed25519 "))));
+        let no_key = steps(&answers::parse("disk = /dev/sda\nerase = yes\n").unwrap(), "0.1.0", &world, 1);
+        assert!(!no_key.iter().any(|(_, x)| matches!(x, Step::Write(p, _) if p.contains(".ssh"))), "no key given: none written");
+    }
+}

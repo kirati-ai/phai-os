@@ -10,6 +10,8 @@ phai-install - Phai's installer
 
 Usage:
   phai-install check ANSWERS     read an answers file and say what is wrong with it
+  phai-install disk ANSWERS      install Phai Server on the answers' disk, from the CD,
+                                 with no network; everything on that disk is lost
   phai-install gpt TARGET        write Phai's partition table on TARGET (a disk image file,
                                  or a whole disk); everything on it is lost
   phai-install --version
@@ -20,6 +22,7 @@ fn main() -> ExitCode {
     match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         ["check", file] => check(file),
         ["gpt", target] => write_gpt(target),
+        ["disk", file] => install_disk(file),
         ["--version"] | ["-V"] => {
             println!("phai-install {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
@@ -74,6 +77,135 @@ fn size_of(target: &str) -> std::io::Result<u64> {
         return s.trim().parse::<u64>().map(|n| n * 512).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e));
     }
     Ok(std::fs::metadata(target)?.len())
+}
+
+/// Phai's GPT on `target`, with `boot_code` in the MBR; the plan, for the console.
+fn table(target: &str, boot_code: &[u8]) -> Result<String, String> {
+    let bytes = size_of(target).map_err(|e| e.to_string())?;
+    if random() == [0; 16] {
+        return Err("no random bytes from /dev/urandom".into());
+    }
+    let (disk, parts) = plan(bytes, random).map_err(|e| e.to_string())?;
+    let w = gpt::write(bytes / gpt::BLOCK, disk, &parts, boot_code).map_err(|e| format!("{e:?}"))?;
+    let mut f = std::fs::OpenOptions::new().write(true).open(target).map_err(|e| e.to_string())?;
+    (|| -> std::io::Result<()> {
+        f.write_all(&w.start)?;
+        f.seek(SeekFrom::Start(w.end_lba * gpt::BLOCK))?;
+        f.write_all(&w.end)?;
+        f.sync_all()
+    })()
+    .map_err(|e| e.to_string())?;
+    let mut out = format!("disk {} ({} MiB) {}", target, bytes / (1024 * 1024), disk.to_text());
+    for (i, p) in parts.iter().enumerate() {
+        out += &format!("\n  {} {:<10} {:>10} .. {:>10}  {:>7} MiB  {}", i + 1, p.name, p.first_lba, p.last_lba, (p.last_lba - p.first_lba + 1) * gpt::BLOCK / (1024 * 1024), p.unique_guid.to_text());
+    }
+    Ok(out)
+}
+
+/// `phai-install disk ANSWERS`: every step of `install::steps`, stopping at the first that fails.
+fn install_disk(file: &str) -> ExitCode {
+    use phai_install::install::{self, Step, TARGET};
+    let text = match std::fs::read_to_string(file) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("phai-install: {file}: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let a = match answers::parse(&text) {
+        Ok(a) => a,
+        Err(problems) => {
+            for p in problems {
+                eprintln!("phai-install: {file}: {p}");
+            }
+            return ExitCode::FAILURE;
+        }
+    };
+    let world: Vec<String> = std::fs::read_to_string("/etc/apk/world").unwrap_or_default().split_whitespace().map(str::to_string).collect();
+    let version = env!("CARGO_PKG_VERSION");
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let steps = install::steps(&a, version, &world, now);
+    let named = steps.iter().filter(|(n, _)| !n.is_empty()).count();
+    let started = std::time::Instant::now();
+    let mut k = 0;
+    let at = |p: &str| format!("{TARGET}{p}");
+    for (name, step) in &steps {
+        if !name.is_empty() {
+            k += 1;
+            println!("[{k}/{named}] {name}");
+        }
+        let r: Result<(), String> = match step {
+            Step::Table => table(&a.disk, &[]).map(|s| println!("{s}")),
+            Step::Run(args) => match std::process::Command::new(&args[0]).args(&args[1..]).status() {
+                Ok(s) if s.success() => Ok(()),
+                Ok(s) => Err(format!("{} ended with {s}", args.join(" "))),
+                Err(e) => Err(format!("{}: {e}", args[0])),
+            },
+            Step::Write(p, body) => {
+                let path = at(p);
+                std::path::Path::new(&path).parent().map(std::fs::create_dir_all).transpose().and_then(|_| std::fs::write(&path, body)).map_err(|e| format!("{path}: {e}"))
+            }
+            Step::Dir(p) => std::fs::create_dir_all(at(p)).map_err(|e| format!("{}: {e}", at(p))),
+            Step::Copy(paths) => {
+                let mut r = Ok(());
+                for p in paths {
+                    if !std::path::Path::new(p).exists() {
+                        continue;
+                    }
+                    let parent = std::path::Path::new(p).parent().map(|d| at(&d.to_string_lossy())).unwrap_or_else(|| TARGET.into());
+                    let _ = std::fs::create_dir_all(&parent);
+                    match std::process::Command::new("cp").args(["-a", p, &parent]).status() {
+                        Ok(s) if s.success() => {}
+                        _ => r = Err(format!("copying {p}")),
+                    }
+                }
+                r
+            }
+            Step::Services => services(),
+            Step::MbrCode => mbr_code(&a.disk),
+        };
+        if let Err(e) = r {
+            eprintln!("phai-install: {e}");
+            eprintln!("phai-install: the install stopped; run it again to start over");
+            return ExitCode::FAILURE;
+        }
+    }
+    let s = started.elapsed().as_secs();
+    println!("Phai Server {version} is on {} ({} min {} s). Take the CD out and restart.", a.disk, s / 60, s % 60);
+    ExitCode::SUCCESS
+}
+
+/// The installed system's runlevels: what `install::runlevels` lists and nothing else.
+#[cfg(unix)]
+fn services() -> Result<(), String> {
+    use phai_install::install::{runlevels, TARGET};
+    let base = format!("{TARGET}/etc/runlevels");
+    let _ = std::fs::remove_dir_all(&base);
+    for (svc, level) in runlevels() {
+        if !std::path::Path::new(&format!("{TARGET}/etc/init.d/{svc}")).exists() {
+            println!("  (no service {svc}: left out)");
+            continue;
+        }
+        let dir = format!("{base}/{level}");
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{dir}: {e}"))?;
+        std::os::unix::fs::symlink(format!("/etc/init.d/{svc}"), format!("{dir}/{svc}")).map_err(|e| format!("{dir}/{svc}: {e}"))?;
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn services() -> Result<(), String> {
+    Err("installing runs on Linux".into())
+}
+
+/// syslinux's gptmbr.bin (from the installed system) in the disk's first 440 bytes, so a BIOS
+/// finds the partition marked "Legacy BIOS Bootable".
+fn mbr_code(disk: &str) -> Result<(), String> {
+    let code_path = format!("{}/usr/share/syslinux/gptmbr.bin", phai_install::install::TARGET);
+    let code = std::fs::read(&code_path).map_err(|e| format!("{code_path}: {e}"))?;
+    let n = code.len().min(440);
+    let mut f = std::fs::OpenOptions::new().write(true).open(disk).map_err(|e| format!("{disk}: {e}"))?;
+    f.write_all(&code[..n]).and_then(|_| f.sync_all()).map_err(|e| format!("{disk}: {e}"))
 }
 
 fn write_gpt(target: &str) -> ExitCode {

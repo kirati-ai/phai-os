@@ -8,6 +8,7 @@
 
 pub mod answers;
 pub mod gpt;
+pub mod install;
 
 use gpt::{align_up, types, Guid, Partition, BLOCK, LEGACY_BIOS_BOOTABLE};
 

@@ -103,11 +103,17 @@ fn status(thai: bool, json: bool) -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let mib = |kib: u64| kib / 1024;
+    // phai-install writes this on the disk it installs (crates/phai-install install.rs).
+    let disk = std::fs::read_to_string("/etc/phai/installed").ok().map(|t| phai_sys::parse_status(&t).get("disk").cloned().unwrap_or_default());
     if thai {
         println!("เครื่อง      {} ({})", m.hostname, m.os.name);
         println!("เปิดมาแล้ว   {}", duration_th(m.uptime_seconds));
         println!("หน่วยความจำ  ใช้ {} จาก {} MiB ({}%)", mib(m.memory.used_kib()), mib(m.memory.total_kib), m.memory.used_percent());
         println!("งานที่รอ     {:.2} {:.2} {:.2}", m.load[0], m.load[1], m.load[2]);
+        match &disk {
+            Some(d) => println!("ติดตั้ง      ลงดิสก์ {d} แล้ว"),
+            None => println!("ติดตั้ง      ยังไม่ได้ลงดิสก์ (รันจากแผ่น; phai-install disk)"),
+        }
         match &source {
             Source::Phaid(Some(d)) => println!("phaid        รุ่น {} ใช้หน่วยความจำ {} KiB", d.version, d.rss_kib),
             Source::Phaid(None) => {}
@@ -118,6 +124,10 @@ fn status(thai: bool, json: bool) -> ExitCode {
         println!("Up        {}", duration_en(m.uptime_seconds));
         println!("Memory    {} of {} MiB used ({}%)", mib(m.memory.used_kib()), mib(m.memory.total_kib), m.memory.used_percent());
         println!("Load      {:.2} {:.2} {:.2}", m.load[0], m.load[1], m.load[2]);
+        match &disk {
+            Some(d) => println!("Disk      installed on {d}"),
+            None => println!("Disk      running from the CD, not installed (phai-install disk)"),
+        }
         match &source {
             Source::Phaid(Some(d)) => println!("phaid     {} running, {} KiB", d.version, d.rss_kib),
             Source::Phaid(None) => {}

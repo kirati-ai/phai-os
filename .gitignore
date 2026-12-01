@@ -10,5 +10,6 @@ passwords.txt
 /server/iso/test-key.pub
 /server/iso/overlay/usr/local/bin/phai
 /server/iso/overlay/usr/local/bin/phaid
+/server/iso/overlay/usr/local/bin/phai-install
 /server/out-*.log
 /server/out-build-*.txt
