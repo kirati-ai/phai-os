@@ -59,7 +59,7 @@ pub fn from_value(v: &Value) -> Option<(Machine, Option<Daemon>)> {
     let machine = Machine {
         os: OsRelease { name: s(os, "name")?, id: s(os, "id")?, version: s(os, "version")? },
         hostname: s(v, "hostname")?,
-        memory: Memory { total_kib: n(mem, "total_kib")?, available_kib: n(mem, "available_kib")? },
+        memory: Memory { total_kib: n(mem, "total_kib")?, available_kib: n(mem, "available_kib")?, in_use_kib: n(mem, "used_kib")? },
         uptime_seconds: n(v, "uptime_seconds")?,
         load,
     };
@@ -78,7 +78,7 @@ mod tests {
         Machine {
             os: OsRelease { name: "Phai Server 0.1.0".into(), id: "phai".into(), version: "0.1.0".into() },
             hostname: "phai".into(),
-            memory: Memory { total_kib: 2_030_000, available_kib: 1_950_000 },
+            memory: Memory { total_kib: 2_030_000, available_kib: 1_950_000, in_use_kib: 80_000 },
             uptime_seconds: 754,
             load: [0.01, 0.03, 0.0],
         }

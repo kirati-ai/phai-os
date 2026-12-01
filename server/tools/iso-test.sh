@@ -78,13 +78,34 @@ else
 	a=$($SSH '. /etc/phai-release; echo "$ID_LIKE"; apk --version | cut -d" " -f1; rc-status --crashed | wc -l' 2>&1 | tr '\n' ' ')
 	[ "$a" = "alpine apk-tools 0 " ] && pass "T7 still Alpine, apk works, no crashed service" || fail "T7: $a"
 
-	n=$($SSH 'date +%z; ip -4 addr show eth0 | grep -c "inet "; nft list ruleset | grep -o "tcp dport [0-9]*" | sort -u | tr "\n" ,' 2>&1 | tr '\n' ' ')
-	[ "$n" = "+0700 1 tcp dport 22, " ] && pass "T8 Thai time, an address, only port 22 open" || fail "T8: $n"
+	n=$($SSH 'date +%z; ip -4 addr show eth0 | grep -c "inet "; nft list ruleset | grep "dport" | grep "accept" | grep -o "tcp dport [0-9]*" | sort -u | tr "\n" ,' 2>&1 | tr '\n' ' ')
+	# Alpine's own rule rejects 113 (ident) at once so it fails fast; rejected is closed.
+	[ "${n% }" = "+0700 1 tcp dport 22," ] && pass "T8 Thai time, an address, only port 22 accepted" || fail "T8: $n"
 
-	m=$($SSH 'awk "/MemTotal/ {t=\$2} /MemAvailable/ {a=\$2} END {print int((t-a)/1024)}" /proc/meminfo' 2>&1)
+	# In use as htop counts it (phai-sys parse_meminfo); the old measure is shown beside it
+	m=$($SSH 'awk "/^MemTotal/ {t=\$2} /^MemFree/ {f=\$2} /^Buffers/ {b=\$2} /^Cached/ {c=\$2} /^SReclaimable/ {r=\$2} /^Shmem:/ {s=\$2} END {print int((t-f-b-c-r+s)/1024)}" /proc/meminfo' 2>&1)
+	old_m=$($SSH 'awk "/MemTotal/ {t=\$2} /MemAvailable/ {a=\$2} END {print int((t-a)/1024)}" /proc/meminfo' 2>&1)
+	echo "      total minus available (with the kernel's reserve and the CD's cache): $old_m MiB"
 	echo "      used: $m MiB; the five largest:"
 	$SSH 'ps -o rss,comm | sort -rn | head -n 5' 2>&1 | sed 's/^/        /'
 	[ "$m" -le 100 ] 2> /dev/null && pass "T10 $m MiB used (target 100)" || fail "T10 $m MiB used (target 100)"
+
+	# Milestone ก2 (docs/blueprint.md section 4), on a CD that has phaid
+	if $SSH 'command -v phaid' > /dev/null 2>&1; then
+		g=$($SSH 'phai status | tail -n 1' 2>&1)
+		echo "      $g"
+		echo "$g" | grep -q "^phaid     $version running" && pass "G2a phai status asked phaid through its socket" || fail "G2a: $g"
+		r=$($SSH 'phai ask reboot; echo "exit $?"' 2>&1 | tr '\n' ' ')
+		echo "$r" | grep -q "unknown-command" && echo "$r" | grep -q "exit 1" && pass "G2b a command not in the list is refused" || fail "G2b: $r"
+		u=$($SSH 'adduser -D -H phaitest > /dev/null 2>&1; su -s /bin/sh phaitest -c "phai ask ping"; echo "exit $?"; ls -l /run/phaid.sock' 2>&1 | tr '\n' ' ')
+		echo "$u" | grep -q "Permission denied" && echo "$u" | grep -q "srw------- " && pass "G2c a user who is not root cannot open the socket (0600)" || fail "G2c: $u"
+		k=$($SSH 'phai status --json | grep -o "\"rss_kib\":[0-9]*" | cut -d: -f2' 2>&1)
+		[ "$k" -le 10240 ] 2> /dev/null && pass "G2d phaid uses $k KiB (target 10 MiB)" || fail "G2d phaid uses $k KiB"
+		[ "$m" -le 110 ] 2> /dev/null && pass "G2e $m MiB used with phaid (target 110)" || fail "G2e $m MiB used with phaid (target 110)"
+		re=$($SSH 'a=$(pidof phaid); kill $a; sleep 3; b=$(pidof phaid); echo "$a $b"; phai ask ping' 2>&1 | tr '\n' ' ')
+		set -- $re
+		[ -n "${1:-}" ] && [ -n "${2:-}" ] && [ "$1" != "$2" ] && [ "${3:-}" = "{}" ] && pass "G2f killed (pid $1), OpenRC started it again (pid $2), it answers" || fail "G2f: $re"
+	fi
 fi
 
 "$VB" controlvm "$VM" screenshotpng "$(cygpath -w "$shots/$tag.png" 2> /dev/null || echo "$shots/$tag.png")" > /dev/null 2>&1 &&

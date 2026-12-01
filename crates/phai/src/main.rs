@@ -17,6 +17,7 @@ phai - Phai Server
 Usage:
   phai status [--th]   what this machine is doing now
   phai status --json   the same, as JSON (docs/ipc.md, status)
+  phai ask COMMAND     send one command to phaid and print its reply (for checking phaid)
   phai --version
   phai --help
 ";
@@ -36,6 +37,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         ["status"] => status(thai, json),
+        ["ask", cmd] => ask(cmd),
         [other, ..] => {
             eprintln!("phai: unknown command {other:?}\n\n{USAGE}");
             ExitCode::from(2)
@@ -58,6 +60,27 @@ fn ask_phaid() -> Result<(Machine, Option<Daemon>), String> {
 #[cfg(not(unix))]
 fn ask_phaid() -> Result<(Machine, Option<Daemon>), String> {
     Err("phaid runs on Linux".to_string())
+}
+
+/// `phai ask COMMAND`: the reply's JSON on stdout; a refusal's code and message on stderr, exit 1.
+#[cfg(unix)]
+fn ask(cmd: &str) -> ExitCode {
+    match phai_ipc::call(cmd) {
+        Ok(v) => {
+            println!("{}", v.to_json());
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("phai: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn ask(_cmd: &str) -> ExitCode {
+    eprintln!("phai: phaid runs on Linux");
+    ExitCode::FAILURE
 }
 
 fn status(thai: bool, json: bool) -> ExitCode {

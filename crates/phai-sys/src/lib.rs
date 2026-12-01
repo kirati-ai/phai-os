@@ -38,13 +38,19 @@ impl std::error::Error for Error {}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Memory {
     pub total_kib: u64,
-    /// What programs could still take without the machine swapping (`MemAvailable`).
+    /// What programs could still take without the machine swapping (`MemAvailable`). The kernel
+    /// keeps a reserve out of it (its watermarks), so on a small idle machine it is tens of MiB
+    /// below what is free.
     pub available_kib: u64,
+    /// What is in use: `MemTotal - MemFree - Buffers - Cached - SReclaimable + Shmem`, as htop
+    /// and procps count it, with files in RAM (tmpfs, the root of a CD-booted machine) counted as
+    /// used. Cache the kernel can drop at once is not counted.
+    pub in_use_kib: u64,
 }
 
 impl Memory {
     pub fn used_kib(&self) -> u64 {
-        self.total_kib.saturating_sub(self.available_kib)
+        self.in_use_kib
     }
 
     /// Used memory as a whole percentage of the total (0 when the total is 0).
@@ -56,28 +62,24 @@ impl Memory {
     }
 }
 
-/// Reads `/proc/meminfo`'s text. `MemAvailable` has been there since Linux 3.14.
+/// Reads `/proc/meminfo`'s text (proc(5)). `MemAvailable` has been there since Linux 3.14. When
+/// a field of the in-use sum is missing, in use is `MemTotal - MemAvailable`.
 pub fn parse_meminfo(text: &str) -> Result<Memory, Error> {
-    let mut total = None;
-    let mut available = None;
+    let keys = ["MemTotal", "MemAvailable", "MemFree", "Buffers", "Cached", "SReclaimable", "Shmem"];
+    let mut found: [Option<u64>; 7] = [None; 7];
     for line in text.lines() {
         let Some((key, rest)) = line.split_once(':') else { continue };
-        let slot = match key.trim() {
-            "MemTotal" => &mut total,
-            "MemAvailable" => &mut available,
-            _ => continue,
-        };
+        let Some(i) = keys.iter().position(|k| *k == key.trim()) else { continue };
         let number = rest.trim().trim_end_matches("kB").trim();
-        *slot = Some(
-            number
-                .parse::<u64>()
-                .map_err(|_| Error::BadNumber("meminfo", number.to_string()))?,
-        );
+        found[i] = Some(number.parse::<u64>().map_err(|_| Error::BadNumber("meminfo", number.to_string()))?);
     }
-    Ok(Memory {
-        total_kib: total.ok_or(Error::Missing("/proc/meminfo", "MemTotal"))?,
-        available_kib: available.ok_or(Error::Missing("/proc/meminfo", "MemAvailable"))?,
-    })
+    let total = found[0].ok_or(Error::Missing("/proc/meminfo", "MemTotal"))?;
+    let available = found[1].ok_or(Error::Missing("/proc/meminfo", "MemAvailable"))?;
+    let in_use = match (found[2], found[3], found[4], found[5], found[6]) {
+        (Some(free), Some(buffers), Some(cached), Some(srec), Some(shmem)) => (total + shmem).saturating_sub(free + buffers + cached + srec),
+        _ => total.saturating_sub(available),
+    };
+    Ok(Memory { total_kib: total, available_kib: available, in_use_kib: in_use })
 }
 
 /// Reads `/proc/uptime`'s first number: whole seconds since the machine started.
@@ -278,8 +280,26 @@ mod tests {
         let m = parse_meminfo(MEMINFO).unwrap();
         assert_eq!(m.total_kib, 4_028_160);
         assert_eq!(m.available_kib, 3_021_120);
-        assert_eq!(m.used_kib(), 1_007_040);
+        assert_eq!(m.used_kib(), 1_007_040, "no Cached or Shmem lines: total minus available");
         assert_eq!(m.used_percent(), 25);
+    }
+
+    /// Phai Server's CD, 1 minute after boot in a 2 GB VM (2026-12-01): 15 MiB of processes,
+    /// 23 MiB of root in RAM, 149 MiB of the CD's pages in cache and a 70 MiB kernel reserve.
+    #[test]
+    fn meminfo_in_use_as_htop_counts_it() {
+        let text = "MemTotal:        2019000 kB
+MemFree:         1740424 kB
+MemAvailable:    1762012 kB
+Buffers:              84 kB
+Cached:           172460 kB
+Shmem:             23560 kB
+SReclaimable:       8876 kB
+";
+        let m = parse_meminfo(text).unwrap();
+        assert_eq!(m.in_use_kib, 2_019_000 + 23_560 - 1_740_424 - 84 - 172_460 - 8_876);
+        assert_eq!(m.used_kib() / 1024, 117);
+        assert_eq!((m.total_kib - m.available_kib) / 1024, 250, "the old measure, with cache and reserve");
     }
 
     #[test]
@@ -296,7 +316,7 @@ mod tests {
 
     #[test]
     fn empty_memory_is_zero_percent() {
-        let m = Memory { total_kib: 0, available_kib: 0 };
+        let m = Memory { total_kib: 0, available_kib: 0, in_use_kib: 0 };
         assert_eq!(m.used_percent(), 0);
     }
 
