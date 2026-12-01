@@ -1,0 +1,17 @@
+#!/sbin/openrc-run
+# phaid: the one daemon of a Phai machine (docs/ipc.md). supervise-daemon starts it again
+# whenever it stops, so killing it brings it back (milestone ก2).
+
+name="phaid"
+description="Phai's daemon: answers phai and the admin page on /run/phaid.sock"
+supervisor=supervise-daemon
+command=/usr/local/bin/phaid
+respawn_delay=1
+respawn_max=0
+output_log=/var/log/phaid.log
+error_log=/var/log/phaid.log
+
+depend() {
+	need localmount
+	after bootmisc
+}

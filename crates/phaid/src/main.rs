@@ -1,0 +1,224 @@
+//! `phaid`: the one daemon of a Phai machine (docs/blueprint.md 2.2, milestone ก2).
+//!
+//! It listens on `/run/phaid.sock` (root only), answers the commands of docs/ipc.md and refuses
+//! every other one. OpenRC's supervise-daemon starts it and starts it again if it stops
+//! (`/etc/init.d/phaid`). Console words are English (CLAUDE.md).
+
+use phai_ipc::status::{self, Daemon};
+use phai_ipc::{Code, Fault, Request};
+use phai_json::Value;
+
+/// The reply to one request's body: what the protocol and the command make of it.
+fn answer(body: &str, machine: &dyn Fn() -> Result<Value, String>) -> String {
+    let req = match phai_ipc::parse_request(body) {
+        Ok(r) => r,
+        Err((id, fault)) => return phai_ipc::reply_err(id, &fault),
+    };
+    match run(&req, machine) {
+        Ok(data) => phai_ipc::reply_ok(Some(req.id), data),
+        Err(fault) => phai_ipc::reply_err(Some(req.id), &fault),
+    }
+}
+
+/// One command of docs/ipc.md section 5. `parse_request` has refused every other name already;
+/// the last arm stays so a name added to the list without its code is an error, never a guess.
+fn run(req: &Request, machine: &dyn Fn() -> Result<Value, String>) -> Result<Value, Fault> {
+    match req.cmd.as_str() {
+        "ping" => Ok(Value::Object(vec![])),
+        "version" => Ok(Value::object([("phaid", Value::from(env!("CARGO_PKG_VERSION"))), ("protocol", Value::from(phai_ipc::VERSION))])),
+        "status" => machine().map_err(|e| Fault::new(Code::Failed, e)),
+        other => Err(Fault::new(Code::UnknownCommand, format!("no command {other:?}"))),
+    }
+}
+
+/// `phaid`'s own part of `status`: from `/proc/self/status` (`VmRSS: 1100 kB`).
+fn daemon_now(proc_self_status: &str) -> Daemon {
+    let rss_kib = phai_sys::parse_status(&proc_self_status.replace(':', "="))
+        .get("VmRSS")
+        .and_then(|v| v.split_whitespace().next().and_then(|n| n.parse().ok()))
+        .unwrap_or(0);
+    Daemon { version: env!("CARGO_PKG_VERSION").to_string(), pid: std::process::id(), rss_kib }
+}
+
+/// The machine now, as `status` data.
+#[cfg_attr(not(unix), allow(dead_code))]
+fn machine_now() -> Result<Value, String> {
+    let m = phai_sys::Machine::read().map_err(|e| e.to_string())?;
+    let me = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+    Ok(status::to_value(&m, Some(&daemon_now(&me))))
+}
+
+#[cfg(unix)]
+mod serve {
+    use super::{answer, machine_now};
+    use std::io;
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::io::AsRawFd;
+    use std::os::unix::net::{UnixListener, UnixStream};
+    use std::time::Duration;
+
+    #[repr(C)]
+    struct Ucred {
+        pid: i32,
+        uid: u32,
+        gid: u32,
+    }
+
+    extern "C" {
+        fn getsockopt(fd: i32, level: i32, name: i32, value: *mut Ucred, len: *mut u32) -> i32;
+        fn umask(mask: u32) -> u32;
+    }
+
+    /// Linux's `SOL_SOCKET` and `SO_PEERCRED` (asm-generic/socket.h).
+    const SOL_SOCKET: i32 = 1;
+    const SO_PEERCRED: i32 = 17;
+
+    /// The user id of the process at the other end of `s` (`SO_PEERCRED`, socket(7)).
+    fn peer_uid(s: &UnixStream) -> io::Result<u32> {
+        let mut cred = Ucred { pid: 0, uid: u32::MAX, gid: u32::MAX };
+        let mut len = std::mem::size_of::<Ucred>() as u32;
+        // SAFETY: the kernel writes at most `len` bytes into `cred`, a plain C struct of that
+        // size that lives for the whole call; `s` keeps the descriptor open.
+        let r = unsafe { getsockopt(s.as_raw_fd(), SOL_SOCKET, SO_PEERCRED, &mut cred, &mut len) };
+        if r != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(cred.uid)
+    }
+
+    /// The socket at `path`: a stale one removed, made under umask 077 so it is never open to
+    /// others, then set to 0600 (docs/ipc.md section 1).
+    fn listen(path: &str) -> io::Result<UnixListener> {
+        match std::fs::remove_file(path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+        // SAFETY: umask only sets the process's file-creation mask; it cannot fail.
+        let old = unsafe { umask(0o077) };
+        let l = UnixListener::bind(path);
+        // SAFETY: as above, putting the mask back.
+        unsafe { umask(old) };
+        let l = l?;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+        Ok(l)
+    }
+
+    /// Requests on one connection, one reply each, until the other side closes, is silent for
+    /// 5 seconds, or sends a frame that is not a frame.
+    fn talk(mut s: UnixStream) {
+        match peer_uid(&s) {
+            Ok(0) => {}
+            Ok(uid) => {
+                eprintln!("phaid: refused a connection from uid {uid}");
+                return;
+            }
+            Err(e) => {
+                eprintln!("phaid: no credentials for a connection: {e}");
+                return;
+            }
+        }
+        let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
+        loop {
+            match phai_ipc::read_frame(&mut s) {
+                Ok(None) | Err(_) => return,
+                Ok(Some(Err(fault))) => {
+                    let _ = phai_ipc::write_frame(&mut s, &phai_ipc::reply_err(None, &fault));
+                    return;
+                }
+                Ok(Some(Ok(body))) => {
+                    if phai_ipc::write_frame(&mut s, &answer(&body, &machine_now)).is_err() {
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn main(path: &str) -> io::Result<()> {
+        let l = listen(path)?;
+        eprintln!("phaid {}: listening on {path}", env!("CARGO_PKG_VERSION"));
+        for conn in l.incoming() {
+            match conn {
+                Ok(s) => talk(s),
+                Err(e) => eprintln!("phaid: accept: {e}"),
+            }
+        }
+        Ok(())
+    }
+}
+
+fn main() -> std::process::ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--version" || a == "-V") {
+        println!("phaid {}", env!("CARGO_PKG_VERSION"));
+        return std::process::ExitCode::SUCCESS;
+    }
+    // `--socket PATH`, for a test beside the real one.
+    let path = args.iter().position(|a| a == "--socket").and_then(|i| args.get(i + 1)).map(String::as_str).unwrap_or(phai_ipc::SOCKET);
+    #[cfg(unix)]
+    {
+        if let Err(e) = serve::main(path) {
+            eprintln!("phaid: {path}: {e}");
+            return std::process::ExitCode::FAILURE;
+        }
+        std::process::ExitCode::SUCCESS
+    }
+    #[cfg(not(unix))]
+    {
+        eprintln!("phaid runs on Linux (it would listen on {path})");
+        std::process::ExitCode::FAILURE
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn data() -> Result<Value, String> {
+        Ok(Value::object([("hostname", Value::from("phai"))]))
+    }
+
+    fn reply(body: &str) -> phai_ipc::Reply {
+        phai_ipc::parse_reply(&answer(body, &data)).unwrap()
+    }
+
+    #[test]
+    fn the_three_commands() {
+        assert_eq!(reply(&phai_ipc::request(1, "ping")).result.unwrap(), Value::Object(vec![]));
+        let v = reply(&phai_ipc::request(2, "version")).result.unwrap();
+        assert_eq!(v.get("phaid").and_then(Value::as_str), Some(env!("CARGO_PKG_VERSION")));
+        assert_eq!(v.get("protocol").and_then(Value::as_u64), Some(1));
+        let r = reply(&phai_ipc::request(3, "status"));
+        assert_eq!(r.id, Some(3));
+        assert_eq!(r.result.unwrap().get("hostname").and_then(Value::as_str), Some("phai"));
+    }
+
+    #[test]
+    fn everything_else_is_refused() {
+        let r = reply(r#"{"v":1,"id":9,"cmd":"reboot"}"#);
+        assert_eq!(r.id, Some(9));
+        assert_eq!(r.result.unwrap_err().code, Code::UnknownCommand);
+        assert_eq!(reply("{oops").result.unwrap_err().code, Code::BadJson);
+        assert_eq!(reply(r#"{"v":1,"id":1,"cmd":"status","args":{"x":1}}"#).result.unwrap_err().code, Code::BadArgs);
+        let failing = |_: &str| -> Result<Value, String> { Err("no /proc".into()) };
+        let r = phai_ipc::parse_reply(&answer(&phai_ipc::request(4, "status"), &|| failing(""))).unwrap();
+        assert_eq!(r.result.unwrap_err(), Fault::new(Code::Failed, "no /proc"));
+    }
+
+    #[test]
+    fn every_listed_command_has_its_code() {
+        for cmd in phai_ipc::COMMANDS {
+            let r = reply(&phai_ipc::request(1, cmd));
+            assert!(r.result.is_ok(), "{cmd} answers");
+        }
+    }
+
+    #[test]
+    fn its_own_memory_from_proc() {
+        let d = daemon_now("Name:\tphaid\nVmPeak:\t   2000 kB\nVmRSS:\t    1100 kB\nThreads:\t1\n");
+        assert_eq!(d.rss_kib, 1100);
+        assert_eq!(d.pid, std::process::id());
+        assert_eq!(daemon_now("").rss_kib, 0, "no /proc: zero, not a failure");
+    }
+}

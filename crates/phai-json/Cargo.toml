@@ -1,0 +1,10 @@
+[package]
+name = "phai-json"
+description = "JSON read and written by Phai, from RFC 8259"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]

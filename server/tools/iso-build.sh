@@ -30,9 +30,10 @@ test_build=
 [ "${PHAI_TEST_KEY:-}" = 1 ] && test_build=1
 echo ">>> Phai Server $version${test_build:+ (TEST build)}"
 
-echo ">>> Building phai for Alpine (musl)"
+echo ">>> Building phai and phaid for Alpine (musl)"
 cargo build --offline --release --target x86_64-unknown-linux-musl --manifest-path "$root/Cargo.toml"
 cp "$root/target/x86_64-unknown-linux-musl/release/phai" "$server/iso/overlay/usr/local/bin/phai"
+cp "$root/target/x86_64-unknown-linux-musl/release/phaid" "$server/iso/overlay/usr/local/bin/phaid"
 printf '%s\n' "$version" > "$server/iso/VERSION"
 rm -f "$server/iso/test-key.pub"
 [ -n "$test_build" ] && cp "$KEY.pub" "$server/iso/test-key.pub"

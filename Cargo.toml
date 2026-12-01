@@ -2,7 +2,7 @@
 # (docs/blueprint.md 7.1, decision 10); server/ and desktop/ hold each edition's docs, ISO and tools.
 [workspace]
 resolver = "2"
-members = ["crates/phai-sys", "crates/phai", "crates/phai-wayland"]
+members = ["crates/phai-sys", "crates/phai", "crates/phai-wayland", "crates/phai-json", "crates/phai-ipc", "crates/phaid"]
 
 [workspace.package]
 version = "0.1.0"

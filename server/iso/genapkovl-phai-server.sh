@@ -40,7 +40,7 @@ trap cleanup EXIT
 cp -R "$PHAI_SRC"/overlay/. "$tmp"/
 find "$tmp" -type d -exec chmod 0755 {} +
 find "$tmp" -type f -exec chmod 0644 {} +
-chmod 0755 "$tmp"/etc/local.d/*.start "$tmp"/usr/local/bin/phai
+chmod 0755 "$tmp"/etc/local.d/*.start "$tmp"/usr/local/bin/phai "$tmp"/usr/local/bin/phaid "$tmp"/etc/init.d/phaid
 chown -R root:root "$tmp"
 
 # Phai's name, in os-release format. Not /etc/os-release: on Alpine that file
@@ -120,6 +120,7 @@ rc_add acpid default
 rc_add chronyd default
 rc_add crond default
 rc_add sshd default
+rc_add phaid default
 rc_add local default
 
 rc_add mount-ro shutdown

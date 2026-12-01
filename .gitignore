@@ -9,4 +9,6 @@ passwords.txt
 /server/iso/VERSION
 /server/iso/test-key.pub
 /server/iso/overlay/usr/local/bin/phai
+/server/iso/overlay/usr/local/bin/phaid
+/server/out-*.log
 /server/out-build-*.txt

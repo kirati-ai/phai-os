@@ -6,8 +6,21 @@ version = 4
 name = "phai"
 version = "0.1.0"
 dependencies = [
+ "phai-ipc",
  "phai-sys",
 ]
+
+[[package]]
+name = "phai-ipc"
+version = "0.1.0"
+dependencies = [
+ "phai-json",
+ "phai-sys",
+]
+
+[[package]]
+name = "phai-json"
+version = "0.1.0"
 
 [[package]]
 name = "phai-sys"
@@ -16,3 +29,12 @@ version = "0.1.0"
 [[package]]
 name = "phai-wayland"
 version = "0.1.0"
+
+[[package]]
+name = "phaid"
+version = "0.1.0"
+dependencies = [
+ "phai-ipc",
+ "phai-json",
+ "phai-sys",
+]

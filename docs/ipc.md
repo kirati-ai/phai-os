@@ -1,0 +1,114 @@
+# phai-ipc: how Phai's programs talk to `phaid`
+
+Phai's own specification (docs/blueprint.md 2.2, milestone ก2). `phaid` is the one daemon of a
+Phai machine: it does the work that needs root and keeps the machine's state. Every other Phai
+program (`phai`, the admin page, later the Desktop's settings) asks it through this protocol, and
+**only the commands listed here are accepted**. The code is `crates/phai-ipc`; JSON is
+`crates/phai-json` (RFC 8259). Version 1, 2026-12-01.
+
+## 1. The socket
+
+| | |
+|---|---|
+| Path | `/run/phaid.sock` (Unix domain, `SOCK_STREAM`) |
+| Owner and mode | `root:root`, `0600`: a user who is not root cannot open it (the kernel refuses `connect`) |
+| Second check | `phaid` reads the peer's credentials (`SO_PEERCRED`) and closes the connection unless `uid` is 0 |
+| Who makes it | `phaid` at start: removes a stale file, binds, then sets the mode before `listen` |
+
+## 2. Frames
+
+Each message, both ways, is one frame:
+
+```
++----------------------+-------------------------------+
+| length: u32, big end | body: `length` bytes of UTF-8 |
++----------------------+-------------------------------+
+```
+
+- The body is one JSON object (RFC 8259), nothing before or after it but JSON whitespace.
+- `length` is at most **1 MiB** (1 048 576). A larger length, or a body that is not UTF-8 or not a
+  JSON object, is a protocol error: the side that reads it answers once with an error if it can
+  (section 4) and closes the connection.
+- A connection may carry many requests, one after the other; each request has exactly one reply,
+  in order. `phaid` closes a connection that sends nothing for 5 seconds.
+
+## 3. Requests and replies
+
+Request:
+
+```json
+{"v": 1, "id": 7, "cmd": "status", "args": {}}
+```
+
+| field | type | |
+|---|---|---|
+| `v` | number | the protocol version; must be `1` |
+| `id` | number | chosen by the asker (a whole number 0 to 2^53 - 1), sent back in the reply |
+| `cmd` | string | one of the commands in section 5 |
+| `args` | object | optional; the command's arguments. Version 1's commands take none: `{}` or absent |
+
+A field not in this table is an error (`bad-request`), so a mistyped field is never silently
+ignored.
+
+Reply, when the command worked:
+
+```json
+{"v": 1, "id": 7, "ok": true, "data": { ... }}
+```
+
+Reply, when it did not:
+
+```json
+{"v": 1, "id": 7, "ok": false, "error": {"code": "unknown-command", "message": "no command \"reboot\""}}
+```
+
+`id` is `null` in a reply when the request had no usable `id`.
+
+## 4. Error codes
+
+| code | when |
+|---|---|
+| `bad-frame` | the length is over 1 MiB, or the body is not UTF-8 |
+| `bad-json` | the body is not JSON, or not a JSON object |
+| `bad-request` | `v` is not 1, `id` or `cmd` is missing or of the wrong type, or there is a field not in section 3 |
+| `unknown-command` | `cmd` is not in the list of section 5 |
+| `bad-args` | `args` is not an object, or has an argument the command does not take |
+| `failed` | the command ran and failed; `message` says why |
+
+`message` is English, for logs and the console; programs that show it to people choose Thai words
+by `code`.
+
+## 5. Commands (version 1)
+
+| cmd | args | data |
+|---|---|---|
+| `ping` | none | `{}` |
+| `version` | none | `{"phaid": "0.1.0", "protocol": 1}` |
+| `status` | none | the machine now, below |
+
+`status` data:
+
+```json
+{
+  "hostname": "phai",
+  "os": {"name": "Phai Server 0.1.0", "id": "phai", "version": "0.1.0"},
+  "uptime_seconds": 754,
+  "memory": {"total_kib": 2030000, "available_kib": 1950000, "used_kib": 80000, "used_percent": 4},
+  "load": [0.01, 0.03, 0.0],
+  "phaid": {"version": "0.1.0", "pid": 1234, "rss_kib": 1100}
+}
+```
+
+Each new command is added to this list (with its arguments and data) before it is written, and the
+protocol version stays 1 while every change only adds a command.
+
+## 6. Tests
+
+- `phai-json`: RFC 8259's own examples, every escape, numbers at their edges, and what the RFC
+  forbids (trailing commas, leading zeros, control characters in strings, lone surrogates).
+- `phai-ipc`: frames encoded and decoded as bytes, every error code from a crafted request, and a
+  request split across reads; all on Windows, in memory.
+- On Alpine (milestone ก2's done-when, docs/blueprint.md section 4): `phai status` asks `phaid`
+  through the socket; a command outside the list is refused; a user who is not root cannot open the
+  socket; `phaid` stays under 10 MiB and the machine under 110 MiB; killing `phaid` makes OpenRC
+  start it again.
