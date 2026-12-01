@@ -88,7 +88,9 @@ else
 	echo "      total minus available (with the kernel's reserve and the CD's cache): $old_m MiB"
 	echo "      used: $m MiB; the five largest:"
 	$SSH 'ps -o rss,comm | sort -rn | head -n 5' 2>&1 | sed 's/^/        /'
-	[ "$m" -le 100 ] 2> /dev/null && pass "T10 $m MiB used (target 100)" || fail "T10 $m MiB used (target 100)"
+	# Target on the CD, whose root is in RAM: 120 MiB (docs/blueprint.md 7.1, decision 39);
+	# 100 MiB is for the installed disk on a real machine, measured at ก7.
+	[ "$m" -le 120 ] 2> /dev/null && pass "T10 $m MiB used (target 120 on the CD)" || fail "T10 $m MiB used (target 120 on the CD)"
 
 	# Milestone ก2 (docs/blueprint.md section 4), on a CD that has phaid
 	if $SSH 'command -v phaid' > /dev/null 2>&1; then
