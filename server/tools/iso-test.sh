@@ -1,6 +1,7 @@
 #!/bin/sh
 # Boots a Phai Server ISO in a VirtualBox VM of its own and checks it
-# (tests T3-T10 of server/docs/blueprint-stage1.md). Windows, Git Bash.
+# (tests T3-T10 of server/docs/blueprint-stage1.md, and milestones ก2 and ก5 of
+# docs/blueprint.md section 4 when the CD has them). Windows, Git Bash.
 #
 #   server/tools/iso-test.sh server/out/phai-server-0.1.0-x86_64-test.iso bios 2048
 #   server/tools/iso-test.sh server/out/phai-server-0.1.0-x86_64-test.iso efi 2048
@@ -9,7 +10,8 @@
 #
 # A test CD (PHAI_TEST_KEY=1) is checked over SSH. "nokey" boots a CD to give
 # away and checks that this computer's key cannot log in (T9).
-# The VM is Phai-OS-Server-Test (made here if missing, SSH at host port 2224),
+# The VM is Phai-OS-Server-Test (made here if missing, SSH at host port 2224,
+# its pages at host port 8080, a second card on VirtualBox's host-only network),
 # not Phai Suite's Phai-Server-Test. Pictures go to server/out/shots/.
 set -eu
 
@@ -19,6 +21,7 @@ root=$(cd "$server/.." && pwd)
 VB="${VBOXMANAGE:-/c/Program Files/Oracle/VirtualBox/VBoxManage.exe}"
 VM=Phai-OS-Server-Test
 PORT=2224
+WEB=8080
 KEY="$HOME/.ssh/alpine-phai_ed25519"
 SSH="ssh -i $KEY -p $PORT -o ConnectTimeout=5 -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR root@127.0.0.1"
 
@@ -44,7 +47,12 @@ if ! "$VB" showvminfo "$VM" > /dev/null 2>&1; then
 		--graphicscontroller vmsvga --vram 16 --audio-enabled off --boot1 dvd --boot2 none
 fi
 "$VB" controlvm "$VM" poweroff > /dev/null 2>&1 || true
-"$VB" modifyvm "$VM" --memory "$memory" --firmware "$firmware"
+"$VB" modifyvm "$VM" --memory "$memory" --firmware "$firmware" --nic1 nat
+# the pages through NAT, and a card on the host-only network so this computer finds NAME.local
+for rule in ssh web; do "$VB" modifyvm "$VM" --natpf1 delete $rule > /dev/null 2>&1 || true; done
+"$VB" modifyvm "$VM" --natpf1 "ssh,tcp,,$PORT,,22"
+"$VB" modifyvm "$VM" --natpf1 "web,tcp,,$WEB,,80"
+"$VB" modifyvm "$VM" --nic2 hostonly --hostonlyadapter2 "VirtualBox Host-Only Ethernet Adapter" > /dev/null 2>&1 || true
 "$VB" storageattach "$VM" --storagectl SATA --port 0 --device 0 --type dvddrive --medium "$(cygpath -w "$iso" 2> /dev/null || echo "$iso")"
 
 echo ">>> Booting $(basename "$iso") ($firmware, $memory MB)"
@@ -107,6 +115,40 @@ else
 		re=$($SSH 'a=$(pidof phaid); kill $a; sleep 3; b=$(pidof phaid); echo "$a $b"; phai ask ping' 2>&1 | tr '\n' ' ')
 		set -- $re
 		[ -n "${1:-}" ] && [ -n "${2:-}" ] && [ "$1" != "$2" ] && [ "${3:-}" = "{}" ] && pass "G2f killed (pid $1), OpenRC started it again (pid $2), it answers" || fail "G2f: $re"
+	fi
+
+	# Milestone ก5 (docs/blueprint.md section 4, docs/admin.md), on a CD whose phaid answers pages
+	if $SSH 'netstat -lnt | grep -q ":80 "' 2> /dev/null; then
+		W="http://127.0.0.1:$WEB"
+		page="$server/out/g5-page.html"
+		h=$(curl -s -D - -o "$page" "$W/phai/" | tr -d '\r')
+		echo "$h" | grep -q "^HTTP/1.1 200" && echo "$h" | grep -q "^Server: phaid" && grep -q '<html lang="th">' "$page" && grep -q 'ปกติ' "$page" && pass "G5a the status page, in Thai, from phaid" || fail "G5a: $(echo "$h" | head -n 1)"
+		p=$($SSH 'echo $(ps -o comm | grep -c php) $(netstat -lntp | grep ":80 " | grep -c phaid)' 2>&1)
+		[ "$p" = "0 1" ] && pass "G5b no PHP: phaid itself answers port 80" || fail "G5b php processes, phaid on 80: $p"
+		pin=$($SSH 'phai pin' 2>&1)
+		wrong=$(curl -s -o /dev/null -w '%{http_code} %{time_total}' -d pin=000000 "$W/phai/login")
+		case "$wrong" in "403 1."* | "403 2."*) pass "G5c a wrong PIN refused after 1 s ($wrong)" ;; *) fail "G5c wrong PIN: $wrong" ;; esac
+		c=$(curl -s -D - -o /dev/null -d "pin=$pin" "$W/phai/login" | tr -d '\r' | sed -n 's/^Set-Cookie: phai_session=\([0-9a-f]*\);.*/\1/p')
+		b=$(curl -s -o /dev/null -w '%{http_code}' -b "phai_session=$c" "$W/phai/backup")
+		[ ${#c} -eq 32 ] && [ "$b" = 200 ] && pass "G5d the PIN on the screen signs in (a 128-bit session)" || fail "G5d session '$c', backup page $b"
+		f=$(curl -s -o /dev/null -w '%{http_code}' -b "phai_session=$c" -H 'Origin: http://elsewhere.example' -d 'do=shutdown&sure=yes' "$W/phai/power")
+		[ "$f" = 403 ] && pass "G5e a form from another site is refused" || fail "G5e: $f"
+		host=$($SSH 'cat /etc/hostname' 2>&1)
+		found=$($SSH 'phai find' 2>&1)
+		echo "      $found"
+		echo "$found" | grep -q "Phai Server $host .* $host.local " && pass "G5f phai find hears the machine by mDNS" || fail "G5f: $found"
+		ip2=$($SSH 'ip link set eth1 up; udhcpc -i eth1 -n -q > /dev/null 2>&1; ip -4 addr show eth1 | sed -n "s/.*inet \([0-9.]*\).*/\1/p"' 2>&1)
+		if [ -n "$ip2" ]; then
+			# phaid looks for new addresses every 30 s
+			t=0
+			until got=$(powershell -NoProfile -Command "(Resolve-DnsName -Name $host.local -Type A -ErrorAction Stop | Select-Object -First 1).IPAddress" 2> /dev/null | tr -d '\r') && [ "$got" = "$ip2" ]; do
+				t=$((t + 1)); [ $t -lt 20 ] || break; sleep 3
+			done
+			n=$(curl -s -o /dev/null -w '%{http_code}' "http://$host.local/phai/")
+			[ "$got" = "$ip2" ] && [ "$n" = 200 ] && pass "G5g this computer opens http://$host.local/phai/ ($ip2, mDNS)" || fail "G5g $host.local is '$got', not $ip2; page $n"
+		else
+			echo "      (no host-only address: G5g skipped)"
+		fi
 	fi
 fi
 
