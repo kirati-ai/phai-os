@@ -10,7 +10,9 @@
 ## เหมือนกัน (ทำครั้งเดียว ใช้ทั้งสองรุ่น)
 
 - kernel ของ Linux บนฐาน Alpine, firmware ของเครื่องจริง, บูตได้ทั้ง BIOS และ UEFI
-- `/etc/os-release` ของไผ่ (`ID=phai`, `ID_LIKE=alpine`) ต่างกันแค่ `VARIANT_ID=server` / `desktop`
+- ชื่อของไผ่ใน `/etc/phai-release` (รูปแบบ os-release: `ID=phai`, `ID_LIKE=alpine`) ต่างกันแค่ `VARIANT_ID=server` / `desktop`
+  (`/etc/os-release` เป็นของ package `alpine-release` ไผ่ไม่แตะ)
+- แกนร่วมทั้งชุด (`phaid`, ตัวติดตั้ง, อัปเดต, หากันใน LAN, ข้อความไทย): [blueprint.md](blueprint.md) ข้อ 2.2
 - `phai-sys` และคำสั่ง `phai`
 - สคริปต์ทำแผ่น ISO (คนละ profile: `phai_server` / `phai_desktop`) และวิธีทดสอบใน VM
 - แกนของตัวติดตั้ง: แบ่งดิสก์ ลงระบบ ตั้งชื่อเครื่อง เวลาไทย

@@ -1,5 +1,5 @@
-# Phai OS: one workspace for both editions. The crates are shared; server/ and desktop/ hold what
-# belongs to one edition only (docs/editions.md).
+# Phai OS: one workspace for both editions. Every crate lives in crates/, shared or edition-only
+# (docs/blueprint.md 7.1, decision 10); server/ and desktop/ hold each edition's docs, ISO and tools.
 [workspace]
 resolver = "2"
 members = ["crates/phai-sys", "crates/phai", "crates/phai-wayland"]
@@ -9,6 +9,7 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 authors = ["Monrak Net (Kirati Kittikhun)"]
+license = "MIT"
 
 # Small programs for the ISO (phai is about 430 KB).
 [profile.release]

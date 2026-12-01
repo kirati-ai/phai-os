@@ -32,4 +32,4 @@ Run from the repository's root. The second command makes a static Linux program 
 with no C toolchain. How to run it on the Alpine VM is in [CLAUDE.md](../CLAUDE.md); the plan is
 in [docs/plan.md](docs/plan.md).
 
-© 2026 Monrak Net. The licence is not chosen yet.
+© 2026 Monrak Net. MIT licence ([LICENSE](../LICENSE)); the Phai name and logo are not covered by it.
