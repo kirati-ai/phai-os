@@ -1,0 +1,115 @@
+//! `phai-install`: Phai's installer, from the console (milestone ก3). Its first part: check an
+//! answers file, and write the planned GPT onto a disk or a disk image. Console words are English.
+
+use phai_install::{answers, gpt, plan};
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::process::ExitCode;
+
+const USAGE: &str = "\
+phai-install - Phai's installer
+
+Usage:
+  phai-install check ANSWERS     read an answers file and say what is wrong with it
+  phai-install gpt TARGET        write Phai's partition table on TARGET (a disk image file,
+                                 or a whole disk); everything on it is lost
+  phai-install --version
+";
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        ["check", file] => check(file),
+        ["gpt", target] => write_gpt(target),
+        ["--version"] | ["-V"] => {
+            println!("phai-install {}", env!("CARGO_PKG_VERSION"));
+            ExitCode::SUCCESS
+        }
+        _ => {
+            eprint!("{USAGE}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn check(file: &str) -> ExitCode {
+    let text = match std::fs::read_to_string(file) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("phai-install: {file}: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match answers::parse(&text) {
+        Ok(a) => {
+            println!("disk      {} (erased)", a.disk);
+            println!("hostname  {}", a.hostname);
+            println!("timezone  {}", a.timezone);
+            println!("boot      {:?}", a.boot);
+            println!("ssh key   {}", if a.ssh_key.is_some() { "yes" } else { "no" });
+            ExitCode::SUCCESS
+        }
+        Err(problems) => {
+            for p in problems {
+                eprintln!("phai-install: {file}: {p}");
+            }
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// 16 random bytes from the kernel.
+fn random() -> [u8; 16] {
+    let mut b = [0u8; 16];
+    if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
+        let _ = f.read_exact(&mut b);
+    }
+    b
+}
+
+/// The size of `target`: a block device's from /sys (in 512-byte sectors), a file's from its length.
+fn size_of(target: &str) -> std::io::Result<u64> {
+    let name = target.rsplit('/').next().unwrap_or(target);
+    if target.starts_with("/dev/") {
+        let s = std::fs::read_to_string(format!("/sys/class/block/{name}/size"))?;
+        return s.trim().parse::<u64>().map(|n| n * 512).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e));
+    }
+    Ok(std::fs::metadata(target)?.len())
+}
+
+fn write_gpt(target: &str) -> ExitCode {
+    let fail = |e: &dyn std::fmt::Display| {
+        eprintln!("phai-install: {target}: {e}");
+        ExitCode::FAILURE
+    };
+    let bytes = match size_of(target) {
+        Ok(b) => b,
+        Err(e) => return fail(&e),
+    };
+    if random() == [0; 16] {
+        return fail(&"no random bytes from /dev/urandom");
+    }
+    let (disk, parts) = match plan(bytes, random) {
+        Ok(p) => p,
+        Err(e) => return fail(&e),
+    };
+    let blocks = bytes / gpt::BLOCK;
+    let w = match gpt::write(blocks, disk, &parts, &[]) {
+        Ok(w) => w,
+        Err(e) => return fail(&format!("{e:?}")),
+    };
+    let result = (|| -> std::io::Result<()> {
+        let mut f = std::fs::OpenOptions::new().write(true).open(target)?;
+        f.write_all(&w.start)?;
+        f.seek(SeekFrom::Start(w.end_lba * gpt::BLOCK))?;
+        f.write_all(&w.end)?;
+        f.sync_all()
+    })();
+    if let Err(e) = result {
+        return fail(&e);
+    }
+    println!("disk {} ({} MiB) {}", target, bytes / (1024 * 1024), disk.to_text());
+    for (i, p) in parts.iter().enumerate() {
+        println!("  {} {:<10} {:>10} .. {:>10}  {:>7} MiB  {}", i + 1, p.name, p.first_lba, p.last_lba, (p.last_lba - p.first_lba + 1) * gpt::BLOCK / (1024 * 1024), p.unique_guid.to_text());
+    }
+    ExitCode::SUCCESS
+}

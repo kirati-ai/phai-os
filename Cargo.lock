@@ -11,6 +11,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "phai-install"
+version = "0.1.0"
+
+[[package]]
 name = "phai-ipc"
 version = "0.1.0"
 dependencies = [
