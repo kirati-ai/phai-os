@@ -1,19 +1,21 @@
 #!/bin/sh
 # Boots a Phai Server ISO in a VirtualBox VM of its own and checks it
-# (tests T3-T10 of docs/blueprint-stage1.md). Windows, Git Bash.
+# (tests T3-T10 of server/docs/blueprint-stage1.md). Windows, Git Bash.
 #
-#   tools/iso-test.sh out/phai-server-0.1.0-x86_64-test.iso bios 2048
-#   tools/iso-test.sh out/phai-server-0.1.0-x86_64-test.iso efi 2048
-#   tools/iso-test.sh out/phai-server-0.1.0-x86_64-test.iso bios 1024
-#   tools/iso-test.sh out/phai-server-0.1.0-x86_64.iso bios 2048 nokey
+#   server/tools/iso-test.sh server/out/phai-server-0.1.0-x86_64-test.iso bios 2048
+#   server/tools/iso-test.sh server/out/phai-server-0.1.0-x86_64-test.iso efi 2048
+#   server/tools/iso-test.sh server/out/phai-server-0.1.0-x86_64-test.iso bios 1024
+#   server/tools/iso-test.sh server/out/phai-server-0.1.0-x86_64.iso bios 2048 nokey
 #
 # A test CD (PHAI_TEST_KEY=1) is checked over SSH. "nokey" boots a CD to give
 # away and checks that this computer's key cannot log in (T9).
 # The VM is Phai-OS-Server-Test (made here if missing, SSH at host port 2224),
-# not Phai Suite's Phai-Server-Test. Pictures go to out/shots/.
+# not Phai Suite's Phai-Server-Test. Pictures go to server/out/shots/.
 set -eu
 
-root=$(cd "$(dirname "$0")/.." && pwd)
+# server/ (iso/, out/) and the workspace root above it (Cargo.toml, target/)
+server=$(cd "$(dirname "$0")/.." && pwd)
+root=$(cd "$server/.." && pwd)
 VB="${VBOXMANAGE:-/c/Program Files/Oracle/VirtualBox/VBoxManage.exe}"
 VM=Phai-OS-Server-Test
 PORT=2224
@@ -27,7 +29,7 @@ mode=${4:-key}
 case "$iso" in /*|?:*) ;; *) iso="$PWD/$iso" ;; esac
 [ -f "$iso" ] || { echo "iso-test: no file $iso" >&2; exit 1; }
 version=$(sed -n '/^\[workspace.package\]/,/^\[/ s/^version *= *"\(.*\)"/\1/p' "$root/Cargo.toml")
-shots="$root/out/shots"
+shots="$server/out/shots"
 mkdir -p "$shots"
 tag="$firmware-$memory-$mode"
 fails=0
@@ -86,7 +88,7 @@ else
 fi
 
 "$VB" controlvm "$VM" screenshotpng "$(cygpath -w "$shots/$tag.png" 2> /dev/null || echo "$shots/$tag.png")" > /dev/null 2>&1 &&
-	echo "      picture: out/shots/$tag.png (T3/T4: the logo and Phai Server $version)"
+	echo "      picture: server/out/shots/$tag.png (T3/T4: the logo and Phai Server $version)"
 "$VB" controlvm "$VM" poweroff > /dev/null 2>&1 || true
 echo ">>> $fails failed"
 [ $fails -eq 0 ]

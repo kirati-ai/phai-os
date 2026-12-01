@@ -6,7 +6,7 @@
 **Phai OS, server edition.** An office server on one ISO: it installs itself with no internet and is
 run from a Thai web page or a phone. The Linux kernel on Alpine, with everything of Phai's own in Rust.
 
-Its sibling is [Phai Desktop](../phai-desktop). Phai Suite is a different thing: the bundle of a
+Its sibling is [Phai Desktop](../desktop), in the same repository, phai-os. Phai Suite is a different thing: the bundle of a
 server and all of Phai's programs (Phai ERP, Phai Desk and the rest), installed in one go.
 
 ## ตอนนี้ทำอะไรได้ / What works now
@@ -28,7 +28,8 @@ cargo test --offline
 cargo build --offline --release --target x86_64-unknown-linux-musl
 ```
 
-The second command makes a static Linux program on Windows, with no C toolchain. How to run it on
-the Alpine VM is in [CLAUDE.md](CLAUDE.md); the plan is in [docs/plan.md](docs/plan.md).
+Run from the repository's root. The second command makes a static Linux program on Windows,
+with no C toolchain. How to run it on the Alpine VM is in [CLAUDE.md](../CLAUDE.md); the plan is
+in [docs/plan.md](docs/plan.md).
 
 © 2026 Monrak Net. The licence is not chosen yet.

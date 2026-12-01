@@ -1,16 +1,18 @@
 #!/bin/sh
 # Builds the Phai Server ISO from Windows (Git Bash), in one command:
 # builds phai for Alpine, sends iso/ to the Alpine-Phai VM, runs build-iso.sh
-# there and brings the ISO back to out/.
+# there and brings the ISO back to server/out/.
 #
-#   tools/iso-build.sh                  # a CD to give away
-#   PHAI_TEST_KEY=1 tools/iso-build.sh  # a test CD: this computer's key may
-#                                       # log in as root (tools/iso-test.sh)
+#   server/tools/iso-build.sh                  # a CD to give away
+#   PHAI_TEST_KEY=1 server/tools/iso-build.sh  # a test CD: this computer's key may
+#                                              # log in as root (server/tools/iso-test.sh)
 #
 # The VM is started if it is off, and powered off again afterwards.
 set -eu
 
-root=$(cd "$(dirname "$0")/.." && pwd)
+# server/ (iso/, out/) and the workspace root above it (Cargo.toml, target/)
+server=$(cd "$(dirname "$0")/.." && pwd)
+root=$(cd "$server/.." && pwd)
 VB="${VBOXMANAGE:-/c/Program Files/Oracle/VirtualBox/VBoxManage.exe}"
 VM=Alpine-Phai
 KEY="$HOME/.ssh/alpine-phai_ed25519"
@@ -30,10 +32,10 @@ echo ">>> Phai Server $version${test_build:+ (TEST build)}"
 
 echo ">>> Building phai for Alpine (musl)"
 cargo build --offline --release --target x86_64-unknown-linux-musl --manifest-path "$root/Cargo.toml"
-cp "$root/target/x86_64-unknown-linux-musl/release/phai" "$root/iso/overlay/usr/local/bin/phai"
-printf '%s\n' "$version" > "$root/iso/VERSION"
-rm -f "$root/iso/test-key.pub"
-[ -n "$test_build" ] && cp "$KEY.pub" "$root/iso/test-key.pub"
+cp "$root/target/x86_64-unknown-linux-musl/release/phai" "$server/iso/overlay/usr/local/bin/phai"
+printf '%s\n' "$version" > "$server/iso/VERSION"
+rm -f "$server/iso/test-key.pub"
+[ -n "$test_build" ] && cp "$KEY.pub" "$server/iso/test-key.pub"
 
 started=
 if ! "$VB" list runningvms | grep -q "\"$VM\""; then
@@ -49,18 +51,18 @@ done
 
 echo ">>> Sending iso/ to $VM"
 $SSH 'rm -rf /root/phai-server && mkdir -p /root/phai-server'
-tar -C "$root" --exclude=iso/out -cf - iso | $SSH 'tar -C /root/phai-server -xf -'
+tar -C "$server" --exclude=iso/out -cf - iso | $SSH 'tar -C /root/phai-server -xf -'
 
-mkdir -p "$root/out"
+mkdir -p "$server/out"
 start=$(date +%s)
-$SSH 'sh /root/phai-server/iso/build-iso.sh' 2>&1 | tee "$root/out/build.log"
-[ "$(tail -n 1 "$root/out/build.log" | cut -c1-12)" = ">>> Done: /r" ] || die "the build failed: see out/build.log"
+$SSH 'sh /root/phai-server/iso/build-iso.sh' 2>&1 | tee "$server/out/build.log"
+[ "$(tail -n 1 "$server/out/build.log" | cut -c1-12)" = ">>> Done: /r" ] || die "the build failed: see server/out/build.log"
 took=$(( $(date +%s) - start ))
 
 name="phai-server-$version-x86_64"
-dest="$root/out/$name${test_build:+-test}.iso"
+dest="$server/out/$name${test_build:+-test}.iso"
 scp -i "$KEY" -P 2222 -o BatchMode=yes "root@127.0.0.1:/root/phai-server/iso/out/$name.iso" "$dest"
-rm -f "$root/iso/test-key.pub"
+rm -f "$server/iso/test-key.pub"
 
 if [ -n "$started" ]; then
 	echo ">>> Powering off $VM"

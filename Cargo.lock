@@ -3,5 +3,16 @@
 version = 4
 
 [[package]]
+name = "phai"
+version = "0.1.0"
+dependencies = [
+ "phai-sys",
+]
+
+[[package]]
+name = "phai-sys"
+version = "0.1.0"
+
+[[package]]
 name = "phai-wayland"
 version = "0.1.0"

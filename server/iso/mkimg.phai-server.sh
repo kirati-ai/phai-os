@@ -2,7 +2,7 @@
 # Phai's own parts, every package on the CD so it boots without internet.
 # build-iso.sh copies this file next to Alpine's mkimage.sh.
 # Phai Suite's mkimg.phai.sh was the model; this one has no web stack and no
-# graphics (stage 1 of docs/blueprint-stage1.md).
+# graphics (stage 1 of server/docs/blueprint-stage1.md).
 
 profile_phai_server() {
 	profile_standard

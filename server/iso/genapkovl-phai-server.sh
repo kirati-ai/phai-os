@@ -90,7 +90,7 @@ makefile root:root 0644 "$tmp"/etc/timezone <<EOF
 Asia/Bangkok
 EOF
 
-# A test build only (PHAI_TEST_KEY=1 in tools/iso-build.sh): this computer's
+# A test build only (PHAI_TEST_KEY=1 in server/tools/iso-build.sh): this computer's
 # key may log in as root, so the tests can reach the live CD. A CD to give
 # away is built without it, and test T9 checks that it has none.
 if [ -s "$PHAI_SRC"/test-key.pub ]; then

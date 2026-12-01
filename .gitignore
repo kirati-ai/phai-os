@@ -1,0 +1,12 @@
+/target
+# Agents' worktrees and local tool settings
+/.claude/
+# Test machines' passwords never go into git
+passwords.txt
+# What server/tools/iso-build.sh makes or brings back
+/server/out/
+/server/iso/out/
+/server/iso/VERSION
+/server/iso/test-key.pub
+/server/iso/overlay/usr/local/bin/phai
+/server/out-build-*.txt

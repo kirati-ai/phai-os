@@ -5,7 +5,7 @@
 #   sh build-iso.sh                 # x86_64
 #   ARCH=aarch64 sh build-iso.sh    # aarch64 (stage 6; not tested yet)
 #
-# tools/iso-build.sh on Windows runs this for you: it puts the phai program in
+# server/tools/iso-build.sh on Windows runs this for you: it puts the phai program in
 # overlay/usr/local/bin/ and the version in VERSION first.
 # Output: iso/out/phai-server-<version>-<arch>.iso
 # Phai Suite's build-iso.sh was the model, without its web stack and editions.
@@ -34,8 +34,8 @@ case "$(cat /etc/alpine-release)" in
 3.24.*) ;;
 *) die "build on Alpine 3.24, this is $(cat /etc/alpine-release)" ;;
 esac
-[ -s "$here/VERSION" ] || die "missing $here/VERSION (tools/iso-build.sh writes it)"
-[ -s "$here/overlay/usr/local/bin/phai" ] || die "missing overlay/usr/local/bin/phai (tools/iso-build.sh puts it there)"
+[ -s "$here/VERSION" ] || die "missing $here/VERSION (server/tools/iso-build.sh writes it)"
+[ -s "$here/overlay/usr/local/bin/phai" ] || die "missing overlay/usr/local/bin/phai (server/tools/iso-build.sh puts it there)"
 PHAI_VERSION=$(tr -d ' \r\n' < "$here/VERSION")
 
 echo ">>> Installing build tools"

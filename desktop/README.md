@@ -6,12 +6,12 @@
 **Phai OS, desktop edition.** A computer for homes, schools and offices leaving Windows. Thai
 first. The Linux kernel on Alpine; the display server, desktop and basic apps are Phai's own, in Rust.
 
-Its sibling is [Phai Server](../phai-server).
+Its sibling is [Phai Server](../server), in the same repository, phai-os.
 
 ## ตอนนี้ทำอะไรได้ / What works now
 
 The first piece of Phai's own display server: Wayland's wire format, written from the
-specification, with tests (`crates/phai-wayland`). Nothing draws on a screen yet; the stages are
+specification, with tests (`crates/phai-wayland` at the repository's root). Nothing draws on a screen yet; the stages are
 in [docs/plan.md](docs/plan.md).
 
 ## Build

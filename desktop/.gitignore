@@ -1,5 +1,0 @@
-/target
-# Agents' worktrees and local tool settings
-/.claude/
-# Test machines' passwords never go into git
-passwords.txt
