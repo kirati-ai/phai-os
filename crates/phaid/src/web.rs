@@ -129,7 +129,17 @@ impl Work for Machine {
         std::fs::write(ANSWERS, answers).map_err(|e| format!("{ANSWERS}: {e}"))?;
         let log = std::fs::File::create(INSTALL_LOG).map_err(|e| format!("{INSTALL_LOG}: {e}"))?;
         let err = log.try_clone().map_err(|e| e.to_string())?;
-        let child = Command::new("phai-install").args(["disk", ANSWERS]).stdin(Stdio::null()).stdout(log).stderr(err).spawn().map_err(|e| format!("phai-install: {e}"))?;
+        // beside phaid itself (/usr/local/bin), with a PATH that has every tool it runs, whatever
+        // PATH the service manager gave phaid
+        let program = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("phai-install"))).filter(|p| p.exists()).unwrap_or_else(|| "/usr/local/bin/phai-install".into());
+        let child = Command::new(&program)
+            .args(["disk", ANSWERS])
+            .env("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
+            .stdin(Stdio::null())
+            .stdout(log)
+            .stderr(err)
+            .spawn()
+            .map_err(|e| format!("{}: {e}", program.display()))?;
         eprintln!("phaid: installing to {disk} as {hostname} from the admin page (pid {})", child.id());
         *slot = Some(child);
         *self.ended.lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -158,7 +168,7 @@ impl Work for Machine {
         };
         eprintln!("phaid: {cmd} from the admin page");
         // a moment first, so the page saying so reaches the phone
-        Command::new("sh").args(["-c", &format!("sleep 2; {cmd}")]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(|_| ()).map_err(|e| e.to_string())
+        Command::new("/bin/sh").args(["-c", &format!("sleep 2; {cmd}")]).env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(|_| ()).map_err(|e| e.to_string())
     }
 
     fn random(&self) -> [u8; 16] {

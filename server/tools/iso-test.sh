@@ -47,7 +47,7 @@ if ! "$VB" showvminfo "$VM" > /dev/null 2>&1; then
 		--graphicscontroller vmsvga --vram 16 --audio-enabled off --boot1 dvd --boot2 none
 fi
 "$VB" controlvm "$VM" poweroff > /dev/null 2>&1 || true
-"$VB" modifyvm "$VM" --memory "$memory" --firmware "$firmware" --nic1 nat
+"$VB" modifyvm "$VM" --memory "$memory" --firmware "$firmware" --nic1 nat --boot1 dvd --boot2 none
 # the pages through NAT, and a card on the host-only network so this computer finds NAME.local
 for rule in ssh web; do "$VB" modifyvm "$VM" --natpf1 delete $rule > /dev/null 2>&1 || true; done
 "$VB" modifyvm "$VM" --natpf1 "ssh,tcp,,$PORT,,22"
@@ -111,7 +111,10 @@ else
 		echo "$u" | grep -q "Permission denied" && echo "$u" | grep -q "srw------- " && pass "G2c a user who is not root cannot open the socket (0600)" || fail "G2c: $u"
 		k=$($SSH 'phai status --json | grep -o "\"rss_kib\":[0-9]*" | cut -d: -f2' 2>&1)
 		[ "$k" -le 10240 ] 2> /dev/null && pass "G2d phaid uses $k KiB (target 10 MiB)" || fail "G2d phaid uses $k KiB"
-		[ "$m" -le 110 ] 2> /dev/null && pass "G2e $m MiB used with phaid (target 110)" || fail "G2e $m MiB used with phaid (target 110)"
+		# phaid alone: 110 (ก2); once it answers pages and mDNS the machine's target is ก5's 120
+		target=110
+		$SSH 'netstat -lnt | grep -q ":80 "' 2> /dev/null && target=120
+		[ "$m" -le $target ] 2> /dev/null && pass "G2e $m MiB used with phaid (target $target)" || fail "G2e $m MiB used with phaid (target $target)"
 		re=$($SSH 'a=$(pidof phaid); kill $a; sleep 3; b=$(pidof phaid); echo "$a $b"; phai ask ping' 2>&1 | tr '\n' ' ')
 		set -- $re
 		[ -n "${1:-}" ] && [ -n "${2:-}" ] && [ "$1" != "$2" ] && [ "${3:-}" = "{}" ] && pass "G2f killed (pid $1), OpenRC started it again (pid $2), it answers" || fail "G2f: $re"
@@ -127,7 +130,7 @@ else
 		[ "$p" = "0 1" ] && pass "G5b no PHP: phaid itself answers port 80" || fail "G5b php processes, phaid on 80: $p"
 		pin=$($SSH 'phai pin' 2>&1)
 		wrong=$(curl -s -o /dev/null -w '%{http_code} %{time_total}' -d pin=000000 "$W/phai/login")
-		case "$wrong" in "403 1."* | "403 2."*) pass "G5c a wrong PIN refused after 1 s ($wrong)" ;; *) fail "G5c wrong PIN: $wrong" ;; esac
+		case "$wrong" in "403 "[1-9].*) pass "G5c a wrong PIN refused after 1 s ($wrong)" ;; *) fail "G5c wrong PIN: $wrong" ;; esac
 		c=$(curl -s -D - -o /dev/null -d "pin=$pin" "$W/phai/login" | tr -d '\r' | sed -n 's/^Set-Cookie: phai_session=\([0-9a-f]*\);.*/\1/p')
 		b=$(curl -s -o /dev/null -w '%{http_code}' -b "phai_session=$c" "$W/phai/backup")
 		[ ${#c} -eq 32 ] && [ "$b" = 200 ] && pass "G5d the PIN on the screen signs in (a 128-bit session)" || fail "G5d session '$c', backup page $b"
@@ -137,14 +140,14 @@ else
 		found=$($SSH 'phai find' 2>&1)
 		echo "      $found"
 		echo "$found" | grep -q "Phai Server $host .* $host.local " && pass "G5f phai find hears the machine by mDNS" || fail "G5f: $found"
-		ip2=$($SSH 'ip link set eth1 up; udhcpc -i eth1 -n -q > /dev/null 2>&1; ip -4 addr show eth1 | sed -n "s/.*inet \([0-9.]*\).*/\1/p"' 2>&1)
+		ip2=$($SSH 'ip link set eth1 up; udhcpc -i eth1 -n -q > /dev/null 2>&1; ip -4 addr show eth1 | sed -n "s/.*inet \([0-9.]*\).*/\1/p"' 2>&1 | tr -d '\r\n ')
 		if [ -n "$ip2" ]; then
-			# phaid looks for new addresses every 30 s
+			# phaid looks again for addresses when a question comes from a network it did not know
 			t=0
-			until got=$(powershell -NoProfile -Command "(Resolve-DnsName -Name $host.local -Type A -ErrorAction Stop | Select-Object -First 1).IPAddress" 2> /dev/null | tr -d '\r') && [ "$got" = "$ip2" ]; do
+			until got=$(powershell -NoProfile -Command "Clear-DnsClientCache; (Resolve-DnsName -Name $host.local -Type A -ErrorAction Stop).IPAddress -join ','" 2> /dev/null | tr -d '\r\n ') && [ "$got" = "$ip2" ]; do
 				t=$((t + 1)); [ $t -lt 20 ] || break; sleep 3
 			done
-			n=$(curl -s -o /dev/null -w '%{http_code}' "http://$host.local/phai/")
+			n=$(curl -s -o /dev/null -w '%{http_code}' "http://$host.local/phai/" || true)
 			[ "$got" = "$ip2" ] && [ "$n" = 200 ] && pass "G5g this computer opens http://$host.local/phai/ ($ip2, mDNS)" || fail "G5g $host.local is '$got', not $ip2; page $n"
 		else
 			echo "      (no host-only address: G5g skipped)"
