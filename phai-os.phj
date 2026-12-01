@@ -1,0 +1,6 @@
+# Phai Studio project: double-click to open it in Phai Studio (docs/phaiproject.md in phai-studio).
+name = "Phai OS"
+about = "ระบบปฏิบัติการของ Phai (Alpine + Rust) สองรุ่น: Phai Server และ Phai Desktop"
+cargo = "Cargo.toml"
+open = "crates/phai/src/main.rs"
+repository = "https://github.com/kirati-ai/phai-os"
