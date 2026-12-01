@@ -1,0 +1,34 @@
+# Phai Server
+
+**ระบบปฏิบัติการไผ่ รุ่นเซิร์ฟเวอร์** เซิร์ฟเวอร์สำนักงานสำเร็จรูป บูตจากแผ่นเดียว ติดตั้งเองได้โดยไม่ต้องมีอินเทอร์เน็ต
+ดูแลผ่านหน้าเว็บภาษาไทยหรือมือถือ ใช้ kernel ของ Linux บนฐาน Alpine และส่วนของไผ่เองทั้งหมดเขียนด้วย Rust
+
+**Phai OS, server edition.** An office server on one ISO: it installs itself with no internet and is
+run from a Thai web page or a phone. The Linux kernel on Alpine, with everything of Phai's own in Rust.
+
+Its sibling is [Phai Desktop](../phai-desktop). Phai Suite is a different thing: the bundle of a
+server and all of Phai's programs (Phai ERP, Phai Desk and the rest), installed in one go.
+
+## ตอนนี้ทำอะไรได้ / What works now
+
+```
+$ phai status
+Machine   alpine-phai (Alpine Linux v3.24)
+Up        less than a minute
+Memory    332 of 971 MiB used (34%)
+Load      0.75 0.16 0.05
+```
+
+`phai status --th` ให้ภาษาไทย สำหรับหน้าจอที่วาดอักษรไทยได้
+
+## Build
+
+```
+cargo test --offline
+cargo build --offline --release --target x86_64-unknown-linux-musl
+```
+
+The second command makes a static Linux program on Windows, with no C toolchain. How to run it on
+the Alpine VM is in [CLAUDE.md](CLAUDE.md); the plan is in [docs/plan.md](docs/plan.md).
+
+© 2026 Monrak Net. The licence is not chosen yet.
