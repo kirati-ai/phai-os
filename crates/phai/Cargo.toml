@@ -11,3 +11,7 @@ license.workspace = true
 phai-sys = { path = "../phai-sys" }
 phai-ipc = { path = "../phai-ipc" }
 phai-json = { path = "../phai-json" }
+phai-qr = { path = "../phai-qr" }
+
+[target.'cfg(unix)'.dependencies]
+phai-discover = { path = "../phai-discover" }

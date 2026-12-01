@@ -6,8 +6,19 @@ version = 4
 name = "phai"
 version = "0.1.0"
 dependencies = [
+ "phai-discover",
  "phai-ipc",
  "phai-json",
+ "phai-qr",
+ "phai-sys",
+]
+
+[[package]]
+name = "phai-admin"
+version = "0.1.0"
+dependencies = [
+ "phai-http",
+ "phai-qr",
  "phai-sys",
 ]
 
@@ -21,6 +32,14 @@ dependencies = [
 
 [[package]]
 name = "phai-crypto"
+version = "0.1.0"
+
+[[package]]
+name = "phai-discover"
+version = "0.1.0"
+
+[[package]]
+name = "phai-http"
 version = "0.1.0"
 
 [[package]]
@@ -40,6 +59,10 @@ name = "phai-json"
 version = "0.1.0"
 
 [[package]]
+name = "phai-qr"
+version = "0.1.0"
+
+[[package]]
 name = "phai-sys"
 version = "0.1.0"
 
@@ -55,7 +78,10 @@ version = "0.1.0"
 name = "phaid"
 version = "0.1.0"
 dependencies = [
+ "phai-admin",
  "phai-backup",
+ "phai-discover",
+ "phai-http",
  "phai-ipc",
  "phai-json",
  "phai-sys",

@@ -1,0 +1,275 @@
+//! `phaid`'s web part (docs/admin.md): the admin pages over HTTP and the machine's name on the LAN
+//! (mDNS). The pages and their rules are `phai-admin`; this is the work behind them on a real
+//! machine and the sockets.
+
+use phai_admin::{Admin, BackupDone, BackupFile, Disk, Power, Progress, Status, Work};
+use std::io::{self, BufReader, Read};
+use std::net::{TcpListener, TcpStream};
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+const RUN: &str = "/run/phai";
+const PIN_FILE: &str = "/run/phai/pin";
+const ANSWERS: &str = "/run/phai/answers.txt";
+const INSTALL_LOG: &str = "/run/phai/install.log";
+/// docs/admin.md 4.
+const MAX_CONNECTIONS: usize = 32;
+const REQUEST_SECONDS: u64 = 10;
+
+fn random16() -> [u8; 16] {
+    let mut b = [0u8; 16];
+    if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
+        let _ = f.read_exact(&mut b);
+    }
+    b
+}
+
+/// This boot's PIN: the one in `/run/phai/pin` if `phaid` made it earlier this boot, or a new one
+/// written there (root, 0600) for the login screen (docs/admin.md 3).
+pub fn boot_pin() -> String {
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    if let Ok(p) = std::fs::read_to_string(PIN_FILE) {
+        let p = p.trim();
+        if p.len() == 6 && p.bytes().all(|b| b.is_ascii_digit()) {
+            return p.to_string();
+        }
+    }
+    let pin = phai_admin::new_pin(random16());
+    let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(RUN);
+    let written = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(PIN_FILE).and_then(|mut f| io::Write::write_all(&mut f, format!("{pin}\n").as_bytes()));
+    if let Err(e) = written {
+        eprintln!("phaid: {PIN_FILE}: {e}");
+    }
+    pin
+}
+
+/// The work behind the pages on this machine.
+pub struct Machine {
+    install: Mutex<Option<Child>>,
+    /// How the last install ended, once it has.
+    ended: Mutex<Option<bool>>,
+}
+
+impl Machine {
+    pub fn new() -> Machine {
+        Machine { install: Mutex::new(None), ended: Mutex::new(None) }
+    }
+}
+
+fn installed_on() -> Option<String> {
+    let t = std::fs::read_to_string("/etc/phai/installed").ok()?;
+    Some(phai_sys::parse_status(&t).get("disk").cloned().unwrap_or_default())
+}
+
+impl Work for Machine {
+    fn status(&self) -> Result<Status, String> {
+        let m = phai_sys::Machine::read().map_err(|e| e.to_string())?;
+        let me = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+        Ok(Status { machine: m, phaid_rss_kib: crate::daemon_now(&me).rss_kib, installed_on: installed_on() })
+    }
+
+    fn backups(&self) -> Vec<BackupFile> {
+        let mut out: Vec<(std::time::SystemTime, BackupFile)> = Vec::new();
+        if let Ok(dir) = std::fs::read_dir(phai_backup::DEFAULT_DEST) {
+            for e in dir.flatten() {
+                let name = e.file_name().to_string_lossy().into_owned();
+                let Ok(meta) = e.metadata() else { continue };
+                if name.starts_with("phai-backup-") && name.ends_with(".tar") && meta.is_file() {
+                    out.push((meta.modified().unwrap_or(std::time::UNIX_EPOCH), BackupFile { name, bytes: meta.len() }));
+                }
+            }
+        }
+        out.sort_by(|a, b| b.0.cmp(&a.0));
+        out.into_iter().map(|(_, f)| f).collect()
+    }
+
+    fn backup(&self) -> Result<BackupDone, String> {
+        let Ok(_one) = crate::BUSY.try_lock() else { return Err("busy: a backup or restore is already running".into()) };
+        let started = Instant::now();
+        let r = phai_backup::backup(&phai_backup::Options::machine(phai_backup::DEFAULT_DEST)).map_err(|e| e.to_string())?;
+        Ok(BackupDone { name: r.file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), files: r.files, bytes: r.bytes, ms: started.elapsed().as_millis() as u64 })
+    }
+
+    fn disks(&self) -> Vec<Disk> {
+        let mut out = Vec::new();
+        let Ok(dir) = std::fs::read_dir("/sys/block") else { return out };
+        for e in dir.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if ["loop", "ram", "sr", "zram", "dm-", "fd"].iter().any(|p| name.starts_with(p)) {
+                continue;
+            }
+            let sectors: u64 = std::fs::read_to_string(e.path().join("size")).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
+            if sectors == 0 {
+                continue;
+            }
+            let model = std::fs::read_to_string(e.path().join("device/model")).unwrap_or_default().trim().to_string();
+            out.push(Disk { path: format!("/dev/{name}"), bytes: sectors * 512, model });
+        }
+        out.sort_by(|a, b| a.path.cmp(&b.path));
+        out
+    }
+
+    fn start_install(&self, disk: &str, hostname: &str) -> Result<(), String> {
+        let mut slot = self.install.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(c) = slot.as_mut() {
+            if c.try_wait().map_err(|e| e.to_string())?.is_none() {
+                return Err("busy: an install is running".into());
+            }
+        }
+        // The keys that open this CD keep opening the installed disk.
+        let key = std::fs::read_to_string("/root/.ssh/authorized_keys").ok().and_then(|k| k.lines().find(|l| l.starts_with("ssh-")).map(str::to_string));
+        let mut answers = format!("# made by the admin page\ndisk = {disk}\nerase = yes\nhostname = {hostname}\n");
+        if let Some(k) = key {
+            answers += &format!("ssh_key = {k}\n");
+        }
+        std::fs::create_dir_all(RUN).map_err(|e| format!("{RUN}: {e}"))?;
+        std::fs::write(ANSWERS, answers).map_err(|e| format!("{ANSWERS}: {e}"))?;
+        let log = std::fs::File::create(INSTALL_LOG).map_err(|e| format!("{INSTALL_LOG}: {e}"))?;
+        let err = log.try_clone().map_err(|e| e.to_string())?;
+        let child = Command::new("phai-install").args(["disk", ANSWERS]).stdin(Stdio::null()).stdout(log).stderr(err).spawn().map_err(|e| format!("phai-install: {e}"))?;
+        eprintln!("phaid: installing to {disk} as {hostname} from the admin page (pid {})", child.id());
+        *slot = Some(child);
+        *self.ended.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        Ok(())
+    }
+
+    fn install_progress(&self) -> Option<Progress> {
+        let mut slot = self.install.lock().unwrap_or_else(|e| e.into_inner());
+        let mut ended = self.ended.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(c) = slot.as_mut() {
+            if let Ok(Some(st)) = c.try_wait() {
+                *ended = Some(st.success());
+                *slot = None;
+            }
+        } else if ended.is_none() {
+            return None;
+        }
+        let text = std::fs::read_to_string(INSTALL_LOG).unwrap_or_default();
+        Some(phai_admin::parse_install_log(&text, *ended))
+    }
+
+    fn power(&self, what: Power) -> Result<(), String> {
+        let cmd = match what {
+            Power::Restart => "reboot",
+            Power::ShutDown => "poweroff",
+        };
+        eprintln!("phaid: {cmd} from the admin page");
+        // a moment first, so the page saying so reaches the phone
+        Command::new("sh").args(["-c", &format!("sleep 2; {cmd}")]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(|_| ()).map_err(|e| e.to_string())
+    }
+
+    fn random(&self) -> [u8; 16] {
+        random16()
+    }
+
+    fn pause(&self, d: Duration) {
+        std::thread::sleep(d);
+    }
+
+    fn log(&self, line: &str) {
+        eprintln!("{line}");
+    }
+}
+
+/// A reader that fails once its connection has had `REQUEST_SECONDS` in all, so a request sent a
+/// byte at a time cannot hold a connection open for long.
+struct Deadline<R> {
+    inner: R,
+    until: Instant,
+}
+
+impl<R: Read> Read for Deadline<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if Instant::now() > self.until {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "the request took too long"));
+        }
+        self.inner.read(buf)
+    }
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+fn answer(s: TcpStream, admin: &Admin<Machine>) {
+    let _ = s.set_read_timeout(Some(Duration::from_secs(REQUEST_SECONDS)));
+    let _ = s.set_write_timeout(Some(Duration::from_secs(REQUEST_SECONDS)));
+    let Ok(read_half) = s.try_clone() else { return };
+    let mut r = BufReader::new(Deadline { inner: read_half, until: Instant::now() + Duration::from_secs(REQUEST_SECONDS) });
+    let mut w = s;
+    match phai_http::read_request(&mut r, &phai_http::Limits::default()) {
+        Ok(Some(req)) => {
+            let res = admin.handle(&req, now());
+            let _ = res.write_to(&mut w, now(), req.method == "HEAD");
+        }
+        Ok(None) => {}
+        Err(e) => {
+            if let Some(res) = phai_http::error_response(&e) {
+                let _ = res.write_to(&mut w, now(), false);
+            }
+        }
+    }
+    let _ = w.shutdown(std::net::Shutdown::Both);
+}
+
+/// The admin pages on `addr` until the process ends: a thread per connection, at most 32 at once.
+pub fn serve_http(addr: &str, admin: Arc<Admin<Machine>>) -> io::Result<()> {
+    let l = TcpListener::bind(addr)?;
+    eprintln!("phaid: admin pages on http://{addr}/phai/");
+    let active = Arc::new(AtomicUsize::new(0));
+    loop {
+        while active.load(Ordering::SeqCst) >= MAX_CONNECTIONS {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let s = match l.accept() {
+            Ok((s, _)) => s,
+            Err(e) => {
+                eprintln!("phaid: accept on {addr}: {e}");
+                std::thread::sleep(Duration::from_millis(100));
+                continue;
+            }
+        };
+        active.fetch_add(1, Ordering::SeqCst);
+        let (a, n) = (admin.clone(), active.clone());
+        let spawned = std::thread::Builder::new().stack_size(256 << 10).spawn(move || {
+            answer(s, &a);
+            n.fetch_sub(1, Ordering::SeqCst);
+        });
+        if spawned.is_err() {
+            active.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+}
+
+/// Answers for this machine's name on the LAN until the process ends; tried again every 30 s if
+/// the port cannot be had.
+pub fn serve_mdns(port: u16) {
+    loop {
+        let host = std::fs::read_to_string("/etc/hostname").ok().map(|h| h.trim().to_string()).filter(|h| !h.is_empty()).unwrap_or_else(|| "phai".into());
+        let me = phai_discover::Responder::phai_server(&host, port, env!("CARGO_PKG_VERSION"));
+        if let Err(e) = phai_discover::net::serve(me) {
+            eprintln!("phaid: mDNS on UDP 5353: {e}; trying again in 30 s");
+        }
+        std::thread::sleep(Duration::from_secs(30));
+    }
+}
+
+/// Starts the web part on threads of its own: `http` is `ADDR:PORT`, or `None` for none.
+pub fn start(http: Option<&str>, mdns: bool) {
+    let Some(addr) = http else { return };
+    let port = addr.rsplit(':').next().and_then(|p| p.parse().ok()).unwrap_or(80);
+    let admin = Arc::new(Admin::new(Machine::new(), boot_pin()));
+    let addr = addr.to_string();
+    let _ = std::thread::Builder::new().name("http".into()).spawn(move || loop {
+        if let Err(e) = serve_http(&addr, admin.clone()) {
+            eprintln!("phaid: {addr}: {e}; trying again in 30 s");
+        }
+        std::thread::sleep(Duration::from_secs(30));
+    });
+    if mdns && !Path::new("/etc/phai/no-mdns").exists() {
+        let _ = std::thread::Builder::new().name("mdns".into()).spawn(move || serve_mdns(port));
+    }
+}

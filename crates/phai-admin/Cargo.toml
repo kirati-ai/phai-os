@@ -1,0 +1,13 @@
+[package]
+name = "phai-admin"
+description = "Phai Server's admin pages at /phai/: plain HTML in Thai, answered by phaid (docs/admin.md)"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+phai-http = { path = "../phai-http" }
+phai-qr = { path = "../phai-qr" }
+phai-sys = { path = "../phai-sys" }

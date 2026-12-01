@@ -1,7 +1,8 @@
 //! `phaid`: the one daemon of a Phai machine (docs/blueprint.md 2.2, milestone ก2).
 //!
 //! It listens on `/run/phaid.sock` (root only), answers the commands of docs/ipc.md and refuses
-//! every other one. OpenRC's supervise-daemon starts it and starts it again if it stops
+//! every other one. It also answers the admin pages of docs/admin.md over HTTP (port 80) and the
+//! machine's name on the LAN by mDNS (`web`). OpenRC's supervise-daemon starts it and starts it again if it stops
 //! (`/etc/init.d/phaid`). Console words are English (CLAUDE.md).
 
 use phai_ipc::status::{self, Daemon};
@@ -39,8 +40,11 @@ fn run(req: &Request, work: &Work) -> Result<Value, Fault> {
     }
 }
 
+#[cfg(unix)]
+mod web;
+
 /// `phaid`'s own part of `status`: from `/proc/self/status` (`VmRSS: 1100 kB`).
-fn daemon_now(proc_self_status: &str) -> Daemon {
+pub(crate) fn daemon_now(proc_self_status: &str) -> Daemon {
     let rss_kib = phai_sys::parse_status(&proc_self_status.replace(':', "="))
         .get("VmRSS")
         .and_then(|v| v.split_whitespace().next().and_then(|n| n.parse().ok()))
@@ -58,7 +62,7 @@ fn machine_now() -> Result<Value, String> {
 
 /// One backup or restore at a time; a second one is told so.
 #[cfg_attr(not(unix), allow(dead_code))]
-static BUSY: std::sync::Mutex<()> = std::sync::Mutex::new(());
+pub(crate) static BUSY: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[cfg_attr(not(unix), allow(dead_code))]
 fn arg<'a>(req: &'a Request, name: &str) -> Option<&'a Value> {
@@ -256,10 +260,18 @@ fn main() -> std::process::ExitCode {
         println!("phaid {}", env!("CARGO_PKG_VERSION"));
         return std::process::ExitCode::SUCCESS;
     }
+    let value = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).map(String::as_str);
     // `--socket PATH`, for a test beside the real one.
-    let path = args.iter().position(|a| a == "--socket").and_then(|i| args.get(i + 1)).map(String::as_str).unwrap_or(phai_ipc::SOCKET);
+    let path = value("--socket").unwrap_or(phai_ipc::SOCKET);
+    // `--http ADDR` (docs/admin.md 1), `--http none` for no pages; `--no-mdns`.
+    let http = match value("--http") {
+        Some("none") => None,
+        Some(a) => Some(a),
+        None => Some("0.0.0.0:80"),
+    };
     #[cfg(unix)]
     {
+        web::start(http, !args.iter().any(|a| a == "--no-mdns"));
         if let Err(e) = serve::main(path) {
             eprintln!("phaid: {path}: {e}");
             return std::process::ExitCode::FAILURE;
@@ -268,7 +280,7 @@ fn main() -> std::process::ExitCode {
     }
     #[cfg(not(unix))]
     {
-        eprintln!("phaid runs on Linux (it would listen on {path})");
+        eprintln!("phaid runs on Linux (it would listen on {path}, pages on {http:?})");
         std::process::ExitCode::FAILURE
     }
 }

@@ -80,7 +80,7 @@ else
 
 	n=$($SSH 'date +%z; ip -4 addr show eth0 | grep -c "inet "; nft list ruleset | grep "dport" | grep "accept" | grep -o "tcp dport [0-9]*" | sort -u | tr "\n" ,' 2>&1 | tr '\n' ' ')
 	# Alpine's own rule rejects 113 (ident) at once so it fails fast; rejected is closed.
-	[ "${n% }" = "+0700 1 tcp dport 22," ] && pass "T8 Thai time, an address, only port 22 accepted" || fail "T8: $n"
+	[ "${n% }" = "+0700 1 tcp dport 22,tcp dport 80," ] && pass "T8 Thai time, an address, only ports 22 and 80 accepted (and UDP 5353)" || fail "T8: $n"
 
 	# In use as htop counts it (phai-sys parse_meminfo); the old measure is shown beside it
 	m=$($SSH 'awk "/^MemTotal/ {t=\$2} /^MemFree/ {f=\$2} /^Buffers/ {b=\$2} /^Cached/ {c=\$2} /^SReclaimable/ {r=\$2} /^Shmem:/ {s=\$2} END {print int((t-f-b-c-r+s)/1024)}" /proc/meminfo' 2>&1)

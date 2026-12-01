@@ -1,0 +1,10 @@
+[package]
+name = "phai-http"
+description = "HTTP/1.1 from RFC 9110 and RFC 9112: requests read and answered, responses read; no TLS (docs/blueprint.md 2.2)"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]

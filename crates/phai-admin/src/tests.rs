@@ -1,0 +1,318 @@
+use super::*;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+#[derive(Default)]
+struct Fake {
+    installed: bool,
+    pauses: AtomicU64,
+    backups_made: AtomicU64,
+    install_started: Mutex<Option<(String, String)>>,
+    powered: Mutex<Option<Power>>,
+    logged: Mutex<Vec<String>>,
+}
+
+impl Work for Fake {
+    fn status(&self) -> Result<Status, String> {
+        Ok(Status {
+            machine: phai_sys::Machine {
+                os: phai_sys::OsRelease { name: "Phai Server 0.1.0".into(), id: "phai".into(), version: "0.1.0".into() },
+                hostname: "phai".into(),
+                memory: phai_sys::Memory { total_kib: 2_030_000, available_kib: 1_900_000, in_use_kib: 110_000 },
+                uptime_seconds: 3725,
+                load: [0.01, 0.05, 0.0],
+            },
+            phaid_rss_kib: 650,
+            installed_on: if self.installed { Some("/dev/sda".into()) } else { None },
+        })
+    }
+    fn backups(&self) -> Vec<BackupFile> {
+        vec![BackupFile { name: "phai-backup-phai-20261201-201500.tar".into(), bytes: 52_500_000 }, BackupFile { name: "phai-backup-phai-20261201-201510-pre-restore.tar".into(), bytes: 1_000 }]
+    }
+    fn backup(&self) -> Result<BackupDone, String> {
+        if self.backups_made.fetch_add(1, Ordering::SeqCst) == 0 {
+            Ok(BackupDone { name: "x.tar".into(), files: 474, bytes: 52_012_345, ms: 1300 })
+        } else {
+            Err("busy: a backup or restore is already running".into())
+        }
+    }
+    fn disks(&self) -> Vec<Disk> {
+        vec![Disk { path: "/dev/sda".into(), bytes: 8_589_934_592, model: "VBOX HARDDISK".into() }]
+    }
+    fn start_install(&self, disk: &str, hostname: &str) -> Result<(), String> {
+        *self.install_started.lock().unwrap() = Some((disk.into(), hostname.into()));
+        Ok(())
+    }
+    fn install_progress(&self) -> Option<Progress> {
+        self.install_started.lock().unwrap().as_ref().map(|_| Progress { step: 3, steps: 12, finished: None })
+    }
+    fn power(&self, what: Power) -> Result<(), String> {
+        *self.powered.lock().unwrap() = Some(what);
+        Ok(())
+    }
+    fn random(&self) -> [u8; 16] {
+        [7; 16]
+    }
+    fn pause(&self, d: Duration) {
+        self.pauses.fetch_add(d.as_secs(), Ordering::SeqCst);
+    }
+    fn log(&self, line: &str) {
+        self.logged.lock().unwrap().push(line.into());
+    }
+}
+
+const NOW: u64 = 1_796_000_000;
+const PIN: &str = "123456";
+
+fn admin(installed: bool) -> Admin<Fake> {
+    Admin::new(Fake { installed, ..Fake::default() }, PIN.into())
+}
+
+fn request(method: &str, path: &str, cookie: Option<&str>, body: &str) -> Request {
+    let mut headers = vec![("host".to_string(), "phai.local".to_string())];
+    if let Some(c) = cookie {
+        headers.push(("cookie".into(), format!("phai_session={c}")));
+    }
+    if method == "POST" {
+        headers.push(("content-type".into(), "application/x-www-form-urlencoded".into()));
+    }
+    let (path, query) = path.split_once('?').unwrap_or((path, ""));
+    Request { method: method.into(), target: path.into(), path: path.into(), query: query.into(), minor: 1, headers, body: body.as_bytes().to_vec() }
+}
+
+fn text(r: &Response) -> String {
+    String::from_utf8(r.body.clone()).unwrap()
+}
+
+/// Signs in with the PIN; the session token.
+fn sign_in(a: &Admin<Fake>) -> String {
+    let r = a.handle(&request("POST", "/phai/login", None, &format!("pin={PIN}")), NOW);
+    assert_eq!(r.status, 303);
+    let c = r.header("set-cookie").unwrap();
+    assert!(c.contains("HttpOnly") && c.contains("SameSite=Strict") && c.contains("Path=/phai/"));
+    c.split(';').next().unwrap().split_once('=').unwrap().1.to_string()
+}
+
+/// The words of a page a person reads: tags, entities and the given data values taken out.
+fn words(html: &str, data: &[&str]) -> Vec<String> {
+    let mut s = String::new();
+    let mut in_tag = false;
+    let mut in_style = false;
+    for c in html.chars() {
+        match c {
+            '<' => in_tag = true,
+            '>' => {
+                in_tag = false;
+                s.push(' ');
+            }
+            c if !in_tag && !in_style => s.push(c),
+            _ => {}
+        }
+        if s.ends_with("<style") {
+            in_style = true;
+        }
+    }
+    for d in data {
+        s = s.replace(d, " ");
+    }
+    for e in ["&amp;", "&lt;", "&gt;", "&quot;", "&#39;"] {
+        s = s.replace(e, " ");
+    }
+    s.split(|c: char| !c.is_ascii_alphabetic()).filter(|w| !w.is_empty()).map(str::to_string).collect()
+}
+
+/// English a page may hold: names and units (docs/admin.md 5).
+const ALLOWED: [&str; 12] = ["Phai", "Server", "PIN", "MiB", "KiB", "MB", "GB", "KB", "http", "phai", "var", "backups"];
+
+fn thai_only(html: &str, data: &[&str]) {
+    assert!(html.contains("<html lang=\"th\">"), "lang=th");
+    let english: Vec<String> = words(html, data).into_iter().filter(|w| !ALLOWED.contains(&w.as_str())).collect();
+    assert!(english.is_empty(), "English on a page: {english:?}");
+}
+
+#[test]
+fn every_page_is_thai() {
+    let a = admin(false);
+    let data = ["Phai Server 0.1.0", "phai.local", "/dev/sda", "VBOX HARDDISK", "/var/log/phaid.log", "/var/backups/phai", "phai restore", "/run/phai/install.log"];
+    let s = sign_in(&a);
+    for (method, path, body) in [
+        ("GET", "/phai/", ""),
+        ("GET", "/phai/backup", ""),
+        ("POST", "/phai/backup", ""),
+        ("POST", "/phai/backup", ""),
+        ("GET", "/phai/install", ""),
+        ("POST", "/phai/install", "disk=/dev/sda&hostname=bad name&erase=yes"),
+        ("GET", "/phai/power", ""),
+        ("POST", "/phai/power", "do=shutdown"),
+        ("GET", "/phai/nothing", ""),
+    ] {
+        let r = a.handle(&request(method, path, Some(&s), body), NOW);
+        if r.status != 303 {
+            thai_only(&text(&r), &data);
+        }
+    }
+    let progress = [Progress { step: 3, steps: 12, finished: None }, Progress { step: 12, steps: 12, finished: Some(Ok(74)) }, Progress { step: 5, steps: 12, finished: Some(Err(())) }];
+    for p in progress {
+        thai_only(&page("กำลังติดตั้ง", "", &Who { signed_in: true, on_cd: true }, &progress_body(&p), None), &data);
+    }
+    let r = a.handle(&request("POST", "/phai/login", None, "pin=000000"), NOW);
+    thai_only(&text(&r), &data);
+    thai_only(&text(&a.handle(&request("GET", "/phai/login", None, ""), NOW)), &data);
+}
+
+#[test]
+fn the_status_page() {
+    let a = admin(true);
+    let r = a.handle(&request("GET", "/phai/", None, ""), NOW);
+    assert_eq!(r.status, 200);
+    let t = text(&r);
+    assert!(t.contains("<p class=\"big ok\">ปกติ</p>"));
+    assert!(t.contains("1 ชั่วโมง 2 นาที"), "uptime in Thai: {t}");
+    assert!(t.contains("ใช้ 107 จาก 1982 MiB (5%)"));
+    assert!(t.contains("ดิสก์ /dev/sda"));
+    assert!(t.contains("<meta http-equiv=\"refresh\" content=\"30\">"));
+    assert!(!t.contains("/phai/backup"), "no menu of work before signing in");
+    let qr = a.handle(&request("GET", "/phai/qr.svg", None, ""), NOW);
+    assert_eq!(qr.header("content-type"), Some("image/svg+xml"));
+    assert!(text(&qr).starts_with("<svg"));
+    assert_eq!(a.handle(&request("GET", "/", None, ""), NOW).header("location"), Some("/phai/"));
+    assert_eq!(a.handle(&request("GET", "/phai/style.css", None, ""), NOW).status, 200);
+}
+
+#[test]
+fn the_pin() {
+    let a = admin(true);
+    let wrong = a.handle(&request("POST", "/phai/login", None, "pin=654321"), NOW);
+    assert_eq!(wrong.status, 403);
+    assert!(text(&wrong).contains("PIN ไม่ถูกต้อง"));
+    assert!(wrong.header("set-cookie").is_none());
+    assert_eq!(a.work().pauses.load(Ordering::SeqCst), 1, "every try takes a second");
+    let s = sign_in(&a);
+    assert_eq!(s, "07".repeat(16), "128 random bits");
+    let page = a.handle(&request("GET", "/phai/backup", Some(&s), ""), NOW);
+    assert_eq!(page.status, 200);
+    // the session ends after 8 hours
+    let later = a.handle(&request("GET", "/phai/backup", Some(&s), ""), NOW + SESSION_SECONDS + 1);
+    assert_eq!((later.status, later.header("location")), (303, Some("/phai/login")));
+    // signing out ends it at once
+    let s = sign_in(&a);
+    let out = a.handle(&request("POST", "/phai/logout", Some(&s), ""), NOW);
+    assert!(out.header("set-cookie").unwrap().contains("Max-Age=0"));
+    assert_eq!(a.handle(&request("GET", "/phai/backup", Some(&s), ""), NOW).status, 303);
+}
+
+#[test]
+fn ten_wrong_pins_close_signing_in() {
+    let a = admin(true);
+    for _ in 0..WRONG_TRIES {
+        a.handle(&request("POST", "/phai/login", None, "pin=000000"), NOW);
+    }
+    let r = a.handle(&request("POST", "/phai/login", None, &format!("pin={PIN}")), NOW + 60);
+    assert_eq!(r.status, 403, "even the right PIN waits out the lock");
+    assert!(text(&r).contains("อีก 9 นาที"), "{}", text(&r));
+    assert_eq!(a.work().logged.lock().unwrap().len(), 1);
+    let r = a.handle(&request("POST", "/phai/login", None, &format!("pin={PIN}")), NOW + LOCK_SECONDS + 1);
+    assert_eq!(r.status, 303);
+}
+
+#[test]
+fn work_needs_a_session_and_this_site() {
+    let a = admin(false);
+    for path in ["/phai/backup", "/phai/install", "/phai/power"] {
+        assert_eq!(a.handle(&request("GET", path, None, ""), NOW).header("location"), Some("/phai/login"), "{path}");
+        assert_eq!(a.handle(&request("POST", path, None, "do=shutdown&sure=yes"), NOW).status, 403, "{path}");
+    }
+    assert!(a.work().powered.lock().unwrap().is_none());
+    let s = sign_in(&a);
+    let mut r = request("POST", "/phai/power", Some(&s), "do=shutdown&sure=yes");
+    r.headers.push(("origin".into(), "http://evil.example".into()));
+    assert_eq!(a.handle(&r, NOW).status, 403, "a form on another site");
+    assert!(a.work().powered.lock().unwrap().is_none());
+    let mut r = request("POST", "/phai/power", Some(&s), "do=shutdown&sure=yes");
+    r.headers.push(("origin".into(), "http://phai.local".into()));
+    assert_eq!(a.handle(&r, NOW).status, 200);
+    assert_eq!(*a.work().powered.lock().unwrap(), Some(Power::ShutDown));
+}
+
+#[test]
+fn power_asks_once_more() {
+    let a = admin(true);
+    let s = sign_in(&a);
+    let r = a.handle(&request("POST", "/phai/power", Some(&s), "do=restart"), NOW);
+    assert!(text(&r).contains("แน่ใจไหม"));
+    assert!(a.work().powered.lock().unwrap().is_none());
+    a.handle(&request("POST", "/phai/power", Some(&s), "do=restart&sure=yes"), NOW);
+    assert_eq!(*a.work().powered.lock().unwrap(), Some(Power::Restart));
+}
+
+#[test]
+fn backups_from_the_page() {
+    let a = admin(true);
+    let s = sign_in(&a);
+    let t = text(&a.handle(&request("GET", "/phai/backup", Some(&s), ""), NOW));
+    assert!(t.contains("2 ธ.ค. 2569 03:15") && t.contains("52 MB"), "UTC 20:15 is 03:15 the next day in Thailand: {t}");
+    assert!(t.contains("2 ธ.ค. 2569 03:15 (ก่อนกู้คืน)"));
+    let t = text(&a.handle(&request("POST", "/phai/backup", Some(&s), ""), NOW));
+    assert!(t.contains("สำรองเสร็จแล้ว 474 ไฟล์ 52 MB ใช้เวลา 1.3 วินาที"), "{t}");
+    let t = text(&a.handle(&request("POST", "/phai/backup", Some(&s), ""), NOW));
+    assert!(t.contains("กำลังสำรองหรือกู้คืนอยู่แล้ว"));
+    assert!(a.work().logged.lock().unwrap()[0].contains("busy"), "the English goes to the log");
+}
+
+#[test]
+fn installing_from_the_cd_only() {
+    let done = admin(true);
+    let s = sign_in(&done);
+    assert!(text(&done.handle(&request("GET", "/phai/install", Some(&s), ""), NOW)).contains("ติดตั้งลงดิสก์แล้ว"));
+    assert!(!text(&done.handle(&request("GET", "/phai/", Some(&s), ""), NOW)).contains("/phai/install\""));
+
+    let cd = admin(false);
+    let s = sign_in(&cd);
+    let t = text(&cd.handle(&request("GET", "/phai/install", Some(&s), ""), NOW));
+    assert!(t.contains("value=\"/dev/sda\" checked") && t.contains("8.6 GB · VBOX HARDDISK"), "{t}");
+    for (body, why) in [
+        ("disk=/dev/sdz&hostname=phai&erase=yes", "เลือกดิสก์ก่อน"),
+        ("disk=/dev/sda&hostname=-bad&erase=yes", "ชื่อเครื่องใช้ได้แค่"),
+        ("disk=/dev/sda&hostname=phai", "ติ๊กยืนยันก่อน"),
+    ] {
+        let t = text(&cd.handle(&request("POST", "/phai/install", Some(&s), body), NOW));
+        assert!(t.contains(why), "{body}");
+    }
+    assert!(cd.work().install_started.lock().unwrap().is_none());
+    let r = cd.handle(&request("POST", "/phai/install", Some(&s), "disk=%2Fdev%2Fsda&hostname=office-1&erase=yes"), NOW);
+    assert_eq!(r.header("location"), Some("/phai/install/progress"));
+    assert_eq!(*cd.work().install_started.lock().unwrap(), Some(("/dev/sda".into(), "office-1".into())));
+    let t = text(&cd.handle(&request("GET", "/phai/install/progress", Some(&s), ""), NOW));
+    assert!(t.contains("ขั้นที่ 3 จาก 12") && t.contains("width:25%") && t.contains("content=\"2\""));
+    assert_eq!(cd.handle(&request("GET", "/phai/install", Some(&s), ""), NOW).header("location"), Some("/phai/install/progress"), "while it runs");
+}
+
+#[test]
+fn install_log() {
+    let log = "[1/12] Partition table\ndisk /dev/sda (8192 MiB)\n[2/12] File systems\n[12/12] Boot loader\nPhai Server 0.1.0 is on /dev/sda (1 min 14 s). Take the CD out and restart.\n";
+    assert_eq!(parse_install_log(log, None), Progress { step: 12, steps: 12, finished: None });
+    assert_eq!(parse_install_log(log, Some(true)).finished, Some(Ok(74)));
+    assert_eq!(parse_install_log("[5/12] x\nphai-install: copying\n", Some(false)), Progress { step: 5, steps: 12, finished: Some(Err(())) });
+}
+
+#[test]
+fn small_helpers() {
+    assert_eq!(escape("<a href=\"x\">'&'</a>"), "&lt;a href=&quot;x&quot;&gt;&#39;&amp;&#39;&lt;/a&gt;");
+    assert_eq!(new_pin([0; 16]), "000000");
+    assert_eq!(new_pin([255; 16]).len(), 6);
+    assert_eq!(backup_time("phai-backup-my-host-2-20261231-165959.tar"), Some(("31 ธ.ค. 2569 23:59".into(), false)));
+    assert_eq!(backup_time("phai-backup-my-host-20261231-170000-2.tar"), Some(("1 ม.ค. 2570 00:00".into(), false)), "a new year in Thailand");
+    assert_eq!(backup_time("phai-backup-h-20240228-200000.tar").unwrap().0, "29 ก.พ. 2567 03:00", "a leap day");
+    assert_eq!(days_from_civil(1970, 1, 1), 0);
+    assert_eq!(days_from_civil(2026, 12, 2), 20_789);
+    assert_eq!(backup_time("other.tar"), None);
+    assert!(good_hostname("phai-1") && !good_hostname("phai_1") && !good_hostname("") && !good_hostname(&"a".repeat(64)));
+    assert_eq!(size_text(999), "999 ไบต์");
+}
+
+#[test]
+fn the_wrong_method() {
+    let a = admin(true);
+    assert_eq!(a.handle(&request("DELETE", "/phai/", None, ""), NOW).status, 405);
+    let head = a.handle(&request("HEAD", "/phai/", None, ""), NOW);
+    assert_eq!(head.status, 200);
+}

@@ -7,6 +7,8 @@
 //! is not running, or the user is not root and may not open the socket) the files are read here
 //! instead, and the last line says so.
 
+mod screen;
+
 use phai_ipc::status::{self, Daemon};
 use phai_sys::{duration_en, duration_th, Machine};
 use std::process::ExitCode;
@@ -25,6 +27,12 @@ Usage:
                        folder), then put FILE's files back under DIR of --root (/)
   phai restore FILE --check
                        only check FILE (docs/backup-format.md); nothing is written
+  phai pin             the PIN of the admin pages (http://NAME.local/phai/), this boot's
+  phai find [--json]   the Phai machines on this network (mDNS, 2 seconds)
+  phai qr TEXT         draw TEXT as a QR code on the console
+  phai issue [ROWS COLS]
+                       the login screen (/etc/issue) for this boot, with the admin page's
+                       QR code and PIN once there is an address
   phai ask COMMAND     send one command to phaid and print its reply (for checking phaid)
   phai --version
   phai --help
@@ -46,6 +54,22 @@ fn main() -> ExitCode {
         }
         ["status"] => status(thai, json),
         ["ask", cmd] => ask(cmd),
+        ["pin"] => pin(),
+        ["find"] => find(json),
+        ["issue"] => issue(25, 80),
+        ["issue", rows, cols] => issue(rows.parse().unwrap_or(25), cols.parse().unwrap_or(80)),
+        ["qr", text] => match phai_qr::encode(text.as_bytes(), phai_qr::Level::L) {
+            Ok(c) => {
+                for line in c.to_console(2) {
+                    println!("{line}");
+                }
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("phai: {e}");
+                ExitCode::FAILURE
+            }
+        },
         ["backup", rest @ ..] => match options(rest, &["--to"], &[]) {
             Ok((free, args)) if free.is_empty() => job("backup", args, thai, json),
             Ok(_) => usage_error("phai backup takes no file; use --to DIR"),
@@ -64,6 +88,82 @@ fn main() -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+/// `phai issue`: the login screen on standard output (`phai.start` writes it to /etc/issue).
+fn issue(rows: usize, cols: usize) -> ExitCode {
+    let read = |p: &str| std::fs::read_to_string(p).unwrap_or_default();
+    let os = phai_sys::parse_release(std::fs::read_to_string("/etc/phai-release").ok().as_deref(), &read("/etc/os-release"));
+    let alpine = read("/etc/alpine-release").trim().to_string();
+    #[cfg(unix)]
+    let ip = phai_discover::net::addresses().first().map(|(ip, _, _)| ip.to_string());
+    #[cfg(not(unix))]
+    let ip: Option<String> = None;
+    let pin = std::fs::read_to_string("/run/phai/pin").ok().map(|p| p.trim().to_string()).filter(|p| p.len() == 6);
+    let s = screen::Screen {
+        logo: read("/etc/phai/logo.txt").lines().map(str::to_string).collect(),
+        name: if os.name.is_empty() { "Phai Server".into() } else { os.name },
+        base: format!("Alpine Linux {alpine}"),
+        host: read("/etc/hostname").trim().to_string(),
+        ip,
+        pin,
+        on_cd: !std::path::Path::new("/etc/phai/installed").exists(),
+        rows,
+        cols,
+    };
+    print!("{}", s.issue());
+    ExitCode::SUCCESS
+}
+
+/// `phai pin`: the PIN `phaid` made at boot (docs/admin.md 3), root only.
+fn pin() -> ExitCode {
+    match std::fs::read_to_string("/run/phai/pin") {
+        Ok(p) => {
+            println!("{}", p.trim());
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("phai: /run/phai/pin: {e} (phaid makes it; root may read it)");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `phai find`: Phai machines answering `_phai._tcp` by mDNS.
+#[cfg(unix)]
+fn find(json: bool) -> ExitCode {
+    match phai_discover::net::browse("_phai._tcp", std::time::Duration::from_secs(2)) {
+        Ok(found) => {
+            if json {
+                let list = found.iter().map(|f| phai_json::Value::object([
+                    ("name", phai_json::Value::from(f.instance.as_str())),
+                    ("host", phai_json::Value::from(f.host.as_str())),
+                    ("address", f.addr.map(|a| phai_json::Value::from(a.to_string().as_str())).unwrap_or(phai_json::Value::Null)),
+                    ("port", phai_json::Value::from(u64::from(f.port))),
+                    ("txt", phai_json::Value::Array(f.txt.iter().map(|t| phai_json::Value::from(t.as_str())).collect())),
+                ])).collect();
+                println!("{}", phai_json::Value::Array(list).to_json());
+            } else if found.is_empty() {
+                println!("No Phai machine answered.");
+            } else {
+                for f in &found {
+                    let addr = f.addr.map(|a| a.to_string()).unwrap_or_else(|| "?".into());
+                    println!("{:<28} {:<20} {addr}:{}  {}", f.instance, f.host, f.port, f.txt.join(" "));
+                }
+            }
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("phai: mDNS: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn find(_json: bool) -> ExitCode {
+    eprintln!("phai find runs on Linux");
+    ExitCode::FAILURE
 }
 
 fn usage_error(why: &str) -> ExitCode {

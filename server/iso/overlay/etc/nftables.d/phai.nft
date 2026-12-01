@@ -3,12 +3,15 @@
 # Alpine's own /etc/nftables.nft (from the nftables package) includes this
 # file. It already drops everything coming in except replies, loopback, ping
 # and the IPv6 housekeeping, and forwards nothing; this only adds to its
-# "input" chain. Stage 1 has nothing but SSH to reach.
+# "input" chain: SSH, the admin pages phaid answers (docs/admin.md) and mDNS,
+# so the machine is found as NAME.local (RFC 6762).
 #
 # After a change: rc-service nftables reload
 
 table inet filter {
 	chain input {
 		tcp dport 22 accept comment "SSH"
+		tcp dport 80 accept comment "admin pages (phaid)"
+		udp dport 5353 accept comment "mDNS (phaid)"
 	}
 }
