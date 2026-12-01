@@ -45,7 +45,7 @@ Request:
 | `v` | number | the protocol version; must be `1` |
 | `id` | number | chosen by the asker (a whole number 0 to 2^53 - 1), sent back in the reply |
 | `cmd` | string | one of the commands in section 5 |
-| `args` | object | optional; the command's arguments. Version 1's commands take none: `{}` or absent |
+| `args` | object | optional; the command's arguments (section 5). An argument the command does not take, or of the wrong type, is `bad-args` |
 
 A field not in this table is an error (`bad-request`), so a mistyped field is never silently
 ignored.
@@ -85,6 +85,24 @@ by `code`.
 | `ping` | none | `{}` |
 | `version` | none | `{"phaid": "0.1.0", "protocol": 1}` |
 | `status` | none | the machine now, below |
+| `backup` | `to`: text, optional (`/var/backups/phai`) | the backup made (docs/backup-format.md), below |
+| `restore` | `file`: text, required; `to`: text, optional (the folder of `file`), where the backup made first goes; `root`: text, optional (`/`); `check`: true/false, optional | the restore, below; with `check` true only the check, nothing written |
+
+`backup` and `restore` run as long as they need (the asker waits without a time limit); `phaid`
+answers other connections meanwhile, and a second `backup` or `restore` gets `failed` with
+`busy: ...`. Paths are absolute (`phai` makes them so).
+
+`backup` data:
+
+```json
+{"file": "/var/backups/phai/phai-backup-phai-20261202-031500.tar", "files": 474, "dirs": 78,
+ "links": 35, "bytes": 52012345, "size": 52500000,
+ "skipped": [{"path": "/srv/x\ny", "why": "strange name"}], "changed": [], "ms": 1300}
+```
+
+`restore` data: `{"file", "before": <backup data of the backup made first>, "files", "dirs",
+"links", "bytes", "ms"}`; with `check`: `{"file", "made", "host", "files", "dirs", "links",
+"bytes", "ms"}`.
 
 `status` data:
 
@@ -108,6 +126,7 @@ protocol version stays 1 while every change only adds a command.
   forbids (trailing commas, leading zeros, control characters in strings, lone surrogates).
 - `phai-ipc`: frames encoded and decoded as bytes, every error code from a crafted request, and a
   request split across reads; all on Windows, in memory.
+- `backup` and `restore` on Alpine: `server/tools/backup-test.sh` (milestone ก4).
 - On Alpine (milestone ก2's done-when, docs/blueprint.md section 4): `phai status` asks `phaid`
   through the socket; a command outside the list is refused; a user who is not root cannot open the
   socket; `phaid` stays under 10 MiB and the machine under 110 MiB; killing `phaid` makes OpenRC

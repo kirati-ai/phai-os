@@ -18,7 +18,31 @@ pub const VERSION: u64 = 1;
 /// The largest body a frame may carry (docs/ipc.md section 2).
 pub const MAX_FRAME: usize = 1 << 20;
 /// The commands of version 1 (docs/ipc.md section 5); anything else is `unknown-command`.
-pub const COMMANDS: [&str; 3] = ["ping", "version", "status"];
+pub const COMMANDS: [&str; 5] = ["ping", "version", "status", "backup", "restore"];
+
+/// The type of an argument (docs/ipc.md section 5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Arg {
+    Text,
+    Bool,
+}
+
+/// The arguments `cmd` takes, each optional unless [`required_args`] names it.
+pub fn command_args(cmd: &str) -> &'static [(&'static str, Arg)] {
+    match cmd {
+        "backup" => &[("to", Arg::Text)],
+        "restore" => &[("file", Arg::Text), ("to", Arg::Text), ("root", Arg::Text), ("check", Arg::Bool)],
+        _ => &[],
+    }
+}
+
+/// The arguments `cmd` must have.
+pub fn required_args(cmd: &str) -> &'static [&'static str] {
+    match cmd {
+        "restore" => &["file"],
+        _ => &[],
+    }
+}
 
 /// An error code (docs/ipc.md section 4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -148,7 +172,12 @@ pub struct Request {
 
 /// The text of a request.
 pub fn request(id: u64, cmd: &str) -> String {
-    Value::object([("v", Value::from(VERSION)), ("id", Value::from(id)), ("cmd", Value::from(cmd)), ("args", Value::Object(vec![]))]).to_json()
+    request_with(id, cmd, vec![])
+}
+
+/// The text of a request with arguments.
+pub fn request_with(id: u64, cmd: &str, args: Vec<(String, Value)>) -> String {
+    Value::object([("v", Value::from(VERSION)), ("id", Value::from(id)), ("cmd", Value::from(cmd)), ("args", Value::Object(args))]).to_json()
 }
 
 /// Checks a request's body. On a fault, the request's `id` is given back too, when it had a usable one.
@@ -174,9 +203,19 @@ pub fn parse_request(body: &str) -> Result<Request, (Option<u64>, Fault)> {
         Some(Value::Object(m)) => m.clone(),
         Some(_) => return Err((Some(id), Fault::new(Code::BadArgs, "args must be an object"))),
     };
-    // Version 1's commands take no arguments.
-    if let Some((name, _)) = args.first() {
-        return Err((Some(id), Fault::new(Code::BadArgs, format!("{cmd} takes no argument {name:?}"))));
+    let takes = command_args(cmd);
+    for (name, value) in &args {
+        let ok = match takes.iter().find(|(n, _)| n == name) {
+            None => return Err((Some(id), Fault::new(Code::BadArgs, format!("{cmd} takes no argument {name:?}")))),
+            Some((_, Arg::Text)) => value.as_str().is_some(),
+            Some((_, Arg::Bool)) => value.as_bool().is_some(),
+        };
+        if !ok {
+            return Err((Some(id), Fault::new(Code::BadArgs, format!("{cmd}: argument {name:?} has the wrong type"))));
+        }
+    }
+    if let Some(missing) = required_args(cmd).iter().find(|r| !args.iter().any(|(n, _)| n == *r)) {
+        return Err((Some(id), Fault::new(Code::BadArgs, format!("{cmd} needs the argument {missing:?}"))));
     }
     Ok(Request { id, cmd: cmd.to_string(), args })
 }
@@ -249,7 +288,12 @@ impl std::fmt::Display for CallError {
 
 /// Sends `cmd` over `conn` and reads its reply (any stream: the socket, or bytes in a test).
 pub fn exchange(conn: &mut (impl Read + Write), id: u64, cmd: &str) -> Result<Value, CallError> {
-    write_frame(conn, &request(id, cmd)).map_err(CallError::Io)?;
+    exchange_with(conn, id, cmd, vec![])
+}
+
+/// [`exchange`] with arguments.
+pub fn exchange_with(conn: &mut (impl Read + Write), id: u64, cmd: &str, args: Vec<(String, Value)>) -> Result<Value, CallError> {
+    write_frame(conn, &request_with(id, cmd, args)).map_err(CallError::Io)?;
     let body = match read_frame(conn).map_err(CallError::Io)? {
         None => return Err(CallError::Io(io::Error::new(io::ErrorKind::UnexpectedEof, "closed without a reply"))),
         Some(Err(f)) => return Err(CallError::Fault(f)),
@@ -265,9 +309,16 @@ pub fn exchange(conn: &mut (impl Read + Write), id: u64, cmd: &str) -> Result<Va
 /// Asks `phaid` one command through [`SOCKET`].
 #[cfg(unix)]
 pub fn call(cmd: &str) -> Result<Value, CallError> {
+    call_with(cmd, vec![], Some(std::time::Duration::from_secs(5)))
+}
+
+/// Asks `phaid` one command with arguments, waiting at most `wait` for the reply (`None`: as long
+/// as it takes, for `backup` and `restore`).
+#[cfg(unix)]
+pub fn call_with(cmd: &str, args: Vec<(String, Value)>, wait: Option<std::time::Duration>) -> Result<Value, CallError> {
     let mut s = std::os::unix::net::UnixStream::connect(SOCKET).map_err(CallError::Connect)?;
-    let _ = s.set_read_timeout(Some(std::time::Duration::from_secs(5)));
-    exchange(&mut s, 1, cmd)
+    let _ = s.set_read_timeout(wait);
+    exchange_with(&mut s, 1, cmd, args)
 }
 
 #[cfg(test)]
@@ -334,6 +385,9 @@ mod tests {
         assert_eq!((r.id, r.cmd.as_str(), r.args.len()), (7, "status", 0));
         assert_eq!(parse_request(r#"{"v":1,"id":0,"cmd":"ping"}"#).unwrap().cmd, "ping", "args may be absent");
         assert_eq!(request(3, "version"), r#"{"v":1,"id":3,"cmd":"version","args":{}}"#);
+        let r = parse_request(&request_with(4, "restore", vec![("file".into(), Value::from("/var/backups/phai/x.tar")), ("check".into(), Value::Bool(true))])).unwrap();
+        assert_eq!((r.cmd.as_str(), r.args.len()), ("restore", 2));
+        assert!(parse_request(r#"{"v":1,"id":1,"cmd":"backup"}"#).is_ok(), "backup's to is optional");
     }
 
     /// Every error code of docs/ipc.md section 4 that a request can earn.
@@ -352,6 +406,10 @@ mod tests {
         assert_eq!(fault(r#"{"v":1,"id":4,"cmd":"STATUS"}"#), (Some(4), Code::UnknownCommand), "names are exact");
         assert_eq!(fault(r#"{"v":1,"id":5,"cmd":"status","args":[]}"#), (Some(5), Code::BadArgs));
         assert_eq!(fault(r#"{"v":1,"id":5,"cmd":"status","args":{"all":true}}"#), (Some(5), Code::BadArgs));
+        assert_eq!(fault(r#"{"v":1,"id":5,"cmd":"backup","args":{"to":1}}"#), (Some(5), Code::BadArgs));
+        assert_eq!(fault(r#"{"v":1,"id":5,"cmd":"backup","args":{"file":"x"}}"#), (Some(5), Code::BadArgs));
+        assert_eq!(fault(r#"{"v":1,"id":5,"cmd":"restore","args":{}}"#), (Some(5), Code::BadArgs));
+        assert_eq!(fault(r#"{"v":1,"id":5,"cmd":"restore","args":{"file":"x","check":"yes"}}"#), (Some(5), Code::BadArgs));
     }
 
     #[test]

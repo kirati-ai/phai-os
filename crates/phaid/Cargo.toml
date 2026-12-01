@@ -11,3 +11,4 @@ license.workspace = true
 phai-json = { path = "../phai-json" }
 phai-ipc = { path = "../phai-ipc" }
 phai-sys = { path = "../phai-sys" }
+phai-backup = { path = "../phai-backup" }

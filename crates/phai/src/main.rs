@@ -17,6 +17,14 @@ phai - Phai Server
 Usage:
   phai status [--th]   what this machine is doing now
   phai status --json   the same, as JSON (docs/ipc.md, status)
+  phai backup [--to DIR]
+                       back up this machine's settings and files (etc, root, home, srv,
+                       var/lib/phai) into one file in DIR (/var/backups/phai)
+  phai restore FILE [--to DIR] [--root DIR]
+                       check FILE, back up the machine as it is now into DIR (FILE's
+                       folder), then put FILE's files back under DIR of --root (/)
+  phai restore FILE --check
+                       only check FILE (docs/backup-format.md); nothing is written
   phai ask COMMAND     send one command to phaid and print its reply (for checking phaid)
   phai --version
   phai --help
@@ -38,11 +46,149 @@ fn main() -> ExitCode {
         }
         ["status"] => status(thai, json),
         ["ask", cmd] => ask(cmd),
+        ["backup", rest @ ..] => match options(rest, &["--to"], &[]) {
+            Ok((free, args)) if free.is_empty() => job("backup", args, thai, json),
+            Ok(_) => usage_error("phai backup takes no file; use --to DIR"),
+            Err(e) => usage_error(&e),
+        },
+        ["restore", rest @ ..] => match options(rest, &["--to", "--root"], &["--check"]) {
+            Ok((free, mut args)) if free.len() == 1 => {
+                args.push(("file".to_string(), phai_json::Value::from(absolute(free[0]).as_str())));
+                job("restore", args, thai, json)
+            }
+            Ok(_) => usage_error("phai restore needs exactly one backup FILE"),
+            Err(e) => usage_error(&e),
+        },
         [other, ..] => {
             eprintln!("phai: unknown command {other:?}\n\n{USAGE}");
             ExitCode::from(2)
         }
     }
+}
+
+fn usage_error(why: &str) -> ExitCode {
+    eprintln!("phai: {why}\n\n{USAGE}");
+    ExitCode::from(2)
+}
+
+/// A path as phaid must get it: phaid's working folder is not this one.
+fn absolute(p: &str) -> String {
+    match std::env::current_dir() {
+        Ok(d) if !p.starts_with('/') => d.join(p).to_string_lossy().into_owned(),
+        _ => p.to_string(),
+    }
+}
+
+/// Splits `words` into free words and phaid's arguments: `--x VALUE` for each of `valued`
+/// (sent as "x"), `--y` alone for each of `flags` (sent as true).
+fn options<'a>(words: &[&'a str], valued: &[&str], flags: &[&str]) -> Result<(Vec<&'a str>, Vec<(String, phai_json::Value)>), String> {
+    let mut free = vec![];
+    let mut args = vec![];
+    let mut it = words.iter();
+    while let Some(w) = it.next() {
+        if valued.contains(w) {
+            let v = it.next().ok_or_else(|| format!("{w} needs a value"))?;
+            args.push((w[2..].to_string(), phai_json::Value::from(absolute(v).as_str())));
+        } else if flags.contains(w) {
+            args.push((w[2..].to_string(), phai_json::Value::Bool(true)));
+        } else if w.starts_with("--") {
+            return Err(format!("unknown option {w}"));
+        } else {
+            free.push(*w);
+        }
+    }
+    Ok((free, args))
+}
+
+#[cfg_attr(not(unix), allow(dead_code))]
+fn mib(bytes: u64) -> String {
+    format!("{:.1} MiB", bytes as f64 / (1u64 << 20) as f64)
+}
+
+/// `phai backup` and `phai restore`: phaid does the work (it is root's); this prints the result.
+#[cfg(unix)]
+fn job(cmd: &str, args: Vec<(String, phai_json::Value)>, thai: bool, json: bool) -> ExitCode {
+    use phai_json::Value;
+    if !json {
+        let checking = args.iter().any(|(n, _)| n == "check");
+        let doing = match (cmd, checking, thai) {
+            ("backup", _, false) => "Backing up",
+            ("backup", _, true) => "กำลังสำรองข้อมูล",
+            (_, true, false) => "Checking",
+            (_, true, true) => "กำลังตรวจไฟล์สำรอง",
+            (_, false, false) => "Checking, backing up what is there now, then restoring",
+            (_, false, true) => "กำลังตรวจ สำรองของที่มีอยู่ตอนนี้ก่อน แล้วจึงกู้คืน",
+        };
+        eprintln!("{doing}...");
+    }
+    let v = match phai_ipc::call_with(cmd, args, None) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("phai: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if json {
+        println!("{}", v.to_json());
+        return ExitCode::SUCCESS;
+    }
+    let n = |v: &Value, k: &str| v.get(k).and_then(Value::as_u64).unwrap_or(0);
+    let s = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let secs = format!("{:.1}", n(&v, "ms") as f64 / 1000.0);
+    let print_backup = |b: &Value, label: &str| {
+        if thai {
+            println!("{label}  {}", s(b, "file"));
+            println!("ไฟล์        {} ไฟล์ ({}) โฟลเดอร์ {} ลิงก์ {}; ไฟล์สำรอง {}", n(b, "files"), mib(n(b, "bytes")), n(b, "dirs"), n(b, "links"), mib(n(b, "size")));
+        } else {
+            println!("{label}  {}", s(b, "file"));
+            println!("Files     {} ({}), {} folders, {} links; the backup is {}", n(b, "files"), mib(n(b, "bytes")), n(b, "dirs"), n(b, "links"), mib(n(b, "size")));
+        }
+        let none = vec![];
+        let skipped = b.get("skipped").and_then(Value::as_array).unwrap_or(&none);
+        for x in skipped {
+            let (p, w) = (s(x, "path"), s(x, "why"));
+            if thai {
+                println!("ไม่ได้สำรอง  {p} ({w})");
+            } else {
+                println!("Skipped   {p} ({w})");
+            }
+        }
+        for c in b.get("changed").and_then(Value::as_array).unwrap_or(&none) {
+            let c = c.as_str().unwrap_or("");
+            if thai {
+                println!("เปลี่ยนระหว่างสำรอง  {c}");
+            } else {
+                println!("Changed   {c} (shorter while being read; the rest is zeros)");
+            }
+        }
+    };
+    if cmd == "backup" {
+        print_backup(&v, if thai { "ไฟล์สำรอง  " } else { "Backup  " });
+        println!("{}", if thai { format!("ใช้เวลา      {secs} วินาที") } else { format!("Took      {secs} s") });
+    } else if v.get("before").is_none() {
+        if thai {
+            println!("ตรวจแล้วถูกต้อง  {} (สำรองเมื่อ {} จากเครื่อง {})", s(&v, "file"), s(&v, "made"), s(&v, "host"));
+            println!("ไฟล์        {} ไฟล์ ({}) โฟลเดอร์ {} ลิงก์ {}", n(&v, "files"), mib(n(&v, "bytes")), n(&v, "dirs"), n(&v, "links"));
+        } else {
+            println!("Good      {} (made {} on {})", s(&v, "file"), s(&v, "made"), s(&v, "host"));
+            println!("Files     {} ({}), {} folders, {} links; every sha256 matches", n(&v, "files"), mib(n(&v, "bytes")), n(&v, "dirs"), n(&v, "links"));
+        }
+    } else {
+        let before = v.get("before").cloned().unwrap_or(Value::Null);
+        print_backup(&before, if thai { "สำรองก่อนกู้" } else { "Before  " });
+        if thai {
+            println!("กู้คืนแล้ว   {} ไฟล์ ({}) โฟลเดอร์ {} ลิงก์ {} จาก {} ใน {secs} วินาที", n(&v, "files"), mib(n(&v, "bytes")), n(&v, "dirs"), n(&v, "links"), s(&v, "file"));
+        } else {
+            println!("Restored  {} files ({}), {} folders, {} links from {} in {secs} s", n(&v, "files"), mib(n(&v, "bytes")), n(&v, "dirs"), n(&v, "links"), s(&v, "file"));
+        }
+    }
+    ExitCode::SUCCESS
+}
+
+#[cfg(not(unix))]
+fn job(_cmd: &str, _args: Vec<(String, phai_json::Value)>, _thai: bool, _json: bool) -> ExitCode {
+    eprintln!("phai: phaid runs on Linux");
+    ExitCode::FAILURE
 }
 
 /// Where the status came from: `phaid`, or these files because `phaid` could not be asked.

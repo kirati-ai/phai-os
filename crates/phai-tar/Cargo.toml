@@ -1,0 +1,10 @@
+[package]
+name = "phai-tar"
+description = "POSIX ustar archives, read and written from the standard (POSIX.1-2017, pax, ustar Interchange Format)"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]

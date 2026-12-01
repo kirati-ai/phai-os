@@ -8,13 +8,20 @@ use phai_ipc::status::{self, Daemon};
 use phai_ipc::{Code, Fault, Request};
 use phai_json::Value;
 
+/// What answers `status` (the machine now) and what does `backup` and `restore` (the real
+/// work, or a stand-in in the tests).
+struct Work<'a> {
+    machine: &'a dyn Fn() -> Result<Value, String>,
+    job: &'a dyn Fn(&Request) -> Result<Value, Fault>,
+}
+
 /// The reply to one request's body: what the protocol and the command make of it.
-fn answer(body: &str, machine: &dyn Fn() -> Result<Value, String>) -> String {
+fn answer(body: &str, work: &Work) -> String {
     let req = match phai_ipc::parse_request(body) {
         Ok(r) => r,
         Err((id, fault)) => return phai_ipc::reply_err(id, &fault),
     };
-    match run(&req, machine) {
+    match run(&req, work) {
         Ok(data) => phai_ipc::reply_ok(Some(req.id), data),
         Err(fault) => phai_ipc::reply_err(Some(req.id), &fault),
     }
@@ -22,11 +29,12 @@ fn answer(body: &str, machine: &dyn Fn() -> Result<Value, String>) -> String {
 
 /// One command of docs/ipc.md section 5. `parse_request` has refused every other name already;
 /// the last arm stays so a name added to the list without its code is an error, never a guess.
-fn run(req: &Request, machine: &dyn Fn() -> Result<Value, String>) -> Result<Value, Fault> {
+fn run(req: &Request, work: &Work) -> Result<Value, Fault> {
     match req.cmd.as_str() {
         "ping" => Ok(Value::Object(vec![])),
         "version" => Ok(Value::object([("phaid", Value::from(env!("CARGO_PKG_VERSION"))), ("protocol", Value::from(phai_ipc::VERSION))])),
-        "status" => machine().map_err(|e| Fault::new(Code::Failed, e)),
+        "status" => (work.machine)().map_err(|e| Fault::new(Code::Failed, e)),
+        "backup" | "restore" => (work.job)(req),
         other => Err(Fault::new(Code::UnknownCommand, format!("no command {other:?}"))),
     }
 }
@@ -48,9 +56,97 @@ fn machine_now() -> Result<Value, String> {
     Ok(status::to_value(&m, Some(&daemon_now(&me))))
 }
 
+/// One backup or restore at a time; a second one is told so.
+#[cfg_attr(not(unix), allow(dead_code))]
+static BUSY: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[cfg_attr(not(unix), allow(dead_code))]
+fn arg<'a>(req: &'a Request, name: &str) -> Option<&'a Value> {
+    req.args.iter().find(|(n, _)| n == name).map(|(_, v)| v)
+}
+
+#[cfg_attr(not(unix), allow(dead_code))]
+fn text_arg<'a>(req: &'a Request, name: &str) -> Option<&'a str> {
+    arg(req, name).and_then(Value::as_str)
+}
+
+#[cfg_attr(not(unix), allow(dead_code))]
+fn report_value(r: &phai_backup::Report) -> Value {
+    let skipped = r.skipped.iter().map(|s| Value::object([("path", Value::from(s.path.as_str())), ("why", Value::from(s.why.as_str()))])).collect();
+    Value::object([
+        ("file", Value::from(r.file.to_string_lossy().as_ref())),
+        ("files", Value::from(r.files)),
+        ("dirs", Value::from(r.dirs)),
+        ("links", Value::from(r.links)),
+        ("bytes", Value::from(r.bytes)),
+        ("size", Value::from(r.size)),
+        ("skipped", Value::Array(skipped)),
+        ("changed", Value::Array(r.changed.iter().map(|c| Value::from(c.as_str())).collect())),
+    ])
+}
+
+/// `data` with `ms`, the milliseconds since `started`, added.
+#[cfg_attr(not(unix), allow(dead_code))]
+fn with_ms(data: Value, started: std::time::Instant) -> Value {
+    match data {
+        Value::Object(mut m) => {
+            m.push(("ms".to_string(), Value::from(started.elapsed().as_millis() as u64)));
+            Value::Object(m)
+        }
+        other => other,
+    }
+}
+
+/// `backup` and `restore` (docs/ipc.md section 5, docs/backup-format.md).
+#[cfg_attr(not(unix), allow(dead_code))]
+fn job_now(req: &Request) -> Result<Value, Fault> {
+    let Ok(_one) = BUSY.try_lock() else { return Err(Fault::new(Code::Failed, "busy: a backup or restore is already running")) };
+    let failed = |e: phai_backup::Error| Fault::new(Code::Failed, e.to_string());
+    let started = std::time::Instant::now();
+    match req.cmd.as_str() {
+        "backup" => {
+            let to = text_arg(req, "to").unwrap_or(phai_backup::DEFAULT_DEST);
+            let r = phai_backup::backup(&phai_backup::Options::machine(to)).map_err(failed)?;
+            Ok(with_ms(report_value(&r), started))
+        }
+        "restore" => {
+            let file = std::path::PathBuf::from(text_arg(req, "file").unwrap_or_default());
+            if arg(req, "check").and_then(Value::as_bool) == Some(true) {
+                let c = phai_backup::check(&file).map_err(failed)?;
+                let data = Value::object([
+                    ("file", Value::from(file.to_string_lossy().as_ref())),
+                    ("made", Value::from(c.info.made.as_str())),
+                    ("host", Value::from(c.info.host.as_str())),
+                    ("files", Value::from(c.files.len() as u64)),
+                    ("dirs", Value::from(c.dirs)),
+                    ("links", Value::from(c.links)),
+                    ("bytes", Value::from(c.bytes)),
+                ]);
+                return Ok(with_ms(data, started));
+            }
+            let root = std::path::PathBuf::from(text_arg(req, "root").unwrap_or("/"));
+            let to = match text_arg(req, "to") {
+                Some(t) => std::path::PathBuf::from(t),
+                None => file.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| phai_backup::DEFAULT_DEST.into()),
+            };
+            let r = phai_backup::restore(&file, &root, &to, phai_backup::now()).map_err(failed)?;
+            let data = Value::object([
+                ("file", Value::from(file.to_string_lossy().as_ref())),
+                ("before", report_value(&r.before)),
+                ("files", Value::from(r.files)),
+                ("dirs", Value::from(r.dirs)),
+                ("links", Value::from(r.links)),
+                ("bytes", Value::from(r.bytes)),
+            ]);
+            Ok(with_ms(data, started))
+        }
+        other => Err(Fault::new(Code::UnknownCommand, format!("no command {other:?}"))),
+    }
+}
+
 #[cfg(unix)]
 mod serve {
-    use super::{answer, machine_now};
+    use super::{answer, job_now, machine_now, Work};
     use std::io;
     use std::os::unix::fs::PermissionsExt;
     use std::os::unix::io::AsRawFd;
@@ -127,7 +223,8 @@ mod serve {
                     return;
                 }
                 Ok(Some(Ok(body))) => {
-                    if phai_ipc::write_frame(&mut s, &answer(&body, &machine_now)).is_err() {
+                    let work = Work { machine: &machine_now, job: &job_now };
+                    if phai_ipc::write_frame(&mut s, &answer(&body, &work)).is_err() {
                         return;
                     }
                 }
@@ -140,7 +237,12 @@ mod serve {
         eprintln!("phaid {}: listening on {path}", env!("CARGO_PKG_VERSION"));
         for conn in l.incoming() {
             match conn {
-                Ok(s) => talk(s),
+                // Each connection on its own thread, so `status` answers while a backup runs.
+            Ok(s) => {
+                if let Err(e) = std::thread::Builder::new().stack_size(256 << 10).spawn(move || talk(s)) {
+                    eprintln!("phaid: no thread for a connection: {e}");
+                }
+            }
                 Err(e) => eprintln!("phaid: accept: {e}"),
             }
         }
@@ -179,8 +281,12 @@ mod tests {
         Ok(Value::object([("hostname", Value::from("phai"))]))
     }
 
+    fn job(req: &Request) -> Result<Value, Fault> {
+        Ok(Value::object([("cmd", Value::from(req.cmd.as_str()))]))
+    }
+
     fn reply(body: &str) -> phai_ipc::Reply {
-        phai_ipc::parse_reply(&answer(body, &data)).unwrap()
+        phai_ipc::parse_reply(&answer(body, &Work { machine: &data, job: &job })).unwrap()
     }
 
     #[test]
@@ -202,14 +308,15 @@ mod tests {
         assert_eq!(reply("{oops").result.unwrap_err().code, Code::BadJson);
         assert_eq!(reply(r#"{"v":1,"id":1,"cmd":"status","args":{"x":1}}"#).result.unwrap_err().code, Code::BadArgs);
         let failing = |_: &str| -> Result<Value, String> { Err("no /proc".into()) };
-        let r = phai_ipc::parse_reply(&answer(&phai_ipc::request(4, "status"), &|| failing(""))).unwrap();
+        let r = phai_ipc::parse_reply(&answer(&phai_ipc::request(4, "status"), &Work { machine: &|| failing(""), job: &job })).unwrap();
         assert_eq!(r.result.unwrap_err(), Fault::new(Code::Failed, "no /proc"));
     }
 
     #[test]
     fn every_listed_command_has_its_code() {
         for cmd in phai_ipc::COMMANDS {
-            let r = reply(&phai_ipc::request(1, cmd));
+            let args = phai_ipc::required_args(cmd).iter().map(|a| (a.to_string(), Value::from("x"))).collect();
+            let r = reply(&phai_ipc::request_with(1, cmd, args));
             assert!(r.result.is_ok(), "{cmd} answers");
         }
     }
