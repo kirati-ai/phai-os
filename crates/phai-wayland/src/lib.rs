@@ -12,6 +12,8 @@
 //! argument takes no bytes here.
 
 pub mod protocol;
+#[cfg(unix)]
+pub mod socket;
 
 use std::fmt;
 
