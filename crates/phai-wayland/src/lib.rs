@@ -14,6 +14,8 @@
 pub mod protocol;
 #[cfg(unix)]
 pub mod socket;
+#[cfg(unix)]
+pub mod server;
 
 use std::fmt;
 
