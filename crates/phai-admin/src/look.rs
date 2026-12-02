@@ -14,7 +14,7 @@ radial-gradient(38% 32% at 18% 14%,rgba(30,255,140,.50),transparent 70%),
 radial-gradient(34% 30% at 86% 26%,rgba(0,210,115,.40),transparent 70%),
 radial-gradient(52% 42% at 62% 92%,rgba(0,150,75,.55),transparent 70%),
 radial-gradient(24% 20% at 36% 58%,rgba(140,255,200,.20),transparent 70%),
-repeating-linear-gradient(90deg,transparent 0 120px,rgba(43,255,138,.05) 120px 126px,transparent 126px 260px),#000;
+url(/phai/grove.svg) center/cover no-repeat,#000;
 animation:drift 40s ease-in-out infinite alternate}
 @keyframes drift{from{transform:translate3d(0,0,0) rotate(0)}to{transform:translate3d(-4%,3%,0) rotate(4deg)}}
 @media (prefers-reduced-motion:reduce){.sky{animation:none}}
@@ -59,7 +59,7 @@ th{white-space:nowrap}
 .bad{color:#ff8a8a;font-weight:600;text-shadow:0 0 16px rgba(255,80,80,.45)}
 .good{color:#3dff97;font-weight:600;text-shadow:0 0 16px rgba(43,255,138,.55)}
 form{margin:1em 0}label{display:block;margin:.7em 0}
-fieldset{border-radius:28px;padding:.6em 1.1em}legend{color:var(--dim);padding:0 .4em}
+.panel{border-radius:28px;padding:.75em 1.15em;margin:1em 0}.label{color:var(--dim);font-size:.85em;margin-bottom:.15em}
 .pick{padding:.35em 0}input[type=radio],input[type=checkbox]{accent-color:var(--g);transform:scale(1.25);margin-right:.4em}
 input[name=pin],input[name=hostname]{font:inherit;font-size:1.4em;padding:.4em .8em;width:100%;max-width:12em;border-radius:20px;color:var(--ink);letter-spacing:.15em;outline:none}
 input[name=pin]:focus,input[name=hostname]:focus{border-color:rgba(43,255,138,.6);box-shadow:inset 0 1.5px 0 rgba(255,255,255,.4),0 0 0 3px rgba(43,255,138,.28),0 0 24px rgba(43,255,138,.45)}

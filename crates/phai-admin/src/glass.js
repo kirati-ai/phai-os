@@ -14,16 +14,69 @@
     'precision mediump float;',
     'uniform vec2 res;uniform float t;uniform vec2 tilt;uniform int n;',
     'uniform vec4 rect[' + MAX + '];uniform float rad[' + MAX + '];',
-    // the light the glass floats in: slow emerald glows and faint bamboo-like streaks on black
+    // a bamboo grove at dusk, drawn (no picture): four depths of culms with round shading, nodes
+    // and leaves, emerald light through them from behind, fog between the depths, a slow sway
+    'float h1(float n){return fract(sin(n*127.1)*43758.5453);}',
+    'vec3 leaf(vec2 p,float a,float l,float w,vec3 c,vec3 col){',
+    '  float s=sin(a),k=cos(a);vec2 v=vec2(k*p.x+s*p.y,-s*p.x+k*p.y);',
+    '  v.y-=v.x*v.x*1.6;',
+    '  if(v.x<0.||v.x>l)return col;',
+    '  float e=w*pow(sin(3.1416*v.x/l),.7);',
+    '  if(abs(v.y)>e)return col;',
+    '  float rib=1.-smoothstep(0.,e*.18,abs(v.y));',
+    '  return c*(.75+.25*v.x/l)+c*rib*.35;',
+    '}',
     'vec3 sky(vec2 q){',
-    '  vec2 u=q/res.y;float a=0.;',
-    '  a+=.34*exp(-9.*dot(u-vec2(.25+.08*sin(t*.11),.15+.05*cos(t*.13)),u-vec2(.25+.08*sin(t*.11),.15+.05*cos(t*.13))));',
-    '  a+=.28*exp(-8.*dot(u-vec2(.95+.1*cos(t*.07),.35+.08*sin(t*.09)),u-vec2(.95+.1*cos(t*.07),.35+.08*sin(t*.09))));',
-    '  a+=.40*exp(-6.*dot(u-vec2(.6+.12*sin(t*.05),1.05),u-vec2(.6+.12*sin(t*.05),1.05)));',
-    '  a+=.12*exp(-16.*dot(u-vec2(.4,.6+.1*sin(t*.17)),u-vec2(.4,.6+.1*sin(t*.17))));',
-    '  float s=smoothstep(.96,1.,sin(q.x*.045+sin(q.y*.004+t*.05)*1.5))*.10;',
-    '  vec3 c=vec3(.03,1.,.52)*a+vec3(.1,1.,.6)*s;',
-    '  return c*c*.75+c*.14;',
+    '  vec2 u=q/res.y;float ar=res.x/res.y;',
+    '  vec2 lc=vec2(ar*.5+.15*sin(t*.03),-.05);',
+    '  float bl=exp(-2.2*dot(u-lc,u-lc));',
+    '  vec3 col=vec3(.01,.30,.13)*bl+vec3(0.,.035,.018)+vec3(0.,.12,.05)*exp(-4.*(1.-u.y));',
+    '  for(int L=0;L<4;L++){',
+    '    float fl=float(L);',
+    '    float sp=.20+fl*.11,w=.020+fl*.020;',
+    '    float x=u.x+(tilt.x*.025+sin(t*.04)*.006)*(fl+1.)+fl*.37;',
+    '    float cell=floor(x/sp);',
+    '    vec3 base=mix(vec3(.015,.10,.045),vec3(.09,.50,.24),(fl+1.)/4.);',
+    '    float fog=(3.-fl)/3.;',
+    '    vec3 haze=col;',
+    '    for(int k=-1;k<=1;k++){',
+    '      float c=cell+float(k);',
+    '      float r1=h1(c*1.7+fl*13.),r2=h1(c*3.1+fl*7.),r3=h1(c*5.3+fl*3.);',
+    '      if(r3<.22)continue;',
+    '      float ww=w*(.7+.6*r2);',
+    '      float sway=sin(t*.35+r1*6.28)*.010*(1.-u.y)*(fl*.5+.5);',
+    '      float cx=(c+.2+.6*r1)*sp+sway;',
+    '      float d=(x-cx)/(ww*.5);',
+    '      float nh=.17+.08*r2+fl*.04;',
+    '      if(abs(d)<1.){',
+    '        float nr=sqrt(1.-d*d);',
+    '        float f=fract((u.y+r1)/nh);',
+    '        float node=smoothstep(0.,.014,f)*smoothstep(1.,.986,f);',
+    '        vec3 s=base*(.22+.78*nr)+vec3(.45,1.,.65)*pow(max(-d,0.),7.)*.30*(fl/3.+.35);',
+    '        s*=.50+.50*node;',
+    '        s+=vec3(.3,.9,.5)*smoothstep(.975,1.,f)*.22*nr;',
+    '        col=mix(s,haze+vec3(0.,.16,.08)*bl,fog*.55);',
+    '      }',
+    '      if(fl>.5){',
+    '        float ny=floor((u.y+r1)/nh);',
+    '        for(int m=0;m<2;m++){',
+    '          float nn=ny+float(m);',
+    '          float rl=h1(nn*9.7+c*2.3+fl);',
+    '          if(rl<.45)continue;',
+    '          vec2 b=vec2(cx,nn*nh-r1);',
+    '          vec2 p=vec2(x,u.y)-b;',
+    '          vec3 lcol=mix(base*1.15,haze+vec3(0.,.16,.08)*bl,fog*.55);',
+    '          float side=rl>.72?1.:-1.;',
+    '          float ll=.06+.04*fl;',
+    '          col=leaf(p*vec2(side,1.),.35+.3*rl,ll,ll*.13,lcol,col);',
+    '          col=leaf(p*vec2(side,1.),.85+.2*rl,ll*.85,ll*.12,lcol*.92,col);',
+    '          col=leaf(p*vec2(-side,1.),.55+.25*rl,ll*.9,ll*.12,lcol*.85,col);',
+    '        }',
+    '      }',
+    '    }',
+    '  }',
+    '  vec2 vc=(q-res*.5)/res.y;',
+    '  return col*.58*(1.-.55*dot(vc,vc));',
     '}',
     // signed distance to a rounded rectangle (x,y,w,h in pixels, y down)
     'float sdr(vec2 q,vec4 r,float k){vec2 c=r.xy+r.zw*.5;vec2 d=abs(q-c)-r.zw*.5+k;return length(max(d,0.))+min(max(d.x,d.y),0.)-k;}',
@@ -52,7 +105,9 @@
     var s = gl.createShader(type);
     gl.shaderSource(s, src);
     gl.compileShader(s);
-    return gl.getShaderParameter(s, gl.COMPILE_STATUS) ? s : null;
+    if (gl.getShaderParameter(s, gl.COMPILE_STATUS)) return s;
+    if (window.console) console.warn('phai glass: ' + gl.getShaderInfoLog(s));
+    return null;
   }
   var v = sh(gl.VERTEX_SHADER, vs), f = sh(gl.FRAGMENT_SHADER, fs);
   if (!v || !f) return;
@@ -81,7 +136,7 @@
   window.addEventListener('pointermove', function (e) {
     want = [(e.clientX / innerWidth - .5) * 1.6, (e.clientY / innerHeight - .5) * 1.6];
   });
-  var sel = 'table,.qr,fieldset,nav,.brand,.sign,main button,input[name=pin],input[name=hostname],.bar';
+  var sel = 'table,.qr,.panel,nav,.brand,.sign,main button,input[name=pin],input[name=hostname],.bar';
   function size() {
     canvas.width = Math.round(innerWidth * scale);
     canvas.height = Math.round(innerHeight * scale);

@@ -7,6 +7,7 @@ use phai_http::{Request, Response};
 use std::sync::Mutex;
 use std::time::Duration;
 
+mod grove;
 mod icons;
 pub mod thanks;
 mod look;
@@ -382,13 +383,13 @@ fn install_body(disks: &[Disk], message: Option<&str>) -> String {
     if disks.is_empty() {
         return out + "<p>ไม่พบดิสก์ที่ติดตั้งได้</p>";
     }
-    out += "<form method=\"post\" action=\"/phai/install\"><fieldset><legend>ดิสก์</legend>";
+    out += "<form method=\"post\" action=\"/phai/install\"><div class=\"panel\"><div class=\"label\">ดิสก์</div>";
     for (i, d) in disks.iter().enumerate() {
         let checked = if i == 0 { " checked" } else { "" };
         let model = if d.model.is_empty() { String::new() } else { format!(" · {}", escape(&d.model)) };
         out += &format!("<label class=\"pick\"><input type=\"radio\" name=\"disk\" value=\"{p}\"{checked}> {p} · {s}{model}</label>", p = escape(&d.path), s = size_text(d.bytes));
     }
-    out += "</fieldset><label>ชื่อเครื่อง (ตัวอักษรอังกฤษ ตัวเลข และ - )<br><input name=\"hostname\" value=\"phai\" maxlength=\"63\"></label>\
+    out += "</div><label>ชื่อเครื่อง (ตัวอักษรอังกฤษ ตัวเลข และ - )<br><input name=\"hostname\" value=\"phai\" maxlength=\"63\"></label>\
 <label class=\"pick\"><input type=\"checkbox\" name=\"erase\" value=\"yes\"> ฉันเข้าใจว่าทุกอย่างในดิสก์นี้จะถูกลบ</label>\
 <button>__INSTALL__ติดตั้ง</button></form><p class=\"note\">ไม่ต้องต่ออินเทอร์เน็ต ใช้เวลาไม่กี่นาที</p>";
     out = out.replace("__INSTALL__", &icon("install", 20));
@@ -510,6 +511,7 @@ impl<W: Work> Admin<W> {
         match (path, get, method) {
             ("/", true, _) | ("/phai", true, _) => Response::see_other("/phai/"),
             ("/phai/style.css", true, _) => Response::new(200).with("Content-Type", "text/css; charset=utf-8").with("Cache-Control", "max-age=3600").body(STYLE.as_bytes().to_vec()),
+            ("/phai/grove.svg", true, _) => Response::new(200).with("Content-Type", "image/svg+xml").with("Cache-Control", "max-age=86400").body(grove::svg().into_bytes()),
             ("/phai/glass.js", true, _) => Response::new(200).with("Content-Type", "text/javascript; charset=utf-8").with("Cache-Control", "max-age=3600").body(GLASS_JS.as_bytes().to_vec()),
             ("/phai/favicon.svg", true, _) | ("/phai/logo.svg", true, _) => Response::new(200).with("Content-Type", "image/svg+xml").with("Cache-Control", "max-age=3600").body(FAVICON_SVG.as_bytes().to_vec()),
             ("/phai/icon-32.png", true, _) | ("/phai/icon-180.png", true, _) | ("/phai/icon-192.png", true, _) => {
