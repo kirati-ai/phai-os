@@ -38,11 +38,13 @@ pub struct App {
 /// The dock shows the first ones, the programs people use every day; the menu finds them all.
 pub const DOCK_APPS: usize = 9;
 
-pub const APPS: [App; 17] = [
+pub const APPS: [App; 19] = [
     App { th: "เว็บ", en: "Firefox", cmd: "firefox", icon: "web" },
     App { th: "เมล", en: "Thunderbird", cmd: "thunderbird", icon: "mail" },
     App { th: "ไฟล์", en: "Files", cmd: "thunar", icon: "files" },
-    App { th: "ออฟฟิศ", en: "LibreOffice", cmd: "libreoffice --nologo", icon: "office" },
+    // LibreOffice opens each kind of document straight away: a document made from its Start Center
+    // is not given the keyboard under gtk3 (tdf#157375; typing went nowhere until a click)
+    App { th: "เอกสาร", en: "LibreOffice Writer", cmd: "libreoffice --nologo --writer", icon: "doc" },
     App { th: "หนังและเพลง", en: "mpv", cmd: "mpv --player-operation-mode=pseudo-gui", icon: "media" },
     App { th: "รูปภาพ", en: "Image viewer", cmd: "eog", icon: "photos" },
     App { th: "แอป Windows", en: "Wine", cmd: "wine winefile", icon: "window" },
@@ -51,6 +53,8 @@ pub const APPS: [App; 17] = [
     App { th: "เครื่องคิดเลข", en: "Calculator", cmd: "gnome-calculator", icon: "calc" },
     App { th: "แก้ข้อความ", en: "Text editor", cmd: "mousepad", icon: "text" },
     App { th: "เทอร์มินัล", en: "Terminal", cmd: "foot", icon: "terminal" },
+    App { th: "ตารางคำนวณ", en: "LibreOffice Calc", cmd: "libreoffice --nologo --calc", icon: "sheet" },
+    App { th: "งานนำเสนอ", en: "LibreOffice Impress", cmd: "libreoffice --nologo --impress", icon: "slides" },
     App { th: "ติดตั้งลงเครื่อง", en: "Install", cmd: "setup", icon: "install" },
     App { th: "ดอกไม้", en: "Flower", cmd: "weston-flower", icon: "add" },
     App { th: "ควันเขียว", en: "Smoke", cmd: "weston-smoke", icon: "network" },
@@ -72,12 +76,14 @@ pub enum Owner {
 
 /// Words in an app id (xdg_toplevel.set_app_id) that say which of APPS a window belongs to: the
 /// ids seen on the VM (org.gnome.Calculator, org.xfce.mousepad, thunar, firefox, winefile.exe...).
-const OWNERS: [(&str, &str); 12] = [
+const OWNERS: [(&str, &str); 14] = [
     ("firefox", "firefox"),
     ("thunderbird", "thunderbird"),
     ("thunar", "thunar"),
-    ("libreoffice", "libreoffice --nologo"),
-    ("soffice", "libreoffice --nologo"),
+    ("libreoffice-calc", "libreoffice --nologo --calc"),
+    ("libreoffice-impress", "libreoffice --nologo --impress"),
+    ("libreoffice", "libreoffice --nologo --writer"),
+    ("soffice", "libreoffice --nologo --writer"),
     ("mpv", "mpv --player-operation-mode=pseudo-gui"),
     ("eog", "eog"),
     (".exe", "wine winefile"),
@@ -807,7 +813,7 @@ pub const DESK_ICONS: [DeskIcon; 8] = [
     DeskIcon { label: "ไฟล์", icon: "files", cmd: "thunar" },
     DeskIcon { label: "เว็บ", icon: "web", cmd: "firefox" },
     DeskIcon { label: "เมล", icon: "mail", cmd: "thunderbird" },
-    DeskIcon { label: "ออฟฟิศ", icon: "office", cmd: "libreoffice --nologo" },
+    DeskIcon { label: "เอกสาร", icon: "doc", cmd: "libreoffice --nologo --writer" },
     DeskIcon { label: "แอป Windows", icon: "window", cmd: "wine winefile" },
     DeskIcon { label: "ตั้งค่า", icon: "settings", cmd: "settings" },
     DeskIcon { label: "ติดตั้งลงเครื่อง", icon: "install", cmd: "setup" },
@@ -1048,7 +1054,13 @@ mod tests {
     fn search_finds_thai_and_english() {
         assert_eq!(find("เว็บ"), vec![0]);
         assert_eq!(find("thunder"), vec![1]);
-        assert_eq!(find("คลิก"), vec![16]);
+        assert_eq!(find("คลิก"), vec![18]);
+        // each kind of document opens straight away (tdf#157375)
+        assert_eq!(find("office"), vec![3, 12, 13]);
+        assert_eq!(find("ตาราง"), vec![12]);
+        assert_eq!(owner("libreoffice-calc", ""), Owner::App(12));
+        assert_eq!(owner("libreoffice-writer", ""), Owner::App(3));
+        assert_eq!(owner("libreoffice-startcenter", ""), Owner::App(3));
         assert_eq!(find("ไฟล์"), vec![2]);
         assert_eq!(find("").len(), APPS.len());
         assert!(find("zzz").is_empty());

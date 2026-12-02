@@ -17,7 +17,10 @@ The line icons in `assets/icons/` stay for buttons, menus and pages.
 | media.svg | หนังและเพลง (mpv) |
 | calc.svg | เครื่องคิดเลข |
 | text.svg | แก้ข้อความ (Mousepad) |
-| office.svg | ออฟฟิศ (LibreOffice until กอไผ่) |
+| office.svg | ออฟฟิศ, the suite as a whole (for pages that name it) |
+| doc.svg | เอกสาร (LibreOffice Writer until ใบไผ่) |
+| sheet.svg | ตารางคำนวณ (LibreOffice Calc until ปล้องไผ่) |
+| slides.svg | งานนำเสนอ (LibreOffice Impress until ขลุ่ยไผ่) |
 | terminal.svg | เทอร์มินัล (foot) |
 
 ไผ่มีอะไรให้ uses the bamboo mark itself (`assets/mark/bamboo.svg`) in its own colours.
