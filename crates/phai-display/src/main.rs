@@ -53,6 +53,13 @@ mod desk {
         placed: bool,
         /// Where it was drawn last, its shadow too.
         last: Rect,
+        /// When it opened (a count), so the dock keeps programs in the order they were opened.
+        born: u64,
+    }
+
+    fn born() -> u64 {
+        static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     }
 
     enum Drag {
@@ -425,7 +432,7 @@ mod desk {
             ];
             if !self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, SETTINGS_WIN)) {
                 let (x, y) = ((self.w() - SETTINGS_W) / 2, (self.h() - SETTINGS_H + MENUBAR_H) / 2);
-                self.wins.push(Win { client: ABOUT, toplevel: SETTINGS_WIN, surface: 0, x, y, minimized: false, saved: None, placed: true, last: Rect::default() });
+                self.wins.push(Win { client: ABOUT, toplevel: SETTINGS_WIN, surface: 0, x, y, minimized: false, saved: None, placed: true, last: Rect::default(), born: born() });
             }
             self.set_focus(Some((ABOUT, SETTINGS_WIN)));
             self.full = true;
@@ -475,7 +482,7 @@ mod desk {
             }
             if !self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, SETUP_WIN)) {
                 let (x, y) = ((self.w() - SETUP_W) / 2, (self.h() - SETUP_H + MENUBAR_H) / 2);
-                self.wins.push(Win { client: ABOUT, toplevel: SETUP_WIN, surface: 0, x, y, minimized: false, saved: None, placed: true, last: Rect::default() });
+                self.wins.push(Win { client: ABOUT, toplevel: SETUP_WIN, surface: 0, x, y, minimized: false, saved: None, placed: true, last: Rect::default(), born: born() });
             }
             self.set_focus(Some((ABOUT, SETUP_WIN)));
             self.full = true;
@@ -584,7 +591,7 @@ mod desk {
             ];
             if !self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, ABOUT_WIN)) {
                 let (x, y) = ((self.w() - SHOWCASE_W) / 2, (self.h() - SHOWCASE_H + MENUBAR_H) / 2);
-                self.wins.push(Win { client: ABOUT, toplevel: 1, surface: 0, x, y, minimized: false, saved: None, placed: true, last: Rect::default() });
+                self.wins.push(Win { client: ABOUT, toplevel: 1, surface: 0, x, y, minimized: false, saved: None, placed: true, last: Rect::default(), born: born() });
             }
             self.set_focus(Some((ABOUT, 1)));
             self.full = true;
@@ -726,7 +733,7 @@ mod desk {
                 let tops: Vec<(u32, u32)> = self.clients[&k].windows.iter().map(|w| (w.toplevel, w.surface)).collect();
                 for (t, s) in &tops {
                     if self.index((k, *t)).is_none() {
-                        self.wins.push(Win { client: k, toplevel: *t, surface: *s, x: 0, y: 0, minimized: false, saved: None, placed: false, last: Rect::default() });
+                        self.wins.push(Win { client: k, toplevel: *t, surface: *s, x: 0, y: 0, minimized: false, saved: None, placed: false, last: Rect::default(), born: born() });
                     }
                 }
                 let before = self.wins.len();
@@ -954,9 +961,54 @@ mod desk {
             (0..self.wins.len()).filter(|&i| !self.wins[i].minimized && self.wins[i].placed && self.content(&self.wins[i]).is_some()).collect()
         }
 
-        /// The windows the taskbar lists, as indexes into `wins`.
+        /// The windows the dock knows, as indexes into `wins`, in the order they were opened.
         fn listed(&self) -> Vec<usize> {
-            (0..self.wins.len()).filter(|&i| self.wins[i].placed).collect()
+            let mut v: Vec<usize> = (0..self.wins.len()).filter(|&i| self.wins[i].placed).collect();
+            v.sort_by_key(|&i| self.wins[i].born);
+            v
+        }
+
+        /// Whose window `wins[i]` is, for the dock.
+        fn owner_of(&self, i: usize) -> shell::Owner {
+            let w = &self.wins[i];
+            if w.client == ABOUT {
+                let cmd = match w.toplevel {
+                    SETUP_WIN => "setup",
+                    SETTINGS_WIN => "settings",
+                    _ => "about",
+                };
+                return shell::app_index(cmd).map(shell::Owner::App).unwrap_or(shell::Owner::Other(cmd.into()));
+            }
+            let win = self.clients.get(&w.client).and_then(|c| c.windows.iter().find(|x| x.toplevel == w.toplevel));
+            win.map(|x| shell::owner(&x.app_id, &x.title)).unwrap_or(shell::Owner::Other(String::new()))
+        }
+
+        /// A click on a program in the dock that has windows open: the newest comes to the front;
+        /// when one of them is in front already, the next one does, or, when it has only the one,
+        /// it goes down to the dock. False when it has no window (so it is started).
+        fn activate(&mut self, owner: &shell::Owner) -> bool {
+            let mut mine: Vec<usize> = (0..self.wins.len()).filter(|&i| self.wins[i].placed && self.owner_of(i) == *owner).collect();
+            if mine.is_empty() {
+                return false;
+            }
+            mine.sort_by_key(|&i| self.wins[i].born);
+            let key = |d: &Self, i: usize| (d.wins[i].client, d.wins[i].toplevel);
+            let front = mine.iter().position(|&i| self.focus == Some(key(self, i)));
+            let pick = match front {
+                Some(p) if mine.len() == 1 => {
+                    self.minimize(mine[p]);
+                    None
+                }
+                Some(p) => Some(mine[(p + 1) % mine.len()]),
+                None => mine.iter().copied().filter(|&i| !self.wins[i].minimized).last().or(mine.last().copied()),
+            };
+            if let Some(i) = pick {
+                self.wins[i].minimized = false;
+                let k = key(self, i);
+                self.set_focus(Some(k));
+            }
+            self.full = true;
+            true
         }
 
         fn hit(&self, x: i32, y: i32) -> Hit {
@@ -985,7 +1037,8 @@ mod desk {
                 }
                 return Hit::Bar;
             }
-            let d = shell::dock(self.w(), self.h(), shell::DOCK_APPS, self.listed().len());
+            let owners: Vec<shell::Owner> = self.listed().into_iter().map(|i| self.owner_of(i)).collect();
+            let d = shell::dock(self.w(), self.h(), shell::DOCK_APPS, shell::extras(&owners).len());
             if d.dock.contains(x, y) {
                 for (k, r) in d.apps.iter().enumerate() {
                     if r.contains(x, y) {
@@ -1194,22 +1247,16 @@ mod desk {
                     self.full = true;
                 }
                 Hit::DockApp(i) => {
-                    self.launch(APPS[i].cmd);
+                    if !self.activate(&shell::Owner::App(i)) {
+                        self.launch(APPS[i].cmd);
+                    }
                     self.full = true;
                 }
                 Hit::Lang => self.switch_language(),
                 Hit::DockWin(k) => {
-                    let list = self.listed();
-                    if let Some(&i) = list.get(k) {
-                        let key = (self.wins[i].client, self.wins[i].toplevel);
-                        if self.wins[i].minimized {
-                            self.wins[i].minimized = false;
-                            self.set_focus(Some(key));
-                        } else if self.focus == Some(key) {
-                            self.minimize(i);
-                        } else {
-                            self.set_focus(Some(key));
-                        }
+                    let owners: Vec<shell::Owner> = self.listed().into_iter().map(|i| self.owner_of(i)).collect();
+                    if let Some(o) = shell::extras(&owners).get(k) {
+                        self.activate(o);
                     }
                     self.full = true;
                 }
@@ -1419,6 +1466,7 @@ mod desk {
                     }
                 })
                 .collect();
+            let owners: Vec<shell::Owner> = (0..self.wins.len()).map(|i| self.owner_of(i)).collect();
             let geos: Vec<Option<(Rect, Rect)>> = self.wins.iter().map(|w| self.content(w)).collect();
             let layers: Vec<Vec<(u32, i32, i32, usize, usize, bool)>> = self.wins.iter().map(|w| self.layers(w)).collect();
             let framed: Vec<bool> = self.wins.iter().map(|w| self.framed(w)).collect();
@@ -1431,8 +1479,15 @@ mod desk {
                 let extras = layers[i].iter().filter_map(|&(s, x, y, _, _, popup)| clients.get(&w.client).and_then(|c| c.pictures.get(&s)).map(|p| (&p.px[..], p.w, p.h, x, y, popup))).collect();
                 views.push(WinView { title: &titles[i], rect, pic, active: *focus == Some((w.client, w.toplevel)), lines: if w.client == ABOUT { &about[..] } else { &[] }, setup: if (w.client, w.toplevel) == (ABOUT, SETUP_WIN) { Some(&*setup) } else { None }, framed: framed[i], showcase: (w.client, w.toplevel) == (ABOUT, ABOUT_WIN), settings: if (w.client, w.toplevel) == (ABOUT, SETTINGS_WIN) { Some(&*settings) } else { None }, extras });
             }
-            let tasks: Vec<(&str, bool)> = listed.iter().map(|&i| (titles[i].as_str(), *focus == Some((wins[i].client, wins[i].toplevel)))).collect();
-            let app = focus.and_then(|f| wins.iter().position(|w| (w.client, w.toplevel) == f)).map(|i| titles[i].as_str()).unwrap_or("");
+            let tasks: Vec<shell::Task> = listed.iter().map(|&i| shell::Task { title: titles[i].as_str(), active: *focus == Some((wins[i].client, wins[i].toplevel)), owner: owners[i].clone() }).collect();
+            // the menu bar names the program in front, in Thai when Phai knows it (ไฟล์, not "File System - Thunar")
+            let app = focus
+                .and_then(|f| wins.iter().position(|w| (w.client, w.toplevel) == f))
+                .map(|i| match &owners[i] {
+                    shell::Owner::App(j) => APPS[*j].th,
+                    shell::Owner::Other(_) => titles[i].as_str(),
+                })
+                .unwrap_or("");
             let scene = Scene {
                 windows: views,
                 tasks,

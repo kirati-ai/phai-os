@@ -1,5 +1,6 @@
-/* Phai's colours for GTK 3 programs (Thunar, Mousepad, Firefox, Thunderbird, LibreOffice):
-   green-black glass, emerald for what is chosen. Adwaita's named colours, redefined. */
+/* Phai's colours for GTK 3 programs (Thunar, Mousepad, LibreOffice, mpv's dialogs): green-black
+   glass, emerald for what is chosen. Adwaita's GTK 3 rules carry their colours as plain values,
+   so redefining its named colours alone changes nothing: each kind of widget is coloured here. */
 @define-color theme_bg_color #0d1f17;
 @define-color theme_base_color #0a1912;
 @define-color theme_fg_color #e8fff3;
@@ -10,4 +11,36 @@
 @define-color borders #1f3d2f;
 @define-color accent_color #34d399;
 @define-color accent_bg_color #0f9a62;
-headerbar, .titlebar { background: #10261c; color: #e8fff3; border-color: #1f3d2f; }
+
+window.background, .background, dialog, messagedialog .dialog-action-box { background-color: #0d1f17; color: #e8fff3; }
+headerbar, .titlebar, menubar, toolbar, .toolbar, .inline-toolbar, actionbar, statusbar, searchbar {
+  background-image: none; background-color: #10261c; color: #e8fff3; border-color: #1f3d2f; box-shadow: none; }
+.view, iconview, treeview.view, textview text, list, scrolledwindow viewport, .content-view, notebook > stack {
+  background-color: #0a1912; color: #e8fff3; }
+.sidebar, placessidebar, placessidebar list, stacksidebar list { background-color: #0d1f17; }
+row:hover, .view:hover, treeview.view:hover { background-color: rgba(52, 211, 153, 0.10); }
+*:selected, selection, .view:selected, iconview:selected, treeview.view:selected, row:selected,
+textview text selection, entry selection, label selection, flowboxchild:selected {
+  background-color: #0f9a62; color: #ffffff; }
+entry, spinbutton:not(.vertical), combobox entry { background-color: #0a1912; color: #e8fff3; border-color: #1f3d2f; }
+entry:focus, spinbutton:focus { border-color: #34d399; box-shadow: inset 0 0 0 1px #34d399; }
+button { background-image: none; background-color: #163628; color: #e8fff3; border-color: #1f3d2f; box-shadow: none; text-shadow: none; }
+button:hover { background-color: #1d4634; }
+button:active, button:checked { background-color: #0b7a4d; color: #ffffff; }
+button.flat, button.titlebutton, headerbar button.flat { background-color: transparent; border-color: transparent; }
+button.suggested-action, button.default { background-color: #0f9a62; border-color: #0b7a4d; color: #ffffff; }
+button.destructive-action { background-color: #b4354a; border-color: #8f2638; color: #ffffff; }
+check:checked, radio:checked, checkbutton check:checked, radiobutton radio:checked {
+  background-image: none; background-color: #0f9a62; border-color: #0b7a4d; color: #ffffff; }
+switch:checked, scale highlight, progressbar progress, levelbar block.filled { background-image: none; background-color: #0f9a62; border-color: #0b7a4d; }
+notebook header, notebook header tab { background-color: #10261c; border-color: #1f3d2f; }
+notebook header tab:checked { box-shadow: inset 0 -3px #34d399; }
+menu, .menu, .context-menu, popover, popover.background, tooltip.background, .csd tooltip.background {
+  background-color: #10261c; color: #e8fff3; border-color: #1f3d2f; }
+menu menuitem:hover, .menu menuitem:hover, modelbutton:hover { background-color: #0f9a62; color: #ffffff; }
+scrollbar { background-color: transparent; border-color: transparent; }
+scrollbar slider { background-color: rgba(232, 255, 243, 0.35); }
+link, *:link, button.link { color: #34d399; }
+separator, paned > separator { background-color: #1f3d2f; }
+infobar.warning > revealer > box { background-color: #5c4a12; color: #fff8e0; }
+infobar.error > revealer > box { background-color: #7a2333; color: #ffffff; }

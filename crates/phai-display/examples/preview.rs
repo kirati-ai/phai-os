@@ -32,7 +32,12 @@ fn main() {
             WinView { title: "ดอกไม้ · weston-flower", rect: Rect::new(520, 130, pw as i32, ph as i32), pic: Some((&pic, pw, Rect::new(0, 0, pw as i32, ph as i32))), active: false, lines: &[], setup: None, framed: true, showcase: false, settings: None, extras: vec![] },
             WinView { title: "เกี่ยวกับไผ่", rect: Rect::new(700, 330, 460, 200), pic: None, active: true, lines: &lines, setup: None, framed: true, showcase: false, settings: None, extras: vec![] },
         ],
-        tasks: vec![("ดอกไม้", false), ("เกี่ยวกับไผ่", true)],
+        tasks: vec![
+            phai_display::shell::Task { title: "ดอกไม้", active: false, owner: phai_display::shell::owner("", "ดอกไม้") },
+            phai_display::shell::Task { title: "File System - Thunar", active: false, owner: phai_display::shell::owner("thunar", "") },
+            phai_display::shell::Task { title: "foot", active: false, owner: phai_display::shell::owner("foot", "") },
+            phai_display::shell::Task { title: "เกี่ยวกับไผ่", active: true, owner: phai_display::shell::Owner::App(8) },
+        ],
         app: "เกี่ยวกับไผ่",
         live: true,
         icon_px: a.iter().find_map(|v| v.strip_prefix("icons").and_then(|n| n.parse().ok())).unwrap_or(phai_display::shell::ICON_DEFAULT),
@@ -58,7 +63,7 @@ fn main() {
     if page.is_some() {
         let (sw, sh) = (phai_display::shell::SETUP_W, phai_display::shell::SETUP_H);
         scene.windows = vec![WinView { title: "ติดตั้งไผ่", rect: Rect::new((w as i32 - sw) / 2, (h as i32 - sh + 28) / 2, sw, sh), pic: None, active: true, lines: &[], setup: Some(&setup), framed: true, showcase: false, settings: None, extras: vec![] }];
-        scene.tasks = vec![("ติดตั้งไผ่", true)];
+        scene.tasks = vec![phai_display::shell::Task { title: "ติดตั้งไผ่", active: true, owner: phai_display::shell::Owner::App(phai_display::shell::app_index("setup").unwrap()) }];
         scene.app = "ติดตั้งไผ่";
         scene.toast = None;
         scene.hover = None;
@@ -70,7 +75,7 @@ fn main() {
         if a.iter().any(|v| v == arg) {
             let (ww, wh) = if which == 0 { (phai_display::shell::SHOWCASE_W, phai_display::shell::SHOWCASE_H) } else { (phai_display::shell::SETTINGS_W, phai_display::shell::SETTINGS_H) };
             scene.windows = vec![WinView { title: if which == 0 { "ไผ่มีอะไรให้" } else { "ตั้งค่า" }, rect: Rect::new((w as i32 - ww) / 2 - 60, (h as i32 - wh + 28) / 2, ww, wh), pic: None, active: true, lines: &[], setup: None, framed: true, showcase: which == 0, settings: if which == 1 { Some(&st) } else { None }, extras: vec![] }];
-            scene.tasks = vec![(if which == 0 { "ไผ่มีอะไรให้" } else { "ตั้งค่า" }, true)];
+            scene.tasks = vec![phai_display::shell::Task { title: "", active: true, owner: phai_display::shell::Owner::App(phai_display::shell::app_index(if which == 0 { "about" } else { "settings" }).unwrap()) }];
             scene.app = if which == 0 { "ไผ่มีอะไรให้" } else { "ตั้งค่า" };
             scene.toast = None;
             scene.hover = None;

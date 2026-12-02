@@ -1,4 +1,28 @@
-/* Phai's colours for GTK 4 / libadwaita programs (Eye of GNOME, Calculator) */
+/* Phai's colours for GTK 4 / libadwaita programs (Calculator, Eye of GNOME). Tried on the VM
+   (2026-12-03, GTK 4.22, libadwaita 1.9): this file is read, and plain rules on window and button
+   take, but redefining libadwaita's variables or named colours changes nothing, and a program's own
+   more particular rules win. So the backgrounds are set by plain rules here, and the accent by
+   ADW_DEBUG_ACCENT_COLOR=green (libadwaita's own accent choice; profile.d/phai-look.sh and
+   phai-display set it). The variables stay for libadwaita versions that honour them. */
+:root {
+  --accent-color: #34d399;
+  --accent-bg-color: #0f9a62;
+  --accent-fg-color: #ffffff;
+  --window-bg-color: #0d1f17;
+  --window-fg-color: #e8fff3;
+  --view-bg-color: #0a1912;
+  --view-fg-color: #e8fff3;
+  --headerbar-bg-color: #10261c;
+  --headerbar-fg-color: #e8fff3;
+  --headerbar-backdrop-color: #0d1f17;
+  --sidebar-bg-color: #0d1f17;
+  --secondary-sidebar-bg-color: #0d1f17;
+  --card-bg-color: rgba(52, 211, 153, 0.06);
+  --dialog-bg-color: #10261c;
+  --popover-bg-color: #10261c;
+  --thumbnail-bg-color: #12271d;
+  --suggested-bg-color: #0f9a62;
+}
 @define-color accent_color #34d399;
 @define-color accent_bg_color #0f9a62;
 @define-color accent_fg_color #ffffff;
@@ -8,3 +32,19 @@
 @define-color headerbar_bg_color #10261c;
 @define-color card_bg_color #12271d;
 @define-color popover_bg_color #10261c;
+@define-color dialog_bg_color #10261c;
+window.background, dialog.background { background-color: #0d1f17; color: #e8fff3; }
+.top-bar, .bottom-bar, toolbarview > .top-bar, toolbarview > .bottom-bar, headerbar { background-color: #10261c; }
+.view, textview text, list, gridview, listview { background-color: #0a1912; }
+popover > contents, popover > arrow { background-color: #10261c; }
+/* Libadwaita paints its accent buttons with an image, so a background colour alone stays under it:
+   the shorthand clears the image. Doubled classes make these rules more particular than a
+   program's own (the Calculator's "=" stayed blue until they were). */
+window.background button.suggested-action.suggested-action, window.background button.accent.accent,
+window.background button.equals.equals, window.background .suggested-action.suggested-action { background: #0f9a62; color: #ffffff; }
+window.background button.destructive-action.destructive-action { background: #b4354a; color: #ffffff; }
+window.background button:not(.flat):not(.suggested-action):not(.destructive-action):not(.circular):not(.image-button) { background: #163628; color: #e8fff3; }
+window.background button:not(.flat):not(.suggested-action):not(.destructive-action):not(.circular):not(.image-button):hover { background: #1d4634; }
+window.background switch:checked, window.background progressbar progress, window.background scale highlight { background: #0f9a62; }
+window.background checkbutton check:checked, window.background checkbutton radio:checked { background: #0f9a62; color: #ffffff; }
+window.background *:selected, window.background row:selected, window.background selection { background-color: rgba(15, 154, 98, 0.55); }
