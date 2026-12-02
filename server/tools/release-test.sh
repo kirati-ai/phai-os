@@ -41,7 +41,7 @@ pk=$(grep -o 'ในเครื่องนี้ [0-9]* ชิ้น ในน
 apk=$($SSH 'apk list --installed 2> /dev/null | wc -l')
 echo "$pk" | grep -q "ในเครื่องนี้ $apk ชิ้น" && pass "it lists every installed package ($apk)" || fail "the page does not list $apk packages"
 
-clean=$($SSH 'for p in apache2 php85 php83 mariadb nginx; do apk info -e $p; done; ls /var/www 2> /dev/null' 2>&1)
+clean=$($SSH 'for p in apache2 php85 php83 mariadb nginx; do apk info -e $p; done; ls /var/www 2> /dev/null; true' 2>&1)
 [ -z "$clean" ] && pass "a clean server: no Apache, PHP, MariaDB or Phai program (decision 40)" || fail "not clean: $clean"
 
 m=$($SSH 'awk "/^MemTotal/ {t=\$2} /^MemFree/ {f=\$2} /^Buffers/ {b=\$2} /^Cached/ {c=\$2} /^SReclaimable/ {r=\$2} /^Shmem:/ {s=\$2} END {print int((t-f-b-c-r+s)/1024)}" /proc/meminfo' 2>&1)
