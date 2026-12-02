@@ -42,8 +42,45 @@ const ICONS: [(&str, &str); 24] = [
 ];
 const MARK: &str = include_str!("../../../assets/mark/bamboo.svg");
 
+/// The program icons in colour (assets/apps).
+const APP_SVGS: [(&str, &str); 5] = [
+    ("web", include_str!("../../../assets/apps/web.svg")),
+    ("mail", include_str!("../../../assets/apps/mail.svg")),
+    ("window", include_str!("../../../assets/apps/window.svg")),
+    ("settings", include_str!("../../../assets/apps/settings.svg")),
+    ("install", include_str!("../../../assets/apps/install.svg")),
+];
+
+/// A program's colour icon (or the bamboo mark, "mark") at `px`, premultiplied ARGB.
+pub fn app_icon(name: &str, px: usize) -> Option<(Vec<u32>, usize, usize)> {
+    let svg = if name == "mark" { MARK } else { APP_SVGS.iter().find(|(n, _)| *n == name)?.1 };
+    let i = phai_icon::read(svg, phai_icon::Kind::Mark).ok()?;
+    let img = phai_icon::draw::draw(&i, px, px, (255, 255, 255));
+    let out = img
+        .rgba
+        .chunks_exact(4)
+        .map(|p| {
+            let a = p[3] as u32;
+            let m = |c: u8| (c as u32 * a + 127) / 255;
+            a << 24 | m(p[0]) << 16 | m(p[1]) << 8 | m(p[2])
+        })
+        .collect();
+    Some((out, px, px))
+}
+
 fn alpha(img: &phai_icon::draw::Image) -> Vec<u8> {
     img.rgba.chunks_exact(4).map(|p| p[3]).collect()
+}
+
+/// One of Phai's icons (or "mark") as a mask of `px` pixels, drawn when first wanted.
+pub fn icon_mask(name: &str, px: usize) -> Option<(Vec<u8>, usize, usize)> {
+    if name == "mark" {
+        let i = phai_icon::read(MARK, phai_icon::Kind::Mark).ok()?;
+        return Some((alpha(&phai_icon::draw::draw(&i, px, px, (255, 255, 255))), px, px));
+    }
+    let svg = ICONS.iter().find(|(n, _)| *n == name)?.1;
+    let i = phai_icon::read(svg, phai_icon::Kind::Icon).ok()?;
+    Some((alpha(&phai_icon::draw::draw(&i, px, px, (255, 255, 255))), px, px))
 }
 
 /// Phai's icons as masks: 24 px, the bamboo mark 32 px.
@@ -71,5 +108,5 @@ pub fn look(w: usize, h: usize) -> Look {
     let f = |b: &[u8]| Font::parse(b.to_vec()).expect("a built-in font");
     let wallpaper = bamboo::grove(w, h, 0x5EED_0B5);
     let frosted = canvas::blur(&wallpaper, w, h, 14);
-    Look { regular: vec![f(NOTO), f(PLEX)], bold: vec![f(NOTO_BOLD), f(PLEX_BOLD)], cache: Default::default(), cache_bold: Default::default(), icons: icons(), wallpaper, frosted, layouts: Default::default() }
+    Look { apps: Default::default(), regular: vec![f(NOTO), f(PLEX)], bold: vec![f(NOTO_BOLD), f(PLEX_BOLD)], cache: Default::default(), cache_bold: Default::default(), icons: icons(), wallpaper, frosted, layouts: Default::default() }
 }

@@ -106,6 +106,10 @@ fn every_file_in_assets() {
             assert!(names.iter().any(|(m, _)| *m == stem), "{n} has a name in names.txt");
         }
     }
+    for f in ["web", "mail", "window", "settings", "install"] {
+        let text = std::fs::read_to_string(root.join("apps").join(format!("{f}.svg"))).unwrap();
+        read(&text, Kind::Mark).unwrap_or_else(|p| panic!("apps/{f}.svg: {p:?}"));
+    }
     for f in ["bamboo.svg", "bamboo-16.svg", "favicon.svg"] {
         let text = std::fs::read_to_string(root.join("mark").join(f)).unwrap();
         read(&text, Kind::Mark).unwrap_or_else(|p| panic!("mark/{f}: {p:?}"));

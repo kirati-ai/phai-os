@@ -240,6 +240,8 @@ pub struct Look {
     pub icons: Icons,
     pub wallpaper: Vec<u32>,
     pub frosted: Vec<u32>,
+    /// Program icons in colour, drawn once per size: (name, px).
+    pub apps: HashMap<(String, i32), (Vec<u32>, usize, usize)>,
     /// Lines already shaped: (text, size, bold).
     pub layouts: HashMap<(String, u32, bool), (Vec<Placed>, f32)>,
 }
@@ -253,6 +255,8 @@ pub struct Scene<'a> {
     pub app: &'a str,
     /// Running from the CD (the installer's icon shows).
     pub live: bool,
+    /// The desktop icons' size in pixels.
+    pub icon_px: i32,
     pub menu: Option<(&'a str, usize)>,
     pub thai: bool,
     pub when: When,
@@ -308,6 +312,33 @@ fn fit(look: &mut Look, s: &str, size: f32, bold: bool, max: f32) -> String {
     String::new()
 }
 
+/// A program's colour icon at `px` with its top-left at (x, y), and a soft shadow (or an emerald
+/// glow when `lit`). False when there is no colour icon of that name.
+fn app_icon(c: &mut Canvas, look: &mut Look, name: &str, px: i32, x: i32, y: i32, lit: bool) -> bool {
+    let key = (name.to_string(), px);
+    if !look.apps.contains_key(&key) {
+        match crate::app_icon(name, px as usize) {
+            Some(i) => {
+                look.apps.insert(key.clone(), i);
+            }
+            None => return false,
+        }
+    }
+    let (img, w, h) = &look.apps[&key];
+    let alpha: Vec<u8> = img.iter().map(|p| (p >> 24) as u8).collect();
+    if lit {
+        for (dx, dy) in [(-2, 0), (2, 0), (0, -2), (0, 2)] {
+            let a: Vec<u8> = alpha.iter().map(|v| v / 3).collect();
+            c.mask(&a, *w, *h, x + dx, y + dy, EMERALD);
+        }
+    } else {
+        let a: Vec<u8> = alpha.iter().map(|v| v / 2).collect();
+        c.mask(&a, *w, *h, x + 1, y + 3, (0, 10, 5));
+    }
+    c.picture(img, *w, Rect::new(0, 0, *w as i32, *h as i32), x, y, 0.0);
+    true
+}
+
 fn icon(c: &mut Canvas, look: &Look, name: &str, x: i32, y: i32, color: (u8, u8, u8)) {
     if let Some((a, w, h)) = look.icons.get(name) {
         c.mask(a, *w, *h, x, y, color);
@@ -334,7 +365,7 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
     let wallpaper = std::mem::take(&mut look.wallpaper);
     c.copy_from(&wallpaper);
     look.wallpaper = wallpaper;
-    draw_desk_icons(c, look, s.live, s.pointer);
+    draw_desk_icons(c, look, s.live, s.pointer, s.icon_px);
     // windows, bottom to top
     for (i, win) in s.windows.iter().enumerate() {
         if !win.framed {
@@ -450,7 +481,10 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
     let mut label: Option<(String, Rect)> = None;
     for (i, r) in d.apps.iter().enumerate() {
         let over = r.contains(s.pointer.0, s.pointer.1);
-        icon(c, look, APPS[i].icon, r.x + 10, r.y + 10, if over { EMERALD } else { (215, 245, 228) });
+        let colour = if APPS[i].icon == "help" { "mark" } else { APPS[i].icon };
+        if !app_icon(c, look, colour, 34, r.x + 5, r.y + 4, over) {
+            icon(c, look, APPS[i].icon, r.x + 10, r.y + 10, if over { EMERALD } else { (215, 245, 228) });
+        }
         if over {
             label = Some((APPS[i].th.to_string(), *r));
         }
@@ -677,23 +711,41 @@ pub const DESK_ICONS: [DeskIcon; 6] = [
 
 /// Where the desktop's icons are: a column on the left, under the menu bar. `live`: the CD
 /// (only then the installer's icon).
-pub fn desk_icons(w: i32, live: bool) -> Vec<(Rect, usize)> {
+pub fn desk_icons(w: i32, live: bool, px: i32) -> Vec<(Rect, usize)> {
     let n = if live { DESK_ICONS.len() } else { DESK_ICONS.len() - 1 };
     let _ = w;
-    // on the left (the owner, 2026-12-02: "เอาไปชิดซ้ายสิ")
-    (0..n).map(|i| (Rect::new(8, MENUBAR_H + 18 + i as i32 * 96, 120, 90), i)).collect()
+    // on the left (the owner, 2026-12-02: "เอาไปชิดซ้ายสิ"); each cell grows with the icon
+    let (cw, ch) = ((px + 80).max(120), px + 56);
+    (0..n).map(|i| (Rect::new(8, MENUBAR_H + 18 + i as i32 * ch, cw, ch - 6), i)).collect()
 }
 
-fn draw_desk_icons(c: &mut Canvas, look: &mut Look, live: bool, pointer: (i32, i32)) {
-    for (r, i) in desk_icons(c.w as i32, live) {
+/// The sizes Ctrl and the wheel step through (the owner, 2026-12-02: "กด ctrl + scollbar icon ลด
+/// ขาด เหมือน windows").
+pub const ICON_SIZES: [i32; 6] = [32, 40, 48, 56, 64, 72];
+
+/// One step bigger (`up`) or smaller from `px`.
+pub fn icon_step(px: i32, up: bool) -> i32 {
+    let i = ICON_SIZES.iter().position(|&s| s >= px).unwrap_or(1);
+    if up { ICON_SIZES[(i + 1).min(ICON_SIZES.len() - 1)] } else { ICON_SIZES[i.saturating_sub(1)] }
+}
+
+fn draw_desk_icons(c: &mut Canvas, look: &mut Look, live: bool, pointer: (i32, i32), px: i32) {
+    for (r, i) in desk_icons(c.w as i32, live, px) {
         let over = r.contains(pointer.0, pointer.1);
         // bare icons, no frame (the owner, 2026-12-02: "icon ไม่ต้องใส่กรอบมา"): a soft shadow
         // under them so they read on the grove, emerald when the pointer is on one
-        let tile = Rect::new(r.x + (r.w - 40) / 2, r.y + 12, 40, 40);
+        let tile = Rect::new(r.x + (r.w - px) / 2, r.y + 10, px, px);
         let d = &DESK_ICONS[i];
-        let name = format!("{}-40", d.icon);
-        icon(c, look, &name, tile.x + 1, tile.y + 2, (0, 12, 6));
-        icon(c, look, &name, tile.x, tile.y, if over { EMERALD } else { (232, 252, 240) });
+        if !app_icon(c, look, d.icon, px, tile.x, tile.y, over) {
+            let name = format!("{}-{px}", d.icon);
+            if !look.icons.contains_key(&name) {
+                if let Some(m) = crate::icon_mask(d.icon, px as usize) {
+                    look.icons.insert(name.clone(), m);
+                }
+            }
+            icon(c, look, &name, tile.x + 1, tile.y + 2, (0, 12, 6));
+            icon(c, look, &name, tile.x, tile.y, if over { EMERALD } else { (232, 252, 240) });
+        }
         let t = fit(look, d.label, 13.0, false, (r.w - 4) as f32);
         let tw = look.width(&t, 13.0, false) as i32;
         let (tx, ty) = (r.x + (r.w - tw) / 2, tile.bottom() + 20);
@@ -755,13 +807,15 @@ pub struct Settings {
     pub thai_layout: u8,
     /// Windows programs draw on Phai's screen (Wine's Wayland driver); default on.
     pub wine_wayland: bool,
+    /// The desktop icons' size (Ctrl + the wheel); default 40.
+    pub icon_px: i32,
     /// Lines about the machine, filled when the window opens.
     pub machine: Vec<String>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { thai_layout: 0, wine_wayland: true, machine: vec![] }
+        Settings { thai_layout: 0, wine_wayland: true, icon_px: 40, machine: vec![] }
     }
 }
 
@@ -776,6 +830,7 @@ impl Settings {
                 ("thai_layout", _) => s.thai_layout = 0,
                 ("wine_wayland", "no") => s.wine_wayland = false,
                 ("wine_wayland", _) => s.wine_wayland = true,
+                ("desktop_icons", v) => s.icon_px = v.parse::<i32>().ok().filter(|p| ICON_SIZES.contains(p)).unwrap_or(40),
                 _ => {}
             }
         }
@@ -784,9 +839,10 @@ impl Settings {
 
     pub fn to_text(&self) -> String {
         format!(
-            "# Phai Desktop's settings, written by the settings window (ตั้งค่า)\nthai_layout = {}\nwine_wayland = {}\n",
+            "# Phai Desktop's settings, written by the settings window (ตั้งค่า)\nthai_layout = {}\nwine_wayland = {}\ndesktop_icons = {}\n",
             if self.thai_layout == 1 { "pattachote" } else { "kedmanee" },
-            if self.wine_wayland { "yes" } else { "no" }
+            if self.wine_wayland { "yes" } else { "no" },
+            self.icon_px
         )
     }
 }
@@ -925,8 +981,13 @@ mod tests {
 
     #[test]
     fn desktop_icons_stay_clear() {
-        let live = desk_icons(1280, true);
-        let disk = desk_icons(1280, false);
+        let live = desk_icons(1280, true, 40);
+        let disk = desk_icons(1280, false, 40);
+        assert_eq!((icon_step(40, true), icon_step(40, false), icon_step(72, true), icon_step(32, false)), (48, 32, 72, 32));
+        assert!(desk_icons(1280, true, 56).iter().all(|(r, _)| r.bottom() < 800 - BOTTOM), "big ones still fit");
+        let mut st = Settings::default();
+        st.icon_px = 64;
+        assert_eq!(Settings::parse(&st.to_text()).icon_px, 64);
         assert_eq!(live.len(), disk.len() + 1, "the installer only on the CD");
         assert!(live.iter().all(|(r, _)| r.x >= 0 && r.right() < 200 && r.y >= MENUBAR_H && r.bottom() < 800 - BOTTOM));
     }

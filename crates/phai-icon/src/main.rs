@@ -13,7 +13,9 @@ Usage:
 ";
 
 fn kind_of(path: &str) -> phai_icon::Kind {
-    if path.replace('\\', "/").contains("/mark/") {
+    let p = path.replace('\\', "/");
+    // the mark and the program icons in colour (assets/apps) may use fixed colours
+    if p.contains("/mark/") || p.contains("/apps/") {
         phai_icon::Kind::Mark
     } else {
         phai_icon::Kind::Icon

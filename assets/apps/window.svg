@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+<!-- โปรแกรม Windows: a window with four coloured tiles -->
+<rect x="1.5" y="2.5" width="21" height="19" rx="2.6" fill="#eef8f3"/>
+<rect x="1.5" y="2.5" width="21" height="5.2" rx="2.6" fill="#0f9a62"/>
+<rect x="1.5" y="5" width="21" height="2.7" fill="#0f9a62"/>
+<circle cx="4.6" cy="5.1" r="0.85" fill="#eafff5"/>
+<circle cx="7.1" cy="5.1" r="0.85" fill="#eafff5"/>
+<circle cx="9.6" cy="5.1" r="0.85" fill="#eafff5"/>
+<rect x="5" y="10" width="6.2" height="4.6" rx="1" fill="#22c37f"/>
+<rect x="12.8" y="10" width="6.2" height="4.6" rx="1" fill="#2a9ee0"/>
+<rect x="5" y="15.8" width="6.2" height="4.2" rx="1" fill="#f0a52a"/>
+<rect x="12.8" y="15.8" width="6.2" height="4.2" rx="1" fill="#e5584f"/>
+<rect x="1.5" y="2.5" width="21" height="19" rx="2.6" fill="none" stroke="#9fd8b8" stroke-width="0.6"/>
+</svg>

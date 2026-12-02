@@ -998,7 +998,7 @@ mod desk {
                     }
                 }
             }
-            for (r, i) in shell::desk_icons(self.w(), self.live) {
+            for (r, i) in shell::desk_icons(self.w(), self.live, self.settings.icon_px) {
                 if r.contains(x, y) {
                     return Hit::DeskIcon(i);
                 }
@@ -1099,6 +1099,17 @@ mod desk {
         }
 
         fn wheel(&mut self, v: f64) {
+            // Ctrl + the wheel on the desktop: the icons bigger (up) or smaller, as on Windows
+            if self.kb.ctrl && self.surface_at(self.ptr.0 as i32, self.ptr.1 as i32).is_none() && matches!(self.hit(self.ptr.0 as i32, self.ptr.1 as i32), Hit::Desktop | Hit::DeskIcon(_)) {
+                let px = shell::icon_step(self.settings.icon_px, v < 0.0);
+                if px != self.settings.icon_px {
+                    self.settings.icon_px = px;
+                    let _ = std::fs::create_dir_all("/etc/phai");
+                    let _ = std::fs::write(SETTINGS_FILE, self.settings.to_text());
+                    self.full = true;
+                }
+                return;
+            }
             if let Some((c, _)) = self.pointer_in {
                 if let Some(cl) = self.clients.get_mut(&c) {
                     let _ = cl.pointer_axis(0, v);
@@ -1419,6 +1430,7 @@ mod desk {
                 tasks,
                 app,
                 live: *live,
+                icon_px: settings.icon_px,
                 menu: menu.as_ref().map(|(q, s)| (q.as_str(), *s)),
                 thai: kb.group == 1,
                 when: When::from_unix(now_unix()),
