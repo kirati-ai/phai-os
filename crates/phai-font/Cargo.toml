@@ -1,0 +1,13 @@
+[package]
+name = "phai-font"
+description = "Fonts as Phai reads them: TrueType/OpenType tables, glyph outlines drawn to coverage, Thai shaping through GSUB and GPOS, caret stops and Thai word breaks (Phai Desktop stage 4)"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+phai-icon = { path = "../phai-icon" }

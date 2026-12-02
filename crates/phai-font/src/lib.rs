@@ -1,0 +1,352 @@
+//! Fonts as Phai reads them (desktop/docs/plan.md stage 4), from the OpenType specification
+//! (ISO/IEC 14496-22, Microsoft's OpenType 1.9): the table directory, `head`, `hhea`, `maxp`,
+//! `hmtx`, `cmap` (formats 4 and 12), `loca` and `glyf` (simple and composite glyphs, quadratic
+//! curves), `GDEF`, and the layout tables `GSUB` and `GPOS` (ot.rs) that put Thai vowels and tone
+//! marks in their places (shape.rs). Glyphs are drawn to coverage maps (raster.rs). A malformed
+//! font never panics: reads past the end give zero.
+
+pub mod ot;
+pub mod raster;
+pub mod shape;
+
+use std::collections::HashMap;
+
+pub(crate) fn u16be(d: &[u8], o: usize) -> u16 {
+    d.get(o..o + 2).map(|b| u16::from_be_bytes([b[0], b[1]])).unwrap_or(0)
+}
+pub(crate) fn i16be(d: &[u8], o: usize) -> i16 {
+    u16be(d, o) as i16
+}
+pub(crate) fn u32be(d: &[u8], o: usize) -> u32 {
+    d.get(o..o + 4).map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]])).unwrap_or(0)
+}
+/// The part of `d` from `o` on (empty when past the end).
+pub(crate) fn from(d: &[u8], o: usize) -> &[u8] {
+    d.get(o..).unwrap_or(&[])
+}
+
+/// One step of a glyph's outline, in font units (y up).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Cmd {
+    Move(f32, f32),
+    Line(f32, f32),
+    /// A quadratic curve: control point, end point.
+    Quad(f32, f32, f32, f32),
+    Close,
+}
+
+#[derive(Debug)]
+pub enum Error {
+    NotAFont,
+    Missing(&'static str),
+}
+
+pub struct Font {
+    data: Vec<u8>,
+    tables: HashMap<[u8; 4], (usize, usize)>,
+    pub units_per_em: u16,
+    pub ascender: i16,
+    pub descender: i16,
+    pub line_gap: i16,
+    pub num_glyphs: u16,
+    num_hmetrics: u16,
+    loca_long: bool,
+    cmap: (usize, usize),
+    cmap_format: u16,
+}
+
+impl Font {
+    pub fn parse(data: Vec<u8>) -> Result<Font, Error> {
+        let v = u32be(&data, 0);
+        if v != 0x0001_0000 && v != u32::from_be_bytes(*b"true") && v != u32::from_be_bytes(*b"OTTO") {
+            return Err(Error::NotAFont);
+        }
+        let n = u16be(&data, 4) as usize;
+        let mut tables = HashMap::new();
+        for i in 0..n {
+            let r = 12 + i * 16;
+            let Some(tag) = data.get(r..r + 4) else { break };
+            let (off, len) = (u32be(&data, r + 8) as usize, u32be(&data, r + 12) as usize);
+            if off.checked_add(len).is_some_and(|e| e <= data.len()) {
+                tables.insert([tag[0], tag[1], tag[2], tag[3]], (off, len));
+            }
+        }
+        let mut f = Font { data, tables, units_per_em: 1000, ascender: 0, descender: 0, line_gap: 0, num_glyphs: 0, num_hmetrics: 0, loca_long: false, cmap: (0, 0), cmap_format: 0 };
+        let (upem, long) = f.table(b"head").map(|h| (u16be(h, 18).max(16), i16be(h, 50) == 1)).ok_or(Error::Missing("head"))?;
+        (f.units_per_em, f.loca_long) = (upem, long);
+        let m = f.table(b"hhea").map(|h| (i16be(h, 4), i16be(h, 6), i16be(h, 8), u16be(h, 34))).ok_or(Error::Missing("hhea"))?;
+        (f.ascender, f.descender, f.line_gap, f.num_hmetrics) = m;
+        f.num_glyphs = f.table(b"maxp").map(|t| u16be(t, 4)).ok_or(Error::Missing("maxp"))?;
+        // cmap: Unicode full (3,10) format 12, else BMP (3,1) or (0,x) format 4
+        let (coff, _) = *f.tables.get(b"cmap").ok_or(Error::Missing("cmap"))?;
+        let cmap = f.data[coff..coff + f.tables[b"cmap"].1].to_vec();
+        let cmap = &cmap[..];
+        let mut best: Option<(u32, usize)> = None;
+        for i in 0..u16be(cmap, 2) as usize {
+            let r = 4 + i * 8;
+            let (pid, eid, off) = (u16be(cmap, r), u16be(cmap, r + 2), u32be(cmap, r + 4) as usize);
+            let fmt = u16be(cmap, off);
+            let score = match (pid, eid, fmt) {
+                (3, 10, 12) | (0, 4, 12) | (0, 6, 12) => 3,
+                (3, 1, 4) | (0, _, 4) => 2,
+                _ => 0,
+            };
+            if score > 0 && best.is_none_or(|b| score > b.0) {
+                best = Some((score, off));
+            }
+        }
+        let (_, off) = best.ok_or(Error::Missing("a Unicode cmap"))?;
+        f.cmap_format = u16be(cmap, off);
+        f.cmap = (coff + off, cmap.len().saturating_sub(off));
+        Ok(f)
+    }
+
+    pub fn table(&self, tag: &[u8; 4]) -> Option<&[u8]> {
+        self.tables.get(tag).map(|&(o, l)| &self.data[o..o + l])
+    }
+
+    /// The glyph for a character (0, the missing glyph, if none).
+    pub fn glyph(&self, c: char) -> u16 {
+        let t = &self.data[self.cmap.0..self.cmap.0 + self.cmap.1];
+        let c = c as u32;
+        match self.cmap_format {
+            12 => {
+                let (mut lo, mut hi) = (0usize, u32be(t, 12) as usize);
+                while lo < hi {
+                    let m = (lo + hi) / 2;
+                    let g = 16 + m * 12;
+                    let (s, e) = (u32be(t, g), u32be(t, g + 4));
+                    if c < s {
+                        hi = m;
+                    } else if c > e {
+                        lo = m + 1;
+                    } else {
+                        return (u32be(t, g + 8) + (c - s)) as u16;
+                    }
+                }
+                0
+            }
+            4 => {
+                if c > 0xFFFF {
+                    return 0;
+                }
+                let seg2 = u16be(t, 6) as usize;
+                for i in 0..seg2 / 2 {
+                    let end = u16be(t, 14 + i * 2) as u32;
+                    if end < c {
+                        continue;
+                    }
+                    let start = u16be(t, 16 + seg2 + i * 2) as u32;
+                    if start > c {
+                        return 0;
+                    }
+                    let delta = u16be(t, 16 + seg2 * 2 + i * 2) as u32;
+                    let ro_at = 16 + seg2 * 3 + i * 2;
+                    let ro = u16be(t, ro_at) as usize;
+                    if ro == 0 {
+                        return ((c + delta) & 0xFFFF) as u16;
+                    }
+                    let g = u16be(t, ro_at + ro + 2 * (c - start) as usize) as u32;
+                    return if g == 0 { 0 } else { ((g + delta) & 0xFFFF) as u16 };
+                }
+                0
+            }
+            _ => 0,
+        }
+    }
+
+    pub fn has(&self, c: char) -> bool {
+        self.glyph(c) != 0
+    }
+
+    /// The advance width of a glyph, in font units.
+    pub fn advance(&self, g: u16) -> u16 {
+        let Some(h) = self.table(b"hmtx") else { return 0 };
+        let n = self.num_hmetrics.max(1) as usize;
+        u16be(h, 4 * (g as usize).min(n - 1))
+    }
+
+    fn glyph_data(&self, g: u16) -> &[u8] {
+        let (Some(loca), Some(glyf)) = (self.table(b"loca"), self.table(b"glyf")) else { return &[] };
+        let g = g as usize;
+        let (a, b) = if self.loca_long { (u32be(loca, g * 4) as usize, u32be(loca, g * 4 + 4) as usize) } else { (u16be(loca, g * 2) as usize * 2, u16be(loca, g * 2 + 2) as usize * 2) };
+        if a >= b || b > glyf.len() {
+            return &[];
+        }
+        &glyf[a..b]
+    }
+
+    /// The glyph's outline in font units.
+    pub fn outline(&self, g: u16) -> Vec<Cmd> {
+        let mut out = Vec::new();
+        self.outline_into(g, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], 0, &mut out);
+        out
+    }
+
+    fn outline_into(&self, g: u16, m: [f32; 6], depth: u32, out: &mut Vec<Cmd>) {
+        let d = self.glyph_data(g);
+        if d.len() < 10 || depth > 8 {
+            return;
+        }
+        let tf = |x: f32, y: f32| (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]);
+        let nc = i16be(d, 0);
+        if nc >= 0 {
+            let nc = nc as usize;
+            let ends: Vec<usize> = (0..nc).map(|i| u16be(d, 10 + i * 2) as usize).collect();
+            let npts = ends.last().map(|e| e + 1).unwrap_or(0);
+            let mut p = 10 + nc * 2;
+            p += 2 + u16be(d, p) as usize;
+            let mut flags = Vec::with_capacity(npts);
+            while flags.len() < npts && p < d.len() {
+                let f = d[p];
+                p += 1;
+                flags.push(f);
+                if f & 8 != 0 {
+                    let r = *d.get(p).unwrap_or(&0);
+                    p += 1;
+                    for _ in 0..r {
+                        flags.push(f);
+                    }
+                }
+            }
+            flags.truncate(npts);
+            let coords = |short: u8, same: u8, p: &mut usize| -> Vec<i32> {
+                let mut v = 0i32;
+                flags
+                    .iter()
+                    .map(|&f| {
+                        if f & short != 0 {
+                            let b = *d.get(*p).unwrap_or(&0) as i32;
+                            *p += 1;
+                            v += if f & same != 0 { b } else { -b };
+                        } else if f & same == 0 {
+                            v += i16be(d, *p) as i32;
+                            *p += 2;
+                        }
+                        v
+                    })
+                    .collect()
+            };
+            let xs = coords(2, 16, &mut p);
+            let ys = coords(4, 32, &mut p);
+            let mut s = 0;
+            for &e in &ends {
+                if e < s || e >= flags.len() {
+                    break;
+                }
+                let pts: Vec<(f32, f32, bool)> = (s..=e).map(|i| {
+                    let (x, y) = tf(xs[i] as f32, ys[i] as f32);
+                    (x, y, flags[i] & 1 != 0)
+                }).collect();
+                contour(&pts, out);
+                s = e + 1;
+            }
+        } else {
+            // composite (glyf: component flags)
+            let mut p = 10;
+            loop {
+                let fl = u16be(d, p);
+                let gi = u16be(d, p + 2);
+                p += 4;
+                let (dx, dy) = if fl & 1 != 0 {
+                    p += 4;
+                    (i16be(d, p - 4) as f32, i16be(d, p - 2) as f32)
+                } else {
+                    p += 2;
+                    (*d.get(p - 2).unwrap_or(&0) as i8 as f32, *d.get(p - 1).unwrap_or(&0) as i8 as f32)
+                };
+                let (dx, dy) = if fl & 2 != 0 { (dx, dy) } else { (0.0, 0.0) };
+                let f2 = |o: usize| i16be(d, o) as f32 / 16384.0;
+                let (a, b, c, dd) = if fl & 8 != 0 {
+                    p += 2;
+                    (f2(p - 2), 0.0, 0.0, f2(p - 2))
+                } else if fl & 0x40 != 0 {
+                    p += 4;
+                    (f2(p - 4), 0.0, 0.0, f2(p - 2))
+                } else if fl & 0x80 != 0 {
+                    p += 8;
+                    (f2(p - 8), f2(p - 6), f2(p - 4), f2(p - 2))
+                } else {
+                    (1.0, 0.0, 0.0, 1.0)
+                };
+                // component matrix, then this glyph's
+                let cm = [a, b, c, dd, dx, dy];
+                let mm = [
+                    m[0] * cm[0] + m[2] * cm[1],
+                    m[1] * cm[0] + m[3] * cm[1],
+                    m[0] * cm[2] + m[2] * cm[3],
+                    m[1] * cm[2] + m[3] * cm[3],
+                    m[0] * cm[4] + m[2] * cm[5] + m[4],
+                    m[1] * cm[4] + m[3] * cm[5] + m[5],
+                ];
+                self.outline_into(gi, mm, depth + 1, out);
+                if fl & 0x20 == 0 || p >= d.len() {
+                    break;
+                }
+            }
+        }
+    }
+
+    /// The font's name (name ID 4, full name) as written in its Windows Unicode record.
+    pub fn name(&self, id: u16) -> Option<String> {
+        let t = self.table(b"name")?;
+        let (count, strings) = (u16be(t, 2) as usize, u16be(t, 4) as usize);
+        for i in 0..count {
+            let r = 6 + i * 12;
+            if u16be(t, r) == 3 && u16be(t, r + 6) == id {
+                let (len, off) = (u16be(t, r + 8) as usize, u16be(t, r + 10) as usize);
+                let b = t.get(strings + off..strings + off + len)?;
+                let u: Vec<u16> = b.chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
+                return String::from_utf16(&u).ok();
+            }
+        }
+        None
+    }
+}
+
+/// One closed contour of on- and off-curve points (TrueType: two off-curve points in a row have
+/// an on-curve point between them).
+fn contour(pts: &[(f32, f32, bool)], out: &mut Vec<Cmd>) {
+    let n = pts.len();
+    if n == 0 {
+        return;
+    }
+    let mid = |a: (f32, f32, bool), b: (f32, f32, bool)| ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+    // where to start: an on-curve point, else the middle of the first two
+    let (start, first) = match pts.iter().position(|p| p.2) {
+        Some(i) => (i, (pts[i].0, pts[i].1)),
+        None => (0, mid(pts[n - 1], pts[0])),
+    };
+    out.push(Cmd::Move(first.0, first.1));
+    let mut ctrl: Option<(f32, f32)> = None;
+    let begin = if pts[start].2 { start + 1 } else { start };
+    for k in 0..n {
+        let p = pts[(begin + k) % n];
+        if p.2 {
+            match ctrl.take() {
+                Some(c) => out.push(Cmd::Quad(c.0, c.1, p.0, p.1)),
+                None => out.push(Cmd::Line(p.0, p.1)),
+            }
+        } else {
+            if let Some(c) = ctrl {
+                let m = ((c.0 + p.0) / 2.0, (c.1 + p.1) / 2.0);
+                out.push(Cmd::Quad(c.0, c.1, m.0, m.1));
+            }
+            ctrl = Some((p.0, p.1));
+        }
+    }
+    match ctrl {
+        Some(c) => out.push(Cmd::Quad(c.0, c.1, first.0, first.1)),
+        None => {
+            if let Some(Cmd::Line(x, y)) = out.last() {
+                if (*x, *y) == first {
+                    out.pop();
+                }
+            }
+        }
+    }
+    out.push(Cmd::Close);
+}
+
+#[cfg(test)]
+mod tests;

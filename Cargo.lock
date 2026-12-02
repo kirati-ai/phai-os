@@ -44,6 +44,13 @@ name = "phai-drm"
 version = "0.1.0"
 
 [[package]]
+name = "phai-font"
+version = "0.1.0"
+dependencies = [
+ "phai-icon",
+]
+
+[[package]]
 name = "phai-gzip"
 version = "0.1.0"
 

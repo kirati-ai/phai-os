@@ -1,0 +1,593 @@
+//! OpenType layout (OpenType 1.9, "OpenType Layout Common Table Formats", GSUB, GPOS, GDEF): the
+//! script and feature lists, lookups with their flags, coverage and class tables, and the lookup
+//! types a Thai font uses: substitutions (single, multiple, ligature, context, chained context,
+//! extension) and positions (single, pair, mark to base, mark to ligature, mark to mark, context,
+//! chained context, extension).
+
+use crate::{from, i16be, u16be, u32be};
+
+/// A glyph being shaped.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Info {
+    pub id: u16,
+    /// Where its text starts (a byte offset).
+    pub cluster: usize,
+    /// GDEF class: 1 base, 2 ligature, 3 mark, 4 component; 0 unknown.
+    pub class: u16,
+}
+
+/// A glyph's placement, in font units.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Pos {
+    pub x_adv: i32,
+    pub y_adv: i32,
+    pub x_off: i32,
+    pub y_off: i32,
+    /// Attached to an earlier glyph: (its index, dx, dy) from that glyph's origin.
+    pub attach: Option<(usize, i32, i32)>,
+}
+
+pub fn coverage(t: &[u8], g: u16) -> Option<usize> {
+    match u16be(t, 0) {
+        1 => {
+            let n = u16be(t, 2) as usize;
+            let (mut lo, mut hi) = (0, n);
+            while lo < hi {
+                let m = (lo + hi) / 2;
+                let v = u16be(t, 4 + m * 2);
+                if g < v {
+                    hi = m;
+                } else if g > v {
+                    lo = m + 1;
+                } else {
+                    return Some(m);
+                }
+            }
+            None
+        }
+        2 => {
+            let n = u16be(t, 2) as usize;
+            let (mut lo, mut hi) = (0, n);
+            while lo < hi {
+                let m = (lo + hi) / 2;
+                let r = 4 + m * 6;
+                let (s, e) = (u16be(t, r), u16be(t, r + 2));
+                if g < s {
+                    hi = m;
+                } else if g > e {
+                    lo = m + 1;
+                } else {
+                    return Some(u16be(t, r + 4) as usize + (g - s) as usize);
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+pub fn class_of(t: &[u8], g: u16) -> u16 {
+    match u16be(t, 0) {
+        1 => {
+            let (start, n) = (u16be(t, 2), u16be(t, 4));
+            if g >= start && g - start < n {
+                u16be(t, 6 + (g - start) as usize * 2)
+            } else {
+                0
+            }
+        }
+        2 => {
+            let n = u16be(t, 2) as usize;
+            let (mut lo, mut hi) = (0, n);
+            while lo < hi {
+                let m = (lo + hi) / 2;
+                let r = 4 + m * 6;
+                let (s, e) = (u16be(t, r), u16be(t, r + 2));
+                if g < s {
+                    hi = m;
+                } else if g > e {
+                    lo = m + 1;
+                } else {
+                    return u16be(t, r + 4);
+                }
+            }
+            0
+        }
+        _ => 0,
+    }
+}
+
+/// GDEF: glyph classes, mark attachment classes, mark glyph sets.
+#[derive(Clone, Copy)]
+pub struct Gdef<'a>(pub &'a [u8]);
+
+impl Gdef<'_> {
+    pub fn class(&self, g: u16) -> u16 {
+        let o = u16be(self.0, 4) as usize;
+        if o == 0 { 0 } else { class_of(from(self.0, o), g) }
+    }
+    fn attach_class(&self, g: u16) -> u16 {
+        let o = u16be(self.0, 10) as usize;
+        if o == 0 { 0 } else { class_of(from(self.0, o), g) }
+    }
+    fn in_set(&self, set: u16, g: u16) -> bool {
+        if u32be(self.0, 0) < 0x0001_0002 {
+            return false;
+        }
+        let o = u16be(self.0, 12) as usize;
+        if o == 0 {
+            return false;
+        }
+        let sets = from(self.0, o);
+        if set >= u16be(sets, 2) {
+            return false;
+        }
+        coverage(from(sets, u32be(sets, 4 + set as usize * 4) as usize), g).is_some()
+    }
+}
+
+/// A lookup, extension subtables already followed.
+pub struct Lookup<'a> {
+    pub kind: u16,
+    flag: u16,
+    filter: u16,
+    subs: Vec<&'a [u8]>,
+}
+
+/// GSUB or GPOS.
+pub struct Table<'a> {
+    t: &'a [u8],
+    gdef: Gdef<'a>,
+    gpos: bool,
+}
+
+impl<'a> Table<'a> {
+    pub fn new(t: &'a [u8], gdef: &'a [u8], gpos: bool) -> Table<'a> {
+        Table { t, gdef: Gdef(gdef), gpos }
+    }
+
+    /// The lookups that the `features` of `script` (or DFLT, or the first script) use, in the
+    /// order the lookup list gives them.
+    pub fn lookups(&self, script: &[u8; 4], features: &[&[u8; 4]]) -> Vec<u16> {
+        let sl = from(self.t, u16be(self.t, 4) as usize);
+        let fl = from(self.t, u16be(self.t, 6) as usize);
+        let n = u16be(sl, 0) as usize;
+        let mut pick = None;
+        for want in [script, b"DFLT", b"latn"] {
+            for i in 0..n {
+                if sl.get(2 + i * 6..6 + i * 6) == Some(&want[..]) {
+                    pick = Some(u16be(sl, 6 + i * 6) as usize);
+                    break;
+                }
+            }
+            if pick.is_some() {
+                break;
+            }
+        }
+        let Some(so) = pick.or(if n > 0 { Some(u16be(sl, 6) as usize) } else { None }) else { return vec![] };
+        let script_t = from(sl, so);
+        let ls_off = u16be(script_t, 0) as usize;
+        if ls_off == 0 {
+            return vec![];
+        }
+        let ls = from(script_t, ls_off);
+        let mut idx: Vec<u16> = (0..u16be(ls, 4) as usize).map(|i| u16be(ls, 6 + i * 2)).collect();
+        let req = u16be(ls, 2);
+        if req != 0xFFFF {
+            idx.push(req);
+        }
+        let mut out = Vec::new();
+        for fi in idx {
+            let r = 2 + fi as usize * 6;
+            let Some(tag) = fl.get(r..r + 4) else { continue };
+            if req != fi && !features.iter().any(|f| &f[..] == tag) {
+                continue;
+            }
+            let ft = from(fl, u16be(fl, r + 4) as usize);
+            for k in 0..u16be(ft, 2) as usize {
+                out.push(u16be(ft, 4 + k * 2));
+            }
+        }
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    pub fn lookup(&self, i: u16) -> Option<Lookup<'a>> {
+        let ll = from(self.t, u16be(self.t, 8) as usize);
+        if i >= u16be(ll, 0) {
+            return None;
+        }
+        let l = from(ll, u16be(ll, 2 + i as usize * 2) as usize);
+        let (mut kind, flag, n) = (u16be(l, 0), u16be(l, 2), u16be(l, 4) as usize);
+        let filter = if flag & 0x10 != 0 { u16be(l, 6 + n * 2) } else { 0 };
+        let ext = if self.gpos { 9 } else { 7 };
+        let mut subs = Vec::new();
+        for k in 0..n {
+            let mut s = from(l, u16be(l, 6 + k * 2) as usize);
+            if kind == ext {
+                let real = u16be(s, 2);
+                s = from(s, u32be(s, 4) as usize);
+                if k == 0 {
+                    kind = real;
+                }
+            }
+            subs.push(s);
+        }
+        Some(Lookup { kind, flag, filter, subs })
+    }
+
+    fn skip(&self, l: &Lookup, g: &Info) -> bool {
+        let c = g.class;
+        (l.flag & 2 != 0 && c == 1)
+            || (l.flag & 4 != 0 && c == 2)
+            || (l.flag & 8 != 0 && c == 3)
+            || (c == 3 && l.flag & 0xFF00 != 0 && self.gdef.attach_class(g.id) != l.flag >> 8)
+            || (c == 3 && l.flag & 0x10 != 0 && !self.gdef.in_set(l.filter, g.id))
+    }
+
+    fn next(&self, l: &Lookup, buf: &[Info], mut i: usize) -> Option<usize> {
+        i += 1;
+        while i < buf.len() {
+            if !self.skip(l, &buf[i]) {
+                return Some(i);
+            }
+            i += 1;
+        }
+        None
+    }
+
+    fn prev(&self, l: &Lookup, buf: &[Info], mut i: usize) -> Option<usize> {
+        while i > 0 {
+            i -= 1;
+            if !self.skip(l, &buf[i]) {
+                return Some(i);
+            }
+        }
+        None
+    }
+
+    fn info(&self, id: u16, cluster: usize) -> Info {
+        Info { id, cluster, class: self.gdef.class(id) }
+    }
+
+    /// A context or chained context subtable (GSUB 5/6, GPOS 7/8, formats 1-3) at `i`: the input
+    /// glyphs matched and the nested lookups to run (sequence index, lookup index).
+    fn context(&self, l: &Lookup, chained: bool, s: &[u8], buf: &[Info], i: usize) -> Option<(Vec<usize>, Vec<(u16, u16)>)> {
+        let fmt = u16be(s, 0);
+        let g = buf[i].id;
+        // reads a rule: backtrack, input (first glyph already matched), lookahead, records
+        let run = |back: &dyn Fn(usize, u16) -> bool, nb: usize, input: &dyn Fn(usize, u16) -> bool, ni: usize, ahead: &dyn Fn(usize, u16) -> bool, na: usize| -> Option<Vec<usize>> {
+            let mut pos = vec![i];
+            for k in 1..ni {
+                let j = self.next(l, buf, *pos.last()?)?;
+                if !input(k, buf[j].id) {
+                    return None;
+                }
+                pos.push(j);
+            }
+            let mut j = i;
+            for k in 0..nb {
+                j = self.prev(l, buf, j)?;
+                if !back(k, buf[j].id) {
+                    return None;
+                }
+            }
+            let mut j = *pos.last()?;
+            for k in 0..na {
+                j = self.next(l, buf, j)?;
+                if !ahead(k, buf[j].id) {
+                    return None;
+                }
+            }
+            Some(pos)
+        };
+        let recs = |r: &[u8], n: usize| -> Vec<(u16, u16)> { (0..n).map(|k| (u16be(r, k * 4), u16be(r, k * 4 + 2))).collect() };
+        match (chained, fmt) {
+            (false, 1) | (false, 2) => {
+                let ci = coverage(from(s, u16be(s, 2) as usize), g)?;
+                let cd = from(s, u16be(s, 4) as usize);
+                let set_at = if fmt == 1 { 6 + ci * 2 } else { 8 + class_of(cd, g) as usize * 2 };
+                let so = u16be(s, set_at) as usize;
+                if so == 0 {
+                    return None;
+                }
+                let set = from(s, so);
+                for r in 0..u16be(set, 0) as usize {
+                    let rule = from(set, u16be(set, 2 + r * 2) as usize);
+                    let (ni, nr) = (u16be(rule, 0) as usize, u16be(rule, 2) as usize);
+                    let want = |k: usize, gg: u16| {
+                        let v = u16be(rule, 4 + (k - 1) * 2);
+                        if fmt == 1 { gg == v } else { class_of(cd, gg) == v }
+                    };
+                    if let Some(p) = run(&|_, _| true, 0, &want, ni, &|_, _| true, 0) {
+                        return Some((p, recs(from(rule, 4 + (ni.max(1) - 1) * 2), nr)));
+                    }
+                }
+                None
+            }
+            (false, 3) => {
+                let (ni, nr) = (u16be(s, 2) as usize, u16be(s, 4) as usize);
+                let cov = |k: usize, gg: u16| coverage(from(s, u16be(s, 6 + k * 2) as usize), gg).is_some();
+                if !cov(0, g) {
+                    return None;
+                }
+                let p = run(&|_, _| true, 0, &cov, ni, &|_, _| true, 0)?;
+                Some((p, recs(from(s, 6 + ni * 2), nr)))
+            }
+            (true, 1) | (true, 2) => {
+                let ci = coverage(from(s, u16be(s, 2) as usize), g)?;
+                let (bcd, icd, acd) = (from(s, u16be(s, 4) as usize), from(s, u16be(s, 6) as usize), from(s, u16be(s, 8) as usize));
+                let so = if fmt == 1 { u16be(s, 6 + ci * 2) } else { u16be(s, 12 + class_of(icd, g) as usize * 2) } as usize;
+                if so == 0 {
+                    return None;
+                }
+                let set = from(s, so);
+                for r in 0..u16be(set, 0) as usize {
+                    let rule = from(set, u16be(set, 2 + r * 2) as usize);
+                    let nb = u16be(rule, 0) as usize;
+                    let ib = 2 + nb * 2;
+                    let ni = u16be(rule, ib) as usize;
+                    let ab = ib + 2 + ni.max(1).saturating_sub(1) * 2;
+                    let na = u16be(rule, ab) as usize;
+                    let rb = ab + 2 + na * 2;
+                    let nr = u16be(rule, rb) as usize;
+                    let m = |cd: &[u8], v: u16, gg: u16| if fmt == 1 { gg == v } else { class_of(cd, gg) == v };
+                    let back = |k: usize, gg: u16| m(bcd, u16be(rule, 2 + k * 2), gg);
+                    let input = |k: usize, gg: u16| m(icd, u16be(rule, ib + 2 + (k - 1) * 2), gg);
+                    let ahead = |k: usize, gg: u16| m(acd, u16be(rule, ab + 2 + k * 2), gg);
+                    if let Some(p) = run(&back, nb, &input, ni, &ahead, na) {
+                        return Some((p, recs(from(rule, rb + 2), nr)));
+                    }
+                }
+                None
+            }
+            (true, 3) => {
+                let nb = u16be(s, 2) as usize;
+                let ib = 4 + nb * 2;
+                let ni = u16be(s, ib) as usize;
+                let ab = ib + 2 + ni * 2;
+                let na = u16be(s, ab) as usize;
+                let rb = ab + 2 + na * 2;
+                let nr = u16be(s, rb) as usize;
+                let cov = |at: usize, gg: u16| coverage(from(s, u16be(s, at) as usize), gg).is_some();
+                if ni == 0 || !cov(ib + 2, g) {
+                    return None;
+                }
+                let p = run(&|k, gg| cov(2 + 2 + k * 2, gg), nb, &|k, gg| cov(ib + 2 + k * 2, gg), ni, &|k, gg| cov(ab + 2 + k * 2, gg), na)?;
+                Some((p, recs(from(s, rb + 2), nr)))
+            }
+            _ => None,
+        }
+    }
+
+    /// Runs a substitution lookup over the whole buffer.
+    pub fn substitute(&self, li: u16, buf: &mut Vec<Info>) {
+        let Some(l) = self.lookup(li) else { return };
+        let mut i = 0;
+        let mut guard = 0;
+        while i < buf.len() && guard < 100_000 {
+            guard += 1;
+            if self.skip(&l, &buf[i]) {
+                i += 1;
+                continue;
+            }
+            i = self.subst_at(&l, buf, i, 0).unwrap_or(i + 1);
+        }
+    }
+
+    /// One substitution at `i`; the index to go on from, or None if nothing applied.
+    fn subst_at(&self, l: &Lookup, buf: &mut Vec<Info>, i: usize, depth: u32) -> Option<usize> {
+        let g = buf[i].id;
+        for s in &l.subs {
+            let fmt = u16be(s, 0);
+            match l.kind {
+                1 => {
+                    let Some(ci) = coverage(from(s, u16be(s, 2) as usize), g) else { continue };
+                    let ng = if fmt == 1 { g.wrapping_add(i16be(s, 4) as u16) } else { u16be(s, 6 + ci * 2) };
+                    buf[i] = self.info(ng, buf[i].cluster);
+                    return Some(i + 1);
+                }
+                2 => {
+                    let Some(ci) = coverage(from(s, u16be(s, 2) as usize), g) else { continue };
+                    let seq = from(s, u16be(s, 6 + ci * 2) as usize);
+                    let n = u16be(seq, 0) as usize;
+                    let c = buf[i].cluster;
+                    let new: Vec<Info> = (0..n).map(|k| self.info(u16be(seq, 2 + k * 2), c)).collect();
+                    buf.splice(i..i + 1, new);
+                    return Some(i + n);
+                }
+                4 => {
+                    let Some(ci) = coverage(from(s, u16be(s, 2) as usize), g) else { continue };
+                    let set = from(s, u16be(s, 6 + ci * 2) as usize);
+                    'lig: for k in 0..u16be(set, 0) as usize {
+                        let lig = from(set, u16be(set, 2 + k * 2) as usize);
+                        let (lg, nc) = (u16be(lig, 0), u16be(lig, 2) as usize);
+                        let mut pos = vec![];
+                        let mut j = i;
+                        for c in 1..nc {
+                            let Some(n) = self.next(l, buf, j) else { continue 'lig };
+                            if buf[n].id != u16be(lig, 4 + (c - 1) * 2) {
+                                continue 'lig;
+                            }
+                            pos.push(n);
+                            j = n;
+                        }
+                        buf[i] = self.info(lg, buf[i].cluster);
+                        for &p in pos.iter().rev() {
+                            buf.remove(p);
+                        }
+                        return Some(i + 1);
+                    }
+                }
+                5 | 6 => {
+                    if depth > 6 {
+                        return None;
+                    }
+                    let Some((pos, recs)) = self.context(l, l.kind == 6, s, buf, i) else { continue };
+                    let mut pos = pos;
+                    for (seq, lk) in recs {
+                        let Some(&at) = pos.get(seq as usize) else { continue };
+                        let Some(nl) = self.lookup(lk) else { continue };
+                        let before = buf.len();
+                        if at < buf.len() && !self.skip(&nl, &buf[at]) {
+                            self.subst_at(&nl, buf, at, depth + 1);
+                        }
+                        let grew = buf.len() as isize - before as isize;
+                        if grew != 0 {
+                            for p in pos.iter_mut() {
+                                if *p > at {
+                                    *p = (*p as isize + grew).max(at as isize) as usize;
+                                }
+                            }
+                        }
+                    }
+                    return Some(pos.last().map(|p| p + 1).unwrap_or(i + 1).min(buf.len()).max(i + 1));
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    /// Runs a positioning lookup over the whole buffer.
+    pub fn position(&self, li: u16, buf: &[Info], pos: &mut [Pos]) {
+        let Some(l) = self.lookup(li) else { return };
+        for i in 0..buf.len() {
+            if !self.skip(&l, &buf[i]) {
+                self.pos_at(&l, buf, pos, i, 0);
+            }
+        }
+    }
+
+    fn value(&self, s: &[u8], at: usize, vf: u16, p: &mut Pos) {
+        let mut o = at;
+        let mut take = |bit: u16| -> i32 {
+            if vf & bit != 0 {
+                o += 2;
+                i16be(s, o - 2) as i32
+            } else {
+                0
+            }
+        };
+        p.x_off += take(1);
+        p.y_off += take(2);
+        p.x_adv += take(4);
+        p.y_adv += take(8);
+    }
+
+    fn anchor(t: &[u8]) -> (i32, i32) {
+        (i16be(t, 2) as i32, i16be(t, 4) as i32)
+    }
+
+    fn pos_at(&self, l: &Lookup, buf: &[Info], pos: &mut [Pos], i: usize, depth: u32) -> bool {
+        let g = buf[i].id;
+        for s in &l.subs {
+            let fmt = u16be(s, 0);
+            match l.kind {
+                1 => {
+                    let Some(ci) = coverage(from(s, u16be(s, 2) as usize), g) else { continue };
+                    let vf = u16be(s, 4);
+                    let at = if fmt == 1 { 6 } else { 8 + ci * vf.count_ones() as usize * 2 };
+                    self.value(s, at, vf, &mut pos[i]);
+                    return true;
+                }
+                2 => {
+                    let Some(ci) = coverage(from(s, u16be(s, 2) as usize), g) else { continue };
+                    let Some(j) = self.next(l, buf, i) else { return false };
+                    let (vf1, vf2) = (u16be(s, 4), u16be(s, 6));
+                    let (s1, s2) = (vf1.count_ones() as usize * 2, vf2.count_ones() as usize * 2);
+                    if fmt == 1 {
+                        let set = from(s, u16be(s, 10 + ci * 2) as usize);
+                        let n = u16be(set, 0) as usize;
+                        let rec = 2 + s1 + s2;
+                        for k in 0..n {
+                            let r = 2 + k * rec;
+                            if u16be(set, r) == buf[j].id {
+                                self.value(set, r + 2, vf1, &mut pos[i]);
+                                self.value(set, r + 2 + s1, vf2, &mut pos[j]);
+                                return true;
+                            }
+                        }
+                    } else {
+                        let (c1, c2) = (class_of(from(s, u16be(s, 8) as usize), g) as usize, class_of(from(s, u16be(s, 10) as usize), buf[j].id) as usize);
+                        let n2 = u16be(s, 14) as usize;
+                        let r = 16 + (c1 * n2 + c2) * (s1 + s2);
+                        self.value(s, r, vf1, &mut pos[i]);
+                        self.value(s, r + s1, vf2, &mut pos[j]);
+                        return true;
+                    }
+                }
+                4 | 5 | 6 => {
+                    let Some(mi) = coverage(from(s, u16be(s, 2) as usize), g) else { continue };
+                    // the glyph it attaches to: the base before any marks (4, 5), or the mark just before (6)
+                    let j = if l.kind == 6 {
+                        let Some(j) = self.prev(l, buf, i) else { continue };
+                        if buf[j].class != 3 {
+                            continue;
+                        }
+                        j
+                    } else {
+                        let mut j = i;
+                        loop {
+                            if j == 0 {
+                                break None;
+                            }
+                            j -= 1;
+                            if buf[j].class != 3 {
+                                break Some(j);
+                            }
+                        }
+                        .unwrap_or(usize::MAX)
+                    };
+                    if j == usize::MAX {
+                        continue;
+                    }
+                    let Some(bi) = coverage(from(s, u16be(s, 4) as usize), buf[j].id) else { continue };
+                    let nclass = u16be(s, 6) as usize;
+                    let ma = from(s, u16be(s, 8) as usize);
+                    let ba = from(s, u16be(s, 10) as usize);
+                    let (mclass, manchor) = (u16be(ma, 2 + mi * 4) as usize, u16be(ma, 4 + mi * 4) as usize);
+                    let base_anchor = if l.kind == 5 {
+                        // a ligature: its last component's anchor
+                        let la = from(ba, u16be(ba, 2 + bi * 2) as usize);
+                        let comps = u16be(la, 0) as usize;
+                        if comps == 0 {
+                            continue;
+                        }
+                        let o = u16be(la, 2 + ((comps - 1) * nclass + mclass) * 2) as usize;
+                        if o == 0 {
+                            continue;
+                        }
+                        Self::anchor(from(la, o))
+                    } else {
+                        let o = u16be(ba, 2 + (bi * nclass + mclass) * 2) as usize;
+                        if o == 0 {
+                            continue;
+                        }
+                        Self::anchor(from(ba, o))
+                    };
+                    let m = Self::anchor(from(ma, manchor));
+                    pos[i].attach = Some((j, base_anchor.0 - m.0, base_anchor.1 - m.1));
+                    pos[i].x_adv = 0;
+                    return true;
+                }
+                7 | 8 => {
+                    if depth > 6 {
+                        return false;
+                    }
+                    let Some((p, recs)) = self.context(l, l.kind == 8, s, buf, i) else { continue };
+                    for (seq, lk) in recs {
+                        let (Some(&at), Some(nl)) = (p.get(seq as usize), self.lookup(lk)) else { continue };
+                        if !self.skip(&nl, &buf[at]) {
+                            self.pos_at(&nl, buf, pos, at, depth + 1);
+                        }
+                    }
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+}
