@@ -82,6 +82,8 @@ enum Obj {
     DataSource { mimes: Vec<String> },
     DataDevice,
     DataOffer,
+    /// wp_viewport of a surface.
+    Viewport { surface: u32 },
     /// wl_region: rectangles added (+) and taken away (-), in order.
     Region(Vec<(bool, i32, i32, i32, i32)>),
     Other(&'static str),
@@ -182,13 +184,14 @@ impl Obj {
             Obj::DataDevice => "wl_data_device",
             Obj::DataOffer => "wl_data_offer",
             Obj::Region(_) => "wl_region",
+            Obj::Viewport { .. } => "wp_viewport",
             Obj::Other(n) => n,
         }
     }
 }
 
 /// The globals this compositor offers: (name, interface, version).
-pub const GLOBALS: [(u32, &str, u32); 8] = [(1, "wl_compositor", 4), (2, "wl_shm", 1), (3, "xdg_wm_base", 2), (4, "wl_seat", 5), (5, "wl_output", 2), (6, "wl_subcompositor", 1), (7, "wl_data_device_manager", 3), (8, "zxdg_decoration_manager_v1", 1)];
+pub const GLOBALS: [(u32, &str, u32); 9] = [(9, "wp_viewporter", 1), (1, "wl_compositor", 4), (2, "wl_shm", 1), (3, "xdg_wm_base", 2), (4, "wl_seat", 5), (5, "wl_output", 2), (6, "wl_subcompositor", 1), (7, "wl_data_device_manager", 3), (8, "zxdg_decoration_manager_v1", 1)];
 
 /// What a test reads back.
 #[derive(Debug, Default, Clone)]
@@ -273,6 +276,9 @@ pub struct Client {
     next_server_id: u32,
     /// Where each surface takes input (wl_surface.set_input_region); absent: everywhere.
     pub input: HashMap<u32, Vec<(bool, i32, i32, i32, i32)>>,
+    /// wp_viewport per surface: the part of the buffer (x, y, w, h; w < 0 for all) and the size
+    /// it is shown at (w, h; 0 for the part's own size).
+    viewports: HashMap<u32, ((f64, f64, f64, f64), (i32, i32))>,
     pub seen: Seen,
     pub error: Option<String>,
 }
@@ -311,6 +317,7 @@ impl Client {
             receives: vec![],
             next_server_id: 0xff00_0000,
             input: HashMap::new(),
+            viewports: HashMap::new(),
             seen: Seen::default(),
             error: None,
         }
@@ -489,6 +496,29 @@ impl Client {
                     _ => {
                         self.input.remove(&m.object);
                     }
+                }
+            }
+            ("wp_viewporter", "get_viewport") => {
+                self.objects.insert(u(0), Obj::Viewport { surface: u(1) });
+                self.viewports.insert(u(1), ((-1.0, -1.0, -1.0, -1.0), (0, 0)));
+            }
+            ("wp_viewport", req) => {
+                let surface = match self.objects.get(&m.object) {
+                    Some(Obj::Viewport { surface }) => *surface,
+                    _ => 0,
+                };
+                let fx = |i: usize| match a.get(i) {
+                    Some(Arg::Fixed(f)) => f.to_f64(),
+                    _ => -1.0,
+                };
+                let v = self.viewports.entry(surface).or_insert(((-1.0, -1.0, -1.0, -1.0), (0, 0)));
+                match req {
+                    "set_source" => v.0 = (fx(0), fx(1), fx(2), fx(3)),
+                    "set_destination" => v.1 = (int(0).max(0), int(1).max(0)),
+                    "destroy" => {
+                        self.viewports.remove(&surface);
+                    }
+                    _ => {}
                 }
             }
             ("wl_shm", "create_pool") => {
@@ -764,6 +794,22 @@ impl Client {
                         bytes.iter().fold(0u64, |s, &x| s.wrapping_mul(31).wrapping_add(x as u64))
                     });
                     pic.px.resize(w * h, 0);
+                    // wp_viewport: a part of the buffer, shown at another size (nearest pixel)
+                    if let Some(&((sx, sy, sw, sh), (dw, dh))) = self.viewports.get(&surface) {
+                        let (sx, sy, sw, sh) = if sw > 0.0 && sh > 0.0 { (sx.max(0.0), sy.max(0.0), sw, sh) } else { (0.0, 0.0, w as f64, h as f64) };
+                        let (dw, dh) = if dw > 0 && dh > 0 { (dw as usize, dh as usize) } else { (sw.round() as usize, sh.round() as usize) };
+                        if (dw, dh) != (w, h) || sx != 0.0 || sy != 0.0 {
+                            let mut out = Picture { w: dw, h: dh, px: vec![0; dw * dh] };
+                            for oy in 0..dh {
+                                let iy = ((sy + (oy as f64 + 0.5) * sh / dh as f64) as usize).min(h.saturating_sub(1));
+                                for ox in 0..dw {
+                                    let ix = ((sx + (ox as f64 + 0.5) * sw / dw as f64) as usize).min(w.saturating_sub(1));
+                                    out.px[oy * dw + ox] = pic.px.get(iy * w + ix).copied().unwrap_or(0);
+                                }
+                            }
+                            pic = out;
+                        }
+                    }
                     self.seen.lit += lit;
                     self.seen.frames.push((w as i32, h as i32, sum.unwrap_or(0)));
                     self.pictures.insert(surface, pic);

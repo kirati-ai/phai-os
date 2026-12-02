@@ -26,3 +26,6 @@ delete = ลบ
 edit = แก้ไข
 menu = เมนู
 help = ช่วยเหลือ
+mail = เมล
+web = เว็บ
+window = โปรแกรม Windows
