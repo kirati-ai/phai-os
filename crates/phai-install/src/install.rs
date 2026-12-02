@@ -37,6 +37,38 @@ pub const EXTRA_PACKAGES: [&str; 15] = [
     "e2fsprogs",
     "dosfstools",
 ];
+/// The machine's kind (milestone ก9): x86_64 boots by BIOS or UEFI; 64-bit ARM by UEFI only, with
+/// no syslinux and no Intel or AMD microcode (server/iso/mkimg.phai-server.sh does the same).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Arch {
+    X86_64,
+    Aarch64,
+}
+
+impl Arch {
+    /// The one this program was built for, which is the machine it runs on.
+    pub fn this() -> Arch {
+        if std::env::consts::ARCH == "aarch64" {
+            Arch::Aarch64
+        } else {
+            Arch::X86_64
+        }
+    }
+
+    /// EXTRA_PACKAGES for this kind.
+    pub fn extra_packages(self) -> Vec<&'static str> {
+        EXTRA_PACKAGES.iter().copied().filter(|p| self == Arch::X86_64 || !matches!(*p, "intel-ucode" | "amd-ucode" | "syslinux")).collect()
+    }
+
+    /// grub's target for UEFI.
+    pub fn grub_target(self) -> &'static str {
+        match self {
+            Arch::X86_64 => "x86_64-efi",
+            Arch::Aarch64 => "arm64-efi",
+        }
+    }
+}
+
 /// What the CD's running system needs to make the file systems (it boots without them).
 pub const TOOLS: [&str; 2] = ["e2fsprogs", "dosfstools"];
 
@@ -64,10 +96,11 @@ pub fn extlinux_conf(version: &str) -> String {
     )
 }
 
-/// grub's menu for a UEFI machine (the same partition, so the same paths).
-pub fn grub_cfg(version: &str) -> String {
+/// grub's menu for a UEFI machine (the same partition, so the same paths); microcode only on x86.
+pub fn grub_cfg(version: &str, arch: Arch) -> String {
+    let initrd = if arch == Arch::X86_64 { "/amd-ucode.img /intel-ucode.img /initramfs-lts" } else { "/initramfs-lts" };
     format!(
-        "# Phai Server {version}, installed by phai-install\nset timeout=2\nset default=0\nmenuentry \"Phai Server {version}\" {{\n  linux /vmlinuz-lts {KERNEL_ARGS}\n  initrd /amd-ucode.img /intel-ucode.img /initramfs-lts\n}}\n"
+        "# Phai Server {version}, installed by phai-install\nset timeout=2\nset default=0\nmenuentry \"Phai Server {version}\" {{\n  linux /vmlinuz-lts {KERNEL_ARGS}\n  initrd {initrd}\n}}\n"
     )
 }
 
@@ -137,13 +170,18 @@ fn run(args: &[&str]) -> Step {
     Step::Run(args.iter().map(|s| s.to_string()).collect())
 }
 
-/// Every step for `a`, in order, each with its name.
+/// Every step for `a` on this machine, in order, each with its name.
 pub fn steps(a: &Answers, version: &str, world: &[String], when_unix: u64) -> Vec<(&'static str, Step)> {
+    steps_for(Arch::this(), a, version, world, when_unix)
+}
+
+/// Every step for `a` on a machine of `arch`.
+pub fn steps_for(arch: Arch, a: &Answers, version: &str, world: &[String], when_unix: u64) -> Vec<(&'static str, Step)> {
     let boot = partition(&a.disk, 1);
     let root = partition(&a.disk, 2);
     let t = TARGET;
     let mut packages: Vec<String> = world.to_vec();
-    for p in EXTRA_PACKAGES {
+    for p in arch.extra_packages() {
         if !packages.iter().any(|w| w == p) {
             packages.push(p.to_string());
         }
@@ -181,13 +219,18 @@ pub fn steps(a: &Answers, version: &str, world: &[String], when_unix: u64) -> Ve
         ("Turning on the services", Step::Services),
     ];
     s.extend(ssh);
+    if arch == Arch::X86_64 {
+        s.extend([
+            ("Installing the BIOS boot loader (syslinux)", run(&["sh", "-c", &format!("{t}/sbin/extlinux --install {t}/boot")])),
+            ("", Step::Write("/boot/extlinux.conf".into(), extlinux_conf(version))),
+            ("", Step::MbrCode),
+        ]);
+    }
+    let grub = format!("mount --bind /dev {t}/dev && mount -t proc proc {t}/proc && mount -t sysfs sys {t}/sys && chroot {t} grub-install --target={} --efi-directory=/boot --boot-directory=/boot --removable --no-nvram; r=$?; umount {t}/sys {t}/proc {t}/dev; exit $r", arch.grub_target());
     s.extend([
-        ("Installing the BIOS boot loader (syslinux)", run(&["sh", "-c", &format!("{t}/sbin/extlinux --install {t}/boot")])),
-        ("", Step::Write("/boot/extlinux.conf".into(), extlinux_conf(version))),
-        ("", Step::MbrCode),
-        ("Installing the UEFI boot loader (grub)", run(&["sh", "-c", &format!("mount --bind /dev {t}/dev && mount -t proc proc {t}/proc && mount -t sysfs sys {t}/sys && chroot {t} grub-install --target=x86_64-efi --efi-directory=/boot --boot-directory=/boot --removable --no-nvram; r=$?; umount {t}/sys {t}/proc {t}/dev; exit $r")])),
+        ("Installing the UEFI boot loader (grub)", run(&["sh", "-c", &grub])),
         ("", Step::Dir("/boot/grub".into())),
-        ("", Step::Write("/boot/grub/grub.cfg".into(), grub_cfg(version))),
+        ("", Step::Write("/boot/grub/grub.cfg".into(), grub_cfg(version, arch))),
         ("Marking the system as installed", Step::Write("/etc/phai/installed".into(), installed_file(version, &a.disk, when_unix))),
         ("Writing everything to the disk", run(&["sh", "-c", &format!("sync && umount {t}/boot && umount {t}")])),
     ]);
@@ -213,7 +256,7 @@ mod tests {
         assert!(fstab().contains("LABEL=PHAI-BOOT\t/boot\tvfat"));
         let e = extlinux_conf("0.1.0");
         assert!(e.contains("LINUX /vmlinuz-lts") && e.contains("APPEND root=LABEL=phai-root") && e.contains("Phai Server 0.1.0"));
-        let g = grub_cfg("0.1.0");
+        let g = grub_cfg("0.1.0", Arch::X86_64);
         assert!(g.contains("linux /vmlinuz-lts root=LABEL=phai-root") && g.contains("initrd /amd-ucode.img /intel-ucode.img /initramfs-lts"));
         assert!(BOOT_LABEL.len() <= 11, "a FAT label holds 11 characters");
         assert_eq!(installed_file("0.1.0", "/dev/sda", 5), "version=0.1.0\ndisk=/dev/sda\ninstalled_unix=5\n");
@@ -247,5 +290,24 @@ mod tests {
         assert!(s.iter().any(|(_, x)| matches!(x, Step::Write(p, k) if p == "/root/.ssh/authorized_keys" && k.starts_with("ssh-ed25519 "))));
         let no_key = steps(&answers::parse("disk = /dev/sda\nerase = yes\n").unwrap(), "0.1.0", &world, 1);
         assert!(!no_key.iter().any(|(_, x)| matches!(x, Step::Write(p, _) if p.contains(".ssh"))), "no key given: none written");
+    }
+
+    #[test]
+    fn arm_boots_by_uefi_only() {
+        let a = answers::parse("disk = /dev/mmcblk0
+erase = yes
+").unwrap();
+        let s = steps_for(Arch::Aarch64, &a, "0.1.0", &["alpine-base".to_string()], 1);
+        let names: Vec<&str> = s.iter().map(|(n, _)| *n).collect();
+        assert!(!names.iter().any(|n| n.contains("syslinux")) && !s.iter().any(|(_, x)| *x == Step::MbrCode), "no BIOS on ARM");
+        let runs: Vec<String> = s.iter().filter_map(|(_, x)| if let Step::Run(v) = x { Some(v.join(" ")) } else { None }).collect();
+        assert!(runs.iter().any(|r| r.contains("grub-install --target=arm64-efi")));
+        assert!(runs.iter().any(|r| r == "mkfs.vfat -F 32 -n PHAI-BOOT /dev/mmcblk0p1"), "an SD card or eMMC");
+        let apk = runs.iter().find(|r| r.starts_with("apk add --root")).unwrap();
+        assert!(!apk.contains("ucode") && !apk.contains("syslinux") && apk.contains("grub-efi"));
+        assert!(grub_cfg("0.1.0", Arch::Aarch64).contains("initrd /initramfs-lts
+"));
+        let x86 = steps_for(Arch::X86_64, &a, "0.1.0", &[], 1);
+        assert!(x86.iter().any(|(_, x)| *x == Step::MbrCode));
     }
 }
