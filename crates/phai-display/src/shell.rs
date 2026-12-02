@@ -687,12 +687,13 @@ pub fn desk_icons(w: i32, live: bool) -> Vec<(Rect, usize)> {
 fn draw_desk_icons(c: &mut Canvas, look: &mut Look, live: bool, pointer: (i32, i32)) {
     for (r, i) in desk_icons(c.w as i32, live) {
         let over = r.contains(pointer.0, pointer.1);
-        let tile = Rect::new(r.x + (r.w - 56) / 2, r.y + 4, 56, 56);
-        c.shadow(tile, 14.0, 12.0, 4, 0.4);
-        c.glass(tile, 14.0, &look.frosted, 0.35, if over { 1.0 } else { 0.35 });
+        // bare icons, no frame (the owner, 2026-12-02: "icon ไม่ต้องใส่กรอบมา"): a soft shadow
+        // under them so they read on the grove, emerald when the pointer is on one
+        let tile = Rect::new(r.x + (r.w - 40) / 2, r.y + 12, 40, 40);
         let d = &DESK_ICONS[i];
-        let name = format!("{}-32", d.icon);
-        icon(c, look, &name, tile.x + 12, tile.y + 12, if over { EMERALD } else { (225, 250, 236) });
+        let name = format!("{}-40", d.icon);
+        icon(c, look, &name, tile.x + 1, tile.y + 2, (0, 12, 6));
+        icon(c, look, &name, tile.x, tile.y, if over { EMERALD } else { (232, 252, 240) });
         let t = fit(look, d.label, 13.0, false, (r.w - 4) as f32);
         let tw = look.width(&t, 13.0, false) as i32;
         let (tx, ty) = (r.x + (r.w - tw) / 2, tile.bottom() + 20);

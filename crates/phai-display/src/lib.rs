@@ -54,10 +54,12 @@ pub fn icons() -> Icons {
             m.insert(name.into(), (alpha(&phai_icon::draw::draw(&i, 24, 24, (255, 255, 255))), 24, 24));
             m.insert(format!("{name}-16"), (alpha(&phai_icon::draw::draw(&i, 16, 16, (255, 255, 255))), 16, 16));
             m.insert(format!("{name}-32"), (alpha(&phai_icon::draw::draw(&i, 32, 32, (255, 255, 255))), 32, 32));
+            m.insert(format!("{name}-40"), (alpha(&phai_icon::draw::draw(&i, 40, 40, (255, 255, 255))), 40, 40));
         }
     }
     if let Ok(i) = phai_icon::read(MARK, phai_icon::Kind::Mark) {
         m.insert("mark".into(), (alpha(&phai_icon::draw::draw(&i, 32, 32, (255, 255, 255))), 32, 32));
+        m.insert("mark-40".into(), (alpha(&phai_icon::draw::draw(&i, 40, 40, (255, 255, 255))), 40, 40));
         m.insert("mark-32".into(), (alpha(&phai_icon::draw::draw(&i, 32, 32, (255, 255, 255))), 32, 32));
         m.insert("mark-18".into(), (alpha(&phai_icon::draw::draw(&i, 18, 18, (255, 255, 255))), 18, 18));
     }
