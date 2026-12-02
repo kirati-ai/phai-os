@@ -1,8 +1,9 @@
 //! TLS 1.3, the client side, from RFC 8446: the record layer (5), the handshake (4: ClientHello
-//! with X25519 key share, ServerHello, the encrypted EncryptedExtensions, Certificate,
-//! CertificateVerify and Finished), the key schedule (7.1-7.3) and application data both ways.
-//! Cipher suites: TLS_AES_128_GCM_SHA256 and TLS_CHACHA20_POLY1305_SHA256. Every cipher is
-//! Phai's own (phai-crypto). For mail (สารไผ่), the browser and Phai Server's HTTPS.
+//! with X25519 and secp256r1 key shares, ServerHello, the encrypted EncryptedExtensions,
+//! Certificate, CertificateVerify and Finished), the key schedule (7.1-7.3) over the suite's hash
+//! and application data both ways. Cipher suites: TLS_AES_128_GCM_SHA256, TLS_AES_256_GCM_SHA384
+//! and TLS_CHACHA20_POLY1305_SHA256. Every cipher is Phai's own (phai-crypto). For mail (สารไผ่),
+//! the browser and Phai Server's HTTPS.
 //!
 //! The server is checked (`Verify::Roots`): its certificate chain up to a trusted root, its name,
 //! the dates (cert.rs), and its CertificateVerify signature over the handshake (4.4.3).
@@ -10,7 +11,8 @@
 
 pub mod cert;
 
-use phai_crypto::mac::{hkdf_expand, hkdf_extract, hmac_sha256};
+use phai_crypto::ecdsa::Curve;
+use phai_crypto::mac::{hkdf_expand_with, hkdf_extract_with, hmac, Digest, Hash};
 use phai_crypto::{aes, chacha, x25519, Sha256};
 use std::io::{self, Read, Write};
 
@@ -73,11 +75,28 @@ fn proto<T>(s: &str) -> Result<T, Error> {
 }
 
 pub const AES_128_GCM_SHA256: u16 = 0x1301;
+pub const AES_256_GCM_SHA384: u16 = 0x1302;
 pub const CHACHA20_POLY1305_SHA256: u16 = 0x1303;
+const SUITES: [u16; 3] = [AES_128_GCM_SHA256, AES_256_GCM_SHA384, CHACHA20_POLY1305_SHA256];
 const X25519_GROUP: u16 = 0x001d;
+const SECP256R1_GROUP: u16 = 0x0017;
 
-/// HKDF-Expand-Label (RFC 8446 7.1).
+/// The hash a cipher suite's key schedule runs on (B.4).
+pub fn suite_hash(suite: u16) -> Hash {
+    if suite == AES_256_GCM_SHA384 {
+        Hash::Sha384
+    } else {
+        Hash::Sha256
+    }
+}
+
+/// HKDF-Expand-Label (RFC 8446 7.1), over SHA-256.
 pub fn expand_label(secret: &[u8], label: &str, context: &[u8], len: usize) -> Vec<u8> {
+    expand_label_with(Hash::Sha256, secret, label, context, len)
+}
+
+/// HKDF-Expand-Label over the hash `h`.
+pub fn expand_label_with(h: Hash, secret: &[u8], label: &str, context: &[u8], len: usize) -> Vec<u8> {
     let full = format!("tls13 {label}");
     let mut info = Vec::new();
     info.extend_from_slice(&(len as u16).to_be_bytes());
@@ -85,12 +104,17 @@ pub fn expand_label(secret: &[u8], label: &str, context: &[u8], len: usize) -> V
     info.extend_from_slice(full.as_bytes());
     info.push(context.len() as u8);
     info.extend_from_slice(context);
-    hkdf_expand(secret, &info, len)
+    hkdf_expand_with(h, secret, &info, len)
 }
 
-/// Derive-Secret (RFC 8446 7.1): over the transcript hash.
+/// Derive-Secret (RFC 8446 7.1): over the transcript hash, SHA-256.
 pub fn derive_secret(secret: &[u8], label: &str, transcript_hash: &[u8; 32]) -> [u8; 32] {
     expand_label(secret, label, transcript_hash, 32).try_into().unwrap_or([0; 32])
+}
+
+/// Derive-Secret over the hash `h` (the transcript hash given is `h`'s).
+pub fn derive_secret_with(h: Hash, secret: &[u8], label: &str, transcript_hash: &[u8]) -> Vec<u8> {
+    expand_label_with(h, secret, label, transcript_hash, h.len())
 }
 
 /// One direction's record protection: the AEAD, its key and IV, and the sequence number.
@@ -103,9 +127,10 @@ struct Keys {
 
 impl Keys {
     fn new(suite: u16, secret: &[u8]) -> Keys {
+        let h = suite_hash(suite);
         let klen = if suite == AES_128_GCM_SHA256 { 16 } else { 32 };
-        let iv: [u8; 12] = expand_label(secret, "iv", &[], 12).try_into().unwrap_or([0; 12]);
-        Keys { suite, key: expand_label(secret, "key", &[], klen), iv, seq: 0 }
+        let iv: [u8; 12] = expand_label_with(h, secret, "iv", &[], 12).try_into().unwrap_or([0; 12]);
+        Keys { suite, key: expand_label_with(h, secret, "key", &[], klen), iv, seq: 0 }
     }
 
     /// The per-record nonce (5.3): the IV with the sequence number in its last 8 bytes.
@@ -120,7 +145,7 @@ impl Keys {
 
     fn seal(&mut self, aad: &[u8], plain: &[u8]) -> Vec<u8> {
         let n = self.nonce();
-        if self.suite == AES_128_GCM_SHA256 {
+        if self.suite != CHACHA20_POLY1305_SHA256 {
             aes::gcm_seal(&self.key, &n, aad, plain)
         } else {
             chacha::seal(&self.key.clone().try_into().unwrap_or([0; 32]), &n, aad, plain)
@@ -129,7 +154,7 @@ impl Keys {
 
     fn open(&mut self, aad: &[u8], sealed: &[u8]) -> Option<Vec<u8>> {
         let n = self.nonce();
-        if self.suite == AES_128_GCM_SHA256 {
+        if self.suite != CHACHA20_POLY1305_SHA256 {
             aes::gcm_open(&self.key, &n, aad, sealed)
         } else {
             chacha::open(&self.key.clone().try_into().unwrap_or([0; 32]), &n, aad, sealed)
@@ -152,6 +177,8 @@ pub struct Tls<S: Read + Write> {
     pub certificates: Vec<Vec<u8>>,
     /// The trusted root the chain ended at (DER), when checked.
     pub root: Option<Vec<u8>>,
+    /// The key exchange the server chose: 0x001d X25519, 0x0017 secp256r1.
+    pub group: u16,
 }
 
 fn u24(b: &[u8]) -> usize {
@@ -164,16 +191,18 @@ fn ext(out: &mut Vec<u8>, kind: u16, body: &[u8]) {
     out.extend_from_slice(body);
 }
 
-/// The ClientHello (4.1.2) offering both suites, X25519 and these signature schemes.
-pub fn client_hello(host: &str, random: &[u8; 32], session_id: &[u8; 32], share: &[u8; 32]) -> Vec<u8> {
+/// The ClientHello (4.1.2) offering the three suites, X25519 and secp256r1 (a key share for each,
+/// so no server needs a HelloRetryRequest for them) and these signature schemes.
+pub fn client_hello(host: &str, random: &[u8; 32], session_id: &[u8; 32], share: &[u8; 32], p256_share: &[u8]) -> Vec<u8> {
     let mut b = Vec::new();
     b.extend_from_slice(&[0x03, 0x03]);
     b.extend_from_slice(random);
     b.push(32);
     b.extend_from_slice(session_id);
-    b.extend_from_slice(&4u16.to_be_bytes());
-    b.extend_from_slice(&AES_128_GCM_SHA256.to_be_bytes());
-    b.extend_from_slice(&CHACHA20_POLY1305_SHA256.to_be_bytes());
+    b.extend_from_slice(&((SUITES.len() * 2) as u16).to_be_bytes());
+    for c in SUITES {
+        b.extend_from_slice(&c.to_be_bytes());
+    }
     b.extend_from_slice(&[1, 0]); // compression: null
     let mut e = Vec::new();
     if !host.is_empty() && host.parse::<std::net::IpAddr>().is_err() {
@@ -185,7 +214,7 @@ pub fn client_hello(host: &str, random: &[u8; 32], session_id: &[u8; 32], share:
         sn.extend_from_slice(host.as_bytes());
         ext(&mut e, 0, &sn);
     }
-    ext(&mut e, 10, &[0, 2, 0x00, 0x1d]); // supported_groups: x25519
+    ext(&mut e, 10, &[0, 4, 0x00, 0x1d, 0x00, 0x17]); // supported_groups: x25519, secp256r1
     // signature_algorithms: ecdsa_secp256r1_sha256, rsa_pss_rsae_sha256, rsa_pkcs1_sha256, ed25519,
     // ecdsa_secp384r1_sha384, rsa_pss_rsae_sha384
     let sigs: [u16; 6] = [0x0403, 0x0804, 0x0401, 0x0807, 0x0503, 0x0805];
@@ -195,11 +224,14 @@ pub fn client_hello(host: &str, random: &[u8; 32], session_id: &[u8; 32], share:
     }
     ext(&mut e, 13, &s);
     ext(&mut e, 43, &[2, 0x03, 0x04]); // supported_versions: TLS 1.3
-    let mut ks = Vec::new();
-    ks.extend_from_slice(&36u16.to_be_bytes());
-    ks.extend_from_slice(&X25519_GROUP.to_be_bytes());
-    ks.extend_from_slice(&32u16.to_be_bytes());
-    ks.extend_from_slice(share);
+    let mut entries = Vec::new();
+    for (group, key) in [(X25519_GROUP, &share[..]), (SECP256R1_GROUP, p256_share)] {
+        entries.extend_from_slice(&group.to_be_bytes());
+        entries.extend_from_slice(&(key.len() as u16).to_be_bytes());
+        entries.extend_from_slice(key);
+    }
+    let mut ks = (entries.len() as u16).to_be_bytes().to_vec();
+    ks.extend_from_slice(&entries);
     ext(&mut e, 51, &ks); // key_share
     b.extend_from_slice(&(e.len() as u16).to_be_bytes());
     b.extend_from_slice(&e);
@@ -241,11 +273,21 @@ impl<S: Read + Write> Tls<S> {
     pub fn connect_with(io: S, host: &str, verify: Verify, private: [u8; 32], rnd: [u8; 32], sid: [u8; 32]) -> Result<Tls<S>, Error> {
         let mut leaf: Option<cert::Cert> = None;
         let mut proven = false;
-        let mut t = Tls { io, read_keys: None, write_keys: None, hs_buf: vec![], app_buf: vec![], closed: false, suite: 0, certificates: vec![], root: None };
+        let mut t = Tls { io, read_keys: None, write_keys: None, hs_buf: vec![], app_buf: vec![], closed: false, suite: 0, certificates: vec![], root: None, group: 0 };
         let share = x25519::public(&private);
-        let ch = client_hello(host, &rnd, &sid, &share);
-        let mut transcript = Sha256::new();
-        transcript.update(&ch);
+        // the secp256r1 key, from the same fresh random: SHA-256 of it with a counter, the first
+        // that is a key (SP 800-56A 5.6.1.2.2)
+        let p256 = Curve::p256();
+        let p256_secret = (0u8..=255)
+            .find_map(|i| {
+                let mut h = Sha256::new();
+                h.update(&private);
+                h.update(b"phai-tls secp256r1");
+                h.update(&[i]);
+                p256.secret(&h.finish())
+            })
+            .ok_or(Error::Protocol("no secp256r1 key".into()))?;
+        let ch = client_hello(host, &rnd, &sid, &share, &p256.public(&p256_secret));
         t.write_record(22, &ch, 0x0301)?;
         // ServerHello
         let sh = t.handshake_message()?;
@@ -259,7 +301,7 @@ impl<S: Read + Write> Tls<S> {
         let sid_len = body[34] as usize;
         let mut p = 35 + sid_len;
         let suite = u16::from_be_bytes([body[p], body[p + 1]]);
-        if suite != AES_128_GCM_SHA256 && suite != CHACHA20_POLY1305_SHA256 {
+        if !SUITES.contains(&suite) {
             return proto("the server chose a cipher suite not offered");
         }
         p += 3;
@@ -274,7 +316,15 @@ impl<S: Read + Write> Tls<S> {
             let d = &body[p + 4..(p + 4 + len).min(end)];
             match kind {
                 43 => version_ok = d == [0x03, 0x04],
-                51 if d.len() >= 36 && u16::from_be_bytes([d[0], d[1]]) == X25519_GROUP => server_share = d[4..36].try_into().ok(),
+                51 if d.len() >= 4 => {
+                    let (group, len) = (u16::from_be_bytes([d[0], d[1]]), u16::from_be_bytes([d[2], d[3]]) as usize);
+                    let key = &d[4..(4 + len).min(d.len())];
+                    server_share = match group {
+                        X25519_GROUP if key.len() == 32 => key.try_into().ok().map(|k: [u8; 32]| (group, x25519::x25519(&private, &k).to_vec())),
+                        SECP256R1_GROUP => p256.shared(&p256_secret, key).map(|x| (group, x)),
+                        _ => None,
+                    };
+                }
                 _ => {}
             }
             p += 4 + len;
@@ -282,18 +332,23 @@ impl<S: Read + Write> Tls<S> {
         if !version_ok {
             return proto("the server did not choose TLS 1.3");
         }
-        let Some(server_share) = server_share else { return proto("no X25519 key share from the server") };
-        transcript.update(&sh);
+        let Some((group, shared)) = server_share else { return proto("no usable key share from the server (X25519 or secp256r1)") };
         t.suite = suite;
+        t.group = group;
+        // the transcript, over the suite's hash, now that it is known
+        let h = suite_hash(suite);
+        let mut transcript = Digest::new(h);
+        transcript.update(&ch);
+        transcript.update(&sh);
         // the key schedule (7.1)
-        let shared = x25519::x25519(&private, &server_share);
-        let early = hkdf_extract(&[], &[0u8; 32]);
-        let empty_hash = Sha256::digest(&[]);
-        let derived = derive_secret(&early, "derived", &empty_hash);
-        let hs = hkdf_extract(&derived, &shared);
+        let zeros = vec![0u8; h.len()];
+        let early = hkdf_extract_with(h, &[], &zeros);
+        let empty_hash = h.digest(&[]);
+        let derived = derive_secret_with(h, &early, "derived", &empty_hash);
+        let hs = hkdf_extract_with(h, &derived, &shared);
         let th = transcript.clone().finish();
-        let c_hs = derive_secret(&hs, "c hs traffic", &th);
-        let s_hs = derive_secret(&hs, "s hs traffic", &th);
+        let c_hs = derive_secret_with(h, &hs, "c hs traffic", &th);
+        let s_hs = derive_secret_with(h, &hs, "s hs traffic", &th);
         t.read_keys = Some(Keys::new(suite, &s_hs));
         // the server's encrypted flight
         loop {
@@ -341,8 +396,8 @@ impl<S: Read + Write> Tls<S> {
                     if matches!(verify, Verify::Roots(_)) && !proven {
                         return Err(Error::BadCertificateVerify);
                     }
-                    let fk = expand_label(&s_hs, "finished", &[], 32);
-                    let want = hmac_sha256(&fk, &transcript.clone().finish());
+                    let fk = expand_label_with(h, &s_hs, "finished", &[], h.len());
+                    let want = hmac(h, &fk, &transcript.clone().finish());
                     if want[..] != m[4..] {
                         return Err(Error::BadFinished);
                     }
@@ -354,16 +409,16 @@ impl<S: Read + Write> Tls<S> {
             transcript.update(&m);
         }
         let th_sf = transcript.clone().finish();
-        let derived2 = derive_secret(&hs, "derived", &empty_hash);
-        let master = hkdf_extract(&derived2, &[0u8; 32]);
-        let c_ap = derive_secret(&master, "c ap traffic", &th_sf);
-        let s_ap = derive_secret(&master, "s ap traffic", &th_sf);
+        let derived2 = derive_secret_with(h, &hs, "derived", &empty_hash);
+        let master = hkdf_extract_with(h, &derived2, &zeros);
+        let c_ap = derive_secret_with(h, &master, "c ap traffic", &th_sf);
+        let s_ap = derive_secret_with(h, &master, "s ap traffic", &th_sf);
         // middlebox compatibility (D.4), then the client's Finished
         t.write_raw(20, &[1], 0x0303)?;
         t.write_keys = Some(Keys::new(suite, &c_hs));
-        let fk = expand_label(&c_hs, "finished", &[], 32);
-        let mut fin = vec![20, 0, 0, 32];
-        fin.extend_from_slice(&hmac_sha256(&fk, &th_sf));
+        let fk = expand_label_with(h, &c_hs, "finished", &[], h.len());
+        let mut fin = vec![20, 0, 0, h.len() as u8];
+        fin.extend_from_slice(&hmac(h, &fk, &th_sf));
         t.write_record(22, &fin, 0x0303)?;
         t.read_keys = Some(Keys::new(suite, &s_ap));
         t.write_keys = Some(Keys::new(suite, &c_ap));
@@ -541,22 +596,28 @@ mod tests {
     #[test]
     fn key_schedule_rfc8448() {
         let unhex = |s: &str| -> Vec<u8> { (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect() };
-        let early = hkdf_extract(&[], &[0u8; 32]);
+        let early = hkdf_extract_with(Hash::Sha256, &[], &[0u8; 32]);
         assert_eq!(hex(&early), "33ad0a1c607ec03b09e6cd9893680ce210adf300aa1f2660e1b22e10f170f92a");
         let derived = derive_secret(&early, "derived", &Sha256::digest(&[]));
         assert_eq!(hex(&derived), "6f2615a108c702c5678f54fc9dbab69716c076189c48250cebeac3576c3611ba");
         let shared = unhex("8bd4054fb55b9d63fdfbacf9f04b9f0d35e6d63f537563efd46272900f89492d");
-        let hs = hkdf_extract(&derived, &shared);
+        let hs = hkdf_extract_with(Hash::Sha256, &derived, &shared);
         assert_eq!(hex(&hs), "1dc826e93606aa6fdc0aadc12f741b01046aa6b99f691ed221a9f0ca043fbeac");
+        // the general derive agrees with the SHA-256 one
+        assert_eq!(derive_secret_with(Hash::Sha256, &early, "derived", &Sha256::digest(&[])), derived.to_vec());
     }
 
     #[test]
     fn hello_is_well_formed() {
-        let ch = client_hello("example.com", &[1; 32], &[2; 32], &[3; 32]);
+        let p256 = Curve::p256();
+        let key = p256.public(&p256.secret(&[9; 32]).unwrap());
+        let ch = client_hello("example.com", &[1; 32], &[2; 32], &[3; 32], &key);
         assert_eq!(ch[0], 1);
         assert_eq!(u24(&ch[1..4]), ch.len() - 4);
         let s = hex(&ch);
-        assert!(s.contains("13011303"), "both suites");
+        assert!(s.contains("0006130113021303"), "the three suites");
+        assert!(s.contains("000a00060004001d0017"), "x25519 and secp256r1");
+        assert!(s.contains(&format!("0033006b 0069 001d0020{} 00170041{}", hex(&[3; 32]), hex(&key)).replace(' ', "")), "a key share for each");
         assert!(s.contains("002b00030203 04".replace(' ', "").as_str()), "TLS 1.3 offered");
         assert!(s.contains(&hex(b"example.com")), "the server's name");
     }

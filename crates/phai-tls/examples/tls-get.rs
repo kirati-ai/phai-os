@@ -31,7 +31,7 @@ fn main() {
             std::fs::write(std::path::Path::new(&dir).join(format!("{host}-root.der")), r).expect("dump");
         }
     }
-    eprintln!("tls-get: TLS 1.3 with suite {:04x} in {} ms, {} certificate(s)", t.suite, t0.elapsed().as_millis(), t.certificates.len());
+    eprintln!("tls-get: TLS 1.3 with suite {:04x}, group {:04x}, in {} ms, {} certificate(s)", t.suite, t.group, t0.elapsed().as_millis(), t.certificates.len());
     write!(t, "GET {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: phai-tls/0.1 (a TLS 1.3 test)\r\nConnection: close\r\n\r\n").expect("write");
     let mut body = Vec::new();
     let _ = t.read_to_end(&mut body);

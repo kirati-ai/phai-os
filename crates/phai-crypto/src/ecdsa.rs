@@ -1,7 +1,11 @@
 //! ECDSA signature verification on the NIST curves P-256 and P-384 (FIPS 186-5 6.4.2, curves from
 //! SP 800-186 3.2.1.3-4), points in Jacobian coordinates (a = -3: "dbl-2001-b", "add-2007-bl" of
 //! the Explicit-Formulas Database), field and scalar arithmetic in Montgomery form. What most web
-//! certificates and TLS 1.3's ecdsa_secp256r1_sha256 use.
+//! certificates and TLS 1.3's ecdsa_secp256r1_sha256 use. Also ECDH (SP 800-56A), TLS 1.3's
+//! secp256r1 key share, which servers without X25519 (Office 365) ask for.
+//!
+//! The scalar multiplication is not constant-time: right for verifying (public values) and for a
+//! key share used once and thrown away, not for a long-lived private key.
 
 use crate::bignum::{cmp, from_be, is_zero, to_be, Limbs, Mont};
 
@@ -138,6 +142,56 @@ impl Curve {
         acc
     }
 
+    /// A Jacobian point to affine (x, y) bytes; None at infinity.
+    fn affine(&self, (x, y, z): &(Limbs, Limbs, Limbs)) -> Option<(Vec<u8>, Vec<u8>)> {
+        if is_zero(z) {
+            return None;
+        }
+        let f = &self.p;
+        let zi = f.inv(z);
+        let zi2 = f.mul(&zi, &zi);
+        let zi3 = f.mul(&zi2, &zi);
+        Some((to_be(&f.from(&f.mul(x, &zi2)), self.bytes), to_be(&f.from(&f.mul(y, &zi3)), self.bytes)))
+    }
+
+    /// A private key from random bytes (as many as the curve's size), when they make one: not 0
+    /// and below n (SP 800-56A 5.6.1.2.2, "testing candidates"); otherwise draw again.
+    pub fn secret(&self, random: &[u8]) -> Option<Vec<u8>> {
+        let k = from_be(random, self.bytes / 4).filter(|_| random.len() == self.bytes)?;
+        (!is_zero(&k) && cmp(&k, &self.n.m) == std::cmp::Ordering::Less).then(|| random.to_vec())
+    }
+
+    /// The public key of `secret`: 04 || x || y (SEC 1 2.3.3, uncompressed), as TLS sends it.
+    pub fn public(&self, secret: &[u8]) -> Vec<u8> {
+        let g = (self.gx.clone(), self.gy.clone(), self.p.one());
+        let zero = vec![0u8; secret.len()];
+        let (x, y) = self.affine(&self.twin(secret, &g, &zero)).unwrap_or_default();
+        let mut out = vec![4u8];
+        out.extend_from_slice(&x);
+        out.extend_from_slice(&y);
+        out
+    }
+
+    /// ECDH (SP 800-56A 5.7.1.2): the x coordinate of secret x Q, Q the peer's public key (04 || x
+    /// || y). None when Q is not a point of the curve (5.6.2.3.4) or the result is infinity.
+    pub fn shared(&self, secret: &[u8], peer: &[u8]) -> Option<Vec<u8>> {
+        let l = self.bytes;
+        if peer.len() != 1 + 2 * l || peer[0] != 4 {
+            return None;
+        }
+        let (qx, qy) = (from_be(&peer[1..1 + l], l / 4)?, from_be(&peer[1 + l..], l / 4)?);
+        let lt = |a: &[u32]| cmp(a, &self.p.m) == std::cmp::Ordering::Less;
+        if !lt(&qx) || !lt(&qy) {
+            return None;
+        }
+        let (qx, qy) = (self.p.to(&qx), self.p.to(&qy));
+        if !self.on_curve(&qx, &qy) {
+            return None;
+        }
+        let zero = vec![0u8; secret.len()];
+        self.affine(&self.twin(&zero, &(qx, qy, self.p.one()), secret)).map(|(x, _)| x)
+    }
+
     /// Verifies (r, s) over `hash` with the public point (uncompressed: 04 || x || y).
     pub fn verify(&self, public: &[u8], hash: &[u8], r: &[u8], s: &[u8]) -> bool {
         let l = self.bytes;
@@ -208,6 +262,33 @@ mod tests {
             assert!(c.on_curve(&c.gx, &c.gy), "{}", c.name);
             assert!(!c.on_curve(&c.gx, &c.gx), "{}", c.name);
         }
+    }
+
+    #[test]
+    fn ecdh_matches_openssl() {
+        let unhex = |s: &str| -> Vec<u8> { (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect() };
+        let c = Curve::p256();
+        let text = include_str!("../testdata/openssl-ecdh.txt");
+        let mut seen = 0;
+        for block in text.split("\n\n") {
+            let get = |k: &str| block.lines().find_map(|l| l.strip_prefix(&format!("{k}="))).map(unhex);
+            let (Some(secret), Some(peer), Some(public), Some(shared)) = (get("secret"), get("peer"), get("public"), get("shared")) else { continue };
+            assert_eq!(c.secret(&secret), Some(secret.clone()));
+            assert_eq!(c.public(&secret), public);
+            assert_eq!(c.shared(&secret, &peer), Some(shared));
+            // a changed byte of the peer's point is off the curve
+            let mut bad = peer.clone();
+            bad[40] ^= 1;
+            assert_eq!(c.shared(&secret, &bad), None);
+            seen += 1;
+        }
+        assert_eq!(seen, 2);
+        // the two sides agree
+        let (a, b) = (c.secret(&[0x11; 32]).unwrap(), c.secret(&[0x22; 32]).unwrap());
+        assert_eq!(c.shared(&a, &c.public(&b)), c.shared(&b, &c.public(&a)));
+        // 0 and n are not keys
+        assert_eq!(c.secret(&[0; 32]), None);
+        assert_eq!(c.secret(&to_be(&c.n.m, 32)), None);
     }
 
     #[test]

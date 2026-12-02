@@ -63,6 +63,11 @@ impl Sha512 {
         Sha512 { h: H0, block: [0; 128], used: 0, length: 0 }
     }
 
+    /// A SHA-384 hash being computed: finish() gives 64 bytes, of which the first 48 are SHA-384.
+    pub fn new384() -> Sha512 {
+        Sha512 { h: H0_384, block: [0; 128], used: 0, length: 0 }
+    }
+
     pub fn digest(data: &[u8]) -> [u8; 64] {
         let mut s = Sha512::new();
         s.update(data);
