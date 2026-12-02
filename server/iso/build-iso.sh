@@ -3,7 +3,7 @@
 # Linux 3.24 (x86_64) with internet; the finished ISO needs none to boot.
 #
 #   sh build-iso.sh                 # x86_64
-#   ARCH=aarch64 sh build-iso.sh    # aarch64 (stage 6; not tested yet)
+#   ARCH=aarch64 sh build-iso.sh    # aarch64 (milestone ก9; UEFI only)
 #
 # server/tools/iso-build.sh on Windows runs this for you: it puts the phai program in
 # overlay/usr/local/bin/ and the version in VERSION first.
@@ -45,6 +45,15 @@ case "$TARGET_ARCH" in
 x86*|i?86) tools="$tools syslinux" ;;
 esac
 apk add --quiet $tools
+# An ARM CD built here runs ARM programs while it is made (mkinitfs, apk's scripts): through
+# qemu-aarch64 and the kernel's binfmt_misc (Phai Suite learned this)
+case "$TARGET_ARCH" in
+aarch64)
+	apk add --quiet qemu-aarch64
+	rc-service binfmt start > /dev/null 2>&1 || true
+	[ -e /proc/sys/fs/binfmt_misc/qemu-aarch64 ] || die "binfmt has no qemu-aarch64 entry"
+	;;
+esac
 
 if ! id "$BUILD_USER" > /dev/null 2>&1; then
 	echo ">>> Creating build user $BUILD_USER"

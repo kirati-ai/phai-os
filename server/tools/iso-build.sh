@@ -6,6 +6,7 @@
 #   server/tools/iso-build.sh                  # a CD to give away
 #   PHAI_TEST_KEY=1 server/tools/iso-build.sh  # a test CD: this computer's key may
 #                                              # log in as root (server/tools/iso-test.sh)
+#   ARCH=aarch64 server/tools/iso-build.sh     # for 64-bit ARM boards (milestone ก9; UEFI only)
 #
 # The VM is started if it is off, and powered off again afterwards.
 set -eu
@@ -30,11 +31,13 @@ test_build=
 [ "${PHAI_TEST_KEY:-}" = 1 ] && test_build=1
 echo ">>> Phai Server $version${test_build:+ (TEST build)}"
 
-echo ">>> Building phai and phaid for Alpine (musl)"
-cargo build --offline --release --target x86_64-unknown-linux-musl --manifest-path "$root/Cargo.toml"
-cp "$root/target/x86_64-unknown-linux-musl/release/phai" "$server/iso/overlay/usr/local/bin/phai"
-cp "$root/target/x86_64-unknown-linux-musl/release/phaid" "$server/iso/overlay/usr/local/bin/phaid"
-cp "$root/target/x86_64-unknown-linux-musl/release/phai-install" "$server/iso/overlay/usr/local/bin/phai-install"
+arch=${ARCH:-x86_64}
+case "$arch" in x86_64 | aarch64) ;; *) die "ARCH is x86_64 or aarch64" ;; esac
+echo ">>> Building phai and phaid for Alpine (musl, $arch)"
+cargo build --offline --release --target "$arch-unknown-linux-musl" --manifest-path "$root/Cargo.toml"
+for p in phai phaid phai-install; do
+	cp "$root/target/$arch-unknown-linux-musl/release/$p" "$server/iso/overlay/usr/local/bin/$p"
+done
 printf '%s\n' "$version" > "$server/iso/VERSION"
 rm -f "$server/iso/test-key.pub"
 [ -n "$test_build" ] && cp "$KEY.pub" "$server/iso/test-key.pub"
@@ -59,11 +62,11 @@ tar -C "$server" --exclude=iso/out -cf - iso | $SSH 'tar -C /root/phai-server -x
 
 mkdir -p "$server/out"
 start=$(date +%s)
-$SSH 'sh /root/phai-server/iso/build-iso.sh' 2>&1 | tee "$server/out/build.log"
+$SSH "ARCH=$arch sh /root/phai-server/iso/build-iso.sh" 2>&1 | tee "$server/out/build.log"
 [ "$(tail -n 1 "$server/out/build.log" | cut -c1-12)" = ">>> Done: /r" ] || die "the build failed: see server/out/build.log"
 took=$(( $(date +%s) - start ))
 
-name="phai-server-$version-x86_64"
+name="phai-server-$version-$arch"
 dest="$server/out/$name${test_build:+-test}.iso"
 scp -i "$KEY" -P 2222 -o BatchMode=yes "root@127.0.0.1:/root/phai-server/iso/out/$name.iso" "$dest"
 rm -f "$server/iso/test-key.pub"

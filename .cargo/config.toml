@@ -2,3 +2,7 @@
 # program on Windows with no C toolchain: cargo build --release --target x86_64-unknown-linux-musl
 [target.x86_64-unknown-linux-musl]
 linker = "rust-lld"
+
+# Phai Server on ARM (milestone ก9): the same, for 64-bit ARM boards
+[target.aarch64-unknown-linux-musl]
+linker = "rust-lld"
