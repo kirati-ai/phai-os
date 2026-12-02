@@ -71,11 +71,16 @@ mkdir -p "$tmp"/etc/apk
 makefile root:root 0644 "$tmp"/etc/apk/world <<EOF
 alpine-base
 chrony
+dbus
 dhcpcd
+firefox
+font-noto
 font-noto-thai
 ifupdown-ng
+thunderbird
 tzdata
 weston-clients
+wine
 EOF
 
 # Thai time

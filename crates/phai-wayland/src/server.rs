@@ -223,6 +223,9 @@ pub struct Window {
     /// The part of the picture that is the window (xdg_surface.set_window_geometry), without
     /// any shadow the client draws: x, y, w, h.
     pub geometry: Option<(i32, i32, i32, i32)>,
+    /// It asked Phai to draw its frame (xdg-decoration, server side); otherwise it draws its own
+    /// (Wine, toolkits without the protocol) and Phai adds none, so frames never stack.
+    pub framed: bool,
 }
 
 /// What a client asked the compositor to do with one of its windows.
@@ -674,6 +677,11 @@ impl Client {
             ("zxdg_decoration_manager_v1", "get_toplevel_decoration") => {
                 // Phai draws every frame: always server side
                 self.objects.insert(u(0), Obj::Decoration);
+                let top = u(1);
+                if let Some(w) = self.windows.iter_mut().find(|w| w.toplevel == top) {
+                    w.framed = true;
+                }
+                self.changed = true;
                 self.send(u(0), zxdg_toplevel_decoration_v1::event::CONFIGURE, vec![Arg::Uint(zxdg_toplevel_decoration_v1::mode::SERVER_SIDE)])?;
             }
             ("zxdg_toplevel_decoration_v1", "set_mode") | ("zxdg_toplevel_decoration_v1", "unset_mode") => {
@@ -859,6 +867,15 @@ impl Client {
     pub fn close(&mut self, toplevel: u32) -> io::Result<()> {
         if self.objects.contains_key(&toplevel) {
             self.send(toplevel, xdg_toplevel::event::CLOSE, vec![])?;
+        }
+        Ok(())
+    }
+
+    /// A new keyboard layout: every keyboard of this client gets the new keymap.
+    pub fn new_keymap(&mut self, fd: RawFd, size: u32) -> io::Result<()> {
+        self.keymap = Some((fd, size));
+        for k in self.keyboards() {
+            self.send_fds(k, wl_keyboard::event::KEYMAP, vec![Arg::Uint(wl_keyboard::keymap_format::XKB_V1), Arg::Fd, Arg::Uint(size)], &[fd])?;
         }
         Ok(())
     }

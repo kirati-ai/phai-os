@@ -14,7 +14,15 @@ pub const NOTO_BOLD: &[u8] = include_bytes!("../../../assets/fonts/NotoSansThai-
 pub const PLEX: &[u8] = include_bytes!("../../../assets/fonts/IBMPlexSansThai-Latin-Regular.ttf");
 pub const PLEX_BOLD: &[u8] = include_bytes!("../../../assets/fonts/IBMPlexSansThai-Latin-SemiBold.ttf");
 
-const ICONS: [(&str, &str); 16] = [
+const ICONS: [(&str, &str); 24] = [
+    ("web", include_str!("../../../assets/icons/web.svg")),
+    ("mail", include_str!("../../../assets/icons/mail.svg")),
+    ("window", include_str!("../../../assets/icons/window.svg")),
+    ("memory", include_str!("../../../assets/icons/memory.svg")),
+    ("backup", include_str!("../../../assets/icons/backup.svg")),
+    ("update", include_str!("../../../assets/icons/update.svg")),
+    ("key", include_str!("../../../assets/icons/key.svg")),
+    ("restart", include_str!("../../../assets/icons/restart.svg")),
     ("install", include_str!("../../../assets/icons/install.svg")),
     ("disk", include_str!("../../../assets/icons/disk.svg")),
     ("ok", include_str!("../../../assets/icons/ok.svg")),
@@ -45,10 +53,12 @@ pub fn icons() -> Icons {
         if let Ok(i) = phai_icon::read(svg, phai_icon::Kind::Icon) {
             m.insert(name.into(), (alpha(&phai_icon::draw::draw(&i, 24, 24, (255, 255, 255))), 24, 24));
             m.insert(format!("{name}-16"), (alpha(&phai_icon::draw::draw(&i, 16, 16, (255, 255, 255))), 16, 16));
+            m.insert(format!("{name}-32"), (alpha(&phai_icon::draw::draw(&i, 32, 32, (255, 255, 255))), 32, 32));
         }
     }
     if let Ok(i) = phai_icon::read(MARK, phai_icon::Kind::Mark) {
         m.insert("mark".into(), (alpha(&phai_icon::draw::draw(&i, 32, 32, (255, 255, 255))), 32, 32));
+        m.insert("mark-32".into(), (alpha(&phai_icon::draw::draw(&i, 32, 32, (255, 255, 255))), 32, 32));
         m.insert("mark-18".into(), (alpha(&phai_icon::draw::draw(&i, 18, 18, (255, 255, 255))), 18, 18));
     }
     m

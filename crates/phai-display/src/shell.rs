@@ -35,15 +35,21 @@ pub struct App {
     pub icon: &'static str,
 }
 
-pub const APPS: [App; 8] = [
-    App { th: "จุดคลิก", en: "Click dot", cmd: "weston-clickdot", icon: "edit" },
+/// The dock shows the first ones, the real programs; the menu finds them all.
+pub const DOCK_APPS: usize = 6;
+
+pub const APPS: [App; 11] = [
+    App { th: "เว็บ", en: "Firefox", cmd: "firefox", icon: "web" },
+    App { th: "เมล", en: "Thunderbird", cmd: "thunderbird", icon: "mail" },
+    App { th: "โปรแกรม Windows", en: "Wine", cmd: "wine winefile", icon: "window" },
+    App { th: "ตั้งค่า", en: "Settings", cmd: "settings", icon: "settings" },
+    App { th: "ติดตั้งลงเครื่อง", en: "Install", cmd: "setup", icon: "install" },
+    App { th: "ไผ่มีอะไรให้", en: "About Phai", cmd: "about", icon: "help" },
     App { th: "ดอกไม้", en: "Flower", cmd: "weston-flower", icon: "add" },
     App { th: "ควันเขียว", en: "Smoke", cmd: "weston-smoke", icon: "network" },
-    App { th: "ทดสอบปุ่มและเมาส์", en: "Event demo", cmd: "weston-eventdemo", icon: "settings" },
     App { th: "ปรับขนาดหน้าต่าง", en: "Resizor", cmd: "weston-resizor", icon: "restore" },
     App { th: "ภาพทดสอบ", en: "Simple SHM", cmd: "weston-simple-shm", icon: "office" },
-    App { th: "ติดตั้งลงเครื่อง", en: "Install", cmd: "setup", icon: "install" },
-    App { th: "เกี่ยวกับไผ่", en: "About Phai", cmd: "about", icon: "help" },
+    App { th: "จุดคลิก", en: "Click dot", cmd: "weston-clickdot", icon: "edit" },
 ];
 
 /// The apps a search finds, by Thai or English name.
@@ -64,6 +70,11 @@ pub struct WinView<'a> {
     pub lines: &'a [String],
     /// The installer, a built-in window.
     pub setup: Option<&'a Setup>,
+    /// Phai draws its frame (title, lights); false: the program draws its own.
+    pub framed: bool,
+    /// The showcase (ไผ่มีอะไรให้) or the settings, built-in windows.
+    pub showcase: bool,
+    pub settings: Option<&'a Settings>,
     /// Subsurfaces and popups over it: pixels, width, height, where on the screen, a popup (shadow).
     pub extras: Vec<(&'a [u32], usize, usize, i32, i32, bool)>,
 }
@@ -91,6 +102,26 @@ fn button(content: Rect, k: i32) -> Rect {
 }
 
 const LIGHTS: [Part; 3] = [Part::Close, Part::Maximize, Part::Minimize];
+
+/// What a window takes on the screen: its frame, or only its content when the program draws its
+/// own frame.
+pub fn outline(content: Rect, framed: bool) -> Rect {
+    if framed { frame(content) } else { content }
+}
+
+/// The part of a window at (x, y), framed by Phai or not.
+pub fn part_of(content: Rect, framed: bool, x: i32, y: i32) -> Option<Part> {
+    if framed {
+        return part(content, x, y);
+    }
+    if !content.contains(x, y) {
+        return None;
+    }
+    if Rect::new(content.right() - 14, content.bottom() - 14, 16, 16).contains(x, y) {
+        return Some(Part::Grip);
+    }
+    Some(Part::Content)
+}
 
 /// The part of a window frame at (x, y).
 pub fn part(content: Rect, x: i32, y: i32) -> Option<Part> {
@@ -220,6 +251,8 @@ pub struct Scene<'a> {
     pub tasks: Vec<(&'a str, bool)>,
     /// The name of the program in front, for the menu bar.
     pub app: &'a str,
+    /// Running from the CD (the installer's icon shows).
+    pub live: bool,
     pub menu: Option<(&'a str, usize)>,
     pub thai: bool,
     pub when: When,
@@ -301,8 +334,24 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
     let wallpaper = std::mem::take(&mut look.wallpaper);
     c.copy_from(&wallpaper);
     look.wallpaper = wallpaper;
+    draw_desk_icons(c, look, s.live, s.pointer);
     // windows, bottom to top
     for (i, win) in s.windows.iter().enumerate() {
+        if !win.framed {
+            // the program's own frame: a shadow and its picture, nothing stacked on it
+            c.shadow(win.rect, FRAME_R, 22.0, 8, if win.active { 0.55 } else { 0.38 });
+            if let Some((px, pw, src)) = win.pic {
+                c.picture(px, pw, src, win.rect.x, win.rect.y, 0.0);
+                for &(epx, ew, eh, ex, ey, popup) in &win.extras {
+                    let r = Rect::new(ex, ey, ew as i32, eh as i32);
+                    if popup {
+                        c.shadow(r, 6.0, 14.0, 4, 0.45);
+                    }
+                    c.picture(epx, ew, Rect::new(0, 0, ew as i32, eh as i32), ex, ey, 0.0);
+                }
+            }
+            continue;
+        }
         let f = frame(win.rect);
         c.shadow(f, FRAME_R, 22.0, 8, if win.active { 0.55 } else { 0.38 });
         // glass only where the program's picture will not cover it: the title bar
@@ -357,6 +406,8 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
                 }
             }
             None if win.setup.is_some() => draw_setup(c, look, win.rect, win.setup.unwrap_or(&Setup::default())),
+            None if win.showcase => draw_showcase(c, look, win.rect),
+            None if win.settings.is_some() => draw_settings(c, look, win.rect, win.settings.unwrap_or(&Settings::default())),
             None => {
                 let r = win.rect;
                 c.round(Rect::new(r.x + 1, r.y, r.w - 2, r.h - 1), FRAME_R - 1.0, |_, _, _| rgba(8, 22, 15, 236));
@@ -393,7 +444,7 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
     let cw = look.width(&clock, 13.0, false) as i32;
     text(c, look, &clock, 13.0, w - cw - 14, 19, TEXT, false);
     // the dock
-    let d = dock(w, h, APPS.len(), s.tasks.len());
+    let d = dock(w, h, DOCK_APPS, s.tasks.len());
     c.shadow(d.dock, 18.0, 18.0, 5, 0.45);
     c.glass(d.dock, 18.0, &look.frosted, 0.36, 0.2);
     let mut label: Option<(String, Rect)> = None;
@@ -608,6 +659,187 @@ fn draw_setup(c: &mut Canvas, look: &mut Look, r: Rect, s: &Setup) {
     }
 }
 
+/// An icon on the desktop itself (the owner, 2026-12-02: "แสดง icon ที่หน้า desktop เลย").
+pub struct DeskIcon {
+    pub label: &'static str,
+    pub icon: &'static str,
+    pub cmd: &'static str,
+}
+
+pub const DESK_ICONS: [DeskIcon; 6] = [
+    DeskIcon { label: "ไผ่มีอะไรให้", icon: "mark", cmd: "about" },
+    DeskIcon { label: "เว็บ", icon: "web", cmd: "firefox" },
+    DeskIcon { label: "เมล", icon: "mail", cmd: "thunderbird" },
+    DeskIcon { label: "โปรแกรม Windows", icon: "window", cmd: "wine winefile" },
+    DeskIcon { label: "ตั้งค่า", icon: "settings", cmd: "settings" },
+    DeskIcon { label: "ติดตั้งลงเครื่อง", icon: "install", cmd: "setup" },
+];
+
+/// Where the desktop's icons are: a column on the left, under the menu bar. `live`: the CD
+/// (only then the installer's icon).
+pub fn desk_icons(w: i32, live: bool) -> Vec<(Rect, usize)> {
+    let n = if live { DESK_ICONS.len() } else { DESK_ICONS.len() - 1 };
+    let _ = w;
+    // on the left (the owner, 2026-12-02: "เอาไปชิดซ้ายสิ")
+    (0..n).map(|i| (Rect::new(8, MENUBAR_H + 18 + i as i32 * 96, 120, 90), i)).collect()
+}
+
+fn draw_desk_icons(c: &mut Canvas, look: &mut Look, live: bool, pointer: (i32, i32)) {
+    for (r, i) in desk_icons(c.w as i32, live) {
+        let over = r.contains(pointer.0, pointer.1);
+        let tile = Rect::new(r.x + (r.w - 56) / 2, r.y + 4, 56, 56);
+        c.shadow(tile, 14.0, 12.0, 4, 0.4);
+        c.glass(tile, 14.0, &look.frosted, 0.35, if over { 1.0 } else { 0.35 });
+        let d = &DESK_ICONS[i];
+        let name = format!("{}-32", d.icon);
+        icon(c, look, &name, tile.x + 12, tile.y + 12, if over { EMERALD } else { (225, 250, 236) });
+        let t = fit(look, d.label, 13.0, false, (r.w - 4) as f32);
+        let tw = look.width(&t, 13.0, false) as i32;
+        let (tx, ty) = (r.x + (r.w - tw) / 2, tile.bottom() + 20);
+        text(c, look, &t, 13.0, tx + 1, ty + 1, (0, 10, 5), false);
+        text(c, look, &t, 13.0, tx, ty, TEXT, false);
+    }
+}
+
+/// What Phai gives, shown plainly (the owner, 2026-12-02: "เราต้องชู สิ่งที่เรามีและจัดให้").
+pub const SHOWCASE_W: i32 = 760;
+pub const SHOWCASE_H: i32 = 440;
+
+const DESKTOP_GIVES: [(&str, &str); 7] = [
+    ("web", "เว็บและเมลใช้ได้เลย: Firefox และ Thunderbird"),
+    ("window", "รันโปรแกรม Windows ได้ ไม่ต้องมี Windows"),
+    ("edit", "พิมพ์ไทยเกษมณีหรือปัตตะโชติ กด ~ สลับภาษา"),
+    ("ok", "ตัวอักษรไทยถูกต้อง สระวรรณยุกต์ถูกที่"),
+    ("install", "ติดตั้งจากแผ่นในราว 4 นาที ไม่ต้องต่อเน็ต"),
+    ("memory", "จอของไผ่เอง วาดด้วย CPU ไม่ต้องมีการ์ดจอ"),
+    ("office", "กำลังมา: กอไผ่ ชุดสำนักงานของไผ่"),
+];
+
+const SERVER_GIVES: [(&str, &str); 7] = [
+    ("disk", "ติดตั้งจากแผ่นเดียว ไม่ต้องต่ออินเทอร์เน็ต"),
+    ("memory", "เบา: ใช้หน่วยความจำราว 100 MB"),
+    ("user", "ดูแลจากหน้าเว็บภาษาไทยหรือมือถือ"),
+    ("key", "เข้าด้วย QR และ PIN ไม่ต้องจำรหัสยาว"),
+    ("backup", "สำรองข้อมูลทุกคืน เก็บ 7 วัน กู้คืนได้"),
+    ("update", "อัปเดตที่มีลายเซ็น ปลอดภัย ย้อนกลับได้"),
+    ("network", "หาเครื่องในออฟฟิศเจอเอง ใช้ได้ทั้ง PC และบอร์ด ARM"),
+];
+
+fn draw_showcase(c: &mut Canvas, look: &mut Look, r: Rect) {
+    c.round(Rect::new(r.x + 1, r.y, r.w - 2, r.h - 1), FRAME_R - 1.0, |_, _, _| rgba(8, 22, 15, 238));
+    icon(c, look, "mark", r.x + 24, r.y + 18, EMERALD);
+    text(c, look, "ไผ่มีอะไรให้", 22.0, r.x + 64, r.y + 42, TEXT, true);
+    text(c, look, "ฟรี ภาษาไทย ข้อมูลอยู่ในเครื่องของคุณ", 13.0, r.x + 64, r.y + 64, DIM, false);
+    let col = (r.w - 60) / 2;
+    for (k, (title, sub, items)) in [("Phai Desktop", "คอมพิวเตอร์สำหรับบ้าน โรงเรียน ออฟฟิศ", &DESKTOP_GIVES), ("Phai Server", "เครื่องแม่ข่ายประจำออฟฟิศ", &SERVER_GIVES)].iter().enumerate() {
+        let x = r.x + 20 + k as i32 * (col + 20);
+        let card = Rect::new(x, r.y + 86, col, r.h - 106);
+        c.round(card, 12.0, |_, _, d| if d > -1.2 { rgba(150, 255, 200, 50) } else { rgba(52, 211, 153, 16) });
+        text(c, look, title, 17.0, x + 18, card.y + 30, TEXT, true);
+        text(c, look, sub, 12.0, x + 18, card.y + 50, DIM, false);
+        for (n, (ic, line)) in items.iter().enumerate() {
+            let y = card.y + 70 + n as i32 * 38;
+            icon(c, look, &format!("{ic}-16"), x + 18, y + 4, EMERALD);
+            let t = fit(look, line, 13.0, false, (col - 60) as f32);
+            text(c, look, &t, 13.0, x + 44, y + 17, TEXT, false);
+        }
+    }
+}
+
+/// The settings a person can change, each with its default (the owner, 2026-12-02: "ถ้าใน การ
+/// config ไม่มีแบบ gui ก็จัดให้เขาเลย พร้อม default").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Settings {
+    /// 0 Kedmanee (default), 1 Pattachote.
+    pub thai_layout: u8,
+    /// Windows programs draw on Phai's screen (Wine's Wayland driver); default on.
+    pub wine_wayland: bool,
+    /// Lines about the machine, filled when the window opens.
+    pub machine: Vec<String>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings { thai_layout: 0, wine_wayland: true, machine: vec![] }
+    }
+}
+
+impl Settings {
+    /// From `key = value` lines (/etc/phai/desktop.conf); anything unknown keeps its default.
+    pub fn parse(text: &str) -> Settings {
+        let mut s = Settings::default();
+        for l in text.lines() {
+            let Some((k, v)) = l.split_once('=') else { continue };
+            match (k.trim(), v.trim()) {
+                ("thai_layout", "pattachote") => s.thai_layout = 1,
+                ("thai_layout", _) => s.thai_layout = 0,
+                ("wine_wayland", "no") => s.wine_wayland = false,
+                ("wine_wayland", _) => s.wine_wayland = true,
+                _ => {}
+            }
+        }
+        s
+    }
+
+    pub fn to_text(&self) -> String {
+        format!(
+            "# Phai Desktop's settings, written by the settings window (ตั้งค่า)\nthai_layout = {}\nwine_wayland = {}\n",
+            if self.thai_layout == 1 { "pattachote" } else { "kedmanee" },
+            if self.wine_wayland { "yes" } else { "no" }
+        )
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Set {
+    Layout(u8),
+    WineWayland,
+    Defaults,
+}
+
+pub const SETTINGS_W: i32 = 560;
+pub const SETTINGS_H: i32 = 400;
+
+pub fn settings_controls(r: Rect) -> Vec<(Rect, Set)> {
+    vec![
+        (Rect::new(r.x + 220, r.y + 92, 130, 32), Set::Layout(0)),
+        (Rect::new(r.x + 356, r.y + 92, 150, 32), Set::Layout(1)),
+        (Rect::new(r.x + 220, r.y + 192, 286, 32), Set::WineWayland),
+        (Rect::new(r.right() - 200, r.bottom() - 54, 180, 34), Set::Defaults),
+    ]
+}
+
+fn draw_settings(c: &mut Canvas, look: &mut Look, r: Rect, s: &Settings) {
+    c.round(Rect::new(r.x + 1, r.y, r.w - 2, r.h - 1), FRAME_R - 1.0, |_, _, _| rgba(8, 22, 15, 238));
+    icon(c, look, "settings", r.x + 22, r.y + 20, EMERALD);
+    text(c, look, "ตั้งค่า", 20.0, r.x + 56, r.y + 40, TEXT, true);
+    text(c, look, "ทุกอย่างตั้งไว้ให้ใช้ได้เลย เปลี่ยนได้ที่นี่", 13.0, r.x + 56, r.y + 62, DIM, false);
+    let rows: [(&str, i32); 4] = [("แป้นพิมพ์ภาษาไทย", 112), ("สลับภาษา", 160), ("โปรแกรม Windows", 212), ("เวลา", 260)];
+    for (label, y) in rows {
+        text(c, look, label, 14.0, r.x + 28, r.y + y + 1, TEXT, true);
+    }
+    text(c, look, "กดปุ่ม ~ (ซ้ายของเลข 1) หรือคลิก ไทย/EN บนแถบเมนู", 13.0, r.x + 220, r.y + 161, DIM, false);
+    text(c, look, "เวลาประเทศไทย (UTC+7) ปีพุทธศักราช", 13.0, r.x + 220, r.y + 261, DIM, false);
+    for m in s.machine.iter().take(2).enumerate() {
+        text(c, look, m.1, 12.0, r.x + 28, r.y + 300 + m.0 as i32 * 20, (110, 165, 138), false);
+    }
+    for (b, k) in settings_controls(r) {
+        let (label, on) = match k {
+            Set::Layout(0) => ("เกษมณี", s.thai_layout == 0),
+            Set::Layout(_) => ("ปัตตะโชติ", s.thai_layout == 1),
+            Set::WineWayland => (if s.wine_wayland { "ใช้จอของไผ่ · เปิดอยู่" } else { "ใช้จอของไผ่ · ปิดอยู่" }, s.wine_wayland),
+            Set::Defaults => ("คืนค่าเริ่มต้น", false),
+        };
+        if on {
+            capsule(c, look, b, 0.85);
+        } else {
+            c.round(b, b.h as f32 / 2.0, |_, _, d| if d > -1.2 { rgba(150, 255, 200, 60) } else { rgba(52, 211, 153, 14) });
+        }
+        let lw = look.width(label, 14.0, on) as i32;
+        text(c, look, label, 14.0, b.x + (b.w - lw) / 2, b.y + 22, if on { TEXT } else { DIM }, on);
+    }
+}
+
 /// The arrow pointer at (x, y), its tip there.
 pub fn pointer(c: &mut Canvas, x: i32, y: i32) {
     use phai_font::Cmd;
@@ -651,8 +883,9 @@ mod tests {
 
     #[test]
     fn search_finds_thai_and_english() {
-        assert_eq!(find("คลิก"), vec![0]);
-        assert_eq!(find("click"), vec![0]);
+        assert_eq!(find("เว็บ"), vec![0]);
+        assert_eq!(find("thunder"), vec![1]);
+        assert_eq!(find("คลิก"), vec![10]);
         assert_eq!(find("").len(), APPS.len());
         assert!(find("zzz").is_empty());
     }
@@ -677,5 +910,23 @@ mod tests {
         assert_eq!(d.dock.x + d.dock.w / 2, 640);
         assert_eq!(d.dock.bottom(), 800 - DOCK_GAP);
         assert!(d.wins[0].x > d.apps[6].right() + 10);
+    }
+
+    #[test]
+    fn settings_round_trip_with_defaults() {
+        let d = Settings::default();
+        assert_eq!((d.thai_layout, d.wine_wayland), (0, true), "Kedmanee, Wine on Phai's screen");
+        assert_eq!(Settings::parse(&d.to_text()), d);
+        let p = Settings::parse("thai_layout = pattachote\nwine_wayland = no\nunknown = 1\n");
+        assert_eq!((p.thai_layout, p.wine_wayland), (1, false));
+        assert_eq!(Settings::parse(""), d, "nothing written: the defaults");
+    }
+
+    #[test]
+    fn desktop_icons_stay_clear() {
+        let live = desk_icons(1280, true);
+        let disk = desk_icons(1280, false);
+        assert_eq!(live.len(), disk.len() + 1, "the installer only on the CD");
+        assert!(live.iter().all(|(r, _)| r.x >= 0 && r.right() < 200 && r.y >= MENUBAR_H && r.bottom() < 800 - BOTTOM));
     }
 }

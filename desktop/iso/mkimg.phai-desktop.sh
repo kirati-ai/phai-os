@@ -29,6 +29,9 @@ profile_phai_desktop() {
 	# Programs to show in windows until Phai's own come from Phai Studio (temporary: Alpine's C
 	# programs, decision 38). Their fonts: Noto Sans Thai.
 	apks="$apks weston-clients font-noto-thai"
+	# The web, mail and Windows programs on the desktop's icons (the owner: "จัดให้หมดเลย"), with
+	# Latin fonts for them
+	apks="$apks firefox thunderbird wine font-noto dbus"
 	# Screens of real computers (Intel, AMD) besides the VM's
 	phai_firmware="linux-firmware-i915 linux-firmware-xe linux-firmware-amdgpu linux-firmware-radeon"
 	apks="$apks $phai_firmware syslinux intel-ucode amd-ucode"

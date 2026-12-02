@@ -29,11 +29,12 @@ fn main() {
     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
     let scene = Scene {
         windows: vec![
-            WinView { title: "ดอกไม้ · weston-flower", rect: Rect::new(520, 130, pw as i32, ph as i32), pic: Some((&pic, pw, Rect::new(0, 0, pw as i32, ph as i32))), active: false, lines: &[], setup: None, extras: vec![] },
-            WinView { title: "เกี่ยวกับไผ่", rect: Rect::new(700, 330, 460, 200), pic: None, active: true, lines: &lines, setup: None, extras: vec![] },
+            WinView { title: "ดอกไม้ · weston-flower", rect: Rect::new(520, 130, pw as i32, ph as i32), pic: Some((&pic, pw, Rect::new(0, 0, pw as i32, ph as i32))), active: false, lines: &[], setup: None, framed: true, showcase: false, settings: None, extras: vec![] },
+            WinView { title: "เกี่ยวกับไผ่", rect: Rect::new(700, 330, 460, 200), pic: None, active: true, lines: &lines, setup: None, framed: true, showcase: false, settings: None, extras: vec![] },
         ],
         tasks: vec![("ดอกไม้", false), ("เกี่ยวกับไผ่", true)],
         app: "เกี่ยวกับไผ่",
+        live: true,
         menu: if with_menu { Some(("", 0)) } else { None },
         thai: true,
         when: When::from_unix(secs),
@@ -55,12 +56,25 @@ fn main() {
     let mut scene = scene;
     if page.is_some() {
         let (sw, sh) = (phai_display::shell::SETUP_W, phai_display::shell::SETUP_H);
-        scene.windows = vec![WinView { title: "ติดตั้งไผ่", rect: Rect::new((w as i32 - sw) / 2, (h as i32 - sh + 28) / 2, sw, sh), pic: None, active: true, lines: &[], setup: Some(&setup), extras: vec![] }];
+        scene.windows = vec![WinView { title: "ติดตั้งไผ่", rect: Rect::new((w as i32 - sw) / 2, (h as i32 - sh + 28) / 2, sw, sh), pic: None, active: true, lines: &[], setup: Some(&setup), framed: true, showcase: false, settings: None, extras: vec![] }];
         scene.tasks = vec![("ติดตั้งไผ่", true)];
         scene.app = "ติดตั้งไผ่";
         scene.toast = None;
         scene.hover = None;
         scene.pointer = (900, 560);
+    }
+    let mut st = phai_display::shell::Settings::default();
+    st.machine = vec!["Phai Desktop 0.1.0 · Linux 6.18.58-0-virt · จอ 1280x800".into(), "หน่วยความจำ 972 MiB ใช้อยู่ 327 MiB".into()];
+    for (arg, which) in [("showcase", 0), ("settings", 1)] {
+        if a.iter().any(|v| v == arg) {
+            let (ww, wh) = if which == 0 { (phai_display::shell::SHOWCASE_W, phai_display::shell::SHOWCASE_H) } else { (phai_display::shell::SETTINGS_W, phai_display::shell::SETTINGS_H) };
+            scene.windows = vec![WinView { title: if which == 0 { "ไผ่มีอะไรให้" } else { "ตั้งค่า" }, rect: Rect::new((w as i32 - ww) / 2 - 60, (h as i32 - wh + 28) / 2, ww, wh), pic: None, active: true, lines: &[], setup: None, framed: true, showcase: which == 0, settings: if which == 1 { Some(&st) } else { None }, extras: vec![] }];
+            scene.tasks = vec![(if which == 0 { "ไผ่มีอะไรให้" } else { "ตั้งค่า" }, true)];
+            scene.app = if which == 0 { "ไผ่มีอะไรให้" } else { "ตั้งค่า" };
+            scene.toast = None;
+            scene.hover = None;
+            scene.pointer = (1220, 160);
+        }
     }
     let mut c = Canvas::new(w, h);
     let t1 = std::time::Instant::now();

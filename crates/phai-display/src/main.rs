@@ -19,7 +19,7 @@ fn main() {
 #[cfg(unix)]
 mod desk {
     use phai_display::canvas::{Canvas, Rect};
-    use phai_display::shell::{self, Ctl, Look, Part, Scene, Setup, When, WinView, APPS, BOTTOM, MENUBAR_H, SETUP_H, SETUP_W, TITLE_H};
+    use phai_display::shell::{self, Ctl, Look, Part, Scene, Set, Settings, Setup, When, WinView, APPS, BOTTOM, DESK_ICONS, MENUBAR_H, SETTINGS_H, SETTINGS_W, SETUP_H, SETUP_W, SHOWCASE_H, SHOWCASE_W, TITLE_H};
     use phai_input::evdev::{self, Device, Kind, ABS_X, ABS_Y, EV_ABS, EV_KEY, EV_REL, EV_SYN, REL_WHEEL, REL_X, REL_Y};
     use phai_input::{Keyboard, Press};
     use phai_wayland::server::{Ask, Client, Screen as WlScreen};
@@ -69,6 +69,7 @@ mod desk {
         Start,
         DockApp(usize),
         DockWin(usize),
+        DeskIcon(usize),
         Dock,
         Lang,
         Bar,
@@ -80,6 +81,9 @@ mod desk {
     const ABOUT: u64 = 0;
     const ABOUT_WIN: u32 = 1;
     const SETUP_WIN: u32 = 2;
+    const SETTINGS_WIN: u32 = 3;
+    /// Where the settings window keeps what a person chose.
+    const SETTINGS_FILE: &str = "/etc/phai/desktop.conf";
 
     /// The installer's steps (phai-install's console English) in Thai.
     fn thai_step(s: &str) -> String {
@@ -162,6 +166,9 @@ mod desk {
         setup: Setup,
         /// The clipboard: the client that set it, its source, the MIME types.
         selection: Option<(u64, u32, Vec<String>)>,
+        /// Running from the CD.
+        live: bool,
+        settings: Settings,
         /// The install running: its lines as they come, and the program.
         setup_run: Option<(std::sync::mpsc::Receiver<String>, Child)>,
     }
@@ -239,11 +246,17 @@ mod desk {
             quit: false,
             setup: Setup::default(),
             selection: None,
+            live: false,
+            settings: Settings::parse(&std::fs::read_to_string(SETTINGS_FILE).unwrap_or_default()),
             setup_run: None,
         };
         d.scan_devices();
         // the live CD of the Desktop opens its installer by itself
         let live = std::path::Path::new("/media/cdrom/apks").exists() && !std::path::Path::new("/etc/phai/installed").exists();
+        d.live = live;
+        if d.settings.thai_layout == 1 {
+            d.apply_layout(1);
+        }
         if live && std::fs::read_to_string("/etc/phai-release").unwrap_or_default().contains("VARIANT_ID=desktop") {
             d.open_setup();
         }
@@ -356,6 +369,22 @@ mod desk {
         }
 
         fn launch(&mut self, cmd: &str) {
+            if cmd == "settings" {
+                self.open_settings();
+                return;
+            }
+            if cmd.starts_with("wine") {
+                // Phai's default: Windows programs draw on Phai's screen (Wine's Wayland driver),
+                // and no download prompts for Mono or Gecko
+                let graphics = if self.settings.wine_wayland { "wayland" } else { "x11" };
+                let script = format!("wine reg add 'HKCU\\Software\\Wine\\Drivers' /v Graphics /d {graphics} /f >/dev/null 2>&1; exec {cmd}");
+                match std::process::Command::new("sh").args(["-c", &script]).env("WAYLAND_DISPLAY", "wayland-0").env("XDG_RUNTIME_DIR", &self.runtime).env("WINEDLLOVERRIDES", "mscoree,mshtml=").env("WINEDEBUG", "-all").env_remove("DISPLAY").spawn() {
+                    Ok(c) => self.children.push(c),
+                    Err(e) => eprintln!("phai-display: {cmd}: {e}"),
+                }
+                self.toast("กำลังเปิดโปรแกรม Windows…".into());
+                return;
+            }
             if cmd == "setup" {
                 self.open_setup();
                 return;
@@ -376,6 +405,57 @@ mod desk {
                     self.toast(format!("เปิด {prog} ไม่ได้"));
                 }
             }
+        }
+
+        fn open_settings(&mut self) {
+            let kernel = std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
+            let mem = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
+            let field = |n: &str| mem.lines().find(|l| l.starts_with(n)).and_then(|l| l.split_whitespace().nth(1)).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+            self.settings.machine = vec![
+                format!("Phai Desktop {} · Linux {} · จอ {}x{}", env!("CARGO_PKG_VERSION"), kernel.trim(), self.w(), self.h()),
+                format!("หน่วยความจำ {} MiB ใช้อยู่ {} MiB", field("MemTotal:") / 1024, field("MemTotal:").saturating_sub(field("MemAvailable:")) / 1024),
+            ];
+            if !self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, SETTINGS_WIN)) {
+                let (x, y) = ((self.w() - SETTINGS_W) / 2, (self.h() - SETTINGS_H + MENUBAR_H) / 2);
+                self.wins.push(Win { client: ABOUT, toplevel: SETTINGS_WIN, surface: 0, x, y, minimized: false, saved: None, placed: true, last: Rect::default() });
+            }
+            self.set_focus(Some((ABOUT, SETTINGS_WIN)));
+            self.full = true;
+        }
+
+        /// The Thai layout: the desktop's own typing and every program's keymap.
+        fn apply_layout(&mut self, l: u8) {
+            let layout = if l == 1 { &phai_input::PATTACHOTE } else { &phai_input::KEDMANEE };
+            self.kb.thai = layout;
+            let km = phai_input::xkb::keymap(layout);
+            if let Ok(fd) = phai_wayland::server::memory_file("phai-keymap", km.as_bytes()) {
+                self.keymap = (fd, km.len() as u32);
+                for c in self.clients.values_mut() {
+                    let _ = c.new_keymap(fd, km.len() as u32);
+                }
+            }
+        }
+
+        fn settings_click(&mut self, k: Set) {
+            match k {
+                Set::Layout(l) => {
+                    self.settings.thai_layout = l;
+                    self.apply_layout(l);
+                    self.toast(format!("ภาษาไทยแบบ{}", if l == 1 { "ปัตตะโชติ" } else { "เกษมณี" }));
+                }
+                Set::WineWayland => self.settings.wine_wayland = !self.settings.wine_wayland,
+                Set::Defaults => {
+                    let machine = std::mem::take(&mut self.settings.machine);
+                    self.settings = Settings { machine, ..Settings::default() };
+                    self.apply_layout(0);
+                    self.toast("คืนค่าเริ่มต้นแล้ว".into());
+                }
+            }
+            let _ = std::fs::create_dir_all("/etc/phai");
+            if let Err(e) = std::fs::write(SETTINGS_FILE, self.settings.to_text()) {
+                eprintln!("phai-display: {SETTINGS_FILE}: {e}");
+            }
+            self.full = true;
         }
 
         fn open_setup(&mut self) {
@@ -495,7 +575,7 @@ mod desk {
                 "ภาษาไทย: น้ำ ที่ ปิ่น ญุ่ง ฤๅษี วางสระวรรณยุกต์ถูกที่".into(),
             ];
             if !self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, ABOUT_WIN)) {
-                let (x, y) = ((self.w() - 460) / 2, (self.h() - 196) / 2);
+                let (x, y) = ((self.w() - SHOWCASE_W) / 2, (self.h() - SHOWCASE_H + MENUBAR_H) / 2);
                 self.wins.push(Win { client: ABOUT, toplevel: 1, surface: 0, x, y, minimized: false, saved: None, placed: true, last: Rect::default() });
             }
             self.set_focus(Some((ABOUT, 1)));
@@ -510,7 +590,11 @@ mod desk {
         /// The window's content on the screen and its picture's part, if it has a picture.
         fn content(&self, w: &Win) -> Option<(Rect, Rect)> {
             if w.client == ABOUT {
-                let (cw, ch) = if w.toplevel == SETUP_WIN { (SETUP_W, SETUP_H) } else { (460, 196) };
+                let (cw, ch) = match w.toplevel {
+                    SETUP_WIN => (SETUP_W, SETUP_H),
+                    SETTINGS_WIN => (SETTINGS_W, SETTINGS_H),
+                    _ => (SHOWCASE_W, SHOWCASE_H),
+                };
                 return Some((Rect::new(w.x, w.y, cw, ch), Rect::default()));
             }
             let c = self.clients.get(&w.client)?;
@@ -618,6 +702,11 @@ mod desk {
             }
         }
 
+        /// Whether Phai draws this window's frame (its own windows always; a program's when it asked).
+        fn framed(&self, w: &Win) -> bool {
+            w.client == ABOUT || self.clients.get(&w.client).and_then(|c| c.windows.iter().find(|x| x.toplevel == w.toplevel)).is_some_and(|x| x.framed)
+        }
+
         fn index(&self, key: Key) -> Option<usize> {
             self.wins.iter().position(|w| (w.client, w.toplevel) == key)
         }
@@ -660,7 +749,7 @@ mod desk {
                 for s in fresh {
                     if let Some(i) = self.wins.iter().position(|w| w.client == k && w.surface == s && w.placed && !w.minimized) {
                         if let Some((r, _)) = self.content(&self.wins[i]) {
-                            self.damage = self.damage.union(&shell::frame(r).grow(32)).union(&self.wins[i].last);
+                            self.damage = self.damage.union(&shell::outline(r, self.framed(&self.wins[i])).grow(32)).union(&self.wins[i].last);
                         }
                     } else {
                         // a menu or subsurface: it may lie outside its window's frame
@@ -888,7 +977,7 @@ mod desk {
                 }
                 return Hit::Bar;
             }
-            let d = shell::dock(self.w(), self.h(), APPS.len(), self.listed().len());
+            let d = shell::dock(self.w(), self.h(), shell::DOCK_APPS, self.listed().len());
             if d.dock.contains(x, y) {
                 for (k, r) in d.apps.iter().enumerate() {
                     if r.contains(x, y) {
@@ -904,9 +993,14 @@ mod desk {
             }
             for &i in self.shown().iter().rev() {
                 if let Some((r, _)) = self.content(&self.wins[i]) {
-                    if let Some(p) = shell::part(r, x, y) {
+                    if let Some(p) = shell::part_of(r, self.framed(&self.wins[i]), x, y) {
                         return Hit::Win(i, p);
                     }
+                }
+            }
+            for (r, i) in shell::desk_icons(self.w(), self.live) {
+                if r.contains(x, y) {
+                    return Hit::DeskIcon(i);
                 }
             }
             Hit::Desktop
@@ -998,7 +1092,7 @@ mod desk {
                 }
             }
             // hovering over a window's buttons shows their signs
-            let lively = |h: Hit| matches!(h, Hit::Win(_, Part::Close | Part::Maximize | Part::Minimize) | Hit::DockApp(_) | Hit::DockWin(_));
+            let lively = |h: Hit| matches!(h, Hit::Win(_, Part::Close | Part::Maximize | Part::Minimize) | Hit::DockApp(_) | Hit::DockWin(_) | Hit::DeskIcon(_));
             if lively(self.hit(x, y)) || lively(self.hit(self.drawn_ptr.0, self.drawn_ptr.1)) {
                 self.full = true;
             }
@@ -1076,6 +1170,10 @@ mod desk {
                 }
                 Hit::MenuPower => self.power(),
                 Hit::MenuPanel | Hit::Bar | Hit::Dock | Hit::Desktop => {}
+                Hit::DeskIcon(i) => {
+                    self.launch(DESK_ICONS[i].cmd);
+                    self.full = true;
+                }
                 Hit::DockApp(i) => {
                     self.launch(APPS[i].cmd);
                     self.full = true;
@@ -1109,6 +1207,13 @@ mod desk {
                         Part::Title if double => self.toggle_max(i),
                         Part::Title => self.drag = Some(Drag::Move { key, dx: x - self.wins[i].x, dy: y - self.wins[i].y }),
                         Part::Grip => self.ask(key, Ask::Resize(8)),
+                        Part::Content if (key.0, key.1) == (ABOUT, SETTINGS_WIN) => {
+                            if let Some((r, _)) = self.content(&self.wins[i]) {
+                                if let Some(&(_, k)) = shell::settings_controls(r).iter().find(|(b, _)| b.contains(x, y)) {
+                                    self.settings_click(k);
+                                }
+                            }
+                        }
                         Part::Content if (key.0, key.1) == (ABOUT, SETUP_WIN) => {
                             if let Some((r, _)) = self.content(&self.wins[i]) {
                                 if let Some(&(_, ctl)) = shell::setup_controls(r, &self.setup).iter().find(|(b, _)| b.contains(x, y)) {
@@ -1281,7 +1386,11 @@ mod desk {
                 .iter()
                 .map(|w| {
                     if w.client == ABOUT {
-                        return if w.toplevel == SETUP_WIN { "ติดตั้งไผ่".to_string() } else { "เกี่ยวกับไผ่".to_string() };
+                        return match w.toplevel {
+                            SETUP_WIN => "ติดตั้งไผ่".to_string(),
+                            SETTINGS_WIN => "ตั้งค่า".to_string(),
+                            _ => "ไผ่มีอะไรให้".to_string(),
+                        };
                     }
                     let win = self.clients.get(&w.client).and_then(|c| c.windows.iter().find(|x| x.toplevel == w.toplevel));
                     match win {
@@ -1293,14 +1402,15 @@ mod desk {
                 .collect();
             let geos: Vec<Option<(Rect, Rect)>> = self.wins.iter().map(|w| self.content(w)).collect();
             let layers: Vec<Vec<(u32, i32, i32, usize, usize, bool)>> = self.wins.iter().map(|w| self.layers(w)).collect();
-            let Desk { canvas, look, clients, wins, focus, menu, toast, kb, about, setup, .. } = self;
+            let framed: Vec<bool> = self.wins.iter().map(|w| self.framed(w)).collect();
+            let Desk { canvas, look, clients, wins, focus, menu, toast, kb, about, setup, settings, live, .. } = self;
             let mut views = Vec::new();
             for &i in &shown {
                 let w = &wins[i];
                 let Some((rect, src)) = geos[i] else { continue };
                 let pic = if w.client == ABOUT { None } else { clients.get(&w.client).and_then(|c| c.pictures.get(&w.surface)).map(|p| (&p.px[..], p.w, src)) };
                 let extras = layers[i].iter().filter_map(|&(s, x, y, _, _, popup)| clients.get(&w.client).and_then(|c| c.pictures.get(&s)).map(|p| (&p.px[..], p.w, p.h, x, y, popup))).collect();
-                views.push(WinView { title: &titles[i], rect, pic, active: *focus == Some((w.client, w.toplevel)), lines: if w.client == ABOUT { &about[..] } else { &[] }, setup: if (w.client, w.toplevel) == (ABOUT, SETUP_WIN) { Some(&*setup) } else { None }, extras });
+                views.push(WinView { title: &titles[i], rect, pic, active: *focus == Some((w.client, w.toplevel)), lines: if w.client == ABOUT { &about[..] } else { &[] }, setup: if (w.client, w.toplevel) == (ABOUT, SETUP_WIN) { Some(&*setup) } else { None }, framed: framed[i], showcase: (w.client, w.toplevel) == (ABOUT, ABOUT_WIN), settings: if (w.client, w.toplevel) == (ABOUT, SETTINGS_WIN) { Some(&*settings) } else { None }, extras });
             }
             let tasks: Vec<(&str, bool)> = listed.iter().map(|&i| (titles[i].as_str(), *focus == Some((wins[i].client, wins[i].toplevel)))).collect();
             let app = focus.and_then(|f| wins.iter().position(|w| (w.client, w.toplevel) == f)).map(|i| titles[i].as_str()).unwrap_or("");
@@ -1308,6 +1418,7 @@ mod desk {
                 windows: views,
                 tasks,
                 app,
+                live: *live,
                 menu: menu.as_ref().map(|(q, s)| (q.as_str(), *s)),
                 thai: kb.group == 1,
                 when: When::from_unix(now_unix()),
@@ -1330,7 +1441,7 @@ mod desk {
             let _ = self.screen.flush_rect(clip.x as u16, clip.y as u16, clip.w as u16, clip.h as u16);
             self.drawn_ptr = (px, py);
             for i in 0..self.wins.len() {
-                let r = self.content(&self.wins[i]).map(|(r, _)| shell::frame(r).grow(32)).unwrap_or_default();
+                let r = self.content(&self.wins[i]).map(|(r, _)| shell::outline(r, self.framed(&self.wins[i])).grow(32)).unwrap_or_default();
                 self.wins[i].last = r;
             }
             for c in self.clients.values_mut() {
