@@ -102,7 +102,7 @@ impl Edition {
     pub fn copies(self) -> Vec<String> {
         let list: &[&str] = match self {
             Edition::Server => &["/usr/local/bin/phai", "/usr/local/bin/phaid", "/usr/local/bin/phai-install", "/etc/phai", "/etc/init.d/phaid", "/etc/local.d/phai.start", "/etc/nftables.d", "/etc/motd", "/etc/network/interfaces", "/etc/phai-release", "/etc/issue", "/etc/ssh/sshd_config", "/etc/conf.d/chronyd", "/etc/periodic/daily/phai-backup"],
-            Edition::Desktop => &["/usr/local/bin/phai", "/usr/local/bin/phai-display", "/usr/local/bin/phai-install", "/etc/phai", "/etc/init.d/phai-display", "/etc/network/interfaces", "/etc/phai-release", "/etc/conf.d/chronyd"],
+            Edition::Desktop => &["/usr/local/bin/phai", "/usr/local/bin/phai-display", "/usr/local/bin/phai-install", "/etc/phai", "/etc/init.d/phai-display", "/etc/network/interfaces", "/etc/phai-release", "/etc/conf.d/chronyd", "/etc/xdg/gtk-3.0", "/etc/xdg/gtk-4.0", "/etc/fonts/conf.d/60-phai.conf", "/etc/profile.d/phai-look.sh", "/root/.config"],
         };
         list.iter().map(|x| x.to_string()).collect()
     }
