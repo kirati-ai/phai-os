@@ -139,7 +139,9 @@ summary() {
 log "START soak for $days days (ends $(date -d "@$end" '+%Y-%m-%d %H:%M' 2> /dev/null || echo $end))"
 boot || log "FAIL the server does not start"
 knocks="kill full cut reboot"
-k=$(grep -c "KNOCK" "$events" 2> /dev/null || echo 0)
+# grep -c prints 0 and fails when there is none: take its count alone
+k=$(grep -c "KNOCK" "$events" 2> /dev/null)
+k=${k:-0}
 # the first knock half an hour in, then every 6 hours
 last_knock=$(($(now) - 21600 + 1800))
 last_sum=0
