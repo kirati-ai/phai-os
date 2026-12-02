@@ -12,3 +12,11 @@ The OFL allows the fonts to be bundled with software and redistributed; they are
 and their Reserved Font Names are kept.
 
 Used by `phai-font`'s tests (shaping checked against the font) and by Phai Desktop's display.
+
+| IBMPlexSansThai-Latin-Regular.ttf, IBMPlexSansThai-Latin-SemiBold.ttf | IBM Plex Sans Thai, its Latin part (248 glyphs) | SIL Open Font License 1.1, full text in IBMPlexSansThai-LICENSE.txt |
+
+Copyright 2019 IBM Corp. The Latin part of the font Phai ERP and Phai Desk already ship
+(`phai-desk/PHP_Server/assets/fonts/ibm-plex-sans-thai/*-latin-400|600-normal.woff2`), unpacked
+from WOFF2 to plain TrueType on 2026-12-02 with fontTools (no glyph changed), because Noto Sans Thai
+has no Latin letters. Phai Desktop draws Thai with Noto Sans Thai and falls back to Plex for Latin
+letters and digits. The OFL text in IBMPlexSansThai-LICENSE.txt is the same licence Noto's fonts use.
