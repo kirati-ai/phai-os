@@ -91,6 +91,7 @@ foot
 gnome-calculator
 hicolor-icon-theme
 libreoffice-calc
+libreoffice-gtk
 libreoffice-impress
 libreoffice-lang-th
 libreoffice-writer
