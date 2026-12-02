@@ -704,7 +704,7 @@ pub const DESK_ICONS: [DeskIcon; 6] = [
     DeskIcon { label: "ไผ่มีอะไรให้", icon: "mark", cmd: "about" },
     DeskIcon { label: "เว็บ", icon: "web", cmd: "firefox" },
     DeskIcon { label: "เมล", icon: "mail", cmd: "thunderbird" },
-    DeskIcon { label: "โปรแกรม Windows", icon: "window", cmd: "wine winefile" },
+    DeskIcon { label: "แอป Windows", icon: "window", cmd: "wine winefile" },
     DeskIcon { label: "ตั้งค่า", icon: "settings", cmd: "settings" },
     DeskIcon { label: "ติดตั้งลงเครื่อง", icon: "install", cmd: "setup" },
 ];
@@ -715,13 +715,15 @@ pub fn desk_icons(w: i32, live: bool, px: i32) -> Vec<(Rect, usize)> {
     let n = if live { DESK_ICONS.len() } else { DESK_ICONS.len() - 1 };
     let _ = w;
     // on the left (the owner, 2026-12-02: "เอาไปชิดซ้ายสิ"); each cell grows with the icon
-    let (cw, ch) = ((px + 80).max(120), px + 56);
+    let (cw, ch) = ((px + 64).max(92), px + 44);
     (0..n).map(|i| (Rect::new(8, MENUBAR_H + 18 + i as i32 * ch, cw, ch - 6), i)).collect()
 }
 
 /// The sizes Ctrl and the wheel step through (the owner, 2026-12-02: "กด ctrl + scollbar icon ลด
 /// ขาด เหมือน windows").
-pub const ICON_SIZES: [i32; 6] = [32, 40, 48, 56, 64, 72];
+pub const ICON_SIZES: [i32; 8] = [20, 24, 28, 32, 40, 48, 56, 64];
+/// Small by default (the owner, 2026-12-02: "icon ตรงหน้า desktop ใหญ่ไป", "มากๆ").
+pub const ICON_DEFAULT: i32 = 28;
 
 /// One step bigger (`up`) or smaller from `px`.
 pub fn icon_step(px: i32, up: bool) -> i32 {
@@ -734,7 +736,7 @@ fn draw_desk_icons(c: &mut Canvas, look: &mut Look, live: bool, pointer: (i32, i
         let over = r.contains(pointer.0, pointer.1);
         // bare icons, no frame (the owner, 2026-12-02: "icon ไม่ต้องใส่กรอบมา"): a soft shadow
         // under them so they read on the grove, emerald when the pointer is on one
-        let tile = Rect::new(r.x + (r.w - px) / 2, r.y + 10, px, px);
+        let tile = Rect::new(r.x + (r.w - px) / 2, r.y + 8, px, px);
         let d = &DESK_ICONS[i];
         if !app_icon(c, look, d.icon, px, tile.x, tile.y, over) {
             let name = format!("{}-{px}", d.icon);
@@ -746,11 +748,11 @@ fn draw_desk_icons(c: &mut Canvas, look: &mut Look, live: bool, pointer: (i32, i
             icon(c, look, &name, tile.x + 1, tile.y + 2, (0, 12, 6));
             icon(c, look, &name, tile.x, tile.y, if over { EMERALD } else { (232, 252, 240) });
         }
-        let t = fit(look, d.label, 13.0, false, (r.w - 4) as f32);
-        let tw = look.width(&t, 13.0, false) as i32;
-        let (tx, ty) = (r.x + (r.w - tw) / 2, tile.bottom() + 20);
-        text(c, look, &t, 13.0, tx + 1, ty + 1, (0, 10, 5), false);
-        text(c, look, &t, 13.0, tx, ty, TEXT, false);
+        let t = fit(look, d.label, 12.0, false, (r.w - 4) as f32);
+        let tw = look.width(&t, 12.0, false) as i32;
+        let (tx, ty) = (r.x + (r.w - tw) / 2, tile.bottom() + 17);
+        text(c, look, &t, 12.0, tx + 1, ty + 1, (0, 10, 5), false);
+        text(c, look, &t, 12.0, tx, ty, TEXT, false);
     }
 }
 
@@ -815,7 +817,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { thai_layout: 0, wine_wayland: true, icon_px: 40, machine: vec![] }
+        Settings { thai_layout: 0, wine_wayland: true, icon_px: ICON_DEFAULT, machine: vec![] }
     }
 }
 
@@ -830,7 +832,7 @@ impl Settings {
                 ("thai_layout", _) => s.thai_layout = 0,
                 ("wine_wayland", "no") => s.wine_wayland = false,
                 ("wine_wayland", _) => s.wine_wayland = true,
-                ("desktop_icons", v) => s.icon_px = v.parse::<i32>().ok().filter(|p| ICON_SIZES.contains(p)).unwrap_or(40),
+                ("desktop_icons", v) => s.icon_px = v.parse::<i32>().ok().filter(|p| ICON_SIZES.contains(p)).unwrap_or(ICON_DEFAULT),
                 _ => {}
             }
         }
@@ -983,7 +985,7 @@ mod tests {
     fn desktop_icons_stay_clear() {
         let live = desk_icons(1280, true, 40);
         let disk = desk_icons(1280, false, 40);
-        assert_eq!((icon_step(40, true), icon_step(40, false), icon_step(72, true), icon_step(32, false)), (48, 32, 72, 32));
+        assert_eq!((icon_step(28, true), icon_step(28, false), icon_step(64, true), icon_step(20, false)), (32, 24, 64, 20));
         assert!(desk_icons(1280, true, 56).iter().all(|(r, _)| r.bottom() < 800 - BOTTOM), "big ones still fit");
         let mut st = Settings::default();
         st.icon_px = 64;
