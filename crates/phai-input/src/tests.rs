@@ -107,6 +107,10 @@ fn the_keymap_text() {
     assert!(k.contains("<K17> = 25;"), "evdev + 8");
     assert!(k.contains("key <K17> { type[Group1] = \"ALPHABETIC\", type[Group2] = \"TWO_LEVEL\", symbols[Group1] = [ w, W ], symbols[Group2] = [ U0E44, U0022 ] };"));
     assert_eq!(k.matches("key <K").count(), 47);
+    assert!(k.contains("key <SPCE> { symbols[Group1] = [ space ], symbols[Group2] = [ space ] };"));
+    for line in k.lines().filter(|l| l.trim_start().starts_with("key <")) {
+        assert!(line.contains("Group2"), "every key has the Thai group: {line}");
+    }
     // braces balance
     assert_eq!(k.matches('{').count(), k.matches('}').count());
 }

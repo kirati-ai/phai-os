@@ -87,10 +87,12 @@ pub fn keymap(thai: &Layout) -> String {
         let ty = if u0.is_ascii_alphabetic() { "ALPHABETIC" } else { "TWO_LEVEL" };
         let _ = writeln!(k, "  key <K{code}> {{ type[Group1] = \"{ty}\", type[Group2] = \"TWO_LEVEL\", symbols[Group1] = [ {}, {} ], symbols[Group2] = [ {}, {} ] }};", sym(u0), sym(u1), sym(t0), sym(t1));
     }
+    // every key has both groups: a key with one group made programs (Wine) fall back to English
+    // after it, in the middle of Thai typing
     for (n, _, s) in OTHERS {
-        let _ = writeln!(k, "  key <{n}> {{ [ {s} ] }};");
+        let _ = writeln!(k, "  key <{n}> {{ symbols[Group1] = [ {s} ], symbols[Group2] = [ {s} ] }};");
     }
-    k.push_str("  key <LWIN> { [ Super_L ] };\n");
+    k.push_str("  key <LWIN> { symbols[Group1] = [ Super_L ], symbols[Group2] = [ Super_L ] };\n");
     k.push_str("  modifier_map Shift { <LFSH>, <RTSH> };\n  modifier_map Lock { <CAPS> };\n  modifier_map Control { <LCTL>, <RCTL> };\n");
     k.push_str("  modifier_map Mod1 { <LALT>, <RALT> };\n  modifier_map Mod4 { <LWIN> };\n};\n};\n");
     k.push('\0');
