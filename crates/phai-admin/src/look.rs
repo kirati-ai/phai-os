@@ -1,28 +1,76 @@
-//! The look of the pages: one stylesheet (docs/blueprint.md 3, green water-drop glass). Thai text
-//! uses the phone's own Thai font; the icons and the mark are in `icons`.
+//! The look of the pages (docs/blueprint.md 2.6, the owner 2026-12-02: "เหมือนหยดน้ำ ของ apple และ
+//! theme สีเขียวดำ"): water-drop glass on black with emerald light. Glass needs something behind it
+//! to bend, so the page's sky is black with slow green glows; every panel, button and the menu is a
+//! floating capsule of clear glass with a bright rim on top and a darker one below. This is all CSS
+//! and works with no JavaScript; `glass.js` (WebGL, where the device has it) adds the moving light
+//! and the refraction. Old phones without backdrop blur get solid dark-green glass instead.
 
-pub const STYLE: &str = "*{box-sizing:border-box}\
-body{margin:0;font-family:system-ui,'Noto Sans Thai','Leelawadee UI',Tahoma,sans-serif;font-size:18px;line-height:1.6;color:#1b2b22;background:#eef6f1}\
-header{display:flex;flex-wrap:wrap;align-items:center;gap:.5em;padding:.5em 1em;background:#17804a;color:#fff}\
-header b{font-size:1.2em;margin-right:.5em}\
-nav{display:flex;flex-wrap:wrap;gap:.25em;flex:1}\
-nav a,.sign{color:#fff;text-decoration:none;padding:.25em .6em;border-radius:.4em}\
-nav a.here,.sign.here{background:rgba(255,255,255,.25)}\
-form.sign{margin:0}form.sign button{background:transparent;border:1px solid rgba(255,255,255,.6);margin:0;padding:.2em .6em;font-size:.9em}\
-main{max-width:40em;margin:0 auto;padding:1em}\
-h1{font-size:1.4em;color:#17804a}\
-.big{font-size:2.6em;font-weight:bold;margin:.2em 0}.ok{color:#17804a}.warn{color:#b86e00}\
-.why{color:#b86e00;font-weight:bold;margin:0}\
-table{width:100%;border-collapse:collapse;background:#fff;border-radius:.6em;overflow:hidden;margin:1em 0}\
-th,td{text-align:left;padding:.45em .7em;border-bottom:1px solid #e1ece5;vertical-align:top}th{color:#557a64;font-weight:normal;width:38%}\
-.qr{display:flex;gap:1em;align-items:center;background:#fff;border-radius:.6em;padding:.8em}.qr img{flex:none}\
-.note{color:#6b8576;font-size:.85em}small{color:#6b8576}\
-.bad{color:#b3261e;font-weight:bold}.good{color:#17804a;font-weight:bold}\
-form{margin:1em 0}label{display:block;margin:.6em 0}fieldset{border:1px solid #cfe3d6;border-radius:.6em;background:#fff}\
-.pick{padding:.3em 0}\
-input[name=pin],input[name=hostname]{font-size:1.4em;padding:.3em .5em;width:100%;max-width:12em;border:2px solid #9cc9ad;border-radius:.4em;letter-spacing:.15em}\
-button{font:inherit;font-size:1.05em;padding:.55em 1.4em;margin:.4em .4em .4em 0;border:0;border-radius:.5em;background:#17804a;color:#fff}\
-button.danger{background:#b3261e}\
-.bar{height:1.2em;background:#d6e9dd;border-radius:.6em;overflow:hidden}.bar div{height:100%;background:#17804a}\
-a{color:#17804a}\
-.i{vertical-align:-.2em;margin-right:.35em;flex:none}.big .i{vertical-align:-.25em}th .i{color:#17804a}\n";
+pub const STYLE: &str = r#":root{--g:#2bff8a;--g2:#00c46a;--ink:#eafff3;--dim:rgba(225,255,236,.62);--line:rgba(255,255,255,.08)}
+*{box-sizing:border-box}
+html{background:#000}
+body{margin:0;min-height:100vh;font-family:system-ui,'Noto Sans Thai','Leelawadee UI',Tahoma,sans-serif;font-size:18px;line-height:1.6;color:var(--ink);background:transparent;padding-bottom:120px}
+.sky{position:fixed;inset:-25%;z-index:-2;pointer-events:none;background:
+radial-gradient(38% 32% at 18% 14%,rgba(30,255,140,.50),transparent 70%),
+radial-gradient(34% 30% at 86% 26%,rgba(0,210,115,.40),transparent 70%),
+radial-gradient(52% 42% at 62% 92%,rgba(0,150,75,.55),transparent 70%),
+radial-gradient(24% 20% at 36% 58%,rgba(140,255,200,.20),transparent 70%),
+repeating-linear-gradient(90deg,transparent 0 120px,rgba(43,255,138,.05) 120px 126px,transparent 126px 260px),#000;
+animation:drift 40s ease-in-out infinite alternate}
+@keyframes drift{from{transform:translate3d(0,0,0) rotate(0)}to{transform:translate3d(-4%,3%,0) rotate(4deg)}}
+@media (prefers-reduced-motion:reduce){.sky{animation:none}}
+.gl .sky{display:none}
+.gl .glass,.gl table,.gl .qr,.gl fieldset,.gl .panel,.gl nav,.gl .brand,.gl .sign,.gl input[name=pin],.gl input[name=hostname],.gl .bar{background:linear-gradient(165deg,rgba(255,255,255,.13) 0%,rgba(0,0,0,.18) 40%,rgba(0,0,0,.30) 75%,rgba(40,255,140,.06) 100%);-webkit-backdrop-filter:blur(4px) saturate(125%);backdrop-filter:blur(4px) saturate(125%)}
+#glass3d{position:fixed;inset:0;width:100vw;height:100vh;z-index:-1;pointer-events:none}
+.glass,table,.qr,fieldset,.panel,nav,.brand,.sign,input[name=pin],input[name=hostname],.bar{
+background:linear-gradient(165deg,rgba(255,255,255,.17) 0%,rgba(255,255,255,.05) 38%,rgba(255,255,255,.03) 62%,rgba(140,255,200,.09) 100%);
+-webkit-backdrop-filter:blur(16px) saturate(190%) brightness(1.08);backdrop-filter:blur(16px) saturate(190%) brightness(1.08);
+border:1px solid rgba(255,255,255,.16);
+box-shadow:inset 0 1.5px 0 rgba(255,255,255,.5),inset 0 -1px 0 rgba(0,0,0,.4),inset 1px 0 0 rgba(255,255,255,.12),inset 0 0 26px rgba(43,255,138,.08),0 14px 40px rgba(0,0,0,.6),0 0 0 .5px rgba(43,255,138,.18)}
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
+.glass,table,.qr,fieldset,.panel,nav,.brand,.sign,input[name=pin],input[name=hostname],.bar{background:rgba(14,40,26,.94)}}
+header{display:flex;align-items:center;justify-content:space-between;gap:.6em;padding:14px 16px 0}
+.brand{display:flex;align-items:center;gap:.45em;padding:6px 16px 6px 8px;border-radius:999px;color:var(--ink);text-decoration:none}
+.brand b{font-size:1.15em;letter-spacing:.02em;text-shadow:0 0 14px rgba(43,255,138,.6)}
+.sign{display:flex;align-items:center;margin:0;padding:6px 14px;border-radius:999px;color:var(--ink);text-decoration:none;font-size:.9em}
+.sign button{all:unset;cursor:pointer;display:flex;align-items:center}
+.sign.here{color:var(--g)}
+nav{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:5;display:flex;gap:2px;padding:6px;border-radius:999px;max-width:calc(100vw - 20px)}
+nav a{display:flex;flex-direction:column;align-items:center;gap:1px;padding:7px 14px 5px;border-radius:999px;color:var(--dim);text-decoration:none;font-size:.72em;white-space:nowrap}
+nav a .i{margin:0}
+nav a.here{color:var(--g);background:radial-gradient(120% 140% at 50% 0%,rgba(43,255,138,.30),rgba(43,255,138,.10));box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 0 18px rgba(43,255,138,.30);text-shadow:0 0 10px rgba(43,255,138,.7)}
+main{max-width:40em;margin:0 auto;padding:18px 16px}
+h1{font-size:1.45em;font-weight:650;color:var(--ink);text-shadow:0 0 18px rgba(43,255,138,.35)}
+.big{display:flex;align-items:center;gap:.25em;font-size:2.8em;font-weight:750;margin:.15em 0;line-height:1.15}
+.ok{color:#3dff97;text-shadow:0 0 22px rgba(43,255,138,.75),0 0 2px #b7ffd8}
+.ok .i,.good .i{filter:drop-shadow(0 0 10px rgba(43,255,138,.8))}
+.warn{color:#ffc65c;text-shadow:0 0 20px rgba(255,180,60,.6)}
+.why{color:#ffc65c;font-weight:600;margin:0}
+table{width:100%;border-collapse:separate;border-spacing:0;border-radius:28px;overflow:hidden;margin:1em 0}
+th,td{text-align:left;padding:.62em .95em;border-bottom:1px solid var(--line);vertical-align:top}
+tr:last-child th,tr:last-child td{border-bottom:0}
+th{color:var(--dim);font-weight:500;width:42%}
+th .i{color:var(--g);filter:drop-shadow(0 0 6px rgba(43,255,138,.6))}
+.qr{display:flex;gap:1em;align-items:center;border-radius:28px;padding:14px}
+.qr img{flex:none;background:#fff;padding:8px;border-radius:18px;box-shadow:0 0 24px rgba(43,255,138,.35)}
+.qr p{min-width:0;margin:0;overflow-wrap:anywhere}
+th{white-space:nowrap}
+@media (max-width:480px){.qr img{width:118px;height:118px}th,td{padding:.55em .75em}body{font-size:17px}}
+.note{color:var(--dim);font-size:.85em}small{color:var(--dim)}
+.bad{color:#ff8a8a;font-weight:600;text-shadow:0 0 16px rgba(255,80,80,.45)}
+.good{color:#3dff97;font-weight:600;text-shadow:0 0 16px rgba(43,255,138,.55)}
+form{margin:1em 0}label{display:block;margin:.7em 0}
+fieldset{border-radius:28px;padding:.6em 1.1em}legend{color:var(--dim);padding:0 .4em}
+.pick{padding:.35em 0}input[type=radio],input[type=checkbox]{accent-color:var(--g);transform:scale(1.25);margin-right:.4em}
+input[name=pin],input[name=hostname]{font:inherit;font-size:1.4em;padding:.4em .8em;width:100%;max-width:12em;border-radius:20px;color:var(--ink);letter-spacing:.15em;outline:none}
+input[name=pin]:focus,input[name=hostname]:focus{border-color:rgba(43,255,138,.6);box-shadow:inset 0 1.5px 0 rgba(255,255,255,.4),0 0 0 3px rgba(43,255,138,.28),0 0 24px rgba(43,255,138,.45)}
+main button{font:inherit;font-size:1.02em;font-weight:650;padding:.62em 1.6em;margin:.4em .4em .4em 0;border-radius:999px;cursor:pointer;color:#03180c;
+background:radial-gradient(120% 150% at 50% -25%,#c8ffe0 0%,#45ff9b 34%,#00b05a 100%);border:1px solid rgba(255,255,255,.55);
+box-shadow:inset 0 1.5px 0 rgba(255,255,255,.85),inset 0 -3px 8px rgba(0,70,35,.5),0 0 24px rgba(43,255,138,.45),0 8px 20px rgba(0,0,0,.55);display:inline-flex;align-items:center}
+main button:active{transform:scale(.97)}
+main button.danger{color:#2a0505;background:radial-gradient(120% 150% at 50% -25%,#ffd0d0 0%,#ff6b6b 38%,#c21e1e 100%);box-shadow:inset 0 1.5px 0 rgba(255,255,255,.8),inset 0 -3px 8px rgba(90,0,0,.5),0 0 24px rgba(255,80,80,.4),0 8px 20px rgba(0,0,0,.55)}
+.bar{height:1.3em;border-radius:999px;overflow:hidden;padding:3px}
+.bar div{height:100%;border-radius:999px;background:linear-gradient(90deg,#00b05a,#45ff9b);box-shadow:0 0 16px rgba(43,255,138,.7)}
+a{color:#7dffb8}
+.i{vertical-align:-.2em;margin-right:.35em;flex:none}
+@media (min-width:760px){body{padding-bottom:0}nav{position:static;transform:none;margin:0 auto;width:max-content}header{max-width:60em;margin:0 auto}}
+"#;

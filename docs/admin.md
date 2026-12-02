@@ -1,7 +1,10 @@
 # phai-admin: Phai Server's pages at `/phai/`
 
 Phai's own specification (docs/blueprint.md 2.3, milestone ก5). The pages are plain HTML in Thai,
-answered by `phaid` itself: no PHP, no JavaScript, one small CSS file, so an old phone opens them.
+answered by `phaid` itself: no PHP, one CSS file, and everything works with no JavaScript, so an old
+phone opens them. The look is the owner's (blueprint 2.6, 2026-12-02): water-drop glass on black and
+emerald. `/phai/glass.js` (WebGL, where the device has a GPU) only adds the moving light, the lens
+at the glass's edges and the rim that follows the phone's tilt; without it the CSS glass stays.
 The code is `crates/phai-admin` (pages and rules, tested anywhere) on `crates/phai-http`
 (RFC 9110/9112); `phaid` does the work behind them. Version 1, 2026-12-02.
 
@@ -24,7 +27,7 @@ The code is `crates/phai-admin` (pages and rules, tested anywhere) on `crates/ph
 | `/phai/backup` | signed in | the backups in `/var/backups/phai`; POST makes one (`phai-backup`, docs/backup-format.md) |
 | `/phai/install` | signed in, running from the CD | choose the disk and the name, tick "everything on it is lost", install (`phai-install disk`); then `/phai/install/progress`, refreshed every 2 s |
 | `/phai/power` | signed in | restart or shut down, each asked once more before it happens |
-| `/phai/style.css`, `/phai/logo.svg`, `/phai/qr.svg` | anyone | the look, the bamboo mark (also the favicon), the QR of `http://<Host>/phai/` |
+| `/phai/style.css`, `/phai/glass.js`, `/phai/favicon.svg`, `/phai/icon-*.png`, `/phai/qr.svg` | anyone | the look and its 3D layer (linked with `?v=` a hash of both, so phones take new ones at once), the bamboo mark, the QR of `http://<Host>/phai/` |
 
 Words people read are Thai (CLAUDE.md). An error from the work behind a page (English, for the
 log) is written to `/var/log/phaid.log`; the page says in Thai what happened.

@@ -13,6 +13,9 @@ mod look;
 pub use icons::{icon, FAVICON_SVG};
 pub use look::STYLE;
 
+/// The 3D layer of the look (WebGL; the pages work without it).
+pub const GLASS_JS: &str = include_str!("glass.js");
+
 /// The machine now, for the status page.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Status {
@@ -242,7 +245,7 @@ fn page(title: &str, here: &str, who: &Who, body: &str, refresh: Option<u32>) ->
     let mut links = String::new();
     for (href, name, ic) in nav {
         let cls = if href == here { " class=\"here\"" } else { "" };
-        links += &format!("<a href=\"{href}\"{cls}>{}{name}</a>", icon(ic, 16));
+        links += &format!("<a href=\"{href}\"{cls}>{}<span>{name}</span></a>", icon(ic, 22));
     }
     let sign = if who.signed_in {
         format!("<form method=\"post\" action=\"/phai/logout\" class=\"sign\"><button>{}ออกจากระบบ</button></form>", icon("close", 16))
@@ -253,10 +256,21 @@ fn page(title: &str, here: &str, who: &Who, body: &str, refresh: Option<u32>) ->
     format!(
         "<!DOCTYPE html>\n<html lang=\"th\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">{meta}\
 <title>{t}</title><link rel=\"icon\" href=\"/phai/favicon.svg\" type=\"image/svg+xml\"><link rel=\"icon\" href=\"/phai/icon-32.png\" sizes=\"32x32\">\
-<link rel=\"apple-touch-icon\" href=\"/phai/icon-180.png\"><link rel=\"stylesheet\" href=\"/phai/style.css\"></head>\
-<body><header><img src=\"/phai/favicon.svg\" alt=\"\" width=\"32\" height=\"32\"><b>ไผ่</b><nav>{links}</nav>{sign}</header><main>{body}</main></body></html>\n",
-        t = escape(title)
+<link rel=\"apple-touch-icon\" href=\"/phai/icon-180.png\"><meta name=\"theme-color\" content=\"#000000\"><link rel=\"stylesheet\" href=\"/phai/style.css?v={v}\"></head>\
+<body><div class=\"sky\" aria-hidden=\"true\"></div><header><a class=\"brand\" href=\"/phai/\"><img src=\"/phai/favicon.svg\" alt=\"\" width=\"30\" height=\"30\"><b>ไผ่</b></a>{sign}</header><nav>{links}</nav><main>{body}</main><script src=\"/phai/glass.js?v={v}\" defer></script></body></html>\n",
+        t = escape(title),
+        v = look_version()
     )
+}
+
+/// A short hash of the stylesheet and the 3D layer, in their links, so a phone takes the new ones
+/// at once after an update (they are cached for an hour).
+fn look_version() -> String {
+    let mut h: u32 = 0x811c_9dc5;
+    for b in STYLE.bytes().chain(GLASS_JS.bytes()) {
+        h = (h ^ b as u32).wrapping_mul(0x0100_0193);
+    }
+    format!("{h:08x}")
 }
 
 /// The status page's big word: ปกติ, or เตือน and why.
@@ -496,6 +510,7 @@ impl<W: Work> Admin<W> {
         match (path, get, method) {
             ("/", true, _) | ("/phai", true, _) => Response::see_other("/phai/"),
             ("/phai/style.css", true, _) => Response::new(200).with("Content-Type", "text/css; charset=utf-8").with("Cache-Control", "max-age=3600").body(STYLE.as_bytes().to_vec()),
+            ("/phai/glass.js", true, _) => Response::new(200).with("Content-Type", "text/javascript; charset=utf-8").with("Cache-Control", "max-age=3600").body(GLASS_JS.as_bytes().to_vec()),
             ("/phai/favicon.svg", true, _) | ("/phai/logo.svg", true, _) => Response::new(200).with("Content-Type", "image/svg+xml").with("Cache-Control", "max-age=3600").body(FAVICON_SVG.as_bytes().to_vec()),
             ("/phai/icon-32.png", true, _) | ("/phai/icon-180.png", true, _) | ("/phai/icon-192.png", true, _) => {
                 let px = path.trim_start_matches("/phai/icon-").trim_end_matches(".png").parse().unwrap_or(32);
