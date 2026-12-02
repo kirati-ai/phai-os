@@ -102,11 +102,12 @@ pub fn serve(mut me: Responder) -> io::Result<()> {
     announce(&me, &mine);
     eprintln!("phaid: answering for {}.local on {:?}", me.host, ips(&mine));
 
-    s.set_read_timeout(Some(Duration::from_secs(5)))?;
+    s.set_read_timeout(Some(Duration::from_secs(2)))?;
     let mut last_refresh = Instant::now();
     let mut recent: Vec<(Instant, Ipv4Addr, Vec<u8>)> = Vec::new();
     loop {
-        if last_refresh.elapsed() > Duration::from_secs(10) {
+        // two small files in /proc: cheap enough to look every 2 s, so a new address is answered soon
+        if last_refresh.elapsed() > Duration::from_secs(2) {
             let before = ips(&mine);
             refresh(&s, &mut joined, &mut mine);
             if ips(&mine) != before {
@@ -123,12 +124,12 @@ pub fn serve(mut me: Responder) -> io::Result<()> {
         let Ok(q) = dns::parse(&buf[..len]) else { continue };
         let legacy = from.port() != PORT;
         // A question from a network none of our addresses is on: an address may have just come
-        // (DHCP finishing after phaid started), so look again before answering, at most once a second.
+        // (DHCP finishing after phaid started), so look again before answering, at most 5 times a second.
         let known = mine.iter().any(|(_, net, bits)| {
             let mask = if *bits == 0 { 0 } else { u32::MAX << (32 - *bits as u32) };
             u32::from(*from.ip()) & mask == u32::from(*net)
         });
-        if !known && last_refresh.elapsed() > Duration::from_secs(1) {
+        if !known && last_refresh.elapsed() > Duration::from_millis(200) {
             let before = ips(&mine);
             refresh(&s, &mut joined, &mut mine);
             if ips(&mine) != before {

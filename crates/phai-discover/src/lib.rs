@@ -265,13 +265,15 @@ pub fn parse_addresses(fib_trie: &str, route: &str) -> Vec<(Ipv4Addr, Ipv4Addr, 
         .collect()
 }
 
-/// The addresses of `mine` that share a network with `peer`; all of them if none does.
+/// The addresses of `mine` that share a network with `peer`. None when none does: an address of
+/// another network would send the asker somewhere it cannot reach (it asks again a second later,
+/// by when a new address has been seen); only a machine that knows no networks at all gives all.
 pub fn addresses_for(mine: &[(Ipv4Addr, Ipv4Addr, u8)], peer: Ipv4Addr) -> Vec<Ipv4Addr> {
     let same: Vec<Ipv4Addr> = mine.iter().filter(|(_, net, bits)| {
         let mask = if *bits == 0 { 0 } else { u32::MAX << (32 - *bits as u32) };
         u32::from(peer) & mask == u32::from(*net)
     }).map(|(ip, _, _)| *ip).collect();
-    if same.is_empty() {
+    if same.is_empty() && mine.iter().all(|(_, _, bits)| *bits == 32) {
         mine.iter().map(|(ip, _, _)| *ip).collect()
     } else {
         same
@@ -360,6 +362,8 @@ eth1\t0038A8C0\t00000000\t0001\t0\t0\t203\t00FFFFFF\t0\t0\t0\n";
         let a = parse_addresses(fib, route);
         assert_eq!(a, vec![(Ipv4Addr::new(10, 0, 2, 15), Ipv4Addr::new(10, 0, 2, 0), 24), (IP, Ipv4Addr::new(192, 168, 56, 0), 24)]);
         assert_eq!(addresses_for(&a, Ipv4Addr::new(192, 168, 56, 1)), vec![IP]);
-        assert_eq!(addresses_for(&a, Ipv4Addr::new(8, 8, 8, 8)).len(), 2);
+        assert!(addresses_for(&a, Ipv4Addr::new(8, 8, 8, 8)).is_empty(), "never an address of another network");
+        let no_routes = parse_addresses(fib, "");
+        assert_eq!(addresses_for(&no_routes, Ipv4Addr::new(8, 8, 8, 8)).len(), 2, "no networks known: all");
     }
 }
