@@ -11,6 +11,8 @@
 //! File descriptors travel beside the bytes (SCM_RIGHTS on the socket), not in them; an `Fd`
 //! argument takes no bytes here.
 
+pub mod protocol;
+
 use std::fmt;
 
 /// The kinds of argument the specification defines.
