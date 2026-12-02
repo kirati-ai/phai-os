@@ -94,6 +94,10 @@ name = "phai-wayland"
 version = "0.1.0"
 
 [[package]]
+name = "phai-xml"
+version = "0.1.0"
+
+[[package]]
 name = "phaid"
 version = "0.1.0"
 dependencies = [

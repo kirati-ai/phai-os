@@ -2,7 +2,7 @@
 # (docs/blueprint.md 7.1, decision 10); server/ and desktop/ hold each edition's docs, ISO and tools.
 [workspace]
 resolver = "2"
-members = ["crates/phai-sys", "crates/phai", "crates/phai-wayland", "crates/phai-json", "crates/phai-ipc", "crates/phaid", "crates/phai-install", "crates/phai-crypto", "crates/phai-tar", "crates/phai-backup", "crates/phai-http", "crates/phai-qr", "crates/phai-discover", "crates/phai-admin", "crates/phai-icon", "crates/phai-gzip", "crates/phai-update"]
+members = ["crates/phai-sys", "crates/phai", "crates/phai-wayland", "crates/phai-json", "crates/phai-ipc", "crates/phaid", "crates/phai-install", "crates/phai-crypto", "crates/phai-tar", "crates/phai-backup", "crates/phai-http", "crates/phai-qr", "crates/phai-discover", "crates/phai-admin", "crates/phai-icon", "crates/phai-gzip", "crates/phai-update", "crates/phai-xml"]
 
 [workspace.package]
 version = "0.1.0"
