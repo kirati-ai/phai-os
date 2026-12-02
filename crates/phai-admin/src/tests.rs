@@ -165,7 +165,7 @@ fn the_status_page() {
     let r = a.handle(&request("GET", "/phai/", None, ""), NOW);
     assert_eq!(r.status, 200);
     let t = text(&r);
-    assert!(t.contains("<p class=\"big ok\">ปกติ</p>"));
+    assert!(t.contains("<p class=\"big ok\"><svg class=\"i\" width=\"64\"") && t.contains("ปกติ</p>"), "the big word with its 64 px icon");
     assert!(t.contains("1 ชั่วโมง 2 นาที"), "uptime in Thai: {t}");
     assert!(t.contains("ใช้ 107 จาก 1982 MiB (5%)"));
     assert!(t.contains("ดิสก์ /dev/sda"));

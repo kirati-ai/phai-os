@@ -1,0 +1,10 @@
+[package]
+name = "phai-icon"
+description = "Phai's icons (docs/icons.md): a subset of SVG Tiny 1.2 read and checked line by line, then drawn to pixels and PNG"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]

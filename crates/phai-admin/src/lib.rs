@@ -7,8 +7,10 @@ use phai_http::{Request, Response};
 use std::sync::Mutex;
 use std::time::Duration;
 
+mod icons;
 mod look;
-pub use look::{LOGO_SVG, STYLE};
+pub use icons::{icon, FAVICON_SVG};
+pub use look::STYLE;
 
 /// The machine now, for the status page.
 #[derive(Debug, Clone, PartialEq)]
@@ -226,29 +228,30 @@ struct Who {
 
 /// A whole page: the head, the menu, `body`; `refresh` seconds for pages that keep themselves current.
 fn page(title: &str, here: &str, who: &Who, body: &str, refresh: Option<u32>) -> String {
-    let mut nav = vec![("/phai/", "สถานะ")];
+    let mut nav = vec![("/phai/", "สถานะ", "ok")];
     if who.signed_in {
-        nav.push(("/phai/backup", "สำรองข้อมูล"));
+        nav.push(("/phai/backup", "สำรองข้อมูล", "backup"));
         if who.on_cd {
-            nav.push(("/phai/install", "ติดตั้ง"));
+            nav.push(("/phai/install", "ติดตั้ง", "install"));
         }
-        nav.push(("/phai/power", "เปิดปิดเครื่อง"));
+        nav.push(("/phai/power", "เปิดปิดเครื่อง", "power"));
     }
     let mut links = String::new();
-    for (href, name) in nav {
+    for (href, name, ic) in nav {
         let cls = if href == here { " class=\"here\"" } else { "" };
-        links += &format!("<a href=\"{href}\"{cls}>{name}</a>");
+        links += &format!("<a href=\"{href}\"{cls}>{}{name}</a>", icon(ic, 16));
     }
     let sign = if who.signed_in {
-        "<form method=\"post\" action=\"/phai/logout\" class=\"sign\"><button>ออกจากระบบ</button></form>".to_string()
+        format!("<form method=\"post\" action=\"/phai/logout\" class=\"sign\"><button>{}ออกจากระบบ</button></form>", icon("close", 16))
     } else {
-        format!("<a href=\"/phai/login\" class=\"sign{}\">เข้าสู่ระบบ</a>", if here == "/phai/login" { " here" } else { "" })
+        format!("<a href=\"/phai/login\" class=\"sign{}\">{}เข้าสู่ระบบ</a>", if here == "/phai/login" { " here" } else { "" }, icon("key", 16))
     };
     let meta = refresh.map(|s| format!("<meta http-equiv=\"refresh\" content=\"{s}\">")).unwrap_or_default();
     format!(
         "<!DOCTYPE html>\n<html lang=\"th\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">{meta}\
-<title>{t}</title><link rel=\"icon\" href=\"/phai/logo.svg\"><link rel=\"stylesheet\" href=\"/phai/style.css\"></head>\
-<body><header><img src=\"/phai/logo.svg\" alt=\"\" width=\"32\" height=\"32\"><b>ไผ่</b><nav>{links}</nav>{sign}</header><main>{body}</main></body></html>\n",
+<title>{t}</title><link rel=\"icon\" href=\"/phai/favicon.svg\" type=\"image/svg+xml\"><link rel=\"icon\" href=\"/phai/icon-32.png\" sizes=\"32x32\">\
+<link rel=\"apple-touch-icon\" href=\"/phai/icon-180.png\"><link rel=\"stylesheet\" href=\"/phai/style.css\"></head>\
+<body><header><img src=\"/phai/favicon.svg\" alt=\"\" width=\"32\" height=\"32\"><b>ไผ่</b><nav>{links}</nav>{sign}</header><main>{body}</main></body></html>\n",
         t = escape(title)
     )
 }
@@ -268,8 +271,8 @@ fn verdict(s: &Status) -> (&'static str, Vec<&'static str>) {
 fn status_body(s: &Status, host: &str) -> String {
     let m = &s.machine;
     let (word, why) = verdict(s);
-    let cls = if why.is_empty() { "ok" } else { "warn" };
-    let mut out = format!("<p class=\"big {cls}\">{word}</p>");
+    let (cls, ic) = if why.is_empty() { ("ok", "ok") } else { ("warn", "warning") };
+    let mut out = format!("<p class=\"big {cls}\">{}{word}</p>", icon(ic, 64));
     for w in why {
         out += &format!("<p class=\"why\">{w}</p>");
     }
@@ -288,7 +291,17 @@ fn status_body(s: &Status, host: &str) -> String {
     ];
     out += "<table>";
     for (k, v) in rows {
-        out += &format!("<tr><th>{k}</th><td>{v}</td></tr>");
+        let ic = match k {
+            "ชื่อเครื่อง" => "office",
+            "ติดตั้งอยู่ที่" => "disk",
+            "เปิดมาแล้ว" => "clock",
+            "หน่วยความจำ" => "memory",
+            "ภาระเครื่อง" => "network",
+            "ระบบ" => "settings",
+            "ตัวดูแลระบบ" => "user",
+            _ => "help",
+        };
+        out += &format!("<tr><th>{}{k}</th><td>{v}</td></tr>", icon(ic, 20));
     }
     out += "</table>";
     out += &format!(
@@ -299,11 +312,12 @@ fn status_body(s: &Status, host: &str) -> String {
 }
 
 fn login_body(message: Option<&str>) -> String {
-    let msg = message.map(|m| format!("<p class=\"bad\">{m}</p>")).unwrap_or_default();
+    let msg = message.map(|m| format!("<p class=\"bad\">{}{m}</p>", icon("warning", 20))).unwrap_or_default();
     format!(
         "<h1>เข้าสู่ระบบ</h1>{msg}<form method=\"post\" action=\"/phai/login\"><label>PIN 6 หลักที่แสดงบนจอของเครื่อง<br>\
-<input name=\"pin\" inputmode=\"numeric\" pattern=\"[0-9]*\" maxlength=\"6\" autocomplete=\"off\" autofocus></label><button>เข้าสู่ระบบ</button></form>\
-<p class=\"note\">PIN เปลี่ยนทุกครั้งที่เปิดเครื่อง</p>"
+<input name=\"pin\" inputmode=\"numeric\" pattern=\"[0-9]*\" maxlength=\"6\" autocomplete=\"off\" autofocus></label><button>{key}เข้าสู่ระบบ</button></form>\
+<p class=\"note\">PIN เปลี่ยนทุกครั้งที่เปิดเครื่อง</p>",
+        key = icon("key", 20)
     )
 }
 
@@ -312,7 +326,7 @@ fn backup_body(files: &[BackupFile], done: Option<&str>) -> String {
     if let Some(d) = done {
         out += d;
     }
-    out += "<form method=\"post\" action=\"/phai/backup\"><button>สำรองตอนนี้</button></form>";
+    out += &format!("<form method=\"post\" action=\"/phai/backup\"><button>{}สำรองตอนนี้</button></form>", icon("backup", 20));
     if files.is_empty() {
         out += "<p>ยังไม่มีไฟล์สำรองในเครื่องนี้</p>";
     } else {
@@ -340,13 +354,13 @@ fn backup_failed(e: &str) -> String {
     } else {
         "สำรองไม่สำเร็จ ดูรายละเอียดได้ใน /var/log/phaid.log"
     };
-    format!("<p class=\"bad\">{why}</p>")
+    format!("<p class=\"bad\">{}{why}</p>", icon("warning", 20))
 }
 
 fn install_body(disks: &[Disk], message: Option<&str>) -> String {
     let mut out = String::from("<h1>ติดตั้ง Phai Server ลงดิสก์</h1>");
     if let Some(m) = message {
-        out += &format!("<p class=\"bad\">{m}</p>");
+        out += &format!("<p class=\"bad\">{}{m}</p>", icon("warning", 20));
     }
     if disks.is_empty() {
         return out + "<p>ไม่พบดิสก์ที่ติดตั้งได้</p>";
@@ -359,7 +373,8 @@ fn install_body(disks: &[Disk], message: Option<&str>) -> String {
     }
     out += "</fieldset><label>ชื่อเครื่อง (ตัวอักษรอังกฤษ ตัวเลข และ - )<br><input name=\"hostname\" value=\"phai\" maxlength=\"63\"></label>\
 <label class=\"pick\"><input type=\"checkbox\" name=\"erase\" value=\"yes\"> ฉันเข้าใจว่าทุกอย่างในดิสก์นี้จะถูกลบ</label>\
-<button>ติดตั้ง</button></form><p class=\"note\">ไม่ต้องต่ออินเทอร์เน็ต ใช้เวลาไม่กี่นาที</p>";
+<button>__INSTALL__ติดตั้ง</button></form><p class=\"note\">ไม่ต้องต่ออินเทอร์เน็ต ใช้เวลาไม่กี่นาที</p>";
+    out = out.replace("__INSTALL__", &icon("install", 20));
     out
 }
 
@@ -381,8 +396,8 @@ fn progress_body(p: &Progress) -> String {
 
 fn power_body(ask: Option<Power>) -> String {
     match ask {
-        None => "<h1>เปิดปิดเครื่อง</h1><form method=\"post\" action=\"/phai/power\"><input type=\"hidden\" name=\"do\" value=\"restart\"><button>เริ่มเครื่องใหม่</button></form>\
-<form method=\"post\" action=\"/phai/power\"><input type=\"hidden\" name=\"do\" value=\"shutdown\"><button class=\"danger\">ปิดเครื่อง</button></form>".to_string(),
+        None => format!("<h1>เปิดปิดเครื่อง</h1><form method=\"post\" action=\"/phai/power\"><input type=\"hidden\" name=\"do\" value=\"restart\"><button>{}เริ่มเครื่องใหม่</button></form>\
+<form method=\"post\" action=\"/phai/power\"><input type=\"hidden\" name=\"do\" value=\"shutdown\"><button class=\"danger\">{}ปิดเครื่อง</button></form>", icon("restart", 20), icon("power", 20)),
         Some(p) => {
             let (what, value) = match p {
                 Power::Restart => ("เริ่มเครื่องใหม่", "restart"),
@@ -478,7 +493,11 @@ impl<W: Work> Admin<W> {
         match (path, get, method) {
             ("/", true, _) | ("/phai", true, _) => Response::see_other("/phai/"),
             ("/phai/style.css", true, _) => Response::new(200).with("Content-Type", "text/css; charset=utf-8").with("Cache-Control", "max-age=3600").body(STYLE.as_bytes().to_vec()),
-            ("/phai/logo.svg", true, _) => Response::new(200).with("Content-Type", "image/svg+xml").with("Cache-Control", "max-age=3600").body(LOGO_SVG.as_bytes().to_vec()),
+            ("/phai/favicon.svg", true, _) | ("/phai/logo.svg", true, _) => Response::new(200).with("Content-Type", "image/svg+xml").with("Cache-Control", "max-age=3600").body(FAVICON_SVG.as_bytes().to_vec()),
+            ("/phai/icon-32.png", true, _) | ("/phai/icon-180.png", true, _) | ("/phai/icon-192.png", true, _) => {
+                let px = path.trim_start_matches("/phai/icon-").trim_end_matches(".png").parse().unwrap_or(32);
+                Response::new(200).with("Content-Type", "image/png").with("Cache-Control", "max-age=3600").body(icons::favicon_png(px))
+            }
             ("/phai/qr.svg", true, _) => match phai_qr::encode(format!("http://{host}/phai/").as_bytes(), phai_qr::Level::M) {
                 Ok(c) => Response::new(200).with("Content-Type", "image/svg+xml").body(c.to_svg(4).into_bytes()),
                 Err(_) => Response::new(404),
@@ -513,7 +532,7 @@ impl<W: Work> Admin<W> {
             ("/phai/backup", true, _) => html("สำรองข้อมูล", "/phai/backup", backup_body(&self.work.backups(), None), None),
             ("/phai/backup", false, "POST") => {
                 let done = match self.work.backup() {
-                    Ok(d) => format!("<p class=\"good\">สำรองเสร็จแล้ว {} ไฟล์ {} ใช้เวลา {:.1} วินาที</p>", d.files, size_text(d.bytes), d.ms as f64 / 1000.0),
+                    Ok(d) => format!("<p class=\"good\">{}สำรองเสร็จแล้ว {} ไฟล์ {} ใช้เวลา {:.1} วินาที</p>", icon("yes", 20), d.files, size_text(d.bytes), d.ms as f64 / 1000.0),
                     Err(e) => {
                         self.work.log(&format!("phaid: backup from the page: {e}"));
                         backup_failed(&e)
