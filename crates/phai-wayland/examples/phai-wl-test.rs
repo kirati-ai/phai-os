@@ -18,7 +18,9 @@ fn main() {
     let start = std::time::Instant::now();
     loop {
         match c.read() {
-            Ok(true) => {}
+            Ok(true) => {
+                let _ = c.frame_done();
+            }
             Ok(false) => break,
             Err(e) => {
                 eprintln!("phai-wl-test: {e}");
