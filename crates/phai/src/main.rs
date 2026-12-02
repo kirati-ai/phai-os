@@ -42,7 +42,22 @@ Usage:
   phai --help
 ";
 
+/// Output piped into a program that stops reading (`phai status | head`) ends `phai` quietly, as
+/// every Unix command does, instead of Rust's "failed printing to stdout" panic.
+#[cfg(unix)]
+fn default_sigpipe() {
+    extern "C" {
+        fn signal(sig: i32, handler: usize) -> usize;
+    }
+    // SAFETY: SIGPIPE (13) back to SIG_DFL (0) before anything else runs; no handler is installed.
+    unsafe {
+        signal(13, 0);
+    }
+}
+
 fn main() -> ExitCode {
+    #[cfg(unix)]
+    default_sigpipe();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let thai = args.iter().any(|a| a == "--th");
     let json = args.iter().any(|a| a == "--json");

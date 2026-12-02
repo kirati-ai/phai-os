@@ -50,7 +50,9 @@ apk add --quiet $tools
 case "$TARGET_ARCH" in
 aarch64)
 	apk add --quiet qemu-aarch64
-	rc-service binfmt start > /dev/null 2>&1 || true
+	modprobe binfmt_misc 2> /dev/null || true
+	mountpoint -q /proc/sys/fs/binfmt_misc || mount -t binfmt_misc binfmt_misc /proc/sys/fs/binfmt_misc
+	rc-service binfmt restart > /dev/null 2>&1 || true
 	[ -e /proc/sys/fs/binfmt_misc/qemu-aarch64 ] || die "binfmt has no qemu-aarch64 entry"
 	;;
 esac
