@@ -2,9 +2,13 @@
 //!
 //! Each one is written from its specification and tested against the specification's own
 //! examples. Now: SHA-256 (FIPS 180-4, sections 4.1.2, 4.2.2, 5.1.1, 5.3.3 and 6.2), for
-//! `phai-backup`. Ed25519, X25519, ChaCha20-Poly1305 and HKDF follow with ก6 (blueprint 2.5).
+//! `phai-backup`; SHA-512 (FIPS 180-4, 6.4) and Ed25519 (RFC 8032), for signed updates (ก6).
+//! X25519, ChaCha20-Poly1305 and HKDF follow with `phai-link`.
 
 #![forbid(unsafe_code)]
+
+pub mod ed25519;
+pub mod sha512;
 
 /// SHA-256's constants K (FIPS 180-4, 4.2.2): the first 32 bits of the fractional parts of the
 /// cube roots of the first 64 primes. A test derives them again with whole-number arithmetic.
