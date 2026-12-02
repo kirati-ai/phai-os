@@ -1,0 +1,505 @@
+//! TLS 1.3, the client side, from RFC 8446: the record layer (5), the handshake (4: ClientHello
+//! with X25519 key share, ServerHello, the encrypted EncryptedExtensions, Certificate,
+//! CertificateVerify and Finished), the key schedule (7.1-7.3) and application data both ways.
+//! Cipher suites: TLS_AES_128_GCM_SHA256 and TLS_CHACHA20_POLY1305_SHA256. Every cipher is
+//! Phai's own (phai-crypto). For mail (สารไผ่), the browser and Phai Server's HTTPS.
+//!
+//! Not yet: checking the server's certificate chain (X.509, RSA and ECDSA signatures) -
+//! `Verify::None` is the only choice so far, for tests against a server this machine runs;
+//! session resumption and 0-RTT; HelloRetryRequest; client certificates.
+
+use phai_crypto::mac::{hkdf_expand, hkdf_extract, hmac_sha256};
+use phai_crypto::{aes, chacha, x25519, Sha256};
+use std::io::{self, Read, Write};
+
+/// How the server's certificate is checked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verify {
+    /// Not checked: only for a server this machine runs for a test. The connection is encrypted but
+    /// anyone in between could pretend to be the server.
+    None,
+}
+
+#[derive(Debug)]
+pub enum Error {
+    Io(io::Error),
+    /// The server said something the specification does not allow, or that this client does not do.
+    Protocol(String),
+    /// An alert from the server (RFC 8446 6): level, description.
+    Alert(u8, u8),
+    /// A record's tag did not match: changed on the way, or the keys differ.
+    BadRecord,
+    /// The server's Finished did not match the handshake both sides saw.
+    BadFinished,
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Error::Io(e) => write!(f, "{e}"),
+            Error::Protocol(s) => write!(f, "TLS: {s}"),
+            Error::Alert(l, d) => write!(f, "TLS alert {d} (level {l})"),
+            Error::BadRecord => write!(f, "TLS: a record failed its check"),
+            Error::BadFinished => write!(f, "TLS: the server's Finished does not match"),
+        }
+    }
+}
+
+impl From<io::Error> for Error {
+    fn from(e: io::Error) -> Error {
+        Error::Io(e)
+    }
+}
+
+fn proto<T>(s: &str) -> Result<T, Error> {
+    Err(Error::Protocol(s.into()))
+}
+
+pub const AES_128_GCM_SHA256: u16 = 0x1301;
+pub const CHACHA20_POLY1305_SHA256: u16 = 0x1303;
+const X25519_GROUP: u16 = 0x001d;
+
+/// HKDF-Expand-Label (RFC 8446 7.1).
+pub fn expand_label(secret: &[u8], label: &str, context: &[u8], len: usize) -> Vec<u8> {
+    let full = format!("tls13 {label}");
+    let mut info = Vec::new();
+    info.extend_from_slice(&(len as u16).to_be_bytes());
+    info.push(full.len() as u8);
+    info.extend_from_slice(full.as_bytes());
+    info.push(context.len() as u8);
+    info.extend_from_slice(context);
+    hkdf_expand(secret, &info, len)
+}
+
+/// Derive-Secret (RFC 8446 7.1): over the transcript hash.
+pub fn derive_secret(secret: &[u8], label: &str, transcript_hash: &[u8; 32]) -> [u8; 32] {
+    expand_label(secret, label, transcript_hash, 32).try_into().unwrap_or([0; 32])
+}
+
+/// One direction's record protection: the AEAD, its key and IV, and the sequence number.
+struct Keys {
+    suite: u16,
+    key: Vec<u8>,
+    iv: [u8; 12],
+    seq: u64,
+}
+
+impl Keys {
+    fn new(suite: u16, secret: &[u8]) -> Keys {
+        let klen = if suite == AES_128_GCM_SHA256 { 16 } else { 32 };
+        let iv: [u8; 12] = expand_label(secret, "iv", &[], 12).try_into().unwrap_or([0; 12]);
+        Keys { suite, key: expand_label(secret, "key", &[], klen), iv, seq: 0 }
+    }
+
+    /// The per-record nonce (5.3): the IV with the sequence number in its last 8 bytes.
+    fn nonce(&mut self) -> [u8; 12] {
+        let mut n = self.iv;
+        for (i, b) in self.seq.to_be_bytes().iter().enumerate() {
+            n[4 + i] ^= b;
+        }
+        self.seq += 1;
+        n
+    }
+
+    fn seal(&mut self, aad: &[u8], plain: &[u8]) -> Vec<u8> {
+        let n = self.nonce();
+        if self.suite == AES_128_GCM_SHA256 {
+            aes::gcm_seal(&self.key, &n, aad, plain)
+        } else {
+            chacha::seal(&self.key.clone().try_into().unwrap_or([0; 32]), &n, aad, plain)
+        }
+    }
+
+    fn open(&mut self, aad: &[u8], sealed: &[u8]) -> Option<Vec<u8>> {
+        let n = self.nonce();
+        if self.suite == AES_128_GCM_SHA256 {
+            aes::gcm_open(&self.key, &n, aad, sealed)
+        } else {
+            chacha::open(&self.key.clone().try_into().unwrap_or([0; 32]), &n, aad, sealed)
+        }
+    }
+}
+
+/// A TLS 1.3 connection over a byte stream.
+pub struct Tls<S: Read + Write> {
+    io: S,
+    read_keys: Option<Keys>,
+    write_keys: Option<Keys>,
+    /// Plaintext of handshake messages not yet taken.
+    hs_buf: Vec<u8>,
+    /// Application data received and not yet read.
+    app_buf: Vec<u8>,
+    closed: bool,
+    pub suite: u16,
+    /// The server's certificates (DER), first its own.
+    pub certificates: Vec<Vec<u8>>,
+}
+
+fn u24(b: &[u8]) -> usize {
+    ((b[0] as usize) << 16) | ((b[1] as usize) << 8) | b[2] as usize
+}
+
+fn ext(out: &mut Vec<u8>, kind: u16, body: &[u8]) {
+    out.extend_from_slice(&kind.to_be_bytes());
+    out.extend_from_slice(&(body.len() as u16).to_be_bytes());
+    out.extend_from_slice(body);
+}
+
+/// The ClientHello (4.1.2) offering both suites, X25519 and these signature schemes.
+pub fn client_hello(host: &str, random: &[u8; 32], session_id: &[u8; 32], share: &[u8; 32]) -> Vec<u8> {
+    let mut b = Vec::new();
+    b.extend_from_slice(&[0x03, 0x03]);
+    b.extend_from_slice(random);
+    b.push(32);
+    b.extend_from_slice(session_id);
+    b.extend_from_slice(&4u16.to_be_bytes());
+    b.extend_from_slice(&AES_128_GCM_SHA256.to_be_bytes());
+    b.extend_from_slice(&CHACHA20_POLY1305_SHA256.to_be_bytes());
+    b.extend_from_slice(&[1, 0]); // compression: null
+    let mut e = Vec::new();
+    if !host.is_empty() && host.parse::<std::net::IpAddr>().is_err() {
+        // server_name (RFC 6066 3)
+        let mut sn = Vec::new();
+        sn.extend_from_slice(&((host.len() + 3) as u16).to_be_bytes());
+        sn.push(0);
+        sn.extend_from_slice(&(host.len() as u16).to_be_bytes());
+        sn.extend_from_slice(host.as_bytes());
+        ext(&mut e, 0, &sn);
+    }
+    ext(&mut e, 10, &[0, 2, 0x00, 0x1d]); // supported_groups: x25519
+    // signature_algorithms: ecdsa_secp256r1_sha256, rsa_pss_rsae_sha256, rsa_pkcs1_sha256, ed25519,
+    // ecdsa_secp384r1_sha384, rsa_pss_rsae_sha384
+    let sigs: [u16; 6] = [0x0403, 0x0804, 0x0401, 0x0807, 0x0503, 0x0805];
+    let mut s = ((sigs.len() * 2) as u16).to_be_bytes().to_vec();
+    for g in sigs {
+        s.extend_from_slice(&g.to_be_bytes());
+    }
+    ext(&mut e, 13, &s);
+    ext(&mut e, 43, &[2, 0x03, 0x04]); // supported_versions: TLS 1.3
+    let mut ks = Vec::new();
+    ks.extend_from_slice(&36u16.to_be_bytes());
+    ks.extend_from_slice(&X25519_GROUP.to_be_bytes());
+    ks.extend_from_slice(&32u16.to_be_bytes());
+    ks.extend_from_slice(share);
+    ext(&mut e, 51, &ks); // key_share
+    b.extend_from_slice(&(e.len() as u16).to_be_bytes());
+    b.extend_from_slice(&e);
+    let mut msg = vec![1];
+    msg.extend_from_slice(&(b.len() as u32).to_be_bytes()[1..]);
+    msg.extend_from_slice(&b);
+    msg
+}
+
+/// Random bytes from the operating system: /dev/urandom, or BCryptGenRandom on Windows.
+fn random<const N: usize>() -> io::Result<[u8; N]> {
+    let mut b = [0u8; N];
+    #[cfg(windows)]
+    {
+        #[link(name = "bcrypt")]
+        extern "system" {
+            fn BCryptGenRandom(alg: *mut u8, buf: *mut u8, len: u32, flags: u32) -> i32;
+        }
+        // BCRYPT_USE_SYSTEM_PREFERRED_RNG (2). SAFETY: writes exactly N bytes into `b`.
+        if unsafe { BCryptGenRandom(std::ptr::null_mut(), b.as_mut_ptr(), N as u32, 2) } != 0 {
+            return Err(io::Error::other("BCryptGenRandom failed"));
+        }
+    }
+    #[cfg(not(windows))]
+    std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut b))?;
+    Ok(b)
+}
+
+impl<S: Read + Write> Tls<S> {
+    /// Opens TLS 1.3 to `host` over `io` (a connected TCP stream).
+    pub fn connect(io: S, host: &str, verify: Verify) -> Result<Tls<S>, Error> {
+        let private: [u8; 32] = random()?;
+        let rnd: [u8; 32] = random()?;
+        let sid: [u8; 32] = random()?;
+        Tls::connect_with(io, host, verify, private, rnd, sid)
+    }
+
+    /// The same, with the random values given (for tests).
+    pub fn connect_with(io: S, host: &str, verify: Verify, private: [u8; 32], rnd: [u8; 32], sid: [u8; 32]) -> Result<Tls<S>, Error> {
+        let _ = verify;
+        let mut t = Tls { io, read_keys: None, write_keys: None, hs_buf: vec![], app_buf: vec![], closed: false, suite: 0, certificates: vec![] };
+        let share = x25519::public(&private);
+        let ch = client_hello(host, &rnd, &sid, &share);
+        let mut transcript = Sha256::new();
+        transcript.update(&ch);
+        t.write_record(22, &ch, 0x0301)?;
+        // ServerHello
+        let sh = t.handshake_message()?;
+        if sh[0] != 2 {
+            return proto("expected ServerHello");
+        }
+        let body = &sh[4..];
+        if body.len() < 38 || body[2..34] == HRR_RANDOM {
+            return proto("HelloRetryRequest is not supported yet");
+        }
+        let sid_len = body[34] as usize;
+        let mut p = 35 + sid_len;
+        let suite = u16::from_be_bytes([body[p], body[p + 1]]);
+        if suite != AES_128_GCM_SHA256 && suite != CHACHA20_POLY1305_SHA256 {
+            return proto("the server chose a cipher suite not offered");
+        }
+        p += 3;
+        let elen = u16::from_be_bytes([body[p], body[p + 1]]) as usize;
+        p += 2;
+        let mut server_share = None;
+        let mut version_ok = false;
+        let end = (p + elen).min(body.len());
+        while p + 4 <= end {
+            let kind = u16::from_be_bytes([body[p], body[p + 1]]);
+            let len = u16::from_be_bytes([body[p + 2], body[p + 3]]) as usize;
+            let d = &body[p + 4..(p + 4 + len).min(end)];
+            match kind {
+                43 => version_ok = d == [0x03, 0x04],
+                51 if d.len() >= 36 && u16::from_be_bytes([d[0], d[1]]) == X25519_GROUP => server_share = d[4..36].try_into().ok(),
+                _ => {}
+            }
+            p += 4 + len;
+        }
+        if !version_ok {
+            return proto("the server did not choose TLS 1.3");
+        }
+        let Some(server_share) = server_share else { return proto("no X25519 key share from the server") };
+        transcript.update(&sh);
+        t.suite = suite;
+        // the key schedule (7.1)
+        let shared = x25519::x25519(&private, &server_share);
+        let early = hkdf_extract(&[], &[0u8; 32]);
+        let empty_hash = Sha256::digest(&[]);
+        let derived = derive_secret(&early, "derived", &empty_hash);
+        let hs = hkdf_extract(&derived, &shared);
+        let th = transcript.clone().finish();
+        let c_hs = derive_secret(&hs, "c hs traffic", &th);
+        let s_hs = derive_secret(&hs, "s hs traffic", &th);
+        t.read_keys = Some(Keys::new(suite, &s_hs));
+        // the server's encrypted flight
+        loop {
+            let m = t.handshake_message()?;
+            match m[0] {
+                8 => {}
+                11 => t.certificates = parse_certificates(&m[4..]),
+                15 => {}
+                20 => {
+                    let fk = expand_label(&s_hs, "finished", &[], 32);
+                    let want = hmac_sha256(&fk, &transcript.clone().finish());
+                    if want[..] != m[4..] {
+                        return Err(Error::BadFinished);
+                    }
+                    transcript.update(&m);
+                    break;
+                }
+                k => return proto(&format!("unexpected handshake message {k}")),
+            }
+            transcript.update(&m);
+        }
+        let th_sf = transcript.clone().finish();
+        let derived2 = derive_secret(&hs, "derived", &empty_hash);
+        let master = hkdf_extract(&derived2, &[0u8; 32]);
+        let c_ap = derive_secret(&master, "c ap traffic", &th_sf);
+        let s_ap = derive_secret(&master, "s ap traffic", &th_sf);
+        // middlebox compatibility (D.4), then the client's Finished
+        t.write_raw(20, &[1], 0x0303)?;
+        t.write_keys = Some(Keys::new(suite, &c_hs));
+        let fk = expand_label(&c_hs, "finished", &[], 32);
+        let mut fin = vec![20, 0, 0, 32];
+        fin.extend_from_slice(&hmac_sha256(&fk, &th_sf));
+        t.write_record(22, &fin, 0x0303)?;
+        t.read_keys = Some(Keys::new(suite, &s_ap));
+        t.write_keys = Some(Keys::new(suite, &c_ap));
+        Ok(t)
+    }
+
+    fn write_raw(&mut self, kind: u8, body: &[u8], version: u16) -> io::Result<()> {
+        let mut r = vec![kind];
+        r.extend_from_slice(&version.to_be_bytes());
+        r.extend_from_slice(&(body.len() as u16).to_be_bytes());
+        r.extend_from_slice(body);
+        self.io.write_all(&r)
+    }
+
+    /// One record: in clear before keys, else as TLSCiphertext with the real type inside (5.2).
+    fn write_record(&mut self, kind: u8, body: &[u8], version: u16) -> io::Result<()> {
+        match self.write_keys.as_mut() {
+            None => {
+                let mut r = vec![kind];
+                r.extend_from_slice(&version.to_be_bytes());
+                r.extend_from_slice(&(body.len() as u16).to_be_bytes());
+                r.extend_from_slice(body);
+                self.io.write_all(&r)
+            }
+            Some(k) => {
+                let mut inner = body.to_vec();
+                inner.push(kind);
+                let len = inner.len() + 16;
+                let aad = [23, 3, 3, (len >> 8) as u8, len as u8];
+                let sealed = k.seal(&aad, &inner);
+                let mut r = aad.to_vec();
+                r.extend_from_slice(&sealed);
+                self.io.write_all(&r)
+            }
+        }
+    }
+
+    /// Reads one record; handshake bytes go to hs_buf, application data to app_buf.
+    fn read_record(&mut self) -> Result<(), Error> {
+        let mut h = [0u8; 5];
+        self.io.read_exact(&mut h)?;
+        let len = u16::from_be_bytes([h[3], h[4]]) as usize;
+        if len > 16384 + 256 {
+            return proto("a record too long");
+        }
+        let mut body = vec![0u8; len];
+        self.io.read_exact(&mut body)?;
+        let (kind, data) = match (h[0], self.read_keys.as_mut()) {
+            (20, _) => return Ok(()), // ChangeCipherSpec: ignored (5)
+            (23, Some(k)) => {
+                let mut inner = k.open(&h, &body).ok_or(Error::BadRecord)?;
+                while inner.last() == Some(&0) {
+                    inner.pop();
+                }
+                let kind = inner.pop().ok_or(Error::BadRecord)?;
+                (kind, inner)
+            }
+            (k, _) => (k, body),
+        };
+        match kind {
+            22 => self.hs_buf.extend_from_slice(&data),
+            23 => self.app_buf.extend_from_slice(&data),
+            21 => {
+                if data.len() >= 2 && data[1] == 0 {
+                    self.closed = true;
+                    return Ok(());
+                }
+                return Err(Error::Alert(data.first().copied().unwrap_or(0), data.get(1).copied().unwrap_or(0)));
+            }
+            _ => return proto("an unknown record type"),
+        }
+        Ok(())
+    }
+
+    /// The next whole handshake message (type, 3-byte length, body).
+    fn handshake_message(&mut self) -> Result<Vec<u8>, Error> {
+        loop {
+            if self.hs_buf.len() >= 4 {
+                let len = u24(&self.hs_buf[1..4]);
+                if self.hs_buf.len() >= 4 + len {
+                    return Ok(self.hs_buf.drain(..4 + len).collect());
+                }
+            }
+            self.read_record()?;
+            if self.closed {
+                return proto("closed during the handshake");
+            }
+        }
+    }
+
+    /// Says goodbye (close_notify) and gives the stream back.
+    pub fn close(mut self) -> io::Result<S> {
+        let _ = self.write_record(21, &[1, 0], 0x0303);
+        Ok(self.io)
+    }
+}
+
+/// The random a HelloRetryRequest carries instead (4.1.3).
+const HRR_RANDOM: [u8; 32] = [0xCF, 0x21, 0xAD, 0x74, 0xE5, 0x9A, 0x61, 0x11, 0xBE, 0x1D, 0x8C, 0x02, 0x1E, 0x65, 0xB8, 0x91, 0xC2, 0xA2, 0x11, 0x16, 0x7A, 0xBB, 0x8C, 0x5E, 0x07, 0x9E, 0x09, 0xE2, 0xC8, 0xA8, 0x33, 0x9C];
+
+/// The certificate_list of a Certificate message (4.4.2): each entry's DER.
+fn parse_certificates(b: &[u8]) -> Vec<Vec<u8>> {
+    let mut out = Vec::new();
+    if b.is_empty() {
+        return out;
+    }
+    let ctx = b[0] as usize;
+    let mut p = 1 + ctx;
+    if p + 3 > b.len() {
+        return out;
+    }
+    let end = (p + 3 + u24(&b[p..])).min(b.len());
+    p += 3;
+    while p + 3 <= end {
+        let l = u24(&b[p..]);
+        p += 3;
+        if p + l > end {
+            break;
+        }
+        out.push(b[p..p + l].to_vec());
+        p += l;
+        if p + 2 > end {
+            break;
+        }
+        p += 2 + u16::from_be_bytes([b[p], b[p + 1]]) as usize;
+    }
+    out
+}
+
+impl<S: Read + Write> Read for Tls<S> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        while self.app_buf.is_empty() && !self.closed {
+            match self.read_record() {
+                Ok(()) => {
+                    // after the handshake: NewSessionTicket and KeyUpdate are handshake messages
+                    while self.hs_buf.len() >= 4 && self.hs_buf.len() >= 4 + u24(&self.hs_buf[1..4]) {
+                        let len = u24(&self.hs_buf[1..4]);
+                        let m: Vec<u8> = self.hs_buf.drain(..4 + len).collect();
+                        if m[0] == 24 {
+                            return Err(io::Error::other("TLS KeyUpdate is not supported yet"));
+                        }
+                    }
+                }
+                Err(Error::Io(e)) if e.kind() == io::ErrorKind::UnexpectedEof => {
+                    self.closed = true;
+                }
+                Err(e) => return Err(io::Error::other(e.to_string())),
+            }
+        }
+        let n = buf.len().min(self.app_buf.len());
+        buf[..n].copy_from_slice(&self.app_buf[..n]);
+        self.app_buf.drain(..n);
+        Ok(n)
+    }
+}
+
+impl<S: Read + Write> Write for Tls<S> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let n = buf.len().min(16384);
+        self.write_record(23, &buf[..n], 0x0303)?;
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.io.flush()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use phai_crypto::hex;
+
+    /// RFC 8448 3 ("Simple 1-RTT Handshake"): the key schedule from the shared secret it gives.
+    #[test]
+    fn key_schedule_rfc8448() {
+        let unhex = |s: &str| -> Vec<u8> { (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect() };
+        let early = hkdf_extract(&[], &[0u8; 32]);
+        assert_eq!(hex(&early), "33ad0a1c607ec03b09e6cd9893680ce210adf300aa1f2660e1b22e10f170f92a");
+        let derived = derive_secret(&early, "derived", &Sha256::digest(&[]));
+        assert_eq!(hex(&derived), "6f2615a108c702c5678f54fc9dbab69716c076189c48250cebeac3576c3611ba");
+        let shared = unhex("8bd4054fb55b9d63fdfbacf9f04b9f0d35e6d63f537563efd46272900f89492d");
+        let hs = hkdf_extract(&derived, &shared);
+        assert_eq!(hex(&hs), "1dc826e93606aa6fdc0aadc12f741b01046aa6b99f691ed221a9f0ca043fbeac");
+    }
+
+    #[test]
+    fn hello_is_well_formed() {
+        let ch = client_hello("example.com", &[1; 32], &[2; 32], &[3; 32]);
+        assert_eq!(ch[0], 1);
+        assert_eq!(u24(&ch[1..4]), ch.len() - 4);
+        let s = hex(&ch);
+        assert!(s.contains("13011303"), "both suites");
+        assert!(s.contains("002b00030203 04".replace(' ', "").as_str()), "TLS 1.3 offered");
+        assert!(s.contains(&hex(b"example.com")), "the server's name");
+    }
+}
