@@ -10,20 +10,20 @@ use crate::sha512::Sha512;
 
 /// An element of GF(2^255 - 19): five 51-bit limbs, little-end first.
 #[derive(Clone, Copy, Debug)]
-struct Fe([u64; 5]);
+pub(crate) struct Fe(pub(crate) [u64; 5]);
 
 const MASK51: u64 = (1 << 51) - 1;
 
 impl Fe {
-    const ZERO: Fe = Fe([0; 5]);
-    const ONE: Fe = Fe([1, 0, 0, 0, 0]);
+    pub(crate) const ZERO: Fe = Fe([0; 5]);
+    pub(crate) const ONE: Fe = Fe([1, 0, 0, 0, 0]);
 
-    fn from_u64(v: u64) -> Fe {
+    pub(crate) fn from_u64(v: u64) -> Fe {
         Fe([v & MASK51, v >> 51, 0, 0, 0])
     }
 
     /// 255 bits, little-endian; the top bit is ignored (RFC 8032 5.1.3 uses it for x's sign).
-    fn from_bytes(b: &[u8; 32]) -> Fe {
+    pub(crate) fn from_bytes(b: &[u8; 32]) -> Fe {
         let mut w = [0u64; 4];
         for (i, c) in b.chunks(8).enumerate() {
             w[i] = u64::from_le_bytes(c.try_into().unwrap_or([0; 8]));
@@ -31,7 +31,7 @@ impl Fe {
         Fe([w[0] & MASK51, (w[0] >> 51 | w[1] << 13) & MASK51, (w[1] >> 38 | w[2] << 26) & MASK51, (w[2] >> 25 | w[3] << 39) & MASK51, (w[3] >> 12) & MASK51])
     }
 
-    fn carry(mut self) -> Fe {
+    pub(crate) fn carry(mut self) -> Fe {
         for _ in 0..2 {
             for i in 0..4 {
                 self.0[i + 1] += self.0[i] >> 51;
@@ -45,7 +45,7 @@ impl Fe {
     }
 
     /// The canonical value, below p, as 32 bytes.
-    fn to_bytes(self) -> [u8; 32] {
+    pub(crate) fn to_bytes(self) -> [u8; 32] {
         let mut h = self.carry().0;
         // subtract p once if h >= p: add 19, see whether it carries past 2^255
         let mut q = (h[0] + 19) >> 51;
@@ -66,7 +66,7 @@ impl Fe {
         out
     }
 
-    fn add(self, o: Fe) -> Fe {
+    pub(crate) fn add(self, o: Fe) -> Fe {
         let mut r = [0u64; 5];
         for i in 0..5 {
             r[i] = self.0[i] + o.0[i];
@@ -74,7 +74,7 @@ impl Fe {
         Fe(r).carry()
     }
 
-    fn sub(self, o: Fe) -> Fe {
+    pub(crate) fn sub(self, o: Fe) -> Fe {
         // add 4p first so nothing goes below zero
         let four_p = [0x1F_FFFF_FFFF_FFB4u64, 0x1F_FFFF_FFFF_FFFC, 0x1F_FFFF_FFFF_FFFC, 0x1F_FFFF_FFFF_FFFC, 0x1F_FFFF_FFFF_FFFC];
         let a = self.carry();
@@ -90,7 +90,7 @@ impl Fe {
         Fe::ZERO.sub(self)
     }
 
-    fn mul(self, o: Fe) -> Fe {
+    pub(crate) fn mul(self, o: Fe) -> Fe {
         let a = self.carry().0;
         let b = o.carry().0;
         let m = |x: u64, y: u64| x as u128 * y as u128;
@@ -111,7 +111,7 @@ impl Fe {
         Fe([r[0] as u64, r[1] as u64, r[2] as u64, r[3] as u64, r[4] as u64]).carry()
     }
 
-    fn square(self) -> Fe {
+    pub(crate) fn square(self) -> Fe {
         self.mul(self)
     }
 
@@ -128,7 +128,7 @@ impl Fe {
     }
 
     /// 1/self by Fermat: self^(p-2).
-    fn invert(self) -> Fe {
+    pub(crate) fn invert(self) -> Fe {
         let mut e = [0xffu8; 32];
         e[0] = 0xeb; // p - 2 = 2^255 - 21
         e[31] = 0x7f;
