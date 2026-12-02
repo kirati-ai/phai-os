@@ -21,7 +21,8 @@ Usage:
   phai status --json   the same, as JSON (docs/ipc.md, status)
   phai backup [--to DIR]
                        back up this machine's settings and files (etc, root, home, srv,
-                       var/lib/phai) into one file in DIR (/var/backups/phai)
+                       var/lib/phai) into one file in DIR (/var/backups/phai);
+                       --nightly: labelled -nightly, and only the last 7 kept (cron runs it)
   phai restore FILE [--to DIR] [--root DIR]
                        check FILE, back up the machine as it is now into DIR (FILE's
                        folder), then put FILE's files back under DIR of --root (/)
@@ -81,7 +82,7 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
-        ["backup", rest @ ..] => match options(rest, &["--to"], &[]) {
+        ["backup", rest @ ..] => match options(rest, &["--to"], &["--nightly"]) {
             Ok((free, args)) if free.is_empty() => job("backup", args, thai, json),
             Ok(_) => usage_error("phai backup takes no file; use --to DIR"),
             Err(e) => usage_error(&e),
@@ -292,6 +293,9 @@ fn job(cmd: &str, args: Vec<(String, phai_json::Value)>, thai: bool, json: bool)
     }
     if cmd == "backup" {
         print_backup(&v, if thai { "ไฟล์สำรอง  " } else { "Backup  " });
+        for r in v.get("removed").and_then(Value::as_array).map(|a| a.to_vec()).unwrap_or_default() {
+            println!("{}  {}", if thai { "ลบของเก่าเกิน 7 คืน" } else { "Removed" }, r.as_str().unwrap_or(""));
+        }
         println!("{}", if thai { format!("ใช้เวลา      {secs} วินาที") } else { format!("Took      {secs} s") });
     } else if v.get("before").is_none() {
         if thai {

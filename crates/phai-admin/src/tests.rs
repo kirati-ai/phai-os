@@ -49,6 +49,9 @@ impl Work for Fake {
         *self.powered.lock().unwrap() = Some(what);
         Ok(())
     }
+    fn packages(&self) -> String {
+        "busybox-1.37.0-r30 x86_64 {busybox} (GPL-2.0-only) [installed]\nmusl-1.2.5-r21 x86_64 {musl} (MIT) [installed]\n".into()
+    }
     fn random(&self) -> [u8; 16] {
         [7; 16]
     }
@@ -121,7 +124,7 @@ fn words(html: &str, data: &[&str]) -> Vec<String> {
 }
 
 /// English a page may hold: names and units (docs/admin.md 5).
-const ALLOWED: [&str; 12] = ["Phai", "Server", "PIN", "MiB", "KiB", "MB", "GB", "KB", "http", "phai", "var", "backups"];
+const ALLOWED: [&str; 13] = ["GPL", "Phai", "Server", "PIN", "MiB", "KiB", "MB", "GB", "KB", "http", "phai", "var", "backups"];
 
 fn thai_only(html: &str, data: &[&str]) {
     assert!(html.contains("<html lang=\"th\">"), "lang=th");
@@ -132,7 +135,7 @@ fn thai_only(html: &str, data: &[&str]) {
 #[test]
 fn every_page_is_thai() {
     let a = admin(false);
-    let data = ["Phai Server 0.1.0", "phai.local", "/dev/sda", "VBOX HARDDISK", "/var/log/phaid.log", "/var/backups/phai", "phai restore", "/run/phai/install.log"];
+    let data = ["busybox 1.37.0-r30", "GPL-2.0-only", "musl 1.2.5-r21", "Alpine Linux (aports)", "Phai Server 0.1.0", "phai.local", "/dev/sda", "VBOX HARDDISK", "/var/log/phaid.log", "/var/backups/phai", "phai restore", "/run/phai/install.log", "phai-install", "phaid", "LICENSE", "MIT", "busybox", "musl"];
     let s = sign_in(&a);
     for (method, path, body) in [
         ("GET", "/phai/", ""),
@@ -144,6 +147,7 @@ fn every_page_is_thai() {
         ("GET", "/phai/power", ""),
         ("POST", "/phai/power", "do=shutdown"),
         ("GET", "/phai/nothing", ""),
+        ("GET", "/phai/thanks", ""),
     ] {
         let r = a.handle(&request(method, path, Some(&s), body), NOW);
         if r.status != 303 {

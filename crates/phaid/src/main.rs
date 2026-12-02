@@ -110,8 +110,21 @@ fn job_now(req: &Request) -> Result<Value, Fault> {
     match req.cmd.as_str() {
         "backup" => {
             let to = text_arg(req, "to").unwrap_or(phai_backup::DEFAULT_DEST);
-            let r = phai_backup::backup(&phai_backup::Options::machine(to)).map_err(failed)?;
-            Ok(with_ms(report_value(&r), started))
+            let mut o = phai_backup::Options::machine(to);
+            let nightly = arg(req, "nightly").and_then(Value::as_bool) == Some(true);
+            if nightly {
+                o.label = "-nightly".into();
+            }
+            let r = phai_backup::backup(&o).map_err(failed)?;
+            let mut v = report_value(&r);
+            if nightly {
+                // the last 7 nights are kept (milestone ก7)
+                let gone = phai_backup::prune(std::path::Path::new(to), "-nightly", phai_backup::NIGHTS).map_err(|e| Fault::new(Code::Failed, format!("{to}: {e}")))?;
+                if let Value::Object(m) = &mut v {
+                    m.push(("removed".into(), Value::Array(gone.iter().map(|p| Value::from(p.to_string_lossy().as_ref())).collect())));
+                }
+            }
+            Ok(with_ms(v, started))
         }
         "restore" => {
             let file = std::path::PathBuf::from(text_arg(req, "file").unwrap_or_default());

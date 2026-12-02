@@ -171,6 +171,15 @@ impl Work for Machine {
         Command::new("/bin/sh").args(["-c", &format!("sleep 2; {cmd}")]).env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(|_| ()).map_err(|e| e.to_string())
     }
 
+    fn packages(&self) -> String {
+        static CACHE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        CACHE
+            .get_or_init(|| {
+                Command::new("/sbin/apk").args(["list", "--installed"]).stdin(Stdio::null()).stderr(Stdio::null()).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default()
+            })
+            .clone()
+    }
+
     fn random(&self) -> [u8; 16] {
         random16()
     }

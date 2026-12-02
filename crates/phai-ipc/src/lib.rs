@@ -30,7 +30,7 @@ pub enum Arg {
 /// The arguments `cmd` takes, each optional unless [`required_args`] names it.
 pub fn command_args(cmd: &str) -> &'static [(&'static str, Arg)] {
     match cmd {
-        "backup" => &[("to", Arg::Text)],
+        "backup" => &[("to", Arg::Text), ("nightly", Arg::Bool)],
         "restore" => &[("file", Arg::Text), ("to", Arg::Text), ("root", Arg::Text), ("check", Arg::Bool)],
         "update" => &[("file", Arg::Text), ("check", Arg::Bool)],
         _ => &[],

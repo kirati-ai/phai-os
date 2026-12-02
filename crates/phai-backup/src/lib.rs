@@ -458,6 +458,36 @@ fn rounded(n: u64) -> u64 {
     n.div_ceil(512) * 512
 }
 
+/// How many nightly backups are kept (docs/backup-format.md, milestone ก7: 7 nights).
+pub const NIGHTS: usize = 7;
+
+/// Removes the oldest backups in `dest` whose names carry `label` (for example `-nightly`) so that
+/// `keep` remain; the files removed. Names hold the time (UTC), so name order is time order.
+pub fn prune(dest: &Path, label: &str, keep: usize) -> io::Result<Vec<PathBuf>> {
+    let mut found: Vec<PathBuf> = Vec::new();
+    for e in fs::read_dir(dest)?.flatten() {
+        let n = e.file_name().to_string_lossy().into_owned();
+        let stem = n.strip_suffix(".tar").unwrap_or("");
+        let labelled = stem.ends_with(label) || stem.rsplit_once('-').is_some_and(|(s, k)| s.ends_with(label) && k.bytes().all(|b| b.is_ascii_digit()));
+        if n.starts_with("phai-backup-") && labelled && e.file_type().map(|t| t.is_file()).unwrap_or(false) {
+            found.push(e.path());
+        }
+    }
+    // the time is the part after the host: compare by it, not by the host
+    let key = |p: &PathBuf| {
+        let n = p.file_name().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default();
+        let b = n.as_bytes();
+        (0..b.len().saturating_sub(15)).rev().find(|&i| b[i] == b'-' && b[i + 9] == b'-' && b[i + 1..i + 9].iter().all(u8::is_ascii_digit)).map(|i| n[i..].to_string()).unwrap_or(n)
+    };
+    found.sort_by_key(key);
+    let extra = found.len().saturating_sub(keep);
+    let gone: Vec<PathBuf> = found.into_iter().take(extra).collect();
+    for p in &gone {
+        fs::remove_file(p)?;
+    }
+    Ok(gone)
+}
+
 pub fn backup(o: &Options) -> Result<Report, Error> {
     if !o.dest.is_dir() {
         fs::create_dir_all(&o.dest).map_err(|e| io_err(format!("cannot make {}", o.dest.display()), e))?;
@@ -1035,6 +1065,29 @@ mod tests {
         write_whole(&p, |w| w.write_all(b"whole")).unwrap();
         assert_eq!(fs::read(&p).unwrap(), b"whole");
         assert_eq!(fs::read_dir(&t).unwrap().count(), 1);
+        let _ = fs::remove_dir_all(&t);
+    }
+
+    #[test]
+    fn only_the_last_nights_are_kept() {
+        let t = temp("prune");
+        let names = [
+            "phai-backup-office-1-20261201-190000-nightly.tar",
+            "phai-backup-office-1-20261202-190000-nightly.tar",
+            "phai-backup-office-1-20261203-190000-nightly.tar",
+            "phai-backup-office-1-20261203-190000-nightly-2.tar",
+            "phai-backup-zz-20261130-190000-nightly.tar",
+            "phai-backup-office-1-20261101-120000-pre-update.tar",
+            "phai-backup-office-1-20261101-120000.tar",
+        ];
+        for n in names {
+            fs::write(t.join(n), b"x").unwrap();
+        }
+        let gone = prune(&t, "-nightly", 3).unwrap();
+        let gone: Vec<String> = gone.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        assert_eq!(gone, ["phai-backup-zz-20261130-190000-nightly.tar", "phai-backup-office-1-20261201-190000-nightly.tar"], "the oldest by time, whatever the host");
+        assert!(t.join(names[5]).exists() && t.join(names[6]).exists(), "other backups are never removed");
+        assert_eq!(prune(&t, "-nightly", 3).unwrap().len(), 0);
         let _ = fs::remove_dir_all(&t);
     }
 }

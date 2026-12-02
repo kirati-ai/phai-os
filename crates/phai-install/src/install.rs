@@ -172,7 +172,7 @@ pub fn steps(a: &Answers, version: &str, world: &[String], when_unix: u64) -> Ve
         // Written before the packages: linux-lts's trigger makes the initramfs with these settings.
         ("", Step::Write("/etc/mkinitfs/mkinitfs.conf".into(), mkinitfs_conf().into())),
         ("Installing the system from the CD", Step::Run(apk.iter().map(|x| x.to_string()).collect())),
-        ("Copying Phai's own files and settings", Step::Copy(vec!["/usr/local/bin/phai".into(), "/usr/local/bin/phaid".into(), "/usr/local/bin/phai-install".into(), "/etc/phai".into(), "/etc/init.d/phaid".into(), "/etc/local.d/phai.start".into(), "/etc/nftables.d".into(), "/etc/motd".into(), "/etc/network/interfaces".into(), "/etc/phai-release".into(), "/etc/issue".into(), "/etc/ssh/sshd_config".into(), "/etc/conf.d/chronyd".into()])),
+        ("Copying Phai's own files and settings", Step::Copy(vec!["/usr/local/bin/phai".into(), "/usr/local/bin/phaid".into(), "/usr/local/bin/phai-install".into(), "/etc/phai".into(), "/etc/init.d/phaid".into(), "/etc/local.d/phai.start".into(), "/etc/nftables.d".into(), "/etc/motd".into(), "/etc/network/interfaces".into(), "/etc/phai-release".into(), "/etc/issue".into(), "/etc/ssh/sshd_config".into(), "/etc/conf.d/chronyd".into(), "/etc/periodic/daily/phai-backup".into()])),
         ("Naming the machine and setting its time zone", Step::Write("/etc/hostname".into(), format!("{}\n", a.hostname))),
         ("", Step::Write("/etc/hosts".into(), format!("127.0.0.1\t{h} localhost\n::1\t\tlocalhost\n", h = a.hostname))),
         ("", Step::Write("/etc/timezone".into(), format!("{}\n", a.timezone))),

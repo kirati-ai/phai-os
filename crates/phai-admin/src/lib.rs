@@ -8,6 +8,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 mod icons;
+pub mod thanks;
 mod look;
 pub use icons::{icon, FAVICON_SVG};
 pub use look::STYLE;
@@ -71,6 +72,8 @@ pub trait Work: Send + Sync {
     fn start_install(&self, disk: &str, hostname: &str) -> Result<(), String>;
     fn install_progress(&self) -> Option<Progress>;
     fn power(&self, what: Power) -> Result<(), String>;
+    /// `apk list --installed`'s text, for the thanks page.
+    fn packages(&self) -> String;
     /// 16 bytes from the kernel's random source.
     fn random(&self) -> [u8; 16];
     /// The 1 s of a PIN try (docs/admin.md 3); a test does not wait.
@@ -305,7 +308,7 @@ fn status_body(s: &Status, host: &str) -> String {
     }
     out += "</table>";
     out += &format!(
-        "<div class=\"qr\"><img src=\"/phai/qr.svg\" alt=\"\" width=\"160\" height=\"160\"><p>สแกนเพื่อเปิดหน้านี้บนมือถือ<br><small>http://{}/phai/</small></p></div><p class=\"note\">หน้านี้ปรับเองทุก 30 วินาที</p>",
+        "<div class=\"qr\"><img src=\"/phai/qr.svg\" alt=\"\" width=\"160\" height=\"160\"><p>สแกนเพื่อเปิดหน้านี้บนมือถือ<br><small>http://{}/phai/</small></p></div><p class=\"note\">หน้านี้ปรับเองทุก 30 วินาที · <a href=\"/phai/thanks\">ขอบคุณ</a></p>",
         escape(host)
     );
     out
@@ -509,6 +512,7 @@ impl<W: Work> Admin<W> {
                     Response::html(500, page("สถานะ", "/phai/", &who, &done_body("อ่านสถานะเครื่องไม่ได้"), Some(30)))
                 }
             },
+            ("/phai/thanks", true, _) => html("ขอบคุณ", "", thanks::body(&thanks::parse_apk_list(&self.work.packages())), None),
             ("/phai/login", true, _) => {
                 if signed_in {
                     Response::see_other("/phai/")
