@@ -43,10 +43,12 @@ version = "0.1.0"
 name = "phai-display"
 version = "0.1.0"
 dependencies = [
+ "phai-crypto",
  "phai-drm",
  "phai-font",
  "phai-icon",
  "phai-input",
+ "phai-install",
  "phai-wayland",
 ]
 
