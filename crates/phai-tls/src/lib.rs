@@ -4,20 +4,31 @@
 //! Cipher suites: TLS_AES_128_GCM_SHA256 and TLS_CHACHA20_POLY1305_SHA256. Every cipher is
 //! Phai's own (phai-crypto). For mail (สารไผ่), the browser and Phai Server's HTTPS.
 //!
-//! Not yet: checking the server's certificate chain (X.509, RSA and ECDSA signatures) -
-//! `Verify::None` is the only choice so far, for tests against a server this machine runs;
-//! session resumption and 0-RTT; HelloRetryRequest; client certificates.
+//! The server is checked (`Verify::Roots`): its certificate chain up to a trusted root, its name,
+//! the dates (cert.rs), and its CertificateVerify signature over the handshake (4.4.3).
+//! Not yet: session resumption and 0-RTT; HelloRetryRequest; client certificates; revocation.
+
+pub mod cert;
 
 use phai_crypto::mac::{hkdf_expand, hkdf_extract, hmac_sha256};
 use phai_crypto::{aes, chacha, x25519, Sha256};
 use std::io::{self, Read, Write};
 
 /// How the server's certificate is checked.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub enum Verify {
     /// Not checked: only for a server this machine runs for a test. The connection is encrypted but
     /// anyone in between could pretend to be the server.
     None,
+    /// Checked against these roots, at the current time.
+    Roots(Vec<cert::Cert>),
+}
+
+impl Verify {
+    /// The roots this machine trusts (Alpine's bundle).
+    pub fn system() -> Verify {
+        Verify::Roots(cert::system_roots())
+    }
 }
 
 #[derive(Debug)]
@@ -31,6 +42,10 @@ pub enum Error {
     BadRecord,
     /// The server's Finished did not match the handshake both sides saw.
     BadFinished,
+    /// The server's certificates do not prove who it is.
+    Certificate(cert::Problem),
+    /// The server did not sign the handshake with its certificate's key.
+    BadCertificateVerify,
 }
 
 impl std::fmt::Display for Error {
@@ -41,6 +56,8 @@ impl std::fmt::Display for Error {
             Error::Alert(l, d) => write!(f, "TLS alert {d} (level {l})"),
             Error::BadRecord => write!(f, "TLS: a record failed its check"),
             Error::BadFinished => write!(f, "TLS: the server's Finished does not match"),
+            Error::Certificate(p) => write!(f, "TLS: the server's certificate: {p:?}"),
+            Error::BadCertificateVerify => write!(f, "TLS: the server's CertificateVerify does not verify"),
         }
     }
 }
@@ -133,6 +150,8 @@ pub struct Tls<S: Read + Write> {
     pub suite: u16,
     /// The server's certificates (DER), first its own.
     pub certificates: Vec<Vec<u8>>,
+    /// The trusted root the chain ended at (DER), when checked.
+    pub root: Option<Vec<u8>>,
 }
 
 fn u24(b: &[u8]) -> usize {
@@ -220,8 +239,9 @@ impl<S: Read + Write> Tls<S> {
 
     /// The same, with the random values given (for tests).
     pub fn connect_with(io: S, host: &str, verify: Verify, private: [u8; 32], rnd: [u8; 32], sid: [u8; 32]) -> Result<Tls<S>, Error> {
-        let _ = verify;
-        let mut t = Tls { io, read_keys: None, write_keys: None, hs_buf: vec![], app_buf: vec![], closed: false, suite: 0, certificates: vec![] };
+        let mut leaf: Option<cert::Cert> = None;
+        let mut proven = false;
+        let mut t = Tls { io, read_keys: None, write_keys: None, hs_buf: vec![], app_buf: vec![], closed: false, suite: 0, certificates: vec![], root: None };
         let share = x25519::public(&private);
         let ch = client_hello(host, &rnd, &sid, &share);
         let mut transcript = Sha256::new();
@@ -280,9 +300,47 @@ impl<S: Read + Write> Tls<S> {
             let m = t.handshake_message()?;
             match m[0] {
                 8 => {}
-                11 => t.certificates = parse_certificates(&m[4..]),
-                15 => {}
+                11 => {
+                    t.certificates = parse_certificates(&m[4..]);
+                    if let Verify::Roots(roots) = &verify {
+                        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+                        let (l, root) = cert::check_chain(&t.certificates, host, roots, now).map_err(Error::Certificate)?;
+                        t.root = Some(roots[root].der.clone());
+                        leaf = Some(l);
+                    }
+                }
+                15 => {
+                    if let Some(l) = &leaf {
+                        // 4.4.3: 64 spaces, the context string, a zero, the transcript hash so far
+                        let mut content = vec![0x20u8; 64];
+                        content.extend_from_slice(b"TLS 1.3, server CertificateVerify ");
+                        content.extend_from_slice(&transcript.clone().finish());
+                        let b = &m[4..];
+                        if b.len() < 4 {
+                            return Err(Error::BadCertificateVerify);
+                        }
+                        let scheme = u16::from_be_bytes([b[0], b[1]]);
+                        let len = u16::from_be_bytes([b[2], b[3]]) as usize;
+                        let sig = b.get(4..4 + len).ok_or(Error::BadCertificateVerify)?;
+                        use phai_crypto::rsa::Hash;
+                        let alg = match scheme {
+                            0x0403 | 0x0503 | 0x0603 => cert::SigAlg::Ecdsa(match scheme { 0x0403 => Hash::Sha256, 0x0503 => Hash::Sha384, _ => Hash::Sha512 }),
+                            0x0804 => cert::SigAlg::RsaPss(Hash::Sha256),
+                            0x0805 => cert::SigAlg::RsaPss(Hash::Sha384),
+                            0x0806 => cert::SigAlg::RsaPss(Hash::Sha512),
+                            0x0807 => cert::SigAlg::Ed25519,
+                            _ => return Err(Error::BadCertificateVerify),
+                        };
+                        if !cert::verify(&l.key, alg, &content, sig) {
+                            return Err(Error::BadCertificateVerify);
+                        }
+                        proven = true;
+                    }
+                }
                 20 => {
+                    if matches!(verify, Verify::Roots(_)) && !proven {
+                        return Err(Error::BadCertificateVerify);
+                    }
                     let fk = expand_label(&s_hs, "finished", &[], 32);
                     let want = hmac_sha256(&fk, &transcript.clone().finish());
                     if want[..] != m[4..] {
@@ -503,3 +561,6 @@ mod tests {
         assert!(s.contains(&hex(b"example.com")), "the server's name");
     }
 }
+
+#[cfg(test)]
+mod certtests;
