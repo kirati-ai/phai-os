@@ -43,7 +43,14 @@ const ICONS: [(&str, &str); 24] = [
 const MARK: &str = include_str!("../../../assets/mark/bamboo.svg");
 
 /// The program icons in colour (assets/apps).
-const APP_SVGS: [(&str, &str); 5] = [
+const APP_SVGS: [(&str, &str); 12] = [
+    ("files", include_str!("../../../assets/apps/files.svg")),
+    ("photos", include_str!("../../../assets/apps/photos.svg")),
+    ("media", include_str!("../../../assets/apps/media.svg")),
+    ("calc", include_str!("../../../assets/apps/calc.svg")),
+    ("text", include_str!("../../../assets/apps/text.svg")),
+    ("office", include_str!("../../../assets/apps/office.svg")),
+    ("terminal", include_str!("../../../assets/apps/terminal.svg")),
     ("web", include_str!("../../../assets/apps/web.svg")),
     ("mail", include_str!("../../../assets/apps/mail.svg")),
     ("window", include_str!("../../../assets/apps/window.svg")),

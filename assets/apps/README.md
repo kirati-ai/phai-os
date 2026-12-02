@@ -12,5 +12,12 @@ The line icons in `assets/icons/` stay for buttons, menus and pages.
 | window.svg | โปรแกรม Windows |
 | settings.svg | ตั้งค่า |
 | install.svg | ติดตั้งลงเครื่อง |
+| files.svg | ไฟล์ (Thunar) |
+| photos.svg | รูปภาพ (Eye of GNOME) |
+| media.svg | หนังและเพลง (mpv) |
+| calc.svg | เครื่องคิดเลข |
+| text.svg | แก้ข้อความ (Mousepad) |
+| office.svg | ออฟฟิศ (LibreOffice until กอไผ่) |
+| terminal.svg | เทอร์มินัล (foot) |
 
 ไผ่มีอะไรให้ uses the bamboo mark itself (`assets/mark/bamboo.svg`) in its own colours.

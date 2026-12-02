@@ -106,7 +106,7 @@ fn every_file_in_assets() {
             assert!(names.iter().any(|(m, _)| *m == stem), "{n} has a name in names.txt");
         }
     }
-    for f in ["web", "mail", "window", "settings", "install"] {
+    for f in ["web", "mail", "window", "settings", "install", "files", "photos", "media", "calc", "text", "office", "terminal"] {
         let text = std::fs::read_to_string(root.join("apps").join(format!("{f}.svg"))).unwrap();
         read(&text, Kind::Mark).unwrap_or_else(|p| panic!("apps/{f}.svg: {p:?}"));
     }

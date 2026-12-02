@@ -1,0 +1,10 @@
+/* Phai's colours for GTK 4 / libadwaita programs (Eye of GNOME, Calculator) */
+@define-color accent_color #34d399;
+@define-color accent_bg_color #0f9a62;
+@define-color accent_fg_color #ffffff;
+@define-color window_bg_color #0d1f17;
+@define-color window_fg_color #e8fff3;
+@define-color view_bg_color #0a1912;
+@define-color headerbar_bg_color #10261c;
+@define-color card_bg_color #12271d;
+@define-color popover_bg_color #10261c;

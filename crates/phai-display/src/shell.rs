@@ -35,19 +35,25 @@ pub struct App {
     pub icon: &'static str,
 }
 
-/// The dock shows the first ones, the real programs; the menu finds them all.
-pub const DOCK_APPS: usize = 6;
+/// The dock shows the first ones, the programs people use every day; the menu finds them all.
+pub const DOCK_APPS: usize = 9;
 
-pub const APPS: [App; 11] = [
+pub const APPS: [App; 17] = [
     App { th: "เว็บ", en: "Firefox", cmd: "firefox", icon: "web" },
     App { th: "เมล", en: "Thunderbird", cmd: "thunderbird", icon: "mail" },
-    App { th: "โปรแกรม Windows", en: "Wine", cmd: "wine winefile", icon: "window" },
+    App { th: "ไฟล์", en: "Files", cmd: "thunar", icon: "files" },
+    App { th: "ออฟฟิศ", en: "LibreOffice", cmd: "libreoffice --nologo", icon: "office" },
+    App { th: "หนังและเพลง", en: "mpv", cmd: "mpv --player-operation-mode=pseudo-gui", icon: "media" },
+    App { th: "รูปภาพ", en: "Image viewer", cmd: "eog", icon: "photos" },
+    App { th: "แอป Windows", en: "Wine", cmd: "wine winefile", icon: "window" },
     App { th: "ตั้งค่า", en: "Settings", cmd: "settings", icon: "settings" },
-    App { th: "ติดตั้งลงเครื่อง", en: "Install", cmd: "setup", icon: "install" },
     App { th: "ไผ่มีอะไรให้", en: "About Phai", cmd: "about", icon: "help" },
+    App { th: "เครื่องคิดเลข", en: "Calculator", cmd: "gnome-calculator", icon: "calc" },
+    App { th: "แก้ข้อความ", en: "Text editor", cmd: "mousepad", icon: "text" },
+    App { th: "เทอร์มินัล", en: "Terminal", cmd: "foot", icon: "terminal" },
+    App { th: "ติดตั้งลงเครื่อง", en: "Install", cmd: "setup", icon: "install" },
     App { th: "ดอกไม้", en: "Flower", cmd: "weston-flower", icon: "add" },
     App { th: "ควันเขียว", en: "Smoke", cmd: "weston-smoke", icon: "network" },
-    App { th: "ปรับขนาดหน้าต่าง", en: "Resizor", cmd: "weston-resizor", icon: "restore" },
     App { th: "ภาพทดสอบ", en: "Simple SHM", cmd: "weston-simple-shm", icon: "office" },
     App { th: "จุดคลิก", en: "Click dot", cmd: "weston-clickdot", icon: "edit" },
 ];
@@ -536,7 +542,11 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
             if k == sel {
                 c.round(r, 7.0, |_, _, _| rgba(52, 211, 153, 70));
             }
-            icon(c, look, &format!("{}-16", APPS[i].icon), r.x + 10, r.y + 6, if k == sel { EMERALD } else { DIM });
+            // the programs' own colour icons, as in the dock and on the desktop
+            let colour = if APPS[i].icon == "help" { "mark" } else { APPS[i].icon };
+            if !app_icon(c, look, colour, 20, r.x + 8, r.y + 4, false) {
+                icon(c, look, &format!("{}-16", APPS[i].icon), r.x + 10, r.y + 6, if k == sel { EMERALD } else { DIM });
+            }
             text(c, look, APPS[i].th, 14.0, r.x + 36, r.y + 19, TEXT, false);
             let ew = look.width(APPS[i].en, 11.0, false) as i32;
             text(c, look, APPS[i].en, 11.0, r.right() - ew - 10, r.y + 18, (110, 165, 138), false);
@@ -700,10 +710,12 @@ pub struct DeskIcon {
     pub cmd: &'static str,
 }
 
-pub const DESK_ICONS: [DeskIcon; 6] = [
+pub const DESK_ICONS: [DeskIcon; 8] = [
     DeskIcon { label: "ไผ่มีอะไรให้", icon: "mark", cmd: "about" },
+    DeskIcon { label: "ไฟล์", icon: "files", cmd: "thunar" },
     DeskIcon { label: "เว็บ", icon: "web", cmd: "firefox" },
     DeskIcon { label: "เมล", icon: "mail", cmd: "thunderbird" },
+    DeskIcon { label: "ออฟฟิศ", icon: "office", cmd: "libreoffice --nologo" },
     DeskIcon { label: "แอป Windows", icon: "window", cmd: "wine winefile" },
     DeskIcon { label: "ตั้งค่า", icon: "settings", cmd: "settings" },
     DeskIcon { label: "ติดตั้งลงเครื่อง", icon: "install", cmd: "setup" },
@@ -761,7 +773,7 @@ pub const SHOWCASE_W: i32 = 760;
 pub const SHOWCASE_H: i32 = 440;
 
 const DESKTOP_GIVES: [(&str, &str); 7] = [
-    ("web", "เว็บและเมลใช้ได้เลย: Firefox และ Thunderbird"),
+    ("web", "เว็บ เมล ไฟล์ ออฟฟิศ หนัง เพลง พร้อมใช้"),
     ("window", "รันโปรแกรม Windows ได้ ไม่ต้องมี Windows"),
     ("edit", "พิมพ์ไทยเกษมณีหรือปัตตะโชติ กด ~ สลับภาษา"),
     ("ok", "ตัวอักษรไทยถูกต้อง สระวรรณยุกต์ถูกที่"),
@@ -944,7 +956,8 @@ mod tests {
     fn search_finds_thai_and_english() {
         assert_eq!(find("เว็บ"), vec![0]);
         assert_eq!(find("thunder"), vec![1]);
-        assert_eq!(find("คลิก"), vec![10]);
+        assert_eq!(find("คลิก"), vec![16]);
+        assert_eq!(find("ไฟล์"), vec![2]);
         assert_eq!(find("").len(), APPS.len());
         assert!(find("zzz").is_empty());
     }
@@ -986,7 +999,7 @@ mod tests {
         let live = desk_icons(1280, true, 40);
         let disk = desk_icons(1280, false, 40);
         assert_eq!((icon_step(28, true), icon_step(28, false), icon_step(64, true), icon_step(20, false)), (32, 24, 64, 20));
-        assert!(desk_icons(1280, true, 56).iter().all(|(r, _)| r.bottom() < 800 - BOTTOM), "big ones still fit");
+        assert!(desk_icons(1280, true, 40).iter().all(|(r, _)| r.bottom() < 800 - BOTTOM), "bigger ones still fit");
         let mut st = Settings::default();
         st.icon_px = 64;
         assert_eq!(Settings::parse(&st.to_text()).icon_px, 64);

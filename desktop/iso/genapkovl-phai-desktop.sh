@@ -69,6 +69,7 @@ EOF
 
 mkdir -p "$tmp"/etc/apk
 makefile root:root 0644 "$tmp"/etc/apk/world <<EOF
+adwaita-icon-theme
 alpine-base
 chrony
 dbus
@@ -76,7 +77,21 @@ dhcpcd
 firefox
 font-noto
 font-noto-thai
+foot
+gnome-calculator
+hicolor-icon-theme
 ifupdown-ng
+libreoffice-calc
+libreoffice-impress
+libreoffice-lang-th
+libreoffice-writer
+mousepad
+mpv
+pipewire
+pipewire-pulse
+eog
+thunar
+wireplumber
 thunderbird
 tzdata
 weston-clients

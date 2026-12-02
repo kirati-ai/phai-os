@@ -395,7 +395,10 @@ mod desk {
             }
             let mut parts = cmd.split_whitespace();
             let Some(prog) = parts.next() else { return };
-            match std::process::Command::new(prog).args(parts).env("WAYLAND_DISPLAY", "wayland-0").env("XDG_RUNTIME_DIR", &self.runtime).env_remove("DISPLAY").spawn() {
+            // every program in Phai's look: dark, Thai fonts, on Phai's own screen (etc/xdg/gtk-*/,
+            // etc/fonts/conf.d/60-phai.conf on the CD)
+            let look = [("GTK_THEME", "Adwaita:dark"), ("MOZ_ENABLE_WAYLAND", "1"), ("QT_QPA_PLATFORM", "wayland"), ("SAL_USE_VCLPLUGIN", "gtk3"), ("GDK_BACKEND", "wayland")];
+            match std::process::Command::new(prog).args(parts).envs(look).env("WAYLAND_DISPLAY", "wayland-0").env("XDG_RUNTIME_DIR", &self.runtime).env_remove("DISPLAY").spawn() {
                 Ok(c) => {
                     eprintln!("phai-display: started {cmd} ({})", c.id());
                     self.children.push(c);

@@ -1,0 +1,13 @@
+/* Phai's colours for GTK 3 programs (Thunar, Mousepad, Firefox, Thunderbird, LibreOffice):
+   green-black glass, emerald for what is chosen. Adwaita's named colours, redefined. */
+@define-color theme_bg_color #0d1f17;
+@define-color theme_base_color #0a1912;
+@define-color theme_fg_color #e8fff3;
+@define-color theme_text_color #e8fff3;
+@define-color theme_selected_bg_color #0f9a62;
+@define-color theme_selected_fg_color #ffffff;
+@define-color insensitive_bg_color #12271d;
+@define-color borders #1f3d2f;
+@define-color accent_color #34d399;
+@define-color accent_bg_color #0f9a62;
+headerbar, .titlebar { background: #10261c; color: #e8fff3; border-color: #1f3d2f; }
