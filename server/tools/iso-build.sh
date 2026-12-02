@@ -45,10 +45,12 @@ if ! "$VB" list runningvms | grep -q "\"$VM\""; then
 	"$VB" startvm "$VM" --type headless > /dev/null
 	started=1
 fi
+# Alpine-Phai has twice taken over 5 minutes to boot (2026-12-02): wait up to 15
 tries=0
 until $SSH true 2> /dev/null; do
 	tries=$((tries + 1))
-	[ $tries -lt 60 ] || die "$VM does not answer on SSH"
+	[ $tries -lt 180 ] || die "$VM does not answer on SSH after 15 minutes"
+	sleep 3
 done
 
 echo ">>> Sending iso/ to $VM"
