@@ -1,0 +1,53 @@
+//! Draws the desktop as a picture (PNG), with windows standing in for programs, on any computer:
+//! to see the look without a Linux machine.
+//!
+//!   cargo run -p phai-display --example preview -- OUT.png [W H] [menu]
+
+use phai_display::canvas::{Canvas, Rect};
+use phai_display::shell::{draw, Part, Scene, When, WinView};
+
+fn main() {
+    let a: Vec<String> = std::env::args().collect();
+    let out = a.get(1).cloned().unwrap_or("desktop.png".into());
+    let w: usize = a.get(2).and_then(|v| v.parse().ok()).unwrap_or(1280);
+    let h: usize = a.get(3).and_then(|v| v.parse().ok()).unwrap_or(800);
+    let with_menu = a.iter().any(|v| v == "menu");
+    let t0 = std::time::Instant::now();
+    let mut look = phai_display::look(w, h);
+    eprintln!("look ready in {:.0} ms", t0.elapsed().as_secs_f64() * 1000.0);
+    // a program's picture: a gradient with rings, as weston-flower might draw
+    let (pw, ph) = (420usize, 300usize);
+    let pic: Vec<u32> = (0..pw * ph)
+        .map(|i| {
+            let (x, y) = ((i % pw) as f32, (i / pw) as f32);
+            let d = ((x - 210.0).powi(2) + (y - 150.0).powi(2)).sqrt();
+            let k = (d / 18.0).sin() * 0.5 + 0.5;
+            0xFF00_0000 | ((20.0 + 40.0 * k) as u32) << 16 | ((60.0 + 150.0 * k) as u32) << 8 | (50.0 + 80.0 * (1.0 - k)) as u32
+        })
+        .collect();
+    let lines = vec!["เกี่ยวกับไผ่".to_string(), "Phai Desktop 0.1 · ไผ่ วิทยาทาน".into(), "วาดด้วย CPU ผ่าน DRM/KMS ไม่ใช้การ์ดจอ".into(), "ฟอนต์ Noto Sans Thai, IBM Plex Sans Thai (OFL)".into(), "ภาษาไทย: สระ วรรณยุกต์ น้ำ ที่ ปิ่น ญุ่ง ถูกที่".into()];
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    let scene = Scene {
+        windows: vec![
+            WinView { title: "ดอกไม้ · weston-flower", rect: Rect::new(520, 130, pw as i32, ph as i32), pic: Some((&pic, pw, Rect::new(0, 0, pw as i32, ph as i32))), active: false, lines: &[] },
+            WinView { title: "เกี่ยวกับไผ่", rect: Rect::new(700, 330, 460, 200), pic: None, active: true, lines: &lines },
+        ],
+        tasks: vec![("ดอกไม้", false), ("เกี่ยวกับไผ่", true)],
+        app: "เกี่ยวกับไผ่",
+        menu: if with_menu { Some(("", 0)) } else { None },
+        thai: true,
+        when: When::from_unix(secs),
+        pointer: (900, 300),
+        hover: Some((1, Part::Close)),
+        toast: if with_menu { None } else { Some("ภาษาไทย (เกษมณี)") },
+    };
+    let mut c = Canvas::new(w, h);
+    let t1 = std::time::Instant::now();
+    draw(&mut c, &mut look, &scene);
+    let first = t1.elapsed().as_secs_f64() * 1000.0;
+    let t2 = std::time::Instant::now();
+    draw(&mut c, &mut look, &scene);
+    eprintln!("a frame: {first:.1} ms first, {:.1} ms again", t2.elapsed().as_secs_f64() * 1000.0);
+    let rgba: Vec<u8> = c.px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255]).collect();
+    std::fs::write(&out, phai_icon::png::encode(&phai_icon::draw::Image { width: w, height: h, rgba })).expect("write");
+}

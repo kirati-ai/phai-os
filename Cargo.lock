@@ -40,6 +40,17 @@ name = "phai-discover"
 version = "0.1.0"
 
 [[package]]
+name = "phai-display"
+version = "0.1.0"
+dependencies = [
+ "phai-drm",
+ "phai-font",
+ "phai-icon",
+ "phai-input",
+ "phai-wayland",
+]
+
+[[package]]
 name = "phai-drm"
 version = "0.1.0"
 

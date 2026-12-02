@@ -101,7 +101,7 @@ impl Obj {
 }
 
 /// The globals this compositor offers: (name, interface, version).
-pub const GLOBALS: [(u32, &str, u32); 5] = [(1, "wl_compositor", 4), (2, "wl_shm", 1), (3, "xdg_wm_base", 2), (4, "wl_seat", 5), (5, "wl_output", 2)];
+pub const GLOBALS: [(u32, &str, u32); 7] = [(1, "wl_compositor", 4), (2, "wl_shm", 1), (3, "xdg_wm_base", 2), (4, "wl_seat", 5), (5, "wl_output", 2), (6, "wl_subcompositor", 1), (7, "wl_data_device_manager", 3)];
 
 /// What a test reads back.
 #[derive(Debug, Default, Clone)]
@@ -171,8 +171,10 @@ pub struct Client {
     pub pictures: HashMap<u32, Picture>,
     pub windows: Vec<Window>,
     pub asks: Vec<(u32, Ask)>,
-    /// Something to draw again (a commit, a new or gone window).
+    /// Something to draw again (a new or gone window, a title).
     pub changed: bool,
+    /// Surfaces with a new picture since the compositor last looked.
+    pub committed: Vec<u32>,
     pub seen: Seen,
     pub error: Option<String>,
 }
@@ -203,6 +205,7 @@ impl Client {
             windows: vec![],
             asks: vec![],
             changed: false,
+            committed: vec![],
             seen: Seen::default(),
             error: None,
         }
@@ -332,7 +335,9 @@ impl Client {
                     "wl_shm" => Obj::Shm,
                     "wl_seat" => Obj::Seat,
                     "wl_output" => Obj::Output,
-                    _ => Obj::WmBase,
+                    "xdg_wm_base" => Obj::WmBase,
+                    // recorded only: subsurfaces and the clipboard come later
+                    other => Obj::Other(other),
                 };
                 self.objects.insert(id, obj);
                 match iface {
@@ -534,7 +539,7 @@ impl Client {
                     self.seen.lit += lit;
                     self.seen.frames.push((w as i32, h as i32, sum.unwrap_or(0)));
                     self.pictures.insert(surface, pic);
-                    self.changed = true;
+                    self.committed.push(surface);
                     // the picture is copied: the client may draw into the buffer again
                     self.send(b, wl_buffer::event::RELEASE, vec![])?;
                 }

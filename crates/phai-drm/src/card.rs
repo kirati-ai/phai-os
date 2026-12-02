@@ -122,4 +122,15 @@ impl Screen {
             r => r,
         }
     }
+
+    /// Tells the driver one rectangle changed (x, y, width, height).
+    pub fn flush_rect(&self, x: u16, y: u16, w: u16, h: u16) -> io::Result<()> {
+        // struct drm_clip_rect: x1, y1, x2, y2 (u16)
+        let mut clip = [x, y, x.saturating_add(w), y.saturating_add(h)];
+        let mut d = FbDirty { fb_id: self.fb_id, num_clips: 1, clips_ptr: clip.as_mut_ptr() as u64, ..Default::default() };
+        match call(&self.file, DIRTYFB, &mut d) {
+            Err(e) if e.raw_os_error() == Some(38) => Ok(()),
+            r => r,
+        }
+    }
 }

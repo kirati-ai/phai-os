@@ -1,0 +1,15 @@
+[package]
+name = "phai-display"
+description = "Phai's display server: the screen through DRM/KMS, Wayland windows, keyboards and mice, Thai text, drawn in water-drop glass over a bamboo grove (Phai Desktop stages 2, 3, 6)"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+phai-font = { path = "../phai-font" }
+phai-icon = { path = "../phai-icon" }
+phai-input = { path = "../phai-input" }
+phai-wayland = { path = "../phai-wayland" }
+phai-drm = { path = "../phai-drm" }

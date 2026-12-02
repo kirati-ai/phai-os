@@ -1,0 +1,335 @@
+//! Pixels the CPU draws (desktop/docs/plan.md stage 2): a picture of 0x00RRGGBB, a clip rectangle
+//! every drawing keeps to, premultiplied alpha blending, rounded rectangles with soft edges from
+//! their signed distance, soft shadows, client pictures, the water-drop glass of Phai's look
+//! (blueprint 2.6: a dark clear pane over a blurred background, a bright upper rim, a darker lower
+//! one, an emerald glow), icons and text.
+
+use phai_font::shape::{draw, Cache};
+use phai_font::Font;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Rect {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+}
+
+impl Rect {
+    pub const fn new(x: i32, y: i32, w: i32, h: i32) -> Rect {
+        Rect { x, y, w, h }
+    }
+    pub fn right(&self) -> i32 {
+        self.x + self.w
+    }
+    pub fn bottom(&self) -> i32 {
+        self.y + self.h
+    }
+    pub fn is_empty(&self) -> bool {
+        self.w <= 0 || self.h <= 0
+    }
+    pub fn contains(&self, x: i32, y: i32) -> bool {
+        x >= self.x && y >= self.y && x < self.right() && y < self.bottom()
+    }
+    pub fn intersect(&self, o: &Rect) -> Rect {
+        let (x, y) = (self.x.max(o.x), self.y.max(o.y));
+        Rect { x, y, w: (self.right().min(o.right()) - x).max(0), h: (self.bottom().min(o.bottom()) - y).max(0) }
+    }
+    pub fn union(&self, o: &Rect) -> Rect {
+        if self.is_empty() {
+            return *o;
+        }
+        if o.is_empty() {
+            return *self;
+        }
+        let (x, y) = (self.x.min(o.x), self.y.min(o.y));
+        Rect { x, y, w: self.right().max(o.right()) - x, h: self.bottom().max(o.bottom()) - y }
+    }
+    pub fn grow(&self, d: i32) -> Rect {
+        Rect { x: self.x - d, y: self.y - d, w: self.w + 2 * d, h: self.h + 2 * d }
+    }
+}
+
+/// `a` (premultiplied ARGB) over `d` (opaque RGB).
+#[inline]
+pub fn over(d: u32, a: u32) -> u32 {
+    let al = a >> 24;
+    if al == 255 {
+        return a & 0xFF_FFFF;
+    }
+    if al == 0 && a & 0xFF_FFFF == 0 {
+        return d;
+    }
+    let inv = 255 - al;
+    let ch = |s: u32| -> u32 {
+        let dc = (d >> s) & 0xFF;
+        let sc = (a >> s) & 0xFF;
+        ((sc + (dc * inv + 127) / 255).min(255)) << s
+    };
+    ch(16) | ch(8) | ch(0)
+}
+
+/// A color with alpha (0-255), premultiplied.
+#[inline]
+pub fn rgba(r: u8, g: u8, b: u8, a: u8) -> u32 {
+    let m = |c: u8| (c as u32 * a as u32 + 127) / 255;
+    (a as u32) << 24 | m(r) << 16 | m(g) << 8 | m(b)
+}
+
+/// A premultiplied color scaled by coverage (0.0-1.0).
+#[inline]
+pub fn scale(c: u32, k: f32) -> u32 {
+    let k = (k.clamp(0.0, 1.0) * 256.0) as u32;
+    let s = |sh: u32| (((c >> sh) & 0xFF) * k >> 8) << sh;
+    s(24) | s(16) | s(8) | s(0)
+}
+
+#[inline]
+pub fn mix(a: u32, b: u32, t: f32) -> u32 {
+    let t = (t.clamp(0.0, 1.0) * 256.0) as u32;
+    let c = |s: u32| ((((a >> s) & 0xFF) * (256 - t) + ((b >> s) & 0xFF) * t) >> 8) << s;
+    c(16) | c(8) | c(0)
+}
+
+/// The signed distance from (px, py) to a rounded rectangle (negative inside).
+#[inline]
+pub fn round_rect_distance(r: &Rect, radius: f32, px: f32, py: f32) -> f32 {
+    let (hw, hh) = (r.w as f32 / 2.0, r.h as f32 / 2.0);
+    let radius = radius.min(hw).min(hh);
+    let qx = (px - (r.x as f32 + hw)).abs() - (hw - radius);
+    let qy = (py - (r.y as f32 + hh)).abs() - (hh - radius);
+    let outside = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt();
+    outside + qx.max(qy).min(0.0) - radius
+}
+
+pub struct Canvas {
+    pub w: usize,
+    pub h: usize,
+    pub px: Vec<u32>,
+    pub clip: Rect,
+}
+
+impl Canvas {
+    pub fn new(w: usize, h: usize) -> Canvas {
+        Canvas { w, h, px: vec![0; w * h], clip: Rect::new(0, 0, w as i32, h as i32) }
+    }
+
+    pub fn full(&self) -> Rect {
+        Rect::new(0, 0, self.w as i32, self.h as i32)
+    }
+
+    /// The part of `r` that may be drawn.
+    pub fn visible(&self, r: Rect) -> Rect {
+        r.intersect(&self.clip).intersect(&self.full())
+    }
+
+    /// Copies `src` (a picture of the same size) inside the clip.
+    pub fn copy_from(&mut self, src: &[u32]) {
+        let c = self.visible(self.clip);
+        for y in c.y..c.bottom() {
+            let a = y as usize * self.w + c.x as usize;
+            self.px[a..a + c.w as usize].copy_from_slice(&src[a..a + c.w as usize]);
+        }
+    }
+
+    pub fn fill(&mut self, r: Rect, color: u32) {
+        let c = self.visible(r);
+        for y in c.y..c.bottom() {
+            for x in c.x..c.right() {
+                let i = y as usize * self.w + x as usize;
+                self.px[i] = over(self.px[i], color);
+            }
+        }
+    }
+
+    /// A rounded rectangle painted by `paint(x, y)` (premultiplied), its edge smoothed.
+    pub fn round(&mut self, r: Rect, radius: f32, mut paint: impl FnMut(i32, i32, f32) -> u32) {
+        let c = self.visible(r);
+        let inner = radius.ceil() as i32 + 1;
+        for y in c.y..c.bottom() {
+            let near_y = y < r.y + inner || y >= r.bottom() - inner;
+            for x in c.x..c.right() {
+                let near = near_y || x < r.x + inner || x >= r.right() - inner;
+                let (cov, d) = if near {
+                    let d = round_rect_distance(&r, radius, x as f32 + 0.5, y as f32 + 0.5);
+                    ((0.5 - d).clamp(0.0, 1.0), d)
+                } else {
+                    (1.0, -radius)
+                };
+                if cov <= 0.0 {
+                    continue;
+                }
+                let col = paint(x, y, d);
+                let i = y as usize * self.w + x as usize;
+                self.px[i] = over(self.px[i], if cov < 1.0 { scale(col, cov) } else { col });
+            }
+        }
+    }
+
+    /// A soft shadow around a rounded rectangle, `spread` pixels wide, dropped by `dy`.
+    pub fn shadow(&mut self, r: Rect, radius: f32, spread: f32, dy: i32, strength: f32) {
+        let s = spread.ceil() as i32;
+        let rr = Rect::new(r.x, r.y + dy, r.w, r.h);
+        let area = self.visible(rr.grow(s));
+        let inner = radius as i32 + 2;
+        for y in area.y..area.bottom() {
+            let mid = y >= rr.y + inner && y < rr.bottom() - inner;
+            let mut x = area.x;
+            while x < area.right() {
+                if mid && x >= rr.x + inner && x < rr.right() - inner {
+                    x = rr.right() - inner;
+                    continue;
+                }
+                let d = round_rect_distance(&rr, radius, x as f32 + 0.5, y as f32 + 0.5);
+                if d > -2.0 && d < spread {
+                    let t = 1.0 - (d.max(0.0) / spread);
+                    let a = (strength * t * t * 255.0) as u8;
+                    let i = y as usize * self.w + x as usize;
+                    self.px[i] = over(self.px[i], rgba(0, 4, 2, a));
+                }
+                x += 1;
+            }
+        }
+    }
+
+    /// A client's picture (premultiplied ARGB, `pw` wide): its part `src` drawn at (dx, dy), the
+    /// lower corners rounded by `radius`.
+    pub fn picture(&mut self, pic: &[u32], pw: usize, src: Rect, dx: i32, dy: i32, radius: f32) {
+        let dst = Rect::new(dx, dy, src.w, src.h);
+        let c = self.visible(dst);
+        for y in c.y..c.bottom() {
+            let sy = (y - dy + src.y) as usize;
+            let corner_row = y >= dst.bottom() - radius as i32 - 1;
+            for x in c.x..c.right() {
+                let sx = (x - dx + src.x) as usize;
+                let Some(&p) = pic.get(sy * pw + sx) else { continue };
+                let mut p = p;
+                if corner_row && (x < dst.x + radius as i32 + 1 || x >= dst.right() - radius as i32 - 1) {
+                    let d = round_rect_distance(&Rect::new(dst.x, dst.y - 40, dst.w, dst.h + 40), radius, x as f32 + 0.5, y as f32 + 0.5);
+                    let cov = (0.5 - d).clamp(0.0, 1.0);
+                    if cov <= 0.0 {
+                        continue;
+                    }
+                    p = scale(p, cov);
+                }
+                let i = y as usize * self.w + x as usize;
+                self.px[i] = over(self.px[i], p);
+            }
+        }
+    }
+
+    /// The water-drop glass: what is below seen through frost (`frosted`, the blurred wallpaper),
+    /// darkened toward green-black, lit along the upper rim, `glow` of emerald inside.
+    pub fn glass(&mut self, r: Rect, radius: f32, frosted: &[u32], dark: f32, glow: f32) {
+        let w = self.w;
+        let top = r.y as f32;
+        let hgt = r.h.max(1) as f32;
+        let c = self.visible(r);
+        let inner = radius.ceil() as i32 + 2;
+        for y in c.y..c.bottom() {
+            let t = (y as f32 + 0.5 - top) / hgt;
+            // the light from above: brighter in the top third
+            let sheen = (1.0 - t / 0.45).max(0.0).powi(2) * 0.10;
+            // the glow from below, like light through a green drop
+            let g = (t - 0.35).max(0.0) / 0.65 * glow;
+            let near_y = y < r.y + inner || y >= r.bottom() - inner;
+            // the same for every pixel of this row, in whole numbers
+            let lift = [(sheen * 255.0 + g * 30.0) as u32, (sheen * 255.0 + g * 160.0) as u32, (sheen * 255.0 + g * 95.0) as u32];
+            let dk = (dark.clamp(0.0, 1.0) * 256.0) as u32;
+            let dark_rgb = [0x06u32, 0x14, 0x0E];
+            let row = y as usize * w;
+            for x in c.x..c.right() {
+                let i = row + x as usize;
+                let near = near_y || x < r.x + inner || x >= r.right() - inner;
+                let d = if near { round_rect_distance(&r, radius, x as f32 + 0.5, y as f32 + 0.5) } else { -radius };
+                let cov = (0.5 - d).clamp(0.0, 1.0);
+                if cov <= 0.0 {
+                    continue;
+                }
+                let (p, f) = (self.px[i], frosted[i]);
+                let mut col = 0u32;
+                for (k, sh) in [16u32, 8, 0].into_iter().enumerate() {
+                    let below = (((p >> sh) & 0xFF) * 40 + ((f >> sh) & 0xFF) * 216) >> 8;
+                    let v = (below * (256 - dk) + dark_rgb[k] * dk) >> 8;
+                    col |= (v + lift[k]).min(255) << sh;
+                }
+                if near {
+                    let add = |c: u32, r: f32, g: f32, b: f32| -> u32 {
+                        let ch = |s: u32, v: f32| ((((c >> s) & 0xFF) as f32 + v).min(255.0) as u32) << s;
+                        ch(16, r) | ch(8, g) | ch(0, b)
+                    };
+                    // the rim: a bright line at the top edge, a soft one at the sides, dark below
+                    if d > -1.6 {
+                        let k = (1.0 - (d + 1.6) / 1.6).clamp(0.0, 1.0);
+                        let rim = if t < 0.5 { 0.55 - t * 0.7 } else { 0.12 };
+                        col = add(col, 140.0 * rim * (1.0 - k), 255.0 * rim * (1.0 - k), 190.0 * rim * (1.0 - k));
+                    }
+                    if d > -3.0 && t > 0.85 {
+                        col = mix(col, 0x000000, 0.25);
+                    }
+                }
+                self.px[i] = if cov < 1.0 { mix(self.px[i], col, cov) } else { col };
+            }
+        }
+    }
+
+    /// An alpha mask (icon) in `color` at (x, y).
+    pub fn mask(&mut self, alpha: &[u8], mw: usize, mh: usize, x: i32, y: i32, color: (u8, u8, u8)) {
+        let c = self.visible(Rect::new(x, y, mw as i32, mh as i32));
+        for py in c.y..c.bottom() {
+            for px in c.x..c.right() {
+                let a = alpha[(py - y) as usize * mw + (px - x) as usize];
+                if a != 0 {
+                    let i = py as usize * self.w + px as usize;
+                    self.px[i] = over(self.px[i], rgba(color.0, color.1, color.2, a));
+                }
+            }
+        }
+    }
+
+    /// Text with its baseline at (x, y); the width drawn.
+    pub fn text(&mut self, fonts: &[&Font], cache: &mut Cache, s: &str, size: f32, x: i32, y: i32, color: (u8, u8, u8)) -> f32 {
+        let (w, h, clip) = (self.w as i32, self.h as i32, self.clip);
+        let px = &mut self.px;
+        draw(fonts, cache, s, size, x, y, |gx, gy, cov| {
+            if gx >= 0 && gy >= 0 && gx < w && gy < h && clip.contains(gx, gy) {
+                let i = gy as usize * w as usize + gx as usize;
+                px[i] = over(px[i], rgba(color.0, color.1, color.2, cov));
+            }
+        })
+    }
+}
+
+/// A box blur run three times (close to a Gaussian), each way, of a whole picture.
+pub fn blur(px: &[u32], w: usize, h: usize, radius: usize) -> Vec<u32> {
+    let mut a = px.to_vec();
+    let mut b = vec![0u32; px.len()];
+    for _ in 0..3 {
+        pass(&a, &mut b, w, h, radius, true);
+        pass(&b, &mut a, w, h, radius, false);
+    }
+    a
+}
+
+fn pass(src: &[u32], dst: &mut [u32], w: usize, h: usize, r: usize, horizontal: bool) {
+    let (n, lines) = if horizontal { (w, h) } else { (h, w) };
+    let at = |line: usize, k: usize| if horizontal { line * w + k } else { k * w + line };
+    let div = (2 * r + 1) as u32;
+    for line in 0..lines {
+        let (mut sr, mut sg, mut sb) = (0u32, 0u32, 0u32);
+        let get = |k: isize| src[at(line, k.clamp(0, n as isize - 1) as usize)];
+        for k in -(r as isize)..=(r as isize) {
+            let p = get(k);
+            sr += (p >> 16) & 0xFF;
+            sg += (p >> 8) & 0xFF;
+            sb += p & 0xFF;
+        }
+        for k in 0..n {
+            dst[at(line, k)] = (sr / div) << 16 | (sg / div) << 8 | (sb / div);
+            let (add, sub) = (get(k as isize + r as isize + 1), get(k as isize - r as isize));
+            sr = sr + ((add >> 16) & 0xFF) - ((sub >> 16) & 0xFF);
+            sg = sg + ((add >> 8) & 0xFF) - ((sub >> 8) & 0xFF);
+            sb = sb + (add & 0xFF) - (sub & 0xFF);
+        }
+    }
+}

@@ -1,0 +1,59 @@
+//! Phai's display server (desktop/docs/plan.md stages 2, 3 and 6): the screen through the kernel
+//! (phai-drm), windows of Wayland programs (phai-wayland), keyboards and mice (phai-input), Thai
+//! text (phai-font), drawn by the CPU in Phai's water-drop glass over a bamboo grove.
+
+pub mod bamboo;
+pub mod canvas;
+pub mod shell;
+
+use phai_font::Font;
+use shell::{Icons, Look};
+
+pub const NOTO: &[u8] = include_bytes!("../../../assets/fonts/NotoSansThai-Regular.ttf");
+pub const NOTO_BOLD: &[u8] = include_bytes!("../../../assets/fonts/NotoSansThai-Bold.ttf");
+pub const PLEX: &[u8] = include_bytes!("../../../assets/fonts/IBMPlexSansThai-Latin-Regular.ttf");
+pub const PLEX_BOLD: &[u8] = include_bytes!("../../../assets/fonts/IBMPlexSansThai-Latin-SemiBold.ttf");
+
+const ICONS: [(&str, &str); 12] = [
+    ("menu", include_str!("../../../assets/icons/menu.svg")),
+    ("add", include_str!("../../../assets/icons/add.svg")),
+    ("network", include_str!("../../../assets/icons/network.svg")),
+    ("edit", include_str!("../../../assets/icons/edit.svg")),
+    ("office", include_str!("../../../assets/icons/office.svg")),
+    ("restore", include_str!("../../../assets/icons/restore.svg")),
+    ("help", include_str!("../../../assets/icons/help.svg")),
+    ("power", include_str!("../../../assets/icons/power.svg")),
+    ("search", include_str!("../../../assets/icons/search.svg")),
+    ("settings", include_str!("../../../assets/icons/settings.svg")),
+    ("clock", include_str!("../../../assets/icons/clock.svg")),
+    ("user", include_str!("../../../assets/icons/user.svg")),
+];
+const MARK: &str = include_str!("../../../assets/mark/bamboo.svg");
+
+fn alpha(img: &phai_icon::draw::Image) -> Vec<u8> {
+    img.rgba.chunks_exact(4).map(|p| p[3]).collect()
+}
+
+/// Phai's icons as masks: 24 px, the bamboo mark 32 px.
+pub fn icons() -> Icons {
+    let mut m = Icons::new();
+    for (name, svg) in ICONS {
+        if let Ok(i) = phai_icon::read(svg, phai_icon::Kind::Icon) {
+            m.insert(name.into(), (alpha(&phai_icon::draw::draw(&i, 24, 24, (255, 255, 255))), 24, 24));
+            m.insert(format!("{name}-16"), (alpha(&phai_icon::draw::draw(&i, 16, 16, (255, 255, 255))), 16, 16));
+        }
+    }
+    if let Ok(i) = phai_icon::read(MARK, phai_icon::Kind::Mark) {
+        m.insert("mark".into(), (alpha(&phai_icon::draw::draw(&i, 32, 32, (255, 255, 255))), 32, 32));
+        m.insert("mark-18".into(), (alpha(&phai_icon::draw::draw(&i, 18, 18, (255, 255, 255))), 18, 18));
+    }
+    m
+}
+
+/// Everything to draw with, for a screen of `w` x `h`.
+pub fn look(w: usize, h: usize) -> Look {
+    let f = |b: &[u8]| Font::parse(b.to_vec()).expect("a built-in font");
+    let wallpaper = bamboo::grove(w, h, 0x5EED_0B5);
+    let frosted = canvas::blur(&wallpaper, w, h, 14);
+    Look { regular: vec![f(NOTO), f(PLEX)], bold: vec![f(NOTO_BOLD), f(PLEX_BOLD)], cache: Default::default(), cache_bold: Default::default(), icons: icons(), wallpaper, frosted, layouts: Default::default() }
+}
