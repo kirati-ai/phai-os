@@ -40,6 +40,10 @@ name = "phai-discover"
 version = "0.1.0"
 
 [[package]]
+name = "phai-gzip"
+version = "0.1.0"
+
+[[package]]
 name = "phai-http"
 version = "0.1.0"
 

@@ -1,0 +1,10 @@
+[package]
+name = "phai-gzip"
+description = "DEFLATE (RFC 1951) and gzip (RFC 1952): inflate every block type, deflate with LZ77 and the fixed codes"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
