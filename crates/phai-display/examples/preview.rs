@@ -58,6 +58,12 @@ fn main() {
         done: 9,
         total: 17,
         error: vec!["phai-install: mkfs.ext4 ended with exit status: 1".into()],
+        full_name: "รุ่ง กิตติคุณ".into(),
+        login: "rung".into(),
+        password: "ไผ่1234".into(),
+        again: "ไผ่12".into(),
+        field: 3,
+        note: "รหัสผ่านสองช่องไม่ตรงกัน".into(),
     };
     let mut scene = scene;
     if page.is_some() {

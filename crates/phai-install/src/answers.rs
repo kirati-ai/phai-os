@@ -11,6 +11,12 @@
 //! | `timezone` | a zone of the tz database | `Asia/Bangkok` |
 //! | `boot` | `auto` (as the machine started), `bios` or `uefi` | `auto` |
 //! | `ssh_key` | one OpenSSH public key for root | none |
+//! | `user` | the person's login name: a-z first, then a-z, 0-9, `-`, `_`; 1-32 characters | none (Server) |
+//! | `full_name` | the person's name as people write it, Thai welcome; no `:` | the login name |
+//! | `password` | the person's password **as a `$6$` hash** (SHA-512 crypt), never the password itself | locked |
+//!
+//! The Desktop's installer always gives `user` and `password`: programs run as that person, not
+//! as root (desktop/docs/blueprint.md 3).
 
 /// Answers that passed every check.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,6 +26,16 @@ pub struct Answers {
     pub timezone: String,
     pub boot: Boot,
     pub ssh_key: Option<String>,
+    pub user: Option<User>,
+}
+
+/// The person who uses the machine: an account of their own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct User {
+    pub name: String,
+    pub full_name: String,
+    /// A `$6$` hash for /etc/shadow, or None: the account has no password that logs in.
+    pub password: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,7 +62,36 @@ impl std::fmt::Display for Problem {
     }
 }
 
-const KEYS: [&str; 6] = ["disk", "erase", "hostname", "timezone", "boot", "ssh_key"];
+const KEYS: [&str; 9] = ["disk", "erase", "hostname", "timezone", "boot", "ssh_key", "user", "full_name", "password"];
+
+/// Names Alpine's own accounts and groups have (alpine-baselayout), which a person's may not take.
+const TAKEN: [&str; 36] = ["root", "bin", "daemon", "adm", "lp", "sync", "shutdown", "halt", "mail", "news", "uucp", "cron", "ftp", "sshd", "games", "ntp", "guest", "nobody", "chrony", "messagebus", "sys", "tty", "disk", "kmem", "wheel", "floppy", "audio", "cdrom", "dialout", "tape", "video", "netdev", "kvm", "input", "users", "shadow"];
+
+/// A login name (POSIX's portable user names, lowercase only): a letter first, then letters,
+/// digits, `-` or `_`, 1-32 characters, and not one of the system's own.
+pub fn user_ok(u: &str) -> bool {
+    (1..=32).contains(&u.len()) && u.starts_with(|c: char| c.is_ascii_lowercase()) && u.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_') && !TAKEN.contains(&u)
+}
+
+/// A name for /etc/passwd's comment field: up to 64 characters, no `:`, `,` or control characters.
+pub fn full_name_ok(n: &str) -> bool {
+    (1..=64).contains(&n.chars().count()) && !n.chars().any(|c| c == ':' || c == ',' || c.is_control())
+}
+
+/// A SHA-512 crypt hash as /etc/shadow keeps it: `$6$[rounds=N$]SALT$HASH`, crypt's alphabet.
+pub fn password_hash_ok(h: &str) -> bool {
+    let Some(rest) = h.strip_prefix("$6$") else { return false };
+    let rest = match rest.strip_prefix("rounds=") {
+        Some(r) => match r.split_once('$') {
+            Some((n, r)) if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) => r,
+            _ => return false,
+        },
+        None => rest,
+    };
+    let Some((salt, hash)) = rest.split_once('$') else { return false };
+    let abc = |c: char| c.is_ascii_alphanumeric() || c == '.' || c == '/';
+    (1..=16).contains(&salt.len()) && salt.chars().all(abc) && hash.len() == 86 && hash.chars().all(abc)
+}
 
 /// A disk name the installer accepts: a whole disk under /dev, never a partition.
 fn whole_disk(d: &str) -> bool {
@@ -151,8 +196,41 @@ pub fn parse(text: &str) -> Result<Answers, Vec<Problem>> {
         }
         Some((k, _)) => Some(k.to_string()),
     };
+    let user = match get("user") {
+        None => {
+            for k in ["full_name", "password"] {
+                if let Some((_, n)) = get(k) {
+                    problems.push(Problem { line: n, message: format!("{k} belongs to a user: give user too") });
+                }
+            }
+            None
+        }
+        Some((u, n)) if !user_ok(u) => {
+            problems.push(Problem { line: n, message: format!("{u:?} is not a login name (a-z first, then a-z, 0-9, - or _; 1-32; not a system name)") });
+            None
+        }
+        Some((u, _)) => {
+            let full_name = match get("full_name") {
+                None => u.to_string(),
+                Some((f, n)) if !full_name_ok(f) => {
+                    problems.push(Problem { line: n, message: "full_name is 1-64 characters without : or ,".into() });
+                    String::new()
+                }
+                Some((f, _)) => f.to_string(),
+            };
+            let password = match get("password") {
+                None => None,
+                Some((h, n)) if !password_hash_ok(h) => {
+                    problems.push(Problem { line: n, message: "password must be a $6$ hash (SHA-512 crypt), never the password itself".into() });
+                    None
+                }
+                Some((h, _)) => Some(h.to_string()),
+            };
+            Some(User { name: u.to_string(), full_name, password })
+        }
+    };
     if problems.is_empty() {
-        Ok(Answers { disk, hostname, timezone, boot, ssh_key })
+        Ok(Answers { disk, hostname, timezone, boot, ssh_key, user })
     } else {
         Err(problems)
     }
@@ -165,7 +243,7 @@ mod tests {
     #[test]
     fn the_least_and_the_most() {
         let a = parse("disk = /dev/sda\nerase = yes\n").unwrap();
-        assert_eq!(a, Answers { disk: "/dev/sda".into(), hostname: "phai".into(), timezone: "Asia/Bangkok".into(), boot: Boot::Auto, ssh_key: None });
+        assert_eq!(a, Answers { disk: "/dev/sda".into(), hostname: "phai".into(), timezone: "Asia/Bangkok".into(), boot: Boot::Auto, ssh_key: None, user: None });
         let a = parse("# office server\ndisk=/dev/nvme0n1\nerase=yes\nhostname = office-1\ntimezone = UTC\nboot = uefi\nssh_key = ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIabc root@x\n").unwrap();
         assert_eq!((a.disk.as_str(), a.hostname.as_str(), a.timezone.as_str(), a.boot), ("/dev/nvme0n1", "office-1", "UTC", Boot::Uefi));
         assert!(a.ssh_key.unwrap().starts_with("ssh-ed25519 "));
@@ -193,7 +271,7 @@ mod tests {
         let p = parse("disk = /dev/sda1\nerase = yes\nhostname = -bad\ntimezone = ../etc/passwd\nboot = floppy\nssh_key = hello\ncolour = red\nnot a pair\nerase = yes\n").unwrap_err();
         let lines: Vec<usize> = p.iter().map(|x| x.line).collect();
         assert_eq!(lines, [7, 8, 9, 1, 3, 4, 5, 6], "{p:?}");
-        assert_eq!(p[0].to_string(), "line 7: no key \"colour\" (keys: disk, erase, hostname, timezone, boot, ssh_key)");
+        assert_eq!(p[0].to_string(), "line 7: no key \"colour\" (keys: disk, erase, hostname, timezone, boot, ssh_key, user, full_name, password)");
         assert_eq!(p[2].to_string(), "line 9: erase is given twice");
     }
 
@@ -203,5 +281,25 @@ mod tests {
         assert!(!hostname_ok("") && !hostname_ok(&"x".repeat(64)) && !hostname_ok("a_b") && !hostname_ok("a.b") && !hostname_ok("ไผ่"));
         assert!(timezone_ok("Asia/Bangkok") && timezone_ok("America/Argentina/Buenos_Aires") && timezone_ok("Etc/GMT+7") && timezone_ok("UTC"));
         assert!(!timezone_ok("Bangkok") && !timezone_ok("Asia/../x") && !timezone_ok("Asia//Bangkok") && !timezone_ok("Asia/Bang kok"));
+    }
+
+    #[test]
+    fn the_person_and_their_password_hash() {
+        let h = "$6$saltstring$svn8UoSVapNtMuq1ukKS4tPQd8iKwSMHWjl/O817G3uBnIFNjnQJuesI68u4OTLiBFdcbYEdFCoEOfaS35inz1";
+        let a = parse(&format!("disk = /dev/sda\nerase = yes\nuser = rung\nfull_name = รุ่ง กิตติคุณ\npassword = {h}\n")).unwrap();
+        assert_eq!(a.user, Some(User { name: "rung".into(), full_name: "รุ่ง กิตติคุณ".into(), password: Some(h.into()) }));
+        let a = parse("disk = /dev/sda\nerase = yes\nuser = som-o_2\n").unwrap();
+        assert_eq!(a.user, Some(User { name: "som-o_2".into(), full_name: "som-o_2".into(), password: None }));
+        // a password itself is refused, so it is never written down by mistake
+        let p = parse("disk = /dev/sda\nerase = yes\nuser = rung\npassword = secret123\n").unwrap_err();
+        assert!(p[0].message.contains("$6$ hash"), "{p:?}");
+        for bad in ["Rung", "1rung", "root", "wheel", "audio", "ru ng", "รุ่ง", ""] {
+            assert!(!user_ok(bad), "{bad}");
+        }
+        assert!(!full_name_ok("a:b") && !full_name_ok("a,b") && !full_name_ok(&"ก".repeat(65)));
+        assert!(password_hash_ok("$6$rounds=10000$saltstringsaltst$OW1/O6BYHV6BcXZu8QVeXbDWra3Oeqh0sbHbbMCVNSnCM/UrjmM0Dp8vOuZeHBy/YTBmSK6H9qs/y3RnOaw5v."));
+        assert!(!password_hash_ok("$6$salt$short") && !password_hash_ok("$1$abc$def") && !password_hash_ok(&h.replace('n', ":")));
+        let p = parse("disk = /dev/sda\nerase = yes\nfull_name = x\n").unwrap_err();
+        assert!(p[0].message.contains("give user too"));
     }
 }

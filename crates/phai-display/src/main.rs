@@ -18,6 +18,7 @@ fn main() {
 
 #[cfg(unix)]
 mod desk {
+    use phai_display::account::{self, Account};
     use phai_display::canvas::{Canvas, Rect};
     use phai_display::shell::{self, Ctl, Look, Part, Scene, Set, Settings, Setup, When, WinView, APPS, BOTTOM, DESK_ICONS, MENUBAR_H, SETTINGS_H, SETTINGS_W, SETUP_H, SETUP_W, SHOWCASE_H, SHOWCASE_W, TITLE_H};
     use phai_input::evdev::{self, Device, Kind, ABS_X, ABS_Y, EV_ABS, EV_KEY, EV_REL, EV_SYN, REL_WHEEL, REL_X, REL_Y};
@@ -178,6 +179,62 @@ mod desk {
         settings: Settings,
         /// The install running: its lines as they come, and the program.
         setup_run: Option<(std::sync::mpsc::Receiver<String>, Child)>,
+        /// The person programs run as (None: root, as before there were accounts).
+        person: Option<Account>,
+    }
+
+    extern "C" {
+        fn setgroups(n: usize, list: *const u32) -> i32;
+        fn setgid(gid: u32) -> i32;
+        fn setuid(uid: u32) -> i32;
+    }
+
+    /// The person of this desktop: the one the installer named, or on the live CD its own "phai"
+    /// (made now, with no password).
+    fn person(live: bool) -> Option<Account> {
+        let read = |name: &str| {
+            let passwd = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
+            let group = std::fs::read_to_string("/etc/group").unwrap_or_default();
+            account::find(&passwd, &group, name)
+        };
+        let named = std::fs::read_to_string(account::DESKTOP_USER).unwrap_or_default().trim().to_string();
+        if !named.is_empty() {
+            return read(&named);
+        }
+        if !live {
+            return None;
+        }
+        if read(account::LIVE_USER).is_none() {
+            let ok = std::process::Command::new("adduser").args(["-D", "-g", account::LIVE_FULL_NAME, "-s", "/bin/sh", account::LIVE_USER]).status().is_ok_and(|s| s.success());
+            if !ok {
+                eprintln!("phai-display: could not make the live CD's person");
+                return None;
+            }
+            for g in ["audio", "video", "netdev", "cdrom"] {
+                let _ = std::process::Command::new("addgroup").args([account::LIVE_USER, g]).status();
+            }
+        }
+        let _ = std::fs::write(account::DESKTOP_USER, format!("{}\n", account::LIVE_USER));
+        read(account::LIVE_USER)
+    }
+
+    /// The person's runtime directory with the Wayland socket in it (a link to phai-display's,
+    /// which they may now use and no one else but root).
+    fn prepare_runtime(a: &Account, runtime: &str, sock: &str) {
+        use std::os::unix::fs::{chown, PermissionsExt};
+        let _ = std::fs::set_permissions(runtime, std::fs::Permissions::from_mode(0o711));
+        let _ = chown(sock, Some(a.uid), Some(a.gid));
+        let _ = std::fs::set_permissions(sock, std::fs::Permissions::from_mode(0o600));
+        let rt = a.runtime();
+        let _ = std::fs::create_dir_all("/run/user");
+        let _ = std::fs::create_dir_all(&rt);
+        let _ = chown(&rt, Some(a.uid), Some(a.gid));
+        let _ = std::fs::set_permissions(&rt, std::fs::Permissions::from_mode(0o700));
+        let link = format!("{rt}/wayland-0");
+        let _ = std::fs::remove_file(&link);
+        if let Err(e) = std::os::unix::fs::symlink(sock, &link) {
+            eprintln!("phai-display: {link}: {e}");
+        }
     }
 
     fn now_unix() -> i64 {
@@ -256,11 +313,21 @@ mod desk {
             live: false,
             settings: Settings::parse(&std::fs::read_to_string(SETTINGS_FILE).unwrap_or_default()),
             setup_run: None,
+            person: None,
         };
         d.scan_devices();
         // the live CD of the Desktop opens its installer by itself
         let live = std::path::Path::new("/media/cdrom/apks").exists() && !std::path::Path::new("/etc/phai/installed").exists();
         d.live = live;
+        d.person = person(live);
+        match &d.person {
+            Some(a) => {
+                prepare_runtime(a, &d.runtime, &sock);
+                eprintln!("phai-display: programs run as {} ({})", a.name, a.uid);
+                d.start_session();
+            }
+            None => eprintln!("phai-display: no person named in {}: programs run as root", account::DESKTOP_USER),
+        }
         if d.settings.thai_layout == 1 {
             d.apply_layout(1);
         }
@@ -385,7 +452,7 @@ mod desk {
                 // and no download prompts for Mono or Gecko
                 let graphics = if self.settings.wine_wayland { "wayland" } else { "x11" };
                 let script = format!("wine reg add 'HKCU\\Software\\Wine\\Drivers' /v Graphics /d {graphics} /f >/dev/null 2>&1; exec {cmd}");
-                match std::process::Command::new("sh").args(["-c", &script]).env("WAYLAND_DISPLAY", "wayland-0").env("XDG_RUNTIME_DIR", &self.runtime).env("WINEDLLOVERRIDES", "mscoree,mshtml=").env("WINEDEBUG", "-all").env_remove("DISPLAY").spawn() {
+                match self.command("sh").args(["-c", &script]).env("WINEDLLOVERRIDES", "mscoree,mshtml=").env("WINEDEBUG", "-all").spawn() {
                     Ok(c) => self.children.push(c),
                     Err(e) => eprintln!("phai-display: {cmd}: {e}"),
                 }
@@ -402,10 +469,7 @@ mod desk {
             }
             let mut parts = cmd.split_whitespace();
             let Some(prog) = parts.next() else { return };
-            // every program in Phai's look: dark, Thai fonts, on Phai's own screen (etc/xdg/gtk-*/,
-            // etc/fonts/conf.d/60-phai.conf on the CD)
-            let look = [("GTK_THEME", "Adwaita:dark"), ("ADW_DEBUG_COLOR_SCHEME", "prefer-dark"), ("MOZ_ENABLE_WAYLAND", "1"), ("QT_QPA_PLATFORM", "wayland"), ("SAL_USE_VCLPLUGIN", "gtk3"), ("GDK_BACKEND", "wayland"), ("HOME", "/root"), ("XDG_CONFIG_HOME", "/root/.config")];
-            match std::process::Command::new(prog).args(parts).envs(look).env("WAYLAND_DISPLAY", "wayland-0").env("XDG_RUNTIME_DIR", &self.runtime).env_remove("DISPLAY").spawn() {
+            match self.command(prog).args(parts).spawn() {
                 Ok(c) => {
                     eprintln!("phai-display: started {cmd} ({})", c.id());
                     self.children.push(c);
@@ -418,6 +482,63 @@ mod desk {
                     } else {
                         self.toast(format!("เปิด {prog} ไม่ได้"));
                     }
+                }
+            }
+        }
+
+        /// A program as the person starts it: as them (their groups, then their gid and uid, so it
+        /// cannot become root again), in their home, in Phai's look, on Phai's screen.
+        fn command(&self, prog: &str) -> std::process::Command {
+            use std::os::unix::process::CommandExt;
+            let mut c = std::process::Command::new(prog);
+            // every program in Phai's look: dark, Thai fonts, on Phai's own screen (etc/xdg/gtk-*/,
+            // ~/.config from etc/skel, etc/fonts/conf.d/60-phai.conf on the CD)
+            let look = [("GTK_THEME", "Adwaita:dark"), ("ADW_DEBUG_COLOR_SCHEME", "prefer-dark"), ("MOZ_ENABLE_WAYLAND", "1"), ("QT_QPA_PLATFORM", "wayland"), ("SAL_USE_VCLPLUGIN", "gtk3"), ("GDK_BACKEND", "wayland"), ("LANG", "th_TH.UTF-8"), ("WAYLAND_DISPLAY", "wayland-0")];
+            c.envs(look).env_remove("DISPLAY");
+            match &self.person {
+                Some(a) => {
+                    c.envs(a.env()).current_dir(&a.home);
+                    let (uid, gid, groups) = (a.uid, a.gid, a.groups.clone());
+                    // SAFETY: between fork and exec only these three calls run, each async-signal-safe
+                    unsafe {
+                        c.pre_exec(move || {
+                            if setgroups(groups.len(), groups.as_ptr()) != 0 || setgid(gid) != 0 || setuid(uid) != 0 {
+                                return Err(std::io::Error::last_os_error());
+                            }
+                            Ok(())
+                        });
+                    }
+                }
+                None => {
+                    c.env("HOME", "/root").env("XDG_CONFIG_HOME", "/root/.config").env("XDG_RUNTIME_DIR", &self.runtime);
+                }
+            }
+            c
+        }
+
+        /// The person's session: their own message bus (D-Bus) and sound (PipeWire, WirePlumber,
+        /// the PulseAudio side for older programs), each only where it is installed.
+        fn start_session(&mut self) {
+            let Some(a) = &self.person else { return };
+            let bus = format!("--address=unix:path={}/bus", a.runtime());
+            let parts: [(&str, Vec<&str>); 4] = [
+                ("/usr/bin/dbus-daemon", vec!["--session", &bus, "--nofork", "--nopidfile"]),
+                ("/usr/bin/pipewire", vec![]),
+                ("/usr/bin/wireplumber", vec![]),
+                ("/usr/bin/pipewire-pulse", vec![]),
+            ];
+            for (n, (prog, args)) in parts.into_iter().enumerate() {
+                if !std::path::Path::new(prog).exists() {
+                    continue;
+                }
+                // each after the one before has had a moment to open its socket
+                let script = format!("sleep {}; exec {prog} {}", n, args.join(" "));
+                match self.command("sh").args(["-c", &script]).spawn() {
+                    Ok(c) => {
+                        eprintln!("phai-display: session: {prog} ({})", c.id());
+                        self.children.push(c);
+                    }
+                    Err(e) => eprintln!("phai-display: session: {prog}: {e}"),
                 }
             }
         }
@@ -493,16 +614,47 @@ mod desk {
             match ctl {
                 Ctl::Disk(i) => self.setup.chosen = Some(i),
                 Ctl::Agree => self.setup.agreed = !self.setup.agreed,
+                Ctl::Next => {
+                    if self.setup.chosen.is_some() && self.setup.agreed {
+                        self.setup.page = 4;
+                        self.setup.field = 0;
+                        self.setup.note.clear();
+                    }
+                }
+                Ctl::Back => self.setup.page = 0,
+                Ctl::Field(i) => self.setup.field = i,
                 Ctl::Again => self.open_setup(),
                 Ctl::Restart => {
                     let _ = std::process::Command::new("reboot").spawn();
                 }
                 Ctl::Start => {
                     let (Some(i), true) = (self.setup.chosen, self.setup.agreed) else { return };
+                    if let Some((field, why)) = self.setup.person_problem() {
+                        self.setup.field = field;
+                        self.setup.note = why.into();
+                        self.full = true;
+                        return;
+                    }
                     let disk = self.setup.disks[i].0.clone();
-                    let answers = format!("# written by the installer window (phai-display)\ndisk = {disk}\nerase = yes\nhostname = phai-desktop\ntimezone = Asia/Bangkok\n");
+                    // only the password's hash is written down (SHA-512 crypt, a random salt)
+                    let mut rnd = [0u8; 16];
+                    let _ = std::fs::File::open("/dev/urandom").and_then(|mut f| std::io::Read::read_exact(&mut f, &mut rnd));
+                    let salt = phai_crypto::shacrypt::salt(&rnd);
+                    let hash = phai_crypto::shacrypt::sha512_crypt(self.setup.password.as_bytes(), salt.as_bytes(), None);
+                    self.setup.forget_password();
+                    let answers = format!(
+                        "# written by the installer window (phai-display)\ndisk = {disk}\nerase = yes\nhostname = phai-desktop\ntimezone = Asia/Bangkok\nuser = {}\nfull_name = {}\npassword = {hash}\n",
+                        self.setup.login,
+                        self.setup.full_name.trim()
+                    );
                     let path = "/tmp/phai-answers";
-                    if let Err(e) = std::fs::write(path, answers) {
+                    let written = {
+                        use std::io::Write;
+                        use std::os::unix::fs::OpenOptionsExt;
+                        let _ = std::fs::remove_file(path);
+                        std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path).and_then(|mut f| f.write_all(answers.as_bytes()))
+                    };
+                    if let Err(e) = written {
                         self.setup.page = 3;
                         self.setup.error = vec![format!("{path}: {e}")];
                         return;
@@ -534,6 +686,47 @@ mod desk {
                         }
                     }
                 }
+            }
+            self.full = true;
+        }
+
+        /// Typing on the installer's person page: Tab, the arrows and Enter go between the fields,
+        /// Enter on the last one installs, Esc goes back. The login name takes only what it may hold.
+        fn person_key(&mut self, press: Option<Press>) {
+            let s = &mut self.setup;
+            let n = shell::PERSON_FIELDS.len();
+            match press {
+                Some(Press::Char(c)) => {
+                    let f = s.field;
+                    let c = if f == 1 { c.to_ascii_lowercase() } else { c };
+                    let ok = match f {
+                        1 => (c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_') && s.login.len() < 32,
+                        0 => !c.is_control() && s.full_name.chars().count() < 64,
+                        _ => !c.is_control() && s.field_text(f).chars().count() < 128,
+                    };
+                    if ok {
+                        s.field_text(f).push(c);
+                        s.note.clear();
+                    }
+                }
+                Some(Press::Key(phai_input::KEY_BACKSPACE)) => {
+                    let t = s.field_text(s.field);
+                    let stops = phai_font::shape::caret_stops(t);
+                    let cut = stops.iter().rev().nth(1).copied().unwrap_or(0);
+                    t.truncate(cut);
+                }
+                Some(Press::Key(phai_input::KEY_TAB)) if self.kb.shift => s.field = (s.field + n - 1) % n,
+                Some(Press::Key(phai_input::KEY_TAB | phai_input::KEY_DOWN)) => s.field = (s.field + 1) % n,
+                Some(Press::Key(phai_input::KEY_UP)) => s.field = s.field.saturating_sub(1),
+                Some(Press::Key(phai_input::KEY_ENTER)) => {
+                    if s.field + 1 < n {
+                        s.field += 1;
+                    } else {
+                        self.setup_click(Ctl::Start);
+                    }
+                }
+                Some(Press::Key(phai_input::KEY_ESC)) => s.page = 0,
+                _ => {}
             }
             self.full = true;
         }
@@ -1350,7 +1543,7 @@ mod desk {
                     (0, phai_input::KEY_DOWN) if n > 0 => Some(Ctl::Disk(self.setup.chosen.map(|c| (c + 1).min(n - 1)).unwrap_or(0))),
                     (0, phai_input::KEY_UP) if n > 0 => Some(Ctl::Disk(self.setup.chosen.map(|c| c.saturating_sub(1)).unwrap_or(0))),
                     (0, phai_input::KEY_SPACE) => Some(Ctl::Agree),
-                    (0, phai_input::KEY_ENTER) => Some(Ctl::Start),
+                    (0, phai_input::KEY_ENTER) => Some(Ctl::Next),
                     (2, phai_input::KEY_ENTER) => Some(Ctl::Restart),
                     (3, phai_input::KEY_ENTER) => Some(Ctl::Again),
                     _ => None,
@@ -1366,6 +1559,10 @@ mod desk {
                 return;
             }
             if code == phai_input::KEY_GRAVE {
+                return;
+            }
+            if pressed && self.menu.is_none() && self.focus == Some((ABOUT, SETUP_WIN)) && self.setup.page == 4 {
+                self.person_key(press);
                 return;
             }
             if let Some((q, sel)) = self.menu.as_mut() {

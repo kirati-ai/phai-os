@@ -1,0 +1,96 @@
+//! The person whose desktop this is: programs run as them, never as root (desktop/docs/blueprint.md
+//! 3; the installer makes the account and names it in /etc/phai/desktop-user). Read from
+//! /etc/passwd and /etc/group as passwd(5) and group(5) lay them out.
+
+/// Where the installer names the person (one login name).
+pub const DESKTOP_USER: &str = "/etc/phai/desktop-user";
+
+/// The live CD's own person, made when the CD starts (no password: nobody logs in as them).
+pub const LIVE_USER: &str = "phai";
+pub const LIVE_FULL_NAME: &str = "ไผ่";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Account {
+    pub name: String,
+    pub full_name: String,
+    pub uid: u32,
+    pub gid: u32,
+    pub home: String,
+    /// Every group they are in, their own first.
+    pub groups: Vec<u32>,
+}
+
+impl Account {
+    /// Their runtime directory (XDG Base Directory: theirs alone, mode 0700).
+    pub fn runtime(&self) -> String {
+        format!("/run/user/{}", self.uid)
+    }
+
+    /// What every program of theirs is given: who they are and where their things live.
+    pub fn env(&self) -> Vec<(String, String)> {
+        let rt = self.runtime();
+        vec![
+            ("HOME".into(), self.home.clone()),
+            ("USER".into(), self.name.clone()),
+            ("LOGNAME".into(), self.name.clone()),
+            ("SHELL".into(), "/bin/sh".into()),
+            ("XDG_RUNTIME_DIR".into(), rt.clone()),
+            ("XDG_CONFIG_HOME".into(), format!("{}/.config", self.home)),
+            ("DBUS_SESSION_BUS_ADDRESS".into(), format!("unix:path={rt}/bus")),
+        ]
+    }
+}
+
+/// `name`'s account from the texts of /etc/passwd and /etc/group; None if there is none, or it is
+/// root's (uid 0), since no program of the desktop runs as root.
+pub fn find(passwd: &str, group: &str, name: &str) -> Option<Account> {
+    let line = passwd.lines().find(|l| l.split(':').next() == Some(name))?;
+    let f: Vec<&str> = line.split(':').collect();
+    if f.len() < 7 {
+        return None;
+    }
+    let (uid, gid) = (f[2].parse::<u32>().ok()?, f[3].parse::<u32>().ok()?);
+    if uid == 0 {
+        return None;
+    }
+    let mut groups = vec![gid];
+    for g in group.lines() {
+        let gf: Vec<&str> = g.split(':').collect();
+        if gf.len() >= 4 && gf[3].split(',').any(|m| m.trim() == name) {
+            if let Ok(n) = gf[2].parse::<u32>() {
+                if !groups.contains(&n) {
+                    groups.push(n);
+                }
+            }
+        }
+    }
+    let full = f[4].split(',').next().unwrap_or("");
+    Some(Account { name: name.into(), full_name: if full.is_empty() { name.into() } else { full.into() }, uid, gid, home: f[5].into(), groups })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PASSWD: &str = "root:x:0:0:root:/root:/bin/sh\nbin:x:1:1:bin:/bin:/sbin/nologin\nrung:x:1000:1000:รุ่ง กิตติคุณ:/home/rung:/bin/sh\nphai:x:1001:1001::/home/phai:/bin/sh\n";
+    const GROUP: &str = "root:x:0:root\nwheel:x:10:root,rung\naudio:x:18:rung\nvideo:x:27:rung,phai\nrung:x:1000:\nphai:x:1001:\n";
+
+    #[test]
+    fn a_person_and_their_groups() {
+        let a = find(PASSWD, GROUP, "rung").unwrap();
+        assert_eq!((a.uid, a.gid, a.home.as_str(), a.full_name.as_str()), (1000, 1000, "/home/rung", "รุ่ง กิตติคุณ"));
+        assert_eq!(a.groups, vec![1000, 10, 18, 27]);
+        assert_eq!(a.runtime(), "/run/user/1000");
+        assert!(a.env().contains(&("XDG_RUNTIME_DIR".into(), "/run/user/1000".into())));
+        assert!(a.env().contains(&("HOME".into(), "/home/rung".into())));
+        let p = find(PASSWD, GROUP, "phai").unwrap();
+        assert_eq!((p.full_name.as_str(), p.groups.clone()), ("phai", vec![1001, 27]));
+    }
+
+    #[test]
+    fn root_and_strangers_are_nobody() {
+        assert_eq!(find(PASSWD, GROUP, "root"), None, "never root");
+        assert_eq!(find(PASSWD, GROUP, "run"), None, "a name is matched whole");
+        assert_eq!(find("broken:x:1000\n", GROUP, "broken"), None);
+    }
+}

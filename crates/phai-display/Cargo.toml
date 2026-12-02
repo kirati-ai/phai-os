@@ -13,3 +13,5 @@ phai-icon = { path = "../phai-icon" }
 phai-input = { path = "../phai-input" }
 phai-wayland = { path = "../phai-wayland" }
 phai-drm = { path = "../phai-drm" }
+phai-crypto = { path = "../phai-crypto" }
+phai-install = { path = "../phai-install" }

@@ -669,7 +669,7 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
 /// The installer window (ด7), in the same glass: what it shows.
 #[derive(Debug, Clone, Default)]
 pub struct Setup {
-    /// 0 choose a disk, 1 installing, 2 done, 3 failed.
+    /// 0 choose a disk, 4 the person, 1 installing, 2 done, 3 failed.
     pub page: u8,
     /// (device, what a person reads).
     pub disks: Vec<(String, String)>,
@@ -679,6 +679,60 @@ pub struct Setup {
     pub done: usize,
     pub total: usize,
     pub error: Vec<String>,
+    /// The person's account (page 4): their name, login name, password twice (in memory only
+    /// until the install starts; only its hash is written), the field typed into, what is wrong.
+    pub full_name: String,
+    pub login: String,
+    pub password: String,
+    pub again: String,
+    pub field: usize,
+    pub note: String,
+}
+
+/// The fields of the person's page, in order.
+pub const PERSON_FIELDS: [(&str, &str); 4] = [
+    ("ชื่อ", "ชื่อที่จะแสดง เขียนภาษาไทยได้"),
+    ("ชื่อเข้าระบบ", "ภาษาอังกฤษตัวเล็ก เช่น somchai"),
+    ("รหัสผ่าน", "อย่างน้อย 4 ตัว"),
+    ("รหัสผ่านอีกครั้ง", "ให้ตรงกับช่องบน"),
+];
+
+impl Setup {
+    /// The text of field `i` of the person's page.
+    pub fn field_text(&mut self, i: usize) -> &mut String {
+        match i {
+            0 => &mut self.full_name,
+            1 => &mut self.login,
+            2 => &mut self.password,
+            _ => &mut self.again,
+        }
+    }
+
+    /// What is wrong with the person's page, in Thai, with the field to go back to; None: ready.
+    pub fn person_problem(&self) -> Option<(usize, &'static str)> {
+        if self.full_name.trim().is_empty() {
+            return Some((0, "ใส่ชื่อก่อน"));
+        }
+        if !phai_install::answers::full_name_ok(self.full_name.trim()) {
+            return Some((0, "ชื่อยาวไม่เกิน 64 ตัว และไม่มี : หรือ ,"));
+        }
+        if !phai_install::answers::user_ok(&self.login) {
+            return Some((1, "ชื่อเข้าระบบ: ภาษาอังกฤษตัวเล็ก ขึ้นต้นด้วยตัวอักษร (ไม่ใช่ root หรือชื่อของระบบ)"));
+        }
+        if self.password.chars().count() < 4 {
+            return Some((2, "รหัสผ่านอย่างน้อย 4 ตัว"));
+        }
+        if self.password != self.again {
+            return Some((3, "รหัสผ่านสองช่องไม่ตรงกัน"));
+        }
+        None
+    }
+
+    /// Lets go of the password (after its hash is made, or when the install starts over).
+    pub fn forget_password(&mut self) {
+        self.password = String::new();
+        self.again = String::new();
+    }
 }
 
 /// What a click in the installer means.
@@ -689,6 +743,12 @@ pub enum Ctl {
     Start,
     Restart,
     Again,
+    /// From the disk to the person's page.
+    Next,
+    /// Back to the disk.
+    Back,
+    /// A field of the person's page.
+    Field(usize),
 }
 
 pub const SETUP_W: i32 = 560;
@@ -701,6 +761,12 @@ pub fn setup_controls(r: Rect, s: &Setup) -> Vec<(Rect, Ctl)> {
         0 => {
             let mut v: Vec<(Rect, Ctl)> = (0..s.disks.len().min(4)).map(|i| (Rect::new(r.x + 20, r.y + 116 + i as i32 * 38, r.w - 40, 34), Ctl::Disk(i))).collect();
             v.push((Rect::new(r.x + 20, r.bottom() - 98, r.w - 40, 30), Ctl::Agree));
+            v.push((button, Ctl::Next));
+            v
+        }
+        4 => {
+            let mut v: Vec<(Rect, Ctl)> = (0..PERSON_FIELDS.len()).map(|i| (Rect::new(r.x + 170, r.y + 92 + i as i32 * 44, r.w - 194, 34), Ctl::Field(i))).collect();
+            v.push((Rect::new(r.x + 20, r.bottom() - 54, 120, 34), Ctl::Back));
             v.push((button, Ctl::Start));
             v
         }
@@ -753,9 +819,60 @@ fn draw_setup(c: &mut Canvas, look: &mut Look, r: Rect, s: &Setup) {
                         }
                         text(c, look, "ลบทุกอย่างบนดิสก์ที่เลือก ข้อมูลเดิมจะหายหมด", 14.0, b.x + 30, b.y + 21, (251, 205, 120), false);
                     }
-                    Ctl::Start => button(c, look, *b, "ติดตั้ง", s.chosen.is_some() && s.agreed),
+                    Ctl::Next => button(c, look, *b, "ถัดไป", s.chosen.is_some() && s.agreed),
                     _ => {}
                 }
+            }
+        }
+        4 => {
+            icon(c, look, "user", r.x + 22, r.y + 20, EMERALD);
+            text(c, look, "ผู้ใช้เครื่องนี้", 20.0, r.x + 56, r.y + 40, TEXT, true);
+            text(c, look, "โปรแกรมทั้งหมดทำงานในชื่อนี้ ไม่ใช่ผู้ดูแลระบบ (root)", 13.0, r.x + 56, r.y + 64, DIM, false);
+            for (b, k) in &ctl {
+                match k {
+                    Ctl::Field(i) => {
+                        let on = s.field == *i;
+                        text(c, look, PERSON_FIELDS[*i].0, 14.0, r.x + 24, b.y + 22, if on { TEXT } else { DIM }, on);
+                        c.round(*b, 9.0, |_, _, d| if d > -1.4 { if on { rgba(52, 211, 153, 220) } else { rgba(150, 255, 200, 50) } } else { rgba(0, 0, 0, 110) });
+                        let raw = match i {
+                            0 => s.full_name.clone(),
+                            1 => s.login.clone(),
+                            _ => String::new(),
+                        };
+                        // a password is drawn as dots, one a letter (no font needed)
+                        let dots = match i {
+                            2 => s.password.chars().count(),
+                            3 => s.again.chars().count(),
+                            _ => 0,
+                        }
+                        .min(((b.w - 30) / 12) as usize) as i32;
+                        let tx = b.x + 12;
+                        let end = if dots > 0 {
+                            for k in 0..dots {
+                                c.round(Rect::new(tx + k * 12, b.y + 13, 8, 8), 4.0, |_, _, _| rgba(232, 255, 243, 235));
+                            }
+                            (tx + dots * 12) as f32
+                        } else if raw.is_empty() {
+                            if !on {
+                                text(c, look, PERSON_FIELDS[*i].1, 13.0, tx, b.y + 22, (95, 140, 118), false);
+                            }
+                            tx as f32
+                        } else {
+                            let t = fit(look, &raw, 14.0, false, (b.w - 28) as f32);
+                            tx as f32 + text(c, look, &t, 14.0, tx, b.y + 22, TEXT, false)
+                        };
+                        if on {
+                            c.fill(Rect::new(end as i32 + 2, b.y + 8, 2, 19), rgba(52, 211, 153, 255));
+                        }
+                    }
+                    Ctl::Back => button(c, look, *b, "ย้อนกลับ", true),
+                    Ctl::Start => button(c, look, *b, "ติดตั้ง", s.person_problem().is_none()),
+                    _ => {}
+                }
+            }
+            if !s.note.is_empty() {
+                let t = fit(look, &s.note, 13.0, false, (r.w - 48) as f32);
+                text(c, look, &t, 13.0, r.x + 24, r.y + 92 + 4 * 44 + 6, (251, 205, 120), false);
             }
         }
         1 => {
@@ -1078,6 +1195,33 @@ mod tests {
         assert_eq!(part(c, button(c, 2).x + 6, b.y + 6), Some(Part::Minimize));
         assert_eq!(part(c, 498, 398), Some(Part::Grip));
         assert_eq!(part(c, 50, 50), None);
+    }
+
+    /// The installer's person page: every field and button inside the window, and what is wrong
+    /// named in Thai with the field to go back to, until it is all right.
+    #[test]
+    fn the_persons_page() {
+        let r = Rect::new(100, 100, SETUP_W, SETUP_H - 30);
+        let mut s = Setup { page: 4, ..Setup::default() };
+        let ctl = setup_controls(r, &s);
+        assert_eq!(ctl.len(), 6);
+        assert!(ctl.iter().all(|(b, _)| b.x >= r.x && b.right() <= r.right() && b.y >= r.y && b.bottom() <= r.bottom()), "{ctl:?}");
+        assert_eq!(s.person_problem().map(|p| p.0), Some(0));
+        s.full_name = "สมชาย ใจดี".into();
+        assert_eq!(s.person_problem().map(|p| p.0), Some(1));
+        s.login = "root".into();
+        assert_eq!(s.person_problem().map(|p| p.0), Some(1), "never root");
+        s.login = "somchai".into();
+        assert_eq!(s.person_problem().map(|p| p.0), Some(2));
+        s.password = "ไผ่ไผ่".into();
+        s.again = "ไผ่".into();
+        assert_eq!(s.person_problem(), Some((3, "รหัสผ่านสองช่องไม่ตรงกัน")));
+        s.again = "ไผ่ไผ่".into();
+        assert_eq!(s.person_problem(), None);
+        s.forget_password();
+        assert!(s.password.is_empty() && s.again.is_empty());
+        // the disk page now leads to the person's page
+        assert!(setup_controls(r, &Setup::default()).iter().any(|(_, k)| *k == Ctl::Next));
     }
 
     #[test]

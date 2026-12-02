@@ -169,6 +169,13 @@ fn install_disk(file: &str) -> ExitCode {
             }
             Step::Services => services(),
             Step::MbrCode => mbr_code(&a.disk),
+            Step::Password(user, hash) => {
+                let path = at("/etc/shadow");
+                std::fs::read_to_string(&path)
+                    .map_err(|e| format!("{path}: {e}"))
+                    .and_then(|t| install::shadow_with(&t, user, hash).ok_or_else(|| format!("{path}: no user {user}")))
+                    .and_then(|t| std::fs::write(&path, t).map_err(|e| format!("{path}: {e}")))
+            }
         };
         if let Err(e) = r {
             eprintln!("phai-install: {e}");

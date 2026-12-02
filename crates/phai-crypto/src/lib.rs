@@ -16,6 +16,7 @@ pub mod ed25519;
 pub mod mac;
 pub mod rsa;
 pub mod sha512;
+pub mod shacrypt;
 pub mod x25519;
 
 /// SHA-256's constants K (FIPS 180-4, 4.2.2): the first 32 bits of the fractional parts of the

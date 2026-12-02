@@ -1,7 +1,9 @@
 #!/bin/sh
 # Installs Phai Desktop from its CD onto an empty virtual disk and boots the disk (ด7), driving the
-# installer window from the VM's keyboard (Space: agree to erase, Enter: install; the only disk
-# is already picked). Pictures of the screen go to desktop/out/shots/install-*.png. Windows, Git Bash.
+# installer window from the VM's keyboard (Space: agree to erase, Enter: next; the only disk is
+# already picked; then the person: the name ไผ่ทดสอบ typed in Thai, the login name "tester" and
+# the test password "phai-test", for this test VM only). Pictures of the screen go to
+# desktop/out/shots/install-*.png. Windows, Git Bash.
 #
 #   desktop/tools/install-test.sh desktop/out/phai-desktop-0.1.0-x86_64.iso [minutes to wait]
 set -eu
@@ -19,6 +21,20 @@ win() { cygpath -w "$1" 2> /dev/null || echo "$1"; }
 shot() { "$VB" controlvm "$VM" screenshotpng "$(win "$shots/install-$1.png")" && echo "picture: $shots/install-$1.png"; }
 key() { "$VB" controlvm "$VM" keyboardputscancode "$@"; sleep 1; }
 at() { while [ $(( $(date +%s) - start )) -lt "$1" ]; do sleep 2; done; }
+# types US keys (a-z, 0-9, -, ;) with set 1 scan codes
+type() {
+	codes=""
+	for ch in $(echo "$1" | sed 's/./& /g'); do
+		case $ch in
+		a) c=1e ;; b) c=30 ;; c) c=2e ;; d) c=20 ;; e) c=12 ;; f) c=21 ;; g) c=22 ;; h) c=23 ;; i) c=17 ;;
+		j) c=24 ;; k) c=25 ;; l) c=26 ;; m) c=32 ;; n) c=31 ;; o) c=18 ;; p) c=19 ;; q) c=10 ;; r) c=13 ;;
+		s) c=1f ;; t) c=14 ;; u) c=16 ;; v) c=2f ;; w) c=11 ;; x) c=2d ;; y) c=15 ;; z) c=2c ;;
+		-) c=0c ;; ';') c=27 ;; *) continue ;;
+		esac
+		codes="$codes $c $(printf '%x' $((0x$c + 0x80)))"
+	done
+	key $codes
+}
 
 if ! "$VB" showvminfo "$VM" > /dev/null 2>&1; then
 	"$VB" createvm --name "$VM" --ostype Linux_64 --register > /dev/null
@@ -42,9 +58,22 @@ at 100
 "$VB" controlvm "$VM" setvideomodehint 1280 800 32 > /dev/null 2>&1 || true
 sleep 3
 shot 1-opened
-echo ">>> Agree (Space), install (Enter)"
+echo ">>> Agree (Space), next (Enter), the person, install (Enter)"
 key 39 b9
 shot 2-agreed
+key 1c 9c
+# ไผ่ทดสอบ on the Kedmanee keys (w z j m f l v [), Grave to switch to Thai and back
+key 29 a9
+type "wzjmflv"
+key 1a 9a
+key 29 a9
+key 0f 8f
+type "tester"
+key 0f 8f
+type "phai-test"
+key 0f 8f
+type "phai-test"
+shot 2-person
 key 1c 9c
 at 130
 shot 3-installing

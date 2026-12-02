@@ -40,6 +40,11 @@ find "$tmp" -type f -exec chmod 0644 {} +
 chmod 0755 "$tmp"/usr/local/bin/* "$tmp"/etc/init.d/phai-display
 chown -R root:root "$tmp"
 
+# Phai's look for programs (GTK colours, the terminal's) lives in /etc/skel: every new person's
+# home gets it (adduser), and root's too, for a machine where no person is named yet
+mkdir -p "$tmp"/root
+cp -R "$tmp"/etc/skel/.config "$tmp"/root/
+
 # Phai's name (desktop/docs/plan.md ด7); /etc/os-release stays Alpine's
 makefile root:root 0644 "$tmp"/etc/phai-release <<EOF
 NAME="Phai Desktop"

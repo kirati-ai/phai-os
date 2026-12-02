@@ -102,7 +102,7 @@ impl Edition {
     pub fn copies(self) -> Vec<String> {
         let list: &[&str] = match self {
             Edition::Server => &["/usr/local/bin/phai", "/usr/local/bin/phaid", "/usr/local/bin/phai-install", "/etc/phai", "/etc/init.d/phaid", "/etc/local.d/phai.start", "/etc/nftables.d", "/etc/motd", "/etc/network/interfaces", "/etc/phai-release", "/etc/issue", "/etc/ssh/sshd_config", "/etc/conf.d/chronyd", "/etc/periodic/daily/phai-backup"],
-            Edition::Desktop => &["/usr/local/bin/phai", "/usr/local/bin/phai-display", "/usr/local/bin/phai-install", "/etc/phai", "/etc/init.d/phai-display", "/etc/network/interfaces", "/etc/phai-release", "/etc/conf.d/chronyd", "/etc/xdg/gtk-3.0", "/etc/xdg/gtk-4.0", "/etc/fonts/conf.d/60-phai.conf", "/etc/profile.d/phai-look.sh", "/root/.config"],
+            Edition::Desktop => &["/usr/local/bin/phai", "/usr/local/bin/phai-display", "/usr/local/bin/phai-install", "/etc/phai", "/etc/init.d/phai-display", "/etc/network/interfaces", "/etc/phai-release", "/etc/conf.d/chronyd", "/etc/xdg/gtk-3.0", "/etc/xdg/gtk-4.0", "/etc/fonts/conf.d/60-phai.conf", "/etc/profile.d/phai-look.sh", "/root/.config", "/etc/skel"],
         };
         list.iter().map(|x| x.to_string()).collect()
     }
@@ -207,6 +207,31 @@ pub enum Step {
     Services,
     /// syslinux's MBR code (gptmbr.bin) put in the disk's first 440 bytes.
     MbrCode,
+    /// A person's password hash put in the target's /etc/shadow (`shadow_with`): user, hash.
+    Password(String, String),
+}
+
+/// The groups a person's account joins: sound, the screen's devices, the network, CDs, and wheel
+/// (the machine's owners).
+pub const USER_GROUPS: [&str; 5] = ["audio", "video", "netdev", "cdrom", "wheel"];
+
+/// /etc/shadow with `user`'s password field set to `hash` (shadow(5): name:password:...), the
+/// rest of every line kept; None when there is no such user.
+pub fn shadow_with(text: &str, user: &str, hash: &str) -> Option<String> {
+    let mut found = false;
+    let mut out = String::new();
+    for line in text.lines() {
+        let mut f: Vec<&str> = line.split(':').collect();
+        if f.len() >= 2 && f[0] == user {
+            f[1] = hash;
+            found = true;
+            out += &f.join(":");
+        } else {
+            out += line;
+        }
+        out.push('\n');
+    }
+    found.then_some(out)
 }
 
 fn run(args: &[&str]) -> Step {
@@ -254,13 +279,27 @@ pub fn steps_for(arch: Arch, edition: Edition, a: &Answers, version: &str, world
         ("", Step::Write("/etc/mkinitfs/mkinitfs.conf".into(), mkinitfs_conf().into())),
         ("Installing the system from the CD", Step::Run(apk.iter().map(|x| x.to_string()).collect())),
         ("Copying Phai's own files and settings", Step::Copy(edition.copies())),
+    ];
+    if let Some(u) = &a.user {
+        // after the copy: /etc/skel (Phai's look for programs) goes into the new home
+        s.push(("Making the person's own account", run(&["chroot", t, "adduser", "-D", "-g", &u.full_name, "-s", "/bin/sh", &u.name])));
+        for g in USER_GROUPS {
+            s.push(("", run(&["chroot", t, "addgroup", &u.name, g])));
+        }
+        if let Some(h) = &u.password {
+            s.push(("", Step::Password(u.name.clone(), h.clone())));
+        }
+        // the Desktop starts programs as this person (phai-display)
+        s.push(("", Step::Write("/etc/phai/desktop-user".into(), format!("{}\n", u.name))));
+    }
+    s.extend([
         ("Naming the machine and setting its time zone", Step::Write("/etc/hostname".into(), format!("{}\n", a.hostname))),
         ("", Step::Write("/etc/hosts".into(), format!("127.0.0.1\t{h} localhost\n::1\t\tlocalhost\n", h = a.hostname))),
         ("", Step::Write("/etc/timezone".into(), format!("{}\n", a.timezone))),
         ("", run(&["ln", "-sf", &format!("/usr/share/zoneinfo/{}", a.timezone), &format!("{t}/etc/localtime")])),
         ("Writing the file system table", Step::Write("/etc/fstab".into(), fstab(edition))),
         ("Turning on the services", Step::Services),
-    ];
+    ]);
     s.extend(ssh);
     if arch == Arch::X86_64 {
         s.extend([
@@ -369,5 +408,26 @@ erase = yes
         assert!(extlinux_conf("0.1.0", Edition::Desktop).contains("MENU LABEL Phai Desktop 0.1.0"));
         assert!(grub_cfg("0.1.0", Arch::X86_64, Edition::Desktop).contains("menuentry \"Phai Desktop 0.1.0\""));
         assert!(runlevels().contains(&("phai-display", "default")));
+        assert!(copy.contains(&"/etc/skel".to_string()), "Phai's look for the person's home");
+        assert!(!s.iter().any(|(_, x)| matches!(x, Step::Password(..))), "no user given: no account");
+    }
+
+    /// The person's account: made after Phai's files are in (so /etc/skel is), in its groups,
+    /// with the hash only, and named for phai-display.
+    #[test]
+    fn the_persons_account() {
+        let h = "$6$saltstring$svn8UoSVapNtMuq1ukKS4tPQd8iKwSMHWjl/O817G3uBnIFNjnQJuesI68u4OTLiBFdcbYEdFCoEOfaS35inz1";
+        let a = answers::parse(&format!("disk = /dev/sda\nerase = yes\nuser = rung\nfull_name = รุ่ง\npassword = {h}\n")).unwrap();
+        let s = steps_for(Arch::X86_64, Edition::Desktop, &a, "0.1.0", &["alpine-base".to_string()], 1);
+        let at = |f: &dyn Fn(&Step) -> bool| s.iter().position(|(_, x)| f(x)).unwrap();
+        let copy = at(&|x| matches!(x, Step::Copy(_)));
+        let add = at(&|x| matches!(x, Step::Run(v) if v.join(" ") == format!("chroot {TARGET} adduser -D -g รุ่ง -s /bin/sh rung")));
+        let wheel = at(&|x| matches!(x, Step::Run(v) if v.join(" ") == format!("chroot {TARGET} addgroup rung wheel")));
+        let pw = at(&|x| *x == Step::Password("rung".into(), h.into()));
+        let named = at(&|x| *x == Step::Write("/etc/phai/desktop-user".into(), "rung\n".into()));
+        assert!(copy < add && add < wheel && wheel < pw && pw < named);
+        let shadow = "root:*:20000:0:::::\nrung:!:20425:0:99999:7:::\nnobody:!::0:::::\n";
+        assert_eq!(shadow_with(shadow, "rung", h).unwrap(), format!("root:*:20000:0:::::\nrung:{h}:20425:0:99999:7:::\nnobody:!::0:::::\n"));
+        assert_eq!(shadow_with(shadow, "ru", h), None, "a name is matched whole");
     }
 }

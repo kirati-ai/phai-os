@@ -2,6 +2,7 @@
 //! (phai-drm), windows of Wayland programs (phai-wayland), keyboards and mice (phai-input), Thai
 //! text (phai-font), drawn by the CPU in Phai's water-drop glass over a bamboo grove.
 
+pub mod account;
 pub mod bamboo;
 pub mod canvas;
 pub mod shell;
