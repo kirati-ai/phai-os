@@ -68,19 +68,28 @@ iface eth0 inet dhcp
 EOF
 
 mkdir -p "$tmp"/etc/apk
+# What runs from the CD, in RAM: the system, Phai's screen, fonts. Small, so a machine with 2 GB
+# boots it (the whole set filled the RAM of a 1.5 GB test machine: "No space left on device").
 makefile root:root 0644 "$tmp"/etc/apk/world <<EOF
-adwaita-icon-theme
 alpine-base
 chrony
 dbus
 dhcpcd
-firefox
 font-noto
 font-noto-thai
+ifupdown-ng
+tzdata
+EOF
+
+# The programs, installed to the disk by phai-install (they are all on the CD, apks/)
+mkdir -p "$tmp"/etc/phai
+makefile root:root 0644 "$tmp"/etc/phai/desktop-packages <<EOF
+adwaita-icon-theme
+eog
+firefox
 foot
 gnome-calculator
 hicolor-icon-theme
-ifupdown-ng
 libreoffice-calc
 libreoffice-impress
 libreoffice-lang-th
@@ -89,13 +98,11 @@ mousepad
 mpv
 pipewire
 pipewire-pulse
-eog
 thunar
-wireplumber
 thunderbird
-tzdata
 weston-clients
 wine
+wireplumber
 EOF
 
 # Thai time

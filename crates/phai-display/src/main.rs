@@ -405,7 +405,12 @@ mod desk {
                 }
                 Err(e) => {
                     eprintln!("phai-display: {cmd}: {e}");
-                    self.toast(format!("เปิด {prog} ไม่ได้"));
+                    if self.live && e.kind() == std::io::ErrorKind::NotFound {
+                        // the big programs are on the CD but not in its RAM
+                        self.toast("โปรแกรมนี้ใช้ได้หลังติดตั้งลงเครื่อง".into());
+                    } else {
+                        self.toast(format!("เปิด {prog} ไม่ได้"));
+                    }
                 }
             }
         }

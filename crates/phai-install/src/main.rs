@@ -121,7 +121,13 @@ fn install_disk(file: &str) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let world: Vec<String> = std::fs::read_to_string("/etc/apk/world").unwrap_or_default().split_whitespace().map(str::to_string).collect();
+    let mut world: Vec<String> = std::fs::read_to_string("/etc/apk/world").unwrap_or_default().split_whitespace().map(str::to_string).collect();
+    // the Desktop's programs: on the CD, not in its RAM; installed to the disk
+    for p in std::fs::read_to_string("/etc/phai/desktop-packages").unwrap_or_default().split_whitespace() {
+        if !world.iter().any(|w| w == p) {
+            world.push(p.to_string());
+        }
+    }
     let version = env!("CARGO_PKG_VERSION");
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let steps = install::steps(&a, version, &world, now);
