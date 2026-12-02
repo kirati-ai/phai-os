@@ -10,7 +10,7 @@ phai-install - Phai's installer
 
 Usage:
   phai-install check ANSWERS     read an answers file and say what is wrong with it
-  phai-install disk ANSWERS      install Phai Server on the answers' disk, from the CD,
+  phai-install disk ANSWERS      install the CD's edition (Server or Desktop) on the answers' disk, from the CD,
                                  with no network; everything on that disk is lost
   phai-install gpt TARGET        write Phai's partition table on TARGET (a disk image file,
                                  or a whole disk); everything on it is lost
@@ -171,7 +171,7 @@ fn install_disk(file: &str) -> ExitCode {
         }
     }
     let s = started.elapsed().as_secs();
-    println!("Phai Server {version} is on {} ({} min {} s). Take the CD out and restart.", a.disk, s / 60, s % 60);
+    println!("{} {version} is on {} ({} min {} s). Take the CD out and restart.", install::Edition::this().name(), a.disk, s / 60, s % 60);
     ExitCode::SUCCESS
 }
 

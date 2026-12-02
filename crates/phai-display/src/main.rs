@@ -19,7 +19,7 @@ fn main() {
 #[cfg(unix)]
 mod desk {
     use phai_display::canvas::{Canvas, Rect};
-    use phai_display::shell::{self, Look, Part, Scene, When, WinView, APPS, BOTTOM, MENUBAR_H, TITLE_H};
+    use phai_display::shell::{self, Ctl, Look, Part, Scene, Setup, When, WinView, APPS, BOTTOM, MENUBAR_H, SETUP_H, SETUP_W, TITLE_H};
     use phai_input::evdev::{self, Device, Kind, ABS_X, ABS_Y, EV_ABS, EV_KEY, EV_REL, EV_SYN, REL_WHEEL, REL_X, REL_Y};
     use phai_input::{Keyboard, Press};
     use phai_wayland::server::{Ask, Client, Screen as WlScreen};
@@ -76,7 +76,60 @@ mod desk {
         Desktop,
     }
 
+    /// The desktop's own windows: client 0, toplevel 1 (about) and 2 (the installer).
     const ABOUT: u64 = 0;
+    const ABOUT_WIN: u32 = 1;
+    const SETUP_WIN: u32 = 2;
+
+    /// The installer's steps (phai-install's console English) in Thai.
+    fn thai_step(s: &str) -> String {
+        let t = match s {
+            "Getting the installer's tools from the CD" => "เตรียมเครื่องมือจากแผ่น",
+            "Letting go of anything on the disk" => "ปล่อยดิสก์ให้ว่าง",
+            "Writing the partition table" => "เขียนตารางแบ่งดิสก์",
+            "Telling the kernel about it" => "แจ้งระบบเรื่องดิสก์ใหม่",
+            "Making the boot file system (FAT32)" => "สร้างพื้นที่บูต",
+            "Making the system's file system (ext4)" => "สร้างพื้นที่ระบบ",
+            "Mounting them" => "เปิดใช้พื้นที่ใหม่",
+            "Getting the package keys ready" => "เตรียมกุญแจของแพ็กเกจ",
+            "Installing the system from the CD" => "ติดตั้งระบบจากแผ่น (ขั้นนี้นานที่สุด)",
+            "Copying Phai's own files and settings" => "คัดลอกโปรแกรมและค่าของไผ่",
+            "Naming the machine and setting its time zone" => "ตั้งชื่อเครื่องและเวลาไทย",
+            "Writing the file system table" => "เขียนตารางพื้นที่",
+            "Turning on the services" => "เปิดบริการของระบบ",
+            "Installing the BIOS boot loader (syslinux)" => "ติดตั้งตัวบูตแบบ BIOS",
+            "Installing the UEFI boot loader (grub)" => "ติดตั้งตัวบูตแบบ UEFI",
+            "Marking the system as installed" => "บันทึกว่าติดตั้งแล้ว",
+            "Writing everything to the disk" => "เขียนทุกอย่างลงดิสก์",
+            other => other,
+        };
+        t.to_string()
+    }
+
+    /// Disks the installer may take: whole disks of 2 GB or more, none of whose parts is in use.
+    fn disks() -> Vec<(String, String)> {
+        let mounts = std::fs::read_to_string("/proc/mounts").unwrap_or_default();
+        let mut v = Vec::new();
+        let mut names: Vec<String> = std::fs::read_dir("/sys/block").map(|d| d.flatten().filter_map(|e| e.file_name().into_string().ok()).collect()).unwrap_or_default();
+        names.sort();
+        for n in names {
+            let ok = ["sd", "vd", "hd", "xvd", "nvme", "mmcblk"].iter().any(|p| n.starts_with(p)) && !n.contains("boot") && !n.contains("rpmb");
+            if !ok {
+                continue;
+            }
+            let read = |f: &str| std::fs::read_to_string(format!("/sys/block/{n}/{f}")).unwrap_or_default().trim().to_string();
+            let bytes = read("size").parse::<u64>().unwrap_or(0) * 512;
+            if bytes < 2 * 1024 * 1024 * 1024 || mounts.lines().any(|l| l.starts_with(&format!("/dev/{n}"))) {
+                continue;
+            }
+            let model = read("device/model");
+            let gb = bytes as f64 / 1e9;
+            let size = if gb >= 100.0 { format!("{gb:.0} GB") } else { format!("{gb:.1} GB") };
+            let label = if model.is_empty() { format!("/dev/{n} · {size}") } else { format!("/dev/{n} · {size} · {model}") };
+            v.push((format!("/dev/{n}"), label));
+        }
+        v
+    }
 
     struct Desk {
         screen: phai_drm::card::Screen,
@@ -106,6 +159,9 @@ mod desk {
         last_draw: Instant,
         minute: u32,
         quit: bool,
+        setup: Setup,
+        /// The install running: its lines as they come, and the program.
+        setup_run: Option<(std::sync::mpsc::Receiver<String>, Child)>,
     }
 
     fn now_unix() -> i64 {
@@ -179,8 +235,15 @@ mod desk {
             last_draw: Instant::now() - Duration::from_secs(1),
             minute: 99,
             quit: false,
+            setup: Setup::default(),
+            setup_run: None,
         };
         d.scan_devices();
+        // the live CD of the Desktop opens its installer by itself
+        let live = std::path::Path::new("/media/cdrom/apks").exists() && !std::path::Path::new("/etc/phai/installed").exists();
+        if live && std::fs::read_to_string("/etc/phai-release").unwrap_or_default().contains("VARIANT_ID=desktop") {
+            d.open_setup();
+        }
         for p in run {
             d.launch(&p);
         }
@@ -290,6 +353,10 @@ mod desk {
         }
 
         fn launch(&mut self, cmd: &str) {
+            if cmd == "setup" {
+                self.open_setup();
+                return;
+            }
             if cmd == "about" {
                 self.open_about();
                 return;
@@ -308,6 +375,108 @@ mod desk {
             }
         }
 
+        fn open_setup(&mut self) {
+            if self.setup.page != 1 {
+                self.setup = Setup { disks: disks(), ..Setup::default() };
+                if self.setup.disks.len() == 1 {
+                    self.setup.chosen = Some(0);
+                }
+            }
+            if !self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, SETUP_WIN)) {
+                let (x, y) = ((self.w() - SETUP_W) / 2, (self.h() - SETUP_H + MENUBAR_H) / 2);
+                self.wins.push(Win { client: ABOUT, toplevel: SETUP_WIN, surface: 0, x, y, minimized: false, saved: None, placed: true, last: Rect::default() });
+            }
+            self.set_focus(Some((ABOUT, SETUP_WIN)));
+            self.full = true;
+        }
+
+        /// A click on the installer's control.
+        fn setup_click(&mut self, ctl: Ctl) {
+            match ctl {
+                Ctl::Disk(i) => self.setup.chosen = Some(i),
+                Ctl::Agree => self.setup.agreed = !self.setup.agreed,
+                Ctl::Again => self.open_setup(),
+                Ctl::Restart => {
+                    let _ = std::process::Command::new("reboot").spawn();
+                }
+                Ctl::Start => {
+                    let (Some(i), true) = (self.setup.chosen, self.setup.agreed) else { return };
+                    let disk = self.setup.disks[i].0.clone();
+                    let answers = format!("# written by the installer window (phai-display)\ndisk = {disk}\nerase = yes\nhostname = phai-desktop\ntimezone = Asia/Bangkok\n");
+                    let path = "/tmp/phai-answers";
+                    if let Err(e) = std::fs::write(path, answers) {
+                        self.setup.page = 3;
+                        self.setup.error = vec![format!("{path}: {e}")];
+                        return;
+                    }
+                    let prog = if std::path::Path::new("/usr/local/bin/phai-install").exists() { "/usr/local/bin/phai-install" } else { "phai-install" };
+                    match std::process::Command::new(prog).args(["disk", path]).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn() {
+                        Ok(mut child) => {
+                            let (tx, rx) = std::sync::mpsc::channel();
+                            for out in [child.stdout.take().map(|o| Box::new(o) as Box<dyn std::io::Read + Send>), child.stderr.take().map(|o| Box::new(o) as Box<dyn std::io::Read + Send>)].into_iter().flatten() {
+                                let tx = tx.clone();
+                                std::thread::spawn(move || {
+                                    use std::io::BufRead;
+                                    for line in std::io::BufReader::new(out).lines().map_while(Result::ok) {
+                                        let _ = tx.send(line);
+                                    }
+                                });
+                            }
+                            eprintln!("phai-display: installing to {disk}");
+                            self.setup.page = 1;
+                            self.setup.step = "เริ่มติดตั้ง".into();
+                            self.setup.done = 0;
+                            self.setup.total = 0;
+                            self.setup.error.clear();
+                            self.setup_run = Some((rx, child));
+                        }
+                        Err(e) => {
+                            self.setup.page = 3;
+                            self.setup.error = vec![format!("{prog}: {e}")];
+                        }
+                    }
+                }
+            }
+            self.full = true;
+        }
+
+        /// The install's progress, read from phai-install's lines.
+        fn setup_progress(&mut self) {
+            let Some((rx, child)) = self.setup_run.as_mut() else { return };
+            let mut changed = false;
+            while let Ok(line) = rx.try_recv() {
+                eprintln!("phai-install: {line}");
+                changed = true;
+                if let Some(rest) = line.strip_prefix('[') {
+                    if let Some((nums, name)) = rest.split_once("] ") {
+                        if let Some((k, n)) = nums.split_once('/') {
+                            self.setup.done = k.parse().unwrap_or(0);
+                            self.setup.total = n.parse().unwrap_or(0);
+                            self.setup.step = thai_step(name);
+                        }
+                    }
+                } else if !line.starts_with("  ") {
+                    self.setup.error.push(line);
+                }
+            }
+            if let Ok(Some(status)) = child.try_wait() {
+                // the last lines may still be in the channel
+                while let Ok(line) = rx.try_recv() {
+                    self.setup.error.push(line);
+                }
+                self.setup.page = if status.success() { 2 } else { 3 };
+                if status.success() {
+                    self.setup.done = self.setup.total;
+                }
+                eprintln!("phai-display: the install ended: {status}");
+                self.setup_run = None;
+                changed = true;
+            }
+            if changed {
+                self.full = true;
+            }
+        }
+
         fn open_about(&mut self) {
             let kernel = std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
             let mem = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
@@ -322,7 +491,7 @@ mod desk {
                 "ฟอนต์ Noto Sans Thai และ IBM Plex Sans Thai (OFL)".into(),
                 "ภาษาไทย: น้ำ ที่ ปิ่น ญุ่ง ฤๅษี วางสระวรรณยุกต์ถูกที่".into(),
             ];
-            if !self.wins.iter().any(|w| w.client == ABOUT) {
+            if !self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, ABOUT_WIN)) {
                 let (x, y) = ((self.w() - 460) / 2, (self.h() - 196) / 2);
                 self.wins.push(Win { client: ABOUT, toplevel: 1, surface: 0, x, y, minimized: false, saved: None, placed: true, last: Rect::default() });
             }
@@ -338,7 +507,8 @@ mod desk {
         /// The window's content on the screen and its picture's part, if it has a picture.
         fn content(&self, w: &Win) -> Option<(Rect, Rect)> {
             if w.client == ABOUT {
-                return Some((Rect::new(w.x, w.y, 460, 196), Rect::default()));
+                let (cw, ch) = if w.toplevel == SETUP_WIN { (SETUP_W, SETUP_H) } else { (460, 196) };
+                return Some((Rect::new(w.x, w.y, cw, ch), Rect::default()));
             }
             let c = self.clients.get(&w.client)?;
             let pic = c.pictures.get(&w.surface)?;
@@ -524,6 +694,10 @@ mod desk {
         fn close(&mut self, i: usize) {
             let w = &self.wins[i];
             if w.client == ABOUT {
+                if w.toplevel == SETUP_WIN && self.setup.page == 1 {
+                    // not while it installs
+                    return;
+                }
                 self.wins.remove(i);
                 let top = self.wins.iter().rev().find(|w| !w.minimized && w.placed).map(|w| (w.client, w.toplevel));
                 self.focus = None;
@@ -759,6 +933,13 @@ mod desk {
                         Part::Title if double => self.toggle_max(i),
                         Part::Title => self.drag = Some(Drag::Move { key, dx: x - self.wins[i].x, dy: y - self.wins[i].y }),
                         Part::Grip => self.ask(key, Ask::Resize(8)),
+                        Part::Content if (key.0, key.1) == (ABOUT, SETUP_WIN) => {
+                            if let Some((r, _)) = self.content(&self.wins[i]) {
+                                if let Some(&(_, ctl)) = shell::setup_controls(r, &self.setup).iter().find(|(b, _)| b.contains(x, y)) {
+                                    self.setup_click(ctl);
+                                }
+                            }
+                        }
                         Part::Content => {
                             if self.kb.alt {
                                 self.drag = Some(Drag::Move { key, dx: x - self.wins[i].x, dy: y - self.wins[i].y });
@@ -814,6 +995,23 @@ mod desk {
             if value == 1 && code == phai_input::KEY_LEFTMETA {
                 self.menu = if self.menu.is_some() { None } else { Some((String::new(), 0)) };
                 self.full = true;
+            }
+            // the installer works from the keyboard too: arrows pick a disk, Space agrees, Enter goes on
+            if value == 1 && self.menu.is_none() && self.focus == Some((ABOUT, SETUP_WIN)) {
+                let n = self.setup.disks.len();
+                let ctl = match (self.setup.page, code) {
+                    (0, phai_input::KEY_DOWN) if n > 0 => Some(Ctl::Disk(self.setup.chosen.map(|c| (c + 1).min(n - 1)).unwrap_or(0))),
+                    (0, phai_input::KEY_UP) if n > 0 => Some(Ctl::Disk(self.setup.chosen.map(|c| c.saturating_sub(1)).unwrap_or(0))),
+                    (0, phai_input::KEY_SPACE) => Some(Ctl::Agree),
+                    (0, phai_input::KEY_ENTER) => Some(Ctl::Start),
+                    (2, phai_input::KEY_ENTER) => Some(Ctl::Restart),
+                    (3, phai_input::KEY_ENTER) => Some(Ctl::Again),
+                    _ => None,
+                };
+                if let Some(c) = ctl {
+                    self.setup_click(c);
+                    return;
+                }
             }
             let press = if value == 2 { self.kb.key(code, true) } else { self.kb.key(code, pressed) };
             if let Some(Press::Switch(_)) = press {
@@ -875,6 +1073,7 @@ mod desk {
         }
 
         fn tick(&mut self) {
+            self.setup_progress();
             let when = When::from_unix(now_unix());
             if when.minute != self.minute {
                 self.minute = when.minute;
@@ -906,7 +1105,7 @@ mod desk {
                 .iter()
                 .map(|w| {
                     if w.client == ABOUT {
-                        return "เกี่ยวกับไผ่".to_string();
+                        return if w.toplevel == SETUP_WIN { "ติดตั้งไผ่".to_string() } else { "เกี่ยวกับไผ่".to_string() };
                     }
                     let win = self.clients.get(&w.client).and_then(|c| c.windows.iter().find(|x| x.toplevel == w.toplevel));
                     match win {
@@ -917,13 +1116,13 @@ mod desk {
                 })
                 .collect();
             let geos: Vec<Option<(Rect, Rect)>> = self.wins.iter().map(|w| self.content(w)).collect();
-            let Desk { canvas, look, clients, wins, focus, menu, toast, kb, about, .. } = self;
+            let Desk { canvas, look, clients, wins, focus, menu, toast, kb, about, setup, .. } = self;
             let mut views = Vec::new();
             for &i in &shown {
                 let w = &wins[i];
                 let Some((rect, src)) = geos[i] else { continue };
                 let pic = if w.client == ABOUT { None } else { clients.get(&w.client).and_then(|c| c.pictures.get(&w.surface)).map(|p| (&p.px[..], p.w, src)) };
-                views.push(WinView { title: &titles[i], rect, pic, active: *focus == Some((w.client, w.toplevel)), lines: if w.client == ABOUT { &about[..] } else { &[] } });
+                views.push(WinView { title: &titles[i], rect, pic, active: *focus == Some((w.client, w.toplevel)), lines: if w.client == ABOUT { &about[..] } else { &[] }, setup: if (w.client, w.toplevel) == (ABOUT, SETUP_WIN) { Some(&*setup) } else { None } });
             }
             let tasks: Vec<(&str, bool)> = listed.iter().map(|&i| (titles[i].as_str(), *focus == Some((wins[i].client, wins[i].toplevel)))).collect();
             let app = focus.and_then(|f| wins.iter().position(|w| (w.client, w.toplevel) == f)).map(|i| titles[i].as_str()).unwrap_or("");

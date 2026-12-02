@@ -14,7 +14,11 @@ pub const NOTO_BOLD: &[u8] = include_bytes!("../../../assets/fonts/NotoSansThai-
 pub const PLEX: &[u8] = include_bytes!("../../../assets/fonts/IBMPlexSansThai-Latin-Regular.ttf");
 pub const PLEX_BOLD: &[u8] = include_bytes!("../../../assets/fonts/IBMPlexSansThai-Latin-SemiBold.ttf");
 
-const ICONS: [(&str, &str); 12] = [
+const ICONS: [(&str, &str); 16] = [
+    ("install", include_str!("../../../assets/icons/install.svg")),
+    ("disk", include_str!("../../../assets/icons/disk.svg")),
+    ("ok", include_str!("../../../assets/icons/ok.svg")),
+    ("error", include_str!("../../../assets/icons/error.svg")),
     ("menu", include_str!("../../../assets/icons/menu.svg")),
     ("add", include_str!("../../../assets/icons/add.svg")),
     ("network", include_str!("../../../assets/icons/network.svg")),

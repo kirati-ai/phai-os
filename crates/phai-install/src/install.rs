@@ -69,6 +69,45 @@ impl Arch {
     }
 }
 
+/// Which edition of Phai OS is installed: the one the CD is (its `/etc/phai-release`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Edition {
+    Server,
+    Desktop,
+}
+
+impl Edition {
+    /// From an os-release style file: `VARIANT_ID=desktop` is the Desktop, anything else the Server.
+    pub fn from_release(text: &str) -> Edition {
+        if text.lines().any(|l| matches!(l.trim(), "VARIANT_ID=desktop" | "VARIANT_ID=\"desktop\"")) {
+            Edition::Desktop
+        } else {
+            Edition::Server
+        }
+    }
+
+    /// The edition of the running CD.
+    pub fn this() -> Edition {
+        Edition::from_release(&std::fs::read_to_string("/etc/phai-release").unwrap_or_default())
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Edition::Server => "Phai Server",
+            Edition::Desktop => "Phai Desktop",
+        }
+    }
+
+    /// Phai's own files and settings the installed system takes from the CD.
+    pub fn copies(self) -> Vec<String> {
+        let list: &[&str] = match self {
+            Edition::Server => &["/usr/local/bin/phai", "/usr/local/bin/phaid", "/usr/local/bin/phai-install", "/etc/phai", "/etc/init.d/phaid", "/etc/local.d/phai.start", "/etc/nftables.d", "/etc/motd", "/etc/network/interfaces", "/etc/phai-release", "/etc/issue", "/etc/ssh/sshd_config", "/etc/conf.d/chronyd", "/etc/periodic/daily/phai-backup"],
+            Edition::Desktop => &["/usr/local/bin/phai", "/usr/local/bin/phai-display", "/usr/local/bin/phai-install", "/etc/phai", "/etc/init.d/phai-display", "/etc/network/interfaces", "/etc/phai-release", "/etc/conf.d/chronyd"],
+        };
+        list.iter().map(|x| x.to_string()).collect()
+    }
+}
+
 /// What the CD's running system needs to make the file systems (it boots without them).
 pub const TOOLS: [&str; 2] = ["e2fsprogs", "dosfstools"];
 
@@ -83,24 +122,27 @@ pub fn partition(disk: &str, n: u32) -> String {
 }
 
 /// The installed system's /etc/fstab.
-pub fn fstab() -> String {
+pub fn fstab(e: Edition) -> String {
     format!(
-        "# Phai Server, installed by phai-install\nLABEL={ROOT_LABEL}\t/\text4\trw,relatime\t0 1\nLABEL={BOOT_LABEL}\t/boot\tvfat\trw,relatime,fmask=0177,dmask=0077\t0 2\n"
+        "# {}, installed by phai-install\nLABEL={ROOT_LABEL}\t/\text4\trw,relatime\t0 1\nLABEL={BOOT_LABEL}\t/boot\tvfat\trw,relatime,fmask=0177,dmask=0077\t0 2\n",
+        e.name()
     )
 }
 
 /// syslinux's menu for a BIOS machine (the boot partition is /boot; paths are from its root).
-pub fn extlinux_conf(version: &str) -> String {
+pub fn extlinux_conf(version: &str, e: Edition) -> String {
+    let n = e.name();
     format!(
-        "# Phai Server {version}, installed by phai-install\nDEFAULT phai\nPROMPT 0\nTIMEOUT 20\nLABEL phai\n  MENU LABEL Phai Server {version}\n  LINUX /vmlinuz-lts\n  INITRD /amd-ucode.img,/intel-ucode.img,/initramfs-lts\n  APPEND {KERNEL_ARGS}\n"
+        "# {n} {version}, installed by phai-install\nDEFAULT phai\nPROMPT 0\nTIMEOUT 20\nLABEL phai\n  MENU LABEL {n} {version}\n  LINUX /vmlinuz-lts\n  INITRD /amd-ucode.img,/intel-ucode.img,/initramfs-lts\n  APPEND {KERNEL_ARGS}\n"
     )
 }
 
 /// grub's menu for a UEFI machine (the same partition, so the same paths); microcode only on x86.
-pub fn grub_cfg(version: &str, arch: Arch) -> String {
+pub fn grub_cfg(version: &str, arch: Arch, e: Edition) -> String {
+    let n = e.name();
     let initrd = if arch == Arch::X86_64 { "/amd-ucode.img /intel-ucode.img /initramfs-lts" } else { "/initramfs-lts" };
     format!(
-        "# Phai Server {version}, installed by phai-install\nset timeout=2\nset default=0\nmenuentry \"Phai Server {version}\" {{\n  linux /vmlinuz-lts {KERNEL_ARGS}\n  initrd {initrd}\n}}\n"
+        "# {n} {version}, installed by phai-install\nset timeout=2\nset default=0\nmenuentry \"{n} {version}\" {{\n  linux /vmlinuz-lts {KERNEL_ARGS}\n  initrd {initrd}\n}}\n"
     )
 }
 
@@ -140,6 +182,7 @@ pub fn runlevels() -> Vec<(&'static str, &'static str)> {
         ("crond", "default"),
         ("sshd", "default"),
         ("phaid", "default"),
+        ("phai-display", "default"),
         ("local", "default"),
         ("mount-ro", "shutdown"),
         ("killprocs", "shutdown"),
@@ -172,16 +215,16 @@ fn run(args: &[&str]) -> Step {
 
 /// Every step for `a` on this machine, in order, each with its name.
 pub fn steps(a: &Answers, version: &str, world: &[String], when_unix: u64) -> Vec<(&'static str, Step)> {
-    steps_for(Arch::this(), a, version, world, when_unix)
+    steps_for(Arch::this(), Edition::this(), a, version, world, when_unix)
 }
 
 /// Every step for `a` on a machine of `arch`.
-pub fn steps_for(arch: Arch, a: &Answers, version: &str, world: &[String], when_unix: u64) -> Vec<(&'static str, Step)> {
+pub fn steps_for(arch: Arch, edition: Edition, a: &Answers, version: &str, world: &[String], when_unix: u64) -> Vec<(&'static str, Step)> {
     let boot = partition(&a.disk, 1);
     let root = partition(&a.disk, 2);
     let t = TARGET;
     let mut packages: Vec<String> = world.to_vec();
-    for p in arch.extra_packages() {
+    for p in arch.extra_packages().into_iter().filter(|p| edition == Edition::Server || *p != "linux-firmware-rtl_nic") {
         if !packages.iter().any(|w| w == p) {
             packages.push(p.to_string());
         }
@@ -210,19 +253,19 @@ pub fn steps_for(arch: Arch, a: &Answers, version: &str, world: &[String], when_
         // Written before the packages: linux-lts's trigger makes the initramfs with these settings.
         ("", Step::Write("/etc/mkinitfs/mkinitfs.conf".into(), mkinitfs_conf().into())),
         ("Installing the system from the CD", Step::Run(apk.iter().map(|x| x.to_string()).collect())),
-        ("Copying Phai's own files and settings", Step::Copy(vec!["/usr/local/bin/phai".into(), "/usr/local/bin/phaid".into(), "/usr/local/bin/phai-install".into(), "/etc/phai".into(), "/etc/init.d/phaid".into(), "/etc/local.d/phai.start".into(), "/etc/nftables.d".into(), "/etc/motd".into(), "/etc/network/interfaces".into(), "/etc/phai-release".into(), "/etc/issue".into(), "/etc/ssh/sshd_config".into(), "/etc/conf.d/chronyd".into(), "/etc/periodic/daily/phai-backup".into()])),
+        ("Copying Phai's own files and settings", Step::Copy(edition.copies())),
         ("Naming the machine and setting its time zone", Step::Write("/etc/hostname".into(), format!("{}\n", a.hostname))),
         ("", Step::Write("/etc/hosts".into(), format!("127.0.0.1\t{h} localhost\n::1\t\tlocalhost\n", h = a.hostname))),
         ("", Step::Write("/etc/timezone".into(), format!("{}\n", a.timezone))),
         ("", run(&["ln", "-sf", &format!("/usr/share/zoneinfo/{}", a.timezone), &format!("{t}/etc/localtime")])),
-        ("Writing the file system table", Step::Write("/etc/fstab".into(), fstab())),
+        ("Writing the file system table", Step::Write("/etc/fstab".into(), fstab(edition))),
         ("Turning on the services", Step::Services),
     ];
     s.extend(ssh);
     if arch == Arch::X86_64 {
         s.extend([
             ("Installing the BIOS boot loader (syslinux)", run(&["sh", "-c", &format!("{t}/sbin/extlinux --install {t}/boot")])),
-            ("", Step::Write("/boot/extlinux.conf".into(), extlinux_conf(version))),
+            ("", Step::Write("/boot/extlinux.conf".into(), extlinux_conf(version, edition))),
             ("", Step::MbrCode),
         ]);
     }
@@ -230,7 +273,7 @@ pub fn steps_for(arch: Arch, a: &Answers, version: &str, world: &[String], when_
     s.extend([
         ("Installing the UEFI boot loader (grub)", run(&["sh", "-c", &grub])),
         ("", Step::Dir("/boot/grub".into())),
-        ("", Step::Write("/boot/grub/grub.cfg".into(), grub_cfg(version, arch))),
+        ("", Step::Write("/boot/grub/grub.cfg".into(), grub_cfg(version, arch, edition))),
         ("Marking the system as installed", Step::Write("/etc/phai/installed".into(), installed_file(version, &a.disk, when_unix))),
         ("Writing everything to the disk", run(&["sh", "-c", &format!("sync && umount {t}/boot && umount {t}")])),
     ]);
@@ -252,11 +295,11 @@ mod tests {
 
     #[test]
     fn files_the_system_boots_by() {
-        assert!(fstab().contains("LABEL=phai-root\t/\text4"));
-        assert!(fstab().contains("LABEL=PHAI-BOOT\t/boot\tvfat"));
-        let e = extlinux_conf("0.1.0");
+        assert!(fstab(Edition::Server).contains("LABEL=phai-root\t/\text4"));
+        assert!(fstab(Edition::Server).contains("LABEL=PHAI-BOOT\t/boot\tvfat"));
+        let e = extlinux_conf("0.1.0", Edition::Server);
         assert!(e.contains("LINUX /vmlinuz-lts") && e.contains("APPEND root=LABEL=phai-root") && e.contains("Phai Server 0.1.0"));
-        let g = grub_cfg("0.1.0", Arch::X86_64);
+        let g = grub_cfg("0.1.0", Arch::X86_64, Edition::Server);
         assert!(g.contains("linux /vmlinuz-lts root=LABEL=phai-root") && g.contains("initrd /amd-ucode.img /intel-ucode.img /initramfs-lts"));
         assert!(BOOT_LABEL.len() <= 11, "a FAT label holds 11 characters");
         assert_eq!(installed_file("0.1.0", "/dev/sda", 5), "version=0.1.0\ndisk=/dev/sda\ninstalled_unix=5\n");
@@ -274,7 +317,7 @@ mod tests {
         let a = answers::parse("disk = /dev/nvme0n1\nerase = yes\nhostname = office\nssh_key = ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIabc t\n").unwrap();
         assert_eq!(a.boot, Boot::Auto);
         let world = vec!["alpine-base".to_string(), "openssh".to_string(), "e2fsprogs".to_string()];
-        let s = steps(&a, "0.1.0", &world, 1);
+        let s = steps_for(Arch::X86_64, Edition::Server, &a, "0.1.0", &world, 1);
         let names: Vec<&str> = s.iter().map(|(n, _)| *n).filter(|n| !n.is_empty()).collect();
         assert_eq!(names.first(), Some(&"Getting the installer's tools from the CD"));
         assert_eq!(names.last(), Some(&"Writing everything to the disk"));
@@ -288,7 +331,7 @@ mod tests {
         assert_eq!(apk.matches("e2fsprogs").count(), 1, "a package once");
         assert!(s.iter().any(|(_, x)| *x == Step::Write("/etc/hostname".into(), "office\n".into())));
         assert!(s.iter().any(|(_, x)| matches!(x, Step::Write(p, k) if p == "/root/.ssh/authorized_keys" && k.starts_with("ssh-ed25519 "))));
-        let no_key = steps(&answers::parse("disk = /dev/sda\nerase = yes\n").unwrap(), "0.1.0", &world, 1);
+        let no_key = steps_for(Arch::X86_64, Edition::Server, &answers::parse("disk = /dev/sda\nerase = yes\n").unwrap(), "0.1.0", &world, 1);
         assert!(!no_key.iter().any(|(_, x)| matches!(x, Step::Write(p, _) if p.contains(".ssh"))), "no key given: none written");
     }
 
@@ -297,7 +340,7 @@ mod tests {
         let a = answers::parse("disk = /dev/mmcblk0
 erase = yes
 ").unwrap();
-        let s = steps_for(Arch::Aarch64, &a, "0.1.0", &["alpine-base".to_string()], 1);
+        let s = steps_for(Arch::Aarch64, Edition::Server, &a, "0.1.0", &["alpine-base".to_string()], 1);
         let names: Vec<&str> = s.iter().map(|(n, _)| *n).collect();
         assert!(!names.iter().any(|n| n.contains("syslinux")) && !s.iter().any(|(_, x)| *x == Step::MbrCode), "no BIOS on ARM");
         let runs: Vec<String> = s.iter().filter_map(|(_, x)| if let Step::Run(v) = x { Some(v.join(" ")) } else { None }).collect();
@@ -305,9 +348,26 @@ erase = yes
         assert!(runs.iter().any(|r| r == "mkfs.vfat -F 32 -n PHAI-BOOT /dev/mmcblk0p1"), "an SD card or eMMC");
         let apk = runs.iter().find(|r| r.starts_with("apk add --root")).unwrap();
         assert!(!apk.contains("ucode") && !apk.contains("syslinux") && apk.contains("grub-efi"));
-        assert!(grub_cfg("0.1.0", Arch::Aarch64).contains("initrd /initramfs-lts
+        assert!(grub_cfg("0.1.0", Arch::Aarch64, Edition::Server).contains("initrd /initramfs-lts
 "));
-        let x86 = steps_for(Arch::X86_64, &a, "0.1.0", &[], 1);
+        let x86 = steps_for(Arch::X86_64, Edition::Server, &a, "0.1.0", &[], 1);
         assert!(x86.iter().any(|(_, x)| *x == Step::MbrCode));
+    }
+
+    #[test]
+    fn the_desktop_edition() {
+        assert_eq!(Edition::from_release("NAME=\"Phai Desktop\"\nVARIANT_ID=desktop\n"), Edition::Desktop);
+        assert_eq!(Edition::from_release("VARIANT_ID=server\n"), Edition::Server);
+        assert_eq!(Edition::from_release(""), Edition::Server);
+        let a = answers::parse("disk = /dev/sda\nerase = yes\nhostname = phai-desktop\n").unwrap();
+        let s = steps_for(Arch::X86_64, Edition::Desktop, &a, "0.1.0", &["alpine-base".to_string(), "weston-clients".to_string()], 1);
+        let copy = s.iter().find_map(|(_, x)| if let Step::Copy(v) = x { Some(v.clone()) } else { None }).unwrap();
+        assert!(copy.contains(&"/usr/local/bin/phai-display".to_string()) && copy.contains(&"/etc/init.d/phai-display".to_string()));
+        assert!(!copy.iter().any(|c| c.contains("phaid")), "no server daemon");
+        let apk = s.iter().find_map(|(_, x)| if let Step::Run(v) = x { v.join(" ").starts_with("apk add --root").then(|| v.join(" ")) } else { None }).unwrap();
+        assert!(apk.contains("weston-clients") && !apk.contains("rtl_nic"), "{apk}");
+        assert!(extlinux_conf("0.1.0", Edition::Desktop).contains("MENU LABEL Phai Desktop 0.1.0"));
+        assert!(grub_cfg("0.1.0", Arch::X86_64, Edition::Desktop).contains("menuentry \"Phai Desktop 0.1.0\""));
+        assert!(runlevels().contains(&("phai-display", "default")));
     }
 }

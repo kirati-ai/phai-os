@@ -35,13 +35,14 @@ pub struct App {
     pub icon: &'static str,
 }
 
-pub const APPS: [App; 7] = [
+pub const APPS: [App; 8] = [
     App { th: "จุดคลิก", en: "Click dot", cmd: "weston-clickdot", icon: "edit" },
     App { th: "ดอกไม้", en: "Flower", cmd: "weston-flower", icon: "add" },
     App { th: "ควันเขียว", en: "Smoke", cmd: "weston-smoke", icon: "network" },
     App { th: "ทดสอบปุ่มและเมาส์", en: "Event demo", cmd: "weston-eventdemo", icon: "settings" },
     App { th: "ปรับขนาดหน้าต่าง", en: "Resizor", cmd: "weston-resizor", icon: "restore" },
     App { th: "ภาพทดสอบ", en: "Simple SHM", cmd: "weston-simple-shm", icon: "office" },
+    App { th: "ติดตั้งลงเครื่อง", en: "Install", cmd: "setup", icon: "install" },
     App { th: "เกี่ยวกับไผ่", en: "About Phai", cmd: "about", icon: "help" },
 ];
 
@@ -61,6 +62,8 @@ pub struct WinView<'a> {
     pub active: bool,
     /// A built-in panel's lines instead of a picture.
     pub lines: &'a [String],
+    /// The installer, a built-in window.
+    pub setup: Option<&'a Setup>,
 }
 
 /// Which part of a window frame.
@@ -342,6 +345,7 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
         }
         match win.pic {
             Some((px, pw, src)) => c.picture(px, pw, src, win.rect.x, win.rect.y, FRAME_R),
+            None if win.setup.is_some() => draw_setup(c, look, win.rect, win.setup.unwrap_or(&Setup::default())),
             None => {
                 let r = win.rect;
                 c.round(Rect::new(r.x + 1, r.y, r.w - 2, r.h - 1), FRAME_R - 1.0, |_, _, _| rgba(8, 22, 15, 236));
@@ -456,6 +460,141 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
         text(c, look, t, 13.0, r.x + 18, r.y + 20, TEXT, true);
     }
     pointer(c, s.pointer.0, s.pointer.1);
+}
+
+/// The installer window (ด7), in the same glass: what it shows.
+#[derive(Debug, Clone, Default)]
+pub struct Setup {
+    /// 0 choose a disk, 1 installing, 2 done, 3 failed.
+    pub page: u8,
+    /// (device, what a person reads).
+    pub disks: Vec<(String, String)>,
+    pub chosen: Option<usize>,
+    pub agreed: bool,
+    pub step: String,
+    pub done: usize,
+    pub total: usize,
+    pub error: Vec<String>,
+}
+
+/// What a click in the installer means.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ctl {
+    Disk(usize),
+    Agree,
+    Start,
+    Restart,
+    Again,
+}
+
+pub const SETUP_W: i32 = 560;
+pub const SETUP_H: i32 = 360;
+
+/// Where the installer's controls are, for window content `r`.
+pub fn setup_controls(r: Rect, s: &Setup) -> Vec<(Rect, Ctl)> {
+    let button = Rect::new(r.right() - 164, r.bottom() - 54, 144, 34);
+    match s.page {
+        0 => {
+            let mut v: Vec<(Rect, Ctl)> = (0..s.disks.len().min(4)).map(|i| (Rect::new(r.x + 20, r.y + 116 + i as i32 * 38, r.w - 40, 34), Ctl::Disk(i))).collect();
+            v.push((Rect::new(r.x + 20, r.bottom() - 98, r.w - 40, 30), Ctl::Agree));
+            v.push((button, Ctl::Start));
+            v
+        }
+        2 => vec![(button, Ctl::Restart)],
+        3 => vec![(button, Ctl::Again)],
+        _ => vec![],
+    }
+}
+
+fn draw_setup(c: &mut Canvas, look: &mut Look, r: Rect, s: &Setup) {
+    c.round(Rect::new(r.x + 1, r.y, r.w - 2, r.h - 1), FRAME_R - 1.0, |_, _, _| rgba(8, 22, 15, 236));
+    let ctl = setup_controls(r, s);
+    let button = |c: &mut Canvas, look: &mut Look, b: Rect, label: &str, on: bool| {
+        capsule(c, look, b, if on { 0.9 } else { 0.1 });
+        let lw = look.width(label, 15.0, true) as i32;
+        text(c, look, label, 15.0, b.x + (b.w - lw) / 2, b.y + 23, if on { TEXT } else { (110, 150, 130) }, true);
+    };
+    match s.page {
+        0 => {
+            icon(c, look, "install", r.x + 22, r.y + 20, EMERALD);
+            text(c, look, "ติดตั้ง Phai Desktop ลงเครื่องนี้", 20.0, r.x + 56, r.y + 40, TEXT, true);
+            text(c, look, "ใช้ของในแผ่นนี้ทั้งหมด ไม่ต้องต่ออินเทอร์เน็ต ใช้เวลาไม่กี่นาที", 13.0, r.x + 56, r.y + 64, DIM, false);
+            text(c, look, "เลือกดิสก์", 14.0, r.x + 24, r.y + 104, TEXT, true);
+            if s.disks.is_empty() {
+                text(c, look, "ไม่พบดิสก์ที่ติดตั้งได้ (ต้องมีอย่างน้อย 2 GB และไม่ได้ใช้อยู่)", 13.0, r.x + 24, r.y + 140, (251, 191, 36), false);
+            }
+            for (b, k) in &ctl {
+                match k {
+                    Ctl::Disk(i) => {
+                        let on = s.chosen == Some(*i);
+                        if on {
+                            capsule(c, look, *b, 0.8);
+                        } else {
+                            c.round(*b, 10.0, |_, _, d| if d > -1.2 { rgba(150, 255, 200, 50) } else { rgba(52, 211, 153, 14) });
+                        }
+                        icon(c, look, "disk-16", b.x + 12, b.y + 9, if on { EMERALD } else { DIM });
+                        let t = fit(look, &s.disks[*i].1, 14.0, false, (b.w - 50) as f32);
+                        text(c, look, &t, 14.0, b.x + 38, b.y + 22, TEXT, on);
+                    }
+                    Ctl::Agree => {
+                        let bx = Rect::new(b.x + 4, b.y + 7, 16, 16);
+                        c.round(bx, 4.0, |_, _, d| if d > -1.2 { rgba(251, 191, 36, 200) } else if s.agreed { rgba(251, 191, 36, 220) } else { rgba(0, 0, 0, 80) });
+                        if s.agreed {
+                            for k in 0..4 {
+                                c.fill(Rect::new(bx.x + 3 + k, bx.y + 7 + k, 2, 2), rgba(20, 30, 10, 255));
+                            }
+                            for k in 0..6 {
+                                c.fill(Rect::new(bx.x + 6 + k, bx.y + 10 - k, 2, 2), rgba(20, 30, 10, 255));
+                            }
+                        }
+                        text(c, look, "ลบทุกอย่างบนดิสก์ที่เลือก ข้อมูลเดิมจะหายหมด", 14.0, b.x + 30, b.y + 21, (251, 205, 120), false);
+                    }
+                    Ctl::Start => button(c, look, *b, "ติดตั้ง", s.chosen.is_some() && s.agreed),
+                    _ => {}
+                }
+            }
+        }
+        1 => {
+            icon(c, look, "install", r.x + 22, r.y + 20, EMERALD);
+            text(c, look, "กำลังติดตั้ง…", 20.0, r.x + 56, r.y + 40, TEXT, true);
+            text(c, look, "อย่าปิดเครื่องระหว่างนี้", 13.0, r.x + 56, r.y + 64, DIM, false);
+            text(c, look, &s.step, 16.0, r.x + 28, r.y + 140, TEXT, false);
+            let bar = Rect::new(r.x + 28, r.y + 160, r.w - 56, 14);
+            c.round(bar, 7.0, |_, _, d| if d > -1.2 { rgba(150, 255, 200, 60) } else { rgba(0, 0, 0, 110) });
+            let k = if s.total > 0 { s.done as f32 / s.total as f32 } else { 0.0 };
+            let fill = Rect::new(bar.x, bar.y, ((bar.w as f32) * k).max(14.0) as i32, bar.h);
+            let (fx, fw) = (fill.x as f32, fill.w.max(1) as f32);
+            c.round(fill, 7.0, |x, _, _| {
+                let t = (x as f32 - fx) / fw;
+                rgba((30.0 + 40.0 * t) as u8, (160.0 + 70.0 * t) as u8, (110.0 + 40.0 * t) as u8, 255)
+            });
+            let n = format!("ขั้นที่ {} จาก {}", s.done, s.total);
+            text(c, look, &n, 13.0, r.x + 28, r.y + 200, DIM, false);
+        }
+        2 => {
+            icon(c, look, "ok", r.x + 22, r.y + 20, EMERALD);
+            text(c, look, "ติดตั้งเสร็จแล้ว", 20.0, r.x + 56, r.y + 40, TEXT, true);
+            text(c, look, "เอาแผ่นออก แล้วเริ่มเครื่องใหม่", 15.0, r.x + 28, r.y + 110, TEXT, false);
+            text(c, look, "เครื่องจะเปิดเข้า Phai Desktop จากดิสก์ได้เลย", 13.0, r.x + 28, r.y + 136, DIM, false);
+            for (b, _) in &ctl {
+                button(c, look, *b, "เริ่มเครื่องใหม่", true);
+            }
+        }
+        _ => {
+            icon(c, look, "error", r.x + 22, r.y + 20, (248, 113, 113));
+            text(c, look, "ติดตั้งไม่สำเร็จ", 20.0, r.x + 56, r.y + 40, TEXT, true);
+            text(c, look, "ดิสก์ยังใช้ไม่ได้ ลองอีกครั้งได้เลย ตัวติดตั้งจะเริ่มใหม่ตั้งแต่ต้น", 13.0, r.x + 56, r.y + 64, DIM, false);
+            let mut y = r.y + 110;
+            for l in s.error.iter().rev().take(5).rev() {
+                let t = fit(look, l, 12.0, false, (r.w - 56) as f32);
+                text(c, look, &t, 12.0, r.x + 28, y, (250, 170, 160), false);
+                y += 20;
+            }
+            for (b, _) in &ctl {
+                button(c, look, *b, "ลองอีกครั้ง", true);
+            }
+        }
+    }
 }
 
 /// The arrow pointer at (x, y), its tip there.

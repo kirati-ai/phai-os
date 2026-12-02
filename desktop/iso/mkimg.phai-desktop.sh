@@ -24,6 +24,8 @@ profile_phai_desktop() {
 
 	# The network and the right time
 	apks="$apks dhcpcd ifupdown-ng chrony tzdata"
+	# What installing to a hard disk offline needs (phai-install, the installer window)
+	apks="$apks linux-lts linux-firmware-none mkinitfs grub grub-efi grub-bios efibootmgr dosfstools e2fsprogs"
 	# Programs to show in windows until Phai's own come from Phai Studio (temporary: Alpine's C
 	# programs, decision 38). Their fonts: Noto Sans Thai.
 	apks="$apks weston-clients font-noto-thai"
