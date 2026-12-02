@@ -44,6 +44,20 @@ impl Default for Sha512 {
     }
 }
 
+/// SHA-384's initial hash value (FIPS 180-4, 5.3.4): the ninth to sixteenth primes' square roots.
+const H0_384: [u64; 8] = [
+    0xcbbb9d5dc1059ed8, 0x629a292a367cd507, 0x9159015a3070dd17, 0x152fecd8f70e5939,
+    0x67332667ffc00b31, 0x8eb44a8768581511, 0xdb0c2e0d64f98fa7, 0x47b5481dbefa4fa4,
+];
+
+/// SHA-384 (FIPS 180-4, 6.5): SHA-512 with its own start, cut to 48 bytes.
+pub fn sha384(data: &[u8]) -> [u8; 48] {
+    let mut s = Sha512 { h: H0_384, block: [0; 128], used: 0, length: 0 };
+    s.update(data);
+    let full = s.finish();
+    full[..48].try_into().unwrap_or([0; 48])
+}
+
 impl Sha512 {
     pub fn new() -> Sha512 {
         Sha512 { h: H0, block: [0; 128], used: 0, length: 0 }
@@ -159,5 +173,12 @@ mod tests {
     fn matches_another_program() {
         let data: Vec<u8> = (0..1000u32).map(|i| (i * 7 + 3) as u8).collect();
         assert_eq!(hex(&Sha512::digest(&data)), "00e36fccf193e59697a92b5ab24666ce6326d7fa16bf10832d0991ddc591112e9dfa6a636950ed9c4d67344a760654c2ff7785e1d60094d651038735b5dccabd");
+    }
+
+    #[test]
+    fn sha384_fips_examples() {
+        // FIPS 180-4 examples ("abc" and the empty message)
+        assert_eq!(crate::hex(&sha384(b"abc")), "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7");
+        assert_eq!(crate::hex(&sha384(b"")), "38b060a751ac96384cd9327eb1b1e36a21fdb71114be07434c0cc7bf63f6e1da274edebfe76f65fbd51ad2f14898b95b");
     }
 }

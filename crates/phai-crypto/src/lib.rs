@@ -9,9 +9,12 @@
 #![forbid(unsafe_code)]
 
 pub mod aes;
+pub mod bignum;
 pub mod chacha;
+pub mod ecdsa;
 pub mod ed25519;
 pub mod mac;
+pub mod rsa;
 pub mod sha512;
 pub mod x25519;
 
@@ -207,3 +210,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod sigtests;

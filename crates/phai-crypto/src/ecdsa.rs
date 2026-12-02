@@ -1,0 +1,223 @@
+//! ECDSA signature verification on the NIST curves P-256 and P-384 (FIPS 186-5 6.4.2, curves from
+//! SP 800-186 3.2.1.3-4), points in Jacobian coordinates (a = -3: "dbl-2001-b", "add-2007-bl" of
+//! the Explicit-Formulas Database), field and scalar arithmetic in Montgomery form. What most web
+//! certificates and TLS 1.3's ecdsa_secp256r1_sha256 use.
+
+use crate::bignum::{cmp, from_be, is_zero, to_be, Limbs, Mont};
+
+pub struct Curve {
+    pub name: &'static str,
+    bytes: usize,
+    p: Mont,
+    n: Mont,
+    b: Limbs,
+    gx: Limbs,
+    gy: Limbs,
+}
+
+fn hex(s: &str) -> Vec<u8> {
+    (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap_or(0)).collect()
+}
+
+impl Curve {
+    fn make(name: &'static str, bytes: usize, p: &str, n: &str, b: &str, gx: &str, gy: &str) -> Curve {
+        let l = bytes / 4;
+        let pm = Mont::new(from_be(&hex(p), l).unwrap_or_default());
+        let nm = Mont::new(from_be(&hex(n), l).unwrap_or_default());
+        let f = |s: &str| pm.to(&from_be(&hex(s), l).unwrap_or_default());
+        Curve { name, bytes, b: f(b), gx: f(gx), gy: f(gy), p: pm, n: nm }
+    }
+
+    pub fn p256() -> Curve {
+        Curve::make(
+            "P-256",
+            32,
+            "ffffffff00000001000000000000000000000000ffffffffffffffffffffffff",
+            "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551",
+            "5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b",
+            "6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296",
+            "4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5",
+        )
+    }
+
+    pub fn p384() -> Curve {
+        Curve::make(
+            "P-384",
+            48,
+            "fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffeffffffff0000000000000000ffffffff",
+            "ffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973",
+            "b3312fa7e23ee7e4988e056be3f82d19181d9c6efe8141120314088f5013875ac656398d8a2ed19d2a85c8edd3ec2aef",
+            "aa87ca22be8b05378eb1c71ef320ad746e1d3b628ba79b9859f741e082542a385502f25dbf55296c3a545e3872760ab7",
+            "3617de4a96262c6f5d9e98bf9292dc29f8f41dbd289a147ce9da3113b5f0b8c00a60b1ce1d7e819d7a431d7c90ea0e5f",
+        )
+    }
+
+    /// y^2 = x^3 - 3x + b (Montgomery form in).
+    fn on_curve(&self, x: &[u32], y: &[u32]) -> bool {
+        let f = &self.p;
+        let y2 = f.mul(y, y);
+        let x3 = f.mul(&f.mul(x, x), x);
+        let three_x = f.add(&f.add(x, x), x);
+        let rhs = f.add(&f.sub(&x3, &three_x), &self.b);
+        y2 == rhs
+    }
+
+    fn double(&self, (x, y, z): &(Limbs, Limbs, Limbs)) -> (Limbs, Limbs, Limbs) {
+        let f = &self.p;
+        if is_zero(z) || is_zero(y) {
+            return (f.one(), f.one(), vec![0; f.limbs()]);
+        }
+        let delta = f.mul(z, z);
+        let gamma = f.mul(y, y);
+        let beta = f.mul(x, &gamma);
+        let t = f.mul(&f.sub(x, &delta), &f.add(x, &delta));
+        let alpha = f.add(&f.add(&t, &t), &t);
+        let beta4 = f.add(&f.add(&beta, &beta), &f.add(&beta, &beta));
+        let beta8 = f.add(&beta4, &beta4);
+        let x3 = f.sub(&f.mul(&alpha, &alpha), &beta8);
+        let yz = f.add(y, z);
+        let z3 = f.sub(&f.sub(&f.mul(&yz, &yz), &gamma), &delta);
+        let g2 = f.mul(&gamma, &gamma);
+        let g4 = f.add(&g2, &g2);
+        let g8 = f.add(&f.add(&g4, &g4), &f.add(&g4, &g4));
+        let y3 = f.sub(&f.mul(&alpha, &f.sub(&beta4, &x3)), &g8);
+        (x3, y3, z3)
+    }
+
+    fn add(&self, p1: &(Limbs, Limbs, Limbs), p2: &(Limbs, Limbs, Limbs)) -> (Limbs, Limbs, Limbs) {
+        let f = &self.p;
+        if is_zero(&p1.2) {
+            return p2.clone();
+        }
+        if is_zero(&p2.2) {
+            return p1.clone();
+        }
+        let (x1, y1, z1) = p1;
+        let (x2, y2, z2) = p2;
+        let z1z1 = f.mul(z1, z1);
+        let z2z2 = f.mul(z2, z2);
+        let u1 = f.mul(x1, &z2z2);
+        let u2 = f.mul(x2, &z1z1);
+        let s1 = f.mul(&f.mul(y1, z2), &z2z2);
+        let s2 = f.mul(&f.mul(y2, z1), &z1z1);
+        let h = f.sub(&u2, &u1);
+        let rr = f.sub(&s2, &s1);
+        if is_zero(&h) {
+            return if is_zero(&rr) { self.double(p1) } else { (f.one(), f.one(), vec![0; f.limbs()]) };
+        }
+        let h2 = f.add(&h, &h);
+        let i = f.mul(&h2, &h2);
+        let j = f.mul(&h, &i);
+        let r = f.add(&rr, &rr);
+        let v = f.mul(&u1, &i);
+        let x3 = f.sub(&f.sub(&f.mul(&r, &r), &j), &f.add(&v, &v));
+        let s1j = f.mul(&s1, &j);
+        let y3 = f.sub(&f.mul(&r, &f.sub(&v, &x3)), &f.add(&s1j, &s1j));
+        let zz = f.add(z1, z2);
+        let z3 = f.mul(&f.sub(&f.sub(&f.mul(&zz, &zz), &z1z1), &z2z2), &h);
+        (x3, y3, z3)
+    }
+
+    /// u1 G + u2 Q (scalars big-endian), Shamir's trick.
+    fn twin(&self, u1: &[u8], q: &(Limbs, Limbs, Limbs), u2: &[u8]) -> (Limbs, Limbs, Limbs) {
+        let f = &self.p;
+        let g = (self.gx.clone(), self.gy.clone(), f.one());
+        let gq = self.add(&g, q);
+        let mut acc = (f.one(), f.one(), vec![0; f.limbs()]);
+        for i in 0..u1.len() * 8 {
+            acc = self.double(&acc);
+            let b1 = (u1[i / 8] >> (7 - i % 8)) & 1;
+            let b2 = (u2[i / 8] >> (7 - i % 8)) & 1;
+            acc = match (b1, b2) {
+                (1, 1) => self.add(&acc, &gq),
+                (1, 0) => self.add(&acc, &g),
+                (0, 1) => self.add(&acc, q),
+                _ => acc,
+            };
+        }
+        acc
+    }
+
+    /// Verifies (r, s) over `hash` with the public point (uncompressed: 04 || x || y).
+    pub fn verify(&self, public: &[u8], hash: &[u8], r: &[u8], s: &[u8]) -> bool {
+        let l = self.bytes;
+        if public.len() != 1 + 2 * l || public[0] != 4 {
+            return false;
+        }
+        let limbs = l / 4;
+        let (Some(qx), Some(qy), Some(r), Some(s)) = (from_be(&public[1..1 + l], limbs), from_be(&public[1 + l..], limbs), from_be(r, limbs), from_be(s, limbs)) else { return false };
+        let n = &self.n;
+        let lt = |a: &[u32], b: &[u32]| cmp(a, b) == std::cmp::Ordering::Less;
+        if is_zero(&r) || is_zero(&s) || !lt(&r, &n.m) || !lt(&s, &n.m) || !lt(&qx, &self.p.m) || !lt(&qy, &self.p.m) {
+            return false;
+        }
+        let (qx, qy) = (self.p.to(&qx), self.p.to(&qy));
+        if !self.on_curve(&qx, &qy) {
+            return false;
+        }
+        // e: the leftmost bits of the hash (6.4.1 step 2)
+        let mut e_bytes = hash[..hash.len().min(l)].to_vec();
+        while e_bytes.len() < l {
+            e_bytes.insert(0, 0);
+        }
+        let e = n.reduce(&from_be(&e_bytes, limbs).unwrap_or_default());
+        let w = n.inv(&n.to(&s));
+        let u1 = n.from(&n.mul(&n.to(&e), &w));
+        let u2 = n.from(&n.mul(&n.to(&r), &w));
+        let q = (qx, qy, self.p.one());
+        let (x, _, z) = self.twin(&to_be(&u1, l), &q, &to_be(&u2, l));
+        if is_zero(&z) {
+            return false;
+        }
+        let zi = self.p.inv(&z);
+        let xa = self.p.from(&self.p.mul(&x, &self.p.mul(&zi, &zi)));
+        n.reduce(&xa) == r
+    }
+}
+
+/// An ECDSA signature in DER (SEQUENCE of two INTEGERs) to (r, s) bytes.
+pub fn der_signature(der: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
+    if der.len() < 8 || der[0] != 0x30 {
+        return None;
+    }
+    let mut p = 2;
+    if der[1] & 0x80 != 0 {
+        p += (der[1] & 0x7f) as usize;
+    }
+    let take = |p: &mut usize| -> Option<Vec<u8>> {
+        if *der.get(*p)? != 0x02 {
+            return None;
+        }
+        let len = *der.get(*p + 1)? as usize;
+        let v = der.get(*p + 2..*p + 2 + len)?.to_vec();
+        *p += 2 + len;
+        Some(v)
+    };
+    let r = take(&mut p)?;
+    let s = take(&mut p)?;
+    Some((r, s))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_base_points_are_on_their_curves() {
+        for c in [Curve::p256(), Curve::p384()] {
+            assert!(c.on_curve(&c.gx, &c.gy), "{}", c.name);
+            assert!(!c.on_curve(&c.gx, &c.gx), "{}", c.name);
+        }
+    }
+
+    #[test]
+    fn n_times_g_is_infinity() {
+        // the order of G: n G is the point at infinity, (n-1) G has G's x
+        let c = Curve::p256();
+        let n = to_be(&c.n.m, 32);
+        let zero = vec![0u8; 32];
+        let g = (c.gx.clone(), c.gy.clone(), c.p.one());
+        let (_, _, z) = c.twin(&n, &g, &zero);
+        assert!(is_zero(&z));
+    }
+}
