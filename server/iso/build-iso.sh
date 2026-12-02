@@ -4,6 +4,8 @@
 #
 #   sh build-iso.sh                 # x86_64
 #   ARCH=aarch64 sh build-iso.sh    # aarch64 (milestone ก9; UEFI only)
+#   EDITION=desktop sh build-iso.sh # Phai Desktop (ด7): desktop/tools/iso-build.sh puts the
+#                                   # desktop's profile, overlay and this script together
 #
 # server/tools/iso-build.sh on Windows runs this for you: it puts the phai program in
 # overlay/usr/local/bin/ and the version in VERSION first.
@@ -12,6 +14,8 @@
 set -eu
 
 TARGET_ARCH="${ARCH:-x86_64}"
+# server or desktop: picks mkimg.phai-EDITION.sh, genapkovl-phai-EDITION.sh, profile phai_EDITION
+EDITION="${EDITION:-server}"
 ALPINE_BRANCH=v3.24
 # Alpine's image scripts: GitLab is the original; GitHub mirrors the same files
 APORTS_SCRIPTS="https://gitlab.alpinelinux.org/alpine/aports/-/raw/3.24-stable/scripts https://raw.githubusercontent.com/alpinelinux/aports/3.24-stable/scripts"
@@ -20,7 +24,7 @@ MIRROR=https://dl-cdn.alpinelinux.org/alpine
 BUILD_USER=phaibuild
 
 here=$(cd "$(dirname "$0")" && pwd)
-work=/var/tmp/phai-server-iso
+work=/var/tmp/phai-$EDITION-iso
 out="$here/out"
 
 die() {
@@ -90,15 +94,15 @@ cp /usr/sbin/update-kernel "$work/bin/update-kernel"
 sed -i 's/ linux-firmware//' "$work/bin/update-kernel"
 sed -i 's/install -pD "$_btfw"/[ -e "$_btfw" ] \&\& &/' "$work/bin/update-kernel"
 chmod +x "$work/bin/update-kernel"
-cp "$here/mkimg.phai-server.sh" "$here/genapkovl-phai-server.sh" "$work/scripts/"
-chmod +x "$work/scripts/genapkovl-phai-server.sh"
+cp "$here/mkimg.phai-$EDITION.sh" "$here/genapkovl-phai-$EDITION.sh" "$work/scripts/"
+chmod +x "$work/scripts/genapkovl-phai-$EDITION.sh"
 # The build user cannot read /root, so it gets its own copy of the sources
 mkdir -p "$work/src/iso"
 cp -R "$here/overlay" "$work/src/iso/"
 [ -s "$here/test-key.pub" ] && cp "$here/test-key.pub" "$work/src/iso/"
 chown -R "$BUILD_USER" "$work"
 
-echo ">>> Building the ISO, Phai Server $PHAI_VERSION $TARGET_ARCH"
+echo ">>> Building the ISO, Phai $EDITION $PHAI_VERSION $TARGET_ARCH"
 # TMPDIR on disk: /tmp is often RAM, too small for the kernel firmware
 mkdir -p "$work/tmp"
 chown "$BUILD_USER" "$work/tmp"
@@ -111,14 +115,14 @@ su "$BUILD_USER" -s /bin/sh -c "
 	sh mkimage.sh \
 		--tag '$PHAI_VERSION' \
 		--arch '$TARGET_ARCH' \
-		--profile phai_server \
+		--profile phai_$EDITION \
 		--workdir '$work/mk' \
 		--outdir '$work/out' \
 		--repository '$MIRROR/$ALPINE_BRANCH/main' \
 		--repository '$MIRROR/$ALPINE_BRANCH/community'
 "
 
-iso="phai-server-$PHAI_VERSION-$TARGET_ARCH.iso"
+iso="phai-$EDITION-$PHAI_VERSION-$TARGET_ARCH.iso"
 mkdir -p "$out"
 cp "$work/out/$iso" "$out/$iso"
 rm -rf "$work"

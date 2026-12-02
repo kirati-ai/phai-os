@@ -1,0 +1,64 @@
+#!/bin/sh
+# Builds the Phai Desktop CD (ด7) from Windows (Git Bash), in one command: builds phai and
+# phai-display for Alpine, puts desktop/iso/ together with the Server's build-iso.sh (one build
+# for both editions), runs it on the Alpine-Phai VM (EDITION=desktop), brings the ISO back to
+# desktop/out/. Downloads Alpine's packages on the VM, as the Server's CD does.
+#
+#   desktop/tools/iso-build.sh
+set -eu
+
+desktop=$(cd "$(dirname "$0")/.." && pwd)
+root=$(cd "$desktop/.." && pwd)
+VB="${VBOXMANAGE:-/c/Program Files/Oracle/VirtualBox/VBoxManage.exe}"
+VM=Alpine-Phai
+KEY="$HOME/.ssh/alpine-phai_ed25519"
+SSH="ssh -i $KEY -p 2222 -o ConnectTimeout=5 -o BatchMode=yes root@127.0.0.1"
+
+die() {
+	echo "iso-build: $*" >&2
+	exit 1
+}
+
+version=$(sed -n '/^\[workspace.package\]/,/^\[/ s/^version *= *"\(.*\)"/\1/p' "$root/Cargo.toml")
+[ -n "$version" ] || die "no version in Cargo.toml"
+echo ">>> Phai Desktop $version"
+echo ">>> Building phai and phai-display for Alpine (musl, x86_64)"
+cargo build --offline --release --target x86_64-unknown-linux-musl --manifest-path "$root/Cargo.toml" -p phai -p phai-display
+mkdir -p "$desktop/iso/overlay/usr/local/bin"
+for p in phai phai-display; do
+	cp "$root/target/x86_64-unknown-linux-musl/release/$p" "$desktop/iso/overlay/usr/local/bin/$p"
+done
+printf '%s\n' "$version" > "$desktop/iso/VERSION"
+
+started=
+if ! "$VB" list runningvms | grep -q "\"$VM\""; then
+	echo ">>> Starting $VM"
+	"$VB" startvm "$VM" --type headless > /dev/null
+	started=1
+fi
+tries=0
+until $SSH true 2> /dev/null; do
+	tries=$((tries + 1))
+	[ $tries -lt 180 ] || die "$VM does not answer on SSH after 15 minutes"
+	sleep 3
+done
+
+echo ">>> Sending the desktop's iso/ and build-iso.sh to $VM"
+$SSH 'rm -rf /root/phai-desktop && mkdir -p /root/phai-desktop/iso'
+tar -C "$desktop" --exclude=iso/out -cf - iso | $SSH 'tar -C /root/phai-desktop -xf -'
+$SSH 'cat > /root/phai-desktop/iso/build-iso.sh' < "$root/server/iso/build-iso.sh"
+# build-iso.sh checks for the phai program in overlay/usr/local/bin: it is there
+
+mkdir -p "$desktop/out"
+start=$(date +%s)
+$SSH "EDITION=desktop sh /root/phai-desktop/iso/build-iso.sh" 2>&1 | tee "$desktop/out/build.log"
+[ "$(tail -n 1 "$desktop/out/build.log" | cut -c1-12)" = ">>> Done: /r" ] || die "the build failed: see desktop/out/build.log"
+took=$(( $(date +%s) - start ))
+
+name="phai-desktop-$version-x86_64"
+scp -i "$KEY" -P 2222 -o BatchMode=yes "root@127.0.0.1:/root/phai-desktop/iso/out/$name.iso" "$desktop/out/$name.iso"
+if [ -n "$started" ]; then
+	echo ">>> Powering off $VM"
+	$SSH poweroff || true
+fi
+echo ">>> Done: $desktop/out/$name.iso ($(du -h "$desktop/out/$name.iso" | cut -f1), built in $((took / 60)) min $((took % 60)) s)"

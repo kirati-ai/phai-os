@@ -1,0 +1,119 @@
+#!/bin/sh -e
+# Builds Phai Desktop's overlay (apkovl): the settings, services and files the live CD applies at
+# boot. The Server's genapkovl-phai-server.sh is the model.
+# mkimage runs it with the hostname; build-iso.sh sets PHAI_SRC and PHAI_VERSION.
+
+HOSTNAME="$1"
+if [ -z "$HOSTNAME" ]; then
+	echo "usage: $0 hostname"
+	exit 1
+fi
+if [ -z "$PHAI_SRC" ] || [ ! -d "$PHAI_SRC"/overlay ] || [ -z "$PHAI_VERSION" ]; then
+	echo "$0: PHAI_SRC must point at the iso folder and PHAI_VERSION be set" >&2
+	exit 1
+fi
+
+cleanup() {
+	rm -rf "$tmp"
+}
+
+makefile() {
+	OWNER="$1"
+	PERMS="$2"
+	FILENAME="$3"
+	cat > "$FILENAME"
+	chown "$OWNER" "$FILENAME"
+	chmod "$PERMS" "$FILENAME"
+}
+
+rc_add() {
+	mkdir -p "$tmp"/etc/runlevels/"$2"
+	ln -sf /etc/init.d/"$1" "$tmp"/etc/runlevels/"$2"/"$1"
+}
+
+tmp="$(mktemp -d)"
+trap cleanup EXIT
+
+cp -R "$PHAI_SRC"/overlay/. "$tmp"/
+find "$tmp" -type d -exec chmod 0755 {} +
+find "$tmp" -type f -exec chmod 0644 {} +
+chmod 0755 "$tmp"/usr/local/bin/* "$tmp"/etc/init.d/phai-display
+chown -R root:root "$tmp"
+
+# Phai's name (desktop/docs/plan.md ด7); /etc/os-release stays Alpine's
+makefile root:root 0644 "$tmp"/etc/phai-release <<EOF
+NAME="Phai Desktop"
+ID=phai
+ID_LIKE=alpine
+VERSION_ID=$PHAI_VERSION
+VERSION="$PHAI_VERSION"
+PRETTY_NAME="Phai Desktop $PHAI_VERSION"
+VARIANT="Desktop"
+VARIANT_ID=desktop
+HOME_URL="https://monrak.net/"
+ANSI_COLOR="0;32"
+EOF
+
+makefile root:root 0644 "$tmp"/etc/hostname <<EOF
+$HOSTNAME
+EOF
+
+mkdir -p "$tmp"/etc/network
+makefile root:root 0644 "$tmp"/etc/network/interfaces <<EOF
+auto lo
+iface lo inet loopback
+
+auto eth0
+iface eth0 inet dhcp
+EOF
+
+mkdir -p "$tmp"/etc/apk
+makefile root:root 0644 "$tmp"/etc/apk/world <<EOF
+alpine-base
+chrony
+dhcpcd
+font-noto-thai
+ifupdown-ng
+tzdata
+weston-clients
+EOF
+
+# Thai time
+ln -sf /usr/share/zoneinfo/Asia/Bangkok "$tmp"/etc/localtime
+makefile root:root 0644 "$tmp"/etc/timezone <<EOF
+Asia/Bangkok
+EOF
+
+# A test build only (PHAI_TEST_KEY=1): this computer's key may log in as root over SSH
+if [ -s "$PHAI_SRC"/test-key.pub ]; then
+	mkdir -p "$tmp"/root/.ssh
+	chmod 0700 "$tmp"/root/.ssh
+	makefile root:root 0600 "$tmp"/root/.ssh/authorized_keys < "$PHAI_SRC"/test-key.pub
+	echo "genapkovl: TEST BUILD - a root SSH key is on this CD" >&2
+fi
+
+rc_add devfs sysinit
+rc_add dmesg sysinit
+rc_add mdev sysinit
+rc_add hwdrivers sysinit
+rc_add modloop sysinit
+
+rc_add hwclock boot
+rc_add modules boot
+rc_add sysctl boot
+rc_add hostname boot
+rc_add bootmisc boot
+rc_add syslog boot
+rc_add networking boot
+
+rc_add acpid default
+rc_add chronyd default
+rc_add phai-display default
+
+rc_add mount-ro shutdown
+rc_add killprocs shutdown
+rc_add savecache shutdown
+
+dirs="etc usr"
+[ -d "$tmp"/root ] && dirs="$dirs root"
+tar -c -C "$tmp" $dirs | gzip -9n > $HOSTNAME.apkovl.tar.gz

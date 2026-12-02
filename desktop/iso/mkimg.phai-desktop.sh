@@ -1,0 +1,122 @@
+# mkimage profile for Phai Desktop (Phai OS, desktop edition, ด7): Alpine with Phai's display
+# server starting on the screen at boot, every package on the CD so it boots without internet.
+# server/iso/build-iso.sh (EDITION=desktop) copies this file next to Alpine's mkimage.sh.
+# The Server's profile (server/iso/mkimg.phai-server.sh) is the model; the bootloader parts are
+# the same with the Desktop's name.
+
+profile_phai_desktop() {
+	profile_standard
+	kernel_flavors="lts"
+	kernel_addons=
+	kernel_cmdline="quiet"
+	syslinux_serial="0 115200"
+
+	profile_abbrev="phai-desktop"
+	title="Phai Desktop"
+	desc="Phai OS, desktop edition, on Alpine Linux.
+		Runs from RAM: Phai's own display, Thai first."
+	image_name="phai-desktop"
+	arch="x86_64"
+	hostname="phai-desktop"
+	apkovl="genapkovl-phai-desktop.sh"
+	syslinux_timeout=30
+	phai_bootmsg=yes
+
+	# The network and the right time
+	apks="$apks dhcpcd ifupdown-ng chrony tzdata"
+	# Programs to show in windows until Phai's own come from Phai Studio (temporary: Alpine's C
+	# programs, decision 38). Their fonts: Noto Sans Thai.
+	apks="$apks weston-clients font-noto-thai"
+	# Screens of real computers (Intel, AMD) besides the VM's
+	phai_firmware="linux-firmware-i915 linux-firmware-xe linux-firmware-amdgpu linux-firmware-radeon"
+	apks="$apks $phai_firmware syslinux intel-ucode amd-ucode"
+	boot_addons="amd-ucode intel-ucode"
+	initrd_ucode="/boot/amd-ucode.img /boot/intel-ucode.img"
+}
+
+# Only the firmware for screens, not the whole linux-firmware
+section_kernels() {
+	local _f _a _pkgs
+	for _f in $kernel_flavors; do
+		_pkgs="linux-$_f linux-firmware-none $phai_firmware
+			wireless-regdb $modloop_addons"
+		for _a in $kernel_addons; do
+			_pkgs="$_pkgs $_a-$_f"
+		done
+		local id=$( (echo "$initfs_features::$_hostkeys" ; apk fetch --root "$APKROOT" --simulate alpine-base $_pkgs | sort) | checksum)
+		build_section kernel $ARCH $_f $id $_pkgs
+	done
+}
+
+build_phai_bootmsg() {
+	mkdir -p "$DESTDIR"/boot/syslinux
+	awk -v rel="$RELEASE" '
+		function sp(n,  s) { s = ""; while (n-- > 0) s = s " "; return s }
+		{ logo[NR] = $0; if (length($0) > lw) lw = length($0) }
+		END {
+			ver = "Phai Desktop " rel
+			msg = "Press Enter to start, or wait 3 seconds."
+			printf "\f"
+			for (i = 0; i < int((25 - NR - 6) / 2); i++) print ""
+			for (i = 1; i <= NR; i++) print sp(int((80 - lw) / 2)) "\0170a" logo[i] "\01707"
+			print ""
+			print sp(int((80 - length(ver)) / 2)) ver
+			print ""
+			print sp(int((80 - length(msg)) / 2)) msg
+			print ""
+		}' "$PHAI_SRC"/overlay/etc/phai/logo.txt > "$DESTDIR"/boot/syslinux/boot.msg
+}
+
+section_phai_bootmsg() {
+	[ -n "$phai_bootmsg" ] || return 0
+	build_section phai_bootmsg $RELEASE $(checksum < "$PHAI_SRC"/overlay/etc/phai/logo.txt)
+}
+
+gen_volid() {
+	printf "%s" "phai-desktop ${RELEASE%_rc*} $ARCH" | cut -c1-32
+}
+
+syslinux_gen_config() {
+	[ -z "$syslinux_serial" ] || echo "SERIAL $syslinux_serial"
+	[ -z "$phai_bootmsg" ] || echo "DISPLAY /boot/syslinux/boot.msg"
+	echo "TIMEOUT ${syslinux_timeout:-10}"
+	echo "PROMPT ${syslinux_prompt:-1}"
+	echo "DEFAULT ${kernel_flavors%% *}"
+
+	local _f _p _initrd
+	for _f in $kernel_flavors; do
+		_initrd="/boot/initramfs-$_f"
+		for _p in $initrd_ucode; do
+			_initrd="$_p,$_initrd"
+		done
+
+		cat <<- EOF
+
+		LABEL $_f
+			MENU LABEL ${title:-Linux} $_f
+			KERNEL /boot/vmlinuz-$_f
+			INITRD $_initrd
+			FDTDIR /boot/dtbs-$_f
+			APPEND $initfs_cmdline $kernel_cmdline
+		EOF
+	done
+}
+
+grub_gen_config() {
+	local _f _p _initrd
+	echo "set timeout=3"
+	for _f in $kernel_flavors; do
+		_initrd="/boot/initramfs-$_f"
+		for _p in $initrd_ucode; do
+			_initrd="$_p $_initrd"
+		done
+
+		cat <<- EOF
+
+		menuentry "${title:-Linux} $RELEASE" {
+			linux	/boot/vmlinuz-$_f $initfs_cmdline $kernel_cmdline
+			initrd	$_initrd
+		}
+		EOF
+	done
+}

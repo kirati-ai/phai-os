@@ -13,3 +13,7 @@ passwords.txt
 /server/iso/overlay/usr/local/bin/phai-install
 /server/out-*.log
 /server/out-build-*.txt
+/desktop/out/
+/desktop/iso/VERSION
+/desktop/iso/test-key.pub
+/desktop/iso/overlay/usr/local/bin/
