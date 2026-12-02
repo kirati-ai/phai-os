@@ -59,7 +59,11 @@ mod tests {
 
     #[test]
     fn the_core_interfaces() {
-        assert_eq!(INTERFACES.len(), 28, "23 in wayland.xml, 5 in xdg-shell.xml");
+        // 23 in wayland.xml, 5 in xdg-shell.xml, 26 in the 11 files from wayland-protocols
+        assert_eq!(INTERFACES.len(), 54);
+        for name in ["wp_viewporter", "zwp_linux_dmabuf_v1", "zxdg_decoration_manager_v1", "zwp_text_input_manager_v3", "zwp_primary_selection_device_manager_v1", "xdg_activation_v1", "wp_cursor_shape_manager_v1", "wp_fractional_scale_manager_v1"] {
+            assert!(interface(name).is_some(), "{name}");
+        }
         let d = interface("wl_display").unwrap();
         assert_eq!((d.requests[0].name, d.requests[1].name), ("sync", "get_registry"));
         assert_eq!((wl_display::SYNC, wl_display::GET_REGISTRY, wl_display::event::ERROR, wl_display::event::DELETE_ID), (0, 1, 0, 1));

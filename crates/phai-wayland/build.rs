@@ -55,7 +55,13 @@ fn main() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../desktop/protocol");
     let mut table = String::from("pub static INTERFACES: &[Interface] = &[\n");
     let mut modules = String::new();
-    for f in ["wayland.xml", "xdg-shell.xml"] {
+    // every protocol file there, in name order (wayland.xml, xdg-shell.xml and the ones from
+    // wayland-protocols), so a new file is read without changing this list
+    let mut files: Vec<String> = std::fs::read_dir(&dir).expect("desktop/protocol").flatten().filter_map(|e| e.file_name().into_string().ok()).filter(|n| n.ends_with(".xml")).collect();
+    files.sort();
+    println!("cargo:rerun-if-changed={}", dir.display());
+    for f in &files {
+        let f = f.as_str();
         let path = dir.join(f);
         println!("cargo:rerun-if-changed={}", path.display());
         let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
