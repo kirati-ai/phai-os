@@ -160,6 +160,8 @@ mod desk {
         minute: u32,
         quit: bool,
         setup: Setup,
+        /// The clipboard: the client that set it, its source, the MIME types.
+        selection: Option<(u64, u32, Vec<String>)>,
         /// The install running: its lines as they come, and the program.
         setup_run: Option<(std::sync::mpsc::Receiver<String>, Child)>,
     }
@@ -236,6 +238,7 @@ mod desk {
             minute: 99,
             quit: false,
             setup: Setup::default(),
+            selection: None,
             setup_run: None,
         };
         d.scan_devices();
@@ -523,6 +526,98 @@ mod desk {
             Some((Rect::new(w.x, w.y, src.w, src.h), src))
         }
 
+        /// The surfaces over a window, in drawing order: subsurfaces, then popups (menus). Each:
+        /// (surface, its origin on the screen, its size, a popup).
+        fn layers(&self, w: &Win) -> Vec<(u32, i32, i32, usize, usize, bool)> {
+            let mut out = Vec::new();
+            let (Some(c), Some((r, src))) = (self.clients.get(&w.client), self.content(w)) else { return out };
+            // a surface's origin on the screen, by surface id
+            let mut origin: Vec<(u32, i32, i32)> = vec![(w.surface, r.x - src.x, r.y - src.y)];
+            for _ in 0..3 {
+                for v in &c.subsurfaces {
+                    if origin.iter().any(|o| o.0 == v.surface) {
+                        continue;
+                    }
+                    if let Some(&(_, px, py)) = origin.iter().find(|o| o.0 == v.parent) {
+                        if !c.pictures.contains_key(&v.parent) {
+                            continue;
+                        }
+                        origin.push((v.surface, px + v.x, py + v.y));
+                        if let Some(pic) = c.pictures.get(&v.surface) {
+                            out.push((v.surface, px + v.x, py + v.y, pic.w, pic.h, false));
+                        }
+                    }
+                }
+                for p in &c.popups {
+                    if origin.iter().any(|o| o.0 == p.surface) {
+                        continue;
+                    }
+                    if let Some(&(_, px, py)) = origin.iter().find(|o| o.0 == p.parent) {
+                        if !c.pictures.contains_key(&p.surface) {
+                            continue;
+                        }
+                        // relative to the parent's window geometry; the popup's own geometry offset
+                        let pg = if p.parent == w.surface { (src.x, src.y) } else { c.popups.iter().find(|q| q.surface == p.parent).and_then(|q| q.geometry).map(|g| (g.0, g.1)).unwrap_or((0, 0)) };
+                        let og = p.geometry.map(|g| (g.0, g.1)).unwrap_or((0, 0));
+                        let (sx, sy) = (px + pg.0 + p.x - og.0, py + pg.1 + p.y - og.1);
+                        origin.push((p.surface, sx, sy));
+                        if let Some(pic) = c.pictures.get(&p.surface) {
+                            out.push((p.surface, sx, sy, pic.w, pic.h, true));
+                        }
+                    }
+                }
+            }
+            out
+        }
+
+        /// The program's surface under (x, y), popups first: (client, surface, x, y in it).
+        fn surface_at(&self, x: i32, y: i32) -> Option<(u64, u32, f64, f64)> {
+            // a pixel of a picture is the program's only where something is drawn (not clear)
+            let solid = |c: u64, s: u32, sx: i32, sy: i32| -> bool {
+                let Some(cl) = self.clients.get(&c) else { return false };
+                let (lx, ly) = (x - sx, y - sy);
+                phai_wayland::server::takes_input(cl.input.get(&s), lx, ly)
+                    && cl.pictures.get(&s).is_some_and(|p| lx >= 0 && ly >= 0 && (lx as usize) < p.w && (ly as usize) < p.h && p.px[ly as usize * p.w + lx as usize] >> 24 != 0)
+            };
+            let shown = self.shown();
+            for &i in shown.iter().rev() {
+                let w = &self.wins[i];
+                if w.client == ABOUT {
+                    continue;
+                }
+                // a popup with its subsurfaces: the topmost surface of it that takes input here
+                let layers = self.layers(w);
+                for (k, &(s, sx, sy, pw, ph, popup)) in layers.iter().enumerate().rev() {
+                    if !popup || !Rect::new(sx, sy, pw as i32, ph as i32).contains(x, y) {
+                        continue;
+                    }
+                    let subs: Vec<u32> = self.clients.get(&w.client).map(|cl| cl.subsurfaces.iter().filter(|v| v.parent == s).map(|v| v.surface).collect()).unwrap_or_default();
+                    for &(t, tx, ty, _, _, _) in layers[k..].iter().rev() {
+                        if subs.contains(&t) && solid(w.client, t, tx, ty) {
+                            return Some((w.client, t, (x - tx) as f64, (y - ty) as f64));
+                        }
+                    }
+                    let inside = self.clients.get(&w.client).is_some_and(|cl| phai_wayland::server::takes_input(cl.input.get(&s), x - sx, y - sy));
+                    if inside {
+                        return Some((w.client, s, (x - sx) as f64, (y - sy) as f64));
+                    }
+                }
+            }
+            match self.hit(x, y) {
+                Hit::Win(i, Part::Content) if self.wins[i].client != ABOUT => {
+                    let w = &self.wins[i];
+                    for &(s, sx, sy, pw, ph, _) in self.layers(w).iter().rev() {
+                        if Rect::new(sx, sy, pw as i32, ph as i32).contains(x, y) && solid(w.client, s, sx, sy) {
+                            return Some((w.client, s, (x - sx) as f64, (y - sy) as f64));
+                        }
+                    }
+                    self.content(w).map(|(r, src)| (w.client, w.surface, (x - r.x + src.x) as f64, (y - r.y + src.y) as f64))
+                    // (the window's own surface takes what its subsurfaces leave)
+                }
+                _ => None,
+            }
+        }
+
         fn index(&self, key: Key) -> Option<usize> {
             self.wins.iter().position(|w| (w.client, w.toplevel) == key)
         }
@@ -567,8 +662,12 @@ mod desk {
                         if let Some((r, _)) = self.content(&self.wins[i]) {
                             self.damage = self.damage.union(&shell::frame(r).grow(32)).union(&self.wins[i].last);
                         }
+                    } else {
+                        // a menu or subsurface: it may lie outside its window's frame
+                        self.full = true;
                     }
                 }
+                self.clipboard(k);
                 if let Some(c) = self.clients.get_mut(&k) {
                     if c.changed {
                         c.changed = false;
@@ -585,7 +684,50 @@ mod desk {
             }
         }
 
+        /// The clipboard between programs: who set it, who reads it (wl_data_device).
+        fn clipboard(&mut self, k: u64) {
+            let Some(c) = self.clients.get_mut(&k) else { return };
+            let set = c.new_selection.take();
+            let gone = std::mem::take(&mut c.sources_gone);
+            let reads = std::mem::take(&mut c.receives);
+            if let Some(sel) = set {
+                if let Some((old, src, _)) = self.selection.take() {
+                    if let Some(oc) = self.clients.get_mut(&old) {
+                        if Some(src) != sel.as_ref().map(|s| s.0) || old != k {
+                            let _ = oc.source_cancelled(src);
+                        }
+                    }
+                }
+                self.selection = sel.map(|(src, m)| (k, src, m));
+                self.offer_clipboard();
+            }
+            if self.selection.as_ref().is_some_and(|s| s.0 == k && gone.contains(&s.1)) {
+                self.selection = None;
+                self.offer_clipboard();
+            }
+            for (mime, fd) in reads {
+                if let Some((owner, src, _)) = self.selection.clone() {
+                    if let Some(oc) = self.clients.get_mut(&owner) {
+                        let _ = oc.source_send(src, &mime, fd);
+                    }
+                }
+                phai_wayland::socket::close_fd(fd);
+            }
+        }
+
+        /// The program in front learns what is on the clipboard.
+        fn offer_clipboard(&mut self) {
+            let Some((k, _)) = self.focus else { return };
+            let mimes = self.selection.as_ref().map(|s| s.2.clone());
+            if let Some(c) = self.clients.get_mut(&k) {
+                let _ = c.offer_selection(mimes.as_deref());
+            }
+        }
+
         fn client_gone(&mut self, k: u64) {
+            if self.selection.as_ref().is_some_and(|s| s.0 == k) {
+                self.selection = None;
+            }
             self.wins.retain(|w| w.client != k);
             if self.pointer_in.is_some_and(|p| p.0 == k) {
                 self.pointer_in = None;
@@ -642,7 +784,9 @@ mod desk {
                     let (dep, locked) = self.kb.masks();
                     let group = self.kb.group;
                     let size = self.content(&self.wins[i]).map(|(r, _)| (r.w, r.h));
+                    let mimes = self.selection.as_ref().map(|x| x.2.clone());
                     if let Some(c) = self.clients.get_mut(&k.0) {
+                        let _ = c.offer_selection(mimes.as_deref());
                         let _ = c.keyboard_enter(s);
                         let _ = c.modifiers(dep, 0, locked, group);
                         let states: Vec<u32> = if max { vec![1, 4] } else { vec![4] };
@@ -824,13 +968,7 @@ mod desk {
                 None => {}
             }
             // the program under the pointer hears where it is
-            let target = match self.hit(x, y) {
-                Hit::Win(i, Part::Content) if self.wins[i].client != ABOUT => {
-                    let wn = &self.wins[i];
-                    self.content(wn).map(|(r, src)| (wn.client, wn.surface, (x - r.x + src.x) as f64, (y - r.y + src.y) as f64))
-                }
-                _ => None,
-            };
+            let target = self.surface_at(x, y);
             match (self.pointer_in, target) {
                 (Some(p), Some((c, s, lx, ly))) if p == (c, s) => {
                     if let Some(cl) = self.clients.get_mut(&c) {
@@ -845,6 +983,13 @@ mod desk {
                     }
                     self.pointer_in = None;
                     if let Some((c, s, lx, ly)) = t {
+                        if std::env::var_os("PHAI_DEBUG_INPUT").is_some() {
+                            let kind = if self.wins.iter().any(|w| w.client == c && w.surface == s) { "window" } else { "sub/popup" };
+                            let subs: Vec<String> = self.clients.get(&c).map(|cl| cl.subsurfaces.iter().map(|v| format!("{}<-{}@{},{}", v.surface, v.parent, v.x, v.y)).collect()).unwrap_or_default();
+                            let geo: Vec<String> = self.clients.get(&c).map(|cl| cl.windows.iter().map(|w| format!("{}:{:?}", w.surface, w.geometry)).collect()).unwrap_or_default();
+                            let pics: Vec<String> = self.clients.get(&c).map(|cl| cl.pictures.iter().map(|(k, p)| format!("{k}={}x{}", p.w, p.h)).collect()).unwrap_or_default();
+                            eprintln!("input: enter client {c} surface {s} ({kind}) at {lx},{ly}; screen {x},{y}; subs {subs:?}; geometry {geo:?}; pictures {pics:?}");
+                        }
                         if let Some(cl) = self.clients.get_mut(&c) {
                             let _ = cl.pointer_enter(s, lx, ly);
                             self.pointer_in = Some((c, s));
@@ -880,6 +1025,37 @@ mod desk {
                     }
                 }
                 return;
+            }
+            // a click outside a program's open menu closes the menu, and goes no further
+            let target = self.surface_at(x, y);
+            let mut closed = false;
+            for (k, c) in self.clients.iter_mut() {
+                let grabbing: Vec<u32> = c.popups.iter().filter(|p| p.grab).map(|p| p.popup).collect();
+                if grabbing.is_empty() || target.is_some_and(|t| t.0 == *k && c.popups.iter().any(|p| p.surface == t.1)) {
+                    continue;
+                }
+                for p in grabbing {
+                    let _ = c.popup_done(p);
+                }
+                closed = true;
+            }
+            if closed {
+                self.full = true;
+                return;
+            }
+            // on a program's menu or its subsurface: the program has the click
+            if let Some((c, s, lx, ly)) = target {
+                let is_top = self.wins.iter().any(|w| w.client == c && w.surface == s);
+                if !is_top {
+                    if self.pointer_in != Some((c, s)) {
+                        self.moved();
+                    }
+                    if let Some(cl) = self.clients.get_mut(&c) {
+                        let _ = (lx, ly);
+                        let _ = cl.pointer_button(code as u32, true);
+                    }
+                    return;
+                }
             }
             let hit = self.hit(x, y);
             if self.menu.is_some() && !matches!(hit, Hit::MenuRow(_) | Hit::MenuPower | Hit::MenuPanel | Hit::Start) {
@@ -1116,13 +1292,15 @@ mod desk {
                 })
                 .collect();
             let geos: Vec<Option<(Rect, Rect)>> = self.wins.iter().map(|w| self.content(w)).collect();
+            let layers: Vec<Vec<(u32, i32, i32, usize, usize, bool)>> = self.wins.iter().map(|w| self.layers(w)).collect();
             let Desk { canvas, look, clients, wins, focus, menu, toast, kb, about, setup, .. } = self;
             let mut views = Vec::new();
             for &i in &shown {
                 let w = &wins[i];
                 let Some((rect, src)) = geos[i] else { continue };
                 let pic = if w.client == ABOUT { None } else { clients.get(&w.client).and_then(|c| c.pictures.get(&w.surface)).map(|p| (&p.px[..], p.w, src)) };
-                views.push(WinView { title: &titles[i], rect, pic, active: *focus == Some((w.client, w.toplevel)), lines: if w.client == ABOUT { &about[..] } else { &[] }, setup: if (w.client, w.toplevel) == (ABOUT, SETUP_WIN) { Some(&*setup) } else { None } });
+                let extras = layers[i].iter().filter_map(|&(s, x, y, _, _, popup)| clients.get(&w.client).and_then(|c| c.pictures.get(&s)).map(|p| (&p.px[..], p.w, p.h, x, y, popup))).collect();
+                views.push(WinView { title: &titles[i], rect, pic, active: *focus == Some((w.client, w.toplevel)), lines: if w.client == ABOUT { &about[..] } else { &[] }, setup: if (w.client, w.toplevel) == (ABOUT, SETUP_WIN) { Some(&*setup) } else { None }, extras });
             }
             let tasks: Vec<(&str, bool)> = listed.iter().map(|&i| (titles[i].as_str(), *focus == Some((wins[i].client, wins[i].toplevel)))).collect();
             let app = focus.and_then(|f| wins.iter().position(|w| (w.client, w.toplevel) == f)).map(|i| titles[i].as_str()).unwrap_or("");

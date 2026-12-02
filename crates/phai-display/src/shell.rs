@@ -64,6 +64,8 @@ pub struct WinView<'a> {
     pub lines: &'a [String],
     /// The installer, a built-in window.
     pub setup: Option<&'a Setup>,
+    /// Subsurfaces and popups over it: pixels, width, height, where on the screen, a popup (shadow).
+    pub extras: Vec<(&'a [u32], usize, usize, i32, i32, bool)>,
 }
 
 /// Which part of a window frame.
@@ -344,7 +346,16 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
             }
         }
         match win.pic {
-            Some((px, pw, src)) => c.picture(px, pw, src, win.rect.x, win.rect.y, FRAME_R),
+            Some((px, pw, src)) => {
+                c.picture(px, pw, src, win.rect.x, win.rect.y, FRAME_R);
+                for &(epx, ew, eh, ex, ey, popup) in &win.extras {
+                    let r = Rect::new(ex, ey, ew as i32, eh as i32);
+                    if popup {
+                        c.shadow(r, 6.0, 14.0, 4, 0.45);
+                    }
+                    c.picture(epx, ew, Rect::new(0, 0, ew as i32, eh as i32), ex, ey, 0.0);
+                }
+            }
             None if win.setup.is_some() => draw_setup(c, look, win.rect, win.setup.unwrap_or(&Setup::default())),
             None => {
                 let r = win.rect;

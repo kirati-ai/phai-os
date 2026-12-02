@@ -5,7 +5,7 @@
 //! close), frame callbacks answered after each repaint, and the pointer and keyboard (wl_seat).
 //! Every request is read by the tables `build.rs` makes from the protocol XML.
 
-use crate::protocol::{interface, wl_buffer, wl_callback, wl_display, wl_keyboard, wl_output, wl_pointer, wl_registry, wl_seat, wl_shm, xdg_surface, xdg_toplevel, xdg_wm_base};
+use crate::protocol::{interface, wl_buffer, wl_callback, wl_data_device, wl_data_offer, wl_data_source, wl_display, wl_keyboard, wl_output, wl_pointer, wl_registry, wl_seat, wl_shm, xdg_popup, xdg_surface, xdg_toplevel, xdg_wm_base, zxdg_toplevel_decoration_v1};
 use crate::socket;
 use crate::{decode, encode, header, Arg, Fixed, Message};
 use std::collections::{HashMap, VecDeque};
@@ -74,7 +74,86 @@ enum Obj {
     Pointer,
     Keyboard,
     Output,
+    /// Where a popup goes (xdg_positioner), as set so far.
+    Positioner(Positioner),
+    Popup { xdg: u32 },
+    Subsurface,
+    Decoration,
+    DataSource { mimes: Vec<String> },
+    DataDevice,
+    DataOffer,
+    /// wl_region: rectangles added (+) and taken away (-), in order.
+    Region(Vec<(bool, i32, i32, i32, i32)>),
     Other(&'static str),
+}
+
+/// xdg_positioner's settings.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Positioner {
+    pub w: i32,
+    pub h: i32,
+    pub anchor_rect: (i32, i32, i32, i32),
+    pub anchor: u32,
+    pub gravity: u32,
+    pub offset: (i32, i32),
+}
+
+impl Positioner {
+    /// The popup's place relative to its parent's window geometry (xdg-shell: the anchor point on
+    /// the anchor rectangle, the popup on the gravity's side of it, then the offset).
+    pub fn place(&self) -> (i32, i32) {
+        let (ax, ay, aw, ah) = self.anchor_rect;
+        let (cx, cy) = (ax + aw / 2, ay + ah / 2);
+        let (px, py) = match self.anchor {
+            1 => (cx, ay),
+            2 => (cx, ay + ah),
+            3 => (ax, cy),
+            4 => (ax + aw, cy),
+            5 => (ax, ay),
+            6 => (ax, ay + ah),
+            7 => (ax + aw, ay),
+            8 => (ax + aw, ay + ah),
+            _ => (cx, cy),
+        };
+        let (w, h) = (self.w, self.h);
+        let (x, y) = match self.gravity {
+            1 => (px - w / 2, py - h),
+            2 => (px - w / 2, py),
+            3 => (px - w, py - h / 2),
+            4 => (px, py - h / 2),
+            5 => (px - w, py - h),
+            6 => (px - w, py),
+            7 => (px, py - h),
+            8 => (px, py),
+            _ => (px - w / 2, py - h / 2),
+        };
+        (x + self.offset.0, y + self.offset.1)
+    }
+}
+
+/// A popup (menu, list, tooltip) as the compositor draws it: on its parent surface's window
+/// geometry at (x, y).
+#[derive(Debug, Clone, Default)]
+pub struct PopupView {
+    pub popup: u32,
+    pub surface: u32,
+    pub parent: u32,
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+    pub geometry: Option<(i32, i32, i32, i32)>,
+    pub grab: bool,
+}
+
+/// A subsurface: `surface` drawn on `parent` at (x, y) of the parent's surface.
+#[derive(Debug, Clone, Default)]
+pub struct SubView {
+    pub sub: u32,
+    pub surface: u32,
+    pub parent: u32,
+    pub x: i32,
+    pub y: i32,
 }
 
 impl Obj {
@@ -95,13 +174,21 @@ impl Obj {
             Obj::Pointer => "wl_pointer",
             Obj::Keyboard => "wl_keyboard",
             Obj::Output => "wl_output",
+            Obj::Positioner(_) => "xdg_positioner",
+            Obj::Popup { .. } => "xdg_popup",
+            Obj::Subsurface => "wl_subsurface",
+            Obj::Decoration => "zxdg_toplevel_decoration_v1",
+            Obj::DataSource { .. } => "wl_data_source",
+            Obj::DataDevice => "wl_data_device",
+            Obj::DataOffer => "wl_data_offer",
+            Obj::Region(_) => "wl_region",
             Obj::Other(n) => n,
         }
     }
 }
 
 /// The globals this compositor offers: (name, interface, version).
-pub const GLOBALS: [(u32, &str, u32); 7] = [(1, "wl_compositor", 4), (2, "wl_shm", 1), (3, "xdg_wm_base", 2), (4, "wl_seat", 5), (5, "wl_output", 2), (6, "wl_subcompositor", 1), (7, "wl_data_device_manager", 3)];
+pub const GLOBALS: [(u32, &str, u32); 8] = [(1, "wl_compositor", 4), (2, "wl_shm", 1), (3, "xdg_wm_base", 2), (4, "wl_seat", 5), (5, "wl_output", 2), (6, "wl_subcompositor", 1), (7, "wl_data_device_manager", 3), (8, "zxdg_decoration_manager_v1", 1)];
 
 /// What a test reads back.
 #[derive(Debug, Default, Clone)]
@@ -175,6 +262,17 @@ pub struct Client {
     pub changed: bool,
     /// Surfaces with a new picture since the compositor last looked.
     pub committed: Vec<u32>,
+    pub popups: Vec<PopupView>,
+    pub subsurfaces: Vec<SubView>,
+    /// The clipboard this client set: Some(None) when it cleared it (the compositor takes it).
+    pub new_selection: Option<Option<(u32, Vec<String>)>>,
+    /// Sources this client destroyed.
+    pub sources_gone: Vec<u32>,
+    /// What this client asked to read from the clipboard: (MIME type, the pipe to write it to).
+    pub receives: Vec<(String, RawFd)>,
+    next_server_id: u32,
+    /// Where each surface takes input (wl_surface.set_input_region); absent: everywhere.
+    pub input: HashMap<u32, Vec<(bool, i32, i32, i32, i32)>>,
     pub seen: Seen,
     pub error: Option<String>,
 }
@@ -206,6 +304,13 @@ impl Client {
             asks: vec![],
             changed: false,
             committed: vec![],
+            popups: vec![],
+            subsurfaces: vec![],
+            new_selection: None,
+            sources_gone: vec![],
+            receives: vec![],
+            next_server_id: 0xff00_0000,
+            input: HashMap::new(),
             seen: Seen::default(),
             error: None,
         }
@@ -366,6 +471,26 @@ impl Client {
             ("wl_compositor", "create_surface") => {
                 self.objects.insert(u(0), Obj::Surface { pending: None, attached: false, frames: vec![] });
             }
+            ("wl_compositor", "create_region") => {
+                self.objects.insert(u(0), Obj::Region(vec![]));
+            }
+            ("wl_region", "add") | ("wl_region", "subtract") => {
+                let add = name == "add";
+                if let Some(Obj::Region(v)) = self.objects.get_mut(&m.object) {
+                    v.push((add, int(0), int(1), int(2), int(3)));
+                }
+            }
+            ("wl_surface", "set_input_region") => {
+                match self.objects.get(&u(0)) {
+                    Some(Obj::Region(v)) => {
+                        let v = v.clone();
+                        self.input.insert(m.object, v);
+                    }
+                    _ => {
+                        self.input.remove(&m.object);
+                    }
+                }
+            }
             ("wl_shm", "create_pool") => {
                 let size = int(2).max(0) as usize;
                 let pool = Pool::map(fds[0], size)?;
@@ -430,6 +555,9 @@ impl Client {
                 if let Some(w) = self.windows.iter_mut().find(|w| w.surface == surface) {
                     w.geometry = Some((int(0), int(1), int(2), int(3)));
                 }
+                if let Some(p) = self.popups.iter_mut().find(|p| p.surface == surface) {
+                    p.geometry = Some((int(0), int(1), int(2), int(3)));
+                }
             }
             ("xdg_toplevel", "set_title") => {
                 let t = text(0);
@@ -455,6 +583,97 @@ impl Client {
             ("xdg_toplevel", "destroy") => {
                 self.windows.retain(|w| w.toplevel != m.object);
                 self.changed = true;
+            }
+            ("xdg_wm_base", "create_positioner") => {
+                self.objects.insert(u(0), Obj::Positioner(Positioner::default()));
+            }
+            ("xdg_positioner", req) => {
+                if let Some(Obj::Positioner(p)) = self.objects.get_mut(&m.object) {
+                    match req {
+                        "set_size" => (p.w, p.h) = (int(0), int(1)),
+                        "set_anchor_rect" => p.anchor_rect = (int(0), int(1), int(2), int(3)),
+                        "set_anchor" => p.anchor = u(0),
+                        "set_gravity" => p.gravity = u(0),
+                        "set_offset" => p.offset = (int(0), int(1)),
+                        _ => {}
+                    }
+                }
+            }
+            ("xdg_surface", "get_popup") => {
+                let surface = match self.objects.get(&m.object) {
+                    Some(Obj::XdgSurface { surface, .. }) => *surface,
+                    _ => 0,
+                };
+                let parent = match self.objects.get(&u(1)) {
+                    Some(Obj::XdgSurface { surface, .. }) => *surface,
+                    _ => 0,
+                };
+                let pos = match self.objects.get(&u(2)) {
+                    Some(Obj::Positioner(p)) => *p,
+                    _ => Positioner::default(),
+                };
+                let (x, y) = pos.place();
+                self.objects.insert(u(0), Obj::Popup { xdg: m.object });
+                self.popups.push(PopupView { popup: u(0), surface, parent, x, y, w: pos.w, h: pos.h, geometry: None, grab: false });
+                self.changed = true;
+            }
+            ("xdg_popup", "grab") => {
+                if let Some(p) = self.popups.iter_mut().find(|p| p.popup == m.object) {
+                    p.grab = true;
+                }
+            }
+            ("xdg_popup", "destroy") => {
+                self.popups.retain(|p| p.popup != m.object);
+                self.changed = true;
+            }
+            ("wl_subcompositor", "get_subsurface") => {
+                self.objects.insert(u(0), Obj::Subsurface);
+                self.subsurfaces.push(SubView { sub: u(0), surface: u(1), parent: u(2), x: 0, y: 0 });
+                self.changed = true;
+            }
+            ("wl_subsurface", "set_position") => {
+                if let Some(v) = self.subsurfaces.iter_mut().find(|v| v.sub == m.object) {
+                    (v.x, v.y) = (int(0), int(1));
+                }
+                self.changed = true;
+            }
+            ("wl_subsurface", "destroy") => {
+                self.subsurfaces.retain(|v| v.sub != m.object);
+                self.changed = true;
+            }
+            ("zxdg_decoration_manager_v1", "get_toplevel_decoration") => {
+                // Phai draws every frame: always server side
+                self.objects.insert(u(0), Obj::Decoration);
+                self.send(u(0), zxdg_toplevel_decoration_v1::event::CONFIGURE, vec![Arg::Uint(zxdg_toplevel_decoration_v1::mode::SERVER_SIDE)])?;
+            }
+            ("zxdg_toplevel_decoration_v1", "set_mode") | ("zxdg_toplevel_decoration_v1", "unset_mode") => {
+                self.send(m.object, zxdg_toplevel_decoration_v1::event::CONFIGURE, vec![Arg::Uint(zxdg_toplevel_decoration_v1::mode::SERVER_SIDE)])?;
+            }
+            ("wl_data_device_manager", "create_data_source") => {
+                self.objects.insert(u(0), Obj::DataSource { mimes: vec![] });
+            }
+            ("wl_data_device_manager", "get_data_device") => {
+                self.objects.insert(u(0), Obj::DataDevice);
+            }
+            ("wl_data_source", "offer") => {
+                let t = text(0);
+                if let Some(Obj::DataSource { mimes }) = self.objects.get_mut(&m.object) {
+                    mimes.push(t);
+                }
+            }
+            ("wl_data_source", "destroy") => self.sources_gone.push(m.object),
+            ("wl_data_device", "set_selection") => {
+                let src = u(0);
+                let mimes = match self.objects.get(&src) {
+                    Some(Obj::DataSource { mimes }) => Some(mimes.clone()),
+                    _ => None,
+                };
+                self.new_selection = Some(mimes.map(|ms| (src, ms)));
+            }
+            ("wl_data_offer", "receive") => {
+                if let Some(&fd) = fds.first() {
+                    self.receives.push((text(0), fd));
+                }
             }
             ("wl_seat", "get_pointer") => {
                 self.objects.insert(u(0), Obj::Pointer);
@@ -495,6 +714,15 @@ impl Client {
             _ => None,
         });
         if let Some(x) = xdg {
+            if let Some(p) = self.objects.iter().find_map(|(id, o)| matches!(o, Obj::Popup { xdg } if *xdg == x).then_some(*id)) {
+                if !self.configure_sent.contains(&p) {
+                    self.configure_sent.push(p);
+                    let v = self.popups.iter().find(|v| v.popup == p).cloned().unwrap_or_default();
+                    self.send(p, xdg_popup::event::CONFIGURE, vec![Arg::Int(v.x), Arg::Int(v.y), Arg::Int(v.w.max(1)), Arg::Int(v.h.max(1))])?;
+                    let s = self.next_serial();
+                    self.send(x, xdg_surface::event::CONFIGURE, vec![Arg::Uint(s)])?;
+                }
+            }
             if let Some(t) = self.objects.iter().find_map(|(id, o)| matches!(o, Obj::Toplevel { xdg } if *xdg == x).then_some(*id)) {
                 // 0 x 0: the client picks its own size; one state, activated
                 if !self.configure_sent.contains(&t) {
@@ -585,6 +813,55 @@ impl Client {
     pub fn close(&mut self, toplevel: u32) -> io::Result<()> {
         if self.objects.contains_key(&toplevel) {
             self.send(toplevel, xdg_toplevel::event::CLOSE, vec![])?;
+        }
+        Ok(())
+    }
+
+    /// Closes a popup (a click outside it, xdg_popup.popup_done).
+    pub fn popup_done(&mut self, popup: u32) -> io::Result<()> {
+        if self.objects.contains_key(&popup) {
+            self.send(popup, xdg_popup::event::POPUP_DONE, vec![])?;
+        }
+        Ok(())
+    }
+
+    fn server_id(&mut self) -> u32 {
+        self.next_server_id += 1;
+        self.next_server_id
+    }
+
+    /// Tells this client what is on the clipboard (its MIME types), or that nothing is.
+    pub fn offer_selection(&mut self, mimes: Option<&[String]>) -> io::Result<()> {
+        let devices: Vec<u32> = self.objects.iter().filter(|(_, o)| matches!(o, Obj::DataDevice)).map(|(k, _)| *k).collect();
+        for d in devices {
+            match mimes {
+                Some(ms) => {
+                    let offer = self.server_id();
+                    self.objects.insert(offer, Obj::DataOffer);
+                    self.send(d, wl_data_device::event::DATA_OFFER, vec![Arg::NewId(offer)])?;
+                    for mt in ms {
+                        self.send(offer, wl_data_offer::event::OFFER, vec![Arg::String(Some(mt.clone()))])?;
+                    }
+                    self.send(d, wl_data_device::event::SELECTION, vec![Arg::Object(offer)])?;
+                }
+                None => self.send(d, wl_data_device::event::SELECTION, vec![Arg::Object(0)])?,
+            }
+        }
+        Ok(())
+    }
+
+    /// Asks this client's clipboard source to write `mime` into `fd` (which the caller closes).
+    pub fn source_send(&mut self, source: u32, mime: &str, fd: RawFd) -> io::Result<()> {
+        if self.objects.contains_key(&source) {
+            self.send_fds(source, wl_data_source::event::SEND, vec![Arg::String(Some(mime.to_string())), Arg::Fd], &[fd])?;
+        }
+        Ok(())
+    }
+
+    /// This client's clipboard source was replaced by another's.
+    pub fn source_cancelled(&mut self, source: u32) -> io::Result<()> {
+        if self.objects.contains_key(&source) {
+            self.send(source, wl_data_source::event::CANCELLED, vec![])?;
         }
         Ok(())
     }
@@ -713,6 +990,19 @@ fn unsafe_dup(fd: RawFd) -> io::Result<RawFd> {
     Ok(n)
 }
 
+/// Whether a surface with input region `r` (None: the whole surface) takes input at (x, y): the
+/// rectangles in order, each added or taken away.
+pub fn takes_input(r: Option<&Vec<(bool, i32, i32, i32, i32)>>, x: i32, y: i32) -> bool {
+    let Some(r) = r else { return true };
+    let mut inside = false;
+    for &(add, rx, ry, rw, rh) in r {
+        if x >= rx && y >= ry && x < rx + rw && y < ry + rh {
+            inside = add;
+        }
+    }
+    inside
+}
+
 /// A memory file holding `bytes` (memfd_create(2)), for a keymap every client maps.
 pub fn memory_file(name: &str, bytes: &[u8]) -> io::Result<RawFd> {
     use std::io::Write;
@@ -730,4 +1020,28 @@ pub fn memory_file(name: &str, bytes: &[u8]) -> io::Result<RawFd> {
     let mut f = unsafe { std::fs::File::from_raw_fd(fd) };
     f.write_all(bytes)?;
     Ok(f.into_raw_fd())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn popups_go_where_the_positioner_says() {
+        // a menu under a button at (10, 20) 80 x 30: anchor bottom-left, gravity bottom-right
+        let p = Positioner { w: 200, h: 150, anchor_rect: (10, 20, 80, 30), anchor: 6, gravity: 8, offset: (0, 2) };
+        assert_eq!(p.place(), (10, 52));
+        // a tooltip centred above a point
+        let t = Positioner { w: 100, h: 20, anchor_rect: (300, 100, 1, 1), anchor: 1, gravity: 1, offset: (0, 0) };
+        assert_eq!(t.place(), (250, 80));
+        assert_eq!(Positioner { w: 10, h: 10, anchor_rect: (0, 0, 20, 20), ..Default::default() }.place(), (5, 5));
+    }
+
+    #[test]
+    fn input_regions() {
+        assert!(!takes_input(Some(&vec![]), 5, 5), "an empty region takes nothing");
+        assert!(takes_input(None, 5, 5), "no region: everywhere");
+        let r = vec![(true, 0, 0, 100, 50), (false, 10, 10, 20, 20)];
+        assert!(takes_input(Some(&r), 5, 5) && !takes_input(Some(&r), 15, 15) && !takes_input(Some(&r), 5, 60));
+    }
 }

@@ -29,8 +29,8 @@ fn main() {
     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
     let scene = Scene {
         windows: vec![
-            WinView { title: "ดอกไม้ · weston-flower", rect: Rect::new(520, 130, pw as i32, ph as i32), pic: Some((&pic, pw, Rect::new(0, 0, pw as i32, ph as i32))), active: false, lines: &[], setup: None },
-            WinView { title: "เกี่ยวกับไผ่", rect: Rect::new(700, 330, 460, 200), pic: None, active: true, lines: &lines, setup: None },
+            WinView { title: "ดอกไม้ · weston-flower", rect: Rect::new(520, 130, pw as i32, ph as i32), pic: Some((&pic, pw, Rect::new(0, 0, pw as i32, ph as i32))), active: false, lines: &[], setup: None, extras: vec![] },
+            WinView { title: "เกี่ยวกับไผ่", rect: Rect::new(700, 330, 460, 200), pic: None, active: true, lines: &lines, setup: None, extras: vec![] },
         ],
         tasks: vec![("ดอกไม้", false), ("เกี่ยวกับไผ่", true)],
         app: "เกี่ยวกับไผ่",
@@ -55,7 +55,7 @@ fn main() {
     let mut scene = scene;
     if page.is_some() {
         let (sw, sh) = (phai_display::shell::SETUP_W, phai_display::shell::SETUP_H);
-        scene.windows = vec![WinView { title: "ติดตั้งไผ่", rect: Rect::new((w as i32 - sw) / 2, (h as i32 - sh + 28) / 2, sw, sh), pic: None, active: true, lines: &[], setup: Some(&setup) }];
+        scene.windows = vec![WinView { title: "ติดตั้งไผ่", rect: Rect::new((w as i32 - sw) / 2, (h as i32 - sh + 28) / 2, sw, sh), pic: None, active: true, lines: &[], setup: Some(&setup), extras: vec![] }];
         scene.tasks = vec![("ติดตั้งไผ่", true)];
         scene.app = "ติดตั้งไผ่";
         scene.toast = None;
