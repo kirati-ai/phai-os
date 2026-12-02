@@ -86,10 +86,15 @@ by `code`.
 | `version` | none | `{"phaid": "0.1.0", "protocol": 1}` |
 | `status` | none | the machine now, below |
 | `backup` | `to`: text, optional (`/var/backups/phai`) | the backup made (docs/backup-format.md), below |
+| `update` | `file`: text, required; `check`: true/false, optional | the update applied (docs/update-format.md 4), below; with `check` true only checked |
 | `restore` | `file`: text, required; `to`: text, optional (the folder of `file`), where the backup made first goes; `root`: text, optional (`/`); `check`: true/false, optional | the restore, below; with `check` true only the check, nothing written |
 
-`backup` and `restore` run as long as they need (the asker waits without a time limit); `phaid`
-answers other connections meanwhile, and a second `backup` or `restore` gets `failed` with
+`update` data: `{"file", "version", "from", "files", "key", "before": <backup data of the backup
+made first>, "ms"}`; with `check`: `{"file", "version", "from", "files", "key", "ms"}`. Its `failed`
+messages start with what was refused: `signature`, `contents`, `version`, `not an update file`.
+
+`backup`, `restore` and `update` run as long as they need (the asker waits without a time limit); `phaid`
+answers other connections meanwhile, and a second of them gets `failed` with
 `busy: ...`. Paths are absolute (`phai` makes them so).
 
 `backup` data:

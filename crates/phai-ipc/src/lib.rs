@@ -18,7 +18,7 @@ pub const VERSION: u64 = 1;
 /// The largest body a frame may carry (docs/ipc.md section 2).
 pub const MAX_FRAME: usize = 1 << 20;
 /// The commands of version 1 (docs/ipc.md section 5); anything else is `unknown-command`.
-pub const COMMANDS: [&str; 5] = ["ping", "version", "status", "backup", "restore"];
+pub const COMMANDS: [&str; 6] = ["ping", "version", "status", "backup", "restore", "update"];
 
 /// The type of an argument (docs/ipc.md section 5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,6 +32,7 @@ pub fn command_args(cmd: &str) -> &'static [(&'static str, Arg)] {
     match cmd {
         "backup" => &[("to", Arg::Text)],
         "restore" => &[("file", Arg::Text), ("to", Arg::Text), ("root", Arg::Text), ("check", Arg::Bool)],
+        "update" => &[("file", Arg::Text), ("check", Arg::Bool)],
         _ => &[],
     }
 }
@@ -39,7 +40,7 @@ pub fn command_args(cmd: &str) -> &'static [(&'static str, Arg)] {
 /// The arguments `cmd` must have.
 pub fn required_args(cmd: &str) -> &'static [&'static str] {
     match cmd {
-        "restore" => &["file"],
+        "restore" | "update" => &["file"],
         _ => &[],
     }
 }

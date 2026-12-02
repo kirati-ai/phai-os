@@ -80,6 +80,16 @@ name = "phai-tar"
 version = "0.1.0"
 
 [[package]]
+name = "phai-update"
+version = "0.1.0"
+dependencies = [
+ "phai-backup",
+ "phai-crypto",
+ "phai-gzip",
+ "phai-tar",
+]
+
+[[package]]
 name = "phai-wayland"
 version = "0.1.0"
 
@@ -89,9 +99,11 @@ version = "0.1.0"
 dependencies = [
  "phai-admin",
  "phai-backup",
+ "phai-crypto",
  "phai-discover",
  "phai-http",
  "phai-ipc",
  "phai-json",
  "phai-sys",
+ "phai-update",
 ]

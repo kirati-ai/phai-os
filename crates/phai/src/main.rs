@@ -27,6 +27,9 @@ Usage:
                        folder), then put FILE's files back under DIR of --root (/)
   phai restore FILE --check
                        only check FILE (docs/backup-format.md); nothing is written
+  phai update FILE [--check]
+                       check FILE (docs/update-format.md), back up, then apply it; phaid
+                       starts again afterwards. --check only checks
   phai pin             the PIN of the admin pages (http://NAME.local/phai/), this boot's
   phai find [--json]   the Phai machines on this network (mDNS, 2 seconds)
   phai qr TEXT         draw TEXT as a QR code on the console
@@ -54,6 +57,14 @@ fn main() -> ExitCode {
         }
         ["status"] => status(thai, json),
         ["ask", cmd] => ask(cmd),
+        ["update", rest @ ..] => match options(rest, &[], &["--check"]) {
+            Ok((free, mut args)) if free.len() == 1 => {
+                args.push(("file".to_string(), phai_json::Value::from(absolute(free[0]).as_str())));
+                job("update", args, thai, json)
+            }
+            Ok(_) => usage_error("phai update needs exactly one update FILE"),
+            Err(e) => usage_error(&e),
+        },
         ["pin"] => pin(),
         ["find"] => find(json),
         ["issue"] => issue(25, 80),
@@ -214,6 +225,10 @@ fn job(cmd: &str, args: Vec<(String, phai_json::Value)>, thai: bool, json: bool)
         let doing = match (cmd, checking, thai) {
             ("backup", _, false) => "Backing up",
             ("backup", _, true) => "กำลังสำรองข้อมูล",
+            ("update", true, false) => "Checking the update",
+            ("update", true, true) => "กำลังตรวจชุดอัปเดต",
+            ("update", false, false) => "Checking the update, backing up, then updating",
+            ("update", false, true) => "กำลังตรวจชุดอัปเดต สำรองข้อมูล แล้วจึงอัปเดต",
             (_, true, false) => "Checking",
             (_, true, true) => "กำลังตรวจไฟล์สำรอง",
             (_, false, false) => "Checking, backing up what is there now, then restoring",
@@ -262,6 +277,19 @@ fn job(cmd: &str, args: Vec<(String, phai_json::Value)>, thai: bool, json: bool)
             }
         }
     };
+    if cmd == "update" {
+        if let Some(before) = v.get("before") {
+            print_backup(before, if thai { "สำรองก่อนอัปเดต" } else { "Before  " });
+        }
+        let (ver, from, files, key) = (s(&v, "version"), s(&v, "from"), n(&v, "files"), s(&v, "key"));
+        match (v.get("before").is_some(), thai) {
+            (true, false) => println!("Updated   {from} to {ver}: {files} files, signed by key {key}, in {secs} s; phaid starts again"),
+            (true, true) => println!("อัปเดตแล้ว  จาก {from} เป็น {ver}: {files} ไฟล์ ลงลายเซ็นด้วยกุญแจ {key} ใช้เวลา {secs} วินาที"),
+            (false, false) => println!("Good      {} updates {from} to {ver}: {files} files, signed by key {key}", s(&v, "file")),
+            (false, true) => println!("ถูกต้อง     {} อัปเดตจาก {from} เป็น {ver}: {files} ไฟล์ ลงลายเซ็นด้วยกุญแจ {key}", s(&v, "file")),
+        }
+        return ExitCode::SUCCESS;
+    }
     if cmd == "backup" {
         print_backup(&v, if thai { "ไฟล์สำรอง  " } else { "Backup  " });
         println!("{}", if thai { format!("ใช้เวลา      {secs} วินาที") } else { format!("Took      {secs} s") });

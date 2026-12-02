@@ -15,3 +15,5 @@ phai-backup = { path = "../phai-backup" }
 phai-http = { path = "../phai-http" }
 phai-admin = { path = "../phai-admin" }
 phai-discover = { path = "../phai-discover" }
+phai-update = { path = "../phai-update" }
+phai-crypto = { path = "../phai-crypto" }
