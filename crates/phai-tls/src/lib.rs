@@ -3,13 +3,15 @@
 //! Certificate, CertificateVerify and Finished), the key schedule (7.1-7.3) over the suite's hash
 //! and application data both ways. Cipher suites: TLS_AES_128_GCM_SHA256, TLS_AES_256_GCM_SHA384
 //! and TLS_CHACHA20_POLY1305_SHA256. Every cipher is Phai's own (phai-crypto). For mail (สารไผ่),
-//! the browser and Phai Server's HTTPS.
+//! the browser and Phai Server's HTTPS; `starttls` brings SMTP, IMAP and POP3 up to TLS.
 //!
 //! The server is checked (`Verify::Roots`): its certificate chain up to a trusted root, its name,
 //! the dates (cert.rs), and its CertificateVerify signature over the handshake (4.4.3).
-//! Not yet: session resumption and 0-RTT; HelloRetryRequest; client certificates; revocation.
+//! A CertificateRequest (mail servers send one) is answered with no certificate (4.4.2).
+//! Not yet: session resumption and 0-RTT; HelloRetryRequest; client certificates of our own; revocation.
 
 pub mod cert;
+pub mod starttls;
 
 use phai_crypto::ecdsa::Curve;
 use phai_crypto::mac::{hkdf_expand_with, hkdf_extract_with, hmac, Digest, Hash};
@@ -48,6 +50,8 @@ pub enum Error {
     Certificate(cert::Problem),
     /// The server did not sign the handshake with its certificate's key.
     BadCertificateVerify,
+    /// The mail server's plain words before TLS (STARTTLS) went wrong: what it said.
+    StartTls(String),
 }
 
 impl std::fmt::Display for Error {
@@ -60,6 +64,7 @@ impl std::fmt::Display for Error {
             Error::BadFinished => write!(f, "TLS: the server's Finished does not match"),
             Error::Certificate(p) => write!(f, "TLS: the server's certificate: {p:?}"),
             Error::BadCertificateVerify => write!(f, "TLS: the server's CertificateVerify does not verify"),
+            Error::StartTls(s) => write!(f, "STARTTLS: {s}"),
         }
     }
 }
@@ -351,10 +356,17 @@ impl<S: Read + Write> Tls<S> {
         let s_hs = derive_secret_with(h, &hs, "s hs traffic", &th);
         t.read_keys = Some(Keys::new(suite, &s_hs));
         // the server's encrypted flight
+        // a CertificateRequest's context (4.3.2): mail servers ask for a client certificate that
+        // may be left out, so the answer is an empty Certificate (4.4.2)
+        let mut asked: Option<Vec<u8>> = None;
         loop {
             let m = t.handshake_message()?;
             match m[0] {
                 8 => {}
+                13 => {
+                    let n = *m.get(4).unwrap_or(&0) as usize;
+                    asked = Some(m.get(5..5 + n).ok_or(Error::Protocol("a CertificateRequest too short".into()))?.to_vec());
+                }
                 11 => {
                     t.certificates = parse_certificates(&m[4..]);
                     if let Verify::Roots(roots) = &verify {
@@ -416,9 +428,20 @@ impl<S: Read + Write> Tls<S> {
         // middlebox compatibility (D.4), then the client's Finished
         t.write_raw(20, &[1], 0x0303)?;
         t.write_keys = Some(Keys::new(suite, &c_hs));
+        let mut th_cf = th_sf.clone();
+        if let Some(ctx) = asked {
+            // no certificate of ours: the context echoed and an empty certificate_list (4.4.2);
+            // the client's Finished then covers it (4.4.4), the application keys do not (7.1)
+            let mut c = vec![11, 0, 0, (1 + ctx.len() + 3) as u8, ctx.len() as u8];
+            c.extend_from_slice(&ctx);
+            c.extend_from_slice(&[0, 0, 0]);
+            t.write_record(22, &c, 0x0303)?;
+            transcript.update(&c);
+            th_cf = transcript.clone().finish();
+        }
         let fk = expand_label_with(h, &c_hs, "finished", &[], h.len());
         let mut fin = vec![20, 0, 0, h.len() as u8];
-        fin.extend_from_slice(&hmac(h, &fk, &th_sf));
+        fin.extend_from_slice(&hmac(h, &fk, &th_cf));
         t.write_record(22, &fin, 0x0303)?;
         t.read_keys = Some(Keys::new(suite, &s_ap));
         t.write_keys = Some(Keys::new(suite, &c_ap));
