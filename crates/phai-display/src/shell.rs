@@ -425,9 +425,9 @@ pub struct Scene<'a> {
     pub pointer: (i32, i32),
     pub hover: Option<(usize, Part)>,
     pub toast: Option<&'a str>,
-    /// Windows on their way out (closing, or flying to the dock): the picture, its size, where it
-    /// is drawn now and how clear.
-    pub ghosts: Vec<(&'a [u32], usize, usize, Rect, f32)>,
+    /// Windows moving to or from the dock (macOS's genie), or shrinking away when they have no
+    /// tile: the picture, its size, the window's place, the tile, the step from 0 (the window) to 1.
+    pub ghosts: Vec<(&'a [u32], usize, usize, Rect, Option<Rect>, f32)>,
     /// The sound's volume and whether it is muted; None: no sound output (nothing is drawn).
     pub volume: Option<(u8, bool)>,
     /// The machine's battery; None: none (a desktop computer), nothing is drawn.
@@ -693,11 +693,17 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
         }
     }
     // windows on their way out, over the others
-    for &(px, pw, ph, r, a) in &s.ghosts {
-        if a > 0.15 {
-            c.shadow(r, FRAME_R * (r.w as f32 / pw.max(1) as f32), 18.0, 6, 0.4 * a);
+    for &(px, pw, ph, from, to, t) in &s.ghosts {
+        match to {
+            Some(tile) => c.genie(px, pw, ph, from, tile, t),
+            None => {
+                let (r, a) = leaving(from, None, t);
+                if a > 0.15 {
+                    c.shadow(r, FRAME_R * (r.w as f32 / pw.max(1) as f32), 18.0, 6, 0.4 * a);
+                }
+                c.picture_scaled(px, pw, ph, r, a);
+            }
         }
-        c.picture_scaled(px, pw, ph, r, a);
     }
     // the menu bar
     let mb = menubar(w);
@@ -1809,6 +1815,30 @@ mod tests {
         assert_eq!((r, a <= 0.21), (tile, true));
         let (mid, _) = leaving(w, Some(tile), 0.5);
         assert!(mid.w < 400 && mid.h > 48, "narrowing before it lowers: {mid:?}");
+    }
+
+    /// The genie: at 0 the window as it is, at 1 nothing; half way it has left the window's top
+    /// and is narrower near the tile.
+    #[test]
+    fn the_genie_pours_into_the_tile() {
+        let (pw, ph) = (40usize, 30usize);
+        let pic = vec![0xff11_aa33u32; pw * ph];
+        let (from, tile) = (Rect::new(20, 10, 40, 30), Rect::new(70, 150, 10, 10));
+        let draw = |t: f32| {
+            let mut c = Canvas::new(120, 170);
+            c.genie(&pic, pw, ph, from, tile, t);
+            c
+        };
+        let c0 = draw(0.0);
+        assert_eq!(c0.px[25 * 120 + 40] & 0xff_ffff, 0x11_aa33, "the window itself");
+        assert_eq!(c0.px[100 * 120 + 75], 0, "nothing below it yet");
+        assert!(draw(1.0).px.iter().all(|&p| p == 0), "gone into the tile");
+        let mid = draw(0.7);
+        assert_eq!(mid.px[12 * 120 + 40], 0, "its top has left the window");
+        let row_width = |c: &Canvas, y: usize| c.px[y * 120..(y + 1) * 120].iter().filter(|&&p| p != 0).count();
+        let rows: Vec<usize> = (0..170).filter(|&y| row_width(&mid, y) > 0).collect();
+        assert!(!rows.is_empty());
+        assert!(row_width(&mid, *rows.last().unwrap()) < row_width(&mid, rows[0]), "narrower toward the tile");
     }
 
     /// The installer's person page: every field and button inside the window, and what is wrong

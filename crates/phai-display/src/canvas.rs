@@ -237,6 +237,53 @@ impl Canvas {
         }
     }
 
+    /// macOS's genie: the window's picture poured between `from` (the window) and `to` (its dock
+    /// tile, below), `t` from 0 (the window as it is) to 1 (gone into the tile). In the first 40 %
+    /// the sides bend toward the tile, more the lower they are; then the picture slides down the
+    /// funnel, its bottom faster than its top, and is squeezed into the tile.
+    pub fn genie(&mut self, pic: &[u32], pw: usize, ph: usize, from: Rect, to: Rect, t: f32) {
+        let t = t.clamp(0.0, 1.0);
+        if pw == 0 || ph == 0 || t >= 1.0 || to.bottom() <= from.y {
+            return;
+        }
+        let smooth = |x: f32| x * x * (3.0 - 2.0 * x);
+        let a = smooth((t / 0.4).min(1.0));
+        let b = smooth(((t - 0.4) / 0.6).clamp(0.0, 1.0));
+        let total = (to.bottom() - from.y) as f32;
+        let hf = (from.h as f32 / total).min(1.0);
+        let (top, bot) = (b, hf + b * (1.0 - hf));
+        if bot - top <= 0.0005 {
+            return;
+        }
+        let alpha = if t > 0.85 { (1.0 - t) / 0.15 } else { 1.0 };
+        let area = Rect::new(from.x.min(to.x), from.y, from.right().max(to.right()) - from.x.min(to.x), to.bottom() - from.y);
+        let c = self.visible(area);
+        for y in c.y..c.bottom() {
+            let p = (y - from.y) as f32 / total;
+            let v = (p - top) / (bot - top);
+            if !(0.0..1.0).contains(&v) {
+                continue;
+            }
+            let f = a * smooth(p.min(1.0));
+            let l = from.x as f32 + (to.x - from.x) as f32 * f;
+            let r = from.right() as f32 + (to.right() - from.right()) as f32 * f;
+            if r - l < 1.0 {
+                continue;
+            }
+            let sy = ((v * ph as f32) as usize).min(ph - 1);
+            for x in (l as i32).max(c.x)..(r.ceil() as i32).min(c.right()) {
+                let u = (x as f32 + 0.5 - l) / (r - l);
+                let sx = ((u.clamp(0.0, 0.999) * pw as f32) as usize).min(pw - 1);
+                let px = pic[sy * pw + sx];
+                if px >> 24 == 0 {
+                    continue;
+                }
+                let i = y as usize * self.w + x as usize;
+                self.px[i] = over(self.px[i], if alpha < 1.0 { scale(px, alpha) } else { px });
+            }
+        }
+    }
+
     /// The pixels of `r` as they are now, the corners outside a rounded rect of `radius` made
     /// clear: a window's picture, taken from the screen, for its animation.
     pub fn snapshot(&self, r: Rect, radius: f32) -> (Vec<u32>, usize, usize) {

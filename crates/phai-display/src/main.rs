@@ -56,6 +56,12 @@ mod desk {
         last: Rect,
         /// When it opened (a count), so the dock keeps programs in the order they were opened.
         born: u64,
+        /// Its picture when it went down to the dock, to come back up with.
+        shot: Option<(Vec<u32>, usize, usize)>,
+        /// It has just opened: it comes out of its dock tile on its first frame.
+        appearing: bool,
+        /// Hidden while its picture comes out of the dock.
+        hidden_until: Option<Instant>,
     }
 
     fn born() -> u64 {
@@ -227,12 +233,35 @@ mod desk {
         from: Rect,
         to: Option<Rect>,
         start: Instant,
-        last: Rect,
+        /// Coming out of the dock (the genie played backwards).
+        out: bool,
     }
 
-    /// How long a window takes to leave: closing, minimizing.
-    const CLOSE_MS: u128 = 200;
-    const MINIMIZE_MS: u128 = 320;
+    impl Ghost {
+        fn ms(&self) -> u128 {
+            if self.to.is_some() {
+                GENIE_MS
+            } else {
+                CLOSE_MS
+            }
+        }
+        /// The step to draw: 0 the window, 1 gone into the tile.
+        fn step(&self) -> f32 {
+            let p = (self.start.elapsed().as_millis() as f32 / self.ms() as f32).min(1.0);
+            if self.out {
+                1.0 - p
+            } else {
+                p
+            }
+        }
+        fn area(&self) -> Rect {
+            self.to.map(|t| self.from.union(&t)).unwrap_or(self.from).grow(28)
+        }
+    }
+
+    /// How long a window takes: shrinking away (no dock tile), the genie to or from the dock.
+    const CLOSE_MS: u128 = 220;
+    const GENIE_MS: u128 = 420;
 
     extern "C" {
         fn setgroups(n: usize, list: *const u32) -> i32;
@@ -667,7 +696,7 @@ mod desk {
         fn open_server_manager(&mut self) {
             if !self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, SERVER_WIN)) {
                 let (x, y) = (((self.w() - shell::SERVER_W) / 2).max(8), ((self.h() - shell::SERVER_H + MENUBAR_H) / 2).max(MENUBAR_H + TITLE_H + 8));
-                self.wins.push(Win { client: ABOUT, toplevel: SERVER_WIN, surface: 0, x, y, minimized: false, saved: None, placed: true, last: Rect::default(), born: born() });
+                self.wins.push(Win { client: ABOUT, toplevel: SERVER_WIN, surface: 0, x, y, minimized: false, saved: None, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None });
             }
             self.server_asked = Instant::now() - Duration::from_secs(60);
             self.server_tick();
@@ -924,7 +953,7 @@ mod desk {
             self.sudo_then = cmd.into();
             if !self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, SUDO_WIN)) {
                 let (x, y) = ((self.w() - SUDO_W) / 2, (self.h() - SUDO_H + MENUBAR_H) / 2);
-                self.wins.push(Win { client: ABOUT, toplevel: SUDO_WIN, surface: 0, x, y, minimized: false, saved: None, placed: true, last: Rect::default(), born: born() });
+                self.wins.push(Win { client: ABOUT, toplevel: SUDO_WIN, surface: 0, x, y, minimized: false, saved: None, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None });
             }
             self.set_focus(Some((ABOUT, SUDO_WIN)));
             self.full = true;
@@ -1017,7 +1046,7 @@ mod desk {
             ];
             if !self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, SETTINGS_WIN)) {
                 let (x, y) = ((self.w() - SETTINGS_W) / 2, (self.h() - SETTINGS_H + MENUBAR_H) / 2);
-                self.wins.push(Win { client: ABOUT, toplevel: SETTINGS_WIN, surface: 0, x, y, minimized: false, saved: None, placed: true, last: Rect::default(), born: born() });
+                self.wins.push(Win { client: ABOUT, toplevel: SETTINGS_WIN, surface: 0, x, y, minimized: false, saved: None, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None });
             }
             self.set_focus(Some((ABOUT, SETTINGS_WIN)));
             self.full = true;
@@ -1073,7 +1102,7 @@ mod desk {
             }
             if !self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, SETUP_WIN)) {
                 let (x, y) = ((self.w() - SETUP_W) / 2, (self.h() - SETUP_H + MENUBAR_H) / 2);
-                self.wins.push(Win { client: ABOUT, toplevel: SETUP_WIN, surface: 0, x, y, minimized: false, saved: None, placed: true, last: Rect::default(), born: born() });
+                self.wins.push(Win { client: ABOUT, toplevel: SETUP_WIN, surface: 0, x, y, minimized: false, saved: None, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None });
             }
             self.set_focus(Some((ABOUT, SETUP_WIN)));
             self.full = true;
@@ -1261,7 +1290,7 @@ mod desk {
             ];
             if !self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, ABOUT_WIN)) {
                 let (x, y) = ((self.w() - SHOWCASE_W) / 2, (self.h() - SHOWCASE_H + MENUBAR_H) / 2);
-                self.wins.push(Win { client: ABOUT, toplevel: 1, surface: 0, x, y, minimized: false, saved: None, placed: true, last: Rect::default(), born: born() });
+                self.wins.push(Win { client: ABOUT, toplevel: 1, surface: 0, x, y, minimized: false, saved: None, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None });
             }
             self.set_focus(Some((ABOUT, 1)));
             self.full = true;
@@ -1405,14 +1434,15 @@ mod desk {
                 let tops: Vec<(u32, u32)> = self.clients[&k].windows.iter().map(|w| (w.toplevel, w.surface)).collect();
                 for (t, s) in &tops {
                     if self.index((k, *t)).is_none() {
-                        self.wins.push(Win { client: k, toplevel: *t, surface: *s, x: 0, y: 0, minimized: false, saved: None, placed: false, last: Rect::default(), born: born() });
+                        self.wins.push(Win { client: k, toplevel: *t, surface: *s, x: 0, y: 0, minimized: false, saved: None, placed: false, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None });
                     }
                 }
                 let before = self.wins.len();
                 // a window its program closed shrinks away, as on a Mac
                 let going: Vec<usize> = (0..self.wins.len()).filter(|&i| self.wins[i].client == k && !tops.iter().any(|(t, _)| *t == self.wins[i].toplevel)).collect();
                 for i in going {
-                    self.ghost(i, None);
+                    let tile = self.dock_tile(i);
+                    self.ghost(i, tile);
                 }
                 self.wins.retain(|w| w.client != k || tops.iter().any(|(t, _)| *t == w.toplevel));
                 changed |= before != self.wins.len();
@@ -1511,7 +1541,8 @@ mod desk {
             }
             let going: Vec<usize> = (0..self.wins.len()).filter(|&i| self.wins[i].client == k).collect();
             for i in going {
-                self.ghost(i, None);
+                let tile = self.dock_tile(i);
+                self.ghost(i, tile);
             }
             self.wins.retain(|w| w.client != k);
             if self.pointer_in.is_some_and(|p| p.0 == k) {
@@ -1604,7 +1635,21 @@ mod desk {
                 return;
             }
             let from = Rect::new(from.x.max(0), from.y.max(0), w as i32, h as i32);
-            self.ghosts.push(Ghost { pic, w, h, from, to, start: Instant::now(), last: from });
+            self.wins[i].shot = Some((pic.clone(), w, h));
+            self.ghosts.push(Ghost { pic, w, h, from, to, start: Instant::now(), out: false });
+        }
+
+        /// A window comes up out of its dock tile (opening, or back from the dock): its picture
+        /// pours out, and the window shows when it has.
+        fn come_out(&mut self, i: usize) {
+            let Some(to) = self.dock_tile(i) else { return };
+            let Some((pic, w, h)) = self.wins[i].shot.clone() else { return };
+            let Some((r, _)) = self.content(&self.wins[i]) else { return };
+            let o = shell::outline(r, self.framed(&self.wins[i]));
+            let from = Rect::new(o.x.max(0), o.y.max(0), w as i32, h as i32);
+            let g = Ghost { pic, w, h, from, to: Some(to), start: Instant::now(), out: true };
+            self.wins[i].hidden_until = Some(g.start + Duration::from_millis(GENIE_MS as u64));
+            self.ghosts.push(g);
         }
 
         /// The dock tile a window would fly into: its program's tile, or its own among the others.
@@ -1626,19 +1671,20 @@ mod desk {
                 return;
             }
             let mut damage = self.damage;
-            for g in &mut self.ghosts {
-                let ms = if g.to.is_some() { MINIMIZE_MS } else { CLOSE_MS };
-                let t = g.start.elapsed().as_millis() as f32 / ms as f32;
-                let (r, _) = shell::leaving(g.from, g.to, t);
-                damage = damage.union(&g.last.grow(24)).union(&r.grow(24));
-                g.last = r;
+            for g in &self.ghosts {
+                damage = damage.union(&g.area());
             }
-            self.ghosts.retain(|g| g.start.elapsed().as_millis() < if g.to.is_some() { MINIMIZE_MS } else { CLOSE_MS } + 20);
+            let before = self.ghosts.len();
+            self.ghosts.retain(|g| g.start.elapsed().as_millis() < g.ms() + 20);
+            if self.ghosts.len() != before {
+                // a window that came out shows now
+                self.full = true;
+            }
             self.damage = damage;
         }
 
         fn minimize(&mut self, i: usize) {
-            // macOS's genie: the window flies into its dock tile
+            // macOS's genie: the window pours into its dock tile
             let tile = self.dock_tile(i);
             self.ghost(i, tile);
             self.wins[i].minimized = true;
@@ -1680,7 +1726,8 @@ mod desk {
                     self.sudo_close();
                     return;
                 }
-                self.ghost(i, None);
+                let tile = self.dock_tile(i);
+                self.ghost(i, tile);
                 self.wins.remove(i);
                 let top = self.wins.iter().rev().find(|w| !w.minimized && w.placed).map(|w| (w.client, w.toplevel));
                 self.focus = None;
@@ -1693,7 +1740,8 @@ mod desk {
 
         /// The windows drawn, bottom to top, as indexes into `wins`.
         fn shown(&self) -> Vec<usize> {
-            (0..self.wins.len()).filter(|&i| !self.wins[i].minimized && self.wins[i].placed && self.content(&self.wins[i]).is_some()).collect()
+            let now = Instant::now();
+            (0..self.wins.len()).filter(|&i| !self.wins[i].minimized && self.wins[i].placed && self.wins[i].hidden_until.is_none_or(|t| t <= now) && self.content(&self.wins[i]).is_some()).collect()
         }
 
         /// The windows the dock knows, as indexes into `wins`, in the order they were opened.
@@ -1740,7 +1788,11 @@ mod desk {
                 None => mine.iter().copied().filter(|&i| !self.wins[i].minimized).last().or(mine.last().copied()),
             };
             if let Some(i) = pick {
+                let was_down = self.wins[i].minimized;
                 self.wins[i].minimized = false;
+                if was_down {
+                    self.come_out(i);
+                }
                 let k = key(self, i);
                 self.set_focus(Some(k));
             }
@@ -2395,6 +2447,36 @@ mod desk {
         }
 
         fn render(&mut self) {
+            // windows that just opened: drawn once without showing, their picture taken, then
+            // they come out of their dock tile (not while installing or on the login page)
+            let fresh: Vec<usize> = (0..self.wins.len()).filter(|&i| self.wins[i].appearing && self.wins[i].placed && !self.wins[i].minimized && self.content(&self.wins[i]).is_some()).collect();
+            if !fresh.is_empty() {
+                let quiet = self.live || self.login.is_some();
+                if !quiet {
+                    self.full = true;
+                    self.draw(false);
+                }
+                for i in fresh {
+                    self.wins[i].appearing = false;
+                    if quiet {
+                        continue;
+                    }
+                    if let Some((r, _)) = self.content(&self.wins[i]) {
+                        let o = shell::outline(r, self.framed(&self.wins[i]));
+                        let shot = self.canvas.snapshot(o, shell::FRAME_R);
+                        if shot.1 > 0 && shot.2 > 0 {
+                            self.wins[i].shot = Some(shot);
+                            self.come_out(i);
+                        }
+                    }
+                }
+                self.full = true;
+            }
+            self.draw(true);
+        }
+
+        /// Draws what has changed; to the screen when `show`.
+        fn draw(&mut self, show: bool) {
             let t = Instant::now();
             let clip = if self.full { self.canvas.full() } else { self.damage.intersect(&self.canvas.full()) };
             self.full = false;
@@ -2465,14 +2547,7 @@ mod desk {
                 pointer: (px, py),
                 hover,
                 toast: toast.as_ref().map(|t| t.0.as_str()),
-                ghosts: ghosts
-                    .iter()
-                    .map(|g| {
-                        let ms = if g.to.is_some() { MINIMIZE_MS } else { CLOSE_MS };
-                        let (r, a) = shell::leaving(g.from, g.to, g.start.elapsed().as_millis() as f32 / ms as f32);
-                        (&g.pic[..], g.w, g.h, r, a)
-                    })
-                    .collect(),
+                ghosts: ghosts.iter().map(|g| (&g.pic[..], g.w, g.h, g.from, g.to, g.step())).collect(),
                 volume: self.volume,
                 battery: self.battery,
                 drives: self.drives.len(),
@@ -2480,6 +2555,9 @@ mod desk {
             };
             canvas.clip = clip;
             shell::draw(canvas, look, &scene);
+            if !show {
+                return;
+            }
             // to the screen: the rows of the clip
             let (cw, pitch) = (canvas.w, self.screen.pitch);
             let fb = self.screen.pixels_mut();
