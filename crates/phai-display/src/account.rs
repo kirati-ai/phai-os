@@ -68,6 +68,22 @@ pub fn find(passwd: &str, group: &str, name: &str) -> Option<Account> {
     Some(Account { name: name.into(), full_name: if full.is_empty() { name.into() } else { full.into() }, uid, gid, home: f[5].into(), groups })
 }
 
+/// `name`'s password hash from the text of /etc/shadow (shadow(5): name:hash:...); None when there
+/// is no such line or the account has no password that can log in ("!", "*", empty).
+pub fn shadow_hash<'a>(shadow: &'a str, name: &str) -> Option<&'a str> {
+    let line = shadow.lines().find(|l| l.split(':').next() == Some(name))?;
+    let h = line.split(':').nth(1)?;
+    h.starts_with('$').then_some(h)
+}
+
+/// Whether `name` is one of the machine's owners: a member of the group wheel (group(5)).
+pub fn is_owner(group: &str, name: &str) -> bool {
+    group.lines().any(|g| {
+        let f: Vec<&str> = g.split(':').collect();
+        f.len() >= 4 && f[0] == "wheel" && f[3].split(',').any(|m| m.trim() == name)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -85,6 +101,18 @@ mod tests {
         assert!(a.env().contains(&("HOME".into(), "/home/rung".into())));
         let p = find(PASSWD, GROUP, "phai").unwrap();
         assert_eq!((p.full_name.as_str(), p.groups.clone()), ("phai", vec![1001, 27]));
+    }
+
+    #[test]
+    fn the_owner_and_their_hash() {
+        let h = "$6$saltstring$svn8UoSVapNtMuq1ukKS4tPQd8iKwSMHWjl/O817G3uBnIFNjnQJuesI68u4OTLiBFdcbYEdFCoEOfaS35inz1";
+        let shadow = format!("root:*:20000:0:::::\nrung:{h}:20425:0:99999:7:::\nphai:!:20425:0:99999:7:::\n");
+        assert_eq!(shadow_hash(&shadow, "rung"), Some(h));
+        assert_eq!(shadow_hash(&shadow, "phai"), None, "a locked account has no password");
+        assert_eq!(shadow_hash(&shadow, "root"), None);
+        assert_eq!(shadow_hash(&shadow, "run"), None);
+        assert!(phai_crypto::shacrypt::verify(b"Hello world!", shadow_hash(&shadow, "rung").unwrap()));
+        assert!(is_owner(GROUP, "rung") && !is_owner(GROUP, "phai") && !is_owner(GROUP, "ru"));
     }
 
     #[test]

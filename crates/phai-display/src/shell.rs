@@ -38,7 +38,7 @@ pub struct App {
 /// The dock shows the first ones, the programs people use every day; the menu finds them all.
 pub const DOCK_APPS: usize = 9;
 
-pub const APPS: [App; 19] = [
+pub const APPS: [App; 20] = [
     App { th: "เว็บ", en: "Firefox", cmd: "firefox", icon: "web" },
     App { th: "เมล", en: "Thunderbird", cmd: "thunderbird", icon: "mail" },
     App { th: "ไฟล์", en: "Files", cmd: "thunar", icon: "files" },
@@ -55,6 +55,7 @@ pub const APPS: [App; 19] = [
     App { th: "เทอร์มินัล", en: "Terminal", cmd: "foot", icon: "terminal" },
     App { th: "ตารางคำนวณ", en: "LibreOffice Calc", cmd: "libreoffice --nologo --calc", icon: "sheet" },
     App { th: "งานนำเสนอ", en: "LibreOffice Impress", cmd: "libreoffice --nologo --impress", icon: "slides" },
+    App { th: "เทอร์มินัลผู้ดูแล", en: "Admin terminal", cmd: "admin-terminal", icon: "terminal" },
     App { th: "ติดตั้งลงเครื่อง", en: "Install", cmd: "setup", icon: "install" },
     App { th: "ดอกไม้", en: "Flower", cmd: "weston-flower", icon: "add" },
     App { th: "ควันเขียว", en: "Smoke", cmd: "weston-smoke", icon: "network" },
@@ -141,6 +142,8 @@ pub struct WinView<'a> {
     /// The showcase (ไผ่มีอะไรให้) or the settings, built-in windows.
     pub showcase: bool,
     pub settings: Option<&'a Settings>,
+    /// The owner's password asked before something runs as root, a built-in window.
+    pub sudo: Option<&'a Sudo>,
     /// Subsurfaces and popups over it: pixels, width, height, where on the screen, a popup (shadow).
     pub extras: Vec<(&'a [u32], usize, usize, i32, i32, bool)>,
 }
@@ -516,6 +519,7 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
             None if win.setup.is_some() => draw_setup(c, look, win.rect, win.setup.unwrap_or(&Setup::default())),
             None if win.showcase => draw_showcase(c, look, win.rect),
             None if win.settings.is_some() => draw_settings(c, look, win.rect, win.settings.unwrap_or(&Settings::default())),
+            None if win.sudo.is_some() => draw_sudo(c, look, win.rect, win.sudo.unwrap_or(&Sudo::default())),
             None => {
                 let r = win.rect;
                 c.round(Rect::new(r.x + 1, r.y, r.w - 2, r.h - 1), FRAME_R - 1.0, |_, _, _| rgba(8, 22, 15, 236));
@@ -749,6 +753,66 @@ pub enum Ctl {
     Back,
     /// A field of the person's page.
     Field(usize),
+}
+
+/// The owner's password, asked by Phai itself before a program runs as root (the person's own
+/// programs never do): who is asked, for what, what they typed (in memory only), what is wrong.
+#[derive(Debug, Clone, Default)]
+pub struct Sudo {
+    pub who: String,
+    pub what: String,
+    pub password: String,
+    pub note: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SudoCtl {
+    Field,
+    Cancel,
+    Ok,
+}
+
+pub const SUDO_W: i32 = 440;
+pub const SUDO_H: i32 = 240;
+
+/// Where the password window's controls are, for window content `r`.
+pub fn sudo_controls(r: Rect) -> Vec<(Rect, SudoCtl)> {
+    vec![
+        (Rect::new(r.x + 24, r.y + 104, r.w - 48, 34), SudoCtl::Field),
+        (Rect::new(r.x + 24, r.bottom() - 52, 120, 34), SudoCtl::Cancel),
+        (Rect::new(r.right() - 144, r.bottom() - 52, 120, 34), SudoCtl::Ok),
+    ]
+}
+
+fn draw_sudo(c: &mut Canvas, look: &mut Look, r: Rect, s: &Sudo) {
+    c.round(Rect::new(r.x + 1, r.y, r.w - 2, r.h - 1), FRAME_R - 1.0, |_, _, _| rgba(8, 22, 15, 236));
+    icon(c, look, "user", r.x + 22, r.y + 20, (251, 191, 36));
+    text(c, look, "ยืนยันว่าเป็นเจ้าของเครื่อง", 18.0, r.x + 56, r.y + 38, TEXT, true);
+    let line = fit(look, &format!("ใส่รหัสผ่านของ {} เพื่อเปิด{}", s.who, s.what), 13.0, false, (r.w - 80) as f32);
+    text(c, look, &line, 13.0, r.x + 56, r.y + 62, DIM, false);
+    text(c, look, "สิ่งที่เปิดจะทำได้ทุกอย่างกับเครื่องนี้", 12.0, r.x + 56, r.y + 82, (251, 205, 120), false);
+    for (b, k) in sudo_controls(r) {
+        match k {
+            SudoCtl::Field => {
+                c.round(b, 9.0, |_, _, d| if d > -1.4 { rgba(52, 211, 153, 220) } else { rgba(0, 0, 0, 110) });
+                let n = (s.password.chars().count() as i32).min((b.w - 30) / 12);
+                for k in 0..n {
+                    c.round(Rect::new(b.x + 12 + k * 12, b.y + 13, 8, 8), 4.0, |_, _, _| rgba(232, 255, 243, 235));
+                }
+                c.fill(Rect::new(b.x + 14 + n * 12, b.y + 8, 2, 19), rgba(52, 211, 153, 255));
+            }
+            SudoCtl::Cancel | SudoCtl::Ok => {
+                let on = k == SudoCtl::Cancel || !s.password.is_empty();
+                capsule(c, look, b, if on { 0.9 } else { 0.1 });
+                let label = if k == SudoCtl::Ok { "ตกลง" } else { "ยกเลิก" };
+                let lw = look.width(label, 15.0, true) as i32;
+                text(c, look, label, 15.0, b.x + (b.w - lw) / 2, b.y + 23, if on { TEXT } else { (110, 150, 130) }, true);
+            }
+        }
+    }
+    if !s.note.is_empty() {
+        text(c, look, &s.note, 13.0, r.x + 24, r.y + 160, (250, 170, 160), false);
+    }
 }
 
 pub const SETUP_W: i32 = 560;
@@ -1171,7 +1235,8 @@ mod tests {
     fn search_finds_thai_and_english() {
         assert_eq!(find("เว็บ"), vec![0]);
         assert_eq!(find("thunder"), vec![1]);
-        assert_eq!(find("คลิก"), vec![18]);
+        assert_eq!(find("คลิก"), vec![19]);
+        assert_eq!(find("ผู้ดูแล"), vec![14]);
         // each kind of document opens straight away (tdf#157375)
         assert_eq!(find("office"), vec![3, 12, 13]);
         assert_eq!(find("ตาราง"), vec![12]);

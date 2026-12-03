@@ -20,7 +20,7 @@ fn main() {
 mod desk {
     use phai_display::account::{self, Account};
     use phai_display::canvas::{Canvas, Rect};
-    use phai_display::shell::{self, Ctl, Look, Part, Scene, Set, Settings, Setup, When, WinView, APPS, BOTTOM, DESK_ICONS, MENUBAR_H, SETTINGS_H, SETTINGS_W, SETUP_H, SETUP_W, SHOWCASE_H, SHOWCASE_W, TITLE_H};
+    use phai_display::shell::{self, Ctl, Look, Part, Scene, Set, Settings, Setup, Sudo, SudoCtl, When, WinView, APPS, BOTTOM, DESK_ICONS, MENUBAR_H, SETTINGS_H, SETTINGS_W, SETUP_H, SETUP_W, SHOWCASE_H, SHOWCASE_W, SUDO_H, SUDO_W, TITLE_H};
     use phai_input::evdev::{self, Device, Kind, ABS_X, ABS_Y, EV_ABS, EV_KEY, EV_REL, EV_SYN, REL_WHEEL, REL_X, REL_Y};
     use phai_input::{Keyboard, Press};
     use phai_wayland::server::{Ask, Client, Screen as WlScreen};
@@ -90,6 +90,8 @@ mod desk {
     const ABOUT_WIN: u32 = 1;
     const SETUP_WIN: u32 = 2;
     const SETTINGS_WIN: u32 = 3;
+    /// The owner's password before something runs as root.
+    const SUDO_WIN: u32 = 4;
     /// Where the settings window keeps what a person chose.
     const SETTINGS_FILE: &str = "/etc/phai/desktop.conf";
 
@@ -181,6 +183,12 @@ mod desk {
         setup_run: Option<(std::sync::mpsc::Receiver<String>, Child)>,
         /// The person programs run as (None: root, as before there were accounts).
         person: Option<Account>,
+        /// The password window: what it asks, the command to run as root once it is right, how
+        /// many tries were wrong, and no try before this moment (each wrong one waits longer).
+        sudo: Sudo,
+        sudo_then: String,
+        sudo_fails: u32,
+        sudo_after: Instant,
     }
 
     extern "C" {
@@ -314,6 +322,10 @@ mod desk {
             settings: Settings::parse(&std::fs::read_to_string(SETTINGS_FILE).unwrap_or_default()),
             setup_run: None,
             person: None,
+            sudo: Sudo::default(),
+            sudo_then: String::new(),
+            sudo_fails: 0,
+            sudo_after: Instant::now(),
         };
         d.scan_devices();
         // the live CD of the Desktop opens its installer by itself
@@ -465,6 +477,10 @@ mod desk {
                 self.open_setup();
                 return;
             }
+            if cmd == "admin-terminal" {
+                self.ask_owner("เทอร์มินัลผู้ดูแล", "foot");
+                return;
+            }
             if cmd == "about" {
                 self.open_about();
                 return;
@@ -491,13 +507,18 @@ mod desk {
         /// A program as the person starts it: as them (their groups, then their gid and uid, so it
         /// cannot become root again), in their home, in Phai's look, on Phai's screen.
         fn command(&self, prog: &str) -> std::process::Command {
+            self.command_as(prog, false)
+        }
+
+        /// As `command`, or as root when `root` (only after the owner's password, `ask_owner`).
+        fn command_as(&self, prog: &str, root: bool) -> std::process::Command {
             use std::os::unix::process::CommandExt;
             let mut c = std::process::Command::new(prog);
             // every program in Phai's look: dark, Thai fonts, on Phai's own screen (etc/xdg/gtk-*/,
             // ~/.config from etc/skel, etc/fonts/conf.d/60-phai.conf on the CD)
             let look = [("GTK_THEME", "Adwaita:dark"), ("ADW_DEBUG_COLOR_SCHEME", "prefer-dark"), ("MOZ_ENABLE_WAYLAND", "1"), ("QT_QPA_PLATFORM", "wayland"), ("SAL_USE_VCLPLUGIN", "gtk3"), ("GDK_BACKEND", "wayland"), ("LANG", "th_TH.UTF-8"), ("WAYLAND_DISPLAY", "wayland-0")];
             c.envs(look).env_remove("DISPLAY");
-            match &self.person {
+            match self.person.as_ref().filter(|_| !root) {
                 Some(a) => {
                     c.envs(a.env()).current_dir(&a.home);
                     let (uid, gid, groups) = (a.uid, a.gid, a.groups.clone());
@@ -512,7 +533,7 @@ mod desk {
                     }
                 }
                 None => {
-                    c.env("HOME", "/root").env("XDG_CONFIG_HOME", "/root/.config").env("XDG_RUNTIME_DIR", &self.runtime);
+                    c.env("HOME", "/root").env("XDG_CONFIG_HOME", "/root/.config").env("XDG_RUNTIME_DIR", &self.runtime).env("USER", "root").env("LOGNAME", "root").current_dir("/root");
                 }
             }
             c
@@ -543,6 +564,100 @@ mod desk {
                     Err(e) => eprintln!("phai-display: session: {prog}: {e}"),
                 }
             }
+        }
+
+        /// Something that runs as root: the owner's password first, in Phai's own window. With no
+        /// person (an older disk) or on the live CD, where nobody has a password, it runs at once.
+        fn ask_owner(&mut self, what: &str, cmd: &str) {
+            let Some(a) = self.person.clone().filter(|_| !self.live) else {
+                self.run_root(cmd);
+                return;
+            };
+            self.sudo = Sudo { who: a.full_name.clone(), what: what.into(), password: String::new(), note: String::new() };
+            self.sudo_then = cmd.into();
+            if !self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, SUDO_WIN)) {
+                let (x, y) = ((self.w() - SUDO_W) / 2, (self.h() - SUDO_H + MENUBAR_H) / 2);
+                self.wins.push(Win { client: ABOUT, toplevel: SUDO_WIN, surface: 0, x, y, minimized: false, saved: None, placed: true, last: Rect::default(), born: born() });
+            }
+            self.set_focus(Some((ABOUT, SUDO_WIN)));
+            self.full = true;
+        }
+
+        fn run_root(&mut self, cmd: &str) {
+            let mut parts = cmd.split_whitespace();
+            let Some(prog) = parts.next() else { return };
+            match self.command_as(prog, true).args(parts).spawn() {
+                Ok(c) => {
+                    eprintln!("phai-display: started {cmd} as root ({})", c.id());
+                    self.children.push(c);
+                }
+                Err(e) => {
+                    eprintln!("phai-display: {cmd}: {e}");
+                    self.toast(format!("เปิด {prog} ไม่ได้"));
+                }
+            }
+        }
+
+        /// Checks the password against /etc/shadow (SHA-512 crypt); the person must be in wheel.
+        fn sudo_try(&mut self) {
+            if Instant::now() < self.sudo_after {
+                self.sudo.note = "รอสักครู่ แล้วลองใหม่".into();
+                return;
+            }
+            let Some(a) = self.person.clone() else { return };
+            let shadow = std::fs::read_to_string("/etc/shadow").unwrap_or_default();
+            let group = std::fs::read_to_string("/etc/group").unwrap_or_default();
+            let ok = account::shadow_hash(&shadow, &a.name).is_some_and(|h| phai_crypto::shacrypt::verify(self.sudo.password.as_bytes(), h));
+            self.sudo.password = String::new();
+            if !ok {
+                self.sudo_fails += 1;
+                self.sudo_after = Instant::now() + Duration::from_secs(u64::from(self.sudo_fails.min(30)));
+                self.sudo.note = "รหัสผ่านไม่ถูกต้อง".into();
+                eprintln!("phai-display: a wrong owner's password ({} in a row)", self.sudo_fails);
+                return;
+            }
+            if !account::is_owner(&group, &a.name) {
+                self.sudo.note = format!("{} ไม่ได้เป็นเจ้าของเครื่อง (กลุ่ม wheel)", a.name);
+                return;
+            }
+            self.sudo_fails = 0;
+            self.sudo_close();
+            let cmd = std::mem::take(&mut self.sudo_then);
+            eprintln!("phai-display: the owner's password was right: {cmd} as root");
+            self.run_root(&cmd);
+        }
+
+        fn sudo_close(&mut self) {
+            self.sudo.password = String::new();
+            self.sudo.note.clear();
+            if let Some(i) = self.wins.iter().position(|w| (w.client, w.toplevel) == (ABOUT, SUDO_WIN)) {
+                self.wins.remove(i);
+                let top = self.wins.iter().rev().find(|w| !w.minimized && w.placed).map(|w| (w.client, w.toplevel));
+                self.focus = None;
+                self.set_focus(top);
+            }
+            self.full = true;
+        }
+
+        fn sudo_key(&mut self, press: Option<Press>) {
+            match press {
+                Some(Press::Char(c)) if !c.is_control() && self.sudo.password.chars().count() < 128 => {
+                    self.sudo.password.push(c);
+                    self.sudo.note.clear();
+                }
+                Some(Press::Key(phai_input::KEY_BACKSPACE)) => {
+                    let stops = phai_font::shape::caret_stops(&self.sudo.password);
+                    let cut = stops.iter().rev().nth(1).copied().unwrap_or(0);
+                    self.sudo.password.truncate(cut);
+                }
+                Some(Press::Key(phai_input::KEY_ENTER)) => self.sudo_try(),
+                Some(Press::Key(phai_input::KEY_ESC)) => {
+                    self.sudo_close();
+                    return;
+                }
+                _ => {}
+            }
+            self.full = true;
         }
 
         fn open_settings(&mut self) {
@@ -803,6 +918,7 @@ mod desk {
                 let (cw, ch) = match w.toplevel {
                     SETUP_WIN => (SETUP_W, SETUP_H),
                     SETTINGS_WIN => (SETTINGS_W, SETTINGS_H),
+                    SUDO_WIN => (SUDO_W, SUDO_H),
                     _ => (SHOWCASE_W, SHOWCASE_H),
                 };
                 return Some((Rect::new(w.x, w.y, cw, ch), Rect::default()));
@@ -1141,6 +1257,10 @@ mod desk {
                     // not while it installs
                     return;
                 }
+                if w.toplevel == SUDO_WIN {
+                    self.sudo_close();
+                    return;
+                }
                 self.wins.remove(i);
                 let top = self.wins.iter().rev().find(|w| !w.minimized && w.placed).map(|w| (w.client, w.toplevel));
                 self.focus = None;
@@ -1170,6 +1290,7 @@ mod desk {
                 let cmd = match w.toplevel {
                     SETUP_WIN => "setup",
                     SETTINGS_WIN => "settings",
+                    SUDO_WIN => "admin-terminal",
                     _ => "about",
                 };
                 return shell::app_index(cmd).map(shell::Owner::App).unwrap_or(shell::Owner::Other(cmd.into()));
@@ -1475,6 +1596,16 @@ mod desk {
                                 }
                             }
                         }
+                        Part::Content if (key.0, key.1) == (ABOUT, SUDO_WIN) => {
+                            if let Some((r, _)) = self.content(&self.wins[i]) {
+                                match shell::sudo_controls(r).iter().find(|(b, _)| b.contains(x, y)).map(|&(_, k)| k) {
+                                    Some(SudoCtl::Ok) => self.sudo_try(),
+                                    Some(SudoCtl::Cancel) => self.sudo_close(),
+                                    _ => {}
+                                }
+                                self.full = true;
+                            }
+                        }
                         Part::Content if (key.0, key.1) == (ABOUT, SETUP_WIN) => {
                             if let Some((r, _)) = self.content(&self.wins[i]) {
                                 if let Some(&(_, ctl)) = shell::setup_controls(r, &self.setup).iter().find(|(b, _)| b.contains(x, y)) {
@@ -1561,6 +1692,10 @@ mod desk {
                 return;
             }
             if code == phai_input::KEY_GRAVE {
+                return;
+            }
+            if pressed && self.menu.is_none() && self.focus == Some((ABOUT, SUDO_WIN)) {
+                self.sudo_key(press);
                 return;
             }
             if pressed && self.menu.is_none() && self.focus == Some((ABOUT, SETUP_WIN)) && self.setup.page == 4 {
@@ -1654,6 +1789,7 @@ mod desk {
                         return match w.toplevel {
                             SETUP_WIN => "ติดตั้งไผ่".to_string(),
                             SETTINGS_WIN => "ตั้งค่า".to_string(),
+                            SUDO_WIN => "ยืนยันเจ้าของเครื่อง".to_string(),
                             _ => "ไผ่มีอะไรให้".to_string(),
                         };
                     }
@@ -1669,14 +1805,14 @@ mod desk {
             let geos: Vec<Option<(Rect, Rect)>> = self.wins.iter().map(|w| self.content(w)).collect();
             let layers: Vec<Vec<(u32, i32, i32, usize, usize, bool)>> = self.wins.iter().map(|w| self.layers(w)).collect();
             let framed: Vec<bool> = self.wins.iter().map(|w| self.framed(w)).collect();
-            let Desk { canvas, look, clients, wins, focus, menu, toast, kb, about, setup, settings, live, .. } = self;
+            let Desk { canvas, look, clients, wins, focus, menu, toast, kb, about, setup, settings, live, sudo, .. } = self;
             let mut views = Vec::new();
             for &i in &shown {
                 let w = &wins[i];
                 let Some((rect, src)) = geos[i] else { continue };
                 let pic = if w.client == ABOUT { None } else { clients.get(&w.client).and_then(|c| c.pictures.get(&w.surface)).map(|p| (&p.px[..], p.w, src)) };
                 let extras = layers[i].iter().filter_map(|&(s, x, y, _, _, popup)| clients.get(&w.client).and_then(|c| c.pictures.get(&s)).map(|p| (&p.px[..], p.w, p.h, x, y, popup))).collect();
-                views.push(WinView { title: &titles[i], rect, pic, active: *focus == Some((w.client, w.toplevel)), lines: if w.client == ABOUT { &about[..] } else { &[] }, setup: if (w.client, w.toplevel) == (ABOUT, SETUP_WIN) { Some(&*setup) } else { None }, framed: framed[i], showcase: (w.client, w.toplevel) == (ABOUT, ABOUT_WIN), settings: if (w.client, w.toplevel) == (ABOUT, SETTINGS_WIN) { Some(&*settings) } else { None }, extras });
+                views.push(WinView { title: &titles[i], rect, pic, active: *focus == Some((w.client, w.toplevel)), lines: if w.client == ABOUT { &about[..] } else { &[] }, setup: if (w.client, w.toplevel) == (ABOUT, SETUP_WIN) { Some(&*setup) } else { None }, framed: framed[i], showcase: (w.client, w.toplevel) == (ABOUT, ABOUT_WIN), settings: if (w.client, w.toplevel) == (ABOUT, SETTINGS_WIN) { Some(&*settings) } else { None }, sudo: if (w.client, w.toplevel) == (ABOUT, SUDO_WIN) { Some(&*sudo) } else { None }, extras });
             }
             let tasks: Vec<shell::Task> = listed.iter().map(|&i| shell::Task { title: titles[i].as_str(), active: *focus == Some((wins[i].client, wins[i].toplevel)), owner: owners[i].clone() }).collect();
             // the menu bar names the program in front, in Thai when Phai knows it (ไฟล์, not "File System - Thunar")
