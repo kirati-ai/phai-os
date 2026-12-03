@@ -2218,6 +2218,7 @@ mod desk {
                 icon_px: settings.icon_px,
                 menu: menu.as_ref().map(|(q, s)| (q.as_str(), *s)),
                 thai: kb.group == 1,
+                caps: kb.caps,
                 when: When::from_unix(now_unix()),
                 pointer: (px, py),
                 hover,

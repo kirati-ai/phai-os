@@ -345,6 +345,8 @@ pub struct Scene<'a> {
     pub icon_px: i32,
     pub menu: Option<(&'a str, usize)>,
     pub thai: bool,
+    /// Caps Lock on: a line under the A of the language indicator (blueprint 2.7).
+    pub caps: bool,
     pub when: When,
     pub pointer: (i32, i32),
     pub hover: Option<(usize, Part)>,
@@ -376,6 +378,14 @@ pub fn login_card(w: i32, h: i32) -> (Rect, Rect) {
     (card, Rect::new(card.x + 40, card.y + 132, card.w - 80, 36))
 }
 
+/// The language indicator at (x, y), 16 px: ก for Thai, A for English, underlined for Caps Lock.
+fn lang_mark(c: &mut Canvas, look: &Look, x: i32, y: i32, thai: bool, caps: bool) {
+    icon(c, look, if thai { "lang-th-16" } else { "lang-en-16" }, x, y, TEXT);
+    if caps && !thai {
+        c.fill(Rect::new(x + 4, y + 17, 8, 2), rgba(52, 211, 153, 255));
+    }
+}
+
 fn draw_login(c: &mut Canvas, look: &mut Look, w: i32, h: i32, l: &Login, when: &When, thai: bool) {
     // the time large above, as a phone's lock screen
     let time = format!("{:02}:{:02}", when.hour, when.minute);
@@ -400,9 +410,7 @@ fn draw_login(c: &mut Canvas, look: &mut Look, w: i32, h: i32, l: &Login, when: 
     }
     c.fill(Rect::new(field.x + 16 + n * 12, field.y + 9, 2, 19), rgba(52, 211, 153, 255));
     // the language being typed, inside the field on the right
-    let lang = if thai { "ไทย" } else { "EN" };
-    let lw = look.width(lang, 12.0, true) as i32;
-    text(c, look, lang, 12.0, field.right() - lw - 14, field.y + 23, DIM, true);
+    lang_mark(c, look, field.right() - 30, field.y + 10, thai, false);
     let (note, col) = if l.note.is_empty() { ("กด Enter เพื่อเข้าใช้ · ~ สลับไทย/อังกฤษ".to_string(), (110, 160, 135)) } else { (l.note.clone(), (250, 170, 160)) };
     let ow = look.width(&note, 13.0, false) as i32;
     text(c, look, &note, 13.0, card.x + (card.w - ow) / 2, field.bottom() + 30, col, false);
@@ -616,10 +624,8 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
         let a = fit(look, s.app, 13.0, true, (w / 2) as f32);
         text(c, look, &a, 13.0, mb.start.right() + 14, 19, TEXT, true);
     }
-    let lang = if s.thai { "ไทย" } else { "EN" };
-    let lw = look.width(lang, 12.0, true) as i32;
-    c.round(mb.lang, 6.0, |_, _, d| if d > -1.2 { rgba(150, 255, 200, 70) } else { rgba(52, 211, 153, 26) });
-    text(c, look, lang, 12.0, mb.lang.x + (mb.lang.w - lw) / 2, 18, TEXT, true);
+    // the language indicator (blueprint 2.7): ก or A drawn as lines in its icon, not a font
+    lang_mark(c, look, mb.lang.x + (mb.lang.w - 16) / 2, 6, s.thai, s.caps);
     if s.drives > 0 {
         c.round(mb.drive, 6.0, |_, _, d| if d > -1.2 { rgba(150, 255, 200, 70) } else { rgba(52, 211, 153, 26) });
         icon(c, look, "disk-16", mb.drive.x + 6, 6, EMERALD);
@@ -628,11 +634,17 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
         let r = mb.battery;
         // the 16 px battery, its level filled inside: emerald, amber at 20 % or below
         let x = r.right() - 92;
-        icon(c, look, "battery-16", x, 6, TEXT);
-        let fill = ((b.percent as i32 * 8) + 50) / 100;
-        let col = if b.percent <= 20 && !b.plugged { rgba(251, 191, 36, 255) } else { rgba(52, 211, 153, 255) };
-        if fill > 0 {
-            c.fill(Rect::new(x + 3, 6 + 6, fill, 4), col);
+        let low = b.percent <= 20 && !b.plugged;
+        if b.charging {
+            icon(c, look, "battery-charge-16", x, 6, TEXT);
+        } else if low {
+            icon(c, look, "battery-low-16", x, 6, (251, 191, 36));
+        } else {
+            icon(c, look, "battery-16", x, 6, TEXT);
+            let fill = ((b.percent as i32 * 8) + 50) / 100;
+            if fill > 0 {
+                c.fill(Rect::new(x + 3, 6 + 6, fill, 4), rgba(52, 211, 153, 255));
+            }
         }
         let t = if b.charging { format!("{}% ชาร์จ", b.percent) } else { format!("{}%", b.percent) };
         text(c, look, &t, 12.0, x + 20, 18, TEXT, false);
@@ -640,7 +652,17 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
     if let Some((v, muted)) = s.volume {
         let r = mb.sound;
         let col = if muted { (150, 160, 155) } else { TEXT };
-        icon(c, look, if muted { "mute-16" } else { "sound-16" }, r.x + 4, 6, col);
+        let speaker = if muted {
+            "mute-16"
+        } else {
+            match v {
+                0 => "sound-0-16",
+                1..=33 => "sound-1-16",
+                34..=66 => "sound-16",
+                _ => "sound-3-16",
+            }
+        };
+        icon(c, look, speaker, r.x + 4, 6, col);
         let t = if muted { "ปิด".to_string() } else { format!("{v}%") };
         text(c, look, &t, 12.0, r.x + 24, 18, col, false);
     }

@@ -43,6 +43,7 @@ fn main() {
         icon_px: a.iter().find_map(|v| v.strip_prefix("icons").and_then(|n| n.parse().ok())).unwrap_or(phai_display::shell::ICON_DEFAULT),
         menu: if with_menu { Some(("", 0)) } else { None },
         thai: true,
+        caps: false,
         when: When::from_unix(secs),
         pointer: (900, 300),
         hover: Some((1, Part::Close)),
