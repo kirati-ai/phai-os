@@ -52,12 +52,13 @@ pub fn server() -> bool {
 
 /// Phai Server's programs: a server's tools, not a person's (the owner, 2026-12-03: "ชุดโปรแกรม
 /// ติดตั้ง จะไม่เหมือนกัน เพราะ ต่างใช้คนละหน้าที่").
-pub const SERVER_APPS: [App; 5] = [
+pub const SERVER_APPS: [App; 6] = [
     App { th: "จัดการเซิร์ฟเวอร์", en: "Server manager", cmd: "server-manager", icon: "server" },
     App { th: "ตั้งค่า", en: "Settings", cmd: "settings", icon: "settings" },
     App { th: "ไผ่มีอะไรให้", en: "About Phai", cmd: "about", icon: "help" },
     App { th: "เทอร์มินัลผู้ดูแล", en: "Admin terminal", cmd: "admin-terminal", icon: "terminal" },
     App { th: "ล็อกหน้าจอ", en: "Lock screen (Win+L)", cmd: "lock", icon: "key" },
+    App { th: "ติดตั้งลงเครื่อง", en: "Install", cmd: "setup", icon: "install" },
 ];
 
 /// The programs of this edition, the dock's first ones first.
@@ -1268,7 +1269,7 @@ fn draw_setup(c: &mut Canvas, look: &mut Look, r: Rect, s: &Setup) {
     match s.page {
         0 => {
             icon(c, look, "install", r.x + 22, r.y + 20, EMERALD);
-            text(c, look, "ติดตั้ง Phai Desktop ลงเครื่องนี้", 20.0, r.x + 56, r.y + 40, TEXT, true);
+            text(c, look, if server() { "ติดตั้ง Phai Server ลงเครื่องนี้" } else { "ติดตั้ง Phai Desktop ลงเครื่องนี้" }, 20.0, r.x + 56, r.y + 40, TEXT, true);
             text(c, look, "ใช้ของในแผ่นนี้ทั้งหมด ไม่ต้องต่ออินเทอร์เน็ต ใช้เวลาไม่กี่นาที", 13.0, r.x + 56, r.y + 64, DIM, false);
             text(c, look, "เลือกดิสก์", 14.0, r.x + 24, r.y + 104, TEXT, true);
             if s.disks.is_empty() {
@@ -1377,7 +1378,7 @@ fn draw_setup(c: &mut Canvas, look: &mut Look, r: Rect, s: &Setup) {
             icon(c, look, "ok", r.x + 22, r.y + 20, EMERALD);
             text(c, look, "ติดตั้งเสร็จแล้ว", 20.0, r.x + 56, r.y + 40, TEXT, true);
             text(c, look, "เอาแผ่นออก แล้วเริ่มเครื่องใหม่", 15.0, r.x + 28, r.y + 110, TEXT, false);
-            text(c, look, "เครื่องจะเปิดเข้า Phai Desktop จากดิสก์ได้เลย", 13.0, r.x + 28, r.y + 136, DIM, false);
+            text(c, look, if server() { "เครื่องจะเปิดเข้า Phai Server จากดิสก์ได้เลย" } else { "เครื่องจะเปิดเข้า Phai Desktop จากดิสก์ได้เลย" }, 13.0, r.x + 28, r.y + 136, DIM, false);
             for (b, _) in &ctl {
                 button(c, look, *b, "เริ่มเครื่องใหม่", true);
             }
@@ -1407,10 +1408,12 @@ pub struct DeskIcon {
 }
 
 /// Phai Server's desktop icons.
-pub const SERVER_DESK_ICONS: [DeskIcon; 3] = [
+pub const SERVER_DESK_ICONS: [DeskIcon; 4] = [
     DeskIcon { label: "จัดการเซิร์ฟเวอร์", icon: "server", cmd: "server-manager" },
     DeskIcon { label: "ตั้งค่า", icon: "settings", cmd: "settings" },
     DeskIcon { label: "ไผ่มีอะไรให้", icon: "help", cmd: "about" },
+    // the last, as on the Desktop: shown on the live CD only
+    DeskIcon { label: "ติดตั้งลงเครื่อง", icon: "install", cmd: "setup" },
 ];
 
 /// The desktop icons of this edition (the last is the installer, shown on the live CD).
@@ -1436,7 +1439,7 @@ pub const DESK_ICONS: [DeskIcon; 8] = [
 /// Where the desktop's icons are: a column on the left, under the menu bar. `live`: the CD
 /// (only then the installer's icon).
 pub fn desk_icons(w: i32, live: bool, px: i32) -> Vec<(Rect, usize)> {
-    let n = if live || server() { desk_list().len() } else { desk_list().len() - 1 };
+    let n = if live { desk_list().len() } else { desk_list().len() - 1 };
     let _ = w;
     // on the left (the owner, 2026-12-02: "เอาไปชิดซ้ายสิ"); each cell grows with the icon
     let (cw, ch) = ((px + 64).max(92), px + 44);
@@ -1708,7 +1711,8 @@ mod tests {
         }
         // (the edition itself is a switch for the whole program; tests run side by side, so the
         // lists are checked as they are)
-        assert_eq!((apps_for(true)[0].cmd, SERVER_DESK_ICONS.len()), ("server-manager", 3));
+        assert_eq!((apps_for(true)[0].cmd, SERVER_DESK_ICONS.len()), ("server-manager", 4));
+        assert_eq!(SERVER_DESK_ICONS[3].cmd, "setup", "the installer last, hidden once installed");
         assert!(!apps_for(true).iter().any(|a| a.cmd.contains("libreoffice") || a.cmd == "firefox"), "no Desktop programs on the Server");
         assert_eq!(apps_for(false)[0].cmd, "firefox");
     }

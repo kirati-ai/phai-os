@@ -406,7 +406,8 @@ mod desk {
                 } else {
                     d.start_session();
                     d.session_started = true;
-                    if shell::server() {
+                    // on the live CD the installer comes first
+                    if shell::server() && !live {
                         d.open_server_manager();
                     }
                 }
