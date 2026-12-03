@@ -7,6 +7,7 @@
 //! is not running, or the user is not root and may not open the socket) the files are read here
 //! instead, and the last line says so.
 
+mod exe;
 mod screen;
 
 use phai_ipc::status::{self, Daemon};
@@ -38,6 +39,7 @@ Usage:
                        the login screen (/etc/issue) for this boot, with the admin page's
                        QR code and PIN once there is an address
   phai ask COMMAND     send one command to phaid and print its reply (for checking phaid)
+  phai exe FILE        open a Windows program (.exe, .msi) on Phai Desktop (through Wine)
   phai --version
   phai --help
 ";
@@ -82,6 +84,7 @@ fn main() -> ExitCode {
             Err(e) => usage_error(&e),
         },
         ["pin"] => pin(),
+        ["exe", file] => exe::run(file),
         ["find"] => find(json),
         ["issue"] => issue(25, 80),
         ["issue", rows, cols] => issue(rows.parse().unwrap_or(25), cols.parse().unwrap_or(80)),

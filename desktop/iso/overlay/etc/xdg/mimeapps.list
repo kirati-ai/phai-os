@@ -1,0 +1,7 @@
+# Phai Desktop: Windows programs open through phai exe (Wine, set up as the menu does)
+[Default Applications]
+application/x-ms-dos-executable=phai-exe.desktop
+application/x-msdownload=phai-exe.desktop
+application/vnd.microsoft.portable-executable=phai-exe.desktop
+application/x-msi=phai-exe.desktop
+application/x-ms-installer=phai-exe.desktop
