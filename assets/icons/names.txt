@@ -31,3 +31,4 @@ web = เว็บ
 window = โปรแกรม Windows
 sound = เสียง
 mute = ปิดเสียง
+battery = แบตเตอรี่

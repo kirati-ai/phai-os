@@ -193,6 +193,7 @@ mod desk {
         /// The sound output's volume (wpctl), asked now and then.
         volume: Option<(u8, bool)>,
         volume_asked: Instant,
+        battery: Option<phai_sys::Battery>,
     }
 
     extern "C" {
@@ -332,6 +333,7 @@ mod desk {
             sudo_after: Instant::now(),
             volume: None,
             volume_asked: Instant::now(),
+            battery: phai_sys::read_battery(),
         };
         d.scan_devices();
         // the live CD of the Desktop opens its installer by itself
@@ -425,6 +427,12 @@ mod desk {
                 d.scan_devices();
                 d.children.retain_mut(|c| !matches!(c.try_wait(), Ok(Some(_))));
                 last_scan = Instant::now();
+                // the battery, every 2 s (a few small files under /sys)
+                let b = phai_sys::read_battery();
+                if b != d.battery {
+                    d.battery = b;
+                    d.full = true;
+                }
                 // the sound's volume, now and then (its session starts a few seconds after us)
                 if d.person.is_some() && std::path::Path::new("/usr/bin/wpctl").exists() && d.volume_asked.elapsed().as_secs() >= 10 {
                     d.sound(vec![]);
@@ -1869,6 +1877,7 @@ mod desk {
                 hover,
                 toast: toast.as_ref().map(|t| t.0.as_str()),
                 volume: self.volume,
+                battery: self.battery,
             };
             canvas.clip = clip;
             shell::draw(canvas, look, &scene);

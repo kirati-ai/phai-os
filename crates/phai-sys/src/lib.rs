@@ -238,6 +238,41 @@ fn duration_words(seconds: u64, units: [&str; 3], plural: bool, none: &str) -> S
     }
 }
 
+
+/// A battery as the kernel's power_supply class shows it (Documentation/ABI/testing/sysfs-class-power):
+/// its charge in percent and whether it is charging, from the files `capacity` and `status`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Battery {
+    pub percent: u8,
+    pub charging: bool,
+    /// "Full" or "Not charging" on the charger.
+    pub plugged: bool,
+}
+
+/// One battery from the text of its `type`, `capacity` and `status` files; None when it is not a
+/// battery (a charger is "Mains", a mouse's battery has `scope` Device and is left to its program).
+pub fn parse_battery(kind: &str, capacity: &str, status: &str) -> Option<Battery> {
+    if kind.trim() != "Battery" {
+        return None;
+    }
+    let percent = capacity.trim().parse::<u8>().ok()?.min(100);
+    let st = status.trim();
+    Some(Battery { percent, charging: st == "Charging", plugged: matches!(st, "Charging" | "Full" | "Not charging") })
+}
+
+/// The machine's own battery (the first under /sys/class/power_supply whose scope is not Device).
+pub fn read_battery() -> Option<Battery> {
+    let mut names: Vec<_> = std::fs::read_dir("/sys/class/power_supply").ok()?.flatten().map(|e| e.path()).collect();
+    names.sort();
+    names.into_iter().find_map(|d| {
+        let f = |n: &str| std::fs::read_to_string(d.join(n)).unwrap_or_default();
+        if f("scope").trim() == "Device" {
+            return None;
+        }
+        parse_battery(&f("type"), &f("capacity"), &f("status"))
+    })
+}
+
 /// The machine as it is now.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Machine {
@@ -271,6 +306,15 @@ impl Machine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn batteries_from_power_supply() {
+        assert_eq!(parse_battery("Battery\n", "87\n", "Discharging\n"), Some(Battery { percent: 87, charging: false, plugged: false }));
+        assert_eq!(parse_battery("Battery", "100", "Full"), Some(Battery { percent: 100, charging: false, plugged: true }));
+        assert_eq!(parse_battery("Battery", "41", "Charging"), Some(Battery { percent: 41, charging: true, plugged: true }));
+        assert_eq!(parse_battery("Mains", "", ""), None, "a charger is no battery");
+        assert_eq!(parse_battery("Battery", "", "Unknown"), None);
+    }
 
     const MEMINFO: &str = "MemTotal:        4028160 kB\nMemFree:          212340 kB\n\
                            MemAvailable:    3021120 kB\nBuffers:           10240 kB\n";

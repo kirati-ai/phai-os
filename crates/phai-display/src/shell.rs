@@ -220,10 +220,11 @@ pub struct MenuBar {
     pub lang: Rect,
     /// The sound: a click mutes, the wheel over it changes the volume.
     pub sound: Rect,
+    pub battery: Rect,
 }
 
 pub fn menubar(w: i32) -> MenuBar {
-    MenuBar { bar: Rect::new(0, 0, w, MENUBAR_H), start: Rect::new(6, 2, 58, MENUBAR_H - 4), lang: Rect::new(w - 196, 4, 40, MENUBAR_H - 8), sound: Rect::new(w - 262, 4, 60, MENUBAR_H - 8) }
+    MenuBar { bar: Rect::new(0, 0, w, MENUBAR_H), start: Rect::new(6, 2, 58, MENUBAR_H - 4), lang: Rect::new(w - 196, 4, 40, MENUBAR_H - 8), sound: Rect::new(w - 262, 4, 60, MENUBAR_H - 8), battery: Rect::new(w - 362, 4, 96, MENUBAR_H - 8) }
 }
 
 /// The dock's places: the programs, then the open windows.
@@ -347,6 +348,8 @@ pub struct Scene<'a> {
     pub toast: Option<&'a str>,
     /// The sound's volume and whether it is muted; None: no sound output (nothing is drawn).
     pub volume: Option<(u8, bool)>,
+    /// The machine's battery; None: none (a desktop computer), nothing is drawn.
+    pub battery: Option<phai_sys::Battery>,
 }
 
 impl Look {
@@ -556,6 +559,19 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
     let lw = look.width(lang, 12.0, true) as i32;
     c.round(mb.lang, 6.0, |_, _, d| if d > -1.2 { rgba(150, 255, 200, 70) } else { rgba(52, 211, 153, 26) });
     text(c, look, lang, 12.0, mb.lang.x + (mb.lang.w - lw) / 2, 18, TEXT, true);
+    if let Some(b) = s.battery {
+        let r = mb.battery;
+        // the 16 px battery, its level filled inside: emerald, amber at 20 % or below
+        let x = r.right() - 92;
+        icon(c, look, "battery-16", x, 6, TEXT);
+        let fill = ((b.percent as i32 * 8) + 50) / 100;
+        let col = if b.percent <= 20 && !b.plugged { rgba(251, 191, 36, 255) } else { rgba(52, 211, 153, 255) };
+        if fill > 0 {
+            c.fill(Rect::new(x + 3, 6 + 6, fill, 4), col);
+        }
+        let t = if b.charging { format!("{}% ชาร์จ", b.percent) } else { format!("{}%", b.percent) };
+        text(c, look, &t, 12.0, x + 20, 18, TEXT, false);
+    }
     if let Some((v, muted)) = s.volume {
         let r = mb.sound;
         let col = if muted { (150, 160, 155) } else { TEXT };
