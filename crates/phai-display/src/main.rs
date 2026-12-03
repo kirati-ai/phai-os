@@ -1646,6 +1646,20 @@ mod desk {
         }
 
         fn hit(&self, x: i32, y: i32) -> Hit {
+            // installing from the CD: only the windows (the installer) and the language button
+            if self.live {
+                if shell::menubar(self.w()).lang.contains(x, y) {
+                    return Hit::Lang;
+                }
+                for &i in self.shown().iter().rev() {
+                    if let Some((r, _)) = self.content(&self.wins[i]) {
+                        if let Some(p) = shell::part_of(r, self.framed(&self.wins[i]), x, y) {
+                            return Hit::Win(i, p);
+                        }
+                    }
+                }
+                return Hit::Desktop;
+            }
             if let Some((q, _)) = &self.menu {
                 let found = shell::find(q);
                 let m = shell::menu(found.len());
@@ -2175,7 +2189,7 @@ mod desk {
                 self.lock();
                 return;
             }
-            if value == 1 && code == phai_input::KEY_LEFTMETA {
+            if value == 1 && code == phai_input::KEY_LEFTMETA && !self.live {
                 self.menu = if self.menu.is_some() { None } else { Some((String::new(), 0)) };
                 self.full = true;
             }

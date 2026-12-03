@@ -569,7 +569,10 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
         draw_login(c, look, w, h, l, &s.when, s.thai);
         return;
     }
-    draw_desk_icons(c, look, s.live, s.pointer, s.icon_px);
+    // installing from the CD: the installer alone on the bamboo, no icons, dock or menu
+    if !s.live {
+        draw_desk_icons(c, look, s.live, s.pointer, s.icon_px);
+    }
     // windows, bottom to top
     for (i, win) in s.windows.iter().enumerate() {
         if !win.framed {
@@ -669,6 +672,21 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
     }
     icon(c, look, "mark-18", mb.start.x + 6, 5, EMERALD);
     text(c, look, "ไผ่", 13.0, mb.start.x + 28, 19, TEXT, true);
+    if s.live {
+        // the menu bar while installing: the mark, the clock and the language, nothing to open
+        lang_mark(c, look, mb.lang.x + (mb.lang.w - 16) / 2, 6, s.thai, s.caps);
+        let clock = format!("{} {} {}  {:02}:{:02}", DAYS_SHORT[s.when.weekday], s.when.day, MONTHS_SHORT[s.when.month], s.when.hour, s.when.minute);
+        let cw = look.width(&clock, 13.0, false) as i32;
+        text(c, look, &clock, 13.0, w - cw - 14, 19, TEXT, false);
+        if let Some(t) = s.toast {
+            let tw = look.width(t, 13.0, true) as i32;
+            let p = Rect::new((w - tw) / 2 - 18, MENUBAR_H + 14, tw + 36, 32);
+            c.glass(p, 16.0, &look.frosted, 0.55, 0.35);
+            text(c, look, t, 13.0, p.x + 18, p.y + 21, TEXT, true);
+        }
+        pointer(c, s.pointer.0, s.pointer.1);
+        return;
+    }
     if !s.app.is_empty() {
         let a = fit(look, s.app, 13.0, true, (w / 2) as f32);
         text(c, look, &a, 13.0, mb.start.right() + 14, 19, TEXT, true);
@@ -719,72 +737,75 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
     let cw = look.width(&clock, 13.0, false) as i32;
     text(c, look, &clock, 13.0, w - cw - 14, 19, TEXT, false);
     // the dock
-    let owners: Vec<Owner> = s.tasks.iter().map(|t| t.owner.clone()).collect();
-    let more = extras(&owners);
-    let d = dock(w, h, dock_apps(), more.len());
-    // a dot under a program with windows open, bright when one of them is in front
-    let dot = |c: &mut Canvas, r: Rect, owner: &Owner| {
-        let (mut any, mut front) = (false, false);
-        for t in s.tasks.iter().filter(|t| t.owner == *owner) {
-            any = true;
-            front |= t.active;
-        }
-        if any {
-            let colour = if front { rgba(52, 211, 153, 255) } else { rgba(150, 205, 175, 160) };
-            c.round(Rect::new(r.x + r.w / 2 - 2, d.dock.bottom() - 6, 4, 4), 2.0, |_, _, _| colour);
-        }
-        front
-    };
-    c.shadow(d.dock, 18.0, 18.0, 5, 0.45);
-    c.glass(d.dock, 18.0, &look.frosted, 0.36, 0.2);
-    let mut label: Option<(String, Rect)> = None;
-    for (i, r) in d.apps.iter().enumerate() {
-        let over = r.contains(s.pointer.0, s.pointer.1);
-        let colour = if apps()[i].icon == "help" { "mark" } else { apps()[i].icon };
-        if !app_icon(c, look, colour, 34, r.x + 5, r.y + 4, over) {
-            icon(c, look, apps()[i].icon, r.x + 10, r.y + 10, if over { EMERALD } else { (215, 245, 228) });
-        }
-        dot(c, *r, &Owner::App(i));
-        if over {
-            label = Some((apps()[i].th.to_string(), *r));
-        }
-    }
-    if !d.wins.is_empty() {
-        let x = d.wins[0].x - 10;
-        c.fill(Rect::new(x, d.dock.y + 12, 1, DOCK_H - 24), rgba(150, 255, 200, 60));
-    }
-    for (k, r) in d.wins.iter().enumerate() {
-        let r = *r;
-        let owner = &more[k];
-        let over = r.contains(s.pointer.0, s.pointer.1);
-        let active = dot(c, r, owner);
-        let title = s.tasks.iter().find(|t| t.owner == *owner).map(|t| t.title).unwrap_or("");
-        let drawn = match owner {
-            Owner::App(j) => app_icon(c, look, if apps()[*j].icon == "help" { "mark" } else { apps()[*j].icon }, 34, r.x + 5, r.y + 4, over),
-            Owner::Other(_) => false,
+    // the dock: not while installing (the owner, 2026-12-03: "ตอนติดตั้ง ไม่ควรจะมี icon อะไรพวกนี้")
+    if !s.live {
+        let owners: Vec<Owner> = s.tasks.iter().map(|t| t.owner.clone()).collect();
+        let more = extras(&owners);
+        let d = dock(w, h, dock_apps(), more.len());
+        // a dot under a program with windows open, bright when one of them is in front
+        let dot = |c: &mut Canvas, r: Rect, owner: &Owner| {
+            let (mut any, mut front) = (false, false);
+            for t in s.tasks.iter().filter(|t| t.owner == *owner) {
+                any = true;
+                front |= t.active;
+            }
+            if any {
+                let colour = if front { rgba(52, 211, 153, 255) } else { rgba(150, 205, 175, 160) };
+                c.round(Rect::new(r.x + r.w / 2 - 2, d.dock.bottom() - 6, 4, 4), 2.0, |_, _, _| colour);
+            }
+            front
         };
-        if !drawn {
-            // a program Phai has no picture for: its first letter, past a leading vowel (เ แ โ ใ ไ)
-            let skip = title.char_indices().find(|(_, ch)| !matches!(ch, 'เ'..='ไ')).map(|(i, _)| i).unwrap_or(0);
-            let rest = &title[skip..];
-            let first: String = phai_font::shape::caret_stops(rest).get(1).map(|&e| rest[..e].to_string()).unwrap_or_default();
-            let fw = look.width(&first, 20.0, true) as i32;
-            text(c, look, &first, 20.0, r.x + (r.w - fw) / 2, r.y + 30, if over { EMERALD } else if active { TEXT } else { DIM }, true);
+        c.shadow(d.dock, 18.0, 18.0, 5, 0.45);
+        c.glass(d.dock, 18.0, &look.frosted, 0.36, 0.2);
+        let mut label: Option<(String, Rect)> = None;
+        for (i, r) in d.apps.iter().enumerate() {
+            let over = r.contains(s.pointer.0, s.pointer.1);
+            let colour = if apps()[i].icon == "help" { "mark" } else { apps()[i].icon };
+            if !app_icon(c, look, colour, 34, r.x + 5, r.y + 4, over) {
+                icon(c, look, apps()[i].icon, r.x + 10, r.y + 10, if over { EMERALD } else { (215, 245, 228) });
+            }
+            dot(c, *r, &Owner::App(i));
+            if over {
+                label = Some((apps()[i].th.to_string(), *r));
+            }
         }
-        if over {
-            let name = match owner {
-                Owner::App(j) => apps()[*j].th.to_string(),
-                Owner::Other(_) => title.to_string(),
+        if !d.wins.is_empty() {
+            let x = d.wins[0].x - 10;
+            c.fill(Rect::new(x, d.dock.y + 12, 1, DOCK_H - 24), rgba(150, 255, 200, 60));
+        }
+        for (k, r) in d.wins.iter().enumerate() {
+            let r = *r;
+            let owner = &more[k];
+            let over = r.contains(s.pointer.0, s.pointer.1);
+            let active = dot(c, r, owner);
+            let title = s.tasks.iter().find(|t| t.owner == *owner).map(|t| t.title).unwrap_or("");
+            let drawn = match owner {
+                Owner::App(j) => app_icon(c, look, if apps()[*j].icon == "help" { "mark" } else { apps()[*j].icon }, 34, r.x + 5, r.y + 4, over),
+                Owner::Other(_) => false,
             };
-            label = Some((name, r));
+            if !drawn {
+                // a program Phai has no picture for: its first letter, past a leading vowel (เ แ โ ใ ไ)
+                let skip = title.char_indices().find(|(_, ch)| !matches!(ch, 'เ'..='ไ')).map(|(i, _)| i).unwrap_or(0);
+                let rest = &title[skip..];
+                let first: String = phai_font::shape::caret_stops(rest).get(1).map(|&e| rest[..e].to_string()).unwrap_or_default();
+                let fw = look.width(&first, 20.0, true) as i32;
+                text(c, look, &first, 20.0, r.x + (r.w - fw) / 2, r.y + 30, if over { EMERALD } else if active { TEXT } else { DIM }, true);
+            }
+            if over {
+                let name = match owner {
+                    Owner::App(j) => apps()[*j].th.to_string(),
+                    Owner::Other(_) => title.to_string(),
+                };
+                label = Some((name, r));
+            }
         }
-    }
-    if let Some((t, r)) = label {
-        let t = fit(look, &t, 12.0, false, 260.0);
-        let tw = look.width(&t, 12.0, false) as i32;
-        let p = Rect::new(r.x + r.w / 2 - tw / 2 - 10, d.dock.y - 30, tw + 20, 22);
-        c.glass(p, 11.0, &look.frosted, 0.55, 0.2);
-        text(c, look, &t, 12.0, p.x + 10, p.y + 15, TEXT, false);
+        if let Some((t, r)) = label {
+            let t = fit(look, &t, 12.0, false, 260.0);
+            let tw = look.width(&t, 12.0, false) as i32;
+            let p = Rect::new(r.x + r.w / 2 - tw / 2 - 10, d.dock.y - 30, tw + 20, 22);
+            c.glass(p, 11.0, &look.frosted, 0.55, 0.2);
+            text(c, look, &t, 12.0, p.x + 10, p.y + 15, TEXT, false);
+        }
     }
     // the menu, dropping from the bamboo mark
     if let Some((query, sel)) = s.menu {
