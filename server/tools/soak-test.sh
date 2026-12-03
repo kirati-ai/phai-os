@@ -13,6 +13,9 @@
 #         leaves nothing broken; the file removed afterwards
 #   reboot a clean reboot from phai's own command path (rc-service), back and answering
 # Each night crond's backup is counted (7 kept). server/out/soak/summary.txt is written every hour.
+# An uptime that falls with no cut or reboot knock is written "FAIL UNPLANNED REBOOT". The kernel's
+# console goes to a serial port logged to server/out/soak/console-*.log (a new file each time the
+# VM is started), so the text of a panic is kept.
 set -u
 
 server=$(cd "$(dirname "$0")/.." && pwd)
@@ -29,6 +32,7 @@ events="$dir/events.log"
 state="$dir/started"
 
 now() { date +%s; }
+win() { cygpath -w "$1" 2> /dev/null || echo "$1"; }
 stamp() { date '+%Y-%m-%d %H:%M:%S'; }
 log() { echo "$(stamp)  $*" | tee -a "$events"; }
 
@@ -52,6 +56,8 @@ boot() {
 	if ! "$VB" list runningvms | grep -q "\"$VM\""; then
 		"$VB" storageattach "$VM" --storagectl SATA --port 0 --device 0 --type dvddrive --medium emptydrive > /dev/null 2>&1
 		"$VB" modifyvm "$VM" --boot1 disk --boot2 none > /dev/null 2>&1
+		# the kernel's console on COM1, into a file of this start's own
+		"$VB" modifyvm "$VM" --uart1 0x3F8 4 --uartmode1 file "$(win "$dir/console-$(date +%m%d-%H%M).log")" > /dev/null 2>&1
 		"$VB" startvm "$VM" --type headless > /dev/null
 	fi
 	wait_up 600
@@ -71,6 +77,11 @@ sample() {
 		echo "$up,$mem,$load,$ok,$(( (b - a) * 10 )),$crashed,$disk,$kerr,$nightly"' 2> /dev/null)
 	if [ -n "$line" ]; then
 		echo "$(stamp),$line" >> "$csv"
+		up=${line%%,*}
+		if [ -n "$prev_up" ] && [ -n "$up" ] && [ "$up" -lt "$prev_up" ]; then
+			log "FAIL UNPLANNED REBOOT: uptime fell from $prev_up s to $up s with no knock (see console-*.log)"
+		fi
+		prev_up=$up
 	else
 		echo "$(stamp),,,,0,,,,," >> "$csv"
 		log "SAMPLE  no answer over SSH"
@@ -80,6 +91,7 @@ sample() {
 knock() {
 	case $1 in
 	cut)
+		prev_up=""
 		log "KNOCK cut: the power cut off"
 		"$VB" controlvm "$VM" poweroff > /dev/null 2>&1
 		sleep 5
@@ -109,6 +121,7 @@ knock() {
 		case "$r" in *"status=ok"*"after=ok"*) log "  PASS $r" ;; *) log "  FAIL $r" ;; esac
 		;;
 	reboot)
+		prev_up=""
 		log "KNOCK reboot: a clean restart"
 		$SSH 'reboot' > /dev/null 2>&1
 		sleep 20
@@ -138,6 +151,19 @@ summary() {
 
 log "START soak for $days days (ends $(date -d "@$end" '+%Y-%m-%d %H:%M' 2> /dev/null || echo $end))"
 boot || log "FAIL the server does not start"
+# the kernel speaks on the serial port too from the next start (the screen stays the main console)
+$SSH 'for f in /boot/extlinux.conf /boot/grub/grub.cfg; do
+	[ -f $f ] || continue
+	grep -q console=ttyS0 $f && continue
+	sed -i -e "/^[[:space:]]*APPEND / s/\$/ console=ttyS0,115200 console=tty0/" -e "/^[[:space:]]*linux / s/\$/ console=ttyS0,115200 console=tty0/" $f
+done; grep -h console=ttyS0 /boot/extlinux.conf /boot/grub/grub.cfg 2> /dev/null | head -n 2' 2> /dev/null | sed 's/^/  boot line: /' | tee -a "$events"
+if ! $SSH 'grep -q console=ttyS0 /proc/cmdline' 2> /dev/null; then
+	log "  restarting once, so the kernel speaks on the serial port"
+	$SSH 'reboot' > /dev/null 2>&1
+	sleep 20
+	wait_up 600 || log "FAIL not back after the first restart"
+fi
+prev_up=""
 knocks="kill full cut reboot"
 # grep -c prints 0 and fails when there is none: take its count alone
 k=$(grep -c "KNOCK" "$events" 2> /dev/null)
