@@ -10,7 +10,9 @@
 //! A CertificateRequest (mail servers send one) is answered with no certificate (4.4.2).
 //! KeyUpdate (4.6.3) both ways, so a connection may stay open for hours (IMAP IDLE); ALPN (RFC 7301).
 //! HelloRetryRequest (4.1.4): a server that wants secp384r1, or a cookie, gets a second ClientHello.
-//! Not yet: session resumption and 0-RTT; client certificates of our own; revocation.
+//! Session tickets (4.6.1) and resumption with a PSK and a new key exchange (2.2, psk_dhe_ke):
+//! `tickets` gathers what the server gives, `Tls::resume` uses one.
+//! Not yet: 0-RTT; client certificates of our own; revocation.
 
 pub mod cert;
 pub mod starttls;
@@ -194,6 +196,57 @@ pub struct Tls<S: Read + Write> {
     write_secret: Vec<u8>,
     /// Key updates seen from the server and made by us.
     pub updates: (u32, u32),
+    /// Tickets the server gave on this connection (NewSessionTicket), for `Tls::resume`.
+    pub tickets: Vec<Ticket>,
+    /// This connection was resumed from a ticket (no certificate was sent this time).
+    pub resumed: bool,
+    host: String,
+    res_master: Vec<u8>,
+}
+
+/// A session ticket (RFC 8446 4.6.1): what lets the next connection to the same server skip the
+/// certificate, with a fresh key exchange all the same (psk_dhe_ke). The PSK is a secret: kept in
+/// memory only.
+#[derive(Clone)]
+pub struct Ticket {
+    pub host: String,
+    pub suite: u16,
+    /// The key exchange the server chose when it gave the ticket, offered first when resuming.
+    pub group: u16,
+    psk: Vec<u8>,
+    ticket: Vec<u8>,
+    age_add: u32,
+    /// Seconds it may be used, from the server (at most 7 days).
+    pub lifetime: u32,
+    issued: std::time::Instant,
+    /// The certificates that proved the server when the ticket was given, and their root.
+    pub certificates: Vec<Vec<u8>>,
+    pub root: Option<Vec<u8>>,
+}
+
+impl std::fmt::Debug for Ticket {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Ticket {{ host: {:?}, suite: {:04x}, lifetime: {} s, {} bytes }}", self.host, self.suite, self.lifetime, self.ticket.len())
+    }
+}
+
+impl Ticket {
+    /// Still to be used: not older than its lifetime (and never more than 7 days, 4.6.1).
+    pub fn fresh(&self) -> bool {
+        self.issued.elapsed().as_secs() < u64::from(self.lifetime.min(604_800))
+    }
+}
+
+/// A NewSessionTicket body (4.6.1): lifetime, age_add, nonce, ticket.
+fn parse_ticket(b: &[u8]) -> Option<(u32, u32, Vec<u8>, Vec<u8>)> {
+    let lifetime = u32::from_be_bytes(b.get(0..4)?.try_into().ok()?);
+    let age_add = u32::from_be_bytes(b.get(4..8)?.try_into().ok()?);
+    let nl = *b.get(8)? as usize;
+    let nonce = b.get(9..9 + nl)?.to_vec();
+    let p = 9 + nl;
+    let tl = u16::from_be_bytes([*b.get(p)?, *b.get(p + 1)?]) as usize;
+    let ticket = b.get(p + 2..p + 2 + tl)?.to_vec();
+    (!ticket.is_empty()).then_some((lifetime, age_add, nonce, ticket))
 }
 
 fn u24(b: &[u8]) -> usize {
@@ -215,6 +268,13 @@ pub fn client_hello(host: &str, random: &[u8; 32], session_id: &[u8; 32], share:
 /// A ClientHello with these key shares (group, public key) and, after a HelloRetryRequest, the
 /// server's cookie given back (4.2.2).
 pub fn hello(host: &str, random: &[u8; 32], session_id: &[u8; 32], shares: &[(u16, &[u8])], alpn: &[&str], cookie: Option<&[u8]>) -> Vec<u8> {
+    hello_psk(host, random, session_id, shares, alpn, cookie, None)
+}
+
+/// The same, offering a ticket (identity, obfuscated age, the hash's length): psk_key_exchange_modes
+/// psk_dhe_ke and pre_shared_key, the last extension (4.2.11), its binder left as zeros: the
+/// binder is the last `hash length` bytes, computed over all that comes before it (`binder_patch`).
+pub fn hello_psk(host: &str, random: &[u8; 32], session_id: &[u8; 32], shares: &[(u16, &[u8])], alpn: &[&str], cookie: Option<&[u8]>, psk: Option<(&[u8], u32, usize)>) -> Vec<u8> {
     let mut b = Vec::new();
     b.extend_from_slice(&[0x03, 0x03]);
     b.extend_from_slice(random);
@@ -268,12 +328,39 @@ pub fn hello(host: &str, random: &[u8; 32], session_id: &[u8; 32], shares: &[(u1
     let mut ks = (entries.len() as u16).to_be_bytes().to_vec();
     ks.extend_from_slice(&entries);
     ext(&mut e, 51, &ks); // key_share
+    // psk_key_exchange_modes, psk_dhe_ke, always: a server sends tickets only to a client that
+    // lists it (4.2.9; Google, Cloudflare and Office 365 sent none without it)
+    ext(&mut e, 45, &[1, 1]);
+    if let Some((id, age, hlen)) = psk {
+        let mut ids = Vec::new();
+        ids.extend_from_slice(&(id.len() as u16).to_be_bytes());
+        ids.extend_from_slice(id);
+        ids.extend_from_slice(&age.to_be_bytes());
+        let mut body = (ids.len() as u16).to_be_bytes().to_vec();
+        body.extend_from_slice(&ids);
+        body.extend_from_slice(&((1 + hlen) as u16).to_be_bytes());
+        body.push(hlen as u8);
+        body.extend_from_slice(&vec![0u8; hlen]);
+        ext(&mut e, 41, &body); // pre_shared_key, always last
+    }
     b.extend_from_slice(&(e.len() as u16).to_be_bytes());
     b.extend_from_slice(&e);
     let mut msg = vec![1];
     msg.extend_from_slice(&(b.len() as u32).to_be_bytes()[1..]);
     msg.extend_from_slice(&b);
     msg
+}
+
+/// Fills in a ClientHello's PSK binder (4.2.11.2): HMAC with the binder's finished key over the
+/// hash of the message up to its binders list.
+fn binder_patch(ch: &mut [u8], h: Hash, early: &[u8]) {
+    let hl = h.len();
+    let truncated = ch.len() - (2 + 1 + hl);
+    let binder_key = derive_secret_with(h, early, "res binder", &h.digest(&[]));
+    let fk = expand_label_with(h, &binder_key, "finished", &[], hl);
+    let b = hmac(h, &fk, &h.digest(&ch[..truncated]));
+    let n = ch.len();
+    ch[n - hl..].copy_from_slice(&b);
 }
 
 /// Random bytes from the operating system: /dev/urandom, or BCryptGenRandom on Windows.
@@ -301,7 +388,19 @@ impl<S: Read + Write> Tls<S> {
         let private: [u8; 32] = random()?;
         let rnd: [u8; 32] = random()?;
         let sid: [u8; 32] = random()?;
-        Tls::handshake(io, host, verify, private, rnd, sid, &[])
+        Tls::handshake(io, host, verify, private, rnd, sid, &[], None)
+    }
+
+    /// Opens TLS 1.3 to the server `ticket` came from, offering the ticket (2.2); the server may
+    /// accept it (`resumed`, no certificate sent) or fall back to a full handshake, checked as usual.
+    pub fn resume(io: S, host: &str, verify: Verify, ticket: &Ticket) -> Result<Tls<S>, Error> {
+        if ticket.host != host {
+            return proto("a ticket from another server");
+        }
+        let private: [u8; 32] = random()?;
+        let rnd: [u8; 32] = random()?;
+        let sid: [u8; 32] = random()?;
+        Tls::handshake(io, host, verify, private, rnd, sid, &[], Some(ticket).filter(|t| t.fresh()))
     }
 
     /// The same, offering these protocols by ALPN (first the most wanted, e.g. "http/1.1"); the
@@ -310,18 +409,19 @@ impl<S: Read + Write> Tls<S> {
         let private: [u8; 32] = random()?;
         let rnd: [u8; 32] = random()?;
         let sid: [u8; 32] = random()?;
-        Tls::handshake(io, host, verify, private, rnd, sid, alpn)
+        Tls::handshake(io, host, verify, private, rnd, sid, alpn, None)
     }
 
     /// The same, with the random values given (for tests).
     pub fn connect_with(io: S, host: &str, verify: Verify, private: [u8; 32], rnd: [u8; 32], sid: [u8; 32]) -> Result<Tls<S>, Error> {
-        Tls::handshake(io, host, verify, private, rnd, sid, &[])
+        Tls::handshake(io, host, verify, private, rnd, sid, &[], None)
     }
 
-    fn handshake(io: S, host: &str, verify: Verify, private: [u8; 32], rnd: [u8; 32], sid: [u8; 32], alpn: &[&str]) -> Result<Tls<S>, Error> {
+    #[allow(clippy::too_many_arguments)]
+    fn handshake(io: S, host: &str, verify: Verify, private: [u8; 32], rnd: [u8; 32], sid: [u8; 32], alpn: &[&str], resume: Option<&Ticket>) -> Result<Tls<S>, Error> {
         let mut leaf: Option<cert::Cert> = None;
         let mut proven = false;
-        let mut t = Tls { io, read_keys: None, write_keys: None, hs_buf: vec![], app_buf: vec![], closed: false, suite: 0, certificates: vec![], root: None, group: 0, alpn: None, read_secret: vec![], write_secret: vec![], updates: (0, 0) };
+        let mut t = Tls { io, read_keys: None, write_keys: None, hs_buf: vec![], app_buf: vec![], closed: false, suite: 0, certificates: vec![], root: None, group: 0, alpn: None, read_secret: vec![], write_secret: vec![], updates: (0, 0), tickets: vec![], resumed: false, host: host.to_string(), res_master: vec![] };
         let share = x25519::public(&private);
         // the secp256r1 key, from the same fresh random: SHA-256 of it with a counter, the first
         // that is a key (SP 800-56A 5.6.1.2.2)
@@ -336,7 +436,39 @@ impl<S: Read + Write> Tls<S> {
             })
             .ok_or(Error::Protocol("no secp256r1 key".into()))?;
         let p256_public = p256.public(&p256_secret);
-        let ch = client_hello(host, &rnd, &sid, &share, &p256_public, alpn);
+        let mut ch = client_hello(host, &rnd, &sid, &share, &p256_public, alpn);
+        // a P-384 key (48 bytes) from the same fresh random, as the P-256 one: made when a server
+        // asks for it (HelloRetryRequest), or at once when resuming with a server that chose it
+        let p384 = Curve::p384();
+        let p384_key = || {
+            (0u8..=255)
+                .find_map(|i| {
+                    let mut h = phai_crypto::sha512::Sha512::new();
+                    h.update(&private);
+                    h.update(b"phai-tls secp384r1");
+                    h.update(&[i]);
+                    p384.secret(&h.finish()[..48])
+                })
+                .ok_or(Error::Protocol("no secp384r1 key".into()))
+        };
+        let mut p384_secret = None;
+        let mut p384_first = Vec::new();
+        if resume.is_some_and(|tk| tk.group == SECP384R1_GROUP) {
+            let k = p384_key()?;
+            p384_first = p384.public(&k);
+            p384_secret = Some(k);
+        }
+        // a ticket offered: its early secret (7.1, from the PSK), and the binder over this hello
+        let psk_early = resume.map(|tk| {
+            let h = suite_hash(tk.suite);
+            let age = (tk.issued.elapsed().as_millis() as u32).wrapping_add(tk.age_add);
+            // the key share the server chose last time, so it needs no retry
+            let shares: Vec<(u16, &[u8])> = if p384_first.is_empty() { vec![(X25519_GROUP, &share[..]), (SECP256R1_GROUP, &p256_public[..])] } else { vec![(X25519_GROUP, &share[..]), (SECP384R1_GROUP, &p384_first[..])] };
+            ch = hello_psk(host, &rnd, &sid, &shares, alpn, None, Some((&tk.ticket, age, h.len())));
+            let early = hkdf_extract_with(h, &[], &tk.psk);
+            binder_patch(&mut ch, h, &early);
+            (h, early)
+        });
         t.write_record(22, &ch, 0x0301)?;
         // ServerHello, or a HelloRetryRequest (4.1.4) asking for another key share or a cookie
         let mut sh = t.handshake_message()?;
@@ -344,8 +476,10 @@ impl<S: Read + Write> Tls<S> {
         // the messages before the second ServerHello, when there is a retry: the first ClientHello
         // as its hash (message_hash, 4.4.1), the HelloRetryRequest, the second ClientHello
         let mut before: Vec<Vec<u8>> = vec![ch.clone()];
-        let p384 = Curve::p384();
-        let mut p384_secret = None;
+        if info.retry && resume.is_some() {
+            // the binder would have to be made again over the retry; the caller connects anew
+            return proto("HelloRetryRequest while resuming: connect without the ticket");
+        }
         if info.retry {
             let hh = suite_hash(info.suite);
             let mut synthetic = vec![254, 0, 0, hh.len() as u8];
@@ -354,16 +488,7 @@ impl<S: Read + Write> Tls<S> {
             let shares: Vec<(u16, &[u8])> = match info.selected {
                 None => vec![(X25519_GROUP, &share[..]), (SECP256R1_GROUP, &p256_public[..])],
                 Some(SECP384R1_GROUP) => {
-                    // a P-384 key (48 bytes) from the same fresh random, as the P-256 one
-                    let k = (0u8..=255)
-                        .find_map(|i| {
-                            let mut h = phai_crypto::sha512::Sha512::new();
-                            h.update(&private);
-                            h.update(b"phai-tls secp384r1");
-                            h.update(&[i]);
-                            p384.secret(&h.finish()[..48])
-                        })
-                        .ok_or(Error::Protocol("no secp384r1 key".into()))?;
+                    let k = p384_key()?;
                     p384_public = p384.public(&k);
                     p384_secret = Some(k);
                     vec![(SECP384R1_GROUP, &p384_public[..])]
@@ -403,7 +528,23 @@ impl<S: Read + Write> Tls<S> {
         transcript.update(&sh);
         // the key schedule (7.1)
         let zeros = vec![0u8; h.len()];
-        let early = hkdf_extract_with(h, &[], &zeros);
+        // the server took the ticket (pre_shared_key in its ServerHello): the early secret is the
+        // PSK's, and its certificate is not sent; the ticket's suite must share this hash
+        let accepted = info.psk_selected == Some(0) && psk_early.as_ref().is_some_and(|(ph, _)| ph.len() == h.len());
+        if info.psk_selected.is_some() && !accepted {
+            return proto("the server chose a PSK not offered");
+        }
+        let early = match (&psk_early, accepted) {
+            (Some((_, e)), true) => e.clone(),
+            _ => hkdf_extract_with(h, &[], &zeros),
+        };
+        if accepted {
+            t.resumed = true;
+            if let Some(tk) = resume {
+                t.certificates = tk.certificates.clone();
+                t.root = tk.root.clone();
+            }
+        }
         let empty_hash = h.digest(&[]);
         let derived = derive_secret_with(h, &early, "derived", &empty_hash);
         let hs = hkdf_extract_with(h, &derived, &shared);
@@ -469,7 +610,7 @@ impl<S: Read + Write> Tls<S> {
                     }
                 }
                 20 => {
-                    if matches!(verify, Verify::Roots(_)) && !proven {
+                    if matches!(verify, Verify::Roots(_)) && !proven && !accepted {
                         return Err(Error::BadCertificateVerify);
                     }
                     let fk = expand_label_with(h, &s_hs, "finished", &[], h.len());
@@ -507,6 +648,9 @@ impl<S: Read + Write> Tls<S> {
         let mut fin = vec![20, 0, 0, h.len() as u8];
         fin.extend_from_slice(&hmac(h, &fk, &th_cf));
         t.write_record(22, &fin, 0x0303)?;
+        // the secret later tickets' PSKs come from (7.1): over the transcript to our Finished
+        transcript.update(&fin);
+        t.res_master = derive_secret_with(h, &master, "res master", &transcript.clone().finish());
         t.read_keys = Some(Keys::new(suite, &s_ap));
         t.write_keys = Some(Keys::new(suite, &c_ap));
         t.read_secret = s_ap;
@@ -641,6 +785,8 @@ struct ServerHello {
     /// The group a HelloRetryRequest asks for, and its cookie extension's body.
     selected: Option<u16>,
     cookie: Option<Vec<u8>>,
+    /// The ticket the server took (pre_shared_key's selected_identity).
+    psk_selected: Option<u16>,
 }
 
 /// Reads a ServerHello message (4.1.3): TLS 1.3 and an offered suite, or it is refused.
@@ -665,7 +811,7 @@ fn server_hello(m: &[u8]) -> Result<ServerHello, Error> {
     p += 3;
     let elen = u16::from_be_bytes([body[p], body[p + 1]]) as usize;
     p += 2;
-    let mut sh = ServerHello { retry, suite, share: None, selected: None, cookie: None };
+    let mut sh = ServerHello { retry, suite, share: None, selected: None, cookie: None, psk_selected: None };
     let mut version_ok = false;
     let end = (p + elen).min(body.len());
     while p + 4 <= end {
@@ -680,6 +826,7 @@ fn server_hello(m: &[u8]) -> Result<ServerHello, Error> {
                 sh.share = Some((group, d[4..(4 + len).min(d.len())].to_vec()));
             }
             44 if retry => sh.cookie = Some(d.to_vec()),
+            41 if !retry && d.len() == 2 => sh.psk_selected = Some(u16::from_be_bytes([d[0], d[1]])),
             _ => {}
         }
         p += 4 + len;
@@ -750,6 +897,13 @@ impl<S: Read + Write> Read for Tls<S> {
                         if m[0] == 24 {
                             self.key_update(&m).map_err(|e| io::Error::other(e.to_string()))?;
                         }
+                        if m[0] == 4 && !self.res_master.is_empty() {
+                            if let Some((lifetime, age_add, nonce, ticket)) = parse_ticket(&m[4..]) {
+                                let h = suite_hash(self.suite);
+                                let psk = expand_label_with(h, &self.res_master, "resumption", &nonce, h.len());
+                                self.tickets.push(Ticket { host: self.host.clone(), suite: self.suite, group: self.group, psk, ticket, age_add, lifetime, issued: std::time::Instant::now(), certificates: self.certificates.clone(), root: self.root.clone() });
+                            }
+                        }
                     }
                 }
                 Err(Error::Io(e)) if e.kind() == io::ErrorKind::UnexpectedEof => {
@@ -810,6 +964,7 @@ mod tests {
         assert!(s.contains(&format!("0033006b 0069 001d0020{} 00170041{}", hex(&[3; 32]), hex(&key)).replace(' ', "")), "a key share for each");
         assert!(s.contains("002b00030203 04".replace(' ', "").as_str()), "TLS 1.3 offered");
         assert!(s.contains(&hex(b"example.com")), "the server's name");
+        assert!(s.contains("002d00020101"), "psk_dhe_ke listed, so servers give tickets");
         // RFC 7301 3.1: extension 16, a list of length-prefixed names
         assert!(s.contains(&format!("0010000e000c02{}08{}", hex(b"h2"), hex(b"http/1.1"))), "ALPN");
         assert!(!hex(&client_hello("example.com", &[1; 32], &[2; 32], &[3; 32], &key, &[])).contains(&hex(b"http/1.1")), "no ALPN when none is asked");
@@ -843,6 +998,29 @@ mod tests {
         assert_eq!(old[n - 16], 4, "the version's last byte");
         old[n - 16] = 3;
         assert!(server_hello(&old).is_err());
+    }
+
+    /// A ticket offered (RFC 8446 4.2.11): pre_shared_key is the last extension, and the binder is
+    /// HMAC over the hello up to its binders, as RFC 8448 3's resumed handshake lays it out.
+    #[test]
+    fn a_ticket_offered() {
+        let p256 = Curve::p256();
+        let key = p256.public(&p256.secret(&[9; 32]).unwrap());
+        let mut ch = hello_psk("example.com", &[1; 32], &[2; 32], &[(0x001d, &[3; 32]), (0x0017, &key)], &[], None, Some((b"TICKET", 0x0102_0304, 32)));
+        // ... 0029 len, identities (2+6+4), binders 0021 20 [32 bytes]
+        let n = ch.len();
+        assert_eq!(&ch[n - 32 - 3 - 12 - 2 - 4..n - 32 - 3 - 12 - 2], &[0, 41, 0, (2 + 12 + 2 + 33) as u8], "pre_shared_key last");
+        assert_eq!(&ch[n - 32 - 3 - 12..n - 32 - 3], &[0, 6, b'T', b'I', b'C', b'K', b'E', b'T', 1, 2, 3, 4]);
+        assert!(hex(&ch).contains("002d00020101"), "psk_dhe_ke offered");
+        let early = hkdf_extract_with(Hash::Sha256, &[], &[7; 32]);
+        binder_patch(&mut ch, Hash::Sha256, &early);
+        let bk = derive_secret_with(Hash::Sha256, &early, "res binder", &Sha256::digest(&[]));
+        let fk = expand_label_with(Hash::Sha256, &bk, "finished", &[], 32);
+        assert_eq!(&ch[n - 32..], &hmac(Hash::Sha256, &fk, &Sha256::digest(&ch[..n - 35]))[..]);
+        // NewSessionTicket's body (4.6.1)
+        let nst = [&[0u8, 0, 0x1c, 0x20][..], &[0, 0, 0, 7], &[2, 0xaa, 0xbb], &[0, 3, 1, 2, 3], &[0, 0]].concat();
+        assert_eq!(parse_ticket(&nst), Some((7200, 7, vec![0xaa, 0xbb], vec![1, 2, 3])));
+        assert_eq!(parse_ticket(&[0; 9]), None);
     }
 
     #[test]
