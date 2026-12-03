@@ -264,8 +264,8 @@ mod desk {
 
     /// How long a window takes: shrinking away (no dock tile), the genie to or from the dock.
     const CLOSE_MS: u128 = 220;
-    /// 1.5 s (the owner, 2026-12-03: "ใช้เวลาท่าละ ... 1.5 วินาที").
-    const GENIE_MS: u128 = 1500;
+    /// 3 s (the owner, 2026-12-03: 1.5 s, then "เพิ่มทุกอย่าง อีก 2 เท่า").
+    const GENIE_MS: u128 = 3000;
 
     extern "C" {
         fn setgroups(n: usize, list: *const u32) -> i32;
@@ -1696,7 +1696,7 @@ mod desk {
             if self.springs.step(dt) || !on.is_empty() {
                 // the dock and the desktop icons' column, and every window's lights
                 let (w, h) = (self.w(), self.h());
-                let mut d = self.damage.union(&Rect::new(0, h - BOTTOM - 110, w, BOTTOM + 110)).union(&Rect::new(0, MENUBAR_H, 140, h - MENUBAR_H));
+                let mut d = self.damage.union(&Rect::new(0, h - BOTTOM - 200, w, BOTTOM + 200)).union(&Rect::new(0, MENUBAR_H, 140, h - MENUBAR_H));
                 for i in self.shown() {
                     if let Some((r, _)) = self.content(&self.wins[i]) {
                         d = d.union(&Rect::new(r.right() - 80, r.y - TITLE_H, 80, TITLE_H));

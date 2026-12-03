@@ -639,7 +639,7 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
         for k in 0..3 {
             let b0 = button(win.rect, k);
             let sw = s.springs.map(|sp| sp.get(&format!("light{i}.{k}"))).unwrap_or(0.0);
-            let g = (sw * 3.0).round() as i32;
+            let g = (sw * 6.0).round() as i32;
             let b = Rect::new(b0.x - g, b0.y - g, b0.w + 2 * g, b0.h + 2 * g);
             let hovered = s.hover.is_some_and(|(n, _)| n == i);
             let col = if win.active || hovered { colors[k as usize] } else { (80, 105, 92) };
@@ -805,14 +805,14 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
         c.shadow(d.dock, 18.0, 18.0, 5, 0.45);
         c.glass(d.dock, 18.0, &look.frosted, 0.36, 0.2);
         let mut label: Option<(String, Rect)> = None;
-        // the water drop: the tile under the pointer swells to twice its size and lifts, springing (the owner: "พอง 2 เท่า")
+        // the water drop: the tile under the pointer swells to four times its size and lifts, springing (the owner: "พอง 2 เท่า", then "เพิ่มทุกอย่าง อีก 2 เท่า")
         let swell = |key: String| s.springs.map(|sp| sp.get(&key)).unwrap_or(0.0);
         for (i, r) in d.apps.iter().enumerate() {
             let over = r.contains(s.pointer.0, s.pointer.1);
             let colour = if apps()[i].icon == "help" { "mark" } else { apps()[i].icon };
             let k = swell(format!("dock{i}"));
-            let px = (34.0 * (1.0 + 1.0 * k)).round() as i32;
-            let (ix, iy) = (r.x + (r.w - px) / 2, r.y + 4 - (px - 34) - (k * 10.0) as i32);
+            let px = (34.0 * (1.0 + 3.0 * k)).round() as i32;
+            let (ix, iy) = (r.x + (r.w - px) / 2, r.y + 4 - (px - 34) - (k * 20.0) as i32);
             if !app_icon(c, look, colour, px, ix, iy, over) {
                 icon(c, look, apps()[i].icon, r.x + 10, r.y + 10 - (k * 8.0) as i32, if over { EMERALD } else { (215, 245, 228) });
             }
@@ -832,9 +832,9 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
             let active = dot(c, r, owner);
             let title = s.tasks.iter().find(|t| t.owner == *owner).map(|t| t.title).unwrap_or("");
             let k = swell(format!("dockw{k}"));
-            let px = (34.0 * (1.0 + 1.0 * k)).round() as i32;
+            let px = (34.0 * (1.0 + 3.0 * k)).round() as i32;
             let drawn = match owner {
-                Owner::App(j) => app_icon(c, look, if apps()[*j].icon == "help" { "mark" } else { apps()[*j].icon }, px, r.x + (r.w - px) / 2, r.y + 4 - (px - 34) - (k * 10.0) as i32, over),
+                Owner::App(j) => app_icon(c, look, if apps()[*j].icon == "help" { "mark" } else { apps()[*j].icon }, px, r.x + (r.w - px) / 2, r.y + 4 - (px - 34) - (k * 20.0) as i32, over),
                 Owner::Other(_) => false,
             };
             if !drawn {
@@ -1559,10 +1559,10 @@ fn draw_desk_icons(c: &mut Canvas, look: &mut Look, live: bool, pointer: (i32, i
         let over = r.contains(pointer.0, pointer.1);
         // the water drop: up to 18 % bigger under the pointer, springing
         let k = springs.map(|s| s.get(&format!("desk{i}"))).unwrap_or(0.0);
-        let px = (base as f32 * (1.0 + 0.18 * k)).round() as i32;
+        let px = (base as f32 * (1.0 + 0.36 * k)).round() as i32;
         // bare icons, no frame (the owner, 2026-12-02: "icon ไม่ต้องใส่กรอบมา"): a soft shadow
         // under them so they read on the grove, emerald when the pointer is on one
-        let tile = Rect::new(r.x + (r.w - px) / 2, r.y + 8 - (px - base) / 2 - (k * 3.0) as i32, px, px);
+        let tile = Rect::new(r.x + (r.w - px) / 2, r.y + 8 - (px - base) / 2 - (k * 6.0) as i32, px, px);
         let d = &desk_list()[i];
         if !app_icon(c, look, d.icon, px, tile.x, tile.y, over) {
             let name = format!("{}-{px}", d.icon);
