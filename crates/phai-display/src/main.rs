@@ -409,12 +409,17 @@ mod desk {
                     }
                 }
             }
-            None => eprintln!("phai-display: no person named in {}: programs run as root", account::DESKTOP_USER),
+            None => {
+                eprintln!("phai-display: no person named in {}: programs run as root", account::DESKTOP_USER);
+                if shell::server() && !live {
+                    d.open_server_manager();
+                }
+            }
         }
         if d.settings.thai_layout == 1 {
             d.apply_layout(1);
         }
-        if live && std::fs::read_to_string("/etc/phai-release").unwrap_or_default().contains("VARIANT_ID=desktop") {
+        if live && std::fs::read_to_string("/etc/phai-release").is_ok_and(|r| r.contains("VARIANT_ID=desktop") || r.contains("VARIANT_ID=server")) {
             d.open_setup();
         }
         // programs asked for on the command line start after the login (launch waits on it)

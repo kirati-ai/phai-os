@@ -1,0 +1,32 @@
+#!/sbin/openrc-run
+# phai-display: Phai's screen. On Phai Server (blueprint 7.1 decision 42) it is the Server's own
+# desktop with จัดการเซิร์ฟเวอร์; without a graphics card it does not start and the text console
+# stays. supervise-daemon starts it again if it stops.
+
+name="phai-display"
+description="Phai Desktop: the screen, windows, keyboard and mouse"
+supervisor=supervise-daemon
+command=/usr/local/bin/phai-display
+respawn_delay=2
+respawn_max=0
+output_log=/var/log/phai-display.log
+error_log=/var/log/phai-display.log
+export XDG_RUNTIME_DIR=/run/phai-display
+# "ปิดเครื่อง" in the menu powers the machine off
+export PHAI_DESKTOP_SESSION=1
+
+depend() {
+	need localmount
+	after hwdrivers modules bootmisc
+}
+
+start_pre() {
+	# the screen's driver may still be loading
+	for i in $(seq 1 100); do
+		[ -e /dev/dri/card0 ] && return 0
+		sleep 0.1
+	done
+	modprobe vmwgfx 2> /dev/null || true
+	modprobe simpledrm 2> /dev/null || true
+	[ -e /dev/dri/card0 ] || { eerror "no screen at /dev/dri/card0"; return 1; }
+}
