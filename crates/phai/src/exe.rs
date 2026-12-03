@@ -20,6 +20,13 @@ pub fn graphics(settings: &str) -> &'static str {
     }
 }
 
+/// A path `phai` may take as a Windows program: it ends in .exe, .msi or .com and is a file. The
+/// kernel hands one here when it is run (phai-display's binfmt_misc rule for "MZ").
+pub fn is_windows_program(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    [".exe", ".msi", ".com"].iter().any(|e| lower.ends_with(e)) && std::path::Path::new(path).is_file()
+}
+
 /// The environment Wine gets: (name, value) to set; LANG and LC_ALL are taken away.
 pub fn env() -> [(&'static str, &'static str); 2] {
     [("WINEDLLOVERRIDES", "mscoree,mshtml="), ("WINEDEBUG", "-all")]
@@ -63,5 +70,6 @@ mod tests {
         assert_eq!(graphics("wine_wayland = no\n"), "x11");
         assert_eq!(graphics("wine_wayland=no"), "x11");
         assert!(env().contains(&("WINEDLLOVERRIDES", "mscoree,mshtml=")), "no Mono or Gecko download prompt");
+        assert!(!is_windows_program("status") && !is_windows_program("/nowhere/x.exe"));
     }
 }

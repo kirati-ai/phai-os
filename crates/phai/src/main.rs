@@ -85,6 +85,8 @@ fn main() -> ExitCode {
         },
         ["pin"] => pin(),
         ["exe", file] => exe::run(file),
+        // binfmt_misc hands an executable Windows program (MZ) here as `phai FILE` (exe.rs)
+        [file] if exe::is_windows_program(file) => exe::run(file),
         ["find"] => find(json),
         ["issue"] => issue(25, 80),
         ["issue", rows, cols] => issue(rows.parse().unwrap_or(25), cols.parse().unwrap_or(80)),

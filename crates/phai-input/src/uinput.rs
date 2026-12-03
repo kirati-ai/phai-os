@@ -1,7 +1,7 @@
 //! A virtual mouse and keyboard through uinput (Documentation/input/uinput.rst), so a test can
 //! move the pointer, click and type as a person would, through the same kernel path.
 
-use crate::evdev::{ABS_X, ABS_Y, EV_ABS, EV_KEY, EV_SYN};
+use crate::evdev::{ABS_X, ABS_Y, EV_ABS, EV_KEY, EV_REL, EV_SYN, REL_WHEEL};
 use std::io::{self, Write};
 use std::os::unix::io::AsRawFd;
 
@@ -14,6 +14,7 @@ const fn iow(nr: u64) -> u64 {
 }
 const UI_SET_EVBIT: u64 = iow(100);
 const UI_SET_KEYBIT: u64 = iow(101);
+const UI_SET_RELBIT: u64 = iow(102);
 const UI_SET_ABSBIT: u64 = iow(103);
 /// UI_DEV_CREATE: _IO('U', 1).
 const UI_DEV_CREATE: u64 = ((b'U' as u64) << 8) | 1;
@@ -25,7 +26,7 @@ pub struct Virtual {
 }
 
 impl Virtual {
-    /// A device with every key, three buttons and an absolute pointer (0..RANGE each way).
+    /// A device with every key, three buttons, a wheel and an absolute pointer (0..RANGE each way).
     pub fn new(name: &str) -> io::Result<Virtual> {
         let file = std::fs::OpenOptions::new().write(true).open("/dev/uinput")?;
         let fd = file.as_raw_fd();
@@ -35,6 +36,8 @@ impl Virtual {
         };
         set(UI_SET_EVBIT, EV_KEY as u64);
         set(UI_SET_EVBIT, EV_ABS as u64);
+        set(UI_SET_EVBIT, EV_REL as u64);
+        set(UI_SET_RELBIT, REL_WHEEL as u64);
         for k in 1..128 {
             set(UI_SET_KEYBIT, k);
         }
@@ -82,6 +85,12 @@ impl Virtual {
 
     pub fn key(&mut self, code: u16, down: bool) -> io::Result<()> {
         self.put(EV_KEY, code, down as i32)?;
+        self.sync()
+    }
+
+    /// The wheel turned `clicks` notches: up (away from the person) when positive.
+    pub fn wheel(&mut self, clicks: i32) -> io::Result<()> {
+        self.put(EV_REL, REL_WHEEL, clicks)?;
         self.sync()
     }
 

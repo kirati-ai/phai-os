@@ -236,6 +236,23 @@ mod desk {
         read(account::LIVE_USER)
     }
 
+    /// A Windows program marked executable runs through `phai` (binfmt_misc, MZ), as a double-click
+    /// opens one; registered once a boot, where the kernel has binfmt_misc.
+    fn windows_programs() {
+        let dir = "/proc/sys/fs/binfmt_misc";
+        if !std::path::Path::new(&format!("{dir}/register")).exists() {
+            let _ = std::process::Command::new("mount").args(["-t", "binfmt_misc", "binfmt_misc", dir]).status();
+        }
+        if std::path::Path::new(&format!("{dir}/phai-exe")).exists() || !std::path::Path::new("/usr/local/bin/phai").exists() {
+            return;
+        }
+        // Documentation/admin-guide/binfmt-misc.rst: :name:type:offset:magic:mask:interpreter:flags
+        match std::fs::write(format!("{dir}/register"), ":phai-exe:M::MZ::/usr/local/bin/phai:") {
+            Ok(()) => eprintln!("phai-display: Windows programs (MZ) run through phai"),
+            Err(e) => eprintln!("phai-display: binfmt_misc: {e}"),
+        }
+    }
+
     /// The person's runtime directory with the Wayland socket in it (a link to phai-display's,
     /// which they may now use and no one else but root).
     fn prepare_runtime(a: &Account, runtime: &str, sock: &str) {
@@ -347,6 +364,7 @@ mod desk {
         let live = std::path::Path::new("/media/cdrom/apks").exists() && !std::path::Path::new("/etc/phai/installed").exists();
         d.live = live;
         d.person = person(live);
+        windows_programs();
         match &d.person {
             Some(a) => {
                 prepare_runtime(a, &d.runtime, &sock);

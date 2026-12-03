@@ -1,7 +1,7 @@
 //! Drives the desktop as a person would, through a virtual mouse and keyboard (uinput): for tests.
 //! Linux only, as root.
 //!
-//!   phai-drive "move 70 770" click "sleep 500" "type เทอร์" "key 28" "drag 400 200 600 300"
+//!   phai-drive "move 70 770" click "sleep 500" "type เทอร์" "key 28" "drag 400 200 600 300" "wheel -3"
 //!
 //! The screen is taken as 1280 x 800 unless the first step is "size W H". "type" switches
 //! English/Thai with the Grave key as needed (the desktop starts in English).
@@ -88,6 +88,13 @@ fn main() {
                 if group == 1 {
                     v.tap(KEY_GRAVE).unwrap();
                     group = 0;
+                }
+            }
+            "wheel" => {
+                // "wheel N": N notches, up when positive, one at a time
+                for _ in 0..nums[0].abs() {
+                    v.wheel(nums[0].signum()).unwrap();
+                    pause();
                 }
             }
             "sleep" => std::thread::sleep(std::time::Duration::from_millis(nums[0] as u64)),
