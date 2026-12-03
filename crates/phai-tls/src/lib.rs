@@ -8,6 +8,7 @@
 //! The server is checked (`Verify::Roots`): its certificate chain up to a trusted root, its name,
 //! the dates (cert.rs), and its CertificateVerify signature over the handshake (4.4.3).
 //! A CertificateRequest (mail servers send one) is answered with no certificate (4.4.2).
+//! KeyUpdate (4.6.3) both ways, so a connection may stay open for hours (IMAP IDLE); ALPN (RFC 7301).
 //! Not yet: session resumption and 0-RTT; HelloRetryRequest; client certificates of our own; revocation.
 
 pub mod cert;
@@ -184,6 +185,13 @@ pub struct Tls<S: Read + Write> {
     pub root: Option<Vec<u8>>,
     /// The key exchange the server chose: 0x001d X25519, 0x0017 secp256r1.
     pub group: u16,
+    /// The protocol the server chose by ALPN (RFC 7301), when one was offered and it chose.
+    pub alpn: Option<String>,
+    /// The application traffic secrets now in use (7.1), for KeyUpdate (7.2): the server's, ours.
+    read_secret: Vec<u8>,
+    write_secret: Vec<u8>,
+    /// Key updates seen from the server and made by us.
+    pub updates: (u32, u32),
 }
 
 fn u24(b: &[u8]) -> usize {
@@ -198,7 +206,7 @@ fn ext(out: &mut Vec<u8>, kind: u16, body: &[u8]) {
 
 /// The ClientHello (4.1.2) offering the three suites, X25519 and secp256r1 (a key share for each,
 /// so no server needs a HelloRetryRequest for them) and these signature schemes.
-pub fn client_hello(host: &str, random: &[u8; 32], session_id: &[u8; 32], share: &[u8; 32], p256_share: &[u8]) -> Vec<u8> {
+pub fn client_hello(host: &str, random: &[u8; 32], session_id: &[u8; 32], share: &[u8; 32], p256_share: &[u8], alpn: &[&str]) -> Vec<u8> {
     let mut b = Vec::new();
     b.extend_from_slice(&[0x03, 0x03]);
     b.extend_from_slice(random);
@@ -229,6 +237,17 @@ pub fn client_hello(host: &str, random: &[u8; 32], session_id: &[u8; 32], share:
     }
     ext(&mut e, 13, &s);
     ext(&mut e, 43, &[2, 0x03, 0x04]); // supported_versions: TLS 1.3
+    if !alpn.is_empty() {
+        // application_layer_protocol_negotiation (RFC 7301 3.1): names of 1-255 bytes
+        let mut list = Vec::new();
+        for a in alpn.iter().filter(|a| (1..=255).contains(&a.len())) {
+            list.push(a.len() as u8);
+            list.extend_from_slice(a.as_bytes());
+        }
+        let mut body = (list.len() as u16).to_be_bytes().to_vec();
+        body.extend_from_slice(&list);
+        ext(&mut e, 16, &body);
+    }
     let mut entries = Vec::new();
     for (group, key) in [(X25519_GROUP, &share[..]), (SECP256R1_GROUP, p256_share)] {
         entries.extend_from_slice(&group.to_be_bytes());
@@ -271,14 +290,27 @@ impl<S: Read + Write> Tls<S> {
         let private: [u8; 32] = random()?;
         let rnd: [u8; 32] = random()?;
         let sid: [u8; 32] = random()?;
-        Tls::connect_with(io, host, verify, private, rnd, sid)
+        Tls::handshake(io, host, verify, private, rnd, sid, &[])
+    }
+
+    /// The same, offering these protocols by ALPN (first the most wanted, e.g. "http/1.1"); the
+    /// server's choice is in `alpn`.
+    pub fn connect_alpn(io: S, host: &str, verify: Verify, alpn: &[&str]) -> Result<Tls<S>, Error> {
+        let private: [u8; 32] = random()?;
+        let rnd: [u8; 32] = random()?;
+        let sid: [u8; 32] = random()?;
+        Tls::handshake(io, host, verify, private, rnd, sid, alpn)
     }
 
     /// The same, with the random values given (for tests).
     pub fn connect_with(io: S, host: &str, verify: Verify, private: [u8; 32], rnd: [u8; 32], sid: [u8; 32]) -> Result<Tls<S>, Error> {
+        Tls::handshake(io, host, verify, private, rnd, sid, &[])
+    }
+
+    fn handshake(io: S, host: &str, verify: Verify, private: [u8; 32], rnd: [u8; 32], sid: [u8; 32], alpn: &[&str]) -> Result<Tls<S>, Error> {
         let mut leaf: Option<cert::Cert> = None;
         let mut proven = false;
-        let mut t = Tls { io, read_keys: None, write_keys: None, hs_buf: vec![], app_buf: vec![], closed: false, suite: 0, certificates: vec![], root: None, group: 0 };
+        let mut t = Tls { io, read_keys: None, write_keys: None, hs_buf: vec![], app_buf: vec![], closed: false, suite: 0, certificates: vec![], root: None, group: 0, alpn: None, read_secret: vec![], write_secret: vec![], updates: (0, 0) };
         let share = x25519::public(&private);
         // the secp256r1 key, from the same fresh random: SHA-256 of it with a counter, the first
         // that is a key (SP 800-56A 5.6.1.2.2)
@@ -292,7 +324,7 @@ impl<S: Read + Write> Tls<S> {
                 p256.secret(&h.finish())
             })
             .ok_or(Error::Protocol("no secp256r1 key".into()))?;
-        let ch = client_hello(host, &rnd, &sid, &share, &p256.public(&p256_secret));
+        let ch = client_hello(host, &rnd, &sid, &share, &p256.public(&p256_secret), alpn);
         t.write_record(22, &ch, 0x0301)?;
         // ServerHello
         let sh = t.handshake_message()?;
@@ -362,7 +394,15 @@ impl<S: Read + Write> Tls<S> {
         loop {
             let m = t.handshake_message()?;
             match m[0] {
-                8 => {}
+                8 => {
+                    // EncryptedExtensions (4.3.1): the protocol chosen by ALPN, one of ours
+                    if let Some(name) = alpn_chosen(&m[4..]) {
+                        if !alpn.contains(&name.as_str()) {
+                            return proto("the server chose a protocol not offered (ALPN)");
+                        }
+                        t.alpn = Some(name);
+                    }
+                }
                 13 => {
                     let n = *m.get(4).unwrap_or(&0) as usize;
                     asked = Some(m.get(5..5 + n).ok_or(Error::Protocol("a CertificateRequest too short".into()))?.to_vec());
@@ -445,6 +485,8 @@ impl<S: Read + Write> Tls<S> {
         t.write_record(22, &fin, 0x0303)?;
         t.read_keys = Some(Keys::new(suite, &s_ap));
         t.write_keys = Some(Keys::new(suite, &c_ap));
+        t.read_secret = s_ap;
+        t.write_secret = c_ap;
         Ok(t)
     }
 
@@ -532,6 +574,33 @@ impl<S: Read + Write> Tls<S> {
         }
     }
 
+    /// Renews our sending keys (KeyUpdate, 4.6.3), asking the server to renew its own too when
+    /// `both`: what a connection open for a long time should do now and then.
+    pub fn update_keys(&mut self, both: bool) -> io::Result<()> {
+        self.write_record(22, &[24, 0, 0, 1, both as u8], 0x0303)?;
+        let h = suite_hash(self.suite);
+        self.write_secret = expand_label_with(h, &self.write_secret, "traffic upd", &[], h.len());
+        self.write_keys = Some(Keys::new(self.suite, &self.write_secret));
+        self.updates.1 += 1;
+        Ok(())
+    }
+
+    /// The server renewed its keys (KeyUpdate): the next secret (7.2) for reading; and when it
+    /// asks, ours renewed too.
+    fn key_update(&mut self, m: &[u8]) -> Result<(), Error> {
+        if m.len() != 5 || m[4] > 1 {
+            return proto("a KeyUpdate that is not one byte of 0 or 1");
+        }
+        let h = suite_hash(self.suite);
+        self.read_secret = expand_label_with(h, &self.read_secret, "traffic upd", &[], h.len());
+        self.read_keys = Some(Keys::new(self.suite, &self.read_secret));
+        self.updates.0 += 1;
+        if m[4] == 1 {
+            self.update_keys(false)?;
+        }
+        Ok(())
+    }
+
     /// Says goodbye (close_notify) and gives the stream back.
     pub fn close(mut self) -> io::Result<S> {
         let _ = self.write_record(21, &[1, 0], 0x0303);
@@ -541,6 +610,22 @@ impl<S: Read + Write> Tls<S> {
 
 /// The random a HelloRetryRequest carries instead (4.1.3).
 const HRR_RANDOM: [u8; 32] = [0xCF, 0x21, 0xAD, 0x74, 0xE5, 0x9A, 0x61, 0x11, 0xBE, 0x1D, 0x8C, 0x02, 0x1E, 0x65, 0xB8, 0x91, 0xC2, 0xA2, 0x11, 0x16, 0x7A, 0xBB, 0x8C, 0x5E, 0x07, 0x9E, 0x09, 0xE2, 0xC8, 0xA8, 0x33, 0x9C];
+
+/// The protocol in an EncryptedExtensions body's ALPN extension (RFC 7301 3.1: exactly one name).
+fn alpn_chosen(b: &[u8]) -> Option<String> {
+    let end = 2 + u16::from_be_bytes([*b.first()?, *b.get(1)?]) as usize;
+    let mut p = 2;
+    while p + 4 <= end.min(b.len()) {
+        let kind = u16::from_be_bytes([b[p], b[p + 1]]);
+        let len = u16::from_be_bytes([b[p + 2], b[p + 3]]) as usize;
+        let d = b.get(p + 4..p + 4 + len)?;
+        if kind == 16 && d.len() >= 3 && d[2] as usize + 3 == d.len() {
+            return String::from_utf8(d[3..].to_vec()).ok();
+        }
+        p += 4 + len;
+    }
+    None
+}
 
 /// The certificate_list of a Certificate message (4.4.2): each entry's DER.
 fn parse_certificates(b: &[u8]) -> Vec<Vec<u8>> {
@@ -581,7 +666,7 @@ impl<S: Read + Write> Read for Tls<S> {
                         let len = u24(&self.hs_buf[1..4]);
                         let m: Vec<u8> = self.hs_buf.drain(..4 + len).collect();
                         if m[0] == 24 {
-                            return Err(io::Error::other("TLS KeyUpdate is not supported yet"));
+                            self.key_update(&m).map_err(|e| io::Error::other(e.to_string()))?;
                         }
                     }
                 }
@@ -634,7 +719,7 @@ mod tests {
     fn hello_is_well_formed() {
         let p256 = Curve::p256();
         let key = p256.public(&p256.secret(&[9; 32]).unwrap());
-        let ch = client_hello("example.com", &[1; 32], &[2; 32], &[3; 32], &key);
+        let ch = client_hello("example.com", &[1; 32], &[2; 32], &[3; 32], &key, &["h2", "http/1.1"]);
         assert_eq!(ch[0], 1);
         assert_eq!(u24(&ch[1..4]), ch.len() - 4);
         let s = hex(&ch);
@@ -643,6 +728,21 @@ mod tests {
         assert!(s.contains(&format!("0033006b 0069 001d0020{} 00170041{}", hex(&[3; 32]), hex(&key)).replace(' ', "")), "a key share for each");
         assert!(s.contains("002b00030203 04".replace(' ', "").as_str()), "TLS 1.3 offered");
         assert!(s.contains(&hex(b"example.com")), "the server's name");
+        // RFC 7301 3.1: extension 16, a list of length-prefixed names
+        assert!(s.contains(&format!("0010000e000c02{}08{}", hex(b"h2"), hex(b"http/1.1"))), "ALPN");
+        assert!(!hex(&client_hello("example.com", &[1; 32], &[2; 32], &[3; 32], &key, &[])).contains(&hex(b"http/1.1")), "no ALPN when none is asked");
+    }
+
+    #[test]
+    fn alpn_and_key_update_by_their_specifications() {
+        // EncryptedExtensions with ALPN "http/1.1" (RFC 7301 3.1) and another extension around it
+        let ee = [&[0u8, 0x13][..], &[0, 0, 0, 0], &[0, 16, 0, 11, 0, 9, 8], b"http/1.1"].concat();
+        assert_eq!(alpn_chosen(&ee).as_deref(), Some("http/1.1"));
+        assert_eq!(alpn_chosen(&[0, 0]), None);
+        // RFC 8446 7.2: the next secret is HKDF-Expand-Label(secret, "traffic upd", "", Hash.length)
+        let s = [7u8; 32];
+        assert_eq!(expand_label_with(Hash::Sha256, &s, "traffic upd", &[], 32), expand_label(&s, "traffic upd", &[], 32));
+        assert_ne!(expand_label(&s, "traffic upd", &[], 32), s.to_vec());
     }
 }
 
