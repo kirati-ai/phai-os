@@ -202,6 +202,7 @@ mod desk {
         server: shell::ServerView,
         server_rx: Option<std::sync::mpsc::Receiver<phai_display::server::ServerData>>,
         server_asked: Instant,
+        perf_at: Instant,
         backup_rx: Option<std::sync::mpsc::Receiver<String>>,
         session_started: bool,
         focus_before_lock: Option<Key>,
@@ -373,6 +374,7 @@ mod desk {
             server: shell::ServerView::default(),
             server_rx: None,
             server_asked: Instant::now() - Duration::from_secs(60),
+            perf_at: Instant::now(),
             backup_rx: None,
             session_started: false,
             focus_before_lock: None,
@@ -661,6 +663,15 @@ mod desk {
                 }
             }
             let open = self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, SERVER_WIN));
+            // ประสิทธิภาพ: a reading a second while the window is open (a few small files in /proc)
+            if open && self.perf_at.elapsed() >= Duration::from_secs(1) {
+                let secs = self.perf_at.elapsed().as_secs_f64();
+                self.perf_at = Instant::now();
+                self.server.perf.add(phai_display::server::read_raw(), secs);
+                if self.server.page == 1 {
+                    self.full = true;
+                }
+            }
             if open && self.server_rx.is_none() && self.server_asked.elapsed() >= Duration::from_secs(5) {
                 self.server_asked = Instant::now();
                 let (tx, rx) = std::sync::mpsc::channel();

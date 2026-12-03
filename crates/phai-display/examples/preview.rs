@@ -73,10 +73,11 @@ fn main() {
     let mut scene = scene;
     // Phai Server's desktop: `preview OUT.png W H server[N]` draws จัดการเซิร์ฟเวอร์ at page N
     let server_page: Option<usize> = a.iter().find_map(|v| v.strip_prefix("server").map(|n| n.parse().unwrap_or(0)));
-    let sv = phai_display::shell::ServerView {
+    let mut sv = phai_display::shell::ServerView {
         page: server_page.unwrap_or(0),
         read: true,
         note: String::new(),
+        perf: Default::default(),
         data: phai_display::server::ServerData {
             ok: Some(true),
             warnings: vec![],
@@ -89,6 +90,21 @@ fn main() {
             version: "0.1.0".into(),
         },
     };
+    {
+        // a minute of made-up work for ประสิทธิภาพ
+        let mut raw = phai_display::server::Raw { cpus: 4, mem_total_kib: 2_020_000, ..Default::default() };
+        for t in 0..61u64 {
+            let x = t as f64;
+            raw.cpu_total += 400;
+            raw.cpu_busy += (40.0 + 34.0 * (x / 6.0).sin() + 18.0 * (x / 2.3).sin()).max(4.0) as u64;
+            raw.mem_used_kib = 118_000 + (6_000.0 * (x / 15.0).sin()) as u64 + t * 300;
+            raw.rx += (120_000.0 + 90_000.0 * (x / 4.0).sin().abs() + if t % 17 < 3 { 400_000.0 } else { 0.0 }) as u64;
+            raw.tx += (30_000.0 + 20_000.0 * (x / 5.0).cos().abs()) as u64;
+            raw.read += if t % 11 < 2 { 2_500_000 } else { 40_000 };
+            raw.written += (300_000.0 + 250_000.0 * (x / 7.0).sin().abs()) as u64;
+            sv.perf.add(raw, 1.0);
+        }
+    }
     if server_page.is_some() {
         phai_display::shell::set_server(true);
         let (sw, sh) = (phai_display::shell::SERVER_W, phai_display::shell::SERVER_H);

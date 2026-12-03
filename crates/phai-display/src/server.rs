@@ -140,6 +140,144 @@ pub fn gather() -> ServerData {
     d
 }
 
+/// How many seconds the graphs keep.
+pub const PERF_SECONDS: usize = 60;
+
+/// The counters read once a second from /proc (proc(5)): CPU time, memory, network and disk bytes.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Raw {
+    /// /proc/stat's first line: time busy and in all, in clock ticks.
+    pub cpu_busy: u64,
+    pub cpu_total: u64,
+    pub cpus: usize,
+    pub mem_used_kib: u64,
+    pub mem_total_kib: u64,
+    /// /proc/net/dev, every interface but lo: bytes received and sent.
+    pub rx: u64,
+    pub tx: u64,
+    /// /proc/diskstats, whole disks only: bytes read and written (sectors of 512).
+    pub read: u64,
+    pub written: u64,
+}
+
+/// CPU time from /proc/stat: (busy, total, the number of CPUs). Busy is all but idle and iowait.
+pub fn parse_cpu(stat: &str) -> Option<(u64, u64, usize)> {
+    let first = stat.lines().next()?;
+    let v: Vec<u64> = first.strip_prefix("cpu ")?.split_whitespace().filter_map(|x| x.parse().ok()).collect();
+    if v.len() < 4 {
+        return None;
+    }
+    // user nice system idle iowait irq softirq steal (guest is counted in user already)
+    let total: u64 = v.iter().take(8).sum();
+    let idle = v[3] + v.get(4).copied().unwrap_or(0);
+    let cpus = stat.lines().filter(|l| l.starts_with("cpu") && l.as_bytes().get(3).is_some_and(u8::is_ascii_digit)).count();
+    Some((total - idle, total, cpus.max(1)))
+}
+
+/// Bytes received and sent on every interface but the loopback, from /proc/net/dev.
+pub fn parse_net(dev: &str) -> (u64, u64) {
+    let mut rx = 0;
+    let mut tx = 0;
+    for l in dev.lines().skip(2) {
+        let Some((name, rest)) = l.split_once(':') else { continue };
+        if name.trim() == "lo" {
+            continue;
+        }
+        let v: Vec<u64> = rest.split_whitespace().filter_map(|x| x.parse().ok()).collect();
+        if v.len() >= 9 {
+            rx += v[0];
+            tx += v[8];
+        }
+    }
+    (rx, tx)
+}
+
+/// Bytes read and written by whole disks (sd, vd, hd, nvme, mmcblk; not their partitions, loop or
+/// ram), from /proc/diskstats: fields 6 and 10 are sectors of 512 bytes.
+pub fn parse_disk(stats: &str) -> (u64, u64) {
+    let whole = |n: &str| {
+        let sd = ["sd", "vd", "hd", "xvd"].iter().any(|p| n.strip_prefix(p).is_some_and(|r| !r.is_empty() && r.chars().all(|c| c.is_ascii_lowercase())));
+        let nv = n.starts_with("nvme") && !n.contains('p');
+        let mmc = n.strip_prefix("mmcblk").is_some_and(|r| r.chars().all(|c| c.is_ascii_digit()));
+        sd || nv || mmc
+    };
+    let mut r = 0;
+    let mut w = 0;
+    for l in stats.lines() {
+        let v: Vec<&str> = l.split_whitespace().collect();
+        if v.len() >= 10 && whole(v[2]) {
+            r += v[5].parse::<u64>().unwrap_or(0) * 512;
+            w += v[9].parse::<u64>().unwrap_or(0) * 512;
+        }
+    }
+    (r, w)
+}
+
+/// The machine's counters now (Linux).
+pub fn read_raw() -> Raw {
+    let f = |p: &str| std::fs::read_to_string(p).unwrap_or_default();
+    let (cpu_busy, cpu_total, cpus) = parse_cpu(&f("/proc/stat")).unwrap_or((0, 0, 1));
+    let mem = phai_sys::parse_meminfo(&f("/proc/meminfo")).ok();
+    let (rx, tx) = parse_net(&f("/proc/net/dev"));
+    let (read, written) = parse_disk(&f("/proc/diskstats"));
+    Raw { cpu_busy, cpu_total, cpus, mem_used_kib: mem.as_ref().map(|m| m.used_kib()).unwrap_or(0), mem_total_kib: mem.as_ref().map(|m| m.total_kib).unwrap_or(0), rx, tx, read, written }
+}
+
+/// The last minute, a value a second: CPU and memory as 0..1, the rest in bytes a second.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Perf {
+    pub cpu: Vec<f32>,
+    pub mem: Vec<f32>,
+    pub rx: Vec<f64>,
+    pub tx: Vec<f64>,
+    pub read: Vec<f64>,
+    pub written: Vec<f64>,
+    pub last: Option<Raw>,
+    pub cpus: usize,
+    pub mem_used_kib: u64,
+    pub mem_total_kib: u64,
+}
+
+impl Perf {
+    /// Adds what changed since the last reading `secs` seconds ago.
+    pub fn add(&mut self, now: Raw, secs: f64) {
+        if let Some(p) = self.last {
+            let secs = secs.max(0.001);
+            let dt = now.cpu_total.saturating_sub(p.cpu_total).max(1) as f32;
+            push(&mut self.cpu, now.cpu_busy.saturating_sub(p.cpu_busy) as f32 / dt);
+            push(&mut self.rx, now.rx.saturating_sub(p.rx) as f64 / secs);
+            push(&mut self.tx, now.tx.saturating_sub(p.tx) as f64 / secs);
+            push(&mut self.read, now.read.saturating_sub(p.read) as f64 / secs);
+            push(&mut self.written, now.written.saturating_sub(p.written) as f64 / secs);
+        }
+        push(&mut self.mem, if now.mem_total_kib > 0 { now.mem_used_kib as f32 / now.mem_total_kib as f32 } else { 0.0 });
+        self.cpus = now.cpus;
+        self.mem_used_kib = now.mem_used_kib;
+        self.mem_total_kib = now.mem_total_kib;
+        self.last = Some(now);
+    }
+}
+
+fn push<T>(v: &mut Vec<T>, x: T) {
+    v.push(x);
+    if v.len() > PERF_SECONDS {
+        v.remove(0);
+    }
+}
+
+/// Bytes a second as people read them: "0 B/s", "12.5 KB/s", "3.2 MB/s".
+pub fn rate(b: f64) -> String {
+    if b < 1000.0 {
+        format!("{} B/s", b.round() as u64)
+    } else if b < 1_000_000.0 {
+        format!("{:.1} KB/s", b / 1000.0)
+    } else if b < 1_000_000_000.0 {
+        format!("{:.1} MB/s", b / 1_000_000.0)
+    } else {
+        format!("{:.2} GB/s", b / 1_000_000_000.0)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -152,5 +290,28 @@ mod tests {
         assert_eq!(people(pw), vec![("rung".into(), "รุ่ง กิตติคุณ".into()), ("phai".into(), "phai".into())]);
         let ip = "1: lo    inet 127.0.0.1/8 scope host lo\\       valid_lft forever\n2: eth0    inet 10.0.2.15/24 brd 10.0.2.255 scope global eth0\\       valid_lft forever\n";
         assert_eq!(addresses(ip), vec![("eth0".into(), "10.0.2.15/24".into())]);
+    }
+
+    /// The counters of proc(5), and what a second between two readings makes of them.
+    #[test]
+    fn performance_from_proc() {
+        let stat = "cpu  100 0 50 800 50 0 0 0 0 0\ncpu0 50 0 25 400 25 0 0 0 0 0\ncpu1 50 0 25 400 25 0 0 0 0 0\nintr 1\n";
+        assert_eq!(parse_cpu(stat), Some((150, 1000, 2)));
+        let dev = "Inter-|   Receive\n face |bytes packets\n    lo: 500 5 0 0 0 0 0 0 500 5 0 0 0 0 0 0\n  eth0: 1000 10 0 0 0 0 0 0 2000 20 0 0 0 0 0 0\n";
+        assert_eq!(parse_net(dev), (1000, 2000));
+        let ds = "   8       0 sda 100 0 2000 10 50 0 4000 20 0 0 0\n   8       1 sda1 90 0 1800 9 40 0 3000 18 0 0 0\n   7       0 loop0 5 0 10 0 0 0 0 0 0 0 0\n 259 0 nvme0n1 1 0 8 0 1 0 8 0 0 0 0\n 259 1 nvme0n1p1 1 0 8 0 1 0 8 0 0 0 0\n";
+        assert_eq!(parse_disk(ds), ((2000 + 8) * 512, (4000 + 8) * 512), "whole disks only");
+        let mut p = Perf::default();
+        let a = Raw { cpu_busy: 150, cpu_total: 1000, cpus: 2, mem_used_kib: 100, mem_total_kib: 400, rx: 1000, tx: 2000, read: 0, written: 0 };
+        p.add(a, 1.0);
+        assert!(p.cpu.is_empty() && p.mem == vec![0.25], "the first reading has nothing to compare with");
+        p.add(Raw { cpu_busy: 250, cpu_total: 1200, rx: 4000, tx: 2500, read: 4096, written: 512, ..a }, 1.0);
+        assert_eq!((p.cpu, p.rx, p.tx, p.read, p.written), (vec![0.5], vec![3000.0], vec![500.0], vec![4096.0], vec![512.0]));
+        assert_eq!((rate(512.0), rate(12_500.0), rate(3_200_000.0)), ("512 B/s".to_string(), "12.5 KB/s".to_string(), "3.2 MB/s".to_string()));
+        let mut q = Perf::default();
+        for i in 0..100u64 {
+            q.add(Raw { cpu_busy: i, cpu_total: i * 2, ..a }, 1.0);
+        }
+        assert_eq!(q.cpu.len(), PERF_SECONDS, "a minute kept");
     }
 }

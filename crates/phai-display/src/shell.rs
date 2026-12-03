@@ -62,7 +62,12 @@ pub const SERVER_APPS: [App; 5] = [
 
 /// The programs of this edition, the dock's first ones first.
 pub fn apps() -> &'static [App] {
-    if server() {
+    apps_for(server())
+}
+
+/// The programs of the Server (true) or the Desktop.
+pub fn apps_for(server: bool) -> &'static [App] {
+    if server {
         &SERVER_APPS
     } else {
         &APPS
@@ -937,12 +942,15 @@ pub struct ServerView {
     /// The data has come at least once.
     pub read: bool,
     pub note: String,
+    /// The last minute of the machine's work, for ประสิทธิภาพ.
+    pub perf: crate::server::Perf,
 }
 
 /// The pages, as Windows Server's Server Manager has them: an overview, adding services, and one
 /// page for each part of the machine.
-pub const SERVER_PAGES: [(&str, &str); 8] = [
+pub const SERVER_PAGES: [(&str, &str); 9] = [
     ("ภาพรวม", "ok"),
+    ("ประสิทธิภาพ", "memory"),
     ("เพิ่มบริการ", "add"),
     ("เครือข่าย", "network"),
     ("ชื่อเครื่องและเวลา", "clock"),
@@ -978,15 +986,83 @@ pub fn server_controls(r: Rect, s: &ServerView) -> Vec<(Rect, SrvCtl)> {
     let mut v: Vec<(Rect, SrvCtl)> = (0..SERVER_PAGES.len()).map(|i| (Rect::new(r.x + 10, r.y + 16 + i as i32 * 44, 200, 38), SrvCtl::Page(i))).collect();
     let (x, w) = (r.x + 236, r.w - 260);
     match s.page {
-        1 => v.extend((0..SERVER_ROLES.len()).map(|i| (Rect::new(x + w - 120, r.y + 108 + i as i32 * 74, 110, 34), SrvCtl::Role(i)))),
-        5 => v.push((Rect::new(x, r.bottom() - 60, 170, 38), SrvCtl::BackupNow)),
-        7 => {
+        2 => v.extend((0..SERVER_ROLES.len()).map(|i| (Rect::new(x + w - 120, r.y + 108 + i as i32 * 74, 110, 34), SrvCtl::Role(i)))),
+        6 => v.push((Rect::new(x, r.bottom() - 60, 170, 38), SrvCtl::BackupNow)),
+        8 => {
             v.push((Rect::new(x, r.y + 140, 200, 42), SrvCtl::Restart));
             v.push((Rect::new(x + 220, r.y + 140, 200, 42), SrvCtl::Shutdown));
         }
         _ => {}
     }
     v
+}
+
+/// ประสิทธิภาพ: four cards, each with the value now and the last minute as a glowing area, as a
+/// task manager shows them: CPU, memory, network (received and sent), disk (read and written).
+fn draw_perf(c: &mut Canvas, look: &mut Look, r: Rect, p: &crate::server::Perf) {
+    use crate::server::{rate, PERF_SECONDS};
+    let gap = 14;
+    let (cw, ch) = ((r.w - gap) / 2, (r.h - gap) / 2);
+    let last = |v: &[f64]| v.last().copied().unwrap_or(0.0);
+    let cpu_now = p.cpu.last().copied().unwrap_or(0.0);
+    let mem_now = p.mem.last().copied().unwrap_or(0.0);
+    let scale = |a: &[f64], b: &[f64]| a.iter().chain(b).fold(1024.0f64, |m, x| m.max(*x)) * 1.15;
+    let net_top = scale(&p.rx, &p.tx);
+    let disk_top = scale(&p.read, &p.written);
+    let cards: [(&str, String, String, Vec<f32>, Option<Vec<f32>>, (u8, u8, u8)); 4] = [
+        ("ซีพียู", format!("{:.0}%", cpu_now * 100.0), format!("{} แกน", p.cpus), p.cpu.clone(), None, (52, 211, 153)),
+        ("หน่วยความจำ", format!("{:.0}%", mem_now * 100.0), format!("ใช้ {} MiB จาก {} MiB", p.mem_used_kib / 1024, p.mem_total_kib / 1024), p.mem.clone(), None, (45, 180, 230)),
+        ("เครือข่าย", rate(last(&p.rx)), format!("รับ {} · ส่ง {}", rate(last(&p.rx)), rate(last(&p.tx))), p.rx.iter().map(|x| (*x / net_top) as f32).collect(), Some(p.tx.iter().map(|x| (*x / net_top) as f32).collect()), (240, 165, 42)),
+        ("ดิสก์", rate(last(&p.read) + last(&p.written)), format!("อ่าน {} · เขียน {}", rate(last(&p.read)), rate(last(&p.written))), p.read.iter().map(|x| (*x / disk_top) as f32).collect(), Some(p.written.iter().map(|x| (*x / disk_top) as f32).collect()), (190, 120, 240)),
+    ];
+    for (k, (title, now, sub, a, b, col)) in cards.iter().enumerate() {
+        let card = Rect::new(r.x + (k as i32 % 2) * (cw + gap), r.y + (k as i32 / 2) * (ch + gap), cw, ch);
+        c.round(card, 14.0, |_, _, d| if d > -1.4 { rgba(col.0, col.1, col.2, 90) } else { rgba(6, 18, 13, 235) });
+        text(c, look, title, 14.0, card.x + 16, card.y + 26, DIM, true);
+        let nw = look.width(now, 24.0, true) as i32;
+        text(c, look, now, 24.0, card.right() - nw - 16, card.y + 32, *col, true);
+        let t = fit(look, sub, 12.0, false, (card.w - 32) as f32);
+        text(c, look, &t, 12.0, card.x + 16, card.y + 50, DIM, false);
+        // the graph: grid lines, then the last minute from the left (oldest) to the right (now)
+        let g = Rect::new(card.x + 16, card.y + 62, card.w - 32, card.h - 76);
+        for i in 1..4 {
+            c.fill(Rect::new(g.x, g.y + g.h * i / 4, g.w, 1), rgba(150, 255, 200, 18));
+        }
+        c.fill(Rect::new(g.x, g.bottom(), g.w, 1), rgba(150, 255, 200, 40));
+        let step = g.w as f32 / (PERF_SECONDS - 1) as f32;
+        let plot = |c: &mut Canvas, v: &[f32], col: (u8, u8, u8), area: bool| {
+            let n = v.len();
+            if n == 0 {
+                return;
+            }
+            let x0 = g.right() as f32 - (n - 1) as f32 * step;
+            // each column between two seconds, its height joined in a straight line
+            for px in (x0.max(g.x as f32) as i32)..=g.right() {
+                let f = (px as f32 - x0) / step;
+                let i = (f.floor() as usize).min(n - 1);
+                let j = (i + 1).min(n - 1);
+                let t = (f - i as f32).clamp(0.0, 1.0);
+                let val = (v[i] * (1.0 - t) + v[j] * t).clamp(0.0, 1.0);
+                let top = g.bottom() - (val * g.h as f32) as i32;
+                if area {
+                    let hgt = g.bottom() - top;
+                    for yy in 0..hgt {
+                        // brighter near the line, fading to the floor
+                        let a = 26 + (70 * (hgt - yy) / hgt.max(1)) as u8;
+                        c.fill(Rect::new(px, top + yy, 1, 1), rgba(col.0, col.1, col.2, a));
+                    }
+                }
+                c.fill(Rect::new(px, top - 1, 1, 2), rgba(col.0, col.1, col.2, 255));
+            }
+        };
+        plot(c, a, *col, true);
+        if let Some(b) = b {
+            plot(c, b, (232, 255, 243), false);
+        }
+        if a.is_empty() {
+            text(c, look, "กำลังวัด…", 13.0, g.x + 6, g.y + 22, DIM, false);
+        }
+    }
 }
 
 fn draw_server(c: &mut Canvas, look: &mut Look, r: Rect, s: &ServerView) {
@@ -1044,7 +1120,8 @@ fn draw_server(c: &mut Canvas, look: &mut Look, r: Rect, s: &ServerView) {
                 text(c, look, name, 13.0, cx + 18, cy, if *on { TEXT } else { DIM }, false);
             }
         }
-        1 => {
+        1 => draw_perf(c, look, Rect::new(x, r.y + 64, w, r.h - 80), &s.perf),
+        2 => {
             text(c, look, "เลือกบริการที่เครื่องนี้จะทำให้ออฟฟิศ แต่ละบริการมีค่าเริ่มต้นที่ใช้ได้ทันที", 14.0, x, r.y + 72, DIM, false);
             for (b, k) in &ctl {
                 if let SrvCtl::Role(i) = k {
@@ -1059,16 +1136,16 @@ fn draw_server(c: &mut Canvas, look: &mut Look, r: Rect, s: &ServerView) {
                 }
             }
         }
-        2 => {
+        3 => {
             rows(c, look, r.y + 90, &d.network);
         }
-        3 => {
+        4 => {
             rows(c, look, r.y + 90, &d.name_time);
         }
-        4 => {
+        5 => {
             rows(c, look, r.y + 90, &d.users);
         }
-        5 => {
+        6 => {
             text(c, look, "ไฟล์สำรองใน /var/backups/phai (ทุกคืนเวลา 02:00 เก็บไว้ 7 วัน)", 14.0, x, r.y + 76, DIM, false);
             let mut y = r.y + 112;
             if d.backups.is_empty() {
@@ -1088,7 +1165,7 @@ fn draw_server(c: &mut Canvas, look: &mut Look, r: Rect, s: &ServerView) {
                 }
             }
         }
-        6 => {
+        7 => {
             let v = if d.version.is_empty() { "-".to_string() } else { d.version.clone() };
             rows(c, look, r.y + 90, &[("รุ่นของระบบ".into(), v), ("วิธีอัปเดต".into(), "เสียบ USB ที่มีไฟล์อัปเดตของไผ่ (ลงลายเซ็นแล้ว) หรือส่งจากหน้าเว็บ /phai/".into())]);
         }
@@ -1629,12 +1706,11 @@ mod tests {
                 assert!(b.x >= r.x && b.right() <= r.right() && b.y >= r.y && b.bottom() <= r.bottom(), "page {page} {k:?} {b:?}");
             }
         }
-        assert!(!server());
-        set_server(true);
-        assert_eq!((apps()[0].cmd, dock_apps(), desk_list().len()), ("server-manager", 3, 3));
-        assert!(!apps().iter().any(|a| a.cmd.contains("libreoffice") || a.cmd == "firefox"), "no Desktop programs on the Server");
-        set_server(false);
-        assert_eq!(apps()[0].cmd, "firefox");
+        // (the edition itself is a switch for the whole program; tests run side by side, so the
+        // lists are checked as they are)
+        assert_eq!((apps_for(true)[0].cmd, SERVER_DESK_ICONS.len()), ("server-manager", 3));
+        assert!(!apps_for(true).iter().any(|a| a.cmd.contains("libreoffice") || a.cmd == "firefox"), "no Desktop programs on the Server");
+        assert_eq!(apps_for(false)[0].cmd, "firefox");
     }
 
     /// The installer's person page: every field and button inside the window, and what is wrong
