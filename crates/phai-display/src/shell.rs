@@ -660,7 +660,7 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
         for k in 0..3 {
             let b0 = button(win.rect, k);
             let sw = s.springs.map(|sp| sp.get(&format!("light{i}.{k}"))).unwrap_or(0.0);
-            let g = (sw * 6.0).round() as i32;
+            let g = (sw * 2.0).round() as i32;
             let b = Rect::new(b0.x - g, b0.y - g, b0.w + 2 * g, b0.h + 2 * g);
             let hovered = s.hover.is_some_and(|(n, _)| n == i);
             let col = if win.active || hovered { colors[k as usize] } else { (80, 105, 92) };
@@ -825,7 +825,7 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
         };
         let swell = |key: String| s.springs.map(|sp| sp.get(&key)).unwrap_or(0.0);
         // balanced as a Mac's dock (the owner: "icon ตรง task bar มันใหญ่ไปมาก ขอสมดุลหน่อย"): the
-        // icon under the pointer 1.7 times, its neighbours 1.4 and 1.15, and the row parts to make
+        // icon under the pointer 1.5 times, its neighbours 1.3 and 1.1, and the row parts to make
         // room for them
         let n = d.apps.len();
         let ks: Vec<f32> = (0..n)
@@ -835,7 +835,7 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
                 at(i) + 0.57 * (at(i - 1) + at(i + 1)) + 0.21 * (at(i - 2) + at(i + 2))
             })
             .collect();
-        let sizes: Vec<i32> = ks.iter().map(|k| (34.0 * (1.0 + 0.7 * k)).round() as i32).collect();
+        let sizes: Vec<i32> = ks.iter().map(|k| (34.0 * (1.0 + 0.5 * k)).round() as i32).collect();
         let extra: Vec<i32> = sizes.iter().map(|px| px - 34).collect();
         // the dock's glass widens with them
         let grow: i32 = extra.iter().sum();
@@ -849,9 +849,9 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
             let colour = if apps()[i].icon == "help" { "mark" } else { apps()[i].icon };
             let (k, px) = (ks[i], sizes[i]);
             let shift = (extra[..i].iter().sum::<i32>() - extra[i + 1..].iter().sum::<i32>()) / 2;
-            let (ix, iy) = (r.x + (r.w - px) / 2 + shift, r.y + 4 - (px - 34) - (k.min(1.2) * 8.0) as i32);
+            let (ix, iy) = (r.x + (r.w - px) / 2 + shift, r.y + 4 - (px - 34) - (k.min(1.2) * 6.0) as i32);
             if !app_icon(c, look, colour, px, ix, iy, over) {
-                icon(c, look, apps()[i].icon, r.x + 10, r.y + 10 - (k.min(1.2) * 8.0) as i32, if over { EMERALD } else { (215, 245, 228) });
+                icon(c, look, apps()[i].icon, r.x + 10, r.y + 10 - (k.min(1.2) * 6.0) as i32, if over { EMERALD } else { (215, 245, 228) });
             }
             dot(c, *r, &Owner::App(i));
             if over {
@@ -869,9 +869,9 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
             let active = dot(c, r, owner);
             let title = s.tasks.iter().find(|t| t.owner == *owner).map(|t| t.title).unwrap_or("");
             let k = swell(format!("dockw{k}"));
-            let px = (34.0 * (1.0 + 0.7 * k)).round() as i32;
+            let px = (34.0 * (1.0 + 0.5 * k)).round() as i32;
             let drawn = match owner {
-                Owner::App(j) => app_icon(c, look, if apps()[*j].icon == "help" { "mark" } else { apps()[*j].icon }, px, r.x + (r.w - px) / 2, r.y + 4 - (px - 34) - (k.min(1.2) * 8.0) as i32, over),
+                Owner::App(j) => app_icon(c, look, if apps()[*j].icon == "help" { "mark" } else { apps()[*j].icon }, px, r.x + (r.w - px) / 2, r.y + 4 - (px - 34) - (k.min(1.2) * 6.0) as i32, over),
                 Owner::Other(_) => false,
             };
             if !drawn {
