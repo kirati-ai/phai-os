@@ -29,3 +29,5 @@ help = ช่วยเหลือ
 mail = เมล
 web = เว็บ
 window = โปรแกรม Windows
+sound = เสียง
+mute = ปิดเสียง

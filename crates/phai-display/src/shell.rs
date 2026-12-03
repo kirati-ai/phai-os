@@ -218,10 +218,12 @@ pub struct MenuBar {
     pub bar: Rect,
     pub start: Rect,
     pub lang: Rect,
+    /// The sound: a click mutes, the wheel over it changes the volume.
+    pub sound: Rect,
 }
 
 pub fn menubar(w: i32) -> MenuBar {
-    MenuBar { bar: Rect::new(0, 0, w, MENUBAR_H), start: Rect::new(6, 2, 58, MENUBAR_H - 4), lang: Rect::new(w - 196, 4, 40, MENUBAR_H - 8) }
+    MenuBar { bar: Rect::new(0, 0, w, MENUBAR_H), start: Rect::new(6, 2, 58, MENUBAR_H - 4), lang: Rect::new(w - 196, 4, 40, MENUBAR_H - 8), sound: Rect::new(w - 262, 4, 60, MENUBAR_H - 8) }
 }
 
 /// The dock's places: the programs, then the open windows.
@@ -343,6 +345,8 @@ pub struct Scene<'a> {
     pub pointer: (i32, i32),
     pub hover: Option<(usize, Part)>,
     pub toast: Option<&'a str>,
+    /// The sound's volume and whether it is muted; None: no sound output (nothing is drawn).
+    pub volume: Option<(u8, bool)>,
 }
 
 impl Look {
@@ -552,6 +556,13 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
     let lw = look.width(lang, 12.0, true) as i32;
     c.round(mb.lang, 6.0, |_, _, d| if d > -1.2 { rgba(150, 255, 200, 70) } else { rgba(52, 211, 153, 26) });
     text(c, look, lang, 12.0, mb.lang.x + (mb.lang.w - lw) / 2, 18, TEXT, true);
+    if let Some((v, muted)) = s.volume {
+        let r = mb.sound;
+        let col = if muted { (150, 160, 155) } else { TEXT };
+        icon(c, look, if muted { "mute-16" } else { "sound-16" }, r.x + 4, 6, col);
+        let t = if muted { "ปิด".to_string() } else { format!("{v}%") };
+        text(c, look, &t, 12.0, r.x + 24, 18, col, false);
+    }
     let clock = format!("{} {} {}  {:02}:{:02}", DAYS_SHORT[s.when.weekday], s.when.day, MONTHS_SHORT[s.when.month], s.when.hour, s.when.minute);
     let cw = look.width(&clock, 13.0, false) as i32;
     text(c, look, &clock, 13.0, w - cw - 14, 19, TEXT, false);

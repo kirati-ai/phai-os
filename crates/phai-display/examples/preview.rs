@@ -46,6 +46,7 @@ fn main() {
         when: When::from_unix(secs),
         pointer: (900, 300),
         hover: Some((1, Part::Close)),
+        volume: Some((40, false)),
         toast: if with_menu { None } else { Some("ภาษาไทย (เกษมณี)") },
     };
     let page: Option<u8> = a.iter().find_map(|v| v.strip_prefix("setup").and_then(|n| n.parse().ok()));

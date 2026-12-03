@@ -6,6 +6,7 @@ pub mod account;
 pub mod bamboo;
 pub mod canvas;
 pub mod shell;
+pub mod sound;
 
 use phai_font::Font;
 use shell::{Icons, Look};
@@ -15,7 +16,7 @@ pub const NOTO_BOLD: &[u8] = include_bytes!("../../../assets/fonts/NotoSansThai-
 pub const PLEX: &[u8] = include_bytes!("../../../assets/fonts/IBMPlexSansThai-Latin-Regular.ttf");
 pub const PLEX_BOLD: &[u8] = include_bytes!("../../../assets/fonts/IBMPlexSansThai-Latin-SemiBold.ttf");
 
-const ICONS: [(&str, &str); 24] = [
+const ICONS: [(&str, &str); 26] = [
     ("web", include_str!("../../../assets/icons/web.svg")),
     ("mail", include_str!("../../../assets/icons/mail.svg")),
     ("window", include_str!("../../../assets/icons/window.svg")),
@@ -40,6 +41,8 @@ const ICONS: [(&str, &str); 24] = [
     ("settings", include_str!("../../../assets/icons/settings.svg")),
     ("clock", include_str!("../../../assets/icons/clock.svg")),
     ("user", include_str!("../../../assets/icons/user.svg")),
+    ("sound", include_str!("../../../assets/icons/sound.svg")),
+    ("mute", include_str!("../../../assets/icons/mute.svg")),
 ];
 const MARK: &str = include_str!("../../../assets/mark/bamboo.svg");
 

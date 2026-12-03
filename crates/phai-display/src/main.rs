@@ -80,6 +80,7 @@ mod desk {
         DeskIcon(usize),
         Dock,
         Lang,
+        Sound,
         Bar,
         Win(usize, Part),
         Desktop,
@@ -189,6 +190,9 @@ mod desk {
         sudo_then: String,
         sudo_fails: u32,
         sudo_after: Instant,
+        /// The sound output's volume (wpctl), asked now and then.
+        volume: Option<(u8, bool)>,
+        volume_asked: Instant,
     }
 
     extern "C" {
@@ -326,6 +330,8 @@ mod desk {
             sudo_then: String::new(),
             sudo_fails: 0,
             sudo_after: Instant::now(),
+            volume: None,
+            volume_asked: Instant::now(),
         };
         d.scan_devices();
         // the live CD of the Desktop opens its installer by itself
@@ -419,6 +425,10 @@ mod desk {
                 d.scan_devices();
                 d.children.retain_mut(|c| !matches!(c.try_wait(), Ok(Some(_))));
                 last_scan = Instant::now();
+                // the sound's volume, now and then (its session starts a few seconds after us)
+                if d.person.is_some() && std::path::Path::new("/usr/bin/wpctl").exists() && d.volume_asked.elapsed().as_secs() >= 10 {
+                    d.sound(vec![]);
+                }
             }
             if last_stats.elapsed().as_secs() >= 10 && d.frames > 0 {
                 eprintln!("phai-display: {} frames, {:.1} ms each to draw, {} clients, {} windows", d.frames, d.draw_ms / d.frames as f64, d.clients.len(), d.wins.len());
@@ -1351,6 +1361,9 @@ mod desk {
                 if mb.lang.contains(x, y) {
                     return Hit::Lang;
                 }
+                if mb.sound.contains(x, y) && self.volume.is_some() {
+                    return Hit::Sound;
+                }
                 return Hit::Bar;
             }
             let owners: Vec<shell::Owner> = self.listed().into_iter().map(|i| self.owner_of(i)).collect();
@@ -1475,7 +1488,26 @@ mod desk {
             }
         }
 
+        /// Asks `wpctl` (as the person, in their session) to do `args`, then reads the volume again.
+        fn sound(&mut self, args: Vec<String>) {
+            if !args.is_empty() {
+                let _ = self.command("wpctl").args(&args).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
+            }
+            let out = self.command("wpctl").args(phai_display::sound::get_volume()).stderr(std::process::Stdio::null()).output();
+            let v = out.ok().and_then(|o| phai_display::sound::parse_volume(&String::from_utf8_lossy(&o.stdout)));
+            if v != self.volume {
+                self.volume = v;
+                self.full = true;
+            }
+            self.volume_asked = Instant::now();
+        }
+
         fn wheel(&mut self, v: f64) {
+            // the wheel over the sound in the menu bar: louder (up) or softer
+            if matches!(self.hit(self.ptr.0 as i32, self.ptr.1 as i32), Hit::Sound) {
+                self.sound(phai_display::sound::louder(v < 0.0));
+                return;
+            }
             // Ctrl + the wheel on the desktop: the icons bigger (up) or smaller, as on Windows
             if self.kb.ctrl && self.surface_at(self.ptr.0 as i32, self.ptr.1 as i32).is_none() && matches!(self.hit(self.ptr.0 as i32, self.ptr.1 as i32), Hit::Desktop | Hit::DeskIcon(_)) {
                 let px = shell::icon_step(self.settings.icon_px, v < 0.0);
@@ -1569,6 +1601,7 @@ mod desk {
                     self.full = true;
                 }
                 Hit::Lang => self.switch_language(),
+                Hit::Sound => self.sound(phai_display::sound::toggle_mute()),
                 Hit::DockWin(k) => {
                     let owners: Vec<shell::Owner> = self.listed().into_iter().map(|i| self.owner_of(i)).collect();
                     if let Some(o) = shell::extras(&owners).get(k) {
@@ -1835,6 +1868,7 @@ mod desk {
                 pointer: (px, py),
                 hover,
                 toast: toast.as_ref().map(|t| t.0.as_str()),
+                volume: self.volume,
             };
             canvas.clip = clip;
             shell::draw(canvas, look, &scene);
