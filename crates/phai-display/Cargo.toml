@@ -16,3 +16,4 @@ phai-drm = { path = "../phai-drm" }
 phai-crypto = { path = "../phai-crypto" }
 phai-install = { path = "../phai-install" }
 phai-sys = { path = "../phai-sys" }
+phai-ipc = { path = "../phai-ipc" }

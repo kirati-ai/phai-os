@@ -20,7 +20,7 @@ fn main() {
 mod desk {
     use phai_display::account::{self, Account};
     use phai_display::canvas::{Canvas, Rect};
-    use phai_display::shell::{self, Ctl, Look, Part, Scene, Set, Settings, Setup, Sudo, SudoCtl, When, WinView, APPS, BOTTOM, DESK_ICONS, MENUBAR_H, SETTINGS_H, SETTINGS_W, SETUP_H, SETUP_W, SHOWCASE_H, SHOWCASE_W, SUDO_H, SUDO_W, TITLE_H};
+    use phai_display::shell::{self, Ctl, Look, Part, Scene, Set, Settings, Setup, Sudo, SudoCtl, When, WinView, BOTTOM, MENUBAR_H, SETTINGS_H, SETTINGS_W, SETUP_H, SETUP_W, SHOWCASE_H, SHOWCASE_W, SUDO_H, SUDO_W, TITLE_H};
     use phai_input::evdev::{self, Device, Kind, ABS_X, ABS_Y, EV_ABS, EV_KEY, EV_REL, EV_SYN, REL_WHEEL, REL_X, REL_Y};
     use phai_input::{Keyboard, Press};
     use phai_wayland::server::{Ask, Client, Screen as WlScreen};
@@ -94,6 +94,8 @@ mod desk {
     const SETTINGS_WIN: u32 = 3;
     /// The owner's password before something runs as root.
     const SUDO_WIN: u32 = 4;
+    /// จัดการเซิร์ฟเวอร์ (Phai Server).
+    const SERVER_WIN: u32 = 5;
     /// The L key (Linux input-event-codes.h), for Win+L.
     const KEY_L: u16 = 38;
     /// Where the settings window keeps what a person chose.
@@ -196,6 +198,11 @@ mod desk {
         /// The login page or the lock screen while Some; the person's session starts at the first
         /// right password of the boot.
         login: Option<shell::Login>,
+        /// จัดการเซิร์ฟเวอร์'s page and data; the reading thread's answer and when it was asked.
+        server: shell::ServerView,
+        server_rx: Option<std::sync::mpsc::Receiver<phai_display::server::ServerData>>,
+        server_asked: Instant,
+        backup_rx: Option<std::sync::mpsc::Receiver<String>>,
         session_started: bool,
         focus_before_lock: Option<Key>,
         /// The sound output's volume (wpctl), asked now and then.
@@ -363,6 +370,10 @@ mod desk {
             sudo_fails: 0,
             sudo_after: Instant::now(),
             login: None,
+            server: shell::ServerView::default(),
+            server_rx: None,
+            server_asked: Instant::now() - Duration::from_secs(60),
+            backup_rx: None,
             session_started: false,
             focus_before_lock: None,
             volume: None,
@@ -376,6 +387,8 @@ mod desk {
         // the live CD of the Desktop opens its installer by itself
         let live = std::path::Path::new("/media/cdrom/apks").exists() && !std::path::Path::new("/etc/phai/installed").exists();
         d.live = live;
+        // Phai Server's desktop (decision 42): its own programs and จัดการเซิร์ฟเวอร์
+        shell::set_server(std::fs::read_to_string("/etc/phai-release").is_ok_and(|r| r.contains("VARIANT_ID=server")));
         d.person = person(live);
         windows_programs();
         match &d.person {
@@ -391,6 +404,9 @@ mod desk {
                 } else {
                     d.start_session();
                     d.session_started = true;
+                    if shell::server() {
+                        d.open_server_manager();
+                    }
                 }
             }
             None => eprintln!("phai-display: no person named in {}: programs run as root", account::DESKTOP_USER),
@@ -468,6 +484,7 @@ mod desk {
             }
             d.sync_windows();
             d.sound_answer();
+            d.server_tick();
             d.tick();
             if (d.full || !d.damage.is_empty()) && d.last_draw.elapsed().as_millis() >= 14 {
                 d.render();
@@ -592,6 +609,10 @@ mod desk {
             if !self.session_started {
                 self.session_started = true;
                 self.start_session();
+                // as Windows Server opens Server Manager at login
+                if shell::server() {
+                    self.open_server_manager();
+                }
             }
             let back = self.focus_before_lock.take();
             if let Some(k) = back.filter(|k| self.index(*k).is_some()) {
@@ -603,7 +624,83 @@ mod desk {
             self.full = true;
         }
 
+        /// จัดการเซิร์ฟเวอร์'s window, and a fresh reading of the machine.
+        fn open_server_manager(&mut self) {
+            if !self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, SERVER_WIN)) {
+                let (x, y) = (((self.w() - shell::SERVER_W) / 2).max(8), ((self.h() - shell::SERVER_H + MENUBAR_H) / 2).max(MENUBAR_H + TITLE_H + 8));
+                self.wins.push(Win { client: ABOUT, toplevel: SERVER_WIN, surface: 0, x, y, minimized: false, saved: None, placed: true, last: Rect::default(), born: born() });
+            }
+            self.server_asked = Instant::now() - Duration::from_secs(60);
+            self.server_tick();
+            self.set_focus(Some((ABOUT, SERVER_WIN)));
+            self.full = true;
+        }
+
+        /// While จัดการเซิร์ฟเวอร์ is open: the machine read again every 5 s, in a thread (phaid or a
+        /// command that hangs never stops the screen), and the answers taken when they come.
+        fn server_tick(&mut self) {
+            if let Some(rx) = &self.server_rx {
+                if let Ok(d) = rx.try_recv() {
+                    self.server.data = d;
+                    self.server.read = true;
+                    self.server_rx = None;
+                    self.full = true;
+                }
+            }
+            if let Some(rx) = &self.backup_rx {
+                if let Ok(note) = rx.try_recv() {
+                    self.server.note = note;
+                    self.backup_rx = None;
+                    self.server_asked = Instant::now() - Duration::from_secs(60);
+                    self.full = true;
+                }
+            }
+            let open = self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, SERVER_WIN));
+            if open && self.server_rx.is_none() && self.server_asked.elapsed() >= Duration::from_secs(5) {
+                self.server_asked = Instant::now();
+                let (tx, rx) = std::sync::mpsc::channel();
+                self.server_rx = Some(rx);
+                std::thread::spawn(move || {
+                    let _ = tx.send(phai_display::server::gather());
+                });
+            }
+        }
+
+        fn server_click(&mut self, k: shell::SrvCtl) {
+            use shell::SrvCtl;
+            match k {
+                SrvCtl::Page(i) => {
+                    self.server.page = i;
+                    self.server.note.clear();
+                }
+                SrvCtl::Role(i) => {
+                    self.server.note = format!("{}: กำลังทำ จะเปิดใช้ได้ในรุ่นถัดไป", shell::SERVER_ROLES[i].0);
+                }
+                SrvCtl::BackupNow => {
+                    if self.backup_rx.is_none() {
+                        self.server.note = "กำลังสำรองข้อมูล…".into();
+                        let (tx, rx) = std::sync::mpsc::channel();
+                        self.backup_rx = Some(rx);
+                        std::thread::spawn(move || {
+                            let r = phai_ipc::call_with("backup", vec![], Some(Duration::from_secs(600)));
+                            let _ = tx.send(match r {
+                                Ok(v) => format!("สำรองเสร็จแล้ว: {}", v.get("file").and_then(|f| f.as_str()).unwrap_or("")),
+                                Err(e) => format!("สำรองไม่สำเร็จ: {e}"),
+                            });
+                        });
+                    }
+                }
+                SrvCtl::Restart => self.ask_owner("การเริ่มเครื่องใหม่", "reboot"),
+                SrvCtl::Shutdown => self.ask_owner("การปิดเครื่อง", "poweroff"),
+            }
+            self.full = true;
+        }
+
         fn launch(&mut self, cmd: &str) {
+            if cmd == "server-manager" {
+                self.open_server_manager();
+                return;
+            }
             if cmd == "lock" {
                 self.lock();
                 return;
@@ -1121,6 +1218,7 @@ mod desk {
                     SETUP_WIN => (SETUP_W, SETUP_H),
                     SETTINGS_WIN => (SETTINGS_W, SETTINGS_H),
                     SUDO_WIN => (SUDO_W, SUDO_H),
+                    SERVER_WIN => (shell::SERVER_W, shell::SERVER_H),
                     _ => (SHOWCASE_W, SHOWCASE_H),
                 };
                 return Some((Rect::new(w.x, w.y, cw, ch), Rect::default()));
@@ -1493,6 +1591,7 @@ mod desk {
                     SETUP_WIN => "setup",
                     SETTINGS_WIN => "settings",
                     SUDO_WIN => "admin-terminal",
+                    SERVER_WIN => "server-manager",
                     _ => "about",
                 };
                 return shell::app_index(cmd).map(shell::Owner::App).unwrap_or(shell::Owner::Other(cmd.into()));
@@ -1562,7 +1661,7 @@ mod desk {
                 return Hit::Bar;
             }
             let owners: Vec<shell::Owner> = self.listed().into_iter().map(|i| self.owner_of(i)).collect();
-            let d = shell::dock(self.w(), self.h(), shell::DOCK_APPS, shell::extras(&owners).len());
+            let d = shell::dock(self.w(), self.h(), shell::dock_apps(), shell::extras(&owners).len());
             if d.dock.contains(x, y) {
                 for (k, r) in d.apps.iter().enumerate() {
                     if r.contains(x, y) {
@@ -1921,18 +2020,18 @@ mod desk {
                 }
                 Hit::MenuRow(i) => {
                     self.menu = None;
-                    self.launch(APPS[i].cmd);
+                    self.launch(shell::apps()[i].cmd);
                     self.full = true;
                 }
                 Hit::MenuPower => self.power(),
                 Hit::MenuPanel | Hit::Bar | Hit::Dock | Hit::Desktop => {}
                 Hit::DeskIcon(i) => {
-                    self.launch(DESK_ICONS[i].cmd);
+                    self.launch(shell::desk_list()[i].cmd);
                     self.full = true;
                 }
                 Hit::DockApp(i) => {
                     if !self.activate(&shell::Owner::App(i)) {
-                        self.launch(APPS[i].cmd);
+                        self.launch(shell::apps()[i].cmd);
                     }
                     self.full = true;
                 }
@@ -1963,6 +2062,13 @@ mod desk {
                             if let Some((r, _)) = self.content(&self.wins[i]) {
                                 if let Some(&(_, k)) = shell::settings_controls(r).iter().find(|(b, _)| b.contains(x, y)) {
                                     self.settings_click(k);
+                                }
+                            }
+                        }
+                        Part::Content if (key.0, key.1) == (ABOUT, SERVER_WIN) => {
+                            if let Some((r, _)) = self.content(&self.wins[i]) {
+                                if let Some(&(_, k)) = shell::server_controls(r, &self.server).iter().find(|(b, _)| b.contains(x, y)) {
+                                    self.server_click(k);
                                 }
                             }
                         }
@@ -2114,7 +2220,7 @@ mod desk {
                             let pick = found.get((*sel).min(found.len().saturating_sub(1))).copied();
                             self.menu = None;
                             if let Some(i) = pick {
-                                self.launch(APPS[i].cmd);
+                                self.launch(shell::apps()[i].cmd);
                             }
                             self.full = true;
                             return;
@@ -2177,6 +2283,7 @@ mod desk {
                             SETUP_WIN => "ติดตั้งไผ่".to_string(),
                             SETTINGS_WIN => "ตั้งค่า".to_string(),
                             SUDO_WIN => "ยืนยันเจ้าของเครื่อง".to_string(),
+                            SERVER_WIN => "จัดการเซิร์ฟเวอร์".to_string(),
                             _ => "ไผ่มีอะไรให้".to_string(),
                         };
                     }
@@ -2192,21 +2299,21 @@ mod desk {
             let geos: Vec<Option<(Rect, Rect)>> = self.wins.iter().map(|w| self.content(w)).collect();
             let layers: Vec<Vec<(u32, i32, i32, usize, usize, bool)>> = self.wins.iter().map(|w| self.layers(w)).collect();
             let framed: Vec<bool> = self.wins.iter().map(|w| self.framed(w)).collect();
-            let Desk { canvas, look, clients, wins, focus, menu, toast, kb, about, setup, settings, live, sudo, .. } = self;
+            let Desk { canvas, look, clients, wins, focus, menu, toast, kb, about, setup, settings, live, sudo, server, .. } = self;
             let mut views = Vec::new();
             for &i in &shown {
                 let w = &wins[i];
                 let Some((rect, src)) = geos[i] else { continue };
                 let pic = if w.client == ABOUT { None } else { clients.get(&w.client).and_then(|c| c.pictures.get(&w.surface)).map(|p| (&p.px[..], p.w, src)) };
                 let extras = layers[i].iter().filter_map(|&(s, x, y, _, _, popup)| clients.get(&w.client).and_then(|c| c.pictures.get(&s)).map(|p| (&p.px[..], p.w, p.h, x, y, popup))).collect();
-                views.push(WinView { title: &titles[i], rect, pic, active: *focus == Some((w.client, w.toplevel)), lines: if w.client == ABOUT { &about[..] } else { &[] }, setup: if (w.client, w.toplevel) == (ABOUT, SETUP_WIN) { Some(&*setup) } else { None }, framed: framed[i], showcase: (w.client, w.toplevel) == (ABOUT, ABOUT_WIN), settings: if (w.client, w.toplevel) == (ABOUT, SETTINGS_WIN) { Some(&*settings) } else { None }, sudo: if (w.client, w.toplevel) == (ABOUT, SUDO_WIN) { Some(&*sudo) } else { None }, extras });
+                views.push(WinView { title: &titles[i], rect, pic, active: *focus == Some((w.client, w.toplevel)), lines: if w.client == ABOUT { &about[..] } else { &[] }, setup: if (w.client, w.toplevel) == (ABOUT, SETUP_WIN) { Some(&*setup) } else { None }, framed: framed[i], showcase: (w.client, w.toplevel) == (ABOUT, ABOUT_WIN), settings: if (w.client, w.toplevel) == (ABOUT, SETTINGS_WIN) { Some(&*settings) } else { None }, sudo: if (w.client, w.toplevel) == (ABOUT, SUDO_WIN) { Some(&*sudo) } else { None }, server: if (w.client, w.toplevel) == (ABOUT, SERVER_WIN) { Some(&*server) } else { None }, extras });
             }
             let tasks: Vec<shell::Task> = listed.iter().map(|&i| shell::Task { title: titles[i].as_str(), active: *focus == Some((wins[i].client, wins[i].toplevel)), owner: owners[i].clone() }).collect();
             // the menu bar names the program in front, in Thai when Phai knows it (ไฟล์, not "File System - Thunar")
             let app = focus
                 .and_then(|f| wins.iter().position(|w| (w.client, w.toplevel) == f))
                 .map(|i| match &owners[i] {
-                    shell::Owner::App(j) => APPS[*j].th,
+                    shell::Owner::App(j) => shell::apps()[*j].th,
                     shell::Owner::Other(_) => titles[i].as_str(),
                 })
                 .unwrap_or("");

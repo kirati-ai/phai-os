@@ -22,5 +22,6 @@ The line icons in `assets/icons/` stay for buttons, menus and pages.
 | sheet.svg | ตารางคำนวณ (LibreOffice Calc until ปล้องไผ่) |
 | slides.svg | งานนำเสนอ (LibreOffice Impress until ขลุ่ยไผ่) |
 | terminal.svg | เทอร์มินัล (foot) |
+| server.svg | จัดการเซิร์ฟเวอร์ (Phai Server, decision 42) |
 
 ไผ่มีอะไรให้ uses the bamboo mark itself (`assets/mark/bamboo.svg`) in its own colours.

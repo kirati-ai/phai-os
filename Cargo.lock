@@ -49,6 +49,7 @@ dependencies = [
  "phai-icon",
  "phai-input",
  "phai-install",
+ "phai-ipc",
  "phai-sys",
  "phai-wayland",
 ]

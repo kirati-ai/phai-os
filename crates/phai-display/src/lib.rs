@@ -6,6 +6,7 @@ pub mod account;
 pub mod bamboo;
 pub mod canvas;
 pub mod drives;
+pub mod server;
 pub mod shell;
 pub mod sound;
 
@@ -56,7 +57,7 @@ const ICONS: [(&str, &str); 34] = [
 const MARK: &str = include_str!("../../../assets/mark/bamboo.svg");
 
 /// The program icons in colour (assets/apps).
-const APP_SVGS: [(&str, &str); 15] = [
+const APP_SVGS: [(&str, &str); 16] = [
     ("files", include_str!("../../../assets/apps/files.svg")),
     ("photos", include_str!("../../../assets/apps/photos.svg")),
     ("media", include_str!("../../../assets/apps/media.svg")),
@@ -67,6 +68,7 @@ const APP_SVGS: [(&str, &str); 15] = [
     ("sheet", include_str!("../../../assets/apps/sheet.svg")),
     ("slides", include_str!("../../../assets/apps/slides.svg")),
     ("terminal", include_str!("../../../assets/apps/terminal.svg")),
+    ("server", include_str!("../../../assets/apps/server.svg")),
     ("web", include_str!("../../../assets/apps/web.svg")),
     ("mail", include_str!("../../../assets/apps/mail.svg")),
     ("window", include_str!("../../../assets/apps/window.svg")),

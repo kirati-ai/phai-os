@@ -38,6 +38,46 @@ pub struct App {
 /// The dock shows the first ones, the programs people use every day; the menu finds them all.
 pub const DOCK_APPS: usize = 9;
 
+/// Phai Server's own desktop (blueprint 7.1 decision 42): set once at start from /etc/phai-release.
+static SERVER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_server(on: bool) {
+    SERVER.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Running as Phai Server's desktop.
+pub fn server() -> bool {
+    SERVER.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Phai Server's programs: a server's tools, not a person's (the owner, 2026-12-03: "ชุดโปรแกรม
+/// ติดตั้ง จะไม่เหมือนกัน เพราะ ต่างใช้คนละหน้าที่").
+pub const SERVER_APPS: [App; 5] = [
+    App { th: "จัดการเซิร์ฟเวอร์", en: "Server manager", cmd: "server-manager", icon: "server" },
+    App { th: "ตั้งค่า", en: "Settings", cmd: "settings", icon: "settings" },
+    App { th: "ไผ่มีอะไรให้", en: "About Phai", cmd: "about", icon: "help" },
+    App { th: "เทอร์มินัลผู้ดูแล", en: "Admin terminal", cmd: "admin-terminal", icon: "terminal" },
+    App { th: "ล็อกหน้าจอ", en: "Lock screen (Win+L)", cmd: "lock", icon: "key" },
+];
+
+/// The programs of this edition, the dock's first ones first.
+pub fn apps() -> &'static [App] {
+    if server() {
+        &SERVER_APPS
+    } else {
+        &APPS
+    }
+}
+
+/// How many of `apps()` the dock shows.
+pub fn dock_apps() -> usize {
+    if server() {
+        3
+    } else {
+        DOCK_APPS
+    }
+}
+
 pub const APPS: [App; 21] = [
     App { th: "เว็บ", en: "Firefox", cmd: "firefox", icon: "web" },
     App { th: "เมล", en: "Thunderbird", cmd: "thunderbird", icon: "mail" },
@@ -66,7 +106,7 @@ pub const APPS: [App; 21] = [
 
 /// Which of APPS a command line is (by its `cmd`).
 pub fn app_index(cmd: &str) -> Option<usize> {
-    APPS.iter().position(|a| a.cmd == cmd)
+    apps().iter().position(|a| a.cmd == cmd)
 }
 
 /// Whose a window is, for the dock: one of APPS, or another program by its app id (or title).
@@ -112,7 +152,7 @@ pub fn owner(app_id: &str, title: &str) -> Owner {
 pub fn extras(owners: &[Owner]) -> Vec<Owner> {
     let mut v: Vec<Owner> = Vec::new();
     for o in owners {
-        if matches!(o, Owner::App(i) if *i < DOCK_APPS) || v.contains(o) {
+        if matches!(o, Owner::App(i) if *i < dock_apps()) || v.contains(o) {
             continue;
         }
         v.push(o.clone());
@@ -123,7 +163,7 @@ pub fn extras(owners: &[Owner]) -> Vec<Owner> {
 /// The apps a search finds, by Thai or English name.
 pub fn find(query: &str) -> Vec<usize> {
     let q = query.trim().to_lowercase();
-    (0..APPS.len()).filter(|&i| q.is_empty() || APPS[i].th.contains(&q) || APPS[i].en.to_lowercase().contains(&q) || APPS[i].cmd.contains(&q)).collect()
+    (0..apps().len()).filter(|&i| q.is_empty() || apps()[i].th.contains(&q) || apps()[i].en.to_lowercase().contains(&q) || apps()[i].cmd.contains(&q)).collect()
 }
 
 /// A window to draw.
@@ -145,6 +185,8 @@ pub struct WinView<'a> {
     pub settings: Option<&'a Settings>,
     /// The owner's password asked before something runs as root, a built-in window.
     pub sudo: Option<&'a Sudo>,
+    /// จัดการเซิร์ฟเวอร์ (Phai Server), a built-in window.
+    pub server: Option<&'a ServerView>,
     /// Subsurfaces and popups over it: pixels, width, height, where on the screen, a popup (shadow).
     pub extras: Vec<(&'a [u32], usize, usize, i32, i32, bool)>,
 }
@@ -262,7 +304,7 @@ pub struct Menu {
 }
 
 pub fn menu(rows: usize) -> Menu {
-    let n = rows.min(APPS.len()) as i32;
+    let n = rows.min(apps().len()) as i32;
     let panel = Rect::new(6, MENUBAR_H + 4, 290, 10 + 30 + 8 + n.max(1) * 30 + 9 + 30 + 8);
     let search = Rect::new(panel.x + 10, panel.y + 10, panel.w - 20, 30);
     let rows = (0..n).map(|i| Rect::new(panel.x + 6, search.bottom() + 8 + i * 30, panel.w - 12, 28)).collect();
@@ -596,6 +638,7 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
             None if win.showcase => draw_showcase(c, look, win.rect),
             None if win.settings.is_some() => draw_settings(c, look, win.rect, win.settings.unwrap_or(&Settings::default())),
             None if win.sudo.is_some() => draw_sudo(c, look, win.rect, win.sudo.unwrap_or(&Sudo::default())),
+            None if win.server.is_some() => draw_server(c, look, win.rect, win.server.unwrap_or(&ServerView::default())),
             None => {
                 let r = win.rect;
                 c.round(Rect::new(r.x + 1, r.y, r.w - 2, r.h - 1), FRAME_R - 1.0, |_, _, _| rgba(8, 22, 15, 236));
@@ -672,7 +715,7 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
     // the dock
     let owners: Vec<Owner> = s.tasks.iter().map(|t| t.owner.clone()).collect();
     let more = extras(&owners);
-    let d = dock(w, h, DOCK_APPS, more.len());
+    let d = dock(w, h, dock_apps(), more.len());
     // a dot under a program with windows open, bright when one of them is in front
     let dot = |c: &mut Canvas, r: Rect, owner: &Owner| {
         let (mut any, mut front) = (false, false);
@@ -691,13 +734,13 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
     let mut label: Option<(String, Rect)> = None;
     for (i, r) in d.apps.iter().enumerate() {
         let over = r.contains(s.pointer.0, s.pointer.1);
-        let colour = if APPS[i].icon == "help" { "mark" } else { APPS[i].icon };
+        let colour = if apps()[i].icon == "help" { "mark" } else { apps()[i].icon };
         if !app_icon(c, look, colour, 34, r.x + 5, r.y + 4, over) {
-            icon(c, look, APPS[i].icon, r.x + 10, r.y + 10, if over { EMERALD } else { (215, 245, 228) });
+            icon(c, look, apps()[i].icon, r.x + 10, r.y + 10, if over { EMERALD } else { (215, 245, 228) });
         }
         dot(c, *r, &Owner::App(i));
         if over {
-            label = Some((APPS[i].th.to_string(), *r));
+            label = Some((apps()[i].th.to_string(), *r));
         }
     }
     if !d.wins.is_empty() {
@@ -711,7 +754,7 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
         let active = dot(c, r, owner);
         let title = s.tasks.iter().find(|t| t.owner == *owner).map(|t| t.title).unwrap_or("");
         let drawn = match owner {
-            Owner::App(j) => app_icon(c, look, if APPS[*j].icon == "help" { "mark" } else { APPS[*j].icon }, 34, r.x + 5, r.y + 4, over),
+            Owner::App(j) => app_icon(c, look, if apps()[*j].icon == "help" { "mark" } else { apps()[*j].icon }, 34, r.x + 5, r.y + 4, over),
             Owner::Other(_) => false,
         };
         if !drawn {
@@ -724,7 +767,7 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
         }
         if over {
             let name = match owner {
-                Owner::App(j) => APPS[*j].th.to_string(),
+                Owner::App(j) => apps()[*j].th.to_string(),
                 Owner::Other(_) => title.to_string(),
             };
             label = Some((name, r));
@@ -759,13 +802,13 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
                 c.round(r, 7.0, |_, _, _| rgba(52, 211, 153, 70));
             }
             // the programs' own colour icons, as in the dock and on the desktop
-            let colour = if APPS[i].icon == "help" { "mark" } else { APPS[i].icon };
+            let colour = if apps()[i].icon == "help" { "mark" } else { apps()[i].icon };
             if !app_icon(c, look, colour, 20, r.x + 8, r.y + 4, false) {
-                icon(c, look, &format!("{}-16", APPS[i].icon), r.x + 10, r.y + 6, if k == sel { EMERALD } else { DIM });
+                icon(c, look, &format!("{}-16", apps()[i].icon), r.x + 10, r.y + 6, if k == sel { EMERALD } else { DIM });
             }
-            text(c, look, APPS[i].th, 14.0, r.x + 36, r.y + 19, TEXT, false);
-            let ew = look.width(APPS[i].en, 11.0, false) as i32;
-            text(c, look, APPS[i].en, 11.0, r.right() - ew - 10, r.y + 18, (110, 165, 138), false);
+            text(c, look, apps()[i].th, 14.0, r.x + 36, r.y + 19, TEXT, false);
+            let ew = look.width(apps()[i].en, 11.0, false) as i32;
+            text(c, look, apps()[i].en, 11.0, r.right() - ew - 10, r.y + 18, (110, 165, 138), false);
         }
         if found.is_empty() {
             text(c, look, "ไม่พบโปรแกรมชื่อนี้", 13.0, m.panel.x + 20, m.search.bottom() + 26, DIM, false);
@@ -884,6 +927,189 @@ pub enum SudoCtl {
     Field,
     Cancel,
     Ok,
+}
+
+/// จัดการเซิร์ฟเวอร์: which page, what was read, what the last action said.
+#[derive(Debug, Clone, Default)]
+pub struct ServerView {
+    pub page: usize,
+    pub data: crate::server::ServerData,
+    /// The data has come at least once.
+    pub read: bool,
+    pub note: String,
+}
+
+/// The pages, as Windows Server's Server Manager has them: an overview, adding services, and one
+/// page for each part of the machine.
+pub const SERVER_PAGES: [(&str, &str); 8] = [
+    ("ภาพรวม", "ok"),
+    ("เพิ่มบริการ", "add"),
+    ("เครือข่าย", "network"),
+    ("ชื่อเครื่องและเวลา", "clock"),
+    ("ผู้ใช้และ SSH", "user"),
+    ("สำรองข้อมูล", "backup"),
+    ("อัปเดต", "update"),
+    ("พลังงาน", "power"),
+];
+
+/// The standard services เพิ่มบริการ will turn on, with what each does (each one a page of its own
+/// with defaults once it is on).
+pub const SERVER_ROLES: [(&str, &str); 4] = [
+    ("แชร์ไฟล์", "โฟลเดอร์กลางของออฟฟิศ เปิดจาก Windows, Mac และ Phai Desktop ได้"),
+    ("เครื่องพิมพ์กลาง", "ทุกเครื่องในออฟฟิศสั่งพิมพ์ผ่านเครื่องนี้"),
+    ("เว็บเซิร์ฟเวอร์", "เว็บไซต์ภายในหรือหน้าเว็บของออฟฟิศ"),
+    ("สำรองข้อมูลของเครื่องอื่น", "เครื่องในออฟฟิศสำรองไฟล์มาเก็บที่นี่ทุกคืน"),
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SrvCtl {
+    Page(usize),
+    Role(usize),
+    BackupNow,
+    Restart,
+    Shutdown,
+}
+
+pub const SERVER_W: i32 = 860;
+pub const SERVER_H: i32 = 540;
+
+/// Where จัดการเซิร์ฟเวอร์'s controls are, for window content `r`.
+pub fn server_controls(r: Rect, s: &ServerView) -> Vec<(Rect, SrvCtl)> {
+    let mut v: Vec<(Rect, SrvCtl)> = (0..SERVER_PAGES.len()).map(|i| (Rect::new(r.x + 10, r.y + 16 + i as i32 * 44, 200, 38), SrvCtl::Page(i))).collect();
+    let (x, w) = (r.x + 236, r.w - 260);
+    match s.page {
+        1 => v.extend((0..SERVER_ROLES.len()).map(|i| (Rect::new(x + w - 120, r.y + 108 + i as i32 * 74, 110, 34), SrvCtl::Role(i)))),
+        5 => v.push((Rect::new(x, r.bottom() - 60, 170, 38), SrvCtl::BackupNow)),
+        7 => {
+            v.push((Rect::new(x, r.y + 140, 200, 42), SrvCtl::Restart));
+            v.push((Rect::new(x + 220, r.y + 140, 200, 42), SrvCtl::Shutdown));
+        }
+        _ => {}
+    }
+    v
+}
+
+fn draw_server(c: &mut Canvas, look: &mut Look, r: Rect, s: &ServerView) {
+    c.round(Rect::new(r.x + 1, r.y, r.w - 2, r.h - 1), FRAME_R - 1.0, |_, _, _| rgba(8, 22, 15, 240));
+    // the pages, on the left
+    c.fill(Rect::new(r.x + 220, r.y + 10, 1, r.h - 20), rgba(150, 255, 200, 40));
+    let ctl = server_controls(r, s);
+    for (b, k) in &ctl {
+        if let SrvCtl::Page(i) = k {
+            let on = s.page == *i;
+            if on {
+                c.round(*b, 9.0, |_, _, _| rgba(52, 211, 153, 60));
+            }
+            icon(c, look, &format!("{}-16", SERVER_PAGES[*i].1), b.x + 12, b.y + 11, if on { EMERALD } else { DIM });
+            text(c, look, SERVER_PAGES[*i].0, 14.0, b.x + 38, b.y + 25, if on { TEXT } else { DIM }, on);
+        }
+    }
+    let (x, w) = (r.x + 236, r.w - 260);
+    text(c, look, SERVER_PAGES[s.page.min(SERVER_PAGES.len() - 1)].0, 22.0, x, r.y + 44, TEXT, true);
+    let d = &s.data;
+    let rows = |c: &mut Canvas, look: &mut Look, y0: i32, rows: &[(String, String)]| {
+        let mut y = y0;
+        for (k, v) in rows {
+            text(c, look, k, 14.0, x, y, DIM, false);
+            let t = fit(look, v, 14.0, false, (w - 200) as f32);
+            text(c, look, &t, 14.0, x + 200, y, TEXT, false);
+            c.fill(Rect::new(x, y + 10, w, 1), rgba(150, 255, 200, 22));
+            y += 34;
+        }
+        y
+    };
+    if !s.read {
+        text(c, look, "กำลังอ่านข้อมูลเครื่อง…", 15.0, x, r.y + 100, DIM, false);
+        return;
+    }
+    match s.page {
+        0 => {
+            let (word, col, ic) = match d.ok {
+                Some(true) => ("ปกติ", EMERALD, "ok"),
+                Some(false) => ("เตือน", (251, 191, 36), "warning"),
+                None => ("ไม่ทราบ", (250, 170, 160), "error"),
+            };
+            let card = Rect::new(x, r.y + 70, w, 86);
+            c.round(card, 14.0, |_, _, dd| if dd > -1.4 { rgba(col.0, col.1, col.2, 120) } else { rgba(col.0 / 6, col.1 / 6, col.2 / 6, 150) });
+            icon(c, look, ic, card.x + 22, card.y + 31, col);
+            text(c, look, word, 34.0, card.x + 60, card.y + 56, col, true);
+            let sub = if d.warnings.is_empty() { "ทุกบริการทำงานตามปกติ".to_string() } else { d.warnings.join(" · ") };
+            let t = fit(look, &sub, 14.0, false, (w - 220) as f32);
+            text(c, look, &t, 14.0, card.x + 200, card.y + 50, TEXT, false);
+            let y = rows(c, look, r.y + 190, &d.facts);
+            text(c, look, "บริการ", 15.0, x, y + 10, TEXT, true);
+            for (i, (name, on)) in d.services.iter().enumerate() {
+                let (cx, cy) = (x + (i as i32 % 2) * (w / 2), y + 40 + (i as i32 / 2) * 28);
+                c.round(Rect::new(cx, cy - 9, 10, 10), 5.0, |_, _, _| if *on { rgba(52, 211, 153, 255) } else { rgba(150, 160, 155, 200) });
+                text(c, look, name, 13.0, cx + 18, cy, if *on { TEXT } else { DIM }, false);
+            }
+        }
+        1 => {
+            text(c, look, "เลือกบริการที่เครื่องนี้จะทำให้ออฟฟิศ แต่ละบริการมีค่าเริ่มต้นที่ใช้ได้ทันที", 14.0, x, r.y + 72, DIM, false);
+            for (b, k) in &ctl {
+                if let SrvCtl::Role(i) = k {
+                    let row = Rect::new(x, b.y - 14, w, 62);
+                    c.round(row, 12.0, |_, _, dd| if dd > -1.2 { rgba(150, 255, 200, 50) } else { rgba(52, 211, 153, 14) });
+                    text(c, look, SERVER_ROLES[*i].0, 16.0, x + 16, row.y + 26, TEXT, true);
+                    let t = fit(look, SERVER_ROLES[*i].1, 13.0, false, (w - 170) as f32);
+                    text(c, look, &t, 13.0, x + 16, row.y + 48, DIM, false);
+                    capsule(c, look, *b, 0.5);
+                    let lw = look.width("เปิดใช้", 14.0, true) as i32;
+                    text(c, look, "เปิดใช้", 14.0, b.x + (b.w - lw) / 2, b.y + 23, TEXT, true);
+                }
+            }
+        }
+        2 => {
+            rows(c, look, r.y + 90, &d.network);
+        }
+        3 => {
+            rows(c, look, r.y + 90, &d.name_time);
+        }
+        4 => {
+            rows(c, look, r.y + 90, &d.users);
+        }
+        5 => {
+            text(c, look, "ไฟล์สำรองใน /var/backups/phai (ทุกคืนเวลา 02:00 เก็บไว้ 7 วัน)", 14.0, x, r.y + 76, DIM, false);
+            let mut y = r.y + 112;
+            if d.backups.is_empty() {
+                text(c, look, "ยังไม่มีไฟล์สำรอง", 14.0, x, y, TEXT, false);
+            }
+            for b in d.backups.iter().take(8) {
+                icon(c, look, "backup-16", x, y - 13, EMERALD);
+                let t = fit(look, b, 13.0, false, (w - 30) as f32);
+                text(c, look, &t, 13.0, x + 26, y, TEXT, false);
+                y += 30;
+            }
+            for (b, k) in &ctl {
+                if *k == SrvCtl::BackupNow {
+                    capsule(c, look, *b, 0.9);
+                    let lw = look.width("สำรองตอนนี้", 15.0, true) as i32;
+                    text(c, look, "สำรองตอนนี้", 15.0, b.x + (b.w - lw) / 2, b.y + 25, TEXT, true);
+                }
+            }
+        }
+        6 => {
+            let v = if d.version.is_empty() { "-".to_string() } else { d.version.clone() };
+            rows(c, look, r.y + 90, &[("รุ่นของระบบ".into(), v), ("วิธีอัปเดต".into(), "เสียบ USB ที่มีไฟล์อัปเดตของไผ่ (ลงลายเซ็นแล้ว) หรือส่งจากหน้าเว็บ /phai/".into())]);
+        }
+        _ => {
+            text(c, look, "งานที่เครื่องทำอยู่จะหยุด ถามรหัสผ่านเจ้าของเครื่องก่อนทุกครั้ง", 14.0, x, r.y + 100, DIM, false);
+            for (b, k) in &ctl {
+                let (label, lit) = match k {
+                    SrvCtl::Restart => ("เริ่มเครื่องใหม่", 0.7),
+                    SrvCtl::Shutdown => ("ปิดเครื่อง", 0.3),
+                    _ => continue,
+                };
+                capsule(c, look, *b, lit);
+                icon(c, look, if *k == SrvCtl::Restart { "restart-16" } else { "power-16" }, b.x + 18, b.y + 13, TEXT);
+                text(c, look, label, 15.0, b.x + 44, b.y + 27, TEXT, true);
+            }
+        }
+    }
+    if !s.note.is_empty() {
+        let t = fit(look, &s.note, 13.0, false, (w - 10) as f32);
+        text(c, look, &t, 13.0, x, r.bottom() - 16, (251, 205, 120), false);
+    }
 }
 
 pub const SUDO_W: i32 = 440;
@@ -1103,6 +1329,22 @@ pub struct DeskIcon {
     pub cmd: &'static str,
 }
 
+/// Phai Server's desktop icons.
+pub const SERVER_DESK_ICONS: [DeskIcon; 3] = [
+    DeskIcon { label: "จัดการเซิร์ฟเวอร์", icon: "server", cmd: "server-manager" },
+    DeskIcon { label: "ตั้งค่า", icon: "settings", cmd: "settings" },
+    DeskIcon { label: "ไผ่มีอะไรให้", icon: "help", cmd: "about" },
+];
+
+/// The desktop icons of this edition (the last is the installer, shown on the live CD).
+pub fn desk_list() -> &'static [DeskIcon] {
+    if server() {
+        &SERVER_DESK_ICONS
+    } else {
+        &DESK_ICONS
+    }
+}
+
 pub const DESK_ICONS: [DeskIcon; 8] = [
     DeskIcon { label: "ไผ่มีอะไรให้", icon: "mark", cmd: "about" },
     DeskIcon { label: "ไฟล์", icon: "files", cmd: "thunar" },
@@ -1117,7 +1359,7 @@ pub const DESK_ICONS: [DeskIcon; 8] = [
 /// Where the desktop's icons are: a column on the left, under the menu bar. `live`: the CD
 /// (only then the installer's icon).
 pub fn desk_icons(w: i32, live: bool, px: i32) -> Vec<(Rect, usize)> {
-    let n = if live { DESK_ICONS.len() } else { DESK_ICONS.len() - 1 };
+    let n = if live || server() { desk_list().len() } else { desk_list().len() - 1 };
     let _ = w;
     // on the left (the owner, 2026-12-02: "เอาไปชิดซ้ายสิ"); each cell grows with the icon
     let (cw, ch) = ((px + 64).max(92), px + 44);
@@ -1142,7 +1384,7 @@ fn draw_desk_icons(c: &mut Canvas, look: &mut Look, live: bool, pointer: (i32, i
         // bare icons, no frame (the owner, 2026-12-02: "icon ไม่ต้องใส่กรอบมา"): a soft shadow
         // under them so they read on the grove, emerald when the pointer is on one
         let tile = Rect::new(r.x + (r.w - px) / 2, r.y + 8, px, px);
-        let d = &DESK_ICONS[i];
+        let d = &desk_list()[i];
         if !app_icon(c, look, d.icon, px, tile.x, tile.y, over) {
             let name = format!("{}-{px}", d.icon);
             if !look.icons.contains_key(&name) {
@@ -1359,7 +1601,7 @@ mod tests {
         assert_eq!(owner("libreoffice-writer", ""), Owner::App(3));
         assert_eq!(owner("libreoffice-startcenter", ""), Owner::App(3));
         assert_eq!(find("ไฟล์"), vec![2]);
-        assert_eq!(find("").len(), APPS.len());
+        assert_eq!(find("").len(), apps().len());
         assert!(find("zzz").is_empty());
     }
 
@@ -1375,6 +1617,24 @@ mod tests {
         assert_eq!(part(c, button(c, 2).x + 6, b.y + 6), Some(Part::Minimize));
         assert_eq!(part(c, 498, 398), Some(Part::Grip));
         assert_eq!(part(c, 50, 50), None);
+    }
+
+    /// จัดการเซิร์ฟเวอร์: every page's controls inside the window, and the edition's programs.
+    #[test]
+    fn the_server_manager() {
+        let r = Rect::new(50, 60, SERVER_W, SERVER_H - 30);
+        for page in 0..SERVER_PAGES.len() {
+            let s = ServerView { page, ..ServerView::default() };
+            for (b, k) in server_controls(r, &s) {
+                assert!(b.x >= r.x && b.right() <= r.right() && b.y >= r.y && b.bottom() <= r.bottom(), "page {page} {k:?} {b:?}");
+            }
+        }
+        assert!(!server());
+        set_server(true);
+        assert_eq!((apps()[0].cmd, dock_apps(), desk_list().len()), ("server-manager", 3, 3));
+        assert!(!apps().iter().any(|a| a.cmd.contains("libreoffice") || a.cmd == "firefox"), "no Desktop programs on the Server");
+        set_server(false);
+        assert_eq!(apps()[0].cmd, "firefox");
     }
 
     /// The installer's person page: every field and button inside the window, and what is wrong
@@ -1411,7 +1671,7 @@ mod tests {
         assert_eq!(d.dock.bottom(), 800 - DOCK_GAP);
         assert!(d.wins[0].x > d.apps[6].right() + 10);
         // seventeen windows open (seen on the VM, 2026-12-03): the dock still fits the screen
-        let d = dock(1280, 800, DOCK_APPS, 17);
+        let d = dock(1280, 800, dock_apps(), 17);
         assert!(d.dock.x >= 20 && d.dock.right() <= 1260, "{:?}", d.dock);
         assert!(d.wins.len() < 17);
     }
