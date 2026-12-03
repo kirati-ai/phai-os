@@ -924,6 +924,10 @@ pub struct Setup {
     pub done: usize,
     pub total: usize,
     pub error: Vec<String>,
+    /// The bar as drawn (0..1), following done/total smoothly, and the time in seconds, for the
+    /// liquid's flow (set by phai-display each frame while installing).
+    pub fill: f32,
+    pub phase: f32,
     /// The person's account (page 4): their name, login name, password twice (in memory only
     /// until the install starts; only its hash is written), the field typed into, what is wrong.
     pub full_name: String,
@@ -1339,6 +1343,55 @@ pub fn setup_controls(r: Rect, s: &Setup) -> Vec<(Rect, Ctl)> {
     }
 }
 
+/// A water-drop glass tube with emerald liquid in it, `k` full (0..1), flowing with time `phase`
+/// (seconds): a wave along the liquid's edge, light sweeping across it, a gloss on top.
+pub fn liquid_bar(c: &mut Canvas, look: &Look, bar: Rect, k: f32, phase: f32) {
+    let rad = bar.h as f32 / 2.0;
+    // the tube: frosted glass, darker inside, a bright rim
+    c.glass(bar, rad, &look.frosted, 0.62, 0.0);
+    c.round(bar, rad, |_, y, d| {
+        if d > -1.3 {
+            rgba(150, 255, 200, 90)
+        } else {
+            // a shade inside the top, as in a glass tube
+            let t = (y as f32 - bar.y as f32) / bar.h as f32;
+            rgba(0, 8, 4, (110.0 * (1.0 - t)) as u8)
+        }
+    });
+    let inner = bar.grow(-3);
+    let edge = inner.x as f32 + (inner.w as f32 * k.clamp(0.0, 1.0)).max(inner.h as f32);
+    let (top, h) = (inner.y as f32, inner.h as f32);
+    let sweep = inner.x as f32 + ((phase * 0.6).fract() * 1.6 - 0.3) * inner.w as f32;
+    let ir = inner.h as f32 / 2.0;
+    c.round(inner, ir, |x, y, d| {
+        let (xf, yf) = (x as f32 + 0.5, y as f32 + 0.5);
+        // the liquid's edge waves, as water in a tube
+        let wave = (yf / 2.6 + phase * 7.0).sin() * 2.2 + (yf / 1.3 - phase * 4.0).sin() * 0.8;
+        if xf > edge + wave || d > 0.0 {
+            return 0;
+        }
+        let t = ((xf - inner.x as f32) / (edge - inner.x as f32).max(1.0)).clamp(0.0, 1.0);
+        let v = (yf - top) / h;
+        // deep emerald to bright, lighter toward the top (the gloss), the light sweeping through
+        let gloss = (1.0 - (v / 0.45).min(1.0)).powi(2) * 0.55;
+        let band = (1.0 - ((xf - sweep) / 46.0).abs()).max(0.0).powi(2) * 0.45;
+        let lit = gloss + band;
+        let base = (16.0 + 40.0 * t, 140.0 + 75.0 * t, 98.0 + 55.0 * t);
+        let ch = |b: f32| (b + (255.0 - b) * lit).min(255.0) as u8;
+        rgba(ch(base.0), ch(base.1), ch(base.2), 255)
+    });
+    // bubbles rising in the liquid
+    for i in 0..5 {
+        let fx = ((i as f32 * 0.37 + 0.11).fract() * 0.9 + 0.05) * (edge - inner.x as f32 - 8.0);
+        let bx = inner.x as f32 + 4.0 + fx;
+        let by = inner.bottom() as f32 - ((phase * (0.7 + i as f32 * 0.13) + i as f32 * 0.29).fract()) * h;
+        if bx + 4.0 < edge {
+            let b = Rect::new(bx as i32, by as i32 - 2, 4, 4);
+            c.round(b, 2.0, |_, _, _| rgba(220, 255, 236, 120));
+        }
+    }
+}
+
 fn draw_setup(c: &mut Canvas, look: &mut Look, r: Rect, s: &Setup) {
     c.round(Rect::new(r.x + 1, r.y, r.w - 2, r.h - 1), FRAME_R - 1.0, |_, _, _| rgba(8, 22, 15, 236));
     let ctl = setup_controls(r, s);
@@ -1442,18 +1495,15 @@ fn draw_setup(c: &mut Canvas, look: &mut Look, r: Rect, s: &Setup) {
             icon(c, look, "install", r.x + 22, r.y + 20, EMERALD);
             text(c, look, "กำลังติดตั้ง…", 20.0, r.x + 56, r.y + 40, TEXT, true);
             text(c, look, "อย่าปิดเครื่องระหว่างนี้", 13.0, r.x + 56, r.y + 64, DIM, false);
-            text(c, look, &s.step, 16.0, r.x + 28, r.y + 140, TEXT, false);
-            let bar = Rect::new(r.x + 28, r.y + 160, r.w - 56, 14);
-            c.round(bar, 7.0, |_, _, d| if d > -1.2 { rgba(150, 255, 200, 60) } else { rgba(0, 0, 0, 110) });
-            let k = if s.total > 0 { s.done as f32 / s.total as f32 } else { 0.0 };
-            let fill = Rect::new(bar.x, bar.y, ((bar.w as f32) * k).max(14.0) as i32, bar.h);
-            let (fx, fw) = (fill.x as f32, fill.w.max(1) as f32);
-            c.round(fill, 7.0, |x, _, _| {
-                let t = (x as f32 - fx) / fw;
-                rgba((30.0 + 40.0 * t) as u8, (160.0 + 70.0 * t) as u8, (110.0 + 40.0 * t) as u8, 255)
-            });
+            let k = if s.fill > 0.0 { s.fill } else if s.total > 0 { s.done as f32 / s.total as f32 } else { 0.0 };
+            let pct = format!("{}%", (k * 100.0).round() as i32);
+            let pw = look.width(&pct, 34.0, true) as i32;
+            text(c, look, &pct, 34.0, r.right() - 28 - pw, r.y + 132, EMERALD, true);
+            let st = fit(look, &s.step, 15.0, false, (r.w - 90 - pw) as f32);
+            text(c, look, &st, 15.0, r.x + 28, r.y + 128, TEXT, false);
+            liquid_bar(c, look, Rect::new(r.x + 28, r.y + 150, r.w - 56, 26), k, s.phase);
             let n = format!("ขั้นที่ {} จาก {}", s.done, s.total);
-            text(c, look, &n, 13.0, r.x + 28, r.y + 200, DIM, false);
+            text(c, look, &n, 13.0, r.x + 28, r.y + 204, DIM, false);
         }
         2 => {
             icon(c, look, "ok", r.x + 22, r.y + 20, EMERALD);

@@ -198,6 +198,7 @@ mod desk {
         /// The water-drop springs and when they were last moved.
         springs: phai_display::spring::Springs,
         springs_at: Instant,
+        started_at: Instant,
         /// Windows on their way out: their picture (and size), where they were, where they go (a
         /// dock tile when minimized), when they started.
         ghosts: Vec<Ghost>,
@@ -431,6 +432,7 @@ mod desk {
             ghosts: vec![],
             springs: Default::default(),
             springs_at: Instant::now(),
+            started_at: Instant::now(),
             sudo: Sudo::default(),
             sudo_then: String::new(),
             sudo_fails: 0,
@@ -2477,6 +2479,17 @@ mod desk {
 
         fn tick(&mut self) {
             self.setup_progress();
+            // the installer's liquid bar: following the steps smoothly, flowing
+            if self.setup.page == 1 {
+                let target = if self.setup.total > 0 { self.setup.done as f32 / self.setup.total as f32 } else { 0.0 };
+                self.setup.fill += (target - self.setup.fill) * 0.06;
+                self.setup.phase = self.started_at.elapsed().as_secs_f32();
+                if let Some(i) = self.wins.iter().position(|w| (w.client, w.toplevel) == (ABOUT, SETUP_WIN)) {
+                    if let Some((r, _)) = self.content(&self.wins[i]) {
+                        self.damage = self.damage.union(&Rect::new(r.x, r.y + 90, r.w, 130));
+                    }
+                }
+            }
             let when = When::from_unix(now_unix());
             if when.minute != self.minute {
                 self.minute = when.minute;

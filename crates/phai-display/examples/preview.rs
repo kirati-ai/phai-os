@@ -66,6 +66,8 @@ fn main() {
         done: 9,
         total: 17,
         error: vec!["phai-install: mkfs.ext4 ended with exit status: 1".into()],
+        fill: 0.53,
+        phase: 0.42,
         full_name: "รุ่ง กิตติคุณ".into(),
         login: "rung".into(),
         password: "ไผ่1234".into(),
