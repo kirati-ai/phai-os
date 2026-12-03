@@ -805,14 +805,14 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
         c.shadow(d.dock, 18.0, 18.0, 5, 0.45);
         c.glass(d.dock, 18.0, &look.frosted, 0.36, 0.2);
         let mut label: Option<(String, Rect)> = None;
-        // the water drop: the tile under the pointer swells to 1.45 and lifts, springing
+        // the water drop: the tile under the pointer swells to twice its size and lifts, springing (the owner: "พอง 2 เท่า")
         let swell = |key: String| s.springs.map(|sp| sp.get(&key)).unwrap_or(0.0);
         for (i, r) in d.apps.iter().enumerate() {
             let over = r.contains(s.pointer.0, s.pointer.1);
             let colour = if apps()[i].icon == "help" { "mark" } else { apps()[i].icon };
             let k = swell(format!("dock{i}"));
-            let px = (34.0 * (1.0 + 0.45 * k)).round() as i32;
-            let (ix, iy) = (r.x + (r.w - px) / 2, r.y + 4 - (px - 34) - (k * 6.0) as i32);
+            let px = (34.0 * (1.0 + 1.0 * k)).round() as i32;
+            let (ix, iy) = (r.x + (r.w - px) / 2, r.y + 4 - (px - 34) - (k * 10.0) as i32);
             if !app_icon(c, look, colour, px, ix, iy, over) {
                 icon(c, look, apps()[i].icon, r.x + 10, r.y + 10 - (k * 8.0) as i32, if over { EMERALD } else { (215, 245, 228) });
             }
@@ -832,9 +832,9 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
             let active = dot(c, r, owner);
             let title = s.tasks.iter().find(|t| t.owner == *owner).map(|t| t.title).unwrap_or("");
             let k = swell(format!("dockw{k}"));
-            let px = (34.0 * (1.0 + 0.45 * k)).round() as i32;
+            let px = (34.0 * (1.0 + 1.0 * k)).round() as i32;
             let drawn = match owner {
-                Owner::App(j) => app_icon(c, look, if apps()[*j].icon == "help" { "mark" } else { apps()[*j].icon }, px, r.x + (r.w - px) / 2, r.y + 4 - (px - 34) - (k * 6.0) as i32, over),
+                Owner::App(j) => app_icon(c, look, if apps()[*j].icon == "help" { "mark" } else { apps()[*j].icon }, px, r.x + (r.w - px) / 2, r.y + 4 - (px - 34) - (k * 10.0) as i32, over),
                 Owner::Other(_) => false,
             };
             if !drawn {
