@@ -41,6 +41,7 @@ fn main() {
         app: "เกี่ยวกับไผ่",
         live: true,
         icon_px: a.iter().find_map(|v| v.strip_prefix("icons").and_then(|n| n.parse().ok())).unwrap_or(phai_display::shell::ICON_DEFAULT),
+        springs: None,
         menu: if with_menu { Some(("", 0)) } else { None },
         thai: true,
         caps: false,

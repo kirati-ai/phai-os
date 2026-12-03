@@ -9,6 +9,7 @@ pub mod drives;
 pub mod server;
 pub mod shell;
 pub mod sound;
+pub mod spring;
 
 use phai_font::Font;
 use shell::{Icons, Look};

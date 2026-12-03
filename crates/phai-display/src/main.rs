@@ -195,6 +195,9 @@ mod desk {
         setup_run: Option<(std::sync::mpsc::Receiver<String>, Child)>,
         /// The person programs run as (None: root, as before there were accounts).
         person: Option<Account>,
+        /// The water-drop springs and when they were last moved.
+        springs: phai_display::spring::Springs,
+        springs_at: Instant,
         /// Windows on their way out: their picture (and size), where they were, where they go (a
         /// dock tile when minimized), when they started.
         ghosts: Vec<Ghost>,
@@ -425,6 +428,8 @@ mod desk {
             setup_run: None,
             person: None,
             ghosts: vec![],
+            springs: Default::default(),
+            springs_at: Instant::now(),
             sudo: Sudo::default(),
             sudo_then: String::new(),
             sudo_fails: 0,
@@ -551,6 +556,7 @@ mod desk {
             }
             d.sync_windows();
             d.sound_answer();
+            d.bounce();
             d.animate();
             d.server_tick();
             d.tick();
@@ -1664,6 +1670,41 @@ mod desk {
             }
         }
 
+        /// The water drops: what is under the pointer swells, the rest springs back; while any
+        /// moves, the dock, the desktop icons and the window lights are drawn again.
+        fn bounce(&mut self) {
+            let dt = self.springs_at.elapsed().as_secs_f32().min(0.05);
+            self.springs_at = Instant::now();
+            let on: Vec<String> = if self.login.is_some() || self.menu.is_some() {
+                vec![]
+            } else {
+                match self.hit(self.ptr.0 as i32, self.ptr.1 as i32) {
+                    Hit::DockApp(i) => vec![format!("dock{i}")],
+                    Hit::DockWin(k) => vec![format!("dockw{k}")],
+                    Hit::DeskIcon(i) => vec![format!("desk{i}")],
+                    Hit::Win(i, Part::Close) => vec![format!("light{}.0", self.shown().iter().position(|&s| s == i).unwrap_or(i))],
+                    Hit::Win(i, Part::Maximize) => vec![format!("light{}.1", self.shown().iter().position(|&s| s == i).unwrap_or(i))],
+                    Hit::Win(i, Part::Minimize) => vec![format!("light{}.2", self.shown().iter().position(|&s| s == i).unwrap_or(i))],
+                    _ => vec![],
+                }
+            };
+            for k in &on {
+                self.springs.aim(k, 1.0);
+            }
+            self.springs.rest_all_but(&on);
+            if self.springs.step(dt) || !on.is_empty() {
+                // the dock and the desktop icons' column, and every window's lights
+                let (w, h) = (self.w(), self.h());
+                let mut d = self.damage.union(&Rect::new(0, h - BOTTOM - 70, w, BOTTOM + 70)).union(&Rect::new(0, MENUBAR_H, 140, h - MENUBAR_H));
+                for i in self.shown() {
+                    if let Some((r, _)) = self.content(&self.wins[i]) {
+                        d = d.union(&Rect::new(r.right() - 80, r.y - TITLE_H, 80, TITLE_H));
+                    }
+                }
+                self.damage = d;
+            }
+        }
+
         /// Moves the animations on: the parts of the screen they cover are drawn again; finished
         /// ones go.
         fn animate(&mut self) {
@@ -2540,6 +2581,7 @@ mod desk {
                 app,
                 live: *live,
                 icon_px: settings.icon_px,
+                springs: Some(&self.springs),
                 menu: menu.as_ref().map(|(q, s)| (q.as_str(), *s)),
                 thai: kb.group == 1,
                 caps: kb.caps,

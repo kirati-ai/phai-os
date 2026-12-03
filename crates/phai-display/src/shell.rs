@@ -417,6 +417,8 @@ pub struct Scene<'a> {
     pub live: bool,
     /// The desktop icons' size in pixels.
     pub icon_px: i32,
+    /// The water-drop springs: how far each thing under the pointer has swelled.
+    pub springs: Option<&'a crate::spring::Springs>,
     pub menu: Option<(&'a str, usize)>,
     pub thai: bool,
     /// Caps Lock on: a line under the A of the language indicator (blueprint 2.7).
@@ -600,7 +602,7 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
     }
     // installing from the CD: the installer alone on the bamboo, no icons, dock or menu
     if !s.live {
-        draw_desk_icons(c, look, s.live, s.pointer, s.icon_px);
+        draw_desk_icons(c, look, s.live, s.pointer, s.icon_px, s.springs);
     }
     // windows, bottom to top
     for (i, win) in s.windows.iter().enumerate() {
@@ -635,12 +637,15 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
         text(c, look, &title, 13.0, tx, f.y + 19, if win.active { TEXT } else { DIM }, true);
         let colors = [(255, 95, 87), (40, 200, 120), (254, 188, 46)];
         for k in 0..3 {
-            let b = button(win.rect, k);
+            let b0 = button(win.rect, k);
+            let sw = s.springs.map(|sp| sp.get(&format!("light{i}.{k}"))).unwrap_or(0.0);
+            let g = (sw * 3.0).round() as i32;
+            let b = Rect::new(b0.x - g, b0.y - g, b0.w + 2 * g, b0.h + 2 * g);
             let hovered = s.hover.is_some_and(|(n, _)| n == i);
             let col = if win.active || hovered { colors[k as usize] } else { (80, 105, 92) };
-            let (cx, cy) = (b.x as f32 + 6.0, b.y as f32 + 6.0);
-            c.round(b, 6.0, |x, y, _| {
-                let l = 1.0 - (((x as f32 - cx).powi(2) + (y as f32 - cy + 2.5).powi(2)).sqrt() / 7.0).min(1.0);
+            let (cx, cy) = (b.x as f32 + b.w as f32 / 2.0, b.y as f32 + b.h as f32 / 2.0);
+            c.round(b, b.w as f32 / 2.0, |x, y, _| {
+                let l = 1.0 - (((x as f32 - cx).powi(2) + (y as f32 - cy + 2.5).powi(2)).sqrt() / (7.0 + g as f32)).min(1.0);
                 let add = (l * 60.0) as u16;
                 rgba((col.0 as u16 + add).min(255) as u8, (col.1 as u16 + add).min(255) as u8, (col.2 as u16 + add).min(255) as u8, 240)
             });
@@ -649,15 +654,15 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
                 match k {
                     0 => {
                         for d in -2..=2 {
-                            c.fill(Rect::new(b.x + 5 + d, b.y + 5 + d, 2, 2), m);
-                            c.fill(Rect::new(b.x + 5 + d, b.y + 5 - d, 2, 2), m);
+                            c.fill(Rect::new(b0.x + 5 + d, b0.y + 5 + d, 2, 2), m);
+                            c.fill(Rect::new(b0.x + 5 + d, b0.y + 5 - d, 2, 2), m);
                         }
                     }
                     1 => {
-                        c.fill(Rect::new(b.x + 3, b.y + 5, 6, 2), m);
-                        c.fill(Rect::new(b.x + 5, b.y + 3, 2, 6), m);
+                        c.fill(Rect::new(b0.x + 3, b0.y + 5, 6, 2), m);
+                        c.fill(Rect::new(b0.x + 5, b0.y + 3, 2, 6), m);
                     }
-                    _ => c.fill(Rect::new(b.x + 3, b.y + 5, 6, 2), m),
+                    _ => c.fill(Rect::new(b0.x + 3, b0.y + 5, 6, 2), m),
                 }
             }
         }
@@ -800,11 +805,16 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
         c.shadow(d.dock, 18.0, 18.0, 5, 0.45);
         c.glass(d.dock, 18.0, &look.frosted, 0.36, 0.2);
         let mut label: Option<(String, Rect)> = None;
+        // the water drop: the tile under the pointer swells to 1.45 and lifts, springing
+        let swell = |key: String| s.springs.map(|sp| sp.get(&key)).unwrap_or(0.0);
         for (i, r) in d.apps.iter().enumerate() {
             let over = r.contains(s.pointer.0, s.pointer.1);
             let colour = if apps()[i].icon == "help" { "mark" } else { apps()[i].icon };
-            if !app_icon(c, look, colour, 34, r.x + 5, r.y + 4, over) {
-                icon(c, look, apps()[i].icon, r.x + 10, r.y + 10, if over { EMERALD } else { (215, 245, 228) });
+            let k = swell(format!("dock{i}"));
+            let px = (34.0 * (1.0 + 0.45 * k)).round() as i32;
+            let (ix, iy) = (r.x + (r.w - px) / 2, r.y + 4 - (px - 34) - (k * 6.0) as i32);
+            if !app_icon(c, look, colour, px, ix, iy, over) {
+                icon(c, look, apps()[i].icon, r.x + 10, r.y + 10 - (k * 8.0) as i32, if over { EMERALD } else { (215, 245, 228) });
             }
             dot(c, *r, &Owner::App(i));
             if over {
@@ -821,8 +831,10 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
             let over = r.contains(s.pointer.0, s.pointer.1);
             let active = dot(c, r, owner);
             let title = s.tasks.iter().find(|t| t.owner == *owner).map(|t| t.title).unwrap_or("");
+            let k = swell(format!("dockw{k}"));
+            let px = (34.0 * (1.0 + 0.45 * k)).round() as i32;
             let drawn = match owner {
-                Owner::App(j) => app_icon(c, look, if apps()[*j].icon == "help" { "mark" } else { apps()[*j].icon }, 34, r.x + 5, r.y + 4, over),
+                Owner::App(j) => app_icon(c, look, if apps()[*j].icon == "help" { "mark" } else { apps()[*j].icon }, px, r.x + (r.w - px) / 2, r.y + 4 - (px - 34) - (k * 6.0) as i32, over),
                 Owner::Other(_) => false,
             };
             if !drawn {
@@ -1542,12 +1554,15 @@ pub fn icon_step(px: i32, up: bool) -> i32 {
     if up { ICON_SIZES[(i + 1).min(ICON_SIZES.len() - 1)] } else { ICON_SIZES[i.saturating_sub(1)] }
 }
 
-fn draw_desk_icons(c: &mut Canvas, look: &mut Look, live: bool, pointer: (i32, i32), px: i32) {
-    for (r, i) in desk_icons(c.w as i32, live, px) {
+fn draw_desk_icons(c: &mut Canvas, look: &mut Look, live: bool, pointer: (i32, i32), base: i32, springs: Option<&crate::spring::Springs>) {
+    for (r, i) in desk_icons(c.w as i32, live, base) {
         let over = r.contains(pointer.0, pointer.1);
+        // the water drop: up to 18 % bigger under the pointer, springing
+        let k = springs.map(|s| s.get(&format!("desk{i}"))).unwrap_or(0.0);
+        let px = (base as f32 * (1.0 + 0.18 * k)).round() as i32;
         // bare icons, no frame (the owner, 2026-12-02: "icon ไม่ต้องใส่กรอบมา"): a soft shadow
         // under them so they read on the grove, emerald when the pointer is on one
-        let tile = Rect::new(r.x + (r.w - px) / 2, r.y + 8, px, px);
+        let tile = Rect::new(r.x + (r.w - px) / 2, r.y + 8 - (px - base) / 2 - (k * 3.0) as i32, px, px);
         let d = &desk_list()[i];
         if !app_icon(c, look, d.icon, px, tile.x, tile.y, over) {
             let name = format!("{}-{px}", d.icon);
@@ -1561,7 +1576,7 @@ fn draw_desk_icons(c: &mut Canvas, look: &mut Look, live: bool, pointer: (i32, i
         }
         let t = fit(look, d.label, 12.0, false, (r.w - 4) as f32);
         let tw = look.width(&t, 12.0, false) as i32;
-        let (tx, ty) = (r.x + (r.w - tw) / 2, tile.bottom() + 17);
+        let (tx, ty) = (r.x + (r.w - tw) / 2, r.y + 8 + base + 17);
         text(c, look, &t, 12.0, tx + 1, ty + 1, (0, 10, 5), false);
         text(c, look, &t, 12.0, tx, ty, TEXT, false);
     }
