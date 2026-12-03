@@ -208,6 +208,32 @@ pub enum Part {
     Content,
 }
 
+/// How a window leaves (macOS's way, the owner, 2026-12-03: "ทำ animation แบบ mac os ... ตอนปิดหน้าต่าง"):
+/// where it is drawn and how clear, `t` from 0 (as it was) to 1 (gone). Closing: it shrinks to 85 %
+/// around its middle and fades. Minimizing: it flies into `to` (its dock tile), narrowing faster
+/// than it lowers, as the genie does, and fades only at the end.
+pub fn leaving(from: Rect, to: Option<Rect>, t: f32) -> (Rect, f32) {
+    let t = t.clamp(0.0, 1.0);
+    match to {
+        None => {
+            let e = 1.0 - (1.0 - t).powi(3);
+            let k = 1.0 - 0.15 * e;
+            let (w, h) = ((from.w as f32 * k) as i32, (from.h as f32 * k) as i32);
+            (Rect::new(from.x + (from.w - w) / 2, from.y + (from.h - h) / 2, w, h), 1.0 - e)
+        }
+        Some(d) => {
+            let ease = |x: f32| if x < 0.5 { 4.0 * x * x * x } else { 1.0 - (-2.0 * x + 2.0).powi(3) / 2.0 };
+            let (tw, th) = (ease(t.powf(0.7)), ease(t.powf(1.3)));
+            let lerp = |a: i32, b: i32, k: f32| a + ((b - a) as f32 * k) as i32;
+            let w = lerp(from.w, d.w, tw).max(1);
+            let h = lerp(from.h, d.h, th).max(1);
+            let cx = lerp(from.x + from.w / 2, d.x + d.w / 2, tw);
+            let bottom = lerp(from.bottom(), d.bottom(), th);
+            (Rect::new(cx - w / 2, bottom - h, w, h), if t < 0.75 { 1.0 } else { 1.0 - (t - 0.75) * 3.2 })
+        }
+    }
+}
+
 /// The frame around a window's content.
 pub fn frame(content: Rect) -> Rect {
     Rect::new(content.x, content.y - TITLE_H, content.w, content.h + TITLE_H)
@@ -399,6 +425,9 @@ pub struct Scene<'a> {
     pub pointer: (i32, i32),
     pub hover: Option<(usize, Part)>,
     pub toast: Option<&'a str>,
+    /// Windows on their way out (closing, or flying to the dock): the picture, its size, where it
+    /// is drawn now and how clear.
+    pub ghosts: Vec<(&'a [u32], usize, usize, Rect, f32)>,
     /// The sound's volume and whether it is muted; None: no sound output (nothing is drawn).
     pub volume: Option<(u8, bool)>,
     /// The machine's battery; None: none (a desktop computer), nothing is drawn.
@@ -662,6 +691,13 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
         if win.active {
             c.round(f, FRAME_R, |_, _, d| if d > -1.2 { rgba(52, 211, 153, 60) } else { 0 });
         }
+    }
+    // windows on their way out, over the others
+    for &(px, pw, ph, r, a) in &s.ghosts {
+        if a > 0.15 {
+            c.shadow(r, FRAME_R * (r.w as f32 / pw.max(1) as f32), 18.0, 6, 0.4 * a);
+        }
+        c.picture_scaled(px, pw, ph, r, a);
     }
     // the menu bar
     let mb = menubar(w);
@@ -1736,6 +1772,22 @@ mod tests {
         assert_eq!(SERVER_DESK_ICONS[3].cmd, "setup", "the installer last, hidden once installed");
         assert!(!apps_for(true).iter().any(|a| a.cmd.contains("libreoffice") || a.cmd == "firefox"), "no Desktop programs on the Server");
         assert_eq!(apps_for(false)[0].cmd, "firefox");
+    }
+
+    /// The animations' first and last steps: as the window was, and gone (or in its dock tile).
+    #[test]
+    fn windows_leave_as_on_a_mac() {
+        let w = Rect::new(100, 100, 400, 300);
+        assert_eq!(leaving(w, None, 0.0), (w, 1.0));
+        let (r, a) = leaving(w, None, 1.0);
+        assert_eq!((r.w, r.h, a), (340, 255, 0.0));
+        assert!((r.x + r.w / 2 - 300).abs() <= 1 && (r.y + r.h / 2 - 250).abs() <= 1, "around its middle: {r:?}");
+        let tile = Rect::new(600, 740, 48, 48);
+        assert_eq!(leaving(w, Some(tile), 0.0).0, w);
+        let (r, a) = leaving(w, Some(tile), 1.0);
+        assert_eq!((r, a <= 0.21), (tile, true));
+        let (mid, _) = leaving(w, Some(tile), 0.5);
+        assert!(mid.w < 400 && mid.h > 48, "narrowing before it lowers: {mid:?}");
     }
 
     /// The installer's person page: every field and button inside the window, and what is wrong

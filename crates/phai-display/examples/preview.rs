@@ -52,6 +52,7 @@ fn main() {
         drives: 1,
         login: None,
         toast: if with_menu { None } else { Some("ภาษาไทย (เกษมณี)") },
+        ghosts: vec![],
     };
     let page: Option<u8> = a.iter().find_map(|v| v.strip_prefix("setup").and_then(|n| n.parse().ok()));
     let setup = phai_display::shell::Setup {

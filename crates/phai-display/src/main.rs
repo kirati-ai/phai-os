@@ -189,6 +189,9 @@ mod desk {
         setup_run: Option<(std::sync::mpsc::Receiver<String>, Child)>,
         /// The person programs run as (None: root, as before there were accounts).
         person: Option<Account>,
+        /// Windows on their way out: their picture (and size), where they were, where they go (a
+        /// dock tile when minimized), when they started.
+        ghosts: Vec<Ghost>,
         /// The password window: what it asks, the command to run as root once it is right, how
         /// many tries were wrong, and no try before this moment (each wrong one waits longer).
         sudo: Sudo,
@@ -216,6 +219,20 @@ mod desk {
         /// Partitions already looked at (mounted, or left alone), until they are unplugged.
         drives_seen: Vec<String>,
     }
+
+    struct Ghost {
+        pic: Vec<u32>,
+        w: usize,
+        h: usize,
+        from: Rect,
+        to: Option<Rect>,
+        start: Instant,
+        last: Rect,
+    }
+
+    /// How long a window takes to leave: closing, minimizing.
+    const CLOSE_MS: u128 = 200;
+    const MINIMIZE_MS: u128 = 320;
 
     extern "C" {
         fn setgroups(n: usize, list: *const u32) -> i32;
@@ -366,6 +383,7 @@ mod desk {
             settings: Settings::parse(&std::fs::read_to_string(SETTINGS_FILE).unwrap_or_default()),
             setup_run: None,
             person: None,
+            ghosts: vec![],
             sudo: Sudo::default(),
             sudo_then: String::new(),
             sudo_fails: 0,
@@ -492,6 +510,7 @@ mod desk {
             }
             d.sync_windows();
             d.sound_answer();
+            d.animate();
             d.server_tick();
             d.tick();
             if (d.full || !d.damage.is_empty()) && d.last_draw.elapsed().as_millis() >= 14 {
@@ -1365,6 +1384,11 @@ mod desk {
                     }
                 }
                 let before = self.wins.len();
+                // a window its program closed shrinks away, as on a Mac
+                let going: Vec<usize> = (0..self.wins.len()).filter(|&i| self.wins[i].client == k && !tops.iter().any(|(t, _)| *t == self.wins[i].toplevel)).collect();
+                for i in going {
+                    self.ghost(i, None);
+                }
                 self.wins.retain(|w| w.client != k || tops.iter().any(|(t, _)| *t == w.toplevel));
                 changed |= before != self.wins.len();
                 // place a window when its first picture comes
@@ -1460,6 +1484,10 @@ mod desk {
             if self.selection.as_ref().is_some_and(|s| s.0 == k) {
                 self.selection = None;
             }
+            let going: Vec<usize> = (0..self.wins.len()).filter(|&i| self.wins[i].client == k).collect();
+            for i in going {
+                self.ghost(i, None);
+            }
             self.wins.retain(|w| w.client != k);
             if self.pointer_in.is_some_and(|p| p.0 == k) {
                 self.pointer_in = None;
@@ -1538,7 +1566,56 @@ mod desk {
             }
         }
 
+        /// A window's picture from the screen, flying from where it is to `to` (its dock tile) or
+        /// shrinking away when `to` is None.
+        fn ghost(&mut self, i: usize, to: Option<Rect>) {
+            if self.login.is_some() || self.wins[i].minimized || !self.wins[i].placed {
+                return;
+            }
+            let Some((r, _)) = self.content(&self.wins[i]) else { return };
+            let from = shell::outline(r, self.framed(&self.wins[i]));
+            let (pic, w, h) = self.canvas.snapshot(from, shell::FRAME_R);
+            if w == 0 || h == 0 {
+                return;
+            }
+            let from = Rect::new(from.x.max(0), from.y.max(0), w as i32, h as i32);
+            self.ghosts.push(Ghost { pic, w, h, from, to, start: Instant::now(), last: from });
+        }
+
+        /// The dock tile a window would fly into: its program's tile, or its own among the others.
+        fn dock_tile(&self, i: usize) -> Option<Rect> {
+            let listed = self.listed();
+            let owners: Vec<shell::Owner> = listed.iter().map(|&j| self.owner_of(j)).collect();
+            let extras = shell::extras(&owners);
+            let d = shell::dock(self.w(), self.h(), shell::dock_apps(), extras.len());
+            match self.owner_of(i) {
+                shell::Owner::App(a) if a < shell::dock_apps() => d.apps.get(a).copied(),
+                o => extras.iter().position(|x| *x == o).and_then(|k| d.wins.get(k).copied()),
+            }
+        }
+
+        /// Moves the animations on: the parts of the screen they cover are drawn again; finished
+        /// ones go.
+        fn animate(&mut self) {
+            if self.ghosts.is_empty() {
+                return;
+            }
+            let mut damage = self.damage;
+            for g in &mut self.ghosts {
+                let ms = if g.to.is_some() { MINIMIZE_MS } else { CLOSE_MS };
+                let t = g.start.elapsed().as_millis() as f32 / ms as f32;
+                let (r, _) = shell::leaving(g.from, g.to, t);
+                damage = damage.union(&g.last.grow(24)).union(&r.grow(24));
+                g.last = r;
+            }
+            self.ghosts.retain(|g| g.start.elapsed().as_millis() < if g.to.is_some() { MINIMIZE_MS } else { CLOSE_MS } + 20);
+            self.damage = damage;
+        }
+
         fn minimize(&mut self, i: usize) {
+            // macOS's genie: the window flies into its dock tile
+            let tile = self.dock_tile(i);
+            self.ghost(i, tile);
             self.wins[i].minimized = true;
             let top = self.wins.iter().rev().find(|w| !w.minimized && w.placed).map(|w| (w.client, w.toplevel));
             self.set_focus(top);
@@ -1578,6 +1655,7 @@ mod desk {
                     self.sudo_close();
                     return;
                 }
+                self.ghost(i, None);
                 self.wins.remove(i);
                 let top = self.wins.iter().rev().find(|w| !w.minimized && w.placed).map(|w| (w.client, w.toplevel));
                 self.focus = None;
@@ -2330,7 +2408,7 @@ mod desk {
             let geos: Vec<Option<(Rect, Rect)>> = self.wins.iter().map(|w| self.content(w)).collect();
             let layers: Vec<Vec<(u32, i32, i32, usize, usize, bool)>> = self.wins.iter().map(|w| self.layers(w)).collect();
             let framed: Vec<bool> = self.wins.iter().map(|w| self.framed(w)).collect();
-            let Desk { canvas, look, clients, wins, focus, menu, toast, kb, about, setup, settings, live, sudo, server, .. } = self;
+            let Desk { canvas, look, clients, wins, focus, menu, toast, kb, about, setup, settings, live, sudo, server, ghosts, .. } = self;
             let mut views = Vec::new();
             for &i in &shown {
                 let w = &wins[i];
@@ -2361,6 +2439,14 @@ mod desk {
                 pointer: (px, py),
                 hover,
                 toast: toast.as_ref().map(|t| t.0.as_str()),
+                ghosts: ghosts
+                    .iter()
+                    .map(|g| {
+                        let ms = if g.to.is_some() { MINIMIZE_MS } else { CLOSE_MS };
+                        let (r, a) = shell::leaving(g.from, g.to, g.start.elapsed().as_millis() as f32 / ms as f32);
+                        (&g.pic[..], g.w, g.h, r, a)
+                    })
+                    .collect(),
                 volume: self.volume,
                 battery: self.battery,
                 drives: self.drives.len(),

@@ -218,6 +218,45 @@ impl Canvas {
         }
     }
 
+    /// A picture drawn scaled into `dst` (each pixel from the nearest of the picture's) at
+    /// `alpha`: a window flying to the dock or fading as it closes.
+    pub fn picture_scaled(&mut self, pic: &[u32], pw: usize, ph: usize, dst: Rect, alpha: f32) {
+        if dst.w <= 0 || dst.h <= 0 || pw == 0 || ph == 0 || alpha <= 0.0 {
+            return;
+        }
+        let c = self.visible(dst);
+        let a = alpha.min(1.0);
+        for y in c.y..c.bottom() {
+            let sy = (((y - dst.y) as usize * ph) / dst.h as usize).min(ph - 1);
+            for x in c.x..c.right() {
+                let sx = (((x - dst.x) as usize * pw) / dst.w as usize).min(pw - 1);
+                let Some(&p) = pic.get(sy * pw + sx) else { continue };
+                let i = y as usize * self.w + x as usize;
+                self.px[i] = over(self.px[i], if a < 1.0 { scale(p, a) } else { p });
+            }
+        }
+    }
+
+    /// The pixels of `r` as they are now, the corners outside a rounded rect of `radius` made
+    /// clear: a window's picture, taken from the screen, for its animation.
+    pub fn snapshot(&self, r: Rect, radius: f32) -> (Vec<u32>, usize, usize) {
+        let c = self.full().intersect(&r);
+        let (w, h) = (c.w.max(0) as usize, c.h.max(0) as usize);
+        let mut out = vec![0u32; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                let (gx, gy) = (c.x + x as i32, c.y + y as i32);
+                let d = round_rect_distance(&r, radius, gx as f32 + 0.5, gy as f32 + 0.5);
+                let cov = (0.5 - d).clamp(0.0, 1.0);
+                if cov > 0.0 {
+                    let p = self.px[gy as usize * self.w + gx as usize] | 0xff00_0000;
+                    out[y * w + x] = if cov < 1.0 { scale(p, cov) } else { p };
+                }
+            }
+        }
+        (out, w, h)
+    }
+
     /// The water-drop glass: what is below seen through frost (`frosted`, the blurred wallpaper),
     /// darkened toward green-black, lit along the upper rim, `glow` of emerald inside.
     pub fn glass(&mut self, r: Rect, radius: f32, frosted: &[u32], dark: f32, glow: f32) {
