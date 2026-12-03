@@ -5,6 +5,7 @@
 pub mod account;
 pub mod bamboo;
 pub mod canvas;
+pub mod drives;
 pub mod shell;
 pub mod sound;
 

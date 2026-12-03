@@ -48,6 +48,7 @@ fn main() {
         hover: Some((1, Part::Close)),
         volume: Some((40, false)),
         battery: Some(phai_sys::Battery { percent: 76, charging: true, plugged: true }),
+        drives: 1,
         toast: if with_menu { None } else { Some("ภาษาไทย (เกษมณี)") },
     };
     let page: Option<u8> = a.iter().find_map(|v| v.strip_prefix("setup").and_then(|n| n.parse().ok()));

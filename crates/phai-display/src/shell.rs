@@ -221,10 +221,12 @@ pub struct MenuBar {
     /// The sound: a click mutes, the wheel over it changes the volume.
     pub sound: Rect,
     pub battery: Rect,
+    /// Take the plugged-in drives off safely.
+    pub drive: Rect,
 }
 
 pub fn menubar(w: i32) -> MenuBar {
-    MenuBar { bar: Rect::new(0, 0, w, MENUBAR_H), start: Rect::new(6, 2, 58, MENUBAR_H - 4), lang: Rect::new(w - 196, 4, 40, MENUBAR_H - 8), sound: Rect::new(w - 262, 4, 60, MENUBAR_H - 8), battery: Rect::new(w - 362, 4, 96, MENUBAR_H - 8) }
+    MenuBar { bar: Rect::new(0, 0, w, MENUBAR_H), start: Rect::new(6, 2, 58, MENUBAR_H - 4), lang: Rect::new(w - 196, 4, 40, MENUBAR_H - 8), sound: Rect::new(w - 262, 4, 60, MENUBAR_H - 8), battery: Rect::new(w - 362, 4, 96, MENUBAR_H - 8), drive: Rect::new(w - 394, 4, 28, MENUBAR_H - 8) }
 }
 
 /// The dock's places: the programs, then the open windows.
@@ -350,6 +352,8 @@ pub struct Scene<'a> {
     pub volume: Option<(u8, bool)>,
     /// The machine's battery; None: none (a desktop computer), nothing is drawn.
     pub battery: Option<phai_sys::Battery>,
+    /// Drives the person plugged in and Phai mounted (the menu bar shows a button to take them off).
+    pub drives: usize,
 }
 
 impl Look {
@@ -559,6 +563,10 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
     let lw = look.width(lang, 12.0, true) as i32;
     c.round(mb.lang, 6.0, |_, _, d| if d > -1.2 { rgba(150, 255, 200, 70) } else { rgba(52, 211, 153, 26) });
     text(c, look, lang, 12.0, mb.lang.x + (mb.lang.w - lw) / 2, 18, TEXT, true);
+    if s.drives > 0 {
+        c.round(mb.drive, 6.0, |_, _, d| if d > -1.2 { rgba(150, 255, 200, 70) } else { rgba(52, 211, 153, 26) });
+        icon(c, look, "disk-16", mb.drive.x + 6, 6, EMERALD);
+    }
     if let Some(b) = s.battery {
         let r = mb.battery;
         // the 16 px battery, its level filled inside: emerald, amber at 20 % or below

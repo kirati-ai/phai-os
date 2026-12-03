@@ -81,6 +81,7 @@ mod desk {
         Dock,
         Lang,
         Sound,
+        Drive,
         Bar,
         Win(usize, Part),
         Desktop,
@@ -194,6 +195,10 @@ mod desk {
         volume: Option<(u8, bool)>,
         volume_asked: Instant,
         battery: Option<phai_sys::Battery>,
+        /// Drives Phai mounted for the person: device, where, what they call it.
+        drives: Vec<(String, String, String)>,
+        /// Partitions already looked at (mounted, or left alone), until they are unplugged.
+        drives_seen: Vec<String>,
     }
 
     extern "C" {
@@ -334,6 +339,8 @@ mod desk {
             volume: None,
             volume_asked: Instant::now(),
             battery: phai_sys::read_battery(),
+            drives: vec![],
+            drives_seen: vec![],
         };
         d.scan_devices();
         // the live CD of the Desktop opens its installer by itself
@@ -427,6 +434,10 @@ mod desk {
                 d.scan_devices();
                 d.children.retain_mut(|c| !matches!(c.try_wait(), Ok(Some(_))));
                 last_scan = Instant::now();
+                // drives plugged in or pulled out (not on the live CD: the installer needs its disks)
+                if d.person.is_some() && !d.live {
+                    d.scan_drives();
+                }
                 // the battery, every 2 s (a few small files under /sys)
                 let b = phai_sys::read_battery();
                 if b != d.battery {
@@ -1372,6 +1383,9 @@ mod desk {
                 if mb.sound.contains(x, y) && self.volume.is_some() {
                     return Hit::Sound;
                 }
+                if mb.drive.contains(x, y) && !self.drives.is_empty() {
+                    return Hit::Drive;
+                }
                 return Hit::Bar;
             }
             let owners: Vec<shell::Owner> = self.listed().into_iter().map(|i| self.owner_of(i)).collect();
@@ -1510,6 +1524,88 @@ mod desk {
             self.volume_asked = Instant::now();
         }
 
+        /// New partitions on a disk the system does not run from: told by their first sectors
+        /// (drives.rs), mounted for the person under /media/NAME/LABEL, and shown in the file
+        /// manager. A partition that is gone is let go.
+        fn scan_drives(&mut self) {
+            use phai_display::drives;
+            let Some(a) = self.person.clone() else { return };
+            let parts = drives::partitions(&std::fs::read_to_string("/proc/partitions").unwrap_or_default());
+            let mounts = std::fs::read_to_string("/proc/mounts").unwrap_or_default();
+            // pulled out without "ถอด": let go of the mount, so nothing points at a missing disk
+            let gone: Vec<(String, String, String)> = self.drives.iter().filter(|(dev, _, _)| !parts.iter().any(|p| format!("/dev/{p}") == *dev)).cloned().collect();
+            for (dev, at, name) in gone {
+                let _ = std::process::Command::new("umount").args(["-l", &at]).status();
+                let _ = std::fs::remove_dir(&at);
+                self.drives.retain(|d| d.0 != dev);
+                self.toast(format!("ดึง {name} ออกแล้ว ครั้งหน้ากดปุ่มถอดบนแถบก่อนนะ"));
+                eprintln!("phai-display: {dev} pulled out while mounted at {at}");
+            }
+            self.drives_seen.retain(|p| parts.contains(p));
+            let system = drives::system_disks(&mounts, &std::fs::read_to_string("/proc/swaps").unwrap_or_default());
+            for p in parts {
+                if self.drives_seen.contains(&p) || system.contains(&drives::disk_of(&p)) {
+                    continue;
+                }
+                self.drives_seen.push(p.clone());
+                let dev = format!("/dev/{p}");
+                if drives::mounted_at(&mounts, &dev).is_some() {
+                    continue;
+                }
+                let mut head = vec![0u8; 2048];
+                let ok = std::fs::File::open(&dev).and_then(|mut f| std::io::Read::read_exact(&mut f, &mut head)).is_ok();
+                let Some((fs, label)) = ok.then(|| drives::identify(&head)).flatten() else { continue };
+                let name = drives::folder(&label, &dev);
+                let base = format!("/media/{}", a.name);
+                let _ = std::fs::create_dir_all(&base);
+                let _ = std::os::unix::fs::chown(&base, Some(a.uid), Some(a.gid));
+                let mut at = format!("{base}/{name}");
+                let mut n = 2;
+                while std::path::Path::new(&at).exists() && std::fs::read_dir(&at).map(|mut d| d.next().is_some()).unwrap_or(true) {
+                    at = format!("{base}/{name} {n}");
+                    n += 1;
+                }
+                let _ = std::fs::create_dir_all(&at);
+                let r = std::process::Command::new("mount").args(["-t", fs.kernel(), "-o", &fs.options(a.uid, a.gid), &dev, &at]).status();
+                if r.is_ok_and(|s| s.success()) {
+                    eprintln!("phai-display: {dev} ({}) mounted at {at}", fs.kernel());
+                    self.drives.push((dev, at.clone(), name.clone()));
+                    self.toast(format!("{name} พร้อมใช้แล้ว"));
+                    // shown at once in the file manager, as the person
+                    if let Ok(c) = self.command("thunar").arg(&at).spawn() {
+                        self.children.push(c);
+                    }
+                    self.full = true;
+                } else {
+                    eprintln!("phai-display: {dev} ({}) could not be mounted", fs.kernel());
+                    let _ = std::fs::remove_dir(&at);
+                }
+            }
+        }
+
+        /// "ถอด": every mounted drive written out and let go, so it may be pulled out.
+        fn eject(&mut self) {
+            let _ = std::process::Command::new("sync").status();
+            let mut left = vec![];
+            let mut names = vec![];
+            for (dev, at, name) in std::mem::take(&mut self.drives) {
+                if std::process::Command::new("umount").arg(&at).status().is_ok_and(|s| s.success()) {
+                    let _ = std::fs::remove_dir(&at);
+                    eprintln!("phai-display: {dev} taken off from {at}");
+                    names.push(name);
+                } else {
+                    left.push((dev, at, name));
+                }
+            }
+            if !left.is_empty() {
+                self.toast(format!("{} ยังมีโปรแกรมเปิดไฟล์อยู่ ปิดก่อนแล้วกดถอดอีกครั้ง", left[0].2));
+            } else if !names.is_empty() {
+                self.toast(format!("ถอด {} ได้อย่างปลอดภัยแล้ว", names.join(", ")));
+            }
+            self.drives = left;
+            self.full = true;
+        }
+
         fn wheel(&mut self, v: f64) {
             // the wheel over the sound in the menu bar: louder (up) or softer
             if matches!(self.hit(self.ptr.0 as i32, self.ptr.1 as i32), Hit::Sound) {
@@ -1610,6 +1706,7 @@ mod desk {
                 }
                 Hit::Lang => self.switch_language(),
                 Hit::Sound => self.sound(phai_display::sound::toggle_mute()),
+                Hit::Drive => self.eject(),
                 Hit::DockWin(k) => {
                     let owners: Vec<shell::Owner> = self.listed().into_iter().map(|i| self.owner_of(i)).collect();
                     if let Some(o) = shell::extras(&owners).get(k) {
@@ -1878,6 +1975,7 @@ mod desk {
                 toast: toast.as_ref().map(|t| t.0.as_str()),
                 volume: self.volume,
                 battery: self.battery,
+                drives: self.drives.len(),
             };
             canvas.clip = clip;
             shell::draw(canvas, look, &scene);
