@@ -55,7 +55,7 @@ impl Springs {
     /// Every spring not named in `on` heads back to rest.
     pub fn rest_all_but(&mut self, on: &[String]) {
         for (k, s) in self.all.iter_mut() {
-            if !on.contains(k) {
+            if !on.contains(k) && !k.starts_with('@') {
                 s.target = 0.0;
             }
         }
@@ -64,13 +64,20 @@ impl Springs {
     /// Moves them all on; true while any still moves. Springs at rest are dropped.
     pub fn step(&mut self, dt: f32) -> bool {
         let mut moving = false;
-        self.all.retain(|_, s| {
+        self.all.retain(|k, s| {
             s.step(dt);
             let still = s.settled();
             moving |= !still;
-            !(still && s.target == 0.0)
+            !(still && s.target == 0.0) || k.starts_with('@')
         });
         moving
+    }
+
+    /// Puts `key` at `pos` at once (a toast that just appeared starts above the screen).
+    pub fn set(&mut self, key: &str, pos: f32) {
+        let s = self.all.entry(key.to_string()).or_default();
+        s.pos = pos;
+        s.vel = 0.0;
     }
 
     /// Where `key` is now: 0 at rest; past 1 while it overshoots.

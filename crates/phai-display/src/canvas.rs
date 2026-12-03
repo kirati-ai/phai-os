@@ -243,26 +243,33 @@ impl Canvas {
     /// funnel, its bottom faster than its top, and is squeezed into the tile.
     pub fn genie(&mut self, pic: &[u32], pw: usize, ph: usize, from: Rect, to: Rect, t: f32) {
         let t = t.clamp(0.0, 1.0);
-        if pw == 0 || ph == 0 || t >= 1.0 || to.bottom() <= from.y {
+        if pw == 0 || ph == 0 || t >= 1.0 {
             return;
         }
+        // a tile above the window (a desktop icon, a menu row): the same pour, upward
+        let up = to.y + to.h / 2 < from.y + from.h / 2;
         let smooth = |x: f32| x * x * (3.0 - 2.0 * x);
         let a = smooth((t / 0.4).min(1.0));
         let b = smooth(((t - 0.4) / 0.6).clamp(0.0, 1.0));
-        let total = (to.bottom() - from.y) as f32;
+        let total = if up { from.bottom() - to.y } else { to.bottom() - from.y }.max(1) as f32;
         let hf = (from.h as f32 / total).min(1.0);
         let (top, bot) = (b, hf + b * (1.0 - hf));
         if bot - top <= 0.0005 {
             return;
         }
         let alpha = if t > 0.85 { (1.0 - t) / 0.15 } else { 1.0 };
-        let area = Rect::new(from.x.min(to.x), from.y, from.right().max(to.right()) - from.x.min(to.x), to.bottom() - from.y);
+        let (y0, y1) = if up { (to.y, from.bottom()) } else { (from.y, to.bottom()) };
+        let area = Rect::new(from.x.min(to.x), y0, from.right().max(to.right()) - from.x.min(to.x), y1 - y0);
         let c = self.visible(area);
         for y in c.y..c.bottom() {
-            let p = (y - from.y) as f32 / total;
-            let v = (p - top) / (bot - top);
+            // p runs from the window's far edge toward the tile
+            let p = if up { (from.bottom() - 1 - y) as f32 / total } else { (y - from.y) as f32 / total };
+            let mut v = (p - top) / (bot - top);
             if !(0.0..1.0).contains(&v) {
                 continue;
+            }
+            if up {
+                v = 1.0 - v;
             }
             let f = a * smooth(p.min(1.0));
             let l = from.x as f32 + (to.x - from.x) as f32 * f;

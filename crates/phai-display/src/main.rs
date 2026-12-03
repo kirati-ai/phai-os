@@ -198,6 +198,10 @@ mod desk {
         /// The water-drop springs and when they were last moved.
         springs: phai_display::spring::Springs,
         springs_at: Instant,
+        /// The button a program was last opened from, and when: its first window pours out of it.
+        launched_from: Option<(Rect, Instant)>,
+        /// The toast the springs last dropped in.
+        toast_seen: Option<String>,
         started_at: Instant,
         /// Windows on their way out: their picture (and size), where they were, where they go (a
         /// dock tile when minimized), when they started.
@@ -432,6 +436,8 @@ mod desk {
             ghosts: vec![],
             springs: Default::default(),
             springs_at: Instant::now(),
+            launched_from: None,
+            toast_seen: None,
             started_at: Instant::now(),
             sudo: Sudo::default(),
             sudo_then: String::new(),
@@ -1651,7 +1657,10 @@ mod desk {
         /// A window comes up out of its dock tile (opening, or back from the dock): its picture
         /// pours out, and the window shows when it has.
         fn come_out(&mut self, i: usize) {
-            let Some(to) = self.dock_tile(i) else { return };
+            // a window opened from a button pours out of that button (the owner: "ออกมาจากปุ่มที่
+            // คลิก"); otherwise from its dock tile
+            let clicked = self.launched_from.take().filter(|(_, t)| t.elapsed() < Duration::from_secs(20)).map(|(r, _)| r);
+            let Some(to) = clicked.or_else(|| self.dock_tile(i)) else { return };
             let Some((pic, w, h)) = self.wins[i].shot.clone() else { return };
             let Some((r, _)) = self.content(&self.wins[i]) else { return };
             let o = shell::outline(r, self.framed(&self.wins[i]));
@@ -1688,20 +1697,46 @@ mod desk {
                     Hit::Win(i, Part::Close) => vec![format!("light{}.0", self.shown().iter().position(|&s| s == i).unwrap_or(i))],
                     Hit::Win(i, Part::Maximize) => vec![format!("light{}.1", self.shown().iter().position(|&s| s == i).unwrap_or(i))],
                     Hit::Win(i, Part::Minimize) => vec![format!("light{}.2", self.shown().iter().position(|&s| s == i).unwrap_or(i))],
+                    Hit::Win(i, Part::Content) if self.wins[i].client == ABOUT => {
+                        // a button or a row of Phai's own windows
+                        let (x, y) = (self.ptr.0 as i32, self.ptr.1 as i32);
+                        let rects: Vec<Rect> = match (self.content(&self.wins[i]), self.wins[i].toplevel) {
+                            (Some((r, _)), SERVER_WIN) => shell::server_controls(r, &self.server).into_iter().map(|(b, _)| b).collect(),
+                            (Some((r, _)), SETUP_WIN) => shell::setup_controls(r, &self.setup).into_iter().map(|(b, _)| b).collect(),
+                            (Some((r, _)), SUDO_WIN) => shell::sudo_controls(r).into_iter().map(|(b, _)| b).collect(),
+                            _ => vec![],
+                        };
+                        rects.into_iter().filter(|b| b.contains(x, y)).map(shell::cap_key).collect()
+                    }
                     _ => vec![],
                 }
             };
+            // the server manager's pill follows the page; a toast drops in when it appears
+            self.springs.aim("@srvpage", self.server.page as f32);
+            match &self.toast {
+                Some((t, _)) if self.toast_seen.as_deref() != Some(t.as_str()) => {
+                    self.toast_seen = Some(t.clone());
+                    self.springs.set("@toast", 0.0);
+                    self.springs.aim("@toast", 1.0);
+                }
+                None => self.toast_seen = None,
+                _ => {}
+            }
             for k in &on {
                 self.springs.aim(k, 1.0);
             }
             self.springs.rest_all_but(&on);
             if self.springs.step(dt) || !on.is_empty() {
-                // the dock and the desktop icons' column, and every window's lights
+                // the dock and the desktop icons' column, every window's lights, Phai's own
+                // windows (their buttons), the toast
                 let (w, h) = (self.w(), self.h());
-                let mut d = self.damage.union(&Rect::new(0, h - BOTTOM - 200, w, BOTTOM + 200)).union(&Rect::new(0, MENUBAR_H, 140, h - MENUBAR_H));
+                let mut d = self.damage.union(&Rect::new(0, h - BOTTOM - 200, w, BOTTOM + 200)).union(&Rect::new(0, MENUBAR_H, 140, h - MENUBAR_H)).union(&Rect::new(0, 0, w, MENUBAR_H + 60));
                 for i in self.shown() {
                     if let Some((r, _)) = self.content(&self.wins[i]) {
                         d = d.union(&Rect::new(r.right() - 80, r.y - TITLE_H, 80, TITLE_H));
+                        if self.wins[i].client == ABOUT {
+                            d = d.union(&r.grow(8));
+                        }
                     }
                 }
                 self.damage = d;
@@ -1835,6 +1870,7 @@ mod desk {
                 let was_down = self.wins[i].minimized;
                 self.wins[i].minimized = false;
                 if was_down {
+                    self.launched_from = None;
                     self.come_out(i);
                 }
                 let k = key(self, i);
@@ -2249,6 +2285,13 @@ mod desk {
                     self.full = true;
                 }
                 Hit::MenuRow(i) => {
+                    if let Some((q, _)) = &self.menu {
+                        let found = shell::find(q);
+                        let m = shell::menu(found.len());
+                        if let Some(k) = found.iter().position(|&f| f == i) {
+                            self.launched_from = m.rows.get(k).map(|r| (*r, Instant::now()));
+                        }
+                    }
                     self.menu = None;
                     self.launch(shell::apps()[i].cmd);
                     self.full = true;
@@ -2256,10 +2299,17 @@ mod desk {
                 Hit::MenuPower => self.power(),
                 Hit::MenuPanel | Hit::Bar | Hit::Dock | Hit::Desktop => {}
                 Hit::DeskIcon(i) => {
+                    let px = self.settings.icon_px;
+                    if let Some((r, _)) = shell::desk_icons(self.w(), self.live, px).into_iter().find(|(_, k)| *k == i) {
+                        self.launched_from = Some((Rect::new(r.x + (r.w - px) / 2, r.y + 8, px, px), Instant::now()));
+                    }
                     self.launch(shell::desk_list()[i].cmd);
                     self.full = true;
                 }
                 Hit::DockApp(i) => {
+                    let owners: Vec<shell::Owner> = self.listed().into_iter().map(|j| self.owner_of(j)).collect();
+                    let d = shell::dock(self.w(), self.h(), shell::dock_apps(), shell::extras(&owners).len());
+                    self.launched_from = d.apps.get(i).map(|r| (*r, Instant::now()));
                     if !self.activate(&shell::Owner::App(i)) {
                         self.launch(shell::apps()[i].cmd);
                     }

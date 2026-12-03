@@ -575,8 +575,28 @@ fn icon(c: &mut Canvas, look: &Look, name: &str, x: i32, y: i32, color: (u8, u8,
     }
 }
 
-/// A capsule of glass with emerald light inside (the "สถานะ" button the owner chose).
+thread_local! {
+    /// The springs as they are for this frame, so every part of the drawing can swell.
+    static SWELL: std::cell::RefCell<std::collections::HashMap<String, f32>> = Default::default();
+}
+
+/// How far `key`'s spring has gone (0 at rest).
+pub fn sw(key: &str) -> f32 {
+    SWELL.with(|m| m.borrow().get(key).copied().unwrap_or(0.0))
+}
+
+/// The spring's name of a button at `r` (its place is its name: buttons do not move).
+pub fn cap_key(r: Rect) -> String {
+    format!("cap{}.{}", r.x, r.y)
+}
+
+/// A capsule button: water-drop glass with emerald light inside; under the pointer it swells,
+/// springing, and its light grows.
 fn capsule(c: &mut Canvas, look: &Look, r: Rect, lit: f32) {
+    let k = sw(&cap_key(r));
+    let g = (k * 4.0).round() as i32;
+    let r = Rect::new(r.x - g, r.y - g / 2, r.w + 2 * g, r.h + g);
+    let lit = (lit + 0.35 * k).min(1.3);
     c.glass(r, r.h as f32 / 2.0, &look.frosted, 0.45, 0.35 + lit * 0.6);
     if lit > 0.0 {
         let cy = r.bottom() as f32;
@@ -591,6 +611,7 @@ fn capsule(c: &mut Canvas, look: &Look, r: Rect, lit: f32) {
 
 /// Draws the whole scene (inside the canvas's clip).
 pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
+    SWELL.with(|m| *m.borrow_mut() = s.springs.map(|sp| sp.all.iter().map(|(k, v)| (k.clone(), v.pos)).collect()).unwrap_or_default());
     let (w, h) = (c.w as i32, c.h as i32);
     let wallpaper = std::mem::take(&mut look.wallpaper);
     c.copy_from(&wallpaper);
@@ -805,16 +826,29 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
         c.shadow(d.dock, 18.0, 18.0, 5, 0.45);
         c.glass(d.dock, 18.0, &look.frosted, 0.36, 0.2);
         let mut label: Option<(String, Rect)> = None;
-        // the water drop: the tile under the pointer swells to four times its size and lifts, springing (the owner: "พอง 2 เท่า", then "เพิ่มทุกอย่าง อีก 2 เท่า")
+        // the water drop: the tile under the pointer swells and lifts, springing
         let swell = |key: String| s.springs.map(|sp| sp.get(&key)).unwrap_or(0.0);
+        // balanced as a Mac's dock (the owner: "icon ตรง task bar มันใหญ่ไปมาก ขอสมดุลหน่อย"): the
+        // icon under the pointer 1.7 times, its neighbours 1.4 and 1.15, and the row parts to make
+        // room for them
+        let n = d.apps.len();
+        let ks: Vec<f32> = (0..n)
+            .map(|i| {
+                let at = |j: isize| if j >= 0 && (j as usize) < n { swell(format!("dock{j}")) } else { 0.0 };
+                let i = i as isize;
+                at(i) + 0.57 * (at(i - 1) + at(i + 1)) + 0.21 * (at(i - 2) + at(i + 2))
+            })
+            .collect();
+        let sizes: Vec<i32> = ks.iter().map(|k| (34.0 * (1.0 + 0.7 * k)).round() as i32).collect();
+        let extra: Vec<i32> = sizes.iter().map(|px| px - 34).collect();
         for (i, r) in d.apps.iter().enumerate() {
             let over = r.contains(s.pointer.0, s.pointer.1);
             let colour = if apps()[i].icon == "help" { "mark" } else { apps()[i].icon };
-            let k = swell(format!("dock{i}"));
-            let px = (34.0 * (1.0 + 3.0 * k)).round() as i32;
-            let (ix, iy) = (r.x + (r.w - px) / 2, r.y + 4 - (px - 34) - (k * 20.0) as i32);
+            let (k, px) = (ks[i], sizes[i]);
+            let shift = (extra[..i].iter().sum::<i32>() - extra[i + 1..].iter().sum::<i32>()) / 2;
+            let (ix, iy) = (r.x + (r.w - px) / 2 + shift, r.y + 4 - (px - 34) - (k.min(1.2) * 8.0) as i32);
             if !app_icon(c, look, colour, px, ix, iy, over) {
-                icon(c, look, apps()[i].icon, r.x + 10, r.y + 10 - (k * 8.0) as i32, if over { EMERALD } else { (215, 245, 228) });
+                icon(c, look, apps()[i].icon, r.x + 10, r.y + 10 - (k.min(1.2) * 8.0) as i32, if over { EMERALD } else { (215, 245, 228) });
             }
             dot(c, *r, &Owner::App(i));
             if over {
@@ -832,9 +866,9 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
             let active = dot(c, r, owner);
             let title = s.tasks.iter().find(|t| t.owner == *owner).map(|t| t.title).unwrap_or("");
             let k = swell(format!("dockw{k}"));
-            let px = (34.0 * (1.0 + 3.0 * k)).round() as i32;
+            let px = (34.0 * (1.0 + 0.7 * k)).round() as i32;
             let drawn = match owner {
-                Owner::App(j) => app_icon(c, look, if apps()[*j].icon == "help" { "mark" } else { apps()[*j].icon }, px, r.x + (r.w - px) / 2, r.y + 4 - (px - 34) - (k * 20.0) as i32, over),
+                Owner::App(j) => app_icon(c, look, if apps()[*j].icon == "help" { "mark" } else { apps()[*j].icon }, px, r.x + (r.w - px) / 2, r.y + 4 - (px - 34) - (k.min(1.2) * 8.0) as i32, over),
                 Owner::Other(_) => false,
             };
             if !drawn {
@@ -900,7 +934,9 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
     }
     if let Some(t) = s.toast {
         let tw = look.width(t, 13.0, true) as i32;
-        let r = Rect::new((w - tw) / 2 - 18, MENUBAR_H + 14, tw + 36, 30);
+        // dropping in from under the menu bar, springing
+        let k = if s.springs.is_some() { sw("@toast") } else { 1.0 };
+        let r = Rect::new((w - tw) / 2 - 18, MENUBAR_H + 14 - ((1.0 - k) * 44.0) as i32, tw + 36, 30);
         c.shadow(r, 15.0, 16.0, 5, 0.45);
         capsule(c, look, r, 0.7);
         text(c, look, t, 13.0, r.x + 18, r.y + 20, TEXT, true);
@@ -1158,8 +1194,15 @@ fn draw_server(c: &mut Canvas, look: &mut Look, r: Rect, s: &ServerView) {
     for (b, k) in &ctl {
         if let SrvCtl::Page(i) = k {
             let on = s.page == *i;
-            if on {
-                c.round(*b, 9.0, |_, _, _| rgba(52, 211, 153, 60));
+            let hk = sw(&cap_key(*b));
+            if hk > 0.01 && !on {
+                c.round(*b, 9.0, |_, _, _| rgba(150, 255, 200, (22.0 * hk.min(1.2)) as u8));
+            }
+            if *i == 0 {
+                // the pill slides to the page chosen, springing (rows are 44 apart)
+                let at = if sw("@srvpage") == 0.0 && s.page != 0 { s.page as f32 } else { sw("@srvpage") };
+                let pill = Rect::new(b.x, b.y + (at * 44.0).round() as i32, b.w, b.h);
+                c.round(pill, 9.0, |_, _, d| if d > -1.2 { rgba(52, 211, 153, 110) } else { rgba(52, 211, 153, 58) });
             }
             icon(c, look, &format!("{}-16", SERVER_PAGES[*i].1), b.x + 12, b.y + 11, if on { EMERALD } else { DIM });
             text(c, look, SERVER_PAGES[*i].0, 14.0, b.x + 38, b.y + 25, if on { TEXT } else { DIM }, on);
@@ -1904,6 +1947,16 @@ mod tests {
         let rows: Vec<usize> = (0..170).filter(|&y| row_width(&mid, y) > 0).collect();
         assert!(!rows.is_empty());
         assert!(row_width(&mid, *rows.last().unwrap()) < row_width(&mid, rows[0]), "narrower toward the tile");
+        // a tile above (a desktop icon): the same, upward
+        let (low, icon) = (Rect::new(20, 100, 40, 30), Rect::new(5, 5, 10, 10));
+        let mut up0 = Canvas::new(120, 170);
+        up0.genie(&pic, pw, ph, low, icon, 0.0);
+        assert_eq!(up0.px[115 * 120 + 40] & 0xff_ffff, 0x11_aa33, "the window itself");
+        let mut upm = Canvas::new(120, 170);
+        upm.genie(&pic, pw, ph, low, icon, 0.7);
+        let rows: Vec<usize> = (0..170).filter(|&y| row_width(&upm, y) > 0).collect();
+        assert!(rows[0] < 100, "it rises toward the icon: {rows:?}");
+        assert!(row_width(&upm, rows[0]) < row_width(&upm, *rows.last().unwrap()), "narrower toward the icon");
     }
 
     /// The installer's person page: every field and button inside the window, and what is wrong
