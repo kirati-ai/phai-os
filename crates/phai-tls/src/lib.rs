@@ -9,7 +9,8 @@
 //! the dates (cert.rs), and its CertificateVerify signature over the handshake (4.4.3).
 //! A CertificateRequest (mail servers send one) is answered with no certificate (4.4.2).
 //! KeyUpdate (4.6.3) both ways, so a connection may stay open for hours (IMAP IDLE); ALPN (RFC 7301).
-//! Not yet: session resumption and 0-RTT; HelloRetryRequest; client certificates of our own; revocation.
+//! HelloRetryRequest (4.1.4): a server that wants secp384r1, or a cookie, gets a second ClientHello.
+//! Not yet: session resumption and 0-RTT; client certificates of our own; revocation.
 
 pub mod cert;
 pub mod starttls;
@@ -86,6 +87,7 @@ pub const CHACHA20_POLY1305_SHA256: u16 = 0x1303;
 const SUITES: [u16; 3] = [AES_128_GCM_SHA256, AES_256_GCM_SHA384, CHACHA20_POLY1305_SHA256];
 const X25519_GROUP: u16 = 0x001d;
 const SECP256R1_GROUP: u16 = 0x0017;
+const SECP384R1_GROUP: u16 = 0x0018;
 
 /// The hash a cipher suite's key schedule runs on (B.4).
 pub fn suite_hash(suite: u16) -> Hash {
@@ -207,6 +209,12 @@ fn ext(out: &mut Vec<u8>, kind: u16, body: &[u8]) {
 /// The ClientHello (4.1.2) offering the three suites, X25519 and secp256r1 (a key share for each,
 /// so no server needs a HelloRetryRequest for them) and these signature schemes.
 pub fn client_hello(host: &str, random: &[u8; 32], session_id: &[u8; 32], share: &[u8; 32], p256_share: &[u8], alpn: &[&str]) -> Vec<u8> {
+    hello(host, random, session_id, &[(X25519_GROUP, &share[..]), (SECP256R1_GROUP, p256_share)], alpn, None)
+}
+
+/// A ClientHello with these key shares (group, public key) and, after a HelloRetryRequest, the
+/// server's cookie given back (4.2.2).
+pub fn hello(host: &str, random: &[u8; 32], session_id: &[u8; 32], shares: &[(u16, &[u8])], alpn: &[&str], cookie: Option<&[u8]>) -> Vec<u8> {
     let mut b = Vec::new();
     b.extend_from_slice(&[0x03, 0x03]);
     b.extend_from_slice(random);
@@ -227,7 +235,7 @@ pub fn client_hello(host: &str, random: &[u8; 32], session_id: &[u8; 32], share:
         sn.extend_from_slice(host.as_bytes());
         ext(&mut e, 0, &sn);
     }
-    ext(&mut e, 10, &[0, 4, 0x00, 0x1d, 0x00, 0x17]); // supported_groups: x25519, secp256r1
+    ext(&mut e, 10, &[0, 6, 0x00, 0x1d, 0x00, 0x17, 0x00, 0x18]); // supported_groups: x25519, secp256r1, secp384r1
     // signature_algorithms: ecdsa_secp256r1_sha256, rsa_pss_rsae_sha256, rsa_pkcs1_sha256, ed25519,
     // ecdsa_secp384r1_sha384, rsa_pss_rsae_sha384
     let sigs: [u16; 6] = [0x0403, 0x0804, 0x0401, 0x0807, 0x0503, 0x0805];
@@ -248,8 +256,11 @@ pub fn client_hello(host: &str, random: &[u8; 32], session_id: &[u8; 32], share:
         body.extend_from_slice(&list);
         ext(&mut e, 16, &body);
     }
+    if let Some(c) = cookie {
+        ext(&mut e, 44, c); // cookie: the server's own bytes, given back as they came
+    }
     let mut entries = Vec::new();
-    for (group, key) in [(X25519_GROUP, &share[..]), (SECP256R1_GROUP, p256_share)] {
+    for &(group, key) in shares {
         entries.extend_from_slice(&group.to_be_bytes());
         entries.extend_from_slice(&(key.len() as u16).to_be_bytes());
         entries.extend_from_slice(key);
@@ -324,58 +335,71 @@ impl<S: Read + Write> Tls<S> {
                 p256.secret(&h.finish())
             })
             .ok_or(Error::Protocol("no secp256r1 key".into()))?;
-        let ch = client_hello(host, &rnd, &sid, &share, &p256.public(&p256_secret), alpn);
+        let p256_public = p256.public(&p256_secret);
+        let ch = client_hello(host, &rnd, &sid, &share, &p256_public, alpn);
         t.write_record(22, &ch, 0x0301)?;
-        // ServerHello
-        let sh = t.handshake_message()?;
-        if sh[0] != 2 {
-            return proto("expected ServerHello");
-        }
-        let body = &sh[4..];
-        if body.len() < 38 || body[2..34] == HRR_RANDOM {
-            return proto("HelloRetryRequest is not supported yet");
-        }
-        let sid_len = body[34] as usize;
-        let mut p = 35 + sid_len;
-        let suite = u16::from_be_bytes([body[p], body[p + 1]]);
-        if !SUITES.contains(&suite) {
-            return proto("the server chose a cipher suite not offered");
-        }
-        p += 3;
-        let elen = u16::from_be_bytes([body[p], body[p + 1]]) as usize;
-        p += 2;
-        let mut server_share = None;
-        let mut version_ok = false;
-        let end = (p + elen).min(body.len());
-        while p + 4 <= end {
-            let kind = u16::from_be_bytes([body[p], body[p + 1]]);
-            let len = u16::from_be_bytes([body[p + 2], body[p + 3]]) as usize;
-            let d = &body[p + 4..(p + 4 + len).min(end)];
-            match kind {
-                43 => version_ok = d == [0x03, 0x04],
-                51 if d.len() >= 4 => {
-                    let (group, len) = (u16::from_be_bytes([d[0], d[1]]), u16::from_be_bytes([d[2], d[3]]) as usize);
-                    let key = &d[4..(4 + len).min(d.len())];
-                    server_share = match group {
-                        X25519_GROUP if key.len() == 32 => key.try_into().ok().map(|k: [u8; 32]| (group, x25519::x25519(&private, &k).to_vec())),
-                        SECP256R1_GROUP => p256.shared(&p256_secret, key).map(|x| (group, x)),
-                        _ => None,
-                    };
+        // ServerHello, or a HelloRetryRequest (4.1.4) asking for another key share or a cookie
+        let mut sh = t.handshake_message()?;
+        let mut info = server_hello(&sh)?;
+        // the messages before the second ServerHello, when there is a retry: the first ClientHello
+        // as its hash (message_hash, 4.4.1), the HelloRetryRequest, the second ClientHello
+        let mut before: Vec<Vec<u8>> = vec![ch.clone()];
+        let p384 = Curve::p384();
+        let mut p384_secret = None;
+        if info.retry {
+            let hh = suite_hash(info.suite);
+            let mut synthetic = vec![254, 0, 0, hh.len() as u8];
+            synthetic.extend_from_slice(&hh.digest(&ch));
+            let p384_public;
+            let shares: Vec<(u16, &[u8])> = match info.selected {
+                None => vec![(X25519_GROUP, &share[..]), (SECP256R1_GROUP, &p256_public[..])],
+                Some(SECP384R1_GROUP) => {
+                    // a P-384 key (48 bytes) from the same fresh random, as the P-256 one
+                    let k = (0u8..=255)
+                        .find_map(|i| {
+                            let mut h = phai_crypto::sha512::Sha512::new();
+                            h.update(&private);
+                            h.update(b"phai-tls secp384r1");
+                            h.update(&[i]);
+                            p384.secret(&h.finish()[..48])
+                        })
+                        .ok_or(Error::Protocol("no secp384r1 key".into()))?;
+                    p384_public = p384.public(&k);
+                    p384_secret = Some(k);
+                    vec![(SECP384R1_GROUP, &p384_public[..])]
                 }
-                _ => {}
+                // 4.1.4: a group not offered, or one whose share was already sent, is an error
+                Some(g) => return proto(&format!("HelloRetryRequest asks for group {g:04x}, which this client cannot or already sent")),
+            };
+            let ch2 = hello(host, &rnd, &sid, &shares, alpn, info.cookie.as_deref());
+            t.write_record(22, &ch2, 0x0303)?;
+            before = vec![synthetic, sh.clone(), ch2];
+            let first = info;
+            sh = t.handshake_message()?;
+            info = server_hello(&sh)?;
+            if info.retry {
+                return proto("a second HelloRetryRequest");
             }
-            p += 4 + len;
+            if info.suite != first.suite || first.selected.is_some_and(|g| info.share.as_ref().map(|s| s.0) != Some(g)) {
+                return proto("the ServerHello after a retry does not match the HelloRetryRequest");
+            }
         }
-        if !version_ok {
-            return proto("the server did not choose TLS 1.3");
-        }
-        let Some((group, shared)) = server_share else { return proto("no usable key share from the server (X25519 or secp256r1)") };
+        let suite = info.suite;
+        let server_share = info.share.as_ref().and_then(|(group, key)| match *group {
+            X25519_GROUP if key.len() == 32 => key[..].try_into().ok().map(|k: [u8; 32]| (*group, x25519::x25519(&private, &k).to_vec())),
+            SECP256R1_GROUP => p256.shared(&p256_secret, key).map(|x| (*group, x)),
+            SECP384R1_GROUP => p384_secret.as_ref().and_then(|s| p384.shared(s, key)).map(|x| (*group, x)),
+            _ => None,
+        });
+        let Some((group, shared)) = server_share else { return proto("no usable key share from the server (X25519, secp256r1 or secp384r1)") };
         t.suite = suite;
         t.group = group;
         // the transcript, over the suite's hash, now that it is known
         let h = suite_hash(suite);
         let mut transcript = Digest::new(h);
-        transcript.update(&ch);
+        for m in &before {
+            transcript.update(m);
+        }
         transcript.update(&sh);
         // the key schedule (7.1)
         let zeros = vec![0u8; h.len()];
@@ -608,6 +632,64 @@ impl<S: Read + Write> Tls<S> {
     }
 }
 
+/// What a ServerHello (or HelloRetryRequest) says.
+struct ServerHello {
+    retry: bool,
+    suite: u16,
+    /// The server's key share: group, public key (ServerHello).
+    share: Option<(u16, Vec<u8>)>,
+    /// The group a HelloRetryRequest asks for, and its cookie extension's body.
+    selected: Option<u16>,
+    cookie: Option<Vec<u8>>,
+}
+
+/// Reads a ServerHello message (4.1.3): TLS 1.3 and an offered suite, or it is refused.
+fn server_hello(m: &[u8]) -> Result<ServerHello, Error> {
+    if m.first() != Some(&2) {
+        return proto("expected ServerHello");
+    }
+    let body = &m[4..];
+    if body.len() < 38 {
+        return proto("a ServerHello too short");
+    }
+    let retry = body[2..34] == HRR_RANDOM;
+    let sid_len = body[34] as usize;
+    let mut p = 35 + sid_len;
+    if p + 5 > body.len() {
+        return proto("a ServerHello too short");
+    }
+    let suite = u16::from_be_bytes([body[p], body[p + 1]]);
+    if !SUITES.contains(&suite) {
+        return proto("the server chose a cipher suite not offered");
+    }
+    p += 3;
+    let elen = u16::from_be_bytes([body[p], body[p + 1]]) as usize;
+    p += 2;
+    let mut sh = ServerHello { retry, suite, share: None, selected: None, cookie: None };
+    let mut version_ok = false;
+    let end = (p + elen).min(body.len());
+    while p + 4 <= end {
+        let kind = u16::from_be_bytes([body[p], body[p + 1]]);
+        let len = u16::from_be_bytes([body[p + 2], body[p + 3]]) as usize;
+        let d = &body[p + 4..(p + 4 + len).min(end)];
+        match kind {
+            43 => version_ok = d == [0x03, 0x04],
+            51 if retry && d.len() == 2 => sh.selected = Some(u16::from_be_bytes([d[0], d[1]])),
+            51 if d.len() >= 4 => {
+                let (group, len) = (u16::from_be_bytes([d[0], d[1]]), u16::from_be_bytes([d[2], d[3]]) as usize);
+                sh.share = Some((group, d[4..(4 + len).min(d.len())].to_vec()));
+            }
+            44 if retry => sh.cookie = Some(d.to_vec()),
+            _ => {}
+        }
+        p += 4 + len;
+    }
+    if !version_ok {
+        return proto("the server did not choose TLS 1.3");
+    }
+    Ok(sh)
+}
+
 /// The random a HelloRetryRequest carries instead (4.1.3).
 const HRR_RANDOM: [u8; 32] = [0xCF, 0x21, 0xAD, 0x74, 0xE5, 0x9A, 0x61, 0x11, 0xBE, 0x1D, 0x8C, 0x02, 0x1E, 0x65, 0xB8, 0x91, 0xC2, 0xA2, 0x11, 0x16, 0x7A, 0xBB, 0x8C, 0x5E, 0x07, 0x9E, 0x09, 0xE2, 0xC8, 0xA8, 0x33, 0x9C];
 
@@ -724,13 +806,43 @@ mod tests {
         assert_eq!(u24(&ch[1..4]), ch.len() - 4);
         let s = hex(&ch);
         assert!(s.contains("0006130113021303"), "the three suites");
-        assert!(s.contains("000a00060004001d0017"), "x25519 and secp256r1");
+        assert!(s.contains("000a00080006001d00170018"), "x25519, secp256r1 and secp384r1");
         assert!(s.contains(&format!("0033006b 0069 001d0020{} 00170041{}", hex(&[3; 32]), hex(&key)).replace(' ', "")), "a key share for each");
         assert!(s.contains("002b00030203 04".replace(' ', "").as_str()), "TLS 1.3 offered");
         assert!(s.contains(&hex(b"example.com")), "the server's name");
         // RFC 7301 3.1: extension 16, a list of length-prefixed names
         assert!(s.contains(&format!("0010000e000c02{}08{}", hex(b"h2"), hex(b"http/1.1"))), "ALPN");
         assert!(!hex(&client_hello("example.com", &[1; 32], &[2; 32], &[3; 32], &key, &[])).contains(&hex(b"http/1.1")), "no ALPN when none is asked");
+    }
+
+    /// A HelloRetryRequest (RFC 8446 4.1.4, the layout of its 4.1.3) is read as one, with the group
+    /// it asks for and its cookie; the second ClientHello carries the cookie back.
+    #[test]
+    fn a_hello_retry_request() {
+        let mut body = vec![3, 3];
+        body.extend_from_slice(&HRR_RANDOM);
+        body.push(0);
+        body.extend_from_slice(&[0x13, 0x02, 0]);
+        let exts = [&[0u8, 43, 0, 2, 3, 4][..], &[0, 51, 0, 2, 0, 0x18], &[0, 44, 0, 5, 0, 3, 7, 8, 9]].concat();
+        body.extend_from_slice(&(exts.len() as u16).to_be_bytes());
+        body.extend_from_slice(&exts);
+        let mut m = vec![2, 0, 0, body.len() as u8];
+        m.extend_from_slice(&body);
+        let h = server_hello(&m).unwrap();
+        assert!(h.retry);
+        assert_eq!((h.suite, h.selected, h.cookie.clone()), (0x1302, Some(0x0018), Some(vec![0, 3, 7, 8, 9])));
+        let p384 = Curve::p384();
+        let key = p384.public(&p384.secret(&[5; 48]).unwrap());
+        let ch2 = hello("example.com", &[1; 32], &[2; 32], &[(0x0018, &key)], &[], h.cookie.as_deref());
+        let s = hex(&ch2);
+        assert!(s.contains("002c000500030708 09".replace(' ', "").as_str()), "the cookie given back");
+        assert!(s.contains(&format!("00330067 0065 00180061{}", hex(&key)).replace(' ', "")), "one share, for secp384r1");
+        // a ServerHello that is not TLS 1.3 is refused
+        let mut old = m.clone();
+        let n = old.len();
+        assert_eq!(old[n - 16], 4, "the version's last byte");
+        old[n - 16] = 3;
+        assert!(server_hello(&old).is_err());
     }
 
     #[test]
