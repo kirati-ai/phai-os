@@ -287,6 +287,18 @@ mod desk {
         }
     }
 
+    /// The disk Phai is installed on (a partition whose ext4 label is phai-root), if any.
+    fn installed_disk() -> Option<String> {
+        use phai_display::drives;
+        let parts = drives::partitions(&std::fs::read_to_string("/proc/partitions").unwrap_or_default());
+        parts.into_iter().find_map(|p| {
+            let mut head = vec![0u8; 2048];
+            std::fs::File::open(format!("/dev/{p}")).and_then(|mut f| std::io::Read::read_exact(&mut f, &mut head)).ok()?;
+            let (fs, label) = drives::identify(&head)?;
+            (fs == drives::Fs::Ext && label == phai_install::install::ROOT_LABEL).then(|| format!("/dev/{}", drives::disk_of(&p)))
+        })
+    }
+
     /// The person's runtime directory with the Wayland socket in it (a link to phai-display's,
     /// which they may now use and no one else but root).
     fn prepare_runtime(a: &Account, runtime: &str, sock: &str) {
@@ -1052,6 +1064,12 @@ mod desk {
                 if self.setup.disks.len() == 1 {
                     self.setup.chosen = Some(0);
                 }
+                // the CD left in after installing: Phai already on a disk (its root's label,
+                // read from the partition's own superblock)
+                if let Some(on) = installed_disk() {
+                    self.setup.installed_on = Some(on);
+                    self.setup.page = 5;
+                }
             }
             if !self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, SETUP_WIN)) {
                 let (x, y) = ((self.w() - SETUP_W) / 2, (self.h() - SETUP_H + MENUBAR_H) / 2);
@@ -1077,7 +1095,13 @@ mod desk {
                 Ctl::Field(i) => self.setup.field = i,
                 Ctl::Again => self.open_setup(),
                 Ctl::Restart => {
-                    let _ = std::process::Command::new("reboot").spawn();
+                    // the CD out first, so the machine starts from its disk and not the installer
+                    // again (found on the Server VM, 2026-12-03)
+                    let _ = std::process::Command::new("sh").args(["-c", "sync; umount -l /media/cdrom 2>/dev/null; eject /dev/sr0 2>/dev/null || eject /dev/cdrom 2>/dev/null; reboot"]).spawn();
+                }
+                Ctl::Reinstall => {
+                    self.setup.installed_on = None;
+                    self.setup.page = 0;
                 }
                 Ctl::Start => {
                     let (Some(i), true) = (self.setup.chosen, self.setup.agreed) else { return };
@@ -1095,7 +1119,8 @@ mod desk {
                     let hash = phai_crypto::shacrypt::sha512_crypt(self.setup.password.as_bytes(), salt.as_bytes(), None);
                     self.setup.forget_password();
                     let answers = format!(
-                        "# written by the installer window (phai-display)\ndisk = {disk}\nerase = yes\nhostname = phai-desktop\ntimezone = Asia/Bangkok\nuser = {}\nfull_name = {}\npassword = {hash}\n",
+                        "# written by the installer window (phai-display)\ndisk = {disk}\nerase = yes\nhostname = {}\ntimezone = Asia/Bangkok\nuser = {}\nfull_name = {}\npassword = {hash}\n",
+                        if shell::server() { "phai-server" } else { "phai-desktop" },
                         self.setup.login,
                         self.setup.full_name.trim()
                     );
@@ -2280,6 +2305,7 @@ mod desk {
                     (0, phai_input::KEY_SPACE) => Some(Ctl::Agree),
                     (0, phai_input::KEY_ENTER) => Some(Ctl::Next),
                     (2, phai_input::KEY_ENTER) => Some(Ctl::Restart),
+                    (5, phai_input::KEY_ENTER) => Some(Ctl::Restart),
                     (3, phai_input::KEY_ENTER) => Some(Ctl::Again),
                     _ => None,
                 };

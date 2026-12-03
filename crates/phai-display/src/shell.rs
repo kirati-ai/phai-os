@@ -893,8 +893,11 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
 /// The installer window (ด7), in the same glass: what it shows.
 #[derive(Debug, Clone, Default)]
 pub struct Setup {
-    /// 0 choose a disk, 4 the person, 1 installing, 2 done, 3 failed.
+    /// 0 choose a disk, 4 the person, 1 installing, 2 done, 3 failed, 5 Phai is already on a
+    /// disk (the CD left in after installing).
     pub page: u8,
+    /// The disk Phai is already installed on, when the CD finds one.
+    pub installed_on: Option<String>,
     /// (device, what a person reads).
     pub disks: Vec<(String, String)>,
     pub chosen: Option<usize>,
@@ -967,6 +970,8 @@ pub enum Ctl {
     Start,
     Restart,
     Again,
+    /// Phai is already installed: install again over it anyway.
+    Reinstall,
     /// From the disk to the person's page.
     Next,
     /// Back to the disk.
@@ -1310,6 +1315,7 @@ pub fn setup_controls(r: Rect, s: &Setup) -> Vec<(Rect, Ctl)> {
             v
         }
         2 => vec![(button, Ctl::Restart)],
+        5 => vec![(Rect::new(r.x + 20, r.bottom() - 54, 150, 34), Ctl::Reinstall), (button, Ctl::Restart)],
         3 => vec![(button, Ctl::Again)],
         _ => vec![],
     }
@@ -1438,6 +1444,21 @@ fn draw_setup(c: &mut Canvas, look: &mut Look, r: Rect, s: &Setup) {
             text(c, look, if server() { "เครื่องจะเปิดเข้า Phai Server จากดิสก์ได้เลย" } else { "เครื่องจะเปิดเข้า Phai Desktop จากดิสก์ได้เลย" }, 13.0, r.x + 28, r.y + 136, DIM, false);
             for (b, _) in &ctl {
                 button(c, look, *b, "เริ่มเครื่องใหม่", true);
+            }
+        }
+        5 => {
+            let name = if server() { "Phai Server" } else { "Phai Desktop" };
+            icon(c, look, "ok", r.x + 22, r.y + 20, EMERALD);
+            text(c, look, &format!("{name} ติดตั้งไว้แล้วในเครื่องนี้"), 20.0, r.x + 56, r.y + 40, TEXT, true);
+            let on = s.installed_on.clone().unwrap_or_default();
+            text(c, look, &format!("อยู่บนดิสก์ {on}"), 13.0, r.x + 56, r.y + 64, DIM, false);
+            text(c, look, "เอาแผ่นออก แล้วกดเริ่มเครื่องใหม่ เครื่องจะเปิดจากดิสก์", 15.0, r.x + 28, r.y + 120, TEXT, false);
+            text(c, look, "ถ้าตั้งใจติดตั้งใหม่ทับของเดิม กด ติดตั้งใหม่ทับ (ข้อมูลบนดิสก์จะหายหมด)", 13.0, r.x + 28, r.y + 148, (251, 205, 120), false);
+            for (b, k) in &ctl {
+                match k {
+                    Ctl::Reinstall => button(c, look, *b, "ติดตั้งใหม่ทับ", true),
+                    _ => button(c, look, *b, "เริ่มเครื่องใหม่", true),
+                }
             }
         }
         _ => {
@@ -1813,6 +1834,10 @@ mod tests {
         assert_eq!(s.person_problem(), None);
         s.forget_password();
         assert!(s.password.is_empty() && s.again.is_empty());
+        // Phai already on a disk: two buttons in the window
+        let five = setup_controls(r, &Setup { page: 5, ..Setup::default() });
+        assert_eq!(five.iter().map(|(_, k)| *k).collect::<Vec<_>>(), vec![Ctl::Reinstall, Ctl::Restart]);
+        assert!(five.iter().all(|(b, _)| b.x >= r.x && b.right() <= r.right() && b.bottom() <= r.bottom()));
         // the disk page now leads to the person's page
         assert!(setup_controls(r, &Setup::default()).iter().any(|(_, k)| *k == Ctl::Next));
     }

@@ -57,6 +57,7 @@ fn main() {
     let page: Option<u8> = a.iter().find_map(|v| v.strip_prefix("setup").and_then(|n| n.parse().ok()));
     let setup = phai_display::shell::Setup {
         page: page.unwrap_or(0),
+        installed_on: Some("/dev/sda".into()),
         disks: vec![("/dev/sda".into(), "/dev/sda · 21.5 GB · VBOX HARDDISK".into()), ("/dev/nvme0n1".into(), "/dev/nvme0n1 · 512 GB · Samsung SSD 980".into())],
         chosen: Some(0),
         agreed: true,
