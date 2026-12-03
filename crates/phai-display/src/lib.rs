@@ -7,6 +7,8 @@ pub mod bamboo;
 pub mod canvas;
 pub mod drives;
 pub mod server;
+pub mod server_manager;
+pub mod server_manager_ui;
 pub mod shell;
 pub mod sound;
 pub mod spring;

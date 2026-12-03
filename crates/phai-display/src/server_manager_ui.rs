@@ -1,0 +1,66 @@
+// Made by Phai Studio from server_manager.phf - do not change this file; change the form.
+// Everything here is written again on every save. A form for Phai OS (platform = "phai"):
+// phai-surface lays it out and draws it in water-drop glass.
+
+#![allow(dead_code)]
+
+use phai_surface::{Control, Form, Kind};
+
+/// The form as designed.
+pub static FORM: Form = Form {
+    name: "ServerManager",
+    title: "จัดการเซิร์ฟเวอร์",
+    size: [860, 540],
+    controls: &[
+        Control { kind: Kind::Button, id: "overview", text: "ภาพรวม", bounds: [10, 16, 200, 38], anchor: 3, class: "nav", image: "ok", font_size: 0, bold: false, on_click: "page_overview" },
+        Control { kind: Kind::Button, id: "perf", text: "ประสิทธิภาพ", bounds: [10, 60, 200, 38], anchor: 3, class: "nav", image: "memory", font_size: 0, bold: false, on_click: "page_perf" },
+        Control { kind: Kind::Button, id: "services", text: "เพิ่มบริการ", bounds: [10, 104, 200, 38], anchor: 3, class: "nav", image: "add", font_size: 0, bold: false, on_click: "page_services" },
+        Control { kind: Kind::Button, id: "network", text: "เครือข่าย", bounds: [10, 148, 200, 38], anchor: 3, class: "nav", image: "network", font_size: 0, bold: false, on_click: "page_network" },
+        Control { kind: Kind::Button, id: "name_time", text: "ชื่อเครื่องและเวลา", bounds: [10, 192, 200, 38], anchor: 3, class: "nav", image: "clock", font_size: 0, bold: false, on_click: "page_name_time" },
+        Control { kind: Kind::Button, id: "users", text: "ผู้ใช้และ SSH", bounds: [10, 236, 200, 38], anchor: 3, class: "nav", image: "user", font_size: 0, bold: false, on_click: "page_users" },
+        Control { kind: Kind::Button, id: "backup", text: "สำรองข้อมูล", bounds: [10, 280, 200, 38], anchor: 3, class: "nav", image: "backup", font_size: 0, bold: false, on_click: "page_backup" },
+        Control { kind: Kind::Button, id: "update", text: "อัปเดต", bounds: [10, 324, 200, 38], anchor: 3, class: "nav", image: "update", font_size: 0, bold: false, on_click: "page_update" },
+        Control { kind: Kind::Button, id: "power", text: "พลังงาน", bounds: [10, 368, 200, 38], anchor: 3, class: "nav", image: "power", font_size: 0, bold: false, on_click: "page_power" },
+        Control { kind: Kind::Panel, id: "divider", text: "", bounds: [220, 10, 1, 520], anchor: 11, class: "line", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "title", text: "ภาพรวม", bounds: [236, 17, 600, 36], anchor: 7, class: "heading", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Panel, id: "page", text: "", bounds: [236, 70, 600, 460], anchor: 15, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Button, id: "backup_now", text: "สำรองตอนนี้", bounds: [236, 480, 170, 38], anchor: 9, class: "primary", image: "", font_size: 0, bold: false, on_click: "backup_now" },
+        Control { kind: Kind::Button, id: "restart", text: "เริ่มเครื่องใหม่", bounds: [236, 140, 200, 42], anchor: 3, class: "primary", image: "restart", font_size: 0, bold: false, on_click: "restart" },
+        Control { kind: Kind::Button, id: "shutdown", text: "ปิดเครื่อง", bounds: [456, 140, 200, 42], anchor: 3, class: "", image: "power", font_size: 0, bold: false, on_click: "shutdown" },
+    ],
+};
+
+/// What its controls do: the method each click calls. Each does nothing until the program says.
+pub trait ServerManagerEvents {
+    fn page_overview(&mut self) {}
+    fn page_perf(&mut self) {}
+    fn page_services(&mut self) {}
+    fn page_network(&mut self) {}
+    fn page_name_time(&mut self) {}
+    fn page_users(&mut self) {}
+    fn page_backup(&mut self) {}
+    fn page_update(&mut self) {}
+    fn page_power(&mut self) {}
+    fn backup_now(&mut self) {}
+    fn restart(&mut self) {}
+    fn shutdown(&mut self) {}
+}
+
+/// Calls the method of the control clicked (from `FORM.hit`).
+pub fn clicked<E: ServerManagerEvents + ?Sized>(events: &mut E, c: &Control) {
+    match c.on_click {
+        "page_overview" => events.page_overview(),
+        "page_perf" => events.page_perf(),
+        "page_services" => events.page_services(),
+        "page_network" => events.page_network(),
+        "page_name_time" => events.page_name_time(),
+        "page_users" => events.page_users(),
+        "page_backup" => events.page_backup(),
+        "page_update" => events.page_update(),
+        "page_power" => events.page_power(),
+        "backup_now" => events.backup_now(),
+        "restart" => events.restart(),
+        "shutdown" => events.shutdown(),
+        _ => {}
+    }
+}

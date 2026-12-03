@@ -1706,13 +1706,17 @@ mod desk {
                             (Some((r, _)), SUDO_WIN) => shell::sudo_controls(r).into_iter().map(|(b, _)| b).collect(),
                             _ => vec![],
                         };
-                        rects.into_iter().filter(|b| b.contains(x, y)).map(shell::cap_key).collect()
+                        let mut keys: Vec<String> = rects.into_iter().filter(|b| b.contains(x, y)).map(shell::cap_key).collect();
+                        if let (Some((r, _)), SERVER_WIN) = (self.content(&self.wins[i]), self.wins[i].toplevel) {
+                            keys.extend(phai_display::server_manager_ui::FORM.hover_keys(shell::to_surface(r), &phai_display::server_manager::live(&self.server), x, y));
+                        }
+                        keys
                     }
                     _ => vec![],
                 }
             };
             // the server manager's pill follows the page; a toast drops in when it appears
-            self.springs.aim("@srvpage", self.server.page as f32);
+            phai_display::server_manager_ui::FORM.aim(&phai_display::server_manager::live(&self.server), &mut self.springs);
             match &self.toast {
                 Some((t, _)) if self.toast_seen.as_deref() != Some(t.as_str()) => {
                     self.toast_seen = Some(t.clone());
@@ -2347,7 +2351,10 @@ mod desk {
                         }
                         Part::Content if (key.0, key.1) == (ABOUT, SERVER_WIN) => {
                             if let Some((r, _)) = self.content(&self.wins[i]) {
-                                if let Some(&(_, k)) = shell::server_controls(r, &self.server).iter().find(|(b, _)| b.contains(x, y)) {
+                                // the form's (designed in Phai Studio), then what a page lists
+                                let k = phai_display::server_manager::click(shell::to_surface(r), &self.server, x, y)
+                                    .or_else(|| shell::server_controls(r, &self.server).iter().find(|(b, _)| b.contains(x, y)).map(|&(_, k)| k));
+                                if let Some(k) = k {
                                     self.server_click(k);
                                 }
                             }

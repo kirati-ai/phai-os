@@ -1107,16 +1107,12 @@ pub const SERVER_H: i32 = 540;
 
 /// Where จัดการเซิร์ฟเวอร์'s controls are, for window content `r`.
 pub fn server_controls(r: Rect, s: &ServerView) -> Vec<(Rect, SrvCtl)> {
-    let mut v: Vec<(Rect, SrvCtl)> = (0..SERVER_PAGES.len()).map(|i| (Rect::new(r.x + 10, r.y + 16 + i as i32 * 44, 200, 38), SrvCtl::Page(i))).collect();
+    // the pages' rows and the backup and power buttons are the form's (server_manager.phf, designed
+    // in Phai Studio); what each page lists stays here
+    let mut v: Vec<(Rect, SrvCtl)> = Vec::new();
     let (x, w) = (r.x + 236, r.w - 260);
-    match s.page {
-        2 => v.extend((0..SERVER_ROLES.len()).map(|i| (Rect::new(x + w - 120, r.y + 108 + i as i32 * 74, 110, 34), SrvCtl::Role(i)))),
-        6 => v.push((Rect::new(x, r.bottom() - 60, 170, 38), SrvCtl::BackupNow)),
-        8 => {
-            v.push((Rect::new(x, r.y + 140, 200, 42), SrvCtl::Restart));
-            v.push((Rect::new(x + 220, r.y + 140, 200, 42), SrvCtl::Shutdown));
-        }
-        _ => {}
+    if s.page == 2 {
+        v.extend((0..SERVER_ROLES.len()).map(|i| (Rect::new(x + w - 120, r.y + 108 + i as i32 * 74, 110, 34), SrvCtl::Role(i))));
     }
     v
 }
@@ -1189,30 +1185,51 @@ fn draw_perf(c: &mut Canvas, look: &mut Look, r: Rect, p: &crate::server::Perf) 
     }
 }
 
+/// phai-display's canvas, Thai text and icons, lent to a form from Phai Studio (phai-surface).
+pub struct Surface<'a> {
+    pub c: &'a mut Canvas,
+    pub look: &'a mut Look,
+}
+
+/// A rectangle as phai-surface has them.
+pub fn to_surface(r: Rect) -> phai_surface::Rect {
+    phai_surface::Rect::new(r.x, r.y, r.w, r.h)
+}
+
+fn from_surface(r: phai_surface::Rect) -> Rect {
+    Rect::new(r.x, r.y, r.w, r.h)
+}
+
+impl phai_surface::Painter for Surface<'_> {
+    fn fill(&mut self, r: phai_surface::Rect, color: u32) {
+        self.c.fill(from_surface(r), color);
+    }
+    fn round(&mut self, r: phai_surface::Rect, radius: f32, paint: &mut dyn FnMut(i32, i32, f32) -> u32) {
+        self.c.round(from_surface(r), radius, paint);
+    }
+    fn glass(&mut self, r: phai_surface::Rect, radius: f32, dark: f32, glow: f32) {
+        self.c.glass(from_surface(r), radius, &self.look.frosted, dark, glow);
+    }
+    fn text(&mut self, s: &str, size: f32, x: i32, baseline: i32, color: (u8, u8, u8), bold: bool) -> f32 {
+        text(self.c, self.look, s, size, x, baseline, color, bold)
+    }
+    fn width(&mut self, s: &str, size: f32, bold: bool) -> f32 {
+        self.look.width(s, size, bold)
+    }
+    fn icon(&mut self, name: &str, x: i32, y: i32, color: (u8, u8, u8)) {
+        icon(self.c, self.look, name, x, y, color);
+    }
+}
+
 fn draw_server(c: &mut Canvas, look: &mut Look, r: Rect, s: &ServerView) {
     c.round(Rect::new(r.x + 1, r.y, r.w - 2, r.h - 1), FRAME_R - 1.0, |_, _, _| rgba(8, 22, 15, 240));
-    // the pages, on the left
-    c.fill(Rect::new(r.x + 220, r.y + 10, 1, r.h - 20), rgba(150, 255, 200, 40));
+    // the form, designed in Phai Studio (server_manager.phf): the pages' rows with the sliding
+    // pill, the divider, the page's name, the backup and power buttons
+    let springs = SWELL.with(|m| phai_surface::Springs { all: m.borrow().iter().map(|(k, v)| (k.clone(), phai_surface::Spring { pos: *v, vel: 0.0, target: *v })).collect() });
+    let live = crate::server_manager::live(s);
+    phai_surface::draw(&mut Surface { c, look }, &crate::server_manager_ui::FORM, to_surface(r), &live, Some(&springs));
     let ctl = server_controls(r, s);
-    for (b, k) in &ctl {
-        if let SrvCtl::Page(i) = k {
-            let on = s.page == *i;
-            let hk = sw(&cap_key(*b));
-            if hk > 0.01 && !on {
-                c.round(*b, 9.0, |_, _, _| rgba(150, 255, 200, (22.0 * hk.min(1.2)) as u8));
-            }
-            if *i == 0 {
-                // the pill slides to the page chosen, springing (rows are 44 apart)
-                let at = if sw("@srvpage") == 0.0 && s.page != 0 { s.page as f32 } else { sw("@srvpage") };
-                let pill = Rect::new(b.x, b.y + (at * 44.0).round() as i32, b.w, b.h);
-                c.round(pill, 9.0, |_, _, d| if d > -1.2 { rgba(52, 211, 153, 110) } else { rgba(52, 211, 153, 58) });
-            }
-            icon(c, look, &format!("{}-16", SERVER_PAGES[*i].1), b.x + 12, b.y + 11, if on { EMERALD } else { DIM });
-            text(c, look, SERVER_PAGES[*i].0, 14.0, b.x + 38, b.y + 25, if on { TEXT } else { DIM }, on);
-        }
-    }
     let (x, w) = (r.x + 236, r.w - 260);
-    text(c, look, SERVER_PAGES[s.page.min(SERVER_PAGES.len() - 1)].0, 22.0, x, r.y + 44, TEXT, true);
     let d = &s.data;
     let rows = |c: &mut Canvas, look: &mut Look, y0: i32, rows: &[(String, String)]| {
         let mut y = y0;
@@ -1288,13 +1305,6 @@ fn draw_server(c: &mut Canvas, look: &mut Look, r: Rect, s: &ServerView) {
                 text(c, look, &t, 13.0, x + 26, y, TEXT, false);
                 y += 30;
             }
-            for (b, k) in &ctl {
-                if *k == SrvCtl::BackupNow {
-                    capsule(c, look, *b, 0.9);
-                    let lw = look.width("สำรองตอนนี้", 15.0, true) as i32;
-                    text(c, look, "สำรองตอนนี้", 15.0, b.x + (b.w - lw) / 2, b.y + 25, TEXT, true);
-                }
-            }
         }
         7 => {
             let v = if d.version.is_empty() { "-".to_string() } else { d.version.clone() };
@@ -1302,16 +1312,6 @@ fn draw_server(c: &mut Canvas, look: &mut Look, r: Rect, s: &ServerView) {
         }
         _ => {
             text(c, look, "งานที่เครื่องทำอยู่จะหยุด ถามรหัสผ่านเจ้าของเครื่องก่อนทุกครั้ง", 14.0, x, r.y + 100, DIM, false);
-            for (b, k) in &ctl {
-                let (label, lit) = match k {
-                    SrvCtl::Restart => ("เริ่มเครื่องใหม่", 0.7),
-                    SrvCtl::Shutdown => ("ปิดเครื่อง", 0.3),
-                    _ => continue,
-                };
-                capsule(c, look, *b, lit);
-                icon(c, look, if *k == SrvCtl::Restart { "restart-16" } else { "power-16" }, b.x + 18, b.y + 13, TEXT);
-                text(c, look, label, 15.0, b.x + 44, b.y + 27, TEXT, true);
-            }
         }
     }
     if !s.note.is_empty() {
