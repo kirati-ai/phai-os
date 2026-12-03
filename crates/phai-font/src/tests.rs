@@ -166,6 +166,30 @@ fn thai_words_break() {
     assert!(b.contains(&"ไผ่ฮึกเหิมมาก hello ".len()));
 }
 
+/// Everyday sentences break between their words (the dictionary of 2026-12-03, about 880 words).
+#[test]
+fn everyday_sentences_break_between_words() {
+    let w = Words::default();
+    let cut = |s: &str| -> Vec<String> {
+        let mut v = vec![];
+        let mut a = 0;
+        for b in w.breaks(s).into_iter().chain([s.len()]) {
+            v.push(s[a..b].to_string());
+            a = b;
+        }
+        v
+    };
+    for (s, want) in [
+        ("วันนี้อากาศดีมาก", vec!["วันนี้", "อากาศ", "ดี", "มาก"]),
+        ("ผมไปทำงานที่บริษัททุกวัน", vec!["ผม", "ไป", "ทำงาน", "ที่", "บริษัท", "ทุก", "วัน"]),
+        ("กรุณาใส่รหัสผ่านอีกครั้ง", vec!["กรุณา", "ใส่", "รหัสผ่าน", "อีก", "ครั้ง"]),
+        ("สำรองข้อมูลเสร็จแล้วครับ", vec!["สำรองข้อมูล", "เสร็จ", "แล้ว", "ครับ"]),
+        ("เปิดไฟล์จากแฟลชไดรฟ์", vec!["เปิด", "ไฟล์", "จาก", "แฟลชไดรฟ์"]),
+    ] {
+        assert_eq!(cut(s), want, "{s}");
+    }
+}
+
 #[test]
 fn layout_places_a_line() {
     let f = noto();
