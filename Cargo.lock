@@ -50,6 +50,7 @@ dependencies = [
  "phai-input",
  "phai-install",
  "phai-ipc",
+ "phai-surface",
  "phai-sys",
  "phai-wayland",
 ]
@@ -100,6 +101,10 @@ version = "0.1.0"
 [[package]]
 name = "phai-qr"
 version = "0.1.0"
+
+[[package]]
+name = "phai-surface"
+version = "0.2.21"
 
 [[package]]
 name = "phai-sys"
