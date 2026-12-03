@@ -38,7 +38,7 @@ pub struct App {
 /// The dock shows the first ones, the programs people use every day; the menu finds them all.
 pub const DOCK_APPS: usize = 9;
 
-pub const APPS: [App; 20] = [
+pub const APPS: [App; 21] = [
     App { th: "เว็บ", en: "Firefox", cmd: "firefox", icon: "web" },
     App { th: "เมล", en: "Thunderbird", cmd: "thunderbird", icon: "mail" },
     App { th: "ไฟล์", en: "Files", cmd: "thunar", icon: "files" },
@@ -56,6 +56,7 @@ pub const APPS: [App; 20] = [
     App { th: "ตารางคำนวณ", en: "LibreOffice Calc", cmd: "libreoffice --nologo --calc", icon: "sheet" },
     App { th: "งานนำเสนอ", en: "LibreOffice Impress", cmd: "libreoffice --nologo --impress", icon: "slides" },
     App { th: "เทอร์มินัลผู้ดูแล", en: "Admin terminal", cmd: "admin-terminal", icon: "terminal" },
+    App { th: "ล็อกหน้าจอ", en: "Lock screen (Win+L)", cmd: "lock", icon: "key" },
     App { th: "ติดตั้งลงเครื่อง", en: "Install", cmd: "setup", icon: "install" },
     App { th: "ดอกไม้", en: "Flower", cmd: "weston-flower", icon: "add" },
     App { th: "ควันเขียว", en: "Smoke", cmd: "weston-smoke", icon: "network" },
@@ -354,6 +355,57 @@ pub struct Scene<'a> {
     pub battery: Option<phai_sys::Battery>,
     /// Drives the person plugged in and Phai mounted (the menu bar shows a button to take them off).
     pub drives: usize,
+    /// The login page (at boot) or the lock screen: drawn alone over the wallpaper.
+    pub login: Option<&'a Login>,
+}
+
+/// The login page and the lock screen (docs/blueprint.md: phai-shell's "หน้า login ... ล็อกจอ"):
+/// whose machine, what they typed (in memory only until it is checked), what is wrong.
+#[derive(Debug, Clone, Default)]
+pub struct Login {
+    pub who: String,
+    pub password: String,
+    pub note: String,
+    /// true: the screen was locked (not the first login of this boot).
+    pub locked: bool,
+}
+
+/// Where the login card is on a `w` x `h` screen, and its password field.
+pub fn login_card(w: i32, h: i32) -> (Rect, Rect) {
+    let card = Rect::new((w - 420) / 2, (h - 250) / 2 + 40, 420, 250);
+    (card, Rect::new(card.x + 40, card.y + 132, card.w - 80, 36))
+}
+
+fn draw_login(c: &mut Canvas, look: &mut Look, w: i32, h: i32, l: &Login, when: &When, thai: bool) {
+    // the time large above, as a phone's lock screen
+    let time = format!("{:02}:{:02}", when.hour, when.minute);
+    let tw = look.width(&time, 64.0, true) as i32;
+    text(c, look, &time, 64.0, (w - tw) / 2, h / 2 - 150, TEXT, true);
+    let date = format!("วัน{} {} {} {}", DAYS[when.weekday], when.day, MONTHS[when.month], when.year_be);
+    let dw = look.width(&date, 18.0, false) as i32;
+    text(c, look, &date, 18.0, (w - dw) / 2, h / 2 - 115, DIM, false);
+    let (card, field) = login_card(w, h);
+    c.shadow(card, 18.0, 26.0, 10, 0.5);
+    c.glass(card, 18.0, &look.frosted, 0.5, 0.25);
+    icon(c, look, "user", card.x + (card.w - 24) / 2, card.y + 26, EMERALD);
+    let nw = look.width(&l.who, 20.0, true) as i32;
+    text(c, look, &l.who, 20.0, card.x + (card.w - nw) / 2, card.y + 80, TEXT, true);
+    let hint = if l.locked { "ล็อกอยู่ ใส่รหัสผ่านเพื่อกลับไปทำงานต่อ" } else { "ใส่รหัสผ่านเพื่อเข้าใช้" };
+    let hw = look.width(hint, 13.0, false) as i32;
+    text(c, look, hint, 13.0, card.x + (card.w - hw) / 2, card.y + 108, DIM, false);
+    c.round(field, 10.0, |_, _, d| if d > -1.4 { rgba(52, 211, 153, 220) } else { rgba(0, 0, 0, 120) });
+    let n = (l.password.chars().count() as i32).min((field.w - 30) / 12);
+    for k in 0..n {
+        c.round(Rect::new(field.x + 14 + k * 12, field.y + 14, 8, 8), 4.0, |_, _, _| rgba(232, 255, 243, 235));
+    }
+    c.fill(Rect::new(field.x + 16 + n * 12, field.y + 9, 2, 19), rgba(52, 211, 153, 255));
+    // the language being typed, inside the field on the right
+    let lang = if thai { "ไทย" } else { "EN" };
+    let lw = look.width(lang, 12.0, true) as i32;
+    text(c, look, lang, 12.0, field.right() - lw - 14, field.y + 23, DIM, true);
+    let (note, col) = if l.note.is_empty() { ("กด Enter เพื่อเข้าใช้ · ~ สลับไทย/อังกฤษ".to_string(), (110, 160, 135)) } else { (l.note.clone(), (250, 170, 160)) };
+    let ow = look.width(&note, 13.0, false) as i32;
+    text(c, look, &note, 13.0, card.x + (card.w - ow) / 2, field.bottom() + 30, col, false);
 }
 
 impl Look {
@@ -456,6 +508,11 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
     let wallpaper = std::mem::take(&mut look.wallpaper);
     c.copy_from(&wallpaper);
     look.wallpaper = wallpaper;
+    if let Some(l) = s.login {
+        // nothing of the desktop shows, not a window, not a name in the menu bar
+        draw_login(c, look, w, h, l, &s.when, s.thai);
+        return;
+    }
     draw_desk_icons(c, look, s.live, s.pointer, s.icon_px);
     // windows, bottom to top
     for (i, win) in s.windows.iter().enumerate() {
@@ -1270,7 +1327,8 @@ mod tests {
     fn search_finds_thai_and_english() {
         assert_eq!(find("เว็บ"), vec![0]);
         assert_eq!(find("thunder"), vec![1]);
-        assert_eq!(find("คลิก"), vec![19]);
+        assert_eq!(find("คลิก"), vec![20]);
+        assert_eq!(find("ล็อก"), vec![15]);
         assert_eq!(find("ผู้ดูแล"), vec![14]);
         // each kind of document opens straight away (tdf#157375)
         assert_eq!(find("office"), vec![3, 12, 13]);

@@ -94,6 +94,8 @@ mod desk {
     const SETTINGS_WIN: u32 = 3;
     /// The owner's password before something runs as root.
     const SUDO_WIN: u32 = 4;
+    /// The L key (Linux input-event-codes.h), for Win+L.
+    const KEY_L: u16 = 38;
     /// Where the settings window keeps what a person chose.
     const SETTINGS_FILE: &str = "/etc/phai/desktop.conf";
 
@@ -191,6 +193,11 @@ mod desk {
         sudo_then: String,
         sudo_fails: u32,
         sudo_after: Instant,
+        /// The login page or the lock screen while Some; the person's session starts at the first
+        /// right password of the boot.
+        login: Option<shell::Login>,
+        session_started: bool,
+        focus_before_lock: Option<Key>,
         /// The sound output's volume (wpctl), asked now and then.
         volume: Option<(u8, bool)>,
         volume_asked: Instant,
@@ -353,6 +360,9 @@ mod desk {
             sudo_then: String::new(),
             sudo_fails: 0,
             sudo_after: Instant::now(),
+            login: None,
+            session_started: false,
+            focus_before_lock: None,
             volume: None,
             volume_asked: Instant::now(),
             battery: phai_sys::read_battery(),
@@ -369,7 +379,16 @@ mod desk {
             Some(a) => {
                 prepare_runtime(a, &d.runtime, &sock);
                 eprintln!("phai-display: programs run as {} ({})", a.name, a.uid);
-                d.start_session();
+                // a person with a password logs in first (blueprint: "รีบูต login แล้ว..."); the live
+                // CD's person has none
+                let shadow = std::fs::read_to_string("/etc/shadow").unwrap_or_default();
+                if !live && account::shadow_hash(&shadow, &a.name).is_some() {
+                    d.login = Some(shell::Login { who: a.full_name.clone(), ..Default::default() });
+                    eprintln!("phai-display: the login page");
+                } else {
+                    d.start_session();
+                    d.session_started = true;
+                }
             }
             None => eprintln!("phai-display: no person named in {}: programs run as root", account::DESKTOP_USER),
         }
@@ -379,6 +398,7 @@ mod desk {
         if live && std::fs::read_to_string("/etc/phai-release").unwrap_or_default().contains("VARIANT_ID=desktop") {
             d.open_setup();
         }
+        // programs asked for on the command line start after the login (launch waits on it)
         for p in run {
             d.launch(&p);
         }
@@ -501,7 +521,92 @@ mod desk {
             }
         }
 
+        /// The screen locked: windows hidden, nothing reaches them until the password.
+        fn lock(&mut self) {
+            if self.login.is_some() || self.live {
+                return;
+            }
+            let Some(a) = &self.person else { return };
+            let shadow = std::fs::read_to_string("/etc/shadow").unwrap_or_default();
+            if account::shadow_hash(&shadow, &a.name).is_none() {
+                self.toast("บัญชีนี้ไม่มีรหัสผ่าน จึงล็อกไม่ได้".into());
+                return;
+            }
+            self.login = Some(shell::Login { who: a.full_name.clone(), locked: true, ..Default::default() });
+            self.menu = None;
+            // the program in front lets go of the keyboard
+            let keep = self.focus;
+            self.set_focus(None);
+            self.focus_before_lock = keep;
+            eprintln!("phai-display: locked");
+            self.full = true;
+        }
+
+        /// Typing on the login page: Thai or English (Grave switches), Enter checks.
+        fn login_key(&mut self, press: Option<Press>) {
+            let Some(l) = self.login.as_mut() else { return };
+            match press {
+                Some(Press::Char(c)) if !c.is_control() && l.password.chars().count() < 128 => {
+                    l.password.push(c);
+                    l.note.clear();
+                }
+                Some(Press::Key(phai_input::KEY_BACKSPACE)) => {
+                    let stops = phai_font::shape::caret_stops(&l.password);
+                    let cut = stops.iter().rev().nth(1).copied().unwrap_or(0);
+                    l.password.truncate(cut);
+                }
+                Some(Press::Key(phai_input::KEY_ESC)) => l.password.clear(),
+                Some(Press::Key(phai_input::KEY_ENTER)) => self.login_try(),
+                _ => {}
+            }
+            self.full = true;
+        }
+
+        fn login_try(&mut self) {
+            let Some(a) = self.person.clone() else { return };
+            if Instant::now() < self.sudo_after {
+                if let Some(l) = self.login.as_mut() {
+                    l.note = "รอสักครู่ แล้วลองใหม่".into();
+                }
+                return;
+            }
+            let shadow = std::fs::read_to_string("/etc/shadow").unwrap_or_default();
+            let typed = self.login.as_mut().map(|l| std::mem::take(&mut l.password)).unwrap_or_default();
+            let ok = account::shadow_hash(&shadow, &a.name).is_some_and(|h| phai_crypto::shacrypt::verify(typed.as_bytes(), h));
+            if !ok {
+                self.sudo_fails += 1;
+                self.sudo_after = Instant::now() + Duration::from_secs(u64::from(self.sudo_fails.min(30)));
+                if let Some(l) = self.login.as_mut() {
+                    l.note = "รหัสผ่านไม่ถูกต้อง".into();
+                }
+                eprintln!("phai-display: a wrong password at the login ({} in a row)", self.sudo_fails);
+                return;
+            }
+            self.sudo_fails = 0;
+            self.login = None;
+            eprintln!("phai-display: logged in");
+            if !self.session_started {
+                self.session_started = true;
+                self.start_session();
+            }
+            let back = self.focus_before_lock.take();
+            if let Some(k) = back.filter(|k| self.index(*k).is_some()) {
+                self.set_focus(Some(k));
+            } else {
+                let top = self.wins.iter().rev().find(|w| !w.minimized && w.placed).map(|w| (w.client, w.toplevel));
+                self.set_focus(top);
+            }
+            self.full = true;
+        }
+
         fn launch(&mut self, cmd: &str) {
+            if cmd == "lock" {
+                self.lock();
+                return;
+            }
+            if self.login.is_some() {
+                return;
+            }
             if cmd == "settings" {
                 self.open_settings();
                 return;
@@ -1469,6 +1574,10 @@ mod desk {
             if (x, y) != self.drawn_ptr {
                 self.damage = self.damage.union(&shell::pointer_rect(self.drawn_ptr.0, self.drawn_ptr.1)).union(&shell::pointer_rect(x, y));
             }
+            if self.login.is_some() {
+                // the pointer moves on the login page, and no window under it hears of it
+                return;
+            }
             match self.drag {
                 Some(Drag::Move { key, dx, dy }) => {
                     if let Some(i) = self.index(key) {
@@ -1625,6 +1734,9 @@ mod desk {
         }
 
         fn wheel(&mut self, v: f64) {
+            if self.login.is_some() {
+                return;
+            }
             // the wheel over the sound in the menu bar: louder (up) or softer
             if matches!(self.hit(self.ptr.0 as i32, self.ptr.1 as i32), Hit::Sound) {
                 self.sound(phai_display::sound::louder(v < 0.0));
@@ -1649,6 +1761,10 @@ mod desk {
         }
 
         fn button(&mut self, code: u16, pressed: bool) {
+            if self.login.is_some() {
+                // nothing under the login page may be clicked
+                return;
+            }
             let (x, y) = (self.ptr.0 as i32, self.ptr.1 as i32);
             if !pressed {
                 if self.drag.take().is_some() {
@@ -1819,6 +1935,23 @@ mod desk {
             // the way out: Ctrl+Alt+Backspace
             if pressed && code == phai_input::KEY_BACKSPACE && self.kb.ctrl && self.kb.alt {
                 self.quit = true;
+                return;
+            }
+            if self.login.is_some() {
+                let press = if value == 2 { self.kb.key(code, true) } else { self.kb.key(code, pressed) };
+                if let Some(Press::Switch(_)) = press {
+                    self.language_changed();
+                    return;
+                }
+                if pressed {
+                    self.login_key(press);
+                }
+                return;
+            }
+            // Win+L: lock the screen
+            if value == 1 && code == KEY_L && self.kb.meta {
+                self.menu = None;
+                self.lock();
                 return;
             }
             if value == 1 && code == phai_input::KEY_LEFTMETA {
@@ -1994,6 +2127,7 @@ mod desk {
                 volume: self.volume,
                 battery: self.battery,
                 drives: self.drives.len(),
+                login: self.login.as_ref(),
             };
             canvas.clip = clip;
             shell::draw(canvas, look, &scene);

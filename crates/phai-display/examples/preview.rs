@@ -49,6 +49,7 @@ fn main() {
         volume: Some((40, false)),
         battery: Some(phai_sys::Battery { percent: 76, charging: true, plugged: true }),
         drives: 1,
+        login: None,
         toast: if with_menu { None } else { Some("ภาษาไทย (เกษมณี)") },
     };
     let page: Option<u8> = a.iter().find_map(|v| v.strip_prefix("setup").and_then(|n| n.parse().ok()));
@@ -69,6 +70,10 @@ fn main() {
         note: "รหัสผ่านสองช่องไม่ตรงกัน".into(),
     };
     let mut scene = scene;
+    let login = phai_display::shell::Login { who: "รุ่ง กิตติคุณ".into(), password: "ไผ่ไผ่".into(), note: String::new(), locked: a.iter().any(|v| v == "lock") };
+    if a.iter().any(|v| v == "login" || v == "lock") {
+        scene.login = Some(&login);
+    }
     let sudo = phai_display::shell::Sudo { who: "รุ่ง กิตติคุณ".into(), what: "เทอร์มินัลผู้ดูแล".into(), password: "ไผ่ไผ่".into(), note: "รหัสผ่านไม่ถูกต้อง".into() };
     if a.iter().any(|v| v == "sudo") {
         let (sw, sh) = (phai_display::shell::SUDO_W, phai_display::shell::SUDO_H);

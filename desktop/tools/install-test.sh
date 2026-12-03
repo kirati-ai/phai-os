@@ -98,4 +98,9 @@ for t in 40 80 120; do
 	"$VB" controlvm "$VM" setvideomodehint 1280 800 32 > /dev/null 2>&1 || true
 	shot "disk-${t}s"
 done
+echo ">>> Logging in as the person (the login page: the test password, Enter)"
+type "phai-test"
+key 1c 9c
+sleep 8
+shot "disk-logged-in"
 echo ">>> Done; power the VM off with: \"$VB\" controlvm $VM poweroff"
