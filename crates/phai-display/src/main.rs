@@ -452,7 +452,9 @@ mod desk {
                 // and no download prompts for Mono or Gecko
                 let graphics = if self.settings.wine_wayland { "wayland" } else { "x11" };
                 let script = format!("wine reg add 'HKCU\\Software\\Wine\\Drivers' /v Graphics /d {graphics} /f >/dev/null 2>&1; exec {cmd}");
-                match self.command("sh").args(["-c", &script]).env("WINEDLLOVERRIDES", "mscoree,mshtml=").env("WINEDEBUG", "-all").spawn() {
+                // no LANG: Wine's own menus in Thai come out as boxes (its fonts have no Thai), so they
+                // stay English; Thai inside programs is drawn by Noto Thai (60-phai.conf)
+                match self.command("sh").args(["-c", &script]).env("WINEDLLOVERRIDES", "mscoree,mshtml=").env("WINEDEBUG", "-all").env_remove("LANG").spawn() {
                     Ok(c) => self.children.push(c),
                     Err(e) => eprintln!("phai-display: {cmd}: {e}"),
                 }
