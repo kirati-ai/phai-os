@@ -823,10 +823,6 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
             }
             front
         };
-        c.shadow(d.dock, 18.0, 18.0, 5, 0.45);
-        c.glass(d.dock, 18.0, &look.frosted, 0.36, 0.2);
-        let mut label: Option<(String, Rect)> = None;
-        // the water drop: the tile under the pointer swells and lifts, springing
         let swell = |key: String| s.springs.map(|sp| sp.get(&key)).unwrap_or(0.0);
         // balanced as a Mac's dock (the owner: "icon ตรง task bar มันใหญ่ไปมาก ขอสมดุลหน่อย"): the
         // icon under the pointer 1.7 times, its neighbours 1.4 and 1.15, and the row parts to make
@@ -841,6 +837,13 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
             .collect();
         let sizes: Vec<i32> = ks.iter().map(|k| (34.0 * (1.0 + 0.7 * k)).round() as i32).collect();
         let extra: Vec<i32> = sizes.iter().map(|px| px - 34).collect();
+        // the dock's glass widens with them
+        let grow: i32 = extra.iter().sum();
+        let glass = Rect::new(d.dock.x - grow / 2, d.dock.y, d.dock.w + grow, d.dock.h);
+        c.shadow(glass, 18.0, 18.0, 5, 0.45);
+        c.glass(glass, 18.0, &look.frosted, 0.36, 0.2);
+        let mut label: Option<(String, Rect)> = None;
+        // the water drop: the tile under the pointer swells and lifts, springing
         for (i, r) in d.apps.iter().enumerate() {
             let over = r.contains(s.pointer.0, s.pointer.1);
             let colour = if apps()[i].icon == "help" { "mark" } else { apps()[i].icon };

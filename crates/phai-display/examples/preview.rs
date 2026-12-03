@@ -76,6 +76,13 @@ fn main() {
         note: "รหัสผ่านสองช่องไม่ตรงกัน".into(),
     };
     let mut scene = scene;
+    // `hover`: the dock's fourth icon under the pointer, as a spring that has settled
+    let mut sp = phai_display::spring::Springs::default();
+    sp.set("dock3", 1.0);
+    if a.iter().any(|v| v == "hover") {
+        scene.springs = Some(&sp);
+        scene.live = false;
+    }
     // Phai Server's desktop: `preview OUT.png W H server[N]` draws จัดการเซิร์ฟเวอร์ at page N
     let server_page: Option<usize> = a.iter().find_map(|v| v.strip_prefix("server").map(|n| n.parse().unwrap_or(0)));
     let mut sv = phai_display::shell::ServerView {
