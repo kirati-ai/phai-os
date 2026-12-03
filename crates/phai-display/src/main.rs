@@ -201,6 +201,7 @@ mod desk {
         /// The sound output's volume (wpctl), asked now and then.
         volume: Option<(u8, bool)>,
         volume_asked: Instant,
+        volume_rx: Option<std::sync::mpsc::Receiver<Option<(u8, bool)>>>,
         battery: Option<phai_sys::Battery>,
         /// Drives Phai mounted for the person: device, where, what they call it.
         drives: Vec<(String, String, String)>,
@@ -212,6 +213,7 @@ mod desk {
         fn setgroups(n: usize, list: *const u32) -> i32;
         fn setgid(gid: u32) -> i32;
         fn setuid(uid: u32) -> i32;
+        fn kill(pid: i32, sig: i32) -> i32;
     }
 
     /// The person of this desktop: the one the installer named, or on the live CD its own "phai"
@@ -365,6 +367,7 @@ mod desk {
             focus_before_lock: None,
             volume: None,
             volume_asked: Instant::now(),
+            volume_rx: None,
             battery: phai_sys::read_battery(),
             drives: vec![],
             drives_seen: vec![],
@@ -464,6 +467,7 @@ mod desk {
                 d.devices.remove(n);
             }
             d.sync_windows();
+            d.sound_answer();
             d.tick();
             if (d.full || !d.damage.is_empty()) && d.last_draw.elapsed().as_millis() >= 14 {
                 d.render();
@@ -694,7 +698,53 @@ mod desk {
         /// The person's session: their own message bus (D-Bus) and sound (PipeWire, WirePlumber,
         /// the PulseAudio side for older programs), each only where it is installed.
         fn start_session(&mut self) {
+            // the sound cards for PipeWire, as they are at this start
+            match phai_display::sound::pipewire_cards(&std::fs::read_to_string("/proc/asound/pcm").unwrap_or_default()) {
+                Some(conf) => {
+                    let p = std::path::Path::new(phai_display::sound::CARDS_CONF);
+                    let _ = std::fs::create_dir_all(p.parent().unwrap_or(p));
+                    if let Err(e) = std::fs::write(p, conf) {
+                        eprintln!("phai-display: {}: {e}", p.display());
+                    }
+                }
+                None => {
+                    let _ = std::fs::remove_file(phai_display::sound::CARDS_CONF);
+                }
+            }
             let Some(a) = &self.person else { return };
+            // a session left from an earlier phai-display (restarted by its supervisor) holds the
+            // sockets; two PipeWires at once hung every wpctl (2026-12-03): stop the old one first
+            const SESSION: [&str; 4] = ["dbus-daemon", "pipewire", "wireplumber", "pipewire-pulse"];
+            let uid = a.uid;
+            let left = || -> Vec<i32> {
+                std::fs::read_dir("/proc")
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .filter_map(|e| {
+                        let pid = e.file_name().to_string_lossy().parse::<i32>().ok()?;
+                        let (name, u) = account::proc_status(&std::fs::read_to_string(e.path().join("status")).ok()?)?;
+                        (u == uid && SESSION.contains(&name.as_str())).then_some(pid)
+                    })
+                    .collect()
+            };
+            let old = left();
+            if !old.is_empty() {
+                for &pid in &old {
+                    // SAFETY: kill(2), SIGTERM, on a program of the person's own earlier session
+                    unsafe { kill(pid, 15) };
+                }
+                // their sockets and lock files free only when they have exited: wait for that
+                let t0 = Instant::now();
+                while !left().is_empty() && t0.elapsed() < Duration::from_secs(3) {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                for pid in left() {
+                    // SAFETY: as above, SIGKILL for one that did not stop
+                    unsafe { kill(pid, 9) };
+                }
+                eprintln!("phai-display: stopped {} programs of an earlier session in {} ms", old.len(), t0.elapsed().as_millis());
+            }
             let bus = format!("--address=unix:path={}/bus", a.runtime());
             let parts: [(&str, Vec<&str>); 4] = [
                 ("/usr/bin/dbus-daemon", vec!["--session", &bus, "--nofork", "--nopidfile"]),
@@ -1638,17 +1688,65 @@ mod desk {
         }
 
         /// Asks `wpctl` (as the person, in their session) to do `args`, then reads the volume again.
+        /// In a thread of its own: the screen never waits on the sound. A wpctl that hangs (PipeWire
+        /// starting or stopping) froze the whole desktop when it was asked here (2026-12-03); each
+        /// one now has 2 s, then it is killed. One question at a time; a change asked meanwhile
+        /// waits for the next.
         fn sound(&mut self, args: Vec<String>) {
-            if !args.is_empty() {
-                let _ = self.command("wpctl").args(&args).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
-            }
-            let out = self.command("wpctl").args(phai_display::sound::get_volume()).stderr(std::process::Stdio::null()).output();
-            let v = out.ok().and_then(|o| phai_display::sound::parse_volume(&String::from_utf8_lossy(&o.stdout)));
-            if v != self.volume {
-                self.volume = v;
-                self.full = true;
-            }
             self.volume_asked = Instant::now();
+            if self.volume_rx.is_some() {
+                return;
+            }
+            let mut set = self.command("wpctl");
+            set.args(&args).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+            let mut get = self.command("wpctl");
+            get.args(phai_display::sound::get_volume()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
+            let (tx, rx) = std::sync::mpsc::channel();
+            self.volume_rx = Some(rx);
+            std::thread::spawn(move || {
+                // waits at most 2 s for one wpctl, and gives back what it wrote
+                let run = |mut c: std::process::Command| -> Option<String> {
+                    let mut child = c.spawn().ok()?;
+                    let t0 = Instant::now();
+                    loop {
+                        match child.try_wait() {
+                            Ok(Some(_)) => break,
+                            Ok(None) if t0.elapsed() < Duration::from_secs(2) => std::thread::sleep(Duration::from_millis(20)),
+                            _ => {
+                                let _ = child.kill();
+                                let _ = child.wait();
+                                return None;
+                            }
+                        }
+                    }
+                    let mut out = String::new();
+                    if let Some(mut o) = child.stdout.take() {
+                        let _ = std::io::Read::read_to_string(&mut o, &mut out);
+                    }
+                    Some(out)
+                };
+                if !args.is_empty() {
+                    run(set);
+                }
+                let v = run(get).and_then(|o| phai_display::sound::parse_volume(&o));
+                let _ = tx.send(v);
+            });
+        }
+
+        /// The sound thread's answer, when it has come.
+        fn sound_answer(&mut self) {
+            let Some(rx) = &self.volume_rx else { return };
+            match rx.try_recv() {
+                Ok(v) => {
+                    self.volume_rx = None;
+                    if v != self.volume {
+                        self.volume = v;
+                        self.full = true;
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.volume_rx = None,
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
         }
 
         /// New partitions on a disk the system does not run from: told by their first sectors

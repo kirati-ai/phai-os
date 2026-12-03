@@ -84,6 +84,13 @@ pub fn is_owner(group: &str, name: &str) -> bool {
     })
 }
 
+/// From a /proc/PID/status text: (the program's name, its real uid).
+pub fn proc_status(text: &str) -> Option<(String, u32)> {
+    let name = text.lines().find_map(|l| l.strip_prefix("Name:"))?.trim().to_string();
+    let uid = text.lines().find_map(|l| l.strip_prefix("Uid:"))?.split_whitespace().next()?.parse().ok()?;
+    Some((name, uid))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -113,6 +120,19 @@ mod tests {
         assert_eq!(shadow_hash(&shadow, "run"), None);
         assert!(phai_crypto::shacrypt::verify(b"Hello world!", shadow_hash(&shadow, "rung").unwrap()));
         assert!(is_owner(GROUP, "rung") && !is_owner(GROUP, "phai") && !is_owner(GROUP, "ru"));
+    }
+
+    #[test]
+    fn processes_by_name_and_owner() {
+        let st = "Name:	pipewire
+Umask:	0022
+State:	S (sleeping)
+Uid:	1000	1000	1000	1000
+Gid:	1000	1000	1000	1000
+";
+        assert_eq!(proc_status(st), Some(("pipewire".into(), 1000)));
+        assert_eq!(proc_status("Name:	x
+"), None);
     }
 
     #[test]
