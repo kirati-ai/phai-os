@@ -532,7 +532,7 @@ fn text(c: &mut Canvas, look: &mut Look, s: &str, size: f32, x: i32, y: i32, col
     let (glyphs, w) = look.shaped(s, size, bold).clone();
     let Look { regular, bold: heavy, cache, cache_bold, .. } = look;
     let (fonts, cache): (Vec<&Font>, &mut Cache) = if bold { (heavy.iter().collect(), cache_bold) } else { (regular.iter().collect(), cache) };
-    // dark words on a light ground: their edges thinned (coverage to the power 1.6), or blended
+    // dark words on a light ground: their edges thinned (coverage to the power 1.25), or blended
     // straight they spread and read bold (the owner, 2026-12-04, on Phai Browser's light theme:
     // "toolbar ยัง bold อยู่"); light words on dark glass stay as they were
     let dark = (color.0 as u32 * 299 + color.1 as u32 * 587 + color.2 as u32 * 114) / 1000 < 128;
@@ -549,14 +549,15 @@ fn text(c: &mut Canvas, look: &mut Look, s: &str, size: f32, x: i32, y: i32, col
     w
 }
 
-/// Coverage thinned for dark words on a light ground: about `255 * (a / 255) ^ 1.6`, worked out
-/// once (as `0.2 x^2 + 0.8 x^1.5`, within 0.01 of x^1.6 on 0..1; `powf` is not const).
+/// Coverage thinned for dark words on a light ground: about `255 * (a / 255) ^ 1.25`, worked out
+/// once (as `0.5 x + 0.5 x^1.5`, within 0.01 of x^1.25 on 0..1; `powf` is not const). 1.6 was too
+/// thin: the menu's words went grey and soft (the owner: "ตัวอักษรไม่ชัดที่เมนู").
 static THIN: [u8; 256] = {
     let mut t = [0u8; 256];
     let mut i = 0;
     while i < 256 {
         let x = i as f64 / 255.0;
-        let v = 0.2 * x * x + 0.8 * x * sqrt(x);
+        let v = 0.5 * x + 0.5 * x * sqrt(x);
         t[i] = (v * 255.0 + 0.5) as u8;
         i += 1;
     }

@@ -162,6 +162,11 @@ pub trait Program {
     fn order(&mut self) -> Option<Order> {
         None
     }
+    /// The open dialog ([`Live::dialog`]) was answered: its button's id, and what was typed in its
+    /// line when it has one. The dialog is closed already.
+    fn dialog(&mut self, _id: &str, _typed: Option<String>) {}
+    /// Files chosen in the system's file picker that [`Order::PickFiles`] opened (none: cancelled).
+    fn files_chosen(&mut self, _paths: Vec<std::path::PathBuf>) {}
 }
 
 /// What a program asks of its window.
@@ -172,10 +177,75 @@ pub enum Order {
     Minimize,
     /// Closed, as by its close button (the program is told [`Program::closing`]).
     Close,
+    /// The system's file picker, one file or many: the answer comes to [`Program::files_chosen`].
+    PickFiles { many: bool },
+}
+
+/// Ctrl+C, Ctrl+X and Ctrl+V in the text box with the keyboard, through the system's clipboard
+/// (`get` reads it, `set` writes it): what is chosen copied or cut, what is on it typed in (a new
+/// line in a one-line box is left out). True when the key was one of them.
+pub fn clipboard_key(form: &Form, p: &mut dyn Painter, area: Rect, live: &mut Live, k: Key, get: &dyn Fn() -> Option<String>, set: &dyn Fn(&str)) -> bool {
+    use phai_surface::EditKey as E;
+    let Key::Ctrl(c @ ('c' | 'x' | 'v'), false) = k else { return false };
+    let Some(id) = live.focus.clone() else { return false };
+    let Some(e) = live.edits.get(&id).cloned() else { return false };
+    match c {
+        'v' => {
+            for ch in get().unwrap_or_default().chars().filter(|c| *c != '\r') {
+                form.type_key(p, area, live, E::Char(ch));
+            }
+        }
+        _ => {
+            if let Some((a, b)) = e.selection() {
+                set(&e.text[a..b]);
+                if c == 'x' {
+                    form.type_key(p, area, live, E::Backspace);
+                }
+            }
+        }
+    }
+    true
+}
+
+/// A dialog's answer: its button `id` (the dialog closed), told to the program.
+fn answer(prog: &mut dyn Program, id: &str) {
+    if let Some(d) = prog.live_mut().dialog.take() {
+        prog.dialog(id, d.input.map(|e| e.text));
+    }
+}
+
+/// The springs to light for the pointer over an open dialog's buttons (`dialog#<id>`).
+pub fn dialog_hover(prog: &dyn Program, p: &mut dyn Painter, area: Rect, x: i32, y: i32) -> Vec<String> {
+    prog.live().dialog.as_ref().and_then(|d| d.hit(p, area, x, y)).map(|id| vec![format!("dialog#{id}")]).unwrap_or_default()
+}
+
+/// A key while a dialog is open: Enter its main button, Escape its cancel, others typed in its
+/// line. True: the key was the dialog's (all keys are while one is open).
+pub fn dialog_key(prog: &mut dyn Program, p: &mut dyn Painter, k: Key) -> bool {
+    let Some(d) = prog.live().dialog.clone() else { return false };
+    match k {
+        Key::Enter => answer(prog, d.main_id().unwrap_or("ok")),
+        Key::Escape => {
+            if let Some(c) = d.cancel_id() {
+                answer(prog, c);
+            }
+        }
+        k => {
+            if let (Some(ek), Some(dl)) = (edit_key(k), prog.live_mut().dialog.as_mut()) {
+                if let Some(e) = dl.input.as_mut() {
+                    phai_surface::edit::key(p, e, ek, true, 15.0, 380.0);
+                }
+            }
+        }
+    }
+    true
 }
 
 /// The pointer's shape at (x, y): an open menu's arrow, a text box's I-beam, else the program's.
 pub fn cursor_at(prog: &dyn Program, area: Rect, x: i32, y: i32) -> Cursor {
+    if prog.live().dialog.is_some() {
+        return Cursor::Default;
+    }
     let form = *prog.form();
     match form.cursor_at(area, prog.live(), x, y) {
         Cursor::Default if prog.live().menu.as_ref().is_none_or(|m| m.hit(area, x, y) == MenuHit::Outside) => prog.cursor(x, y).unwrap_or_default(),
@@ -201,6 +271,15 @@ pub fn press(prog: &mut dyn Program, s: &mut Surface, area: Rect, x: i32, y: i32
     let form = *prog.form();
     let left = button == phai_input::BTN_LEFT as u32;
     let middle = button == phai_input::BTN_MIDDLE as u32;
+    // an open dialog takes every click: a button answers it, the rest wait (it is modal)
+    if let Some(d) = prog.live().dialog.clone() {
+        if down && left {
+            if let Some(id) = d.hit(s, area, x, y) {
+                answer(prog, &id);
+            }
+        }
+        return true;
+    }
     // an open menu takes the pointer: a row chosen goes to the program, a click outside closes it
     if let Some(m) = prog.live().menu.clone() {
         if down {
@@ -209,6 +288,8 @@ pub fn press(prog: &mut dyn Program, s: &mut Surface, area: Rect, x: i32, y: i32
                     prog.live_mut().menu = None;
                     prog.menu(&id);
                 }
+                // a row's small button (zoom − +): the menu stays open, the program may close it
+                MenuHit::Part(id) => prog.menu(&id),
                 MenuHit::Inside => {}
                 MenuHit::Outside => prog.live_mut().menu = None,
             }
@@ -229,6 +310,20 @@ pub fn press(prog: &mut dyn Program, s: &mut Surface, area: Rect, x: i32, y: i32
         return true;
     }
     prog.pointer(if down { Pointer::Down(x, y, button) } else { Pointer::Up(x, y, button) })
+}
+
+/// A click at (x, y) in a window of the form's size, as a person's (the main button down and up),
+/// with no window: for tests and pictures (a menu's row, a dialog's button, a control, the page).
+pub fn click(prog: &mut dyn Program, x: i32, y: i32) {
+    let [w, h] = prog.form().size;
+    let mut c = Canvas::new(w.max(1) as usize, h.max(1) as usize);
+    let mut look = phai_display::look(w.max(1) as usize, h.max(1) as usize);
+    let mut s = Surface { c: &mut c, look: &mut look };
+    let area = Rect::new(0, 0, w, h);
+    prog.pointer(Pointer::Move(x, y));
+    for down in [true, false] {
+        press(prog, &mut s, area, x, y, phai_input::BTN_LEFT as u32, down);
+    }
 }
 
 /// What the pointer did, at (x, y) in the window; buttons are evdev's (BTN_LEFT 0x110,
@@ -434,7 +529,12 @@ mod run_unix {
                         group = e.uint(4);
                     }
                     ("wl_keyboard", "key") if e.uint(3) == 1 => {
-                        if let Some(k) = key_of(e.uint(2) as u16, shift, group).filter(|k| !menu_key(prog, *k)) {
+                        let dk = key_of(e.uint(2) as u16, shift, group).filter(|k| {
+                            let mut s = Surface { c: &mut canvas, look: &mut look };
+                            dialog_key(prog, &mut s, *k)
+                        });
+                        dirty |= dk.is_some();
+                        if let Some(k) = key_of(e.uint(2) as u16, shift, group).filter(|k| dk.is_none() && !menu_key(prog, *k)) {
                             // the text box with the keyboard first, then the program
                             let form = *prog.form();
                             let area = Rect::new(0, 0, w, h);
@@ -462,7 +562,8 @@ mod run_unix {
             // the springs: what is under the pointer swells, what is not springs back
             let form = *prog.form();
             let area = Rect::new(0, 0, w, h);
-            let on = form.hover_keys(area, prog.live(), ptr.0, ptr.1);
+            let mut on = form.hover_keys(area, prog.live(), ptr.0, ptr.1);
+            on.extend(dialog_hover(prog, &mut Surface { c: &mut canvas, look: &mut look }, area, ptr.0, ptr.1));
             for k in &on {
                 springs.aim(k, 1.0);
             }
@@ -542,6 +643,28 @@ pub fn picture(prog: &mut dyn Program, springs: Option<&Springs>) -> Canvas {
 mod tests {
     use super::*;
     use phai_surface::{Kind, LEFT, TOP};
+
+    #[test]
+    fn copy_cut_and_paste_in_a_text_box() {
+        use phai_surface::{Edit, Kind, LEFT, TOP};
+        static F: Form<'static> = Form { name: "F", title: "", size: [300, 60], controls: &[Control { kind: Kind::Edit, id: "a", text: "", bounds: [0, 0, 300, 40], anchor: LEFT | TOP, class: "", image: "", font_size: 0, bold: false, on_click: "" }] };
+        let area = Rect::new(0, 0, 300, 60);
+        let mut c = Canvas::new(300, 60);
+        let mut look = phai_display::look(300, 60);
+        let mut s = Surface { c: &mut c, look: &mut look };
+        let mut live = Live::default();
+        let mut e = Edit::new("th.wikipedia.org");
+        e.select_all();
+        live.edits.insert("a".into(), e);
+        live.focus = Some("a".into());
+        let kept = std::cell::RefCell::new(String::new());
+        let set = |t: &str| *kept.borrow_mut() = t.to_string();
+        assert!(clipboard_key(&F, &mut s, area, &mut live, Key::Ctrl('x', false), &|| None, &set));
+        assert_eq!((kept.borrow().as_str(), live.edits["a"].text.as_str()), ("th.wikipedia.org", ""), "cut");
+        assert!(clipboard_key(&F, &mut s, area, &mut live, Key::Ctrl('v', false), &|| Some("ไผ่.com\r\n".into()), &set));
+        assert_eq!(live.edits["a"].text, "ไผ่.com", "pasted, the line end left out of one line");
+        assert!(!clipboard_key(&F, &mut s, area, &mut live, Key::Ctrl('t', false), &|| None, &set), "Ctrl+T is the program's");
+    }
 
     #[test]
     fn keys_in_both_languages() {
@@ -692,7 +815,7 @@ mod tests {
     fn clicks_on_tabs_reach_the_program() {
         use phai_surface::{tabs, TabHit, Tabs};
         let mut t = Tabbed { live: Live::default(), got: Vec::new() };
-        t.live.tabs.insert("tabs".into(), Tabs { names: vec!["ไผ่".into(), "วิกิพีเดีย".into()], shown: 0 });
+        t.live.tabs.insert("tabs".into(), Tabs { names: vec!["ไผ่".into(), "วิกิพีเดีย".into()], shown: 0, pictures: Vec::new() });
         let area = Rect::new(0, 0, 600, 120);
         let (places, plus) = tabs::places(Rect::new(0, 0, 600, 42), 2);
         let mut c = Canvas::new(600, 120);

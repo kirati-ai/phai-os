@@ -135,6 +135,148 @@ extern "system" {
 #[link(name = "kernel32")]
 extern "system" {
     fn GetModuleHandleW(name: *const u16) -> isize;
+    fn GlobalAlloc(flags: u32, bytes: usize) -> isize;
+    fn GlobalLock(h: isize) -> *mut c_void;
+    fn GlobalUnlock(h: isize) -> BOOL;
+}
+
+#[link(name = "user32")]
+extern "system" {
+    fn OpenClipboard(owner: HWND) -> BOOL;
+    fn CloseClipboard() -> BOOL;
+    fn EmptyClipboard() -> BOOL;
+    fn GetClipboardData(format: u32) -> isize;
+    fn SetClipboardData(format: u32, h: isize) -> isize;
+}
+
+/// CF_UNICODETEXT.
+const CF_TEXT16: u32 = 13;
+
+/// The text on Windows' clipboard, if any.
+pub fn clipboard_text() -> Option<String> {
+    unsafe {
+        if OpenClipboard(0) == 0 {
+            return None;
+        }
+        let h = GetClipboardData(CF_TEXT16);
+        let mut out = None;
+        if h != 0 {
+            let p = GlobalLock(h) as *const u16;
+            if !p.is_null() {
+                let mut n = 0;
+                while *p.add(n) != 0 {
+                    n += 1;
+                }
+                out = Some(String::from_utf16_lossy(std::slice::from_raw_parts(p, n)));
+                GlobalUnlock(h);
+            }
+        }
+        CloseClipboard();
+        out
+    }
+}
+
+/// Puts `text` on Windows' clipboard.
+pub fn set_clipboard_text(text: &str) {
+    let wide: Vec<u16> = text.encode_utf16().chain([0]).collect();
+    unsafe {
+        if OpenClipboard(0) == 0 {
+            return;
+        }
+        EmptyClipboard();
+        // GMEM_MOVEABLE: the clipboard owns it from here
+        let h = GlobalAlloc(0x0002, wide.len() * 2);
+        if h != 0 {
+            let p = GlobalLock(h) as *mut u16;
+            if !p.is_null() {
+                std::ptr::copy_nonoverlapping(wide.as_ptr(), p, wide.len());
+                GlobalUnlock(h);
+                SetClipboardData(CF_TEXT16, h);
+            }
+        }
+        CloseClipboard();
+    }
+}
+
+/// OPENFILENAMEW (commdlg.h).
+#[repr(C)]
+struct OPENFILENAMEW {
+    size: u32,
+    owner: HWND,
+    instance: isize,
+    filter: *const u16,
+    custom_filter: *mut u16,
+    max_cust_filter: u32,
+    filter_index: u32,
+    file: *mut u16,
+    max_file: u32,
+    file_title: *mut u16,
+    max_file_title: u32,
+    initial_dir: *const u16,
+    title: *const u16,
+    flags: u32,
+    file_offset: u16,
+    file_extension: u16,
+    def_ext: *const u16,
+    cust_data: isize,
+    hook: isize,
+    template_name: *const u16,
+    reserved_ptr: isize,
+    reserved: u32,
+    flags_ex: u32,
+}
+
+#[link(name = "comdlg32")]
+extern "system" {
+    fn GetOpenFileNameW(ofn: *mut OPENFILENAMEW) -> BOOL;
+}
+
+/// The paths in GetOpenFileNameW's answer: one path, or (many chosen) the folder then each name,
+/// each ending in a nul, the whole ending in two.
+pub fn picked_paths(buf: &[u16]) -> Vec<std::path::PathBuf> {
+    let parts: Vec<String> = buf.split(|c| *c == 0).take_while(|p| !p.is_empty()).map(String::from_utf16_lossy).collect();
+    match parts.as_slice() {
+        [] => Vec::new(),
+        [one] => vec![std::path::PathBuf::from(one)],
+        [dir, names @ ..] => names.iter().map(|n| std::path::Path::new(dir).join(n)).collect(),
+    }
+}
+
+/// The system's Open dialog (commdlg): the files chosen, none when cancelled.
+fn pick_files(owner: HWND, many: bool) -> Vec<std::path::PathBuf> {
+    let mut buf = vec![0u16; 32 * 1024];
+    let filter: Vec<u16> = "ทุกไฟล์ (*.*)\0*.*\0\0".encode_utf16().collect();
+    // OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR | OFN_ALLOWMULTISELECT
+    let flags = 0x0008_0000 | 0x0000_1000 | 0x0000_0008 | if many { 0x0000_0200 } else { 0 };
+    let mut ofn = OPENFILENAMEW {
+        size: std::mem::size_of::<OPENFILENAMEW>() as u32,
+        owner,
+        instance: 0,
+        filter: filter.as_ptr(),
+        custom_filter: std::ptr::null_mut(),
+        max_cust_filter: 0,
+        filter_index: 1,
+        file: buf.as_mut_ptr(),
+        max_file: buf.len() as u32,
+        file_title: std::ptr::null_mut(),
+        max_file_title: 0,
+        initial_dir: std::ptr::null(),
+        title: std::ptr::null(),
+        flags,
+        file_offset: 0,
+        file_extension: 0,
+        def_ext: std::ptr::null(),
+        cust_data: 0,
+        hook: 0,
+        template_name: std::ptr::null(),
+        reserved_ptr: 0,
+        reserved: 0,
+        flags_ex: 0,
+    };
+    if unsafe { GetOpenFileNameW(&mut ofn) } == 0 {
+        return Vec::new();
+    }
+    picked_paths(&buf)
 }
 
 const WS_OVERLAPPEDWINDOW: u32 = 0x00CF_0000;
@@ -476,12 +618,10 @@ fn draw_window_buttons_in(c: &mut Canvas, ptr: (i32, i32), maximized: bool, t: &
 /// A frameless window's edge: a line one pixel wide round it, so it stands apart from the windows
 /// behind (the owner, 2026-12-04: "ขีดเส้นขอบของโปรแกรมหน่อย"); none when maximized or full screen.
 pub fn draw_edge(c: &mut Canvas, t: &Theme) {
-    let line = if t.glass { rgba(150, 255, 200, 90) } else { t.lit(200) };
-    let (w, h) = (c.w as i32, c.h as i32);
-    c.fill(CRect::new(0, 0, w, 1), line);
-    c.fill(CRect::new(0, h - 1, w, 1), line);
-    c.fill(CRect::new(0, 1, 1, h - 2), line);
-    c.fill(CRect::new(w - 1, 1, 1, h - 2), line);
+    // Phai Studio's edge (phai_surface::edge), so a form looks the same wherever it runs
+    let area = Rect::new(0, 0, c.w as i32, c.h as i32);
+    let mut look = phai_display::look(1, 1);
+    phai_surface::edge(&mut Surface { c, look: &mut look }, area, t);
 }
 
 /// Opens the window and runs until it is closed.
@@ -596,12 +736,13 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
                     dirty |= press(prog, &mut s, area, ptr.0, ptr.1, b, down);
                 }
                 Ev::Wheel(x, y, down) => dirty |= prog.pointer(Pointer::Wheel(x, y, 0.0, down)),
+                Ev::Key(k) if dialog_key(prog, &mut Surface { c: &mut canvas, look: &mut look }, k) => dirty = true,
                 Ev::Key(k) if menu_key(prog, k) => dirty = true,
                 Ev::Key(k) => {
                     // the text box with the keyboard first, then the program
                     let before = prog.live().focus.clone().and_then(|f| prog.live().edits.get(&f).map(|e| e.text.clone()));
                     let mut s = Surface { c: &mut canvas, look: &mut look };
-                    let took = edit_key(k).is_some_and(|ek| form.type_key(&mut s, area, prog.live_mut(), ek));
+                    let took = clipboard_key(&form, &mut s, area, prog.live_mut(), k, &clipboard_text, &set_clipboard_text) || edit_key(k).is_some_and(|ek| form.type_key(&mut s, area, prog.live_mut(), ek));
                     if took {
                         let id = prog.live().focus.clone().unwrap_or_default();
                         if prog.live().edits.get(&id).map(|e| &e.text) != before.as_ref() {
@@ -617,7 +758,8 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
         // the springs: what is under the pointer swells, what is not springs back
         let form = *prog.form();
         let area = Rect::new(0, 0, w, h);
-        let on = form.hover_keys(area, prog.live(), ptr.0, ptr.1);
+        let mut on = form.hover_keys(area, prog.live(), ptr.0, ptr.1);
+        on.extend(dialog_hover(prog, &mut Surface { c: &mut canvas, look: &mut look }, area, ptr.0, ptr.1));
         for k in &on {
             springs.aim(k, 1.0);
         }
@@ -658,6 +800,10 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
                 Order::Minimize => unsafe {
                     ShowWindow(hwnd, 6);
                 },
+                Order::PickFiles { many } => {
+                    let paths = pick_files(hwnd, many);
+                    prog.files_chosen(paths);
+                }
                 Order::Close => {
                     prog.closing();
                     unsafe { DestroyWindow(hwnd) };
@@ -744,6 +890,22 @@ mod tests {
             assert!(at(&c, x, y) < 0xe0e0e0, "a line at ({x}, {y}): {:06x}", at(&c, x, y));
         }
         assert_eq!(at(&c, 1, 100), 0xffffff, "one pixel wide");
+    }
+
+    #[test]
+    fn the_open_dialog_s_answer_is_read() {
+        let w = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
+        let mut one = w("C:\\a\\b.txt");
+        one.extend([0, 0]);
+        assert_eq!(picked_paths(&one), vec![std::path::PathBuf::from("C:\\a\\b.txt")]);
+        let mut many = w("C:\\a");
+        many.push(0);
+        many.extend(w("x.png"));
+        many.push(0);
+        many.extend(w("y.png"));
+        many.extend([0, 0]);
+        assert_eq!(picked_paths(&many), vec![std::path::Path::new("C:\\a").join("x.png"), std::path::Path::new("C:\\a").join("y.png")]);
+        assert!(picked_paths(&[0, 0]).is_empty(), "cancelled");
     }
 
     #[test]
