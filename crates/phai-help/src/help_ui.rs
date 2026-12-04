@@ -1,0 +1,41 @@
+// Made by Phai Studio from help.phf - do not change this file; change the form.
+// Everything here is written again on every save. A form for Phai OS (platform = "phai"):
+// phai-surface lays it out and draws it in water-drop glass.
+
+#![allow(dead_code)]
+
+use phai_surface::{Control, Form, Kind};
+
+/// The form as designed.
+pub static FORM: Form = Form {
+    name: "Help",
+    title: "คู่มือ",
+    size: [820, 560],
+    controls: &[
+        Control { kind: Kind::Button, id: "start", text: "เริ่มต้นใช้ไผ่", bounds: [10, 16, 210, 38], anchor: 3, class: "nav", image: "ok", font_size: 0, bold: false, on_click: "page" },
+        Control { kind: Kind::Button, id: "windows", text: "ย้ายมาจาก Windows", bounds: [10, 60, 210, 38], anchor: 3, class: "nav", image: "window", font_size: 0, bold: false, on_click: "page" },
+        Control { kind: Kind::Button, id: "thai", text: "พิมพ์ภาษาไทย", bounds: [10, 104, 210, 38], anchor: 3, class: "nav", image: "lang-th", font_size: 0, bold: false, on_click: "page" },
+        Control { kind: Kind::Button, id: "files", text: "ไฟล์และแฟลชไดรฟ์", bounds: [10, 148, 210, 38], anchor: 3, class: "nav", image: "disk", font_size: 0, bold: false, on_click: "page" },
+        Control { kind: Kind::Button, id: "exe", text: "โปรแกรม Windows", bounds: [10, 192, 210, 38], anchor: 3, class: "nav", image: "office", font_size: 0, bold: false, on_click: "page" },
+        Control { kind: Kind::Button, id: "trouble", text: "เมื่อมีปัญหา", bounds: [10, 236, 210, 38], anchor: 3, class: "nav", image: "help", font_size: 0, bold: false, on_click: "page" },
+        Control { kind: Kind::Panel, id: "divider", text: "", bounds: [230, 10, 1, 540], anchor: 11, class: "line", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "title", text: "", bounds: [248, 17, 556, 36], anchor: 7, class: "heading", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Panel, id: "page", text: "", bounds: [248, 66, 556, 482], anchor: 15, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+    ],
+};
+
+/// What its controls do: the method each click calls, given the control clicked (as WinForms'
+/// sender: buttons may share a method). Each does nothing until the program says.
+pub trait HelpEvents {
+    fn page(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+}
+
+/// Calls the method of the control clicked (from `FORM.hit`).
+pub fn clicked<E: HelpEvents + ?Sized>(events: &mut E, c: &Control) {
+    match c.on_click {
+        "page" => events.page(c),
+        _ => {}
+    }
+}

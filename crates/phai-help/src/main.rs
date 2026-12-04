@@ -1,0 +1,31 @@
+//! `phai-help [PAGE]`, คู่มือ: Phai Desktop's guide in Thai, read without the internet (blueprint
+//! 8.2). Its window is a Phai Studio form (help.phf), run by phai-app. PAGE: start, windows,
+//! thai, files, exe or trouble.
+//!
+//! `phai-help --picture OUT.png [PAGE]` draws the window to a PNG (on Windows too).
+
+mod help;
+mod help_ui;
+mod pages;
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let out = args.iter().position(|a| a == "--picture").and_then(|i| args.get(i + 1).cloned());
+    let page = args.iter().find_map(|a| pages::PAGES.iter().position(|(id, _)| id == a)).unwrap_or(0);
+    let mut h = help::Help::new(page);
+    if let Some(out) = out {
+        let c = phai_app::picture(&mut h, None);
+        if let Err(e) = phai_app::save_png(&c, std::path::Path::new(&out)) {
+            eprintln!("phai-help: {out}: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    #[cfg(unix)]
+    if let Err(e) = phai_app::run("คู่มือ", "phai-help", &mut h) {
+        eprintln!("phai-help: {e}");
+        std::process::exit(1);
+    }
+    #[cfg(not(unix))]
+    eprintln!("phai-help runs on Phai Desktop; here: phai-help --picture OUT.png [PAGE]");
+}

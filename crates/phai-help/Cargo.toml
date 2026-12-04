@@ -1,0 +1,12 @@
+[package]
+name = "phai-help"
+description = "คู่มือ: Phai Desktop's guide in Thai, read without the internet, starting with moving from Windows; its window a Phai Studio form (blueprint 8.2)"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+phai-app = { path = "../phai-app" }
+phai-surface = { path = "../../../phai-studio/crates/phai-surface" }

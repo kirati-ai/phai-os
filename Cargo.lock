@@ -90,6 +90,14 @@ name = "phai-gzip"
 version = "0.1.0"
 
 [[package]]
+name = "phai-help"
+version = "0.1.0"
+dependencies = [
+ "phai-app",
+ "phai-surface",
+]
+
+[[package]]
 name = "phai-http"
 version = "0.1.0"
 
