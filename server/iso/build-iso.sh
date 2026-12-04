@@ -124,7 +124,10 @@ su "$BUILD_USER" -s /bin/sh -c "
 
 iso="phai-$EDITION-$PHAI_VERSION-$TARGET_ARCH.iso"
 mkdir -p "$out"
-cp "$work/out/$iso" "$out/$iso"
+# moved, not copied, the old one taken away first: two CDs of 1.2 GB side by side filled the
+# build VM's 7.6 GB disk (build15 of the Desktop, 2026-12-04)
+rm -f "$out/$iso"
+mv "$work/out/$iso" "$out/$iso"
 rm -rf "$work"
 echo
 echo ">>> Done: $out/$iso ($(du -h "$out/$iso" | cut -f1))"
