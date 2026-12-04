@@ -354,15 +354,7 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
                 }
                 Ev::Button(b, down) => {
                     let mut s = Surface { c: &mut canvas, look: &mut look };
-                    let left = b == phai_input::BTN_LEFT as u32;
-                    if down && left && form.click_text(&mut s, area, prog.live_mut(), ptr.0, ptr.1) {
-                        dirty = true;
-                    } else if let (true, true, Some(c)) = (down, left, form.hit(area, prog.live(), ptr.0, ptr.1)) {
-                        prog.clicked(c);
-                        dirty = true;
-                    } else {
-                        dirty |= prog.pointer(if down { Pointer::Down(ptr.0, ptr.1, b) } else { Pointer::Up(ptr.0, ptr.1, b) });
-                    }
+                    dirty |= press(prog, &mut s, area, ptr.0, ptr.1, b, down);
                 }
                 Ev::Wheel(x, y, down) => dirty |= prog.pointer(Pointer::Wheel(x, y, 0.0, down)),
                 Ev::Key(k) => {

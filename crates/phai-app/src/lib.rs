@@ -133,6 +133,30 @@ pub trait Program {
     fn title(&self) -> Option<String> {
         None
     }
+    /// A click on a row of tabs (`id`): show a tab, close one, or a new one.
+    fn tab(&mut self, _id: &str, _hit: phai_surface::TabHit) {}
+}
+
+/// A button pressed at (x, y): a text box's caret, a row of tabs, a button, or else the program's
+/// own drawing. True when the window should be drawn again. The same on Phai Desktop and Windows.
+pub fn press(prog: &mut dyn Program, s: &mut Surface, area: Rect, x: i32, y: i32, button: u32, down: bool) -> bool {
+    let form = *prog.form();
+    let left = button == phai_input::BTN_LEFT as u32;
+    let middle = button == phai_input::BTN_MIDDLE as u32;
+    if down && left && form.click_text(s, area, prog.live_mut(), x, y) {
+        return true;
+    }
+    if down && (left || middle) {
+        if let Some((c, hit)) = form.tab_hit(area, prog.live(), x, y, middle) {
+            prog.tab(c.id, hit);
+            return true;
+        }
+    }
+    if let (true, true, Some(c)) = (down, left, form.hit(area, prog.live(), x, y)) {
+        prog.clicked(c);
+        return true;
+    }
+    prog.pointer(if down { Pointer::Down(x, y, button) } else { Pointer::Up(x, y, button) })
 }
 
 /// What the pointer did, at (x, y) in the window; buttons are evdev's (BTN_LEFT 0x110,
@@ -307,17 +331,8 @@ mod run_unix {
                     ("wl_pointer", "leave") => ptr = (-1, -1),
                     ("wl_pointer", "button") => {
                         let (button, down) = (e.uint(2), e.uint(3) == 1);
-                        let area = Rect::new(0, 0, w, h);
-                        let form = *prog.form();
                         let mut s = Surface { c: &mut canvas, look: &mut look };
-                        if down && button == phai_input::BTN_LEFT as u32 && form.click_text(&mut s, area, prog.live_mut(), ptr.0, ptr.1) {
-                            dirty = true;
-                        } else if let (true, true, Some(c)) = (down, button == phai_input::BTN_LEFT as u32, form.hit(area, prog.live(), ptr.0, ptr.1)) {
-                            prog.clicked(c);
-                            dirty = true;
-                        } else {
-                            dirty |= prog.pointer(if down { Pointer::Down(ptr.0, ptr.1, button) } else { Pointer::Up(ptr.0, ptr.1, button) });
-                        }
+                        dirty |= press(prog, &mut s, Rect::new(0, 0, w, h), ptr.0, ptr.1, button, down);
                     }
                     ("wl_pointer", "axis") => {
                         // axis 0 is up and down, 1 across (wl_pointer.axis), in surface pixels
@@ -495,5 +510,57 @@ mod tests {
         let hit = form.hit(Rect::new(0, 0, 200, 100), t.live(), 100, 50).unwrap();
         t.clicked(hit);
         assert_eq!(t.clicks, 1);
+    }
+
+    static TABBED: Form<'static> = Form {
+        name: "Tabbed",
+        title: "แท็บ",
+        size: [600, 120],
+        controls: &[Control { kind: phai_surface::Kind::Tabs, id: "tabs", text: "", bounds: [0, 0, 600, 42], anchor: LEFT | TOP, class: "", image: "web", font_size: 0, bold: false, on_click: "" }],
+    };
+
+    struct Tabbed {
+        live: Live,
+        got: Vec<phai_surface::TabHit>,
+    }
+
+    impl Program for Tabbed {
+        fn form(&self) -> &Form<'static> {
+            &TABBED
+        }
+        fn live(&self) -> &Live {
+            &self.live
+        }
+        fn live_mut(&mut self) -> &mut Live {
+            &mut self.live
+        }
+        fn clicked(&mut self, _c: &Control<'static>) {}
+        fn tab(&mut self, id: &str, hit: phai_surface::TabHit) {
+            assert_eq!(id, "tabs");
+            self.got.push(hit);
+        }
+    }
+
+    /// A click on a row of tabs reaches the program as a tab shown, closed or new; the window draws
+    /// the tab shown lighter than the frame behind the others.
+    #[test]
+    fn clicks_on_tabs_reach_the_program() {
+        use phai_surface::{tabs, TabHit, Tabs};
+        let mut t = Tabbed { live: Live::default(), got: Vec::new() };
+        t.live.tabs.insert("tabs".into(), Tabs { names: vec!["ไผ่".into(), "วิกิพีเดีย".into()], shown: 0 });
+        let area = Rect::new(0, 0, 600, 120);
+        let (places, plus) = tabs::places(Rect::new(0, 0, 600, 42), 2);
+        let mut c = Canvas::new(600, 120);
+        let mut look = phai_display::look(600, 120);
+        let mut s = Surface { c: &mut c, look: &mut look };
+        let close = tabs::close_rect(places[1]);
+        for (x, y, b) in [(places[1].x + 30, 25, phai_input::BTN_LEFT), (close.x + 10, close.y + 10, phai_input::BTN_LEFT), (plus.x + 10, plus.y + 10, phai_input::BTN_LEFT), (places[0].x + 30, 25, phai_input::BTN_MIDDLE)] {
+            assert!(press(&mut t, &mut s, area, x, y, b as u32, true));
+        }
+        assert_eq!(t.got, [TabHit::Show(1), TabHit::Close(1), TabHit::New, TabHit::Close(0)]);
+        let pic = picture(&mut t, None);
+        let lum = |p: u32| (p >> 16 & 0xff) + (p >> 8 & 0xff) + (p & 0xff);
+        let (on, off) = (pic.px[30 * 600 + places[0].x as usize + 100], pic.px[30 * 600 + places[1].x as usize + 100]);
+        assert!(lum(on) > lum(off), "the tab shown {on:08x} lighter than the others {off:08x}");
     }
 }
