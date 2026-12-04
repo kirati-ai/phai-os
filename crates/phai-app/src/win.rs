@@ -478,6 +478,11 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
                 Ev::Paint => dirty = true,
                 Ev::Move(x, y) => {
                     if (x, y) != ptr {
+                        // over a frameless window's own buttons: drawn again as one lights or goes out
+                        if prog.frameless() {
+                            let on = |p: (i32, i32)| window_buttons(w).iter().position(|r| r.contains(p.0, p.1));
+                            dirty |= on(ptr) != on((x, y));
+                        }
                         ptr = (x, y);
                         dirty |= prog.pointer(Pointer::Move(x, y));
                     }
@@ -579,6 +584,21 @@ mod tests {
         assert_eq!((min.x, max.x, close.x, close.right()), (962, 1008, 1054, 1100));
         assert_eq!(frame_hit(close.x + 20, 15, 1100, 720, false, &drag), 1, "its buttons are phai-app's");
         assert_eq!(frame_hit(2, 2, 1100, 720, true, &drag), 1, "maximized: no edges to resize");
+    }
+
+    #[test]
+    fn the_close_button_lights_red_under_the_pointer() {
+        let mut c = Canvas::new(1100, 60);
+        let [min, _, close] = window_buttons(1100);
+        draw_window_buttons(&mut c, (close.x + 5, close.y + 5), false);
+        let at = |c: &Canvas, x: i32, y: i32| c.px[(y as usize) * c.w + x as usize];
+        let red = at(&c, close.x + 3, close.y + 3);
+        assert!((red >> 16 & 0xff) > 200 && (red >> 8 & 0xff) < 40, "Windows' red: {red:08x}");
+        assert_eq!(at(&c, min.x + 3, min.y + 3) & 0xffffff, 0, "the others dark");
+        let mut c = Canvas::new(1100, 60);
+        draw_window_buttons(&mut c, (-1, -1), false);
+        assert_eq!(at(&c, close.x + 3, close.y + 3) & 0xffffff, 0, "nothing lit with the pointer away");
+        assert!((at(&c, close.x + close.w / 2 - 5, close.y + close.h / 2 - 5) >> 16 & 0xff) > 200, "the x drawn");
     }
 
     #[test]
