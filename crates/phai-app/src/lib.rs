@@ -140,6 +140,9 @@ pub trait Program {
     }
     /// A click on a row of tabs (`id`): show a tab, close one, or a new one.
     fn tab(&mut self, _id: &str, _hit: phai_surface::TabHit) {}
+    /// A click on chip `index` of the row of chips `id` (a bookmark); `middle`: the middle button
+    /// (open it in a new tab).
+    fn chip(&mut self, _id: &str, _index: usize, _middle: bool) {}
     /// Whether the window goes without the system's title bar, its own top row in its place (as a
     /// web browser's tabs are): on Windows phai-app then draws the window's buttons (minimize,
     /// maximize, close) in the top-right corner, [`WINDOW_BUTTONS`] wide.
@@ -325,6 +328,10 @@ pub fn press(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, x: i32, y:
     if down && (left || middle) {
         if let Some((c, hit)) = form.tab_hit(area, prog.live(), x, y, middle) {
             prog.tab(c.id, hit);
+            return true;
+        }
+        if let Some((c, i)) = form.chip_hit(s, area, prog.live(), x, y) {
+            prog.chip(c.id, i, middle);
             return true;
         }
     }
@@ -648,6 +655,7 @@ mod run_unix {
             let area = Rect::new(0, 0, w, h);
             let mut on = form.hover_keys(area, prog.live(), ptr.0, ptr.1);
             on.extend(dialog_hover(prog, &mut Surface { c: &mut canvas, look: &mut look }, area, ptr.0, ptr.1));
+            on.extend(form.chip_hover_keys(&mut Surface { c: &mut canvas, look: &mut look }, area, prog.live(), ptr.0, ptr.1));
             for k in &on {
                 springs.aim(k, 1.0);
             }

@@ -900,6 +900,7 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
         let area = Rect::new(0, 0, w, h);
         let mut on = form.hover_keys(area, prog.live(), ptr.0, ptr.1);
         on.extend(with_painter(&mut canvas, &mut look, sc, |s| dialog_hover(prog, s, area, ptr.0, ptr.1)));
+        on.extend(with_painter(&mut canvas, &mut look, sc, |s| form.chip_hover_keys(s, area, prog.live(), ptr.0, ptr.1)));
         for k in &on {
             springs.aim(k, 1.0);
         }
