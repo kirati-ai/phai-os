@@ -1,0 +1,751 @@
+//! Ogg Vorbis, decoded from its specifications: Ogg pages (RFC 3533, their CRC checked) and the
+//! Vorbis I specification (Xiph.Org): the three headers, codebooks (Huffman codewords assigned as
+//! section 3.2.1 says, VQ lookups of type 1 and 2), floor 1, residues 0, 1 and 2, channel
+//! coupling, the inverse MDCT and the overlapping windows of two sizes. Floor 0 (unused by
+//! encoders for twenty years) is not read.
+
+use crate::Error;
+
+/// Bits, least significant first (Vorbis I 2.1).
+struct Bits<'a> {
+    b: &'a [u8],
+    pos: usize,
+}
+
+impl Bits<'_> {
+    fn read(&mut self, n: u32) -> Result<u32, Error> {
+        let mut v = 0u32;
+        for i in 0..n {
+            let byte = *self.b.get(self.pos / 8).ok_or(Error::Short)?;
+            v |= (((byte >> (self.pos % 8)) & 1) as u32) << i;
+            self.pos += 1;
+        }
+        Ok(v)
+    }
+    fn flag(&mut self) -> Result<bool, Error> {
+        Ok(self.read(1)? == 1)
+    }
+}
+
+fn ilog(v: u32) -> u32 {
+    32 - v.leading_zeros()
+}
+
+/// float32_unpack (9.2.2).
+fn float_unpack(x: u32) -> f32 {
+    let mantissa = (x & 0x1f_ffff) as f32;
+    let exp = ((x & 0x7fe0_0000) >> 21) as i32;
+    let m = if x & 0x8000_0000 != 0 { -mantissa } else { mantissa };
+    m * 2f32.powi(exp - 788)
+}
+
+/// lookup1_values (9.2.3): the largest r with r^dims <= entries.
+fn lookup1_values(entries: u32, dims: u32) -> u32 {
+    let mut r = (entries as f64).powf(1.0 / dims as f64).floor() as u32;
+    while (r + 1).checked_pow(dims).is_some_and(|p| p <= entries) {
+        r += 1;
+    }
+    while r > 0 && r.checked_pow(dims).is_none_or(|p| p > entries) {
+        r -= 1;
+    }
+    r
+}
+
+/// A codebook: its Huffman tree and its vectors.
+struct Codebook {
+    dims: usize,
+    /// The tree: each node's children (0, 1); a leaf is `-(entry + 1)`; 0 = empty.
+    tree: Vec<[i32; 2]>,
+    /// The vectors of each entry, when it has a lookup.
+    vectors: Option<Vec<f32>>,
+}
+
+impl Codebook {
+    /// Assigns each used entry the lowest codeword of its length still free (3.2.1).
+    fn build(lengths: &[u8]) -> Result<Vec<[i32; 2]>, Error> {
+        let mut tree: Vec<[i32; 2]> = vec![[0, 0]];
+        // full[node]: no codeword of any length is left below it
+        let mut full: Vec<bool> = vec![false];
+        fn place(tree: &mut Vec<[i32; 2]>, full: &mut Vec<bool>, node: usize, depth: u32, len: u32, entry: i32) -> bool {
+            if full[node] {
+                return false;
+            }
+            for side in 0..2 {
+                let child = tree[node][side];
+                if depth + 1 == len {
+                    if child == 0 {
+                        tree[node][side] = -(entry + 1);
+                        full[node] = tree[node][0] != 0 && tree[node][1] != 0 && (tree[node][0] < 0 || full[tree[node][0] as usize]) && (tree[node][1] < 0 || full[tree[node][1] as usize]);
+                        return true;
+                    }
+                    continue;
+                }
+                if child < 0 {
+                    continue;
+                }
+                let c = if child == 0 {
+                    tree.push([0, 0]);
+                    full.push(false);
+                    let c = tree.len() - 1;
+                    tree[node][side] = c as i32;
+                    c
+                } else {
+                    child as usize
+                };
+                if place(tree, full, c, depth + 1, len, entry) {
+                    let (a, b) = (tree[node][0], tree[node][1]);
+                    full[node] = a != 0 && b != 0 && (a < 0 || full[a as usize]) && (b < 0 || full[b as usize]);
+                    return true;
+                }
+            }
+            false
+        }
+        let used: Vec<(usize, u8)> = lengths.iter().copied().enumerate().filter(|(_, l)| *l > 0).collect();
+        if used.len() == 1 {
+            // one entry: its codeword is a single 0 bit... or 1 (either reads it)
+            let e = used[0].0 as i32;
+            return Ok(vec![[-(e + 1), -(e + 1)]]);
+        }
+        for (e, l) in used {
+            if !place(&mut tree, &mut full, 0, 0, l as u32, e as i32) {
+                return Err(Error::Bad("Vorbis: a codebook's lengths overflow its tree"));
+            }
+        }
+        Ok(tree)
+    }
+
+    fn decode(&self, r: &mut Bits) -> Result<usize, Error> {
+        let mut node = 0usize;
+        loop {
+            let next = self.tree[node][r.read(1)? as usize];
+            if next < 0 {
+                return Ok((-next - 1) as usize);
+            }
+            if next == 0 {
+                return Err(Error::Bad("Vorbis: a codeword not in its book"));
+            }
+            node = next as usize;
+        }
+    }
+
+    fn vector(&self, r: &mut Bits) -> Result<&[f32], Error> {
+        let e = self.decode(r)?;
+        let v = self.vectors.as_ref().ok_or(Error::Bad("Vorbis: a book without vectors used for them"))?;
+        v.get(e * self.dims..(e + 1) * self.dims).ok_or(Error::Bad("Vorbis: an entry past its book"))
+    }
+}
+
+fn read_codebook(r: &mut Bits) -> Result<Codebook, Error> {
+    if r.read(24)? != 0x564342 {
+        return Err(Error::Bad("Vorbis: codebook sync"));
+    }
+    let dims = r.read(16)? as usize;
+    let entries = r.read(24)?;
+    let mut lengths = vec![0u8; entries as usize];
+    if !r.flag()? {
+        let sparse = r.flag()?;
+        for l in lengths.iter_mut() {
+            if !sparse || r.flag()? {
+                *l = r.read(5)? as u8 + 1;
+            }
+        }
+    } else {
+        let mut cur = 0u32;
+        let mut len = r.read(5)? + 1;
+        while cur < entries {
+            let n = r.read(ilog(entries - cur))?;
+            for l in lengths.iter_mut().skip(cur as usize).take(n as usize) {
+                *l = len as u8;
+            }
+            cur += n;
+            len += 1;
+            if len > 32 && cur < entries {
+                return Err(Error::Bad("Vorbis: codeword lengths"));
+            }
+        }
+    }
+    let lookup = r.read(4)?;
+    let vectors = match lookup {
+        0 => None,
+        1 | 2 => {
+            let min = float_unpack(r.read(32)?);
+            let delta = float_unpack(r.read(32)?);
+            let bits = r.read(4)? + 1;
+            let seq = r.flag()?;
+            let count = if lookup == 1 { lookup1_values(entries, dims as u32) } else { entries * dims as u32 };
+            let mult: Vec<u32> = (0..count).map(|_| r.read(bits)).collect::<Result<_, _>>()?;
+            let mut v = vec![0f32; entries as usize * dims];
+            for e in 0..entries as usize {
+                let mut last = 0f32;
+                let mut div = 1usize;
+                for d in 0..dims {
+                    let off = if lookup == 1 { (e / div) % count.max(1) as usize } else { e * dims + d };
+                    let val = mult[off] as f32 * delta + min + last;
+                    v[e * dims + d] = val;
+                    if seq {
+                        last = val;
+                    }
+                    div *= count.max(1) as usize;
+                }
+            }
+            Some(v)
+        }
+        _ => return Err(Error::Bad("Vorbis: lookup type")),
+    };
+    Ok(Codebook { dims, tree: Codebook::build(&lengths)?, vectors })
+}
+
+struct Floor1 {
+    partition_class: Vec<usize>,
+    class_dims: Vec<usize>,
+    class_sub: Vec<u32>,
+    class_master: Vec<usize>,
+    sub_books: Vec<Vec<i32>>,
+    multiplier: u32,
+    x: Vec<u32>,
+}
+
+struct Residue {
+    kind: u32,
+    begin: usize,
+    end: usize,
+    part_size: usize,
+    classifications: usize,
+    classbook: usize,
+    books: Vec<[i32; 8]>,
+}
+
+struct Mapping {
+    coupling: Vec<(usize, usize)>,
+    mux: Vec<usize>,
+    submaps: Vec<(usize, usize)>,
+}
+
+struct Setup {
+    books: Vec<Codebook>,
+    floors: Vec<Floor1>,
+    residues: Vec<Residue>,
+    mappings: Vec<Mapping>,
+    modes: Vec<(bool, usize)>,
+}
+
+fn read_setup(p: &[u8], channels: usize) -> Result<Setup, Error> {
+    let mut r = Bits { b: p, pos: 7 * 8 };
+    let n = r.read(8)? + 1;
+    let books: Vec<Codebook> = (0..n).map(|_| read_codebook(&mut r)).collect::<Result<_, _>>()?;
+    for _ in 0..r.read(6)? + 1 {
+        if r.read(16)? != 0 {
+            return Err(Error::Bad("Vorbis: time domain transform"));
+        }
+    }
+    let mut floors = Vec::new();
+    for _ in 0..r.read(6)? + 1 {
+        if r.read(16)? != 1 {
+            return Err(Error::Bad("Vorbis: floor 0 is not read here"));
+        }
+        let parts = r.read(5)? as usize;
+        let partition_class: Vec<usize> = (0..parts).map(|_| r.read(4).map(|v| v as usize)).collect::<Result<_, _>>()?;
+        let classes = partition_class.iter().max().map(|m| m + 1).unwrap_or(0);
+        let (mut class_dims, mut class_sub, mut class_master, mut sub_books) = (vec![], vec![], vec![], vec![]);
+        for _ in 0..classes {
+            class_dims.push(r.read(3)? as usize + 1);
+            let sub = r.read(2)?;
+            class_sub.push(sub);
+            class_master.push(if sub > 0 { r.read(8)? as usize } else { 0 });
+            sub_books.push((0..1 << sub).map(|_| r.read(8).map(|v| v as i32 - 1)).collect::<Result<_, _>>()?);
+        }
+        let multiplier = r.read(2)? + 1;
+        let range_bits = r.read(4)?;
+        let mut x = vec![0, 1 << range_bits];
+        for &c in &partition_class {
+            for _ in 0..class_dims[c] {
+                x.push(r.read(range_bits)?);
+            }
+        }
+        floors.push(Floor1 { partition_class, class_dims, class_sub, class_master, sub_books, multiplier, x });
+    }
+    let mut residues = Vec::new();
+    for _ in 0..r.read(6)? + 1 {
+        let kind = r.read(16)?;
+        if kind > 2 {
+            return Err(Error::Bad("Vorbis: residue type"));
+        }
+        let begin = r.read(24)? as usize;
+        let end = r.read(24)? as usize;
+        let part_size = r.read(24)? as usize + 1;
+        let classifications = r.read(6)? as usize + 1;
+        let classbook = r.read(8)? as usize;
+        let mut cascade = Vec::new();
+        for _ in 0..classifications {
+            let low = r.read(3)?;
+            let high = if r.flag()? { r.read(5)? } else { 0 };
+            cascade.push(high << 3 | low);
+        }
+        let mut books = Vec::new();
+        for c in cascade {
+            let mut b = [-1i32; 8];
+            for (j, slot) in b.iter_mut().enumerate() {
+                if c >> j & 1 == 1 {
+                    *slot = r.read(8)? as i32;
+                }
+            }
+            books.push(b);
+        }
+        residues.push(Residue { kind, begin, end, part_size, classifications, classbook, books });
+    }
+    let mut mappings = Vec::new();
+    for _ in 0..r.read(6)? + 1 {
+        if r.read(16)? != 0 {
+            return Err(Error::Bad("Vorbis: mapping type"));
+        }
+        let submaps = if r.flag()? { r.read(4)? as usize + 1 } else { 1 };
+        let mut coupling = Vec::new();
+        if r.flag()? {
+            let bits = ilog(channels as u32 - 1);
+            for _ in 0..r.read(8)? + 1 {
+                coupling.push((r.read(bits)? as usize, r.read(bits)? as usize));
+            }
+        }
+        if r.read(2)? != 0 {
+            return Err(Error::Bad("Vorbis: mapping reserved bits"));
+        }
+        let mux = if submaps > 1 { (0..channels).map(|_| r.read(4).map(|v| v as usize)).collect::<Result<_, _>>()? } else { vec![0; channels] };
+        let mut subs = Vec::new();
+        for _ in 0..submaps {
+            r.read(8)?;
+            subs.push((r.read(8)? as usize, r.read(8)? as usize));
+        }
+        mappings.push(Mapping { coupling, mux, submaps: subs });
+    }
+    let mut modes = Vec::new();
+    for _ in 0..r.read(6)? + 1 {
+        let block = r.flag()?;
+        r.read(16)?;
+        r.read(16)?;
+        modes.push((block, r.read(8)? as usize));
+    }
+    Ok(Setup { books, floors, residues, mappings, modes })
+}
+
+/// The Ogg pages' packets (RFC 3533), each page's CRC checked; and the last granule position.
+fn packets(b: &[u8]) -> Result<(Vec<Vec<u8>>, u64), Error> {
+    fn crc(page: &[u8]) -> u32 {
+        let mut c = 0u32;
+        for &x in page {
+            c ^= (x as u32) << 24;
+            for _ in 0..8 {
+                c = if c & 0x8000_0000 != 0 { c << 1 ^ 0x04c1_1db7 } else { c << 1 };
+            }
+        }
+        c
+    }
+    let (mut out, mut cur, mut granule) = (Vec::new(), Vec::new(), 0u64);
+    let mut at = 0;
+    while at + 27 <= b.len() {
+        if &b[at..at + 4] != b"OggS" {
+            return Err(Error::Bad("Ogg: page sync"));
+        }
+        let segs = b[at + 26] as usize;
+        let table = b.get(at + 27..at + 27 + segs).ok_or(Error::Short)?;
+        let body: usize = table.iter().map(|x| *x as usize).sum();
+        let end = at + 27 + segs + body;
+        let page = b.get(at..end).ok_or(Error::Short)?;
+        let mut zeroed = page.to_vec();
+        zeroed[22..26].fill(0);
+        if crc(&zeroed) != u32::from_le_bytes([page[22], page[23], page[24], page[25]]) {
+            return Err(Error::Bad("Ogg: a page's CRC does not match"));
+        }
+        let g = u64::from_le_bytes(page[6..14].try_into().unwrap_or([0; 8]));
+        if g != u64::MAX {
+            granule = g;
+        }
+        let mut p = at + 27 + segs;
+        for &s in table {
+            cur.extend_from_slice(&b[p..p + s as usize]);
+            p += s as usize;
+            if s < 255 {
+                out.push(std::mem::take(&mut cur));
+            }
+        }
+        at = end;
+    }
+    Ok((out, granule))
+}
+
+/// floor1_inverse_dB_table (10.1): 256 steps from 1.0649863e-07 to 1.0, each the same ratio.
+fn db(i: usize) -> f32 {
+    (1.0649863e-07f64 * (1.0 / 1.0649863e-07f64).powf(i as f64 / 255.0)) as f32
+}
+
+fn render_line(x0: i32, y0: i32, x1: i32, y1: i32, v: &mut [f32]) {
+    let dy = y1 - y0;
+    let adx = x1 - x0;
+    if adx <= 0 {
+        return;
+    }
+    let base = dy / adx;
+    let ady = dy.abs() - base.abs() * adx;
+    let sy = if dy < 0 { base - 1 } else { base + 1 };
+    let (mut x, mut y, mut err) = (x0, y0, 0);
+    if let Some(s) = v.get_mut(x as usize) {
+        *s *= db(y.clamp(0, 255) as usize);
+    }
+    while x + 1 < x1 {
+        x += 1;
+        err += ady;
+        if err >= adx {
+            err -= adx;
+            y += sy;
+        } else {
+            y += base;
+        }
+        if let Some(s) = v.get_mut(x as usize) {
+            *s *= db(y.clamp(0, 255) as usize);
+        }
+    }
+}
+
+/// Decoded Ogg Vorbis: interleaved samples between -1 and 1.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Vorbis {
+    pub rate: u32,
+    pub channels: u32,
+    pub samples: Vec<f32>,
+}
+
+pub fn is_ogg_vorbis(b: &[u8]) -> bool {
+    b.starts_with(b"OggS") && b.windows(7).take(64).any(|w| w == b"\x01vorbis")
+}
+
+/// Decodes an Ogg Vorbis file.
+pub fn decode(b: &[u8]) -> Result<Vorbis, Error> {
+    let (pk, granule) = packets(b)?;
+    let id = pk.first().ok_or(Error::Short)?;
+    if id.len() < 30 || &id[..7] != b"\x01vorbis" {
+        return Err(Error::Bad("not Vorbis"));
+    }
+    let channels = id[11] as usize;
+    let rate = u32::from_le_bytes([id[12], id[13], id[14], id[15]]);
+    let bs = [1usize << (id[28] & 15), 1usize << (id[28] >> 4)];
+    if channels == 0 || bs[0] < 64 || bs[1] < bs[0] || bs[1] > 8192 {
+        return Err(Error::Bad("Vorbis: identification header"));
+    }
+    let setup = read_setup(pk.get(2).ok_or(Error::Short)?, channels)?;
+    let mut out: Vec<f32> = Vec::new();
+    let mut prev: Option<(usize, Vec<Vec<f32>>)> = None;
+    let mode_bits = ilog(setup.modes.len() as u32 - 1);
+    for p in pk.iter().skip(3) {
+        let mut r = Bits { b: p, pos: 0 };
+        let Ok(kind) = r.read(1) else { continue };
+        if kind != 0 {
+            continue;
+        }
+        let Ok(mode) = r.read(mode_bits) else { continue };
+        let Some(&(long, mapping)) = setup.modes.get(mode as usize) else { continue };
+        let n = bs[long as usize];
+        let (prev_long, next_long) = if long { (r.flag().unwrap_or(false), r.flag().unwrap_or(false)) } else { (false, false) };
+        let Some(map) = setup.mappings.get(mapping) else { continue };
+        let half = n / 2;
+        // floors (4.3.2)
+        let mut floor_y: Vec<Option<Vec<i32>>> = vec![None; channels];
+        let mut bad = false;
+        for (ch, fy) in floor_y.iter_mut().enumerate() {
+            let Some(&(fl, _)) = map.submaps.get(map.mux[ch]) else { bad = true; break };
+            let Some(f) = setup.floors.get(fl) else { bad = true; break };
+            match decode_floor(&mut r, f, &setup.books) {
+                Ok(y) => *fy = y,
+                Err(_) => {
+                    bad = true;
+                    break;
+                }
+            }
+        }
+        if bad {
+            continue;
+        }
+        // channels with no floor have nothing; a coupled pair is decoded if either has one
+        let mut no_residue: Vec<bool> = floor_y.iter().map(|f| f.is_none()).collect();
+        for &(m, a) in &map.coupling {
+            if !no_residue[m] || !no_residue[a] {
+                no_residue[m] = false;
+                no_residue[a] = false;
+            }
+        }
+        let mut spectra = vec![vec![0f32; half]; channels];
+        for (si, &(_, res)) in map.submaps.iter().enumerate() {
+            let chs: Vec<usize> = (0..channels).filter(|c| map.mux[*c] == si).collect();
+            let Some(rs) = setup.residues.get(res) else { continue };
+            let dnd: Vec<bool> = chs.iter().map(|c| no_residue[*c]).collect();
+            let mut vecs: Vec<Vec<f32>> = chs.iter().map(|_| vec![0f32; half]).collect();
+            if decode_residue(&mut r, rs, &setup.books, &mut vecs, &dnd, half).is_err() {
+                // a packet cut short: what was read stands (the specification's rule, 4.3.2)
+            }
+            for (k, c) in chs.iter().enumerate() {
+                spectra[*c] = std::mem::take(&mut vecs[k]);
+            }
+        }
+        // inverse coupling, last step first (4.3.5)
+        for &(m, a) in map.coupling.iter().rev() {
+            for i in 0..half {
+                let (mv, av) = (spectra[m][i], spectra[a][i]);
+                let (nm, na) = if mv > 0.0 {
+                    if av > 0.0 { (mv, mv - av) } else { (mv + av, mv) }
+                } else if av > 0.0 {
+                    (mv, mv + av)
+                } else {
+                    (mv - av, mv)
+                };
+                spectra[m][i] = nm;
+                spectra[a][i] = na;
+            }
+        }
+        // the floor curve times the residue (4.3.6)
+        for ch in 0..channels {
+            match &floor_y[ch] {
+                Some(y) => {
+                    let Some(&(fl, _)) = map.submaps.get(map.mux[ch]) else { continue };
+                    floor_curve(&setup.floors[fl], y, &mut spectra[ch]);
+                }
+                None => spectra[ch].iter_mut().for_each(|s| *s = 0.0),
+            }
+        }
+        // the inverse MDCT and the window (4.3.7-4.3.8)
+        let win = window(n, bs[0], long, prev_long, next_long);
+        let blocks: Vec<Vec<f32>> = spectra.iter().map(|s| imdct(s).into_iter().zip(&win).map(|(a, w)| a * w).collect()).collect();
+        if let Some((pn, pv)) = &prev {
+            // from the previous window's centre to this one's
+            let len = pn / 4 + n / 4;
+            let start_cur = (*pn / 4) as isize - (n / 4) as isize;
+            for j in 0..len {
+                for ch in 0..channels {
+                    let mut v = pv[ch].get(pn / 2 + j).copied().unwrap_or(0.0);
+                    let ci = j as isize - start_cur;
+                    if ci >= 0 {
+                        v += blocks[ch].get(ci as usize).copied().unwrap_or(0.0);
+                    }
+                    out.push(v);
+                }
+            }
+        }
+        prev = Some((n, blocks));
+    }
+    // the last page's granule position is how many samples there are (A.2)
+    let total = granule as usize * channels;
+    if total > 0 && out.len() > total {
+        out.truncate(total);
+    }
+    Ok(Vorbis { rate, channels: channels as u32, samples: out })
+}
+
+fn decode_floor(r: &mut Bits, f: &Floor1, books: &[Codebook]) -> Result<Option<Vec<i32>>, Error> {
+    if !r.flag()? {
+        return Ok(None);
+    }
+    let range = [256u32, 128, 86, 64][f.multiplier as usize - 1];
+    let bits = ilog(range - 1);
+    let mut y = vec![r.read(bits)? as i32, r.read(bits)? as i32];
+    for &class in &f.partition_class {
+        let cdim = f.class_dims[class];
+        let cbits = f.class_sub[class];
+        let csub = (1u32 << cbits) - 1;
+        let mut cval = if cbits > 0 { books.get(f.class_master[class]).ok_or(Error::Bad("Vorbis: floor book"))?.decode(r)? as u32 } else { 0 };
+        for _ in 0..cdim {
+            let book = f.sub_books[class][(cval & csub) as usize];
+            cval >>= cbits;
+            y.push(if book >= 0 { books.get(book as usize).ok_or(Error::Bad("Vorbis: floor book"))?.decode(r)? as i32 } else { 0 });
+        }
+    }
+    Ok(Some(y))
+}
+
+fn floor_curve(f: &Floor1, y: &[i32], v: &mut [f32]) {
+    let range = [256i32, 128, 86, 64][f.multiplier as usize - 1];
+    let x: Vec<i32> = f.x.iter().map(|v| *v as i32).collect();
+    let n = x.len().min(y.len());
+    let mut fy = vec![0i32; n];
+    let mut step2 = vec![false; n];
+    fy[0] = y[0];
+    fy[1] = y[1];
+    step2[0] = true;
+    step2[1] = true;
+    for i in 2..n {
+        // the neighbours already placed: nearest lower and higher x before i
+        let low = (0..i).filter(|&j| x[j] < x[i]).max_by_key(|&j| x[j]).unwrap_or(0);
+        let high = (0..i).filter(|&j| x[j] > x[i]).min_by_key(|&j| x[j]).unwrap_or(1);
+        let predicted = render_point(x[low], fy[low], x[high], fy[high], x[i]);
+        let val = y[i];
+        let highroom = range - predicted;
+        let lowroom = predicted;
+        let room = if highroom < lowroom { highroom * 2 } else { lowroom * 2 };
+        if val != 0 {
+            step2[low] = true;
+            step2[high] = true;
+            step2[i] = true;
+            fy[i] = if val >= room {
+                if highroom > lowroom { val - lowroom + predicted } else { predicted - val + highroom - 1 }
+            } else if val % 2 == 1 {
+                predicted - (val + 1) / 2
+            } else {
+                predicted + val / 2
+            };
+        } else {
+            fy[i] = predicted;
+        }
+    }
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by_key(|&i| x[i]);
+    let m = f.multiplier as i32;
+    let (mut lx, mut ly) = (0, fy[order[0]] * m);
+    let mut hx = 0;
+    let mut hy = ly;
+    for &i in order.iter().skip(1) {
+        if step2[i] {
+            hy = fy[i] * m;
+            hx = x[i];
+            render_line(lx, ly, hx, hy, v);
+            lx = hx;
+            ly = hy;
+        }
+    }
+    if (hx as usize) < v.len() {
+        render_line(hx, hy, v.len() as i32, hy, v);
+    }
+}
+
+fn render_point(x0: i32, y0: i32, x1: i32, y1: i32, x: i32) -> i32 {
+    let dy = y1 - y0;
+    let adx = (x1 - x0).max(1);
+    let err = dy.abs() * (x - x0);
+    let off = err / adx;
+    if dy < 0 { y0 - off } else { y0 + off }
+}
+
+fn decode_residue(r: &mut Bits, rs: &Residue, books: &[Codebook], vecs: &mut [Vec<f32>], dnd: &[bool], half: usize) -> Result<(), Error> {
+    if rs.kind == 2 {
+        // the channels interleaved into one vector, decoded as type 1 (8.6.3)
+        if dnd.iter().all(|d| *d) {
+            return Ok(());
+        }
+        let ch = vecs.len();
+        let mut one = vec![vec![0f32; half * ch]];
+        let res = residue_01(r, rs, books, &mut one, &[false], 1, half * ch);
+        for (i, v) in one[0].iter().enumerate() {
+            vecs[i % ch][i / ch] = *v;
+        }
+        return res;
+    }
+    residue_01(r, rs, books, vecs, dnd, rs.kind, half)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn residue_01(r: &mut Bits, rs: &Residue, books: &[Codebook], vecs: &mut [Vec<f32>], dnd: &[bool], kind: u32, size: usize) -> Result<(), Error> {
+    let begin = rs.begin.min(size);
+    let end = rs.end.min(size);
+    let to_read = end.saturating_sub(begin);
+    let parts = to_read / rs.part_size;
+    let classbook = books.get(rs.classbook).ok_or(Error::Bad("Vorbis: residue class book"))?;
+    let per = classbook.dims.max(1);
+    let mut classes = vec![vec![0usize; parts + per]; vecs.len()];
+    for pass in 0..8 {
+        let mut pc = 0;
+        while pc < parts {
+            if pass == 0 {
+                for (ch, cls) in classes.iter_mut().enumerate() {
+                    if dnd[ch] {
+                        continue;
+                    }
+                    let mut temp = classbook.decode(r)?;
+                    for i in (0..per).rev() {
+                        cls[pc + i] = temp % rs.classifications;
+                        temp /= rs.classifications;
+                    }
+                }
+            }
+            for _ in 0..per {
+                if pc >= parts {
+                    break;
+                }
+                for ch in 0..vecs.len() {
+                    if dnd[ch] {
+                        continue;
+                    }
+                    let book = rs.books.get(classes[ch][pc]).map(|b| b[pass]).unwrap_or(-1);
+                    if book < 0 {
+                        continue;
+                    }
+                    let cb = books.get(book as usize).ok_or(Error::Bad("Vorbis: residue book"))?;
+                    let off = begin + pc * rs.part_size;
+                    let v = &mut vecs[ch];
+                    if kind == 0 {
+                        let step = rs.part_size / cb.dims.max(1);
+                        for j in 0..step {
+                            let e = cb.vector(r)?;
+                            for (k, x) in e.iter().enumerate() {
+                                if let Some(s) = v.get_mut(off + j + k * step) {
+                                    *s += x;
+                                }
+                            }
+                        }
+                    } else {
+                        let mut i = 0;
+                        while i < rs.part_size {
+                            let e = cb.vector(r)?;
+                            for x in e {
+                                if let Some(s) = v.get_mut(off + i) {
+                                    *s += x;
+                                }
+                                i += 1;
+                            }
+                        }
+                    }
+                }
+                pc += 1;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The Vorbis window of a block of `n` (4.3.1): its slopes shaped for its neighbours' sizes.
+fn window(n: usize, short: usize, long: bool, prev_long: bool, next_long: bool) -> Vec<f32> {
+    let (ls, le) = if long && !prev_long { (n / 4 - short / 4, n / 4 + short / 4) } else { (0, n / 2) };
+    let (rs, re) = if long && !next_long { (n * 3 / 4 - short / 4, n * 3 / 4 + short / 4) } else { (n / 2, n) };
+    let slope = |i: usize, s: usize, len: usize| {
+        let x = ((i - s) as f64 + 0.5) / len as f64 * std::f64::consts::FRAC_PI_2;
+        (std::f64::consts::FRAC_PI_2 * x.sin().powi(2)).sin() as f32
+    };
+    (0..n)
+        .map(|i| {
+            if i < ls {
+                0.0
+            } else if i < le {
+                slope(i, ls, le - ls)
+            } else if i < rs {
+                1.0
+            } else if i < re {
+                slope(re - 1 - i + rs, rs, re - rs)
+            } else {
+                0.0
+            }
+        })
+        .collect()
+}
+
+/// The inverse MDCT (4.3.7): `x` of n/2 coefficients to n samples.
+fn imdct(x: &[f32]) -> Vec<f32> {
+    let half = x.len();
+    let n = half * 2;
+    let mut out = vec![0f32; n];
+    let w = std::f64::consts::PI / n as f64 * 2.0;
+    for (i, o) in out.iter_mut().enumerate() {
+        let mut s = 0f64;
+        let a = i as f64 + 0.5 + n as f64 / 4.0;
+        for (k, v) in x.iter().enumerate() {
+            if *v != 0.0 {
+                s += *v as f64 * (w * a * (k as f64 + 0.5)).cos();
+            }
+        }
+        *o = s as f32;
+    }
+    out
+}

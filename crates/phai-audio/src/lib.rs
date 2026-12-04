@@ -1,8 +1,10 @@
 //! phai-audio: sound decoded from the specifications, for phai-video's ภ1 and phai-music
 //! (blueprint 2.8). FLAC first (RFC 9639): lossless, so checked sample for sample against
-//! libsndfile (tests/data/README.md). Vorbis, MP3, AAC-LC and Opus follow, in that order.
+//! libsndfile (tests/data/README.md); Vorbis (Ogg, the Vorbis I specification) within float
+//! rounding of libvorbis. MP3, AAC-LC and Opus follow, in that order.
 
 pub mod flac;
+pub mod vorbis;
 
 /// Decoded sound: samples at `bits` bits, `channels` interleaved, `rate` a second.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,6 +50,22 @@ mod tests {
             assert_eq!(s.samples.len(), want.len(), "{name}: how many samples");
             let first_diff = s.samples.iter().zip(&want).position(|(a, b)| a != b);
             assert_eq!(first_diff, None, "{name}: the samples differ");
+        }
+    }
+
+    /// Ogg Vorbis, against libvorbis's own output (lossy: equal within float rounding).
+    #[test]
+    fn vorbis_is_what_libvorbis_decodes() {
+        for (name, rate, ch) in [("stereo44", 44100, 2), ("mono22", 22050, 1), ("stereo48q9", 48000, 2)] {
+            let v = vorbis::decode(&data(&format!("{name}.ogg"))).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!((v.rate, v.channels), (rate, ch), "{name}");
+            let want: Vec<f32> = data(&format!("{name}.f32")).chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+            let n = v.samples.len().min(want.len());
+            let peak = v.samples[..n].iter().zip(&want[..n]).map(|(a, b)| (a - b).abs()).fold(0f32, f32::max);
+            let scale = want[..n].iter().map(|x| x.abs()).fold(0f32, f32::max) / v.samples[..n].iter().map(|x| x.abs()).fold(1e-9f32, f32::max);
+            eprintln!("{name}: {} samples (libvorbis {}), largest difference {peak:.2e}, amplitude ratio {scale:.4}", v.samples.len(), want.len());
+            assert_eq!(v.samples.len(), want.len(), "{name}: how many samples");
+            assert!(peak < 1e-5, "{name}: largest difference {peak}");
         }
     }
 
