@@ -115,6 +115,31 @@ fn a_dib_icon_with_its_mask() {
     assert!(pe::read(b"not a program").is_none());
 }
 
+/// One program cannot read another's box: the wall's list for box "7-zip" holds its own box, the
+/// person's folders and the system to read, and nothing of "putty", nor the home's own files.
+#[test]
+fn the_wall_keeps_boxes_apart() {
+    use wall::{allowed, rules, user_dirs, Access};
+    let home = "/home/tester";
+    let dirs = user_dirs(home, "# made by xdg-user-dirs\nXDG_DESKTOP_DIR=\"$HOME/Desktop\"\nXDG_DOCUMENTS_DIR=\"$HOME/เอกสาร\"\nXDG_PUBLICSHARE_DIR=\"$HOME/\"\nXDG_MUSIC_DIR=\"/data/music\"\n");
+    assert_eq!(dirs, ["/home/tester/Desktop", "/home/tester/เอกสาร", "/data/music"]);
+    let boxes = "/home/tester/.local/share/phai-win/boxes";
+    let r = rules(home, &format!("{boxes}/7-zip"), &dirs, Some("/run/user/1000"));
+    assert_eq!(allowed(&r, &format!("{boxes}/7-zip/wine/drive_c/x.txt")), Some(Access::All));
+    assert_eq!(allowed(&r, &format!("{boxes}/putty/name")), None, "another program's box");
+    assert_eq!(allowed(&r, &format!("{boxes}/7-zip-2/name")), None, "a box whose name starts the same");
+    assert_eq!(allowed(&r, "/home/tester/.ssh/id_ed25519"), None, "the person's own secrets");
+    assert_eq!(allowed(&r, "/home/tester/.local/share/phai-win/apps/putty.app"), None);
+    assert_eq!(allowed(&r, "/home/tester/เอกสาร/งบ.xlsx"), Some(Access::All));
+    assert_eq!(allowed(&r, "/usr/bin/wine"), Some(Access::ReadRun));
+    assert_eq!(allowed(&r, "/etc/passwd"), Some(Access::Read));
+    assert_eq!(allowed(&r, "/etc/shadow"), Some(Access::Read), "the kernel's own file modes still guard it");
+    assert_eq!(allowed(&r, "/root/x"), None);
+    assert_eq!(allowed(&r, "/home/tester/.config/user-dirs.dirs"), Some(Access::Read));
+    assert_eq!(allowed(&r, "/home/tester/.config/phai/settings"), None);
+    assert_eq!(allowed(&r, "/run/user/1000/wayland-0"), Some(Access::All));
+}
+
 #[test]
 fn the_name_a_person_sees() {
     let putty = pe::Info { product: Some("PuTTY suite".into()), description: Some("SSH, Telnet, Rlogin, and SUPDUP client".into()), ..pe::Info::default() };

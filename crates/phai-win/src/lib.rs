@@ -9,6 +9,7 @@
 //! the menu entries Wine writes when an installer makes shortcuts.
 
 pub mod pe;
+pub mod wall;
 
 /// Where the boxes and the app list live, under the person's home.
 pub const BOXES: &str = ".local/share/phai-win/boxes";

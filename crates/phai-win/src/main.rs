@@ -10,6 +10,8 @@
 
 mod install;
 mod install_ui;
+#[cfg(unix)]
+mod landlock;
 
 use install::{Choice, Install};
 use std::process::ExitCode;
@@ -108,6 +110,8 @@ fn main() -> ExitCode {
             r
         }
         (Some("run"), Some(id)) => sys::run(id),
+        // a command inside a box's wall (to see what a program in that box can reach)
+        (Some("inside"), Some(id)) => sys::inside(id, &a[2..]),
         (Some("remove"), Some(id)) => sys::remove(id),
         (Some("list"), _) => sys::list(),
         _ => Err("usage: phai-win open|setup|info FILE.exe | run|remove ID | list | --picture OUT.png FILE.exe".into()),
@@ -142,6 +146,9 @@ mod sys {
         no()
     }
     pub fn remove(_: &str) -> Result<(), String> {
+        no()
+    }
+    pub fn inside(_: &str, _: &[String]) -> Result<(), String> {
         no()
     }
     pub fn list() -> Result<(), String> {
@@ -204,21 +211,94 @@ mod sys {
         detach_cmd(&me, args);
     }
 
-    fn wine(prefix: &Path) -> Command {
-        let mut c = Command::new("wine");
-        c.envs(WINE_ENV).env("WINEPREFIX", prefix).env_remove("DISPLAY");
-        c
+    /// One box: its folder, and the wall every program in it runs behind.
+    ///
+    /// Everything Wine writes for the box stays in it: the prefix (`wine/`: its C: and registry),
+    /// and, through XDG_DATA_HOME, the menu entries, icons and file types Wine makes when an
+    /// installer makes shortcuts (`data/`); while an installer runs, XDG_CONFIG_HOME too (Wine's
+    /// `.menu` files, `config/`). Taking the folder away takes the program away, all of it.
+    struct Boxed {
+        dir: PathBuf,
+        wall: Option<crate::landlock::Wall>,
     }
 
-    fn prepare(prefix: &Path) {
-        // A new box is made by wineboot with no screen to draw on (a Wayland socket that is not
-        // there: with WAYLAND_DISPLAY unset libwayland falls back to wayland-0), so Wine's own "The Wine
-        // configuration is being updated" window never shows (seen on the VM, 2026-12-04)
-        if !prefix.join("system.reg").exists() {
-            let _ = wine(prefix).args(["wineboot", "--init"]).env("WAYLAND_DISPLAY", "phai-win-no-screen").stdout(Stdio::null()).stderr(Stdio::null()).status();
-            let _ = Command::new("wineserver").arg("-w").env("WINEPREFIX", prefix).status();
+    impl Boxed {
+        fn open(dir: PathBuf) -> Boxed {
+            let home = home();
+            let h = home.to_string_lossy().into_owned();
+            let mut dirs = phai_win::wall::user_dirs(&h, &std::fs::read_to_string(home.join(".config/user-dirs.dirs")).unwrap_or_default());
+            if dirs.is_empty() {
+                dirs = phai_win::wall::DEFAULT_USER_DIRS.iter().map(|d| format!("{h}/{d}")).collect();
+            }
+            let runtime = std::env::var("XDG_RUNTIME_DIR").ok();
+            let rules = phai_win::wall::rules(&h, &dir.to_string_lossy(), &dirs, runtime.as_deref());
+            let wall = match crate::landlock::Wall::new(&rules) {
+                Ok(w) => Some(w),
+                Err(e) => {
+                    // the program still runs (in its own prefix), without the kernel's wall
+                    log(&format!("no wall for {}: {e}", dir.display()));
+                    None
+                }
+            };
+            Boxed { dir, wall }
         }
-        let _ = Command::new("phai").arg("wine-prepare").env("WINEPREFIX", prefix).stdout(Stdio::null()).stderr(Stdio::null()).status();
+
+        fn prefix(&self) -> PathBuf {
+            self.dir.join("wine")
+        }
+
+        /// A command for this box: Wine's settings, the box's folders, behind the wall.
+        fn cmd(&self, program: &str) -> Command {
+            let mut c = Command::new(program);
+            c.envs(WINE_ENV).env("WINEPREFIX", self.prefix()).env("XDG_DATA_HOME", self.dir.join("data")).env_remove("DISPLAY");
+            if let Some(w) = &self.wall {
+                w.put_on(&mut c);
+            }
+            c
+        }
+
+        /// Wine's menu entries for this box (winemenubuilder writes them under XDG_DATA_HOME).
+        fn shortcuts(&self) -> PathBuf {
+            self.dir.join("data/applications/wine")
+        }
+
+        /// The largest PNG of a hicolor icon by name (where winemenubuilder puts a shortcut's icon).
+        fn icon(&self, name: &str) -> Option<String> {
+            let base = self.dir.join("data/icons/hicolor");
+            let mut best: Option<(u32, PathBuf)> = None;
+            for e in std::fs::read_dir(&base).ok()?.flatten() {
+                let size: u32 = e.file_name().to_string_lossy().split('x').next().and_then(|s| s.parse().ok()).unwrap_or(0);
+                let p = e.path().join("apps").join(format!("{name}.png"));
+                if p.exists() && best.as_ref().is_none_or(|(s, _)| size > *s) {
+                    best = Some((size, p));
+                }
+            }
+            best.map(|(_, p)| p.to_string_lossy().into_owned())
+        }
+
+        fn prepare(&self) {
+            let _ = std::fs::create_dir_all(self.dir.join("data"));
+            // A new box is made by wineboot with no screen to draw on (a Wayland socket that is
+            // not there: with WAYLAND_DISPLAY unset libwayland falls back to wayland-0), so Wine's
+            // own "The Wine configuration is being updated" window never shows (2026-12-04)
+            if !self.prefix().join("system.reg").exists() {
+                let _ = self.cmd("wine").args(["wineboot", "--init"]).env("WAYLAND_DISPLAY", "phai-win-no-screen").stdout(Stdio::null()).stderr(Stdio::null()).status();
+                let _ = self.cmd("wineserver").arg("-w").status();
+            }
+            let _ = self.cmd("phai").arg("wine-prepare").stdout(Stdio::null()).stderr(Stdio::null()).status();
+        }
+    }
+
+    /// Empty folders under `dir` taken away, deepest first (`dir` itself kept).
+    fn prune_empty(dir: &Path) {
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() && !p.is_symlink() {
+                prune_empty(&p);
+                let _ = std::fs::remove_dir(&p);
+            }
+        }
     }
 
     fn write_app(app: &App) -> Result<(), String> {
@@ -273,21 +353,9 @@ mod sys {
         Some(to.to_string_lossy().into_owned())
     }
 
-    /// The largest PNG of a hicolor icon by name (where winemenubuilder puts a shortcut's icon).
-    fn hicolor(name: &str) -> Option<String> {
-        let base = home().join(".local/share/icons/hicolor");
-        let mut best: Option<(u32, PathBuf)> = None;
-        for e in std::fs::read_dir(&base).ok()?.flatten() {
-            let size: u32 = e.file_name().to_string_lossy().split('x').next().and_then(|s| s.parse().ok()).unwrap_or(0);
-            let p = e.path().join("apps").join(format!("{name}.png"));
-            if p.exists() && best.as_ref().is_none_or(|(s, _)| size > *s) {
-                best = Some((size, p));
-            }
-        }
-        best.map(|(_, p)| p.to_string_lossy().into_owned())
-    }
-
-    fn shortcuts_dir() -> PathBuf {
+    /// Where Wine wrote menu entries before boxes kept their own (phai-win before 2026-12-05):
+    /// cleaned on remove.
+    fn old_shortcuts_dir() -> PathBuf {
         home().join(".local/share/applications/wine")
     }
 
@@ -310,7 +378,8 @@ mod sys {
         std::fs::create_dir_all(&prefix).map_err(|e| e.to_string())?;
         std::fs::write(boxdir.join("name"), name).map_err(|e| e.to_string())?;
         let icon = save_icon(file, &boxdir.join("icon.png"));
-        prepare(&prefix);
+        let b = Boxed::open(boxdir.clone());
+        b.prepare();
         // the box is ready: the window that waited for it can go (the program comes next)
         if let Some(t) = tell {
             let _ = std::fs::write(t, &id);
@@ -318,10 +387,16 @@ mod sys {
         let base = file.rsplit('/').next().unwrap_or(file);
         if is_installer(base, std::fs::read(file).ok().and_then(|b| phai_win::pe::read(&b)).as_ref()) {
             // the program's own installer, in the box; then everything in the box has ended
-            let _ = wine(&prefix).args(["start", "/wait", "/unix", file]).status();
-            let _ = Command::new("wineserver").arg("-w").env("WINEPREFIX", &prefix).status();
+            // (the installer's file must be inside the wall: it is copied into the box first)
+            let inbox = boxdir.join("installer");
+            let _ = std::fs::create_dir_all(&inbox);
+            let copy = inbox.join(base);
+            std::fs::copy(file, &copy).map_err(|e| format!("{file}: {e}"))?;
+            let _ = b.cmd("wine").args(["start", "/wait", "/unix"]).arg(&copy).env("XDG_CONFIG_HOME", boxdir.join("config")).status();
+            let _ = b.cmd("wineserver").arg("-w").status();
+            let _ = std::fs::remove_dir_all(&inbox);
             let mut found = Vec::new();
-            walk(&shortcuts_dir(), &mut found, 0);
+            walk(&b.shortcuts(), &mut found, 0);
             let pre = prefix.to_string_lossy().into_owned();
             let mut n = 0;
             for f in found {
@@ -331,7 +406,7 @@ mod sys {
                 }
                 n += 1;
                 let app_id = if n == 1 { id.clone() } else { format!("{id}-{n}") };
-                let icon = s.icon.as_deref().and_then(hicolor).or(icon.clone());
+                let icon = s.icon.as_deref().and_then(|i| b.icon(i)).or(icon.clone());
                 write_app(&App { id: app_id, name: s.name, boxed: id.clone(), exe: s.target, icon })?;
             }
             if n == 0 {
@@ -351,14 +426,29 @@ mod sys {
 
     pub fn run(id: &str) -> Result<(), String> {
         let app = read_app(id).ok_or_else(|| format!("no program {id}"))?;
-        let prefix = home().join(BOXES).join(&app.boxed).join("wine");
+        let b = Boxed::open(home().join(BOXES).join(&app.boxed));
         if app.exe.starts_with('/') {
-            let e = Command::new("phai").args(["exe", &app.exe]).env("WINEPREFIX", &prefix).exec();
+            let e = b.cmd("phai").args(["exe", &app.exe]).exec();
             return Err(format!("phai exe: {e}"));
         }
-        prepare(&prefix);
-        let e = wine(&prefix).args(["start", &app.exe]).exec();
+        b.prepare();
+        let e = b.cmd("wine").args(["start", &app.exe]).exec();
         Err(format!("wine: {e}"))
+    }
+
+    pub fn inside(id: &str, cmd: &[String]) -> Result<(), String> {
+        let dir = home().join(BOXES).join(id);
+        if !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') || !dir.is_dir() {
+            return Err(format!("no box {id}"));
+        }
+        let b = Boxed::open(dir);
+        match &b.wall {
+            Some(w) => eprintln!("phai-win: box {id} behind Landlock ABI {}", w.abi),
+            None => eprintln!("phai-win: box {id} with no wall (see setup.log)"),
+        }
+        let (prog, args) = cmd.split_first().ok_or("inside ID COMMAND...")?;
+        let e = b.cmd(prog).args(args).exec();
+        Err(format!("{prog}: {e}"))
     }
 
     pub fn list() -> Result<(), String> {
@@ -387,14 +477,15 @@ mod sys {
         for a in all_apps().into_iter().filter(|a| a.boxed == app.boxed) {
             let _ = std::fs::remove_file(home().join(APPS).join(format!("{}.app", a.id)));
         }
-        // the shortcuts Wine made for this box, too
+        // shortcuts Wine wrote outside the box before boxes kept their own
         let mut found = Vec::new();
-        walk(&shortcuts_dir(), &mut found, 0);
+        walk(&old_shortcuts_dir(), &mut found, 0);
         for f in found {
             if std::fs::read_to_string(&f).ok().and_then(|t| read_shortcut(&t)).is_some_and(|s| s.prefix == prefix) {
                 let _ = std::fs::remove_file(f);
             }
         }
+        prune_empty(&old_shortcuts_dir());
         std::fs::remove_dir_all(&boxdir).map_err(|e| format!("{}: {e}", boxdir.display()))?;
         println!("removed {} and its box", app.name);
         Ok(())
