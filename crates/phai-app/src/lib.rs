@@ -325,6 +325,13 @@ pub fn press(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, x: i32, y:
     if down && left && form.click_text(s, area, prog.live_mut(), x, y) {
         return true;
     }
+    // the right button on a tab: its own menu (a group to add it to, close it)
+    if down && button == phai_input::BTN_RIGHT as u32 {
+        if let Some((c, phai_surface::TabHit::Show(i) | phai_surface::TabHit::Close(i))) = form.tab_hit(area, prog.live(), x, y, false) {
+            prog.tab(c.id, phai_surface::TabHit::Menu(i));
+            return true;
+        }
+    }
     if down && (left || middle) {
         if let Some((c, hit)) = form.tab_hit(area, prog.live(), x, y, middle) {
             prog.tab(c.id, hit);
@@ -345,6 +352,11 @@ pub fn press(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, x: i32, y:
 /// A click at (x, y) in a window of the form's size, as a person's (the main button down and up),
 /// with no window: for tests and pictures (a menu's row, a dialog's button, a control, the page).
 pub fn click(prog: &mut dyn Program, x: i32, y: i32) {
+    click_with(prog, x, y, phai_input::BTN_LEFT as u32)
+}
+
+/// The same with another button (evdev's: BTN_RIGHT 0x111, BTN_MIDDLE 0x112).
+pub fn click_with(prog: &mut dyn Program, x: i32, y: i32, button: u32) {
     let [w, h] = prog.form().size;
     let mut c = Canvas::new(w.max(1) as usize, h.max(1) as usize);
     let mut look = phai_display::look(w.max(1) as usize, h.max(1) as usize);
@@ -352,7 +364,7 @@ pub fn click(prog: &mut dyn Program, x: i32, y: i32) {
     let area = Rect::new(0, 0, w, h);
     prog.pointer(Pointer::Move(x, y));
     for down in [true, false] {
-        press(prog, &mut s, area, x, y, phai_input::BTN_LEFT as u32, down);
+        press(prog, &mut s, area, x, y, button, down);
     }
 }
 
@@ -924,7 +936,7 @@ mod tests {
     fn clicks_on_tabs_reach_the_program() {
         use phai_surface::{tabs, TabHit, Tabs};
         let mut t = Tabbed { live: Live::default(), got: Vec::new() };
-        t.live.tabs.insert("tabs".into(), Tabs { names: vec!["ไผ่".into(), "วิกิพีเดีย".into()], shown: 0, pictures: Vec::new() });
+        t.live.tabs.insert("tabs".into(), Tabs { names: vec!["ไผ่".into(), "วิกิพีเดีย".into()], shown: 0, ..Tabs::default() });
         let area = Rect::new(0, 0, 600, 120);
         let (places, plus) = tabs::places(Rect::new(0, 0, 600, 42), 2);
         let mut c = Canvas::new(600, 120);
