@@ -177,6 +177,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "phai-print"
+version = "0.1.0"
+dependencies = [
+ "phai-discover",
+ "phai-font",
+ "phai-gzip",
+ "phai-http",
+]
+
+[[package]]
 name = "phai-qr"
 version = "0.1.0"
 

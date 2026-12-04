@@ -1,0 +1,16 @@
+[package]
+name = "phai-print"
+description = "Phai's printing: IPP from RFC 8010/8011, printers found by DNS-SD, pages as PWG Raster (PWG 5102.4), a Thai test page (blueprint 2.8, ร8)"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+phai-http = { path = "../phai-http" }
+phai-font = { path = "../phai-font" }
+phai-gzip = { path = "../phai-gzip" }
+
+[target.'cfg(unix)'.dependencies]
+phai-discover = { path = "../phai-discover" }
