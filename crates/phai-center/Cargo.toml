@@ -1,0 +1,16 @@
+[package]
+name = "phai-center"
+description = "ศูนย์โปรแกรม: what the machine has, and signed updates (phai-update) found on a flash drive or in Downloads; its window a Phai Studio form (blueprint 8.2)"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+phai-app = { path = "../phai-app" }
+phai-update = { path = "../phai-update" }
+phai-surface = { path = "../../../phai-studio/crates/phai-surface" }
+
+[dev-dependencies]
+phai-crypto = { path = "../phai-crypto" }

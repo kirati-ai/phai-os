@@ -1,0 +1,33 @@
+//! `phai-center`, ศูนย์โปรแกรม: what the machine has, and Phai's signed updates found on a flash
+//! drive or in Downloads (blueprint 8.2; the trial's update page). Its window is a Phai Studio
+//! form (center.phf), run by phai-app.
+//!
+//! `phai-center --picture OUT.png [updates]` draws the window to a PNG (on Windows too).
+
+mod center;
+mod center_ui;
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let out = args.iter().position(|a| a == "--picture").and_then(|i| args.get(i + 1).cloned());
+    let release = std::fs::read_to_string("/etc/phai-release").unwrap_or_else(|_| "PRETTY_NAME=\"Phai Desktop\"\nVERSION_ID=0.1.0\nVARIANT_ID=desktop\n".into());
+    let mut c = center::Center::new(&release);
+    if args.iter().any(|a| a == "updates") {
+        c.show(1);
+    }
+    if let Some(out) = out {
+        let pic = phai_app::picture(&mut c, None);
+        if let Err(e) = phai_app::save_png(&pic, std::path::Path::new(&out)) {
+            eprintln!("phai-center: {out}: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    #[cfg(unix)]
+    if let Err(e) = phai_app::run("ศูนย์โปรแกรม", "phai-center", &mut c) {
+        eprintln!("phai-center: {e}");
+        std::process::exit(1);
+    }
+    #[cfg(not(unix))]
+    eprintln!("phai-center runs on Phai Desktop; here: phai-center --picture OUT.png [updates]");
+}

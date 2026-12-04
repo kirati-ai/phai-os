@@ -84,7 +84,7 @@ pub fn dock_apps() -> usize {
     }
 }
 
-pub const APPS: [App; 23] = [
+pub const APPS: [App; 24] = [
     App { th: "เว็บ", en: "Firefox", cmd: "firefox", icon: "web" },
     App { th: "เมล", en: "Thunderbird", cmd: "thunderbird", icon: "mail" },
     App { th: "ไฟล์", en: "Files", cmd: "thunar", icon: "files" },
@@ -110,6 +110,7 @@ pub const APPS: [App; 23] = [
     App { th: "จุดคลิก", en: "Click dot", cmd: "weston-clickdot", icon: "edit" },
     App { th: "จับภาพจอ", en: "Screenshot (Print Screen)", cmd: "screenshot", icon: "photos" },
     App { th: "คู่มือ", en: "Guide", cmd: "phai-help", icon: "help" },
+    App { th: "ศูนย์โปรแกรม", en: "Programs and updates", cmd: "phai-center", icon: "install" },
 ];
 
 /// Which of APPS a command line is (by its `cmd`).
@@ -126,7 +127,7 @@ pub enum Owner {
 
 /// Words in an app id (xdg_toplevel.set_app_id) that say which of APPS a window belongs to: the
 /// ids seen on the VM (phai-calc, phai-notes, thunar, firefox, winefile.exe...).
-const OWNERS: [(&str, &str); 15] = [
+const OWNERS: [(&str, &str); 16] = [
     ("firefox", "firefox"),
     ("thunderbird", "thunderbird"),
     ("thunar", "thunar"),
@@ -137,6 +138,7 @@ const OWNERS: [(&str, &str); 15] = [
     ("mpv", "mpv --player-operation-mode=pseudo-gui"),
     ("phai-view", "phai-view"),
     ("phai-help", "phai-help"),
+    ("phai-center", "phai-center"),
     (".exe", "wine winefile"),
     ("wine", "wine winefile"),
     ("phai-calc", "phai-calc"),

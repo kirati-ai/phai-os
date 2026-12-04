@@ -51,6 +51,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "phai-center"
+version = "0.1.0"
+dependencies = [
+ "phai-app",
+ "phai-crypto",
+ "phai-surface",
+ "phai-update",
+]
+
+[[package]]
 name = "phai-crypto"
 version = "0.1.0"
 

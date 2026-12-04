@@ -23,9 +23,9 @@ version=$(sed -n '/^\[workspace.package\]/,/^\[/ s/^version *= *"\(.*\)"/\1/p' "
 [ -n "$version" ] || die "no version in Cargo.toml"
 echo ">>> Phai Desktop $version"
 echo ">>> Building phai and phai-display for Alpine (musl, x86_64)"
-cargo build --offline --release --target x86_64-unknown-linux-musl --manifest-path "$root/Cargo.toml" -p phai -p phai-display -p phai-install -p phai-calc -p phai-notes -p phai-view -p phai-help
+cargo build --offline --release --target x86_64-unknown-linux-musl --manifest-path "$root/Cargo.toml" -p phai -p phai-display -p phai-install -p phai-calc -p phai-notes -p phai-view -p phai-help -p phai-center
 mkdir -p "$desktop/iso/overlay/usr/local/bin"
-for p in phai phai-display phai-install phai-calc phai-notes phai-view phai-help; do
+for p in phai phai-display phai-install phai-calc phai-notes phai-view phai-help phai-center; do
 	cp "$root/target/x86_64-unknown-linux-musl/release/$p" "$desktop/iso/overlay/usr/local/bin/$p"
 done
 printf '%s\n' "$version" > "$desktop/iso/VERSION"

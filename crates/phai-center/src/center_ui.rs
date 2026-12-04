@@ -1,0 +1,47 @@
+// Made by Phai Studio from center.phf - do not change this file; change the form.
+// Everything here is written again on every save. A form for Phai OS (platform = "phai"):
+// phai-surface lays it out and draws it in water-drop glass.
+
+#![allow(dead_code)]
+
+use phai_surface::{Control, Form, Kind};
+
+/// The form as designed.
+pub static FORM: Form = Form {
+    name: "Center",
+    title: "ศูนย์โปรแกรม",
+    size: [760, 520],
+    controls: &[
+        Control { kind: Kind::Button, id: "installed", text: "โปรแกรมในเครื่อง", bounds: [10, 16, 210, 38], anchor: 3, class: "nav", image: "ok", font_size: 0, bold: false, on_click: "page" },
+        Control { kind: Kind::Button, id: "updates", text: "อัปเดต", bounds: [10, 60, 210, 38], anchor: 3, class: "nav", image: "update", font_size: 0, bold: false, on_click: "page" },
+        Control { kind: Kind::Panel, id: "divider", text: "", bounds: [230, 10, 1, 500], anchor: 11, class: "line", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "title", text: "", bounds: [248, 17, 496, 36], anchor: 7, class: "heading", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Panel, id: "page", text: "", bounds: [248, 66, 496, 390], anchor: 15, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Button, id: "find", text: "หาอัปเดต", bounds: [248, 468, 150, 38], anchor: 9, class: "", image: "search", font_size: 0, bold: false, on_click: "find" },
+        Control { kind: Kind::Button, id: "install", text: "ติดตั้งอัปเดต", bounds: [408, 468, 180, 38], anchor: 9, class: "primary", image: "install", font_size: 0, bold: false, on_click: "install" },
+    ],
+};
+
+/// What its controls do: the method each click calls, given the control clicked (as WinForms'
+/// sender: buttons may share a method). Each does nothing until the program says.
+pub trait CenterEvents {
+    fn page(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn find(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn install(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+}
+
+/// Calls the method of the control clicked (from `FORM.hit`).
+pub fn clicked<E: CenterEvents + ?Sized>(events: &mut E, c: &Control) {
+    match c.on_click {
+        "page" => events.page(c),
+        "find" => events.find(c),
+        "install" => events.install(c),
+        _ => {}
+    }
+}
