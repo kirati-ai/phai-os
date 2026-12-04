@@ -124,6 +124,22 @@ pub trait Program {
     }
     /// The window is closing: last words (save what is not saved).
     fn closing(&mut self) {}
+    /// The pointer over what the program draws itself (a web page, say): moves, the buttons that
+    /// land on no control, the wheel. True when the window should be drawn again.
+    fn pointer(&mut self, _p: Pointer) -> bool {
+        false
+    }
+}
+
+/// What the pointer did, at (x, y) in the window; buttons are evdev's (BTN_LEFT 0x110,
+/// BTN_RIGHT 0x111, BTN_MIDDLE 0x112).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Pointer {
+    Move(i32, i32),
+    Down(i32, i32, u32),
+    Up(i32, i32, u32),
+    /// Scrolled: (x, y, across, down) in pixels, down positive.
+    Wheel(i32, i32, f32, f32),
 }
 
 /// The window's inside: dark green glass, a little lighter at the top.
@@ -280,18 +296,30 @@ mod run_unix {
                         }
                     }
                     ("wl_pointer", "enter") => ptr = (e.fixed(2) as i32, e.fixed(3) as i32),
-                    ("wl_pointer", "motion") => ptr = (e.fixed(1) as i32, e.fixed(2) as i32),
+                    ("wl_pointer", "motion") => {
+                        ptr = (e.fixed(1) as i32, e.fixed(2) as i32);
+                        dirty |= prog.pointer(Pointer::Move(ptr.0, ptr.1));
+                    }
                     ("wl_pointer", "leave") => ptr = (-1, -1),
-                    ("wl_pointer", "button") if e.uint(3) == 1 && e.uint(2) == phai_input::BTN_LEFT as u32 => {
+                    ("wl_pointer", "button") => {
+                        let (button, down) = (e.uint(2), e.uint(3) == 1);
                         let area = Rect::new(0, 0, w, h);
                         let form = *prog.form();
                         let mut s = Surface { c: &mut canvas, look: &mut look };
-                        if form.click_text(&mut s, area, prog.live_mut(), ptr.0, ptr.1) {
+                        if down && button == phai_input::BTN_LEFT as u32 && form.click_text(&mut s, area, prog.live_mut(), ptr.0, ptr.1) {
                             dirty = true;
-                        } else if let Some(c) = form.hit(area, prog.live(), ptr.0, ptr.1) {
+                        } else if let (true, true, Some(c)) = (down, button == phai_input::BTN_LEFT as u32, form.hit(area, prog.live(), ptr.0, ptr.1)) {
                             prog.clicked(c);
                             dirty = true;
+                        } else {
+                            dirty |= prog.pointer(if down { Pointer::Down(ptr.0, ptr.1, button) } else { Pointer::Up(ptr.0, ptr.1, button) });
                         }
+                    }
+                    ("wl_pointer", "axis") => {
+                        // axis 0 is up and down, 1 across (wl_pointer.axis), in surface pixels
+                        let v = e.fixed(2) as f32;
+                        let (dx, dy) = if e.uint(1) == 1 { (v, 0.0) } else { (0.0, v) };
+                        dirty |= prog.pointer(Pointer::Wheel(ptr.0, ptr.1, dx, dy));
                     }
                     ("wl_keyboard", "keymap") => {
                         for fd in &e.fds {

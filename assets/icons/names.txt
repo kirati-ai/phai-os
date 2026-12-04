@@ -39,3 +39,4 @@ sound-1 = เสียงเบา
 sound-3 = เสียงดัง
 battery-charge = กำลังชาร์จ
 battery-low = แบตใกล้หมด
+forward = ไปข้างหน้า

@@ -21,7 +21,7 @@ pub const NOTO_BOLD: &[u8] = include_bytes!("../../../assets/fonts/NotoSansThai-
 pub const PLEX: &[u8] = include_bytes!("../../../assets/fonts/IBMPlexSansThai-Latin-Regular.ttf");
 pub const PLEX_BOLD: &[u8] = include_bytes!("../../../assets/fonts/IBMPlexSansThai-Latin-SemiBold.ttf");
 
-const ICONS: [(&str, &str); 40] = [
+const ICONS: [(&str, &str); 41] = [
     ("web", include_str!("../../../assets/icons/web.svg")),
     ("mail", include_str!("../../../assets/icons/mail.svg")),
     ("window", include_str!("../../../assets/icons/window.svg")),
@@ -57,6 +57,7 @@ const ICONS: [(&str, &str); 40] = [
     ("battery-charge", include_str!("../../../assets/icons/battery-charge.svg")),
     ("battery-low", include_str!("../../../assets/icons/battery-low.svg")),
     ("back", include_str!("../../../assets/icons/back.svg")),
+    ("forward", include_str!("../../../assets/icons/forward.svg")),
     ("cancel", include_str!("../../../assets/icons/cancel.svg")),
     ("close", include_str!("../../../assets/icons/close.svg")),
     ("delete", include_str!("../../../assets/icons/delete.svg")),
