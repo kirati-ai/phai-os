@@ -84,7 +84,7 @@ fn residual(r: &mut Bits, out: &mut [i64], order: usize) -> Result<(), Error> {
     let part_order = r.bits(4)? as u32;
     let n = out.len();
     let parts = 1usize << part_order;
-    if n % parts != 0 || (n >> part_order) < order {
+    if !n.is_multiple_of(parts) || (n >> part_order) < order {
         return Err(Error::Bad("FLAC: partitions do not fit the block"));
     }
     let mut at = order;
