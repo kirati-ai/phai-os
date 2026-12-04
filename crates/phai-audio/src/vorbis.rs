@@ -731,21 +731,102 @@ fn window(n: usize, short: usize, long: bool, prev_long: bool, next_long: bool) 
         .collect()
 }
 
-/// The inverse MDCT (4.3.7): `x` of n/2 coefficients to n samples.
+/// The inverse MDCT (4.3.7): `x` of n/2 coefficients to n samples, through a DCT-IV of n/2
+/// (an FFT of n/8 complex points) unfolded into the n samples.
 fn imdct(x: &[f32]) -> Vec<f32> {
-    let half = x.len();
-    let n = half * 2;
-    let mut out = vec![0f32; n];
-    let w = std::f64::consts::PI / n as f64 * 2.0;
-    for (i, o) in out.iter_mut().enumerate() {
-        let mut s = 0f64;
-        let a = i as f64 + 0.5 + n as f64 / 4.0;
-        for (k, v) in x.iter().enumerate() {
-            if *v != 0.0 {
-                s += *v as f64 * (w * a * (k as f64 + 0.5)).cos();
+    let m = x.len();
+    let u = dct4(x);
+    let n = 2 * m;
+    let mut y = vec![0f32; n];
+    for (i, v) in y.iter_mut().enumerate() {
+        *v = if i < m / 2 {
+            u[i + m / 2]
+        } else if i < 3 * m / 2 {
+            -u[3 * m / 2 - 1 - i]
+        } else {
+            -u[i - 3 * m / 2]
+        };
+    }
+    y
+}
+
+/// The DCT-IV of `x` (length m, a power of two, at least 4): u[j] = sum x[k] cos(pi/m (j+1/2)(k+1/2)),
+/// by an FFT of m/2 complex points.
+fn dct4(x: &[f32]) -> Vec<f32> {
+    let m = x.len();
+    let h = m / 2;
+    let pi = std::f64::consts::PI;
+    // fold into m/2 complex values, turned by the pre-twiddle
+    let mut re = vec![0f64; h];
+    let mut im = vec![0f64; h];
+    for k in 0..h {
+        let (a, b) = (x[2 * k] as f64, x[m - 1 - 2 * k] as f64);
+        let t = -pi * (4 * k + 1) as f64 / (4 * m) as f64;
+        let (c, s) = (t.cos(), t.sin());
+        re[k] = a * c - b * s;
+        im[k] = a * s + b * c;
+    }
+    fft(&mut re, &mut im);
+    let mut u = vec![0f32; m];
+    for k in 0..h {
+        let t = -pi * k as f64 / m as f64;
+        let (c, s) = (t.cos(), t.sin());
+        let (r, i) = (re[k] * c - im[k] * s, re[k] * s + im[k] * c);
+        u[2 * k] = r as f32;
+        u[m - 1 - 2 * k] = -i as f32;
+    }
+    u
+}
+
+/// An in-place radix-2 FFT (forward, e^-i).
+fn fft(re: &mut [f64], im: &mut [f64]) {
+    let n = re.len();
+    let mut j = 0;
+    for i in 1..n {
+        let mut bit = n >> 1;
+        while j & bit != 0 {
+            j ^= bit;
+            bit >>= 1;
+        }
+        j |= bit;
+        if i < j {
+            re.swap(i, j);
+            im.swap(i, j);
+        }
+    }
+    let mut len = 2;
+    while len <= n {
+        let ang = -2.0 * std::f64::consts::PI / len as f64;
+        for start in (0..n).step_by(len) {
+            for k in 0..len / 2 {
+                let (c, s) = ((ang * k as f64).cos(), (ang * k as f64).sin());
+                let (a, b) = (start + k, start + k + len / 2);
+                let (tr, ti) = (re[b] * c - im[b] * s, re[b] * s + im[b] * c);
+                re[b] = re[a] - tr;
+                im[b] = im[a] - ti;
+                re[a] += tr;
+                im[a] += ti;
             }
         }
-        *o = s as f32;
+        len <<= 1;
     }
-    out
+}
+
+#[cfg(test)]
+mod tests {
+    /// The fast inverse MDCT equals the specification's sum.
+    #[test]
+    fn the_fast_imdct_is_the_sum() {
+        for half in [32usize, 128, 1024] {
+            let x: Vec<f32> = (0..half).map(|k| ((k * 37 % 101) as f32 - 50.0) / 13.0).collect();
+            let n = half * 2;
+            let fast = super::imdct(&x);
+            let w = std::f64::consts::PI / n as f64 * 2.0;
+            for (i, f) in fast.iter().enumerate() {
+                let a = i as f64 + 0.5 + n as f64 / 4.0;
+                let s: f64 = x.iter().enumerate().map(|(k, v)| *v as f64 * (w * a * (k as f64 + 0.5)).cos()).sum();
+                assert!((s as f32 - f).abs() < 1e-3 * (1.0 + s.abs() as f32), "n {n}, i {i}: {s} vs {f}");
+            }
+        }
+    }
 }
