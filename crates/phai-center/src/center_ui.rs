@@ -14,13 +14,19 @@ pub static FORM: Form = Form {
     controls: &[
         Control { kind: Kind::Button, id: "installed", text: "โปรแกรมในเครื่อง", bounds: [10, 16, 210, 38], anchor: 3, class: "nav", image: "ok", font_size: 0, bold: false, on_click: "page" },
         Control { kind: Kind::Button, id: "updates", text: "อัปเดต", bounds: [10, 60, 210, 38], anchor: 3, class: "nav", image: "update", font_size: 0, bold: false, on_click: "page" },
+        Control { kind: Kind::Button, id: "windows", text: "โปรแกรม Windows", bounds: [10, 104, 210, 38], anchor: 3, class: "nav", image: "window", font_size: 0, bold: false, on_click: "page" },
         Control { kind: Kind::Panel, id: "divider", text: "", bounds: [230, 10, 1, 500], anchor: 11, class: "line", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "title", text: "", bounds: [248, 17, 496, 36], anchor: 7, class: "heading", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Panel, id: "page", text: "", bounds: [248, 66, 496, 390], anchor: 15, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Button, id: "find", text: "หาอัปเดต", bounds: [248, 468, 150, 38], anchor: 9, class: "", image: "search", font_size: 0, bold: false, on_click: "find" },
         Control { kind: Kind::Button, id: "install", text: "ติดตั้งอัปเดต", bounds: [408, 468, 180, 38], anchor: 9, class: "primary", image: "install", font_size: 0, bold: false, on_click: "install" },
+        Control { kind: Kind::Button, id: "remove", text: "ถอนออก", bounds: [248, 468, 150, 38], anchor: 9, class: "", image: "delete", font_size: 0, bold: false, on_click: "remove" },
     ],
 };
+
+/// The controls' words in English, by id: `live.english = Some(ENGLISH)` shows the form in English.
+pub static ENGLISH: &[(&str, &str)] = &[
+];
 
 /// What its controls do: the method each click calls, given the control clicked (as WinForms'
 /// sender: buttons may share a method). Each does nothing until the program says.
@@ -34,6 +40,9 @@ pub trait CenterEvents {
     fn install(&mut self, sender: &Control) {
         let _ = sender;
     }
+    fn remove(&mut self, sender: &Control) {
+        let _ = sender;
+    }
 }
 
 /// Calls the method of the control clicked (from `FORM.hit`).
@@ -42,6 +51,7 @@ pub fn clicked<E: CenterEvents + ?Sized>(events: &mut E, c: &Control) {
         "page" => events.page(c),
         "find" => events.find(c),
         "install" => events.install(c),
+        "remove" => events.remove(c),
         _ => {}
     }
 }

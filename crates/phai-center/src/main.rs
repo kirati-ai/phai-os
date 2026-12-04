@@ -2,7 +2,7 @@
 //! drive or in Downloads (blueprint 8.2; the trial's update page). Its window is a Phai Studio
 //! form (center.phf), run by phai-app.
 //!
-//! `phai-center --picture OUT.png [updates]` draws the window to a PNG (on Windows too).
+//! `phai-center --picture OUT.png [updates|windows]` draws the window to a PNG (on Windows too).
 
 mod center;
 mod center_ui;
@@ -14,6 +14,9 @@ fn main() {
     let mut c = center::Center::new(&release);
     if args.iter().any(|a| a == "updates") {
         c.show(1);
+    }
+    if args.iter().any(|a| a == "windows") {
+        c.show(2);
     }
     if let Some(out) = out {
         let pic = phai_app::picture(&mut c, None);

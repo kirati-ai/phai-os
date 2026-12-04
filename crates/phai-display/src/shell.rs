@@ -98,25 +98,31 @@ fn with_windows_apps() -> &'static [App] {
         return seen.list;
     }
     seen.changed = changed;
-    let mut found: Vec<(String, String)> = std::fs::read_dir(&dir)
+    let mut found: Vec<(String, String, Option<String>)> = std::fs::read_dir(&dir)
         .map(|d| {
             d.flatten()
                 .filter_map(|e| {
                     let id = e.file_name().to_string_lossy().strip_suffix(".app")?.to_string();
                     let text = std::fs::read_to_string(e.path()).ok()?;
                     let name = text.lines().find_map(|l| l.strip_prefix("name="))?.trim().to_string();
-                    Some((name, id))
+                    // its own icon, a PNG phai-win saved (drawn by `crate::file_icon`)
+                    let icon = text.lines().find_map(|l| l.strip_prefix("icon=")).map(|i| i.trim().to_string()).filter(|i| i.starts_with('/') && i.ends_with(".png"));
+                    Some((name, id, icon))
                 })
                 .collect()
         })
         .unwrap_or_default();
     found.sort();
     let mut list: Vec<App> = APPS.iter().map(|a| App { th: a.th, en: a.en, cmd: a.cmd, icon: a.icon }).collect();
-    for (name, id) in found {
+    for (name, id, icon) in found {
         // leaked: a few bytes for each program installed while the desktop runs
         let name: &'static str = Box::leak(name.into_boxed_str());
         let cmd: &'static str = Box::leak(format!("phai-win run {id}").into_boxed_str());
-        list.push(App { th: name, en: "Windows", cmd, icon: "window" });
+        let icon: &'static str = match icon {
+            Some(i) => Box::leak(i.into_boxed_str()),
+            None => "window",
+        };
+        list.push(App { th: name, en: "Windows", cmd, icon });
     }
     seen.list = Box::leak(list.into_boxed_slice());
     seen.list

@@ -26,6 +26,15 @@ bounds = [10, 60, 210, 38]
 on_click = "page"
 
 [[control]]
+kind = "button"
+id = "windows"
+text = "โปรแกรม Windows"
+class = "nav"
+image = "window"
+bounds = [10, 104, 210, 38]
+on_click = "page"
+
+[[control]]
 kind = "panel"
 id = "divider"
 class = "line"
@@ -63,3 +72,12 @@ image = "install"
 bounds = [408, 468, 180, 38]
 anchor = "left bottom"
 on_click = "install"
+
+[[control]]
+kind = "button"
+id = "remove"
+text = "ถอนออก"
+image = "delete"
+bounds = [248, 468, 150, 38]
+anchor = "left bottom"
+on_click = "remove"

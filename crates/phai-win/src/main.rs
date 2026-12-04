@@ -476,6 +476,10 @@ mod sys {
         let _ = Command::new("wineserver").arg("-k").env("WINEPREFIX", &prefix).status();
         for a in all_apps().into_iter().filter(|a| a.boxed == app.boxed) {
             let _ = std::fs::remove_file(home().join(APPS).join(format!("{}.app", a.id)));
+            // an icon Wine wrote outside the box (boxes made before they kept their own)
+            if let Some(i) = a.icon.as_deref().map(Path::new).filter(|i| !i.starts_with(&boxdir) && i.starts_with(home().join(".local/share/icons"))) {
+                let _ = std::fs::remove_file(i);
+            }
         }
         // shortcuts Wine wrote outside the box before boxes kept their own
         let mut found = Vec::new();

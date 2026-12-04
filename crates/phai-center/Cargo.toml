@@ -10,6 +10,7 @@ license.workspace = true
 [dependencies]
 phai-app = { path = "../phai-app" }
 phai-update = { path = "../phai-update" }
+phai-image = { path = "../phai-image" }
 phai-surface = { path = "../../../phai-studio/crates/phai-surface" }
 
 [dev-dependencies]

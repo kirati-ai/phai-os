@@ -89,6 +89,9 @@ const APP_SVGS: [(&str, &str); 16] = [
 
 /// A program's colour icon (or the bamboo mark, "mark") at `px`, premultiplied ARGB.
 pub fn app_icon(name: &str, px: usize) -> Option<(Vec<u32>, usize, usize)> {
+    if name.starts_with('/') {
+        return file_icon(name, px);
+    }
     let svg = if name == "mark" { MARK } else { APP_SVGS.iter().find(|(n, _)| *n == name)?.1 };
     let i = phai_icon::read(svg, phai_icon::Kind::Mark).ok()?;
     let img = phai_icon::draw::draw(&i, px, px, (255, 255, 255));
@@ -102,6 +105,67 @@ pub fn app_icon(name: &str, px: usize) -> Option<(Vec<u32>, usize, usize)> {
         })
         .collect();
     Some((out, px, px))
+}
+
+/// A Windows program's own icon (a PNG that `phai-win` saved from its .exe, by path), at `px`,
+/// as it is: no water-drop glass (docs/blueprint.md 2.7), with Phai's "แอป Windows" icon small in
+/// its lower right corner, the badge 2.9 asks for (it is a Windows program). Premultiplied ARGB.
+pub fn file_icon(path: &str, px: usize) -> Option<(Vec<u32>, usize, usize)> {
+    let img = phai_image::decode(&std::fs::read(path).ok()?).ok()?;
+    if img.width == 0 || img.height == 0 || px == 0 {
+        return None;
+    }
+    let mut out = scale_rgba(&img.rgba, img.width, img.height, px, px);
+    let b = (px * 9 / 20).max(8);
+    if let Some((badge, _, _)) = app_icon("window", b) {
+        let (ox, oy) = (px - b, px - b);
+        for y in 0..b {
+            for x in 0..b {
+                let s = badge[y * b + x];
+                let sa = s >> 24;
+                if sa == 0 {
+                    continue;
+                }
+                let d = &mut out[(oy + y) * px + ox + x];
+                // source over, both premultiplied
+                let inv = 255 - sa;
+                let ch = |sh: u32| ((s >> sh) & 255) + (((*d >> sh) & 255) * inv + 127) / 255;
+                *d = ch(24).min(255) << 24 | ch(16).min(255) << 16 | ch(8).min(255) << 8 | ch(0).min(255);
+            }
+        }
+    }
+    Some((out, px, px))
+}
+
+/// RGBA (straight alpha) scaled to `w` x `h` by averaging the source pixels each one covers
+/// (shrinking) or taking the nearest (growing), out as premultiplied ARGB.
+fn scale_rgba(rgba: &[u8], sw: usize, sh: usize, w: usize, h: usize) -> Vec<u32> {
+    let mut out = vec![0u32; w * h];
+    for y in 0..h {
+        let (y0, y1) = (y * sh / h, ((y + 1) * sh).div_ceil(h).max(y * sh / h + 1).min(sh));
+        for x in 0..w {
+            let (x0, x1) = (x * sw / w, ((x + 1) * sw).div_ceil(w).max(x * sw / w + 1).min(sw));
+            let (mut r, mut g, mut b, mut a, mut n) = (0u32, 0u32, 0u32, 0u32, 0u32);
+            for sy in y0..y1 {
+                for sx in x0..x1 {
+                    let p = &rgba[(sy * sw + sx) * 4..(sy * sw + sx) * 4 + 4];
+                    let pa = p[3] as u32;
+                    r += p[0] as u32 * pa;
+                    g += p[1] as u32 * pa;
+                    b += p[2] as u32 * pa;
+                    a += pa;
+                    n += 1;
+                }
+            }
+            if n == 0 {
+                continue;
+            }
+            // premultiplied averages: sum(c * a) / (255 * n)
+            let d = 255 * n;
+            out[y * w + x] = (a / n) << 24 | ((r + d / 2) / d) << 16 | ((g + d / 2) / d) << 8 | (b + d / 2) / d;
+        }
+    }
+    out
 }
 
 fn alpha(img: &phai_icon::draw::Image) -> Vec<u8> {
@@ -145,4 +209,25 @@ pub fn look(w: usize, h: usize) -> Look {
     let wallpaper = bamboo::grove(w, h, 0x5EED_0B5);
     let frosted = canvas::blur(&wallpaper, w, h, 14);
     Look { apps: Default::default(), regular: vec![f(NOTO), f(PLEX)], bold: vec![f(NOTO_BOLD), f(PLEX_BOLD)], cache: Default::default(), cache_bold: Default::default(), icons: icons(), wallpaper, frosted, layouts: Default::default(), words: None }
+}
+
+#[cfg(test)]
+mod file_icon_tests {
+    /// A Windows program's own icon in the menu: its picture, scaled, with the "แอป Windows"
+    /// badge in the lower right corner and nowhere else.
+    #[test]
+    fn a_windows_program_s_own_icon_with_its_badge() {
+        let rgba: Vec<u8> = std::iter::repeat([220u8, 30, 30, 255]).take(32 * 32).flatten().collect();
+        let png = phai_icon::png::encode(&phai_icon::draw::Image { width: 32, height: 32, rgba });
+        let path = std::env::temp_dir().join(format!("phai-display-icon-{}.png", std::process::id()));
+        std::fs::write(&path, png).unwrap();
+        let (img, w, h) = super::file_icon(&path.to_string_lossy(), 40).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!((w, h), (40, 40));
+        assert_eq!(img[0], 0xFFDC1E1E, "the top left is the program's own red");
+        assert_eq!(img[10 * 40 + 10], 0xFFDC1E1E);
+        let corner: Vec<u32> = (22..40).flat_map(|y| (22..40).map(move |x| (x, y))).map(|(x, y)| img[y * 40 + x]).collect();
+        assert!(corner.iter().filter(|p| **p != 0xFFDC1E1E).count() > corner.len() / 3, "the badge covers the corner");
+        assert!(super::file_icon("/nowhere/icon.png", 20).is_none());
+    }
 }

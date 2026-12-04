@@ -60,6 +60,7 @@ version = "0.1.0"
 dependencies = [
  "phai-app",
  "phai-crypto",
+ "phai-image",
  "phai-surface",
  "phai-update",
 ]
@@ -84,6 +85,7 @@ dependencies = [
  "phai-drm",
  "phai-font",
  "phai-icon",
+ "phai-image",
  "phai-input",
  "phai-install",
  "phai-ipc",
