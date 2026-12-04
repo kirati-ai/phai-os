@@ -142,5 +142,5 @@ pub fn look(w: usize, h: usize) -> Look {
     let f = |b: &[u8]| Font::parse(b.to_vec()).expect("a built-in font");
     let wallpaper = bamboo::grove(w, h, 0x5EED_0B5);
     let frosted = canvas::blur(&wallpaper, w, h, 14);
-    Look { apps: Default::default(), regular: vec![f(NOTO), f(PLEX)], bold: vec![f(NOTO_BOLD), f(PLEX_BOLD)], cache: Default::default(), cache_bold: Default::default(), icons: icons(), wallpaper, frosted, layouts: Default::default() }
+    Look { apps: Default::default(), regular: vec![f(NOTO), f(PLEX)], bold: vec![f(NOTO_BOLD), f(PLEX_BOLD)], cache: Default::default(), cache_bold: Default::default(), icons: icons(), wallpaper, frosted, layouts: Default::default(), words: None }
 }

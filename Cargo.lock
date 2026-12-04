@@ -118,6 +118,14 @@ name = "phai-json"
 version = "0.1.0"
 
 [[package]]
+name = "phai-notes"
+version = "0.1.0"
+dependencies = [
+ "phai-app",
+ "phai-surface",
+]
+
+[[package]]
 name = "phai-qr"
 version = "0.1.0"
 

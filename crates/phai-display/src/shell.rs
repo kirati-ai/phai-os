@@ -97,7 +97,7 @@ pub const APPS: [App; 21] = [
     App { th: "ตั้งค่า", en: "Settings", cmd: "settings", icon: "settings" },
     App { th: "ไผ่มีอะไรให้", en: "About Phai", cmd: "about", icon: "help" },
     App { th: "เครื่องคิดเลข", en: "Calculator", cmd: "phai-calc", icon: "calc" },
-    App { th: "แก้ข้อความ", en: "Text editor", cmd: "mousepad", icon: "text" },
+    App { th: "สมุดจด", en: "Notes", cmd: "phai-notes", icon: "text" },
     App { th: "เทอร์มินัล", en: "Terminal", cmd: "foot", icon: "terminal" },
     App { th: "ตารางคำนวณ", en: "LibreOffice Calc", cmd: "libreoffice --nologo --calc", icon: "sheet" },
     App { th: "งานนำเสนอ", en: "LibreOffice Impress", cmd: "libreoffice --nologo --impress", icon: "slides" },
@@ -123,7 +123,7 @@ pub enum Owner {
 }
 
 /// Words in an app id (xdg_toplevel.set_app_id) that say which of APPS a window belongs to: the
-/// ids seen on the VM (phai-calc, org.xfce.mousepad, thunar, firefox, winefile.exe...).
+/// ids seen on the VM (phai-calc, phai-notes, thunar, firefox, winefile.exe...).
 const OWNERS: [(&str, &str); 14] = [
     ("firefox", "firefox"),
     ("thunderbird", "thunderbird"),
@@ -137,7 +137,7 @@ const OWNERS: [(&str, &str); 14] = [
     (".exe", "wine winefile"),
     ("wine", "wine winefile"),
     ("phai-calc", "phai-calc"),
-    ("mousepad", "mousepad"),
+    ("phai-notes", "phai-notes"),
     ("foot", "foot"),
 ];
 
@@ -396,6 +396,8 @@ pub struct Look {
     pub apps: HashMap<(String, i32), (Vec<u32>, usize, usize)>,
     /// Lines already shaped: (text, size, bold).
     pub layouts: HashMap<(String, u32, bool), (Vec<Placed>, f32)>,
+    /// Thai words, for line breaks in text boxes (made when first wanted).
+    pub words: Option<phai_font::shape::Words>,
 }
 
 /// Everything there is to draw now.
@@ -1218,6 +1220,12 @@ impl phai_surface::Painter for Surface<'_> {
     }
     fn icon(&mut self, name: &str, x: i32, y: i32, color: (u8, u8, u8)) {
         icon(self.c, self.look, name, x, y, color);
+    }
+    fn stops(&mut self, s: &str) -> Vec<usize> {
+        phai_font::shape::caret_stops(s)
+    }
+    fn breaks(&mut self, s: &str) -> Vec<usize> {
+        self.look.words.get_or_insert_with(Default::default).breaks(s)
     }
 }
 

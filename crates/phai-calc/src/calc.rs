@@ -78,6 +78,10 @@ impl Program for Calc {
         &self.live
     }
 
+    fn live_mut(&mut self) -> &mut Live {
+        &mut self.live
+    }
+
     fn clicked(&mut self, c: &Control<'static>) {
         clicked(self, c);
         self.show();

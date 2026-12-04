@@ -1,0 +1,38 @@
+# สมุดจด (phai-notes): a form for Phai OS, designed in Phai Studio; Studio writes notes_ui.rs.
+format = 1
+
+[form]
+name = "Notes"
+title = "สมุดจด"
+size = [640, 480]
+platform = "phai"
+
+[[control]]
+kind = "button"
+id = "new_page"
+text = "หน้าใหม่"
+image = "add"
+bounds = [12, 12, 124, 38]
+on_click = "new_page"
+
+[[control]]
+kind = "button"
+id = "save"
+text = "บันทึก"
+image = "ok"
+bounds = [144, 12, 112, 38]
+on_click = "save"
+
+[[control]]
+kind = "label"
+id = "status"
+class = "dim right"
+bounds = [264, 18, 364, 28]
+anchor = "left top right"
+
+[[control]]
+kind = "textarea"
+id = "page"
+text = "พิมพ์ที่นี่ บันทึกให้เองทุกครั้งที่หยุดพิมพ์"
+bounds = [12, 60, 616, 408]
+anchor = "all"

@@ -35,7 +35,7 @@ profile_phai_desktop() {
 	# Everyday programs until Phai's own come through Studio (the owner: "อนุญาต จัดให้หมดเลย"):
 	# files, office, films and music with sound, pictures, calculator, text, terminal
 	apks="$apks thunar libreoffice-writer libreoffice-calc libreoffice-impress libreoffice-lang-th libreoffice-gtk
-		mpv pipewire wireplumber pipewire-pulse eog mousepad foot
+		mpv pipewire wireplumber pipewire-pulse eog foot
 		adwaita-icon-theme hicolor-icon-theme"
 	# Screens of real computers (Intel, AMD) besides the VM's
 	phai_firmware="linux-firmware-i915 linux-firmware-xe linux-firmware-amdgpu linux-firmware-radeon"

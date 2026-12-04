@@ -33,6 +33,24 @@ pub enum Key {
     End,
 }
 
+/// The text-box key a key is, if it is one.
+pub fn edit_key(k: Key) -> Option<phai_surface::EditKey> {
+    use phai_surface::EditKey as E;
+    Some(match k {
+        Key::Char(c) => E::Char(c),
+        Key::Enter => E::Enter,
+        Key::Backspace => E::Backspace,
+        Key::Delete => E::Delete,
+        Key::Left => E::Left,
+        Key::Right => E::Right,
+        Key::Up => E::Up,
+        Key::Down => E::Down,
+        Key::Home => E::Home,
+        Key::End => E::End,
+        Key::Escape | Key::Tab => return None,
+    })
+}
+
 /// The key an evdev code means, with Shift and the desktop's language (`group` 1: Thai Kedmanee).
 pub fn key_of(code: u16, shift: bool, group: u32) -> Option<Key> {
     use phai_input as i;
@@ -82,8 +100,12 @@ pub fn key_of(code: u16, shift: bool, group: u32) -> Option<Key> {
 pub trait Program {
     /// The form shown now (`FORM` from its `_ui.rs`).
     fn form(&self) -> &Form<'static>;
-    /// What changes as it is used (words, values, checked, hidden).
+    /// What changes as it is used (words, values, checked, hidden, what is typed).
     fn live(&self) -> &Live;
+    /// The same, to change: phai-app types into its text boxes here.
+    fn live_mut(&mut self) -> &mut Live;
+    /// A text box's words changed (typed): `id` is its control.
+    fn typed(&mut self, _id: &str) {}
     /// A button was clicked: call the form's `clicked` with it.
     fn clicked(&mut self, c: &Control<'static>);
     /// A key was typed.
@@ -91,10 +113,17 @@ pub trait Program {
     /// Draws what the program draws itself (a panel's contents), after the form; `area` is the
     /// whole window.
     fn paint(&mut self, _p: &mut dyn Painter, _area: Rect) {}
-    /// Whether it is moving and wants to be drawn again soon (a caret, a progress).
+    /// Whether it is moving and wants to be drawn again soon (a progress).
     fn busy(&self) -> bool {
         false
     }
+    /// Called many times a second: work that waits (saving after the typing stops). True when
+    /// the window should be drawn again.
+    fn tick(&mut self) -> bool {
+        false
+    }
+    /// The window is closing: last words (save what is not saved).
+    fn closing(&mut self) {}
 }
 
 /// The window's inside: dark green glass, a little lighter at the top.
@@ -203,6 +232,7 @@ mod run_unix {
         let mut look = phai_display::look(w as usize, h as usize);
         let mut springs = Springs::default();
         let mut stepped = Instant::now();
+        let started = Instant::now();
         let (mut ptr, mut pointer, mut keyboard) = ((-1i32, -1i32), 0u32, 0u32);
         let (mut shift, mut group) = (false, 0u32);
         let mut dirty = true;
@@ -211,7 +241,10 @@ mod run_unix {
             for e in &evs {
                 match (e.interface, e.name) {
                     ("xdg_wm_base", "ping") => wl.call(wm, "pong", vec![Arg::Uint(e.uint(0))], &[])?,
-                    ("xdg_toplevel", "close") => return Ok(()),
+                    ("xdg_toplevel", "close") => {
+                        prog.closing();
+                        return Ok(());
+                    }
                     ("xdg_toplevel", "configure") => {
                         let (cw, ch) = (e.int(0), e.int(1));
                         if cw > 0 && ch > 0 && (cw, ch) != (w, h) {
@@ -252,7 +285,10 @@ mod run_unix {
                     ("wl_pointer", "button") if e.uint(3) == 1 && e.uint(2) == phai_input::BTN_LEFT as u32 => {
                         let area = Rect::new(0, 0, w, h);
                         let form = *prog.form();
-                        if let Some(c) = form.hit(area, prog.live(), ptr.0, ptr.1) {
+                        let mut s = Surface { c: &mut canvas, look: &mut look };
+                        if form.click_text(&mut s, area, prog.live_mut(), ptr.0, ptr.1) {
+                            dirty = true;
+                        } else if let Some(c) = form.hit(area, prog.live(), ptr.0, ptr.1) {
                             prog.clicked(c);
                             dirty = true;
                         }
@@ -268,7 +304,20 @@ mod run_unix {
                     }
                     ("wl_keyboard", "key") if e.uint(3) == 1 => {
                         if let Some(k) = key_of(e.uint(2) as u16, shift, group) {
-                            prog.key(k);
+                            // the text box with the keyboard first, then the program
+                            let form = *prog.form();
+                            let area = Rect::new(0, 0, w, h);
+                            let before = prog.live().focus.clone().and_then(|f| prog.live().edits.get(&f).map(|e| e.text.clone()));
+                            let mut s = Surface { c: &mut canvas, look: &mut look };
+                            let took = edit_key(k).is_some_and(|ek| form.type_key(&mut s, area, prog.live_mut(), ek));
+                            if took {
+                                let id = prog.live().focus.clone().unwrap_or_default();
+                                if prog.live().edits.get(&id).map(|e| &e.text) != before.as_ref() {
+                                    prog.typed(&id);
+                                }
+                            } else {
+                                prog.key(k);
+                            }
                             dirty = true;
                         }
                     }
@@ -290,7 +339,11 @@ mod run_unix {
             form.aim(prog.live(), &mut springs);
             let dt = stepped.elapsed().as_secs_f32().min(0.05);
             stepped = Instant::now();
-            if springs.step(dt) || prog.busy() {
+            // the caret blinks: drawn again as it turns on and off
+            let phase = started.elapsed().as_secs_f32();
+            let blink = prog.live().focus.is_some() && ((phase * 2.0).fract() < 0.6) != ((prog.live().phase * 2.0).fract() < 0.6);
+            prog.live_mut().phase = phase;
+            if springs.step(dt) || prog.busy() || prog.tick() || blink {
                 dirty = true;
             }
             if !(configured && dirty) {
@@ -376,6 +429,9 @@ mod tests {
         }
         fn live(&self) -> &Live {
             &self.live
+        }
+        fn live_mut(&mut self) -> &mut Live {
+            &mut self.live
         }
         fn clicked(&mut self, _c: &Control<'static>) {
             self.clicks += 1;

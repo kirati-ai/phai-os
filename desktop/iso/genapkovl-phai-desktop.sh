@@ -99,7 +99,6 @@ libreoffice-gtk
 libreoffice-impress
 libreoffice-lang-th
 libreoffice-writer
-mousepad
 mpv
 pipewire
 pipewire-pulse

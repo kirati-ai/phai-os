@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=สมุดจด
+Name[en]=Notes
+Comment=จดและแก้ข้อความ บันทึกให้เอง
+Exec=/usr/local/bin/phai-notes %f
+Icon=accessories-text-editor
+Terminal=false
+Categories=Utility;TextEditor;
+MimeType=text/plain;
