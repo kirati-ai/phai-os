@@ -977,8 +977,8 @@ mod desk {
                 if !std::path::Path::new(prog).exists() {
                     continue;
                 }
-                // each after the one before has had a moment to open its socket
-                let script = format!("sleep {}; exec {prog} {}", n, args.join(" "));
+                // each after the one before has opened its socket (sound::session_line)
+                let script = phai_display::sound::session_line(n, prog, &args, &a.runtime());
                 match self.command("sh").args(["-c", &script]).spawn() {
                     Ok(c) => {
                         eprintln!("phai-display: session: {prog} ({})", c.id());

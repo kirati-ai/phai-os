@@ -26,6 +26,20 @@ pub fn get_volume() -> Vec<String> {
 }
 
 /// Where phai-display writes the cards for PipeWire (read by every PipeWire it starts).
+/// The shell line that starts one program of the person's sound session (`n`: its place:
+/// dbus-daemon 0, pipewire 1, wireplumber 2, pipewire-pulse 3). PipeWire's clients wait for its
+/// socket (`runtime`/pipewire-0, up to 10 s): WirePlumber started a fixed 2 s after PipeWire found
+/// no PipeWire on a slow machine, said "Failed to connect to PipeWire" and ended, and with no
+/// session manager nothing linked Firefox's sound to the speaker (the test VM, build15, 2026-12-04).
+pub fn session_line(n: usize, prog: &str, args: &[&str], runtime: &str) -> String {
+    let run = format!("exec {prog} {}", args.join(" "));
+    if n >= 2 {
+        format!("i=0; while [ ! -S {runtime}/pipewire-0 ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done; {}", run.trim_end())
+    } else {
+        format!("sleep {n}; {}", run.trim_end())
+    }
+}
+
 pub const CARDS_CONF: &str = "/etc/pipewire/pipewire.conf.d/50-phai-cards.conf";
 
 /// PipeWire's settings for each sound output in /proc/asound/pcm (the kernel's ALSA lines,
@@ -100,5 +114,15 @@ mod tests {
         assert!(c.contains("hw:0,0") && c.contains("hw:1,3") && !c.contains("hw:0,2"), "capture-only left out");
         assert!(c.contains("จอ (HDMI 0)") && c.contains("priority.session = 987"), "HDMI after the speakers: {c}");
         assert_eq!(pipewire_cards(""), None);
+    }
+
+    #[test]
+    fn pipewire_clients_wait_for_its_socket() {
+        assert_eq!(session_line(1, "/usr/bin/pipewire", &[], "/run/user/1000"), "sleep 1; exec /usr/bin/pipewire");
+        let wp = session_line(2, "/usr/bin/wireplumber", &[], "/run/user/1000");
+        assert!(wp.contains("[ ! -S /run/user/1000/pipewire-0 ]"), "{wp}");
+        assert!(wp.ends_with("; exec /usr/bin/wireplumber"), "{wp}");
+        assert!(wp.contains("-lt 100") && wp.contains("sleep 0.1"), "at most 10 s");
+        assert_eq!(session_line(0, "/usr/bin/dbus-daemon", &["--session", "--nofork"], "/r"), "sleep 0; exec /usr/bin/dbus-daemon --session --nofork");
     }
 }

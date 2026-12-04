@@ -38,8 +38,10 @@ code() {
 	up=$(printf '%x' $((0x$c + 0x80)))
 	if [ -n "$shift" ]; then echo "2a $c $up aa"; else echo "$c $up"; fi
 }
-type() {
-	for ch in $(echo "$1" | sed 's/./& /g'); do key $(code "$ch"); done
+type() { # all in one call: a call a letter is slow enough for the VM's key repeat (wpcttttttl)
+	codes=""
+	for ch in $(echo "$1" | sed 's/./& /g'); do codes="$codes $(code "$ch")"; done
+	key $codes
 }
 open_program() { # NAME as the menu knows it in English
 	key e0 5b e0 db # the Windows key
@@ -86,29 +88,33 @@ if ! "$VB" list runningvms | grep -q "\"$VM\""; then
 fi
 shot "0-desktop"
 
-echo ">>> แอป Windows: Wine's file manager, its menus in Thai"
-open_program "wine"
-sleep 40 # the first time, Wine makes its prefix (23 s on Alpine-Phai)
-shot "1-wine-menus"
-close_window
+if [ -z "${SKIP_WINE:-}" ]; then
+	echo ">>> แอป Windows: Wine's file manager, its menus in Thai"
+	open_program "wine"
+	sleep 90 # the first time, Wine makes its prefix (23 s on Alpine-Phai, more than 46 s here)
+	shot "1-wine-menus"
+	close_window
+fi
 
 echo ">>> YouTube in Firefox"
 open_program "fire"
 sleep 15
+key 01 81 # Escape: a popup Firefox may show
 key 1d 26 a6 9d # Ctrl+L: the address bar
 type "youtube.com/watch?v=jNQXAC9IVRw"
 key 1c 9c
-sleep 30
+sleep 25
 shot "2-youtube-loaded"
-key 25 a5 # K: play (a key press: Firefox lets the page play sound)
-sleep 10
+sleep 10 # the player ready
+key 25 a5 # K: play (a key press: Firefox lets the page play sound); the video is 19 s
+sleep 2
 shot "3-youtube-playing"
 
-echo ">>> wpctl status: Firefox's stream"
+echo ">>> wpctl status: the streams PipeWire has, while the video plays"
 open_program "terminal"
-sleep 3
 type "wpctl_status"
 key 1c 9c
-sleep 3
+sleep 4
 shot "4-wpctl"
+key 1d 2e ae 9d # Ctrl+C
 echo ">>> Done; power the VM off with: \"$VB\" controlvm $VM poweroff"
