@@ -19,7 +19,7 @@ root=$(cd "$server/.." && pwd)
 VB="${VBOXMANAGE:-/c/Program Files/Oracle/VirtualBox/VBoxManage.exe}"
 VM=Phai-OS-Server-Test
 PORT=2224
-WEB=8080
+WEB=${WEB:-8080}
 KEY="$HOME/.ssh/alpine-phai_ed25519"
 O="-o ConnectTimeout=5 -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR"
 SSH="ssh -i $KEY -p $PORT $O root@127.0.0.1"
@@ -91,6 +91,10 @@ else
 		wait_ssh || { fail "the CD did not come back"; off; exit 1; }
 		printf '%s\n' "$answers" | $SSH 'cat > /root/answers.txt; ip route del default 2> /dev/null; true'
 	fi
+	if [ -n "${PHAI_INSTALL:-}" ]; then
+		# a newer phai-install than the CD's, tried before a CD is built with it
+		scp -i "$KEY" -P $PORT $O "$PHAI_INSTALL" root@127.0.0.1:/usr/local/bin/phai-install && $SSH chmod +x /usr/local/bin/phai-install && echo "      phai-install from $PHAI_INSTALL"
+	fi
 	start=$(date +%s)
 	if [ "$mode" = web ]; then
 		# as a phone does: the PIN from the screen, the form, the progress page
@@ -143,6 +147,12 @@ else
 		echo "$s" | grep -q "firmware $firmware" && pass "booted from the disk by $firmware" || fail "not booted by $firmware"
 		echo "$s" | grep -q "^/dev/sda2" && pass "the root is /dev/sda2" || fail "the root is not on the disk"
 		echo "$s" | tail -n 1 | grep -q '^0$' && pass "no crashed service" || fail "a service crashed"
+		if [ "$firmware" = efi ]; then
+			# ร5: on UEFI the firmware starts the kernel itself; no grub on the removable path
+			e=$($SSH '[ -e /boot/EFI/BOOT/BOOTX64.EFI ] && echo "grub there" || echo "no grub"; cat /proc/cmdline' 2>&1)
+			echo "$e" | sed 's/^/      /'
+			echo "$e" | grep -q "^no grub" && pass "booted with no boot loader (the kernel's EFI stub, ร5)" || echo "      (grub on the removable path: the way back was used)"
+		fi
 		m=$($SSH 'awk "/^MemTotal/ {t=\$2} /^MemFree/ {f=\$2} /^Buffers/ {b=\$2} /^Cached/ {c=\$2} /^SReclaimable/ {r=\$2} /^Shmem:/ {s=\$2} END {print int((t-f-b-c-r+s)/1024)}" /proc/meminfo' 2>&1)
 		[ "$m" -le 120 ] 2> /dev/null && pass "$m MiB in use on the disk with the pages and mDNS (ก5: 120)" || fail "$m MiB in use on the disk (ก5: 120)"
 		p=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$WEB/phai/")

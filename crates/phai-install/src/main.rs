@@ -169,6 +169,8 @@ fn install_disk(file: &str) -> ExitCode {
             }
             Step::Services => services(),
             Step::MbrCode => mbr_code(&a.disk),
+            Step::Mkfs(fs, dev, label) => mkfs(*fs, dev, label),
+            Step::UefiBoot { boot, description, cmdline, direct, fallback } => uefi_boot(&a.disk, boot, description, cmdline, *direct, fallback),
             Step::Password(user, hash) => {
                 let path = at("/etc/shadow");
                 std::fs::read_to_string(&path)
@@ -219,6 +221,45 @@ fn mbr_code(disk: &str) -> Result<(), String> {
     let n = code.len().min(440);
     let mut f = std::fs::OpenOptions::new().write(true).open(disk).map_err(|e| format!("{disk}: {e}"))?;
     f.write_all(&code[..n]).and_then(|_| f.sync_all()).map_err(|e| format!("{disk}: {e}"))
+}
+
+/// A file system made by `phai-fs` (ร5) on a partition; FAT32 is told where its partition starts
+/// (BPB_HiddSec), from /sys.
+fn mkfs(fs: phai_install::install::Fs, dev: &str, label: &str) -> Result<(), String> {
+    let mut f = std::fs::OpenOptions::new().read(true).write(true).open(dev).map_err(|e| format!("{dev}: {e}"))?;
+    let r = match fs {
+        phai_install::install::Fs::Ext4 => phai_fs::ext4::make(&mut f, &phai_fs::ext4::Options { label: label.into(), ..Default::default() }).map(|l| format!("  ext4: {} groups, journal {} MiB", l.groups, l.journal_blocks * 4 / 1024)),
+        phai_install::install::Fs::Fat32 => {
+            let name = dev.rsplit('/').next().unwrap_or(dev);
+            let hidden = std::fs::read_to_string(format!("/sys/class/block/{name}/start")).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
+            let id = u32::from_le_bytes(phai_fs::random16()[..4].try_into().unwrap());
+            phai_fs::fat32::make(&mut f, &phai_fs::fat32::Options { label: label.into(), hidden, volume_id: id }).map(|m| format!("  FAT32: {} clusters", m.clusters))
+        }
+    };
+    let msg = r.map_err(|e| format!("{dev}: {e}"))?;
+    f.sync_all().map_err(|e| format!("{dev}: {e}"))?;
+    println!("{msg}");
+    Ok(())
+}
+
+/// The UEFI step (ร5): on an x86 machine started by UEFI, a firmware boot entry for the kernel
+/// itself; otherwise grub on the removable path, as before.
+fn uefi_boot(disk: &str, boot: &str, description: &str, cmdline: &str, direct: bool, fallback: &str) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    if direct && phai_install::efi::booted_by_uefi() {
+        use phai_install::efi;
+        let p = efi::partition_of(disk, boot).map_err(|e| e.to_string())?;
+        let opt = efi::load_option(description, &p, "\\vmlinuz-lts", cmdline);
+        let n = efi::add_entry(description, &opt).map_err(|e| format!("UEFI variables: {e}"))?;
+        println!("  Boot{n:04X} \"{description}\": \\vmlinuz-lts {cmdline}");
+        return Ok(());
+    }
+    let _ = (disk, boot, description, cmdline, direct);
+    match std::process::Command::new("sh").args(["-c", fallback]).status() {
+        Ok(s) if s.success() => Ok(()),
+        Ok(s) => Err(format!("grub ended with {s}")),
+        Err(e) => Err(format!("sh: {e}")),
+    }
 }
 
 fn write_gpt(target: &str) -> ExitCode {

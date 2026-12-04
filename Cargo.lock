@@ -104,6 +104,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "phai-fs"
+version = "0.1.0"
+
+[[package]]
 name = "phai-fw"
 version = "0.1.0"
 
@@ -141,6 +145,9 @@ version = "0.1.0"
 [[package]]
 name = "phai-install"
 version = "0.1.0"
+dependencies = [
+ "phai-fs",
+]
 
 [[package]]
 name = "phai-ipc"

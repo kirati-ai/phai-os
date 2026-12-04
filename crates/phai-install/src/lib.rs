@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 
 pub mod answers;
+pub mod efi;
 pub mod gpt;
 pub mod install;
 
@@ -37,7 +38,7 @@ impl std::fmt::Display for PlanError {
 /// The disk's two partitions: `phai-boot` (FAT32, 256 MiB from the first 1 MiB boundary) and
 /// `phai-root` (ext4, the rest). `random` gives each GUID's 16 bytes (the disk's first).
 pub fn plan(disk_bytes: u64, mut random: impl FnMut() -> [u8; 16]) -> Result<(Guid, Vec<Partition>), PlanError> {
-    if disk_bytes % BLOCK != 0 {
+    if !disk_bytes.is_multiple_of(BLOCK) {
         return Err(PlanError::NotWholeBlocks);
     }
     if disk_bytes < MIN_DISK_BYTES {

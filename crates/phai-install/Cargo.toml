@@ -8,3 +8,4 @@ authors.workspace = true
 license.workspace = true
 
 [dependencies]
+phai-fs = { path = "../phai-fs" }
