@@ -129,6 +129,15 @@ pub trait Program {
     }
     /// The window is closing: last words (save what is not saved).
     fn closing(&mut self) {}
+    /// The window is open: its handle on this system (an HWND on Windows), for a program that
+    /// draws into it with the graphics card (a browser's pages). Before the first frame.
+    fn opened(&mut self, _window: isize) {}
+    /// The window's frame (`w` x `h` pixels, premultiplied 0xAARRGGBB; see-through where the
+    /// program cleared it) to be shown by the program itself, over what it draws with the
+    /// graphics card. True when it did; false and the window shows the frame as it always does.
+    fn present(&mut self, _frame: &[u32], _w: usize, _h: usize) -> bool {
+        false
+    }
     /// The pointer over what the program draws itself (a web page, say): moves, the buttons that
     /// land on no control, the wheel. True when the window should be drawn again.
     fn pointer(&mut self, _p: Pointer) -> bool {

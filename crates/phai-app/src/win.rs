@@ -792,6 +792,7 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
         SetWindowPos(hwnd, 0, 0, 0, r.right - r.left, r.bottom - r.top, 0x0020 | 0x0002 | 0x0004);
     }
     unsafe { ShowWindow(hwnd, 1) };
+    prog.opened(hwnd);
     let mut canvas = Canvas::new(pw as usize, ph as usize);
     let mut look = phai_display::look(pw as usize, ph as usize);
     // the pointer in device pixels too (the window's own buttons are measured so)
@@ -986,7 +987,10 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
                     draw_edge(&mut canvas, &theme);
                 }
             }
-            blit(hwnd, &canvas);
+            // the program shows it itself (with the graphics card), else it is put on the window
+            if !prog.present(&canvas.px, canvas.w, canvas.h) {
+                blit(hwnd, &canvas);
+            }
             dirty = false;
         }
         // wait for input, or 16 ms (the springs and the program's own work go on)

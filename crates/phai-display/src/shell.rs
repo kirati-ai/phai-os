@@ -1255,6 +1255,9 @@ impl phai_surface::Painter for Surface<'_> {
     fn fill(&mut self, r: phai_surface::Rect, color: u32) {
         self.c.fill(from_surface(r), color);
     }
+    fn clear(&mut self, r: phai_surface::Rect) {
+        self.c.clear(from_surface(r));
+    }
     fn round(&mut self, r: phai_surface::Rect, radius: f32, paint: &mut dyn FnMut(i32, i32, f32) -> u32) {
         self.c.round(from_surface(r), radius, paint);
     }

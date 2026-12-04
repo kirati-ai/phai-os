@@ -55,7 +55,7 @@ impl Rect {
 pub fn over(d: u32, a: u32) -> u32 {
     let al = a >> 24;
     if al == 255 {
-        return a & 0xFF_FFFF;
+        return a;
     }
     if al == 0 && a & 0xFF_FFFF == 0 {
         return d;
@@ -66,7 +66,9 @@ pub fn over(d: u32, a: u32) -> u32 {
         let sc = (a >> s) & 0xFF;
         ((sc + (dc * inv + 127) / 255).min(255)) << s
     };
-    ch(16) | ch(8) | ch(0)
+    // alpha too (source over: a + d * (1 - a)), so what is drawn over a see-through place
+    // (Canvas::clear) keeps how see-through it is; Windows' GDI and the screen ignore it
+    ch(24) | ch(16) | ch(8) | ch(0)
 }
 
 /// A color with alpha (0-255), premultiplied.
@@ -220,6 +222,16 @@ impl Canvas {
 
     /// A picture drawn scaled into `dst` (each pixel from the nearest of the picture's) at
     /// `alpha`: a window flying to the dock or fading as it closes.
+    /// `r` made see-through (every pixel 0: nothing, no alpha), for what the graphics card draws
+    /// under the canvas there (a browser's page).
+    pub fn clear(&mut self, r: Rect) {
+        let c = self.visible(r);
+        for y in c.y..c.bottom() {
+            let row = y as usize * self.w;
+            self.px[row + c.x as usize..row + c.right() as usize].fill(0);
+        }
+    }
+
     /// Straight-alpha RGBA bytes (as a web page's pixels come) drawn at their own size with their
     /// top left at (x, y): an opaque pixel copied as it is, the others blended. A page is opaque,
     /// so this is a copy, row by row, with no buffer made on the way (a frame of a browser).
