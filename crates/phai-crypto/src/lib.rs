@@ -14,6 +14,7 @@ pub mod chacha;
 pub mod ecdsa;
 pub mod ed25519;
 pub mod mac;
+pub mod p256;
 pub mod rsa;
 pub mod sha512;
 pub mod shacrypt;
