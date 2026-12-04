@@ -40,6 +40,7 @@ Usage:
                        QR code and PIN once there is an address
   phai ask COMMAND     send one command to phaid and print its reply (for checking phaid)
   phai exe FILE        open a Windows program (.exe, .msi) on Phai Desktop (through Wine)
+  phai wine-prepare [wayland|x11]  set Wine up as Phai Desktop runs it (its driver; Thai menus)
   phai --version
   phai --help
 ";
@@ -85,6 +86,8 @@ fn main() -> ExitCode {
         },
         ["pin"] => pin(),
         ["exe", file] => exe::run(file),
+        ["wine-prepare"] => exe::prepare(None),
+        ["wine-prepare", g] => exe::prepare(Some(g)),
         // binfmt_misc hands an executable Windows program (MZ) here as `phai FILE` (exe.rs)
         [file] if exe::is_windows_program(file) => exe::run(file),
         ["find"] => find(json),

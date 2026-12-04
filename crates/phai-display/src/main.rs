@@ -840,10 +840,10 @@ mod desk {
                 // Phai's default: Windows programs draw on Phai's screen (Wine's Wayland driver),
                 // and no download prompts for Mono or Gecko
                 let graphics = if self.settings.wine_wayland { "wayland" } else { "x11" };
-                let script = format!("wine reg add 'HKCU\\Software\\Wine\\Drivers' /v Graphics /d {graphics} /f >/dev/null 2>&1; exec {cmd}");
-                // no LANG: Wine's own menus in Thai come out as boxes (its fonts have no Thai), so they
-                // stay English; Thai inside programs is drawn by Noto Thai (60-phai.conf)
-                match self.command("sh").args(["-c", &script]).env("WINEDLLOVERRIDES", "mscoree,mshtml=").env("WINEDEBUG", "-all").env_remove("LANG").spawn() {
+                // `phai wine-prepare` (crates/phai/src/exe.rs): the driver, and Wine's menus in Thai
+                // (its font substitutes to Sarabun, once in each prefix); LANG stays th_TH.UTF-8
+                let script = format!("phai wine-prepare {graphics} >/dev/null 2>&1; exec {cmd}");
+                match self.command("sh").args(["-c", &script]).env("WINEDLLOVERRIDES", "mscoree,mshtml=").env("WINEDEBUG", "-all").spawn() {
                     Ok(c) => self.children.push(c),
                     Err(e) => eprintln!("phai-display: {cmd}: {e}"),
                 }
