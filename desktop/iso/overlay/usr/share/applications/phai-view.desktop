@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=ดูรูป
+Name[en]=Pictures
+Comment=ดูรูป PNG และ JPEG ทีละรูปทั้งโฟลเดอร์
+Exec=/usr/local/bin/phai-view %f
+Icon=image-viewer
+Terminal=false
+Categories=Graphics;Viewer;
+MimeType=image/png;image/jpeg;

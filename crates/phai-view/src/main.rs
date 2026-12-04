@@ -1,0 +1,39 @@
+//! `phai-view [PICTURE | FOLDER]`, ดูรูป: Phai Desktop's picture viewer (blueprint 8.2). PNG and
+//! JPEG read by phai-image from their specifications; its window is a Phai Studio form
+//! (view.phf), run by phai-app. With nothing given: the person's รูปภาพ folder (or home).
+//!
+//! `phai-view --picture OUT.png [PICTURE]` draws the window to a PNG (on Windows too).
+
+mod view;
+mod view_ui;
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let out = args.iter().position(|a| a == "--picture").and_then(|i| args.get(i + 1).cloned());
+    let given = args.iter().filter(|a| !a.starts_with("--") && Some(*a) != out.as_ref()).last().map(std::path::PathBuf::from);
+    let path = given.unwrap_or_else(|| {
+        let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
+        let pics = home.join("รูปภาพ");
+        if pics.is_dir() {
+            pics
+        } else {
+            home
+        }
+    });
+    let mut v = view::View::open(&path);
+    if let Some(out) = out {
+        let c = phai_app::picture(&mut v, None);
+        if let Err(e) = phai_app::save_png(&c, std::path::Path::new(&out)) {
+            eprintln!("phai-view: {out}: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    #[cfg(unix)]
+    if let Err(e) = phai_app::run("ดูรูป", "phai-view", &mut v) {
+        eprintln!("phai-view: {e}");
+        std::process::exit(1);
+    }
+    #[cfg(not(unix))]
+    eprintln!("phai-view runs on Phai Desktop; here: phai-view --picture OUT.png [PICTURE]");
+}

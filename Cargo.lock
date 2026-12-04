@@ -98,6 +98,13 @@ name = "phai-icon"
 version = "0.2.21"
 
 [[package]]
+name = "phai-image"
+version = "0.1.0"
+dependencies = [
+ "phai-gzip",
+]
+
+[[package]]
 name = "phai-input"
 version = "0.1.0"
 
@@ -156,6 +163,15 @@ dependencies = [
  "phai-crypto",
  "phai-gzip",
  "phai-tar",
+]
+
+[[package]]
+name = "phai-view"
+version = "0.1.0"
+dependencies = [
+ "phai-app",
+ "phai-image",
+ "phai-surface",
 ]
 
 [[package]]

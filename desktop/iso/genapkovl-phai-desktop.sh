@@ -90,7 +90,6 @@ EOF
 mkdir -p "$tmp"/etc/phai
 makefile root:root 0644 "$tmp"/etc/phai/desktop-packages <<EOF
 adwaita-icon-theme
-eog
 firefox
 foot
 hicolor-icon-theme

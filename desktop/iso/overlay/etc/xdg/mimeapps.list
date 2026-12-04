@@ -1,5 +1,5 @@
 # Phai Desktop: Windows programs open through phai exe (Wine, set up as the menu does); text
-# files in สมุดจด (phai-notes)
+# files in สมุดจด (phai-notes), pictures in ดูรูป (phai-view)
 [Default Applications]
 application/x-ms-dos-executable=phai-exe.desktop
 application/x-msdownload=phai-exe.desktop
@@ -7,3 +7,5 @@ application/vnd.microsoft.portable-executable=phai-exe.desktop
 application/x-msi=phai-exe.desktop
 application/x-ms-installer=phai-exe.desktop
 text/plain=phai-notes.desktop
+image/png=phai-view.desktop
+image/jpeg=phai-view.desktop

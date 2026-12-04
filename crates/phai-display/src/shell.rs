@@ -92,7 +92,7 @@ pub const APPS: [App; 21] = [
     // is not given the keyboard under gtk3 (tdf#157375; typing went nowhere until a click)
     App { th: "เอกสาร", en: "LibreOffice Writer", cmd: "libreoffice --nologo --writer", icon: "doc" },
     App { th: "หนังและเพลง", en: "mpv", cmd: "mpv --player-operation-mode=pseudo-gui", icon: "media" },
-    App { th: "รูปภาพ", en: "Image viewer", cmd: "eog", icon: "photos" },
+    App { th: "ดูรูป", en: "Pictures", cmd: "phai-view", icon: "photos" },
     App { th: "แอป Windows", en: "Wine", cmd: "wine winefile", icon: "window" },
     App { th: "ตั้งค่า", en: "Settings", cmd: "settings", icon: "settings" },
     App { th: "ไผ่มีอะไรให้", en: "About Phai", cmd: "about", icon: "help" },
@@ -133,7 +133,7 @@ const OWNERS: [(&str, &str); 14] = [
     ("libreoffice", "libreoffice --nologo --writer"),
     ("soffice", "libreoffice --nologo --writer"),
     ("mpv", "mpv --player-operation-mode=pseudo-gui"),
-    ("eog", "eog"),
+    ("phai-view", "phai-view"),
     (".exe", "wine winefile"),
     ("wine", "wine winefile"),
     ("phai-calc", "phai-calc"),
@@ -1220,6 +1220,15 @@ impl phai_surface::Painter for Surface<'_> {
     }
     fn icon(&mut self, name: &str, x: i32, y: i32, color: (u8, u8, u8)) {
         icon(self.c, self.look, name, x, y, color);
+    }
+    fn image(&mut self, rgba: &[u8], w: usize, h: usize, dest: phai_surface::Rect) {
+        // premultiplied 0xAARRGGBB, as the canvas blends them
+        let pic: Vec<u32> = rgba.chunks_exact(4).map(|p| {
+            let a = p[3] as u32;
+            let m = |c: u8| (c as u32 * a + 127) / 255;
+            a << 24 | m(p[0]) << 16 | m(p[1]) << 8 | m(p[2])
+        }).collect();
+        self.c.picture_scaled(&pic, w, h, from_surface(dest), 1.0);
     }
     fn stops(&mut self, s: &str) -> Vec<usize> {
         phai_font::shape::caret_stops(s)

@@ -1,0 +1,11 @@
+[package]
+name = "phai-image"
+description = "Pictures read from their specifications: PNG (ISO/IEC 15948) and JPEG (ITU-T T.81, baseline and progressive), checked against libpng and libjpeg"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+phai-gzip = { path = "../phai-gzip" }
