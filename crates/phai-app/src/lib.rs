@@ -135,7 +135,21 @@ pub trait Program {
     }
     /// A click on a row of tabs (`id`): show a tab, close one, or a new one.
     fn tab(&mut self, _id: &str, _hit: phai_surface::TabHit) {}
+    /// Whether the window goes without the system's title bar, its own top row in its place (as a
+    /// web browser's tabs are): on Windows phai-app then draws the window's buttons (minimize,
+    /// maximize, close) in the top-right corner, [`WINDOW_BUTTONS`] wide.
+    fn frameless(&self) -> bool {
+        false
+    }
+    /// Where a frameless window is moved from (the empty part of its top row): dragged there it
+    /// moves, double-clicked it is maximized, as by a title bar.
+    fn drag_rects(&self, _area: Rect) -> Vec<Rect> {
+        Vec::new()
+    }
 }
+
+/// How wide the window's own buttons are in a frameless window's top-right corner (three of 46).
+pub const WINDOW_BUTTONS: i32 = 138;
 
 /// A button pressed at (x, y): a text box's caret, a row of tabs, a button, or else the program's
 /// own drawing. True when the window should be drawn again. The same on Phai Desktop and Windows.

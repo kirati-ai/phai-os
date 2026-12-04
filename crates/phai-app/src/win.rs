@@ -99,7 +99,20 @@ extern "system" {
     fn SetCapture(h: HWND) -> HWND;
     fn ReleaseCapture() -> BOOL;
     fn ScreenToClient(h: HWND, p: *mut [i32; 2]) -> BOOL;
+    fn GetClientRect(h: HWND, r: *mut RECT) -> BOOL;
     fn SetWindowTextW(h: HWND, s: *const u16) -> BOOL;
+    fn SetWindowPos(h: HWND, after: HWND, x: i32, y: i32, w: i32, cy: i32, flags: u32) -> BOOL;
+    fn IsZoomed(h: HWND) -> BOOL;
+    fn GetSystemMetrics(i: i32) -> i32;
+    fn TrackMouseEvent(t: *mut TRACKMOUSEEVENT) -> BOOL;
+}
+
+#[repr(C)]
+struct TRACKMOUSEEVENT {
+    size: u32,
+    flags: u32,
+    hwnd: HWND,
+    hover_time: u32,
 }
 #[link(name = "gdi32")]
 extern "system" {
@@ -127,6 +140,9 @@ const WM_MBUTTONDOWN: u32 = 0x0207;
 const WM_MBUTTONUP: u32 = 0x0208;
 const WM_MOUSEWHEEL: u32 = 0x020A;
 const WM_QUIT: u32 = 0x0012;
+const WM_NCCALCSIZE: u32 = 0x0083;
+const WM_NCHITTEST: u32 = 0x0084;
+const WM_MOUSELEAVE: u32 = 0x02A3;
 
 /// What the window was told, kept for the loop (the window procedure only notes it down).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -142,7 +158,42 @@ pub enum Ev {
     Key(Key),
 }
 
+/// A frameless window's own buttons: (minimize, maximize, close) in a window `w` wide.
+pub fn window_buttons(w: i32) -> [Rect; 3] {
+    let bw = WINDOW_BUTTONS / 3;
+    [Rect::new(w - 3 * bw, 0, bw, 34), Rect::new(w - 2 * bw, 0, bw, 34), Rect::new(w - bw, 0, bw, 34)]
+}
+
+/// What Windows is told is at (x, y) in a frameless window `w` x `h` (WM_NCHITTEST): its edges
+/// to resize (unless maximized), its own buttons and the program's drag areas.
+pub fn frame_hit(x: i32, y: i32, w: i32, h: i32, maximized: bool, drag: &[Rect]) -> isize {
+    const E: i32 = 6;
+    if !maximized {
+        let (l, r, t, b) = (x < E, x >= w - E, y < E, y >= h - E);
+        match (l, r, t, b) {
+            (true, _, true, _) => return 13,  // HTTOPLEFT
+            (_, true, true, _) => return 14,  // HTTOPRIGHT
+            (true, _, _, true) => return 16,  // HTBOTTOMLEFT
+            (_, true, _, true) => return 17,  // HTBOTTOMRIGHT
+            (true, _, _, _) => return 10,     // HTLEFT
+            (_, true, _, _) => return 11,     // HTRIGHT
+            (_, _, true, _) => return 12,     // HTTOP
+            (_, _, _, true) => return 15,     // HTBOTTOM
+            _ => {}
+        }
+    }
+    if window_buttons(w).iter().any(|r| r.contains(x, y)) {
+        return 1; // HTCLIENT: phai-app's own buttons
+    }
+    if drag.iter().any(|r| r.contains(x, y)) {
+        return 2; // HTCAPTION
+    }
+    1
+}
+
 thread_local! {
+    static FRAMELESS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static DRAG: RefCell<Vec<Rect>> = const { RefCell::new(Vec::new()) };
     static EVENTS: RefCell<Vec<Ev>> = const { RefCell::new(Vec::new()) };
     static HIGH: RefCell<Option<u16>> = const { RefCell::new(None) };
 }
@@ -191,7 +242,35 @@ pub fn char_of(unit: u16, high: &mut Option<u16>) -> Option<char> {
 }
 
 unsafe extern "system" fn proc_(h: HWND, m: u32, w: usize, l: isize) -> isize {
+    let frameless = FRAMELESS.with(|f| f.get());
     match m {
+        // no title bar: the whole window is the program's (when maximized, Windows puts the
+        // frame beyond the screen's edge: kept inside)
+        WM_NCCALCSIZE if frameless && w != 0 => {
+            if unsafe { IsZoomed(h) } != 0 {
+                let r = l as *mut RECT;
+                unsafe {
+                    let fx = GetSystemMetrics(32) + GetSystemMetrics(92); // SM_CXFRAME + SM_CXPADDEDBORDER
+                    let fy = GetSystemMetrics(33) + GetSystemMetrics(92);
+                    (*r).left += fx;
+                    (*r).right -= fx;
+                    (*r).top += fy;
+                    (*r).bottom -= fy;
+                }
+            }
+            return 0;
+        }
+        WM_NCHITTEST if frameless => {
+            let mut p = [lo(l), hi(l)];
+            let mut rc = RECT::default();
+            unsafe {
+                ScreenToClient(h, &mut p);
+                GetClientRect(h, &mut rc);
+            }
+            let maxed = unsafe { IsZoomed(h) } != 0;
+            return DRAG.with(|d| frame_hit(p[0], p[1], rc.right, rc.bottom, maxed, &d.borrow()));
+        }
+        WM_MOUSELEAVE => note(Ev::Move(-1, -1)),
         WM_CLOSE => note(Ev::Close),
         WM_DESTROY => {}
         WM_SIZE => note(Ev::Size(lo(l), hi(l))),
@@ -204,7 +283,12 @@ unsafe extern "system" fn proc_(h: HWND, m: u32, w: usize, l: isize) -> isize {
             note(Ev::Paint);
         }
         WM_ERASEBKGND => return 1,
-        WM_MOUSEMOVE => note(Ev::Move(lo(l), hi(l))),
+        WM_MOUSEMOVE => {
+            // told when the pointer leaves, so nothing stays lit
+            let mut t = TRACKMOUSEEVENT { size: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, flags: 2, hwnd: h, hover_time: 0 };
+            unsafe { TrackMouseEvent(&mut t) };
+            note(Ev::Move(lo(l), hi(l)));
+        }
         WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN => {
             unsafe { SetCapture(h) };
             note(Ev::Move(lo(l), hi(l)));
@@ -275,6 +359,45 @@ fn blit(h: HWND, c: &Canvas) {
     }
 }
 
+/// A frameless window's buttons, drawn over its top-right corner: minimize, maximize (or
+/// restore), close; lit under the pointer, close in Windows' red.
+fn draw_window_buttons(c: &mut Canvas, ptr: (i32, i32), maximized: bool) {
+    let ink = rgba(225, 240, 232, 255);
+    let px = |c: &mut Canvas, x: i32, y: i32| c.fill(CRect::new(x, y, 1, 1), ink);
+    for (i, r) in window_buttons(c.w as i32).iter().enumerate() {
+        if r.contains(ptr.0, ptr.1) {
+            let light = if i == 2 { rgba(232, 17, 35, 255) } else { rgba(255, 255, 255, 28) };
+            c.fill(CRect::new(r.x, r.y, r.w, r.h), light);
+        }
+        let (cx, cy) = (r.x + r.w / 2, r.y + r.h / 2);
+        match i {
+            0 => c.fill(CRect::new(cx - 5, cy, 10, 1), ink),
+            1 if maximized => {
+                // two windows, one behind the other
+                for (ox, oy, s) in [(-3, -1, 8), (-1, -3, 8)] {
+                    let (x0, y0) = (cx + ox, cy + oy);
+                    c.fill(CRect::new(x0, y0, s, 1), ink);
+                    c.fill(CRect::new(x0, y0 + s - 1, s, 1), ink);
+                    c.fill(CRect::new(x0, y0, 1, s), ink);
+                    c.fill(CRect::new(x0 + s - 1, y0, 1, s), ink);
+                }
+            }
+            1 => {
+                c.fill(CRect::new(cx - 5, cy - 5, 10, 1), ink);
+                c.fill(CRect::new(cx - 5, cy + 4, 10, 1), ink);
+                c.fill(CRect::new(cx - 5, cy - 5, 1, 10), ink);
+                c.fill(CRect::new(cx + 4, cy - 5, 1, 10), ink);
+            }
+            _ => {
+                for k in 0..10 {
+                    px(c, cx - 5 + k, cy - 5 + k);
+                    px(c, cx + 4 - k, cy - 5 + k);
+                }
+            }
+        }
+    }
+}
+
 /// Opens the window and runs until it is closed.
 pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> {
     let [fw, fh] = prog.form().size;
@@ -298,14 +421,21 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
             icon_small: LoadIconW(inst, 1),
         };
         RegisterClassExW(&wc);
+        FRAMELESS.with(|f| f.set(prog.frameless()));
         let mut r = RECT { left: 0, top: 0, right: w, bottom: h };
-        AdjustWindowRectEx(&mut r, WS_OVERLAPPEDWINDOW, 0, 0);
+        if !prog.frameless() {
+            AdjustWindowRectEx(&mut r, WS_OVERLAPPEDWINDOW, 0, 0);
+        }
         let t = wide(title);
         const CW_USEDEFAULT: i32 = i32::MIN;
         CreateWindowExW(0, class.as_ptr(), t.as_ptr(), WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, 0, 0, inst, std::ptr::null_mut())
     };
     if hwnd == 0 {
         return Err(io::Error::last_os_error());
+    }
+    if prog.frameless() {
+        // the frame worked out again, now without its title bar (WM_NCCALCSIZE)
+        unsafe { SetWindowPos(hwnd, 0, 0, 0, 0, 0, 0x0020 | 0x0002 | 0x0001 | 0x0004) };
     }
     unsafe { ShowWindow(hwnd, 1) };
     let mut canvas = Canvas::new(w as usize, h as usize);
@@ -353,6 +483,22 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
                     }
                 }
                 Ev::Button(b, down) => {
+                    if prog.frameless() && b == phai_input::BTN_LEFT as u32 {
+                        if let Some(i) = window_buttons(w).iter().position(|r| r.contains(ptr.0, ptr.1)) {
+                            if !down {
+                                match i {
+                                    0 => unsafe { ShowWindow(hwnd, 6) }, // SW_MINIMIZE
+                                    1 => unsafe { ShowWindow(hwnd, if IsZoomed(hwnd) != 0 { 9 } else { 3 }) }, // SW_RESTORE, SW_MAXIMIZE
+                                    _ => {
+                                        prog.closing();
+                                        unsafe { DestroyWindow(hwnd) };
+                                        return Ok(());
+                                    }
+                                };
+                            }
+                            continue;
+                        }
+                    }
                     let mut s = Surface { c: &mut canvas, look: &mut look };
                     dirty |= press(prog, &mut s, area, ptr.0, ptr.1, b, down);
                 }
@@ -400,8 +546,15 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
             let wt = wide(&shown_title);
             unsafe { SetWindowTextW(hwnd, wt.as_ptr()) };
         }
+        if prog.frameless() {
+            let d = prog.drag_rects(area);
+            DRAG.with(|r| *r.borrow_mut() = d);
+        }
         if dirty {
             render(&mut canvas, &mut look, prog, Some(&springs));
+            if prog.frameless() {
+                draw_window_buttons(&mut canvas, ptr, unsafe { IsZoomed(hwnd) } != 0);
+            }
             blit(hwnd, &canvas);
             dirty = false;
         }
@@ -413,6 +566,20 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_frameless_window_is_moved_resized_and_closed_as_one_with_a_title_bar() {
+        let drag = [Rect::new(300, 0, 600, 42)];
+        assert_eq!(frame_hit(2, 2, 1100, 720, false, &drag), 13, "the top-left corner resizes");
+        assert_eq!(frame_hit(500, 718, 1100, 720, false, &drag), 15, "the bottom edge");
+        assert_eq!(frame_hit(1098, 300, 1100, 720, false, &drag), 11, "the right edge");
+        assert_eq!(frame_hit(500, 20, 1100, 720, false, &drag), 2, "the empty top row moves it");
+        assert_eq!(frame_hit(100, 20, 1100, 720, false, &drag), 1, "a tab is the program's");
+        let [min, max, close] = window_buttons(1100);
+        assert_eq!((min.x, max.x, close.x, close.right()), (962, 1008, 1054, 1100));
+        assert_eq!(frame_hit(close.x + 20, 15, 1100, 720, false, &drag), 1, "its buttons are phai-app's");
+        assert_eq!(frame_hit(2, 2, 1100, 720, true, &drag), 1, "maximized: no edges to resize");
+    }
 
     #[test]
     fn keys_and_letters_from_windows() {
