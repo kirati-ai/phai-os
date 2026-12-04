@@ -1,0 +1,14 @@
+[package]
+name = "phai-win"
+description = "Windows programs on Phai Desktop: the Thai install window, a box per program, the menu, removing (blueprint 2.9, ว1)"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+phai-app = { path = "../phai-app" }
+phai-surface = { path = "../../../phai-studio/crates/phai-surface" }
+phai-image = { path = "../phai-image" }
+phai-icon = { path = "../../../phai-studio/crates/phai-icon" }

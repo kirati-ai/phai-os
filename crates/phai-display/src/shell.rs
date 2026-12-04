@@ -71,8 +71,64 @@ pub fn apps_for(server: bool) -> &'static [App] {
     if server {
         &SERVER_APPS
     } else {
-        &APPS
+        with_windows_apps()
     }
+}
+
+/// The Desktop's programs and, after them, the Windows programs the person installed with
+/// `phai-win` (crates/phai-win: one `ID.app` file each, `name=`/`box=`/`exe=`/`icon=` lines, in
+/// ~/.local/share/phai-win/apps). Read again when that folder changes, looked at once a second.
+fn with_windows_apps() -> &'static [App] {
+    use std::sync::Mutex;
+    use std::time::{Instant, SystemTime};
+    struct Seen {
+        looked: Option<Instant>,
+        changed: Option<SystemTime>,
+        list: &'static [App],
+    }
+    static SEEN: Mutex<Seen> = Mutex::new(Seen { looked: None, changed: None, list: &APPS });
+    let Ok(mut seen) = SEEN.lock() else { return &APPS };
+    if seen.looked.is_some_and(|t| t.elapsed().as_secs() < 1) {
+        return seen.list;
+    }
+    seen.looked = Some(Instant::now());
+    let Some(dir) = windows_apps_dir() else { return seen.list };
+    let changed = std::fs::metadata(&dir).and_then(|m| m.modified()).ok();
+    if changed == seen.changed {
+        return seen.list;
+    }
+    seen.changed = changed;
+    let mut found: Vec<(String, String)> = std::fs::read_dir(&dir)
+        .map(|d| {
+            d.flatten()
+                .filter_map(|e| {
+                    let id = e.file_name().to_string_lossy().strip_suffix(".app")?.to_string();
+                    let text = std::fs::read_to_string(e.path()).ok()?;
+                    let name = text.lines().find_map(|l| l.strip_prefix("name="))?.trim().to_string();
+                    Some((name, id))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    found.sort();
+    let mut list: Vec<App> = APPS.iter().map(|a| App { th: a.th, en: a.en, cmd: a.cmd, icon: a.icon }).collect();
+    for (name, id) in found {
+        // leaked: a few bytes for each program installed while the desktop runs
+        let name: &'static str = Box::leak(name.into_boxed_str());
+        let cmd: &'static str = Box::leak(format!("phai-win run {id}").into_boxed_str());
+        list.push(App { th: name, en: name, cmd, icon: "window" });
+    }
+    seen.list = Box::leak(list.into_boxed_slice());
+    seen.list
+}
+
+/// ~/.local/share/phai-win/apps of the person named in /etc/phai/desktop-user.
+fn windows_apps_dir() -> Option<std::path::PathBuf> {
+    let name = std::fs::read_to_string(crate::account::DESKTOP_USER).ok()?;
+    let passwd = std::fs::read_to_string("/etc/passwd").ok()?;
+    let group = std::fs::read_to_string("/etc/group").unwrap_or_default();
+    let a = crate::account::find(&passwd, &group, name.trim())?;
+    Some(std::path::Path::new(&a.home).join(".local/share/phai-win/apps"))
 }
 
 /// How many of `apps()` the dock shows.

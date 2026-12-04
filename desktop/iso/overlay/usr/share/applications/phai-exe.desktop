@@ -2,8 +2,8 @@
 Type=Application
 Name=แอป Windows
 Name[en]=Windows program
-Comment=เปิดโปรแกรม Windows (.exe .msi) บนไผ่
-Exec=/usr/local/bin/phai exe %f
+Comment=ติดตั้งหรือเปิดโปรแกรม Windows (.exe .msi) บนไผ่
+Exec=/usr/local/bin/phai-win open %f
 Icon=wine
 Terminal=false
 NoDisplay=true

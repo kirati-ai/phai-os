@@ -258,6 +258,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "phai-win"
+version = "0.1.0"
+dependencies = [
+ "phai-app",
+ "phai-icon",
+ "phai-image",
+ "phai-surface",
+]
+
+[[package]]
 name = "phai-xml"
 version = "0.1.0"
 
