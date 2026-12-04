@@ -116,7 +116,7 @@ fn with_windows_apps() -> &'static [App] {
         // leaked: a few bytes for each program installed while the desktop runs
         let name: &'static str = Box::leak(name.into_boxed_str());
         let cmd: &'static str = Box::leak(format!("phai-win run {id}").into_boxed_str());
-        list.push(App { th: name, en: name, cmd, icon: "window" });
+        list.push(App { th: name, en: "Windows", cmd, icon: "window" });
     }
     seen.list = Box::leak(list.into_boxed_slice());
     seen.list

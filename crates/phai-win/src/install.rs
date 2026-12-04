@@ -7,6 +7,12 @@
 use crate::install_ui::{clicked, InstallEvents, FORM};
 use phai_app::Program;
 use phai_surface::{Control, Form, Live, Painter, Rect};
+use std::time::{Duration, Instant};
+
+/// How long the window stays after the box is ready (the program's own window is opening), and
+/// the longest it waits for the box.
+const LINGER: Duration = Duration::from_secs(2);
+const GIVE_UP: Duration = Duration::from_secs(300);
 
 /// What the person chose.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -18,6 +24,10 @@ pub enum Choice {
 
 pub struct Install {
     live: Live,
+    name: String,
+    /// After ติดตั้ง: the file the setup writes when the box is ready, when ติดตั้ง was chosen,
+    /// and when that file was seen.
+    waiting: Option<(String, Instant, Option<Instant>)>,
     /// The icon, RGBA.
     icon: Option<(usize, usize, Vec<u8>)>,
     pub choice: Option<Choice>,
@@ -32,19 +42,35 @@ impl Install {
         if installer {
             live.set_text("note", "ตัวติดตั้งของโปรแกรมจะเปิดขึ้น ทำตามขั้นตอนของมัน แล้วโปรแกรมจะอยู่ในเมนู");
         }
-        Install { live, icon, choice: None }
+        Install { live, name: name.into(), waiting: None, icon, choice: None }
+    }
+
+    /// The choice carried out; after ติดตั้ง the window stays, saying what is happening, until the
+    /// box is ready (making a new box takes about a minute the first time, with nothing else on
+    /// the screen).
+    fn choose(&mut self, ch: Choice) {
+        self.choice = Some(ch);
+        if let Some(tell) = crate::act(ch) {
+            self.live.set_text("title", &format!("กำลังเตรียม {}…", self.name));
+            self.live.set_text("note", "กำลังสร้างกล่องของโปรแกรม ครั้งแรกใช้เวลาราวหนึ่งนาที");
+            self.live.set_text("note2", "เสร็จแล้วโปรแกรมจะเปิดขึ้นเอง และอยู่ในเมนู");
+            for id in ["cancel", "open", "install"] {
+                self.live.hidden.insert(id.into());
+            }
+            self.waiting = Some((tell, Instant::now(), None));
+        }
     }
 }
 
 impl InstallEvents for Install {
     fn install(&mut self, _sender: &Control) {
-        self.choice = Some(Choice::Install);
+        self.choose(Choice::Install);
     }
     fn open_now(&mut self, _sender: &Control) {
-        self.choice = Some(Choice::OpenNow);
+        self.choose(Choice::OpenNow);
     }
     fn cancel(&mut self, _sender: &Control) {
-        self.choice = Some(Choice::Cancel);
+        self.choose(Choice::Cancel);
     }
 }
 
@@ -62,23 +88,35 @@ impl Program for Install {
     }
 
     fn clicked(&mut self, c: &Control<'static>) {
-        clicked(self, c);
-        // The choice is acted on at once and the window ends (phai-app has no "close" for a
-        // program yet: the process ending closes it).
-        if let Some(ch) = self.choice {
-            crate::act(ch);
+        // a choice is made once (the buttons are hidden while it waits); the process ending
+        // closes the window (phai-app has no "close" for a program yet)
+        if self.choice.is_none() {
+            clicked(self, c);
         }
     }
 
     /// Enter is ติดตั้ง (the main button), Escape is ยกเลิก, as in phai-app's dialogs.
     fn key(&mut self, k: phai_app::Key) {
-        let ch = match k {
-            phai_app::Key::Enter => Choice::Install,
-            phai_app::Key::Escape => Choice::Cancel,
-            _ => return,
-        };
-        self.choice = Some(ch);
-        crate::act(ch);
+        if self.choice.is_some() {
+            return;
+        }
+        match k {
+            phai_app::Key::Enter => self.choose(Choice::Install),
+            phai_app::Key::Escape => self.choose(Choice::Cancel),
+            _ => {}
+        }
+    }
+
+    fn tick(&mut self) -> bool {
+        let Some((tell, since, ready)) = &mut self.waiting else { return false };
+        if ready.is_none() && std::path::Path::new(tell.as_str()).exists() {
+            let _ = std::fs::remove_file(tell.as_str());
+            *ready = Some(Instant::now());
+        }
+        if ready.is_some_and(|t| t.elapsed() >= LINGER) || since.elapsed() >= GIVE_UP {
+            std::process::exit(0);
+        }
+        false
     }
 
     fn paint(&mut self, p: &mut dyn Painter, _area: Rect) {

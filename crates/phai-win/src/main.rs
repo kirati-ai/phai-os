@@ -68,11 +68,17 @@ fn window_for(file: &str) -> Result<Install, String> {
     Ok(Install::new(&name, &detail.join(" · "), &file_line, phai_win::is_installer(base, info.as_ref()), icon_of(info.as_ref())))
 }
 
-/// The choice, carried out; the window's process then ends.
-pub fn act(ch: Choice) {
+/// The choice, carried out. ติดตั้ง starts the setup and gives back the file it writes when the
+/// box is ready (the window waits for it); the others end the window's process.
+pub fn act(ch: Choice) -> Option<String> {
     let file = FILE.get().cloned().unwrap_or_default();
     match ch {
-        Choice::Install => sys::detach(&["setup", &file]),
+        Choice::Install => {
+            let tell = sys::tell_path();
+            let _ = std::fs::remove_file(&tell);
+            sys::detach(&["setup", &file, "--tell", &tell]);
+            return Some(tell);
+        }
         Choice::OpenNow => sys::detach_cmd("phai", &["exe", &file]),
         Choice::Cancel => {}
     }
@@ -107,7 +113,15 @@ fn main() -> ExitCode {
             let _ = FILE.set(file.clone());
             window_for(file).and_then(|mut w| sys::show(&mut w))
         }
-        (Some("setup"), Some(file)) => sys::setup(file, &display_name(file, std::fs::read(file).ok().and_then(|b| phai_win::pe::read(&b)).as_ref())),
+        (Some("setup"), Some(file)) => {
+            let tell = a.get(2).filter(|f| *f == "--tell").and(a.get(3)).cloned();
+            let r = sys::setup(file, &display_name(file, std::fs::read(file).ok().and_then(|b| phai_win::pe::read(&b)).as_ref()), tell.as_deref());
+            // a failure lets the waiting window go too
+            if let (Err(_), Some(t)) = (&r, &tell) {
+                let _ = std::fs::write(t, "");
+            }
+            r
+        }
         (Some("run"), Some(id)) => sys::run(id),
         (Some("remove"), Some(id)) => sys::remove(id),
         (Some("list"), _) => sys::list(),
@@ -132,7 +146,10 @@ mod sys {
     }
     pub fn detach(_: &[&str]) {}
     pub fn detach_cmd(_: &str, _: &[&str]) {}
-    pub fn setup(_: &str, _: &str) -> Result<(), String> {
+    pub fn tell_path() -> String {
+        std::env::temp_dir().join("phai-win-ready").to_string_lossy().into_owned()
+    }
+    pub fn setup(_: &str, _: &str, _: Option<&str>) -> Result<(), String> {
         no()
     }
     pub fn run(_: &str) -> Result<(), String> {
@@ -181,6 +198,12 @@ mod sys {
         let _ = c.spawn();
     }
 
+    /// Where the setup says the box is ready (the person's runtime folder, theirs alone).
+    pub fn tell_path() -> String {
+        let dir = std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".into());
+        format!("{dir}/phai-win-ready-{}", std::process::id())
+    }
+
     pub fn detach(args: &[&str]) {
         let me = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| "phai-win".into());
         detach_cmd(&me, args);
@@ -193,6 +216,13 @@ mod sys {
     }
 
     fn prepare(prefix: &Path) {
+        // A new box is made by wineboot with no screen to draw on (a Wayland socket that is not
+        // there: with WAYLAND_DISPLAY unset libwayland falls back to wayland-0), so Wine's own "The Wine
+        // configuration is being updated" window never shows (seen on the VM, 2026-12-04)
+        if !prefix.join("system.reg").exists() {
+            let _ = wine(prefix).args(["wineboot", "--init"]).env("WAYLAND_DISPLAY", "phai-win-no-screen").stdout(Stdio::null()).stderr(Stdio::null()).status();
+            let _ = Command::new("wineserver").arg("-w").env("WINEPREFIX", prefix).status();
+        }
         let _ = Command::new("phai").arg("wine-prepare").env("WINEPREFIX", prefix).stdout(Stdio::null()).stderr(Stdio::null()).status();
     }
 
@@ -278,7 +308,7 @@ mod sys {
         }
     }
 
-    pub fn setup(file: &str, name: &str) -> Result<(), String> {
+    pub fn setup(file: &str, name: &str, tell: Option<&str>) -> Result<(), String> {
         let id = free_box(name);
         let boxdir = home().join(BOXES).join(&id);
         let prefix = boxdir.join("wine");
@@ -286,6 +316,10 @@ mod sys {
         std::fs::write(boxdir.join("name"), name).map_err(|e| e.to_string())?;
         let icon = save_icon(file, &boxdir.join("icon.png"));
         prepare(&prefix);
+        // the box is ready: the window that waited for it can go (the program comes next)
+        if let Some(t) = tell {
+            let _ = std::fs::write(t, &id);
+        }
         let base = file.rsplit('/').next().unwrap_or(file);
         if is_installer(base, std::fs::read(file).ok().and_then(|b| phai_win::pe::read(&b)).as_ref()) {
             // the program's own installer, in the box; then everything in the box has ended
