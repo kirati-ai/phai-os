@@ -744,6 +744,15 @@ pub fn wake() {
     win::wake();
 }
 
+/// How many times a second the screen shows a new picture (60 where it cannot be known): a
+/// program that draws its own frames shows no more than that many.
+pub fn refresh_rate() -> u32 {
+    #[cfg(windows)]
+    return win::refresh_rate();
+    #[cfg(not(windows))]
+    60
+}
+
 /// Writes a picture (R G B A) to a PNG file.
 pub fn save_rgba_png(w: u32, h: u32, rgba: &[u8], path: &std::path::Path) -> std::io::Result<()> {
     std::fs::write(path, phai_icon::png::encode(&phai_icon::draw::Image { width: w as usize, height: h as usize, rgba: rgba.to_vec() }))

@@ -659,6 +659,22 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
 
+/// How many times a second the screen shows a new picture (60, 120, 144...): Windows' VREFRESH
+/// of the screen; 60 when it does not say.
+pub fn refresh_rate() -> u32 {
+    #[link(name = "gdi32")]
+    extern "system" {
+        fn GetDeviceCaps(dc: isize, index: i32) -> i32;
+    }
+    unsafe {
+        let dc = GetDC(0);
+        // VREFRESH
+        let hz = GetDeviceCaps(dc, 116);
+        ReleaseDC(0, dc);
+        if hz > 1 { hz as u32 } else { 60 }
+    }
+}
+
 /// The open window, for [`wake`] (any thread may wake it).
 static WOKEN: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 
