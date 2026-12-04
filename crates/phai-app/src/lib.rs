@@ -737,6 +737,13 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> std::io::Result
     win::run(title, app_id, prog)
 }
 
+/// Wakes the window's loop at once, from any thread (the program's tick then runs, without
+/// waiting for the next frame's time): for work on other threads that has something to show.
+pub fn wake() {
+    #[cfg(windows)]
+    win::wake();
+}
+
 /// Writes a picture (R G B A) to a PNG file.
 pub fn save_rgba_png(w: u32, h: u32, rgba: &[u8], path: &std::path::Path) -> std::io::Result<()> {
     std::fs::write(path, phai_icon::png::encode(&phai_icon::draw::Image { width: w as usize, height: h as usize, rgba: rgba.to_vec() }))

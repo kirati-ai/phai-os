@@ -83,6 +83,7 @@ extern "system" {
     fn RegisterClassExW(c: *const WNDCLASSEXW) -> u16;
     fn CreateWindowExW(ex: u32, class: *const u16, title: *const u16, style: u32, x: i32, y: i32, w: i32, h: i32, parent: HWND, menu: isize, inst: isize, param: *mut c_void) -> HWND;
     fn DefWindowProcW(h: HWND, m: u32, w: usize, l: isize) -> isize;
+    fn PostMessageW(h: HWND, m: u32, w: usize, l: isize) -> BOOL;
     fn PeekMessageW(m: *mut MSG, h: HWND, min: u32, max: u32, remove: u32) -> BOOL;
     fn TranslateMessage(m: *const MSG) -> BOOL;
     fn DispatchMessageW(m: *const MSG) -> isize;
@@ -658,6 +659,19 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
 
+/// The open window, for [`wake`] (any thread may wake it).
+static WOKEN: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+/// Wakes the window's loop now, from any thread, instead of at its next 16 ms: the program's
+/// tick runs at once (a browser's engine has a frame ready). A message to the window
+/// (WM_APP), which ends the loop's wait.
+pub fn wake() {
+    let h = WOKEN.load(std::sync::atomic::Ordering::Relaxed);
+    if h != 0 {
+        unsafe { PostMessageW(h, 0x8000, 0, 0) };
+    }
+}
+
 /// Puts the canvas on the window.
 fn blit(h: HWND, c: &Canvas) {
     let info = BITMAPINFO {
@@ -792,6 +806,7 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
         SetWindowPos(hwnd, 0, 0, 0, r.right - r.left, r.bottom - r.top, 0x0020 | 0x0002 | 0x0004);
     }
     unsafe { ShowWindow(hwnd, 1) };
+    WOKEN.store(hwnd, std::sync::atomic::Ordering::Relaxed);
     prog.opened(hwnd);
     let mut canvas = Canvas::new(pw as usize, ph as usize);
     let mut look = phai_display::look(pw as usize, ph as usize);
