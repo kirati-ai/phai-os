@@ -11,7 +11,7 @@
 
 use phai_display::canvas::{Canvas, Rect as CRect};
 use phai_display::shell::{Look, Surface};
-use phai_surface::{rgba, Control, Form, Live, Painter, Rect, Springs};
+use phai_surface::{rgba, Control, Cursor, Form, Live, MenuHit, Painter, Rect, Springs, Theme};
 
 #[cfg(unix)]
 pub mod wl;
@@ -31,6 +31,10 @@ pub enum Key {
     Down,
     Home,
     End,
+    /// Ctrl with a letter (lower case), a digit, `=` or `-`; true with Shift too (Ctrl+Shift+N).
+    Ctrl(char, bool),
+    /// A function key: F1 to F12.
+    F(u8),
 }
 
 /// The text-box key a key is, if it is one.
@@ -47,7 +51,8 @@ pub fn edit_key(k: Key) -> Option<phai_surface::EditKey> {
         Key::Down => E::Down,
         Key::Home => E::Home,
         Key::End => E::End,
-        Key::Escape | Key::Tab => return None,
+        Key::Ctrl('a', false) => E::SelectAll,
+        Key::Escape | Key::Tab | Key::Ctrl(..) | Key::F(_) => return None,
     })
 }
 
@@ -146,6 +151,45 @@ pub trait Program {
     fn drag_rects(&self, _area: Rect) -> Vec<Rect> {
         Vec::new()
     }
+    /// A row of the open menu ([`Live::menu`]) was chosen: its id. The menu is closed already.
+    fn menu(&mut self, _id: &str) {}
+    /// The pointer's shape over what the program draws itself (a web page's link: a hand); `None`
+    /// is the default arrow. Text boxes show an I-beam without asking.
+    fn cursor(&self, _x: i32, _y: i32) -> Option<Cursor> {
+        None
+    }
+    /// What the program asks of its window, asked after each round (once each).
+    fn order(&mut self) -> Option<Order> {
+        None
+    }
+}
+
+/// What a program asks of its window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Order {
+    /// Full screen, or back from it.
+    Fullscreen,
+    Minimize,
+    /// Closed, as by its close button (the program is told [`Program::closing`]).
+    Close,
+}
+
+/// The pointer's shape at (x, y): an open menu's arrow, a text box's I-beam, else the program's.
+pub fn cursor_at(prog: &dyn Program, area: Rect, x: i32, y: i32) -> Cursor {
+    let form = *prog.form();
+    match form.cursor_at(area, prog.live(), x, y) {
+        Cursor::Default if prog.live().menu.as_ref().is_none_or(|m| m.hit(area, x, y) == MenuHit::Outside) => prog.cursor(x, y).unwrap_or_default(),
+        c => c,
+    }
+}
+
+/// A key while a menu is open: Escape closes it (true: the key was the menu's).
+pub fn menu_key(prog: &mut dyn Program, k: Key) -> bool {
+    if prog.live().menu.is_some() && k == Key::Escape {
+        prog.live_mut().menu = None;
+        return true;
+    }
+    false
 }
 
 /// How wide the window's own buttons are in a frameless window's top-right corner (three of 46).
@@ -157,6 +201,20 @@ pub fn press(prog: &mut dyn Program, s: &mut Surface, area: Rect, x: i32, y: i32
     let form = *prog.form();
     let left = button == phai_input::BTN_LEFT as u32;
     let middle = button == phai_input::BTN_MIDDLE as u32;
+    // an open menu takes the pointer: a row chosen goes to the program, a click outside closes it
+    if let Some(m) = prog.live().menu.clone() {
+        if down {
+            match m.hit(area, x, y) {
+                MenuHit::Item(id) => {
+                    prog.live_mut().menu = None;
+                    prog.menu(&id);
+                }
+                MenuHit::Inside => {}
+                MenuHit::Outside => prog.live_mut().menu = None,
+            }
+        }
+        return true;
+    }
     if down && left && form.click_text(s, area, prog.live_mut(), x, y) {
         return true;
     }
@@ -186,6 +244,15 @@ pub enum Pointer {
 
 /// The window's inside: dark green glass, a little lighter at the top.
 pub fn background(c: &mut Canvas) {
+    background_in(c, &Theme::PHAI)
+}
+
+/// The window's inside in theme `t`: Phai's glass, or the theme's own colour.
+pub fn background_in(c: &mut Canvas, t: &Theme) {
+    if !t.glass {
+        c.fill(CRect::new(0, 0, c.w as i32, c.h as i32), Theme::solid(t.window));
+        return;
+    }
     let h = c.h.max(1) as f32;
     for y in 0..c.h as i32 {
         let t = y as f32 / h;
@@ -196,13 +263,16 @@ pub fn background(c: &mut Canvas) {
 /// The program's window drawn into `c` (its size is the window's): background, form, its own
 /// drawing.
 pub fn render(c: &mut Canvas, look: &mut Look, prog: &mut dyn Program, springs: Option<&Springs>) {
-    background(c);
+    background_in(c, &prog.live().theme);
     let area = Rect::new(0, 0, c.w as i32, c.h as i32);
     let form = *prog.form();
     let live = prog.live().clone();
     let mut s = Surface { c, look };
     phai_surface::draw(&mut s, &form, area, &live, springs);
     prog.paint(&mut s, area);
+    // over the program's own drawing: floating labels, an open menu
+    let live = prog.live().clone();
+    phai_surface::draw_over(&mut s, &form, area, &live, springs);
 }
 
 #[cfg(unix)]
@@ -364,7 +434,7 @@ mod run_unix {
                         group = e.uint(4);
                     }
                     ("wl_keyboard", "key") if e.uint(3) == 1 => {
-                        if let Some(k) = key_of(e.uint(2) as u16, shift, group) {
+                        if let Some(k) = key_of(e.uint(2) as u16, shift, group).filter(|k| !menu_key(prog, *k)) {
                             // the text box with the keyboard first, then the program
                             let form = *prog.form();
                             let area = Rect::new(0, 0, w, h);
@@ -553,6 +623,67 @@ mod tests {
             assert_eq!(id, "tabs");
             self.got.push(hit);
         }
+    }
+
+    /// An open menu takes the pointer: a row chosen reaches the program and closes it; a click
+    /// outside closes it and reaches nothing under it; Escape closes it.
+    #[test]
+    fn a_menu_chooses_and_closes() {
+        use phai_surface::{Menu, MenuItem};
+        struct M {
+            live: Live,
+            chosen: Vec<String>,
+            clicks: u32,
+        }
+        impl Program for M {
+            fn form(&self) -> &Form<'static> {
+                &FORM
+            }
+            fn live(&self) -> &Live {
+                &self.live
+            }
+            fn live_mut(&mut self) -> &mut Live {
+                &mut self.live
+            }
+            fn clicked(&mut self, _c: &Control<'static>) {
+                self.clicks += 1;
+            }
+            fn menu(&mut self, id: &str) {
+                self.chosen.push(id.to_string());
+            }
+            fn cursor(&self, _x: i32, _y: i32) -> Option<Cursor> {
+                Some(Cursor::Pointer)
+            }
+        }
+        let mut m = M { live: Live::default(), chosen: vec![], clicks: 0 };
+        let area = Rect::new(0, 0, 400, 300);
+        let open = Menu::new(vec![MenuItem::new("new_tab", "แท็บใหม่"), MenuItem::new("quit", "ออก")], 390, 10);
+        let (_, rows) = open.places(area);
+        m.live.menu = Some(open.clone());
+        let mut c = Canvas::new(400, 300);
+        let mut look = phai_display::look(400, 300);
+        let mut s = Surface { c: &mut c, look: &mut look };
+        assert_eq!(cursor_at(&m, area, rows[0].x + 5, rows[0].y + 5), Cursor::Default, "an arrow on the menu");
+        assert!(press(&mut m, &mut s, area, rows[1].x + 40, rows[1].y + 10, phai_input::BTN_LEFT as u32, true));
+        assert_eq!((m.chosen.clone(), m.live.menu.is_none()), (vec!["quit".to_string()], true));
+        m.live.menu = Some(open.clone());
+        // outside the menu, on the form's button: the menu closes, the button is not clicked
+        assert!(press(&mut m, &mut s, area, 60, 35, phai_input::BTN_LEFT as u32, true));
+        assert_eq!((m.clicks, m.live.menu.is_none()), (0, true));
+        m.live.menu = Some(open);
+        assert!(menu_key(&mut m, Key::Escape) && m.live.menu.is_none());
+        assert!(!menu_key(&mut m, Key::Escape), "no menu: Escape is the program's");
+        assert_eq!(cursor_at(&m, area, 10, 290), Cursor::Pointer, "the program's own area: its shape");
+        assert_eq!(edit_key(Key::Ctrl('a', false)), Some(phai_surface::EditKey::SelectAll));
+        assert_eq!(edit_key(Key::Ctrl('t', false)), None);
+    }
+
+    /// A light theme: the window's inside is the theme's own colour.
+    #[test]
+    fn a_light_window() {
+        let mut t = Try { live: Live { theme: Theme::LIGHT, ..Live::default() }, clicks: 0 };
+        let c = picture(&mut t, None);
+        assert_eq!(c.px[5 * 200 + 5] & 0xffffff, 0xffffff, "white");
     }
 
     /// A click on a row of tabs reaches the program as a tab shown, closed or new; the window draws

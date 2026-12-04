@@ -105,6 +105,20 @@ extern "system" {
     fn IsZoomed(h: HWND) -> BOOL;
     fn GetSystemMetrics(i: i32) -> i32;
     fn TrackMouseEvent(t: *mut TRACKMOUSEEVENT) -> BOOL;
+    fn SetCursor(c: isize) -> isize;
+    fn GetKeyState(vk: i32) -> i16;
+    fn GetWindowRect(h: HWND, r: *mut RECT) -> BOOL;
+    fn MonitorFromWindow(h: HWND, flags: u32) -> isize;
+    fn GetMonitorInfoW(m: isize, info: *mut MONITORINFO) -> BOOL;
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct MONITORINFO {
+    size: u32,
+    monitor: RECT,
+    work: RECT,
+    flags: u32,
 }
 
 #[repr(C)]
@@ -143,6 +157,29 @@ const WM_QUIT: u32 = 0x0012;
 const WM_NCCALCSIZE: u32 = 0x0083;
 const WM_NCHITTEST: u32 = 0x0084;
 const WM_MOUSELEAVE: u32 = 0x02A3;
+const WM_SETCURSOR: u32 = 0x0020;
+
+/// Windows' own pointer for a CSS shape (IDC_* in winuser.h); shapes Windows has none of take
+/// the nearest (grab: the hand; zoom, copy, alias: the arrow).
+pub fn idc(c: Cursor) -> usize {
+    use Cursor::*;
+    match c {
+        None => 0,
+        Default | ContextMenu | Alias | Copy | ZoomIn | ZoomOut => 32512, // IDC_ARROW
+        Text | VerticalText => 32513,                                    // IDC_IBEAM
+        Wait => 32514,                                                   // IDC_WAIT
+        Crosshair | Cell => 32515,                                       // IDC_CROSS
+        NwseResize | NwResize | SeResize => 32642,                       // IDC_SIZENWSE
+        NeswResize | NeResize | SwResize => 32643,                       // IDC_SIZENESW
+        EwResize | EResize | WResize | ColResize => 32644,               // IDC_SIZEWE
+        NsResize | NResize | SResize | RowResize => 32645,               // IDC_SIZENS
+        Move | AllScroll | Grabbing => 32646,                            // IDC_SIZEALL
+        NotAllowed | NoDrop => 32648,                                    // IDC_NO
+        Pointer | Grab => 32649,                                         // IDC_HAND
+        Progress => 32650,                                               // IDC_APPSTARTING
+        Help => 32651,                                                   // IDC_HELP
+    }
+}
 
 /// What the window was told, kept for the loop (the window procedure only notes it down).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -196,6 +233,25 @@ thread_local! {
     static DRAG: RefCell<Vec<Rect>> = const { RefCell::new(Vec::new()) };
     static EVENTS: RefCell<Vec<Ev>> = const { RefCell::new(Vec::new()) };
     static HIGH: RefCell<Option<u16>> = const { RefCell::new(None) };
+    /// The pointer's shape over the window's inside now (an IDC_*; 0: none).
+    static SHAPE: std::cell::Cell<usize> = const { std::cell::Cell::new(32512) };
+}
+
+/// Shows shape `idc` (0: no pointer).
+fn show_shape(idc: usize) {
+    unsafe { SetCursor(if idc == 0 { 0 } else { LoadCursorW(0, idc) }) };
+}
+
+/// The key a WM_KEYDOWN is with Ctrl held: a letter (lower case), a digit, `=` or `-`.
+pub fn ctrl_key(vk: usize, shift: bool) -> Option<Key> {
+    let c = match vk {
+        0x41..=0x5A => (vk as u8 + 32) as char,
+        0x30..=0x39 => vk as u8 as char,
+        0xBB | 0x6B => '=', // VK_OEM_PLUS, VK_ADD
+        0xBD | 0x6D => '-', // VK_OEM_MINUS, VK_SUBTRACT
+        _ => return None,
+    };
+    Some(Key::Ctrl(c, shift))
 }
 
 fn note(e: Ev) {
@@ -271,6 +327,12 @@ unsafe extern "system" fn proc_(h: HWND, m: u32, w: usize, l: isize) -> isize {
             return DRAG.with(|d| frame_hit(p[0], p[1], rc.right, rc.bottom, maxed, &d.borrow()));
         }
         WM_MOUSELEAVE => note(Ev::Move(-1, -1)),
+        // the window's inside: the shape the form or the program wants there (the edges keep
+        // Windows' own resize shapes)
+        WM_SETCURSOR if lo(l) == 1 => {
+            show_shape(SHAPE.with(|s| s.get()));
+            return 1;
+        }
         WM_CLOSE => note(Ev::Close),
         WM_DESTROY => {}
         WM_SIZE => note(Ev::Size(lo(l), hi(l))),
@@ -307,8 +369,15 @@ unsafe extern "system" fn proc_(h: HWND, m: u32, w: usize, l: isize) -> isize {
             let notches = hi(w as isize) as f32 / 120.0;
             note(Ev::Wheel(p[0], p[1], -notches * 48.0));
         }
+        // (Alt's keys, WM_SYSKEYDOWN, stay Windows': Alt+F4 closes)
         WM_KEYDOWN => {
-            if let Some(k) = key_of_vk(w) {
+            let ctrl = unsafe { GetKeyState(0x11) } < 0;
+            let shift = unsafe { GetKeyState(0x10) } < 0;
+            if let (true, Some(k)) = (ctrl, ctrl_key(w, shift)) {
+                note(Ev::Key(k));
+            } else if (0x70..=0x7B).contains(&w) {
+                note(Ev::Key(Key::F((w - 0x6F) as u8)));
+            } else if let Some(k) = key_of_vk(w) {
                 note(Ev::Key(k));
             }
         }
@@ -361,12 +430,18 @@ fn blit(h: HWND, c: &Canvas) {
 
 /// A frameless window's buttons, drawn over its top-right corner: minimize, maximize (or
 /// restore), close; lit under the pointer, close in Windows' red.
+#[cfg(test)]
 fn draw_window_buttons(c: &mut Canvas, ptr: (i32, i32), maximized: bool) {
-    let ink = rgba(225, 240, 232, 255);
+    draw_window_buttons_in(c, ptr, maximized, &Theme::PHAI)
+}
+
+/// The same in theme `t`'s colours.
+fn draw_window_buttons_in(c: &mut Canvas, ptr: (i32, i32), maximized: bool, t: &Theme) {
+    let ink = if t.glass { rgba(225, 240, 232, 255) } else { Theme::solid(t.text) };
     let px = |c: &mut Canvas, x: i32, y: i32| c.fill(CRect::new(x, y, 1, 1), ink);
     for (i, r) in window_buttons(c.w as i32).iter().enumerate() {
         if r.contains(ptr.0, ptr.1) {
-            let light = if i == 2 { rgba(232, 17, 35, 255) } else { rgba(255, 255, 255, 28) };
+            let light = if i == 2 { rgba(232, 17, 35, 255) } else if t.glass { rgba(255, 255, 255, 28) } else { t.lit(40) };
             c.fill(CRect::new(r.x, r.y, r.w, r.h), light);
         }
         let (cx, cy) = (r.x + r.w / 2, r.y + r.h / 2);
@@ -446,6 +521,8 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
     let mut ptr = (-1i32, -1i32);
     let mut dirty = true;
     let mut shown_title = String::new();
+    // full screen: where the window was before, to go back to
+    let mut before_full: Option<RECT> = None;
     loop {
         let mut msg = MSG::default();
         while unsafe { PeekMessageW(&mut msg, 0, 0, 0, 1) } != 0 {
@@ -508,6 +585,7 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
                     dirty |= press(prog, &mut s, area, ptr.0, ptr.1, b, down);
                 }
                 Ev::Wheel(x, y, down) => dirty |= prog.pointer(Pointer::Wheel(x, y, 0.0, down)),
+                Ev::Key(k) if menu_key(prog, k) => dirty = true,
                 Ev::Key(k) => {
                     // the text box with the keyboard first, then the program
                     let before = prog.live().focus.clone().and_then(|f| prog.live().edits.get(&f).map(|e| e.text.clone()));
@@ -555,10 +633,50 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
             let d = prog.drag_rects(area);
             DRAG.with(|r| *r.borrow_mut() = d);
         }
+        // the pointer's shape where it is: shown now when it changes (Windows asks again as it moves)
+        if ptr.0 >= 0 {
+            let on_buttons = prog.frameless() && window_buttons(w).iter().any(|r| r.contains(ptr.0, ptr.1));
+            let shape = if on_buttons { 32512 } else { idc(cursor_at(prog, area, ptr.0, ptr.1)) };
+            if SHAPE.with(|s| s.replace(shape)) != shape {
+                show_shape(shape);
+            }
+        }
+        // what the program asks of its window
+        while let Some(o) = prog.order() {
+            match o {
+                Order::Minimize => unsafe {
+                    ShowWindow(hwnd, 6);
+                },
+                Order::Close => {
+                    prog.closing();
+                    unsafe { DestroyWindow(hwnd) };
+                    return Ok(());
+                }
+                Order::Fullscreen => unsafe {
+                    if let Some(r) = before_full.take() {
+                        SetWindowPos(hwnd, 0, r.left, r.top, r.right - r.left, r.bottom - r.top, 0x0020 | 0x0004);
+                    } else {
+                        let mut r = RECT::default();
+                        GetWindowRect(hwnd, &mut r);
+                        before_full = Some(r);
+                        if IsZoomed(hwnd) != 0 {
+                            ShowWindow(hwnd, 9);
+                        }
+                        let mut mi = MONITORINFO { size: std::mem::size_of::<MONITORINFO>() as u32, ..MONITORINFO::default() };
+                        GetMonitorInfoW(MonitorFromWindow(hwnd, 2), &mut mi);
+                        let m = &mi.monitor;
+                        // HWND_TOP, the whole monitor (SWP_FRAMECHANGED | SWP_NOZORDER)
+                        SetWindowPos(hwnd, 0, m.left, m.top, m.right - m.left, m.bottom - m.top, 0x0020 | 0x0004);
+                    }
+                },
+            }
+            dirty = true;
+        }
         if dirty {
             render(&mut canvas, &mut look, prog, Some(&springs));
             if prog.frameless() {
-                draw_window_buttons(&mut canvas, ptr, unsafe { IsZoomed(hwnd) } != 0);
+                let theme = prog.live().theme;
+                draw_window_buttons_in(&mut canvas, ptr, unsafe { IsZoomed(hwnd) } != 0, &theme);
             }
             blit(hwnd, &canvas);
             dirty = false;
@@ -599,6 +717,22 @@ mod tests {
         draw_window_buttons(&mut c, (-1, -1), false);
         assert_eq!(at(&c, close.x + 3, close.y + 3) & 0xffffff, 0, "nothing lit with the pointer away");
         assert!((at(&c, close.x + close.w / 2 - 5, close.y + close.h / 2 - 5) >> 16 & 0xff) > 200, "the x drawn");
+    }
+
+    #[test]
+    fn shortcuts_and_pointer_shapes() {
+        assert_eq!(ctrl_key(0x54, false), Some(Key::Ctrl('t', false)), "Ctrl+T");
+        assert_eq!(ctrl_key(0x4E, true), Some(Key::Ctrl('n', true)), "Ctrl+Shift+N");
+        assert_eq!(ctrl_key(0xBB, false), Some(Key::Ctrl('=', false)), "Ctrl+= zooms in");
+        assert_eq!(ctrl_key(0x30, false), Some(Key::Ctrl('0', false)));
+        assert_eq!(ctrl_key(0x70, false), None);
+        assert_eq!(idc(Cursor::Pointer), 32649, "a link: the hand");
+        assert_eq!(idc(Cursor::Text), 32513, "text: the I-beam");
+        assert_eq!(idc(Cursor::Default), 32512);
+        assert_eq!(idc(Cursor::None), 0);
+        for c in Cursor::ALL {
+            assert!(c == Cursor::None || idc(c) >= 32512, "{} has a shape", c.css());
+        }
     }
 
     #[test]
