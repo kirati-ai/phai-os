@@ -10,4 +10,5 @@ license.workspace = true
 [dependencies]
 
 [dev-dependencies]
-phai-icon = { path = "../phai-icon" }
+# Phai's icon drawing, Phai Studio's since 2026-12-04
+phai-icon = { path = "../../../phai-studio/crates/phai-icon" }

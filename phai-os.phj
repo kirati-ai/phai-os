@@ -4,3 +4,4 @@ about = "ระบบปฏิบัติการของ Phai (Alpine + Rust
 cargo = "Cargo.toml"
 open = "crates/phai-display/src/server_manager.phf"
 repository = "https://github.com/kirati-ai/phai-os"
+icons = "assets/icons"

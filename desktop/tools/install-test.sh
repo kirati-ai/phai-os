@@ -53,7 +53,7 @@ sleep 3
 
 echo ">>> Booting the CD"
 start=$(date +%s)
-"$VB" startvm "$VM" --type headless > /dev/null
+"$VB" startvm "$VM" --type "${VMTYPE:-headless}" > /dev/null
 at 100
 "$VB" controlvm "$VM" setvideomodehint 1280 800 32 > /dev/null 2>&1 || true
 sleep 3
@@ -92,7 +92,7 @@ sleep 4
 "$VB" storageattach "$VM" --storagectl SATA --port 0 --device 0 --type dvddrive --medium emptydrive
 "$VB" modifyvm "$VM" --boot1 disk --boot2 none
 start=$(date +%s)
-"$VB" startvm "$VM" --type headless > /dev/null
+"$VB" startvm "$VM" --type "${VMTYPE:-headless}" > /dev/null
 for t in 40 80 120; do
 	at $t
 	"$VB" controlvm "$VM" setvideomodehint 1280 800 32 > /dev/null 2>&1 || true

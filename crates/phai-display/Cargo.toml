@@ -9,7 +9,8 @@ license.workspace = true
 
 [dependencies]
 phai-font = { path = "../phai-font" }
-phai-icon = { path = "../phai-icon" }
+# Phai's icon drawing, Phai Studio's since 2026-12-04
+phai-icon = { path = "../../../phai-studio/crates/phai-icon" }
 phai-input = { path = "../phai-input" }
 phai-wayland = { path = "../phai-wayland" }
 phai-drm = { path = "../phai-drm" }

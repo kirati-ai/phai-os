@@ -1,7 +1,7 @@
 # Phai's icons: the file format and the first set
 
 Phai's own specification (docs/blueprint.md 2.7, decision 14). Version 1, 2026-12-02. The code is
-`crates/phai-icon`; the files are `assets/icons/` (MIT, like the code; the bamboo mark in
+`phai-studio/crates/phai-icon` (in phai-os until 2026-12-04; moved so Phai Studio can show and import icons); the files are `assets/icons/` (MIT, like the code; the bamboo mark in
 `assets/mark/` is reserved, blueprint 5.3).
 
 ## 1. The file: a subset of SVG Tiny 1.2
