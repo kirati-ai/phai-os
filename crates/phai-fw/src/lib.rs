@@ -1,0 +1,215 @@
+//! `phai-fw`: Phai's firewall (docs/blueprint.md 2.8, ร4, in place of the `nft` command).
+//!
+//! The filtering itself stays in the kernel (nf_tables); what changes is who tells it the rules.
+//! [`Rule`]s are built here, turned into nf_tables expressions ([`nft`]) and sent in one batch
+//! over netlink (NETLINK_NETFILTER, linux/netfilter/nfnetlink.h and nf_tables.h, the kernel's
+//! own interface), so the whole set changes at once or not at all.
+//!
+//! [`base`] is the ruleset Alpine ships in /etc/nftables.nft, rule for rule; [`conf`] adds the
+//! ports Phai opens (/etc/phai/firewall.conf).
+
+pub mod conf;
+pub mod nft;
+#[cfg(target_os = "linux")]
+pub mod net;
+
+/// ct state bits (linux/netfilter/nf_conntrack_common.h: NF_CT_STATE_BIT and IP_CT_*).
+pub const CT_INVALID: u32 = 1;
+pub const CT_ESTABLISHED: u32 = 1 << 1;
+pub const CT_RELATED: u32 = 1 << 2;
+pub const CT_NEW: u32 = 1 << 3;
+
+/// nfproto values (linux/netfilter.h).
+pub const NFPROTO_IPV4: u8 = 2;
+pub const NFPROTO_IPV6: u8 = 10;
+
+/// IP protocol numbers.
+pub const ICMP: u8 = 1;
+pub const TCP: u8 = 6;
+pub const UDP: u8 = 17;
+pub const ICMPV6: u8 = 58;
+
+/// Where a payload match reads from (enum nft_payload_bases).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Base {
+    Network = 1,
+    Transport = 2,
+}
+
+/// One condition of a rule.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Match {
+    /// The packet came in on this interface (meta iifname).
+    IifName(String),
+    /// Any of these ct state bits is set (ct state & mask != 0).
+    CtAny(u32),
+    /// IPv4 or IPv6 (meta nfproto), in an inet table.
+    Nfproto(u8),
+    /// The transport protocol (meta l4proto).
+    L4proto(u8),
+    /// Bytes of a header equal these, under a mask when given.
+    Payload { base: Base, offset: u32, value: Vec<u8>, mask: Option<Vec<u8>> },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    Accept,
+    Drop,
+    /// reject with icmpx type port-unreachable.
+    RejectPortUnreachable,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Rule {
+    pub matches: Vec<Match>,
+    pub verdict: Verdict,
+    pub comment: String,
+}
+
+fn rule(matches: Vec<Match>, verdict: Verdict, comment: &str) -> Rule {
+    Rule { matches, verdict, comment: comment.to_string() }
+}
+
+/// A port open to the network.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Port {
+    pub proto: u8,
+    pub port: u16,
+    pub comment: String,
+}
+
+impl Port {
+    pub fn rule(&self) -> Rule {
+        rule(
+            vec![Match::L4proto(self.proto), Match::Payload { base: Base::Transport, offset: 2, value: self.port.to_be_bytes().to_vec(), mask: None }],
+            Verdict::Accept,
+            &self.comment,
+        )
+    }
+}
+
+fn icmp_types(nfproto: u8, l4: u8, types: &[u8], extra: &[Match], comment: &str) -> Vec<Rule> {
+    // nft makes one rule with an anonymous set; one rule per type is the same filter.
+    types
+        .iter()
+        .map(|t| {
+            let mut m = vec![Match::Nfproto(nfproto), Match::L4proto(l4), Match::Payload { base: Base::Transport, offset: 0, value: vec![*t], mask: None }];
+            m.extend_from_slice(extra);
+            rule(m, Verdict::Accept, comment)
+        })
+        .collect()
+}
+
+/// fe80::/10, the IPv6 link-local addresses (RFC 4291 2.5.6), as an ip6 saddr match.
+fn link_local_source() -> Match {
+    let mut value = vec![0u8; 16];
+    value[0] = 0xfe;
+    value[1] = 0x80;
+    let mut mask = vec![0u8; 16];
+    mask[0] = 0xff;
+    mask[1] = 0xc0;
+    Match::Payload { base: Base::Network, offset: 8, value, mask: Some(mask) }
+}
+
+/// The input chain of Alpine's /etc/nftables.nft (the nftables package, as on Phai's CD), in
+/// its order, then the ports given.
+pub fn input_rules(ports: &[Port]) -> Vec<Rule> {
+    let mut r = vec![
+        rule(vec![Match::IifName("lo".into())], Verdict::Accept, "Accept any localhost traffic"),
+        rule(vec![Match::CtAny(CT_ESTABLISHED | CT_RELATED)], Verdict::Accept, "Accept traffic originated from us"),
+        rule(vec![Match::CtAny(CT_INVALID)], Verdict::Drop, "Drop invalid connections"),
+        rule(
+            vec![Match::L4proto(TCP), Match::Payload { base: Base::Transport, offset: 2, value: 113u16.to_be_bytes().to_vec(), mask: None }],
+            Verdict::RejectPortUnreachable,
+            "Reject AUTH to make it fail fast",
+        ),
+    ];
+    // ip protocol icmp icmp type { echo-reply, destination-unreachable, echo-request, time-exceeded, parameter-problem }
+    r.extend(icmp_types(NFPROTO_IPV4, ICMP, &[0, 3, 8, 11, 12], &[], "Accept ICMP"));
+    r.extend(icmp_types(NFPROTO_IPV6, ICMPV6, &[1, 2, 3, 4, 128, 129], &[], "Accept basic IPv6 functionality"));
+    // Router and neighbour discovery only from the link itself: hop limit 255 (RFC 4861 6.1, 7.1).
+    let hop255 = Match::Payload { base: Base::Network, offset: 7, value: vec![255], mask: None };
+    r.extend(icmp_types(NFPROTO_IPV6, ICMPV6, &[133, 134, 135, 136], &[hop255], "Allow IPv6 SLAAC"));
+    r.extend(icmp_types(NFPROTO_IPV6, ICMPV6, &[130, 131, 132, 143], &[link_local_source()], "Allow IPv6 multicast listener discovery on link-local"));
+    r.push(rule(
+        vec![
+            Match::Nfproto(NFPROTO_IPV6),
+            link_local_source(),
+            Match::L4proto(UDP),
+            Match::Payload { base: Base::Transport, offset: 0, value: 547u16.to_be_bytes().to_vec(), mask: None },
+            Match::Payload { base: Base::Transport, offset: 2, value: 546u16.to_be_bytes().to_vec(), mask: None },
+        ],
+        Verdict::Accept,
+        "Accept DHCPv6 replies from IPv6 link-local addresses",
+    ));
+    r.extend(ports.iter().map(Port::rule));
+    r
+}
+
+/// The whole ruleset: table `inet phai` with input (policy drop), forward (drop) and output
+/// (accept), as Alpine's table `inet filter` has them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Ruleset {
+    pub table: String,
+    pub input: Vec<Rule>,
+}
+
+impl Ruleset {
+    pub fn new(ports: &[Port]) -> Ruleset {
+        Ruleset { table: "phai".into(), input: input_rules(ports) }
+    }
+
+    /// The rules as `nft list` would show them, for people.
+    pub fn describe(&self) -> String {
+        let mut s = format!("table inet {} {{\n\tchain input {{ policy drop\n", self.table);
+        for r in &self.input {
+            s.push_str("\t\t");
+            for m in &r.matches {
+                s.push_str(&describe_match(m));
+                s.push(' ');
+            }
+            s.push_str(match r.verdict {
+                Verdict::Accept => "accept",
+                Verdict::Drop => "drop",
+                Verdict::RejectPortUnreachable => "reject with icmpx port-unreachable",
+            });
+            s.push_str(&format!("  # {}\n", r.comment));
+        }
+        s.push_str("\t}\n\tchain forward { policy drop }\n\tchain output { policy accept }\n}\n");
+        s
+    }
+}
+
+fn describe_match(m: &Match) -> String {
+    match m {
+        Match::IifName(n) => format!("iifname {n}"),
+        Match::CtAny(bits) => {
+            let mut names = Vec::new();
+            for (b, n) in [(CT_INVALID, "invalid"), (CT_ESTABLISHED, "established"), (CT_RELATED, "related"), (CT_NEW, "new")] {
+                if bits & b != 0 {
+                    names.push(n);
+                }
+            }
+            format!("ct state {{{}}}", names.join(","))
+        }
+        Match::Nfproto(p) => format!("meta nfproto {}", if *p == NFPROTO_IPV4 { "ipv4" } else { "ipv6" }),
+        Match::L4proto(p) => format!(
+            "meta l4proto {}",
+            match *p {
+                TCP => "tcp".to_string(),
+                UDP => "udp".to_string(),
+                ICMP => "icmp".to_string(),
+                ICMPV6 => "ipv6-icmp".to_string(),
+                o => o.to_string(),
+            }
+        ),
+        Match::Payload { base, offset, value, mask } => {
+            let v: Vec<String> = value.iter().map(|b| format!("{b:02x}")).collect();
+            let m = mask.as_ref().map(|m| format!(" & {}", m.iter().map(|b| format!("{b:02x}")).collect::<String>())).unwrap_or_default();
+            format!("@{}h,{},{}{m} == {}", if *base == Base::Network { "n" } else { "t" }, offset * 8, value.len() * 8, v.join(""))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

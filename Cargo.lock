@@ -104,6 +104,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "phai-fw"
+version = "0.1.0"
+
+[[package]]
 name = "phai-gzip"
 version = "0.1.0"
 

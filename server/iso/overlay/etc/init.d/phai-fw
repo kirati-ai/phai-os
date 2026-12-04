@@ -1,0 +1,33 @@
+#!/sbin/openrc-run
+# phai-fw: Phai's firewall, in place of the nftables service (docs/blueprint.md 2.8, ร4). The
+# rules are Alpine's /etc/nftables.nft, rule for rule, then the ports in /etc/phai/firewall.conf;
+# phai-fw sends them to the kernel itself (nf_tables, by netlink) in one step.
+# After changing the ports: rc-service phai-fw reload
+
+name="phai-fw"
+description="Phai's firewall"
+extra_started_commands="reload"
+
+depend() {
+	provide firewall
+	need localmount
+	before net
+}
+
+start() {
+	ebegin "Putting Phai's firewall in place"
+	/usr/local/bin/phai-fw apply >/dev/null
+	eend $?
+}
+
+reload() {
+	ebegin "Putting Phai's firewall in place again"
+	/usr/local/bin/phai-fw apply >/dev/null
+	eend $?
+}
+
+stop() {
+	ebegin "Taking Phai's firewall away"
+	/usr/local/bin/phai-fw off
+	eend $?
+}

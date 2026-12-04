@@ -1,0 +1,138 @@
+use super::*;
+
+#[test]
+fn the_base_follows_alpines_input_chain_in_order() {
+    let r = input_rules(&[]);
+    assert_eq!(r[0].matches, vec![Match::IifName("lo".into())]);
+    assert_eq!(r[1].matches, vec![Match::CtAny(CT_ESTABLISHED | CT_RELATED)]);
+    assert_eq!((r[2].matches.clone(), r[2].verdict), (vec![Match::CtAny(CT_INVALID)], Verdict::Drop));
+    assert_eq!(r[3].verdict, Verdict::RejectPortUnreachable);
+    // 5 ICMP types, 6 + 4 + 4 ICMPv6, one DHCPv6: 4 + 5 + 14 + 1.
+    assert_eq!(r.len(), 24);
+    assert_eq!(r.last().unwrap().comment, "Accept DHCPv6 replies from IPv6 link-local addresses");
+}
+
+#[test]
+fn phais_ports_come_after_the_base() {
+    let ports = conf::default_ports();
+    assert_eq!(ports.iter().map(|p| (p.proto, p.port)).collect::<Vec<_>>(), vec![(TCP, 22), (TCP, 80), (UDP, 5353), (UDP, 123)]);
+    let r = input_rules(&ports);
+    assert_eq!(r.len(), 28);
+    assert_eq!(r[24].matches[1], Match::Payload { base: Base::Transport, offset: 2, value: vec![0, 22], mask: None });
+}
+
+#[test]
+fn the_conf_refuses_what_it_does_not_know() {
+    assert!(conf::parse("tcp 0 x").is_err());
+    assert!(conf::parse("sctp 9 x").is_err());
+    assert!(conf::parse("tcp 70000").is_err());
+    assert_eq!(conf::parse("udp 69").unwrap()[0].comment, "udp 69");
+}
+
+/// Walks netlink attributes: (type without the nested flag, payload).
+fn attrs(b: &[u8]) -> Vec<(u16, &[u8])> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i + 4 <= b.len() {
+        let len = u16::from_ne_bytes([b[i], b[i + 1]]) as usize;
+        let kind = u16::from_ne_bytes([b[i + 2], b[i + 3]]) & 0x7fff;
+        out.push((kind, &b[i + 4..i + len]));
+        i += (len + 3) & !3;
+    }
+    out
+}
+
+#[test]
+fn a_port_rule_is_meta_cmp_payload_cmp_immediate() {
+    let p = Port { proto: TCP, port: 22, comment: "SSH".into() };
+    let (batch, seqs) = nft::apply(&Ruleset { table: "phai".into(), input: vec![p.rule()] }, 100);
+    // BEGIN, newtable, deltable, newtable, 3 chains, 1 rule, END.
+    assert_eq!(seqs, (101..=107).collect::<Vec<_>>());
+    // Walk the messages; the 8th is the rule.
+    let mut msgs = Vec::new();
+    let mut i = 0;
+    while i < batch.len() {
+        let len = u32::from_ne_bytes(batch[i..i + 4].try_into().unwrap()) as usize;
+        msgs.push(&batch[i..i + len]);
+        i += len;
+    }
+    assert_eq!(msgs.len(), 9);
+    let kind = |m: &[u8]| u16::from_ne_bytes([m[4], m[5]]);
+    assert_eq!(kind(msgs[0]), nft::NFNL_MSG_BATCH_BEGIN);
+    assert_eq!(&msgs[0][18..20], &[0, 10]); // res_id NFNL_SUBSYS_NFTABLES, big-endian
+    assert_eq!(kind(msgs[8]), nft::NFNL_MSG_BATCH_END);
+    assert_eq!(kind(msgs[1]), (10 << 8) | nft::NFT_MSG_NEWTABLE);
+    assert_eq!(kind(msgs[2]), (10 << 8) | nft::NFT_MSG_DELTABLE);
+    assert_eq!(kind(msgs[7]), (10 << 8) | nft::NFT_MSG_NEWRULE);
+    assert_eq!(msgs[7][16], 1); // NFPROTO_INET
+    let top = attrs(&msgs[7][20..]);
+    assert_eq!(top[0], (1, &b"phai\0"[..]));
+    assert_eq!(top[1], (2, &b"input\0"[..]));
+    let names: Vec<&[u8]> = attrs(top[2].1).iter().map(|(_, e)| attrs(e)[0].1).collect();
+    assert_eq!(names, vec![&b"meta\0"[..], b"cmp\0", b"payload\0", b"cmp\0", b"immediate\0"]);
+    // The payload reads 2 bytes at offset 2 of the transport header, big-endian numbers.
+    let payload = attrs(top[2].1)[2].1;
+    let data = attrs(attrs(payload)[1].1);
+    assert_eq!(data[1], (2, &[0, 0, 0, 2][..])); // base: transport
+    assert_eq!(data[2], (3, &[0, 0, 0, 2][..])); // offset 2
+    assert_eq!(data[3], (4, &[0, 0, 0, 2][..])); // len 2
+    // The verdict: immediate into the verdict register, NF_ACCEPT.
+    let imm = attrs(attrs(attrs(top[2].1)[4].1)[1].1);
+    assert_eq!(imm[0], (1, &[0, 0, 0, 0][..]));
+    let code = attrs(attrs(imm[1].1)[0].1)[0];
+    assert_eq!(code, (1, &[0, 0, 0, 1][..]));
+    // The comment rides as nft's userdata TLV.
+    assert_eq!(top[3], (7, &[0, 4, b'S', b'S', b'H', 0][..]));
+}
+
+#[test]
+fn chains_hook_where_alpines_do() {
+    let (batch, _) = nft::apply(&Ruleset::new(&[]), 0);
+    let mut i = 0;
+    let mut chains = Vec::new();
+    while i < batch.len() {
+        let len = u32::from_ne_bytes(batch[i..i + 4].try_into().unwrap()) as usize;
+        let m = &batch[i..i + len];
+        if u16::from_ne_bytes([m[4], m[5]]) == (10 << 8) | nft::NFT_MSG_NEWCHAIN {
+            let a = attrs(&m[20..]);
+            let hook = attrs(a[2].1);
+            chains.push((String::from_utf8_lossy(a[1].1).trim_end_matches('\0').to_string(), hook[0].1.to_vec(), a[3].1.to_vec()));
+        }
+        i += len;
+    }
+    assert_eq!(
+        chains,
+        vec![
+            ("input".into(), vec![0, 0, 0, 1], vec![0, 0, 0, 0]),   // LOCAL_IN, policy drop
+            ("forward".into(), vec![0, 0, 0, 2], vec![0, 0, 0, 0]), // FORWARD, drop
+            ("output".into(), vec![0, 0, 0, 3], vec![0, 0, 0, 1]),  // LOCAL_OUT, accept
+        ]
+    );
+}
+
+#[test]
+fn ct_state_is_masked_in_the_hosts_order_and_compared_not_equal_zero() {
+    let e = nft::match_exprs(&Match::CtAny(CT_ESTABLISHED | CT_RELATED));
+    assert_eq!(e.len(), 3);
+    let bitwise = attrs(attrs(&e[1].0)[1].1);
+    let mask = attrs(bitwise[3].1)[0].1;
+    assert_eq!(mask, &6u32.to_ne_bytes());
+}
+
+#[test]
+fn every_message_is_four_byte_aligned() {
+    let (batch, _) = nft::apply(&Ruleset::new(&conf::default_ports()), 0);
+    let mut i = 0;
+    while i < batch.len() {
+        let len = u32::from_ne_bytes(batch[i..i + 4].try_into().unwrap()) as usize;
+        assert_eq!(len % 4, 0);
+        i += len;
+    }
+    assert_eq!(i, batch.len());
+}
+
+#[test]
+fn the_cds_file_says_what_the_default_says() {
+    let file = include_str!("../../../server/iso/overlay/etc/phai/firewall.conf");
+    assert_eq!(conf::parse(file).unwrap(), conf::default_ports());
+}

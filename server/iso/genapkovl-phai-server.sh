@@ -40,7 +40,7 @@ trap cleanup EXIT
 cp -R "$PHAI_SRC"/overlay/. "$tmp"/
 find "$tmp" -type d -exec chmod 0755 {} +
 find "$tmp" -type f -exec chmod 0644 {} +
-chmod 0755 "$tmp"/etc/local.d/*.start "$tmp"/usr/local/bin/phai "$tmp"/usr/local/bin/phaid "$tmp"/usr/local/bin/phai-install "$tmp"/usr/local/bin/phai-display "$tmp"/etc/init.d/phaid "$tmp"/etc/periodic/daily/phai-backup "$tmp"/etc/init.d/phai-display "$tmp"/usr/local/bin/phai-ntp "$tmp"/etc/init.d/phai-ntp "$tmp"/usr/local/bin/phai-dhcp "$tmp"/usr/libexec/ifupdown-ng/phai-dhcp
+chmod 0755 "$tmp"/etc/local.d/*.start "$tmp"/usr/local/bin/phai "$tmp"/usr/local/bin/phaid "$tmp"/usr/local/bin/phai-install "$tmp"/usr/local/bin/phai-display "$tmp"/etc/init.d/phaid "$tmp"/etc/periodic/daily/phai-backup "$tmp"/etc/init.d/phai-display "$tmp"/usr/local/bin/phai-ntp "$tmp"/etc/init.d/phai-ntp "$tmp"/usr/local/bin/phai-dhcp "$tmp"/usr/libexec/ifupdown-ng/phai-dhcp "$tmp"/usr/local/bin/phai-fw "$tmp"/etc/init.d/phai-fw
 chown -R root:root "$tmp"
 
 # Phai's name, in os-release format. Not /etc/os-release: on Alpine that file
@@ -115,7 +115,7 @@ rc_add hostname boot
 rc_add bootmisc boot
 rc_add syslog boot
 # The firewall goes up before the network does
-rc_add nftables boot
+rc_add phai-fw boot  # Phai's firewall (ร4); nftables stays on the CD one release as the way back
 rc_add networking boot
 
 rc_add acpid default
