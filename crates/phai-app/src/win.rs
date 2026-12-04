@@ -106,6 +106,8 @@ extern "system" {
     fn GetSystemMetrics(i: i32) -> i32;
     fn TrackMouseEvent(t: *mut TRACKMOUSEEVENT) -> BOOL;
     fn SetCursor(c: isize) -> isize;
+    fn SetProcessDpiAwarenessContext(ctx: isize) -> BOOL;
+    fn GetDpiForWindow(h: HWND) -> u32;
     fn GetKeyState(vk: i32) -> i16;
     fn GetWindowRect(h: HWND, r: *mut RECT) -> BOOL;
     fn MonitorFromWindow(h: HWND, flags: u32) -> isize;
@@ -292,8 +294,9 @@ pub fn on_paper(w: u32, h: u32, pw: i32, ph: i32) -> (i32, i32, i32, i32) {
 /// Prints `p` after the system's Print dialog (Microsoft Print to PDF makes a PDF). Nothing when
 /// the person cancels.
 fn print(owner: HWND, p: &Printout) {
-    // PD_RETURNDC | PD_NOSELECTION | PD_NOPAGENUMS
-    let mut pd = PRINTDLGW { size: std::mem::size_of::<PRINTDLGW>() as u32, owner, dev_mode: 0, dev_names: 0, dc: 0, flags: 0x100 | 0x4 | 0x8, from_page: 0, to_page: 0, min_page: 0, max_page: 0, copies: 1, instance: 0, cust_data: 0, print_hook: 0, setup_hook: 0, print_template: std::ptr::null(), setup_template: std::ptr::null(), print_template_h: 0, setup_template_h: 0 };
+    // PD_RETURNDC | PD_NOSELECTION: all the pages, or those from one to another ("Pages")
+    let n = p.pages.len().clamp(1, u16::MAX as usize) as u16;
+    let mut pd = PRINTDLGW { size: std::mem::size_of::<PRINTDLGW>() as u32, owner, dev_mode: 0, dev_names: 0, dc: 0, flags: 0x100 | 0x4, from_page: 1, to_page: n, min_page: 1, max_page: n, copies: 1, instance: 0, cust_data: 0, print_hook: 0, setup_hook: 0, print_template: std::ptr::null(), setup_template: std::ptr::null(), print_template_h: 0, setup_template_h: 0 };
     if unsafe { PrintDlgW(&mut pd) } == 0 || pd.dc == 0 {
         return;
     }
@@ -305,7 +308,9 @@ fn print(owner: HWND, p: &Printout) {
         let (pw, ph) = (GetDeviceCaps(dc, 8), GetDeviceCaps(dc, 10));
         SetStretchBltMode(dc, 4); // HALFTONE
         if StartDocW(dc, &di) > 0 {
-            for (w, h, rgba) in &p.pages {
+            // PD_PAGENUMS: only the pages asked for
+            let (first, last) = if pd.flags & 0x2 != 0 { (pd.from_page.max(1) as usize, pd.to_page.max(pd.from_page) as usize) } else { (1, p.pages.len()) };
+            for (w, h, rgba) in p.pages.iter().skip(first - 1).take(last + 1 - first) {
                 // B G R X, as a DIB wants it
                 let bgr: Vec<u8> = rgba.chunks_exact(4).flat_map(|c| [c[2], c[1], c[0], 0]).collect();
                 let info = BITMAPINFO { size: 40, width: *w as i32, height: -(*h as i32), planes: 1, bit_count: 32, compression: 0, size_image: 0, x_ppm: 0, y_ppm: 0, clr_used: 0, clr_important: 0, colors: [0] };
@@ -389,6 +394,7 @@ const WM_NCCALCSIZE: u32 = 0x0083;
 const WM_NCHITTEST: u32 = 0x0084;
 const WM_MOUSELEAVE: u32 = 0x02A3;
 const WM_SETCURSOR: u32 = 0x0020;
+const WM_DPICHANGED: u32 = 0x02E0;
 
 /// Windows' own pointer for a CSS shape (IDC_* in winuser.h); shapes Windows has none of take
 /// the nearest (grab: the hand; zoom, copy, alias: the arrow).
@@ -424,12 +430,24 @@ pub enum Ev {
     /// Scrolled, in pixels, down positive.
     Wheel(i32, i32, f32),
     Key(Key),
+    /// The window moved to a screen of another scale: its DPI (96 is 100 %).
+    Dpi(u32),
 }
 
-/// A frameless window's own buttons: (minimize, maximize, close) in a window `w` wide.
+/// A frameless window's own buttons: (minimize, maximize, close) in a window `w` device pixels
+/// wide, at the window's scale.
 pub fn window_buttons(w: i32) -> [Rect; 3] {
-    let bw = WINDOW_BUTTONS / 3;
-    [Rect::new(w - 3 * bw, 0, bw, 34), Rect::new(w - 2 * bw, 0, bw, 34), Rect::new(w - bw, 0, bw, 34)]
+    let s = scale();
+    let bw = (WINDOW_BUTTONS as f32 / 3.0 * s).round() as i32;
+    let bh = (34.0 * s).round() as i32;
+    [Rect::new(w - 3 * bw, 0, bw, bh), Rect::new(w - 2 * bw, 0, bw, bh), Rect::new(w - bw, 0, bw, bh)]
+}
+
+/// Makes the window's painter (the form's units, drawn sharp at `scale`) and gives it to `f`.
+fn with_painter<R>(c: &mut Canvas, look: &mut phai_display::shell::Look, scale: f32, f: impl FnOnce(&mut dyn Painter) -> R) -> R {
+    let mut sf = Surface { c, look };
+    let mut s = Scaled { inner: &mut sf, scale };
+    f(&mut s)
 }
 
 /// What Windows is told is at (x, y) in a frameless window `w` x `h` (WM_NCHITTEST): its edges
@@ -558,6 +576,12 @@ unsafe extern "system" fn proc_(h: HWND, m: u32, w: usize, l: isize) -> isize {
             return DRAG.with(|d| frame_hit(p[0], p[1], rc.right, rc.bottom, maxed, &d.borrow()));
         }
         WM_MOUSELEAVE => note(Ev::Move(-1, -1)),
+        // to a screen of another scale: the size Windows suggests, then drawn at the new scale
+        WM_DPICHANGED => {
+            let r = l as *const RECT;
+            unsafe { SetWindowPos(h, 0, (*r).left, (*r).top, (*r).right - (*r).left, (*r).bottom - (*r).top, 0x0004 | 0x0010) };
+            note(Ev::Dpi((w & 0xFFFF) as u32));
+        }
         // the window's inside: the shape the form or the program wants there (the edges keep
         // Windows' own resize shapes)
         WM_SETCURSOR if lo(l) == 1 => {
@@ -670,17 +694,20 @@ fn draw_window_buttons(c: &mut Canvas, ptr: (i32, i32), maximized: bool) {
 fn draw_window_buttons_in(c: &mut Canvas, ptr: (i32, i32), maximized: bool, t: &Theme) {
     let ink = if t.glass { rgba(225, 240, 232, 255) } else { Theme::solid(t.text) };
     let px = |c: &mut Canvas, x: i32, y: i32| c.fill(CRect::new(x, y, 1, 1), ink);
+    // the marks' sizes at the window's scale (10 units: 15 pixels at 150 %), lines one pixel
+    let u = |v: i32| (v as f32 * scale()).round() as i32;
     for (i, r) in window_buttons(c.w as i32).iter().enumerate() {
         if r.contains(ptr.0, ptr.1) {
             let light = if i == 2 { rgba(232, 17, 35, 255) } else if t.glass { rgba(255, 255, 255, 28) } else { t.lit(40) };
             c.fill(CRect::new(r.x, r.y, r.w, r.h), light);
         }
         let (cx, cy) = (r.x + r.w / 2, r.y + r.h / 2);
+        let (m, n) = (u(5), u(10));
         match i {
-            0 => c.fill(CRect::new(cx - 5, cy, 10, 1), ink),
+            0 => c.fill(CRect::new(cx - m, cy, n, 1), ink),
             1 if maximized => {
                 // two windows, one behind the other
-                for (ox, oy, s) in [(-3, -1, 8), (-1, -3, 8)] {
+                for (ox, oy, s) in [(-u(3), -u(1), u(8)), (-u(1), -u(3), u(8))] {
                     let (x0, y0) = (cx + ox, cy + oy);
                     c.fill(CRect::new(x0, y0, s, 1), ink);
                     c.fill(CRect::new(x0, y0 + s - 1, s, 1), ink);
@@ -689,15 +716,15 @@ fn draw_window_buttons_in(c: &mut Canvas, ptr: (i32, i32), maximized: bool, t: &
                 }
             }
             1 => {
-                c.fill(CRect::new(cx - 5, cy - 5, 10, 1), ink);
-                c.fill(CRect::new(cx - 5, cy + 4, 10, 1), ink);
-                c.fill(CRect::new(cx - 5, cy - 5, 1, 10), ink);
-                c.fill(CRect::new(cx + 4, cy - 5, 1, 10), ink);
+                c.fill(CRect::new(cx - m, cy - m, n, 1), ink);
+                c.fill(CRect::new(cx - m, cy - m + n - 1, n, 1), ink);
+                c.fill(CRect::new(cx - m, cy - m, 1, n), ink);
+                c.fill(CRect::new(cx - m + n - 1, cy - m, 1, n), ink);
             }
             _ => {
-                for k in 0..10 {
-                    px(c, cx - 5 + k, cy - 5 + k);
-                    px(c, cx + 4 - k, cy - 5 + k);
+                for k in 0..n {
+                    px(c, cx - m + k, cy - m + k);
+                    px(c, cx - m + n - 1 - k, cy - m + k);
                 }
             }
         }
@@ -715,7 +742,11 @@ pub fn draw_edge(c: &mut Canvas, t: &Theme) {
 
 /// Opens the window and runs until it is closed.
 pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> {
+    // drawn at the screen's own resolution (sharp at 125 %, 150 %), not stretched by Windows:
+    // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+    unsafe { SetProcessDpiAwarenessContext(-4) };
     let [fw, fh] = prog.form().size;
+    // w, h: the window in the form's units; pw, ph: in device pixels
     let (mut w, mut h) = (fw.max(1), fh.max(1));
     let class = wide(&format!("Phai.{app_id}"));
     let hwnd = unsafe {
@@ -748,13 +779,23 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
     if hwnd == 0 {
         return Err(io::Error::last_os_error());
     }
-    if prog.frameless() {
-        // the frame worked out again, now without its title bar (WM_NCCALCSIZE)
-        unsafe { SetWindowPos(hwnd, 0, 0, 0, 0, 0, 0x0020 | 0x0002 | 0x0001 | 0x0004) };
+    // the screen's scale: the window made that much bigger, so the form is its designed size to the eye
+    let mut sc = (unsafe { GetDpiForWindow(hwnd) }.max(96) as f32) / 96.0;
+    set_scale(sc);
+    let (mut pw, mut ph) = ((w as f32 * sc).round() as i32, (h as f32 * sc).round() as i32);
+    unsafe {
+        let mut r = RECT { left: 0, top: 0, right: pw, bottom: ph };
+        if !prog.frameless() {
+            AdjustWindowRectEx(&mut r, WS_OVERLAPPEDWINDOW, 0, 0);
+        }
+        // SWP_NOMOVE | SWP_NOZORDER, and the frame worked out again (WM_NCCALCSIZE)
+        SetWindowPos(hwnd, 0, 0, 0, r.right - r.left, r.bottom - r.top, 0x0020 | 0x0002 | 0x0004);
     }
     unsafe { ShowWindow(hwnd, 1) };
-    let mut canvas = Canvas::new(w as usize, h as usize);
-    let mut look = phai_display::look(w as usize, h as usize);
+    let mut canvas = Canvas::new(pw as usize, ph as usize);
+    let mut look = phai_display::look(pw as usize, ph as usize);
+    // the pointer in device pixels too (the window's own buttons are measured so)
+    let mut ptr_dev = (-1i32, -1i32);
     let mut springs = Springs::default();
     let mut stepped = Instant::now();
     let started = Instant::now();
@@ -785,28 +826,40 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
                     return Ok(());
                 }
                 Ev::Size(cw, ch) => {
-                    if cw > 0 && ch > 0 && (cw, ch) != (w, h) {
-                        (w, h) = (cw, ch);
-                        canvas = Canvas::new(w as usize, h as usize);
-                        look = phai_display::look(w as usize, h as usize);
+                    if cw > 0 && ch > 0 && (cw, ch) != (pw, ph) {
+                        (pw, ph) = (cw, ch);
+                        (w, h) = ((cw as f32 / sc).round() as i32, (ch as f32 / sc).round() as i32);
+                        canvas = Canvas::new(pw as usize, ph as usize);
+                        look = phai_display::look(pw as usize, ph as usize);
                     }
                     dirty = true;
                 }
+                Ev::Dpi(dpi) => {
+                    sc = dpi.max(96) as f32 / 96.0;
+                    set_scale(sc);
+                    (w, h) = ((pw as f32 / sc).round() as i32, (ph as f32 / sc).round() as i32);
+                    dirty = true;
+                }
                 Ev::Paint => dirty = true,
-                Ev::Move(x, y) => {
-                    if (x, y) != ptr {
+                Ev::Move(dx, dy) => {
+                    // the program is told in the form's units
+                    let (x, y) = if dx < 0 { (-1, -1) } else { ((dx as f32 / sc) as i32, (dy as f32 / sc) as i32) };
+                    if (dx, dy) != ptr_dev {
                         // over a frameless window's own buttons: drawn again as one lights or goes out
                         if prog.frameless() {
-                            let on = |p: (i32, i32)| window_buttons(w).iter().position(|r| r.contains(p.0, p.1));
-                            dirty |= on(ptr) != on((x, y));
+                            let on = |p: (i32, i32)| window_buttons(pw).iter().position(|r| r.contains(p.0, p.1));
+                            dirty |= on(ptr_dev) != on((dx, dy));
                         }
+                        ptr_dev = (dx, dy);
+                    }
+                    if (x, y) != ptr {
                         ptr = (x, y);
                         dirty |= prog.pointer(Pointer::Move(x, y));
                     }
                 }
                 Ev::Button(b, down) => {
                     if prog.frameless() && b == phai_input::BTN_LEFT as u32 {
-                        if let Some(i) = window_buttons(w).iter().position(|r| r.contains(ptr.0, ptr.1)) {
+                        if let Some(i) = window_buttons(pw).iter().position(|r| r.contains(ptr_dev.0, ptr_dev.1)) {
                             if !down {
                                 match i {
                                     0 => unsafe { ShowWindow(hwnd, 6) }, // SW_MINIMIZE
@@ -821,17 +874,15 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
                             continue;
                         }
                     }
-                    let mut s = Surface { c: &mut canvas, look: &mut look };
-                    dirty |= press(prog, &mut s, area, ptr.0, ptr.1, b, down);
+                    dirty |= with_painter(&mut canvas, &mut look, sc, |s| press(prog, s, area, ptr.0, ptr.1, b, down));
                 }
-                Ev::Wheel(x, y, down) => dirty |= prog.pointer(Pointer::Wheel(x, y, 0.0, down)),
-                Ev::Key(k) if dialog_key(prog, &mut Surface { c: &mut canvas, look: &mut look }, k) => dirty = true,
+                Ev::Wheel(x, y, down) => dirty |= prog.pointer(Pointer::Wheel((x as f32 / sc) as i32, (y as f32 / sc) as i32, 0.0, down / sc)),
+                Ev::Key(k) if with_painter(&mut canvas, &mut look, sc, |s| dialog_key(prog, s, k)) => dirty = true,
                 Ev::Key(k) if menu_key(prog, k) => dirty = true,
                 Ev::Key(k) => {
                     // the text box with the keyboard first, then the program
                     let before = prog.live().focus.clone().and_then(|f| prog.live().edits.get(&f).map(|e| e.text.clone()));
-                    let mut s = Surface { c: &mut canvas, look: &mut look };
-                    let took = clipboard_key(&form, &mut s, area, prog.live_mut(), k, &clipboard_text, &set_clipboard_text) || edit_key(k).is_some_and(|ek| form.type_key(&mut s, area, prog.live_mut(), ek));
+                    let took = with_painter(&mut canvas, &mut look, sc, |s| clipboard_key(&form, s, area, prog.live_mut(), k, &clipboard_text, &set_clipboard_text) || edit_key(k).is_some_and(|ek| form.type_key(s, area, prog.live_mut(), ek)));
                     if took {
                         let id = prog.live().focus.clone().unwrap_or_default();
                         if prog.live().edits.get(&id).map(|e| &e.text) != before.as_ref() {
@@ -848,7 +899,7 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
         let form = *prog.form();
         let area = Rect::new(0, 0, w, h);
         let mut on = form.hover_keys(area, prog.live(), ptr.0, ptr.1);
-        on.extend(dialog_hover(prog, &mut Surface { c: &mut canvas, look: &mut look }, area, ptr.0, ptr.1));
+        on.extend(with_painter(&mut canvas, &mut look, sc, |s| dialog_hover(prog, s, area, ptr.0, ptr.1)));
         for k in &on {
             springs.aim(k, 1.0);
         }
@@ -872,12 +923,13 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
             unsafe { SetWindowTextW(hwnd, wt.as_ptr()) };
         }
         if prog.frameless() {
-            let d = prog.drag_rects(area);
+            // the program's drag areas in device pixels, as Windows asks (WM_NCHITTEST)
+            let d: Vec<Rect> = prog.drag_rects(area).into_iter().map(|r| Rect::new((r.x as f32 * sc) as i32, (r.y as f32 * sc) as i32, (r.w as f32 * sc).ceil() as i32, (r.h as f32 * sc).ceil() as i32)).collect();
             DRAG.with(|r| *r.borrow_mut() = d);
         }
         // the pointer's shape where it is: shown now when it changes (Windows asks again as it moves)
         if ptr.0 >= 0 {
-            let on_buttons = prog.frameless() && window_buttons(w).iter().any(|r| r.contains(ptr.0, ptr.1));
+            let on_buttons = prog.frameless() && window_buttons(pw).iter().any(|r| r.contains(ptr_dev.0, ptr_dev.1));
             let shape = if on_buttons { 32512 } else { idc(cursor_at(prog, area, ptr.0, ptr.1)) };
             if SHAPE.with(|s| s.replace(shape)) != shape {
                 show_shape(shape);
@@ -924,11 +976,11 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
             dirty = true;
         }
         if dirty {
-            render(&mut canvas, &mut look, prog, Some(&springs));
+            render_at(&mut canvas, &mut look, prog, Some(&springs), sc);
             if prog.frameless() {
                 let theme = prog.live().theme;
                 let maxed = unsafe { IsZoomed(hwnd) } != 0;
-                draw_window_buttons_in(&mut canvas, ptr, maxed, &theme);
+                draw_window_buttons_in(&mut canvas, ptr_dev, maxed, &theme);
                 if !maxed && before_full.is_none() {
                     draw_edge(&mut canvas, &theme);
                 }

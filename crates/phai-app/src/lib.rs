@@ -11,7 +11,7 @@
 
 use phai_display::canvas::{Canvas, Rect as CRect};
 use phai_display::shell::{Look, Surface};
-use phai_surface::{rgba, Control, Cursor, Form, Live, MenuHit, Painter, Rect, Springs, Theme};
+use phai_surface::{rgba, Control, Cursor, Form, Live, MenuHit, Painter, Rect, Scaled, Springs, Theme};
 
 #[cfg(unix)]
 pub mod wl;
@@ -290,7 +290,7 @@ pub const WINDOW_BUTTONS: i32 = 138;
 
 /// A button pressed at (x, y): a text box's caret, a row of tabs, a button, or else the program's
 /// own drawing. True when the window should be drawn again. The same on Phai Desktop and Windows.
-pub fn press(prog: &mut dyn Program, s: &mut Surface, area: Rect, x: i32, y: i32, button: u32, down: bool) -> bool {
+pub fn press(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, x: i32, y: i32, button: u32, down: bool) -> bool {
     let form = *prog.form();
     let left = button == phai_input::BTN_LEFT as u32;
     let middle = button == phai_input::BTN_MIDDLE as u32;
@@ -406,6 +406,42 @@ pub fn background_in(c: &mut Canvas, t: &Theme) {
 /// The program's window drawn into `c` (its size is the window's): background, form, its own
 /// drawing.
 pub fn render(c: &mut Canvas, look: &mut Look, prog: &mut dyn Program, springs: Option<&Springs>) {
+    render_at(c, look, prog, springs, 1.0)
+}
+
+thread_local! {
+    /// The screen's scale for the window on this thread (1.5 at 150 %): its form is laid out in
+    /// its own units and drawn `scale` device pixels each, sharp.
+    static SCALE: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
+}
+
+/// The scale the window is drawn at now (1.5 at 150 %): a program drawing its own pixels (a web
+/// page) draws them at this many device pixels a unit.
+pub fn scale() -> f32 {
+    SCALE.with(|s| s.get())
+}
+
+/// Sets the scale the window is drawn at (the windowing code, as the screen says).
+pub fn set_scale(s: f32) {
+    SCALE.with(|c| c.set(s.clamp(0.5, 4.0)));
+}
+
+/// The program's window drawn into `c` (device pixels) at `scale`: the form laid out in its own
+/// units (`c` / `scale`) and drawn sharp through phai-surface's [`Scaled`].
+pub fn render_at(c: &mut Canvas, look: &mut Look, prog: &mut dyn Program, springs: Option<&Springs>, scale: f32) {
+    if (scale - 1.0).abs() > 0.01 {
+        background_in(c, &prog.live().theme);
+        let area = Rect::new(0, 0, (c.w as f32 / scale).round() as i32, (c.h as f32 / scale).round() as i32);
+        let form = *prog.form();
+        let live = prog.live().clone();
+        let mut sf = Surface { c, look };
+        let mut s = Scaled { inner: &mut sf, scale };
+        phai_surface::draw(&mut s, &form, area, &live, springs);
+        prog.paint(&mut s, area);
+        let live = prog.live().clone();
+        phai_surface::draw_over(&mut s, &form, area, &live, springs);
+        return;
+    }
     background_in(c, &prog.live().theme);
     let area = Rect::new(0, 0, c.w as i32, c.h as i32);
     let form = *prog.form();
@@ -681,6 +717,18 @@ pub fn save_rgba_png(w: u32, h: u32, rgba: &[u8], path: &std::path::Path) -> std
 pub fn save_png(c: &Canvas, path: &std::path::Path) -> std::io::Result<()> {
     let rgba: Vec<u8> = c.px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255]).collect();
     std::fs::write(path, phai_icon::png::encode(&phai_icon::draw::Image { width: c.w, height: c.h, rgba }))
+}
+
+/// A picture of the program's window at the window's scale ([`scale`]: 1.5 for a screen at
+/// 150 %), its pixels that many times the form's size.
+pub fn picture_scaled(prog: &mut dyn Program, springs: Option<&Springs>) -> Canvas {
+    let s = scale();
+    let [w, h] = prog.form().size;
+    let (pw, ph) = (((w.max(1) as f32) * s).round() as usize, ((h.max(1) as f32) * s).round() as usize);
+    let mut c = Canvas::new(pw, ph);
+    let mut look = phai_display::look(pw, ph);
+    render_at(&mut c, &mut look, prog, springs, s);
+    c
 }
 
 /// A picture of the program's window, for a preview on Windows or a test: its pixels.
