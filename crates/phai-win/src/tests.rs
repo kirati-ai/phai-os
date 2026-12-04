@@ -35,6 +35,29 @@ fn wines_shortcuts_are_read() {
     assert_eq!(read_shortcut("[Desktop Entry]\nName=x\nExec=firefox\n"), None);
 }
 
+/// The shortcut Wine wrote for 7-Zip 26.06 on Phai Desktop (2026-12-05): its Name and Exec as
+/// they were in the file (the Icon line is of the same form, not copied).
+#[test]
+fn wines_quoted_shortcuts_are_read() {
+    let d = r#"[Desktop Entry]
+Name=7-Zip File Manager
+Exec=env "WINEPREFIX=/home/tester/.local/share/phai-win/boxes/7-zip/wine" wine "C:\\\\ProgramData\\\\Microsoft\\\\Windows\\\\Start Menu\\\\Programs\\\\7-Zip\\\\7-Zip File Manager.lnk"
+Type=Application
+StartupNotify=true
+Icon=B5BF_7zFM.0
+"#;
+    let s = read_shortcut(d).unwrap();
+    assert_eq!(s.name, "7-Zip File Manager");
+    assert_eq!(s.prefix, "/home/tester/.local/share/phai-win/boxes/7-zip/wine");
+    assert_eq!(s.target, r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\7-Zip\7-Zip File Manager.lnk");
+    assert_eq!(s.icon.as_deref(), Some("B5BF_7zFM.0"));
+    assert!(for_the_menu(&s.name));
+    assert!(!for_the_menu("7-Zip Help") && !for_the_menu("Uninstall Notepad++"));
+    // Exec's quoting (Desktop Entry Specification): escapes inside quotes, a word with a quote in it
+    assert_eq!(exec_args(r#"a "b c" d\ e x="y z" "\$\"""#), ["a", "b c", "d e", "x=y z", "$\""]);
+    assert_eq!(desktop_string(r"a\sb\\c"), r"a b\c");
+}
+
 /// A VS_VERSIONINFO built as the Win32 documentation lays it out, read back.
 #[test]
 fn version_strings_from_the_documented_layout() {
@@ -90,4 +113,15 @@ fn a_dib_icon_with_its_mask() {
     assert_eq!(&rgba[0..4], &[0, 0, 255, 255]); // top-left: blue (from the second row in the file)
     assert_eq!(&rgba[8..12], &[255, 0, 0, 255]); // bottom-left: red
     assert!(pe::read(b"not a program").is_none());
+}
+
+#[test]
+fn the_name_a_person_sees() {
+    let putty = pe::Info { product: Some("PuTTY suite".into()), description: Some("SSH, Telnet, Rlogin, and SUPDUP client".into()), ..pe::Info::default() };
+    assert_eq!(display_name("/home/t/putty.exe", Some(&putty)), "PuTTY");
+    let seven = pe::Info { product: Some("7-Zip".into()), description: Some("7-Zip Installer".into()), ..pe::Info::default() };
+    assert_eq!(display_name("/home/t/7z2606-x64.exe", Some(&seven)), "7-Zip");
+    let only = pe::Info { description: Some("Notepad".into()), ..pe::Info::default() };
+    assert_eq!(display_name("C:\\x\\np.exe", Some(&only)), "Notepad");
+    assert_eq!(display_name("/home/t/tool.exe", None), "tool");
 }

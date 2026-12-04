@@ -17,27 +17,8 @@ use std::sync::OnceLock;
 
 static FILE: OnceLock<String> = OnceLock::new();
 
-/// The name a person sees: the product's, written as the product writes it when the file's own
-/// name is in it (putty.exe in "PuTTY suite": "PuTTY"); else a short description; else the
-/// file's name.
 fn display_name(file: &str, info: Option<&phai_win::pe::Info>) -> String {
-    let stem = file.rsplit(['/', '\\']).next().unwrap_or(file).rsplit_once('.').map(|(s, _)| s).unwrap_or(file).to_string();
-    if let Some(i) = info {
-        if let Some(p) = &i.product {
-            if let Some(at) = p.to_lowercase().find(&stem.to_lowercase()) {
-                if p.is_char_boundary(at) && p.is_char_boundary(at + stem.len()) {
-                    return p[at..at + stem.len()].to_string();
-                }
-            }
-        }
-        if let Some(d) = i.description.as_deref().filter(|d| d.chars().count() <= 40) {
-            return d.to_string();
-        }
-        if let Some(n) = i.name() {
-            return n.to_string();
-        }
-    }
-    stem
+    phai_win::display_name(file, info)
 }
 
 fn icon_of(info: Option<&phai_win::pe::Info>) -> Option<(usize, usize, Vec<u8>)> {
@@ -116,9 +97,13 @@ fn main() -> ExitCode {
         (Some("setup"), Some(file)) => {
             let tell = a.get(2).filter(|f| *f == "--tell").and(a.get(3)).cloned();
             let r = sys::setup(file, &display_name(file, std::fs::read(file).ok().and_then(|b| phai_win::pe::read(&b)).as_ref()), tell.as_deref());
-            // a failure lets the waiting window go too
-            if let (Err(_), Some(t)) = (&r, &tell) {
-                let _ = std::fs::write(t, "");
+            // a failure lets the waiting window go too, and is written down: the setup runs with no
+            // terminal (~/.local/share/phai-win/setup.log)
+            if let Err(e) = &r {
+                if let Some(t) = &tell {
+                    let _ = std::fs::write(t, "");
+                }
+                sys::log(&format!("setup {file}: {e}"));
             }
             r
         }
@@ -146,6 +131,7 @@ mod sys {
     }
     pub fn detach(_: &[&str]) {}
     pub fn detach_cmd(_: &str, _: &[&str]) {}
+    pub fn log(_: &str) {}
     pub fn tell_path() -> String {
         std::env::temp_dir().join("phai-win-ready").to_string_lossy().into_owned()
     }
@@ -165,7 +151,7 @@ mod sys {
 
 #[cfg(unix)]
 mod sys {
-    use phai_win::{box_id, is_installer, read_shortcut, App, APPS, BOXES};
+    use phai_win::{box_id, for_the_menu, is_installer, read_shortcut, App, APPS, BOXES};
     use std::os::unix::process::CommandExt;
     use std::path::{Path, PathBuf};
     use std::process::{Command, Stdio};
@@ -196,6 +182,15 @@ mod sys {
             });
         }
         let _ = c.spawn();
+    }
+
+    /// A line in ~/.local/share/phai-win/setup.log.
+    pub fn log(line: &str) {
+        use std::io::Write;
+        let path = home().join(".local/share/phai-win/setup.log");
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+            let _ = writeln!(f, "{line}");
+        }
     }
 
     /// Where the setup says the box is ready (the person's runtime folder, theirs alone).
@@ -331,7 +326,7 @@ mod sys {
             let mut n = 0;
             for f in found {
                 let Some(s) = std::fs::read_to_string(&f).ok().and_then(|t| read_shortcut(&t)) else { continue };
-                if s.prefix != pre || s.name.to_lowercase().contains("uninstall") {
+                if s.prefix != pre || !for_the_menu(&s.name) {
                     continue;
                 }
                 n += 1;
@@ -378,7 +373,14 @@ mod sys {
     }
 
     pub fn remove(id: &str) -> Result<(), String> {
-        let app = read_app(id).ok_or_else(|| format!("no program {id}"))?;
+        // a program in the menu, or a box by its name (one whose installer put nothing in the menu)
+        let app = read_app(id)
+            .or_else(|| {
+                let ok = !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+                let name = std::fs::read_to_string(home().join(BOXES).join(id).join("name")).unwrap_or_else(|_| id.into());
+                (ok && home().join(BOXES).join(id).is_dir()).then(|| App { id: id.into(), name, boxed: id.into(), exe: String::new(), icon: None })
+            })
+            .ok_or_else(|| format!("no program or box {id}"))?;
         let boxdir = home().join(BOXES).join(&app.boxed);
         let prefix = boxdir.join("wine").to_string_lossy().into_owned();
         let _ = Command::new("wineserver").arg("-k").env("WINEPREFIX", &prefix).status();
