@@ -1271,6 +1271,10 @@ impl phai_surface::Painter for Surface<'_> {
         icon(self.c, self.look, name, x, y, color);
     }
     fn image(&mut self, rgba: &[u8], w: usize, h: usize, dest: phai_surface::Rect) {
+        // at its own size (a web page at the screen's resolution): copied straight in
+        if dest.w == w as i32 && dest.h == h as i32 {
+            return self.c.rgba_at(rgba, w, h, dest.x, dest.y);
+        }
         // premultiplied 0xAARRGGBB, as the canvas blends them
         let pic: Vec<u32> = rgba.chunks_exact(4).map(|p| {
             let a = p[3] as u32;

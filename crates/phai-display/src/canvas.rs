@@ -220,6 +220,34 @@ impl Canvas {
 
     /// A picture drawn scaled into `dst` (each pixel from the nearest of the picture's) at
     /// `alpha`: a window flying to the dock or fading as it closes.
+    /// Straight-alpha RGBA bytes (as a web page's pixels come) drawn at their own size with their
+    /// top left at (x, y): an opaque pixel copied as it is, the others blended. A page is opaque,
+    /// so this is a copy, row by row, with no buffer made on the way (a frame of a browser).
+    pub fn rgba_at(&mut self, rgba: &[u8], w: usize, h: usize, x: i32, y: i32) {
+        if rgba.len() < w * h * 4 {
+            return;
+        }
+        let c = self.visible(Rect::new(x, y, w as i32, h as i32));
+        for yy in c.y..c.bottom() {
+            let src = (yy - y) as usize * w;
+            let dst = yy as usize * self.w;
+            for xx in c.x..c.right() {
+                let s = (src + (xx - x) as usize) * 4;
+                let p = &rgba[s..s + 4];
+                let i = dst + xx as usize;
+                match p[3] {
+                    255 => self.px[i] = 0xFF00_0000 | (p[0] as u32) << 16 | (p[1] as u32) << 8 | p[2] as u32,
+                    0 => {}
+                    a => {
+                        let a = a as u32;
+                        let m = |c: u8| (c as u32 * a + 127) / 255;
+                        self.px[i] = over(self.px[i], a << 24 | m(p[0]) << 16 | m(p[1]) << 8 | m(p[2]));
+                    }
+                }
+            }
+        }
+    }
+
     pub fn picture_scaled(&mut self, pic: &[u32], pw: usize, ph: usize, dst: Rect, alpha: f32) {
         if dst.w <= 0 || dst.h <= 0 || pw == 0 || ph == 0 || alpha <= 0.0 {
             return;
@@ -424,5 +452,23 @@ fn pass(src: &[u32], dst: &mut [u32], w: usize, h: usize, r: usize, horizontal: 
             sg = sg + ((add >> 8) & 0xFF) - ((sub >> 8) & 0xFF);
             sb = sb + (add & 0xFF) - (sub & 0xFF);
         }
+    }
+}
+
+#[cfg(test)]
+mod rgba_at_tests {
+    use super::*;
+
+    #[test]
+    fn opaque_pixels_are_copied_and_clear_ones_blended() {
+        let mut c = Canvas::new(4, 2);
+        c.px.fill(0xFF00_0000);
+        // red opaque, green half, nothing
+        let rgba = [255, 0, 0, 255, 0, 255, 0, 128, 9, 9, 9, 0];
+        c.rgba_at(&rgba, 3, 1, 1, 1);
+        assert_eq!(c.px[5], 0xFFFF_0000);
+        assert_eq!(c.px[6] & 0x00FF_FF00, 0x0000_8000, "half green over black: {:08x}", c.px[6]);
+        assert_eq!(c.px[7], 0xFF00_0000, "a clear pixel leaves what is there");
+        assert_eq!(c.px[1], 0xFF00_0000, "outside the picture: untouched");
     }
 }
