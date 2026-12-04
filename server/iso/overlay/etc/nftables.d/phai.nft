@@ -13,6 +13,7 @@ table inet filter {
 	chain input {
 		tcp dport 22 accept comment "SSH"
 		tcp dport 80 accept comment "admin pages (phaid)"
+		tcp dport 443 accept comment "admin pages over HTTPS (phaid)"
 		udp dport 5353 accept comment "mDNS (phaid)"
 		udp dport 123 accept comment "NTP for the office (phai-ntp)"
 	}

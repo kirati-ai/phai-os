@@ -1,0 +1,290 @@
+//! Making certificates (RFC 5280; DER from X.690): a Phai Server makes its own small authority
+//! ("Phai Server CA ...", 10 years) and, signed by it, the certificate its HTTPS presents (for its
+//! name, NAME.local and its addresses; 397 days, made again before it ends). A browser trusts the
+//! pages once the CA's certificate is installed in it, as with a router's or a printer's own pages.
+//! Keys and signatures: ECDSA P-256 with SHA-256 (phai-crypto p256, constant time).
+
+use phai_crypto::{p256, Sha256};
+use std::net::IpAddr;
+
+fn len(n: usize) -> Vec<u8> {
+    if n < 0x80 {
+        vec![n as u8]
+    } else if n < 0x100 {
+        vec![0x81, n as u8]
+    } else {
+        vec![0x82, (n >> 8) as u8, n as u8]
+    }
+}
+
+fn tlv(tag: u8, content: &[u8]) -> Vec<u8> {
+    let mut v = vec![tag];
+    v.extend(len(content.len()));
+    v.extend_from_slice(content);
+    v
+}
+
+fn seq(parts: &[Vec<u8>]) -> Vec<u8> {
+    tlv(0x30, &parts.concat())
+}
+
+fn oid(dotted: &str) -> Vec<u8> {
+    let n: Vec<u64> = dotted.split('.').map(|x| x.parse().unwrap()).collect();
+    let mut b = vec![(n[0] * 40 + n[1]) as u8];
+    for &v in &n[2..] {
+        let mut chunk = vec![(v & 0x7f) as u8];
+        let mut x = v >> 7;
+        while x > 0 {
+            chunk.push(0x80 | (x & 0x7f) as u8);
+            x >>= 7;
+        }
+        chunk.reverse();
+        b.extend(chunk);
+    }
+    tlv(0x06, &b)
+}
+
+fn int(v: &[u8]) -> Vec<u8> {
+    let mut v: Vec<u8> = v.iter().copied().skip_while(|b| *b == 0).collect();
+    if v.is_empty() || v[0] & 0x80 != 0 {
+        v.insert(0, 0);
+    }
+    tlv(0x02, &v)
+}
+
+fn utf8(s: &str) -> Vec<u8> {
+    tlv(0x0C, s.as_bytes())
+}
+
+/// A Name with a common name and an organisation.
+fn name(cn: &str) -> Vec<u8> {
+    seq(&[tlv(0x31, &seq(&[oid("2.5.4.10"), utf8("Phai")])), tlv(0x31, &seq(&[oid("2.5.4.3"), utf8(cn)]))])
+}
+
+/// UTCTime before 2050, GeneralizedTime from then (RFC 5280 4.1.2.5).
+pub fn time(unix: i64) -> Vec<u8> {
+    let days = unix.div_euclid(86400);
+    let secs = unix.rem_euclid(86400);
+    // civil from days (H. Hinnant's algorithm)
+    let z = days + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    let hms = format!("{:02}{:02}{:02}{:02}{:02}Z", m, d, secs / 3600, secs / 60 % 60, secs % 60);
+    if y < 2050 {
+        tlv(0x17, format!("{:02}{hms}", y % 100).as_bytes())
+    } else {
+        tlv(0x18, format!("{y:04}{hms}").as_bytes())
+    }
+}
+
+fn spki(public: &[u8; 65]) -> Vec<u8> {
+    let mut bits = vec![0u8];
+    bits.extend_from_slice(public);
+    seq(&[seq(&[oid("1.2.840.10045.2.1"), oid("1.2.840.10045.3.1.7")]), tlv(0x03, &bits)])
+}
+
+fn ecdsa_sha256() -> Vec<u8> {
+    seq(&[oid("1.2.840.10045.4.3.2")])
+}
+
+fn extension(id: &str, critical: bool, value: Vec<u8>) -> Vec<u8> {
+    let mut parts = vec![oid(id)];
+    if critical {
+        parts.push(tlv(0x01, &[0xff]));
+    }
+    parts.push(tlv(0x04, &value));
+    seq(&parts)
+}
+
+/// keyUsage bits (RFC 5280 4.2.1.3): digitalSignature 0, keyCertSign 5, cRLSign 6.
+fn key_usage(bits: &[u8]) -> Vec<u8> {
+    let mut b = 0u8;
+    for &i in bits {
+        b |= 0x80 >> i;
+    }
+    let unused = b.trailing_zeros().min(7) as u8;
+    tlv(0x03, &[unused, b])
+}
+
+fn key_id(public: &[u8; 65]) -> Vec<u8> {
+    Sha256::digest(public)[..20].to_vec()
+}
+
+/// A signed certificate: tbs, the algorithm, the signature (RFC 5280 4.1).
+fn signed(tbs: Vec<u8>, issuer_key: &[u8; 32]) -> Option<Vec<u8>> {
+    let (r, s) = p256::sign(issuer_key, &Sha256::digest(&tbs))?;
+    let mut bits = vec![0u8];
+    bits.extend(p256::der_signature(&r, &s));
+    Some(seq(&[tbs, ecdsa_sha256(), tlv(0x03, &bits)]))
+}
+
+pub struct Made {
+    pub der: Vec<u8>,
+    pub key: [u8; 32],
+}
+
+/// A P-256 private key from 32 random bytes (tried again with a hash of them if out of range).
+pub fn key_from(random: [u8; 32]) -> [u8; 32] {
+    let mut k = random;
+    while p256::public_key(&k).is_none() {
+        k = Sha256::digest(&k);
+    }
+    k
+}
+
+/// The authority: self-signed, CA:TRUE, may sign certificates.
+pub fn make_ca(cn: &str, key: [u8; 32], serial: [u8; 16], now: i64) -> Option<Made> {
+    let public = p256::public_key(&key)?;
+    let exts = seq(&[
+        extension("2.5.29.19", true, seq(&[tlv(0x01, &[0xff])])),
+        extension("2.5.29.15", true, key_usage(&[0, 5, 6])),
+        extension("2.5.29.14", false, tlv(0x04, &key_id(&public))),
+    ]);
+    let tbs = seq(&[
+        tlv(0xA0, &int(&[2])),
+        int(&serial),
+        ecdsa_sha256(),
+        name(cn),
+        seq(&[time(now - 86400), time(now + 10 * 365 * 86400)]),
+        name(cn),
+        spki(&public),
+        tlv(0xA3, &exts),
+    ]);
+    Some(Made { der: signed(tbs, &key)?, key })
+}
+
+/// The server's certificate, signed by the authority: for these names and addresses,
+/// serverAuth only, 397 days (under the 398 browsers allow).
+pub fn make_server(ca_cn: &str, ca_key: &[u8; 32], key: [u8; 32], names: &[String], ips: &[IpAddr], serial: [u8; 16], now: i64) -> Option<Made> {
+    let public = p256::public_key(&key)?;
+    let ca_public = p256::public_key(ca_key)?;
+    let mut san = Vec::new();
+    for n in names {
+        san.extend(tlv(0x82, n.as_bytes())); // dNSName
+    }
+    for ip in ips {
+        match ip {
+            IpAddr::V4(v) => san.extend(tlv(0x87, &v.octets())),
+            IpAddr::V6(v) => san.extend(tlv(0x87, &v.octets())),
+        }
+    }
+    let exts = seq(&[
+        extension("2.5.29.19", true, seq(&[])),
+        extension("2.5.29.15", true, key_usage(&[0])),
+        extension("2.5.29.37", false, seq(&[oid("1.3.6.1.5.5.7.3.1")])),
+        extension("2.5.29.17", false, tlv(0x30, &san)),
+        extension("2.5.29.14", false, tlv(0x04, &key_id(&public))),
+        extension("2.5.29.35", false, seq(&[tlv(0x80, &key_id(&ca_public))])),
+    ]);
+    let cn = names.first().cloned().unwrap_or_else(|| "phai".into());
+    let tbs = seq(&[
+        tlv(0xA0, &int(&[2])),
+        int(&serial),
+        ecdsa_sha256(),
+        name(ca_cn),
+        seq(&[time(now - 86400), time(now + 397 * 86400)]),
+        name(&cn),
+        spki(&public),
+        tlv(0xA3, &exts),
+    ]);
+    Some(Made { der: signed(tbs, ca_key)?, key })
+}
+
+/// PEM for a DER certificate.
+pub fn pem(der: &[u8]) -> String {
+    const B: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut s = String::new();
+    for c in der.chunks(3) {
+        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        for i in 0..4 {
+            s.push(if i <= c.len() { B[(n >> (18 - 6 * i)) as usize & 63] as char } else { '=' });
+        }
+    }
+    let mut out = String::from("-----BEGIN CERTIFICATE-----\n");
+    for line in s.as_bytes().chunks(64) {
+        out.push_str(std::str::from_utf8(line).unwrap());
+        out.push('\n');
+    }
+    out.push_str("-----END CERTIFICATE-----\n");
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cert::{self, Cert};
+
+    #[test]
+    fn oids_and_times_encode_as_x690() {
+        // 1.2.840.10045.2.1 = 06 07 2A 86 48 CE 3D 02 01
+        assert_eq!(oid("1.2.840.10045.2.1"), vec![0x06, 0x07, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x02, 0x01]);
+        assert_eq!(time(1_796_342_400), tlv(0x17, b"261204000000Z"));
+        assert_eq!(time(2_556_143_999), tlv(0x18, b"20501231235959Z")); // from 2050: GeneralizedTime
+        assert_eq!(key_usage(&[0]), tlv(0x03, &[7, 0x80]));
+        assert_eq!(key_usage(&[0, 5, 6]), tlv(0x03, &[1, 0x86]));
+    }
+
+    #[test]
+    fn a_chain_phai_tls_itself_accepts() {
+        let now = 1_796_342_400; // 2026-12-04
+        let ca = make_ca("Phai Server CA office", key_from([1; 32]), [9; 16], now).unwrap();
+        let names = vec!["office".to_string(), "office.local".to_string()];
+        let srv = make_server("Phai Server CA office", &ca.key, key_from([2; 32]), &names, &["192.168.1.10".parse().unwrap()], [8; 16], now).unwrap();
+        let root = Cert::parse(&ca.der).expect("the CA parses");
+        let leaf = Cert::parse(&srv.der).expect("the server certificate parses");
+        assert!(leaf.signed_by(&root));
+        assert!(root.signed_by(&root));
+        assert!(leaf.names("office.local") && leaf.names("office"));
+        assert!(!leaf.names("other.local"));
+        // the client side's own chain check, with this CA as the only root
+        assert!(cert::check_chain(&[srv.der.clone()], "office.local", &[root], now + 60).is_ok());
+        let pem_text = pem(&ca.der);
+        assert_eq!(cert::pem_certificates(&pem_text), vec![ca.der.clone()]);
+    }
+}
+
+#[cfg(test)]
+mod handshake_tests {
+    use super::*;
+    use crate::server::ServerConfig;
+    use crate::{cert::Cert, Tls, Verify};
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+
+    /// phai-tls's client against phai-tls's server over a real socket: the chain checked up to
+    /// the CA, CertificateVerify's ECDSA signature checked, both Finished checked, data both ways.
+    #[test]
+    fn the_client_accepts_the_server() {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+        let ca = make_ca("Phai Server CA test", key_from([3; 32]), [1; 16], now).unwrap();
+        let srv = make_server("Phai Server CA test", &ca.key, key_from([4; 32]), &["phai.test".into()], &[], [2; 16], now).unwrap();
+        let cfg = ServerConfig { chain: vec![srv.der.clone()], key: srv.key, alpn: vec!["http/1.1".into()] };
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (s, _) = l.accept().unwrap();
+            let mut t = Tls::accept(s, &cfg).expect("server handshake");
+            let mut buf = [0u8; 5];
+            t.read_exact(&mut buf).unwrap();
+            t.write_all(b"pong:").unwrap();
+            t.write_all(&buf).unwrap();
+            t.flush().unwrap();
+            t.alpn.clone()
+        });
+        let s = TcpStream::connect(addr).unwrap();
+        let roots = vec![Cert::parse(&ca.der).unwrap()];
+        let mut c = Tls::connect_alpn(s, "phai.test", Verify::Roots(roots), &["h2", "http/1.1"]).expect("client handshake");
+        c.write_all(b"ping!").unwrap();
+        let mut back = [0u8; 10];
+        c.read_exact(&mut back).unwrap();
+        assert_eq!(&back, b"pong:ping!");
+        assert_eq!(c.alpn.as_deref(), Some("http/1.1"));
+        assert_eq!(server.join().unwrap().as_deref(), Some("http/1.1"));
+    }
+}

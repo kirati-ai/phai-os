@@ -42,6 +42,8 @@ fn run(req: &Request, work: &Work) -> Result<Value, Fault> {
 
 #[cfg(unix)]
 mod web;
+#[cfg(unix)]
+mod https;
 
 /// `phaid`'s own part of `status`: from `/proc/self/status` (`VmRSS: 1100 kB`).
 pub(crate) fn daemon_now(proc_self_status: &str) -> Daemon {

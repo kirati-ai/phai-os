@@ -213,25 +213,79 @@ fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
+/// What to send back for what was read (the HEAD flag with it); the CA's certificate (ร7) is
+/// answered here, everything else by the admin pages.
+fn response_for(read: Result<Option<phai_http::Request>, phai_http::Error>, admin: &Admin<Machine>) -> Option<(phai_http::Response, bool)> {
+    match read {
+        Ok(Some(req)) if req.target == crate::https::CA_PATH => {
+            let der = crate::https::ca().map(|(d, _)| d).unwrap_or_default();
+            let mut res = phai_http::Response::new(if der.is_empty() { 500 } else { 200 })
+                .with("Content-Type", "application/x-x509-ca-cert")
+                .with("Content-Disposition", "attachment; filename=\"phai-ca.crt\"");
+            res.body = der;
+            Some((res, req.method == "HEAD"))
+        }
+        Ok(Some(req)) => Some((admin.handle(&req, now()), req.method == "HEAD")),
+        Ok(None) => None,
+        Err(e) => phai_http::error_response(&e).map(|r| (r, false)),
+    }
+}
+
 fn answer(s: TcpStream, admin: &Admin<Machine>) {
     let _ = s.set_read_timeout(Some(Duration::from_secs(REQUEST_SECONDS)));
     let _ = s.set_write_timeout(Some(Duration::from_secs(REQUEST_SECONDS)));
     let Ok(read_half) = s.try_clone() else { return };
     let mut r = BufReader::new(Deadline { inner: read_half, until: Instant::now() + Duration::from_secs(REQUEST_SECONDS) });
     let mut w = s;
-    match phai_http::read_request(&mut r, &phai_http::Limits::default()) {
-        Ok(Some(req)) => {
-            let res = admin.handle(&req, now());
-            let _ = res.write_to(&mut w, now(), req.method == "HEAD");
-        }
-        Ok(None) => {}
-        Err(e) => {
-            if let Some(res) = phai_http::error_response(&e) {
-                let _ = res.write_to(&mut w, now(), false);
-            }
-        }
+    if let Some((res, head)) = response_for(phai_http::read_request(&mut r, &phai_http::Limits::default()), admin) {
+        let _ = res.write_to(&mut w, now(), head);
     }
     let _ = w.shutdown(std::net::Shutdown::Both);
+}
+
+/// The same over TLS 1.3 (ร7): the handshake, one request, its answer, close_notify.
+fn answer_tls(s: TcpStream, admin: &Admin<Machine>, cfg: &phai_tls::server::ServerConfig) {
+    let _ = s.set_read_timeout(Some(Duration::from_secs(REQUEST_SECONDS)));
+    let _ = s.set_write_timeout(Some(Duration::from_secs(REQUEST_SECONDS)));
+    let Ok(raw) = s.try_clone() else { return };
+    let Ok(t) = phai_tls::Tls::accept(s, cfg) else {
+        let _ = raw.shutdown(std::net::Shutdown::Both);
+        return;
+    };
+    let mut r = BufReader::new(Deadline { inner: t, until: Instant::now() + Duration::from_secs(REQUEST_SECONDS) });
+    let read = phai_http::read_request(&mut r, &phai_http::Limits::default());
+    if let Some((res, head)) = response_for(read, admin) {
+        let _ = res.write_to(&mut r.get_mut().inner, now(), head);
+    }
+    let t = r.into_inner().inner;
+    let _ = t.close();
+    let _ = raw.shutdown(std::net::Shutdown::Both);
+}
+
+/// The admin pages over HTTPS on `addr` (ร7), as `serve_http` does over HTTP.
+pub fn serve_https(addr: &str, admin: Arc<Admin<Machine>>) -> io::Result<()> {
+    let cfg = Arc::new(crate::https::config()?);
+    let l = TcpListener::bind(addr)?;
+    eprintln!("phaid: admin pages on https://{addr}/phai/");
+    let active = Arc::new(AtomicUsize::new(0));
+    loop {
+        while active.load(Ordering::SeqCst) >= MAX_CONNECTIONS {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let Ok((s, _)) = l.accept() else {
+            std::thread::sleep(Duration::from_millis(100));
+            continue;
+        };
+        active.fetch_add(1, Ordering::SeqCst);
+        let (a, n, c) = (admin.clone(), active.clone(), cfg.clone());
+        let spawned = std::thread::Builder::new().stack_size(512 << 10).spawn(move || {
+            answer_tls(s, &a, &c);
+            n.fetch_sub(1, Ordering::SeqCst);
+        });
+        if spawned.is_err() {
+            active.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
 }
 
 /// The admin pages on `addr` until the process ends: a thread per connection, at most 32 at once.
@@ -281,6 +335,18 @@ pub fn start(http: Option<&str>, mdns: bool) {
     let Some(addr) = http else { return };
     let port = addr.rsplit(':').next().and_then(|p| p.parse().ok()).unwrap_or(80);
     let admin = Arc::new(Admin::new(Machine::new(), boot_pin()));
+    // HTTPS beside HTTP on the usual ports (ร7); /etc/phai/no-https turns it off
+    if port == 80 && !Path::new("/etc/phai/no-https").exists() {
+        let host = addr.rsplit_once(':').map(|(h, _)| h).unwrap_or("0.0.0.0");
+        let https = format!("{host}:443");
+        let a = admin.clone();
+        let _ = std::thread::Builder::new().name("https".into()).spawn(move || loop {
+            if let Err(e) = serve_https(&https, a.clone()) {
+                eprintln!("phaid: {https}: {e}; trying again in 30 s");
+            }
+            std::thread::sleep(Duration::from_secs(30));
+        });
+    }
     let addr = addr.to_string();
     let _ = std::thread::Builder::new().name("http".into()).spawn(move || loop {
         if let Err(e) = serve_http(&addr, admin.clone()) {

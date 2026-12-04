@@ -15,6 +15,8 @@
 //! Not yet: 0-RTT; client certificates of our own; revocation.
 
 pub mod cert;
+pub mod server;
+pub mod x509;
 pub mod starttls;
 
 use phai_crypto::ecdsa::Curve;
@@ -383,6 +385,11 @@ fn random<const N: usize>() -> io::Result<[u8; N]> {
 }
 
 impl<S: Read + Write> Tls<S> {
+    /// A connection with no keys yet: the start of either side's handshake.
+    fn empty(io: S, host: String) -> Tls<S> {
+        Tls { io, read_keys: None, write_keys: None, hs_buf: vec![], app_buf: vec![], closed: false, suite: 0, certificates: vec![], root: None, group: 0, alpn: None, read_secret: vec![], write_secret: vec![], updates: (0, 0), tickets: vec![], resumed: false, host, res_master: vec![] }
+    }
+
     /// Opens TLS 1.3 to `host` over `io` (a connected TCP stream).
     pub fn connect(io: S, host: &str, verify: Verify) -> Result<Tls<S>, Error> {
         let private: [u8; 32] = random()?;
@@ -421,7 +428,7 @@ impl<S: Read + Write> Tls<S> {
     fn handshake(io: S, host: &str, verify: Verify, private: [u8; 32], rnd: [u8; 32], sid: [u8; 32], alpn: &[&str], resume: Option<&Ticket>) -> Result<Tls<S>, Error> {
         let mut leaf: Option<cert::Cert> = None;
         let mut proven = false;
-        let mut t = Tls { io, read_keys: None, write_keys: None, hs_buf: vec![], app_buf: vec![], closed: false, suite: 0, certificates: vec![], root: None, group: 0, alpn: None, read_secret: vec![], write_secret: vec![], updates: (0, 0), tickets: vec![], resumed: false, host: host.to_string(), res_master: vec![] };
+        let mut t = Tls::empty(io, host.to_string());
         let share = x25519::public(&private);
         // the secp256r1 key, from the same fresh random: SHA-256 of it with a counter, the first
         // that is a key (SP 800-56A 5.6.1.2.2)

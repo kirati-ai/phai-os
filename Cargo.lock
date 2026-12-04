@@ -252,5 +252,6 @@ dependencies = [
  "phai-ipc",
  "phai-json",
  "phai-sys",
+ "phai-tls",
  "phai-update",
 ]
