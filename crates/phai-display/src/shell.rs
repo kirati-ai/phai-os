@@ -84,7 +84,7 @@ pub fn dock_apps() -> usize {
     }
 }
 
-pub const APPS: [App; 21] = [
+pub const APPS: [App; 22] = [
     App { th: "เว็บ", en: "Firefox", cmd: "firefox", icon: "web" },
     App { th: "เมล", en: "Thunderbird", cmd: "thunderbird", icon: "mail" },
     App { th: "ไฟล์", en: "Files", cmd: "thunar", icon: "files" },
@@ -108,6 +108,7 @@ pub const APPS: [App; 21] = [
     App { th: "ควันเขียว", en: "Smoke", cmd: "weston-smoke", icon: "network" },
     App { th: "ภาพทดสอบ", en: "Simple SHM", cmd: "weston-simple-shm", icon: "office" },
     App { th: "จุดคลิก", en: "Click dot", cmd: "weston-clickdot", icon: "edit" },
+    App { th: "จับภาพจอ", en: "Screenshot (Print Screen)", cmd: "screenshot", icon: "photos" },
 ];
 
 /// Which of APPS a command line is (by its `cmd`).
@@ -352,6 +353,12 @@ pub struct When {
     pub day: u32,
     pub month: usize,
     pub year_be: i64,
+}
+
+/// A screenshot's file name: ภาพหน้าจอ and the time, in the Thai year (Buddhist Era).
+pub fn shot_name(unix: i64) -> String {
+    let w = When::from_unix(unix);
+    format!("ภาพหน้าจอ {}-{:02}-{:02} {:02}.{:02}.{:02}.png", w.year_be, w.month + 1, w.day, w.hour, w.minute, (unix + 7 * 3600).rem_euclid(60))
 }
 
 pub const DAYS: [&str; 7] = ["อาทิตย์", "จันทร์", "อังคาร", "พุธ", "พฤหัสบดี", "ศุกร์", "เสาร์"];
@@ -2020,6 +2027,12 @@ mod tests {
         let d = dock(1280, 800, dock_apps(), 17);
         assert!(d.dock.x >= 20 && d.dock.right() <= 1260, "{:?}", d.dock);
         assert!(d.wins.len() < 17);
+    }
+
+    #[test]
+    fn a_screenshot_is_named_by_its_thai_time() {
+        // 2026-12-04 00:55:12 UTC is 07:55:12 in Thailand, 2569 in the Thai year
+        assert_eq!(shot_name(1_796_345_712), "ภาพหน้าจอ 2569-12-04 07.55.12.png");
     }
 
     #[test]

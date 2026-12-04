@@ -195,6 +195,8 @@ mod desk {
         setup_run: Option<(std::sync::mpsc::Receiver<String>, Child)>,
         /// The person programs run as (None: root, as before there were accounts).
         person: Option<Account>,
+        /// จับภาพจอ asked from the menu: when to take it.
+        shot_due: Option<Instant>,
         /// The water-drop springs and when they were last moved.
         springs: phai_display::spring::Springs,
         springs_at: Instant,
@@ -433,6 +435,7 @@ mod desk {
             settings: Settings::parse(&std::fs::read_to_string(SETTINGS_FILE).unwrap_or_default()),
             setup_run: None,
             person: None,
+            shot_due: None,
             ghosts: vec![],
             springs: Default::default(),
             springs_at: Instant::now(),
@@ -788,7 +791,36 @@ mod desk {
             self.full = true;
         }
 
+        /// จับภาพจอ: the screen as it is, a PNG in the person's รูปภาพ folder (theirs, not root's),
+        /// a toast to say where.
+        fn screenshot(&mut self) {
+            let c = &self.canvas;
+            let rgba: Vec<u8> = c.px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255]).collect();
+            let png = phai_icon::png::encode(&phai_icon::draw::Image { width: c.w, height: c.h, rgba });
+            let (home, ids) = match &self.person {
+                Some(a) => (std::path::PathBuf::from(&a.home), Some((a.uid, a.gid))),
+                None => (std::path::PathBuf::from("/root"), None),
+            };
+            let dir = if home.join("รูปภาพ").is_dir() { home.join("รูปภาพ") } else { home };
+            let name = shell::shot_name(now_unix());
+            let path = dir.join(&name);
+            match std::fs::write(&path, png) {
+                Ok(()) => {
+                    if let Some((uid, gid)) = ids {
+                        let _ = std::os::unix::fs::chown(&path, Some(uid), Some(gid));
+                    }
+                    self.toast(format!("บันทึกภาพหน้าจอแล้ว: {name}"));
+                }
+                Err(e) => self.toast(format!("บันทึกภาพหน้าจอไม่ได้: {e}")),
+            }
+        }
+
         fn launch(&mut self, cmd: &str) {
+            if cmd == "screenshot" {
+                // after the menu has gone from the screen
+                self.shot_due = Some(Instant::now() + Duration::from_millis(400));
+                return;
+            }
             if cmd == "server-manager" {
                 self.open_server_manager();
                 return;
@@ -2445,6 +2477,11 @@ mod desk {
                 self.lock();
                 return;
             }
+            // Print Screen: จับภาพจอ
+            if value == 1 && code == 99 {
+                self.screenshot();
+                return;
+            }
             if value == 1 && code == phai_input::KEY_LEFTMETA && !self.live {
                 self.menu = if self.menu.is_some() { None } else { Some((String::new(), 0)) };
                 self.full = true;
@@ -2535,6 +2572,10 @@ mod desk {
         }
 
         fn tick(&mut self) {
+            if self.shot_due.is_some_and(|t| Instant::now() >= t) {
+                self.shot_due = None;
+                self.screenshot();
+            }
             self.setup_progress();
             // the installer's liquid bar: following the steps smoothly, flowing
             if self.setup.page == 1 {
