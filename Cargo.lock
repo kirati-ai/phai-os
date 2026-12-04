@@ -69,6 +69,10 @@ name = "phai-crypto"
 version = "0.1.0"
 
 [[package]]
+name = "phai-dhcp"
+version = "0.1.0"
+
+[[package]]
 name = "phai-discover"
 version = "0.1.0"
 

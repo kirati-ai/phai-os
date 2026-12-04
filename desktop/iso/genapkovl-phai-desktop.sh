@@ -37,7 +37,7 @@ trap cleanup EXIT
 cp -R "$PHAI_SRC"/overlay/. "$tmp"/
 find "$tmp" -type d -exec chmod 0755 {} +
 find "$tmp" -type f -exec chmod 0644 {} +
-chmod 0755 "$tmp"/usr/local/bin/* "$tmp"/etc/init.d/phai-display "$tmp"/etc/init.d/phai-ntp
+chmod 0755 "$tmp"/usr/local/bin/* "$tmp"/etc/init.d/phai-display "$tmp"/etc/init.d/phai-ntp "$tmp"/usr/libexec/ifupdown-ng/phai-dhcp
 chown -R root:root "$tmp"
 
 # Phai's look for programs (GTK colours, the terminal's) lives in /etc/skel: every new person's
@@ -70,6 +70,8 @@ iface lo inet loopback
 
 auto eth0
 iface eth0 inet dhcp
+	dhcp-program phai
+	use phai-dhcp
 EOF
 
 mkdir -p "$tmp"/etc/apk

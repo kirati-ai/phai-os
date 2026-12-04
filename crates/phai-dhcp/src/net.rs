@@ -1,0 +1,265 @@
+//! Linux: the socket on port 68, rtnetlink, what /sys says about an interface, /etc/resolv.conf.
+
+use crate::{netlink, Lease, CLIENT_PORT, SERVER_PORT};
+use std::io;
+use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
+use std::os::unix::io::FromRawFd;
+
+extern "C" {
+    fn socket(domain: i32, kind: i32, proto: i32) -> i32;
+    fn setsockopt(fd: i32, level: i32, name: i32, value: *const u8, len: u32) -> i32;
+    fn bind(fd: i32, addr: *const u8, len: u32) -> i32;
+    fn send(fd: i32, buf: *const u8, len: usize, flags: i32) -> isize;
+    fn recv(fd: i32, buf: *mut u8, len: usize, flags: i32) -> isize;
+    fn close(fd: i32) -> i32;
+}
+
+const AF_INET: i32 = 2;
+const AF_NETLINK: i32 = 16;
+const SOCK_DGRAM: i32 = 2;
+const SOCK_RAW: i32 = 3;
+const SOCK_CLOEXEC: i32 = 0o2000000;
+const NETLINK_ROUTE: i32 = 0;
+const SOL_SOCKET: i32 = 1;
+const SO_REUSEADDR: i32 = 2;
+const SO_BROADCAST: i32 = 6;
+const SO_BINDTODEVICE: i32 = 25;
+const SO_RCVTIMEO: i32 = 20;
+
+fn check(r: i32) -> io::Result<i32> {
+    if r < 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(r)
+    }
+}
+
+fn opt(fd: i32, name: i32, value: &[u8]) -> io::Result<()> {
+    // SAFETY: the kernel reads `value.len()` bytes from `value`, which outlives the call.
+    check(unsafe { setsockopt(fd, SOL_SOCKET, name, value.as_ptr(), value.len() as u32) }).map(|_| ())
+}
+
+/// UDP port 68 on this interface only (SO_BINDTODEVICE), able to broadcast. Bound before the
+/// interface has an address: the server's broadcast answers (flag B, RFC 2131 4.1) still come in.
+pub fn dhcp_socket(iface: &str) -> io::Result<UdpSocket> {
+    // SAFETY: plain socket(2); the descriptor goes into a UdpSocket that closes it.
+    let fd = check(unsafe { socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0) })?;
+    let one = 1i32.to_ne_bytes();
+    let setup = || -> io::Result<()> {
+        opt(fd, SO_REUSEADDR, &one)?;
+        opt(fd, SO_BROADCAST, &one)?;
+        opt(fd, SO_BINDTODEVICE, iface.as_bytes())?;
+        // struct sockaddr_in: family, port (network order), 0.0.0.0, zero.
+        let mut sa = [0u8; 16];
+        sa[0..2].copy_from_slice(&(AF_INET as u16).to_ne_bytes());
+        sa[2..4].copy_from_slice(&CLIENT_PORT.to_be_bytes());
+        // SAFETY: the kernel reads 16 bytes of `sa`.
+        check(unsafe { bind(fd, sa.as_ptr(), 16) })?;
+        Ok(())
+    };
+    if let Err(e) = setup() {
+        // SAFETY: `fd` is ours and not yet owned by anything else.
+        unsafe { close(fd) };
+        return Err(e);
+    }
+    // SAFETY: `fd` is a bound UDP socket nobody else owns.
+    Ok(unsafe { UdpSocket::from_raw_fd(fd) })
+}
+
+pub fn send_to(s: &UdpSocket, b: &[u8], to: Option<Ipv4Addr>) -> io::Result<()> {
+    let dst = to.unwrap_or(Ipv4Addr::BROADCAST);
+    s.send_to(b, SocketAddrV4::new(dst, SERVER_PORT)).map(|_| ())
+}
+
+/// A netlink socket to the kernel's routing (RFC 3549).
+pub struct Netlink {
+    fd: i32,
+    seq: u32,
+}
+
+impl Netlink {
+    pub fn open() -> io::Result<Netlink> {
+        // SAFETY: plain socket(2).
+        let fd = check(unsafe { socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC, NETLINK_ROUTE) })?;
+        let mut sa = [0u8; 12]; // struct sockaddr_nl: family, pad, pid 0 (the kernel picks), groups 0
+        sa[0..2].copy_from_slice(&(AF_NETLINK as u16).to_ne_bytes());
+        // SAFETY: the kernel reads 12 bytes of `sa`.
+        if let Err(e) = check(unsafe { bind(fd, sa.as_ptr(), 12) }) {
+            // SAFETY: ours.
+            unsafe { close(fd) };
+            return Err(e);
+        }
+        // Two seconds at most for an answer.
+        let mut tv = [0u8; 16];
+        tv[0..8].copy_from_slice(&2i64.to_ne_bytes());
+        opt(fd, SO_RCVTIMEO, &tv)?;
+        Ok(Netlink { fd, seq: 1 })
+    }
+
+    /// Sends a request made by `make(seq)` and waits for the kernel's ACK.
+    pub fn ask(&mut self, make: impl FnOnce(u32) -> Vec<u8>) -> io::Result<()> {
+        self.seq += 1;
+        let seq = self.seq;
+        let msg = make(seq);
+        // SAFETY: the kernel reads `msg.len()` bytes of `msg`.
+        if unsafe { send(self.fd, msg.as_ptr(), msg.len(), 0) } < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let mut buf = vec![0u8; 8192];
+        loop {
+            // SAFETY: the kernel writes at most `buf.len()` bytes into `buf`.
+            let n = unsafe { recv(self.fd, buf.as_mut_ptr(), buf.len(), 0) };
+            if n < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            match netlink::ack(&buf[..n as usize], seq) {
+                Some(Ok(())) => return Ok(()),
+                Some(Err(errno)) => return Err(io::Error::from_raw_os_error(errno)),
+                None => continue,
+            }
+        }
+    }
+}
+
+impl Drop for Netlink {
+    fn drop(&mut self) {
+        // SAFETY: the descriptor is ours.
+        unsafe { close(self.fd) };
+    }
+}
+
+fn sys(iface: &str, what: &str) -> io::Result<String> {
+    Ok(std::fs::read_to_string(format!("/sys/class/net/{iface}/{what}"))?.trim().to_string())
+}
+
+pub fn index(iface: &str) -> io::Result<u32> {
+    sys(iface, "ifindex")?.parse().map_err(|_| io::Error::other("ifindex"))
+}
+
+pub fn mac(iface: &str) -> io::Result<[u8; 6]> {
+    let s = sys(iface, "address")?;
+    let mut m = [0u8; 6];
+    let parts: Vec<&str> = s.split(':').collect();
+    if parts.len() != 6 {
+        return Err(io::Error::other(format!("{iface} has no Ethernet address")));
+    }
+    for (i, p) in parts.iter().enumerate() {
+        m[i] = u8::from_str_radix(p, 16).map_err(|_| io::Error::other("address"))?;
+    }
+    Ok(m)
+}
+
+/// The cable is in (or the radio joined): /sys's carrier is 1. An interface that is down reads
+/// as an error there, which counts as no carrier.
+pub fn carrier(iface: &str) -> bool {
+    sys(iface, "carrier").map(|s| s == "1").unwrap_or(false)
+}
+
+/// A route's metric for this interface: 200 + its index, as ifupdown's numbers were.
+pub fn metric(index: u32) -> u32 {
+    200 + index
+}
+
+/// Puts a lease on the interface: the address (with its lifetime), then the routes.
+pub fn configure(nl: &mut Netlink, index: u32, l: &Lease, valid: u32) -> io::Result<()> {
+    nl.ask(|s| netlink::add_addr(s, index, l.addr, l.prefix, l.broadcast(), valid))?;
+    let net = |a: Ipv4Addr| u32::from(a) >> (32 - l.prefix.clamp(1, 32) as u32);
+    for r in &l.routes {
+        // A router outside the subnet (a /32 lease, RFC 3442 shows these) needs a route to itself first.
+        if !r.2.is_unspecified() && net(r.2) != net(l.addr) {
+            nl.ask(|s| netlink::route(s, true, index, (r.2, 32, Ipv4Addr::UNSPECIFIED), l.addr, metric(index)))?;
+        }
+        nl.ask(|s| netlink::route(s, true, index, *r, l.addr, metric(index)))?;
+    }
+    Ok(())
+}
+
+/// Takes a lease off; what is already gone is not an error.
+pub fn deconfigure(nl: &mut Netlink, index: u32, l: &Lease) {
+    for r in &l.routes {
+        let _ = nl.ask(|s| netlink::route(s, false, index, *r, l.addr, metric(index)));
+    }
+    let _ = nl.ask(|s| netlink::del_addr(s, index, l.addr, l.prefix));
+}
+
+/// /etc/resolv.conf from the lease (resolv.conf(5)), written whole and moved into place.
+pub fn write_resolv(iface: &str, l: &Lease) -> io::Result<()> {
+    if l.dns.is_empty() {
+        return Ok(());
+    }
+    let mut s = format!("# Written by phai-dhcp from {iface}'s lease\n");
+    if let Some(d) = &l.domain {
+        s.push_str(&format!("search {d}\n"));
+    }
+    for d in l.dns.iter().take(3) {
+        s.push_str(&format!("nameserver {d}\n"));
+    }
+    std::fs::write("/etc/resolv.conf.phai-dhcp", s)?;
+    std::fs::rename("/etc/resolv.conf.phai-dhcp", "/etc/resolv.conf")
+}
+
+extern "C" {
+    fn sendto(fd: i32, buf: *const u8, len: usize, flags: i32, addr: *const u8, alen: u32) -> isize;
+}
+
+const AF_PACKET: i32 = 17;
+const ETH_P_IP: u16 = 0x0800;
+
+/// A packet socket (packet(7), SOCK_DGRAM: frames without their Ethernet header) on one
+/// interface, for IPv4 only: how DHCP is heard before the interface has an address.
+pub struct Packet {
+    fd: i32,
+    index: u32,
+}
+
+impl Packet {
+    pub fn open(index: u32) -> io::Result<Packet> {
+        // SAFETY: plain socket(2); the protocol is in network order.
+        let fd = check(unsafe { socket(AF_PACKET, SOCK_DGRAM | SOCK_CLOEXEC, ETH_P_IP.to_be() as i32) })?;
+        let p = Packet { fd, index };
+        let sa = p.sockaddr(&[0; 6]);
+        // SAFETY: the kernel reads the 20 bytes of a struct sockaddr_ll.
+        check(unsafe { bind(fd, sa.as_ptr(), sa.len() as u32) })?;
+        Ok(p)
+    }
+
+    /// struct sockaddr_ll: family, protocol (network order), ifindex, hatype, pkttype, halen, addr[8].
+    fn sockaddr(&self, mac: &[u8; 6]) -> [u8; 20] {
+        let mut sa = [0u8; 20];
+        sa[0..2].copy_from_slice(&(AF_PACKET as u16).to_ne_bytes());
+        sa[2..4].copy_from_slice(&ETH_P_IP.to_be_bytes());
+        sa[4..8].copy_from_slice(&(self.index as i32).to_ne_bytes());
+        sa[11] = 6;
+        sa[12..18].copy_from_slice(mac);
+        sa
+    }
+
+    /// Sends an IPv4 packet to every machine on the link (ff:ff:ff:ff:ff:ff).
+    pub fn broadcast(&self, ip_packet: &[u8]) -> io::Result<()> {
+        let sa = self.sockaddr(&[0xff; 6]);
+        // SAFETY: the kernel reads `ip_packet` and the 20-byte address.
+        let n = unsafe { sendto(self.fd, ip_packet.as_ptr(), ip_packet.len(), 0, sa.as_ptr(), sa.len() as u32) };
+        if n < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    /// The next IPv4 packet, waiting at most `wait`.
+    pub fn recv(&self, buf: &mut [u8], wait: std::time::Duration) -> Option<usize> {
+        let mut tv = [0u8; 16];
+        tv[0..8].copy_from_slice(&(wait.as_secs() as i64).to_ne_bytes());
+        tv[8..16].copy_from_slice(&(wait.subsec_micros().max(1) as i64).to_ne_bytes());
+        opt(self.fd, SO_RCVTIMEO, &tv).ok()?;
+        // SAFETY: the kernel writes at most `buf.len()` bytes into `buf`.
+        let n = unsafe { recv(self.fd, buf.as_mut_ptr(), buf.len(), 0) };
+        (n > 0).then_some(n as usize)
+    }
+}
+
+impl Drop for Packet {
+    fn drop(&mut self) {
+        // SAFETY: the descriptor is ours.
+        unsafe { close(self.fd) };
+    }
+}

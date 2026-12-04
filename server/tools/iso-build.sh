@@ -35,7 +35,7 @@ arch=${ARCH:-x86_64}
 case "$arch" in x86_64 | aarch64) ;; *) die "ARCH is x86_64 or aarch64" ;; esac
 echo ">>> Building phai and phaid for Alpine (musl, $arch)"
 cargo build --offline --release --target "$arch-unknown-linux-musl" --manifest-path "$root/Cargo.toml"
-for p in phai phaid phai-install phai-display phai-ntp; do
+for p in phai phaid phai-install phai-display phai-ntp phai-dhcp; do
 	cp "$root/target/$arch-unknown-linux-musl/release/$p" "$server/iso/overlay/usr/local/bin/$p"
 done
 printf '%s\n' "$version" > "$server/iso/VERSION"

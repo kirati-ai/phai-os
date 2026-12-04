@@ -1,0 +1,10 @@
+#!/bin/sh
+# ifupdown-ng's executor for phai-dhcp, Phai's DHCP client (docs/blueprint.md 2.8, ร2). An
+# interface in /etc/network/interfaces uses it with these two lines under "iface IF inet dhcp":
+#	dhcp-program phai	(so ifupdown-ng's own dhcp executor starts nothing)
+#	use phai-dhcp
+# Taking the two lines away brings dhcpcd back.
+case "$PHASE" in
+up) exec /usr/local/bin/phai-dhcp start "$IFACE" ;;
+down) exec /usr/local/bin/phai-dhcp stop "$IFACE" ;;
+esac

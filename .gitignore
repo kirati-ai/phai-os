@@ -19,4 +19,5 @@ passwords.txt
 /desktop/iso/overlay/usr/local/bin/
 /server/iso/overlay/usr/local/bin/phai-display
 /server/iso/overlay/usr/local/bin/phai-ntp
+/server/iso/overlay/usr/local/bin/phai-dhcp
 /desktop/iso/overlay/usr/share/fonts/google-thai
