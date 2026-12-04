@@ -1,0 +1,10 @@
+[package]
+name = "phai-audio"
+description = "Sound decoded from the specifications (blueprint 2.8 ภ1): FLAC (RFC 9639) first, checked sample for sample against libsndfile"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]

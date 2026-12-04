@@ -35,6 +35,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "phai-audio"
+version = "0.1.0"
+
+[[package]]
 name = "phai-backup"
 version = "0.1.0"
 dependencies = [
