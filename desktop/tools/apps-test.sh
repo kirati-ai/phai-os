@@ -40,13 +40,37 @@ open_program() { # NAME as the menu knows it in English
 	sleep 6
 }
 close_window() { key 38 3e be b8; sleep 2; } # Alt+F4
+# waits (at most $1 seconds) until the VM's screen is Phai's green desktop, not a text console:
+# typing before it is there sends the keys to the console (seen 2026-12-04 with a slower CD)
+wait_green() {
+	limit=$1
+	waited=0
+	while [ "$waited" -lt "$limit" ]; do
+		"$VB" controlvm "$VM" screenshotpng "$(win "$shots/.probe.png")" > /dev/null 2>&1 || true
+		if python -c "
+import sys
+from PIL import Image
+im = Image.open(sys.argv[1]).convert('RGB').resize((64, 40))
+px = list(im.getdata())
+green = sum(1 for r, g, b in px if g > 40 and g > r + 10)
+sys.exit(0 if green > len(px) // 3 else 1)" "$(win "$shots/.probe.png")" 2> /dev/null; then
+			rm -f "$shots/.probe.png"
+			return 0
+		fi
+		sleep 5
+		waited=$((waited + 5))
+	done
+	echo "!!! the screen did not turn green in $limit s"
+	return 1
+}
 
 if ! "$VB" list runningvms | grep -q "\"$VM\""; then
 	"$VB" storageattach "$VM" --storagectl SATA --port 0 --device 0 --type dvddrive --medium emptydrive > /dev/null 2>&1 || true
 	"$VB" modifyvm "$VM" --boot1 disk --boot2 none
 	"$VB" startvm "$VM" --type "${VMTYPE:-headless}" > /dev/null
-	sleep 70
+	sleep 40
 	"$VB" controlvm "$VM" setvideomodehint 1280 800 32 > /dev/null 2>&1 || true
+	wait_green 300
 	sleep 5
 	echo ">>> Logging in (the test password of install-test.sh)"
 	type "phai-test"

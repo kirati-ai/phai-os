@@ -21,6 +21,29 @@ win() { cygpath -w "$1" 2> /dev/null || echo "$1"; }
 shot() { "$VB" controlvm "$VM" screenshotpng "$(win "$shots/install-$1.png")" && echo "picture: $shots/install-$1.png"; }
 key() { "$VB" controlvm "$VM" keyboardputscancode "$@"; sleep 1; }
 at() { while [ $(( $(date +%s) - start )) -lt "$1" ]; do sleep 2; done; }
+# waits (at most $1 seconds) until the VM's screen is Phai's green desktop, not a text console:
+# typing before it is there sends the keys to the console (seen 2026-12-04 with a slower CD)
+wait_green() {
+	limit=$1
+	waited=0
+	while [ "$waited" -lt "$limit" ]; do
+		"$VB" controlvm "$VM" screenshotpng "$(win "$shots/.probe.png")" > /dev/null 2>&1 || true
+		if python -c "
+import sys
+from PIL import Image
+im = Image.open(sys.argv[1]).convert('RGB').resize((64, 40))
+px = list(im.getdata())
+green = sum(1 for r, g, b in px if g > 40 and g > r + 10)
+sys.exit(0 if green > len(px) // 3 else 1)" "$(win "$shots/.probe.png")" 2> /dev/null; then
+			rm -f "$shots/.probe.png"
+			return 0
+		fi
+		sleep 5
+		waited=$((waited + 5))
+	done
+	echo "!!! the screen did not turn green in $limit s"
+	return 1
+}
 # types US keys (a-z, 0-9, -, ;) with set 1 scan codes
 type() {
 	codes=""
@@ -54,9 +77,11 @@ sleep 3
 echo ">>> Booting the CD"
 start=$(date +%s)
 "$VB" startvm "$VM" --type "${VMTYPE:-headless}" > /dev/null
-at 100
+at 60
 "$VB" controlvm "$VM" setvideomodehint 1280 800 32 > /dev/null 2>&1 || true
-sleep 3
+wait_green 300
+# the installer's window opens a moment after the desktop
+sleep 12
 shot 1-opened
 echo ">>> Agree (Space), next (Enter), the person, install (Enter)"
 key 39 b9
@@ -93,11 +118,14 @@ sleep 4
 "$VB" modifyvm "$VM" --boot1 disk --boot2 none
 start=$(date +%s)
 "$VB" startvm "$VM" --type "${VMTYPE:-headless}" > /dev/null
-for t in 40 80 120; do
+for t in 40 80; do
 	at $t
 	"$VB" controlvm "$VM" setvideomodehint 1280 800 32 > /dev/null 2>&1 || true
 	shot "disk-${t}s"
 done
+wait_green 300
+sleep 5
+shot "disk-login"
 echo ">>> Logging in as the person (the login page: the test password, Enter)"
 type "phai-test"
 key 1c 9c
