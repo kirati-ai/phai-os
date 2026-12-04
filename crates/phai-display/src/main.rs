@@ -2477,6 +2477,13 @@ mod desk {
                 self.lock();
                 return;
             }
+            // Alt+F4: closes the window in front, as its red button does (as on Windows)
+            if value == 1 && code == 62 && self.kb.alt {
+                if let Some(i) = self.focus.and_then(|f| self.index(f)) {
+                    self.close(i);
+                }
+                return;
+            }
             // Print Screen: จับภาพจอ
             if value == 1 && code == 99 {
                 self.screenshot();
