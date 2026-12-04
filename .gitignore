@@ -18,4 +18,5 @@ passwords.txt
 /desktop/iso/test-key.pub
 /desktop/iso/overlay/usr/local/bin/
 /server/iso/overlay/usr/local/bin/phai-display
+/server/iso/overlay/usr/local/bin/phai-ntp
 /desktop/iso/overlay/usr/share/fonts/google-thai

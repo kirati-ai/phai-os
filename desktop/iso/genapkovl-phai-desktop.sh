@@ -37,7 +37,7 @@ trap cleanup EXIT
 cp -R "$PHAI_SRC"/overlay/. "$tmp"/
 find "$tmp" -type d -exec chmod 0755 {} +
 find "$tmp" -type f -exec chmod 0644 {} +
-chmod 0755 "$tmp"/usr/local/bin/* "$tmp"/etc/init.d/phai-display
+chmod 0755 "$tmp"/usr/local/bin/* "$tmp"/etc/init.d/phai-display "$tmp"/etc/init.d/phai-ntp
 chown -R root:root "$tmp"
 
 # Phai's look for programs (GTK colours, the terminal's) lives in /etc/skel: every new person's
@@ -137,7 +137,7 @@ rc_add syslog boot
 rc_add networking boot
 
 rc_add acpid default
-rc_add chronyd default
+rc_add phai-ntp default  # Phai's clock (ร1); chrony stays on the CD one release as the way back
 rc_add phai-display default
 
 rc_add mount-ro shutdown

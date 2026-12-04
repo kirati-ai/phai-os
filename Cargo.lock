@@ -155,6 +155,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "phai-ntp"
+version = "0.1.0"
+dependencies = [
+ "phai-discover",
+]
+
+[[package]]
 name = "phai-qr"
 version = "0.1.0"
 

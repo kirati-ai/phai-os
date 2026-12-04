@@ -1,0 +1,371 @@
+//! `phai-ntp`: Phai's clock (in place of chrony).
+//!
+//!   phai-ntp query HOST...      ask each server once; prints offset, delay, stratum (changes nothing)
+//!   phai-ntp run [--conf FILE]  keep this machine's clock, and answer the office if the file says so
+//!   phai-ntp once [--conf FILE] set the clock once and end (at boot, before services start)
+//!   phai-ntp status             what the running phai-ntp knows (from /run/phai-ntp.status)
+
+use phai_ntp::{answer, random_stamp, sample, select, Candidate, Filter, Packet, Reject, Stamp, System, PORT, STEP};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs, UdpSocket};
+use std::process::ExitCode;
+use std::time::{Duration, Instant};
+
+const STATUS: &str = "/run/phai-ntp.status";
+/// Our clock's precision, log2 s: Linux's clock reads in nanoseconds, its true grain ~1 µs.
+const PRECISION: i8 = -20;
+const MINPOLL: i8 = 6;
+const MAXPOLL: i8 = 10;
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let conf_path = args.iter().position(|a| a == "--conf").and_then(|i| args.get(i + 1)).cloned();
+    let r = match args.first().map(String::as_str) {
+        Some("query") if args.len() > 1 => query(&args[1..]),
+        Some("run") => run(conf_path, false),
+        Some("once") => run(conf_path, true),
+        Some("status") => match std::fs::read_to_string(STATUS) {
+            Ok(s) => {
+                print!("{s}");
+                Ok(())
+            }
+            Err(_) => Err("phai-ntp is not running (no /run/phai-ntp.status)".into()),
+        },
+        _ => {
+            eprintln!("usage: phai-ntp query HOST... | run [--conf FILE] | once [--conf FILE] | status");
+            return ExitCode::from(2);
+        }
+    };
+    match r {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("phai-ntp: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// One server we ask.
+struct Peer {
+    name: String,
+    addr: SocketAddr,
+    filter: Filter,
+    poll: i8,
+    next: Instant,
+    /// The last eight polls, a bit each: answered or not (RFC 5905 13, "reach").
+    reach: u8,
+    /// What we put in the request in flight, and our clock when it left.
+    sent: Option<(Stamp, Stamp)>,
+    /// The time of the newest sample handed to the clock already.
+    used: Stamp,
+    gone: bool,
+}
+
+impl Peer {
+    fn new(name: String, addr: SocketAddr) -> Peer {
+        Peer {
+            name,
+            addr,
+            filter: Filter::default(),
+            poll: MINPOLL,
+            next: Instant::now(),
+            reach: 0,
+            sent: None,
+            used: Stamp(0),
+            gone: false,
+        }
+    }
+}
+
+fn resolve(name: &str, n: usize) -> Vec<SocketAddr> {
+    let mut out: Vec<SocketAddr> = Vec::new();
+    if let Ok(addrs) = (name, PORT).to_socket_addrs() {
+        for a in addrs.filter(|a| a.is_ipv4()) {
+            if !out.contains(&a) && out.len() < n {
+                out.push(a);
+            }
+        }
+    }
+    out
+}
+
+fn query(hosts: &[String]) -> Result<(), String> {
+    let s = UdpSocket::bind("0.0.0.0:0").map_err(|e| e.to_string())?;
+    s.set_read_timeout(Some(Duration::from_secs(2))).map_err(|e| e.to_string())?;
+    println!("{:<28} {:>11} {:>9} {:>3}  refid", "server", "offset ms", "delay ms", "st");
+    for h in hosts {
+        let addrs = resolve(h, 4);
+        if addrs.is_empty() {
+            println!("{h:<28} (no address)");
+        }
+        for a in addrs {
+            let sent = random_stamp();
+            let t1 = Stamp::now();
+            if s.send_to(&Packet::request(sent, MINPOLL).to_bytes(), a).is_err() {
+                println!("{a:<28} (cannot send)");
+                continue;
+            }
+            let mut buf = [0u8; 512];
+            let line = loop {
+                match s.recv_from(&mut buf) {
+                    Ok((n, from)) if from == a => {
+                        let t4 = Stamp::now();
+                        break match Packet::parse(&buf[..n]).map_err(|e| format!("{e:?}")).and_then(|p| {
+                            sample(&p, sent, t1, t4, PRECISION).map_err(|e| format!("{e:?}"))
+                        }) {
+                            Ok(x) => format!(
+                                "{:>11.3} {:>9.3} {:>3}  {}",
+                                x.offset * 1e3,
+                                x.delay * 1e3,
+                                x.stratum,
+                                refid(&x.refid, x.stratum)
+                            ),
+                            Err(e) => format!("(answer not used: {e})"),
+                        };
+                    }
+                    Ok(_) => continue,
+                    Err(_) => break "(no answer in 2 s)".to_string(),
+                }
+            };
+            println!("{:<28} {line}", format!("{h} {}", a.ip()));
+        }
+    }
+    Ok(())
+}
+
+fn refid(r: &[u8; 4], stratum: u8) -> String {
+    if stratum <= 1 {
+        String::from_utf8_lossy(r).trim_end_matches('\0').to_string()
+    } else {
+        Ipv4Addr::from(*r).to_string()
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn run(_conf: Option<String>, _once: bool) -> Result<(), String> {
+    Err("keeping the clock is for Linux; `phai-ntp query` works here".into())
+}
+
+#[cfg(target_os = "linux")]
+fn run(conf_path: Option<String>, once: bool) -> Result<(), String> {
+    use phai_ntp::{clock, conf};
+    use std::sync::{Arc, Mutex};
+
+    let path = conf_path.unwrap_or_else(|| conf::PATH.to_string());
+    let c = match std::fs::read_to_string(&path) {
+        Ok(text) => conf::parse(&text).map_err(|e| format!("{path}: {e}"))?,
+        Err(_) => conf::Conf::default(),
+    };
+    let start = Stamp::now();
+    let sys = Arc::new(Mutex::new(if c.local_stratum.is_some() {
+        System { stratum: c.local_stratum.unwrap_or(10), ..System::local(start) }
+    } else {
+        System { leap: 3, stratum: phai_ntp::MAXSTRAT, ..System::local(start) }
+    }));
+
+    if c.serve && !once {
+        let s = UdpSocket::bind(("0.0.0.0", PORT)).map_err(|e| format!("port {PORT}: {e}"))?;
+        let sys = Arc::clone(&sys);
+        std::thread::spawn(move || serve(s, sys));
+    }
+
+    let sock = UdpSocket::bind("0.0.0.0:0").map_err(|e| e.to_string())?;
+    let mut peers: Vec<Peer> = Vec::new();
+    let mut resolved_at: Option<Instant> = None;
+    let mut stepped = false;
+    let mut last_sync: Option<Instant> = None;
+    let mut burst = 4; // iburst: the first four polls 2 s apart, so the clock is right soon after boot
+    let begun = Instant::now();
+    let mut buf = [0u8; 1024];
+
+    loop {
+        // Names again every hour, or while none answers (the network may have just come up).
+        let none_reach = peers.iter().all(|p| p.reach == 0);
+        if resolved_at.is_none_or(|t| t.elapsed() > Duration::from_secs(if none_reach { 30 } else { 3600 })) {
+            let mut fresh: Vec<(String, SocketAddr)> = Vec::new();
+            for (name, n) in &c.servers {
+                for a in resolve(name, *n) {
+                    fresh.push((name.clone(), a));
+                }
+            }
+            #[cfg(unix)]
+            if c.find {
+                if let Ok(found) = phai_discover::net::browse("_phai._tcp", Duration::from_secs(2)) {
+                    let mine: Vec<Ipv4Addr> = phai_discover::net::addresses().iter().map(|a| a.0).collect();
+                    for f in found {
+                        if let Some(ip) = f.addr.filter(|ip| !mine.contains(ip)) {
+                            fresh.push((f.host.clone(), SocketAddr::new(IpAddr::V4(ip), PORT)));
+                        }
+                    }
+                }
+            }
+            for (name, a) in fresh {
+                if !peers.iter().any(|p| p.addr == a) {
+                    peers.push(Peer::new(name, a));
+                }
+            }
+            peers.retain(|p| !p.gone);
+            resolved_at = Some(Instant::now());
+        }
+
+        // Ask every peer that is due.
+        let now = Instant::now();
+        for p in peers.iter_mut().filter(|p| p.next <= now) {
+            let sent = random_stamp();
+            let t1 = Stamp::now();
+            if sock.send_to(&Packet::request(sent, p.poll).to_bytes(), p.addr).is_ok() {
+                p.sent = Some((sent, t1));
+            }
+            p.reach <<= 1;
+            let wait = if burst > 0 { Duration::from_secs(2) } else { Duration::from_secs(1u64 << p.poll) };
+            p.next = now + wait;
+        }
+
+        // Hear the answers for up to 2 s.
+        let until = Instant::now() + Duration::from_secs(2);
+        while let Some(left) = until.checked_duration_since(Instant::now()) {
+            let _ = sock.set_read_timeout(Some(left.max(Duration::from_millis(1))));
+            let Ok((n, from)) = sock.recv_from(&mut buf) else { break };
+            let t4 = Stamp::now();
+            let Some(p) = peers.iter_mut().find(|p| p.addr == from) else { continue };
+            let Some((sent, t1)) = p.sent else { continue };
+            let Ok(pkt) = Packet::parse(&buf[..n]) else { continue };
+            match sample(&pkt, sent, t1, t4, PRECISION) {
+                Ok(s) => {
+                    p.sent = None;
+                    p.reach |= 1;
+                    p.filter.add(s);
+                }
+                Err(Reject::Kiss(code)) if code == "RATE" => {
+                    p.sent = None;
+                    p.poll = (p.poll + 1).min(MAXPOLL + 2);
+                }
+                Err(Reject::Kiss(code)) if code == "DENY" || code == "RSTR" => {
+                    eprintln!("phai-ntp: {} {} said {code}; not asked again", p.name, p.addr.ip());
+                    p.gone = true;
+                }
+                Err(Reject::Bogus) => {} // not the answer to our request: keep waiting for it
+                Err(_) => p.sent = None,
+            }
+        }
+        if burst > 0 {
+            burst -= 1;
+        }
+
+        // Choose, and keep the clock.
+        let now_stamp = Stamp::now();
+        let ready: Vec<usize> =
+            (0..peers.len()).filter(|&i| peers[i].reach != 0 && !peers[i].gone && !peers[i].filter.is_empty()).collect();
+        let cands: Vec<Candidate> = ready
+            .iter()
+            .map(|&i| Candidate {
+                name: peers[i].name.clone(),
+                sample: peers[i].filter.best(now_stamp).unwrap(),
+                jitter: peers[i].filter.jitter(),
+            })
+            .collect();
+        let choice = if burst == 0 || cands.len() >= 2 || (once && !cands.is_empty()) { select(&cands) } else { None };
+        if let Some(ch) = choice {
+            let peer_i = ready[ch.peer];
+            let fresh = cands[ch.peer].sample.at != peers[peer_i].used;
+            if fresh {
+                for &k in &ch.kept {
+                    peers[ready[k]].used = cands[k].sample.at;
+                }
+                let dist = cands[ch.peer].distance();
+                if !stepped && ch.offset.abs() > STEP || ch.offset.abs() > 10.0 * STEP {
+                    clock::step(ch.offset).map_err(|e| format!("setting the clock: {e}"))?;
+                    eprintln!("phai-ntp: clock stepped by {:.3} s", ch.offset);
+                    // The samples were taken on the old clock.
+                    for p in peers.iter_mut() {
+                        p.filter = Filter::default();
+                        p.used = Stamp(0);
+                    }
+                } else {
+                    let poll = peers[peer_i].poll;
+                    clock::slew(ch.offset, poll, dist).map_err(|e| format!("adjtimex: {e}"))?;
+                }
+                stepped = true;
+                last_sync = Some(Instant::now());
+                let ip = match peers[peer_i].addr.ip() {
+                    IpAddr::V4(v) => v.octets(),
+                    IpAddr::V6(_) => *b"IPV6",
+                };
+                *sys.lock().unwrap() = System::from_peer(&cands[ch.peer], ip, Stamp::now());
+                // Poll less often while the clock holds, more when it wanders (A.5.5.6, in short).
+                for &k in &ch.kept {
+                    let p = &mut peers[ready[k]];
+                    // Up only once its filter holds four answers, so one lucky sample does not stretch it.
+                    p.poll = if ch.offset.abs() < 0.002 && p.filter.len() >= 4 { (p.poll + 1).min(MAXPOLL) } else if ch.offset.abs() > 0.02 { MINPOLL } else { p.poll };
+                }
+                if once {
+                    return Ok(());
+                }
+                write_status(&peers, &cands, Some(&ch), &sys.lock().unwrap());
+            }
+        } else if once && begun.elapsed() > Duration::from_secs(20) {
+            return Err("no server answered in 20 s".into());
+        }
+        // Without a server for two hours, the office keeps one time: this machine's own.
+        if last_sync.map_or(begun.elapsed() > Duration::from_secs(60), |t| t.elapsed() > Duration::from_secs(7200)) {
+            let mut s = sys.lock().unwrap();
+            *s = match c.local_stratum {
+                Some(st) => System { stratum: st, ..System::local(Stamp::now()) },
+                None => System { leap: 3, stratum: phai_ntp::MAXSTRAT, ..System::local(Stamp::now()) },
+            };
+            drop(s);
+            write_status(&peers, &cands, None, &sys.lock().unwrap());
+        }
+
+        let next = peers.iter().map(|p| p.next).min().unwrap_or(Instant::now() + Duration::from_secs(30));
+        if let Some(d) = next.checked_duration_since(Instant::now()) {
+            std::thread::sleep(d.min(Duration::from_secs(30)));
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn write_status(peers: &[Peer], cands: &[Candidate], ch: Option<&phai_ntp::Choice>, sys: &System) {
+    let (freq, err, synced) = phai_ntp::clock::state().unwrap_or((0.0, 0.0, false));
+    let mut s = String::new();
+    s.push_str(&format!("synchronized {}\n", if ch.is_some() && synced { "yes" } else { "no" }));
+    s.push_str(&format!("stratum {}\nrefid {}\n", sys.stratum, if &sys.refid == b"LOCL" { "LOCL".into() } else { refid(&sys.refid, sys.stratum) }));
+    if let Some(ch) = ch {
+        s.push_str(&format!("offset_ms {:.3}\n", ch.offset * 1e3));
+        let c = &cands[ch.peer];
+        s.push_str(&format!("peer {} delay_ms {:.3} jitter_ms {:.3}\n", c.name, c.sample.delay * 1e3, c.jitter * 1e3));
+    }
+    s.push_str(&format!("frequency_ppm {freq:.3}\nerror_ms {:.3}\n", err * 1e3));
+    for p in peers {
+        s.push_str(&format!("server {} {} reach {:o} poll {}\n", p.name, p.addr.ip(), p.reach, 1u32 << p.poll));
+    }
+    let tmp = format!("{STATUS}.new");
+    if std::fs::write(&tmp, s).is_ok() {
+        let _ = std::fs::rename(tmp, STATUS);
+    }
+}
+
+/// Answers the office on port 123 (RFC 5905 9.2). A client asking more than once a second is not
+/// answered (RFC 8633 3.4: rate limiting, so the server cannot be used to flood someone).
+#[cfg(target_os = "linux")]
+fn serve(s: UdpSocket, sys: std::sync::Arc<std::sync::Mutex<System>>) {
+    use std::collections::HashMap;
+    let mut last: HashMap<IpAddr, Instant> = HashMap::new();
+    let mut buf = [0u8; 1024];
+    loop {
+        let Ok((n, from)) = s.recv_from(&mut buf) else { continue };
+        let received = Stamp::now();
+        let Ok(req) = Packet::parse(&buf[..n]) else { continue };
+        let now = Instant::now();
+        if last.get(&from.ip()).is_some_and(|t| now.duration_since(*t) < Duration::from_millis(900)) {
+            continue;
+        }
+        if last.len() > 4096 {
+            last.retain(|_, t| now.duration_since(*t) < Duration::from_secs(10));
+        }
+        last.insert(from.ip(), now);
+        let sys = sys.lock().unwrap().clone();
+        if let Some(a) = answer(&req, &sys, received, Stamp::now()) {
+            let _ = s.send_to(&a.to_bytes(), from);
+        }
+    }
+}

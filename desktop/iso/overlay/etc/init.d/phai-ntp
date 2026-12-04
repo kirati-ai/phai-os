@@ -1,0 +1,25 @@
+#!/sbin/openrc-run
+# phai-ntp: Phai's clock, in place of chrony (docs/blueprint.md 2.8, ร1). It sets the clock once
+# at start, then keeps it with the kernel's PLL; what it asks and whether it answers the office
+# is in /etc/phai/ntp.conf. `phai-ntp status` shows what it knows.
+
+name="phai-ntp"
+description="Phai's clock (NTP, RFC 5905)"
+supervisor=supervise-daemon
+command=/usr/local/bin/phai-ntp
+command_args="run"
+respawn_delay=2
+respawn_max=0
+output_log=/var/log/phai-ntp.log
+error_log=/var/log/phai-ntp.log
+
+depend() {
+	provide ntp-client ntp-server
+	need localmount
+	use net dns
+	after bootmisc networking
+}
+
+stop_post() {
+	rm -f /run/phai-ntp.status
+}

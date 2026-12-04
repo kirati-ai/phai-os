@@ -30,7 +30,7 @@ rm -rf "$desktop/iso/overlay/usr/share/fonts/google-thai"
 mkdir -p "$desktop/iso/overlay/usr/share/fonts"
 cp -R "$root/assets/fonts/google-thai" "$desktop/iso/overlay/usr/share/fonts/google-thai"
 rm -f "$desktop/iso/overlay/usr/share/fonts/google-thai/SHA256SUMS" "$desktop/iso/overlay/usr/share/fonts/google-thai"/*/METADATA.pb
-for p in phai phai-display phai-install phai-calc phai-notes phai-view phai-help phai-center; do
+for p in phai phai-display phai-install phai-calc phai-notes phai-view phai-help phai-center phai-ntp; do
 	cp "$root/target/x86_64-unknown-linux-musl/release/$p" "$desktop/iso/overlay/usr/local/bin/$p"
 done
 printf '%s\n' "$version" > "$desktop/iso/VERSION"
