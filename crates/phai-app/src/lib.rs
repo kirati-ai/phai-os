@@ -179,6 +179,29 @@ pub enum Order {
     Close,
     /// The system's file picker, one file or many: the answer comes to [`Program::files_chosen`].
     PickFiles { many: bool },
+    /// The pages given to [`print_later`] printed, through the system's Print dialog.
+    Print,
+}
+
+/// Pages to print: each a picture (width, height, R G B A), with the document's name.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Printout {
+    pub title: String,
+    pub pages: Vec<(u32, u32, Vec<u8>)>,
+}
+
+/// Pages waiting to be printed (Program::order's [`Order`] cannot carry them: it is Copy).
+static PRINTOUT: std::sync::Mutex<Option<Printout>> = std::sync::Mutex::new(None);
+
+/// Asks the window to print `p` (the system's Print dialog first): give it, then return
+/// [`Order::Print`] from [`Program::order`].
+pub fn print_later(p: Printout) {
+    *PRINTOUT.lock().unwrap_or_else(|e| e.into_inner()) = Some(p);
+}
+
+/// The pages waiting to be printed, taken.
+pub fn take_printout() -> Option<Printout> {
+    PRINTOUT.lock().unwrap_or_else(|e| e.into_inner()).take()
 }
 
 /// Ctrl+C, Ctrl+X and Ctrl+V in the text box with the keyboard, through the system's clipboard
@@ -323,6 +346,31 @@ pub fn click(prog: &mut dyn Program, x: i32, y: i32) {
     prog.pointer(Pointer::Move(x, y));
     for down in [true, false] {
         press(prog, &mut s, area, x, y, phai_input::BTN_LEFT as u32, down);
+    }
+}
+
+/// A key as a person's, with no window (tests and pictures): a dialog's first, a menu's, the text
+/// box with the keyboard (`clip` the clipboard's words for Ctrl+V), else the program's.
+pub fn key(prog: &mut dyn Program, k: Key, clip: Option<String>) {
+    let [w, h] = prog.form().size;
+    let mut c = Canvas::new(w.max(1) as usize, h.max(1) as usize);
+    let mut look = phai_display::look(w.max(1) as usize, h.max(1) as usize);
+    let mut s = Surface { c: &mut c, look: &mut look };
+    let area = Rect::new(0, 0, w, h);
+    if dialog_key(prog, &mut s, k) || menu_key(prog, k) {
+        return;
+    }
+    let form = *prog.form();
+    let before = prog.live().focus.clone().and_then(|f| prog.live().edits.get(&f).map(|e| e.text.clone()));
+    let got = clip.clone();
+    let took = clipboard_key(&form, &mut s, area, prog.live_mut(), k, &move || got.clone(), &|_| {}) || edit_key(k).is_some_and(|ek| form.type_key(&mut s, area, prog.live_mut(), ek));
+    if took {
+        let id = prog.live().focus.clone().unwrap_or_default();
+        if prog.live().edits.get(&id).map(|e| &e.text) != before.as_ref() {
+            prog.typed(&id);
+        }
+    } else {
+        prog.key(k);
     }
 }
 
@@ -622,6 +670,11 @@ pub mod win;
 #[cfg(windows)]
 pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> std::io::Result<()> {
     win::run(title, app_id, prog)
+}
+
+/// Writes a picture (R G B A) to a PNG file.
+pub fn save_rgba_png(w: u32, h: u32, rgba: &[u8], path: &std::path::Path) -> std::io::Result<()> {
+    std::fs::write(path, phai_icon::png::encode(&phai_icon::draw::Image { width: w as usize, height: h as usize, rgba: rgba.to_vec() }))
 }
 
 /// Writes a canvas (0x00RRGGBB) to a PNG file.

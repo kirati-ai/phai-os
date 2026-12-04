@@ -231,6 +231,95 @@ extern "system" {
     fn GetOpenFileNameW(ofn: *mut OPENFILENAMEW) -> BOOL;
 }
 
+/// PRINTDLGW (commdlg.h); packed to 1 byte on 64-bit Windows? No: natural alignment on x64.
+#[repr(C)]
+struct PRINTDLGW {
+    size: u32,
+    owner: HWND,
+    dev_mode: isize,
+    dev_names: isize,
+    dc: isize,
+    flags: u32,
+    from_page: u16,
+    to_page: u16,
+    min_page: u16,
+    max_page: u16,
+    copies: u16,
+    instance: isize,
+    cust_data: isize,
+    print_hook: isize,
+    setup_hook: isize,
+    print_template: *const u16,
+    setup_template: *const u16,
+    print_template_h: isize,
+    setup_template_h: isize,
+}
+
+#[repr(C)]
+struct DOCINFOW {
+    size: i32,
+    doc_name: *const u16,
+    output: *const u16,
+    datatype: *const u16,
+    kind: u32,
+}
+
+#[link(name = "comdlg32")]
+extern "system" {
+    fn PrintDlgW(pd: *mut PRINTDLGW) -> BOOL;
+}
+
+#[link(name = "gdi32")]
+extern "system" {
+    fn StartDocW(dc: isize, di: *const DOCINFOW) -> i32;
+    fn EndDoc(dc: isize) -> i32;
+    fn StartPage(dc: isize) -> i32;
+    fn EndPage(dc: isize) -> i32;
+    fn DeleteDC(dc: isize) -> BOOL;
+    fn GetDeviceCaps(dc: isize, index: i32) -> i32;
+    fn SetStretchBltMode(dc: isize, mode: i32) -> i32;
+}
+
+/// Where a page's picture goes on paper `pw` x `ph` (device pixels): the paper's width less a
+/// margin of 1/30 each side, its height in proportion.
+pub fn on_paper(w: u32, h: u32, pw: i32, ph: i32) -> (i32, i32, i32, i32) {
+    let m = pw / 30;
+    let dw = pw - 2 * m;
+    let dh = ((h as f64) * dw as f64 / (w.max(1) as f64)).round() as i32;
+    (m, m, dw, dh.min(ph - 2 * m))
+}
+
+/// Prints `p` after the system's Print dialog (Microsoft Print to PDF makes a PDF). Nothing when
+/// the person cancels.
+fn print(owner: HWND, p: &Printout) {
+    // PD_RETURNDC | PD_NOSELECTION | PD_NOPAGENUMS
+    let mut pd = PRINTDLGW { size: std::mem::size_of::<PRINTDLGW>() as u32, owner, dev_mode: 0, dev_names: 0, dc: 0, flags: 0x100 | 0x4 | 0x8, from_page: 0, to_page: 0, min_page: 0, max_page: 0, copies: 1, instance: 0, cust_data: 0, print_hook: 0, setup_hook: 0, print_template: std::ptr::null(), setup_template: std::ptr::null(), print_template_h: 0, setup_template_h: 0 };
+    if unsafe { PrintDlgW(&mut pd) } == 0 || pd.dc == 0 {
+        return;
+    }
+    let dc = pd.dc;
+    let title = wide(if p.title.is_empty() { "Phai" } else { &p.title });
+    let di = DOCINFOW { size: std::mem::size_of::<DOCINFOW>() as i32, doc_name: title.as_ptr(), output: std::ptr::null(), datatype: std::ptr::null(), kind: 0 };
+    unsafe {
+        // HORZRES, VERTRES: the printable area in device pixels
+        let (pw, ph) = (GetDeviceCaps(dc, 8), GetDeviceCaps(dc, 10));
+        SetStretchBltMode(dc, 4); // HALFTONE
+        if StartDocW(dc, &di) > 0 {
+            for (w, h, rgba) in &p.pages {
+                // B G R X, as a DIB wants it
+                let bgr: Vec<u8> = rgba.chunks_exact(4).flat_map(|c| [c[2], c[1], c[0], 0]).collect();
+                let info = BITMAPINFO { size: 40, width: *w as i32, height: -(*h as i32), planes: 1, bit_count: 32, compression: 0, size_image: 0, x_ppm: 0, y_ppm: 0, clr_used: 0, clr_important: 0, colors: [0] };
+                let (x, y, dw, dh) = on_paper(*w, *h, pw, ph);
+                StartPage(dc);
+                StretchDIBits(dc, x, y, dw, dh, 0, 0, *w as i32, *h as i32, bgr.as_ptr() as *const c_void, &info, 0, 0x00CC_0020);
+                EndPage(dc);
+            }
+            EndDoc(dc);
+        }
+        DeleteDC(dc);
+    }
+}
+
 /// The paths in GetOpenFileNameW's answer: one path, or (many chosen) the folder then each name,
 /// each ending in a nul, the whole ending in two.
 pub fn picked_paths(buf: &[u16]) -> Vec<std::path::PathBuf> {
@@ -800,6 +889,11 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
                 Order::Minimize => unsafe {
                     ShowWindow(hwnd, 6);
                 },
+                Order::Print => {
+                    if let Some(p) = take_printout() {
+                        print(hwnd, &p);
+                    }
+                }
                 Order::PickFiles { many } => {
                     let paths = pick_files(hwnd, many);
                     prog.files_chosen(paths);
@@ -890,6 +984,15 @@ mod tests {
             assert!(at(&c, x, y) < 0xe0e0e0, "a line at ({x}, {y}): {:06x}", at(&c, x, y));
         }
         assert_eq!(at(&c, 1, 100), 0xffffff, "one pixel wide");
+    }
+
+    #[test]
+    fn a_page_fills_the_paper_s_width() {
+        // A4 at 600 dpi: 4960 x 7016; a page 1100 x 1555 fills the width less the margins
+        let (x, y, w, h) = on_paper(1100, 1555, 4960, 7016);
+        assert_eq!((x, y), (165, 165));
+        assert_eq!(w, 4960 - 330);
+        assert!(h <= 7016 - 330 && h > 6000, "{h}");
     }
 
     #[test]
