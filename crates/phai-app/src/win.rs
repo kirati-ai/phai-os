@@ -94,6 +94,7 @@ extern "system" {
     fn BeginPaint(h: HWND, ps: *mut PAINTSTRUCT) -> isize;
     fn EndPaint(h: HWND, ps: *const PAINTSTRUCT) -> BOOL;
     fn LoadCursorW(inst: isize, name: usize) -> isize;
+    fn LoadIconW(inst: isize, name: usize) -> isize;
     fn AdjustWindowRectEx(r: *mut RECT, style: u32, menu: BOOL, ex: u32) -> BOOL;
     fn SetCapture(h: HWND) -> HWND;
     fn ReleaseCapture() -> BOOL;
@@ -288,13 +289,13 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
             cls_extra: 0,
             wnd_extra: 0,
             instance: inst,
-            // the program's own icon (resource 1), when its build put one in
-            icon: 0,
+            // the program's own icon (resource 1), when its build put one in (else Windows' own)
+            icon: LoadIconW(inst, 1),
             cursor: LoadCursorW(0, 32512), // IDC_ARROW
             background: 0,
             menu: std::ptr::null(),
             class: class.as_ptr(),
-            icon_small: 0,
+            icon_small: LoadIconW(inst, 1),
         };
         RegisterClassExW(&wc);
         let mut r = RECT { left: 0, top: 0, right: w, bottom: h };
