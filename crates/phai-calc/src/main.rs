@@ -19,11 +19,11 @@ fn main() {
         }
         return;
     }
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     if let Err(e) = phai_app::run("เครื่องคิดเลข", "phai-calc", &mut calc) {
         eprintln!("phai-calc: {e}");
         std::process::exit(1);
     }
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, windows)))]
     eprintln!("phai-calc runs on Phai Desktop; here: phai-calc --picture OUT.png");
 }

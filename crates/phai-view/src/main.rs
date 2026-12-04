@@ -29,11 +29,11 @@ fn main() {
         }
         return;
     }
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     if let Err(e) = phai_app::run("ดูรูป", "phai-view", &mut v) {
         eprintln!("phai-view: {e}");
         std::process::exit(1);
     }
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, windows)))]
     eprintln!("phai-view runs on Phai Desktop; here: phai-view --picture OUT.png [PICTURE]");
 }

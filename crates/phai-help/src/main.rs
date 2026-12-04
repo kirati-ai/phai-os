@@ -21,11 +21,11 @@ fn main() {
         }
         return;
     }
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     if let Err(e) = phai_app::run("คู่มือ", "phai-help", &mut h) {
         eprintln!("phai-help: {e}");
         std::process::exit(1);
     }
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, windows)))]
     eprintln!("phai-help runs on Phai Desktop; here: phai-help --picture OUT.png [PAGE]");
 }

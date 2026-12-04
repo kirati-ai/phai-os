@@ -129,6 +129,10 @@ pub trait Program {
     fn pointer(&mut self, _p: Pointer) -> bool {
         false
     }
+    /// The window's title now, when it is not the form's (a web page's title, say).
+    fn title(&self) -> Option<String> {
+        None
+    }
 }
 
 /// What the pointer did, at (x, y) in the window; buttons are evdev's (BTN_LEFT 0x110,
@@ -407,6 +411,15 @@ mod run_unix {
 #[cfg(unix)]
 pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> std::io::Result<()> {
     run_unix::run(title, app_id, prog)
+}
+
+#[cfg(windows)]
+pub mod win;
+
+/// Opens the program's window on Windows and runs until it is closed.
+#[cfg(windows)]
+pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> std::io::Result<()> {
+    win::run(title, app_id, prog)
 }
 
 /// Writes a canvas (0x00RRGGBB) to a PNG file.
