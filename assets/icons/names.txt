@@ -40,3 +40,4 @@ sound-3 = เสียงดัง
 battery-charge = กำลังชาร์จ
 battery-low = แบตใกล้หมด
 forward = ไปข้างหน้า
+bookmark = ที่คั่นหน้า
