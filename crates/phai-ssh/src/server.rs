@@ -1,0 +1,854 @@
+//! One SSH connection on Linux: version exchange, key exchange (and the client's rekeys),
+//! user authentication, and session channels (RFC 4254) with a pty or pipes.
+
+use crate::auth::{self, User};
+use crate::keys::{authorized_keys, HostKey, UserKey};
+use crate::transport::{self, Agreed, Cipher, Direction, KexInit};
+use crate::wire::{Reader, Writer};
+use std::collections::HashMap;
+use std::io::{self, Read, Write};
+use std::net::TcpStream;
+use std::os::unix::io::{AsRawFd, FromRawFd};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
+
+pub const VERSION: &str = "SSH-2.0-PhaiSSH_0.1";
+
+const USERAUTH_REQUEST: u8 = 50;
+const USERAUTH_FAILURE: u8 = 51;
+const USERAUTH_SUCCESS: u8 = 52;
+const USERAUTH_PK_OK: u8 = 60;
+const GLOBAL_REQUEST: u8 = 80;
+const REQUEST_FAILURE: u8 = 82;
+const CHANNEL_OPEN: u8 = 90;
+const CHANNEL_OPEN_CONFIRMATION: u8 = 91;
+const CHANNEL_OPEN_FAILURE: u8 = 92;
+const CHANNEL_WINDOW_ADJUST: u8 = 93;
+const CHANNEL_DATA: u8 = 94;
+const CHANNEL_EXTENDED_DATA: u8 = 95;
+const CHANNEL_EOF: u8 = 96;
+const CHANNEL_CLOSE: u8 = 97;
+const CHANNEL_REQUEST: u8 = 98;
+const CHANNEL_SUCCESS: u8 = 99;
+const CHANNEL_FAILURE: u8 = 100;
+
+const WINDOW: u32 = 2 * 1024 * 1024;
+const MAX_PACKET_OUT: u32 = 32768;
+const MAX_AUTH_TRIES: u32 = 6;
+
+extern "C" {
+    fn posix_openpt(flags: i32) -> i32;
+    fn grantpt(fd: i32) -> i32;
+    fn unlockpt(fd: i32) -> i32;
+    fn ptsname_r(fd: i32, buf: *mut u8, len: usize) -> i32;
+    fn ioctl(fd: i32, req: u64, arg: *const u8) -> i32;
+    fn setsid() -> i32;
+    fn setgid(gid: u32) -> i32;
+    fn setuid(uid: u32) -> i32;
+    fn initgroups(user: *const u8, gid: u32) -> i32;
+    fn kill(pid: i32, sig: i32) -> i32;
+}
+const O_RDWR: i32 = 2;
+const O_NOCTTY: i32 = 0o400;
+const O_CLOEXEC: i32 = 0o2000000;
+const TIOCSCTTY: u64 = 0x540E;
+const TIOCSWINSZ: u64 = 0x5414;
+
+/// Random bytes from the kernel.
+pub fn random(n: usize) -> Vec<u8> {
+    let mut b = vec![0u8; n];
+    std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut b)).expect("/dev/urandom");
+    b
+}
+
+/// The sending side, shared by the reading thread and each channel's pumps.
+struct Tx {
+    state: Mutex<TxState>,
+    cond: Condvar,
+}
+
+struct TxState {
+    stream: TcpStream,
+    dir: Direction,
+    /// Between our KEXINIT and NEWKEYS only key exchange messages may go (RFC 4253 7.1).
+    in_kex: bool,
+    closed: bool,
+}
+
+impl Tx {
+    fn send(&self, payload: &[u8]) -> io::Result<()> {
+        let kind = payload.first().copied().unwrap_or(0);
+        let kex_msg = matches!(kind, 1..=4 | 20..=49);
+        let mut s = self.state.lock().unwrap();
+        while s.in_kex && !kex_msg && !s.closed {
+            s = self.cond.wait(s).unwrap();
+        }
+        if s.closed {
+            return Err(io::ErrorKind::BrokenPipe.into());
+        }
+        let pad = random(32);
+        let pkt = s.dir.seal(payload, &pad);
+        s.stream.write_all(&pkt)
+    }
+
+    /// NEWKEYS, then the new keys from the very next packet (7.3).
+    fn newkeys(&self, cipher: Cipher, reset_seq: bool) -> io::Result<()> {
+        let mut s = self.state.lock().unwrap();
+        let pkt = s.dir.seal(&[transport::MSG_NEWKEYS], &random(32));
+        s.stream.write_all(&pkt)?;
+        s.dir.cipher = cipher;
+        if reset_seq {
+            s.dir.seq = 0;
+        }
+        Ok(())
+    }
+
+    fn set_kex(&self, on: bool) {
+        self.state.lock().unwrap().in_kex = on;
+        self.cond.notify_all();
+    }
+
+    fn close(&self) {
+        let mut s = self.state.lock().unwrap();
+        s.closed = true;
+        let _ = s.stream.shutdown(std::net::Shutdown::Both);
+        self.cond.notify_all();
+    }
+
+    fn disconnect(&self, reason: u32, text: &str) {
+        let mut w = Writer::new(transport::MSG_DISCONNECT);
+        w.u32(reason).text(text).text("");
+        let _ = self.send(&w.0);
+        self.close();
+    }
+}
+
+/// A session channel.
+struct Channel {
+    remote: u32,
+    max_packet: u32,
+    /// What the client still takes (RFC 4254 5.2).
+    window: Mutex<u64>,
+    window_cond: Condvar,
+    /// The process's input: the pty's master or a pipe.
+    stdin: Mutex<Option<std::fs::File>>,
+    pty: Mutex<Option<Pty>>,
+    env: Mutex<Vec<(String, String)>>,
+    pid: Mutex<Option<i32>>,
+    /// Received and not yet given back by WINDOW_ADJUST.
+    consumed: Mutex<u32>,
+    closed: Mutex<bool>,
+}
+
+struct Pty {
+    master: std::fs::File,
+    slave_path: String,
+    term: String,
+}
+
+fn winsize(cols: u32, rows: u32, wpx: u32, hpx: u32) -> [u8; 8] {
+    let mut w = [0u8; 8];
+    w[0..2].copy_from_slice(&(rows as u16).to_ne_bytes());
+    w[2..4].copy_from_slice(&(cols as u16).to_ne_bytes());
+    w[4..6].copy_from_slice(&(wpx as u16).to_ne_bytes());
+    w[6..8].copy_from_slice(&(hpx as u16).to_ne_bytes());
+    w
+}
+
+fn open_pty() -> io::Result<(std::fs::File, String)> {
+    // SAFETY: posix_openpt/grantpt/unlockpt/ptsname_r on a descriptor this function owns; the
+    // name is written into `buf`, at most its length.
+    unsafe {
+        let fd = posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC);
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let f = std::fs::File::from_raw_fd(fd);
+        if grantpt(fd) != 0 || unlockpt(fd) != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let mut buf = [0u8; 64];
+        if ptsname_r(fd, buf.as_mut_ptr(), buf.len()) != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let n = buf.iter().position(|b| *b == 0).unwrap_or(0);
+        Ok((f, String::from_utf8_lossy(&buf[..n]).into_owned()))
+    }
+}
+
+pub struct Config {
+    pub host: HostKey,
+    pub sftp_program: String,
+}
+
+struct Conn {
+    tx: Arc<Tx>,
+    rx: Direction,
+    stream: TcpStream,
+    cfg: Arc<Config>,
+    peer: String,
+    v_c: Vec<u8>,
+    i_s: Vec<u8>,
+    i_c: Vec<u8>,
+    agreed: Option<Agreed>,
+    session_id: Option<[u8; 32]>,
+    /// Set by NEWKEYS from us; the client's NEWKEYS switches `rx`.
+    pending_rx: Option<Cipher>,
+    first_kex_done: bool,
+    skip_guess: bool,
+    user: Option<User>,
+    auth_tries: u32,
+    channels: HashMap<u32, Arc<Channel>>,
+    next_channel: u32,
+}
+
+fn log(peer: &str, s: &str) {
+    eprintln!("phai-ssh {peer}: {s}");
+}
+
+/// Serves one client until it goes.
+pub fn serve(stream: TcpStream, cfg: Arc<Config>) {
+    let peer = stream.peer_addr().map(|a| a.to_string()).unwrap_or_default();
+    let _ = stream.set_nodelay(true);
+    let Ok(wstream) = stream.try_clone() else { return };
+    let tx = Arc::new(Tx { state: Mutex::new(TxState { stream: wstream, dir: Direction::new(), in_kex: false, closed: false }), cond: Condvar::new() });
+    let mut c = Conn {
+        tx,
+        rx: Direction::new(),
+        stream,
+        cfg,
+        peer: peer.clone(),
+        v_c: Vec::new(),
+        i_s: Vec::new(),
+        i_c: Vec::new(),
+        agreed: None,
+        session_id: None,
+        pending_rx: None,
+        first_kex_done: false,
+        skip_guess: false,
+        user: None,
+        auth_tries: 0,
+        channels: HashMap::new(),
+        next_channel: 0,
+    };
+    let r = c.run();
+    if let Err(e) = r {
+        if e.kind() != io::ErrorKind::UnexpectedEof {
+            log(&peer, &format!("closed: {e}"));
+        }
+    }
+    for ch in c.channels.values() {
+        hang_up(ch);
+    }
+    c.tx.close();
+}
+
+fn hang_up(ch: &Channel) {
+    *ch.closed.lock().unwrap() = true;
+    ch.window_cond.notify_all();
+    if let Some(pid) = *ch.pid.lock().unwrap() {
+        // SAFETY: kill(2) to the session's process group (the child called setsid).
+        unsafe { kill(-pid, 1) }; // SIGHUP, as a terminal hanging up
+    }
+}
+
+fn bad(s: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, s.to_string())
+}
+
+impl Conn {
+    fn run(&mut self) -> io::Result<()> {
+        self.stream.set_read_timeout(Some(Duration::from_secs(120)))?;
+        // RFC 4253 4.2: our version, then theirs (lines before it are allowed and skipped).
+        self.tx.state.lock().unwrap().stream.write_all(format!("{VERSION}\r\n").as_bytes())?;
+        let mut line = Vec::new();
+        for _ in 0..50 {
+            line.clear();
+            let mut b = [0u8; 1];
+            while line.len() < 255 {
+                self.stream.read_exact(&mut b)?;
+                if b[0] == b'\n' {
+                    break;
+                }
+                line.push(b[0]);
+            }
+            if line.last() == Some(&b'\r') {
+                line.pop();
+            }
+            if line.starts_with(b"SSH-2.0-") || line.starts_with(b"SSH-1.99-") {
+                break;
+            }
+        }
+        if !line.starts_with(b"SSH-") {
+            return Err(bad("no SSH version line"));
+        }
+        self.v_c = line.clone();
+        self.send_kexinit()?;
+        // Until the first key exchange is over, wait at most 2 minutes for a client;
+        // afterwards a quiet session may stay as long as it likes.
+        loop {
+            let (payload, seq) = self.read_packet()?;
+            if self.first_kex_done {
+                self.stream.set_read_timeout(None)?;
+            }
+            self.handle(&payload, seq)?;
+        }
+    }
+
+    fn read_packet(&mut self) -> io::Result<(Vec<u8>, u32)> {
+        let mut first = [0u8; 4];
+        self.stream.read_exact(&mut first)?;
+        let n = self.rx.rest_len(&first).map_err(|e| bad(&format!("{e:?}")))?;
+        let mut rest = vec![0u8; n];
+        self.stream.read_exact(&mut rest)?;
+        let seq = self.rx.seq;
+        let p = self.rx.open(&first, &rest).map_err(|e| {
+            self.tx.disconnect(2, "packet error");
+            bad(&format!("{e:?}"))
+        })?;
+        if p.is_empty() {
+            return Err(bad("empty packet"));
+        }
+        Ok((p, seq))
+    }
+
+    fn send_kexinit(&mut self) -> io::Result<()> {
+        let cookie: [u8; 16] = random(16).try_into().unwrap();
+        self.i_s = KexInit::ours(&cookie, true);
+        self.tx.set_kex(true);
+        self.tx.send(&self.i_s.clone())
+    }
+
+    fn handle(&mut self, p: &[u8], seq: u32) -> io::Result<()> {
+        let kind = p[0];
+        let strict = self.agreed.as_ref().is_some_and(|a| a.strict);
+        // Strict KEX: during the first exchange nothing but its own messages (Terrapin).
+        if !self.first_kex_done
+            && !matches!(kind, transport::MSG_KEXINIT | transport::MSG_KEX_ECDH_INIT | transport::MSG_NEWKEYS)
+            && (strict || (kind != transport::MSG_IGNORE && kind != transport::MSG_DEBUG))
+        {
+            self.tx.disconnect(3, "unexpected message during key exchange");
+            return Err(bad("unexpected message during key exchange"));
+        }
+        match kind {
+            transport::MSG_DISCONNECT => Err(io::ErrorKind::UnexpectedEof.into()),
+            transport::MSG_IGNORE | transport::MSG_DEBUG | transport::MSG_UNIMPLEMENTED => Ok(()),
+            transport::MSG_KEXINIT => self.on_kexinit(p),
+            transport::MSG_KEX_ECDH_INIT => self.on_ecdh(p),
+            transport::MSG_NEWKEYS => self.on_newkeys(),
+            transport::MSG_SERVICE_REQUEST => {
+                let mut r = Reader::new(&p[1..]);
+                let svc = r.text().map_err(|_| bad("service"))?;
+                if svc != "ssh-userauth" {
+                    self.tx.disconnect(7, "service not available");
+                    return Err(bad("service"));
+                }
+                let mut w = Writer::new(transport::MSG_SERVICE_ACCEPT);
+                w.text(&svc);
+                self.tx.send(&w.0)
+            }
+            USERAUTH_REQUEST => self.on_userauth(p),
+            _ if self.user.is_none() => {
+                self.tx.disconnect(2, "not authenticated");
+                Err(bad("message before authentication"))
+            }
+            GLOBAL_REQUEST => {
+                let mut r = Reader::new(&p[1..]);
+                let _name = r.text();
+                if r.boolean().unwrap_or(false) {
+                    self.tx.send(&[REQUEST_FAILURE])?;
+                }
+                Ok(())
+            }
+            CHANNEL_OPEN => self.on_channel_open(p),
+            CHANNEL_REQUEST => self.on_channel_request(p),
+            CHANNEL_DATA => self.on_channel_data(p),
+            CHANNEL_WINDOW_ADJUST => {
+                let mut r = Reader::new(&p[1..]);
+                let (id, n) = (r.u32().map_err(|_| bad("adjust"))?, r.u32().map_err(|_| bad("adjust"))?);
+                if let Some(ch) = self.channels.get(&id) {
+                    let mut w = ch.window.lock().unwrap();
+                    *w = (*w + n as u64).min(u32::MAX as u64);
+                    ch.window_cond.notify_all();
+                }
+                Ok(())
+            }
+            CHANNEL_EOF => {
+                let id = Reader::new(&p[1..]).u32().map_err(|_| bad("eof"))?;
+                if let Some(ch) = self.channels.get(&id) {
+                    // the process sees end of input (with a pty, the terminal stays: as sshd)
+                    if ch.pty.lock().unwrap().is_none() {
+                        ch.stdin.lock().unwrap().take();
+                    }
+                }
+                Ok(())
+            }
+            CHANNEL_CLOSE => {
+                let id = Reader::new(&p[1..]).u32().map_err(|_| bad("close"))?;
+                if let Some(ch) = self.channels.remove(&id) {
+                    let already = *ch.closed.lock().unwrap();
+                    hang_up(&ch);
+                    if !already {
+                        let mut w = Writer::new(CHANNEL_CLOSE);
+                        w.u32(ch.remote);
+                        let _ = self.tx.send(&w.0);
+                    }
+                }
+                Ok(())
+            }
+            CHANNEL_EXTENDED_DATA | CHANNEL_SUCCESS | CHANNEL_FAILURE => Ok(()),
+            _ => {
+                let mut w = Writer::new(transport::MSG_UNIMPLEMENTED);
+                w.u32(seq);
+                self.tx.send(&w.0)
+            }
+        }
+    }
+
+    fn on_kexinit(&mut self, p: &[u8]) -> io::Result<()> {
+        let k = KexInit::parse(p).ok_or_else(|| bad("KEXINIT"))?;
+        let Some(a) = transport::agree(&k) else {
+            self.tx.disconnect(3, "no matching algorithms");
+            return Err(bad("no matching algorithms"));
+        };
+        if self.first_kex_done {
+            // A rekey the client started: our KEXINIT goes now (we had none in flight).
+            if !self.tx.state.lock().unwrap().in_kex {
+                self.send_kexinit()?;
+            }
+            // strict-ness and ext-info belong to the first exchange
+            let first = self.agreed.as_ref().unwrap();
+            self.agreed = Some(Agreed { strict: first.strict, ext_info: false, ..a });
+        } else {
+            self.agreed = Some(a);
+        }
+        self.skip_guess = self.agreed.as_ref().unwrap().ignore_guess;
+        self.i_c = p.to_vec();
+        Ok(())
+    }
+
+    fn on_ecdh(&mut self, p: &[u8]) -> io::Result<()> {
+        if self.skip_guess {
+            self.skip_guess = false;
+            return Ok(());
+        }
+        let a = self.agreed.clone().ok_or_else(|| bad("ECDH before KEXINIT"))?;
+        let q_c = Reader::new(&p[1..]).string().map_err(|_| bad("ECDH"))?.to_vec();
+        let private: [u8; 32] = random(32).try_into().unwrap();
+        let Some((q_s, shared)) = transport::ecdh(&q_c, &private) else {
+            self.tx.disconnect(3, "bad key exchange value");
+            return Err(bad("bad Q_C"));
+        };
+        let k_s = self.cfg.host.blob();
+        let h = transport::exchange_hash(&self.v_c, VERSION.as_bytes(), &self.i_c, &self.i_s, &k_s, &q_c, &q_s, &shared);
+        let sid = *self.session_id.get_or_insert(h);
+        let mut w = Writer::new(transport::MSG_KEX_ECDH_REPLY);
+        w.string(&k_s).string(&q_s).string(&self.cfg.host.sign(&h));
+        self.tx.send(&w.0)?;
+        let (klen_cs, ivlen_cs) = Cipher::sizes(&a.cipher_cs);
+        let (klen_sc, ivlen_sc) = Cipher::sizes(&a.cipher_sc);
+        let iv_cs = transport::derive(&shared, &h, b'A', &sid, ivlen_cs.max(1));
+        let iv_sc = transport::derive(&shared, &h, b'B', &sid, ivlen_sc.max(1));
+        let key_cs = transport::derive(&shared, &h, b'C', &sid, klen_cs);
+        let key_sc = transport::derive(&shared, &h, b'D', &sid, klen_sc);
+        self.pending_rx = Some(Cipher::new(&a.cipher_cs, &key_cs, &iv_cs));
+        // strict KEX: sequence numbers start again at every NEWKEYS, for the whole connection
+        self.tx.newkeys(Cipher::new(&a.cipher_sc, &key_sc, &iv_sc), a.strict)
+    }
+
+    fn on_newkeys(&mut self) -> io::Result<()> {
+        let c = self.pending_rx.take().ok_or_else(|| bad("NEWKEYS before the exchange"))?;
+        let a = self.agreed.clone().unwrap();
+        self.rx.cipher = c;
+        if a.strict {
+            self.rx.seq = 0;
+        }
+        let first = !self.first_kex_done;
+        self.first_kex_done = true;
+        self.tx.set_kex(false);
+        if first && a.ext_info {
+            // RFC 8308 3.1: which signature algorithms we take for publickey
+            let mut w = Writer::new(transport::MSG_EXT_INFO);
+            w.u32(1).text("server-sig-algs").text("ssh-ed25519,rsa-sha2-256,rsa-sha2-512");
+            self.tx.send(&w.0)?;
+        }
+        Ok(())
+    }
+
+    fn fail_auth(&mut self, methods: &[&str]) -> io::Result<()> {
+        let mut w = Writer::new(USERAUTH_FAILURE);
+        w.name_list(methods).boolean(false);
+        self.tx.send(&w.0)
+    }
+
+    fn on_userauth(&mut self, p: &[u8]) -> io::Result<()> {
+        if self.user.is_some() {
+            return Ok(()); // RFC 4252 5.1: later requests are ignored
+        }
+        let mut r = Reader::new(&p[1..]);
+        let e = |_| bad("userauth");
+        let name = r.text().map_err(e)?;
+        let service = r.text().map_err(e)?;
+        let method = r.text().map_err(e)?;
+        if service != "ssh-connection" {
+            self.tx.disconnect(7, "service not available");
+            return Err(bad("service"));
+        }
+        let policy = auth::policy(&std::fs::read_to_string("/etc/ssh/sshd_config").unwrap_or_default());
+        let passwd = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
+        let shadow = std::fs::read_to_string("/etc/shadow").unwrap_or_default();
+        let user = auth::find_user(&passwd, &name);
+        let hash = shadow_hash_or_locked(&shadow, &name);
+        let methods = match (&user, &hash) {
+            (Some(u), Some(h)) if !auth::locked(h) => policy.methods(u),
+            _ => vec!["publickey", "password"], // the same answer for no such user: no hint
+        };
+        let real = user.is_some() && hash.as_deref().is_some_and(|h| !auth::locked(h));
+        match method.as_str() {
+            "publickey" if methods.contains(&"publickey") && real => {
+                let u = user.unwrap();
+                let has_sig = r.boolean().map_err(e)?;
+                let alg = r.text().map_err(e)?;
+                let blob = r.string().map_err(e)?.to_vec();
+                let file = format!("{}/{}", u.home, policy.authorized_keys.replace("%h", &u.home).replace("%u", &u.name).trim_start_matches(&format!("{}/", u.home)));
+                let file = if policy.authorized_keys.starts_with('/') { policy.authorized_keys.replace("%u", &u.name) } else { file };
+                let keys = authorized_keys(&std::fs::read_to_string(&file).unwrap_or_default());
+                let Some(key) = UserKey::from_blob(&blob).filter(|k| keys.contains(k)) else {
+                    return self.fail_auth(&methods);
+                };
+                if !has_sig {
+                    let mut w = Writer::new(USERAUTH_PK_OK);
+                    w.text(&alg).string(&blob);
+                    return self.tx.send(&w.0);
+                }
+                let sig = r.string().map_err(e)?;
+                let msg = auth::signed_data(&self.session_id.unwrap(), &name, &service, &alg, &blob);
+                if key.verify(&alg, &msg, sig) {
+                    log(&self.peer, &format!("accepted publickey ({alg}) for {name}"));
+                    self.user = Some(u);
+                    return self.tx.send(&[USERAUTH_SUCCESS]);
+                }
+                self.count_failure(&name, &method)?;
+                self.fail_auth(&methods)
+            }
+            "password" if methods.contains(&"password") => {
+                let _change = r.boolean().map_err(e)?;
+                let pw = r.string().map_err(e)?;
+                let ok = real && hash.as_deref().is_some_and(|h| h.starts_with("$6$") && phai_crypto::shacrypt::verify(pw, h));
+                if ok {
+                    log(&self.peer, &format!("accepted password for {name}"));
+                    self.user = user;
+                    return self.tx.send(&[USERAUTH_SUCCESS]);
+                }
+                std::thread::sleep(Duration::from_secs(2)); // slows a guesser down
+                self.count_failure(&name, &method)?;
+                self.fail_auth(&methods)
+            }
+            "none" => self.fail_auth(&methods),
+            _ => {
+                self.count_failure(&name, &method)?;
+                self.fail_auth(&methods)
+            }
+        }
+    }
+
+    fn count_failure(&mut self, name: &str, method: &str) -> io::Result<()> {
+        self.auth_tries += 1;
+        log(&self.peer, &format!("failed {method} for {name}"));
+        if self.auth_tries >= MAX_AUTH_TRIES {
+            self.tx.disconnect(14, "too many authentication failures");
+            return Err(bad("too many authentication failures"));
+        }
+        Ok(())
+    }
+
+    fn on_channel_open(&mut self, p: &[u8]) -> io::Result<()> {
+        let mut r = Reader::new(&p[1..]);
+        let e = |_| bad("channel open");
+        let kind = r.text().map_err(e)?;
+        let remote = r.u32().map_err(e)?;
+        let window = r.u32().map_err(e)?;
+        let max_packet = r.u32().map_err(e)?;
+        if kind != "session" || self.channels.len() >= 10 {
+            // forwarding is off, as Alpine's sshd_config has it (AllowTcpForwarding no)
+            let mut w = Writer::new(CHANNEL_OPEN_FAILURE);
+            w.u32(remote).u32(1).text("administratively prohibited").text("");
+            return self.tx.send(&w.0);
+        }
+        let id = self.next_channel;
+        self.next_channel += 1;
+        self.channels.insert(
+            id,
+            Arc::new(Channel {
+                remote,
+                max_packet: max_packet.clamp(1024, MAX_PACKET_OUT),
+                window: Mutex::new(window as u64),
+                window_cond: Condvar::new(),
+                stdin: Mutex::new(None),
+                pty: Mutex::new(None),
+                env: Mutex::new(Vec::new()),
+                pid: Mutex::new(None),
+                consumed: Mutex::new(0),
+                closed: Mutex::new(false),
+            }),
+        );
+        let mut w = Writer::new(CHANNEL_OPEN_CONFIRMATION);
+        w.u32(remote).u32(id).u32(WINDOW).u32(MAX_PACKET_OUT);
+        self.tx.send(&w.0)
+    }
+
+    fn on_channel_request(&mut self, p: &[u8]) -> io::Result<()> {
+        let mut r = Reader::new(&p[1..]);
+        let e = |_| bad("channel request");
+        let id = r.u32().map_err(e)?;
+        let req = r.text().map_err(e)?;
+        let want = r.boolean().map_err(e)?;
+        let Some(ch) = self.channels.get(&id).cloned() else { return Ok(()) };
+        let ok = match req.as_str() {
+            "pty-req" => {
+                let term = r.text().map_err(e)?;
+                let (cols, rows, wpx, hpx) = (r.u32().map_err(e)?, r.u32().map_err(e)?, r.u32().map_err(e)?, r.u32().map_err(e)?);
+                match open_pty() {
+                    Ok((master, slave_path)) => {
+                        let ws = winsize(cols, rows, wpx, hpx);
+                        // SAFETY: TIOCSWINSZ reads a struct winsize (8 bytes) from `ws`.
+                        unsafe { ioctl(master.as_raw_fd(), TIOCSWINSZ, ws.as_ptr()) };
+                        *ch.pty.lock().unwrap() = Some(Pty { master, slave_path, term });
+                        true
+                    }
+                    Err(_) => false,
+                }
+            }
+            "window-change" => {
+                let (cols, rows, wpx, hpx) = (r.u32().map_err(e)?, r.u32().map_err(e)?, r.u32().map_err(e)?, r.u32().map_err(e)?);
+                if let Some(pty) = ch.pty.lock().unwrap().as_ref() {
+                    let ws = winsize(cols, rows, wpx, hpx);
+                    // SAFETY: as above.
+                    unsafe { ioctl(pty.master.as_raw_fd(), TIOCSWINSZ, ws.as_ptr()) };
+                }
+                return Ok(()); // no reply (RFC 4254 6.7)
+            }
+            "env" => {
+                let (k, v) = (r.text().map_err(e)?, r.text().map_err(e)?);
+                // only the language, as sshd's usual AcceptEnv LANG LC_*
+                let ok = k == "LANG" || k.starts_with("LC_");
+                if ok {
+                    ch.env.lock().unwrap().push((k, v));
+                }
+                ok
+            }
+            "shell" | "exec" | "subsystem" if ch.pid.lock().unwrap().is_none() => {
+                let arg = if req == "shell" { None } else { Some(r.text().map_err(e)?) };
+                let command = match (req.as_str(), arg) {
+                    ("subsystem", Some(s)) if s == "sftp" => Some(Start::Sftp),
+                    ("subsystem", _) => None,
+                    ("exec", Some(c)) => Some(Start::Exec(c)),
+                    _ => Some(Start::Shell),
+                };
+                match command {
+                    Some(cmd) => match self.start(&ch, cmd) {
+                        Ok(()) => true,
+                        Err(err) => {
+                            log(&self.peer, &format!("starting: {err}"));
+                            false
+                        }
+                    },
+                    None => false,
+                }
+            }
+            _ => false,
+        };
+        if want {
+            let mut w = Writer::new(if ok { CHANNEL_SUCCESS } else { CHANNEL_FAILURE });
+            w.u32(ch.remote);
+            self.tx.send(&w.0)?;
+        }
+        Ok(())
+    }
+
+    fn on_channel_data(&mut self, p: &[u8]) -> io::Result<()> {
+        let mut r = Reader::new(&p[1..]);
+        let id = r.u32().map_err(|_| bad("data"))?;
+        let data = r.string().map_err(|_| bad("data"))?;
+        let Some(ch) = self.channels.get(&id).cloned() else { return Ok(()) };
+        if let Some(f) = ch.stdin.lock().unwrap().as_mut() {
+            let _ = f.write_all(data);
+        }
+        let mut c = ch.consumed.lock().unwrap();
+        *c += data.len() as u32;
+        if *c >= WINDOW / 2 {
+            let mut w = Writer::new(CHANNEL_WINDOW_ADJUST);
+            w.u32(ch.remote).u32(*c);
+            *c = 0;
+            drop(c);
+            self.tx.send(&w.0)?;
+        }
+        Ok(())
+    }
+
+    fn start(&mut self, ch: &Arc<Channel>, what: Start) -> io::Result<()> {
+        use std::os::unix::process::CommandExt;
+        use std::process::{Command, Stdio};
+        let u = self.user.clone().unwrap();
+        let mut cmd = match &what {
+            Start::Shell => {
+                let mut c = Command::new(&u.shell);
+                let base = u.shell.rsplit('/').next().unwrap_or("sh");
+                c.arg0(format!("-{base}")); // a login shell
+                c
+            }
+            Start::Exec(s) => {
+                let mut c = Command::new(&u.shell);
+                c.arg("-c").arg(s);
+                c
+            }
+            Start::Sftp => Command::new(&self.cfg.sftp_program),
+        };
+        if matches!(what, Start::Sftp) {
+            cmd.arg("--sftp");
+        }
+        cmd.env_clear()
+            .env("HOME", &u.home)
+            .env("USER", &u.name)
+            .env("LOGNAME", &u.name)
+            .env("SHELL", &u.shell)
+            .env("PATH", if u.uid == 0 { "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" } else { "/usr/local/bin:/usr/bin:/bin" })
+            .env("SSH_CONNECTION", &self.peer)
+            .current_dir(if std::path::Path::new(&u.home).is_dir() { u.home.clone() } else { "/".into() });
+        for (k, v) in ch.env.lock().unwrap().iter() {
+            cmd.env(k, v);
+        }
+        let pty = ch.pty.lock().unwrap().as_ref().map(|p| (p.slave_path.clone(), p.term.clone(), p.master.try_clone()));
+        let name_c = std::ffi::CString::new(u.name.clone()).map_err(|_| bad("user name"))?;
+        let (uid, gid) = (u.uid, u.gid);
+        let use_pty = pty.is_some() && !matches!(what, Start::Sftp);
+        if use_pty {
+            let (slave_path, term, _) = pty.as_ref().unwrap();
+            cmd.env("TERM", term);
+            let slave = std::fs::OpenOptions::new().read(true).write(true).open(slave_path)?;
+            cmd.stdin(Stdio::from(slave.try_clone()?)).stdout(Stdio::from(slave.try_clone()?)).stderr(Stdio::from(slave));
+        } else {
+            cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        }
+        // SAFETY: only async-signal-safe calls between fork and exec: setsid, ioctl on fd 0,
+        // initgroups/setgid/setuid to become the user (in that order, so the user cannot keep root).
+        unsafe {
+            cmd.pre_exec(move || {
+                setsid();
+                if use_pty {
+                    ioctl(0, TIOCSCTTY, std::ptr::null());
+                }
+                if uid != 0 && (initgroups(name_c.as_ptr() as *const u8, gid) != 0 || setgid(gid) != 0 || setuid(uid) != 0) {
+                    return Err(io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        let mut child = cmd.spawn()?;
+        *ch.pid.lock().unwrap() = Some(child.id() as i32);
+        let mut pumps = Vec::new();
+        if use_pty {
+            let master = pty.unwrap().2?;
+            *ch.stdin.lock().unwrap() = Some(master.try_clone()?);
+            pumps.push(pump(self.tx.clone(), ch.clone(), master, None));
+        } else {
+            *ch.stdin.lock().unwrap() = child.stdin.take().map(|s| std::fs::File::from(std::os::fd::OwnedFd::from(s)));
+            if let Some(o) = child.stdout.take() {
+                pumps.push(pump(self.tx.clone(), ch.clone(), std::fs::File::from(std::os::fd::OwnedFd::from(o)), None));
+            }
+            if let Some(e) = child.stderr.take() {
+                pumps.push(pump(self.tx.clone(), ch.clone(), std::fs::File::from(std::os::fd::OwnedFd::from(e)), Some(1)));
+            }
+        }
+        let tx = self.tx.clone();
+        let ch = ch.clone();
+        std::thread::spawn(move || {
+            let status = child.wait();
+            // with a pty, the master reads EIO once nothing holds the slave; give it a moment
+            for p in pumps {
+                let _ = p.join();
+            }
+            if *ch.closed.lock().unwrap() {
+                return;
+            }
+            use std::os::unix::process::ExitStatusExt;
+            let mut w = Writer::new(CHANNEL_REQUEST);
+            match status {
+                Ok(s) if s.signal().is_some() => {
+                    let sig = match s.signal().unwrap() {
+                        1 => "HUP",
+                        2 => "INT",
+                        9 => "KILL",
+                        15 => "TERM",
+                        11 => "SEGV",
+                        _ => "USR1",
+                    };
+                    w.u32(ch.remote).text("exit-signal").boolean(false).text(sig).boolean(false).text("").text("");
+                }
+                Ok(s) => {
+                    w.u32(ch.remote).text("exit-status").boolean(false).u32(s.code().unwrap_or(255) as u32);
+                }
+                Err(_) => {
+                    w.u32(ch.remote).text("exit-status").boolean(false).u32(255);
+                }
+            }
+            let _ = tx.send(&w.0);
+            let mut eof = Writer::new(CHANNEL_EOF);
+            eof.u32(ch.remote);
+            let _ = tx.send(&eof.0);
+            *ch.closed.lock().unwrap() = true;
+            let mut close = Writer::new(CHANNEL_CLOSE);
+            close.u32(ch.remote);
+            let _ = tx.send(&close.0);
+        });
+        Ok(())
+    }
+}
+
+enum Start {
+    Shell,
+    Exec(String),
+    Sftp,
+}
+
+/// Copies what the process writes to the client, within the client's window.
+fn pump(tx: Arc<Tx>, ch: Arc<Channel>, mut from: std::fs::File, ext: Option<u32>) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        let mut buf = vec![0u8; ch.max_packet as usize];
+        loop {
+            let n = match from.read(&mut buf) {
+                Ok(0) | Err(_) => break, // end, or EIO from a pty whose process has gone
+                Ok(n) => n,
+            };
+            let mut off = 0;
+            while off < n {
+                let take = {
+                    let mut w = ch.window.lock().unwrap();
+                    while *w == 0 && !*ch.closed.lock().unwrap() {
+                        w = ch.window_cond.wait(w).unwrap();
+                    }
+                    if *ch.closed.lock().unwrap() {
+                        return;
+                    }
+                    let take = (n - off).min(*w as usize);
+                    *w -= take as u64;
+                    take
+                };
+                let mut m = Writer::new(if ext.is_some() { CHANNEL_EXTENDED_DATA } else { CHANNEL_DATA });
+                m.u32(ch.remote);
+                if let Some(t) = ext {
+                    m.u32(t);
+                }
+                m.string(&buf[off..off + take]);
+                if tx.send(&m.0).is_err() {
+                    return;
+                }
+                off += take;
+            }
+        }
+    })
+}
+
+fn shadow_hash_or_locked(shadow: &str, name: &str) -> Option<String> {
+    auth::shadow_hash(shadow, name)
+}

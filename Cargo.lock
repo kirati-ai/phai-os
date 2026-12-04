@@ -181,6 +181,13 @@ name = "phai-qr"
 version = "0.1.0"
 
 [[package]]
+name = "phai-ssh"
+version = "0.1.0"
+dependencies = [
+ "phai-crypto",
+]
+
+[[package]]
 name = "phai-surface"
 version = "0.2.21"
 

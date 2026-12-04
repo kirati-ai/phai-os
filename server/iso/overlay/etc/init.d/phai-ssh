@@ -1,0 +1,23 @@
+#!/sbin/openrc-run
+# phai-ssh: Phai's SSH server, to take sshd's place (docs/blueprint.md 2.8, ร6). It reads the
+# same host key (/etc/ssh/ssh_host_ed25519_key) and the same sshd_config settings
+# (PermitRootLogin, PasswordAuthentication, AuthorizedKeysFile), so clients see no change.
+#
+# Not on by default: ร6 is done only once someone outside has read its code (the blueprint's
+# done-when line). To switch:  rc-update del sshd; rc-service sshd stop
+#                              rc-update add phai-ssh; rc-service phai-ssh start
+
+name="phai-ssh"
+description="Phai's SSH server"
+supervisor=supervise-daemon
+command=/usr/local/bin/phai-ssh
+respawn_delay=2
+respawn_max=0
+output_log=/var/log/phai-ssh.log
+error_log=/var/log/phai-ssh.log
+
+depend() {
+	need net
+	after phai-fw firewall
+	provide ssh-server
+}
