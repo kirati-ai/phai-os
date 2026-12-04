@@ -30,37 +30,62 @@ pub static FORM: Form = Form {
     ],
 };
 
-/// What its controls do: the method each click calls. Each does nothing until the program says.
+/// What its controls do: the method each click calls, given the control clicked (as WinForms'
+/// sender: buttons may share a method). Each does nothing until the program says.
 pub trait ServerManagerEvents {
-    fn page_overview(&mut self) {}
-    fn page_perf(&mut self) {}
-    fn page_services(&mut self) {}
-    fn page_network(&mut self) {}
-    fn page_name_time(&mut self) {}
-    fn page_users(&mut self) {}
-    fn page_backup(&mut self) {}
-    fn page_update(&mut self) {}
-    fn page_power(&mut self) {}
-    fn backup_now(&mut self) {}
-    fn restart(&mut self) {}
-    fn shutdown(&mut self) {}
+    fn page_overview(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn page_perf(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn page_services(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn page_network(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn page_name_time(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn page_users(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn page_backup(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn page_update(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn page_power(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn backup_now(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn restart(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn shutdown(&mut self, sender: &Control) {
+        let _ = sender;
+    }
 }
 
 /// Calls the method of the control clicked (from `FORM.hit`).
 pub fn clicked<E: ServerManagerEvents + ?Sized>(events: &mut E, c: &Control) {
     match c.on_click {
-        "page_overview" => events.page_overview(),
-        "page_perf" => events.page_perf(),
-        "page_services" => events.page_services(),
-        "page_network" => events.page_network(),
-        "page_name_time" => events.page_name_time(),
-        "page_users" => events.page_users(),
-        "page_backup" => events.page_backup(),
-        "page_update" => events.page_update(),
-        "page_power" => events.page_power(),
-        "backup_now" => events.backup_now(),
-        "restart" => events.restart(),
-        "shutdown" => events.shutdown(),
+        "page_overview" => events.page_overview(c),
+        "page_perf" => events.page_perf(c),
+        "page_services" => events.page_services(c),
+        "page_network" => events.page_network(c),
+        "page_name_time" => events.page_name_time(c),
+        "page_users" => events.page_users(c),
+        "page_backup" => events.page_backup(c),
+        "page_update" => events.page_update(c),
+        "page_power" => events.page_power(c),
+        "backup_now" => events.backup_now(c),
+        "restart" => events.restart(c),
+        "shutdown" => events.shutdown(c),
         _ => {}
     }
 }

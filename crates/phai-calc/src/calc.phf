@@ -1,0 +1,186 @@
+# เครื่องคิดเลข (phai-calc): a form for Phai OS, designed in Phai Studio; Studio writes calc_ui.rs.
+format = 1
+
+[form]
+name = "Calc"
+title = "เครื่องคิดเลข"
+size = [320, 458]
+platform = "phai"
+
+[[control]]
+kind = "label"
+id = "expr"
+class = "dim right"
+bounds = [16, 14, 288, 26]
+anchor = "left top right"
+
+[[control]]
+kind = "label"
+id = "display"
+text = "0"
+class = "right"
+font_size = 30
+bold = true
+bounds = [16, 42, 288, 60]
+anchor = "left top right"
+
+[[control]]
+kind = "button"
+id = "clear"
+text = "C"
+font_size = 16
+bounds = [16, 120, 66, 58]
+on_click = "clear"
+
+[[control]]
+kind = "button"
+id = "back"
+image = "back"
+font_size = 16
+bounds = [90, 120, 66, 58]
+on_click = "back"
+
+[[control]]
+kind = "button"
+id = "percent"
+text = "%"
+font_size = 16
+bounds = [164, 120, 66, 58]
+on_click = "percent"
+
+[[control]]
+kind = "button"
+id = "divide"
+text = "÷"
+font_size = 16
+bounds = [238, 120, 66, 58]
+on_click = "op"
+
+[[control]]
+kind = "button"
+id = "d7"
+text = "7"
+font_size = 16
+bounds = [16, 186, 66, 58]
+on_click = "digit"
+
+[[control]]
+kind = "button"
+id = "d8"
+text = "8"
+font_size = 16
+bounds = [90, 186, 66, 58]
+on_click = "digit"
+
+[[control]]
+kind = "button"
+id = "d9"
+text = "9"
+font_size = 16
+bounds = [164, 186, 66, 58]
+on_click = "digit"
+
+[[control]]
+kind = "button"
+id = "times"
+text = "×"
+font_size = 16
+bounds = [238, 186, 66, 58]
+on_click = "op"
+
+[[control]]
+kind = "button"
+id = "d4"
+text = "4"
+font_size = 16
+bounds = [16, 252, 66, 58]
+on_click = "digit"
+
+[[control]]
+kind = "button"
+id = "d5"
+text = "5"
+font_size = 16
+bounds = [90, 252, 66, 58]
+on_click = "digit"
+
+[[control]]
+kind = "button"
+id = "d6"
+text = "6"
+font_size = 16
+bounds = [164, 252, 66, 58]
+on_click = "digit"
+
+[[control]]
+kind = "button"
+id = "minus"
+text = "−"
+font_size = 16
+bounds = [238, 252, 66, 58]
+on_click = "op"
+
+[[control]]
+kind = "button"
+id = "d1"
+text = "1"
+font_size = 16
+bounds = [16, 318, 66, 58]
+on_click = "digit"
+
+[[control]]
+kind = "button"
+id = "d2"
+text = "2"
+font_size = 16
+bounds = [90, 318, 66, 58]
+on_click = "digit"
+
+[[control]]
+kind = "button"
+id = "d3"
+text = "3"
+font_size = 16
+bounds = [164, 318, 66, 58]
+on_click = "digit"
+
+[[control]]
+kind = "button"
+id = "plus"
+text = "+"
+font_size = 16
+bounds = [238, 318, 66, 58]
+on_click = "op"
+
+[[control]]
+kind = "button"
+id = "negate"
+text = "±"
+font_size = 16
+bounds = [16, 384, 66, 58]
+on_click = "negate"
+
+[[control]]
+kind = "button"
+id = "d0"
+text = "0"
+font_size = 16
+bounds = [90, 384, 66, 58]
+on_click = "digit"
+
+[[control]]
+kind = "button"
+id = "point"
+text = "."
+font_size = 16
+bounds = [164, 384, 66, 58]
+on_click = "point"
+
+[[control]]
+kind = "button"
+id = "equals"
+text = "="
+class = "primary"
+font_size = 16
+bounds = [238, 384, 66, 58]
+on_click = "equals"

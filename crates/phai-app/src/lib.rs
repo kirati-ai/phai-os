@@ -1,0 +1,400 @@
+//! phai-app: a program whose screens are Phai Studio forms (`platform = "phai"`) runs on Phai
+//! Desktop as a window of its own.
+//!
+//! The program says what its form is, what each click does and what it draws in its own areas
+//! ([`Program`]); phai-app does the rest: a Wayland client (phai-wayland's wire, xdg-shell, a
+//! wl_shm buffer in a file under `$XDG_RUNTIME_DIR`), the form laid out and drawn in water-drop
+//! glass with phai-surface through phai-display's canvas (Thai shaped by phai-font, Phai's icons),
+//! the springs under the pointer, and keys typed through phai-input's layouts (Kedmanee when the
+//! desktop is in Thai). This is the first part of "phai-ui on Phai Desktop" (blueprint 8.3): what
+//! Studio designs runs here unchanged.
+
+use phai_display::canvas::{Canvas, Rect as CRect};
+use phai_display::shell::{Look, Surface};
+use phai_surface::{rgba, Control, Form, Live, Painter, Rect, Springs};
+
+#[cfg(unix)]
+pub mod wl;
+
+/// A key the program is told of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Key {
+    Char(char),
+    Enter,
+    Backspace,
+    Delete,
+    Escape,
+    Tab,
+    Left,
+    Right,
+    Up,
+    Down,
+    Home,
+    End,
+}
+
+/// The key an evdev code means, with Shift and the desktop's language (`group` 1: Thai Kedmanee).
+pub fn key_of(code: u16, shift: bool, group: u32) -> Option<Key> {
+    use phai_input as i;
+    Some(match code {
+        28 | 96 => Key::Enter,
+        14 => Key::Backspace,
+        i::KEY_DELETE => Key::Delete,
+        1 => Key::Escape,
+        15 => Key::Tab,
+        105 => Key::Left,
+        106 => Key::Right,
+        103 => Key::Up,
+        i::KEY_DOWN => Key::Down,
+        i::KEY_HOME => Key::Home,
+        i::KEY_END => Key::End,
+        _ => {
+            // the number pad types its digits in either language
+            let pad = match code {
+                71 => '7',
+                72 => '8',
+                73 => '9',
+                75 => '4',
+                76 => '5',
+                77 => '6',
+                79 => '1',
+                80 => '2',
+                81 => '3',
+                82 => '0',
+                83 => '.',
+                78 => '+',
+                74 => '-',
+                55 => '*',
+                98 => '/',
+                _ => '\0',
+            };
+            if pad != '\0' {
+                return Some(Key::Char(pad));
+            }
+            let layout = if group == 1 { &i::KEDMANEE } else { &i::US };
+            Key::Char(layout.char(code, shift)?)
+        }
+    })
+}
+
+/// A program: its form (from Studio), what changes as it is used, what a click and a key do, and
+/// what it draws itself in its form's own areas.
+pub trait Program {
+    /// The form shown now (`FORM` from its `_ui.rs`).
+    fn form(&self) -> &Form<'static>;
+    /// What changes as it is used (words, values, checked, hidden).
+    fn live(&self) -> &Live;
+    /// A button was clicked: call the form's `clicked` with it.
+    fn clicked(&mut self, c: &Control<'static>);
+    /// A key was typed.
+    fn key(&mut self, _k: Key) {}
+    /// Draws what the program draws itself (a panel's contents), after the form; `area` is the
+    /// whole window.
+    fn paint(&mut self, _p: &mut dyn Painter, _area: Rect) {}
+    /// Whether it is moving and wants to be drawn again soon (a caret, a progress).
+    fn busy(&self) -> bool {
+        false
+    }
+}
+
+/// The window's inside: dark green glass, a little lighter at the top.
+pub fn background(c: &mut Canvas) {
+    let h = c.h.max(1) as f32;
+    for y in 0..c.h as i32 {
+        let t = y as f32 / h;
+        c.fill(CRect::new(0, y, c.w as i32, 1), rgba((14.0 - 6.0 * t) as u8, (34.0 - 12.0 * t) as u8, (24.0 - 9.0 * t) as u8, 255));
+    }
+}
+
+/// The program's window drawn into `c` (its size is the window's): background, form, its own
+/// drawing.
+pub fn render(c: &mut Canvas, look: &mut Look, prog: &mut dyn Program, springs: Option<&Springs>) {
+    background(c);
+    let area = Rect::new(0, 0, c.w as i32, c.h as i32);
+    let form = *prog.form();
+    let live = prog.live().clone();
+    let mut s = Surface { c, look };
+    phai_surface::draw(&mut s, &form, area, &live, springs);
+    prog.paint(&mut s, area);
+}
+
+#[cfg(unix)]
+mod run_unix {
+    use super::*;
+    use crate::wl::{Event, Wl};
+    use phai_wayland::Arg;
+    use std::io;
+    use std::os::unix::fs::FileExt;
+    use std::os::unix::io::AsRawFd;
+    use std::time::{Duration, Instant};
+
+    struct Buffers {
+        file: std::fs::File,
+        pool: u32,
+        size: usize,
+        ids: [u32; 2],
+        busy: [bool; 2],
+        w: i32,
+        h: i32,
+    }
+
+    fn buffers(wl: &mut Wl, shm: u32, w: i32, h: i32) -> io::Result<Buffers> {
+        let size = (w * h * 4) as usize * 2;
+        let dir = std::env::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir);
+        let path = dir.join(format!("phai-app-{}-{}", std::process::id(), w * 10_000 + h));
+        let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(true).open(&path)?;
+        file.set_len(size as u64)?;
+        let _ = std::fs::remove_file(&path);
+        let pool = wl.new_id("wl_shm_pool");
+        wl.call(shm, "create_pool", vec![Arg::NewId(pool), Arg::Fd, Arg::Int(size as i32)], &[file.as_raw_fd()])?;
+        let mut ids = [0; 2];
+        for (k, id) in ids.iter_mut().enumerate() {
+            *id = wl.new_id("wl_buffer");
+            // XRGB8888 (1): phai-display's canvas keeps 0x00RRGGBB, opaque (B, G, R, X in memory)
+            wl.call(pool, "create_buffer", vec![Arg::NewId(*id), Arg::Int((k * size / 2) as i32), Arg::Int(w), Arg::Int(h), Arg::Int(w * 4), Arg::Uint(1)], &[])?;
+        }
+        Ok(Buffers { file, pool, size, ids, busy: [false; 2], w, h })
+    }
+
+    /// Opens the window and runs until it is closed.
+    pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> {
+        let mut wl = Wl::connect()?;
+        wl.stream.set_read_timeout(Some(Duration::from_millis(16)))?;
+        let reg = wl.new_id("wl_registry");
+        wl.call(1, "get_registry", vec![Arg::NewId(reg)], &[])?;
+        let done = wl.new_id("wl_callback");
+        wl.call(1, "sync", vec![Arg::NewId(done)], &[])?;
+        let mut globals: Vec<(u32, String, u32)> = Vec::new();
+        'wait: loop {
+            let Some(evs) = wl.read()? else { return Ok(()) };
+            for e in evs {
+                match (e.interface, e.name) {
+                    ("wl_registry", "global") => globals.push((e.uint(0), e.string(1).to_string(), e.uint(2))),
+                    ("wl_callback", "done") if e.object == done => break 'wait,
+                    _ => {}
+                }
+            }
+        }
+        let bind = |wl: &mut Wl, name: &str, want: u32| -> io::Result<u32> {
+            let (n, _, v) = globals.iter().find(|g| g.1 == name).cloned().ok_or_else(|| io::Error::other(format!("the compositor has no {name}")))?;
+            let id = wl.new_id(name);
+            wl.call(reg, "bind", vec![Arg::Uint(n), Arg::String(Some(name.into())), Arg::Uint(v.min(want)), Arg::NewId(id)], &[])?;
+            Ok(id)
+        };
+        let compositor = bind(&mut wl, "wl_compositor", 4)?;
+        let shm = bind(&mut wl, "wl_shm", 1)?;
+        let wm = bind(&mut wl, "xdg_wm_base", 2)?;
+        let seat = bind(&mut wl, "wl_seat", 5).ok();
+        let surface = wl.new_id("wl_surface");
+        wl.call(compositor, "create_surface", vec![Arg::NewId(surface)], &[])?;
+        let xdg = wl.new_id("xdg_surface");
+        wl.call(wm, "get_xdg_surface", vec![Arg::NewId(xdg), Arg::Object(surface)], &[])?;
+        let top = wl.new_id("xdg_toplevel");
+        wl.call(xdg, "get_toplevel", vec![Arg::NewId(top)], &[])?;
+        wl.call(top, "set_title", vec![Arg::String(Some(title.into()))], &[])?;
+        wl.call(top, "set_app_id", vec![Arg::String(Some(app_id.into()))], &[])?;
+        wl.call(surface, "commit", vec![], &[])?;
+
+        let [fw, fh] = prog.form().size;
+        let (mut w, mut h) = (fw.max(1), fh.max(1));
+        let mut configured = false;
+        let mut bufs: Option<Buffers> = None;
+        let mut canvas = Canvas::new(w as usize, h as usize);
+        let mut look = phai_display::look(w as usize, h as usize);
+        let mut springs = Springs::default();
+        let mut stepped = Instant::now();
+        let (mut ptr, mut pointer, mut keyboard) = ((-1i32, -1i32), 0u32, 0u32);
+        let (mut shift, mut group) = (false, 0u32);
+        let mut dirty = true;
+        loop {
+            let Some(evs) = wl.read()? else { return Ok(()) };
+            for e in &evs {
+                match (e.interface, e.name) {
+                    ("xdg_wm_base", "ping") => wl.call(wm, "pong", vec![Arg::Uint(e.uint(0))], &[])?,
+                    ("xdg_toplevel", "close") => return Ok(()),
+                    ("xdg_toplevel", "configure") => {
+                        let (cw, ch) = (e.int(0), e.int(1));
+                        if cw > 0 && ch > 0 && (cw, ch) != (w, h) {
+                            (w, h) = (cw, ch);
+                            canvas = Canvas::new(w as usize, h as usize);
+                            look = phai_display::look(w as usize, h as usize);
+                            bufs = None;
+                        }
+                    }
+                    ("xdg_surface", "configure") => {
+                        wl.call(xdg, "ack_configure", vec![Arg::Uint(e.uint(0))], &[])?;
+                        configured = true;
+                        dirty = true;
+                    }
+                    ("wl_display", "delete_id") => wl.forget(e.uint(0)),
+                    ("wl_display", "error") => return Err(io::Error::other(format!("the compositor says: {}", e.string(2)))),
+                    ("wl_buffer", "release") => {
+                        if let Some(b) = bufs.as_mut() {
+                            if let Some(k) = b.ids.iter().position(|id| *id == e.object) {
+                                b.busy[k] = false;
+                            }
+                        }
+                    }
+                    ("wl_seat", "capabilities") => {
+                        let caps = e.uint(0);
+                        if caps & 1 != 0 && pointer == 0 {
+                            pointer = wl.new_id("wl_pointer");
+                            wl.call(e.object, "get_pointer", vec![Arg::NewId(pointer)], &[])?;
+                        }
+                        if caps & 2 != 0 && keyboard == 0 {
+                            keyboard = wl.new_id("wl_keyboard");
+                            wl.call(e.object, "get_keyboard", vec![Arg::NewId(keyboard)], &[])?;
+                        }
+                    }
+                    ("wl_pointer", "enter") => ptr = (e.fixed(2) as i32, e.fixed(3) as i32),
+                    ("wl_pointer", "motion") => ptr = (e.fixed(1) as i32, e.fixed(2) as i32),
+                    ("wl_pointer", "leave") => ptr = (-1, -1),
+                    ("wl_pointer", "button") if e.uint(3) == 1 && e.uint(2) == phai_input::BTN_LEFT as u32 => {
+                        let area = Rect::new(0, 0, w, h);
+                        let form = *prog.form();
+                        if let Some(c) = form.hit(area, prog.live(), ptr.0, ptr.1) {
+                            prog.clicked(c);
+                            dirty = true;
+                        }
+                    }
+                    ("wl_keyboard", "keymap") => {
+                        for fd in &e.fds {
+                            phai_wayland::socket::close_fd(*fd);
+                        }
+                    }
+                    ("wl_keyboard", "modifiers") => {
+                        shift = e.uint(1) & 1 != 0;
+                        group = e.uint(4);
+                    }
+                    ("wl_keyboard", "key") if e.uint(3) == 1 => {
+                        if let Some(k) = key_of(e.uint(2) as u16, shift, group) {
+                            prog.key(k);
+                            dirty = true;
+                        }
+                    }
+                    _ => {}
+                }
+                for fd in e.fds.iter().filter(|_| e.name != "keymap") {
+                    phai_wayland::socket::close_fd(*fd);
+                }
+            }
+            let _ = seat;
+            // the springs: what is under the pointer swells, what is not springs back
+            let form = *prog.form();
+            let area = Rect::new(0, 0, w, h);
+            let on = form.hover_keys(area, prog.live(), ptr.0, ptr.1);
+            for k in &on {
+                springs.aim(k, 1.0);
+            }
+            springs.rest_all_but(&on);
+            form.aim(prog.live(), &mut springs);
+            let dt = stepped.elapsed().as_secs_f32().min(0.05);
+            stepped = Instant::now();
+            if springs.step(dt) || prog.busy() {
+                dirty = true;
+            }
+            if !(configured && dirty) {
+                continue;
+            }
+            if bufs.as_ref().is_none_or(|b| (b.w, b.h) != (w, h)) {
+                if let Some(old) = bufs.take() {
+                    for id in old.ids {
+                        wl.call(id, "destroy", vec![], &[])?;
+                    }
+                    wl.call(old.pool, "destroy", vec![], &[])?;
+                }
+                bufs = Some(buffers(&mut wl, shm, w, h)?);
+            }
+            let Some(b) = bufs.as_mut() else { continue };
+            let Some(k) = b.busy.iter().position(|x| !x) else { continue };
+            render(&mut canvas, &mut look, prog, Some(&springs));
+            let bytes: Vec<u8> = canvas.px.iter().flat_map(|p| p.to_le_bytes()).collect();
+            b.file.write_all_at(&bytes, (k * b.size / 2) as u64)?;
+            b.busy[k] = true;
+            wl.call(surface, "attach", vec![Arg::Object(b.ids[k]), Arg::Int(0), Arg::Int(0)], &[])?;
+            wl.call(surface, "damage_buffer", vec![Arg::Int(0), Arg::Int(0), Arg::Int(w), Arg::Int(h)], &[])?;
+            wl.call(surface, "commit", vec![], &[])?;
+            dirty = false;
+        }
+    }
+
+    #[allow(dead_code)]
+    fn _events_are_events(_: &Event) {}
+}
+
+/// Opens the program's window on Phai Desktop and runs until it is closed.
+#[cfg(unix)]
+pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> std::io::Result<()> {
+    run_unix::run(title, app_id, prog)
+}
+
+/// Writes a canvas (0x00RRGGBB) to a PNG file.
+pub fn save_png(c: &Canvas, path: &std::path::Path) -> std::io::Result<()> {
+    let rgba: Vec<u8> = c.px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255]).collect();
+    std::fs::write(path, phai_icon::png::encode(&phai_icon::draw::Image { width: c.w, height: c.h, rgba }))
+}
+
+/// A picture of the program's window, for a preview on Windows or a test: its pixels.
+pub fn picture(prog: &mut dyn Program, springs: Option<&Springs>) -> Canvas {
+    let [w, h] = prog.form().size;
+    let mut c = Canvas::new(w.max(1) as usize, h.max(1) as usize);
+    let mut look = phai_display::look(w.max(1) as usize, h.max(1) as usize);
+    render(&mut c, &mut look, prog, springs);
+    c
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use phai_surface::{Kind, LEFT, TOP};
+
+    #[test]
+    fn keys_in_both_languages() {
+        assert_eq!(key_of(30, false, 0), Some(Key::Char('a')));
+        assert_eq!(key_of(30, false, 1), Some(Key::Char('ฟ')), "Kedmanee");
+        assert_eq!(key_of(2, true, 0), Some(Key::Char('!')));
+        assert_eq!(key_of(79, false, 1), Some(Key::Char('1')), "the number pad types digits in Thai too");
+        assert_eq!(key_of(28, false, 0), Some(Key::Enter));
+        assert_eq!(key_of(14, false, 1), Some(Key::Backspace));
+    }
+
+    static FORM: Form<'static> = Form {
+        name: "Try",
+        title: "ลอง",
+        size: [200, 100],
+        controls: &[Control { kind: Kind::Button, id: "ok", text: "ตกลง", bounds: [50, 30, 100, 40], anchor: LEFT | TOP, class: "primary", image: "", font_size: 0, bold: false, on_click: "ok" }],
+    };
+
+    struct Try {
+        live: Live,
+        clicks: u32,
+    }
+
+    impl Program for Try {
+        fn form(&self) -> &Form<'static> {
+            &FORM
+        }
+        fn live(&self) -> &Live {
+            &self.live
+        }
+        fn clicked(&mut self, _c: &Control<'static>) {
+            self.clicks += 1;
+        }
+    }
+
+    /// A program's window: the glass background, the form's button drawn over it with its words.
+    #[test]
+    fn a_program_s_window_is_drawn() {
+        let mut t = Try { live: Live::default(), clicks: 0 };
+        let c = picture(&mut t, None);
+        assert_eq!((c.w, c.h), (200, 100));
+        let bg = c.px[5 * 200 + 5];
+        assert!((bg >> 8 & 0xff) > (bg >> 16 & 0xff) && (bg >> 8 & 0xff) > 20, "dark green glass: {bg:08x}");
+        let in_button: Vec<u32> = (55..145).map(|x| c.px[50 * 200 + x]).collect();
+        assert!(in_button.iter().any(|p| (p >> 16 & 0xff) > 200), "light words in the button");
+        let form = *t.form();
+        let hit = form.hit(Rect::new(0, 0, 200, 100), t.live(), 100, 50).unwrap();
+        t.clicked(hit);
+        assert_eq!(t.clicks, 1);
+    }
+}

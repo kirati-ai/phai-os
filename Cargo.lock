@@ -24,11 +24,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "phai-app"
+version = "0.1.0"
+dependencies = [
+ "phai-display",
+ "phai-icon",
+ "phai-input",
+ "phai-surface",
+ "phai-wayland",
+]
+
+[[package]]
 name = "phai-backup"
 version = "0.1.0"
 dependencies = [
  "phai-crypto",
  "phai-tar",
+]
+
+[[package]]
+name = "phai-calc"
+version = "0.1.0"
+dependencies = [
+ "phai-app",
+ "phai-surface",
 ]
 
 [[package]]

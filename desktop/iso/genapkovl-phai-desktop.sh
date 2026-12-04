@@ -93,7 +93,6 @@ adwaita-icon-theme
 eog
 firefox
 foot
-gnome-calculator
 hicolor-icon-theme
 libreoffice-calc
 libreoffice-gtk

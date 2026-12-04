@@ -6,7 +6,7 @@
 
 use crate::server_manager_ui::{clicked, ServerManagerEvents, FORM};
 use crate::shell::{ServerView, SrvCtl, SERVER_PAGES};
-use phai_surface::{Live, Rect};
+use phai_surface::{Control, Live, Rect};
 
 /// What the last click asked for.
 #[derive(Default)]
@@ -15,51 +15,51 @@ pub struct ServerManager {
 }
 
 impl ServerManagerEvents for ServerManager {
-    fn page_overview(&mut self) {
+    fn page_overview(&mut self, _sender: &Control) {
         self.asked = Some(SrvCtl::Page(0));
     }
 
-    fn page_perf(&mut self) {
+    fn page_perf(&mut self, _sender: &Control) {
         self.asked = Some(SrvCtl::Page(1));
     }
 
-    fn page_services(&mut self) {
+    fn page_services(&mut self, _sender: &Control) {
         self.asked = Some(SrvCtl::Page(2));
     }
 
-    fn page_network(&mut self) {
+    fn page_network(&mut self, _sender: &Control) {
         self.asked = Some(SrvCtl::Page(3));
     }
 
-    fn page_name_time(&mut self) {
+    fn page_name_time(&mut self, _sender: &Control) {
         self.asked = Some(SrvCtl::Page(4));
     }
 
-    fn page_users(&mut self) {
+    fn page_users(&mut self, _sender: &Control) {
         self.asked = Some(SrvCtl::Page(5));
     }
 
-    fn page_backup(&mut self) {
+    fn page_backup(&mut self, _sender: &Control) {
         self.asked = Some(SrvCtl::Page(6));
     }
 
-    fn page_update(&mut self) {
+    fn page_update(&mut self, _sender: &Control) {
         self.asked = Some(SrvCtl::Page(7));
     }
 
-    fn page_power(&mut self) {
+    fn page_power(&mut self, _sender: &Control) {
         self.asked = Some(SrvCtl::Page(8));
     }
 
-    fn backup_now(&mut self) {
+    fn backup_now(&mut self, _sender: &Control) {
         self.asked = Some(SrvCtl::BackupNow);
     }
 
-    fn restart(&mut self) {
+    fn restart(&mut self, _sender: &Control) {
         self.asked = Some(SrvCtl::Restart);
     }
 
-    fn shutdown(&mut self) {
+    fn shutdown(&mut self, _sender: &Control) {
         self.asked = Some(SrvCtl::Shutdown);
     }
 }

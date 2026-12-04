@@ -96,7 +96,7 @@ pub const APPS: [App; 21] = [
     App { th: "แอป Windows", en: "Wine", cmd: "wine winefile", icon: "window" },
     App { th: "ตั้งค่า", en: "Settings", cmd: "settings", icon: "settings" },
     App { th: "ไผ่มีอะไรให้", en: "About Phai", cmd: "about", icon: "help" },
-    App { th: "เครื่องคิดเลข", en: "Calculator", cmd: "gnome-calculator", icon: "calc" },
+    App { th: "เครื่องคิดเลข", en: "Calculator", cmd: "phai-calc", icon: "calc" },
     App { th: "แก้ข้อความ", en: "Text editor", cmd: "mousepad", icon: "text" },
     App { th: "เทอร์มินัล", en: "Terminal", cmd: "foot", icon: "terminal" },
     App { th: "ตารางคำนวณ", en: "LibreOffice Calc", cmd: "libreoffice --nologo --calc", icon: "sheet" },
@@ -123,7 +123,7 @@ pub enum Owner {
 }
 
 /// Words in an app id (xdg_toplevel.set_app_id) that say which of APPS a window belongs to: the
-/// ids seen on the VM (org.gnome.Calculator, org.xfce.mousepad, thunar, firefox, winefile.exe...).
+/// ids seen on the VM (phai-calc, org.xfce.mousepad, thunar, firefox, winefile.exe...).
 const OWNERS: [(&str, &str); 14] = [
     ("firefox", "firefox"),
     ("thunderbird", "thunderbird"),
@@ -136,7 +136,7 @@ const OWNERS: [(&str, &str); 14] = [
     ("eog", "eog"),
     (".exe", "wine winefile"),
     ("wine", "wine winefile"),
-    ("calculator", "gnome-calculator"),
+    ("phai-calc", "phai-calc"),
     ("mousepad", "mousepad"),
     ("foot", "foot"),
 ];
@@ -2007,8 +2007,8 @@ mod tests {
 
     #[test]
     fn windows_group_by_program() {
-        let calc = app_index("gnome-calculator").unwrap();
-        assert_eq!(owner("org.gnome.Calculator", "Calculator"), Owner::App(calc));
+        let calc = app_index("phai-calc").unwrap();
+        assert_eq!(owner("phai-calc", "เครื่องคิดเลข"), Owner::App(calc), "Phai's own calculator (phai-app's app id)");
         assert_eq!(owner("thunar", "File System - Thunar"), Owner::App(app_index("thunar").unwrap()));
         assert_eq!(owner("winefile.exe", "Wine File Manager"), Owner::App(app_index("wine winefile").unwrap()));
         assert_eq!(owner("org.mozilla.firefox", "x"), Owner::App(0));

@@ -1,0 +1,15 @@
+[package]
+name = "phai-app"
+description = "A program whose screens are Phai Studio forms (platform = \"phai\") runs on Phai Desktop as its own window: a Wayland client drawn in water-drop glass with phai-surface, Thai text from phai-font, Phai's icons"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+phai-wayland = { path = "../phai-wayland" }
+phai-display = { path = "../phai-display" }
+phai-input = { path = "../phai-input" }
+phai-surface = { path = "../../../phai-studio/crates/phai-surface" }
+phai-icon = { path = "../../../phai-studio/crates/phai-icon" }
