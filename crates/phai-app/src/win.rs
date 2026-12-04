@@ -395,7 +395,9 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
         let phase = started.elapsed().as_secs_f32();
         let blink = prog.live().focus.is_some() && ((phase * 2.0).fract() < 0.6) != ((prog.live().phase * 2.0).fract() < 0.6);
         prog.live_mut().phase = phase;
-        if springs.step(dt) || prog.busy() || prog.tick() || blink {
+        // every part asked each time (a busy program still needs its tick: Phai Browser loads in it)
+        let (stepped_springs, busy, ticked) = (springs.step(dt), prog.busy(), prog.tick());
+        if stepped_springs || busy || ticked || blink {
             dirty = true;
         }
         // the window's title: the program's own (a page's title), else the form's
