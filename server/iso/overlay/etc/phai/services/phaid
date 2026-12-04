@@ -1,0 +1,2 @@
+# Phai's daemon (docs/ipc.md): phai, the admin pages, mDNS
+run = /usr/local/bin/phaid

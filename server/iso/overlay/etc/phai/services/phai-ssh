@@ -1,0 +1,2 @@
+# Phai's SSH (ร6): not in a runlevel until it is turned on
+run = /usr/local/bin/phai-ssh

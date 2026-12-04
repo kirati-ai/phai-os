@@ -1,0 +1,11 @@
+[package]
+name = "phai-rc"
+description = "Phai's OpenRC: runs the packages' /etc/init.d scripts (openrc-run), rc-service, rc-update, rc-status, supervise-daemon, start-stop-daemon, checkpath, in Rust (blueprint 2.8, ร3; docs/init.md)"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+phai-init = { path = "../phai-init" }

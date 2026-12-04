@@ -93,6 +93,13 @@ pub fn gpt_unique_guid(disk: &[u8], number: u32) -> Option<[u8; 16]> {
     disk.get(at + 16..at + 32)?.try_into().ok()
 }
 
+/// BootOrder with `n` last and nowhere else (a way in that is not the default).
+pub fn boot_order_last(old: &[u8], n: u16) -> Vec<u8> {
+    let mut order: Vec<u16> = old.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).filter(|x| *x != n).collect();
+    order.push(n);
+    order.iter().flat_map(|x| x.to_le_bytes()).collect()
+}
+
 /// BootOrder with `n` first and nowhere else.
 pub fn boot_order_with(old: &[u8], n: u16) -> Vec<u8> {
     let mut order = vec![n];
@@ -130,9 +137,9 @@ mod linux {
         std::fs::read(var(name)).ok().map(|b| b[4.min(b.len())..].to_vec())
     }
 
-    /// Writes the boot entry and puts it first. An entry with the same description (an
-    /// earlier install) is used again; otherwise the first free Boot#### number.
-    pub fn add_entry(description: &str, option: &[u8]) -> io::Result<u16> {
+    /// Writes the boot entry, first in BootOrder or (`first` false) last. An entry with the same
+    /// description (an earlier install) is used again; otherwise the first free Boot#### number.
+    pub fn add_entry(description: &str, option: &[u8], first: bool) -> io::Result<u16> {
         // Alpine does not mount efivarfs by itself; the module may not be loaded either.
         if std::fs::read_dir(EFIVARS).map(|mut d| d.next().is_none()).unwrap_or(true) {
             let _ = std::process::Command::new("modprobe").arg("efivarfs").status();
@@ -155,7 +162,7 @@ mod linux {
         let n = same.unwrap_or_else(|| (0..=u16::MAX).find(|x| !used.contains(x)).unwrap_or(0x7F00));
         write_var(&format!("Boot{n:04X}"), option)?;
         let order = read_var("BootOrder").unwrap_or_default();
-        write_var("BootOrder", &boot_order_with(&order, n))?;
+        write_var("BootOrder", &if first { boot_order_with(&order, n) } else { boot_order_last(&order, n) })?;
         Ok(n)
     }
 
@@ -188,7 +195,7 @@ mod linux {
 pub use linux::{add_entry, booted_by_uefi, partition_of};
 
 #[cfg(not(target_os = "linux"))]
-pub fn add_entry(_: &str, _: &[u8]) -> io::Result<u16> {
+pub fn add_entry(_: &str, _: &[u8], _: bool) -> io::Result<u16> {
     Err(io::Error::other("UEFI variables are written on Linux"))
 }
 
@@ -231,6 +238,13 @@ mod tests {
         let opt = &o[desc_end + path_len..];
         let words: Vec<u16> = opt.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|w| *w != 0).collect();
         assert_eq!(String::from_utf16(&words).unwrap(), cmd);
+    }
+
+    #[test]
+    fn boot_order_last_keeps_the_default() {
+        let old: Vec<u8> = [3u16, 0].iter().flat_map(|x| x.to_le_bytes()).collect();
+        assert_eq!(boot_order_last(&old, 3), [0u16, 3].iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<_>>());
+        assert_eq!(boot_order_last(&old, 7), [3u16, 0, 7].iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<_>>());
     }
 
     #[test]

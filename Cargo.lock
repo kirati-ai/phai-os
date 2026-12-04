@@ -139,6 +139,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "phai-init"
+version = "0.1.0"
+
+[[package]]
 name = "phai-input"
 version = "0.1.0"
 
@@ -189,6 +193,13 @@ dependencies = [
 [[package]]
 name = "phai-qr"
 version = "0.1.0"
+
+[[package]]
+name = "phai-rc"
+version = "0.1.0"
+dependencies = [
+ "phai-init",
+]
 
 [[package]]
 name = "phai-ssh"

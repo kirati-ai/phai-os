@@ -1,0 +1,61 @@
+use super::*;
+
+#[test]
+fn depend_lines_are_read() {
+    let d = parse_depend("need net localmount\nuse logger dns\nafter firewall\nprovide ntp-client\n");
+    assert_eq!(d.need, vec!["net", "localmount"]);
+    assert_eq!(d.use_, vec!["logger", "dns"]);
+    assert_eq!(d.after, vec!["firewall"]);
+    assert_eq!(d.provide, vec!["ntp-client"]);
+}
+
+#[test]
+fn phases_of_each_action() {
+    assert_eq!(plan("start", &[]).unwrap(), vec!["start_pre", "start", "start_post"]);
+    assert_eq!(plan("restart", &[]).unwrap().len(), 6);
+    assert_eq!(plan("reload", &["reload".into()]), Some(vec![]));
+    assert_eq!(plan("reload", &[]), None);
+}
+
+#[test]
+fn extra_commands_from_the_script() {
+    let t = "extra_commands=\"checkconfig\"\nextra_started_commands='reload rotate'\n";
+    assert_eq!(extra_commands(t), vec!["checkconfig", "reload", "rotate"]);
+}
+
+#[test]
+fn rc_update_paths() {
+    assert_eq!(runlevel_change("add", "samba", "default").unwrap(), ("/etc/runlevels/default/samba".into(), Some("/etc/init.d/samba".into())));
+    assert_eq!(runlevel_change("del", "samba", "default").unwrap().1, None);
+    assert!(runlevel_change("add", "../etc", "default").is_err());
+    assert!(runlevel_change("add", "x", "a/b").is_err());
+    assert!(runlevel_change("move", "x", "default").is_err());
+}
+
+#[test]
+fn checkpath_arguments() {
+    let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let c = parse_checkpath(&a(&["-d", "-m", "0755", "-o", "chrony:chrony", "/run/chrony"])).unwrap();
+    assert_eq!((c.kind, c.mode, c.owner.as_deref()), ('d', Some(0o755), Some("chrony:chrony")));
+    assert_eq!(c.paths, vec!["/run/chrony"]);
+    let f = parse_checkpath(&a(&["-F", "/var/log/x.log"])).unwrap();
+    assert!(f.truncate && f.kind == 'f');
+    assert!(parse_checkpath(&a(&["-d"])).is_err());
+    assert!(parse_checkpath(&a(&["-m", "9z", "/x"])).is_err());
+}
+
+#[test]
+fn retry_schedules() {
+    assert_eq!(retry_schedule("TERM/5"), vec![(15, 5)]);
+    assert_eq!(retry_schedule("SIGTERM/30/SIGKILL/5"), vec![(15, 30), (9, 5)]);
+    assert_eq!(retry_schedule("10"), vec![(15, 10), (9, 5)]);
+    assert_eq!(signal("SIGHUP"), Some(1));
+    assert_eq!(signal("BOGUS"), None);
+}
+
+#[test]
+fn the_prelude_defines_every_function_alpines_scripts_use() {
+    for f in ["ebegin", "eend", "ewend", "einfo", "einfon", "ewarn", "eerror", "veinfo", "eindent", "eoutdent", "yesno", "get_bootparam", "checkpath", "service_set_value", "service_get_value", "start", "stop", "status", "depend"] {
+        assert!(PRELUDE.contains(&format!("\n{f}() {{")) || PRELUDE.contains(&format!(" {f}() {{")) || PRELUDE.contains(&format!("; {f}() {{")), "{f}");
+    }
+}

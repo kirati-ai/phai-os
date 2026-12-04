@@ -1,0 +1,3 @@
+# Phai's firewall (ร4): put in place once at boot
+run = /usr/local/bin/phai-fw apply
+once = yes

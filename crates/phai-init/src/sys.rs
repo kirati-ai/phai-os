@@ -1,0 +1,773 @@
+//! PID 1 on Linux (docs/init.md, step 1).
+//!
+//! Rules this file keeps, because PID 1 ending is a kernel panic:
+//! - no `unwrap` on anything from outside; every step's failure is logged and the boot goes on,
+//!   as OpenRC's does;
+//! - nothing is waited for without a limit: every boot step and every stop has a deadline;
+//! - every child is reaped (waitpid(-1)), orphans of other programs too;
+//! - if phai-init itself fails before the services are up (a panic, a step it cannot take), it
+//!   hands the machine to the old init (`exec /sbin/init`: BusyBox init and OpenRC), the way back.
+
+use crate::{inittab_respawns, module_lines, modaliases, order, step, Backoff, Service, Step, RUNLEVELS, SERVICES, STATE};
+use std::ffi::CString;
+use std::io::{Read, Write};
+use std::os::unix::process::CommandExt;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+#[repr(C)]
+struct SigSet([u64; 16]);
+#[repr(C)]
+struct Timespec {
+    sec: i64,
+    nsec: i64,
+}
+
+extern "C" {
+    fn mount(src: *const u8, target: *const u8, fstype: *const u8, flags: u64, data: *const u8) -> i32;
+    fn reboot(cmd: i32) -> i32;
+    fn umount2(target: *const u8, flags: i32) -> i32;
+    fn sigprocmask(how: i32, set: *const SigSet, old: *mut SigSet) -> i32;
+    fn sigemptyset(set: *mut SigSet) -> i32;
+    fn sigaddset(set: *mut SigSet, sig: i32) -> i32;
+    fn sigtimedwait(set: *const SigSet, info: *mut [u8; 128], ts: *const Timespec) -> i32;
+    fn waitpid(pid: i32, status: *mut i32, options: i32) -> i32;
+    fn kill(pid: i32, sig: i32) -> i32;
+    fn setsid() -> i32;
+    fn sync();
+    fn mkfifo(path: *const u8, mode: u32) -> i32;
+    fn getpid() -> i32;
+    fn execv(path: *const u8, argv: *const *const u8) -> i32;
+}
+
+const SIGHUP: i32 = 1;
+const SIGINT: i32 = 2;
+const SIGKILL: i32 = 9;
+const SIGUSR1: i32 = 10;
+const SIGUSR2: i32 = 12;
+const SIGTERM: i32 = 15;
+const SIGCHLD: i32 = 17;
+const SIGPWR: i32 = 30;
+const SIG_BLOCK: i32 = 0;
+const SIG_SETMASK: i32 = 2;
+const WNOHANG: i32 = 1;
+const MS_RDONLY: u64 = 1;
+const MS_NOSUID: u64 = 2;
+const MS_NODEV: u64 = 4;
+const MS_NOEXEC: u64 = 8;
+const MS_REMOUNT: u64 = 32;
+const RB_AUTOBOOT: i32 = 0x0123_4567;
+const RB_HALT: i32 = 0xcdef_0123_u32 as i32;
+const RB_POWER_OFF: i32 = 0x4321_fedc;
+/// Ctrl+Alt+Del sends SIGINT to PID 1 instead of rebooting at once.
+const RB_DISABLE_CAD: i32 = 0;
+
+const PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+
+fn c(s: &str) -> CString {
+    CString::new(s).unwrap_or_default()
+}
+
+fn uptime() -> f64 {
+    std::fs::read_to_string("/proc/uptime").ok().and_then(|s| s.split_whitespace().next().and_then(|x| x.parse().ok())).unwrap_or(0.0)
+}
+
+/// To the kernel's log (dmesg; the console shows it only when it is above the quiet level) and to
+/// /run/phai-init/log (later also /var/log/phai-init.log).
+pub fn log(s: &str) {
+    let line = format!("[{:8.3}] {s}\n", uptime());
+    if let Ok(mut k) = std::fs::OpenOptions::new().write(true).open("/dev/kmsg") {
+        let _ = k.write_all(format!("<6>phai-init: {s}\n").as_bytes());
+    }
+    for p in [format!("{STATE}/log"), "/var/log/phai-init.log".into()] {
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&p) {
+            let _ = f.write_all(line.as_bytes());
+        }
+    }
+}
+
+fn mounted(target: &str) -> bool {
+    std::fs::read_to_string("/proc/mounts").map(|m| m.lines().any(|l| l.split_whitespace().nth(1) == Some(target))).unwrap_or(false)
+}
+
+fn mount_fs(fstype: &str, target: &str, flags: u64, data: &str) {
+    if mounted(target) {
+        return;
+    }
+    let _ = std::fs::create_dir_all(target);
+    let (s, t, f, d) = (c(fstype), c(target), c(fstype), c(data));
+    // SAFETY: mount(2) with NUL-terminated strings that live for the call.
+    let r = unsafe { mount(s.as_ptr() as _, t.as_ptr() as _, f.as_ptr() as _, flags, if data.is_empty() { std::ptr::null() } else { d.as_ptr() as _ }) };
+    if r != 0 {
+        log(&format!("mount {fstype} on {target}: {}", std::io::Error::last_os_error()));
+    }
+}
+
+fn remount(target: &str, ro: bool) -> bool {
+    let t = c(target);
+    // SAFETY: as above; a remount needs no source or type.
+    unsafe { mount(std::ptr::null(), t.as_ptr() as _, std::ptr::null(), MS_REMOUNT | if ro { MS_RDONLY } else { 0 }, std::ptr::null()) == 0 }
+}
+
+fn root_is_ro() -> bool {
+    std::fs::read_to_string("/proc/mounts")
+        .map(|m| m.lines().any(|l| {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            f.len() > 3 && f[1] == "/" && f[0] != "rootfs" && f[3].split(',').any(|o| o == "ro")
+        }))
+        .unwrap_or(false)
+}
+
+/// Runs a command to its end, at most `limit`; output to `log`. A command still running at the
+/// limit is killed (its whole group).
+fn run(cmd: &str, limit: Duration, logfile: &str) -> bool {
+    let out = std::fs::OpenOptions::new().create(true).append(true).open(logfile).ok();
+    let mut command = Command::new("/bin/sh");
+    command.args(["-c", cmd]).env_clear().env("PATH", PATH).stdin(Stdio::null());
+    match out.as_ref().and_then(|f| f.try_clone().ok().zip(f.try_clone().ok())) {
+        Some((o, e)) => {
+            command.stdout(o).stderr(e);
+        }
+        None => {
+            command.stdout(Stdio::null()).stderr(Stdio::null());
+        }
+    }
+    child_setup(&mut command);
+    let Ok(mut child) = command.spawn() else {
+        log(&format!("cannot start: {cmd}"));
+        return false;
+    };
+    let until = Instant::now() + limit;
+    loop {
+        match child.try_wait() {
+            Ok(Some(s)) => return s.success(),
+            Ok(None) if Instant::now() < until => std::thread::sleep(Duration::from_millis(20)),
+            _ => {
+                // SAFETY: kill(2) to the command's own process group (it called setsid).
+                unsafe { kill(-(child.id() as i32), SIGKILL) };
+                let _ = child.wait();
+                log(&format!("gave up after {} s: {cmd}", limit.as_secs()));
+                return false;
+            }
+        }
+    }
+}
+
+/// What every child gets between fork and exec: no blocked signals (PID 1 blocks them for
+/// itself), and a session of its own (so it can be stopped as a group).
+fn child_setup(cmd: &mut Command) {
+    // SAFETY: only async-signal-safe calls: sigemptyset, sigprocmask, setsid.
+    unsafe {
+        cmd.pre_exec(|| {
+            let mut s = SigSet([0; 16]);
+            sigemptyset(&mut s);
+            sigprocmask(SIG_SETMASK, &s, std::ptr::null_mut());
+            setsid();
+            Ok(())
+        });
+    }
+}
+
+const STEP_LOG: &str = "/run/phai-init/boot.log";
+
+/// The builtin steps: what OpenRC's scripts of the same names do.
+fn builtin(name: &str) {
+    let t = |s: u64| Duration::from_secs(s);
+    match name {
+        "devfs" => {
+            mount_fs("devtmpfs", "/dev", MS_NOSUID | MS_NOEXEC, "mode=0755,size=10240k");
+            mount_fs("devpts", "/dev/pts", MS_NOSUID | MS_NOEXEC, "gid=5,mode=0620,ptmxmode=0000");
+            mount_fs("tmpfs", "/dev/shm", MS_NOSUID | MS_NODEV | MS_NOEXEC, "mode=1777");
+            mount_fs("mqueue", "/dev/mqueue", MS_NOSUID | MS_NODEV | MS_NOEXEC, "");
+            for (l, to) in [("/dev/fd", "/proc/self/fd"), ("/dev/stdin", "/proc/self/fd/0"), ("/dev/stdout", "/proc/self/fd/1"), ("/dev/stderr", "/proc/self/fd/2")] {
+                if std::fs::symlink_metadata(l).is_err() {
+                    let _ = std::os::unix::fs::symlink(to, l);
+                }
+            }
+        }
+        "dmesg" => {
+            let _ = std::fs::write("/proc/sys/kernel/printk", "1");
+        }
+        "mdev" => {
+            if std::path::Path::new("/proc/sys/kernel/hotplug").exists() {
+                let _ = std::fs::write("/proc/sys/kernel/hotplug", "/sbin/mdev");
+            }
+            run("/sbin/mdev -s", t(60), STEP_LOG);
+        }
+        "hwdrivers" => {
+            let mut found = Vec::new();
+            walk_modalias("/sys/devices", &mut found, 0);
+            let aliases = modaliases(found.iter().map(String::as_str));
+            for chunk in aliases.chunks(64) {
+                let list: Vec<String> = chunk.iter().map(|a| format!("'{}'", a.replace('\'', ""))).collect();
+                run(&format!("modprobe -b -a -q -- {}", list.join(" ")), t(60), STEP_LOG);
+            }
+        }
+        "hwclock" => {
+            run("hwclock -u -s", t(10), STEP_LOG);
+        }
+        "modules" => {
+            let mut text = std::fs::read_to_string("/etc/modules").unwrap_or_default();
+            for dir in ["/etc/modules-load.d", "/lib/modules-load.d", "/usr/lib/modules-load.d"] {
+                let mut files: Vec<_> = std::fs::read_dir(dir).map(|d| d.flatten().map(|e| e.path()).collect()).unwrap_or_default();
+                files.sort();
+                for f in files.iter().filter(|f| f.extension().is_some_and(|e| e == "conf")) {
+                    text.push('\n');
+                    text.push_str(&std::fs::read_to_string(f).unwrap_or_default());
+                }
+            }
+            for m in module_lines(&text) {
+                let quoted: Vec<String> = m.iter().map(|w| format!("'{}'", w.replace('\'', ""))).collect();
+                run(&format!("modprobe -q {}", quoted.join(" ")), t(30), STEP_LOG);
+            }
+        }
+        "sysctl" => {
+            let mut files = vec!["/etc/sysctl.conf".to_string()];
+            for dir in ["/usr/lib/sysctl.d", "/etc/sysctl.d"] {
+                let mut v: Vec<String> = std::fs::read_dir(dir).map(|d| d.flatten().map(|e| e.path().to_string_lossy().into_owned()).filter(|p| p.ends_with(".conf")).collect()).unwrap_or_default();
+                v.sort();
+                files.extend(v);
+            }
+            for f in files.iter().filter(|f| std::path::Path::new(f).exists()) {
+                run(&format!("sysctl -q -p '{f}'"), t(10), STEP_LOG);
+            }
+        }
+        "hostname" => {
+            let h = std::fs::read_to_string("/etc/hostname").ok().and_then(|s| s.split_whitespace().next().map(str::to_string)).unwrap_or_else(|| "localhost".into());
+            let _ = std::fs::write("/proc/sys/kernel/hostname", h);
+        }
+        "fsck" => {
+            if root_is_ro() {
+                let dev = std::fs::read_to_string("/proc/mounts").ok().and_then(|m| m.lines().find(|l| l.split_whitespace().nth(1) == Some("/")).and_then(|l| l.split_whitespace().next().map(str::to_string)));
+                if let Some(d) = dev.filter(|d| d.starts_with("/dev/")) {
+                    run(&format!("fsck -p -T '{d}'"), t(600), STEP_LOG);
+                }
+            }
+            // the other file systems of fstab (the root left out: -R)
+            run("fsck -A -R -T -p", t(600), STEP_LOG);
+        }
+        "root" => {
+            if root_is_ro() && !remount("/", false) {
+                log(&format!("/ stays read-only: {}", std::io::Error::last_os_error()));
+            }
+        }
+        "localmount" => {
+            run("mount -a", t(60), STEP_LOG);
+            run("swapon -a", t(30), STEP_LOG);
+        }
+        "bootmisc" => {
+            let _ = std::fs::create_dir_all("/run/lock");
+            for (l, to) in [("/var/run", "/run"), ("/var/lock", "/run/lock")] {
+                if std::fs::symlink_metadata(l).is_err() {
+                    let _ = std::os::unix::fs::symlink(to, l);
+                }
+            }
+            for d in ["/tmp", "/var/tmp"] {
+                let _ = std::fs::create_dir_all(d);
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o1777));
+            }
+            let _ = std::fs::write("/run/utmp", b"");
+            let _ = std::fs::OpenOptions::new().create(true).append(true).open("/var/log/wtmp");
+        }
+        "seedrng" => {
+            run("seedrng", t(10), STEP_LOG);
+        }
+        "networking" => {
+            run("ifup -a", t(90), STEP_LOG);
+        }
+        "local" => {
+            let mut v: Vec<_> = std::fs::read_dir("/etc/local.d").map(|d| d.flatten().map(|e| e.path()).collect()).unwrap_or_default();
+            v.sort();
+            for p in v.iter().filter(|p| p.extension().is_some_and(|e| e == "start")) {
+                run(&format!("'{}'", p.display()), t(120), "/var/log/local.log");
+            }
+        }
+        "killprocs" => {
+            // SAFETY: kill(2) to every process but PID 1 (and ourselves).
+            unsafe { kill(-1, SIGTERM) };
+            let until = Instant::now() + t(3);
+            while Instant::now() < until && reap_all().1 {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            // SAFETY: as above.
+            unsafe { kill(-1, SIGKILL) };
+            std::thread::sleep(Duration::from_millis(200));
+            reap_all();
+        }
+        "mount-ro" => {
+            // SAFETY: sync(2) takes nothing.
+            unsafe { sync() };
+            run("swapoff -a", t(30), "/dev/null");
+            // The disks' file systems, innermost first; the kernel's own (/proc, /sys, /dev,
+            // /run) stay: they hold nothing to lose and are needed to the end.
+            let mounts = std::fs::read_to_string("/proc/mounts").unwrap_or_default();
+            let keep = ["proc", "sysfs", "devtmpfs", "devpts", "tmpfs", "mqueue", "securityfs", "debugfs", "tracefs", "pstore", "cgroup", "cgroup2", "efivarfs", "rootfs"];
+            let mut targets: Vec<String> = mounts
+                .lines()
+                .filter_map(|l| {
+                    let f: Vec<&str> = l.split_whitespace().collect();
+                    (f.len() > 2 && f[1] != "/" && !keep.contains(&f[2])).then(|| f[1].replace("\\040", " "))
+                })
+                .collect();
+            targets.sort_by_key(|t| std::cmp::Reverse(t.matches('/').count()));
+            for tgt in &targets {
+                let ct = c(tgt);
+                // SAFETY: umount2(2) with a NUL-terminated path.
+                if unsafe { umount2(ct.as_ptr() as _, 0) } != 0 && !remount(tgt, true) {
+                    log(&format!("{tgt} neither unmounted nor read-only: {}", std::io::Error::last_os_error()));
+                }
+            }
+            // The root read-only, tried a few times while the last writes settle.
+            let mut done = false;
+            for _ in 0..10 {
+                // SAFETY: sync(2).
+                unsafe { sync() };
+                if remount("/", true) {
+                    done = true;
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(300));
+            }
+            log(if done { "/ is read-only: clean for the reboot" } else { "/ could not be made read-only: the journal will recover it at the next boot" });
+        }
+        _ => {} // savecache: for a CD's diskless system only
+    }
+}
+
+fn walk_modalias(dir: &str, out: &mut Vec<String>, depth: u32) {
+    if depth > 12 {
+        return;
+    }
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let Ok(ft) = e.file_type() else { continue };
+        let p = e.path();
+        if ft.is_symlink() {
+            continue;
+        }
+        if ft.is_dir() {
+            walk_modalias(&p.to_string_lossy(), out, depth + 1);
+        } else if e.file_name() == "modalias" {
+            if let Ok(s) = std::fs::read_to_string(&p) {
+                out.push(s);
+            }
+        }
+    }
+}
+
+/// Reaps every child that has ended; returns their pids and whether any child is left.
+fn reap_all() -> (Vec<i32>, bool) {
+    let mut done = Vec::new();
+    loop {
+        let mut st = 0;
+        // SAFETY: waitpid(2) writes one int.
+        let pid = unsafe { waitpid(-1, &mut st, WNOHANG) };
+        if pid > 0 {
+            done.push(pid);
+            continue;
+        }
+        // 0: children left, none ended; -1 (ECHILD): no children at all
+        return (done, pid == 0);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Kind {
+    Phai(Service),
+    /// A respawn line of /etc/inittab (a getty).
+    Getty(String),
+    /// Alpine's OpenRC script, started and stopped through openrc-run.
+    OpenRc,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum State {
+    Running,
+    Waiting,
+    Stopped,
+    Broken,
+    Done,
+    Failed,
+}
+
+struct Svc {
+    name: String,
+    kind: Kind,
+    pid: Option<i32>,
+    state: State,
+    backoff: Backoff,
+    restarts: u32,
+    next: Option<Instant>,
+}
+
+struct Init {
+    svcs: Vec<Svc>,
+    begun: Instant,
+    ctl: Option<std::fs::File>,
+}
+
+impl Init {
+    fn spawn(&mut self, i: usize) {
+        let now = self.begun.elapsed().as_secs_f64();
+        let s = &mut self.svcs[i];
+        let (cmd, logfile, env): (String, String, Vec<(String, String)>) = match &s.kind {
+            Kind::Phai(svc) => {
+                if let Some(w) = &svc.wait {
+                    let until = Instant::now() + Duration::from_secs(10);
+                    while !std::path::Path::new(w).exists() && Instant::now() < until {
+                        std::thread::sleep(Duration::from_millis(100));
+                    }
+                }
+                for b in &svc.before {
+                    if !run(b, Duration::from_secs(60), &svc.log) {
+                        log(&format!("{}: before step failed: {b}", s.name));
+                    }
+                }
+                (svc.run.clone(), svc.log.clone(), svc.env.clone())
+            }
+            Kind::Getty(cmd) => (cmd.clone(), "/dev/null".into(), vec![("TERM".into(), "linux".into())]),
+            Kind::OpenRc => {
+                let ok = run(&script_cmd(&s.name, "start"), Duration::from_secs(90), STEP_LOG);
+                s.state = if ok { State::Done } else { State::Failed };
+                log(&format!("{} (OpenRC script): {}", s.name, if ok { "started" } else { "failed" }));
+                return;
+            }
+        };
+        let out = std::fs::OpenOptions::new().create(true).append(true).open(&logfile).ok();
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", &format!("exec {cmd}")]).env_clear().env("PATH", PATH).env("HOME", "/root").stdin(Stdio::null());
+        for (k, v) in env {
+            command.env(k, v);
+        }
+        match out.as_ref().and_then(|f| f.try_clone().ok().zip(f.try_clone().ok())) {
+            Some((o, e)) => {
+                command.stdout(o).stderr(e);
+            }
+            None => {
+                command.stdout(Stdio::null()).stderr(Stdio::null());
+            }
+        }
+        child_setup(&mut command);
+        match command.spawn() {
+            Ok(child) => {
+                s.pid = Some(child.id() as i32);
+                s.state = State::Running;
+                s.next = None;
+                std::mem::forget(child); // reaped by waitpid(-1) in the loop, not by Child
+            }
+            Err(e) => {
+                log(&format!("{}: cannot start: {e}", s.name));
+                s.pid = None;
+                match s.backoff.ended(now) {
+                    Some(d) => {
+                        s.state = State::Waiting;
+                        s.next = Some(Instant::now() + d);
+                    }
+                    None => s.state = State::Broken,
+                }
+            }
+        }
+    }
+
+    fn ended(&mut self, pid: i32) {
+        let now = self.begun.elapsed().as_secs_f64();
+        let Some(s) = self.svcs.iter_mut().find(|s| s.pid == Some(pid)) else { return };
+        s.pid = None;
+        if s.state == State::Stopped {
+            return;
+        }
+        if matches!(&s.kind, Kind::Phai(svc) if svc.once) {
+            s.state = State::Done;
+            return;
+        }
+        match s.backoff.ended(now) {
+            Some(d) => {
+                s.state = State::Waiting;
+                s.restarts += 1;
+                s.next = Some(Instant::now() + d);
+                log(&format!("{} ended; started again in {} s", s.name, d.as_secs()));
+            }
+            None => {
+                s.state = State::Broken;
+                log(&format!("{} ended ten times in a minute: left stopped (phai-init start {0} to try again)", s.name));
+            }
+        }
+    }
+
+    fn write_status(&self) {
+        let mut out = format!("phai-init {} up {:.1} s\n", env!("CARGO_PKG_VERSION"), uptime());
+        for s in &self.svcs {
+            let kind = match s.kind {
+                Kind::Phai(_) => "phai",
+                Kind::Getty(_) => "inittab",
+                Kind::OpenRc => "openrc",
+            };
+            out.push_str(&format!("{:<14} {:<8} {:<8} pid {:<6} restarts {}\n", s.name, format!("{:?}", s.state).to_lowercase(), kind, s.pid.map(|p| p.to_string()).unwrap_or("-".into()), s.restarts));
+        }
+        let tmp = format!("{STATE}/status.new");
+        if std::fs::write(&tmp, out).is_ok() {
+            let _ = std::fs::rename(tmp, format!("{STATE}/status"));
+        }
+    }
+
+    fn stop(&mut self, i: usize) {
+        let s = &mut self.svcs[i];
+        s.state = State::Stopped;
+        s.next = None;
+        if let Kind::OpenRc = s.kind {
+            run(&script_cmd(&s.name, "stop"), Duration::from_secs(30), STEP_LOG);
+        } else if let Some(pid) = s.pid {
+            // SAFETY: kill(2) to the service's process group (it called setsid).
+            unsafe { kill(-pid, SIGTERM) };
+        }
+    }
+
+    /// A line from `phai-init start|stop|restart NAME` or `reboot|poweroff|halt`.
+    fn command(&mut self, line: &str) -> Option<i32> {
+        let mut w = line.split_whitespace();
+        let (verb, name) = (w.next().unwrap_or(""), w.next().unwrap_or(""));
+        match verb {
+            "reboot" => return Some(RB_AUTOBOOT),
+            "poweroff" => return Some(RB_POWER_OFF),
+            "halt" => return Some(RB_HALT),
+            _ => {}
+        }
+        let Some(i) = self.svcs.iter().position(|s| s.name == name) else {
+            log(&format!("no service {name}"));
+            return None;
+        };
+        log(&format!("{verb} {name} (asked)"));
+        if verb == "stop" || verb == "restart" {
+            self.stop(i);
+            if verb == "restart" {
+                // started again once the old one has ended (or at once if none runs)
+                self.svcs[i].state = State::Waiting;
+                self.svcs[i].next = Some(Instant::now() + Duration::from_millis(300));
+            }
+        }
+        if verb == "start" {
+            self.svcs[i].backoff.reset();
+            if self.svcs[i].pid.is_none() {
+                self.spawn(i);
+            }
+        }
+        None
+    }
+
+    fn read_ctl(&mut self) -> Option<i32> {
+        let mut buf = [0u8; 512];
+        let n = self.ctl.as_mut().and_then(|f| f.read(&mut buf).ok()).unwrap_or(0);
+        let text = String::from_utf8_lossy(&buf[..n]).into_owned();
+        let mut out = None;
+        for line in text.lines() {
+            if let Some(cmd) = self.command(line) {
+                out = Some(cmd);
+            }
+        }
+        out
+    }
+
+    /// Stops everything, in reverse, at most 10 s; then the shutdown runlevel; then reboot(2).
+    fn shutdown(&mut self, how: i32) -> ! {
+        log(match how {
+            RB_POWER_OFF => "powering off",
+            RB_HALT => "halting",
+            _ => "rebooting",
+        });
+        for i in (0..self.svcs.len()).rev() {
+            if self.svcs[i].pid.is_some() || self.svcs[i].kind == Kind::OpenRc && self.svcs[i].state == State::Done {
+                self.stop(i);
+            }
+        }
+        let until = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < until && self.svcs.iter().any(|s| s.pid.is_some()) {
+            for pid in reap_all().0 {
+                if let Some(s) = self.svcs.iter_mut().find(|s| s.pid == Some(pid)) {
+                    s.pid = None;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        for s in self.svcs.iter().filter(|s| s.pid.is_some()) {
+            log(&format!("{} did not stop in 10 s: killed", s.name));
+            // SAFETY: kill(2) to its group.
+            unsafe { kill(-s.pid.unwrap_or(0), SIGKILL) };
+        }
+        for name in order("shutdown", &level_names("shutdown")) {
+            if let Ok(Step::Builtin(b)) = step(&name, None) {
+                builtin(&b);
+            }
+        }
+        // SAFETY: sync(2), then reboot(2) with one of its documented commands.
+        unsafe {
+            sync();
+            reboot(how);
+        }
+        // reboot(2) does not come back when it works
+        loop {
+            std::thread::sleep(Duration::from_secs(3600));
+        }
+    }
+}
+
+fn level_names(level: &str) -> Vec<String> {
+    let mut v: Vec<String> = std::fs::read_dir(format!("{RUNLEVELS}/{level}")).map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default();
+    v.sort();
+    v
+}
+
+fn service_file(name: &str) -> Option<String> {
+    std::fs::read_to_string(format!("{SERVICES}/{name}")).ok()
+}
+
+/// The old init, when phai-init cannot go on before the services are up.
+fn fall_back(why: &str) -> ! {
+    log(&format!("{why}: handing the machine to /sbin/init (OpenRC)"));
+    let path = c("/sbin/init");
+    let argv = [path.as_ptr() as *const u8, std::ptr::null()];
+    // SAFETY: execv(2) with a NUL-terminated path and argv ending in NULL; signals unblocked first
+    // so the old init starts as the kernel would have started it.
+    unsafe {
+        let mut s = SigSet([0; 16]);
+        sigemptyset(&mut s);
+        sigprocmask(SIG_SETMASK, &s, std::ptr::null_mut());
+        execv(path.as_ptr() as _, argv.as_ptr());
+    }
+    // execv failed too: keep PID 1 alive, reaping, so the kernel does not panic
+    loop {
+        reap_all();
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
+/// PID 1.
+pub fn main() -> ! {
+    // SAFETY: getpid(2).
+    if unsafe { getpid() } != 1 {
+        eprintln!("phai-init: PID 1 only (the kernel's init=); `phai-init status` asks the running one");
+        std::process::exit(2);
+    }
+    let begun = Instant::now();
+    // Signals PID 1 handles itself, read with sigtimedwait in the loop.
+    let mut set = SigSet([0; 16]);
+    // SAFETY: sigset_t manipulation and sigprocmask(2) on our own set; reboot(2)'s CAD switch.
+    unsafe {
+        sigemptyset(&mut set);
+        for s in [SIGCHLD, SIGTERM, SIGINT, SIGUSR1, SIGUSR2, SIGHUP, SIGPWR] {
+            sigaddset(&mut set, s);
+        }
+        sigprocmask(SIG_BLOCK, &set, std::ptr::null_mut());
+        reboot(RB_DISABLE_CAD);
+    }
+    let mut init = Init { svcs: Vec::new(), begun, ctl: None };
+    // The boot: a panic here hands over to OpenRC.
+    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| init.boot())).is_err() {
+        fall_back("phai-init failed while booting");
+    }
+    // The control pipe for `phai-init start|stop|restart|reboot`, now that /run is there. Opened
+    // for reading and writing so it never reads as closed; O_NONBLOCK so a read never waits.
+    let ctl_path = format!("{STATE}/ctl");
+    let cp = c(&ctl_path);
+    let _ = std::fs::remove_file(&ctl_path);
+    // SAFETY: mkfifo(3) with a NUL-terminated path.
+    unsafe { mkfifo(cp.as_ptr() as _, 0o600) };
+    use std::os::unix::fs::OpenOptionsExt;
+    init.ctl = std::fs::OpenOptions::new().read(true).write(true).custom_flags(0o4000).open(&ctl_path).ok();
+    log(&format!("all started, {:.2} s after the kernel began", uptime()));
+    init.write_status();
+    loop {
+        let ts = Timespec { sec: 0, nsec: 500_000_000 };
+        let mut info = [0u8; 128];
+        // SAFETY: sigtimedwait(2) on our blocked set, with a siginfo buffer of 128 bytes.
+        let sig = unsafe { sigtimedwait(&set, &mut info, &ts) };
+        let mut how = None;
+        match sig {
+            SIGTERM | SIGINT => how = Some(RB_AUTOBOOT), // BusyBox reboot; Ctrl+Alt+Del
+            SIGUSR2 | SIGPWR => how = Some(RB_POWER_OFF), // BusyBox poweroff
+            SIGUSR1 => how = Some(RB_HALT),
+            _ => {}
+        }
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            for pid in reap_all().0 {
+                init.ended(pid);
+            }
+            if let Some(h) = init.read_ctl() {
+                how = Some(h);
+            }
+            let now = Instant::now();
+            for i in 0..init.svcs.len() {
+                if init.svcs[i].state == State::Waiting && init.svcs[i].pid.is_none() && init.svcs[i].next.is_some_and(|t| t <= now) {
+                    init.spawn(i);
+                }
+            }
+            init.write_status();
+        }));
+        if let Some(h) = how {
+            init.shutdown(h);
+        }
+    }
+}
+
+impl Init {
+/// The runlevels in order; each service started when its turn comes, as OpenRC does.
+fn boot(&mut self) {
+    // What every later step needs, whatever the runlevels say.
+    mount_fs("proc", "/proc", MS_NOSUID | MS_NODEV | MS_NOEXEC, "");
+    mount_fs("sysfs", "/sys", MS_NOSUID | MS_NODEV | MS_NOEXEC, "");
+    mount_fs("tmpfs", "/run", MS_NOSUID | MS_NODEV, "mode=0755");
+    let _ = std::fs::create_dir_all(STATE);
+    // openrc-run's state directory, so Alpine's scripts run without OpenRC as PID 1
+    let _ = std::fs::create_dir_all("/run/openrc");
+    let _ = std::fs::write("/run/openrc/softlevel", "default");
+    log(&format!("phai-init {} begins", env!("CARGO_PKG_VERSION")));
+    for level in ["sysinit", "boot", "default"] {
+        for name in order(level, &level_names(level)) {
+            let t0 = uptime();
+            match step(&name, service_file(&name).as_deref()) {
+                Ok(Step::Builtin(b)) => builtin(&b),
+                Ok(Step::Phai(s)) if s.once => {
+                    for b in &s.before {
+                        run(b, Duration::from_secs(60), &s.log);
+                    }
+                    let ok = run(&s.run, Duration::from_secs(120), &s.log);
+                    self.svcs.push(Svc { name: name.clone(), kind: Kind::Phai(s), pid: None, state: if ok { State::Done } else { State::Failed }, backoff: Backoff::default(), restarts: 0, next: None });
+                }
+                Ok(Step::Phai(s)) => {
+                    self.svcs.push(Svc { name: name.clone(), kind: Kind::Phai(s), pid: None, state: State::Waiting, backoff: Backoff::default(), restarts: 0, next: None });
+                    let i = self.svcs.len() - 1;
+                    self.spawn(i);
+                }
+                Ok(Step::OpenRc(n)) => {
+                    let ok = run(&script_cmd(&n, "start"), Duration::from_secs(90), STEP_LOG);
+                    self.svcs.push(Svc { name: n, kind: Kind::OpenRc, pid: None, state: if ok { State::Done } else { State::Failed }, backoff: Backoff::default(), restarts: 0, next: None });
+                }
+                Err(e) => log(&format!("{name}: {e}")),
+            }
+            log(&format!("{level}/{name}: {:.2} s", uptime() - t0));
+        }
+    }
+    for (tty, cmd) in inittab_respawns(&std::fs::read_to_string("/etc/inittab").unwrap_or_default()) {
+        self.svcs.push(Svc { name: format!("getty-{tty}"), kind: Kind::Getty(cmd), pid: None, state: State::Waiting, backoff: Backoff::default(), restarts: 0, next: None });
+        let i = self.svcs.len() - 1;
+        self.spawn(i);
+    }
+}
+}
+
+/// `phai-init start|stop|restart NAME`, `reboot`, `poweroff`: a line to the running PID 1.
+pub fn ask(line: &str) -> Result<(), String> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut f = std::fs::OpenOptions::new().write(true).custom_flags(0o4000).open(format!("{STATE}/ctl")).map_err(|e| format!("phai-init is not PID 1 here ({e})"))?;
+    f.write_all(format!("{line}\n").as_bytes()).map_err(|e| e.to_string())
+}
+
+/// How an Alpine package's OpenRC script is run: by phai-rc (Phai's openrc-run, Rust) when it is
+/// on the machine, else by OpenRC's own openrc-run (the way back, one release).
+fn script_cmd(name: &str, action: &str) -> String {
+    if std::path::Path::new("/usr/local/bin/phai-rc").exists() {
+        format!("/usr/local/bin/phai-rc run /etc/init.d/{name} {action}")
+    } else {
+        format!("/sbin/openrc-run /etc/init.d/{name} {action}")
+    }
+}

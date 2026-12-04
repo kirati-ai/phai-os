@@ -102,7 +102,7 @@ impl Edition {
     /// Phai's own files and settings the installed system takes from the CD.
     pub fn copies(self) -> Vec<String> {
         let list: &[&str] = match self {
-            Edition::Server => &["/usr/local/bin/phai", "/usr/local/bin/phaid", "/usr/local/bin/phai-install", "/usr/local/bin/phai-display", "/usr/local/bin/phai-ntp", "/etc/init.d/phai-ntp", "/usr/local/bin/phai-dhcp", "/usr/libexec/ifupdown-ng/phai-dhcp", "/usr/local/bin/phai-fw", "/etc/init.d/phai-fw", "/usr/local/bin/phai-ssh", "/usr/local/bin/phai-print", "/etc/init.d/phai-ssh", "/etc/init.d/phai-display", "/etc/phai", "/etc/init.d/phaid", "/etc/local.d/phai.start", "/etc/nftables.d", "/etc/motd", "/etc/network/interfaces", "/etc/phai-release", "/etc/issue", "/etc/ssh/sshd_config", "/etc/conf.d/chronyd", "/etc/periodic/daily/phai-backup"],
+            Edition::Server => &["/usr/local/bin/phai", "/usr/local/bin/phaid", "/usr/local/bin/phai-install", "/usr/local/bin/phai-display", "/usr/local/bin/phai-ntp", "/etc/init.d/phai-ntp", "/usr/local/bin/phai-dhcp", "/usr/libexec/ifupdown-ng/phai-dhcp", "/usr/local/bin/phai-fw", "/etc/init.d/phai-fw", "/usr/local/bin/phai-ssh", "/usr/local/bin/phai-print", "/usr/local/bin/phai-init", "/usr/local/bin/phai-rc", "/etc/init.d/phai-ssh", "/etc/init.d/phai-display", "/etc/phai", "/etc/init.d/phaid", "/etc/local.d/phai.start", "/etc/nftables.d", "/etc/motd", "/etc/network/interfaces", "/etc/phai-release", "/etc/issue", "/etc/ssh/sshd_config", "/etc/conf.d/chronyd", "/etc/periodic/daily/phai-backup"],
             Edition::Desktop => &["/usr/local/bin/phai", "/usr/local/bin/phai-display", "/usr/local/bin/phai-ntp", "/etc/init.d/phai-ntp", "/usr/local/bin/phai-dhcp", "/usr/local/bin/phai-print", "/usr/libexec/ifupdown-ng/phai-dhcp", "/usr/local/bin/phai-calc", "/usr/local/bin/phai-notes", "/usr/local/bin/phai-view", "/usr/local/bin/phai-help", "/usr/local/bin/phai-center", "/usr/local/bin/phai-install", "/etc/phai", "/etc/init.d/phai-display", "/etc/network/interfaces", "/etc/phai-release", "/etc/conf.d/chronyd", "/etc/xdg/gtk-3.0", "/etc/xdg/gtk-4.0", "/etc/fonts/conf.d/60-phai.conf", "/etc/profile.d/phai-look.sh", "/root/.config", "/etc/skel", "/etc/xdg/mimeapps.list", "/usr/share/applications/phai-exe.desktop", "/usr/share/applications/phai-notes.desktop", "/usr/share/applications/phai-view.desktop", "/usr/share/fonts/google-thai"],
         };
         list.iter().map(|x| x.to_string()).collect()
@@ -131,10 +131,18 @@ pub fn fstab(e: Edition) -> String {
 /// syslinux's menu for a BIOS machine (the boot partition is /boot; paths are from its root).
 pub fn extlinux_conf(version: &str, e: Edition) -> String {
     let n = e.name();
-    format!(
+    let mut s = format!(
         "# {n} {version}, installed by phai-install\nDEFAULT phai\nPROMPT 0\nTIMEOUT 20\nLABEL phai\n  MENU LABEL {n} {version}\n  LINUX /vmlinuz-lts\n  INITRD /amd-ucode.img,/intel-ucode.img,/initramfs-lts\n  APPEND {KERNEL_ARGS}\n"
-    )
+    );
+    if e == Edition::Server {
+        // ร3 (docs/init.md 3): phai-init beside OpenRC for one release, not the default yet
+        s.push_str(&format!("LABEL phai-init\n  MENU LABEL {n} {version} (phai-init)\n  LINUX /vmlinuz-lts\n  INITRD /amd-ucode.img,/intel-ucode.img,/initramfs-lts\n  APPEND {KERNEL_ARGS} {INIT_ARG}\n"));
+    }
+    s
 }
+
+/// The kernel argument that makes phai-init PID 1 (ร3).
+pub const INIT_ARG: &str = "init=/usr/local/bin/phai-init";
 
 /// grub's menu for a UEFI machine (the same partition, so the same paths); microcode only on x86.
 pub fn grub_cfg(version: &str, arch: Arch, e: Edition) -> String {
@@ -229,7 +237,7 @@ pub enum Step {
     /// On an x86 machine started by UEFI (`direct`), a firmware boot entry that starts the
     /// kernel itself (`efi`, ร5: no boot loader); otherwise the `fallback` command (grub,
     /// removable path) as before, until Phai has its own loader for the removable path.
-    UefiBoot { boot: String, description: String, cmdline: String, direct: bool, fallback: String },
+    UefiBoot { boot: String, description: String, cmdline: String, direct: bool, fallback: String, phai_init: bool },
 }
 
 /// The groups a person's account joins: sound, the screen's devices, the network, CDs, and wheel
@@ -332,7 +340,7 @@ pub fn steps_for(arch: Arch, edition: Edition, a: &Answers, version: &str, world
     s.extend([
         (
             "Letting UEFI machines start the kernel straight from the disk",
-            Step::UefiBoot { boot: boot.clone(), description: edition.name().to_string(), cmdline: crate::efi::cmdline(&uefi_initrds(arch), KERNEL_ARGS), direct: arch == Arch::X86_64, fallback: grub },
+            Step::UefiBoot { boot: boot.clone(), description: edition.name().to_string(), cmdline: crate::efi::cmdline(&uefi_initrds(arch), KERNEL_ARGS), direct: arch == Arch::X86_64, fallback: grub, phai_init: edition == Edition::Server },
         ),
         ("", Step::Dir("/boot/grub".into())),
         ("", Step::Write("/boot/grub/grub.cfg".into(), grub_cfg(version, arch, edition))),

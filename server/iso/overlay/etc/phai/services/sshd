@@ -1,0 +1,3 @@
+# OpenSSH, until phai-ssh takes its place (ร6); host keys made first, as its OpenRC script does
+before = ssh-keygen -A
+run = /usr/sbin/sshd -D -e

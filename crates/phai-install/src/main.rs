@@ -170,7 +170,7 @@ fn install_disk(file: &str) -> ExitCode {
             Step::Services => services(),
             Step::MbrCode => mbr_code(&a.disk),
             Step::Mkfs(fs, dev, label) => mkfs(*fs, dev, label),
-            Step::UefiBoot { boot, description, cmdline, direct, fallback } => uefi_boot(&a.disk, boot, description, cmdline, *direct, fallback),
+            Step::UefiBoot { boot, description, cmdline, direct, fallback, phai_init } => uefi_boot(&a.disk, boot, description, cmdline, *direct, fallback, *phai_init),
             Step::Password(user, hash) => {
                 let path = at("/etc/shadow");
                 std::fs::read_to_string(&path)
@@ -244,17 +244,27 @@ fn mkfs(fs: phai_install::install::Fs, dev: &str, label: &str) -> Result<(), Str
 
 /// The UEFI step (ร5): on an x86 machine started by UEFI, a firmware boot entry for the kernel
 /// itself; otherwise grub on the removable path, as before.
-fn uefi_boot(disk: &str, boot: &str, description: &str, cmdline: &str, direct: bool, fallback: &str) -> Result<(), String> {
+fn uefi_boot(disk: &str, boot: &str, description: &str, cmdline: &str, direct: bool, fallback: &str, phai_init: bool) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     if direct && phai_install::efi::booted_by_uefi() {
         use phai_install::efi;
         let p = efi::partition_of(disk, boot).map_err(|e| e.to_string())?;
         let opt = efi::load_option(description, &p, "\\vmlinuz-lts", cmdline);
-        let n = efi::add_entry(description, &opt).map_err(|e| format!("UEFI variables: {e}"))?;
+        let n = efi::add_entry(description, &opt, true).map_err(|e| format!("UEFI variables: {e}"))?;
         println!("  Boot{n:04X} \"{description}\": \\vmlinuz-lts {cmdline}");
+        if phai_init {
+            // ร3: phai-init's entry beside the default, last in BootOrder (docs/init.md 3)
+            let d2 = format!("{description} (phai-init)");
+            let c2 = format!("{cmdline} {}", phai_install::install::INIT_ARG);
+            let opt2 = efi::load_option(&d2, &p, "\\vmlinuz-lts", &c2);
+            match efi::add_entry(&d2, &opt2, false) {
+                Ok(n2) => println!("  Boot{n2:04X} \"{d2}\""),
+                Err(e) => println!("  (no phai-init entry: {e})"),
+            }
+        }
         return Ok(());
     }
-    let _ = (disk, boot, description, cmdline, direct);
+    let _ = (disk, boot, description, cmdline, direct, phai_init);
     match std::process::Command::new("sh").args(["-c", fallback]).status() {
         Ok(s) if s.success() => Ok(()),
         Ok(s) => Err(format!("grub ended with {s}")),
