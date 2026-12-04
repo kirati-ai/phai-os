@@ -473,6 +473,17 @@ fn draw_window_buttons_in(c: &mut Canvas, ptr: (i32, i32), maximized: bool, t: &
     }
 }
 
+/// A frameless window's edge: a line one pixel wide round it, so it stands apart from the windows
+/// behind (the owner, 2026-12-04: "ขีดเส้นขอบของโปรแกรมหน่อย"); none when maximized or full screen.
+pub fn draw_edge(c: &mut Canvas, t: &Theme) {
+    let line = if t.glass { rgba(150, 255, 200, 90) } else { t.lit(200) };
+    let (w, h) = (c.w as i32, c.h as i32);
+    c.fill(CRect::new(0, 0, w, 1), line);
+    c.fill(CRect::new(0, h - 1, w, 1), line);
+    c.fill(CRect::new(0, 1, 1, h - 2), line);
+    c.fill(CRect::new(w - 1, 1, 1, h - 2), line);
+}
+
 /// Opens the window and runs until it is closed.
 pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> {
     let [fw, fh] = prog.form().size;
@@ -676,7 +687,11 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
             render(&mut canvas, &mut look, prog, Some(&springs));
             if prog.frameless() {
                 let theme = prog.live().theme;
-                draw_window_buttons_in(&mut canvas, ptr, unsafe { IsZoomed(hwnd) } != 0, &theme);
+                let maxed = unsafe { IsZoomed(hwnd) } != 0;
+                draw_window_buttons_in(&mut canvas, ptr, maxed, &theme);
+                if !maxed && before_full.is_none() {
+                    draw_edge(&mut canvas, &theme);
+                }
             }
             blit(hwnd, &canvas);
             dirty = false;
@@ -717,6 +732,18 @@ mod tests {
         draw_window_buttons(&mut c, (-1, -1), false);
         assert_eq!(at(&c, close.x + 3, close.y + 3) & 0xffffff, 0, "nothing lit with the pointer away");
         assert!((at(&c, close.x + close.w / 2 - 5, close.y + close.h / 2 - 5) >> 16 & 0xff) > 200, "the x drawn");
+    }
+
+    #[test]
+    fn a_frameless_window_has_an_edge() {
+        let mut c = Canvas::new(300, 200);
+        c.fill(CRect::new(0, 0, 300, 200), Theme::solid((255, 255, 255)));
+        draw_edge(&mut c, &Theme::LIGHT);
+        let at = |c: &Canvas, x: usize, y: usize| c.px[y * c.w + x] & 0xffffff;
+        for (x, y) in [(0, 100), (299, 100), (150, 0), (150, 199)] {
+            assert!(at(&c, x, y) < 0xe0e0e0, "a line at ({x}, {y}): {:06x}", at(&c, x, y));
+        }
+        assert_eq!(at(&c, 1, 100), 0xffffff, "one pixel wide");
     }
 
     #[test]
