@@ -88,7 +88,7 @@ pub fn decode(bytes: &[u8]) -> Result<Image, Error> {
                 }
                 (w, h, depth, color, interlace) = (be32(body) as usize, be32(&body[4..]) as usize, body[8], body[9], body[12]);
             }
-            b"PLTE" => palette = body.chunks_exact(3).map(|c| [c[0], c[1], c[2], 255]).collect(),
+            b"PLTE" => palette = body.as_chunks::<3>().0.iter().map(|c| [c[0], c[1], c[2], 255]).collect(),
             b"tRNS" => trns = body.to_vec(),
             b"IDAT" => idat.extend_from_slice(body),
             b"IEND" => break,

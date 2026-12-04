@@ -184,6 +184,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "phai-video"
+version = "0.1.0"
+
+[[package]]
 name = "phai-view"
 version = "0.1.0"
 dependencies = [

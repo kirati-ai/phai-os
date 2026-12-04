@@ -165,6 +165,7 @@ pub fn decode(bytes: &[u8]) -> Result<Image, Error> {
                 while i < seg.len() {
                     let (pq, tq) = (seg[i] >> 4, (seg[i] & 3) as usize);
                     i += 1;
+                    #[allow(clippy::needless_range_loop)] // k is both the table's place and the byte's
                     for k in 0..64 {
                         q[tq][k] = if pq == 0 { *seg.get(i + k).ok_or(Error::Short)? as u16 } else { u16::from_be_bytes([*seg.get(i + 2 * k).ok_or(Error::Short)?, *seg.get(i + 2 * k + 1).ok_or(Error::Short)?]) };
                     }
@@ -189,7 +190,7 @@ pub fn decode(bytes: &[u8]) -> Result<Image, Error> {
                 }
             }
             0xDD => restart = u16::from_be_bytes([seg[0], seg[1]]) as usize,
-            0xC0 | 0xC1 | 0xC2 => {
+            0xC0..=0xC2 => {
                 if seg[0] != 8 {
                     return Err(Error::Bad("JPEG with other than 8-bit samples"));
                 }
@@ -354,7 +355,7 @@ pub fn decode(bytes: &[u8]) -> Result<Image, Error> {
                 let mut count = 0usize;
                 let tick = |bits: &mut Bits, comps: &mut [Component], eobrun: &mut u32, count: &mut usize| {
                     *count += 1;
-                    if restart > 0 && *count % restart == 0 {
+                    if restart > 0 && (*count).is_multiple_of(restart) {
                         bits.restart();
                         for c in comps.iter_mut() {
                             c.dc_pred = 0;

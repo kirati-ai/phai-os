@@ -1,0 +1,10 @@
+[package]
+name = "phai-video"
+description = "Phai's video player from the specifications (blueprint 2.8, ภ0-ภ8); ภ0: Matroska/WebM (RFC 8794, RFC 9559) and MP4 (ISO/IEC 14496-12/14) read to tracks and frames"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
