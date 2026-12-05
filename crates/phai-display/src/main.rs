@@ -77,8 +77,8 @@ mod desk {
     /// Where a click lands.
     #[derive(Debug, Clone, Copy, PartialEq)]
     enum Hit {
-        MenuRow(usize),
-        MenuPower,
+        /// A place of the program panel, and where it is.
+        Menu(shell::MenuItem, Rect),
         MenuPanel,
         Start,
         DockApp(usize),
@@ -226,6 +226,9 @@ mod desk {
         /// แผงควบคุม: its form's Live (what was typed and chosen stays) and what it shows.
         cp: phai_surface::Live,
         cp_view: phai_display::control_panel::View,
+        /// The program panel's scroll and the category open in it.
+        menu_scroll: i32,
+        menu_cat: Option<usize>,
         /// The password window: what it asks, the command to run as root once it is right, how
         /// many tries were wrong, and no try before this moment (each wrong one waits longer).
         sudo: Sudo,
@@ -475,6 +478,8 @@ mod desk {
             drawn_cursor_rect: Rect::default(),
             cp: phai_surface::Live::default(),
             cp_view: Default::default(),
+            menu_scroll: 0,
+            menu_cat: None,
             springs: Default::default(),
             springs_at: Instant::now(),
             launched_from: None,
@@ -1515,6 +1520,14 @@ mod desk {
             }
         }
 
+        /// The program panel opened (from its start: no search, no category, at the top) or closed.
+        fn toggle_menu(&mut self) {
+            self.menu = if self.menu.is_some() { None } else { Some((String::new(), 0)) };
+            self.menu_scroll = 0;
+            self.menu_cat = None;
+            self.full = true;
+        }
+
         /// The screen as clients learn it (wl_output).
         fn wl_screen(&self) -> WlScreen {
             WlScreen { width: self.w(), height: self.h(), mm_width: 340, mm_height: 210, refresh_mhz: 60_000 }
@@ -2420,17 +2433,11 @@ mod desk {
                 }
                 return Hit::Desktop;
             }
-            if let Some((q, sel)) = &self.menu {
-                let found = shell::find(q);
-                let m = shell::menu(found.len(), *sel, self.w(), self.h());
+            if let Some((q, _)) = &self.menu {
+                let m = shell::menu(q, self.menu_scroll, self.menu_cat, self.w(), self.h());
                 if m.panel.contains(x, y) {
-                    if m.power.contains(x, y) {
-                        return Hit::MenuPower;
-                    }
-                    for (k, r) in m.rows.iter().enumerate() {
-                        if r.contains(x, y) {
-                            return Hit::MenuRow(found[m.first + k]);
-                        }
+                    if let Some((r, it)) = m.items.iter().find(|(r, _)| r.contains(x, y)) {
+                        return Hit::Menu(*it, *r);
                     }
                     return Hit::MenuPanel;
                 }
@@ -2741,13 +2748,10 @@ mod desk {
                     return;
                 }
             }
-            // the program panel: the wheel turns its pages
-            let (w, h) = (self.w(), self.h());
-            if let Some((q, sel)) = self.menu.as_mut() {
-                let n = shell::find(q).len();
-                let per = shell::menu(n, *sel, w, h).rows.len().max(1);
-                let page = *sel / per;
-                *sel = if v > 0.0 { ((page + 1) * per).min(n.saturating_sub(1)) } else { page.saturating_sub(1) * per };
+            // the program panel: the wheel scrolls its body
+            if let Some((q, _)) = &self.menu {
+                let m = shell::menu(q, self.menu_scroll, self.menu_cat, self.w(), self.h());
+                self.menu_scroll = (self.menu_scroll + (v * 4.0) as i32).clamp(0, (m.content_h - m.body.h).max(0));
                 self.full = true;
                 return;
             }
@@ -2833,7 +2837,7 @@ mod desk {
                 }
             }
             let hit = self.hit(x, y);
-            if self.menu.is_some() && !matches!(hit, Hit::MenuRow(_) | Hit::MenuPower | Hit::MenuPanel | Hit::Start) {
+            if self.menu.is_some() && !matches!(hit, Hit::Menu(..) | Hit::MenuPanel | Hit::Start) {
                 self.menu = None;
                 self.full = true;
             }
@@ -2841,22 +2845,39 @@ mod desk {
             self.last_click = (Instant::now(), x, y);
             match hit {
                 Hit::Start => {
-                    self.menu = if self.menu.is_some() { None } else { Some((String::new(), 0)) };
-                    self.full = true;
+                    self.toggle_menu();
                 }
-                Hit::MenuRow(i) => {
-                    if let Some((q, sel)) = &self.menu {
-                        let found = shell::find(q);
-                        let m = shell::menu(found.len(), *sel, self.w(), self.h());
-                        if let Some(k) = found.iter().position(|&f| f == i) {
-                            self.launched_from = k.checked_sub(m.first).and_then(|k| m.rows.get(k)).map(|r| (*r, Instant::now()));
+                Hit::Menu(it, r) => {
+                    use shell::MenuItem as M;
+                    self.full = true;
+                    match it {
+                        M::App(i) => {
+                            self.launched_from = Some((r, Instant::now()));
+                            self.menu = None;
+                            self.launch(shell::apps()[i].cmd);
                         }
+                        M::Category(k) => {
+                            self.menu_cat = Some(k);
+                            self.menu_scroll = 0;
+                            if let Some((_, sel)) = self.menu.as_mut() {
+                                *sel = 0;
+                            }
+                        }
+                        M::Back => {
+                            self.menu_cat = None;
+                            self.menu_scroll = 0;
+                        }
+                        M::Lock => {
+                            self.menu = None;
+                            self.lock();
+                        }
+                        M::Logout => {
+                            self.menu = None;
+                            self.logout();
+                        }
+                        M::Power => self.power(),
                     }
-                    self.menu = None;
-                    self.launch(shell::apps()[i].cmd);
-                    self.full = true;
                 }
-                Hit::MenuPower => self.power(),
                 Hit::MenuPanel | Hit::Bar | Hit::Dock | Hit::Desktop => {}
                 Hit::DeskIcon(i) => {
                     let px = self.settings.icon_px;
@@ -3019,7 +3040,7 @@ mod desk {
                 return;
             }
             if value == 1 && code == phai_input::KEY_LEFTMETA && !self.live {
-                self.menu = if self.menu.is_some() { None } else { Some((String::new(), 0)) };
+                self.toggle_menu();
                 self.full = true;
             }
             // the installer works from the keyboard too: arrows pick a disk, Space agrees, Enter goes on
@@ -3079,6 +3100,8 @@ mod desk {
                 return;
             }
             let (w, h) = (self.w(), self.h());
+            let (scroll, cat) = (self.menu_scroll, self.menu_cat);
+            let cols = ((w - 120) / shell::CELL.0).clamp(1, 6) as usize;
             if let Some((q, sel)) = self.menu.as_mut() {
                 if pressed {
                     match press {
@@ -3092,20 +3115,18 @@ mod desk {
                             q.truncate(cut);
                             *sel = 0;
                         }
-                        // the grid: left and right one, up and down a row, page keys a page
+                        // the grid: left and right one, up and down a row
                         Some(Press::Key(phai_input::KEY_RIGHT)) => *sel += 1,
                         Some(Press::Key(phai_input::KEY_LEFT)) => *sel = sel.saturating_sub(1),
-                        Some(Press::Key(phai_input::KEY_DOWN)) => *sel += shell::menu(shell::find(q).len(), *sel, w, h).cols,
-                        Some(Press::Key(phai_input::KEY_UP)) => *sel = sel.saturating_sub(shell::menu(shell::find(q).len(), *sel, w, h).cols),
-                        Some(Press::Key(phai_input::KEY_PAGEDOWN)) => *sel += shell::menu(shell::find(q).len(), *sel, w, h).rows.len().max(1),
-                        Some(Press::Key(phai_input::KEY_PAGEUP)) => *sel = sel.saturating_sub(shell::menu(shell::find(q).len(), *sel, w, h).rows.len().max(1)),
+                        Some(Press::Key(phai_input::KEY_DOWN)) => *sel += cols,
+                        Some(Press::Key(phai_input::KEY_UP)) => *sel = sel.saturating_sub(cols),
                         Some(Press::Key(phai_input::KEY_ESC)) => {
                             self.menu = None;
                             self.full = true;
                             return;
                         }
                         Some(Press::Key(phai_input::KEY_ENTER)) => {
-                            let found = shell::find(q);
+                            let found = shell::menu_apps(&shell::menu(q, scroll, cat, w, h));
                             let pick = found.get((*sel).min(found.len().saturating_sub(1))).copied();
                             self.menu = None;
                             if let Some(i) = pick {
@@ -3116,7 +3137,7 @@ mod desk {
                         }
                         _ => {}
                     }
-                    let n = shell::find(q).len();
+                    let n = shell::menu_apps(&shell::menu(q, scroll, cat, w, h)).len();
                     *sel = (*sel).min(n.saturating_sub(1));
                     self.full = true;
                 }
@@ -3290,6 +3311,9 @@ mod desk {
                 icon_px: settings.icon_px,
                 springs: Some(&self.springs),
                 menu: menu.as_ref().map(|(q, s)| (q.as_str(), *s)),
+                menu_scroll: self.menu_scroll,
+                menu_cat: self.menu_cat,
+                person: self.person.as_ref().map(|a| a.full_name.as_str()).unwrap_or(""),
                 thai: kb.group == 1,
                 caps: kb.caps,
                 when: When::from_unix(now_unix()),

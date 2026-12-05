@@ -434,44 +434,122 @@ pub fn dock(w: i32, h: i32, apps: usize, wins: usize) -> Dock {
     Dock { dock, apps: apps_r, wins: wins_r }
 }
 
-/// The program panel (the owner, 2026-12-05: "ต้องมี program panel ที่รวมทุก program เปิดมาให้
-/// เลือกใช้งาน", "ไม่ต้องเอาไว้ด้านข้างๆ และทำเมนู เยอะแยะ แบบนั้น จนล้นหน้าจอ"): in the middle of
-/// the screen, a search box on top, every program a cell of a grid (its icon, its name under it),
-/// as many as fit on one page and the rest on further pages, power at the bottom. `rows` are the
-/// cells of the page shown, for `found[first..]`.
+/// The program panel, as Windows 11's Start (the owner, 2026-12-05: "ต้องมี program panel ที่รวมทุก
+/// program", "ไม่ต้องเอาไว้ด้านข้างๆ และทำเมนู เยอะแยะ แบบนั้น จนล้นหน้าจอ", and Windows' Start as
+/// the example): in the middle of the screen, search on top; ปักหมุด (the dock's programs) as a grid
+/// and ทั้งหมด as category cards (four icons each; a click shows its programs); what was searched
+/// for as a grid; the body scrolls; the person, lock, log out and power along the bottom.
 pub struct Menu {
     pub panel: Rect,
     pub search: Rect,
-    pub rows: Vec<Rect>,
-    pub power: Rect,
-    /// The first program shown (of the ones found), the columns, the pages and the page shown.
-    pub first: usize,
-    pub cols: usize,
-    pub pages: usize,
-    pub page: usize,
+    /// Where the body scrolls (items outside it are not drawn or hit).
+    pub body: Rect,
+    /// Every place to click, in screen coordinates with the scroll applied.
+    pub items: Vec<(Rect, MenuItem)>,
+    /// Section names and where they are drawn.
+    pub heads: Vec<(Rect, String)>,
+    /// How tall the body's content is (to stop the scroll at its end).
+    pub content_h: i32,
+    pub person: Rect,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum MenuItem {
+    App(usize),
+    Category(usize),
+    /// Back from a category to ทั้งหมด.
+    Back,
+    Lock,
+    Logout,
+    Power,
+}
+
+/// The categories of ทั้งหมด.
+pub const CATEGORIES: [&str; 6] = ["อินเทอร์เน็ต", "งานเอกสาร", "รูป เพลง และวิดีโอ", "เครื่องมือ", "โปรแกรม Windows", "ทดลอง"];
+
+/// A program's category (by its command).
+pub fn category(cmd: &str) -> usize {
+    let c = cmd.split_whitespace().next().unwrap_or("");
+    match c {
+        "firefox" | "thunderbird" => 0,
+        "libreoffice" | "phai-notes" => 1,
+        "mpv" | "phai-view" | "screenshot" => 2,
+        "wine" | "phai-win" => 4,
+        _ if c.starts_with("weston-") => 5,
+        _ => 3,
+    }
+}
+
+/// What the panel lists: every program but the ones its bottom row has (lock, log out) and the
+/// installer (on the CD only, which has no panel).
+pub fn listed() -> Vec<usize> {
+    (0..apps().len()).filter(|&i| !matches!(apps()[i].cmd, "lock" | "logout" | "setup")).collect()
 }
 
 /// A cell of the program panel.
 pub const CELL: (i32, i32) = (112, 100);
 
-/// The panel for `found` programs on a `w` x `h` screen, showing the page with `sel` on it.
-pub fn menu(found: usize, sel: usize, w: i32, h: i32) -> Menu {
+/// The panel on a `w` x `h` screen: `query` typed, the body scrolled by `scroll` pixels, a
+/// category open or not.
+pub fn menu(query: &str, scroll: i32, cat: Option<usize>, w: i32, h: i32) -> Menu {
     let (cw, ch) = CELL;
-    // as many columns and rows as the screen holds, at most 6 x 4, never off the screen
     let cols = ((w - 80 - 40) / cw).clamp(1, 6);
-    let rows = ((h - MENUBAR_H - BOTTOM - 40 - 64 - 56) / ch).clamp(1, 4);
-    let per = (cols * rows) as usize;
-    let pages = found.div_ceil(per).max(1);
-    let page = (sel / per).min(pages - 1);
-    let first = page * per;
-    let shown = found.saturating_sub(first).min(per) as i32;
     let pw = cols * cw + 40;
-    let ph = 64 + rows * ch + 56;
+    let ph = (h - MENUBAR_H - BOTTOM - 24).min(640);
     let panel = Rect::new((w - pw) / 2, MENUBAR_H + ((h - MENUBAR_H - BOTTOM - ph) / 2).max(8), pw, ph);
-    let search = Rect::new(panel.x + (pw - 320) / 2, panel.y + 18, 320, 32);
-    let rows = (0..shown).map(|k| Rect::new(panel.x + 20 + (k % cols) * cw, panel.y + 64 + (k / cols) * ch, cw - 4, ch - 4)).collect();
-    let power = Rect::new(panel.right() - 136, panel.bottom() - 44, 120, 30);
-    Menu { panel, search, rows, power, first, cols: cols as usize, pages, page }
+    let search = Rect::new(panel.x + 24, panel.y + 18, pw - 48, 34);
+    let body = Rect::new(panel.x + 8, panel.y + 64, pw - 16, ph - 64 - 64);
+    let mut items = Vec::new();
+    let mut heads = Vec::new();
+    let x0 = panel.x + 20;
+    let mut y = body.y + 6 - scroll;
+    let grid = |items: &mut Vec<(Rect, MenuItem)>, y: &mut i32, list: &[usize]| {
+        for (k, &i) in list.iter().enumerate() {
+            let k = k as i32;
+            items.push((Rect::new(x0 + (k % cols) * cw, *y + (k / cols) * ch, cw - 4, ch - 4), MenuItem::App(i)));
+        }
+        *y += (list.len() as i32 + cols - 1) / cols * ch;
+    };
+    let found = find(query);
+    let all = listed();
+    if !query.trim().is_empty() {
+        let list: Vec<usize> = found.into_iter().filter(|i| all.contains(i)).collect();
+        grid(&mut items, &mut y, &list);
+    } else if let Some(c) = cat {
+        heads.push((Rect::new(x0 + 40, y, pw - 80, 30), CATEGORIES[c.min(CATEGORIES.len() - 1)].to_string()));
+        items.push((Rect::new(x0, y, 34, 30), MenuItem::Back));
+        y += 40;
+        let list: Vec<usize> = all.iter().copied().filter(|&i| category(apps()[i].cmd) == c).collect();
+        grid(&mut items, &mut y, &list);
+    } else {
+        heads.push((Rect::new(x0 + 8, y, 200, 28), "ปักหมุด".into()));
+        y += 34;
+        let pinned: Vec<usize> = (0..dock_apps().min(apps().len())).filter(|i| all.contains(i)).collect();
+        grid(&mut items, &mut y, &pinned);
+        heads.push((Rect::new(x0 + 8, y + 6, 200, 28), "ทั้งหมด".into()));
+        y += 40;
+        let used: Vec<usize> = (0..CATEGORIES.len()).filter(|&c| all.iter().any(|&i| category(apps()[i].cmd) == c)).collect();
+        let per = 3;
+        let card_w = (pw - 40 - (per - 1) * 16) / per;
+        for (k, &c) in used.iter().enumerate() {
+            let k = k as i32;
+            items.push((Rect::new(x0 + (k % per) * (card_w + 16), y + (k / per) * 176, card_w, 172), MenuItem::Category(c)));
+        }
+        y += (used.len() as i32 + per - 1) / per * 176;
+    }
+    let content_h = y + scroll - body.y + 8;
+    let mut items: Vec<(Rect, MenuItem)> = items.into_iter().filter(|(r, it)| matches!(it, MenuItem::Back) || (r.bottom() > body.y && r.y < body.bottom())).collect();
+    let bar_y = panel.bottom() - 50;
+    let person = Rect::new(panel.x + 24, bar_y, 280, 36);
+    items.push((Rect::new(panel.right() - 24 - 3 * 44, bar_y, 40, 36), MenuItem::Lock));
+    items.push((Rect::new(panel.right() - 24 - 2 * 44, bar_y, 40, 36), MenuItem::Logout));
+    items.push((Rect::new(panel.right() - 24 - 44, bar_y, 40, 36), MenuItem::Power));
+    Menu { panel, search, body, items, heads, content_h, person }
+}
+
+/// The programs shown, in order (what the keys move through and Enter opens).
+pub fn menu_apps(m: &Menu) -> Vec<usize> {
+    m.items.iter().filter_map(|(_, it)| if let MenuItem::App(i) = it { Some(*i) } else { None }).collect()
 }
 
 /// Thai date and time (Thailand, UTC+7; the Buddhist year).
@@ -560,6 +638,11 @@ pub struct Scene<'a> {
     /// The water-drop springs: how far each thing under the pointer has swelled.
     pub springs: Option<&'a crate::spring::Springs>,
     pub menu: Option<(&'a str, usize)>,
+    /// The program panel's scroll (pixels) and the category open.
+    pub menu_scroll: i32,
+    pub menu_cat: Option<usize>,
+    /// The person's name, for the program panel's bottom row.
+    pub person: &'a str,
     pub thai: bool,
     /// Caps Lock on: a line under the A of the language indicator (blueprint 2.7).
     pub caps: bool,
@@ -1138,65 +1221,93 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
             text(c, look, &t, 12.0, p.x + 10, p.y + 15, TEXT, false);
         }
     }
-    // the menu, dropping from the bamboo mark
+    // the program panel (Windows 11's Start as the example)
     if let Some((query, sel)) = s.menu {
-        let found = find(query);
-        let m = menu(found.len(), sel, w, h);
+        let m = menu(query, s.menu_scroll, s.menu_cat, w, h);
+        let shown = menu_apps(&m);
         c.shadow(m.panel, 16.0, 28.0, 10, 0.6);
         c.glass(m.panel, 16.0, &look.frosted, 0.5, 0.18);
         // dark enough that the windows behind do not show through the names
         c.round(Rect::new(m.panel.x + 1, m.panel.y + 1, m.panel.w - 2, m.panel.h - 2), 15.0, |_, _, _| rgba(6, 20, 13, 205));
-        c.round(m.search, 8.0, |_, _, d| if d > -1.2 { rgba(52, 211, 153, 110) } else { rgba(0, 10, 6, 120) });
-        icon(c, look, "search-16", m.search.x + 8, m.search.y + 7, DIM);
-        let qx = m.search.x + 32;
+        c.round(m.search, 17.0, |_, _, d| if d > -1.2 { rgba(52, 211, 153, 110) } else { rgba(0, 10, 6, 120) });
+        icon(c, look, "search-16", m.search.x + 12, m.search.y + 9, DIM);
+        let qx = m.search.x + 36;
         if query.is_empty() {
-            text(c, look, "ค้นหาโปรแกรม  (~ สลับภาษา)", 13.0, qx, m.search.y + 20, (100, 150, 125), false);
-            c.fill(Rect::new(qx - 2, m.search.y + 8, 1, 15), rgba(52, 211, 153, 255));
+            text(c, look, "ค้นหาโปรแกรม  (~ สลับภาษา)", 13.0, qx, m.search.y + 22, (100, 150, 125), false);
+            c.fill(Rect::new(qx - 2, m.search.y + 10, 1, 15), rgba(52, 211, 153, 255));
         } else {
-            let qw = text(c, look, query, 14.0, qx, m.search.y + 20, TEXT, false) as i32;
-            c.fill(Rect::new(qx + qw + 1, m.search.y + 7, 1, 17), rgba(52, 211, 153, 255));
+            let qw = text(c, look, query, 14.0, qx, m.search.y + 22, TEXT, false) as i32;
+            c.fill(Rect::new(qx + qw + 1, m.search.y + 9, 1, 17), rgba(52, 211, 153, 255));
         }
-        for (k, &i) in found.iter().skip(m.first).take(m.rows.len()).enumerate() {
-            let r = m.rows[k];
-            if m.first + k == sel {
-                c.round(r, 12.0, |_, _, _| rgba(52, 211, 153, 60));
-            }
-            // the programs' own colour icons, as in the dock; the name under it, regular weight
-            // (the owner, 2026-12-05: "font ก้ไม่ต้องเอา bold ด้วย"), cut with … when too long
-            let colour = if apps()[i].icon == "help" { "mark" } else { apps()[i].icon };
-            let ix = r.x + (r.w - 48) / 2;
-            if !app_icon(c, look, colour, 48, ix, r.y + 10, false) {
-                icon(c, look, apps()[i].icon, ix + 12, r.y + 22, if m.first + k == sel { EMERALD } else { TEXT });
-            }
-            let mut name = apps()[i].th.to_string();
-            while look.width(&name, 13.0, false) as i32 > r.w - 10 && name.chars().count() > 2 {
-                let stops = phai_font::shape::caret_stops(&name);
-                let cut = stops.iter().rev().nth(1).copied().unwrap_or(0);
-                name.truncate(cut);
-                name = name.trim_end_matches('…').to_string() + "…";
-                if name.chars().count() <= 2 {
-                    break;
+        // the body, clipped to where it scrolls
+        let outer = c.clip;
+        c.clip = outer.intersect(&m.body);
+        for (r, t) in &m.heads {
+            text(c, look, t, 15.0, r.x, r.y + 20, TEXT, false);
+        }
+        let colour_of = |i: usize| if apps()[i].icon == "help" { "mark" } else { apps()[i].icon };
+        for (r, it) in &m.items {
+            match *it {
+                MenuItem::App(i) => {
+                    let lit = shown.get(sel) == Some(&i);
+                    if lit {
+                        c.round(*r, 12.0, |_, _, _| rgba(52, 211, 153, 60));
+                    }
+                    // the program's own colour icon at 48 px; its name under it, regular weight
+                    // (the owner, 2026-12-05: "font ก้ไม่ต้องเอา bold ด้วย"), cut with … when too long
+                    let ix = r.x + (r.w - 48) / 2;
+                    if !app_icon(c, look, colour_of(i), 48, ix, r.y + 10, false) {
+                        icon(c, look, apps()[i].icon, ix + 12, r.y + 22, if lit { EMERALD } else { TEXT });
+                    }
+                    let name = fit(look, apps()[i].th, 13.0, false, (r.w - 8) as f32);
+                    let nw = look.width(&name, 13.0, false) as i32;
+                    text(c, look, &name, 13.0, r.x + (r.w - nw) / 2, r.y + 80, TEXT, false);
                 }
-                name.pop();
+                MenuItem::Category(k) => {
+                    // a card of the category's first four programs, its name under it
+                    let card = Rect::new(r.x, r.y, r.w, r.h - 30);
+                    c.round(card, 14.0, |_, _, d| if d > -1.2 { rgba(150, 255, 200, 40) } else { rgba(52, 211, 153, 16) });
+                    let mine: Vec<usize> = listed().into_iter().filter(|&i| category(apps()[i].cmd) == k).take(4).collect();
+                    for (j, &i) in mine.iter().enumerate() {
+                        let (gx, gy) = (card.x + card.w / 2 - 50 + (j as i32 % 2) * 60, card.y + 18 + (j as i32 / 2) * 60);
+                        if !app_icon(c, look, colour_of(i), 40, gx, gy, false) {
+                            icon(c, look, apps()[i].icon, gx + 8, gy + 8, TEXT);
+                        }
+                    }
+                    let name = CATEGORIES[k];
+                    let nw = look.width(name, 13.0, false) as i32;
+                    text(c, look, name, 13.0, r.x + (r.w - nw) / 2, r.bottom() - 8, TEXT, false);
+                }
+                MenuItem::Back => {
+                    c.round(*r, 8.0, |_, _, d| if d > -1.2 { rgba(150, 255, 200, 60) } else { rgba(52, 211, 153, 20) });
+                    icon(c, look, "back-16", r.x + (r.w - 16) / 2, r.y + (r.h - 16) / 2, TEXT);
+                }
+                _ => {}
             }
-            let nw = look.width(&name, 13.0, false) as i32;
-            text(c, look, &name, 13.0, r.x + (r.w - nw) / 2, r.y + 80, TEXT, false);
         }
-        if found.is_empty() {
+        if shown.is_empty() && !query.trim().is_empty() {
             let t = "ไม่พบโปรแกรมชื่อนี้";
             let tw = look.width(t, 13.0, false) as i32;
-            text(c, look, t, 13.0, m.panel.x + (m.panel.w - tw) / 2, m.search.bottom() + 60, DIM, false);
+            text(c, look, t, 13.0, m.panel.x + (m.panel.w - tw) / 2, m.body.y + 60, DIM, false);
         }
-        // the pages, as dots, when there is more than one
-        if m.pages > 1 {
-            let dx = m.panel.x + m.panel.w / 2 - (m.pages as i32 * 14) / 2;
-            for p in 0..m.pages as i32 {
-                let on = p as usize == m.page;
-                c.round(Rect::new(dx + p * 14, m.panel.bottom() - 32, 7, 7), 3.5, |_, _, _| if on { rgba(52, 211, 153, 255) } else { rgba(150, 255, 200, 70) });
+        c.clip = outer;
+        // the bottom row: the person, then lock, log out and power
+        c.fill(Rect::new(m.panel.x + 1, m.person.y - 12, m.panel.w - 2, 1), rgba(150, 255, 200, 34));
+        icon(c, look, "user", m.person.x + 4, m.person.y + 6, EMERALD);
+        let who = fit(look, if s.person.is_empty() { "ผู้ใช้" } else { s.person }, 14.0, false, (m.person.w - 44) as f32);
+        text(c, look, &who, 14.0, m.person.x + 40, m.person.y + 24, TEXT, false);
+        for (r, it) in &m.items {
+            let (ic, col) = match it {
+                MenuItem::Lock => ("key-16", TEXT),
+                MenuItem::Logout => ("user-16", TEXT),
+                MenuItem::Power => ("power-16", (248, 140, 140)),
+                _ => continue,
+            };
+            if r.contains(s.pointer.0, s.pointer.1) {
+                c.round(*r, 8.0, |_, _, _| rgba(52, 211, 153, 50));
             }
+            icon(c, look, ic, r.x + (r.w - 16) / 2, r.y + (r.h - 16) / 2, col);
         }
-        icon(c, look, "power-16", m.power.x + 12, m.power.y + 7, (248, 140, 140));
-        text(c, look, "ปิดเครื่อง", 13.0, m.power.x + 36, m.power.y + 20, TEXT, false);
     }
     if let Some(t) = s.toast {
         let tw = look.width(t, 13.0, true) as i32;
@@ -2436,22 +2547,29 @@ mod tests {
         }
     }
 
-    /// The program panel: in the middle, inside the screen on every size, never more cells than
-    /// fit; more programs go to further pages, and the page shown is the one with the chosen one.
+    /// The program panel: inside the screen on every size; ปักหมุด and the category cards inside
+    /// its width; a category shows only its programs and a way back; a search only what it found;
+    /// the bottom row has lock, log out and power; every program is in some category.
     #[test]
     fn the_program_panel_fits_the_screen() {
         for (w, h) in [(800, 600), (1280, 800), (1920, 1080), (1024, 768)] {
-            for n in [0usize, 5, 13, 40] {
-                let m = menu(n, 0, w, h);
-                assert!(m.panel.x >= 0 && m.panel.right() <= w && m.panel.y >= MENUBAR_H && m.panel.bottom() <= h - BOTTOM + 8, "{w}x{h}, {n}: {:?}", m.panel);
-                assert!(m.rows.iter().all(|r| m.panel.contains(r.x, r.y) && r.right() <= m.panel.right() && r.bottom() <= m.power.y), "{w}x{h}, {n}");
-                assert!(m.rows.len() <= n);
+            let m = menu("", 0, None, w, h);
+            assert!(m.panel.x >= 0 && m.panel.right() <= w && m.panel.y >= MENUBAR_H && m.panel.bottom() <= h - BOTTOM, "{w}x{h}: {:?}", m.panel);
+            assert!(m.items.iter().all(|(r, _)| r.x >= m.panel.x && r.right() <= m.panel.right()), "{w}x{h}");
+            assert!(m.heads.iter().any(|(_, t)| t == "ปักหมุด") && m.heads.iter().any(|(_, t)| t == "ทั้งหมด"));
+            for it in [MenuItem::Lock, MenuItem::Logout, MenuItem::Power] {
+                assert!(m.items.iter().any(|(_, x)| *x == it));
             }
         }
-        let m = menu(40, 0, 1280, 800);
-        let per = m.rows.len();
-        assert!(m.pages >= 2 && per < 40);
-        let last = menu(40, 39, 1280, 800);
-        assert_eq!((last.page, last.first), (last.pages - 1, (last.pages - 1) * per), "the page with the chosen one");
+        let m = menu("", 0, Some(3), 1280, 800);
+        assert!(m.items.iter().any(|(_, x)| *x == MenuItem::Back));
+        assert!(menu_apps(&m).iter().all(|&i| category(apps()[i].cmd) == 3));
+        let f = menu("zzzz-nothing", 0, None, 1280, 800);
+        assert!(menu_apps(&f).is_empty());
+        // scrolled to its end, the last row is still inside the body
+        let full = menu("", 0, None, 1280, 800);
+        let end = menu("", (full.content_h - full.body.h).max(0), None, 1280, 800);
+        assert!(end.items.iter().any(|(_, x)| matches!(x, MenuItem::Category(_))));
+        assert_eq!((category("firefox"), category("libreoffice --nologo --calc"), category("phai-win run a"), category("weston-flower"), category("foot")), (0, 1, 4, 5, 3));
     }
 }
