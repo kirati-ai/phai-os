@@ -876,6 +876,8 @@ pub struct Login {
     /// than one, the page shows them all under the card; `who` is the one chosen.
     pub people: Vec<(String, String)>,
     pub chosen: usize,
+    /// The password shown as typed (its eye pressed), for a key pressed by mistake.
+    pub show: bool,
 }
 
 impl Login {
@@ -919,6 +921,36 @@ pub fn login_people(w: i32, h: i32, n: usize) -> Vec<Rect> {
 
 
 
+/// The eye at the right of a password field (the owner, 2026-12-05: "ช่อง password ให้มีลูกตาเปิดดูได้
+/// ด้วย เผื่อคนคีย์กดแป้นผิด"): pressed, what is typed shows; pressed again, dots.
+pub fn eye_rect(field: Rect) -> Rect {
+    Rect::new(field.right() - 36, field.y + (field.h - 24) / 2, 28, 24)
+}
+
+fn draw_eye(c: &mut Canvas, look: &Look, field: Rect, shown: bool) {
+    let e = eye_rect(field);
+    icon(c, look, if shown { "eye-off-16" } else { "eye-16" }, e.x + 6, e.y + 4, (170, 215, 190));
+}
+
+/// A password in `field`: dots, one a letter, or the letters when `shown`; then the caret, the eye.
+fn draw_secret(c: &mut Canvas, look: &mut Look, field: Rect, value: &str, shown: bool, caret: bool, left: i32) {
+    let room = field.w - (left - field.x) - 44;
+    let end = if shown {
+        let t = fit(look, value, 15.0, false, room as f32);
+        left + text(c, look, &t, 15.0, left, field.y + field.h / 2 + 6, TEXT, false) as i32
+    } else {
+        let n = (value.chars().count() as i32).min(room / 12);
+        for k in 0..n {
+            c.round(Rect::new(left + k * 12, field.y + (field.h - 8) / 2, 8, 8), 4.0, |_, _, _| rgba(232, 255, 243, 235));
+        }
+        left + n * 12
+    };
+    if caret {
+        c.fill(Rect::new(end + 2, field.y + (field.h - 19) / 2, 2, 19), rgba(52, 211, 153, 255));
+    }
+    draw_eye(c, look, field, shown);
+}
+
 /// Where the login card is on a `w` x `h` screen, and its password field.
 pub fn login_card(w: i32, h: i32) -> (Rect, Rect) {
     let card = Rect::new((w - 420) / 2, (h - 250) / 2 + 40, 420, 250);
@@ -951,12 +983,8 @@ fn draw_login(c: &mut Canvas, look: &mut Look, w: i32, h: i32, l: &Login, when: 
     let hw = look.width(hint, 13.0, false) as i32;
     text(c, look, hint, 13.0, card.x + (card.w - hw) / 2, card.y + 108, DIM, false);
     c.round(field, 10.0, |_, _, d| if d > -1.4 { rgba(52, 211, 153, 220) } else { rgba(0, 0, 0, 120) });
-    let n = (l.password.chars().count() as i32).min((field.w - 30) / 12);
-    for k in 0..n {
-        c.round(Rect::new(field.x + 14 + k * 12, field.y + 14, 8, 8), 4.0, |_, _, _| rgba(232, 255, 243, 235));
-    }
-    c.fill(Rect::new(field.x + 16 + n * 12, field.y + 9, 2, 19), rgba(52, 211, 153, 255));
-    // the language being typed, inside the field on the right
+    draw_secret(c, look, Rect::new(field.x, field.y, field.w - 28, field.h), &l.password, l.show, true, field.x + 14);
+    // the language being typed, inside the field, left of the eye
     lang_mark(c, look, field.right() - 30, field.y + 10, thai, false);
     let hint = if l.choosing() { "กด Enter เพื่อเข้าใช้ · ลูกศรซ้ายขวาเลือกคน · ~ สลับไทย/อังกฤษ" } else { "กด Enter เพื่อเข้าใช้ · ~ สลับไทย/อังกฤษ" };
     let (note, col) = if l.note.is_empty() { (hint.to_string(), (110, 160, 135)) } else { (l.note.clone(), (250, 170, 160)) };
@@ -1543,6 +1571,8 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
 /// The installer window (ด7), in the same glass: what it shows.
 #[derive(Debug, Clone, Default)]
 pub struct Setup {
+    /// The two passwords shown as typed (an eye pressed).
+    pub show: bool,
     /// 0 choose a disk, 4 the person, 1 installing, 2 done, 3 failed, 5 Phai is already on a
     /// disk (the CD left in after installing).
     pub page: u8,
@@ -1632,6 +1662,8 @@ pub enum Ctl {
     Back,
     /// A field of the person's page.
     Field(usize),
+    /// The eye in a password field: both passwords shown or hidden.
+    Eye,
 }
 
 /// The owner's password, asked by Phai itself before a program runs as root (the person's own
@@ -1642,10 +1674,14 @@ pub struct Sudo {
     pub what: String,
     pub password: String,
     pub note: String,
+    /// The password shown as typed (its eye pressed).
+    pub show: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SudoCtl {
+    /// The eye in the field: show or hide what is typed.
+    Eye,
     Field,
     Cancel,
     Ok,
@@ -1941,6 +1977,7 @@ pub const SUDO_H: i32 = 240;
 /// Where the password window's controls are, for window content `r`.
 pub fn sudo_controls(r: Rect) -> Vec<(Rect, SudoCtl)> {
     vec![
+        (eye_rect(Rect::new(r.x + 24, r.y + 104, r.w - 48, 34)), SudoCtl::Eye),
         (Rect::new(r.x + 24, r.y + 104, r.w - 48, 34), SudoCtl::Field),
         (Rect::new(r.x + 24, r.bottom() - 52, 120, 34), SudoCtl::Cancel),
         (Rect::new(r.right() - 144, r.bottom() - 52, 120, 34), SudoCtl::Ok),
@@ -1958,12 +1995,9 @@ fn draw_sudo(c: &mut Canvas, look: &mut Look, r: Rect, s: &Sudo) {
         match k {
             SudoCtl::Field => {
                 c.round(b, 9.0, |_, _, d| if d > -1.4 { rgba(52, 211, 153, 220) } else { rgba(0, 0, 0, 110) });
-                let n = (s.password.chars().count() as i32).min((b.w - 30) / 12);
-                for k in 0..n {
-                    c.round(Rect::new(b.x + 12 + k * 12, b.y + 13, 8, 8), 4.0, |_, _, _| rgba(232, 255, 243, 235));
-                }
-                c.fill(Rect::new(b.x + 14 + n * 12, b.y + 8, 2, 19), rgba(52, 211, 153, 255));
+                draw_secret(c, look, b, &s.password, s.show, true, b.x + 12);
             }
+            SudoCtl::Eye => {}
             SudoCtl::Cancel | SudoCtl::Ok => {
                 let on = k == SudoCtl::Cancel || !s.password.is_empty();
                 capsule(c, look, b, if on { 0.9 } else { 0.1 });
@@ -1992,7 +2026,9 @@ pub fn setup_controls(r: Rect, s: &Setup) -> Vec<(Rect, Ctl)> {
             v
         }
         4 => {
-            let mut v: Vec<(Rect, Ctl)> = (0..PERSON_FIELDS.len()).map(|i| (Rect::new(r.x + 170, r.y + 92 + i as i32 * 44, r.w - 194, 34), Ctl::Field(i))).collect();
+            // the passwords' eyes first (inside their fields), then the fields
+            let mut v: Vec<(Rect, Ctl)> = (2..4).map(|i| (eye_rect(Rect::new(r.x + 170, r.y + 92 + i as i32 * 44, r.w - 194, 34)), Ctl::Eye)).collect();
+            v.extend((0..PERSON_FIELDS.len()).map(|i| (Rect::new(r.x + 170, r.y + 92 + i as i32 * 44, r.w - 194, 34), Ctl::Field(i))));
             v.push((Rect::new(r.x + 20, r.bottom() - 54, 120, 34), Ctl::Back));
             v.push((button, Ctl::Start));
             v
@@ -2211,12 +2247,17 @@ fn draw_setup(c: &mut Canvas, look: &mut Look, r: Rect, s: &Setup) {
                         let raw = match i {
                             0 => s.full_name.clone(),
                             1 => s.login.clone(),
+                            2 if s.show => s.password.clone(),
+                            3 if s.show => s.again.clone(),
                             _ => String::new(),
                         };
-                        // a password is drawn as dots, one a letter (no font needed)
+                        if *i >= 2 {
+                            draw_eye(c, look, *b, s.show);
+                        }
+                        // a password is drawn as dots, one a letter (no font needed), unless shown
                         let dots = match i {
-                            2 => s.password.chars().count(),
-                            3 => s.again.chars().count(),
+                            2 if !s.show => s.password.chars().count(),
+                            3 if !s.show => s.again.chars().count(),
                             _ => 0,
                         }
                         .min(((b.w - 30) / 12) as usize) as i32;
@@ -2811,7 +2852,12 @@ mod tests {
         let r = Rect::new(100, 100, SETUP_W, SETUP_H - 30);
         let mut s = Setup { page: 4, ..Setup::default() };
         let ctl = setup_controls(r, &s);
-        assert_eq!(ctl.len(), 6);
+        // four fields, back, install, and the two passwords' eyes (found first: inside their fields)
+        assert_eq!(ctl.len(), 8);
+        let eye = ctl.iter().find(|(_, k)| *k == Ctl::Eye).unwrap().0;
+        assert_eq!(ctl.iter().find(|(b, _)| b.contains(eye.x + 4, eye.y + 4)).map(|(_, k)| *k), Some(Ctl::Eye), "a click on the eye is the eye's");
+        let f2 = ctl.iter().find(|(_, k)| *k == Ctl::Field(2)).unwrap().0;
+        assert!(f2.contains(eye.x, eye.y) && f2.contains(eye.right() - 1, eye.bottom() - 1), "inside the password field");
         assert!(ctl.iter().all(|(b, _)| b.x >= r.x && b.right() <= r.right() && b.y >= r.y && b.bottom() <= r.bottom()), "{ctl:?}");
         assert_eq!(s.person_problem().map(|p| p.0), Some(0));
         s.full_name = "สมชาย ใจดี".into();

@@ -24,7 +24,9 @@ pub const NOTO_BOLD: &[u8] = include_bytes!("../../../assets/fonts/NotoSansThai-
 pub const PLEX: &[u8] = include_bytes!("../../../assets/fonts/IBMPlexSansThai-Latin-Regular.ttf");
 pub const PLEX_BOLD: &[u8] = include_bytes!("../../../assets/fonts/IBMPlexSansThai-Latin-SemiBold.ttf");
 
-const ICONS: [(&str, &str); 42] = [
+const ICONS: [(&str, &str); 44] = [
+    ("eye", include_str!("../../../assets/icons/eye.svg")),
+    ("eye-off", include_str!("../../../assets/icons/eye-off.svg")),
     ("web", include_str!("../../../assets/icons/web.svg")),
     ("mail", include_str!("../../../assets/icons/mail.svg")),
     ("window", include_str!("../../../assets/icons/window.svg")),

@@ -70,6 +70,7 @@ fn main() {
     };
     let page: Option<u8> = a.iter().find_map(|v| v.strip_prefix("setup").and_then(|n| n.parse().ok()));
     let setup = phai_display::shell::Setup {
+        show: a.iter().any(|v| v == "show"),
         page: page.unwrap_or(0),
         installed_on: Some("/dev/sda".into()),
         disks: vec![("/dev/sda".into(), "/dev/sda · 21.5 GB · VBOX HARDDISK".into()), ("/dev/nvme0n1".into(), "/dev/nvme0n1 · 512 GB · Samsung SSD 980".into())],
@@ -151,7 +152,7 @@ fn main() {
     if a.iter().any(|v| v == "login" || v == "lock") {
         scene.login = Some(&login);
     }
-    let sudo = phai_display::shell::Sudo { who: "รุ่ง กิตติคุณ".into(), what: "เทอร์มินัลผู้ดูแล".into(), password: "ไผ่ไผ่".into(), note: "รหัสผ่านไม่ถูกต้อง".into() };
+    let sudo = phai_display::shell::Sudo { who: "รุ่ง กิตติคุณ".into(), what: "เทอร์มินัลผู้ดูแล".into(), password: "ไผ่ไผ่".into(), note: "รหัสผ่านไม่ถูกต้อง".into(), show: false };
     if a.iter().any(|v| v == "sudo") {
         let (sw, sh) = (phai_display::shell::SUDO_W, phai_display::shell::SUDO_H);
         scene.windows = vec![WinView { title: "ยืนยันเจ้าของเครื่อง", rect: Rect::new((lw - sw) / 2, (lh - sh + 28) / 2, sw, sh), pic: None, active: true, lines: &[], setup: None, framed: true, showcase: false, settings: None, control: None, sudo: Some(&sudo), server: None, extras: vec![] }];

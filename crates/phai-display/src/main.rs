@@ -1243,7 +1243,7 @@ mod desk {
                 self.run_root(cmd);
                 return;
             };
-            self.sudo = Sudo { who: a.full_name.clone(), what: what.into(), password: String::new(), note: String::new() };
+            self.sudo = Sudo { who: a.full_name.clone(), what: what.into(), password: String::new(), note: String::new(), show: false };
             self.sudo_then = cmd.into();
             if !self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, SUDO_WIN)) {
                 let (x, y) = ((self.w() - SUDO_W) / 2, (self.h() - SUDO_H + MENUBAR_H) / 2);
@@ -1854,6 +1854,12 @@ mod desk {
             self.settings.now = (w as u16, h as u16);
             self.relayout(ow, oh);
             eprintln!("phai-display: screen {w}x{h} ({}), made again in {} ms", String::from_utf8_lossy(&mode.name).trim_end_matches('\0'), t.elapsed().as_millis());
+            // a scale not chosen (ตามจอ, or installing) follows the screen's new size: the
+            // installer at 800x600 stayed at 100 % when QEMU's window grew to 2880 wide
+            let pct = shell::start_scale(self.live, self.settings.scale, w as u32, h as u32, self.screen.size_mm().map(|m| m.0).unwrap_or(0));
+            if pct != (self.canvas.scale * 100.0).round() as u16 {
+                self.set_scale(pct);
+            }
             Ok(())
         }
 
@@ -1979,7 +1985,13 @@ mod desk {
 
         /// A click on the installer's control.
         fn setup_click(&mut self, ctl: Ctl) {
+            if ctl == Ctl::Eye {
+                self.setup.show = !self.setup.show;
+                self.full = true;
+                return;
+            }
             match ctl {
+                Ctl::Eye => {}
                 Ctl::Disk(i) => self.setup.chosen = Some(i),
                 Ctl::Agree => self.setup.agreed = !self.setup.agreed,
                 Ctl::Next => {
@@ -3149,6 +3161,14 @@ mod desk {
         fn button(&mut self, code: u16, pressed: bool) {
             let (sw, sh) = (self.w(), self.h());
             if let Some(l) = self.login.as_mut() {
+                // the password's eye: shown or hidden (as drawn: left of the language mark)
+                let (x, y) = (self.ptr.0 as i32, self.ptr.1 as i32);
+                let field = shell::login_card(sw, sh).1;
+                if pressed && shell::eye_rect(Rect::new(field.x, field.y, field.w - 28, field.h)).contains(x, y) {
+                    l.show = !l.show;
+                    self.full = true;
+                    return;
+                }
                 // nothing under the login page may be clicked; a person on it is chosen
                 if pressed && l.choosing() {
                     let (x, y) = (self.ptr.0 as i32, self.ptr.1 as i32);
@@ -3359,6 +3379,7 @@ mod desk {
                         Part::Content if (key.0, key.1) == (ABOUT, SUDO_WIN) => {
                             if let Some((r, _)) = self.content(&self.wins[i]) {
                                 match shell::sudo_controls(r).iter().find(|(b, _)| b.contains(x, y)).map(|&(_, k)| k) {
+                                    Some(SudoCtl::Eye) => self.sudo.show = !self.sudo.show,
                                     Some(SudoCtl::Ok) => self.sudo_try(),
                                     Some(SudoCtl::Cancel) => self.sudo_close(),
                                     _ => {}
