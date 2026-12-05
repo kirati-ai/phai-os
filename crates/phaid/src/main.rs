@@ -196,8 +196,10 @@ fn update_now(req: &Request, started: std::time::Instant) -> Result<Value, Fault
     let before = phai_backup::backup(&o).map_err(|e| failed(format!("the backup before updating failed, nothing changed: {e}")))?;
     phai_update::apply(&u, std::path::Path::new("/"), std::path::Path::new(phai_update::STATE_DIR), None).map_err(|e| failed(e.to_string()))?;
     eprintln!("phaid: updated to {} with key {}; starting again", u.manifest.version, &phai_crypto::hex(&u.key)[..16]);
-    // the answer goes out first; then OpenRC starts the new phaid
-    let _ = std::process::Command::new("/bin/sh").args(["-c", "sleep 1; rc-service phaid restart"]).env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin").spawn();
+    // the answer goes out first; then the init that runs the machine (phai-init, or OpenRC on the
+    // way back) starts the new phaid
+    let again = format!("sleep 1; {}", phai_sys::init::restart_command("phaid"));
+    let _ = std::process::Command::new("/bin/sh").args(["-c", &again]).env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin").spawn();
     Ok(info(vec![("before", report_value(&before))]))
 }
 

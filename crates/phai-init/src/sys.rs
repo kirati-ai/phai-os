@@ -8,7 +8,7 @@
 //! - if phai-init itself fails before the services are up (a panic, a step it cannot take), it
 //!   hands the machine to the old init (`exec /sbin/init`: BusyBox init and OpenRC), the way back.
 
-use crate::{inittab_respawns, module_lines, modaliases, order, step, Backoff, Service, Step, RUNLEVELS, SERVICES, STATE};
+use crate::{inittab_respawns, module_lines, modaliases, order, order_after, run_as, step, Backoff, RunAs, Service, Step, RUNLEVELS, SERVICES, STATE};
 use std::ffi::CString;
 use std::io::{Read, Write};
 use std::os::unix::process::CommandExt;
@@ -34,6 +34,9 @@ extern "C" {
     fn waitpid(pid: i32, status: *mut i32, options: i32) -> i32;
     fn kill(pid: i32, sig: i32) -> i32;
     fn setsid() -> i32;
+    fn setgroups(n: usize, list: *const u32) -> i32;
+    fn setgid(gid: u32) -> i32;
+    fn setuid(uid: u32) -> i32;
     fn sync();
     fn mkfifo(path: *const u8, mode: u32) -> i32;
     fn getpid() -> i32;
@@ -156,13 +159,25 @@ fn run(cmd: &str, limit: Duration, logfile: &str) -> bool {
 /// What every child gets between fork and exec: no blocked signals (PID 1 blocks them for
 /// itself), and a session of its own (so it can be stopped as a group).
 fn child_setup(cmd: &mut Command) {
-    // SAFETY: only async-signal-safe calls: sigemptyset, sigprocmask, setsid.
+    child_setup_as(cmd, None);
+}
+
+/// As `child_setup`, and as `who` when given (a service's `user =`): its groups, then its gid,
+/// then its uid, so it cannot become root again.
+fn child_setup_as(cmd: &mut Command, who: Option<RunAs>) {
+    // SAFETY: only async-signal-safe calls: sigemptyset, sigprocmask, setsid, setgroups, setgid,
+    // setuid, on values made before the fork.
     unsafe {
-        cmd.pre_exec(|| {
+        cmd.pre_exec(move || {
             let mut s = SigSet([0; 16]);
             sigemptyset(&mut s);
             sigprocmask(SIG_SETMASK, &s, std::ptr::null_mut());
             setsid();
+            if let Some(w) = &who {
+                if setgroups(w.groups.len(), w.groups.as_ptr()) != 0 || setgid(w.gid) != 0 || setuid(w.uid) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+            }
             Ok(())
         });
     }
@@ -379,6 +394,9 @@ enum Kind {
     Getty(String),
     /// Alpine's OpenRC script, started and stopped through openrc-run.
     OpenRc,
+    /// A boot step phai-init does itself (`devfs`, `networking`, `local`...): done once, shown
+    /// in the status so `rc-status` and จัดการเซิร์ฟเวอร์ see it.
+    Builtin,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -411,8 +429,22 @@ impl Init {
     fn spawn(&mut self, i: usize) {
         let now = self.begun.elapsed().as_secs_f64();
         let s = &mut self.svcs[i];
+        let mut who: Option<RunAs> = None;
         let (cmd, logfile, env): (String, String, Vec<(String, String)>) = match &s.kind {
             Kind::Phai(svc) => {
+                if let Some(u) = &svc.user {
+                    let passwd = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
+                    let group = std::fs::read_to_string("/etc/group").unwrap_or_default();
+                    match run_as(&passwd, &group, u) {
+                        Some(r) => who = Some(r),
+                        None => {
+                            // not as root by mistake: not started at all
+                            log(&format!("{}: no user {u}; not started", s.name));
+                            s.state = State::Broken;
+                            return;
+                        }
+                    }
+                }
                 if let Some(w) = &svc.wait {
                     let until = Instant::now() + Duration::from_secs(10);
                     while !std::path::Path::new(w).exists() && Instant::now() < until {
@@ -427,6 +459,7 @@ impl Init {
                 (svc.run.clone(), svc.log.clone(), svc.env.clone())
             }
             Kind::Getty(cmd) => (cmd.clone(), "/dev/null".into(), vec![("TERM".into(), "linux".into())]),
+            Kind::Builtin => return,
             Kind::OpenRc => {
                 let ok = run(&script_cmd(&s.name, "start"), Duration::from_secs(90), STEP_LOG);
                 s.state = if ok { State::Done } else { State::Failed };
@@ -437,6 +470,10 @@ impl Init {
         let out = std::fs::OpenOptions::new().create(true).append(true).open(&logfile).ok();
         let mut command = Command::new("/bin/sh");
         command.args(["-c", &format!("exec {cmd}")]).env_clear().env("PATH", PATH).env("HOME", "/root").stdin(Stdio::null());
+        if let (Some(w), Kind::Phai(svc)) = (&who, &s.kind) {
+            let name = svc.user.clone().unwrap_or_default();
+            command.env("HOME", &w.home).env("USER", &name).env("LOGNAME", &name);
+        }
         for (k, v) in env {
             command.env(k, v);
         }
@@ -448,7 +485,7 @@ impl Init {
                 command.stdout(Stdio::null()).stderr(Stdio::null());
             }
         }
-        child_setup(&mut command);
+        child_setup_as(&mut command, who);
         match command.spawn() {
             Ok(child) => {
                 s.pid = Some(child.id() as i32);
@@ -502,6 +539,7 @@ impl Init {
                 Kind::Phai(_) => "phai",
                 Kind::Getty(_) => "inittab",
                 Kind::OpenRc => "openrc",
+                Kind::Builtin => "builtin",
             };
             out.push_str(&format!("{:<14} {:<8} {:<8} pid {:<6} restarts {}\n", s.name, format!("{:?}", s.state).to_lowercase(), kind, s.pid.map(|p| p.to_string()).unwrap_or("-".into()), s.restarts));
         }
@@ -528,6 +566,10 @@ impl Init {
         let mut w = line.split_whitespace();
         let (verb, name) = (w.next().unwrap_or(""), w.next().unwrap_or(""));
         match verb {
+            "reload" => {
+                self.reload();
+                return None;
+            }
             "reboot" => return Some(RB_AUTOBOOT),
             "poweroff" => return Some(RB_POWER_OFF),
             "halt" => return Some(RB_HALT),
@@ -553,6 +595,70 @@ impl Init {
             }
         }
         None
+    }
+
+    /// `phai-init reload` (docs/services.md 6.4): the service files and runlevels read again. A
+    /// Phai service whose file changed is started again with the new one; a name new in a
+    /// runlevel is started; a Phai service gone from its runlevels (or whose file is gone) is
+    /// stopped. Alpine's scripts and the gettys are left as they are.
+    fn reload(&mut self) {
+        let mut wanted: Vec<String> = Vec::new();
+        for level in ["sysinit", "boot", "default"] {
+            wanted.extend(level_names(level));
+        }
+        let (mut changed, mut added, mut stopped) = (0, 0, 0);
+        for i in 0..self.svcs.len() {
+            let Kind::Phai(old) = &self.svcs[i].kind else { continue };
+            let name = self.svcs[i].name.clone();
+            match service_file(&name).map(|t| Service::parse(&name, &t)) {
+                Some(Ok(new)) if wanted.contains(&name) => {
+                    if new != *old {
+                        let once = new.once;
+                        self.svcs[i].kind = Kind::Phai(new);
+                        changed += 1;
+                        if !once && matches!(self.svcs[i].state, State::Running | State::Waiting | State::Broken) {
+                            self.stop(i);
+                            self.svcs[i].backoff.reset();
+                            self.svcs[i].state = State::Waiting;
+                            self.svcs[i].next = Some(Instant::now() + Duration::from_millis(300));
+                        }
+                    }
+                }
+                Some(Err(e)) => log(&format!("reload: {name}: {e}; the running one kept")),
+                _ => {
+                    if self.svcs[i].state != State::Stopped {
+                        self.stop(i);
+                        stopped += 1;
+                    }
+                }
+            }
+        }
+        for name in wanted {
+            if self.svcs.iter().any(|s| s.name == name) {
+                continue;
+            }
+            match step(&name, service_file(&name).as_deref()) {
+                Ok(Step::Phai(s)) if s.once => {
+                    let ok = run(&s.run, Duration::from_secs(120), &s.log);
+                    self.svcs.push(Svc { name, kind: Kind::Phai(s), pid: None, state: if ok { State::Done } else { State::Failed }, backoff: Backoff::default(), restarts: 0, next: None });
+                    added += 1;
+                }
+                Ok(Step::Phai(s)) => {
+                    self.svcs.push(Svc { name, kind: Kind::Phai(s), pid: None, state: State::Waiting, backoff: Backoff::default(), restarts: 0, next: None });
+                    let i = self.svcs.len() - 1;
+                    self.spawn(i);
+                    added += 1;
+                }
+                Ok(Step::OpenRc(n)) => {
+                    let ok = run(&script_cmd(&n, "start"), Duration::from_secs(90), STEP_LOG);
+                    self.svcs.push(Svc { name: n, kind: Kind::OpenRc, pid: None, state: if ok { State::Done } else { State::Failed }, backoff: Backoff::default(), restarts: 0, next: None });
+                    added += 1;
+                }
+                // a builtin is a boot step: not done again
+                _ => {}
+            }
+        }
+        log(&format!("reload: {changed} changed, {added} added, {stopped} stopped"));
     }
 
     fn read_ctl(&mut self) -> Option<i32> {
@@ -722,10 +828,20 @@ fn boot(&mut self) {
     let _ = std::fs::write("/run/openrc/softlevel", "default");
     log(&format!("phai-init {} begins", env!("CARGO_PKG_VERSION")));
     for level in ["sysinit", "boot", "default"] {
-        for name in order(level, &level_names(level)) {
+        // `after =` of Phai's service files moves a name behind what it names (docs/services.md 4.2)
+        let (names, looped) = order_after(order(level, &level_names(level)), &|n: &str| service_file(n).and_then(|t| Service::parse(n, &t).ok()).map(|s| s.after).unwrap_or_default());
+        if !looped.is_empty() {
+            log(&format!("{level}: after= in a loop ({}); left in their order", looped.join(", ")));
+        }
+        for name in names {
             let t0 = uptime();
             match step(&name, service_file(&name).as_deref()) {
-                Ok(Step::Builtin(b)) => builtin(&b),
+                Ok(Step::Builtin(b)) => {
+                    builtin(&b);
+                    if !self.svcs.iter().any(|s| s.name == b) {
+                        self.svcs.push(Svc { name: b, kind: Kind::Builtin, pid: None, state: State::Done, backoff: Backoff::default(), restarts: 0, next: None });
+                    }
+                }
                 Ok(Step::Phai(s)) if s.once => {
                     for b in &s.before {
                         run(b, Duration::from_secs(60), &s.log);
@@ -734,9 +850,20 @@ fn boot(&mut self) {
                     self.svcs.push(Svc { name: name.clone(), kind: Kind::Phai(s), pid: None, state: if ok { State::Done } else { State::Failed }, backoff: Backoff::default(), restarts: 0, next: None });
                 }
                 Ok(Step::Phai(s)) => {
+                    let ready = s.ready.clone();
                     self.svcs.push(Svc { name: name.clone(), kind: Kind::Phai(s), pid: None, state: State::Waiting, backoff: Backoff::default(), restarts: 0, next: None });
                     let i = self.svcs.len() - 1;
                     self.spawn(i);
+                    // `ready =`: the next step waits until it says it is ready (at most 30 s)
+                    if let Some(r) = ready {
+                        let until = Instant::now() + Duration::from_secs(30);
+                        while !std::path::Path::new(&r).exists() && Instant::now() < until && self.svcs[i].pid.is_some() {
+                            std::thread::sleep(Duration::from_millis(50));
+                        }
+                        if !std::path::Path::new(&r).exists() {
+                            log(&format!("{name}: not ready in 30 s ({r} is not there); going on"));
+                        }
+                    }
                 }
                 Ok(Step::OpenRc(n)) => {
                     let ok = run(&script_cmd(&n, "start"), Duration::from_secs(90), STEP_LOG);

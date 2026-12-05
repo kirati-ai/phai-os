@@ -496,10 +496,20 @@ mod linux {
                 let name = a.get(1).ok_or("rc-update: which service?")?;
                 let level = a.get(2).map(String::as_str).unwrap_or("default");
                 let (link, target) = runlevel_change(op, name, level)?;
+                // a Phai service needs no OpenRC script (docs/services.md 4.3): the link points at
+                // its service file when there is no script
+                let target = target.map(|t| {
+                    let file = format!("{}/{name}", phai_init::SERVICES);
+                    if !std::path::Path::new(&t).exists() && std::path::Path::new(&file).exists() {
+                        file
+                    } else {
+                        t
+                    }
+                });
                 match target {
                     Some(t) => {
                         if !std::path::Path::new(&t).exists() {
-                            return Err(format!("no service {name} in /etc/init.d"));
+                            return Err(format!("no service {name} in /etc/init.d or {}", phai_init::SERVICES));
                         }
                         let _ = std::fs::create_dir_all(format!("/etc/runlevels/{level}"));
                         let _ = std::fs::remove_file(&link);

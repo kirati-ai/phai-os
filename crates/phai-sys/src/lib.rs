@@ -6,6 +6,7 @@
 //! command, the admin page and the status screen.
 
 pub mod clean;
+pub mod init;
 
 use std::collections::BTreeMap;
 use std::fmt;

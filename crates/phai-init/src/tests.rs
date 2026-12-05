@@ -13,6 +13,56 @@ fn a_service_file() {
     assert!(Service::parse("x", "run = a\nenv = NOEQUALS\n").is_err());
     let t = Service::parse("phai-fw", "run = /usr/local/bin/phai-fw apply\nonce = yes\n").unwrap();
     assert!(t.once);
+    // the keys of docs/services.md's 10th section, now there
+    let u = Service::parse("samba", "run = /usr/sbin/smbd --foreground --no-process-group\nuser = nobody\nready = /run/samba/smbd.pid\nafter = syslog phai-fw\nafter = phaid\n").unwrap();
+    assert_eq!((u.user.as_deref(), u.ready.as_deref()), (Some("nobody"), Some("/run/samba/smbd.pid")));
+    assert_eq!(u.after, ["syslog", "phai-fw", "phaid"]);
+}
+
+#[test]
+fn who_a_service_runs_as() {
+    let passwd = "root:x:0:0:root:/root:/bin/sh\nnobody:x:65534:65534:nobody:/:/sbin/nologin\nchrony:x:100:101:chrony:/var/lib/chrony:/sbin/nologin\n";
+    let group = "root:x:0:root\nnogroup:x:65533:\nchrony:x:101:\nwheel:x:10:root\naudio:x:18:chrony\n";
+    assert_eq!(run_as(passwd, group, "chrony"), Some(RunAs { uid: 100, gid: 101, groups: vec![101, 18], home: "/var/lib/chrony".into() }));
+    assert_eq!(run_as(passwd, group, "nobody").map(|r| r.uid), Some(65534));
+    assert_eq!(run_as(passwd, group, "ghost"), None);
+}
+
+#[test]
+fn after_moves_a_service_behind_what_it_names() {
+    let names: Vec<String> = ["acpid", "crond", "phaid", "samba", "local"].iter().map(|s| s.to_string()).collect();
+    let after = |n: &str| -> Vec<String> {
+        match n {
+            "acpid" => vec!["samba".into()],
+            "crond" => vec!["phaid".into(), "elsewhere".into()],
+            _ => vec![],
+        }
+    };
+    let (o, looped) = order_after(names.clone(), &after);
+    assert!(looped.is_empty());
+    let at = |n: &str| o.iter().position(|x| x == n).unwrap();
+    assert!(at("acpid") > at("samba") && at("crond") > at("phaid"), "{o:?}");
+    assert_eq!(o.len(), 5);
+    // a loop is found and said, nothing lost
+    let loopy = |n: &str| -> Vec<String> {
+        match n {
+            "acpid" => vec!["crond".into()],
+            "crond" => vec!["acpid".into()],
+            _ => vec![],
+        }
+    };
+    let (o2, looped2) = order_after(names, &loopy);
+    assert_eq!(o2.len(), 5);
+    assert!(!looped2.is_empty());
+}
+
+#[test]
+fn the_status_as_json() {
+    let text = "phai-init 0.1.0 up 31.5 s\nphaid          running  phai     pid 1203   restarts 0\nphai-fw        done     phai     pid -      restarts 0\ngetty-tty1     running  inittab  pid 1310   restarts 2\n";
+    assert_eq!(
+        status_json(text),
+        r#"{"up":31.5,"services":[{"name":"phaid","state":"running","kind":"phai","pid":1203,"restarts":0},{"name":"phai-fw","state":"done","kind":"phai","pid":null,"restarts":0},{"name":"getty-tty1","state":"running","kind":"inittab","pid":1310,"restarts":2}]}"#
+    );
 }
 
 #[test]

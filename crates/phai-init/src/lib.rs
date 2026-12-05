@@ -28,7 +28,12 @@ pub const STATE: &str = "/run/phai-init";
 /// wait = /dev/dri/card0           # wait up to 10 s for this path before starting
 /// once = yes                      # a task: run once at boot, not kept running
 /// log = /var/log/sshd.log         # where its output goes (this is the default)
+/// user = nobody                   # run as this person (before lines still run as root)
+/// ready = /run/sshd.pid           # it is ready when this path exists (the boot waits for it)
+/// after = syslog phaid            # start after these (each line: names apart by spaces)
 /// ```
+///
+/// docs/services.md is the whole of it.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Service {
     pub name: String,
@@ -38,6 +43,9 @@ pub struct Service {
     pub wait: Option<String>,
     pub once: bool,
     pub log: String,
+    pub user: Option<String>,
+    pub ready: Option<String>,
+    pub after: Vec<String>,
 }
 
 impl Service {
@@ -60,6 +68,9 @@ impl Service {
                 "wait" => s.wait = Some(v.into()),
                 "once" => s.once = matches!(v, "yes" | "true" | "1"),
                 "log" => s.log = v.into(),
+                "user" => s.user = Some(v.into()),
+                "ready" => s.ready = Some(v.into()),
+                "after" => s.after.extend(v.split_whitespace().map(str::to_string)),
                 _ => return Err(format!("{name} line {}: unknown key {k}", n + 1)),
             }
         }
@@ -68,6 +79,98 @@ impl Service {
         }
         Ok(s)
     }
+}
+
+/// Who a service runs as (`user =`), from /etc/passwd's and /etc/group's texts (passwd(5),
+/// group(5)): uid, gid, every group it is in (its own first), and its home.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunAs {
+    pub uid: u32,
+    pub gid: u32,
+    pub groups: Vec<u32>,
+    pub home: String,
+}
+
+pub fn run_as(passwd: &str, group: &str, name: &str) -> Option<RunAs> {
+    let f: Vec<&str> = passwd.lines().find(|l| l.split(':').next() == Some(name))?.split(':').collect();
+    let (uid, gid) = (f.get(2)?.parse().ok()?, f.get(3)?.parse().ok()?);
+    let mut groups = vec![gid];
+    for g in group.lines() {
+        let gf: Vec<&str> = g.split(':').collect();
+        if gf.len() >= 4 && gf[3].split(',').any(|m| m.trim() == name) {
+            if let Ok(n) = gf[2].parse::<u32>() {
+                if !groups.contains(&n) {
+                    groups.push(n);
+                }
+            }
+        }
+    }
+    Some(RunAs { uid, gid, groups, home: f.get(5).unwrap_or(&"/").to_string() })
+}
+
+/// The order with each service after those its `after =` names, when they are in the same
+/// runlevel (one in an earlier runlevel is started already): a name moves to just after the last
+/// of them; the rest keep their places. A loop of afters is left as it was (and said, by the
+/// caller, from what this returns as its second part).
+pub fn order_after(names: Vec<String>, after: &dyn Fn(&str) -> Vec<String>) -> (Vec<String>, Vec<String>) {
+    let mut v = names;
+    let mut looped = Vec::new();
+    // at most as many passes as names: each pass places every name after its afters
+    for _ in 0..v.len() {
+        let mut moved = false;
+        for name in v.clone() {
+            let i = v.iter().position(|n| *n == name).unwrap_or(0);
+            let last = after(&name).iter().filter_map(|a| v.iter().position(|n| n == a)).max();
+            if let Some(j) = last.filter(|j| *j > i) {
+                let n = v.remove(i);
+                v.insert(j, n);
+                moved = true;
+            }
+        }
+        if !moved {
+            return (v, looped);
+        }
+    }
+    // still moving after every pass: a loop
+    for name in &v {
+        let i = v.iter().position(|n| n == name).unwrap_or(0);
+        if after(name).iter().filter_map(|a| v.iter().position(|n| n == a)).any(|j| j > i) {
+            looped.push(name.clone());
+        }
+    }
+    (v, looped)
+}
+
+/// `phai-init status` as JSON (`phai-init status --json`, for phaid and จัดการเซิร์ฟเวอร์): from
+/// the status file's text, `{"up":SECONDS,"services":[{"name","state","kind","pid","restarts"}]}`.
+pub fn status_json(text: &str) -> String {
+    let esc = |s: &str| {
+        s.chars()
+            .flat_map(|c| match c {
+                '"' => vec!['\\', '"'],
+                '\\' => vec!['\\', '\\'],
+                c if (c as u32) < 0x20 => vec![' '],
+                c => vec![c],
+            })
+            .collect::<String>()
+    };
+    let mut lines = text.lines();
+    let up = lines.next().and_then(|l| l.split(" up ").nth(1)).and_then(|r| r.split_whitespace().next()).unwrap_or("0");
+    let mut out = format!("{{\"up\":{},\"services\":[", up.parse::<f64>().unwrap_or(0.0));
+    let mut first = true;
+    for l in lines {
+        let w: Vec<&str> = l.split_whitespace().collect();
+        if w.len() < 7 || w[3] != "pid" || w[5] != "restarts" {
+            continue;
+        }
+        if !first {
+            out.push(',');
+        }
+        first = false;
+        let pid = w[4].parse::<u32>().map(|p| p.to_string()).unwrap_or_else(|_| "null".into());
+        out += &format!("{{\"name\":\"{}\",\"state\":\"{}\",\"kind\":\"{}\",\"pid\":{pid},\"restarts\":{}}}", esc(w[0]), esc(w[1]), esc(w[2]), w[6].parse::<u32>().unwrap_or(0));
+    }
+    out + "]}"
 }
 
 /// inittab(5) as BusyBox reads it: `id:runlevels:action:process`; the `respawn` lines with

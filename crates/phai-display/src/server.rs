@@ -22,7 +22,7 @@ pub struct ServerData {
 }
 
 /// The services a Phai Server runs, by their OpenRC names, with the names people read.
-pub const SERVICES: [(&str, &str); 6] = [("phaid", "ไผ่ (phaid)"), ("sshd", "เข้าจากที่อื่น (SSH)"), ("chronyd", "นาฬิกา (chrony)"), ("crond", "งานตามเวลา (cron)"), ("syslog", "บันทึกระบบ (syslog)"), ("networking", "เครือข่าย")];
+pub const SERVICES: [(&str, &str); 7] = [("phaid", "ไผ่ (phaid)"), ("sshd", "เข้าจากที่อื่น (SSH)"), ("phai-ntp", "นาฬิกา (phai-ntp)"), ("chronyd", "นาฬิกา (chrony)"), ("crond", "งานตามเวลา (cron)"), ("syslog", "บันทึกระบบ (syslog)"), ("networking", "เครือข่าย")];
 
 /// How the network is set (ifupdown's /etc/network/interfaces): each interface and "อัตโนมัติ
 /// (DHCP)" or "กำหนดเอง" with its address.
@@ -107,10 +107,9 @@ pub fn gather() -> ServerData {
         }
     }
     for (svc, th) in SERVICES {
-        if !std::path::Path::new(&format!("/etc/init.d/{svc}")).exists() {
-            continue;
-        }
-        let on = std::process::Command::new("rc-service").args([svc, "status"]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success());
+        // phai-init when it runs the machine, else OpenRC (phai_sys::init); a service this
+        // machine does not have is not shown (chronyd where phai-ntp keeps the time)
+        let Some(on) = phai_sys::init::service_up(svc) else { continue };
         if !on && (svc == "phaid" || svc == "networking") {
             d.warnings.push(format!("{th} ไม่ได้ทำงาน"));
         }
