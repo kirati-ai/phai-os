@@ -152,7 +152,9 @@ pub const PHAI_INITRAMFS: &str = ",/initramfs-phai";
 /// way back (OpenRC) keeps them on both, for rescue.
 pub fn kernel_args(e: Edition) -> String {
     match e {
-        Edition::Desktop => format!("{KERNEL_ARGS} loglevel=0 vt.global_cursor_default=0"),
+        // console=tty2: what is said while booting goes to the second console, for rescue
+        // (Ctrl+Alt+F2), not on the screen
+        Edition::Desktop => format!("{KERNEL_ARGS} loglevel=0 vt.global_cursor_default=0 console=tty2"),
         _ => KERNEL_ARGS.to_string(),
     }
 }
@@ -503,7 +505,7 @@ mod quiet_tests {
     /// The Desktop boots quietly into its boot screen; the Server and the way back keep their words.
     #[test]
     fn the_desktop_boots_quietly() {
-        assert!(kernel_args(Edition::Desktop).ends_with("quiet loglevel=0 vt.global_cursor_default=0"));
+        assert!(kernel_args(Edition::Desktop).ends_with("quiet loglevel=0 vt.global_cursor_default=0 console=tty2"));
         assert_eq!(kernel_args(Edition::Server), KERNEL_ARGS);
         let x = extlinux_conf("0.1.0", Edition::Desktop);
         let quiet = x.lines().filter(|l| l.contains("APPEND") && l.contains("loglevel=0")).count();

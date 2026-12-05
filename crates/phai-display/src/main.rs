@@ -483,7 +483,8 @@ mod desk {
         if let Some((pid, ..)) = splash {
             quit_splash(pid);
         }
-        let screen = match phai_drm::card::Screen::open(&card) {
+        // the boot screen's last picture already in the buffer when the mode is set: no black
+        let screen = match phai_drm::card::Screen::open_with(&card, early.as_ref().map(|e| &e.4[..])) {
             Ok(s) => s,
             Err(e) => {
                 eprintln!("phai-display: {card}: {e}");

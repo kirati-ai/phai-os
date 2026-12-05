@@ -84,6 +84,13 @@ impl Screen {
     /// Opens `path` (`/dev/dri/card0`), takes the first connected connector's preferred mode and
     /// shows a black framebuffer on it.
     pub fn open(path: &str) -> io::Result<Screen> {
+        Screen::open_with(path, None)
+    }
+
+    /// As [`Screen::open`], the framebuffer holding `first` (0x00RRGGBB, the mode's width x height)
+    /// before the mode is set, so the screen goes from what was there to it with no black between
+    /// (the boot screen to the desktop). A picture of another size is not used.
+    pub fn open_with(path: &str, first: Option<&[u32]>) -> io::Result<Screen> {
         let file = std::fs::OpenOptions::new().read(true).write(true).open(path)?;
         let mut res = CardRes::default();
         call(&file, GETRESOURCES, &mut res)?;
@@ -124,6 +131,18 @@ impl Screen {
             let b = buffer(&file, w, h)?;
             let mut s = Screen { file, width: w as usize, height: h as usize, pitch: b.pitch, fb_id: b.fb_id, mode, connector: c, crtc, handle: b.handle, pixels: b.pixels, size: b.size };
             s.pixels_mut().fill(0);
+            if let Some(p) = first.filter(|p| p.len() == w as usize * h as usize) {
+                let (pitch, wu) = (s.pitch, w as usize);
+                let fb = s.pixels_mut();
+                for (y, row) in p.chunks_exact(wu).enumerate() {
+                    for (x, v) in row.iter().enumerate() {
+                        let at = y * pitch + x * 4;
+                        if let Some(d) = fb.get_mut(at..at + 4) {
+                            d.copy_from_slice(&v.to_le_bytes());
+                        }
+                    }
+                }
+            }
             let mut conn = [c];
             let mut set = Crtc { set_connectors_ptr: conn.as_mut_ptr() as u64, count_connectors: 1, crtc_id: crtc, fb_id: s.fb_id, mode_valid: 1, mode, ..Default::default() };
             call(&s.file, SETCRTC, &mut set)?;

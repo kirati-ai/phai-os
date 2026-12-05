@@ -14,7 +14,9 @@ profile_phai_desktop() {
 	# /sbin/init (BusyBox init and OpenRC), the way back.
 	# the quiet boot (the owner, 2026-12-05: "ถ้าเราไม่ให้เห็นว่า เราโหลดอะไรในหน้าดำๆ จะได้ไหม"): the kernel
 	# prints nothing and shows no blinking cursor; phai-init's boot screen is the first picture
-	kernel_cmdline="quiet loglevel=0 vt.global_cursor_default=0 init=/usr/local/bin/phai-init"
+	# console=tty2: the kernel's and the CD initramfs's words (apk's progress bar) go to the
+	# second console, for rescue (Ctrl+Alt+F2, blueprint 7.1 decision 42), not on the screen
+	kernel_cmdline="quiet loglevel=0 vt.global_cursor_default=0 console=tty2 init=/usr/local/bin/phai-init"
 	# the boot menu's second entry: Alpine's init and OpenRC, the way back for one release
 	# (docs/init.md 8), as the installed disk has it
 	kernel_cmdline_back="quiet"
@@ -32,7 +34,9 @@ profile_phai_desktop() {
 	# lts-recovery is the way back
 	syslinux_timeout=10
 	syslinux_prompt=0
-	phai_bootmsg=yes
+	# no banner before the boot (the quiet boot: syslinux shows its DISPLAY file even with no
+	# prompt; seen in QEMU on 2026-12-05); build_phai_bootmsg stays for the recovery prompt's help
+	phai_bootmsg=
 
 	# The network and the right time
 	apks="$apks dhcpcd ifupdown-ng chrony tzdata"
