@@ -26,3 +26,4 @@ passwords.txt
 /server/iso/overlay/usr/local/bin/phai-init
 /server/iso/overlay/usr/local/bin/phai-rc
 /desktop/iso/overlay/usr/share/fonts/google-thai
+/server/iso/overlay/usr/local/bin/phai-initramfs
