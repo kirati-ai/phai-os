@@ -1,8 +1,11 @@
 #!/bin/sh
 # Builds the Phai Desktop CD (ด7) from Windows (Git Bash), in one command: builds phai and
 # phai-display for Alpine, puts desktop/iso/ together with the Server's build-iso.sh (one build
-# for both editions), runs it on the Alpine-Phai VM (EDITION=desktop), brings the ISO back to
-# desktop/out/. Downloads Alpine's packages on the VM, as the Server's CD does.
+# for both editions), runs it on the build machine (EDITION=desktop), brings the ISO back to
+# desktop/out/. Downloads Alpine's packages on the build machine, as the Server's CD does.
+#
+# The build machine is QEMU's copy of Alpine-Phai (desktop/tools/qemu-build.sh; the owner,
+# 2026-12-05: "ต่อไปเราไม่ใช้ vm แล้ว เราจะใข้ qemu"); BUILD_VM=virtualbox uses Alpine-Phai itself.
 #
 #   desktop/tools/iso-build.sh
 set -eu
@@ -12,7 +15,16 @@ root=$(cd "$desktop/.." && pwd)
 VB="${VBOXMANAGE:-/c/Program Files/Oracle/VirtualBox/VBoxManage.exe}"
 VM=Alpine-Phai
 KEY="$HOME/.ssh/alpine-phai_ed25519"
-SSH="ssh -i $KEY -p 2222 -o ConnectTimeout=5 -o BatchMode=yes root@127.0.0.1"
+BUILD_VM="${BUILD_VM:-qemu}"
+if [ "$BUILD_VM" = qemu ]; then
+	VM="the QEMU build machine"
+	PORT=2227
+	OPTS="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR"
+else
+	PORT=2222
+	OPTS=
+fi
+SSH="ssh -i $KEY -p $PORT -o ConnectTimeout=5 -o BatchMode=yes $OPTS root@127.0.0.1"
 
 die() {
 	echo "iso-build: $*" >&2
@@ -38,7 +50,13 @@ done
 printf '%s\n' "$version" > "$desktop/iso/VERSION"
 
 started=
-if ! "$VB" list runningvms | grep -q "\"$VM\""; then
+if [ "$BUILD_VM" = qemu ]; then
+	if ! $SSH true 2> /dev/null; then
+		echo ">>> Starting $VM"
+		sh "$desktop/tools/qemu-build.sh" start
+		started=1
+	fi
+elif ! "$VB" list runningvms | grep -q "\"$VM\""; then
 	echo ">>> Starting $VM"
 	"$VB" startvm "$VM" --type headless > /dev/null
 	started=1
@@ -63,9 +81,13 @@ $SSH "EDITION=desktop sh /root/phai-desktop/iso/build-iso.sh" 2>&1 | tee "$deskt
 took=$(( $(date +%s) - start ))
 
 name="phai-desktop-$version-x86_64"
-scp -i "$KEY" -P 2222 -o BatchMode=yes "root@127.0.0.1:/root/phai-desktop/iso/out/$name.iso" "$desktop/out/$name.iso"
+scp -i "$KEY" -P $PORT -o BatchMode=yes $OPTS "root@127.0.0.1:/root/phai-desktop/iso/out/$name.iso" "$desktop/out/$name.iso"
 if [ -n "$started" ]; then
 	echo ">>> Powering off $VM"
-	$SSH poweroff || true
+	if [ "$BUILD_VM" = qemu ]; then
+		sh "$desktop/tools/qemu-build.sh" stop
+	else
+		$SSH poweroff || true
+	fi
 fi
 echo ">>> Done: $desktop/out/$name.iso ($(du -h "$desktop/out/$name.iso" | cut -f1), built in $((took / 60)) min $((took % 60)) s)"
