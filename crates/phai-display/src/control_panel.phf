@@ -281,73 +281,24 @@ text = "ขนาดจอ"
 bounds = [260, 120, 170, 28]
 
 [[control]]
-kind = "button"
-id = "size1280"
-text = "1280×800"
-bounds = [440, 114, 120, 36]
-on_click = "size_1280"
-
-[[control]]
-kind = "button"
-id = "size1600"
-text = "1600×900"
-bounds = [568, 114, 120, 36]
-on_click = "size_1600"
-
-[[control]]
-kind = "button"
-id = "size1920"
-text = "1920×1080"
-bounds = [696, 114, 120, 36]
-on_click = "size_1920"
-
-[[control]]
-kind = "button"
-id = "size_auto"
-text = "ตามจอ"
-bounds = [824, 114, 120, 36]
-on_click = "size_auto"
-
-[[control]]
 kind = "label"
 id = "lbl_scale"
 text = "ขนาดตัวอักษร"
 bounds = [260, 176, 170, 28]
 
 [[control]]
-kind = "button"
-id = "scale100"
-text = "100%"
-bounds = [440, 170, 100, 36]
-on_click = "scale_100"
+kind = "combo"
+id = "screen"
+items = ["ตามจอ"]
+bounds = [440, 114, 260, 36]
+on_change = "screen_changed"
 
 [[control]]
-kind = "button"
-id = "scale125"
-text = "125%"
-bounds = [548, 170, 100, 36]
-on_click = "scale_125"
-
-[[control]]
-kind = "button"
-id = "scale150"
-text = "150%"
-bounds = [656, 170, 100, 36]
-on_click = "scale_150"
-
-[[control]]
-kind = "button"
-id = "scale200"
-text = "200%"
-bounds = [764, 170, 100, 36]
-on_click = "scale_200"
-
-[[control]]
-kind = "button"
-id = "scale_auto"
-text = "ตามจอ"
-bounds = [872, 170, 100, 36]
-on_click = "scale_auto"
+kind = "combo"
+id = "text_scale"
+items = ["ตามจอ", "100%", "125%", "150%", "175%", "200%", "225%", "250%", "300%", "350%"]
+bounds = [440, 170, 260, 36]
+on_change = "scale_changed"
 
 [[control]]
 kind = "label"

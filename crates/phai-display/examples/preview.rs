@@ -175,6 +175,25 @@ fn main() {
             scene.pointer = (1220, 160);
         }
     }
+    // `control`: แผงควบคุม's System page; `control-open`: its text-size combo open (Studio's combo)
+    let mut cp = phai_surface::Live::default();
+    if a.iter().any(|v| v == "control" || v == "control-open") {
+        let form = &phai_display::control_panel_ui::FORM;
+        let (ww, wh) = (form.size[0], form.size[1]);
+        let v = phai_display::control_panel::View { page: 1, person: "ไผ่ทดสอบ".into(), size: (w as u16, h as u16), auto: true, modes: vec![(w as u16, h as u16), (1920, 1200), (1920, 1080), (1600, 900), (1280, 800), (1024, 768), (800, 600)], scale: (sc * 100.0).round() as u16, volume: Some((40, false)), ..Default::default() };
+        phai_display::control_panel::refresh(&mut cp, &v);
+        let rect = Rect::new((lw - ww) / 2, (lh - wh + 28) / 2, ww, wh);
+        if a.iter().any(|v| v == "control-open") {
+            let area = phai_display::shell::to_surface(rect);
+            let b = form.rect(area, "text_scale").unwrap();
+            let _ = form.click_combo(area, &mut cp, b.x + 10, b.y + 10);
+        }
+        scene.windows = vec![WinView { title: "แผงควบคุม", rect, pic: None, active: true, lines: &[], setup: None, framed: true, showcase: false, settings: None, control: Some(&cp), sudo: None, server: None, extras: vec![] }];
+        scene.tasks = vec![phai_display::shell::Task { title: "", active: true, owner: phai_display::shell::Owner::App(phai_display::shell::app_index("settings").unwrap()), minimized: false }];
+        scene.toast = None;
+        scene.hover = None;
+        scene.live = false;
+    }
     let mut c = Canvas::scaled(w, h, sc);
     let t1 = std::time::Instant::now();
     draw(&mut c, &mut look, &scene);

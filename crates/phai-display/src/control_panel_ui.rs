@@ -47,16 +47,9 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Button, id: "go_users", text: "ผู้ใช้ของเครื่อง", bounds: [260, 380, 720, 44], anchor: 7, class: "flat", image: "user", font_size: 0, bold: false, on_click: "page_users" },
         Control { kind: Kind::Button, id: "go_power", text: "พลังงาน: ปิดเครื่อง เริ่มใหม่ ออกจากระบบ", bounds: [260, 430, 720, 44], anchor: 7, class: "flat", image: "power", font_size: 0, bold: false, on_click: "page_system" },
         Control { kind: Kind::Label, id: "lbl_size", text: "ขนาดจอ", bounds: [260, 120, 170, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Button, id: "size1280", text: "1280×800", bounds: [440, 114, 120, 36], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "size_1280" },
-        Control { kind: Kind::Button, id: "size1600", text: "1600×900", bounds: [568, 114, 120, 36], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "size_1600" },
-        Control { kind: Kind::Button, id: "size1920", text: "1920×1080", bounds: [696, 114, 120, 36], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "size_1920" },
-        Control { kind: Kind::Button, id: "size_auto", text: "ตามจอ", bounds: [824, 114, 120, 36], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "size_auto" },
         Control { kind: Kind::Label, id: "lbl_scale", text: "ขนาดตัวอักษร", bounds: [260, 176, 170, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Button, id: "scale100", text: "100%", bounds: [440, 170, 100, 36], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "scale_100" },
-        Control { kind: Kind::Button, id: "scale125", text: "125%", bounds: [548, 170, 100, 36], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "scale_125" },
-        Control { kind: Kind::Button, id: "scale150", text: "150%", bounds: [656, 170, 100, 36], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "scale_150" },
-        Control { kind: Kind::Button, id: "scale200", text: "200%", bounds: [764, 170, 100, 36], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "scale_200" },
-        Control { kind: Kind::Button, id: "scale_auto", text: "ตามจอ", bounds: [872, 170, 100, 36], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "scale_auto" },
+        Control { kind: Kind::Combo, id: "screen", text: "ตามจอ", bounds: [440, 114, 260, 36], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "screen_changed" },
+        Control { kind: Kind::Combo, id: "text_scale", text: "ตามจอ\n100%\n125%\n150%\n175%\n200%\n225%\n250%\n300%\n350%", bounds: [440, 170, 260, 36], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "scale_changed" },
         Control { kind: Kind::Label, id: "lbl_sound", text: "เสียง", bounds: [260, 232, 170, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Button, id: "softer", text: "เบาลง", bounds: [440, 226, 120, 36], anchor: 3, class: "", image: "sound-1", font_size: 0, bold: false, on_click: "sound_softer" },
         Control { kind: Kind::Button, id: "louder", text: "ดังขึ้น", bounds: [568, 226, 120, 36], anchor: 3, class: "", image: "sound-3", font_size: 0, bold: false, on_click: "sound_louder" },
@@ -120,31 +113,10 @@ pub trait ControlPanelEvents {
     fn page_update(&mut self, sender: &Control) {
         let _ = sender;
     }
-    fn size_1280(&mut self, sender: &Control) {
+    fn screen_changed(&mut self, sender: &Control) {
         let _ = sender;
     }
-    fn size_1600(&mut self, sender: &Control) {
-        let _ = sender;
-    }
-    fn size_1920(&mut self, sender: &Control) {
-        let _ = sender;
-    }
-    fn size_auto(&mut self, sender: &Control) {
-        let _ = sender;
-    }
-    fn scale_100(&mut self, sender: &Control) {
-        let _ = sender;
-    }
-    fn scale_125(&mut self, sender: &Control) {
-        let _ = sender;
-    }
-    fn scale_150(&mut self, sender: &Control) {
-        let _ = sender;
-    }
-    fn scale_200(&mut self, sender: &Control) {
-        let _ = sender;
-    }
-    fn scale_auto(&mut self, sender: &Control) {
+    fn scale_changed(&mut self, sender: &Control) {
         let _ = sender;
     }
     fn sound_softer(&mut self, sender: &Control) {
@@ -209,15 +181,8 @@ pub fn clicked<E: ControlPanelEvents + ?Sized>(events: &mut E, c: &Control) {
         "page_time" => events.page_time(c),
         "page_windows" => events.page_windows(c),
         "page_update" => events.page_update(c),
-        "size_1280" => events.size_1280(c),
-        "size_1600" => events.size_1600(c),
-        "size_1920" => events.size_1920(c),
-        "size_auto" => events.size_auto(c),
-        "scale_100" => events.scale_100(c),
-        "scale_125" => events.scale_125(c),
-        "scale_150" => events.scale_150(c),
-        "scale_200" => events.scale_200(c),
-        "scale_auto" => events.scale_auto(c),
+        "screen_changed" => events.screen_changed(c),
+        "scale_changed" => events.scale_changed(c),
         "sound_softer" => events.sound_softer(c),
         "sound_louder" => events.sound_louder(c),
         "sound_mute" => events.sound_mute(c),

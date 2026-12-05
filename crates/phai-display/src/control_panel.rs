@@ -16,6 +16,10 @@ pub enum Cp {
     SizeAuto,
     /// How large everything is drawn, in percent; None: from the screen's own size.
     Scale(Option<u16>),
+    /// The combo of screen sizes changed: main reads its choice (`Live::chosen_index("screen")`).
+    ScreenChanged,
+    /// The combo of text sizes changed (`Live::chosen_index("text_scale")`).
+    ScaleChanged,
     /// Windows open and close: false fading, true pouring into the dock.
     Pour(bool),
     Layout(u8),
@@ -32,6 +36,8 @@ pub enum Cp {
     Shutdown,
     Logout,
     Defaults,
+    /// A click spent on a combo (its list opened or closed): nothing more to do.
+    Nothing,
 }
 
 /// The pages: their nav row and name, and the words a search finds them by.
@@ -50,7 +56,7 @@ pub const PAGES: [(&str, &str, &str); 9] = [
 /// Each page's own controls (the rest of the form is hidden while it shows).
 const ON_PAGE: [&[&str]; 9] = [
     &["machine_card", "machine_pic", "machine_name", "machine_model", "machine_net", "machine_update", "lbl_often", "go_programs", "go_display", "go_users", "go_power", "defaults"],
-    &["lbl_size", "size1280", "size1600", "size1920", "size_auto", "lbl_scale", "scale100", "scale125", "scale150", "scale200", "scale_auto", "lbl_sound", "softer", "louder", "mute", "lbl_power", "restart", "shutdown", "logout"],
+    &["lbl_size", "screen", "lbl_scale", "text_scale", "lbl_sound", "softer", "louder", "mute", "lbl_power", "restart", "shutdown", "logout"],
     &["line0", "line1", "line2", "line3", "line4", "line5", "line6", "line7"],
     &["lbl_win", "fade", "pour"],
     &["apps", "install_new", "uninstall", "new_name", "rename"],
@@ -84,6 +90,8 @@ pub struct View {
     /// The scale drawn now, in percent, and whether it was chosen (false: from the screen).
     pub scale: u16,
     pub scale_chosen: bool,
+    /// The screen's sizes, largest first (its modes), for the combo of sizes.
+    pub modes: Vec<(u16, u16)>,
     /// The programs: an id (a command or a Windows program's id), the name, a second line, an icon.
     pub programs: Vec<(String, String, String, String)>,
 }
@@ -119,14 +127,14 @@ pub fn refresh(l: &mut Live, v: &View) {
     l.set_text("machine_model", &v.model);
     l.set_text("machine_net", &v.net);
     l.set_text("machine_update", &v.update);
-    for (w, h) in [(1280u16, 800u16), (1600, 900), (1920, 1080)] {
-        l.set_text(&format!("size{w}"), &mark(!v.auto && v.size == (w, h), &format!("{w}×{h}")));
-    }
-    l.set_text("size_auto", &mark(v.auto, "ตามจอ"));
-    for p in crate::shell::SCALES {
-        l.set_text(&format!("scale{p}"), &mark(v.scale_chosen && v.scale == p, &format!("{p}%")));
-    }
-    l.set_text("scale_auto", &mark(!v.scale_chosen, "ตามจอ"));
+    // the two combos (Phai Studio's combo; the owner: "ใส่ไปให้หมด ใน display ทำเป็น combobox"): ตามจอ
+    // first, with what it gives now, then every size the screen has, every scale Windows offers
+    let screens: Vec<String> = std::iter::once(if v.auto { format!("ตามจอ ({} × {})", v.size.0, v.size.1) } else { "ตามจอ".to_string() }).chain(v.modes.iter().map(|(w, h)| format!("{w} × {h}"))).collect();
+    l.set_items("screen", screens);
+    l.choose("screen", Some(if v.auto { 0 } else { v.modes.iter().position(|&m| m == v.size).map(|i| i + 1).unwrap_or(0) }));
+    let scales: Vec<String> = std::iter::once(if v.scale_chosen { "ตามจอ".to_string() } else { format!("ตามจอ ({}%)", v.scale) }).chain(crate::shell::SCALES.iter().map(|p| format!("{p}%"))).collect();
+    l.set_items("text_scale", scales);
+    l.choose("text_scale", Some(if v.scale_chosen { crate::shell::SCALES.iter().position(|&p| p == v.scale).map(|i| i + 1).unwrap_or(0) } else { 0 }));
     l.set_text("fade", &mark(!v.pour, "ค่อยๆ จาง"));
     l.set_text("pour", &mark(v.pour, "ไหลเข้า dock"));
     l.set_text("kedmanee", &mark(v.layout == 0, "เกษมณี"));
@@ -154,8 +162,9 @@ pub fn search(q: &str) -> Option<usize> {
     PAGES.iter().position(|(_, name, words)| name.to_lowercase().contains(&q) || words.to_lowercase().contains(&q))
 }
 
+/// What the form's methods asked for (a click, or a combo's new choice by the keys).
 #[derive(Default)]
-struct Asked(Option<Cp>);
+pub struct Asked(pub Option<Cp>);
 
 impl ControlPanelEvents for Asked {
     fn page_home(&mut self, _: &Control) {
@@ -185,32 +194,11 @@ impl ControlPanelEvents for Asked {
     fn page_update(&mut self, _: &Control) {
         self.0 = Some(Cp::Page(8));
     }
-    fn size_1280(&mut self, _: &Control) {
-        self.0 = Some(Cp::Size(1280, 800));
+    fn screen_changed(&mut self, _: &Control) {
+        self.0 = Some(Cp::ScreenChanged);
     }
-    fn size_1600(&mut self, _: &Control) {
-        self.0 = Some(Cp::Size(1600, 900));
-    }
-    fn size_1920(&mut self, _: &Control) {
-        self.0 = Some(Cp::Size(1920, 1080));
-    }
-    fn size_auto(&mut self, _: &Control) {
-        self.0 = Some(Cp::SizeAuto);
-    }
-    fn scale_100(&mut self, _: &Control) {
-        self.0 = Some(Cp::Scale(Some(100)));
-    }
-    fn scale_125(&mut self, _: &Control) {
-        self.0 = Some(Cp::Scale(Some(125)));
-    }
-    fn scale_150(&mut self, _: &Control) {
-        self.0 = Some(Cp::Scale(Some(150)));
-    }
-    fn scale_200(&mut self, _: &Control) {
-        self.0 = Some(Cp::Scale(Some(200)));
-    }
-    fn scale_auto(&mut self, _: &Control) {
-        self.0 = Some(Cp::Scale(None));
+    fn scale_changed(&mut self, _: &Control) {
+        self.0 = Some(Cp::ScaleChanged);
     }
     fn sound_softer(&mut self, _: &Control) {
         self.0 = Some(Cp::Softer);
@@ -263,7 +251,14 @@ impl ControlPanelEvents for Asked {
 }
 
 /// What a click at (x, y) on a button asks for, the form filling `r`.
-pub fn click(r: Rect, l: &Live, x: i32, y: i32) -> Option<Cp> {
+pub fn click(r: Rect, l: &mut Live, x: i32, y: i32) -> Option<Cp> {
+    if let Some(cc) = FORM.click_combo(r, l, x, y) {
+        // opened or closed: the click is spent; a new choice calls its method
+        let phai_surface::ComboClick::Chose(c, _, true) = cc else { return Some(Cp::Nothing) };
+        let mut a = Asked::default();
+        clicked(&mut a, c);
+        return a.0.or(Some(Cp::Nothing));
+    }
     let c = FORM.hit(r, l, x, y)?;
     let mut a = Asked::default();
     clicked(&mut a, c);
@@ -285,29 +280,36 @@ mod tests {
             let mut l = Live::default();
             refresh(&mut l, &View { page: i, ..View::default() });
             let b = FORM.rect(r, id).unwrap();
-            assert_eq!(click(r, &l, b.x + 5, b.y + 5), Some(Cp::Page(i)), "{id}");
+            assert_eq!(click(r, &mut l, b.x + 5, b.y + 5), Some(Cp::Page(i)), "{id}");
             for own in ON_PAGE[i] {
                 assert!(FORM.get(own).is_some(), "{own} is in the form");
             }
         }
+        // the screen's sizes in a combo: ตามจอ (with what it gives) first, then every mode
         let mut l = Live::default();
-        refresh(&mut l, &View { page: 1, size: (1920, 1080), ..View::default() });
-        assert!(!l.hidden.contains("size1920") && l.hidden.contains("apps") && l.hidden.contains("fade"));
-        assert_eq!(l.text.get("size1920").map(String::as_str), Some("• 1920×1080"));
-        let b = FORM.rect(r, "size1600").unwrap();
-        assert_eq!(click(r, &l, b.x + 5, b.y + 5), Some(Cp::Size(1600, 900)));
-        // the scale: from the screen until one is chosen, then that one marked
-        assert_eq!(l.text.get("scale_auto").map(String::as_str), Some("• ตามจอ"));
-        refresh(&mut l, &View { page: 1, scale: 150, scale_chosen: true, ..View::default() });
-        assert_eq!(l.text.get("scale150").map(String::as_str), Some("• 150%"));
-        assert_eq!(l.text.get("scale_auto").map(String::as_str), Some("ตามจอ"));
-        let b = FORM.rect(r, "scale200").unwrap();
-        assert_eq!(click(r, &l, b.x + 5, b.y + 5), Some(Cp::Scale(Some(200))));
-        let b = FORM.rect(r, "scale_auto").unwrap();
-        assert_eq!(click(r, &l, b.x + 5, b.y + 5), Some(Cp::Scale(None)));
+        let modes = vec![(2880, 1800), (1920, 1200), (1280, 800)];
+        refresh(&mut l, &View { page: 1, size: (2880, 1800), auto: true, modes: modes.clone(), scale: 200, ..View::default() });
+        assert!(!l.hidden.contains("screen") && l.hidden.contains("apps") && l.hidden.contains("fade"));
+        assert_eq!(l.combos["screen"].items, ["ตามจอ (2880 × 1800)", "2880 × 1800", "1920 × 1200", "1280 × 800"]);
+        assert_eq!(l.chosen_index("screen"), Some(0));
+        // the scale: ตามจอ with what it gives, then every size Windows offers
+        assert_eq!(l.combos["text_scale"].items.len(), 1 + crate::shell::SCALES.len());
+        assert_eq!(l.combos["text_scale"].items[0], "ตามจอ (200%)");
+        assert_eq!(l.chosen_index("text_scale"), Some(0));
+        // a click opens it (spent, nothing more), a click on an item chooses it and says so
+        let b = FORM.rect(r, "text_scale").unwrap();
+        assert_eq!(click(r, &mut l, b.x + 5, b.y + 5), Some(Cp::Nothing));
+        let list = phai_surface::combo::list_rect(b, &l.combos["text_scale"], r);
+        let y = list.y + 4 + phai_surface::combo::ROW * 3 + 5;
+        assert_eq!(click(r, &mut l, b.x + 20, y), Some(Cp::ScaleChanged));
+        assert_eq!(l.chosen_index("text_scale"), Some(3), "150%");
+        // the size chosen is marked when it is not ตามจอ
+        refresh(&mut l, &View { page: 1, size: (1920, 1200), auto: false, modes, scale: 150, scale_chosen: true, ..View::default() });
+        assert_eq!((l.chosen_index("screen"), l.chosen_index("text_scale")), (Some(2), Some(3)));
+        assert_eq!(l.combos["text_scale"].items[0], "ตามจอ");
         // a button of another page is hidden, and so not clicked
         let b = FORM.rect(r, "uninstall").unwrap();
-        assert_eq!(click(r, &l, b.x + 5, b.y + 5), None);
+        assert_eq!(click(r, &mut l, b.x + 5, b.y + 5), None);
         let v = View { page: 4, programs: vec![("calc".into(), "เครื่องคิดเลข".into(), "โปรแกรมของไผ่".into(), "calc".into())], ..View::default() };
         refresh(&mut l, &v);
         assert_eq!(l.lists.get("apps").map(|x| x.rows.len()), Some(1));

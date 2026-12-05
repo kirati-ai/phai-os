@@ -1432,6 +1432,7 @@ mod desk {
                 volume: self.volume,
                 scale: (self.canvas.scale * 100.0).round() as u16,
                 scale_chosen: self.settings.scale.is_some(),
+                modes: self.screen.modes().map(|m| phai_drm::sizes(&m)).unwrap_or_default(),
                 programs,
             };
             phai_display::control_panel::refresh(&mut self.cp, &self.cp_view);
@@ -1449,7 +1450,7 @@ mod desk {
                 return;
             }
             self.cp.focus = None;
-            if let Some(k) = phai_display::control_panel::click(area, &self.cp, x, y) {
+            if let Some(k) = phai_display::control_panel::click(area, &mut self.cp, x, y) {
                 self.cp_do(k);
             }
         }
@@ -1463,6 +1464,16 @@ mod desk {
             let Some((r, _)) = self.wins.iter().find(|w| (w.client, w.toplevel) == (ABOUT, CONTROL_WIN)).and_then(|w| self.content(w)) else { return false };
             if k == phai_surface::EditKey::Enter && self.cp.focus.as_deref() == Some("new_name") {
                 self.cp_do(phai_display::control_panel::Cp::Rename);
+                return true;
+            }
+            // a combo with the keyboard: a new choice calls its method
+            if let Some((c, _)) = phai_display::control_panel_ui::FORM.combo_key(&mut self.cp, k) {
+                let mut a = phai_display::control_panel::Asked::default();
+                phai_display::control_panel_ui::clicked(&mut a, c);
+                if let Some(cp) = a.0 {
+                    self.cp_do(cp);
+                }
+                self.full = true;
                 return true;
             }
             let took = phai_display::control_panel_ui::FORM.type_key(&mut shell::Surface { c: &mut self.canvas, look: &mut self.look }, shell::to_surface(r), &mut self.cp, k);
@@ -1610,6 +1621,19 @@ mod desk {
                     self.settings.screen = None;
                     self.save_settings();
                     self.follow_preferred();
+                }
+                Cp::Nothing => {}
+                Cp::ScreenChanged => match self.cp.chosen_index("screen") {
+                    Some(0) | None => self.cp_do(Cp::SizeAuto),
+                    Some(i) => {
+                        if let Some(&(w, h)) = self.cp_view.modes.get(i - 1) {
+                            self.settings_click(Set::Screen(w, h));
+                        }
+                    }
+                },
+                Cp::ScaleChanged => {
+                    let p = self.cp.chosen_index("text_scale").filter(|&i| i > 0).and_then(|i| shell::SCALES.get(i - 1).copied());
+                    self.cp_do(Cp::Scale(p));
                 }
                 Cp::Scale(p) => {
                     self.settings.scale = p;

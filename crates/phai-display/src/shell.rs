@@ -571,8 +571,9 @@ pub fn window_room(w: i32, h: i32) -> (i32, i32) {
     ((w - 16).max(1), (h - MENUBAR_H - TITLE_H - BOTTOM - 16).max(1))
 }
 
-/// The sizes offered, in percent (as Windows offers them; desktop/docs/scaling.md).
-pub const SCALES: [u16; 4] = [100, 125, 150, 200];
+/// The sizes offered, in percent: every one Windows offers (the owner, 2026-12-05: "ใส่ไปให้หมด";
+/// desktop/docs/scaling.md). ตามจอ (auto_scale) picks among 100-200.
+pub const SCALES: [u16; 9] = [100, 125, 150, 175, 200, 225, 250, 300, 350];
 
 /// The scale for a screen of `w` x `h` pixels that is `mm_w` millimetres wide, by its pixels per
 /// inch: above 170, 200 %; above 130, 150 %; above 110, 125 %; else 100 % (the owner's laptop,
@@ -2443,6 +2444,8 @@ fn draw_control(c: &mut Canvas, look: &mut Look, r: Rect, l: &phai_surface::Live
     c.round(Rect::new(r.x + 1, r.y, r.w - 2, r.h - 1), FRAME_R - 1.0, |_, _, _| rgba(8, 22, 15, 240));
     let springs = SWELL.with(|m| phai_surface::Springs { all: m.borrow().iter().map(|(k, v)| (k.clone(), phai_surface::Spring { pos: *v, vel: 0.0, target: *v })).collect() });
     phai_surface::draw(&mut Surface { c, look }, &crate::control_panel_ui::FORM, to_surface(r), l, Some(&springs));
+    // an open combo's list, over the other controls
+    phai_surface::draw_over(&mut Surface { c, look }, &crate::control_panel_ui::FORM, to_surface(r), l, Some(&springs));
 }
 
 fn draw_settings(c: &mut Canvas, look: &mut Look, r: Rect, s: &Settings) {
@@ -2891,6 +2894,7 @@ mod tests {
         let s = Settings::parse("scale = 150");
         assert_eq!(s.scale, Some(150));
         assert_eq!(Settings::parse(&s.to_text()).scale, Some(150));
-        assert_eq!(Settings::parse("scale = 175").scale, None, "only the sizes offered");
+        assert_eq!(Settings::parse("scale = 175").scale, Some(175));
+        assert_eq!(Settings::parse("scale = 160").scale, None, "only the sizes offered");
     }
 }

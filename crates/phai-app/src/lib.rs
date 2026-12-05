@@ -204,7 +204,21 @@ pub fn form_key(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, k: Key,
     if matches!(k, Key::Tab | Key::BackTab) && form.tab(prog.live_mut(), k == Key::BackTab) {
         return true;
     }
+    // an open combo's list: Escape closes it
+    if k == Key::Escape && prog.live_mut().close_combos() {
+        return true;
+    }
     let focus = prog.live().focus.clone();
+    // a combo with the keyboard: a new choice calls its method (`on_change` in the form)
+    if let Some(id) = focus.as_deref().filter(|f| form.get(f).is_some_and(|c| c.kind == phai_surface::Kind::Combo)) {
+        let Some(ek) = edit_key(k) else { return false };
+        let before = prog.live().combos.get(id).cloned();
+        if let Some((c, _)) = form.combo_key(prog.live_mut(), ek) {
+            prog.clicked(c);
+            return true;
+        }
+        return prog.live().combos.get(id) != before.as_ref();
+    }
     let text_before = focus.as_ref().and_then(|f| prog.live().edits.get(f).map(|e| e.text.clone()));
     let chosen_before = focus.as_ref().and_then(|f| prog.live().lists.get(f).map(|l| l.chosen));
     let took = clip.is_some_and(|(get, set)| clipboard_key(&form, s, area, prog.live_mut(), k, get, set)) || edit_key(k).is_some_and(|ek| form.type_key(s, area, prog.live_mut(), ek));
@@ -411,6 +425,16 @@ pub fn press(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, x: i32, y:
             }
         }
         return true;
+    }
+    // a combo: asked first, its open list lies over the controls under it; a new choice calls
+    // its method
+    if down && left {
+        if let Some(cc) = form.click_combo(area, prog.live_mut(), x, y) {
+            if let phai_surface::ComboClick::Chose(c, _, true) = cc {
+                prog.clicked(c);
+            }
+            return true;
+        }
     }
     if down && left && form.click_text(s, area, prog.live_mut(), x, y) {
         return true;
