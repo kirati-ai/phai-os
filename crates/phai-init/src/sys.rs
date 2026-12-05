@@ -891,6 +891,15 @@ fn boot(&mut self) {
     let _ = std::fs::create_dir_all("/run/openrc");
     let _ = std::fs::write("/run/openrc/softlevel", "default");
     log(&format!("phai-init {} begins", env!("CARGO_PKG_VERSION")));
+    // the quiet boot (console=tty2 on the line): what the firmware and the boot loader left on
+    // the screen is wiped, so it is black until the boot screen (seen in QEMU: SeaBIOS's and
+    // ISOLINUX's lines stayed on tty1 until phai-splash came)
+    if std::fs::read_to_string("/proc/cmdline").unwrap_or_default().split_whitespace().any(|w| w == "console=tty2") {
+        if let Ok(mut t) = std::fs::OpenOptions::new().write(true).open("/dev/tty1") {
+            // ECMA-48: erase the display, cursor home
+            let _ = t.write_all(b"\x1b[2J\x1b[H");
+        }
+    }
     // every step of the three levels known first, so the boot screen knows how far it is
     let mut plan: Vec<(&str, Vec<String>)> = Vec::new();
     for level in ["sysinit", "boot", "default"] {
