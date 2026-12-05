@@ -5,7 +5,7 @@
 //! close), frame callbacks answered after each repaint, and the pointer and keyboard (wl_seat).
 //! Every request is read by the tables `build.rs` makes from the protocol XML.
 
-use crate::protocol::{interface, wl_buffer, wl_callback, wl_data_device, wl_data_offer, wl_data_source, wl_display, wl_keyboard, wl_output, wl_pointer, wl_registry, wl_seat, wl_shm, wl_surface, xdg_popup, xdg_surface, xdg_toplevel, xdg_wm_base, zxdg_toplevel_decoration_v1};
+use crate::protocol::{interface, wl_buffer, wl_callback, wl_data_device, wl_data_offer, wl_data_source, wl_display, wl_keyboard, wl_output, wl_pointer, wl_registry, wl_seat, wl_shm, wl_surface, wp_fractional_scale_v1, xdg_popup, xdg_surface, xdg_toplevel, xdg_wm_base, zxdg_toplevel_decoration_v1};
 use crate::socket;
 use crate::{decode, encode, header, Arg, Fixed, Message};
 use std::collections::{HashMap, VecDeque};
@@ -191,7 +191,7 @@ impl Obj {
 }
 
 /// The globals this compositor offers: (name, interface, version).
-pub const GLOBALS: [(u32, &str, u32); 9] = [(9, "wp_viewporter", 1), (1, "wl_compositor", 4), (2, "wl_shm", 1), (3, "xdg_wm_base", 2), (4, "wl_seat", 5), (5, "wl_output", 2), (6, "wl_subcompositor", 1), (7, "wl_data_device_manager", 3), (8, "zxdg_decoration_manager_v1", 1)];
+pub const GLOBALS: [(u32, &str, u32); 10] = [(10, "wp_fractional_scale_manager_v1", 1), (9, "wp_viewporter", 1), (1, "wl_compositor", 4), (2, "wl_shm", 1), (3, "xdg_wm_base", 2), (4, "wl_seat", 5), (5, "wl_output", 2), (6, "wl_subcompositor", 1), (7, "wl_data_device_manager", 3), (8, "zxdg_decoration_manager_v1", 1)];
 
 /// What a test reads back.
 #[derive(Debug, Default, Clone)]
@@ -214,11 +214,18 @@ pub struct Picture {
     /// The buffer's scale (wl_surface.set_buffer_scale): `w` x `h` are its pixels, the surface is
     /// `w / scale` x `h / scale` units (desktop/docs/scaling.md step 3). 1 for most programs.
     pub scale: u32,
+    /// The surface's size in units when a viewport says it (wp_viewport.set_destination): a
+    /// buffer drawn at a fractional scale (wp_fractional_scale_v1, 150 %: 1.5x its units) kept
+    /// with all its pixels, not resampled down.
+    pub dest: Option<(usize, usize)>,
 }
 
 impl Picture {
     /// Its size in units (the surface's size).
     pub fn units(&self) -> (usize, usize) {
+        if let Some(d) = self.dest {
+            return d;
+        }
         let s = self.scale.max(1) as usize;
         (self.w / s, self.h / s)
     }
@@ -260,6 +267,8 @@ pub struct Screen {
     pub refresh_mhz: i32,
     /// wl_output.scale: buffers this many times larger are drawn pixel for pixel (2 at 125-200 %).
     pub scale: i32,
+    /// The exact scale in 120ths (wp_fractional_scale_v1.preferred_scale: 150 % is 180).
+    pub fraction: u32,
 }
 
 pub struct Client {
@@ -278,6 +287,8 @@ pub struct Client {
     pub pictures: HashMap<u32, Picture>,
     /// Each surface's buffer scale (wl_surface.set_buffer_scale), by surface.
     buffer_scale: HashMap<u32, i32>,
+    /// The wp_fractional_scale_v1 objects, told again when the scale changes.
+    fractional: Vec<u32>,
     /// The pointer's picture this client asked for over its windows (wl_pointer.set_cursor):
     /// None until it asks (the compositor's arrow), Some(None) hidden, else its surface and
     /// hotspot. `cursor_changed` until the compositor looks.
@@ -309,7 +320,7 @@ pub struct Client {
 
 impl Client {
     pub fn new(stream: UnixStream) -> Client {
-        Client::with(stream, Screen { width: 1280, height: 800, mm_width: 340, mm_height: 210, refresh_mhz: 60_000, scale: 1 }, None)
+        Client::with(stream, Screen { width: 1280, height: 800, mm_width: 340, mm_height: 210, refresh_mhz: 60_000, scale: 1, fraction: 120 }, None)
     }
 
     /// A client of a screen this size, whose keyboards get `keymap` (an XKB v1 keymap in a
@@ -331,6 +342,7 @@ impl Client {
             keymap,
             pictures: HashMap::new(),
             buffer_scale: HashMap::new(),
+            fractional: Vec::new(),
             cursor: None,
             cursor_changed: false,
             windows: vec![],
@@ -513,6 +525,18 @@ impl Client {
                 if let Some(Obj::Region(v)) = self.objects.get_mut(&m.object) {
                     v.push((add, int(0), int(1), int(2), int(3)));
                 }
+            }
+            // desktop/docs/scaling.md: the exact scale, so a program draws at 1.5x for 150 % and
+            // says its size in units with a viewport
+            ("wp_fractional_scale_manager_v1", "get_fractional_scale") => {
+                let id = u(0);
+                self.objects.insert(id, Obj::Other("wp_fractional_scale_v1"));
+                self.fractional.push(id);
+                let f = self.screen.fraction.max(120);
+                self.send(id, wp_fractional_scale_v1::event::PREFERRED_SCALE, vec![Arg::Uint(f)])?;
+            }
+            ("wp_fractional_scale_v1", "destroy") => {
+                self.fractional.retain(|&f| f != m.object);
             }
             ("wl_surface", "set_buffer_scale") => {
                 self.buffer_scale.insert(m.object, int(0).clamp(1, 8));
@@ -817,7 +841,7 @@ impl Client {
                     let (w, h, stride, format) = ((*width).max(0) as usize, (*height).max(0) as usize, (*stride).max(0) as usize, *format);
                     let mut lit = 0;
                     let scale = self.buffer_scale.get(&surface).copied().unwrap_or(1).max(1) as u32;
-                    let mut pic = Picture { w, h, px: Vec::with_capacity(w * h), scale };
+                    let mut pic = Picture { w, h, px: Vec::with_capacity(w * h), scale, dest: None };
                     let sum = pool.bytes((*offset).max(0) as usize, stride * h).map(|bytes| {
                         for row in 0..h {
                             for x in 0..w {
@@ -840,9 +864,12 @@ impl Client {
                     if let Some(&((sx, sy, sw, sh), (dw, dh))) = self.viewports.get(&surface) {
                         let (sx, sy, sw, sh) = if sw > 0.0 && sh > 0.0 { (sx.max(0.0), sy.max(0.0), sw, sh) } else { (0.0, 0.0, w as f64, h as f64) };
                         let (dw, dh) = if dw > 0 && dh > 0 { (dw as usize, dh as usize) } else { (sw.round() as usize, sh.round() as usize) };
-                        if (dw, dh) != (w, h) || sx != 0.0 || sy != 0.0 {
+                        let whole = sx == 0.0 && sy == 0.0 && (sw - w as f64).abs() < 0.5 && (sh - h as f64).abs() < 0.5;
+                        if whole && (dw, dh) != (w, h) {
+                            pic.dest = Some((dw, dh));
+                        } else if (dw, dh) != (w, h) || sx != 0.0 || sy != 0.0 {
                             // a viewport's size is in units: resampled to it, scale 1
-                            let mut out = Picture { w: dw, h: dh, px: vec![0; dw * dh], scale: 1 };
+                            let mut out = Picture { w: dw, h: dh, px: vec![0; dw * dh], scale: 1, dest: None };
                             for oy in 0..dh {
                                 let iy = ((sy + (oy as f64 + 0.5) * sh / dh as f64) as usize).min(h.saturating_sub(1));
                                 for ox in 0..dw {
@@ -908,6 +935,9 @@ impl Client {
                 self.send(id, wl_output::event::SCALE, vec![Arg::Int(s.scale.max(1))])?;
                 self.send(id, wl_output::event::DONE, vec![])?;
             }
+        }
+        for id in self.fractional.clone() {
+            self.send(id, wp_fractional_scale_v1::event::PREFERRED_SCALE, vec![Arg::Uint(s.fraction.max(120))])?;
         }
         Ok(())
     }
@@ -1165,5 +1195,20 @@ mod tests {
         assert!(takes_input(None, 5, 5), "no region: everywhere");
         let r = vec![(true, 0, 0, 100, 50), (false, 10, 10, 20, 20)];
         assert!(takes_input(Some(&r), 5, 5) && !takes_input(Some(&r), 15, 15) && !takes_input(Some(&r), 5, 60));
+    }
+}
+
+#[cfg(test)]
+mod units_tests {
+    use super::Picture;
+
+    /// A surface's size in units: its buffer over its scale (2x at 200 %), or a viewport's
+    /// destination (a 1.5x buffer at 150 %, wp_fractional_scale_v1), kept with all its pixels.
+    #[test]
+    fn a_picture_in_units() {
+        let p = |w, h, scale, dest| Picture { w, h, px: vec![0; w * h], scale, dest };
+        assert_eq!(p(800, 600, 1, None).units(), (800, 600));
+        assert_eq!(p(1600, 1200, 2, None).units(), (800, 600));
+        assert_eq!(p(1200, 900, 1, Some((800, 600))).units(), (800, 600));
     }
 }

@@ -1835,7 +1835,7 @@ mod desk {
         /// The screen as clients learn it (wl_output).
         fn wl_screen(&self) -> WlScreen {
             let (mw, mh) = self.screen.size_mm().ok().filter(|m| m.0 > 0).unwrap_or((340, 210));
-            WlScreen { width: self.w(), height: self.h(), mm_width: mw as i32, mm_height: mh as i32, refresh_mhz: 60_000, scale: (self.canvas.scale.ceil() as i32).max(1) }
+            WlScreen { width: self.w(), height: self.h(), mm_width: mw as i32, mm_height: mh as i32, refresh_mhz: 60_000, scale: (self.canvas.scale.ceil() as i32).max(1), fraction: (self.canvas.scale * 120.0).round() as u32 }
         }
 
         /// The screen made `w` x `h` while everything runs: the mode set, the canvas and the
@@ -2265,8 +2265,8 @@ mod desk {
                 phai_wayland::server::takes_input(cl.input.get(&s), lx, ly)
                     && cl.pictures.get(&s).is_some_and(|p| {
                         // the buffer's pixel under the unit (lx, ly)
-                        let k = p.scale.max(1) as i32;
-                        let (bx, by) = (lx * k, ly * k);
+                        let (uw, uh) = p.units();
+                        let (bx, by) = (lx * p.w as i32 / uw.max(1) as i32, ly * p.h as i32 / uh.max(1) as i32);
                         bx >= 0 && by >= 0 && (bx as usize) < p.w && (by as usize) < p.h && p.px[by as usize * p.w + bx as usize] >> 24 != 0
                     })
             };
@@ -3737,8 +3737,14 @@ mod desk {
             for &i in &shown {
                 let w = &wins[i];
                 let Some((rect, src)) = geos[i] else { continue };
-                let pic = if w.client == ABOUT { None } else { clients.get(&w.client).and_then(|c| c.pictures.get(&w.surface)).map(|p| (&p.px[..], p.w, src, p.scale)) };
-                let extras = layers[i].iter().filter_map(|&(s, x, y, _, _, popup)| clients.get(&w.client).and_then(|c| c.pictures.get(&s)).map(|p| (&p.px[..], p.w, p.h, x, y, popup, p.scale))).collect();
+                let pic = if w.client == ABOUT { None } else { clients.get(&w.client).and_then(|c| c.pictures.get(&w.surface)).map(|p| {
+                    // the window's part in the buffer's own pixels
+                    let (uw, uh) = p.units();
+                    let (kx, ky) = (p.w as f32 / uw.max(1) as f32, p.h as f32 / uh.max(1) as f32);
+                    let b = Rect::new((src.x as f32 * kx).round() as i32, (src.y as f32 * ky).round() as i32, (src.w as f32 * kx).round() as i32, (src.h as f32 * ky).round() as i32);
+                    (&p.px[..], p.w, src, b)
+                }) };
+                let extras = layers[i].iter().filter_map(|&(s, x, y, _, _, popup)| clients.get(&w.client).and_then(|c| c.pictures.get(&s)).map(|p| (&p.px[..], p.w, p.h, x, y, popup, p.units()))).collect();
                 views.push(WinView { title: &titles[i], rect, pic, active: *focus == Some((w.client, w.toplevel)), lines: if w.client == ABOUT { &about[..] } else { &[] }, setup: if (w.client, w.toplevel) == (ABOUT, SETUP_WIN) { Some(&*setup) } else { None }, framed: framed[i], showcase: (w.client, w.toplevel) == (ABOUT, ABOUT_WIN), settings: if (w.client, w.toplevel) == (ABOUT, SETTINGS_WIN) { Some(&*settings) } else { None }, control: if (w.client, w.toplevel) == (ABOUT, CONTROL_WIN) { Some(&*cp) } else { None }, sudo: if (w.client, w.toplevel) == (ABOUT, SUDO_WIN) { Some(&*sudo) } else { None }, server: if (w.client, w.toplevel) == (ABOUT, SERVER_WIN) { Some(&*server) } else { None }, extras });
             }
             let tasks: Vec<shell::Task> = listed.iter().map(|&i| shell::Task { title: titles[i].as_str(), active: *focus == Some((wins[i].client, wins[i].toplevel)), owner: owners[i].clone(), minimized: wins[i].minimized }).collect();
