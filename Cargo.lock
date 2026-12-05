@@ -240,6 +240,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "phai-users"
+version = "0.1.0"
+dependencies = [
+ "phai-app",
+ "phai-crypto",
+ "phai-install",
+ "phai-surface",
+]
+
+[[package]]
 name = "phai-video"
 version = "0.1.0"
 

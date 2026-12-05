@@ -924,6 +924,11 @@ mod desk {
                 self.logout();
                 return;
             }
+            if cmd == "users" {
+                // ผู้ใช้: adding a person changes /etc/passwd, so it runs as root, after the owner
+                self.ask_owner("ผู้ใช้", "phai-users");
+                return;
+            }
             if self.login.is_some() {
                 return;
             }
@@ -1208,6 +1213,10 @@ mod desk {
         }
 
         fn settings_click(&mut self, k: Set) {
+            if k == Set::Users {
+                self.ask_owner("ผู้ใช้", "phai-users");
+                return;
+            }
             match k {
                 Set::Layout(l) => {
                     self.settings.thai_layout = l;
@@ -1215,6 +1224,7 @@ mod desk {
                     self.toast(format!("ภาษาไทยแบบ{}", if l == 1 { "ปัตตะโชติ" } else { "เกษมณี" }));
                 }
                 Set::WineWayland => self.settings.wine_wayland = !self.settings.wine_wayland,
+                Set::Users => {}
                 Set::Defaults => {
                     let machine = std::mem::take(&mut self.settings.machine);
                     self.settings = Settings { machine, ..Settings::default() };

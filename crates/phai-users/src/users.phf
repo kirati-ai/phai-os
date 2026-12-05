@@ -1,0 +1,103 @@
+# ผู้ใช้ (phai-users): the people of this machine, and adding one. A form for Phai OS, designed in
+# Phai Studio; Studio writes users_ui.rs. The list is drawn by users.rs in the panel "list".
+format = 1
+
+[form]
+name = "Users"
+title = "ผู้ใช้"
+size = [640, 540]
+platform = "phai"
+
+[[control]]
+kind = "label"
+id = "title"
+text = "คนที่ใช้เครื่องนี้"
+class = "heading"
+bounds = [24, 16, 592, 36]
+
+[[control]]
+kind = "panel"
+id = "list"
+text = ""
+bounds = [24, 58, 592, 150]
+
+[[control]]
+kind = "panel"
+id = "divider"
+text = ""
+class = "line"
+bounds = [24, 218, 592, 1]
+
+[[control]]
+kind = "label"
+id = "addtitle"
+text = "เพิ่มผู้ใช้"
+class = "heading"
+bounds = [24, 232, 592, 36]
+
+[[control]]
+kind = "label"
+id = "l_full"
+text = "ชื่อที่แสดง"
+bounds = [24, 284, 200, 26]
+
+[[control]]
+kind = "edit"
+id = "full"
+text = "ภาษาไทยได้ เช่น น้อย สมใจ"
+bounds = [230, 278, 386, 38]
+
+[[control]]
+kind = "label"
+id = "l_login"
+text = "ชื่อเข้าใช้"
+bounds = [24, 330, 200, 26]
+
+[[control]]
+kind = "edit"
+id = "login"
+text = "อังกฤษตัวเล็ก ตัวเลข เช่น noi"
+bounds = [230, 324, 386, 38]
+
+[[control]]
+kind = "label"
+id = "l_pw"
+text = "รหัสผ่าน"
+bounds = [24, 376, 200, 26]
+
+[[control]]
+kind = "edit"
+id = "pw"
+text = ""
+class = "password"
+bounds = [230, 370, 386, 38]
+
+[[control]]
+kind = "label"
+id = "l_pw2"
+text = "พิมพ์รหัสผ่านอีกครั้ง"
+bounds = [24, 422, 200, 26]
+
+[[control]]
+kind = "edit"
+id = "pw2"
+text = ""
+class = "password"
+bounds = [230, 416, 386, 38]
+
+[[control]]
+kind = "label"
+id = "said"
+text = ""
+bounds = [24, 488, 420, 26]
+anchor = "left bottom"
+
+[[control]]
+kind = "button"
+id = "add"
+text = "เพิ่มผู้ใช้"
+class = "primary"
+image = "add"
+bounds = [466, 482, 150, 40]
+anchor = "left bottom"
+on_click = "add"

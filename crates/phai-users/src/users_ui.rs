@@ -1,0 +1,50 @@
+// Made by Phai Studio from users.phf - do not change this file; change the form.
+// Everything here is written again on every save. A form for Phai OS (platform = "phai"):
+// phai-surface lays it out and draws it in water-drop glass.
+
+#![allow(dead_code)]
+
+use phai_surface::{Control, Form, Kind};
+
+/// The form as designed.
+pub static FORM: Form = Form {
+    name: "Users",
+    title: "ผู้ใช้",
+    size: [640, 540],
+    controls: &[
+        Control { kind: Kind::Label, id: "title", text: "คนที่ใช้เครื่องนี้", bounds: [24, 16, 592, 36], anchor: 3, class: "heading", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Panel, id: "list", text: "", bounds: [24, 58, 592, 150], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Panel, id: "divider", text: "", bounds: [24, 218, 592, 1], anchor: 3, class: "line", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "addtitle", text: "เพิ่มผู้ใช้", bounds: [24, 232, 592, 36], anchor: 3, class: "heading", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "l_full", text: "ชื่อที่แสดง", bounds: [24, 284, 200, 26], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Edit, id: "full", text: "ภาษาไทยได้ เช่น น้อย สมใจ", bounds: [230, 278, 386, 38], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "l_login", text: "ชื่อเข้าใช้", bounds: [24, 330, 200, 26], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Edit, id: "login", text: "อังกฤษตัวเล็ก ตัวเลข เช่น noi", bounds: [230, 324, 386, 38], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "l_pw", text: "รหัสผ่าน", bounds: [24, 376, 200, 26], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Edit, id: "pw", text: "", bounds: [230, 370, 386, 38], anchor: 3, class: "password", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "l_pw2", text: "พิมพ์รหัสผ่านอีกครั้ง", bounds: [24, 422, 200, 26], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Edit, id: "pw2", text: "", bounds: [230, 416, 386, 38], anchor: 3, class: "password", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "said", text: "", bounds: [24, 488, 420, 26], anchor: 9, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Button, id: "add", text: "เพิ่มผู้ใช้", bounds: [466, 482, 150, 40], anchor: 9, class: "primary", image: "add", font_size: 0, bold: false, on_click: "add" },
+    ],
+};
+
+/// The controls' words in English, by id: `live.english = Some(ENGLISH)` shows the form in English.
+pub static ENGLISH: &[(&str, &str)] = &[
+];
+
+/// What its controls do: the method each click calls, given the control clicked (as WinForms'
+/// sender: buttons may share a method). Each does nothing until the program says.
+pub trait UsersEvents {
+    fn add(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+}
+
+/// Calls the method of the control clicked (from `FORM.hit`).
+pub fn clicked<E: UsersEvents + ?Sized>(events: &mut E, c: &Control) {
+    match c.on_click {
+        "add" => events.add(c),
+        _ => {}
+    }
+}

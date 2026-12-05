@@ -146,7 +146,7 @@ pub fn dock_apps() -> usize {
     }
 }
 
-pub const APPS: [App; 25] = [
+pub const APPS: [App; 26] = [
     App { th: "เว็บ", en: "Firefox", cmd: "firefox", icon: "web" },
     App { th: "เมล", en: "Thunderbird", cmd: "thunderbird", icon: "mail" },
     App { th: "ไฟล์", en: "Files", cmd: "thunar", icon: "files" },
@@ -175,6 +175,7 @@ pub const APPS: [App; 25] = [
     App { th: "ศูนย์โปรแกรม", en: "Programs and updates", cmd: "phai-center", icon: "install" },
     // last, so no program's place in the list moves
     App { th: "ออกจากระบบ", en: "Log out", cmd: "logout", icon: "user" },
+    App { th: "ผู้ใช้", en: "Users", cmd: "users", icon: "user" },
 ];
 
 /// Which of APPS a command line is (by its `cmd`).
@@ -1983,6 +1984,8 @@ pub enum Set {
     Layout(u8),
     WineWayland,
     Defaults,
+    /// ผู้ใช้ของเครื่อง: phai-users, after the owner's password.
+    Users,
 }
 
 pub const SETTINGS_W: i32 = 560;
@@ -1994,6 +1997,7 @@ pub fn settings_controls(r: Rect) -> Vec<(Rect, Set)> {
         (Rect::new(r.x + 356, r.y + 92, 150, 32), Set::Layout(1)),
         (Rect::new(r.x + 220, r.y + 192, 286, 32), Set::WineWayland),
         (Rect::new(r.right() - 200, r.bottom() - 54, 180, 34), Set::Defaults),
+        (Rect::new(r.x + 28, r.bottom() - 54, 200, 34), Set::Users),
     ]
 }
 
@@ -2017,6 +2021,7 @@ fn draw_settings(c: &mut Canvas, look: &mut Look, r: Rect, s: &Settings) {
             Set::Layout(_) => ("ปัตตะโชติ", s.thai_layout == 1),
             Set::WineWayland => (if s.wine_wayland { "ใช้จอของไผ่ · เปิดอยู่" } else { "ใช้จอของไผ่ · ปิดอยู่" }, s.wine_wayland),
             Set::Defaults => ("คืนค่าเริ่มต้น", false),
+            Set::Users => ("ผู้ใช้ของเครื่อง", false),
         };
         if on {
             capsule(c, look, b, 0.85);
