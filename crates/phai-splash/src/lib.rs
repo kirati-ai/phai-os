@@ -4,8 +4,8 @@
 /// A line from phai-init (`phai_init::splash_line`).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Msg {
-    /// How far the boot is (0 to 1) and what it is doing.
-    Progress(f32, String),
+    /// How far the boot is (0 to 1), what it is doing in Thai, and the step's own name.
+    Progress(f32, String, String),
     /// All steps are done: the bar fills; the splash waits for phai-display.
     Done,
     /// phai-display is taking the screen.
@@ -19,9 +19,10 @@ pub fn parse(line: &str) -> Option<Msg> {
         "quit" => return Some(Msg::Quit),
         _ => {}
     }
-    let (n, words) = line.split_once('\t')?;
+    let (n, rest) = line.split_once('\t')?;
     let n: u32 = n.trim().parse().ok()?;
-    Some(Msg::Progress((n.min(1000) as f32) / 1000.0, words.trim().to_string()))
+    let (words, step) = rest.split_once('\t').unwrap_or((rest, ""));
+    Some(Msg::Progress((n.min(1000) as f32) / 1000.0, words.trim().to_string(), step.trim().to_string()))
 }
 
 /// The bar as shown: it eases toward what phai-init said, a quarter of the way each 1/15 s, and
@@ -52,11 +53,11 @@ mod tests {
 
     #[test]
     fn lines_from_phai_init() {
-        assert_eq!(parse("457\tกำลังเตรียมดิสก์\n"), Some(Msg::Progress(0.457, "กำลังเตรียมดิสก์".into())));
-        assert_eq!(parse(&phai_init::splash_line(0.5, "x")), Some(Msg::Progress(0.5, "x".into())));
+        assert_eq!(parse("457\tกำลังเตรียมดิสก์\n"), Some(Msg::Progress(0.457, "กำลังเตรียมดิสก์".into(), String::new())));
+        assert_eq!(parse(&phai_init::splash_line(0.5, "x", "localmount")), Some(Msg::Progress(0.5, "x".into(), "localmount".into())));
         assert_eq!(parse("done\n"), Some(Msg::Done));
         assert_eq!(parse("quit"), Some(Msg::Quit));
-        assert_eq!(parse("5000\tmore than all"), Some(Msg::Progress(1.0, "more than all".into())));
+        assert_eq!(parse("5000\tmore than all"), Some(Msg::Progress(1.0, "more than all".into(), String::new())));
         for bad in ["", "abc", "12", "-3\tx", "\t"] {
             assert_eq!(parse(bad), None, "{bad:?}");
         }

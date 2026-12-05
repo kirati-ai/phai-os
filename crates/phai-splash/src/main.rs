@@ -45,7 +45,7 @@ fn run() -> Result<(), String> {
     let (w, h) = (screen.width, screen.height);
     // the same scale phai-display will use: chosen, else from the screen's size
     let chosen = phai_display::shell::Settings::parse(&std::fs::read_to_string("/etc/phai/desktop.conf").unwrap_or_default()).scale;
-    let pct = chosen.unwrap_or_else(|| phai_display::shell::auto_scale(w as u32, h as u32, screen.size_mm().map(|m| m.0).unwrap_or(0)));
+    let pct = phai_display::shell::start_scale(phai_display::shell::live_cd(), chosen, w as u32, h as u32, screen.size_mm().map(|m| m.0).unwrap_or(0));
     let sc = pct as f32 / 100.0;
     let ground = phai_display::boot_ground(w, h);
     let mut look = phai_display::look_with(sc, ground.clone(), ground.clone());
@@ -58,6 +58,7 @@ fn run() -> Result<(), String> {
     let mut fifo = std::fs::OpenOptions::new().read(true).write(true).custom_flags(0o4000).open(phai_init::SPLASH_FIFO).ok();
     let mut bar = Bar::default();
     let mut words = String::from("กำลังเริ่มระบบ");
+    let mut step = String::new();
     let mut done_at: Option<Instant> = None;
     let mut pending = String::new();
     let mut last = Instant::now();
@@ -75,11 +76,12 @@ fn run() -> Result<(), String> {
         while let Some(i) = pending.find('\n') {
             let line: String = pending.drain(..=i).collect();
             match parse(&line) {
-                Some(Msg::Progress(k, t)) => {
+                Some(Msg::Progress(k, t, s)) => {
                     bar.aim(k);
                     if !t.is_empty() {
                         words = t;
                     }
+                    step = s;
                 }
                 Some(Msg::Done) => {
                     bar.aim(1.0);
@@ -94,7 +96,7 @@ fn run() -> Result<(), String> {
         bar.step(dt);
         canvas.clip = canvas.logical();
         canvas.copy_from(&ground);
-        phai_display::shell::boot_screen(&mut canvas, &mut look, bar.shown, begun.elapsed().as_secs_f32(), &words, 128, true);
+        phai_display::shell::boot_screen(&mut canvas, &mut look, bar.shown, begun.elapsed().as_secs_f32(), &words, &step, 128, true);
         show(&mut screen, &canvas);
         if quit || done_at.is_some_and(|t| t.elapsed() > Duration::from_secs(20)) || begun.elapsed() > Duration::from_secs(180) {
             break;

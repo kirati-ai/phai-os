@@ -589,6 +589,28 @@ pub fn auto_scale(w: u32, h: u32, mm_w: u32) -> u16 {
     SCALES.iter().rev().copied().filter(|&p| p <= want).find(|&p| w * 100 / p as u32 >= 1024 && h * 100 / p as u32 >= 640).unwrap_or(100)
 }
 
+/// Running from the CD to install (its packages are there, nothing installed yet).
+pub fn live_cd() -> bool {
+    std::path::Path::new("/media/cdrom/apks").exists() && !std::path::Path::new("/etc/phai/installed").exists()
+}
+
+/// The scale while installing (the owner, 2026-12-05: "หน้าจอความกว้างน่าจะสัก 800 ก็พอตอนติดตั้งนะ",
+/// "ทำทั้งสองข้อเลย"): the largest that leaves at least 800 x 600 units, so the installer fills a
+/// large screen and is still drawn at its pixels (1920 x 1080: 175 %; 2880 x 1800: 300 %).
+pub fn install_scale(w: u32, h: u32) -> u16 {
+    SCALES.iter().rev().copied().find(|&p| w * 100 / p as u32 >= 800 && h * 100 / p as u32 >= 600).unwrap_or(100)
+}
+
+/// The scale phai-display and phai-splash start at: from the CD, [`install_scale`]; else the one
+/// chosen in แผงควบคุม, else [`auto_scale`] from the screen's millimetres.
+pub fn start_scale(live: bool, chosen: Option<u16>, w: u32, h: u32, mm_w: u32) -> u16 {
+    if live {
+        install_scale(w, h)
+    } else {
+        chosen.unwrap_or_else(|| auto_scale(w, h, mm_w))
+    }
+}
+
 /// A size as people read it: 820 KB, 1.2 MB, 3.4 GB.
 pub fn size_words(bytes: u64) -> String {
     const K: f64 = 1024.0;
@@ -1974,15 +1996,17 @@ pub fn setup_controls(r: Rect, s: &Setup) -> Vec<(Rect, Ctl)> {
 /// สีเขียวๆ แล้วมี progress bar ว่าโหลดได้กี่ %", "ด้านล่างก็มีสถานะ บอกว่ากำลังทำอะไรอยู่"): the mark in
 /// the middle, under it the liquid bar and its percent, the status in Thai at the bottom.
 /// `glass` draws the bar as glass over `look.frosted` (which must be the ground blurred), else flat.
-pub fn boot_screen(c: &mut Canvas, look: &mut Look, k: f32, phase: f32, status: &str, mark_px: i32, glass: bool) {
+pub fn boot_screen(c: &mut Canvas, look: &mut Look, k: f32, phase: f32, status: &str, step: &str, mark_px: i32, glass: bool) {
     let (w, h) = (c.logical().w, c.logical().h);
+    // the mark a little above the middle; under it the bar, its percent, what is being done (Thai)
+    // and, quieter, the step's own name (the owner: "ไม่เห็นว่า load อะไรอยุ่บ้างเห้นแค่ %")
     let mx = (w - mark_px) / 2;
-    let my = h / 2 - mark_px + mark_px / 6;
+    let my = h / 2 - mark_px + mark_px / 6 - 20;
     if !app_icon(c, look, "mark", mark_px, mx, my, false) {
         icon(c, look, "mark", mx, my, TEXT);
     }
     let bw = (w / 4).clamp(240, 420);
-    let bar = Rect::new((w - bw) / 2, my + mark_px + 48, bw, 14);
+    let bar = Rect::new((w - bw) / 2, my + mark_px + 40, bw, 14);
     if glass {
         liquid_bar(c, look, bar, k, phase);
     } else {
@@ -1992,9 +2016,13 @@ pub fn boot_screen(c: &mut Canvas, look: &mut Look, k: f32, phase: f32, status: 
     }
     let pct = format!("{}%", (k.clamp(0.0, 1.0) * 100.0).round() as i32);
     let pw = look.width(&pct, 15.0, false) as i32;
-    text(c, look, &pct, 15.0, (w - pw) / 2, bar.bottom() + 30, TEXT, false);
-    let sw = look.width(status, 14.0, false) as i32;
-    text(c, look, status, 14.0, (w - sw) / 2, h - 48, (190, 230, 210), false);
+    text(c, look, &pct, 15.0, (w - pw) / 2, bar.bottom() + 28, TEXT, false);
+    let sw = look.width(status, 16.0, false) as i32;
+    text(c, look, status, 16.0, (w - sw) / 2, bar.bottom() + 62, TEXT, false);
+    if !step.is_empty() {
+        let tw = look.width(step, 12.0, false) as i32;
+        text(c, look, step, 12.0, (w - tw) / 2, bar.bottom() + 84, (150, 190, 170), false);
+    }
 }
 
 pub fn liquid_bar(c: &mut Canvas, look: &Look, bar: Rect, k: f32, phase: f32) {

@@ -351,9 +351,11 @@ pub fn boot_progress(steps: &[String], done: usize, last: &[(String, f64)]) -> f
     (w.iter().take(done.min(steps.len())).sum::<f64>() / total).clamp(0.0, 1.0) as f32
 }
 
-/// A line for the boot screen's pipe.
-pub fn splash_line(progress: f32, words: &str) -> String {
-    format!("{}\t{}\n", (progress.clamp(0.0, 1.0) * 1000.0).round() as u32, words.trim().replace(['\n', '\t'], " "))
+/// A line for the boot screen's pipe: how far, what it is doing in Thai, and the step's own name
+/// (the owner, 2026-12-05: "ไม่เห็นว่า load อะไรอยุ่บ้างเห้นแค่ %").
+pub fn splash_line(progress: f32, words: &str, step: &str) -> String {
+    let clean = |s: &str| s.trim().replace(['\n', '\t'], " ");
+    format!("{}\t{}\t{}\n", (progress.clamp(0.0, 1.0) * 1000.0).round() as u32, clean(words), clean(step))
 }
 
 #[cfg(test)]

@@ -918,7 +918,7 @@ fn boot(&mut self) {
         for name in names {
             let t0 = uptime();
             splash.start_when_ready();
-            splash.say(&splash_line(boot_progress(&all, times.len(), &last), splash_words(&name)));
+            splash.say(&splash_line(boot_progress(&all, times.len(), &last), splash_words(&name), &name));
             match step(&name, service_file(&name).as_deref()) {
                 Ok(Step::Builtin(b)) => {
                     builtin(&b);
@@ -961,7 +961,7 @@ fn boot(&mut self) {
     }
     // the card may have come with the last step
     splash.start_when_ready();
-    splash.say(&splash_line(1.0, splash_words("phai-display")));
+    splash.say(&splash_line(1.0, splash_words("phai-display"), "phai-display"));
     splash.say("done\n");
     // this boot's times, for the next boot's bar (the disk is writable by now)
     let _ = std::fs::create_dir_all("/var/lib/phai");

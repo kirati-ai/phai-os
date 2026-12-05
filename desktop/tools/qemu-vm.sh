@@ -28,15 +28,17 @@ case "$mode" in
 	disk) [ -f "$disk" ] || { echo "qemu-vm: no disk yet: qemu-vm.sh install CD.iso" >&2; exit 1; } ;;
 	*) echo "usage: qemu-vm.sh [install CD.iso | live CD.iso]" >&2; exit 2 ;;
 esac
-# the screen's size the VM is offered first (virtio-gpu's EDID; it follows the window after):
-# 800 x 600 from the CD (the owner, 2026-12-05: "หน้าจอความกว้างน่าจะสัก 800 ก็พอตอนติดตั้งนะ"; the
-# installer's window is 560 x 360), 1280 x 800 from the disk; QEMU_SCREEN=WxH to choose
+# the VM's screen: 800 x 600 from the CD (the owner, 2026-12-05: "หน้าจอความกว้างน่าจะสัก 800 ก็พอตอน
+# ติดตั้งนะ"; the installer's window is 560 x 360), 1280 x 800 from the disk; QEMU_SCREEN=WxH to choose;
+# from the CD the VM's screen stays 800 x 600 whatever the window (no EDID, so the screen does
+# not follow it) and QEMU zooms it to fill the window (the owner: "นี่ 800x600 รึ?", the window
+# maximized had made it 2000 x 1120); from the disk it follows the window
 case "$mode" in
-	disk) screen=${QEMU_SCREEN:-1280x800} ;;
-	*) screen=${QEMU_SCREEN:-800x600} ;;
+	disk) screen=${QEMU_SCREEN:-1280x800}; edid=on; zoom=off ;;
+	*) screen=${QEMU_SCREEN:-800x600}; edid=off; zoom=on ;;
 esac
 set -- -name "Phai Desktop" -accel whpx,kernel-irqchip=off -accel tcg -machine q35 -smp 4 -m 4096 \
-	-device "virtio-vga,xres=${screen%x*},yres=${screen#*x}" -display "${QEMU_DISPLAY:-gtk,gl=off,zoom-to-fit=off}" \
+	-device "virtio-vga,xres=${screen%x*},yres=${screen#*x},edid=$edid" -display "${QEMU_DISPLAY:-gtk,gl=off,zoom-to-fit=$zoom}" \
 	-device virtio-tablet-pci -device virtio-keyboard-pci \
 	-nic user,model=e1000,hostfwd=tcp:127.0.0.1:2226-:22 \
 	-audiodev dsound,id=snd -device intel-hda -device hda-duplex,audiodev=snd \

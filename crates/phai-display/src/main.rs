@@ -432,7 +432,7 @@ mod desk {
         let mut look = phai_display::look_with(sc, ground.clone(), ground.clone());
         let mut c = Canvas::scaled(w, h, sc);
         c.copy_from(&ground);
-        shell::boot_screen(&mut c, &mut look, 1.0, 0.0, phai_init::splash_words("phai-display"), 128, true);
+        shell::boot_screen(&mut c, &mut look, 1.0, 0.0, phai_init::splash_words("phai-display"), "phai-display", 128, true);
         c.px
     }
 
@@ -495,7 +495,8 @@ mod desk {
         eprintln!("phai-display: screen {w}x{h} ({}) on {card}", String::from_utf8_lossy(&screen.mode.name).trim_end_matches('\0'));
         // how large everything is drawn: as chosen in แผงควบคุม, else from the screen's own size
         // (desktop/docs/scaling.md; the owner: "font ต่างๆ ชัดเจนที่สุด")
-        let pct = Settings::parse(&std::fs::read_to_string(SETTINGS_FILE).unwrap_or_default()).scale.unwrap_or_else(|| shell::auto_scale(w as u32, h as u32, screen.size_mm().map(|m| m.0).unwrap_or(0)));
+        let chosen = Settings::parse(&std::fs::read_to_string(SETTINGS_FILE).unwrap_or_default()).scale;
+        let pct = shell::start_scale(shell::live_cd(), chosen, w as u32, h as u32, screen.size_mm().map(|m| m.0).unwrap_or(0));
         let sc = pct as f32 / 100.0;
         eprintln!("phai-display: drawn at {pct} %");
         let (look, from_splash) = match early {
