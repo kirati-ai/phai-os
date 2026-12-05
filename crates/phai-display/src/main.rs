@@ -208,6 +208,11 @@ mod desk {
         /// Windows on their way out: their picture (and size), where they were, where they go (a
         /// dock tile when minimized), when they started.
         ghosts: Vec<Ghost>,
+        /// While windows fade: the screen as drawn without them, and the part of the screen they
+        /// cover this frame. A frame where nothing else changed is this picture copied back
+        /// under them and they drawn over it: no glass, shadow or window is drawn again.
+        backdrop: Option<Vec<u32>>,
+        ghost_damage: Rect,
         /// The password window: what it asks, the command to run as root once it is right, how
         /// many tries were wrong, and no try before this moment (each wrong one waits longer).
         sudo: Sudo,
@@ -252,7 +257,7 @@ mod desk {
             if self.to.is_some() {
                 GENIE_MS
             } else {
-                CLOSE_MS
+                FADE_MS
             }
         }
         /// The step to draw: 0 the window, 1 gone into the tile.
@@ -264,14 +269,17 @@ mod desk {
                 p
             }
         }
+        /// Fading: only where the window stands, little to draw again; the genie: all the way to
+        /// its tile.
         fn area(&self) -> Rect {
             self.to.map(|t| self.from.union(&t)).unwrap_or(self.from).grow(28)
         }
     }
 
-    /// How long a window takes: shrinking away (no dock tile), the genie to or from the dock.
-    const CLOSE_MS: u128 = 220;
-    /// 3 s (the owner, 2026-12-03: 1.5 s, then "เพิ่มทุกอย่าง อีก 2 เท่า").
+    /// How long a window takes to fade out or in where it stands (the owner, 2026-12-05: "คลิกแล้ว
+    /// ให้ค่อยๆ หายไป ไม่ใช่หายไปปุบปับ"; before, a 3 s genie into the dock).
+    const FADE_MS: u128 = 400;
+    /// The genie, when chosen in ตั้งค่า: 3 s (the owner, 2026-12-03: 1.5 s, then "เพิ่มทุกอย่าง อีก 2 เท่า").
     const GENIE_MS: u128 = 3000;
 
     extern "C" {
@@ -446,6 +454,8 @@ mod desk {
             person: None,
             shot_due: None,
             ghosts: vec![],
+            backdrop: None,
+            ghost_damage: Rect::default(),
             springs: Default::default(),
             springs_at: Instant::now(),
             launched_from: None,
@@ -585,7 +595,7 @@ mod desk {
             d.animate();
             d.server_tick();
             d.tick();
-            if (d.full || !d.damage.is_empty()) && d.last_draw.elapsed().as_millis() >= 14 {
+            if (d.full || !d.damage.is_empty() || !d.ghost_damage.is_empty()) && d.last_draw.elapsed().as_millis() >= 14 {
                 d.render();
             }
             if last_scan.elapsed().as_secs() >= 2 {
@@ -1224,6 +1234,7 @@ mod desk {
                     self.toast(format!("ภาษาไทยแบบ{}", if l == 1 { "ปัตตะโชติ" } else { "เกษมณี" }));
                 }
                 Set::WineWayland => self.settings.wine_wayland = !self.settings.wine_wayland,
+                Set::Windows(g) => self.settings.genie = g,
                 Set::Users => {}
                 Set::Defaults => {
                     let machine = std::mem::take(&mut self.settings.machine);
@@ -1593,7 +1604,7 @@ mod desk {
                 // a window its program closed shrinks away, as on a Mac
                 let going: Vec<usize> = (0..self.wins.len()).filter(|&i| self.wins[i].client == k && !tops.iter().any(|(t, _)| *t == self.wins[i].toplevel)).collect();
                 for i in going {
-                    let tile = self.dock_tile(i);
+                    let tile = self.dock_tile(i).filter(|_| self.settings.genie);
                     self.ghost(i, tile);
                 }
                 self.wins.retain(|w| w.client != k || tops.iter().any(|(t, _)| *t == w.toplevel));
@@ -1693,7 +1704,7 @@ mod desk {
             }
             let going: Vec<usize> = (0..self.wins.len()).filter(|&i| self.wins[i].client == k).collect();
             for i in going {
-                let tile = self.dock_tile(i);
+                let tile = self.dock_tile(i).filter(|_| self.settings.genie);
                 self.ghost(i, tile);
             }
             self.wins.retain(|w| w.client != k);
@@ -1797,13 +1808,18 @@ mod desk {
             // a window opened from a button pours out of that button (the owner: "ออกมาจากปุ่มที่
             // คลิก"); otherwise from its dock tile
             let clicked = self.launched_from.take().filter(|(_, t)| t.elapsed() < Duration::from_secs(20)).map(|(r, _)| r);
-            let Some(to) = clicked.or_else(|| self.dock_tile(i)) else { return };
+            let to = if self.settings.genie {
+                let Some(t) = clicked.or_else(|| self.dock_tile(i)) else { return };
+                Some(t)
+            } else {
+                None
+            };
             let Some((pic, w, h)) = self.wins[i].shot.clone() else { return };
             let Some((r, _)) = self.content(&self.wins[i]) else { return };
             let o = shell::outline(r, self.framed(&self.wins[i]));
             let from = Rect::new(o.x.max(0), o.y.max(0), w as i32, h as i32);
-            let g = Ghost { pic, w, h, from, to: Some(to), start: Instant::now(), out: true };
-            self.wins[i].hidden_until = Some(g.start + Duration::from_millis(GENIE_MS as u64));
+            let g = Ghost { pic, w, h, from, to, start: Instant::now(), out: true };
+            self.wins[i].hidden_until = Some(g.start + Duration::from_millis(g.ms() as u64));
             self.ghosts.push(g);
         }
 
@@ -1888,11 +1904,12 @@ mod desk {
         /// ones go.
         fn animate(&mut self) {
             if self.ghosts.is_empty() {
+                self.backdrop = None;
                 return;
             }
-            let mut damage = self.damage;
+            let mut area = self.ghost_damage;
             for g in &self.ghosts {
-                damage = damage.union(&g.area());
+                area = area.union(&g.area());
             }
             let before = self.ghosts.len();
             self.ghosts.retain(|g| g.start.elapsed().as_millis() < g.ms() + 20);
@@ -1900,12 +1917,15 @@ mod desk {
                 // a window that came out shows now
                 self.full = true;
             }
-            self.damage = damage;
+            if self.ghosts.is_empty() {
+                self.backdrop = None;
+            }
+            self.ghost_damage = area;
         }
 
         fn minimize(&mut self, i: usize) {
-            // macOS's genie: the window pours into its dock tile
-            let tile = self.dock_tile(i);
+            // it fades where it stands, or pours into its dock tile when the genie is chosen
+            let tile = self.dock_tile(i).filter(|_| self.settings.genie);
             self.ghost(i, tile);
             self.wins[i].minimized = true;
             let top = self.wins.iter().rev().find(|w| !w.minimized && w.placed).map(|w| (w.client, w.toplevel));
@@ -1946,7 +1966,7 @@ mod desk {
                     self.sudo_close();
                     return;
                 }
-                let tile = self.dock_tile(i);
+                let tile = self.dock_tile(i).filter(|_| self.settings.genie);
                 self.ghost(i, tile);
                 self.wins.remove(i);
                 let top = self.wins.iter().rev().find(|w| !w.minimized && w.placed).map(|w| (w.client, w.toplevel));
@@ -2752,9 +2772,33 @@ mod desk {
         /// Draws what has changed; to the screen when `show`.
         fn draw(&mut self, show: bool) {
             let t = Instant::now();
-            let clip = if self.full { self.canvas.full() } else { self.damage.intersect(&self.canvas.full()) };
+            let ghosting = !self.ghosts.is_empty();
+            // a frame where only the fading windows changed: the screen kept from before, copied
+            // back under them, and they drawn over it
+            if ghosting && show && !self.full && self.damage.is_empty() && self.backdrop.is_some() {
+                let clip = self.ghost_damage.intersect(&self.canvas.full());
+                self.ghost_damage = Rect::default();
+                if clip.is_empty() {
+                    return;
+                }
+                let w = self.canvas.w;
+                if let Some(b) = &self.backdrop {
+                    for y in clip.y..clip.bottom() {
+                        let a = y as usize * w + clip.x as usize;
+                        self.canvas.px[a..a + clip.w as usize].copy_from_slice(&b[a..a + clip.w as usize]);
+                    }
+                }
+                self.canvas.clip = clip;
+                let ghosts: Vec<_> = self.ghosts.iter().map(|g| (&g.pic[..], g.w, g.h, g.from, g.to, g.step())).collect();
+                shell::draw_ghosts(&mut self.canvas, &ghosts);
+                shell::pointer(&mut self.canvas, self.ptr.0 as i32, self.ptr.1 as i32);
+                self.show(clip, t);
+                return;
+            }
+            let clip = if self.full { self.canvas.full() } else { self.damage.union(&self.ghost_damage).intersect(&self.canvas.full()) };
             self.full = false;
             self.damage = Rect::default();
+            self.ghost_damage = Rect::default();
             if clip.is_empty() {
                 return;
             }
@@ -2822,7 +2866,8 @@ mod desk {
                 pointer: (px, py),
                 hover,
                 toast: toast.as_ref().map(|t| t.0.as_str()),
-                ghosts: ghosts.iter().map(|g| (&g.pic[..], g.w, g.h, g.from, g.to, g.step())).collect(),
+                // fading windows are drawn after, over the screen kept without them
+                ghosts: if ghosting { vec![] } else { ghosts.iter().map(|g| (&g.pic[..], g.w, g.h, g.from, g.to, g.step())).collect() },
                 volume: self.volume,
                 battery: self.battery,
                 drives: self.drives.len(),
@@ -2830,9 +2875,33 @@ mod desk {
             };
             canvas.clip = clip;
             shell::draw(canvas, look, &scene);
+            drop(scene);
+            if ghosting {
+                // keep the screen without the fading windows, then draw them over it
+                match &mut self.backdrop {
+                    Some(b) => {
+                        let w = self.canvas.w;
+                        for y in clip.y..clip.bottom() {
+                            let a = y as usize * w + clip.x as usize;
+                            b[a..a + clip.w as usize].copy_from_slice(&self.canvas.px[a..a + clip.w as usize]);
+                        }
+                    }
+                    None => self.backdrop = Some(self.canvas.px.clone()),
+                }
+                let ghosts: Vec<_> = self.ghosts.iter().map(|g| (&g.pic[..], g.w, g.h, g.from, g.to, g.step())).collect();
+                shell::draw_ghosts(&mut self.canvas, &ghosts);
+                shell::pointer(&mut self.canvas, px, py);
+            }
             if !show {
                 return;
             }
+            self.show(clip, t);
+        }
+
+        /// The canvas's `clip` to the screen; the frame counted.
+        fn show(&mut self, clip: Rect, t: Instant) {
+            let (px, py) = (self.ptr.0 as i32, self.ptr.1 as i32);
+            let canvas = &self.canvas;
             // to the screen: the rows of the clip
             let (cw, pitch) = (canvas.w, self.screen.pitch);
             let fb = self.screen.pixels_mut();

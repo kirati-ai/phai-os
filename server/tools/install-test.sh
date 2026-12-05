@@ -19,7 +19,7 @@ root=$(cd "$server/.." && pwd)
 VB="${VBOXMANAGE:-/c/Program Files/Oracle/VirtualBox/VBoxManage.exe}"
 VM=Phai-OS-Server-Test
 PORT=2224
-WEB=${WEB:-8080}
+WEB=${WEB:-8082}
 KEY="$HOME/.ssh/alpine-phai_ed25519"
 O="-o ConnectTimeout=5 -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR"
 SSH="ssh -i $KEY -p $PORT $O root@127.0.0.1"

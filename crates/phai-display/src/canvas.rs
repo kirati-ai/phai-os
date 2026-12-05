@@ -64,11 +64,19 @@ pub fn over(d: u32, a: u32) -> u32 {
     let ch = |s: u32| -> u32 {
         let dc = (d >> s) & 0xFF;
         let sc = (a >> s) & 0xFF;
-        ((sc + (dc * inv + 127) / 255).min(255)) << s
+        ((sc + div255(dc * inv)).min(255)) << s
     };
     // alpha too (source over: a + d * (1 - a)), so what is drawn over a see-through place
     // (Canvas::clear) keeps how see-through it is; Windows' GDI and the screen ignore it
     ch(24) | ch(16) | ch(8) | ch(0)
+}
+
+/// `(v + 127) / 255` for v up to 255 * 255, without dividing: (t + t / 256) / 256 with t = v + 128
+/// is the same for every such v (the test `div255_is_exact` checks all of them).
+#[inline]
+pub fn div255(v: u32) -> u32 {
+    let t = v + 128;
+    (t + (t >> 8)) >> 8
 }
 
 /// A color with alpha (0-255), premultiplied.
@@ -100,7 +108,8 @@ pub fn round_rect_distance(r: &Rect, radius: f32, px: f32, py: f32) -> f32 {
     let radius = radius.min(hw).min(hh);
     let qx = (px - (r.x as f32 + hw)).abs() - (hw - radius);
     let qy = (py - (r.y as f32 + hh)).abs() - (hh - radius);
-    let outside = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt();
+    // beside a straight edge the distance is that edge's; only near a corner a square root
+    let outside = if qx <= 0.0 || qy <= 0.0 { qx.max(qy).max(0.0) } else { (qx * qx + qy * qy).sqrt() };
     outside + qx.max(qy).min(0.0) - radius
 }
 
@@ -266,6 +275,20 @@ impl Canvas {
         }
         let c = self.visible(dst);
         let a = alpha.min(1.0);
+        if dst.w as usize == pw && dst.h as usize == ph && pic.len() >= pw * ph {
+            // at its own size (a window fading where it stands): row by row, no sampling
+            let k = (a.clamp(0.0, 1.0) * 256.0) as u32;
+            for y in c.y..c.bottom() {
+                let s0 = (y - dst.y) as usize * pw + (c.x - dst.x) as usize;
+                let d0 = y as usize * self.w + c.x as usize;
+                let n = c.w as usize;
+                for (d, &p) in self.px[d0..d0 + n].iter_mut().zip(&pic[s0..s0 + n]) {
+                    let p = if k >= 256 { p } else { ((p >> 8 & 0x00FF_00FF) * k & 0xFF00_FF00) | ((p & 0x00FF_00FF) * k >> 8 & 0x00FF_00FF) };
+                    *d = over(*d, p);
+                }
+            }
+            return;
+        }
         for y in c.y..c.bottom() {
             let sy = (((y - dst.y) as usize * ph) / dst.h as usize).min(ph - 1);
             for x in c.x..c.right() {
@@ -482,5 +505,40 @@ mod rgba_at_tests {
         assert_eq!(c.px[6] & 0x00FF_FF00, 0x0000_8000, "half green over black: {:08x}", c.px[6]);
         assert_eq!(c.px[7], 0xFF00_0000, "a clear pixel leaves what is there");
         assert_eq!(c.px[1], 0xFF00_0000, "outside the picture: untouched");
+    }
+}
+
+#[cfg(test)]
+mod speed_tests {
+    use super::*;
+
+    /// The blend without dividing gives what dividing gave, for every value it can meet.
+    #[test]
+    fn div255_is_exact() {
+        for v in 0..=255 * 255 {
+            assert_eq!(div255(v), (v + 127) / 255, "v = {v}");
+        }
+    }
+
+    /// A picture at its own size, faded: the same pixels as each one scaled and laid over.
+    #[test]
+    fn a_fading_picture_row_by_row_is_the_same() {
+        let (pw, ph) = (7usize, 5usize);
+        let pic: Vec<u32> = (0..pw * ph).map(|i| rgba((i * 37) as u8, (i * 11) as u8, 200, (i * 53 % 256) as u8)).collect();
+        for alpha in [1.0f32, 0.73, 0.5, 0.1] {
+            let mut fast = Canvas::new(12, 9);
+            fast.px.iter_mut().enumerate().for_each(|(i, p)| *p = 0xFF00_0000 | (i as u32 * 0x010305));
+            let mut want = Canvas { px: fast.px.clone(), ..Canvas::new(12, 9) };
+            let dst = Rect::new(3, 2, pw as i32, ph as i32);
+            fast.picture_scaled(&pic, pw, ph, dst, alpha);
+            for y in 0..ph {
+                for x in 0..pw {
+                    let i = (y + 2) * 12 + x + 3;
+                    let p = pic[y * pw + x];
+                    want.px[i] = over(want.px[i], if alpha < 1.0 { scale(p, alpha) } else { p });
+                }
+            }
+            assert_eq!(fast.px, want.px, "alpha {alpha}");
+        }
     }
 }

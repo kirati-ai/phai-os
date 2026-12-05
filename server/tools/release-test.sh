@@ -35,7 +35,7 @@ first=$($SSH 'ls /var/backups/phai | grep -- -nightly | head -n 1' 2>&1)
 $SSH 'tail -n 3 /var/log/phai-nightly.log' | sed 's/^/      /'
 echo "      oldest kept: $first"
 
-h=$(curl -s -D - -o "$server/out/thanks.html" "http://127.0.0.1:8080/phai/thanks" | tr -d '\r' | head -n 1)
+h=$(curl -s -D - -o "$server/out/thanks.html" "http://127.0.0.1:8082/phai/thanks" | tr -d '\r' | head -n 1)
 pk=$(grep -o 'ในเครื่องนี้ [0-9]* ชิ้น ในนั้น [0-9]* ชิ้น' "$server/out/thanks.html" || true)
 [ "$h" = "HTTP/1.1 200 OK" ] && [ -n "$pk" ] && pass "the thanks page: $pk use GPL" || fail "thanks page: $h"
 apk=$($SSH 'apk list --installed 2> /dev/null | wc -l')

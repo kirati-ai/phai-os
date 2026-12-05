@@ -21,7 +21,7 @@ root=$(cd "$server/.." && pwd)
 VB="${VBOXMANAGE:-/c/Program Files/Oracle/VirtualBox/VBoxManage.exe}"
 VM=Phai-OS-Server-Test
 PORT=2224
-WEB=8080
+WEB=8082  # not 8080: Alpine-Phai (Phai Suite) forwards that one
 KEY="$HOME/.ssh/alpine-phai_ed25519"
 SSH="ssh -i $KEY -p $PORT -o ConnectTimeout=5 -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR root@127.0.0.1"
 

@@ -278,30 +278,31 @@ pub enum Part {
     Content,
 }
 
-/// How a window leaves (macOS's way, the owner, 2026-12-03: "ทำ animation แบบ mac os ... ตอนปิดหน้าต่าง"):
-/// where it is drawn and how clear, `t` from 0 (as it was) to 1 (gone). Closing: it shrinks to 85 %
-/// around its middle and fades. Minimizing: it flies into `to` (its dock tile), narrowing faster
-/// than it lowers, as the genie does, and fades only at the end.
-pub fn leaving(from: Rect, to: Option<Rect>, t: f32) -> (Rect, f32) {
-    let t = t.clamp(0.0, 1.0);
-    match to {
-        None => {
-            let e = 1.0 - (1.0 - t).powi(3);
-            let k = 1.0 - 0.15 * e;
-            let (w, h) = ((from.w as f32 * k) as i32, (from.h as f32 * k) as i32);
-            (Rect::new(from.x + (from.w - w) / 2, from.y + (from.h - h) / 2, w, h), 1.0 - e)
-        }
-        Some(d) => {
-            let ease = |x: f32| if x < 0.5 { 4.0 * x * x * x } else { 1.0 - (-2.0 * x + 2.0).powi(3) / 2.0 };
-            let (tw, th) = (ease(t.powf(0.7)), ease(t.powf(1.3)));
-            let lerp = |a: i32, b: i32, k: f32| a + ((b - a) as f32 * k) as i32;
-            let w = lerp(from.w, d.w, tw).max(1);
-            let h = lerp(from.h, d.h, th).max(1);
-            let cx = lerp(from.x + from.w / 2, d.x + d.w / 2, tw);
-            let bottom = lerp(from.bottom(), d.bottom(), th);
-            (Rect::new(cx - w / 2, bottom - h, w, h), if t < 0.75 { 1.0 } else { 1.0 - (t - 0.75) * 3.2 })
+/// Windows fading in or out where they stand, or pouring to or from their dock tile (the genie,
+/// when chosen in ตั้งค่า): see Scene::ghosts. phai-display also draws them by themselves, over a
+/// picture of the screen kept from before, so a fading window costs only its own pixels.
+#[allow(clippy::type_complexity)]
+pub fn draw_ghosts(c: &mut Canvas, ghosts: &[(&[u32], usize, usize, Rect, Option<Rect>, f32)]) {
+    for &(px, pw, ph, from, to, t) in ghosts {
+        match to {
+            Some(tile) => c.genie(px, pw, ph, from, tile, t),
+            None => {
+                let a = fading(t);
+                if a > 0.15 {
+                    c.shadow(from, FRAME_R, 18.0, 6, 0.4 * a);
+                }
+                c.picture_scaled(px, pw, ph, from, a);
+            }
         }
     }
+}
+
+/// How clear a window is on its way in or out, `t` from 0 (as it is) to 1 (gone): it fades where it
+/// stands, slowly at first and gently at the end (the owner, 2026-12-05: "ไม่ต้องให้มัน animation
+/// ออกมาหรอก คลิกแล้วให้ค่อยๆ หายไป ไม่ใช่หายไปปุบปับ"; before, it flew into its dock tile).
+pub fn fading(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    1.0 - t * t * (3.0 - 2.0 * t)
 }
 
 /// The frame around a window's content.
@@ -505,8 +506,9 @@ pub struct Scene<'a> {
     pub pointer: (i32, i32),
     pub hover: Option<(usize, Part)>,
     pub toast: Option<&'a str>,
-    /// Windows moving to or from the dock (macOS's genie), or shrinking away when they have no
-    /// tile: the picture, its size, the window's place, the tile, the step from 0 (the window) to 1.
+    /// Windows fading in or out where they stand, or with the genie chosen, pouring to or from
+    /// their dock tile: the picture, its size, the window's place, the tile (None: fading), the
+    /// step from 0 (the window) to 1 (gone).
     pub ghosts: Vec<(&'a [u32], usize, usize, Rect, Option<Rect>, f32)>,
     /// The sound's volume and whether it is muted; None: no sound output (nothing is drawn).
     pub volume: Option<(u8, bool)>,
@@ -905,18 +907,7 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
         }
     }
     // windows on their way out, over the others
-    for &(px, pw, ph, from, to, t) in &s.ghosts {
-        match to {
-            Some(tile) => c.genie(px, pw, ph, from, tile, t),
-            None => {
-                let (r, a) = leaving(from, None, t);
-                if a > 0.15 {
-                    c.shadow(r, FRAME_R * (r.w as f32 / pw.max(1) as f32), 18.0, 6, 0.4 * a);
-                }
-                c.picture_scaled(px, pw, ph, r, a);
-            }
-        }
-    }
+    draw_ghosts(c, &s.ghosts);
     // the menu bar
     let mb = menubar(w);
     c.glass(Rect::new(-20, -20, w + 40, MENUBAR_H + 20), 0.0, &look.frosted, 0.5, 0.0);
@@ -1941,13 +1932,17 @@ pub struct Settings {
     pub wine_wayland: bool,
     /// The desktop icons' size (Ctrl + the wheel); default 40.
     pub icon_px: i32,
+    /// Windows pour into and out of their dock tile (the genie, 3 s) instead of fading where they
+    /// stand (400 ms); default off (the owner, 2026-12-05: fading by default, the genie kept as a
+    /// choice in ตั้งค่า: "เก็บไว้ ก็ได้ ... เสียดายทำไปแล้ว", "ตั้ง เป็น option ใน display").
+    pub genie: bool,
     /// Lines about the machine, filled when the window opens.
     pub machine: Vec<String>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { thai_layout: 0, wine_wayland: true, icon_px: ICON_DEFAULT, machine: vec![] }
+        Settings { thai_layout: 0, wine_wayland: true, icon_px: ICON_DEFAULT, genie: false, machine: vec![] }
     }
 }
 
@@ -1962,6 +1957,8 @@ impl Settings {
                 ("thai_layout", _) => s.thai_layout = 0,
                 ("wine_wayland", "no") => s.wine_wayland = false,
                 ("wine_wayland", _) => s.wine_wayland = true,
+                // Phai's own word "pour", or the one the world knows, "genie" (the owner, 2026-12-05: both)
+                ("windows", v) => s.genie = v == "pour" || v == "genie",
                 ("desktop_icons", v) => s.icon_px = v.parse::<i32>().ok().filter(|p| ICON_SIZES.contains(p)).unwrap_or(ICON_DEFAULT),
                 _ => {}
             }
@@ -1971,10 +1968,11 @@ impl Settings {
 
     pub fn to_text(&self) -> String {
         format!(
-            "# Phai Desktop's settings, written by the settings window (ตั้งค่า)\nthai_layout = {}\nwine_wayland = {}\ndesktop_icons = {}\n",
+            "# Phai Desktop's settings, written by the settings window (ตั้งค่า)\nthai_layout = {}\nwine_wayland = {}\ndesktop_icons = {}\nwindows = {}\n",
             if self.thai_layout == 1 { "pattachote" } else { "kedmanee" },
             if self.wine_wayland { "yes" } else { "no" },
-            self.icon_px
+            self.icon_px,
+            if self.genie { "pour" } else { "fade" }
         )
     }
 }
@@ -1986,16 +1984,20 @@ pub enum Set {
     Defaults,
     /// ผู้ใช้ของเครื่อง: phai-users, after the owner's password.
     Users,
+    /// How windows open and close: false fading where they stand, true the genie.
+    Windows(bool),
 }
 
 pub const SETTINGS_W: i32 = 560;
-pub const SETTINGS_H: i32 = 400;
+pub const SETTINGS_H: i32 = 448;
 
 pub fn settings_controls(r: Rect) -> Vec<(Rect, Set)> {
     vec![
         (Rect::new(r.x + 220, r.y + 92, 130, 32), Set::Layout(0)),
         (Rect::new(r.x + 356, r.y + 92, 150, 32), Set::Layout(1)),
         (Rect::new(r.x + 220, r.y + 192, 286, 32), Set::WineWayland),
+        (Rect::new(r.x + 220, r.y + 288, 130, 32), Set::Windows(false)),
+        (Rect::new(r.x + 356, r.y + 288, 150, 32), Set::Windows(true)),
         (Rect::new(r.right() - 200, r.bottom() - 54, 180, 34), Set::Defaults),
         (Rect::new(r.x + 28, r.bottom() - 54, 200, 34), Set::Users),
     ]
@@ -2006,14 +2008,14 @@ fn draw_settings(c: &mut Canvas, look: &mut Look, r: Rect, s: &Settings) {
     icon(c, look, "settings", r.x + 22, r.y + 20, EMERALD);
     text(c, look, "ตั้งค่า", 20.0, r.x + 56, r.y + 40, TEXT, true);
     text(c, look, "ทุกอย่างตั้งไว้ให้ใช้ได้เลย เปลี่ยนได้ที่นี่", 13.0, r.x + 56, r.y + 62, DIM, false);
-    let rows: [(&str, i32); 4] = [("แป้นพิมพ์ภาษาไทย", 112), ("สลับภาษา", 160), ("โปรแกรม Windows", 212), ("เวลา", 260)];
+    let rows: [(&str, i32); 5] = [("แป้นพิมพ์ภาษาไทย", 112), ("สลับภาษา", 160), ("โปรแกรม Windows", 212), ("เวลา", 260), ("หน้าต่างเปิดปิด", 308)];
     for (label, y) in rows {
         text(c, look, label, 14.0, r.x + 28, r.y + y + 1, TEXT, true);
     }
     text(c, look, "กดปุ่ม ~ (ซ้ายของเลข 1) หรือคลิก ไทย/EN บนแถบเมนู", 13.0, r.x + 220, r.y + 161, DIM, false);
     text(c, look, "เวลาประเทศไทย (UTC+7) ปีพุทธศักราช", 13.0, r.x + 220, r.y + 261, DIM, false);
     for m in s.machine.iter().take(2).enumerate() {
-        text(c, look, m.1, 12.0, r.x + 28, r.y + 300 + m.0 as i32 * 20, (110, 165, 138), false);
+        text(c, look, m.1, 12.0, r.x + 28, r.y + 348 + m.0 as i32 * 20, (110, 165, 138), false);
     }
     for (b, k) in settings_controls(r) {
         let (label, on) = match k {
@@ -2022,6 +2024,8 @@ fn draw_settings(c: &mut Canvas, look: &mut Look, r: Rect, s: &Settings) {
             Set::WineWayland => (if s.wine_wayland { "ใช้จอของไผ่ · เปิดอยู่" } else { "ใช้จอของไผ่ · ปิดอยู่" }, s.wine_wayland),
             Set::Defaults => ("คืนค่าเริ่มต้น", false),
             Set::Users => ("ผู้ใช้ของเครื่อง", false),
+            Set::Windows(false) => ("ค่อยๆ จาง", !s.genie),
+            Set::Windows(true) => ("ไหลเข้า dock", s.genie),
         };
         if on {
             capsule(c, look, b, 0.85);
@@ -2124,20 +2128,13 @@ mod tests {
         assert_eq!(apps_for(false)[0].cmd, "firefox");
     }
 
-    /// The animations' first and last steps: as the window was, and gone (or in its dock tile).
+    /// A window fades where it stands: whole at 0, gone at 1, half way at 0.5, never back up.
     #[test]
-    fn windows_leave_as_on_a_mac() {
-        let w = Rect::new(100, 100, 400, 300);
-        assert_eq!(leaving(w, None, 0.0), (w, 1.0));
-        let (r, a) = leaving(w, None, 1.0);
-        assert_eq!((r.w, r.h, a), (340, 255, 0.0));
-        assert!((r.x + r.w / 2 - 300).abs() <= 1 && (r.y + r.h / 2 - 250).abs() <= 1, "around its middle: {r:?}");
-        let tile = Rect::new(600, 740, 48, 48);
-        assert_eq!(leaving(w, Some(tile), 0.0).0, w);
-        let (r, a) = leaving(w, Some(tile), 1.0);
-        assert_eq!((r, a <= 0.21), (tile, true));
-        let (mid, _) = leaving(w, Some(tile), 0.5);
-        assert!(mid.w < 400 && mid.h > 48, "narrowing before it lowers: {mid:?}");
+    fn windows_fade_where_they_stand() {
+        assert_eq!((fading(0.0), fading(0.5), fading(1.0)), (1.0, 0.5, 0.0));
+        let steps: Vec<f32> = (0..=20).map(|k| fading(k as f32 / 20.0)).collect();
+        assert!(steps.windows(2).all(|w| w[1] <= w[0]), "{steps:?}");
+        assert!(fading(0.1) > 0.95 && fading(0.9) < 0.05, "slow at the start and at the end");
     }
 
     /// The genie: at 0 the window as it is, at 1 nothing; half way it has left the window's top
@@ -2246,6 +2243,11 @@ mod tests {
         let p = Settings::parse("thai_layout = pattachote\nwine_wayland = no\nunknown = 1\n");
         assert_eq!((p.thai_layout, p.wine_wayland), (1, false));
         assert_eq!(Settings::parse(""), d, "nothing written: the defaults");
+        // windows fade in and out by default; the genie only when chosen
+        assert!(!d.genie && d.to_text().contains("windows = fade"));
+        let g = Settings::parse("windows = genie\n");
+        assert!(g.genie && Settings::parse("windows = pour\n").genie);
+        assert!(g.to_text().contains("windows = pour") && Settings::parse(&g.to_text()).genie);
     }
 
     #[test]
