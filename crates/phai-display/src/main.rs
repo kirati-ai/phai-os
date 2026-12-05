@@ -962,6 +962,11 @@ mod desk {
                 self.lock();
                 return;
             }
+            // ไผ่ in the dock: the program panel, as the bamboo mark on the menu bar opens it
+            if cmd == "programs" {
+                self.toggle_menu();
+                return;
+            }
             if cmd == "logout" {
                 self.logout();
                 return;

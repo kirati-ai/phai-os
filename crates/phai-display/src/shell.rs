@@ -52,9 +52,10 @@ pub fn server() -> bool {
 
 /// Phai Server's programs: a server's tools, not a person's (the owner, 2026-12-03: "ชุดโปรแกรม
 /// ติดตั้ง จะไม่เหมือนกัน เพราะ ต่างใช้คนละหน้าที่").
-pub const SERVER_APPS: [App; 6] = [
+pub const SERVER_APPS: [App; 7] = [
+    App { th: "ไผ่", en: "Programs", cmd: "programs", icon: "help" },
+    App { th: "แผงควบคุม", en: "Control panel", cmd: "settings", icon: "settings" },
     App { th: "จัดการเซิร์ฟเวอร์", en: "Server manager", cmd: "server-manager", icon: "server" },
-    App { th: "ตั้งค่า", en: "Settings", cmd: "settings", icon: "settings" },
     App { th: "ไผ่มีอะไรให้", en: "About Phai", cmd: "about", icon: "help" },
     App { th: "เทอร์มินัลผู้ดูแล", en: "Admin terminal", cmd: "admin-terminal", icon: "terminal" },
     App { th: "ล็อกหน้าจอ", en: "Lock screen (Win+L)", cmd: "lock", icon: "key" },
@@ -180,7 +181,9 @@ pub fn dock_apps() -> usize {
     }
 }
 
-pub const APPS: [App; 26] = [
+pub const APPS: [App; 27] = [
+    App { th: "ไผ่", en: "Programs", cmd: "programs", icon: "help" },
+    App { th: "แผงควบคุม", en: "Control panel", cmd: "settings", icon: "settings" },
     App { th: "เว็บ", en: "Firefox", cmd: "firefox", icon: "web" },
     App { th: "เมล", en: "Thunderbird", cmd: "thunderbird", icon: "mail" },
     App { th: "ไฟล์", en: "Files", cmd: "thunar", icon: "files" },
@@ -190,7 +193,6 @@ pub const APPS: [App; 26] = [
     App { th: "หนังและเพลง", en: "mpv", cmd: "mpv --player-operation-mode=pseudo-gui", icon: "media" },
     App { th: "ดูรูป", en: "Pictures", cmd: "phai-view", icon: "photos" },
     App { th: "แอป Windows", en: "Wine", cmd: "wine winefile", icon: "window" },
-    App { th: "ตั้งค่า", en: "Settings", cmd: "settings", icon: "settings" },
     App { th: "ไผ่มีอะไรให้", en: "About Phai", cmd: "about", icon: "help" },
     App { th: "เครื่องคิดเลข", en: "Calculator", cmd: "phai-calc", icon: "calc" },
     App { th: "สมุดจด", en: "Notes", cmd: "phai-notes", icon: "text" },
@@ -483,11 +485,11 @@ pub fn category(cmd: &str) -> usize {
 /// What the panel lists: every program but the ones its bottom row has (lock, log out) and the
 /// installer (on the CD only, which has no panel).
 pub fn listed() -> Vec<usize> {
-    (0..apps().len()).filter(|&i| !matches!(apps()[i].cmd, "lock" | "logout" | "setup")).collect()
+    (0..apps().len()).filter(|&i| !matches!(apps()[i].cmd, "lock" | "logout" | "setup" | "programs")).collect()
 }
 
 /// A cell of the program panel.
-pub const CELL: (i32, i32) = (112, 100);
+pub const CELL: (i32, i32) = (88, 76);
 
 /// The panel on a `w` x `h` screen: `query` typed, the body scrolled by `scroll` pixels, a
 /// category open or not.
@@ -495,10 +497,11 @@ pub fn menu(query: &str, scroll: i32, cat: Option<usize>, w: i32, h: i32) -> Men
     let (cw, ch) = CELL;
     let cols = ((w - 80 - 40) / cw).clamp(1, 6);
     let pw = cols * cw + 40;
-    let ph = (h - MENUBAR_H - BOTTOM - 24).min(640);
+    // small and plain (the owner, 2026-12-05: "ทำอะไรให้เล็กๆ ดูมินิมอล หน่อย อย่าใหญ่เบ้อเร่อ")
+    let ph = (h - MENUBAR_H - BOTTOM - 24).min(540);
     let panel = Rect::new((w - pw) / 2, MENUBAR_H + ((h - MENUBAR_H - BOTTOM - ph) / 2).max(8), pw, ph);
-    let search = Rect::new(panel.x + 24, panel.y + 18, pw - 48, 34);
-    let body = Rect::new(panel.x + 8, panel.y + 64, pw - 16, ph - 64 - 64);
+    let search = Rect::new(panel.x + 20, panel.y + 14, pw - 40, 28);
+    let body = Rect::new(panel.x + 8, panel.y + 52, pw - 16, ph - 52 - 52);
     let mut items = Vec::new();
     let mut heads = Vec::new();
     let x0 = panel.x + 20;
@@ -522,28 +525,28 @@ pub fn menu(query: &str, scroll: i32, cat: Option<usize>, w: i32, h: i32) -> Men
         let list: Vec<usize> = all.iter().copied().filter(|&i| category(apps()[i].cmd) == c).collect();
         grid(&mut items, &mut y, &list);
     } else {
-        heads.push((Rect::new(x0 + 8, y, 200, 28), "ปักหมุด".into()));
-        y += 34;
+        heads.push((Rect::new(x0 + 6, y, 200, 22), "ปักหมุด".into()));
+        y += 26;
         let pinned: Vec<usize> = (0..dock_apps().min(apps().len())).filter(|i| all.contains(i)).collect();
         grid(&mut items, &mut y, &pinned);
-        heads.push((Rect::new(x0 + 8, y + 6, 200, 28), "ทั้งหมด".into()));
-        y += 40;
+        heads.push((Rect::new(x0 + 6, y + 4, 200, 22), "ทั้งหมด".into()));
+        y += 30;
         let used: Vec<usize> = (0..CATEGORIES.len()).filter(|&c| all.iter().any(|&i| category(apps()[i].cmd) == c)).collect();
         let per = 3;
-        let card_w = (pw - 40 - (per - 1) * 16) / per;
+        let card_w = (pw - 40 - (per - 1) * 12) / per;
         for (k, &c) in used.iter().enumerate() {
             let k = k as i32;
-            items.push((Rect::new(x0 + (k % per) * (card_w + 16), y + (k / per) * 176, card_w, 172), MenuItem::Category(c)));
+            items.push((Rect::new(x0 + (k % per) * (card_w + 12), y + (k / per) * 120, card_w, 116), MenuItem::Category(c)));
         }
-        y += (used.len() as i32 + per - 1) / per * 176;
+        y += (used.len() as i32 + per - 1) / per * 120;
     }
     let content_h = y + scroll - body.y + 8;
     let mut items: Vec<(Rect, MenuItem)> = items.into_iter().filter(|(r, it)| matches!(it, MenuItem::Back) || (r.bottom() > body.y && r.y < body.bottom())).collect();
-    let bar_y = panel.bottom() - 50;
-    let person = Rect::new(panel.x + 24, bar_y, 280, 36);
-    items.push((Rect::new(panel.right() - 24 - 3 * 44, bar_y, 40, 36), MenuItem::Lock));
-    items.push((Rect::new(panel.right() - 24 - 2 * 44, bar_y, 40, 36), MenuItem::Logout));
-    items.push((Rect::new(panel.right() - 24 - 44, bar_y, 40, 36), MenuItem::Power));
+    let bar_y = panel.bottom() - 40;
+    let person = Rect::new(panel.x + 20, bar_y, 240, 30);
+    items.push((Rect::new(panel.right() - 20 - 3 * 36, bar_y, 32, 30), MenuItem::Lock));
+    items.push((Rect::new(panel.right() - 20 - 2 * 36, bar_y, 32, 30), MenuItem::Logout));
+    items.push((Rect::new(panel.right() - 20 - 36, bar_y, 32, 30), MenuItem::Power));
     Menu { panel, search, body, items, heads, content_h, person }
 }
 
@@ -1229,54 +1232,54 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
         c.glass(m.panel, 16.0, &look.frosted, 0.5, 0.18);
         // dark enough that the windows behind do not show through the names
         c.round(Rect::new(m.panel.x + 1, m.panel.y + 1, m.panel.w - 2, m.panel.h - 2), 15.0, |_, _, _| rgba(6, 20, 13, 205));
-        c.round(m.search, 17.0, |_, _, d| if d > -1.2 { rgba(52, 211, 153, 110) } else { rgba(0, 10, 6, 120) });
-        icon(c, look, "search-16", m.search.x + 12, m.search.y + 9, DIM);
-        let qx = m.search.x + 36;
+        c.round(m.search, 14.0, |_, _, d| if d > -1.2 { rgba(52, 211, 153, 110) } else { rgba(0, 10, 6, 120) });
+        icon(c, look, "search-16", m.search.x + 10, m.search.y + 6, DIM);
+        let qx = m.search.x + 32;
         if query.is_empty() {
-            text(c, look, "ค้นหาโปรแกรม  (~ สลับภาษา)", 13.0, qx, m.search.y + 22, (100, 150, 125), false);
-            c.fill(Rect::new(qx - 2, m.search.y + 10, 1, 15), rgba(52, 211, 153, 255));
+            text(c, look, "ค้นหาโปรแกรม", 12.0, qx, m.search.y + 19, (100, 150, 125), false);
+            c.fill(Rect::new(qx - 2, m.search.y + 7, 1, 14), rgba(52, 211, 153, 255));
         } else {
-            let qw = text(c, look, query, 14.0, qx, m.search.y + 22, TEXT, false) as i32;
-            c.fill(Rect::new(qx + qw + 1, m.search.y + 9, 1, 17), rgba(52, 211, 153, 255));
+            let qw = text(c, look, query, 13.0, qx, m.search.y + 19, TEXT, false) as i32;
+            c.fill(Rect::new(qx + qw + 1, m.search.y + 6, 1, 16), rgba(52, 211, 153, 255));
         }
         // the body, clipped to where it scrolls
         let outer = c.clip;
         c.clip = outer.intersect(&m.body);
         for (r, t) in &m.heads {
-            text(c, look, t, 15.0, r.x, r.y + 20, TEXT, false);
+            text(c, look, t, 12.0, r.x, r.y + 16, DIM, false);
         }
         let colour_of = |i: usize| if apps()[i].icon == "help" { "mark" } else { apps()[i].icon };
         for (r, it) in &m.items {
             match *it {
                 MenuItem::App(i) => {
                     let lit = shown.get(sel) == Some(&i);
-                    if lit {
-                        c.round(*r, 12.0, |_, _, _| rgba(52, 211, 153, 60));
+                    if lit || r.contains(s.pointer.0, s.pointer.1) {
+                        c.round(*r, 10.0, |_, _, _| rgba(52, 211, 153, if lit { 56 } else { 30 }));
                     }
-                    // the program's own colour icon at 48 px; its name under it, regular weight
+                    // the program's own colour icon at 32 px; its name under it, regular weight
                     // (the owner, 2026-12-05: "font ก้ไม่ต้องเอา bold ด้วย"), cut with … when too long
-                    let ix = r.x + (r.w - 48) / 2;
-                    if !app_icon(c, look, colour_of(i), 48, ix, r.y + 10, false) {
-                        icon(c, look, apps()[i].icon, ix + 12, r.y + 22, if lit { EMERALD } else { TEXT });
+                    let ix = r.x + (r.w - 32) / 2;
+                    if !app_icon(c, look, colour_of(i), 32, ix, r.y + 8, false) {
+                        icon(c, look, apps()[i].icon, ix + 4, r.y + 12, if lit { EMERALD } else { TEXT });
                     }
-                    let name = fit(look, apps()[i].th, 13.0, false, (r.w - 8) as f32);
-                    let nw = look.width(&name, 13.0, false) as i32;
-                    text(c, look, &name, 13.0, r.x + (r.w - nw) / 2, r.y + 80, TEXT, false);
+                    let name = fit(look, apps()[i].th, 12.0, false, (r.w - 6) as f32);
+                    let nw = look.width(&name, 12.0, false) as i32;
+                    text(c, look, &name, 12.0, r.x + (r.w - nw) / 2, r.y + 58, TEXT, false);
                 }
                 MenuItem::Category(k) => {
                     // a card of the category's first four programs, its name under it
-                    let card = Rect::new(r.x, r.y, r.w, r.h - 30);
-                    c.round(card, 14.0, |_, _, d| if d > -1.2 { rgba(150, 255, 200, 40) } else { rgba(52, 211, 153, 16) });
+                    let card = Rect::new(r.x, r.y, r.w, r.h - 24);
+                    c.round(card, 10.0, |_, _, d| if d > -1.2 { rgba(150, 255, 200, 40) } else { rgba(52, 211, 153, 16) });
                     let mine: Vec<usize> = listed().into_iter().filter(|&i| category(apps()[i].cmd) == k).take(4).collect();
                     for (j, &i) in mine.iter().enumerate() {
-                        let (gx, gy) = (card.x + card.w / 2 - 50 + (j as i32 % 2) * 60, card.y + 18 + (j as i32 / 2) * 60);
-                        if !app_icon(c, look, colour_of(i), 40, gx, gy, false) {
-                            icon(c, look, apps()[i].icon, gx + 8, gy + 8, TEXT);
+                        let (gx, gy) = (card.x + card.w / 2 - 34 + (j as i32 % 2) * 40, card.y + 10 + (j as i32 / 2) * 38);
+                        if !app_icon(c, look, colour_of(i), 28, gx, gy, false) {
+                            icon(c, look, apps()[i].icon, gx + 2, gy + 2, TEXT);
                         }
                     }
                     let name = CATEGORIES[k];
-                    let nw = look.width(name, 13.0, false) as i32;
-                    text(c, look, name, 13.0, r.x + (r.w - nw) / 2, r.bottom() - 8, TEXT, false);
+                    let nw = look.width(name, 12.0, false) as i32;
+                    text(c, look, name, 12.0, r.x + (r.w - nw) / 2, r.bottom() - 6, TEXT, false);
                 }
                 MenuItem::Back => {
                     c.round(*r, 8.0, |_, _, d| if d > -1.2 { rgba(150, 255, 200, 60) } else { rgba(52, 211, 153, 20) });
@@ -1292,10 +1295,10 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
         }
         c.clip = outer;
         // the bottom row: the person, then lock, log out and power
-        c.fill(Rect::new(m.panel.x + 1, m.person.y - 12, m.panel.w - 2, 1), rgba(150, 255, 200, 34));
-        icon(c, look, "user", m.person.x + 4, m.person.y + 6, EMERALD);
-        let who = fit(look, if s.person.is_empty() { "ผู้ใช้" } else { s.person }, 14.0, false, (m.person.w - 44) as f32);
-        text(c, look, &who, 14.0, m.person.x + 40, m.person.y + 24, TEXT, false);
+        c.fill(Rect::new(m.panel.x + 1, m.person.y - 8, m.panel.w - 2, 1), rgba(150, 255, 200, 30));
+        icon(c, look, "user-16", m.person.x + 2, m.person.y + 7, EMERALD);
+        let who = fit(look, if s.person.is_empty() { "ผู้ใช้" } else { s.person }, 12.0, false, (m.person.w - 30) as f32);
+        text(c, look, &who, 12.0, m.person.x + 26, m.person.y + 20, TEXT, false);
         for (r, it) in &m.items {
             let (ic, col) = match it {
                 MenuItem::Lock => ("key-16", TEXT),
@@ -2354,18 +2357,21 @@ mod tests {
 
     #[test]
     fn search_finds_thai_and_english() {
-        assert_eq!(find("เว็บ"), vec![0]);
-        assert_eq!(find("thunder"), vec![1]);
-        assert_eq!(find("คลิก"), vec![20]);
-        assert_eq!(find("ล็อก"), vec![15]);
-        assert_eq!(find("ผู้ดูแล"), vec![14]);
+        let at = |c: &str| app_index(c).unwrap();
+        assert_eq!(find("เว็บ"), vec![at("firefox")]);
+        assert_eq!(find("thunder"), vec![at("thunderbird")]);
+        assert_eq!(find("คลิก"), vec![at("weston-clickdot")]);
+        assert_eq!(find("ล็อก"), vec![at("lock")]);
+        assert_eq!(find("ผู้ดูแล"), vec![at("admin-terminal")]);
         // each kind of document opens straight away (tdf#157375)
-        assert_eq!(find("office"), vec![3, 12, 13]);
-        assert_eq!(find("ตาราง"), vec![12]);
-        assert_eq!(owner("libreoffice-calc", ""), Owner::App(12));
-        assert_eq!(owner("libreoffice-writer", ""), Owner::App(3));
-        assert_eq!(owner("libreoffice-startcenter", ""), Owner::App(3));
-        assert_eq!(find("ไฟล์"), vec![2]);
+        let calc = at("libreoffice --nologo --calc");
+        let writer = at("libreoffice --nologo --writer");
+        assert_eq!(find("office"), vec![writer, calc, at("libreoffice --nologo --impress")]);
+        assert_eq!(find("ตาราง"), vec![calc]);
+        assert_eq!(owner("libreoffice-calc", ""), Owner::App(calc));
+        assert_eq!(owner("libreoffice-writer", ""), Owner::App(writer));
+        assert_eq!(owner("libreoffice-startcenter", ""), Owner::App(writer));
+        assert_eq!(find("ไฟล์"), vec![at("thunar")]);
         assert_eq!(find("").len(), apps().len());
         assert!(find("zzz").is_empty());
     }
@@ -2396,10 +2402,10 @@ mod tests {
         }
         // (the edition itself is a switch for the whole program; tests run side by side, so the
         // lists are checked as they are)
-        assert_eq!((apps_for(true)[0].cmd, SERVER_DESK_ICONS.len()), ("server-manager", 4));
+        assert_eq!((apps_for(true)[0].cmd, apps_for(true)[1].cmd, SERVER_DESK_ICONS.len()), ("programs", "settings", 4), "ไผ่ first, then แผงควบคุม");
         assert_eq!(SERVER_DESK_ICONS[3].cmd, "setup", "the installer last, hidden once installed");
         assert!(!apps_for(true).iter().any(|a| a.cmd.contains("libreoffice") || a.cmd == "firefox"), "no Desktop programs on the Server");
-        assert_eq!(apps_for(false)[0].cmd, "firefox");
+        assert_eq!((apps_for(false)[0].cmd, apps_for(false)[1].cmd, apps_for(false)[2].cmd), ("programs", "settings", "firefox"));
     }
 
     /// A window fades where it stands: whole at 0, gone at 1, half way at 0.5, never back up.
@@ -2500,7 +2506,7 @@ mod tests {
         assert_eq!(owner("phai-calc", "เครื่องคิดเลข"), Owner::App(calc), "Phai's own calculator (phai-app's app id)");
         assert_eq!(owner("thunar", "File System - Thunar"), Owner::App(app_index("thunar").unwrap()));
         assert_eq!(owner("winefile.exe", "Wine File Manager"), Owner::App(app_index("wine winefile").unwrap()));
-        assert_eq!(owner("org.mozilla.firefox", "x"), Owner::App(0));
+        assert_eq!(owner("org.mozilla.firefox", "x"), Owner::App(app_index("firefox").unwrap()));
         assert_eq!(owner("", "weston-flower"), Owner::Other("weston-flower".into()));
         // three terminals, two files windows (in the dock), a calculator: two tiles after the dock's own
         let foot = owner("foot", "foot");
