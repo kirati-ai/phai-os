@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 use crate::center_ui::{clicked, CenterEvents, FORM};
 use phai_app::Program;
-use phai_surface::{Control, Form, Live, Painter, Rect, DIM, EMERALD, TEXT};
+use phai_surface::{Control, Form, List, Live, Painter, Rect, Row, DIM, EMERALD, TEXT};
 
 /// Phai's own programs: (file, Thai name, what it is).
 pub const PROGRAMS: [(&str, &str, &str); 9] = [
@@ -83,9 +83,6 @@ pub fn size_words(b: u64) -> String {
     }
 }
 
-/// The height of one row on the Windows programs' page.
-const ROW: i32 = 56;
-
 /// One update file found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Found {
@@ -102,12 +99,10 @@ pub struct Center {
     pub found: Vec<Found>,
     pub looked: bool,
     pub said: String,
-    /// The Windows programs' page: the list, the one chosen, their icons (by path, RGBA).
+    /// The Windows programs' page: the programs, and the one chosen in its list (Studio's list
+    /// `winlist`: it draws the rows and takes clicks, ↑ ↓ Home End and the wheel itself).
     pub windows: Vec<WinApp>,
     pub chosen: Option<usize>,
-    icons: std::collections::HashMap<String, (usize, usize, Vec<u8>)>,
-    /// Where the page was last drawn (for the pointer).
-    area: Rect,
 }
 
 /// `KEY="value"` lines of /etc/phai-release.
@@ -150,7 +145,7 @@ pub fn look(dirs: &[PathBuf], keys: &[[u8; 32]]) -> Vec<Found> {
 
 impl Center {
     pub fn new(release_text: &str) -> Center {
-        let mut c = Center { live: Live::default(), page: 0, system: release(release_text), found: Vec::new(), looked: false, said: String::new(), windows: Vec::new(), chosen: None, icons: Default::default(), area: Rect { x: 0, y: 0, w: 0, h: 0 } };
+        let mut c = Center { live: Live::default(), page: 0, system: release(release_text), found: Vec::new(), looked: false, said: String::new(), windows: Vec::new(), chosen: None };
         c.show(0);
         c
     }
@@ -174,24 +169,35 @@ impl Center {
     /// The Windows programs read again (after one is removed, or when the page opens).
     pub fn load_windows(&mut self) {
         let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-        self.windows = windows_apps(&home);
+        let apps = windows_apps(&home);
+        self.set_windows(apps);
+    }
+
+    /// The list's rows: each program's own icon, its name, its box and size.
+    pub fn set_windows(&mut self, apps: Vec<WinApp>) {
+        self.windows = apps;
         self.chosen = self.chosen.filter(|i| *i < self.windows.len());
-        for a in &self.windows {
-            let Some(path) = &a.icon else { continue };
-            if self.icons.contains_key(path) {
-                continue;
-            }
-            if let Some(img) = std::fs::read(path).ok().and_then(|b| phai_image::decode(&b).ok()) {
-                self.icons.insert(path.clone(), (img.width, img.height, img.rgba));
-            }
-        }
+        let rows = self
+            .windows
+            .iter()
+            .map(|a| {
+                let row = Row::new(a.id.as_str(), a.name.as_str()).more(format!("โปรแกรมของ Windows · กล่อง {} · {}", a.boxed, size_words(a.size)));
+                match a.icon.as_ref().and_then(|p| std::fs::read(p).ok()).and_then(|b| phai_image::decode(&b).ok()) {
+                    Some(img) => row.picture(img.width, img.height, img.rgba),
+                    None => row.icon("window"),
+                }
+            })
+            .collect();
+        let mut list = List::new(rows);
+        list.chosen = self.chosen;
+        self.live.lists.insert("winlist".into(), list);
         self.buttons();
     }
 
     fn buttons(&mut self) {
         let on_updates = self.page == 1;
         let on_windows = self.page == 2;
-        for (id, show) in [("find", on_updates), ("install", on_updates && self.ready().is_some()), ("remove", on_windows && self.chosen.is_some())] {
+        for (id, show) in [("find", on_updates), ("install", on_updates && self.ready().is_some()), ("remove", on_windows && self.chosen.is_some()), ("winlist", on_windows && !self.windows.is_empty())] {
             if show {
                 self.live.hidden.remove(id);
             } else {
@@ -272,46 +278,25 @@ impl Program for Center {
         self.load_windows();
     }
 
-    /// On the Windows programs' page: ↑ and ↓ choose, Delete is ถอนออก.
-    fn key(&mut self, k: phai_app::Key) {
-        if self.page != 2 || self.windows.is_empty() {
-            return;
+    /// A program chosen in the list (a click, or ↑ ↓ Home End).
+    fn chose(&mut self, id: &str, index: usize) {
+        if id == "winlist" {
+            self.chosen = Some(index);
+            self.said.clear();
+            self.buttons();
         }
-        let last = self.windows.len() - 1;
-        match k {
-            phai_app::Key::Down => self.chosen = Some(self.chosen.map_or(0, |i| (i + 1).min(last))),
-            phai_app::Key::Up => self.chosen = Some(self.chosen.map_or(0, |i| i.saturating_sub(1))),
-            phai_app::Key::Delete if self.chosen.is_some() => {
-                if let Some(c) = FORM.get("remove") {
-                    CenterEvents::remove(self, c);
-                }
-                return;
-            }
-            _ => return,
-        }
-        self.said.clear();
-        self.buttons();
     }
 
-    /// A click on a row of the Windows programs chooses it.
-    fn pointer(&mut self, p: phai_app::Pointer) -> bool {
-        let phai_app::Pointer::Down(x, y, _) = p else { return false };
-        if self.page != 2 {
-            return false;
+    /// On the Windows programs' page, Delete is ถอนออก (the list's own keys choose).
+    fn key(&mut self, k: phai_app::Key) {
+        if self.page == 2 && k == phai_app::Key::Delete && self.chosen.is_some() {
+            if let Some(c) = FORM.get("remove") {
+                CenterEvents::remove(self, c);
+            }
         }
-        let Some(r) = FORM.rect(self.area, "page") else { return false };
-        if x < r.x || x >= r.x + r.w || y < r.y {
-            return false;
-        }
-        let i = ((y - r.y) / ROW) as usize;
-        self.chosen = (i < self.windows.len()).then_some(i);
-        self.said.clear();
-        self.buttons();
-        true
     }
 
     fn paint(&mut self, p: &mut dyn Painter, area: Rect) {
-        self.area = area;
         let Some(r) = FORM.rect(area, "page") else { return };
         if self.page == 2 {
             self.paint_windows(p, r);
@@ -372,36 +357,16 @@ impl Program for Center {
 }
 
 impl Center {
+    /// The page around the list: what to do when there is nothing, and what was just done.
     fn paint_windows(&mut self, p: &mut dyn Painter, r: Rect) {
         if self.windows.is_empty() {
             p.text("ยังไม่มีโปรแกรมของ Windows ในเครื่อง", 14.0, r.x, r.y + 18, TEXT, false);
             p.text("ดับเบิลคลิกไฟล์ .exe หรือ .msi แล้วกด ติดตั้ง โปรแกรมจะมาอยู่ที่นี่", 13.0, r.x, r.y + 44, DIM, false);
-            // what was just done (the last one taken away) still said
-            if !self.said.is_empty() {
-                p.text(&self.said, 13.0, r.x, r.y + r.h - 12, EMERALD, false);
-            }
-            return;
-        }
-        for (i, a) in self.windows.iter().enumerate() {
-            let y = r.y + i as i32 * ROW;
-            if y + ROW > r.y + r.h - 40 {
-                break;
-            }
-            if self.chosen == Some(i) {
-                p.round(Rect { x: r.x - 6, y: y + 2, w: r.w + 6, h: ROW - 4 }, 10.0, &mut |_, _, _| phai_surface::rgba(52, 211, 153, 70));
-            }
-            let icon = Rect { x: r.x + 4, y: y + 10, w: 36, h: 36 };
-            match a.icon.as_ref().and_then(|i| self.icons.get(i)) {
-                Some((w, h, rgba)) => p.image(rgba, *w, *h, icon),
-                None => p.icon("window", icon.x + 6, icon.y + 6, TEXT),
-            }
-            p.text(&a.name, 15.0, r.x + 54, y + 26, TEXT, self.chosen == Some(i));
-            p.text(&format!("โปรแกรมของ Windows · กล่อง {} · {}", a.boxed, size_words(a.size)), 12.0, r.x + 54, y + 45, DIM, false);
         }
         if !self.said.is_empty() {
             p.text(&self.said, 13.0, r.x, r.y + r.h - 12, EMERALD, false);
-        } else if self.chosen.is_none() {
-            p.text("คลิกโปรแกรมที่จะถอนออก", 13.0, r.x, r.y + r.h - 12, DIM, false);
+        } else if self.chosen.is_none() && !self.windows.is_empty() {
+            p.text("เลือกโปรแกรมที่จะถอนออก", 13.0, r.x, r.y + r.h - 12, DIM, false);
         }
     }
 }
@@ -438,13 +403,16 @@ mod tests {
         assert_eq!(v[0].size, 3000, "the box's files, the link to / not followed");
         assert_eq!(v[1].icon.as_deref(), Some("/nowhere.png"));
         let mut c = Center::new("VERSION_ID=0.1.0\n");
-        c.windows = v;
         c.page = 2;
-        c.area = Rect::new(0, 0, 760, 520);
-        let r = FORM.rect(c.area, "page").unwrap();
-        c.buttons();
+        c.set_windows(v);
+        assert_eq!(c.live().lists["winlist"].rows.len(), 2);
+        assert_eq!(c.live().lists["winlist"].rows[1].more, "โปรแกรมของ Windows · กล่อง putty · 0 MB");
         assert!(c.live().hidden.contains("remove"), "nothing chosen yet");
-        assert!(Program::pointer(&mut c, phai_app::Pointer::Down(r.x + 50, r.y + ROW + 10, 1)));
+        assert!(!c.live().hidden.contains("winlist"));
+        // a click on the second row of Studio's list (through phai-app, as a person's)
+        let r = FORM.rect(Rect::new(0, 0, 760, 520), "winlist").unwrap();
+        let row_h = phai_surface::list::row_height(&c.live().lists["winlist"]);
+        phai_app::click(&mut c, r.x + 50, r.y + row_h + row_h / 2);
         assert_eq!(c.chosen, Some(1));
         assert!(!c.live().hidden.contains("remove"));
         Program::clicked(&mut c, FORM.get("remove").unwrap());
@@ -453,9 +421,9 @@ mod tests {
         assert_eq!(size_words(3 * 1_048_576), "3 MB");
         // the keyboard does the same: ↑ chooses the first, Delete asks
         c.live_mut().dialog = None;
-        Program::key(&mut c, phai_app::Key::Up);
+        phai_app::key(&mut c, phai_app::Key::Up, None);
         assert_eq!(c.chosen, Some(0));
-        Program::key(&mut c, phai_app::Key::Delete);
+        phai_app::key(&mut c, phai_app::Key::Delete, None);
         assert!(c.live().dialog.as_ref().is_some_and(|d| d.message.contains("7-Zip")));
         let _ = std::fs::remove_dir_all(&home);
     }

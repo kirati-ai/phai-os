@@ -8,7 +8,7 @@
 
 use crate::users_ui::{clicked, UsersEvents, FORM};
 use phai_app::Program;
-use phai_surface::{Control, Form, Live, Painter, Rect, DIM, EMERALD, TEXT};
+use phai_surface::{Control, Form, List, Live, Row};
 
 /// The groups a new person is put in (phai-install's USER_GROUPS without wheel).
 pub const GROUPS: [&str; 4] = ["audio", "video", "netdev", "cdrom"];
@@ -85,30 +85,32 @@ pub fn steps(full: &str, login: &str, hash: &str) -> Vec<Step> {
 pub struct Users {
     live: Live,
     pub people: Vec<Person>,
-    /// What was typed in the two password boxes; the boxes themselves hold only dots.
-    secret: [String; 2],
 }
 
-/// The boxes in the order Tab goes through them.
-const BOXES: [&str; 4] = ["full", "login", "pw", "pw2"];
-
-/// The dot a password box shows for each character.
-const DOT: char = '•';
+/// The last box: Enter there is เพิ่มผู้ใช้ (Tab between the boxes is phai-app's, Studio's
+/// Form::tab; the password boxes draw dots themselves, class "password").
+const LAST_BOX: &str = "pw2";
 
 impl Users {
     pub fn new(passwd: &str, group: &str) -> Users {
         let mut live = Live::default();
         // the first box has the keyboard
-        live.focus = Some(BOXES[0].into());
-        Users { live, people: people(passwd, group), secret: Default::default() }
+        live.focus = Some("full".into());
+        let mut u = Users { live, people: Vec::new() };
+        u.show(people(passwd, group));
+        u
+    }
+
+    /// The people in the list (Studio's list: their picture, name, and login name with
+    /// "เจ้าของเครื่อง" for an owner).
+    fn show(&mut self, people: Vec<Person>) {
+        let rows = people.iter().map(|a| Row::new(a.login.as_str(), a.full.as_str()).more(if a.owner { format!("{} · เจ้าของเครื่อง", a.login) } else { a.login.clone() }).icon("user")).collect();
+        self.live.lists.insert("list".into(), List::new(rows));
+        self.people = people;
     }
 
     fn text(&self, id: &str) -> String {
-        match id {
-            "pw" => self.secret[0].clone(),
-            "pw2" => self.secret[1].clone(),
-            _ => self.live.edits.get(id).map(|e| e.text.clone()).unwrap_or_default(),
-        }
+        self.live.edits.get(id).map(|e| e.text.clone()).unwrap_or_default()
     }
 
     fn say(&mut self, s: &str) {
@@ -117,7 +119,6 @@ impl Users {
 
     /// The passwords typed are forgotten (the boxes emptied).
     fn forget(&mut self) {
-        self.secret = Default::default();
         for id in ["pw", "pw2"] {
             if let Some(e) = self.live.edits.get_mut(id) {
                 *e = phai_surface::edit::Edit::new("");
@@ -154,7 +155,7 @@ impl UsersEvents for Users {
             }
         }
         let group = std::fs::read_to_string("/etc/group").unwrap_or_default();
-        self.people = people(&std::fs::read_to_string("/etc/passwd").unwrap_or_default(), &group);
+        self.show(people(&std::fs::read_to_string("/etc/passwd").unwrap_or_default(), &group));
         self.say(&format!("เพิ่ม {} แล้ว เข้าใช้ได้ที่หน้า login", full.trim()));
     }
 }
@@ -196,59 +197,11 @@ impl Program for Users {
         clicked(self, c);
     }
 
-    /// Tab goes to the next box (Studio's forms have no Tab yet: asked in
-    /// phai-studio/docs/requests.md); Enter too, and in the last box it is เพิ่มผู้ใช้.
+    /// Enter in the last box is เพิ่มผู้ใช้ (Tab between boxes is phai-app's).
     fn key(&mut self, k: phai_app::Key) {
-        let at = self.live.focus.as_deref().and_then(|f| BOXES.iter().position(|b| *b == f));
-        match (k, at) {
-            (phai_app::Key::Enter, Some(i)) if i == BOXES.len() - 1 => {
-                if let Some(c) = FORM.get("add") {
-                    UsersEvents::add(self, c);
-                }
-            }
-            (phai_app::Key::Tab | phai_app::Key::Enter, i) => {
-                let next = i.map_or(0, |i| (i + 1) % BOXES.len());
-                self.live.focus = Some(BOXES[next].into());
-            }
-            _ => {}
-        }
-    }
-
-    /// A password box never holds the password: after each change the letters typed are moved
-    /// here and the box keeps a dot for each, its caret at the end (a dot taken away takes the
-    /// last letter away). Phai Studio's Edit has no class "password" yet (asked in
-    /// phai-studio/docs/requests.md); when it has, this goes.
-    fn typed(&mut self, id: &str) {
-        let k = match id {
-            "pw" => 0,
-            "pw2" => 1,
-            _ => return,
-        };
-        let Some(e) = self.live.edits.get_mut(id) else { return };
-        let kept = e.text.chars().filter(|c| *c == DOT).count();
-        let s = &mut self.secret[k];
-        while s.chars().count() > kept {
-            s.pop();
-        }
-        s.extend(e.text.chars().filter(|c| *c != DOT));
-        let n = s.chars().count();
-        *e = phai_surface::edit::Edit::new(DOT.to_string().repeat(n));
-        e.caret = e.text.len();
-    }
-
-    fn paint(&mut self, p: &mut dyn Painter, area: Rect) {
-        // the people, one row each
-        if let Some(r) = FORM.rect(area, "list") {
-            for (i, a) in self.people.iter().enumerate().take(4) {
-                let y = r.y + i as i32 * 36;
-                p.icon("user", r.x + 2, y + 6, EMERALD);
-                p.text(&a.full, 15.0, r.x + 36, y + 24, TEXT, false);
-                let what = if a.owner { format!("{} · เจ้าของเครื่อง", a.login) } else { a.login.clone() };
-                let w = p.width(&what, 12.0, false) as i32;
-                p.text(&what, 12.0, r.x + r.w - w - 4, y + 23, DIM, false);
-            }
-            if self.people.len() > 4 {
-                p.text(&format!("และอีก {} คน", self.people.len() - 4), 12.0, r.x + 36, r.y + 4 * 36 + 8, DIM, false);
+        if k == phai_app::Key::Enter && self.live.focus.as_deref() == Some(LAST_BOX) {
+            if let Some(c) = FORM.get("add") {
+                UsersEvents::add(self, c);
             }
         }
     }
@@ -290,47 +243,37 @@ mod tests {
         assert_eq!(st.len(), 2 + GROUPS.len());
     }
 
-    /// Typing into a password box: the box holds dots only, the program the letters.
-    #[test]
-    fn a_password_box_holds_only_dots() {
-        let mut u = Users::new(PASSWD, GROUP);
-        let put = |u: &mut Users, t: &str| {
-            u.live.edits.insert("pw".into(), phai_surface::edit::Edit::new(t));
-            Program::typed(u, "pw");
-            (u.live.edits["pw"].text.clone(), u.text("pw"))
-        };
-        assert_eq!(put(&mut u, "ไ"), ("•".to_string(), "ไ".to_string()));
-        assert_eq!(put(&mut u, "•ผ่"), ("•••".to_string(), "ไผ่".to_string()));
-        assert_eq!(put(&mut u, "••"), ("••".to_string(), "ไผ".to_string()), "Backspace takes the last away");
-        assert_eq!(put(&mut u, ""), (String::new(), String::new()));
-    }
-
+    /// Tab (phai-app's, Studio's Form::tab) goes from box to box; Enter in the last box adds:
+    /// here the answers are empty, so it says what is missing. The people are a list.
     #[test]
     fn tab_and_enter_go_through_the_boxes() {
         let mut u = Users::new(PASSWD, GROUP);
         assert_eq!(u.live.focus.as_deref(), Some("full"));
-        Program::key(&mut u, phai_app::Key::Tab);
-        Program::key(&mut u, phai_app::Key::Enter);
-        assert_eq!(u.live.focus.as_deref(), Some("pw"));
-        Program::key(&mut u, phai_app::Key::Tab);
-        // Enter in the last box adds: here the answers are empty, so it says what is missing
-        Program::key(&mut u, phai_app::Key::Enter);
+        for _ in 0..3 {
+            phai_app::key(&mut u, phai_app::Key::Tab, None);
+        }
+        assert_eq!(u.live.focus.as_deref(), Some("pw2"));
+        phai_app::key(&mut u, phai_app::Key::Enter, None);
         assert_eq!(u.live.text.get("said").map(String::as_str), Some("ใส่ชื่อที่แสดง"));
+        let rows = &u.live.lists["list"].rows;
+        assert_eq!((rows[0].words.as_str(), rows[0].more.as_str()), ("ไผ่ทดสอบ", "tester · เจ้าของเครื่อง"));
     }
 
-    /// What is typed is not drawn: two different passwords of the same length look the same.
+    /// What is typed is not drawn (Studio's password box): two different passwords of the same
+    /// length look the same, and the program reads the letters themselves.
     #[test]
     fn the_password_boxes_show_dots() {
         let draw = |pw: &str| {
             let mut u = Users::new(PASSWD, GROUP);
             u.live.edits.insert("pw".into(), phai_surface::edit::Edit::new(pw));
-            Program::typed(&mut u, "pw");
+            assert_eq!(u.text("pw"), pw);
             let pic = phai_app::picture(&mut u, None);
-            let r = FORM.rect(Rect::new(0, 0, pic.w as i32, pic.h as i32), "pw").unwrap();
+            let r = FORM.rect(phai_surface::Rect::new(0, 0, pic.w as i32, pic.h as i32), "pw").unwrap();
             (r.y..r.y + r.h).flat_map(|y| (r.x..r.x + r.w).map(move |x| (x, y))).map(|(x, y)| pic.px[y as usize * pic.w + x as usize]).collect::<Vec<u32>>()
         };
-        let (a, b, none) = (draw("ลับมาก"), draw("abcdef"), draw(""));
-        assert!(a == b, "six letters, six dots, whatever they are");
+        // a Thai letter with its marks is one dot: ลั บ ม า ก is five, as abcde
+        let (a, b, none) = (draw("ลับมาก"), draw("abcde"), draw(""));
+        assert!(a == b, "five letters, five dots, whatever they are");
         assert!(a != none, "the dots are there");
     }
 }

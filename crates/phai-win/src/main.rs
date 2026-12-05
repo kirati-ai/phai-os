@@ -389,8 +389,23 @@ mod sys {
         }
     }
 
+    /// Installs `file` in a box of its own. A file that is not there makes no box; a setup that
+    /// fails takes away the box it made (nothing left behind, 2026-12-05: a mistyped path left an
+    /// empty box on the VM).
     pub fn setup(file: &str, name: &str, tell: Option<&str>) -> Result<(), String> {
+        std::fs::metadata(file).map_err(|e| format!("{file}: {e}"))?;
         let id = free_box(name);
+        let r = setup_in(file, name, tell, &id);
+        if r.is_err() {
+            let boxdir = home().join(BOXES).join(&id);
+            let _ = Boxed::open(boxdir.clone()).cmd("wineserver").arg("-k").status();
+            let _ = std::fs::remove_dir_all(&boxdir);
+        }
+        r
+    }
+
+    fn setup_in(file: &str, name: &str, tell: Option<&str>, id: &str) -> Result<(), String> {
+        let id = id.to_string();
         let boxdir = home().join(BOXES).join(&id);
         let prefix = boxdir.join("wine");
         std::fs::create_dir_all(&prefix).map_err(|e| e.to_string())?;

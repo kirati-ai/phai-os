@@ -42,6 +42,10 @@ impl Install {
         if installer {
             live.set_text("note", "ตัวติดตั้งของโปรแกรมจะเปิดขึ้น ทำตามขั้นตอนของมัน แล้วโปรแกรมจะอยู่ในเมนู");
         }
+        // the program's own icon in the panel "icon" (Studio draws a picture from the program)
+        if let Some((w, h, rgba)) = &icon {
+            live.set_image("icon", *w, *h, rgba.clone());
+        }
         Install { live, name: name.into(), waiting: None, icon, choice: None }
     }
 
@@ -119,13 +123,13 @@ impl Program for Install {
         false
     }
 
-    fn paint(&mut self, p: &mut dyn Painter, _area: Rect) {
-        let Some(c) = FORM.get("icon") else { return };
-        let b = c.bounds;
-        let dest = Rect { x: b[0], y: b[1], w: b[2], h: b[3] };
-        match &self.icon {
-            Some((w, h, rgba)) => p.image(rgba, *w, *h, dest),
-            None => p.icon("window", b[0] + 20, b[1] + 20, phai_surface::TEXT),
+    /// A file with no icon of its own: Phai's "window" icon in its place.
+    fn paint(&mut self, p: &mut dyn Painter, area: Rect) {
+        if self.icon.is_some() {
+            return;
+        }
+        if let Some(r) = FORM.rect(area, "icon") {
+            p.icon("window", r.x + 20, r.y + 20, phai_surface::TEXT);
         }
     }
 }

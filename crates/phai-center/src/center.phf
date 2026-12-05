@@ -81,3 +81,10 @@ image = "delete"
 bounds = [248, 468, 150, 38]
 anchor = "left bottom"
 on_click = "remove"
+
+[[control]]
+kind = "list"
+id = "winlist"
+text = "ยังไม่มีโปรแกรมของ Windows"
+bounds = [248, 66, 496, 350]
+anchor = "all"

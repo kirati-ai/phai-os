@@ -13,7 +13,7 @@ pub static FORM: Form = Form {
     size: [640, 540],
     controls: &[
         Control { kind: Kind::Label, id: "title", text: "คนที่ใช้เครื่องนี้", bounds: [24, 16, 592, 36], anchor: 3, class: "heading", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Panel, id: "list", text: "", bounds: [24, 58, 592, 150], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::List, id: "list", text: "ยังไม่มีผู้ใช้", bounds: [24, 58, 592, 150], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Panel, id: "divider", text: "", bounds: [24, 218, 592, 1], anchor: 3, class: "line", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "addtitle", text: "เพิ่มผู้ใช้", bounds: [24, 232, 592, 36], anchor: 3, class: "heading", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "l_full", text: "ชื่อที่แสดง", bounds: [24, 284, 200, 26], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },

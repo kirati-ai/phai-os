@@ -1,5 +1,5 @@
 # ผู้ใช้ (phai-users): the people of this machine, and adding one. A form for Phai OS, designed in
-# Phai Studio; Studio writes users_ui.rs. The list is drawn by users.rs in the panel "list".
+# Phai Studio; Studio writes users_ui.rs. The people are a list (Studio's).
 format = 1
 
 [form]
@@ -16,9 +16,9 @@ class = "heading"
 bounds = [24, 16, 592, 36]
 
 [[control]]
-kind = "panel"
+kind = "list"
 id = "list"
-text = ""
+text = "ยังไม่มีผู้ใช้"
 bounds = [24, 58, 592, 150]
 
 [[control]]

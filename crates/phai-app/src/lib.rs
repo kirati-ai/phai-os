@@ -25,6 +25,8 @@ pub enum Key {
     Delete,
     Escape,
     Tab,
+    /// Shift+Tab: back to the box before.
+    BackTab,
     Left,
     Right,
     Up,
@@ -52,7 +54,7 @@ pub fn edit_key(k: Key) -> Option<phai_surface::EditKey> {
         Key::Home => E::Home,
         Key::End => E::End,
         Key::Ctrl('a', false) => E::SelectAll,
-        Key::Escape | Key::Tab | Key::Ctrl(..) | Key::F(_) => return None,
+        Key::Escape | Key::Tab | Key::BackTab | Key::Ctrl(..) | Key::F(_) => return None,
     })
 }
 
@@ -64,6 +66,7 @@ pub fn key_of(code: u16, shift: bool, group: u32) -> Option<Key> {
         14 => Key::Backspace,
         i::KEY_DELETE => Key::Delete,
         1 => Key::Escape,
+        15 if shift => Key::BackTab,
         15 => Key::Tab,
         105 => Key::Left,
         106 => Key::Right,
@@ -179,6 +182,82 @@ pub trait Program {
     fn dialog(&mut self, _id: &str, _typed: Option<String>) {}
     /// Files chosen in the system's file picker that [`Order::PickFiles`] opened (none: cancelled).
     fn files_chosen(&mut self, _paths: Vec<std::path::PathBuf>) {}
+    /// A row of list `id` was chosen (a click, or ↑ ↓ Home End with the list's keyboard):
+    /// `live().lists[id].chosen` is `index` already.
+    fn chose(&mut self, _id: &str, _index: usize) {}
+    /// A press in document `id` (a panel of class `document`), or a move while the button is held
+    /// (`drag`): the place on its pages nearest the pointer, for the caret and the words chosen.
+    fn doc(&mut self, _id: &str, _at: phai_surface::DocPoint, _drag: bool) {}
+}
+
+thread_local! {
+    /// The document a press began in, while the button is held (a drag chooses words).
+    static DRAGGING: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// A key for the form first (phai-app's own keys after a dialog's and a menu's): Tab and
+/// Shift+Tab from box to box, Ctrl+C / X / V with the clipboard (`clip`: read and write it; none:
+/// those keys are the program's), the text box, list or document with the keyboard. True when the
+/// form took it; the program is told what changed (`typed`, `chose`). False: the program's key.
+pub fn form_key(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, k: Key, clip: Option<(&dyn Fn() -> Option<String>, &dyn Fn(&str))>) -> bool {
+    let form = *prog.form();
+    if matches!(k, Key::Tab | Key::BackTab) && form.tab(prog.live_mut(), k == Key::BackTab) {
+        return true;
+    }
+    let focus = prog.live().focus.clone();
+    let text_before = focus.as_ref().and_then(|f| prog.live().edits.get(f).map(|e| e.text.clone()));
+    let chosen_before = focus.as_ref().and_then(|f| prog.live().lists.get(f).map(|l| l.chosen));
+    let took = clip.is_some_and(|(get, set)| clipboard_key(&form, s, area, prog.live_mut(), k, get, set)) || edit_key(k).is_some_and(|ek| form.type_key(s, area, prog.live_mut(), ek));
+    if !took {
+        return false;
+    }
+    let id = prog.live().focus.clone().unwrap_or_default();
+    if prog.live().edits.get(&id).map(|e| &e.text) != text_before.as_ref() {
+        prog.typed(&id);
+    }
+    if let Some(Some(i)) = prog.live().lists.get(&id).map(|l| l.chosen) {
+        if chosen_before != Some(Some(i)) {
+            prog.chose(&id, i);
+        }
+    }
+    true
+}
+
+/// The pointer moved to (x, y): a drag in a document goes on (the program told where), then the
+/// program hears of the move. True when the window should be drawn again.
+pub fn moved(prog: &mut dyn Program, area: Rect, x: i32, y: i32) -> bool {
+    let mut dirty = false;
+    if let Some(id) = DRAGGING.with(|d| d.borrow().clone()) {
+        let form = *prog.form();
+        if let (Some(r), Some(doc)) = (form.rect(area, &id), prog.live().docs.get(&id)) {
+            let at = doc.nearest(r, x, y);
+            prog.doc(&id, at, true);
+            dirty = true;
+        }
+    }
+    dirty | prog.pointer(Pointer::Move(x, y))
+}
+
+/// The wheel at (x, y), `dy` pixels down (48 a notch): a list or document under the pointer
+/// scrolls (Ctrl: a document zooms, round the pointer); else the program hears of it.
+pub fn wheel(prog: &mut dyn Program, area: Rect, x: i32, y: i32, dx: f32, dy: f32, ctrl: bool) -> bool {
+    let form = *prog.form();
+    if dy != 0.0 {
+        if ctrl {
+            if let Some((c, r)) = form.doc_box(area, prog.live(), x, y) {
+                let d = prog.live_mut().docs.entry(c.id.to_string()).or_default();
+                let z = d.zoom * if dy < 0.0 { 1.1 } else { 1.0 / 1.1 };
+                d.zoom_to(r, z, y);
+                return true;
+            }
+        }
+        let notches = ((dy / 48.0).round() as i32).clamp(-20, 20);
+        let notches = if notches == 0 { dy.signum() as i32 } else { notches };
+        if form.scroll(area, prog.live_mut(), x, y, notches) {
+            return true;
+        }
+    }
+    prog.pointer(Pointer::Wheel(x, y, dx, dy))
 }
 
 /// What a program asks of its window.
@@ -231,12 +310,14 @@ pub fn clipboard_key(form: &Form, p: &mut dyn Painter, area: Rect, live: &mut Li
             }
         }
         _ => {
-            if let Some((a, b)) = e.selection() {
-                set(&e.text[a..b]);
+            // the form says what may be copied: never a password's letters (copy_words)
+            if let Some(words) = form.copy_words(live) {
+                set(&words);
                 if c == 'x' {
                     form.type_key(p, area, live, E::Backspace);
                 }
             }
+            let _ = e;
         }
     }
     true
@@ -355,6 +436,22 @@ pub fn press(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, x: i32, y:
         prog.clicked(c);
         return true;
     }
+    if !down {
+        DRAGGING.with(|d| d.borrow_mut().take());
+    }
+    if down && left {
+        // a row of a list: chosen, and the program told
+        if let Some((c, i)) = form.click_list(area, prog.live_mut(), x, y) {
+            prog.chose(c.id, i);
+            return true;
+        }
+        // a document's pages: the place pressed, a drag from there
+        if let Some((c, at)) = form.click_doc(area, prog.live_mut(), x, y) {
+            DRAGGING.with(|d| *d.borrow_mut() = Some(c.id.to_string()));
+            prog.doc(c.id, at, false);
+            return true;
+        }
+    }
     prog.pointer(if down { Pointer::Down(x, y, button) } else { Pointer::Up(x, y, button) })
 }
 
@@ -388,16 +485,10 @@ pub fn key(prog: &mut dyn Program, k: Key, clip: Option<String>) {
     if dialog_key(prog, &mut s, k) || menu_key(prog, k) {
         return;
     }
-    let form = *prog.form();
-    let before = prog.live().focus.clone().and_then(|f| prog.live().edits.get(&f).map(|e| e.text.clone()));
     let got = clip.clone();
-    let took = clipboard_key(&form, &mut s, area, prog.live_mut(), k, &move || got.clone(), &|_| {}) || edit_key(k).is_some_and(|ek| form.type_key(&mut s, area, prog.live_mut(), ek));
-    if took {
-        let id = prog.live().focus.clone().unwrap_or_default();
-        if prog.live().edits.get(&id).map(|e| &e.text) != before.as_ref() {
-            prog.typed(&id);
-        }
-    } else {
+    let get = move || got.clone();
+    let set = |_: &str| {};
+    if !form_key(prog, &mut s, area, k, Some((&get, &set))) {
         prog.key(k);
     }
 }
@@ -569,7 +660,7 @@ mod run_unix {
         let mut stepped = Instant::now();
         let started = Instant::now();
         let (mut ptr, mut pointer, mut keyboard) = ((-1i32, -1i32), 0u32, 0u32);
-        let (mut shift, mut group) = (false, 0u32);
+        let (mut shift, mut ctrl, mut group) = (false, false, 0u32);
         let mut dirty = true;
         loop {
             let Some(evs) = wl.read()? else { return Ok(()) };
@@ -617,7 +708,7 @@ mod run_unix {
                     ("wl_pointer", "enter") => ptr = (e.fixed(2) as i32, e.fixed(3) as i32),
                     ("wl_pointer", "motion") => {
                         ptr = (e.fixed(1) as i32, e.fixed(2) as i32);
-                        dirty |= prog.pointer(Pointer::Move(ptr.0, ptr.1));
+                        dirty |= moved(prog, Rect::new(0, 0, w, h), ptr.0, ptr.1);
                     }
                     ("wl_pointer", "leave") => ptr = (-1, -1),
                     ("wl_pointer", "button") => {
@@ -629,7 +720,7 @@ mod run_unix {
                         // axis 0 is up and down, 1 across (wl_pointer.axis), in surface pixels
                         let v = e.fixed(2) as f32;
                         let (dx, dy) = if e.uint(1) == 1 { (v, 0.0) } else { (0.0, v) };
-                        dirty |= prog.pointer(Pointer::Wheel(ptr.0, ptr.1, dx, dy));
+                        dirty |= wheel(prog, Rect::new(0, 0, w, h), ptr.0, ptr.1, dx, dy, ctrl);
                     }
                     ("wl_keyboard", "keymap") => {
                         for fd in &e.fds {
@@ -637,7 +728,9 @@ mod run_unix {
                         }
                     }
                     ("wl_keyboard", "modifiers") => {
+                        // the modifiers held: Shift 1, Control 4 (XKB's)
                         shift = e.uint(1) & 1 != 0;
+                        ctrl = e.uint(1) & 4 != 0;
                         group = e.uint(4);
                     }
                     ("wl_keyboard", "key") if e.uint(3) == 1 => {
@@ -647,18 +740,11 @@ mod run_unix {
                         });
                         dirty |= dk.is_some();
                         if let Some(k) = key_of(e.uint(2) as u16, shift, group).filter(|k| dk.is_none() && !menu_key(prog, *k)) {
-                            // the text box with the keyboard first, then the program
-                            let form = *prog.form();
+                            // the form first (Tab, the text box, list or document with the
+                            // keyboard), then the program; no system clipboard here yet
                             let area = Rect::new(0, 0, w, h);
-                            let before = prog.live().focus.clone().and_then(|f| prog.live().edits.get(&f).map(|e| e.text.clone()));
                             let mut s = Surface { c: &mut canvas, look: &mut look };
-                            let took = edit_key(k).is_some_and(|ek| form.type_key(&mut s, area, prog.live_mut(), ek));
-                            if took {
-                                let id = prog.live().focus.clone().unwrap_or_default();
-                                if prog.live().edits.get(&id).map(|e| &e.text) != before.as_ref() {
-                                    prog.typed(&id);
-                                }
-                            } else {
+                            if !form_key(prog, &mut s, area, k, None) {
                                 prog.key(k);
                             }
                             dirty = true;
@@ -810,6 +896,64 @@ mod tests {
         assert!(clipboard_key(&F, &mut s, area, &mut live, Key::Ctrl('v', false), &|| Some("ไผ่.com\r\n".into()), &set));
         assert_eq!(live.edits["a"].text, "ไผ่.com", "pasted, the line end left out of one line");
         assert!(!clipboard_key(&F, &mut s, area, &mut live, Key::Ctrl('t', false), &|| None, &set), "Ctrl+T is the program's");
+    }
+
+    /// Studio 0.2.22's forms through phai-app: Tab and Shift+Tab from box to box, a list chosen by
+    /// a click and by ↓ (the program told each time), and a password box that copies nothing.
+    #[test]
+    fn tab_lists_and_passwords() {
+        use phai_surface::{Edit, Kind, List, Row, LEFT, TOP};
+        let ctl = |kind, id, class, b: [i32; 4]| Control { kind, id, text: "", bounds: b, anchor: LEFT | TOP, class, image: "", font_size: 0, bold: false, on_click: "" };
+        static CONTROLS: std::sync::OnceLock<Vec<Control<'static>>> = std::sync::OnceLock::new();
+        let controls = CONTROLS.get_or_init(|| vec![ctl(Kind::Edit, "name", "", [10, 10, 280, 36]), ctl(Kind::Edit, "pw", "password", [10, 56, 280, 36]), ctl(Kind::List, "people", "", [10, 110, 280, 180])]);
+        static FORM: std::sync::OnceLock<Form<'static>> = std::sync::OnceLock::new();
+        let form = FORM.get_or_init(|| Form { name: "T", title: "", size: [300, 300], controls });
+        struct P {
+            live: Live,
+            form: &'static Form<'static>,
+            chosen: Vec<(String, usize)>,
+        }
+        impl Program for P {
+            fn form(&self) -> &Form<'static> {
+                self.form
+            }
+            fn live(&self) -> &Live {
+                &self.live
+            }
+            fn live_mut(&mut self) -> &mut Live {
+                &mut self.live
+            }
+            fn clicked(&mut self, _c: &Control<'static>) {}
+            fn chose(&mut self, id: &str, i: usize) {
+                self.chosen.push((id.into(), i));
+            }
+        }
+        let mut p = P { live: Live::default(), form, chosen: Vec::new() };
+        p.live.lists.insert("people".into(), List::new(vec![Row::new("a", "รุ่ง"), Row::new("b", "น้อย"), Row::new("c", "สมใจ")]));
+        p.live.edits.insert("name".into(), Edit::new("รุ่ง"));
+        // Tab from nowhere: the first box; Tab again: the password; Shift+Tab: back
+        key(&mut p, Key::Tab, None);
+        assert_eq!(p.live.focus.as_deref(), Some("name"));
+        key(&mut p, Key::Tab, None);
+        assert_eq!(p.live.focus.as_deref(), Some("pw"));
+        key(&mut p, Key::BackTab, None);
+        assert_eq!(p.live.focus.as_deref(), Some("name"));
+        assert_eq!(key_of(15, true, 0), Some(Key::BackTab));
+        // a password typed, chosen all, Ctrl+C: nothing reaches the clipboard
+        p.live.focus = Some("pw".into());
+        for ch in "ลับ".chars() {
+            key(&mut p, Key::Char(ch), None);
+        }
+        assert_eq!(p.live.edits["pw"].text, "ลับ");
+        key(&mut p, Key::Ctrl('a', false), None);
+        assert!(p.form.copy_words(&p.live).is_none(), "a password is never copied");
+        // a click on the list's second row, then ↓: each a choice the program hears of
+        let row_h = phai_surface::list::row_height(&p.live.lists["people"]);
+        click(&mut p, 50, 110 + row_h + row_h / 2);
+        assert_eq!(p.chosen.last(), Some(&("people".to_string(), 1)));
+        key(&mut p, Key::Down, None);
+        assert_eq!(p.chosen.last(), Some(&("people".to_string(), 2)));
+        assert_eq!(p.live.lists["people"].chosen, Some(2));
     }
 
     #[test]

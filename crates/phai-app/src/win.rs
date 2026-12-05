@@ -634,7 +634,7 @@ unsafe extern "system" fn proc_(h: HWND, m: u32, w: usize, l: isize) -> isize {
             } else if (0x70..=0x7B).contains(&w) {
                 note(Ev::Key(Key::F((w - 0x6F) as u8)));
             } else if let Some(k) = key_of_vk(w) {
-                note(Ev::Key(k));
+                note(Ev::Key(if k == Key::Tab && shift { Key::BackTab } else { k }));
             }
         }
         WM_CHAR => {
@@ -850,7 +850,6 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
         let evs: Vec<Ev> = EVENTS.with(|q| std::mem::take(&mut *q.borrow_mut()));
         for e in evs {
             let area = Rect::new(0, 0, w, h);
-            let form = *prog.form();
             match e {
                 Ev::Close => {
                     prog.closing();
@@ -886,7 +885,7 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
                     }
                     if (x, y) != ptr {
                         ptr = (x, y);
-                        dirty |= prog.pointer(Pointer::Move(x, y));
+                        dirty |= moved(prog, area, x, y);
                     }
                 }
                 Ev::Button(b, down) => {
@@ -908,19 +907,17 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
                     }
                     dirty |= with_painter(&mut canvas, &mut look, sc, |s| press(prog, s, area, ptr.0, ptr.1, b, down));
                 }
-                Ev::Wheel(x, y, down) => dirty |= prog.pointer(Pointer::Wheel((x as f32 / sc) as i32, (y as f32 / sc) as i32, 0.0, down / sc)),
+                Ev::Wheel(x, y, down) => {
+                    let ctrl = unsafe { GetKeyState(0x11) } < 0;
+                    dirty |= wheel(prog, area, (x as f32 / sc) as i32, (y as f32 / sc) as i32, 0.0, down / sc, ctrl);
+                }
                 Ev::Key(k) if with_painter(&mut canvas, &mut look, sc, |s| dialog_key(prog, s, k)) => dirty = true,
                 Ev::Key(k) if menu_key(prog, k) => dirty = true,
                 Ev::Key(k) => {
-                    // the text box with the keyboard first, then the program
-                    let before = prog.live().focus.clone().and_then(|f| prog.live().edits.get(&f).map(|e| e.text.clone()));
-                    let took = with_painter(&mut canvas, &mut look, sc, |s| clipboard_key(&form, s, area, prog.live_mut(), k, &clipboard_text, &set_clipboard_text) || edit_key(k).is_some_and(|ek| form.type_key(s, area, prog.live_mut(), ek)));
-                    if took {
-                        let id = prog.live().focus.clone().unwrap_or_default();
-                        if prog.live().edits.get(&id).map(|e| &e.text) != before.as_ref() {
-                            prog.typed(&id);
-                        }
-                    } else {
+                    // the form first (Tab, the clipboard, the text box, list or document with the
+                    // keyboard), then the program
+                    let took = with_painter(&mut canvas, &mut look, sc, |s| form_key(prog, s, area, k, Some((&clipboard_text, &set_clipboard_text))));
+                    if !took {
                         prog.key(k);
                     }
                     dirty = true;

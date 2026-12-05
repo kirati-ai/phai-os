@@ -21,6 +21,7 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Button, id: "find", text: "หาอัปเดต", bounds: [248, 468, 150, 38], anchor: 9, class: "", image: "search", font_size: 0, bold: false, on_click: "find" },
         Control { kind: Kind::Button, id: "install", text: "ติดตั้งอัปเดต", bounds: [408, 468, 180, 38], anchor: 9, class: "primary", image: "install", font_size: 0, bold: false, on_click: "install" },
         Control { kind: Kind::Button, id: "remove", text: "ถอนออก", bounds: [248, 468, 150, 38], anchor: 9, class: "", image: "delete", font_size: 0, bold: false, on_click: "remove" },
+        Control { kind: Kind::List, id: "winlist", text: "ยังไม่มีโปรแกรมของ Windows", bounds: [248, 66, 496, 350], anchor: 15, class: "", image: "", font_size: 0, bold: false, on_click: "" },
     ],
 };
 
