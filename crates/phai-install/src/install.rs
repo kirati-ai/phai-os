@@ -22,7 +22,7 @@ pub const KERNEL_ARGS: &str = "root=LABEL=phai-root rootfstype=ext4 modules=sd-m
 /// Packages the installed system has beyond the CD's running set (`/etc/apk/world`): the kernel,
 /// which a CD boots straight from its own files, the firmware and microcode the CD carries for
 /// mini PCs (server/iso/mkimg.phai-server.sh), the boot loaders and the file tools.
-pub const EXTRA_PACKAGES: [&str; 14] = [
+pub const EXTRA_PACKAGES: [&str; 17] = [
     "linux-lts",
     "linux-firmware-none",
     "linux-firmware-rtl_nic",
@@ -30,6 +30,10 @@ pub const EXTRA_PACKAGES: [&str; 14] = [
     "linux-firmware-xe",
     "linux-firmware-amdgpu",
     "linux-firmware-radeon",
+    // a laptop's Wi-Fi and Bluetooth (Intel BE200 and others) and its sound (SOF, its UCM settings)
+    "linux-firmware-intel",
+    "sof-firmware",
+    "alsa-ucm-conf",
     "intel-ucode",
     "amd-ucode",
     "mkinitfs",
@@ -299,7 +303,9 @@ pub fn steps_for(arch: Arch, edition: Edition, a: &Answers, version: &str, world
     let root = partition(&a.disk, 2);
     let t = TARGET;
     let mut packages: Vec<String> = world.to_vec();
-    for p in arch.extra_packages().into_iter().filter(|p| edition == Edition::Server || *p != "linux-firmware-rtl_nic") {
+    // the Server's CD carries rtl_nic (mini PCs' network), the Desktop's the laptop firmware
+    const DESKTOP_ONLY: [&str; 3] = ["linux-firmware-intel", "sof-firmware", "alsa-ucm-conf"];
+    for p in arch.extra_packages().into_iter().filter(|p| if edition == Edition::Server { !DESKTOP_ONLY.contains(p) } else { *p != "linux-firmware-rtl_nic" }) {
         if !packages.iter().any(|w| w == p) {
             packages.push(p.to_string());
         }
@@ -474,6 +480,7 @@ erase = yes
         assert!(!copy.iter().any(|c| c.contains("phaid")), "no server daemon");
         let apk = s.iter().find_map(|(_, x)| if let Step::Run(v) = x { v.join(" ").starts_with("apk add --root").then(|| v.join(" ")) } else { None }).unwrap();
         assert!(apk.contains("weston-clients") && !apk.contains("rtl_nic"), "{apk}");
+        assert!(apk.contains("linux-firmware-intel sof-firmware alsa-ucm-conf"), "the laptop firmware on the Desktop: {apk}");
         assert!(extlinux_conf("0.1.0", Edition::Desktop).contains("MENU LABEL Phai Desktop 0.1.0"));
         assert!(grub_cfg("0.1.0", Arch::X86_64, Edition::Desktop).contains("menuentry \"Phai Desktop 0.1.0\""));
         assert!(runlevels().contains(&("phai-display", "default")));

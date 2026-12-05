@@ -53,9 +53,11 @@ profile_phai_desktop() {
 	apks="$apks thunar libreoffice-writer libreoffice-calc libreoffice-impress libreoffice-lang-th libreoffice-gtk
 		mpv pipewire wireplumber pipewire-pulse foot
 		adwaita-icon-theme hicolor-icon-theme"
-	# Screens of real computers (Intel, AMD) besides the VM's
-	phai_firmware="linux-firmware-i915 linux-firmware-xe linux-firmware-amdgpu linux-firmware-radeon"
-	apks="$apks $phai_firmware syslinux intel-ucode amd-ucode"
+	# Screens of real computers (Intel, AMD) besides the VM's; Intel's Wi-Fi and Bluetooth (the
+	# owner's laptop: BE200, iwlwifi-gl-c0-fm-c0 in linux-firmware-intel) and laptop sound (SOF:
+	# Meteor and Lunar Lake), so a laptop has its network and sound from the CD (2026-12-05)
+	phai_firmware="linux-firmware-i915 linux-firmware-xe linux-firmware-amdgpu linux-firmware-radeon linux-firmware-intel sof-firmware"
+	apks="$apks $phai_firmware alsa-ucm-conf syslinux intel-ucode amd-ucode"
 	boot_addons="amd-ucode intel-ucode"
 	initrd_ucode="/boot/amd-ucode.img /boot/intel-ucode.img"
 }
