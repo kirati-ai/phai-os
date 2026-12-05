@@ -225,7 +225,7 @@ pub fn wallpaper(w: usize, h: usize) -> (Vec<u32>, Vec<u32>) {
 pub fn look(w: usize, h: usize) -> Look {
     let f = |b: &[u8]| Font::parse(b.to_vec()).expect("a built-in font");
     let (wallpaper, frosted) = wallpaper(w, h);
-    Look { apps: Default::default(), regular: vec![f(NOTO), f(PLEX)], bold: vec![f(NOTO_BOLD), f(PLEX_BOLD)], cache: Default::default(), cache_bold: Default::default(), icons: icons(), wallpaper, frosted, layouts: Default::default(), words: None }
+    Look { apps: Default::default(), regular: vec![f(NOTO), f(PLEX)], bold: vec![f(NOTO_BOLD), f(PLEX_BOLD)], cache: Default::default(), cache_bold: Default::default(), icons: icons(), wallpaper: wallpaper.into(), frosted: frosted.into(), layouts: Default::default(), words: None }
 }
 
 #[cfg(test)]

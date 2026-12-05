@@ -178,6 +178,34 @@ fn main() {
     let t2 = std::time::Instant::now();
     draw(&mut c, &mut look, &scene);
     eprintln!("a frame: {first:.1} ms first, {:.1} ms again", t2.elapsed().as_secs_f64() * 1000.0);
+    // `bands`: the same frame drawn on several cores (shell::draw_bands) must be the same picture
+    if a.iter().any(|v| v == "bands") {
+        for part in [1i32, 2, 4, 8] {
+            let mut q = Canvas::new(w, h);
+            q.clip = Rect::new(0, 0, w as i32, h as i32 / part);
+            let mut best = f64::MAX;
+            for _ in 0..5 {
+                let t = std::time::Instant::now();
+                draw(&mut q, &mut look, &scene);
+                best = best.min(t.elapsed().as_secs_f64() * 1000.0);
+            }
+            eprintln!("1/{part} of the screen: {best:.1} ms (best of 5)");
+        }
+        for n in [2usize, 3, 4] {
+            let mut workers: Vec<(phai_display::shell::Look, Canvas)> = (1..n).map(|_| (look.worker(), Canvas::new(w, h))).collect();
+            let mut b = Canvas::new(w, h);
+            phai_display::shell::draw_bands(&mut b, &mut look, &mut workers, &scene);
+            let mut ms = f64::MAX;
+            for _ in 0..5 {
+                let t = std::time::Instant::now();
+                phai_display::shell::draw_bands(&mut b, &mut look, &mut workers, &scene);
+                ms = ms.min(t.elapsed().as_secs_f64() * 1000.0);
+            }
+            let diff = b.px.iter().zip(&c.px).filter(|(x, y)| x != y).count();
+            eprintln!("{n} painters: {ms:.1} ms (best of 5), {diff} pixels differ");
+            assert_eq!(diff, 0, "{n} painters drew another picture");
+        }
+    }
     let rgba: Vec<u8> = c.px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255]).collect();
     std::fs::write(&out, phai_icon::png::encode(&phai_icon::draw::Image { width: w, height: h, rgba })).expect("write");
 }

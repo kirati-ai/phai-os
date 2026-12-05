@@ -188,6 +188,8 @@ mod desk {
         screen: phai_drm::card::Screen,
         canvas: Canvas,
         look: Look,
+        /// The other cores' painters for a large redraw (shell::draw_bands), made at the first one.
+        painters: Vec<(Look, Canvas)>,
         clients: HashMap<u64, Client>,
         next_client: u64,
         wins: Vec<Win>,
@@ -500,6 +502,7 @@ mod desk {
             shot_due: None,
             ghosts: vec![],
             backdrop: None,
+            painters: Vec::new(),
             ghost_damage: Rect::default(),
             cursors: phai_display::cursor::all(32).into_iter().collect(),
             busy: None,
@@ -1753,7 +1756,8 @@ mod desk {
             let (ow, oh) = (self.w().max(1), self.h().max(1));
             let t = Instant::now();
             self.canvas = Canvas::new(w, h);
-            (self.look.wallpaper, self.look.frosted) = phai_display::wallpaper(w, h);
+            let (wall, frost) = phai_display::wallpaper(w, h);
+            (self.look.wallpaper, self.look.frosted) = (wall.into(), frost.into());
             self.backdrop = None;
             self.ghosts.clear();
             self.settings.now = (w as u16, h as u16);
@@ -3542,7 +3546,7 @@ mod desk {
             let layers: Vec<Vec<(u32, i32, i32, usize, usize, bool)>> = self.wins.iter().map(|w| self.layers(w)).collect();
             let framed: Vec<bool> = self.wins.iter().map(|w| self.framed(w)).collect();
             let ctx_view: Option<(Vec<(String, &'static str, bool)>, (i32, i32))> = self.ctx.as_ref().map(|c| (c.rows.iter().map(|(t, i, on, _)| (t.clone(), *i, *on)).collect(), c.at));
-            let Desk { canvas, look, clients, wins, focus, menu, toast, kb, about, setup, settings, live, sudo, server, ghosts, cp, .. } = self;
+            let Desk { canvas, look, painters, clients, wins, focus, menu, toast, kb, about, setup, settings, live, sudo, server, ghosts, cp, .. } = self;
             let mut views = Vec::new();
             for &i in &shown {
                 let w = &wins[i];
@@ -3587,7 +3591,19 @@ mod desk {
                 login: self.login.as_ref(),
             };
             canvas.clip = clip;
-            shell::draw(canvas, look, &scene);
+            // a large redraw is shared among up to four cores (PHAI_PAINTERS=1 draws on one)
+            if clip.w as i64 * clip.h as i64 * 3 >= canvas.w as i64 * canvas.h as i64 {
+                if painters.is_empty() {
+                    let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
+                    let n = std::env::var("PHAI_PAINTERS").ok().and_then(|v| v.parse().ok()).unwrap_or(cores.min(4)).max(1);
+                    let t = Instant::now();
+                    *painters = (1..n).map(|_| (look.worker(), Canvas::new(canvas.w, canvas.h))).collect();
+                    eprintln!("phai-display: {n} painters for large redraws ({} ms to make)", t.elapsed().as_millis());
+                }
+                shell::draw_bands(canvas, look, painters, &scene);
+            } else {
+                shell::draw(canvas, look, &scene);
+            }
             drop(scene);
             if ghosting {
                 // keep the screen without the fading windows, then draw them over it

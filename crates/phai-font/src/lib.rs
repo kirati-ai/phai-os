@@ -59,6 +59,11 @@ pub struct Font {
 }
 
 impl Font {
+    /// The font file's bytes, as given to [`Font::parse`].
+    pub fn data(&self) -> &[u8] {
+        &self.data
+    }
+
     pub fn parse(data: Vec<u8>) -> Result<Font, Error> {
         let v = u32be(&data, 0);
         if v != 0x0001_0000 && v != u32::from_be_bytes(*b"true") && v != u32::from_be_bytes(*b"OTTO") {

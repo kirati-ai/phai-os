@@ -648,14 +648,66 @@ pub struct Look {
     /// Glyphs of the bold fonts (their own cache: font numbers repeat between the two lists).
     pub cache_bold: Cache,
     pub icons: Icons,
-    pub wallpaper: Vec<u32>,
-    pub frosted: Vec<u32>,
+    /// Shared with the band painters' looks ([`Look::worker`]): made once per screen size.
+    pub wallpaper: std::sync::Arc<Vec<u32>>,
+    pub frosted: std::sync::Arc<Vec<u32>>,
     /// Program icons in colour, drawn once per size: (name, px).
     pub apps: HashMap<(String, i32), (Vec<u32>, usize, usize)>,
     /// Lines already shaped: (text, size, bold).
     pub layouts: HashMap<(String, u32, bool), (Vec<Placed>, f32)>,
     /// Thai words, for line breaks in text boxes (made when first wanted).
     pub words: Option<phai_font::shape::Words>,
+}
+
+impl Look {
+    /// A look for another thread that draws a band of the same screen: the same fonts (parsed
+    /// again from their bytes), icons, wallpaper and glass; caches of its own.
+    pub fn worker(&self) -> Look {
+        let again = |v: &[Font]| v.iter().filter_map(|f| Font::parse(f.data().to_vec()).ok()).collect();
+        Look { regular: again(&self.regular), bold: again(&self.bold), cache: Default::default(), cache_bold: Default::default(), icons: self.icons.clone(), wallpaper: self.wallpaper.clone(), frosted: self.frosted.clone(), apps: self.apps.clone(), layouts: Default::default(), words: None }
+    }
+}
+
+/// The bands a redraw of `clip` is cut into, one per painter: rows of equal height, top to bottom.
+pub fn bands(clip: Rect, n: usize) -> Vec<Rect> {
+    let n = (n.max(1) as i32).min(clip.h.max(1));
+    (0..n).map(|k| {
+        let y0 = clip.y + clip.h * k / n;
+        let y1 = clip.y + clip.h * (k + 1) / n;
+        Rect::new(clip.x, y0, clip.w, y1 - y0)
+    }).collect()
+}
+
+/// Draws `s` within `c.clip` on several cores (HANDOFF 2026-12-05: a full redraw took 48 ms at
+/// 1080p on one core): this thread draws the top band into `c`, each worker the whole scene
+/// clipped to its own band on a canvas of its own, whose band is then copied into `c`. Every
+/// painter draws the same scene, so the picture is the one [`draw`] makes.
+pub fn draw_bands(c: &mut Canvas, look: &mut Look, workers: &mut Vec<(Look, Canvas)>, s: &Scene) {
+    let clip = c.clip;
+    let parts = bands(clip, workers.len() + 1);
+    std::thread::scope(|scope| {
+        for ((wl, wc), band) in workers.iter_mut().zip(parts.iter().skip(1)) {
+            if (wc.w, wc.h) != (c.w, c.h) {
+                *wc = Canvas::new(c.w, c.h);
+            }
+            wc.clip = *band;
+            // a new screen size made a new wallpaper
+            if !std::sync::Arc::ptr_eq(&wl.wallpaper, &look.wallpaper) {
+                (wl.wallpaper, wl.frosted) = (look.wallpaper.clone(), look.frosted.clone());
+            }
+            scope.spawn(move || draw(wc, wl, s));
+        }
+        c.clip = parts[0];
+        draw(c, look, s);
+    });
+    c.clip = clip;
+    for ((_, wc), band) in workers.iter().zip(parts.iter().skip(1)) {
+        let b = c.visible(*band);
+        for y in b.y..b.bottom() {
+            let a = y as usize * c.w + b.x as usize;
+            c.px[a..a + b.w as usize].copy_from_slice(&wc.px[a..a + b.w as usize]);
+        }
+    }
 }
 
 /// Everything there is to draw now.
@@ -1014,9 +1066,8 @@ fn capsule(c: &mut Canvas, look: &Look, r: Rect, lit: f32) {
 pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
     SWELL.with(|m| *m.borrow_mut() = s.springs.map(|sp| sp.all.iter().map(|(k, v)| (k.clone(), v.pos)).collect()).unwrap_or_default());
     let (w, h) = (c.w as i32, c.h as i32);
-    let wallpaper = std::mem::take(&mut look.wallpaper);
+    let wallpaper = look.wallpaper.clone();
     c.copy_from(&wallpaper);
-    look.wallpaper = wallpaper;
     if let Some(l) = s.login {
         // nothing of the desktop shows, not a window, not a name in the menu bar
         draw_login(c, look, w, h, l, &s.when, s.thai);
@@ -2730,5 +2781,19 @@ mod tests {
         assert_eq!(program_line("", "1.21.0", "codeberg.org", Some(1_796_446_800), Some(1_258_291)), "รุ่น 1.21.0 · codeberg.org · 5 ธ.ค. 2569 · 1.2 MB");
         assert_eq!(program_line("โปรแกรม Windows", "", "", Some(0), None), "โปรแกรม Windows");
         assert_eq!(program_line("", "", "", None, None), "");
+    }
+
+    #[test]
+    fn bands_cover_the_redraw_once() {
+        for clip in [Rect::new(0, 0, 1920, 1080), Rect::new(10, 7, 300, 5), Rect::new(0, 0, 50, 1)] {
+            for n in 1..6 {
+                let b = bands(clip, n);
+                assert!(!b.is_empty() && b.len() <= n);
+                assert_eq!(b[0].y, clip.y);
+                assert_eq!(b.last().unwrap().bottom(), clip.bottom());
+                assert!(b.windows(2).all(|p| p[0].bottom() == p[1].y && p[1].h > 0));
+                assert!(b.iter().all(|r| r.x == clip.x && r.w == clip.w));
+            }
+        }
     }
 }
