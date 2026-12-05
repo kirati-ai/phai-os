@@ -102,7 +102,7 @@ impl Edition {
     /// Phai's own files and settings the installed system takes from the CD.
     pub fn copies(self) -> Vec<String> {
         let list: &[&str] = match self {
-            Edition::Server => &["/usr/local/bin/phai", "/usr/local/bin/phaid", "/usr/local/bin/phai-install", "/usr/local/bin/phai-display", "/usr/local/bin/phai-ntp", "/etc/init.d/phai-ntp", "/usr/local/bin/phai-dhcp", "/usr/libexec/ifupdown-ng/phai-dhcp", "/usr/local/bin/phai-fw", "/etc/init.d/phai-fw", "/usr/local/bin/phai-ssh", "/usr/local/bin/phai-print", "/usr/local/bin/phai-init", "/usr/local/bin/phai-rc", "/etc/init.d/phai-ssh", "/etc/init.d/phai-display", "/etc/phai", "/etc/init.d/phaid", "/etc/local.d/phai.start", "/etc/nftables.d", "/etc/motd", "/etc/network/interfaces", "/etc/phai-release", "/etc/issue", "/etc/ssh/sshd_config", "/etc/conf.d/chronyd", "/etc/periodic/daily/phai-backup"],
+            Edition::Server => &["/usr/local/bin/phai", "/usr/local/bin/phaid", "/usr/local/bin/phai-install", "/usr/local/bin/phai-display", "/usr/local/bin/phai-ntp", "/etc/init.d/phai-ntp", "/usr/local/bin/phai-dhcp", "/usr/libexec/ifupdown-ng/phai-dhcp", "/usr/local/bin/phai-fw", "/etc/init.d/phai-fw", "/usr/local/bin/phai-ssh", "/usr/local/bin/phai-print", "/usr/local/bin/phai-init", "/usr/local/bin/phai-rc", "/usr/local/bin/phai-initramfs", "/etc/init.d/phai-ssh", "/etc/init.d/phai-display", "/etc/phai", "/etc/init.d/phaid", "/etc/local.d/phai.start", "/etc/nftables.d", "/etc/motd", "/etc/network/interfaces", "/etc/phai-release", "/etc/issue", "/etc/ssh/sshd_config", "/etc/conf.d/chronyd", "/etc/periodic/daily/phai-backup"],
             Edition::Desktop => &["/usr/local/bin/phai", "/usr/local/bin/phai-display", "/usr/local/bin/phai-ntp", "/etc/init.d/phai-ntp", "/usr/local/bin/phai-dhcp", "/usr/local/bin/phai-print", "/usr/libexec/ifupdown-ng/phai-dhcp", "/usr/local/bin/phai-calc", "/usr/local/bin/phai-notes", "/usr/local/bin/phai-view", "/usr/local/bin/phai-help", "/usr/local/bin/phai-center", "/usr/local/bin/phai-win", "/usr/local/bin/phai-users", "/usr/local/bin/phai-install", "/etc/phai", "/etc/init.d/phai-display", "/etc/network/interfaces", "/etc/phai-release", "/etc/conf.d/chronyd", "/etc/xdg/gtk-3.0", "/etc/xdg/gtk-4.0", "/etc/fonts/conf.d/60-phai.conf", "/etc/profile.d/phai-look.sh", "/root/.config", "/etc/skel", "/etc/xdg/mimeapps.list", "/usr/share/applications/phai-exe.desktop", "/usr/share/applications/phai-notes.desktop", "/usr/share/applications/phai-view.desktop", "/usr/share/fonts/google-thai"],
         };
         list.iter().map(|x| x.to_string()).collect()
@@ -137,9 +137,14 @@ pub fn extlinux_conf(version: &str, e: Edition) -> String {
     if e == Edition::Server {
         // ร3 (docs/init.md 3): phai-init beside OpenRC for one release, not the default yet
         s.push_str(&format!("LABEL phai-init\n  MENU LABEL {n} {version} (phai-init)\n  LINUX /vmlinuz-lts\n  INITRD /amd-ucode.img,/intel-ucode.img,/initramfs-lts\n  APPEND {KERNEL_ARGS} {INIT_ARG}\n"));
+        // ร3 step 3: and with Phai's initramfs in place of mkinitfs's, beside them both
+        s.push_str(&format!("LABEL phai-initramfs\n  MENU LABEL {n} {version} (phai-init, Phai initramfs)\n  LINUX /vmlinuz-lts\n  INITRD /amd-ucode.img,/intel-ucode.img{PHAI_INITRAMFS}\n  APPEND {KERNEL_ARGS} {INIT_ARG}\n"));
     }
     s
 }
+
+/// Phai's initramfs on the boot partition (phai-initramfs, ร3 step 3), beside mkinitfs's.
+pub const PHAI_INITRAMFS: &str = ",/initramfs-phai";
 
 /// The kernel argument that makes phai-init PID 1 (ร3).
 pub const INIT_ARG: &str = "init=/usr/local/bin/phai-init";
@@ -308,6 +313,11 @@ pub fn steps_for(arch: Arch, edition: Edition, a: &Answers, version: &str, world
         ("Installing the system from the CD", Step::Run(apk.iter().map(|x| x.to_string()).collect())),
         ("Copying Phai's own files and settings", Step::Copy(edition.copies())),
     ];
+    if edition == Edition::Server {
+        // ร3 step 3: Phai's initramfs beside mkinitfs's (its boot entry is not the default); a
+        // failure here leaves the other entries, so the install goes on
+        s.push(("Making Phai's initramfs", run(&["sh", "-c", &format!("chroot {t} /usr/local/bin/phai-initramfs build || echo 'phai-initramfs: not made; the other boot entries are unchanged'")])));
+    }
     if let Some(u) = &a.user {
         // after the copy: /etc/skel (Phai's look for programs) goes into the new home
         s.push(("Making the person's own account", run(&["chroot", t, "adduser", "-D", "-g", &u.full_name, "-s", "/bin/sh", &u.name])));
@@ -369,6 +379,9 @@ mod tests {
         assert!(fstab(Edition::Server).contains("LABEL=PHAI-BOOT\t/boot\tvfat"));
         let e = extlinux_conf("0.1.0", Edition::Server);
         assert!(e.contains("LINUX /vmlinuz-lts") && e.contains("APPEND root=LABEL=phai-root") && e.contains("Phai Server 0.1.0"));
+        // three entries on the Server: OpenRC (the default), phai-init, phai-init with Phai's initramfs
+        assert!(e.contains("DEFAULT phai\n") && e.contains("LABEL phai-init\n") && e.contains("INITRD /amd-ucode.img,/intel-ucode.img,/initramfs-phai\n"));
+        assert!(!extlinux_conf("0.1.0", Edition::Desktop).contains("initramfs-phai"));
         let g = grub_cfg("0.1.0", Arch::X86_64, Edition::Server);
         assert!(g.contains("linux /vmlinuz-lts root=LABEL=phai-root") && g.contains("initrd /amd-ucode.img /intel-ucode.img /initramfs-lts"));
         assert!(BOOT_LABEL.len() <= 11, "a FAT label holds 11 characters");

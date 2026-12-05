@@ -37,9 +37,13 @@ fn opt<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
 }
 
 fn build(args: &[String]) -> Result<(), String> {
-    let version = match opt(args, "--kernel") {
-        Some(v) => v.to_string(),
-        None => std::fs::read_to_string("/proc/sys/kernel/osrelease").map_err(|e| format!("the kernel's version: {e}"))?.trim().to_string(),
+    // the kernel given; else the only one in /lib/modules (the installer runs this in a chroot,
+    // where /proc is the CD's); else the running one
+    let installed: Vec<String> = std::fs::read_dir("/lib/modules").map(|d| d.flatten().filter(|e| e.path().join("modules.dep").exists()).map(|e| e.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default();
+    let version = match (opt(args, "--kernel"), installed.as_slice()) {
+        (Some(v), _) => v.to_string(),
+        (None, [only]) => only.clone(),
+        (None, _) => std::fs::read_to_string("/proc/sys/kernel/osrelease").map_err(|e| format!("the kernel's version: {e}"))?.trim().to_string(),
     };
     let out = opt(args, "--out").unwrap_or("/boot/initramfs-phai").to_string();
     let base = format!("/lib/modules/{version}");

@@ -261,6 +261,14 @@ fn uefi_boot(disk: &str, boot: &str, description: &str, cmdline: &str, direct: b
                 Ok(n2) => println!("  Boot{n2:04X} \"{d2}\""),
                 Err(e) => println!("  (no phai-init entry: {e})"),
             }
+            // and with Phai's initramfs (ร3 step 3), last too
+            let d3 = format!("{description} (phai-init, Phai initramfs)");
+            let c3 = c2.replace("\\initramfs-lts", "\\initramfs-phai");
+            let opt3 = efi::load_option(&d3, &p, "\\vmlinuz-lts", &c3);
+            match efi::add_entry(&d3, &opt3, false) {
+                Ok(n3) => println!("  Boot{n3:04X} \"{d3}\""),
+                Err(e) => println!("  (no Phai initramfs entry: {e})"),
+            }
         }
         return Ok(());
     }
