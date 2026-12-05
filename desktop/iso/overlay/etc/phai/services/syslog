@@ -1,0 +1,2 @@
+# BusyBox syslogd, in the foreground (OpenRC: SYSLOGD_OPTS="-t")
+run = /sbin/syslogd -n -t

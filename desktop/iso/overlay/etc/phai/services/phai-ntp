@@ -1,0 +1,2 @@
+# Phai's clock (ร1)
+run = /usr/local/bin/phai-ntp run
