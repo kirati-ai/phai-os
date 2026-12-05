@@ -565,6 +565,47 @@ pub struct When {
     pub year_be: i64,
 }
 
+/// A size as people read it: 820 KB, 1.2 MB, 3.4 GB.
+pub fn size_words(bytes: u64) -> String {
+    const K: f64 = 1024.0;
+    let b = bytes as f64;
+    if b < K * K {
+        format!("{} KB", ((b / K).round() as u64).max(1))
+    } else if b < K * K * K {
+        format!("{:.1} MB", b / K / K)
+    } else {
+        format!("{:.1} GB", b / K / K / K)
+    }
+}
+
+/// A day in Thai with the Buddhist year: 5 ธ.ค. 2569.
+pub fn day_words(unix: i64) -> String {
+    let w = When::from_unix(unix);
+    format!("{} {} {}", w.day, MONTHS_SHORT[w.month], w.year_be)
+}
+
+/// The second line of a program on แผงควบคุม's programs page, as Windows' Installed apps has
+/// it: the version, who makes it, the day and the size, whichever are known.
+pub fn program_line(kind: &str, version: &str, maker: &str, day: Option<i64>, size: Option<u64>) -> String {
+    let mut v: Vec<String> = Vec::new();
+    if !version.is_empty() {
+        v.push(format!("รุ่น {version}"));
+    }
+    if !maker.is_empty() {
+        v.push(maker.to_string());
+    }
+    if let Some(d) = day.filter(|&d| d > 0) {
+        v.push(day_words(d));
+    }
+    if let Some(n) = size.filter(|&n| n > 0) {
+        v.push(size_words(n));
+    }
+    if !kind.is_empty() {
+        v.insert(0, kind.to_string());
+    }
+    v.join(" · ")
+}
+
 /// A screenshot's file name: ภาพหน้าจอ and the time, in the Thai year (Buddhist Era).
 pub fn shot_name(unix: i64) -> String {
     let w = When::from_unix(unix);
@@ -2676,5 +2717,18 @@ mod tests {
         // a few windows get their full width, many share the room
         assert_eq!(tabs(1920, 3)[0].w, TAB_MAX);
         assert!(tabs(1280, 10).len() == 10 && tabs(1280, 10)[0].w < TAB_MAX);
+    }
+
+    #[test]
+    fn a_programs_line_reads_as_windows_installed_apps() {
+        assert_eq!(size_words(300), "1 KB");
+        assert_eq!(size_words(820 * 1024), "820 KB");
+        assert_eq!(size_words(1_258_291), "1.2 MB");
+        assert_eq!(size_words(3_650_722_202), "3.4 GB");
+        // 2026-12-05 12:00 in Thailand
+        assert_eq!(day_words(1_796_446_800), "5 ธ.ค. 2569");
+        assert_eq!(program_line("", "1.21.0", "codeberg.org", Some(1_796_446_800), Some(1_258_291)), "รุ่น 1.21.0 · codeberg.org · 5 ธ.ค. 2569 · 1.2 MB");
+        assert_eq!(program_line("โปรแกรม Windows", "", "", Some(0), None), "โปรแกรม Windows");
+        assert_eq!(program_line("", "", "", None, None), "");
     }
 }

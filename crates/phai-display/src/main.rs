@@ -1336,10 +1336,34 @@ mod desk {
                 }
                 _ => {}
             }
+            // each program's version, maker, day and size, as Windows' Installed apps shows them
+            // (the owner showed it); read only while the programs page shows
+            let packages = if page == 4 { phai_sys::packages::parse_installed(&std::fs::read_to_string("/lib/apk/db/installed").unwrap_or_default()) } else { vec![] };
+            let home = self.person.as_ref().map(|a| a.home.clone()).unwrap_or_else(|| "/root".into());
             let programs = shell::apps()
                 .iter()
                 .filter(|a| !matches!(a.cmd, "logout" | "lock" | "setup" | "about"))
-                .map(|a| (a.cmd.to_string(), a.th.to_string(), if a.cmd.starts_with("phai-win run ") { "โปรแกรม Windows · ถอนได้".to_string() } else { format!("{} · โปรแกรมของไผ่", a.en) }, a.icon.to_string()))
+                .map(|a| {
+                    let more = if page != 4 {
+                        String::new()
+                    } else if let Some(id) = a.cmd.strip_prefix("phai-win run ") {
+                        // installed when its menu file was written
+                        let day = std::fs::metadata(format!("{home}/.local/share/phai-win/apps/{id}.app")).ok().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64);
+                        format!("{} · ถอนได้", shell::program_line("โปรแกรม Windows", "", "", day, None))
+                    } else {
+                        let first = a.cmd.split_whitespace().next().unwrap_or("");
+                        let path = ["/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin"].iter().map(|d| format!("{d}/{first}")).find(|p| std::path::Path::new(p).exists());
+                        let meta = path.as_ref().and_then(|p| std::fs::metadata(p).ok());
+                        let installed = meta.as_ref().and_then(|m| m.created().or_else(|_| m.modified()).ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64);
+                        match path.as_deref().and_then(|p| phai_sys::packages::owner(&packages, p)) {
+                            Some(k) => shell::program_line("", k.upstream_version(), &k.maker(), installed.or(Some(k.built)), Some(k.size)),
+                            // Phai's own: in /usr/local/bin from the CD, or a window of phai-display itself
+                            None if path.as_deref().is_none_or(|p| p.starts_with("/usr/local/bin/")) => shell::program_line("", env!("CARGO_PKG_VERSION"), "ไผ่", installed, meta.map(|m| m.len())),
+                            None => shell::program_line("", "", "", installed, meta.map(|m| m.len())),
+                        }
+                    };
+                    (a.cmd.to_string(), a.th.to_string(), more, a.icon.to_string())
+                })
                 .collect();
             self.cp_view = View {
                 page,
