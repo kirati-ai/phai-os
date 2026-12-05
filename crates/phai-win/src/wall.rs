@@ -94,6 +94,9 @@ pub fn rules(home: &str, boxdir: &str, user_dirs: &[String], runtime: Option<&st
         add(rt.into(), Access::All);
     }
     add(boxdir.into(), Access::All);
+    // the box's own /tmp (crate's `ns`): mounted over /tmp, a path in it climbs to the mount
+    // point, not through the box, so the box's rule does not reach it; its own rule does
+    add(format!("{boxdir}/tmp"), Access::All);
     r
 }
 

@@ -12,6 +12,8 @@ mod install;
 mod install_ui;
 #[cfg(unix)]
 mod landlock;
+#[cfg(unix)]
+mod ns;
 
 use install::{Choice, Install};
 use std::process::ExitCode;
@@ -220,6 +222,8 @@ mod sys {
     struct Boxed {
         dir: PathBuf,
         wall: Option<crate::landlock::Wall>,
+        /// The box's own /tmp (crate::ns), entered before the wall goes up.
+        tmp: Option<std::sync::Arc<crate::ns::OwnTmp>>,
     }
 
     impl Boxed {
@@ -230,6 +234,8 @@ mod sys {
             if dirs.is_empty() {
                 dirs = phai_win::wall::DEFAULT_USER_DIRS.iter().map(|d| format!("{h}/{d}")).collect();
             }
+            // the box's own /tmp first: the wall has a rule on it, so it must be there
+            let tmp = crate::ns::OwnTmp::new(&dir).map(std::sync::Arc::new);
             let runtime = std::env::var("XDG_RUNTIME_DIR").ok();
             let rules = phai_win::wall::rules(&h, &dir.to_string_lossy(), &dirs, runtime.as_deref());
             let wall = match crate::landlock::Wall::new(&rules) {
@@ -240,7 +246,7 @@ mod sys {
                     None
                 }
             };
-            Boxed { dir, wall }
+            Boxed { dir, wall, tmp }
         }
 
         fn prefix(&self) -> PathBuf {
@@ -251,6 +257,18 @@ mod sys {
         fn cmd(&self, program: &str) -> Command {
             let mut c = Command::new(program);
             c.envs(WINE_ENV).env("WINEPREFIX", self.prefix()).env("XDG_DATA_HOME", self.dir.join("data")).env_remove("DISPLAY");
+            // first the box's own /tmp (mounting is no longer allowed once the wall is up); a
+            // kernel without user namespaces leaves the shared /tmp, and the program still runs
+            if let Some(t) = &self.tmp {
+                let t = t.clone();
+                // SAFETY: OwnTmp::enter makes system calls on bytes made before the fork
+                unsafe {
+                    c.pre_exec(move || {
+                        let _ = t.enter();
+                        Ok(())
+                    });
+                }
+            }
             if let Some(w) = &self.wall {
                 w.put_on(&mut c);
             }
@@ -446,6 +464,7 @@ mod sys {
             Some(w) => eprintln!("phai-win: box {id} behind Landlock ABI {}", w.abi),
             None => eprintln!("phai-win: box {id} with no wall (see setup.log)"),
         }
+        eprintln!("phai-win: its /tmp is {}", if b.tmp.is_some() { "the box's own (tmp/)" } else { "the shared one" });
         let (prog, args) = cmd.split_first().ok_or("inside ID COMMAND...")?;
         let e = b.cmd(prog).args(args).exec();
         Err(format!("{prog}: {e}"))
@@ -473,7 +492,10 @@ mod sys {
             .ok_or_else(|| format!("no program or box {id}"))?;
         let boxdir = home().join(BOXES).join(&app.boxed);
         let prefix = boxdir.join("wine").to_string_lossy().into_owned();
-        let _ = Command::new("wineserver").arg("-k").env("WINEPREFIX", &prefix).status();
+        // the box's wineserver ends (its socket is in the box's own /tmp: asked from inside)
+        if boxdir.is_dir() {
+            let _ = Boxed::open(boxdir.clone()).cmd("wineserver").arg("-k").status();
+        }
         for a in all_apps().into_iter().filter(|a| a.boxed == app.boxed) {
             let _ = std::fs::remove_file(home().join(APPS).join(format!("{}.app", a.id)));
             // an icon Wine wrote outside the box (boxes made before they kept their own)

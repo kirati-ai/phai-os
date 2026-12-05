@@ -138,6 +138,7 @@ fn the_wall_keeps_boxes_apart() {
     assert_eq!(allowed(&r, "/home/tester/.config/user-dirs.dirs"), Some(Access::Read));
     assert_eq!(allowed(&r, "/home/tester/.config/phai/settings"), None);
     assert_eq!(allowed(&r, "/run/user/1000/wayland-0"), Some(Access::All));
+    assert!(r.iter().any(|x| x.path == format!("{boxes}/7-zip/tmp") && x.access == Access::All), "its own /tmp has a rule of its own");
 }
 
 #[test]
