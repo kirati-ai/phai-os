@@ -663,6 +663,9 @@ pub struct Look {
     pub layouts: HashMap<(String, u32, bool), (Vec<Placed>, f32)>,
     /// Thai words, for line breaks in text boxes (made when first wanted).
     pub words: Option<phai_font::shape::Words>,
+    /// Physical pixels per logical unit (the Canvas's scale): text is shaped and drawn at
+    /// `size x scale`, icons are drawn at `px x scale`.
+    pub scale: f32,
 }
 
 impl Look {
@@ -670,7 +673,7 @@ impl Look {
     /// again from their bytes), icons, wallpaper and glass; caches of its own.
     pub fn worker(&self) -> Look {
         let again = |v: &[Font]| v.iter().filter_map(|f| Font::parse(f.data().to_vec()).ok()).collect();
-        Look { regular: again(&self.regular), bold: again(&self.bold), cache: Default::default(), cache_bold: Default::default(), icons: self.icons.clone(), wallpaper: self.wallpaper.clone(), frosted: self.frosted.clone(), apps: self.apps.clone(), layouts: Default::default(), words: None }
+        Look { regular: again(&self.regular), bold: again(&self.bold), cache: Default::default(), cache_bold: Default::default(), icons: self.icons.clone(), wallpaper: self.wallpaper.clone(), frosted: self.frosted.clone(), apps: self.apps.clone(), layouts: Default::default(), words: None, scale: self.scale }
     }
 }
 
@@ -693,8 +696,8 @@ pub fn draw_bands(c: &mut Canvas, look: &mut Look, workers: &mut Vec<(Look, Canv
     let parts = bands(clip, workers.len() + 1);
     std::thread::scope(|scope| {
         for ((wl, wc), band) in workers.iter_mut().zip(parts.iter().skip(1)) {
-            if (wc.w, wc.h) != (c.w, c.h) {
-                *wc = Canvas::new(c.w, c.h);
+            if (wc.w, wc.h, wc.scale) != (c.w, c.h, c.scale) {
+                *wc = Canvas::scaled(c.w, c.h, c.scale);
             }
             wc.clip = *band;
             // a new screen size made a new wallpaper
@@ -931,12 +934,19 @@ impl Look {
         &self.layouts[&key]
     }
 
+    /// A line's width in logical units.
     pub fn width(&mut self, s: &str, size: f32, bold: bool) -> f32 {
-        self.shaped(s, size, bold).1
+        let sc = self.scale;
+        self.shaped(s, size * sc, bold).1 / sc
     }
 }
 
 fn text(c: &mut Canvas, look: &mut Look, s: &str, size: f32, x: i32, y: i32, color: (u8, u8, u8), bold: bool) -> f32 {
+    // shaped and drawn at the physical size, from the physical point of (x, y): every glyph's
+    // stems on the screen's own pixels (the owner: "font ต่างๆ ชัดเจนที่สุด")
+    let sc = look.scale;
+    let size = size * sc;
+    let (x, y) = c.phys_at(x, y);
     let (glyphs, w) = look.shaped(s, size, bold).clone();
     let Look { regular, bold: heavy, cache, cache_bold, .. } = look;
     let (fonts, cache): (Vec<&Font>, &mut Cache) = if bold { (heavy.iter().collect(), cache_bold) } else { (regular.iter().collect(), cache) };
@@ -949,12 +959,12 @@ fn text(c: &mut Canvas, look: &mut Look, s: &str, size: f32, x: i32, y: i32, col
         let (b, xi) = cache.glyph(&fonts, g, size);
         if dark {
             let thin: Vec<u8> = b.cov.iter().map(|&a| THIN[a as usize]).collect();
-            c.mask(&thin, b.w, b.h, x + xi + b.left, y - gy + b.top, color);
+            c.mask_px(&thin, b.w, b.h, x + xi + b.left, y - gy + b.top, color);
         } else {
-            c.mask(&b.cov, b.w, b.h, x + xi + b.left, y - gy + b.top, color);
+            c.mask_px(&b.cov, b.w, b.h, x + xi + b.left, y - gy + b.top, color);
         }
     }
-    w
+    w / sc
 }
 
 /// Coverage thinned for dark words on a light ground: about `255 * (a / 255) ^ 1.25`, worked out
@@ -1004,6 +1014,8 @@ fn fit(look: &mut Look, s: &str, size: f32, bold: bool, max: f32) -> String {
 /// A program's colour icon at `px` with its top-left at (x, y), and a soft shadow (or an emerald
 /// glow when `lit`). False when there is no colour icon of that name.
 fn app_icon(c: &mut Canvas, look: &mut Look, name: &str, px: i32, x: i32, y: i32, lit: bool) -> bool {
+    // drawn at its physical size, kept by that size
+    let px = (px as f32 * look.scale).round() as i32;
     let key = (name.to_string(), px);
     if !look.apps.contains_key(&key) {
         match crate::app_icon(name, px as usize) {
@@ -1071,7 +1083,7 @@ fn capsule(c: &mut Canvas, look: &Look, r: Rect, lit: f32) {
 /// Draws the whole scene (inside the canvas's clip).
 pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
     SWELL.with(|m| *m.borrow_mut() = s.springs.map(|sp| sp.all.iter().map(|(k, v)| (k.clone(), v.pos)).collect()).unwrap_or_default());
-    let (w, h) = (c.w as i32, c.h as i32);
+    let (w, h) = (c.logical().w, c.logical().h);
     let wallpaper = look.wallpaper.clone();
     c.copy_from(&wallpaper);
     if let Some(l) = s.login {
@@ -1089,13 +1101,13 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
             // the program's own frame: a shadow and its picture, nothing stacked on it
             c.shadow(win.rect, FRAME_R, 22.0, 8, if win.active { 0.55 } else { 0.38 });
             if let Some((px, pw, src)) = win.pic {
-                c.picture(px, pw, src, win.rect.x, win.rect.y, 0.0);
+                c.picture_logical(px, pw, src, win.rect.x, win.rect.y, 0.0);
                 for &(epx, ew, eh, ex, ey, popup) in &win.extras {
                     let r = Rect::new(ex, ey, ew as i32, eh as i32);
                     if popup {
                         c.shadow(r, 6.0, 14.0, 4, 0.45);
                     }
-                    c.picture(epx, ew, Rect::new(0, 0, ew as i32, eh as i32), ex, ey, 0.0);
+                    c.picture_logical(epx, ew, Rect::new(0, 0, ew as i32, eh as i32), ex, ey, 0.0);
                 }
             }
             continue;
@@ -1147,13 +1159,13 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
         }
         match win.pic {
             Some((px, pw, src)) => {
-                c.picture(px, pw, src, win.rect.x, win.rect.y, FRAME_R);
+                c.picture_logical(px, pw, src, win.rect.x, win.rect.y, FRAME_R);
                 for &(epx, ew, eh, ex, ey, popup) in &win.extras {
                     let r = Rect::new(ex, ey, ew as i32, eh as i32);
                     if popup {
                         c.shadow(r, 6.0, 14.0, 4, 0.45);
                     }
-                    c.picture(epx, ew, Rect::new(0, 0, ew as i32, eh as i32), ex, ey, 0.0);
+                    c.picture_logical(epx, ew, Rect::new(0, 0, ew as i32, eh as i32), ex, ey, 0.0);
                 }
             }
             None if win.setup.is_some() => draw_setup(c, look, win.rect, win.setup.unwrap_or(&Setup::default())),
@@ -2202,7 +2214,7 @@ pub fn icon_step(px: i32, up: bool) -> i32 {
 }
 
 fn draw_desk_icons(c: &mut Canvas, look: &mut Look, live: bool, pointer: (i32, i32), base: i32, springs: Option<&crate::spring::Springs>) {
-    for (r, i) in desk_icons(c.w as i32, live, base) {
+    for (r, i) in desk_icons(c.logical().w, live, base) {
         let over = r.contains(pointer.0, pointer.1);
         // the water drop: up to 18 % bigger under the pointer, springing
         let k = springs.map(|s| s.get(&format!("desk{i}"))).unwrap_or(0.0);
@@ -2454,7 +2466,7 @@ pub fn ctx_layout(at: (i32, i32), rows: usize, w: i32, h: i32) -> (Rect, Vec<Rec
 }
 
 fn draw_ctx(c: &mut Canvas, look: &mut Look, rows: &[(String, &'static str, bool)], at: (i32, i32), pointer: (i32, i32)) {
-    let (r, places) = ctx_layout(at, rows.len(), c.w as i32, c.h as i32);
+    let (r, places) = ctx_layout(at, rows.len(), c.logical().w, c.logical().h);
     c.shadow(r, 10.0, 18.0, 6, 0.5);
     c.glass(r, 10.0, &look.frosted, 0.5, 0.1);
     c.round(Rect::new(r.x + 1, r.y + 1, r.w - 2, r.h - 2), 9.0, |_, _, _| rgba(6, 20, 13, 215));
@@ -2477,8 +2489,10 @@ pub fn draw_cursor(c: &mut Canvas, cur: Option<&crate::cursor::Cursor>, x: i32, 
         pointer(c, x, y);
         return;
     };
+    // the cursor's picture is at the physical size (drawn at 24 x scale), its hotspot in its pixels
+    let (x, y) = c.phys_at(x, y);
     let (ox, oy) = (x - cur.hot.0, y - cur.hot.1);
-    let v = c.visible(Rect::new(ox, oy, cur.w as i32 + 2, cur.h as i32 + 3));
+    let v = c.visible_px(Rect::new(ox, oy, cur.w as i32 + 2, cur.h as i32 + 3));
     // the shadow: the cursor's own shape, dark, a little lower
     for py in v.y..v.bottom() {
         for px in v.x..v.right() {

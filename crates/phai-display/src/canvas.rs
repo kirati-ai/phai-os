@@ -113,30 +113,87 @@ pub fn round_rect_distance(r: &Rect, radius: f32, px: f32, py: f32) -> f32 {
     outside + qx.max(qy).min(0.0) - radius
 }
 
+/// The screen's pixels. `w`, `h` and `px` are the screen's own pixels; everything drawn is given in
+/// logical units, `scale` physical pixels each (desktop/docs/scaling.md: 1, 1.25, 1.5, 2), and is
+/// drawn at the physical size, never drawn small and enlarged (the owner, 2026-12-05: "font ต่างๆ
+/// ชัดเจนที่สุด"). `clip` is logical too. At scale 1 the two are the same.
 pub struct Canvas {
     pub w: usize,
     pub h: usize,
     pub px: Vec<u32>,
     pub clip: Rect,
+    pub scale: f32,
 }
 
 impl Canvas {
     pub fn new(w: usize, h: usize) -> Canvas {
-        Canvas { w, h, px: vec![0; w * h], clip: Rect::new(0, 0, w as i32, h as i32) }
+        Canvas { w, h, px: vec![0; w * h], clip: Rect::new(0, 0, w as i32, h as i32), scale: 1.0 }
+    }
+
+    /// A canvas of `w` x `h` physical pixels at `scale`; its clip the whole screen.
+    pub fn scaled(w: usize, h: usize, scale: f32) -> Canvas {
+        let mut c = Canvas::new(w, h);
+        c.scale = scale;
+        c.clip = c.logical();
+        c
+    }
+
+    /// The whole screen in logical units.
+    pub fn logical(&self) -> Rect {
+        Rect::new(0, 0, (self.w as f32 / self.scale).round() as i32, (self.h as f32 / self.scale).round() as i32)
+    }
+
+    /// A logical rectangle in physical pixels: each edge rounded to the nearest pixel, so that
+    /// rectangles side by side meet with neither a gap nor an overlap.
+    pub fn phys(&self, r: Rect) -> Rect {
+        if self.scale == 1.0 {
+            return r;
+        }
+        let s = self.scale;
+        let (x0, y0) = ((r.x as f32 * s).round() as i32, (r.y as f32 * s).round() as i32);
+        let (x1, y1) = ((r.right() as f32 * s).round() as i32, (r.bottom() as f32 * s).round() as i32);
+        Rect::new(x0, y0, x1 - x0, y1 - y0)
+    }
+
+    /// A logical point in physical pixels.
+    pub fn phys_at(&self, x: i32, y: i32) -> (i32, i32) {
+        if self.scale == 1.0 {
+            return (x, y);
+        }
+        ((x as f32 * self.scale).round() as i32, (y as f32 * self.scale).round() as i32)
+    }
+
+    /// The physical pixels that may be drawn.
+    fn phys_clip(&self) -> Rect {
+        self.phys(self.clip).intersect(&self.full())
+    }
+
+    /// A physical pixel as the logical point a paint closure is given, and a physical distance
+    /// as a logical one.
+    fn to_logical(&self, x: i32, y: i32, d: f32) -> (i32, i32, f32) {
+        if self.scale == 1.0 {
+            return (x, y, d);
+        }
+        ((x as f32 / self.scale).floor() as i32, (y as f32 / self.scale).floor() as i32, d / self.scale)
     }
 
     pub fn full(&self) -> Rect {
         Rect::new(0, 0, self.w as i32, self.h as i32)
     }
 
-    /// The part of `r` that may be drawn.
+    /// The part of `r` (logical) that may be drawn, in physical pixels.
     pub fn visible(&self, r: Rect) -> Rect {
-        r.intersect(&self.clip).intersect(&self.full())
+        self.phys(r).intersect(&self.phys_clip())
+    }
+
+    /// The part of `r` (physical) that may be drawn.
+    pub fn visible_px(&self, r: Rect) -> Rect {
+        r.intersect(&self.phys_clip())
     }
 
     /// Copies `src` (a picture of the same size) inside the clip.
     pub fn copy_from(&mut self, src: &[u32]) {
-        let c = self.visible(self.clip);
+        let c = self.phys_clip();
         for y in c.y..c.bottom() {
             let a = y as usize * self.w + c.x as usize;
             self.px[a..a + c.w as usize].copy_from_slice(&src[a..a + c.w as usize]);
@@ -156,6 +213,7 @@ impl Canvas {
     /// A rounded rectangle painted by `paint(x, y)` (premultiplied), its edge smoothed.
     pub fn round(&mut self, r: Rect, radius: f32, mut paint: impl FnMut(i32, i32, f32) -> u32) {
         let c = self.visible(r);
+        let (r, radius) = (self.phys(r), radius * self.scale);
         let inner = radius.ceil() as i32 + 1;
         for y in c.y..c.bottom() {
             let near_y = y < r.y + inner || y >= r.bottom() - inner;
@@ -170,7 +228,8 @@ impl Canvas {
                 if cov <= 0.0 {
                     continue;
                 }
-                let col = paint(x, y, d);
+                let (lx, ly, ld) = self.to_logical(x, y, d);
+                let col = paint(lx, ly, ld);
                 let i = y as usize * self.w + x as usize;
                 self.px[i] = over(self.px[i], if cov < 1.0 { scale(col, cov) } else { col });
             }
@@ -179,9 +238,10 @@ impl Canvas {
 
     /// A soft shadow around a rounded rectangle, `spread` pixels wide, dropped by `dy`.
     pub fn shadow(&mut self, r: Rect, radius: f32, spread: f32, dy: i32, strength: f32) {
+        let rr = self.phys(Rect::new(r.x, r.y + dy, r.w, r.h));
+        let (radius, spread) = (radius * self.scale, spread * self.scale);
         let s = spread.ceil() as i32;
-        let rr = Rect::new(r.x, r.y + dy, r.w, r.h);
-        let area = self.visible(rr.grow(s));
+        let area = self.visible_px(rr.grow(s));
         let inner = radius as i32 + 2;
         for y in area.y..area.bottom() {
             let mid = y >= rr.y + inner && y < rr.bottom() - inner;
@@ -205,14 +265,53 @@ impl Canvas {
 
     /// A client's picture (premultiplied ARGB, `pw` wide): its part `src` drawn at (dx, dy), the
     /// lower corners rounded by `radius`.
+    /// The picture keeps its own pixels: (dx, dy) is logical, the picture physical (a program's
+    /// buffer drawn at the screen's scale, an icon drawn at its physical size).
     pub fn picture(&mut self, pic: &[u32], pw: usize, src: Rect, dx: i32, dy: i32, radius: f32) {
+        let (dx, dy) = self.phys_at(dx, dy);
+        let radius = radius * self.scale;
         let dst = Rect::new(dx, dy, src.w, src.h);
-        let c = self.visible(dst);
+        let c = self.visible_px(dst);
         for y in c.y..c.bottom() {
             let sy = (y - dy + src.y) as usize;
             let corner_row = y >= dst.bottom() - radius as i32 - 1;
             for x in c.x..c.right() {
                 let sx = (x - dx + src.x) as usize;
+                let Some(&p) = pic.get(sy * pw + sx) else { continue };
+                let mut p = p;
+                if corner_row && (x < dst.x + radius as i32 + 1 || x >= dst.right() - radius as i32 - 1) {
+                    let d = round_rect_distance(&Rect::new(dst.x, dst.y - 40, dst.w, dst.h + 40), radius, x as f32 + 0.5, y as f32 + 0.5);
+                    let cov = (0.5 - d).clamp(0.0, 1.0);
+                    if cov <= 0.0 {
+                        continue;
+                    }
+                    p = scale(p, cov);
+                }
+                let i = y as usize * self.w + x as usize;
+                self.px[i] = over(self.px[i], p);
+            }
+        }
+    }
+
+    /// A program's picture made for scale 1 (it has not been told the screen's scale): its part
+    /// `src` fills the logical rectangle of that size at (dx, dy), each physical pixel from the
+    /// nearest of the picture's, the lower corners rounded by `radius`. At scale 1 it is
+    /// [`Canvas::picture`].
+    pub fn picture_logical(&mut self, pic: &[u32], pw: usize, src: Rect, dx: i32, dy: i32, radius: f32) {
+        if self.scale == 1.0 {
+            return self.picture(pic, pw, src, dx, dy, radius);
+        }
+        let dst = self.phys(Rect::new(dx, dy, src.w, src.h));
+        let c = self.visible_px(dst);
+        let radius = radius * self.scale;
+        if dst.w <= 0 || dst.h <= 0 {
+            return;
+        }
+        for y in c.y..c.bottom() {
+            let sy = src.y as usize + ((y - dst.y) as usize * src.h as usize / dst.h as usize).min(src.h as usize - 1);
+            let corner_row = y >= dst.bottom() - radius as i32 - 1;
+            for x in c.x..c.right() {
+                let sx = src.x as usize + ((x - dst.x) as usize * src.w as usize / dst.w as usize).min(src.w as usize - 1);
                 let Some(&p) = pic.get(sy * pw + sx) else { continue };
                 let mut p = p;
                 if corner_row && (x < dst.x + radius as i32 + 1 || x >= dst.right() - radius as i32 - 1) {
@@ -248,7 +347,8 @@ impl Canvas {
         if rgba.len() < w * h * 4 {
             return;
         }
-        let c = self.visible(Rect::new(x, y, w as i32, h as i32));
+        let (x, y) = self.phys_at(x, y);
+        let c = self.visible_px(Rect::new(x, y, w as i32, h as i32));
         for yy in c.y..c.bottom() {
             let src = (yy - y) as usize * w;
             let dst = yy as usize * self.w;
@@ -274,6 +374,7 @@ impl Canvas {
             return;
         }
         let c = self.visible(dst);
+        let dst = self.phys(dst);
         let a = alpha.min(1.0);
         if dst.w as usize == pw && dst.h as usize == ph && pic.len() >= pw * ph {
             // at its own size (a window fading where it stands): row by row, no sampling
@@ -309,6 +410,7 @@ impl Canvas {
         if pw == 0 || ph == 0 || t >= 1.0 {
             return;
         }
+        let (from, to) = (self.phys(from), self.phys(to));
         // a tile above the window (a desktop icon, a menu row): the same pour, upward
         let up = to.y + to.h / 2 < from.y + from.h / 2;
         let smooth = |x: f32| x * x * (3.0 - 2.0 * x);
@@ -323,7 +425,7 @@ impl Canvas {
         let alpha = if t > 0.85 { (1.0 - t) / 0.15 } else { 1.0 };
         let (y0, y1) = if up { (to.y, from.bottom()) } else { (from.y, to.bottom()) };
         let area = Rect::new(from.x.min(to.x), y0, from.right().max(to.right()) - from.x.min(to.x), y1 - y0);
-        let c = self.visible(area);
+        let c = self.visible_px(area);
         for y in c.y..c.bottom() {
             // p runs from the window's far edge toward the tile
             let p = if up { (from.bottom() - 1 - y) as f32 / total } else { (y - from.y) as f32 / total };
@@ -357,6 +459,7 @@ impl Canvas {
     /// The pixels of `r` as they are now, the corners outside a rounded rect of `radius` made
     /// clear: a window's picture, taken from the screen, for its animation.
     pub fn snapshot(&self, r: Rect, radius: f32) -> (Vec<u32>, usize, usize) {
+        let (r, radius) = (self.phys(r), radius * self.scale);
         let c = self.full().intersect(&r);
         let (w, h) = (c.w.max(0) as usize, c.h.max(0) as usize);
         let mut out = vec![0u32; w * h];
@@ -378,9 +481,11 @@ impl Canvas {
     /// darkened toward green-black, lit along the upper rim, `glow` of emerald inside.
     pub fn glass(&mut self, r: Rect, radius: f32, frosted: &[u32], dark: f32, glow: f32) {
         let w = self.w;
+        let c = self.visible(r);
+        let sc = self.scale;
+        let (r, radius) = (self.phys(r), radius * sc);
         let top = r.y as f32;
         let hgt = r.h.max(1) as f32;
-        let c = self.visible(r);
         let inner = radius.ceil() as i32 + 2;
         for y in c.y..c.bottom() {
             let t = (y as f32 + 0.5 - top) / hgt;
@@ -415,6 +520,8 @@ impl Canvas {
                         ch(16, r) | ch(8, g) | ch(0, b)
                     };
                     // the rim: a bright line at the top edge, a soft one at the sides, dark below
+                    // the rim's width in logical units, so it is as wide at every scale
+                    let d = if sc == 1.0 { d } else { d / sc };
                     if d > -1.6 {
                         let k = (1.0 - (d + 1.6) / 1.6).clamp(0.0, 1.0);
                         let rim = if t < 0.5 { 0.55 - t * 0.7 } else { 0.12 };
@@ -429,9 +536,16 @@ impl Canvas {
         }
     }
 
-    /// An alpha mask (icon) in `color` at (x, y).
+    /// An alpha mask (icon) in `color` with its top left at the logical point (x, y), at its own
+    /// (physical) size.
     pub fn mask(&mut self, alpha: &[u8], mw: usize, mh: usize, x: i32, y: i32, color: (u8, u8, u8)) {
-        let c = self.visible(Rect::new(x, y, mw as i32, mh as i32));
+        let (x, y) = self.phys_at(x, y);
+        self.mask_px(alpha, mw, mh, x, y, color);
+    }
+
+    /// The same, at the physical pixel (x, y) (a glyph placed by its physical offsets).
+    pub fn mask_px(&mut self, alpha: &[u8], mw: usize, mh: usize, x: i32, y: i32, color: (u8, u8, u8)) {
+        let c = self.visible_px(Rect::new(x, y, mw as i32, mh as i32));
         for py in c.y..c.bottom() {
             for px in c.x..c.right() {
                 let a = alpha[(py - y) as usize * mw + (px - x) as usize];
@@ -444,15 +558,17 @@ impl Canvas {
     }
 
     /// Text with its baseline at (x, y); the width drawn.
+    /// Drawn at `size x scale` (its glyphs at the physical size); the width is logical.
     pub fn text(&mut self, fonts: &[&Font], cache: &mut Cache, s: &str, size: f32, x: i32, y: i32, color: (u8, u8, u8)) -> f32 {
-        let (w, h, clip) = (self.w as i32, self.h as i32, self.clip);
+        let (w, h, clip, sc) = (self.w as i32, self.h as i32, self.phys_clip(), self.scale);
+        let (x, y) = self.phys_at(x, y);
         let px = &mut self.px;
-        draw(fonts, cache, s, size, x, y, |gx, gy, cov| {
+        draw(fonts, cache, s, size * sc, x, y, |gx, gy, cov| {
             if gx >= 0 && gy >= 0 && gx < w && gy < h && clip.contains(gx, gy) {
                 let i = gy as usize * w as usize + gx as usize;
                 px[i] = over(px[i], rgba(color.0, color.1, color.2, cov));
             }
-        })
+        }) / sc
     }
 }
 
@@ -540,5 +656,53 @@ mod speed_tests {
             }
             assert_eq!(fast.px, want.px, "alpha {alpha}");
         }
+    }
+}
+
+#[cfg(test)]
+mod scale_tests {
+    use super::*;
+
+    /// Rectangles side by side meet at every scale: no gap, no overlap.
+    #[test]
+    fn neighbours_meet_at_every_scale() {
+        for s in [1.0f32, 1.25, 1.5, 2.0] {
+            let c = Canvas::scaled(400, 300, s);
+            for x in 0..60 {
+                let (a, b) = (c.phys(Rect::new(x, 3, 7, 5)), c.phys(Rect::new(x + 7, 3, 9, 5)));
+                assert_eq!(a.right(), b.x, "scale {s} at {x}");
+            }
+        }
+    }
+
+    /// A fill covers scale x scale pixels for each unit; the logical screen is the physical one
+    /// divided.
+    #[test]
+    fn a_fill_covers_its_physical_pixels() {
+        let mut c = Canvas::scaled(40, 20, 2.0);
+        assert_eq!(c.logical(), Rect::new(0, 0, 20, 10));
+        c.fill(Rect::new(1, 1, 3, 2), 0xFF11_2233);
+        assert_eq!(c.px.iter().filter(|&&p| p == 0xFF11_2233).count(), 6 * 4);
+        assert_eq!(c.px[2 * 40 + 2], 0xFF11_2233);
+        assert_eq!(c.px[2 * 40 + 1], 0, "left of it");
+        // the clip is logical
+        c.clip = Rect::new(0, 0, 2, 10);
+        c.fill(Rect::new(0, 5, 10, 1), 0xFF44_5566);
+        assert_eq!(c.px.iter().filter(|&&p| p == 0xFF44_5566).count(), 4 * 2);
+    }
+
+    /// A paint closure hears logical places and distances, so a 1-unit border is 2 pixels wide at 2.
+    #[test]
+    fn round_paints_in_logical_units() {
+        let mut c = Canvas::scaled(80, 80, 2.0);
+        c.round(Rect::new(5, 5, 20, 20), 4.0, |x, y, d| {
+            assert!((5..25).contains(&x) && (5..25).contains(&y), "{x} {y}");
+            if d > -1.0 { 0xFFFF_FFFF } else { 0xFF00_0000 }
+        });
+        // the middle of the left edge: two white pixels, then black
+        let row = 30 * 80;
+        assert_eq!(c.px[row + 10] & 0xFF, 0xFF);
+        assert_eq!(c.px[row + 11] & 0xFF, 0xFF);
+        assert_eq!(c.px[row + 12] & 0xFF, 0);
     }
 }

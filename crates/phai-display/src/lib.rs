@@ -195,20 +195,30 @@ pub fn icon_mask(name: &str, px: usize) -> Option<(Vec<u8>, usize, usize)> {
 
 /// Phai's icons as masks: 24 px, the bamboo mark 32 px.
 pub fn icons() -> Icons {
+    icons_at(1.0)
+}
+
+/// The icons drawn at `scale` (physical pixels per logical one): "home-16" at 2 is 32 pixels
+/// drawn from the SVG, never 16 enlarged.
+pub fn icons_at(scale: f32) -> Icons {
     let mut m = Icons::new();
+    let mut put = |key: String, i: &phai_icon::Icon, px: u32| {
+        let p = (px as f32 * scale).round() as usize;
+        m.insert(key, (alpha(&phai_icon::draw::draw(i, p, p, (255, 255, 255))), p, p));
+    };
     for (name, svg) in ICONS {
         if let Ok(i) = phai_icon::read(svg, phai_icon::Kind::Icon) {
-            m.insert(name.into(), (alpha(&phai_icon::draw::draw(&i, 24, 24, (255, 255, 255))), 24, 24));
-            m.insert(format!("{name}-16"), (alpha(&phai_icon::draw::draw(&i, 16, 16, (255, 255, 255))), 16, 16));
-            m.insert(format!("{name}-32"), (alpha(&phai_icon::draw::draw(&i, 32, 32, (255, 255, 255))), 32, 32));
-            m.insert(format!("{name}-40"), (alpha(&phai_icon::draw::draw(&i, 40, 40, (255, 255, 255))), 40, 40));
+            put(name.into(), &i, 24);
+            put(format!("{name}-16"), &i, 16);
+            put(format!("{name}-32"), &i, 32);
+            put(format!("{name}-40"), &i, 40);
         }
     }
     if let Ok(i) = phai_icon::read(MARK, phai_icon::Kind::Mark) {
-        m.insert("mark".into(), (alpha(&phai_icon::draw::draw(&i, 32, 32, (255, 255, 255))), 32, 32));
-        m.insert("mark-40".into(), (alpha(&phai_icon::draw::draw(&i, 40, 40, (255, 255, 255))), 40, 40));
-        m.insert("mark-32".into(), (alpha(&phai_icon::draw::draw(&i, 32, 32, (255, 255, 255))), 32, 32));
-        m.insert("mark-18".into(), (alpha(&phai_icon::draw::draw(&i, 18, 18, (255, 255, 255))), 18, 18));
+        put("mark".into(), &i, 32);
+        put("mark-40".into(), &i, 40);
+        put("mark-32".into(), &i, 32);
+        put("mark-18".into(), &i, 18);
     }
     m
 }
@@ -223,9 +233,15 @@ pub fn wallpaper(w: usize, h: usize) -> (Vec<u32>, Vec<u32>) {
 }
 
 pub fn look(w: usize, h: usize) -> Look {
+    look_scaled(w, h, 1.0)
+}
+
+/// Everything to draw with, for a screen of `w` x `h` physical pixels shown at `scale`
+/// (desktop/docs/scaling.md): the wallpaper at the physical size, the icons drawn at it.
+pub fn look_scaled(w: usize, h: usize, scale: f32) -> Look {
     let f = |b: &[u8]| Font::parse(b.to_vec()).expect("a built-in font");
     let (wallpaper, frosted) = wallpaper(w, h);
-    Look { apps: Default::default(), regular: vec![f(NOTO), f(PLEX)], bold: vec![f(NOTO_BOLD), f(PLEX_BOLD)], cache: Default::default(), cache_bold: Default::default(), icons: icons(), wallpaper: wallpaper.into(), frosted: frosted.into(), layouts: Default::default(), words: None }
+    Look { apps: Default::default(), regular: vec![f(NOTO), f(PLEX)], bold: vec![f(NOTO_BOLD), f(PLEX_BOLD)], cache: Default::default(), cache_bold: Default::default(), icons: icons_at(scale), wallpaper: wallpaper.into(), frosted: frosted.into(), layouts: Default::default(), words: None, scale }
 }
 
 #[cfg(test)]

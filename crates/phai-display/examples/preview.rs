@@ -13,7 +13,11 @@ fn main() {
     let h: usize = a.get(3).and_then(|v| v.parse().ok()).unwrap_or(800);
     let with_menu = a.iter().any(|v| v == "menu");
     let t0 = std::time::Instant::now();
-    let mut look = phai_display::look(w, h);
+    // `scale=2` (or 1.25, 1.5): W x H are the screen's physical pixels, drawn at that scale
+    let sc: f32 = a.iter().find_map(|v| v.strip_prefix("scale=").and_then(|n| n.parse().ok())).unwrap_or(1.0);
+    let mut look = phai_display::look_scaled(w, h, sc);
+    // the screen in logical units, for placing windows
+    let (lw, lh) = ((w as f32 / sc).round() as i32, (h as f32 / sc).round() as i32);
     eprintln!("look ready in {:.0} ms", t0.elapsed().as_secs_f64() * 1000.0);
     // a program's picture: a gradient with rings, as weston-flower might draw
     let (pw, ph) = (420usize, 300usize);
@@ -126,7 +130,7 @@ fn main() {
     if server_page.is_some() {
         phai_display::shell::set_server(true);
         let (sw, sh) = (phai_display::shell::SERVER_W, phai_display::shell::SERVER_H);
-        scene.windows = vec![WinView { title: "จัดการเซิร์ฟเวอร์", rect: Rect::new((w as i32 - sw) / 2, (h as i32 - sh + 28) / 2, sw, sh), pic: None, active: true, lines: &[], setup: None, framed: true, showcase: false, settings: None, control: None, sudo: None, server: Some(&sv), extras: vec![] }];
+        scene.windows = vec![WinView { title: "จัดการเซิร์ฟเวอร์", rect: Rect::new((lw - sw) / 2, (lh - sh + 28) / 2, sw, sh), pic: None, active: true, lines: &[], setup: None, framed: true, showcase: false, settings: None, control: None, sudo: None, server: Some(&sv), extras: vec![] }];
         scene.tasks = vec![phai_display::shell::Task { title: "จัดการเซิร์ฟเวอร์", active: true, owner: phai_display::shell::Owner::App(0), minimized: false }];
         scene.app = "จัดการเซิร์ฟเวอร์";
         scene.live = false;
@@ -147,11 +151,11 @@ fn main() {
     let sudo = phai_display::shell::Sudo { who: "รุ่ง กิตติคุณ".into(), what: "เทอร์มินัลผู้ดูแล".into(), password: "ไผ่ไผ่".into(), note: "รหัสผ่านไม่ถูกต้อง".into() };
     if a.iter().any(|v| v == "sudo") {
         let (sw, sh) = (phai_display::shell::SUDO_W, phai_display::shell::SUDO_H);
-        scene.windows = vec![WinView { title: "ยืนยันเจ้าของเครื่อง", rect: Rect::new((w as i32 - sw) / 2, (h as i32 - sh + 28) / 2, sw, sh), pic: None, active: true, lines: &[], setup: None, framed: true, showcase: false, settings: None, control: None, sudo: Some(&sudo), server: None, extras: vec![] }];
+        scene.windows = vec![WinView { title: "ยืนยันเจ้าของเครื่อง", rect: Rect::new((lw - sw) / 2, (lh - sh + 28) / 2, sw, sh), pic: None, active: true, lines: &[], setup: None, framed: true, showcase: false, settings: None, control: None, sudo: Some(&sudo), server: None, extras: vec![] }];
     }
     if page.is_some() {
         let (sw, sh) = (phai_display::shell::SETUP_W, phai_display::shell::SETUP_H);
-        scene.windows = vec![WinView { title: "ติดตั้งไผ่", rect: Rect::new((w as i32 - sw) / 2, (h as i32 - sh + 28) / 2, sw, sh), pic: None, active: true, lines: &[], setup: Some(&setup), framed: true, showcase: false, settings: None, control: None, sudo: None, server: None, extras: vec![] }];
+        scene.windows = vec![WinView { title: "ติดตั้งไผ่", rect: Rect::new((lw - sw) / 2, (lh - sh + 28) / 2, sw, sh), pic: None, active: true, lines: &[], setup: Some(&setup), framed: true, showcase: false, settings: None, control: None, sudo: None, server: None, extras: vec![] }];
         scene.tasks = vec![phai_display::shell::Task { title: "ติดตั้งไผ่", active: true, owner: phai_display::shell::Owner::App(phai_display::shell::app_index("setup").unwrap()), minimized: false }];
         scene.app = "ติดตั้งไผ่";
         scene.toast = None;
@@ -163,7 +167,7 @@ fn main() {
     for (arg, which) in [("showcase", 0), ("settings", 1)] {
         if a.iter().any(|v| v == arg) {
             let (ww, wh) = if which == 0 { (phai_display::shell::SHOWCASE_W, phai_display::shell::SHOWCASE_H) } else { (phai_display::shell::SETTINGS_W, phai_display::shell::SETTINGS_H) };
-            scene.windows = vec![WinView { title: if which == 0 { "ไผ่มีอะไรให้" } else { "ตั้งค่า" }, rect: Rect::new((w as i32 - ww) / 2 - 60, (h as i32 - wh + 28) / 2, ww, wh), pic: None, active: true, lines: &[], setup: None, framed: true, showcase: which == 0, settings: if which == 1 { Some(&st) } else { None }, control: None, sudo: None, server: None, extras: vec![] }];
+            scene.windows = vec![WinView { title: if which == 0 { "ไผ่มีอะไรให้" } else { "ตั้งค่า" }, rect: Rect::new((lw - ww) / 2 - 60, (lh - wh + 28) / 2, ww, wh), pic: None, active: true, lines: &[], setup: None, framed: true, showcase: which == 0, settings: if which == 1 { Some(&st) } else { None }, control: None, sudo: None, server: None, extras: vec![] }];
             scene.tasks = vec![phai_display::shell::Task { title: "", active: true, owner: phai_display::shell::Owner::App(phai_display::shell::app_index(if which == 0 { "about" } else { "settings" }).unwrap()), minimized: false }];
             scene.app = if which == 0 { "ไผ่มีอะไรให้" } else { "ตั้งค่า" };
             scene.toast = None;
@@ -171,7 +175,7 @@ fn main() {
             scene.pointer = (1220, 160);
         }
     }
-    let mut c = Canvas::new(w, h);
+    let mut c = Canvas::scaled(w, h, sc);
     let t1 = std::time::Instant::now();
     draw(&mut c, &mut look, &scene);
     let first = t1.elapsed().as_secs_f64() * 1000.0;
