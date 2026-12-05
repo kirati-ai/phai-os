@@ -109,7 +109,7 @@ fn run() -> Result<(), String> {
         // the desktop did not come: 20 s after the boot's end, or 3 minutes in all
         if trouble.is_none() && !quit {
             if done_at.is_some_and(|t| t.elapsed() > Duration::from_secs(20)) {
-                trouble = Some("เปิดหน้าจอไม่สำเร็จ");
+                trouble = Some("เข้าเดสก์ท็อปไม่สำเร็จ");
             } else if done_at.is_none() && begun.elapsed() > Duration::from_secs(180) {
                 trouble = Some("เริ่มระบบนานผิดปกติ");
             }

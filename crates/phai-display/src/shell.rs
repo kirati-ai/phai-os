@@ -2088,7 +2088,7 @@ pub fn boot_trouble(c: &mut Canvas, look: &mut Look, title: &str, failed: &[Stri
     let what = fit(look, &what, 14.0, false, (card.w - 56) as f32);
     text(c, look, &what, 14.0, x, card.y + 92, TEXT, false);
     let rows: [(&str, &str); 3] = [
-        ("Enter", "ลองเปิดหน้าจออีกครั้ง"),
+        ("Enter", "ลองเข้าเดสก์ท็อปอีกครั้ง"),
         ("R", if live { "เริ่มเครื่องใหม่ แล้วกด Shift ค้างไว้ เลือก recovery" } else { "เริ่มเครื่องใหม่แบบกู้ระบบ (recovery)" }),
         ("Ctrl+Alt+F2", "ดูข้อความของระบบ"),
     ];

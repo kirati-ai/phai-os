@@ -27,7 +27,7 @@ fn main() {
     }
     // the trouble page, as phai-splash shows it when the desktop does not come
     c.copy_from(&ground);
-    phai_display::shell::boot_trouble(&mut c, &mut look, "เปิดหน้าจอไม่สำเร็จ", &["networking".to_string(), "phai-display".to_string()], false);
+    phai_display::shell::boot_trouble(&mut c, &mut look, "เข้าเดสก์ท็อปไม่สำเร็จ", &["networking".to_string(), "phai-display".to_string()], false);
     let rgba: Vec<u8> = c.px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255]).collect();
     std::fs::write(format!("{dir}/boot-trouble.png"), phai_icon::png::encode(&phai_icon::draw::Image { width: w, height: h, rgba })).expect("write");
 }
