@@ -5,7 +5,7 @@
 //! close), frame callbacks answered after each repaint, and the pointer and keyboard (wl_seat).
 //! Every request is read by the tables `build.rs` makes from the protocol XML.
 
-use crate::protocol::{interface, wl_buffer, wl_callback, wl_data_device, wl_data_offer, wl_data_source, wl_display, wl_keyboard, wl_output, wl_pointer, wl_registry, wl_seat, wl_shm, xdg_popup, xdg_surface, xdg_toplevel, xdg_wm_base, zxdg_toplevel_decoration_v1};
+use crate::protocol::{interface, wl_buffer, wl_callback, wl_data_device, wl_data_offer, wl_data_source, wl_display, wl_keyboard, wl_output, wl_pointer, wl_registry, wl_seat, wl_shm, wl_surface, xdg_popup, xdg_surface, xdg_toplevel, xdg_wm_base, zxdg_toplevel_decoration_v1};
 use crate::socket;
 use crate::{decode, encode, header, Arg, Fixed, Message};
 use std::collections::{HashMap, VecDeque};
@@ -211,6 +211,17 @@ pub struct Picture {
     pub w: usize,
     pub h: usize,
     pub px: Vec<u32>,
+    /// The buffer's scale (wl_surface.set_buffer_scale): `w` x `h` are its pixels, the surface is
+    /// `w / scale` x `h / scale` units (desktop/docs/scaling.md step 3). 1 for most programs.
+    pub scale: u32,
+}
+
+impl Picture {
+    /// Its size in units (the surface's size).
+    pub fn units(&self) -> (usize, usize) {
+        let s = self.scale.max(1) as usize;
+        (self.w / s, self.h / s)
+    }
 }
 
 /// A toplevel window as the compositor sees it.
@@ -241,11 +252,14 @@ pub enum Ask {
 /// The screen as clients learn it through wl_output.
 #[derive(Debug, Clone, Copy)]
 pub struct Screen {
+    /// In units, as programs lay out (the screen's pixels divided by `scale` when it is drawn larger).
     pub width: i32,
     pub height: i32,
     pub mm_width: i32,
     pub mm_height: i32,
     pub refresh_mhz: i32,
+    /// wl_output.scale: buffers this many times larger are drawn pixel for pixel (2 at 125-200 %).
+    pub scale: i32,
 }
 
 pub struct Client {
@@ -262,6 +276,8 @@ pub struct Client {
     /// The XKB keymap given to keyboards: (descriptor, size with its closing zero).
     keymap: Option<(RawFd, u32)>,
     pub pictures: HashMap<u32, Picture>,
+    /// Each surface's buffer scale (wl_surface.set_buffer_scale), by surface.
+    buffer_scale: HashMap<u32, i32>,
     /// The pointer's picture this client asked for over its windows (wl_pointer.set_cursor):
     /// None until it asks (the compositor's arrow), Some(None) hidden, else its surface and
     /// hotspot. `cursor_changed` until the compositor looks.
@@ -293,7 +309,7 @@ pub struct Client {
 
 impl Client {
     pub fn new(stream: UnixStream) -> Client {
-        Client::with(stream, Screen { width: 1280, height: 800, mm_width: 340, mm_height: 210, refresh_mhz: 60_000 }, None)
+        Client::with(stream, Screen { width: 1280, height: 800, mm_width: 340, mm_height: 210, refresh_mhz: 60_000, scale: 1 }, None)
     }
 
     /// A client of a screen this size, whose keyboards get `keymap` (an XKB v1 keymap in a
@@ -314,6 +330,7 @@ impl Client {
             screen,
             keymap,
             pictures: HashMap::new(),
+            buffer_scale: HashMap::new(),
             cursor: None,
             cursor_changed: false,
             windows: vec![],
@@ -478,7 +495,7 @@ impl Client {
                         self.send(id, wl_output::event::GEOMETRY, vec![Arg::Int(0), Arg::Int(0), Arg::Int(s.mm_width), Arg::Int(s.mm_height), Arg::Int(0), Arg::String(Some("Phai".into())), Arg::String(Some("screen".into())), Arg::Int(0)])?;
                         self.send(id, wl_output::event::MODE, vec![Arg::Uint(wl_output::mode::CURRENT | wl_output::mode::PREFERRED), Arg::Int(s.width), Arg::Int(s.height), Arg::Int(s.refresh_mhz)])?;
                         if version >= 2 {
-                            self.send(id, wl_output::event::SCALE, vec![Arg::Int(1)])?;
+                            self.send(id, wl_output::event::SCALE, vec![Arg::Int(s.scale.max(1))])?;
                             self.send(id, wl_output::event::DONE, vec![])?;
                         }
                     }
@@ -496,6 +513,9 @@ impl Client {
                 if let Some(Obj::Region(v)) = self.objects.get_mut(&m.object) {
                     v.push((add, int(0), int(1), int(2), int(3)));
                 }
+            }
+            ("wl_surface", "set_buffer_scale") => {
+                self.buffer_scale.insert(m.object, int(0).clamp(1, 8));
             }
             ("wl_surface", "set_input_region") => {
                 match self.objects.get(&u(0)) {
@@ -796,7 +816,8 @@ impl Client {
                 if let Some(Obj::Buffer { pool, offset, width, height, stride, format }) = self.objects.get(&b) {
                     let (w, h, stride, format) = ((*width).max(0) as usize, (*height).max(0) as usize, (*stride).max(0) as usize, *format);
                     let mut lit = 0;
-                    let mut pic = Picture { w, h, px: Vec::with_capacity(w * h) };
+                    let scale = self.buffer_scale.get(&surface).copied().unwrap_or(1).max(1) as u32;
+                    let mut pic = Picture { w, h, px: Vec::with_capacity(w * h), scale };
                     let sum = pool.bytes((*offset).max(0) as usize, stride * h).map(|bytes| {
                         for row in 0..h {
                             for x in 0..w {
@@ -820,7 +841,8 @@ impl Client {
                         let (sx, sy, sw, sh) = if sw > 0.0 && sh > 0.0 { (sx.max(0.0), sy.max(0.0), sw, sh) } else { (0.0, 0.0, w as f64, h as f64) };
                         let (dw, dh) = if dw > 0 && dh > 0 { (dw as usize, dh as usize) } else { (sw.round() as usize, sh.round() as usize) };
                         if (dw, dh) != (w, h) || sx != 0.0 || sy != 0.0 {
-                            let mut out = Picture { w: dw, h: dh, px: vec![0; dw * dh] };
+                            // a viewport's size is in units: resampled to it, scale 1
+                            let mut out = Picture { w: dw, h: dh, px: vec![0; dw * dh], scale: 1 };
                             for oy in 0..dh {
                                 let iy = ((sy + (oy as f64 + 0.5) * sh / dh as f64) as usize).min(h.saturating_sub(1));
                                 for ox in 0..dw {
@@ -833,8 +855,17 @@ impl Client {
                     }
                     self.seen.lit += lit;
                     self.seen.frames.push((w as i32, h as i32, sum.unwrap_or(0)));
+                    // its first picture: the surface is on the screen; it hears which output (and
+                    // so its scale), as foot and GTK choose their buffer scale from it
+                    let first = !self.pictures.contains_key(&surface);
                     self.pictures.insert(surface, pic);
                     self.committed.push(surface);
+                    if first {
+                        let outputs: Vec<u32> = self.objects.iter().filter(|(_, o)| matches!(o, Obj::Output)).map(|(id, _)| *id).collect();
+                        for o in outputs {
+                            self.send(surface, wl_surface::event::ENTER, vec![Arg::Object(o)])?;
+                        }
+                    }
                     // the picture is copied: the client may draw into the buffer again
                     self.send(b, wl_buffer::event::RELEASE, vec![])?;
                 }
@@ -874,6 +905,7 @@ impl Client {
         for id in outputs {
             self.send(id, wl_output::event::MODE, vec![Arg::Uint(wl_output::mode::CURRENT | wl_output::mode::PREFERRED), Arg::Int(s.width), Arg::Int(s.height), Arg::Int(s.refresh_mhz)])?;
             if self.versions.get(&id).copied().unwrap_or(1) >= 2 {
+                self.send(id, wl_output::event::SCALE, vec![Arg::Int(s.scale.max(1))])?;
                 self.send(id, wl_output::event::DONE, vec![])?;
             }
         }

@@ -283,8 +283,9 @@ pub struct WinView<'a> {
     pub title: &'a str,
     /// Where its content is on the screen (the frame's title bar is above it).
     pub rect: Rect,
-    /// The picture: pixels, their width, the part that is the window.
-    pub pic: Option<(&'a [u32], usize, Rect)>,
+    /// The picture: pixels, their width, the part that is the window (in units), the buffer's
+    /// scale (its pixels per unit: 2 from a program drawing at 2x).
+    pub pic: Option<(&'a [u32], usize, Rect, u32)>,
     pub active: bool,
     /// A built-in panel's lines instead of a picture.
     pub lines: &'a [String],
@@ -302,7 +303,7 @@ pub struct WinView<'a> {
     /// จัดการเซิร์ฟเวอร์ (Phai Server), a built-in window.
     pub server: Option<&'a ServerView>,
     /// Subsurfaces and popups over it: pixels, width, height, where on the screen, a popup (shadow).
-    pub extras: Vec<(&'a [u32], usize, usize, i32, i32, bool)>,
+    pub extras: Vec<(&'a [u32], usize, usize, i32, i32, bool, u32)>,
 }
 
 /// Which part of a window frame.
@@ -747,6 +748,24 @@ pub struct Task<'a> {
     pub minimized: bool,
 }
 
+/// A rectangle in units as the buffer's pixels at its `scale`.
+fn times(r: Rect, scale: u32) -> Rect {
+    let s = scale.max(1) as i32;
+    Rect::new(r.x * s, r.y * s, r.w * s, r.h * s)
+}
+
+/// A window's subsurfaces and popups (a popup with its shadow), each its buffer into its place in units.
+fn draw_extras(c: &mut Canvas, extras: &[(&[u32], usize, usize, i32, i32, bool, u32)]) {
+    for &(epx, ew, eh, ex, ey, popup, es) in extras {
+        let s = es.max(1) as i32;
+        let r = Rect::new(ex, ey, ew as i32 / s, eh as i32 / s);
+        if popup {
+            c.shadow(r, 6.0, 14.0, 4, 0.45);
+        }
+        c.picture_into(epx, ew, Rect::new(0, 0, ew as i32, eh as i32), r, 0.0);
+    }
+}
+
 /// The open windows as tabs on the menu bar, in the order they were opened (the owner,
 /// 2026-12-05: "โปรแกรมก้ไปซ้อนๆ กันที่ taskbar ด้านบน ให้คลิกเลือกได้"): between ไผ่ and the
 /// drive's button, each as wide as the room allows between 72 and 136 pixels. What does not fit
@@ -1117,15 +1136,9 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
         if !win.framed {
             // the program's own frame: a shadow and its picture, nothing stacked on it
             c.shadow(win.rect, FRAME_R, 22.0, 8, if win.active { 0.55 } else { 0.38 });
-            if let Some((px, pw, src)) = win.pic {
-                c.picture_logical(px, pw, src, win.rect.x, win.rect.y, 0.0);
-                for &(epx, ew, eh, ex, ey, popup) in &win.extras {
-                    let r = Rect::new(ex, ey, ew as i32, eh as i32);
-                    if popup {
-                        c.shadow(r, 6.0, 14.0, 4, 0.45);
-                    }
-                    c.picture_logical(epx, ew, Rect::new(0, 0, ew as i32, eh as i32), ex, ey, 0.0);
-                }
+            if let Some((px, pw, src, bs)) = win.pic {
+                c.picture_into(px, pw, times(src, bs), Rect::new(win.rect.x, win.rect.y, src.w, src.h), 0.0);
+                draw_extras(c, &win.extras);
             }
             continue;
         }
@@ -1175,15 +1188,9 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
             }
         }
         match win.pic {
-            Some((px, pw, src)) => {
-                c.picture_logical(px, pw, src, win.rect.x, win.rect.y, FRAME_R);
-                for &(epx, ew, eh, ex, ey, popup) in &win.extras {
-                    let r = Rect::new(ex, ey, ew as i32, eh as i32);
-                    if popup {
-                        c.shadow(r, 6.0, 14.0, 4, 0.45);
-                    }
-                    c.picture_logical(epx, ew, Rect::new(0, 0, ew as i32, eh as i32), ex, ey, 0.0);
-                }
+            Some((px, pw, src, bs)) => {
+                c.picture_into(px, pw, times(src, bs), Rect::new(win.rect.x, win.rect.y, src.w, src.h), FRAME_R);
+                draw_extras(c, &win.extras);
             }
             None if win.setup.is_some() => draw_setup(c, look, win.rect, win.setup.unwrap_or(&Setup::default())),
             None if win.showcase => draw_showcase(c, look, win.rect),

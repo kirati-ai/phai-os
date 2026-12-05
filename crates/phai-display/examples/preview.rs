@@ -34,7 +34,7 @@ fn main() {
     let scene = Scene {
         cursor: None,
         windows: vec![
-            WinView { title: "ดอกไม้ · weston-flower", rect: Rect::new(520, 130, pw as i32, ph as i32), pic: Some((&pic, pw, Rect::new(0, 0, pw as i32, ph as i32))), active: false, lines: &[], setup: None, framed: true, showcase: false, settings: None, control: None, sudo: None, server: None, extras: vec![] },
+            WinView { title: "ดอกไม้ · weston-flower", rect: Rect::new(520, 130, pw as i32, ph as i32), pic: Some((&pic, pw, Rect::new(0, 0, pw as i32, ph as i32), 1)), active: false, lines: &[], setup: None, framed: true, showcase: false, settings: None, control: None, sudo: None, server: None, extras: vec![] },
             WinView { title: "เกี่ยวกับไผ่", rect: Rect::new(700, 330, 460, 200), pic: None, active: true, lines: &lines, setup: None, framed: true, showcase: false, settings: None, control: None, sudo: None, server: None, extras: vec![] },
         ],
         tasks: vec![

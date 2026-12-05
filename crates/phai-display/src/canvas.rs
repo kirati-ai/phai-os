@@ -321,6 +321,70 @@ impl Canvas {
         }
     }
 
+    /// A program's buffer, its part `src` (in the buffer's pixels) drawn into the logical
+    /// rectangle `dst`, the lower corners rounded by `radius` (desktop/docs/scaling.md step 3): pixel
+    /// for pixel when they are the same size on the screen (a 2x buffer at 200 %), each screen pixel
+    /// the average of the buffer's under it when the buffer is larger (a 2x buffer at 125 or 150 %),
+    /// the nearest when it is smaller (a 1x buffer at 200 %).
+    pub fn picture_into(&mut self, pic: &[u32], pw: usize, src: Rect, dst: Rect, radius: f32) {
+        if src.w <= 0 || src.h <= 0 || dst.w <= 0 || dst.h <= 0 {
+            return;
+        }
+        let d = self.phys(dst);
+        if d.w == src.w && d.h == src.h {
+            // the same size: the picture's own pixels, at the physical place
+            let (sc, cl) = (self.scale, self.clip);
+            let pc = self.phys(cl);
+            self.scale = 1.0;
+            self.clip = pc;
+            self.picture(pic, pw, src, d.x, d.y, radius * sc);
+            self.scale = sc;
+            self.clip = cl;
+            return;
+        }
+        if d.w > src.w || d.h > src.h {
+            return self.picture_logical(pic, pw, src, dst.x, dst.y, radius);
+        }
+        // larger: each screen pixel the mean of the buffer's pixels it covers (premultiplied)
+        let c = self.visible_px(d);
+        let radius = radius * self.scale;
+        let (kx, ky) = (src.w as f32 / d.w as f32, src.h as f32 / d.h as f32);
+        for y in c.y..c.bottom() {
+            let y0 = src.y as f32 + (y - d.y) as f32 * ky;
+            let (sy0, sy1) = (y0 as usize, ((y0 + ky).ceil() as usize).min((src.y + src.h) as usize).max(y0 as usize + 1));
+            let corner_row = y >= d.bottom() - radius as i32 - 1;
+            for x in c.x..c.right() {
+                let x0 = src.x as f32 + (x - d.x) as f32 * kx;
+                let (sx0, sx1) = (x0 as usize, ((x0 + kx).ceil() as usize).min((src.x + src.w) as usize).max(x0 as usize + 1));
+                let (mut a, mut r, mut g, mut b, mut n) = (0u32, 0u32, 0u32, 0u32, 0u32);
+                for sy in sy0..sy1 {
+                    for sx in sx0..sx1 {
+                        let Some(&p) = pic.get(sy * pw + sx) else { continue };
+                        a += p >> 24;
+                        r += (p >> 16) & 0xFF;
+                        g += (p >> 8) & 0xFF;
+                        b += p & 0xFF;
+                        n += 1;
+                    }
+                }
+                if n == 0 {
+                    continue;
+                }
+                let mut p = (a / n) << 24 | (r / n) << 16 | (g / n) << 8 | (b / n);
+                if corner_row && (x < d.x + radius as i32 + 1 || x >= d.right() - radius as i32 - 1) {
+                    let dd = round_rect_distance(&Rect::new(d.x, d.y - 40, d.w, d.h + 40), radius, x as f32 + 0.5, y as f32 + 0.5);
+                    let cov = (0.5 - dd).clamp(0.0, 1.0);
+                    if cov <= 0.0 {
+                        continue;
+                    }
+                    p = scale(p, cov);
+                }
+                let i = y as usize * self.w + x as usize;
+                self.px[i] = over(self.px[i], p);
+            }
+        }
+    }
+
     /// A program's picture made for scale 1 (it has not been told the screen's scale): its part
     /// `src` fills the logical rectangle of that size at (dx, dy), each physical pixel from the
     /// nearest of the picture's, the lower corners rounded by `radius`. At scale 1 it is
@@ -732,5 +796,30 @@ mod scale_tests {
         assert_eq!(c.px[row + 10] & 0xFF, 0xFF);
         assert_eq!(c.px[row + 11] & 0xFF, 0xFF);
         assert_eq!(c.px[row + 12] & 0xFF, 0);
+    }
+}
+
+#[cfg(test)]
+mod buffer_scale_tests {
+    use super::*;
+
+    /// A program's 2x buffer at 200 %: its own pixels, one for one; at 100 % (a 2x buffer on a
+    /// plain screen) each pixel the mean of four; a 1x buffer at 100 %: as before.
+    #[test]
+    fn a_buffer_goes_into_its_units() {
+        // 4 x 2 pixels: red, green, blue, white in pairs of columns
+        let pic: Vec<u32> = (0..8).map(|i| [0xFFFF_0000, 0xFF00_FF00, 0xFF00_00FF, 0xFFFF_FFFF][i % 4]).collect();
+        let mut c = Canvas::scaled(20, 20, 2.0);
+        c.picture_into(&pic, 4, Rect::new(0, 0, 4, 2), Rect::new(1, 1, 2, 1), 0.0);
+        assert_eq!(&c.px[2 * 20 + 2..2 * 20 + 6], &pic[0..4], "pixel for pixel at (2, 2)");
+        let mut c = Canvas::new(10, 10);
+        c.picture_into(&pic, 4, Rect::new(0, 0, 4, 2), Rect::new(0, 0, 2, 1), 0.0);
+        assert_eq!(c.px[0], 0xFF7F_7F00, "red and green, two rows: their mean");
+        assert_eq!(c.px[1], 0xFF7F_7FFF, "blue and white");
+        let mut a = Canvas::new(10, 10);
+        let mut b = Canvas::new(10, 10);
+        a.picture_into(&pic, 4, Rect::new(0, 0, 4, 2), Rect::new(3, 3, 4, 2), 0.0);
+        b.picture(&pic, 4, Rect::new(0, 0, 4, 2), 3, 3, 0.0);
+        assert_eq!(a.px, b.px, "1x at 100 %: the old way exactly");
     }
 }
