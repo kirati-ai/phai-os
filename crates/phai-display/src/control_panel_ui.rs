@@ -50,6 +50,7 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Button, id: "size1280", text: "1280×800", bounds: [440, 114, 120, 36], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "size_1280" },
         Control { kind: Kind::Button, id: "size1600", text: "1600×900", bounds: [568, 114, 120, 36], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "size_1600" },
         Control { kind: Kind::Button, id: "size1920", text: "1920×1080", bounds: [696, 114, 120, 36], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "size_1920" },
+        Control { kind: Kind::Button, id: "size_auto", text: "ตามจอ", bounds: [824, 114, 120, 36], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "size_auto" },
         Control { kind: Kind::Label, id: "lbl_sound", text: "เสียง", bounds: [260, 176, 170, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Button, id: "softer", text: "เบาลง", bounds: [440, 170, 120, 36], anchor: 3, class: "", image: "sound-1", font_size: 0, bold: false, on_click: "sound_softer" },
         Control { kind: Kind::Button, id: "louder", text: "ดังขึ้น", bounds: [568, 170, 120, 36], anchor: 3, class: "", image: "sound-3", font_size: 0, bold: false, on_click: "sound_louder" },
@@ -122,6 +123,9 @@ pub trait ControlPanelEvents {
     fn size_1920(&mut self, sender: &Control) {
         let _ = sender;
     }
+    fn size_auto(&mut self, sender: &Control) {
+        let _ = sender;
+    }
     fn sound_softer(&mut self, sender: &Control) {
         let _ = sender;
     }
@@ -187,6 +191,7 @@ pub fn clicked<E: ControlPanelEvents + ?Sized>(events: &mut E, c: &Control) {
         "size_1280" => events.size_1280(c),
         "size_1600" => events.size_1600(c),
         "size_1920" => events.size_1920(c),
+        "size_auto" => events.size_auto(c),
         "sound_softer" => events.sound_softer(c),
         "sound_louder" => events.sound_louder(c),
         "sound_mute" => events.sound_mute(c),

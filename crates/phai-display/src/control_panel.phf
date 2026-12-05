@@ -302,6 +302,13 @@ bounds = [696, 114, 120, 36]
 on_click = "size_1920"
 
 [[control]]
+kind = "button"
+id = "size_auto"
+text = "ตามจอ"
+bounds = [824, 114, 120, 36]
+on_click = "size_auto"
+
+[[control]]
 kind = "label"
 id = "lbl_sound"
 text = "เสียง"

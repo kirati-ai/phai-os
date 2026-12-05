@@ -193,3 +193,62 @@ impl Screen {
         }
     }
 }
+
+extern "C" {
+    fn socket(domain: i32, kind: i32, protocol: i32) -> i32;
+    fn bind(fd: i32, addr: *const u8, len: u32) -> i32;
+    fn recv(fd: i32, buf: *mut u8, len: usize, flags: i32) -> isize;
+    fn close(fd: i32) -> i32;
+}
+
+/// The kernel's word that a screen was plugged, unplugged or changed size (a DRM "HOTPLUG" uevent,
+/// netlink's NETLINK_KOBJECT_UEVENT, Documentation/gpu/drm-uapi.rst): a VM's window resized
+/// (virtio-gpu), a monitor plugged in. Read without waiting.
+pub struct Hotplug {
+    fd: i32,
+}
+
+impl Hotplug {
+    pub fn open() -> io::Result<Hotplug> {
+        // AF_NETLINK 16, SOCK_DGRAM 2 | SOCK_NONBLOCK 0o4000 | SOCK_CLOEXEC 0o2000000, NETLINK_KOBJECT_UEVENT 15
+        // SAFETY: a plain socket call; the descriptor is owned by the Hotplug and closed on drop.
+        let fd = unsafe { socket(16, 2 | 0o4000 | 0o2000000, 15) };
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // struct sockaddr_nl: family (u16) 16, pad, pid 0 (the kernel picks), groups 1 (the kernel's uevents)
+        let mut addr = [0u8; 12];
+        addr[0..2].copy_from_slice(&16u16.to_ne_bytes());
+        addr[8..12].copy_from_slice(&1u32.to_ne_bytes());
+        // SAFETY: `addr` is a sockaddr_nl of 12 bytes, alive for the call.
+        if unsafe { bind(fd, addr.as_ptr(), 12) } != 0 {
+            let e = io::Error::last_os_error();
+            // SAFETY: the descriptor made above, not used again.
+            unsafe { close(fd) };
+            return Err(e);
+        }
+        Ok(Hotplug { fd })
+    }
+
+    /// Whether a DRM hotplug came since the last look (every waiting message is read).
+    pub fn happened(&mut self) -> bool {
+        let mut buf = vec![0u8; 8192];
+        let mut seen = false;
+        loop {
+            // SAFETY: `buf` is a live buffer of its length; the socket does not wait (SOCK_NONBLOCK).
+            let n = unsafe { recv(self.fd, buf.as_mut_ptr(), buf.len(), 0) };
+            if n <= 0 {
+                return seen;
+            }
+            seen |= crate::is_drm_hotplug(&buf[..n as usize]);
+        }
+    }
+}
+
+impl Drop for Hotplug {
+    fn drop(&mut self) {
+        // SAFETY: the descriptor this Hotplug owns, closed once.
+        unsafe { close(self.fd) };
+    }
+}
+

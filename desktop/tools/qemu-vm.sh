@@ -1,0 +1,43 @@
+#!/bin/sh
+# Phai Desktop in QEMU on Windows (Git Bash): the screen through virtio-gpu, so the VM's screen is
+# the window's size and Phai follows it when the window changes (phai-display listens for the
+# kernel's hotplug), sharp at any size; QEMU on Windows' own hypervisor (WHPX), 4 CPUs, 4 GB.
+# QEMU is free software (GPL), installed from qemu.weilnetz.de (the owner, 2026-12-05).
+#
+#   desktop/tools/qemu-vm.sh install desktop/out/phai-desktop-0.1.0-x86_64.iso   the CD, a new empty disk
+#   desktop/tools/qemu-vm.sh                                                     the disk
+#   desktop/tools/qemu-vm.sh live desktop/out/phai-desktop-0.1.0-x86_64.iso      the CD alone
+#
+# The disk is desktop/out/qemu-disk.qcow2 (20 GB, grows as it fills). SSH to the VM: port 2226.
+# QEMU's monitor on 127.0.0.1:4445 (a picture of the screen: "screendump FILE.ppm").
+set -eu
+desktop=$(cd "$(dirname "$0")/.." && pwd)
+Q="${QEMU:-/c/Program Files/qemu}"
+disk="$desktop/out/qemu-disk.qcow2"
+win() { cygpath -w "$1" 2> /dev/null || echo "$1"; }
+mode=${1:-disk}
+iso=${2:-}
+case "$mode" in
+	install)
+		[ -f "$iso" ] || { echo "qemu-vm: no CD $iso" >&2; exit 1; }
+		rm -f "$disk"
+		"$Q/qemu-img.exe" create -f qcow2 "$(win "$disk")" 20G > /dev/null
+		;;
+	live) [ -f "$iso" ] || { echo "qemu-vm: no CD $iso" >&2; exit 1; } ;;
+	disk) [ -f "$disk" ] || { echo "qemu-vm: no disk yet: qemu-vm.sh install CD.iso" >&2; exit 1; } ;;
+	*) echo "usage: qemu-vm.sh [install CD.iso | live CD.iso]" >&2; exit 2 ;;
+esac
+set -- -name "Phai Desktop" -accel whpx,kernel-irqchip=off -accel tcg -machine q35 -smp 4 -m 4096 \
+	-device virtio-vga -display gtk,gl=off,zoom-to-fit=off \
+	-device virtio-tablet-pci -device virtio-keyboard-pci \
+	-nic user,model=e1000,hostfwd=tcp:127.0.0.1:2226-:22 \
+	-audiodev dsound,id=snd -device intel-hda -device hda-duplex,audiodev=snd \
+	-device ahci,id=ahci \
+	-monitor tcp:127.0.0.1:4445,server,nowait
+[ "$mode" != live ] && set -- "$@" -drive "if=none,id=d0,format=qcow2,file=$(win "$disk")" -device ide-hd,drive=d0,bus=ahci.0
+[ "$mode" != disk ] && set -- "$@" -drive "if=none,id=cd,media=cdrom,readonly=on,file=$(win "$iso")" -device ide-cd,drive=cd,bus=ahci.1 -boot d
+# GTK on Windows scales its window by Windows' own scaling (200 % on a 2880 x 1800 laptop), which
+# would draw each of Phai's pixels as 2 x 2 and make everything twice as large (the owner: "ทำไม
+# windows มันใหญ่เบ้อเร่อ"): one of Phai's pixels is one of the screen's
+export GDK_SCALE=1 GDK_DPI_SCALE=1
+exec "$Q/qemu-system-x86_64.exe" "$@"

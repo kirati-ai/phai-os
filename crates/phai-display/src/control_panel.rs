@@ -12,6 +12,8 @@ use phai_surface::{Control, Live, Rect, Row};
 pub enum Cp {
     Page(usize),
     Size(u16, u16),
+    /// The screen's own size, followed when it changes (a VM's window, a monitor plugged in).
+    SizeAuto,
     /// Windows open and close: false fading, true pouring into the dock.
     Pour(bool),
     Layout(u8),
@@ -46,7 +48,7 @@ pub const PAGES: [(&str, &str, &str); 9] = [
 /// Each page's own controls (the rest of the form is hidden while it shows).
 const ON_PAGE: [&[&str]; 9] = [
     &["machine_card", "machine_pic", "machine_name", "machine_model", "machine_net", "machine_update", "lbl_often", "go_programs", "go_display", "go_users", "go_power", "defaults"],
-    &["lbl_size", "size1280", "size1600", "size1920", "lbl_sound", "softer", "louder", "mute", "lbl_power", "restart", "shutdown", "logout"],
+    &["lbl_size", "size1280", "size1600", "size1920", "size_auto", "lbl_sound", "softer", "louder", "mute", "lbl_power", "restart", "shutdown", "logout"],
     &["line0", "line1", "line2", "line3", "line4", "line5", "line6", "line7"],
     &["lbl_win", "fade", "pour"],
     &["apps", "install_new", "uninstall", "new_name", "rename"],
@@ -71,6 +73,8 @@ pub struct View {
     /// The page's lines of words (network, time, users...).
     pub lines: Vec<String>,
     pub size: (u16, u16),
+    /// The size follows the screen (no size chosen).
+    pub auto: bool,
     pub pour: bool,
     pub layout: u8,
     pub wine_wayland: bool,
@@ -111,8 +115,9 @@ pub fn refresh(l: &mut Live, v: &View) {
     l.set_text("machine_net", &v.net);
     l.set_text("machine_update", &v.update);
     for (w, h) in [(1280u16, 800u16), (1600, 900), (1920, 1080)] {
-        l.set_text(&format!("size{w}"), &mark(v.size == (w, h), &format!("{w}×{h}")));
+        l.set_text(&format!("size{w}"), &mark(!v.auto && v.size == (w, h), &format!("{w}×{h}")));
     }
+    l.set_text("size_auto", &mark(v.auto, "ตามจอ"));
     l.set_text("fade", &mark(!v.pour, "ค่อยๆ จาง"));
     l.set_text("pour", &mark(v.pour, "ไหลเข้า dock"));
     l.set_text("kedmanee", &mark(v.layout == 0, "เกษมณี"));
@@ -179,6 +184,9 @@ impl ControlPanelEvents for Asked {
     }
     fn size_1920(&mut self, _: &Control) {
         self.0 = Some(Cp::Size(1920, 1080));
+    }
+    fn size_auto(&mut self, _: &Control) {
+        self.0 = Some(Cp::SizeAuto);
     }
     fn sound_softer(&mut self, _: &Control) {
         self.0 = Some(Cp::Softer);

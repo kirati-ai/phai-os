@@ -246,6 +246,8 @@ mod desk {
         /// The cursor last drawn (its name and frame, or a program's picture) and where.
         drawn_cursor: String,
         drawn_cursor_rect: Rect,
+        /// The kernel's word that the screen changed (a VM's window resized, a monitor plugged in).
+        hotplug: Option<phai_drm::card::Hotplug>,
         /// แผงควบคุม: its form's Live (what was typed and chosen stays) and what it shows.
         cp: phai_surface::Live,
         cp_view: phai_display::control_panel::View,
@@ -504,6 +506,7 @@ mod desk {
             cp: phai_surface::Live::default(),
             cp_view: Default::default(),
             ctx: None,
+            hotplug: phai_drm::card::Hotplug::open().map_err(|e| eprintln!("phai-display: no hotplug messages: {e}")).ok(),
             menu_scroll: 0,
             menu_cat: None,
             springs: Default::default(),
@@ -651,6 +654,7 @@ mod desk {
             d.bounce();
             d.animate();
             d.cursor_tick();
+            d.follow_screen();
             d.server_tick();
             d.tick();
             if (d.full || !d.damage.is_empty() || !d.ghost_damage.is_empty()) && d.last_draw.elapsed().as_millis() >= 14 {
@@ -1344,6 +1348,7 @@ mod desk {
                 update: format!("Phai {} {}", if shell::server() { "Server" } else { "Desktop" }, env!("CARGO_PKG_VERSION")),
                 lines,
                 size: (self.w() as u16, self.h() as u16),
+                auto: self.settings.screen.is_none(),
                 pour: self.settings.genie,
                 layout: self.settings.thai_layout,
                 wine_wayland: self.settings.wine_wayland,
@@ -1518,6 +1523,11 @@ mod desk {
             match k {
                 Cp::Page(p) => self.cp_view.page = p,
                 Cp::Size(w, h) => self.settings_click(Set::Screen(w, h)),
+                Cp::SizeAuto => {
+                    self.settings.screen = None;
+                    self.save_settings();
+                    self.follow_preferred();
+                }
                 Cp::Pour(g) => self.settings_click(Set::Windows(g)),
                 Cp::Layout(l) => self.settings_click(Set::Layout(l)),
                 Cp::WineWayland => self.settings_click(Set::WineWayland),
@@ -1666,6 +1676,35 @@ mod desk {
             self.menu_scroll = 0;
             self.menu_cat = None;
             self.full = true;
+        }
+
+        /// A screen changed (the kernel's hotplug): when no size was chosen, the screen's own.
+        fn follow_screen(&mut self) {
+            if self.hotplug.as_mut().is_some_and(|h| h.happened()) && self.settings.screen.is_none() {
+                self.follow_preferred();
+            }
+        }
+
+        /// The screen's preferred mode (a VM's window size with virtio-gpu, a monitor's own), if it
+        /// is not the size shown now.
+        fn follow_preferred(&mut self) {
+            let Some(m) = self.screen.modes().ok().and_then(|m| phai_drm::pick_mode(&m)) else { return };
+            if (m.hdisplay as i32, m.vdisplay as i32) != (self.w(), self.h()) {
+                if let Err(e) = self.set_screen(m.hdisplay, m.vdisplay) {
+                    eprintln!("phai-display: the screen's own size {}x{}: {e}", m.hdisplay, m.vdisplay);
+                }
+                if self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, CONTROL_WIN)) {
+                    self.cp_fill();
+                }
+            }
+        }
+
+        /// The settings written to /etc/phai/desktop.conf.
+        fn save_settings(&self) {
+            let _ = std::fs::create_dir_all("/etc/phai");
+            if let Err(e) = std::fs::write(SETTINGS_FILE, self.settings.to_text()) {
+                eprintln!("phai-display: {SETTINGS_FILE}: {e}");
+            }
         }
 
         /// The screen as clients learn it (wl_output).
