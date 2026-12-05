@@ -376,6 +376,10 @@ impl Center {
         if self.windows.is_empty() {
             p.text("ยังไม่มีโปรแกรมของ Windows ในเครื่อง", 14.0, r.x, r.y + 18, TEXT, false);
             p.text("ดับเบิลคลิกไฟล์ .exe หรือ .msi แล้วกด ติดตั้ง โปรแกรมจะมาอยู่ที่นี่", 13.0, r.x, r.y + 44, DIM, false);
+            // what was just done (the last one taken away) still said
+            if !self.said.is_empty() {
+                p.text(&self.said, 13.0, r.x, r.y + r.h - 12, EMERALD, false);
+            }
             return;
         }
         for (i, a) in self.windows.iter().enumerate() {
