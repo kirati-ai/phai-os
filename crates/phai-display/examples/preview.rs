@@ -30,6 +30,8 @@ fn main() {
         })
         .collect();
     let lines = vec!["เกี่ยวกับไผ่".to_string(), "Phai Desktop 0.1 · ไผ่ วิทยาทาน".into(), "วาดด้วย CPU ผ่าน DRM/KMS ไม่ใช้การ์ดจอ".into(), "ฟอนต์ Noto Sans Thai, IBM Plex Sans Thai (OFL)".into(), "ภาษาไทย: สระ วรรณยุกต์ น้ำ ที่ ปิ่น ญุ่ง ถูกที่".into()];
+    // `notice`: the card of steps that did not start
+    let failed_demo = vec!["networking".to_string(), "phai-ntp".to_string()];
     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
     let scene = Scene {
         cursor: None,
@@ -62,6 +64,7 @@ fn main() {
         battery: Some(phai_sys::Battery { percent: 76, charging: true, plugged: true }),
         drives: 1,
         login: None,
+        notice: if a.iter().any(|v| v == "notice") { Some(&failed_demo[..]) } else { None },
         toast: if with_menu || a.iter().any(|v| v == "hover") { None } else { Some("ภาษาไทย (เกษมณี)") },
         ghosts: vec![],
     };

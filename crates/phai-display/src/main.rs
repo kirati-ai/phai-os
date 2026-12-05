@@ -102,6 +102,8 @@ mod desk {
     enum Hit {
         /// A place of the program panel, and where it is.
         Menu(shell::MenuItem, Rect),
+        /// The notice of steps that did not start: 0 its details, 1 close, 2 the card itself.
+        Notice(u8),
         MenuPanel,
         Start,
         DockApp(usize),
@@ -204,6 +206,8 @@ mod desk {
         drag: Option<Drag>,
         menu: Option<(String, usize)>,
         toast: Option<(String, Instant)>,
+        /// The steps that did not start at this boot (phai-init's list), until the card is closed.
+        notice: Option<Vec<String>>,
         pointer_in: Option<(u64, u32)>,
         full: bool,
         damage: Rect,
@@ -551,6 +555,7 @@ mod desk {
             ghosts: vec![],
             backdrop: None,
             painters: Vec::new(),
+            notice: None,
             fade_in: from_splash.map(|p| (p, Instant::now())),
             ghost_damage: Rect::default(),
             cursors: phai_display::cursor::all((32.0 * sc).round() as usize).into_iter().collect(),
@@ -591,6 +596,12 @@ mod desk {
         // the live CD of the Desktop opens its installer by itself
         let live = std::path::Path::new("/media/cdrom/apks").exists() && !std::path::Path::new("/etc/phai/installed").exists();
         d.live = live;
+        // what did not start at this boot, said on the desktop with a way to the details
+        let failed: Vec<String> = std::fs::read_to_string(phai_init::FAILED).unwrap_or_default().lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string).collect();
+        if !live && !failed.is_empty() {
+            eprintln!("phai-display: did not start at this boot: {failed:?}");
+            d.notice = Some(failed);
+        }
         // Phai Server's desktop (decision 42): its own programs and จัดการเซิร์ฟเวอร์
         shell::set_server(std::fs::read_to_string("/etc/phai-release").is_ok_and(|r| r.contains("VARIANT_ID=server")));
         d.person = person(live);
@@ -2783,6 +2794,18 @@ mod desk {
                     return Hit::MenuPanel;
                 }
             }
+            if self.notice.is_some() && self.login.is_none() {
+                let (card, details, close) = shell::notice_layout(self.w());
+                if details.contains(x, y) {
+                    return Hit::Notice(0);
+                }
+                if close.contains(x, y) {
+                    return Hit::Notice(1);
+                }
+                if card.contains(x, y) {
+                    return Hit::Notice(2);
+                }
+            }
             let mb = shell::menubar(self.w());
             if mb.bar.contains(x, y) {
                 if mb.start.contains(x, y) {
@@ -3250,7 +3273,15 @@ mod desk {
                         M::Power => self.power(),
                     }
                 }
-                Hit::MenuPanel | Hit::Bar | Hit::Dock | Hit::Desktop => {}
+                Hit::MenuPanel | Hit::Bar | Hit::Dock | Hit::Desktop | Hit::Notice(2..) => {}
+                Hit::Notice(k) => {
+                    // the details: phai-init's log in the notes; either way the card goes
+                    if k == 0 {
+                        self.launch("phai-notes /var/log/phai-init.log");
+                    }
+                    self.notice = None;
+                    self.full = true;
+                }
                 Hit::DeskIcon(i) => {
                     let px = self.settings.icon_px;
                     if let Some((r, _)) = shell::desk_icons(self.w(), self.live, px).into_iter().find(|(_, k)| *k == i) {
@@ -3717,6 +3748,7 @@ mod desk {
                 pointer: (px, py),
                 hover,
                 toast: toast.as_ref().map(|t| t.0.as_str()),
+                notice: if self.login.is_none() { self.notice.as_deref() } else { None },
                 // fading windows are drawn after, over the screen kept without them
                 ghosts: if ghosting { vec![] } else { ghosts.iter().map(|g| (&g.pic[..], g.w, g.h, g.from, g.to, g.step())).collect() },
                 volume: self.volume,

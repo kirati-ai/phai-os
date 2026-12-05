@@ -847,6 +847,8 @@ pub struct Scene<'a> {
     pub pointer: (i32, i32),
     pub hover: Option<(usize, Part)>,
     pub toast: Option<&'a str>,
+    /// The steps that did not start at this boot (phai-init's list), shown in a card until closed.
+    pub notice: Option<&'a [String]>,
     /// Windows fading in or out where they stand, or with the genie chosen, pouring to or from
     /// their dock tile: the picture, its size, the window's place, the tile (None: fading), the
     /// step from 0 (the window) to 1 (gone).
@@ -1337,6 +1339,9 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
     let clock = format!("{} {} {}  {:02}:{:02}", DAYS_SHORT[s.when.weekday], s.when.day, MONTHS_SHORT[s.when.month], s.when.hour, s.when.minute);
     let cw = look.width(&clock, 13.0, false) as i32;
     text(c, look, &clock, 13.0, w - cw - 14, 19, TEXT, false);
+    if let Some(f) = s.notice.filter(|f| !f.is_empty()) {
+        draw_notice(c, look, w, f);
+    }
     // the dock
     // the dock: not while installing (the owner, 2026-12-03: "ตอนติดตั้ง ไม่ควรจะมี icon อะไรพวกนี้")
     if !s.live {
@@ -2037,6 +2042,30 @@ pub fn boot_screen(c: &mut Canvas, look: &mut Look, k: f32, phase: f32, status: 
     for (i, f) in shown.iter().enumerate() {
         let fw = look.width(f, 13.0, false) as i32;
         text(c, look, f, 13.0, (w - fw) / 2, bar.bottom() + 116 + i as i32 * 22, AMBER, false);
+    }
+}
+
+/// The notice of steps that did not start (the owner, 2026-12-05: "ถ้าโหลดไม่ผ่าน แล้วทำยังไง?"): a
+/// card at the top right under the menu bar, and its two buttons (ดูรายละเอียด, ปิด).
+pub fn notice_layout(w: i32) -> (Rect, Rect, Rect) {
+    let card = Rect::new(w - 372, MENUBAR_H + 10, 360, 124);
+    let details = Rect::new(card.x + 20, card.bottom() - 46, 150, 32);
+    let close = Rect::new(card.right() - 100, card.bottom() - 46, 80, 32);
+    (card, details, close)
+}
+
+fn draw_notice(c: &mut Canvas, look: &mut Look, w: i32, failed: &[String]) {
+    let (card, details, close) = notice_layout(w);
+    c.shadow(card, 14.0, 20.0, 6, 0.45);
+    c.glass(card, 14.0, &look.frosted, 0.6, 0.1);
+    c.round(card, 14.0, |_, _, d| if d > -1.2 { rgba(251, 191, 36, 110) } else { 0 });
+    text(c, look, "บางอย่างเริ่มไม่สำเร็จ", 15.0, card.x + 20, card.y + 30, AMBER, false);
+    let names = fit(look, &failed.join(", "), 13.0, false, (card.w - 40) as f32);
+    text(c, look, &names, 13.0, card.x + 20, card.y + 54, TEXT, false);
+    for (r, words) in [(details, "ดูรายละเอียด"), (close, "ปิด")] {
+        c.round(r, 16.0, |_, _, d| if d > -1.2 { rgba(150, 255, 200, 90) } else { rgba(52, 211, 153, 40) });
+        let tw = look.width(words, 13.0, false) as i32;
+        text(c, look, words, 13.0, r.x + (r.w - tw) / 2, r.y + 21, TEXT, false);
     }
 }
 
