@@ -2220,16 +2220,16 @@ mod desk {
                 }
                 return Hit::Desktop;
             }
-            if let Some((q, _)) = &self.menu {
+            if let Some((q, sel)) = &self.menu {
                 let found = shell::find(q);
-                let m = shell::menu(found.len());
+                let m = shell::menu(found.len(), *sel, self.w(), self.h());
                 if m.panel.contains(x, y) {
                     if m.power.contains(x, y) {
                         return Hit::MenuPower;
                     }
                     for (k, r) in m.rows.iter().enumerate() {
                         if r.contains(x, y) {
-                            return Hit::MenuRow(found[k]);
+                            return Hit::MenuRow(found[m.first + k]);
                         }
                     }
                     return Hit::MenuPanel;
@@ -2528,6 +2528,16 @@ mod desk {
             if self.login.is_some() {
                 return;
             }
+            // the program panel: the wheel turns its pages
+            let (w, h) = (self.w(), self.h());
+            if let Some((q, sel)) = self.menu.as_mut() {
+                let n = shell::find(q).len();
+                let per = shell::menu(n, *sel, w, h).rows.len().max(1);
+                let page = *sel / per;
+                *sel = if v > 0.0 { ((page + 1) * per).min(n.saturating_sub(1)) } else { page.saturating_sub(1) * per };
+                self.full = true;
+                return;
+            }
             // the wheel over the sound in the menu bar: louder (up) or softer
             if matches!(self.hit(self.ptr.0 as i32, self.ptr.1 as i32), Hit::Sound) {
                 self.sound(phai_display::sound::louder(v < 0.0));
@@ -2622,11 +2632,11 @@ mod desk {
                     self.full = true;
                 }
                 Hit::MenuRow(i) => {
-                    if let Some((q, _)) = &self.menu {
+                    if let Some((q, sel)) = &self.menu {
                         let found = shell::find(q);
-                        let m = shell::menu(found.len());
+                        let m = shell::menu(found.len(), *sel, self.w(), self.h());
                         if let Some(k) = found.iter().position(|&f| f == i) {
-                            self.launched_from = m.rows.get(k).map(|r| (*r, Instant::now()));
+                            self.launched_from = k.checked_sub(m.first).and_then(|k| m.rows.get(k)).map(|r| (*r, Instant::now()));
                         }
                     }
                     self.menu = None;
@@ -2828,6 +2838,7 @@ mod desk {
                 self.person_key(press);
                 return;
             }
+            let (w, h) = (self.w(), self.h());
             if let Some((q, sel)) = self.menu.as_mut() {
                 if pressed {
                     match press {
@@ -2841,8 +2852,13 @@ mod desk {
                             q.truncate(cut);
                             *sel = 0;
                         }
-                        Some(Press::Key(phai_input::KEY_DOWN)) => *sel += 1,
-                        Some(Press::Key(phai_input::KEY_UP)) => *sel = sel.saturating_sub(1),
+                        // the grid: left and right one, up and down a row, page keys a page
+                        Some(Press::Key(phai_input::KEY_RIGHT)) => *sel += 1,
+                        Some(Press::Key(phai_input::KEY_LEFT)) => *sel = sel.saturating_sub(1),
+                        Some(Press::Key(phai_input::KEY_DOWN)) => *sel += shell::menu(shell::find(q).len(), *sel, w, h).cols,
+                        Some(Press::Key(phai_input::KEY_UP)) => *sel = sel.saturating_sub(shell::menu(shell::find(q).len(), *sel, w, h).cols),
+                        Some(Press::Key(phai_input::KEY_PAGEDOWN)) => *sel += shell::menu(shell::find(q).len(), *sel, w, h).rows.len().max(1),
+                        Some(Press::Key(phai_input::KEY_PAGEUP)) => *sel = sel.saturating_sub(shell::menu(shell::find(q).len(), *sel, w, h).rows.len().max(1)),
                         Some(Press::Key(phai_input::KEY_ESC)) => {
                             self.menu = None;
                             self.full = true;

@@ -398,21 +398,44 @@ pub fn dock(w: i32, h: i32, apps: usize, wins: usize) -> Dock {
     Dock { dock, apps: apps_r, wins: wins_r }
 }
 
-/// The menu's places, dropping from the bamboo mark: search, one row a program found, power.
+/// The program panel (the owner, 2026-12-05: "ต้องมี program panel ที่รวมทุก program เปิดมาให้
+/// เลือกใช้งาน", "ไม่ต้องเอาไว้ด้านข้างๆ และทำเมนู เยอะแยะ แบบนั้น จนล้นหน้าจอ"): in the middle of
+/// the screen, a search box on top, every program a cell of a grid (its icon, its name under it),
+/// as many as fit on one page and the rest on further pages, power at the bottom. `rows` are the
+/// cells of the page shown, for `found[first..]`.
 pub struct Menu {
     pub panel: Rect,
     pub search: Rect,
     pub rows: Vec<Rect>,
     pub power: Rect,
+    /// The first program shown (of the ones found), the columns, the pages and the page shown.
+    pub first: usize,
+    pub cols: usize,
+    pub pages: usize,
+    pub page: usize,
 }
 
-pub fn menu(rows: usize) -> Menu {
-    let n = rows.min(apps().len()) as i32;
-    let panel = Rect::new(6, MENUBAR_H + 4, 290, 10 + 30 + 8 + n.max(1) * 30 + 9 + 30 + 8);
-    let search = Rect::new(panel.x + 10, panel.y + 10, panel.w - 20, 30);
-    let rows = (0..n).map(|i| Rect::new(panel.x + 6, search.bottom() + 8 + i * 30, panel.w - 12, 28)).collect();
-    let power = Rect::new(panel.x + 6, panel.bottom() - 38, panel.w - 12, 28);
-    Menu { panel, search, rows, power }
+/// A cell of the program panel.
+pub const CELL: (i32, i32) = (112, 100);
+
+/// The panel for `found` programs on a `w` x `h` screen, showing the page with `sel` on it.
+pub fn menu(found: usize, sel: usize, w: i32, h: i32) -> Menu {
+    let (cw, ch) = CELL;
+    // as many columns and rows as the screen holds, at most 6 x 4, never off the screen
+    let cols = ((w - 80 - 40) / cw).clamp(1, 6);
+    let rows = ((h - MENUBAR_H - BOTTOM - 40 - 64 - 56) / ch).clamp(1, 4);
+    let per = (cols * rows) as usize;
+    let pages = found.div_ceil(per).max(1);
+    let page = (sel / per).min(pages - 1);
+    let first = page * per;
+    let shown = found.saturating_sub(first).min(per) as i32;
+    let pw = cols * cw + 40;
+    let ph = 64 + rows * ch + 56;
+    let panel = Rect::new((w - pw) / 2, MENUBAR_H + ((h - MENUBAR_H - BOTTOM - ph) / 2).max(8), pw, ph);
+    let search = Rect::new(panel.x + (pw - 320) / 2, panel.y + 18, 320, 32);
+    let rows = (0..shown).map(|k| Rect::new(panel.x + 20 + (k % cols) * cw, panel.y + 64 + (k / cols) * ch, cw - 4, ch - 4)).collect();
+    let power = Rect::new(panel.right() - 136, panel.bottom() - 44, 120, 30);
+    Menu { panel, search, rows, power, first, cols: cols as usize, pages, page }
 }
 
 /// Thai date and time (Thailand, UTC+7; the Buddhist year).
@@ -918,7 +941,7 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
         c.round(mb.start, 6.0, |_, _, _| rgba(52, 211, 153, 60));
     }
     icon(c, look, "mark-18", mb.start.x + 6, 5, EMERALD);
-    text(c, look, "ไผ่", 13.0, mb.start.x + 28, 19, TEXT, true);
+    text(c, look, "ไผ่", 13.0, mb.start.x + 28, 19, TEXT, false);
     if s.live {
         // the menu bar while installing: the mark, the clock and the language, nothing to open
         lang_mark(c, look, mb.lang.x + (mb.lang.w - 16) / 2, 6, s.thai, s.caps);
@@ -935,8 +958,9 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
         return;
     }
     if !s.app.is_empty() {
-        let a = fit(look, s.app, 13.0, true, (w / 2) as f32);
-        text(c, look, &a, 13.0, mb.start.right() + 14, 19, TEXT, true);
+        // regular weight (the owner, 2026-12-05: "font ก้ไม่ต้องเอา bold ด้วย")
+        let a = fit(look, s.app, 13.0, false, (w / 2) as f32);
+        text(c, look, &a, 13.0, mb.start.right() + 14, 19, TEXT, false);
     }
     // the language indicator (blueprint 2.7): ก or A drawn as lines in its icon, not a font
     lang_mark(c, look, mb.lang.x + (mb.lang.w - 16) / 2, 6, s.thai, s.caps);
@@ -1080,9 +1104,11 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
     // the menu, dropping from the bamboo mark
     if let Some((query, sel)) = s.menu {
         let found = find(query);
-        let m = menu(found.len());
-        c.shadow(m.panel, 12.0, 24.0, 8, 0.55);
-        c.glass(m.panel, 12.0, &look.frosted, 0.5, 0.18);
+        let m = menu(found.len(), sel, w, h);
+        c.shadow(m.panel, 16.0, 28.0, 10, 0.6);
+        c.glass(m.panel, 16.0, &look.frosted, 0.5, 0.18);
+        // dark enough that the windows behind do not show through the names
+        c.round(Rect::new(m.panel.x + 1, m.panel.y + 1, m.panel.w - 2, m.panel.h - 2), 15.0, |_, _, _| rgba(6, 20, 13, 205));
         c.round(m.search, 8.0, |_, _, d| if d > -1.2 { rgba(52, 211, 153, 110) } else { rgba(0, 10, 6, 120) });
         icon(c, look, "search-16", m.search.x + 8, m.search.y + 7, DIM);
         let qx = m.search.x + 32;
@@ -1093,26 +1119,47 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
             let qw = text(c, look, query, 14.0, qx, m.search.y + 20, TEXT, false) as i32;
             c.fill(Rect::new(qx + qw + 1, m.search.y + 7, 1, 17), rgba(52, 211, 153, 255));
         }
-        for (k, &i) in found.iter().take(m.rows.len()).enumerate() {
+        for (k, &i) in found.iter().skip(m.first).take(m.rows.len()).enumerate() {
             let r = m.rows[k];
-            if k == sel {
-                c.round(r, 7.0, |_, _, _| rgba(52, 211, 153, 70));
+            if m.first + k == sel {
+                c.round(r, 12.0, |_, _, _| rgba(52, 211, 153, 60));
             }
-            // the programs' own colour icons, as in the dock and on the desktop
+            // the programs' own colour icons, as in the dock; the name under it, regular weight
+            // (the owner, 2026-12-05: "font ก้ไม่ต้องเอา bold ด้วย"), cut with … when too long
             let colour = if apps()[i].icon == "help" { "mark" } else { apps()[i].icon };
-            if !app_icon(c, look, colour, 20, r.x + 8, r.y + 4, false) {
-                icon(c, look, &format!("{}-16", apps()[i].icon), r.x + 10, r.y + 6, if k == sel { EMERALD } else { DIM });
+            let ix = r.x + (r.w - 48) / 2;
+            if !app_icon(c, look, colour, 48, ix, r.y + 10, false) {
+                icon(c, look, apps()[i].icon, ix + 12, r.y + 22, if m.first + k == sel { EMERALD } else { TEXT });
             }
-            text(c, look, apps()[i].th, 14.0, r.x + 36, r.y + 19, TEXT, false);
-            let ew = look.width(apps()[i].en, 11.0, false) as i32;
-            text(c, look, apps()[i].en, 11.0, r.right() - ew - 10, r.y + 18, (110, 165, 138), false);
+            let mut name = apps()[i].th.to_string();
+            while look.width(&name, 13.0, false) as i32 > r.w - 10 && name.chars().count() > 2 {
+                let stops = phai_font::shape::caret_stops(&name);
+                let cut = stops.iter().rev().nth(1).copied().unwrap_or(0);
+                name.truncate(cut);
+                name = name.trim_end_matches('…').to_string() + "…";
+                if name.chars().count() <= 2 {
+                    break;
+                }
+                name.pop();
+            }
+            let nw = look.width(&name, 13.0, false) as i32;
+            text(c, look, &name, 13.0, r.x + (r.w - nw) / 2, r.y + 80, TEXT, false);
         }
         if found.is_empty() {
-            text(c, look, "ไม่พบโปรแกรมชื่อนี้", 13.0, m.panel.x + 20, m.search.bottom() + 26, DIM, false);
+            let t = "ไม่พบโปรแกรมชื่อนี้";
+            let tw = look.width(t, 13.0, false) as i32;
+            text(c, look, t, 13.0, m.panel.x + (m.panel.w - tw) / 2, m.search.bottom() + 60, DIM, false);
         }
-        c.fill(Rect::new(m.panel.x + 12, m.power.y - 5, m.panel.w - 24, 1), rgba(150, 255, 200, 40));
-        icon(c, look, "power-16", m.power.x + 10, m.power.y + 6, (248, 140, 140));
-        text(c, look, "ปิดเครื่อง", 14.0, m.power.x + 36, m.power.y + 19, TEXT, false);
+        // the pages, as dots, when there is more than one
+        if m.pages > 1 {
+            let dx = m.panel.x + m.panel.w / 2 - (m.pages as i32 * 14) / 2;
+            for p in 0..m.pages as i32 {
+                let on = p as usize == m.page;
+                c.round(Rect::new(dx + p * 14, m.panel.bottom() - 32, 7, 7), 3.5, |_, _, _| if on { rgba(52, 211, 153, 255) } else { rgba(150, 255, 200, 70) });
+            }
+        }
+        icon(c, look, "power-16", m.power.x + 12, m.power.y + 7, (248, 140, 140));
+        text(c, look, "ปิดเครื่อง", 13.0, m.power.x + 36, m.power.y + 20, TEXT, false);
     }
     if let Some(t) = s.toast {
         let tw = look.width(t, 13.0, true) as i32;
@@ -1832,12 +1879,20 @@ pub const DESK_ICONS: [DeskIcon; 8] = [
 /// Where the desktop's icons are: a column on the left, under the menu bar. `live`: the CD
 /// (only then the installer's icon).
 pub fn desk_icons(w: i32, live: bool, px: i32) -> Vec<(Rect, usize)> {
+    // none at the side any more (the owner, 2026-12-05: "ไม่ต้องเอาไว้ด้านข้างๆ"): every program is
+    // in the program panel and the dock; the layout is kept for a desktop that asks for icons again
+    if !DESK_ICONS_SHOWN {
+        return vec![];
+    }
     let n = if live { desk_list().len() } else { desk_list().len() - 1 };
     let _ = w;
     // on the left (the owner, 2026-12-02: "เอาไปชิดซ้ายสิ"); each cell grows with the icon
     let (cw, ch) = ((px + 64).max(92), px + 44);
     (0..n).map(|i| (Rect::new(8, MENUBAR_H + 18 + i as i32 * ch, cw, ch - 6), i)).collect()
 }
+
+/// Whether the desktop shows program icons at its side (no: the program panel has them all).
+pub const DESK_ICONS_SHOWN: bool = false;
 
 /// The sizes Ctrl and the wheel step through (the owner, 2026-12-02: "กด ctrl + scollbar icon ลด
 /// ขาด เหมือน windows").
@@ -2325,7 +2380,30 @@ mod tests {
         let mut st = Settings::default();
         st.icon_px = 64;
         assert_eq!(Settings::parse(&st.to_text()).icon_px, 64);
-        assert_eq!(live.len(), disk.len() + 1, "the installer only on the CD");
-        assert!(live.iter().all(|(r, _)| r.x >= 0 && r.right() < 200 && r.y >= MENUBAR_H && r.bottom() < 800 - BOTTOM));
+        if DESK_ICONS_SHOWN {
+            assert_eq!(live.len(), disk.len() + 1, "the installer only on the CD");
+            assert!(live.iter().all(|(r, _)| r.x >= 0 && r.right() < 200 && r.y >= MENUBAR_H && r.bottom() < 800 - BOTTOM));
+        } else {
+            assert!(live.is_empty() && disk.is_empty(), "nothing at the side: the program panel has them");
+        }
+    }
+
+    /// The program panel: in the middle, inside the screen on every size, never more cells than
+    /// fit; more programs go to further pages, and the page shown is the one with the chosen one.
+    #[test]
+    fn the_program_panel_fits_the_screen() {
+        for (w, h) in [(800, 600), (1280, 800), (1920, 1080), (1024, 768)] {
+            for n in [0usize, 5, 13, 40] {
+                let m = menu(n, 0, w, h);
+                assert!(m.panel.x >= 0 && m.panel.right() <= w && m.panel.y >= MENUBAR_H && m.panel.bottom() <= h - BOTTOM + 8, "{w}x{h}, {n}: {:?}", m.panel);
+                assert!(m.rows.iter().all(|r| m.panel.contains(r.x, r.y) && r.right() <= m.panel.right() && r.bottom() <= m.power.y), "{w}x{h}, {n}");
+                assert!(m.rows.len() <= n);
+            }
+        }
+        let m = menu(40, 0, 1280, 800);
+        let per = m.rows.len();
+        assert!(m.pages >= 2 && per < 40);
+        let last = menu(40, 39, 1280, 800);
+        assert_eq!((last.page, last.first), (last.pages - 1, (last.pages - 1) * per), "the page with the chosen one");
     }
 }

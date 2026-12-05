@@ -40,7 +40,8 @@ fn main() {
             phai_display::shell::Task { title: "เกี่ยวกับไผ่", active: true, owner: phai_display::shell::Owner::App(8) },
         ],
         app: "เกี่ยวกับไผ่",
-        live: true,
+        // the live CD (no dock, no menu) unless the menu is asked for
+        live: !with_menu,
         icon_px: a.iter().find_map(|v| v.strip_prefix("icons").and_then(|n| n.parse().ok())).unwrap_or(phai_display::shell::ICON_DEFAULT),
         springs: None,
         menu: if with_menu { Some(("", 0)) } else { None },
