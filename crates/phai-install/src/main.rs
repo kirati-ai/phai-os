@@ -249,11 +249,16 @@ fn uefi_boot(disk: &str, boot: &str, description: &str, cmdline: &str, direct: b
     if direct && phai_install::efi::booted_by_uefi() {
         use phai_install::efi;
         let p = efi::partition_of(disk, boot).map_err(|e| e.to_string())?;
-        let opt = efi::load_option(description, &p, "\\vmlinuz-lts", cmdline);
-        let n = efi::add_entry(description, &opt, true).map_err(|e| format!("UEFI variables: {e}"))?;
-        println!("  Boot{n:04X} \"{description}\": \\vmlinuz-lts {cmdline}");
+        // ร3 step 4 (docs/init.md 5): on the Server, phai-init with Phai's initramfs is first in
+        // BootOrder when its initramfs was made; OpenRC's entry is then the way back
+        let phai_first = phai_init && std::path::Path::new(&format!("{}/boot/initramfs-phai", phai_install::install::TARGET)).metadata().is_ok_and(|m| m.len() > 0);
+        let d1 = if phai_init { format!("{description} (OpenRC, the way back)") } else { description.to_string() };
+        let opt = efi::load_option(&d1, &p, "\\vmlinuz-lts", cmdline);
+        // first now; Phai's initramfs entry, when it comes, goes in front of it (so a failure
+        // there leaves OpenRC's first)
+        let n = efi::add_entry(&d1, &opt, true).map_err(|e| format!("UEFI variables: {e}"))?;
+        println!("  Boot{n:04X} \"{d1}\": \\vmlinuz-lts {cmdline}");
         if phai_init {
-            // ร3: phai-init's entry beside the default, last in BootOrder (docs/init.md 3)
             let d2 = format!("{description} (phai-init)");
             let c2 = format!("{cmdline} {}", phai_install::install::INIT_ARG);
             let opt2 = efi::load_option(&d2, &p, "\\vmlinuz-lts", &c2);
@@ -261,13 +266,13 @@ fn uefi_boot(disk: &str, boot: &str, description: &str, cmdline: &str, direct: b
                 Ok(n2) => println!("  Boot{n2:04X} \"{d2}\""),
                 Err(e) => println!("  (no phai-init entry: {e})"),
             }
-            // and with Phai's initramfs (ร3 step 3), last too
-            let d3 = format!("{description} (phai-init, Phai initramfs)");
-            let c3 = c2.replace("\\initramfs-lts", "\\initramfs-phai");
-            let opt3 = efi::load_option(&d3, &p, "\\vmlinuz-lts", &c3);
-            match efi::add_entry(&d3, &opt3, false) {
-                Ok(n3) => println!("  Boot{n3:04X} \"{d3}\""),
-                Err(e) => println!("  (no Phai initramfs entry: {e})"),
+            if phai_first {
+                let c3 = c2.replace("\\initramfs-lts", "\\initramfs-phai");
+                let opt3 = efi::load_option(description, &p, "\\vmlinuz-lts", &c3);
+                match efi::add_entry(description, &opt3, true) {
+                    Ok(n3) => println!("  Boot{n3:04X} \"{description}\": phai-init, Phai's initramfs (first)"),
+                    Err(e) => println!("  (no Phai initramfs entry: {e}; OpenRC's stays first)"),
+                }
             }
         }
         return Ok(());

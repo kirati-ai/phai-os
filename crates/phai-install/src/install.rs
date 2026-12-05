@@ -131,14 +131,18 @@ pub fn fstab(e: Edition) -> String {
 /// syslinux's menu for a BIOS machine (the boot partition is /boot; paths are from its root).
 pub fn extlinux_conf(version: &str, e: Edition) -> String {
     let n = e.name();
+    // ร3 step 4 (docs/init.md 5): on the Server, phai-init with Phai's initramfs is the default
+    // (tried: faster boots, every killed service back, 20 power cuts of 20); OpenRC with
+    // mkinitfs's initramfs stays beside it as the way back for one release. The Desktop keeps
+    // OpenRC until phai-init is tried there.
+    let default = if e == Edition::Server { "phai-initramfs" } else { "phai" };
     let mut s = format!(
-        "# {n} {version}, installed by phai-install\nDEFAULT phai\nPROMPT 0\nTIMEOUT 20\nLABEL phai\n  MENU LABEL {n} {version}\n  LINUX /vmlinuz-lts\n  INITRD /amd-ucode.img,/intel-ucode.img,/initramfs-lts\n  APPEND {KERNEL_ARGS}\n"
+        "# {n} {version}, installed by phai-install\nDEFAULT {default}\nPROMPT 0\nTIMEOUT 20\nLABEL phai\n  MENU LABEL {n} {version}{}\n  LINUX /vmlinuz-lts\n  INITRD /amd-ucode.img,/intel-ucode.img,/initramfs-lts\n  APPEND {KERNEL_ARGS}\n",
+        if e == Edition::Server { " (OpenRC, the way back)" } else { "" }
     );
     if e == Edition::Server {
-        // ร3 (docs/init.md 3): phai-init beside OpenRC for one release, not the default yet
         s.push_str(&format!("LABEL phai-init\n  MENU LABEL {n} {version} (phai-init)\n  LINUX /vmlinuz-lts\n  INITRD /amd-ucode.img,/intel-ucode.img,/initramfs-lts\n  APPEND {KERNEL_ARGS} {INIT_ARG}\n"));
-        // ร3 step 3: and with Phai's initramfs in place of mkinitfs's, beside them both
-        s.push_str(&format!("LABEL phai-initramfs\n  MENU LABEL {n} {version} (phai-init, Phai initramfs)\n  LINUX /vmlinuz-lts\n  INITRD /amd-ucode.img,/intel-ucode.img{PHAI_INITRAMFS}\n  APPEND {KERNEL_ARGS} {INIT_ARG}\n"));
+        s.push_str(&format!("LABEL phai-initramfs\n  MENU LABEL {n} {version}\n  LINUX /vmlinuz-lts\n  INITRD /amd-ucode.img,/intel-ucode.img{PHAI_INITRAMFS}\n  APPEND {KERNEL_ARGS} {INIT_ARG}\n"));
     }
     s
 }
@@ -343,6 +347,8 @@ pub fn steps_for(arch: Arch, edition: Edition, a: &Answers, version: &str, world
         s.extend([
             ("Installing the BIOS boot loader (syslinux)", run(&["sh", "-c", &format!("{t}/sbin/extlinux --install {t}/boot")])),
             ("", Step::Write("/boot/extlinux.conf".into(), extlinux_conf(version, edition))),
+            // the default needs Phai's initramfs: when it was not made, OpenRC's entry is the default
+            ("", run(&["sh", "-c", &format!("[ -s {t}/boot/initramfs-phai ] || sed -i 's/^DEFAULT phai-initramfs$/DEFAULT phai/' {t}/boot/extlinux.conf")])),
             ("", Step::MbrCode),
         ]);
     }
@@ -379,9 +385,12 @@ mod tests {
         assert!(fstab(Edition::Server).contains("LABEL=PHAI-BOOT\t/boot\tvfat"));
         let e = extlinux_conf("0.1.0", Edition::Server);
         assert!(e.contains("LINUX /vmlinuz-lts") && e.contains("APPEND root=LABEL=phai-root") && e.contains("Phai Server 0.1.0"));
-        // three entries on the Server: OpenRC (the default), phai-init, phai-init with Phai's initramfs
-        assert!(e.contains("DEFAULT phai\n") && e.contains("LABEL phai-init\n") && e.contains("INITRD /amd-ucode.img,/intel-ucode.img,/initramfs-phai\n"));
-        assert!(!extlinux_conf("0.1.0", Edition::Desktop).contains("initramfs-phai"));
+        // three entries on the Server: phai-init with Phai's initramfs the default, OpenRC the way
+        // back, phai-init with mkinitfs's initramfs; the Desktop keeps OpenRC alone
+        assert!(e.contains("DEFAULT phai-initramfs\n") && e.contains("LABEL phai\n") && e.contains("(OpenRC, the way back)") && e.contains("LABEL phai-init\n"));
+        assert!(e.contains("INITRD /amd-ucode.img,/intel-ucode.img,/initramfs-phai\n  APPEND root=LABEL=phai-root"));
+        let d = extlinux_conf("0.1.0", Edition::Desktop);
+        assert!(d.contains("DEFAULT phai\n") && !d.contains("initramfs-phai") && !d.contains("phai-init"));
         let g = grub_cfg("0.1.0", Arch::X86_64, Edition::Server);
         assert!(g.contains("linux /vmlinuz-lts root=LABEL=phai-root") && g.contains("initrd /amd-ucode.img /intel-ucode.img /initramfs-lts"));
         assert!(BOOT_LABEL.len() <= 11, "a FAT label holds 11 characters");
