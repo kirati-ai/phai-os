@@ -1,0 +1,242 @@
+//! Phai's initramfs (docs/blueprint.md 2.8, ร3 step 3; docs/init.md): what the kernel unpacks into
+//! memory at boot, and the `/init` in it that finds the root disk and hands over to phai-init.
+//! In place of mkinitfs (shell and C, GPL-2.0): written from the kernel's documentation, not
+//! from mkinitfs's code.
+//!
+//! Here, on bytes and text and tested anywhere:
+//! - [`Cpio`]: the "newc" archive the kernel reads (Documentation/driver-api/early-userspace/
+//!   buffer-format.rst: a 110-byte ASCII header "070701" and 13 hexadecimal fields, the name with
+//!   its NUL, each padded to 4 bytes, the trailer "TRAILER!!!");
+//! - [`load_order`]: the modules a list needs, from `modules.dep` (modules.dep(5): each line is a
+//!   module's path and the paths it needs), dependencies first;
+//! - [`Cmdline`]: what the kernel's command line says (Documentation/admin-guide/kernel-parameters:
+//!   `root=`, `rootfstype=`, `init=`, `ro`/`rw`; `modules=` as Alpine's boot entries write it);
+//! - [`ext4_uuid`]: a disk's UUID from its ext4 superblock (Documentation/filesystems/ext4/
+//!   super.rst: at byte 1024; `s_magic` 0xEF53 at 0x38, `s_uuid` at 0x68).
+
+/// A newc cpio archive being written.
+#[derive(Default)]
+pub struct Cpio {
+    out: Vec<u8>,
+    ino: u32,
+}
+
+/// File types in a cpio entry's mode (the stat(2) bits).
+pub const DIR: u32 = 0o040000;
+pub const FILE: u32 = 0o100000;
+pub const CHAR: u32 = 0o020000;
+pub const LINK: u32 = 0o120000;
+
+impl Cpio {
+    pub fn new() -> Cpio {
+        Cpio::default()
+    }
+
+    fn entry(&mut self, name: &str, mode: u32, data: &[u8], rdev: (u32, u32)) {
+        self.ino += 1;
+        let name = name.trim_start_matches('/');
+        // c_magic, c_ino, c_mode, c_uid, c_gid, c_nlink, c_mtime, c_filesize, c_devmajor,
+        // c_devminor, c_rdevmajor, c_rdevminor, c_namesize, c_check
+        let nlink = if mode & 0o170000 == DIR { 2 } else { 1 };
+        let fields = [self.ino, mode, 0, 0, nlink, 0, data.len() as u32, 0, 0, rdev.0, rdev.1, name.len() as u32 + 1, 0];
+        self.out.extend_from_slice(b"070701");
+        for f in fields {
+            self.out.extend_from_slice(format!("{f:08X}").as_bytes());
+        }
+        self.out.extend_from_slice(name.as_bytes());
+        self.out.push(0);
+        pad4(&mut self.out);
+        self.out.extend_from_slice(data);
+        pad4(&mut self.out);
+    }
+
+    pub fn dir(&mut self, name: &str) {
+        self.entry(name, DIR | 0o755, &[], (0, 0));
+    }
+
+    pub fn file(&mut self, name: &str, perm: u32, data: &[u8]) {
+        self.entry(name, FILE | (perm & 0o7777), data, (0, 0));
+    }
+
+    /// A character device (the kernel opens /dev/console before /init runs).
+    pub fn char_dev(&mut self, name: &str, perm: u32, major: u32, minor: u32) {
+        self.entry(name, CHAR | (perm & 0o7777), &[], (major, minor));
+    }
+
+    pub fn symlink(&mut self, name: &str, target: &str) {
+        self.entry(name, LINK | 0o777, target.as_bytes(), (0, 0));
+    }
+
+    /// The archive, its trailer written.
+    pub fn finish(mut self) -> Vec<u8> {
+        self.ino = 0;
+        self.entry("TRAILER!!!", 0, &[], (0, 0));
+        self.out
+    }
+}
+
+fn pad4(v: &mut Vec<u8>) {
+    while v.len() % 4 != 0 {
+        v.push(0);
+    }
+}
+
+/// One entry read back from a newc archive: (name, mode, data, rdev major, rdev minor).
+pub type Entry = (String, u32, Vec<u8>, u32, u32);
+
+/// A newc archive read back, up to its trailer (for the tests, and `phai-initramfs list`).
+pub fn read_cpio(b: &[u8]) -> Result<Vec<Entry>, String> {
+    let mut at = 0;
+    let mut out = Vec::new();
+    loop {
+        let h = b.get(at..at + 110).ok_or("short header")?;
+        if &h[..6] != b"070701" {
+            return Err(format!("bad magic at {at}"));
+        }
+        let field = |i: usize| -> Result<u32, String> {
+            let s = std::str::from_utf8(&h[6 + i * 8..14 + i * 8]).map_err(|e| e.to_string())?;
+            u32::from_str_radix(s, 16).map_err(|e| e.to_string())
+        };
+        let (mode, size, rmaj, rmin, nsize) = (field(1)?, field(6)? as usize, field(9)?, field(10)?, field(11)? as usize);
+        if nsize == 0 {
+            return Err("empty name".into());
+        }
+        let name_at = at + 110;
+        let name = b.get(name_at..name_at + nsize - 1).ok_or("short name")?;
+        let name = String::from_utf8_lossy(name).into_owned();
+        let mut data_at = name_at + nsize;
+        data_at += (4 - data_at % 4) % 4;
+        let data = b.get(data_at..data_at + size).ok_or("short data")?.to_vec();
+        at = data_at + size;
+        at += (4 - at % 4) % 4;
+        if name == "TRAILER!!!" {
+            return Ok(out);
+        }
+        out.push((name, mode, data, rmaj, rmin));
+    }
+}
+
+/// A module's name as the kernel and modprobe compare them: its file's name without `.ko` and
+/// a compression suffix, `-` and `_` the same.
+pub fn module_name(path: &str) -> String {
+    let base = path.rsplit('/').next().unwrap_or(path);
+    let base = base.split(".ko").next().unwrap_or(base);
+    base.replace('-', "_")
+}
+
+/// The modules to load for `wanted` (names, as in `modules=`), each after what it needs, from
+/// `modules.dep`'s text; names not there (built into the kernel, or not built at all) left out.
+/// Paths as modules.dep gives them (relative to /lib/modules/VERSION).
+pub fn load_order(modules_dep: &str, wanted: &[&str]) -> Vec<String> {
+    let mut deps: std::collections::HashMap<String, (String, Vec<String>)> = std::collections::HashMap::new();
+    for line in modules_dep.lines() {
+        let Some((path, rest)) = line.split_once(':') else { continue };
+        let path = path.trim().to_string();
+        deps.insert(module_name(&path), (path, rest.split_whitespace().map(str::to_string).collect()));
+    }
+    let mut out: Vec<String> = Vec::new();
+    fn visit(name: &str, deps: &std::collections::HashMap<String, (String, Vec<String>)>, out: &mut Vec<String>, depth: u32) {
+        let Some((path, needs)) = deps.get(name) else { return };
+        if out.contains(path) || depth > 64 {
+            return;
+        }
+        for n in needs {
+            visit(&module_name(n), deps, out, depth + 1);
+        }
+        if !out.contains(path) {
+            out.push(path.clone());
+        }
+    }
+    for w in wanted {
+        visit(&w.replace('-', "_"), &deps, &mut out, 0);
+    }
+    out
+}
+
+/// Which disk is the root, as the command line names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Root {
+    Uuid([u8; 16]),
+    /// The file system's volume label (phai-install names the root "phai-root").
+    Label(String),
+    Path(String),
+}
+
+/// What the kernel's command line asks of the initramfs.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Cmdline {
+    pub root: Option<Root>,
+    pub fstype: Option<String>,
+    pub init: Option<String>,
+    pub rw: bool,
+    pub modules: Vec<String>,
+}
+
+/// A UUID written as 8-4-4-4-12 hexadecimal digits, to its 16 bytes.
+pub fn parse_uuid(s: &str) -> Option<[u8; 16]> {
+    let hex: String = s.chars().filter(|c| *c != '-').collect();
+    if hex.len() != 32 || s.len() != 36 {
+        return None;
+    }
+    let mut u = [0u8; 16];
+    for (i, b) in u.iter_mut().enumerate() {
+        *b = u8::from_str_radix(hex.get(i * 2..i * 2 + 2)?, 16).ok()?;
+    }
+    Some(u)
+}
+
+pub fn parse_cmdline(text: &str) -> Cmdline {
+    let mut c = Cmdline::default();
+    for w in text.split_whitespace() {
+        let (k, v) = w.split_once('=').unwrap_or((w, ""));
+        match k {
+            "root" => {
+                c.root = if let Some(u) = v.strip_prefix("UUID=") {
+                    parse_uuid(u).map(Root::Uuid)
+                } else if let Some(l) = v.strip_prefix("LABEL=") {
+                    (!l.is_empty()).then(|| Root::Label(l.into()))
+                } else if v.starts_with("/dev/") {
+                    Some(Root::Path(v.into()))
+                } else {
+                    None
+                }
+            }
+            "rootfstype" => c.fstype = Some(v.into()),
+            "init" if !v.is_empty() => c.init = Some(v.into()),
+            "rw" => c.rw = true,
+            "ro" => c.rw = false,
+            "modules" => c.modules.extend(v.split(',').filter(|m| !m.is_empty()).map(str::to_string)),
+            _ => {}
+        }
+    }
+    c
+}
+
+/// The UUID of an ext2/3/4 file system from the bytes at the start of its partition (at least
+/// 2048 of them); None when there is no ext superblock.
+pub fn ext4_uuid(start: &[u8]) -> Option<[u8; 16]> {
+    let sb = start.get(1024..2048)?;
+    if u16::from_le_bytes([sb[0x38], sb[0x39]]) != 0xEF53 {
+        return None;
+    }
+    sb[0x68..0x78].try_into().ok()
+}
+
+/// The volume label of an ext2/3/4 file system (`s_volume_name`, 16 bytes at 0x78 of the
+/// superblock, NUL-padded); None when there is no ext superblock.
+pub fn ext4_label(start: &[u8]) -> Option<String> {
+    ext4_uuid(start)?;
+    let raw = &start[1024 + 0x78..1024 + 0x88];
+    let end = raw.iter().position(|b| *b == 0).unwrap_or(raw.len());
+    Some(String::from_utf8_lossy(&raw[..end]).into_owned())
+}
+
+/// The drivers a root disk may need, by kind (what Alpine's `features="ata base ide scsi usb
+/// virtio ext4"` stands for, named here by module): the file systems, the disk controllers of
+/// PCs and VMs, USB disks, SD cards.
+pub const ROOT_MODULES: [&str; 22] = [
+    "ext4", "vfat", "nls_cp437", "nls_iso8859_1", "sd_mod", "ahci", "ata_piix", "ata_generic", "pata_acpi", "nvme", "virtio_pci", "virtio_blk", "virtio_scsi", "mptspi", "usb_storage", "uas", "xhci_pci", "ehci_pci", "ohci_pci", "mmc_block", "sdhci_pci", "sdhci_acpi",
+];
+
+#[cfg(test)]
+mod tests;

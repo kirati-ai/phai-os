@@ -1,0 +1,11 @@
+[package]
+name = "phai-initramfs"
+description = "Phai's initramfs (blueprint 2.8, ร3): a newc cpio writer, and the Rust /init that loads the disk's modules, finds the root by UUID and hands over to phai-init"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+phai-gzip = { path = "../phai-gzip" }

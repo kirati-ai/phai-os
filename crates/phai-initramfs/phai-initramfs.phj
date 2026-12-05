@@ -1,0 +1,4 @@
+# Phai Studio project: double-click to open it in Phai Studio (docs/phaiproject.md in phai-studio).
+name = "phai-initramfs"
+about = "initramfs ของไผ่: ตัวเขียน cpio และ /init ที่เขียนด้วย Rust (ร3)"
+cargo = "Cargo.toml"
