@@ -64,6 +64,28 @@ pub fn parse_apk_db(text: &str) -> Vec<Piece> {
     out
 }
 
+/// The packages from either apk's database or `apk list --installed`'s text (`name-1.2-r3 arch
+/// {origin} (licence) [installed]` a line), whichever it is.
+pub fn parse_apk_db_or_list(text: &str) -> Vec<Piece> {
+    if text.lines().any(|l| l.starts_with("P:")) {
+        return parse_apk_db(text);
+    }
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let Some((nv, rest)) = line.split_once(' ') else { continue };
+        let origin = rest.split_once('{').and_then(|(_, r)| r.split_once('}')).map(|(o, _)| o.to_string()).unwrap_or_default();
+        let license = rest.split_once('(').and_then(|(_, r)| r.rsplit_once(')')).map(|(l, _)| l.to_string()).unwrap_or_default();
+        let mut parts = nv.rsplitn(3, '-');
+        let (Some(rel), Some(ver), Some(name)) = (parts.next(), parts.next(), parts.next()) else { continue };
+        if !rel.starts_with('r') || !ver.starts_with(|c: char| c.is_ascii_digit()) {
+            continue;
+        }
+        out.push(Piece { name: name.into(), origin: if origin.is_empty() { name.into() } else { origin }, license });
+    }
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out
+}
+
 /// Phai's own programs among file names (those of /usr/local/bin and /usr/local/sbin).
 pub fn phai_programs(names: &[String]) -> Vec<String> {
     let mut v: Vec<String> = names.iter().filter(|n| n.starts_with("phai")).cloned().collect();
@@ -122,5 +144,9 @@ mod tests {
         let l = count(&p, phai_programs(&["phai".into(), "phaid".into(), "phai-init".into(), "foot".into(), "phai".into()]).len());
         assert_eq!(l, Levels { phai: 3, rust: 1, c: 3, binary: 2, gpl: 3 });
         assert!(is_gpl("LGPL-2.1-or-later") && is_gpl("GPL-2.0-only AND MIT") && !is_gpl("MIT") && !is_gpl("custom:multiple"));
+        // the same machine as `apk list --installed` prints it: the same pieces
+        let list = "musl-1.2.5-r10 x86_64 {musl} (MIT) [installed]\nbusybox-1.37.0-r0 x86_64 {busybox} (GPL-2.0-only) [installed]\nlinux-firmware-intel-2025-r0 x86_64 {linux-firmware} (custom:multiple) [installed]\nintel-ucode-2025-r0 x86_64 {intel-ucode} (custom) [installed]\nlibrsvg-2.60-r0 x86_64 {librsvg} (LGPL-2.1-or-later) [installed]\nnftables-1.1-r0 x86_64 {nftables} (GPL-2.0-only) [installed]\n";
+        assert_eq!(parse_apk_db_or_list(list), p);
+        assert_eq!(parse_apk_db_or_list(DB), p);
     }
 }

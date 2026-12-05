@@ -3,6 +3,9 @@
 //! libsndfile (tests/data/README.md); Vorbis (Ogg, the Vorbis I specification) within float
 //! rounding of libvorbis. MP3, AAC-LC and Opus follow, in that order.
 
+// a reader of text and bytes: no unsafe (docs/blueprint.md 2.8 rule 6)
+#![forbid(unsafe_code)]
+
 pub mod flac;
 pub mod vorbis;
 

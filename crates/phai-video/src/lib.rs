@@ -5,6 +5,9 @@
 //!
 //! Damaged files give an error or what could be read; they never make a program fall over.
 
+// a reader of text and bytes: no unsafe (docs/blueprint.md 2.8 rule 6)
+#![forbid(unsafe_code)]
+
 pub mod mkv;
 pub mod mp4;
 

@@ -33,6 +33,8 @@ echo ">>> Phai Server $version${test_build:+ (TEST build)}"
 
 arch=${ARCH:-x86_64}
 case "$arch" in x86_64 | aarch64) ;; *) die "ARCH is x86_64 or aarch64" ;; esac
+echo ">>> The rules of clean (blueprint 2.8): phai-clean"
+cargo run --offline --release -q --manifest-path "$root/Cargo.toml" -p phai-clean -- "$root" || die "a rule of clean does not hold (blueprint 2.8); see above"
 echo ">>> Building phai and phaid for Alpine (musl, $arch)"
 cargo build --offline --release --target "$arch-unknown-linux-musl" --manifest-path "$root/Cargo.toml"
 for p in phai phaid phai-install phai-display phai-ntp phai-dhcp phai-fw phai-ssh phai-print phai-init phai-rc phai-initramfs; do

@@ -22,6 +22,8 @@ die() {
 version=$(sed -n '/^\[workspace.package\]/,/^\[/ s/^version *= *"\(.*\)"/\1/p' "$root/Cargo.toml")
 [ -n "$version" ] || die "no version in Cargo.toml"
 echo ">>> Phai Desktop $version"
+echo ">>> The rules of clean (blueprint 2.8): phai-clean"
+cargo run --offline --release -q --manifest-path "$root/Cargo.toml" -p phai-clean -- "$root" || die "a rule of clean does not hold (blueprint 2.8); see above"
 echo ">>> Building phai and phai-display for Alpine (musl, x86_64)"
 cargo build --offline --release --target x86_64-unknown-linux-musl --manifest-path "$root/Cargo.toml" -p phai -p phai-display -p phai-install -p phai-calc -p phai-notes -p phai-view -p phai-help -p phai-center -p phai-win -p phai-users
 mkdir -p "$desktop/iso/overlay/usr/local/bin"

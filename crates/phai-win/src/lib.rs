@@ -8,6 +8,9 @@
 //! name, the app list's format, telling an installer from a program that just runs, and reading
 //! the menu entries Wine writes when an installer makes shortcuts.
 
+// a reader of text and bytes: no unsafe (docs/blueprint.md 2.8 rule 6)
+#![forbid(unsafe_code)]
+
 pub mod pe;
 pub mod wall;
 

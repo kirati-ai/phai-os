@@ -3,6 +3,9 @@
 //! checked against what the reference programs (libpng and libjpeg, through Pillow) decode the
 //! same files to (tests/data/README.md).
 
+// a reader of text and bytes: no unsafe (docs/blueprint.md 2.8 rule 6)
+#![forbid(unsafe_code)]
+
 pub mod jpeg;
 pub mod png;
 

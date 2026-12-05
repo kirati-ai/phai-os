@@ -7,6 +7,9 @@
 //! which keeps a small server simple and is always allowed. The asking side ([`read_response`],
 //! [`get`]) is for tests and for Phai machines asking each other.
 
+// a reader of text and bytes: no unsafe (docs/blueprint.md 2.8 rule 6)
+#![forbid(unsafe_code)]
+
 use std::io::{self, BufRead, Read, Write};
 
 pub mod date;

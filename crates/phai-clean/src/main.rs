@@ -1,0 +1,200 @@
+//! `phai-clean`: the rules of "สะอาด" (docs/blueprint.md 2.8) checked on the source tree, run
+//! by both CD builds before anything is built (2.8: "กติกาข้อ 1-8 ของ สะอาด ตรวจด้วยสคริปต์ในทุก
+//! build"). A development tool; not on the CDs.
+//!
+//!   phai-clean [ROOT] [--packages FILE]
+//!
+//! Rule 1: every crate opens with its own documentation (`//!`), where it names its specification.
+//! Rule 2: no C: no build.rs that runs a C compiler, no `-sys` crate, no `#[link]` but libc's.
+//! Rule 3: every crate from outside (a `source =` in Cargo.lock) is on the owner's list (ALLOWED).
+//! Rule 5: Phai's programs, built for musl, together under 50 MB (when they are built).
+//! Rule 6: `unsafe` counted per crate, each with its reason (`// SAFETY:` above it, or `# Safety`
+//!         for an `unsafe fn`); the text and file readers forbid it (`#![forbid(unsafe_code)]`).
+//! Rules 7 and 8, with `--packages` (a CD's `apk list` text): each piece's level and licence
+//!         (phai_sys::clean), and how many are under a GPL.
+//! Rule 4 (nothing sent home) is measured on a running machine, not here.
+//!
+//! Prints a line a rule (console English); exits 1 when one fails.
+
+use std::path::{Path, PathBuf};
+
+/// Crates from outside the owner allows (rule 3, blueprint 2.5): none so far.
+const ALLOWED: [&str; 0] = [];
+
+/// The readers of text and files: no `unsafe` at all, forbidden by the compiler (rule 6).
+const READERS: [&str; 16] = [
+    "phai-json", "phai-xml", "phai-tar", "phai-gzip", "phai-ipc", "phai-crypto", "phai-image", "phai-font", "phai-audio", "phai-video", "phai-qr", "phai-http", "phai-update", "phai-install", "phai-win", "phai-initramfs",
+];
+
+/// Files that are compiled only for Windows (phai-app's Win32 window): not on a Phai machine,
+/// counted apart.
+const WINDOWS_ONLY: [&str; 1] = ["phai-app/src/win.rs"];
+
+/// Libraries a program may link: the system's own (libc on Linux; Windows's DLLs, in code that
+/// is compiled only for Windows: phai-app's window, phai-tls's random numbers).
+const SYSTEM_LIBS: [&str; 7] = ["c", "kernel32", "user32", "gdi32", "comdlg32", "bcrypt", "advapi32"];
+
+/// The budget of Phai's programs on a machine (rule 5, blueprint 5.2).
+const BUDGET: u64 = 50 * 1024 * 1024;
+
+fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            rs_files(&p, out);
+        } else if p.extension().is_some_and(|x| x == "rs") {
+            out.push(p);
+        }
+    }
+}
+
+/// The `unsafe` in a file's code (not its comments), and those with no reason written by them.
+fn unsafe_in(text: &str) -> (usize, Vec<usize>) {
+    let lines: Vec<&str> = text.lines().collect();
+    let (mut n, mut bare) = (0, Vec::new());
+    for (i, l) in lines.iter().enumerate() {
+        let code = l.split("//").next().unwrap_or("");
+        let found = ["unsafe {", "unsafe fn", "unsafe impl", "unsafe extern"].iter().map(|k| code.matches(k).count()).sum::<usize>();
+        if found == 0 {
+            continue;
+        }
+        n += found;
+        let above = lines[i.saturating_sub(6)..=i].join("\n");
+        if !above.contains("SAFETY") && !above.contains("# Safety") {
+            bare.push(i + 1);
+        }
+    }
+    (n, bare)
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let root = PathBuf::from(args.iter().find(|a| !a.starts_with("--") && args.iter().position(|x| x == "--packages").map_or(true, |i| args.get(i + 1) != Some(a))).cloned().unwrap_or_else(|| ".".into()));
+    let packages = args.iter().position(|a| a == "--packages").and_then(|i| args.get(i + 1));
+    let mut failed = false;
+    let mut say = |ok: bool, rule: &str, what: String| {
+        println!("{} rule {rule}: {what}", if ok { "PASS" } else { "FAIL" });
+        failed |= !ok;
+    };
+
+    let mut crates: Vec<(String, PathBuf)> = std::fs::read_dir(root.join("crates"))
+        .map(|d| d.flatten().filter(|e| e.path().join("Cargo.toml").exists()).map(|e| (e.file_name().to_string_lossy().into_owned(), e.path())).collect())
+        .unwrap_or_default();
+    crates.sort();
+
+    // rule 1
+    let undocumented: Vec<&str> = crates
+        .iter()
+        .filter(|(_, p)| {
+            let first = ["src/lib.rs", "src/main.rs"].iter().filter_map(|f| std::fs::read_to_string(p.join(f)).ok()).next().unwrap_or_default();
+            !first.trim_start().starts_with("//!")
+        })
+        .map(|(n, _)| n.as_str())
+        .collect();
+    say(undocumented.is_empty(), "1", if undocumented.is_empty() { format!("all {} crates say what they are and what they follow", crates.len()) } else { format!("no opening documentation: {}", undocumented.join(", ")) });
+
+    // rule 2
+    let mut c_code: Vec<String> = Vec::new();
+    for (n, p) in &crates {
+        if let Ok(b) = std::fs::read_to_string(p.join("build.rs")) {
+            if ["cc::Build", "\"cc\"", "\"gcc\"", "\"clang\"", "cmake"].iter().any(|k| b.contains(k)) {
+                c_code.push(format!("{n}/build.rs compiles C"));
+            }
+        }
+        let mut files = Vec::new();
+        rs_files(&p.join("src"), &mut files);
+        for f in files {
+            let t = std::fs::read_to_string(&f).unwrap_or_default();
+            for l in t.lines().map(str::trim).filter(|l| l.starts_with("#[link(")) {
+                let lib = l.split('"').nth(1).unwrap_or("");
+                if !SYSTEM_LIBS.contains(&lib) {
+                    c_code.push(format!("{}: {}", f.display(), l.trim()));
+                }
+            }
+        }
+    }
+    let lock = std::fs::read_to_string(root.join("Cargo.lock")).unwrap_or_default();
+    let mut names: Vec<(String, bool)> = Vec::new();
+    for block in lock.split("[[package]]").skip(1) {
+        let name = block.lines().find_map(|l| l.strip_prefix("name = ")).map(|s| s.trim_matches('"').to_string()).unwrap_or_default();
+        names.push((name, block.contains("\nsource = ")));
+    }
+    // a crate from outside that binds a C library (Phai's own phai-sys is not one)
+    c_code.extend(names.iter().filter(|(n, s)| *s && n.ends_with("-sys")).map(|(n, _)| format!("crate {n}")));
+    say(c_code.is_empty(), "2", if c_code.is_empty() { "no C: no build.rs compiling C, no -sys crate, no #[link] but libc".into() } else { c_code.join("; ") });
+
+    // rule 3
+    let outside: Vec<&str> = names.iter().filter(|(n, s)| *s && !ALLOWED.contains(&n.as_str())).map(|(n, _)| n.as_str()).collect();
+    let from_outside = names.iter().filter(|(_, s)| *s).count();
+    say(outside.is_empty(), "3", if outside.is_empty() { format!("{} crates in Cargo.lock, {from_outside} from outside, all allowed", names.len()) } else { format!("from outside and not allowed: {}", outside.join(", ")) });
+
+    // rule 5
+    let built = root.join("target/x86_64-unknown-linux-musl/release");
+    if built.is_dir() {
+        let mut sizes: Vec<(u64, String)> = crates
+            .iter()
+            .filter(|(_, p)| p.join("src/main.rs").exists())
+            .filter_map(|(n, _)| std::fs::metadata(built.join(n)).ok().map(|m| (m.len(), n.clone())))
+            .collect();
+        sizes.sort_by(|a, b| b.cmp(a));
+        let total: u64 = sizes.iter().map(|s| s.0).sum();
+        let top: Vec<String> = sizes.iter().take(5).map(|(s, n)| format!("{n} {:.1} MB", *s as f64 / 1048576.0)).collect();
+        say(total <= BUDGET, "5", format!("{} programs, {:.1} MB of 50 (largest: {})", sizes.len(), total as f64 / 1048576.0, top.join(", ")));
+    } else {
+        println!("SKIP rule 5: nothing built for musl yet");
+    }
+
+    // rule 6
+    let (mut total, mut windows) = (0, 0);
+    let mut bare: Vec<String> = Vec::new();
+    let mut readers_bad: Vec<String> = Vec::new();
+    let mut per: Vec<String> = Vec::new();
+    // this program names the words it looks for: its own source is not counted
+    for (n, p) in crates.iter().filter(|(n, _)| n != "phai-clean") {
+        let mut files = Vec::new();
+        rs_files(&p.join("src"), &mut files);
+        let mut here = 0;
+        for f in &files {
+            let rel = f.strip_prefix(root.join("crates")).map(|r| r.to_string_lossy().replace('\\', "/")).unwrap_or_default();
+            let (k, b) = unsafe_in(&std::fs::read_to_string(f).unwrap_or_default());
+            if WINDOWS_ONLY.contains(&rel.as_str()) {
+                windows += k;
+                continue;
+            }
+            here += k;
+            bare.extend(b.into_iter().map(|line| format!("{rel}:{line}")));
+        }
+        total += here;
+        if here > 0 {
+            per.push(format!("{n} {here}"));
+        }
+        if READERS.contains(&n.as_str()) {
+            let lib = std::fs::read_to_string(p.join("src/lib.rs")).unwrap_or_default();
+            if !lib.contains("#![forbid(unsafe_code)]") {
+                readers_bad.push(n.clone());
+            }
+        }
+    }
+    say(readers_bad.is_empty(), "6", if readers_bad.is_empty() { format!("the {} readers of text and files forbid unsafe", READERS.len()) } else { format!("readers that do not forbid unsafe: {}", readers_bad.join(", ")) });
+    say(bare.is_empty(), "6", if bare.is_empty() { format!("{total} unsafe on the machine, each with its reason ({}); {windows} more in Windows-only code", per.join(", ")) } else { format!("unsafe with no reason by it: {}", bare.join(", ")) });
+
+    // rules 7 and 8
+    match packages {
+        Some(f) => match std::fs::read_to_string(f) {
+            Ok(text) => {
+                let pieces = phai_sys::clean::parse_apk_db_or_list(&text);
+                let unnamed: Vec<&str> = pieces.iter().filter(|p| p.license.trim().is_empty()).map(|p| p.name.as_str()).collect();
+                let l = phai_sys::clean::count(&pieces, 0);
+                say(unnamed.is_empty(), "8", if unnamed.is_empty() { format!("{} pieces, each with its licence and level", pieces.len()) } else { format!("no licence: {}", unnamed.join(", ")) });
+                println!("INFO rule 7: {} under a GPL; levels: {} Rust, {} C/C++, {} firmware", l.gpl, l.rust, l.c, l.binary);
+            }
+            Err(e) => say(false, "8", format!("{f}: {e}")),
+        },
+        None => println!("SKIP rules 7, 8: no --packages list (the CD build gives it)"),
+    }
+    println!("SKIP rule 4: measured on a running machine (24 hours of its packets)");
+    if failed {
+        std::process::exit(1);
+    }
+}

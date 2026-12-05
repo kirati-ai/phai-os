@@ -7,6 +7,9 @@
 //! page or [`Code::to_console`] for the Linux text console (light modules as blocks, so the code
 //! reads light-on-dark as the console shows it).
 
+// a reader of text and bytes: no unsafe (docs/blueprint.md 2.8 rule 6)
+#![forbid(unsafe_code)]
+
 /// Error correction level (7.5.1): how much of the code may be lost and still read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Level {

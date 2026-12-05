@@ -66,6 +66,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "phai-clean"
+version = "0.1.0"
+dependencies = [
+ "phai-sys",
+]
+
+[[package]]
 name = "phai-crypto"
 version = "0.1.0"
 

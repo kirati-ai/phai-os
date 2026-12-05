@@ -3,6 +3,9 @@
 //! file's size and SHA-256, nothing missing or extra) before anything is written; [`apply`] stages the files, writes a journal, then puts each
 //! in place with `rename`; [`resume`] finishes an update a power cut stopped.
 
+// a reader of text and bytes: no unsafe (docs/blueprint.md 2.8 rule 6)
+#![forbid(unsafe_code)]
+
 use phai_crypto::{ed25519, hex, Sha256};
 use std::cmp::Ordering;
 use std::io::{Read, Write};

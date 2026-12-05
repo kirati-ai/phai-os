@@ -14,6 +14,9 @@
 //! - [`ext4_uuid`]: a disk's UUID from its ext4 superblock (Documentation/filesystems/ext4/
 //!   super.rst: at byte 1024; `s_magic` 0xEF53 at 0x38, `s_uuid` at 0x68).
 
+// a reader of text and bytes: no unsafe (docs/blueprint.md 2.8 rule 6)
+#![forbid(unsafe_code)]
+
 /// A newc cpio archive being written.
 #[derive(Default)]
 pub struct Cpio {

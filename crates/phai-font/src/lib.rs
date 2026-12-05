@@ -5,6 +5,9 @@
 //! marks in their places (shape.rs). Glyphs are drawn to coverage maps (raster.rs). A malformed
 //! font never panics: reads past the end give zero.
 
+// a reader of text and bytes: no unsafe (docs/blueprint.md 2.8 rule 6)
+#![forbid(unsafe_code)]
+
 pub mod ot;
 pub mod raster;
 pub mod shape;
