@@ -51,14 +51,20 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Button, id: "size1600", text: "1600×900", bounds: [568, 114, 120, 36], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "size_1600" },
         Control { kind: Kind::Button, id: "size1920", text: "1920×1080", bounds: [696, 114, 120, 36], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "size_1920" },
         Control { kind: Kind::Button, id: "size_auto", text: "ตามจอ", bounds: [824, 114, 120, 36], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "size_auto" },
-        Control { kind: Kind::Label, id: "lbl_sound", text: "เสียง", bounds: [260, 176, 170, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Button, id: "softer", text: "เบาลง", bounds: [440, 170, 120, 36], anchor: 3, class: "", image: "sound-1", font_size: 0, bold: false, on_click: "sound_softer" },
-        Control { kind: Kind::Button, id: "louder", text: "ดังขึ้น", bounds: [568, 170, 120, 36], anchor: 3, class: "", image: "sound-3", font_size: 0, bold: false, on_click: "sound_louder" },
-        Control { kind: Kind::Button, id: "mute", text: "ปิดเสียง", bounds: [696, 170, 120, 36], anchor: 3, class: "", image: "mute", font_size: 0, bold: false, on_click: "sound_mute" },
-        Control { kind: Kind::Label, id: "lbl_power", text: "พลังงาน", bounds: [260, 232, 170, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Button, id: "restart", text: "เริ่มเครื่องใหม่", bounds: [440, 226, 160, 36], anchor: 3, class: "", image: "restart", font_size: 0, bold: false, on_click: "restart" },
-        Control { kind: Kind::Button, id: "shutdown", text: "ปิดเครื่อง", bounds: [608, 226, 140, 36], anchor: 3, class: "", image: "power", font_size: 0, bold: false, on_click: "shutdown" },
-        Control { kind: Kind::Button, id: "logout", text: "ออกจากระบบ", bounds: [756, 226, 160, 36], anchor: 3, class: "", image: "user", font_size: 0, bold: false, on_click: "logout" },
+        Control { kind: Kind::Label, id: "lbl_scale", text: "ขนาดตัวอักษร", bounds: [260, 176, 170, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Button, id: "scale100", text: "100%", bounds: [440, 170, 100, 36], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "scale_100" },
+        Control { kind: Kind::Button, id: "scale125", text: "125%", bounds: [548, 170, 100, 36], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "scale_125" },
+        Control { kind: Kind::Button, id: "scale150", text: "150%", bounds: [656, 170, 100, 36], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "scale_150" },
+        Control { kind: Kind::Button, id: "scale200", text: "200%", bounds: [764, 170, 100, 36], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "scale_200" },
+        Control { kind: Kind::Button, id: "scale_auto", text: "ตามจอ", bounds: [872, 170, 100, 36], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "scale_auto" },
+        Control { kind: Kind::Label, id: "lbl_sound", text: "เสียง", bounds: [260, 232, 170, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Button, id: "softer", text: "เบาลง", bounds: [440, 226, 120, 36], anchor: 3, class: "", image: "sound-1", font_size: 0, bold: false, on_click: "sound_softer" },
+        Control { kind: Kind::Button, id: "louder", text: "ดังขึ้น", bounds: [568, 226, 120, 36], anchor: 3, class: "", image: "sound-3", font_size: 0, bold: false, on_click: "sound_louder" },
+        Control { kind: Kind::Button, id: "mute", text: "ปิดเสียง", bounds: [696, 226, 120, 36], anchor: 3, class: "", image: "mute", font_size: 0, bold: false, on_click: "sound_mute" },
+        Control { kind: Kind::Label, id: "lbl_power", text: "พลังงาน", bounds: [260, 288, 170, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Button, id: "restart", text: "เริ่มเครื่องใหม่", bounds: [440, 282, 160, 36], anchor: 3, class: "", image: "restart", font_size: 0, bold: false, on_click: "restart" },
+        Control { kind: Kind::Button, id: "shutdown", text: "ปิดเครื่อง", bounds: [608, 282, 140, 36], anchor: 3, class: "", image: "power", font_size: 0, bold: false, on_click: "shutdown" },
+        Control { kind: Kind::Button, id: "logout", text: "ออกจากระบบ", bounds: [756, 282, 160, 36], anchor: 3, class: "", image: "user", font_size: 0, bold: false, on_click: "logout" },
         Control { kind: Kind::Label, id: "lbl_win", text: "หน้าต่างเปิดปิด", bounds: [260, 120, 170, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Button, id: "fade", text: "ค่อยๆ จาง", bounds: [440, 114, 150, 36], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "windows_fade" },
         Control { kind: Kind::Button, id: "pour", text: "ไหลเข้า dock", bounds: [598, 114, 150, 36], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "windows_pour" },
@@ -124,6 +130,21 @@ pub trait ControlPanelEvents {
         let _ = sender;
     }
     fn size_auto(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn scale_100(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn scale_125(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn scale_150(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn scale_200(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn scale_auto(&mut self, sender: &Control) {
         let _ = sender;
     }
     fn sound_softer(&mut self, sender: &Control) {
@@ -192,6 +213,11 @@ pub fn clicked<E: ControlPanelEvents + ?Sized>(events: &mut E, c: &Control) {
         "size_1600" => events.size_1600(c),
         "size_1920" => events.size_1920(c),
         "size_auto" => events.size_auto(c),
+        "scale_100" => events.scale_100(c),
+        "scale_125" => events.scale_125(c),
+        "scale_150" => events.scale_150(c),
+        "scale_200" => events.scale_200(c),
+        "scale_auto" => events.scale_auto(c),
         "sound_softer" => events.sound_softer(c),
         "sound_louder" => events.sound_louder(c),
         "sound_mute" => events.sound_mute(c),

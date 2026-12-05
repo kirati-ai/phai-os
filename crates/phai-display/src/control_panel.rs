@@ -14,6 +14,8 @@ pub enum Cp {
     Size(u16, u16),
     /// The screen's own size, followed when it changes (a VM's window, a monitor plugged in).
     SizeAuto,
+    /// How large everything is drawn, in percent; None: from the screen's own size.
+    Scale(Option<u16>),
     /// Windows open and close: false fading, true pouring into the dock.
     Pour(bool),
     Layout(u8),
@@ -35,7 +37,7 @@ pub enum Cp {
 /// The pages: their nav row and name, and the words a search finds them by.
 pub const PAGES: [(&str, &str, &str); 9] = [
     ("p_home", "หน้าแรก", "เครื่อง ชื่อ"),
-    ("p_system", "ระบบ", "จอ ขนาด ความละเอียด เสียง ดัง เบา พลังงาน ปิดเครื่อง เริ่มใหม่ ออกจากระบบ"),
+    ("p_system", "ระบบ", "จอ ขนาด ความละเอียด ตัวอักษร ใหญ่ เล็ก ชัด scale dpi เสียง ดัง เบา พลังงาน ปิดเครื่อง เริ่มใหม่ ออกจากระบบ"),
     ("p_network", "เครือข่าย", "อินเทอร์เน็ต ไอพี ip wifi สาย"),
     ("p_look", "หน้าตา", "หน้าต่าง จาง ไหล dock"),
     ("p_programs", "โปรแกรม", "ติดตั้ง ถอน ลบ เปลี่ยนชื่อ แอป"),
@@ -48,7 +50,7 @@ pub const PAGES: [(&str, &str, &str); 9] = [
 /// Each page's own controls (the rest of the form is hidden while it shows).
 const ON_PAGE: [&[&str]; 9] = [
     &["machine_card", "machine_pic", "machine_name", "machine_model", "machine_net", "machine_update", "lbl_often", "go_programs", "go_display", "go_users", "go_power", "defaults"],
-    &["lbl_size", "size1280", "size1600", "size1920", "size_auto", "lbl_sound", "softer", "louder", "mute", "lbl_power", "restart", "shutdown", "logout"],
+    &["lbl_size", "size1280", "size1600", "size1920", "size_auto", "lbl_scale", "scale100", "scale125", "scale150", "scale200", "scale_auto", "lbl_sound", "softer", "louder", "mute", "lbl_power", "restart", "shutdown", "logout"],
     &["line0", "line1", "line2", "line3", "line4", "line5", "line6", "line7"],
     &["lbl_win", "fade", "pour"],
     &["apps", "install_new", "uninstall", "new_name", "rename"],
@@ -79,6 +81,9 @@ pub struct View {
     pub layout: u8,
     pub wine_wayland: bool,
     pub volume: Option<(u8, bool)>,
+    /// The scale drawn now, in percent, and whether it was chosen (false: from the screen).
+    pub scale: u16,
+    pub scale_chosen: bool,
     /// The programs: an id (a command or a Windows program's id), the name, a second line, an icon.
     pub programs: Vec<(String, String, String, String)>,
 }
@@ -118,6 +123,10 @@ pub fn refresh(l: &mut Live, v: &View) {
         l.set_text(&format!("size{w}"), &mark(!v.auto && v.size == (w, h), &format!("{w}×{h}")));
     }
     l.set_text("size_auto", &mark(v.auto, "ตามจอ"));
+    for p in crate::shell::SCALES {
+        l.set_text(&format!("scale{p}"), &mark(v.scale_chosen && v.scale == p, &format!("{p}%")));
+    }
+    l.set_text("scale_auto", &mark(!v.scale_chosen, "ตามจอ"));
     l.set_text("fade", &mark(!v.pour, "ค่อยๆ จาง"));
     l.set_text("pour", &mark(v.pour, "ไหลเข้า dock"));
     l.set_text("kedmanee", &mark(v.layout == 0, "เกษมณี"));
@@ -187,6 +196,21 @@ impl ControlPanelEvents for Asked {
     }
     fn size_auto(&mut self, _: &Control) {
         self.0 = Some(Cp::SizeAuto);
+    }
+    fn scale_100(&mut self, _: &Control) {
+        self.0 = Some(Cp::Scale(Some(100)));
+    }
+    fn scale_125(&mut self, _: &Control) {
+        self.0 = Some(Cp::Scale(Some(125)));
+    }
+    fn scale_150(&mut self, _: &Control) {
+        self.0 = Some(Cp::Scale(Some(150)));
+    }
+    fn scale_200(&mut self, _: &Control) {
+        self.0 = Some(Cp::Scale(Some(200)));
+    }
+    fn scale_auto(&mut self, _: &Control) {
+        self.0 = Some(Cp::Scale(None));
     }
     fn sound_softer(&mut self, _: &Control) {
         self.0 = Some(Cp::Softer);
@@ -272,6 +296,15 @@ mod tests {
         assert_eq!(l.text.get("size1920").map(String::as_str), Some("• 1920×1080"));
         let b = FORM.rect(r, "size1600").unwrap();
         assert_eq!(click(r, &l, b.x + 5, b.y + 5), Some(Cp::Size(1600, 900)));
+        // the scale: from the screen until one is chosen, then that one marked
+        assert_eq!(l.text.get("scale_auto").map(String::as_str), Some("• ตามจอ"));
+        refresh(&mut l, &View { page: 1, scale: 150, scale_chosen: true, ..View::default() });
+        assert_eq!(l.text.get("scale150").map(String::as_str), Some("• 150%"));
+        assert_eq!(l.text.get("scale_auto").map(String::as_str), Some("ตามจอ"));
+        let b = FORM.rect(r, "scale200").unwrap();
+        assert_eq!(click(r, &l, b.x + 5, b.y + 5), Some(Cp::Scale(Some(200))));
+        let b = FORM.rect(r, "scale_auto").unwrap();
+        assert_eq!(click(r, &l, b.x + 5, b.y + 5), Some(Cp::Scale(None)));
         // a button of another page is hidden, and so not clicked
         let b = FORM.rect(r, "uninstall").unwrap();
         assert_eq!(click(r, &l, b.x + 5, b.y + 5), None);

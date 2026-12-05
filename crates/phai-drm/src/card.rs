@@ -137,6 +137,13 @@ impl Screen {
         Ok(connector_modes(&self.file, self.connector)?.1)
     }
 
+    /// The screen's size in millimetres, as its EDID told the kernel (0 x 0 when it did not say:
+    /// a projector, some VMs).
+    pub fn size_mm(&self) -> io::Result<(u32, u32)> {
+        let gc = connector_modes(&self.file, self.connector)?.0;
+        Ok((gc.mm_width, gc.mm_height))
+    }
+
     /// Shows `mode`: a new framebuffer of its size, black, set on the CRTC; the old one freed.
     /// On an error the screen stays as it was.
     pub fn set_mode(&mut self, mode: ModeInfo) -> io::Result<()> {

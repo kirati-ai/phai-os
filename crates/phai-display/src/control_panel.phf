@@ -310,16 +310,57 @@ on_click = "size_auto"
 
 [[control]]
 kind = "label"
+id = "lbl_scale"
+text = "ขนาดตัวอักษร"
+bounds = [260, 176, 170, 28]
+
+[[control]]
+kind = "button"
+id = "scale100"
+text = "100%"
+bounds = [440, 170, 100, 36]
+on_click = "scale_100"
+
+[[control]]
+kind = "button"
+id = "scale125"
+text = "125%"
+bounds = [548, 170, 100, 36]
+on_click = "scale_125"
+
+[[control]]
+kind = "button"
+id = "scale150"
+text = "150%"
+bounds = [656, 170, 100, 36]
+on_click = "scale_150"
+
+[[control]]
+kind = "button"
+id = "scale200"
+text = "200%"
+bounds = [764, 170, 100, 36]
+on_click = "scale_200"
+
+[[control]]
+kind = "button"
+id = "scale_auto"
+text = "ตามจอ"
+bounds = [872, 170, 100, 36]
+on_click = "scale_auto"
+
+[[control]]
+kind = "label"
 id = "lbl_sound"
 text = "เสียง"
-bounds = [260, 176, 170, 28]
+bounds = [260, 232, 170, 28]
 
 [[control]]
 kind = "button"
 id = "softer"
 text = "เบาลง"
 image = "sound-1"
-bounds = [440, 170, 120, 36]
+bounds = [440, 226, 120, 36]
 on_click = "sound_softer"
 
 [[control]]
@@ -327,7 +368,7 @@ kind = "button"
 id = "louder"
 text = "ดังขึ้น"
 image = "sound-3"
-bounds = [568, 170, 120, 36]
+bounds = [568, 226, 120, 36]
 on_click = "sound_louder"
 
 [[control]]
@@ -335,21 +376,21 @@ kind = "button"
 id = "mute"
 text = "ปิดเสียง"
 image = "mute"
-bounds = [696, 170, 120, 36]
+bounds = [696, 226, 120, 36]
 on_click = "sound_mute"
 
 [[control]]
 kind = "label"
 id = "lbl_power"
 text = "พลังงาน"
-bounds = [260, 232, 170, 28]
+bounds = [260, 288, 170, 28]
 
 [[control]]
 kind = "button"
 id = "restart"
 text = "เริ่มเครื่องใหม่"
 image = "restart"
-bounds = [440, 226, 160, 36]
+bounds = [440, 282, 160, 36]
 on_click = "restart"
 
 [[control]]
@@ -357,7 +398,7 @@ kind = "button"
 id = "shutdown"
 text = "ปิดเครื่อง"
 image = "power"
-bounds = [608, 226, 140, 36]
+bounds = [608, 282, 140, 36]
 on_click = "shutdown"
 
 [[control]]
@@ -365,7 +406,7 @@ kind = "button"
 id = "logout"
 text = "ออกจากระบบ"
 image = "user"
-bounds = [756, 226, 160, 36]
+bounds = [756, 282, 160, 36]
 on_click = "logout"
 
 [[control]]

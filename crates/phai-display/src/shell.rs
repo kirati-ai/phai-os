@@ -571,6 +571,22 @@ pub fn window_room(w: i32, h: i32) -> (i32, i32) {
     ((w - 16).max(1), (h - MENUBAR_H - TITLE_H - BOTTOM - 16).max(1))
 }
 
+/// The sizes offered, in percent (as Windows offers them; desktop/docs/scaling.md).
+pub const SCALES: [u16; 4] = [100, 125, 150, 200];
+
+/// The scale for a screen of `w` x `h` pixels that is `mm_w` millimetres wide, by its pixels per
+/// inch: above 170, 200 %; above 130, 150 %; above 110, 125 %; else 100 % (the owner's laptop,
+/// 2880 px over 302 mm, 242 ppi, is 200 %, as Windows chose). No size known: 100 %. Never so large
+/// that the screen is less than 1024 x 640 units.
+pub fn auto_scale(w: u32, h: u32, mm_w: u32) -> u16 {
+    if mm_w == 0 || w == 0 {
+        return 100;
+    }
+    let ppi = w as f32 / (mm_w as f32 / 25.4);
+    let want = if ppi > 170.0 { 200 } else if ppi > 130.0 { 150 } else if ppi > 110.0 { 125 } else { 100 };
+    SCALES.iter().rev().copied().filter(|&p| p <= want).find(|&p| w * 100 / p as u32 >= 1024 && h * 100 / p as u32 >= 640).unwrap_or(100)
+}
+
 /// A size as people read it: 820 KB, 1.2 MB, 3.4 GB.
 pub fn size_words(bytes: u64) -> String {
     const K: f64 = 1024.0;
@@ -2302,6 +2318,9 @@ pub struct Settings {
     pub genie: bool,
     /// The screen's size chosen in ตั้งค่า (`screen = 1920x1080`); None: the screen's own best.
     pub screen: Option<(u16, u16)>,
+    /// How large everything is drawn (`scale = 150` for 150 %); None: from the screen's own size
+    /// ([`auto_scale`]).
+    pub scale: Option<u16>,
     /// The screen's size now, to light its button (not written).
     pub now: (u16, u16),
     /// Lines about the machine, filled when the window opens.
@@ -2310,7 +2329,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { thai_layout: 0, wine_wayland: true, icon_px: ICON_DEFAULT, genie: false, screen: None, now: (0, 0), machine: vec![] }
+        Settings { thai_layout: 0, wine_wayland: true, icon_px: ICON_DEFAULT, genie: false, screen: None, scale: None, now: (0, 0), machine: vec![] }
     }
 }
 
@@ -2328,6 +2347,7 @@ impl Settings {
                 // Phai's own word "pour", or the one the world knows, "genie" (the owner, 2026-12-05: both)
                 ("windows", v) => s.genie = v == "pour" || v == "genie",
                 ("screen", v) => s.screen = v.split_once('x').and_then(|(a, b)| Some((a.trim().parse().ok()?, b.trim().parse().ok()?))),
+                ("scale", v) => s.scale = v.trim_end_matches('%').trim().parse().ok().filter(|p| SCALES.contains(p)),
                 ("desktop_icons", v) => s.icon_px = v.parse::<i32>().ok().filter(|p| ICON_SIZES.contains(p)).unwrap_or(ICON_DEFAULT),
                 _ => {}
             }
@@ -2345,6 +2365,9 @@ impl Settings {
         );
         if let Some((w, h)) = self.screen {
             t.push_str(&format!("screen = {w}x{h}\n"));
+        }
+        if let Some(p) = self.scale {
+            t.push_str(&format!("scale = {p}\n"));
         }
         t
     }
@@ -2824,5 +2847,24 @@ mod tests {
             let top = MENUBAR_H + TITLE_H + 8;
             assert!(8 + rw <= w - 8 && top + rh <= h - BOTTOM, "{w}x{h}: {rw}x{rh}");
         }
+    }
+
+    #[test]
+    fn the_scale_follows_the_screens_pixels_per_inch() {
+        // the owner's Acer Swift Go 14: 2880 x 1800 on about 302 mm
+        assert_eq!(auto_scale(2880, 1800, 302), 200);
+        // a 14-inch 1920 x 1080 laptop (309 mm, 158 ppi)
+        assert_eq!(auto_scale(1920, 1080, 309), 150);
+        // a 24-inch 1080p monitor (531 mm, 92 ppi) and a 27-inch 4K one (597 mm, 163 ppi)
+        assert_eq!(auto_scale(1920, 1080, 531), 100);
+        assert_eq!(auto_scale(3840, 2160, 597), 150);
+        // no size (a VM, a projector): 100
+        assert_eq!(auto_scale(1280, 800, 0), 100);
+        // never smaller than 1024 x 640 units
+        assert_eq!(auto_scale(1600, 900, 200), 125);
+        let s = Settings::parse("scale = 150");
+        assert_eq!(s.scale, Some(150));
+        assert_eq!(Settings::parse(&s.to_text()).scale, Some(150));
+        assert_eq!(Settings::parse("scale = 175").scale, None, "only the sizes offered");
     }
 }

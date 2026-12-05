@@ -454,7 +454,12 @@ mod desk {
         };
         let (w, h) = (screen.width, screen.height);
         eprintln!("phai-display: screen {w}x{h} ({}) on {card}", String::from_utf8_lossy(&screen.mode.name).trim_end_matches('\0'));
-        let look = phai_display::look(w, h);
+        // how large everything is drawn: as chosen in แผงควบคุม, else from the screen's own size
+        // (desktop/docs/scaling.md; the owner: "font ต่างๆ ชัดเจนที่สุด")
+        let pct = Settings::parse(&std::fs::read_to_string(SETTINGS_FILE).unwrap_or_default()).scale.unwrap_or_else(|| shell::auto_scale(w as u32, h as u32, screen.size_mm().map(|m| m.0).unwrap_or(0)));
+        let sc = pct as f32 / 100.0;
+        eprintln!("phai-display: drawn at {pct} %");
+        let look = phai_display::look_scaled(w, h, sc);
         eprintln!("phai-display: wallpaper and fonts ready in {} ms", t0.elapsed().as_millis());
         let runtime = std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/run/phai-display".into());
         let _ = std::fs::create_dir_all(&runtime);
@@ -467,7 +472,7 @@ mod desk {
         let kfd = phai_wayland::server::memory_file("phai-keymap", km.as_bytes()).expect("the keymap file");
         let mut d = Desk {
             screen,
-            canvas: Canvas::new(w, h),
+            canvas: Canvas::scaled(w, h, sc),
             look,
             clients: HashMap::new(),
             next_client: 1,
@@ -504,7 +509,7 @@ mod desk {
             backdrop: None,
             painters: Vec::new(),
             ghost_damage: Rect::default(),
-            cursors: phai_display::cursor::all(32).into_iter().collect(),
+            cursors: phai_display::cursor::all((32.0 * sc).round() as usize).into_iter().collect(),
             busy: None,
             drawn_cursor: String::new(),
             drawn_cursor_rect: Rect::default(),
@@ -697,11 +702,12 @@ mod desk {
     }
 
     impl Desk {
+        /// The screen's width in logical units (the shell's), not pixels.
         fn w(&self) -> i32 {
-            self.canvas.w as i32
+            self.canvas.logical().w
         }
         fn h(&self) -> i32 {
-            self.canvas.h as i32
+            self.canvas.logical().h
         }
 
         fn scan_devices(&mut self) {
@@ -1382,6 +1388,8 @@ mod desk {
                 layout: self.settings.thai_layout,
                 wine_wayland: self.settings.wine_wayland,
                 volume: self.volume,
+                scale: (self.canvas.scale * 100.0).round() as u16,
+                scale_chosen: self.settings.scale.is_some(),
                 programs,
             };
             phai_display::control_panel::refresh(&mut self.cp, &self.cp_view);
@@ -1560,6 +1568,11 @@ mod desk {
                     self.settings.screen = None;
                     self.save_settings();
                     self.follow_preferred();
+                }
+                Cp::Scale(p) => {
+                    self.settings.scale = p;
+                    self.save_settings();
+                    self.set_scale(p.unwrap_or_else(|| self.auto_scale()));
                 }
                 Cp::Pour(g) => self.settings_click(Set::Windows(g)),
                 Cp::Layout(l) => self.settings_click(Set::Layout(l)),
@@ -1742,7 +1755,8 @@ mod desk {
 
         /// The screen as clients learn it (wl_output).
         fn wl_screen(&self) -> WlScreen {
-            WlScreen { width: self.w(), height: self.h(), mm_width: 340, mm_height: 210, refresh_mhz: 60_000 }
+            let (mw, mh) = self.screen.size_mm().ok().filter(|m| m.0 > 0).unwrap_or((340, 210));
+            WlScreen { width: self.w(), height: self.h(), mm_width: mw as i32, mm_height: mh as i32, refresh_mhz: 60_000 }
         }
 
         /// The screen made `w` x `h` while everything runs: the mode set, the canvas and the
@@ -1755,13 +1769,41 @@ mod desk {
             let (w, h) = (self.screen.width, self.screen.height);
             let (ow, oh) = (self.w().max(1), self.h().max(1));
             let t = Instant::now();
-            self.canvas = Canvas::new(w, h);
+            self.canvas = Canvas::scaled(w, h, self.canvas.scale);
             let (wall, frost) = phai_display::wallpaper(w, h);
             (self.look.wallpaper, self.look.frosted) = (wall.into(), frost.into());
+            self.settings.now = (w as u16, h as u16);
+            self.relayout(ow, oh);
+            eprintln!("phai-display: screen {w}x{h} ({}), made again in {} ms", String::from_utf8_lossy(&mode.name).trim_end_matches('\0'), t.elapsed().as_millis());
+            Ok(())
+        }
+
+        /// The scale this screen gets when none is chosen (shell::auto_scale).
+        fn auto_scale(&self) -> u16 {
+            shell::auto_scale(self.screen.width as u32, self.screen.height as u32, self.screen.size_mm().map(|m| m.0).unwrap_or(0))
+        }
+
+        /// Everything drawn at `pct` % (desktop/docs/scaling.md): the canvas, icons, cursors and
+        /// program icons made again at that size, windows kept where they were in proportion.
+        fn set_scale(&mut self, pct: u16) {
+            let (ow, oh) = (self.w().max(1), self.h().max(1));
+            let sc = pct as f32 / 100.0;
+            self.canvas = Canvas::scaled(self.canvas.w, self.canvas.h, sc);
+            self.look.scale = sc;
+            self.look.icons = phai_display::icons_at(sc);
+            self.look.apps.clear();
+            self.cursors = phai_display::cursor::all((32.0 * sc).round() as usize).into_iter().collect();
+            self.painters.clear();
+            self.relayout(ow, oh);
+            eprintln!("phai-display: drawn at {pct} %, the screen {}x{} units", self.w(), self.h());
+        }
+
+        /// After the screen's size in units changed from `ow` x `oh`: windows kept on it,
+        /// maximized ones filling it, every client told.
+        fn relayout(&mut self, ow: i32, oh: i32) {
             self.backdrop = None;
             self.ghosts.clear();
-            self.settings.now = (w as u16, h as u16);
-            let (sw, sh) = (w as i32, h as i32);
+            let (sw, sh) = (self.w(), self.h());
             for i in 0..self.wins.len() {
                 let key = (self.wins[i].client, self.wins[i].toplevel);
                 if self.wins[i].saved.is_some() {
@@ -1788,8 +1830,6 @@ mod desk {
             }
             self.full = true;
             self.damage = Rect::default();
-            eprintln!("phai-display: screen {w}x{h} ({}), made again in {} ms", String::from_utf8_lossy(&mode.name).trim_end_matches(' '), t.elapsed().as_millis());
-            Ok(())
         }
 
         fn settings_click(&mut self, k: Set) {
@@ -2719,8 +2759,9 @@ mod desk {
             let (w, h) = (self.w() as f64, self.h() as f64);
             match (e.kind, kind) {
                 (EV_REL, _) => match e.code {
-                    REL_X => self.ptr.0 = (self.ptr.0 + e.value as f64).clamp(0.0, w - 1.0),
-                    REL_Y => self.ptr.1 = (self.ptr.1 + e.value as f64).clamp(0.0, h - 1.0),
+                    // the mouse moves as far on the glass at every scale
+                    REL_X => self.ptr.0 = (self.ptr.0 + e.value as f64 / self.canvas.scale as f64).clamp(0.0, w - 1.0),
+                    REL_Y => self.ptr.1 = (self.ptr.1 + e.value as f64 / self.canvas.scale as f64).clamp(0.0, h - 1.0),
                     REL_WHEEL => self.wheel(-(e.value as f64) * 15.0),
                     _ => {}
                 },
@@ -3497,16 +3538,17 @@ mod desk {
             // a frame where only the fading windows changed: the screen kept from before, copied
             // back under them, and they drawn over it
             if ghosting && show && !self.full && self.damage.is_empty() && self.backdrop.is_some() {
-                let clip = self.ghost_damage.intersect(&self.canvas.full());
+                let clip = self.ghost_damage.intersect(&self.canvas.logical());
                 self.ghost_damage = Rect::default();
                 if clip.is_empty() {
                     return;
                 }
                 let w = self.canvas.w;
+                let pc = self.canvas.phys(clip).intersect(&self.canvas.full());
                 if let Some(b) = &self.backdrop {
-                    for y in clip.y..clip.bottom() {
-                        let a = y as usize * w + clip.x as usize;
-                        self.canvas.px[a..a + clip.w as usize].copy_from_slice(&b[a..a + clip.w as usize]);
+                    for y in pc.y..pc.bottom() {
+                        let a = y as usize * w + pc.x as usize;
+                        self.canvas.px[a..a + pc.w as usize].copy_from_slice(&b[a..a + pc.w as usize]);
                     }
                 }
                 self.canvas.clip = clip;
@@ -3516,7 +3558,7 @@ mod desk {
                 self.show(clip, t);
                 return;
             }
-            let clip = if self.full { self.canvas.full() } else { self.damage.union(&self.ghost_damage).intersect(&self.canvas.full()) };
+            let clip = if self.full { self.canvas.logical() } else { self.damage.union(&self.ghost_damage).intersect(&self.canvas.logical()) };
             self.full = false;
             self.damage = Rect::default();
             self.ghost_damage = Rect::default();
@@ -3603,12 +3645,13 @@ mod desk {
             };
             canvas.clip = clip;
             // a large redraw is shared among up to four cores (PHAI_PAINTERS=1 draws on one)
-            if clip.w as i64 * clip.h as i64 * 3 >= canvas.w as i64 * canvas.h as i64 {
+            let lg = canvas.logical();
+            if clip.w as i64 * clip.h as i64 * 3 >= lg.w as i64 * lg.h as i64 {
                 if painters.is_empty() {
                     let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
                     let n = std::env::var("PHAI_PAINTERS").ok().and_then(|v| v.parse().ok()).unwrap_or(cores.min(4)).max(1);
                     let t = Instant::now();
-                    *painters = (1..n).map(|_| (look.worker(), Canvas::new(canvas.w, canvas.h))).collect();
+                    *painters = (1..n).map(|_| (look.worker(), Canvas::scaled(canvas.w, canvas.h, canvas.scale))).collect();
                     eprintln!("phai-display: {n} painters for large redraws ({} ms to make)", t.elapsed().as_millis());
                 }
                 shell::draw_bands(canvas, look, painters, &scene);
@@ -3621,9 +3664,10 @@ mod desk {
                 match &mut self.backdrop {
                     Some(b) => {
                         let w = self.canvas.w;
-                        for y in clip.y..clip.bottom() {
-                            let a = y as usize * w + clip.x as usize;
-                            b[a..a + clip.w as usize].copy_from_slice(&self.canvas.px[a..a + clip.w as usize]);
+                        let pc = self.canvas.phys(clip).intersect(&self.canvas.full());
+                        for y in pc.y..pc.bottom() {
+                            let a = y as usize * w + pc.x as usize;
+                            b[a..a + pc.w as usize].copy_from_slice(&self.canvas.px[a..a + pc.w as usize]);
                         }
                     }
                     None => self.backdrop = Some(self.canvas.px.clone()),
@@ -3642,7 +3686,8 @@ mod desk {
         fn show(&mut self, clip: Rect, t: Instant) {
             let (px, py) = (self.ptr.0 as i32, self.ptr.1 as i32);
             let canvas = &self.canvas;
-            // to the screen: the rows of the clip
+            // to the screen: the rows of the clip, in the screen's pixels
+            let clip = canvas.phys(clip).intersect(&canvas.full());
             let (cw, pitch) = (canvas.w, self.screen.pitch);
             let fb = self.screen.pixels_mut();
             for y in clip.y..clip.bottom() {
