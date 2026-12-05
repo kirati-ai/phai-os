@@ -101,7 +101,14 @@ fn run() -> Result<(), String> {
         }
         std::thread::sleep(Duration::from_millis(33).saturating_sub(last.elapsed()));
     }
+    // the screen given to phai-display with the boot screen still on it: it becomes the master
+    // and sets its own picture; the card is held open a moment longer, or the kernel would put
+    // its text console (tty1's login prompt) back between the two (seen in QEMU)
+    if let Err(e) = screen.drop_master() {
+        eprintln!("phai-splash: drop master: {e}");
+    }
     let _ = std::fs::remove_file(PID_FILE);
+    std::thread::sleep(Duration::from_secs(3));
     eprintln!("phai-splash: ended after {:.1} s", begun.elapsed().as_secs_f32());
     Ok(())
 }

@@ -151,6 +151,14 @@ impl Screen {
         Err(io::Error::new(io::ErrorKind::NotFound, "no connected screen with a mode and a CRTC"))
     }
 
+    /// Gives the screen to another program (phai-splash to phai-display): this one is no longer
+    /// its master, and its picture stays shown until the other sets its own. Keep the file open
+    /// until then: when the last file of the card closes, the kernel puts its text console back.
+    pub fn drop_master(&self) -> io::Result<()> {
+        let mut none = 0u8;
+        call(&self.file, DROP_MASTER, &mut none)
+    }
+
     /// The modes the screen offers now (the kernel asks the screen again).
     pub fn modes(&self) -> io::Result<Vec<ModeInfo>> {
         Ok(connector_modes(&self.file, self.connector)?.1)
