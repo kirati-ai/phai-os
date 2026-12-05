@@ -1,0 +1,498 @@
+# แผงควบคุม (Control Panel) of Phai Desktop: a form for Phai OS, designed in Phai Studio (the owner,
+# 2026-12-05: "เราจะมี programs panel, control panel ... เหมือนๆ กับ windows", and Windows 11's Settings
+# as the example: the person at the top left, the pages down the left, search on top, a home page with
+# the machine and what is used most). phai-display lays it out and draws it with phai-surface; Studio
+# writes control_panel_ui.rs; control_panel.rs says what it does.
+format = 1
+
+[form]
+name = "ControlPanel"
+title = "แผงควบคุม"
+size = [1000, 640]
+platform = "phai"
+
+[[control]]
+kind = "picture"
+id = "person_pic"
+image = "user"
+bounds = [22, 22, 40, 40]
+
+[[control]]
+kind = "label"
+id = "person"
+text = "ผู้ใช้"
+bounds = [72, 20, 150, 24]
+
+[[control]]
+kind = "label"
+id = "person_sub"
+text = "เจ้าของเครื่อง"
+class = "dim"
+bounds = [72, 44, 150, 20]
+
+[[control]]
+kind = "button"
+id = "p_home"
+text = "หน้าแรก"
+class = "nav"
+image = "menu"
+bounds = [10, 84, 220, 38]
+on_click = "page_home"
+
+[[control]]
+kind = "button"
+id = "p_system"
+text = "ระบบ"
+class = "nav"
+image = "memory"
+bounds = [10, 128, 220, 38]
+on_click = "page_system"
+
+[[control]]
+kind = "button"
+id = "p_network"
+text = "เครือข่าย"
+class = "nav"
+image = "network"
+bounds = [10, 172, 220, 38]
+on_click = "page_network"
+
+[[control]]
+kind = "button"
+id = "p_look"
+text = "หน้าตา"
+class = "nav"
+image = "window"
+bounds = [10, 216, 220, 38]
+on_click = "page_look"
+
+[[control]]
+kind = "button"
+id = "p_programs"
+text = "โปรแกรม"
+class = "nav"
+image = "install"
+bounds = [10, 260, 220, 38]
+on_click = "page_programs"
+
+[[control]]
+kind = "button"
+id = "p_users"
+text = "ผู้ใช้"
+class = "nav"
+image = "user"
+bounds = [10, 304, 220, 38]
+on_click = "page_users"
+
+[[control]]
+kind = "button"
+id = "p_time"
+text = "เวลาและภาษา"
+class = "nav"
+image = "clock"
+bounds = [10, 348, 220, 38]
+on_click = "page_time"
+
+[[control]]
+kind = "button"
+id = "p_windows"
+text = "โปรแกรม Windows"
+class = "nav"
+image = "office"
+bounds = [10, 392, 220, 38]
+on_click = "page_windows"
+
+[[control]]
+kind = "button"
+id = "p_update"
+text = "อัปเดต"
+class = "nav"
+image = "update"
+bounds = [10, 436, 220, 38]
+on_click = "page_update"
+
+[[control]]
+kind = "panel"
+id = "divider"
+class = "line"
+bounds = [240, 10, 1, 620]
+anchor = "left top bottom"
+
+[[control]]
+kind = "edit"
+id = "search"
+text = "ค้นหาการตั้งค่า"
+bounds = [260, 14, 480, 36]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "title"
+text = "หน้าแรก"
+class = "heading"
+bounds = [260, 62, 700, 40]
+anchor = "left top right"
+
+[[control]]
+kind = "label"
+id = "line0"
+text = ""
+bounds = [260, 116, 720, 28]
+anchor = "left top right"
+
+[[control]]
+kind = "label"
+id = "line1"
+text = ""
+bounds = [260, 150, 720, 28]
+anchor = "left top right"
+
+[[control]]
+kind = "label"
+id = "line2"
+text = ""
+bounds = [260, 184, 720, 28]
+anchor = "left top right"
+
+[[control]]
+kind = "label"
+id = "line3"
+text = ""
+bounds = [260, 218, 720, 28]
+anchor = "left top right"
+
+[[control]]
+kind = "label"
+id = "line4"
+text = ""
+bounds = [260, 252, 720, 28]
+anchor = "left top right"
+
+[[control]]
+kind = "label"
+id = "line5"
+text = ""
+bounds = [260, 286, 720, 28]
+anchor = "left top right"
+
+[[control]]
+kind = "label"
+id = "line6"
+text = ""
+bounds = [260, 320, 720, 28]
+anchor = "left top right"
+
+[[control]]
+kind = "label"
+id = "line7"
+text = ""
+bounds = [260, 354, 720, 28]
+anchor = "left top right"
+
+[[control]]
+kind = "panel"
+id = "machine_card"
+class = "card"
+bounds = [260, 112, 720, 110]
+anchor = "left top right"
+
+[[control]]
+kind = "picture"
+id = "machine_pic"
+image = "disk"
+bounds = [284, 140, 48, 48]
+
+[[control]]
+kind = "label"
+id = "machine_name"
+text = ""
+bounds = [352, 132, 300, 30]
+
+[[control]]
+kind = "label"
+id = "machine_model"
+text = ""
+class = "dim"
+bounds = [352, 164, 300, 24]
+
+[[control]]
+kind = "label"
+id = "machine_net"
+text = ""
+bounds = [680, 132, 280, 26]
+
+[[control]]
+kind = "label"
+id = "machine_update"
+text = ""
+class = "dim"
+bounds = [680, 164, 280, 24]
+
+[[control]]
+kind = "label"
+id = "lbl_often"
+text = "ใช้บ่อย"
+bounds = [260, 244, 300, 28]
+
+[[control]]
+kind = "button"
+id = "go_programs"
+text = "โปรแกรมที่ติดตั้ง"
+class = "flat"
+image = "install"
+bounds = [260, 280, 720, 44]
+anchor = "left top right"
+on_click = "page_programs"
+
+[[control]]
+kind = "button"
+id = "go_display"
+text = "ขนาดจอและหน้าต่าง"
+class = "flat"
+image = "window"
+bounds = [260, 330, 720, 44]
+anchor = "left top right"
+on_click = "page_system"
+
+[[control]]
+kind = "button"
+id = "go_users"
+text = "ผู้ใช้ของเครื่อง"
+class = "flat"
+image = "user"
+bounds = [260, 380, 720, 44]
+anchor = "left top right"
+on_click = "page_users"
+
+[[control]]
+kind = "button"
+id = "go_power"
+text = "พลังงาน: ปิดเครื่อง เริ่มใหม่ ออกจากระบบ"
+class = "flat"
+image = "power"
+bounds = [260, 430, 720, 44]
+anchor = "left top right"
+on_click = "page_system"
+
+[[control]]
+kind = "label"
+id = "lbl_size"
+text = "ขนาดจอ"
+bounds = [260, 120, 170, 28]
+
+[[control]]
+kind = "button"
+id = "size1280"
+text = "1280×800"
+bounds = [440, 114, 120, 36]
+on_click = "size_1280"
+
+[[control]]
+kind = "button"
+id = "size1600"
+text = "1600×900"
+bounds = [568, 114, 120, 36]
+on_click = "size_1600"
+
+[[control]]
+kind = "button"
+id = "size1920"
+text = "1920×1080"
+bounds = [696, 114, 120, 36]
+on_click = "size_1920"
+
+[[control]]
+kind = "label"
+id = "lbl_sound"
+text = "เสียง"
+bounds = [260, 176, 170, 28]
+
+[[control]]
+kind = "button"
+id = "softer"
+text = "เบาลง"
+image = "sound-1"
+bounds = [440, 170, 120, 36]
+on_click = "sound_softer"
+
+[[control]]
+kind = "button"
+id = "louder"
+text = "ดังขึ้น"
+image = "sound-3"
+bounds = [568, 170, 120, 36]
+on_click = "sound_louder"
+
+[[control]]
+kind = "button"
+id = "mute"
+text = "ปิดเสียง"
+image = "mute"
+bounds = [696, 170, 120, 36]
+on_click = "sound_mute"
+
+[[control]]
+kind = "label"
+id = "lbl_power"
+text = "พลังงาน"
+bounds = [260, 232, 170, 28]
+
+[[control]]
+kind = "button"
+id = "restart"
+text = "เริ่มเครื่องใหม่"
+image = "restart"
+bounds = [440, 226, 160, 36]
+on_click = "restart"
+
+[[control]]
+kind = "button"
+id = "shutdown"
+text = "ปิดเครื่อง"
+image = "power"
+bounds = [608, 226, 140, 36]
+on_click = "shutdown"
+
+[[control]]
+kind = "button"
+id = "logout"
+text = "ออกจากระบบ"
+image = "user"
+bounds = [756, 226, 160, 36]
+on_click = "logout"
+
+[[control]]
+kind = "label"
+id = "lbl_win"
+text = "หน้าต่างเปิดปิด"
+bounds = [260, 120, 170, 28]
+
+[[control]]
+kind = "button"
+id = "fade"
+text = "ค่อยๆ จาง"
+bounds = [440, 114, 150, 36]
+on_click = "windows_fade"
+
+[[control]]
+kind = "button"
+id = "pour"
+text = "ไหลเข้า dock"
+bounds = [598, 114, 150, 36]
+on_click = "windows_pour"
+
+[[control]]
+kind = "list"
+id = "apps"
+text = "ไม่มีโปรแกรม"
+bounds = [260, 110, 720, 450]
+anchor = "all"
+
+[[control]]
+kind = "button"
+id = "install_new"
+text = "ติดตั้งโปรแกรม"
+class = "primary"
+image = "install"
+bounds = [260, 576, 180, 38]
+anchor = "left bottom"
+on_click = "install_new"
+
+[[control]]
+kind = "button"
+id = "uninstall"
+text = "ถอนโปรแกรม"
+image = "delete"
+bounds = [448, 576, 150, 38]
+anchor = "left bottom"
+on_click = "uninstall"
+
+[[control]]
+kind = "edit"
+id = "new_name"
+text = "ชื่อใหม่"
+bounds = [606, 576, 230, 38]
+anchor = "left bottom"
+
+[[control]]
+kind = "button"
+id = "rename"
+text = "เปลี่ยนชื่อ"
+image = "edit"
+bounds = [844, 576, 136, 38]
+anchor = "left bottom"
+on_click = "rename"
+
+[[control]]
+kind = "button"
+id = "open_users"
+text = "จัดการผู้ใช้ของเครื่อง"
+image = "user"
+bounds = [260, 200, 260, 38]
+on_click = "open_users"
+
+[[control]]
+kind = "label"
+id = "lbl_kb"
+text = "แป้นพิมพ์ภาษาไทย"
+bounds = [260, 194, 170, 28]
+
+[[control]]
+kind = "button"
+id = "kedmanee"
+text = "เกษมณี"
+bounds = [440, 188, 140, 36]
+on_click = "layout_kedmanee"
+
+[[control]]
+kind = "button"
+id = "pattachote"
+text = "ปัตตะโชติ"
+bounds = [588, 188, 140, 36]
+on_click = "layout_pattachote"
+
+[[control]]
+kind = "label"
+id = "lbl_switch"
+text = "สลับภาษา: กดปุ่ม ~ (ซ้ายของเลข 1) หรือคลิก ไทย/EN บนแถบเมนู"
+class = "dim"
+bounds = [260, 240, 720, 28]
+
+[[control]]
+kind = "label"
+id = "lbl_wine"
+text = "วาดบนจอของไผ่"
+bounds = [260, 120, 170, 28]
+
+[[control]]
+kind = "button"
+id = "wine_wayland"
+text = "เปิดอยู่"
+bounds = [440, 114, 150, 36]
+on_click = "wine_wayland"
+
+[[control]]
+kind = "button"
+id = "open_center"
+text = "ติดตั้งโปรแกรม Windows"
+image = "install"
+bounds = [260, 260, 260, 38]
+on_click = "install_new"
+
+[[control]]
+kind = "button"
+id = "open_update"
+text = "ดูอัปเดตในศูนย์โปรแกรม"
+class = "primary"
+image = "update"
+bounds = [260, 200, 260, 38]
+on_click = "install_new"
+
+[[control]]
+kind = "button"
+id = "defaults"
+text = "คืนค่าเริ่มต้น"
+image = "restore"
+bounds = [260, 576, 180, 38]
+anchor = "left bottom"
+on_click = "defaults"

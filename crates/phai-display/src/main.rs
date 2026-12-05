@@ -102,6 +102,8 @@ mod desk {
     const SUDO_WIN: u32 = 4;
     /// จัดการเซิร์ฟเวอร์ (Phai Server).
     const SERVER_WIN: u32 = 5;
+    /// แผงควบคุม (control_panel.phf), opened by ตั้งค่า.
+    const CONTROL_WIN: u32 = 6;
     /// The L key (Linux input-event-codes.h), for Win+L.
     const KEY_L: u16 = 38;
     /// Where the settings window keeps what a person chose.
@@ -221,6 +223,9 @@ mod desk {
         /// The cursor last drawn (its name and frame, or a program's picture) and where.
         drawn_cursor: String,
         drawn_cursor_rect: Rect,
+        /// แผงควบคุม: its form's Live (what was typed and chosen stays) and what it shows.
+        cp: phai_surface::Live,
+        cp_view: phai_display::control_panel::View,
         /// The password window: what it asks, the command to run as root once it is right, how
         /// many tries were wrong, and no try before this moment (each wrong one waits longer).
         sudo: Sudo,
@@ -468,6 +473,8 @@ mod desk {
             busy: None,
             drawn_cursor: String::new(),
             drawn_cursor_rect: Rect::default(),
+            cp: phai_surface::Live::default(),
+            cp_view: Default::default(),
             springs: Default::default(),
             springs_at: Instant::now(),
             launched_from: None,
@@ -1217,21 +1224,213 @@ mod desk {
             self.full = true;
         }
 
+        /// แผงควบคุม (the owner, 2026-12-05: "control panel ... เหมือนๆ กับ windows"): ตั้งค่า opens it.
         fn open_settings(&mut self) {
-            let kernel = std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
-            let mem = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
-            let field = |n: &str| mem.lines().find(|l| l.starts_with(n)).and_then(|l| l.split_whitespace().nth(1)).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
-            self.settings.machine = vec![
-                format!("Phai Desktop {} · Linux {} · จอ {}x{}", env!("CARGO_PKG_VERSION"), kernel.trim(), self.w(), self.h()),
-                format!("หน่วยความจำ {} MiB ใช้อยู่ {} MiB", field("MemTotal:") / 1024, field("MemTotal:").saturating_sub(field("MemAvailable:")) / 1024),
-            ];
-            if !self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, SETTINGS_WIN)) {
-                let (x, y) = ((self.w() - SETTINGS_W) / 2, (self.h() - SETTINGS_H + MENUBAR_H) / 2);
-                self.wins.push(Win { client: ABOUT, toplevel: SETTINGS_WIN, surface: 0, x, y, minimized: false, saved: None, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None });
+            self.cp_fill();
+            if !self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, CONTROL_WIN)) {
+                let (x, y) = (((self.w() - shell::CONTROL_W) / 2).max(0), ((self.h() - shell::CONTROL_H + MENUBAR_H) / 2).max(MENUBAR_H + TITLE_H));
+                self.wins.push(Win { client: ABOUT, toplevel: CONTROL_WIN, surface: 0, x, y, minimized: false, saved: None, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None });
             }
-            self.set_focus(Some((ABOUT, SETTINGS_WIN)));
+            self.set_focus(Some((ABOUT, CONTROL_WIN)));
             self.full = true;
         }
+
+        /// What แผงควบคุม shows, read again: the machine, the network, the time, the programs.
+        fn cp_fill(&mut self) {
+            use phai_display::control_panel::View;
+            let read = |p: &str| std::fs::read_to_string(p).unwrap_or_default().trim().to_string();
+            let page = self.cp_view.page;
+            let person = self.person.as_ref().map(|a| a.full_name.clone()).unwrap_or_default();
+            let vendor = read("/sys/class/dmi/id/sys_vendor");
+            let product = read("/sys/class/dmi/id/product_name");
+            // the addresses (busybox's ip): "2: eth0    inet 10.0.2.15/24 ..."
+            let ip = std::process::Command::new("ip").args(["-4", "-o", "addr"]).output().map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
+            let addrs: Vec<(String, String)> = ip.lines().filter_map(|l| {
+                let f: Vec<&str> = l.split_whitespace().collect();
+                let i = f.iter().position(|w| *w == "inet")?;
+                let dev = f.get(1)?.to_string();
+                let addr = f.get(i + 1)?.to_string();
+                (dev != "lo").then_some((dev, addr))
+            }).collect();
+            let net = addrs.first().map(|(d, a)| format!("{d} · {}", a.split('/').next().unwrap_or(a))).unwrap_or_else(|| "ไม่ได้ต่อเครือข่าย".into());
+            let when = shell::When::from_unix(now_unix());
+            let mut lines = vec![];
+            match page {
+                2 => {
+                    for (d, a) in &addrs {
+                        lines.push(format!("{d}: {a}"));
+                    }
+                    let gw = read("/proc/net/route").lines().skip(1).find_map(|l| {
+                        let f: Vec<&str> = l.split_whitespace().collect();
+                        (f.get(1) == Some(&"00000000")).then(|| u32::from_str_radix(f.get(2)?, 16).ok()).flatten()
+                    });
+                    if let Some(g) = gw {
+                        let b = g.to_le_bytes();
+                        lines.push(format!("เราเตอร์: {}.{}.{}.{}", b[0], b[1], b[2], b[3]));
+                    }
+                    let dns: Vec<String> = read("/etc/resolv.conf").lines().filter_map(|l| l.strip_prefix("nameserver ").map(|s| s.trim().to_string())).collect();
+                    if !dns.is_empty() {
+                        lines.push(format!("DNS: {}", dns.join(", ")));
+                    }
+                    if lines.is_empty() {
+                        lines.push("ไม่ได้ต่อเครือข่าย".into());
+                    }
+                }
+                5 => {
+                    let people: Vec<String> = login_people().into_iter().map(|(_, full)| full).collect();
+                    lines.push(format!("ผู้ใช้ของเครื่อง: {}", people.join(", ")));
+                    lines.push("เพิ่มคน เปลี่ยนรหัสผ่าน ต้องใส่รหัสของเจ้าของเครื่องก่อน".into());
+                }
+                6 => {
+                    lines.push(format!("วัน{} {} {} {}  {:02}:{:02}", shell::DAYS[when.weekday], when.day, shell::MONTHS[when.month], when.year_be, when.hour, when.minute));
+                    lines.push("เวลาประเทศไทย (UTC+7) ปีพุทธศักราช".into());
+                }
+                7 => {
+                    lines = vec![String::new(), String::new(), String::new(), "ปิดเมื่อโปรแกรม Windows ตัวไหนวาดผิด จะวาดผ่าน X11 แทน".into()];
+                }
+                8 => {
+                    lines.push(format!("Phai {} {}", if shell::server() { "Server" } else { "Desktop" }, env!("CARGO_PKG_VERSION")));
+                    lines.push("อัปเดตของไผ่ลงนามแล้วทุกชิ้น ดูและติดตั้งในศูนย์โปรแกรม".into());
+                }
+                _ => {}
+            }
+            let programs = shell::apps()
+                .iter()
+                .filter(|a| !matches!(a.cmd, "logout" | "lock" | "setup" | "about"))
+                .map(|a| (a.cmd.to_string(), a.th.to_string(), if a.cmd.starts_with("phai-win run ") { "โปรแกรม Windows · ถอนได้".to_string() } else { format!("{} · โปรแกรมของไผ่", a.en) }, a.icon.to_string()))
+                .collect();
+            self.cp_view = View {
+                page,
+                person,
+                machine: read("/etc/hostname"),
+                model: [vendor, product].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" "),
+                net,
+                update: format!("Phai {} {}", if shell::server() { "Server" } else { "Desktop" }, env!("CARGO_PKG_VERSION")),
+                lines,
+                size: (self.w() as u16, self.h() as u16),
+                pour: self.settings.genie,
+                layout: self.settings.thai_layout,
+                wine_wayland: self.settings.wine_wayland,
+                volume: self.volume,
+                programs,
+            };
+            phai_display::control_panel::refresh(&mut self.cp, &self.cp_view);
+        }
+
+        /// A click on แผงควบคุม at (x, y): a list's row, a box to type in, or a button.
+        fn cp_click(&mut self, r: Rect, x: i32, y: i32) {
+            let area = shell::to_surface(r);
+            let form = &phai_display::control_panel_ui::FORM;
+            self.full = true;
+            if form.click_list(area, &mut self.cp, x, y).is_some() {
+                return;
+            }
+            if form.click_text(&mut shell::Surface { c: &mut self.canvas, look: &mut self.look }, area, &mut self.cp, x, y) {
+                return;
+            }
+            self.cp.focus = None;
+            if let Some(k) = phai_display::control_panel::click(area, &self.cp, x, y) {
+                self.cp_do(k);
+            }
+        }
+
+        /// A key for แผงควบคุม's box with the keyboard: true when it took it. The search box goes
+        /// to the page it finds; Enter in the new name's box renames.
+        fn cp_key(&mut self, k: phai_surface::EditKey) -> bool {
+            if self.focus != Some((ABOUT, CONTROL_WIN)) || self.cp.focus.is_none() {
+                return false;
+            }
+            let Some((r, _)) = self.wins.iter().find(|w| (w.client, w.toplevel) == (ABOUT, CONTROL_WIN)).and_then(|w| self.content(w)) else { return false };
+            if k == phai_surface::EditKey::Enter && self.cp.focus.as_deref() == Some("new_name") {
+                self.cp_do(phai_display::control_panel::Cp::Rename);
+                return true;
+            }
+            let took = phai_display::control_panel_ui::FORM.type_key(&mut shell::Surface { c: &mut self.canvas, look: &mut self.look }, shell::to_surface(r), &mut self.cp, k);
+            if self.cp.focus.as_deref() == Some("search") {
+                let q = self.cp.edits.get("search").map(|e| e.text.clone()).unwrap_or_default();
+                if let Some(p) = phai_display::control_panel::search(&q) {
+                    if p != self.cp_view.page {
+                        self.cp_view.page = p;
+                        self.cp_fill();
+                    }
+                }
+            }
+            self.full = true;
+            took
+        }
+
+        /// What a button of แผงควบคุม asked for.
+        fn cp_do(&mut self, k: phai_display::control_panel::Cp) {
+            use phai_display::control_panel::Cp;
+            match k {
+                Cp::Page(p) => self.cp_view.page = p,
+                Cp::Size(w, h) => self.settings_click(Set::Screen(w, h)),
+                Cp::Pour(g) => self.settings_click(Set::Windows(g)),
+                Cp::Layout(l) => self.settings_click(Set::Layout(l)),
+                Cp::WineWayland => self.settings_click(Set::WineWayland),
+                Cp::Defaults => self.settings_click(Set::Defaults),
+                Cp::Softer => self.sound(phai_display::sound::louder(false)),
+                Cp::Louder => self.sound(phai_display::sound::louder(true)),
+                Cp::Mute => self.sound(phai_display::sound::toggle_mute()),
+                Cp::Users => self.ask_owner("ผู้ใช้", "phai-users"),
+                Cp::Install => self.launch("phai-center"),
+                Cp::Restart => self.ask_owner("การเริ่มเครื่องใหม่", "reboot"),
+                Cp::Shutdown => self.power(),
+                Cp::Logout => {
+                    self.logout();
+                    return;
+                }
+                Cp::Uninstall => {
+                    let Some(row) = self.cp.chosen("apps").cloned() else {
+                        self.toast("เลือกโปรแกรมในรายการก่อน".into());
+                        return;
+                    };
+                    match row.id.strip_prefix("phai-win run ") {
+                        // a Windows program: its box removed, as ศูนย์โปรแกรม does (phai-win remove)
+                        Some(id) => match self.command("phai-win").args(["remove", id]).status() {
+                            Ok(s) if s.success() => self.toast(format!("ถอน {} แล้ว", row.words)),
+                            _ => self.toast(format!("ถอน {} ไม่ได้", row.words)),
+                        },
+                        // Phai's own programs come with the system; ศูนย์โปรแกรม updates them
+                        None => self.toast("โปรแกรมของไผ่มากับเครื่อง อัปเดตได้ในศูนย์โปรแกรม".into()),
+                    }
+                }
+                Cp::Rename => {
+                    let name = self.cp.edits.get("new_name").map(|e| e.text.trim().to_string()).unwrap_or_default();
+                    let Some(row) = self.cp.chosen("apps").cloned() else {
+                        self.toast("เลือกโปรแกรมในรายการก่อน".into());
+                        return;
+                    };
+                    if name.is_empty() || name.contains('\n') {
+                        self.toast("พิมพ์ชื่อใหม่ก่อน".into());
+                        return;
+                    }
+                    if let Some(f) = shell::names_file() {
+                        let old = std::fs::read_to_string(&f).unwrap_or_default();
+                        let _ = std::fs::create_dir_all(f.parent().unwrap_or(std::path::Path::new("/")));
+                        let text = format!("{old}{} = {name}\n", row.id);
+                        if std::fs::write(&f, text).is_ok() {
+                            self.chown_to_person(&f);
+                            self.toast(format!("เปลี่ยนชื่อเป็น {name} แล้ว"));
+                            self.cp.edits.remove("new_name");
+                        }
+                    }
+                }
+            }
+            self.cp_fill();
+            self.full = true;
+        }
+
+        /// A file made for the person (theirs, not root's).
+        fn chown_to_person(&self, f: &std::path::Path) {
+            if let Some(a) = &self.person {
+                let _ = std::os::unix::fs::chown(f, Some(a.uid), Some(a.gid));
+                if let Some(d) = f.parent() {
+                    let _ = std::os::unix::fs::chown(d, Some(a.uid), Some(a.gid));
+                }
+            }
+        }
+
 
         /// The Thai layout: the desktop's own typing and every program's keymap.
         fn apply_layout(&mut self, l: u8) {
@@ -1634,6 +1833,7 @@ mod desk {
                     SETTINGS_WIN => (SETTINGS_W, SETTINGS_H),
                     SUDO_WIN => (SUDO_W, SUDO_H),
                     SERVER_WIN => (shell::SERVER_W, shell::SERVER_H),
+                    CONTROL_WIN => (shell::CONTROL_W, shell::CONTROL_H),
                     _ => (SHOWCASE_W, SHOWCASE_H),
                 };
                 return Some((Rect::new(w.x, w.y, cw, ch), Rect::default()));
@@ -2161,7 +2361,7 @@ mod desk {
             if w.client == ABOUT {
                 let cmd = match w.toplevel {
                     SETUP_WIN => "setup",
-                    SETTINGS_WIN => "settings",
+                    SETTINGS_WIN | CONTROL_WIN => "settings",
                     SUDO_WIN => "admin-terminal",
                     SERVER_WIN => "server-manager",
                     _ => "about",
@@ -2528,6 +2728,19 @@ mod desk {
             if self.login.is_some() {
                 return;
             }
+            // แผงควบคุม's list of programs scrolls
+            let (px, py) = (self.ptr.0 as i32, self.ptr.1 as i32);
+            if let Hit::Win(i, Part::Content) = self.hit(px, py) {
+                if (self.wins[i].client, self.wins[i].toplevel) == (ABOUT, CONTROL_WIN) {
+                    if let Some((r, _)) = self.content(&self.wins[i]) {
+                        let notches = (v / 15.0).round() as i32;
+                        if phai_display::control_panel_ui::FORM.scroll(shell::to_surface(r), &mut self.cp, px, py, notches) {
+                            self.full = true;
+                        }
+                    }
+                    return;
+                }
+            }
             // the program panel: the wheel turns its pages
             let (w, h) = (self.w(), self.h());
             if let Some((q, sel)) = self.menu.as_mut() {
@@ -2685,6 +2898,11 @@ mod desk {
                         Part::Title if double => self.toggle_max(i),
                         Part::Title => self.drag = Some(Drag::Move { key, dx: x - self.wins[i].x, dy: y - self.wins[i].y }),
                         Part::Grip => self.ask(key, Ask::Resize(8)),
+                        Part::Content if (key.0, key.1) == (ABOUT, CONTROL_WIN) => {
+                            if let Some((r, _)) = self.content(&self.wins[i]) {
+                                self.cp_click(r, x, y);
+                            }
+                        }
                         Part::Content if (key.0, key.1) == (ABOUT, SETTINGS_WIN) => {
                             if let Some((r, _)) = self.content(&self.wins[i]) {
                                 if let Some(&(_, k)) = shell::settings_controls(r).iter().find(|(b, _)| b.contains(x, y)) {
@@ -2833,6 +3051,28 @@ mod desk {
             if pressed && self.menu.is_none() && self.focus == Some((ABOUT, SUDO_WIN)) {
                 self.sudo_key(press);
                 return;
+            }
+            // แผงควบคุม's boxes (search, a program's new name), in Studio's own way of typing
+            if pressed && self.menu.is_none() && self.focus == Some((ABOUT, CONTROL_WIN)) {
+                use phai_surface::EditKey as E;
+                let k = match press {
+                    Some(Press::Char(c)) if !c.is_control() => Some(E::Char(c)),
+                    Some(Press::Key(phai_input::KEY_BACKSPACE)) => Some(E::Backspace),
+                    Some(Press::Key(phai_input::KEY_DELETE)) => Some(E::Delete),
+                    Some(Press::Key(phai_input::KEY_LEFT)) => Some(E::Left),
+                    Some(Press::Key(phai_input::KEY_RIGHT)) => Some(E::Right),
+                    Some(Press::Key(phai_input::KEY_UP)) => Some(E::Up),
+                    Some(Press::Key(phai_input::KEY_DOWN)) => Some(E::Down),
+                    Some(Press::Key(phai_input::KEY_HOME)) => Some(E::Home),
+                    Some(Press::Key(phai_input::KEY_END)) => Some(E::End),
+                    Some(Press::Key(phai_input::KEY_ENTER)) => Some(E::Enter),
+                    _ => None,
+                };
+                if let Some(k) = k {
+                    if self.cp_key(k) {
+                        return;
+                    }
+                }
             }
             if pressed && self.menu.is_none() && self.focus == Some((ABOUT, SETUP_WIN)) && self.setup.page == 4 {
                 self.person_key(press);
@@ -3005,6 +3245,7 @@ mod desk {
                         return match w.toplevel {
                             SETUP_WIN => "ติดตั้งไผ่".to_string(),
                             SETTINGS_WIN => "ตั้งค่า".to_string(),
+                            CONTROL_WIN => "แผงควบคุม".to_string(),
                             SUDO_WIN => "ยืนยันเจ้าของเครื่อง".to_string(),
                             SERVER_WIN => "จัดการเซิร์ฟเวอร์".to_string(),
                             _ => "ไผ่มีอะไรให้".to_string(),
@@ -3022,14 +3263,14 @@ mod desk {
             let geos: Vec<Option<(Rect, Rect)>> = self.wins.iter().map(|w| self.content(w)).collect();
             let layers: Vec<Vec<(u32, i32, i32, usize, usize, bool)>> = self.wins.iter().map(|w| self.layers(w)).collect();
             let framed: Vec<bool> = self.wins.iter().map(|w| self.framed(w)).collect();
-            let Desk { canvas, look, clients, wins, focus, menu, toast, kb, about, setup, settings, live, sudo, server, ghosts, .. } = self;
+            let Desk { canvas, look, clients, wins, focus, menu, toast, kb, about, setup, settings, live, sudo, server, ghosts, cp, .. } = self;
             let mut views = Vec::new();
             for &i in &shown {
                 let w = &wins[i];
                 let Some((rect, src)) = geos[i] else { continue };
                 let pic = if w.client == ABOUT { None } else { clients.get(&w.client).and_then(|c| c.pictures.get(&w.surface)).map(|p| (&p.px[..], p.w, src)) };
                 let extras = layers[i].iter().filter_map(|&(s, x, y, _, _, popup)| clients.get(&w.client).and_then(|c| c.pictures.get(&s)).map(|p| (&p.px[..], p.w, p.h, x, y, popup))).collect();
-                views.push(WinView { title: &titles[i], rect, pic, active: *focus == Some((w.client, w.toplevel)), lines: if w.client == ABOUT { &about[..] } else { &[] }, setup: if (w.client, w.toplevel) == (ABOUT, SETUP_WIN) { Some(&*setup) } else { None }, framed: framed[i], showcase: (w.client, w.toplevel) == (ABOUT, ABOUT_WIN), settings: if (w.client, w.toplevel) == (ABOUT, SETTINGS_WIN) { Some(&*settings) } else { None }, sudo: if (w.client, w.toplevel) == (ABOUT, SUDO_WIN) { Some(&*sudo) } else { None }, server: if (w.client, w.toplevel) == (ABOUT, SERVER_WIN) { Some(&*server) } else { None }, extras });
+                views.push(WinView { title: &titles[i], rect, pic, active: *focus == Some((w.client, w.toplevel)), lines: if w.client == ABOUT { &about[..] } else { &[] }, setup: if (w.client, w.toplevel) == (ABOUT, SETUP_WIN) { Some(&*setup) } else { None }, framed: framed[i], showcase: (w.client, w.toplevel) == (ABOUT, ABOUT_WIN), settings: if (w.client, w.toplevel) == (ABOUT, SETTINGS_WIN) { Some(&*settings) } else { None }, control: if (w.client, w.toplevel) == (ABOUT, CONTROL_WIN) { Some(&*cp) } else { None }, sudo: if (w.client, w.toplevel) == (ABOUT, SUDO_WIN) { Some(&*sudo) } else { None }, server: if (w.client, w.toplevel) == (ABOUT, SERVER_WIN) { Some(&*server) } else { None }, extras });
             }
             let tasks: Vec<shell::Task> = listed.iter().map(|&i| shell::Task { title: titles[i].as_str(), active: *focus == Some((wins[i].client, wins[i].toplevel)), owner: owners[i].clone() }).collect();
             // the menu bar names the program in front, in Thai when Phai knows it (ไฟล์, not "File System - Thunar")

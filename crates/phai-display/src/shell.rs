@@ -83,17 +83,18 @@ fn with_windows_apps() -> &'static [App] {
     use std::time::{Instant, SystemTime};
     struct Seen {
         looked: Option<Instant>,
-        changed: Option<SystemTime>,
+        changed: (Option<SystemTime>, Option<SystemTime>),
         list: &'static [App],
     }
-    static SEEN: Mutex<Seen> = Mutex::new(Seen { looked: None, changed: None, list: &APPS });
+    static SEEN: Mutex<Seen> = Mutex::new(Seen { looked: None, changed: (None, None), list: &APPS });
     let Ok(mut seen) = SEEN.lock() else { return &APPS };
     if seen.looked.is_some_and(|t| t.elapsed().as_secs() < 1) {
         return seen.list;
     }
     seen.looked = Some(Instant::now());
     let Some(dir) = windows_apps_dir() else { return seen.list };
-    let changed = std::fs::metadata(&dir).and_then(|m| m.modified()).ok();
+    let names_file = names_file();
+    let changed = (std::fs::metadata(&dir).and_then(|m| m.modified()).ok(), names_file.as_ref().and_then(|f| std::fs::metadata(f).and_then(|m| m.modified()).ok()));
     if changed == seen.changed {
         return seen.list;
     }
@@ -124,8 +125,41 @@ fn with_windows_apps() -> &'static [App] {
         };
         list.push(App { th: name, en: "Windows", cmd, icon });
     }
+    // the names the person gave programs (แผงควบคุม > โปรแกรม > เปลี่ยนชื่อ)
+    let given = names_file.and_then(|f| std::fs::read_to_string(f).ok()).map(|t| parse_names(&t)).unwrap_or_default();
+    for a in list.iter_mut() {
+        if let Some((_, n)) = given.iter().find(|(c, _)| c == a.cmd) {
+            a.th = Box::leak(n.clone().into_boxed_str());
+        }
+    }
     seen.list = Box::leak(list.into_boxed_slice());
     seen.list
+}
+
+/// The names a person gave programs: `command = name` lines (a later line for the same command wins).
+pub fn parse_names(text: &str) -> Vec<(String, String)> {
+    let mut v: Vec<(String, String)> = Vec::new();
+    for l in text.lines() {
+        let Some((c, n)) = l.split_once(" = ") else { continue };
+        let (c, n) = (c.trim().to_string(), n.trim().to_string());
+        if c.is_empty() || c.starts_with('#') {
+            continue;
+        }
+        v.retain(|(x, _)| *x != c);
+        if !n.is_empty() {
+            v.push((c, n));
+        }
+    }
+    v
+}
+
+/// ~/.config/phai/names of the person named in /etc/phai/desktop-user: the programs' names they chose.
+pub fn names_file() -> Option<std::path::PathBuf> {
+    let name = std::fs::read_to_string(crate::account::DESKTOP_USER).ok()?;
+    let passwd = std::fs::read_to_string("/etc/passwd").ok()?;
+    let group = std::fs::read_to_string("/etc/group").unwrap_or_default();
+    let a = crate::account::find(&passwd, &group, name.trim())?;
+    Some(std::path::Path::new(&a.home).join(".config/phai/names"))
 }
 
 /// ~/.local/share/phai-win/apps of the person named in /etc/phai/desktop-user.
@@ -259,6 +293,8 @@ pub struct WinView<'a> {
     /// The showcase (ไผ่มีอะไรให้) or the settings, built-in windows.
     pub showcase: bool,
     pub settings: Option<&'a Settings>,
+    /// แผงควบคุม: the Studio form's Live (control_panel.phf).
+    pub control: Option<&'a phai_surface::Live>,
     /// The owner's password asked before something runs as root, a built-in window.
     pub sudo: Option<&'a Sudo>,
     /// จัดการเซิร์ฟเวอร์ (Phai Server), a built-in window.
@@ -913,6 +949,7 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
             }
             None if win.setup.is_some() => draw_setup(c, look, win.rect, win.setup.unwrap_or(&Setup::default())),
             None if win.showcase => draw_showcase(c, look, win.rect),
+            None if win.control.is_some() => draw_control(c, look, win.rect, win.control.unwrap_or(&phai_surface::Live::default())),
             None if win.settings.is_some() => draw_settings(c, look, win.rect, win.settings.unwrap_or(&Settings::default())),
             None if win.sudo.is_some() => draw_sudo(c, look, win.rect, win.sudo.unwrap_or(&Sudo::default())),
             None if win.server.is_some() => draw_server(c, look, win.rect, win.server.unwrap_or(&ServerView::default())),
@@ -2076,6 +2113,17 @@ pub fn settings_controls(r: Rect) -> Vec<(Rect, Set)> {
         (Rect::new(r.right() - 200, r.bottom() - 54, 180, 34), Set::Defaults),
         (Rect::new(r.x + 28, r.bottom() - 54, 200, 34), Set::Users),
     ]
+}
+
+/// แผงควบคุม's size: its form's (control_panel.phf).
+pub const CONTROL_W: i32 = 1000;
+pub const CONTROL_H: i32 = 640;
+
+/// แผงควบคุม: the form designed in Phai Studio, drawn by phai-surface on the window's dark glass.
+fn draw_control(c: &mut Canvas, look: &mut Look, r: Rect, l: &phai_surface::Live) {
+    c.round(Rect::new(r.x + 1, r.y, r.w - 2, r.h - 1), FRAME_R - 1.0, |_, _, _| rgba(8, 22, 15, 240));
+    let springs = SWELL.with(|m| phai_surface::Springs { all: m.borrow().iter().map(|(k, v)| (k.clone(), phai_surface::Spring { pos: *v, vel: 0.0, target: *v })).collect() });
+    phai_surface::draw(&mut Surface { c, look }, &crate::control_panel_ui::FORM, to_surface(r), l, Some(&springs));
 }
 
 fn draw_settings(c: &mut Canvas, look: &mut Look, r: Rect, s: &Settings) {
