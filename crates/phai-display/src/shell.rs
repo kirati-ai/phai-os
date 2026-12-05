@@ -641,6 +641,8 @@ pub struct Scene<'a> {
     /// The water-drop springs: how far each thing under the pointer has swelled.
     pub springs: Option<&'a crate::spring::Springs>,
     pub menu: Option<(&'a str, usize)>,
+    /// The right-click menu: its rows (words, icon, can be chosen) and where it was opened.
+    pub ctx: Option<(&'a [(String, &'static str, bool)], (i32, i32))>,
     /// The program panel's scroll (pixels) and the category open.
     pub menu_scroll: i32,
     pub menu_cat: Option<usize>,
@@ -1320,6 +1322,10 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
         c.shadow(r, 15.0, 16.0, 5, 0.45);
         capsule(c, look, r, 0.7);
         text(c, look, t, 13.0, r.x + 18, r.y + 20, TEXT, true);
+    }
+    // the right-click menu, over everything
+    if let Some((rows, at)) = s.ctx {
+        draw_ctx(c, look, rows, at, s.pointer);
     }
     draw_cursor(c, s.cursor, s.pointer.0, s.pointer.1);
 }
@@ -2296,6 +2302,35 @@ pub fn pointer(c: &mut Canvas, x: i32, y: i32) {
     paint(c, &outer, x - 1, y - 1, (4, 30, 18), 1.0);
     let inner = phai_font::raster::rasterize(&shape(1.0), 1.0, 0.0);
     paint(c, &inner, x + 1, y + 2, (240, 255, 247), 1.0);
+}
+
+/// The right-click menu's box and rows (the owner, 2026-12-05: "คลิกขวา ก็แสดง dialog"), opened
+/// at `at`: narrow and plain ("ทำอะไรให้เล็กๆ ดูมินิมอล"), kept on the screen.
+pub fn ctx_layout(at: (i32, i32), rows: usize, w: i32, h: i32) -> (Rect, Vec<Rect>) {
+    let (rw, rh, pad) = (200, 28, 5);
+    let bh = rows as i32 * rh + 2 * pad;
+    let x = at.0.min(w - rw - 4).max(4);
+    let y = if at.1 + bh > h - 4 { (at.1 - bh).max(MENUBAR_H) } else { at.1 };
+    let r = Rect::new(x, y, rw, bh);
+    (r, (0..rows as i32).map(|k| Rect::new(x + pad, y + pad + k * rh, rw - 2 * pad, rh)).collect())
+}
+
+fn draw_ctx(c: &mut Canvas, look: &mut Look, rows: &[(String, &'static str, bool)], at: (i32, i32), pointer: (i32, i32)) {
+    let (r, places) = ctx_layout(at, rows.len(), c.w as i32, c.h as i32);
+    c.shadow(r, 10.0, 18.0, 6, 0.5);
+    c.glass(r, 10.0, &look.frosted, 0.5, 0.1);
+    c.round(Rect::new(r.x + 1, r.y + 1, r.w - 2, r.h - 2), 9.0, |_, _, _| rgba(6, 20, 13, 215));
+    for ((words, ic, on), p) in rows.iter().zip(places) {
+        if *on && p.contains(pointer.0, pointer.1) {
+            c.round(p, 6.0, |_, _, _| rgba(52, 211, 153, 60));
+        }
+        let col = if *on { TEXT } else { DIM };
+        if !ic.is_empty() {
+            icon(c, look, &format!("{ic}-16"), p.x + 8, p.y + 6, if *on { EMERALD } else { DIM });
+        }
+        let t = fit(look, words, 12.0, false, (p.w - 40) as f32);
+        text(c, look, &t, 12.0, p.x + 32, p.y + 19, col, false);
+    }
 }
 
 /// The pointer at (x, y): `cur` (its hotspot there) over a soft shadow, or the drawn arrow.

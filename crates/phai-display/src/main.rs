@@ -74,6 +74,29 @@ mod desk {
         Resize { key: Key, x0: i32, y0: i32, w0: i32, h0: i32, last: Instant },
     }
 
+    /// What a row of the right-click menu does; windows by their key, programs by their command.
+    #[derive(Clone)]
+    enum CtxAct {
+        Open(String),
+        Rename(String),
+        Uninstall(String, String),
+        Install,
+        Show(Key),
+        Minimize(Key),
+        Maximize(Key),
+        Close(Key),
+        Programs,
+        Control(usize),
+        Screenshot,
+        Lock,
+    }
+
+    /// The right-click menu: where it was opened, its rows (words, icon, can be chosen, what it does).
+    struct Ctx {
+        at: (i32, i32),
+        rows: Vec<(String, &'static str, bool, CtxAct)>,
+    }
+
     /// Where a click lands.
     #[derive(Debug, Clone, Copy, PartialEq)]
     enum Hit {
@@ -226,6 +249,8 @@ mod desk {
         /// แผงควบคุม: its form's Live (what was typed and chosen stays) and what it shows.
         cp: phai_surface::Live,
         cp_view: phai_display::control_panel::View,
+        /// The right-click menu, when open.
+        ctx: Option<Ctx>,
         /// The program panel's scroll and the category open in it.
         menu_scroll: i32,
         menu_cat: Option<usize>,
@@ -478,6 +503,7 @@ mod desk {
             drawn_cursor_rect: Rect::default(),
             cp: phai_surface::Live::default(),
             cp_view: Default::default(),
+            ctx: None,
             menu_scroll: 0,
             menu_cat: None,
             springs: Default::default(),
@@ -1369,6 +1395,123 @@ mod desk {
             took
         }
 
+        /// A program taken off the machine: a Windows program's box removed, as ศูนย์โปรแกรม does
+        /// (phai-win remove); Phai's own programs come with the system and are updated, not removed.
+        fn uninstall(&mut self, cmd: &str, name: &str) {
+            match cmd.strip_prefix("phai-win run ") {
+                Some(id) => match self.command("phai-win").args(["remove", id]).status() {
+                    Ok(s) if s.success() => self.toast(format!("ถอน {name} แล้ว")),
+                    _ => self.toast(format!("ถอน {name} ไม่ได้")),
+                },
+                None => self.toast("โปรแกรมของไผ่มากับเครื่อง อัปเดตได้ในศูนย์โปรแกรม".into()),
+            }
+        }
+
+        /// The right-click menu's rows for what is under the pointer; none for a program's own
+        /// content (its right button is its own).
+        fn ctx_rows(&self, hit: &Hit) -> Vec<(String, &'static str, bool, CtxAct)> {
+            let app_rows = |i: usize| -> Vec<(String, &'static str, bool, CtxAct)> {
+                let a = &shell::apps()[i];
+                let windows = a.cmd.starts_with("phai-win run ");
+                let mut v = vec![("เปิด".to_string(), "forward", true, CtxAct::Open(a.cmd.into()))];
+                if let Some(k) = (0..self.wins.len()).find(|&j| self.owner_of(j) == shell::Owner::App(i)).map(|j| (self.wins[j].client, self.wins[j].toplevel)) {
+                    v.push(("ปิดหน้าต่าง".into(), "close", true, CtxAct::Close(k)));
+                }
+                if !matches!(a.cmd, "programs" | "settings" | "lock" | "logout") {
+                    v.push(("เปลี่ยนชื่อ…".into(), "edit", true, CtxAct::Rename(a.cmd.into())));
+                    v.push((if windows { "ถอนโปรแกรม" } else { "ถอนโปรแกรม (มากับเครื่อง)" }.into(), "delete", windows, CtxAct::Uninstall(a.cmd.into(), a.th.into())));
+                }
+                v.push(("ติดตั้งโปรแกรม…".into(), "install", true, CtxAct::Install));
+                v
+            };
+            let win_rows = |key: Key| -> Vec<(String, &'static str, bool, CtxAct)> {
+                let maxed = self.index(key).is_some_and(|i| self.wins[i].saved.is_some());
+                vec![
+                    ("สลับไปหน้าต่างนี้".into(), "window", true, CtxAct::Show(key)),
+                    ("ย่อ".into(), "back", true, CtxAct::Minimize(key)),
+                    (if maxed { "คืนขนาด" } else { "ขยายเต็มจอ" }.into(), "add", true, CtxAct::Maximize(key)),
+                    ("ปิด".into(), "close", true, CtxAct::Close(key)),
+                ]
+            };
+            match *hit {
+                Hit::Menu(shell::MenuItem::App(i), _) | Hit::DockApp(i) => app_rows(i),
+                Hit::DockWin(k) => {
+                    let owners: Vec<shell::Owner> = self.listed().into_iter().map(|i| self.owner_of(i)).collect();
+                    let Some(o) = shell::extras(&owners).get(k).cloned() else { return vec![] };
+                    match (0..self.wins.len()).find(|&j| self.owner_of(j) == o) {
+                        Some(j) => win_rows((self.wins[j].client, self.wins[j].toplevel)),
+                        None => vec![],
+                    }
+                }
+                Hit::Win(i, Part::Title | Part::Close | Part::Maximize | Part::Minimize) => win_rows((self.wins[i].client, self.wins[i].toplevel)),
+                // the desktop, as Windows' has (the owner showed it): what Phai can do there
+                Hit::Desktop => vec![
+                    ("แผงโปรแกรม".into(), "menu", true, CtxAct::Programs),
+                    ("เปิดเทอร์มินัลที่นี่".into(), "forward", true, CtxAct::Open("foot".into())),
+                    ("ตั้งค่าการแสดงผล".into(), "window", true, CtxAct::Control(1)),
+                    ("ปรับแต่งหน้าตา".into(), "settings", true, CtxAct::Control(3)),
+                    ("จับภาพหน้าจอ".into(), "backup", true, CtxAct::Screenshot),
+                    ("ล็อกหน้าจอ".into(), "key", true, CtxAct::Lock),
+                ],
+                _ => vec![],
+            }
+        }
+
+        /// What a chosen row of the right-click menu does.
+        fn ctx_act(&mut self, act: CtxAct) {
+            self.full = true;
+            match act {
+                CtxAct::Open(cmd) => {
+                    self.menu = None;
+                    self.launch(&cmd);
+                }
+                CtxAct::Install => {
+                    self.menu = None;
+                    self.launch("phai-center");
+                }
+                CtxAct::Uninstall(cmd, name) => self.uninstall(&cmd, &name),
+                CtxAct::Rename(cmd) => {
+                    // แผงควบคุม > โปรแกรม, the program chosen, the keyboard in its new name's box
+                    self.menu = None;
+                    self.cp_view.page = 4;
+                    self.open_settings();
+                    if let Some(l) = self.cp.lists.get_mut("apps") {
+                        l.chosen = l.rows.iter().position(|r| r.id == cmd);
+                    }
+                    self.cp.focus = Some("new_name".into());
+                }
+                CtxAct::Show(k) => {
+                    if let Some(i) = self.index(k) {
+                        self.wins[i].minimized = false;
+                    }
+                    self.raise(k);
+                    self.set_focus(Some(k));
+                }
+                CtxAct::Minimize(k) => {
+                    if let Some(i) = self.index(k) {
+                        self.minimize(i);
+                    }
+                }
+                CtxAct::Maximize(k) => {
+                    if let Some(i) = self.index(k) {
+                        self.toggle_max(i);
+                    }
+                }
+                CtxAct::Close(k) => {
+                    if let Some(i) = self.index(k) {
+                        self.close(i);
+                    }
+                }
+                CtxAct::Programs => self.toggle_menu(),
+                CtxAct::Control(page) => {
+                    self.cp_view.page = page;
+                    self.open_settings();
+                }
+                CtxAct::Screenshot => self.launch("screenshot"),
+                CtxAct::Lock => self.lock(),
+            }
+        }
+
         /// What a button of แผงควบคุม asked for.
         fn cp_do(&mut self, k: phai_display::control_panel::Cp) {
             use phai_display::control_panel::Cp;
@@ -1395,15 +1538,7 @@ mod desk {
                         self.toast("เลือกโปรแกรมในรายการก่อน".into());
                         return;
                     };
-                    match row.id.strip_prefix("phai-win run ") {
-                        // a Windows program: its box removed, as ศูนย์โปรแกรม does (phai-win remove)
-                        Some(id) => match self.command("phai-win").args(["remove", id]).status() {
-                            Ok(s) if s.success() => self.toast(format!("ถอน {} แล้ว", row.words)),
-                            _ => self.toast(format!("ถอน {} ไม่ได้", row.words)),
-                        },
-                        // Phai's own programs come with the system; ศูนย์โปรแกรม updates them
-                        None => self.toast("โปรแกรมของไผ่มากับเครื่อง อัปเดตได้ในศูนย์โปรแกรม".into()),
-                    }
+                    self.uninstall(&row.id, &row.words);
                 }
                 Cp::Rename => {
                     let name = self.cp.edits.get("new_name").map(|e| e.text.trim().to_string()).unwrap_or_default();
@@ -2841,6 +2976,33 @@ mod desk {
                     return;
                 }
             }
+            // the right-click menu open: a row acts, a press anywhere else closes it
+            if let Some(ctx) = self.ctx.take() {
+                self.full = true;
+                let (_, places) = shell::ctx_layout(ctx.at, ctx.rows.len(), self.w(), self.h());
+                if let Some(k) = places.iter().position(|r| r.contains(x, y)) {
+                    let (_, _, on, act) = ctx.rows[k].clone();
+                    if on {
+                        self.ctx_act(act);
+                    }
+                    return;
+                }
+                // the right button elsewhere: this menu closes and the one there opens, as on Windows
+                if code != phai_input::BTN_RIGHT {
+                    return;
+                }
+            }
+            // the right button on Phai's own parts: its menu (on a program's own content, the
+            // program has the right button, as below)
+            if code == phai_input::BTN_RIGHT {
+                let hit = self.hit(x, y);
+                let rows = self.ctx_rows(&hit);
+                if !rows.is_empty() {
+                    self.ctx = Some(Ctx { at: (x, y), rows });
+                    self.full = true;
+                    return;
+                }
+            }
             let hit = self.hit(x, y);
             if self.menu.is_some() && !matches!(hit, Hit::Menu(..) | Hit::MenuPanel | Hit::Start) {
                 self.menu = None;
@@ -3074,6 +3236,12 @@ mod desk {
             if code == phai_input::KEY_GRAVE {
                 return;
             }
+            // Escape closes the right-click menu
+            if pressed && self.ctx.is_some() && code == phai_input::KEY_ESC {
+                self.ctx = None;
+                self.full = true;
+                return;
+            }
             if pressed && self.menu.is_none() && self.focus == Some((ABOUT, SUDO_WIN)) {
                 self.sudo_key(press);
                 return;
@@ -3289,6 +3457,7 @@ mod desk {
             let geos: Vec<Option<(Rect, Rect)>> = self.wins.iter().map(|w| self.content(w)).collect();
             let layers: Vec<Vec<(u32, i32, i32, usize, usize, bool)>> = self.wins.iter().map(|w| self.layers(w)).collect();
             let framed: Vec<bool> = self.wins.iter().map(|w| self.framed(w)).collect();
+            let ctx_view: Option<(Vec<(String, &'static str, bool)>, (i32, i32))> = self.ctx.as_ref().map(|c| (c.rows.iter().map(|(t, i, on, _)| (t.clone(), *i, *on)).collect(), c.at));
             let Desk { canvas, look, clients, wins, focus, menu, toast, kb, about, setup, settings, live, sudo, server, ghosts, cp, .. } = self;
             let mut views = Vec::new();
             for &i in &shown {
@@ -3316,6 +3485,7 @@ mod desk {
                 icon_px: settings.icon_px,
                 springs: Some(&self.springs),
                 menu: menu.as_ref().map(|(q, s)| (q.as_str(), *s)),
+                ctx: ctx_view.as_ref().map(|(r, at)| (&r[..], *at)),
                 menu_scroll: self.menu_scroll,
                 menu_cat: self.menu_cat,
                 person: self.person.as_ref().map(|a| a.full_name.as_str()).unwrap_or(""),

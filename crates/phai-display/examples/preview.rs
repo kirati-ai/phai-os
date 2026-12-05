@@ -45,6 +45,7 @@ fn main() {
         icon_px: a.iter().find_map(|v| v.strip_prefix("icons").and_then(|n| n.parse().ok())).unwrap_or(phai_display::shell::ICON_DEFAULT),
         springs: None,
         menu: if with_menu { Some(("", 0)) } else { None },
+        ctx: None,
         menu_scroll: 0,
         menu_cat: None,
         person: "ไผ่ทดสอบ",

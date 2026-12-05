@@ -1,7 +1,7 @@
 //! Drives the desktop as a person would, through a virtual mouse and keyboard (uinput): for tests.
 //! Linux only, as root.
 //!
-//!   phai-drive "move 70 770" click "sleep 500" "type เทอร์" "key 28" "drag 400 200 600 300" "wheel -3"
+//!   phai-drive "move 70 770" click rclick "sleep 500" "type เทอร์" "key 28" "drag 400 200 600 300" "wheel -3"
 //!
 //! The screen is taken as 1280 x 800 unless the first step is "size W H". "type" switches
 //! English/Thai with the Grave key as needed (the desktop starts in English).
@@ -34,6 +34,12 @@ fn main() {
                 v.key(BTN_LEFT, true).unwrap();
                 pause();
                 v.key(BTN_LEFT, false).unwrap();
+            }
+            // the right button (Phai's right-click menus)
+            "rclick" => {
+                v.key(phai_input::BTN_RIGHT, true).unwrap();
+                pause();
+                v.key(phai_input::BTN_RIGHT, false).unwrap();
             }
             "dblclick" => {
                 for _ in 0..2 {
