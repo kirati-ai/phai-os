@@ -702,8 +702,15 @@ mod desk {
                     match d.devices[n].events() {
                         Ok(evs) => {
                             let kind = d.devices[n].kind;
-                            for e in evs {
-                                d.input(kind, e);
+                            if let evdev::Kind::Touchpad { .. } = kind {
+                                // a touchpad: what its fingers mean (phai_input::touchpad)
+                                let ms = started.elapsed().as_millis() as u64;
+                                let acts: Vec<_> = evs.iter().flat_map(|e| d.devices[n].pad.event(e.kind, e.code, e.value, ms)).collect();
+                                d.pad(acts);
+                            } else {
+                                for e in evs {
+                                    d.input(kind, e);
+                                }
                             }
                         }
                         Err(_) => gone.push(n),
@@ -2893,6 +2900,24 @@ mod desk {
                 }
                 (EV_KEY, _) => self.key(e.code, e.value),
                 _ => {}
+            }
+        }
+
+        /// What a touchpad's fingers meant: the pointer moved (as far on the glass at every scale),
+        /// a button, the wheel.
+        fn pad(&mut self, acts: Vec<phai_input::touchpad::Act>) {
+            use phai_input::touchpad::Act;
+            let (w, h) = (self.w() as f64, self.h() as f64);
+            for a in acts {
+                match a {
+                    Act::Move(dx, dy) => {
+                        self.ptr.0 = (self.ptr.0 + dx / self.canvas.scale as f64).clamp(0.0, w - 1.0);
+                        self.ptr.1 = (self.ptr.1 + dy / self.canvas.scale as f64).clamp(0.0, h - 1.0);
+                        self.moved();
+                    }
+                    Act::Button(b, down) => self.button(b, down),
+                    Act::Scroll(n) => self.wheel(n * 15.0),
+                }
             }
         }
 

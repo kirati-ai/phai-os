@@ -7,6 +7,7 @@
 
 #[cfg(unix)]
 pub mod evdev;
+pub mod touchpad;
 #[cfg(unix)]
 pub mod uinput;
 pub mod xkb;

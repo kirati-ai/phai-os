@@ -60,6 +60,9 @@ pub enum Kind {
     /// A pointer that says where it is (VirtualBox's mouse integration, touch screens, tablets),
     /// with each axis's range.
     Absolute { x: (i32, i32), y: (i32, i32) },
+    /// A laptop's touchpad (INPUT_PROP_POINTER and BTN_TOOL_FINGER): its finger moves the pointer
+    /// by how far it goes, not to where it is ([`crate::touchpad`]).
+    Touchpad { x: (i32, i32), y: (i32, i32) },
     Other,
 }
 
@@ -68,6 +71,8 @@ pub struct Device {
     pub path: String,
     pub name: String,
     pub kind: Kind,
+    /// A touchpad's state (taps, fingers), for Kind::Touchpad.
+    pub pad: crate::touchpad::Touchpad,
 }
 
 fn bit(bits: &[u8], n: usize) -> bool {
@@ -92,12 +97,18 @@ impl Device {
         // EVIOCGNAME(len): _IOC(_IOC_READ, 'E', 0x06, len)
         get(ioc(2, 0x06, 128), &mut name);
         let name = String::from_utf8_lossy(&name[..name.iter().position(|&b| b == 0).unwrap_or(0)]).into_owned();
-        let kind = if bit(&ev, EV_ABS as usize) && bit(&keys, crate::BTN_LEFT as usize) {
-            let range = |axis: u64| {
-                let mut info = [0u8; 24];
-                get(eviocgabs(axis), &mut info);
-                (i32::from_ne_bytes([info[4], info[5], info[6], info[7]]), i32::from_ne_bytes([info[8], info[9], info[10], info[11]]))
-            };
+        // EVIOCGPROP(len): _IOC(_IOC_READ, 'E', 0x09, len); bit 0 INPUT_PROP_POINTER (a touchpad,
+        // not a screen), bit 1 INPUT_PROP_DIRECT (a touch screen)
+        let mut props = [0u8; 4];
+        get(ioc(2, 0x09, 4), &mut props);
+        let range = |axis: u64| {
+            let mut info = [0u8; 24];
+            get(eviocgabs(axis), &mut info);
+            (i32::from_ne_bytes([info[4], info[5], info[6], info[7]]), i32::from_ne_bytes([info[8], info[9], info[10], info[11]]))
+        };
+        let kind = if bit(&ev, EV_ABS as usize) && bit(&keys, crate::touchpad::BTN_TOOL_FINGER as usize) && bit(&props, 0) && !bit(&props, 1) {
+            Kind::Touchpad { x: range(ABS_X as u64), y: range(ABS_Y as u64) }
+        } else if bit(&ev, EV_ABS as usize) && bit(&keys, crate::BTN_LEFT as usize) {
             Kind::Absolute { x: range(ABS_X as u64), y: range(ABS_Y as u64) }
         } else if bit(&ev, EV_REL as usize) && bit(&keys, crate::BTN_LEFT as usize) {
             Kind::Mouse
@@ -111,7 +122,11 @@ impl Device {
             // SAFETY: EVIOCGRAB reads an int.
             unsafe { ioctl(fd, EVIOCGRAB, one.as_mut_ptr()) };
         }
-        Ok(Device { file, path: path.into(), name, kind })
+        let pad = match kind {
+            Kind::Touchpad { x, y } => crate::touchpad::Touchpad::new(x, y),
+            _ => crate::touchpad::Touchpad::default(),
+        };
+        Ok(Device { file, path: path.into(), name, kind, pad })
     }
 
     pub fn fd(&self) -> RawFd {
