@@ -11,3 +11,4 @@ license.workspace = true
 phai-display = { path = "../phai-display" }
 phai-drm = { path = "../phai-drm" }
 phai-init = { path = "../phai-init" }
+phai-input = { path = "../phai-input" }

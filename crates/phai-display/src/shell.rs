@@ -576,16 +576,25 @@ pub fn window_room(w: i32, h: i32) -> (i32, i32) {
 /// desktop/docs/scaling.md). ตามจอ (auto_scale) picks among 100-200.
 pub const SCALES: [u16; 9] = [100, 125, 150, 175, 200, 225, 250, 300, 350];
 
-/// The scale for a screen of `w` x `h` pixels that is `mm_w` millimetres wide, by its pixels per
-/// inch: above 170, 200 %; above 130, 150 %; above 110, 125 %; else 100 % (the owner's laptop,
-/// 2880 px over 302 mm, 242 ppi, is 200 %, as Windows chose). No size known: 100 %. Never so large
-/// that the screen is less than 1024 x 640 units.
+/// The scale for a screen of `w` x `h` pixels that is `mm_w` millimetres wide: the larger of two.
+/// By its pixels per inch: above 170, 200 %; above 130, 150 %; above 110, 125 %; else 100 % (the
+/// owner's laptop, 2880 px over 302 mm, 242 ppi, is 200 %, as Windows chose). By its resolution
+/// (the owner, 2026-12-05, on QEMU at 2880 x 1600 drawn at 100 %: "มันเล็กเกินไปอ่านไม่ออก มันควรจะ
+/// เทียบ ratio"): the largest scale that still leaves 1600 x 900 units, so a fine screen whose size
+/// is unknown or wrong (a VM, a projector) is never drawn too small. Never so large that the
+/// screen is less than 1024 x 640 units.
 pub fn auto_scale(w: u32, h: u32, mm_w: u32) -> u16 {
-    if mm_w == 0 || w == 0 {
+    if w == 0 || h == 0 {
         return 100;
     }
-    let ppi = w as f32 / (mm_w as f32 / 25.4);
-    let want = if ppi > 170.0 { 200 } else if ppi > 130.0 { 150 } else if ppi > 110.0 { 125 } else { 100 };
+    let by_ppi = if mm_w == 0 {
+        100
+    } else {
+        let ppi = w as f32 / (mm_w as f32 / 25.4);
+        if ppi > 170.0 { 200 } else if ppi > 130.0 { 150 } else if ppi > 110.0 { 125 } else { 100 }
+    };
+    let by_ratio = SCALES.iter().rev().copied().find(|&p| w * 100 / p as u32 >= 1600 && h * 100 / p as u32 >= 900).unwrap_or(100);
+    let want = by_ppi.max(by_ratio);
     SCALES.iter().rev().copied().filter(|&p| p <= want).find(|&p| w * 100 / p as u32 >= 1024 && h * 100 / p as u32 >= 640).unwrap_or(100)
 }
 
@@ -1996,7 +2005,7 @@ pub fn setup_controls(r: Rect, s: &Setup) -> Vec<(Rect, Ctl)> {
 /// สีเขียวๆ แล้วมี progress bar ว่าโหลดได้กี่ %", "ด้านล่างก็มีสถานะ บอกว่ากำลังทำอะไรอยู่"): the mark in
 /// the middle, under it the liquid bar and its percent, the status in Thai at the bottom.
 /// `glass` draws the bar as glass over `look.frosted` (which must be the ground blurred), else flat.
-pub fn boot_screen(c: &mut Canvas, look: &mut Look, k: f32, phase: f32, status: &str, step: &str, mark_px: i32, glass: bool) {
+pub fn boot_screen(c: &mut Canvas, look: &mut Look, k: f32, phase: f32, status: &str, step: &str, failed: &[String], mark_px: i32, glass: bool) {
     let (w, h) = (c.logical().w, c.logical().h);
     // the mark a little above the middle; under it the bar, its percent, what is being done (Thai)
     // and, quieter, the step's own name (the owner: "ไม่เห็นว่า load อะไรอยุ่บ้างเห้นแค่ %")
@@ -2023,6 +2032,47 @@ pub fn boot_screen(c: &mut Canvas, look: &mut Look, k: f32, phase: f32, status: 
         let tw = look.width(step, 12.0, false) as i32;
         text(c, look, step, 12.0, (w - tw) / 2, bar.bottom() + 84, (150, 190, 170), false);
     }
+    // what did not start, in amber: the last two, and how many more (the boot goes on)
+    let shown: Vec<String> = failed.iter().rev().take(2).rev().cloned().chain((failed.len() > 2).then(|| format!("และอีก {} อย่าง", failed.len() - 2))).collect();
+    for (i, f) in shown.iter().enumerate() {
+        let fw = look.width(f, 13.0, false) as i32;
+        text(c, look, f, 13.0, (w - fw) / 2, bar.bottom() + 116 + i as i32 * 22, AMBER, false);
+    }
+}
+
+/// Amber, for what went wrong (on the boot screen and its trouble page).
+pub const AMBER: (u8, u8, u8) = (251, 191, 36);
+
+/// The boot screen's trouble page (the owner, 2026-12-05: "ถ้าโหลดไม่ผ่าน แล้วทำยังไง?", "ทำทั้งสามข้อเลย"):
+/// drawn by phai-splash when the desktop does not come: what went wrong, in Thai, and the keys
+/// that do something about it. `title` says what happened; `failed`, the steps that did not start;
+/// `live`, from the CD (no recovery entry to start once: hold Shift).
+pub fn boot_trouble(c: &mut Canvas, look: &mut Look, title: &str, failed: &[String], live: bool) {
+    let (w, h) = (c.logical().w, c.logical().h);
+    let card = Rect::new((w - 560.min(w - 40)) / 2, (h - 330) / 2, 560.min(w - 40), 330);
+    c.glass(card, 18.0, &look.frosted, 0.62, 0.1);
+    c.round(card, 18.0, |_, _, d| if d > -1.2 { rgba(251, 191, 36, 120) } else { 0 });
+    let x = card.x + 28;
+    app_icon(c, look, "mark", 32, x, card.y + 22, false);
+    text(c, look, title, 20.0, x + 46, card.y + 48, AMBER, false);
+    let what = if failed.is_empty() { "ไม่มีส่วนใดแจ้งว่าเริ่มไม่สำเร็จ รายละเอียดอยู่ในข้อความของระบบ".to_string() } else { format!("ที่เริ่มไม่สำเร็จ: {}", failed.join(", ")) };
+    let what = fit(look, &what, 14.0, false, (card.w - 56) as f32);
+    text(c, look, &what, 14.0, x, card.y + 92, TEXT, false);
+    let rows: [(&str, &str); 3] = [
+        ("Enter", "ลองเปิดหน้าจออีกครั้ง"),
+        ("R", if live { "เริ่มเครื่องใหม่ แล้วกด Shift ค้างไว้ เลือก recovery" } else { "เริ่มเครื่องใหม่แบบกู้ระบบ (recovery)" }),
+        ("Ctrl+Alt+F2", "ดูข้อความของระบบ"),
+    ];
+    for (i, (k, say)) in rows.iter().enumerate() {
+        let y = card.y + 140 + i as i32 * 46;
+        let kw = look.width(k, 14.0, false) as i32 + 24;
+        let pill = Rect::new(x, y - 22, kw, 32);
+        c.round(pill, 16.0, |_, _, d| if d > -1.2 { rgba(150, 255, 200, 90) } else { rgba(52, 211, 153, 40) });
+        text(c, look, k, 14.0, x + 12, y, TEXT, false);
+        let s = fit(look, say, 15.0, false, (card.right() - 28 - (x + 150)) as f32);
+        text(c, look, &s, 15.0, x + 150, y, TEXT, false);
+    }
+    text(c, look, "บันทึกการเริ่มระบบ: /var/log/phai-init.log", 12.0, x, card.bottom() - 22, (150, 190, 170), false);
 }
 
 pub fn liquid_bar(c: &mut Canvas, look: &Look, bar: Rect, k: f32, phase: f32) {
@@ -2919,11 +2969,14 @@ mod tests {
         assert_eq!(auto_scale(2880, 1800, 302), 200);
         // a 14-inch 1920 x 1080 laptop (309 mm, 158 ppi)
         assert_eq!(auto_scale(1920, 1080, 309), 150);
-        // a 24-inch 1080p monitor (531 mm, 92 ppi) and a 27-inch 4K one (597 mm, 163 ppi)
+        // a 24-inch 1080p monitor (531 mm, 92 ppi): 100; a 27-inch 4K one (597 mm, 163 ppi): by its
+        // resolution, 225 (1706 x 960 units), larger than its 150 by ppi
         assert_eq!(auto_scale(1920, 1080, 531), 100);
-        assert_eq!(auto_scale(3840, 2160, 597), 150);
-        // no size (a VM, a projector): 100
+        assert_eq!(auto_scale(3840, 2160, 597), 225);
+        // no size, or a wrong one (QEMU's window at 2880 x 1600 said 100 ppi): by its resolution
         assert_eq!(auto_scale(1280, 800, 0), 100);
+        assert_eq!(auto_scale(2880, 1600, 731), 175);
+        assert_eq!(auto_scale(2880, 1600, 0), 175);
         // never smaller than 1024 x 640 units
         assert_eq!(auto_scale(1600, 900, 200), 125);
         let s = Settings::parse("scale = 150");

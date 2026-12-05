@@ -135,6 +135,7 @@ fn the_boot_screens_progress() {
     assert_eq!(parse_boot_times("a 1.5\nbroken\nb -1\nc NaN\n d  2 \n"), vec![("a".to_string(), 1.5), ("d".to_string(), 2.0)]);
     assert_eq!(splash_line(0.4567, "กำลังเตรียม\tดิสก์\n", "localmount"), "457\tกำลังเตรียม ดิสก์\tlocalmount\n");
     assert_eq!(splash_words("phai-display"), "กำลังเปิดหน้าเข้าสู่ระบบ");
+    assert_eq!(splash_fail_line("networking"), "fail\tเริ่ม networking ไม่สำเร็จ ข้ามไปก่อน\tnetworking\n");
     assert_eq!(splash_words("something-new"), "กำลังเริ่มระบบ");
 }
 

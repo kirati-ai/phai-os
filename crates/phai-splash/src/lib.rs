@@ -10,6 +10,18 @@ pub enum Msg {
     Done,
     /// phai-display is taking the screen.
     Quit,
+    /// A step did not start: what to say (Thai) and its name; the boot goes on.
+    Failed(String, String),
+}
+
+/// The boot entry for recovery in `efibootmgr`'s list (`Boot0003* Phai Desktop 0.1.0 (recovery)`):
+/// its number, to start it once (`efibootmgr -n 0003`).
+pub fn recovery_entry(list: &str) -> Option<String> {
+    list.lines().find_map(|l| {
+        let rest = l.trim().strip_prefix("Boot")?;
+        let (num, label) = rest.split_once(|c: char| c == '*' || c == ' ')?;
+        (num.len() == 4 && num.chars().all(|c| c.is_ascii_hexdigit()) && label.contains("(recovery)")).then(|| num.to_string())
+    })
 }
 
 pub fn parse(line: &str) -> Option<Msg> {
@@ -18,6 +30,10 @@ pub fn parse(line: &str) -> Option<Msg> {
         "done" => return Some(Msg::Done),
         "quit" => return Some(Msg::Quit),
         _ => {}
+    }
+    if let Some(rest) = line.strip_prefix("fail\t") {
+        let (words, step) = rest.split_once('\t').unwrap_or((rest, ""));
+        return Some(Msg::Failed(words.trim().to_string(), step.trim().to_string()));
     }
     let (n, rest) = line.split_once('\t')?;
     let n: u32 = n.trim().parse().ok()?;
@@ -58,9 +74,18 @@ mod tests {
         assert_eq!(parse("done\n"), Some(Msg::Done));
         assert_eq!(parse("quit"), Some(Msg::Quit));
         assert_eq!(parse("5000\tmore than all"), Some(Msg::Progress(1.0, "more than all".into(), String::new())));
+        assert_eq!(parse(&phai_init::splash_fail_line("networking")), Some(Msg::Failed("เริ่ม networking ไม่สำเร็จ ข้ามไปก่อน".into(), "networking".into())));
         for bad in ["", "abc", "12", "-3\tx", "\t"] {
             assert_eq!(parse(bad), None, "{bad:?}");
         }
+    }
+
+    #[test]
+    fn the_recovery_entry_is_found_in_efibootmgr_s_list() {
+        let list = "BootCurrent: 0001\nBootOrder: 0001,0003,0000\nBoot0000* UiApp\nBoot0001* Phai Desktop 0.1.0\tHD(1,GPT,...)\nBoot0003* Phai Desktop 0.1.0 (recovery)\tHD(1,GPT,...)\n";
+        assert_eq!(recovery_entry(list).as_deref(), Some("0003"));
+        assert_eq!(recovery_entry("Boot0001* Phai Desktop\n"), None);
+        assert_eq!(recovery_entry(""), None);
     }
 
     #[test]

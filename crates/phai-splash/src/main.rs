@@ -59,6 +59,14 @@ fn run() -> Result<(), String> {
     let mut bar = Bar::default();
     let mut words = String::from("กำลังเริ่มระบบ");
     let mut step = String::new();
+    // what did not start (amber under the status), and the trouble page when the desktop does
+    // not come (the owner: "ถ้าโหลดไม่ผ่าน แล้วทำยังไง?")
+    let mut failed: Vec<String> = Vec::new();
+    let mut failed_steps: Vec<String> = Vec::new();
+    let mut trouble: Option<&str> = None;
+    let mut keys: Vec<phai_input::evdev::Device> = Vec::new();
+    let (mut ctrl, mut alt) = (false, false);
+    let live = phai_display::shell::live_cd();
     let mut done_at: Option<Instant> = None;
     let mut pending = String::new();
     let mut last = Instant::now();
@@ -88,18 +96,80 @@ fn run() -> Result<(), String> {
                     done_at.get_or_insert_with(Instant::now);
                 }
                 Some(Msg::Quit) => quit = true,
+                Some(Msg::Failed(say, s)) => {
+                    failed.push(say);
+                    failed_steps.push(s);
+                }
                 None => {}
             }
         }
         let dt = last.elapsed().as_secs_f32().min(0.2);
         last = Instant::now();
         bar.step(dt);
+        // the desktop did not come: 20 s after the boot's end, or 3 minutes in all
+        if trouble.is_none() && !quit {
+            if done_at.is_some_and(|t| t.elapsed() > Duration::from_secs(20)) {
+                trouble = Some("เปิดหน้าจอไม่สำเร็จ");
+            } else if done_at.is_none() && begun.elapsed() > Duration::from_secs(180) {
+                trouble = Some("เริ่มระบบนานผิดปกติ");
+            }
+            if trouble.is_some() {
+                eprintln!("phai-splash: {} (failed: {failed_steps:?}); the trouble page", trouble.unwrap_or(""));
+                // the keyboards, for its keys (closed again before phai-display may need them)
+                keys = phai_input::evdev::list().iter().filter_map(|p| phai_input::evdev::Device::open(p).ok()).collect();
+            }
+        }
         canvas.clip = canvas.logical();
         canvas.copy_from(&ground);
-        phai_display::shell::boot_screen(&mut canvas, &mut look, bar.shown, begun.elapsed().as_secs_f32(), &words, &step, 128, true);
+        match trouble {
+            Some(title) => phai_display::shell::boot_trouble(&mut canvas, &mut look, title, &failed_steps, live),
+            None => phai_display::shell::boot_screen(&mut canvas, &mut look, bar.shown, begun.elapsed().as_secs_f32(), &words, &step, &failed, 128, true),
+        }
         show(&mut screen, &canvas);
-        if quit || done_at.is_some_and(|t| t.elapsed() > Duration::from_secs(20)) || begun.elapsed() > Duration::from_secs(180) {
+        if quit {
             break;
+        }
+        // the trouble page's keys: Enter, R, Ctrl+Alt+F2
+        let mut pressed = Vec::new();
+        for d in keys.iter_mut() {
+            for e in d.events().unwrap_or_default() {
+                if e.kind == phai_input::evdev::EV_KEY {
+                    match e.code {
+                        phai_input::KEY_LEFTCTRL | phai_input::KEY_RIGHTCTRL => ctrl = e.value != 0,
+                        phai_input::KEY_LEFTALT | phai_input::KEY_RIGHTALT => alt = e.value != 0,
+                        c if e.value == 1 => pressed.push(c),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        for code in pressed {
+            match code {
+                phai_input::KEY_ENTER => {
+                    // the desktop started again; the keyboards let go for it
+                    eprintln!("phai-splash: Enter: phai-display started again");
+                    keys.clear();
+                    let _ = std::process::Command::new("/usr/local/bin/phai-init").args(["restart", "phai-display"]).status();
+                    trouble = None;
+                    done_at = Some(Instant::now());
+                }
+                KEY_R => {
+                    eprintln!("phai-splash: R: restarting into recovery");
+                    if !live {
+                        recovery_next();
+                    }
+                    let _ = std::process::Command::new("reboot").status();
+                }
+                KEY_F2 if ctrl && alt => {
+                    // the text console: the screen given back, tty2 shown
+                    eprintln!("phai-splash: Ctrl+Alt+F2: the system's text");
+                    keys.clear();
+                    let _ = std::fs::remove_file(PID_FILE);
+                    let _ = std::process::Command::new("chvt").arg("2").status();
+                    return Ok(());
+                }
+                _ => {}
+            }
         }
         std::thread::sleep(Duration::from_millis(33).saturating_sub(last.elapsed()));
     }
@@ -113,6 +183,29 @@ fn run() -> Result<(), String> {
     std::thread::sleep(Duration::from_secs(3));
     eprintln!("phai-splash: ended after {:.1} s", begun.elapsed().as_secs_f32());
     Ok(())
+}
+
+/// The R and F2 keys (Linux input-event-codes.h).
+#[cfg(target_os = "linux")]
+const KEY_R: u16 = 19;
+#[cfg(target_os = "linux")]
+const KEY_F2: u16 = 60;
+
+/// The recovery entry started at the next boot, once: through the firmware (UEFI's BootNext) or
+/// syslinux's (extlinux --once). False when neither could be set.
+#[cfg(target_os = "linux")]
+fn recovery_next() -> bool {
+    use std::process::Command;
+    if std::path::Path::new("/sys/firmware/efi").exists() {
+        let list = Command::new("efibootmgr").output().map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
+        if let Some(n) = phai_splash::recovery_entry(&list) {
+            return Command::new("efibootmgr").args(["-n", &n]).status().is_ok_and(|s| s.success());
+        }
+        false
+    } else {
+        // the installed disk's syslinux: its recovery entry is labelled phai (install::extlinux_conf)
+        Command::new("extlinux").args(["--once=phai", "/boot"]).status().is_ok_and(|s| s.success())
+    }
 }
 
 /// The canvas to the screen, every row.

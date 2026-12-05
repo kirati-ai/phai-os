@@ -432,7 +432,7 @@ mod desk {
         let mut look = phai_display::look_with(sc, ground.clone(), ground.clone());
         let mut c = Canvas::scaled(w, h, sc);
         c.copy_from(&ground);
-        shell::boot_screen(&mut c, &mut look, 1.0, 0.0, phai_init::splash_words("phai-display"), "phai-display", 128, true);
+        shell::boot_screen(&mut c, &mut look, 1.0, 0.0, phai_init::splash_words("phai-display"), "phai-display", &[], 128, true);
         c.px
     }
 

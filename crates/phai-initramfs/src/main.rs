@@ -157,9 +157,15 @@ mod boot {
     /// other entry is the way back).
     fn stuck(why: &str) -> ! {
         say(why);
-        let msg = format!("\nphai-initramfs: {why}\nphai-initramfs: this boot entry cannot go on. Restart the machine and choose the other entry of the boot menu.\n");
+        let msg = format!("\nphai-initramfs: {why}\nphai-initramfs: this boot entry cannot go on. Restart the machine, hold Shift and choose (recovery).\n");
         if let Ok(mut con) = std::fs::OpenOptions::new().write(true).open("/dev/console") {
             let _ = con.write_all(msg.as_bytes());
+        }
+        // the quiet boot sends the console to tty2 (console=tty2): said on tty1 too, the screen
+        // people see, wiped first and the cursor shown (the owner: "ถ้าโหลดไม่ผ่าน แล้วทำยังไง?")
+        if let Ok(mut tty) = std::fs::OpenOptions::new().write(true).open("/dev/tty1") {
+            let _ = tty.write_all(b"\x1b[2J\x1b[H\x1b[?25h");
+            let _ = tty.write_all(msg.as_bytes());
         }
         loop {
             std::thread::sleep(Duration::from_secs(3600));

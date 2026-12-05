@@ -8,7 +8,7 @@
 //! - if phai-init itself fails before the services are up (a panic, a step it cannot take), it
 //!   hands the machine to the old init (`exec /sbin/init`: BusyBox init and OpenRC), the way back.
 
-use crate::{boot_progress, boot_times_text, inittab_respawns, module_lines, modaliases, order, order_after, parse_boot_times, run_as, splash_line, splash_words, step, Backoff, RunAs, Service, Step, BOOT_TIMES, RUNLEVELS, SERVICES, SPLASH_FIFO, STATE};
+use crate::{boot_progress, boot_times_text, splash_fail_line, FAILED, inittab_respawns, module_lines, modaliases, order, order_after, parse_boot_times, run_as, splash_line, splash_words, step, Backoff, RunAs, Service, Step, BOOT_TIMES, RUNLEVELS, SERVICES, SPLASH_FIFO, STATE};
 use std::ffi::CString;
 use std::io::{Read, Write};
 use std::os::unix::process::CommandExt;
@@ -914,9 +914,12 @@ fn boot(&mut self) {
     let last = parse_boot_times(&std::fs::read_to_string(BOOT_TIMES).unwrap_or_default());
     let mut times: Vec<(String, f64)> = Vec::new();
     let mut splash = Splash::new();
+    // the steps that did not start: told to the boot screen as they fail, kept for phai-display
+    let mut failed: Vec<String> = Vec::new();
     for (level, names) in plan {
         for name in names {
             let t0 = uptime();
+            let mut ok = true;
             splash.start_when_ready();
             splash.say(&splash_line(boot_progress(&all, times.len(), &last), splash_words(&name), &name));
             match step(&name, service_file(&name).as_deref()) {
@@ -930,7 +933,7 @@ fn boot(&mut self) {
                     for b in &s.before {
                         run(b, Duration::from_secs(60), &s.log);
                     }
-                    let ok = run(&s.run, Duration::from_secs(120), &s.log);
+                    ok = run(&s.run, Duration::from_secs(120), &s.log);
                     self.svcs.push(Svc { name: name.clone(), kind: Kind::Phai(s), pid: None, state: if ok { State::Done } else { State::Failed }, backoff: Backoff::default(), restarts: 0, next: None });
                 }
                 Ok(Step::Phai(s)) => {
@@ -938,6 +941,7 @@ fn boot(&mut self) {
                     self.svcs.push(Svc { name: name.clone(), kind: Kind::Phai(s), pid: None, state: State::Waiting, backoff: Backoff::default(), restarts: 0, next: None });
                     let i = self.svcs.len() - 1;
                     self.spawn(i);
+                    ok = self.svcs[i].pid.is_some();
                     // `ready =`: the next step waits until it says it is ready (at most 30 s)
                     if let Some(r) = ready {
                         let until = Instant::now() + Duration::from_secs(30);
@@ -946,14 +950,23 @@ fn boot(&mut self) {
                         }
                         if !std::path::Path::new(&r).exists() {
                             log(&format!("{name}: not ready in 30 s ({r} is not there); going on"));
+                            ok = false;
                         }
                     }
                 }
                 Ok(Step::OpenRc(n)) => {
-                    let ok = run(&script_cmd(&n, "start"), Duration::from_secs(90), STEP_LOG);
+                    ok = run(&script_cmd(&n, "start"), Duration::from_secs(90), STEP_LOG);
                     self.svcs.push(Svc { name: n, kind: Kind::OpenRc, pid: None, state: if ok { State::Done } else { State::Failed }, backoff: Backoff::default(), restarts: 0, next: None });
                 }
-                Err(e) => log(&format!("{name}: {e}")),
+                Err(e) => {
+                    log(&format!("{name}: {e}"));
+                    ok = false;
+                }
+            }
+            if !ok {
+                log(&format!("{level}/{name}: did not start; the boot goes on"));
+                splash.say(&splash_fail_line(&name));
+                failed.push(name.clone());
             }
             log(&format!("{level}/{name}: {:.2} s", uptime() - t0));
             times.push((name.clone(), uptime() - t0));
@@ -963,6 +976,7 @@ fn boot(&mut self) {
     splash.start_when_ready();
     splash.say(&splash_line(1.0, splash_words("phai-display"), "phai-display"));
     splash.say("done\n");
+    let _ = std::fs::write(FAILED, failed.iter().map(|n| format!("{n}\n")).collect::<String>());
     // this boot's times, for the next boot's bar (the disk is writable by now)
     let _ = std::fs::create_dir_all("/var/lib/phai");
     if let Err(e) = std::fs::write(BOOT_TIMES, boot_times_text(&times)) {

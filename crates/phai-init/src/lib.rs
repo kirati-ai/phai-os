@@ -351,6 +351,16 @@ pub fn boot_progress(steps: &[String], done: usize, last: &[(String, f64)]) -> f
     (w.iter().take(done.min(steps.len())).sum::<f64>() / total).clamp(0.0, 1.0) as f32
 }
 
+/// The steps that did not start at this boot, one name a line (phai-display tells the person).
+pub const FAILED: &str = "/run/phai-init/failed";
+
+/// The boot screen's line for a step that did not start (the owner, 2026-12-05: "ถ้าโหลดไม่ผ่าน
+/// แล้วทำยังไง?"): said in Thai, the boot going on without it.
+pub fn splash_fail_line(step: &str) -> String {
+    let step = step.trim().replace(['\n', '\t'], " ");
+    format!("fail\tเริ่ม {step} ไม่สำเร็จ ข้ามไปก่อน\t{step}\n")
+}
+
 /// A line for the boot screen's pipe: how far, what it is doing in Thai, and the step's own name
 /// (the owner, 2026-12-05: "ไม่เห็นว่า load อะไรอยุ่บ้างเห้นแค่ %").
 pub fn splash_line(progress: f32, words: &str, step: &str) -> String {
