@@ -1936,13 +1936,17 @@ pub struct Settings {
     /// stand (400 ms); default off (the owner, 2026-12-05: fading by default, the genie kept as a
     /// choice in ตั้งค่า: "เก็บไว้ ก็ได้ ... เสียดายทำไปแล้ว", "ตั้ง เป็น option ใน display").
     pub genie: bool,
+    /// The screen's size chosen in ตั้งค่า (`screen = 1920x1080`); None: the screen's own best.
+    pub screen: Option<(u16, u16)>,
+    /// The screen's size now, to light its button (not written).
+    pub now: (u16, u16),
     /// Lines about the machine, filled when the window opens.
     pub machine: Vec<String>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { thai_layout: 0, wine_wayland: true, icon_px: ICON_DEFAULT, genie: false, machine: vec![] }
+        Settings { thai_layout: 0, wine_wayland: true, icon_px: ICON_DEFAULT, genie: false, screen: None, now: (0, 0), machine: vec![] }
     }
 }
 
@@ -1959,6 +1963,7 @@ impl Settings {
                 ("wine_wayland", _) => s.wine_wayland = true,
                 // Phai's own word "pour", or the one the world knows, "genie" (the owner, 2026-12-05: both)
                 ("windows", v) => s.genie = v == "pour" || v == "genie",
+                ("screen", v) => s.screen = v.split_once('x').and_then(|(a, b)| Some((a.trim().parse().ok()?, b.trim().parse().ok()?))),
                 ("desktop_icons", v) => s.icon_px = v.parse::<i32>().ok().filter(|p| ICON_SIZES.contains(p)).unwrap_or(ICON_DEFAULT),
                 _ => {}
             }
@@ -1967,13 +1972,17 @@ impl Settings {
     }
 
     pub fn to_text(&self) -> String {
-        format!(
+        let mut t = format!(
             "# Phai Desktop's settings, written by the settings window (ตั้งค่า)\nthai_layout = {}\nwine_wayland = {}\ndesktop_icons = {}\nwindows = {}\n",
             if self.thai_layout == 1 { "pattachote" } else { "kedmanee" },
             if self.wine_wayland { "yes" } else { "no" },
             self.icon_px,
             if self.genie { "pour" } else { "fade" }
-        )
+        );
+        if let Some((w, h)) = self.screen {
+            t.push_str(&format!("screen = {w}x{h}\n"));
+        }
+        t
     }
 }
 
@@ -1986,10 +1995,16 @@ pub enum Set {
     Users,
     /// How windows open and close: false fading where they stand, true the genie.
     Windows(bool),
+    /// The screen's size, one of SCREEN_SIZES.
+    Screen(u16, u16),
 }
 
+/// The screen sizes ตั้งค่า offers (a VM's window or a screen that can show more): the common wide
+/// ones; a size the screen lacks is refused with a word.
+pub const SCREEN_SIZES: [(u16, u16); 3] = [(1280, 800), (1600, 900), (1920, 1080)];
+
 pub const SETTINGS_W: i32 = 560;
-pub const SETTINGS_H: i32 = 448;
+pub const SETTINGS_H: i32 = 496;
 
 pub fn settings_controls(r: Rect) -> Vec<(Rect, Set)> {
     vec![
@@ -1998,6 +2013,9 @@ pub fn settings_controls(r: Rect) -> Vec<(Rect, Set)> {
         (Rect::new(r.x + 220, r.y + 192, 286, 32), Set::WineWayland),
         (Rect::new(r.x + 220, r.y + 288, 130, 32), Set::Windows(false)),
         (Rect::new(r.x + 356, r.y + 288, 150, 32), Set::Windows(true)),
+        (Rect::new(r.x + 220, r.y + 336, 92, 32), Set::Screen(SCREEN_SIZES[0].0, SCREEN_SIZES[0].1)),
+        (Rect::new(r.x + 317, r.y + 336, 92, 32), Set::Screen(SCREEN_SIZES[1].0, SCREEN_SIZES[1].1)),
+        (Rect::new(r.x + 414, r.y + 336, 92, 32), Set::Screen(SCREEN_SIZES[2].0, SCREEN_SIZES[2].1)),
         (Rect::new(r.right() - 200, r.bottom() - 54, 180, 34), Set::Defaults),
         (Rect::new(r.x + 28, r.bottom() - 54, 200, 34), Set::Users),
     ]
@@ -2008,14 +2026,14 @@ fn draw_settings(c: &mut Canvas, look: &mut Look, r: Rect, s: &Settings) {
     icon(c, look, "settings", r.x + 22, r.y + 20, EMERALD);
     text(c, look, "ตั้งค่า", 20.0, r.x + 56, r.y + 40, TEXT, true);
     text(c, look, "ทุกอย่างตั้งไว้ให้ใช้ได้เลย เปลี่ยนได้ที่นี่", 13.0, r.x + 56, r.y + 62, DIM, false);
-    let rows: [(&str, i32); 5] = [("แป้นพิมพ์ภาษาไทย", 112), ("สลับภาษา", 160), ("โปรแกรม Windows", 212), ("เวลา", 260), ("หน้าต่างเปิดปิด", 308)];
+    let rows: [(&str, i32); 6] = [("แป้นพิมพ์ภาษาไทย", 112), ("สลับภาษา", 160), ("โปรแกรม Windows", 212), ("เวลา", 260), ("หน้าต่างเปิดปิด", 308), ("ขนาดจอ", 356)];
     for (label, y) in rows {
         text(c, look, label, 14.0, r.x + 28, r.y + y + 1, TEXT, true);
     }
     text(c, look, "กดปุ่ม ~ (ซ้ายของเลข 1) หรือคลิก ไทย/EN บนแถบเมนู", 13.0, r.x + 220, r.y + 161, DIM, false);
     text(c, look, "เวลาประเทศไทย (UTC+7) ปีพุทธศักราช", 13.0, r.x + 220, r.y + 261, DIM, false);
     for m in s.machine.iter().take(2).enumerate() {
-        text(c, look, m.1, 12.0, r.x + 28, r.y + 348 + m.0 as i32 * 20, (110, 165, 138), false);
+        text(c, look, m.1, 12.0, r.x + 28, r.y + 396 + m.0 as i32 * 20, (110, 165, 138), false);
     }
     for (b, k) in settings_controls(r) {
         let (label, on) = match k {
@@ -2026,6 +2044,7 @@ fn draw_settings(c: &mut Canvas, look: &mut Look, r: Rect, s: &Settings) {
             Set::Users => ("ผู้ใช้ของเครื่อง", false),
             Set::Windows(false) => ("ค่อยๆ จาง", !s.genie),
             Set::Windows(true) => ("ไหลเข้า dock", s.genie),
+            Set::Screen(w, h) => (["1280×800", "1600×900", "1920×1080"][SCREEN_SIZES.iter().position(|z| *z == (w, h)).unwrap_or(0)], s.now == (w, h)),
         };
         if on {
             capsule(c, look, b, 0.85);
@@ -2248,6 +2267,12 @@ mod tests {
         let g = Settings::parse("windows = genie\n");
         assert!(g.genie && Settings::parse("windows = pour\n").genie);
         assert!(g.to_text().contains("windows = pour") && Settings::parse(&g.to_text()).genie);
+        // the screen's size: none written by default (the screen's own best), else kept
+        assert!(d.screen.is_none() && !d.to_text().contains("screen"));
+        let s = Settings { screen: Some((1920, 1080)), ..Settings::default() };
+        assert!(s.to_text().contains("screen = 1920x1080"));
+        assert_eq!(Settings::parse(&s.to_text()).screen, Some((1920, 1080)));
+        assert_eq!(Settings::parse("screen = big\n").screen, None);
     }
 
     #[test]

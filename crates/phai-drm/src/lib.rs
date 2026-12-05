@@ -142,6 +142,10 @@ pub const ADDFB: u32 = iowr(0xAE, std::mem::size_of::<FbCmd>());
 pub const DIRTYFB: u32 = iowr(0xB1, std::mem::size_of::<FbDirty>());
 pub const CREATE_DUMB: u32 = iowr(0xB2, std::mem::size_of::<CreateDumb>());
 pub const MAP_DUMB: u32 = iowr(0xB3, std::mem::size_of::<MapDumb>());
+/// DRM_IOCTL_MODE_RMFB: a framebuffer no longer needed (its id, an unsigned int).
+pub const RMFB: u32 = iowr(0xAF, std::mem::size_of::<u32>());
+/// DRM_IOCTL_MODE_DESTROY_DUMB: a dumb buffer freed (struct drm_mode_destroy_dumb: its handle).
+pub const DESTROY_DUMB: u32 = iowr(0xB4, std::mem::size_of::<u32>());
 /// `drm_mode_connection`: connected.
 pub const CONNECTED: u32 = 1;
 /// `DRM_MODE_TYPE_PREFERRED`.
@@ -150,6 +154,23 @@ pub const PREFERRED: u32 = 1 << 3;
 /// The mode to use: the preferred one, else the first (the kernel lists the best first).
 pub fn pick_mode(modes: &[ModeInfo]) -> Option<ModeInfo> {
     modes.iter().find(|m| m.kind & PREFERRED != 0).or(modes.first()).copied()
+}
+
+/// The mode of `width` x `height` to switch to: the preferred one if it is that size, else the one
+/// of that size with the highest refresh (the kernel may list a size twice, at 60 and 75 Hz).
+pub fn find_mode(modes: &[ModeInfo], width: u16, height: u16) -> Option<ModeInfo> {
+    let same = |m: &&ModeInfo| m.hdisplay == width && m.vdisplay == height;
+    modes.iter().filter(same).find(|m| m.kind & PREFERRED != 0).or_else(|| modes.iter().filter(same).max_by_key(|m| m.vrefresh)).copied()
+}
+
+/// The sizes a screen offers, largest first, each once.
+pub fn sizes(modes: &[ModeInfo]) -> Vec<(u16, u16)> {
+    let mut v: Vec<(u16, u16)> = modes.iter().map(|m| (m.hdisplay, m.vdisplay)).collect();
+    v.sort_by_key(|&(w, h)| std::cmp::Reverse(w as u32 * h as u32));
+    v.dedup();
+    let mut seen = Vec::new();
+    v.retain(|s| if seen.contains(s) { false } else { seen.push(*s); true });
+    v
 }
 
 #[cfg(unix)]
@@ -171,6 +192,8 @@ mod tests {
         assert_eq!(DIRTYFB, 0xC018_64B1);
         assert_eq!(CREATE_DUMB, 0xC020_64B2);
         assert_eq!(MAP_DUMB, 0xC010_64B3);
+        assert_eq!(RMFB, 0xC004_64AF);
+        assert_eq!(DESTROY_DUMB, 0xC004_64B4);
         assert_eq!(std::mem::size_of::<ModeInfo>(), 68);
     }
 
@@ -182,5 +205,17 @@ mod tests {
         a.kind = 0;
         assert_eq!(pick_mode(&[a]).unwrap().hdisplay, 1024);
         assert!(pick_mode(&[]).is_none());
+    }
+
+    /// A size asked for: the preferred mode of that size, else its highest refresh; none if the
+    /// screen has no such size. The sizes listed once each, largest first.
+    #[test]
+    fn a_size_asked_for() {
+        let m = |w, h, r, kind| ModeInfo { hdisplay: w, vdisplay: h, vrefresh: r, kind, ..Default::default() };
+        let modes = [m(1280, 800, 60, PREFERRED), m(1920, 1080, 60, 0), m(1920, 1080, 75, 0), m(1280, 800, 75, 0)];
+        assert_eq!(find_mode(&modes, 1920, 1080).map(|x| x.vrefresh), Some(75));
+        assert_eq!(find_mode(&modes, 1280, 800).map(|x| x.vrefresh), Some(60), "the preferred one");
+        assert!(find_mode(&modes, 1600, 900).is_none());
+        assert_eq!(sizes(&modes), vec![(1920, 1080), (1280, 800)]);
     }
 }

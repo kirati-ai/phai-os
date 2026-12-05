@@ -853,6 +853,20 @@ impl Client {
         !self.waiting_frames.is_empty()
     }
 
+    /// The screen changed size: every wl_output this client bound hears its new mode (wl_output
+    /// version 2: mode, then done), and the client's later binds get it too.
+    pub fn screen_changed(&mut self, s: Screen) -> io::Result<()> {
+        self.screen = s;
+        let outputs: Vec<u32> = self.objects.iter().filter(|(_, o)| matches!(o, Obj::Output)).map(|(id, _)| *id).collect();
+        for id in outputs {
+            self.send(id, wl_output::event::MODE, vec![Arg::Uint(wl_output::mode::CURRENT | wl_output::mode::PREFERRED), Arg::Int(s.width), Arg::Int(s.height), Arg::Int(s.refresh_mhz)])?;
+            if self.versions.get(&id).copied().unwrap_or(1) >= 2 {
+                self.send(id, wl_output::event::DONE, vec![])?;
+            }
+        }
+        Ok(())
+    }
+
     /// Tells a toplevel its size (0 x 0: its own choice) and states (xdg_toplevel.state).
     pub fn configure(&mut self, toplevel: u32, w: i32, h: i32, states: &[u32]) -> io::Result<()> {
         let Some(Obj::Toplevel { xdg }) = self.objects.get(&toplevel) else { return Ok(()) };

@@ -211,10 +211,17 @@ pub fn icons() -> Icons {
 }
 
 /// Everything to draw with, for a screen of `w` x `h`.
-pub fn look(w: usize, h: usize) -> Look {
-    let f = |b: &[u8]| Font::parse(b.to_vec()).expect("a built-in font");
+/// The bamboo grove drawn for a `w` x `h` screen, and the same blurred for the glass (again when
+/// the screen changes size).
+pub fn wallpaper(w: usize, h: usize) -> (Vec<u32>, Vec<u32>) {
     let wallpaper = bamboo::grove(w, h, 0x5EED_0B5);
     let frosted = canvas::blur(&wallpaper, w, h, 14);
+    (wallpaper, frosted)
+}
+
+pub fn look(w: usize, h: usize) -> Look {
+    let f = |b: &[u8]| Font::parse(b.to_vec()).expect("a built-in font");
+    let (wallpaper, frosted) = wallpaper(w, h);
     Look { apps: Default::default(), regular: vec![f(NOTO), f(PLEX)], bold: vec![f(NOTO_BOLD), f(PLEX_BOLD)], cache: Default::default(), cache_bold: Default::default(), icons: icons(), wallpaper, frosted, layouts: Default::default(), words: None }
 }
 

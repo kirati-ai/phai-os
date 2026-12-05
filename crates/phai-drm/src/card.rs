@@ -7,6 +7,50 @@ use std::os::unix::io::AsRawFd;
 extern "C" {
     fn ioctl(fd: i32, req: u64, arg: *mut u8) -> i32;
     fn mmap(addr: *mut u8, len: usize, prot: i32, flags: i32, fd: i32, off: i64) -> *mut u8;
+    fn munmap(addr: *mut u8, len: usize) -> i32;
+}
+
+/// A dumb buffer shown as a framebuffer, mapped for the CPU.
+struct Buffer {
+    handle: u32,
+    fb_id: u32,
+    pitch: usize,
+    pixels: *mut u8,
+    size: usize,
+}
+
+/// A `w` x `h` XRGB8888 dumb buffer, added as a framebuffer and mapped.
+fn buffer(file: &std::fs::File, w: u32, h: u32) -> io::Result<Buffer> {
+    let mut dumb = CreateDumb { width: w, height: h, bpp: 32, ..Default::default() };
+    call(file, CREATE_DUMB, &mut dumb)?;
+    let mut fb = FbCmd { width: w, height: h, pitch: dumb.pitch, bpp: 32, depth: 24, handle: dumb.handle, ..Default::default() };
+    call(file, ADDFB, &mut fb)?;
+    let mut map = MapDumb { handle: dumb.handle, ..Default::default() };
+    call(file, MAP_DUMB, &mut map)?;
+    // SAFETY: the kernel gave this offset for this buffer of `dumb.size` bytes on this file.
+    let p = unsafe { mmap(std::ptr::null_mut(), dumb.size as usize, 3, 1, file.as_raw_fd(), map.offset as i64) };
+    if p as isize == -1 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(Buffer { handle: dumb.handle, fb_id: fb.fb_id, pitch: dumb.pitch as usize, pixels: p, size: dumb.size as usize })
+}
+
+/// A connector's modes (GETCONNECTOR asked twice: how many, then the list).
+fn connector_modes(file: &std::fs::File, connector: u32) -> io::Result<(GetConnector, Vec<ModeInfo>, Vec<u32>)> {
+    let mut gc = GetConnector { connector_id: connector, ..Default::default() };
+    call(file, GETCONNECTOR, &mut gc)?;
+    let mut modes = vec![ModeInfo::default(); gc.count_modes as usize];
+    let mut cencs = vec![0u32; gc.count_encoders as usize];
+    let mut props = vec![0u32; gc.count_props as usize];
+    let mut vals = vec![0u64; gc.count_props as usize];
+    gc.modes_ptr = modes.as_mut_ptr() as u64;
+    gc.encoders_ptr = cencs.as_mut_ptr() as u64;
+    gc.props_ptr = props.as_mut_ptr() as u64;
+    gc.prop_values_ptr = vals.as_mut_ptr() as u64;
+    call(file, GETCONNECTOR, &mut gc)?;
+    modes.truncate((gc.count_modes as usize).min(modes.len()));
+    cencs.truncate((gc.count_encoders as usize).min(cencs.len()));
+    Ok((gc, modes, cencs))
 }
 
 fn call<T>(f: &std::fs::File, req: u32, arg: &mut T) -> io::Result<()> {
@@ -31,6 +75,7 @@ pub struct Screen {
     pub mode: ModeInfo,
     pub connector: u32,
     pub crtc: u32,
+    handle: u32,
     pixels: *mut u8,
     size: usize,
 }
@@ -52,21 +97,11 @@ impl Screen {
         res.fb_id_ptr = fbs.as_mut_ptr() as u64;
         call(&file, GETRESOURCES, &mut res)?;
         for &c in &conns {
-            let mut gc = GetConnector { connector_id: c, ..Default::default() };
-            call(&file, GETCONNECTOR, &mut gc)?;
-            if gc.connection != CONNECTED || gc.count_modes == 0 {
+            let (gc, modes, cencs) = connector_modes(&file, c)?;
+            if gc.connection != CONNECTED || modes.is_empty() {
                 continue;
             }
-            let mut modes = vec![ModeInfo::default(); gc.count_modes as usize];
-            let mut cencs = vec![0u32; gc.count_encoders as usize];
-            let mut props = vec![0u32; gc.count_props as usize];
-            let mut vals = vec![0u64; gc.count_props as usize];
-            gc.modes_ptr = modes.as_mut_ptr() as u64;
-            gc.encoders_ptr = cencs.as_mut_ptr() as u64;
-            gc.props_ptr = props.as_mut_ptr() as u64;
-            gc.prop_values_ptr = vals.as_mut_ptr() as u64;
-            call(&file, GETCONNECTOR, &mut gc)?;
-            let Some(mode) = pick_mode(&modes[..(gc.count_modes as usize).min(modes.len())]) else { continue };
+            let Some(mode) = pick_mode(&modes) else { continue };
             // the CRTC: the encoder's current one, else the first it can drive
             let mut crtc = 0;
             for &e in cencs.iter().chain(std::iter::once(&gc.encoder_id)) {
@@ -86,18 +121,8 @@ impl Screen {
                 continue;
             }
             let (w, h) = (mode.hdisplay as u32, mode.vdisplay as u32);
-            let mut dumb = CreateDumb { width: w, height: h, bpp: 32, ..Default::default() };
-            call(&file, CREATE_DUMB, &mut dumb)?;
-            let mut fb = FbCmd { width: w, height: h, pitch: dumb.pitch, bpp: 32, depth: 24, handle: dumb.handle, ..Default::default() };
-            call(&file, ADDFB, &mut fb)?;
-            let mut map = MapDumb { handle: dumb.handle, ..Default::default() };
-            call(&file, MAP_DUMB, &mut map)?;
-            // SAFETY: the kernel gave this offset for this buffer of `dumb.size` bytes on this file.
-            let p = unsafe { mmap(std::ptr::null_mut(), dumb.size as usize, 3, 1, file.as_raw_fd(), map.offset as i64) };
-            if p as isize == -1 {
-                return Err(io::Error::last_os_error());
-            }
-            let mut s = Screen { file, width: w as usize, height: h as usize, pitch: dumb.pitch as usize, fb_id: fb.fb_id, mode, connector: c, crtc, pixels: p, size: dumb.size as usize };
+            let b = buffer(&file, w, h)?;
+            let mut s = Screen { file, width: w as usize, height: h as usize, pitch: b.pitch, fb_id: b.fb_id, mode, connector: c, crtc, handle: b.handle, pixels: b.pixels, size: b.size };
             s.pixels_mut().fill(0);
             let mut conn = [c];
             let mut set = Crtc { set_connectors_ptr: conn.as_mut_ptr() as u64, count_connectors: 1, crtc_id: crtc, fb_id: s.fb_id, mode_valid: 1, mode, ..Default::default() };
@@ -105,6 +130,40 @@ impl Screen {
             return Ok(s);
         }
         Err(io::Error::new(io::ErrorKind::NotFound, "no connected screen with a mode and a CRTC"))
+    }
+
+    /// The modes the screen offers now (the kernel asks the screen again).
+    pub fn modes(&self) -> io::Result<Vec<ModeInfo>> {
+        Ok(connector_modes(&self.file, self.connector)?.1)
+    }
+
+    /// Shows `mode`: a new framebuffer of its size, black, set on the CRTC; the old one freed.
+    /// On an error the screen stays as it was.
+    pub fn set_mode(&mut self, mode: ModeInfo) -> io::Result<()> {
+        let (w, h) = (mode.hdisplay as u32, mode.vdisplay as u32);
+        let b = buffer(&self.file, w, h)?;
+        // SAFETY: the mapping `buffer` just made, `b.size` bytes.
+        unsafe { std::slice::from_raw_parts_mut(b.pixels, b.size) }.fill(0);
+        let mut conn = [self.connector];
+        let mut set = Crtc { set_connectors_ptr: conn.as_mut_ptr() as u64, count_connectors: 1, crtc_id: self.crtc, fb_id: b.fb_id, mode_valid: 1, mode, ..Default::default() };
+        if let Err(e) = call(&self.file, SETCRTC, &mut set) {
+            self.free(b.handle, b.fb_id, b.pixels, b.size);
+            return Err(e);
+        }
+        let (oh, of, op, os) = (self.handle, self.fb_id, self.pixels, self.size);
+        (self.width, self.height, self.pitch, self.fb_id, self.mode, self.handle, self.pixels, self.size) = (w as usize, h as usize, b.pitch, b.fb_id, mode, b.handle, b.pixels, b.size);
+        self.free(oh, of, op, os);
+        Ok(())
+    }
+
+    /// A buffer no longer shown: unmapped, its framebuffer removed, the buffer freed.
+    fn free(&self, handle: u32, fb_id: u32, pixels: *mut u8, size: usize) {
+        // SAFETY: a mapping made by `buffer`, `size` bytes, no longer referenced by the Screen.
+        unsafe { munmap(pixels, size) };
+        let mut id = fb_id;
+        let _ = call(&self.file, RMFB, &mut id);
+        let mut h = handle;
+        let _ = call(&self.file, DESTROY_DUMB, &mut h);
     }
 
     /// The framebuffer's bytes: `height` rows of `pitch` bytes, 4 a pixel (B, G, R, unused).

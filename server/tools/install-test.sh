@@ -11,7 +11,7 @@
 #                                                         PIN, as a phone does (milestone ก5)
 #
 # The internet is never used: the CD's packages only; with SSH the default route is deleted
-# before installing. Pictures go to server/out/shots/.
+# before installing. Pictures go to server/out/shots/. VMTYPE=gui shows the VM in a window.
 set -eu
 
 server=$(cd "$(dirname "$0")/.." && pwd)
@@ -68,7 +68,7 @@ hostname = phai-disk
 ssh_key = $(cat "$KEY.pub")"
 
 echo ">>> Booting the CD ($firmware, $mode)"
-"$VB" startvm "$VM" --type headless > /dev/null
+"$VB" startvm "$VM" --type "${VMTYPE:-headless}" > /dev/null
 if [ "$mode" = nonet ]; then
 	sleep 75
 	type_line "root"
@@ -87,7 +87,7 @@ else
 		echo "      cutting the power 25 s into the install"
 		"$VB" controlvm "$VM" poweroff > /dev/null 2>&1 || true
 		sleep 3
-		"$VB" startvm "$VM" --type headless > /dev/null
+		"$VB" startvm "$VM" --type "${VMTYPE:-headless}" > /dev/null
 		wait_ssh || { fail "the CD did not come back"; off; exit 1; }
 		printf '%s\n' "$answers" | $SSH 'cat > /root/answers.txt; ip route del default 2> /dev/null; true'
 	fi
@@ -128,7 +128,7 @@ off
 echo ">>> The CD out, booting the disk ($firmware)"
 "$VB" storageattach "$VM" --storagectl SATA --port 0 --device 0 --type dvddrive --medium emptydrive
 "$VB" modifyvm "$VM" --boot1 disk --boot2 none
-"$VB" startvm "$VM" --type headless > /dev/null
+"$VB" startvm "$VM" --type "${VMTYPE:-headless}" > /dev/null
 if [ "$mode" = nonet ]; then
 	sleep 60
 	type_line "root"

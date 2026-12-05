@@ -152,7 +152,7 @@ fn main() {
         scene.hover = None;
         scene.pointer = (900, 560);
     }
-    let mut st = phai_display::shell::Settings::default();
+    let mut st = phai_display::shell::Settings { now: (w as u16, h as u16), ..Default::default() };
     st.machine = vec!["Phai Desktop 0.1.0 · Linux 6.18.58-0-virt · จอ 1280x800".into(), "หน่วยความจำ 972 MiB ใช้อยู่ 327 MiB".into()];
     for (arg, which) in [("showcase", 0), ("settings", 1)] {
         if a.iter().any(|v| v == arg) {

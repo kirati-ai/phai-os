@@ -521,6 +521,13 @@ mod desk {
         if d.settings.thai_layout == 1 {
             d.apply_layout(1);
         }
+        d.settings.now = (w as u16, h as u16);
+        // the screen size chosen in ตั้งค่า (a VM's window, or a screen that shows more)
+        if let Some((sw, sh)) = d.settings.screen.filter(|&s| s != (w as u16, h as u16)) {
+            if let Err(e) = d.set_screen(sw, sh) {
+                eprintln!("phai-display: the chosen screen {sw}x{sh}: {e}");
+            }
+        }
         if live && std::fs::read_to_string("/etc/phai-release").is_ok_and(|r| r.contains("VARIANT_ID=desktop") || r.contains("VARIANT_ID=server")) {
             d.open_setup();
         }
@@ -551,7 +558,7 @@ mod desk {
             unsafe { poll(fds.as_mut_ptr(), fds.len() as u64, timeout) };
             if fds[0].revents != 0 {
                 while let Ok((s, _)) = listener.accept() {
-                    let scr = WlScreen { width: w as i32, height: h as i32, mm_width: 340, mm_height: 210, refresh_mhz: 60_000 };
+                    let scr = d.wl_screen();
                     let id = d.next_client;
                     d.next_client += 1;
                     d.clients.insert(id, Client::with(s, scr, Some(d.keymap)));
@@ -1222,6 +1229,57 @@ mod desk {
             }
         }
 
+        /// The screen as clients learn it (wl_output).
+        fn wl_screen(&self) -> WlScreen {
+            WlScreen { width: self.w(), height: self.h(), mm_width: 340, mm_height: 210, refresh_mhz: 60_000 }
+        }
+
+        /// The screen made `w` x `h` while everything runs: the mode set, the canvas and the
+        /// wallpaper made again at that size, windows kept on the screen (maximized ones fill it
+        /// again), every client told (the owner, 2026-12-05: "ทำให้ phai-display ตามขนาดจอเลย").
+        fn set_screen(&mut self, w: u16, h: u16) -> Result<(), String> {
+            let modes = self.screen.modes().map_err(|e| e.to_string())?;
+            let mode = phai_drm::find_mode(&modes, w, h).ok_or_else(|| format!("no {w}x{h} among {:?}", phai_drm::sizes(&modes)))?;
+            self.screen.set_mode(mode).map_err(|e| e.to_string())?;
+            let (w, h) = (self.screen.width, self.screen.height);
+            let (ow, oh) = (self.w().max(1), self.h().max(1));
+            let t = Instant::now();
+            self.canvas = Canvas::new(w, h);
+            (self.look.wallpaper, self.look.frosted) = phai_display::wallpaper(w, h);
+            self.backdrop = None;
+            self.ghosts.clear();
+            self.settings.now = (w as u16, h as u16);
+            let (sw, sh) = (w as i32, h as i32);
+            for i in 0..self.wins.len() {
+                let key = (self.wins[i].client, self.wins[i].toplevel);
+                if self.wins[i].saved.is_some() {
+                    // maximized: fill the new screen
+                    self.wins[i].x = 6;
+                    self.wins[i].y = MENUBAR_H + TITLE_H + 6;
+                    if let Some(c) = self.clients.get_mut(&key.0) {
+                        let _ = c.configure(key.1, sw - 12, sh - MENUBAR_H - TITLE_H - BOTTOM - 10, &[1, 4]);
+                    }
+                } else {
+                    // where it was on the screen, in proportion (a window in the middle stays in
+                    // the middle), its title bar where it can be taken
+                    let (cw, ch) = self.content(&self.wins[i]).map(|(r, _)| (r.w, r.h)).unwrap_or((0, 0));
+                    let (cx, cy) = (self.wins[i].x + cw / 2, self.wins[i].y + ch / 2);
+                    self.wins[i].x = cx * sw / ow - cw / 2;
+                    self.wins[i].y = cy * sh / oh - ch / 2;
+                    self.wins[i].x = self.wins[i].x.clamp(0, (sw - 120).max(0));
+                    self.wins[i].y = self.wins[i].y.clamp(MENUBAR_H + TITLE_H, (sh - BOTTOM - 40).max(MENUBAR_H + TITLE_H));
+                }
+            }
+            let scr = self.wl_screen();
+            for c in self.clients.values_mut() {
+                let _ = c.screen_changed(scr);
+            }
+            self.full = true;
+            self.damage = Rect::default();
+            eprintln!("phai-display: screen {w}x{h} ({}), made again in {} ms", String::from_utf8_lossy(&mode.name).trim_end_matches(' '), t.elapsed().as_millis());
+            Ok(())
+        }
+
         fn settings_click(&mut self, k: Set) {
             if k == Set::Users {
                 self.ask_owner("ผู้ใช้", "phai-users");
@@ -1235,11 +1293,28 @@ mod desk {
                 }
                 Set::WineWayland => self.settings.wine_wayland = !self.settings.wine_wayland,
                 Set::Windows(g) => self.settings.genie = g,
+                Set::Screen(w, h) => match self.set_screen(w, h) {
+                    Ok(()) => {
+                        self.settings.screen = Some((w, h));
+                        self.toast(format!("ขนาดจอ {w}×{h}"));
+                    }
+                    Err(e) => {
+                        eprintln!("phai-display: screen {w}x{h}: {e}");
+                        self.toast(format!("จอนี้ไม่มีขนาด {w}×{h}"));
+                    }
+                },
                 Set::Users => {}
                 Set::Defaults => {
                     let machine = std::mem::take(&mut self.settings.machine);
-                    self.settings = Settings { machine, ..Settings::default() };
+                    let had = self.settings.screen.is_some();
+                    self.settings = Settings { machine, now: self.settings.now, ..Settings::default() };
                     self.apply_layout(0);
+                    // the screen's own best size again
+                    if had {
+                        if let Some(m) = self.screen.modes().ok().and_then(|m| phai_drm::pick_mode(&m)) {
+                            let _ = self.set_screen(m.hdisplay, m.vdisplay);
+                        }
+                    }
                     self.toast("คืนค่าเริ่มต้นแล้ว".into());
                 }
             }
