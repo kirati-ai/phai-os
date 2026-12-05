@@ -1,0 +1,13 @@
+[package]
+name = "phai-splash"
+description = "The boot screen of Phai Desktop (design C, the owner's choice): the bamboo grove frosted, Phai's mark, a liquid bar with its percent and the Thai status, drawn through DRM while phai-init boots"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+phai-display = { path = "../phai-display" }
+phai-drm = { path = "../phai-drm" }
+phai-init = { path = "../phai-init" }

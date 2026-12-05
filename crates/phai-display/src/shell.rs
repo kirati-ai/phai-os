@@ -1962,6 +1962,33 @@ pub fn setup_controls(r: Rect, s: &Setup) -> Vec<(Rect, Ctl)> {
 
 /// A water-drop glass tube with emerald liquid in it, `k` full (0..1), flowing with time `phase`
 /// (seconds): a wave along the liquid's edge, light sweeping across it, a gloss on top.
+/// The boot screen over what `c` has (its green ground), as the owner asked (2026-12-05: "สกรีน
+/// สีเขียวๆ แล้วมี progress bar ว่าโหลดได้กี่ %", "ด้านล่างก็มีสถานะ บอกว่ากำลังทำอะไรอยู่"): the mark in
+/// the middle, under it the liquid bar and its percent, the status in Thai at the bottom.
+/// `glass` draws the bar as glass over `look.frosted` (which must be the ground blurred), else flat.
+pub fn boot_screen(c: &mut Canvas, look: &mut Look, k: f32, phase: f32, status: &str, mark_px: i32, glass: bool) {
+    let (w, h) = (c.logical().w, c.logical().h);
+    let mx = (w - mark_px) / 2;
+    let my = h / 2 - mark_px + mark_px / 6;
+    if !app_icon(c, look, "mark", mark_px, mx, my, false) {
+        icon(c, look, "mark", mx, my, TEXT);
+    }
+    let bw = (w / 4).clamp(240, 420);
+    let bar = Rect::new((w - bw) / 2, my + mark_px + 48, bw, 14);
+    if glass {
+        liquid_bar(c, look, bar, k, phase);
+    } else {
+        c.round(bar, 7.0, |_, _, _| rgba(255, 255, 255, 46));
+        let fill = Rect::new(bar.x, bar.y, ((bar.w as f32 * k.clamp(0.0, 1.0)) as i32).max(bar.h), bar.h);
+        c.round(fill, 7.0, |_, _, _| rgba(255, 255, 255, 235));
+    }
+    let pct = format!("{}%", (k.clamp(0.0, 1.0) * 100.0).round() as i32);
+    let pw = look.width(&pct, 15.0, false) as i32;
+    text(c, look, &pct, 15.0, (w - pw) / 2, bar.bottom() + 30, TEXT, false);
+    let sw = look.width(status, 14.0, false) as i32;
+    text(c, look, status, 14.0, (w - sw) / 2, h - 48, (190, 230, 210), false);
+}
+
 pub fn liquid_bar(c: &mut Canvas, look: &Look, bar: Rect, k: f32, phase: f32) {
     let rad = bar.h as f32 / 2.0;
     // the tube: frosted glass, darker inside, a bright rim
@@ -1980,8 +2007,7 @@ pub fn liquid_bar(c: &mut Canvas, look: &Look, bar: Rect, k: f32, phase: f32) {
     let (top, h) = (inner.y as f32, inner.h as f32);
     let sweep = inner.x as f32 + ((phase * 0.6).fract() * 1.6 - 0.3) * inner.w as f32;
     let ir = inner.h as f32 / 2.0;
-    c.round(inner, ir, |x, y, d| {
-        let (xf, yf) = (x as f32 + 0.5, y as f32 + 0.5);
+    c.round_at(inner, ir, |xf, yf, d| {
         // the liquid's edge waves, as water in a tube
         let wave = (yf / 2.6 + phase * 7.0).sin() * 2.2 + (yf / 1.3 - phase * 4.0).sin() * 0.8;
         if xf > edge + wave || d > 0.0 {

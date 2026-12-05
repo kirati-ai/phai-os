@@ -223,6 +223,43 @@ pub fn icons_at(scale: f32) -> Icons {
     m
 }
 
+/// The boot screen's ground, design C (the owner's choice, 2026-12-05): the desktop's bamboo grove,
+/// frosted and darkened. Made fast for the boot: the grove at a quarter of the size, blurred there,
+/// then enlarged smoothly (a blur loses nothing by it). The same for phai-splash and phai-display,
+/// so the fade from one to the other has no step.
+pub fn boot_ground(w: usize, h: usize) -> Vec<u32> {
+    let (qw, qh) = ((w / 4).max(2), (h / 4).max(2));
+    let small = canvas::blur(&bamboo::grove(qw, qh, 0x5EED_0B5), qw, qh, 4);
+    let mut out = vec![0u32; w * h];
+    for y in 0..h {
+        let fy = ((y as f32 + 0.5) * qh as f32 / h as f32 - 0.5).clamp(0.0, (qh - 1) as f32);
+        let (y0, ty) = (fy as usize, fy.fract());
+        let y1 = (y0 + 1).min(qh - 1);
+        for x in 0..w {
+            let fx = ((x as f32 + 0.5) * qw as f32 / w as f32 - 0.5).clamp(0.0, (qw - 1) as f32);
+            let (x0, tx) = (fx as usize, fx.fract());
+            let x1 = (x0 + 1).min(qw - 1);
+            let ch = |s: u32| {
+                let g = |i: usize| ((small[i] >> s) & 0xFF) as f32;
+                let top = g(y0 * qw + x0) * (1.0 - tx) + g(y0 * qw + x1) * tx;
+                let bot = g(y1 * qw + x0) * (1.0 - tx) + g(y1 * qw + x1) * tx;
+                // darkened to 55 %, so the mark and the bar stand out
+                (((top * (1.0 - ty) + bot * ty) * 0.55) as u32).min(255) << s
+            };
+            out[y * w + x] = 0xFF00_0000 | ch(16) | ch(8) | ch(0);
+        }
+    }
+    out
+}
+
+/// What the boot screen draws with: the fonts and the given wallpaper (its ground serves as both),
+/// no icon masks (the mark is drawn in colour, on its own): for phai-splash, which must show its
+/// first picture quickly.
+pub fn look_with(scale: f32, wallpaper: Vec<u32>, frosted: Vec<u32>) -> Look {
+    let f = |b: &[u8]| Font::parse(b.to_vec()).expect("a built-in font");
+    Look { apps: Default::default(), regular: vec![f(NOTO), f(PLEX)], bold: vec![f(NOTO_BOLD), f(PLEX_BOLD)], cache: Default::default(), cache_bold: Default::default(), icons: Default::default(), wallpaper: wallpaper.into(), frosted: frosted.into(), layouts: Default::default(), words: None, scale }
+}
+
 /// Everything to draw with, for a screen of `w` x `h`.
 /// The bamboo grove drawn for a `w` x `h` screen, and the same blurred for the glass (again when
 /// the screen changes size).

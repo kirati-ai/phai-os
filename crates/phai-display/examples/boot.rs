@@ -1,0 +1,28 @@
+//! The boot screen as phai-splash draws it (design C, the owner's choice), as PNG pictures, on any
+//! computer: the ground and look made the same way, at three moments of a boot.
+//!
+//!   cargo run --release -p phai-display --example boot -- OUT_DIR [W H] [scale=2]
+use phai_display::canvas::Canvas;
+
+fn main() {
+    let a: Vec<String> = std::env::args().collect();
+    let dir = a.get(1).cloned().unwrap_or(".".into());
+    let w: usize = a.get(2).and_then(|v| v.parse().ok()).unwrap_or(1920);
+    let h: usize = a.get(3).and_then(|v| v.parse().ok()).unwrap_or(1080);
+    let sc: f32 = a.iter().find_map(|v| v.strip_prefix("scale=").and_then(|n| n.parse().ok())).unwrap_or(1.0);
+    let t = std::time::Instant::now();
+    let ground = phai_display::boot_ground(w, h);
+    let mut look = phai_display::look_with(sc, ground.clone(), ground.clone());
+    eprintln!("ground and look ready in {} ms (what phai-splash waits before its first picture)", t.elapsed().as_millis());
+    let mut c = Canvas::scaled(w, h, sc);
+    for (k, words) in [(0.06f32, "กำลังเตรียมเครื่อง"), (0.42, "กำลังเตรียมเครือข่าย"), (0.93, "กำลังเปิดหน้าเข้าสู่ระบบ")] {
+        let t = std::time::Instant::now();
+        c.copy_from(&ground);
+        phai_display::shell::boot_screen(&mut c, &mut look, k, 0.3, words, 128, true);
+        let ms = t.elapsed().as_secs_f64() * 1000.0;
+        let rgba: Vec<u8> = c.px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255]).collect();
+        let out = format!("{dir}/boot-{}.png", (k * 100.0) as i32);
+        std::fs::write(&out, phai_icon::png::encode(&phai_icon::draw::Image { width: w, height: h, rgba })).expect("write");
+        eprintln!("{out}: a frame in {ms:.1} ms");
+    }
+}

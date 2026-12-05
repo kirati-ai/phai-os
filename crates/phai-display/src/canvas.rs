@@ -236,6 +236,34 @@ impl Canvas {
         }
     }
 
+    /// As [`Canvas::round`], the closure told each physical pixel's centre in logical units, not
+    /// rounded (at 200 % two pixels of a unit differ): for shapes inside the shape, such as the
+    /// liquid's waving edge. At scale 1 the centre is (x + 0.5, y + 0.5), as before.
+    pub fn round_at(&mut self, r: Rect, radius: f32, mut paint: impl FnMut(f32, f32, f32) -> u32) {
+        let c = self.visible(r);
+        let sc = self.scale;
+        let (r, radius) = (self.phys(r), radius * sc);
+        let inner = radius.ceil() as i32 + 1;
+        for y in c.y..c.bottom() {
+            let near_y = y < r.y + inner || y >= r.bottom() - inner;
+            for x in c.x..c.right() {
+                let near = near_y || x < r.x + inner || x >= r.right() - inner;
+                let (cov, d) = if near {
+                    let d = round_rect_distance(&r, radius, x as f32 + 0.5, y as f32 + 0.5);
+                    ((0.5 - d).clamp(0.0, 1.0), d)
+                } else {
+                    (1.0, -radius)
+                };
+                if cov <= 0.0 {
+                    continue;
+                }
+                let col = paint((x as f32 + 0.5) / sc, (y as f32 + 0.5) / sc, d / sc);
+                let i = y as usize * self.w + x as usize;
+                self.px[i] = over(self.px[i], if cov < 1.0 { scale(col, cov) } else { col });
+            }
+        }
+    }
+
     /// A soft shadow around a rounded rectangle, `spread` pixels wide, dropped by `dy`.
     pub fn shadow(&mut self, r: Rect, radius: f32, spread: f32, dy: i32, strength: f32) {
         let rr = self.phys(Rect::new(r.x, r.y + dy, r.w, r.h));

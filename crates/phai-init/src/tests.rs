@@ -113,3 +113,35 @@ fn modules_and_aliases() {
     assert_eq!(module_lines("# x\naf_packet\nloop max_loop=8 # loops\n\n"), vec![vec!["af_packet".to_string()], vec!["loop".to_string(), "max_loop=8".to_string()]]);
     assert_eq!(modaliases(["pci:v1", "pci:v1", " ", "acpi:X"].into_iter()), vec!["acpi:X", "pci:v1"]);
 }
+
+#[test]
+fn the_boot_screens_progress() {
+    let steps: Vec<String> = ["devfs", "hwdrivers", "networking", "phai-display"].iter().map(|s| s.to_string()).collect();
+    // the first boot: no times, each step a quarter
+    assert_eq!(boot_progress(&steps, 0, &[]), 0.0);
+    assert_eq!(boot_progress(&steps, 2, &[]), 0.5);
+    assert_eq!(boot_progress(&steps, 4, &[]), 1.0);
+    // the drivers took 3 s of 4: the bar is past three quarters once they are done
+    let last = vec![("devfs".to_string(), 0.1), ("hwdrivers".to_string(), 3.0), ("networking".to_string(), 0.5), ("phai-display".to_string(), 0.4)];
+    let p: Vec<f32> = (0..=4).map(|d| boot_progress(&steps, d, &last)).collect();
+    assert!(p.windows(2).all(|w| w[0] <= w[1]), "never back: {p:?}");
+    assert!((p[2] - 3.1 / 4.0).abs() < 0.001, "{p:?}");
+    assert_eq!(p[4], 1.0);
+    // a step new since the last boot weighs the mean
+    let more: Vec<String> = steps.iter().cloned().chain(["crond".to_string()]).collect();
+    assert!((boot_progress(&more, 4, &last) - 4.0 / 5.0).abs() < 0.001);
+    // the file, both ways; odd lines skipped
+    assert_eq!(parse_boot_times(&boot_times_text(&last)), last);
+    assert_eq!(parse_boot_times("a 1.5\nbroken\nb -1\nc NaN\n d  2 \n"), vec![("a".to_string(), 1.5), ("d".to_string(), 2.0)]);
+    assert_eq!(splash_line(0.4567, "กำลังเตรียม\tดิสก์\n"), "457\tกำลังเตรียม ดิสก์\n");
+    assert_eq!(splash_words("phai-display"), "กำลังเปิดหน้าเข้าสู่ระบบ");
+    assert_eq!(splash_words("something-new"), "กำลังเริ่มระบบ");
+}
+
+#[test]
+fn the_splash_pid_file() {
+    assert_eq!(parse_splash_pid("812 2880 1800 200\n"), Some((812, 2880, 1800, 200)));
+    for bad in ["", "812", "812 0 1800 200", "a b c d", "812 2880 1800"] {
+        assert_eq!(parse_splash_pid(bad), None, "{bad:?}");
+    }
+}

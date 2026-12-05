@@ -18,6 +18,7 @@ phai-drm = { path = "../phai-drm" }
 phai-crypto = { path = "../phai-crypto" }
 phai-install = { path = "../phai-install" }
 phai-sys = { path = "../phai-sys" }
+phai-init = { path = "../phai-init" }
 phai-ipc = { path = "../phai-ipc" }
 # Forms designed in Phai Studio (platform = "phai"), drawn in water-drop glass; the springs too.
 phai-surface = { path = "../../../phai-studio/crates/phai-surface" }

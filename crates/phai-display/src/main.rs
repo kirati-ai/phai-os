@@ -190,6 +190,9 @@ mod desk {
         look: Look,
         /// The other cores' painters for a large redraw (shell::draw_bands), made at the first one.
         painters: Vec<(Look, Canvas)>,
+        /// The boot screen's last picture and when phai-display began: its first frames fade from
+        /// it, 0.4 s (the owner: the boot screen then the desktop, no black between).
+        fade_in: Option<(Vec<u32>, Instant)>,
         clients: HashMap<u64, Client>,
         next_client: u64,
         wins: Vec<Win>,
@@ -422,6 +425,34 @@ mod desk {
         }
     }
 
+    /// The boot screen as phai-splash last drew it (bar full), for the fade from it.
+    fn boot_picture(w: usize, h: usize, pct: u16) -> Vec<u32> {
+        let sc = pct as f32 / 100.0;
+        let ground = phai_display::boot_ground(w, h);
+        let mut look = phai_display::look_with(sc, ground.clone(), ground.clone());
+        let mut c = Canvas::scaled(w, h, sc);
+        c.copy_from(&ground);
+        shell::boot_screen(&mut c, &mut look, 1.0, 0.0, phai_init::splash_words("phai-display"), 128, true);
+        c.px
+    }
+
+    /// phai-splash asked to go (`quit` through its pipe), waited for until it has let the screen
+    /// go (its pid file gone), at most 2 s.
+    fn quit_splash(pid: u32) {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        if let Ok(mut f) = std::fs::OpenOptions::new().write(true).custom_flags(0o4000).open(phai_init::SPLASH_FIFO) {
+            let _ = f.write_all(b"quit\n");
+        }
+        let t = Instant::now();
+        while std::path::Path::new(phai_init::SPLASH_PID).exists() && std::path::Path::new(&format!("/proc/{pid}")).exists() && t.elapsed() < std::time::Duration::from_secs(2) {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        // its file closed, the screen is free
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        eprintln!("phai-display: the boot screen went in {} ms", t.elapsed().as_millis());
+    }
+
     fn now_unix() -> i64 {
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
     }
@@ -445,6 +476,13 @@ mod desk {
             i += 2;
         }
         let t0 = Instant::now();
+        // the boot screen (phai-splash) still showing: the look made for its screen first, while it
+        // shows, then it is asked to go and the screen taken, so there is no black between
+        let splash = std::fs::read_to_string(phai_init::SPLASH_PID).ok().and_then(|t| phai_init::parse_splash_pid(&t));
+        let early = splash.map(|(_, w, h, pct)| (w, h, pct, phai_display::look_scaled(w, h, pct as f32 / 100.0), boot_picture(w, h, pct)));
+        if let Some((pid, ..)) = splash {
+            quit_splash(pid);
+        }
         let screen = match phai_drm::card::Screen::open(&card) {
             Ok(s) => s,
             Err(e) => {
@@ -459,7 +497,10 @@ mod desk {
         let pct = Settings::parse(&std::fs::read_to_string(SETTINGS_FILE).unwrap_or_default()).scale.unwrap_or_else(|| shell::auto_scale(w as u32, h as u32, screen.size_mm().map(|m| m.0).unwrap_or(0)));
         let sc = pct as f32 / 100.0;
         eprintln!("phai-display: drawn at {pct} %");
-        let look = phai_display::look_scaled(w, h, sc);
+        let (look, from_splash) = match early {
+            Some((ew, eh, ep, l, pic)) if (ew, eh, ep) == (w, h, pct) => (l, Some(pic)),
+            _ => (phai_display::look_scaled(w, h, sc), None),
+        };
         eprintln!("phai-display: wallpaper and fonts ready in {} ms", t0.elapsed().as_millis());
         let runtime = std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/run/phai-display".into());
         let _ = std::fs::create_dir_all(&runtime);
@@ -508,6 +549,7 @@ mod desk {
             ghosts: vec![],
             backdrop: None,
             painters: Vec::new(),
+            fade_in: from_splash.map(|p| (p, Instant::now())),
             ghost_damage: Rect::default(),
             cursors: phai_display::cursor::all((32.0 * sc).round() as usize).into_iter().collect(),
             busy: None,
@@ -3470,6 +3512,10 @@ mod desk {
         }
 
         fn tick(&mut self) {
+            if self.fade_in.is_some() {
+                // every frame of the fade from the boot screen
+                self.full = true;
+            }
             if self.shot_due.is_some_and(|t| Instant::now() >= t) {
                 self.shot_due = None;
                 self.screenshot();
@@ -3678,6 +3724,20 @@ mod desk {
             }
             if !show {
                 return;
+            }
+            if let Some((from, at)) = &self.fade_in {
+                let k = at.elapsed().as_secs_f32() / 0.4;
+                if k >= 1.0 {
+                    self.fade_in = None;
+                } else if from.len() == self.canvas.px.len() {
+                    let pc = self.canvas.phys(clip).intersect(&self.canvas.full());
+                    let w = self.canvas.w;
+                    for y in pc.y..pc.bottom() {
+                        for i in y as usize * w + pc.x as usize..y as usize * w + pc.right() as usize {
+                            self.canvas.px[i] = phai_display::canvas::mix(from[i], self.canvas.px[i], k);
+                        }
+                    }
+                }
             }
             self.show(clip, t);
         }

@@ -25,14 +25,14 @@ echo ">>> Phai Desktop $version"
 echo ">>> The rules of clean (blueprint 2.8): phai-clean"
 cargo run --offline --release -q --manifest-path "$root/Cargo.toml" -p phai-clean -- "$root" || die "a rule of clean does not hold (blueprint 2.8); see above"
 echo ">>> Building phai and phai-display for Alpine (musl, x86_64)"
-cargo build --offline --release --target x86_64-unknown-linux-musl --manifest-path "$root/Cargo.toml" -p phai -p phai-display -p phai-install -p phai-calc -p phai-notes -p phai-view -p phai-help -p phai-center -p phai-win -p phai-users -p phai-init -p phai-rc -p phai-initramfs
+cargo build --offline --release --target x86_64-unknown-linux-musl --manifest-path "$root/Cargo.toml" -p phai -p phai-display -p phai-install -p phai-calc -p phai-notes -p phai-view -p phai-help -p phai-center -p phai-win -p phai-users -p phai-init -p phai-rc -p phai-initramfs -p phai-splash
 mkdir -p "$desktop/iso/overlay/usr/local/bin"
 # Google's Thai fonts (OFL, assets/fonts/google-thai): every family, with its licence
 rm -rf "$desktop/iso/overlay/usr/share/fonts/google-thai"
 mkdir -p "$desktop/iso/overlay/usr/share/fonts"
 cp -R "$root/assets/fonts/google-thai" "$desktop/iso/overlay/usr/share/fonts/google-thai"
 rm -f "$desktop/iso/overlay/usr/share/fonts/google-thai/SHA256SUMS" "$desktop/iso/overlay/usr/share/fonts/google-thai"/*/METADATA.pb
-for p in phai phai-display phai-install phai-calc phai-notes phai-view phai-help phai-center phai-ntp phai-dhcp phai-print phai-win phai-users phai-init phai-rc phai-initramfs; do
+for p in phai phai-display phai-install phai-calc phai-notes phai-view phai-help phai-center phai-ntp phai-dhcp phai-print phai-win phai-users phai-init phai-rc phai-initramfs phai-splash; do
 	cp "$root/target/x86_64-unknown-linux-musl/release/$p" "$desktop/iso/overlay/usr/local/bin/$p"
 done
 printf '%s\n' "$version" > "$desktop/iso/VERSION"

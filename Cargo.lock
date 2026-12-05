@@ -93,6 +93,7 @@ dependencies = [
  "phai-font",
  "phai-icon",
  "phai-image",
+ "phai-init",
  "phai-input",
  "phai-install",
  "phai-ipc",
@@ -247,6 +248,15 @@ version = "0.1.0"
 name = "phai-rc"
 version = "0.1.0"
 dependencies = [
+ "phai-init",
+]
+
+[[package]]
+name = "phai-splash"
+version = "0.1.0"
+dependencies = [
+ "phai-display",
+ "phai-drm",
  "phai-init",
 ]
 

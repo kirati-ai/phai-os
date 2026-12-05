@@ -8,7 +8,7 @@
 //! - if phai-init itself fails before the services are up (a panic, a step it cannot take), it
 //!   hands the machine to the old init (`exec /sbin/init`: BusyBox init and OpenRC), the way back.
 
-use crate::{inittab_respawns, module_lines, modaliases, order, order_after, run_as, step, Backoff, RunAs, Service, Step, RUNLEVELS, SERVICES, STATE};
+use crate::{boot_progress, boot_times_text, inittab_respawns, module_lines, modaliases, order, order_after, parse_boot_times, run_as, splash_line, splash_words, step, Backoff, RunAs, Service, Step, BOOT_TIMES, RUNLEVELS, SERVICES, SPLASH_FIFO, STATE};
 use std::ffi::CString;
 use std::io::{Read, Write};
 use std::os::unix::process::CommandExt;
@@ -184,6 +184,70 @@ fn child_setup_as(cmd: &mut Command, who: Option<RunAs>) {
 }
 
 const STEP_LOG: &str = "/run/phai-init/boot.log";
+
+/// The boot screen (desktop/HANDOFF.md; the owner: "สกรีน สีเขียวๆ แล้วมี progress bar ว่าโหลดได้กี่ %"):
+/// phai-splash, started once a graphics card is there, told how far the boot is through
+/// SPLASH_FIFO. Drawing is never done by PID 1 itself: if the splash fails, the boot goes on.
+struct Splash {
+    started: bool,
+    /// Off with `nosplash` on the kernel's command line, or when there is no phai-splash.
+    off: bool,
+}
+
+const SPLASH: &str = "/usr/local/bin/phai-splash";
+
+impl Splash {
+    fn new() -> Splash {
+        let cmdline = std::fs::read_to_string("/proc/cmdline").unwrap_or_default();
+        let off = cmdline.split_whitespace().any(|w| w == "nosplash") || !std::path::Path::new(SPLASH).exists();
+        if !off {
+            let _ = std::fs::remove_file(SPLASH_FIFO);
+            let f = c(SPLASH_FIFO);
+            // SAFETY: mkfifo(3) with a NUL-terminated path.
+            unsafe { mkfifo(f.as_ptr() as _, 0o600) };
+        }
+        Splash { started: false, off }
+    }
+
+    /// Started when the first graphics card is there (its driver loads during the boot).
+    fn start_when_ready(&mut self) {
+        if self.off || self.started || !std::path::Path::new("/dev/dri/card0").exists() {
+            return;
+        }
+        let mut cmd = Command::new(SPLASH);
+        cmd.env_clear().env("PATH", PATH).stdin(Stdio::null()).stdout(Stdio::null());
+        match std::fs::OpenOptions::new().create(true).append(true).open("/run/phai-init/splash.log") {
+            Ok(f) => {
+                cmd.stderr(f);
+            }
+            Err(_) => {
+                cmd.stderr(Stdio::null());
+            }
+        }
+        child_setup(&mut cmd);
+        match cmd.spawn() {
+            Ok(ch) => {
+                log(&format!("phai-splash started ({}) at {:.2} s", ch.id(), uptime()));
+                self.started = true;
+            }
+            Err(e) => {
+                log(&format!("phai-splash: {e}"));
+                self.off = true;
+            }
+        }
+    }
+
+    /// A line to the splash; nothing when it is not reading (not started, ended).
+    fn say(&self, line: &str) {
+        if !self.started {
+            return;
+        }
+        use std::os::unix::fs::OpenOptionsExt;
+        if let Ok(mut f) = std::fs::OpenOptions::new().write(true).custom_flags(0o4000).open(SPLASH_FIFO) {
+            let _ = f.write_all(line.as_bytes());
+        }
+    }
+}
 
 /// The builtin steps: what OpenRC's scripts of the same names do.
 fn builtin(name: &str) {
@@ -827,14 +891,25 @@ fn boot(&mut self) {
     let _ = std::fs::create_dir_all("/run/openrc");
     let _ = std::fs::write("/run/openrc/softlevel", "default");
     log(&format!("phai-init {} begins", env!("CARGO_PKG_VERSION")));
+    // every step of the three levels known first, so the boot screen knows how far it is
+    let mut plan: Vec<(&str, Vec<String>)> = Vec::new();
     for level in ["sysinit", "boot", "default"] {
         // `after =` of Phai's service files moves a name behind what it names (docs/services.md 4.2)
         let (names, looped) = order_after(order(level, &level_names(level)), &|n: &str| service_file(n).and_then(|t| Service::parse(n, &t).ok()).map(|s| s.after).unwrap_or_default());
         if !looped.is_empty() {
             log(&format!("{level}: after= in a loop ({}); left in their order", looped.join(", ")));
         }
+        plan.push((level, names));
+    }
+    let all: Vec<String> = plan.iter().flat_map(|(_, n)| n.iter().cloned()).collect();
+    let last = parse_boot_times(&std::fs::read_to_string(BOOT_TIMES).unwrap_or_default());
+    let mut times: Vec<(String, f64)> = Vec::new();
+    let mut splash = Splash::new();
+    for (level, names) in plan {
         for name in names {
             let t0 = uptime();
+            splash.start_when_ready();
+            splash.say(&splash_line(boot_progress(&all, times.len(), &last), splash_words(&name)));
             match step(&name, service_file(&name).as_deref()) {
                 Ok(Step::Builtin(b)) => {
                     builtin(&b);
@@ -872,7 +947,17 @@ fn boot(&mut self) {
                 Err(e) => log(&format!("{name}: {e}")),
             }
             log(&format!("{level}/{name}: {:.2} s", uptime() - t0));
+            times.push((name.clone(), uptime() - t0));
         }
+    }
+    // the card may have come with the last step
+    splash.start_when_ready();
+    splash.say(&splash_line(1.0, splash_words("phai-display")));
+    splash.say("done\n");
+    // this boot's times, for the next boot's bar (the disk is writable by now)
+    let _ = std::fs::create_dir_all("/var/lib/phai");
+    if let Err(e) = std::fs::write(BOOT_TIMES, boot_times_text(&times)) {
+        log(&format!("{BOOT_TIMES}: {e}"));
     }
     for (tty, cmd) in inittab_respawns(&std::fs::read_to_string("/etc/inittab").unwrap_or_default()) {
         self.svcs.push(Svc { name: format!("getty-{tty}"), kind: Kind::Getty(cmd), pid: None, state: State::Waiting, backoff: Backoff::default(), restarts: 0, next: None });

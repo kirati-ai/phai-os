@@ -286,5 +286,72 @@ pub fn module_lines(text: &str) -> Vec<Vec<String>> {
     text.lines().map(|l| l.split('#').next().unwrap_or("").trim()).filter(|l| !l.is_empty()).map(|l| l.split_whitespace().map(str::to_string).collect()).collect()
 }
 
+/// Where each boot step's time at the last boot is kept (`NAME SECONDS` lines), so the boot
+/// screen's bar moves evenly (desktop/HANDOFF.md, the boot screen).
+pub const BOOT_TIMES: &str = "/var/lib/phai/boot-times";
+
+/// The boot screen's pipe (phai-splash reads `PERCENT<TAB>WORDS`, `done` and `quit` from it).
+pub const SPLASH_FIFO: &str = "/run/phai-init/splash";
+
+/// While phai-splash shows: `PID WIDTH HEIGHT PERCENT` (its screen and scale); gone when it ends.
+pub const SPLASH_PID: &str = "/run/phai-init/splash.pid";
+
+/// What [`SPLASH_PID`] holds: the splash's pid, its screen's size and its scale in percent.
+pub fn parse_splash_pid(text: &str) -> Option<(u32, usize, usize, u16)> {
+    let mut f = text.split_whitespace().map(|v| v.parse::<u64>().ok());
+    let (pid, w, h, pct) = (f.next()??, f.next()??, f.next()??, f.next()??);
+    (w > 0 && h > 0 && pct > 0).then_some((pid as u32, w as usize, h as usize, pct as u16))
+}
+
+/// What the boot screen says while a step runs, in Thai (the owner: "ด้านล่างก็มีสถานะ บอกว่ากำลัง
+/// ทำอะไรอยู่").
+pub fn splash_words(step: &str) -> &'static str {
+    match step {
+        "devfs" | "dmesg" | "mdev" | "sysctl" | "hostname" => "กำลังเตรียมเครื่อง",
+        "hwdrivers" | "modules" | "modloop" => "กำลังโหลดไดรเวอร์",
+        "fsck" | "root" | "localmount" | "bootmisc" | "seedrng" => "กำลังเตรียมดิสก์",
+        "hwclock" | "phai-ntp" | "chronyd" => "กำลังตั้งเวลา",
+        "networking" | "phai-dhcp" | "phai-fw" => "กำลังเตรียมเครือข่าย",
+        "syslog" | "crond" | "acpid" | "local" => "กำลังเริ่มบริการ",
+        "alsa" | "pipewire" | "sound" => "กำลังเตรียมเสียง",
+        "phai-display" => "กำลังเปิดหน้าเข้าสู่ระบบ",
+        _ => "กำลังเริ่มระบบ",
+    }
+}
+
+/// The times of the last boot, from [`BOOT_TIMES`]'s text.
+pub fn parse_boot_times(text: &str) -> Vec<(String, f64)> {
+    text.lines()
+        .filter_map(|l| {
+            let (n, t) = l.trim().rsplit_once(' ')?;
+            let t: f64 = t.parse().ok()?;
+            (t.is_finite() && t >= 0.0 && !n.is_empty()).then(|| (n.trim().to_string(), t))
+        })
+        .collect()
+}
+
+pub fn boot_times_text(times: &[(String, f64)]) -> String {
+    times.iter().map(|(n, t)| format!("{n} {t:.3}\n")).collect()
+}
+
+/// How far the boot is, 0 to 1, when the first `done` of `steps` are done: each step weighs its
+/// time at the last boot (at least 20 ms), a step not timed then the mean of those that were (all
+/// equal on the first boot). Never goes back as `done` grows; 1 when all are done.
+pub fn boot_progress(steps: &[String], done: usize, last: &[(String, f64)]) -> f32 {
+    if steps.is_empty() {
+        return 1.0;
+    }
+    let known: Vec<f64> = steps.iter().filter_map(|s| last.iter().find(|(n, _)| n == s).map(|(_, t)| t.max(0.02))).collect();
+    let mean = if known.is_empty() { 1.0 } else { known.iter().sum::<f64>() / known.len() as f64 };
+    let w: Vec<f64> = steps.iter().map(|s| last.iter().find(|(n, _)| n == s).map(|(_, t)| t.max(0.02)).unwrap_or(mean)).collect();
+    let total: f64 = w.iter().sum();
+    (w.iter().take(done.min(steps.len())).sum::<f64>() / total).clamp(0.0, 1.0) as f32
+}
+
+/// A line for the boot screen's pipe.
+pub fn splash_line(progress: f32, words: &str) -> String {
+    format!("{}\t{}\n", (progress.clamp(0.0, 1.0) * 1000.0).round() as u32, words.trim().replace(['\n', '\t'], " "))
+}
+
 #[cfg(test)]
 mod tests;
