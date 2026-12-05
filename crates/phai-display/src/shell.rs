@@ -624,7 +624,30 @@ pub struct Task<'a> {
     /// In front (has the keyboard).
     pub active: bool,
     pub owner: Owner,
+    /// Down in the dock: its tab is drawn fainter.
+    pub minimized: bool,
 }
+
+/// The open windows as tabs on the menu bar, in the order they were opened (the owner,
+/// 2026-12-05: "โปรแกรมก้ไปซ้อนๆ กันที่ taskbar ด้านบน ให้คลิกเลือกได้"): between ไผ่ and the
+/// drive's button, each as wide as the room allows between 72 and 136 pixels. What does not fit
+/// has no tab (its window is still in the dock).
+pub fn tabs(w: i32, n: usize) -> Vec<Rect> {
+    let mb = menubar(w);
+    let (left, right) = (mb.start.right() + 10, mb.drive.x - 12);
+    let gap = 4;
+    let room = right - left;
+    if n == 0 || room < TAB_MIN {
+        return vec![];
+    }
+    let fit = ((room + gap) / (TAB_MIN + gap)) as usize;
+    let n = n.min(fit);
+    let tw = ((room + gap) / n as i32 - gap).clamp(TAB_MIN, TAB_MAX);
+    (0..n as i32).map(|k| Rect::new(left + k * (tw + gap), 3, tw, MENUBAR_H - 6)).collect()
+}
+
+const TAB_MIN: i32 = 72;
+const TAB_MAX: i32 = 136;
 
 pub struct Scene<'a> {
     /// The pointer's picture (Phai's cursor set, or a program's own); None: the drawn arrow.
@@ -1082,10 +1105,27 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
         draw_cursor(c, s.cursor, s.pointer.0, s.pointer.1);
         return;
     }
-    if !s.app.is_empty() {
-        // regular weight (the owner, 2026-12-05: "font ก้ไม่ต้องเอา bold ด้วย")
-        let a = fit(look, s.app, 13.0, false, (w / 2) as f32);
-        text(c, look, &a, 13.0, mb.start.right() + 14, 19, TEXT, false);
+    // the open windows as tabs, a click brings one forward; regular weight (the owner,
+    // 2026-12-05: "font ก้ไม่ต้องเอา bold ด้วย")
+    for (r, t) in tabs(w, s.tasks.len()).into_iter().zip(&s.tasks) {
+        let (name, icon_name) = match &t.owner {
+            Owner::App(j) => (apps()[*j].th, Some(apps()[*j].icon)),
+            Owner::Other(_) => (t.title, None),
+        };
+        if t.active && !t.minimized {
+            c.round(r, 6.0, |_, _, d| if d > -1.2 { rgba(150, 255, 200, 70) } else { rgba(52, 211, 153, 60) });
+        } else {
+            c.round(r, 6.0, |_, _, _| rgba(255, 255, 255, 12));
+        }
+        let mut tx = r.x + 8;
+        if let Some(i) = icon_name {
+            if app_icon(c, look, i, 16, r.x + 6, r.y + (r.h - 16) / 2, false) {
+                tx = r.x + 27;
+            }
+        }
+        let col = if t.minimized { (150, 160, 155) } else { TEXT };
+        let a = fit(look, name, 12.0, false, (r.right() - 8 - tx) as f32);
+        text(c, look, &a, 12.0, tx, 18, col, false);
     }
     // the language indicator (blueprint 2.7): ก or A drawn as lines in its icon, not a font
     lang_mark(c, look, mb.lang.x + (mb.lang.w - 16) / 2, 6, s.thai, s.caps);
@@ -2612,5 +2652,29 @@ mod tests {
         let end = menu("", (full.content_h - full.body.h).max(0), None, 1280, 800);
         assert!(end.items.iter().any(|(_, x)| matches!(x, MenuItem::Category(_))));
         assert_eq!((category("firefox"), category("libreoffice --nologo --calc"), category("phai-win run a"), category("weston-flower"), category("foot")), (0, 1, 4, 5, 3));
+    }
+
+    #[test]
+    fn tabs_stay_between_the_mark_and_the_drive() {
+        for w in [640, 800, 1024, 1280, 1920, 2880, 3840] {
+            let mb = menubar(w);
+            for n in 0..40 {
+                let t = tabs(w, n);
+                assert!(t.len() <= n);
+                if n > 0 && w >= 800 {
+                    assert!(!t.is_empty(), "{w} {n}");
+                }
+                for (k, r) in t.iter().enumerate() {
+                    assert!(r.x > mb.start.right() && r.right() < mb.drive.x, "{w} {n}: {r:?}");
+                    assert!(r.w >= TAB_MIN && r.w <= TAB_MAX && r.y >= 0 && r.bottom() <= MENUBAR_H);
+                    if k > 0 {
+                        assert!(t[k - 1].right() < r.x);
+                    }
+                }
+            }
+        }
+        // a few windows get their full width, many share the room
+        assert_eq!(tabs(1920, 3)[0].w, TAB_MAX);
+        assert!(tabs(1280, 10).len() == 10 && tabs(1280, 10)[0].w < TAB_MAX);
     }
 }

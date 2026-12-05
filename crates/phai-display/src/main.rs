@@ -106,6 +106,8 @@ mod desk {
         Start,
         DockApp(usize),
         DockWin(usize),
+        /// An open window's tab on the menu bar, as an index into `listed()`.
+        Tab(usize),
         DeskIcon(usize),
         Dock,
         Lang,
@@ -1448,6 +1450,10 @@ mod desk {
                         None => vec![],
                     }
                 }
+                Hit::Tab(k) => match self.listed().get(k) {
+                    Some(&j) => win_rows((self.wins[j].client, self.wins[j].toplevel)),
+                    None => vec![],
+                },
                 Hit::Win(i, Part::Title | Part::Close | Part::Maximize | Part::Minimize) => win_rows((self.wins[i].client, self.wins[i].toplevel)),
                 // the desktop, as Windows' has (the owner showed it): what Phai can do there
                 Hit::Desktop => vec![
@@ -2635,6 +2641,9 @@ mod desk {
                 if mb.drive.contains(x, y) && !self.drives.is_empty() {
                     return Hit::Drive;
                 }
+                if let Some(k) = shell::tabs(self.w(), self.listed().len()).iter().position(|r| r.contains(x, y)) {
+                    return Hit::Tab(k);
+                }
                 return Hit::Bar;
             }
             let owners: Vec<shell::Owner> = self.listed().into_iter().map(|i| self.owner_of(i)).collect();
@@ -3112,6 +3121,18 @@ mod desk {
                     }
                     self.full = true;
                 }
+                Hit::Tab(k) => {
+                    // the window comes forward; the one in front already goes down, as Windows' taskbar does
+                    if let Some(&j) = self.listed().get(k) {
+                        let key = (self.wins[j].client, self.wins[j].toplevel);
+                        if self.focus == Some(key) && !self.wins[j].minimized {
+                            self.minimize(j);
+                        } else {
+                            self.ctx_act(CtxAct::Show(key));
+                        }
+                    }
+                    self.full = true;
+                }
                 Hit::Win(i, part) => {
                     let key = (self.wins[i].client, self.wins[i].toplevel);
                     if self.focus != Some(key) {
@@ -3506,7 +3527,7 @@ mod desk {
                 let extras = layers[i].iter().filter_map(|&(s, x, y, _, _, popup)| clients.get(&w.client).and_then(|c| c.pictures.get(&s)).map(|p| (&p.px[..], p.w, p.h, x, y, popup))).collect();
                 views.push(WinView { title: &titles[i], rect, pic, active: *focus == Some((w.client, w.toplevel)), lines: if w.client == ABOUT { &about[..] } else { &[] }, setup: if (w.client, w.toplevel) == (ABOUT, SETUP_WIN) { Some(&*setup) } else { None }, framed: framed[i], showcase: (w.client, w.toplevel) == (ABOUT, ABOUT_WIN), settings: if (w.client, w.toplevel) == (ABOUT, SETTINGS_WIN) { Some(&*settings) } else { None }, control: if (w.client, w.toplevel) == (ABOUT, CONTROL_WIN) { Some(&*cp) } else { None }, sudo: if (w.client, w.toplevel) == (ABOUT, SUDO_WIN) { Some(&*sudo) } else { None }, server: if (w.client, w.toplevel) == (ABOUT, SERVER_WIN) { Some(&*server) } else { None }, extras });
             }
-            let tasks: Vec<shell::Task> = listed.iter().map(|&i| shell::Task { title: titles[i].as_str(), active: *focus == Some((wins[i].client, wins[i].toplevel)), owner: owners[i].clone() }).collect();
+            let tasks: Vec<shell::Task> = listed.iter().map(|&i| shell::Task { title: titles[i].as_str(), active: *focus == Some((wins[i].client, wins[i].toplevel)), owner: owners[i].clone(), minimized: wins[i].minimized }).collect();
             // the menu bar names the program in front, in Thai when Phai knows it (ไฟล์, not "File System - Thunar")
             let app = focus
                 .and_then(|f| wins.iter().position(|w| (w.client, w.toplevel) == f))

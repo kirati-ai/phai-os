@@ -34,10 +34,10 @@ fn main() {
             WinView { title: "เกี่ยวกับไผ่", rect: Rect::new(700, 330, 460, 200), pic: None, active: true, lines: &lines, setup: None, framed: true, showcase: false, settings: None, control: None, sudo: None, server: None, extras: vec![] },
         ],
         tasks: vec![
-            phai_display::shell::Task { title: "ดอกไม้", active: false, owner: phai_display::shell::owner("", "ดอกไม้") },
-            phai_display::shell::Task { title: "File System - Thunar", active: false, owner: phai_display::shell::owner("thunar", "") },
-            phai_display::shell::Task { title: "foot", active: false, owner: phai_display::shell::owner("foot", "") },
-            phai_display::shell::Task { title: "เกี่ยวกับไผ่", active: true, owner: phai_display::shell::Owner::App(8) },
+            phai_display::shell::Task { title: "ดอกไม้", active: false, owner: phai_display::shell::owner("", "ดอกไม้"), minimized: false },
+            phai_display::shell::Task { title: "File System - Thunar", active: false, owner: phai_display::shell::owner("thunar", ""), minimized: false },
+            phai_display::shell::Task { title: "foot", active: false, owner: phai_display::shell::owner("foot", ""), minimized: false },
+            phai_display::shell::Task { title: "เกี่ยวกับไผ่", active: true, owner: phai_display::shell::Owner::App(8), minimized: false },
         ],
         app: "เกี่ยวกับไผ่",
         // the live CD (no dock, no menu) unless the menu is asked for
@@ -58,7 +58,7 @@ fn main() {
         battery: Some(phai_sys::Battery { percent: 76, charging: true, plugged: true }),
         drives: 1,
         login: None,
-        toast: if with_menu { None } else { Some("ภาษาไทย (เกษมณี)") },
+        toast: if with_menu || a.iter().any(|v| v == "hover") { None } else { Some("ภาษาไทย (เกษมณี)") },
         ghosts: vec![],
     };
     let page: Option<u8> = a.iter().find_map(|v| v.strip_prefix("setup").and_then(|n| n.parse().ok()));
@@ -127,7 +127,7 @@ fn main() {
         phai_display::shell::set_server(true);
         let (sw, sh) = (phai_display::shell::SERVER_W, phai_display::shell::SERVER_H);
         scene.windows = vec![WinView { title: "จัดการเซิร์ฟเวอร์", rect: Rect::new((w as i32 - sw) / 2, (h as i32 - sh + 28) / 2, sw, sh), pic: None, active: true, lines: &[], setup: None, framed: true, showcase: false, settings: None, control: None, sudo: None, server: Some(&sv), extras: vec![] }];
-        scene.tasks = vec![phai_display::shell::Task { title: "จัดการเซิร์ฟเวอร์", active: true, owner: phai_display::shell::Owner::App(0) }];
+        scene.tasks = vec![phai_display::shell::Task { title: "จัดการเซิร์ฟเวอร์", active: true, owner: phai_display::shell::Owner::App(0), minimized: false }];
         scene.app = "จัดการเซิร์ฟเวอร์";
         scene.live = false;
         scene.battery = None;
@@ -152,7 +152,7 @@ fn main() {
     if page.is_some() {
         let (sw, sh) = (phai_display::shell::SETUP_W, phai_display::shell::SETUP_H);
         scene.windows = vec![WinView { title: "ติดตั้งไผ่", rect: Rect::new((w as i32 - sw) / 2, (h as i32 - sh + 28) / 2, sw, sh), pic: None, active: true, lines: &[], setup: Some(&setup), framed: true, showcase: false, settings: None, control: None, sudo: None, server: None, extras: vec![] }];
-        scene.tasks = vec![phai_display::shell::Task { title: "ติดตั้งไผ่", active: true, owner: phai_display::shell::Owner::App(phai_display::shell::app_index("setup").unwrap()) }];
+        scene.tasks = vec![phai_display::shell::Task { title: "ติดตั้งไผ่", active: true, owner: phai_display::shell::Owner::App(phai_display::shell::app_index("setup").unwrap()), minimized: false }];
         scene.app = "ติดตั้งไผ่";
         scene.toast = None;
         scene.hover = None;
@@ -164,7 +164,7 @@ fn main() {
         if a.iter().any(|v| v == arg) {
             let (ww, wh) = if which == 0 { (phai_display::shell::SHOWCASE_W, phai_display::shell::SHOWCASE_H) } else { (phai_display::shell::SETTINGS_W, phai_display::shell::SETTINGS_H) };
             scene.windows = vec![WinView { title: if which == 0 { "ไผ่มีอะไรให้" } else { "ตั้งค่า" }, rect: Rect::new((w as i32 - ww) / 2 - 60, (h as i32 - wh + 28) / 2, ww, wh), pic: None, active: true, lines: &[], setup: None, framed: true, showcase: which == 0, settings: if which == 1 { Some(&st) } else { None }, control: None, sudo: None, server: None, extras: vec![] }];
-            scene.tasks = vec![phai_display::shell::Task { title: "", active: true, owner: phai_display::shell::Owner::App(phai_display::shell::app_index(if which == 0 { "about" } else { "settings" }).unwrap()) }];
+            scene.tasks = vec![phai_display::shell::Task { title: "", active: true, owner: phai_display::shell::Owner::App(phai_display::shell::app_index(if which == 0 { "about" } else { "settings" }).unwrap()), minimized: false }];
             scene.app = if which == 0 { "ไผ่มีอะไรให้" } else { "ตั้งค่า" };
             scene.toast = None;
             scene.hover = None;
