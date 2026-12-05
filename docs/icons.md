@@ -61,8 +61,10 @@ part of the subset.
 | `menu` | เมนู | three lines |
 | `help` | ช่วยเหลือ | a question mark in a circle |
 
-The mark (`assets/mark/`): `bamboo.svg` (the main mark), `bamboo-16.svg` (its small form) and
-`favicon.svg` (the mark on the green drop: the admin pages' favicon).
+The mark (`assets/mark/`): `bamboo.svg` (the main mark: two culms of the same height, three
+segments each with nodes not level, one leaf; green, no background; the owner's choice of
+2026-12-05), `bamboo-16.svg` (its small form, two segments a culm) and `favicon.svg` (the small
+form, no background: the admin pages' favicon and home-screen icons).
 
 ## 4. Tests
 
