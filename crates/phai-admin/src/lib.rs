@@ -529,7 +529,7 @@ impl<W: Work> Admin<W> {
                     Response::html(500, page("สถานะ", "/phai/", &who, &done_body("อ่านสถานะเครื่องไม่ได้"), Some(30)))
                 }
             },
-            ("/phai/thanks", true, _) => html("ขอบคุณ", "", thanks::body(&thanks::parse_apk_list(&self.work.packages())), None),
+            ("/phai/thanks", true, _) => html("ขอบคุณ", "", thanks::body(&thanks::parse_apk_list(&self.work.packages()), &phai_sys::clean::phai_programs_here()), None),
             ("/phai/login", true, _) => {
                 if signed_in {
                     Response::see_other("/phai/")

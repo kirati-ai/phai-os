@@ -34,25 +34,42 @@ pub fn parse_apk_list(text: &str) -> Vec<Package> {
 
 /// Whether a licence expression includes a GPL (GPL, LGPL, AGPL).
 pub fn is_gpl(license: &str) -> bool {
-    license.split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '.').any(|w| w.contains("GPL"))
+    phai_sys::clean::is_gpl(license)
 }
 
-pub fn body(packages: &[Package]) -> String {
+fn piece(p: &Package) -> phai_sys::clean::Piece {
+    phai_sys::clean::Piece { name: p.name.clone(), origin: if p.origin.is_empty() { p.name.clone() } else { p.origin.clone() }, license: p.license.clone() }
+}
+
+/// The page: the levels counted (phai_sys::clean, the same counting as `phai status --clean`),
+/// Phai's own programs (`phai`: their names, level 1), then every other piece with its level and
+/// licence.
+pub fn body(packages: &[Package], phai: &[String]) -> String {
     let esc = crate::escape;
-    let gpl = packages.iter().filter(|p| is_gpl(&p.license)).count();
+    let pieces: Vec<phai_sys::clean::Piece> = packages.iter().map(piece).collect();
+    let l = phai_sys::clean::count(&pieces, phai.len());
+    let gpl = l.gpl;
     let mut out = String::from("<h1>ขอบคุณ</h1>\
 <p>Phai Server สร้างขึ้นบนงานของโครงการซอฟต์แวร์เสรีเหล่านี้ ขอบคุณทุกคนที่เขียนและดูแลมันมา</p>\
 <table><tr><th>ส่วนของไผ่เอง</th><td>phai, phaid, phai-install, หน้าแอดมิน: MIT (ไฟล์ LICENSE)<br><small>ชื่อและเครื่องหมาย Phai สงวนไว้</small></td></tr></table>");
+    // blueprint 2.8: every piece's level, the same numbers as `phai status --clean`
+    out += &format!(
+        "<h2>ความสะอาดของเครื่องนี้</h2><table><tr><th>ระดับ 1</th><td>ของไผ่ Rust เขียนจากสเปก</td><td>{}</td></tr><tr><th>ระดับ 2</th><td>โปรแกรมเสรีของคนอื่นที่เป็น Rust</td><td>{}</td></tr><tr><th>ระดับ 3</th><td>โปรแกรมเสรีของคนอื่นที่เป็น C / C++</td><td>{}</td></tr><tr><th>ระดับ 4</th><td>โปรแกรมที่ผู้ผลิตไม่เปิดซอร์ส (เฟิร์มแวร์)</td><td>{}</td></tr></table>",
+        l.phai, l.rust, l.c, l.binary
+    );
+    if !phai.is_empty() {
+        out += &format!("<p><small>ของไผ่ในเครื่องนี้: {}</small></p>", esc(&phai.join(", ")));
+    }
     out += &format!(
         "<p>โปรแกรมของคนอื่นในเครื่องนี้ {} ชิ้น ในนั้น {} ชิ้นใช้สัญญาอนุญาตตระกูล GPL ซึ่งไผ่ตั้งใจให้ลดลงทุกรุ่น \
 ซอร์สโค้ดของแต่ละชิ้นอยู่ที่ Alpine Linux (aports) ตามชื่อต้นทางและรุ่นที่แสดง</p>",
         packages.len(),
         gpl
     );
-    out += "<table><tr><th>โปรแกรม</th><th>สัญญาอนุญาต</th></tr>";
+    out += "<table><tr><th>โปรแกรม</th><th>ระดับ</th><th>สัญญาอนุญาต</th></tr>";
     for p in packages {
         let mark = if is_gpl(&p.license) { " *" } else { "" };
-        out += &format!("<tr><td>{} {}<br><small>{}</small></td><td>{}{mark}</td></tr>", esc(&p.name), esc(&p.version), esc(&p.origin), esc(&p.license));
+        out += &format!("<tr><td>{} {}<br><small>{}</small></td><td>{}</td><td>{}{mark}</td></tr>", esc(&p.name), esc(&p.version), esc(&p.origin), phai_sys::clean::level(&piece(p)), esc(&p.license));
     }
     out += "</table><p class=\"note\">* ตระกูล GPL</p>";
     out
@@ -75,7 +92,14 @@ not a package line\n";
         assert_eq!(p[2].name, "linux-lts", "a name with '-' in it");
         assert_eq!(p[1].origin, "openssl");
         assert!(is_gpl("GPL-2.0-only") && is_gpl("LGPL-2.1-or-later AND MIT") && !is_gpl("MIT") && !is_gpl("Apache-2.0"));
-        let b = body(&p);
+        let b = body(&p, &["phai".into(), "phaid".into()]);
         assert!(b.contains("4 ชิ้น ในนั้น 2 ชิ้น"));
+        // the levels, counted as `phai status --clean` counts them (blueprint 2.8)
+        let pieces: Vec<phai_sys::clean::Piece> = p.iter().map(piece).collect();
+        let l = phai_sys::clean::count(&pieces, 2);
+        assert_eq!((l.phai, l.rust, l.c, l.binary), (2, 0, 4, 0));
+        assert!(b.contains(&format!("<th>ระดับ 1</th><td>ของไผ่ Rust เขียนจากสเปก</td><td>{}</td>", l.phai)));
+        assert!(b.contains(&format!("<th>ระดับ 3</th><td>โปรแกรมเสรีของคนอื่นที่เป็น C / C++</td><td>{}</td>", l.c)));
+        assert!(b.contains("phai, phaid"));
     }
 }

@@ -20,6 +20,8 @@ phai - Phai Server
 Usage:
   phai status [--th]   what this machine is doing now
   phai status --json   the same, as JSON (docs/ipc.md, status)
+  phai status --clean  how many pieces of each cleanliness level (blueprint 2.8), as the
+                       thanks page counts them
   phai backup [--to DIR]
                        back up this machine's settings and files (etc, root, home, srv,
                        var/lib/phai) into one file in DIR (/var/backups/phai);
@@ -64,7 +66,8 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let thai = args.iter().any(|a| a == "--th");
     let json = args.iter().any(|a| a == "--json");
-    let words: Vec<&str> = args.iter().map(String::as_str).filter(|a| *a != "--th" && *a != "--json").collect();
+    let clean = args.iter().any(|a| a == "--clean");
+    let words: Vec<&str> = args.iter().map(String::as_str).filter(|a| *a != "--th" && *a != "--json" && *a != "--clean").collect();
     match words.as_slice() {
         [] | ["--help"] | ["-h"] | ["help"] => {
             print!("{USAGE}");
@@ -74,6 +77,7 @@ fn main() -> ExitCode {
             println!("phai {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
+        ["status"] if clean => status_clean(thai),
         ["status"] => status(thai, json),
         ["ask", cmd] => ask(cmd),
         ["update", rest @ ..] => match options(rest, &[], &["--check"]) {
@@ -382,6 +386,25 @@ fn ask(cmd: &str) -> ExitCode {
 fn ask(_cmd: &str) -> ExitCode {
     eprintln!("phai: phaid runs on Linux");
     ExitCode::FAILURE
+}
+
+/// `phai status --clean`: each level's count (phai_sys::clean, the thanks page's own counting).
+fn status_clean(thai: bool) -> ExitCode {
+    use phai_sys::clean;
+    let pieces = clean::parse_apk_db(&std::fs::read_to_string("/lib/apk/db/installed").unwrap_or_default());
+    let phai = clean::phai_programs_here();
+    let l = clean::count(&pieces, phai.len());
+    let rows: [(&str, &str, usize); 4] = [
+        ("Level 1  Phai's own, Rust from specifications", "ระดับ 1  ของไผ่ Rust เขียนจากสเปก", l.phai),
+        ("Level 2  others' free programs in Rust", "ระดับ 2  โปรแกรมเสรีของคนอื่นที่เป็น Rust", l.rust),
+        ("Level 3  others' free programs in C / C++", "ระดับ 3  โปรแกรมเสรีของคนอื่นที่เป็น C / C++", l.c),
+        ("Level 4  binaries without source (firmware)", "ระดับ 4  โปรแกรมที่ผู้ผลิตไม่เปิดซอร์ส (เฟิร์มแวร์)", l.binary),
+    ];
+    for (en, th, n) in rows {
+        println!("{:<48} {n:>4}", if thai { th } else { en });
+    }
+    println!("{:<48} {:>4}", if thai { "ในนั้นใช้สัญญาตระกูล GPL" } else { "Of them under a GPL" }, l.gpl);
+    ExitCode::SUCCESS
 }
 
 fn status(thai: bool, json: bool) -> ExitCode {

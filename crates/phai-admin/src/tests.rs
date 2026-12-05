@@ -123,8 +123,8 @@ fn words(html: &str, data: &[&str]) -> Vec<String> {
     s.split(|c: char| !c.is_ascii_alphabetic()).filter(|w| !w.is_empty()).map(str::to_string).collect()
 }
 
-/// English a page may hold: names and units (docs/admin.md 5).
-const ALLOWED: [&str; 13] = ["GPL", "Phai", "Server", "PIN", "MiB", "KiB", "MB", "GB", "KB", "http", "phai", "var", "backups"];
+/// English a page may hold: names and units (docs/admin.md 5), languages among the names.
+const ALLOWED: [&str; 15] = ["GPL", "Rust", "C", "Phai", "Server", "PIN", "MiB", "KiB", "MB", "GB", "KB", "http", "phai", "var", "backups"];
 
 fn thai_only(html: &str, data: &[&str]) {
     assert!(html.contains("<html lang=\"th\">"), "lang=th");
