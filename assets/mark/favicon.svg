@@ -1,10 +1,16 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
-<!-- The mark as an icon: the white bamboo (its small form, as favicons are 16-32 px) on the
-     emerald water drop, a square with round corners about 24% of its side (blueprint section 3). -->
-<rect x="1" y="1" width="22" height="22" rx="5.3" fill="#17804a"/>
-<g fill="#ffffff" stroke="#ffffff" stroke-width="0.6" stroke-linejoin="round" transform="translate(2.6 2.4) scale(1.2)">
-<rect x="5.5" y="1.5" width="3.4" height="6.3" rx="1.4"/>
-<rect x="5.5" y="9" width="3.4" height="5.6" rx="1.4"/>
-<path d="M8.9 8.4c1.4-2.8 3.7-4.1 5.9-3.8-1 2.4-3.3 3.9-5.9 3.8z"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+<!-- The mark as the admin pages' favicon and home-screen icon: its small form, green, no background
+     (the owner, 2026-12-05). -->
+<g fill="#0e9e4c">
+<rect x="4.65" y="1.5" width="2.6" height="3.34" rx="0.45"/>
+<rect x="4.65" y="5.64" width="2.6" height="3.82" rx="0.45"/>
+<rect x="4.65" y="10.26" width="2.6" height="4.24" rx="0.45"/>
+<rect x="8.15" y="1.5" width="2.6" height="4.73" rx="0.45"/>
+<rect x="8.15" y="7.03" width="2.6" height="3.52" rx="0.45"/>
+<rect x="8.15" y="11.35" width="2.6" height="3.15" rx="0.45"/>
+</g>
+<g fill="#2bd06e">
+<path d="M10.75 6.63c.82-2.1 2.33-3.15 4.2-2.85-.82 1.95-2.33 3-4.2 2.85z"/>
+<path d="M4.65 9.86c-.7-1.96-2-2.94-3.6-2.66.7 1.82 2 2.8 3.6 2.66z"/>
 </g>
 </svg>

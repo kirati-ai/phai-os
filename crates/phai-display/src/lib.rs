@@ -66,6 +66,8 @@ const ICONS: [(&str, &str); 42] = [
     ("yes", include_str!("../../../assets/icons/yes.svg")),
 ];
 const MARK: &str = include_str!("../../../assets/mark/bamboo.svg");
+/// The mark with light and shade (a logo: gradients), for the colour icon at 40 px and up.
+const LOGO: &str = include_str!("../../../assets/mark/phai-os-logo.svg");
 
 /// The program icons in colour (assets/apps).
 const APP_SVGS: [(&str, &str); 16] = [
@@ -87,13 +89,18 @@ const APP_SVGS: [(&str, &str); 16] = [
     ("install", include_str!("../../../assets/apps/install.svg")),
 ];
 
-/// A program's colour icon (or the bamboo mark, "mark") at `px`, premultiplied ARGB.
+/// A program's colour icon (or the bamboo mark, "mark": in 3D at 40 px and up, flat below) at
+/// `px`, premultiplied ARGB.
 pub fn app_icon(name: &str, px: usize) -> Option<(Vec<u32>, usize, usize)> {
     if name.starts_with('/') {
         return file_icon(name, px);
     }
-    let svg = if name == "mark" { MARK } else { APP_SVGS.iter().find(|(n, _)| *n == name)?.1 };
-    let i = phai_icon::read(svg, phai_icon::Kind::Mark).ok()?;
+    let i = if name == "mark" && px >= 40 {
+        phai_icon::read(LOGO, phai_icon::Kind::Logo).ok()?
+    } else {
+        let svg = if name == "mark" { MARK } else { APP_SVGS.iter().find(|(n, _)| *n == name)?.1 };
+        phai_icon::read(svg, phai_icon::Kind::Mark).ok()?
+    };
     let img = phai_icon::draw::draw(&i, px, px, (255, 255, 255));
     let out = img
         .rgba

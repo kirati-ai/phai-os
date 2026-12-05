@@ -1,7 +1,7 @@
 //! Phai's icons in the pages (docs/icons.md, blueprint 2.7 "Phai Server uses the same set"): the
 //! same `.svg` files as everywhere, put inside the HTML so they take the colour of the text around
 //! them; nothing is fetched from outside. The favicon and the phone's home-screen icons are the mark
-//! on the green drop, drawn to PNG by `phai-icon`.
+//! (green, no background), drawn to PNG by `phai-icon`.
 
 macro_rules! files {
     ($($name:literal),* $(,)?) => {

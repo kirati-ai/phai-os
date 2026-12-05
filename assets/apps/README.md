@@ -24,4 +24,5 @@ The line icons in `assets/icons/` stay for buttons, menus and pages.
 | terminal.svg | เทอร์มินัล (foot) |
 | server.svg | จัดการเซิร์ฟเวอร์ (Phai Server, decision 42) |
 
-ไผ่มีอะไรให้ uses the bamboo mark itself (`assets/mark/bamboo.svg`) in its own colours.
+ไผ่มีอะไรให้ uses the bamboo mark itself in its own colours: in 3D (`assets/mark/phai-os-logo.svg`)
+at 40 px and up, flat (`assets/mark/bamboo.svg`) below.
