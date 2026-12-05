@@ -41,3 +41,5 @@ battery-charge = กำลังชาร์จ
 battery-low = แบตใกล้หมด
 forward = ไปข้างหน้า
 bookmark = ที่คั่นหน้า
+eye = แสดงรหัสผ่าน
+eye-off = ซ่อนรหัสผ่าน
