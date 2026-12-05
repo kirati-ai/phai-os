@@ -131,20 +131,15 @@ pub fn fstab(e: Edition) -> String {
 /// syslinux's menu for a BIOS machine (the boot partition is /boot; paths are from its root).
 pub fn extlinux_conf(version: &str, e: Edition) -> String {
     let n = e.name();
-    // ร3 step 4 (docs/init.md 5): on the Server, phai-init with Phai's initramfs is the default
-    // (tried: faster boots, every killed service back, 20 power cuts of 20); OpenRC with
-    // mkinitfs's initramfs stays beside it as the way back for one release. The Desktop keeps
-    // OpenRC until phai-init is tried there.
-    let default = if e == Edition::Server { "phai-initramfs" } else { "phai" };
-    let mut s = format!(
-        "# {n} {version}, installed by phai-install\nDEFAULT {default}\nPROMPT 0\nTIMEOUT 20\nLABEL phai\n  MENU LABEL {n} {version}{}\n  LINUX /vmlinuz-lts\n  INITRD /amd-ucode.img,/intel-ucode.img,/initramfs-lts\n  APPEND {KERNEL_ARGS}\n",
-        if e == Edition::Server { " (OpenRC, the way back)" } else { "" }
-    );
-    if e == Edition::Server {
-        s.push_str(&format!("LABEL phai-init\n  MENU LABEL {n} {version} (phai-init)\n  LINUX /vmlinuz-lts\n  INITRD /amd-ucode.img,/intel-ucode.img,/initramfs-lts\n  APPEND {KERNEL_ARGS} {INIT_ARG}\n"));
-        s.push_str(&format!("LABEL phai-initramfs\n  MENU LABEL {n} {version}\n  LINUX /vmlinuz-lts\n  INITRD /amd-ucode.img,/intel-ucode.img{PHAI_INITRAMFS}\n  APPEND {KERNEL_ARGS} {INIT_ARG}\n"));
-    }
-    s
+    // ร3 step 4 (docs/init.md 5 and 8): on both editions phai-init with Phai's initramfs is the
+    // default (each tried: faster boots, every killed service back, 20 power cuts of 20); OpenRC
+    // with mkinitfs's initramfs stays beside it as the way back for one release.
+    format!(
+        "# {n} {version}, installed by phai-install\nDEFAULT phai-initramfs\nPROMPT 0\nTIMEOUT 20\n\
+LABEL phai\n  MENU LABEL {n} {version} (OpenRC, the way back)\n  LINUX /vmlinuz-lts\n  INITRD /amd-ucode.img,/intel-ucode.img,/initramfs-lts\n  APPEND {KERNEL_ARGS}\n\
+LABEL phai-init\n  MENU LABEL {n} {version} (phai-init)\n  LINUX /vmlinuz-lts\n  INITRD /amd-ucode.img,/intel-ucode.img,/initramfs-lts\n  APPEND {KERNEL_ARGS} {INIT_ARG}\n\
+LABEL phai-initramfs\n  MENU LABEL {n} {version}\n  LINUX /vmlinuz-lts\n  INITRD /amd-ucode.img,/intel-ucode.img{PHAI_INITRAMFS}\n  APPEND {KERNEL_ARGS} {INIT_ARG}\n"
+    )
 }
 
 /// Phai's initramfs on the boot partition (phai-initramfs, ร3 step 3), beside mkinitfs's.
@@ -317,11 +312,9 @@ pub fn steps_for(arch: Arch, edition: Edition, a: &Answers, version: &str, world
         ("Installing the system from the CD", Step::Run(apk.iter().map(|x| x.to_string()).collect())),
         ("Copying Phai's own files and settings", Step::Copy(edition.copies())),
     ];
-    if edition == Edition::Server {
-        // ร3 step 3: Phai's initramfs beside mkinitfs's (its boot entry is not the default); a
-        // failure here leaves the other entries, so the install goes on
-        s.push(("Making Phai's initramfs", run(&["sh", "-c", &format!("chroot {t} /usr/local/bin/phai-initramfs build || echo 'phai-initramfs: not made; the other boot entries are unchanged'")])));
-    }
+    // ร3 step 3: Phai's initramfs beside mkinitfs's, on both editions; a failure here leaves
+    // OpenRC's entry the default (the step after extlinux.conf), so the install goes on
+    s.push(("Making Phai's initramfs", run(&["sh", "-c", &format!("chroot {t} /usr/local/bin/phai-initramfs build || echo 'phai-initramfs: not made; OpenRC stays the default'")])));
     if let Some(u) = &a.user {
         // after the copy: /etc/skel (Phai's look for programs) goes into the new home
         s.push(("Making the person's own account", run(&["chroot", t, "adduser", "-D", "-g", &u.full_name, "-s", "/bin/sh", &u.name])));
@@ -356,7 +349,7 @@ pub fn steps_for(arch: Arch, edition: Edition, a: &Answers, version: &str, world
     s.extend([
         (
             "Letting UEFI machines start the kernel straight from the disk",
-            Step::UefiBoot { boot: boot.clone(), description: edition.name().to_string(), cmdline: crate::efi::cmdline(&uefi_initrds(arch), KERNEL_ARGS), direct: arch == Arch::X86_64, fallback: grub, phai_init: edition == Edition::Server },
+            Step::UefiBoot { boot: boot.clone(), description: edition.name().to_string(), cmdline: crate::efi::cmdline(&uefi_initrds(arch), KERNEL_ARGS), direct: arch == Arch::X86_64, fallback: grub, phai_init: true },
         ),
         ("", Step::Dir("/boot/grub".into())),
         ("", Step::Write("/boot/grub/grub.cfg".into(), grub_cfg(version, arch, edition))),
@@ -389,8 +382,9 @@ mod tests {
         // back, phai-init with mkinitfs's initramfs; the Desktop keeps OpenRC alone
         assert!(e.contains("DEFAULT phai-initramfs\n") && e.contains("LABEL phai\n") && e.contains("(OpenRC, the way back)") && e.contains("LABEL phai-init\n"));
         assert!(e.contains("INITRD /amd-ucode.img,/intel-ucode.img,/initramfs-phai\n  APPEND root=LABEL=phai-root"));
+        // the Desktop the same, since its own 20 power cuts (docs/init.md 8)
         let d = extlinux_conf("0.1.0", Edition::Desktop);
-        assert!(d.contains("DEFAULT phai\n") && !d.contains("initramfs-phai") && !d.contains("phai-init"));
+        assert!(d.contains("DEFAULT phai-initramfs\n") && d.contains("Phai Desktop 0.1.0 (OpenRC, the way back)") && d.contains("/initramfs-phai\n"));
         let g = grub_cfg("0.1.0", Arch::X86_64, Edition::Server);
         assert!(g.contains("linux /vmlinuz-lts root=LABEL=phai-root") && g.contains("initrd /amd-ucode.img /intel-ucode.img /initramfs-lts"));
         assert!(BOOT_LABEL.len() <= 11, "a FAT label holds 11 characters");
