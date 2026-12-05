@@ -12,7 +12,9 @@ profile_phai_desktop() {
 	# Alpine's initramfs reads init= (KOPT_init) and switch_roots to it; phai-init runs the CD's
 	# runlevels (modloop through phai-rc) and starts the boot screen. If it fails it hands over to
 	# /sbin/init (BusyBox init and OpenRC), the way back.
-	kernel_cmdline="quiet init=/usr/local/bin/phai-init"
+	# the quiet boot (the owner, 2026-12-05: "ถ้าเราไม่ให้เห็นว่า เราโหลดอะไรในหน้าดำๆ จะได้ไหม"): the kernel
+	# prints nothing and shows no blinking cursor; phai-init's boot screen is the first picture
+	kernel_cmdline="quiet loglevel=0 vt.global_cursor_default=0 init=/usr/local/bin/phai-init"
 	# the boot menu's second entry: Alpine's init and OpenRC, the way back for one release
 	# (docs/init.md 8), as the installed disk has it
 	kernel_cmdline_back="quiet"
@@ -26,7 +28,10 @@ profile_phai_desktop() {
 	arch="x86_64"
 	hostname="phai-desktop"
 	apkovl="genapkovl-phai-desktop.sh"
-	syslinux_timeout=30
+	# no menu: it boots at once; holding Shift (or Alt) shows the boot: prompt, where
+	# lts-recovery is the way back
+	syslinux_timeout=10
+	syslinux_prompt=0
 	phai_bootmsg=yes
 
 	# The network and the right time
@@ -116,8 +121,8 @@ syslinux_gen_config() {
 			FDTDIR /boot/dtbs-$_f
 			APPEND $initfs_cmdline $kernel_cmdline
 
-		LABEL $_f-openrc
-			MENU LABEL ${title:-Linux} $_f (OpenRC, the way back)
+		LABEL $_f-recovery
+			MENU LABEL ${title:-Linux} $_f (recovery)
 			KERNEL /boot/vmlinuz-$_f
 			INITRD $_initrd
 			FDTDIR /boot/dtbs-$_f
@@ -128,7 +133,9 @@ syslinux_gen_config() {
 
 grub_gen_config() {
 	local _f _p _initrd
-	echo "set timeout=3"
+	# hidden: Esc or Shift in that second shows the menu (the way back)
+	echo "set timeout_style=hidden"
+	echo "set timeout=1"
 	for _f in $kernel_flavors; do
 		_initrd="/boot/initramfs-$_f"
 		for _p in $initrd_ucode; do
@@ -142,7 +149,7 @@ grub_gen_config() {
 			initrd	$_initrd
 		}
 
-		menuentry "${title:-Linux} $RELEASE (OpenRC, the way back)" {
+		menuentry "${title:-Linux} $RELEASE (recovery)" {
 			linux	/boot/vmlinuz-$_f $initfs_cmdline $kernel_cmdline_back
 			initrd	$_initrd
 		}

@@ -131,19 +131,31 @@ pub fn fstab(e: Edition) -> String {
 /// syslinux's menu for a BIOS machine (the boot partition is /boot; paths are from its root).
 pub fn extlinux_conf(version: &str, e: Edition) -> String {
     let n = e.name();
+    let args = kernel_args(e);
     // ร3 step 4 (docs/init.md 5 and 8): on both editions phai-init with Phai's initramfs is the
     // default (each tried: faster boots, every killed service back, 20 power cuts of 20); OpenRC
     // with mkinitfs's initramfs stays beside it as the way back for one release.
     format!(
         "# {n} {version}, installed by phai-install\nDEFAULT phai-initramfs\nPROMPT 0\nTIMEOUT 20\n\
-LABEL phai\n  MENU LABEL {n} {version} (OpenRC, the way back)\n  LINUX /vmlinuz-lts\n  INITRD /amd-ucode.img,/intel-ucode.img,/initramfs-lts\n  APPEND {KERNEL_ARGS}\n\
-LABEL phai-init\n  MENU LABEL {n} {version} (phai-init)\n  LINUX /vmlinuz-lts\n  INITRD /amd-ucode.img,/intel-ucode.img,/initramfs-lts\n  APPEND {KERNEL_ARGS} {INIT_ARG}\n\
-LABEL phai-initramfs\n  MENU LABEL {n} {version}\n  LINUX /vmlinuz-lts\n  INITRD /amd-ucode.img,/intel-ucode.img{PHAI_INITRAMFS}\n  APPEND {KERNEL_ARGS} {INIT_ARG}\n"
+LABEL phai\n  MENU LABEL {n} {version} (recovery)\n  LINUX /vmlinuz-lts\n  INITRD /amd-ucode.img,/intel-ucode.img,/initramfs-lts\n  APPEND {KERNEL_ARGS}\n\
+LABEL phai-init\n  MENU LABEL {n} {version} (phai-init)\n  LINUX /vmlinuz-lts\n  INITRD /amd-ucode.img,/intel-ucode.img,/initramfs-lts\n  APPEND {args} {INIT_ARG}\n\
+LABEL phai-initramfs\n  MENU LABEL {n} {version}\n  LINUX /vmlinuz-lts\n  INITRD /amd-ucode.img,/intel-ucode.img{PHAI_INITRAMFS}\n  APPEND {args} {INIT_ARG}\n"
     )
 }
 
 /// Phai's initramfs on the boot partition (phai-initramfs, ร3 step 3), beside mkinitfs's.
 pub const PHAI_INITRAMFS: &str = ",/initramfs-phai";
+
+/// The kernel's line for an edition's own boot (phai-init's entries): the Desktop's quiet (the
+/// owner, 2026-12-05: "ถ้าเราไม่ให้เห็นว่า เราโหลดอะไรในหน้าดำๆ จะได้ไหม"): no kernel messages, no blinking
+/// cursor; its boot screen (phai-splash) is the first picture. The Server keeps its words, and the
+/// way back (OpenRC) keeps them on both, for rescue.
+pub fn kernel_args(e: Edition) -> String {
+    match e {
+        Edition::Desktop => format!("{KERNEL_ARGS} loglevel=0 vt.global_cursor_default=0"),
+        _ => KERNEL_ARGS.to_string(),
+    }
+}
 
 /// The kernel argument that makes phai-init PID 1 (ร3).
 pub const INIT_ARG: &str = "init=/usr/local/bin/phai-init";
@@ -152,8 +164,11 @@ pub const INIT_ARG: &str = "init=/usr/local/bin/phai-init";
 pub fn grub_cfg(version: &str, arch: Arch, e: Edition) -> String {
     let n = e.name();
     let initrd = if arch == Arch::X86_64 { "/amd-ucode.img /intel-ucode.img /initramfs-lts" } else { "/initramfs-lts" };
+    // the Desktop's menu hidden (Esc or Shift in that second shows it), its line quiet
+    let hidden = if e == Edition::Desktop { "set timeout_style=hidden\nset timeout=1\n" } else { "set timeout=2\n" };
+    let args = kernel_args(e);
     format!(
-        "# {n} {version}, installed by phai-install\nset timeout=2\nset default=0\nmenuentry \"{n} {version}\" {{\n  linux /vmlinuz-lts {KERNEL_ARGS}\n  initrd {initrd}\n}}\n"
+        "# {n} {version}, installed by phai-install\n{hidden}set default=0\nmenuentry \"{n} {version}\" {{\n  linux /vmlinuz-lts {args}\n  initrd {initrd}\n}}\n"
     )
 }
 
@@ -314,7 +329,7 @@ pub fn steps_for(arch: Arch, edition: Edition, a: &Answers, version: &str, world
     ];
     // ร3 step 3: Phai's initramfs beside mkinitfs's, on both editions; a failure here leaves
     // OpenRC's entry the default (the step after extlinux.conf), so the install goes on
-    s.push(("Making Phai's initramfs", run(&["sh", "-c", &format!("chroot {t} /usr/local/bin/phai-initramfs build || echo 'phai-initramfs: not made; OpenRC stays the default'")])));
+    s.push(("Making Phai's initramfs", run(&["sh", "-c", &format!("chroot {t} /usr/local/bin/phai-initramfs build || echo 'phai-initramfs: not made; the recovery entry stays the default'")])));
     if let Some(u) = &a.user {
         // after the copy: /etc/skel (Phai's look for programs) goes into the new home
         s.push(("Making the person's own account", run(&["chroot", t, "adduser", "-D", "-g", &u.full_name, "-s", "/bin/sh", &u.name])));
@@ -349,7 +364,7 @@ pub fn steps_for(arch: Arch, edition: Edition, a: &Answers, version: &str, world
     s.extend([
         (
             "Letting UEFI machines start the kernel straight from the disk",
-            Step::UefiBoot { boot: boot.clone(), description: edition.name().to_string(), cmdline: crate::efi::cmdline(&uefi_initrds(arch), KERNEL_ARGS), direct: arch == Arch::X86_64, fallback: grub, phai_init: true },
+            Step::UefiBoot { boot: boot.clone(), description: edition.name().to_string(), cmdline: crate::efi::cmdline(&uefi_initrds(arch), &kernel_args(edition)), direct: arch == Arch::X86_64, fallback: grub, phai_init: true },
         ),
         ("", Step::Dir("/boot/grub".into())),
         ("", Step::Write("/boot/grub/grub.cfg".into(), grub_cfg(version, arch, edition))),
@@ -380,11 +395,11 @@ mod tests {
         assert!(e.contains("LINUX /vmlinuz-lts") && e.contains("APPEND root=LABEL=phai-root") && e.contains("Phai Server 0.1.0"));
         // three entries on the Server: phai-init with Phai's initramfs the default, OpenRC the way
         // back, phai-init with mkinitfs's initramfs; the Desktop keeps OpenRC alone
-        assert!(e.contains("DEFAULT phai-initramfs\n") && e.contains("LABEL phai\n") && e.contains("(OpenRC, the way back)") && e.contains("LABEL phai-init\n"));
+        assert!(e.contains("DEFAULT phai-initramfs\n") && e.contains("LABEL phai\n") && e.contains("(recovery)") && !e.contains("OpenRC") && e.contains("LABEL phai-init\n"));
         assert!(e.contains("INITRD /amd-ucode.img,/intel-ucode.img,/initramfs-phai\n  APPEND root=LABEL=phai-root"));
         // the Desktop the same, since its own 20 power cuts (docs/init.md 8)
         let d = extlinux_conf("0.1.0", Edition::Desktop);
-        assert!(d.contains("DEFAULT phai-initramfs\n") && d.contains("Phai Desktop 0.1.0 (OpenRC, the way back)") && d.contains("/initramfs-phai\n"));
+        assert!(d.contains("DEFAULT phai-initramfs\n") && d.contains("Phai Desktop 0.1.0 (recovery)") && d.contains("/initramfs-phai\n"));
         let g = grub_cfg("0.1.0", Arch::X86_64, Edition::Server);
         assert!(g.contains("linux /vmlinuz-lts root=LABEL=phai-root") && g.contains("initrd /amd-ucode.img /intel-ucode.img /initramfs-lts"));
         assert!(BOOT_LABEL.len() <= 11, "a FAT label holds 11 characters");
@@ -478,5 +493,26 @@ erase = yes
         let shadow = "root:*:20000:0:::::\nrung:!:20425:0:99999:7:::\nnobody:!::0:::::\n";
         assert_eq!(shadow_with(shadow, "rung", h).unwrap(), format!("root:*:20000:0:::::\nrung:{h}:20425:0:99999:7:::\nnobody:!::0:::::\n"));
         assert_eq!(shadow_with(shadow, "ru", h), None, "a name is matched whole");
+    }
+}
+
+#[cfg(test)]
+mod quiet_tests {
+    use super::*;
+
+    /// The Desktop boots quietly into its boot screen; the Server and the way back keep their words.
+    #[test]
+    fn the_desktop_boots_quietly() {
+        assert!(kernel_args(Edition::Desktop).ends_with("quiet loglevel=0 vt.global_cursor_default=0"));
+        assert_eq!(kernel_args(Edition::Server), KERNEL_ARGS);
+        let x = extlinux_conf("0.1.0", Edition::Desktop);
+        let quiet = x.lines().filter(|l| l.contains("APPEND") && l.contains("loglevel=0")).count();
+        assert_eq!(quiet, 2, "phai-init's two entries: {x}");
+        assert!(x.lines().any(|l| l.trim() == format!("APPEND {KERNEL_ARGS}")), "the way back keeps its words");
+        assert!(x.contains("PROMPT 0"), "no menu shown");
+        let g = grub_cfg("0.1.0", Arch::X86_64, Edition::Desktop);
+        assert!(g.contains("set timeout_style=hidden\nset timeout=1\n") && g.contains("loglevel=0"), "{g}");
+        let s = grub_cfg("0.1.0", Arch::X86_64, Edition::Server);
+        assert!(s.contains("set timeout=2\n") && !s.contains("hidden") && !s.contains("loglevel"), "{s}");
     }
 }

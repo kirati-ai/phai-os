@@ -252,7 +252,7 @@ fn uefi_boot(disk: &str, boot: &str, description: &str, cmdline: &str, direct: b
         // ร3 step 4 (docs/init.md 5): on the Server, phai-init with Phai's initramfs is first in
         // BootOrder when its initramfs was made; OpenRC's entry is then the way back
         let phai_first = phai_init && std::path::Path::new(&format!("{}/boot/initramfs-phai", phai_install::install::TARGET)).metadata().is_ok_and(|m| m.len() > 0);
-        let d1 = if phai_init { format!("{description} (OpenRC, the way back)") } else { description.to_string() };
+        let d1 = if phai_init { format!("{description} (recovery)") } else { description.to_string() };
         let opt = efi::load_option(&d1, &p, "\\vmlinuz-lts", cmdline);
         // first now; Phai's initramfs entry, when it comes, goes in front of it (so a failure
         // there leaves OpenRC's first)
@@ -271,7 +271,7 @@ fn uefi_boot(disk: &str, boot: &str, description: &str, cmdline: &str, direct: b
                 let opt3 = efi::load_option(description, &p, "\\vmlinuz-lts", &c3);
                 match efi::add_entry(description, &opt3, true) {
                     Ok(n3) => println!("  Boot{n3:04X} \"{description}\": phai-init, Phai's initramfs (first)"),
-                    Err(e) => println!("  (no Phai initramfs entry: {e}; OpenRC's stays first)"),
+                    Err(e) => println!("  (no Phai initramfs entry: {e}; the recovery entry stays first)"),
                 }
             }
         }
