@@ -41,6 +41,9 @@ service_started() { "$PHAI_RC" started "${1:-$SVCNAME}"; }
 service_stopped() { ! "$PHAI_RC" started "${1:-$SVCNAME}"; }
 service_inactive() { return 1; }
 is_older_than() { return 1; }
+# mountinfo(8): `--quiet PATH...` is 0 when every PATH is a mount point (/proc/mounts), as
+# Alpine's modloop and localmount ask; without --quiet the mount points named, or all of them
+mountinfo() { _q=; while [ "${1#-}" != "$1" ]; do [ "$1" = --quiet ] || [ "$1" = -q ] && _q=1; shift; done; if [ $# -eq 0 ]; then [ -n "$_q" ] || cut -d' ' -f2 /proc/mounts; return 0; fi; for _m in "$@"; do _m="${_m%/}"; [ -z "$_m" ] && _m=/; cut -d' ' -f2 /proc/mounts | grep -qxF -- "$_m" || return 1; [ -n "$_q" ] || echo "$_m"; done; return 0; }
 need() { :; }; use() { :; }; want() { :; }; after() { :; }; before() { :; }; provide() { :; }; keyword() { :; }; config() { :; }
 depend() { :; }
 start_pre() { :; }; start_post() { :; }; stop_pre() { :; }; stop_post() { :; }

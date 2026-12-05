@@ -145,3 +145,10 @@ fn the_splash_pid_file() {
         assert_eq!(parse_splash_pid(bad), None, "{bad:?}");
     }
 }
+
+#[test]
+fn the_live_cds_modloop_comes_before_the_drivers() {
+    // the Desktop CD's sysinit (desktop/iso/genapkovl-phai-desktop.sh)
+    let names: Vec<String> = ["devfs", "dmesg", "mdev", "hwdrivers", "modloop"].iter().map(|s| s.to_string()).collect();
+    assert_eq!(order("sysinit", &names), ["devfs", "dmesg", "modloop", "mdev", "hwdrivers"]);
+}

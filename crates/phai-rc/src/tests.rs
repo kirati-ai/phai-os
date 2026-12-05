@@ -55,7 +55,7 @@ fn retry_schedules() {
 
 #[test]
 fn the_prelude_defines_every_function_alpines_scripts_use() {
-    for f in ["ebegin", "eend", "ewend", "einfo", "einfon", "ewarn", "eerror", "veinfo", "eindent", "eoutdent", "yesno", "get_bootparam", "checkpath", "service_set_value", "service_get_value", "start", "stop", "status", "depend"] {
+    for f in ["ebegin", "eend", "ewend", "einfo", "einfon", "ewarn", "eerror", "veinfo", "eindent", "eoutdent", "yesno", "get_bootparam", "checkpath", "service_set_value", "service_get_value", "start", "stop", "status", "depend", "mountinfo"] {
         assert!(PRELUDE.contains(&format!("\n{f}() {{")) || PRELUDE.contains(&format!(" {f}() {{")) || PRELUDE.contains(&format!("; {f}() {{")), "{f}");
     }
 }

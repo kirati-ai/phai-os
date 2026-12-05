@@ -215,8 +215,11 @@ pub fn step(name: &str, service_file: Option<&str>) -> Result<Step, String> {
 /// order of its builtins is fixed (what OpenRC's dependencies give), everything else after them
 /// by name.
 pub fn order(level: &str, names: &[String]) -> Vec<String> {
-    const FIRST: [&str; 16] =
-        ["devfs", "dmesg", "mdev", "hwdrivers", "hwclock", "modules", "sysctl", "hostname", "fsck", "root", "localmount", "bootmisc", "syslog", "seedrng", "phai-fw", "nftables"];
+    // modloop (the live CD's kernel modules and firmware, a squashfs on the CD) after the /dev
+    // mount and before anything that loads a driver, as Alpine's script asks (`after dev-mount;
+    // before ... hwdrivers modules hwclock dev`)
+    const FIRST: [&str; 17] =
+        ["devfs", "dmesg", "modloop", "mdev", "hwdrivers", "hwclock", "modules", "sysctl", "hostname", "fsck", "root", "localmount", "bootmisc", "syslog", "seedrng", "phai-fw", "nftables"];
     let mut out: Vec<String> = FIRST.iter().filter(|n| names.iter().any(|x| x == *n)).map(|n| n.to_string()).collect();
     let mut rest: Vec<String> = names.iter().filter(|n| !FIRST.contains(&n.as_str())).cloned().collect();
     rest.sort();

@@ -8,7 +8,14 @@ profile_phai_desktop() {
 	profile_standard
 	kernel_flavors="lts"
 	kernel_addons=
-	kernel_cmdline="quiet"
+	# phai-init as PID 1 on the CD too (the owner, 2026-12-05: "OpenRC ไม่มีแล้วไม่ใช่เหรอ", "แก้ไขเลย"):
+	# Alpine's initramfs reads init= (KOPT_init) and switch_roots to it; phai-init runs the CD's
+	# runlevels (modloop through phai-rc) and starts the boot screen. If it fails it hands over to
+	# /sbin/init (BusyBox init and OpenRC), the way back.
+	kernel_cmdline="quiet init=/usr/local/bin/phai-init"
+	# the boot menu's second entry: Alpine's init and OpenRC, the way back for one release
+	# (docs/init.md 8), as the installed disk has it
+	kernel_cmdline_back="quiet"
 	syslinux_serial="0 115200"
 
 	profile_abbrev="phai-desktop"
@@ -108,6 +115,13 @@ syslinux_gen_config() {
 			INITRD $_initrd
 			FDTDIR /boot/dtbs-$_f
 			APPEND $initfs_cmdline $kernel_cmdline
+
+		LABEL $_f-openrc
+			MENU LABEL ${title:-Linux} $_f (OpenRC, the way back)
+			KERNEL /boot/vmlinuz-$_f
+			INITRD $_initrd
+			FDTDIR /boot/dtbs-$_f
+			APPEND $initfs_cmdline $kernel_cmdline_back
 		EOF
 	done
 }
@@ -125,6 +139,11 @@ grub_gen_config() {
 
 		menuentry "${title:-Linux} $RELEASE" {
 			linux	/boot/vmlinuz-$_f $initfs_cmdline $kernel_cmdline
+			initrd	$_initrd
+		}
+
+		menuentry "${title:-Linux} $RELEASE (OpenRC, the way back)" {
+			linux	/boot/vmlinuz-$_f $initfs_cmdline $kernel_cmdline_back
 			initrd	$_initrd
 		}
 		EOF
