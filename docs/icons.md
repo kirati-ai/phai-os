@@ -70,3 +70,20 @@ The mark (`assets/mark/`): `bamboo.svg` (the main mark), `bamboo-16.svg` (its sm
   `assets/` passes; every icon has its 16 px file and a Thai name.
 - The drawing: each icon at 16, 24, 32 and 48 px against the same file drawn by a browser (the
   reference), and the same pixels on Windows and on Alpine.
+
+## 5. A program's logo (added 2026-12-05)
+
+A program's own logo (its window and installer icon, drawn large and small), a file named
+`*-logo.svg`, read by phai-icon as `Kind::Logo`. Besides an icon's subset it may use:
+
+| | allowed |
+|---|---|
+| colours | `#rrggbb`, and `url(#id)` naming a `linearGradient` |
+| `linearGradient` | `id`, `x1 y1 x2 y2` (numbers or percentages), `gradientUnits` (`objectBoundingBox`, the default, or `userSpaceOnUse`); `stop` inside it with `offset`, `stop-color` (`#rrggbb`), `stop-opacity`. Beyond its ends the end colours go on (`pad`). |
+| `defs`, `use` | `defs` holds gradients and elements with an `id`; `use href="#id"` (or `xlink:href`) draws one again, with its own `transform`, `x`, `y` and style |
+| opacity | `fill-opacity`, `stroke-opacity` besides `opacity` |
+
+As SVG says, a gradient measured on a shape's own box draws nothing on a shape with no width or
+height (a straight line): such lines take `gradientUnits="userSpaceOnUse"`. The first logo is
+Phai Browser's (phai-browser `assets/phai-browser-logo.svg`; its `.ico` is drawn from it).
+
