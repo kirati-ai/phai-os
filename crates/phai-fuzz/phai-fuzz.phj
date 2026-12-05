@@ -1,0 +1,4 @@
+# Phai Studio project: double-click to open it in Phai Studio (docs/phaiproject.md in phai-studio).
+name = "phai-fuzz"
+about = "ทดสอบตัวอ่านข้อมูลของไผ่ด้วยข้อมูลที่ถูกแก้ (fuzz) หาจุดที่ล้ม ค้าง หรือตาย"
+cargo = "Cargo.toml"

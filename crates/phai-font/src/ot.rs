@@ -139,11 +139,40 @@ pub struct Table<'a> {
     t: &'a [u8],
     gdef: Gdef<'a>,
     gpos: bool,
+    /// What one shaping may still do: lookup steps left, and the most glyphs the buffer may
+    /// grow to. Set from the first buffer seen (`budget`); a broken font whose lookups nest or
+    /// multiply without end stops here instead of running for ever (found by phai-fuzz).
+    ops: std::cell::Cell<usize>,
+    max_len: std::cell::Cell<usize>,
 }
+
+/// Steps and growth one shaping may take per glyph of text, and at least (the factors HarfBuzz
+/// settled on: far past what any real font needs).
+const OPS_PER_GLYPH: usize = 1024;
+const LEN_PER_GLYPH: usize = 64;
+const LEAST: usize = 16384;
 
 impl<'a> Table<'a> {
     pub fn new(t: &'a [u8], gdef: &'a [u8], gpos: bool) -> Table<'a> {
-        Table { t, gdef: Gdef(gdef), gpos }
+        Table { t, gdef: Gdef(gdef), gpos, ops: std::cell::Cell::new(usize::MAX), max_len: std::cell::Cell::new(usize::MAX) }
+    }
+
+    /// The limits set from the text's glyphs, the first time a buffer is seen.
+    fn budget(&self, glyphs: usize) {
+        if self.ops.get() == usize::MAX {
+            self.ops.set((glyphs * OPS_PER_GLYPH).max(LEAST));
+            self.max_len.set((glyphs * LEN_PER_GLYPH).max(LEAST));
+        }
+    }
+
+    /// One lookup step taken; false when none is left.
+    fn step(&self) -> bool {
+        let n = self.ops.get();
+        if n == 0 || n == usize::MAX {
+            return n == usize::MAX;
+        }
+        self.ops.set(n - 1);
+        true
     }
 
     /// The lookups that the `features` of `script` (or DFLT, or the first script) use, in the
@@ -176,21 +205,31 @@ impl<'a> Table<'a> {
         if req != 0xFFFF {
             idx.push(req);
         }
-        let mut out = Vec::new();
+        // each feature, and each feature table, read once: a broken font may name one feature
+        // 65535 times or point every feature at one long table (found by phai-fuzz), so the work
+        // stays within the table's own bytes
+        let mut seen_feature = vec![false; 1 << 16];
+        let mut seen_table = std::collections::HashSet::new();
+        let mut wanted = vec![false; 1 << 16];
         for fi in idx {
+            if std::mem::replace(&mut seen_feature[fi as usize], true) {
+                continue;
+            }
             let r = 2 + fi as usize * 6;
             let Some(tag) = fl.get(r..r + 4) else { continue };
             if req != fi && !features.iter().any(|f| &f[..] == tag) {
                 continue;
             }
-            let ft = from(fl, u16be(fl, r + 4) as usize);
+            let off = u16be(fl, r + 4) as usize;
+            if !seen_table.insert(off) {
+                continue;
+            }
+            let ft = from(fl, off);
             for k in 0..u16be(ft, 2) as usize {
-                out.push(u16be(ft, 4 + k * 2));
+                wanted[u16be(ft, 4 + k * 2) as usize] = true;
             }
         }
-        out.sort();
-        out.dedup();
-        out
+        (0..=u16::MAX).filter(|&i| wanted[i as usize]).collect()
     }
 
     pub fn lookup(&self, i: u16) -> Option<Lookup<'a>> {
@@ -204,6 +243,10 @@ impl<'a> Table<'a> {
         let ext = if self.gpos { 9 } else { 7 };
         let mut subs = Vec::new();
         for k in 0..n {
+            // each subtable read is a step too: a broken font may list 65535 of them
+            if !self.step() {
+                break;
+            }
             let mut s = from(l, u16be(l, 6 + k * 2) as usize);
             if kind == ext {
                 let real = u16be(s, 2);
@@ -294,6 +337,9 @@ impl<'a> Table<'a> {
                 }
                 let set = from(s, so);
                 for r in 0..u16be(set, 0) as usize {
+                    if !self.step() {
+                        return None;
+                    }
                     let rule = from(set, u16be(set, 2 + r * 2) as usize);
                     let (ni, nr) = (u16be(rule, 0) as usize, u16be(rule, 2) as usize);
                     let want = |k: usize, gg: u16| {
@@ -324,6 +370,9 @@ impl<'a> Table<'a> {
                 }
                 let set = from(s, so);
                 for r in 0..u16be(set, 0) as usize {
+                    if !self.step() {
+                        return None;
+                    }
                     let rule = from(set, u16be(set, 2 + r * 2) as usize);
                     let nb = u16be(rule, 0) as usize;
                     let ib = 2 + nb * 2;
@@ -363,11 +412,10 @@ impl<'a> Table<'a> {
 
     /// Runs a substitution lookup over the whole buffer.
     pub fn substitute(&self, li: u16, buf: &mut Vec<Info>) {
+        self.budget(buf.len());
         let Some(l) = self.lookup(li) else { return };
         let mut i = 0;
-        let mut guard = 0;
-        while i < buf.len() && guard < 100_000 {
-            guard += 1;
+        while i < buf.len() && self.ops.get() > 0 {
             if self.skip(&l, &buf[i]) {
                 i += 1;
                 continue;
@@ -378,8 +426,14 @@ impl<'a> Table<'a> {
 
     /// One substitution at `i`; the index to go on from, or None if nothing applied.
     fn subst_at(&self, l: &Lookup, buf: &mut Vec<Info>, i: usize, depth: u32) -> Option<usize> {
+        if !self.step() {
+            return None;
+        }
         let g = buf[i].id;
         for s in &l.subs {
+            if !self.step() {
+                return None;
+            }
             let fmt = u16be(s, 0);
             match l.kind {
                 1 => {
@@ -392,6 +446,9 @@ impl<'a> Table<'a> {
                     let Some(ci) = coverage(from(s, u16be(s, 2) as usize), g) else { continue };
                     let seq = from(s, u16be(s, 6 + ci * 2) as usize);
                     let n = u16be(seq, 0) as usize;
+                    if buf.len() + n > self.max_len.get() {
+                        return None;
+                    }
                     let c = buf[i].cluster;
                     let new: Vec<Info> = (0..n).map(|k| self.info(u16be(seq, 2 + k * 2), c)).collect();
                     buf.splice(i..i + 1, new);
@@ -401,6 +458,9 @@ impl<'a> Table<'a> {
                     let Some(ci) = coverage(from(s, u16be(s, 2) as usize), g) else { continue };
                     let set = from(s, u16be(s, 6 + ci * 2) as usize);
                     'lig: for k in 0..u16be(set, 0) as usize {
+                        if !self.step() {
+                            return None;
+                        }
                         let lig = from(set, u16be(set, 2 + k * 2) as usize);
                         let (lg, nc) = (u16be(lig, 0), u16be(lig, 2) as usize);
                         let mut pos = vec![];
@@ -427,6 +487,9 @@ impl<'a> Table<'a> {
                     let Some((pos, recs)) = self.context(l, l.kind == 6, s, buf, i) else { continue };
                     let mut pos = pos;
                     for (seq, lk) in recs {
+                        if !self.step() {
+                            break;
+                        }
                         let Some(&at) = pos.get(seq as usize) else { continue };
                         let Some(nl) = self.lookup(lk) else { continue };
                         let before = buf.len();
@@ -452,8 +515,12 @@ impl<'a> Table<'a> {
 
     /// Runs a positioning lookup over the whole buffer.
     pub fn position(&self, li: u16, buf: &[Info], pos: &mut [Pos]) {
+        self.budget(buf.len());
         let Some(l) = self.lookup(li) else { return };
         for i in 0..buf.len() {
+            if self.ops.get() == 0 {
+                break;
+            }
             if !self.skip(&l, &buf[i]) {
                 self.pos_at(&l, buf, pos, i, 0);
             }
@@ -481,8 +548,14 @@ impl<'a> Table<'a> {
     }
 
     fn pos_at(&self, l: &Lookup, buf: &[Info], pos: &mut [Pos], i: usize, depth: u32) -> bool {
+        if !self.step() {
+            return false;
+        }
         let g = buf[i].id;
         for s in &l.subs {
+            if !self.step() {
+                return false;
+            }
             let fmt = u16be(s, 0);
             match l.kind {
                 1 => {
@@ -578,6 +651,9 @@ impl<'a> Table<'a> {
                     }
                     let Some((p, recs)) = self.context(l, l.kind == 8, s, buf, i) else { continue };
                     for (seq, lk) in recs {
+                        if !self.step() {
+                            break;
+                        }
                         let (Some(&at), Some(nl)) = (p.get(seq as usize), self.lookup(lk)) else { continue };
                         if !self.skip(&nl, &buf[at]) {
                             self.pos_at(&nl, buf, pos, at, depth + 1);

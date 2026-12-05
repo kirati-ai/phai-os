@@ -159,6 +159,17 @@ pub fn decode(bytes: &[u8]) -> Result<Image, Error> {
         }
         let len = u16::from_be_bytes([*bytes.get(at).ok_or(Error::Short)?, *bytes.get(at + 1).ok_or(Error::Short)?]) as usize;
         let seg = bytes.get(at + 2..at + len).ok_or(Error::Short)?;
+        // the fixed part each segment read here must have (T.81 B.2.2, B.2.4.4, B.2.3): a
+        // segment shorter than its own fields is broken, not a reason to read past it
+        let least = match m {
+            0xDD => 2,
+            0xC0..=0xC2 => 6,
+            0xDA => 1 + 2 * *seg.first().ok_or(Error::Short)? as usize + 3,
+            _ => 0,
+        };
+        if seg.len() < least {
+            return Err(Error::Short);
+        }
         match m {
             0xDB => {
                 let mut i = 0;
@@ -191,6 +202,10 @@ pub fn decode(bytes: &[u8]) -> Result<Image, Error> {
             }
             0xDD => restart = u16::from_be_bytes([seg[0], seg[1]]) as usize,
             0xC0..=0xC2 => {
+                // one frame per picture (T.81 B.2: a non-hierarchical JPEG has one SOF)
+                if !comps.is_empty() {
+                    return Err(Error::Bad("JPEG with two frames"));
+                }
                 if seg[0] != 8 {
                     return Err(Error::Bad("JPEG with other than 8-bit samples"));
                 }
@@ -209,6 +224,16 @@ pub fn decode(bytes: &[u8]) -> Result<Image, Error> {
                 vmax = comps.iter().map(|c| c.v).max().unwrap_or(1);
                 mcux = w.div_ceil(8 * hmax);
                 mcuy = h.div_ceil(8 * vmax);
+                if w * h > crate::MOST_PIXELS {
+                    return Err(Error::Bad("JPEG larger than Phai reads"));
+                }
+                // every block of every component has its DC coefficient coded in some scan, with
+                // a Huffman code of at least one bit (T.81 F.1.2.1, G.1.2.1): a file with fewer
+                // bits than blocks cannot hold the picture its frame claims
+                let blocks: usize = comps.iter().map(|c| (w * c.h).div_ceil(hmax).div_ceil(8) * (h * c.v).div_ceil(vmax).div_ceil(8)).sum();
+                if blocks > (bytes.len() - at) * 8 {
+                    return Err(Error::Bad("JPEG frame larger than its data"));
+                }
                 for c in comps.iter_mut() {
                     c.bw = mcux * c.h;
                     c.bh = mcuy * c.v;
@@ -228,6 +253,11 @@ pub fn decode(bytes: &[u8]) -> Result<Image, Error> {
                 }
                 let p = 1 + ns * 2;
                 let (ss, se, ah, al) = (seg[p] as usize, seg[p + 1] as usize, (seg[p + 2] >> 4) as u32, (seg[p + 2] & 15) as u32);
+                // the spectral selection is within the 64 coefficients (T.81 B.2.3: Ss 0-63,
+                // Se Ss-63; a DC scan is 0-0) and the approximation within 0-13
+                if se > 63 || ss > se || (progressive && ss == 0 && se != 0) || ah > 13 || al > 13 {
+                    return Err(Error::Bad("JPEG scan's coefficients"));
+                }
                 let data_start = at + len;
                 let mut bits = Bits { data: &bytes[data_start..], at: 0, buf: 0, n: 0 };
                 for c in comps.iter_mut() {

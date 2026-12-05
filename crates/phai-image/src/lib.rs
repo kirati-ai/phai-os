@@ -9,6 +9,11 @@
 pub mod jpeg;
 pub mod png;
 
+/// The most pixels a picture may have here (2^27, 134 million: 512 MiB as RGBA; a 200-million
+/// pixel camera's photo is past it). A header asking for more is refused before any memory is
+/// taken, so a small broken file cannot ask for gigabytes (found by phai-fuzz).
+pub const MOST_PIXELS: usize = 1 << 27;
+
 /// A picture: `width` x `height` pixels, R, G, B, A each.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Image {

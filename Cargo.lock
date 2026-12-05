@@ -117,6 +117,39 @@ name = "phai-fs"
 version = "0.1.0"
 
 [[package]]
+name = "phai-fuzz"
+version = "0.1.0"
+dependencies = [
+ "phai-audio",
+ "phai-backup",
+ "phai-crypto",
+ "phai-dhcp",
+ "phai-discover",
+ "phai-font",
+ "phai-fw",
+ "phai-gzip",
+ "phai-http",
+ "phai-icon",
+ "phai-image",
+ "phai-init",
+ "phai-initramfs",
+ "phai-install",
+ "phai-ipc",
+ "phai-json",
+ "phai-ntp",
+ "phai-print",
+ "phai-ssh",
+ "phai-sys",
+ "phai-tar",
+ "phai-tls",
+ "phai-update",
+ "phai-video",
+ "phai-wayland",
+ "phai-win",
+ "phai-xml",
+]
+
+[[package]]
 name = "phai-fw"
 version = "0.1.0"
 
@@ -138,7 +171,7 @@ version = "0.1.0"
 
 [[package]]
 name = "phai-icon"
-version = "0.2.22"
+version = "0.2.23"
 
 [[package]]
 name = "phai-image"
@@ -226,7 +259,7 @@ dependencies = [
 
 [[package]]
 name = "phai-surface"
-version = "0.2.22"
+version = "0.2.23"
 
 [[package]]
 name = "phai-sys"
