@@ -676,8 +676,11 @@ mod desk {
                     .flatten()
                     .filter_map(|e| {
                         let pid = e.file_name().to_string_lossy().parse::<i32>().ok()?;
-                        let (_, u) = account::proc_status(&std::fs::read_to_string(e.path().join("status")).ok()?)?;
-                        (u == a.uid).then_some(pid)
+                        let st = std::fs::read_to_string(e.path().join("status")).ok()?;
+                        let (_, u) = account::proc_status(&st)?;
+                        // one that has ended and waits to be reaped (a zombie) is not running
+                        let ended = st.lines().any(|l| l.starts_with("State:") && l.contains('Z'));
+                        (u == a.uid && !ended).then_some(pid)
                     })
                     .collect()
             };
@@ -693,10 +696,7 @@ mod desk {
                 // SAFETY: kill(2), SIGKILL, on what did not end when asked
                 unsafe { kill(pid, 9) };
             }
-            for c in &mut self.children {
-                let _ = c.try_wait();
-            }
-            self.children.clear();
+            // the ones phai-display started are reaped by its loop, as always (their handles stay)
             self.session_started = false;
             self.menu = None;
             self.set_focus(None);
