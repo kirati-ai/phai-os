@@ -1,0 +1,10 @@
+[package]
+name = "phai-dbus"
+description = "D-Bus messages and a client of the system bus, from the D-Bus Specification (wire format, SASL EXTERNAL); no libdbus"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]

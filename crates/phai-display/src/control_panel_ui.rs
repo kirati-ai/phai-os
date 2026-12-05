@@ -35,6 +35,14 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Label, id: "line5", text: "", bounds: [260, 286, 720, 28], anchor: 7, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "line6", text: "", bounds: [260, 320, 720, 28], anchor: 7, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "line7", text: "", bounds: [260, 354, 720, 28], anchor: 7, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "lbl_wifi", text: "Wi-Fi", bounds: [260, 226, 300, 28], anchor: 3, class: "heading", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Button, id: "wifi_power", text: "ปิด Wi-Fi", bounds: [680, 220, 150, 36], anchor: 6, class: "", image: "power", font_size: 0, bold: false, on_click: "wifi_power" },
+        Control { kind: Kind::Button, id: "wifi_scan", text: "ค้นหาใหม่", bounds: [840, 220, 140, 36], anchor: 6, class: "", image: "search", font_size: 0, bold: false, on_click: "wifi_scan" },
+        Control { kind: Kind::List, id: "wifi", text: "ไม่พบเครือข่าย Wi-Fi", bounds: [260, 264, 720, 296], anchor: 15, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Edit, id: "wifi_pass", text: "รหัสผ่าน Wi-Fi", bounds: [260, 576, 250, 38], anchor: 9, class: "password", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Button, id: "wifi_join", text: "เชื่อมต่อ", bounds: [518, 576, 140, 38], anchor: 9, class: "primary", image: "forward", font_size: 0, bold: false, on_click: "wifi_join" },
+        Control { kind: Kind::Button, id: "wifi_leave", text: "ตัดการเชื่อมต่อ", bounds: [666, 576, 200, 38], anchor: 9, class: "", image: "close", font_size: 0, bold: false, on_click: "wifi_leave" },
+        Control { kind: Kind::Button, id: "wifi_forget", text: "ลืม", bounds: [874, 576, 106, 38], anchor: 9, class: "", image: "delete", font_size: 0, bold: false, on_click: "wifi_forget" },
         Control { kind: Kind::Panel, id: "machine_card", text: "", bounds: [260, 112, 720, 110], anchor: 7, class: "card", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Picture, id: "machine_pic", text: "", bounds: [284, 140, 48, 48], anchor: 3, class: "", image: "disk", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "machine_name", text: "", bounds: [352, 132, 300, 30], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
@@ -113,6 +121,21 @@ pub trait ControlPanelEvents {
     fn page_update(&mut self, sender: &Control) {
         let _ = sender;
     }
+    fn wifi_power(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn wifi_scan(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn wifi_join(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn wifi_leave(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn wifi_forget(&mut self, sender: &Control) {
+        let _ = sender;
+    }
     fn screen_changed(&mut self, sender: &Control) {
         let _ = sender;
     }
@@ -181,6 +204,11 @@ pub fn clicked<E: ControlPanelEvents + ?Sized>(events: &mut E, c: &Control) {
         "page_time" => events.page_time(c),
         "page_windows" => events.page_windows(c),
         "page_update" => events.page_update(c),
+        "wifi_power" => events.wifi_power(c),
+        "wifi_scan" => events.wifi_scan(c),
+        "wifi_join" => events.wifi_join(c),
+        "wifi_leave" => events.wifi_leave(c),
+        "wifi_forget" => events.wifi_forget(c),
         "screen_changed" => events.screen_changed(c),
         "scale_changed" => events.scale_changed(c),
         "sound_softer" => events.sound_softer(c),

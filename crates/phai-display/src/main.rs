@@ -91,6 +91,76 @@ mod desk {
         Lock,
     }
 
+    /// What the Wi-Fi thread is asked to do (iwd over D-Bus, phai-wifi); each ends by looking again.
+    enum WifiJob {
+        Look,
+        Scan,
+        Power(bool),
+        Join(phai_wifi::Net, Option<String>),
+        Leave,
+        Forget(phai_wifi::Net),
+    }
+
+    /// The Wi-Fi thread's answer: what it says of the job (a look says nothing), what is there now.
+    struct WifiAnswer {
+        look: bool,
+        note: String,
+        seen: Result<(Vec<phai_wifi::Station>, Vec<phai_wifi::Net>), String>,
+    }
+
+    /// A Wi-Fi job, on its own thread (joining takes seconds; iwd that hangs never stops the screen).
+    fn wifi_job(job: WifiJob) -> WifiAnswer {
+        use phai_wifi::{error_words, Wifi};
+        let look = matches!(job, WifiJob::Look);
+        let mut w = match Wifi::open() {
+            Ok(w) => w,
+            Err(e) => return WifiAnswer { look, note: String::new(), seen: Err(error_words(&e)) },
+        };
+        let first = |w: &mut Wifi| w.look().ok().and_then(|(st, _)| st.into_iter().next());
+        let said = |r: Result<(), phai_wifi::Error>| r.err().map(|e| error_words(&e)).unwrap_or_default();
+        let note = match job {
+            WifiJob::Look => String::new(),
+            WifiJob::Scan => match first(&mut w) {
+                Some(s) => {
+                    let n = said(w.scan(&s));
+                    // the scan's end: Scanning false again (a few seconds)
+                    for _ in 0..60 {
+                        std::thread::sleep(Duration::from_millis(100));
+                        if first(&mut w).is_none_or(|s| !s.scanning) {
+                            break;
+                        }
+                    }
+                    n
+                }
+                None => String::new(),
+            },
+            WifiJob::Power(on) => match first(&mut w) {
+                Some(s) => said(w.power(&s, on)),
+                None => String::new(),
+            },
+            WifiJob::Join(n, pass) => match w.join(&n, pass.as_deref()) {
+                Ok(()) => {
+                    // the address: Phai's DHCP client on the device's interface (already running
+                    // from the phai-wifi service, it is left as it is)
+                    if let Some(s) = w.look().ok().and_then(|(st, _)| st.into_iter().find(|s| s.path == n.device)) {
+                        let _ = std::process::Command::new("/usr/local/bin/phai-dhcp").args(["start", &s.iface]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
+                    }
+                    format!("เชื่อมต่อกับ {} แล้ว", n.name)
+                }
+                Err(e) => format!("{}: {}", n.name, error_words(&e)),
+            },
+            WifiJob::Leave => match first(&mut w) {
+                Some(s) => said(w.leave(&s)),
+                None => String::new(),
+            },
+            WifiJob::Forget(n) => match w.forget(&n) {
+                Ok(()) => format!("ลืม {} แล้ว", n.name),
+                Err(e) => error_words(&e),
+            },
+        };
+        WifiAnswer { look, note, seen: w.look().map_err(|e| error_words(&e)) }
+    }
+
     /// The right-click menu: where it was opened, its rows (words, icon, can be chosen, what it does).
     struct Ctx {
         at: (i32, i32),
@@ -288,6 +358,13 @@ mod desk {
         volume: Option<(u8, bool)>,
         volume_asked: Instant,
         volume_rx: Option<std::sync::mpsc::Receiver<Option<(u8, bool)>>>,
+        /// Wi-Fi (แผงควบคุม > เครือข่าย): what iwd said last, the thread asking it, what it said of the
+        /// last thing done, when it was asked.
+        wifi_seen: Option<Result<(Vec<phai_wifi::Station>, Vec<phai_wifi::Net>), String>>,
+        wifi_rx: Option<std::sync::mpsc::Receiver<WifiAnswer>>,
+        wifi_note: String,
+        wifi_noted: Instant,
+        wifi_asked: Instant,
         battery: Option<phai_sys::Battery>,
         /// Drives Phai mounted for the person: device, where, what they call it.
         drives: Vec<(String, String, String)>,
@@ -588,6 +665,11 @@ mod desk {
             volume: None,
             volume_asked: Instant::now(),
             volume_rx: None,
+            wifi_seen: None,
+            wifi_rx: None,
+            wifi_note: String::new(),
+            wifi_noted: Instant::now(),
+            wifi_asked: Instant::now(),
             battery: phai_sys::read_battery(),
             drives: vec![],
             drives_seen: vec![],
@@ -723,6 +805,7 @@ mod desk {
             }
             d.sync_windows();
             d.sound_answer();
+            d.wifi_tick();
             d.bounce();
             d.animate();
             d.cursor_tick();
@@ -1370,24 +1453,40 @@ mod desk {
             let mut lines = vec![];
             match page {
                 2 => {
-                    for (d, a) in &addrs {
-                        lines.push(format!("{d}: {a}"));
-                    }
+                    // Wi-Fi first: what was just done, else the device's state and network
+                    lines.push(if !self.wifi_note.is_empty() {
+                        format!("Wi-Fi: {}", self.wifi_note)
+                    } else {
+                        match &self.wifi_seen {
+                            None => "Wi-Fi: กำลังดู…".into(),
+                            Some(Err(_)) if phai_wifi::wireless_ifaces().is_empty() => "เครื่องนี้ไม่มี Wi-Fi".into(),
+                            Some(Err(e)) => format!("Wi-Fi: {e}"),
+                            Some(Ok((st, nets))) => match st.first() {
+                                None => "เครื่องนี้ไม่มี Wi-Fi".into(),
+                                Some(s) => match s.connected.as_ref().and_then(|p| nets.iter().find(|n| &n.path == p)) {
+                                    Some(n) if s.state == "connected" => format!("Wi-Fi: เชื่อมต่อกับ {} แล้ว", n.name),
+                                    Some(n) => format!("Wi-Fi: {} {}", phai_wifi::state_words(&s.state), n.name),
+                                    None => format!("Wi-Fi: {}", phai_wifi::state_words(&s.state)),
+                                },
+                            },
+                        }
+                    });
+                    let here: Vec<String> = addrs.iter().map(|(d, a)| format!("{d} {a}")).collect();
+                    lines.push(if here.is_empty() { "ไม่ได้ต่อเครือข่าย".into() } else { format!("ที่อยู่: {}", here.join(" · ")) });
+                    let mut more = vec![];
                     let gw = read("/proc/net/route").lines().skip(1).find_map(|l| {
                         let f: Vec<&str> = l.split_whitespace().collect();
                         (f.get(1) == Some(&"00000000")).then(|| u32::from_str_radix(f.get(2)?, 16).ok()).flatten()
                     });
                     if let Some(g) = gw {
                         let b = g.to_le_bytes();
-                        lines.push(format!("เราเตอร์: {}.{}.{}.{}", b[0], b[1], b[2], b[3]));
+                        more.push(format!("เราเตอร์: {}.{}.{}.{}", b[0], b[1], b[2], b[3]));
                     }
                     let dns: Vec<String> = read("/etc/resolv.conf").lines().filter_map(|l| l.strip_prefix("nameserver ").map(|s| s.trim().to_string())).collect();
                     if !dns.is_empty() {
-                        lines.push(format!("DNS: {}", dns.join(", ")));
+                        more.push(format!("DNS: {}", dns.join(", ")));
                     }
-                    if lines.is_empty() {
-                        lines.push("ไม่ได้ต่อเครือข่าย".into());
-                    }
+                    lines.push(more.join(" · "));
                 }
                 5 => {
                     let people: Vec<String> = login_people().into_iter().map(|(_, full)| full).collect();
@@ -1454,6 +1553,20 @@ mod desk {
                 scale_chosen: self.settings.scale.is_some(),
                 modes: self.screen.modes().map(|m| phai_drm::sizes(&m)).unwrap_or_default(),
                 programs,
+                wifi_on: match &self.wifi_seen {
+                    Some(Ok((st, _))) => st.first().map(|s| s.powered),
+                    _ => None,
+                },
+                wifi: match &self.wifi_seen {
+                    Some(Ok((_, nets))) => nets
+                        .iter()
+                        .map(|n| {
+                            let icon = if n.connected { "ok" } else if n.kind == "open" { "network" } else { "key" };
+                            (n.path.clone(), n.name.clone(), phai_wifi::net_words(n), icon.to_string())
+                        })
+                        .collect(),
+                    _ => vec![],
+                },
             };
             phai_display::control_panel::refresh(&mut self.cp, &self.cp_view);
         }
@@ -1463,7 +1576,10 @@ mod desk {
             let area = shell::to_surface(r);
             let form = &phai_display::control_panel_ui::FORM;
             self.full = true;
-            if form.click_list(area, &mut self.cp, x, y).is_some() {
+            if let Some((c, _)) = form.click_list(area, &mut self.cp, x, y) {
+                if c.id == "wifi" && self.wifi_chosen().is_some_and(|n| n.kind == "psk" && n.known.is_none() && !n.connected) {
+                    self.cp.focus = Some("wifi_pass".into());
+                }
                 return;
             }
             if form.click_text(&mut shell::Surface { c: &mut self.canvas, look: &mut self.look }, area, &mut self.cp, x, y) {
@@ -1484,6 +1600,10 @@ mod desk {
             let Some((r, _)) = self.wins.iter().find(|w| (w.client, w.toplevel) == (ABOUT, CONTROL_WIN)).and_then(|w| self.content(w)) else { return false };
             if k == phai_surface::EditKey::Enter && self.cp.focus.as_deref() == Some("new_name") {
                 self.cp_do(phai_display::control_panel::Cp::Rename);
+                return true;
+            }
+            if k == phai_surface::EditKey::Enter && self.cp.focus.as_deref() == Some("wifi_pass") {
+                self.cp_do(phai_display::control_panel::Cp::WifiJoin);
                 return true;
             }
             // a combo with the keyboard: a new choice calls its method
@@ -1635,7 +1755,45 @@ mod desk {
         fn cp_do(&mut self, k: phai_display::control_panel::Cp) {
             use phai_display::control_panel::Cp;
             match k {
-                Cp::Page(p) => self.cp_view.page = p,
+                Cp::Page(p) => {
+                    self.cp_view.page = p;
+                    if p == 2 {
+                        self.wifi_note.clear();
+                        self.wifi_ask(WifiJob::Scan);
+                    }
+                }
+                Cp::WifiPower => {
+                    let on = self.cp_view.wifi_on != Some(true);
+                    self.wifi_ask(WifiJob::Power(on));
+                }
+                Cp::WifiScan => self.wifi_ask(WifiJob::Scan),
+                Cp::WifiLeave => self.wifi_ask(WifiJob::Leave),
+                Cp::WifiJoin => {
+                    let Some(n) = self.wifi_chosen() else {
+                        self.toast("เลือกเครือข่ายในรายการก่อน".into());
+                        return;
+                    };
+                    let pass = self.cp.edits.get("wifi_pass").map(|e| e.text.clone()).filter(|p| !p.is_empty());
+                    if n.kind == "8021x" || n.kind == "wep" {
+                        self.toast(format!("{}: {}", n.name, phai_wifi::kind_words(&n.kind)));
+                        return;
+                    }
+                    if n.kind == "psk" && n.known.is_none() && pass.is_none() {
+                        self.toast("ใส่รหัสผ่าน Wi-Fi ก่อน".into());
+                        self.cp.focus = Some("wifi_pass".into());
+                        self.full = true;
+                        return;
+                    }
+                    // the password is not kept on the screen
+                    self.cp.edits.remove("wifi_pass");
+                    self.cp.focus = None;
+                    self.wifi_ask(WifiJob::Join(n, pass));
+                }
+                Cp::WifiForget => match self.wifi_chosen() {
+                    Some(n) if n.known.is_some() => self.wifi_ask(WifiJob::Forget(n)),
+                    Some(n) => self.toast(format!("{} ยังไม่ได้จำไว้", n.name)),
+                    None => self.toast("เลือกเครือข่ายในรายการก่อน".into()),
+                },
                 Cp::Size(w, h) => self.settings_click(Set::Screen(w, h)),
                 Cp::SizeAuto => {
                     self.settings.screen = None;
@@ -1706,6 +1864,75 @@ mod desk {
             }
             self.cp_fill();
             self.full = true;
+        }
+
+        /// The Wi-Fi network chosen in เครือข่าย's list.
+        fn wifi_chosen(&self) -> Option<phai_wifi::Net> {
+            let id = self.cp.chosen("wifi")?.id.clone();
+            match &self.wifi_seen {
+                Some(Ok((_, nets))) => nets.iter().find(|n| n.path == id).cloned(),
+                _ => None,
+            }
+        }
+
+        /// A Wi-Fi job on its thread, one at a time (a look asked meanwhile waits for the next tick).
+        fn wifi_ask(&mut self, job: WifiJob) {
+            if self.wifi_rx.is_some() {
+                if !matches!(job, WifiJob::Look) {
+                    self.toast("กำลังทำอยู่ รอสักครู่".into());
+                }
+                return;
+            }
+            // what it is doing, in words, while it does it
+            match &job {
+                WifiJob::Join(n, _) => self.wifi_note = format!("กำลังเชื่อมต่อกับ {}…", n.name),
+                WifiJob::Scan => self.wifi_note = "กำลังค้นหาเครือข่าย…".into(),
+                WifiJob::Power(true) => self.wifi_note = "กำลังเปิด Wi-Fi…".into(),
+                WifiJob::Power(false) => self.wifi_note = "กำลังปิด Wi-Fi…".into(),
+                WifiJob::Leave => self.wifi_note = "กำลังตัดการเชื่อมต่อ…".into(),
+                _ => {}
+            }
+            self.wifi_asked = Instant::now();
+            let (tx, rx) = std::sync::mpsc::channel();
+            self.wifi_rx = Some(rx);
+            std::thread::spawn(move || {
+                let _ = tx.send(wifi_job(job));
+            });
+            self.wifi_noted = Instant::now();
+            if !self.wifi_note.is_empty() {
+                self.cp_fill();
+                self.full = true;
+            }
+        }
+
+        /// The Wi-Fi thread's answer when it has come; while เครือข่าย shows, iwd asked again every
+        /// 4 s (a network found, the address come).
+        fn wifi_tick(&mut self) {
+            let open = self.cp_view.page == 2 && self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, CONTROL_WIN));
+            if let Some(rx) = &self.wifi_rx {
+                match rx.try_recv() {
+                    Ok(a) => {
+                        self.wifi_rx = None;
+                        if !a.look {
+                            self.wifi_note = a.note;
+                            self.wifi_noted = Instant::now();
+                        } else if self.wifi_noted.elapsed() >= Duration::from_secs(10) {
+                            // what was done is said for a while, then the state speaks again
+                            self.wifi_note.clear();
+                        }
+                        self.wifi_seen = Some(a.seen);
+                        if open {
+                            self.cp_fill();
+                            self.full = true;
+                        }
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => self.wifi_rx = None,
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                }
+            }
+            if open && self.wifi_rx.is_none() && self.wifi_asked.elapsed() >= Duration::from_secs(4) {
+                self.wifi_ask(WifiJob::Look);
+            }
         }
 
         /// A file made for the person (theirs, not root's).

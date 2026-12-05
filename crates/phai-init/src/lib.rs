@@ -315,6 +315,8 @@ pub fn splash_words(step: &str) -> &'static str {
         "fsck" | "root" | "localmount" | "bootmisc" | "seedrng" => "กำลังเตรียมดิสก์",
         "hwclock" | "phai-ntp" | "chronyd" => "กำลังตั้งเวลา",
         "networking" | "phai-dhcp" | "phai-fw" => "กำลังเตรียมเครือข่าย",
+        "iwd" | "phai-wifi" => "กำลังเตรียม Wi-Fi",
+        "dbus" => "กำลังเริ่มบริการ",
         "syslog" | "crond" | "acpid" | "local" => "กำลังเริ่มบริการ",
         "alsa" | "pipewire" | "sound" => "กำลังเตรียมเสียง",
         "phai-display" => "กำลังเปิดหน้าเข้าสู่ระบบ",

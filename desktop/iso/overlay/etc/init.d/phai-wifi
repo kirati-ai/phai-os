@@ -1,0 +1,38 @@
+#!/sbin/openrc-run
+# phai-wifi: each Wi-Fi interface gets Phai's DHCP client (phai-dhcp), which waits for the link
+# and asks for an address whenever iwd has joined a network (phai-wifi, 2026-12-06). iwd itself
+# joins; แผงควบคุม > เครือข่าย (or `phai-wifi join NAME`) picks the network.
+
+name="phai-wifi"
+description="Addresses for Wi-Fi (phai-dhcp on each Wi-Fi interface)"
+
+depend() {
+	need localmount
+	use iwd
+	after iwd networking
+}
+
+wifi_ifaces() {
+	for d in /sys/class/net/*/wireless; do
+		[ -d "$d" ] || continue
+		d=${d%/wireless}
+		echo "${d##*/}"
+	done
+}
+
+start() {
+	ebegin "Starting phai-dhcp on Wi-Fi"
+	for i in $(wifi_ifaces); do
+		# in the background: it waits up to 15 s for an address, and the network may come later
+		( /usr/local/bin/phai-dhcp start "$i" >/dev/null 2>&1 & )
+	done
+	eend 0
+}
+
+stop() {
+	ebegin "Stopping phai-dhcp on Wi-Fi"
+	for i in $(wifi_ifaces); do
+		/usr/local/bin/phai-dhcp stop "$i"
+	done
+	eend 0
+}

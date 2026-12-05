@@ -77,6 +77,10 @@ name = "phai-crypto"
 version = "0.1.0"
 
 [[package]]
+name = "phai-dbus"
+version = "0.1.0"
+
+[[package]]
 name = "phai-dhcp"
 version = "0.1.0"
 
@@ -100,6 +104,7 @@ dependencies = [
  "phai-surface",
  "phai-sys",
  "phai-wayland",
+ "phai-wifi",
 ]
 
 [[package]]
@@ -258,6 +263,7 @@ dependencies = [
  "phai-display",
  "phai-drm",
  "phai-init",
+ "phai-input",
 ]
 
 [[package]]
@@ -324,6 +330,13 @@ name = "phai-wayland"
 version = "0.1.0"
 dependencies = [
  "phai-xml",
+]
+
+[[package]]
+name = "phai-wifi"
+version = "0.1.0"
+dependencies = [
+ "phai-dbus",
 ]
 
 [[package]]

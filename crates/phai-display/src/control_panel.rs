@@ -36,6 +36,13 @@ pub enum Cp {
     Shutdown,
     Logout,
     Defaults,
+    /// Wi-Fi: the device on or off, look again, join the chosen network (with the password typed),
+    /// leave, forget the chosen network.
+    WifiPower,
+    WifiScan,
+    WifiJoin,
+    WifiLeave,
+    WifiForget,
     /// A click spent on a combo (its list opened or closed): nothing more to do.
     Nothing,
 }
@@ -57,7 +64,7 @@ pub const PAGES: [(&str, &str, &str); 9] = [
 const ON_PAGE: [&[&str]; 9] = [
     &["machine_card", "machine_pic", "machine_name", "machine_model", "machine_net", "machine_update", "lbl_often", "go_programs", "go_display", "go_users", "go_power", "defaults"],
     &["lbl_size", "screen", "lbl_scale", "text_scale", "lbl_sound", "softer", "louder", "mute", "lbl_power", "restart", "shutdown", "logout"],
-    &["line0", "line1", "line2", "line3", "line4", "line5", "line6", "line7"],
+    &["line0", "line1", "line2", "lbl_wifi", "wifi_power", "wifi_scan", "wifi", "wifi_pass", "wifi_join", "wifi_leave", "wifi_forget"],
     &["lbl_win", "fade", "pour"],
     &["apps", "install_new", "uninstall", "new_name", "rename"],
     &["line0", "line1", "open_users"],
@@ -94,6 +101,10 @@ pub struct View {
     pub modes: Vec<(u16, u16)>,
     /// The programs: an id (a command or a Windows program's id), the name, a second line, an icon.
     pub programs: Vec<(String, String, String, String)>,
+    /// Wi-Fi: None when the machine has no Wi-Fi device (its controls hidden), else whether it is on.
+    pub wifi_on: Option<bool>,
+    /// The networks in range: an id (iwd's path), the name, a second line, an icon.
+    pub wifi: Vec<(String, String, String, String)>,
 }
 
 /// A chosen option's words, marked (until Studio's forms draw a chosen capsule: docs/requests.md).
@@ -146,11 +157,29 @@ pub fn refresh(l: &mut Live, v: &View) {
         None => "เสียง (ไม่มีลำโพง)".into(),
     };
     l.set_text("lbl_sound", &sound);
-    // the programs, the chosen one kept by its id
-    let was = l.chosen("apps").map(|r| r.id.clone());
-    let list = l.lists.entry("apps".into()).or_default();
-    list.rows = v.programs.iter().map(|(id, name, more, icon)| Row::new(id, name).more(more).icon(icon)).collect();
-    list.chosen = was.and_then(|w| list.rows.iter().position(|r| r.id == w));
+    // the programs and the Wi-Fi networks, the chosen one kept by its id
+    for (id, rows) in [("apps", &v.programs), ("wifi", &v.wifi)] {
+        let was = l.chosen(id).map(|r| r.id.clone());
+        let list = l.lists.entry(id.into()).or_default();
+        list.rows = rows.iter().map(|(id, name, more, icon)| Row::new(id, name).more(more).icon(icon)).collect();
+        list.chosen = was.and_then(|w| list.rows.iter().position(|r| r.id == w));
+    }
+    match v.wifi_on {
+        // no Wi-Fi device: line0 says so, nothing of Wi-Fi to press
+        None => {
+            for id in ["lbl_wifi", "wifi_power", "wifi_scan", "wifi", "wifi_pass", "wifi_join", "wifi_leave", "wifi_forget"] {
+                l.hidden.insert(id.to_string());
+            }
+        }
+        Some(on) => {
+            l.set_text("wifi_power", if on { "ปิด Wi-Fi" } else { "เปิด Wi-Fi" });
+            if !on {
+                for id in ["wifi_scan", "wifi", "wifi_pass", "wifi_join", "wifi_leave", "wifi_forget"] {
+                    l.hidden.insert(id.to_string());
+                }
+            }
+        }
+    }
 }
 
 /// The page a search finds: the first whose name or words hold what was typed.
@@ -248,6 +277,21 @@ impl ControlPanelEvents for Asked {
     fn defaults(&mut self, _: &Control) {
         self.0 = Some(Cp::Defaults);
     }
+    fn wifi_power(&mut self, _: &Control) {
+        self.0 = Some(Cp::WifiPower);
+    }
+    fn wifi_scan(&mut self, _: &Control) {
+        self.0 = Some(Cp::WifiScan);
+    }
+    fn wifi_join(&mut self, _: &Control) {
+        self.0 = Some(Cp::WifiJoin);
+    }
+    fn wifi_leave(&mut self, _: &Control) {
+        self.0 = Some(Cp::WifiLeave);
+    }
+    fn wifi_forget(&mut self, _: &Control) {
+        self.0 = Some(Cp::WifiForget);
+    }
 }
 
 /// What a click at (x, y) on a button asks for, the form filling `r`.
@@ -314,5 +358,34 @@ mod tests {
         refresh(&mut l, &v);
         assert_eq!(l.lists.get("apps").map(|x| x.rows.len()), Some(1));
         assert_eq!((search("เกษมณี"), search("ถอน"), search("จอ"), search("")), (Some(6), Some(4), Some(1), None));
+    }
+
+    /// เครือข่าย: the Wi-Fi networks in a list, the password box with its eye, the buttons; none of
+    /// it on a machine without Wi-Fi, only the power button while Wi-Fi is off.
+    #[test]
+    fn the_wifi_page() {
+        let r = Rect::new(50, 40, 1000, 640);
+        let mut l = Live::default();
+        let nets = vec![("/n/1".to_string(), "office".to_string(), "เชื่อมต่อแล้ว · สัญญาณดี".to_string(), "ok".to_string()), ("/n/2".into(), "บ้านไผ่".into(), "สัญญาณดีมาก · มีรหัสผ่าน".into(), "key".into())];
+        refresh(&mut l, &View { page: 2, wifi_on: Some(true), wifi: nets.clone(), ..View::default() });
+        for id in ["wifi", "wifi_pass", "wifi_join", "wifi_scan", "wifi_power"] {
+            assert!(!l.hidden.contains(id), "{id}");
+        }
+        assert!(l.hidden.contains("line3") && l.hidden.contains("apps"));
+        assert_eq!(FORM.get("wifi_pass").map(|c| c.class), Some("password"), "dots and the eye");
+        assert_eq!(l.lists["wifi"].rows.len(), 2);
+        // a row chosen stays chosen when the list is read again
+        l.lists.get_mut("wifi").unwrap().chosen = Some(1);
+        refresh(&mut l, &View { page: 2, wifi_on: Some(true), wifi: nets.into_iter().rev().collect(), ..View::default() });
+        assert_eq!(l.chosen("wifi").map(|r| r.id.as_str()), Some("/n/2"));
+        for (id, cp) in [("wifi_join", Cp::WifiJoin), ("wifi_scan", Cp::WifiScan), ("wifi_leave", Cp::WifiLeave), ("wifi_forget", Cp::WifiForget), ("wifi_power", Cp::WifiPower)] {
+            let b = FORM.rect(r, id).unwrap();
+            assert_eq!(click(r, &mut l, b.x + 5, b.y + 5), Some(cp), "{id}");
+        }
+        refresh(&mut l, &View { page: 2, wifi_on: Some(false), ..View::default() });
+        assert!(l.hidden.contains("wifi") && !l.hidden.contains("wifi_power"));
+        assert_eq!(l.text.get("wifi_power").map(String::as_str), Some("เปิด Wi-Fi"));
+        refresh(&mut l, &View { page: 2, wifi_on: None, ..View::default() });
+        assert!(l.hidden.contains("wifi_power") && l.hidden.contains("wifi"));
     }
 }

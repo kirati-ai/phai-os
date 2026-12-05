@@ -37,7 +37,7 @@ trap cleanup EXIT
 cp -R "$PHAI_SRC"/overlay/. "$tmp"/
 find "$tmp" -type d -exec chmod 0755 {} +
 find "$tmp" -type f -exec chmod 0644 {} +
-chmod 0755 "$tmp"/usr/local/bin/* "$tmp"/etc/init.d/phai-display "$tmp"/etc/init.d/phai-ntp "$tmp"/usr/libexec/ifupdown-ng/phai-dhcp
+chmod 0755 "$tmp"/usr/local/bin/* "$tmp"/etc/init.d/phai-display "$tmp"/etc/init.d/phai-ntp "$tmp"/etc/init.d/phai-wifi "$tmp"/usr/libexec/ifupdown-ng/phai-dhcp
 chown -R root:root "$tmp"
 
 # Phai's look for programs (GTK colours, the terminal's) lives in /etc/skel: every new person's
@@ -81,10 +81,13 @@ makefile root:root 0644 "$tmp"/etc/apk/world <<EOF
 alpine-base
 chrony
 dbus
+dbus-openrc
 dhcpcd
 font-noto
 font-noto-thai
 ifupdown-ng
+iwd
+iwd-openrc
 tzdata
 EOF
 
@@ -139,6 +142,10 @@ rc_add syslog boot
 rc_add networking boot
 
 rc_add acpid default
+# Wi-Fi: the system bus, iwd on it, and phai-wifi giving each Wi-Fi interface phai-dhcp
+rc_add dbus default
+rc_add iwd default
+rc_add phai-wifi default
 rc_add phai-ntp default  # Phai's clock (ร1); chrony stays on the CD one release as the way back
 rc_add phai-display default
 

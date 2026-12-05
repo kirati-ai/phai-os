@@ -179,12 +179,32 @@ fn main() {
             scene.pointer = (1220, 160);
         }
     }
-    // `control`: แผงควบคุม's System page; `control-open`: its text-size combo open (Studio's combo)
+    // `control`: แผงควบคุม's System page; `control-open`: its text-size combo open (Studio's combo);
+    // `control-wifi`: its network page with Wi-Fi networks, one chosen, a password typed
     let mut cp = phai_surface::Live::default();
-    if a.iter().any(|v| v == "control" || v == "control-open") {
+    if a.iter().any(|v| v == "control" || v == "control-open" || v == "control-wifi") {
         let form = &phai_display::control_panel_ui::FORM;
         let (ww, wh) = (form.size[0], form.size[1]);
-        let v = phai_display::control_panel::View { page: 1, person: "ไผ่ทดสอบ".into(), size: (w as u16, h as u16), auto: true, modes: vec![(w as u16, h as u16), (1920, 1200), (1920, 1080), (1600, 900), (1280, 800), (1024, 768), (800, 600)], scale: (sc * 100.0).round() as u16, volume: Some((40, false)), ..Default::default() };
+        let mut v = phai_display::control_panel::View { page: 1, person: "ไผ่ทดสอบ".into(), size: (w as u16, h as u16), auto: true, modes: vec![(w as u16, h as u16), (1920, 1200), (1920, 1080), (1600, 900), (1280, 800), (1024, 768), (800, 600)], scale: (sc * 100.0).round() as u16, volume: Some((40, false)), ..Default::default() };
+        if a.iter().any(|v| v == "control-wifi") {
+            use phai_wifi::{net_words, Net};
+            let nets = [("office", "psk", Some(-58), true, true), ("บ้านไผ่ 5G", "psk", Some(-49), false, false), ("ร้านกาแฟริมทาง", "open", Some(-72), false, false), ("Monrak-Guest", "psk", Some(-81), false, true), ("HR-Corp", "8021x", Some(-66), false, false)];
+            v.page = 2;
+            v.wifi_on = Some(true);
+            v.wifi = nets
+                .iter()
+                .enumerate()
+                .map(|(i, &(name, kind, dbm, connected, known))| {
+                    let n = Net { path: format!("/n/{i}"), name: name.into(), kind: kind.into(), connected, known: known.then(|| "/k".into()), device: "/d".into(), dbm };
+                    (n.path.clone(), n.name.clone(), net_words(&n), (if connected { "ok" } else if kind == "open" { "network" } else { "key" }).to_string())
+                })
+                .collect();
+            v.lines = vec!["Wi-Fi: เชื่อมต่อกับ office แล้ว".into(), "ที่อยู่: wlan0 192.168.1.37/24".into(), "เราเตอร์: 192.168.1.1 · DNS: 192.168.1.1".into()];
+            phai_display::control_panel::refresh(&mut cp, &v);
+            cp.lists.get_mut("wifi").unwrap().chosen = Some(1);
+            cp.edits.entry("wifi_pass".into()).or_default().text = "ไผ่12345".into();
+            cp.focus = Some("wifi_pass".into());
+        }
         phai_display::control_panel::refresh(&mut cp, &v);
         let rect = Rect::new((lw - ww) / 2, (lh - wh + 28) / 2, ww, wh);
         if a.iter().any(|v| v == "control-open") {

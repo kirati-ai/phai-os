@@ -1,0 +1,90 @@
+//! `phai-wifi`: Wi-Fi from the console (English, as Phai's console text is; แผงควบคุม > เครือข่าย
+//! is the page people use).
+//!
+//!   phai-wifi status        each device: its state and network
+//!   phai-wifi list          the networks in range, strongest first
+//!   phai-wifi scan          look again, then list
+//!   phai-wifi join NAME     join; the password, when one is needed, is read from the first line
+//!                           of standard input (never an argument: ps shows those)
+//!   phai-wifi leave         leave the network
+//!   phai-wifi forget NAME   forget a network's password
+//!   phai-wifi on | off      the device on or off
+
+use std::process::ExitCode;
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match run(&args) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("phai-wifi: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn run(_: &[String]) -> Result<(), String> {
+    Err("phai-wifi runs on Linux".into())
+}
+
+#[cfg(unix)]
+fn run(args: &[String]) -> Result<(), String> {
+    use phai_wifi::{Net, Station, Wifi};
+    let mut w = Wifi::open().map_err(|e| e.to_string())?;
+    let (st, nets) = w.look().map_err(|e| e.to_string())?;
+    let first = || st.first().cloned().ok_or_else(|| "no Wi-Fi device".to_string());
+    let find = |name: &str| -> Result<Net, String> { nets.iter().find(|n| n.name == name).cloned().ok_or_else(|| format!("{name}: not in range (phai-wifi scan)")) };
+    let list = |nets: &[Net]| {
+        for n in nets {
+            println!("{} {:>4} {:<6} {}{}", if n.connected { "*" } else { " " }, n.dbm.map(|d| d.to_string()).unwrap_or_default(), n.kind, n.name, if n.known.is_some() { "  (known)" } else { "" });
+        }
+    };
+    let status = |st: &[Station]| {
+        for s in st {
+            let on = st.iter().find(|x| x.path == s.path).and_then(|x| x.connected.clone()).and_then(|p| nets.iter().find(|n| n.path == p)).map(|n| format!(" {}", n.name)).unwrap_or_default();
+            println!("{}: {}{}{}", s.iface, s.state, on, if s.scanning { " (scanning)" } else { "" });
+        }
+    };
+    match args.first().map(String::as_str) {
+        Some("status") | None => {
+            if st.is_empty() {
+                println!("no Wi-Fi device");
+            }
+            status(&st);
+        }
+        Some("list") => list(&nets),
+        Some("scan") => {
+            let s = first()?;
+            w.scan(&s).map_err(|e| e.to_string())?;
+            // a scan takes a few seconds; its end is Scanning going false
+            for _ in 0..100 {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                let (st2, _) = w.look().map_err(|e| e.to_string())?;
+                if st2.iter().all(|x| !x.scanning) {
+                    break;
+                }
+            }
+            let (_, nets) = w.look().map_err(|e| e.to_string())?;
+            list(&nets);
+        }
+        Some("join") => {
+            let n = find(args.get(1).ok_or("join NAME")?)?;
+            let pass = if n.kind == "psk" {
+                let mut line = String::new();
+                std::io::stdin().read_line(&mut line).map_err(|e| e.to_string())?;
+                let p = line.trim_end_matches(['\r', '\n']).to_string();
+                (!p.is_empty()).then_some(p)
+            } else {
+                None
+            };
+            w.join(&n, pass.as_deref()).map_err(|e| e.to_string())?;
+            println!("joined {}", n.name);
+        }
+        Some("leave") => w.leave(&first()?).map_err(|e| e.to_string())?,
+        Some("forget") => w.forget(&find(args.get(1).ok_or("forget NAME")?)?).map_err(|e| e.to_string())?,
+        Some(on @ ("on" | "off")) => w.power(&first()?, on == "on").map_err(|e| e.to_string())?,
+        Some(x) => return Err(format!("{x}? usage: phai-wifi status | list | scan | join NAME | leave | forget NAME | on | off")),
+    }
+    Ok(())
+}

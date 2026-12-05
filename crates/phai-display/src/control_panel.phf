@@ -189,6 +189,76 @@ text = ""
 bounds = [260, 354, 720, 28]
 anchor = "left top right"
 
+# เครือข่าย: Wi-Fi (the owner's laptop has no network socket; 2026-12-06). line0-2 say what the
+# machine is on; the networks in range below, strongest first; a password box with its eye.
+[[control]]
+kind = "label"
+id = "lbl_wifi"
+text = "Wi-Fi"
+class = "heading"
+bounds = [260, 226, 300, 28]
+
+[[control]]
+kind = "button"
+id = "wifi_power"
+text = "ปิด Wi-Fi"
+image = "power"
+bounds = [680, 220, 150, 36]
+anchor = "right top"
+on_click = "wifi_power"
+
+[[control]]
+kind = "button"
+id = "wifi_scan"
+text = "ค้นหาใหม่"
+image = "search"
+bounds = [840, 220, 140, 36]
+anchor = "right top"
+on_click = "wifi_scan"
+
+[[control]]
+kind = "list"
+id = "wifi"
+text = "ไม่พบเครือข่าย Wi-Fi"
+bounds = [260, 264, 720, 296]
+anchor = "all"
+
+[[control]]
+kind = "edit"
+id = "wifi_pass"
+text = "รหัสผ่าน Wi-Fi"
+class = "password"
+bounds = [260, 576, 250, 38]
+anchor = "left bottom"
+
+[[control]]
+kind = "button"
+id = "wifi_join"
+text = "เชื่อมต่อ"
+class = "primary"
+image = "forward"
+bounds = [518, 576, 140, 38]
+anchor = "left bottom"
+on_click = "wifi_join"
+
+[[control]]
+kind = "button"
+id = "wifi_leave"
+text = "ตัดการเชื่อมต่อ"
+image = "close"
+bounds = [666, 576, 200, 38]
+anchor = "left bottom"
+on_click = "wifi_leave"
+
+[[control]]
+kind = "button"
+id = "wifi_forget"
+text = "ลืม"
+image = "delete"
+bounds = [874, 576, 106, 38]
+anchor = "left bottom"
+on_click = "wifi_forget"
+
 [[control]]
 kind = "panel"
 id = "machine_card"

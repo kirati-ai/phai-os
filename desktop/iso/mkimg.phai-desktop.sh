@@ -40,6 +40,9 @@ profile_phai_desktop() {
 
 	# The network and the right time
 	apks="$apks dhcpcd ifupdown-ng chrony tzdata"
+	# Wi-Fi (the owner's laptop has no network socket; 2026-12-06 "Yes, download iwd"): iwd joins
+	# the network, asked over the system bus by phai-wifi; phai-dhcp gives the address
+	apks="$apks iwd iwd-openrc dbus-openrc"
 	# What installing to a hard disk offline needs (phai-install, the installer window)
 	apks="$apks linux-lts linux-firmware-none mkinitfs grub grub-efi grub-bios efibootmgr dosfstools e2fsprogs"
 	# Programs to show in windows until Phai's own come from Phai Studio (temporary: Alpine's C
