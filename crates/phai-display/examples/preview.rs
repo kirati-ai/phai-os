@@ -128,7 +128,13 @@ fn main() {
         scene.volume = None;
         scene.drives = 0;
     }
-    let login = phai_display::shell::Login { who: "รุ่ง กิตติคุณ".into(), password: "ไผ่ไผ่".into(), note: String::new(), locked: a.iter().any(|v| v == "lock") };
+    let mut login = phai_display::shell::Login { who: "รุ่ง กิตติคุณ".into(), password: "ไผ่ไผ่".into(), note: String::new(), locked: a.iter().any(|v| v == "lock"), ..Default::default() };
+    // `people`: three on the machine, the second chosen (the page to choose who logs in)
+    if a.iter().any(|v| v == "people") {
+        login = phai_display::shell::Login::of(vec![("rung".into(), "รุ่ง กิตติคุณ".into()), ("noi".into(), "น้อย".into()), ("somchai".into(), "Somchai Jaidee".into())], "noi");
+        login.password = "ไผ่".into();
+        scene.login = Some(&login);
+    }
     if a.iter().any(|v| v == "login" || v == "lock") {
         scene.login = Some(&login);
     }

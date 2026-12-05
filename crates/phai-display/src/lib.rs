@@ -231,3 +231,4 @@ mod file_icon_tests {
         assert!(super::file_icon("/nowhere/icon.png", 20).is_none());
     }
 }
+

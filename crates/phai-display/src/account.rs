@@ -68,6 +68,21 @@ pub fn find(passwd: &str, group: &str, name: &str) -> Option<Account> {
     Some(Account { name: name.into(), full_name: if full.is_empty() { name.into() } else { full.into() }, uid, gid, home: f[5].into(), groups })
 }
 
+/// The people who can log in on this desktop, from /etc/passwd's text (passwd(5)): accounts
+/// with a uid from 1000 (the first one adduser gives) below 60000 (nobody's range), a shell that
+/// is not nologin or false; in the file's order (the first made first).
+pub fn people(passwd: &str, group: &str) -> Vec<Account> {
+    passwd
+        .lines()
+        .filter_map(|l| {
+            let f: Vec<&str> = l.split(':').collect();
+            let uid: u32 = f.get(2)?.parse().ok()?;
+            let shell = *f.get(6)?;
+            ((1000..60000).contains(&uid) && !shell.ends_with("nologin") && !shell.ends_with("false")).then(|| find(passwd, group, f[0]))?
+        })
+        .collect()
+}
+
 /// `name`'s password hash from the text of /etc/shadow (shadow(5): name:hash:...); None when there
 /// is no such line or the account has no password that can log in ("!", "*", empty).
 pub fn shadow_hash<'a>(shadow: &'a str, name: &str) -> Option<&'a str> {
@@ -94,6 +109,13 @@ pub fn proc_status(text: &str) -> Option<(String, u32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_people_who_can_log_in() {
+        let passwd = format!("{PASSWD}nobody:x:65534:65534:nobody:/:/sbin/nologin\nsshd:x:22:22:sshd:/dev/null:/sbin/nologin\nftp:x:1500:1500::/srv:/bin/false\nnoi:x:1002:1002:น้อย:/home/noi:/bin/sh\n");
+        let p = people(&passwd, GROUP);
+        assert_eq!(p.iter().map(|a| (a.name.as_str(), a.full_name.as_str())).collect::<Vec<_>>(), [("rung", "รุ่ง กิตติคุณ"), ("phai", "phai"), ("noi", "น้อย")]);
+    }
 
     const PASSWD: &str = "root:x:0:0:root:/root:/bin/sh\nbin:x:1:1:bin:/bin:/sbin/nologin\nrung:x:1000:1000:รุ่ง กิตติคุณ:/home/rung:/bin/sh\nphai:x:1001:1001::/home/phai:/bin/sh\n";
     const GROUP: &str = "root:x:0:root\nwheel:x:10:root,rung\naudio:x:18:rung\nvideo:x:27:rung,phai\nrung:x:1000:\nphai:x:1001:\n";

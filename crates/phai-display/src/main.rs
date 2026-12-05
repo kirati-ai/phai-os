@@ -310,6 +310,15 @@ mod desk {
         read(account::LIVE_USER)
     }
 
+    /// The people the login page offers: everyone who can log in here and has a password
+    /// (account::people), as (login name, the name people read).
+    fn login_people() -> Vec<(String, String)> {
+        let passwd = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
+        let group = std::fs::read_to_string("/etc/group").unwrap_or_default();
+        let shadow = std::fs::read_to_string("/etc/shadow").unwrap_or_default();
+        account::people(&passwd, &group).into_iter().filter(|a| account::shadow_hash(&shadow, &a.name).is_some()).map(|a| (a.name, a.full_name)).collect()
+    }
+
     /// A Windows program marked executable runs through `phai` (binfmt_misc, MZ), as a double-click
     /// opens one; registered once a boot, where the kernel has binfmt_misc.
     fn windows_programs() {
@@ -477,7 +486,11 @@ mod desk {
                 // CD's person has none
                 let shadow = std::fs::read_to_string("/etc/shadow").unwrap_or_default();
                 if !live && account::shadow_hash(&shadow, &a.name).is_some() {
-                    d.login = Some(shell::Login { who: a.full_name.clone(), ..Default::default() });
+                    let mut people = login_people();
+                    if !people.iter().any(|p| p.0 == a.name) {
+                        people.insert(0, (a.name.clone(), a.full_name.clone()));
+                    }
+                    d.login = Some(shell::Login::of(people, &a.name));
                     eprintln!("phai-display: the login page");
                 } else {
                     d.start_session();
@@ -649,6 +662,54 @@ mod desk {
             self.full = true;
         }
 
+        /// ออกจากระบบ: every program of the person ends (asked, then made to after 3 s), and the
+        /// login page comes back with everyone on it, so another person can log in.
+        fn logout(&mut self) {
+            if self.login.is_some() || self.live {
+                return;
+            }
+            let Some(a) = self.person.clone() else { return };
+            let mine = || -> Vec<i32> {
+                std::fs::read_dir("/proc")
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .filter_map(|e| {
+                        let pid = e.file_name().to_string_lossy().parse::<i32>().ok()?;
+                        let (_, u) = account::proc_status(&std::fs::read_to_string(e.path().join("status")).ok()?)?;
+                        (u == a.uid).then_some(pid)
+                    })
+                    .collect()
+            };
+            for pid in mine() {
+                // SAFETY: kill(2), SIGTERM, on a program of the person logging out
+                unsafe { kill(pid, 15) };
+            }
+            let t0 = Instant::now();
+            while !mine().is_empty() && t0.elapsed() < Duration::from_secs(3) {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            for pid in mine() {
+                // SAFETY: kill(2), SIGKILL, on what did not end when asked
+                unsafe { kill(pid, 9) };
+            }
+            for c in &mut self.children {
+                let _ = c.try_wait();
+            }
+            self.children.clear();
+            self.session_started = false;
+            self.menu = None;
+            self.set_focus(None);
+            self.focus_before_lock = None;
+            let mut people = login_people();
+            if !people.iter().any(|p| p.0 == a.name) {
+                people.insert(0, (a.name.clone(), a.full_name.clone()));
+            }
+            self.login = Some(shell::Login::of(people, &a.name));
+            eprintln!("phai-display: {} logged out", a.name);
+            self.full = true;
+        }
+
         /// Typing on the login page: Thai or English (Grave switches), Enter checks.
         fn login_key(&mut self, press: Option<Press>) {
             let Some(l) = self.login.as_mut() else { return };
@@ -663,6 +724,12 @@ mod desk {
                     l.password.truncate(cut);
                 }
                 Some(Press::Key(phai_input::KEY_ESC)) => l.password.clear(),
+                // ← → choose who logs in (the password has no caret to move)
+                Some(Press::Key(k @ (phai_input::KEY_LEFT | phai_input::KEY_RIGHT))) if l.choosing() => {
+                    let n = l.people.len();
+                    let i = if k == phai_input::KEY_LEFT { (l.chosen + n - 1) % n } else { (l.chosen + 1) % n };
+                    l.choose(i);
+                }
                 Some(Press::Key(phai_input::KEY_ENTER)) => self.login_try(),
                 _ => {}
             }
@@ -670,7 +737,22 @@ mod desk {
         }
 
         fn login_try(&mut self) {
-            let Some(a) = self.person.clone() else { return };
+            // the one chosen on the page; the person of the locked session on the lock screen
+            let chosen = self.login.as_ref().filter(|l| l.choosing()).and_then(|l| l.chosen_name()).map(str::to_string);
+            let a = match chosen {
+                Some(name) => {
+                    let passwd = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
+                    let group = std::fs::read_to_string("/etc/group").unwrap_or_default();
+                    match account::find(&passwd, &group, &name) {
+                        Some(a) => a,
+                        None => return,
+                    }
+                }
+                None => match self.person.clone() {
+                    Some(a) => a,
+                    None => return,
+                },
+            };
             if Instant::now() < self.sudo_after {
                 if let Some(l) = self.login.as_mut() {
                     l.note = "รอสักครู่ แล้วลองใหม่".into();
@@ -691,6 +773,15 @@ mod desk {
             }
             self.sudo_fails = 0;
             self.login = None;
+            // another person than the last: their runtime folder and the screen's socket are
+            // theirs now, and they are the one the next start offers first
+            if self.person.as_ref().map(|p| p.uid) != Some(a.uid) {
+                let sock = format!("{}/wayland-0", self.runtime);
+                prepare_runtime(&a, &self.runtime, &sock);
+                let _ = std::fs::write(account::DESKTOP_USER, format!("{}\n", a.name));
+                eprintln!("phai-display: programs run as {} ({})", a.name, a.uid);
+                self.person = Some(a);
+            }
             eprintln!("phai-display: logged in");
             if !self.session_started {
                 self.session_started = true;
@@ -827,6 +918,10 @@ mod desk {
             }
             if cmd == "lock" {
                 self.lock();
+                return;
+            }
+            if cmd == "logout" {
+                self.logout();
                 return;
             }
             if self.login.is_some() {
@@ -2260,8 +2355,17 @@ mod desk {
         }
 
         fn button(&mut self, code: u16, pressed: bool) {
-            if self.login.is_some() {
-                // nothing under the login page may be clicked
+            let (sw, sh) = (self.w(), self.h());
+            if let Some(l) = self.login.as_mut() {
+                // nothing under the login page may be clicked; a person on it is chosen
+                if pressed && l.choosing() {
+                    let (x, y) = (self.ptr.0 as i32, self.ptr.1 as i32);
+                    let rows = shell::login_people(sw, sh, l.people.len());
+                    if let Some(i) = rows.iter().position(|r| r.contains(x, y)) {
+                        l.choose(i);
+                        self.full = true;
+                    }
+                }
                 return;
             }
             let (x, y) = (self.ptr.0 as i32, self.ptr.1 as i32);

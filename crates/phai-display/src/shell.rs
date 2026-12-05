@@ -146,7 +146,7 @@ pub fn dock_apps() -> usize {
     }
 }
 
-pub const APPS: [App; 24] = [
+pub const APPS: [App; 25] = [
     App { th: "เว็บ", en: "Firefox", cmd: "firefox", icon: "web" },
     App { th: "เมล", en: "Thunderbird", cmd: "thunderbird", icon: "mail" },
     App { th: "ไฟล์", en: "Files", cmd: "thunar", icon: "files" },
@@ -173,6 +173,8 @@ pub const APPS: [App; 24] = [
     App { th: "จับภาพจอ", en: "Screenshot (Print Screen)", cmd: "screenshot", icon: "photos" },
     App { th: "คู่มือ", en: "Guide", cmd: "phai-help", icon: "help" },
     App { th: "ศูนย์โปรแกรม", en: "Programs and updates", cmd: "phai-center", icon: "install" },
+    // last, so no program's place in the list moves
+    App { th: "ออกจากระบบ", en: "Log out", cmd: "logout", icon: "user" },
 ];
 
 /// Which of APPS a command line is (by its `cmd`).
@@ -524,7 +526,52 @@ pub struct Login {
     pub note: String,
     /// true: the screen was locked (not the first login of this boot).
     pub locked: bool,
+    /// Everyone who can log in on this machine: (login name, the name people read). With more
+    /// than one, the page shows them all under the card; `who` is the one chosen.
+    pub people: Vec<(String, String)>,
+    pub chosen: usize,
 }
+
+impl Login {
+    /// The login page for these people, the one named `first` chosen (the last to log in).
+    pub fn of(people: Vec<(String, String)>, first: &str) -> Login {
+        let chosen = people.iter().position(|(n, _)| n == first).unwrap_or(0);
+        let who = people.get(chosen).map(|p| p.1.clone()).unwrap_or_default();
+        Login { who, people, chosen, ..Default::default() }
+    }
+
+    /// Another person chosen: what was typed is forgotten.
+    pub fn choose(&mut self, i: usize) {
+        if let Some(p) = self.people.get(i) {
+            self.chosen = i;
+            self.who = p.1.clone();
+            self.password.clear();
+            self.note.clear();
+        }
+    }
+
+    /// The login name of the one chosen.
+    pub fn chosen_name(&self) -> Option<&str> {
+        self.people.get(self.chosen).map(|p| p.0.as_str())
+    }
+
+    /// Whether the page shows the people to choose from (not on the lock screen: the one who
+    /// locked it comes back).
+    pub fn choosing(&self) -> bool {
+        self.people.len() > 1 && !self.locked
+    }
+}
+
+/// Where each person is on the login page: a row under the card, in the middle.
+pub fn login_people(w: i32, h: i32, n: usize) -> Vec<Rect> {
+    let (card, _) = login_card(w, h);
+    let (pw, gap) = (112, 12);
+    let n = n.min(((w - 40) / (pw + gap)).max(1) as usize) as i32;
+    let x0 = (w - (n * pw + (n - 1) * gap)) / 2;
+    (0..n).map(|i| Rect::new(x0 + i * (pw + gap), card.bottom() + 22, pw, 104)).collect()
+}
+
+
 
 /// Where the login card is on a `w` x `h` screen, and its password field.
 pub fn login_card(w: i32, h: i32) -> (Rect, Rect) {
@@ -565,9 +612,34 @@ fn draw_login(c: &mut Canvas, look: &mut Look, w: i32, h: i32, l: &Login, when: 
     c.fill(Rect::new(field.x + 16 + n * 12, field.y + 9, 2, 19), rgba(52, 211, 153, 255));
     // the language being typed, inside the field on the right
     lang_mark(c, look, field.right() - 30, field.y + 10, thai, false);
-    let (note, col) = if l.note.is_empty() { ("กด Enter เพื่อเข้าใช้ · ~ สลับไทย/อังกฤษ".to_string(), (110, 160, 135)) } else { (l.note.clone(), (250, 170, 160)) };
+    let hint = if l.choosing() { "กด Enter เพื่อเข้าใช้ · ลูกศรซ้ายขวาเลือกคน · ~ สลับไทย/อังกฤษ" } else { "กด Enter เพื่อเข้าใช้ · ~ สลับไทย/อังกฤษ" };
+    let (note, col) = if l.note.is_empty() { (hint.to_string(), (110, 160, 135)) } else { (l.note.clone(), (250, 170, 160)) };
     let ow = look.width(&note, 13.0, false) as i32;
     text(c, look, &note, 13.0, card.x + (card.w - ow) / 2, field.bottom() + 30, col, false);
+    if !l.choosing() {
+        return;
+    }
+    // everyone who can log in: a round picture, the name under it (not a first letter: Phai's Thai
+    // face is loopless, and ร or น alone reads as a Latin s or u)
+    for (i, r) in login_people(w, h, l.people.len()).into_iter().enumerate() {
+        let on = i == l.chosen;
+        if on {
+            c.round(r, 16.0, |_, _, d| if d > -1.4 { rgba(52, 211, 153, 200) } else { rgba(52, 211, 153, 46) });
+        }
+        let disc = Rect::new(r.x + (r.w - 52) / 2, r.y + 10, 52, 52);
+        c.round(disc, 26.0, |_, _, d| if d > -1.4 { rgba(150, 255, 200, 120) } else if on { rgba(16, 120, 80, 235) } else { rgba(10, 60, 40, 200) });
+        icon(c, look, "user", disc.x + 14, disc.y + 14, if on { TEXT } else { (170, 230, 200) });
+        let name = &l.people[i].1;
+        let mut shown = name.clone();
+        while look.width(&shown, 13.0, false) as i32 > r.w - 8 && shown.chars().count() > 2 {
+            shown.pop();
+        }
+        if shown != *name {
+            shown.push('…');
+        }
+        let nw = look.width(&shown, 13.0, on) as i32;
+        text(c, look, &shown, 13.0, r.x + (r.w - nw) / 2, r.y + 88, if on { TEXT } else { DIM }, on);
+    }
 }
 
 impl Look {
