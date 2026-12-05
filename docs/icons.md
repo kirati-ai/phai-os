@@ -61,8 +61,12 @@ part of the subset.
 | `menu` | เมนู | three lines |
 | `help` | ช่วยเหลือ | a question mark in a circle |
 
-The mark (`assets/mark/`): `bamboo.svg` (the main mark), `bamboo-16.svg` (its small form) and
-`favicon.svg` (the mark on the green drop: the admin pages' favicon).
+The mark (`assets/mark/`, the owner's choice of 2026-12-05): `bamboo.svg` (the main mark: two
+culms of the same height, three flat-ended segments each with nodes not level, two leaves pointing
+up; green, no background), `bamboo-16.svg` (its small form, culms thicker and nodes wider apart),
+`favicon.svg` (the small form: the admin pages' favicon and home-screen icons) and
+`phai-os-logo.svg` (the mark in 3D, light and shade in gradients, read as a logo, section 5:
+phai-display's colour "mark" at 40 px and up).
 
 ## 4. Tests
 
