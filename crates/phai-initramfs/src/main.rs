@@ -60,7 +60,14 @@ fn build(args: &[String]) -> Result<(), String> {
         c.dir(d);
     }
     c.char_dev("dev/console", 0o600, 5, 1);
-    let me = std::env::current_exe().and_then(std::fs::read).map_err(|e| format!("this program: {e}"))?;
+    // this program, as the image's /init: through /proc/self/exe, else where it was started from,
+    // else where Phai puts it (the installer's chroot has no /proc: an install in QEMU on
+    // 2026-12-05 made no initramfs-phai, and the disk booted its recovery entry)
+    let me = std::env::current_exe()
+        .and_then(std::fs::read)
+        .or_else(|_| std::env::args().next().filter(|a| a.starts_with('/')).map(std::fs::read).unwrap_or_else(|| Err(std::io::ErrorKind::NotFound.into())))
+        .or_else(|_| std::fs::read("/usr/local/bin/phai-initramfs"))
+        .map_err(|e| format!("this program: {e}"))?;
     c.file("init", 0o755, &me);
     let mut dirs: Vec<String> = Vec::new();
     let mut bytes = 0usize;

@@ -331,7 +331,10 @@ pub fn steps_for(arch: Arch, edition: Edition, a: &Answers, version: &str, world
     ];
     // ร3 step 3: Phai's initramfs beside mkinitfs's, on both editions; a failure here leaves
     // OpenRC's entry the default (the step after extlinux.conf), so the install goes on
-    s.push(("Making Phai's initramfs", run(&["sh", "-c", &format!("chroot {t} /usr/local/bin/phai-initramfs build || echo 'phai-initramfs: not made; the recovery entry stays the default'")])));
+    // /proc mounted for it, as for grub (it reads its own program through /proc/self/exe); its
+    // words kept in the installer's lines when it fails, not hidden (CLAUDE.md: whatever loads
+    // shows what it is doing)
+    s.push(("Making Phai's initramfs", run(&["sh", "-c", &format!("mount -t proc proc {t}/proc; chroot {t} /usr/local/bin/phai-initramfs build 2>&1 || echo 'phai-initramfs: not made; the recovery entry stays the default'; umount {t}/proc")])));
     if let Some(u) = &a.user {
         // after the copy: /etc/skel (Phai's look for programs) goes into the new home
         s.push(("Making the person's own account", run(&["chroot", t, "adduser", "-D", "-g", &u.full_name, "-s", "/bin/sh", &u.name])));
