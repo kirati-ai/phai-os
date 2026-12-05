@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+<!-- Phai's cursor "grabbing": a closed hand: being moved. hotspot 12 12 -->
+<g fill="#041E12" stroke="#041E12" stroke-width="2.4" stroke-linejoin="round">
+<rect x="6" y="10" width="12.5" height="12" rx="3.5"/>
+<rect x="6.6" y="7.5" width="2.8" height="5" rx="1.4"/>
+<rect x="9.6" y="7" width="2.8" height="5" rx="1.4"/>
+<rect x="12.6" y="7" width="2.8" height="5" rx="1.4"/>
+<rect x="15.6" y="7.5" width="2.8" height="5" rx="1.4"/>
+<rect x="4" y="12" width="2.8" height="5" rx="1.4" transform="rotate(-60 5.4 14.5)"/>
+</g>
+<g fill="#F0FFF7">
+<rect x="6" y="10" width="12.5" height="12" rx="3.5"/>
+<rect x="6.6" y="7.5" width="2.8" height="5" rx="1.4"/>
+<rect x="9.6" y="7" width="2.8" height="5" rx="1.4"/>
+<rect x="12.6" y="7" width="2.8" height="5" rx="1.4"/>
+<rect x="15.6" y="7.5" width="2.8" height="5" rx="1.4"/>
+<rect x="4" y="12" width="2.8" height="5" rx="1.4" transform="rotate(-60 5.4 14.5)"/>
+</g>
+<path d="M9.5 9v2.5M12.5 8.5v2.5M15.5 9v2.5" fill="none" stroke="#041E12" stroke-width=".8" stroke-linecap="round"/>
+</svg>

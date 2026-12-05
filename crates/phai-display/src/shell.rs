@@ -9,7 +9,7 @@
 //! Made by hand for now: decision 41 puts every Desktop screen in Phai Studio; these move to
 //! `.phf` forms when phai-ui can draw on Phai Desktop (phai-studio/docs/requests.md, item 5).
 
-use crate::canvas::{rgba, Canvas, Rect};
+use crate::canvas::{over, rgba, Canvas, Rect};
 use phai_font::shape::{layout, Cache, Placed};
 use std::collections::HashMap;
 use phai_font::Font;
@@ -487,6 +487,8 @@ pub struct Task<'a> {
 }
 
 pub struct Scene<'a> {
+    /// The pointer's picture (Phai's cursor set, or a program's own); None: the drawn arrow.
+    pub cursor: Option<&'a crate::cursor::Cursor>,
     pub windows: Vec<WinView<'a>>,
     /// The open windows for the dock, in the order they were opened.
     pub tasks: Vec<Task<'a>>,
@@ -929,7 +931,7 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
             c.glass(p, 16.0, &look.frosted, 0.55, 0.35);
             text(c, look, t, 13.0, p.x + 18, p.y + 21, TEXT, true);
         }
-        pointer(c, s.pointer.0, s.pointer.1);
+        draw_cursor(c, s.cursor, s.pointer.0, s.pointer.1);
         return;
     }
     if !s.app.is_empty() {
@@ -1121,7 +1123,7 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
         capsule(c, look, r, 0.7);
         text(c, look, t, 13.0, r.x + 18, r.y + 20, TEXT, true);
     }
-    pointer(c, s.pointer.0, s.pointer.1);
+    draw_cursor(c, s.cursor, s.pointer.0, s.pointer.1);
 }
 
 /// The installer window (ด7), in the same glass: what it shows.
@@ -2079,9 +2081,48 @@ pub fn pointer(c: &mut Canvas, x: i32, y: i32) {
     paint(c, &inner, x + 1, y + 2, (240, 255, 247), 1.0);
 }
 
-/// Where the pointer is drawn (to redraw only there when only it moved).
+/// The pointer at (x, y): `cur` (its hotspot there) over a soft shadow, or the drawn arrow.
+pub fn draw_cursor(c: &mut Canvas, cur: Option<&crate::cursor::Cursor>, x: i32, y: i32) {
+    let Some(cur) = cur else {
+        pointer(c, x, y);
+        return;
+    };
+    let (ox, oy) = (x - cur.hot.0, y - cur.hot.1);
+    let v = c.visible(Rect::new(ox, oy, cur.w as i32 + 2, cur.h as i32 + 3));
+    // the shadow: the cursor's own shape, dark, a little lower
+    for py in v.y..v.bottom() {
+        for px in v.x..v.right() {
+            let (sx, sy) = (px - ox - 1, py - oy - 2);
+            if sx < 0 || sy < 0 || sx >= cur.w as i32 || sy >= cur.h as i32 {
+                continue;
+            }
+            let a = (cur.px[sy as usize * cur.w + sx as usize] >> 24) * 90 / 255;
+            if a > 0 {
+                let i = py as usize * c.w + px as usize;
+                c.px[i] = over(c.px[i], a << 24);
+            }
+        }
+    }
+    for py in v.y..v.bottom().min(oy + cur.h as i32) {
+        for px in v.x..v.right().min(ox + cur.w as i32) {
+            let p = cur.px[(py - oy) as usize * cur.w + (px - ox) as usize];
+            if p >> 24 > 0 {
+                let i = py as usize * c.w + px as usize;
+                c.px[i] = over(c.px[i], p);
+            }
+        }
+    }
+}
+
+/// Where the pointer may be drawn (to redraw only there when only it moved): wide enough for any
+/// cursor of the set at 32 px, whatever its hotspot (a program's larger one: `cursor_rect`).
 pub fn pointer_rect(x: i32, y: i32) -> Rect {
-    Rect::new(x - 3, y - 3, 22, 30)
+    Rect::new(x - 34, y - 34, 70, 70)
+}
+
+/// Where `cur` is drawn with its hotspot at (x, y), its shadow too.
+pub fn cursor_rect(cur: &crate::cursor::Cursor, x: i32, y: i32) -> Rect {
+    Rect::new(x - cur.hot.0 - 1, y - cur.hot.1 - 1, cur.w as i32 + 4, cur.h as i32 + 5)
 }
 
 #[cfg(test)]

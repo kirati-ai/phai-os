@@ -262,6 +262,11 @@ pub struct Client {
     /// The XKB keymap given to keyboards: (descriptor, size with its closing zero).
     keymap: Option<(RawFd, u32)>,
     pub pictures: HashMap<u32, Picture>,
+    /// The pointer's picture this client asked for over its windows (wl_pointer.set_cursor):
+    /// None until it asks (the compositor's arrow), Some(None) hidden, else its surface and
+    /// hotspot. `cursor_changed` until the compositor looks.
+    pub cursor: Option<Option<(u32, i32, i32)>>,
+    pub cursor_changed: bool,
     pub windows: Vec<Window>,
     pub asks: Vec<(u32, Ask)>,
     /// Something to draw again (a new or gone window, a title).
@@ -309,6 +314,8 @@ impl Client {
             screen,
             keymap,
             pictures: HashMap::new(),
+            cursor: None,
+            cursor_changed: false,
             windows: vec![],
             asks: vec![],
             changed: false,
@@ -712,6 +719,12 @@ impl Client {
                 if let Some(&fd) = fds.first() {
                     self.receives.push((text(0), fd));
                 }
+            }
+            ("wl_pointer", "set_cursor") => {
+                // serial, surface (or none: hidden), hotspot x, y (wayland.xml, wl_pointer.set_cursor)
+                let surface = u(1);
+                self.cursor = Some(if surface == 0 { None } else { Some((surface, int(2), int(3))) });
+                self.cursor_changed = true;
             }
             ("wl_seat", "get_pointer") => {
                 self.objects.insert(u(0), Obj::Pointer);

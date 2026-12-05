@@ -28,6 +28,7 @@ fn main() {
     let lines = vec!["เกี่ยวกับไผ่".to_string(), "Phai Desktop 0.1 · ไผ่ วิทยาทาน".into(), "วาดด้วย CPU ผ่าน DRM/KMS ไม่ใช้การ์ดจอ".into(), "ฟอนต์ Noto Sans Thai, IBM Plex Sans Thai (OFL)".into(), "ภาษาไทย: สระ วรรณยุกต์ น้ำ ที่ ปิ่น ญุ่ง ถูกที่".into()];
     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
     let scene = Scene {
+        cursor: None,
         windows: vec![
             WinView { title: "ดอกไม้ · weston-flower", rect: Rect::new(520, 130, pw as i32, ph as i32), pic: Some((&pic, pw, Rect::new(0, 0, pw as i32, ph as i32))), active: false, lines: &[], setup: None, framed: true, showcase: false, settings: None, sudo: None, server: None, extras: vec![] },
             WinView { title: "เกี่ยวกับไผ่", rect: Rect::new(700, 330, 460, 200), pic: None, active: true, lines: &lines, setup: None, framed: true, showcase: false, settings: None, sudo: None, server: None, extras: vec![] },

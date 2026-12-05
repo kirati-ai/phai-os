@@ -5,6 +5,7 @@
 pub mod account;
 pub mod bamboo;
 pub mod canvas;
+pub mod cursor;
 pub mod drives;
 pub mod server;
 pub mod server_manager;

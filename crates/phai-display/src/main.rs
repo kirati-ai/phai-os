@@ -213,6 +213,14 @@ mod desk {
         /// under them and they drawn over it: no glass, shadow or window is drawn again.
         backdrop: Option<Vec<u32>>,
         ghost_damage: Rect,
+        /// Phai's cursors (assets/cursors) at 32 px, by name; the turning ones in frames.
+        cursors: HashMap<&'static str, Vec<phai_display::cursor::Cursor>>,
+        /// Since a program was started from Phai, until its first window shows (at most 30 s):
+        /// the pointer turns (the owner: "คลิก icon เปิดโปรแกรม ก็ wait ด้วย ทุกเหตุการณ์").
+        busy: Option<Instant>,
+        /// The cursor last drawn (its name and frame, or a program's picture) and where.
+        drawn_cursor: String,
+        drawn_cursor_rect: Rect,
         /// The password window: what it asks, the command to run as root once it is right, how
         /// many tries were wrong, and no try before this moment (each wrong one waits longer).
         sudo: Sudo,
@@ -456,6 +464,10 @@ mod desk {
             ghosts: vec![],
             backdrop: None,
             ghost_damage: Rect::default(),
+            cursors: phai_display::cursor::all(32).into_iter().collect(),
+            busy: None,
+            drawn_cursor: String::new(),
+            drawn_cursor_rect: Rect::default(),
             springs: Default::default(),
             springs_at: Instant::now(),
             launched_from: None,
@@ -600,6 +612,7 @@ mod desk {
             d.sound_answer();
             d.bounce();
             d.animate();
+            d.cursor_tick();
             d.server_tick();
             d.tick();
             if (d.full || !d.damage.is_empty() || !d.ghost_damage.is_empty()) && d.last_draw.elapsed().as_millis() >= 14 {
@@ -961,7 +974,10 @@ mod desk {
                 // (its font substitutes to Sarabun, once in each prefix); LANG stays th_TH.UTF-8
                 let script = format!("phai wine-prepare {graphics} >/dev/null 2>&1; exec {cmd}");
                 match self.command("sh").args(["-c", &script]).env("WINEDLLOVERRIDES", "mscoree,mshtml=").env("WINEDEBUG", "-all").spawn() {
-                    Ok(c) => self.children.push(c),
+                    Ok(c) => {
+                        self.children.push(c);
+                        self.busy = Some(Instant::now());
+                    }
                     Err(e) => eprintln!("phai-display: {cmd}: {e}"),
                 }
                 self.toast("กำลังเปิดโปรแกรม Windows…".into());
@@ -985,6 +1001,7 @@ mod desk {
                 Ok(c) => {
                     eprintln!("phai-display: started {cmd} ({})", c.id());
                     self.children.push(c);
+                    self.busy = Some(Instant::now());
                 }
                 Err(e) => {
                     eprintln!("phai-display: {cmd}: {e}");
@@ -1226,6 +1243,76 @@ mod desk {
                 for c in self.clients.values_mut() {
                     let _ = c.new_keymap(fd, km.len() as u32);
                 }
+            }
+        }
+
+        /// The cursor to show now: its key (name and frame, or a program's picture) and picture.
+        fn cursor_now(&self) -> (String, Option<phai_display::cursor::Cursor>) {
+            use phai_display::cursor::Cursor;
+            let named = |n: &str| -> (String, Option<Cursor>) {
+                let Some(frames) = self.cursors.get(n) else { return (String::new(), None) };
+                let f = if frames.len() > 1 { (self.started_at.elapsed().as_millis() / 80) as usize % frames.len() } else { 0 };
+                (format!("{n}{f}"), frames.get(f).cloned())
+            };
+            let busy = self.busy.is_some_and(|t| t.elapsed() < Duration::from_secs(30));
+            let idle = if busy { "progress" } else { "default" };
+            match self.drag {
+                Some(Drag::Move { .. }) => return named("grabbing"),
+                Some(Drag::Resize { .. }) => return named("nwse-resize"),
+                _ => {}
+            }
+            let (x, y) = (self.ptr.0 as i32, self.ptr.1 as i32);
+            if self.login.is_some() {
+                return named(if shell::login_card(self.w(), self.h()).1.contains(x, y) { "text" } else { idle });
+            }
+            match self.hit(x, y) {
+                Hit::Win(_, Part::Grip) => named("nwse-resize"),
+                Hit::Win(i, Part::Content) => {
+                    let w = &self.wins[i];
+                    if w.client != ABOUT {
+                        // the program's own, if it asked (wl_pointer.set_cursor)
+                        match self.clients.get(&w.client).and_then(|c| c.cursor.map(|k| (c, k))) {
+                            Some((_, None)) => return ("hidden".into(), Some(Cursor { px: vec![], w: 0, h: 0, hot: (0, 0) })),
+                            Some((c, Some((s, hx, hy)))) => {
+                                if let Some(p) = c.pictures.get(&s) {
+                                    let sum = p.px.iter().step_by(7).fold(0u32, |a, v| a.wrapping_mul(31).wrapping_add(*v));
+                                    return (format!("{}:{s}:{}x{}:{sum}", w.client, p.w, p.h), Some(Cursor { px: p.px.clone(), w: p.w, h: p.h, hot: (hx, hy) }));
+                                }
+                            }
+                            None => {}
+                        }
+                        return named(idle);
+                    }
+                    // a text field of Phai's own windows
+                    let text = self.content(w).is_some_and(|(r, _)| match w.toplevel {
+                        SUDO_WIN => shell::sudo_controls(r).iter().any(|(b, k)| *k == SudoCtl::Field && b.contains(x, y)),
+                        SETUP_WIN => shell::setup_controls(r, &self.setup).iter().any(|(b, k)| matches!(k, Ctl::Field(_)) && b.contains(x, y)),
+                        // a Studio form: its boxes to type in (edit, textarea, password)
+                        SERVER_WIN => phai_display::server_manager_ui::FORM
+                            .hit(shell::to_surface(r), &phai_display::server_manager::live(&self.server), x, y)
+                            .is_some_and(|c| matches!(c.class, "edit" | "textarea" | "password")),
+                        _ => false,
+                    });
+                    named(if text { "text" } else { idle })
+                }
+                _ => named(idle),
+            }
+        }
+
+        /// When the cursor's picture changed (another shape, a turning frame, a program's own), the
+        /// place it was and the place it is are drawn again; busy ends when it has lasted 30 s.
+        fn cursor_tick(&mut self) {
+            if self.busy.is_some_and(|t| t.elapsed() >= Duration::from_secs(30)) {
+                self.busy = None;
+            }
+            let (key, cur) = self.cursor_now();
+            if key != self.drawn_cursor {
+                let (x, y) = (self.ptr.0 as i32, self.ptr.1 as i32);
+                let mut r = self.drawn_cursor_rect.union(&shell::pointer_rect(x, y));
+                if let Some(c) = &cur {
+                    r = r.union(&shell::cursor_rect(c, x, y));
+                }
+                self.damage = self.damage.union(&r);
             }
         }
 
@@ -1673,6 +1760,8 @@ mod desk {
                 for (t, s) in &tops {
                     if self.index((k, *t)).is_none() {
                         self.wins.push(Win { client: k, toplevel: *t, surface: *s, x: 0, y: 0, minimized: false, saved: None, placed: false, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None });
+                        // a program's window: what was started is here, the pointer stops turning
+                        self.busy = None;
                     }
                 }
                 let before = self.wins.len();
@@ -2223,7 +2312,10 @@ mod desk {
         fn moved(&mut self) {
             let (x, y) = (self.ptr.0 as i32, self.ptr.1 as i32);
             if (x, y) != self.drawn_ptr {
-                self.damage = self.damage.union(&shell::pointer_rect(self.drawn_ptr.0, self.drawn_ptr.1)).union(&shell::pointer_rect(x, y));
+                // where it was and where it is, the cursor drawn last as large as it was
+                let r = self.drawn_cursor_rect;
+                let moved = Rect::new(r.x + x - self.drawn_ptr.0, r.y + y - self.drawn_ptr.1, r.w, r.h);
+                self.damage = self.damage.union(&shell::pointer_rect(self.drawn_ptr.0, self.drawn_ptr.1)).union(&shell::pointer_rect(x, y)).union(&r).union(&moved);
             }
             if self.login.is_some() {
                 // the pointer moves on the login page, and no window under it hears of it
@@ -2848,6 +2940,11 @@ mod desk {
         fn draw(&mut self, show: bool) {
             let t = Instant::now();
             let ghosting = !self.ghosts.is_empty();
+            let (ckey, cur) = self.cursor_now();
+            let crect = cur.as_ref().map(|c| shell::cursor_rect(c, self.ptr.0 as i32, self.ptr.1 as i32)).unwrap_or_else(|| shell::pointer_rect(self.ptr.0 as i32, self.ptr.1 as i32));
+            if show {
+                (self.drawn_cursor, self.drawn_cursor_rect) = (ckey, crect);
+            }
             // a frame where only the fading windows changed: the screen kept from before, copied
             // back under them, and they drawn over it
             if ghosting && show && !self.full && self.damage.is_empty() && self.backdrop.is_some() {
@@ -2866,7 +2963,7 @@ mod desk {
                 self.canvas.clip = clip;
                 let ghosts: Vec<_> = self.ghosts.iter().map(|g| (&g.pic[..], g.w, g.h, g.from, g.to, g.step())).collect();
                 shell::draw_ghosts(&mut self.canvas, &ghosts);
-                shell::pointer(&mut self.canvas, self.ptr.0 as i32, self.ptr.1 as i32);
+                shell::draw_cursor(&mut self.canvas, cur.as_ref(), self.ptr.0 as i32, self.ptr.1 as i32);
                 self.show(clip, t);
                 return;
             }
@@ -2928,6 +3025,7 @@ mod desk {
                 })
                 .unwrap_or("");
             let scene = Scene {
+                cursor: cur.as_ref(),
                 windows: views,
                 tasks,
                 app,
@@ -2965,7 +3063,7 @@ mod desk {
                 }
                 let ghosts: Vec<_> = self.ghosts.iter().map(|g| (&g.pic[..], g.w, g.h, g.from, g.to, g.step())).collect();
                 shell::draw_ghosts(&mut self.canvas, &ghosts);
-                shell::pointer(&mut self.canvas, px, py);
+                shell::draw_cursor(&mut self.canvas, cur.as_ref(), px, py);
             }
             if !show {
                 return;

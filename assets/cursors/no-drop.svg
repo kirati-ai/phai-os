@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+<!-- Phai's cursor "no-drop": the arrow with a sign: it cannot be dropped here. hotspot 4 2 -->
+<path d="M4 2V18.6L8.2 15.1L11 21.3L13.9 20L11.3 14H16.3Z" fill="#F0FFF7" stroke="#041E12" stroke-width="1.2" stroke-linejoin="round"/>
+<circle cx="18.5" cy="18.5" r="4.6" fill="#EF4444" stroke="#041E12" stroke-width="1"/>
+<path d="M16.4 20.6l4.2-4.2" fill="none" stroke="#F0FFF7" stroke-width="1.5" stroke-linecap="round"/>
+</svg>
