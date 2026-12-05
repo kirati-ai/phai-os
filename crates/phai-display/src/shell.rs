@@ -565,6 +565,12 @@ pub struct When {
     pub year_be: i64,
 }
 
+/// The most a window's content may be on a `w` x `h` screen: below the menu bar and its own
+/// title, above the dock, 8 pixels from each side.
+pub fn window_room(w: i32, h: i32) -> (i32, i32) {
+    ((w - 16).max(1), (h - MENUBAR_H - TITLE_H - BOTTOM - 16).max(1))
+}
+
 /// A size as people read it: 820 KB, 1.2 MB, 3.4 GB.
 pub fn size_words(bytes: u64) -> String {
     const K: f64 = 1024.0;
@@ -2794,6 +2800,15 @@ mod tests {
                 assert!(b.windows(2).all(|p| p[0].bottom() == p[1].y && p[1].h > 0));
                 assert!(b.iter().all(|r| r.x == clip.x && r.w == clip.w));
             }
+        }
+    }
+
+    #[test]
+    fn a_window_in_its_room_stays_on_the_screen() {
+        for (w, h) in [(800, 600), (1280, 800), (1920, 1080)] {
+            let (rw, rh) = window_room(w, h);
+            let top = MENUBAR_H + TITLE_H + 8;
+            assert!(8 + rw <= w - 8 && top + rh <= h - BOTTOM, "{w}x{h}: {rw}x{rh}");
         }
     }
 }

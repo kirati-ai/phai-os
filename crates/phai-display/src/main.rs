@@ -2211,6 +2211,17 @@ mod desk {
                             self.wins[i].x = x;
                             self.wins[i].y = y;
                             self.wins[i].placed = true;
+                            // larger than the room it has (a program sized for a bigger screen): asked
+                            // to fit, so no part opens off the screen (the owner, 2026-12-05: windows
+                            // "เล็กและเหมาะสม")
+                            let (room_w, room_h) = shell::window_room(self.w(), self.h());
+                            if k != ABOUT && (r.w > room_w || r.h > room_h) {
+                                self.wins[i].x = 8;
+                                self.wins[i].y = top;
+                                if let Some(c) = self.clients.get_mut(&k) {
+                                    let _ = c.configure(key.1, r.w.min(room_w), r.h.min(room_h), &[4]);
+                                }
+                            }
                             self.set_focus(Some(key));
                             changed = true;
                         }
