@@ -3131,6 +3131,268 @@ fn draw_snap_target(c: &mut Canvas, look: &mut Look, z: Zone) {
     c.round(r, 12.0, |_, _, d| if d > -2.0 { rgba(52, 211, 153, 220) } else { rgba(52, 211, 153, 40) });
 }
 
+/// Drafts of a newer look (the owner, 2026-12-06: "control panel ดูแล้วมันล้าสมัยมากๆ และเมนู หรืออะไร
+/// หลายๆ อย่าง ดูมันล้าสมัย ทำให้มันล้ำๆ หน่อยสิ"), drawn for the owner to see before anything is
+/// made: แผงควบคุม as a modern settings window (coloured icon tiles in the side bar, the page in
+/// rounded groups of rows, switches, sliders and segmented choices), and the menus.
+pub mod look2 {
+    use super::*;
+
+    /// A colour for each kind of setting, as the icon tiles of a phone's or a Mac's settings.
+    pub const TILE: [(&str, (u8, u8, u8)); 9] = [
+        ("menu", (100, 116, 139)),
+        ("settings", (71, 85, 105)),
+        ("wifi", (37, 99, 235)),
+        ("window", (124, 58, 237)),
+        ("install", (16, 185, 129)),
+        ("user", (234, 88, 12)),
+        ("clock", (219, 39, 119)),
+        ("office", (14, 116, 144)),
+        ("update", (5, 150, 105)),
+    ];
+
+    fn rgb(c: (u8, u8, u8), a: u8) -> u32 {
+        rgba(c.0, c.1, c.2, a)
+    }
+
+    /// An icon on a rounded square of its colour.
+    pub fn tile(c: &mut Canvas, look: &mut Look, r: Rect, ic: &str, col: (u8, u8, u8)) {
+        let top = (col.0.saturating_add(40), col.1.saturating_add(40), col.2.saturating_add(40));
+        c.round_at(r, r.w as f32 * 0.28, |_, y, _| {
+            let t = ((y - r.y as f32) / r.h.max(1) as f32).clamp(0.0, 1.0);
+            let m = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t) as u8;
+            rgba(m(top.0, col.0), m(top.1, col.1), m(top.2, col.2), 255)
+        });
+        let name = if r.w >= 28 { ic.to_string() } else { format!("{ic}-16") };
+        let isz = if r.w >= 28 { 24 } else { 16 };
+        icon(c, look, &name, r.x + (r.w - isz) / 2, r.y + (r.h - isz) / 2, (255, 255, 255));
+    }
+
+    /// A switch, on (emerald, the knob right) or off.
+    pub fn switch(c: &mut Canvas, r: Rect, on: bool) {
+        c.round(r, r.h as f32 / 2.0, |_, _, _| if on { rgba(16, 185, 129, 255) } else { rgba(255, 255, 255, 46) });
+        let d = r.h - 4;
+        let k = Rect::new(if on { r.right() - d - 2 } else { r.x + 2 }, r.y + 2, d, d);
+        c.shadow(k, d as f32 / 2.0, 3.0, 1, 0.4);
+        c.round(k, d as f32 / 2.0, |_, _, _| rgba(250, 255, 252, 255));
+    }
+
+    /// A slider 0..1 with an icon at each end.
+    pub fn slider(c: &mut Canvas, look: &mut Look, r: Rect, v: f32, left: &str, right: &str) {
+        icon(c, look, &format!("{left}-16"), r.x, r.y + (r.h - 16) / 2, DIM);
+        icon(c, look, right, r.right() - 24, r.y + (r.h - 24) / 2, DIM);
+        let bar = Rect::new(r.x + 26, r.y + r.h / 2 - 3, r.w - 26 - 32, 6);
+        c.round(bar, 3.0, |_, _, _| rgba(255, 255, 255, 34));
+        let fill = Rect::new(bar.x, bar.y, (bar.w as f32 * v) as i32, bar.h);
+        c.round(fill, 3.0, |_, _, _| rgba(52, 211, 153, 255));
+        let k = Rect::new(fill.right() - 10, bar.y - 7, 20, 20);
+        c.shadow(k, 10.0, 5.0, 2, 0.5);
+        c.round(k, 10.0, |_, _, _| rgba(250, 255, 252, 255));
+    }
+
+    /// Choices side by side in one pill, the chosen one lit.
+    pub fn segmented(c: &mut Canvas, look: &mut Look, r: Rect, items: &[&str], chosen: usize) {
+        c.round(r, r.h as f32 / 2.0, |_, _, _| rgba(0, 0, 0, 70));
+        let w = (r.w - 4) / items.len() as i32;
+        for (k, t) in items.iter().enumerate() {
+            let s = Rect::new(r.x + 2 + k as i32 * w, r.y + 2, w, r.h - 4);
+            if k == chosen {
+                c.shadow(s, s.h as f32 / 2.0, 4.0, 1, 0.35);
+                c.round(s, s.h as f32 / 2.0, |_, _, _| rgba(52, 211, 153, 235));
+            }
+            let tw = look.width(t, 12.0, k == chosen) as i32;
+            text(c, look, t, 12.0, s.x + (s.w - tw) / 2, s.y + s.h * 2 / 3 + 1, if k == chosen { (4, 40, 28) } else { TEXT }, k == chosen);
+        }
+    }
+
+    /// A drop-down as a soft chip with a chevron.
+    pub fn chip(c: &mut Canvas, look: &mut Look, r: Rect, t: &str) {
+        c.round(r, 8.0, |_, _, _| rgba(255, 255, 255, 26));
+        text(c, look, t, 12.5, r.x + 12, r.y + r.h * 2 / 3, TEXT, false);
+        icon(c, look, "forward-16", r.right() - 24, r.y + (r.h - 16) / 2, DIM);
+    }
+
+    /// A group of rows: a rounded card, a hairline between rows.
+    pub fn group(c: &mut Canvas, r: Rect, rows: i32, row_h: i32) {
+        c.round(r, 12.0, |_, _, _| rgba(255, 255, 255, 16));
+        c.round(r, 12.0, |_, _, d| if d > -1.0 { rgba(150, 255, 200, 30) } else { 0 });
+        for k in 1..rows {
+            c.fill(Rect::new(r.x + 56, r.y + k * row_h, r.w - 56 - 16, 1), rgba(150, 255, 200, 22));
+        }
+    }
+
+    /// A row's icon tile, title and second line.
+    pub fn row(c: &mut Canvas, look: &mut Look, r: Rect, ic: &str, col: (u8, u8, u8), title: &str, more: &str) {
+        tile(c, look, Rect::new(r.x + 14, r.y + (r.h - 28) / 2, 28, 28), ic, col);
+        if more.is_empty() {
+            text(c, look, title, 13.0, r.x + 56, r.y + r.h / 2 + 5, TEXT, false);
+        } else {
+            text(c, look, title, 13.0, r.x + 56, r.y + r.h / 2 - 2, TEXT, false);
+            text(c, look, more, 11.0, r.x + 56, r.y + r.h / 2 + 14, DIM, false);
+        }
+    }
+
+    /// แผงควบคุม, the system page, in the newer look, inside `win` (its whole window).
+    pub fn settings(c: &mut Canvas, look: &mut Look, win: Rect, pointer: (i32, i32)) {
+        // the window: one sheet of frosted glass, rounder, a soft rim
+        c.shadow(win, 16.0, 40.0, 14, 0.6);
+        c.glass(win, 16.0, &look.frosted, 0.66, 0.14);
+        c.round(win, 16.0, |_, _, d| if d > -1.0 { rgba(170, 255, 215, 60) } else { 0 });
+        // the side bar: a little lighter, the lights at its top
+        let side = Rect::new(win.x + 1, win.y + 1, 250, win.h - 2);
+        c.round(side, 15.0, |_, _, _| rgba(255, 255, 255, 10));
+        for (k, col) in [(255, 95, 87), (254, 188, 46), (40, 200, 64)].iter().enumerate() {
+            let d = Rect::new(win.x + 18 + k as i32 * 20, win.y + 18, 12, 12);
+            c.round(d, 6.0, |_, _, _| rgba(col.0, col.1, col.2, 255));
+        }
+        let search = Rect::new(side.x + 14, win.y + 46, side.w - 28, 32);
+        c.round(search, 9.0, |_, _, _| rgba(0, 0, 0, 60));
+        icon(c, look, "search-16", search.x + 10, search.y + 8, DIM);
+        text(c, look, "ค้นหา", 12.5, search.x + 32, search.y + 21, (120, 160, 140), false);
+        // the person, as a card with a round picture
+        let me = Rect::new(side.x + 10, search.bottom() + 12, side.w - 20, 56);
+        c.round(me, 10.0, |_, _, _| rgba(255, 255, 255, 14));
+        let av = Rect::new(me.x + 10, me.y + 9, 38, 38);
+        c.round_at(av, 19.0, |_, y, _| {
+            let t = ((y - av.y as f32) / av.h as f32).clamp(0.0, 1.0);
+            rgba((52.0 - 30.0 * t) as u8, (211.0 - 60.0 * t) as u8, (153.0 - 40.0 * t) as u8, 255)
+        });
+        text(c, look, "ไผ่", 13.0, av.x + 10, av.y + 25, (4, 40, 28), true);
+        text(c, look, "ไผ่ทดสอบ", 13.0, me.x + 58, me.y + 24, TEXT, true);
+        text(c, look, "เจ้าของเครื่อง · Phai ID", 11.0, me.x + 58, me.y + 41, DIM, false);
+        let pages = ["หน้าแรก", "ระบบ", "เครือข่าย", "หน้าตา", "โปรแกรม", "ผู้ใช้", "เวลาและภาษา", "โปรแกรม Windows", "อัปเดต"];
+        let mut y = me.bottom() + 14;
+        for (k, name) in pages.iter().enumerate() {
+            let r = Rect::new(side.x + 10, y, side.w - 20, 34);
+            let on = k == 1;
+            if on {
+                c.round(r, 8.0, |_, _, _| rgba(52, 211, 153, 70));
+            } else if r.contains(pointer.0, pointer.1) {
+                c.round(r, 8.0, |_, _, _| rgba(255, 255, 255, 18));
+            }
+            let (ic, col) = TILE[k];
+            tile(c, look, Rect::new(r.x + 8, r.y + 6, 22, 22), ic, col);
+            text(c, look, name, 13.0, r.x + 40, r.y + 22, if on { (240, 255, 248) } else { TEXT }, on);
+            y += 36;
+        }
+        // the page: its name large, then groups
+        let body = Rect::new(side.right() + 28, win.y + 22, win.right() - side.right() - 56, win.h - 44);
+        tile(c, look, Rect::new(body.x, body.y + 4, 40, 40), "settings", TILE[1].1);
+        text(c, look, "ระบบ", 22.0, body.x + 54, body.y + 28, TEXT, true);
+        text(c, look, "จอ ตัวอักษร เสียง และพลังงาน", 11.5, body.x + 54, body.y + 44, DIM, false);
+        let rh = 54;
+        // จอภาพ
+        let mut gy = body.y + 66;
+        text(c, look, "จอภาพ", 11.5, body.x + 4, gy, DIM, true);
+        let g = Rect::new(body.x, gy + 8, body.w, rh * 2);
+        group(c, g, 2, rh);
+        let r0 = Rect::new(g.x, g.y, g.w, rh);
+        row(c, look, r0, "window", (37, 99, 235), "ความละเอียด", "ตามจอ · 1920 × 1080");
+        chip(c, look, Rect::new(r0.right() - 214, r0.y + 11, 200, 32), "ตามจอ (1920 × 1080)");
+        let r1 = Rect::new(g.x, g.y + rh, g.w, rh);
+        row(c, look, r1, "add", (124, 58, 237), "ขนาดการแสดงผล", "ทุกอย่างบนจอ");
+        segmented(c, look, Rect::new(r1.right() - 334, r1.y + 12, 320, 30), &["ตามจอ", "100%", "125%", "150%", "200%"], 3);
+        // ตัวอักษร
+        gy = g.bottom() + 30;
+        text(c, look, "ตัวอักษร", 11.5, body.x + 4, gy, DIM, true);
+        let g = Rect::new(body.x, gy + 8, body.w, rh + 40);
+        group(c, g, 1, rh);
+        let r2 = Rect::new(g.x, g.y, g.w, rh);
+        row(c, look, r2, "edit", (14, 116, 144), "ขนาดตัวอักษร", "16 px");
+        slider(c, look, Rect::new(r2.right() - 334, r2.y + 12, 320, 30), 0.38, "edit", "edit");
+        text(c, look, "ตัวอย่าง: ภาษาไทย น้ำ ที่ ปิ่น ญุ่ง Aa 123", 13.0, g.x + 56, g.y + rh + 22, (190, 230, 210), false);
+        // เสียง
+        gy = g.bottom() + 30;
+        text(c, look, "เสียง", 11.5, body.x + 4, gy, DIM, true);
+        let g = Rect::new(body.x, gy + 8, body.w, rh * 2);
+        group(c, g, 2, rh);
+        let r3 = Rect::new(g.x, g.y, g.w, rh);
+        row(c, look, r3, "sound", (219, 39, 119), "ระดับเสียง", "ลำโพงในเครื่อง");
+        slider(c, look, Rect::new(r3.right() - 334, r3.y + 12, 320, 30), 0.65, "sound", "sound");
+        let r4 = Rect::new(g.x, g.y + rh, g.w, rh);
+        row(c, look, r4, "mute", (100, 116, 139), "ปิดเสียง", "");
+        switch(c, Rect::new(r4.right() - 60, r4.y + 15, 46, 26), false);
+        // พลังงาน
+        gy = g.bottom() + 30;
+        text(c, look, "พลังงาน", 11.5, body.x + 4, gy, DIM, true);
+        let g = Rect::new(body.x, gy + 8, body.w, rh);
+        group(c, g, 1, rh);
+        let r5 = Rect::new(g.x, g.y, g.w, rh);
+        row(c, look, r5, "saver", (16, 185, 129), "ประหยัดแบต", "เมื่อแบตเหลือน้อยกว่า 20%");
+        switch(c, Rect::new(r5.right() - 60, r5.y + 15, 46, 26), true);
+    }
+
+    /// The Phai menu in the newer look: rounder, more room, the keys as key caps, coloured tiles.
+    pub fn phai_menu(c: &mut Canvas, look: &mut Look, pointer: (i32, i32)) {
+        let rows: [Option<(&str, &str, (u8, u8, u8), &str)>; 15] = [
+            Some(("help", "เกี่ยวกับเครื่องนี้", (100, 116, 139), "")),
+            None,
+            Some(("settings", "แผงควบคุม", (71, 85, 105), "Win I")),
+            Some(("install", "ศูนย์โปรแกรม", (16, 185, 129), "")),
+            None,
+            Some(("clock", "รายการล่าสุด", (219, 39, 119), ">")),
+            None,
+            Some(("close", "บังคับปิดโปรแกรม", (220, 38, 38), "Ctrl Alt Esc")),
+            None,
+            Some(("night", "พักเครื่อง", (79, 70, 229), "")),
+            Some(("restart", "เริ่มใหม่", (37, 99, 235), "")),
+            Some(("power", "ปิดเครื่อง", (220, 38, 38), "")),
+            None,
+            Some(("key", "ล็อกหน้าจอ", (234, 88, 12), "Win L")),
+            Some(("user", "ออกจากระบบ ไผ่ทดสอบ", (100, 116, 139), "")),
+        ];
+        // square, hanging from the menu bar itself, no gap (the owner: "ไม่ต้องมี เหลี่ยมเป็นกลมๆ
+        // เอาเป็น เหลี่ยมๆ ออกมาจาก menu เลย ให้ชิดติดกันกับ menu เลย"); the bamboo's own place on the
+        // bar lit in the menu's colour, so the two are one piece
+        let h: i32 = rows.iter().map(|r| if r.is_some() { 34 } else { 9 }).sum::<i32>() + 8;
+        let start = menubar(c.logical().w).start;
+        let p = Rect::new(start.x, menubar_h(), 320, h);
+        // see-through, as the menu bar is: frosted glass (the owner: "over ก้โปร่งแสงด้วย")
+        c.glass(Rect::new(start.x, 0, start.w, menubar_h()), 0.0, &look.frosted, 0.5, 0.16);
+        icon(c, look, "mark-18", start.x + 6, (menubar_h() - 18) / 2, EMERALD);
+        text(c, look, "ไผ่", 13.0, start.x + 28, mb_base(), TEXT, false);
+        c.shadow(p, 0.0, 22.0, 10, 0.6);
+        c.glass(p, 0.0, &look.frosted, 0.5, 0.16);
+        c.fill(Rect::new(p.x, p.bottom() - 1, p.w, 1), rgba(150, 255, 200, 50));
+        c.fill(Rect::new(p.x, p.y, 1, p.h), rgba(150, 255, 200, 40));
+        c.fill(Rect::new(p.right() - 1, p.y, 1, p.h), rgba(150, 255, 200, 40));
+        let mut y = p.y + 4;
+        for r in rows.iter() {
+            match r {
+                None => {
+                    c.fill(Rect::new(p.x + 12, y + 4, p.w - 24, 1), rgba(150, 255, 200, 28));
+                    y += 9;
+                }
+                Some((ic, words, col, keys)) => {
+                    // the row under the pointer: a square bar, edge to edge
+                    let row = Rect::new(p.x + 1, y, p.w - 2, 34);
+                    let lit = row.contains(pointer.0, pointer.1);
+                    if lit {
+                        c.fill(row, rgba(52, 211, 153, 80));
+                    }
+                    tile(c, look, Rect::new(row.x + 12, row.y + 6, 22, 22), ic, *col);
+                    text(c, look, words, 13.0, row.x + 44, row.y + 22, if lit { (255, 255, 255) } else { TEXT }, false);
+                    if *keys == ">" {
+                        icon(c, look, "forward-16", row.right() - 26, row.y + 9, if lit { (255, 255, 255) } else { DIM });
+                    } else if !keys.is_empty() {
+                        // each key as a small cap
+                        let mut x = row.right() - 10;
+                        for k in keys.split(' ').rev() {
+                            let w = look.width(k, 10.5, false) as i32 + 12;
+                            x -= w;
+                            let cap = Rect::new(x, row.y + 8, w, 18);
+                            c.fill(cap, rgba(255, 255, 255, if lit { 60 } else { 22 }));
+                            text(c, look, k, 10.5, cap.x + 6, cap.y + 13, if lit { (255, 255, 255) } else { DIM }, false);
+                            x -= 4;
+                        }
+                    }
+                    y += 34;
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
