@@ -587,7 +587,7 @@ pub fn menu(query: &str, scroll: i32, cat: Option<usize>, w: i32, h: i32) -> Men
         let per = 3;
         let card_w = (pw - 40 - (per - 1) * 12) / per;
         // a card: four icons in two rows, its name under them
-        let card_h = 96 + tx(20);
+        let card_h = 80 + tx(20);
         for (k, &c) in used.iter().enumerate() {
             let k = k as i32;
             items.push((Rect::new(x0 + (k % per) * (card_w + 12), y + (k / per) * (card_h + 4), card_w, card_h), MenuItem::Category(c)));
@@ -1526,16 +1526,14 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
     if let Some((query, sel)) = s.menu {
         let m = menu(query, s.menu_scroll, s.menu_cat, w, h);
         let shown = menu_apps(&m);
-        // Look 2: square, one even frost, its edges the menu bar's line, standing on the dock
-        c.shadow(m.panel, 0.0, 28.0, 10, 0.6);
-        c.frost(m.panel, &look.frosted, 0.62);
+        // Look 2: standing on the dock, its corners round (the owner, 2026-12-06: "ให้มีมุม มนๆ ด้วย"),
+        // frosted glass, its rim the menu bar's line
+        c.shadow(m.panel, 16.0, 28.0, 10, 0.6);
+        c.glass(m.panel, 16.0, &look.frosted, 0.5, 0.0);
         // still see-through, but the windows behind no more than a shadow under the names
-        c.fill(m.panel, rgba(6, 20, 13, 140));
-        let p = m.panel;
-        for e in [Rect::new(p.x, p.y, p.w, 1), Rect::new(p.x, p.y, 1, p.h), Rect::new(p.right() - 1, p.y, 1, p.h), Rect::new(p.x, p.bottom() - 1, p.w, 1)] {
-            c.fill(e, EDGE);
-        }
-        c.round(m.search, 14.0, |_, _, d| if d > -1.2 { rgba(52, 211, 153, 110) } else { rgba(0, 10, 6, 120) });
+        c.round(m.panel, 16.0, |_, _, d| if d > -1.0 { EDGE } else { rgba(6, 20, 13, 160) });
+        // Look 2 inside too (the owner: "ข้างในก็แก้ด้วย"): a dark rounded field, its rim the bar's line
+        c.round(m.search, 10.0, |_, _, d| if d > -1.0 { EDGE } else { rgba(0, 0, 0, 70) });
         icon(c, look, "search-16", m.search.x + 10, m.search.y + (m.search.h - 16) / 2, DIM);
         let qx = m.search.x + 32;
         if query.is_empty() {
@@ -1549,15 +1547,17 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
         let outer = c.clip;
         c.clip = outer.intersect(&m.body);
         for (r, t) in &m.heads {
-            text(c, look, t, 12.0, r.x, r.y + r.h * 3 / 4, DIM, false);
+            text(c, look, t, 11.5, r.x, r.y + r.h * 3 / 4, DIM, true);
         }
         let colour_of = |i: usize| if apps()[i].icon == "help" { "mark" } else { apps()[i].icon };
         for (r, it) in &m.items {
             match *it {
                 MenuItem::App(i) => {
                     let lit = shown.get(sel) == Some(&i);
-                    if lit || r.contains(s.pointer.0, s.pointer.1) {
-                        c.round(*r, 10.0, |_, _, _| rgba(52, 211, 153, if lit { 56 } else { 30 }));
+                    if lit {
+                        c.round(*r, 10.0, |_, _, _| rgba(52, 211, 153, 64));
+                    } else if r.contains(s.pointer.0, s.pointer.1) {
+                        c.round(*r, 10.0, |_, _, _| rgba(255, 255, 255, 18));
                     }
                     // the program's own colour icon at 32 px; its name under it, regular weight
                     // (the owner, 2026-12-05: "font ก้ไม่ต้องเอา bold ด้วย"), cut with … when too long
@@ -1570,19 +1570,21 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
                     text(c, look, &name, 12.0, r.x + (r.w - nw) / 2, r.y + 44 + tx(14), TEXT, false);
                 }
                 MenuItem::Category(k) => {
-                    // a card of the category's first four programs, its name under it
-                    let card = Rect::new(r.x, r.y, r.w, r.h - 24);
-                    c.round(card, 10.0, |_, _, d| if d > -1.2 { rgba(150, 255, 200, 40) } else { rgba(52, 211, 153, 16) });
+                    // a card of the category's first four programs, its name inside it at the foot
+                    // (Look 2's group card; the name never cut at the body's edge)
+                    let card = *r;
+                    let over = card.contains(s.pointer.0, s.pointer.1);
+                    c.round(card, 12.0, |_, _, d| if d > -1.0 { EDGE } else { rgba(255, 255, 255, if over { 26 } else { 14 }) });
                     let mine: Vec<usize> = listed().into_iter().filter(|&i| category(apps()[i].cmd) == k).take(4).collect();
                     for (j, &i) in mine.iter().enumerate() {
-                        let (gx, gy) = (card.x + card.w / 2 - 34 + (j as i32 % 2) * 40, card.y + 10 + (j as i32 / 2) * 38);
+                        let (gx, gy) = (card.x + card.w / 2 - 34 + (j as i32 % 2) * 40, card.y + 10 + (j as i32 / 2) * 32);
                         if !app_icon(c, look, colour_of(i), 28, gx, gy, false) {
                             icon(c, look, apps()[i].icon, gx + 2, gy + 2, TEXT);
                         }
                     }
                     let name = CATEGORIES[k];
                     let nw = look.width(name, 12.0, false) as i32;
-                    text(c, look, name, 12.0, r.x + (r.w - nw) / 2, r.bottom() - 6, TEXT, false);
+                    text(c, look, name, 12.0, r.x + (r.w - nw) / 2, r.bottom() - 10, TEXT, false);
                 }
                 MenuItem::Back => {
                     c.round(*r, 8.0, |_, _, d| if d > -1.2 { rgba(150, 255, 200, 60) } else { rgba(52, 211, 153, 20) });
@@ -1598,7 +1600,7 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
         }
         c.clip = outer;
         // the bottom row: the person, then lock, log out and power
-        c.fill(Rect::new(m.panel.x + 1, m.person.y - 8, m.panel.w - 2, 1), rgba(150, 255, 200, 30));
+        c.fill(Rect::new(m.panel.x + 1, m.person.y - 8, m.panel.w - 2, 1), EDGE);
         icon(c, look, "user-16", m.person.x + 2, m.person.y + (m.person.h - 16) / 2, EMERALD);
         let who = fit(look, if s.person.is_empty() { "ผู้ใช้" } else { s.person }, 12.0, false, (m.person.w - 30) as f32);
         text(c, look, &who, 12.0, m.person.x + 26, m.person.y + m.person.h * 2 / 3, TEXT, false);
