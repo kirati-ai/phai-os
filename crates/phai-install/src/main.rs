@@ -112,7 +112,7 @@ fn install_disk(file: &str) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let a = match answers::parse(&text) {
+    let mut a = match answers::parse(&text) {
         Ok(a) => a,
         Err(problems) => {
             for p in problems {
@@ -121,6 +121,11 @@ fn install_disk(file: &str) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    // a test CD only (PHAI_TEST_KEY=1; the CD for people has no key and no SSH server): the
+    // installed disk lets the same key in, so tests reach it as they reached the CD
+    if a.ssh_key.is_none() {
+        a.ssh_key = std::fs::read_to_string("/root/.ssh/authorized_keys").ok().and_then(|k| k.lines().next().map(str::to_string)).filter(|k| k.starts_with("ssh-"));
+    }
     let mut world: Vec<String> = std::fs::read_to_string("/etc/apk/world").unwrap_or_default().split_whitespace().map(str::to_string).collect();
     // the Desktop's programs: on the CD, not in its RAM; installed to the disk
     for p in std::fs::read_to_string("/etc/phai/desktop-packages").unwrap_or_default().split_whitespace() {
