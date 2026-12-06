@@ -124,6 +124,9 @@ if [ -s "$PHAI_SRC"/test-key.pub ]; then
 	mkdir -p "$tmp"/root/.ssh
 	chmod 0700 "$tmp"/root/.ssh
 	makefile root:root 0600 "$tmp"/root/.ssh/authorized_keys < "$PHAI_SRC"/test-key.pub
+	# and an SSH server to use it (mkimg.phai-desktop.sh puts openssh on a test CD only)
+	echo openssh >> "$tmp"/etc/apk/world
+	rc_add sshd default
 	echo "genapkovl: TEST BUILD - a root SSH key is on this CD" >&2
 fi
 

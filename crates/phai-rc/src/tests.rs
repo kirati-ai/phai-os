@@ -42,6 +42,12 @@ fn checkpath_arguments() {
     assert!(f.truncate && f.kind == 'f');
     assert!(parse_checkpath(&a(&["-d"])).is_err());
     assert!(parse_checkpath(&a(&["-m", "9z", "/x"])).is_err());
+    // Alpine 3.24's /etc/init.d/dbus: `checkpath -d -m755 -o "${command_user:-root:messagebus}" /run/dbus`
+    let d = parse_checkpath(&a(&["-d", "-m755", "-o", "root:messagebus", "/run/dbus"])).unwrap();
+    assert_eq!((d.kind, d.mode, d.owner.as_deref()), ('d', Some(0o755), Some("root:messagebus")));
+    let j = parse_checkpath(&a(&["-dq", "--mode=0700", "-oroot:root", "/run/x"])).unwrap();
+    assert_eq!((j.kind, j.mode, j.owner.as_deref(), j.paths.len()), ('d', Some(0o700), Some("root:root"), 1));
+    assert!(parse_checkpath(&a(&["-dZ", "/x"])).is_err());
 }
 
 #[test]

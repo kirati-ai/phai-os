@@ -29,7 +29,7 @@ setup)
 	mac=$(cat /sys/class/net/wlan0/address)
 	/root/test-server 10.9.0.1 "$mac" > /root/test-server.log 2>&1 &
 	# wlan0 came after boot: the phai-wifi service again, so phai-dhcp watches it
-	rc-service phai-wifi restart
+	phai-rc run /etc/init.d/phai-wifi restart
 	echo "setup: $AP on wlan1 (10.9.0.1), wlan0 $mac"
 	;;
 join)

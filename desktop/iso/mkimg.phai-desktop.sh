@@ -43,6 +43,8 @@ profile_phai_desktop() {
 	# Wi-Fi (the owner's laptop has no network socket; 2026-12-06 "Yes, download iwd"): iwd joins
 	# the network, asked over the system bus by phai-wifi; phai-dhcp gives the address
 	apks="$apks iwd iwd-openrc dbus-openrc"
+	# a test CD only (PHAI_TEST_KEY=1 in desktop/tools/iso-build.sh): an SSH server for the tests
+	[ -s "$PHAI_SRC/test-key.pub" ] && apks="$apks openssh"
 	# What installing to a hard disk offline needs (phai-install, the installer window)
 	apks="$apks linux-lts linux-firmware-none mkinitfs grub grub-efi grub-bios efibootmgr dosfstools e2fsprogs"
 	# Programs to show in windows until Phai's own come from Phai Studio (temporary: Alpine's C

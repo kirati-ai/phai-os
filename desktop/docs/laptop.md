@@ -9,13 +9,14 @@ CD; leave it (it erases nothing unless a disk is chosen, the box ticked and ต�
 | Part | What | State |
 |---|---|---|
 | Screen 2880 x 1800, 14" | i915/xe firmware; ตามจอ gives 200 % (installing: the installer's scale) | ready |
-| Wi-Fi Intel BE200 | `linux-firmware-intel` (iwlwifi-gl-c0-fm-c0) | firmware ready; **no way to join a network yet** |
+| Wi-Fi Intel BE200 | `linux-firmware-intel` (iwlwifi-gl-c0-fm-c0) | firmware ready; joining through iwd and แผงควบคุม > เครือข่าย on an installed disk (tested in QEMU with mac80211_hwsim, 2026-12-06), not yet on the card |
 | Bluetooth | `linux-firmware-intel` (ibt-0040) | firmware only |
 | Sound (Intel SOF) | `sof-firmware`, `alsa-ucm-conf` | firmware ready; PipeWire only on an installed disk |
 | Touchpad | phai_input::touchpad: move, tap, two-finger tap and scroll, the pad's click | written and tested on events; not yet on the pad |
 
-The laptop has no network socket, so until Phai can join a Wi-Fi network (next, below) the live
-stick has no network. Everything else can be tried.
+The laptop has no network socket. Phai joins Wi-Fi from แผงควบคุม > เครือข่าย, but the live stick
+shows only its installer (no แผงควบคุม), and installing needs no network: Wi-Fi is for the installed
+Desktop. Everything else can be tried from the stick.
 
 ## 1. The laptop's firmware settings (once)
 
@@ -52,8 +53,8 @@ on the stick is erased.
 
 ## Next for this laptop
 
-- **Joining a Wi-Fi network**: Alpine's `iwd` (a download: the owner's word first) as the
-  temporary path, a page in แผงควบคุม > เครือข่าย to pick a network and type its password (with the
-  eye); Phai's own later (WPA2/WPA3 from IEEE 802.11 and the Wi-Fi Alliance's specifications).
+- **Wi-Fi on the BE200 itself**: joining works in QEMU (desktop/HANDOFF.md, 2026-12-06); on the
+  real card once Phai is installed. Phai's own WPA2/WPA3 later (IEEE 802.11 and the Wi-Fi
+  Alliance's specifications), iwd until then.
 - Sound on the live stick (PipeWire runs only on an installed disk today).
 - The brightness keys (the backlight's `/sys/class/backlight`).

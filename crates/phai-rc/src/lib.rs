@@ -171,6 +171,29 @@ pub struct CheckPath {
 }
 
 pub fn parse_checkpath(args: &[String]) -> Result<CheckPath, String> {
+    // getopt_long's forms, as OpenRC reads them: a value joined to its letter (`-m755`, dbus's
+    // script, Alpine 3.24) or after `=` (`--mode=0755`), and letters together (`-dq`)
+    let mut v = Vec::new();
+    for a in args {
+        if let Some((k, val)) = a.split_once('=').filter(|(k, _)| k.starts_with("--")) {
+            v.extend([k.to_string(), val.to_string()]);
+        } else if a.len() > 2 && a.starts_with('-') && !a.starts_with("--") {
+            let mut rest = &a[1..];
+            while let Some(ch) = rest.chars().next() {
+                rest = &rest[ch.len_utf8()..];
+                v.push(format!("-{ch}"));
+                if matches!(ch, 'm' | 'o') {
+                    if !rest.is_empty() {
+                        v.push(rest.to_string());
+                    }
+                    break;
+                }
+            }
+        } else {
+            v.push(a.clone());
+        }
+    }
+    let args = &v[..];
     let mut c = CheckPath { kind: 'f', ..CheckPath::default() };
     let mut i = 0;
     while i < args.len() {

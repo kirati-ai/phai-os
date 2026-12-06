@@ -8,6 +8,8 @@
 # 2026-12-05: "ต่อไปเราไม่ใช้ vm แล้ว เราจะใข้ qemu"); BUILD_VM=virtualbox uses Alpine-Phai itself.
 #
 #   desktop/tools/iso-build.sh
+#   PHAI_TEST_KEY=1 desktop/tools/iso-build.sh  # a test CD: an SSH server, and this computer's
+#                                               # key may log in as root (never for people)
 set -eu
 
 desktop=$(cd "$(dirname "$0")/.." && pwd)
@@ -48,6 +50,12 @@ for p in phai phai-display phai-install phai-calc phai-notes phai-view phai-help
 	cp "$root/target/x86_64-unknown-linux-musl/release/$p" "$desktop/iso/overlay/usr/local/bin/$p"
 done
 printf '%s\n' "$version" > "$desktop/iso/VERSION"
+rm -f "$desktop/iso/test-key.pub"
+if [ "${PHAI_TEST_KEY:-}" = 1 ]; then
+	echo ">>> A TEST CD: SSH with this computer's key"
+	cp "$KEY.pub" "$desktop/iso/test-key.pub"
+	trap 'rm -f "$desktop/iso/test-key.pub"' EXIT
+fi
 
 started=
 if [ "$BUILD_VM" = qemu ]; then
