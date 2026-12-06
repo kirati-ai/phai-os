@@ -691,7 +691,8 @@ mod desk {
             busy: None,
             drawn_cursor: String::new(),
             drawn_cursor_rect: Rect::default(),
-            cp: phai_surface::Live::default(),
+            // the control panel's look: its form's sheet over Phai OS's own (Phai Studio)
+            cp: phai_surface::Live { css: phai_display::control_panel_ui::sheet(), ..phai_surface::Live::default() },
             cp_view: Default::default(),
             ctx: None,
             hotplug: phai_drm::card::Hotplug::open().map_err(|e| eprintln!("phai-display: no hotplug messages: {e}")).ok(),

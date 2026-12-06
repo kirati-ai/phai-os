@@ -17,6 +17,8 @@ pub struct Calc {
 impl Default for Calc {
     fn default() -> Calc {
         let mut live = Live::default();
+        // its look: the form's sheet (the project's theme and its controls' own) over Phai OS's own (Phai Studio)
+        live.css = crate::calc_ui::sheet();
         live.set_items("angle", vec!["องศา".into(), "เรเดียน".into()]);
         live.choose("angle", Some(0));
         let mut c = Calc { sum: Sum::new(), live };

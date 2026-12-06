@@ -74,6 +74,8 @@ impl Notes {
     pub fn open(file: PathBuf) -> Notes {
         let text = std::fs::read(&file).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
         let mut live = Live::default();
+        // its look: the form's sheet (the project's theme and its controls' own) over Phai OS's own (Phai Studio)
+        live.css = crate::notes_ui::sheet();
         live.edits.insert("page".into(), Edit { caret: 0, ..Edit::new(text) });
         live.focus = Some("page".into());
         let mut n = Notes { live, file, changed: None, state: String::new(), order: None };

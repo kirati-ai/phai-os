@@ -18,7 +18,7 @@ pub struct Help {
 
 impl Help {
     pub fn new(page: usize) -> Help {
-        let mut h = Help { live: Live::default(), page: 0, scroll: 0 };
+        let mut h = Help { live: Live { css: crate::help_ui::sheet(), ..Live::default() }, page: 0, scroll: 0 };
         h.show(page.min(PAGES.len() - 1));
         h
     }

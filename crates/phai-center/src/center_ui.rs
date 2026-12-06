@@ -29,6 +29,16 @@ pub static FORM: Form = Form {
 pub static ENGLISH: &[(&str, &str)] = &[
 ];
 
+/// The form's theme as designed (its `theme`, the project's sheet): laid over Phai OS's own look.
+pub const THEME_CSS: &str = "";
+/// The controls' own looks (their properties, their states): over the theme.
+pub const OWN_CSS: &str = "";
+/// The form's sheet, read once: `live.css = sheet()` (None: Phai OS's own look alone).
+pub fn sheet() -> Option<std::sync::Arc<phai_surface::sheet::Sheet>> {
+    static SHEET: std::sync::OnceLock<Option<std::sync::Arc<phai_surface::sheet::Sheet>>> = std::sync::OnceLock::new();
+    SHEET.get_or_init(|| phai_surface::sheet::layered(THEME_CSS, OWN_CSS)).clone()
+}
+
 /// What its controls do: the method each click calls, given the control clicked (as WinForms'
 /// sender: buttons may share a method). Each does nothing until the program says.
 pub trait CenterEvents {

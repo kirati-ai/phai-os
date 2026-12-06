@@ -22,6 +22,16 @@ pub static FORM: Form = Form {
 pub static ENGLISH: &[(&str, &str)] = &[
 ];
 
+/// The form's theme as designed (its `theme`, the project's sheet): laid over Phai OS's own look.
+pub const THEME_CSS: &str = "";
+/// The controls' own looks (their properties, their states): over the theme.
+pub const OWN_CSS: &str = "";
+/// The form's sheet, read once: `live.css = sheet()` (None: Phai OS's own look alone).
+pub fn sheet() -> Option<std::sync::Arc<phai_surface::sheet::Sheet>> {
+    static SHEET: std::sync::OnceLock<Option<std::sync::Arc<phai_surface::sheet::Sheet>>> = std::sync::OnceLock::new();
+    SHEET.get_or_init(|| phai_surface::sheet::layered(THEME_CSS, OWN_CSS)).clone()
+}
+
 /// A menu by its name (`file` for `menu_file`), for a menu bar's titles (a panel of class `menubar`).
 pub fn menu_named(name: &str, english: bool) -> Option<Vec<phai_surface::MenuItem>> {
     let _ = english;

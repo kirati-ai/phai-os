@@ -36,6 +36,8 @@ pub struct Install {
 impl Install {
     pub fn new(name: &str, detail: &str, file: &str, installer: bool, icon: Option<(usize, usize, Vec<u8>)>) -> Install {
         let mut live = Live::default();
+        // its look: the form's sheet (the project's theme and its controls' own) over Phai OS's own (Phai Studio)
+        live.css = crate::install_ui::sheet();
         live.set_text("title", &format!("ติดตั้ง {name} ไหม"));
         live.set_text("detail", detail);
         live.set_text("file", file);

@@ -71,6 +71,8 @@ pub const PAGES: [&str; 9] = ["overview", "perf", "services", "network", "name_t
 pub fn live(s: &ServerView) -> Live {
     let page = s.page.min(PAGES.len() - 1);
     let mut l = Live::default();
+    // its look: the form's sheet (the project's theme and its controls' own) over Phai OS's own (Phai Studio)
+    l.css = crate::server_manager_ui::sheet();
     l.check_nav(&FORM, PAGES[page]);
     l.set_text("title", SERVER_PAGES[page].0);
     if page != 6 {

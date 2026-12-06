@@ -145,7 +145,7 @@ pub fn look(dirs: &[PathBuf], keys: &[[u8; 32]]) -> Vec<Found> {
 
 impl Center {
     pub fn new(release_text: &str) -> Center {
-        let mut c = Center { live: Live::default(), page: 0, system: release(release_text), found: Vec::new(), looked: false, said: String::new(), windows: Vec::new(), chosen: None };
+        let mut c = Center { live: Live { css: crate::center_ui::sheet(), ..Live::default() }, page: 0, system: release(release_text), found: Vec::new(), looked: false, said: String::new(), windows: Vec::new(), chosen: None };
         c.show(0);
         c
     }

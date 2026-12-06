@@ -94,6 +94,8 @@ const LAST_BOX: &str = "pw2";
 impl Users {
     pub fn new(passwd: &str, group: &str) -> Users {
         let mut live = Live::default();
+        // its look: the form's sheet (the project's theme and its controls' own) over Phai OS's own (Phai Studio)
+        live.css = crate::users_ui::sheet();
         // the first box has the keyboard
         live.focus = Some("full".into());
         let mut u = Users { live, people: Vec::new() };

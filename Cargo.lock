@@ -277,6 +277,9 @@ dependencies = [
 [[package]]
 name = "phai-surface"
 version = "0.2.24"
+dependencies = [
+ "phai-theme",
+]
 
 [[package]]
 name = "phai-sys"
@@ -285,6 +288,10 @@ version = "0.1.0"
 [[package]]
 name = "phai-tar"
 version = "0.1.0"
+
+[[package]]
+name = "phai-theme"
+version = "0.2.24"
 
 [[package]]
 name = "phai-tls"

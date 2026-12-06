@@ -48,7 +48,7 @@ impl View {
             }
         }
         let at = file.and_then(|f| files.iter().position(|p| *p == f)).unwrap_or(0);
-        let mut v = View { live: Live::default(), files, at, picture: None, fitted: None };
+        let mut v = View { live: Live { css: crate::view_ui::sheet(), ..Live::default() }, files, at, picture: None, fitted: None };
         v.load();
         v
     }
