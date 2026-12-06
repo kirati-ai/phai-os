@@ -279,7 +279,14 @@ pub fn look_with(scale: f32, wallpaper: Vec<u32>, frosted: Vec<u32>) -> Look {
 /// the screen changes size).
 pub fn wallpaper(w: usize, h: usize) -> (Vec<u32>, Vec<u32>) {
     let wallpaper = bamboo::grove(w, h, 0x5EED_0B5);
-    let frosted = canvas::blur(&wallpaper, w, h, 14);
+    let blurred = canvas::blur(&wallpaper, w, h, 14);
+    // the frost is the blur with a little (40 of 256) of the sharp grove in it, so the bamboo keeps
+    // its grain; mixed here once, not from what is on the screen, so a window behind a see-through
+    // one never shows through it, only the bamboo (desktop/docs/look2.md, ข้อ 47)
+    let frosted = wallpaper.iter().zip(&blurred).map(|(&p, &f)| {
+        let ch = |sh: u32| ((((p >> sh) & 0xFF) * 40 + ((f >> sh) & 0xFF) * 216) >> 8) << sh;
+        0xFF00_0000 | ch(16) | ch(8) | ch(0)
+    }).collect();
     (wallpaper, frosted)
 }
 

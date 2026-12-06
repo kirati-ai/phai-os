@@ -98,7 +98,8 @@ pub fn scale(c: u32, k: f32) -> u32 {
 pub fn mix(a: u32, b: u32, t: f32) -> u32 {
     let t = (t.clamp(0.0, 1.0) * 256.0) as u32;
     let c = |s: u32| ((((a >> s) & 0xFF) * (256 - t) + ((b >> s) & 0xFF) * t) >> 8) << s;
-    c(16) | c(8) | c(0)
+    // alpha too: a see-through window's edge stays see-through (premultiplied stays valid)
+    c(24) | c(16) | c(8) | c(0)
 }
 
 /// The signed distance from (px, py) to a rounded rectangle (negative inside).
@@ -123,11 +124,15 @@ pub struct Canvas {
     pub px: Vec<u32>,
     pub clip: Rect,
     pub scale: f32,
+    /// Whether the pixels' alpha means anything: true in a program's buffer that is see-through
+    /// (cleared, then drawn on; the display frosts what is behind it), false on the screen, where
+    /// every pixel is opaque whatever its top byte says. The water drop reads it.
+    pub see_through: bool,
 }
 
 impl Canvas {
     pub fn new(w: usize, h: usize) -> Canvas {
-        Canvas { w, h, px: vec![0; w * h], clip: Rect::new(0, 0, w as i32, h as i32), scale: 1.0 }
+        Canvas { w, h, px: vec![0; w * h], clip: Rect::new(0, 0, w as i32, h as i32), scale: 1.0, see_through: false }
     }
 
     /// A canvas of `w` x `h` physical pixels at `scale`; its clip the whole screen.
@@ -590,7 +595,7 @@ impl Canvas {
             let row = (from.y as usize + y) * self.w + from.x as usize;
             below[y * fw..y * fw + fw].copy_from_slice(&self.px[row..row + fw]);
         }
-        let get = |x: f32, y: f32| -> (f32, f32, f32) {
+        let get = |x: f32, y: f32| -> (f32, f32, f32, f32) {
             let x = (x - from.x as f32 - 0.5).clamp(0.0, fw as f32 - 1.001);
             let y = (y - from.y as f32 - 0.5).clamp(0.0, fh as f32 - 1.001);
             let (x0, y0) = (x as usize, y as usize);
@@ -603,7 +608,7 @@ impl Canvas {
                 let bot = ch(c, s) + (ch(d, s) - ch(c, s)) * ax;
                 top + (bot - top) * ay
             };
-            (m(16), m(8), m(0))
+            (m(16), m(8), m(0), m(24))
         };
         let (cx, cy) = (rr.x as f32 + rr.w as f32 / 2.0, rr.y as f32 + rr.h as f32 / 2.0);
         let (lx, ly) = (-0.55f32, -0.83f32);
@@ -626,14 +631,20 @@ impl Canvas {
                 let t = (-d / band).clamp(0.0, 1.0);
                 let bend = band * 0.7 * (1.0 - t) * (1.0 - t);
                 let (sx, sy) = (cx + (px - nx * bend - cx) * 0.93, cy + (py - ny * bend - cy) * 0.93);
-                let (mut r0, mut g0, mut b0) = get(sx, sy);
-                // a little lighter than what is below, then the tint
+                // what is below, premultiplied with its alpha: on a screen (opaque) alpha is 255 and
+                // all of this is as it always was; in a see-through window (a program's buffer
+                // cleared) each step is a layer drawn "over" it, so the drop stays see-through
+                let (mut r0, mut g0, mut b0, a_below) = get(sx, sy);
+                let mut a0 = if self.see_through { a_below } else { 255.0 };
+                // a little lighter than what is below (white at 6 % over it), then the tint
                 r0 += (255.0 - r0) * 0.06;
                 g0 += (255.0 - g0) * 0.06;
                 b0 += (255.0 - b0) * 0.06;
+                a0 += (255.0 - a0) * 0.06;
                 r0 += (tint.0 as f32 - r0) * tint_a;
                 g0 += (tint.1 as f32 - g0) * tint_a;
                 b0 += (tint.2 as f32 - b0) * tint_a;
+                a0 += (255.0 - a0) * tint_a;
                 // the light on the rim: a thin bright line where it faces the light, fainter opposite,
                 // and a soft glow just inside
                 let facing = nx * lx + ny * ly;
@@ -645,7 +656,10 @@ impl Canvas {
                 r0 += (255.0 - r0) * lit;
                 g0 += (255.0 - g0) * lit;
                 b0 += (255.0 - b0) * lit;
-                let col = 0xff00_0000 | (r0.clamp(0.0, 255.0) as u32) << 16 | (g0.clamp(0.0, 255.0) as u32) << 8 | b0.clamp(0.0, 255.0) as u32;
+                a0 += (255.0 - a0) * lit;
+                // premultiplied: no channel above the alpha
+                let a = a0.clamp(0.0, 255.0);
+                let col = (a.round() as u32) << 24 | (r0.clamp(0.0, a) as u32) << 16 | (g0.clamp(0.0, a) as u32) << 8 | b0.clamp(0.0, a) as u32;
                 out.push(Some(if cov < 1.0 { scale(col, cov) } else { col }));
             }
         }
@@ -691,10 +705,10 @@ impl Canvas {
                 if cov <= 0.0 {
                     continue;
                 }
-                let (p, f) = (self.px[i], frosted[i]);
+                let f = frosted[i];
                 let mut col = 0u32;
                 for (k, sh) in [16u32, 8, 0].into_iter().enumerate() {
-                    let below = (((p >> sh) & 0xFF) * 40 + ((f >> sh) & 0xFF) * 216) >> 8;
+                    let below = (f >> sh) & 0xFF;
                     let v = (below * (256 - dk) + dark_rgb[k] * dk) >> 8;
                     col |= (v + lift[k]).min(255) << sh;
                 }
@@ -712,9 +726,11 @@ impl Canvas {
                         col = add(col, 140.0 * rim * (1.0 - k), 255.0 * rim * (1.0 - k), 190.0 * rim * (1.0 - k));
                     }
                     if d > -3.0 && t > 0.85 {
-                        col = mix(col, 0x000000, 0.25);
+                        col = mix(col, 0xFF00_0000, 0.25);
                     }
                 }
+                // glass is opaque where it covers
+                let col = col | 0xFF00_0000;
                 self.px[i] = if cov < 1.0 { mix(self.px[i], col, cov) } else { col };
             }
         }
@@ -731,10 +747,10 @@ impl Canvas {
         for y in c.y..c.bottom() {
             for x in c.x..c.right() {
                 let i = y as usize * w + x as usize;
-                let (p, f) = (self.px[i], frosted[i]);
+                let f = frosted[i];
                 let mut col = 0xFF00_0000u32;
                 for (k, sh) in [16u32, 8, 0].into_iter().enumerate() {
-                    let below = (((p >> sh) & 0xFF) * 40 + ((f >> sh) & 0xFF) * 216) >> 8;
+                    let below = (f >> sh) & 0xFF;
                     col |= ((below * (256 - dk) + dark_rgb[k] * dk) >> 8) << sh;
                 }
                 self.px[i] = col;
@@ -762,7 +778,7 @@ impl Canvas {
                 let (p, f) = (self.px[i], frosted[i]);
                 let mut col = 0xFF00_0000u32;
                 for (k, sh) in [16u32, 8, 0].into_iter().enumerate() {
-                    let below = (((p >> sh) & 0xFF) * 40 + ((f >> sh) & 0xFF) * 216) >> 8;
+                    let below = (f >> sh) & 0xFF;
                     col |= ((below * (256 - dk) + dark_rgb[k] * dk) >> 8) << sh;
                 }
                 self.px[i] = if cov < 1.0 { mix(p, col, cov) } else { col };

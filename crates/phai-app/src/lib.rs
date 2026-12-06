@@ -611,6 +611,49 @@ pub fn background(c: &mut Canvas) {
     background_in(c, &Theme::PHAI)
 }
 
+/// What a program's window has behind its form (the owner, 2026-12-06: "พื้นหลังของโปรแกรม ก็ให้มัน
+/// โปร่งแสงด้วย"; desktop/docs/blueprint.md, see-through windows).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ground {
+    /// Phai's dark green glass, solid: on Windows, where nothing frosts what is behind a window.
+    Solid,
+    /// Nothing: the buffer is see-through (ARGB) and Phai Desktop frosts what is behind the
+    /// window, as it does for its frame, so the bamboo shows through the whole window.
+    Clear,
+    /// The frosted wallpaper drawn in, as Phai Desktop would show it: a picture of the window
+    /// (`--picture`) looks as it does on the desktop.
+    Frost,
+}
+
+thread_local! {
+    static GROUND: std::cell::Cell<Ground> = const { std::cell::Cell::new(Ground::Solid) };
+}
+
+/// Sets what the windows on this thread have behind their form (the windowing code: Clear on
+/// Phai Desktop; the pictures: Frost).
+pub fn set_ground(g: Ground) {
+    GROUND.with(|c| c.set(g));
+}
+
+/// How dark the frost is under a window in front, as phai-display draws a window's frame.
+pub const FROST_DARK: f32 = 0.5;
+
+/// The window's inside, as [`Ground`] says (a theme that is not glass is always its own colour).
+pub fn ground_in(c: &mut Canvas, look: &Look, t: &Theme) {
+    let g = if t.glass { GROUND.with(|g| g.get()) } else { Ground::Solid };
+    c.see_through = g == Ground::Clear;
+    match g {
+        Ground::Solid => background_in(c, t),
+        Ground::Clear => c.px.fill(0),
+        Ground::Frost if look.frosted.len() == c.px.len() => {
+            let r = CRect::new(0, 0, (c.w as f32 / c.scale) as i32, (c.h as f32 / c.scale) as i32);
+            c.frost_round(r, 0.0, &look.frosted, FROST_DARK);
+        }
+        // no frosted wallpaper of this size: the solid glass
+        Ground::Frost => background_in(c, t),
+    }
+}
+
 /// The window's inside in theme `t`: Phai's glass, or the theme's own colour.
 pub fn background_in(c: &mut Canvas, t: &Theme) {
     if !t.glass {
@@ -674,7 +717,7 @@ pub fn set_scale(s: f32) {
 /// units (`c` / `scale`) and drawn sharp through phai-surface's [`Scaled`].
 pub fn render_at(c: &mut Canvas, look: &mut Look, prog: &mut dyn Program, springs: Option<&Springs>, scale: f32) {
     if (scale - 1.0).abs() > 0.01 {
-        background_in(c, &prog.live().theme);
+        ground_in(c, look, &prog.live().theme);
         let area = Rect::new(0, 0, (c.w as f32 / scale).round() as i32, (c.h as f32 / scale).round() as i32);
         let form = *prog.form();
         let live = prog.live().clone();
@@ -686,7 +729,7 @@ pub fn render_at(c: &mut Canvas, look: &mut Look, prog: &mut dyn Program, spring
         phai_surface::draw_over(&mut s, &form, area, &live, springs);
         return;
     }
-    background_in(c, &prog.live().theme);
+    ground_in(c, look, &prog.live().theme);
     let area = Rect::new(0, 0, c.w as i32, c.h as i32);
     let form = *prog.form();
     let live = prog.live().clone();
@@ -730,14 +773,18 @@ mod run_unix {
         let mut ids = [0; 2];
         for (k, id) in ids.iter_mut().enumerate() {
             *id = wl.new_id("wl_buffer");
-            // XRGB8888 (1): phai-display's canvas keeps 0x00RRGGBB, opaque (B, G, R, X in memory)
-            wl.call(pool, "create_buffer", vec![Arg::NewId(*id), Arg::Int((k * size / 2) as i32), Arg::Int(w), Arg::Int(h), Arg::Int(w * 4), Arg::Uint(1)], &[])?;
+            // ARGB8888 (0): premultiplied 0xAARRGGBB (B, G, R, A in memory), as phai-display's canvas
+            // keeps it: a see-through window's alpha is its own (Ground::Clear), a solid one's 255
+            wl.call(pool, "create_buffer", vec![Arg::NewId(*id), Arg::Int((k * size / 2) as i32), Arg::Int(w), Arg::Int(h), Arg::Int(w * 4), Arg::Uint(0)], &[])?;
         }
         Ok(Buffers { file, pool, size, ids, busy: [false; 2], w, h })
     }
 
     /// Opens the window and runs until it is closed.
     pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> {
+        // see-through on Phai Desktop, which frosts what is behind a framed window; a frameless
+        // one (its own top row) has no frame frosted under it, so it stays solid glass
+        set_ground(if prog.frameless() { Ground::Solid } else { Ground::Clear });
         let mut wl = Wl::connect()?;
         wl.stream.set_read_timeout(Some(Duration::from_millis(16)))?;
         let reg = wl.new_id("wl_registry");
@@ -1005,6 +1052,8 @@ pub fn save_png(c: &Canvas, path: &std::path::Path) -> std::io::Result<()> {
 /// A picture of the program's window at the window's scale ([`scale`]: 1.5 for a screen at
 /// 150 %), its pixels that many times the form's size.
 pub fn picture_scaled(prog: &mut dyn Program, springs: Option<&Springs>) -> Canvas {
+    // as Phai Desktop shows it: the frosted bamboo behind the window
+    set_ground(Ground::Frost);
     let s = scale();
     let [w, h] = prog.form().size;
     let (pw, ph) = (((w.max(1) as f32) * s).round() as usize, ((h.max(1) as f32) * s).round() as usize);
@@ -1027,6 +1076,67 @@ pub fn picture(prog: &mut dyn Program, springs: Option<&Springs>) -> Canvas {
 mod tests {
     use super::*;
     use phai_surface::{Kind, LEFT, TOP};
+
+    /// See-through windows (the owner, 2026-12-06: "พื้นหลังของโปรแกรม ก็ให้มัน โปร่งแสงด้วย", "ปุ่ม ก็
+    /// โปร่งใสด้วย"): on a clear ground every kind of control leaves valid premultiplied pixels (no
+    /// colour brighter than its alpha, or Phai Desktop would add light where there is none), the
+    /// empty window is fully clear, a button is see-through and its words solid; the same form
+    /// on the solid ground (Windows) is opaque everywhere.
+    #[test]
+    fn a_see_through_window() {
+        use phai_surface::{List, Row};
+        let ctl = |kind, id, text, bounds, class| Control { kind, id, text, bounds, anchor: LEFT | TOP, class, image: "", font_size: 0, bold: false, on_click: "" };
+        let controls: &'static [Control<'static>] = Box::leak(Box::new([
+            ctl(Kind::Label, "l", "ป้ายชื่อ ภาษาไทย", [10, 10, 200, 24], ""),
+            ctl(Kind::Button, "p", "ตกลง", [10, 44, 120, 34], "primary"),
+            ctl(Kind::Button, "b", "ยกเลิก", [140, 44, 120, 34], ""),
+            ctl(Kind::Button, "q", "sin", [270, 44, 60, 30], "quiet"),
+            ctl(Kind::Edit, "e", "พิมพ์ที่นี่", [10, 90, 200, 30], ""),
+            ctl(Kind::Combo, "c", "องศา
+เรเดียน", [220, 90, 150, 26], "segmented"),
+            ctl(Kind::List, "li", "", [10, 130, 200, 100], "compact"),
+            ctl(Kind::Panel, "ln", "", [220, 130, 1, 100], "line"),
+            ctl(Kind::Progress, "pr", "", [230, 130, 140, 14], ""),
+        ]));
+        let form: &'static Form<'static> = Box::leak(Box::new(Form { name: "T", title: "", size: [400, 260], controls }));
+        struct P(&'static Form<'static>, Live);
+        impl Program for P {
+            fn form(&self) -> &Form<'static> { self.0 }
+            fn live(&self) -> &Live { &self.1 }
+            fn live_mut(&mut self) -> &mut Live { &mut self.1 }
+            fn clicked(&mut self, _c: &Control<'static>) {}
+        }
+        let mut live = Live::default();
+        live.lists.insert("li".into(), List { rows: vec![Row::new("1", "5").more("sin(30) × 2 + √16"), Row::new("2", "87.5")], chosen: Some(0), top: 0, compact: true });
+        live.value.insert("pr".into(), 0.5);
+        live.set_items("c", vec!["องศา".into(), "เรเดียน".into()]);
+        live.choose("c", Some(0));
+        let mut p = P(form, live);
+        let draw = |p: &mut P, g: Ground, scale: f32| {
+            set_ground(g);
+            let (w, h) = ((400.0 * scale) as usize, (260.0 * scale) as usize);
+            let mut c = Canvas::new(w, h);
+            let mut look = phai_display::look_scaled(w, h, scale);
+            render_at(&mut c, &mut look, p, None, scale);
+            set_ground(Ground::Solid);
+            c
+        };
+        for scale in [1.0, 2.0] {
+            let c = draw(&mut p, Ground::Clear, scale);
+            let at = |x: f32, y: f32| c.px[(y * scale) as usize * c.w + (x * scale) as usize];
+            for (i, &px) in c.px.iter().enumerate() {
+                let a = px >> 24;
+                assert!((px >> 16 & 0xFF) <= a && (px >> 8 & 0xFF) <= a && (px & 0xFF) <= a, "pixel {i} ({px:08x}) at {scale}x is not premultiplied");
+            }
+            assert_eq!(at(390.0, 250.0), 0, "the empty window is clear");
+            let inside = at(30.0, 52.0) >> 24;
+            assert!(inside > 0 && inside < 200, "the primary button is see-through ({inside})");
+            let plain = at(160.0, 52.0) >> 24;
+            assert!(plain < 120, "a plain button is clearer still ({plain})");
+            assert!(c.px.iter().any(|p| p >> 24 == 255), "the words are solid");
+            assert!(draw(&mut p, Ground::Solid, scale).px.iter().all(|p| p >> 24 == 255), "on Windows: opaque everywhere");
+        }
+    }
 
     #[test]
     fn copy_cut_and_paste_in_a_text_box() {

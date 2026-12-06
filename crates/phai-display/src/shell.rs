@@ -328,6 +328,9 @@ pub struct WinView<'a> {
     /// The picture: pixels, their width, the part that is the window (in units), and that part in
     /// the buffer's pixels (2x a program drawing at 200 %, 1.5x one at 150 % with a viewport).
     pub pic: Option<(&'a [u32], usize, Rect, Rect)>,
+    /// The program's picture is see-through (phai-wayland's `Picture::see_through`): the frost is
+    /// drawn under all of it, not only under the title bar.
+    pub clear: bool,
     pub active: bool,
     /// A built-in panel's lines instead of a picture.
     pub lines: &'a [String],
@@ -1281,12 +1284,16 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
         }
         let f = frame(win.rect);
         c.shadow(f, FRAME_R, 22.0, 8, if win.active { 0.55 } else { 0.38 });
-        // glass only where the program's picture will not cover it: the title bar
+        // glass where the program's picture will not cover it: the title bar, or all of it when
+        // the picture is see-through
         let keep = c.clip;
-        if win.pic.is_some() {
+        if win.pic.is_some() && !win.clear {
             c.clip = c.clip.intersect(&Rect::new(f.x, f.y, f.w, title_h() + 2));
         }
         // Look 2: the menu bar's even frost (darker when not in front), its rim the bar's line
+        // the whole window, frame and inside, is this frost: Phai's own windows draw nothing
+        // solid over it, and a program's see-through buffer (phai-app's Ground::Clear) lets it show
+        // (the owner, 2026-12-06: "พื้นหลังของโปรแกรม ก็ให้มัน โปร่งแสงด้วย")
         c.frost_round(f, FRAME_R, &look.frosted, if win.active { 0.5 } else { 0.62 });
         c.clip = keep;
         c.round(f, FRAME_R, |_, _, d| if d > -1.0 { EDGE } else { 0 });
@@ -1339,7 +1346,6 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
             None if win.server.is_some() => draw_server(c, look, win.rect, win.server.unwrap_or(&ServerView::default())),
             None => {
                 let r = win.rect;
-                c.round(Rect::new(r.x + 1, r.y, r.w - 2, r.h - 1), FRAME_R - 1.0, |_, _, _| rgba(8, 22, 15, 236));
                 let mut y = r.y + crate::shell::tx(32);
                 for (n, l) in win.lines.iter().enumerate() {
                     let (size, col, bold) = if n == 0 { (18.0, TEXT, true) } else { (13.0, DIM, false) };
@@ -1974,7 +1980,6 @@ impl phai_surface::Painter for Surface<'_> {
 }
 
 fn draw_server(c: &mut Canvas, look: &mut Look, r: Rect, s: &ServerView) {
-    c.round(Rect::new(r.x + 1, r.y, r.w - 2, r.h - 1), FRAME_R - 1.0, |_, _, _| rgba(8, 22, 15, 240));
     // the form, designed in Phai Studio (server_manager.phf): the pages' rows with the sliding
     // pill, the divider, the page's name, the backup and power buttons
     let springs = SWELL.with(|m| phai_surface::Springs { all: m.borrow().iter().map(|(k, v)| (k.clone(), phai_surface::Spring { pos: *v, vel: 0.0, target: *v })).collect() });
@@ -2084,7 +2089,6 @@ pub fn sudo_controls(r: Rect) -> Vec<(Rect, SudoCtl)> {
 }
 
 fn draw_sudo(c: &mut Canvas, look: &mut Look, r: Rect, s: &Sudo) {
-    c.round(Rect::new(r.x + 1, r.y, r.w - 2, r.h - 1), FRAME_R - 1.0, |_, _, _| rgba(8, 22, 15, 236));
     icon(c, look, "user", r.x + 22, r.y + 20, (251, 191, 36));
     text(c, look, "ยืนยันว่าเป็นเจ้าของเครื่อง", 18.0, r.x + 56, r.y + 38, TEXT, true);
     let line = fit(look, &format!("ใส่รหัสผ่านของ {} เพื่อเปิด{}", s.who, s.what), 13.0, false, (r.w - 80) as f32);
@@ -2281,7 +2285,6 @@ pub fn liquid_bar(c: &mut Canvas, look: &Look, bar: Rect, k: f32, phase: f32) {
 }
 
 fn draw_setup(c: &mut Canvas, look: &mut Look, r: Rect, s: &Setup) {
-    c.round(Rect::new(r.x + 1, r.y, r.w - 2, r.h - 1), FRAME_R - 1.0, |_, _, _| rgba(8, 22, 15, 236));
     let ctl = setup_controls(r, s);
     // the button that goes on is emerald; back and the second choice are plain water
     let button = |c: &mut Canvas, look: &mut Look, b: Rect, label: &str, on: bool| push_button(c, look, b, label, true, on);
@@ -2550,7 +2553,6 @@ const SERVER_GIVES: [(&str, &str); 7] = [
 ];
 
 fn draw_showcase(c: &mut Canvas, look: &mut Look, r: Rect) {
-    c.round(Rect::new(r.x + 1, r.y, r.w - 2, r.h - 1), FRAME_R - 1.0, |_, _, _| rgba(8, 22, 15, 238));
     icon(c, look, "mark", r.x + 24, r.y + 18, EMERALD);
     text(c, look, "ไผ่มีอะไรให้", 22.0, r.x + 64, r.y + 42, TEXT, true);
     text(c, look, "ฟรี ภาษาไทย ข้อมูลอยู่ในเครื่องของคุณ", 13.0, r.x + 64, r.y + 64, DIM, false);
@@ -2688,7 +2690,6 @@ pub const CONTROL_H: i32 = 640;
 
 /// แผงควบคุม: the form designed in Phai Studio, drawn by phai-surface on the window's dark glass.
 fn draw_control(c: &mut Canvas, look: &mut Look, r: Rect, l: &phai_surface::Live) {
-    c.round(Rect::new(r.x + 1, r.y, r.w - 2, r.h - 1), FRAME_R - 1.0, |_, _, _| rgba(8, 22, 15, 240));
     let springs = SWELL.with(|m| phai_surface::Springs { all: m.borrow().iter().map(|(k, v)| (k.clone(), phai_surface::Spring { pos: *v, vel: 0.0, target: *v })).collect() });
     phai_surface::draw(&mut Surface { c, look }, &crate::control_panel_ui::FORM, to_surface(r), l, Some(&springs));
     // an open combo's list, over the other controls
@@ -2696,7 +2697,6 @@ fn draw_control(c: &mut Canvas, look: &mut Look, r: Rect, l: &phai_surface::Live
 }
 
 fn draw_settings(c: &mut Canvas, look: &mut Look, r: Rect, s: &Settings) {
-    c.round(Rect::new(r.x + 1, r.y, r.w - 2, r.h - 1), FRAME_R - 1.0, |_, _, _| rgba(8, 22, 15, 238));
     icon(c, look, "settings", r.x + 22, r.y + 20, EMERALD);
     text(c, look, "ตั้งค่า", 20.0, r.x + 56, r.y + 40, TEXT, true);
     text(c, look, "ทุกอย่างตั้งไว้ให้ใช้ได้เลย เปลี่ยนได้ที่นี่", 13.0, r.x + 56, r.y + 62, DIM, false);

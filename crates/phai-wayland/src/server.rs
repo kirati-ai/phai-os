@@ -206,6 +206,31 @@ pub struct Seen {
     pub lit: u64,
 }
 
+/// A buffer's pixels as the screen takes them (premultiplied 0xAARRGGBB, `stride` bytes a row):
+/// an XRGB buffer opaque whatever its top byte; with how many are not black and whether any is
+/// see-through (ARGB with alpha below 255). Rows the bytes do not reach are left out.
+pub fn read_pixels(bytes: &[u8], w: usize, h: usize, stride: usize, xrgb: bool) -> (Vec<u32>, u64, bool) {
+    let mut px = Vec::with_capacity(w * h);
+    let (mut lit, mut clear) = (0u64, false);
+    'rows: for row in 0..h {
+        for x in 0..w {
+            let i = row * stride + x * 4;
+            let Some(p) = bytes.get(i..i + 4) else { break 'rows };
+            let mut v = u32::from_le_bytes([p[0], p[1], p[2], p[3]]);
+            if xrgb {
+                v |= 0xFF00_0000;
+            } else if v >> 24 != 255 {
+                clear = true;
+            }
+            if v & 0x00FF_FFFF != 0 {
+                lit += 1;
+            }
+            px.push(v);
+        }
+    }
+    (px, lit, clear)
+}
+
 /// A surface's committed picture: premultiplied ARGB (0xAARRGGBB), rows top to bottom.
 #[derive(Debug, Clone, Default)]
 pub struct Picture {
@@ -219,6 +244,10 @@ pub struct Picture {
     /// buffer drawn at a fractional scale (wp_fractional_scale_v1, 150 %: 1.5x its units) kept
     /// with all its pixels, not resampled down.
     pub dest: Option<(usize, usize)>,
+    /// Some pixel is not opaque (an ARGB buffer with alpha below 255): the program's window is
+    /// see-through and the display draws frost behind it (phai-app's clear ground). An XRGB
+    /// buffer (GTK, Wine) is never see-through, so nothing is frosted under it in vain.
+    pub see_through: bool,
 }
 
 impl Picture {
@@ -855,25 +884,18 @@ impl Client {
                     let (w, h, stride, format) = ((*width).max(0) as usize, (*height).max(0) as usize, (*stride).max(0) as usize, *format);
                     let mut lit = 0;
                     let scale = self.buffer_scale.get(&surface).copied().unwrap_or(1).max(1) as u32;
-                    let mut pic = Picture { w, h, px: Vec::with_capacity(w * h), scale, dest: None };
+                    let mut pic = Picture { w, h, px: Vec::with_capacity(w * h), scale, dest: None, see_through: false };
+                    let xrgb = format == wl_shm::format::XRGB8888;
                     let sum = pool.bytes((*offset).max(0) as usize, stride * h).map(|bytes| {
-                        for row in 0..h {
-                            for x in 0..w {
-                                let i = row * stride + x * 4;
-                                let Some(p) = bytes.get(i..i + 4) else { break };
-                                let mut v = u32::from_le_bytes([p[0], p[1], p[2], p[3]]);
-                                if format == wl_shm::format::XRGB8888 {
-                                    v |= 0xFF00_0000;
-                                }
-                                if v & 0x00FF_FFFF != 0 {
-                                    lit += 1;
-                                }
-                                pic.px.push(v);
-                            }
-                        }
+                        let (px, l, clear) = read_pixels(bytes, w, h, stride, xrgb);
+                        (pic.px, lit, pic.see_through) = (px, l, clear);
                         bytes.iter().fold(0u64, |s, &x| s.wrapping_mul(31).wrapping_add(x as u64))
                     });
-                    pic.px.resize(w * h, 0);
+                    // a buffer shorter than it says is padded with clear pixels
+                    if pic.px.len() < w * h {
+                        pic.px.resize(w * h, 0);
+                        pic.see_through |= !xrgb;
+                    }
                     // wp_viewport: a part of the buffer, shown at another size (nearest pixel)
                     if let Some(&((sx, sy, sw, sh), (dw, dh))) = self.viewports.get(&surface) {
                         let (sx, sy, sw, sh) = if sw > 0.0 && sh > 0.0 { (sx.max(0.0), sy.max(0.0), sw, sh) } else { (0.0, 0.0, w as f64, h as f64) };
@@ -883,7 +905,7 @@ impl Client {
                             pic.dest = Some((dw, dh));
                         } else if (dw, dh) != (w, h) || sx != 0.0 || sy != 0.0 {
                             // a viewport's size is in units: resampled to it, scale 1
-                            let mut out = Picture { w: dw, h: dh, px: vec![0; dw * dh], scale: 1, dest: None };
+                            let mut out = Picture { w: dw, h: dh, px: vec![0; dw * dh], scale: 1, dest: None, see_through: pic.see_through };
                             for oy in 0..dh {
                                 let iy = ((sy + (oy as f64 + 0.5) * sh / dh as f64) as usize).min(h.saturating_sub(1));
                                 for ox in 0..dw {
@@ -1218,9 +1240,24 @@ mod units_tests {
 
     /// A surface's size in units: its buffer over its scale (2x at 200 %), or a viewport's
     /// destination (a 1.5x buffer at 150 %, wp_fractional_scale_v1), kept with all its pixels.
+    /// A see-through program (phai-app's clear ground, ARGB) is known as one, so the display frosts
+    /// behind it; an XRGB one never is, whatever its top byte holds; an opaque ARGB one is not.
+    #[test]
+    fn see_through_pictures() {
+        let bytes = |v: &[u32]| v.iter().flat_map(|p| p.to_le_bytes()).collect::<Vec<u8>>();
+        let (px, lit, clear) = read_pixels(&bytes(&[0x0000_0000, 0x80_40_40_40, 0xFF_10_20_30, 0xFF00_0000]), 2, 2, 8, false);
+        assert_eq!((px, lit, clear), (vec![0, 0x80_40_40_40, 0xFF_10_20_30, 0xFF00_0000], 2, true));
+        let (px, _, clear) = read_pixels(&bytes(&[0x0010_2030, 0x0000_0000]), 2, 1, 8, true);
+        assert_eq!((px, clear), (vec![0xFF_10_20_30, 0xFF00_0000], false), "XRGB: opaque");
+        assert!(!read_pixels(&bytes(&[0xFF_10_20_30; 4]), 2, 2, 8, false).2, "ARGB all opaque");
+        // a stride wider than the row, and bytes that end early
+        let (px, _, _) = read_pixels(&bytes(&[0xFF00_0001, 0xDEAD_BEEF, 0xFF00_0002]), 1, 3, 8, false);
+        assert_eq!(px, vec![0xFF00_0001, 0xFF00_0002], "the third row is not there");
+    }
+
     #[test]
     fn a_picture_in_units() {
-        let p = |w, h, scale, dest| Picture { w, h, px: vec![0; w * h], scale, dest };
+        let p = |w, h, scale, dest| Picture { w, h, px: vec![0; w * h], scale, dest, see_through: false };
         assert_eq!(p(800, 600, 1, None).units(), (800, 600));
         assert_eq!(p(1600, 1200, 2, None).units(), (800, 600));
         assert_eq!(p(1200, 900, 1, Some((800, 600))).units(), (800, 600));
