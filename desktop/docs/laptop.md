@@ -14,16 +14,26 @@ CD; leave it (it erases nothing unless a disk is chosen, the box ticked and ต�
 | Sound (Intel SOF) | `sof-firmware`, `alsa-ucm-conf` | firmware ready; PipeWire only on an installed disk |
 | Touchpad | phai_input::touchpad: move, tap, two-finger tap and scroll, the pad's click | written and tested on events; not yet on the pad |
 
-**The CD of 2026-12-06** (`phai-desktop-0.1.0-x86_64.iso`, 880 MB, SHA-256
-`67b747186df0c90e0e7e3cb5a7661e7bff6a7cdb6067efc871c6b79891203227`): for people, no test key, no SSH.
-New since the first laptop CD: Look 2 everywhere (the Phai menu, แผงควบคุม's nine pages, frames, the
-right-click menu, การตั้งค่าด่วน Win+A, Alt+Tab), snapping windows (Win+arrows), text size and 80-200 %,
-Wi-Fi kept alive when a radio comes back (`phai-wifi watch`), the real screen found under UEFI's
-firmware screen (card1), no Firefox, Thunderbird or LibreOffice (decision 44).
+**The CD of 2026-12-06, evening** (`phai-desktop-0.1.0-x86_64.iso`, 881 MB, SHA-256
+`9ac1a1c541201c1b470a5dcacdc0709328339eb076a237ea0bddd028da8aca35`): for people, no test key, no SSH
+(tried: SSH gets no answer). New since the morning's CD (`-prev.iso`, `67b74718…`):
+- **ลองใช้ก่อน**: the stick opens the installer alone on the bamboo, as before. Its first page now has
+  **ลองใช้ก่อน**; it (or closing the installer) brings the whole desktop: the dock, the Phai menu,
+  the Win key's program panel and the programs. **ติดตั้งลงเครื่อง** is first in the program panel to
+  go back to installing. (The morning's CD showed the desktop only because it did not know it ran
+  from a stick.)
+- One button everywhere, see-through (decision 47): drops of water; windows of frosted glass
+  that show the bamboo.
+- The advanced calculator (เครื่องคิดเลข): sin cos tan, powers, roots, memory, the last answers.
+- สมุดจด with its menu bar (ไฟล์ แก้ไข มุมมอง) and Ctrl/F keys; every program's window with the three lights.
 
-The laptop has no network socket. Phai joins Wi-Fi from แผงควบคุม > เครือข่าย, but the live stick
-shows only its installer (no แผงควบคุม), and installing needs no network: Wi-Fi is for the installed
-Desktop. Everything else can be tried from the stick.
+From the morning's CD, still in it: Look 2 everywhere, snapping windows (Win+arrows), text size and
+80-200 %, Wi-Fi kept alive when a radio comes back (`phai-wifi watch`), the real screen found under
+UEFI's firmware screen (card1), no Firefox, Thunderbird or LibreOffice (decision 44).
+
+The laptop has no network socket. Phai joins Wi-Fi from แผงควบคุม > เครือข่าย. From the stick press
+ลองใช้ก่อน, then open แผงควบคุม from the Win key. Joining was tested on an installed Desktop in QEMU,
+not yet from a stick or on the laptop's card. Installing needs no network.
 
 ## 1. The laptop's firmware settings (once)
 
