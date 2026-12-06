@@ -24,6 +24,10 @@ pub const NOTO: &[u8] = include_bytes!("../../../assets/fonts/NotoSansThai-Regul
 pub const NOTO_BOLD: &[u8] = include_bytes!("../../../assets/fonts/NotoSansThai-Bold.ttf");
 pub const PLEX: &[u8] = include_bytes!("../../../assets/fonts/IBMPlexSansThai-Latin-Regular.ttf");
 pub const PLEX_BOLD: &[u8] = include_bytes!("../../../assets/fonts/IBMPlexSansThai-Latin-SemiBold.ttf");
+/// The signs neither Noto Sans Thai nor Plex's Latin part has (√ π ⁿ ⁰-⁹, a calculator's keys):
+/// Sarabun (Google's Thai fonts, OFL, assets/fonts/google-thai), asked last.
+pub const SIGNS: &[u8] = include_bytes!("../../../assets/fonts/google-thai/sarabun/Sarabun-Regular.ttf");
+pub const SIGNS_BOLD: &[u8] = include_bytes!("../../../assets/fonts/google-thai/sarabun/Sarabun-SemiBold.ttf");
 
 const ICONS: [(&str, &str); 50] = [
     ("wifi", include_str!("../../../assets/icons/wifi.svg")),
@@ -267,7 +271,7 @@ pub fn boot_ground(w: usize, h: usize) -> Vec<u32> {
 /// first picture quickly.
 pub fn look_with(scale: f32, wallpaper: Vec<u32>, frosted: Vec<u32>) -> Look {
     let f = |b: &[u8]| Font::parse(b.to_vec()).expect("a built-in font");
-    Look { apps: Default::default(), regular: vec![f(NOTO), f(PLEX)], bold: vec![f(NOTO_BOLD), f(PLEX_BOLD)], cache: Default::default(), cache_bold: Default::default(), icons: Default::default(), wallpaper: wallpaper.into(), frosted: frosted.into(), layouts: Default::default(), words: None, scale }
+    Look { apps: Default::default(), regular: vec![f(NOTO), f(PLEX), f(SIGNS)], bold: vec![f(NOTO_BOLD), f(PLEX_BOLD), f(SIGNS_BOLD)], cache: Default::default(), cache_bold: Default::default(), icons: Default::default(), wallpaper: wallpaper.into(), frosted: frosted.into(), layouts: Default::default(), words: None, scale }
 }
 
 /// Everything to draw with, for a screen of `w` x `h`.
@@ -288,7 +292,7 @@ pub fn look(w: usize, h: usize) -> Look {
 pub fn look_scaled(w: usize, h: usize, scale: f32) -> Look {
     let f = |b: &[u8]| Font::parse(b.to_vec()).expect("a built-in font");
     let (wallpaper, frosted) = wallpaper(w, h);
-    Look { apps: Default::default(), regular: vec![f(NOTO), f(PLEX)], bold: vec![f(NOTO_BOLD), f(PLEX_BOLD)], cache: Default::default(), cache_bold: Default::default(), icons: icons_at(scale), wallpaper: wallpaper.into(), frosted: frosted.into(), layouts: Default::default(), words: None, scale }
+    Look { apps: Default::default(), regular: vec![f(NOTO), f(PLEX), f(SIGNS)], bold: vec![f(NOTO_BOLD), f(PLEX_BOLD), f(SIGNS_BOLD)], cache: Default::default(), cache_bold: Default::default(), icons: icons_at(scale), wallpaper: wallpaper.into(), frosted: frosted.into(), layouts: Default::default(), words: None, scale }
 }
 
 #[cfg(test)]

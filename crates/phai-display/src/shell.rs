@@ -3486,6 +3486,93 @@ pub mod look2 {
         }
     }
 
+    /// Draft (the owner, 2026-12-06: "ปุ่มเครื่องคิดเลขน่ะ ทำเล็กๆ หน่อย ทำเป็น advance calculator ได้ไหม"):
+    /// เครื่องคิดเลข with small keys, the scientific ones at the left in clear glass, the digits as
+    /// drops, = in emerald; องศา/เรเดียน as a segmented choice; the sum being made above the answer,
+    /// and the last answers in a narrow list at the right.
+    pub fn calculator(c: &mut Canvas, look: &mut Look, at: (i32, i32)) {
+        let th = title_h();
+        let f = Rect::new(at.0, at.1, 580, 372);
+        c.shadow(f, FRAME_R, 26.0, 10, 0.6);
+        c.frost_round(f, FRAME_R, &look.frosted, 0.5);
+        c.round(f, FRAME_R, |_, _, d| if d > -1.0 { EDGE } else { 0 });
+        icon(c, look, "mark-18", f.x + 10, f.y + (th - 18) / 2, EMERALD);
+        text(c, look, "เครื่องคิดเลข", 13.0, f.x + 34, f.y + th * 2 / 3, TEXT, true);
+        let content = Rect::new(f.x, f.y + th, f.w, f.h - th);
+        let colors = [(255, 95, 87), (40, 200, 120), (254, 188, 46)];
+        for k in 0..3 {
+            let b = button(content, k);
+            let col = colors[k as usize];
+            c.round(b, b.w as f32 / 2.0, |_, _, _| rgba(col.0, col.1, col.2, 240));
+        }
+        let key = |c: &mut Canvas, look: &mut Look, r: Rect, words: &str, kind: u8| {
+            let rad = r.h as f32 / 2.0;
+            match kind {
+                // = : emerald in the water
+                0 => c.water(r, rad, (16, 185, 129), 0.45),
+                // digits
+                1 => c.water(r, rad, (255, 255, 255), 0.06),
+                // operators: a little more light
+                2 => c.water(r, rad, (255, 255, 255), 0.14),
+                // scientific: quieter glass
+                _ => c.round(r, rad, |_, _, d| if d > -1.0 { rgba(150, 255, 200, 40) } else { rgba(255, 255, 255, 8) }),
+            }
+            let size = if kind == 3 { 12.5 } else { 14.0 };
+            let w = look.width(words, size, false) as i32;
+            text(c, look, words, size, r.x + (r.w - w) / 2, r.y + r.h / 2 + 5, if kind == 3 { (190, 230, 210) } else { TEXT }, false);
+        };
+        // the answer: the sum being made, small, then the answer, large, at the right
+        let calc_w = 416;
+        let left = content.x + 16;
+        let sw = look.width("sin(30) × 2 + √16 =", 13.0, false) as i32;
+        text(c, look, "sin(30) × 2 + √16 =", 13.0, left + calc_w - 16 - sw, content.y + 26, DIM, false);
+        let ans = "5";
+        let aw = look.width(ans, 34.0, true) as i32;
+        text(c, look, ans, 34.0, left + calc_w - 16 - aw, content.y + 66, TEXT, true);
+        // องศา / เรเดียน and the memory, a quiet row
+        let seg = Rect::new(left, content.y + 82, 150, 24);
+        c.round(seg, 12.0, |_, _, _| rgba(0, 0, 0, 70));
+        let half = Rect::new(seg.x + 2, seg.y + 2, 73, 20);
+        c.round(half, 10.0, |_, _, _| rgba(52, 211, 153, 235));
+        let (dw, rw) = (look.width("องศา", 12.0, false) as i32, look.width("เรเดียน", 12.0, false) as i32);
+        text(c, look, "องศา", 12.0, half.x + (73 - dw) / 2, half.y + 15, (4, 40, 28), false);
+        text(c, look, "เรเดียน", 12.0, seg.x + 77 + (73 - rw) / 2, half.y + 15, TEXT, false);
+        for (n, m) in ["MC", "MR", "M+", "M−"].iter().enumerate() {
+            let r = Rect::new(left + 200 + n as i32 * 50, content.y + 82, 44, 24);
+            key(c, look, r, m, 3);
+        }
+        // the keys: seven across, five down, 50 x 30 each
+        let rows = [
+            [("sin", 3), ("cos", 3), ("tan", 3), ("C", 2), ("", 2), ("%", 2), ("÷", 2)],
+            [("ln", 3), ("log", 3), ("√", 3), ("7", 1), ("8", 1), ("9", 1), ("×", 2)],
+            [("x²", 3), ("xⁿ", 3), ("1/x", 3), ("4", 1), ("5", 1), ("6", 1), ("−", 2)],
+            [("(", 3), (")", 3), ("n!", 3), ("1", 1), ("2", 1), ("3", 1), ("+", 2)],
+            [("π", 3), ("e", 3), ("Ans", 3), ("±", 1), ("0", 1), (".", 1), ("=", 0)],
+        ];
+        let (kw, kh, gx, gy) = (52, 30, 6, 10);
+        let top = content.y + 122;
+        for (r, row) in rows.iter().enumerate() {
+            for (k, (words, kind)) in row.iter().enumerate() {
+                let x = left + k as i32 * (kw + gx) + if k >= 3 { 8 } else { 0 };
+                let kr = Rect::new(x, top + r as i32 * (kh + gy), kw, kh);
+                key(c, look, kr, words, *kind);
+                // ⌫: the back icon (no font has the sign)
+                if words.is_empty() {
+                    icon(c, look, "back-16", kr.x + (kw - 16) / 2, kr.y + (kh - 16) / 2, TEXT);
+                }
+            }
+        }
+        // the last answers, a narrow list at the right, a line before it
+        let hx = left + calc_w + 12;
+        c.fill(Rect::new(hx - 10, content.y + 12, 1, content.h - 24), rgba(150, 255, 200, 34));
+        text(c, look, "ที่คิดไว้", 12.0, hx, content.y + 26, DIM, false);
+        for (n, (sum, a)) in [("sin(30) × 2 + √16", "5"), ("1250 × 7%", "87.5"), ("2¹⁰", "1024"), ("π × 3²", "28.274")].iter().enumerate() {
+            let y = content.y + 52 + n as i32 * 44;
+            text(c, look, sum, 11.5, hx, y, DIM, false);
+            text(c, look, a, 14.0, hx, y + 19, TEXT, false);
+        }
+    }
+
     /// Draft (the owner, 2026-12-06: "ทุกหน้าต่าง จะต้องมี max/min/close และ ปุ่ม ต้องทำใหม่ ให้สวยกว่านี้
     /// และทันสมัยกว่านี้ และ note จะต้องมี เมนูไฟล์ เหมือน notepad"): a program's window with its three
     /// buttons drawn as signs on the right (close lit red under the pointer), สมุดจด with a menu row

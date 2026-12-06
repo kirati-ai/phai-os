@@ -244,8 +244,8 @@ fn main() {
         scene.hover = None;
         scene.live = false;
     }
-    // `look2-windows`: the draft's windows alone on the desktop
-    if a.iter().any(|v| v == "look2-windows") {
+    // `look2-windows`, `look2-calc`: the drafts' windows alone on the desktop
+    if a.iter().any(|v| v == "look2-windows" || v == "look2-calc") {
         scene.windows = vec![];
         scene.tasks = vec![];
         scene.toast = None;
@@ -354,6 +354,9 @@ fn main() {
     }
     if a.iter().any(|v| v == "look2-windows") {
         phai_display::shell::look2::windows(&mut c, &mut look);
+    }
+    if a.iter().any(|v| v == "look2-calc") {
+        phai_display::shell::look2::calculator(&mut c, &mut look, ((lw - 580) / 2, (lh - 372) / 2 - 20));
     }
     if a.iter().any(|v| v == "look2-menu") {
         phai_display::shell::look2::phai_menu(&mut c, &mut look, (120, 100));
