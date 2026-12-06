@@ -545,8 +545,11 @@ pub fn menu(query: &str, scroll: i32, cat: Option<usize>, w: i32, h: i32) -> Men
     let cols = ((w - 80 - 40) / cw).clamp(1, 6);
     let pw = cols * cw + 40;
     // small and plain (the owner, 2026-12-05: "ทำอะไรให้เล็กๆ ดูมินิมอล หน่อย อย่าใหญ่เบ้อเร่อ")
-    let ph = (h - menubar_h() - BOTTOM - 24).min(540);
-    let panel = Rect::new((w - pw) / 2, menubar_h() + ((h - menubar_h() - BOTTOM - ph) / 2).max(8), pw, ph);
+    // resting on the dock's top edge, no gap, as the Phai menu hangs from the menu bar (the owner,
+    // 2026-12-06: "เมนู กดที่ ไผ่ logo ให้ชิดติดกับ ขอบของ กลุ่ม icon ด้านล่าง")
+    let dock_top = h - DOCK_GAP - DOCK_H;
+    let ph = (dock_top - menubar_h() - 12).min(540);
+    let panel = Rect::new((w - pw) / 2, dock_top - ph, pw, ph);
     let search = Rect::new(panel.x + 20, panel.y + 14, pw - 40, tx(28));
     let top = 24 + tx(28);
     let bar_h = tx(30);
@@ -1523,10 +1526,15 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
     if let Some((query, sel)) = s.menu {
         let m = menu(query, s.menu_scroll, s.menu_cat, w, h);
         let shown = menu_apps(&m);
-        c.shadow(m.panel, 16.0, 28.0, 10, 0.6);
-        c.glass(m.panel, 16.0, &look.frosted, 0.5, 0.18);
-        // dark enough that the windows behind do not show through the names
-        c.round(Rect::new(m.panel.x + 1, m.panel.y + 1, m.panel.w - 2, m.panel.h - 2), 15.0, |_, _, _| rgba(6, 20, 13, 205));
+        // Look 2: square, one even frost, its edges the menu bar's line, standing on the dock
+        c.shadow(m.panel, 0.0, 28.0, 10, 0.6);
+        c.frost(m.panel, &look.frosted, 0.62);
+        // still see-through, but the windows behind no more than a shadow under the names
+        c.fill(m.panel, rgba(6, 20, 13, 140));
+        let p = m.panel;
+        for e in [Rect::new(p.x, p.y, p.w, 1), Rect::new(p.x, p.y, 1, p.h), Rect::new(p.right() - 1, p.y, 1, p.h), Rect::new(p.x, p.bottom() - 1, p.w, 1)] {
+            c.fill(e, EDGE);
+        }
         c.round(m.search, 14.0, |_, _, d| if d > -1.2 { rgba(52, 211, 153, 110) } else { rgba(0, 10, 6, 120) });
         icon(c, look, "search-16", m.search.x + 10, m.search.y + (m.search.h - 16) / 2, DIM);
         let qx = m.search.x + 32;
