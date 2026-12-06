@@ -37,7 +37,7 @@ impl Calc {
         let list = self.live.lists.entry("history".into()).or_default();
         if list.rows.first().map(|r| &r.id) != newest.as_ref() || list.rows.len() != self.sum.history.len() {
             let rows = self.sum.history.iter().map(|d| Row::new(d.id.to_string(), expr::show(d.value)).more(d.sum.clone())).collect();
-            *list = List { rows, chosen: None, top: 0, compact: true };
+            *list = List { rows, compact: true, ..List::default() };
         }
     }
 }

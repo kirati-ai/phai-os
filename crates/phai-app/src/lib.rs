@@ -33,6 +33,8 @@ pub enum Key {
     Down,
     Home,
     End,
+    PageUp,
+    PageDown,
     /// Ctrl with a letter (lower case), a digit, `=` or `-`; true with Shift too (Ctrl+Shift+N).
     Ctrl(char, bool),
     /// A function key: F1 to F12.
@@ -54,7 +56,7 @@ pub fn edit_key(k: Key) -> Option<phai_surface::EditKey> {
         Key::Home => E::Home,
         Key::End => E::End,
         Key::Ctrl('a', false) => E::SelectAll,
-        Key::Escape | Key::Tab | Key::BackTab | Key::Ctrl(..) | Key::F(_) => return None,
+        Key::Escape | Key::Tab | Key::BackTab | Key::Ctrl(..) | Key::F(_) | Key::PageUp | Key::PageDown => return None,
     })
 }
 
@@ -92,6 +94,8 @@ pub fn key_of(code: u16, shift: bool, group: u32) -> Option<Key> {
         i::KEY_DOWN => Key::Down,
         i::KEY_HOME => Key::Home,
         i::KEY_END => Key::End,
+        104 => Key::PageUp,
+        109 => Key::PageDown,
         _ => {
             // the number pad types its digits in either language
             let pad = match code {
@@ -209,6 +213,23 @@ pub trait Program {
     /// A row of list `id` was chosen (a click, or ↑ ↓ Home End with the list's keyboard):
     /// `live().lists[id].chosen` is `index` already.
     fn chose(&mut self, _id: &str, _index: usize) {}
+    /// The rows chosen in list `id` changed in a way [`Program::chose`] does not tell (many chosen
+    /// with Ctrl or Shift, a band dragged, none after a click on the empty part, Ctrl+A): read
+    /// `live().lists[id].selected()`.
+    fn selection(&mut self, _id: &str) {}
+    /// Row `index` of list `id` double-clicked: open it (a folder, a file).
+    fn open_row(&mut self, _id: &str, _index: usize) {}
+    /// A part of list `id` clicked that is not a row: a details view's header (sort by it) or a
+    /// row's small button (a USB stick's ⏏).
+    fn list_part(&mut self, _id: &str, _hit: phai_surface::ListHit) {}
+    /// Part `index` of the path in address box `id` clicked ([`Live::crumbs`]): go there.
+    fn crumb(&mut self, _id: &str, _index: usize) {}
+    /// The right button pressed at (x, y): on control `on` (a list: its row under the pointer is
+    /// chosen first, unless it is among those chosen), or on none. True when the program opened
+    /// something (its menu); false and the press goes on as before.
+    fn context(&mut self, _on: Option<&str>, _x: i32, _y: i32) -> bool {
+        false
+    }
     /// A press in document `id` (a panel of class `document`), or a move while the button is held
     /// (`drag`): the place on its pages nearest the pointer, for the caret and the words chosen.
     fn doc(&mut self, _id: &str, _at: phai_surface::DocPoint, _drag: bool) {}
@@ -217,6 +238,95 @@ pub trait Program {
 thread_local! {
     /// The document a press began in, while the button is held (a drag chooses words).
     static DRAGGING: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+    /// Shift and Ctrl held, as the window last heard ([`set_mods`]).
+    static MODS: std::cell::Cell<(bool, bool)> = const { std::cell::Cell::new((false, false)) };
+    /// A drag in a list while the button is held: a band, or a column's edge.
+    static LIST_DRAG: std::cell::RefCell<Option<ListDrag>> = const { std::cell::RefCell::new(None) };
+    /// The last row clicked and when: a second click on it soon after opens it.
+    static LAST_ROW: std::cell::RefCell<Option<(String, usize, std::time::Instant)>> = const { std::cell::RefCell::new(None) };
+    /// What was typed into a list lately (finding a row by its name) and when.
+    static TYPED: std::cell::RefCell<(String, Option<std::time::Instant>)> = const { std::cell::RefCell::new((String::new(), None)) };
+}
+
+/// A drag in a list.
+#[derive(Debug, Clone)]
+enum ListDrag {
+    /// A band from (x, y), those chosen before kept (Ctrl).
+    Band { id: String, from: (i32, i32), keep: std::collections::BTreeSet<usize> },
+    /// Column `k`'s right edge, from x with the column `w` wide.
+    Column { id: String, k: usize, x: i32, w: i32 },
+}
+
+/// How long after a click a second one on the same row opens it.
+pub const DOUBLE_CLICK: std::time::Duration = std::time::Duration::from_millis(450);
+/// How long letters typed into a list stay one name to find.
+pub const TYPED_FOR: std::time::Duration = std::time::Duration::from_millis(900);
+
+/// Shift and Ctrl as held now (the window's loop says, as it hears of them): a click with Ctrl
+/// adds a row to those chosen, with Shift a run.
+pub fn set_mods(shift: bool, ctrl: bool) {
+    MODS.with(|m| m.set((shift, ctrl)));
+}
+
+/// Shift and Ctrl as held now.
+pub fn mods() -> (bool, bool) {
+    MODS.with(|m| m.get())
+}
+
+/// A key for the list with the keyboard (`id`): the arrows, Page Up and Down, Home and End move
+/// the choice (with Shift, a run), Ctrl+A chooses all, letters find a row by its name. True when
+/// the list took it; the program is told what changed.
+fn list_key(prog: &mut dyn Program, area: Rect, id: &str, k: Key) -> bool {
+    use phai_surface::ListKey as L;
+    let form = *prog.form();
+    let (shift, _) = mods();
+    let lk = match k {
+        Key::Up => L::Up,
+        Key::Down => L::Down,
+        Key::Left => L::Left,
+        Key::Right => L::Right,
+        Key::Home => L::Home,
+        Key::End => L::End,
+        Key::PageUp => L::PageUp,
+        Key::PageDown => L::PageDown,
+        Key::Ctrl('a', false) => L::All,
+        Key::Char(c) if !c.is_control() => {
+            // letters typed close together are one name; a pause starts again
+            let typed = TYPED.with(|t| {
+                let mut t = t.borrow_mut();
+                if t.1.is_none_or(|at| at.elapsed() > TYPED_FOR) {
+                    t.0.clear();
+                }
+                t.0.push(c);
+                t.1 = Some(std::time::Instant::now());
+                t.0.clone()
+            });
+            if c == ' ' && typed == " " {
+                return false;
+            }
+            let Some(l) = prog.live().lists.get(id) else { return false };
+            let Some(i) = phai_surface::list::find(l, &typed) else { return true };
+            let r = form.rect(area, id).unwrap_or(area);
+            let l = prog.live_mut().lists.get_mut(id).expect("the list");
+            l.click(i, false, false);
+            phai_surface::list::keep_chosen_in_view(r, l);
+            prog.chose(id, i);
+            return true;
+        }
+        _ => return false,
+    };
+    let before = prog.live().lists.get(id).map(|l| (l.chosen, l.marked.clone()));
+    if !form.list_key(area, prog.live_mut(), id, lk, shift) {
+        return false;
+    }
+    let after = prog.live().lists.get(id).map(|l| (l.chosen, l.marked.clone()));
+    if after != before {
+        match after {
+            Some((Some(i), m)) if m.is_empty() => prog.chose(id, i),
+            _ => prog.selection(id),
+        }
+    }
+    true
 }
 
 /// A key for the form first (phai-app's own keys after a dialog's and a menu's): Tab and
@@ -242,6 +352,10 @@ pub fn form_key(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, k: Key,
             return true;
         }
         return prog.live().combos.get(id) != before.as_ref();
+    }
+    // a list with the keyboard: its own keys (Shift and the arrows, Page Up and Down, a name typed)
+    if let Some(id) = focus.as_deref().filter(|f| form.get(f).is_some_and(|c| c.kind == phai_surface::Kind::List)) {
+        return list_key(prog, area, id, k);
     }
     let text_before = focus.as_ref().and_then(|f| prog.live().edits.get(f).map(|e| e.text.clone()));
     let chosen_before = focus.as_ref().and_then(|f| prog.live().lists.get(f).map(|l| l.chosen));
@@ -307,6 +421,21 @@ pub fn moved(prog: &mut dyn Program, area: Rect, x: i32, y: i32) -> bool {
                 dirty = true;
             }
         }
+    }
+    if let Some(drag) = LIST_DRAG.with(|d| d.borrow().clone()) {
+        let form = *prog.form();
+        match drag {
+            ListDrag::Band { id, from, keep } => {
+                form.band_list(area, prog.live_mut(), &id, from, Some((x, y)), &keep);
+                prog.selection(&id);
+            }
+            ListDrag::Column { id, k, x: x0, w } => {
+                if let Some(c) = prog.live_mut().lists.get_mut(&id).and_then(|l| l.columns.get_mut(k)) {
+                    c.width = (w + x - x0).clamp(40, 2000);
+                }
+            }
+        }
+        return true;
     }
     if let Some(id) = DRAGGING.with(|d| d.borrow().clone()) {
         let form = *prog.form();
@@ -514,8 +643,39 @@ pub fn press(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, x: i32, y:
             return true;
         }
     }
+    // a part of an address box's path: go there
+    if down && left {
+        if let Some((c, k)) = form.crumb_hit(s, area, prog.live(), x, y) {
+            prog.crumb(c.id, k);
+            return true;
+        }
+    }
     if down && left && form.click_text(s, area, prog.live_mut(), x, y) {
         return true;
+    }
+    // the right button: on a list, the row under it chosen first (unless it is among those
+    // chosen), then the program's menu
+    if down && button == phai_input::BTN_RIGHT as u32 {
+        let on = form.hit_any(area, prog.live(), x, y).map(|c| c.id);
+        if let Some(c) = on.and_then(|id| form.get(id)).filter(|c| c.kind == phai_surface::Kind::List) {
+            let i = form.list_row_at(area, prog.live(), c.id, x, y);
+            let l = prog.live_mut().lists.entry(c.id.to_string()).or_default();
+            match i {
+                Some(i) if !l.is_chosen(i) && !l.rows[i].heading => {
+                    l.click(i, false, false);
+                    prog.chose(c.id, i);
+                }
+                None => {
+                    l.choose_none();
+                    prog.selection(c.id);
+                }
+                _ => {}
+            }
+            prog.live_mut().focus = Some(c.id.to_string());
+        }
+        if prog.context(on, x, y) {
+            return true;
+        }
     }
     // the right button on a tab: its own menu (a group to add it to, close it)
     if down && button == phai_input::BTN_RIGHT as u32 {
@@ -540,11 +700,45 @@ pub fn press(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, x: i32, y:
     }
     if !down {
         DRAGGING.with(|d| d.borrow_mut().take());
+        if let Some(drag) = LIST_DRAG.with(|d| d.borrow_mut().take()) {
+            if let ListDrag::Band { id, from, keep } = drag {
+                form.band_list(area, prog.live_mut(), &id, from, None, &keep);
+            }
+            return true;
+        }
     }
     if down && left {
-        // a row of a list: chosen, and the program told
-        if let Some((c, i)) = form.click_list(area, prog.live_mut(), x, y) {
-            prog.chose(c.id, i);
+        // a list: a row chosen (Ctrl, Shift), opened on a second click, a header to sort by, an
+        // edge to widen a column, a row's button, a band from the empty part
+        let (shift, ctrl) = mods();
+        if let Some((c, at)) = form.press_list(area, prog.live_mut(), x, y, ctrl, shift) {
+            use phai_surface::ListHit as H;
+            match at {
+                Some(H::Row(i) | H::More(i)) => {
+                    let again = LAST_ROW.with(|l| l.borrow().as_ref().is_some_and(|(id, j, at)| id == c.id && *j == i && at.elapsed() <= DOUBLE_CLICK));
+                    if again && !ctrl && !shift {
+                        LAST_ROW.with(|l| l.borrow_mut().take());
+                        prog.open_row(c.id, i);
+                    } else {
+                        LAST_ROW.with(|l| *l.borrow_mut() = Some((c.id.to_string(), i, std::time::Instant::now())));
+                        if ctrl || shift {
+                            prog.selection(c.id);
+                        } else {
+                            prog.chose(c.id, i);
+                        }
+                    }
+                }
+                Some(H::Edge(k)) => {
+                    let w = form.rect(area, c.id).map(|r| phai_surface::list::column_rects(r, &prog.live().lists[c.id])[k].w).unwrap_or(100);
+                    LIST_DRAG.with(|d| *d.borrow_mut() = Some(ListDrag::Column { id: c.id.to_string(), k, x, w }));
+                }
+                Some(hit) => prog.list_part(c.id, hit),
+                None => {
+                    let keep = if ctrl { prog.live().lists.get(c.id).map(|l| l.selected().into_iter().collect()).unwrap_or_default() } else { Default::default() };
+                    LIST_DRAG.with(|d| *d.borrow_mut() = Some(ListDrag::Band { id: c.id.to_string(), from: (x, y), keep }));
+                    prog.selection(c.id);
+                }
+            }
             return true;
         }
         // a document's pages: the place pressed, a drag from there
@@ -918,6 +1112,7 @@ mod run_unix {
                         // the modifiers held: Shift 1, Control 4 (XKB's)
                         shift = e.uint(1) & 1 != 0;
                         ctrl = e.uint(1) & 4 != 0;
+                        set_mods(shift, ctrl);
                         group = e.uint(4);
                     }
                     ("wl_keyboard", "key") if e.uint(3) == 1 => {
@@ -1107,7 +1302,7 @@ mod tests {
             fn clicked(&mut self, _c: &Control<'static>) {}
         }
         let mut live = Live::default();
-        live.lists.insert("li".into(), List { rows: vec![Row::new("1", "5").more("sin(30) × 2 + √16"), Row::new("2", "87.5")], chosen: Some(0), top: 0, compact: true });
+        live.lists.insert("li".into(), List { rows: vec![Row::new("1", "5").more("sin(30) × 2 + √16"), Row::new("2", "87.5")], chosen: Some(0), compact: true, ..List::default() });
         live.value.insert("pr".into(), 0.5);
         live.set_items("c", vec!["องศา".into(), "เรเดียน".into()]);
         live.choose("c", Some(0));
@@ -1216,6 +1411,131 @@ mod tests {
         key(&mut p, Key::Down, None);
         assert_eq!(p.chosen.last(), Some(&("people".to_string(), 2)));
         assert_eq!(p.live.lists["people"].chosen, Some(2));
+    }
+
+    /// A file manager's list through phai-app (phai-files): Ctrl and Shift clicks choose many, a
+    /// second click opens, a header is the program's, a band from the empty part chooses what it
+    /// touches, a name typed finds its row, the right button chooses the row under it and asks
+    /// the program, a part of the path is the program's.
+    #[test]
+    fn a_file_manager_s_list() {
+        use phai_surface::{Column, Edit, Kind, List, ListHit, Row, View, LEFT, TOP};
+        let ctl = |kind, id, class, b: [i32; 4]| Control { kind, id, text: "", bounds: b, anchor: LEFT | TOP, class, image: "", font_size: 0, bold: false, on_click: "" };
+        static CONTROLS: std::sync::OnceLock<Vec<Control<'static>>> = std::sync::OnceLock::new();
+        let controls = CONTROLS.get_or_init(|| vec![ctl(Kind::Edit, "path", "address", [0, 0, 600, 36]), ctl(Kind::List, "files", "", [0, 40, 600, 400])]);
+        static FORM: std::sync::OnceLock<Form<'static>> = std::sync::OnceLock::new();
+        let form = FORM.get_or_init(|| Form { name: "F", title: "", size: [600, 440], controls });
+        #[derive(Default)]
+        struct P {
+            live: Live,
+            said: Vec<String>,
+        }
+        impl Program for P {
+            fn form(&self) -> &Form<'static> {
+                FORM.get().unwrap()
+            }
+            fn live(&self) -> &Live {
+                &self.live
+            }
+            fn live_mut(&mut self) -> &mut Live {
+                &mut self.live
+            }
+            fn clicked(&mut self, _c: &Control<'static>) {}
+            fn chose(&mut self, _: &str, i: usize) {
+                self.said.push(format!("chose {i}"));
+            }
+            fn selection(&mut self, id: &str) {
+                let s = self.live.lists[id].selected();
+                self.said.push(format!("selection {s:?}"));
+            }
+            fn open_row(&mut self, _: &str, i: usize) {
+                self.said.push(format!("open {i}"));
+            }
+            fn list_part(&mut self, _: &str, hit: ListHit) {
+                self.said.push(format!("{hit:?}"));
+            }
+            fn crumb(&mut self, _: &str, k: usize) {
+                self.said.push(format!("crumb {k}"));
+            }
+            fn context(&mut self, on: Option<&str>, _: i32, _: i32) -> bool {
+                self.said.push(format!("context {on:?}"));
+                true
+            }
+        }
+        let _ = form;
+        let mut p = P::default();
+        let mut l = List::new((0..30).map(|i| Row::new(format!("f{i}"), format!("ไฟล์ {i:02}")).cells([format!("{i} KB")])).collect());
+        l.view = View::Details;
+        l.columns = vec![Column::new("ชื่อ", 0), Column::new("ขนาด", 100).right()];
+        p.live.lists.insert("files".into(), l);
+        p.live.edits.insert("path".into(), Edit::new("/home/phai/เอกสาร"));
+        p.live.crumbs.insert("path".into(), vec!["phai".into(), "เอกสาร".into()]);
+        let row_y = |i: i32| 40 + phai_surface::list::HEAD_H + i * phai_surface::list::DETAIL_H + 10;
+        // one canvas for every click: a second click must come soon after the first
+        let mut c = Canvas::new(600, 440);
+        let mut look = phai_display::look(600, 440);
+        let area = Rect::new(0, 0, 600, 440);
+        let mut tap = |p: &mut P, x: i32, y: i32| {
+            let mut s = Surface { c: &mut c, look: &mut look };
+            press(p, &mut s, area, x, y, phai_input::BTN_LEFT as u32, true);
+            press(p, &mut s, area, x, y, phai_input::BTN_LEFT as u32, false);
+        };
+        let click = |p: &mut P, x: i32, y: i32| tap(p, x, y);
+        let mut click = click;
+        click(&mut p, 100, row_y(1));
+        assert_eq!(p.said.last().unwrap(), "chose 1");
+        set_mods(false, true);
+        click(&mut p, 100, row_y(3));
+        assert_eq!(p.said.last().unwrap(), "selection [1, 3]", "Ctrl adds");
+        set_mods(true, false);
+        click(&mut p, 100, row_y(5));
+        assert_eq!(p.said.last().unwrap(), "selection [3, 4, 5]", "Shift: from the last Ctrl+click");
+        set_mods(false, false);
+        click(&mut p, 100, row_y(7));
+        click(&mut p, 100, row_y(7));
+        assert_eq!(p.said.last().unwrap(), "open 7", "a second click soon after opens it");
+        // the header: a sort is the program's; its edge widens a column by a drag
+        click(&mut p, 560, 40 + 10);
+        assert_eq!(p.said.last().unwrap(), "Head(1)");
+        // Shift with ↓ from the keyboard, then letters find a row
+        set_mods(true, false);
+        key(&mut p, Key::Down, None);
+        set_mods(false, false);
+        assert_eq!(p.live.lists["files"].selected(), vec![7, 8]);
+        key(&mut p, Key::Char('ไ'), None);
+        key(&mut p, Key::Char('ฟ'), None);
+        assert!(p.said.last().unwrap().starts_with("chose"), "{:?}", p.said);
+        key(&mut p, Key::PageDown, None);
+        assert!(p.live.lists["files"].chosen.unwrap() > 10, "Page Down goes a page");
+        // a band from the empty part under the rows (a short list): what it touches
+        p.live.lists.get_mut("files").unwrap().rows.truncate(5);
+        p.live.lists.get_mut("files").unwrap().top = 0;
+        drop(click);
+        let mut c = Canvas::new(600, 440);
+        let mut look = phai_display::look(600, 440);
+        {
+            let mut s = Surface { c: &mut c, look: &mut look };
+            press(&mut p, &mut s, area, 50, 400, phai_input::BTN_LEFT as u32, true);
+        }
+        assert_eq!(p.live.lists["files"].selected(), Vec::<usize>::new(), "the empty part: none chosen");
+        moved(&mut p, area, 60, row_y(2));
+        assert_eq!(p.live.lists["files"].selected(), vec![2, 3, 4], "the band touches the last three");
+        {
+            let mut s = Surface { c: &mut c, look: &mut look };
+            press(&mut p, &mut s, area, 60, row_y(2), phai_input::BTN_LEFT as u32, false);
+        }
+        assert!(p.live.lists["files"].band.is_none(), "let go: the band is gone, the choice stays");
+        assert_eq!(p.live.lists["files"].selected(), vec![2, 3, 4]);
+        // the right button on a row not chosen: it alone, then the program's menu
+        click_with(&mut p, 100, row_y(0), phai_input::BTN_RIGHT as u32);
+        assert_eq!(p.live.lists["files"].selected(), vec![0]);
+        assert_eq!(p.said.last().unwrap(), "context Some(\"files\")");
+        // a part of the path
+        p.live.focus = None;
+        let mut s = Surface { c: &mut c, look: &mut look };
+        let parts = phai_surface::crumb_rects(&mut s, Rect::new(0, 0, 600, 36), &p.live.crumbs["path"], 0);
+        press(&mut p, &mut s, area, parts[0].0.x + 3, 18, phai_input::BTN_LEFT as u32, true);
+        assert_eq!(p.said.last().unwrap(), "crumb 0");
     }
 
     #[test]

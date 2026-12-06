@@ -529,6 +529,8 @@ pub fn key_of_vk(vk: usize) -> Option<Key> {
         0x28 => Key::Down,
         0x24 => Key::Home,
         0x23 => Key::End,
+        0x21 => Key::PageUp,
+        0x22 => Key::PageDown,
         _ => return None,
     })
 }
@@ -905,13 +907,17 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
                             continue;
                         }
                     }
+                    set_mods(unsafe { GetKeyState(0x10) } < 0, unsafe { GetKeyState(0x11) } < 0);
                     dirty |= with_painter(&mut canvas, &mut look, sc, |s| press(prog, s, area, ptr.0, ptr.1, b, down));
                 }
                 Ev::Wheel(x, y, down) => {
                     let ctrl = unsafe { GetKeyState(0x11) } < 0;
                     dirty |= wheel(prog, area, (x as f32 / sc) as i32, (y as f32 / sc) as i32, 0.0, down / sc, ctrl);
                 }
-                Ev::Key(k) if with_painter(&mut canvas, &mut look, sc, |s| dialog_key(prog, s, k)) => dirty = true,
+                Ev::Key(k) if {
+                    set_mods(unsafe { GetKeyState(0x10) } < 0, unsafe { GetKeyState(0x11) } < 0);
+                    with_painter(&mut canvas, &mut look, sc, |s| dialog_key(prog, s, k))
+                } => dirty = true,
                 Ev::Key(k) if menu_key(prog, k) => dirty = true,
                 Ev::Key(k) => {
                     // the form first (Tab, the clipboard, the text box, list or document with the
