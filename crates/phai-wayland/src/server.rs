@@ -17,6 +17,7 @@ use std::rc::Rc;
 extern "C" {
     fn mmap(addr: *mut u8, len: usize, prot: i32, flags: i32, fd: i32, off: i64) -> *mut u8;
     fn munmap(addr: *mut u8, len: usize) -> i32;
+    fn getsockopt(fd: i32, level: i32, name: i32, val: *mut u8, len: *mut u32) -> i32;
 }
 
 /// A shared memory pool, mapped read-only.
@@ -319,6 +320,19 @@ pub struct Client {
 }
 
 impl Client {
+    /// The program's process, from its socket (SO_PEERCRED, socket(7) and unix(7): the pid of the
+    /// process that connected); for บังคับปิดโปรแกรม.
+    pub fn pid(&self) -> Option<i32> {
+        use std::os::unix::io::AsRawFd;
+        // struct ucred { pid_t pid; uid_t uid; gid_t gid; }; SOL_SOCKET 1, SO_PEERCRED 17
+        let mut cred = [0u8; 12];
+        let mut len = 12u32;
+        // SAFETY: getsockopt(2) on our own socket, into a buffer of `len` bytes.
+        let r = unsafe { getsockopt(self.stream.as_raw_fd(), 1, 17, cred.as_mut_ptr(), &mut len) };
+        let pid = i32::from_ne_bytes([cred[0], cred[1], cred[2], cred[3]]);
+        (r == 0 && len >= 4 && pid > 0).then_some(pid)
+    }
+
     pub fn new(stream: UnixStream) -> Client {
         Client::with(stream, Screen { width: 1280, height: 800, mm_width: 340, mm_height: 210, refresh_mhz: 60_000, scale: 1, fraction: 120 }, None)
     }

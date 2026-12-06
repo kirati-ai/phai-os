@@ -71,6 +71,7 @@ fn main() {
         switcher: None,
         snap_target: None,
         snap_menu: None,
+        phai_menu: None,
     };
     let page: Option<u8> = a.iter().find_map(|v| v.strip_prefix("setup").and_then(|n| n.parse().ok()));
     let setup = phai_display::shell::Setup {
@@ -259,6 +260,14 @@ fn main() {
     if a.iter().any(|v| v == "snap-edge") {
         scene.snap_target = Some((0, 0, 6, 12));
         scene.pointer = (0, 300);
+        scene.toast = None;
+    }
+    // `phai-menu`: the Phai menu open, the pointer on รายการล่าสุด (its programs beside it)
+    let recent = ["เครื่องคิดเลข", "ไฟล์", "แผงควบคุม", "สมุดจด"];
+    if a.iter().any(|v| v == "phai-menu") {
+        scene.phai_menu = Some(("ไผ่ทดสอบ", &recent));
+        let r = phai_display::shell::phai_menu().1.iter().find(|(_, it)| *it == phai_display::shell::PhaiItem::Recent).unwrap().0;
+        scene.pointer = (r.x + 120, r.y + 14);
         scene.toast = None;
     }
     let mut c = Canvas::scaled(w, h, sc);

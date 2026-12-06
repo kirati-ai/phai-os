@@ -862,6 +862,8 @@ pub struct Scene<'a> {
     /// content).
     pub snap_target: Option<Zone>,
     pub snap_menu: Option<Rect>,
+    /// The Phai menu open: the person's name and the programs opened lately (newest first).
+    pub phai_menu: Option<(&'a str, &'a [&'a str])>,
 }
 
 /// The login page and the lock screen (docs/blueprint.md: phai-shell's "หน้า login ... ล็อกจอ"):
@@ -1570,6 +1572,9 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
     }
     if let Some(q) = s.quick {
         quick_panel(c, look, q, s.pointer);
+    }
+    if let Some((person, recent)) = s.phai_menu {
+        draw_phai_menu(c, look, person, recent, s.pointer);
     }
     if let Some((cards, chosen)) = s.switcher {
         switcher(c, look, cards, chosen);
@@ -2850,6 +2855,132 @@ pub fn switcher(c: &mut Canvas, look: &mut Look, cards: &[(&[u32], usize, usize,
     }
 }
 
+/// The Phai menu (the bamboo at the top left), as the Apple menu (the owner, 2026-12-06: "คลิก menu
+/// ซ้ายบน ใน macos มีอะไร?", then "จัดมา"); the program panel stays on the Win key and the dock's
+/// bamboo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PhaiItem {
+    About,
+    Settings,
+    Center,
+    Recent,
+    ForceQuit,
+    Sleep,
+    Restart,
+    Shutdown,
+    Lock,
+    Logout,
+}
+
+/// The rows: the item, its words, its icon, its keys (None: a line between groups).
+pub const PHAI_MENU: [Option<(PhaiItem, &str, &str, &str)>; 15] = [
+    Some((PhaiItem::About, "เกี่ยวกับเครื่องนี้", "help", "")),
+    None,
+    Some((PhaiItem::Settings, "แผงควบคุม…", "settings", "Win+I")),
+    Some((PhaiItem::Center, "ศูนย์โปรแกรม…", "install", "")),
+    None,
+    Some((PhaiItem::Recent, "รายการล่าสุด", "clock", "")),
+    None,
+    Some((PhaiItem::ForceQuit, "บังคับปิดโปรแกรม…", "close", "Ctrl+Alt+Esc")),
+    None,
+    Some((PhaiItem::Sleep, "พักเครื่อง", "night", "")),
+    Some((PhaiItem::Restart, "เริ่มใหม่…", "restart", "")),
+    Some((PhaiItem::Shutdown, "ปิดเครื่อง…", "power", "")),
+    None,
+    Some((PhaiItem::Lock, "ล็อกหน้าจอ", "key", "Win+L")),
+    Some((PhaiItem::Logout, "ออกจากระบบ", "user", "")),
+];
+
+const PM_ROW: i32 = 30;
+const PM_LINE: i32 = 9;
+pub const PM_W: i32 = 290;
+
+/// The Phai menu's panel and its rows' places, under the bamboo.
+pub fn phai_menu() -> (Rect, Vec<(Rect, PhaiItem)>) {
+    let x = 6;
+    let mut y = MENUBAR_H + 4 + 6;
+    let mut rows = vec![];
+    for r in PHAI_MENU.iter() {
+        match r {
+            Some((it, ..)) => {
+                rows.push((Rect::new(x + 6, y, PM_W - 12, PM_ROW), *it));
+                y += PM_ROW;
+            }
+            None => y += PM_LINE,
+        }
+    }
+    (Rect::new(x, MENUBAR_H + 4, PM_W, y + 6 - (MENUBAR_H + 4)), rows)
+}
+
+/// รายการล่าสุด's own menu, beside its row: `n` programs (at least one row, for "nothing yet").
+pub fn recent_menu(n: usize) -> (Rect, Vec<Rect>) {
+    let (panel, rows) = phai_menu();
+    let at = rows.iter().find(|(_, it)| *it == PhaiItem::Recent).map(|(r, _)| *r).unwrap_or(panel);
+    let n = n.max(1) as i32;
+    let r = Rect::new(panel.right() + 2, at.y - 6, 240, n * PM_ROW + 12);
+    (r, (0..n).map(|k| Rect::new(r.x + 6, r.y + 6 + k * PM_ROW, r.w - 12, PM_ROW)).collect())
+}
+
+/// Whether รายการล่าสุด's own menu shows: the pointer on its row or in it.
+pub fn recent_open(pointer: (i32, i32), n: usize) -> bool {
+    let (_, rows) = phai_menu();
+    let on_row = rows.iter().any(|(r, it)| *it == PhaiItem::Recent && r.contains(pointer.0, pointer.1));
+    on_row || recent_menu(n).0.contains(pointer.0, pointer.1)
+}
+
+fn draw_phai_menu(c: &mut Canvas, look: &mut Look, person: &str, recent: &[&str], pointer: (i32, i32)) {
+    let (panel, rows) = phai_menu();
+    let glass = |c: &mut Canvas, look: &mut Look, r: Rect| {
+        c.shadow(r, 10.0, 18.0, 6, 0.5);
+        c.glass(r, 10.0, &look.frosted, 0.5, 0.1);
+        c.round(Rect::new(r.x + 1, r.y + 1, r.w - 2, r.h - 2), 9.0, |_, _, _| rgba(6, 20, 13, 215));
+    };
+    glass(c, look, panel);
+    // the lines between groups
+    let mut y = MENUBAR_H + 4 + 6;
+    for r in PHAI_MENU.iter() {
+        match r {
+            Some(_) => y += PM_ROW,
+            None => {
+                c.fill(Rect::new(panel.x + 14, y + PM_LINE / 2, panel.w - 28, 1), rgba(150, 255, 200, 40));
+                y += PM_LINE;
+            }
+        }
+    }
+    let sub = recent_open(pointer, recent.len());
+    for (r, it) in &rows {
+        let (_, words, ic, keys) = PHAI_MENU.iter().flatten().find(|(i, ..)| i == it).copied().unwrap();
+        let lit = r.contains(pointer.0, pointer.1) || (*it == PhaiItem::Recent && sub);
+        if lit {
+            c.round(*r, 6.0, |_, _, _| rgba(52, 211, 153, 60));
+        }
+        icon(c, look, &format!("{ic}-16"), r.x + 8, r.y + 7, if lit { EMERALD } else { DIM });
+        let words = if *it == PhaiItem::Logout && !person.is_empty() { format!("ออกจากระบบ {person}…") } else { words.to_string() };
+        let t = fit(look, &words, 12.5, false, (r.w - 130) as f32);
+        text(c, look, &t, 12.5, r.x + 32, r.y + 20, TEXT, false);
+        if *it == PhaiItem::Recent {
+            icon(c, look, "forward-16", r.right() - 24, r.y + 7, DIM);
+        } else if !keys.is_empty() {
+            let w = look.width(keys, 11.0, false);
+            text(c, look, keys, 11.0, r.right() - 10 - w as i32, r.y + 20, DIM, false);
+        }
+    }
+    if sub {
+        let (m, places) = recent_menu(recent.len());
+        glass(c, look, m);
+        if recent.is_empty() {
+            text(c, look, "ยังไม่ได้เปิดโปรแกรมใด", 12.0, places[0].x + 10, places[0].y + 20, DIM, false);
+        }
+        for (r, name) in places.iter().zip(recent) {
+            if r.contains(pointer.0, pointer.1) {
+                c.round(*r, 6.0, |_, _, _| rgba(52, 211, 153, 60));
+            }
+            let t = fit(look, name, 12.5, false, (r.w - 20) as f32);
+            text(c, look, &t, 12.5, r.x + 10, r.y + 20, TEXT, false);
+        }
+    }
+}
+
 /// A place on the screen for a window, in twelfths of the work area (x, y, w, h): the area between
 /// the menu bar and the dock's top, as maximized windows have (desktop/docs/windows-like.md, Snap).
 pub type Zone = (i32, i32, i32, i32);
@@ -3104,6 +3235,22 @@ mod tests {
         assert!(p.right() <= 1280 - 8 && p.x >= 8);
         assert_eq!(zones.len(), 2 + 2 + 3 + 4);
         assert!(zones.iter().all(|(_, _, z)| z.x >= p.x && z.right() <= p.right() && z.bottom() <= p.bottom()));
+    }
+
+    /// The Phai menu: every row inside, the groups in their order, its recent programs beside it.
+    #[test]
+    fn the_phai_menu() {
+        let (p, rows) = phai_menu();
+        assert_eq!(rows.len(), 10);
+        assert!(rows.iter().all(|(r, _)| r.x >= p.x && r.right() <= p.right() && r.bottom() <= p.bottom()));
+        assert_eq!((rows[0].1, rows[9].1), (PhaiItem::About, PhaiItem::Logout));
+        assert!(rows.windows(2).all(|w| w[0].0.bottom() <= w[1].0.y), "one under another");
+        let (m, places) = recent_menu(3);
+        assert_eq!(places.len(), 3);
+        assert!(m.x > p.right());
+        let rec = rows.iter().find(|(_, it)| *it == PhaiItem::Recent).unwrap().0;
+        assert!(recent_open((rec.x + 20, rec.y + 10), 3) && recent_open((m.x + 10, m.y + 10), 3) && !recent_open((rec.x, rec.y - 40), 3));
+        assert_eq!(recent_menu(0).1.len(), 1, "a row saying nothing was opened yet");
     }
 
     /// One bamboo in the dock: ไผ่ (the programs) only.

@@ -79,6 +79,8 @@ mod desk {
     /// What a row of the right-click menu does; windows by their key, programs by their command.
     #[derive(Clone)]
     enum CtxAct {
+        /// บังคับปิดโปรแกรม: the window's program ended (SIGKILL), Phai's own window closed.
+        Kill(Key),
         Open(String),
         Rename(String),
         Uninstall(String, String),
@@ -207,6 +209,8 @@ mod desk {
     const KEY_L: u16 = 38;
     /// The A key, for Win+A.
     const KEY_A: u16 = 30;
+    /// The I key, for Win+I.
+    const KEY_I: u16 = 23;
     /// Where the settings window keeps what a person chose.
     const SETTINGS_FILE: &str = "/etc/phai/desktop.conf";
 
@@ -378,6 +382,9 @@ mod desk {
         /// Snap: where the window being dragged would go; the window whose green light's menu is
         /// open; since when the pointer rests on a green light (the menu opens after 500 ms).
         snap_hint: Option<shell::Zone>,
+        /// The Phai menu open; the programs opened lately (commands, newest first).
+        phai_open: bool,
+        recent: Vec<String>,
         snap_menu: Option<Key>,
         light_since: Option<(Key, Instant)>,
         quick_hw: (Option<f32>, Option<bool>, Option<bool>),
@@ -708,6 +715,8 @@ mod desk {
             quick_open: false,
             switcher: None,
             snap_hint: None,
+            phai_open: false,
+            recent: vec![],
             snap_menu: None,
             light_since: None,
             quick_hw: (None, None, None),
@@ -1177,6 +1186,12 @@ mod desk {
         }
 
         fn launch(&mut self, cmd: &str) {
+            // รายการล่าสุด: programs, newest first, each once (not the desktop's own actions)
+            if !matches!(cmd, "programs" | "lock" | "logout" | "screenshot" | "setup" | "admin-terminal") {
+                self.recent.retain(|c| c != cmd);
+                self.recent.insert(0, cmd.to_string());
+                self.recent.truncate(8);
+            }
             if cmd == "screenshot" {
                 // after the menu has gone from the screen
                 self.shot_due = Some(Instant::now() + Duration::from_millis(400));
@@ -1790,6 +1805,7 @@ mod desk {
                 }
                 CtxAct::Screenshot => self.launch("screenshot"),
                 CtxAct::Lock => self.lock(),
+                CtxAct::Kill(k) => self.force_quit(k),
             }
         }
 
@@ -3172,6 +3188,75 @@ mod desk {
             }
         }
 
+        /// What the Phai menu's row does.
+        fn phai_item(&mut self, it: shell::PhaiItem) {
+            use shell::PhaiItem as P;
+            self.phai_open = false;
+            match it {
+                P::About => self.launch("about"),
+                P::Settings => self.open_settings(),
+                P::Center => self.launch("phai-center"),
+                P::Recent => {}
+                P::ForceQuit => self.force_quit_list((shell::phai_menu().0.x + 20, shell::phai_menu().0.y + 20)),
+                P::Sleep => {
+                    // locked first, as a laptop comes back to its lock screen, then to RAM
+                    self.lock();
+                    std::thread::spawn(|| {
+                        std::thread::sleep(Duration::from_millis(600));
+                        let _ = std::fs::write("/sys/power/state", "mem");
+                    });
+                }
+                P::Restart => {
+                    if std::env::var("PHAI_DESKTOP_SESSION").is_ok_and(|v| v == "1") {
+                        let _ = std::process::Command::new("reboot").spawn();
+                    }
+                    self.quit = true;
+                }
+                P::Shutdown => self.power(),
+                P::Lock => self.lock(),
+                P::Logout => self.logout(),
+            }
+            self.full = true;
+        }
+
+        /// บังคับปิดโปรแกรม (Ctrl+Alt+Esc, or the Phai menu): the open windows, a click ends one.
+        fn force_quit_list(&mut self, at: (i32, i32)) {
+            let mut rows = vec![];
+            for i in self.listed() {
+                let key = (self.wins[i].client, self.wins[i].toplevel);
+                rows.push((format!("บังคับปิด {}", self.title_of(i)), "close", true, CtxAct::Kill(key)));
+            }
+            if rows.is_empty() {
+                self.toast("ไม่มีโปรแกรมเปิดอยู่".into());
+                return;
+            }
+            self.menu = None;
+            self.quick_open = false;
+            self.ctx = Some(Ctx { at, rows });
+            self.full = true;
+        }
+
+        /// A program ended at once (SIGKILL), every window of it going; Phai's own window closed.
+        fn force_quit(&mut self, k: Key) {
+            if k.0 == ABOUT {
+                if let Some(i) = self.index(k) {
+                    self.close(i);
+                }
+                return;
+            }
+            extern "C" {
+                fn kill(pid: i32, sig: i32) -> i32;
+            }
+            match self.clients.get(&k.0).and_then(|c| c.pid()) {
+                Some(pid) if pid != std::process::id() as i32 => {
+                    // SAFETY: kill(2) on the program's own process, by its socket's credentials.
+                    unsafe { kill(pid, 9) };
+                    self.toast("ปิดโปรแกรมแล้ว".into());
+                }
+                _ => self.toast("ปิดโปรแกรมนี้ไม่ได้".into()),
+            }
+        }
+
         /// Alt+Tab: the windows, the one in front first, then the others down the pile, the
         /// minimized last; each one's picture (a program's buffer, Phai's own from the screen),
         /// its title and its program's icon.
@@ -3510,6 +3595,9 @@ mod desk {
                     }
                 }
             }
+            if self.phai_open {
+                self.full = true;
+            }
             // a bar of การตั้งค่าด่วน held and dragged
             if let Some(which) = self.quick_drag {
                 let l = phai_display::quick::layout(self.w(), MENUBAR_H);
@@ -3803,6 +3891,35 @@ mod desk {
             if !pressed && self.quick_drag.take().is_some() {
                 return;
             }
+            // the Phai menu open: a row does its thing (รายการล่าสุด opens a program); anywhere else closes it
+            if pressed && self.phai_open && code != phai_input::BTN_RIGHT {
+                let names = self.recent.len();
+                if shell::recent_open((x, y), names) {
+                    let (_, places) = shell::recent_menu(names);
+                    if let Some(k) = places.iter().position(|r| r.contains(x, y)) {
+                        if let Some(cmd) = self.recent.get(k).cloned() {
+                            self.phai_open = false;
+                            self.launch(&cmd);
+                        }
+                        self.full = true;
+                        return;
+                    }
+                }
+                let (panel, rows) = shell::phai_menu();
+                if let Some(&(_, it)) = rows.iter().find(|(r, _)| r.contains(x, y)) {
+                    self.phai_item(it);
+                    return;
+                }
+                if !panel.contains(x, y) {
+                    self.phai_open = false;
+                    self.full = true;
+                    // the bamboo itself toggles it: the press goes on to close it, not open it again
+                    if shell::menubar(sw).start.contains(x, y) {
+                        return;
+                    }
+                }
+                return;
+            }
             // the green light's menu open: a zone puts the window there; anywhere else closes it
             if pressed && code != phai_input::BTN_RIGHT {
                 if let Some(k) = self.snap_menu.take() {
@@ -3913,8 +4030,14 @@ mod desk {
             let double = self.last_click.0.elapsed().as_millis() < 400 && (self.last_click.1 - x).abs() < 6 && (self.last_click.2 - y).abs() < 6;
             self.last_click = (Instant::now(), x, y);
             match hit {
+                // the bamboo at the top left: the Phai menu, as the Apple menu (the program panel
+                // stays on the Win key and the dock's bamboo)
                 Hit::Start => {
-                    self.toggle_menu();
+                    self.phai_open = !self.phai_open;
+                    self.menu = None;
+                    self.ctx = None;
+                    self.quick_open = false;
+                    self.full = true;
                 }
                 Hit::Menu(it, r) => {
                     use shell::MenuItem as M;
@@ -4145,6 +4268,22 @@ mod desk {
             // Win+arrows: Snap (left and right halves, up the whole area, down back)
             if value == 1 && self.kb.meta && !self.live && matches!(code, phai_input::KEY_LEFT | phai_input::KEY_RIGHT | phai_input::KEY_UP | phai_input::KEY_DOWN) {
                 self.snap_key(code);
+                return;
+            }
+            // Ctrl+Alt+Esc: บังคับปิดโปรแกรม (as the Mac's Force Quit), in the middle of the screen
+            if value == 1 && code == phai_input::KEY_ESC && self.kb.ctrl && self.kb.alt && !self.live {
+                let (w, h) = (self.w(), self.h());
+                self.force_quit_list((w / 2 - 120, h / 3));
+                return;
+            }
+            // Win+I: แผงควบคุม
+            if value == 1 && code == KEY_I && self.kb.meta && !self.live {
+                self.open_settings();
+                return;
+            }
+            if value == 1 && code == phai_input::KEY_ESC && self.phai_open {
+                self.phai_open = false;
+                self.full = true;
                 return;
             }
             // Win+A: การตั้งค่าด่วน, as on Windows
@@ -4412,6 +4551,9 @@ mod desk {
             let framed: Vec<bool> = self.wins.iter().map(|w| self.framed(w)).collect();
             let ctx_view: Option<(Vec<(String, &'static str, bool)>, (i32, i32))> = self.ctx.as_ref().map(|c| (c.rows.iter().map(|(t, i, on, _)| (t.clone(), *i, *on)).collect(), c.at));
             let quick_view = self.quick_open.then(|| self.quick_view());
+            let recent_names: Vec<String> = self.recent.iter().map(|c| shell::app_index(c).map(|i| shell::apps()[i].th.to_string()).unwrap_or_else(|| c.clone())).collect();
+            let recent_refs: Vec<&str> = recent_names.iter().map(String::as_str).collect();
+            let phai_person = self.person.as_ref().map(|a| a.full_name.clone()).unwrap_or_default();
             let snap_target = self.snap_hint;
             let snap_menu_win = self.snap_menu.and_then(|k| self.index(k)).and_then(|i| self.content(&self.wins[i])).map(|(r, _)| r);
             let switch_view: Option<(Vec<(&[u32], usize, usize, &str, &str)>, usize)> = self.switcher.as_ref().map(|(cards, chosen)| (cards.iter().map(|(p, t, i, _)| (&p.0[..], p.1, p.2, t.as_str(), *i)).collect(), *chosen));
@@ -4469,6 +4611,7 @@ mod desk {
                 switcher: switch_view.as_ref().map(|(v, c)| (&v[..], *c)),
                 snap_target: snap_target,
                 snap_menu: snap_menu_win,
+                phai_menu: if self.phai_open { Some((phai_person.as_str(), &recent_refs[..])) } else { None },
             };
             canvas.clip = clip;
             // a large redraw is shared among up to four cores (PHAI_PAINTERS=1 draws on one)
