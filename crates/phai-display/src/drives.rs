@@ -101,13 +101,14 @@ pub fn disk_of(part: &str) -> String {
     part.trim_end_matches(|c: char| c.is_ascii_digit()).to_string()
 }
 
-/// Disks the system runs from: every disk with a partition mounted at /, /boot or as swap, from
-/// /proc/mounts and /proc/swaps; their partitions are never touched.
-pub fn system_disks(mounts: &str, swaps: &str) -> Vec<String> {
+/// Disks the system runs from: every disk with a partition mounted at /, /boot, as the medium it
+/// started from (a CD, or a USB stick at /media/sda: `medium`) or as swap, from /proc/mounts and
+/// /proc/swaps; their partitions are never touched.
+pub fn system_disks(mounts: &str, swaps: &str, medium: Option<&str>) -> Vec<String> {
     let mut v = Vec::new();
     for l in mounts.lines() {
         let f: Vec<&str> = l.split_whitespace().collect();
-        if f.len() >= 2 && (f[1] == "/" || f[1] == "/boot" || f[1].starts_with("/media/cdrom")) {
+        if f.len() >= 2 && (f[1] == "/" || f[1] == "/boot" || f[1].starts_with("/media/cdrom") || Some(f[1]) == medium) {
             if let Some(dev) = f[0].strip_prefix("/dev/") {
                 v.push(disk_of(dev));
             }
@@ -198,7 +199,10 @@ mod tests {
         assert_eq!(partitions("x\n\n 8 0 1 sda\n 8 1 1 sda1\n 8 10 1 sda10\n"), vec!["sda1", "sda10"], "sda10 is sda's, not sda1's");
         assert_eq!((disk_of("sdb1"), disk_of("nvme0n1p1"), disk_of("mmcblk0p2"), disk_of("sdc")), ("sdb".into(), "nvme0n1".into(), "mmcblk0".into(), "sdc".into()));
         let mounts = "/dev/sda2 / ext4 rw,relatime 0 0\n/dev/sda1 /boot vfat rw 0 0\nproc /proc proc rw 0 0\n/dev/sdb1 /media/rung/PHAI\\040USB vfat rw 0 0\n";
-        assert_eq!(system_disks(mounts, "Filename Type Size Used Priority\n"), vec!["sda"]);
+        assert_eq!(system_disks(mounts, "Filename Type Size Used Priority\n", None), vec!["sda"]);
+        let stick = "/dev/sdc /media/sdc iso9660 ro 0 0\n";
+        assert_eq!(system_disks(stick, "", Some("/media/sdc")), vec!["sdc"], "the stick Phai started from");
+        assert!(system_disks(stick, "", None).is_empty());
         assert_eq!(mounted_at(mounts, "/dev/sdb1").as_deref(), Some("/media/rung/PHAI USB"));
         assert_eq!(mounted_at(mounts, "/dev/sdc"), None);
         assert_eq!(folder("PHAI USB", "/dev/sdb1"), "PHAI USB");

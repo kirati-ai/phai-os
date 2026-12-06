@@ -662,7 +662,7 @@ pub fn auto_scale(w: u32, h: u32, mm_w: u32) -> u16 {
 
 /// Running from the CD to install (its packages are there, nothing installed yet).
 pub fn live_cd() -> bool {
-    std::path::Path::new("/media/cdrom/apks").exists() && !std::path::Path::new("/etc/phai/installed").exists()
+    phai_sys::medium::live()
 }
 
 /// The scale while installing (the owner, 2026-12-05: "หน้าจอความกว้างน่าจะสัก 800 ก็พอตอนติดตั้งนะ",

@@ -735,7 +735,8 @@ mod desk {
         };
         d.scan_devices();
         // the live CD of the Desktop opens its installer by itself
-        let live = std::path::Path::new("/media/cdrom/apks").exists() && !std::path::Path::new("/etc/phai/installed").exists();
+        // from a CD or a USB stick (phai_sys::medium: a stick is /media/sda, 2026-12-06)
+        let live = shell::live_cd();
         d.live = live;
         // what did not start at this boot, said on the desktop with a way to the details
         let failed: Vec<String> = std::fs::read_to_string(phai_init::FAILED).unwrap_or_default().lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string).collect();
@@ -2463,7 +2464,7 @@ mod desk {
                 Ctl::Restart => {
                     // the CD out first, so the machine starts from its disk and not the installer
                     // again (found on the Server VM, 2026-12-03)
-                    let _ = std::process::Command::new("sh").args(["-c", "sync; umount -l /media/cdrom 2>/dev/null; eject /dev/sr0 2>/dev/null || eject /dev/cdrom 2>/dev/null; reboot"]).spawn();
+                    let _ = std::process::Command::new("sh").args(["-c", &format!("sync; umount -l '{}' 2>/dev/null; eject /dev/sr0 2>/dev/null || eject /dev/cdrom 2>/dev/null; reboot", phai_sys::medium::medium().unwrap_or_else(|| phai_sys::medium::CD.into()))]).spawn();
                 }
                 Ctl::Reinstall => {
                     self.setup.installed_on = None;
@@ -3817,7 +3818,7 @@ mod desk {
                 eprintln!("phai-display: {dev} pulled out while mounted at {at}");
             }
             self.drives_seen.retain(|p| parts.contains(p));
-            let system = drives::system_disks(&mounts, &std::fs::read_to_string("/proc/swaps").unwrap_or_default());
+            let system = drives::system_disks(&mounts, &std::fs::read_to_string("/proc/swaps").unwrap_or_default(), phai_sys::medium::medium().as_deref());
             for p in parts {
                 if self.drives_seen.contains(&p) || system.contains(&drives::disk_of(&p)) {
                     continue;

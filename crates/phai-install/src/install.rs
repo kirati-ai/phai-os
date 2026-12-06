@@ -12,7 +12,9 @@ use crate::answers::Answers;
 
 /// Where the new system is assembled.
 pub const TARGET: &str = "/mnt/phai";
-/// The CD's packages (Alpine's diskless boot mounts the CD here).
+/// The CD's packages (Alpine's diskless boot mounts the CD here); written as the installed
+/// system's repository. Installing takes them from wherever the medium is mounted
+/// (`phai_sys::medium::medium_repo`: a USB stick is `/media/sda`, not here).
 pub const CD_REPO: &str = "/media/cdrom/apks";
 /// The file systems' labels: the kernel command line and fstab find them by these.
 pub const ROOT_LABEL: &str = "phai-root";
@@ -314,7 +316,8 @@ pub fn steps_for(arch: Arch, edition: Edition, a: &Answers, version: &str, world
             packages.push(p.to_string());
         }
     }
-    let mut apk = vec!["apk", "add", "--root", t, "--initdb", "--no-network", "--quiet", "--repository", CD_REPO, "--keys-dir", "/etc/apk/keys"];
+    let repo = phai_sys::medium::medium_repo();
+    let mut apk = vec!["apk", "add", "--root", t, "--initdb", "--no-network", "--quiet", "--repository", &repo, "--keys-dir", "/etc/apk/keys"];
     apk.extend(packages.iter().map(String::as_str));
     let mut ssh = vec![];
     if let Some(k) = &a.ssh_key {

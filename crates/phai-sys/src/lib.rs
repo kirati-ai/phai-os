@@ -7,6 +7,7 @@
 
 pub mod clean;
 pub mod init;
+pub mod medium;
 pub mod packages;
 
 use std::collections::BTreeMap;
