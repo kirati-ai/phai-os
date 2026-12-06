@@ -3694,7 +3694,8 @@ mod tests {
     fn the_program_panel_fits_the_screen() {
         for (w, h) in [(800, 600), (1280, 800), (1920, 1080), (1024, 768)] {
             let m = menu("", 0, None, w, h);
-            assert!(m.panel.x >= 0 && m.panel.right() <= w && m.panel.y >= menubar_h() && m.panel.bottom() <= h - BOTTOM, "{w}x{h}: {:?}", m.panel);
+            assert!(m.panel.x >= 0 && m.panel.right() <= w && m.panel.y >= menubar_h(), "{w}x{h}: {:?}", m.panel);
+            assert_eq!(m.panel.bottom(), dock(w, h, dock_apps(), 0).dock.y, "{w}x{h}: standing on the dock's top edge");
             assert!(m.items.iter().all(|(r, _)| r.x >= m.panel.x && r.right() <= m.panel.right()), "{w}x{h}");
             assert!(m.heads.iter().any(|(_, t)| t == "ปักหมุด") && m.heads.iter().any(|(_, t)| t == "ทั้งหมด"));
             for it in [MenuItem::Lock, MenuItem::Logout, MenuItem::Power] {
