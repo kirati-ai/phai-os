@@ -2944,16 +2944,16 @@ pub enum PhaiItem {
 pub const PHAI_MENU: [Option<(PhaiItem, &str, &str, &str)>; 15] = [
     Some((PhaiItem::About, "เกี่ยวกับเครื่องนี้", "help", "")),
     None,
-    Some((PhaiItem::Settings, "แผงควบคุม…", "settings", "Win+I")),
-    Some((PhaiItem::Center, "ศูนย์โปรแกรม…", "install", "")),
+    Some((PhaiItem::Settings, "แผงควบคุม", "settings", "Win+I")),
+    Some((PhaiItem::Center, "ศูนย์โปรแกรม", "install", "")),
     None,
     Some((PhaiItem::Recent, "รายการล่าสุด", "clock", "")),
     None,
-    Some((PhaiItem::ForceQuit, "บังคับปิดโปรแกรม…", "close", "Ctrl+Alt+Esc")),
+    Some((PhaiItem::ForceQuit, "บังคับปิดโปรแกรม", "close", "Ctrl+Alt+Esc")),
     None,
     Some((PhaiItem::Sleep, "พักเครื่อง", "night", "")),
-    Some((PhaiItem::Restart, "เริ่มใหม่…", "restart", "")),
-    Some((PhaiItem::Shutdown, "ปิดเครื่อง…", "power", "")),
+    Some((PhaiItem::Restart, "เริ่มใหม่", "restart", "")),
+    Some((PhaiItem::Shutdown, "ปิดเครื่อง", "power", "")),
     None,
     Some((PhaiItem::Lock, "ล็อกหน้าจอ", "key", "Win+L")),
     Some((PhaiItem::Logout, "ออกจากระบบ", "user", "")),
@@ -2962,37 +2962,56 @@ pub const PHAI_MENU: [Option<(PhaiItem, &str, &str, &str)>; 15] = [
 const PM_LINE: i32 = 9;
 
 fn pm_row() -> i32 {
-    tx(30)
+    tx(34)
 }
 
 pub fn pm_w() -> i32 {
-    tx(290)
+    tx(320)
 }
 
-/// The Phai menu's panel and its rows' places, under the bamboo.
+/// Each row's tile colour (Look 2: an icon on a tile of its colour).
+fn pm_tile(it: PhaiItem) -> (u8, u8, u8) {
+    match it {
+        PhaiItem::About => (100, 116, 139),
+        PhaiItem::Settings => (71, 85, 105),
+        PhaiItem::Center => (16, 185, 129),
+        PhaiItem::Recent => (219, 39, 119),
+        PhaiItem::ForceQuit | PhaiItem::Shutdown => (220, 38, 38),
+        PhaiItem::Sleep => (79, 70, 229),
+        PhaiItem::Restart => (37, 99, 235),
+        PhaiItem::Lock => (234, 88, 12),
+        PhaiItem::Logout => (100, 116, 139),
+    }
+}
+
+/// The Phai menu's panel and its rows' places: hanging from the bamboo's place on the menu bar, no
+/// gap, square (Look 2, desktop/docs/look2.md; the owner: "เหลี่ยมๆ ออกมาจาก menu เลย ให้ชิดติดกันกับ
+/// menu เลย"); a row is the panel's whole width.
 pub fn phai_menu() -> (Rect, Vec<(Rect, PhaiItem)>) {
-    let x = 6;
-    let mut y = menubar_h() + 4 + 6;
+    let x = menubar(0).start.x;
+    let top = menubar_h();
+    let mut y = top + 4;
     let mut rows = vec![];
     for r in PHAI_MENU.iter() {
         match r {
             Some((it, ..)) => {
-                rows.push((Rect::new(x + 6, y, pm_w() - 12, pm_row()), *it));
+                rows.push((Rect::new(x + 1, y, pm_w() - 2, pm_row()), *it));
                 y += pm_row();
             }
             None => y += PM_LINE,
         }
     }
-    (Rect::new(x, menubar_h() + 4, pm_w(), y + 6 - (menubar_h() + 4)), rows)
+    (Rect::new(x, top, pm_w(), y + 4 - top), rows)
 }
 
-/// รายการล่าสุด's own menu, beside its row: `n` programs (at least one row, for "nothing yet").
+/// รายการล่าสุด's own menu, against the panel's right edge at its row: `n` programs (at least one row,
+/// for "nothing yet").
 pub fn recent_menu(n: usize) -> (Rect, Vec<Rect>) {
     let (panel, rows) = phai_menu();
     let at = rows.iter().find(|(_, it)| *it == PhaiItem::Recent).map(|(r, _)| *r).unwrap_or(panel);
     let n = n.max(1) as i32;
-    let r = Rect::new(panel.right() + 2, at.y - 6, tx(240), n * pm_row() + 12);
-    (r, (0..n).map(|k| Rect::new(r.x + 6, r.y + 6 + k * pm_row(), r.w - 12, pm_row())).collect())
+    let r = Rect::new(panel.right() - 1, at.y - 4, tx(250), n * pm_row() + 8);
+    (r, (0..n).map(|k| Rect::new(r.x + 1, r.y + 4 + k * pm_row(), r.w - 2, pm_row())).collect())
 }
 
 /// Whether รายการล่าสุด's own menu shows: the pointer on its row or in it.
@@ -3002,21 +3021,46 @@ pub fn recent_open(pointer: (i32, i32), n: usize) -> bool {
     on_row || recent_menu(n).0.contains(pointer.0, pointer.1)
 }
 
+/// A sheet of the menu bar's own frost with the bar's line round it (left, right, bottom; the top
+/// is the bar's).
+fn sheet(c: &mut Canvas, look: &mut Look, r: Rect) {
+    c.shadow(r, 0.0, 22.0, 10, 0.55);
+    c.frost(r, &look.frosted, 0.55);
+    for e in [Rect::new(r.x, r.y, 1, r.h), Rect::new(r.right() - 1, r.y, 1, r.h), Rect::new(r.x, r.bottom() - 1, r.w, 1)] {
+        c.fill(e, EDGE);
+    }
+}
+
+/// An icon on a rounded tile of its colour, lighter at the top.
+fn tile_icon(c: &mut Canvas, look: &mut Look, r: Rect, ic: &str, col: (u8, u8, u8)) {
+    let top = (col.0.saturating_add(40), col.1.saturating_add(40), col.2.saturating_add(40));
+    c.round_at(r, r.w as f32 * 0.28, |_, y, _| {
+        let t = ((y - r.y as f32) / r.h.max(1) as f32).clamp(0.0, 1.0);
+        let m = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t) as u8;
+        rgba(m(top.0, col.0), m(top.1, col.1), m(top.2, col.2), 255)
+    });
+    icon(c, look, &format!("{ic}-16"), r.x + (r.w - 16) / 2, r.y + (r.h - 16) / 2, (255, 255, 255));
+}
+
 fn draw_phai_menu(c: &mut Canvas, look: &mut Look, person: &str, recent: &[&str], pointer: (i32, i32)) {
     let (panel, rows) = phai_menu();
-    let glass = |c: &mut Canvas, look: &mut Look, r: Rect| {
-        c.shadow(r, 10.0, 18.0, 6, 0.5);
-        c.glass(r, 10.0, &look.frosted, 0.5, 0.1);
-        c.round(Rect::new(r.x + 1, r.y + 1, r.w - 2, r.h - 2), 9.0, |_, _, _| rgba(6, 20, 13, 215));
-    };
-    glass(c, look, panel);
+    // the bamboo's place on the bar and the menu: one sheet, no line between them
+    let start = menubar(c.logical().w).start;
+    let tab = Rect::new(start.x, 0, start.w, menubar_h());
+    c.frost(tab, &look.frosted, 0.55);
+    icon(c, look, "mark-18", start.x + 6, (menubar_h() - 18) / 2, EMERALD);
+    text(c, look, "ไผ่", 13.0, start.x + 28, mb_base(), TEXT, false);
+    sheet(c, look, panel);
+    c.frost(Rect::new(start.x + 1, menubar_h() - 1, start.w - 2, 1), &look.frosted, 0.55);
+    c.fill(Rect::new(start.x, 0, 1, menubar_h()), EDGE);
+    c.fill(Rect::new(start.right() - 1, 0, 1, menubar_h()), EDGE);
     // the lines between groups
-    let mut y = menubar_h() + 4 + 6;
+    let mut y = menubar_h() + 4;
     for r in PHAI_MENU.iter() {
         match r {
             Some(_) => y += pm_row(),
             None => {
-                c.fill(Rect::new(panel.x + 14, y + PM_LINE / 2, panel.w - 28, 1), rgba(150, 255, 200, 40));
+                c.fill(Rect::new(panel.x + 12, y + PM_LINE / 2, panel.w - 24, 1), EDGE);
                 y += PM_LINE;
             }
         }
@@ -3024,34 +3068,48 @@ fn draw_phai_menu(c: &mut Canvas, look: &mut Look, person: &str, recent: &[&str]
     let sub = recent_open(pointer, recent.len());
     for (r, it) in &rows {
         let (_, words, ic, keys) = PHAI_MENU.iter().flatten().find(|(i, ..)| i == it).copied().unwrap();
+        // the row under the pointer: a see-through bar, edge to edge
         let lit = r.contains(pointer.0, pointer.1) || (*it == PhaiItem::Recent && sub);
         if lit {
-            c.round(*r, 6.0, |_, _, _| rgba(52, 211, 153, 60));
+            c.fill(*r, rgba(52, 211, 153, 80));
         }
-        let (iy, base) = (r.y + (r.h - 16) / 2, r.y + r.h * 2 / 3);
-        icon(c, look, &format!("{ic}-16"), r.x + 8, iy, if lit { EMERALD } else { DIM });
+        let t = tx(22);
+        tile_icon(c, look, Rect::new(r.x + 11, r.y + (r.h - t) / 2, t, t), ic, pm_tile(*it));
+        let base = r.y + r.h * 2 / 3;
         let words = if *it == PhaiItem::Logout && !person.is_empty() { format!("ออกจากระบบ {person}…") } else { words.to_string() };
-        let keys_w = if keys.is_empty() { 0.0 } else { look.width(keys, 11.0, false) };
-        let t = fit(look, &words, 12.5, false, (r.w - 50) as f32 - keys_w);
-        text(c, look, &t, 12.5, r.x + 32, base, TEXT, false);
+        // the keys as small caps from the right
+        let caps: Vec<&str> = if keys.is_empty() { vec![] } else { keys.split('+').collect() };
+        let caps_w: i32 = caps.iter().map(|k| look.width(k, 10.5, false) as i32 + 16).sum();
+        let tw = fit(look, &words, 12.5, false, (r.w - 56 - caps_w) as f32);
+        text(c, look, &tw, 12.5, r.x + 11 + t + 11, base, if lit { (255, 255, 255) } else { TEXT }, false);
         if *it == PhaiItem::Recent {
-            icon(c, look, "forward-16", r.right() - 24, iy, DIM);
-        } else if !keys.is_empty() {
-            text(c, look, keys, 11.0, r.right() - 10 - keys_w as i32, base, DIM, false);
+            icon(c, look, "forward-16", r.right() - 26, r.y + (r.h - 16) / 2, if lit { (255, 255, 255) } else { DIM });
+        } else {
+            let mut x = r.right() - 10;
+            for k in caps.iter().rev() {
+                let w = look.width(k, 10.5, false) as i32 + 12;
+                x -= w;
+                let cap = Rect::new(x, r.y + (r.h - tx(18)) / 2, w, tx(18));
+                c.fill(cap, rgba(255, 255, 255, if lit { 60 } else { 22 }));
+                text(c, look, k, 10.5, cap.x + 6, cap.y + cap.h * 3 / 4, if lit { (255, 255, 255) } else { DIM }, false);
+                x -= 4;
+            }
         }
     }
     if sub {
         let (m, places) = recent_menu(recent.len());
-        glass(c, look, m);
+        sheet(c, look, m);
+        c.fill(Rect::new(m.x, m.y, m.w, 1), EDGE);
         if recent.is_empty() {
-            text(c, look, "ยังไม่ได้เปิดโปรแกรมใด", 12.0, places[0].x + 10, places[0].y + places[0].h * 2 / 3, DIM, false);
+            text(c, look, "ยังไม่ได้เปิดโปรแกรมใด", 12.0, places[0].x + 12, places[0].y + places[0].h * 2 / 3, DIM, false);
         }
         for (r, name) in places.iter().zip(recent) {
-            if r.contains(pointer.0, pointer.1) {
-                c.round(*r, 6.0, |_, _, _| rgba(52, 211, 153, 60));
+            let lit = r.contains(pointer.0, pointer.1);
+            if lit {
+                c.fill(*r, rgba(52, 211, 153, 80));
             }
-            let t = fit(look, name, 12.5, false, (r.w - 20) as f32);
-            text(c, look, &t, 12.5, r.x + 10, r.y + r.h * 2 / 3, TEXT, false);
+            let t = fit(look, name, 12.5, false, (r.w - 24) as f32);
+            text(c, look, &t, 12.5, r.x + 12, r.y + r.h * 2 / 3, if lit { (255, 255, 255) } else { TEXT }, false);
         }
     }
 }
@@ -3601,7 +3659,8 @@ mod tests {
         assert!(rows.windows(2).all(|w| w[0].0.bottom() <= w[1].0.y), "one under another");
         let (m, places) = recent_menu(3);
         assert_eq!(places.len(), 3);
-        assert!(m.x > p.right());
+        assert_eq!(m.x, p.right() - 1, "against the menu's right edge, sharing its line");
+        assert_eq!(p.y, menubar_h(), "hanging from the menu bar, no gap");
         let rec = rows.iter().find(|(_, it)| *it == PhaiItem::Recent).unwrap().0;
         assert!(recent_open((rec.x + 20, rec.y + 10), 3) && recent_open((m.x + 10, m.y + 10), 3) && !recent_open((rec.x, rec.y - 40), 3));
         assert_eq!(recent_menu(0).1.len(), 1, "a row saying nothing was opened yet");
