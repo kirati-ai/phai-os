@@ -389,6 +389,8 @@ mod desk {
         light_since: Option<(Key, Instant)>,
         quick_hw: (Option<f32>, Option<bool>, Option<bool>),
         quick_drag: Option<u8>,
+        /// แผงควบคุม's slider being dragged, and the window's content then.
+        cp_held: Option<(&'static str, Rect)>,
         night: bool,
         /// Drives Phai mounted for the person: device, where, what they call it.
         drives: Vec<(String, String, String)>,
@@ -723,6 +725,7 @@ mod desk {
             light_since: None,
             quick_hw: (None, None, None),
             quick_drag: None,
+            cp_held: None,
             night: false,
             drives: vec![],
             drives_seen: vec![],
@@ -1645,6 +1648,10 @@ mod desk {
             let area = shell::to_surface(r);
             let form = &phai_display::control_panel_ui::FORM;
             self.full = true;
+            // a slider pressed: held until the button is let go (moved() drags it)
+            if let Some(id) = phai_display::control_panel::slider_at(area, &self.cp, x, y) {
+                self.cp_held = Some((id, r));
+            }
             if let Some((c, _)) = form.click_list(area, &mut self.cp, x, y) {
                 if c.id == "wifi" && self.wifi_chosen().is_some_and(|n| n.kind == "psk" && n.known.is_none() && !n.connected) {
                     self.cp.focus = Some("wifi_pass".into());
@@ -1889,16 +1896,18 @@ mod desk {
                     self.set_scale(p.unwrap_or_else(|| self.auto_scale()));
                 }
                 Cp::TextSize => {
-                    if let Some(i) = self.cp.chosen_index("text_px") {
-                        self.set_text_size(*shell::TEXT_SIZES.start() + i as i32);
-                    }
+                    let v = self.cp.value.get("text_size").copied().unwrap_or(0.0);
+                    let (lo, hi) = (*shell::TEXT_SIZES.start(), *shell::TEXT_SIZES.end());
+                    self.set_text_size(lo + (v * (hi - lo) as f32).round() as i32);
+                }
+                Cp::Volume => {
+                    let v = self.cp.value.get("volume").copied().unwrap_or(0.0);
+                    self.quick_bar(1, v);
                 }
                 Cp::Pour(g) => self.settings_click(Set::Windows(g)),
                 Cp::Layout(l) => self.settings_click(Set::Layout(l)),
                 Cp::WineWayland => self.settings_click(Set::WineWayland),
                 Cp::Defaults => self.settings_click(Set::Defaults),
-                Cp::Softer => self.sound(phai_display::sound::louder(false)),
-                Cp::Louder => self.sound(phai_display::sound::louder(true)),
                 Cp::Mute => self.sound(phai_display::sound::toggle_mute()),
                 Cp::Users => self.ask_owner("ผู้ใช้", "phai-users"),
                 Cp::Install => self.launch("phai-center"),
@@ -3633,6 +3642,14 @@ mod desk {
             if self.phai_open {
                 self.full = true;
             }
+            // แผงควบคุม's slider held and dragged
+            if let Some((id, r)) = self.cp_held {
+                if let Some(k) = phai_display::control_panel::drag(shell::to_surface(r), &mut self.cp, x, y, id) {
+                    self.cp_do(k);
+                }
+                self.full = true;
+                return;
+            }
             // a bar of การตั้งค่าด่วน held and dragged
             if let Some(which) = self.quick_drag {
                 let l = phai_display::quick::layout(self.w(), menubar_h());
@@ -3924,6 +3941,9 @@ mod desk {
             }
             let (x, y) = (self.ptr.0 as i32, self.ptr.1 as i32);
             if !pressed && self.quick_drag.take().is_some() {
+                return;
+            }
+            if !pressed && self.cp_held.take().is_some() {
                 return;
             }
             // the Phai menu open: a row does its thing (รายการล่าสุด opens a program); anywhere else closes it

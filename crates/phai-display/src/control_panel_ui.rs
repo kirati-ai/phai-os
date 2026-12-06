@@ -15,15 +15,15 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Picture, id: "person_pic", text: "", bounds: [22, 22, 40, 40], anchor: 3, class: "", image: "user", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "person", text: "ผู้ใช้", bounds: [72, 20, 150, 24], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "person_sub", text: "เจ้าของเครื่อง", bounds: [72, 44, 150, 20], anchor: 3, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Button, id: "p_home", text: "หน้าแรก", bounds: [10, 84, 220, 38], anchor: 3, class: "nav", image: "menu", font_size: 0, bold: false, on_click: "page_home" },
-        Control { kind: Kind::Button, id: "p_system", text: "ระบบ", bounds: [10, 128, 220, 38], anchor: 3, class: "nav", image: "memory", font_size: 0, bold: false, on_click: "page_system" },
-        Control { kind: Kind::Button, id: "p_network", text: "เครือข่าย", bounds: [10, 172, 220, 38], anchor: 3, class: "nav", image: "network", font_size: 0, bold: false, on_click: "page_network" },
-        Control { kind: Kind::Button, id: "p_look", text: "หน้าตา", bounds: [10, 216, 220, 38], anchor: 3, class: "nav", image: "window", font_size: 0, bold: false, on_click: "page_look" },
-        Control { kind: Kind::Button, id: "p_programs", text: "โปรแกรม", bounds: [10, 260, 220, 38], anchor: 3, class: "nav", image: "install", font_size: 0, bold: false, on_click: "page_programs" },
-        Control { kind: Kind::Button, id: "p_users", text: "ผู้ใช้", bounds: [10, 304, 220, 38], anchor: 3, class: "nav", image: "user", font_size: 0, bold: false, on_click: "page_users" },
-        Control { kind: Kind::Button, id: "p_time", text: "เวลาและภาษา", bounds: [10, 348, 220, 38], anchor: 3, class: "nav", image: "clock", font_size: 0, bold: false, on_click: "page_time" },
-        Control { kind: Kind::Button, id: "p_windows", text: "โปรแกรม Windows", bounds: [10, 392, 220, 38], anchor: 3, class: "nav", image: "office", font_size: 0, bold: false, on_click: "page_windows" },
-        Control { kind: Kind::Button, id: "p_update", text: "อัปเดต", bounds: [10, 436, 220, 38], anchor: 3, class: "nav", image: "update", font_size: 0, bold: false, on_click: "page_update" },
+        Control { kind: Kind::Button, id: "p_home", text: "หน้าแรก", bounds: [10, 84, 220, 38], anchor: 3, class: "nav tile tile-gray", image: "menu", font_size: 0, bold: false, on_click: "page_home" },
+        Control { kind: Kind::Button, id: "p_system", text: "ระบบ", bounds: [10, 128, 220, 38], anchor: 3, class: "nav tile tile-slate", image: "memory", font_size: 0, bold: false, on_click: "page_system" },
+        Control { kind: Kind::Button, id: "p_network", text: "เครือข่าย", bounds: [10, 172, 220, 38], anchor: 3, class: "nav tile tile-blue", image: "network", font_size: 0, bold: false, on_click: "page_network" },
+        Control { kind: Kind::Button, id: "p_look", text: "หน้าตา", bounds: [10, 216, 220, 38], anchor: 3, class: "nav tile tile-violet", image: "window", font_size: 0, bold: false, on_click: "page_look" },
+        Control { kind: Kind::Button, id: "p_programs", text: "โปรแกรม", bounds: [10, 260, 220, 38], anchor: 3, class: "nav tile tile-green", image: "install", font_size: 0, bold: false, on_click: "page_programs" },
+        Control { kind: Kind::Button, id: "p_users", text: "ผู้ใช้", bounds: [10, 304, 220, 38], anchor: 3, class: "nav tile tile-orange", image: "user", font_size: 0, bold: false, on_click: "page_users" },
+        Control { kind: Kind::Button, id: "p_time", text: "เวลาและภาษา", bounds: [10, 348, 220, 38], anchor: 3, class: "nav tile tile-pink", image: "clock", font_size: 0, bold: false, on_click: "page_time" },
+        Control { kind: Kind::Button, id: "p_windows", text: "โปรแกรม Windows", bounds: [10, 392, 220, 38], anchor: 3, class: "nav tile tile-teal", image: "office", font_size: 0, bold: false, on_click: "page_windows" },
+        Control { kind: Kind::Button, id: "p_update", text: "อัปเดต", bounds: [10, 436, 220, 38], anchor: 3, class: "nav tile tile-indigo", image: "update", font_size: 0, bold: false, on_click: "page_update" },
         Control { kind: Kind::Panel, id: "divider", text: "", bounds: [240, 10, 1, 620], anchor: 11, class: "line", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Edit, id: "search", text: "ค้นหาการตั้งค่า", bounds: [260, 14, 480, 36], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "title", text: "หน้าแรก", bounds: [260, 62, 700, 40], anchor: 7, class: "heading", image: "", font_size: 0, bold: false, on_click: "" },
@@ -54,24 +54,9 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Button, id: "go_display", text: "ขนาดจอและหน้าต่าง", bounds: [260, 330, 720, 44], anchor: 7, class: "flat", image: "window", font_size: 0, bold: false, on_click: "page_system" },
         Control { kind: Kind::Button, id: "go_users", text: "ผู้ใช้ของเครื่อง", bounds: [260, 380, 720, 44], anchor: 7, class: "flat", image: "user", font_size: 0, bold: false, on_click: "page_users" },
         Control { kind: Kind::Button, id: "go_power", text: "พลังงาน: ปิดเครื่อง เริ่มใหม่ ออกจากระบบ", bounds: [260, 430, 720, 44], anchor: 7, class: "flat", image: "power", font_size: 0, bold: false, on_click: "page_system" },
-        Control { kind: Kind::Label, id: "lbl_size", text: "ขนาดจอ", bounds: [260, 120, 170, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Label, id: "lbl_scale", text: "ขนาดตัวอักษร", bounds: [260, 176, 170, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Combo, id: "screen", text: "ตามจอ", bounds: [440, 114, 260, 36], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "screen_changed" },
-        Control { kind: Kind::Combo, id: "text_scale", text: "ตามจอ\n100%\n125%\n150%\n175%\n200%\n225%\n250%\n300%\n350%", bounds: [440, 170, 260, 36], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "scale_changed" },
-        Control { kind: Kind::Label, id: "lbl_sound", text: "เสียง", bounds: [260, 232, 170, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Button, id: "softer", text: "เบาลง", bounds: [440, 226, 120, 36], anchor: 3, class: "", image: "sound-1", font_size: 0, bold: false, on_click: "sound_softer" },
-        Control { kind: Kind::Button, id: "louder", text: "ดังขึ้น", bounds: [568, 226, 120, 36], anchor: 3, class: "", image: "sound-3", font_size: 0, bold: false, on_click: "sound_louder" },
-        Control { kind: Kind::Button, id: "mute", text: "ปิดเสียง", bounds: [696, 226, 120, 36], anchor: 3, class: "", image: "mute", font_size: 0, bold: false, on_click: "sound_mute" },
-        Control { kind: Kind::Label, id: "lbl_power", text: "พลังงาน", bounds: [260, 288, 170, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Button, id: "restart", text: "เริ่มเครื่องใหม่", bounds: [440, 282, 160, 36], anchor: 3, class: "", image: "restart", font_size: 0, bold: false, on_click: "restart" },
-        Control { kind: Kind::Button, id: "shutdown", text: "ปิดเครื่อง", bounds: [608, 282, 140, 36], anchor: 3, class: "", image: "power", font_size: 0, bold: false, on_click: "shutdown" },
-        Control { kind: Kind::Button, id: "logout", text: "ออกจากระบบ", bounds: [756, 282, 160, 36], anchor: 3, class: "", image: "user", font_size: 0, bold: false, on_click: "logout" },
         Control { kind: Kind::Label, id: "lbl_win", text: "หน้าต่างเปิดปิด", bounds: [260, 120, 170, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Button, id: "fade", text: "ค่อยๆ จาง", bounds: [440, 114, 150, 36], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "windows_fade" },
         Control { kind: Kind::Button, id: "pour", text: "ไหลเข้า dock", bounds: [598, 114, 150, 36], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "windows_pour" },
-        Control { kind: Kind::Label, id: "lbl_text", text: "ขนาดตัวอักษร", bounds: [260, 176, 170, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Combo, id: "text_px", text: "11 px\n12 px\n13 px (ปกติ)\n14 px\n15 px\n16 px\n17 px\n18 px\n19 px\n20 px\n21 px\n22 px\n23 px\n24 px", bounds: [440, 170, 200, 36], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "text_size_changed" },
-        Control { kind: Kind::Label, id: "text_sample", text: "ตัวอย่าง: ภาษาไทย น้ำ ที่ ปิ่น ญุ่ง Aa 123", bounds: [260, 218, 560, 32], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::List, id: "apps", text: "ไม่มีโปรแกรม", bounds: [260, 110, 720, 450], anchor: 15, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Button, id: "install_new", text: "ติดตั้งโปรแกรม", bounds: [260, 576, 180, 38], anchor: 9, class: "primary", image: "install", font_size: 0, bold: false, on_click: "install_new" },
         Control { kind: Kind::Button, id: "uninstall", text: "ถอนโปรแกรม", bounds: [448, 576, 150, 38], anchor: 9, class: "", image: "delete", font_size: 0, bold: false, on_click: "uninstall" },
@@ -87,6 +72,35 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Button, id: "open_center", text: "ติดตั้งโปรแกรม Windows", bounds: [260, 260, 260, 38], anchor: 3, class: "", image: "install", font_size: 0, bold: false, on_click: "install_new" },
         Control { kind: Kind::Button, id: "open_update", text: "ดูอัปเดตในศูนย์โปรแกรม", bounds: [260, 200, 260, 38], anchor: 3, class: "primary", image: "update", font_size: 0, bold: false, on_click: "install_new" },
         Control { kind: Kind::Button, id: "defaults", text: "คืนค่าเริ่มต้น", bounds: [260, 576, 180, 38], anchor: 9, class: "", image: "restore", font_size: 0, bold: false, on_click: "defaults" },
+        Control { kind: Kind::Label, id: "sec_display", text: "จอภาพ", bounds: [262, 110, 300, 22], anchor: 3, class: "section", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Panel, id: "g_display", text: "", bounds: [260, 134, 720, 112], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Picture, id: "t_res", text: "", bounds: [274, 148, 28, 28], anchor: 3, class: "tile tile-blue", image: "window", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "lbl_size", text: "ความละเอียด", bounds: [314, 148, 260, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Combo, id: "screen", text: "ตามจอ", bounds: [690, 145, 276, 34], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "screen_changed" },
+        Control { kind: Kind::Panel, id: "l_display", text: "", bounds: [314, 189, 652, 1], anchor: 3, class: "line", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Picture, id: "t_scale", text: "", bounds: [274, 204, 28, 28], anchor: 3, class: "tile tile-violet", image: "add", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "lbl_scale", text: "ขนาดการแสดงผล", bounds: [314, 204, 260, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Combo, id: "text_scale", text: "ตามจอ\n100%\n125%\n150%\n175%\n200%\n225%\n250%\n300%\n350%", bounds: [690, 201, 276, 34], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "scale_changed" },
+        Control { kind: Kind::Label, id: "sec_text", text: "ตัวอักษร", bounds: [262, 258, 300, 22], anchor: 3, class: "section", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Panel, id: "g_text", text: "", bounds: [260, 282, 720, 96], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Picture, id: "t_text", text: "", bounds: [274, 296, 28, 28], anchor: 3, class: "tile tile-teal", image: "edit", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "lbl_text", text: "ขนาดตัวอักษร", bounds: [314, 296, 180, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "text_now", text: "13 px", bounds: [500, 296, 90, 28], anchor: 3, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Slider, id: "text_size", text: "", bounds: [620, 295, 346, 30], anchor: 3, class: "", image: "edit", font_size: 0, bold: false, on_click: "text_size_changed" },
+        Control { kind: Kind::Label, id: "text_sample", text: "ตัวอย่าง: ภาษาไทย น้ำ ที่ ปิ่น ญุ่ง Aa 123", bounds: [314, 338, 640, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "sec_sound", text: "เสียง", bounds: [262, 390, 300, 22], anchor: 3, class: "section", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Panel, id: "g_sound", text: "", bounds: [260, 414, 720, 112], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Picture, id: "t_vol", text: "", bounds: [274, 428, 28, 28], anchor: 3, class: "tile tile-pink", image: "sound", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "lbl_sound", text: "ระดับเสียง", bounds: [314, 428, 200, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Slider, id: "volume", text: "", bounds: [620, 427, 346, 30], anchor: 3, class: "", image: "sound-1", font_size: 0, bold: false, on_click: "volume_changed" },
+        Control { kind: Kind::Panel, id: "l_sound", text: "", bounds: [314, 469, 652, 1], anchor: 3, class: "line", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Picture, id: "t_mute", text: "", bounds: [274, 484, 28, 28], anchor: 3, class: "tile tile-gray", image: "mute", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "lbl_mute", text: "ปิดเสียง", bounds: [314, 484, 200, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Check, id: "mute", text: "", bounds: [920, 485, 46, 26], anchor: 3, class: "switch", image: "", font_size: 0, bold: false, on_click: "sound_mute" },
+        Control { kind: Kind::Label, id: "lbl_power", text: "พลังงาน", bounds: [262, 540, 300, 22], anchor: 3, class: "section", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Button, id: "restart", text: "เริ่มเครื่องใหม่", bounds: [260, 566, 190, 38], anchor: 3, class: "", image: "restart", font_size: 0, bold: false, on_click: "restart" },
+        Control { kind: Kind::Button, id: "shutdown", text: "ปิดเครื่อง", bounds: [460, 566, 160, 38], anchor: 3, class: "", image: "power", font_size: 0, bold: false, on_click: "shutdown" },
+        Control { kind: Kind::Button, id: "logout", text: "ออกจากระบบ", bounds: [630, 566, 190, 38], anchor: 3, class: "", image: "user", font_size: 0, bold: false, on_click: "logout" },
     ],
 };
 
@@ -139,37 +153,10 @@ pub trait ControlPanelEvents {
     fn wifi_forget(&mut self, sender: &Control) {
         let _ = sender;
     }
-    fn screen_changed(&mut self, sender: &Control) {
-        let _ = sender;
-    }
-    fn scale_changed(&mut self, sender: &Control) {
-        let _ = sender;
-    }
-    fn sound_softer(&mut self, sender: &Control) {
-        let _ = sender;
-    }
-    fn sound_louder(&mut self, sender: &Control) {
-        let _ = sender;
-    }
-    fn sound_mute(&mut self, sender: &Control) {
-        let _ = sender;
-    }
-    fn restart(&mut self, sender: &Control) {
-        let _ = sender;
-    }
-    fn shutdown(&mut self, sender: &Control) {
-        let _ = sender;
-    }
-    fn logout(&mut self, sender: &Control) {
-        let _ = sender;
-    }
     fn windows_fade(&mut self, sender: &Control) {
         let _ = sender;
     }
     fn windows_pour(&mut self, sender: &Control) {
-        let _ = sender;
-    }
-    fn text_size_changed(&mut self, sender: &Control) {
         let _ = sender;
     }
     fn install_new(&mut self, sender: &Control) {
@@ -196,6 +183,30 @@ pub trait ControlPanelEvents {
     fn defaults(&mut self, sender: &Control) {
         let _ = sender;
     }
+    fn screen_changed(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn scale_changed(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn text_size_changed(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn volume_changed(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn sound_mute(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn restart(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn shutdown(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn logout(&mut self, sender: &Control) {
+        let _ = sender;
+    }
 }
 
 /// Calls the method of the control clicked (from `FORM.hit`).
@@ -215,17 +226,8 @@ pub fn clicked<E: ControlPanelEvents + ?Sized>(events: &mut E, c: &Control) {
         "wifi_join" => events.wifi_join(c),
         "wifi_leave" => events.wifi_leave(c),
         "wifi_forget" => events.wifi_forget(c),
-        "screen_changed" => events.screen_changed(c),
-        "scale_changed" => events.scale_changed(c),
-        "sound_softer" => events.sound_softer(c),
-        "sound_louder" => events.sound_louder(c),
-        "sound_mute" => events.sound_mute(c),
-        "restart" => events.restart(c),
-        "shutdown" => events.shutdown(c),
-        "logout" => events.logout(c),
         "windows_fade" => events.windows_fade(c),
         "windows_pour" => events.windows_pour(c),
-        "text_size_changed" => events.text_size_changed(c),
         "install_new" => events.install_new(c),
         "uninstall" => events.uninstall(c),
         "rename" => events.rename(c),
@@ -234,6 +236,14 @@ pub fn clicked<E: ControlPanelEvents + ?Sized>(events: &mut E, c: &Control) {
         "layout_pattachote" => events.layout_pattachote(c),
         "wine_wayland" => events.wine_wayland(c),
         "defaults" => events.defaults(c),
+        "screen_changed" => events.screen_changed(c),
+        "scale_changed" => events.scale_changed(c),
+        "text_size_changed" => events.text_size_changed(c),
+        "volume_changed" => events.volume_changed(c),
+        "sound_mute" => events.sound_mute(c),
+        "restart" => events.restart(c),
+        "shutdown" => events.shutdown(c),
+        "logout" => events.logout(c),
         _ => {}
     }
 }

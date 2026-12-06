@@ -34,7 +34,7 @@ bounds = [72, 44, 150, 20]
 kind = "button"
 id = "p_home"
 text = "หน้าแรก"
-class = "nav"
+class = "nav tile tile-gray"
 image = "menu"
 bounds = [10, 84, 220, 38]
 on_click = "page_home"
@@ -43,7 +43,7 @@ on_click = "page_home"
 kind = "button"
 id = "p_system"
 text = "ระบบ"
-class = "nav"
+class = "nav tile tile-slate"
 image = "memory"
 bounds = [10, 128, 220, 38]
 on_click = "page_system"
@@ -52,7 +52,7 @@ on_click = "page_system"
 kind = "button"
 id = "p_network"
 text = "เครือข่าย"
-class = "nav"
+class = "nav tile tile-blue"
 image = "network"
 bounds = [10, 172, 220, 38]
 on_click = "page_network"
@@ -61,7 +61,7 @@ on_click = "page_network"
 kind = "button"
 id = "p_look"
 text = "หน้าตา"
-class = "nav"
+class = "nav tile tile-violet"
 image = "window"
 bounds = [10, 216, 220, 38]
 on_click = "page_look"
@@ -70,7 +70,7 @@ on_click = "page_look"
 kind = "button"
 id = "p_programs"
 text = "โปรแกรม"
-class = "nav"
+class = "nav tile tile-green"
 image = "install"
 bounds = [10, 260, 220, 38]
 on_click = "page_programs"
@@ -79,7 +79,7 @@ on_click = "page_programs"
 kind = "button"
 id = "p_users"
 text = "ผู้ใช้"
-class = "nav"
+class = "nav tile tile-orange"
 image = "user"
 bounds = [10, 304, 220, 38]
 on_click = "page_users"
@@ -88,7 +88,7 @@ on_click = "page_users"
 kind = "button"
 id = "p_time"
 text = "เวลาและภาษา"
-class = "nav"
+class = "nav tile tile-pink"
 image = "clock"
 bounds = [10, 348, 220, 38]
 on_click = "page_time"
@@ -97,7 +97,7 @@ on_click = "page_time"
 kind = "button"
 id = "p_windows"
 text = "โปรแกรม Windows"
-class = "nav"
+class = "nav tile tile-teal"
 image = "office"
 bounds = [10, 392, 220, 38]
 on_click = "page_windows"
@@ -106,7 +106,7 @@ on_click = "page_windows"
 kind = "button"
 id = "p_update"
 text = "อัปเดต"
-class = "nav"
+class = "nav tile tile-indigo"
 image = "update"
 bounds = [10, 436, 220, 38]
 on_click = "page_update"
@@ -346,92 +346,6 @@ on_click = "page_system"
 
 [[control]]
 kind = "label"
-id = "lbl_size"
-text = "ขนาดจอ"
-bounds = [260, 120, 170, 28]
-
-[[control]]
-kind = "label"
-id = "lbl_scale"
-text = "ขนาดตัวอักษร"
-bounds = [260, 176, 170, 28]
-
-[[control]]
-kind = "combo"
-id = "screen"
-items = ["ตามจอ"]
-bounds = [440, 114, 260, 36]
-on_change = "screen_changed"
-
-[[control]]
-kind = "combo"
-id = "text_scale"
-items = ["ตามจอ", "100%", "125%", "150%", "175%", "200%", "225%", "250%", "300%", "350%"]
-bounds = [440, 170, 260, 36]
-on_change = "scale_changed"
-
-[[control]]
-kind = "label"
-id = "lbl_sound"
-text = "เสียง"
-bounds = [260, 232, 170, 28]
-
-[[control]]
-kind = "button"
-id = "softer"
-text = "เบาลง"
-image = "sound-1"
-bounds = [440, 226, 120, 36]
-on_click = "sound_softer"
-
-[[control]]
-kind = "button"
-id = "louder"
-text = "ดังขึ้น"
-image = "sound-3"
-bounds = [568, 226, 120, 36]
-on_click = "sound_louder"
-
-[[control]]
-kind = "button"
-id = "mute"
-text = "ปิดเสียง"
-image = "mute"
-bounds = [696, 226, 120, 36]
-on_click = "sound_mute"
-
-[[control]]
-kind = "label"
-id = "lbl_power"
-text = "พลังงาน"
-bounds = [260, 288, 170, 28]
-
-[[control]]
-kind = "button"
-id = "restart"
-text = "เริ่มเครื่องใหม่"
-image = "restart"
-bounds = [440, 282, 160, 36]
-on_click = "restart"
-
-[[control]]
-kind = "button"
-id = "shutdown"
-text = "ปิดเครื่อง"
-image = "power"
-bounds = [608, 282, 140, 36]
-on_click = "shutdown"
-
-[[control]]
-kind = "button"
-id = "logout"
-text = "ออกจากระบบ"
-image = "user"
-bounds = [756, 282, 160, 36]
-on_click = "logout"
-
-[[control]]
-kind = "label"
 id = "lbl_win"
 text = "หน้าต่างเปิดปิด"
 bounds = [260, 120, 170, 28]
@@ -449,25 +363,6 @@ id = "pour"
 text = "ไหลเข้า dock"
 bounds = [598, 114, 150, 36]
 on_click = "windows_pour"
-
-[[control]]
-kind = "label"
-id = "lbl_text"
-text = "ขนาดตัวอักษร"
-bounds = [260, 176, 170, 28]
-
-[[control]]
-kind = "combo"
-id = "text_px"
-items = ["11 px", "12 px", "13 px (ปกติ)", "14 px", "15 px", "16 px", "17 px", "18 px", "19 px", "20 px", "21 px", "22 px", "23 px", "24 px"]
-bounds = [440, 170, 200, 36]
-on_change = "text_size_changed"
-
-[[control]]
-kind = "label"
-id = "text_sample"
-text = "ตัวอย่าง: ภาษาไทย น้ำ ที่ ปิ่น ญุ่ง Aa 123"
-bounds = [260, 218, 560, 32]
 
 [[control]]
 kind = "list"
@@ -584,3 +479,198 @@ image = "restore"
 bounds = [260, 576, 180, 38]
 anchor = "left bottom"
 on_click = "defaults"
+
+[[control]]
+kind = "label"
+id = "sec_display"
+text = "จอภาพ"
+class = "section"
+bounds = [262, 110, 300, 22]
+
+[[control]]
+kind = "panel"
+id = "g_display"
+class = "group"
+bounds = [260, 134, 720, 112]
+
+[[control]]
+kind = "picture"
+id = "t_res"
+image = "window"
+class = "tile tile-blue"
+bounds = [274, 148, 28, 28]
+
+[[control]]
+kind = "label"
+id = "lbl_size"
+text = "ความละเอียด"
+bounds = [314, 148, 260, 28]
+
+[[control]]
+kind = "combo"
+id = "screen"
+items = ["ตามจอ"]
+on_change = "screen_changed"
+bounds = [690, 145, 276, 34]
+
+[[control]]
+kind = "panel"
+id = "l_display"
+class = "line"
+bounds = [314, 189, 652, 1]
+
+[[control]]
+kind = "picture"
+id = "t_scale"
+image = "add"
+class = "tile tile-violet"
+bounds = [274, 204, 28, 28]
+
+[[control]]
+kind = "label"
+id = "lbl_scale"
+text = "ขนาดการแสดงผล"
+bounds = [314, 204, 260, 28]
+
+[[control]]
+kind = "combo"
+id = "text_scale"
+items = ["ตามจอ", "100%", "125%", "150%", "175%", "200%", "225%", "250%", "300%", "350%"]
+on_change = "scale_changed"
+bounds = [690, 201, 276, 34]
+
+[[control]]
+kind = "label"
+id = "sec_text"
+text = "ตัวอักษร"
+class = "section"
+bounds = [262, 258, 300, 22]
+
+[[control]]
+kind = "panel"
+id = "g_text"
+class = "group"
+bounds = [260, 282, 720, 96]
+
+[[control]]
+kind = "picture"
+id = "t_text"
+image = "edit"
+class = "tile tile-teal"
+bounds = [274, 296, 28, 28]
+
+[[control]]
+kind = "label"
+id = "lbl_text"
+text = "ขนาดตัวอักษร"
+bounds = [314, 296, 180, 28]
+
+[[control]]
+kind = "label"
+id = "text_now"
+text = "13 px"
+class = "dim"
+bounds = [500, 296, 90, 28]
+
+[[control]]
+kind = "slider"
+id = "text_size"
+image = "edit"
+on_change = "text_size_changed"
+bounds = [620, 295, 346, 30]
+
+[[control]]
+kind = "label"
+id = "text_sample"
+text = "ตัวอย่าง: ภาษาไทย น้ำ ที่ ปิ่น ญุ่ง Aa 123"
+bounds = [314, 338, 640, 28]
+
+[[control]]
+kind = "label"
+id = "sec_sound"
+text = "เสียง"
+class = "section"
+bounds = [262, 390, 300, 22]
+
+[[control]]
+kind = "panel"
+id = "g_sound"
+class = "group"
+bounds = [260, 414, 720, 112]
+
+[[control]]
+kind = "picture"
+id = "t_vol"
+image = "sound"
+class = "tile tile-pink"
+bounds = [274, 428, 28, 28]
+
+[[control]]
+kind = "label"
+id = "lbl_sound"
+text = "ระดับเสียง"
+bounds = [314, 428, 200, 28]
+
+[[control]]
+kind = "slider"
+id = "volume"
+image = "sound-1"
+on_change = "volume_changed"
+bounds = [620, 427, 346, 30]
+
+[[control]]
+kind = "panel"
+id = "l_sound"
+class = "line"
+bounds = [314, 469, 652, 1]
+
+[[control]]
+kind = "picture"
+id = "t_mute"
+image = "mute"
+class = "tile tile-gray"
+bounds = [274, 484, 28, 28]
+
+[[control]]
+kind = "label"
+id = "lbl_mute"
+text = "ปิดเสียง"
+bounds = [314, 484, 200, 28]
+
+[[control]]
+kind = "checkbox"
+id = "mute"
+on_click = "sound_mute"
+class = "switch"
+bounds = [920, 485, 46, 26]
+
+[[control]]
+kind = "label"
+id = "lbl_power"
+text = "พลังงาน"
+class = "section"
+bounds = [262, 540, 300, 22]
+
+[[control]]
+kind = "button"
+id = "restart"
+text = "เริ่มเครื่องใหม่"
+image = "restart"
+on_click = "restart"
+bounds = [260, 566, 190, 38]
+
+[[control]]
+kind = "button"
+id = "shutdown"
+text = "ปิดเครื่อง"
+image = "power"
+on_click = "shutdown"
+bounds = [460, 566, 160, 38]
+
+[[control]]
+kind = "button"
+id = "logout"
+text = "ออกจากระบบ"
+image = "user"
+on_click = "logout"
+bounds = [630, 566, 190, 38]

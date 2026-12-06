@@ -3154,10 +3154,6 @@ pub mod look2 {
         ("update", (5, 150, 105)),
     ];
 
-    fn rgb(c: (u8, u8, u8), a: u8) -> u32 {
-        rgba(c.0, c.1, c.2, a)
-    }
-
     /// An icon on a rounded square of its colour.
     pub fn tile(c: &mut Canvas, look: &mut Look, r: Rect, ic: &str, col: (u8, u8, u8)) {
         let top = (col.0.saturating_add(40), col.1.saturating_add(40), col.2.saturating_add(40));

@@ -22,11 +22,11 @@ pub enum Cp {
     ScaleChanged,
     /// Windows open and close: false fading, true pouring into the dock.
     Pour(bool),
-    /// The combo of text sizes changed (`Live::chosen_index("text_px")`: 0 is 11 px).
+    /// The text size's slider moved (`Live::value["text_size"]`, 0 is 11 px, 1 is 24 px).
     TextSize,
+    /// The sound's slider moved (`Live::value["volume"]`, 0 to 1).
+    Volume,
     Layout(u8),
-    Softer,
-    Louder,
     Mute,
     Users,
     /// ศูนย์โปรแกรม: to install programs, Windows ones and updates.
@@ -65,9 +65,10 @@ pub const PAGES: [(&str, &str, &str); 9] = [
 /// Each page's own controls (the rest of the form is hidden while it shows).
 const ON_PAGE: [&[&str]; 9] = [
     &["machine_card", "machine_pic", "machine_name", "machine_model", "machine_net", "machine_update", "lbl_often", "go_programs", "go_display", "go_users", "go_power", "defaults"],
-    &["lbl_size", "screen", "lbl_scale", "text_scale", "lbl_sound", "softer", "louder", "mute", "lbl_power", "restart", "shutdown", "logout"],
+    // Look 2 (desktop/docs/look2.md): groups of rows, a slider for the text size and the sound, a switch for mute
+    &["sec_display", "g_display", "t_res", "lbl_size", "screen", "l_display", "t_scale", "lbl_scale", "text_scale", "sec_text", "g_text", "t_text", "lbl_text", "text_now", "text_size", "text_sample", "sec_sound", "g_sound", "t_vol", "lbl_sound", "volume", "l_sound", "t_mute", "lbl_mute", "mute", "lbl_power", "restart", "shutdown", "logout"],
     &["line0", "line1", "line2", "lbl_wifi", "wifi_power", "wifi_scan", "wifi", "wifi_pass", "wifi_join", "wifi_leave", "wifi_forget"],
-    &["lbl_win", "fade", "pour", "lbl_text", "text_px", "text_sample"],
+    &["lbl_win", "fade", "pour"],
     &["apps", "install_new", "uninstall", "new_name", "rename"],
     &["line0", "line1", "open_users"],
     &["line0", "line1", "lbl_kb", "kedmanee", "pattachote", "lbl_switch"],
@@ -147,20 +148,34 @@ pub fn refresh(l: &mut Live, v: &View) {
     l.choose("screen", Some(if v.auto { 0 } else { v.modes.iter().position(|&m| m == v.size).map(|i| i + 1).unwrap_or(0) }));
     let scales: Vec<String> = std::iter::once(if v.scale_chosen { "ตามจอ".to_string() } else { format!("ตามจอ ({}%)", v.scale) }).chain(crate::shell::SCALES.iter().map(|p| format!("{p}%"))).collect();
     l.set_items("text_scale", scales);
-    // the text size: 11 to 24 pixels, the one in use chosen
-    l.choose("text_px", Some((crate::shell::text_px() - *crate::shell::TEXT_SIZES.start()) as usize));
+    // the text size: its slider from 11 (0) to 24 pixels (1), and the size in words
+    let (lo, hi) = (*crate::shell::TEXT_SIZES.start(), *crate::shell::TEXT_SIZES.end());
+    l.value.insert("text_size".into(), (crate::shell::text_px() - lo) as f32 / (hi - lo) as f32);
+    l.set_text("text_now", &format!("{} px", crate::shell::text_px()));
     l.choose("text_scale", Some(if v.scale_chosen { crate::shell::SCALES.iter().position(|&p| p == v.scale).map(|i| i + 1).unwrap_or(0) } else { 0 }));
     l.set_text("fade", &mark(!v.pour, "ค่อยๆ จาง"));
     l.set_text("pour", &mark(v.pour, "ไหลเข้า dock"));
     l.set_text("kedmanee", &mark(v.layout == 0, "เกษมณี"));
     l.set_text("pattachote", &mark(v.layout == 1, "ปัตตะโชติ"));
     l.set_text("wine_wayland", if v.wine_wayland { "เปิดอยู่" } else { "ปิดอยู่" });
-    let sound = match v.volume {
-        Some((p, true)) => format!("เสียง {p}% (ปิดอยู่)"),
-        Some((p, false)) => format!("เสียง {p}%"),
-        None => "เสียง (ไม่มีลำโพง)".into(),
-    };
-    l.set_text("lbl_sound", &sound);
+    // the sound: its slider, and the switch on when it is muted
+    match v.volume {
+        Some((p, muted)) => {
+            l.value.insert("volume".into(), p as f32 / 100.0);
+            if muted {
+                l.checked.insert("mute".into());
+            } else {
+                l.checked.remove("mute");
+            }
+            l.set_text("lbl_sound", &format!("ระดับเสียง {p}%"));
+        }
+        None => {
+            l.set_text("lbl_sound", "ไม่มีเสียงออก");
+            for id in ["volume", "t_mute", "lbl_mute", "mute", "l_sound"] {
+                l.hidden.insert(id.to_string());
+            }
+        }
+    }
     // the programs and the Wi-Fi networks, the chosen one kept by its id
     for (id, rows) in [("apps", &v.programs), ("wifi", &v.wifi)] {
         let was = l.chosen(id).map(|r| r.id.clone());
@@ -236,11 +251,8 @@ impl ControlPanelEvents for Asked {
     fn text_size_changed(&mut self, _: &Control) {
         self.0 = Some(Cp::TextSize);
     }
-    fn sound_softer(&mut self, _: &Control) {
-        self.0 = Some(Cp::Softer);
-    }
-    fn sound_louder(&mut self, _: &Control) {
-        self.0 = Some(Cp::Louder);
+    fn volume_changed(&mut self, _: &Control) {
+        self.0 = Some(Cp::Volume);
     }
     fn sound_mute(&mut self, _: &Control) {
         self.0 = Some(Cp::Mute);
@@ -303,6 +315,12 @@ impl ControlPanelEvents for Asked {
 
 /// What a click at (x, y) on a button asks for, the form filling `r`.
 pub fn click(r: Rect, l: &mut Live, x: i32, y: i32) -> Option<Cp> {
+    // a switch turns, a slider takes the pointer's place (Look 2), each calls its method
+    if let Some(c) = FORM.click_check(r, l, x, y).or_else(|| FORM.slide(r, l, x, y, None).map(|(c, _)| c)) {
+        let mut a = Asked::default();
+        clicked(&mut a, c);
+        return a.0.or(Some(Cp::Nothing));
+    }
     if let Some(cc) = FORM.click_combo(r, l, x, y) {
         // opened or closed: the click is spent; a new choice calls its method
         let phai_surface::ComboClick::Chose(c, _, true) = cc else { return Some(Cp::Nothing) };
@@ -314,6 +332,19 @@ pub fn click(r: Rect, l: &mut Live, x: i32, y: i32) -> Option<Cp> {
     let mut a = Asked::default();
     clicked(&mut a, c);
     a.0
+}
+
+/// A slider held and dragged: its new value and what it asks for.
+pub fn drag(r: Rect, l: &mut Live, x: i32, y: i32, held: &str) -> Option<Cp> {
+    let (c, _) = FORM.slide(r, l, x, y, Some(held))?;
+    let mut a = Asked::default();
+    clicked(&mut a, c);
+    a.0
+}
+
+/// Whether (x, y) is on a slider (a press there holds it).
+pub fn slider_at(r: Rect, l: &Live, x: i32, y: i32) -> Option<&'static str> {
+    FORM.controls.iter().zip(FORM.layout(r)).find(|(c, b)| c.kind == phai_surface::Kind::Slider && !l.hidden.contains(c.id) && b.contains(x, y)).map(|(c, _)| c.id)
 }
 
 #[cfg(test)]
