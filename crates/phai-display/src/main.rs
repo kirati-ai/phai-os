@@ -384,6 +384,8 @@ mod desk {
         snap_hint: Option<shell::Zone>,
         /// The Phai menu open; the programs opened lately (commands, newest first).
         phai_open: bool,
+        /// The Win key pressed with no other key yet (let go, it opens the program panel).
+        meta_alone: bool,
         recent: Vec<String>,
         snap_menu: Option<Key>,
         light_since: Option<(Key, Instant)>,
@@ -720,6 +722,7 @@ mod desk {
             switcher: None,
             snap_hint: None,
             phai_open: false,
+            meta_alone: false,
             recent: vec![],
             snap_menu: None,
             light_since: None,
@@ -4274,6 +4277,15 @@ mod desk {
 
         fn key(&mut self, code: u16, value: i32) {
             let pressed = value != 0;
+            // Win alone opens the program panel when let go, as Windows' Start; Win with another key
+            // (Win+I, Win+A, Win+L, Win+arrows) does that key's thing only
+            if code == phai_input::KEY_LEFTMETA {
+                if value == 1 {
+                    self.meta_alone = true;
+                }
+            } else if value == 1 {
+                self.meta_alone = false;
+            }
             // the way out: Ctrl+Alt+Backspace
             if pressed && code == phai_input::KEY_BACKSPACE && self.kb.ctrl && self.kb.alt {
                 self.quit = true;
@@ -4363,7 +4375,7 @@ mod desk {
                 self.screenshot();
                 return;
             }
-            if value == 1 && code == phai_input::KEY_LEFTMETA && !self.live {
+            if value == 0 && code == phai_input::KEY_LEFTMETA && !self.live && std::mem::take(&mut self.meta_alone) {
                 self.toggle_menu();
                 self.full = true;
             }
