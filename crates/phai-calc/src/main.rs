@@ -6,6 +6,8 @@
 mod calc;
 mod calc_ui;
 mod engine;
+#[allow(dead_code)]
+mod expr;
 
 fn main() {
     let mut calc = calc::Calc::default();
