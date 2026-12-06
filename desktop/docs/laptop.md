@@ -14,6 +14,13 @@ CD; leave it (it erases nothing unless a disk is chosen, the box ticked and ต�
 | Sound (Intel SOF) | `sof-firmware`, `alsa-ucm-conf` | firmware ready; PipeWire only on an installed disk |
 | Touchpad | phai_input::touchpad: move, tap, two-finger tap and scroll, the pad's click | written and tested on events; not yet on the pad |
 
+**The CD of 2026-12-06** (`phai-desktop-0.1.0-x86_64.iso`, 880 MB, SHA-256
+`67b747186df0c90e0e7e3cb5a7661e7bff6a7cdb6067efc871c6b79891203227`): for people, no test key, no SSH.
+New since the first laptop CD: Look 2 everywhere (the Phai menu, แผงควบคุม's nine pages, frames, the
+right-click menu, การตั้งค่าด่วน Win+A, Alt+Tab), snapping windows (Win+arrows), text size and 80-200 %,
+Wi-Fi kept alive when a radio comes back (`phai-wifi watch`), the real screen found under UEFI's
+firmware screen (card1), no Firefox, Thunderbird or LibreOffice (decision 44).
+
 The laptop has no network socket. Phai joins Wi-Fi from แผงควบคุม > เครือข่าย, but the live stick
 shows only its installer (no แผงควบคุม), and installing needs no network: Wi-Fi is for the installed
 Desktop. Everything else can be tried from the stick.
@@ -33,7 +40,7 @@ not shipped by a large company), so Secure Boot must be off to start it:
 
 ## 2. The stick
 
-The CD's file (`desktop/out/phai-desktop-0.1.0-x86_64.iso`, 1.2 GB) is a hybrid image: written
+The CD's file (`desktop/out/phai-desktop-0.1.0-x86_64.iso`, 880 MB) is a hybrid image: written
 byte for byte to a stick of 2 GB or more, it starts like a CD. On Windows: **Rufus** (free
 software, rufus.ie), choose the stick and the ISO, and when it asks, **DD image mode**. Everything
 on the stick is erased.
