@@ -3348,19 +3348,22 @@ pub mod look2 {
         let start = menubar(c.logical().w).start;
         let p = Rect::new(start.x, menubar_h(), 320, h);
         // see-through, as the menu bar is: frosted glass (the owner: "over ก้โปร่งแสงด้วย")
-        c.glass(Rect::new(start.x, 0, start.w, menubar_h()), 0.0, &look.frosted, 0.5, 0.16);
+        // the menu bar's own glass and its own line (the owner: "เส้นขอบ เหมือน เส้นขอบเมนูด้านบน")
+        let edge = rgba(120, 255, 180, 40);
+        c.glass(Rect::new(start.x, 0, start.w, menubar_h()), 0.0, &look.frosted, 0.5, 0.0);
         icon(c, look, "mark-18", start.x + 6, (menubar_h() - 18) / 2, EMERALD);
         text(c, look, "ไผ่", 13.0, start.x + 28, mb_base(), TEXT, false);
         c.shadow(p, 0.0, 22.0, 10, 0.6);
-        c.glass(p, 0.0, &look.frosted, 0.5, 0.16);
-        c.fill(Rect::new(p.x, p.bottom() - 1, p.w, 1), rgba(150, 255, 200, 50));
-        c.fill(Rect::new(p.x, p.y, 1, p.h), rgba(150, 255, 200, 40));
-        c.fill(Rect::new(p.right() - 1, p.y, 1, p.h), rgba(150, 255, 200, 40));
+        c.glass(p, 0.0, &look.frosted, 0.5, 0.0);
+        c.fill(Rect::new(p.x, p.bottom() - 1, p.w, 1), edge);
+        c.fill(Rect::new(p.x, 0, 1, p.bottom()), edge);
+        c.fill(Rect::new(p.right() - 1, menubar_h(), 1, p.h), edge);
+        c.fill(Rect::new(start.right(), 0, 1, menubar_h()), edge);
         let mut y = p.y + 4;
         for r in rows.iter() {
             match r {
                 None => {
-                    c.fill(Rect::new(p.x + 12, y + 4, p.w - 24, 1), rgba(150, 255, 200, 28));
+                    c.fill(Rect::new(p.x + 12, y + 4, p.w - 24, 1), edge);
                     y += 9;
                 }
                 Some((ic, words, col, keys)) => {
