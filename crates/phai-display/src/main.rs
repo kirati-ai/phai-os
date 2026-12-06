@@ -4,7 +4,7 @@
 //! move, close, maximize, minimize and grow, the taskbar, the start menu that searches in Thai, and
 //! Thai time. Run as root on a text console (it needs the DRM master and the input devices).
 //!
-//!   phai-display [--card /dev/dri/card0] [--run PROGRAM]... [--seconds N]
+//!   phai-display [--card /dev/dri/cardN] [--run PROGRAM]... [--seconds N]
 
 #[cfg(not(unix))]
 fn main() {
@@ -540,7 +540,7 @@ mod desk {
 
     pub fn run() {
         let args: Vec<String> = std::env::args().collect();
-        let mut card = "/dev/dri/card0".to_string();
+        let mut card = String::new();
         let mut run = Vec::new();
         let mut seconds = 0u64;
         let mut i = 1;
@@ -555,6 +555,17 @@ mod desk {
                 }
             }
             i += 2;
+        }
+        // the screen: a real graphics driver's card, the firmware's (UEFI) only when no real one comes
+        // in 3 s (phai_drm::card_order: with UEFI the real one is card1, not card0)
+        if card.is_empty() {
+            card = match phai_drm::card::find(Duration::from_secs(3)) {
+                Some(c) => c,
+                None => {
+                    eprintln!("phai-display: no screen (no /dev/dri/card*)");
+                    std::process::exit(1);
+                }
+            };
         }
         let t0 = Instant::now();
         // the boot screen (phai-splash) still showing: the look made for its screen first, while it

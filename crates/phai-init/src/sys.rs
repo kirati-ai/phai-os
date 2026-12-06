@@ -211,7 +211,9 @@ impl Splash {
 
     /// Started when the first graphics card is there (its driver loads during the boot).
     fn start_when_ready(&mut self) {
-        if self.off || self.started || !std::path::Path::new("/dev/dri/card0").exists() {
+        // any card: with UEFI the firmware's is card0 and the real driver's card1 (phai-splash picks)
+        let any_card = std::fs::read_dir("/dev/dri").is_ok_and(|d| d.flatten().any(|e| e.file_name().to_string_lossy().starts_with("card")));
+        if self.off || self.started || !any_card {
             return;
         }
         let mut cmd = Command::new(SPLASH);

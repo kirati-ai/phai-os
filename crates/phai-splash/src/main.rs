@@ -34,14 +34,16 @@ fn run() -> Result<(), String> {
 
     let begun = Instant::now();
     // the card's node may come a moment after its driver
+    // a real driver's card, the firmware's (UEFI) after 1 s without one: the boot screen shows
+    // early; if the real driver comes later its card replaces the firmware's and this ends
     let mut screen = None;
-    while screen.is_none() && begun.elapsed() < Duration::from_secs(5) {
-        match phai_drm::card::Screen::open("/dev/dri/card0") {
-            Ok(s) => screen = Some(s),
-            Err(_) => std::thread::sleep(Duration::from_millis(50)),
+    while screen.is_none() && begun.elapsed() < Duration::from_secs(6) {
+        match phai_drm::card::find(Duration::from_secs(1)).map(|c| phai_drm::card::Screen::open(&c)) {
+            Some(Ok(s)) => screen = Some(s),
+            _ => std::thread::sleep(Duration::from_millis(50)),
         }
     }
-    let mut screen = screen.ok_or("no screen at /dev/dri/card0")?;
+    let mut screen = screen.ok_or("no screen (no /dev/dri/card*)")?;
     let (w, h) = (screen.width, screen.height);
     // the same scale phai-display will use: chosen, else from the screen's size
     let chosen = phai_display::shell::Settings::parse(&std::fs::read_to_string("/etc/phai/desktop.conf").unwrap_or_default()).scale;

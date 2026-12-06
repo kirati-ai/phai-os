@@ -286,3 +286,47 @@ impl Drop for Hotplug {
     }
 }
 
+
+/// The cards there now, each with its driver's name (sysfs), in `card_order`'s order.
+pub fn cards() -> Vec<String> {
+    let mut v = vec![];
+    if let Ok(rd) = std::fs::read_dir("/sys/class/drm") {
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if let Some(n) = card_number(&name) {
+                let driver = std::fs::read_link(e.path().join("device/driver")).ok().and_then(|p| p.file_name().map(|f| f.to_string_lossy().into_owned())).unwrap_or_default();
+                v.push((n, driver));
+            }
+        }
+    }
+    card_order(&v).into_iter().filter(|n| std::path::Path::new(&format!("/dev/dri/card{n}")).exists()).map(|n| format!("/dev/dri/card{n}")).collect()
+}
+
+/// The card to draw on: a real driver's as soon as there is one; the firmware's screen only after
+/// `wait_real` with no real one (the real driver may still be loading at boot); None after
+/// `wait_real` plus 5 s with no card at all.
+pub fn find(wait_real: std::time::Duration) -> Option<String> {
+    let begun = std::time::Instant::now();
+    loop {
+        let all = cards();
+        let real = all.iter().find(|c| !is_firmware(c));
+        if let Some(c) = real {
+            return Some(c.clone());
+        }
+        if begun.elapsed() >= wait_real {
+            if let Some(c) = all.first() {
+                return Some(c.clone());
+            }
+        }
+        if begun.elapsed() >= wait_real + std::time::Duration::from_secs(5) {
+            return None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// Whether `/dev/dri/cardN` is the firmware's screen (its driver is one of FIRMWARE_DRIVERS).
+pub fn is_firmware(card: &str) -> bool {
+    let name = card.rsplit('/').next().unwrap_or(card);
+    std::fs::read_link(format!("/sys/class/drm/{name}/device/driver")).ok().and_then(|p| p.file_name().map(|f| f.to_string_lossy().into_owned())).is_some_and(|d| FIRMWARE_DRIVERS.contains(&d.as_str()))
+}
