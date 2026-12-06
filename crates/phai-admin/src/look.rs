@@ -1,7 +1,10 @@
 //! The look of the pages (docs/blueprint.md 2.6, the owner 2026-12-02: "เหมือนหยดน้ำ ของ apple และ
 //! theme สีเขียวดำ"): water-drop glass on black with emerald light. Glass needs something behind it
-//! to bend, so the page's sky is black with slow green glows; every panel, button and the menu is a
-//! floating capsule of clear glass with a bright rim on top and a darker one below. This is all CSS
+//! to bend, so the page's sky is black with slow green glows; every panel and the menu is a
+//! floating capsule of clear glass with a bright rim on top and a darker one below. A button is
+//! the drop of water every Phai screen has (phai-surface's `modern::drop_button`; the owner,
+//! 2026-12-06: "เปลี่ยน ทั้ง project ให้เป้นปุ่มเดียวกัน"): slim, clear, a light along its top, emerald in
+//! the water for the page's action, no glow; a danger button clear water with red words. This is all CSS
 //! and works with no JavaScript; `glass.js` (WebGL, where the device has it) adds the moving light
 //! and the refraction. Old phones without backdrop blur get solid dark-green glass instead.
 
@@ -63,18 +66,15 @@ form{margin:1em 0}label{display:block;margin:.7em 0}
 .pick{padding:.35em 0}input[type=radio],input[type=checkbox]{accent-color:var(--g);transform:scale(1.25);margin-right:.4em}
 input[name=pin],input[name=hostname]{font:inherit;font-size:1.4em;padding:.4em .8em;width:100%;max-width:12em;border-radius:20px;color:var(--ink);letter-spacing:.15em;outline:none}
 input[name=pin]:focus,input[name=hostname]:focus{border-color:rgba(43,255,138,.6);box-shadow:inset 0 1.5px 0 rgba(255,255,255,.4),0 0 0 3px rgba(43,255,138,.28),0 0 24px rgba(43,255,138,.45)}
-main button{font:inherit;font-size:1.02em;font-weight:650;padding:.62em 1.6em;margin:.4em .4em .4em 0;border-radius:999px;cursor:pointer;color:var(--g);
-background:radial-gradient(120% 160% at 50% 0%,rgba(43,255,138,.30),rgba(43,255,138,.09) 60%,rgba(0,0,0,.28));
--webkit-backdrop-filter:blur(10px) saturate(160%);backdrop-filter:blur(10px) saturate(160%);border:1px solid rgba(130,255,185,.32);
-box-shadow:inset 0 1.5px 0 rgba(255,255,255,.42),inset 0 -1px 0 rgba(0,0,0,.45),inset 0 0 18px rgba(43,255,138,.16),0 0 22px rgba(43,255,138,.30),0 10px 26px rgba(0,0,0,.55);
-text-shadow:0 0 10px rgba(43,255,138,.7);display:inline-flex;align-items:center}
-main button .i{filter:drop-shadow(0 0 6px rgba(43,255,138,.8))}
-main button:hover{background:radial-gradient(120% 160% at 50% 0%,rgba(43,255,138,.40),rgba(43,255,138,.13) 60%,rgba(0,0,0,.24))}
+main button{font:inherit;font-size:1em;font-weight:500;padding:.42em 1.5em;margin:.4em .4em .4em 0;border-radius:999px;cursor:pointer;color:var(--ink);
+background:linear-gradient(180deg,rgba(16,185,129,.50),rgba(16,185,129,.38));
+-webkit-backdrop-filter:blur(2px) saturate(150%);backdrop-filter:blur(2px) saturate(150%);border:1px solid rgba(255,255,255,.22);
+box-shadow:inset 0 1px 0 rgba(255,255,255,.45),inset 0 -1px 0 rgba(0,0,0,.25),0 1px 2px rgba(0,0,0,.35),0 3px 8px rgba(0,0,0,.25);
+display:inline-flex;align-items:center}
+main button:hover{background:linear-gradient(180deg,rgba(16,185,129,.62),rgba(16,185,129,.48))}
 main button:active{transform:scale(.97)}
-main button.danger{color:#ff7a7a;text-shadow:0 0 10px rgba(255,80,80,.7);border-color:rgba(255,140,140,.32);
-background:radial-gradient(120% 160% at 50% 0%,rgba(255,70,70,.28),rgba(255,70,70,.08) 60%,rgba(0,0,0,.28));
-box-shadow:inset 0 1.5px 0 rgba(255,255,255,.4),inset 0 -1px 0 rgba(0,0,0,.45),inset 0 0 18px rgba(255,70,70,.16),0 0 22px rgba(255,70,70,.28),0 10px 26px rgba(0,0,0,.55)}
-main button.danger .i{filter:drop-shadow(0 0 6px rgba(255,80,80,.8))}
+main button.danger{background:linear-gradient(180deg,rgba(255,255,255,.07),rgba(255,255,255,.03));color:#ff8a8a;border-color:rgba(255,160,160,.30)}
+main button.danger:hover{background:linear-gradient(180deg,rgba(255,90,90,.24),rgba(255,90,90,.14))}
 .bar{height:1.3em;border-radius:999px;overflow:hidden;padding:3px}
 .bar div{height:100%;border-radius:999px;background:linear-gradient(90deg,#00b05a,#45ff9b);box-shadow:0 0 16px rgba(43,255,138,.7)}
 a{color:#7dffb8}

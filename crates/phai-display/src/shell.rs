@@ -1224,23 +1224,33 @@ pub fn cap_key(r: Rect) -> String {
     format!("cap{}.{}", r.x, r.y)
 }
 
-/// A capsule button: water-drop glass with emerald light inside; under the pointer it swells,
-/// springing, and its light grows.
-fn capsule(c: &mut Canvas, look: &Look, r: Rect, lit: f32) {
-    let k = sw(&cap_key(r));
-    let g = (k * 4.0).round() as i32;
-    let r = Rect::new(r.x - g, r.y - g / 2, r.w + 2 * g, r.h + g);
-    let lit = (lit + 0.35 * k).min(1.3);
-    c.glass(r, r.h as f32 / 2.0, &look.frosted, 0.45, 0.35 + lit * 0.6);
-    if lit > 0.0 {
-        let cy = r.bottom() as f32;
-        let cx = r.x as f32 + r.w as f32 / 2.0;
-        c.round(r, r.h as f32 / 2.0, |x, y, _| {
-            let d = (((x as f32 - cx) / (r.w as f32 * 0.6)).powi(2) + ((y as f32 - cy) / (r.h as f32 * 0.9)).powi(2)).sqrt();
-            let a = ((1.0 - d).max(0.0) * 70.0 * lit) as u8;
-            rgba(52, 211, 153, a)
-        });
-    }
+/// A push button, the one every Phai screen has (the owner, 2026-12-06: "เปลี่ยน ทั้ง project ให้เป้นปุ่ม
+/// เดียวกัน"): phai-surface's drop of water (`modern::drop_button`), the very function a Studio form's
+/// button is drawn with, so a hand-made screen's button and a form's are the same to the pixel.
+/// Slim (at most 30 high, in the middle of `r`), its words 13.5 and not bold; `primary`: emerald in
+/// the water (the button that goes on); `on` false: it cannot be pressed yet, plain water and dim
+/// words. Under the pointer a little more light.
+fn push_button(c: &mut Canvas, look: &mut Look, r: Rect, words: &str, primary: bool, on: bool) {
+    drop_at(c, look, r, primary && on, on);
+    let size = 13.5;
+    let w = look.width(words, size, false) as i32;
+    let base = r.y + (r.h as f32 / 2.0 + size * 0.42).round() as i32;
+    text(c, look, words, size, r.x + (r.w - w) / 2, base, if on { TEXT } else { (120, 155, 138) }, false);
+}
+
+/// The drop alone, for a button whose inside the screen draws itself (a disk with its icon):
+/// `lit`, emerald in the water; `alive`, it lights under the pointer.
+fn drop_at(c: &mut Canvas, look: &mut Look, r: Rect, lit: bool, alive: bool) {
+    let k = if alive { sw(&cap_key(r)) } else { 0.0 };
+    phai_surface::modern::drop_button(&mut Surface { c, look }, to_surface(r), lit, k);
+}
+
+/// A toast (ภาษาไทย (เกษมณี), a program removed): the same water as a button, words in the middle,
+/// not bold, so nothing on the screen wears the old glowing capsule.
+fn toast(c: &mut Canvas, look: &mut Look, r: Rect, words: &str) {
+    drop_at(c, look, r, false, false);
+    let w = look.width(words, 13.5, false) as i32;
+    text(c, look, words, 13.5, r.x + (r.w - w) / 2, r.y + (r.h as f32 / 2.0 + 13.5 * 0.42).round() as i32, TEXT, false);
 }
 
 /// Draws the whole scene (inside the canvas's clip).
@@ -1360,10 +1370,9 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
         let cw = look.width(&clock, 13.0, false) as i32;
         text(c, look, &clock, 13.0, w - cw - 14, mb_base(), TEXT, false);
         if let Some(t) = s.toast {
-            let tw = look.width(t, 13.0, true) as i32;
-            let p = Rect::new((w - tw) / 2 - 18, menubar_h() + 14, tw + 36, 32);
-            c.glass(p, 16.0, &look.frosted, 0.55, 0.35);
-            text(c, look, t, 13.0, p.x + 18, p.y + 21, TEXT, true);
+            let tw = look.width(t, 13.5, false) as i32;
+            let p = Rect::new((w - tw) / 2 - 18, menubar_h() + 14, tw + 36, 30);
+            toast(c, look, p, t);
         }
         draw_cursor(c, s.cursor, s.pointer.0, s.pointer.1);
         return;
@@ -1629,13 +1638,11 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
         }
     }
     if let Some(t) = s.toast {
-        let tw = look.width(t, 13.0, true) as i32;
+        let tw = look.width(t, 13.5, false) as i32;
         // dropping in from under the menu bar, springing
         let k = if s.springs.is_some() { sw("@toast") } else { 1.0 };
         let r = Rect::new((w - tw) / 2 - 18, menubar_h() + 14 - ((1.0 - k) * 44.0) as i32, tw + 36, 30);
-        c.shadow(r, 15.0, 16.0, 5, 0.45);
-        capsule(c, look, r, 0.7);
-        text(c, look, t, 13.0, r.x + 18, r.y + 20, TEXT, true);
+        toast(c, look, r, t);
     }
     if let Some(z) = s.snap_target {
         draw_snap_target(c, look, z);
@@ -2023,9 +2030,7 @@ fn draw_server(c: &mut Canvas, look: &mut Look, r: Rect, s: &ServerView) {
                     text(c, look, SERVER_ROLES[*i].0, 16.0, x + 16, row.y + 26, TEXT, true);
                     let t = fit(look, SERVER_ROLES[*i].1, 13.0, false, (w - 170) as f32);
                     text(c, look, &t, 13.0, x + 16, row.y + 48, DIM, false);
-                    capsule(c, look, *b, 0.5);
-                    let lw = look.width("เปิดใช้", 14.0, true) as i32;
-                    text(c, look, "เปิดใช้", 14.0, b.x + (b.w - lw) / 2, b.y + 23, TEXT, true);
+                    push_button(c, look, *b, "เปิดใช้", true, true);
                 }
             }
         }
@@ -2094,10 +2099,8 @@ fn draw_sudo(c: &mut Canvas, look: &mut Look, r: Rect, s: &Sudo) {
             SudoCtl::Eye => {}
             SudoCtl::Cancel | SudoCtl::Ok => {
                 let on = k == SudoCtl::Cancel || !s.password.is_empty();
-                capsule(c, look, b, if on { 0.9 } else { 0.1 });
                 let label = if k == SudoCtl::Ok { "ตกลง" } else { "ยกเลิก" };
-                let lw = look.width(label, 15.0, true) as i32;
-                text(c, look, label, 15.0, b.x + (b.w - lw) / 2, b.y + 23, if on { TEXT } else { (110, 150, 130) }, true);
+                push_button(c, look, b, label, k == SudoCtl::Ok, on);
             }
         }
     }
@@ -2192,11 +2195,8 @@ fn draw_notice(c: &mut Canvas, look: &mut Look, w: i32, failed: &[String]) {
     text(c, look, "บางอย่างเริ่มไม่สำเร็จ", 15.0, card.x + 20, card.y + 30, AMBER, false);
     let names = fit(look, &failed.join(", "), 13.0, false, (card.w - 40) as f32);
     text(c, look, &names, 13.0, card.x + 20, card.y + 54, TEXT, false);
-    for (r, words) in [(details, "ดูรายละเอียด"), (close, "ปิด")] {
-        c.round(r, 16.0, |_, _, d| if d > -1.2 { rgba(150, 255, 200, 90) } else { rgba(52, 211, 153, 40) });
-        let tw = look.width(words, 13.0, false) as i32;
-        text(c, look, words, 13.0, r.x + (r.w - tw) / 2, r.y + 21, TEXT, false);
-    }
+    push_button(c, look, details, "ดูรายละเอียด", true, true);
+    push_button(c, look, close, "ปิด", false, true);
 }
 
 /// Amber, for what went wrong (on the boot screen and its trouble page).
@@ -2283,11 +2283,9 @@ pub fn liquid_bar(c: &mut Canvas, look: &Look, bar: Rect, k: f32, phase: f32) {
 fn draw_setup(c: &mut Canvas, look: &mut Look, r: Rect, s: &Setup) {
     c.round(Rect::new(r.x + 1, r.y, r.w - 2, r.h - 1), FRAME_R - 1.0, |_, _, _| rgba(8, 22, 15, 236));
     let ctl = setup_controls(r, s);
-    let button = |c: &mut Canvas, look: &mut Look, b: Rect, label: &str, on: bool| {
-        capsule(c, look, b, if on { 0.9 } else { 0.1 });
-        let lw = look.width(label, 15.0, true) as i32;
-        text(c, look, label, 15.0, b.x + (b.w - lw) / 2, b.y + 23, if on { TEXT } else { (110, 150, 130) }, true);
-    };
+    // the button that goes on is emerald; back and the second choice are plain water
+    let button = |c: &mut Canvas, look: &mut Look, b: Rect, label: &str, on: bool| push_button(c, look, b, label, true, on);
+    let plain = |c: &mut Canvas, look: &mut Look, b: Rect, label: &str| push_button(c, look, b, label, false, true);
     match s.page {
         0 => {
             icon(c, look, "install", r.x + 22, r.y + 20, EMERALD);
@@ -2300,15 +2298,12 @@ fn draw_setup(c: &mut Canvas, look: &mut Look, r: Rect, s: &Setup) {
             for (b, k) in &ctl {
                 match k {
                     Ctl::Disk(i) => {
+                        // a choice, as a form's buttons of class `choice`: the one chosen is emerald water
                         let on = s.chosen == Some(*i);
-                        if on {
-                            capsule(c, look, *b, 0.8);
-                        } else {
-                            c.round(*b, 10.0, |_, _, d| if d > -1.2 { rgba(150, 255, 200, 50) } else { rgba(52, 211, 153, 14) });
-                        }
-                        icon(c, look, "disk-16", b.x + 12, b.y + 9, if on { EMERALD } else { DIM });
-                        let t = fit(look, &s.disks[*i].1, 14.0, false, (b.w - 50) as f32);
-                        text(c, look, &t, 14.0, b.x + 38, b.y + 22, TEXT, on);
+                        drop_at(c, look, *b, on, true);
+                        icon(c, look, "disk-16", b.x + 14, b.y + (b.h - 16) / 2, if on { TEXT } else { DIM });
+                        let t = fit(look, &s.disks[*i].1, 13.5, false, (b.w - 54) as f32);
+                        text(c, look, &t, 13.5, b.x + 40, b.y + (b.h as f32 / 2.0 + 13.5 * 0.42).round() as i32, TEXT, false);
                     }
                     Ctl::Agree => {
                         let bx = Rect::new(b.x + 4, b.y + 7, 16, 16);
@@ -2374,7 +2369,7 @@ fn draw_setup(c: &mut Canvas, look: &mut Look, r: Rect, s: &Setup) {
                             c.fill(Rect::new(end as i32 + 2, b.y + 8, 2, 19), rgba(52, 211, 153, 255));
                         }
                     }
-                    Ctl::Back => button(c, look, *b, "ย้อนกลับ", true),
+                    Ctl::Back => plain(c, look, *b, "ย้อนกลับ"),
                     Ctl::Start => button(c, look, *b, "ติดตั้ง", s.person_problem().is_none()),
                     _ => {}
                 }
@@ -2417,7 +2412,7 @@ fn draw_setup(c: &mut Canvas, look: &mut Look, r: Rect, s: &Setup) {
             text(c, look, "ถ้าตั้งใจติดตั้งใหม่ทับของเดิม กด ติดตั้งใหม่ทับ (ข้อมูลบนดิสก์จะหายหมด)", 13.0, r.x + 28, r.y + 148, (251, 205, 120), false);
             for (b, k) in &ctl {
                 match k {
-                    Ctl::Reinstall => button(c, look, *b, "ติดตั้งใหม่ทับ", true),
+                    Ctl::Reinstall => plain(c, look, *b, "ติดตั้งใหม่ทับ"),
                     _ => button(c, look, *b, "เริ่มเครื่องใหม่", true),
                 }
             }
@@ -2725,13 +2720,10 @@ fn draw_settings(c: &mut Canvas, look: &mut Look, r: Rect, s: &Settings) {
             Set::Windows(true) => ("ไหลเข้า dock", s.genie),
             Set::Screen(w, h) => (["1280×800", "1600×900", "1920×1080"][SCREEN_SIZES.iter().position(|z| *z == (w, h)).unwrap_or(0)], s.now == (w, h)),
         };
-        if on {
-            capsule(c, look, b, 0.85);
-        } else {
-            c.round(b, b.h as f32 / 2.0, |_, _, d| if d > -1.2 { rgba(150, 255, 200, 60) } else { rgba(52, 211, 153, 14) });
-        }
-        let lw = look.width(label, 14.0, on) as i32;
-        text(c, look, label, 14.0, b.x + (b.w - lw) / 2, b.y + 22, if on { TEXT } else { DIM }, on);
+        // a choice, as a form's buttons of class `choice`: the one chosen is emerald water
+        drop_at(c, look, b, on, true);
+        let lw = look.width(label, 13.5, false) as i32;
+        text(c, look, label, 13.5, b.x + (b.w - lw) / 2, b.y + (b.h as f32 / 2.0 + 13.5 * 0.42).round() as i32, if on { TEXT } else { DIM }, false);
     }
 }
 
@@ -4163,5 +4155,37 @@ mod tests {
         assert_eq!(Settings::parse(&s.to_text()).scale, Some(150));
         assert_eq!(Settings::parse("scale = 175").scale, Some(175));
         assert_eq!(Settings::parse("scale = 160").scale, None, "only the sizes offered");
+    }
+
+    /// One button everywhere (the owner, 2026-12-06: "เปลี่ยน ทั้ง project ให้เป้นปุ่มเดียวกัน"): a
+    /// button drawn by hand on a Desktop screen (the installer's ถัดไป) and a Studio form's button of
+    /// class `primary`, on the same background, are the same pixels; one that cannot be pressed
+    /// yet is the form's plain button.
+    #[test]
+    fn a_hand_made_button_is_a_form_s_button() {
+        use phai_surface::{Control, Form, Kind, Live};
+        let (w, h) = (200usize, 60usize);
+        let r = Rect::new(20, 12, 144, 34);
+        let ground: Vec<u32> = (0..w * h).map(|i| rgba(10, (30 + (i % w) / 4) as u8, 20, 255)).collect();
+        let form_button = |class: &'static str| {
+            let ctl = [Control { kind: Kind::Button, id: "go", text: "", bounds: [20, 12, 144, 34], anchor: 3, class, image: "", font_size: 0, bold: false, on_click: "" }];
+            let form = Form { name: "T", title: "", size: [w as i32, h as i32], controls: &ctl };
+            let mut c = Canvas::new(w, h);
+            c.px.copy_from_slice(&ground);
+            let mut look = crate::look(w, h);
+            phai_surface::draw(&mut Surface { c: &mut c, look: &mut look }, &form, to_surface(Rect::new(0, 0, w as i32, h as i32)), &Live::default(), None);
+            c.px
+        };
+        let hand = |primary: bool, on: bool| {
+            let mut c = Canvas::new(w, h);
+            c.px.copy_from_slice(&ground);
+            let mut look = crate::look(w, h);
+            push_button(&mut c, &mut look, r, "", primary, on);
+            c.px
+        };
+        assert!(hand(true, true) == form_button("primary"), "ถัดไป is a primary button");
+        assert!(hand(false, true) == form_button(""), "ย้อนกลับ is a plain button");
+        assert!(hand(true, false) == form_button(""), "a button not ready is plain water");
+        assert!(hand(true, true) != hand(false, true), "and the two differ");
     }
 }
