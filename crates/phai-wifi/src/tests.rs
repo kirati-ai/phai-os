@@ -85,3 +85,49 @@ fn words_for_people() {
     assert_eq!(error_words(&remote("org.freedesktop.DBus.Error.ServiceUnknown")), "ตัวจัดการ Wi-Fi (iwd) ไม่ได้ทำงาน");
     assert_eq!(error_words(&Error::Io("no answer in time".into())), "เราเตอร์ไม่ตอบ ลองใหม่อีกครั้ง");
 }
+
+/// The watcher: phai-dhcp on interfaces without it; iwd again after 3 looks without an interface
+/// the kernel has (iwd 3.12's lost radio), not more than once in 30 s, three times at most.
+#[test]
+fn the_watcher() {
+    use crate::{Act, Watch};
+    let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+    let sys = s(&["wlan0", "wlan1"]);
+    let mut w = Watch::default();
+    // a new interface with no phai-dhcp: started; iwd has both: nothing more
+    assert_eq!(w.look(&sys, Some(&sys), |i| i == "wlan0", 0), vec![Act::Dhcp("wlan1".into())]);
+    // iwd lost wlan0: two looks wait, the third restarts it
+    let only1 = s(&["wlan1"]);
+    assert_eq!(w.look(&sys, Some(&only1), |_| true, 2), vec![]);
+    assert_eq!(w.look(&sys, Some(&only1), |_| true, 4), vec![]);
+    assert_eq!(w.look(&sys, Some(&only1), |_| true, 6), vec![Act::RestartIwd]);
+    // still lost: not again before 30 s have passed
+    for t in [8, 10, 12, 14, 34] {
+        assert_eq!(w.look(&sys, Some(&only1), |_| true, t), vec![], "{t}");
+    }
+    assert_eq!(w.look(&sys, Some(&only1), |_| true, 40), vec![Act::RestartIwd]);
+    // the third restart is the last for interfaces iwd will not take
+    for t in [80, 82, 84, 86] {
+        w.look(&sys, Some(&only1), |_| true, t);
+    }
+    let mut more = 0;
+    for t in (88..400).step_by(2) {
+        more += w.look(&sys, Some(&only1), |_| true, t).len();
+    }
+    assert_eq!(more, 0, "three restarts at most");
+    // iwd has them all again: the tries start over
+    assert_eq!(w.look(&sys, Some(&sys), |_| true, 402), vec![]);
+    for t in [404, 406] {
+        w.look(&sys, Some(&only1), |_| true, t);
+    }
+    assert_eq!(w.look(&sys, Some(&only1), |_| true, 408), vec![Act::RestartIwd]);
+    // iwd not on the bus (died) with Wi-Fi there: started again after the same wait
+    let mut d = Watch::default();
+    assert_eq!(d.look(&sys, None, |_| true, 0), vec![]);
+    assert_eq!(d.look(&sys, None, |_| true, 2), vec![]);
+    assert_eq!(d.look(&sys, None, |_| true, 4), vec![Act::RestartIwd]);
+    // no Wi-Fi at all: nothing, iwd there or not
+    assert_eq!(Watch::default().look(&[], Some(&[]), |_| false, 0), vec![]);
+    let mut n = Watch::default();
+    assert!((0..20).all(|t| n.look(&[], None, |_| false, t * 2).is_empty()));
+}

@@ -211,6 +211,71 @@ pub fn wireless_ifaces() -> Vec<String> {
     v
 }
 
+/// What `phai-wifi watch` does about the Wi-Fi interfaces it sees.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Act {
+    /// Phai's DHCP client on an interface that has none running (one plugged in after boot).
+    Dhcp(String),
+    /// iwd again: it lost an interface the kernel has.
+    RestartIwd,
+}
+
+/// The watcher's memory between looks (one look every 2 s).
+#[derive(Debug, Default)]
+pub struct Watch {
+    /// How many looks in a row each interface was missing from iwd.
+    missing: Vec<(String, u32)>,
+    /// When iwd was last restarted (seconds) and how many times for the same missing interfaces.
+    restarted: Option<u64>,
+    tries: u32,
+}
+
+/// Looks in a row an interface may be missing from iwd before iwd is restarted (6 s: iwd sets a
+/// new radio up in well under a second when it does).
+pub const MISSING_LOOKS: u32 = 3;
+/// The least time between two restarts of iwd, and how many it gets for the same interfaces
+/// before the watcher leaves them (an interface iwd will never take must not restart it for ever).
+pub const RESTART_GAP_S: u64 = 30;
+pub const RESTART_TRIES: u32 = 3;
+
+impl Watch {
+    /// One look. `sys`: the kernel's Wi-Fi interfaces (`wireless_ifaces`); `iwd`: iwd's devices'
+    /// interfaces, None when iwd is not on the bus (died: it has none then); `dhcp_running`
+    /// whether phai-dhcp runs on an interface; `now` in seconds.
+    ///
+    /// iwd (3.12) can lose a radio that comes while it runs: the kernel tells of the radio before
+    /// its interface, iwd finds "No default interface for wiphy N" and sets up only P2P (seen 3
+    /// times in 6 in QEMU with mac80211_hwsim, iwd -d, 2026-12-06). Started again, it takes it.
+    pub fn look(&mut self, sys: &[String], iwd: Option<&[String]>, dhcp_running: impl Fn(&str) -> bool, now: u64) -> Vec<Act> {
+        let mut acts: Vec<Act> = sys.iter().filter(|i| !dhcp_running(i)).map(|i| Act::Dhcp(i.clone())).collect();
+        // iwd gone from the bus (stopped or died) has no interfaces: with Wi-Fi there, it is
+        // started again the same way, after the same wait (at boot iwd comes in well under 6 s)
+        let iwd = iwd.unwrap_or(&[]);
+        let lost: Vec<&String> = sys.iter().filter(|i| !iwd.contains(i)).collect();
+        if lost.is_empty() {
+            self.missing.clear();
+            self.tries = 0;
+            return acts;
+        }
+        self.missing.retain(|(i, _)| lost.contains(&i));
+        for i in &lost {
+            match self.missing.iter_mut().find(|(m, _)| m == *i) {
+                Some((_, n)) => *n += 1,
+                None => self.missing.push(((*i).clone(), 1)),
+            }
+        }
+        let long = self.missing.iter().any(|(_, n)| *n >= MISSING_LOOKS);
+        let gap = self.restarted.is_none_or(|t| now.saturating_sub(t) >= RESTART_GAP_S);
+        if long && gap && self.tries < RESTART_TRIES {
+            acts.push(Act::RestartIwd);
+            self.restarted = Some(now);
+            self.tries += 1;
+            self.missing.clear();
+        }
+        acts
+    }
+}
+
 #[cfg(unix)]
 mod iwd;
 #[cfg(unix)]

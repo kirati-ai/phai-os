@@ -9,6 +9,8 @@
 //!   phai-wifi leave         leave the network
 //!   phai-wifi forget NAME   forget a network's password
 //!   phai-wifi on | off      the device on or off
+//!   phai-wifi watch         the phai-wifi service: phai-dhcp on every Wi-Fi interface, one
+//!                           plugged in later too; iwd started again when it lost one (lib's Watch)
 
 use std::process::ExitCode;
 
@@ -28,9 +30,67 @@ fn run(_: &[String]) -> Result<(), String> {
     Err("phai-wifi runs on Linux".into())
 }
 
+/// `phai-wifi watch`: runs until stopped (supervise-daemon), one look every 2 s.
+#[cfg(unix)]
+fn watch() -> Result<(), String> {
+    use phai_wifi::{wireless_ifaces, Act, Watch, Wifi};
+    let started = std::time::Instant::now();
+    let mut w = Watch::default();
+    let mut bus: Option<Wifi> = None;
+    let running = |i: &str| {
+        std::fs::read_to_string(format!("/run/phai-dhcp.{i}.pid")).ok().and_then(|p| p.trim().parse::<u32>().ok()).is_some_and(|p| std::path::Path::new(&format!("/proc/{p}")).exists())
+    };
+    loop {
+        let sys = wireless_ifaces();
+        if bus.is_none() {
+            bus = Wifi::open().ok();
+        }
+        let iwd: Option<Vec<String>> = match bus.as_mut().map(|b| b.look()) {
+            Some(Ok((st, _))) => Some(st.into_iter().map(|s| s.iface).collect()),
+            // the bus or iwd gone: open again next time
+            _ => {
+                bus = None;
+                None
+            }
+        };
+        for a in w.look(&sys, iwd.as_deref(), running, started.elapsed().as_secs()) {
+            match a {
+                Act::Dhcp(i) => {
+                    println!("phai-wifi: phai-dhcp on {i}");
+                    // in the background: it waits for the link, and the network may come later
+                    let _ = std::process::Command::new("/usr/local/bin/phai-dhcp").args(["start", &i]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn();
+                }
+                Act::RestartIwd => {
+                    let has = iwd.as_deref().unwrap_or_default();
+                    let lost: Vec<&String> = sys.iter().filter(|i| !has.contains(i)).collect();
+                    println!("phai-wifi: iwd {} {lost:?}; starting iwd again", if iwd.is_some() { "lost" } else { "is not running, with" });
+                    let _ = std::process::Command::new("/usr/local/bin/phai-rc").args(["run", "/etc/init.d/iwd", "restart"]).stdout(std::process::Stdio::null()).status();
+                    bus = None;
+                }
+            }
+        }
+        // the children phai-dhcp start leaves behind are reaped (it forks its own daemon)
+        while reap() {}
+        std::thread::sleep(std::time::Duration::from_secs(2));
+    }
+}
+
+#[cfg(unix)]
+fn reap() -> bool {
+    extern "C" {
+        fn waitpid(pid: i32, status: *mut i32, options: i32) -> i32;
+    }
+    let mut st = 0;
+    // SAFETY: waitpid(2) on any child, WNOHANG (1); `st` is a valid int.
+    unsafe { waitpid(-1, &mut st, 1) > 0 }
+}
+
 #[cfg(unix)]
 fn run(args: &[String]) -> Result<(), String> {
     use phai_wifi::{Net, Station, Wifi};
+    if args.first().map(String::as_str) == Some("watch") {
+        return watch();
+    }
     let mut w = Wifi::open().map_err(|e| e.to_string())?;
     let (st, nets) = w.look().map_err(|e| e.to_string())?;
     let first = || st.first().cloned().ok_or_else(|| "no Wi-Fi device".to_string());
@@ -84,7 +144,7 @@ fn run(args: &[String]) -> Result<(), String> {
         Some("leave") => w.leave(&first()?).map_err(|e| e.to_string())?,
         Some("forget") => w.forget(&find(args.get(1).ok_or("forget NAME")?)?).map_err(|e| e.to_string())?,
         Some(on @ ("on" | "off")) => w.power(&first()?, on == "on").map_err(|e| e.to_string())?,
-        Some(x) => return Err(format!("{x}? usage: phai-wifi status | list | scan | join NAME | leave | forget NAME | on | off")),
+        Some(x) => return Err(format!("{x}? usage: phai-wifi status | list | scan | join NAME | leave | forget NAME | on | off | watch")),
     }
     Ok(())
 }
