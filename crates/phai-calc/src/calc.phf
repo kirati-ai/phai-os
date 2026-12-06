@@ -1,186 +1,386 @@
 # เครื่องคิดเลข (phai-calc): a form for Phai OS, designed in Phai Studio; Studio writes calc_ui.rs.
+# The advanced calculator (the owner, 2026-12-06: "ทำเป็น advance calculator"): the sum as typed above,
+# the answer under it; องศา/เรเดียน and the memory; seven keys across, the scientific ones at the left
+# in quiet glass; the last answers in a narrow list at the right.
 format = 1
 
 [form]
 name = "Calc"
 title = "เครื่องคิดเลข"
-size = [320, 458]
+size = [580, 340]
 platform = "phai"
 
 [[control]]
 kind = "label"
 id = "expr"
 class = "dim right"
-bounds = [16, 14, 288, 26]
-anchor = "left top right"
+bounds = [16, 6, 400, 22]
 
 [[control]]
 kind = "label"
 id = "display"
 text = "0"
 class = "right"
-font_size = 30
+font_size = 26
 bold = true
-bounds = [16, 42, 288, 60]
-anchor = "left top right"
+bounds = [16, 28, 400, 46]
+
+[[control]]
+kind = "combo"
+id = "angle"
+class = "segmented"
+items = ["องศา", "เรเดียน"]
+on_change = "angle"
+bounds = [16, 84, 150, 26]
+
+[[control]]
+kind = "button"
+id = "mc"
+text = "MC"
+class = "quiet"
+font_size = 12
+bounds = [216, 84, 44, 26]
+on_click = "memory"
+
+[[control]]
+kind = "button"
+id = "mr"
+text = "MR"
+class = "quiet"
+font_size = 12
+bounds = [266, 84, 44, 26]
+on_click = "memory"
+
+[[control]]
+kind = "button"
+id = "mplus"
+text = "M+"
+class = "quiet"
+font_size = 12
+bounds = [316, 84, 44, 26]
+on_click = "memory"
+
+[[control]]
+kind = "button"
+id = "mminus"
+text = "M−"
+class = "quiet"
+font_size = 12
+bounds = [366, 84, 44, 26]
+on_click = "memory"
+
+[[control]]
+kind = "button"
+id = "sin"
+text = "sin"
+class = "quiet"
+font_size = 12
+bounds = [16, 122, 52, 30]
+on_click = "func"
+
+[[control]]
+kind = "button"
+id = "cos"
+text = "cos"
+class = "quiet"
+font_size = 12
+bounds = [74, 122, 52, 30]
+on_click = "func"
+
+[[control]]
+kind = "button"
+id = "tan"
+text = "tan"
+class = "quiet"
+font_size = 12
+bounds = [132, 122, 52, 30]
+on_click = "func"
 
 [[control]]
 kind = "button"
 id = "clear"
 text = "C"
-font_size = 16
-bounds = [16, 120, 66, 58]
+font_size = 14
+bounds = [198, 122, 52, 30]
 on_click = "clear"
 
 [[control]]
 kind = "button"
 id = "back"
 image = "back"
-font_size = 16
-bounds = [90, 120, 66, 58]
+font_size = 14
+bounds = [256, 122, 52, 30]
 on_click = "back"
 
 [[control]]
 kind = "button"
 id = "percent"
 text = "%"
-font_size = 16
-bounds = [164, 120, 66, 58]
-on_click = "percent"
+font_size = 14
+bounds = [314, 122, 52, 30]
+on_click = "after"
 
 [[control]]
 kind = "button"
 id = "divide"
 text = "÷"
-font_size = 16
-bounds = [238, 120, 66, 58]
+font_size = 14
+bounds = [372, 122, 52, 30]
 on_click = "op"
+
+[[control]]
+kind = "button"
+id = "ln"
+text = "ln"
+class = "quiet"
+font_size = 12
+bounds = [16, 162, 52, 30]
+on_click = "func"
+
+[[control]]
+kind = "button"
+id = "log"
+text = "log"
+class = "quiet"
+font_size = 12
+bounds = [74, 162, 52, 30]
+on_click = "func"
+
+[[control]]
+kind = "button"
+id = "sqrt"
+text = "√"
+class = "quiet"
+font_size = 12
+bounds = [132, 162, 52, 30]
+on_click = "func"
 
 [[control]]
 kind = "button"
 id = "d7"
 text = "7"
-font_size = 16
-bounds = [16, 186, 66, 58]
+font_size = 14
+bounds = [198, 162, 52, 30]
 on_click = "digit"
 
 [[control]]
 kind = "button"
 id = "d8"
 text = "8"
-font_size = 16
-bounds = [90, 186, 66, 58]
+font_size = 14
+bounds = [256, 162, 52, 30]
 on_click = "digit"
 
 [[control]]
 kind = "button"
 id = "d9"
 text = "9"
-font_size = 16
-bounds = [164, 186, 66, 58]
+font_size = 14
+bounds = [314, 162, 52, 30]
 on_click = "digit"
 
 [[control]]
 kind = "button"
 id = "times"
 text = "×"
-font_size = 16
-bounds = [238, 186, 66, 58]
+font_size = 14
+bounds = [372, 162, 52, 30]
 on_click = "op"
+
+[[control]]
+kind = "button"
+id = "square"
+text = "x²"
+class = "quiet"
+font_size = 12
+bounds = [16, 202, 52, 30]
+on_click = "after"
+
+[[control]]
+kind = "button"
+id = "power"
+text = "xⁿ"
+class = "quiet"
+font_size = 12
+bounds = [74, 202, 52, 30]
+on_click = "op"
+
+[[control]]
+kind = "button"
+id = "recip"
+text = "1/x"
+class = "quiet"
+font_size = 12
+bounds = [132, 202, 52, 30]
+on_click = "recip"
 
 [[control]]
 kind = "button"
 id = "d4"
 text = "4"
-font_size = 16
-bounds = [16, 252, 66, 58]
+font_size = 14
+bounds = [198, 202, 52, 30]
 on_click = "digit"
 
 [[control]]
 kind = "button"
 id = "d5"
 text = "5"
-font_size = 16
-bounds = [90, 252, 66, 58]
+font_size = 14
+bounds = [256, 202, 52, 30]
 on_click = "digit"
 
 [[control]]
 kind = "button"
 id = "d6"
 text = "6"
-font_size = 16
-bounds = [164, 252, 66, 58]
+font_size = 14
+bounds = [314, 202, 52, 30]
 on_click = "digit"
 
 [[control]]
 kind = "button"
 id = "minus"
 text = "−"
-font_size = 16
-bounds = [238, 252, 66, 58]
+font_size = 14
+bounds = [372, 202, 52, 30]
 on_click = "op"
+
+[[control]]
+kind = "button"
+id = "open"
+text = "("
+class = "quiet"
+font_size = 12
+bounds = [16, 242, 52, 30]
+on_click = "bracket"
+
+[[control]]
+kind = "button"
+id = "close"
+text = ")"
+class = "quiet"
+font_size = 12
+bounds = [74, 242, 52, 30]
+on_click = "bracket"
+
+[[control]]
+kind = "button"
+id = "fact"
+text = "n!"
+class = "quiet"
+font_size = 12
+bounds = [132, 242, 52, 30]
+on_click = "after"
 
 [[control]]
 kind = "button"
 id = "d1"
 text = "1"
-font_size = 16
-bounds = [16, 318, 66, 58]
+font_size = 14
+bounds = [198, 242, 52, 30]
 on_click = "digit"
 
 [[control]]
 kind = "button"
 id = "d2"
 text = "2"
-font_size = 16
-bounds = [90, 318, 66, 58]
+font_size = 14
+bounds = [256, 242, 52, 30]
 on_click = "digit"
 
 [[control]]
 kind = "button"
 id = "d3"
 text = "3"
-font_size = 16
-bounds = [164, 318, 66, 58]
+font_size = 14
+bounds = [314, 242, 52, 30]
 on_click = "digit"
 
 [[control]]
 kind = "button"
 id = "plus"
 text = "+"
-font_size = 16
-bounds = [238, 318, 66, 58]
+font_size = 14
+bounds = [372, 242, 52, 30]
 on_click = "op"
+
+[[control]]
+kind = "button"
+id = "pi"
+text = "π"
+class = "quiet"
+font_size = 12
+bounds = [16, 282, 52, 30]
+on_click = "constant"
+
+[[control]]
+kind = "button"
+id = "e"
+text = "e"
+class = "quiet"
+font_size = 12
+bounds = [74, 282, 52, 30]
+on_click = "constant"
+
+[[control]]
+kind = "button"
+id = "ans"
+text = "Ans"
+class = "quiet"
+font_size = 12
+bounds = [132, 282, 52, 30]
+on_click = "constant"
 
 [[control]]
 kind = "button"
 id = "negate"
 text = "±"
-font_size = 16
-bounds = [16, 384, 66, 58]
+font_size = 14
+bounds = [198, 282, 52, 30]
 on_click = "negate"
 
 [[control]]
 kind = "button"
 id = "d0"
 text = "0"
-font_size = 16
-bounds = [90, 384, 66, 58]
+font_size = 14
+bounds = [256, 282, 52, 30]
 on_click = "digit"
 
 [[control]]
 kind = "button"
 id = "point"
 text = "."
-font_size = 16
-bounds = [164, 384, 66, 58]
-on_click = "point"
+font_size = 14
+bounds = [314, 282, 52, 30]
+on_click = "digit"
 
 [[control]]
 kind = "button"
 id = "equals"
 text = "="
 class = "primary"
-font_size = 16
-bounds = [238, 384, 66, 58]
+font_size = 14
+bounds = [372, 282, 52, 30]
 on_click = "equals"
+
+[[control]]
+kind = "panel"
+id = "rule"
+class = "line"
+bounds = [440, 12, 1, 316]
+
+[[control]]
+kind = "label"
+id = "history_title"
+text = "ที่คิดไว้"
+class = "dim"
+bounds = [446, 8, 126, 20]
+
+[[control]]
+kind = "list"
+id = "history"
+text = "ยังไม่ได้คิด"
+class = "compact"
+bounds = [446, 32, 126, 300]

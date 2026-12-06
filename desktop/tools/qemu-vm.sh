@@ -36,6 +36,9 @@ case "$mode" in
 	live) [ -f "$iso" ] || { echo "qemu-vm: no CD $iso" >&2; exit 1; } ;;
 	usb)
 		[ -f "$iso" ] || { echo "qemu-vm: no ISO $iso" >&2; exit 1; }
+		# a live stick needs no saved boot entries, and old ones hung edk2 on TianoCore's logo
+		# twice (2026-12-06): fresh variables each time
+		rm -f "$desktop/out/qemu-uefi-vars.fd"
 		QEMU_UEFI=1
 		;;
 	disk) [ -f "$disk" ] || { echo "qemu-vm: no disk yet: qemu-vm.sh install CD.iso" >&2; exit 1; } ;;

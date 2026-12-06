@@ -21,7 +21,7 @@ pub fn eval(s: &str, ans: f64, angle: Angle) -> Result<f64, &'static str> {
     if chars.is_empty() {
         return Ok(0.0);
     }
-    let mut p = Parser { s: chars, i: 0, ans, angle };
+    let mut p = Parser { s: chars, i: 0, ans, angle, depth: 0 };
     let v = p.sum()?;
     // brackets left open close at the end; anything else left over is a mistake
     while p.peek() == Some(')') {
@@ -45,9 +45,24 @@ struct Parser {
     i: usize,
     ans: f64,
     angle: Angle,
+    /// How deep the brackets, signs and functions are now: each one is a step down the stack.
+    depth: u32,
 }
 
+/// The most brackets, signs and functions inside one another: a pasted sum of thousands of `(`
+/// would otherwise use up the stack (a thread on musl has 128 KiB).
+pub const DEEPEST: u32 = 64;
+
 impl Parser {
+    /// One level deeper, or a Thai error past [`DEEPEST`].
+    fn down(&mut self) -> Result<(), &'static str> {
+        self.depth += 1;
+        if self.depth > DEEPEST {
+            return Err("ซ้อนกันเกินไป");
+        }
+        Ok(())
+    }
+
     fn peek(&self) -> Option<char> {
         self.s.get(self.i).copied()
     }
@@ -68,11 +83,11 @@ impl Parser {
             match self.peek() {
                 Some('+') => {
                     self.i += 1;
-                    v += self.product()?;
+                    v = plus(v, self.product()?);
                 }
                 Some('-') | Some(MINUS) => {
                     self.i += 1;
-                    v -= self.product()?;
+                    v = plus(v, -self.product()?);
                 }
                 _ => return Ok(v),
             }
@@ -104,6 +119,13 @@ impl Parser {
 
     /// A sign before: −2² is −4, as written.
     fn unary(&mut self) -> Result<f64, &'static str> {
+        self.down()?;
+        let v = self.signed();
+        self.depth -= 1;
+        v
+    }
+
+    fn signed(&mut self) -> Result<f64, &'static str> {
         match self.peek() {
             Some('-') | Some(MINUS) => {
                 self.i += 1;
@@ -203,7 +225,7 @@ impl Parser {
                     _ => v.log10(),
                 };
                 // sin 30° is 0.5, not 0.49999999999999994
-                return Ok(tidy(r));
+                return Ok(if r.abs() < 1e-15 { 0.0 } else { tidy(r) });
             }
         }
         if c == 'e' {
@@ -215,14 +237,116 @@ impl Parser {
 
     /// What a function takes: a bracket's sum, or the number right after it (√16).
     fn postfix_arg(&mut self) -> Result<f64, &'static str> {
-        self.postfix()
+        self.down()?;
+        let v = self.postfix();
+        self.depth -= 1;
+        v
     }
 }
 
-/// Rounds away the last bits a sine leaves (12 significant digits are shown).
+/// A number as people read it: up to 12 significant digits, no trailing zeros, commas between
+/// thousands, the minus sign `−`; past 10^15 or under 10^−6, as `1.5×10^15`.
+pub fn show(v: f64) -> String {
+    let s = plain(v);
+    // group the whole part of the leading number only (`1,250.5`, `1.5×10^15` as it is)
+    let (sign, rest) = s.strip_prefix(MINUS).map(|r| ("−", r)).unwrap_or(("", s.as_str()));
+    if rest.contains('×') {
+        return s;
+    }
+    format!("{sign}{}", group(rest))
+}
+
+/// A number as a sum can take it, no commas: `1250.5`, `−3`, `1.5×10^15`.
+pub fn plain(v: f64) -> String {
+    if !v.is_finite() {
+        return "ใหญ่เกินไป".into();
+    }
+    let a = v.abs();
+    if a == 0.0 {
+        return "0".into();
+    }
+    let s = if !(1e-6..1e15).contains(&a) {
+        let e = format!("{v:.11e}");
+        let (m, x) = e.split_once('e').unwrap_or((&e, "0"));
+        let m = if m.contains('.') { m.trim_end_matches('0').trim_end_matches('.') } else { m };
+        format!("{m}×10^{x}")
+    } else {
+        let digits = 12 - (a.max(1.0).log10().floor() as i32 + 1);
+        let s = format!("{:.*}", digits.clamp(0, 11) as usize, v);
+        let s = if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_string() } else { s };
+        // −0.000000000001 rounds to "-0"
+        if s == "-0" {
+            "0".to_string()
+        } else {
+            s
+        }
+    };
+    s.replace('-', "−")
+}
+
+/// Commas between thousands of a number's whole part (`1250.75` → `1,250.75`).
+pub fn group(s: &str) -> String {
+    let (whole, frac) = s.split_once('.').map(|(a, b)| (a, Some(b))).unwrap_or((s, None));
+    if !whole.chars().all(|c| c.is_ascii_digit()) {
+        return s.to_string();
+    }
+    let n = whole.len();
+    let mut out = String::with_capacity(n + n / 3 + frac.map_or(0, |f| f.len() + 1));
+    for (i, ch) in whole.chars().enumerate() {
+        if i > 0 && (n - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    if let Some(f) = frac {
+        out.push('.');
+        out.push_str(f);
+    }
+    out
+}
+
+/// Rounds away the last bits a sum or a sine leaves (87.50000000000001, 0.49999999999999994):
+/// 15 significant digits are kept, 12 are shown.
 fn tidy(v: f64) -> f64 {
-    let r = (v * 1e12).round() / 1e12;
-    if (r - v).abs() < 1e-13 {
+    if v == 0.0 || !v.is_finite() {
+        return v;
+    }
+    // 15 significant digits, however large or small the number (2.5×10^−20 stays)
+    let e = 14 - v.abs().log10().floor() as i32;
+    if !(-300..=300).contains(&e) {
+        return v;
+    }
+    let m = 10f64.powi(e);
+    let r = (v * m).round() / m;
+    if r.is_finite() {
+        r
+    } else {
+        v
+    }
+}
+
+/// a + b to 15 significant digits of the larger of them, as a calculator keeps its numbers: what
+/// is left when two nearly equal numbers cancel is their last bits, not a value (0.3 − 0.1 − 0.2
+/// is 0, not 2.8×10^−17; 1 − 0.9999999999999 is 10^−13, not 1.00031×10^−13).
+fn plus(a: f64, b: f64) -> f64 {
+    let v = a + b;
+    let big = a.abs().max(b.abs());
+    if v == 0.0 || big == 0.0 || !v.is_finite() {
+        return v;
+    }
+    let e = big.log10().floor() as i32 - 14;
+    if !(-300..=300).contains(&e) {
+        return v;
+    }
+    // dividing by a power of ten held exactly is the nearer answer
+    let r = if e < 0 {
+        let m = 10f64.powi(-e);
+        (v * m).round() / m
+    } else {
+        let q = 10f64.powi(e);
+        (v / q).round() * q
+    };
+    if r.is_finite() {
         r
     } else {
         v
@@ -255,6 +379,12 @@ mod tests {
         assert_eq!(d("7−10"), -3.0);
         assert_eq!(d("1,250×7%"), 87.5);
         assert_eq!(d("2(3+4"), 14.0, "a number before a bracket multiplies; an open bracket closes at the end");
+        assert_eq!(d("0.3−0.1−0.2"), 0.0, "what cancels is 0");
+        assert_eq!(d("0.1+0.2"), 0.3);
+        assert!((d("1−0.9999999999999") - 1e-13).abs() < 1e-25, "a small true difference stays");
+        assert_eq!(d("sin(180)"), 0.0);
+        assert_eq!(d("cos(90)"), 0.0);
+        assert_eq!(eval("sin(π)", 0.0, Angle::Radians), Ok(0.0));
     }
 
     #[test]
@@ -269,7 +399,7 @@ mod tests {
         assert_eq!(d("3²"), 9.0);
         assert_eq!(d("1÷8"), 0.125);
         assert!((d("π×3²") - 28.274_333_882_308_138).abs() < 1e-12);
-        assert_eq!(d("2π"), 2.0 * std::f64::consts::PI);
+        assert!((d("2π") - 2.0 * std::f64::consts::PI).abs() < 1e-13, "15 digits kept");
         assert_eq!(eval("Ans×2", 21.0, Angle::Degrees), Ok(42.0));
     }
 
@@ -282,5 +412,38 @@ mod tests {
         assert_eq!(eval("2.5!", 0.0, Angle::Degrees), Err("คิดไม่ได้"));
         assert_eq!(eval("2×", 0.0, Angle::Degrees), Err("พิมพ์ไม่ครบ"));
         assert_eq!(eval("", 0.0, Angle::Degrees), Ok(0.0));
+    }
+
+    #[test]
+    fn numbers_as_people_read_them() {
+        assert_eq!(show(1234567000.0), "1,234,567,000");
+        assert_eq!(show(0.1 + 0.2), "0.3");
+        assert_eq!(show(-1250.5), "−1,250.5");
+        assert_eq!(show(-1e-13), "−1×10^−13");
+        assert_eq!(show(1.5e20), "1.5×10^20");
+        assert_eq!(show(2.0f64.powi(-30)), "9.31322574615×10^−10");
+        assert_eq!(show(0.0), "0");
+        assert_eq!(show(-0.0), "0");
+        assert_eq!(plain(-1250.5), "−1250.5");
+        assert_eq!(group("1250.000001"), "1,250.000001");
+        // what is shown reads back as the same number
+        for v in [1.5e20, -2.5e-20, 87.5, -3.0, 1e15, 999999999999999.0, 1e-6, 123456.789012] {
+            let back = eval(&plain(v), 0.0, Angle::Degrees).unwrap();
+            assert!(((back - v) / v).abs() < 1e-9, "{v} shown as {} read back as {back}", plain(v));
+        }
+    }
+
+    #[test]
+    fn deep_sums_are_refused_not_crashed() {
+        // what if a sum of thousands of brackets, signs or roots is pasted
+        for one in ["(", "−", "√", "sin(", "2^"] {
+            let s = one.repeat(10_000) + "2";
+            assert_eq!(eval(&s, 0.0, Angle::Degrees), Err("ซ้อนกันเกินไป"), "{one}");
+        }
+        let ok = "(".repeat(60) + "2" + &")".repeat(60);
+        assert_eq!(eval(&ok, 0.0, Angle::Degrees), Ok(2.0));
+        // long but flat sums are fine
+        let flat = ["1"; 5000].join("+");
+        assert_eq!(eval(&flat, 0.0, Angle::Degrees), Ok(5000.0));
     }
 }
