@@ -628,6 +628,28 @@ impl Canvas {
         }
     }
 
+    /// Frosted glass with no rim and no sheen: what is below seen through frost, darkened by `dark`,
+    /// one even shade (a menu hanging from the menu bar and its place on the bar as one sheet, its
+    /// edges drawn as the bar's line; the owner, 2026-12-06: "มันเหมือนกันตรงไหน?").
+    pub fn frost(&mut self, r: Rect, frosted: &[u32], dark: f32) {
+        let c = self.visible(r);
+        let w = self.w;
+        let dk = (dark.clamp(0.0, 1.0) * 256.0) as u32;
+        let dark_rgb = [0x06u32, 0x14, 0x0E];
+        for y in c.y..c.bottom() {
+            for x in c.x..c.right() {
+                let i = y as usize * w + x as usize;
+                let (p, f) = (self.px[i], frosted[i]);
+                let mut col = 0xFF00_0000u32;
+                for (k, sh) in [16u32, 8, 0].into_iter().enumerate() {
+                    let below = (((p >> sh) & 0xFF) * 40 + ((f >> sh) & 0xFF) * 216) >> 8;
+                    col |= ((below * (256 - dk) + dark_rgb[k] * dk) >> 8) << sh;
+                }
+                self.px[i] = col;
+            }
+        }
+    }
+
     /// An alpha mask (icon) in `color` with its top left at the logical point (x, y), at its own
     /// (physical) size.
     pub fn mask(&mut self, alpha: &[u8], mw: usize, mh: usize, x: i32, y: i32, color: (u8, u8, u8)) {

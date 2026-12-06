@@ -3353,15 +3353,18 @@ pub mod look2 {
         // see-through, as the menu bar is: frosted glass (the owner: "over ก้โปร่งแสงด้วย")
         // the menu bar's own glass and its own line (the owner: "เส้นขอบ เหมือน เส้นขอบเมนูด้านบน")
         let edge = EDGE;
-        c.glass(Rect::new(start.x, 0, start.w, menubar_h()), 0.0, &look.frosted, 0.5, 0.0);
+        // the bamboo's place and the menu: one sheet of the same frost, no line between them
+        c.frost(Rect::new(start.x, 0, start.w, menubar_h()), &look.frosted, 0.55);
         icon(c, look, "mark-18", start.x + 6, (menubar_h() - 18) / 2, EMERALD);
         text(c, look, "ไผ่", 13.0, start.x + 28, mb_base(), TEXT, false);
         c.shadow(p, 0.0, 22.0, 10, 0.6);
-        c.glass(p, 0.0, &look.frosted, 0.5, 0.0);
-        c.fill(Rect::new(p.x, p.bottom() - 1, p.w, 1), edge);
+        c.frost(p, &look.frosted, 0.55);
+        // its outline, all in the bar's line: around the bamboo's place and down around the menu
         c.fill(Rect::new(p.x, 0, 1, p.bottom()), edge);
-        c.fill(Rect::new(p.right() - 1, menubar_h(), 1, p.h), edge);
-        c.fill(Rect::new(start.right(), 0, 1, menubar_h()), edge);
+        c.fill(Rect::new(start.right() - 1, 0, 1, menubar_h()), edge);
+        c.fill(Rect::new(start.right() - 1, menubar_h() - 1, p.right() - start.right() + 1, 1), edge);
+        c.fill(Rect::new(p.right() - 1, menubar_h() - 1, 1, p.h + 1), edge);
+        c.fill(Rect::new(p.x, p.bottom() - 1, p.w, 1), edge);
         let mut y = p.y + 4;
         for r in rows.iter() {
             match r {
