@@ -37,6 +37,13 @@ trap cleanup EXIT
 cp -R "$PHAI_SRC"/overlay/. "$tmp"/
 find "$tmp" -type d -exec chmod 0755 {} +
 find "$tmp" -type f -exec chmod 0644 {} +
+# rc-service, rc-update, rc-status are phai-rc's (first in PATH), so they ask phai-init, which
+# runs the services; Alpine's own stay in /sbin and /bin for the way back (phai-rc hands over to
+# them when phai-init is not PID 1)
+mkdir -p "$tmp"/usr/local/sbin
+for n in rc-service rc-update rc-status; do
+	ln -s ../bin/phai-rc "$tmp"/usr/local/sbin/$n
+done
 chmod 0755 "$tmp"/usr/local/bin/* "$tmp"/etc/init.d/phai-display "$tmp"/etc/init.d/phai-ntp "$tmp"/etc/init.d/phai-wifi "$tmp"/usr/libexec/ifupdown-ng/phai-dhcp
 chown -R root:root "$tmp"
 

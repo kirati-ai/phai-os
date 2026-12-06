@@ -229,6 +229,18 @@ pub fn parse_checkpath(args: &[String]) -> Result<CheckPath, String> {
     Ok(c)
 }
 
+/// Alpine's own OpenRC program for a name phai-rc answers to (links in /usr/local/sbin, first in
+/// PATH): used when phai-init is not PID 1 (the way back, OpenRC booted), where Phai's answers
+/// would ask a phai-init that is not there.
+pub fn openrc_own(name: &str) -> Option<&'static str> {
+    match name {
+        "rc-service" => Some("/sbin/rc-service"),
+        "rc-update" => Some("/sbin/rc-update"),
+        "rc-status" => Some("/bin/rc-status"),
+        _ => None,
+    }
+}
+
 /// A signal name or number (`TERM`, `SIGTERM`, `15`) for retry schedules.
 pub fn signal(s: &str) -> Option<i32> {
     let s = s.trim_start_matches("SIG");

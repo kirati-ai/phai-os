@@ -50,6 +50,14 @@ fn checkpath_arguments() {
     assert!(parse_checkpath(&a(&["-dZ", "/x"])).is_err());
 }
 
+/// rc-service, rc-update and rc-status fall back to Alpine's own programs, where OpenRC puts them.
+#[test]
+fn openrc_own_programs() {
+    use crate::openrc_own;
+    assert_eq!((openrc_own("rc-service"), openrc_own("rc-update"), openrc_own("rc-status")), (Some("/sbin/rc-service"), Some("/sbin/rc-update"), Some("/bin/rc-status")));
+    assert_eq!((openrc_own("phai-rc"), openrc_own("checkpath"), openrc_own("openrc-run")), (None, None, None));
+}
+
 #[test]
 fn retry_schedules() {
     assert_eq!(retry_schedule("TERM/5"), vec![(15, 5)]);

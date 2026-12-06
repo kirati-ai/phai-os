@@ -15,6 +15,17 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
     let me = args.first().map(|a| a.rsplit('/').next().unwrap_or(a).to_string()).unwrap_or_default();
     let rest: Vec<String> = args.iter().skip(1).cloned().collect();
+    // as rc-service, rc-update, rc-status (links in /usr/local/sbin): Phai's only under phai-init
+    #[cfg(target_os = "linux")]
+    if let Some(own) = phai_rc::openrc_own(&me) {
+        let under_phai = std::fs::read_to_string("/proc/1/comm").is_ok_and(|c| c.trim() == "phai-init");
+        if !under_phai {
+            use std::os::unix::process::CommandExt;
+            let e = std::process::Command::new(own).args(&rest).exec();
+            eprintln!("{me}: {own}: {e}");
+            return ExitCode::FAILURE;
+        }
+    }
     let r: Result<i32, String> = match me.as_str() {
         "rc-service" => linux::rc_service(&rest),
         "rc-update" => linux::rc_update(&rest),
