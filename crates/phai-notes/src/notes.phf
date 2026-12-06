@@ -1,4 +1,6 @@
 # สมุดจด (phai-notes): a form for Phai OS, designed in Phai Studio; Studio writes notes_ui.rs.
+# Its menu bar as Notepad's (the owner, 2026-12-06: "note จะต้องมี เมนูไฟล์ เหมือน notepad"); a row
+# under the page says where the caret is, how long the page is and whether it is saved.
 format = 1
 
 [form]
@@ -7,32 +9,52 @@ title = "สมุดจด"
 size = [640, 480]
 platform = "phai"
 
-[[control]]
-kind = "button"
-id = "new_page"
-text = "หน้าใหม่"
-image = "add"
-bounds = [12, 12, 124, 38]
-on_click = "new_page"
+[[menu]]
+label = "file"
+items = [
+  { id = "new_page", label = "หน้าใหม่", key = "Ctrl+N", glyph = "add" },
+  { id = "new_window", label = "หน้าต่างใหม่", key = "Ctrl+Shift+N", glyph = "window" },
+  { separator = true },
+  { id = "save", label = "บันทึก", key = "Ctrl+S", glyph = "ok" },
+  { separator = true },
+  { id = "close", label = "ปิดหน้าต่าง", key = "Ctrl+W" },
+]
+
+[[menu]]
+label = "edit"
+items = [
+  { id = "select_all", label = "เลือกทั้งหมด", key = "Ctrl+A" },
+  { id = "date_time", label = "วันที่และเวลา", key = "F5", glyph = "clock" },
+]
+
+[[menu]]
+label = "view"
+items = [
+  { id = "status_bar", label = "แถบสถานะ" },
+]
 
 [[control]]
-kind = "button"
-id = "save"
-text = "บันทึก"
-image = "ok"
-bounds = [144, 12, 112, 38]
-on_click = "save"
-
-[[control]]
-kind = "label"
-id = "status"
-class = "dim right"
-bounds = [264, 18, 364, 28]
+kind = "panel"
+id = "menubar"
+class = "menubar"
+text = """
+file | ไฟล์
+edit | แก้ไข
+view | มุมมอง
+"""
+bounds = [0, 0, 640, 32]
 anchor = "left top right"
 
 [[control]]
 kind = "textarea"
 id = "page"
 text = "พิมพ์ที่นี่ บันทึกให้เองทุกครั้งที่หยุดพิมพ์"
-bounds = [12, 60, 616, 408]
+bounds = [8, 38, 624, 408]
 anchor = "all"
+
+[[control]]
+kind = "label"
+id = "status"
+class = "dim"
+bounds = [14, 452, 612, 24]
+anchor = "left bottom right"

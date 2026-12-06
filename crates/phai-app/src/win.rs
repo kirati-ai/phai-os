@@ -917,7 +917,7 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
                     // the form first (Tab, the clipboard, the text box, list or document with the
                     // keyboard), then the program
                     let took = with_painter(&mut canvas, &mut look, sc, |s| form_key(prog, s, area, k, Some((&clipboard_text, &set_clipboard_text))));
-                    if !took {
+                    if !took && !menu_shortcut(prog, k) {
                         prog.key(k);
                     }
                     dirty = true;

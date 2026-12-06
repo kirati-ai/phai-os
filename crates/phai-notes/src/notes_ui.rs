@@ -12,29 +12,81 @@ pub static FORM: Form = Form {
     title: "สมุดจด",
     size: [640, 480],
     controls: &[
-        Control { kind: Kind::Button, id: "new_page", text: "หน้าใหม่", bounds: [12, 12, 124, 38], anchor: 3, class: "", image: "add", font_size: 0, bold: false, on_click: "new_page" },
-        Control { kind: Kind::Button, id: "save", text: "บันทึก", bounds: [144, 12, 112, 38], anchor: 3, class: "", image: "ok", font_size: 0, bold: false, on_click: "save" },
-        Control { kind: Kind::Label, id: "status", text: "", bounds: [264, 18, 364, 28], anchor: 7, class: "dim right", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Text, id: "page", text: "พิมพ์ที่นี่ บันทึกให้เองทุกครั้งที่หยุดพิมพ์", bounds: [12, 60, 616, 408], anchor: 15, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Panel, id: "menubar", text: "file | ไฟล์\nedit | แก้ไข\nview | มุมมอง\n", bounds: [0, 0, 640, 32], anchor: 7, class: "menubar", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Text, id: "page", text: "พิมพ์ที่นี่ บันทึกให้เองทุกครั้งที่หยุดพิมพ์", bounds: [8, 38, 624, 408], anchor: 15, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "status", text: "", bounds: [14, 452, 612, 24], anchor: 13, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
     ],
 };
+
+/// The controls' words in English, by id: `live.english = Some(ENGLISH)` shows the form in English.
+pub static ENGLISH: &[(&str, &str)] = &[
+];
+
+/// A menu by its name (`file` for `menu_file`), for a menu bar's titles (a panel of class `menubar`).
+pub fn menu_named(name: &str, english: bool) -> Option<Vec<phai_surface::MenuItem>> {
+    let _ = english;
+    match name {
+        "file" => Some(menu_file_for(english)),
+        "edit" => Some(menu_edit_for(english)),
+        "view" => Some(menu_view_for(english)),
+        _ => None,
+    }
+}
+
+/// The menu "file" as designed.
+pub fn menu_file() -> Vec<phai_surface::MenuItem> {
+    menu_file_for(false)
+}
+
+/// The menu "file", its words in English when `english` (each item's label_en; none: its Thai).
+pub fn menu_file_for(english: bool) -> Vec<phai_surface::MenuItem> {
+    use phai_surface::MenuItem;
+    let _ = english;
+    vec![
+        MenuItem::new("new_page", "หน้าใหม่").icon("add").keys("Ctrl+N"),
+        MenuItem::new("new_window", "หน้าต่างใหม่").icon("window").keys("Ctrl+Shift+N"),
+        MenuItem::line(),
+        MenuItem::new("save", "บันทึก").icon("ok").keys("Ctrl+S"),
+        MenuItem::line(),
+        MenuItem::new("close", "ปิดหน้าต่าง").icon("").keys("Ctrl+W"),
+    ]
+}
+
+/// The menu "edit" as designed.
+pub fn menu_edit() -> Vec<phai_surface::MenuItem> {
+    menu_edit_for(false)
+}
+
+/// The menu "edit", its words in English when `english` (each item's label_en; none: its Thai).
+pub fn menu_edit_for(english: bool) -> Vec<phai_surface::MenuItem> {
+    use phai_surface::MenuItem;
+    let _ = english;
+    vec![
+        MenuItem::new("select_all", "เลือกทั้งหมด").icon("").keys("Ctrl+A"),
+        MenuItem::new("date_time", "วันที่และเวลา").icon("clock").keys("F5"),
+    ]
+}
+
+/// The menu "view" as designed.
+pub fn menu_view() -> Vec<phai_surface::MenuItem> {
+    menu_view_for(false)
+}
+
+/// The menu "view", its words in English when `english` (each item's label_en; none: its Thai).
+pub fn menu_view_for(english: bool) -> Vec<phai_surface::MenuItem> {
+    use phai_surface::MenuItem;
+    let _ = english;
+    vec![
+        MenuItem::new("status_bar", "แถบสถานะ").icon("").keys(""),
+    ]
+}
 
 /// What its controls do: the method each click calls, given the control clicked (as WinForms'
 /// sender: buttons may share a method). Each does nothing until the program says.
 pub trait NotesEvents {
-    fn new_page(&mut self, sender: &Control) {
-        let _ = sender;
-    }
-    fn save(&mut self, sender: &Control) {
-        let _ = sender;
-    }
 }
 
 /// Calls the method of the control clicked (from `FORM.hit`).
 pub fn clicked<E: NotesEvents + ?Sized>(events: &mut E, c: &Control) {
-    match c.on_click {
-        "new_page" => events.new_page(c),
-        "save" => events.save(c),
-        _ => {}
-    }
+    let _ = (events, c);
 }

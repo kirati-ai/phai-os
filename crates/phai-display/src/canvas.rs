@@ -569,6 +569,98 @@ impl Canvas {
         (out, w, h)
     }
 
+    /// A drop of water on the screen (as a phone's clear glass): what is below seen through it, not
+    /// blurred, bent toward the middle near its rim as a lens bends it and a little enlarged, `tint`
+    /// laid over it by `tint_a` (0..1), a bright thin rim where the light comes from (upper left)
+    /// and a fainter one opposite.
+    pub fn water(&mut self, r: Rect, radius: f32, tint: (u8, u8, u8), tint_a: f32) {
+        let sc = self.scale;
+        let rr = self.phys(r);
+        let rad = (radius * sc).min(rr.w as f32 / 2.0).min(rr.h as f32 / 2.0);
+        let area = self.visible_px(rr);
+        if area.is_empty() {
+            return;
+        }
+        // what is below, before the drop is drawn, to bend from
+        let band = (rr.h as f32 / 2.0).min(16.0 * sc).max(1.0);
+        let from = self.visible_px(rr.grow(band.ceil() as i32 + 2));
+        let (fw, fh) = (from.w as usize, from.h as usize);
+        let mut below = vec![0u32; fw * fh];
+        for y in 0..fh {
+            let row = (from.y as usize + y) * self.w + from.x as usize;
+            below[y * fw..y * fw + fw].copy_from_slice(&self.px[row..row + fw]);
+        }
+        let get = |x: f32, y: f32| -> (f32, f32, f32) {
+            let x = (x - from.x as f32 - 0.5).clamp(0.0, fw as f32 - 1.001);
+            let y = (y - from.y as f32 - 0.5).clamp(0.0, fh as f32 - 1.001);
+            let (x0, y0) = (x as usize, y as usize);
+            let (ax, ay) = (x - x0 as f32, y - y0 as f32);
+            let ch = |p: u32, s: u32| ((p >> s) & 0xFF) as f32;
+            let px = |xx: usize, yy: usize| below[yy * fw + xx];
+            let (a, b, c, d) = (px(x0, y0), px(x0 + 1, y0), px(x0, y0 + 1), px(x0 + 1, y0 + 1));
+            let m = |s: u32| {
+                let top = ch(a, s) + (ch(b, s) - ch(a, s)) * ax;
+                let bot = ch(c, s) + (ch(d, s) - ch(c, s)) * ax;
+                top + (bot - top) * ay
+            };
+            (m(16), m(8), m(0))
+        };
+        let (cx, cy) = (rr.x as f32 + rr.w as f32 / 2.0, rr.y as f32 + rr.h as f32 / 2.0);
+        let (lx, ly) = (-0.55f32, -0.83f32);
+        let mut out = Vec::with_capacity((area.w * area.h) as usize);
+        for y in area.y..area.bottom() {
+            for x in area.x..area.right() {
+                let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+                let d = round_rect_distance(&rr, rad, px, py);
+                let cov = (0.5 - d).clamp(0.0, 1.0);
+                if cov <= 0.0 {
+                    out.push(None);
+                    continue;
+                }
+                // the rim's outward direction
+                let gx = round_rect_distance(&rr, rad, px + 0.5, py) - round_rect_distance(&rr, rad, px - 0.5, py);
+                let gy = round_rect_distance(&rr, rad, px, py + 0.5) - round_rect_distance(&rr, rad, px, py - 0.5);
+                let gl = (gx * gx + gy * gy).sqrt().max(1e-4);
+                let (nx, ny) = (gx / gl, gy / gl);
+                // 0 at the rim, 1 a band's width in
+                let t = (-d / band).clamp(0.0, 1.0);
+                let bend = band * 0.7 * (1.0 - t) * (1.0 - t);
+                let (sx, sy) = (cx + (px - nx * bend - cx) * 0.93, cy + (py - ny * bend - cy) * 0.93);
+                let (mut r0, mut g0, mut b0) = get(sx, sy);
+                // a little lighter than what is below, then the tint
+                r0 += (255.0 - r0) * 0.06;
+                g0 += (255.0 - g0) * 0.06;
+                b0 += (255.0 - b0) * 0.06;
+                r0 += (tint.0 as f32 - r0) * tint_a;
+                g0 += (tint.1 as f32 - g0) * tint_a;
+                b0 += (tint.2 as f32 - b0) * tint_a;
+                // the light on the rim: a thin bright line where it faces the light, fainter opposite,
+                // and a soft glow just inside
+                let facing = nx * lx + ny * ly;
+                let rim = (1.0 - (-d) / (1.4 * sc)).clamp(0.0, 1.0);
+                let glow = (1.0 - (-d) / (5.0 * sc)).clamp(0.0, 1.0);
+                let lit = rim * (0.18 + 0.72 * facing.max(0.0) + 0.38 * (-facing).max(0.0))
+                    + glow * glow * 0.12 * facing.max(0.0);
+                let lit = lit.clamp(0.0, 1.0);
+                r0 += (255.0 - r0) * lit;
+                g0 += (255.0 - g0) * lit;
+                b0 += (255.0 - b0) * lit;
+                let col = 0xff00_0000 | (r0.clamp(0.0, 255.0) as u32) << 16 | (g0.clamp(0.0, 255.0) as u32) << 8 | b0.clamp(0.0, 255.0) as u32;
+                out.push(Some(if cov < 1.0 { scale(col, cov) } else { col }));
+            }
+        }
+        let mut k = 0;
+        for y in area.y..area.bottom() {
+            for x in area.x..area.right() {
+                if let Some(col) = out[k] {
+                    let i = y as usize * self.w + x as usize;
+                    self.px[i] = over(self.px[i], col);
+                }
+                k += 1;
+            }
+        }
+    }
+
     /// The water-drop glass: what is below seen through frost (`frosted`, the blurred wallpaper),
     /// darkened toward green-black, lit along the upper rim, `glow` of emerald inside.
     pub fn glass(&mut self, r: Rect, radius: f32, frosted: &[u32], dark: f32, glow: f32) {

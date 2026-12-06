@@ -1933,6 +1933,9 @@ impl phai_surface::Painter for Surface<'_> {
     fn glass(&mut self, r: phai_surface::Rect, radius: f32, dark: f32, glow: f32) {
         self.c.glass(from_surface(r), radius, &self.look.frosted, dark, glow);
     }
+    fn water(&mut self, r: phai_surface::Rect, radius: f32, tint: (u8, u8, u8), tint_a: f32) {
+        self.c.water(from_surface(r), radius, tint, tint_a);
+    }
     fn text(&mut self, s: &str, size: f32, x: i32, baseline: i32, color: (u8, u8, u8), bold: bool) -> f32 {
         text(self.c, self.look, s, size, x, baseline, color, bold)
     }
@@ -3481,6 +3484,205 @@ pub mod look2 {
                 }
             }
         }
+    }
+
+    /// Draft (the owner, 2026-12-06: "ทุกหน้าต่าง จะต้องมี max/min/close และ ปุ่ม ต้องทำใหม่ ให้สวยกว่านี้
+    /// และทันสมัยกว่านี้ และ note จะต้องมี เมนูไฟล์ เหมือน notepad"): a program's window with its three
+    /// buttons drawn as signs on the right (close lit red under the pointer), สมุดจด with a menu row
+    /// and ไฟล์ open, and a small window of the newer buttons and boxes (ค้นหาและแทนที่).
+    pub fn windows(c: &mut Canvas, look: &mut Look) {
+        let th = title_h();
+        // a window: frost, the bar's line as its rim, the title, the three buttons
+        let window = |c: &mut Canvas, look: &mut Look, f: Rect, title: &str, buttons: usize, lit: Option<usize>| {
+            c.shadow(f, FRAME_R, 26.0, 10, 0.6);
+            c.frost_round(f, FRAME_R, &look.frosted, 0.5);
+            c.round(f, FRAME_R, |_, _, d| if d > -1.0 { EDGE } else { 0 });
+            icon(c, look, "mark-18", f.x + 10, f.y + (th - 18) / 2, EMERALD);
+            text(c, look, title, 13.0, f.x + 34, f.y + th * 2 / 3, TEXT, true);
+            // the three lights as they are (the owner: "max/min/close ที่เป็นของเดิม"); close the
+            // far right, a small window only that one; `lit`: the pointer on them, signs shown
+            let content = Rect::new(f.x, f.y + title_h(), f.w, f.h - title_h());
+            let colors = [(255, 95, 87), (40, 200, 120), (254, 188, 46)];
+            for k in 0..buttons as i32 {
+                let b = button(content, k);
+                let col = colors[k as usize];
+                let (cx, cy) = (b.x as f32 + b.w as f32 / 2.0, b.y as f32 + b.h as f32 / 2.0);
+                c.round(b, b.w as f32 / 2.0, |x, y, _| {
+                    let l = 1.0 - (((x as f32 - cx).powi(2) + (y as f32 - cy + 2.5).powi(2)).sqrt() / 7.0).min(1.0);
+                    let add = (l * 60.0) as u16;
+                    rgba((col.0 as u16 + add).min(255) as u8, (col.1 as u16 + add).min(255) as u8, (col.2 as u16 + add).min(255) as u8, 240)
+                });
+                if lit.is_some() {
+                    let m = 0x70_000000u32 | 0x0C_1810;
+                    match k {
+                        0 => {
+                            for d in -2..=2 {
+                                c.fill(Rect::new(b.x + 5 + d, b.y + 5 + d, 2, 2), m);
+                                c.fill(Rect::new(b.x + 5 + d, b.y + 5 - d, 2, 2), m);
+                            }
+                        }
+                        1 => {
+                            c.fill(Rect::new(b.x + 3, b.y + 5, 6, 2), m);
+                            c.fill(Rect::new(b.x + 5, b.y + 3, 2, 6), m);
+                        }
+                        _ => c.fill(Rect::new(b.x + 3, b.y + 5, 6, 2), m),
+                    }
+                }
+            }
+        };
+        // keys as small caps, right-aligned at `right`
+        let caps = |c: &mut Canvas, look: &mut Look, keys: &str, right: i32, base: i32| {
+            let mut x = right;
+            for k in keys.split(' ').rev() {
+                let w = look.width(k, 11.0, false) as i32 + 10;
+                x -= w;
+                let cap = Rect::new(x, base - 14, w, 18);
+                c.round(cap, 4.0, |_, _, d| if d > -1.0 { rgba(150, 255, 200, 50) } else { rgba(255, 255, 255, 14) });
+                text(c, look, k, 11.0, x + 5, base - 1, DIM, false);
+                x -= 4;
+            }
+        };
+
+        // สมุดจด
+        let f = Rect::new(70, 70, 700, 470);
+        window(c, look, f, "สมุดจด.txt – สมุดจด", 3, Some(2));
+        // the menu row, as Notepad's
+        let my = f.y + th;
+        let mut x = f.x + 8;
+        let mut file_item = Rect::default();
+        for (k, m) in ["ไฟล์", "แก้ไข", "รูปแบบ", "มุมมอง"].iter().enumerate() {
+            let w = look.width(m, 13.0, false) as i32 + 20;
+            let r = Rect::new(x, my + 2, w, 26);
+            if k == 0 {
+                c.round(r, 6.0, |_, _, _| rgba(52, 211, 153, 70));
+                file_item = r;
+            }
+            text(c, look, m, 13.0, x + 10, my + 20, TEXT, false);
+            x += w + 2;
+        }
+        // the page: edge to edge under the menu row, a quiet line between
+        let page = Rect::new(f.x + 1, my + 31, f.w - 2, f.h - th - 31 - 28);
+        c.fill(Rect::new(f.x + 1, my + 30, f.w - 2, 1), EDGE);
+        c.fill(page, rgba(8, 20, 14, 235));
+        let lines = ["บันทึกประชุม วันจันทร์ที่ 7 ธันวาคม", "", "– ย้ายเครื่องในห้องบัญชีมาใช้ไผ่ทั้งหมด", "– ทดลองโน้ตบุ๊กก่อน แล้วค่อยลงเครื่องอื่น", "– ภาษาไทย: สระ วรรณยุกต์ น้ำ ที่ ปั่น ญุ่ง ถูกที่"];
+        for (n, l) in lines.iter().enumerate() {
+            text(c, look, l, 14.0, page.x + 16, page.y + 28 + n as i32 * 24, TEXT, false);
+        }
+        c.fill(Rect::new(page.x + 16 + look.width(lines[4], 14.0, false) as i32 + 1, page.y + 12 + 4 * 24, 2, 20), rgba(52, 211, 153, 255));
+        // the status row
+        let sy = f.bottom() - 28;
+        c.fill(Rect::new(f.x + 1, sy, f.w - 2, 1), EDGE);
+        let status = "บรรทัด 5, ตัวที่ 36   ·   182 ตัวอักษร   ·   100%   ·   UTF-8";
+        text(c, look, status, 12.0, f.x + 14, sy + 19, DIM, false);
+        // ไฟล์ open: square, hanging from its word, the bar's frost and line (as the Phai menu)
+        let rows: [Option<(&str, &str)>; 10] = [
+            Some(("หน้าใหม่", "Ctrl N")),
+            Some(("หน้าต่างใหม่", "Ctrl Shift N")),
+            Some(("เปิด…", "Ctrl O")),
+            Some(("บันทึก", "Ctrl S")),
+            Some(("บันทึกเป็น…", "Ctrl Shift S")),
+            None,
+            Some(("ตั้งค่าหน้ากระดาษ…", "")),
+            Some(("พิมพ์…", "Ctrl P")),
+            None,
+            Some(("ปิดหน้าต่าง", "Ctrl W")),
+        ];
+        let mh: i32 = rows.iter().map(|r| if r.is_some() { 32 } else { 9 }).sum::<i32>() + 8;
+        let m = Rect::new(file_item.x, file_item.bottom() + 2, 290, mh);
+        c.shadow(m, 0.0, 22.0, 10, 0.6);
+        c.frost(m, &look.frosted, 0.9);
+        c.fill(Rect::new(m.x, m.y, m.w, 1), EDGE);
+        c.fill(Rect::new(m.x, m.bottom() - 1, m.w, 1), EDGE);
+        c.fill(Rect::new(m.x, m.y, 1, m.h), EDGE);
+        c.fill(Rect::new(m.right() - 1, m.y, 1, m.h), EDGE);
+        let mut y = m.y + 4;
+        for (n, r) in rows.iter().enumerate() {
+            match r {
+                None => {
+                    c.fill(Rect::new(m.x + 12, y + 4, m.w - 24, 1), EDGE);
+                    y += 9;
+                }
+                Some((words, keys)) => {
+                    let row = Rect::new(m.x + 1, y, m.w - 2, 32);
+                    let lit = n == 3;
+                    if lit {
+                        c.fill(row, rgba(52, 211, 153, 80));
+                    }
+                    text(c, look, words, 13.0, row.x + 16, row.y + 21, if lit { (255, 255, 255) } else { TEXT }, false);
+                    if !keys.is_empty() {
+                        caps(c, look, keys, row.right() - 10, row.y + 22);
+                    }
+                    y += 32;
+                }
+            }
+        }
+
+        // ค้นหาและแทนที่: the newer buttons and boxes; a small window: its close button only
+        let d = Rect::new(820, 150, 400, 214);
+        window(c, look, d, "ค้นหาและแทนที่", 1, None);
+        let field = |c: &mut Canvas, look: &mut Look, r: Rect, words: &str, focus: bool| {
+            c.round(r, 8.0, |_, _, dd| {
+                if focus && dd > -2.0 {
+                    rgba(52, 211, 153, 255)
+                } else if dd > -1.0 {
+                    rgba(150, 255, 200, 46)
+                } else {
+                    rgba(0, 0, 0, 90)
+                }
+            });
+            text(c, look, words, 13.0, r.x + 12, r.y + 21, TEXT, false);
+            if focus {
+                c.fill(Rect::new(r.x + 12 + look.width(words, 13.0, false) as i32 + 1, r.y + 8, 1, 16), rgba(52, 211, 153, 255));
+            }
+        };
+        text(c, look, "ค้นหา", 13.0, d.x + 20, d.y + th + 34, DIM, false);
+        field(c, look, Rect::new(d.x + 92, d.y + th + 14, d.w - 112, 32), "ห้องบัญชี", true);
+        text(c, look, "แทนที่ด้วย", 13.0, d.x + 20, d.y + th + 76, DIM, false);
+        field(c, look, Rect::new(d.x + 92, d.y + th + 56, d.w - 112, 32), "ฝ่ายบัญชี", false);
+        // a tick box, then the buttons: the main one emerald, the others glass with a hairline
+        let tb = Rect::new(d.x + 92, d.y + th + 102, 18, 18);
+        c.round(tb, 5.0, |_, _, _| rgba(16, 185, 129, 255));
+        icon(c, look, "ok-16", tb.x + 1, tb.y + 1, (255, 255, 255));
+        text(c, look, "ตรงตัวพิมพ์เล็กใหญ่", 13.0, tb.right() + 8, tb.y + 14, TEXT, false);
+        // a button: a drop of water (as a phone's clear glass): what is below seen through it, bent
+        // at its rim, lit along its top; the main one with a little emerald in the water
+        let btn = |c: &mut Canvas, look: &mut Look, r: Rect, words: &str, kind: u8| {
+            let rad = r.h as f32 / 2.0;
+            if kind != 3 {
+                c.shadow(r, rad, 6.0, 2, 0.22);
+            }
+            match kind {
+                0 => c.water(r, rad, (16, 185, 129), 0.42),
+                1 => c.water(r, rad, (255, 255, 255), 0.04),
+                2 => c.water(r, rad, (255, 255, 255), 0.12),
+                _ => c.round(r, rad, |_, _, dd| if dd > -1.0 { rgba(255, 255, 255, 30) } else { 0 }),
+            }
+            let colour = match kind {
+                0 => (255, 255, 255),
+                3 => (110, 140, 122),
+                _ => TEXT,
+            };
+            let w = look.width(words, 12.5, false) as i32;
+            text(c, look, words, 12.5, r.x + (r.w - w) / 2, r.y + r.h / 2 + 5, colour, false);
+        };
+        let by = d.bottom() - 44;
+        btn(c, look, Rect::new(d.right() - 20 - 300, by, 96, 26), "ค้นหาถัดไป", 0);
+        btn(c, look, Rect::new(d.right() - 20 - 196, by, 76, 26), "แทนที่", 2);
+        btn(c, look, Rect::new(d.right() - 20 - 112, by, 112, 26), "แทนที่ทั้งหมด", 1);
+
+        // under it: the buttons as they are kept in every form (Studio's button, newer)
+        let k = Rect::new(820, 384, 400, 100);
+        c.frost_round(k, 12.0, &look.frosted, 0.5);
+        c.round(k, 12.0, |_, _, dd| if dd > -1.0 { EDGE } else { 0 });
+        text(c, look, "ปุ่มแบบใหม่ทุกฟอร์ม: หลัก · ธรรมดา · ชี้อยู่ · ใช้ไม่ได้", 12.0, k.x + 16, k.y + 24, DIM, false);
+        btn(c, look, Rect::new(k.x + 16, k.y + 48, 72, 26), "ตกลง", 0);
+        btn(c, look, Rect::new(k.x + 96, k.y + 48, 72, 26), "ยกเลิก", 1);
+        btn(c, look, Rect::new(k.x + 176, k.y + 48, 72, 26), "ชี้อยู่", 2);
+        btn(c, look, Rect::new(k.x + 256, k.y + 48, 80, 26), "ใช้ไม่ได้", 3);
+        // and on the bamboo itself, to see the water bend what is below
+        btn(c, look, Rect::new(k.x + 16, k.bottom() + 24, 96, 30), "ตกลง", 0);
+        btn(c, look, Rect::new(k.x + 124, k.bottom() + 24, 96, 30), "ยกเลิก", 1);
+        btn(c, look, Rect::new(k.x + 232, k.bottom() + 24, 96, 30), "ชี้อยู่", 2);
     }
 }
 

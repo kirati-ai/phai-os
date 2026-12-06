@@ -244,6 +244,15 @@ fn main() {
         scene.hover = None;
         scene.live = false;
     }
+    // `look2-windows`: the draft's windows alone on the desktop
+    if a.iter().any(|v| v == "look2-windows") {
+        scene.windows = vec![];
+        scene.tasks = vec![];
+        scene.toast = None;
+        scene.hover = None;
+        scene.live = false;
+        scene.pointer = (735, 82);
+    }
     // `maxed`: a maximized window, the whole width down to the dock's top
     if a.iter().any(|v| v == "maxed") {
         let m = phai_display::shell::maximized(lw, lh);
@@ -342,6 +351,9 @@ fn main() {
     if a.iter().any(|v| v == "look2-settings") {
         let win = Rect::new((lw - 980) / 2, (lh - 640) / 2 - 10, 980, 640);
         phai_display::shell::look2::settings(&mut c, &mut look, win, (0, 0));
+    }
+    if a.iter().any(|v| v == "look2-windows") {
+        phai_display::shell::look2::windows(&mut c, &mut look);
     }
     if a.iter().any(|v| v == "look2-menu") {
         phai_display::shell::look2::phai_menu(&mut c, &mut look, (120, 100));

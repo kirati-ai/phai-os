@@ -168,6 +168,12 @@ pub trait Program {
     }
     /// A row of the open menu ([`Live::menu`]) was chosen: its id. The menu is closed already.
     fn menu(&mut self, _id: &str) {}
+    /// The form's menu named `name` (`menu_named` of its `_ui.rs`), for a menu bar's titles (a
+    /// panel of class `menubar`: ไฟล์ แก้ไข มุมมอง): a click on a title opens it, and the
+    /// shortcut keys of its rows (Ctrl+S) choose them. None: no such menu.
+    fn menu_named(&self, _name: &str) -> Option<Vec<phai_surface::MenuItem>> {
+        None
+    }
     /// The pointer's shape over what the program draws itself (a web page's link: a hand); `None`
     /// is the default arrow. Text boxes show an I-beam without asking.
     fn cursor(&self, _x: i32, _y: i32) -> Option<Cursor> {
@@ -237,10 +243,53 @@ pub fn form_key(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, k: Key,
     true
 }
 
+/// Opens the menu bar's menu `name` under its title's place `title` (nothing when the program has
+/// no such menu).
+fn open_bar_menu(prog: &mut dyn Program, name: &str, title: Rect) {
+    if let Some(items) = prog.menu_named(name) {
+        prog.live_mut().menu = Some(phai_surface::Menu::from_bar(items, name, title));
+    }
+}
+
+/// How a key is written in a menu's row (`Ctrl+Shift+N`, `F5`), if it is one a row may have.
+pub fn key_words(k: Key) -> Option<String> {
+    match k {
+        Key::Ctrl(c, shift) => Some(format!("Ctrl+{}{}", if shift { "Shift+" } else { "" }, c.to_ascii_uppercase())),
+        Key::F(n) => Some(format!("F{n}")),
+        _ => None,
+    }
+}
+
+/// A key that is a shortcut of a row of the menu bar's menus (Ctrl+S: บันทึก): the program told
+/// that row's id, as if it were chosen. True when it was one.
+pub fn menu_shortcut(prog: &mut dyn Program, k: Key) -> bool {
+    let Some(words) = key_words(k) else { return false };
+    let form = *prog.form();
+    for name in form.bar_menus(prog.live()) {
+        let found = prog.menu_named(&name).and_then(|items| items.into_iter().find(|i| !i.id.is_empty() && i.keys.eq_ignore_ascii_case(&words)));
+        if let Some(item) = found {
+            prog.menu(&item.id);
+            return true;
+        }
+    }
+    false
+}
+
 /// The pointer moved to (x, y): a drag in a document goes on (the program told where), then the
 /// program hears of the move. True when the window should be drawn again.
 pub fn moved(prog: &mut dyn Program, area: Rect, x: i32, y: i32) -> bool {
     let mut dirty = false;
+    // a menu bar's menu open: the pointer on another title opens that one, as a menu bar does
+    let open = prog.live().menu.as_ref().map(|m| m.from.clone()).filter(|f| !f.is_empty());
+    if let Some(open) = open {
+        let form = *prog.form();
+        if let Some((_, _, name, title)) = form.bar_hit(area, prog.live(), x, y) {
+            if name != open {
+                open_bar_menu(prog, &name, title);
+                dirty = true;
+            }
+        }
+    }
     if let Some(id) = DRAGGING.with(|d| d.borrow().clone()) {
         let form = *prog.form();
         if let (Some(r), Some(doc)) = (form.rect(area, &id), prog.live().docs.get(&id)) {
@@ -410,6 +459,17 @@ pub fn press(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, x: i32, y:
         }
         return true;
     }
+    // a menu bar's title: its menu opens under it; again, it closes
+    if down && left {
+        if let Some((_, _, name, title)) = form.bar_hit(area, prog.live(), x, y) {
+            let was = prog.live().menu.as_ref().map(|m| m.from.clone());
+            prog.live_mut().menu = None;
+            if was.as_deref() != Some(name.as_str()) {
+                open_bar_menu(prog, &name, title);
+            }
+            return true;
+        }
+    }
     // an open menu takes the pointer: a row chosen goes to the program, a click outside closes it
     if let Some(m) = prog.live().menu.clone() {
         if down {
@@ -512,7 +572,7 @@ pub fn key(prog: &mut dyn Program, k: Key, clip: Option<String>) {
     let got = clip.clone();
     let get = move || got.clone();
     let set = |_: &str| {};
-    if !form_key(prog, &mut s, area, k, Some((&get, &set))) {
+    if !form_key(prog, &mut s, area, k, Some((&get, &set))) && !menu_shortcut(prog, k) {
         prog.key(k);
     }
 }
@@ -672,6 +732,16 @@ mod run_unix {
         wl.call(xdg, "get_toplevel", vec![Arg::NewId(top)], &[])?;
         wl.call(top, "set_title", vec![Arg::String(Some(title.into()))], &[])?;
         wl.call(top, "set_app_id", vec![Arg::String(Some(app_id.into()))], &[])?;
+        // Phai Desktop draws the window's frame: its title and its three buttons (minimize,
+        // maximize, close) as every window has them (the owner, 2026-12-06: "ทุกหน้าต่าง จะต้องมี
+        // max/min/close"); a frameless program draws its own top row
+        if !prog.frameless() {
+            if let Ok(deco) = bind(&mut wl, "zxdg_decoration_manager_v1", 1) {
+                let td = wl.new_id("zxdg_toplevel_decoration_v1");
+                wl.call(deco, "get_toplevel_decoration", vec![Arg::NewId(td), Arg::Object(top)], &[])?;
+                wl.call(td, "set_mode", vec![Arg::Uint(2)], &[])?;
+            }
+        }
         wl.call(surface, "commit", vec![], &[])?;
 
         let [fw, fh] = prog.form().size;
@@ -768,7 +838,7 @@ mod run_unix {
                             // keyboard), then the program; no system clipboard here yet
                             let area = Rect::new(0, 0, w, h);
                             let mut s = Surface { c: &mut canvas, look: &mut look };
-                            if !form_key(prog, &mut s, area, k, None) {
+                            if !form_key(prog, &mut s, area, k, None) && !menu_shortcut(prog, k) {
                                 prog.key(k);
                             }
                             dirty = true;
@@ -779,6 +849,18 @@ mod run_unix {
                 for fd in e.fds.iter().filter(|_| e.name != "keymap") {
                     phai_wayland::socket::close_fd(*fd);
                 }
+            }
+            // what the program asks of its window (ปิดหน้าต่าง from its menu)
+            while let Some(o) = prog.order() {
+                match o {
+                    Order::Close => {
+                        prog.closing();
+                        return Ok(());
+                    }
+                    Order::Minimize => wl.call(top, "set_minimized", vec![], &[])?,
+                    _ => {}
+                }
+                dirty = true;
             }
             let _ = seat;
             // the springs: what is under the pointer swells, what is not springs back
