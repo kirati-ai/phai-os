@@ -302,8 +302,12 @@ mod desk {
         setup: Setup,
         /// The clipboard: the client that set it, its source, the MIME types.
         selection: Option<(u64, u32, Vec<String>)>,
-        /// Running from the CD.
+        /// Running from the CD or a USB stick.
         live: bool,
+        /// From the CD, trying Phai before installing (desktop/docs/blueprint.md: "เลือก ลองใช้ หรือ
+        /// ติดตั้ง"): the whole desktop shows. Not trying, the installer is alone on the bamboo (the
+        /// owner, 2026-12-03: "ตอนติดตั้ง ไม่ควรจะมี icon อะไรพวกนี้").
+        trying: bool,
         settings: Settings,
         /// The install running: its lines as they come, and the program.
         setup_run: Option<(std::sync::mpsc::Receiver<String>, Child)>,
@@ -672,6 +676,7 @@ mod desk {
             setup: Setup::default(),
             selection: None,
             live: false,
+            trying: false,
             settings: Settings::parse(&std::fs::read_to_string(SETTINGS_FILE).unwrap_or_default()),
             setup_run: None,
             person: None,
@@ -738,6 +743,7 @@ mod desk {
         // from a CD or a USB stick (phai_sys::medium: a stick is /media/sda, 2026-12-06)
         let live = shell::live_cd();
         d.live = live;
+        shell::set_live(live);
         // what did not start at this boot, said on the desktop with a way to the details
         let failed: Vec<String> = std::fs::read_to_string(phai_init::FAILED).unwrap_or_default().lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string).collect();
         if !live && !failed.is_empty() {
@@ -2421,7 +2427,8 @@ mod desk {
 
         fn open_setup(&mut self) {
             if self.setup.page != 1 {
-                self.setup = Setup { disks: disks(), ..Setup::default() };
+                // ลองใช้ก่อน while the desktop is not shown yet (from the CD, not trying)
+                self.setup = Setup { disks: disks(), try_first: self.bare(), ..Setup::default() };
                 if self.setup.disks.len() == 1 {
                     self.setup.chosen = Some(0);
                 }
@@ -2459,6 +2466,12 @@ mod desk {
                     }
                 }
                 Ctl::Back => self.setup.page = 0,
+                Ctl::Try => {
+                    if let Some(i) = self.wins.iter().position(|w| (w.client, w.toplevel) == (ABOUT, SETUP_WIN)) {
+                        self.close(i);
+                    }
+                    self.start_trying();
+                }
                 Ctl::Field(i) => self.setup.field = i,
                 Ctl::Again => self.open_setup(),
                 Ctl::Restart => {
@@ -3178,6 +3191,10 @@ mod desk {
                     self.sudo_close();
                     return;
                 }
+                // the installer closed on the CD: trying Phai, the desktop comes
+                if w.toplevel == SETUP_WIN && self.bare() {
+                    self.start_trying();
+                }
                 let tile = self.dock_tile(i).filter(|_| self.settings.genie);
                 self.ghost(i, tile);
                 self.wins.remove(i);
@@ -3485,9 +3502,22 @@ mod desk {
             true
         }
 
+        /// The installer alone on the screen: from the CD and not trying Phai.
+        fn bare(&self) -> bool {
+            self.live && !self.trying
+        }
+
+        /// Trying Phai from the CD: the installer goes, the desktop comes (ลองใช้ก่อน, or the
+        /// installer closed).
+        fn start_trying(&mut self) {
+            self.trying = true;
+            self.setup.try_first = false;
+            self.full = true;
+        }
+
         fn hit(&self, x: i32, y: i32) -> Hit {
             // installing from the CD: only the windows (the installer) and the language button
-            if self.live {
+            if self.bare() {
                 if shell::menubar(self.w()).lang.contains(x, y) {
                     return Hit::Lang;
                 }
@@ -4318,7 +4348,7 @@ mod desk {
                 return;
             }
             // Alt+Tab (Shift: back): the windows as pictures; letting go of Alt brings the chosen one
-            if value != 0 && code == phai_input::KEY_TAB && self.kb.alt && !self.live && self.login.is_none() {
+            if value != 0 && code == phai_input::KEY_TAB && self.kb.alt && !self.bare() && self.login.is_none() {
                 match self.switcher.as_mut() {
                     Some((cards, chosen)) => {
                         let n = cards.len();
@@ -4342,18 +4372,18 @@ mod desk {
                 }
             }
             // Win+arrows: Snap (left and right halves, up the whole area, down back)
-            if value == 1 && self.kb.meta && !self.live && matches!(code, phai_input::KEY_LEFT | phai_input::KEY_RIGHT | phai_input::KEY_UP | phai_input::KEY_DOWN) {
+            if value == 1 && self.kb.meta && !self.bare() && matches!(code, phai_input::KEY_LEFT | phai_input::KEY_RIGHT | phai_input::KEY_UP | phai_input::KEY_DOWN) {
                 self.snap_key(code);
                 return;
             }
             // Ctrl+Alt+Esc: บังคับปิดโปรแกรม (as the Mac's Force Quit), in the middle of the screen
-            if value == 1 && code == phai_input::KEY_ESC && self.kb.ctrl && self.kb.alt && !self.live {
+            if value == 1 && code == phai_input::KEY_ESC && self.kb.ctrl && self.kb.alt && !self.bare() {
                 let (w, h) = (self.w(), self.h());
                 self.force_quit_list((w / 2 - 120, h / 3));
                 return;
             }
             // Win+I: แผงควบคุม
-            if value == 1 && code == KEY_I && self.kb.meta && !self.live {
+            if value == 1 && code == KEY_I && self.kb.meta && !self.bare() {
                 self.open_settings();
                 return;
             }
@@ -4363,7 +4393,7 @@ mod desk {
                 return;
             }
             // Win+A: การตั้งค่าด่วน, as on Windows
-            if value == 1 && code == KEY_A && self.kb.meta && !self.live {
+            if value == 1 && code == KEY_A && self.kb.meta && !self.bare() {
                 self.quick_toggle();
                 return;
             }
@@ -4384,7 +4414,7 @@ mod desk {
                 self.screenshot();
                 return;
             }
-            if value == 0 && code == phai_input::KEY_LEFTMETA && !self.live && std::mem::take(&mut self.meta_alone) {
+            if value == 0 && code == phai_input::KEY_LEFTMETA && !self.bare() && std::mem::take(&mut self.meta_alone) {
                 self.toggle_menu();
                 self.full = true;
             }
@@ -4550,7 +4580,7 @@ mod desk {
             // they come out of their dock tile (not while installing or on the login page)
             let fresh: Vec<usize> = (0..self.wins.len()).filter(|&i| self.wins[i].appearing && self.wins[i].placed && !self.wins[i].minimized && self.content(&self.wins[i]).is_some()).collect();
             if !fresh.is_empty() {
-                let quiet = self.live || self.login.is_some();
+                let quiet = self.bare() || self.login.is_some();
                 if !quiet {
                     self.full = true;
                     self.draw(false);
@@ -4633,7 +4663,7 @@ mod desk {
             let snap_target = self.snap_hint;
             let snap_menu_win = self.snap_menu.and_then(|k| self.index(k)).and_then(|i| self.content(&self.wins[i])).map(|(r, _)| r);
             let switch_view: Option<(Vec<(&[u32], usize, usize, &str, &str)>, usize)> = self.switcher.as_ref().map(|(cards, chosen)| (cards.iter().map(|(p, t, i, _)| (&p.0[..], p.1, p.2, t.as_str(), *i)).collect(), *chosen));
-            let Desk { canvas, look, painters, clients, wins, focus, menu, toast, kb, about, setup, settings, live, sudo, server, ghosts, cp, .. } = self;
+            let Desk { canvas, look, painters, clients, wins, focus, menu, toast, kb, about, setup, settings, live, trying, sudo, server, ghosts, cp, .. } = self;
             let mut views = Vec::new();
             for &i in &shown {
                 let w = &wins[i];
@@ -4663,7 +4693,7 @@ mod desk {
                 windows: views,
                 tasks,
                 app,
-                live: *live,
+                live: *live && !*trying,
                 icon_px: settings.icon_px,
                 springs: Some(&self.springs),
                 menu: menu.as_ref().map(|(q, s)| (q.as_str(), *s)),

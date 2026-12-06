@@ -96,6 +96,18 @@ pub fn set_server(on: bool) {
     SERVER.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Running from the CD or a USB stick: set once at start (phai-display, from `live_cd`).
+static LIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_live(on: bool) {
+    LIVE.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Running from the CD: the program panel offers the installer (trying Phai, ลองใช้ก่อน).
+pub fn live() -> bool {
+    LIVE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Running as Phai Server's desktop.
 pub fn server() -> bool {
     SERVER.load(std::sync::atomic::Ordering::Relaxed)
@@ -532,9 +544,14 @@ pub fn category(cmd: &str) -> usize {
 }
 
 /// What the panel lists: every program but the ones its bottom row has (lock, log out) and the
-/// installer (on the CD only, which has no panel).
+/// installer, which is there only on the CD (trying Phai: the way back to installing).
 pub fn listed() -> Vec<usize> {
-    (0..apps().len()).filter(|&i| !matches!(apps()[i].cmd, "lock" | "logout" | "setup" | "programs")).collect()
+    listed_for(live())
+}
+
+/// [`listed`], from the CD (`live`) or not.
+pub fn listed_for(live: bool) -> Vec<usize> {
+    (0..apps().len()).filter(|&i| !matches!(apps()[i].cmd, "lock" | "logout" | "programs") && (apps()[i].cmd != "setup" || live)).collect()
 }
 
 /// A cell of the program panel.
@@ -582,7 +599,11 @@ pub fn menu(query: &str, scroll: i32, cat: Option<usize>, w: i32, h: i32) -> Men
     } else {
         heads.push((Rect::new(x0 + 6, y, 200, tx(22)), "ปักหมุด".into()));
         y += tx(26);
-        let pinned: Vec<usize> = (0..dock_apps().min(apps().len())).filter(|i| all.contains(i)).collect();
+        let mut pinned: Vec<usize> = (0..dock_apps().min(apps().len())).filter(|i| all.contains(i)).collect();
+        // trying Phai from the CD: the installer first
+        if let Some(s) = app_index("setup").filter(|s| live() && !pinned.contains(s)) {
+            pinned.insert(0, s);
+        }
         grid(&mut items, &mut y, &pinned);
         heads.push((Rect::new(x0 + 6, y + 4, 200, tx(22)), "ทั้งหมด".into()));
         y += tx(30);
@@ -1677,6 +1698,8 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
 pub struct Setup {
     /// The two passwords shown as typed (an eye pressed).
     pub show: bool,
+    /// ลองใช้ก่อน is offered (from the CD, the desktop not shown yet).
+    pub try_first: bool,
     /// 0 choose a disk, 4 the person, 1 installing, 2 done, 3 failed, 5 Phai is already on a
     /// disk (the CD left in after installing).
     pub page: u8,
@@ -1762,6 +1785,8 @@ pub enum Ctl {
     Reinstall,
     /// From the disk to the person's page.
     Next,
+    /// ลองใช้ก่อน: try Phai from the CD before installing; the desktop comes.
+    Try,
     /// Back to the disk.
     Back,
     /// A field of the person's page.
@@ -2123,6 +2148,9 @@ pub fn setup_controls(r: Rect, s: &Setup) -> Vec<(Rect, Ctl)> {
         0 => {
             let mut v: Vec<(Rect, Ctl)> = (0..s.disks.len().min(4)).map(|i| (Rect::new(r.x + 20, r.y + 116 + i as i32 * 38, r.w - 40, 34), Ctl::Disk(i))).collect();
             v.push((Rect::new(r.x + 20, r.bottom() - 98, r.w - 40, 30), Ctl::Agree));
+            if s.try_first {
+                v.push((Rect::new(r.x + 20, r.bottom() - 54, 130, 34), Ctl::Try));
+            }
             v.push((button, Ctl::Next));
             v
         }
@@ -2322,6 +2350,7 @@ fn draw_setup(c: &mut Canvas, look: &mut Look, r: Rect, s: &Setup) {
                         text(c, look, "ลบทุกอย่างบนดิสก์ที่เลือก ข้อมูลเดิมจะหายหมด", 14.0, b.x + 30, b.y + 21, (251, 205, 120), false);
                     }
                     Ctl::Next => button(c, look, *b, "ถัดไป", s.chosen.is_some() && s.agreed),
+                    Ctl::Try => plain(c, look, *b, "ลองใช้ก่อน"),
                     _ => {}
                 }
             }
@@ -4187,5 +4216,15 @@ mod tests {
         assert!(hand(false, true) == form_button(""), "ย้อนกลับ is a plain button");
         assert!(hand(true, false) == form_button(""), "a button not ready is plain water");
         assert!(hand(true, true) != hand(false, true), "and the two differ");
+    }
+
+    /// Trying Phai from the CD (ลองใช้ก่อน), the program panel has the way back to installing;
+    /// on an installed machine it does not.
+    #[test]
+    fn the_installer_is_in_the_panel_only_from_the_cd() {
+        let setup = app_index("setup").expect("the installer is a program");
+        assert!(listed_for(true).contains(&setup));
+        assert!(!listed_for(false).contains(&setup));
+        assert!(listed_for(true).iter().all(|&i| !matches!(apps()[i].cmd, "lock" | "logout" | "programs")));
     }
 }
