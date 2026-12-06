@@ -58,6 +58,24 @@ pub fn edit_key(k: Key) -> Option<phai_surface::EditKey> {
     })
 }
 
+/// The key an evdev code means with Ctrl held too: Ctrl with a letter, digit, `=` or `-` (by the
+/// US layout, whatever the language: Ctrl+S is Ctrl+S in Thai too), F1 to F12; else [`key_of`].
+pub fn key_with_ctrl(code: u16, shift: bool, ctrl: bool, group: u32) -> Option<Key> {
+    // F1-F10 are evdev 59-68, F11 and F12 87 and 88
+    match code {
+        59..=68 => return Some(Key::F((code - 58) as u8)),
+        87 => return Some(Key::F(11)),
+        88 => return Some(Key::F(12)),
+        _ => {}
+    }
+    if ctrl {
+        if let Some(c) = phai_input::US.char(code, false).filter(|c| c.is_ascii_alphanumeric() || *c == '=' || *c == '-') {
+            return Some(Key::Ctrl(c.to_ascii_lowercase(), shift));
+        }
+    }
+    key_of(code, shift, group)
+}
+
 /// The key an evdev code means, with Shift and the desktop's language (`group` 1: Thai Kedmanee).
 pub fn key_of(code: u16, shift: bool, group: u32) -> Option<Key> {
     use phai_input as i;
@@ -828,12 +846,12 @@ mod run_unix {
                         group = e.uint(4);
                     }
                     ("wl_keyboard", "key") if e.uint(3) == 1 => {
-                        let dk = key_of(e.uint(2) as u16, shift, group).filter(|k| {
+                        let dk = key_with_ctrl(e.uint(2) as u16, shift, ctrl, group).filter(|k| {
                             let mut s = Surface { c: &mut canvas, look: &mut look };
                             dialog_key(prog, &mut s, *k)
                         });
                         dirty |= dk.is_some();
-                        if let Some(k) = key_of(e.uint(2) as u16, shift, group).filter(|k| dk.is_none() && !menu_key(prog, *k)) {
+                        if let Some(k) = key_with_ctrl(e.uint(2) as u16, shift, ctrl, group).filter(|k| dk.is_none() && !menu_key(prog, *k)) {
                             // the form first (Tab, the text box, list or document with the
                             // keyboard), then the program; no system clipboard here yet
                             let area = Rect::new(0, 0, w, h);
@@ -1191,6 +1209,11 @@ mod tests {
         assert_eq!((m.clicks, m.live.menu.is_none()), (0, true));
         m.live.menu = Some(open);
         assert!(menu_key(&mut m, Key::Escape) && m.live.menu.is_none());
+        // Ctrl and the F keys from evdev: S is 31, F5 63; Ctrl+S in Thai is still Ctrl+S
+        assert_eq!(key_with_ctrl(31, false, true, 1), Some(Key::Ctrl('s', false)));
+        assert_eq!(key_with_ctrl(49, true, true, 0), Some(Key::Ctrl('n', true)));
+        assert_eq!(key_with_ctrl(63, false, false, 0), Some(Key::F(5)));
+        assert_eq!(key_with_ctrl(31, false, false, 0), Some(Key::Char('s')));
         assert!(!menu_key(&mut m, Key::Escape), "no menu: Escape is the program's");
         assert_eq!(cursor_at(&m, area, 10, 290), Cursor::Pointer, "the program's own area: its shape");
         assert_eq!(edit_key(Key::Ctrl('a', false)), Some(phai_surface::EditKey::SelectAll));
