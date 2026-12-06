@@ -22,6 +22,10 @@ pub enum Cp {
     ScaleChanged,
     /// Windows open and close: false fading, true pouring into the dock.
     Pour(bool),
+    /// The segmented choice of how windows open and close changed (`chosen_index("win_anim")`).
+    WinAnim,
+    /// The segmented choice of the Thai keyboard changed (`chosen_index("kb_layout")`).
+    LayoutChanged,
     /// The text size's slider moved (`Live::value["text_size"]`, 0 is 11 px, 1 is 24 px).
     TextSize,
     /// The sound's slider moved (`Live::value["volume"]`, 0 to 1).
@@ -64,16 +68,16 @@ pub const PAGES: [(&str, &str, &str); 9] = [
 
 /// Each page's own controls (the rest of the form is hidden while it shows).
 const ON_PAGE: [&[&str]; 9] = [
-    &["machine_card", "machine_pic", "machine_name", "machine_model", "machine_net", "machine_update", "lbl_often", "go_programs", "go_display", "go_users", "go_power", "defaults"],
+    &["machine_card", "machine_pic", "machine_name", "machine_model", "machine_net", "machine_update", "lbl_often", "g_often", "go_programs", "go_display", "go_users", "go_power", "defaults"],
     // Look 2 (desktop/docs/look2.md): groups of rows, a slider for the text size and the sound, a switch for mute
     &["sec_display", "g_display", "t_res", "lbl_size", "screen", "l_display", "t_scale", "lbl_scale", "text_scale", "sec_text", "g_text", "t_text", "lbl_text", "text_now", "text_size", "text_sample", "sec_sound", "g_sound", "t_vol", "lbl_sound", "volume", "l_sound", "t_mute", "lbl_mute", "mute", "lbl_power", "restart", "shutdown", "logout"],
-    &["line0", "line1", "line2", "lbl_wifi", "wifi_power", "wifi_scan", "wifi", "wifi_pass", "wifi_join", "wifi_leave", "wifi_forget"],
-    &["lbl_win", "fade", "pour"],
+    &["g_net", "t_n0", "t_n1", "t_n2", "line0", "line1", "line2", "sec_wifi", "wifi_power", "wifi_scan", "wifi", "wifi_pass", "wifi_join", "wifi_leave", "wifi_forget"],
+    &["sec_look", "g_look", "t_look", "lbl_win", "win_anim"],
     &["apps", "install_new", "uninstall", "new_name", "rename"],
-    &["line0", "line1", "open_users"],
-    &["line0", "line1", "lbl_kb", "kedmanee", "pattachote", "lbl_switch"],
-    &["lbl_wine", "wine_wayland", "line3", "open_center"],
-    &["line0", "line1", "open_update"],
+    &["g_users", "t_u0", "t_u1", "line0", "line1", "open_users"],
+    &["g_time", "t_t0", "t_t1", "line0", "line1", "sec_kb", "g_kb", "t_kb", "lbl_kb", "kb_layout", "lbl_switch"],
+    &["g_win", "t_w", "lbl_wine", "wine_wayland", "line3", "open_center"],
+    &["g_upd", "t_up0", "t_up1", "line0", "line1", "open_update"],
 ];
 
 /// Always shown: the person, the pages, the search, the page's name.
@@ -110,14 +114,6 @@ pub struct View {
     pub wifi: Vec<(String, String, String, String)>,
 }
 
-/// A chosen option's words, marked (until Studio's forms draw a chosen capsule: docs/requests.md).
-fn mark(on: bool, words: &str) -> String {
-    if on {
-        format!("• {words}")
-    } else {
-        words.to_string()
-    }
-}
 
 /// The form's Live made to show `v`; what the person typed and chose stays.
 pub fn refresh(l: &mut Live, v: &View) {
@@ -153,11 +149,19 @@ pub fn refresh(l: &mut Live, v: &View) {
     l.value.insert("text_size".into(), (crate::shell::text_px() - lo) as f32 / (hi - lo) as f32);
     l.set_text("text_now", &format!("{} px", crate::shell::text_px()));
     l.choose("text_scale", Some(if v.scale_chosen { crate::shell::SCALES.iter().position(|&p| p == v.scale).map(|i| i + 1).unwrap_or(0) } else { 0 }));
-    l.set_text("fade", &mark(!v.pour, "ค่อยๆ จาง"));
-    l.set_text("pour", &mark(v.pour, "ไหลเข้า dock"));
-    l.set_text("kedmanee", &mark(v.layout == 0, "เกษมณี"));
-    l.set_text("pattachote", &mark(v.layout == 1, "ปัตตะโชติ"));
-    l.set_text("wine_wayland", if v.wine_wayland { "เปิดอยู่" } else { "ปิดอยู่" });
+    // Look 2's segmented choices and switches
+    l.set_items("win_anim", vec!["ค่อยๆ จาง".into(), "ไหลเข้า dock".into()]);
+    l.choose("win_anim", Some(v.pour as usize));
+    l.set_items("kb_layout", vec!["เกษมณี".into(), "ปัตตะโชติ".into()]);
+    l.choose("kb_layout", Some(v.layout.min(1) as usize));
+    let mut check = |id: &str, on: bool| {
+        if on {
+            l.checked.insert(id.to_string());
+        } else {
+            l.checked.remove(id);
+        }
+    };
+    check("wine_wayland", v.wine_wayland);
     // the sound: its slider, and the switch on when it is muted
     match v.volume {
         Some((p, muted)) => {
@@ -186,12 +190,18 @@ pub fn refresh(l: &mut Live, v: &View) {
     match v.wifi_on {
         // no Wi-Fi device: line0 says so, nothing of Wi-Fi to press
         None => {
-            for id in ["lbl_wifi", "wifi_power", "wifi_scan", "wifi", "wifi_pass", "wifi_join", "wifi_leave", "wifi_forget"] {
+            for id in ["sec_wifi", "wifi_power", "wifi_scan", "wifi", "wifi_pass", "wifi_join", "wifi_leave", "wifi_forget"] {
                 l.hidden.insert(id.to_string());
             }
         }
         Some(on) => {
             l.set_text("wifi_power", if on { "ปิด Wi-Fi" } else { "เปิด Wi-Fi" });
+            // a switch: on while Wi-Fi is
+            if on {
+                l.checked.insert("wifi_power".into());
+            } else {
+                l.checked.remove("wifi_power");
+            }
             if !on {
                 for id in ["wifi_scan", "wifi", "wifi_pass", "wifi_join", "wifi_leave", "wifi_forget"] {
                     l.hidden.insert(id.to_string());
@@ -266,11 +276,8 @@ impl ControlPanelEvents for Asked {
     fn logout(&mut self, _: &Control) {
         self.0 = Some(Cp::Logout);
     }
-    fn windows_fade(&mut self, _: &Control) {
-        self.0 = Some(Cp::Pour(false));
-    }
-    fn windows_pour(&mut self, _: &Control) {
-        self.0 = Some(Cp::Pour(true));
+    fn windows_anim(&mut self, _: &Control) {
+        self.0 = Some(Cp::WinAnim);
     }
     fn install_new(&mut self, _: &Control) {
         self.0 = Some(Cp::Install);
@@ -284,11 +291,8 @@ impl ControlPanelEvents for Asked {
     fn open_users(&mut self, _: &Control) {
         self.0 = Some(Cp::Users);
     }
-    fn layout_kedmanee(&mut self, _: &Control) {
-        self.0 = Some(Cp::Layout(0));
-    }
-    fn layout_pattachote(&mut self, _: &Control) {
-        self.0 = Some(Cp::Layout(1));
+    fn layout_changed(&mut self, _: &Control) {
+        self.0 = Some(Cp::LayoutChanged);
     }
     fn wine_wayland(&mut self, _: &Control) {
         self.0 = Some(Cp::WineWayland);
@@ -371,7 +375,7 @@ mod tests {
         let mut l = Live::default();
         let modes = vec![(2880, 1800), (1920, 1200), (1280, 800)];
         refresh(&mut l, &View { page: 1, size: (2880, 1800), auto: true, modes: modes.clone(), scale: 200, ..View::default() });
-        assert!(!l.hidden.contains("screen") && l.hidden.contains("apps") && l.hidden.contains("fade"));
+        assert!(!l.hidden.contains("screen") && l.hidden.contains("apps") && l.hidden.contains("win_anim"));
         assert_eq!(l.combos["screen"].items, ["ตามจอ (2880 × 1800)", "2880 × 1800", "1920 × 1200", "1280 × 800"]);
         assert_eq!(l.chosen_index("screen"), Some(0));
         // the scale: ตามจอ with what it gives, then every size Windows offers

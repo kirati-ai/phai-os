@@ -1908,6 +1908,14 @@ mod desk {
                     self.quick_bar(1, v);
                 }
                 Cp::Pour(g) => self.settings_click(Set::Windows(g)),
+                Cp::WinAnim => {
+                    let g = self.cp.chosen_index("win_anim") == Some(1);
+                    self.settings_click(Set::Windows(g));
+                }
+                Cp::LayoutChanged => {
+                    let l = self.cp.chosen_index("kb_layout").unwrap_or(0) as u8;
+                    self.settings_click(Set::Layout(l));
+                }
                 Cp::Layout(l) => self.settings_click(Set::Layout(l)),
                 Cp::WineWayland => self.settings_click(Set::WineWayland),
                 Cp::Defaults => self.settings_click(Set::Defaults),

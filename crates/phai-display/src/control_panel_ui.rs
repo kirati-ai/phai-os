@@ -12,6 +12,14 @@ pub static FORM: Form = Form {
     title: "แผงควบคุม",
     size: [1000, 640],
     controls: &[
+        Control { kind: Kind::Panel, id: "g_net", text: "", bounds: [260, 112, 720, 114], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Panel, id: "g_users", text: "", bounds: [260, 112, 720, 76], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Panel, id: "g_time", text: "", bounds: [260, 112, 720, 76], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Panel, id: "g_kb", text: "", bounds: [260, 228, 720, 54], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Panel, id: "g_win", text: "", bounds: [260, 112, 720, 54], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Panel, id: "g_upd", text: "", bounds: [260, 112, 720, 76], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Panel, id: "g_look", text: "", bounds: [260, 136, 720, 54], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Panel, id: "g_often", text: "", bounds: [260, 272, 720, 206], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Picture, id: "person_pic", text: "", bounds: [22, 22, 40, 40], anchor: 3, class: "", image: "user", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "person", text: "ผู้ใช้", bounds: [72, 20, 150, 24], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "person_sub", text: "เจ้าของเครื่อง", bounds: [72, 44, 150, 20], anchor: 3, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
@@ -27,49 +35,44 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Panel, id: "divider", text: "", bounds: [240, 10, 1, 620], anchor: 11, class: "line", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Edit, id: "search", text: "ค้นหาการตั้งค่า", bounds: [260, 14, 480, 36], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "title", text: "หน้าแรก", bounds: [260, 62, 700, 40], anchor: 7, class: "heading", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Label, id: "line0", text: "", bounds: [260, 116, 720, 28], anchor: 7, class: "", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Label, id: "line1", text: "", bounds: [260, 150, 720, 28], anchor: 7, class: "", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Label, id: "line2", text: "", bounds: [260, 184, 720, 28], anchor: 7, class: "", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Label, id: "line3", text: "", bounds: [260, 218, 720, 28], anchor: 7, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "line0", text: "", bounds: [314, 117, 650, 28], anchor: 7, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "line1", text: "", bounds: [314, 155, 650, 28], anchor: 7, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "line2", text: "", bounds: [314, 193, 650, 28], anchor: 7, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "line3", text: "", bounds: [262, 178, 718, 28], anchor: 7, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "line4", text: "", bounds: [260, 252, 720, 28], anchor: 7, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "line5", text: "", bounds: [260, 286, 720, 28], anchor: 7, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "line6", text: "", bounds: [260, 320, 720, 28], anchor: 7, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "line7", text: "", bounds: [260, 354, 720, 28], anchor: 7, class: "", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Label, id: "lbl_wifi", text: "Wi-Fi", bounds: [260, 226, 300, 28], anchor: 3, class: "heading", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Button, id: "wifi_power", text: "ปิด Wi-Fi", bounds: [680, 220, 150, 36], anchor: 6, class: "", image: "power", font_size: 0, bold: false, on_click: "wifi_power" },
-        Control { kind: Kind::Button, id: "wifi_scan", text: "ค้นหาใหม่", bounds: [840, 220, 140, 36], anchor: 6, class: "", image: "search", font_size: 0, bold: false, on_click: "wifi_scan" },
-        Control { kind: Kind::List, id: "wifi", text: "ไม่พบเครือข่าย Wi-Fi", bounds: [260, 264, 720, 296], anchor: 15, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Check, id: "wifi_power", text: "", bounds: [934, 240, 46, 26], anchor: 6, class: "switch", image: "", font_size: 0, bold: false, on_click: "wifi_power" },
+        Control { kind: Kind::Button, id: "wifi_scan", text: "ค้นหาใหม่", bounds: [780, 236, 140, 34], anchor: 6, class: "flat", image: "search", font_size: 0, bold: false, on_click: "wifi_scan" },
+        Control { kind: Kind::List, id: "wifi", text: "ไม่พบเครือข่าย Wi-Fi", bounds: [260, 276, 720, 284], anchor: 15, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Edit, id: "wifi_pass", text: "รหัสผ่าน Wi-Fi", bounds: [260, 576, 250, 38], anchor: 9, class: "password", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Button, id: "wifi_join", text: "เชื่อมต่อ", bounds: [518, 576, 140, 38], anchor: 9, class: "primary", image: "forward", font_size: 0, bold: false, on_click: "wifi_join" },
         Control { kind: Kind::Button, id: "wifi_leave", text: "ตัดการเชื่อมต่อ", bounds: [666, 576, 200, 38], anchor: 9, class: "", image: "close", font_size: 0, bold: false, on_click: "wifi_leave" },
         Control { kind: Kind::Button, id: "wifi_forget", text: "ลืม", bounds: [874, 576, 106, 38], anchor: 9, class: "", image: "delete", font_size: 0, bold: false, on_click: "wifi_forget" },
-        Control { kind: Kind::Panel, id: "machine_card", text: "", bounds: [260, 112, 720, 110], anchor: 7, class: "card", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Panel, id: "machine_card", text: "", bounds: [260, 112, 720, 110], anchor: 7, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Picture, id: "machine_pic", text: "", bounds: [284, 140, 48, 48], anchor: 3, class: "", image: "disk", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "machine_name", text: "", bounds: [352, 132, 300, 30], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "machine_model", text: "", bounds: [352, 164, 300, 24], anchor: 3, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "machine_net", text: "", bounds: [680, 132, 280, 26], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "machine_update", text: "", bounds: [680, 164, 280, 24], anchor: 3, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Label, id: "lbl_often", text: "ใช้บ่อย", bounds: [260, 244, 300, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "lbl_often", text: "ใช้บ่อย", bounds: [262, 246, 300, 22], anchor: 3, class: "section", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Button, id: "go_programs", text: "โปรแกรมที่ติดตั้ง", bounds: [260, 280, 720, 44], anchor: 7, class: "flat", image: "install", font_size: 0, bold: false, on_click: "page_programs" },
         Control { kind: Kind::Button, id: "go_display", text: "ขนาดจอและหน้าต่าง", bounds: [260, 330, 720, 44], anchor: 7, class: "flat", image: "window", font_size: 0, bold: false, on_click: "page_system" },
         Control { kind: Kind::Button, id: "go_users", text: "ผู้ใช้ของเครื่อง", bounds: [260, 380, 720, 44], anchor: 7, class: "flat", image: "user", font_size: 0, bold: false, on_click: "page_users" },
         Control { kind: Kind::Button, id: "go_power", text: "พลังงาน: ปิดเครื่อง เริ่มใหม่ ออกจากระบบ", bounds: [260, 430, 720, 44], anchor: 7, class: "flat", image: "power", font_size: 0, bold: false, on_click: "page_system" },
-        Control { kind: Kind::Label, id: "lbl_win", text: "หน้าต่างเปิดปิด", bounds: [260, 120, 170, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Button, id: "fade", text: "ค่อยๆ จาง", bounds: [440, 114, 150, 36], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "windows_fade" },
-        Control { kind: Kind::Button, id: "pour", text: "ไหลเข้า dock", bounds: [598, 114, 150, 36], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "windows_pour" },
+        Control { kind: Kind::Label, id: "lbl_win", text: "หน้าต่างเปิดและปิด", bounds: [314, 149, 240, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::List, id: "apps", text: "ไม่มีโปรแกรม", bounds: [260, 110, 720, 450], anchor: 15, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Button, id: "install_new", text: "ติดตั้งโปรแกรม", bounds: [260, 576, 180, 38], anchor: 9, class: "primary", image: "install", font_size: 0, bold: false, on_click: "install_new" },
         Control { kind: Kind::Button, id: "uninstall", text: "ถอนโปรแกรม", bounds: [448, 576, 150, 38], anchor: 9, class: "", image: "delete", font_size: 0, bold: false, on_click: "uninstall" },
         Control { kind: Kind::Edit, id: "new_name", text: "ชื่อใหม่", bounds: [606, 576, 230, 38], anchor: 9, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Button, id: "rename", text: "เปลี่ยนชื่อ", bounds: [844, 576, 136, 38], anchor: 9, class: "", image: "edit", font_size: 0, bold: false, on_click: "rename" },
         Control { kind: Kind::Button, id: "open_users", text: "จัดการผู้ใช้ของเครื่อง", bounds: [260, 200, 260, 38], anchor: 3, class: "", image: "user", font_size: 0, bold: false, on_click: "open_users" },
-        Control { kind: Kind::Label, id: "lbl_kb", text: "แป้นพิมพ์ภาษาไทย", bounds: [260, 194, 170, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Button, id: "kedmanee", text: "เกษมณี", bounds: [440, 188, 140, 36], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "layout_kedmanee" },
-        Control { kind: Kind::Button, id: "pattachote", text: "ปัตตะโชติ", bounds: [588, 188, 140, 36], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "layout_pattachote" },
-        Control { kind: Kind::Label, id: "lbl_switch", text: "สลับภาษา: กดปุ่ม ~ (ซ้ายของเลข 1) หรือคลิก ไทย/EN บนแถบเมนู", bounds: [260, 240, 720, 28], anchor: 3, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Label, id: "lbl_wine", text: "วาดบนจอของไผ่", bounds: [260, 120, 170, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Button, id: "wine_wayland", text: "เปิดอยู่", bounds: [440, 114, 150, 36], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "wine_wayland" },
-        Control { kind: Kind::Button, id: "open_center", text: "ติดตั้งโปรแกรม Windows", bounds: [260, 260, 260, 38], anchor: 3, class: "", image: "install", font_size: 0, bold: false, on_click: "install_new" },
+        Control { kind: Kind::Label, id: "lbl_kb", text: "แป้นพิมพ์ไทย", bounds: [314, 241, 200, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "lbl_switch", text: "สลับภาษา: กดปุ่ม ~ (ซ้ายของเลข 1) หรือคลิก ไทย/EN บนแถบเมนู", bounds: [262, 292, 718, 28], anchor: 3, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "lbl_wine", text: "วาดบนจอของไผ่ (Wayland)", bounds: [314, 125, 400, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Check, id: "wine_wayland", text: "", bounds: [920, 126, 46, 26], anchor: 3, class: "switch", image: "", font_size: 0, bold: false, on_click: "wine_wayland" },
+        Control { kind: Kind::Button, id: "open_center", text: "ติดตั้งโปรแกรม Windows", bounds: [260, 220, 260, 38], anchor: 3, class: "", image: "install", font_size: 0, bold: false, on_click: "install_new" },
         Control { kind: Kind::Button, id: "open_update", text: "ดูอัปเดตในศูนย์โปรแกรม", bounds: [260, 200, 260, 38], anchor: 3, class: "primary", image: "update", font_size: 0, bold: false, on_click: "install_new" },
         Control { kind: Kind::Button, id: "defaults", text: "คืนค่าเริ่มต้น", bounds: [260, 576, 180, 38], anchor: 9, class: "", image: "restore", font_size: 0, bold: false, on_click: "defaults" },
         Control { kind: Kind::Label, id: "sec_display", text: "จอภาพ", bounds: [262, 110, 300, 22], anchor: 3, class: "section", image: "", font_size: 0, bold: false, on_click: "" },
@@ -101,6 +104,23 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Button, id: "restart", text: "เริ่มเครื่องใหม่", bounds: [260, 566, 190, 38], anchor: 3, class: "", image: "restart", font_size: 0, bold: false, on_click: "restart" },
         Control { kind: Kind::Button, id: "shutdown", text: "ปิดเครื่อง", bounds: [460, 566, 160, 38], anchor: 3, class: "", image: "power", font_size: 0, bold: false, on_click: "shutdown" },
         Control { kind: Kind::Button, id: "logout", text: "ออกจากระบบ", bounds: [630, 566, 190, 38], anchor: 3, class: "", image: "user", font_size: 0, bold: false, on_click: "logout" },
+        Control { kind: Kind::Picture, id: "t_n0", text: "", bounds: [274, 120, 22, 22], anchor: 3, class: "tile tile-blue", image: "wifi", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Picture, id: "t_n1", text: "", bounds: [274, 158, 22, 22], anchor: 3, class: "tile tile-teal", image: "network", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Picture, id: "t_n2", text: "", bounds: [274, 196, 22, 22], anchor: 3, class: "tile tile-indigo", image: "web", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "sec_wifi", text: "Wi-Fi", bounds: [262, 244, 300, 22], anchor: 3, class: "section", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Picture, id: "t_u0", text: "", bounds: [274, 120, 22, 22], anchor: 3, class: "tile tile-orange", image: "user", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Picture, id: "t_u1", text: "", bounds: [274, 158, 22, 22], anchor: 3, class: "tile tile-gray", image: "key", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Picture, id: "t_t0", text: "", bounds: [274, 120, 22, 22], anchor: 3, class: "tile tile-pink", image: "clock", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Picture, id: "t_t1", text: "", bounds: [274, 158, 22, 22], anchor: 3, class: "tile tile-teal", image: "lang-th", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "sec_kb", text: "แป้นพิมพ์", bounds: [262, 204, 300, 22], anchor: 3, class: "section", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Picture, id: "t_kb", text: "", bounds: [274, 244, 22, 22], anchor: 3, class: "tile tile-violet", image: "lang-th", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Combo, id: "kb_layout", text: "เกษมณี\nปัตตะโชติ", bounds: [700, 238, 266, 34], anchor: 3, class: "segmented", image: "", font_size: 0, bold: false, on_click: "layout_changed" },
+        Control { kind: Kind::Picture, id: "t_w", text: "", bounds: [274, 128, 22, 22], anchor: 3, class: "tile tile-teal", image: "window", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Picture, id: "t_up0", text: "", bounds: [274, 120, 22, 22], anchor: 3, class: "tile tile-green", image: "update", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Picture, id: "t_up1", text: "", bounds: [274, 158, 22, 22], anchor: 3, class: "tile tile-gray", image: "ok", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "sec_look", text: "หน้าต่าง", bounds: [262, 112, 300, 22], anchor: 3, class: "section", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Picture, id: "t_look", text: "", bounds: [274, 152, 22, 22], anchor: 3, class: "tile tile-violet", image: "window", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Combo, id: "win_anim", text: "ค่อยๆ จาง\nไหลเข้า dock", bounds: [666, 146, 300, 34], anchor: 3, class: "segmented", image: "", font_size: 0, bold: false, on_click: "windows_anim" },
     ],
 };
 
@@ -153,12 +173,6 @@ pub trait ControlPanelEvents {
     fn wifi_forget(&mut self, sender: &Control) {
         let _ = sender;
     }
-    fn windows_fade(&mut self, sender: &Control) {
-        let _ = sender;
-    }
-    fn windows_pour(&mut self, sender: &Control) {
-        let _ = sender;
-    }
     fn install_new(&mut self, sender: &Control) {
         let _ = sender;
     }
@@ -169,12 +183,6 @@ pub trait ControlPanelEvents {
         let _ = sender;
     }
     fn open_users(&mut self, sender: &Control) {
-        let _ = sender;
-    }
-    fn layout_kedmanee(&mut self, sender: &Control) {
-        let _ = sender;
-    }
-    fn layout_pattachote(&mut self, sender: &Control) {
         let _ = sender;
     }
     fn wine_wayland(&mut self, sender: &Control) {
@@ -207,6 +215,12 @@ pub trait ControlPanelEvents {
     fn logout(&mut self, sender: &Control) {
         let _ = sender;
     }
+    fn layout_changed(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn windows_anim(&mut self, sender: &Control) {
+        let _ = sender;
+    }
 }
 
 /// Calls the method of the control clicked (from `FORM.hit`).
@@ -226,14 +240,10 @@ pub fn clicked<E: ControlPanelEvents + ?Sized>(events: &mut E, c: &Control) {
         "wifi_join" => events.wifi_join(c),
         "wifi_leave" => events.wifi_leave(c),
         "wifi_forget" => events.wifi_forget(c),
-        "windows_fade" => events.windows_fade(c),
-        "windows_pour" => events.windows_pour(c),
         "install_new" => events.install_new(c),
         "uninstall" => events.uninstall(c),
         "rename" => events.rename(c),
         "open_users" => events.open_users(c),
-        "layout_kedmanee" => events.layout_kedmanee(c),
-        "layout_pattachote" => events.layout_pattachote(c),
         "wine_wayland" => events.wine_wayland(c),
         "defaults" => events.defaults(c),
         "screen_changed" => events.screen_changed(c),
@@ -244,6 +254,8 @@ pub fn clicked<E: ControlPanelEvents + ?Sized>(events: &mut E, c: &Control) {
         "restart" => events.restart(c),
         "shutdown" => events.shutdown(c),
         "logout" => events.logout(c),
+        "layout_changed" => events.layout_changed(c),
+        "windows_anim" => events.windows_anim(c),
         _ => {}
     }
 }

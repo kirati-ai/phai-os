@@ -199,6 +199,18 @@ fn main() {
         if let Some(p) = a.iter().find_map(|v| v.strip_prefix("page=").and_then(|n| n.parse().ok())) {
             v.page = p;
         }
+        // each page's lines as phai-display fills them on a machine
+        v.lines = match v.page {
+            2 => vec!["Wi-Fi: เชื่อมต่อกับ office แล้ว".into(), "ที่อยู่: wlan0 192.168.1.37/24".into(), "เราเตอร์: 192.168.1.1 · DNS: 192.168.1.1".into()],
+            5 => vec!["ผู้ใช้ของเครื่อง: ไผ่ทดสอบ".into(), "เพิ่มคน เปลี่ยนรหัสผ่าน ต้องใส่รหัสของเจ้าของเครื่องก่อน".into()],
+            6 => vec!["วันอาทิตย์ 6 ธันวาคม 2569  12:30".into(), "เวลาประเทศไทย (UTC+7) ปีพุทธศักราช".into()],
+            7 => vec![String::new(), String::new(), String::new(), "ปิดเมื่อโปรแกรม Windows ตัวไหนวาดผิด จะวาดผ่าน X11 แทน".into()],
+            8 => vec!["Phai Desktop 0.1.0".into(), "อัปเดตของไผ่ลงนามแล้วทุกชิ้น ดูและติดตั้งในศูนย์โปรแกรม".into()],
+            _ => v.lines.clone(),
+        };
+        if v.page == 2 {
+            v.wifi_on = Some(true);
+        }
         if a.iter().any(|v| v == "control-wifi") {
             use phai_wifi::{net_words, Net};
             let nets = [("office", "psk", Some(-58), true, true), ("บ้านไผ่ 5G", "psk", Some(-49), false, false), ("ร้านกาแฟริมทาง", "open", Some(-72), false, false), ("Monrak-Guest", "psk", Some(-81), false, true), ("HR-Corp", "8021x", Some(-66), false, false)];

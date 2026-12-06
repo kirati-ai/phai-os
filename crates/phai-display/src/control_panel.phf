@@ -12,6 +12,54 @@ size = [1000, 640]
 platform = "phai"
 
 [[control]]
+kind = "panel"
+id = "g_net"
+class = "group"
+bounds = [260, 112, 720, 114]
+
+[[control]]
+kind = "panel"
+id = "g_users"
+class = "group"
+bounds = [260, 112, 720, 76]
+
+[[control]]
+kind = "panel"
+id = "g_time"
+class = "group"
+bounds = [260, 112, 720, 76]
+
+[[control]]
+kind = "panel"
+id = "g_kb"
+class = "group"
+bounds = [260, 228, 720, 54]
+
+[[control]]
+kind = "panel"
+id = "g_win"
+class = "group"
+bounds = [260, 112, 720, 54]
+
+[[control]]
+kind = "panel"
+id = "g_upd"
+class = "group"
+bounds = [260, 112, 720, 76]
+
+[[control]]
+kind = "panel"
+id = "g_look"
+class = "group"
+bounds = [260, 136, 720, 54]
+
+[[control]]
+kind = "panel"
+id = "g_often"
+class = "group"
+bounds = [260, 272, 720, 206]
+
+[[control]]
 kind = "picture"
 id = "person_pic"
 image = "user"
@@ -137,29 +185,30 @@ anchor = "left top right"
 kind = "label"
 id = "line0"
 text = ""
-bounds = [260, 116, 720, 28]
+bounds = [314, 117, 650, 28]
 anchor = "left top right"
 
 [[control]]
 kind = "label"
 id = "line1"
 text = ""
-bounds = [260, 150, 720, 28]
+bounds = [314, 155, 650, 28]
 anchor = "left top right"
 
 [[control]]
 kind = "label"
 id = "line2"
 text = ""
-bounds = [260, 184, 720, 28]
+bounds = [314, 193, 650, 28]
 anchor = "left top right"
 
 [[control]]
 kind = "label"
 id = "line3"
 text = ""
-bounds = [260, 218, 720, 28]
+bounds = [262, 178, 718, 28]
 anchor = "left top right"
+class = "dim"
 
 [[control]]
 kind = "label"
@@ -192,35 +241,28 @@ anchor = "left top right"
 # เครือข่าย: Wi-Fi (the owner's laptop has no network socket; 2026-12-06). line0-2 say what the
 # machine is on; the networks in range below, strongest first; a password box with its eye.
 [[control]]
-kind = "label"
-id = "lbl_wifi"
-text = "Wi-Fi"
-class = "heading"
-bounds = [260, 226, 300, 28]
-
-[[control]]
-kind = "button"
+kind = "checkbox"
 id = "wifi_power"
-text = "ปิด Wi-Fi"
-image = "power"
-bounds = [680, 220, 150, 36]
+bounds = [934, 240, 46, 26]
 anchor = "right top"
 on_click = "wifi_power"
+class = "switch"
 
 [[control]]
 kind = "button"
 id = "wifi_scan"
 text = "ค้นหาใหม่"
 image = "search"
-bounds = [840, 220, 140, 36]
+bounds = [780, 236, 140, 34]
 anchor = "right top"
 on_click = "wifi_scan"
+class = "flat"
 
 [[control]]
 kind = "list"
 id = "wifi"
 text = "ไม่พบเครือข่าย Wi-Fi"
-bounds = [260, 264, 720, 296]
+bounds = [260, 276, 720, 284]
 anchor = "all"
 
 [[control]]
@@ -262,7 +304,7 @@ on_click = "wifi_forget"
 [[control]]
 kind = "panel"
 id = "machine_card"
-class = "card"
+class = "group"
 bounds = [260, 112, 720, 110]
 anchor = "left top right"
 
@@ -302,7 +344,8 @@ bounds = [680, 164, 280, 24]
 kind = "label"
 id = "lbl_often"
 text = "ใช้บ่อย"
-bounds = [260, 244, 300, 28]
+bounds = [262, 246, 300, 22]
+class = "section"
 
 [[control]]
 kind = "button"
@@ -347,22 +390,8 @@ on_click = "page_system"
 [[control]]
 kind = "label"
 id = "lbl_win"
-text = "หน้าต่างเปิดปิด"
-bounds = [260, 120, 170, 28]
-
-[[control]]
-kind = "button"
-id = "fade"
-text = "ค่อยๆ จาง"
-bounds = [440, 114, 150, 36]
-on_click = "windows_fade"
-
-[[control]]
-kind = "button"
-id = "pour"
-text = "ไหลเข้า dock"
-bounds = [598, 114, 150, 36]
-on_click = "windows_pour"
+text = "หน้าต่างเปิดและปิด"
+bounds = [314, 149, 240, 28]
 
 [[control]]
 kind = "list"
@@ -417,49 +446,35 @@ on_click = "open_users"
 [[control]]
 kind = "label"
 id = "lbl_kb"
-text = "แป้นพิมพ์ภาษาไทย"
-bounds = [260, 194, 170, 28]
-
-[[control]]
-kind = "button"
-id = "kedmanee"
-text = "เกษมณี"
-bounds = [440, 188, 140, 36]
-on_click = "layout_kedmanee"
-
-[[control]]
-kind = "button"
-id = "pattachote"
-text = "ปัตตะโชติ"
-bounds = [588, 188, 140, 36]
-on_click = "layout_pattachote"
+text = "แป้นพิมพ์ไทย"
+bounds = [314, 241, 200, 28]
 
 [[control]]
 kind = "label"
 id = "lbl_switch"
 text = "สลับภาษา: กดปุ่ม ~ (ซ้ายของเลข 1) หรือคลิก ไทย/EN บนแถบเมนู"
 class = "dim"
-bounds = [260, 240, 720, 28]
+bounds = [262, 292, 718, 28]
 
 [[control]]
 kind = "label"
 id = "lbl_wine"
-text = "วาดบนจอของไผ่"
-bounds = [260, 120, 170, 28]
+text = "วาดบนจอของไผ่ (Wayland)"
+bounds = [314, 125, 400, 28]
 
 [[control]]
-kind = "button"
+kind = "checkbox"
 id = "wine_wayland"
-text = "เปิดอยู่"
-bounds = [440, 114, 150, 36]
+bounds = [920, 126, 46, 26]
 on_click = "wine_wayland"
+class = "switch"
 
 [[control]]
 kind = "button"
 id = "open_center"
 text = "ติดตั้งโปรแกรม Windows"
 image = "install"
-bounds = [260, 260, 260, 38]
+bounds = [260, 220, 260, 38]
 on_click = "install_new"
 
 [[control]]
@@ -674,3 +689,124 @@ text = "ออกจากระบบ"
 image = "user"
 on_click = "logout"
 bounds = [630, 566, 190, 38]
+
+[[control]]
+kind = "picture"
+id = "t_n0"
+image = "wifi"
+class = "tile tile-blue"
+bounds = [274, 120, 22, 22]
+
+[[control]]
+kind = "picture"
+id = "t_n1"
+image = "network"
+class = "tile tile-teal"
+bounds = [274, 158, 22, 22]
+
+[[control]]
+kind = "picture"
+id = "t_n2"
+image = "web"
+class = "tile tile-indigo"
+bounds = [274, 196, 22, 22]
+
+[[control]]
+kind = "label"
+id = "sec_wifi"
+text = "Wi-Fi"
+class = "section"
+bounds = [262, 244, 300, 22]
+
+[[control]]
+kind = "picture"
+id = "t_u0"
+image = "user"
+class = "tile tile-orange"
+bounds = [274, 120, 22, 22]
+
+[[control]]
+kind = "picture"
+id = "t_u1"
+image = "key"
+class = "tile tile-gray"
+bounds = [274, 158, 22, 22]
+
+[[control]]
+kind = "picture"
+id = "t_t0"
+image = "clock"
+class = "tile tile-pink"
+bounds = [274, 120, 22, 22]
+
+[[control]]
+kind = "picture"
+id = "t_t1"
+image = "lang-th"
+class = "tile tile-teal"
+bounds = [274, 158, 22, 22]
+
+[[control]]
+kind = "label"
+id = "sec_kb"
+text = "แป้นพิมพ์"
+class = "section"
+bounds = [262, 204, 300, 22]
+
+[[control]]
+kind = "picture"
+id = "t_kb"
+image = "lang-th"
+class = "tile tile-violet"
+bounds = [274, 244, 22, 22]
+
+[[control]]
+kind = "combo"
+id = "kb_layout"
+items = ["เกษมณี", "ปัตตะโชติ"]
+on_change = "layout_changed"
+class = "segmented"
+bounds = [700, 238, 266, 34]
+
+[[control]]
+kind = "picture"
+id = "t_w"
+image = "window"
+class = "tile tile-teal"
+bounds = [274, 128, 22, 22]
+
+[[control]]
+kind = "picture"
+id = "t_up0"
+image = "update"
+class = "tile tile-green"
+bounds = [274, 120, 22, 22]
+
+[[control]]
+kind = "picture"
+id = "t_up1"
+image = "ok"
+class = "tile tile-gray"
+bounds = [274, 158, 22, 22]
+
+[[control]]
+kind = "label"
+id = "sec_look"
+text = "หน้าต่าง"
+class = "section"
+bounds = [262, 112, 300, 22]
+
+[[control]]
+kind = "picture"
+id = "t_look"
+image = "window"
+class = "tile tile-violet"
+bounds = [274, 152, 22, 22]
+
+[[control]]
+kind = "combo"
+id = "win_anim"
+items = ["ค่อยๆ จาง", "ไหลเข้า dock"]
+on_change = "windows_anim"
+class = "segmented"
+bounds = [666, 146, 300, 34]
