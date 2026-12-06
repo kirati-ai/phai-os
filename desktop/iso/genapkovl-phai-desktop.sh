@@ -102,19 +102,12 @@ EOF
 mkdir -p "$tmp"/etc/phai
 makefile root:root 0644 "$tmp"/etc/phai/desktop-packages <<EOF
 adwaita-icon-theme
-firefox
 foot
 hicolor-icon-theme
-libreoffice-calc
-libreoffice-gtk
-libreoffice-impress
-libreoffice-lang-th
-libreoffice-writer
 mpv
 pipewire
 pipewire-pulse
 thunar
-thunderbird
 weston-clients
 wine
 wireplumber

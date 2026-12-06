@@ -181,15 +181,12 @@ pub fn dock_apps() -> usize {
     }
 }
 
-pub const APPS: [App; 27] = [
+// No Firefox, Thunderbird or LibreOffice (the owner, 2026-12-06: "เราต้องถอดออกทั้งหมด เพราะฉันจะเขียนด้วย
+// rust ทั้งหมด"): the web, mail and office come back as Phai's own, in Rust through Phai Studio.
+pub const APPS: [App; 22] = [
     App { th: "ไผ่", en: "Programs", cmd: "programs", icon: "help" },
     App { th: "แผงควบคุม", en: "Control panel", cmd: "settings", icon: "settings" },
-    App { th: "เว็บ", en: "Firefox", cmd: "firefox", icon: "web" },
-    App { th: "เมล", en: "Thunderbird", cmd: "thunderbird", icon: "mail" },
     App { th: "ไฟล์", en: "Files", cmd: "thunar", icon: "files" },
-    // LibreOffice opens each kind of document straight away: a document made from its Start Center
-    // is not given the keyboard under gtk3 (tdf#157375; typing went nowhere until a click)
-    App { th: "เอกสาร", en: "LibreOffice Writer", cmd: "libreoffice --nologo --writer", icon: "doc" },
     App { th: "หนังและเพลง", en: "mpv", cmd: "mpv --player-operation-mode=pseudo-gui", icon: "media" },
     App { th: "ดูรูป", en: "Pictures", cmd: "phai-view", icon: "photos" },
     App { th: "แอป Windows", en: "Wine", cmd: "wine winefile", icon: "window" },
@@ -197,8 +194,6 @@ pub const APPS: [App; 27] = [
     App { th: "เครื่องคิดเลข", en: "Calculator", cmd: "phai-calc", icon: "calc" },
     App { th: "สมุดจด", en: "Notes", cmd: "phai-notes", icon: "text" },
     App { th: "เทอร์มินัล", en: "Terminal", cmd: "foot", icon: "terminal" },
-    App { th: "ตารางคำนวณ", en: "LibreOffice Calc", cmd: "libreoffice --nologo --calc", icon: "sheet" },
-    App { th: "งานนำเสนอ", en: "LibreOffice Impress", cmd: "libreoffice --nologo --impress", icon: "slides" },
     App { th: "เทอร์มินัลผู้ดูแล", en: "Admin terminal", cmd: "admin-terminal", icon: "terminal" },
     App { th: "ล็อกหน้าจอ", en: "Lock screen (Win+L)", cmd: "lock", icon: "key" },
     App { th: "ติดตั้งลงเครื่อง", en: "Install", cmd: "setup", icon: "install" },
@@ -228,14 +223,8 @@ pub enum Owner {
 
 /// Words in an app id (xdg_toplevel.set_app_id) that say which of APPS a window belongs to: the
 /// ids seen on the VM (phai-calc, phai-notes, thunar, firefox, winefile.exe...).
-const OWNERS: [(&str, &str); 16] = [
-    ("firefox", "firefox"),
-    ("thunderbird", "thunderbird"),
+const OWNERS: [(&str, &str); 10] = [
     ("thunar", "thunar"),
-    ("libreoffice-calc", "libreoffice --nologo --calc"),
-    ("libreoffice-impress", "libreoffice --nologo --impress"),
-    ("libreoffice", "libreoffice --nologo --writer"),
-    ("soffice", "libreoffice --nologo --writer"),
     ("mpv", "mpv --player-operation-mode=pseudo-gui"),
     ("phai-view", "phai-view"),
     ("phai-help", "phai-help"),
@@ -474,8 +463,8 @@ pub const CATEGORIES: [&str; 6] = ["อินเทอร์เน็ต", "ง�
 pub fn category(cmd: &str) -> usize {
     let c = cmd.split_whitespace().next().unwrap_or("");
     match c {
-        "firefox" | "thunderbird" => 0,
-        "libreoffice" | "phai-notes" => 1,
+        // อินเทอร์เน็ต (0) waits for Phai's own web and mail
+        "phai-notes" => 1,
         "mpv" | "phai-view" | "screenshot" => 2,
         "wine" | "phai-win" => 4,
         _ if c.starts_with("weston-") => 5,
@@ -2363,12 +2352,9 @@ pub fn desk_list() -> &'static [DeskIcon] {
     }
 }
 
-pub const DESK_ICONS: [DeskIcon; 8] = [
+pub const DESK_ICONS: [DeskIcon; 5] = [
     DeskIcon { label: "ไผ่มีอะไรให้", icon: "mark", cmd: "about" },
     DeskIcon { label: "ไฟล์", icon: "files", cmd: "thunar" },
-    DeskIcon { label: "เว็บ", icon: "web", cmd: "firefox" },
-    DeskIcon { label: "เมล", icon: "mail", cmd: "thunderbird" },
-    DeskIcon { label: "เอกสาร", icon: "doc", cmd: "libreoffice --nologo --writer" },
     DeskIcon { label: "แอป Windows", icon: "window", cmd: "wine winefile" },
     DeskIcon { label: "ตั้งค่า", icon: "settings", cmd: "settings" },
     DeskIcon { label: "ติดตั้งลงเครื่อง", icon: "install", cmd: "setup" },
@@ -2745,19 +2731,11 @@ mod tests {
     #[test]
     fn search_finds_thai_and_english() {
         let at = |c: &str| app_index(c).unwrap();
-        assert_eq!(find("เว็บ"), vec![at("firefox")]);
-        assert_eq!(find("thunder"), vec![at("thunderbird")]);
+        assert!(find("firefox").is_empty() && find("thunder").is_empty() && find("office").is_empty(), "none of them on Phai (2026-12-06)");
         assert_eq!(find("คลิก"), vec![at("weston-clickdot")]);
         assert_eq!(find("ล็อก"), vec![at("lock")]);
         assert_eq!(find("ผู้ดูแล"), vec![at("admin-terminal")]);
-        // each kind of document opens straight away (tdf#157375)
-        let calc = at("libreoffice --nologo --calc");
-        let writer = at("libreoffice --nologo --writer");
-        assert_eq!(find("office"), vec![writer, calc, at("libreoffice --nologo --impress")]);
-        assert_eq!(find("ตาราง"), vec![calc]);
-        assert_eq!(owner("libreoffice-calc", ""), Owner::App(calc));
-        assert_eq!(owner("libreoffice-writer", ""), Owner::App(writer));
-        assert_eq!(owner("libreoffice-startcenter", ""), Owner::App(writer));
+        assert_eq!(find("เครื่องคิด"), vec![at("phai-calc")]);
         assert_eq!(find("ไฟล์"), vec![at("thunar")]);
         assert_eq!(find("").len(), apps().len());
         assert!(find("zzz").is_empty());
@@ -2792,7 +2770,7 @@ mod tests {
         assert_eq!((apps_for(true)[0].cmd, apps_for(true)[1].cmd, SERVER_DESK_ICONS.len()), ("programs", "settings", 4), "ไผ่ first, then แผงควบคุม");
         assert_eq!(SERVER_DESK_ICONS[3].cmd, "setup", "the installer last, hidden once installed");
         assert!(!apps_for(true).iter().any(|a| a.cmd.contains("libreoffice") || a.cmd == "firefox"), "no Desktop programs on the Server");
-        assert_eq!((apps_for(false)[0].cmd, apps_for(false)[1].cmd, apps_for(false)[2].cmd), ("programs", "settings", "firefox"));
+        assert_eq!((apps_for(false)[0].cmd, apps_for(false)[1].cmd, apps_for(false)[2].cmd), ("programs", "settings", "thunar"));
     }
 
     /// A window fades where it stands: whole at 0, gone at 1, half way at 0.5, never back up.
@@ -2898,13 +2876,16 @@ mod tests {
         assert_eq!(owner("phai-calc", "เครื่องคิดเลข"), Owner::App(calc), "Phai's own calculator (phai-app's app id)");
         assert_eq!(owner("thunar", "File System - Thunar"), Owner::App(app_index("thunar").unwrap()));
         assert_eq!(owner("winefile.exe", "Wine File Manager"), Owner::App(app_index("wine winefile").unwrap()));
-        assert_eq!(owner("org.mozilla.firefox", "x"), Owner::App(app_index("firefox").unwrap()));
+        assert_eq!(owner("org.mozilla.firefox", "x"), Owner::Other("org.mozilla.firefox".into()), "not one of Phai's programs");
         assert_eq!(owner("", "weston-flower"), Owner::Other("weston-flower".into()));
-        // three terminals, two files windows (in the dock), a calculator: two tiles after the dock's own
+        // three terminals, two files windows (in the dock), the guide: two tiles after the dock's own
         let foot = owner("foot", "foot");
         let files = owner("thunar", "a");
-        let v = vec![foot.clone(), files.clone(), foot.clone(), Owner::App(calc), files, foot.clone()];
-        assert_eq!(extras(&v), vec![foot, Owner::App(calc)]);
+        // (a program past the dock's first ones: the guide)
+        let help = Owner::App(app_index("phai-help").unwrap());
+        assert!(app_index("phai-help").unwrap() >= dock_apps());
+        let v = vec![foot.clone(), files.clone(), foot.clone(), help.clone(), files, foot.clone()];
+        assert_eq!(extras(&v), vec![foot, help]);
     }
 
     #[test]
@@ -2968,7 +2949,7 @@ mod tests {
         let full = menu("", 0, None, 1280, 800);
         let end = menu("", (full.content_h - full.body.h).max(0), None, 1280, 800);
         assert!(end.items.iter().any(|(_, x)| matches!(x, MenuItem::Category(_))));
-        assert_eq!((category("firefox"), category("libreoffice --nologo --calc"), category("phai-win run a"), category("weston-flower"), category("foot")), (0, 1, 4, 5, 3));
+        assert_eq!((category("phai-notes"), category("phai-win run a"), category("weston-flower"), category("foot")), (1, 4, 5, 3));
     }
 
     #[test]

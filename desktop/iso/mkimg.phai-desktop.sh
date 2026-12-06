@@ -50,12 +50,12 @@ profile_phai_desktop() {
 	# Programs to show in windows until Phai's own come from Phai Studio (temporary: Alpine's C
 	# programs, decision 38). Their fonts: Noto Sans Thai.
 	apks="$apks weston-clients font-noto-thai"
-	# The web, mail and Windows programs on the desktop's icons (the owner: "จัดให้หมดเลย"), with
-	# Latin fonts for them
-	apks="$apks firefox thunderbird wine font-noto dbus"
+	# Windows programs (the owner: "จัดให้หมดเลย"), with Latin fonts. No Firefox, Thunderbird or
+	# LibreOffice (the owner, 2026-12-06: "เราต้องถอดออกทั้งหมด เพราะฉันจะเขียนด้วย rust ทั้งหมด")
+	apks="$apks wine font-noto dbus"
 	# Everyday programs until Phai's own come through Studio (the owner: "อนุญาต จัดให้หมดเลย"):
-	# files, office, films and music with sound, pictures, calculator, text, terminal
-	apks="$apks thunar libreoffice-writer libreoffice-calc libreoffice-impress libreoffice-lang-th libreoffice-gtk
+	# files, films and music with sound, terminal
+	apks="$apks thunar
 		mpv pipewire wireplumber pipewire-pulse foot
 		adwaita-icon-theme hicolor-icon-theme"
 	# Screens of real computers (Intel, AMD) besides the VM's; Intel's Wi-Fi and Bluetooth (the
