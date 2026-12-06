@@ -64,6 +64,9 @@ const TILE: i32 = 44;
 pub const BOTTOM: i32 = DOCK_H + 2 * DOCK_GAP;
 
 pub const TEXT: (u8, u8, u8) = (232, 255, 243);
+/// The menu bar's line and the menus' edges: one solid colour, the same over any ground (the owner,
+/// 2026-12-06: "สีเส้นขอบ ให้เหมือนกันเลย ไม่ต้องไล่สี").
+pub const EDGE: u32 = 0xFF2E_5C46;
 pub const DIM: (u8, u8, u8) = (150, 205, 175);
 pub const EMERALD: (u8, u8, u8) = (52, 211, 153);
 
@@ -1330,7 +1333,7 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
     // the menu bar
     let mb = menubar(w);
     c.glass(Rect::new(-20, -20, w + 40, menubar_h() + 20), 0.0, &look.frosted, 0.5, 0.0);
-    c.fill(Rect::new(0, menubar_h() - 1, w, 1), rgba(120, 255, 180, 40));
+    c.fill(Rect::new(0, menubar_h() - 1, w, 1), EDGE);
     if s.menu.is_some() {
         c.round(mb.start, 6.0, |_, _, _| rgba(52, 211, 153, 60));
     }
@@ -3349,7 +3352,7 @@ pub mod look2 {
         let p = Rect::new(start.x, menubar_h(), 320, h);
         // see-through, as the menu bar is: frosted glass (the owner: "over ก้โปร่งแสงด้วย")
         // the menu bar's own glass and its own line (the owner: "เส้นขอบ เหมือน เส้นขอบเมนูด้านบน")
-        let edge = rgba(120, 255, 180, 40);
+        let edge = EDGE;
         c.glass(Rect::new(start.x, 0, start.w, menubar_h()), 0.0, &look.frosted, 0.5, 0.0);
         icon(c, look, "mark-18", start.x + 6, (menubar_h() - 18) / 2, EMERALD);
         text(c, look, "ไผ่", 13.0, start.x + 28, mb_base(), TEXT, false);
