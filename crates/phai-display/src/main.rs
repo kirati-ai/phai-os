@@ -62,6 +62,8 @@ mod desk {
         appearing: bool,
         /// Hidden while its picture comes out of the dock.
         hidden_until: Option<Instant>,
+        /// Snapped into a zone (shell::Zone), and where it was before (its content), to go back to.
+        snap: Option<(shell::Zone, Rect)>,
     }
 
     fn born() -> u64 {
@@ -203,6 +205,8 @@ mod desk {
     const CONTROL_WIN: u32 = 6;
     /// The L key (Linux input-event-codes.h), for Win+L.
     const KEY_L: u16 = 38;
+    /// The A key, for Win+A.
+    const KEY_A: u16 = 30;
     /// Where the settings window keeps what a person chose.
     const SETTINGS_FILE: &str = "/etc/phai/desktop.conf";
 
@@ -366,6 +370,19 @@ mod desk {
         wifi_noted: Instant,
         wifi_asked: Instant,
         battery: Option<phai_sys::Battery>,
+        /// การตั้งค่าด่วน (crate::quick): open; the machine's backlight, airplane mode and battery
+        /// saving as last read; a bar being dragged (0 brightness, 1 sound); the night light.
+        quick_open: bool,
+        /// Alt+Tab open: each window's picture, title, icon and key, and the one chosen.
+        switcher: Option<(Vec<((Vec<u32>, usize, usize), String, &'static str, Key)>, usize)>,
+        /// Snap: where the window being dragged would go; the window whose green light's menu is
+        /// open; since when the pointer rests on a green light (the menu opens after 500 ms).
+        snap_hint: Option<shell::Zone>,
+        snap_menu: Option<Key>,
+        light_since: Option<(Key, Instant)>,
+        quick_hw: (Option<f32>, Option<bool>, Option<bool>),
+        quick_drag: Option<u8>,
+        night: bool,
         /// Drives Phai mounted for the person: device, where, what they call it.
         drives: Vec<(String, String, String)>,
         /// Partitions already looked at (mounted, or left alone), until they are unplugged.
@@ -688,6 +705,14 @@ mod desk {
             wifi_noted: Instant::now(),
             wifi_asked: Instant::now(),
             battery: phai_sys::read_battery(),
+            quick_open: false,
+            switcher: None,
+            snap_hint: None,
+            snap_menu: None,
+            light_since: None,
+            quick_hw: (None, None, None),
+            quick_drag: None,
+            night: false,
             drives: vec![],
             drives_seen: vec![],
         };
@@ -1050,7 +1075,7 @@ mod desk {
         fn open_server_manager(&mut self) {
             if !self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, SERVER_WIN)) {
                 let (x, y) = (((self.w() - shell::SERVER_W) / 2).max(8), ((self.h() - shell::SERVER_H + MENUBAR_H) / 2).max(MENUBAR_H + TITLE_H + 8));
-                self.wins.push(Win { client: ABOUT, toplevel: SERVER_WIN, surface: 0, x, y, minimized: false, saved: None, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None });
+                self.wins.push(Win { client: ABOUT, toplevel: SERVER_WIN, surface: 0, x, y, minimized: false, saved: None, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None });
             }
             self.server_asked = Instant::now() - Duration::from_secs(60);
             self.server_tick();
@@ -1354,7 +1379,7 @@ mod desk {
             self.sudo_then = cmd.into();
             if !self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, SUDO_WIN)) {
                 let (x, y) = ((self.w() - SUDO_W) / 2, (self.h() - SUDO_H + MENUBAR_H) / 2);
-                self.wins.push(Win { client: ABOUT, toplevel: SUDO_WIN, surface: 0, x, y, minimized: false, saved: None, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None });
+                self.wins.push(Win { client: ABOUT, toplevel: SUDO_WIN, surface: 0, x, y, minimized: false, saved: None, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None });
             }
             self.set_focus(Some((ABOUT, SUDO_WIN)));
             self.full = true;
@@ -1442,7 +1467,7 @@ mod desk {
             self.cp_fill();
             if !self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, CONTROL_WIN)) {
                 let (x, y) = (((self.w() - shell::CONTROL_W) / 2).max(0), ((self.h() - shell::CONTROL_H + MENUBAR_H) / 2).max(MENUBAR_H + TITLE_H));
-                self.wins.push(Win { client: ABOUT, toplevel: CONTROL_WIN, surface: 0, x, y, minimized: false, saved: None, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None });
+                self.wins.push(Win { client: ABOUT, toplevel: CONTROL_WIN, surface: 0, x, y, minimized: false, saved: None, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None });
             }
             self.set_focus(Some((ABOUT, CONTROL_WIN)));
             self.full = true;
@@ -1924,8 +1949,126 @@ mod desk {
 
         /// The Wi-Fi thread's answer when it has come; while เครือข่าย shows, iwd asked again every
         /// 4 s (a network found, the address come).
+        /// การตั้งค่าด่วน as it is now.
+        fn quick_view(&self) -> phai_display::quick::Quick {
+            let wifi = match &self.wifi_seen {
+                Some(Ok((st, nets))) => st.first().map(|s| (s.powered && s.state != "off", s.connected.as_ref().and_then(|p| nets.iter().find(|n| &n.path == p)).map(|n| n.name.clone()).unwrap_or_default())),
+                _ => None,
+            };
+            let battery = self.battery.map(|b| format!("{}%{}", b.percent, if b.charging { " · กำลังชาร์จ" } else if b.plugged { " · เสียบสายอยู่" } else { "" })).unwrap_or_default();
+            phai_display::quick::Quick {
+                wifi,
+                bluetooth: None,
+                night: self.night,
+                airplane: self.quick_hw.1,
+                saver: self.quick_hw.2,
+                thai: self.kb.group == 1,
+                layout: if self.settings.thai_layout == 1 { "ปัตตะโชติ" } else { "เกษมณี" }.into(),
+                brightness: self.quick_hw.0,
+                volume: self.volume,
+                battery,
+            }
+        }
+
+        /// The machine's switches read again (the backlight, the radios, the CPUs' preference).
+        fn quick_read(&mut self) {
+            #[cfg(target_os = "linux")]
+            {
+                use phai_display::quick::machine;
+                self.quick_hw = (machine::backlight(), machine::airplane(), machine::saver());
+            }
+        }
+
+        fn quick_toggle(&mut self) {
+            self.quick_open = !self.quick_open;
+            if self.quick_open {
+                self.menu = None;
+                self.ctx = None;
+                self.quick_read();
+                self.wifi_ask(WifiJob::Look);
+                self.sound(phai_display::sound::get_volume());
+            }
+            self.full = true;
+        }
+
+        /// A press inside การตั้งค่าด่วน.
+        fn quick_press(&mut self, p: phai_display::quick::Press) {
+            use phai_display::quick::{Press, Tile};
+            match p {
+                Press::Switch(Tile::Wifi) => {
+                    if let Some((on, _)) = self.quick_view().wifi {
+                        self.wifi_ask(WifiJob::Power(!on));
+                    }
+                }
+                Press::Switch(Tile::Night) => {
+                    self.night = !self.night;
+                }
+                Press::Switch(Tile::Airplane) => {
+                    #[cfg(target_os = "linux")]
+                    if let Some(on) = self.quick_hw.1 {
+                        phai_display::quick::machine::set_airplane(!on);
+                        self.toast(if on { "ปิดโหมดเครื่องบินแล้ว" } else { "เปิดโหมดเครื่องบินแล้ว: ปิดวิทยุทุกตัว" }.into());
+                    }
+                }
+                Press::Switch(Tile::Saver) => {
+                    #[cfg(target_os = "linux")]
+                    if let Some(on) = self.quick_hw.2 {
+                        phai_display::quick::machine::set_saver(!on);
+                    }
+                }
+                Press::Switch(Tile::Lang) => self.switch_language(),
+                Press::Switch(Tile::Bluetooth) | Press::More(Tile::Bluetooth) => {}
+                Press::More(Tile::Wifi) => {
+                    self.quick_open = false;
+                    self.cp_view.page = 2;
+                    self.open_settings();
+                }
+                Press::More(Tile::Lang) => {
+                    self.quick_open = false;
+                    self.cp_view.page = 6;
+                    self.open_settings();
+                }
+                Press::More(_) => {}
+                Press::Brightness(v) => {
+                    self.quick_drag = Some(0);
+                    self.quick_bar(0, v);
+                }
+                Press::Sound(v) => {
+                    self.quick_drag = Some(1);
+                    self.quick_bar(1, v);
+                }
+                Press::Settings => {
+                    self.quick_open = false;
+                    self.open_settings();
+                }
+                Press::Power => {
+                    self.quick_open = false;
+                    self.power();
+                }
+                Press::Panel => {}
+            }
+            self.quick_read();
+            self.full = true;
+        }
+
+        /// A bar set to `v` (0..1): 0 the backlight, 1 the sound.
+        fn quick_bar(&mut self, which: u8, v: f32) {
+            if which == 0 {
+                #[cfg(target_os = "linux")]
+                phai_display::quick::machine::set_backlight(v);
+                if self.quick_hw.0.is_some() {
+                    self.quick_hw.0 = Some(v.max(0.05));
+                }
+            } else if self.volume.is_some() {
+                let pct = (v * 100.0).round() as u8;
+                self.volume = Some((pct, false));
+                self.sound(vec!["set-volume".into(), "@DEFAULT_AUDIO_SINK@".into(), format!("{pct}%")]);
+            }
+            self.full = true;
+        }
+
         fn wifi_tick(&mut self) {
-            let open = self.cp_view.page == 2 && self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, CONTROL_WIN));
+            let open = (self.cp_view.page == 2 && self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, CONTROL_WIN))) || self.quick_open;
             if let Some(rx) = &self.wifi_rx {
                 match rx.try_recv() {
                     Ok(a) => {
@@ -2150,6 +2293,14 @@ mod desk {
                     if let Some(c) = self.clients.get_mut(&key.0) {
                         let _ = c.configure(key.1, m.w, m.h, &[1, 4]);
                     }
+                } else if let Some((z, _)) = self.wins[i].snap {
+                    // in a zone: the same zone of the new screen
+                    let r = shell::zone_rect(sw, sh, z);
+                    self.wins[i].x = r.x;
+                    self.wins[i].y = r.y;
+                    if let Some(c) = self.clients.get_mut(&key.0) {
+                        let _ = c.configure(key.1, r.w, r.h, &[4]);
+                    }
                 } else {
                     // where it was on the screen, in proportion (a window in the middle stays in
                     // the middle), its title bar where it can be taken
@@ -2229,7 +2380,7 @@ mod desk {
             }
             if !self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, SETUP_WIN)) {
                 let (x, y) = ((self.w() - SETUP_W) / 2, (self.h() - SETUP_H + MENUBAR_H) / 2);
-                self.wins.push(Win { client: ABOUT, toplevel: SETUP_WIN, surface: 0, x, y, minimized: false, saved: None, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None });
+                self.wins.push(Win { client: ABOUT, toplevel: SETUP_WIN, surface: 0, x, y, minimized: false, saved: None, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None });
             }
             self.set_focus(Some((ABOUT, SETUP_WIN)));
             self.full = true;
@@ -2423,7 +2574,7 @@ mod desk {
             ];
             if !self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, ABOUT_WIN)) {
                 let (x, y) = ((self.w() - SHOWCASE_W) / 2, (self.h() - SHOWCASE_H + MENUBAR_H) / 2);
-                self.wins.push(Win { client: ABOUT, toplevel: 1, surface: 0, x, y, minimized: false, saved: None, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None });
+                self.wins.push(Win { client: ABOUT, toplevel: 1, surface: 0, x, y, minimized: false, saved: None, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None });
             }
             self.set_focus(Some((ABOUT, 1)));
             self.full = true;
@@ -2584,7 +2735,7 @@ mod desk {
                 let tops: Vec<(u32, u32)> = self.clients[&k].windows.iter().map(|w| (w.toplevel, w.surface)).collect();
                 for (t, s) in &tops {
                     if self.index((k, *t)).is_none() {
-                        self.wins.push(Win { client: k, toplevel: *t, surface: *s, x: 0, y: 0, minimized: false, saved: None, placed: false, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None });
+                        self.wins.push(Win { client: k, toplevel: *t, surface: *s, x: 0, y: 0, minimized: false, saved: None, placed: false, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None });
                         // a program's window: what was started is here, the pointer stops turning
                         self.busy = None;
                     }
@@ -2947,6 +3098,8 @@ mod desk {
                     (s.w, s.h, vec![4u32])
                 }
                 None => {
+                    // a snapped window maximized comes back to its own size, not its zone's
+                    let r = self.wins[i].snap.take().map(|(_, b)| b).unwrap_or(r);
                     self.wins[i].saved = Some(r);
                     let m = shell::maximized(self.w(), self.h());
                     self.wins[i].x = m.x;
@@ -2997,6 +3150,151 @@ mod desk {
         }
 
         /// Whose window `wins[i]` is, for the dock.
+        /// A window's title: Phai's own by name, a program's as it set it (else its app id).
+        fn title_of(&self, i: usize) -> String {
+            let w = &self.wins[i];
+            if w.client == ABOUT {
+                return match w.toplevel {
+                    SETUP_WIN => "ติดตั้งไผ่",
+                    SETTINGS_WIN => "ตั้งค่า",
+                    CONTROL_WIN => "แผงควบคุม",
+                    SUDO_WIN => "ยืนยันเจ้าของเครื่อง",
+                    SERVER_WIN => "จัดการเซิร์ฟเวอร์",
+                    _ => "ไผ่มีอะไรให้",
+                }
+                .to_string();
+            }
+            let win = self.clients.get(&w.client).and_then(|c| c.windows.iter().find(|x| x.toplevel == w.toplevel));
+            match win {
+                Some(x) if !x.title.is_empty() => x.title.clone(),
+                Some(x) if !x.app_id.is_empty() => x.app_id.clone(),
+                _ => "โปรแกรม".into(),
+            }
+        }
+
+        /// Alt+Tab: the windows, the one in front first, then the others down the pile, the
+        /// minimized last; each one's picture (a program's buffer, Phai's own from the screen),
+        /// its title and its program's icon.
+        fn switcher_open(&mut self, back: bool) {
+            let shown = self.shown();
+            let mut order: Vec<usize> = shown.iter().rev().copied().collect();
+            for i in self.listed() {
+                if !order.contains(&i) {
+                    order.push(i);
+                }
+            }
+            if order.is_empty() {
+                return;
+            }
+            let mut cards = vec![];
+            for &i in &order {
+                let w = &self.wins[i];
+                let pic = if w.client == ABOUT {
+                    match self.content(w) {
+                        Some((r, _)) if shown.contains(&i) => self.canvas.snapshot(shell::outline(r, true), 0.0),
+                        _ => (vec![], 0, 0),
+                    }
+                } else {
+                    self.clients.get(&w.client).and_then(|c| c.pictures.get(&w.surface)).map(|p| (p.px.clone(), p.w, p.h)).unwrap_or((vec![], 0, 0))
+                };
+                let icon = match self.owner_of(i) {
+                    shell::Owner::App(a) => shell::apps()[a].icon,
+                    shell::Owner::Other(_) => "window",
+                };
+                cards.push((pic, self.title_of(i), icon, (w.client, w.toplevel)));
+            }
+            let n = cards.len();
+            let chosen = if n == 1 { 0 } else if back { n - 1 } else { 1 };
+            self.switcher = Some((cards, chosen));
+            self.menu = None;
+            self.ctx = None;
+            self.quick_open = false;
+            self.full = true;
+        }
+
+        /// Whether a window can be put in a zone: a program's, or Phai's own that stretch.
+        fn snappable(&self, i: usize) -> bool {
+            self.wins[i].client != ABOUT || stretches(self.wins[i].toplevel)
+        }
+
+        /// A window put in a zone; the whole area is maximizing.
+        fn snap_to(&mut self, i: usize, z: shell::Zone) {
+            if !self.snappable(i) {
+                return;
+            }
+            if z == (0, 0, 12, 12) {
+                if self.wins[i].saved.is_none() {
+                    self.toggle_max(i);
+                }
+                return;
+            }
+            let Some((now, _)) = self.content(&self.wins[i]) else { return };
+            if self.wins[i].saved.is_some() {
+                self.toggle_max(i);
+            }
+            let before = self.wins[i].snap.map(|s| s.1).unwrap_or(now);
+            let r = shell::zone_rect(self.w(), self.h(), z);
+            let key = (self.wins[i].client, self.wins[i].toplevel);
+            self.wins[i].snap = Some((z, before));
+            self.wins[i].x = r.x;
+            self.wins[i].y = r.y;
+            if let Some(c) = self.clients.get_mut(&key.0) {
+                let _ = c.configure(key.1, r.w, r.h, &[4]);
+            }
+            self.raise(key);
+            self.set_focus(Some(key));
+            self.full = true;
+        }
+
+        /// Out of its zone, at the size it had, where `x` (the pointer) holds its title bar.
+        fn unsnap(&mut self, i: usize) -> Option<i32> {
+            let (_, before) = self.wins[i].snap.take()?;
+            let key = (self.wins[i].client, self.wins[i].toplevel);
+            if let Some(c) = self.clients.get_mut(&key.0) {
+                let _ = c.configure(key.1, before.w, before.h, &[4]);
+            }
+            self.full = true;
+            Some(before.w)
+        }
+
+        /// Win+arrows: left and right halves, up the whole area, down back (or down to the dock).
+        fn snap_key(&mut self, code: u16) {
+            let Some(i) = self.focus.and_then(|f| self.index(f)) else { return };
+            let z = self.wins[i].snap.map(|s| s.0);
+            let maxed = self.wins[i].saved.is_some();
+            match code {
+                phai_input::KEY_LEFT => self.snap_to(i, if z == Some((6, 0, 6, 12)) { (0, 0, 12, 12) } else { (0, 0, 6, 12) }),
+                phai_input::KEY_RIGHT => self.snap_to(i, if z == Some((0, 0, 6, 12)) { (0, 0, 12, 12) } else { (6, 0, 6, 12) }),
+                phai_input::KEY_UP => self.snap_to(i, (0, 0, 12, 12)),
+                _ => {
+                    if maxed {
+                        self.toggle_max(i);
+                    } else if let Some((_, before)) = self.wins[i].snap {
+                        // back where it was before it was put in the zone
+                        self.unsnap(i);
+                        self.wins[i].x = before.x;
+                        self.wins[i].y = before.y;
+                    } else {
+                        self.minimize(i);
+                    }
+                }
+            }
+        }
+
+        /// Alt let go: the window chosen comes forward (from the dock if it was minimized).
+        fn switcher_done(&mut self) {
+            if let Some((cards, chosen)) = self.switcher.take() {
+                if let Some(k) = cards.get(chosen).map(|c| c.3) {
+                    if let Some(i) = self.index(k) {
+                        self.wins[i].minimized = false;
+                    }
+                    self.raise(k);
+                    self.set_focus(Some(k));
+                }
+                self.full = true;
+            }
+        }
+
         fn owner_of(&self, i: usize) -> shell::Owner {
             let w = &self.wins[i];
             if w.client == ABOUT {
@@ -3090,7 +3388,7 @@ mod desk {
                 if mb.lang.contains(x, y) {
                     return Hit::Lang;
                 }
-                if mb.sound.contains(x, y) && self.volume.is_some() {
+                if (mb.sound.contains(x, y) && self.volume.is_some()) || (mb.battery.contains(x, y) && self.battery.is_some()) {
                     return Hit::Sound;
                 }
                 if mb.drive.contains(x, y) && !self.drives.is_empty() {
@@ -3190,12 +3488,51 @@ mod desk {
                 // the pointer moves on the login page, and no window under it hears of it
                 return;
             }
+            // resting on a window's green light: its menu of layouts after 500 ms (dock_tick-like in tick)
+            match self.hit(x, y) {
+                Hit::Win(i, Part::Maximize) if self.drag.is_none() && self.snappable(i) => {
+                    let k = (self.wins[i].client, self.wins[i].toplevel);
+                    if self.light_since.is_none_or(|(lk, _)| lk != k) {
+                        self.light_since = Some((k, Instant::now()));
+                    }
+                }
+                _ => {
+                    self.light_since = None;
+                    // the menu stays while the pointer is on it
+                    if let Some(k) = self.snap_menu {
+                        let keep = self.index(k).and_then(|i| self.content(&self.wins[i])).is_some_and(|(r, _)| shell::snap_menu(r, self.w()).0.grow(12).contains(x, y));
+                        if !keep {
+                            self.snap_menu = None;
+                            self.full = true;
+                        } else {
+                            self.full = true;
+                        }
+                    }
+                }
+            }
+            // a bar of การตั้งค่าด่วน held and dragged
+            if let Some(which) = self.quick_drag {
+                let l = phai_display::quick::layout(self.w(), MENUBAR_H);
+                let bar = if which == 0 { l.bright.1 } else { l.sound.1 };
+                self.quick_bar(which, phai_display::quick::along(bar, x));
+                return;
+            }
             match self.drag {
-                Some(Drag::Move { key, dx, dy }) => {
+                Some(Drag::Move { key, mut dx, dy }) => {
                     if let Some(i) = self.index(key) {
+                        // out of its zone: back to its own size, the title bar under the pointer
+                        if let Some(w) = self.unsnap(i) {
+                            dx = dx.min(w - 60).max(40);
+                            self.drag = Some(Drag::Move { key, dx, dy });
+                        }
                         self.wins[i].x = x - dx;
                         self.wins[i].y = (y - dy).max(MENUBAR_H + TITLE_H);
                         self.wins[i].saved = None;
+                        // at an edge: where it would go, shown
+                        let hint = if self.snappable(i) { shell::edge_zone(x, y, self.w(), self.h()) } else { None };
+                        if hint != self.snap_hint {
+                            self.snap_hint = hint;
+                        }
                         self.full = true;
                     }
                     return;
@@ -3463,8 +3800,43 @@ mod desk {
                 return;
             }
             let (x, y) = (self.ptr.0 as i32, self.ptr.1 as i32);
+            if !pressed && self.quick_drag.take().is_some() {
+                return;
+            }
+            // the green light's menu open: a zone puts the window there; anywhere else closes it
+            if pressed && code != phai_input::BTN_RIGHT {
+                if let Some(k) = self.snap_menu.take() {
+                    if let Some(i) = self.index(k) {
+                        if let Some((r, _)) = self.content(&self.wins[i]) {
+                            let (panel, zones) = shell::snap_menu(r, sw);
+                            if let Some(&(l, z, _)) = zones.iter().find(|(_, _, zr)| zr.contains(x, y)) {
+                                self.snap_to(i, shell::LAYOUTS[l][z]);
+                                return;
+                            }
+                            self.full = true;
+                            if panel.contains(x, y) {
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
+            // การตั้งค่าด่วน open: a press inside it is its own; outside, it closes (and the press
+            // goes nowhere else, as on Windows)
+            if pressed && self.quick_open && code != phai_input::BTN_RIGHT {
+                match phai_display::quick::press(&phai_display::quick::layout(sw, MENUBAR_H), x, y) {
+                    Some(p) => self.quick_press(p),
+                    None => self.quick_toggle(),
+                }
+                return;
+            }
             if !pressed {
-                if self.drag.take().is_some() {
+                if let Some(d) = self.drag.take() {
+                    if let (Drag::Move { key, .. }, Some(z)) = (d, self.snap_hint.take()) {
+                        if let Some(i) = self.index(key) {
+                            self.snap_to(i, z);
+                        }
+                    }
                     self.full = true;
                     return;
                 }
@@ -3602,7 +3974,8 @@ mod desk {
                     self.full = true;
                 }
                 Hit::Lang => self.switch_language(),
-                Hit::Sound => self.sound(phai_display::sound::toggle_mute()),
+                // the sound and the battery on the menu bar open การตั้งค่าด่วน, as Windows' do
+                Hit::Sound => self.quick_toggle(),
                 Hit::Drive => self.eject(),
                 Hit::DockWin(k) => {
                     let owners: Vec<shell::Owner> = self.listed().into_iter().map(|i| self.owner_of(i)).collect();
@@ -3745,6 +4118,45 @@ mod desk {
                 self.lock();
                 return;
             }
+            // Alt+Tab (Shift: back): the windows as pictures; letting go of Alt brings the chosen one
+            if value != 0 && code == phai_input::KEY_TAB && self.kb.alt && !self.live && self.login.is_none() {
+                match self.switcher.as_mut() {
+                    Some((cards, chosen)) => {
+                        let n = cards.len();
+                        *chosen = if self.kb.shift { (*chosen + n - 1) % n } else { (*chosen + 1) % n };
+                        self.full = true;
+                    }
+                    None => self.switcher_open(self.kb.shift),
+                }
+                return;
+            }
+            if self.switcher.is_some() {
+                if value == 0 && matches!(code, phai_input::KEY_LEFTALT | phai_input::KEY_RIGHTALT) {
+                    self.kb.key(code, false);
+                    self.switcher_done();
+                    return;
+                }
+                if value == 1 && code == phai_input::KEY_ESC {
+                    self.switcher = None;
+                    self.full = true;
+                    return;
+                }
+            }
+            // Win+arrows: Snap (left and right halves, up the whole area, down back)
+            if value == 1 && self.kb.meta && !self.live && matches!(code, phai_input::KEY_LEFT | phai_input::KEY_RIGHT | phai_input::KEY_UP | phai_input::KEY_DOWN) {
+                self.snap_key(code);
+                return;
+            }
+            // Win+A: การตั้งค่าด่วน, as on Windows
+            if value == 1 && code == KEY_A && self.kb.meta && !self.live {
+                self.quick_toggle();
+                return;
+            }
+            // Escape closes การตั้งค่าด่วน
+            if value == 1 && code == phai_input::KEY_ESC && self.quick_open {
+                self.quick_toggle();
+                return;
+            }
             // Alt+F4: closes the window in front, as its red button does (as on Windows)
             if value == 1 && code == 62 && self.kb.alt {
                 if let Some(i) = self.focus.and_then(|f| self.index(f)) {
@@ -3881,6 +4293,12 @@ mod desk {
         }
 
         fn tick(&mut self) {
+            if let Some((k, t)) = self.light_since {
+                if self.snap_menu != Some(k) && t.elapsed() >= Duration::from_millis(500) {
+                    self.snap_menu = Some(k);
+                    self.full = true;
+                }
+            }
             if self.fade_in.is_some() {
                 // every frame of the fade from the boot screen
                 self.full = true;
@@ -3987,33 +4405,16 @@ mod desk {
                 Hit::Win(i, p @ (Part::Close | Part::Maximize | Part::Minimize)) => shown.iter().position(|&s| s == i).map(|k| (k, p)),
                 _ => None,
             };
-            let titles: Vec<String> = self
-                .wins
-                .iter()
-                .map(|w| {
-                    if w.client == ABOUT {
-                        return match w.toplevel {
-                            SETUP_WIN => "ติดตั้งไผ่".to_string(),
-                            SETTINGS_WIN => "ตั้งค่า".to_string(),
-                            CONTROL_WIN => "แผงควบคุม".to_string(),
-                            SUDO_WIN => "ยืนยันเจ้าของเครื่อง".to_string(),
-                            SERVER_WIN => "จัดการเซิร์ฟเวอร์".to_string(),
-                            _ => "ไผ่มีอะไรให้".to_string(),
-                        };
-                    }
-                    let win = self.clients.get(&w.client).and_then(|c| c.windows.iter().find(|x| x.toplevel == w.toplevel));
-                    match win {
-                        Some(x) if !x.title.is_empty() => x.title.clone(),
-                        Some(x) if !x.app_id.is_empty() => x.app_id.clone(),
-                        _ => "โปรแกรม".into(),
-                    }
-                })
-                .collect();
+            let titles: Vec<String> = (0..self.wins.len()).map(|i| self.title_of(i)).collect();
             let owners: Vec<shell::Owner> = (0..self.wins.len()).map(|i| self.owner_of(i)).collect();
             let geos: Vec<Option<(Rect, Rect)>> = self.wins.iter().map(|w| self.content(w)).collect();
             let layers: Vec<Vec<(u32, i32, i32, usize, usize, bool)>> = self.wins.iter().map(|w| self.layers(w)).collect();
             let framed: Vec<bool> = self.wins.iter().map(|w| self.framed(w)).collect();
             let ctx_view: Option<(Vec<(String, &'static str, bool)>, (i32, i32))> = self.ctx.as_ref().map(|c| (c.rows.iter().map(|(t, i, on, _)| (t.clone(), *i, *on)).collect(), c.at));
+            let quick_view = self.quick_open.then(|| self.quick_view());
+            let snap_target = self.snap_hint;
+            let snap_menu_win = self.snap_menu.and_then(|k| self.index(k)).and_then(|i| self.content(&self.wins[i])).map(|(r, _)| r);
+            let switch_view: Option<(Vec<(&[u32], usize, usize, &str, &str)>, usize)> = self.switcher.as_ref().map(|(cards, chosen)| (cards.iter().map(|(p, t, i, _)| (&p.0[..], p.1, p.2, t.as_str(), *i)).collect(), *chosen));
             let Desk { canvas, look, painters, clients, wins, focus, menu, toast, kb, about, setup, settings, live, sudo, server, ghosts, cp, .. } = self;
             let mut views = Vec::new();
             for &i in &shown {
@@ -4064,6 +4465,10 @@ mod desk {
                 battery: self.battery,
                 drives: self.drives.len(),
                 login: self.login.as_ref(),
+                quick: quick_view.as_ref(),
+                switcher: switch_view.as_ref().map(|(v, c)| (&v[..], *c)),
+                snap_target: snap_target,
+                snap_menu: snap_menu_win,
             };
             canvas.clip = clip;
             // a large redraw is shared among up to four cores (PHAI_PAINTERS=1 draws on one)
@@ -4124,13 +4529,20 @@ mod desk {
             let canvas = &self.canvas;
             // to the screen: the rows of the clip, in the screen's pixels
             let clip = canvas.phys(clip).intersect(&canvas.full());
-            let (cw, pitch) = (canvas.w, self.screen.pitch);
+            let (cw, pitch, night) = (canvas.w, self.screen.pitch, self.night);
             let fb = self.screen.pixels_mut();
             for y in clip.y..clip.bottom() {
                 let src = &canvas.px[y as usize * cw + clip.x as usize..y as usize * cw + clip.right() as usize];
                 let at = y as usize * pitch + clip.x as usize * 4;
-                for (d, s) in fb[at..at + src.len() * 4].chunks_exact_mut(4).zip(src) {
-                    d.copy_from_slice(&s.to_le_bytes());
+                // แสงกลางคืน: warmer as it goes out, the canvas itself kept as drawn
+                if night {
+                    for (d, s) in fb[at..at + src.len() * 4].chunks_exact_mut(4).zip(src) {
+                        d.copy_from_slice(&phai_display::quick::warm(*s).to_le_bytes());
+                    }
+                } else {
+                    for (d, s) in fb[at..at + src.len() * 4].chunks_exact_mut(4).zip(src) {
+                        d.copy_from_slice(&s.to_le_bytes());
+                    }
                 }
             }
             let _ = self.screen.flush_rect(clip.x as u16, clip.y as u16, clip.w as u16, clip.h as u16);

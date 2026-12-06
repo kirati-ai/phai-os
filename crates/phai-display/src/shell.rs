@@ -198,10 +198,12 @@ pub const APPS: [App; 22] = [
     App { th: "หนังและเพลง", en: "mpv", cmd: "mpv --player-operation-mode=pseudo-gui", icon: "media" },
     App { th: "ดูรูป", en: "Pictures", cmd: "phai-view", icon: "photos" },
     App { th: "แอป Windows", en: "Wine", cmd: "wine winefile", icon: "window" },
-    App { th: "ไผ่มีอะไรให้", en: "About Phai", cmd: "about", icon: "help" },
     App { th: "เครื่องคิดเลข", en: "Calculator", cmd: "phai-calc", icon: "calc" },
     App { th: "สมุดจด", en: "Notes", cmd: "phai-notes", icon: "text" },
     App { th: "เทอร์มินัล", en: "Terminal", cmd: "foot", icon: "terminal" },
+    // past the dock's first nine: its icon is the bamboo, as ไผ่'s (the programs) is, and the dock
+    // showed two bamboos (the owner, 2026-12-06: "ทำไมมี phai icon ขึ้น 2 ที่?")
+    App { th: "ไผ่มีอะไรให้", en: "About Phai", cmd: "about", icon: "help" },
     App { th: "เทอร์มินัลผู้ดูแล", en: "Admin terminal", cmd: "admin-terminal", icon: "terminal" },
     App { th: "ล็อกหน้าจอ", en: "Lock screen (Win+L)", cmd: "lock", icon: "key" },
     App { th: "ติดตั้งลงเครื่อง", en: "Install", cmd: "setup", icon: "install" },
@@ -851,6 +853,15 @@ pub struct Scene<'a> {
     pub drives: usize,
     /// The login page (at boot) or the lock screen: drawn alone over the wallpaper.
     pub login: Option<&'a Login>,
+    /// การตั้งค่าด่วน, open (crate::quick).
+    pub quick: Option<&'a crate::quick::Quick>,
+    /// Alt+Tab: each window's picture (pixels, width, height; empty: none), title and icon, and
+    /// the one chosen.
+    pub switcher: Option<(&'a [(&'a [u32], usize, usize, &'a str, &'a str)], usize)>,
+    /// Snap: where a window dragged to an edge would go; the green light's menu of a window (its
+    /// content).
+    pub snap_target: Option<Zone>,
+    pub snap_menu: Option<Rect>,
 }
 
 /// The login page and the lock screen (docs/blueprint.md: phai-shell's "หน้า login ... ล็อกจอ"):
@@ -1550,6 +1561,18 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
         c.shadow(r, 15.0, 16.0, 5, 0.45);
         capsule(c, look, r, 0.7);
         text(c, look, t, 13.0, r.x + 18, r.y + 20, TEXT, true);
+    }
+    if let Some(z) = s.snap_target {
+        draw_snap_target(c, look, z);
+    }
+    if let Some(win) = s.snap_menu {
+        draw_snap_menu(c, look, win, s.pointer);
+    }
+    if let Some(q) = s.quick {
+        quick_panel(c, look, q, s.pointer);
+    }
+    if let Some((cards, chosen)) = s.switcher {
+        switcher(c, look, cards, chosen);
     }
     // the right-click menu, over everything
     if let Some((rows, at)) = s.ctx {
@@ -2723,6 +2746,198 @@ pub fn cursor_rect(cur: &crate::cursor::Cursor, x: i32, y: i32) -> Rect {
     Rect::new(x - cur.hot.0 - 1, y - cur.hot.1 - 1, cur.w as i32 + 4, cur.h as i32 + 5)
 }
 
+/// การตั้งค่าด่วน (crate::quick): six switches, brightness and sound, the battery, แผงควบคุม and power;
+/// a switch the machine lacks is dimmed with the reason under its name.
+fn quick_panel(c: &mut Canvas, look: &mut Look, q: &crate::quick::Quick, pointer: (i32, i32)) {
+    use crate::quick::{layout, TILES};
+    let l = layout(c.logical().w, MENUBAR_H);
+    let r = l.panel;
+    c.shadow(r, 14.0, 22.0, 8, 0.55);
+    c.glass(r, 14.0, &look.frosted, 0.5, 0.12);
+    c.round(Rect::new(r.x + 1, r.y + 1, r.w - 2, r.h - 2), 13.0, |_, _, _| rgba(6, 20, 13, 210));
+    for (k, t) in TILES.iter().enumerate() {
+        let tr = l.tiles[k];
+        let (on, can, more) = q.state(*t);
+        let over = can && tr.contains(pointer.0, pointer.1);
+        let fill = match (on, over) {
+            (true, false) => rgba(16, 150, 100, 235),
+            (true, true) => rgba(24, 170, 115, 245),
+            (false, true) => rgba(255, 255, 255, 34),
+            (false, false) => rgba(255, 255, 255, 20),
+        };
+        c.round(tr, 10.0, |_, _, _| fill);
+        let (ic, name) = t.look();
+        let ic = if *t == crate::quick::Tile::Lang && !q.thai { "lang-en" } else { ic };
+        let col = if !can { (110, 150, 128) } else if on { (240, 255, 248) } else { TEXT };
+        icon(c, look, ic, tr.x + 10, tr.y + 9, col);
+        let n = fit(look, name, 12.0, true, (tr.w - 20) as f32);
+        text(c, look, &n, 12.0, tr.x + 10, tr.y + 48, if can { TEXT } else { (130, 170, 148) }, true);
+        let m = fit(look, &more, 10.5, false, (tr.w - 20) as f32);
+        text(c, look, &m, 10.5, tr.x + 10, tr.y + 62, if on { (210, 255, 232) } else { DIM }, false);
+        if t.has_more() && can {
+            icon(c, look, "forward-16", tr.right() - 24, tr.y + 12, if on { (240, 255, 248) } else { DIM });
+        }
+    }
+    let slider = |c: &mut Canvas, look: &mut Look, (row, bar): (Rect, Rect), name: &str, v: Option<f32>, note: &str| {
+        icon(c, look, name, row.x, row.y + (row.h - 24) / 2, if v.is_some() { TEXT } else { (110, 150, 128) });
+        match v {
+            Some(v) => {
+                c.round(bar, 3.0, |_, _, _| rgba(255, 255, 255, 40));
+                let fill = Rect::new(bar.x, bar.y, (bar.w as f32 * v) as i32, bar.h);
+                c.round(fill, 3.0, |_, _, _| rgba(52, 211, 153, 255));
+                let k = Rect::new(fill.right() - 9, bar.y - 6, 18, 18);
+                c.shadow(k, 9.0, 4.0, 1, 0.5);
+                c.round(k, 9.0, |_, _, _| rgba(232, 255, 243, 255));
+            }
+            None => {
+                text(c, look, note, 11.5, bar.x, row.y + 21, (130, 170, 148), false);
+            }
+        }
+    };
+    slider(c, look, l.bright, "brightness", q.brightness, "จอนี้ปรับความสว่างจากเครื่องไม่ได้");
+    let vol = q.volume.map(|(v, m)| if m { 0.0 } else { v as f32 / 100.0 });
+    slider(c, look, l.sound, if q.volume.is_some_and(|v| v.1) { "mute" } else { "sound" }, vol, "ไม่มีเสียงออก");
+    c.round(l.foot, 13.0, |_, _, _| rgba(0, 0, 0, 70));
+    if !q.battery.is_empty() {
+        icon(c, look, "battery-charge", l.foot.x + 18, l.foot.y + 17, EMERALD);
+        text(c, look, &q.battery, 12.0, l.foot.x + 50, l.foot.y + 34, TEXT, false);
+    }
+    for (b, ic) in [(l.settings, "settings"), (l.power, "power")] {
+        let over = b.contains(pointer.0, pointer.1);
+        c.round(b, 18.0, |_, _, _| rgba(255, 255, 255, if over { 50 } else { 26 }));
+        icon(c, look, ic, b.x + 6, b.y + 6, TEXT);
+    }
+}
+
+/// Alt+Tab (desktop/docs/windows-like.md): the windows as pictures in a row in the middle of the
+/// screen, the one chosen outlined in emerald, each one's icon and title under it; as many as fit,
+/// the row moving so the chosen one is always there.
+pub fn switcher(c: &mut Canvas, look: &mut Look, cards: &[(&[u32], usize, usize, &str, &str)], chosen: usize) {
+    let l = c.logical();
+    let (cw, ch, gap) = (220, 150, 18);
+    let room = (((l.w - 80 + gap) / (cw + gap)) as usize).clamp(1, 8);
+    let n = cards.len().min(room);
+    let first = if chosen < n { 0 } else { chosen + 1 - n };
+    let ni = n as i32;
+    let width = ni * cw + (ni - 1) * gap + 48;
+    let r = Rect::new((l.w - width) / 2, (l.h - ch - 96) / 2, width, ch + 96);
+    c.shadow(r, 18.0, 22.0, 8, 0.55);
+    c.glass(r, 18.0, &look.frosted, 0.5, 0.12);
+    c.round(Rect::new(r.x + 1, r.y + 1, r.w - 2, r.h - 2), 17.0, |_, _, _| rgba(6, 20, 13, 210));
+    for (slot_k, (k, &(px, pw, ph, title, ic))) in cards.iter().enumerate().skip(first).take(n).enumerate() {
+        let slot = Rect::new(r.x + 24 + slot_k as i32 * (cw + gap), r.y + 24, cw, ch);
+        let on = k == chosen;
+        if on {
+            c.round(slot.grow(6), 12.0, |_, _, _| rgba(52, 211, 153, 60));
+            c.round(slot.grow(6), 12.0, |_, _, d| if d > -2.5 { rgba(52, 211, 153, 255) } else { 0 });
+        }
+        if pw > 0 && ph > 0 && px.len() >= pw * ph {
+            let k2 = (slot.w as f32 / pw as f32).min(slot.h as f32 / ph as f32);
+            let (dw, dh) = ((pw as f32 * k2) as i32, (ph as f32 * k2) as i32);
+            c.picture_scaled(px, pw, ph, Rect::new(slot.x + (slot.w - dw) / 2, slot.y + (slot.h - dh) / 2, dw, dh), 1.0);
+        } else {
+            // no picture (minimized before it was seen): its program's icon, large
+            c.round(slot, 8.0, |_, _, _| rgba(255, 255, 255, 14));
+            if !app_icon(c, look, ic, 64, slot.x + (slot.w - 64) / 2, slot.y + (slot.h - 64) / 2, false) {
+                icon(c, look, "window-40", slot.x + (slot.w - 40) / 2, slot.y + (slot.h - 40) / 2, DIM);
+            }
+        }
+        if !app_icon(c, look, ic, 18, slot.x + 2, slot.bottom() + 12, false) {
+            icon(c, look, "window-16", slot.x + 3, slot.bottom() + 13, if on { EMERALD } else { DIM });
+        }
+        let t = fit(look, title, 12.0, on, (slot.w - 28) as f32);
+        text(c, look, &t, 12.0, slot.x + 26, slot.bottom() + 25, if on { TEXT } else { DIM }, on);
+    }
+}
+
+/// A place on the screen for a window, in twelfths of the work area (x, y, w, h): the area between
+/// the menu bar and the dock's top, as maximized windows have (desktop/docs/windows-like.md, Snap).
+pub type Zone = (i32, i32, i32, i32);
+
+/// The layouts offered on the green light: halves, two thirds and a third, three columns, quarters.
+pub const LAYOUTS: [&[Zone]; 4] = [
+    &[(0, 0, 6, 12), (6, 0, 6, 12)],
+    &[(0, 0, 8, 12), (8, 0, 4, 12)],
+    &[(0, 0, 4, 12), (4, 0, 4, 12), (8, 0, 4, 12)],
+    &[(0, 0, 6, 6), (6, 0, 6, 6), (0, 6, 6, 6), (6, 6, 6, 6)],
+];
+
+/// The whole place of a zone on a `w` x `h` screen, title bar included.
+pub fn zone_outer(w: i32, h: i32, z: Zone) -> Rect {
+    let m = maximized(w, h);
+    let (top, bottom) = (MENUBAR_H, m.bottom());
+    let x0 = z.0 * w / 12;
+    let x1 = (z.0 + z.2) * w / 12;
+    let y0 = top + z.1 * (bottom - top) / 12;
+    let y1 = top + (z.1 + z.3) * (bottom - top) / 12;
+    Rect::new(x0, y0, x1 - x0, y1 - y0)
+}
+
+/// A zone's content (under its title bar), what the program is told to fill.
+pub fn zone_rect(w: i32, h: i32, z: Zone) -> Rect {
+    let o = zone_outer(w, h, z);
+    Rect::new(o.x, o.y + TITLE_H, o.w, o.h - TITLE_H)
+}
+
+/// What a window dragged with the pointer at (x, y) would do: the left or right half at those
+/// edges (a quarter near the corners), the whole area at the top edge (maximize: the full zone).
+pub fn edge_zone(x: i32, y: i32, w: i32, h: i32) -> Option<Zone> {
+    let m = maximized(w, h);
+    let corner = 80;
+    let left = x <= 1;
+    let right = x >= w - 2;
+    if left || right {
+        let cx = if left { 0 } else { 6 };
+        if y < MENUBAR_H + corner {
+            return Some((cx, 0, 6, 6));
+        }
+        if y > m.bottom() - corner {
+            return Some((cx, 6, 6, 6));
+        }
+        return Some((cx, 0, 6, 12));
+    }
+    (y <= 1).then_some((0, 0, 12, 12))
+}
+
+/// The green light's menu for a window with content `win` on a screen `sw` wide: its panel and
+/// each layout's zones (the layout, the zone, where it is drawn).
+pub fn snap_menu(win: Rect, sw: i32) -> (Rect, Vec<(usize, usize, Rect)>) {
+    let light = button(win, 1);
+    let (mw, mh, gap) = (84, 54, 10);
+    let (rw, rh) = (4 * mw + 3 * gap + 24, 2 * mh + gap + 24 + 26);
+    let r = Rect::new((light.x + light.w / 2 - rw / 2).clamp(8, (sw - rw - 8).max(8)), light.bottom() + 10, rw, rh);
+    let mut zones = vec![];
+    for (k, layout) in LAYOUTS.iter().enumerate() {
+        let m = Rect::new(r.x + 12 + k as i32 * (mw + gap), r.y + 34, mw, mh * 2 + gap);
+        for (z, &(x, y, w, h)) in layout.iter().enumerate() {
+            zones.push((k, z, Rect::new(m.x + x * m.w / 12 + 2, m.y + y * m.h / 12 + 2, w * m.w / 12 - 4, h * m.h / 12 - 4)));
+        }
+    }
+    (r, zones)
+}
+
+/// The green light's menu drawn, the zone under the pointer lit.
+fn draw_snap_menu(c: &mut Canvas, look: &mut Look, win: Rect, pointer: (i32, i32)) {
+    let (r, zones) = snap_menu(win, c.logical().w);
+    c.shadow(r, 12.0, 22.0, 8, 0.55);
+    c.glass(r, 12.0, &look.frosted, 0.5, 0.12);
+    c.round(Rect::new(r.x + 1, r.y + 1, r.w - 2, r.h - 2), 11.0, |_, _, _| rgba(6, 20, 13, 210));
+    text(c, look, "จัดหน้าต่าง", 11.5, r.x + 14, r.y + 22, DIM, false);
+    for (_, _, zr) in zones {
+        let on = zr.contains(pointer.0, pointer.1);
+        c.round(zr, 5.0, |_, _, _| if on { rgba(52, 211, 153, 255) } else { rgba(255, 255, 255, 34) });
+    }
+}
+
+/// A window being dragged to an edge: where it will go, as lit glass.
+fn draw_snap_target(c: &mut Canvas, look: &mut Look, z: Zone) {
+    let l = c.logical();
+    let o = zone_outer(l.w, l.h, z);
+    let r = Rect::new(o.x + 6, o.y + 6, o.w - 12, o.h - 12);
+    c.glass(r, 12.0, &look.frosted, 0.2, 0.3);
+    c.round(r, 12.0, |_, _, d| if d > -2.0 { rgba(52, 211, 153, 220) } else { rgba(52, 211, 153, 40) });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2868,6 +3083,36 @@ mod tests {
         assert_eq!(m.bottom(), dock(1280, 800, dock_apps(), 0).dock.y, "down to the dock's top");
     }
 
+    /// Snap's zones: halves meet and fill the work area; the edges and corners; the menu inside
+    /// the screen with every zone of every layout.
+    #[test]
+    fn snap_zones() {
+        let (l, r) = (zone_outer(1280, 800, (0, 0, 6, 12)), zone_outer(1280, 800, (6, 0, 6, 12)));
+        let m = maximized(1280, 800);
+        assert_eq!((l.x, l.right(), r.x, r.right()), (0, 640, 640, 1280));
+        assert_eq!((l.y, l.bottom()), (MENUBAR_H, m.bottom()), "from the menu bar to the dock's top");
+        assert_eq!(zone_rect(1280, 800, (0, 0, 6, 12)).y, MENUBAR_H + TITLE_H);
+        let q = zone_outer(1280, 800, (6, 6, 6, 6));
+        assert_eq!((q.right(), q.bottom()), (1280, m.bottom()));
+        assert_eq!(edge_zone(0, 400, 1280, 800), Some((0, 0, 6, 12)));
+        assert_eq!(edge_zone(1279, 400, 1280, 800), Some((6, 0, 6, 12)));
+        assert_eq!(edge_zone(0, 40, 1280, 800), Some((0, 0, 6, 6)), "the top left corner: a quarter");
+        assert_eq!(edge_zone(1279, 700, 1280, 800), Some((6, 6, 6, 6)));
+        assert_eq!(edge_zone(600, 0, 1280, 800), Some((0, 0, 12, 12)), "the top: the whole area");
+        assert_eq!(edge_zone(600, 400, 1280, 800), None);
+        let (p, zones) = snap_menu(Rect::new(1000, 100, 270, 200), 1280);
+        assert!(p.right() <= 1280 - 8 && p.x >= 8);
+        assert_eq!(zones.len(), 2 + 2 + 3 + 4);
+        assert!(zones.iter().all(|(_, _, z)| z.x >= p.x && z.right() <= p.right() && z.bottom() <= p.bottom()));
+    }
+
+    /// One bamboo in the dock: ไผ่ (the programs) only.
+    #[test]
+    fn one_bamboo_in_the_dock() {
+        let icons: Vec<&str> = apps_for(false)[..dock_apps()].iter().map(|a| a.icon).collect();
+        assert_eq!(icons.iter().filter(|i| **i == "help").count(), 1, "{icons:?}");
+    }
+
     #[test]
     fn the_dock_is_in_the_middle() {
         let d = dock(1280, 800, 7, 2);
@@ -2894,8 +3139,9 @@ mod tests {
         assert_eq!(owner("winefile.exe", "Wine File Manager"), Owner::App(app_index("wine winefile").unwrap()));
         assert_eq!(owner("org.mozilla.firefox", "x"), Owner::Other("org.mozilla.firefox".into()), "not one of Phai's programs");
         assert_eq!(owner("", "weston-flower"), Owner::Other("weston-flower".into()));
-        // three terminals, two files windows (in the dock), the guide: two tiles after the dock's own
-        let foot = owner("foot", "foot");
+        // three windows of a program not in the list, two files windows (in the dock), the guide:
+        // two tiles after the dock's own
+        let foot = owner("", "weston-flower");
         let files = owner("thunar", "a");
         // (a program past the dock's first ones: the guide)
         let help = Owner::App(app_index("phai-help").unwrap());

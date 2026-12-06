@@ -177,7 +177,7 @@ version = "0.1.0"
 
 [[package]]
 name = "phai-icon"
-version = "0.2.23"
+version = "0.2.24"
 
 [[package]]
 name = "phai-image"
@@ -275,7 +275,7 @@ dependencies = [
 
 [[package]]
 name = "phai-surface"
-version = "0.2.23"
+version = "0.2.24"
 
 [[package]]
 name = "phai-sys"

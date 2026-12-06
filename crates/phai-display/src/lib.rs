@@ -9,6 +9,7 @@ pub mod control_panel;
 pub mod control_panel_ui;
 pub mod cursor;
 pub mod drives;
+pub mod quick;
 pub mod server;
 pub mod server_manager;
 pub mod server_manager_ui;
@@ -24,7 +25,14 @@ pub const NOTO_BOLD: &[u8] = include_bytes!("../../../assets/fonts/NotoSansThai-
 pub const PLEX: &[u8] = include_bytes!("../../../assets/fonts/IBMPlexSansThai-Latin-Regular.ttf");
 pub const PLEX_BOLD: &[u8] = include_bytes!("../../../assets/fonts/IBMPlexSansThai-Latin-SemiBold.ttf");
 
-const ICONS: [(&str, &str); 44] = [
+const ICONS: [(&str, &str); 50] = [
+    ("wifi", include_str!("../../../assets/icons/wifi.svg")),
+    ("bluetooth", include_str!("../../../assets/icons/bluetooth.svg")),
+    ("brightness", include_str!("../../../assets/icons/brightness.svg")),
+    ("night", include_str!("../../../assets/icons/night.svg")),
+    ("airplane", include_str!("../../../assets/icons/airplane.svg")),
+    ("saver", include_str!("../../../assets/icons/saver.svg")),
+
     ("eye", include_str!("../../../assets/icons/eye.svg")),
     ("eye-off", include_str!("../../../assets/icons/eye-off.svg")),
     ("web", include_str!("../../../assets/icons/web.svg")),

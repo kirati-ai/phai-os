@@ -43,7 +43,7 @@ fn main() {
             phai_display::shell::Task { title: "ดอกไม้", active: false, owner: phai_display::shell::owner("", "ดอกไม้"), minimized: false },
             phai_display::shell::Task { title: "File System - Thunar", active: false, owner: phai_display::shell::owner("thunar", ""), minimized: false },
             phai_display::shell::Task { title: "foot", active: false, owner: phai_display::shell::owner("foot", ""), minimized: false },
-            phai_display::shell::Task { title: "เกี่ยวกับไผ่", active: true, owner: phai_display::shell::Owner::App(8), minimized: false },
+            phai_display::shell::Task { title: "เกี่ยวกับไผ่", active: true, owner: phai_display::shell::Owner::App(phai_display::shell::app_index("about").unwrap()), minimized: false },
         ],
         app: "เกี่ยวกับไผ่",
         // the live CD (no dock, no menu) unless the menu is asked for
@@ -67,6 +67,10 @@ fn main() {
         notice: if a.iter().any(|v| v == "notice") { Some(&failed_demo[..]) } else { None },
         toast: if with_menu || a.iter().any(|v| v == "hover") { None } else { Some("ภาษาไทย (เกษมณี)") },
         ghosts: vec![],
+        quick: None,
+        switcher: None,
+        snap_target: None,
+        snap_menu: None,
     };
     let page: Option<u8> = a.iter().find_map(|v| v.strip_prefix("setup").and_then(|n| n.parse().ok()));
     let setup = phai_display::shell::Setup {
@@ -229,6 +233,34 @@ fn main() {
         scene.live = false;
         scene.pointer = (lw / 2, lh / 2);
     }
+    // `quick`: การตั้งค่าด่วน open, as on a laptop (`quick-vm`: as in a VM: no backlight, no radios)
+    let qv = if a.iter().any(|v| v == "quick-vm") {
+        phai_display::quick::Quick { wifi: None, thai: true, layout: "เกษมณี".into(), volume: Some((40, false)), ..Default::default() }
+    } else {
+        phai_display::quick::Quick { wifi: Some((true, "office".into())), bluetooth: None, night: false, airplane: Some(false), saver: Some(false), thai: true, layout: "เกษมณี".into(), brightness: Some(0.7), volume: Some((40, false)), battery: "76% · กำลังชาร์จ".into() }
+    };
+    if a.iter().any(|v| v == "quick" || v == "quick-vm") {
+        scene.quick = Some(&qv);
+        scene.toast = None;
+        scene.live = false;
+        let t = phai_display::quick::layout(lw, phai_display::shell::MENUBAR_H).tiles[2];
+        scene.pointer = (t.x + 40, t.y + 30);
+    }
+    // `snap`: the green light's menu of the window in front, the pointer on a zone; `snap-edge`:
+    // a window dragged to the left edge
+    if a.iter().any(|v| v == "snap") {
+        let win = scene.windows[1].rect;
+        scene.snap_menu = Some(win);
+        let (_, zones) = phai_display::shell::snap_menu(win, lw);
+        let z = zones.iter().find(|(k, z, _)| (*k, *z) == (1, 0)).unwrap().2;
+        scene.pointer = (z.x + z.w / 2, z.y + z.h / 2);
+        scene.toast = None;
+    }
+    if a.iter().any(|v| v == "snap-edge") {
+        scene.snap_target = Some((0, 0, 6, 12));
+        scene.pointer = (0, 300);
+        scene.toast = None;
+    }
     let mut c = Canvas::scaled(w, h, sc);
     let t1 = std::time::Instant::now();
     draw(&mut c, &mut look, &scene);
@@ -263,6 +295,19 @@ fn main() {
             eprintln!("{n} painters: {ms:.1} ms (best of 5), {diff} pixels differ");
             assert_eq!(diff, 0, "{n} painters drew another picture");
         }
+    }
+    // the drafts of desktop/docs/windows-like.md (decision 45), over the desktop drawn above
+    if a.iter().any(|v| v == "alttab") {
+        // each window's picture taken from the screen, and two more as a program's would be
+        let shot = |r: Rect| c.snapshot(r, 0.0);
+        let mut owned: Vec<((Vec<u32>, usize, usize), &str, &str)> = vec![];
+        for (wv, ic) in scene.windows.iter().zip(["photos", "help"]) {
+            owned.push((shot(phai_display::shell::outline(wv.rect, true)), wv.title, ic));
+        }
+        owned.push((shot(Rect::new(30, 50, 440, 300)), "ไฟล์ · /home/ไผ่ทดสอบ", "files"));
+        owned.push(((vec![], 0, 0), "เครื่องคิดเลข (ย่ออยู่)", "calc"));
+        let cards: Vec<(&[u32], usize, usize, &str, &str)> = owned.iter().map(|(p, t, i)| (&p.0[..], p.1, p.2, *t, *i)).collect();
+        phai_display::shell::switcher(&mut c, &mut look, &cards, 1);
     }
     let rgba: Vec<u8> = c.px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255]).collect();
     std::fs::write(&out, phai_icon::png::encode(&phai_icon::draw::Image { width: w, height: h, rgba })).expect("write");
