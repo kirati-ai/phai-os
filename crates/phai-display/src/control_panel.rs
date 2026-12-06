@@ -142,13 +142,13 @@ pub fn refresh(l: &mut Live, v: &View) {
     let screens: Vec<String> = std::iter::once(if v.auto { format!("ตามจอ ({} × {})", v.size.0, v.size.1) } else { "ตามจอ".to_string() }).chain(v.modes.iter().map(|(w, h)| format!("{w} × {h}"))).collect();
     l.set_items("screen", screens);
     l.choose("screen", Some(if v.auto { 0 } else { v.modes.iter().position(|&m| m == v.size).map(|i| i + 1).unwrap_or(0) }));
-    let scales: Vec<String> = std::iter::once(if v.scale_chosen { "ตามจอ".to_string() } else { format!("ตามจอ ({}%)", v.scale) }).chain(crate::shell::SCALES.iter().map(|p| format!("{p}%"))).collect();
+    let scales: Vec<String> = std::iter::once(if v.scale_chosen { "ตามจอ".to_string() } else { format!("ตามจอ ({}%)", v.scale) }).chain(crate::shell::scale_choices().iter().map(|p| format!("{p}%"))).collect();
     l.set_items("text_scale", scales);
     // the text size: its slider from 11 (0) to 24 pixels (1), and the size in words
     let (lo, hi) = (*crate::shell::TEXT_SIZES.start(), *crate::shell::TEXT_SIZES.end());
     l.value.insert("text_size".into(), (crate::shell::text_px() - lo) as f32 / (hi - lo) as f32);
     l.set_text("text_now", &format!("{} px", crate::shell::text_px()));
-    l.choose("text_scale", Some(if v.scale_chosen { crate::shell::SCALES.iter().position(|&p| p == v.scale).map(|i| i + 1).unwrap_or(0) } else { 0 }));
+    l.choose("text_scale", Some(if v.scale_chosen { crate::shell::scale_choices().iter().position(|&p| p == v.scale).map(|i| i + 1).unwrap_or(0) } else { 0 }));
     // Look 2's segmented choices and switches
     l.set_items("win_anim", vec!["ค่อยๆ จาง".into(), "ไหลเข้า dock".into()]);
     l.choose("win_anim", Some(v.pour as usize));
@@ -379,7 +379,7 @@ mod tests {
         assert_eq!(l.combos["screen"].items, ["ตามจอ (2880 × 1800)", "2880 × 1800", "1920 × 1200", "1280 × 800"]);
         assert_eq!(l.chosen_index("screen"), Some(0));
         // the scale: ตามจอ with what it gives, then every size Windows offers
-        assert_eq!(l.combos["text_scale"].items.len(), 1 + crate::shell::SCALES.len());
+        assert_eq!(l.combos["text_scale"].items.len(), 1 + crate::shell::scale_choices().len());
         assert_eq!(l.combos["text_scale"].items[0], "ตามจอ (200%)");
         assert_eq!(l.chosen_index("text_scale"), Some(0));
         // a click opens it (spent, nothing more), a click on an item chooses it and says so
@@ -388,10 +388,10 @@ mod tests {
         let list = phai_surface::combo::list_rect(b, &l.combos["text_scale"], r);
         let y = list.y + 4 + phai_surface::combo::ROW * 3 + 5;
         assert_eq!(click(r, &mut l, b.x + 20, y), Some(Cp::ScaleChanged));
-        assert_eq!(l.chosen_index("text_scale"), Some(3), "150%");
+        assert_eq!(l.chosen_index("text_scale"), Some(3), "100% (after ตามจอ, 80% and 90%)");
         // the size chosen is marked when it is not ตามจอ
         refresh(&mut l, &View { page: 1, size: (1920, 1200), auto: false, modes, scale: 150, scale_chosen: true, ..View::default() });
-        assert_eq!((l.chosen_index("screen"), l.chosen_index("text_scale")), (Some(2), Some(3)));
+        assert_eq!((l.chosen_index("screen"), l.chosen_index("text_scale")), (Some(2), Some(5)), "150%");
         assert_eq!(l.combos["text_scale"].items[0], "ตามจอ");
         // a button of another page is hidden, and so not clicked
         let b = FORM.rect(r, "uninstall").unwrap();

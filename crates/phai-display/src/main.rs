@@ -1890,7 +1890,7 @@ mod desk {
                     }
                 },
                 Cp::ScaleChanged => {
-                    let p = self.cp.chosen_index("text_scale").filter(|&i| i > 0).and_then(|i| shell::SCALES.get(i - 1).copied());
+                    let p = self.cp.chosen_index("text_scale").filter(|&i| i > 0).and_then(|i| shell::scale_choices().get(i - 1).copied());
                     self.cp_do(Cp::Scale(p));
                 }
                 Cp::Scale(p) => {

@@ -629,6 +629,15 @@ pub fn window_room(w: i32, h: i32) -> (i32, i32) {
 /// desktop/docs/scaling.md). ตามจอ (auto_scale) picks among 100-200.
 pub const SCALES: [u16; 9] = [100, 125, 150, 175, 200, 225, 250, 300, 350];
 
+/// Smaller than the screen's own, to choose only (the owner, 2026-12-06: "อยากได้ ย่อเล็กลงมา 90%, 80%
+/// ด้วยได้ไหม"): ตามจอ never picks them.
+pub const SMALLER: [u16; 2] = [80, 90];
+
+/// Every scale a person may choose, smallest first.
+pub fn scale_choices() -> Vec<u16> {
+    SMALLER.iter().chain(SCALES.iter()).copied().collect()
+}
+
 /// The scale for a screen of `w` x `h` pixels that is `mm_w` millimetres wide: the larger of two.
 /// By its pixels per inch: above 170, 200 %; above 130, 150 %; above 110, 125 %; else 100 % (the
 /// owner's laptop, 2880 px over 302 mm, 242 ppi, is 200 %, as Windows chose). By its resolution
@@ -2610,7 +2619,7 @@ impl Settings {
                 // Phai's own word "pour", or the one the world knows, "genie" (the owner, 2026-12-05: both)
                 ("windows", v) => s.genie = v == "pour" || v == "genie",
                 ("screen", v) => s.screen = v.split_once('x').and_then(|(a, b)| Some((a.trim().parse().ok()?, b.trim().parse().ok()?))),
-                ("scale", v) => s.scale = v.trim_end_matches('%').trim().parse().ok().filter(|p| SCALES.contains(p)),
+                ("scale", v) => s.scale = v.trim_end_matches('%').trim().parse().ok().filter(|p| scale_choices().contains(p)),
                 ("desktop_icons", v) => s.icon_px = v.parse::<i32>().ok().filter(|p| ICON_SIZES.contains(p)).unwrap_or(ICON_DEFAULT),
                 ("text_size", v) => s.text_px = v.parse::<i32>().ok().filter(|p| TEXT_SIZES.contains(p)).unwrap_or(TEXT_DEFAULT),
                 _ => {}
