@@ -112,24 +112,25 @@ pub struct Layout {
     pub power: Rect,
 }
 
-pub const W: i32 = 372;
-pub const H: i32 = 352;
-
 pub fn layout(w: i32, menubar_h: i32) -> Layout {
-    let panel = Rect::new(w - 8 - W, menubar_h + 6, W, H);
-    let (tw, th, gap) = (108, 68, 10);
+    use crate::shell::tx;
+    // grown with the text size (shell::tx), as everything holding words
+    let (tw, th, gap) = (tx(108), tx(68), 10);
+    let (pw, row_h, foot_h) = (32 + 3 * tw + 2 * gap, tx(32), tx(57));
+    let ph = 16 + 2 * (th + gap) + 8 + row_h + 12 + row_h + 16 + foot_h;
+    let panel = Rect::new(w - 8 - pw, menubar_h + 6, pw, ph);
     let tile = |k: i32| Rect::new(panel.x + 16 + (k % 3) * (tw + gap), panel.y + 16 + (k / 3) * (th + gap), tw, th);
     let tiles = [tile(0), tile(1), tile(2), tile(3), tile(4), tile(5)];
     let more = tiles.map(|t| Rect::new(t.right() - 30, t.y + 4, 26, 28));
     let y = panel.y + 16 + 2 * (th + gap) + 8;
     let row = |y: i32| {
-        let r = Rect::new(panel.x + 20, y, panel.w - 40, 32);
+        let r = Rect::new(panel.x + 20, y, panel.w - 40, row_h);
         (r, Rect::new(r.x + 36, r.y + r.h / 2 - 3, r.w - 36, 6))
     };
-    let foot = Rect::new(panel.x + 1, panel.bottom() - 58, panel.w - 2, 57);
-    let power = Rect::new(foot.right() - 52, foot.y + 11, 36, 36);
+    let foot = Rect::new(panel.x + 1, panel.bottom() - foot_h - 1, panel.w - 2, foot_h);
+    let power = Rect::new(foot.right() - 52, foot.y + (foot.h - 36) / 2, 36, 36);
     let settings = Rect::new(power.x - 46, power.y, 36, 36);
-    Layout { panel, tiles, more, bright: row(y), sound: row(y + 44), foot, settings, power }
+    Layout { panel, tiles, more, bright: row(y), sound: row(y + row_h + 12), foot, settings, power }
 }
 
 /// What a press at (x, y) means.

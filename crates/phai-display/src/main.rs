@@ -20,7 +20,7 @@ fn main() {
 mod desk {
     use phai_display::account::{self, Account};
     use phai_display::canvas::{Canvas, Rect};
-    use phai_display::shell::{self, Ctl, Look, Part, Scene, Set, Settings, Setup, Sudo, SudoCtl, When, WinView, BOTTOM, MENUBAR_H, SETTINGS_H, SETTINGS_W, SETUP_H, SETUP_W, SHOWCASE_H, SHOWCASE_W, SUDO_H, SUDO_W, TITLE_H};
+    use phai_display::shell::{self, Ctl, Look, Part, Scene, Set, Settings, Setup, Sudo, SudoCtl, When, WinView, BOTTOM, menubar_h, SETTINGS_H, SETTINGS_W, SETUP_H, SETUP_W, SHOWCASE_H, SHOWCASE_W, SUDO_H, SUDO_W, title_h};
     use phai_input::evdev::{self, Device, Kind, ABS_X, ABS_Y, EV_ABS, EV_KEY, EV_REL, EV_SYN, REL_WHEEL, REL_X, REL_Y};
     use phai_input::{Keyboard, Press};
     use phai_wayland::server::{Ask, Client, Screen as WlScreen};
@@ -618,6 +618,8 @@ mod desk {
         // how large everything is drawn: as chosen in แผงควบคุม, else from the screen's own size
         // (desktop/docs/scaling.md; the owner: "font ต่างๆ ชัดเจนที่สุด")
         let chosen = Settings::parse(&std::fs::read_to_string(SETTINGS_FILE).unwrap_or_default()).scale;
+        // the text size chosen (แผงควบคุม > หน้าตา), before anything is drawn
+        shell::set_text_px(Settings::parse(&std::fs::read_to_string(SETTINGS_FILE).unwrap_or_default()).text_px);
         let pct = shell::start_scale(shell::live_cd(), chosen, w as u32, h as u32, screen.size_mm().map(|m| m.0).unwrap_or(0));
         let sc = pct as f32 / 100.0;
         eprintln!("phai-display: drawn at {pct} %");
@@ -1083,7 +1085,7 @@ mod desk {
         /// จัดการเซิร์ฟเวอร์'s window, and a fresh reading of the machine.
         fn open_server_manager(&mut self) {
             if !self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, SERVER_WIN)) {
-                let (x, y) = (((self.w() - shell::SERVER_W) / 2).max(8), ((self.h() - shell::SERVER_H + MENUBAR_H) / 2).max(MENUBAR_H + TITLE_H + 8));
+                let (x, y) = (((self.w() - shell::SERVER_W) / 2).max(8), ((self.h() - shell::SERVER_H + menubar_h()) / 2).max(menubar_h() + title_h() + 8));
                 self.wins.push(Win { client: ABOUT, toplevel: SERVER_WIN, surface: 0, x, y, minimized: false, saved: None, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None });
             }
             self.server_asked = Instant::now() - Duration::from_secs(60);
@@ -1186,6 +1188,14 @@ mod desk {
         }
 
         fn launch(&mut self, cmd: &str) {
+            // the terminal at the text size (foot's own default is 8 points)
+            let sized;
+            let cmd = if (cmd == "foot" || cmd.starts_with("foot ")) && shell::text_px() != shell::TEXT_DEFAULT {
+                sized = format!("foot -o main.font=monospace:size={}{}", (8.0 * shell::text_k()).round(), &cmd[4..]);
+                sized.as_str()
+            } else {
+                cmd
+            };
             // รายการล่าสุด: programs, newest first, each once (not the desktop's own actions)
             if !matches!(cmd, "programs" | "lock" | "logout" | "screenshot" | "setup" | "admin-terminal") {
                 self.recent.retain(|c| c != cmd);
@@ -1289,6 +1299,8 @@ mod desk {
             // ~/.config from etc/skel, etc/fonts/conf.d/60-phai.conf on the CD)
             let look = [("GTK_THEME", "Adwaita:dark"), ("ADW_DEBUG_COLOR_SCHEME", "prefer-dark"), ("MOZ_ENABLE_WAYLAND", "1"), ("QT_QPA_PLATFORM", "wayland"), ("SAL_USE_VCLPLUGIN", "gtk3"), ("GDK_BACKEND", "wayland"), ("LANG", "th_TH.UTF-8"), ("WAYLAND_DISPLAY", "wayland-0")];
             c.envs(look).env_remove("DISPLAY");
+            // the text size: GTK's text alone (GDK_DPI_SCALE), Phai Studio's programs (PHAI_TEXT_PX)
+            c.env("GDK_DPI_SCALE", format!("{:.3}", shell::text_k())).env("PHAI_TEXT_PX", shell::text_px().to_string());
             match self.person.as_ref().filter(|_| !root) {
                 Some(a) => {
                     c.envs(a.env()).current_dir(&a.home);
@@ -1393,7 +1405,7 @@ mod desk {
             self.sudo = Sudo { who: a.full_name.clone(), what: what.into(), password: String::new(), note: String::new(), show: false };
             self.sudo_then = cmd.into();
             if !self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, SUDO_WIN)) {
-                let (x, y) = ((self.w() - SUDO_W) / 2, (self.h() - SUDO_H + MENUBAR_H) / 2);
+                let (x, y) = ((self.w() - SUDO_W) / 2, (self.h() - SUDO_H + menubar_h()) / 2);
                 self.wins.push(Win { client: ABOUT, toplevel: SUDO_WIN, surface: 0, x, y, minimized: false, saved: None, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None });
             }
             self.set_focus(Some((ABOUT, SUDO_WIN)));
@@ -1481,7 +1493,7 @@ mod desk {
         fn open_settings(&mut self) {
             self.cp_fill();
             if !self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, CONTROL_WIN)) {
-                let (x, y) = (((self.w() - shell::CONTROL_W) / 2).max(0), ((self.h() - shell::CONTROL_H + MENUBAR_H) / 2).max(MENUBAR_H + TITLE_H));
+                let (x, y) = (((self.w() - shell::CONTROL_W) / 2).max(0), ((self.h() - shell::CONTROL_H + menubar_h()) / 2).max(menubar_h() + title_h()));
                 self.wins.push(Win { client: ABOUT, toplevel: CONTROL_WIN, surface: 0, x, y, minimized: false, saved: None, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None });
             }
             self.set_focus(Some((ABOUT, CONTROL_WIN)));
@@ -1875,6 +1887,11 @@ mod desk {
                     self.settings.scale = p;
                     self.save_settings();
                     self.set_scale(p.unwrap_or_else(|| self.auto_scale()));
+                }
+                Cp::TextSize => {
+                    if let Some(i) = self.cp.chosen_index("text_px") {
+                        self.set_text_size(*shell::TEXT_SIZES.start() + i as i32);
+                    }
                 }
                 Cp::Pour(g) => self.settings_click(Set::Windows(g)),
                 Cp::Layout(l) => self.settings_click(Set::Layout(l)),
@@ -2325,7 +2342,7 @@ mod desk {
                     self.wins[i].x = cx * sw / ow - cw / 2;
                     self.wins[i].y = cy * sh / oh - ch / 2;
                     self.wins[i].x = self.wins[i].x.clamp(0, (sw - 120).max(0));
-                    self.wins[i].y = self.wins[i].y.clamp(MENUBAR_H + TITLE_H, (sh - BOTTOM - 40).max(MENUBAR_H + TITLE_H));
+                    self.wins[i].y = self.wins[i].y.clamp(menubar_h() + title_h(), (sh - BOTTOM - 40).max(menubar_h() + title_h()));
                 }
             }
             let scr = self.wl_screen();
@@ -2395,7 +2412,7 @@ mod desk {
                 }
             }
             if !self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, SETUP_WIN)) {
-                let (x, y) = ((self.w() - SETUP_W) / 2, (self.h() - SETUP_H + MENUBAR_H) / 2);
+                let (x, y) = ((self.w() - SETUP_W) / 2, (self.h() - SETUP_H + menubar_h()) / 2);
                 self.wins.push(Win { client: ABOUT, toplevel: SETUP_WIN, surface: 0, x, y, minimized: false, saved: None, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None });
             }
             self.set_focus(Some((ABOUT, SETUP_WIN)));
@@ -2589,7 +2606,7 @@ mod desk {
                 "ภาษาไทย: น้ำ ที่ ปิ่น ญุ่ง ฤๅษี วางสระวรรณยุกต์ถูกที่".into(),
             ];
             if !self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, ABOUT_WIN)) {
-                let (x, y) = ((self.w() - SHOWCASE_W) / 2, (self.h() - SHOWCASE_H + MENUBAR_H) / 2);
+                let (x, y) = ((self.w() - SHOWCASE_W) / 2, (self.h() - SHOWCASE_H + menubar_h()) / 2);
                 self.wins.push(Win { client: ABOUT, toplevel: 1, surface: 0, x, y, minimized: false, saved: None, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None });
             }
             self.set_focus(Some((ABOUT, 1)));
@@ -2770,9 +2787,9 @@ mod desk {
                     if self.wins[i].client == k && !self.wins[i].placed {
                         if let Some((r, _)) = self.content(&self.wins[i]) {
                             let n = self.wins.iter().filter(|w| w.placed).count() as i32 % 6;
-                            let top = MENUBAR_H + TITLE_H + 8;
+                            let top = menubar_h() + title_h() + 8;
                             let x = ((self.w() - r.w) / 2 + (n - 2) * 28).clamp(8, (self.w() - r.w - 8).max(8));
-                            let y = ((self.h() - BOTTOM - r.h + MENUBAR_H) / 2 + (n - 2) * 24).clamp(top, (self.h() - BOTTOM - r.h - 8).max(top));
+                            let y = ((self.h() - BOTTOM - r.h + menubar_h()) / 2 + (n - 2) * 24).clamp(top, (self.h() - BOTTOM - r.h - 8).max(top));
                             let key = (k, self.wins[i].toplevel);
                             self.wins[i].x = x;
                             self.wins[i].y = y;
@@ -3054,10 +3071,10 @@ mod desk {
                 // the dock and the desktop icons' column, every window's lights, Phai's own
                 // windows (their buttons), the toast
                 let (w, h) = (self.w(), self.h());
-                let mut d = self.damage.union(&Rect::new(0, h - BOTTOM - 200, w, BOTTOM + 200)).union(&Rect::new(0, MENUBAR_H, 140, h - MENUBAR_H)).union(&Rect::new(0, 0, w, MENUBAR_H + 60));
+                let mut d = self.damage.union(&Rect::new(0, h - BOTTOM - 200, w, BOTTOM + 200)).union(&Rect::new(0, menubar_h(), 140, h - menubar_h())).union(&Rect::new(0, 0, w, menubar_h() + 60));
                 for i in self.shown() {
                     if let Some((r, _)) = self.content(&self.wins[i]) {
-                        d = d.union(&Rect::new(r.right() - 80, r.y - TITLE_H, 80, TITLE_H));
+                        d = d.union(&Rect::new(r.right() - 80, r.y - title_h(), 80, title_h()));
                         if self.wins[i].client == ABOUT {
                             d = d.union(&r.grow(8));
                         }
@@ -3186,6 +3203,24 @@ mod desk {
                 Some(x) if !x.app_id.is_empty() => x.app_id.clone(),
                 _ => "โปรแกรม".into(),
             }
+        }
+
+        /// The text size changed (แผงควบคุม > หน้าตา): every word Phai draws and what holds them
+        /// grow at once; the menu bar's new height moves the windows; it is kept in desktop.conf,
+        /// and programs opened from now on get it (GDK_DPI_SCALE, the terminal's font,
+        /// PHAI_TEXT_PX for Phai Studio's programs).
+        fn set_text_size(&mut self, px: i32) {
+            if px == shell::text_px() {
+                return;
+            }
+            shell::set_text_px(px);
+            self.settings.text_px = shell::text_px();
+            self.save_settings();
+            let (w, h) = (self.w(), self.h());
+            self.relayout(w, h);
+            self.cp_fill();
+            self.toast(format!("ขนาดตัวอักษร {} px · โปรแกรมที่เปิดใหม่จะใช้ขนาดนี้", shell::text_px()));
+            self.full = true;
         }
 
         /// What the Phai menu's row does.
@@ -3600,7 +3635,7 @@ mod desk {
             }
             // a bar of การตั้งค่าด่วน held and dragged
             if let Some(which) = self.quick_drag {
-                let l = phai_display::quick::layout(self.w(), MENUBAR_H);
+                let l = phai_display::quick::layout(self.w(), menubar_h());
                 let bar = if which == 0 { l.bright.1 } else { l.sound.1 };
                 self.quick_bar(which, phai_display::quick::along(bar, x));
                 return;
@@ -3614,7 +3649,7 @@ mod desk {
                             self.drag = Some(Drag::Move { key, dx, dy });
                         }
                         self.wins[i].x = x - dx;
-                        self.wins[i].y = (y - dy).max(MENUBAR_H + TITLE_H);
+                        self.wins[i].y = (y - dy).max(menubar_h() + title_h());
                         self.wins[i].saved = None;
                         // at an edge: where it would go, shown
                         let hint = if self.snappable(i) { shell::edge_zone(x, y, self.w(), self.h()) } else { None };
@@ -3941,7 +3976,7 @@ mod desk {
             // การตั้งค่าด่วน open: a press inside it is its own; outside, it closes (and the press
             // goes nowhere else, as on Windows)
             if pressed && self.quick_open && code != phai_input::BTN_RIGHT {
-                match phai_display::quick::press(&phai_display::quick::layout(sw, MENUBAR_H), x, y) {
+                match phai_display::quick::press(&phai_display::quick::layout(sw, menubar_h()), x, y) {
                     Some(p) => self.quick_press(p),
                     None => self.quick_toggle(),
                 }

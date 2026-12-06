@@ -22,6 +22,8 @@ pub enum Cp {
     ScaleChanged,
     /// Windows open and close: false fading, true pouring into the dock.
     Pour(bool),
+    /// The combo of text sizes changed (`Live::chosen_index("text_px")`: 0 is 11 px).
+    TextSize,
     Layout(u8),
     Softer,
     Louder,
@@ -65,7 +67,7 @@ const ON_PAGE: [&[&str]; 9] = [
     &["machine_card", "machine_pic", "machine_name", "machine_model", "machine_net", "machine_update", "lbl_often", "go_programs", "go_display", "go_users", "go_power", "defaults"],
     &["lbl_size", "screen", "lbl_scale", "text_scale", "lbl_sound", "softer", "louder", "mute", "lbl_power", "restart", "shutdown", "logout"],
     &["line0", "line1", "line2", "lbl_wifi", "wifi_power", "wifi_scan", "wifi", "wifi_pass", "wifi_join", "wifi_leave", "wifi_forget"],
-    &["lbl_win", "fade", "pour"],
+    &["lbl_win", "fade", "pour", "lbl_text", "text_px", "text_sample"],
     &["apps", "install_new", "uninstall", "new_name", "rename"],
     &["line0", "line1", "open_users"],
     &["line0", "line1", "lbl_kb", "kedmanee", "pattachote", "lbl_switch"],
@@ -145,6 +147,8 @@ pub fn refresh(l: &mut Live, v: &View) {
     l.choose("screen", Some(if v.auto { 0 } else { v.modes.iter().position(|&m| m == v.size).map(|i| i + 1).unwrap_or(0) }));
     let scales: Vec<String> = std::iter::once(if v.scale_chosen { "ตามจอ".to_string() } else { format!("ตามจอ ({}%)", v.scale) }).chain(crate::shell::SCALES.iter().map(|p| format!("{p}%"))).collect();
     l.set_items("text_scale", scales);
+    // the text size: 11 to 24 pixels, the one in use chosen
+    l.choose("text_px", Some((crate::shell::text_px() - *crate::shell::TEXT_SIZES.start()) as usize));
     l.choose("text_scale", Some(if v.scale_chosen { crate::shell::SCALES.iter().position(|&p| p == v.scale).map(|i| i + 1).unwrap_or(0) } else { 0 }));
     l.set_text("fade", &mark(!v.pour, "ค่อยๆ จาง"));
     l.set_text("pour", &mark(v.pour, "ไหลเข้า dock"));
@@ -228,6 +232,9 @@ impl ControlPanelEvents for Asked {
     }
     fn scale_changed(&mut self, _: &Control) {
         self.0 = Some(Cp::ScaleChanged);
+    }
+    fn text_size_changed(&mut self, _: &Control) {
+        self.0 = Some(Cp::TextSize);
     }
     fn sound_softer(&mut self, _: &Control) {
         self.0 = Some(Cp::Softer);

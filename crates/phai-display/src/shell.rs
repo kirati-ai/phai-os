@@ -14,8 +14,48 @@ use phai_font::shape::{layout, Cache, Placed};
 use std::collections::HashMap;
 use phai_font::Font;
 
-pub const MENUBAR_H: i32 = 28;
-pub const TITLE_H: i32 = 28;
+/// The text size the person chose (แผงควบคุม > หน้าตา > ขนาดตัวอักษร, as the Mac's Text size), in
+/// pixels at 100 %: 11 to 24; 13 is Phai's own (the owner, 2026-12-06: "มันควรจะมี font size ด้วย
+/// เหมือน mac"). Every word Phai draws is that much larger (`text`, `Look::width`), and what holds
+/// words grows with it (`tx`): the menu bar, title bars, menus, การตั้งค่าด่วน.
+static TEXT_PX: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(TEXT_DEFAULT);
+pub const TEXT_DEFAULT: i32 = 13;
+pub const TEXT_SIZES: std::ops::RangeInclusive<i32> = 11..=24;
+
+pub fn set_text_px(px: i32) {
+    TEXT_PX.store(px.clamp(*TEXT_SIZES.start(), *TEXT_SIZES.end()), std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn text_px() -> i32 {
+    TEXT_PX.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// How much larger words are than Phai's own size.
+pub fn text_k() -> f32 {
+    text_px() as f32 / TEXT_DEFAULT as f32
+}
+
+/// A size that holds words, grown with them (never smaller than it is at Phai's own size).
+pub fn tx(v: i32) -> i32 {
+    ((v as f32 * text_k()).round() as i32).max(v * *TEXT_SIZES.start() / TEXT_DEFAULT)
+}
+
+pub fn menubar_h() -> i32 {
+    tx(28)
+}
+
+pub fn title_h() -> i32 {
+    tx(28)
+}
+
+/// The menu bar's words' baseline and its 16-pixel icons' top.
+fn mb_base() -> i32 {
+    menubar_h() * 2 / 3
+}
+
+fn mb_icon_y() -> i32 {
+    (menubar_h() - 16) / 2
+}
 pub const FRAME_R: f32 = 10.0;
 pub const DOCK_H: i32 = 58;
 pub const DOCK_GAP: i32 = 8;
@@ -45,7 +85,7 @@ static SERVER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::ne
 /// menu bar and its own title bar down to the top of the dock (the owner, 2026-12-06: a maximized
 /// window "ไม่เต็มหน้าจอ", then "ด้านล่างมันต้องถึงแค่ ด้านบน ของ กลุ่ม icon").
 pub fn maximized(w: i32, h: i32) -> Rect {
-    let top = MENUBAR_H + TITLE_H;
+    let top = menubar_h() + title_h();
     Rect::new(0, top, w, h - DOCK_GAP - DOCK_H - top)
 }
 
@@ -345,13 +385,13 @@ pub fn fading(t: f32) -> f32 {
 
 /// The frame around a window's content.
 pub fn frame(content: Rect) -> Rect {
-    Rect::new(content.x, content.y - TITLE_H, content.w, content.h + TITLE_H)
+    Rect::new(content.x, content.y - title_h(), content.w, content.h + title_h())
 }
 
 /// The three lights on the right, from the right: close, maximize, minimize (the owner,
 /// 2026-12-02: "ปุ่ม max/mini/close เอาไว้ด้านขวาเหมือนเดิม").
 fn button(content: Rect, k: i32) -> Rect {
-    Rect::new(content.right() - 24 - k * 20, content.y - TITLE_H + 8, 12, 12)
+    Rect::new(content.right() - 24 - k * 20, content.y - title_h() + 8, 12, 12)
 }
 
 const LIGHTS: [Part; 3] = [Part::Close, Part::Maximize, Part::Minimize];
@@ -410,7 +450,10 @@ pub struct MenuBar {
 }
 
 pub fn menubar(w: i32) -> MenuBar {
-    MenuBar { bar: Rect::new(0, 0, w, MENUBAR_H), start: Rect::new(6, 2, 58, MENUBAR_H - 4), lang: Rect::new(w - 196, 4, 40, MENUBAR_H - 8), sound: Rect::new(w - 262, 4, 60, MENUBAR_H - 8), battery: Rect::new(w - 362, 4, 96, MENUBAR_H - 8), drive: Rect::new(w - 394, 4, 28, MENUBAR_H - 8) }
+    // every place grown with the text size (tx), from the right: the clock, the language, the sound,
+    // the battery, the drives
+    let h = menubar_h();
+    MenuBar { bar: Rect::new(0, 0, w, h), start: Rect::new(6, 2, tx(58), h - 4), lang: Rect::new(w - tx(196), 4, tx(40), h - 8), sound: Rect::new(w - tx(262), 4, tx(60), h - 8), battery: Rect::new(w - tx(362), 4, tx(96), h - 8), drive: Rect::new(w - tx(394), 4, tx(28), h - 8) }
 }
 
 /// The dock's places: the programs, then the open windows.
@@ -494,14 +537,17 @@ pub const CELL: (i32, i32) = (88, 76);
 /// The panel on a `w` x `h` screen: `query` typed, the body scrolled by `scroll` pixels, a
 /// category open or not.
 pub fn menu(query: &str, scroll: i32, cat: Option<usize>, w: i32, h: i32) -> Menu {
-    let (cw, ch) = CELL;
+    // a cell: the icon (32) and its name under it, the name's room grown with the text size
+    let (cw, ch) = (tx(CELL.0), CELL.1 - 18 + tx(18));
     let cols = ((w - 80 - 40) / cw).clamp(1, 6);
     let pw = cols * cw + 40;
     // small and plain (the owner, 2026-12-05: "ทำอะไรให้เล็กๆ ดูมินิมอล หน่อย อย่าใหญ่เบ้อเร่อ")
-    let ph = (h - MENUBAR_H - BOTTOM - 24).min(540);
-    let panel = Rect::new((w - pw) / 2, MENUBAR_H + ((h - MENUBAR_H - BOTTOM - ph) / 2).max(8), pw, ph);
-    let search = Rect::new(panel.x + 20, panel.y + 14, pw - 40, 28);
-    let body = Rect::new(panel.x + 8, panel.y + 52, pw - 16, ph - 52 - 52);
+    let ph = (h - menubar_h() - BOTTOM - 24).min(540);
+    let panel = Rect::new((w - pw) / 2, menubar_h() + ((h - menubar_h() - BOTTOM - ph) / 2).max(8), pw, ph);
+    let search = Rect::new(panel.x + 20, panel.y + 14, pw - 40, tx(28));
+    let top = 24 + tx(28);
+    let bar_h = tx(30);
+    let body = Rect::new(panel.x + 8, panel.y + top, pw - 16, ph - top - bar_h - 22);
     let mut items = Vec::new();
     let mut heads = Vec::new();
     let x0 = panel.x + 20;
@@ -525,28 +571,30 @@ pub fn menu(query: &str, scroll: i32, cat: Option<usize>, w: i32, h: i32) -> Men
         let list: Vec<usize> = all.iter().copied().filter(|&i| category(apps()[i].cmd) == c).collect();
         grid(&mut items, &mut y, &list);
     } else {
-        heads.push((Rect::new(x0 + 6, y, 200, 22), "ปักหมุด".into()));
-        y += 26;
+        heads.push((Rect::new(x0 + 6, y, 200, tx(22)), "ปักหมุด".into()));
+        y += tx(26);
         let pinned: Vec<usize> = (0..dock_apps().min(apps().len())).filter(|i| all.contains(i)).collect();
         grid(&mut items, &mut y, &pinned);
-        heads.push((Rect::new(x0 + 6, y + 4, 200, 22), "ทั้งหมด".into()));
-        y += 30;
+        heads.push((Rect::new(x0 + 6, y + 4, 200, tx(22)), "ทั้งหมด".into()));
+        y += tx(30);
         let used: Vec<usize> = (0..CATEGORIES.len()).filter(|&c| all.iter().any(|&i| category(apps()[i].cmd) == c)).collect();
         let per = 3;
         let card_w = (pw - 40 - (per - 1) * 12) / per;
+        // a card: four icons in two rows, its name under them
+        let card_h = 96 + tx(20);
         for (k, &c) in used.iter().enumerate() {
             let k = k as i32;
-            items.push((Rect::new(x0 + (k % per) * (card_w + 12), y + (k / per) * 120, card_w, 116), MenuItem::Category(c)));
+            items.push((Rect::new(x0 + (k % per) * (card_w + 12), y + (k / per) * (card_h + 4), card_w, card_h), MenuItem::Category(c)));
         }
-        y += (used.len() as i32 + per - 1) / per * 120;
+        y += (used.len() as i32 + per - 1) / per * (card_h + 4);
     }
     let content_h = y + scroll - body.y + 8;
     let mut items: Vec<(Rect, MenuItem)> = items.into_iter().filter(|(r, it)| matches!(it, MenuItem::Back) || (r.bottom() > body.y && r.y < body.bottom())).collect();
-    let bar_y = panel.bottom() - 40;
-    let person = Rect::new(panel.x + 20, bar_y, 240, 30);
-    items.push((Rect::new(panel.right() - 20 - 3 * 36, bar_y, 32, 30), MenuItem::Lock));
-    items.push((Rect::new(panel.right() - 20 - 2 * 36, bar_y, 32, 30), MenuItem::Logout));
-    items.push((Rect::new(panel.right() - 20 - 36, bar_y, 32, 30), MenuItem::Power));
+    let bar_y = panel.bottom() - bar_h - 10;
+    let person = Rect::new(panel.x + 20, bar_y, tx(240), bar_h);
+    items.push((Rect::new(panel.right() - 20 - 3 * 36, bar_y, 32, bar_h), MenuItem::Lock));
+    items.push((Rect::new(panel.right() - 20 - 2 * 36, bar_y, 32, bar_h), MenuItem::Logout));
+    items.push((Rect::new(panel.right() - 20 - 36, bar_y, 32, bar_h), MenuItem::Power));
     Menu { panel, search, body, items, heads, content_h, person }
 }
 
@@ -568,7 +616,7 @@ pub struct When {
 /// The most a window's content may be on a `w` x `h` screen: below the menu bar and its own
 /// title, above the dock, 8 pixels from each side.
 pub fn window_room(w: i32, h: i32) -> (i32, i32) {
-    ((w - 16).max(1), (h - MENUBAR_H - TITLE_H - BOTTOM - 16).max(1))
+    ((w - 16).max(1), (h - menubar_h() - title_h() - BOTTOM - 16).max(1))
 }
 
 /// The sizes offered, in percent: every one Windows offers (the owner, 2026-12-05: "ใส่ไปให้หมด";
@@ -804,7 +852,7 @@ pub fn tabs(w: i32, n: usize) -> Vec<Rect> {
     let fit = ((room + gap) / (TAB_MIN + gap)) as usize;
     let n = n.min(fit);
     let tw = ((room + gap) / n as i32 - gap).clamp(TAB_MIN, TAB_MAX);
-    (0..n as i32).map(|k| Rect::new(left + k * (tw + gap), 3, tw, MENUBAR_H - 6)).collect()
+    (0..n as i32).map(|k| Rect::new(left + k * (tw + gap), 3, tw, menubar_h() - 6)).collect()
 }
 
 const TAB_MIN: i32 = 72;
@@ -1037,7 +1085,7 @@ impl Look {
     /// A line's width in logical units.
     pub fn width(&mut self, s: &str, size: f32, bold: bool) -> f32 {
         let sc = self.scale;
-        self.shaped(s, size * sc, bold).1 / sc
+        self.shaped(s, size * text_k() * sc, bold).1 / sc
     }
 }
 
@@ -1045,7 +1093,7 @@ fn text(c: &mut Canvas, look: &mut Look, s: &str, size: f32, x: i32, y: i32, col
     // shaped and drawn at the physical size, from the physical point of (x, y): every glyph's
     // stems on the screen's own pixels (the owner: "font ต่างๆ ชัดเจนที่สุด")
     let sc = look.scale;
-    let size = size * sc;
+    let size = size * text_k() * sc;
     let (x, y) = c.phys_at(x, y);
     let (glyphs, w) = look.shaped(s, size, bold).clone();
     let Look { regular, bold: heavy, cache, cache_bold, .. } = look;
@@ -1211,7 +1259,7 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
         // glass only where the program's picture will not cover it: the title bar
         let keep = c.clip;
         if win.pic.is_some() {
-            c.clip = c.clip.intersect(&Rect::new(f.x, f.y, f.w, TITLE_H + 2));
+            c.clip = c.clip.intersect(&Rect::new(f.x, f.y, f.w, title_h() + 2));
         }
         c.glass(f, FRAME_R, &look.frosted, if win.active { 0.42 } else { 0.55 }, if win.active { 0.2 } else { 0.06 });
         c.clip = keep;
@@ -1219,7 +1267,7 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
         let title = fit(look, win.title, 13.0, true, (win.rect.w - 96).max(0) as f32);
         let tw = look.width(&title, 13.0, true) as i32;
         let tx = (f.x + (f.w - tw) / 2).min(f.right() - 80 - tw).max(f.x + 12);
-        text(c, look, &title, 13.0, tx, f.y + 19, if win.active { TEXT } else { DIM }, true);
+        text(c, look, &title, 13.0, tx, f.y + title_h() * 2 / 3, if win.active { TEXT } else { DIM }, true);
         let colors = [(255, 95, 87), (40, 200, 120), (254, 188, 46)];
         for k in 0..3 {
             let b0 = button(win.rect, k);
@@ -1265,11 +1313,11 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
             None => {
                 let r = win.rect;
                 c.round(Rect::new(r.x + 1, r.y, r.w - 2, r.h - 1), FRAME_R - 1.0, |_, _, _| rgba(8, 22, 15, 236));
-                let mut y = r.y + 32;
+                let mut y = r.y + crate::shell::tx(32);
                 for (n, l) in win.lines.iter().enumerate() {
                     let (size, col, bold) = if n == 0 { (18.0, TEXT, true) } else { (13.0, DIM, false) };
                     text(c, look, l, size, r.x + 20, y, col, bold);
-                    y += if n == 0 { 32 } else { 23 };
+                    y += crate::shell::tx(if n == 0 { 32 } else { 23 });
                 }
             }
         }
@@ -1281,22 +1329,22 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
     draw_ghosts(c, &s.ghosts);
     // the menu bar
     let mb = menubar(w);
-    c.glass(Rect::new(-20, -20, w + 40, MENUBAR_H + 20), 0.0, &look.frosted, 0.5, 0.0);
-    c.fill(Rect::new(0, MENUBAR_H - 1, w, 1), rgba(120, 255, 180, 40));
+    c.glass(Rect::new(-20, -20, w + 40, menubar_h() + 20), 0.0, &look.frosted, 0.5, 0.0);
+    c.fill(Rect::new(0, menubar_h() - 1, w, 1), rgba(120, 255, 180, 40));
     if s.menu.is_some() {
         c.round(mb.start, 6.0, |_, _, _| rgba(52, 211, 153, 60));
     }
-    icon(c, look, "mark-18", mb.start.x + 6, 5, EMERALD);
-    text(c, look, "ไผ่", 13.0, mb.start.x + 28, 19, TEXT, false);
+    icon(c, look, "mark-18", mb.start.x + 6, (menubar_h() - 18) / 2, EMERALD);
+    text(c, look, "ไผ่", 13.0, mb.start.x + 28, mb_base(), TEXT, false);
     if s.live {
         // the menu bar while installing: the mark, the clock and the language, nothing to open
-        lang_mark(c, look, mb.lang.x + (mb.lang.w - 16) / 2, 6, s.thai, s.caps);
+        lang_mark(c, look, mb.lang.x + (mb.lang.w - 16) / 2, mb_icon_y(), s.thai, s.caps);
         let clock = format!("{} {} {}  {:02}:{:02}", DAYS_SHORT[s.when.weekday], s.when.day, MONTHS_SHORT[s.when.month], s.when.hour, s.when.minute);
         let cw = look.width(&clock, 13.0, false) as i32;
-        text(c, look, &clock, 13.0, w - cw - 14, 19, TEXT, false);
+        text(c, look, &clock, 13.0, w - cw - 14, mb_base(), TEXT, false);
         if let Some(t) = s.toast {
             let tw = look.width(t, 13.0, true) as i32;
-            let p = Rect::new((w - tw) / 2 - 18, MENUBAR_H + 14, tw + 36, 32);
+            let p = Rect::new((w - tw) / 2 - 18, menubar_h() + 14, tw + 36, 32);
             c.glass(p, 16.0, &look.frosted, 0.55, 0.35);
             text(c, look, t, 13.0, p.x + 18, p.y + 21, TEXT, true);
         }
@@ -1323,32 +1371,33 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
         }
         let col = if t.minimized { (150, 160, 155) } else { TEXT };
         let a = fit(look, name, 12.0, false, (r.right() - 8 - tx) as f32);
-        text(c, look, &a, 12.0, tx, 18, col, false);
+        text(c, look, &a, 12.0, tx, mb_base(), col, false);
     }
     // the language indicator (blueprint 2.7): ก or A drawn as lines in its icon, not a font
-    lang_mark(c, look, mb.lang.x + (mb.lang.w - 16) / 2, 6, s.thai, s.caps);
+    lang_mark(c, look, mb.lang.x + (mb.lang.w - 16) / 2, mb_icon_y(), s.thai, s.caps);
     if s.drives > 0 {
         c.round(mb.drive, 6.0, |_, _, d| if d > -1.2 { rgba(150, 255, 200, 70) } else { rgba(52, 211, 153, 26) });
-        icon(c, look, "disk-16", mb.drive.x + 6, 6, EMERALD);
+        icon(c, look, "disk-16", mb.drive.x + 6, mb_icon_y(), EMERALD);
     }
     if let Some(b) = s.battery {
         let r = mb.battery;
         // the 16 px battery, its level filled inside: emerald, amber at 20 % or below
-        let x = r.right() - 92;
+        let t = if b.charging { format!("{}% ชาร์จ", b.percent) } else { format!("{}%", b.percent) };
+        // the icon and the words set from the battery's right end, so a larger text grows leftwards
+        let x = r.right() - 20 - look.width(&t, 12.0, false) as i32 - 4;
         let low = b.percent <= 20 && !b.plugged;
         if b.charging {
-            icon(c, look, "battery-charge-16", x, 6, TEXT);
+            icon(c, look, "battery-charge-16", x, mb_icon_y(), TEXT);
         } else if low {
-            icon(c, look, "battery-low-16", x, 6, (251, 191, 36));
+            icon(c, look, "battery-low-16", x, mb_icon_y(), (251, 191, 36));
         } else {
-            icon(c, look, "battery-16", x, 6, TEXT);
+            icon(c, look, "battery-16", x, mb_icon_y(), TEXT);
             let fill = ((b.percent as i32 * 8) + 50) / 100;
             if fill > 0 {
-                c.fill(Rect::new(x + 3, 6 + 6, fill, 4), rgba(52, 211, 153, 255));
+                c.fill(Rect::new(x + 3, mb_icon_y() + 6, fill, 4), rgba(52, 211, 153, 255));
             }
         }
-        let t = if b.charging { format!("{}% ชาร์จ", b.percent) } else { format!("{}%", b.percent) };
-        text(c, look, &t, 12.0, x + 20, 18, TEXT, false);
+        text(c, look, &t, 12.0, x + 20, mb_base(), TEXT, false);
     }
     if let Some((v, muted)) = s.volume {
         let r = mb.sound;
@@ -1363,13 +1412,13 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
                 _ => "sound-3-16",
             }
         };
-        icon(c, look, speaker, r.x + 4, 6, col);
+        icon(c, look, speaker, r.x + 4, mb_icon_y(), col);
         let t = if muted { "ปิด".to_string() } else { format!("{v}%") };
-        text(c, look, &t, 12.0, r.x + 24, 18, col, false);
+        text(c, look, &t, 12.0, r.x + 24, mb_base(), col, false);
     }
     let clock = format!("{} {} {}  {:02}:{:02}", DAYS_SHORT[s.when.weekday], s.when.day, MONTHS_SHORT[s.when.month], s.when.hour, s.when.minute);
     let cw = look.width(&clock, 13.0, false) as i32;
-    text(c, look, &clock, 13.0, w - cw - 14, 19, TEXT, false);
+    text(c, look, &clock, 13.0, w - cw - 14, mb_base(), TEXT, false);
     if let Some(f) = s.notice.filter(|f| !f.is_empty()) {
         draw_notice(c, look, w, f);
     }
@@ -1476,20 +1525,20 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
         // dark enough that the windows behind do not show through the names
         c.round(Rect::new(m.panel.x + 1, m.panel.y + 1, m.panel.w - 2, m.panel.h - 2), 15.0, |_, _, _| rgba(6, 20, 13, 205));
         c.round(m.search, 14.0, |_, _, d| if d > -1.2 { rgba(52, 211, 153, 110) } else { rgba(0, 10, 6, 120) });
-        icon(c, look, "search-16", m.search.x + 10, m.search.y + 6, DIM);
+        icon(c, look, "search-16", m.search.x + 10, m.search.y + (m.search.h - 16) / 2, DIM);
         let qx = m.search.x + 32;
         if query.is_empty() {
-            text(c, look, "ค้นหาโปรแกรม", 12.0, qx, m.search.y + 19, (100, 150, 125), false);
-            c.fill(Rect::new(qx - 2, m.search.y + 7, 1, 14), rgba(52, 211, 153, 255));
+            text(c, look, "ค้นหาโปรแกรม", 12.0, qx, m.search.y + m.search.h * 2 / 3, (100, 150, 125), false);
+            c.fill(Rect::new(qx - 2, m.search.y + m.search.h / 4, 1, m.search.h / 2), rgba(52, 211, 153, 255));
         } else {
-            let qw = text(c, look, query, 13.0, qx, m.search.y + 19, TEXT, false) as i32;
-            c.fill(Rect::new(qx + qw + 1, m.search.y + 6, 1, 16), rgba(52, 211, 153, 255));
+            let qw = text(c, look, query, 13.0, qx, m.search.y + m.search.h * 2 / 3, TEXT, false) as i32;
+            c.fill(Rect::new(qx + qw + 1, m.search.y + m.search.h / 4, 1, m.search.h / 2), rgba(52, 211, 153, 255));
         }
         // the body, clipped to where it scrolls
         let outer = c.clip;
         c.clip = outer.intersect(&m.body);
         for (r, t) in &m.heads {
-            text(c, look, t, 12.0, r.x, r.y + 16, DIM, false);
+            text(c, look, t, 12.0, r.x, r.y + r.h * 3 / 4, DIM, false);
         }
         let colour_of = |i: usize| if apps()[i].icon == "help" { "mark" } else { apps()[i].icon };
         for (r, it) in &m.items {
@@ -1507,7 +1556,7 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
                     }
                     let name = fit(look, apps()[i].th, 12.0, false, (r.w - 6) as f32);
                     let nw = look.width(&name, 12.0, false) as i32;
-                    text(c, look, &name, 12.0, r.x + (r.w - nw) / 2, r.y + 58, TEXT, false);
+                    text(c, look, &name, 12.0, r.x + (r.w - nw) / 2, r.y + 44 + tx(14), TEXT, false);
                 }
                 MenuItem::Category(k) => {
                     // a card of the category's first four programs, its name under it
@@ -1539,9 +1588,9 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
         c.clip = outer;
         // the bottom row: the person, then lock, log out and power
         c.fill(Rect::new(m.panel.x + 1, m.person.y - 8, m.panel.w - 2, 1), rgba(150, 255, 200, 30));
-        icon(c, look, "user-16", m.person.x + 2, m.person.y + 7, EMERALD);
+        icon(c, look, "user-16", m.person.x + 2, m.person.y + (m.person.h - 16) / 2, EMERALD);
         let who = fit(look, if s.person.is_empty() { "ผู้ใช้" } else { s.person }, 12.0, false, (m.person.w - 30) as f32);
-        text(c, look, &who, 12.0, m.person.x + 26, m.person.y + 20, TEXT, false);
+        text(c, look, &who, 12.0, m.person.x + 26, m.person.y + m.person.h * 2 / 3, TEXT, false);
         for (r, it) in &m.items {
             let (ic, col) = match it {
                 MenuItem::Lock => ("key-16", TEXT),
@@ -1559,7 +1608,7 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
         let tw = look.width(t, 13.0, true) as i32;
         // dropping in from under the menu bar, springing
         let k = if s.springs.is_some() { sw("@toast") } else { 1.0 };
-        let r = Rect::new((w - tw) / 2 - 18, MENUBAR_H + 14 - ((1.0 - k) * 44.0) as i32, tw + 36, 30);
+        let r = Rect::new((w - tw) / 2 - 18, menubar_h() + 14 - ((1.0 - k) * 44.0) as i32, tw + 36, 30);
         c.shadow(r, 15.0, 16.0, 5, 0.45);
         capsule(c, look, r, 0.7);
         text(c, look, t, 13.0, r.x + 18, r.y + 20, TEXT, true);
@@ -2102,7 +2151,7 @@ pub fn boot_screen(c: &mut Canvas, look: &mut Look, k: f32, phase: f32, status: 
 /// The notice of steps that did not start (the owner, 2026-12-05: "ถ้าโหลดไม่ผ่าน แล้วทำยังไง?"): a
 /// card at the top right under the menu bar, and its two buttons (ดูรายละเอียด, ปิด).
 pub fn notice_layout(w: i32) -> (Rect, Rect, Rect) {
-    let card = Rect::new(w - 372, MENUBAR_H + 10, 360, 124);
+    let card = Rect::new(w - 372, menubar_h() + 10, 360, 124);
     let details = Rect::new(card.x + 20, card.bottom() - 46, 150, 32);
     let close = Rect::new(card.right() - 100, card.bottom() - 46, 80, 32);
     (card, details, close)
@@ -2408,7 +2457,7 @@ pub fn desk_icons(w: i32, live: bool, px: i32) -> Vec<(Rect, usize)> {
     let _ = w;
     // on the left (the owner, 2026-12-02: "เอาไปชิดซ้ายสิ"); each cell grows with the icon
     let (cw, ch) = ((px + 64).max(92), px + 44);
-    (0..n).map(|i| (Rect::new(8, MENUBAR_H + 18 + i as i32 * ch, cw, ch - 6), i)).collect()
+    (0..n).map(|i| (Rect::new(8, menubar_h() + 18 + i as i32 * ch, cw, ch - 6), i)).collect()
 }
 
 /// Whether the desktop shows program icons at its side (no: the program panel has them all).
@@ -2509,6 +2558,8 @@ pub struct Settings {
     pub wine_wayland: bool,
     /// The desktop icons' size (Ctrl + the wheel); default 40.
     pub icon_px: i32,
+    /// The text size (`text_size = 16`), 11 to 24 pixels at 100 %; default 13 (TEXT_DEFAULT).
+    pub text_px: i32,
     /// Windows pour into and out of their dock tile (the genie, 3 s) instead of fading where they
     /// stand (400 ms); default off (the owner, 2026-12-05: fading by default, the genie kept as a
     /// choice in ตั้งค่า: "เก็บไว้ ก็ได้ ... เสียดายทำไปแล้ว", "ตั้ง เป็น option ใน display").
@@ -2526,7 +2577,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { thai_layout: 0, wine_wayland: true, icon_px: ICON_DEFAULT, genie: false, screen: None, scale: None, now: (0, 0), machine: vec![] }
+        Settings { thai_layout: 0, wine_wayland: true, icon_px: ICON_DEFAULT, text_px: TEXT_DEFAULT, genie: false, screen: None, scale: None, now: (0, 0), machine: vec![] }
     }
 }
 
@@ -2546,6 +2597,7 @@ impl Settings {
                 ("screen", v) => s.screen = v.split_once('x').and_then(|(a, b)| Some((a.trim().parse().ok()?, b.trim().parse().ok()?))),
                 ("scale", v) => s.scale = v.trim_end_matches('%').trim().parse().ok().filter(|p| SCALES.contains(p)),
                 ("desktop_icons", v) => s.icon_px = v.parse::<i32>().ok().filter(|p| ICON_SIZES.contains(p)).unwrap_or(ICON_DEFAULT),
+                ("text_size", v) => s.text_px = v.parse::<i32>().ok().filter(|p| TEXT_SIZES.contains(p)).unwrap_or(TEXT_DEFAULT),
                 _ => {}
             }
         }
@@ -2565,6 +2617,9 @@ impl Settings {
         }
         if let Some(p) = self.scale {
             t.push_str(&format!("scale = {p}\n"));
+        }
+        if self.text_px != TEXT_DEFAULT {
+            t.push_str(&format!("text_size = {}\n", self.text_px));
         }
         t
     }
@@ -2679,10 +2734,10 @@ pub fn pointer(c: &mut Canvas, x: i32, y: i32) {
 /// The right-click menu's box and rows (the owner, 2026-12-05: "คลิกขวา ก็แสดง dialog"), opened
 /// at `at`: narrow and plain ("ทำอะไรให้เล็กๆ ดูมินิมอล"), kept on the screen.
 pub fn ctx_layout(at: (i32, i32), rows: usize, w: i32, h: i32) -> (Rect, Vec<Rect>) {
-    let (rw, rh, pad) = (200, 28, 5);
+    let (rw, rh, pad) = (tx(200), tx(28), 5);
     let bh = rows as i32 * rh + 2 * pad;
     let x = at.0.min(w - rw - 4).max(4);
-    let y = if at.1 + bh > h - 4 { (at.1 - bh).max(MENUBAR_H) } else { at.1 };
+    let y = if at.1 + bh > h - 4 { (at.1 - bh).max(menubar_h()) } else { at.1 };
     let r = Rect::new(x, y, rw, bh);
     (r, (0..rows as i32).map(|k| Rect::new(x + pad, y + pad + k * rh, rw - 2 * pad, rh)).collect())
 }
@@ -2698,10 +2753,10 @@ fn draw_ctx(c: &mut Canvas, look: &mut Look, rows: &[(String, &'static str, bool
         }
         let col = if *on { TEXT } else { DIM };
         if !ic.is_empty() {
-            icon(c, look, &format!("{ic}-16"), p.x + 8, p.y + 6, if *on { EMERALD } else { DIM });
+            icon(c, look, &format!("{ic}-16"), p.x + 8, p.y + (p.h - 16) / 2, if *on { EMERALD } else { DIM });
         }
         let t = fit(look, words, 12.0, false, (p.w - 40) as f32);
-        text(c, look, &t, 12.0, p.x + 32, p.y + 19, col, false);
+        text(c, look, &t, 12.0, p.x + 32, p.y + p.h * 2 / 3, col, false);
     }
 }
 
@@ -2755,7 +2810,7 @@ pub fn cursor_rect(cur: &crate::cursor::Cursor, x: i32, y: i32) -> Rect {
 /// a switch the machine lacks is dimmed with the reason under its name.
 fn quick_panel(c: &mut Canvas, look: &mut Look, q: &crate::quick::Quick, pointer: (i32, i32)) {
     use crate::quick::{layout, TILES};
-    let l = layout(c.logical().w, MENUBAR_H);
+    let l = layout(c.logical().w, menubar_h());
     let r = l.panel;
     c.shadow(r, 14.0, 22.0, 8, 0.55);
     c.glass(r, 14.0, &look.frosted, 0.5, 0.12);
@@ -2776,9 +2831,9 @@ fn quick_panel(c: &mut Canvas, look: &mut Look, q: &crate::quick::Quick, pointer
         let col = if !can { (110, 150, 128) } else if on { (240, 255, 248) } else { TEXT };
         icon(c, look, ic, tr.x + 10, tr.y + 9, col);
         let n = fit(look, name, 12.0, true, (tr.w - 20) as f32);
-        text(c, look, &n, 12.0, tr.x + 10, tr.y + 48, if can { TEXT } else { (130, 170, 148) }, true);
+        text(c, look, &n, 12.0, tr.x + 10, tr.y + tr.h * 48 / 68, if can { TEXT } else { (130, 170, 148) }, true);
         let m = fit(look, &more, 10.5, false, (tr.w - 20) as f32);
-        text(c, look, &m, 10.5, tr.x + 10, tr.y + 62, if on { (210, 255, 232) } else { DIM }, false);
+        text(c, look, &m, 10.5, tr.x + 10, tr.y + tr.h * 62 / 68, if on { (210, 255, 232) } else { DIM }, false);
         if t.has_more() && can {
             icon(c, look, "forward-16", tr.right() - 24, tr.y + 12, if on { (240, 255, 248) } else { DIM });
         }
@@ -2795,7 +2850,7 @@ fn quick_panel(c: &mut Canvas, look: &mut Look, q: &crate::quick::Quick, pointer
                 c.round(k, 9.0, |_, _, _| rgba(232, 255, 243, 255));
             }
             None => {
-                text(c, look, note, 11.5, bar.x, row.y + 21, (130, 170, 148), false);
+                text(c, look, note, 11.5, bar.x, row.y + row.h * 2 / 3, (130, 170, 148), false);
             }
         }
     };
@@ -2804,8 +2859,8 @@ fn quick_panel(c: &mut Canvas, look: &mut Look, q: &crate::quick::Quick, pointer
     slider(c, look, l.sound, if q.volume.is_some_and(|v| v.1) { "mute" } else { "sound" }, vol, "ไม่มีเสียงออก");
     c.round(l.foot, 13.0, |_, _, _| rgba(0, 0, 0, 70));
     if !q.battery.is_empty() {
-        icon(c, look, "battery-charge", l.foot.x + 18, l.foot.y + 17, EMERALD);
-        text(c, look, &q.battery, 12.0, l.foot.x + 50, l.foot.y + 34, TEXT, false);
+        icon(c, look, "battery-charge", l.foot.x + 18, l.foot.y + (l.foot.h - 24) / 2, EMERALD);
+        text(c, look, &q.battery, 12.0, l.foot.x + 50, l.foot.y + l.foot.h * 3 / 5, TEXT, false);
     }
     for (b, ic) in [(l.settings, "settings"), (l.power, "power")] {
         let over = b.contains(pointer.0, pointer.1);
@@ -2891,25 +2946,31 @@ pub const PHAI_MENU: [Option<(PhaiItem, &str, &str, &str)>; 15] = [
     Some((PhaiItem::Logout, "ออกจากระบบ", "user", "")),
 ];
 
-const PM_ROW: i32 = 30;
 const PM_LINE: i32 = 9;
-pub const PM_W: i32 = 290;
+
+fn pm_row() -> i32 {
+    tx(30)
+}
+
+pub fn pm_w() -> i32 {
+    tx(290)
+}
 
 /// The Phai menu's panel and its rows' places, under the bamboo.
 pub fn phai_menu() -> (Rect, Vec<(Rect, PhaiItem)>) {
     let x = 6;
-    let mut y = MENUBAR_H + 4 + 6;
+    let mut y = menubar_h() + 4 + 6;
     let mut rows = vec![];
     for r in PHAI_MENU.iter() {
         match r {
             Some((it, ..)) => {
-                rows.push((Rect::new(x + 6, y, PM_W - 12, PM_ROW), *it));
-                y += PM_ROW;
+                rows.push((Rect::new(x + 6, y, pm_w() - 12, pm_row()), *it));
+                y += pm_row();
             }
             None => y += PM_LINE,
         }
     }
-    (Rect::new(x, MENUBAR_H + 4, PM_W, y + 6 - (MENUBAR_H + 4)), rows)
+    (Rect::new(x, menubar_h() + 4, pm_w(), y + 6 - (menubar_h() + 4)), rows)
 }
 
 /// รายการล่าสุด's own menu, beside its row: `n` programs (at least one row, for "nothing yet").
@@ -2917,8 +2978,8 @@ pub fn recent_menu(n: usize) -> (Rect, Vec<Rect>) {
     let (panel, rows) = phai_menu();
     let at = rows.iter().find(|(_, it)| *it == PhaiItem::Recent).map(|(r, _)| *r).unwrap_or(panel);
     let n = n.max(1) as i32;
-    let r = Rect::new(panel.right() + 2, at.y - 6, 240, n * PM_ROW + 12);
-    (r, (0..n).map(|k| Rect::new(r.x + 6, r.y + 6 + k * PM_ROW, r.w - 12, PM_ROW)).collect())
+    let r = Rect::new(panel.right() + 2, at.y - 6, tx(240), n * pm_row() + 12);
+    (r, (0..n).map(|k| Rect::new(r.x + 6, r.y + 6 + k * pm_row(), r.w - 12, pm_row())).collect())
 }
 
 /// Whether รายการล่าสุด's own menu shows: the pointer on its row or in it.
@@ -2937,10 +2998,10 @@ fn draw_phai_menu(c: &mut Canvas, look: &mut Look, person: &str, recent: &[&str]
     };
     glass(c, look, panel);
     // the lines between groups
-    let mut y = MENUBAR_H + 4 + 6;
+    let mut y = menubar_h() + 4 + 6;
     for r in PHAI_MENU.iter() {
         match r {
-            Some(_) => y += PM_ROW,
+            Some(_) => y += pm_row(),
             None => {
                 c.fill(Rect::new(panel.x + 14, y + PM_LINE / 2, panel.w - 28, 1), rgba(150, 255, 200, 40));
                 y += PM_LINE;
@@ -2954,29 +3015,30 @@ fn draw_phai_menu(c: &mut Canvas, look: &mut Look, person: &str, recent: &[&str]
         if lit {
             c.round(*r, 6.0, |_, _, _| rgba(52, 211, 153, 60));
         }
-        icon(c, look, &format!("{ic}-16"), r.x + 8, r.y + 7, if lit { EMERALD } else { DIM });
+        let (iy, base) = (r.y + (r.h - 16) / 2, r.y + r.h * 2 / 3);
+        icon(c, look, &format!("{ic}-16"), r.x + 8, iy, if lit { EMERALD } else { DIM });
         let words = if *it == PhaiItem::Logout && !person.is_empty() { format!("ออกจากระบบ {person}…") } else { words.to_string() };
-        let t = fit(look, &words, 12.5, false, (r.w - 130) as f32);
-        text(c, look, &t, 12.5, r.x + 32, r.y + 20, TEXT, false);
+        let keys_w = if keys.is_empty() { 0.0 } else { look.width(keys, 11.0, false) };
+        let t = fit(look, &words, 12.5, false, (r.w - 50) as f32 - keys_w);
+        text(c, look, &t, 12.5, r.x + 32, base, TEXT, false);
         if *it == PhaiItem::Recent {
-            icon(c, look, "forward-16", r.right() - 24, r.y + 7, DIM);
+            icon(c, look, "forward-16", r.right() - 24, iy, DIM);
         } else if !keys.is_empty() {
-            let w = look.width(keys, 11.0, false);
-            text(c, look, keys, 11.0, r.right() - 10 - w as i32, r.y + 20, DIM, false);
+            text(c, look, keys, 11.0, r.right() - 10 - keys_w as i32, base, DIM, false);
         }
     }
     if sub {
         let (m, places) = recent_menu(recent.len());
         glass(c, look, m);
         if recent.is_empty() {
-            text(c, look, "ยังไม่ได้เปิดโปรแกรมใด", 12.0, places[0].x + 10, places[0].y + 20, DIM, false);
+            text(c, look, "ยังไม่ได้เปิดโปรแกรมใด", 12.0, places[0].x + 10, places[0].y + places[0].h * 2 / 3, DIM, false);
         }
         for (r, name) in places.iter().zip(recent) {
             if r.contains(pointer.0, pointer.1) {
                 c.round(*r, 6.0, |_, _, _| rgba(52, 211, 153, 60));
             }
             let t = fit(look, name, 12.5, false, (r.w - 20) as f32);
-            text(c, look, &t, 12.5, r.x + 10, r.y + 20, TEXT, false);
+            text(c, look, &t, 12.5, r.x + 10, r.y + r.h * 2 / 3, TEXT, false);
         }
     }
 }
@@ -2996,7 +3058,7 @@ pub const LAYOUTS: [&[Zone]; 4] = [
 /// The whole place of a zone on a `w` x `h` screen, title bar included.
 pub fn zone_outer(w: i32, h: i32, z: Zone) -> Rect {
     let m = maximized(w, h);
-    let (top, bottom) = (MENUBAR_H, m.bottom());
+    let (top, bottom) = (menubar_h(), m.bottom());
     let x0 = z.0 * w / 12;
     let x1 = (z.0 + z.2) * w / 12;
     let y0 = top + z.1 * (bottom - top) / 12;
@@ -3007,7 +3069,7 @@ pub fn zone_outer(w: i32, h: i32, z: Zone) -> Rect {
 /// A zone's content (under its title bar), what the program is told to fill.
 pub fn zone_rect(w: i32, h: i32, z: Zone) -> Rect {
     let o = zone_outer(w, h, z);
-    Rect::new(o.x, o.y + TITLE_H, o.w, o.h - TITLE_H)
+    Rect::new(o.x, o.y + title_h(), o.w, o.h - title_h())
 }
 
 /// What a window dragged with the pointer at (x, y) would do: the left or right half at those
@@ -3019,7 +3081,7 @@ pub fn edge_zone(x: i32, y: i32, w: i32, h: i32) -> Option<Zone> {
     let right = x >= w - 2;
     if left || right {
         let cx = if left { 0 } else { 6 };
-        if y < MENUBAR_H + corner {
+        if y < menubar_h() + corner {
             return Some((cx, 0, 6, 6));
         }
         if y > m.bottom() - corner {
@@ -3210,7 +3272,7 @@ mod tests {
     #[test]
     fn maximized_fills_the_screen() {
         let m = maximized(1280, 800);
-        assert_eq!((m.x, m.y, m.w), (0, MENUBAR_H + TITLE_H, 1280));
+        assert_eq!((m.x, m.y, m.w), (0, menubar_h() + title_h(), 1280));
         assert_eq!(m.bottom(), dock(1280, 800, dock_apps(), 0).dock.y, "down to the dock's top");
     }
 
@@ -3221,8 +3283,8 @@ mod tests {
         let (l, r) = (zone_outer(1280, 800, (0, 0, 6, 12)), zone_outer(1280, 800, (6, 0, 6, 12)));
         let m = maximized(1280, 800);
         assert_eq!((l.x, l.right(), r.x, r.right()), (0, 640, 640, 1280));
-        assert_eq!((l.y, l.bottom()), (MENUBAR_H, m.bottom()), "from the menu bar to the dock's top");
-        assert_eq!(zone_rect(1280, 800, (0, 0, 6, 12)).y, MENUBAR_H + TITLE_H);
+        assert_eq!((l.y, l.bottom()), (menubar_h(), m.bottom()), "from the menu bar to the dock's top");
+        assert_eq!(zone_rect(1280, 800, (0, 0, 6, 12)).y, menubar_h() + title_h());
         let q = zone_outer(1280, 800, (6, 6, 6, 6));
         assert_eq!((q.right(), q.bottom()), (1280, m.bottom()));
         assert_eq!(edge_zone(0, 400, 1280, 800), Some((0, 0, 6, 12)));
@@ -3235,6 +3297,21 @@ mod tests {
         assert!(p.right() <= 1280 - 8 && p.x >= 8);
         assert_eq!(zones.len(), 2 + 2 + 3 + 4);
         assert!(zones.iter().all(|(_, _, z)| z.x >= p.x && z.right() <= p.right() && z.bottom() <= p.bottom()));
+    }
+
+    /// The text size: kept in desktop.conf (only when not Phai's own), out of range is Phai's own;
+    /// what holds words grows with them. (The size is one for the whole program: tests running side
+    /// by side see 13 again at the end.)
+    #[test]
+    fn the_text_size() {
+        let s = Settings::parse("text_size = 18
+");
+        assert_eq!(s.text_px, 18);
+        assert!(s.to_text().contains("text_size = 18"));
+        assert_eq!(Settings::parse("text_size = 40
+").text_px, TEXT_DEFAULT);
+        assert!(!Settings::default().to_text().contains("text_size"));
+        assert_eq!((tx(28), menubar_h()), (28, 28), "Phai's own size: nothing moves");
     }
 
     /// The Phai menu: every row inside, the groups in their order, its recent programs beside it.
@@ -3329,7 +3406,7 @@ mod tests {
         assert_eq!(Settings::parse(&st.to_text()).icon_px, 64);
         if DESK_ICONS_SHOWN {
             assert_eq!(live.len(), disk.len() + 1, "the installer only on the CD");
-            assert!(live.iter().all(|(r, _)| r.x >= 0 && r.right() < 200 && r.y >= MENUBAR_H && r.bottom() < 800 - BOTTOM));
+            assert!(live.iter().all(|(r, _)| r.x >= 0 && r.right() < 200 && r.y >= menubar_h() && r.bottom() < 800 - BOTTOM));
         } else {
             assert!(live.is_empty() && disk.is_empty(), "nothing at the side: the program panel has them");
         }
@@ -3342,7 +3419,7 @@ mod tests {
     fn the_program_panel_fits_the_screen() {
         for (w, h) in [(800, 600), (1280, 800), (1920, 1080), (1024, 768)] {
             let m = menu("", 0, None, w, h);
-            assert!(m.panel.x >= 0 && m.panel.right() <= w && m.panel.y >= MENUBAR_H && m.panel.bottom() <= h - BOTTOM, "{w}x{h}: {:?}", m.panel);
+            assert!(m.panel.x >= 0 && m.panel.right() <= w && m.panel.y >= menubar_h() && m.panel.bottom() <= h - BOTTOM, "{w}x{h}: {:?}", m.panel);
             assert!(m.items.iter().all(|(r, _)| r.x >= m.panel.x && r.right() <= m.panel.right()), "{w}x{h}");
             assert!(m.heads.iter().any(|(_, t)| t == "ปักหมุด") && m.heads.iter().any(|(_, t)| t == "ทั้งหมด"));
             for it in [MenuItem::Lock, MenuItem::Logout, MenuItem::Power] {
@@ -3373,7 +3450,7 @@ mod tests {
                 }
                 for (k, r) in t.iter().enumerate() {
                     assert!(r.x > mb.start.right() && r.right() < mb.drive.x, "{w} {n}: {r:?}");
-                    assert!(r.w >= TAB_MIN && r.w <= TAB_MAX && r.y >= 0 && r.bottom() <= MENUBAR_H);
+                    assert!(r.w >= TAB_MIN && r.w <= TAB_MAX && r.y >= 0 && r.bottom() <= menubar_h());
                     if k > 0 {
                         assert!(t[k - 1].right() < r.x);
                     }
@@ -3416,7 +3493,7 @@ mod tests {
     fn a_window_in_its_room_stays_on_the_screen() {
         for (w, h) in [(800, 600), (1280, 800), (1920, 1080)] {
             let (rw, rh) = window_room(w, h);
-            let top = MENUBAR_H + TITLE_H + 8;
+            let top = menubar_h() + title_h() + 8;
             assert!(8 + rw <= w - 8 && top + rh <= h - BOTTOM, "{w}x{h}: {rw}x{rh}");
         }
     }

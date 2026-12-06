@@ -15,6 +15,10 @@ fn main() {
     let t0 = std::time::Instant::now();
     // `scale=2` (or 1.25, 1.5): W x H are the screen's physical pixels, drawn at that scale
     let sc: f32 = a.iter().find_map(|v| v.strip_prefix("scale=").and_then(|n| n.parse().ok())).unwrap_or(1.0);
+    // `text=N`: the text size (shell::set_text_px), 11 to 24 pixels at 100 %
+    if let Some(px) = a.iter().find_map(|v| v.strip_prefix("text=").and_then(|n| n.parse().ok())) {
+        phai_display::shell::set_text_px(px);
+    }
     let mut look = phai_display::look_scaled(w, h, sc);
     // the screen in logical units, for placing windows
     let (lw, lh) = ((w as f32 / sc).round() as i32, (h as f32 / sc).round() as i32);
@@ -191,6 +195,10 @@ fn main() {
         let form = &phai_display::control_panel_ui::FORM;
         let (ww, wh) = (form.size[0], form.size[1]);
         let mut v = phai_display::control_panel::View { page: 1, person: "ไผ่ทดสอบ".into(), size: (w as u16, h as u16), auto: true, modes: vec![(w as u16, h as u16), (1920, 1200), (1920, 1080), (1600, 900), (1280, 800), (1024, 768), (800, 600)], scale: (sc * 100.0).round() as u16, volume: Some((40, false)), ..Default::default() };
+        // `page=N`: another page of แผงควบคุม (3 หน้าตา)
+        if let Some(p) = a.iter().find_map(|v| v.strip_prefix("page=").and_then(|n| n.parse().ok())) {
+            v.page = p;
+        }
         if a.iter().any(|v| v == "control-wifi") {
             use phai_wifi::{net_words, Net};
             let nets = [("office", "psk", Some(-58), true, true), ("บ้านไผ่ 5G", "psk", Some(-49), false, false), ("ร้านกาแฟริมทาง", "open", Some(-72), false, false), ("Monrak-Guest", "psk", Some(-81), false, true), ("HR-Corp", "8021x", Some(-66), false, false)];
@@ -244,7 +252,7 @@ fn main() {
         scene.quick = Some(&qv);
         scene.toast = None;
         scene.live = false;
-        let t = phai_display::quick::layout(lw, phai_display::shell::MENUBAR_H).tiles[2];
+        let t = phai_display::quick::layout(lw, phai_display::shell::menubar_h()).tiles[2];
         scene.pointer = (t.x + 40, t.y + 30);
     }
     // `snap`: the green light's menu of the window in front, the pointer on a zone; `snap-edge`:

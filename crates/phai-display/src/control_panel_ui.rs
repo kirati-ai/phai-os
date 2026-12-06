@@ -69,6 +69,9 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Label, id: "lbl_win", text: "หน้าต่างเปิดปิด", bounds: [260, 120, 170, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Button, id: "fade", text: "ค่อยๆ จาง", bounds: [440, 114, 150, 36], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "windows_fade" },
         Control { kind: Kind::Button, id: "pour", text: "ไหลเข้า dock", bounds: [598, 114, 150, 36], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "windows_pour" },
+        Control { kind: Kind::Label, id: "lbl_text", text: "ขนาดตัวอักษร", bounds: [260, 176, 170, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Combo, id: "text_px", text: "11 px\n12 px\n13 px (ปกติ)\n14 px\n15 px\n16 px\n17 px\n18 px\n19 px\n20 px\n21 px\n22 px\n23 px\n24 px", bounds: [440, 170, 200, 36], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "text_size_changed" },
+        Control { kind: Kind::Label, id: "text_sample", text: "ตัวอย่าง: ภาษาไทย น้ำ ที่ ปิ่น ญุ่ง Aa 123", bounds: [260, 218, 560, 32], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::List, id: "apps", text: "ไม่มีโปรแกรม", bounds: [260, 110, 720, 450], anchor: 15, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Button, id: "install_new", text: "ติดตั้งโปรแกรม", bounds: [260, 576, 180, 38], anchor: 9, class: "primary", image: "install", font_size: 0, bold: false, on_click: "install_new" },
         Control { kind: Kind::Button, id: "uninstall", text: "ถอนโปรแกรม", bounds: [448, 576, 150, 38], anchor: 9, class: "", image: "delete", font_size: 0, bold: false, on_click: "uninstall" },
@@ -166,6 +169,9 @@ pub trait ControlPanelEvents {
     fn windows_pour(&mut self, sender: &Control) {
         let _ = sender;
     }
+    fn text_size_changed(&mut self, sender: &Control) {
+        let _ = sender;
+    }
     fn install_new(&mut self, sender: &Control) {
         let _ = sender;
     }
@@ -219,6 +225,7 @@ pub fn clicked<E: ControlPanelEvents + ?Sized>(events: &mut E, c: &Control) {
         "logout" => events.logout(c),
         "windows_fade" => events.windows_fade(c),
         "windows_pour" => events.windows_pour(c),
+        "text_size_changed" => events.text_size_changed(c),
         "install_new" => events.install_new(c),
         "uninstall" => events.uninstall(c),
         "rename" => events.rename(c),
