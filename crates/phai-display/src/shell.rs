@@ -1267,8 +1267,10 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
         if win.pic.is_some() {
             c.clip = c.clip.intersect(&Rect::new(f.x, f.y, f.w, title_h() + 2));
         }
-        c.glass(f, FRAME_R, &look.frosted, if win.active { 0.42 } else { 0.55 }, if win.active { 0.2 } else { 0.06 });
+        // Look 2: the menu bar's even frost (darker when not in front), its rim the bar's line
+        c.frost_round(f, FRAME_R, &look.frosted, if win.active { 0.5 } else { 0.62 });
         c.clip = keep;
+        c.round(f, FRAME_R, |_, _, d| if d > -1.0 { EDGE } else { 0 });
         // the title in the middle, clear of the lights on the right
         let title = fit(look, win.title, 13.0, true, (win.rect.w - 96).max(0) as f32);
         let tw = look.width(&title, 13.0, true) as i32;
@@ -2756,13 +2758,17 @@ pub fn ctx_layout(at: (i32, i32), rows: usize, w: i32, h: i32) -> (Rect, Vec<Rec
 }
 
 fn draw_ctx(c: &mut Canvas, look: &mut Look, rows: &[(String, &'static str, bool)], at: (i32, i32), pointer: (i32, i32)) {
+    // Look 2, as the Phai menu: square, the bar's frost, its edges the bar's line, a see-through
+    // bar under the pointer edge to edge
     let (r, places) = ctx_layout(at, rows.len(), c.logical().w, c.logical().h);
-    c.shadow(r, 10.0, 18.0, 6, 0.5);
-    c.glass(r, 10.0, &look.frosted, 0.5, 0.1);
-    c.round(Rect::new(r.x + 1, r.y + 1, r.w - 2, r.h - 2), 9.0, |_, _, _| rgba(6, 20, 13, 215));
+    c.shadow(r, 0.0, 22.0, 10, 0.55);
+    c.frost(r, &look.frosted, 0.55);
+    for e in [Rect::new(r.x, r.y, r.w, 1), Rect::new(r.x, r.bottom() - 1, r.w, 1), Rect::new(r.x, r.y, 1, r.h), Rect::new(r.right() - 1, r.y, 1, r.h)] {
+        c.fill(e, EDGE);
+    }
     for ((words, ic, on), p) in rows.iter().zip(places) {
         if *on && p.contains(pointer.0, pointer.1) {
-            c.round(p, 6.0, |_, _, _| rgba(52, 211, 153, 60));
+            c.fill(Rect::new(r.x + 1, p.y, r.w - 2, p.h), rgba(52, 211, 153, 80));
         }
         let col = if *on { TEXT } else { DIM };
         if !ic.is_empty() {
@@ -2826,8 +2832,9 @@ fn quick_panel(c: &mut Canvas, look: &mut Look, q: &crate::quick::Quick, pointer
     let l = layout(c.logical().w, menubar_h());
     let r = l.panel;
     c.shadow(r, 14.0, 22.0, 8, 0.55);
-    c.glass(r, 14.0, &look.frosted, 0.5, 0.12);
-    c.round(Rect::new(r.x + 1, r.y + 1, r.w - 2, r.h - 2), 13.0, |_, _, _| rgba(6, 20, 13, 210));
+    // Look 2: the bar's even frost, a little darker for the words, its rim the bar's line
+    c.frost_round(r, 14.0, &look.frosted, 0.62);
+    c.round(r, 14.0, |_, _, d| if d > -1.0 { EDGE } else { rgba(6, 20, 13, 90) });
     for (k, t) in TILES.iter().enumerate() {
         let tr = l.tiles[k];
         let (on, can, more) = q.state(*t);
@@ -2895,8 +2902,9 @@ pub fn switcher(c: &mut Canvas, look: &mut Look, cards: &[(&[u32], usize, usize,
     let width = ni * cw + (ni - 1) * gap + 48;
     let r = Rect::new((l.w - width) / 2, (l.h - ch - 96) / 2, width, ch + 96);
     c.shadow(r, 18.0, 22.0, 8, 0.55);
-    c.glass(r, 18.0, &look.frosted, 0.5, 0.12);
-    c.round(Rect::new(r.x + 1, r.y + 1, r.w - 2, r.h - 2), 17.0, |_, _, _| rgba(6, 20, 13, 210));
+    // Look 2: the bar's even frost, a little darker for the words, its rim the bar's line
+    c.frost_round(r, 18.0, &look.frosted, 0.62);
+    c.round(r, 18.0, |_, _, d| if d > -1.0 { EDGE } else { rgba(6, 20, 13, 90) });
     for (slot_k, (k, &(px, pw, ph, title, ic))) in cards.iter().enumerate().skip(first).take(n).enumerate() {
         let slot = Rect::new(r.x + 24 + slot_k as i32 * (cw + gap), r.y + 24, cw, ch);
         let on = k == chosen;
@@ -3184,8 +3192,9 @@ pub fn snap_menu(win: Rect, sw: i32) -> (Rect, Vec<(usize, usize, Rect)>) {
 fn draw_snap_menu(c: &mut Canvas, look: &mut Look, win: Rect, pointer: (i32, i32)) {
     let (r, zones) = snap_menu(win, c.logical().w);
     c.shadow(r, 12.0, 22.0, 8, 0.55);
-    c.glass(r, 12.0, &look.frosted, 0.5, 0.12);
-    c.round(Rect::new(r.x + 1, r.y + 1, r.w - 2, r.h - 2), 11.0, |_, _, _| rgba(6, 20, 13, 210));
+    // Look 2: the bar's even frost, a little darker for the words, its rim the bar's line
+    c.frost_round(r, 12.0, &look.frosted, 0.62);
+    c.round(r, 12.0, |_, _, d| if d > -1.0 { EDGE } else { rgba(6, 20, 13, 90) });
     text(c, look, "จัดหน้าต่าง", 11.5, r.x + 14, r.y + 22, DIM, false);
     for (_, _, zr) in zones {
         let on = zr.contains(pointer.0, pointer.1);
