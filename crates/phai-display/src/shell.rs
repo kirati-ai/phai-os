@@ -41,6 +41,14 @@ pub const DOCK_APPS: usize = 9;
 /// Phai Server's own desktop (blueprint 7.1 decision 42): set once at start from /etc/phai-release.
 static SERVER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Where a maximized window's content goes on a `w` x `h` screen: the whole width, from under the
+/// menu bar and its own title bar down to the top of the dock (the owner, 2026-12-06: a maximized
+/// window "ไม่เต็มหน้าจอ", then "ด้านล่างมันต้องถึงแค่ ด้านบน ของ กลุ่ม icon").
+pub fn maximized(w: i32, h: i32) -> Rect {
+    let top = MENUBAR_H + TITLE_H;
+    Rect::new(0, top, w, h - DOCK_GAP - DOCK_H - top)
+}
+
 pub fn set_server(on: bool) {
     SERVER.store(on, std::sync::atomic::Ordering::Relaxed);
 }
@@ -2850,6 +2858,14 @@ mod tests {
         assert!(five.iter().all(|(b, _)| b.x >= r.x && b.right() <= r.right() && b.bottom() <= r.bottom()));
         // the disk page now leads to the person's page
         assert!(setup_controls(r, &Setup::default()).iter().any(|(_, k)| *k == Ctl::Next));
+    }
+
+    /// A maximized window: the whole width, from under the menu bar to the top of the dock.
+    #[test]
+    fn maximized_fills_the_screen() {
+        let m = maximized(1280, 800);
+        assert_eq!((m.x, m.y, m.w), (0, MENUBAR_H + TITLE_H, 1280));
+        assert_eq!(m.bottom(), dock(1280, 800, dock_apps(), 0).dock.y, "down to the dock's top");
     }
 
     #[test]

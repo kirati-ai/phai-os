@@ -538,6 +538,12 @@ mod desk {
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
     }
 
+    /// Phai's own windows whose layout stretches with the window (แผงควบคุม: a Studio form with
+    /// anchors; จัดการเซิร์ฟเวอร์): maximized, they fill as every maximized window does.
+    fn stretches(toplevel: u32) -> bool {
+        matches!(toplevel, CONTROL_WIN | SERVER_WIN)
+    }
+
     pub fn run() {
         let args: Vec<String> = std::env::args().collect();
         let mut card = String::new();
@@ -2138,10 +2144,11 @@ mod desk {
                 let key = (self.wins[i].client, self.wins[i].toplevel);
                 if self.wins[i].saved.is_some() {
                     // maximized: fill the new screen
-                    self.wins[i].x = 6;
-                    self.wins[i].y = MENUBAR_H + TITLE_H + 6;
+                    let m = shell::maximized(sw, sh);
+                    self.wins[i].x = m.x;
+                    self.wins[i].y = m.y;
                     if let Some(c) = self.clients.get_mut(&key.0) {
-                        let _ = c.configure(key.1, sw - 12, sh - MENUBAR_H - TITLE_H - BOTTOM - 10, &[1, 4]);
+                        let _ = c.configure(key.1, m.w, m.h, &[1, 4]);
                     }
                 } else {
                     // where it was on the screen, in proportion (a window in the middle stays in
@@ -2437,6 +2444,13 @@ mod desk {
                     SERVER_WIN => (shell::SERVER_W, shell::SERVER_H),
                     CONTROL_WIN => (shell::CONTROL_W, shell::CONTROL_H),
                     _ => (SHOWCASE_W, SHOWCASE_H),
+                };
+                // maximized, a window whose layout stretches fills what every maximized window fills
+                let (cw, ch) = if w.saved.is_some() && stretches(w.toplevel) {
+                    let m = shell::maximized(self.w(), self.h());
+                    (m.w, m.h)
+                } else {
+                    (cw, ch)
                 };
                 return Some((Rect::new(w.x, w.y, cw, ch), Rect::default()));
             }
@@ -2921,6 +2935,10 @@ mod desk {
 
         fn toggle_max(&mut self, i: usize) {
             let key = (self.wins[i].client, self.wins[i].toplevel);
+            // Phai's own windows of a fixed size (the installer, the password box) stay as they are
+            if key.0 == ABOUT && !stretches(key.1) {
+                return;
+            }
             let Some((r, _)) = self.content(&self.wins[i]) else { return };
             let (cw, ch, states) = match self.wins[i].saved.take() {
                 Some(s) => {
@@ -2930,9 +2948,10 @@ mod desk {
                 }
                 None => {
                     self.wins[i].saved = Some(r);
-                    self.wins[i].x = 6;
-                    self.wins[i].y = MENUBAR_H + TITLE_H + 6;
-                    (self.w() - 12, self.h() - MENUBAR_H - TITLE_H - BOTTOM - 10, vec![1u32, 4])
+                    let m = shell::maximized(self.w(), self.h());
+                    self.wins[i].x = m.x;
+                    self.wins[i].y = m.y;
+                    (m.w, m.h, vec![1u32, 4])
                 }
             };
             if let Some(c) = self.clients.get_mut(&key.0) {

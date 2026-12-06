@@ -206,7 +206,8 @@ fn main() {
             cp.focus = Some("wifi_pass".into());
         }
         phai_display::control_panel::refresh(&mut cp, &v);
-        let rect = Rect::new((lw - ww) / 2, (lh - wh + 28) / 2, ww, wh);
+        // `max`: แผงควบคุม maximized, as every maximized window
+        let rect = if a.iter().any(|v| v == "max") { phai_display::shell::maximized(lw, lh) } else { Rect::new((lw - ww) / 2, (lh - wh + 28) / 2, ww, wh) };
         if a.iter().any(|v| v == "control-open") {
             let area = phai_display::shell::to_surface(rect);
             let b = form.rect(area, "text_scale").unwrap();
@@ -217,6 +218,16 @@ fn main() {
         scene.toast = None;
         scene.hover = None;
         scene.live = false;
+    }
+    // `maxed`: a maximized window, the whole width down to the dock's top
+    if a.iter().any(|v| v == "maxed") {
+        let m = phai_display::shell::maximized(lw, lh);
+        scene.windows = vec![WinView { title: "สมุดจด", rect: m, pic: None, active: true, lines: &lines, setup: None, framed: true, showcase: false, settings: None, control: None, sudo: None, server: None, extras: vec![] }];
+        scene.tasks = vec![phai_display::shell::Task { title: "สมุดจด", active: true, owner: phai_display::shell::Owner::App(phai_display::shell::app_index("phai-notes").unwrap()), minimized: false }];
+        scene.toast = None;
+        scene.hover = None;
+        scene.live = false;
+        scene.pointer = (lw / 2, lh / 2);
     }
     let mut c = Canvas::scaled(w, h, sc);
     let t1 = std::time::Instant::now();
