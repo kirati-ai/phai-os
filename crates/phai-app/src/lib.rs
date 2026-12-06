@@ -626,6 +626,29 @@ pub fn background_in(c: &mut Canvas, t: &Theme) {
 
 /// The program's window drawn into `c` (its size is the window's): background, form, its own
 /// drawing.
+/// The window's size and scale for the room (`w` x `h`) the desktop gives it. A form that grows
+/// smaller by its anchors (a page anchored to the bottom) takes the room as it is, at 1. A form
+/// that cannot (a calculator: its keys anchored to the top left only) and is larger than the room
+/// is drawn smaller, all of it, its proportions kept: sharp, as at any scale (the owner, 2026-12-06:
+/// a window must fit the screen; 2026-12-05: "หน้าต่างที่เล็กและเหมาะสม").
+pub fn fit_to(form: &Form, w: i32, h: i32) -> (i32, i32, f32) {
+    let [fw, fh] = form.size;
+    let (fw, fh) = (fw.max(1), fh.max(1));
+    let grows = |bit: u8| form.controls.iter().any(|c| c.anchor & bit != 0);
+    let short = h < fh && !grows(phai_surface::BOTTOM);
+    let narrow = w < fw && !grows(phai_surface::RIGHT);
+    if !short && !narrow {
+        return (w, h, 1.0);
+    }
+    let k = (w as f32 / fw as f32).min(h as f32 / fh as f32).min(1.0);
+    (((fw as f32 * k).round() as i32).max(1), ((fh as f32 * k).round() as i32).max(1), k)
+}
+
+/// The window `w` x `h` pixels in the form's units at scale `k`.
+pub fn units(w: i32, h: i32, k: f32) -> Rect {
+    Rect::new(0, 0, (w as f32 / k).round() as i32, (h as f32 / k).round() as i32)
+}
+
 pub fn render(c: &mut Canvas, look: &mut Look, prog: &mut dyn Program, springs: Option<&Springs>) {
     render_at(c, look, prog, springs, 1.0)
 }
@@ -771,6 +794,8 @@ mod run_unix {
         let mut springs = Springs::default();
         let mut stepped = Instant::now();
         let started = Instant::now();
+        // the form's units to the window's pixels (below 1: drawn smaller to fit, fit_to)
+        let mut fit = 1.0f32;
         let (mut ptr, mut pointer, mut keyboard) = ((-1i32, -1i32), 0u32, 0u32);
         let (mut shift, mut ctrl, mut group) = (false, false, 0u32);
         let mut dirty = true;
@@ -784,7 +809,10 @@ mod run_unix {
                         return Ok(());
                     }
                     ("xdg_toplevel", "configure") => {
-                        let (cw, ch) = (e.int(0), e.int(1));
+                        // a form that cannot grow smaller by its anchors (a calculator's keys) is
+                        // drawn smaller, sharp, when the room it is given is too small
+                        let (cw, ch, sc) = if e.int(0) > 0 && e.int(1) > 0 { fit_to(prog.form(), e.int(0), e.int(1)) } else { (0, 0, fit) };
+                        fit = sc;
                         if cw > 0 && ch > 0 && (cw, ch) != (w, h) {
                             (w, h) = (cw, ch);
                             canvas = Canvas::new(w as usize, h as usize);
@@ -817,22 +845,22 @@ mod run_unix {
                             wl.call(e.object, "get_keyboard", vec![Arg::NewId(keyboard)], &[])?;
                         }
                     }
-                    ("wl_pointer", "enter") => ptr = (e.fixed(2) as i32, e.fixed(3) as i32),
+                    ("wl_pointer", "enter") => ptr = ((e.fixed(2) as f32 / fit) as i32, (e.fixed(3) as f32 / fit) as i32),
                     ("wl_pointer", "motion") => {
-                        ptr = (e.fixed(1) as i32, e.fixed(2) as i32);
-                        dirty |= moved(prog, Rect::new(0, 0, w, h), ptr.0, ptr.1);
+                        ptr = ((e.fixed(1) as f32 / fit) as i32, (e.fixed(2) as f32 / fit) as i32);
+                        dirty |= moved(prog, units(w, h, fit), ptr.0, ptr.1);
                     }
                     ("wl_pointer", "leave") => ptr = (-1, -1),
                     ("wl_pointer", "button") => {
                         let (button, down) = (e.uint(2), e.uint(3) == 1);
                         let mut s = Surface { c: &mut canvas, look: &mut look };
-                        dirty |= press(prog, &mut s, Rect::new(0, 0, w, h), ptr.0, ptr.1, button, down);
+                        dirty |= press(prog, &mut s, units(w, h, fit), ptr.0, ptr.1, button, down);
                     }
                     ("wl_pointer", "axis") => {
                         // axis 0 is up and down, 1 across (wl_pointer.axis), in surface pixels
                         let v = e.fixed(2) as f32;
                         let (dx, dy) = if e.uint(1) == 1 { (v, 0.0) } else { (0.0, v) };
-                        dirty |= wheel(prog, Rect::new(0, 0, w, h), ptr.0, ptr.1, dx, dy, ctrl);
+                        dirty |= wheel(prog, units(w, h, fit), ptr.0, ptr.1, dx, dy, ctrl);
                     }
                     ("wl_keyboard", "keymap") => {
                         for fd in &e.fds {
@@ -854,7 +882,7 @@ mod run_unix {
                         if let Some(k) = key_with_ctrl(e.uint(2) as u16, shift, ctrl, group).filter(|k| dk.is_none() && !menu_key(prog, *k)) {
                             // the form first (Tab, the text box, list or document with the
                             // keyboard), then the program; no system clipboard here yet
-                            let area = Rect::new(0, 0, w, h);
+                            let area = units(w, h, fit);
                             let mut s = Surface { c: &mut canvas, look: &mut look };
                             if !form_key(prog, &mut s, area, k, None) && !menu_shortcut(prog, k) {
                                 prog.key(k);
@@ -883,7 +911,7 @@ mod run_unix {
             let _ = seat;
             // the springs: what is under the pointer swells, what is not springs back
             let form = *prog.form();
-            let area = Rect::new(0, 0, w, h);
+            let area = units(w, h, fit);
             let mut on = form.hover_keys(area, prog.live(), ptr.0, ptr.1);
             on.extend(dialog_hover(prog, &mut Surface { c: &mut canvas, look: &mut look }, area, ptr.0, ptr.1));
             on.extend(form.chip_hover_keys(&mut Surface { c: &mut canvas, look: &mut look }, area, prog.live(), ptr.0, ptr.1));
@@ -917,7 +945,7 @@ mod run_unix {
             }
             let Some(b) = bufs.as_mut() else { continue };
             let Some(k) = b.busy.iter().position(|x| !x) else { continue };
-            render(&mut canvas, &mut look, prog, Some(&springs));
+            render_at(&mut canvas, &mut look, prog, Some(&springs), fit);
             let bytes: Vec<u8> = canvas.px.iter().flat_map(|p| p.to_le_bytes()).collect();
             b.file.write_all_at(&bytes, (k * b.size / 2) as u64)?;
             b.busy[k] = true;
@@ -1209,6 +1237,11 @@ mod tests {
         assert_eq!((m.clicks, m.live.menu.is_none()), (0, true));
         m.live.menu = Some(open);
         assert!(menu_key(&mut m, Key::Escape) && m.live.menu.is_none());
+        // a form that cannot grow smaller (anchored top left only) is drawn smaller to fit; one that can takes the room
+        let fixed = Form { name: "f", title: "", size: [320, 458], controls: &[] };
+        assert_eq!(fit_to(&fixed, 320, 334), (233, 334, 334.0 / 458.0));
+        assert_eq!(fit_to(&fixed, 400, 500), (400, 500, 1.0), "room enough: as it is");
+        assert_eq!(units(233, 334, 334.0 / 458.0), Rect::new(0, 0, 320, 458));
         // Ctrl and the F keys from evdev: S is 31, F5 63; Ctrl+S in Thai is still Ctrl+S
         assert_eq!(key_with_ctrl(31, false, true, 1), Some(Key::Ctrl('s', false)));
         assert_eq!(key_with_ctrl(49, true, true, 0), Some(Key::Ctrl('n', true)));
