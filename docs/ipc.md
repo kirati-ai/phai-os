@@ -85,7 +85,7 @@ by `code`.
 | `ping` | none | `{}` |
 | `version` | none | `{"phaid": "0.1.0", "protocol": 1}` |
 | `status` | none | the machine now, below |
-| `backup` | `to`: text, optional (`/var/backups/phai`) | the backup made (docs/backup-format.md), below |
+| `backup` | `to`: text, optional (`/var/backups/phai`); `nightly`: true/false, optional (a `-nightly` file, and only the last 7 of them kept) | the backup made (docs/backup-format.md), below; with `nightly`, `removed` too: the older nightly files deleted |
 | `update` | `file`: text, required; `check`: true/false, optional | the update applied (docs/update-format.md 4), below; with `check` true only checked |
 | `restore` | `file`: text, required; `to`: text, optional (the folder of `file`), where the backup made first goes; `root`: text, optional (`/`); `check`: true/false, optional | the restore, below; with `check` true only the check, nothing written |
 
