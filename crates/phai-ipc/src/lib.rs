@@ -18,7 +18,7 @@ pub const VERSION: u64 = 1;
 /// The largest body a frame may carry (docs/ipc.md section 2).
 pub const MAX_FRAME: usize = 1 << 20;
 /// The commands of version 1 (docs/ipc.md section 5); anything else is `unknown-command`.
-pub const COMMANDS: [&str; 6] = ["ping", "version", "status", "backup", "restore", "update"];
+pub const COMMANDS: [&str; 10] = ["ping", "version", "status", "backup", "restore", "update", "office-pin", "office-machines", "office-remove", "office-join"];
 
 /// The type of an argument (docs/ipc.md section 5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,6 +33,9 @@ pub fn command_args(cmd: &str) -> &'static [(&'static str, Arg)] {
         "backup" => &[("to", Arg::Text), ("nightly", Arg::Bool)],
         "restore" => &[("file", Arg::Text), ("to", Arg::Text), ("root", Arg::Text), ("check", Arg::Bool)],
         "update" => &[("file", Arg::Text), ("check", Arg::Bool)],
+        "office-pin" => &[("new", Arg::Bool), ("cancel", Arg::Bool)],
+        "office-remove" => &[("name", Arg::Text)],
+        "office-join" => &[("address", Arg::Text), ("pin", Arg::Text), ("name", Arg::Text)],
         _ => &[],
     }
 }
@@ -41,6 +44,8 @@ pub fn command_args(cmd: &str) -> &'static [(&'static str, Arg)] {
 pub fn required_args(cmd: &str) -> &'static [&'static str] {
     match cmd {
         "restore" | "update" => &["file"],
+        "office-remove" => &["name"],
+        "office-join" => &["address", "pin"],
         _ => &[],
     }
 }

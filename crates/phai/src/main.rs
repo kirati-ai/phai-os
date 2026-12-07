@@ -8,6 +8,7 @@
 //! instead, and the last line says so.
 
 mod exe;
+mod office;
 mod screen;
 
 use phai_ipc::status::{self, Daemon};
@@ -35,6 +36,15 @@ Usage:
                        check FILE (docs/update-format.md), back up, then apply it; phaid
                        starts again afterwards. --check only checks
   phai pin             the PIN of the admin pages (http://NAME.local/phai/), this boot's
+  phai office          the machines that joined this office (a Server)
+  phai office pin [--new | --cancel]
+                       the PIN a Desktop joins with: 6 digits, 10 minutes, void after
+                       3 wrong tries; --new makes another, --cancel closes it
+  phai office remove NAME
+                       let a machine go: it must join with a new PIN
+  phai join ADDRESS PIN [--name NAME]
+                       join this Desktop to the office at ADDRESS (port 7419) with the PIN
+                       its Server shows
   phai find [--json]   the Phai machines on this network (mDNS, 2 seconds)
   phai qr TEXT         draw TEXT as a QR code on the console
   phai issue [ROWS COLS]
@@ -89,6 +99,17 @@ fn main() -> ExitCode {
             Err(e) => usage_error(&e),
         },
         ["pin"] => pin(),
+        ["office"] => office::call("office-machines", vec![], thai, json),
+        ["office", "pin", rest @ ..] => match options(rest, &[], &["--new", "--cancel"]) {
+            Ok((free, args)) if free.is_empty() => office::call("office-pin", args, thai, json),
+            Ok(_) => usage_error("phai office pin takes only --new or --cancel"),
+            Err(e) => usage_error(&e),
+        },
+        ["office", "remove", name] => office::call("office-remove", vec![("name".into(), phai_json::Value::from(*name))], thai, json),
+        ["join", rest @ ..] => match join_words(rest) {
+            Some(args) => office::call("office-join", args, thai, json),
+            None => usage_error("phai join needs ADDRESS and PIN, and --name NAME if any"),
+        },
         ["exe", file] => exe::run(file),
         ["wine-prepare"] => exe::prepare(None),
         ["wine-prepare", g] => exe::prepare(Some(g)),
@@ -216,6 +237,25 @@ fn absolute(p: &str) -> String {
         Ok(d) if !p.starts_with('/') => d.join(p).to_string_lossy().into_owned(),
         _ => p.to_string(),
     }
+}
+
+/// `ADDRESS PIN [--name NAME]` as `office-join`'s arguments (a name is not a path, so not
+/// through [`options`]).
+fn join_words(words: &[&str]) -> Option<Vec<(String, phai_json::Value)>> {
+    let mut free = vec![];
+    let mut args = vec![];
+    let mut it = words.iter();
+    while let Some(w) = it.next() {
+        match *w {
+            "--name" => args.push(("name".to_string(), phai_json::Value::from(*it.next()?))),
+            w if w.starts_with("--") => return None,
+            w => free.push(w),
+        }
+    }
+    let [address, pin] = free[..] else { return None };
+    args.push(("address".into(), phai_json::Value::from(address)));
+    args.push(("pin".into(), phai_json::Value::from(pin)));
+    Some(args)
 }
 
 /// Splits `words` into free words and phaid's arguments: `--x VALUE` for each of `valued`

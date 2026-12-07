@@ -88,6 +88,10 @@ by `code`.
 | `backup` | `to`: text, optional (`/var/backups/phai`); `nightly`: true/false, optional (a `-nightly` file, and only the last 7 of them kept) | the backup made (docs/backup-format.md), below; with `nightly`, `removed` too: the older nightly files deleted |
 | `update` | `file`: text, required; `check`: true/false, optional | the update applied (docs/update-format.md 4), below; with `check` true only checked |
 | `restore` | `file`: text, required; `to`: text, optional (the folder of `file`), where the backup made first goes; `root`: text, optional (`/`); `check`: true/false, optional | the restore, below; with `check` true only the check, nothing written |
+| `office-pin` | `new`: true/false, optional (another PIN in place of the open one); `cancel`: true/false, optional | a Server's PIN for joining (docs/link.md): `{"pin": "042913", "seconds": 600, "wrong": 0, "server": NAME, "port": 7419}`, the open one if there is one; with `cancel`, `{"pin": null}` |
+| `office-machines` | none | `{"server": NAME, "key": HEX, "machines": [{"name", "key", "joined"}]}`, the machines that joined |
+| `office-remove` | `name`: text, required | `{"removed": true/false}`; a removed machine must join with a new PIN |
+| `office-join` | `address`: text, required (`HOST`, `HOST:PORT`, `[IPv6]:PORT`; port 7419 if none); `pin`: text, required; `name`: text, optional (the host name) | a Desktop joins: `{"server", "name", "key", "ping": true}`, `replaced` when it left another office; refused as `failed` with `refused (CODE): ...`, CODE one of no-pin, too-fast, wrong-pin, stranger, bad-name, pin-used |
 
 `update` data: `{"file", "version", "from", "files", "key", "before": <backup data of the backup
 made first>, "ms"}`; with `check`: `{"file", "version", "from", "files", "key", "ms"}`. Its `failed`

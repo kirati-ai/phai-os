@@ -15,6 +15,7 @@ table inet filter {
 		tcp dport 80 accept comment "admin pages (phaid)"
 		tcp dport 443 accept comment "admin pages over HTTPS (phaid)"
 		udp dport 5353 accept comment "mDNS (phaid)"
+		tcp dport 7419 accept comment "phai-link: Desktops join and meet the office (phaid)"
 		udp dport 123 accept comment "NTP for the office (phai-ntp)"
 	}
 }

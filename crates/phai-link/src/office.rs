@@ -84,6 +84,35 @@ impl Refusal {
         [NoPin, TooFast, WrongPin, Stranger, BadName, PinUsed].into_iter().find(|r| *r as u8 == b)
     }
 
+    /// Its name in phaid's answers (`refused (wrong-pin): ...`).
+    pub fn code(self) -> &'static str {
+        match self {
+            Refusal::NoPin => "no-pin",
+            Refusal::TooFast => "too-fast",
+            Refusal::WrongPin => "wrong-pin",
+            Refusal::Stranger => "stranger",
+            Refusal::BadName => "bad-name",
+            Refusal::PinUsed => "pin-used",
+        }
+    }
+
+    pub fn from_code(code: &str) -> Option<Refusal> {
+        use Refusal::*;
+        [NoPin, TooFast, WrongPin, Stranger, BadName, PinUsed].into_iter().find(|r| r.code() == code)
+    }
+
+    /// For the console, which cannot draw Thai.
+    pub fn english(self) -> &'static str {
+        match self {
+            Refusal::NoPin => "the Server has no PIN open, or it ran out of time: make a new one there",
+            Refusal::TooFast => "too many tries; wait a minute",
+            Refusal::WrongPin => "the PIN is wrong",
+            Refusal::Stranger => "the Server does not know this machine: join with a new PIN",
+            Refusal::BadName => "a machine's name is a-z, 0-9 and -, at most 63",
+            Refusal::PinUsed => "another machine used this PIN a moment ago: make a new one",
+        }
+    }
+
     /// The words a person reads.
     pub fn thai(self) -> &'static str {
         match self {

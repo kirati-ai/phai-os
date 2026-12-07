@@ -562,6 +562,7 @@ dependencies = [
  "phai-discover",
  "phai-ipc",
  "phai-json",
+ "phai-link",
  "phai-qr",
  "phai-sys",
 ]
@@ -958,6 +959,7 @@ dependencies = [
  "phai-http",
  "phai-ipc",
  "phai-json",
+ "phai-link",
  "phai-sys",
  "phai-tls",
  "phai-update",
