@@ -208,6 +208,13 @@ pub trait Program {
     /// The open dialog ([`Live::dialog`]) was answered: its button's id, and what was typed in its
     /// line when it has one. The dialog is closed already.
     fn dialog(&mut self, _id: &str, _typed: Option<String>) {}
+    /// The same answer with all of a dialog's fields (`Dialog::fields`, in order) and tick boxes
+    /// (id, ticked). The default tells [`Program::dialog`] the first field (or the one `input`
+    /// line), so a program that knows only the old way works as before; a program with a
+    /// Find and Replace window overrides this.
+    fn dialog_answer(&mut self, id: &str, fields: Vec<String>, _ticks: Vec<(String, bool)>) {
+        self.dialog(id, fields.into_iter().next());
+    }
     /// Files chosen in the system's file picker that [`Order::PickFiles`] opened (none: cancelled).
     fn files_chosen(&mut self, _paths: Vec<std::path::PathBuf>) {}
     /// A row of list `id` was chosen (a click, or ↑ ↓ Home End with the list's keyboard):
@@ -547,7 +554,11 @@ pub fn clipboard_key(form: &Form, p: &mut dyn Painter, area: Rect, live: &mut Li
 /// A dialog's answer: its button `id` (the dialog closed), told to the program.
 fn answer(prog: &mut dyn Program, id: &str) {
     if let Some(d) = prog.live_mut().dialog.take() {
-        prog.dialog(id, d.input.map(|e| e.text));
+        // the one line of `input` comes first, then the fields; ticks as they stand
+        let mut fields: Vec<String> = d.input.iter().map(|e| e.text.clone()).collect();
+        fields.extend(d.texts());
+        let ticks = d.tick_states();
+        prog.dialog_answer(id, fields, ticks);
     }
 }
 
@@ -567,9 +578,15 @@ pub fn dialog_key(prog: &mut dyn Program, p: &mut dyn Painter, k: Key) -> bool {
                 answer(prog, c);
             }
         }
+        // Tab and Shift+Tab between a dialog's fields (they go nowhere else while it is open)
+        Key::Tab | Key::BackTab => {
+            if let Some(dl) = prog.live_mut().dialog.as_mut() {
+                dl.focus_step(k == Key::BackTab);
+            }
+        }
         k => {
             if let (Some(ek), Some(dl)) = (edit_key(k), prog.live_mut().dialog.as_mut()) {
-                if let Some(e) = dl.input.as_mut() {
+                if let Some(e) = dl.focused_mut() {
                     phai_surface::edit::key(p, e, ek, true, 15.0, 380.0);
                 }
             }
@@ -655,8 +672,31 @@ pub fn press(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, x: i32, y:
     // an open dialog takes every click: a button answers it, the rest wait (it is modal)
     if let Some(d) = prog.live().dialog.clone() {
         if down && left {
-            if let Some(id) = d.hit(s, area, x, y) {
-                answer(prog, &id);
+            match d.hit_part(s, area, x, y) {
+                Some(phai_surface::DialogHit::Button(id)) => answer(prog, &id),
+                Some(phai_surface::DialogHit::Field(i)) => {
+                    let l = d.layout(s, area);
+                    if let (Some((_, r)), Some(dl)) = (l.fields.get(i), prog.live_mut().dialog.as_mut()) {
+                        dl.focus = i;
+                        if let Some((_, e)) = dl.fields.get_mut(i) {
+                            phai_surface::edit::click(s, e, *r, 10, true, x, y);
+                        }
+                    }
+                }
+                Some(phai_surface::DialogHit::Input) => {
+                    let l = d.layout(s, area);
+                    if let (Some(r), Some(dl)) = (l.input, prog.live_mut().dialog.as_mut()) {
+                        if let Some(e) = dl.input.as_mut() {
+                            phai_surface::edit::click(s, e, r, 10, true, x, y);
+                        }
+                    }
+                }
+                Some(phai_surface::DialogHit::Tick(i)) => {
+                    if let Some(dl) = prog.live_mut().dialog.as_mut() {
+                        dl.toggle(i);
+                    }
+                }
+                None => {}
             }
         }
         return true;
@@ -1413,6 +1453,98 @@ pub fn picture(prog: &mut dyn Program, springs: Option<&Springs>) -> Canvas {
 mod tests {
     use super::*;
     use phai_surface::{Kind, LEFT, TOP};
+
+
+    /// A dialog with fields and ticks (Find and Replace): Tab and a click choose the field that
+    /// is typed in, a click turns a tick, and the program hears every text and tick through
+    /// `dialog_answer`; a program that knows only `dialog` hears the first field, as before.
+    #[test]
+    fn a_dialog_with_fields_and_ticks_answers_with_all_of_them() {
+        use phai_surface::{Dialog, Edit};
+        struct P(Live, Vec<(String, Vec<String>, Vec<(String, bool)>)>);
+        static FORM: Form<'static> = Form { name: "T", title: "", size: [600, 500], controls: &[] };
+        impl Program for P {
+            fn form(&self) -> &Form<'static> { &FORM }
+            fn live(&self) -> &Live { &self.0 }
+            fn live_mut(&mut self) -> &mut Live { &mut self.0 }
+            fn clicked(&mut self, _c: &Control<'static>) {}
+            fn dialog_answer(&mut self, id: &str, fields: Vec<String>, ticks: Vec<(String, bool)>) {
+                self.1.push((id.into(), fields, ticks));
+            }
+        }
+        struct Old(Live, Vec<(String, Option<String>)>);
+        impl Program for Old {
+            fn form(&self) -> &Form<'static> { &FORM }
+            fn live(&self) -> &Live { &self.0 }
+            fn live_mut(&mut self) -> &mut Live { &mut self.0 }
+            fn clicked(&mut self, _c: &Control<'static>) {}
+            fn dialog(&mut self, id: &str, typed: Option<String>) { self.1.push((id.into(), typed)); }
+        }
+        let window = || Dialog {
+            title: "แทนที่".into(),
+            fields: vec![("ค้นหาคำว่า".into(), Edit::new("ไผ่")), ("แทนที่ด้วย".into(), Edit::new(""))],
+            ticks: vec![("case".into(), "ตรงตัวพิมพ์ใหญ่เล็ก".into(), false), ("word".into(), "ทั้งคำเท่านั้น".into(), false)],
+            buttons: vec![("cancel".into(), "ยกเลิก".into()), ("all".into(), "แทนที่ทั้งหมด".into()), ("one".into(), "แทนที่".into())],
+            cancel: Some(0),
+            top: 40,
+            ..Dialog::default()
+        };
+        let area = Rect::new(0, 0, 600, 500);
+        let mut c = Canvas::new(600, 500);
+        let mut look = phai_display::look(600, 500);
+        let mut s = Surface { c: &mut c, look: &mut look };
+        let click = |p: &mut dyn Program, s: &mut Surface, r: Rect| press(p, s, area, r.x + 4, r.y + 4, phai_input::BTN_LEFT as u32, true);
+        let mut p = P(Live::default(), Vec::new());
+        p.0.dialog = Some(window());
+        p.0.dialog.as_mut().unwrap().fields[0].1.select_all();
+        // typing goes to the first field (its words chosen, so typed over); Tab moves to the second
+        for ch in "ไม้".chars() {
+            key(&mut p, Key::Char(ch), None);
+        }
+        key(&mut p, Key::Tab, None);
+        for ch in "bamboo".chars() {
+            key(&mut p, Key::Char(ch), None);
+        }
+        // a click on the first field focuses it again; a click on a tick turns it (twice: back)
+        let l = p.0.dialog.clone().unwrap().layout(&mut s, area);
+        click(&mut p, &mut s, l.fields[0].1);
+        assert_eq!(p.0.dialog.as_ref().unwrap().focus, 0);
+        key(&mut p, Key::Char('!'), None);
+        click(&mut p, &mut s, l.ticks[1]);
+        click(&mut p, &mut s, l.ticks[0]);
+        click(&mut p, &mut s, l.ticks[0]);
+        key(&mut p, Key::BackTab, None);
+        assert_eq!(p.0.dialog.as_ref().unwrap().focus, 1, "Shift+Tab goes round");
+        // the main button (Enter) answers with everything; the dialog is closed
+        key(&mut p, Key::Enter, None);
+        assert!(p.0.dialog.is_none());
+        let (id, fields, ticks) = p.1.pop().unwrap();
+        assert_eq!(id, "one");
+        assert_eq!(fields, ["!ไม้", "bamboo"], "the click put the caret at the start");
+        assert_eq!(ticks, [("case".to_string(), false), ("word".to_string(), true)]);
+        // a button's click answers too, with the ticks as they stood
+        p.0.dialog = Some(window());
+        let l = p.0.dialog.clone().unwrap().layout(&mut s, area);
+        click(&mut p, &mut s, l.ticks[0]);
+        click(&mut p, &mut s, l.buttons[1]);
+        let (id, _, ticks) = p.1.pop().unwrap();
+        assert_eq!((id.as_str(), ticks[0].1), ("all", true));
+        // outside everything: nothing happens, the dialog stays (modal)
+        p.0.dialog = Some(window());
+        press(&mut p, &mut s, area, 2, 2, phai_input::BTN_LEFT as u32, true);
+        assert!(p.0.dialog.is_some() && p.1.is_empty());
+        // a program that knows only `dialog` hears the first field; a plain prompt as always
+        let mut o = Old(Live::default(), Vec::new());
+        o.0.dialog = Some(window());
+        key(&mut o, Key::Escape, None);
+        assert_eq!(o.1.pop(), Some(("cancel".into(), Some("ไผ่".into()))));
+        o.0.dialog = Some(Dialog::prompt("a", "b", "ค่า", "ยกเลิก", "ตกลง"));
+        key(&mut o, Key::Enter, None);
+        assert_eq!(o.1.pop(), Some(("ok".into(), Some("ค่า".into()))));
+        o.0.dialog = Some(Dialog::alert("a", "b", "ตกลง"));
+        key(&mut o, Key::Enter, None);
+        assert_eq!(o.1.pop(), Some(("ok".into(), None)));
+    }
 
     /// See-through windows (the owner, 2026-12-06: "พื้นหลังของโปรแกรม ก็ให้มัน โปร่งแสงด้วย", "ปุ่ม ก็
     /// โปร่งใสด้วย"): on a clear ground every kind of control leaves valid premultiplied pixels (no
