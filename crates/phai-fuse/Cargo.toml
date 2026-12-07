@@ -1,0 +1,10 @@
+[package]
+name = "phai-fuse"
+description = "Phai's FUSE: the kernel's file system in user space protocol (linux/fuse.h, protocol 7) from its specification, /dev/fuse and mount(2) without libfuse, serving a file system given by paths"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]

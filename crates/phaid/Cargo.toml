@@ -20,3 +20,4 @@ phai-update = { path = "../phai-update" }
 phai-crypto = { path = "../phai-crypto" }
 phai-link = { path = "../phai-link" }
 phai-directory = { path = "../phai-directory" }
+phai-fuse = { path = "../phai-fuse" }

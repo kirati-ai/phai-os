@@ -325,7 +325,7 @@ pub fn where_to(address: &str) -> String {
 
 /// The office's commands, with this machine's phai-link (started or not).
 pub fn command(req: &Request) -> Result<Value, Fault> {
-    if matches!(req.cmd.as_str(), "office-sign-in" | "office-password" | "office-leave" | "office-find") {
+    if matches!(req.cmd.as_str(), "office-sign-in" | "office-password" | "office-leave" | "office-find" | "office-sign-out") {
         return crate::desk::command(req);
     }
     if req.cmd == "office-join" {

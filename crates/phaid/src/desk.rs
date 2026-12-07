@@ -35,17 +35,19 @@ pub struct Desk {
     pub home: PathBuf,
     /// Look for the Server by its name when its address does not answer.
     pub browse: bool,
+    /// Mount the person's shares at sign-in (`office_fs`); not in tests.
+    pub mount: bool,
 }
 
 impl Desk {
     pub fn machine() -> Desk {
-        Desk { link: DIR.into(), etc: "/etc".into(), home: "/home".into(), browse: true }
+        Desk { link: DIR.into(), etc: "/etc".into(), home: "/home".into(), browse: true, mount: true }
     }
 }
 
 /// Why the Server could not be asked.
 #[derive(Debug)]
-enum Away {
+pub(crate) enum Away {
     /// Nothing answered, or not in time, or another key answered.
     Gone(String),
     /// The Server says this machine is not one of its own (removed).
@@ -88,8 +90,9 @@ fn addresses(kept: &Kept, browse: bool) -> Vec<SocketAddr> {
     out
 }
 
-/// One request to the Server and its answer; the address that answered is kept for next time.
-fn ask(desk: &Desk, kept: &Kept, request: &Value, rng: Rng) -> Result<Value, Away> {
+/// A link to the Server, its handshake done, with `request` sent and its answer read; the
+/// address that answered is kept for next time. The socket's timeouts are the handshake's.
+pub(crate) fn talk(desk: &Desk, kept: &Kept, request: &Value, rng: Rng) -> Result<(office::Link<TcpStream>, TcpStream, Value), Away> {
     let keys = load_keys(&desk.link, rng).map_err(|e| Away::Gone(format!("{DIR}/key: {e}")))?;
     let mut last = "no address for the Server".to_string();
     for to in addresses(kept, desk.browse) {
@@ -102,6 +105,7 @@ fn ask(desk: &Desk, kept: &Kept, request: &Value, rng: Rng) -> Result<Value, Awa
         };
         let _ = s.set_read_timeout(Some(Duration::from_secs(HANDSHAKE_SECONDS)));
         let _ = s.set_write_timeout(Some(Duration::from_secs(HANDSHAKE_SECONDS)));
+        let Ok(same) = s.try_clone() else { continue };
         let (mut link, _) = match office::again(s, &keys, kept, rng) {
             Ok(l) => l,
             Err(office::Error::Refused(office::Refusal::Stranger)) => return Err(Away::Removed),
@@ -125,12 +129,17 @@ fn ask(desk: &Desk, kept: &Kept, request: &Value, rng: Rng) -> Result<Value, Awa
             let moved = Kept { address: Some(here), ..kept.clone() };
             let _ = crate::link::write_atomic(&desk.link.join("office"), &moved.to_text(), false);
         }
-        return Ok(v);
+        return Ok((link, same, v));
     }
     Err(Away::Gone(last))
 }
 
-fn read_kept(desk: &Desk) -> Result<Kept, Fault> {
+/// One request to the Server and its answer.
+fn ask(desk: &Desk, kept: &Kept, request: &Value, rng: Rng) -> Result<Value, Away> {
+    talk(desk, kept, request, rng).map(|(_, _, v)| v)
+}
+
+pub(crate) fn read_kept(desk: &Desk) -> Result<Kept, Fault> {
     std::fs::read_to_string(desk.link.join("office")).ok().and_then(|t| Kept::parse(&t)).ok_or_else(|| fault("not-joined: this machine is in no office (phai join ADDRESS PIN)"))
 }
 
@@ -219,6 +228,18 @@ pub fn sign_in_at(desk: &Desk, login: &str, password: &str, today: u64, rng: Rng
     write(desk, "passwd", &p, 0o644)?;
     home(desk, &a);
     eprintln!("phaid: office sign-in of {login} (uid {}): the Server said yes", a.uid);
+    // the shares, mounted for this person with the token the Server gave (docs/link.md)
+    if let (true, Some(token)) = (desk.mount, v.get("token").and_then(Value::as_str)) {
+        let gid = sign::primary_gid(&p, login).unwrap_or(a.uid);
+        if let Some(old) = crate::office_fs::start(login, a.uid, gid, token) {
+            // signed in again with the shares still mounted: the token they had is dropped at the
+            // Server, in a thread so the sign-in is not kept waiting
+            let (d, kept) = (Desk::machine(), kept.clone());
+            std::thread::spawn(move || {
+                let _ = ask(&d, &kept, &Value::object([("do", Value::from("sign-out")), ("token", Value::from(old.as_str()))]), rng);
+            });
+        }
+    }
     Ok(answer(true, vec![("login", Value::from(login)), ("online", Value::from(true)), ("must_change", Value::from(a.must_change))]))
 }
 
@@ -267,12 +288,31 @@ pub fn password_at(desk: &Desk, login: &str, old: &str, new: &str, rng: Rng) -> 
     Ok(answer(true, vec![("login", Value::from(login))]))
 }
 
+/// `office-sign-out` (a Desktop, at logout): the person's shares unmounted and the Server told to
+/// drop their token. Anyone may be signed out: with no shares mounted, nothing is done. A Server
+/// that does not answer is not waited for (the token runs out by itself in 24 hours).
+pub fn sign_out_at(desk: &Desk, login: &str, rng: Rng) -> Result<Value, Fault> {
+    if !phai_directory::good_name(login) {
+        return Err(Fault::new(Code::BadArgs, "no such login"));
+    }
+    let token = if desk.mount { crate::office_fs::stop(login) } else { None };
+    let told = match (token, read_kept(desk)) {
+        (Some(t), Ok(kept)) => ask(desk, &kept, &Value::object([("do", Value::from("sign-out")), ("token", Value::from(t.as_str()))]), rng).is_ok_and(|v| v.get("ok").and_then(Value::as_bool) == Some(true)),
+        _ => false,
+    };
+    Ok(answer(true, vec![("login", Value::from(login)), ("told", Value::from(told))]))
+}
+
 /// `office-leave` (a Desktop): the Server is told (when it answers) to take this machine off its
 /// list; every office person remembered here is locked (their homes stay: their files are
 /// theirs); the office is forgotten. A Server that does not answer is not waited for: the
 /// machine leaves anyway, and the answer says the Server still lists it.
 pub fn leave_at(desk: &Desk, rng: Rng) -> Result<Value, Fault> {
     let kept = read_kept(desk)?;
+    // the shares of whoever is signed in go first (the Server forgets their tokens with the machine)
+    if desk.mount {
+        crate::office_fs::stop_all();
+    }
     let told = match ask(desk, &kept, &Value::object([("do", Value::from("leave"))]), rng) {
         Ok(v) => v.get("ok").and_then(Value::as_bool) == Some(true),
         // already off its list
@@ -338,6 +378,7 @@ pub fn command(req: &Request) -> Result<Value, Fault> {
         "office-sign-in" => sign_in_at(&desk, t("login"), t("password"), crate::link::now() / 86400, crate::link::urandom),
         "office-password" => password_at(&desk, t("login"), t("old"), t("new"), crate::link::urandom),
         "office-leave" => leave_at(&desk, crate::link::urandom),
+        "office-sign-out" => sign_out_at(&desk, t("login"), crate::link::urandom),
         "office-find" => find(),
         other => Err(Fault::new(Code::UnknownCommand, format!("no command {other:?}"))),
     }
@@ -393,7 +434,7 @@ mod tests {
         let pin = here.command(&Request { id: 1, cmd: "office-pin".into(), args: vec![] }, crate::link::now()).unwrap();
         let pin = pin.get("pin").and_then(Value::as_str).unwrap().to_string();
         crate::link::join(&dd, &addr, &pin, Some("desk-1"), rng).unwrap();
-        let desk = Desk { link: dd.clone(), etc: etc.clone(), home: home.clone(), browse: false };
+        let desk = Desk { link: dd.clone(), etc: etc.clone(), home: home.clone(), browse: false, mount: false };
 
         let ok = |v: &Value| v.get("ok").and_then(Value::as_bool) == Some(true);
         let why = |v: &Value| v.get("why").and_then(Value::as_str).unwrap_or("").to_string();
@@ -492,7 +533,7 @@ mod tests {
             crate::link::join(&dd, &addr, pin.get("pin").and_then(Value::as_str).unwrap(), Some(name), rng).unwrap();
         };
         join("desk-1");
-        let desk = Desk { link: dd.clone(), etc: etc.clone(), home: home.clone(), browse: false };
+        let desk = Desk { link: dd.clone(), etc: etc.clone(), home: home.clone(), browse: false, mount: false };
         assert!(sign_in_at(&desk, "somchai", "รหัสผ่านยาวๆ", 20425, rng).unwrap().get("ok").and_then(Value::as_bool) == Some(true));
         assert_eq!(machines(&here), 1);
 
@@ -549,7 +590,7 @@ mod tests {
     #[test]
     fn not_in_an_office() {
         let root = std::env::temp_dir().join(format!("phaid-desk-none-{}", std::process::id()));
-        let desk = Desk { link: root.join("link"), etc: root.join("etc"), home: root.join("home"), browse: false };
+        let desk = Desk { link: root.join("link"), etc: root.join("etc"), home: root.join("home"), browse: false, mount: false };
         let e = sign_in_at(&desk, "somchai", "x", 1, rng).unwrap_err();
         assert!(e.message.starts_with("not-joined"), "{}", e.message);
     }

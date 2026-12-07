@@ -702,6 +702,10 @@ name = "phai-fs"
 version = "0.1.0"
 
 [[package]]
+name = "phai-fuse"
+version = "0.1.0"
+
+[[package]]
 name = "phai-fuzz"
 version = "0.1.0"
 dependencies = [
@@ -880,6 +884,7 @@ name = "phai-surface"
 version = "0.2.24"
 dependencies = [
  "phai-gpu",
+ "phai-icon",
  "phai-theme",
 ]
 
@@ -973,6 +978,7 @@ dependencies = [
  "phai-crypto",
  "phai-directory",
  "phai-discover",
+ "phai-fuse",
  "phai-http",
  "phai-ipc",
  "phai-json",

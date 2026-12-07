@@ -40,7 +40,7 @@ fn run(req: &Request, work: &Work) -> Result<Value, Fault> {
         "version" => Ok(Value::object([("phaid", Value::from(env!("CARGO_PKG_VERSION"))), ("protocol", Value::from(phai_ipc::VERSION))])),
         "status" => (work.machine)().map_err(|e| Fault::new(Code::Failed, e)),
         "backup" | "restore" | "update" => (work.job)(req),
-        "office-pin" | "office-machines" | "office-remove" | "office-join" | "office-sign-in" | "office-password" | "office-leave" | "office-find" => (work.office)(req),
+        "office-pin" | "office-machines" | "office-remove" | "office-join" | "office-sign-in" | "office-password" | "office-leave" | "office-find" | "office-sign-out" => (work.office)(req),
         "dir-show" | "dir-change" | "dir-access" => (work.dir)(req),
         other => Err(Fault::new(Code::UnknownCommand, format!("no command {other:?}"))),
     }
@@ -50,6 +50,7 @@ mod desk;
 mod dir;
 mod files;
 mod link;
+mod office_fs;
 #[cfg(unix)]
 mod web;
 #[cfg(unix)]
@@ -349,6 +350,8 @@ fn main() -> std::process::ExitCode {
             Some(a) => link::start(a),
             None => link::start(&format!("[::]:{}", link::PORT)),
         }
+        // the shares of people still signed in, mounted again after phaid started again
+        office_fs::restore();
         if let Err(e) = serve::main(path) {
             eprintln!("phaid: {path}: {e}");
             return std::process::ExitCode::FAILURE;

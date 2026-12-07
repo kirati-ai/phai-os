@@ -61,7 +61,9 @@ Usage:
   phai issue [ROWS COLS]
                        the login screen (/etc/issue) for this boot, with the admin page's
                        QR code and PIN once there is an address
-  phai ask COMMAND     send one command to phaid and print its reply (for checking phaid)
+  phai ask COMMAND [key=value ...]
+                       send one command to phaid and print its reply (for checking phaid);
+                       a value - is read from standard input (a password)
   phai exe FILE        open a Windows program (.exe, .msi) on Phai Desktop (through Wine)
   phai wine-prepare [wayland|x11]  set Wine up as Phai Desktop runs it (its driver; Thai menus)
   phai --version
@@ -100,7 +102,7 @@ fn main() -> ExitCode {
         }
         ["status"] if clean => status_clean(thai),
         ["status"] => status(thai, json),
-        ["ask", cmd] => ask(cmd),
+        ["ask", cmd, rest @ ..] => ask(cmd, rest),
         ["update", rest @ ..] => match options(rest, &[], &["--check"]) {
             Ok((free, mut args)) if free.len() == 1 => {
                 args.push(("file".to_string(), phai_json::Value::from(absolute(free[0]).as_str())));
@@ -420,10 +422,41 @@ fn ask_phaid() -> Result<(Machine, Option<Daemon>), String> {
     Err("phaid runs on Linux".to_string())
 }
 
-/// `phai ask COMMAND`: the reply's JSON on stdout; a refusal's code and message on stderr, exit 1.
+/// `key=value` words as a command's arguments: true/false as themselves, digits as a number,
+/// `-` read from `stdin` (one line), anything else as text.
+fn ask_args(words: &[&str], stdin: &mut dyn FnMut() -> String) -> Result<Vec<(String, phai_json::Value)>, String> {
+    words
+        .iter()
+        .map(|w| {
+            let (k, v) = w.split_once('=').ok_or_else(|| format!("{w:?} is not key=value"))?;
+            let v = match v {
+                "true" => phai_json::Value::Bool(true),
+                "false" => phai_json::Value::Bool(false),
+                "-" => phai_json::Value::from(stdin().trim_end_matches(['\r', '\n'])),
+                n if !n.is_empty() && n.len() < 16 && n.bytes().all(|b| b.is_ascii_digit()) => phai_json::Value::from(n.parse::<u64>().map_err(|e| e.to_string())?),
+                t => phai_json::Value::from(t),
+            };
+            Ok((k.to_string(), v))
+        })
+        .collect()
+}
+
+/// `phai ask COMMAND [key=value ...]`: the reply's JSON on stdout; a refusal's code and message on
+/// stderr, exit 1.
 #[cfg(unix)]
-fn ask(cmd: &str) -> ExitCode {
-    match phai_ipc::call(cmd) {
+fn ask(cmd: &str, words: &[&str]) -> ExitCode {
+    let args = match ask_args(words, &mut || {
+        let mut l = String::new();
+        let _ = std::io::stdin().read_line(&mut l);
+        l
+    }) {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("phai: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match phai_ipc::call_with(cmd, args, None) {
         Ok(v) => {
             println!("{}", v.to_json());
             ExitCode::SUCCESS
@@ -436,7 +469,8 @@ fn ask(cmd: &str) -> ExitCode {
 }
 
 #[cfg(not(unix))]
-fn ask(_cmd: &str) -> ExitCode {
+fn ask(_cmd: &str, _words: &[&str]) -> ExitCode {
+    let _ = ask_args;
     eprintln!("phai: phaid runs on Linux");
     ExitCode::FAILURE
 }
@@ -512,4 +546,20 @@ fn status(thai: bool, json: bool) -> ExitCode {
         }
     }
     ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod ask_tests {
+    use super::ask_args;
+
+    /// `phai ask office-sign-in login=somchai password=-`: the password from standard input only.
+    #[test]
+    fn ask_arguments() {
+        let mut stdin = || "ความลับ\r\n".to_string();
+        let a = ask_args(&["login=somchai", "password=-", "new=true", "n=12", "pin=012345678901234567"], &mut stdin).unwrap();
+        let j: Vec<String> = a.iter().map(|(k, v)| format!("{k}={}", v.to_json())).collect();
+        assert_eq!(j, ["login=\"somchai\"", "password=\"ความลับ\"", "new=true", "n=12", "pin=\"012345678901234567\""]);
+        assert!(ask_args(&["nokey"], &mut stdin).is_err());
+        assert!(ask_args(&[], &mut stdin).unwrap().is_empty());
+    }
 }

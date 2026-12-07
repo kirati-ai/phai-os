@@ -242,6 +242,11 @@ pub fn office_people(passwd: &str) -> Vec<String> {
     passwd.lines().filter(|l| office_line(l)).map(|l| name_of(l).to_string()).filter(|n| !n.is_empty()).collect()
 }
 
+/// `login`'s own group (the fourth field of its passwd line).
+pub fn primary_gid(passwd: &str, login: &str) -> Option<u32> {
+    passwd.lines().find(|l| name_of(l) == login).and_then(|l| l.split(':').nth(3)).and_then(|g| g.parse().ok())
+}
+
 /// Whether `login` is an office person on this machine (their passwd line is in the office's ids).
 pub fn is_office(passwd: &str, login: &str) -> bool {
     passwd.lines().any(|l| office_line(l) && name_of(l) == login)

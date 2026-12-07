@@ -1130,6 +1130,14 @@ mod desk {
                 // SAFETY: kill(2), SIGKILL, on what did not end when asked
                 unsafe { kill(pid, 9) };
             }
+            // the office's shares let go and the Server told (docs/link.md, ฉ2), after the
+            // person's programs ended; in a thread: a Server that is away is not waited for here
+            let login = a.name.clone();
+            std::thread::spawn(move || {
+                if let Err(e) = phai_ipc::call_with("office-sign-out", vec![("login".to_string(), phai_json::Value::from(login.as_str()))], Some(Duration::from_secs(20))) {
+                    eprintln!("phai-display: office-sign-out of {login}: {e}");
+                }
+            });
             // the ones phai-display started are reaped by its loop, as always (their handles stay)
             self.session_started = false;
             self.menu = None;
