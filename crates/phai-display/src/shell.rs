@@ -1710,7 +1710,9 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
                 front |= t.active;
             }
             if any {
-                let colour = if front { rgba(52, 211, 153, 255) } else { rgba(150, 205, 175, 160) };
+                let colour = if front { rgba(52, 211, 153, 255) } else { rgba(150, 205, 175, 200) };
+                // no glass under it: a dark ring keeps it seen on any wallpaper
+                c.round(Rect::new(r.x + r.w / 2 - 3, d.dock.bottom() - 7, 6, 6), 3.0, |_, _, _| rgba(0, 0, 0, 110));
                 c.round(Rect::new(r.x + r.w / 2 - 2, d.dock.bottom() - 6, 4, 4), 2.0, |_, _, _| colour);
             }
             front
@@ -1729,11 +1731,9 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
             .collect();
         let sizes: Vec<i32> = ks.iter().map(|k| (34.0 * (1.0 + 0.5 * k)).round() as i32).collect();
         let extra: Vec<i32> = sizes.iter().map(|px| px - 34).collect();
-        // the dock's glass widens with them
-        let grow: i32 = extra.iter().sum();
-        let glass = Rect::new(d.dock.x - grow / 2, d.dock.y, d.dock.w + grow, d.dock.h);
-        c.shadow(glass, 18.0, 18.0, 5, 0.45);
-        c.glass(glass, 18.0, &look.frosted, 0.36, 0.2);
+        // no glass behind the icons (the owner, 2026-12-07: "ไม่ต้องมี card อะไรเลยตรงนี้"): each
+        // icon stands on the wallpaper as it is (a shadow the shape of a square showed under a
+        // round or open icon)
         let mut label: Option<(String, Rect)> = None;
         // the water drop: the tile under the pointer swells and lifts, springing
         for (i, r) in d.apps.iter().enumerate() {
