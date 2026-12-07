@@ -1,0 +1,11 @@
+[package]
+name = "phai-link"
+description = "Phai's machines talking to each other: the Noise Protocol Framework (revision 34) from its specification, and joining an office with a 6-digit PIN through a PAKE (docs/link.md, docs/directory.md)"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+phai-crypto = { path = "../phai-crypto" }
