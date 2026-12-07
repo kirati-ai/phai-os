@@ -1,0 +1,113 @@
+#!/bin/sh
+# phai-smb with a real client: Linux's own SMB client (the kernel's cifs, written apart from
+# Phai's code) mounts Phai Server's shares and uses them as a person would; every right is
+# checked both ways. Runs on a VM reached by SSH as root (the Desktop test CD in QEMU, made a
+# Server: VARIANT_ID=server, as server/HANDOFF.md says), with phaid, phai and phai-smb built:
+#
+#   cargo build --offline --release --target x86_64-unknown-linux-musl -p phaid -p phai -p phai-smb
+#   sh server/tools/smb-test.sh [SSH-PORT]      (2227 by default)
+#
+# The people's password is made on the VM from /dev/urandom and never leaves it. Ends with 1
+# when anything failed.
+set -eu
+port=${1:-2227}
+here=$(cd "$(dirname "$0")/../.." && pwd)
+R="$here/target/x86_64-unknown-linux-musl/release"
+key="$HOME/.ssh/alpine-phai_ed25519"
+o="-i $key -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR"
+scp -q $o -P "$port" "$R/phaid" "$R/phai" "$R/phai-smb" root@127.0.0.1:/root/
+# shellcheck disable=SC2086
+ssh $o -p "$port" root@127.0.0.1 sh -s << 'VM'
+set -u
+fails=0
+ok() { echo "PASS $*"; }
+bad() { echo "FAIL $*"; fails=$((fails + 1)); }
+# yes/no WHAT COMMAND...: the command must work / must be refused
+yes() { w=$1; shift; if "$@" > /tmp/smb-out 2>&1; then ok "$w"; else bad "$w: $(tail -1 /tmp/smb-out)"; fi; }
+no() { w=$1; shift; if "$@" > /tmp/smb-out 2>&1; then bad "$w: allowed"; else ok "$w (refused: $(tail -1 /tmp/smb-out | sed 's/.*: //'))"; fi; }
+
+# the Server: phaid with the directory, two people, three shares
+for f in phaid phai phai-smb; do chmod 755 /root/$f; mv /root/$f /usr/local/bin/$f; done
+grep -q VARIANT_ID=server /etc/phai-release || echo VARIANT_ID=server >> /etc/phai-release
+kill $(pidof phaid) $(pidof phai-smb) 2> /dev/null; sleep 1
+setsid /usr/local/bin/phaid --http none > /var/log/phaid.log 2>&1 < /dev/null &
+sleep 2
+umask 077
+[ -s /root/smb-pw ] || head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n' > /root/smb-pw
+for p in somchai mana; do phai dir add-person login=$p display=$p password=- < /root/smb-pw > /dev/null 2>&1; done
+for s in docs sales boss; do phai dir add-share name=$s display=$s > /dev/null 2>&1; done
+phai dir grant share=docs who=somchai level=read-write > /dev/null
+phai dir grant share=sales who=somchai level=read > /dev/null
+phai dir grant share=boss who=mana level=read-write > /dev/null
+umask 022
+D=/srv/share/docs
+rm -rf "${D:?}"/* /srv/share/sales/*
+printf 'สวัสดี\n' > "$D/สรุปงาน.txt"; printf 'c\n' > "$D/Readme.txt"; mkdir -p "$D/ปี 2569"; printf 'x\n' > "$D/ปี 2569/รายงาน.txt"
+mkdir "$D/ลับ"; printf 's\n' > "$D/ลับ/a.txt"; chmod 700 "$D/ลับ"
+mkdir "$D/ดูได้"; printf 'k\n' > "$D/ดูได้/เก็บ.txt"; chgrp office "$D/ดูได้" "$D/ดูได้/เก็บ.txt"; chmod 750 "$D/ดูได้"; chmod 660 "$D/ดูได้/เก็บ.txt"
+printf 'r\n' > "$D/อ่านอย่างเดียว.txt"; chmod 640 "$D/อ่านอย่างเดียว.txt"
+mkdir "$D/มาก"; i=0; while [ $i -lt 3000 ]; do : > "$D/มาก/ไฟล์ $i.txt"; i=$((i + 1)); done; chown -R somchai "$D/มาก"
+printf 'p\n' > /srv/share/sales/ราคา.txt
+for p in somchai mana; do printf '%s:%s\n' $p "$(phai-smb --hash < /root/smb-pw)"; done > /etc/phai/smb-users
+chmod 600 /etc/phai/smb-users
+setsid /usr/local/bin/phai-smb > /var/log/phai-smb.log 2>&1 < /dev/null &
+sleep 1
+modprobe cifs
+mnt() { mkdir -p "$3"; mount -t cifs "//127.0.0.1/$2" "$3" -o "username=$1,password=$(cat /root/smb-pw),vers=${4:-3.1.1},noperm,actimeo=0"; }
+off() { umount "$@" 2> /dev/null; true; }
+
+for v in 3.1.1 3.0 2.1; do
+	yes "somchai mounts docs on SMB $v" mnt somchai docs /mnt/docs $v
+	off /mnt/docs
+done
+no "a wrong password" mount -t cifs //127.0.0.1/docs /mnt/x -o username=somchai,password=wrong,noperm
+no "somebody unknown" mount -t cifs //127.0.0.1/docs /mnt/x -o username=nobody,password=wrong,noperm
+no "somchai mounts boss (no right)" mnt somchai boss /mnt/boss
+no "mana mounts docs (no right)" mnt mana docs /mnt/docs2
+yes "mana mounts boss" mnt mana boss /mnt/boss
+yes "mana writes in boss" sh -c 'echo m > /mnt/boss/ของมานะ.txt && [ "$(stat -c %U /srv/share/boss/ของมานะ.txt)" = mana ]'
+off /mnt/boss
+
+mnt somchai docs /mnt/docs; mnt somchai sales /mnt/sales
+cd /mnt/docs
+yes "a Thai name read" sh -c '[ "$(cat สรุปงาน.txt)" = สวัสดี ]'
+yes "a file in a Thai folder" sh -c '[ "$(cat "ปี 2569/รายงาน.txt")" = x ]'
+yes "a name in other letter case found" sh -c '[ "$(cat /mnt/docs/README.TXT)" = c ]'
+head -c 25165824 /dev/urandom > /root/big
+yes "24 MB written, the same bytes there" sh -c 'cp /root/big big.bin && [ "$(sha256sum < /root/big)" = "$(sha256sum < /srv/share/docs/big.bin)" ]'
+yes "24 MB read back the same" sh -c '[ "$(sha256sum < big.bin)" = "$(sha256sum < /root/big)" ]'
+yes "a new file is the person's" sh -c '[ "$(stat -c %U /srv/share/docs/big.bin)" = somchai ]'
+yes "cut to 100 bytes" sh -c 'truncate -s 100 big.bin && [ "$(stat -c %s /srv/share/docs/big.bin)" = 100 ]'
+yes "made a folder, moved a file in, renamed" sh -c 'mkdir งาน && echo n > ใหม่.txt && mv ใหม่.txt งาน/ย้าย.txt && [ -f /srv/share/docs/งาน/ย้าย.txt ]'
+no "a folder that is not empty removed" rmdir งาน
+yes "a file and its folder removed" sh -c 'rm งาน/ย้าย.txt big.bin && rmdir งาน && [ ! -e /srv/share/docs/งาน ]'
+yes "3000 files listed" sh -c '[ "$(ls มาก | wc -l)" = 3000 ]'
+yes "a time set on another's file the person may write" sh -c 'touch -d "2020-01-02 03:04:05" สรุปงาน.txt && [ "$(stat -c %Y /srv/share/docs/สรุปงาน.txt)" = "$(date -d "2020-01-02 03:04:05" +%s)" ]'
+yes "a time set on a folder the person may write" sh -c 'touch -d "2021-03-04 05:06:07" "ปี 2569"'
+no "a time on a file the person may not write" touch -d "2020-01-02 03:04:05" อ่านอย่างเดียว.txt
+no "writing a file the person may only read" sh -c 'echo x >> อ่านอย่างเดียว.txt'
+# phai-smb refuses the listing (STATUS_ACCESS_DENIED); Linux's client has already put . and ..
+# in it and shows it empty, so what is checked is that nothing in it is seen
+no "a folder closed to the person: none of its names seen" sh -c 'ls -a ลับ | grep -q a.txt'
+no "reading a file in it" cat ลับ/a.txt
+no "removing it" rm -r ลับ
+yes "it is still there" test -f /srv/share/docs/ลับ/a.txt
+yes "a folder the person may read: listed" sh -c '[ "$(ls ดูได้)" = เก็บ.txt ]'
+yes "a file there written (the file allows it)" sh -c 'echo w >> ดูได้/เก็บ.txt'
+no "but not removed (the folder does not)" rm ดูได้/เก็บ.txt
+no "nor renamed" mv ดูได้/เก็บ.txt ดูได้/x.txt
+no "nor moved out" mv ดูได้/เก็บ.txt ออก.txt
+yes "the read share read" sh -c '[ "$(cat /mnt/sales/ราคา.txt)" = p ]'
+no "the read share: a new file" sh -c 'echo z > /mnt/sales/new.txt'
+no "the read share: removing" rm /mnt/sales/ราคา.txt
+no "the read share: a folder" mkdir /mnt/sales/d
+no "the read share: a time" touch /mnt/sales/ราคา.txt
+yes "free space told" sh -c 'df /mnt/docs | grep -q //127.0.0.1/docs'
+cd /
+off /mnt/docs /mnt/sales
+yes "phai-smb still running" pidof phai-smb
+echo "phai-smb's log:"; tail -4 /var/log/phai-smb.log
+rm -f /root/big /tmp/smb-out
+echo "$fails failed"
+[ $fails = 0 ]
+VM

@@ -64,14 +64,19 @@ pub fn parts(name: &str) -> Result<Vec<&str>, u32> {
 /// `part` in the folder `dir`: as written, or else the one whose name differs only in case
 /// (Windows does not care about case; Linux does). A link is never followed: it is as if it
 /// were not there, so nothing leads out of the share.
-fn find(dir: &Path, part: &str) -> Option<PathBuf> {
+fn find(dir: &Path, part: &str) -> Result<Option<PathBuf>, u32> {
     let exact = dir.join(part);
-    if let Ok(m) = std::fs::symlink_metadata(&exact) {
-        return (!m.file_type().is_symlink()).then_some(exact);
+    match std::fs::symlink_metadata(&exact) {
+        Ok(m) => return Ok((!m.file_type().is_symlink()).then_some(exact)),
+        // a folder the person may not go into: refused, not "not there" (Windows says so too)
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => return Err(status::ACCESS_DENIED),
+        Err(_) => {}
     }
     let want = part.to_lowercase();
-    // one pass over the folder, only when the exact name is not there
-    std::fs::read_dir(dir).ok()?.flatten().find(|e| e.file_name().to_str().is_some_and(|n| n.to_lowercase() == want)).filter(|e| e.file_type().is_ok_and(|t| !t.is_symlink())).map(|e| e.path())
+    // one pass over the folder, only when the exact name is not there; a folder that may be
+    // gone into but not listed (a drop box) finds exact names only
+    let Ok(rd) = std::fs::read_dir(dir) else { return Ok(None) };
+    Ok(rd.flatten().find(|e| e.file_name().to_str().is_some_and(|n| n.to_lowercase() == want)).filter(|e| e.file_type().is_ok_and(|t| !t.is_symlink())).map(|e| e.path()))
 }
 
 /// A name inside the share at `root` as a path: every folder on the way must be there (else
@@ -81,7 +86,7 @@ pub fn resolve(root: &Path, name: &str) -> Result<(PathBuf, bool), u32> {
     let mut at = root.to_path_buf();
     for (i, p) in ps.iter().enumerate() {
         let last = i + 1 == ps.len();
-        match find(&at, p) {
+        match find(&at, p)? {
             Some(q) if last => return Ok((q, true)),
             Some(q) if q.is_dir() => at = q,
             Some(_) => return Err(status::OBJECT_PATH_NOT_FOUND),

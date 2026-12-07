@@ -94,6 +94,96 @@ pub fn as_person(_uid: u32, _gid: u32, _groups: &[u32]) -> bool {
     true
 }
 
+/// A Windows time (100 ns since 1601) as Unix seconds and nanoseconds; before 1970 is 1970.
+fn unix_time(w: u64) -> (i64, i64) {
+    ((w / 10_000_000).saturating_sub(11_644_473_600) as i64, (w % 10_000_000) as i64 * 100)
+}
+
+#[cfg(target_os = "linux")]
+mod utimes {
+    #[repr(C)]
+    pub struct Timespec {
+        pub sec: i64,
+        pub nsec: i64,
+    }
+    pub const OMIT: i64 = (1 << 30) - 2;
+    extern "C" {
+        fn utimensat(dirfd: i32, path: *const std::os::raw::c_char, times: *const Timespec, flags: i32) -> i32;
+    }
+    /// utimensat(2) on a path, never following a link at its end.
+    pub fn set(path: &std::path::Path, t: [Timespec; 2]) -> std::io::Result<()> {
+        use std::os::unix::ffi::OsStrExt;
+        let c = std::ffi::CString::new(path.as_os_str().as_bytes()).map_err(|_| std::io::ErrorKind::InvalidInput)?;
+        // SAFETY: a NUL-ended path and two timespecs that live through the call
+        match unsafe { utimensat(-100, c.as_ptr(), t.as_ptr(), 0x100) } {
+            0 => Ok(()),
+            _ => Err(std::io::Error::last_os_error()),
+        }
+    }
+}
+
+/// A file's or folder's last access and last write times (None: left as they are).
+#[cfg(target_os = "linux")]
+fn set_times(path: &std::path::Path, a: Option<u64>, w: Option<u64>) -> std::io::Result<()> {
+    let ts = |t: Option<u64>| t.map_or(utimes::Timespec { sec: 0, nsec: utimes::OMIT }, |w| {
+        let (sec, nsec) = unix_time(w);
+        utimes::Timespec { sec, nsec }
+    });
+    utimes::set(path, [ts(a), ts(w)])
+}
+
+/// What `may` asks: to read, to write, and to go into (a folder).
+const R_OK: i32 = 4;
+const W_OK: i32 = 2;
+const X_OK: i32 = 1;
+
+/// Whether this thread's person may `mode` the file or folder at `path`, as the kernel says:
+/// faccessat2(2) with AT_EACCESS checks as the thread's fsuid, fsgid and groups (the folders'
+/// ACLs included). By raw system call: musl drops AT_EACCESS when the real and effective ids are
+/// the same (root's), and plain access(2) asks as the real id, root.
+#[cfg(target_os = "linux")]
+fn may(path: &std::path::Path, mode: i32) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    extern "C" {
+        fn syscall(n: std::os::raw::c_long, ...) -> std::os::raw::c_long;
+    }
+    let Ok(c) = std::ffi::CString::new(path.as_os_str().as_bytes()) else { return false };
+    // SAFETY: faccessat2 (439 on x86_64 and aarch64) with a NUL-ended path living through it
+    unsafe { syscall(439, -100 as std::os::raw::c_long, c.as_ptr(), mode as std::os::raw::c_long, 0x200 as std::os::raw::c_long) == 0 }
+}
+
+/// Whether the person may delete `path`: write and go into the folder it is in.
+fn may_delete(path: &std::path::Path) -> bool {
+    path.parent().is_some_and(|d| may(d, W_OK | X_OK))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn set_times(path: &std::path::Path, a: Option<u64>, w: Option<u64>) -> std::io::Result<()> {
+    let at = |w: u64| {
+        let (s, n) = unix_time(w);
+        std::time::UNIX_EPOCH + std::time::Duration::new(s as u64, n as u32)
+    };
+    let mut t = std::fs::FileTimes::new();
+    if let Some(a) = a {
+        t = t.set_accessed(at(a));
+    }
+    if let Some(w) = w {
+        t = t.set_modified(at(w));
+    }
+    // a folder opens for its times only with backup semantics on Windows: left as it is there
+    match std::fs::OpenOptions::new().write(true).open(path) {
+        Ok(f) => f.set_times(t),
+        Err(_) if path.is_dir() => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+/// On Windows (tests only) the file system's own checks are all there is.
+#[cfg(not(target_os = "linux"))]
+fn may(_path: &std::path::Path, _mode: i32) -> bool {
+    true
+}
+
 fn read_at(f: &File, buf: &mut [u8], off: u64) -> std::io::Result<usize> {
     #[cfg(unix)]
     {
@@ -330,6 +420,11 @@ impl Connection {
         if name.is_empty() && (disposition != 1 && disposition != 3 || delete) {
             return no(status::ACCESS_DENIED); // the share itself is never made, emptied or deleted
         }
+        // DELETE asked (to delete or rename it) where the person may not take it out of its
+        // folder: refused at the open, as Windows does
+        if exists && (delete || want & 0x1_0000 != 0) && !may_delete(&path) {
+            return no(status::ACCESS_DENIED);
+        }
         let action;
         match (disposition, exists) {
             (1 | 4, false) => return no(status::OBJECT_NAME_NOT_FOUND),
@@ -356,6 +451,11 @@ impl Connection {
             Err(e) => return no(ntstatus(&e)),
         };
         let dir = meta.is_dir();
+        // a folder opened to be listed (FILE_LIST_DIRECTORY, GENERIC_READ, GENERIC_ALL) by a person
+        // who may not read it: refused at the open, as Windows does, not listed empty later
+        if dir && want & (0x1 | 0x8000_0000 | 0x1000_0000) != 0 && !may(&path, R_OK | X_OK) {
+            return no(status::ACCESS_DENIED);
+        }
         // a file is opened as the person: the kernel says whether they may read or write it
         let wants_write = tree.1 && want & (WRITE_BITS | MAXIMUM_ALLOWED) & !0x1_0000 != 0;
         let file = if dir {
@@ -574,16 +674,29 @@ impl Connection {
         let o = self.opens.get_mut(&fid).unwrap();
         match cls {
             class::BASIC => {
-                // the last write time, when given (0 and -1 leave it)
-                let w = u64_at(data, 16).unwrap_or(0);
-                if let (Some(f), true) = (&o.file, w != 0 && w != u64::MAX) {
-                    let unix = (w / 10_000_000).saturating_sub(11_644_473_600);
-                    let t = std::time::UNIX_EPOCH + std::time::Duration::new(unix, (w % 10_000_000) as u32 * 100);
-                    if let Err(e) = f.set_modified(t) {
-                        return no(ntstatus(&e));
-                    }
+                // the last access and last write times, when given (0, -1 and -2 leave them)
+                let given = |at: usize| u64_at(data, at).filter(|w| *w != 0 && *w < u64::MAX - 1);
+                let (a, w) = (given(8), given(16));
+                if a.is_none() && w.is_none() {
+                    return ok;
                 }
-                ok
+                let (path, session) = (o.path.clone(), o.session);
+                match set_times(&path, a, w) {
+                    Ok(()) => ok,
+                    // Linux lets only the owner set a time of their choosing, Windows anyone who may
+                    // write the file (Explorer and Office set them on others' files): the kernel is
+                    // asked as the person whether they may write it, and only then the time asked
+                    // for is set as root, for that one call
+                    Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && may(&path, W_OK) => {
+                        self.acting = None;
+                        let r = if as_person(0, 0, &[]) { set_times(&path, a, w) } else { Err(e) };
+                        if !self.become_user(session) {
+                            return no(status::ACCESS_DENIED);
+                        }
+                        r.map_or_else(|e| no(ntstatus(&e)), |_| ok)
+                    }
+                    Err(e) => no(ntstatus(&e)),
+                }
             }
             class::END_OF_FILE => {
                 let Some(f) = &o.file else { return no(status::INVALID_PARAMETER) };
@@ -598,8 +711,17 @@ impl Connection {
                 if del && o.name.is_empty() {
                     return no(status::ACCESS_DENIED);
                 }
-                if del && o.dir && std::fs::read_dir(&o.path).map(|mut r| r.next().is_some()).unwrap_or(false) {
-                    return no(status::DIRECTORY_NOT_EMPTY);
+                // refused now, as Windows does, never only at the CLOSE that cannot say so
+                if del && !may_delete(&o.path) {
+                    return no(status::ACCESS_DENIED);
+                }
+                if del && o.dir {
+                    match std::fs::read_dir(&o.path).map(|mut r| r.next().is_some()) {
+                        Ok(true) => return no(status::DIRECTORY_NOT_EMPTY),
+                        Ok(false) => {}
+                        // a folder the person may not see into is not known to be empty
+                        Err(e) => return no(ntstatus(&e)),
+                    }
                 }
                 o.delete = del;
                 ok
