@@ -1,20 +1,20 @@
 //! The directory as Linux's own files on the Server (docs/directory.md, "ระบบไฟล์บังคับเองด้วย"):
 //! each person a user, each group a group with every member at any depth (Linux's groups do not
 //! nest), so the file system holds the line too. The directory's lines are those whose id is in
-//! 20000-59999; every other line of the file is the system's and is kept as it is, in its place.
+//! 19999-59999; every other line of the file is the system's and is kept as it is, in its place.
 //!
-//! - passwd: `login:x:uid:100:display:/home/login:/sbin/nologin` (people sign in at a Desktop,
-//!   not into the Server's shell; 100 is Alpine's `users`).
-//! - group: `name:x:gid:a,b,c`.
+//! - passwd: `login:x:uid:19999:display:/home/login:/sbin/nologin` (people sign in at a Desktop,
+//!   not into the Server's shell; 19999 is `office`, everyone in the directory).
+//! - group: `name:x:gid:a,b,c`, and `office:x:19999:` with everyone.
 //! - shadow: `login:HASH:LASTCHANGE:0:99999:7::EXPIRE:`; a disabled account's hash starts with
 //!   `!`; one that must change its password has LASTCHANGE 0.
 
-use crate::{Directory, FIRST_ID, LAST_ID};
+use crate::{Directory, LAST_ID, OFFICE, OFFICE_GID};
 
-const USERS_GID: u32 = 100;
+const USERS_GID: u32 = OFFICE_GID;
 
 fn ours_by_id(line: &str) -> bool {
-    line.split(':').nth(2).and_then(|f| f.parse::<u32>().ok()).is_some_and(|id| (FIRST_ID..=LAST_ID).contains(&id))
+    line.split(':').nth(2).and_then(|f| f.parse::<u32>().ok()).is_some_and(|id| (OFFICE_GID..=LAST_ID).contains(&id))
 }
 
 /// `old` with its directory lines taken out and `new` put at the end.
@@ -38,7 +38,8 @@ pub fn passwd(old: &str, d: &Directory) -> String {
 }
 
 pub fn group(old: &str, d: &Directory) -> String {
-    let lines = d.groups.values().map(|g| format!("{}:x:{}:{}", g.name, g.gid, d.people_in(&g.name).join(","))).collect();
+    let everyone = d.people.keys().map(String::as_str).collect::<Vec<_>>().join(",");
+    let lines = std::iter::once(format!("{OFFICE}:x:{OFFICE_GID}:{everyone}")).chain(d.groups.values().map(|g| format!("{}:x:{}:{}", g.name, g.gid, d.people_in(&g.name).join(",")))).collect();
     merge(old, ours_by_id, lines)
 }
 

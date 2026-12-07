@@ -17,6 +17,7 @@
 use phai_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
+pub mod acl;
 pub mod linux;
 #[cfg(test)]
 mod tests;
@@ -25,6 +26,10 @@ mod tests;
 pub const ADMINS: &str = "admins";
 /// Everyone with an enabled account, in a rule.
 pub const EVERYONE: &str = "*";
+/// The group of everyone in the directory (`office`): each person's own group, so a right for
+/// everyone (`*`) reaches them and not the Server's local users.
+pub const OFFICE_GID: u32 = 19999;
+pub const OFFICE: &str = "office";
 /// The first id given.
 pub const FIRST_ID: u32 = 20000;
 /// The last (then the directory is full).
@@ -260,7 +265,7 @@ fn covers(a: &str, b: &str) -> bool {
 /// The Linux names a directory name may not take (Alpine's own accounts and groups, and the
 /// usual ones), on top of those `phaid` finds in /etc/passwd and /etc/group.
 pub const SYSTEM_NAMES: &[&str] = &[
-    "root", "bin", "daemon", "adm", "lp", "sync", "shutdown", "halt", "mail", "news", "uucp", "operator", "man", "postmaster", "cron", "ftp", "sshd", "at", "squid", "xfs", "games", "cyrus", "vpopmail", "ntp", "smmsp", "guest", "nobody", "nogroup", "wheel", "users", "sys", "tty", "disk", "mem", "kmem", "floppy", "audio", "cdrom", "dialout", "tape", "video", "netdev", "kvm", "input", "render", "readproc", "abuild", "utmp", "ping", "shadow", "www-data", "messagebus", "polkitd", "dhcp", "chrony", "nginx", "apache", "mysql", "postgres", "plugdev", "lpadmin", "scanner", "sgx", "seat",
+    OFFICE, "root", "bin", "daemon", "adm", "lp", "sync", "shutdown", "halt", "mail", "news", "uucp", "operator", "man", "postmaster", "cron", "ftp", "sshd", "at", "squid", "xfs", "games", "cyrus", "vpopmail", "ntp", "smmsp", "guest", "nobody", "nogroup", "wheel", "users", "sys", "tty", "disk", "mem", "kmem", "floppy", "audio", "cdrom", "dialout", "tape", "video", "netdev", "kvm", "input", "render", "readproc", "abuild", "utmp", "ping", "shadow", "www-data", "messagebus", "polkitd", "dhcp", "chrony", "nginx", "apache", "mysql", "postgres", "plugdev", "lpadmin", "scanner", "sgx", "seat",
 ];
 
 /// The directory.

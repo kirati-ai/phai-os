@@ -9,7 +9,8 @@
 //!   password). At 1 MiB it moves to `directory.log.1`, the one before that is dropped.
 //! - After each change, /etc/passwd, /etc/group and /etc/shadow get the directory's lines (ids
 //!   20000-59999; every other line kept), each through a new file with the old one's mode and
-//!   owner; a share's folder is made (0750) when it is added. `/etc/phai/no-directory-sync`
+//!   owner; each share's folders (the share and those its rules name) are made (0750) and given
+//!   the POSIX ACLs of their rights (phai_directory::acl). `/etc/phai/no-directory-sync`
 //!   leaves the system's files alone (a Desktop, or a test).
 
 #![cfg_attr(not(unix), allow(dead_code))]
@@ -107,14 +108,69 @@ fn sync(place: &Place, d: &Directory, c: &Change, now: u64) -> Result<(), String
     w("shadow", linux::shadow(&shadow, &passwd, d, now), 0o640)?;
     w("group", linux::group(&group, d), 0o644)?;
     w("passwd", linux::passwd(&passwd, d), 0o644)?;
-    if let Change::AddShare { name, .. } = c {
-        let dir = &d.shares[name].dir;
-        let mut b = std::fs::DirBuilder::new();
-        b.recursive(true);
-        #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o750);
-        b.create(dir).map_err(|e| format!("{dir}: {e}"))?;
+    let _ = c;
+    acls(d, now)
+}
+
+/// Each share's folders (the share and each a rule names, made if missing, 0750 root) get the
+/// ACL its rules make (phai_directory::acl), as their access ACL and their default one. Made
+/// again after every change: a person's groups or state change what every folder says.
+fn acls(d: &Directory, now: u64) -> Result<(), String> {
+    let mut failed = vec![];
+    for (name, share) in &d.shares {
+        for f in phai_directory::acl::folders(d, name) {
+            let dir = if f.is_empty() { share.dir.clone() } else { format!("{}/{f}", share.dir) };
+            let done = (|| -> Result<(), String> {
+                // the folders above a share are passed through by everyone (0755: /srv/share
+                // made 0750 kept every person out of every share, found on Alpine); the share's
+                // own folders are 0750 root, and the ACL says who else
+                if let Some(up) = std::path::Path::new(&share.dir).parent() {
+                    let mut b = std::fs::DirBuilder::new();
+                    b.recursive(true);
+                    #[cfg(unix)]
+                    std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o755);
+                    b.create(up).map_err(|e| e.to_string())?;
+                }
+                let mut b = std::fs::DirBuilder::new();
+                b.recursive(true);
+                #[cfg(unix)]
+                std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o750);
+                b.create(&dir).map_err(|e| e.to_string())?;
+                let x = phai_directory::acl::to_xattr(&phai_directory::acl::entries(d, name, &f, now)?);
+                set_acl(&dir, "system.posix_acl_access", &x)?;
+                set_acl(&dir, "system.posix_acl_default", &x)
+            })();
+            if let Err(e) = done {
+                failed.push(format!("{dir}: {e}"));
+            }
+        }
     }
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        Err(failed.join("; "))
+    }
+}
+
+#[cfg(unix)]
+fn set_acl(path: &str, name: &str, value: &[u8]) -> Result<(), String> {
+    use std::ffi::CString;
+    extern "C" {
+        fn setxattr(path: *const i8, name: *const i8, value: *const u8, size: usize, flags: i32) -> i32;
+    }
+    let p = CString::new(path).map_err(|_| "a NUL in the path".to_string())?;
+    let n = CString::new(name).unwrap();
+    // SAFETY: both strings are NUL-terminated and live through the call; the kernel reads
+    // `value.len()` bytes from `value`.
+    let r = unsafe { setxattr(p.as_ptr().cast(), n.as_ptr().cast(), value.as_ptr(), value.len(), 0) };
+    if r != 0 {
+        return Err(format!("{name}: {}", std::io::Error::last_os_error()));
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn set_acl(_path: &str, _name: &str, _value: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
@@ -226,7 +282,7 @@ mod tests {
         // the system's files: theirs kept, ours added
         let passwd = std::fs::read_to_string(etc.join("passwd")).unwrap();
         assert!(passwd.starts_with("root:x:0:0:root:/root:/bin/sh\npostfix:"));
-        assert!(passwd.contains("somchai:x:20001:100:สมชาย:/home/somchai:/sbin/nologin\n"));
+        assert!(passwd.contains("somchai:x:20001:19999:สมชาย:/home/somchai:/sbin/nologin\n"));
         let shadow = std::fs::read_to_string(etc.join("shadow")).unwrap();
         assert!(shadow.contains("somchai:$6$") && shadow.contains("somying:*:0:"), "{shadow}");
         let group = std::fs::read_to_string(etc.join("group")).unwrap();

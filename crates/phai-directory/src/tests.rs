@@ -184,7 +184,7 @@ fn as_linux_files() {
     let p = linux::passwd(old_passwd, &d);
     assert!(p.starts_with("root:x:0:0:root:/root:/bin/sh\nalice:x:1000:"), "the system's lines kept, in order:\n{p}");
     assert!(!p.contains("old:"), "a directory line no longer in it is gone");
-    assert!(p.contains(&format!("mana:x:{}:100:มานะ  ฝ่าย  บัญชี:/home/mana:/sbin/nologin\n", d.people["mana"].uid)));
+    assert!(p.contains(&format!("mana:x:{}:19999:มานะ  ฝ่าย  บัญชี:/home/mana:/sbin/nologin\n", d.people["mana"].uid)));
     let g = linux::group("wheel:x:10:root\n", &d);
     assert!(g.starts_with("wheel:x:10:root\n"));
     assert!(g.contains("staff:x:20005:mana,somying\n"), "nested members spelled out:\n{g}");
@@ -241,4 +241,41 @@ fn changes_as_json() {
     let v = shown(&d, 0).to_json();
     assert!(!v.contains("$6$"), "{v}");
     assert!(v.contains(r#""has_password":true"#) && v.contains(r#""admins":["somchai"]"#));
+}
+
+#[test]
+fn rights_as_acls() {
+    let mut d = office();
+    let (somchai, somying, mana) = (d.people["somchai"].uid, d.people["somying"].uid, d.people["mana"].uid);
+    let (sales, staff) = (d.groups["sales"].gid, d.groups["staff"].gid);
+    // no rules: only root
+    assert_eq!(acl::text(&acl::entries(&d, "Documents", "", 0).unwrap()), "user::rwx,group::---,other::---");
+    grant(&mut d, "Documents", "", "staff", Level::Read);
+    grant(&mut d, "Documents", "sales", "sales", Level::ReadWrite);
+    grant(&mut d, "Documents", "sales", "somying", Level::Deny);
+    grant(&mut d, "Documents", "", "somchai", Level::Manage);
+    assert_eq!(acl::text(&acl::entries(&d, "Documents", "", 0).unwrap()), format!("user::rwx,user:{somchai}:rwx,group::---,group:{staff}:r-x,mask::rwx,other::---"));
+    // in sales: staff reads, sales writes, somying (in both) denied by her own entry
+    let e = acl::entries(&d, "Documents", "sales", 0).unwrap();
+    assert_eq!(acl::text(&e), format!("user::rwx,user:{somchai}:rwx,user:{somying}:---,group::---,group:{sales}:rwx,group:{staff}:r-x,mask::rwx,other::---"));
+    // the kernel's form: version 2, then tag, perm, id, little-endian, sorted
+    let x = acl::to_xattr(&e);
+    assert_eq!(x.len(), 4 + 8 * e.len());
+    assert_eq!(&x[..12], &[2, 0, 0, 0, 1, 0, 7, 0, 0xff, 0xff, 0xff, 0xff]);
+    assert_eq!(&x[12..20], &[[2u8, 0, 7, 0].as_slice(), &somchai.to_le_bytes()].concat()[..]);
+    // a group's deny: its members get their own entries, everyone else keeps the group entry
+    grant(&mut d, "Documents", "", EVERYONE, Level::Read);
+    grant(&mut d, "Documents", "", "sales", Level::Deny);
+    let e = acl::text(&acl::entries(&d, "Documents", "", 0).unwrap());
+    assert!(e.contains(&format!("user:{somying}:---")) && e.contains(&format!("group:{OFFICE_GID}:r-x")) && !e.contains(&format!("user:{mana}:")), "{e}");
+    // a disabled person: their own entry, whatever their groups give
+    d.apply(&Change::SetPerson { login: s("mana"), display: None, enabled: Some(false), expires: None, must_change: None }, 0).unwrap();
+    assert!(acl::text(&acl::entries(&d, "Documents", "", 0).unwrap()).contains(&format!("user:{mana}:---")));
+    assert_eq!(acl::folders(&d, "Documents"), ["", "sales"]);
+    // too many people one by one: refused with what to do instead
+    for i in 0..300 {
+        person(&mut d, &format!("p{i}"));
+        grant(&mut d, "Documents", "", &format!("p{i}"), Level::ReadWrite);
+    }
+    assert!(acl::entries(&d, "Documents", "", 0).unwrap_err().contains("give rights to groups"));
 }
