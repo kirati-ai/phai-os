@@ -75,3 +75,298 @@ fn checksums() {
     assert_eq!(crc32(b"123456789"), 0xCBF4_3926, "the check value of the CRC-32 catalogue");
     assert_eq!(crc32(b""), 0);
 }
+
+// ---- the streaming reader, the levels, damage ----
+
+use std::io::Read;
+
+fn lcg(seed: u64) -> impl FnMut() -> u64 {
+    let mut x = seed;
+    move || {
+        x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        x >> 33
+    }
+}
+
+/// Samples of every kind: text, random, one byte, a short period, runs, and a mix.
+fn samples(n: usize) -> Vec<(&'static str, Vec<u8>)> {
+    let mut r = lcg(n as u64 + 1);
+    let text: Vec<u8> = text().into_iter().cycle().take(n).collect();
+    let random: Vec<u8> = (0..n).map(|_| r() as u8).collect();
+    let zeros = vec![0u8; n];
+    let period: Vec<u8> = (0..n).map(|i| b"abc"[i % 3]).collect();
+    let mix: Vec<u8> = (0..n).map(|i| if (i / 700) % 2 == 0 { r() as u8 } else { b"phai"[i % 4] }).collect();
+    vec![("text", text), ("random", random), ("zeros", zeros), ("period", period), ("mix", mix)]
+}
+
+/// Reads a reader to the end in pieces of `step` bytes.
+fn drain<R: Read>(mut r: R, step: usize) -> std::io::Result<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut buf = vec![0u8; step];
+    loop {
+        let n = r.read(&mut buf)?;
+        if n == 0 {
+            return Ok(out);
+        }
+        out.extend_from_slice(&buf[..n]);
+    }
+}
+
+/// A source that gives one byte at a time.
+struct Trickle<'a>(&'a [u8]);
+
+impl Read for Trickle<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.0.is_empty() || buf.is_empty() {
+            return Ok(0);
+        }
+        buf[0] = self.0[0];
+        self.0 = &self.0[1..];
+        Ok(1)
+    }
+}
+
+/// Every stream kind: stored (level 0), fixed (levels 1-9), dynamic (zlib's, testdata/), and
+/// several blocks (stored, then fixed, then stored).
+fn streams() -> Vec<(String, Vec<u8>, Vec<u8>)> {
+    let mut v = vec![];
+    for (name, d) in samples(5000) {
+        for level in [0, 1, 6, 9] {
+            v.push((format!("{name}-{level}"), deflate_level(&d, level), d.clone()));
+        }
+    }
+    for (file, want) in [("text-9.gz", text()), ("text-1.gz", text()), ("random-9.gz", random())] {
+        let z = testdata(file);
+        assert_eq!(z[3], 0, "no name or extra in the header of {file}");
+        v.push((file.to_string(), z[10..z.len() - 8].to_vec(), want));
+    }
+    // three blocks by hand: stored "abc", fixed "de", stored "f" (last)
+    let mut w = Writer { out: vec![], bit: 0, bits: 0 };
+    w.put(0, 1);
+    w.put(0, 2);
+    w.finish_byte();
+    w.out.extend_from_slice(&[3, 0, 0xfc, 0xff, b'a', b'b', b'c']);
+    w.put(0, 1);
+    w.put(1, 2);
+    w.literal(b'd' as u32);
+    w.literal(b'e' as u32);
+    w.literal(256);
+    w.put(1, 1);
+    w.put(0, 2);
+    w.finish_byte();
+    w.out.extend_from_slice(&[1, 0, 0xfe, 0xff, b'f']);
+    v.push(("three-blocks".into(), w.finish(), b"abcdef".to_vec()));
+    v
+}
+
+impl Writer {
+    /// Pads to a byte boundary (the zero bits before a stored block's length).
+    fn finish_byte(&mut self) {
+        while !self.bits.is_multiple_of(8) {
+            self.put(0, 1);
+        }
+        while self.bits > 0 {
+            self.out.push(self.bit as u8);
+            self.bit >>= 8;
+            self.bits = self.bits.saturating_sub(8);
+        }
+    }
+}
+
+#[test]
+fn every_level_round_trips_at_every_size() {
+    let sizes = [0, 1, 2, 3, 4, 5, 257, 258, 259, 1000, 32767, 32768, 32769, 65535, 65536, 65537, 70_000];
+    for n in sizes {
+        for (name, d) in samples(n) {
+            for level in 0..=10 {
+                let z = deflate_level(&d, level);
+                let (back, used) = inflate(&z, usize::MAX).unwrap();
+                assert!(back == d, "{name} n={n} level={level}");
+                assert_eq!(used, z.len(), "the stream is used whole: {name} n={n} level={level}");
+                assert!(z.len() <= d.len() + 5 * (d.len() / 65535 + 1), "never more than stored: {name} n={n} level={level}: {} of {}", z.len(), d.len());
+            }
+        }
+    }
+}
+
+#[test]
+fn the_levels_are_ordered_and_text_shrinks() {
+    let t: Vec<u8> = text().into_iter().cycle().take(300_000).collect();
+    let sizes: Vec<usize> = (0..=9).map(|l| deflate_level(&t, l).len()).collect();
+    assert!(sizes[1] < t.len() / 5, "{sizes:?}");
+    assert!(sizes[9] <= sizes[1], "a higher level is not larger: {sizes:?}");
+    assert_eq!(deflate(&t), deflate_level(&t, 6));
+    // incompressible data is stored, not grown by 12 per cent
+    let r = &samples(200_000)[1].1;
+    assert!(deflate(r).len() <= r.len() + 20);
+}
+
+#[test]
+fn block_kinds_are_what_they_say() {
+    let kind = |z: &[u8]| (z[0] >> 1) & 3;
+    assert_eq!(kind(&deflate_level(&text(), 0)), 0, "stored");
+    assert_eq!(kind(&deflate_level(&text(), 6)), 1, "fixed");
+    assert_eq!(kind(&testdata("text-9.gz")[10..]), 2, "dynamic");
+}
+
+#[test]
+fn the_reader_gives_what_inflate_gives_in_every_way_of_reading() {
+    for (name, z, want) in streams() {
+        assert_eq!(inflate(&z, usize::MAX).map(|x| x.0), Ok(want.clone()), "{name}");
+        for step in [1, 3, 100, 4096, 1 << 20] {
+            assert_eq!(drain(InflateReader::new(&z[..]), step).unwrap(), want, "{name} step {step}");
+        }
+        // the source gives a byte at a time
+        assert_eq!(drain(InflateReader::new(Trickle(&z)), 7).unwrap(), want, "{name} trickle");
+        // what follows the stream is not used, and bytes_used says where the stream ended
+        let mut longer = z.clone();
+        longer.extend_from_slice(b"TRAILING");
+        let (back, used) = inflate(&longer, usize::MAX).unwrap();
+        assert_eq!((back, used), (want.clone(), z.len()), "{name}");
+        let mut r = InflateReader::new(&longer[..]);
+        assert_eq!(drain(&mut r, 999).unwrap(), want);
+        assert!(r.is_done());
+        assert_eq!(r.bytes_used(), z.len() as u64, "{name}");
+        assert_eq!(r.total_out(), want.len() as u64);
+    }
+}
+
+#[test]
+fn big_outputs_pass_through_the_window() {
+    // far more than the output buffer, long distances, many blocks of one stream
+    let mut r = lcg(5);
+    let mut d = Vec::new();
+    while d.len() < 1_000_000 {
+        let chunk: Vec<u8> = (0..(r() % 40_000) as usize).map(|_| r() as u8).collect();
+        d.extend_from_slice(&chunk);
+        if d.len() > 30_000 {
+            let from = (r() as usize) % (d.len() - 20_000).min(32_000);
+            let at = d.len() - 1 - from;
+            let piece = d[at.saturating_sub(5000)..at].to_vec();
+            d.extend_from_slice(&piece);
+        }
+    }
+    for level in [0, 1, 6, 9] {
+        let z = deflate_level(&d, level);
+        assert!(drain(InflateReader::new(&z[..]), 70_001).unwrap() == d, "level {level}");
+    }
+}
+
+#[test]
+fn every_truncation_is_an_error_and_never_a_panic() {
+    for (name, z, _) in streams() {
+        for cut in 0..z.len() {
+            assert!(inflate(&z[..cut], 1 << 20).is_err(), "{name} cut at {cut}");
+            // (each reader has its buffers: every cut near the ends, one in 9 between)
+            if cut < 40 || cut + 40 > z.len() || cut.is_multiple_of(9) {
+                assert!(drain(InflateReader::new(&z[..cut]), 64).is_err(), "{name} reader cut at {cut}");
+            }
+        }
+    }
+}
+
+#[test]
+fn damage_never_panics_and_both_readers_agree() {
+    let mut r = lcg(99);
+    for (name, z, _) in streams() {
+        for _ in 0..300 {
+            let mut d = z.clone();
+            for _ in 0..1 + r() % 3 {
+                let at = r() as usize % d.len().max(1);
+                if let Some(b) = d.get_mut(at) {
+                    *b ^= 1 << (r() % 8);
+                }
+            }
+            if r().is_multiple_of(8) {
+                d.truncate(r() as usize % (d.len() + 1));
+            }
+            let a = inflate(&d, 1 << 22);
+            let b = drain(InflateReader::with_limit(&d[..], 1 << 22), 333);
+            match (a, b) {
+                (Ok((x, _)), Ok(y)) => assert!(x == y, "{name}"),
+                (Err(_), Err(_)) => {}
+                (a, b) => panic!("{name}: inflate {:?} but the reader {:?}", a.map(|x| x.0.len()), b.map(|x| x.len())),
+            }
+        }
+    }
+    // pure noise, short and long
+    for n in [0, 1, 2, 5, 40, 1000, 30_000] {
+        for _ in 0..100 {
+            let d: Vec<u8> = (0..n).map(|_| r() as u8).collect();
+            let _ = inflate(&d, 1 << 20);
+            let _ = drain(InflateReader::new(&d[..]), 100);
+        }
+    }
+}
+
+#[test]
+fn the_limit_is_exact_for_every_block_kind() {
+    for (name, z, want) in streams() {
+        let n = want.len();
+        assert_eq!(inflate(&z, n).unwrap().0, want, "{name}");
+        assert_eq!(drain(InflateReader::with_limit(&z[..], n as u64), 50).unwrap(), want, "{name}");
+        if n > 0 {
+            assert_eq!(inflate(&z, n - 1), Err(Error::TooBig), "{name}");
+            let e = drain(InflateReader::with_limit(&z[..], n as u64 - 1), 50).unwrap_err();
+            assert_eq!(e.kind(), std::io::ErrorKind::InvalidData);
+            assert_eq!(e.get_ref().unwrap().downcast_ref::<Error>(), Some(&Error::TooBig), "{name}");
+        }
+    }
+}
+
+#[test]
+fn the_reader_keeps_a_distance_before_the_start_an_error_and_a_source_error_comes_through() {
+    let mut w = Writer { out: vec![], bit: 0, bits: 0 };
+    w.put(1, 1);
+    w.put(1, 2);
+    w.literal(b'x' as u32);
+    w.literal(257);
+    w.code(1, 5); // distance 2 with one byte written
+    let z = w.finish();
+    let mut r = InflateReader::new(&z[..]);
+    let mut buf = [0u8; 10];
+    let e = loop {
+        match r.read(&mut buf) {
+            Ok(n) => assert!(n > 0, "it ended without the error"),
+            Err(e) => break e,
+        }
+    };
+    assert_eq!(e.get_ref().unwrap().downcast_ref::<Error>(), Some(&Error::Bad("a distance before the start")));
+    assert!(r.read(&mut buf).is_err(), "it stays failed");
+
+    struct Broken(usize);
+    impl Read for Broken {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.0 == 0 {
+                return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "disk gone"));
+            }
+            let n = self.0.min(buf.len()).min(3);
+            buf[..n].fill(0xff);
+            self.0 -= n;
+            Ok(n)
+        }
+    }
+    let e = drain(InflateReader::new(Broken(2)), 10).unwrap_err();
+    assert_eq!(e.kind(), std::io::ErrorKind::PermissionDenied);
+}
+
+#[test]
+fn the_crc_is_the_bitwise_one() {
+    fn slow(bytes: &[u8]) -> u32 {
+        let mut c = 0xFFFF_FFFFu32;
+        for &b in bytes {
+            c ^= b as u32;
+            for _ in 0..8 {
+                c = if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 };
+            }
+        }
+        !c
+    }
+    let mut r = lcg(3);
+    let d: Vec<u8> = (0..300).map(|_| r() as u8).collect();
+    for start in 0..9 {
+        for end in start..d.len() {
+            assert_eq!(crc32(&d[start..end]), slow(&d[start..end]), "{start}..{end}");
+        }
+    }
+}

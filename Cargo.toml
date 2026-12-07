@@ -21,3 +21,7 @@ strip = true
 # The display server is drawn every frame: speed over size, as phai-desktop had it.
 [profile.release.package.phai-wayland]
 opt-level = 3
+
+# Deflating is bulk work (Phai Office saves workbooks with it): speed over size.
+[profile.release.package.phai-gzip]
+opt-level = 3
