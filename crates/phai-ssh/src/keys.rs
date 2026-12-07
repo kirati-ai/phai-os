@@ -3,7 +3,7 @@
 //! blobs of RFC 4253 6.6 / RFC 8709 / RFC 8332, and base64 (RFC 4648 4).
 
 use crate::wire::{Reader, Writer};
-use phai_crypto::{ed25519, rsa};
+use phai_crypto::{ecdsa, ed25519, rsa, Sha256};
 
 const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
@@ -68,41 +68,59 @@ impl HostKey {
 
     /// OpenSSH's fingerprint form: SHA256: and base64 without padding.
     pub fn fingerprint(&self) -> String {
-        format!("SHA256:{}", base64_encode(&phai_crypto::Sha256::digest(&self.blob())).trim_end_matches('='))
+        fingerprint_of(&self.blob())
     }
 
     /// Reads an unencrypted openssh-key-v1 file holding an ssh-ed25519 key.
     pub fn from_openssh(text: &str) -> Option<HostKey> {
+        HostKey::read_openssh(text).ok()
+    }
+
+    /// As [`HostKey::from_openssh`], with what is wrong when it can't be read: the server's host
+    /// key and the client's user key are read alike.
+    pub fn read_openssh(text: &str) -> Result<HostKey, KeyFileError> {
+        if text.contains("PuTTY-User-Key-File") {
+            return Err(KeyFileError::Putty);
+        }
+        if !text.lines().any(|l| l.starts_with("-----BEGIN OPENSSH PRIVATE KEY-----")) {
+            return Err(KeyFileError::NotOpenSsh);
+        }
         let body: String = text
             .lines()
             .skip_while(|l| !l.starts_with("-----BEGIN OPENSSH PRIVATE KEY-----"))
             .skip(1)
             .take_while(|l| !l.starts_with("-----END"))
             .collect();
-        let b = base64_decode(&body)?;
-        let rest = b.strip_prefix(b"openssh-key-v1\0")?;
+        let damaged = || KeyFileError::Damaged;
+        let b = base64_decode(&body).ok_or_else(damaged)?;
+        let rest = b.strip_prefix(b"openssh-key-v1\0").ok_or(KeyFileError::NotOpenSsh)?;
         let mut r = Reader::new(rest);
-        if r.string().ok()? != b"none" || r.string().ok()? != b"none" {
-            return None; // encrypted with a passphrase: not for a server's host key
+        let (cipher, kdf) = (r.string().map_err(|_| damaged())?, r.string().map_err(|_| damaged())?);
+        if cipher != b"none" || kdf != b"none" {
+            return Err(KeyFileError::Encrypted); // a passphrase is not asked for: not read
         }
-        r.string().ok()?; // kdf options
-        if r.u32().ok()? != 1 {
-            return None;
+        r.string().map_err(|_| damaged())?; // kdf options
+        if r.u32().map_err(|_| damaged())? != 1 {
+            return Err(damaged());
         }
-        r.string().ok()?; // the public key
-        let private = r.string().ok()?;
+        r.string().map_err(|_| damaged())?; // the public key
+        let private = r.string().map_err(|_| damaged())?;
         let mut p = Reader::new(private);
-        if p.u32().ok()? != p.u32().ok()? {
-            return None; // the check words differ: wrong passphrase or damage
+        if p.u32().map_err(|_| damaged())? != p.u32().map_err(|_| damaged())? {
+            return Err(damaged()); // the check words differ: wrong passphrase or damage
         }
-        if p.string().ok()? != b"ssh-ed25519" {
-            return None;
+        if p.string().map_err(|_| damaged())? != b"ssh-ed25519" {
+            return Err(KeyFileError::NotEd25519);
         }
-        let public: [u8; 32] = p.string().ok()?.try_into().ok()?;
-        let both = p.string().ok()?;
-        let seed: [u8; 32] = both.get(..32)?.try_into().ok()?;
+        let public: [u8; 32] = p.string().ok().and_then(|x| x.try_into().ok()).ok_or_else(damaged)?;
+        let both = p.string().map_err(|_| damaged())?;
+        let seed: [u8; 32] = both.get(..32).and_then(|x| x.try_into().ok()).ok_or_else(damaged)?;
         let k = HostKey::from_seed(seed);
-        (k.public == public).then_some(k)
+        if k.public == public {
+            Ok(k)
+        } else {
+            Err(damaged())
+        }
     }
 
     /// Writes an openssh-key-v1 file for this key (so OpenSSH tools can read Phai's key too).
@@ -170,6 +188,67 @@ impl UserKey {
             (UserKey::Rsa(pk), "rsa-sha2-512") => pk.verify_pkcs1(rsa::Hash::Sha512, msg, s),
             _ => false,
         }
+    }
+}
+
+/// Why a private key file was not read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyFileError {
+    /// Not an OpenSSH private key at all.
+    NotOpenSsh,
+    /// PuTTY's own format (.ppk).
+    Putty,
+    /// Encrypted with a passphrase.
+    Encrypted,
+    /// Another kind of key (RSA, ECDSA...).
+    NotEd25519,
+    /// Its bytes don't hold together.
+    Damaged,
+}
+
+impl std::fmt::Display for KeyFileError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            KeyFileError::NotOpenSsh => "not an OpenSSH private key",
+            KeyFileError::Putty => "a PuTTY key (.ppk): save it in OpenSSH's format (PuTTYgen: Conversions, Export OpenSSH key)",
+            KeyFileError::Encrypted => "protected by a passphrase, which is not asked for yet: make a key without one for this, or remove it (ssh-keygen -p)",
+            KeyFileError::NotEd25519 => "not an ssh-ed25519 key: RSA and ECDSA user keys are not read yet (ssh-keygen -t ed25519 makes one)",
+            KeyFileError::Damaged => "damaged: its parts don't hold together",
+        })
+    }
+}
+
+/// OpenSSH's fingerprint of a public key blob, as `ssh-keygen -l` writes it: `SHA256:` and
+/// base64 without padding.
+pub fn fingerprint_of(blob: &[u8]) -> String {
+    format!("SHA256:{}", base64_encode(&Sha256::digest(blob)).trim_end_matches('='))
+}
+
+fn strip_zeros(b: &[u8]) -> &[u8] {
+    let i = b.iter().position(|x| *x != 0).unwrap_or(b.len());
+    &b[i..]
+}
+
+/// Whether `sig` (a signature blob) signs the exchange hash `h` with the host key `k_s` under
+/// `alg` (RFC 4253 8): ssh-ed25519 and rsa-sha2-256/512 as a user's key is checked
+/// ([`UserKey::verify`]), ecdsa-sha2-nistp256 as RFC 5656 3.1 says (over SHA-256 of `h`).
+pub fn host_signature_ok(alg: &str, k_s: &[u8], h: &[u8], sig: &[u8]) -> bool {
+    match alg {
+        "ssh-ed25519" | "rsa-sha2-256" | "rsa-sha2-512" => {
+            let want = if alg == "ssh-ed25519" { "ssh-ed25519" } else { "ssh-rsa" };
+            Reader::new(k_s).text().is_ok_and(|t| t == want) && UserKey::from_blob(k_s).is_some_and(|k| k.verify(alg, h, sig))
+        }
+        "ecdsa-sha2-nistp256" => {
+            let mut k = Reader::new(k_s);
+            let (Ok(name), Ok(curve), Ok(q)) = (k.text(), k.text(), k.string()) else { return false };
+            let mut s = Reader::new(sig);
+            let (Ok(sname), Ok(inner)) = (s.text(), s.string()) else { return false };
+            let mut i = Reader::new(inner);
+            let (Ok(r), Ok(ss)) = (i.string(), i.string()) else { return false };
+            let (r, ss) = (strip_zeros(r), strip_zeros(ss));
+            name == alg && curve == "nistp256" && sname == alg && r.len() <= 32 && ss.len() <= 32 && ecdsa::Curve::p256().verify(q, &Sha256::digest(h), r, ss)
+        }
+        _ => false,
     }
 }
 

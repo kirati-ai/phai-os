@@ -10,40 +10,23 @@
 //! requests and window adjustments on the way), a write waits for room in the server's window
 //! the same way. Built from this crate's own transport, wire and keys, as the server is.
 
-use crate::keys::{base64_encode, HostKey, UserKey};
-use crate::transport::{self, Cipher, Direction, KexInit, KEX, KEX_STRICT_C, KEX_STRICT_S, MACS};
+pub use crate::keys::host_signature_ok;
+use crate::keys::{fingerprint_of, HostKey};
+// The messages and the channel's window, shared with the server (transport.rs).
+use crate::transport::{
+    self, first_choice, kexinit_payload, Cipher, Direction, KexInit, CHANNEL_MAX_PACKET as MAX_PACKET, CHANNEL_WINDOW as WINDOW, KEX, KEX_STRICT_C, KEX_STRICT_S, MSG_CHANNEL_CLOSE as CHANNEL_CLOSE,
+    MSG_CHANNEL_DATA as CHANNEL_DATA, MSG_CHANNEL_EOF as CHANNEL_EOF, MSG_CHANNEL_EXTENDED_DATA as CHANNEL_EXTENDED_DATA, MSG_CHANNEL_FAILURE as CHANNEL_FAILURE,
+    MSG_CHANNEL_OPEN as CHANNEL_OPEN, MSG_CHANNEL_OPEN_CONFIRMATION as CHANNEL_OPEN_CONFIRMATION, MSG_CHANNEL_OPEN_FAILURE as CHANNEL_OPEN_FAILURE,
+    MSG_CHANNEL_REQUEST as CHANNEL_REQUEST, MSG_CHANNEL_WINDOW_ADJUST as CHANNEL_WINDOW_ADJUST, MSG_GLOBAL_REQUEST as GLOBAL_REQUEST, MSG_REQUEST_FAILURE as REQUEST_FAILURE,
+    MSG_SERVICE_REQUEST as SERVICE_REQUEST, MSG_USERAUTH_60 as USERAUTH_60, MSG_USERAUTH_BANNER as USERAUTH_BANNER, MSG_USERAUTH_FAILURE as USERAUTH_FAILURE,
+    MSG_USERAUTH_INFO_RESPONSE as USERAUTH_INFO_RESPONSE, MSG_USERAUTH_REQUEST as USERAUTH_REQUEST, MSG_USERAUTH_SUCCESS as USERAUTH_SUCCESS,
+};
+pub use crate::transport::VERSION;
 use crate::wire::{Reader, Writer};
-use phai_crypto::{ecdsa, x25519, Sha256};
+use phai_crypto::x25519;
 use std::io::{self, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::time::Duration;
-
-pub const VERSION: &str = "SSH-2.0-PhaiSSH_0.1";
-
-const SERVICE_REQUEST: u8 = 5;
-const USERAUTH_REQUEST: u8 = 50;
-const USERAUTH_FAILURE: u8 = 51;
-const USERAUTH_SUCCESS: u8 = 52;
-const USERAUTH_BANNER: u8 = 53;
-/// USERAUTH_INFO_REQUEST for keyboard-interactive, USERAUTH_PASSWD_CHANGEREQ for a password.
-const USERAUTH_60: u8 = 60;
-const USERAUTH_INFO_RESPONSE: u8 = 61;
-const GLOBAL_REQUEST: u8 = 80;
-const REQUEST_FAILURE: u8 = 82;
-const CHANNEL_OPEN: u8 = 90;
-const CHANNEL_OPEN_CONFIRMATION: u8 = 91;
-const CHANNEL_OPEN_FAILURE: u8 = 92;
-const CHANNEL_WINDOW_ADJUST: u8 = 93;
-const CHANNEL_DATA: u8 = 94;
-const CHANNEL_EXTENDED_DATA: u8 = 95;
-const CHANNEL_EOF: u8 = 96;
-const CHANNEL_CLOSE: u8 = 97;
-const CHANNEL_REQUEST: u8 = 98;
-const CHANNEL_FAILURE: u8 = 100;
-
-/// What the server may send before it waits for us to read (RFC 4254 5.2).
-const WINDOW: u32 = 2 * 1024 * 1024;
-const MAX_PACKET: u32 = 32768;
 
 /// The host key algorithms taken, in order of preference.
 pub const HOST_KEYS: [&str; 4] = ["ssh-ed25519", "ecdsa-sha2-nistp256", "rsa-sha2-512", "rsa-sha2-256"];
@@ -119,50 +102,6 @@ pub struct Client {
     pub host_key_type: String,
     /// A read or write failed: see [`Client::alive`].
     broken: bool,
-}
-
-fn fingerprint(k_s: &[u8]) -> String {
-    format!("SHA256:{}", base64_encode(&Sha256::digest(k_s)).trim_end_matches('='))
-}
-
-fn strip(b: &[u8]) -> &[u8] {
-    let i = b.iter().position(|x| *x != 0).unwrap_or(b.len());
-    &b[i..]
-}
-
-/// Whether `sig` (a signature blob) signs the exchange hash `h` with the host key `k_s` under `alg`.
-pub fn host_signature_ok(alg: &str, k_s: &[u8], h: &[u8], sig: &[u8]) -> bool {
-    match alg {
-        "ssh-ed25519" | "rsa-sha2-256" | "rsa-sha2-512" => {
-            let want = if alg == "ssh-ed25519" { "ssh-ed25519" } else { "ssh-rsa" };
-            Reader::new(k_s).text().is_ok_and(|t| t == want) && UserKey::from_blob(k_s).is_some_and(|k| k.verify(alg, h, sig))
-        }
-        "ecdsa-sha2-nistp256" => {
-            let mut k = Reader::new(k_s);
-            let (Ok(name), Ok(curve), Ok(q)) = (k.text(), k.text(), k.string()) else { return false };
-            let mut s = Reader::new(sig);
-            let (Ok(sname), Ok(inner)) = (s.text(), s.string()) else { return false };
-            let mut i = Reader::new(inner);
-            let (Ok(r), Ok(ss)) = (i.string(), i.string()) else { return false };
-            let (r, ss) = (strip(r), strip(ss));
-            name == alg && curve == "nistp256" && sname == alg && r.len() <= 32 && ss.len() <= 32 && ecdsa::Curve::p256().verify(q, &Sha256::digest(h), r, ss)
-        }
-        _ => false,
-    }
-}
-
-/// The client's first choice the server also has (RFC 4253 7.1).
-fn pick(ours: &[&str], theirs: &[String]) -> Option<String> {
-    ours.iter().find(|o| theirs.iter().any(|t| t == *o)).map(|s| s.to_string())
-}
-
-/// The client's KEXINIT payload.
-fn kexinit(cookie: &[u8; 16]) -> Vec<u8> {
-    let mut kex: Vec<&str> = KEX.to_vec();
-    kex.push(KEX_STRICT_C);
-    let mut w = Writer::new(transport::MSG_KEXINIT);
-    w.raw(cookie).name_list(&kex).name_list(&HOST_KEYS).name_list(&transport::CIPHERS).name_list(&transport::CIPHERS).name_list(&MACS).name_list(&MACS).name_list(&["none"]).name_list(&["none"]).name_list(&[]).name_list(&[]).boolean(false).u32(0);
-    w.0
 }
 
 fn disconnect_text(p: &[u8]) -> String {
@@ -280,7 +219,7 @@ impl Client {
     fn kex(&mut self, theirs: Option<Vec<u8>>) -> io::Result<()> {
         let first = self.session_id.is_none();
         let cookie: [u8; 16] = random(16).try_into().unwrap();
-        let i_c = kexinit(&cookie);
+        let i_c = kexinit_payload(&cookie, &[KEX[0], KEX[1], KEX_STRICT_C], &HOST_KEYS);
         self.send(&i_c)?;
         let i_s = match theirs {
             Some(p) => p,
@@ -289,7 +228,7 @@ impl Client {
         };
         let s = KexInit::parse(&i_s).ok_or_else(|| fail("the SSH server's KEXINIT is damaged"))?;
         let none = |l: &[String]| l.iter().any(|c| c == "none");
-        let agreed = (|| Some((pick(&KEX, &s.kex)?, pick(&HOST_KEYS, &s.host_key)?, pick(&transport::CIPHERS, &s.cipher_cs)?, pick(&transport::CIPHERS, &s.cipher_sc)?)))();
+        let agreed = (|| Some((first_choice(&KEX, &s.kex)?, first_choice(&HOST_KEYS, &s.host_key)?, first_choice(&transport::CIPHERS, &s.cipher_cs)?, first_choice(&transport::CIPHERS, &s.cipher_sc)?)))();
         let Some((_kex, host_alg, cipher_cs, cipher_sc)) = agreed.filter(|_| none(&s.comp_cs) && none(&s.comp_sc)) else {
             return Err(fail(format!(
                 "the SSH server and Phai agree on no way to talk (it offers key exchange {:?}, host keys {:?}, ciphers {:?})",
@@ -323,7 +262,7 @@ impl Client {
         }
         if first {
             self.k_s = k_s.to_vec();
-            self.host_key = fingerprint(k_s);
+            self.host_key = fingerprint_of(k_s);
             self.host_key_type = host_alg.clone();
         } else if k_s != self.k_s.as_slice() {
             return Err(fail("the SSH server showed another key when the keys were renewed: refused"));

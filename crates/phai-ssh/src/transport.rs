@@ -31,6 +31,50 @@ pub const CIPHERS: [&str; 3] = ["chacha20-poly1305@openssh.com", "aes256-gcm@ope
 /// Only named because the lists must meet; with AEAD ciphers no MAC is used (RFC 5647 5.1).
 pub const MACS: [&str; 2] = ["hmac-sha2-256", "hmac-sha2-512"];
 
+/// Phai's version line (RFC 4253 4.2), the server's and the client's.
+pub const VERSION: &str = "SSH-2.0-PhaiSSH_0.1";
+
+// The authentication (RFC 4252) and connection (RFC 4254) messages, for both sides.
+pub const MSG_USERAUTH_REQUEST: u8 = 50;
+pub const MSG_USERAUTH_FAILURE: u8 = 51;
+pub const MSG_USERAUTH_SUCCESS: u8 = 52;
+pub const MSG_USERAUTH_BANNER: u8 = 53;
+/// USERAUTH_PK_OK for publickey, USERAUTH_PASSWD_CHANGEREQ for a password, USERAUTH_INFO_REQUEST
+/// for keyboard-interactive (RFC 4256): one number, read by the method asked.
+pub const MSG_USERAUTH_60: u8 = 60;
+pub const MSG_USERAUTH_INFO_RESPONSE: u8 = 61;
+pub const MSG_GLOBAL_REQUEST: u8 = 80;
+pub const MSG_REQUEST_FAILURE: u8 = 82;
+pub const MSG_CHANNEL_OPEN: u8 = 90;
+pub const MSG_CHANNEL_OPEN_CONFIRMATION: u8 = 91;
+pub const MSG_CHANNEL_OPEN_FAILURE: u8 = 92;
+pub const MSG_CHANNEL_WINDOW_ADJUST: u8 = 93;
+pub const MSG_CHANNEL_DATA: u8 = 94;
+pub const MSG_CHANNEL_EXTENDED_DATA: u8 = 95;
+pub const MSG_CHANNEL_EOF: u8 = 96;
+pub const MSG_CHANNEL_CLOSE: u8 = 97;
+pub const MSG_CHANNEL_REQUEST: u8 = 98;
+pub const MSG_CHANNEL_SUCCESS: u8 = 99;
+pub const MSG_CHANNEL_FAILURE: u8 = 100;
+
+/// The window each side gives a channel it opens or takes (RFC 4254 5.2), and the largest data
+/// packet it takes on one.
+pub const CHANNEL_WINDOW: u32 = 2 * 1024 * 1024;
+pub const CHANNEL_MAX_PACKET: u32 = 32768;
+
+/// RFC 4253 7.1's rule for every list: the client's first choice the server also has.
+pub fn first_choice<C: AsRef<str>, S: AsRef<str>>(client: &[C], server: &[S]) -> Option<String> {
+    client.iter().find(|c| server.iter().any(|s| s.as_ref() == c.as_ref())).map(|c| c.as_ref().to_string())
+}
+
+/// A KEXINIT payload (RFC 4253 7.1) with these key exchanges and host key algorithms; the
+/// ciphers and MACs are Phai's own, the same both ways, no compression.
+pub fn kexinit_payload(cookie: &[u8; 16], kex: &[&str], host_keys: &[&str]) -> Vec<u8> {
+    let mut w = Writer::new(MSG_KEXINIT);
+    w.raw(cookie).name_list(kex).name_list(host_keys).name_list(&CIPHERS).name_list(&CIPHERS).name_list(&MACS).name_list(&MACS).name_list(&["none"]).name_list(&["none"]).name_list(&[]).name_list(&[]).boolean(false).u32(0);
+    w.0
+}
+
 /// One direction's packet protection.
 #[derive(Clone)]
 pub enum Cipher {
@@ -232,9 +276,7 @@ impl KexInit {
         if strict {
             kex.push(KEX_STRICT_S);
         }
-        let mut w = Writer::new(MSG_KEXINIT);
-        w.raw(cookie).name_list(&kex).name_list(&HOST_KEYS).name_list(&CIPHERS).name_list(&CIPHERS).name_list(&MACS).name_list(&MACS).name_list(&["none"]).name_list(&["none"]).name_list(&[]).name_list(&[]).boolean(false).u32(0);
-        w.0
+        kexinit_payload(cookie, &kex, &HOST_KEYS)
     }
 }
 
@@ -251,11 +293,10 @@ pub struct Agreed {
 }
 
 pub fn agree(client: &KexInit) -> Option<Agreed> {
-    let pick = |theirs: &[String], ours: &[&str]| theirs.iter().find(|a| ours.contains(&a.as_str())).cloned();
-    let kex = pick(&client.kex, &KEX)?;
-    let host = pick(&client.host_key, &HOST_KEYS)?;
-    let cipher_cs = pick(&client.cipher_cs, &CIPHERS)?;
-    let cipher_sc = pick(&client.cipher_sc, &CIPHERS)?;
+    let kex = first_choice(&client.kex, &KEX)?;
+    let host = first_choice(&client.host_key, &HOST_KEYS)?;
+    let cipher_cs = first_choice(&client.cipher_cs, &CIPHERS)?;
+    let cipher_sc = first_choice(&client.cipher_sc, &CIPHERS)?;
     if !client.comp_cs.iter().any(|c| c == "none") || !client.comp_sc.iter().any(|c| c == "none") {
         return None;
     }

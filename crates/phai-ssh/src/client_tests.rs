@@ -6,7 +6,8 @@
 //! tests (a real server where one is reachable).
 
 use super::*;
-use crate::keys::HostKey;
+use crate::keys::{HostKey, KeyFileError};
+use phai_crypto::Sha256;
 use crate::transport::{agree, KexInit};
 use std::net::TcpListener;
 
@@ -81,9 +82,23 @@ impl Side {
     }
 }
 
-/// One client served: login with `password`, then a direct-tcpip channel that echoes what comes,
-/// a window of 1000 bytes given back as it is used, keys renewed after the first data.
-fn serve(l: TcpListener, host: HostKey, password: &'static str, strict: bool) -> std::thread::JoinHandle<Result<(), String>> {
+/// What the test server does with the channel.
+#[derive(Clone, Copy)]
+struct Opts {
+    password: &'static str,
+    strict: bool,
+    /// The window it gives at first; 0: none, then 1000 a moment later.
+    window: u32,
+    /// It closes the channel after the first data, and takes what still comes without a word.
+    close_after_first: bool,
+}
+
+const ECHO: Opts = Opts { password: "ไผ่-pass", strict: true, window: 1000, close_after_first: false };
+
+/// One client served: login with the password, then a direct-tcpip channel that echoes what
+/// comes, a window of 1000 bytes given back as it is used, keys renewed after the first data.
+fn serve(l: TcpListener, host: HostKey, o: Opts) -> std::thread::JoinHandle<Result<(), String>> {
+    let (password, strict) = (o.password, o.strict);
     std::thread::spawn(move || {
         let (mut s, _) = l.accept().unwrap();
         s.write_all(format!("{V_S}\r\n").as_bytes()).unwrap();
@@ -124,12 +139,27 @@ fn serve(l: TcpListener, host: HostKey, password: &'static str, strict: bool) ->
         let _ = r.u32();
         assert_eq!((r.text().unwrap(), r.u32().unwrap()), ("127.0.0.1".to_string(), 3306));
         let mut w = Writer::new(CHANNEL_OPEN_CONFIRMATION);
-        w.u32(theirs).u32(7).u32(1000).u32(300);
+        w.u32(theirs).u32(7).u32(o.window).u32(300);
         c.send(&w.0);
+        if o.window == 0 {
+            // the client must wait here, not spin and not send
+            std::thread::sleep(Duration::from_millis(400));
+            let mut w = Writer::new(CHANNEL_WINDOW_ADJUST);
+            w.u32(theirs).u32(1000);
+            c.send(&w.0);
+        }
         let mut rekeyed = false;
+        let mut closed = false;
         loop {
             let p = if c.held.is_empty() { c.read() } else { c.held.remove(0) };
             match p[0] {
+                CHANNEL_DATA if closed => {}
+                CHANNEL_DATA if o.close_after_first => {
+                    closed = true;
+                    let mut w = Writer::new(CHANNEL_CLOSE);
+                    w.u32(theirs);
+                    c.send(&w.0);
+                }
                 CHANNEL_DATA => {
                     let mut r = Reader::new(&p[1..]);
                     assert_eq!(r.u32().unwrap(), 7);
@@ -154,6 +184,7 @@ fn serve(l: TcpListener, host: HostKey, password: &'static str, strict: bool) ->
                 }
                 CHANNEL_WINDOW_ADJUST => window += Reader::new(&p[5..]).u32().unwrap() as u64,
                 REQUEST_FAILURE => {}
+                CHANNEL_CLOSE if closed => {}
                 CHANNEL_CLOSE => {
                     let mut w = Writer::new(CHANNEL_CLOSE);
                     w.u32(theirs);
@@ -176,7 +207,7 @@ fn through_a_server_and_back() {
         let host = HostKey::from_seed([5u8; 32]);
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = l.local_addr().unwrap().port();
-        let server = serve(l, host.clone(), "ไผ่-pass", strict);
+        let server = serve(l, host.clone(), Opts { strict, ..ECHO });
         let c = Client::connect(&login(port, Auth::Password("ไผ่-pass"), None)).unwrap();
         assert_eq!(c.host_key, host.fingerprint());
         assert_eq!(c.host_key_type, "ssh-ed25519");
@@ -203,6 +234,7 @@ fn through_a_server_and_back() {
 #[test]
 fn a_changed_key_and_a_wrong_password_are_refused() {
     let host = HostKey::from_seed([5u8; 32]);
+    let host_fp = host.fingerprint();
     let other = HostKey::from_seed([6u8; 32]).fingerprint();
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = l.local_addr().unwrap().port();
@@ -220,12 +252,12 @@ fn a_changed_key_and_a_wrong_password_are_refused() {
         c.kex(&host);
     });
     let e = Client::connect(&login(port, Auth::Password("x"), Some(&other))).err().unwrap().to_string();
-    assert!(e.contains("not") && e.contains(&other), "{e}");
+    assert!(e.contains(&format!("is {}, not {other}", host_fp)), "both keys said: {e}");
     let _ = server.join();
 
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = l.local_addr().unwrap().port();
-    let server = serve(l, HostKey::from_seed([5u8; 32]), "right", true);
+    let server = serve(l, HostKey::from_seed([5u8; 32]), Opts { password: "right", ..ECHO });
     let e = Client::connect(&login(port, Auth::Password("wrong"), None)).err().unwrap().to_string();
     assert!(e.contains("turned the password for phai away") && e.contains("password"), "{e}");
     assert_eq!(server.join().unwrap(), Err("refused".into()));
@@ -322,4 +354,150 @@ fn a_real_openssh_server() {
         assert!(got == sent, "the echo differs");
         eprintln!("4 MB there and back in {:?}", started.elapsed());
     }
+}
+
+fn listener() -> (TcpListener, u16) {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    (l, port)
+}
+
+/// A server that stops in the middle of the handshake: the client gives up after its timeout,
+/// with words, and does not hang.
+#[test]
+fn a_server_that_stops_mid_handshake_times_out() {
+    let (l, port) = listener();
+    let t = std::thread::spawn(move || {
+        let (mut s, _) = l.accept().unwrap();
+        s.write_all(format!("{V_S}\r\n").as_bytes()).unwrap();
+        // the version, and then nothing: no KEXINIT
+        std::thread::sleep(Duration::from_secs(4));
+        drop(s);
+    });
+    let started = std::time::Instant::now();
+    let e = Client::connect(&Login { timeout: Duration::from_millis(800), ..login(port, Auth::Password("x"), None) }).err().unwrap();
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(3), "waited {took:?}");
+    assert!(matches!(e.kind(), io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock), "{e:?}");
+    let _ = t.join();
+}
+
+/// A packet longer than the most taken (transport::MAX_PACKET) is refused from its first four
+/// bytes, before anything is allocated for it.
+#[test]
+fn a_packet_over_the_maximum_is_refused() {
+    let (l, port) = listener();
+    let t = std::thread::spawn(move || {
+        let (mut s, _) = l.accept().unwrap();
+        s.write_all(format!("{V_S}\r\n").as_bytes()).unwrap();
+        let mut line = [0u8; 64];
+        let _ = s.read(&mut line);
+        // "4 GB follow"
+        let _ = s.write_all(&[0xFF, 0xFF, 0xFF, 0xF0, 0, 0, 0, 0]);
+        std::thread::sleep(Duration::from_millis(500));
+    });
+    let e = Client::connect(&login(port, Auth::Password("x"), None)).err().unwrap().to_string();
+    assert!(e.contains("damaged packet") && e.contains("TooLong"), "{e}");
+    let _ = t.join();
+}
+
+/// No window at first: the first write waits for the server's adjustment (400 ms later), then
+/// goes; nothing is sent past the window meanwhile (the server checks).
+#[test]
+fn a_window_of_nothing_is_waited_for() {
+    let (l, port) = listener();
+    let host = HostKey::from_seed([5u8; 32]);
+    let server = serve(l, host, Opts { window: 0, ..ECHO });
+    let mut t = Client::connect(&login(port, Auth::Password("ไผ่-pass"), None)).unwrap().forward("127.0.0.1", 3306).unwrap();
+    let started = std::time::Instant::now();
+    t.write_all(b"after the adjustment").unwrap();
+    assert!(started.elapsed() >= Duration::from_millis(300), "wrote before the window came: {:?}", started.elapsed());
+    let mut back = [0u8; 20];
+    t.read_exact(&mut back).unwrap();
+    assert_eq!(&back, b"after the adjustment");
+    drop(t);
+    server.join().unwrap().unwrap();
+}
+
+/// The server closes the channel while the client is writing: the writes end in an error
+/// (BrokenPipe), not a hang, and the client's own CLOSE and DISCONNECT still go.
+#[test]
+fn the_server_closing_while_we_write() {
+    let (l, port) = listener();
+    let host = HostKey::from_seed([5u8; 32]);
+    let server = serve(l, host, Opts { close_after_first: true, ..ECHO });
+    let mut t = Client::connect(&login(port, Auth::Password("ไผ่-pass"), None)).unwrap().forward("127.0.0.1", 3306).unwrap();
+    let chunk = [7u8; 300];
+    let mut sent = 0;
+    let err = loop {
+        match t.write(&chunk) {
+            Ok(n) => sent += n,
+            Err(e) => break e,
+        }
+        assert!(sent < 100_000, "still writing after {sent} bytes");
+    };
+    assert_eq!(err.kind(), io::ErrorKind::BrokenPipe, "{err:?}");
+    let mut b = [0u8; 1];
+    assert_eq!(t.read(&mut b).unwrap(), 0, "the end of the channel is read as the end");
+    drop(t);
+    server.join().unwrap().unwrap();
+}
+
+/// Key files that are not read, each with why (the server's host key is read the same way).
+#[test]
+fn key_files_that_are_not_read_say_why() {
+    // an encrypted one, as ssh-keygen -N writes it: cipher aes256-ctr, kdf bcrypt
+    let mut w = Writer::default();
+    w.raw(b"openssh-key-v1\0").text("aes256-ctr").text("bcrypt").string(&[0u8; 24]).u32(1).string(&HostKey::from_seed([1u8; 32]).blob()).string(&[0u8; 64]);
+    let wrap = |b: &[u8]| format!("-----BEGIN OPENSSH PRIVATE KEY-----\n{}\n-----END OPENSSH PRIVATE KEY-----\n", crate::keys::base64_encode(b));
+    let e = HostKey::read_openssh(&wrap(&w.0)).err().unwrap();
+    assert_eq!(e, KeyFileError::Encrypted);
+    assert!(e.to_string().contains("passphrase"), "{e}");
+    assert_eq!(HostKey::read_openssh("PuTTY-User-Key-File-3: ssh-ed25519\n").err(), Some(KeyFileError::Putty));
+    assert_eq!(HostKey::read_openssh("ssh-ed25519 AAAA... me@pc").err(), Some(KeyFileError::NotOpenSsh));
+    // an RSA key in the same format
+    let mut private = Writer::default();
+    private.u32(9).u32(9).text("ssh-rsa").string(&[1]).string(&[3]);
+    let mut w = Writer::default();
+    w.raw(b"openssh-key-v1\0").text("none").text("none").string(&[]).u32(1).string(&[0u8; 8]).string(&private.0);
+    assert_eq!(HostKey::read_openssh(&wrap(&w.0)).err(), Some(KeyFileError::NotEd25519));
+    // and one Phai wrote itself comes back
+    let k = HostKey::from_seed([4u8; 32]);
+    assert_eq!(HostKey::read_openssh(&k.to_openssh("me", 7)).unwrap().fingerprint(), k.fingerprint());
+}
+
+/// The client against phai-ssh's own server (server::serve, in this process; Linux only): the
+/// key exchange, the host key's signature and fingerprint, login with a key from the user's
+/// authorized_keys, and the server's refusal of a way through (it forwards nothing), said in
+/// words. `PHAI_SSH_SELF=user:keyfile` (a key that user's authorized_keys takes); skipped
+/// without it.
+#[cfg(target_os = "linux")]
+#[test]
+fn against_phai_ssh_s_own_server() {
+    let Ok(spec) = std::env::var("PHAI_SSH_SELF") else {
+        eprintln!("against_phai_ssh_s_own_server: PHAI_SSH_SELF not set, skipped");
+        return;
+    };
+    let (user, file) = spec.split_once(':').unwrap();
+    let key = HostKey::read_openssh(&std::fs::read_to_string(file).unwrap()).unwrap();
+    let host = HostKey::from_seed([8u8; 32]);
+    let cfg = std::sync::Arc::new(crate::server::Config { host: host.clone(), sftp_program: String::new() });
+    let (l, port) = listener();
+    let server = std::thread::spawn(move || {
+        for _ in 0..2 {
+            let (s, _) = l.accept().unwrap();
+            crate::server::serve(s, cfg.clone());
+        }
+    });
+    let l = Login { user, auth: Auth::Key(&key), ..login(port, Auth::Password(""), None) };
+    let c = Client::connect(&l).unwrap();
+    assert_eq!(c.host_key, host.fingerprint());
+    assert!(c.strict, "phai-ssh's server does strict KEX");
+    let e = c.forward("127.0.0.1", 22).err().unwrap().to_string();
+    assert!(e.contains("administratively prohibited") && e.contains("AllowTcpForwarding"), "{e}");
+    // remembered, and another key refused with both said
+    let fp = host.fingerprint();
+    let e = Client::connect(&Login { known: Some("SHA256:AAAA"), ..l }).err().unwrap().to_string();
+    assert!(e.contains(&format!("is {fp}, not SHA256:AAAA")), "{e}");
+    server.join().unwrap();
 }
