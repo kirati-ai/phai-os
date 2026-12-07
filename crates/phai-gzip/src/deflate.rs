@@ -1,16 +1,31 @@
-//! The compressor: LZ77 with a hash of three bytes, chains of earlier places in a 32 KiB window
-//! (memory bounded by the window, not the input), lazy matching on the higher levels, written as
-//! one block with the fixed codes of RFC 1951 3.2.6, or as stored blocks (3.2.4) when that is
-//! smaller. Every match is checked byte by byte against the input, so a stale table entry can only
-//! cost time, never correctness.
+//! The compressor, written from RFC 1951. LZ77: a hash of three bytes, chains of earlier places in
+//! a 32 KiB window, a chain length bounded per level, lazy matching on levels 4-9. The symbols are
+//! gathered into blocks (at most `SYM_MAX` symbols, `RAW_MAX` bytes of input), and each block is
+//! written the smallest of three ways (3.2.3): stored (3.2.4), the fixed codes (3.2.6), or codes
+//! made for it (3.2.7): code lengths from the block's own counts, at most 15 bits (7 for the code
+//! of the code lengths), by package-merge; the lengths run-length coded with 16, 17 and 18.
+//!
+//! Memory is bounded by the window and one block, never by the input: [`Deflater`] takes the input
+//! in pieces and keeps about 800 KiB of it; [`deflate_level`] reads a whole slice in place. Both
+//! give the same bytes for the same input (inputs of 32 KiB or more; smaller ones get smaller
+//! tables). Every match is checked byte by byte against the input, so a stale table entry (a chain
+//! slot reused, a place that wrapped past 4 GiB) costs only time, never correctness.
 
 use super::{DIST_BASE, DIST_EXTRA, LEN_BASE, LEN_EXTRA};
 
 const WINDOW: usize = 32768;
-const HASH_BITS: u32 = 15;
 const MIN_MATCH: usize = 3;
 const MAX_MATCH: usize = 258;
-const SKIP_AFTER: usize = 128;
+/// Symbols in one block at most: a block's codes are fitted to them.
+const SYM_MAX: usize = 16384;
+/// Input bytes in one block at most: four whole stored blocks, so a block that does not shrink is
+/// stored in 65535-byte pieces, and a stream keeps at most this much behind the place it looks at.
+const RAW_MAX: usize = 4 * 65535;
+/// What must follow a place before it is looked at: the 258 bytes of a match at the next place
+/// (lazy matching) and the 4 bytes the hash reads.
+const LOOK: usize = MAX_MATCH + 1 + 8;
+/// The order the code length code's lengths are written in (3.2.7).
+const CL_ORDER: [usize; 19] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
 
 /// The fixed literal/length code of 3.2.6 for every symbol: (code written from its highest bit, so
 /// already reversed for the low-bit-first stream, length).
@@ -34,6 +49,18 @@ const fn fixed_table() -> [(u16, u8); 288] {
     t
 }
 pub(crate) static FIXED: [(u16, u8); 288] = fixed_table();
+
+/// The fixed distance code: five bits, reversed.
+const fn fixed_dist() -> [(u16, u8); 30] {
+    let mut t = [(0u16, 0u8); 30];
+    let mut s = 0;
+    while s < 30 {
+        t[s] = (((s as u32).reverse_bits() >> 27) as u16, 5);
+        s += 1;
+    }
+    t
+}
+static FIXED_DIST: [(u16, u8); 30] = fixed_dist();
 
 /// The length symbol (0..29, from 257) of each match length 3..=258.
 const fn len_symbols() -> [u8; 259] {
@@ -88,9 +115,20 @@ impl Writer {
         self.put(code.reverse_bits() >> (32 - len), len);
     }
 
+    #[cfg(test)]
     pub(crate) fn literal(&mut self, sym: u32) {
         let (c, l) = FIXED[sym as usize];
         self.put(c as u32, l as u32);
+    }
+
+    /// Zero bits to the next byte, and every whole byte out (before a stored block's length).
+    fn align(&mut self) {
+        self.put(0, (8 - self.bits % 8) % 8);
+        while self.bits > 0 {
+            self.out.push(self.bit as u8);
+            self.bit >>= 8;
+            self.bits -= 8;
+        }
     }
 
     pub(crate) fn finish(mut self) -> Vec<u8> {
@@ -103,38 +141,191 @@ impl Writer {
     }
 }
 
-/// How hard a level looks: chain length, a match this long is taken at once, lazy matching is
-/// tried for matches shorter than `lazy` (0 = greedy), matches longer than `insert` are not
-/// entered into the tables.
+/// Code lengths for symbols counted `freq` times, none longer than `limit` bits, the code complete
+/// (Kraft's sum exactly 1): package-merge (Larmore and Hirschberg), which gives the smallest total
+/// among codes so limited. Symbols not counted get 0. When fewer than two symbols are counted, two
+/// get length 1 (the one counted and a neighbour), so every code a block writes is complete: some
+/// readers refuse an incomplete one.
+pub(crate) fn code_lengths(freq: &[u32], limit: u32, lens: &mut [u8]) {
+    lens.fill(0);
+    let mut leaves: Vec<(u64, usize)> = freq.iter().enumerate().filter(|(_, &f)| f > 0).map(|(s, &f)| (f as u64, s)).collect();
+    if leaves.len() < 2 {
+        let s = leaves.first().map_or(0, |l| l.1);
+        lens[s] = 1;
+        lens[if s == 0 { 1 } else { s - 1 }] = 1;
+        return;
+    }
+    leaves.sort_unstable();
+    let n = leaves.len();
+    debug_assert!(n <= 1 << limit);
+    // the lists, from the deepest level up: which items are leaves (true) or packages (false)
+    let mut kinds: Vec<Vec<bool>> = Vec::with_capacity(limit as usize);
+    kinds.push(vec![true; n]);
+    let mut weights: Vec<u64> = leaves.iter().map(|l| l.0).collect();
+    for _ in 1..limit {
+        let packages: Vec<u64> = weights.as_chunks::<2>().0.iter().map(|c| c[0] + c[1]).collect();
+        let mut merged = Vec::with_capacity(n + packages.len());
+        let mut kind = Vec::with_capacity(n + packages.len());
+        let (mut a, mut b) = (0, 0);
+        while a < n || b < packages.len() {
+            if b == packages.len() || (a < n && leaves[a].0 <= packages[b]) {
+                merged.push(leaves[a].0);
+                kind.push(true);
+                a += 1;
+            } else {
+                merged.push(packages[b]);
+                kind.push(false);
+                b += 1;
+            }
+        }
+        weights = merged;
+        kinds.push(kind);
+    }
+    // the first 2n - 2 items of the top list; each leaf among them adds one to its length, each
+    // package brings in two items of the list below
+    let mut take = 2 * n - 2;
+    for kind in kinds.iter().rev() {
+        let leaves_in = kind[..take].iter().filter(|&&k| k).count();
+        for l in &leaves[..leaves_in] {
+            lens[l.1] += 1;
+        }
+        take = 2 * (take - leaves_in);
+    }
+}
+
+/// Canonical codes (3.2.2) from lengths, each reversed for the low-bit-first stream.
+fn codes_of(lens: &[u8], out: &mut [(u16, u8)]) {
+    let mut count = [0u16; 16];
+    for &l in lens {
+        count[l as usize] += 1;
+    }
+    count[0] = 0;
+    let mut next = [0u16; 16];
+    let mut code = 0u16;
+    for b in 1..16 {
+        code = (code + count[b - 1]) << 1;
+        next[b] = code;
+    }
+    for (s, &l) in lens.iter().enumerate() {
+        if l > 0 {
+            out[s] = (next[l as usize].reverse_bits() >> (16 - l), l);
+            next[l as usize] += 1;
+        } else {
+            out[s] = (0, 0);
+        }
+    }
+}
+
+/// The code lengths of 3.2.7 run-length coded: (symbol 0..18, the value of its extra bits).
+pub(crate) fn run_lengths(lens: &[u8], out: &mut Vec<(u8, u8)>) {
+    out.clear();
+    let mut i = 0;
+    while i < lens.len() {
+        let v = lens[i];
+        let mut r = 1;
+        while i + r < lens.len() && lens[i + r] == v {
+            r += 1;
+        }
+        i += r;
+        if v == 0 {
+            while r >= 11 {
+                let k = r.min(138);
+                out.push((18, (k - 11) as u8));
+                r -= k;
+            }
+            if r >= 3 {
+                out.push((17, (r - 3) as u8));
+                r = 0;
+            }
+        } else {
+            out.push((v, 0));
+            r -= 1;
+            while r >= 3 {
+                let k = r.min(6);
+                out.push((16, (k - 3) as u8));
+                r -= k;
+            }
+        }
+        for _ in 0..r {
+            out.push((v, 0));
+        }
+    }
+}
+
+const fn cl_extra(sym: u8) -> u32 {
+    match sym {
+        16 => 2,
+        17 => 3,
+        18 => 7,
+        _ => 0,
+    }
+}
+
+/// How hard a level looks: places looked at along a chain; a match this long is taken at once;
+/// lazy matching is tried for matches shorter than `lazy` (0 = greedy); when the match in hand is
+/// `good` long, the lazy look goes a quarter as far; matches longer than `insert` are not entered
+/// into the tables; after `skip` literals in a row the data looks incompressible and fewer places
+/// are looked at.
 struct Params {
     chain: u32,
     nice: usize,
     lazy: usize,
+    good: usize,
     insert: usize,
+    skip: usize,
 }
 
 fn params(level: u32) -> Params {
-    let (chain, nice, lazy, insert) = match level {
-        1 => (1, 8, 0, 8),
-        2 => (2, 16, 0, 16),
-        3 => (4, 16, 0, 32),
-        4 => (8, 32, 0, 64),
-        5 => (16, 64, 0, 128),
-        6 => (4, 16, 8, 258),
-        7 => (8, 32, 16, 258),
-        8 => (32, 128, 64, 258),
-        _ => (128, 258, 258, 258),
+    let (chain, nice, lazy, good, insert, skip) = match level {
+        1 => (2, 8, 0, 0, 8, 64),
+        2 => (4, 16, 0, 0, 16, 96),
+        3 => (8, 32, 0, 0, 32, 128),
+        4 => (16, 32, 8, 8, 258, 256),
+        5 => (32, 64, 16, 8, 258, 512),
+        6 => (96, 128, 24, 12, 258, 1024),
+        7 => (256, 192, 64, 32, 258, 4096),
+        8 => (1024, 258, 128, 64, 258, usize::MAX),
+        _ => (4096, 258, 258, 258, 258, usize::MAX),
     };
-    Params { chain, nice, lazy, insert }
+    Params { chain, nice, lazy, good, insert, skip }
 }
 
-#[inline]
-fn hash3(d: &[u8], i: usize) -> usize {
-    let v = match d.get(i..i + 4) {
-        Some(b) => u32::from_le_bytes([b[0], b[1], b[2], b[3]]) & 0xff_ffff,
-        None => d[i] as u32 | (d[i + 1] as u32) << 8 | (d[i + 2] as u32) << 16,
-    };
-    (v.wrapping_mul(0x9E37_79B1) >> (32 - HASH_BITS)) as usize
+/// The match finder, the block being gathered, and where the input stands. Places are absolute
+/// (counted from the start of the stream, u64); `d[k]` is place `base + k`.
+struct Core {
+    level: u32,
+    p: Params,
+    /// The latest place of each hash (as u32: wraps on inputs over 4 GiB, which only costs hits).
+    head: Vec<u32>,
+    /// The place before it with the same hash, by place modulo the window (or less, for small inputs).
+    prev: Vec<u32>,
+    shift: u32,
+    pmask: usize,
+    /// The block's symbols: a literal byte, or `distance << 9 | length` for a match.
+    syms: Vec<u32>,
+    lit_freq: [u32; 286],
+    dist_freq: [u32; 30],
+    /// The extra bits of the block's matches.
+    extra: u64,
+    block_start: u64,
+    pos: u64,
+    /// A match found at `pos` while looking ahead from `pos - 1`.
+    carried: Option<(usize, usize)>,
+    /// Literals in a row since the last match.
+    miss: usize,
+    /// After a run of literals not looked at: look at the next place.
+    probe: bool,
+    scratch: Scratch,
+}
+
+/// What writing a block needs, kept from block to block.
+struct Scratch {
+    lit_len: [u8; 286],
+    dist_len: [u8; 30],
+    lit_code: [(u16, u8); 286],
+    dist_code: [(u16, u8); 30],
+    runs: Vec<(u8, u8)>,
+    all: Vec<u8>,
 }
 
 #[inline]
@@ -153,28 +344,57 @@ fn match_len(d: &[u8], a: usize, b: usize, max: usize) -> usize {
     l
 }
 
-struct Finder<'a> {
-    d: &'a [u8],
-    /// The latest place of each hash (as u32: wraps on inputs over 4 GiB, which only costs hits).
-    head: Vec<u32>,
-    /// The place before it with the same hash, by place modulo the window.
-    prev: Vec<u32>,
-}
-
-impl Finder<'_> {
-    #[inline]
-    fn insert(&mut self, i: usize) {
-        if i + MIN_MATCH <= self.d.len() {
-            let h = hash3(self.d, i);
-            self.prev[i & (WINDOW - 1)] = self.head[h];
-            self.head[h] = i as u32;
+impl Core {
+    /// `size`: the whole input's length when it is known, for smaller tables on small inputs.
+    fn new(level: u32, size: Option<usize>) -> Core {
+        let level = level.min(9);
+        let (bits, slots) = match size {
+            Some(n) if n < WINDOW => ((usize::BITS - n.max(256).leading_zeros()).clamp(9, 15), n.max(1).next_power_of_two()),
+            _ => (15, WINDOW),
+        };
+        let tables = level > 0;
+        Core {
+            level,
+            p: params(level),
+            head: if tables { vec![0; 1 << bits] } else { vec![] },
+            prev: if tables { vec![0; slots] } else { vec![] },
+            shift: 32 - bits,
+            pmask: slots - 1,
+            // a small input needs room for its own symbols only (one per byte at most)
+            syms: Vec::with_capacity(if tables { (SYM_MAX + 64).min(size.map_or(usize::MAX, |n| n + 64)) } else { 0 }),
+            lit_freq: [0; 286],
+            dist_freq: [0; 30],
+            extra: 0,
+            block_start: 0,
+            pos: 0,
+            carried: None,
+            miss: 0,
+            probe: false,
+            scratch: Scratch { lit_len: [0; 286], dist_len: [0; 30], lit_code: [(0, 0); 286], dist_code: [(0, 0); 30], runs: Vec::new(), all: Vec::new() },
         }
     }
 
-    /// The longest earlier match at `i` (length, distance), looking at `chain` places at most.
-    /// `have` is a length to beat (a match already in hand).
-    fn find(&self, i: usize, have: usize, p: &Params) -> (usize, usize) {
-        let d = self.d;
+    #[inline]
+    fn hash(&self, d: &[u8], i: usize) -> usize {
+        let v = match d.get(i..i + 4) {
+            Some(b) => u32::from_le_bytes([b[0], b[1], b[2], b[3]]) & 0xff_ffff,
+            None => d[i] as u32 | (d[i + 1] as u32) << 8 | (d[i + 2] as u32) << 16,
+        };
+        (v.wrapping_mul(0x9E37_79B1) >> self.shift) as usize
+    }
+
+    #[inline]
+    fn insert(&mut self, d: &[u8], i: usize, at: u64) {
+        if i + MIN_MATCH <= d.len() {
+            let h = self.hash(d, i);
+            self.prev[at as usize & self.pmask] = self.head[h];
+            self.head[h] = at as u32;
+        }
+    }
+
+    /// The longest earlier match at `d[i]` (place `at`): (length, distance), or (0, 0). `have` is a
+    /// length to beat (a match already in hand).
+    fn find(&self, d: &[u8], i: usize, at: u64, have: usize) -> (usize, usize) {
         let max = (d.len() - i).min(MAX_MATCH);
         if max < MIN_MATCH {
             return (0, 0);
@@ -183,12 +403,14 @@ impl Finder<'_> {
         if best >= max {
             return (0, 0);
         }
-        let mut cand = self.head[hash3(d, i)];
+        let p = &self.p;
+        let mut chain = if have >= p.good { (p.chain >> 2).max(1) } else { p.chain };
+        let mut cand = self.head[self.hash(d, i)];
         let mut last = 0usize;
-        let mut chain = p.chain;
         loop {
-            let dist = (i as u32).wrapping_sub(cand) as usize;
-            // the chain must only go back in time (a slot of the ring may have been reused)
+            let dist = (at as u32).wrapping_sub(cand) as usize;
+            // the chain must only go back in time (a slot of the ring may have been reused), and
+            // stay inside the window and the bytes at hand
             if dist <= last || dist > WINDOW || dist > i {
                 break;
             }
@@ -208,112 +430,279 @@ impl Finder<'_> {
             if chain == 0 {
                 break;
             }
-            cand = self.prev[c & (WINDOW - 1)];
+            cand = self.prev[(at - dist as u64) as usize & self.pmask];
         }
+        // a match of three a long way back costs more than its three literals
         if best_d == 0 || (best == MIN_MATCH && best_d > 4096) {
             (0, 0)
         } else {
             (best, best_d)
         }
     }
-}
 
-#[inline]
-fn put_match(w: &mut Writer, len: usize, dist: usize) {
-    let ls = LEN_SYM[len] as usize;
-    let (c, l) = FIXED[257 + ls];
-    let (l, ex) = (l as u32, LEN_EXTRA[ls] as u32);
-    let ds = dist_symbol(dist);
-    let dex = DIST_EXTRA[ds] as u32;
-    let drev = (ds as u32).reverse_bits() >> 27;
-    // at most 9 + 5 + 5 + 13 = 32 bits in one go
-    let v = c as u64 | ((len - LEN_BASE[ls] as usize) as u64) << l | (drev as u64) << (l + ex) | ((dist - DIST_BASE[ds] as usize) as u64) << (l + ex + 5);
-    let n = l + ex + 5 + dex;
-    w.bit |= v << w.bits;
-    w.bits += n;
-    if w.bits >= 32 {
-        w.out.extend_from_slice(&(w.bit as u32).to_le_bytes());
-        w.bit >>= 32;
-        w.bits -= 32;
+    #[inline]
+    fn literal(&mut self, b: u8) {
+        self.syms.push(b as u32);
+        self.lit_freq[b as usize] += 1;
     }
-}
 
-/// Stored blocks (3.2.4): the data as it is, 5 bytes more for every 65535.
-fn stored(data: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(data.len() + data.len() / 65535 * 5 + 5);
-    let mut chunks = data.chunks(65535).peekable();
-    if chunks.peek().is_none() {
-        out.extend_from_slice(&[1, 0, 0, 0xff, 0xff]);
+    #[inline]
+    fn matched(&mut self, len: usize, dist: usize) {
+        self.syms.push((dist as u32) << 9 | len as u32);
+        let ls = LEN_SYM[len] as usize;
+        let ds = dist_symbol(dist);
+        self.lit_freq[257 + ls] += 1;
+        self.dist_freq[ds] += 1;
+        self.extra += (LEN_EXTRA[ls] + DIST_EXTRA[ds]) as u64;
     }
-    while let Some(c) = chunks.next() {
-        out.push(chunks.peek().is_none() as u8);
-        out.extend_from_slice(&(c.len() as u16).to_le_bytes());
-        out.extend_from_slice(&(!(c.len() as u16)).to_le_bytes());
-        out.extend_from_slice(c);
-    }
-    out
-}
 
-/// Deflates `data` at a level 0 (stored), 1 (fastest) to 9 (smallest); 6 is what [`deflate`] uses.
-pub fn deflate_level(data: &[u8], level: u32) -> Vec<u8> {
-    if level == 0 {
-        return stored(data);
-    }
-    let p = params(level.min(9));
-    let n = data.len();
-    let mut w = Writer { out: Vec::with_capacity(n / 3 + 64), bit: 0, bits: 0 };
-    w.put(1, 1); // the last block
-    w.put(1, 2); // fixed codes
-    let mut f = Finder { d: data, head: vec![0; 1 << HASH_BITS], prev: vec![0; WINDOW] };
-    let mut i = 0;
-    // a match found at `i` while looking ahead from `i - 1`
-    let mut carried: Option<(usize, usize)> = None;
-    // literals in a row since the last match: after SKIP_AFTER the data looks incompressible and
-    // the finder looks at fewer places, as more of them go by (up to one in 33)
-    let mut miss = 0usize;
-    while i < n {
-        if miss >= SKIP_AFTER && carried.is_none() {
-            let run = ((miss - SKIP_AFTER) / 32 + 1).min(32).min(n - i);
-            for &b in &data[i..i + run] {
-                w.literal(b as u32);
+    /// Looks at the input in `d` (place `base` onwards) from `pos`: up to its end when `last`, else
+    /// up to `LOOK` before it (what follows a place must be there). Blocks are written to `w` as
+    /// they fill; when `last`, the last block too.
+    fn run(&mut self, d: &[u8], base: u64, last: bool, w: &mut Writer) {
+        let end = d.len();
+        let limit = if last { end } else { end.saturating_sub(LOOK) };
+        let mut i = (self.pos - base) as usize;
+        let mut bs = (self.block_start - base) as usize;
+        let lazy = self.p.lazy;
+        while i < limit {
+            if self.syms.len() >= SYM_MAX || i - bs >= RAW_MAX {
+                self.block(&d[bs..i], false, w);
+                bs = i;
             }
-            i += run;
-            miss += run;
-            continue;
+            if self.level == 0 {
+                i += (limit - i).min(RAW_MAX - (i - bs));
+                continue;
+            }
+            if self.miss >= self.p.skip && self.carried.is_none() && !self.probe {
+                // incompressible so far: literals without looking, then one place looked at (the
+                // next turn), one in 2, 3, ... up to 33 as the misses go on; a match ends it
+                let run = ((self.miss - self.p.skip) / 32 + 1).min(32).min(end - i);
+                for &b in &d[i..i + run] {
+                    self.literal(b);
+                }
+                i += run;
+                self.miss += run;
+                self.probe = true;
+                continue;
+            }
+            self.probe = false;
+            let at = base + i as u64;
+            let (len, dist) = match self.carried.take() {
+                Some(m) => m,
+                None => self.find(d, i, at, 0),
+            };
+            self.insert(d, i, at);
+            if len >= MIN_MATCH {
+                if lazy > 0 && len < lazy && i + 1 < end {
+                    let next = self.find(d, i + 1, at + 1, len);
+                    if next.0 > len {
+                        self.literal(d[i]);
+                        self.carried = Some(next);
+                        i += 1;
+                        continue;
+                    }
+                }
+                self.miss = 0;
+                self.matched(len, dist);
+                if len <= self.p.insert {
+                    for k in i + 1..i + len {
+                        self.insert(d, k, base + k as u64);
+                    }
+                }
+                i += len;
+            } else {
+                self.literal(d[i]);
+                self.miss += 1;
+                i += 1;
+            }
         }
-        let (len, dist) = match carried.take() {
-            Some(m) => m,
-            None => f.find(i, 0, &p),
-        };
-        f.insert(i);
-        if len >= MIN_MATCH {
-            if p.lazy > 0 && len < p.lazy && i + 1 < n {
-                let nxt = f.find(i + 1, len, &p);
-                if nxt.0 > len {
-                    w.literal(data[i] as u32);
-                    carried = Some(nxt);
-                    i += 1;
-                    continue;
-                }
-            }
-            miss = 0;
-            put_match(&mut w, len, dist);
-            if len <= p.insert {
-                for k in i + 1..i + len {
-                    f.insert(k);
-                }
-            }
-            i += len;
+        self.pos = base + i as u64;
+        self.block_start = base + bs as u64;
+        if last {
+            self.block(&d[bs..i], true, w);
+            self.block_start = self.pos;
+        }
+    }
+
+    /// Writes the block gathered so far (its input is `raw`) the smallest way, and starts a new one.
+    fn block(&mut self, raw: &[u8], last: bool, w: &mut Writer) {
+        if self.level == 0 {
+            stored_block(w, raw, last);
+            self.reset();
+            return;
+        }
+        let pieces = raw.len().div_ceil(65535).max(1) as u64;
+        let pad = ((8 - (w.bits + 3) % 8) % 8) as u64;
+        let stored_bits = 3 + pad + 32 + (pieces - 1) * 40 + 8 * raw.len() as u64;
+        self.lit_freq[256] += 1;
+        let s = &mut self.scratch;
+        // the fixed codes
+        let mut fixed_bits = 3 + self.extra;
+        for (f, c) in self.lit_freq.iter().zip(FIXED.iter()) {
+            fixed_bits += *f as u64 * c.1 as u64;
+        }
+        fixed_bits += self.dist_freq.iter().map(|&f| f as u64 * 5).sum::<u64>();
+        // codes of its own
+        code_lengths(&self.lit_freq, 15, &mut s.lit_len);
+        code_lengths(&self.dist_freq, 15, &mut s.dist_len);
+        let hlit = 257 + s.lit_len[257..].iter().rposition(|&l| l > 0).map_or(0, |k| k + 1);
+        let hdist = 1 + s.dist_len.iter().rposition(|&l| l > 0).unwrap_or(0);
+        s.all.clear();
+        s.all.extend_from_slice(&s.lit_len[..hlit]);
+        s.all.extend_from_slice(&s.dist_len[..hdist]);
+        run_lengths(&s.all, &mut s.runs);
+        let mut cl_freq = [0u32; 19];
+        for &(sym, _) in &s.runs {
+            cl_freq[sym as usize] += 1;
+        }
+        let mut cl_len = [0u8; 19];
+        code_lengths(&cl_freq, 7, &mut cl_len);
+        let hclen = 4.max(1 + CL_ORDER.iter().rposition(|&o| cl_len[o] > 0).unwrap_or(0));
+        let mut dyn_bits = 3 + 14 + 3 * hclen as u64 + self.extra;
+        for &(sym, _) in &s.runs {
+            dyn_bits += (cl_len[sym as usize] as u32 + cl_extra(sym)) as u64;
+        }
+        for (f, &l) in self.lit_freq.iter().zip(s.lit_len.iter()) {
+            dyn_bits += *f as u64 * l as u64;
+        }
+        for (f, &l) in self.dist_freq.iter().zip(s.dist_len.iter()) {
+            dyn_bits += *f as u64 * l as u64;
+        }
+
+        if stored_bits < fixed_bits.min(dyn_bits) {
+            stored_block(w, raw, last);
+        } else if fixed_bits <= dyn_bits {
+            w.put(last as u32, 1);
+            w.put(1, 2);
+            put_symbols(w, &self.syms, &FIXED[..286], &FIXED_DIST);
         } else {
-            w.literal(data[i] as u32);
-            miss += 1;
-            i += 1;
+            w.put(last as u32, 1);
+            w.put(2, 2);
+            w.put((hlit - 257) as u32, 5);
+            w.put((hdist - 1) as u32, 5);
+            w.put((hclen - 4) as u32, 4);
+            for &o in &CL_ORDER[..hclen] {
+                w.put(cl_len[o] as u32, 3);
+            }
+            let mut cl_code = [(0u16, 0u8); 19];
+            codes_of(&cl_len, &mut cl_code);
+            for &(sym, x) in &s.runs {
+                let (c, l) = cl_code[sym as usize];
+                w.put(c as u32 | (x as u32) << l, l as u32 + cl_extra(sym));
+            }
+            codes_of(&s.lit_len, &mut s.lit_code);
+            codes_of(&s.dist_len, &mut s.dist_code);
+            put_symbols(w, &self.syms, &s.lit_code, &s.dist_code);
+        }
+        self.reset();
+    }
+
+    fn reset(&mut self) {
+        self.syms.clear();
+        self.lit_freq = [0; 286];
+        self.dist_freq = [0; 30];
+        self.extra = 0;
+    }
+}
+
+/// A block's symbols and its end, in the codes given.
+fn put_symbols(w: &mut Writer, syms: &[u32], lit: &[(u16, u8)], dist: &[(u16, u8)]) {
+    for &s in syms {
+        if s < 256 {
+            let (c, l) = lit[s as usize];
+            w.put(c as u32, l as u32);
+        } else {
+            let len = (s & 511) as usize;
+            let d = (s >> 9) as usize;
+            let ls = LEN_SYM[len] as usize;
+            let (c, l) = lit[257 + ls];
+            w.put(c as u32 | ((len - LEN_BASE[ls] as usize) as u32) << l, l as u32 + LEN_EXTRA[ls] as u32);
+            let ds = dist_symbol(d);
+            let (c, l) = dist[ds];
+            w.put(c as u32 | ((d - DIST_BASE[ds] as usize) as u32) << l, l as u32 + DIST_EXTRA[ds] as u32);
         }
     }
-    w.literal(256);
-    let out = w.finish();
-    if n > 0 && out.len() > n + n / 65535 * 5 + 5 {
-        return stored(data);
+    let (c, l) = lit[256];
+    w.put(c as u32, l as u32);
+}
+
+/// Stored blocks (3.2.4) for `raw`, in pieces of 65535; only the last piece may be the last block.
+fn stored_block(w: &mut Writer, raw: &[u8], last: bool) {
+    let mut pieces = raw.chunks(65535).peekable();
+    if pieces.peek().is_none() {
+        w.put(last as u32, 1);
+        w.put(0, 2);
+        w.align();
+        w.out.extend_from_slice(&[0, 0, 0xff, 0xff]);
+        return;
     }
-    out
+    while let Some(c) = pieces.next() {
+        w.put((last && pieces.peek().is_none()) as u32, 1);
+        w.put(0, 2);
+        w.align();
+        w.out.extend_from_slice(&(c.len() as u16).to_le_bytes());
+        w.out.extend_from_slice(&(!(c.len() as u16)).to_le_bytes());
+        w.out.extend_from_slice(c);
+    }
+}
+
+/// Deflates `data` at a level 0 (stored), 1 (fastest) to 9 (smallest); 6 is what
+/// [`deflate`](crate::deflate) uses. Each block is written the smallest of stored, the fixed codes
+/// and codes of its own.
+pub fn deflate_level(data: &[u8], level: u32) -> Vec<u8> {
+    let mut core = Core::new(level, Some(data.len()));
+    let mut w = Writer { out: Vec::with_capacity(data.len() / 4 + 64), bit: 0, bits: 0 };
+    core.run(data, 0, true, &mut w);
+    w.finish()
+}
+
+/// The streaming buffer: what a block and the window keep behind the place looked at (a block may
+/// run a match past `RAW_MAX`), what must follow it, and room for new input.
+const CAP: usize = RAW_MAX + MAX_MATCH + 64 + LOOK + (1 << 18);
+
+/// DEFLATE in pieces: give the input with [`Deflater::write`] as it comes, then
+/// [`Deflater::finish`]; the compressed bytes are appended to `out` as they are ready. About
+/// 512 KiB of input is kept, and 256 KiB of tables, however long the stream. The bytes are those
+/// [`deflate_level`] gives for the whole input at once (for inputs of 32 KiB or more).
+pub struct Deflater {
+    core: Core,
+    buf: Vec<u8>,
+    base: u64,
+    w: Writer,
+}
+
+impl Deflater {
+    pub fn new(level: u32) -> Deflater {
+        Deflater { core: Core::new(level, None), buf: Vec::with_capacity(CAP), base: 0, w: Writer { out: Vec::new(), bit: 0, bits: 0 } }
+    }
+
+    /// Input bytes taken so far.
+    pub fn total_in(&self) -> u64 {
+        self.base + self.buf.len() as u64
+    }
+
+    /// Takes more input; appends to `out` what is ready.
+    pub fn write(&mut self, mut data: &[u8], out: &mut Vec<u8>) {
+        while !data.is_empty() {
+            if self.buf.len() == CAP {
+                self.core.run(&self.buf, self.base, false, &mut self.w);
+                // keep the window and the block being gathered; drop the rest
+                let at = (self.core.pos - self.base) as usize;
+                let from = at.saturating_sub(WINDOW).min((self.core.block_start - self.base) as usize);
+                self.buf.drain(..from);
+                self.base += from as u64;
+            }
+            let k = (CAP - self.buf.len()).min(data.len());
+            self.buf.extend_from_slice(&data[..k]);
+            data = &data[k..];
+        }
+        out.append(&mut self.w.out);
+    }
+
+    /// The end of the input: the rest, and the last block, appended to `out`.
+    pub fn finish(mut self, out: &mut Vec<u8>) {
+        self.core.run(&self.buf, self.base, true, &mut self.w);
+        out.extend_from_slice(&self.w.finish());
+    }
 }

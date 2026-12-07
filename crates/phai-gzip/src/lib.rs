@@ -1,21 +1,24 @@
-//! DEFLATE (RFC 1951) and gzip (RFC 1952), written from the RFCs: [`inflate`] reads every block
-//! type (stored, fixed and dynamic Huffman codes), [`deflate`] writes LZ77 matches with the fixed
-//! codes, [`gunzip`] / [`gzip`] add the gzip member around them (header, CRC-32, length). Updates
-//! (docs/update-format.md) are gzip files; PNG and apk use the same inflate later.
+//! DEFLATE (RFC 1951) and gzip (RFC 1952), written from the RFCs: [`inflate`] and
+//! [`InflateReader`] read every block type (stored, fixed and dynamic Huffman codes); [`deflate`],
+//! [`deflate_level`] and [`Deflater`] write LZ77 matches in blocks, each stored, with the fixed
+//! codes or with codes of its own, whichever is smallest; [`Crc32`] sums in pieces; [`gunzip`] /
+//! [`gzip`] add the gzip member around them (header, CRC-32, length). Updates
+//! (docs/update-format.md) are gzip files; PNG, ZIP (Phai Office) and apk use the same code.
 
 #![forbid(unsafe_code)]
 
 mod deflate;
 mod inflate;
 
-pub use deflate::deflate_level;
+pub use deflate::{deflate_level, Deflater};
 pub use inflate::{inflate, InflateReader};
 #[cfg(test)]
-use deflate::Writer;
+use deflate::{code_lengths, run_lengths, Writer};
 
-/// Deflates `data` at the default level (6): one block with the fixed codes (3.2.6), LZ77 matches
-/// found with a hash of three bytes and chains in a 32 KiB window, lazy matching; stored blocks
-/// when the data does not shrink. Memory is the window, not the input.
+/// Deflates `data` at the default level (6): LZ77 matches found with a hash of three bytes and
+/// chains in a 32 KiB window, lazy matching; blocks of up to 16384 symbols, each written with codes
+/// made for it (3.2.7), the fixed codes (3.2.6) or stored (3.2.4), whichever is smallest. Memory is
+/// the window and one block, not the input.
 pub fn deflate(data: &[u8]) -> Vec<u8> {
     deflate_level(data, 6)
 }
@@ -82,7 +85,37 @@ static CRC: [[u32; 256]; 8] = crc_tables();
 
 /// CRC-32 of ISO 3309 / ITU-T V.42, as gzip uses it (RFC 1952 8), eight bytes at a time.
 pub fn crc32(bytes: &[u8]) -> u32 {
-    let mut c = 0xFFFF_FFFFu32;
+    let mut c = Crc32::new();
+    c.update(bytes);
+    c.value()
+}
+
+/// [`crc32`] in pieces: `update` with each piece in turn, `value` at any point is the CRC-32 of
+/// everything so far.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Crc32(u32);
+
+impl Default for Crc32 {
+    fn default() -> Crc32 {
+        Crc32::new()
+    }
+}
+
+impl Crc32 {
+    pub fn new() -> Crc32 {
+        Crc32(0xFFFF_FFFF)
+    }
+
+    pub fn value(&self) -> u32 {
+        !self.0
+    }
+
+    pub fn update(&mut self, bytes: &[u8]) {
+        self.0 = crc_update(self.0, bytes);
+    }
+}
+
+fn crc_update(mut c: u32, bytes: &[u8]) -> u32 {
     let (chunks, rest) = bytes.as_chunks::<8>();
     for ch in chunks {
         let lo = u32::from_le_bytes([ch[0], ch[1], ch[2], ch[3]]) ^ c;
@@ -99,7 +132,7 @@ pub fn crc32(bytes: &[u8]) -> u32 {
     for &b in rest {
         c = CRC[0][((c ^ b as u32) & 0xff) as usize] ^ (c >> 8);
     }
-    !c
+    c
 }
 
 /// A gzip file (RFC 1952 2.3): one member, no name, the time 0 so the same data gives the same file.

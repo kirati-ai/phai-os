@@ -183,7 +183,9 @@ fn every_level_round_trips_at_every_size() {
                 let (back, used) = inflate(&z, usize::MAX).unwrap();
                 assert!(back == d, "{name} n={n} level={level}");
                 assert_eq!(used, z.len(), "the stream is used whole: {name} n={n} level={level}");
-                assert!(z.len() <= d.len() + 5 * (d.len() / 65535 + 1), "never more than stored: {name} n={n} level={level}: {} of {}", z.len(), d.len());
+                // each block is at most its stored size: 5 bytes for each piece of 65535, each block of at least
+                // 16384 symbols, and one byte to the next byte
+                assert!(z.len() <= stored_bound(d.len()), "never more than stored: {name} n={n} level={level}: {} of {}", z.len(), d.len());
             }
         }
     }
@@ -196,16 +198,26 @@ fn the_levels_are_ordered_and_text_shrinks() {
     assert!(sizes[1] < t.len() / 5, "{sizes:?}");
     assert!(sizes[9] <= sizes[1], "a higher level is not larger: {sizes:?}");
     assert_eq!(deflate(&t), deflate_level(&t, 6));
+    assert!(sizes[6] < sizes[1], "{sizes:?}");
     // incompressible data is stored, not grown by 12 per cent
     let r = &samples(200_000)[1].1;
-    assert!(deflate(r).len() <= r.len() + 20);
+    assert!(deflate(r).len() <= stored_bound(r.len()), "{}", deflate(r).len());
+}
+
+/// The most a stream of `n` bytes may take: each block at most its stored size (5 bytes for each
+/// piece of 65535, each block at least 16384 symbols, so bytes), and the last byte.
+fn stored_bound(n: usize) -> usize {
+    n + 5 * (n / 65535 + n / 16384 + 2) + 1
 }
 
 #[test]
 fn block_kinds_are_what_they_say() {
     let kind = |z: &[u8]| (z[0] >> 1) & 3;
     assert_eq!(kind(&deflate_level(&text(), 0)), 0, "stored");
-    assert_eq!(kind(&deflate_level(&text(), 6)), 1, "fixed");
+    assert_eq!(kind(&deflate_level(b"abc", 6)), 1, "fixed: a few symbols");
+    assert_eq!(kind(&deflate_level(b"", 6)), 1, "fixed: nothing, the end only");
+    assert_eq!(kind(&deflate_level(&text(), 6)), 2, "dynamic: text");
+    assert_eq!(kind(&deflate_level(&random(), 6)), 0, "stored: random");
     assert_eq!(kind(&testdata("text-9.gz")[10..]), 2, "dynamic");
 }
 
@@ -369,4 +381,215 @@ fn the_crc_is_the_bitwise_one() {
             assert_eq!(crc32(&d[start..end]), slow(&d[start..end]), "{start}..{end}");
         }
     }
+}
+
+// ---- the compressor's blocks: code lengths, their run lengths, streaming ----
+
+/// The total length of an unlimited Huffman code for these counts: the sum of every merge.
+fn huffman_total(freq: &[u32]) -> u64 {
+    use std::cmp::Reverse;
+    let mut heap: std::collections::BinaryHeap<Reverse<u64>> = freq.iter().filter(|&&f| f > 0).map(|&f| Reverse(f as u64)).collect();
+    let mut total = 0;
+    while heap.len() > 1 {
+        let (Reverse(a), Reverse(b)) = (heap.pop().unwrap(), heap.pop().unwrap());
+        total += a + b;
+        heap.push(Reverse(a + b));
+    }
+    total
+}
+
+/// Kraft's sum times 2^15: 2^15 when the code is complete.
+fn kraft(lens: &[u8]) -> u64 {
+    lens.iter().filter(|&&l| l > 0).map(|&l| 1u64 << (15 - l)).sum()
+}
+
+#[test]
+fn code_lengths_are_limited_complete_and_as_short_as_huffman_when_the_limit_allows() {
+    let mut r = lcg(11);
+    for case in 0..3000 {
+        let n = [2, 3, 19, 30, 286][case % 5];
+        let freq: Vec<u32> = (0..n)
+            .map(|_| match r() % 4 {
+                0 => 0,
+                1 => 1 + (r() % 3) as u32,
+                2 => 1 + (r() % 1000) as u32,
+                _ => 1 + (r() % 100_000) as u32,
+            })
+            .collect();
+        for limit in [7u32, 15] {
+            let mut lens = vec![0u8; n];
+            if (limit == 7 && n > 128) || n < 2 {
+                continue;
+            }
+            code_lengths(&freq, limit, &mut lens);
+            let used = freq.iter().filter(|&&f| f > 0).count();
+            assert!(lens.iter().all(|&l| l as u32 <= limit), "{freq:?} {lens:?}");
+            assert_eq!(kraft(&lens), 1 << 15, "complete: {freq:?} {lens:?}");
+            if used >= 2 {
+                for (f, l) in freq.iter().zip(&lens) {
+                    assert_eq!(*f > 0, *l > 0, "a length for each symbol counted, and only for those");
+                }
+                let total: u64 = freq.iter().zip(&lens).map(|(&f, &l)| f as u64 * l as u64).sum();
+                let huff = huffman_total(&freq);
+                let deepest = *lens.iter().max().unwrap() as u32;
+                assert!(total >= huff, "never shorter than Huffman");
+                if deepest < limit {
+                    assert_eq!(total, huff, "the limit not reached: as short as Huffman: {freq:?}");
+                }
+            } else {
+                assert_eq!(lens.iter().filter(|&&l| l == 1).count(), 2, "one symbol: two codes of 1 bit");
+            }
+        }
+    }
+    // counts that grow like Fibonacci's numbers make a Huffman code 29 deep: limited to 15 / 7
+    let mut fib = vec![1u32, 1];
+    while fib.len() < 30 {
+        let k = fib.len();
+        fib.push(fib[k - 1] + fib[k - 2]);
+    }
+    for limit in [15, 7] {
+        let mut lens = vec![0u8; 30];
+        code_lengths(&fib, limit, &mut lens);
+        assert_eq!(*lens.iter().max().unwrap() as u32, limit);
+        assert_eq!(kraft(&lens), 1 << 15);
+        // longer codes for rarer symbols
+        assert!(lens.windows(2).all(|w| w[0] >= w[1]), "{lens:?}");
+    }
+    // nothing counted: two codes of 1 bit (a complete code to write)
+    let mut lens = [0u8; 30];
+    code_lengths(&[0; 30], 15, &mut lens);
+    assert_eq!(&lens[..3], &[1, 1, 0]);
+}
+
+#[test]
+fn run_lengths_give_the_lengths_back() {
+    let mut r = lcg(12);
+    let mut out = Vec::new();
+    for case in 0..5000 {
+        let n = 1 + (r() % 320) as usize;
+        let mut lens = Vec::with_capacity(n);
+        while lens.len() < n {
+            let v = if r().is_multiple_of(3) { 0 } else { (r() % 16) as u8 };
+            let run = [1, 2, 3, 4, 6, 7, 10, 11, 12, 138, 139, 150, 300][(r() % 13) as usize];
+            lens.extend(std::iter::repeat_n(v, run.min(n - lens.len())));
+        }
+        if case == 0 {
+            lens = vec![0; 316];
+        }
+        run_lengths(&lens, &mut out);
+        let mut back: Vec<u8> = Vec::new();
+        for &(sym, x) in &out {
+            match sym {
+                0..=15 => back.push(sym),
+                16 => {
+                    assert!((0..4).contains(&x));
+                    let v = *back.last().expect("16 never comes first");
+                    back.extend(std::iter::repeat_n(v, 3 + x as usize));
+                }
+                17 => {
+                    assert!(x < 8);
+                    back.extend(std::iter::repeat_n(0, 3 + x as usize));
+                }
+                18 => {
+                    assert!(x < 128);
+                    back.extend(std::iter::repeat_n(0, 11 + x as usize));
+                }
+                _ => panic!("symbol {sym}"),
+            }
+        }
+        assert_eq!(back, lens);
+    }
+}
+
+/// Inputs of 32 KiB or more, of every kind, several blocks long.
+fn long_inputs() -> Vec<(&'static str, Vec<u8>)> {
+    let mut v = samples(700_000);
+    let mut r = lcg(13);
+    // a little of everything: text, runs, random, a long period, Thai
+    let mut mix = Vec::new();
+    while mix.len() < 1_500_000 {
+        match r() % 5 {
+            0 => mix.extend((0..r() % 30_000).map(|_| r() as u8)),
+            1 => mix.extend(std::iter::repeat_n(r() as u8, (r() % 70_000) as usize)),
+            2 => mix.extend(text().iter().take((r() % 60_000) as usize)),
+            3 => mix.extend((0..r() % 90_000).map(|i| (i % 1531) as u8)),
+            _ => mix.extend("ไผ่ไทย ภาษาไทย อัปเดต ".repeat((r() % 900) as usize).bytes()),
+        }
+    }
+    v.push(("everything", mix));
+    v.push(("just over the window", text().into_iter().cycle().take(32_768).collect()));
+    v
+}
+
+#[test]
+fn the_stream_gives_the_bytes_of_the_whole_in_any_pieces() {
+    let mut r = lcg(14);
+    for (name, d) in long_inputs() {
+        for level in [0, 1, 4, 6, 9] {
+            let whole = deflate_level(&d, level);
+            assert!(inflate(&whole, usize::MAX).unwrap().0 == d, "{name} level {level}");
+            for step in [1usize, 7, 4096, 65_539, 1 << 20, 0] {
+                if step == 1 && (level > 1 || d.len() > 800_000) {
+                    continue;
+                }
+                let mut z = Vec::new();
+                let mut s = Deflater::new(level);
+                let mut at = 0;
+                while at < d.len() {
+                    // 0: pieces of every size
+                    let k = if step == 0 { 1 + (r() % 200_000) as usize } else { step }.min(d.len() - at);
+                    s.write(&d[at..at + k], &mut z);
+                    at += k;
+                }
+                assert_eq!(s.total_in(), d.len() as u64);
+                s.finish(&mut z);
+                assert!(z == whole, "{name} level {level} in pieces of {step}: {} and {} bytes", z.len(), whole.len());
+            }
+        }
+    }
+    // a stream of nothing, and of a little
+    for d in [&b""[..], b"x", b"abcabcabcabc"] {
+        let mut z = Vec::new();
+        let mut s = Deflater::new(6);
+        s.write(d, &mut z);
+        s.finish(&mut z);
+        assert_eq!(inflate(&z, 100).unwrap().0, d);
+    }
+}
+
+#[test]
+fn every_kind_of_block_round_trips_through_both_readers() {
+    for (name, d) in long_inputs() {
+        for level in 0..=9 {
+            let z = deflate_level(&d, level);
+            let kinds = block_kinds(&z, d.len());
+            assert!(drain(InflateReader::new(&z[..]), 65_536).unwrap() == d, "{name} level {level}");
+            assert!(z.len() <= stored_bound(d.len()), "{name} level {level}");
+            if name == "everything" && level > 0 {
+                assert!(kinds[0] > 0 && kinds[2] > 0, "{name} level {level}: stored and dynamic blocks: {kinds:?}");
+            }
+        }
+    }
+}
+
+/// How many blocks of each kind (stored, fixed, dynamic) a stream has, as the reader saw them.
+fn block_kinds(z: &[u8], n: usize) -> [usize; 3] {
+    let mut r = InflateReader::new(z);
+    assert_eq!(drain(&mut r, 1 << 16).unwrap().len(), n);
+    r.kinds
+}
+
+#[test]
+fn the_crc_in_pieces_is_the_crc_of_the_whole() {
+    let d = &samples(100_000)[4].1;
+    let mut c = Crc32::new();
+    let mut at = 0;
+    let mut r = lcg(15);
+    while at < d.len() {
+        let k = ((r() % 5000) as usize).min(d.len() - at);
+        c.update(&d[at..at + k]);
+        at += k;
+    }
+    assert_eq!(c.value(), crc32(d));
+    assert_eq!(Crc32::new().value(), 0);
 }

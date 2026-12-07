@@ -196,6 +196,9 @@ pub struct InflateReader<R> {
     lit: Box<Table>,
     dist: Box<Table>,
     failed: Option<Error>,
+    /// Blocks seen of each kind (stored, fixed, dynamic), for the tests.
+    #[cfg(test)]
+    pub(crate) kinds: [usize; 3],
 }
 
 fn io_error(e: Error) -> io::Error {
@@ -222,6 +225,8 @@ impl<R: Read> InflateReader<R> {
             lit: Table::new(),
             dist: Table::new(),
             failed: None,
+            #[cfg(test)]
+            kinds: [0; 3],
         }
     }
 
@@ -275,7 +280,12 @@ impl<R: Read> InflateReader<R> {
 
     fn header(&mut self) -> Result<(), Error> {
         self.last = self.inp.get(1)? == 1;
-        match self.inp.get(2)? {
+        let kind = self.inp.get(2)?;
+        #[cfg(test)]
+        if kind < 3 {
+            self.kinds[kind as usize] += 1;
+        }
+        match kind {
             0 => {
                 let drop = self.inp.nbits % 8;
                 self.inp.consume(drop)?;
