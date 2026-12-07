@@ -129,6 +129,8 @@ pub struct Files {
     undoing: bool,
     /// When the Server's shares file was last seen (it is watched).
     shares_time: Option<SystemTime>,
+    /// Whose this window is (for the office's shares).
+    login: String,
     /// ตัวเลือก (settings.rs) and when their file was read.
     settings: Settings,
     settings_time: Option<SystemTime>,
@@ -202,6 +204,7 @@ impl Files {
             settings: Settings::default(),
             settings_time: None,
             shares_time: None,
+            login: fsys::login_name(),
             made_at: phai_app::scale(),
             place_icons: HashMap::new(),
         };
@@ -478,9 +481,22 @@ impl Files {
                 }
             }
         }
+        let mounts = std::fs::read_to_string("/proc/mounts").unwrap_or_default();
+        // the office's shares, mounted by phaid at sign-in (docs/link.md, ฉ3): the Server's folders
+        // as this person may use them
+        let login = fsys::login_name();
+        let office = fsys::office_shares(&mounts, &login, &std::fs::read_to_string(format!("{}/{login}.shares", fsys::OFFICE_TOP)).unwrap_or_default());
+        if !office.is_empty() {
+            rows.push(Row::heading("ออฟฟิศ"));
+            side.push(Side::Heading);
+            for p in office {
+                let pic = self.icon(p.icon, px);
+                rows.push(Row { picture: Some(pic), ..Row::new(p.path.to_string_lossy(), p.words) });
+                side.push(Side::Go(Loc::Dir(p.path)));
+            }
+        }
         rows.push(Row::heading("เครื่องนี้"));
         side.push(Side::Heading);
-        let mounts = std::fs::read_to_string("/proc/mounts").unwrap_or_default();
         for d in fsys::drives(&mounts) {
             let mut r = Row { picture: Some(self.icon(if d.removable { "place-usb" } else { "place-disk" }, px)), ..Row::new(d.path.to_string_lossy(), &d.words) };
             if let Some((all, free)) = fsys::space(&d.path).filter(|s| s.0 > 0) {
@@ -1359,7 +1375,9 @@ impl Files {
             }
         }
         // the Server's shares changed (แชร์โฟลเดอร์นี้, after the owner's password): the side again
-        let shares_time = std::fs::metadata(fsys::SHARES_FILE).and_then(|m| m.modified()).ok();
+        // (and the office's shares came or went: signed in, out, or the Server's list changed)
+        let office = format!("{}/{}.shares", fsys::OFFICE_TOP, self.login);
+        let shares_time = [fsys::SHARES_FILE, office.as_str()].iter().filter_map(|f| std::fs::metadata(f).and_then(|m| m.modified()).ok()).max();
         if self.watch.1.elapsed().as_millis() < 20 && shares_time != self.shares_time {
             self.shares_time = shares_time;
             self.side_rows();
@@ -1399,10 +1417,32 @@ fn set(live: &mut Live, id: &str, on: bool) {
 }
 
 /// The parts of a path as people read them, each with where it goes: under the home, from its
-/// name; on a USB stick, from its name; else from ดิสก์ระบบ.
+/// name; in the office's shares, from ออฟฟิศ and the share's shown name; on a USB stick, from its
+/// name; else from ดิสก์ระบบ.
 pub fn crumbs(home: &Path, p: &Path) -> Vec<(String, PathBuf)> {
+    let shown = |login: &str| -> Vec<(String, String)> {
+        std::fs::read_to_string(format!("{}/{login}.shares", fsys::OFFICE_TOP)).unwrap_or_default().lines().filter_map(|l| l.split_once('\t')).map(|(n, d)| (n.to_string(), d.trim().to_string())).collect()
+    };
+    crumbs_with(home, p, &shown)
+}
+
+/// [`crumbs`], with the office's shown names given by `shown(login)` (`name`, `shown name`).
+pub fn crumbs_with(home: &Path, p: &Path, shown: &dyn Fn(&str) -> Vec<(String, String)>) -> Vec<(String, PathBuf)> {
     let name = |q: &Path| q.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let (mut out, base) = if let Ok(rest) = p.strip_prefix(home) {
+    let office = Path::new(fsys::OFFICE_TOP);
+    let (mut out, base) = if let Some(login) = p.strip_prefix(office).ok().and_then(|r| r.components().next()).map(|c| c.as_os_str().to_string_lossy().into_owned()) {
+        // /run/phai-office/LOGIN/SHARE/...: ออฟฟิศ, then the share as the Server names it
+        let top = office.join(&login);
+        let parts: Vec<_> = p.strip_prefix(&top).unwrap_or(Path::new("")).components().collect();
+        let mut out = vec![("ออฟฟิศ".to_string(), top.clone())];
+        if let Some(first) = parts.first() {
+            let n = first.as_os_str().to_string_lossy().into_owned();
+            let words = shown(&login).into_iter().find(|(k, d)| *k == n && !d.is_empty()).map(|(_, d)| d).unwrap_or_else(|| n.clone());
+            out.push((words, top.join(&n)));
+        }
+        let rest: PathBuf = parts.iter().skip(1).collect();
+        (out, rest)
+    } else if let Ok(rest) = p.strip_prefix(home) {
         (vec![(name(home), home.to_path_buf())], rest.to_path_buf())
     } else if let Some(m) = ["/media", "/run/media", "/mnt"].iter().find(|m| p.starts_with(m)) {
         // /media/PERSON/LABEL: the stick's name first
@@ -1959,6 +1999,15 @@ mod tests {
         let c = crumbs(home, Path::new("/etc/apk"));
         assert_eq!(c.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), vec!["ดิสก์ระบบ", "etc", "apk"]);
         assert_eq!(c[0].1, PathBuf::from("/"));
+        // the office's shares: ออฟฟิศ, the share's shown name, then its folders
+        let shown = |l: &str| if l == "somchai" { vec![("docs".to_string(), "เอกสารของออฟฟิศ".to_string())] } else { vec![] };
+        let c = crumbs_with(home, Path::new("/run/phai-office/somchai/docs/ปี 2569/งาน"), &shown);
+        assert_eq!(c.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), vec!["ออฟฟิศ", "เอกสารของออฟฟิศ", "ปี 2569", "งาน"]);
+        assert_eq!(c[1].1, Path::new("/run/phai-office/somchai").join("docs"));
+        let c = crumbs_with(home, Path::new("/run/phai-office/somchai/sales"), &shown);
+        assert_eq!(c.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), vec!["ออฟฟิศ", "sales"], "no shown name: its own");
+        let c = crumbs_with(home, Path::new("/run/phai-office/somchai"), &shown);
+        assert_eq!(c.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), vec!["ออฟฟิศ"]);
     }
 
     /// The window as a person uses it: a folder read, a view chosen, a folder made and named, the

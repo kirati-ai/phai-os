@@ -51,6 +51,8 @@ pub struct Relay {
     pub token: Arc<Mutex<String>>,
     link: Option<(Link<TcpStream>, Instant)>,
     shares: Vec<String>,
+    /// Whose the list of shares is (`LOGIN.shares`, for ไฟล์); None: not written (tests).
+    owner: Option<(u32, u32)>,
     away_until: Option<Instant>,
     since: i64,
     rng: Rng,
@@ -67,7 +69,18 @@ fn again_is_safe(op: &Op) -> bool {
 
 impl Relay {
     pub fn new(login: &str, token: Arc<Mutex<String>>, rng: Rng) -> Relay {
-        Relay { login: login.into(), token, link: None, shares: vec![], away_until: None, since: crate::link::now() as i64, rng }
+        Relay { login: login.into(), token, link: None, shares: vec![], owner: None, away_until: None, since: crate::link::now() as i64, rng }
+    }
+
+    /// The shares are written for ไฟล์ to show, as the person's (uid, gid).
+    pub fn written_for(mut self, uid: u32, gid: u32) -> Relay {
+        self.owner = Some((uid, gid));
+        self
+    }
+
+    /// A session opened now (to learn the shares), if the Server answers.
+    pub fn open_now(&mut self) {
+        let _ = self.open();
     }
 
     /// A file session with the Server, opened if there is none.
@@ -96,7 +109,26 @@ impl Relay {
                 eprintln!("phaid: {}'s shares: the Server refused the session ({why}); signing in again gives a new token", self.login);
                 return Err(EACCES);
             }
-            self.shares = v.get("shares").and_then(Value::as_array).map(|a| a.iter().filter_map(|s| s.get("name").and_then(Value::as_str)).filter(|n| files::parts(n).is_some_and(|p| p.len() == 1)).map(String::from).collect()).unwrap_or_default();
+            let listed: Vec<(String, String)> = v
+                .get("shares")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|s| {
+                            let n = s.get("name").and_then(Value::as_str)?;
+                            let d = s.get("display").and_then(Value::as_str).unwrap_or(n);
+                            Some((n.to_string(), d.to_string()))
+                        })
+                        .filter(|(n, _)| files::parts(n).is_some_and(|p| p.len() == 1))
+                        .take(4096)
+                        .collect()
+                })
+                .unwrap_or_default();
+            self.shares = listed.iter().map(|s| s.0.clone()).collect();
+            #[cfg(target_os = "linux")]
+            if let Some((uid, gid)) = self.owner {
+                mounts::write_shares(&self.login, uid, gid, &listed);
+            }
             let _ = sock.set_read_timeout(Some(Duration::from_secs(ASK_SECONDS)));
             let _ = sock.set_write_timeout(Some(Duration::from_secs(ASK_SECONDS)));
             self.away_until = None;
@@ -228,6 +260,12 @@ impl PathFs for Relay {
     }
 }
 
+/// The shares' file: `name<TAB>shown name` a line (tabs and line ends in a name made spaces).
+fn shares_text(shares: &[(String, String)]) -> String {
+    let clean = |s: &str| s.replace(['\t', '\n', '\r'], " ");
+    shares.iter().map(|(n, d)| format!("{}\t{}\n", clean(n), clean(d))).collect()
+}
+
 /// Where `login`'s shares are mounted.
 pub fn target(login: &str) -> String {
     format!("{TOP}/{login}")
@@ -249,6 +287,27 @@ mod mounts {
     use super::*;
     use std::collections::HashMap;
     use std::os::unix::fs::{chown, DirBuilderExt, OpenOptionsExt, PermissionsExt};
+
+    /// `TOP/LOGIN.shares`, the person's own (0600): `name<TAB>shown name` a line, for ไฟล์'s side
+    /// pane, which reads it rather than asking the Server (a Server away never holds ไฟล์ up).
+    pub fn write_shares(login: &str, uid: u32, gid: u32, shares: &[(String, String)]) {
+        let path = format!("{TOP}/{login}.shares");
+        let text = shares_text(shares);
+        if std::fs::read_to_string(&path).is_ok_and(|t| t == text) {
+            return;
+        }
+        let tmp = format!("{path}.new");
+        let wrote = (|| -> std::io::Result<()> {
+            use std::io::Write;
+            let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
+            f.write_all(text.as_bytes())?;
+            chown(&tmp, Some(uid), Some(gid))?;
+            std::fs::rename(&tmp, &path)
+        })();
+        if let Err(e) = wrote {
+            eprintln!("phaid: {path}: {e}");
+        }
+    }
 
     /// login -> its token, shared with the mount's relay
     static MOUNTS: Mutex<Option<HashMap<String, Arc<Mutex<String>>>>> = Mutex::new(None);
@@ -313,7 +372,9 @@ mod mounts {
         let login = login.to_string();
         eprintln!("phaid: {login}'s shares mounted at {target}");
         std::thread::spawn(move || {
-            let relay = Relay::new(&login, shared.clone(), crate::link::urandom);
+            let mut relay = Relay::new(&login, shared.clone(), crate::link::urandom).written_for(uid, gid);
+            // the shares learnt at once, so ไฟล์ can show them before anything is opened
+            relay.open_now();
             let mut server = phai_fuse::Server::new(relay, uid, gid, files::MAX_DATA as u32);
             if let Err(e) = phai_fuse::dev::serve(&dev, &mut server) {
                 eprintln!("phaid: {login}'s shares: {e}");
@@ -340,6 +401,7 @@ mod mounts {
             eprintln!("phaid: {login}'s shares unmounted");
         }
         let _ = std::fs::remove_dir(&target);
+        let _ = std::fs::remove_file(format!("{target}.shares"));
         let file = format!("{TOKENS}/{login}");
         let kept = std::fs::read_to_string(&file).ok().and_then(|t| parse_token(&t)).map(|t| t.2);
         let _ = std::fs::remove_file(&file);
@@ -425,6 +487,7 @@ mod tests {
         assert_eq!(parse_token(&format!("1 2 {t} more")), None);
         assert_eq!(parse_token("1 2 ../../etc"), None, "only hex");
         assert_eq!(target("somchai"), "/run/phai-office/somchai");
+        assert_eq!(shares_text(&[("docs".into(), "เอกสาร".into()), ("a".into(), "x\ty\nz".into())]), "docs\tเอกสาร\na\tx y z\n");
         assert!(at_top("") && at_top("งาน") && !at_top("งาน/a.txt"));
         assert!(again_is_safe(&Op::Read { path: "a/b".into(), at: 0, len: 1 }) && !again_is_safe(&Op::Rename { from: "a/b".into(), to: "a/c".into() }));
     }

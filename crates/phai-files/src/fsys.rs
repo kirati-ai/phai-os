@@ -421,6 +421,45 @@ pub fn space(_dir: &Path) -> Option<(u64, u64)> {
     None
 }
 
+/// Where phaid mounts an office person's shares (docs/link.md: /run/phai-office/LOGIN/SHARE).
+pub const OFFICE_TOP: &str = "/run/phai-office";
+
+/// The office's shares mounted for `login`, from /proc/mounts' words and `LOGIN.shares`'
+/// (`name<TAB>shown name` a line, written by phaid as the person's): none unless that mount is
+/// there. Read from files only, never from the share itself, so a Server away holds nothing up.
+pub fn office_shares(mounts: &str, login: &str, shares: &str) -> Vec<Place> {
+    let at = format!("{OFFICE_TOP}/{login}");
+    let mounted = mounts.lines().any(|l| {
+        let f: Vec<&str> = l.split_whitespace().collect();
+        f.len() >= 3 && f[1] == at && f[2] == "fuse.phai"
+    });
+    if login.is_empty() || login.contains('/') || !mounted {
+        return vec![];
+    }
+    shares
+        .lines()
+        .filter_map(|l| {
+            let (n, d) = l.split_once('\t')?;
+            let ok = !n.is_empty() && n != "." && n != ".." && !n.contains('/');
+            ok.then(|| Place { words: if d.trim().is_empty() { n } else { d.trim() }.to_string(), path: PathBuf::from(format!("{at}/{n}")), icon: "folder-plain" })
+        })
+        .take(256)
+        .collect()
+}
+
+/// This program's person's login, from /etc/passwd by the uid it runs as.
+pub fn login_name() -> String {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let Ok(uid) = fs::metadata("/proc/self").map(|m| m.uid()) else { return String::new() };
+        let passwd = fs::read_to_string("/etc/passwd").unwrap_or_default();
+        passwd.lines().find(|l| l.split(':').nth(2) == Some(uid.to_string().as_str())).and_then(|l| l.split(':').next()).unwrap_or("").to_string()
+    }
+    #[cfg(not(unix))]
+    String::new()
+}
+
 /// The Server's shared folders, a path a line (written as root, after the owner's password, by
 /// `phai-files --share`; the file sharing service serves them).
 pub const SHARES_FILE: &str = "/etc/phai/shares";
@@ -1066,6 +1105,20 @@ mod tests {
         assert!(check_name(&"ก".repeat(90)).is_err(), "270 bytes: too long for ext4");
         assert!(check_name("งานประชุม 7 ธ.ค.").is_ok());
         fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn office_shares_from_files() {
+        let mounts = "phai-office /run/phai-office/somchai fuse.phai rw,nosuid,nodev 0 0\n/dev/sda1 / ext4 rw 0 0\n";
+        let shares = "docs\tเอกสาร\nbare\t\n../x\tไม่\na/b\tไม่\n\nno-tab\n";
+        let p = office_shares(mounts, "somchai", shares);
+        let got: Vec<(&str, &str)> = p.iter().map(|p| (p.words.as_str(), p.path.to_str().unwrap())).collect();
+        assert_eq!(got, [("เอกสาร", "/run/phai-office/somchai/docs"), ("bare", "/run/phai-office/somchai/bare")]);
+        assert!(office_shares(mounts, "somying", shares).is_empty(), "not mounted for them");
+        assert!(office_shares("x /run/phai-office/somchai tmpfs rw 0 0\n", "somchai", shares).is_empty(), "not Phai's mount");
+        assert!(office_shares(mounts, "", shares).is_empty());
+        let many: String = (0..1000).map(|i| format!("s{i}\tแชร์ {i}\n")).collect();
+        assert_eq!(office_shares(mounts, "somchai", &many).len(), 256);
     }
 
     #[test]
