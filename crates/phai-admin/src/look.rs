@@ -48,13 +48,13 @@ h1{font-size:1.45em;font-weight:650;color:var(--ink);text-shadow:0 0 18px rgba(4
 .ok .i,.good .i{filter:drop-shadow(0 0 10px rgba(43,255,138,.8))}
 .warn{color:#ffc65c;text-shadow:0 0 20px rgba(255,180,60,.6)}
 .why{color:#ffc65c;font-weight:600;margin:0}
-table{width:100%;border-collapse:separate;border-spacing:0;border-radius:28px;overflow:hidden;margin:1em 0}
+table{width:100%;border-collapse:separate;border-spacing:0;border-radius:12px;overflow:hidden;margin:1em 0}
 th,td{text-align:left;padding:.62em .95em;border-bottom:1px solid var(--line);vertical-align:top}
 tr:last-child th,tr:last-child td{border-bottom:0}
 th{color:var(--dim);font-weight:500;width:42%}
 th .i{color:var(--g);filter:drop-shadow(0 0 6px rgba(43,255,138,.6))}
-.qr{display:flex;gap:1em;align-items:center;border-radius:28px;padding:14px}
-.qr img{flex:none;background:#fff;padding:8px;border-radius:18px;box-shadow:0 0 24px rgba(43,255,138,.35)}
+.qr{display:flex;gap:1em;align-items:center;border-radius:12px;padding:14px}
+.qr img{flex:none;background:#fff;padding:8px;border-radius:8px;box-shadow:0 0 24px rgba(43,255,138,.35)}
 .qr p{min-width:0;margin:0;overflow-wrap:anywhere}
 th{white-space:nowrap}
 @media (max-width:480px){.qr img{width:118px;height:118px}th,td{padding:.55em .75em}body{font-size:17px}}
@@ -62,9 +62,9 @@ th{white-space:nowrap}
 .bad{color:#ff8a8a;font-weight:600;text-shadow:0 0 16px rgba(255,80,80,.45)}
 .good{color:#3dff97;font-weight:600;text-shadow:0 0 16px rgba(43,255,138,.55)}
 form{margin:1em 0}label{display:block;margin:.7em 0}
-.panel{border-radius:28px;padding:.75em 1.15em;margin:1em 0}.label{color:var(--dim);font-size:.85em;margin-bottom:.15em}
+.panel{border-radius:12px;padding:.75em 1.15em;margin:1em 0}.label{color:var(--dim);font-size:.85em;margin-bottom:.15em}
 .pick{padding:.35em 0}input[type=radio],input[type=checkbox]{accent-color:var(--g);transform:scale(1.25);margin-right:.4em}
-input[name=pin],input[name=hostname]{font:inherit;font-size:1.4em;padding:.4em .8em;width:100%;max-width:12em;border-radius:20px;color:var(--ink);letter-spacing:.15em;outline:none}
+input[name=pin],input[name=hostname]{font:inherit;font-size:1.4em;padding:.4em .8em;width:100%;max-width:12em;border-radius:10px;color:var(--ink);letter-spacing:.15em;outline:none}
 input[name=pin]:focus,input[name=hostname]:focus{border-color:rgba(43,255,138,.6);box-shadow:inset 0 1.5px 0 rgba(255,255,255,.4),0 0 0 3px rgba(43,255,138,.28),0 0 24px rgba(43,255,138,.45)}
 main button{font:inherit;font-size:1em;font-weight:500;padding:.42em 1.5em;margin:.4em .4em .4em 0;border-radius:999px;cursor:pointer;color:var(--ink);
 background:linear-gradient(180deg,rgba(16,185,129,.50),rgba(16,185,129,.38));
@@ -78,10 +78,10 @@ main button.flat{background:none;box-shadow:none;border-color:rgba(255,255,255,.
 main button.flat:hover{background:rgba(255,255,255,.08)}
 main button.tiny{padding:.1em .35em;margin:0 .5em 0 .1em;border:none}main button.tiny .i{margin:0}
 main button,td.one{white-space:nowrap}td.acts{white-space:nowrap;text-align:right}
-@media (max-width:640px){table.cards,table.cards tbody,table.cards tr,table.cards td{display:block;width:auto}table.cards tr:first-child{display:none}
+@media (max-width:640px){nav{width:max-content}nav a{flex:0 1 auto;min-width:0;padding:6px 5px 5px;white-space:normal;text-align:center;line-height:1.15;font-size:.66em}table.cards,table.cards tbody,table.cards tr,table.cards td{display:block;width:auto}table.cards tr:first-child{display:none}
 table.cards tr{padding:.5em 0;border-bottom:1px solid var(--line)}table.cards td{border:none;padding:.15em .8em}td.acts{text-align:left;white-space:normal}}
 form.inline{display:inline;margin:0}form.row{display:flex;flex-wrap:wrap;gap:.4em;align-items:center}
-main input:not([type=hidden]):not([type=radio]):not([type=checkbox]):not([name=pin]):not([name=hostname]),main select{font:inherit;padding:.35em .8em;border-radius:14px;color:var(--ink);
+main input:not([type=hidden]):not([type=radio]):not([type=checkbox]):not([name=pin]):not([name=hostname]),main select{font:inherit;padding:.35em .8em;border-radius:8px;color:var(--ink);
 background:rgba(0,0,0,.28);border:1px solid rgba(255,255,255,.16);outline:none;min-width:0;max-width:100%}
 main select option{background:#062b19;color:var(--ink)}
 main input:focus,main select:focus{border-color:rgba(43,255,138,.6)}
