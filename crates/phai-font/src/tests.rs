@@ -205,3 +205,24 @@ fn layout_places_a_line() {
     }
 }
 
+
+/// A collection of one font made from Noto Sans Thai (a `ttcf` header before it, its tables'
+/// offsets moved by the header's 16 bytes): font 0 reads as the file alone, font 1 is not there.
+#[test]
+fn a_font_of_a_collection() {
+    let one = noto().data().to_vec();
+    let mut ttc = b"ttcf".to_vec();
+    ttc.extend_from_slice(&[0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 16]);
+    ttc.extend_from_slice(&one);
+    let n = u16::from_be_bytes([one[4], one[5]]) as usize;
+    for i in 0..n {
+        let at = 16 + 12 + i * 16 + 8;
+        let off = u32::from_be_bytes([ttc[at], ttc[at + 1], ttc[at + 2], ttc[at + 3]]) + 16;
+        ttc[at..at + 4].copy_from_slice(&off.to_be_bytes());
+    }
+    let a = Font::parse_index(ttc.clone(), 0).expect("font 0 of the collection");
+    let b = noto();
+    assert_eq!((a.glyph('ก'), a.advance(a.glyph('ก'))), (b.glyph('ก'), b.advance(b.glyph('ก'))));
+    assert!(Font::parse_index(ttc, 1).is_err(), "no font 1");
+    assert!(Font::parse_index(one, 1).is_err(), "a file of one font has no font 1");
+}

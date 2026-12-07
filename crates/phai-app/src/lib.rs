@@ -590,13 +590,57 @@ pub fn cursor_at(prog: &dyn Program, area: Rect, x: i32, y: i32) -> Cursor {
     }
 }
 
-/// A key while a menu is open: Escape closes it (true: the key was the menu's).
+/// A key while a menu is open (true: the key was the menu's): Escape closes it; ↑ ↓ PageUp
+/// PageDown Home End light a row and keep it in view ([`phai_surface::Menu::key`]); Enter chooses
+/// the lit row (the menu closes and the program hears of it) and does nothing when none is lit.
+/// Every other key is not the menu's. `area` is the window's, as the menu was drawn in.
+pub fn menu_key_in(prog: &mut dyn Program, area: Rect, k: Key) -> bool {
+    use phai_surface::MenuKey as M;
+    let Some(mut m) = prog.live().menu.clone() else { return false };
+    let mk = match k {
+        Key::Escape => {
+            prog.live_mut().menu = None;
+            return true;
+        }
+        Key::Up => M::Up,
+        Key::Down => M::Down,
+        Key::PageUp => M::PageUp,
+        Key::PageDown => M::PageDown,
+        Key::Home => M::Home,
+        Key::End => M::End,
+        Key::Enter => M::Enter,
+        _ => return false,
+    };
+    match m.key(area, mk) {
+        MenuHit::Item(id) => {
+            prog.live_mut().menu = None;
+            prog.menu(&id);
+        }
+        _ => prog.live_mut().menu = Some(m),
+    }
+    true
+}
+
+/// [`menu_key_in`] for a window whose size is not at hand: Escape only (the rows' keys need the
+/// window's area to keep the lit row in view).
 pub fn menu_key(prog: &mut dyn Program, k: Key) -> bool {
     if prog.live().menu.is_some() && k == Key::Escape {
         prog.live_mut().menu = None;
         return true;
     }
     false
+}
+
+/// The pointer resting at (x, y) for `dt` seconds on an open menu's scroll arrow: its rows go by
+/// ([`phai_surface::Menu::rest`]). True when they moved (draw again). Called each frame.
+pub fn menu_rest(prog: &mut dyn Program, area: Rect, x: i32, y: i32, dt: f32) -> bool {
+    if x < 0 {
+        return false;
+    }
+    match prog.live_mut().menu.as_mut() {
+        Some(m) => m.rest(area, x, y, dt),
+        None => false,
+    }
 }
 
 /// How wide the window's own buttons are in a frameless window's top-right corner (three of 46).
@@ -629,9 +673,12 @@ pub fn press(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, x: i32, y:
         }
     }
     // an open menu takes the pointer: a row chosen goes to the program, a click outside closes it
-    if let Some(m) = prog.live().menu.clone() {
+    if let Some(mut m) = prog.live().menu.clone() {
         if down {
-            match m.hit(area, x, y) {
+            // a click on a scroll arrow moves the rows by one (`press` keeps them, `Inside`)
+            let hit = m.press(area, x, y);
+            prog.live_mut().menu = Some(m);
+            match hit {
                 MenuHit::Item(id) => {
                     prog.live_mut().menu = None;
                     prog.menu(&id);
@@ -796,7 +843,7 @@ pub fn key(prog: &mut dyn Program, k: Key, clip: Option<String>) {
     let mut look = phai_display::look(w.max(1) as usize, h.max(1) as usize);
     let mut s = Surface { c: &mut c, look: &mut look };
     let area = Rect::new(0, 0, w, h);
-    if dialog_key(prog, &mut s, k) || menu_key(prog, k) {
+    if dialog_key(prog, &mut s, k) || menu_key_in(prog, area, k) {
         return;
     }
     let got = clip.clone();
@@ -1182,7 +1229,7 @@ mod run_unix {
                             dialog_key(prog, &mut s, *k)
                         });
                         dirty |= dk.is_some();
-                        if let Some(k) = key_with_ctrl(e.uint(2) as u16, shift, ctrl, group).filter(|k| dk.is_none() && !menu_key(prog, *k)) {
+                        if let Some(k) = key_with_ctrl(e.uint(2) as u16, shift, ctrl, group).filter(|k| dk.is_none() && !menu_key_in(prog, units(w, h, fit), *k)) {
                             // the form first (Tab, the text box, list or document with the
                             // keyboard), then the program; no system clipboard here yet
                             let area = units(w, h, fit);
@@ -1225,6 +1272,8 @@ mod run_unix {
             form.aim(prog.live(), &mut springs);
             let dt = stepped.elapsed().as_secs_f32().min(0.05);
             stepped = Instant::now();
+            // the pointer resting on an open menu's scroll arrow: its rows go by
+            dirty |= menu_rest(prog, area, ptr.0, ptr.1, dt);
             // the caret blinks: drawn again as it turns on and off
             let phase = started.elapsed().as_secs_f32();
             let blink = prog.live().focus.is_some() && ((phase * 2.0).fract() < 0.6) != ((prog.live().phase * 2.0).fract() < 0.6);
@@ -1778,6 +1827,27 @@ mod tests {
         assert_eq!((m.clicks, m.live.menu.is_none()), (0, true));
         m.live.menu = Some(open);
         assert!(menu_key(&mut m, Key::Escape) && m.live.menu.is_none());
+        // a menu taller than the window (a font menu): the keys light its rows and keep them in
+        // view, Enter chooses; a click on its down arrow and the pointer resting there scroll it
+        let long: Vec<MenuItem> = (0..60).map(|i| MenuItem::new(&format!("f{i}"), &format!("ฟอนต์ {i}"))).collect();
+        m.live.menu = Some(Menu::new(long, 390, 10));
+        assert!(!menu_key_in(&mut m, area, Key::Char('a')), "a letter is not the menu's");
+        assert!(menu_key_in(&mut m, area, Key::Down) && m.live.menu.as_ref().unwrap().lit == Some(0));
+        assert!(menu_key_in(&mut m, area, Key::PageDown));
+        let paged = m.live.menu.as_ref().unwrap().lit.unwrap();
+        assert!(paged > 3, "a page down: {paged}");
+        assert!(m.live.menu.as_ref().unwrap().scroll > 0, "the lit row kept in view");
+        assert!(menu_key_in(&mut m, area, Key::End) && m.live.menu.as_ref().unwrap().lit == Some(59));
+        assert!(menu_key_in(&mut m, area, Key::Home) && m.live.menu.as_ref().unwrap().scroll == 0);
+        let down = m.live.menu.as_ref().unwrap().frame(area).down.expect("a menu that scrolls has arrows");
+        assert!(press(&mut m, &mut s, area, down.x + down.w / 2, down.y + down.h / 2, phai_input::BTN_LEFT as u32, true));
+        let after_click = m.live.menu.as_ref().map(|o| o.scroll).unwrap_or(0);
+        assert!(after_click > 0 && m.chosen.len() == 1, "the arrow scrolls and chooses nothing: {after_click}");
+        assert!(menu_rest(&mut m, area, down.x + down.w / 2, down.y + down.h / 2, 0.1));
+        assert!(m.live.menu.as_ref().unwrap().scroll > after_click, "resting on the arrow goes on");
+        assert!(!menu_rest(&mut m, area, 5, 290, 0.1), "elsewhere: nothing");
+        assert!(menu_key_in(&mut m, area, Key::Up) && menu_key_in(&mut m, area, Key::Enter));
+        assert_eq!((m.chosen.last().map(String::as_str), m.live.menu.is_none()), (Some("f59"), true));
         // a form that cannot grow smaller (anchored top left only) is drawn smaller to fit; one that can takes the room
         let fixed = Form { name: "f", title: "", size: [320, 458], controls: &[] };
         assert_eq!(fit_to(&fixed, 320, 334), (233, 334, 334.0 / 458.0));

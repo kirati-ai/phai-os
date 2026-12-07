@@ -11,6 +11,7 @@
 pub mod ot;
 pub mod raster;
 pub mod shape;
+pub mod system;
 
 use std::collections::HashMap;
 
@@ -65,14 +66,31 @@ impl Font {
     }
 
     pub fn parse(data: Vec<u8>) -> Result<Font, Error> {
-        let v = u32be(&data, 0);
+        Font::parse_index(data, 0)
+    }
+
+    /// Font `index` of a TrueType or OpenType collection (`.ttc`, `.otc`: a `ttcf` header whose
+    /// offsets lead to each font's table directory; the tables' offsets count from the file's
+    /// start); a file of one font is index 0. A wrong index is not a font.
+    pub fn parse_index(data: Vec<u8>, index: u32) -> Result<Font, Error> {
+        let dir = if u32be(&data, 0) == u32::from_be_bytes(*b"ttcf") {
+            if index >= u32be(&data, 8) {
+                return Err(Error::NotAFont);
+            }
+            u32be(&data, 12 + 4 * index as usize) as usize
+        } else if index == 0 {
+            0
+        } else {
+            return Err(Error::NotAFont);
+        };
+        let v = u32be(&data, dir);
         if v != 0x0001_0000 && v != u32::from_be_bytes(*b"true") && v != u32::from_be_bytes(*b"OTTO") {
             return Err(Error::NotAFont);
         }
-        let n = u16be(&data, 4) as usize;
+        let n = u16be(&data, dir + 4) as usize;
         let mut tables = HashMap::new();
         for i in 0..n {
-            let r = 12 + i * 16;
+            let r = dir + 12 + i * 16;
             let Some(tag) = data.get(r..r + 4) else { break };
             let (off, len) = (u32be(&data, r + 8) as usize, u32be(&data, r + 12) as usize);
             if off.checked_add(len).is_some_and(|e| e <= data.len()) {

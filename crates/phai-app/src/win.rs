@@ -918,7 +918,7 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
                     set_mods(unsafe { GetKeyState(0x10) } < 0, unsafe { GetKeyState(0x11) } < 0);
                     with_painter(&mut canvas, &mut look, sc, |s| dialog_key(prog, s, k))
                 } => dirty = true,
-                Ev::Key(k) if menu_key(prog, k) => dirty = true,
+                Ev::Key(k) if menu_key_in(prog, area, k) => dirty = true,
                 Ev::Key(k) => {
                     // the form first (Tab, the clipboard, the text box, list or document with the
                     // keyboard), then the program
@@ -943,6 +943,8 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
         form.aim(prog.live(), &mut springs);
         let dt = stepped.elapsed().as_secs_f32().min(0.05);
         stepped = Instant::now();
+        // the pointer resting on an open menu's scroll arrow: its rows go by
+        dirty |= menu_rest(prog, area, ptr.0, ptr.1, dt);
         let phase = started.elapsed().as_secs_f32();
         let blink = prog.live().focus.is_some() && ((phase * 2.0).fract() < 0.6) != ((prog.live().phase * 2.0).fract() < 0.6);
         prog.live_mut().phase = phase;

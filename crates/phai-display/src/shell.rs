@@ -942,6 +942,57 @@ pub struct Look {
     /// Physical pixels per logical unit (the Canvas's scale): text is shaped and drawn at
     /// `size x scale`, icons are drawn at `px x scale`.
     pub scale: f32,
+    /// Fonts drawn by their family's name ([`phai_surface::Painter::text_face`]: a font menu's
+    /// rows each in its own face), found among the installed fonts when first asked.
+    pub faces: Faces,
+}
+
+/// The installed fonts drawn by name: each family read once when first drawn, then kept; bounded
+/// (at most [`Faces::MAX_FONTS`] kept and [`Faces::MAX_BYTES`] of files, else all let go and read
+/// again as asked; a file larger than [`Faces::MAX_FILE`] is not read), so a long session that
+/// scrolls through every font of the machine does not keep growing.
+#[derive(Default)]
+pub struct Faces {
+    /// The installed families ([`phai_font::system::installed`]), listed the first time a face is asked.
+    list: Option<Vec<phai_font::system::FontName>>,
+    /// By lower-case name: the font and its glyphs, or None when there is no such font (asked once).
+    fonts: HashMap<String, Option<(Font, Cache)>>,
+    bytes: usize,
+    /// Lines already shaped in a face: (face, text, size).
+    layouts: HashMap<(String, String, u32), (Vec<Placed>, f32)>,
+}
+
+impl Faces {
+    pub const MAX_FONTS: usize = 48;
+    pub const MAX_BYTES: usize = 256 << 20;
+    pub const MAX_FILE: u64 = 64 << 20;
+
+    /// The face named `name` read (once), from the installed ones: true when there is one.
+    fn load(&mut self, name: &str) -> bool {
+        let key = name.trim().to_lowercase();
+        if let Some(f) = self.fonts.get(&key) {
+            return f.is_some();
+        }
+        if self.fonts.len() >= Faces::MAX_FONTS || self.bytes >= Faces::MAX_BYTES {
+            self.fonts.clear();
+            self.layouts.clear();
+            self.bytes = 0;
+        }
+        let list = self.list.get_or_insert_with(phai_font::system::installed);
+        let font = phai_font::system::find(list, name)
+            .filter(|f| std::fs::metadata(&f.path).is_ok_and(|m| m.len() <= Faces::MAX_FILE))
+            .and_then(|f| std::fs::read(&f.path).ok().and_then(|d| Font::parse_index(d, f.index).ok()));
+        self.bytes += font.as_ref().map_or(0, |f| f.data().len());
+        let found = font.is_some();
+        self.fonts.insert(key, font.map(|f| (f, Cache::default())));
+        found
+    }
+
+    /// The list of installed fonts given rather than read from the machine (tests, a Desktop
+    /// that knows its own fonts).
+    pub fn with_list(list: Vec<phai_font::system::FontName>) -> Faces {
+        Faces { list: Some(list), ..Default::default() }
+    }
 }
 
 impl Look {
@@ -949,7 +1000,7 @@ impl Look {
     /// again from their bytes), icons, wallpaper and glass; caches of its own.
     pub fn worker(&self) -> Look {
         let again = |v: &[Font]| v.iter().filter_map(|f| Font::parse(f.data().to_vec()).ok()).collect();
-        Look { regular: again(&self.regular), bold: again(&self.bold), cache: Default::default(), cache_bold: Default::default(), icons: self.icons.clone(), wallpaper: self.wallpaper.clone(), frosted: self.frosted.clone(), apps: self.apps.clone(), layouts: Default::default(), words: None, scale: self.scale }
+        Look { regular: again(&self.regular), bold: again(&self.bold), cache: Default::default(), cache_bold: Default::default(), icons: self.icons.clone(), wallpaper: self.wallpaper.clone(), frosted: self.frosted.clone(), apps: self.apps.clone(), layouts: Default::default(), words: None, scale: self.scale, faces: Default::default() }
     }
 }
 
@@ -1419,6 +1470,54 @@ impl Look {
         let sc = self.scale;
         self.shaped(s, size * text_k() * sc, bold).1 / sc
     }
+
+    /// A line shaped in the face `face` (letters it lacks from the regular fonts, so Thai always
+    /// shows); None when there is no such face (then the regular fonts draw it).
+    fn shaped_face(&mut self, face: &str, s: &str, size: f32) -> Option<(Vec<Placed>, f32)> {
+        if !self.faces.load(face) {
+            return None;
+        }
+        let key = (face.trim().to_lowercase(), s.to_string(), size.to_bits());
+        if let Some(l) = self.faces.layouts.get(&key) {
+            return Some(l.clone());
+        }
+        if self.faces.layouts.len() > 2000 {
+            self.faces.layouts.clear();
+        }
+        let Some(Some((f, _))) = self.faces.fonts.get(&key.0) else { return None };
+        let fonts: Vec<&Font> = std::iter::once(f).chain(self.regular.iter()).collect();
+        let plain: String = s.chars().filter(|&c| c == '\t' || !c.is_control()).collect::<String>().replace('\t', "    ");
+        let l = layout(&fonts, &plain, size);
+        self.faces.layouts.insert(key, l.clone());
+        Some(l)
+    }
+
+    /// A line's width in the face `face`, in logical units (the regular fonts' when there is none).
+    pub fn width_face(&mut self, face: &str, s: &str, size: f32, bold: bool) -> f32 {
+        let sc = self.scale;
+        if bold {
+            return self.width(s, size, bold);
+        }
+        match self.shaped_face(face, s, size * text_k() * sc) {
+            Some((_, w)) => w / sc,
+            None => self.width(s, size, bold),
+        }
+    }
+}
+
+/// A line in the face `face` (bold, or no such face: the regular fonts, as [`text`]).
+#[allow(clippy::too_many_arguments)]
+fn text_face(c: &mut Canvas, look: &mut Look, face: &str, s: &str, size: f32, x: i32, y: i32, color: (u8, u8, u8), bold: bool) -> f32 {
+    let sc = look.scale;
+    let px = size * text_k() * sc;
+    let shaped = if bold { None } else { look.shaped_face(face, s, px) };
+    let Some((glyphs, w)) = shaped else { return text(c, look, s, size, x, y, color, bold) };
+    let (x, y) = c.phys_at(x, y);
+    let Look { regular, faces, .. } = look;
+    let Some(Some((f, cache))) = faces.fonts.get_mut(&face.trim().to_lowercase()) else { return w / sc };
+    let fonts: Vec<&Font> = std::iter::once(&*f).chain(regular.iter()).collect();
+    draw_glyphs(c, &glyphs, &fonts, cache, px, x, y, color);
+    w / sc
 }
 
 fn text(c: &mut Canvas, look: &mut Look, s: &str, size: f32, x: i32, y: i32, color: (u8, u8, u8), bold: bool) -> f32 {
@@ -1430,13 +1529,20 @@ fn text(c: &mut Canvas, look: &mut Look, s: &str, size: f32, x: i32, y: i32, col
     let (glyphs, w) = look.shaped(s, size, bold).clone();
     let Look { regular, bold: heavy, cache, cache_bold, .. } = look;
     let (fonts, cache): (Vec<&Font>, &mut Cache) = if bold { (heavy.iter().collect(), cache_bold) } else { (regular.iter().collect(), cache) };
+    draw_glyphs(c, &glyphs, &fonts, cache, size, x, y, color);
+    w / sc
+}
+
+/// Shaped glyphs drawn from the physical point (x, y) at the physical size `size`.
+#[allow(clippy::too_many_arguments)]
+fn draw_glyphs(c: &mut Canvas, glyphs: &[Placed], fonts: &[&Font], cache: &mut Cache, size: f32, x: i32, y: i32, color: (u8, u8, u8)) {
     // dark words on a light ground: their edges thinned (coverage to the power 1.25), or blended
     // straight they spread and read bold (the owner, 2026-12-04, on Phai Browser's light theme:
     // "toolbar ยัง bold อยู่"); light words on dark glass stay as they were
     let dark = (color.0 as u32 * 299 + color.1 as u32 * 587 + color.2 as u32 * 114) / 1000 < 128;
-    for g in &glyphs {
+    for g in glyphs {
         let gy = g.y.round() as i32;
-        let (b, xi) = cache.glyph(&fonts, g, size);
+        let (b, xi) = cache.glyph(fonts, g, size);
         if dark {
             let thin: Vec<u8> = b.cov.iter().map(|&a| THIN[a as usize]).collect();
             c.mask_px(&thin, b.w, b.h, x + xi + b.left, y - gy + b.top, color);
@@ -1444,7 +1550,6 @@ fn text(c: &mut Canvas, look: &mut Look, s: &str, size: f32, x: i32, y: i32, col
             c.mask_px(&b.cov, b.w, b.h, x + xi + b.left, y - gy + b.top, color);
         }
     }
-    w / sc
 }
 
 /// Coverage thinned for dark words on a light ground: about `255 * (a / 255) ^ 1.25`, worked out
@@ -2316,6 +2421,12 @@ impl phai_surface::Painter for Surface<'_> {
     }
     fn width(&mut self, s: &str, size: f32, bold: bool) -> f32 {
         self.look.width(s, size, bold)
+    }
+    fn text_face(&mut self, face: &str, s: &str, size: f32, x: i32, baseline: i32, color: (u8, u8, u8), bold: bool) -> f32 {
+        text_face(self.c, self.look, face, s, size, x, baseline, color, bold)
+    }
+    fn width_face(&mut self, face: &str, s: &str, size: f32, bold: bool) -> f32 {
+        self.look.width_face(face, s, size, bold)
     }
     fn icon(&mut self, name: &str, x: i32, y: i32, color: (u8, u8, u8)) {
         icon(self.c, self.look, name, x, y, color);
@@ -4223,6 +4334,34 @@ pub mod look2 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A name drawn in its own face (a font menu's row): Charm's Latin is wider than the
+    /// desktop's; a face not installed is drawn in the desktop's fonts; bold stays the desktop's;
+    /// the faces kept are bounded.
+    #[test]
+    fn a_name_in_its_own_face() {
+        use phai_font::system::FontName;
+        use phai_surface::Painter;
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts/google-thai");
+        let charm = FontName { family: "Charm".into(), thai: true, path: dir.join("charm/Charm-Regular.ttf"), index: 0 };
+        let mut c = Canvas::new(200, 40);
+        let mut look = crate::look(200, 40);
+        look.faces = Faces::with_list(vec![charm]);
+        let mut s = Surface { c: &mut c, look: &mut look };
+        let plain = s.width("Charm abc", 14.0, false);
+        let own = s.width_face("charm", "Charm abc", 14.0, false);
+        assert!((own - plain).abs() > 1.0, "Charm's own widths: {own} against {plain}");
+        assert_eq!(s.width_face("No Such Font", "Charm abc", 14.0, false), plain, "not installed: the desktop's");
+        assert_eq!(s.width_face("Charm", "Charm abc", 14.0, true), s.width("Charm abc", 14.0, true), "bold: the desktop's");
+        // Thai the face lacks still shows (its letters from the desktop's fonts): drawn, not empty
+        let drawn = s.text_face("Charm", "Charm สวัสดี", 14.0, 2, 28, (0, 0, 0), false);
+        assert!(drawn > own * 0.5);
+        assert!(c.px != Canvas::new(200, 40).px, "something drawn");
+        for i in 0..(Faces::MAX_FONTS + 5) {
+            look.faces.load(&format!("none {i}"));
+        }
+        assert!(look.faces.fonts.len() <= Faces::MAX_FONTS, "bounded: {}", look.faces.fonts.len());
+    }
 
     #[test]
     fn thai_time() {
