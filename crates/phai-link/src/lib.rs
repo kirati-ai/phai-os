@@ -7,6 +7,7 @@
 //! - [`office`]: joining an office with the PIN and meeting it again: the frames on TCP, the
 //!   PIN's 10 minutes and 3 tries, tries per address, the machines the Server keeps.
 
+pub mod files;
 pub mod noise;
 pub mod office;
 pub mod pake;
