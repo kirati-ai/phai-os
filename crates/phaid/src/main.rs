@@ -16,6 +16,8 @@ struct Work<'a> {
     job: &'a dyn Fn(&Request) -> Result<Value, Fault>,
     /// phai-link's commands (`link`).
     office: &'a dyn Fn(&Request) -> Result<Value, Fault>,
+    /// The directory's commands (`dir`).
+    dir: &'a dyn Fn(&Request) -> Result<Value, Fault>,
 }
 
 /// The reply to one request's body: what the protocol and the command make of it.
@@ -39,10 +41,12 @@ fn run(req: &Request, work: &Work) -> Result<Value, Fault> {
         "status" => (work.machine)().map_err(|e| Fault::new(Code::Failed, e)),
         "backup" | "restore" | "update" => (work.job)(req),
         "office-pin" | "office-machines" | "office-remove" | "office-join" => (work.office)(req),
+        "dir-show" | "dir-change" | "dir-access" => (work.dir)(req),
         other => Err(Fault::new(Code::UnknownCommand, format!("no command {other:?}"))),
     }
 }
 
+mod dir;
 mod link;
 #[cfg(unix)]
 mod web;
@@ -209,7 +213,7 @@ fn update_now(req: &Request, started: std::time::Instant) -> Result<Value, Fault
 
 #[cfg(unix)]
 mod serve {
-    use super::{answer, job_now, link, machine_now, Work};
+    use super::{answer, dir, job_now, link, machine_now, Work};
     use std::io;
     use std::os::unix::fs::PermissionsExt;
     use std::os::unix::io::AsRawFd;
@@ -286,7 +290,7 @@ mod serve {
                     return;
                 }
                 Ok(Some(Ok(body))) => {
-                    let work = Work { machine: &machine_now, job: &job_now, office: &link::command };
+                    let work = Work { machine: &machine_now, job: &job_now, office: &link::command, dir: &dir::command };
                     if phai_ipc::write_frame(&mut s, &answer(&body, &work)).is_err() {
                         return;
                     }
@@ -369,7 +373,7 @@ mod tests {
     }
 
     fn reply(body: &str) -> phai_ipc::Reply {
-        phai_ipc::parse_reply(&answer(body, &Work { machine: &data, job: &job, office: &job })).unwrap()
+        phai_ipc::parse_reply(&answer(body, &Work { machine: &data, job: &job, office: &job, dir: &job })).unwrap()
     }
 
     #[test]
@@ -391,7 +395,7 @@ mod tests {
         assert_eq!(reply("{oops").result.unwrap_err().code, Code::BadJson);
         assert_eq!(reply(r#"{"v":1,"id":1,"cmd":"status","args":{"x":1}}"#).result.unwrap_err().code, Code::BadArgs);
         let failing = |_: &str| -> Result<Value, String> { Err("no /proc".into()) };
-        let r = phai_ipc::parse_reply(&answer(&phai_ipc::request(4, "status"), &Work { machine: &|| failing(""), job: &job, office: &job })).unwrap();
+        let r = phai_ipc::parse_reply(&answer(&phai_ipc::request(4, "status"), &Work { machine: &|| failing(""), job: &job, office: &job, dir: &job })).unwrap();
         assert_eq!(r.result.unwrap_err(), Fault::new(Code::Failed, "no /proc"));
     }
 

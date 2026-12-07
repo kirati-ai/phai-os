@@ -7,6 +7,7 @@
 //! is not running, or the user is not root and may not open the socket) the files are read here
 //! instead, and the last line says so.
 
+mod dir;
 mod exe;
 mod office;
 mod screen;
@@ -45,6 +46,15 @@ Usage:
   phai join ADDRESS PIN [--name NAME]
                        join this Desktop to the office at ADDRESS (port 7419) with the PIN
                        its Server shows
+  phai dir             the office's directory: people, groups, shares and their rights
+  phai dir OP key=value ...
+                       one change (docs/directory.md): add-person login= display=
+                       [password=-], set-person, set-password, remove-person, add-group,
+                       set-group, remove-group, add-member group= member=, remove-member,
+                       add-share name= display= [dir=], remove-share, grant share= [path=]
+                       who= level=none|read|read-write|manage|deny (password=- reads stdin)
+  phai dir access LOGIN SHARE [PATH]
+                       what LOGIN may do there
   phai find [--json]   the Phai machines on this network (mDNS, 2 seconds)
   phai qr TEXT         draw TEXT as a QR code on the console
   phai issue [ROWS COLS]
@@ -99,6 +109,7 @@ fn main() -> ExitCode {
             Err(e) => usage_error(&e),
         },
         ["pin"] => pin(),
+        ["dir", rest @ ..] => dir::run(rest, thai, json),
         ["office"] => office::call("office-machines", vec![], thai, json),
         ["office", "pin", rest @ ..] => match options(rest, &[], &["--new", "--cancel"]) {
             Ok((free, args)) if free.is_empty() => office::call("office-pin", args, thai, json),

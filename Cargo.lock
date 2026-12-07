@@ -639,6 +639,13 @@ name = "phai-dhcp"
 version = "0.1.0"
 
 [[package]]
+name = "phai-directory"
+version = "0.1.0"
+dependencies = [
+ "phai-json",
+]
+
+[[package]]
 name = "phai-discover"
 version = "0.1.0"
 
@@ -955,6 +962,7 @@ dependencies = [
  "phai-admin",
  "phai-backup",
  "phai-crypto",
+ "phai-directory",
  "phai-discover",
  "phai-http",
  "phai-ipc",

@@ -19,3 +19,4 @@ phai-discover = { path = "../phai-discover" }
 phai-update = { path = "../phai-update" }
 phai-crypto = { path = "../phai-crypto" }
 phai-link = { path = "../phai-link" }
+phai-directory = { path = "../phai-directory" }

@@ -92,6 +92,9 @@ by `code`.
 | `office-machines` | none | `{"server": NAME, "key": HEX, "machines": [{"name", "key", "joined"}]}`, the machines that joined |
 | `office-remove` | `name`: text, required | `{"removed": true/false}`; a removed machine must join with a new PIN |
 | `office-join` | `address`: text, required (`HOST`, `HOST:PORT`, `[IPv6]:PORT`; port 7419 if none); `pin`: text, required; `name`: text, optional (the host name) | a Desktop joins: `{"server", "name", "key", "ping": true}`, `replaced` when it left another office; refused as `failed` with `refused (CODE): ...`, CODE one of no-pin, too-fast, wrong-pin, stranger, bad-name, pin-used |
+| `dir-show` | none | the directory (docs/directory.md) with no password hashes: `people` (with `has_password`, `active`, `in`: groups at every depth), `groups`, `shares` with their `rules`, `admins` |
+| `dir-change` | `change`: text, required (a change as JSON: `{"op": "add-person", "login", "display", "password"}`, ops in phai-directory's `change_from_value`); `by`: text, optional (who, for the log; `root`) | `{"done": "what was done"}`, `system` too when Linux's files could not be updated; a refused change is `failed` as `refused (English) \| Thai` and nothing changed |
+| `dir-access` | `login`, `share`: text, required; `path`: text, optional | `{"level": "read-write", "thai": "อ่านเขียน"}`: what that person may do there now |
 
 `update` data: `{"file", "version", "from", "files", "key", "before": <backup data of the backup
 made first>, "ms"}`; with `check`: `{"file", "version", "from", "files", "key", "ms"}`. Its `failed`
