@@ -1,0 +1,356 @@
+//! One client's connection, as messages in and messages out (no socket here, so all of it is
+//! tested on any machine): NEGOTIATE once, SESSION_SETUP with SPNEGO and NTLMv2 (MS-SMB2
+//! 3.3.5.5), signed answers, LOGOFF and ECHO. A request in a session must come signed and right
+//! (3.3.5.2.4). TREE_CONNECT answers "no such share" until phase ส3 (docs/smb.md).
+
+use crate::der::{self, state, Token};
+use crate::negotiate::{self, dialect, sign, Agreed, Offer, Preauth};
+use crate::ntlm;
+use crate::sign::Signer;
+use crate::wire::{self, cmd, flags, status, u16_at, Header, HEADER};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+/// What the server is: its name, its GUID, and the people who may sign in.
+pub struct Config {
+    /// The machine's name (NetBIOS: 15 letters at most, put in capitals).
+    pub name: String,
+    pub guid: [u8; 16],
+    /// Each person allowed to use the shares, by name in small letters: their NT hash.
+    pub users: HashMap<String, [u8; 16]>,
+}
+
+/// Where random bytes come from (the operating system's; a fixed one in tests).
+pub type Rng = fn(&mut [u8]);
+
+/// The most sessions on one connection: one per person is usual; thousands is an attack.
+const MAX_SESSIONS: usize = 64;
+/// The most credits granted at once.
+const MAX_CREDITS: u16 = 128;
+
+enum Session {
+    /// Signing in: NTLM's messages so far, for the MIC and the next step.
+    Pending { spnego: bool, mech_list: Vec<u8>, ntlm: Option<(u32, [u8; 8], Vec<u8>, Vec<u8>)>, preauth: Preauth },
+    /// Signed in.
+    Valid { user: String, signer: Signer },
+}
+
+/// What to do after a message.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Out {
+    Send(Vec<u8>),
+    Close,
+}
+
+pub struct Connection {
+    cfg: Arc<Config>,
+    rng: Rng,
+    agreed: Option<Agreed>,
+    /// An SMB1 negotiate was answered "2.???": SMB2's own NEGOTIATE comes next.
+    wildcard: bool,
+    preauth: Preauth,
+    sessions: HashMap<u64, Session>,
+    /// What happened that a log should say (a sign-in, a refusal), taken by the caller.
+    pub events: Vec<String>,
+}
+
+fn body_of(status_: u32, body: &[u8]) -> Vec<u8> {
+    if status_ == status::SUCCESS || status_ == status::MORE_PROCESSING_REQUIRED || body.len() > 9 {
+        body.to_vec()
+    } else {
+        wire::error_body().to_vec()
+    }
+}
+
+impl Connection {
+    pub fn new(cfg: Arc<Config>, rng: Rng) -> Connection {
+        Connection { cfg, rng, agreed: None, wildcard: false, preauth: Preauth::default(), sessions: HashMap::new(), events: Vec::new() }
+    }
+
+    fn random<const N: usize>(&self) -> [u8; N] {
+        let mut b = [0u8; N];
+        (self.rng)(&mut b);
+        b
+    }
+
+    /// The signer of a signed-in session.
+    fn signer(&self, session: u64) -> Option<Signer> {
+        match self.sessions.get(&session) {
+            Some(Session::Valid { signer, .. }) => Some(signer.clone()),
+            _ => None,
+        }
+    }
+
+    /// One message (or a compound of them) from the client.
+    pub fn handle(&mut self, msg: &[u8]) -> Out {
+        if msg.starts_with(&wire::PROTOCOL1) {
+            if self.agreed.is_some() || self.wildcard {
+                return Out::Close;
+            }
+            let offer = self.offer();
+            return match negotiate::smb1(msg) {
+                Some(dialect::WILDCARD) => {
+                    self.wildcard = true;
+                    Out::Send(negotiate::smb1_answer(dialect::WILDCARD, &offer))
+                }
+                Some(d) => {
+                    self.agreed = Some(Agreed { dialect: d, signing: sign::HMAC_SHA256, cipher: 0, client_guid: [0; 16], client_security_mode: 0, client_capabilities: 0 });
+                    Out::Send(negotiate::smb1_answer(d, &offer))
+                }
+                None => Out::Close,
+            };
+        }
+        // each message of a compound (3.3.5.2.7), answered in one compound
+        let mut parts: Vec<(Vec<u8>, Option<Signer>)> = Vec::new();
+        let mut at = 0;
+        loop {
+            let Some(h) = Header::parse(&msg[at..]) else { return Out::Close };
+            let end = if h.next_command == 0 { msg.len() } else { at + h.next_command as usize };
+            if end <= at || end > msg.len() || (h.next_command != 0 && h.next_command % 8 != 0) {
+                return Out::Close;
+            }
+            match self.one(&h, &msg[at..end]) {
+                Some(r) => parts.push(r),
+                None => return Out::Close,
+            }
+            if h.next_command == 0 {
+                break;
+            }
+            at = end;
+        }
+        let n = parts.len();
+        let mut out = Vec::new();
+        for (i, (mut m, signer)) in parts.into_iter().enumerate() {
+            if i + 1 < n {
+                while m.len() % 8 != 0 {
+                    m.push(0);
+                }
+                let next = m.len() as u32;
+                m[20..24].copy_from_slice(&next.to_le_bytes());
+            }
+            if let Some(s) = signer {
+                s.sign(&mut m);
+            }
+            out.extend_from_slice(&m);
+        }
+        Out::Send(out)
+    }
+
+    fn offer(&self) -> Offer {
+        Offer { guid: self.cfg.guid, now: crate::filetime_now(), salt: self.random() }
+    }
+
+    /// An answer: the header for `h` with `status_`, the body, and who signs it.
+    fn reply(&self, h: &Header, status_: u32, body: &[u8], signer: Option<Signer>) -> Option<(Vec<u8>, Option<Signer>)> {
+        let a = h.answer(status_, h.credits.clamp(1, MAX_CREDITS));
+        Some((wire::message(&a, &body_of(status_, body)), signer))
+    }
+
+    /// One message: its answer and its signer, or None to end the connection.
+    fn one(&mut self, h: &Header, msg: &[u8]) -> Option<(Vec<u8>, Option<Signer>)> {
+        if h.flags & flags::SERVER_TO_REDIR != 0 {
+            return None;
+        }
+        if h.command == cmd::NEGOTIATE {
+            if self.agreed.is_some() {
+                return None; // a second NEGOTIATE: 3.3.5.3 says disconnect
+            }
+            let req = match negotiate::parse(msg) {
+                Ok(r) => r,
+                Err(s) => return self.reply(h, s, &[], None),
+            };
+            return match negotiate::answer(&req, &self.offer()) {
+                Ok((agreed, body)) => {
+                    let mut a = h.answer(status::SUCCESS, h.credits.clamp(1, MAX_CREDITS));
+                    a.session_id = 0;
+                    let resp = wire::message(&a, &body);
+                    if agreed.dialect == dialect::SMB311 {
+                        self.preauth.add(msg);
+                        self.preauth.add(&resp);
+                    }
+                    self.events.push(format!("dialect {:#06x}, signing {}", agreed.dialect, agreed.signing));
+                    self.agreed = Some(agreed);
+                    Some((resp, None))
+                }
+                Err(s) => self.reply(h, s, &[], None),
+            };
+        }
+        self.agreed.as_ref()?;
+        if h.command == cmd::SESSION_SETUP {
+            return self.session_setup(h, msg);
+        }
+        // everything else belongs to a signed-in session, and comes signed
+        let Some(signer) = self.signer(h.session_id) else {
+            return self.reply(h, status::USER_SESSION_DELETED, &[], None);
+        };
+        if !signer.verify(msg) {
+            self.events.push(format!("a message of session {:#x} with a wrong or no signature", h.session_id));
+            return self.reply(h, status::ACCESS_DENIED, &[], None);
+        }
+        match h.command {
+            cmd::ECHO => self.reply(h, status::SUCCESS, &[4, 0, 0, 0], Some(signer)),
+            cmd::LOGOFF => {
+                let r = self.reply(h, status::SUCCESS, &[4, 0, 0, 0], Some(signer));
+                if let Some(Session::Valid { user, .. }) = self.sessions.remove(&h.session_id) {
+                    self.events.push(format!("{user} signed out"));
+                }
+                r
+            }
+            // the shares come in ส3
+            cmd::TREE_CONNECT => self.reply(h, status::BAD_NETWORK_NAME, &[], Some(signer)),
+            _ => self.reply(h, status::NOT_SUPPORTED, &[], Some(signer)),
+        }
+    }
+
+    /// SESSION_SETUP (2.2.5, 3.3.5.5): two rounds of NTLM inside SPNEGO.
+    fn session_setup(&mut self, h: &Header, msg: &[u8]) -> Option<(Vec<u8>, Option<Signer>)> {
+        let b = &msg[HEADER..];
+        let bad = |s: &Self| s.reply(h, status::INVALID_PARAMETER, &[], None);
+        if u16_at(b, 0) != Some(25) {
+            return bad(self);
+        }
+        if b.get(2).is_some_and(|f| f & 0x01 != 0) {
+            return self.reply(h, status::REQUEST_NOT_ACCEPTED, &[], None); // binding a channel: no multichannel
+        }
+        let (Some(off), Some(len)) = (u16_at(b, 12), u16_at(b, 14)) else { return bad(self) };
+        let Some(blob) = msg.get(off as usize..off as usize + len as usize) else { return bad(self) };
+        let dialect = self.agreed.as_ref()?.dialect;
+        let signing = self.agreed.as_ref()?.signing;
+
+        // a new session, or the next step of one
+        let sid = if h.session_id == 0 {
+            if self.sessions.len() >= MAX_SESSIONS {
+                return self.reply(h, status::INSUFFICIENT_RESOURCES, &[], None);
+            }
+            let mut sid;
+            loop {
+                sid = u64::from_le_bytes(self.random()) & 0x7fff_ffff_ffff_ffff;
+                if sid != 0 && !self.sessions.contains_key(&sid) {
+                    break;
+                }
+            }
+            self.sessions.insert(sid, Session::Pending { spnego: true, mech_list: Vec::new(), ntlm: None, preauth: self.preauth.clone() });
+            sid
+        } else {
+            match self.sessions.get(&h.session_id) {
+                Some(Session::Pending { .. }) => h.session_id,
+                // signing in again in a live session: not yet (3.3.5.5.2)
+                Some(Session::Valid { .. }) => return self.reply(h, status::NOT_SUPPORTED, &[], self.signer(h.session_id)),
+                None => return self.reply(h, status::USER_SESSION_DELETED, &[], None),
+            }
+        };
+        let parsed = der::parse_client(blob);
+        if let Some(Token::Init { mechs, .. }) = &parsed {
+            if !mechs.contains(&der::OID_NTLMSSP) {
+                return self.refuse(h, sid, "no NTLM among the client's mechanisms");
+            }
+        }
+        // the session's record: this request in its hash, what SPNEGO said kept
+        let (spnego, mech_list, state_, pre) = {
+            let Some(Session::Pending { spnego, mech_list, ntlm, preauth }) = self.sessions.get_mut(&sid) else { return None };
+            if dialect == dialect::SMB311 {
+                preauth.add(msg);
+            }
+            match &parsed {
+                Some(Token::Init { mech_list: ml, .. }) => *mech_list = ml.to_vec(),
+                Some(Token::Raw(_)) => *spnego = false,
+                _ => {}
+            }
+            (*spnego, mech_list.clone(), ntlm.clone(), preauth.0)
+        };
+        // the NTLM message inside, and the client's mechListMIC
+        let (token, client_mic, first) = match &parsed {
+            // the token is NTLM's only when NTLM is the client's first choice
+            Some(Token::Init { mechs, token, .. }) => (if mechs[0] == der::OID_NTLMSSP { *token } else { None }, None, true),
+            Some(Token::Resp { token, mic, .. }) => (*token, *mic, false),
+            Some(Token::Raw(t)) => (Some(*t), None, false),
+            None => (None, None, false),
+        };
+        let kind = token.and_then(|t| t.get(8..12)).map(|k| u32::from_le_bytes(k.try_into().unwrap()));
+        match (kind, token) {
+            // NTLM's NEGOTIATE: the CHALLENGE back
+            (Some(1), Some(t)) => {
+                let Some(client_flags) = ntlm::read_negotiate(t) else { return self.refuse(h, sid, "a broken NTLM NEGOTIATE") };
+                let sc: [u8; 8] = self.random();
+                let ch = ntlm::challenge(client_flags, sc, &self.cfg.name, crate::filetime_now());
+                let sec = if spnego { der::server_resp(state::ACCEPT_INCOMPLETE, true, Some(&ch), None) } else { ch.clone() };
+                let resp = setup_response(h, sid, status::MORE_PROCESSING_REQUIRED, &sec);
+                let Some(Session::Pending { ntlm, preauth, .. }) = self.sessions.get_mut(&sid) else { return None };
+                *ntlm = Some((client_flags, sc, t.to_vec(), ch));
+                if dialect == dialect::SMB311 {
+                    preauth.add(&resp);
+                }
+                Some((resp, None))
+            }
+            // NTLM's AUTHENTICATE: check it
+            (Some(3), Some(t)) => {
+                let Some((_, sc, neg, ch)) = state_ else { return self.refuse(h, sid, "AUTHENTICATE before CHALLENGE") };
+                let Some(auth) = ntlm::read_authenticate(t) else { return self.refuse(h, sid, "a broken NTLM AUTHENTICATE") };
+                let Some(hash) = self.cfg.users.get(&auth.user.to_lowercase()).copied() else {
+                    return self.refuse(h, sid, &format!("{}: not allowed to use the shares", auth.user));
+                };
+                let key = match ntlm::check(&auth, t, &hash, &sc, &neg, &ch) {
+                    Ok(k) => k,
+                    Err(e) => return self.refuse(h, sid, &format!("{}: {e:?}", auth.user)),
+                };
+                // SPNEGO's mechListMIC: the client's checked, the server's given (MS-SPNG 3.2.5.1)
+                let server_mic = match client_mic {
+                    Some(m) => {
+                        if !mech_list.is_empty() && m != ntlm::gss_mic(&key, auth.flags, false, 0, &mech_list) {
+                            return self.refuse(h, sid, &format!("{}: a wrong mechListMIC", auth.user));
+                        }
+                        Some(ntlm::gss_mic(&key, auth.flags, true, 0, &mech_list))
+                    }
+                    None => None,
+                };
+                let sec = if spnego { der::server_resp(state::ACCEPT_COMPLETED, false, None, server_mic.as_ref().map(|m| &m[..])) } else { Vec::new() };
+                let signer = Signer::new(dialect, signing, &key, &pre);
+                self.events.push(format!("{} signed in (session {sid:#x})", auth.user));
+                self.sessions.insert(sid, Session::Valid { user: auth.user, signer: signer.clone() });
+                Some((setup_response(h, sid, status::SUCCESS, &sec), Some(signer)))
+            }
+            // SPNEGO without NTLM's token yet (the client's first choice was another): ask for NTLM
+            (None, _) if first => {
+                let sec = der::server_resp(state::ACCEPT_INCOMPLETE, true, None, None);
+                let resp = setup_response(h, sid, status::MORE_PROCESSING_REQUIRED, &sec);
+                if let Some(Session::Pending { preauth, .. }) = self.sessions.get_mut(&sid) {
+                    if dialect == dialect::SMB311 {
+                        preauth.add(&resp);
+                    }
+                }
+                Some((resp, None))
+            }
+            _ => self.refuse(h, sid, "no NTLM message"),
+        }
+    }
+
+    /// A sign-in refused: the session forgotten, STATUS_LOGON_FAILURE (the client learns
+    /// nothing more), and the reason in the log.
+    fn refuse(&mut self, h: &Header, sid: u64, why: &str) -> Option<(Vec<u8>, Option<Signer>)> {
+        self.sessions.remove(&sid);
+        self.events.push(format!("sign-in refused: {why}"));
+        self.reply(h, status::LOGON_FAILURE, &[], None).map(|(m, s)| (with_sid(m, sid), s))
+    }
+}
+
+/// A message with its session id set.
+fn with_sid(mut m: Vec<u8>, sid: u64) -> Vec<u8> {
+    m[40..48].copy_from_slice(&sid.to_le_bytes());
+    m
+}
+
+/// SESSION_SETUP's response (2.2.6): no flags (never a guest), the security buffer after it.
+fn setup_response(h: &Header, sid: u64, status_: u32, sec: &[u8]) -> Vec<u8> {
+    let mut a = h.answer(status_, h.credits.clamp(1, MAX_CREDITS));
+    a.session_id = sid;
+    let mut b = 9u16.to_le_bytes().to_vec();
+    b.extend_from_slice(&0u16.to_le_bytes());
+    b.extend_from_slice(&((HEADER + 8) as u16).to_le_bytes());
+    b.extend_from_slice(&(sec.len() as u16).to_le_bytes());
+    b.extend_from_slice(sec);
+    wire::message(&a, &b)
+}
+
+#[cfg(test)]
+#[path = "conn_tests.rs"]
+mod tests;

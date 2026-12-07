@@ -60,7 +60,8 @@ pub fn server_init() -> Vec<u8> {
 pub enum Token<'a> {
     /// The first: the mechanisms it offers (OIDs as DER content) and maybe the first token of
     /// the one it prefers.
-    Init { mechs: Vec<&'a [u8]>, token: Option<&'a [u8]>, mic: Option<&'a [u8]> },
+    /// `mech_list` is the MechTypeList as sent (its DER), which the mechListMIC covers.
+    Init { mechs: Vec<&'a [u8]>, mech_list: &'a [u8], token: Option<&'a [u8]>, mic: Option<&'a [u8]> },
     /// A later one: the next token, and the MIC over the mechanism list.
     Resp { state: Option<u8>, token: Option<&'a [u8]>, mic: Option<&'a [u8]> },
     /// NTLM's own message without SPNEGO around it ("NTLMSSP\0..."), as some clients send.
@@ -129,7 +130,7 @@ pub fn parse_client(b: &[u8]) -> Option<Token<'_>> {
                     l = more;
                 }
             }
-            Some(Token::Init { mechs, token: octets(f[2])?, mic: octets(f[3])? })
+            Some(Token::Init { mechs, mech_list: f[0].unwrap_or(&[]), token: octets(f[2])?, mic: octets(f[3])? })
         }
         // [1] NegTokenResp
         0xa1 => {
@@ -203,7 +204,8 @@ mod tests {
         let want: Vec<u8> = [&[0x60, 0x1c, 0x06, 0x06][..], OID_SPNEGO, &[0xa0, 0x12, 0x30, 0x10, 0xa0, 0x0e, 0x30, 0x0c, 0x06, 0x0a], OID_NTLMSSP].concat();
         assert_eq!(t, want);
         // and read back as a client would
-        assert_eq!(parse_client(&t), Some(Token::Init { mechs: vec![OID_NTLMSSP], token: None, mic: None }));
+        let mech_list = put(0x30, &put(0x06, OID_NTLMSSP));
+        assert_eq!(parse_client(&t), Some(Token::Init { mechs: vec![OID_NTLMSSP], mech_list: &mech_list, token: None, mic: None }));
     }
 
     #[test]
@@ -213,7 +215,7 @@ mod tests {
         let mechs = put(0x30, &[put(0x06, OID_NTLMSSP), put(0x06, &[0x2a, 0x86, 0x48])].concat());
         let seq = put(0x30, &[put(0xa0, &mechs), put(0xa2, &put(0x04, &ntlm))].concat());
         let init = put(0x60, &[put(0x06, OID_SPNEGO), put(0xa0, &seq)].concat());
-        assert_eq!(parse_client(&init), Some(Token::Init { mechs: vec![OID_NTLMSSP, &[0x2a, 0x86, 0x48]], token: Some(&ntlm[..]), mic: None }));
+        assert_eq!(parse_client(&init), Some(Token::Init { mechs: vec![OID_NTLMSSP, &[0x2a, 0x86, 0x48]], mech_list: &mechs, token: Some(&ntlm[..]), mic: None }));
         // NegTokenResp with NTLM's AUTHENTICATE and a MIC
         let resp = put(0xa1, &put(0x30, &[put(0xa2, &put(0x04, b"NTLMSSP\0\x03")), put(0xa3, &put(0x04, &[7; 16]))].concat()));
         assert_eq!(parse_client(&resp), Some(Token::Resp { state: None, token: Some(&b"NTLMSSP\0\x03"[..]), mic: Some(&[7u8; 16][..]) }));

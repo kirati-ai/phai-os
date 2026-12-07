@@ -16,7 +16,9 @@
 
 pub mod der;
 pub mod negotiate;
+pub mod conn;
 pub mod ntlm;
+pub mod sign;
 pub mod wire;
 
 /// Windows' time: 100-nanosecond steps since 1601-01-01 (MS-DTYP 2.3.3).

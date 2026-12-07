@@ -42,17 +42,17 @@ pub fn nt_hash(password: &str) -> [u8; 16] {
     md4(&utf16(password))
 }
 
-fn utf16(s: &str) -> Vec<u8> {
+pub(crate) fn utf16(s: &str) -> Vec<u8> {
     s.encode_utf16().flat_map(|c| c.to_le_bytes()).collect()
 }
 
 /// NTOWFv2 (3.3.2): HMAC-MD5 of the user's name in capitals and the domain as the client sent it.
-fn ntowfv2(nt: &[u8; 16], user: &str, domain: &str) -> [u8; 16] {
+pub(crate) fn ntowfv2(nt: &[u8; 16], user: &str, domain: &str) -> [u8; 16] {
     hmac_md5(nt, &[utf16(&user.to_uppercase()), utf16(domain)].concat())
 }
 
 /// RC4, only for NTLM's key exchange (3.1.5.1.2: the client's random session key, sealed).
-fn rc4(key: &[u8], data: &[u8]) -> Vec<u8> {
+pub(crate) fn rc4(key: &[u8], data: &[u8]) -> Vec<u8> {
     let mut s: [u8; 256] = core::array::from_fn(|i| i as u8);
     let mut j = 0u8;
     for i in 0..256 {
@@ -238,6 +238,30 @@ pub fn check(auth: &Auth, msg: &[u8], nt: &[u8; 16], server_challenge: &[u8; 8],
     Ok(exported)
 }
 
+/// NTLM's MIC over `message` (GSS_GetMIC with extended session security, MS-NLMP 3.4.4.2),
+/// with sequence number `seq`, by the server (`server`) or the client: what SPNEGO's
+/// mechListMIC carries (MS-SPNG 3.1.5.1). A fresh RC4 each time: SMB uses it once each way.
+pub fn gss_mic(key: &[u8; 16], flags: u32, server: bool, seq: u32, message: &[u8]) -> [u8; 16] {
+    let (sign_magic, seal_magic): (&[u8], &[u8]) = if server {
+        (b"session key to server-to-client signing key magic constant\0", b"session key to server-to-client sealing key magic constant\0")
+    } else {
+        (b"session key to client-to-server signing key magic constant\0", b"session key to client-to-server sealing key magic constant\0")
+    };
+    let sign_key = phai_crypto::md::md5(&[&key[..], sign_magic].concat());
+    let seal_part = if flags & flag::N128 != 0 { &key[..] } else if flags & flag::N56 != 0 { &key[..7] } else { &key[..5] };
+    let seal_key = phai_crypto::md::md5(&[seal_part, seal_magic].concat());
+    let mac = hmac_md5(&sign_key, &[&seq.to_le_bytes()[..], message].concat());
+    let mut sum = mac[..8].to_vec();
+    if flags & flag::KEY_EXCH != 0 {
+        sum = rc4(&seal_key, &sum);
+    }
+    let mut out = [0u8; 16];
+    out[..4].copy_from_slice(&1u32.to_le_bytes());
+    out[4..12].copy_from_slice(&sum);
+    out[12..].copy_from_slice(&seq.to_le_bytes());
+    out
+}
+
 /// Equal, in time that does not depend on where they differ.
 fn same(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0
@@ -351,6 +375,15 @@ mod tests {
         let mut ch2 = ch.clone();
         ch2[20] ^= 0x10;
         assert_eq!(check(&auth, &msg, &nt_hash("Password"), &sc, &neg, &ch2), Err(Refused::BadMic));
+    }
+
+    #[test]
+    fn gss_mic_against_python() {
+        // the same definition worked out in Python's hashlib/hmac (with its own RC4)
+        let f = flag::N128 | flag::KEY_EXCH;
+        assert_eq!(hex(&gss_mic(&[0x55; 16], f, false, 0, b"abc")), "0100000084ad74aa907a9fa900000000");
+        assert_eq!(hex(&gss_mic(&[0x55; 16], f, true, 0, b"abc")), "01000000adeeda967533930000000000");
+        assert_ne!(gss_mic(&[0x55; 16], f, true, 1, b"abc"), gss_mic(&[0x55; 16], f, true, 0, b"abc"));
     }
 
     #[test]
