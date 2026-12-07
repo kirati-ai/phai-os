@@ -1,4 +1,4 @@
-//! `phai-directory`: Phai Server's directory (docs/directory.md, blueprint 7.1 decision 49):
+//! `phai-directory`: Phai Directory, Phai Server's directory (docs/directory.md, blueprint 7.1 decision 49):
 //! people, groups (nested, never in a loop), the office's admins, shared folders and who may do
 //! what in them. Every change is a [`Change`], checked as a whole before it is kept, and written
 //! as one line of the audit log. Kept as one JSON file by `phaid`.

@@ -1,6 +1,6 @@
 [package]
 name = "phai-directory"
-description = "Phai Server's directory: people, nested groups, the office's admins, shared folders and their rights, as one checked file and as Linux's passwd, group and shadow (docs/directory.md)"
+description = "Phai Directory, Phai Server's directory: people, nested groups, the office's admins, shared folders and their rights, as one checked file and as Linux's passwd, group and shadow (docs/directory.md)"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true

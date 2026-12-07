@@ -612,14 +612,14 @@ impl<W: Work> Admin<W> {
                 Ok(d) => html("ผู้ใช้และกลุ่ม", "/phai/people", people::body(&d, None), None),
                 Err(e) => {
                     self.work.log(&format!("phaid: the directory: {e}"));
-                    html("ผู้ใช้และกลุ่ม", "/phai/people", done_body("อ่าน directory ไม่ได้ ดูรายละเอียดได้ใน /var/log/phaid.log"), None)
+                    html("ผู้ใช้และกลุ่ม", "/phai/people", done_body("อ่าน Phai Directory ไม่ได้ ดูรายละเอียดได้ใน /var/log/phaid.log"), None)
                 }
             },
             ("/phai/people", false, "POST") => {
                 let form = req.form();
                 let dir = match self.work.directory() {
                     Ok(d) => d,
-                    Err(_) => return html("ผู้ใช้และกลุ่ม", "/phai/people", done_body("อ่าน directory ไม่ได้ ดูรายละเอียดได้ใน /var/log/phaid.log"), None),
+                    Err(_) => return html("ผู้ใช้และกลุ่ม", "/phai/people", done_body("อ่าน Phai Directory ไม่ได้ ดูรายละเอียดได้ใน /var/log/phaid.log"), None),
                 };
                 let op = form.iter().find(|(k, _)| k == "op").map(|(_, v)| v.as_str()).unwrap_or("");
                 let sure = form.iter().any(|(k, v)| k == "sure" && v == "yes");
