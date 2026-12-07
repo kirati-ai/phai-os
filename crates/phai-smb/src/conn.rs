@@ -1,13 +1,13 @@
 //! One client's connection, as messages in and messages out (no socket here, so all of it is
 //! tested on any machine): NEGOTIATE once, SESSION_SETUP with SPNEGO and NTLMv2 (MS-SMB2
 //! 3.3.5.5), signed answers, LOGOFF and ECHO. A request in a session must come signed and right
-//! (3.3.5.2.4). TREE_CONNECT answers "no such share" until phase ส3 (docs/smb.md).
+//! (3.3.5.2.4). The shares and their files: `conn_files.rs` (docs/smb.md ส3).
 
 use crate::der::{self, state, Token};
 use crate::negotiate::{self, dialect, sign, Agreed, Offer, Preauth};
 use crate::ntlm;
 use crate::sign::Signer;
-use crate::wire::{self, cmd, flags, status, u16_at, Header, HEADER};
+use crate::wire::{self, cmd, flags, status, u16_at, u64_at, Header, HEADER};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -18,7 +18,16 @@ pub struct Config {
     pub guid: [u8; 16],
     /// Each person allowed to use the shares, by name in small letters: their NT hash.
     pub users: HashMap<String, [u8; 16]>,
+    /// The shares.
+    pub shares: Vec<crate::share::ShareDef>,
+    /// What a person (small letters) may do in a share, by its name.
+    pub access: Box<dyn Fn(&str, &str) -> crate::share::Access + Send + Sync>,
+    /// A person's Linux ids (uid, gid, groups), to work as them; None: no account here.
+    pub ids: Box<dyn Fn(&str) -> Option<(u32, u32, Vec<u32>)> + Send + Sync>,
 }
+
+#[path = "conn_files.rs"]
+mod files;
 
 /// Where random bytes come from (the operating system's; a fixed one in tests).
 pub type Rng = fn(&mut [u8]);
@@ -40,6 +49,8 @@ enum Session {
 pub enum Out {
     Send(Vec<u8>),
     Close,
+    /// Nothing to send (a CANCEL has no answer).
+    Nothing,
 }
 
 pub struct Connection {
@@ -50,6 +61,16 @@ pub struct Connection {
     wildcard: bool,
     preauth: Preauth,
     sessions: HashMap<u64, Session>,
+    trees: HashMap<u32, files::Tree>,
+    opens: HashMap<u64, files::Open>,
+    next_tree: u32,
+    next_file: u64,
+    /// Whose file identity this thread has now (None: root's).
+    acting: Option<String>,
+    /// In a compound of related messages: the file the last CREATE opened, and the status of a
+    /// CREATE that failed (the related ones after it fail the same way, 3.3.5.2.7.2).
+    last_file: Option<u64>,
+    chain_failed: Option<u32>,
     /// What happened that a log should say (a sign-in, a refusal), taken by the caller.
     pub events: Vec<String>,
 }
@@ -64,7 +85,7 @@ fn body_of(status_: u32, body: &[u8]) -> Vec<u8> {
 
 impl Connection {
     pub fn new(cfg: Arc<Config>, rng: Rng) -> Connection {
-        Connection { cfg, rng, agreed: None, wildcard: false, preauth: Preauth::default(), sessions: HashMap::new(), events: Vec::new() }
+        Connection { cfg, rng, agreed: None, wildcard: false, preauth: Preauth::default(), sessions: HashMap::new(), trees: HashMap::new(), opens: HashMap::new(), next_tree: 1, next_file: 1, acting: None, last_file: None, chain_failed: None, events: Vec::new() }
     }
 
     fn random<const N: usize>(&self) -> [u8; N] {
@@ -103,15 +124,37 @@ impl Connection {
         // each message of a compound (3.3.5.2.7), answered in one compound
         let mut parts: Vec<(Vec<u8>, Option<Signer>)> = Vec::new();
         let mut at = 0;
+        let mut prev: Option<(u64, u32)> = None;
+        self.last_file = None;
+        self.chain_failed = None;
         loop {
-            let Some(h) = Header::parse(&msg[at..]) else { return Out::Close };
+            let Some(mut h) = Header::parse(&msg[at..]) else { return Out::Close };
             let end = if h.next_command == 0 { msg.len() } else { at + h.next_command as usize };
             if end <= at || end > msg.len() || (h.next_command != 0 && h.next_command % 8 != 0) {
                 return Out::Close;
             }
-            match self.one(&h, &msg[at..end]) {
-                Some(r) => parts.push(r),
-                None => return Out::Close,
+            // a related message takes the session and tree of the one before it (3.3.5.2.7.2)
+            let related = h.flags & flags::RELATED_OPERATIONS != 0 && prev.is_some();
+            if let (true, Some((s, t))) = (related, prev) {
+                h.session_id = s;
+                h.tree_id = t;
+            } else {
+                self.last_file = None;
+                self.chain_failed = None;
+            }
+            // CANCEL has no answer (2.2.30): pending requests are none here, so nothing to stop
+            if h.command == cmd::CANCEL {
+                prev = Some((h.session_id, h.tree_id));
+            } else {
+                match self.one(&h, &msg[at..end], related) {
+                    Some(r) => {
+                        // a TREE_CONNECT's new tree is the next related message's
+                        let tid = if h.command == cmd::TREE_CONNECT { Header::parse(&r.0).map(|a| a.tree_id).unwrap_or(h.tree_id) } else { h.tree_id };
+                        prev = Some((h.session_id, tid));
+                        parts.push(r);
+                    }
+                    None => return Out::Close,
+                }
             }
             if h.next_command == 0 {
                 break;
@@ -119,6 +162,9 @@ impl Connection {
             at = end;
         }
         let n = parts.len();
+        if n == 0 {
+            return Out::Nothing;
+        }
         let mut out = Vec::new();
         for (i, (mut m, signer)) in parts.into_iter().enumerate() {
             if i + 1 < n {
@@ -147,7 +193,7 @@ impl Connection {
     }
 
     /// One message: its answer and its signer, or None to end the connection.
-    fn one(&mut self, h: &Header, msg: &[u8]) -> Option<(Vec<u8>, Option<Signer>)> {
+    fn one(&mut self, h: &Header, msg: &[u8], related: bool) -> Option<(Vec<u8>, Option<Signer>)> {
         if h.flags & flags::SERVER_TO_REDIR != 0 {
             return None;
         }
@@ -194,11 +240,27 @@ impl Connection {
                 if let Some(Session::Valid { user, .. }) = self.sessions.remove(&h.session_id) {
                     self.events.push(format!("{user} signed out"));
                 }
+                self.forget_session(h.session_id);
                 r
             }
-            // the shares come in ส3
-            cmd::TREE_CONNECT => self.reply(h, status::BAD_NETWORK_NAME, &[], Some(signer)),
-            _ => self.reply(h, status::NOT_SUPPORTED, &[], Some(signer)),
+            c => {
+                if related && self.chain_failed.is_some() {
+                    return self.reply(h, self.chain_failed.unwrap(), &[], Some(signer));
+                }
+                let (st, body, tid) = self.files(c, h.session_id, h.tree_id, msg, self.last_file)?;
+                if c == cmd::CREATE {
+                    if st == status::SUCCESS {
+                        self.last_file = u64_at(&body, 64 + 8);
+                    } else {
+                        self.chain_failed = Some(st);
+                    }
+                }
+                let mut a = h.answer(st, h.credits.clamp(1, MAX_CREDITS));
+                if let Some(t) = tid {
+                    a.tree_id = t;
+                }
+                Some((wire::message(&a, &body_of(st, &body)), Some(signer)))
+            }
         }
     }
 

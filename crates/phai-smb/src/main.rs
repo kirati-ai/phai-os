@@ -1,6 +1,6 @@
 //! `phai-smb`: Phai's file sharing server (docs/smb.md).
 //!
-//!   phai-smb [--listen ADDR] [--port N] [--users FILE] [--name NAME]
+//!   phai-smb [--listen ADDR] [--port N] [--users FILE] [--name NAME] [--directory FILE]
 //!       listen (port 445 on every address) and serve each client in a thread of its own
 //!   phai-smb --hash
 //!       reads a password from the first line of stdin and prints its NT hash, for a line
@@ -8,9 +8,13 @@
 //!
 //! The users file (/etc/phai/smb-users, root only): one person a line, `name:nthash` (32 hex
 //! digits); `#` starts a comment. Only the people in it may sign in; there is no guest.
+//! The shares and who may use them: Phai Directory's file (/var/lib/phai/directory.json; its
+//! shares are read at start, each person's right when they connect to one); each person works
+//! as their Linux account (/etc/passwd, /etc/group), so the folders' own rights hold.
 //! It runs on Windows too, for testing against Windows' own client on another port.
 
 use phai_smb::conn::{Config, Connection, Out};
+use phai_smb::share::{Access, ShareDef};
 use phai_smb::wire;
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -125,6 +129,7 @@ fn serve(mut s: std::net::TcpStream, cfg: Arc<Config>) {
                     break;
                 }
             }
+            Out::Nothing => {}
             Out::Close => {
                 eprintln!("phai-smb: {peer}: the protocol broken, closed");
                 break;
@@ -148,7 +153,41 @@ fn run(args: &[String]) -> Result<(), String> {
         eprintln!("phai-smb: {path} names nobody: no one can sign in");
     }
     let name = arg(args, "--name").unwrap_or_else(hostname);
-    let cfg = Arc::new(Config { name: name.clone(), guid: guid(), users });
+    let dpath = arg(args, "--directory").unwrap_or_else(|| "/var/lib/phai/directory.json".into());
+    let dir = std::fs::read_to_string(&dpath).ok().and_then(|t| phai_directory::Directory::parse(&t).ok()).unwrap_or_default();
+    let shares: Vec<ShareDef> = dir.shares.values().map(|s| ShareDef { name: s.name.clone(), dir: s.dir.clone().into() }).collect();
+    // each person's right is the directory's as it is when they connect (read again when it changed)
+    let kept = std::sync::Mutex::new((std::time::SystemTime::UNIX_EPOCH, dir));
+    let access = Box::new(move |user: &str, share: &str| {
+        let mut k = kept.lock().unwrap_or_else(|e| e.into_inner());
+        if let Ok(m) = std::fs::metadata(&dpath).and_then(|m| m.modified()) {
+            if m != k.0 {
+                if let Some(d) = std::fs::read_to_string(&dpath).ok().and_then(|t| phai_directory::Directory::parse(&t).ok()) {
+                    *k = (m, d);
+                }
+            }
+        }
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        match k.1.access(user, share, "", now) {
+            phai_directory::Level::Read => Access::Read,
+            phai_directory::Level::ReadWrite | phai_directory::Level::Manage => Access::Write,
+            _ => Access::None,
+        }
+    });
+    let ids = Box::new(|user: &str| {
+        let passwd = std::fs::read_to_string("/etc/passwd").ok()?;
+        let f: Vec<&str> = passwd.lines().find(|l| l.split(':').next() == Some(user))?.split(':').collect();
+        let (uid, gid) = (f.get(2)?.parse().ok()?, f.get(3)?.parse().ok()?);
+        // the person's groups: their own, and every group that names them (the office's nesting is
+        // written out there by phaid)
+        let group = std::fs::read_to_string("/etc/group").unwrap_or_default();
+        let mut groups: Vec<u32> = vec![gid];
+        groups.extend(group.lines().filter(|l| l.split(':').nth(3).is_some_and(|m| m.split(',').any(|x| x == user))).filter_map(|l| l.split(':').nth(2)?.parse::<u32>().ok()));
+        groups.dedup();
+        Some((uid, gid, groups))
+    });
+    eprintln!("phai-smb: {} shares from {}", shares.len(), arg(args, "--directory").unwrap_or_else(|| "/var/lib/phai/directory.json".into()));
+    let cfg = Arc::new(Config { name: name.clone(), guid: guid(), users, shares, access, ids });
     let listener = match arg(args, "--listen") {
         Some(a) => std::net::TcpListener::bind((a.as_str(), port)),
         None => std::net::TcpListener::bind(("::", port)).or_else(|_| std::net::TcpListener::bind(("0.0.0.0", port))),

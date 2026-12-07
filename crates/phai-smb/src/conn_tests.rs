@@ -6,7 +6,8 @@ use super::*;
 use crate::der::put;
 use crate::negotiate::ctx;
 use crate::ntlm::{flag, gss_mic, nt_hash, ntowfv2, rc4, utf16};
-use crate::wire::u32_at;
+use crate::share::class;
+use crate::wire::{u32_at, u64_at};
 use phai_crypto::md::hmac_md5;
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -20,13 +21,14 @@ fn rng(b: &mut [u8]) {
 fn server() -> Connection {
     let mut users = HashMap::new();
     users.insert("somchai".to_string(), nt_hash("ไผ่-2026"));
-    Connection::new(Arc::new(Config { name: "phai-server".into(), guid: [0x22; 16], users }), rng)
+    Connection::new(Arc::new(Config { name: "phai-server".into(), guid: [0x22; 16], users, shares: vec![], access: Box::new(|_, _| crate::share::Access::None), ids: Box::new(|_| None) }), rng)
 }
 
 fn send(c: &mut Connection, m: &[u8]) -> Vec<u8> {
     match c.handle(m) {
         Out::Send(r) => r,
         Out::Close => panic!("closed"),
+        Out::Nothing => Vec::new(),
     }
 }
 
@@ -245,4 +247,275 @@ fn what_ends_a_connection() {
     let mut n = negotiate_req(&[0x0311]);
     n[20..24].copy_from_slice(&0x1000u32.to_le_bytes());
     assert_eq!(c.handle(&n), Out::Close);
+}
+
+// ---------------------------------------------------------------- ส3: shares and files
+
+fn file_server(root: &std::path::Path) -> Connection {
+    let mut users = HashMap::new();
+    users.insert("somchai".to_string(), nt_hash("ไผ่-2026"));
+    let shares = vec![crate::share::ShareDef { name: "Docs".into(), dir: root.join("docs") }, crate::share::ShareDef { name: "sales".into(), dir: root.join("sales") }];
+    let access = Box::new(|u: &str, s: &str| match (u, s) {
+        ("somchai", "Docs") => crate::share::Access::Write,
+        ("somchai", "sales") => crate::share::Access::Read,
+        _ => crate::share::Access::None,
+    });
+    Connection::new(Arc::new(Config { name: "phai-server".into(), guid: [0x22; 16], users, shares, access, ids: Box::new(|_| Some((20001, 19999, vec![19999]))) }), rng)
+}
+
+/// A signed request of `command` with `body` (offsets in it counted from the header's start).
+fn req(signer: &Signer, command: u16, sid: u64, tid: u32, id: u64, body: &[u8]) -> Vec<u8> {
+    let mut m = wire::message(&Header { command, credits: 1, message_id: id, session_id: sid, tree_id: tid, flags: flags::SIGNED, ..Header::default() }, body);
+    signer.sign(&mut m);
+    m
+}
+
+fn tree_req(path: &str) -> Vec<u8> {
+    let p = crate::share::utf16(path);
+    let mut b = vec![9, 0, 0, 0];
+    b.extend_from_slice(&((HEADER + 8) as u16).to_le_bytes());
+    b.extend_from_slice(&(p.len() as u16).to_le_bytes());
+    b.extend_from_slice(&p);
+    b
+}
+
+fn create_req(name: &str, access: u32, disposition: u32, options: u32) -> Vec<u8> {
+    let n = crate::share::utf16(name);
+    let mut b = 57u16.to_le_bytes().to_vec();
+    b.extend_from_slice(&[0; 22]);
+    b.extend_from_slice(&access.to_le_bytes());
+    b.extend_from_slice(&0u32.to_le_bytes()); // attributes
+    b.extend_from_slice(&7u32.to_le_bytes()); // share: read, write, delete
+    b.extend_from_slice(&disposition.to_le_bytes());
+    b.extend_from_slice(&options.to_le_bytes());
+    b.extend_from_slice(&((HEADER + 56) as u16).to_le_bytes());
+    b.extend_from_slice(&(n.len() as u16).to_le_bytes());
+    b.extend_from_slice(&[0; 8]);
+    b.extend_from_slice(&n);
+    if n.is_empty() {
+        b.push(0);
+    }
+    b
+}
+
+fn fid_body(at: usize, total: usize, fid: &[u8], prefix: &[u8]) -> Vec<u8> {
+    let mut b = prefix.to_vec();
+    b.resize(at, 0);
+    b.extend_from_slice(fid);
+    b.resize(total.max(at + 16), 0);
+    b
+}
+
+#[test]
+fn a_share_used_start_to_end() {
+    let root = std::env::temp_dir().join(format!("phai-smb-files-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("docs").join("ปี 2569")).unwrap();
+    std::fs::create_dir_all(root.join("sales")).unwrap();
+    std::fs::write(root.join("sales").join("ราคา.txt"), "100 บาท").unwrap();
+    let mut c = file_server(&root);
+    let (r, s, sid) = sign_in(&mut c, &[0x0300, 0x0311], "somchai", "ไผ่-2026");
+    assert_eq!(status_of(&r), status::SUCCESS);
+    let mut id = 10;
+    let mut ask = |c: &mut Connection, command: u16, tid: u32, body: &[u8]| {
+        id += 1;
+        let a = send(c, &req(&s, command, sid, tid, id, body));
+        assert!(s.verify(&a), "every answer signed");
+        a
+    };
+
+    // the shares: one to write, one to read, one not there; IPC$ as a pipe
+    let t = ask(&mut c, cmd::TREE_CONNECT, 0, &tree_req("\\\\phai-server\\docs"));
+    assert_eq!(status_of(&t), status::SUCCESS);
+    let tid = Header::parse(&t).unwrap().tree_id;
+    assert_eq!((t[HEADER + 2], u32_at(&t, HEADER + 12).unwrap()), (1, 0x001f_01ff), "a disk, all rights");
+    let ro = Header::parse(&ask(&mut c, cmd::TREE_CONNECT, 0, &tree_req("\\\\phai-server\\SALES"))).unwrap().tree_id;
+    assert_eq!(status_of(&ask(&mut c, cmd::TREE_CONNECT, 0, &tree_req("\\\\phai-server\\nope"))), status::BAD_NETWORK_NAME);
+    let ipc = ask(&mut c, cmd::TREE_CONNECT, 0, &tree_req("\\\\phai-server\\IPC$"));
+    assert_eq!((status_of(&ipc), ipc[HEADER + 2]), (status::SUCCESS, 2));
+
+    // a new file in a Thai folder: made, written, read back
+    let cr = ask(&mut c, cmd::CREATE, tid, &create_req("ปี 2569\\รายงาน.txt", 0x0012_019f, 2, 0x40));
+    assert_eq!(status_of(&cr), status::SUCCESS);
+    assert_eq!(u32_at(&cr, HEADER + 4), Some(2), "created");
+    let fid = cr[HEADER + 64..HEADER + 80].to_vec();
+    let data = "สวัสดีปีใหม่ ".repeat(1000);
+    let mut w = 49u16.to_le_bytes().to_vec();
+    w.extend_from_slice(&((HEADER + 48) as u16).to_le_bytes());
+    w.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    w.extend_from_slice(&0u64.to_le_bytes());
+    w.extend_from_slice(&fid);
+    w.resize(48, 0);
+    w.extend_from_slice(data.as_bytes());
+    let wr = ask(&mut c, cmd::WRITE, tid, &w);
+    assert_eq!((status_of(&wr), u32_at(&wr, HEADER + 4)), (status::SUCCESS, Some(data.len() as u32)));
+    assert_eq!(std::fs::read_to_string(root.join("docs").join("ปี 2569").join("รายงาน.txt")).unwrap(), data);
+    let mut rd = 49u16.to_le_bytes().to_vec();
+    rd.extend_from_slice(&[0, 0]);
+    rd.extend_from_slice(&100u32.to_le_bytes());
+    rd.extend_from_slice(&6u64.to_le_bytes());
+    let rd = fid_body(16, 48, &fid, &rd);
+    let rr = ask(&mut c, cmd::READ, tid, &rd);
+    assert_eq!(status_of(&rr), status::SUCCESS);
+    assert_eq!(&rr[HEADER + 16..], &data.as_bytes()[6..106]);
+    // past the end
+    let mut past = rd.clone();
+    past[8..16].copy_from_slice(&(data.len() as u64).to_le_bytes());
+    assert_eq!(status_of(&ask(&mut c, cmd::READ, tid, &past)), status::END_OF_FILE);
+    // its size, by QUERY_INFO FileStandardInformation
+    let q = fid_body(24, 40, &fid, &[41, 0, 1, class::STANDARD, 0, 1, 0, 0]);
+    let qr = ask(&mut c, cmd::QUERY_INFO, tid, &q);
+    assert_eq!(status_of(&qr), status::SUCCESS);
+    assert_eq!(u64_at(&qr, HEADER + 8 + 8), Some(data.len() as u64));
+    // renamed, case not minded on the way: \ปี 2569\สรุป.txt
+    let n = crate::share::utf16("ปี 2569\\สรุป.txt");
+    let mut info = vec![0u8; 20];
+    info[16..20].copy_from_slice(&(n.len() as u32).to_le_bytes());
+    info.extend_from_slice(&n);
+    let mut si = vec![33, 0, 1, class::RENAME];
+    si.extend_from_slice(&(info.len() as u32).to_le_bytes());
+    si.extend_from_slice(&((HEADER + 32) as u16).to_le_bytes());
+    let mut si = fid_body(16, 32, &fid, &si);
+    si.extend_from_slice(&info);
+    assert_eq!(status_of(&ask(&mut c, cmd::SET_INFO, tid, &si)), status::SUCCESS);
+    assert!(root.join("docs").join("ปี 2569").join("สรุป.txt").exists());
+    let close = fid_body(8, 24, &fid, &[24, 0, 1, 0]);
+    let cl = ask(&mut c, cmd::CLOSE, tid, &close);
+    assert_eq!((status_of(&cl), u64_at(&cl, HEADER + 48)), (status::SUCCESS, Some(data.len() as u64)), "its size after the close");
+    assert_eq!(status_of(&ask(&mut c, cmd::CLOSE, tid, &close)), status::FILE_CLOSED);
+
+    // the folder listed in pages of one entry: ., .., สรุป.txt, then no more
+    let d = ask(&mut c, cmd::CREATE, tid, &create_req("ปี 2569", 0x0010_0081, 1, 0x1));
+    let dfid = d[HEADER + 64..HEADER + 80].to_vec();
+    let pat = crate::share::utf16("*");
+    let mut qd = fid_body(8, 24, &dfid, &[33, 0, class::ID_BOTH_DIRECTORY, 0]);
+    qd.extend_from_slice(&((HEADER + 32) as u16).to_le_bytes());
+    qd.extend_from_slice(&(pat.len() as u16).to_le_bytes());
+    qd.extend_from_slice(&200u32.to_le_bytes());
+    qd.extend_from_slice(&pat);
+    let mut names = vec![];
+    loop {
+        let a = ask(&mut c, cmd::QUERY_DIRECTORY, tid, &qd);
+        if status_of(&a) == status::NO_MORE_FILES {
+            break;
+        }
+        assert_eq!(status_of(&a), status::SUCCESS);
+        let e = &a[HEADER + 8..];
+        let len = u32_at(e, 60).unwrap() as usize;
+        names.push(crate::share::utf16_text(&e[104..104 + len]).unwrap());
+        assert!(names.len() < 10);
+    }
+    assert_eq!(names, vec![".", "..", "สรุป.txt"]);
+    // a pattern that matches nothing: NO_SUCH_FILE (restart)
+    let mut none = qd.clone();
+    none[3] = 1;
+    let pat2 = crate::share::utf16("*.docx");
+    none.truncate(32);
+    none[26..28].copy_from_slice(&(pat2.len() as u16).to_le_bytes());
+    none.extend_from_slice(&pat2);
+    assert_eq!(status_of(&ask(&mut c, cmd::QUERY_DIRECTORY, tid, &none)), 0xc000_000f);
+    ask(&mut c, cmd::CLOSE, tid, &fid_body(8, 24, &dfid, &[24, 0, 0, 0]));
+
+    // deleted at its close; a folder not empty refuses to be deleted
+    let f2 = ask(&mut c, cmd::CREATE, tid, &create_req("ปี 2569\\สรุป.txt", 0x0001_0080, 1, 0x1000));
+    assert_eq!(status_of(&f2), status::SUCCESS);
+    let nd = ask(&mut c, cmd::CREATE, tid, &create_req("ปี 2569", 0x0001_0080, 1, 0x1));
+    let ndf = nd[HEADER + 64..HEADER + 80].to_vec();
+    let mut disp = vec![33, 0, 1, class::DISPOSITION, 1, 0, 0, 0];
+    disp.extend_from_slice(&((HEADER + 32) as u16).to_le_bytes());
+    let mut disp = fid_body(16, 32, &ndf, &disp);
+    disp.push(1);
+    assert_eq!(status_of(&ask(&mut c, cmd::SET_INFO, tid, &disp)), status::DIRECTORY_NOT_EMPTY);
+    ask(&mut c, cmd::CLOSE, tid, &fid_body(8, 24, &f2[HEADER + 64..HEADER + 80], &[24, 0, 0, 0]));
+    assert!(!root.join("docs").join("ปี 2569").join("สรุป.txt").exists(), "deleted at close");
+    assert_eq!(status_of(&ask(&mut c, cmd::SET_INFO, tid, &disp)), status::SUCCESS, "empty now");
+    ask(&mut c, cmd::CLOSE, tid, &fid_body(8, 24, &ndf, &[24, 0, 0, 0]));
+    assert!(!root.join("docs").join("ปี 2569").exists());
+
+    // the read share: read yes, anything that changes no
+    let rf = ask(&mut c, cmd::CREATE, ro, &create_req("ราคา.TXT", 0x0012_0089, 1, 0x40));
+    assert_eq!(status_of(&rf), status::SUCCESS, "found whatever the case");
+    assert_eq!(status_of(&ask(&mut c, cmd::CREATE, ro, &create_req("ใหม่.txt", 0x0012_019f, 2, 0x40))), status::ACCESS_DENIED);
+    assert_eq!(status_of(&ask(&mut c, cmd::CREATE, ro, &create_req("ราคา.txt", 0x0001_0080, 1, 0x1000))), status::ACCESS_DENIED);
+    // names that would leave the share
+    for bad in ["..\\docs\\x", "a:b", "x\\..\\..\\etc"] {
+        let a = ask(&mut c, cmd::CREATE, tid, &create_req(bad, 0x0012_0089, 1, 0));
+        assert!(matches!(status_of(&a), status::OBJECT_NAME_INVALID | status::OBJECT_PATH_NOT_FOUND), "{bad}");
+    }
+    // the file systems' size
+    let rq = ask(&mut c, cmd::CREATE, tid, &create_req("", 0x0012_0089, 1, 0x1));
+    let rfid = rq[HEADER + 64..HEADER + 80].to_vec();
+    let fs = ask(&mut c, cmd::QUERY_INFO, tid, &fid_body(24, 40, &rfid, &[41, 0, 2, 7, 64, 0, 0, 0]));
+    assert_eq!((status_of(&fs), u32_at(&fs, HEADER + 4)), (status::SUCCESS, Some(32)));
+    // the share itself is never deleted
+    assert_eq!(status_of(&ask(&mut c, cmd::CREATE, tid, &create_req("", 0x0001_0080, 1, 0x1001))), status::ACCESS_DENIED);
+
+    // a compound: CREATE, QUERY_INFO and CLOSE of the same new file, related
+    std::fs::write(root.join("docs").join("a.txt"), "abc").unwrap();
+    let mut parts = vec![];
+    for (i, (command, body)) in [(cmd::CREATE, create_req("A.TXT", 0x0012_0089, 1, 0)), (cmd::QUERY_INFO, fid_body(24, 40, &[0xff; 16], &[41, 0, 1, class::NETWORK_OPEN, 56, 0, 0, 0])), (cmd::CLOSE, fid_body(8, 24, &[0xff; 16], &[24, 0, 0, 0]))].into_iter().enumerate() {
+        let mut h = Header { command, credits: 1, message_id: 100 + i as u64, session_id: if i == 0 { sid } else { u64::MAX }, tree_id: if i == 0 { tid } else { u32::MAX }, flags: flags::SIGNED | if i > 0 { flags::RELATED_OPERATIONS } else { 0 }, ..Header::default() };
+        let mut m = wire::message(&h, &body);
+        while i < 2 && m.len() % 8 != 0 {
+            m.push(0);
+        }
+        if i < 2 {
+            h.next_command = m.len() as u32;
+            m[20..24].copy_from_slice(&h.next_command.to_le_bytes());
+        }
+        s.sign(&mut m);
+        parts.push(m);
+    }
+    let all = send(&mut c, &parts.concat());
+    let first = Header::parse(&all).unwrap();
+    let second = &all[first.next_command as usize..];
+    assert_eq!(status_of(second), status::SUCCESS, "QUERY_INFO of the file the CREATE opened");
+    assert_eq!(u64_at(second, HEADER + 8 + 40), Some(3), "a.txt holds 3 bytes");
+    let third = &second[Header::parse(second).unwrap().next_command as usize..];
+    assert_eq!(status_of(third), status::SUCCESS);
+    assert!(c.opens.len() <= 2, "the compound's file closed");
+
+    // CANCEL has no answer; a tree let go takes its files; LOGOFF takes the rest
+    assert_eq!(c.handle(&req(&s, cmd::CANCEL, sid, tid, 999, &[4, 0, 0, 0])), Out::Nothing);
+    assert_eq!(status_of(&ask(&mut c, cmd::TREE_DISCONNECT, ro, &[4, 0, 0, 0])), status::SUCCESS);
+    assert_eq!(status_of(&ask(&mut c, cmd::CREATE, ro, &create_req("ราคา.txt", 0x0012_0089, 1, 0))), status::NETWORK_NAME_DELETED);
+    ask(&mut c, cmd::LOGOFF, 0, &[4, 0, 0, 0]);
+    assert!(c.opens.is_empty() && c.trees.is_empty());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn validate_negotiate_on_3_0() {
+    let root = std::env::temp_dir().join(format!("phai-smb-v-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("docs")).unwrap();
+    let mut c = file_server(&root);
+    let (_, s, sid) = sign_in(&mut c, &[0x0202, 0x0300], "somchai", "ไผ่-2026");
+    let ipc = Header::parse(&send(&mut c, &req(&s, cmd::TREE_CONNECT, sid, 0, 5, &tree_req("\\\\x\\IPC$")))).unwrap().tree_id;
+    // what the client sent in negotiate_req: capabilities 0, its GUID 0x11.., security mode 1
+    let mut input = 0u32.to_le_bytes().to_vec();
+    input.extend_from_slice(&[0x11; 16]);
+    input.extend_from_slice(&1u16.to_le_bytes());
+    input.extend_from_slice(&2u16.to_le_bytes());
+    input.extend_from_slice(&0x0202u16.to_le_bytes());
+    input.extend_from_slice(&0x0300u16.to_le_bytes());
+    let io = |input: &[u8]| {
+        let mut b = 57u16.to_le_bytes().to_vec();
+        b.extend_from_slice(&[0, 0]);
+        b.extend_from_slice(&0x0014_0204u32.to_le_bytes());
+        b.extend_from_slice(&[0xff; 16]);
+        b.extend_from_slice(&((HEADER + 56) as u32).to_le_bytes());
+        b.extend_from_slice(&(input.len() as u32).to_le_bytes());
+        b.resize(56, 0);
+        b.extend_from_slice(input);
+        b
+    };
+    let a = send(&mut c, &req(&s, cmd::IOCTL, sid, ipc, 6, &io(&input)));
+    assert_eq!(status_of(&a), status::SUCCESS);
+    let out = &a[HEADER + 48..];
+    assert_eq!((&out[4..20], u16_at(out, 20), u16_at(out, 22)), (&[0x22; 16][..], Some(3), Some(0x0300)));
+    // changed on the way: the connection ends
+    let mut bad = input.clone();
+    bad[20] = 0;
+    assert_eq!(c.handle(&req(&s, cmd::IOCTL, sid, ipc, 7, &io(&bad))), Out::Close);
+    let _ = std::fs::remove_dir_all(&root);
 }

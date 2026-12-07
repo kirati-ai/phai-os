@@ -861,6 +861,7 @@ name = "phai-smb"
 version = "0.1.0"
 dependencies = [
  "phai-crypto",
+ "phai-directory",
 ]
 
 [[package]]

@@ -1,0 +1,676 @@
+//! A signed-in session's shares and files (docs/smb.md ส3; MS-SMB2 3.3.5.7-3.3.5.21): TREE_CONNECT
+//! and DISCONNECT, CREATE, CLOSE, READ, WRITE, FLUSH, QUERY_DIRECTORY, QUERY_INFO, SET_INFO,
+//! LOCK, IOCTL (VALIDATE_NEGOTIATE_INFO). A child of `conn`, so it keeps its trees and open files
+//! in the connection. Every file operation runs as the person signed in ([`as_person`]), so the
+//! kernel holds each folder's rights (the POSIX ACLs phaid writes) and what is made is theirs.
+
+use super::{Connection, Session};
+use crate::share::{self, class, Access, Info};
+use crate::wire::{cmd, status, u16_at, u32_at, u64_at, HEADER};
+use std::fs::File;
+use std::path::PathBuf;
+
+/// More status codes (MS-ERREF 2.3).
+const INVALID_INFO_CLASS: u32 = 0xc000_0003;
+const NO_SUCH_FILE: u32 = 0xc000_000f;
+const UNEXPECTED_IO_ERROR: u32 = 0xc000_00e9;
+const FS_DRIVER_REQUIRED: u32 = 0xc000_019c;
+
+/// Trees one connection may hold, and open files: a client with thousands is broken or hostile.
+const MAX_TREES: usize = 64;
+const MAX_OPENS: usize = 4096;
+
+/// What may be done in a share, as the access mask a client is told (MS-SMB2 2.2.13.1).
+const READ_ACCESS: u32 = 0x0012_00a9;
+const ALL_ACCESS: u32 = 0x001f_01ff;
+/// The access bits that change something.
+const WRITE_BITS: u32 = 0x2 | 0x4 | 0x10 | 0x40 | 0x100 | 0x1_0000 | 0x4_0000 | 0x8_0000 | 0x4000_0000 | 0x1000_0000;
+const MAXIMUM_ALLOWED: u32 = 0x0200_0000;
+
+/// The pipe share (IPC$): the share list comes through it in ส4.
+const IPC: usize = usize::MAX;
+
+pub(super) struct Tree {
+    share: usize,
+    write: bool,
+    session: u64,
+}
+
+pub(super) struct Open {
+    tree: u32,
+    session: u64,
+    path: PathBuf,
+    /// From the share's root, as `a\b`.
+    name: String,
+    dir: bool,
+    file: Option<File>,
+    access: u32,
+    delete: bool,
+    /// A folder's listing: the names that match, and how many were given.
+    scan: Option<(Vec<String>, usize)>,
+}
+
+/// An io error as NTSTATUS.
+fn ntstatus(e: &std::io::Error) -> u32 {
+    use std::io::ErrorKind as K;
+    match e.kind() {
+        K::NotFound => status::OBJECT_NAME_NOT_FOUND,
+        K::PermissionDenied => status::ACCESS_DENIED,
+        K::AlreadyExists => status::OBJECT_NAME_COLLISION,
+        _ => match e.raw_os_error() {
+            Some(39) => status::DIRECTORY_NOT_EMPTY,
+            Some(28) => status::DISK_FULL,
+            Some(21) => status::FILE_IS_A_DIRECTORY,
+            Some(20) => status::NOT_A_DIRECTORY,
+            Some(1) => status::ACCESS_DENIED,
+            _ => UNEXPECTED_IO_ERROR,
+        },
+    }
+}
+
+/// The calling thread's file-system identity, as `person` (uid, gid, groups), by raw system
+/// calls: the kernel keeps fsuid, fsgid and the groups for each thread, and one connection is
+/// one thread, so nothing else changes. Root again with (0, 0, []).
+#[cfg(target_os = "linux")]
+pub fn as_person(uid: u32, gid: u32, groups: &[u32]) -> bool {
+    extern "C" {
+        fn syscall(n: std::os::raw::c_long, ...) -> std::os::raw::c_long;
+    }
+    #[cfg(target_arch = "x86_64")]
+    const N: (i64, i64, i64) = (116, 123, 122); // setgroups, setfsgid, setfsuid
+    #[cfg(target_arch = "aarch64")]
+    const N: (i64, i64, i64) = (159, 152, 151);
+    // SAFETY: three system calls on this thread's own credentials, with a live slice
+    unsafe {
+        let g = syscall(N.0 as _, groups.len().min(65536) as std::os::raw::c_long, groups.as_ptr());
+        syscall(N.1 as _, gid as std::os::raw::c_long);
+        syscall(N.2 as _, uid as std::os::raw::c_long);
+        g == 0
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn as_person(_uid: u32, _gid: u32, _groups: &[u32]) -> bool {
+    true
+}
+
+fn read_at(f: &File, buf: &mut [u8], off: u64) -> std::io::Result<usize> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::FileExt;
+        f.read_at(buf, off)
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::FileExt;
+        f.seek_read(buf, off)
+    }
+}
+
+fn write_at(f: &File, mut buf: &[u8], mut off: u64) -> std::io::Result<()> {
+    while !buf.is_empty() {
+        #[cfg(unix)]
+        let n = std::os::unix::fs::FileExt::write_at(f, buf, off)?;
+        #[cfg(windows)]
+        let n = std::os::windows::fs::FileExt::seek_write(f, buf, off)?;
+        if n == 0 {
+            return Err(std::io::ErrorKind::WriteZero.into());
+        }
+        buf = &buf[n..];
+        off += n as u64;
+    }
+    Ok(())
+}
+
+fn file_id(b: &[u8], at: usize) -> Option<u64> {
+    let p = u64_at(b, at)?;
+    let v = u64_at(b, at + 8)?;
+    Some(if p == u64::MAX && v == u64::MAX { u64::MAX } else { v })
+}
+
+fn id_bytes(id: u64) -> [u8; 16] {
+    let mut b = [0u8; 16];
+    b[..8].copy_from_slice(&id.to_le_bytes());
+    b[8..].copy_from_slice(&id.to_le_bytes());
+    b
+}
+
+/// A body of StructureSize 9 with a buffer (QUERY_DIRECTORY, QUERY_INFO answers): from 72.
+fn buffer_body(data: &[u8]) -> Vec<u8> {
+    let mut b = 9u16.to_le_bytes().to_vec();
+    b.extend_from_slice(&((HEADER + 8) as u16).to_le_bytes());
+    b.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    b.extend_from_slice(data);
+    b
+}
+
+fn times_of(i: &Info, b: &mut Vec<u8>) {
+    for t in [i.created, i.accessed, i.written, i.changed] {
+        b.extend_from_slice(&t.to_le_bytes());
+    }
+    b.extend_from_slice(&i.alloc.to_le_bytes());
+    b.extend_from_slice(&i.size.to_le_bytes());
+    b.extend_from_slice(&i.attrs.to_le_bytes());
+}
+
+/// What a handler answers: the status, the body, and for TREE_CONNECT the new tree's id.
+pub(super) type Answer = (u32, Vec<u8>, Option<u32>);
+
+fn no(s: u32) -> Answer {
+    (s, Vec::new(), None)
+}
+
+impl Connection {
+    /// The person of a signed-in session.
+    fn user_of(&self, session: u64) -> Option<String> {
+        match self.sessions.get(&session) {
+            Some(Session::Valid { user, .. }) => Some(user.to_lowercase()),
+            _ => None,
+        }
+    }
+
+    /// This thread's file identity set to the session's person (kept until another's is needed).
+    fn become_user(&mut self, session: u64) -> bool {
+        let Some(user) = self.user_of(session) else { return false };
+        if self.acting.as_deref() == Some(user.as_str()) {
+            return true;
+        }
+        let Some((uid, gid, groups)) = (self.cfg.ids)(&user) else { return false };
+        if !as_person(uid, gid, &groups) {
+            return false;
+        }
+        self.acting = Some(user);
+        true
+    }
+
+    /// The trees and files of a session that ended.
+    pub(super) fn forget_session(&mut self, session: u64) {
+        self.trees.retain(|_, t| t.session != session);
+        self.opens.retain(|_, o| o.session != session);
+    }
+
+    /// One command on files, for the session `sid`, tree `tid`; `last` is the related compound's
+    /// last opened file.
+    pub(super) fn files(&mut self, command: u16, sid: u64, tid: u32, msg: &[u8], last: Option<u64>) -> Option<Answer> {
+        let b = &msg[HEADER..];
+        if command == cmd::TREE_CONNECT {
+            return Some(self.tree_connect(sid, msg));
+        }
+        // everything else is in a tree of this session
+        let Some(tree) = self.trees.get(&tid).filter(|t| t.session == sid).map(|t| (t.share, t.write)) else { return Some(no(status::NETWORK_NAME_DELETED)) };
+        if command == cmd::TREE_DISCONNECT {
+            self.trees.remove(&tid);
+            self.opens.retain(|_, o| o.tree != tid);
+            return Some((status::SUCCESS, vec![4, 0, 0, 0], None));
+        }
+        if command == cmd::IOCTL {
+            return self.ioctl(b, msg);
+        }
+        if tree.0 == IPC {
+            return Some(no(if command == cmd::CREATE { status::OBJECT_NAME_NOT_FOUND } else { status::NOT_SUPPORTED }));
+        }
+        if !self.become_user(sid) {
+            self.events.push(format!("session {sid:#x}: its person has no account on this machine"));
+            return Some(no(status::ACCESS_DENIED));
+        }
+        if command == cmd::CREATE {
+            return Some(self.create(sid, tid, tree, msg));
+        }
+        // the rest name an open file
+        let at = match command {
+            cmd::CLOSE | cmd::FLUSH => 8,
+            cmd::READ | cmd::WRITE => 16,
+            cmd::QUERY_DIRECTORY => 8,
+            cmd::QUERY_INFO => 24,
+            cmd::SET_INFO => 16,
+            cmd::LOCK => 8,
+            cmd::CHANGE_NOTIFY => 8,
+            _ => return Some(no(status::NOT_SUPPORTED)),
+        };
+        let fid = match file_id(b, at) {
+            Some(u64::MAX) => last?,
+            Some(f) => f,
+            None => return Some(no(status::INVALID_PARAMETER)),
+        };
+        if !self.opens.get(&fid).is_some_and(|o| o.session == sid && o.tree == tid) {
+            return Some(no(status::FILE_CLOSED));
+        }
+        Some(match command {
+            cmd::CLOSE => self.close(fid, b),
+            cmd::FLUSH => {
+                let o = &self.opens[&fid];
+                match &o.file {
+                    Some(f) if tree.1 => f.sync_data().map_or_else(|e| no(ntstatus(&e)), |_| (status::SUCCESS, vec![4, 0, 0, 0], None)),
+                    _ => (status::SUCCESS, vec![4, 0, 0, 0], None),
+                }
+            }
+            cmd::READ => self.read(fid, b),
+            cmd::WRITE => self.write(fid, tree.1, b, msg),
+            cmd::QUERY_DIRECTORY => self.query_directory(fid, b, msg),
+            cmd::QUERY_INFO => self.query_info(fid, tree.0, b),
+            cmd::SET_INFO => self.set_info(fid, tree, b, msg),
+            // byte-range locks are granted and not kept yet (docs/smb.md ส3: LOCK)
+            cmd::LOCK => (status::SUCCESS, vec![4, 0, 0, 0], None),
+            // a folder's changes are not watched yet: clients look again by themselves
+            _ => no(status::NOT_SUPPORTED),
+        })
+    }
+
+    /// TREE_CONNECT (2.2.9, 3.3.5.7): `\\server\share`; IPC$ as a pipe share.
+    fn tree_connect(&mut self, sid: u64, msg: &[u8]) -> Answer {
+        let b = &msg[HEADER..];
+        let (Some(off), Some(len)) = (u16_at(b, 4), u16_at(b, 6)) else { return no(status::INVALID_PARAMETER) };
+        let Some(path) = msg.get(off as usize..off as usize + len as usize).and_then(share::utf16_text) else { return no(status::INVALID_PARAMETER) };
+        let name = path.trim_start_matches('\\').split_once('\\').map(|(_, s)| s).unwrap_or("").to_string();
+        if self.trees.len() >= MAX_TREES {
+            return no(status::INSUFFICIENT_RESOURCES);
+        }
+        let Some(user) = self.user_of(sid) else { return no(status::USER_SESSION_DELETED) };
+        let (share, write, kind) = if name.eq_ignore_ascii_case("IPC$") {
+            (IPC, false, 2u8)
+        } else {
+            let Some(i) = self.cfg.shares.iter().position(|s| s.name.eq_ignore_ascii_case(&name)) else { return no(status::BAD_NETWORK_NAME) };
+            match (self.cfg.access)(&user, &self.cfg.shares[i].name) {
+                Access::None => {
+                    self.events.push(format!("{user}: no right to share {name}"));
+                    return no(status::ACCESS_DENIED);
+                }
+                a => (i, a == Access::Write, 1u8),
+            }
+        };
+        let mut tid = self.next_tree;
+        while tid == 0 || tid == u32::MAX || self.trees.contains_key(&tid) {
+            tid = tid.wrapping_add(1);
+        }
+        self.next_tree = tid.wrapping_add(1);
+        self.trees.insert(tid, Tree { share, write, session: sid });
+        self.events.push(format!("{user} opened share {name}{}", if share == IPC { "" } else if write { " (read-write)" } else { " (read)" }));
+        let mut r = 16u16.to_le_bytes().to_vec();
+        r.push(kind);
+        r.push(0);
+        r.extend_from_slice(&0u32.to_le_bytes()); // ShareFlags: manual caching
+        r.extend_from_slice(&0u32.to_le_bytes()); // Capabilities
+        r.extend_from_slice(&(if write { ALL_ACCESS } else { READ_ACCESS }).to_le_bytes());
+        (status::SUCCESS, r, Some(tid))
+    }
+
+    /// CREATE (2.2.13, 3.3.5.9): open or make a file or folder.
+    fn create(&mut self, sid: u64, tid: u32, tree: (usize, bool), msg: &[u8]) -> Answer {
+        let b = &msg[HEADER..];
+        if u16_at(b, 0) != Some(57) {
+            return no(status::INVALID_PARAMETER);
+        }
+        let (want, disposition, options) = (u32_at(b, 24).unwrap_or(0), u32_at(b, 36).unwrap_or(9), u32_at(b, 40).unwrap_or(0));
+        let (Some(off), Some(len)) = (u16_at(b, 44), u16_at(b, 46)) else { return no(status::INVALID_PARAMETER) };
+        let name = if len == 0 { Some(String::new()) } else { msg.get(off as usize..off as usize + len as usize).and_then(share::utf16_text) };
+        let Some(name) = name else { return no(status::OBJECT_NAME_INVALID) };
+        if self.opens.len() >= MAX_OPENS {
+            return no(status::INSUFFICIENT_RESOURCES);
+        }
+        let root = self.cfg.shares[tree.0].dir.clone();
+        let (path, exists) = match share::resolve(&root, &name) {
+            Ok(x) => x,
+            Err(s) => return no(s),
+        };
+        let (want_dir, want_file, delete) = (options & 0x1 != 0, options & 0x40 != 0, options & 0x1000 != 0);
+        let makes = matches!(disposition, 0 | 2 | 4 | 5) || (disposition == 3 && !exists);
+        if disposition > 5 || (want_dir && want_file) {
+            return no(status::INVALID_PARAMETER);
+        }
+        if !tree.1 && (want & WRITE_BITS != 0 || makes || delete) {
+            return no(status::ACCESS_DENIED);
+        }
+        let is_dir = exists && path.is_dir();
+        if exists && want_dir && !is_dir {
+            return no(status::NOT_A_DIRECTORY);
+        }
+        if exists && want_file && is_dir {
+            return no(status::FILE_IS_A_DIRECTORY);
+        }
+        if name.is_empty() && (disposition != 1 && disposition != 3 || delete) {
+            return no(status::ACCESS_DENIED); // the share itself is never made, emptied or deleted
+        }
+        let action;
+        match (disposition, exists) {
+            (1 | 4, false) => return no(status::OBJECT_NAME_NOT_FOUND),
+            (2, true) => return no(status::OBJECT_NAME_COLLISION),
+            (0 | 4 | 5, true) if is_dir => return no(status::INVALID_PARAMETER),
+            (1 | 3, true) => action = 1,
+            (_, true) => {
+                // overwritten (0: superseded): emptied
+                if let Err(e) = std::fs::OpenOptions::new().write(true).truncate(true).open(&path) {
+                    return no(ntstatus(&e));
+                }
+                action = if disposition == 0 { 0 } else { 3 };
+            }
+            (_, false) => {
+                let made = if want_dir { std::fs::create_dir(&path) } else { std::fs::OpenOptions::new().write(true).create_new(true).open(&path).map(|_| ()) };
+                if let Err(e) = made {
+                    return no(ntstatus(&e));
+                }
+                action = 2;
+            }
+        }
+        let meta = match std::fs::symlink_metadata(&path) {
+            Ok(m) => m,
+            Err(e) => return no(ntstatus(&e)),
+        };
+        let dir = meta.is_dir();
+        // a file is opened as the person: the kernel says whether they may read or write it
+        let wants_write = tree.1 && want & (WRITE_BITS | MAXIMUM_ALLOWED) & !0x1_0000 != 0;
+        let file = if dir {
+            None
+        } else {
+            let open = |w: bool| std::fs::OpenOptions::new().read(true).write(w).open(&path);
+            match open(wants_write) {
+                Ok(f) => Some(f),
+                // MAXIMUM_ALLOWED: what can be had
+                Err(_) if want & MAXIMUM_ALLOWED != 0 && want & WRITE_BITS == 0 => match open(false) {
+                    Ok(f) => Some(f),
+                    Err(e) => return no(ntstatus(&e)),
+                },
+                Err(e) => return no(ntstatus(&e)),
+            }
+        };
+        let info = Info::of(&meta, path.file_name().and_then(|n| n.to_str()).unwrap_or(""));
+        let access = if want & MAXIMUM_ALLOWED != 0 || want == 0 { if tree.1 { ALL_ACCESS } else { READ_ACCESS } } else { want };
+        let mut fid = self.next_file;
+        while fid == 0 || fid == u64::MAX || self.opens.contains_key(&fid) {
+            fid = fid.wrapping_add(1);
+        }
+        self.next_file = fid.wrapping_add(1);
+        let shown = share::parts(&name).map(|p| p.join("\\")).unwrap_or_default();
+        self.opens.insert(fid, Open { tree: tid, session: sid, path, name: shown, dir, file, access, delete, scan: None });
+        let mut r = 89u16.to_le_bytes().to_vec();
+        r.push(0); // no oplock
+        r.push(0);
+        r.extend_from_slice(&(action as u32).to_le_bytes());
+        times_of(&info, &mut r);
+        r.extend_from_slice(&[0; 4]);
+        r.extend_from_slice(&id_bytes(fid));
+        r.extend_from_slice(&[0; 8]); // no create contexts
+        (status::SUCCESS, r, None)
+    }
+
+    /// CLOSE (2.2.15): the file let go; deleted if asked; its last attributes if asked.
+    fn close(&mut self, fid: u64, b: &[u8]) -> Answer {
+        let Some(o) = self.opens.remove(&fid) else { return no(status::FILE_CLOSED) };
+        let post = u16_at(b, 2).unwrap_or(0) & 1 != 0;
+        drop(o.file);
+        let mut r = 60u16.to_le_bytes().to_vec();
+        r.extend_from_slice(&(post as u16).to_le_bytes());
+        r.extend_from_slice(&[0; 4]);
+        if o.delete {
+            // the last open of it: removed (a folder only if empty, as Windows)
+            let gone = if o.dir { std::fs::remove_dir(&o.path) } else { std::fs::remove_file(&o.path) };
+            if let Err(e) = gone {
+                self.events.push(format!("{}: not deleted ({e})", o.name));
+            }
+        }
+        match std::fs::symlink_metadata(&o.path) {
+            Ok(m) if post => times_of(&Info::of(&m, &o.name), &mut r),
+            _ => r.resize(60, 0),
+        }
+        (status::SUCCESS, r, None)
+    }
+
+    /// READ (2.2.19): at most what was negotiated (8 MiB), never the whole file at once.
+    fn read(&mut self, fid: u64, b: &[u8]) -> Answer {
+        let (len, off, min) = (u32_at(b, 4).unwrap_or(0).min(crate::wire::MAX_IO), u64_at(b, 8).unwrap_or(0), u32_at(b, 32).unwrap_or(0));
+        let o = &self.opens[&fid];
+        let Some(f) = &o.file else { return no(status::INVALID_DEVICE_REQUEST) };
+        let mut buf = vec![0u8; len as usize];
+        let mut n = 0;
+        while n < buf.len() {
+            match read_at(f, &mut buf[n..], off + n as u64) {
+                Ok(0) => break,
+                Ok(k) => n += k,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) => return no(ntstatus(&e)),
+            }
+        }
+        if (n == 0 && len > 0) || (n as u32) < min {
+            return no(status::END_OF_FILE);
+        }
+        buf.truncate(n);
+        let mut r = 17u16.to_le_bytes().to_vec();
+        r.push((HEADER + 16) as u8);
+        r.push(0);
+        r.extend_from_slice(&(n as u32).to_le_bytes());
+        r.extend_from_slice(&[0; 8]);
+        r.extend_from_slice(&buf);
+        (status::SUCCESS, r, None)
+    }
+
+    /// WRITE (2.2.21).
+    fn write(&mut self, fid: u64, tree_write: bool, b: &[u8], msg: &[u8]) -> Answer {
+        let (doff, len, off) = (u16_at(b, 2).unwrap_or(0) as usize, u32_at(b, 4).unwrap_or(0) as usize, u64_at(b, 8).unwrap_or(0));
+        let Some(data) = msg.get(doff..doff + len) else { return no(status::INVALID_PARAMETER) };
+        let o = &self.opens[&fid];
+        let Some(f) = &o.file else { return no(status::INVALID_DEVICE_REQUEST) };
+        if !tree_write || o.access & (0x2 | 0x4 | 0x1000_0000 | 0x4000_0000) == 0 {
+            return no(status::ACCESS_DENIED);
+        }
+        if let Err(e) = write_at(f, data, off) {
+            return no(ntstatus(&e));
+        }
+        let mut r = 17u16.to_le_bytes().to_vec();
+        r.extend_from_slice(&[0; 2]);
+        r.extend_from_slice(&(len as u32).to_le_bytes());
+        r.extend_from_slice(&[0; 8]);
+        (status::SUCCESS, r, None)
+    }
+
+    /// QUERY_DIRECTORY (2.2.33, 3.3.5.18): the names read once per scan, given in pages of what
+    /// the client's buffer holds; `.` and `..` first, as Windows' own servers.
+    fn query_directory(&mut self, fid: u64, b: &[u8], msg: &[u8]) -> Answer {
+        let (cls, fl, out_len) = (b[2], b[3], u32_at(b, 28).unwrap_or(0).min(crate::wire::MAX_IO) as usize);
+        let (Some(noff), Some(nlen)) = (u16_at(b, 24), u16_at(b, 26)) else { return no(status::INVALID_PARAMETER) };
+        let pattern = msg.get(noff as usize..noff as usize + nlen as usize).and_then(share::utf16_text).unwrap_or_else(|| "*".into());
+        let o = self.opens.get_mut(&fid).unwrap();
+        if !o.dir {
+            return no(status::INVALID_PARAMETER);
+        }
+        let first = o.scan.is_none() || fl & 0x11 != 0;
+        if first {
+            let rd = match std::fs::read_dir(&o.path) {
+                Ok(r) => r,
+                Err(e) => return no(ntstatus(&e)),
+            };
+            let mut names: Vec<String> = vec![".".into(), "..".into()];
+            // names that are not UTF-8 cannot be said in UTF-16: left out (docs/smb.md "ชื่อภาษาไทย")
+            names.extend(rd.flatten().filter(|e| e.file_type().is_ok_and(|t| !t.is_symlink())).filter_map(|e| e.file_name().into_string().ok()));
+            names.retain(|n| share::matches(&pattern, n));
+            o.scan = Some((names, 0));
+        }
+        let (names, at) = o.scan.as_mut().unwrap();
+        if *at >= names.len() {
+            return no(if first { NO_SUCH_FILE } else { status::NO_MORE_FILES });
+        }
+        let mut out: Vec<u8> = Vec::new();
+        let mut last_start = None;
+        while *at < names.len() {
+            let n = &names[*at];
+            let p = match n.as_str() {
+                "." => o.path.clone(),
+                ".." => o.path.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| o.path.clone()),
+                _ => o.path.join(n),
+            };
+            let Ok(m) = std::fs::symlink_metadata(&p) else {
+                *at += 1; // gone since the names were read
+                continue;
+            };
+            let Some(e) = share::dir_entry(cls, &Info::of(&m, n), n) else { return no(INVALID_INFO_CLASS) };
+            let start = out.len().next_multiple_of(8);
+            if start + e.len() > out_len {
+                if last_start.is_none() {
+                    return no(status::INFO_LENGTH_MISMATCH);
+                }
+                break;
+            }
+            out.resize(start, 0);
+            if let Some(ls) = last_start {
+                let next = (start - ls) as u32;
+                out[ls..ls + 4].copy_from_slice(&next.to_le_bytes());
+            }
+            out.extend_from_slice(&e);
+            last_start = Some(start);
+            *at += 1;
+            if fl & 0x02 != 0 {
+                break; // one entry asked
+            }
+        }
+        (status::SUCCESS, buffer_body(&out), None)
+    }
+
+    /// QUERY_INFO (2.2.37): a file's classes, the file system's; security not yet.
+    fn query_info(&mut self, fid: u64, share_i: usize, b: &[u8]) -> Answer {
+        let (kind, cls, out_len) = (b[2], b[3], u32_at(b, 4).unwrap_or(0) as usize);
+        let o = &self.opens[&fid];
+        let data = match kind {
+            1 => {
+                let m = match std::fs::symlink_metadata(&o.path) {
+                    Ok(m) => m,
+                    Err(e) => return no(ntstatus(&e)),
+                };
+                match share::file_info(cls, &Info::of(&m, &o.name), &o.name, o.access, o.delete) {
+                    Some(d) => d,
+                    None => return no(INVALID_INFO_CLASS),
+                }
+            }
+            2 => {
+                let s = &self.cfg.shares[share_i];
+                let (total, free) = share::space(&s.dir);
+                let serial = s.name.bytes().fold(0x5048_4149u32, |h, c| h.rotate_left(5) ^ c as u32);
+                match share::fs_info(cls, total, free, &s.name, serial, 0) {
+                    Some(d) => d,
+                    None => return no(INVALID_INFO_CLASS),
+                }
+            }
+            _ => return no(status::NOT_SUPPORTED),
+        };
+        if data.len() > out_len {
+            // the variable classes say as much as fits; the fixed ones are refused
+            return if matches!(cls, class::ALL | class::NAME | class::STREAM) && kind == 1 || kind == 2 && cls == 1 {
+                (status::BUFFER_OVERFLOW, buffer_body(&data[..out_len]), None)
+            } else {
+                no(status::INFO_LENGTH_MISMATCH)
+            };
+        }
+        (status::SUCCESS, buffer_body(&data), None)
+    }
+
+    /// SET_INFO (2.2.39): times, the end of file, delete, rename.
+    fn set_info(&mut self, fid: u64, tree: (usize, bool), b: &[u8], msg: &[u8]) -> Answer {
+        let (kind, cls, len, off) = (b[2], b[3], u32_at(b, 4).unwrap_or(0) as usize, u16_at(b, 8).unwrap_or(0) as usize);
+        let Some(data) = msg.get(off..off + len) else { return no(status::INVALID_PARAMETER) };
+        if kind != 1 {
+            return no(status::NOT_SUPPORTED);
+        }
+        if !tree.1 {
+            return no(status::ACCESS_DENIED);
+        }
+        let ok = (status::SUCCESS, vec![2, 0], None);
+        let o = self.opens.get_mut(&fid).unwrap();
+        match cls {
+            class::BASIC => {
+                // the last write time, when given (0 and -1 leave it)
+                let w = u64_at(data, 16).unwrap_or(0);
+                if let (Some(f), true) = (&o.file, w != 0 && w != u64::MAX) {
+                    let unix = (w / 10_000_000).saturating_sub(11_644_473_600);
+                    let t = std::time::UNIX_EPOCH + std::time::Duration::new(unix, (w % 10_000_000) as u32 * 100);
+                    if let Err(e) = f.set_modified(t) {
+                        return no(ntstatus(&e));
+                    }
+                }
+                ok
+            }
+            class::END_OF_FILE => {
+                let Some(f) = &o.file else { return no(status::INVALID_PARAMETER) };
+                match f.set_len(u64_at(data, 0).unwrap_or(0)) {
+                    Ok(()) => ok,
+                    Err(e) => no(ntstatus(&e)),
+                }
+            }
+            class::ALLOCATION => ok,
+            class::DISPOSITION | class::DISPOSITION_EX => {
+                let del = if cls == class::DISPOSITION { data.first().is_some_and(|x| *x != 0) } else { u32_at(data, 0).unwrap_or(0) & 1 != 0 };
+                if del && o.name.is_empty() {
+                    return no(status::ACCESS_DENIED);
+                }
+                if del && o.dir && std::fs::read_dir(&o.path).map(|mut r| r.next().is_some()).unwrap_or(false) {
+                    return no(status::DIRECTORY_NOT_EMPTY);
+                }
+                o.delete = del;
+                ok
+            }
+            class::RENAME => {
+                let (replace, nlen) = (data.first().is_some_and(|x| *x != 0), u32_at(data, 16).unwrap_or(0) as usize);
+                let Some(new) = data.get(20..20 + nlen).and_then(share::utf16_text) else { return no(status::OBJECT_NAME_INVALID) };
+                if o.name.is_empty() {
+                    return no(status::ACCESS_DENIED);
+                }
+                let root = self.cfg.shares[tree.0].dir.clone();
+                let (to, there) = match share::resolve(&root, &new) {
+                    Ok(x) => x,
+                    Err(s) => return no(s),
+                };
+                let o = self.opens.get_mut(&fid).unwrap();
+                let same = to == o.path || to.to_string_lossy().to_lowercase() == o.path.to_string_lossy().to_lowercase();
+                if there && !same {
+                    if !replace {
+                        return no(status::OBJECT_NAME_COLLISION);
+                    }
+                    if to.is_dir() {
+                        return no(status::ACCESS_DENIED);
+                    }
+                }
+                if let Err(e) = std::fs::rename(&o.path, &to) {
+                    return no(ntstatus(&e));
+                }
+                o.path = to;
+                o.name = share::parts(&new).map(|p| p.join("\\")).unwrap_or_default();
+                ok
+            }
+            _ => no(INVALID_INFO_CLASS),
+        }
+    }
+
+    /// IOCTL (2.2.31): FSCTL_VALIDATE_NEGOTIATE_INFO (3.3.5.15.12), which a 3.0 client asks to
+    /// see that nobody changed the NEGOTIATE on the way; a mismatch ends the connection.
+    fn ioctl(&mut self, b: &[u8], msg: &[u8]) -> Option<Answer> {
+        let code = u32_at(b, 4).unwrap_or(0);
+        match code {
+            0x0014_0204 => {
+                let (ioff, ilen) = (u32_at(b, 24)? as usize, u32_at(b, 28)? as usize);
+                let input = msg.get(ioff..ioff + ilen)?;
+                let a = self.agreed.as_ref()?;
+                let count = u16_at(input, 22)? as usize;
+                let dialects: Vec<u16> = (0..count.min(64)).filter_map(|i| u16_at(input, 24 + 2 * i)).collect();
+                if u32_at(input, 0)? != a.client_capabilities || input.get(4..20)? != a.client_guid || u16_at(input, 20)? != a.client_security_mode || !dialects.contains(&a.dialect) {
+                    self.events.push("VALIDATE_NEGOTIATE_INFO did not match the NEGOTIATE: closed".into());
+                    return None;
+                }
+                let caps: u32 = if a.dialect >= crate::negotiate::dialect::SMB21 { crate::negotiate::cap::LARGE_MTU } else { 0 };
+                let mut out = caps.to_le_bytes().to_vec();
+                out.extend_from_slice(&self.cfg.guid);
+                out.extend_from_slice(&3u16.to_le_bytes()); // signing enabled and required
+                out.extend_from_slice(&a.dialect.to_le_bytes());
+                let mut r = 49u16.to_le_bytes().to_vec();
+                r.extend_from_slice(&[0; 2]);
+                r.extend_from_slice(&code.to_le_bytes());
+                r.extend_from_slice(b.get(8..24)?);
+                r.extend_from_slice(&((HEADER + 48) as u32).to_le_bytes()); // input: none
+                r.extend_from_slice(&0u32.to_le_bytes());
+                r.extend_from_slice(&((HEADER + 48) as u32).to_le_bytes());
+                r.extend_from_slice(&(out.len() as u32).to_le_bytes());
+                r.extend_from_slice(&[0; 8]);
+                r.extend_from_slice(&out);
+                Some((status::SUCCESS, r, None))
+            }
+            // no DFS here
+            0x0006_0194 | 0x0006_01b0 => Some(no(FS_DRIVER_REQUIRED)),
+            _ => Some(no(status::NOT_SUPPORTED)),
+        }
+    }
+}

@@ -9,3 +9,5 @@ license.workspace = true
 
 [dependencies]
 phai-crypto = { path = "../phai-crypto" }
+# the shares and who may use them: Phai Directory's file (docs/directory.md)
+phai-directory = { path = "../phai-directory" }
