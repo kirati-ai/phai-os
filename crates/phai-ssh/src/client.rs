@@ -639,20 +639,44 @@ impl Drop for Tunnel {
             self.at = 0;
             ok = self.pump().is_ok();
         }
-        let mut w = Writer::new(transport::MSG_DISCONNECT);
-        w.u32(11).text("bye").text("");
-        if ok && self.c.send(&w.0).is_ok() {
-            let _ = self.c.stream.shutdown(std::net::Shutdown::Write);
-            let mut sink = [0u8; 4096];
-            let start = std::time::Instant::now();
-            while start.elapsed() < Duration::from_secs(2) {
-                match self.c.stream.read(&mut sink) {
-                    Ok(0) | Err(_) => break,
-                    Ok(_) => {}
+        if !ok {
+            self.c.broken = true;
+        }
+        self.c.bye();
+    }
+}
+
+impl Client {
+    /// DISCONNECT ("by application", RFC 4253 11.1), then what is left read to its end, two
+    /// seconds at most; nothing when the connection broke. Once.
+    fn bye(&mut self) {
+        if !self.broken {
+            let _ = self.stream.set_read_timeout(Some(Duration::from_secs(2)));
+            let _ = self.stream.set_write_timeout(Some(Duration::from_secs(2)));
+            let mut w = Writer::new(transport::MSG_DISCONNECT);
+            w.u32(11).text("bye").text("");
+            if self.send(&w.0).is_ok() {
+                let _ = self.stream.shutdown(std::net::Shutdown::Write);
+                let mut sink = [0u8; 4096];
+                let start = std::time::Instant::now();
+                while start.elapsed() < Duration::from_secs(2) {
+                    match self.stream.read(&mut sink) {
+                        Ok(0) | Err(_) => break,
+                        Ok(_) => {}
+                    }
                 }
             }
         }
-        let _ = self.c.stream.shutdown(std::net::Shutdown::Both);
+        self.broken = true;
+        let _ = self.stream.shutdown(std::net::Shutdown::Both);
+    }
+}
+
+/// A client let go without a way opened (logged in to learn the server's key, a refused key or
+/// password) says goodbye too, rather than dropping the socket.
+impl Drop for Client {
+    fn drop(&mut self) {
+        self.bye();
     }
 }
 
