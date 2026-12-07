@@ -639,6 +639,11 @@ pub fn menu_key_in(prog: &mut dyn Program, area: Rect, k: Key) -> bool {
             prog.live_mut().menu = None;
             prog.menu(&id);
         }
+        // a row that stays (a tick in a list): the menu stays open and the program hears of it
+        MenuHit::Part(id) => {
+            prog.live_mut().menu = Some(m);
+            prog.menu(&id);
+        }
         _ => prog.live_mut().menu = Some(m),
     }
     true
@@ -2035,6 +2040,17 @@ mod tests {
         assert!(!menu_rest(&mut m, area, 5, 290, 0.1), "elsewhere: nothing");
         assert!(menu_key_in(&mut m, area, Key::Up) && menu_key_in(&mut m, area, Key::Enter));
         assert_eq!((m.chosen.last().map(String::as_str), m.live.menu.is_none()), (Some("f59"), true));
+        // a row that stays (a tick in a filter's list): clicked or Enter, the menu stays open and
+        // the program hears of it
+        let ticks = Menu::new(vec![MenuItem::new("v:0", "ก").stays(), MenuItem::new("ok", "ตกลง")], 390, 10);
+        let (_, rows) = ticks.places(area);
+        m.live.menu = Some(ticks);
+        assert!(press(&mut m, &mut s, area, rows[0].x + 40, rows[0].y + 10, phai_input::BTN_LEFT as u32, true));
+        assert_eq!((m.chosen.last().map(String::as_str), m.live.menu.is_some()), (Some("v:0"), true));
+        assert!(menu_key_in(&mut m, area, Key::Home) && menu_key_in(&mut m, area, Key::Enter));
+        assert_eq!((m.chosen.len(), m.live.menu.is_some()), (4, true));
+        assert!(menu_key_in(&mut m, area, Key::End) && menu_key_in(&mut m, area, Key::Enter));
+        assert_eq!((m.chosen.last().map(String::as_str), m.live.menu.is_none()), (Some("ok"), true));
         // a form that cannot grow smaller (anchored top left only) is drawn smaller to fit; one that can takes the room
         let fixed = Form { name: "f", title: "", size: [320, 458], controls: &[] };
         assert_eq!(fit_to(&fixed, 320, 334), (233, 334, 334.0 / 458.0));
