@@ -1,0 +1,195 @@
+//! `phai-smb`: Phai's file sharing server (docs/smb.md).
+//!
+//!   phai-smb [--listen ADDR] [--port N] [--users FILE] [--name NAME]
+//!       listen (port 445 on every address) and serve each client in a thread of its own
+//!   phai-smb --hash
+//!       reads a password from the first line of stdin and prints its NT hash, for a line
+//!       `name:hash` of the users file
+//!
+//! The users file (/etc/phai/smb-users, root only): one person a line, `name:nthash` (32 hex
+//! digits); `#` starts a comment. Only the people in it may sign in; there is no guest.
+//! It runs on Windows too, for testing against Windows' own client on another port.
+
+use phai_smb::conn::{Config, Connection, Out};
+use phai_smb::wire;
+use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::process::ExitCode;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+/// Random bytes from the operating system.
+fn random(b: &mut [u8]) {
+    #[cfg(unix)]
+    {
+        std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(b)).expect("/dev/urandom");
+    }
+    #[cfg(windows)]
+    {
+        #[link(name = "advapi32")]
+        extern "system" {
+            #[link_name = "SystemFunction036"]
+            fn rtl_gen_random(buf: *mut u8, len: u32) -> u8;
+        }
+        // SAFETY: the buffer is valid for b.len() bytes
+        let ok = unsafe { rtl_gen_random(b.as_mut_ptr(), b.len() as u32) };
+        assert!(ok != 0, "RtlGenRandom");
+    }
+}
+
+fn unhex(s: &str) -> Option<Vec<u8>> {
+    if s.len() % 2 != 0 {
+        return None;
+    }
+    (0..s.len()).step_by(2).map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok()).collect()
+}
+
+/// The users file read; a broken line is said and left out, never guessed.
+fn users(text: &str) -> HashMap<String, [u8; 16]> {
+    let mut u = HashMap::new();
+    for (n, line) in text.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        match line.rsplit_once(':').and_then(|(name, h)| Some((name.trim(), <[u8; 16]>::try_from(unhex(h.trim())?).ok()?))) {
+            Some((name, h)) if !name.is_empty() => {
+                u.insert(name.to_lowercase(), h);
+            }
+            _ => eprintln!("phai-smb: users file line {}: not name:32-hex-digits, left out", n + 1),
+        }
+    }
+    u
+}
+
+/// The server's GUID: kept in /etc/phai/smb-guid so clients see the same server every start.
+fn guid() -> [u8; 16] {
+    let mut g = [0u8; 16];
+    #[cfg(target_os = "linux")]
+    {
+        let path = "/etc/phai/smb-guid";
+        if let Some(b) = std::fs::read_to_string(path).ok().and_then(|t| unhex(t.trim())).and_then(|v| <[u8; 16]>::try_from(v).ok()) {
+            return b;
+        }
+        random(&mut g);
+        let _ = std::fs::write(path, phai_crypto::hex(&g) + "\n");
+        return g;
+    }
+    #[allow(unreachable_code)]
+    {
+        random(&mut g);
+        g
+    }
+}
+
+fn hostname() -> String {
+    std::env::var("COMPUTERNAME").ok().or_else(|| std::fs::read_to_string("/etc/hostname").ok()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| "phai".into())
+}
+
+fn arg(args: &[String], name: &str) -> Option<String> {
+    args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned()
+}
+
+/// One client, until it goes, stays silent for 15 minutes, or breaks the protocol.
+fn serve(mut s: std::net::TcpStream, cfg: Arc<Config>) {
+    let peer = s.peer_addr().map(|a| a.to_string()).unwrap_or_default();
+    let _ = s.set_read_timeout(Some(Duration::from_secs(15 * 60)));
+    let _ = s.set_nodelay(true);
+    let mut c = Connection::new(cfg, random);
+    eprintln!("phai-smb: {peer}: connected");
+    loop {
+        let mut head = [0u8; 4];
+        if let Err(e) = s.read_exact(&mut head) {
+            eprintln!("phai-smb: {peer}: gone ({})", e.kind());
+            break;
+        }
+        let n = match wire::frame_len(head) {
+            Ok(n) => n,
+            Err(e) => {
+                eprintln!("phai-smb: {peer}: {e:?}, closed");
+                break;
+            }
+        };
+        let mut msg = vec![0u8; n];
+        if s.read_exact(&mut msg).is_err() {
+            break;
+        }
+        let out = c.handle(&msg);
+        for e in c.events.drain(..) {
+            eprintln!("phai-smb: {peer}: {e}");
+        }
+        match out {
+            Out::Send(r) => {
+                if s.write_all(&wire::frame(&r)).is_err() {
+                    break;
+                }
+            }
+            Out::Close => {
+                eprintln!("phai-smb: {peer}: the protocol broken, closed");
+                break;
+            }
+        }
+    }
+}
+
+fn run(args: &[String]) -> Result<(), String> {
+    if args.iter().any(|a| a == "--hash") {
+        let mut line = String::new();
+        std::io::stdin().read_line(&mut line).map_err(|e| e.to_string())?;
+        println!("{}", phai_crypto::hex(&phai_smb::ntlm::nt_hash(line.trim_end_matches(['\r', '\n']))));
+        return Ok(());
+    }
+    let port: u16 = arg(args, "--port").and_then(|p| p.parse().ok()).unwrap_or(445);
+    let path = arg(args, "--users").unwrap_or_else(|| "/etc/phai/smb-users".into());
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?;
+    let users = users(&text);
+    if users.is_empty() {
+        eprintln!("phai-smb: {path} names nobody: no one can sign in");
+    }
+    let name = arg(args, "--name").unwrap_or_else(hostname);
+    let cfg = Arc::new(Config { name: name.clone(), guid: guid(), users });
+    let listener = match arg(args, "--listen") {
+        Some(a) => std::net::TcpListener::bind((a.as_str(), port)),
+        None => std::net::TcpListener::bind(("::", port)).or_else(|_| std::net::TcpListener::bind(("0.0.0.0", port))),
+    }
+    .map_err(|e| format!("port {port}: {e}"))?;
+    eprintln!("phai-smb: {name} listening on port {port}, {} people may sign in", cfg.users.len());
+    let live = Arc::new(AtomicUsize::new(0));
+    for s in listener.incoming() {
+        let Ok(s) = s else { continue };
+        // at most 200 clients at once; more are turned away, not queued without end
+        if live.load(Ordering::SeqCst) >= 200 {
+            continue;
+        }
+        let (cfg, live) = (cfg.clone(), live.clone());
+        live.fetch_add(1, Ordering::SeqCst);
+        std::thread::spawn(move || {
+            // a panic in one connection ends that connection only
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| serve(s, cfg)));
+            live.fetch_sub(1, Ordering::SeqCst);
+        });
+    }
+    Ok(())
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match run(&args) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("phai-smb: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_users_file() {
+        let u = super::users("# who may sign in\nSomchai:a4f49c406510bdcab6824ee7c30fd852\n\nbroken line\nx:12\n");
+        assert_eq!(u.len(), 1);
+        assert!(u.contains_key("somchai"));
+    }
+}
