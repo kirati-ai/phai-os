@@ -41,6 +41,69 @@ pub enum Key {
     F(u8),
 }
 
+/// Alt pressed with a key, or alone. It is not a [`Key`] (programs that match every key keep working
+/// as they did): the window gives it through [`alt_key`], which shows KeyTips (Word's), chooses a menu
+/// row of its shortcut (`Ctrl+Alt+1`), else tells the program ([`Program::alt`]). Alt+F4, Alt+Tab,
+/// Alt+Space and Alt+Esc stay the system's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Alt {
+    /// Alt pressed and let go with nothing between (Word's KeyTips; F10 does the same).
+    Alone,
+    /// Alt with a key, and Ctrl and Shift as held: `With(key, ctrl, shift)`. The key is what it is
+    /// without Alt: a letter, digit or mark by its **place** on the keyboard as the US layout names it
+    /// (lower case: Alt+H is Alt+H with Thai typed too, Ctrl+Alt+1 is Ctrl+Alt+1), or a named key
+    /// (`With(Key::Up, false, true)` is Alt+Shift+Up), or F1-F12.
+    With(Key, bool, bool),
+}
+
+impl Alt {
+    /// Alt with `k` (Ctrl and Shift as given): a printable ASCII letter (lower case), a named key or
+    /// F1-F12. None for what cannot be one (a Thai letter: give the key's place instead).
+    pub fn with(k: Key, ctrl: bool, shift: bool) -> Option<Alt> {
+        let k = match k {
+            Key::Char(c) if (' '..='~').contains(&c) => Key::Char(c.to_ascii_lowercase()),
+            Key::Char(_) | Key::Ctrl(..) => return None,
+            Key::F(n) if !(1..=12).contains(&n) => return None,
+            Key::BackTab => Key::Tab,
+            k => k,
+        };
+        Some(Alt::With(k, ctrl, shift))
+    }
+}
+
+thread_local! {
+    /// The place on the keyboard of the key that typed the last letter, as the US layout names it.
+    static PLACE: std::cell::Cell<Option<char>> = const { std::cell::Cell::new(None) };
+}
+
+/// The place on the keyboard of the key that typed the last letter ([`Key::Char`]), as the US layout
+/// names it, lower case: with Thai typed, ก's key is `d`. The window says it before each letter (from
+/// the key's scan code); KeyTips read it, so they work in either language.
+pub fn key_place() -> Option<char> {
+    PLACE.with(|p| p.get())
+}
+
+/// Says where the next letter's key is ([`key_place`]); none: not known (the letter itself is read).
+pub fn set_key_place(place: Option<char>) {
+    PLACE.with(|p| p.set(place));
+}
+
+/// The place of the key that types `c` on the US or the Thai Kedmanee layout (with or without Shift),
+/// as the US layout names it, lower case: `d` for ก, `h` for ้ and for H. None: on neither.
+pub fn place_of(c: char) -> Option<char> {
+    if c.is_ascii_graphic() {
+        let lower = c.to_ascii_lowercase();
+        // a shifted mark (`!`) is the key of its unshifted one (`1`)
+        for code in 1..128u16 {
+            if phai_input::US.char(code, true) == Some(c) && !c.is_ascii_alphabetic() {
+                return phai_input::US.char(code, false);
+            }
+        }
+        return Some(lower);
+    }
+    (1..128u16).find(|&code| phai_input::KEDMANEE.char(code, false) == Some(c) || phai_input::KEDMANEE.char(code, true) == Some(c)).and_then(|code| phai_input::US.char(code, false))
+}
+
 /// The text-box key a key is, if it is one.
 pub fn edit_key(k: Key) -> Option<phai_surface::EditKey> {
     use phai_surface::EditKey as E;
@@ -76,6 +139,19 @@ pub fn key_with_ctrl(code: u16, shift: bool, ctrl: bool, group: u32) -> Option<K
         }
     }
     key_of(code, shift, group)
+}
+
+/// Alt with the key of an evdev code (Alt held): the key by its place (the US layout's letter, whatever
+/// the language), a named key or F1-F12, Ctrl and Shift as held. None for Alt, Shift and Ctrl themselves.
+pub fn alt_of_code(code: u16, shift: bool, ctrl: bool) -> Option<Alt> {
+    if matches!(code, phai_input::KEY_LEFTALT | phai_input::KEY_RIGHTALT | phai_input::KEY_LEFTSHIFT | phai_input::KEY_RIGHTSHIFT | phai_input::KEY_LEFTCTRL | phai_input::KEY_RIGHTCTRL) {
+        return None;
+    }
+    let plain = match key_with_ctrl(code, false, false, 0)? {
+        Key::Char(_) => Key::Char(phai_input::US.char(code, false)?),
+        k => k,
+    };
+    Alt::with(plain, ctrl, shift)
 }
 
 /// The key an evdev code means, with Shift and the desktop's language (`group` 1: Thai Kedmanee).
@@ -240,6 +316,16 @@ pub trait Program {
     /// A press in document `id` (a panel of class `document`), or a move while the button is held
     /// (`drag`): the place on its pages nearest the pointer, for the caret and the words chosen.
     fn doc(&mut self, _id: &str, _at: phai_surface::DocPoint, _drag: bool) {}
+    /// Whether the program takes KeyTips on its ribbon (Alt, F10: [`keytip_key`]): it does what is chosen
+    /// in [`Program::ribbon`]. False (the default): Alt and F10 come as keys.
+    fn keytips(&self) -> bool {
+        false
+    }
+    /// A ribbon's command chosen with the keyboard (its KeyTip), as [`Form::press_ribbon`] gives a click
+    /// on it: do what that click does.
+    fn ribbon(&mut self, _press: phai_surface::RibbonPress) {}
+    /// Alt alone or with a key that neither KeyTips nor a menu row's shortcut took ([`alt_key`]).
+    fn alt(&mut self, _a: Alt) {}
 }
 
 thread_local! {
@@ -399,13 +485,120 @@ pub fn key_words(k: Key) -> Option<String> {
     }
 }
 
+/// How Alt with a key is written in a menu's row: Ctrl, Alt, Shift in that order (`Ctrl+Alt+1`,
+/// `Alt+Shift+Up`), as Word's lists write them. None for Alt alone.
+pub fn alt_words(a: Alt) -> Option<String> {
+    let Alt::With(k, ctrl, shift) = a else { return None };
+    let name = match k {
+        Key::Char(' ') => "Space".to_string(),
+        Key::Char(c) => c.to_ascii_uppercase().to_string(),
+        Key::F(n) => format!("F{n}"),
+        Key::Enter => "Enter".into(),
+        Key::Backspace => "Backspace".into(),
+        Key::Delete => "Delete".into(),
+        Key::Escape => "Esc".into(),
+        Key::Tab | Key::BackTab => "Tab".into(),
+        Key::Left => "Left".into(),
+        Key::Right => "Right".into(),
+        Key::Up => "Up".into(),
+        Key::Down => "Down".into(),
+        Key::Home => "Home".into(),
+        Key::End => "End".into(),
+        Key::PageUp => "PageUp".into(),
+        Key::PageDown => "PageDown".into(),
+        Key::Ctrl(..) => return None,
+    };
+    Some(format!("{}Alt+{}{name}", if ctrl { "Ctrl+" } else { "" }, if shift { "Shift+" } else { "" }))
+}
+
+/// Alt, alone or with a key ([`Alt`]): KeyTips first (Alt alone shows or hides them, Alt with a tab's
+/// letter shows that tab's: [`keytip_key`]), then a menu bar's row with its shortcut (`Ctrl+Alt+1`),
+/// else the program's ([`Program::alt`]). True when something took it (the window is drawn again).
+pub fn alt_key(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, a: Alt) -> bool {
+    if prog.keytips() {
+        let form = *prog.form();
+        let shown = form.ribbon_tips_shown(prog.live());
+        match a {
+            Alt::Alone if shown => {
+                form.hide_ribbon_tips(prog.live_mut());
+                return true;
+            }
+            Alt::Alone => {
+                if form.show_ribbon_tips(s, area, prog.live_mut(), None) {
+                    return true;
+                }
+            }
+            Alt::With(Key::Char(c), false, false) if c.is_ascii_alphanumeric() && !shown => {
+                if form.show_ribbon_tips(s, area, prog.live_mut(), Some(c)) {
+                    return true;
+                }
+            }
+            Alt::With(..) if shown => form.hide_ribbon_tips(prog.live_mut()),
+            Alt::With(..) => {}
+        }
+    }
+    if let Some(words) = alt_words(a) {
+        if menu_shortcut_words(prog, &words) {
+            return true;
+        }
+    }
+    prog.alt(a);
+    true
+}
+
+/// KeyTips on the form's ribbon (Word's), for a program that takes them ([`Program::keytips`]): F10
+/// shows them, and again puts them away (Alt alone does the same through [`alt_key`]); while shown, a letter (by its key's place: [`key_place`], so Thai
+/// typed works) narrows or chooses, Escape goes back a level, and what is chosen is told the program as
+/// a click on it would be ([`Program::ribbon`]); any other key puts them away and goes on. True when the
+/// key was theirs.
+pub fn keytip_key(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, k: Key) -> bool {
+    use phai_surface::TipKey;
+    if !prog.keytips() {
+        return false;
+    }
+    let form = *prog.form();
+    let shown = form.ribbon_tips_shown(prog.live());
+    if k == Key::F(10) && !mods().0 {
+        if shown {
+            form.hide_ribbon_tips(prog.live_mut());
+            return true;
+        }
+        return form.show_ribbon_tips(s, area, prog.live_mut(), None);
+    }
+    if !shown {
+        return false;
+    }
+    let tk = match k {
+        Key::Escape => TipKey::Back,
+        Key::Char(c) => match key_place().or_else(|| place_of(c)).filter(|p| p.is_ascii_alphanumeric()) {
+            Some(p) => TipKey::Letter(p),
+            None => TipKey::Other,
+        },
+        _ => TipKey::Other,
+    };
+    match form.ribbon_tip_key(s, area, prog.live_mut(), tk) {
+        None => false,
+        Some(phai_surface::RibbonPress::Shown) => true,
+        Some(p) => {
+            prog.ribbon(p);
+            true
+        }
+    }
+}
+
 /// A key that is a shortcut of a row of the menu bar's menus (Ctrl+S: บันทึก): the program told
 /// that row's id, as if it were chosen. True when it was one.
 pub fn menu_shortcut(prog: &mut dyn Program, k: Key) -> bool {
     let Some(words) = key_words(k) else { return false };
+    menu_shortcut_words(prog, &words)
+}
+
+/// The menu bar's row whose shortcut is written `words` (`Ctrl+Alt+1`): the program told its id. True
+/// when there was one.
+pub fn menu_shortcut_words(prog: &mut dyn Program, words: &str) -> bool {
     let form = *prog.form();
     for name in form.bar_menus(prog.live()) {
-        let found = prog.menu_named(&name).and_then(|items| items.into_iter().find(|i| !i.id.is_empty() && i.keys.eq_ignore_ascii_case(&words)));
+        let found = prog.menu_named(&name).and_then(|items| items.into_iter().find(|i| !i.id.is_empty() && i.keys.eq_ignore_ascii_case(words)));
         if let Some(item) = found {
             prog.menu(&item.id);
             return true;
@@ -678,6 +871,10 @@ pub const WINDOW_BUTTONS: i32 = 138;
 /// own drawing. True when the window should be drawn again. The same on Phai Desktop and Windows.
 pub fn press(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, x: i32, y: i32, button: u32, down: bool) -> bool {
     let form = *prog.form();
+    // a press anywhere puts KeyTips away (a click on the ribbon does what it does)
+    if down && form.ribbon_tips_shown(prog.live()) {
+        form.hide_ribbon_tips(prog.live_mut());
+    }
     let left = button == phai_input::BTN_LEFT as u32;
     let middle = button == phai_input::BTN_MIDDLE as u32;
     // an open dialog takes every click: a button answers it, the rest wait (it is modal)
@@ -876,33 +1073,62 @@ pub fn click(prog: &mut dyn Program, x: i32, y: i32) {
 /// The same with another button (evdev's: BTN_RIGHT 0x111, BTN_MIDDLE 0x112).
 pub fn click_with(prog: &mut dyn Program, x: i32, y: i32, button: u32) {
     let [w, h] = prog.form().size;
-    let mut c = Canvas::new(w.max(1) as usize, h.max(1) as usize);
-    let mut look = phai_display::look(w.max(1) as usize, h.max(1) as usize);
-    let mut s = Surface { c: &mut c, look: &mut look };
     let area = Rect::new(0, 0, w, h);
-    prog.pointer(Pointer::Move(x, y));
-    for down in [true, false] {
-        press(prog, &mut s, area, x, y, button, down);
+    offscreen(w, h, &mut |s| {
+        prog.pointer(Pointer::Move(x, y));
+        for down in [true, false] {
+            press(prog, s, area, x, y, button, down);
+        }
+    });
+}
+
+thread_local! {
+    /// The canvas and look a window-less key or click measures words with ([`key`], [`click`]), kept for
+    /// the next of the same size: making a look (its fonts, icons and wallpaper) costs seconds unoptimised,
+    /// and a test types many keys.
+    static OFFSCREEN: std::cell::RefCell<Option<((i32, i32), Canvas, Look)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// `f` with a painter of a window `w` x `h` that is not shown (kept between calls of the same size).
+fn offscreen(w: i32, h: i32, f: &mut dyn FnMut(&mut dyn Painter)) {
+    let kept = OFFSCREEN.with(|o| o.borrow_mut().take()).filter(|k| k.0 == (w, h));
+    let (_, mut c, mut look) = kept.unwrap_or_else(|| ((w, h), Canvas::new(w.max(1) as usize, h.max(1) as usize), phai_display::look(w.max(1) as usize, h.max(1) as usize)));
+    {
+        let mut s = Surface { c: &mut c, look: &mut look };
+        f(&mut s);
     }
+    OFFSCREEN.with(|o| *o.borrow_mut() = Some(((w, h), c, look)));
 }
 
 /// A key as a person's, with no window (tests and pictures): a dialog's first, a menu's, the text
 /// box with the keyboard (`clip` the clipboard's words for Ctrl+V), else the program's.
 pub fn key(prog: &mut dyn Program, k: Key, clip: Option<String>) {
     let [w, h] = prog.form().size;
-    let mut c = Canvas::new(w.max(1) as usize, h.max(1) as usize);
-    let mut look = phai_display::look(w.max(1) as usize, h.max(1) as usize);
-    let mut s = Surface { c: &mut c, look: &mut look };
     let area = Rect::new(0, 0, w, h);
-    if dialog_key(prog, &mut s, k) || menu_key_in(prog, area, k) {
-        return;
+    // a letter's key, as the window would say it
+    if let Key::Char(c) = k {
+        set_key_place(place_of(c));
     }
-    let got = clip.clone();
-    let get = move || got.clone();
-    let set = |_: &str| {};
-    if !form_key(prog, &mut s, area, k, Some((&get, &set))) && !menu_shortcut(prog, k) {
-        prog.key(k);
-    }
+    offscreen(w, h, &mut |s| {
+        if keytip_key(prog, s, area, k) || dialog_key(prog, s, k) || menu_key_in(prog, area, k) {
+            return;
+        }
+        let got = clip.clone();
+        let get = move || got.clone();
+        let set = |_: &str| {};
+        if !form_key(prog, s, area, k, Some((&get, &set))) && !menu_shortcut(prog, k) {
+            prog.key(k);
+        }
+    });
+}
+
+/// Alt as a person's, with no window (tests and pictures): [`alt_key`].
+pub fn press_alt(prog: &mut dyn Program, a: Alt) {
+    let [w, h] = prog.form().size;
+    let area = Rect::new(0, 0, w, h);
+    offscreen(w, h, &mut |s| {
+        alt_key(prog, s, area, a);
+    });
 }
 
 /// What the pointer did, at (x, y) in the window; buttons are evdev's (BTN_LEFT 0x110,
@@ -1174,7 +1400,7 @@ mod run_unix {
         let mut dev = 1.0f32;
         let px = |v: i32, dev: f32| ((v as f32) * dev).round().max(1.0) as i32;
         let (mut ptr, mut pointer, mut keyboard) = ((-1i32, -1i32), 0u32, 0u32);
-        let (mut shift, mut ctrl, mut group) = (false, false, 0u32);
+        let (mut shift, mut ctrl, mut alt, mut alt_alone, mut group) = (false, false, false, false, 0u32);
         let mut dirty = true;
         // the title shown, set again whenever the program's own changes (a folder opened in ไฟล์,
         // "(ผู้ดูแลเครื่อง)" in a window run as the keeper)
@@ -1253,6 +1479,7 @@ mod run_unix {
                     ("wl_pointer", "leave") => ptr = (-1, -1),
                     ("wl_pointer", "button") => {
                         let (button, down) = (e.uint(2), e.uint(3) == 1);
+                        alt_alone = false;
                         let mut s = Surface { c: &mut canvas, look: &mut look };
                         dirty |= press(prog, &mut s, units(w, h, fit), ptr.0, ptr.1, button, down);
                     }
@@ -1268,13 +1495,43 @@ mod run_unix {
                         }
                     }
                     ("wl_keyboard", "modifiers") => {
-                        // the modifiers held: Shift 1, Control 4 (XKB's)
+                        // the modifiers held: Shift 1, Control 4, Alt (Mod1) 8 (XKB's)
                         shift = e.uint(1) & 1 != 0;
                         ctrl = e.uint(1) & 4 != 0;
+                        alt = e.uint(1) & 8 != 0;
                         set_mods(shift, ctrl);
                         group = e.uint(4);
                     }
+                    // Alt let go with nothing pressed since it went down: Alt alone (KeyTips)
+                    ("wl_keyboard", "key") if e.uint(3) == 0 => {
+                        let code = e.uint(2) as u16;
+                        if matches!(code, phai_input::KEY_LEFTALT | phai_input::KEY_RIGHTALT) && std::mem::take(&mut alt_alone) {
+                            let area = units(w, h, fit);
+                            let mut s = Surface { c: &mut canvas, look: &mut look };
+                            alt_key(prog, &mut s, area, Alt::Alone);
+                            dirty = true;
+                        }
+                    }
                     ("wl_keyboard", "key") if e.uint(3) == 1 => {
+                        let code = e.uint(2) as u16;
+                        alt_alone = matches!(code, phai_input::KEY_LEFTALT | phai_input::KEY_RIGHTALT);
+                        set_key_place(phai_input::US.char(code, false));
+                        // Alt with a key: KeyTips, a menu row's shortcut, or the program's
+                        if alt {
+                            if let Some(a) = alt_of_code(code, shift, ctrl) {
+                                let mut s = Surface { c: &mut canvas, look: &mut look };
+                                dirty |= alt_key(prog, &mut s, units(w, h, fit), a);
+                            }
+                            continue;
+                        }
+                        let taken = key_with_ctrl(code, shift, ctrl, group).is_some_and(|k| {
+                            let mut s = Surface { c: &mut canvas, look: &mut look };
+                            keytip_key(prog, &mut s, units(w, h, fit), k)
+                        });
+                        if taken {
+                            dirty = true;
+                            continue;
+                        }
                         let dk = key_with_ctrl(e.uint(2) as u16, shift, ctrl, group).filter(|k| {
                             let mut s = Surface { c: &mut canvas, look: &mut look };
                             dialog_key(prog, &mut s, *k)
@@ -2057,6 +2314,18 @@ mod tests {
         assert_eq!(fit_to(&fixed, 400, 500), (400, 500, 1.0), "room enough: as it is");
         assert_eq!(units(233, 334, 334.0 / 458.0), Rect::new(0, 0, 320, 458));
         // Ctrl and the F keys from evdev: S is 31, F5 63; Ctrl+S in Thai is still Ctrl+S
+        assert_eq!(alt_of_code(35, false, false), Some(Alt::With(Key::Char('h'), false, false)), "Alt+H, in Thai too");
+        assert_eq!(alt_of_code(103, true, false), Some(Alt::With(Key::Up, false, true)));
+        assert_eq!(alt_of_code(2, false, true), Some(Alt::With(Key::Char('1'), true, false)));
+        assert_eq!(alt_of_code(phai_input::KEY_LEFTALT, false, false), None);
+        assert_eq!(alt_words(Alt::With(Key::Char('1'), true, false)).as_deref(), Some("Ctrl+Alt+1"));
+        assert_eq!(alt_words(Alt::With(Key::Up, false, true)).as_deref(), Some("Alt+Shift+Up"));
+        assert_eq!(alt_words(Alt::Alone), None);
+        assert_eq!(Alt::with(Key::Char('ก'), false, false), None, "a Thai letter: its key's place instead");
+        assert_eq!(place_of('ก'), Some('d'));
+        assert_eq!(place_of('้'), Some('h'));
+        assert_eq!(place_of('H'), Some('h'));
+        assert_eq!(place_of('!'), Some('1'));
         assert_eq!(key_with_ctrl(31, false, true, 1), Some(Key::Ctrl('s', false)));
         assert_eq!(key_with_ctrl(49, true, true, 0), Some(Key::Ctrl('n', true)));
         assert_eq!(key_with_ctrl(63, false, false, 0), Some(Key::F(5)));

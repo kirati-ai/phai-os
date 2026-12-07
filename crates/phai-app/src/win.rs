@@ -381,7 +381,12 @@ const WM_PAINT: u32 = 0x000F;
 const WM_CLOSE: u32 = 0x0010;
 const WM_ERASEBKGND: u32 = 0x0014;
 const WM_KEYDOWN: u32 = 0x0100;
+const WM_KEYUP: u32 = 0x0101;
 const WM_CHAR: u32 = 0x0102;
+const WM_SYSKEYDOWN: u32 = 0x0104;
+const WM_SYSKEYUP: u32 = 0x0105;
+const WM_SYSCHAR: u32 = 0x0106;
+const WM_KILLFOCUS: u32 = 0x0008;
 const WM_MOUSEMOVE: u32 = 0x0200;
 const WM_LBUTTONDOWN: u32 = 0x0201;
 const WM_LBUTTONUP: u32 = 0x0202;
@@ -432,6 +437,10 @@ pub enum Ev {
     /// Scrolled, in pixels, down positive.
     Wheel(i32, i32, f32),
     Key(Key),
+    /// Alt alone or with a key ([`crate::alt_key`]).
+    Alt(Alt),
+    /// Where the next letter's key is on the keyboard ([`crate::key_place`]), said just before it.
+    Place(Option<char>),
     /// The window moved to a screen of another scale: its DPI (96 is 100 %).
     Dpi(u32),
     /// Windows' settings changed (text size, theme... they come in bursts, mostly unrelated).
@@ -494,6 +503,10 @@ thread_local! {
     static HIGH: RefCell<Option<u16>> = const { RefCell::new(None) };
     /// The pointer's shape over the window's inside now (an IDC_*; 0: none).
     static SHAPE: std::cell::Cell<usize> = const { std::cell::Cell::new(32512) };
+    /// Alt went down and nothing else since: its release is Alt alone.
+    static ALT_ALONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The place of the key last pressed, for the letter it types next (WM_CHAR).
+    static PLACE_DOWN: std::cell::Cell<Option<char>> = const { std::cell::Cell::new(None) };
 }
 
 /// Shows shape `idc` (0: no pointer).
@@ -522,6 +535,29 @@ fn lo(l: isize) -> i32 {
 }
 fn hi(l: isize) -> i32 {
     ((l >> 16) & 0xFFFF) as u16 as i16 as i32
+}
+
+/// A key with Alt held (WM_SYSKEYDOWN, or WM_KEYDOWN with Ctrl and Alt): [`Alt::With`] the key by
+/// its virtual-key code where it is named (arrows, F-keys) and else by its place (`scan`, the scan code:
+/// the US layout's letter there, so Alt+H is Alt+H with Thai typed). None for Alt, Shift and Ctrl
+/// themselves, and for keys that are neither.
+pub fn alt_chord(vk: usize, scan: u16, ctrl: bool, shift: bool) -> Option<Alt> {
+    if matches!(vk, 0x10..=0x12 | 0xA0..=0xA5) {
+        return None;
+    }
+    let plain = if (0x70..=0x7B).contains(&vk) {
+        Key::F((vk - 0x6F) as u8)
+    } else if let Some(k) = key_of_vk(vk) {
+        k
+    } else {
+        Key::Char(phai_input::US.char(scan, false)?)
+    };
+    Alt::with(plain, ctrl, shift)
+}
+
+/// The place (the US layout's letter, lower case) of a key by its scan code, for [`crate::key_place`].
+pub fn place_of_scan(scan: u16) -> Option<char> {
+    phai_input::US.char(scan, false)
 }
 
 /// The key a WM_KEYDOWN's virtual-key code is, for the keys that are not typed letters.
@@ -620,6 +656,7 @@ unsafe extern "system" fn proc_(h: HWND, m: u32, w: usize, l: isize) -> isize {
             note(Ev::Move(lo(l), hi(l)));
         }
         WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN => {
+            ALT_ALONE.with(|a| a.set(false));
             unsafe { SetCapture(h) };
             note(Ev::Move(lo(l), hi(l)));
             note(Ev::Button(button(m), true));
@@ -637,11 +674,59 @@ unsafe extern "system" fn proc_(h: HWND, m: u32, w: usize, l: isize) -> isize {
             let notches = hi(w as isize) as f32 / 120.0;
             note(Ev::Wheel(p[0], p[1], -notches * 48.0));
         }
-        // (Alt's keys, WM_SYSKEYDOWN, stay Windows': Alt+F4 closes)
+        // Alt's keys: Alt with a key comes as [`Alt::With`] (Alt+F4, Alt+Tab, Alt+Space and Alt+Esc
+        // stay Windows'), F10 as F10, Alt pressed and let go alone as [`Alt::Alone`] (Word's KeyTips);
+        // none of them opens the system's menu mode
+        WM_SYSKEYDOWN => {
+            let scan = ((l >> 16) & 0xFF) as u16;
+            let repeat = (l >> 30) & 1 != 0;
+            let shift = unsafe { GetKeyState(0x10) } < 0;
+            let alt = unsafe { GetKeyState(0x12) } < 0;
+            if w == 0x12 {
+                if !repeat {
+                    ALT_ALONE.with(|a| a.set(true));
+                }
+                return 0;
+            }
+            ALT_ALONE.with(|a| a.set(false));
+            if !alt && w == 0x79 {
+                note(Ev::Key(Key::F(10)));
+                return 0;
+            }
+            // Windows' own: close, switch, the window's menu
+            if matches!(w, 0x73 | 0x09 | 0x20 | 0x1B) {
+                return unsafe { DefWindowProcW(h, m, w, l) };
+            }
+            if let Some(a) = alt_chord(w, scan, false, shift) {
+                note(Ev::Alt(a));
+                return 0;
+            }
+            return unsafe { DefWindowProcW(h, m, w, l) };
+        }
+        WM_SYSKEYUP | WM_KEYUP if w == 0x12 => {
+            if ALT_ALONE.with(|a| a.replace(false)) {
+                note(Ev::Alt(Alt::Alone));
+            }
+            return 0;
+        }
+        // Alt+letter's character: taken (Windows would ring for a menu it has not); Alt+Space opens the
+        // window's menu as ever
+        WM_SYSCHAR if w != 0x20 => return 0,
+        WM_KILLFOCUS => {
+            ALT_ALONE.with(|a| a.set(false));
+            return unsafe { DefWindowProcW(h, m, w, l) };
+        }
         WM_KEYDOWN => {
+            ALT_ALONE.with(|a| a.set(false));
             let ctrl = unsafe { GetKeyState(0x11) } < 0;
             let shift = unsafe { GetKeyState(0x10) } < 0;
-            if let (true, Some(k)) = (ctrl, ctrl_key(w, shift)) {
+            let alt = unsafe { GetKeyState(0x12) } < 0;
+            let scan = ((l >> 16) & 0xFF) as u16;
+            PLACE_DOWN.with(|p| p.set(place_of_scan(scan)));
+            // Ctrl and Alt together come here, not as WM_SYSKEYDOWN
+            if let (true, true, Some(a)) = (ctrl, alt, alt_chord(w, scan, ctrl, shift)) {
+                note(Ev::Alt(a));
+            } else if let (true, Some(k)) = (ctrl, ctrl_key(w, shift)) {
                 note(Ev::Key(k));
             } else if (0x70..=0x7B).contains(&w) {
                 note(Ev::Key(Key::F((w - 0x6F) as u8)));
@@ -651,6 +736,7 @@ unsafe extern "system" fn proc_(h: HWND, m: u32, w: usize, l: isize) -> isize {
         }
         WM_CHAR => {
             if let Some(c) = HIGH.with(|hg| char_of(w as u16, &mut hg.borrow_mut())) {
+                note(Ev::Place(PLACE_DOWN.with(|p| p.get())));
                 note(Ev::Key(Key::Char(c)));
             }
         }
@@ -931,9 +1017,14 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
                     let ctrl = unsafe { GetKeyState(0x11) } < 0;
                     dirty |= wheel(prog, area, (x as f32 / sc) as i32, (y as f32 / sc) as i32, 0.0, down / sc, ctrl);
                 }
+                Ev::Place(p) => set_key_place(p),
+                Ev::Alt(a) => {
+                    set_mods(unsafe { GetKeyState(0x10) } < 0, unsafe { GetKeyState(0x11) } < 0);
+                    dirty |= with_painter(&mut canvas, &mut look, sc, |s| alt_key(prog, s, area, a));
+                }
                 Ev::Key(k) if {
                     set_mods(unsafe { GetKeyState(0x10) } < 0, unsafe { GetKeyState(0x11) } < 0);
-                    with_painter(&mut canvas, &mut look, sc, |s| dialog_key(prog, s, k))
+                    with_painter(&mut canvas, &mut look, sc, |s| keytip_key(prog, s, area, k) || dialog_key(prog, s, k))
                 } => dirty = true,
                 Ev::Key(k) if menu_key_in(prog, area, k) => dirty = true,
                 Ev::Key(k) => {
@@ -1143,6 +1234,21 @@ mod tests {
         for c in Cursor::ALL {
             assert!(c == Cursor::None || idc(c) >= 32512, "{} has a shape", c.css());
         }
+    }
+
+    #[test]
+    fn alt_with_a_key_by_its_place_whatever_the_language() {
+        // H's key (scan 0x23) is Alt+H with Thai typed too; Ctrl+Alt+1 (scan 2); Alt+Shift+Up by its vk
+        assert_eq!(alt_chord(0x48, 0x23, false, false), Some(Alt::With(Key::Char('h'), false, false)));
+        assert_eq!(alt_chord(0x31, 0x02, true, false), Some(Alt::With(Key::Char('1'), true, false)));
+        assert_eq!(alt_chord(0x26, 0x48, false, true), Some(Alt::With(Key::Up, false, true)));
+        assert_eq!(alt_chord(0x73, 0x3E, false, false), Some(Alt::With(Key::F(4), false, false)));
+        assert_eq!(alt_chord(0x10, 0x2A, false, true), None, "Shift itself");
+        assert_eq!(alt_chord(0x12, 0x38, false, false), None, "Alt itself");
+        assert_eq!(alt_words(alt_chord(0x31, 0x02, true, false).unwrap()).as_deref(), Some("Ctrl+Alt+1"));
+        assert_eq!(alt_words(alt_chord(0x26, 0x48, false, true).unwrap()).as_deref(), Some("Alt+Shift+Up"));
+        assert_eq!(alt_words(alt_chord(0x4D, 0x32, true, false).unwrap()).as_deref(), Some("Ctrl+Alt+M"));
+        assert_eq!(place_of_scan(0x20), Some('d'), "ก's key");
     }
 
     #[test]
