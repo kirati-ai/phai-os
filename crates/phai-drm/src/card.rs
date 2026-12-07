@@ -5,9 +5,30 @@ use std::io;
 use std::os::unix::io::AsRawFd;
 
 extern "C" {
+    fn poll(fds: *mut PollFd, n: u64, timeout: i32) -> i32;
     fn ioctl(fd: i32, req: u64, arg: *mut u8) -> i32;
     fn mmap(addr: *mut u8, len: usize, prot: i32, flags: i32, fd: i32, off: i64) -> *mut u8;
     fn munmap(addr: *mut u8, len: usize) -> i32;
+}
+
+/// `struct pollfd`.
+#[repr(C)]
+struct PollFd {
+    fd: i32,
+    events: i16,
+    revents: i16,
+}
+
+/// The second buffer while the screen flips ([`Screen::flip_on`]): drawn into while the other is
+/// shown, then shown at the screen's next refresh.
+struct Flip {
+    back: Buffer,
+    /// A flip asked for and not yet done: the back buffer may not be written.
+    pending: bool,
+    /// The back buffer never filled: all of it is copied before its first flip.
+    fresh: bool,
+    /// What the last frame changed (the back buffer is a frame behind by it).
+    last: Option<(i32, i32, i32, i32)>,
 }
 
 /// A dumb buffer shown as a framebuffer, mapped for the CPU.
@@ -78,6 +99,7 @@ pub struct Screen {
     handle: u32,
     pixels: *mut u8,
     size: usize,
+    flip: Option<Flip>,
 }
 
 impl Screen {
@@ -129,7 +151,7 @@ impl Screen {
             }
             let (w, h) = (mode.hdisplay as u32, mode.vdisplay as u32);
             let b = buffer(&file, w, h)?;
-            let mut s = Screen { file, width: w as usize, height: h as usize, pitch: b.pitch, fb_id: b.fb_id, mode, connector: c, crtc, handle: b.handle, pixels: b.pixels, size: b.size };
+            let mut s = Screen { file, width: w as usize, height: h as usize, pitch: b.pitch, fb_id: b.fb_id, mode, connector: c, crtc, handle: b.handle, pixels: b.pixels, size: b.size, flip: None };
             s.pixels_mut().fill(0);
             if let Some(p) = first.filter(|p| p.len() == w as usize * h as usize) {
                 let (pitch, wu) = (s.pitch, w as usize);
@@ -174,6 +196,12 @@ impl Screen {
     /// Shows `mode`: a new framebuffer of its size, black, set on the CRTC; the old one freed.
     /// On an error the screen stays as it was.
     pub fn set_mode(&mut self, mode: ModeInfo) -> io::Result<()> {
+        // a flip on its way finishes first; the back buffer is made again at the new size
+        let flipping = self.flip.is_some();
+        self.wait_flip(100);
+        if let Some(f) = self.flip.take() {
+            self.free(f.back.handle, f.back.fb_id, f.back.pixels, f.back.size);
+        }
         let (w, h) = (mode.hdisplay as u32, mode.vdisplay as u32);
         let b = buffer(&self.file, w, h)?;
         // SAFETY: the mapping `buffer` just made, `b.size` bytes.
@@ -187,7 +215,123 @@ impl Screen {
         let (oh, of, op, os) = (self.handle, self.fb_id, self.pixels, self.size);
         (self.width, self.height, self.pitch, self.fb_id, self.mode, self.handle, self.pixels, self.size) = (w as usize, h as usize, b.pitch, b.fb_id, mode, b.handle, b.pixels, b.size);
         self.free(oh, of, op, os);
+        if flipping {
+            let _ = self.flip_on();
+        }
         Ok(())
+    }
+
+    /// Two buffers from now on: [`Screen::draw_pixels`] is the one not shown, [`Screen::present`]
+    /// shows it at the screen's next refresh (no tearing: a picture is never changed while the
+    /// screen reads it). Where the driver cannot flip, `present` goes back to one buffer itself.
+    pub fn flip_on(&mut self) -> io::Result<()> {
+        if self.flip.is_some() {
+            return Ok(());
+        }
+        let back = buffer(&self.file, self.width as u32, self.height as u32)?;
+        if back.pitch != self.pitch {
+            self.free(back.handle, back.fb_id, back.pixels, back.size);
+            return Err(io::Error::other("the second buffer's rows differ"));
+        }
+        self.flip = Some(Flip { back, pending: false, fresh: true, last: None });
+        Ok(())
+    }
+
+    /// One buffer again (a driver that never says its flips are done): the second freed.
+    pub fn flip_off(&mut self) {
+        if let Some(f) = self.flip.take() {
+            self.free(f.back.handle, f.back.fb_id, f.back.pixels, f.back.size);
+        }
+    }
+
+    /// Whether the screen flips two buffers.
+    pub fn flipping(&self) -> bool {
+        self.flip.is_some()
+    }
+
+    /// Where to draw the next picture: the back buffer when flipping (wait for the last flip
+    /// first: [`Screen::wait_flip`]), else the one shown. Rows of `pitch` bytes, B G R and unused.
+    pub fn draw_pixels(&mut self) -> &mut [u8] {
+        match &self.flip {
+            // SAFETY: the back buffer's mapping, `size` bytes, alive as long as the flip state.
+            Some(f) => unsafe { std::slice::from_raw_parts_mut(f.back.pixels, f.back.size) },
+            None => self.pixels_mut(),
+        }
+    }
+
+    /// The part to copy into the back buffer for a picture that changed `now` (x, y, w, h):
+    /// with flipping, `now` with the last frame's change, or all of it the first time.
+    pub fn copy_region(&self, now: (i32, i32, i32, i32)) -> (i32, i32, i32, i32) {
+        match &self.flip {
+            Some(f) => crate::flip_region(now, f.last, f.fresh, (0, 0, self.width as i32, self.height as i32)),
+            None => now,
+        }
+    }
+
+    /// Waits at most `ms` for the flip asked for to be done; true when no flip is waiting.
+    pub fn wait_flip(&mut self, ms: i32) -> bool {
+        let fd = self.file.as_raw_fd();
+        let Some(f) = self.flip.as_mut() else { return true };
+        if !f.pending {
+            return true;
+        }
+        let mut p = PollFd { fd, events: 1, revents: 0 };
+        // SAFETY: one pollfd, alive for the call.
+        if unsafe { poll(&mut p, 1, ms) } <= 0 {
+            return false;
+        }
+        let mut buf = [0u8; 1024];
+        // the file has something to read (poll): the kernel's events
+        let n = std::io::Read::read(&mut &self.file, &mut buf).unwrap_or(0);
+        if n > 0 && crate::flips_done(&buf[..n]) > 0 {
+            f.pending = false;
+        }
+        !f.pending
+    }
+
+    /// Shows what was drawn, `changed` (x, y, w, h) being what changed: flipping, the back buffer
+    /// at the next refresh (the two then trade places); else the driver told which part changed.
+    /// A driver that cannot flip (EINVAL, ENOSYS...): the picture copied into the one shown, and
+    /// one buffer from then on.
+    pub fn present(&mut self, changed: (i32, i32, i32, i32)) -> io::Result<()> {
+        let Some(f) = self.flip.as_mut() else {
+            let (x, y, w, h) = changed;
+            return self.flush_rect(x.max(0) as u16, y.max(0) as u16, w.max(0) as u16, h.max(0) as u16);
+        };
+        let mut pf = PageFlip { crtc_id: self.crtc, fb_id: f.back.fb_id, flags: PAGE_FLIP_EVENT, ..Default::default() };
+        match call(&self.file, PAGE_FLIP, &mut pf) {
+            Ok(()) => {
+                // the back is shown at the next refresh: the two trade places
+                let f = self.flip.as_mut().expect("flipping");
+                std::mem::swap(&mut self.fb_id, &mut f.back.fb_id);
+                std::mem::swap(&mut self.handle, &mut f.back.handle);
+                std::mem::swap(&mut self.pixels, &mut f.back.pixels);
+                std::mem::swap(&mut self.size, &mut f.back.size);
+                f.pending = true;
+                f.fresh = false;
+                f.last = Some(changed);
+                Ok(())
+            }
+            // not the screen's master for now (another program has it: rescue's console) or busy:
+            // the picture copied to the one shown, flipping kept for when the screen is ours again
+            Err(e) if matches!(e.raw_os_error(), Some(1 | 13 | 16)) => {
+                let f = self.flip.as_mut().expect("flipping");
+                // SAFETY: both mappings are alive; they do not overlap; `size` is each's length.
+                unsafe { std::ptr::copy_nonoverlapping(f.back.pixels, self.pixels, f.back.size.min(self.size)) };
+                f.last = None;
+                let _ = self.flush();
+                Ok(())
+            }
+            Err(e) => {
+                // no flipping here: what was drawn into the back buffer copied to the one shown
+                let f = self.flip.take().expect("flipping");
+                // SAFETY: both mappings are alive; they do not overlap; `size` is each's length.
+                unsafe { std::ptr::copy_nonoverlapping(f.back.pixels, self.pixels, f.back.size.min(self.size)) };
+                self.free(f.back.handle, f.back.fb_id, f.back.pixels, f.back.size);
+                let _ = self.flush();
+                Err(e)
+            }
+        }
     }
 
     /// A buffer no longer shown: unmapped, its framebuffer removed, the buffer freed.

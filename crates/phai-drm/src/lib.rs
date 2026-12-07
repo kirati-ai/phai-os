@@ -134,6 +134,62 @@ pub struct FbDirty {
     pub clips_ptr: u64,
 }
 
+/// `struct drm_mode_crtc_page_flip`: show framebuffer `fb_id` on `crtc_id` at the screen's next
+/// refresh (vblank), not in the middle of one; with [`PAGE_FLIP_EVENT`] the kernel tells the file
+/// when it is shown ([`flips_done`]).
+#[repr(C)]
+#[derive(Default, Debug, Clone, Copy)]
+pub struct PageFlip {
+    pub crtc_id: u32,
+    pub fb_id: u32,
+    pub flags: u32,
+    pub reserved: u32,
+    pub user_data: u64,
+}
+
+/// DRM_IOCTL_MODE_PAGE_FLIP.
+pub const PAGE_FLIP: u32 = iowr(0xB0, std::mem::size_of::<PageFlip>());
+/// DRM_MODE_PAGE_FLIP_EVENT: an event when the flip is done.
+pub const PAGE_FLIP_EVENT: u32 = 0x01;
+/// DRM_EVENT_FLIP_COMPLETE, a `struct drm_event`'s type.
+pub const EVENT_FLIP_COMPLETE: u32 = 0x02;
+
+/// How many flips are done in what the DRM file gave to read: `struct drm_event`s one after another
+/// (type u32, length u32 counting itself, then the event's own fields); a short or broken one ends
+/// the reading.
+pub fn flips_done(bytes: &[u8]) -> usize {
+    let mut at = 0;
+    let mut n = 0;
+    while at + 8 <= bytes.len() {
+        let kind = u32::from_ne_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]);
+        let len = u32::from_ne_bytes([bytes[at + 4], bytes[at + 5], bytes[at + 6], bytes[at + 7]]) as usize;
+        if len < 8 || at + len > bytes.len() {
+            break;
+        }
+        if kind == EVENT_FLIP_COMPLETE {
+            n += 1;
+        }
+        at += len;
+    }
+    n
+}
+
+/// What to copy into the buffer about to be shown, with two buffers flipping: this frame's change
+/// and the last one's (that buffer is one frame behind), or all of the screen when it has never
+/// been filled. One rectangle (their union): a copy is cheap, a missed part shows the old picture.
+pub fn flip_region(now: (i32, i32, i32, i32), before: Option<(i32, i32, i32, i32)>, fresh: bool, full: (i32, i32, i32, i32)) -> (i32, i32, i32, i32) {
+    if fresh {
+        return full;
+    }
+    let Some(b) = before.filter(|b| b.2 > 0 && b.3 > 0) else { return now };
+    if now.2 <= 0 || now.3 <= 0 {
+        return b;
+    }
+    let (x0, y0) = (now.0.min(b.0), now.1.min(b.1));
+    let (x1, y1) = ((now.0 + now.2).max(b.0 + b.2), (now.1 + now.3).max(b.1 + b.3));
+    (x0, y0, x1 - x0, y1 - y0)
+}
+
 pub const GETRESOURCES: u32 = iowr(0xA0, std::mem::size_of::<CardRes>());
 pub const SETCRTC: u32 = iowr(0xA2, std::mem::size_of::<Crtc>());
 /// DRM_IOCTL_DROP_MASTER (drm.h: DRM_IO(0x1f)): this file gives up the screen, keeping its
@@ -246,7 +302,37 @@ mod tests {
         assert_eq!(MAP_DUMB, 0xC010_64B3);
         assert_eq!(RMFB, 0xC004_64AF);
         assert_eq!(DESTROY_DUMB, 0xC004_64B4);
+        assert_eq!(PAGE_FLIP, 0xC018_64B0);
         assert_eq!(std::mem::size_of::<ModeInfo>(), 68);
+    }
+
+    /// The kernel's events read back: two flips done and a vblank between them (type 1).
+    #[test]
+    fn flip_events_read() {
+        let ev = |kind: u32| {
+            let mut v = Vec::new();
+            v.extend_from_slice(&kind.to_ne_bytes());
+            v.extend_from_slice(&32u32.to_ne_bytes());
+            v.extend_from_slice(&[0u8; 24]);
+            v
+        };
+        let mut bytes = ev(EVENT_FLIP_COMPLETE);
+        bytes.extend(ev(1));
+        bytes.extend(ev(EVENT_FLIP_COMPLETE));
+        assert_eq!(flips_done(&bytes), 2);
+        assert_eq!(flips_done(&bytes[..40]), 1, "a cut event is not counted");
+        assert_eq!(flips_done(&[]), 0);
+    }
+
+    /// What to copy before a flip: all of it the first time, then this frame's change with the
+    /// last one's (the buffer is a frame behind).
+    #[test]
+    fn what_a_flip_copies() {
+        let full = (0, 0, 1920, 1080);
+        assert_eq!(flip_region((10, 10, 5, 5), None, true, full), full);
+        assert_eq!(flip_region((10, 10, 5, 5), Some((100, 200, 10, 10)), false, full), (10, 10, 100, 200));
+        assert_eq!(flip_region((10, 10, 5, 5), None, false, full), (10, 10, 5, 5));
+        assert_eq!(flip_region((0, 0, 0, 0), Some((1, 2, 3, 4)), false, full), (1, 2, 3, 4));
     }
 
     #[test]

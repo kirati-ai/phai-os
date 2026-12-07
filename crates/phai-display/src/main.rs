@@ -614,7 +614,7 @@ mod desk {
             quit_splash(pid);
         }
         // the boot screen's last picture already in the buffer when the mode is set: no black
-        let screen = match phai_drm::card::Screen::open_with(&card, early.as_ref().map(|e| &e.4[..])) {
+        let mut screen = match phai_drm::card::Screen::open_with(&card, early.as_ref().map(|e| &e.4[..])) {
             Ok(s) => s,
             Err(e) => {
                 eprintln!("phai-display: {card}: {e}");
@@ -623,6 +623,14 @@ mod desk {
         };
         let (w, h) = (screen.width, screen.height);
         eprintln!("phai-display: screen {w}x{h} ({}) on {card}", String::from_utf8_lossy(&screen.mode.name).trim_end_matches('\0'));
+        // two buffers, each picture shown at the screen's refresh: never changed while the screen
+        // reads it (no tearing; the owner, 2026-12-07: "หน้าจอมี buffer ไหม"); PHAI_ONE_BUFFER=1 for one
+        if std::env::var_os("PHAI_ONE_BUFFER").is_none() {
+            match screen.flip_on() {
+                Ok(()) => eprintln!("phai-display: two buffers, flipped at the screen's refresh"),
+                Err(e) => eprintln!("phai-display: one buffer ({e})"),
+            }
+        }
         // how large everything is drawn: as chosen in แผงควบคุม, else from the screen's own size
         // (desktop/docs/scaling.md; the owner: "font ต่างๆ ชัดเจนที่สุด")
         let chosen = Settings::parse(&std::fs::read_to_string(SETTINGS_FILE).unwrap_or_default()).scale;
@@ -4782,14 +4790,24 @@ mod desk {
             self.show(clip, t);
         }
 
-        /// The canvas's `clip` to the screen; the frame counted.
+        /// The canvas's `clip` to the screen; the frame counted. With two buffers: into the one not
+        /// shown (once the last flip is done), with the last frame's change too, then flipped.
         fn show(&mut self, clip: Rect, t: Instant) {
             let (px, py) = (self.ptr.0 as i32, self.ptr.1 as i32);
+            // the last flip done first: its buffer may not be written while the screen still reads it;
+            // a driver that never says (a second and more): one buffer from now on
+            if self.screen.flipping() && !self.screen.wait_flip(1000) {
+                eprintln!("phai-display: the screen did not say its flip was done; one buffer from now on");
+                self.screen.flip_off();
+                self.full = true;
+            }
             let canvas = &self.canvas;
             // to the screen: the rows of the clip, in the screen's pixels
-            let clip = canvas.phys(clip).intersect(&canvas.full());
+            let changed = canvas.phys(clip).intersect(&canvas.full());
+            let (rx, ry, rw, rh) = self.screen.copy_region((changed.x, changed.y, changed.w, changed.h));
+            let clip = Rect::new(rx, ry, rw, rh).intersect(&canvas.full());
             let (cw, pitch, night) = (canvas.w, self.screen.pitch, self.night);
-            let fb = self.screen.pixels_mut();
+            let fb = self.screen.draw_pixels();
             for y in clip.y..clip.bottom() {
                 let src = &canvas.px[y as usize * cw + clip.x as usize..y as usize * cw + clip.right() as usize];
                 let at = y as usize * pitch + clip.x as usize * 4;
@@ -4804,7 +4822,11 @@ mod desk {
                     }
                 }
             }
-            let _ = self.screen.flush_rect(clip.x as u16, clip.y as u16, clip.w as u16, clip.h as u16);
+            if let Err(e) = self.screen.present((changed.x, changed.y, changed.w, changed.h)) {
+                // the driver cannot flip: the picture is in the buffer shown, one buffer from now on
+                eprintln!("phai-display: no flipping on this screen ({e}); one buffer");
+                self.full = true;
+            }
             self.drawn_ptr = (px, py);
             for i in 0..self.wins.len() {
                 let r = self.content(&self.wins[i]).map(|(r, _)| shell::outline(r, self.framed(&self.wins[i])).grow(32)).unwrap_or_default();
