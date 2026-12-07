@@ -396,6 +396,7 @@ const WM_NCHITTEST: u32 = 0x0084;
 const WM_MOUSELEAVE: u32 = 0x02A3;
 const WM_SETCURSOR: u32 = 0x0020;
 const WM_DPICHANGED: u32 = 0x02E0;
+const WM_SETTINGCHANGE: u32 = 0x001A;
 
 /// Windows' own pointer for a CSS shape (IDC_* in winuser.h); shapes Windows has none of take
 /// the nearest (grab: the hand; zoom, copy, alias: the arrow).
@@ -433,6 +434,14 @@ pub enum Ev {
     Key(Key),
     /// The window moved to a screen of another scale: its DPI (96 is 100 %).
     Dpi(u32),
+    /// Windows' settings changed (text size, theme... they come in bursts, mostly unrelated).
+    Settings,
+}
+
+/// A settings message asks for a redraw only when the program follows the desktop's text size and
+/// that size is now another one; many messages in a row cost one cheap read each and one redraw.
+fn text_size_changed(followed: bool, before: Option<f32>, now: Option<f32>) -> bool {
+    followed && now.is_some() && now != before
 }
 
 /// A frameless window's own buttons: (minimize, maximize, close) in a window `w` device pixels
@@ -585,6 +594,7 @@ unsafe extern "system" fn proc_(h: HWND, m: u32, w: usize, l: isize) -> isize {
             unsafe { SetWindowPos(h, 0, (*r).left, (*r).top, (*r).right - (*r).left, (*r).bottom - (*r).top, 0x0004 | 0x0010) };
             note(Ev::Dpi((w & 0xFFFF) as u32));
         }
+        WM_SETTINGCHANGE => note(Ev::Settings),
         // the window's inside: the shape the form or the program wants there (the edges keep
         // Windows' own resize shapes)
         WM_SETCURSOR if lo(l) == 1 => {
@@ -873,6 +883,13 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
                     (w, h) = ((pw as f32 / sc).round() as i32, (ph as f32 / sc).round() as i32);
                     dirty = true;
                 }
+                Ev::Settings => {
+                    if phai_surface::desktop::followed() {
+                        let before = phai_surface::desktop::points();
+                        let now = phai_surface::desktop::follow();
+                        dirty |= text_size_changed(true, before, now);
+                    }
+                }
                 Ev::Paint => dirty = true,
                 Ev::Move(dx, dy) => {
                     // the program is told in the form's units
@@ -1102,6 +1119,14 @@ mod tests {
         many.extend([0, 0]);
         assert_eq!(picked_paths(&many), vec![std::path::Path::new("C:\\a").join("x.png"), std::path::Path::new("C:\\a").join("y.png")]);
         assert!(picked_paths(&[0, 0]).is_empty(), "cancelled");
+    }
+
+    #[test]
+    fn a_settings_burst_redraws_only_when_the_followed_text_size_changed() {
+        assert!(text_size_changed(true, Some(9.0), Some(12.0)), "bigger text: redraw");
+        assert!(!text_size_changed(true, Some(9.0), Some(9.0)), "an unrelated setting: no redraw");
+        assert!(!text_size_changed(true, Some(9.0), None), "unreadable: keep what is drawn");
+        assert!(!text_size_changed(false, None, Some(12.0)), "a program that never followed stays as it is");
     }
 
     #[test]
