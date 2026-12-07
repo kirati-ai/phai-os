@@ -86,7 +86,7 @@ impl Fe {
         Fe(r).carry()
     }
 
-    fn neg(self) -> Fe {
+    pub(crate) fn neg(self) -> Fe {
         Fe::ZERO.sub(self)
     }
 
@@ -116,7 +116,7 @@ impl Fe {
     }
 
     /// self^e for an exponent given little-endian.
-    fn pow(self, e: &[u8; 32]) -> Fe {
+    pub(crate) fn pow(self, e: &[u8; 32]) -> Fe {
         let mut r = Fe::ONE;
         for i in (0..256).rev() {
             r = r.square();
@@ -135,11 +135,11 @@ impl Fe {
         self.pow(&e)
     }
 
-    fn is_zero(self) -> bool {
+    pub(crate) fn is_zero(self) -> bool {
         self.to_bytes() == [0; 32]
     }
 
-    fn eq(self, o: Fe) -> bool {
+    pub(crate) fn eq(self, o: Fe) -> bool {
         self.to_bytes() == o.to_bytes()
     }
 
@@ -147,7 +147,7 @@ impl Fe {
         self.to_bytes()[0] & 1 == 1
     }
 
-    fn select(a: Fe, b: Fe, choose_b: bool) -> Fe {
+    pub(crate) fn select(a: Fe, b: Fe, choose_b: bool) -> Fe {
         let m = 0u64.wrapping_sub(choose_b as u64);
         let mut r = [0u64; 5];
         for i in 0..5 {

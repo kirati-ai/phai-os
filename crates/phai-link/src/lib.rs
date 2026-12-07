@@ -7,3 +7,4 @@
 //! and the framing on TCP.
 
 pub mod noise;
+pub mod pake;
