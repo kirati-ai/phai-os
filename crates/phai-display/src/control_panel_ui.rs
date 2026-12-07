@@ -78,8 +78,9 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Label, id: "sec_display", text: "จอภาพ", bounds: [262, 110, 300, 22], anchor: 3, class: "section", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Panel, id: "g_display", text: "", bounds: [260, 134, 720, 112], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Picture, id: "t_res", text: "", bounds: [274, 148, 28, 28], anchor: 3, class: "tile tile-blue", image: "window", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Label, id: "lbl_size", text: "ความละเอียด", bounds: [314, 148, 260, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Combo, id: "screen", text: "ตามจอ", bounds: [690, 145, 276, 34], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "screen_changed" },
+        Control { kind: Kind::Label, id: "lbl_size", text: "ความละเอียดและรีเฟรช", bounds: [314, 148, 260, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Combo, id: "screen", text: "ตามจอ", bounds: [600, 145, 200, 34], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "screen_changed" },
+        Control { kind: Kind::Combo, id: "refresh", text: "ตามจอ", bounds: [808, 145, 158, 34], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "refresh_changed" },
         Control { kind: Kind::Panel, id: "l_display", text: "", bounds: [314, 189, 652, 1], anchor: 3, class: "line", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Picture, id: "t_scale", text: "", bounds: [274, 204, 28, 28], anchor: 3, class: "tile tile-violet", image: "add", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "lbl_scale", text: "ขนาดการแสดงผล", bounds: [314, 204, 260, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
@@ -204,6 +205,9 @@ pub trait ControlPanelEvents {
     fn screen_changed(&mut self, sender: &Control) {
         let _ = sender;
     }
+    fn refresh_changed(&mut self, sender: &Control) {
+        let _ = sender;
+    }
     fn scale_changed(&mut self, sender: &Control) {
         let _ = sender;
     }
@@ -257,6 +261,7 @@ pub fn clicked<E: ControlPanelEvents + ?Sized>(events: &mut E, c: &Control) {
         "wine_wayland" => events.wine_wayland(c),
         "defaults" => events.defaults(c),
         "screen_changed" => events.screen_changed(c),
+        "refresh_changed" => events.refresh_changed(c),
         "scale_changed" => events.scale_changed(c),
         "text_size_changed" => events.text_size_changed(c),
         "volume_changed" => events.volume_changed(c),

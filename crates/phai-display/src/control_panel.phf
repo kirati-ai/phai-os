@@ -518,7 +518,7 @@ bounds = [274, 148, 28, 28]
 [[control]]
 kind = "label"
 id = "lbl_size"
-text = "ความละเอียด"
+text = "ความละเอียดและรีเฟรช"
 bounds = [314, 148, 260, 28]
 
 [[control]]
@@ -526,7 +526,14 @@ kind = "combo"
 id = "screen"
 items = ["ตามจอ"]
 on_change = "screen_changed"
-bounds = [690, 145, 276, 34]
+bounds = [600, 145, 200, 34]
+
+[[control]]
+kind = "combo"
+id = "refresh"
+items = ["ตามจอ"]
+on_change = "refresh_changed"
+bounds = [808, 145, 158, 34]
 
 [[control]]
 kind = "panel"

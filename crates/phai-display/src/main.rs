@@ -809,6 +809,8 @@ mod desk {
                 eprintln!("phai-display: the chosen screen {sw}x{sh}: {e}");
             }
         }
+        // the refresh chosen (or 60 with the battery saver on): the screen opened at its highest
+        d.apply_refresh();
         if live && std::fs::read_to_string("/etc/phai-release").is_ok_and(|r| r.contains("VARIANT_ID=desktop") || r.contains("VARIANT_ID=server")) {
             d.open_setup();
         }
@@ -1676,6 +1678,9 @@ mod desk {
                 scale: (self.canvas.scale * 100.0).round() as u16,
                 scale_chosen: self.settings.scale.is_some(),
                 modes: self.screen.modes().map(|m| phai_drm::sizes(&m)).unwrap_or_default(),
+                rates: self.screen.modes().map(|m| phai_drm::rates(&m, self.screen.width as u16, self.screen.height as u16)).unwrap_or_default(),
+                hz: self.screen.mode.vrefresh,
+                hz_chosen: self.settings.refresh,
                 programs,
                 wifi_on: match &self.wifi_seen {
                     Some(Ok((st, _))) => st.first().map(|s| s.powered),
@@ -1938,6 +1943,13 @@ mod desk {
                         }
                     }
                 },
+                Cp::RefreshChanged => {
+                    let rates = self.cp_view.rates.clone();
+                    self.settings.refresh = self.cp.chosen_index("refresh").filter(|&i| i > 0).and_then(|i| rates.get(i - 1).copied());
+                    self.save_settings();
+                    self.apply_refresh();
+                    self.cp_fill();
+                }
                 Cp::ScaleChanged => {
                     let p = self.cp.chosen_index("text_scale").filter(|&i| i > 0).and_then(|i| shell::scale_choices().get(i - 1).copied());
                     self.cp_do(Cp::Scale(p));
@@ -2116,6 +2128,8 @@ mod desk {
                     #[cfg(target_os = "linux")]
                     if let Some(on) = self.quick_hw.2 {
                         phai_display::quick::machine::set_saver(!on);
+                        // the battery saver: 60 Hz while it is on (unless a refresh was chosen)
+                        self.apply_refresh();
                     }
                 }
                 Press::Switch(Tile::Lang) => self.switch_language(),
@@ -2310,12 +2324,35 @@ mod desk {
         /// is not the size shown now.
         fn follow_preferred(&mut self) {
             let Some(m) = self.screen.modes().ok().and_then(|m| phai_drm::pick_mode(&m)) else { return };
-            if (m.hdisplay as i32, m.vdisplay as i32) != (self.w(), self.h()) {
+            if (m.hdisplay as usize, m.vdisplay as usize) != (self.screen.width, self.screen.height) {
                 if let Err(e) = self.set_screen(m.hdisplay, m.vdisplay) {
                     eprintln!("phai-display: the screen's own size {}x{}: {e}", m.hdisplay, m.vdisplay);
                 }
                 if self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, CONTROL_WIN)) {
                     self.cp_fill();
+                }
+            }
+        }
+
+        /// The refresh wanted: the one chosen in แผงควบคุม, else 60 while the battery saver is on,
+        /// else the screen's highest (None).
+        fn wanted_hz(&self) -> Option<u32> {
+            #[cfg(target_os = "linux")]
+            let saving = phai_display::quick::machine::saver() == Some(true);
+            #[cfg(not(target_os = "linux"))]
+            let saving = false;
+            self.settings.refresh.or(saving.then_some(60))
+        }
+
+        /// The screen at the refresh wanted, its size kept (a choice in แผงควบคุม, the battery saver
+        /// turned on or off); nothing when it is so already.
+        fn apply_refresh(&mut self) {
+            let (w, h) = (self.screen.width as u16, self.screen.height as u16);
+            let Some(m) = self.screen.modes().ok().and_then(|m| phai_drm::find_mode_at(&m, w, h, self.wanted_hz())) else { return };
+            if m.vrefresh != self.screen.mode.vrefresh {
+                match self.set_screen(w, h) {
+                    Ok(()) => eprintln!("phai-display: the screen at {} Hz", self.screen.mode.vrefresh),
+                    Err(e) => eprintln!("phai-display: {w}x{h} at {} Hz: {e}", m.vrefresh),
                 }
             }
         }
@@ -2331,7 +2368,7 @@ mod desk {
         /// The screen as clients learn it (wl_output).
         fn wl_screen(&self) -> WlScreen {
             let (mw, mh) = self.screen.size_mm().ok().filter(|m| m.0 > 0).unwrap_or((340, 210));
-            WlScreen { width: self.w(), height: self.h(), mm_width: mw as i32, mm_height: mh as i32, refresh_mhz: 60_000, scale: (self.canvas.scale.ceil() as i32).max(1), fraction: (self.canvas.scale * 120.0).round() as u32 }
+            WlScreen { width: self.w(), height: self.h(), mm_width: mw as i32, mm_height: mh as i32, refresh_mhz: (self.screen.mode.vrefresh.max(1) * 1000) as i32, scale: (self.canvas.scale.ceil() as i32).max(1), fraction: (self.canvas.scale * 120.0).round() as u32 }
         }
 
         /// The screen made `w` x `h` while everything runs: the mode set, the canvas and the
@@ -2339,7 +2376,7 @@ mod desk {
         /// again), every client told (the owner, 2026-12-05: "ทำให้ phai-display ตามขนาดจอเลย").
         fn set_screen(&mut self, w: u16, h: u16) -> Result<(), String> {
             let modes = self.screen.modes().map_err(|e| e.to_string())?;
-            let mode = phai_drm::find_mode(&modes, w, h).ok_or_else(|| format!("no {w}x{h} among {:?}", phai_drm::sizes(&modes)))?;
+            let mode = phai_drm::find_mode_at(&modes, w, h, self.wanted_hz()).ok_or_else(|| format!("no {w}x{h} among {:?}", phai_drm::sizes(&modes)))?;
             self.screen.set_mode(mode).map_err(|e| e.to_string())?;
             let (w, h) = (self.screen.width, self.screen.height);
             let (ow, oh) = (self.w().max(1), self.h().max(1));

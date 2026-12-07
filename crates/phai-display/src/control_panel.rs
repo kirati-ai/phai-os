@@ -18,6 +18,8 @@ pub enum Cp {
     Scale(Option<u16>),
     /// The combo of screen sizes changed: main reads its choice (`Live::chosen_index("screen")`).
     ScreenChanged,
+    /// The refresh combo's choice changed (read it from the form).
+    RefreshChanged,
     /// The combo of text sizes changed (`Live::chosen_index("text_scale")`).
     ScaleChanged,
     /// Windows open and close: false fading, true pouring into the dock.
@@ -70,7 +72,7 @@ pub const PAGES: [(&str, &str, &str); 9] = [
 const ON_PAGE: [&[&str]; 9] = [
     &["machine_card", "machine_pic", "machine_name", "machine_model", "machine_net", "machine_update", "lbl_often", "g_often", "go_programs", "go_display", "go_users", "go_power", "defaults"],
     // Look 2 (desktop/docs/look2.md): groups of rows, a slider for the text size and the sound, a switch for mute
-    &["sec_display", "g_display", "t_res", "lbl_size", "screen", "l_display", "t_scale", "lbl_scale", "text_scale", "sec_text", "g_text", "t_text", "lbl_text", "text_now", "text_size", "text_sample", "sec_sound", "g_sound", "t_vol", "lbl_sound", "volume", "l_sound", "t_mute", "lbl_mute", "mute", "lbl_power", "restart", "shutdown", "logout"],
+    &["sec_display", "g_display", "t_res", "lbl_size", "screen", "refresh", "l_display", "t_scale", "lbl_scale", "text_scale", "sec_text", "g_text", "t_text", "lbl_text", "text_now", "text_size", "text_sample", "sec_sound", "g_sound", "t_vol", "lbl_sound", "volume", "l_sound", "t_mute", "lbl_mute", "mute", "lbl_power", "restart", "shutdown", "logout"],
     &["g_net", "t_n0", "t_n1", "t_n2", "line0", "line1", "line2", "sec_wifi", "wifi_power", "wifi_scan", "wifi", "wifi_pass", "wifi_join", "wifi_leave", "wifi_forget"],
     &["sec_look", "g_look", "t_look", "lbl_win", "win_anim"],
     &["apps", "install_new", "uninstall", "new_name", "rename"],
@@ -106,6 +108,10 @@ pub struct View {
     pub scale_chosen: bool,
     /// The screen's sizes, largest first (its modes), for the combo of sizes.
     pub modes: Vec<(u16, u16)>,
+    /// The refreshes the screen offers at its size, highest first; the one now; the one chosen.
+    pub rates: Vec<u32>,
+    pub hz: u32,
+    pub hz_chosen: Option<u32>,
     /// The programs: an id (a command or a Windows program's id), the name, a second line, an icon.
     pub programs: Vec<(String, String, String, String)>,
     /// Wi-Fi: None when the machine has no Wi-Fi device (its controls hidden), else whether it is on.
@@ -142,6 +148,11 @@ pub fn refresh(l: &mut Live, v: &View) {
     let screens: Vec<String> = std::iter::once(if v.auto { format!("ตามจอ ({} × {})", v.size.0, v.size.1) } else { "ตามจอ".to_string() }).chain(v.modes.iter().map(|(w, h)| format!("{w} × {h}"))).collect();
     l.set_items("screen", screens);
     l.choose("screen", Some(if v.auto { 0 } else { v.modes.iter().position(|&m| m == v.size).map(|i| i + 1).unwrap_or(0) }));
+    // the refresh (the owner, 2026-12-07: "สามารถลด refresh rate ได้ถ้าต้องการ"): ตามจอ (the highest,
+    // 60 with the battery saver) first, then each the screen has at its size
+    let hzs: Vec<String> = std::iter::once(if v.hz_chosen.is_none() && v.hz > 0 { format!("ตามจอ ({} Hz)", v.hz) } else { "ตามจอ".to_string() }).chain(v.rates.iter().map(|r| format!("{r} Hz"))).collect();
+    l.set_items("refresh", hzs);
+    l.choose("refresh", Some(v.hz_chosen.and_then(|c| v.rates.iter().position(|&r| r == c)).map(|i| i + 1).unwrap_or(0)));
     let scales: Vec<String> = std::iter::once(if v.scale_chosen { "ตามจอ".to_string() } else { format!("ตามจอ ({}%)", v.scale) }).chain(crate::shell::scale_choices().iter().map(|p| format!("{p}%"))).collect();
     l.set_items("text_scale", scales);
     // the text size: its slider from 11 (0) to 24 pixels (1), and the size in words
@@ -254,6 +265,9 @@ impl ControlPanelEvents for Asked {
     }
     fn screen_changed(&mut self, _: &Control) {
         self.0 = Some(Cp::ScreenChanged);
+    }
+    fn refresh_changed(&mut self, _: &Control) {
+        self.0 = Some(Cp::RefreshChanged);
     }
     fn scale_changed(&mut self, _: &Control) {
         self.0 = Some(Cp::ScaleChanged);
@@ -393,6 +407,14 @@ mod tests {
         refresh(&mut l, &View { page: 1, size: (1920, 1200), auto: false, modes, scale: 150, scale_chosen: true, ..View::default() });
         assert_eq!((l.chosen_index("screen"), l.chosen_index("text_scale")), (Some(2), Some(5)), "150%");
         assert_eq!(l.combos["text_scale"].items[0], "ตามจอ");
+        // the refresh: ตามจอ with the rate now, then each the screen has at its size; one chosen
+        refresh(&mut l, &View { page: 1, rates: vec![90, 60], hz: 90, ..View::default() });
+        assert!(!l.hidden.contains("refresh"));
+        assert_eq!(l.combos["refresh"].items, ["ตามจอ (90 Hz)", "90 Hz", "60 Hz"]);
+        assert_eq!(l.chosen_index("refresh"), Some(0));
+        refresh(&mut l, &View { page: 1, rates: vec![90, 60], hz: 60, hz_chosen: Some(60), ..View::default() });
+        assert_eq!(l.combos["refresh"].items[0], "ตามจอ", "chosen: ตามจอ without a rate");
+        assert_eq!(l.chosen_index("refresh"), Some(2));
         // a button of another page is hidden, and so not clicked
         let b = FORM.rect(r, "uninstall").unwrap();
         assert_eq!(click(r, &mut l, b.x + 5, b.y + 5), None);

@@ -2646,6 +2646,9 @@ pub struct Settings {
     /// How large everything is drawn (`scale = 150` for 150 %); None: from the screen's own size
     /// ([`auto_scale`]).
     pub scale: Option<u16>,
+    /// The screen's refresh chosen in แผงควบคุม (`refresh = 60`); None: the screen's highest (and 60
+    /// while the battery saver is on). The owner, 2026-12-07: "สามารถลด refresh rate ได้ถ้าต้องการ".
+    pub refresh: Option<u32>,
     /// The screen's size now, to light its button (not written).
     pub now: (u16, u16),
     /// Lines about the machine, filled when the window opens.
@@ -2654,7 +2657,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { thai_layout: 0, wine_wayland: true, icon_px: ICON_DEFAULT, text_px: TEXT_DEFAULT, genie: false, screen: None, scale: None, now: (0, 0), machine: vec![] }
+        Settings { thai_layout: 0, wine_wayland: true, icon_px: ICON_DEFAULT, text_px: TEXT_DEFAULT, genie: false, screen: None, scale: None, refresh: None, now: (0, 0), machine: vec![] }
     }
 }
 
@@ -2673,6 +2676,7 @@ impl Settings {
                 ("windows", v) => s.genie = v == "pour" || v == "genie",
                 ("screen", v) => s.screen = v.split_once('x').and_then(|(a, b)| Some((a.trim().parse().ok()?, b.trim().parse().ok()?))),
                 ("scale", v) => s.scale = v.trim_end_matches('%').trim().parse().ok().filter(|p| scale_choices().contains(p)),
+                ("refresh", v) => s.refresh = v.trim_end_matches("Hz").trim().parse().ok().filter(|h| (24..=360).contains(h)),
                 ("desktop_icons", v) => s.icon_px = v.parse::<i32>().ok().filter(|p| ICON_SIZES.contains(p)).unwrap_or(ICON_DEFAULT),
                 ("text_size", v) => s.text_px = v.parse::<i32>().ok().filter(|p| TEXT_SIZES.contains(p)).unwrap_or(TEXT_DEFAULT),
                 _ => {}
@@ -2694,6 +2698,9 @@ impl Settings {
         }
         if let Some(p) = self.scale {
             t.push_str(&format!("scale = {p}\n"));
+        }
+        if let Some(hz) = self.refresh {
+            t.push_str(&format!("refresh = {hz}\n"));
         }
         if self.text_px != TEXT_DEFAULT {
             t.push_str(&format!("text_size = {}\n", self.text_px));
@@ -4046,6 +4053,18 @@ mod tests {
     /// Trying from a stick (ลองใช้ก่อน) takes the desktop's own scale, not the installer's: on QEMU's
     /// 2032 x 1422 the installer's is 225 % (903 x 632 units, ไฟล์'s 940 would not fit).
     /// A frame for each refresh of the screen: 90 Hz every 11.1 ms, 60 Hz every 16.7, none said: 60.
+    /// The refresh chosen, written and read back; a word not a rate is the screen's own.
+    #[test]
+    fn a_refresh_chosen() {
+        let s = Settings::parse("refresh = 60");
+        assert_eq!(s.refresh, Some(60));
+        assert_eq!(Settings::parse(&s.to_text()).refresh, Some(60));
+        assert_eq!(Settings::parse("refresh = 60 Hz").refresh, Some(60));
+        assert_eq!(Settings::parse("refresh = fast").refresh, None);
+        assert_eq!(Settings::parse("refresh = 5").refresh, None);
+        assert!(!Settings::default().to_text().contains("refresh"));
+    }
+
     #[test]
     fn frames_follow_the_screen() {
         assert_eq!(frame_interval(90).as_micros(), 11_111);

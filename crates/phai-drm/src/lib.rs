@@ -210,16 +210,38 @@ pub const CONNECTED: u32 = 1;
 /// `DRM_MODE_TYPE_PREFERRED`.
 pub const PREFERRED: u32 = 1 << 3;
 
-/// The mode to use: the preferred one, else the first (the kernel lists the best first).
+/// The mode to use: the preferred one's size (else the first's: the kernel lists the best first),
+/// at the highest refresh the screen has at that size (a 90 Hz panel may call its 60 preferred;
+/// the owner, 2026-12-07: "Yes, match 90 Hz").
 pub fn pick_mode(modes: &[ModeInfo]) -> Option<ModeInfo> {
-    modes.iter().find(|m| m.kind & PREFERRED != 0).or(modes.first()).copied()
+    let p = modes.iter().find(|m| m.kind & PREFERRED != 0).or(modes.first())?;
+    find_mode_at(modes, p.hdisplay, p.vdisplay, None)
 }
 
-/// The mode of `width` x `height` to switch to: the preferred one if it is that size, else the one
-/// of that size with the highest refresh (the kernel may list a size twice, at 60 and 75 Hz).
+/// A size asked for, at its highest refresh; none if the screen has no such size.
 pub fn find_mode(modes: &[ModeInfo], width: u16, height: u16) -> Option<ModeInfo> {
-    let same = |m: &&ModeInfo| m.hdisplay == width && m.vdisplay == height;
-    modes.iter().filter(same).find(|m| m.kind & PREFERRED != 0).or_else(|| modes.iter().filter(same).max_by_key(|m| m.vrefresh)).copied()
+    find_mode_at(modes, width, height, None)
+}
+
+/// A size at a refresh: `hz` the most wanted (a choice, or 60 when saving the battery), the
+/// highest at or under it, else the lowest the size has; None: the highest. Among modes of the
+/// same refresh, the preferred one.
+pub fn find_mode_at(modes: &[ModeInfo], width: u16, height: u16, hz: Option<u32>) -> Option<ModeInfo> {
+    let same: Vec<&ModeInfo> = modes.iter().filter(|m| m.hdisplay == width && m.vdisplay == height).collect();
+    let key = |m: &&&ModeInfo| (m.vrefresh, m.kind & PREFERRED != 0);
+    match hz {
+        None => same.iter().max_by_key(key),
+        Some(hz) => same.iter().filter(|m| m.vrefresh <= hz).max_by_key(key).or_else(|| same.iter().min_by_key(|m| m.vrefresh)),
+    }
+    .map(|m| **m)
+}
+
+/// The refreshes a screen offers at a size, highest first, each once (90, 60).
+pub fn rates(modes: &[ModeInfo], width: u16, height: u16) -> Vec<u32> {
+    let mut v: Vec<u32> = modes.iter().filter(|m| m.hdisplay == width && m.vdisplay == height && m.vrefresh > 0).map(|m| m.vrefresh).collect();
+    v.sort_by(|a, b| b.cmp(a));
+    v.dedup();
+    v
 }
 
 /// The sizes a screen offers, largest first, each once.
@@ -361,7 +383,12 @@ mod tests {
         let m = |w, h, r, kind| ModeInfo { hdisplay: w, vdisplay: h, vrefresh: r, kind, ..Default::default() };
         let modes = [m(1280, 800, 60, PREFERRED), m(1920, 1080, 60, 0), m(1920, 1080, 75, 0), m(1280, 800, 75, 0)];
         assert_eq!(find_mode(&modes, 1920, 1080).map(|x| x.vrefresh), Some(75));
-        assert_eq!(find_mode(&modes, 1280, 800).map(|x| x.vrefresh), Some(60), "the preferred one");
+        assert_eq!(find_mode(&modes, 1280, 800).map(|x| x.vrefresh), Some(75), "the highest, the preferred 60 or not");
+        assert_eq!(find_mode_at(&modes, 1920, 1080, Some(60)).map(|x| x.vrefresh), Some(60), "a refresh chosen");
+        assert_eq!(find_mode_at(&modes, 1920, 1080, Some(70)).map(|x| x.vrefresh), Some(60), "the highest under it");
+        assert_eq!(find_mode_at(&modes, 1920, 1080, Some(30)).map(|x| x.vrefresh), Some(60), "none under it: the lowest");
+        assert_eq!(rates(&modes, 1920, 1080), vec![75, 60]);
+        assert_eq!(pick_mode(&modes).map(|x| (x.hdisplay, x.vrefresh)), Some((1280, 75)), "the preferred size at its highest");
         assert!(find_mode(&modes, 1600, 900).is_none());
         assert_eq!(sizes(&modes), vec![(1920, 1080), (1280, 800)]);
     }
