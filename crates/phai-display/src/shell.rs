@@ -685,6 +685,14 @@ pub fn auto_scale(w: u32, h: u32, mm_w: u32) -> u16 {
     SCALES.iter().rev().copied().filter(|&p| p <= want).find(|&p| w * 100 / p as u32 >= 1024 && h * 100 / p as u32 >= 640).unwrap_or(100)
 }
 
+/// The time between two frames on a screen that refreshes `hz` times a second (its mode's vrefresh):
+/// a frame for each refresh and no more (90 on a 90 Hz screen; the owner, 2026-12-07: "Yes, match
+/// 90 Hz"). A screen that does not say (0) or says something odd is taken as 60, kept within 30-240.
+pub fn frame_interval(hz: u32) -> std::time::Duration {
+    let hz = if hz == 0 { 60 } else { hz.clamp(30, 240) };
+    std::time::Duration::from_micros(1_000_000 / hz as u64)
+}
+
 /// Running from the CD to install (its packages are there, nothing installed yet).
 pub fn live_cd() -> bool {
     phai_sys::medium::live()
@@ -4037,6 +4045,15 @@ mod tests {
 
     /// Trying from a stick (ลองใช้ก่อน) takes the desktop's own scale, not the installer's: on QEMU's
     /// 2032 x 1422 the installer's is 225 % (903 x 632 units, ไฟล์'s 940 would not fit).
+    /// A frame for each refresh of the screen: 90 Hz every 11.1 ms, 60 Hz every 16.7, none said: 60.
+    #[test]
+    fn frames_follow_the_screen() {
+        assert_eq!(frame_interval(90).as_micros(), 11_111);
+        assert_eq!(frame_interval(60).as_micros(), 16_666);
+        assert_eq!(frame_interval(0), frame_interval(60));
+        assert_eq!(frame_interval(1000), frame_interval(240), "an odd number kept within 240");
+    }
+
     #[test]
     fn trying_takes_the_desktop_s_scale() {
         assert_eq!(start_scale(true, None, 2032, 1422, 0), 225, "installing: the installer fills the screen");

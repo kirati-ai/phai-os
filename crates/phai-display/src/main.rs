@@ -296,6 +296,10 @@ mod desk {
         about: Vec<String>,
         frames: u64,
         draw_ms: f64,
+        /// This second's start and its frames; the most frames in one second since the last
+        /// statistics (frames a second, against the screen's refresh).
+        second: (Instant, u32),
+        busiest: u32,
         last_draw: Instant,
         minute: u32,
         quit: bool,
@@ -678,6 +682,8 @@ mod desk {
             about: vec![],
             frames: 0,
             draw_ms: 0.0,
+            second: (Instant::now(), 0),
+            busiest: 0,
             last_draw: Instant::now() - Duration::from_secs(1),
             minute: 99,
             quit: false,
@@ -826,9 +832,23 @@ mod desk {
             for dev in &d.devices {
                 fds.push(PollFd { fd: dev.fd(), events: 1, revents: 0 });
             }
+            // a frame for each of the screen's refreshes (90 on a 90 Hz screen), only when something
+            // changed. Flipping: the next frame the moment the last flip is done (the kernel's event on
+            // the card's file), so frames go with the refresh, never a refresh late. One buffer: by
+            // the clock, counted from the last frame's start
+            let flips = d.screen.flipping();
+            if flips {
+                fds.push(PollFd { fd: d.screen.fd(), events: 1, revents: 0 });
+            }
             let wants = d.full || !d.damage.is_empty();
-            let since = d.last_draw.elapsed().as_millis() as i32;
-            let timeout = if wants { (14 - since).max(0) } else { 250 };
+            let interval = shell::frame_interval(d.screen.mode.vrefresh);
+            let timeout = match (wants, flips) {
+                (false, _) => 250,
+                // waiting for the flip's event (two refreshes at most: then the clock's way)
+                (true, true) if d.screen.flip_pending() => (interval * 2).as_millis() as i32,
+                (true, true) => 0,
+                (true, false) => interval.saturating_sub(d.last_draw.elapsed()).as_millis() as i32,
+            };
             // SAFETY: `fds` is a live array of `fds.len()` pollfd records.
             unsafe { poll(fds.as_mut_ptr(), fds.len() as u64, timeout) };
             if fds[0].revents != 0 {
@@ -887,8 +907,20 @@ mod desk {
             d.follow_screen();
             d.server_tick();
             d.tick();
-            if (d.full || !d.damage.is_empty() || !d.ghost_damage.is_empty()) && d.last_draw.elapsed().as_millis() >= 14 {
+            // flipping: a frame as soon as the last flip is done; one buffer: by the clock (half a
+            // millisecond early is in time: poll's waits are whole milliseconds)
+            let due = if d.screen.flipping() {
+                d.screen.wait_flip(0) || d.last_draw.elapsed() >= shell::frame_interval(d.screen.mode.vrefresh) * 2
+            } else {
+                d.last_draw.elapsed() + std::time::Duration::from_micros(500) >= shell::frame_interval(d.screen.mode.vrefresh)
+            };
+            if (d.full || !d.damage.is_empty() || !d.ghost_damage.is_empty()) && due {
                 d.render();
+            }
+            // frames a second: the busiest second of each ten
+            if d.second.0.elapsed().as_secs() >= 1 {
+                d.busiest = d.busiest.max(d.second.1);
+                d.second = (Instant::now(), 0);
             }
             if last_scan.elapsed().as_secs() >= 2 {
                 d.scan_devices();
@@ -910,7 +942,8 @@ mod desk {
                 }
             }
             if last_stats.elapsed().as_secs() >= 10 && d.frames > 0 {
-                eprintln!("phai-display: {} frames, {:.1} ms each to draw, {} clients, {} windows", d.frames, d.draw_ms / d.frames as f64, d.clients.len(), d.wins.len());
+                eprintln!("phai-display: {} frames, {:.1} ms each to draw, at most {} a second (the screen {} Hz), {} clients, {} windows", d.frames, d.draw_ms / d.frames as f64, d.busiest, d.screen.mode.vrefresh, d.clients.len(), d.wins.len());
+                d.busiest = 0;
                 last_stats = Instant::now();
             }
         }
@@ -4836,8 +4869,10 @@ mod desk {
                 let _ = c.frame_done();
             }
             self.frames += 1;
+            self.second.1 += 1;
             self.draw_ms += t.elapsed().as_secs_f64() * 1000.0;
-            self.last_draw = Instant::now();
+            // the next frame counted from this one's start, so a frame's own work does not slow the rate
+            self.last_draw = t;
         }
     }
 }

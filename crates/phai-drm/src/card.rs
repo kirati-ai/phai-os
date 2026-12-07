@@ -244,6 +244,16 @@ impl Screen {
         }
     }
 
+    /// The card's file, to wait on with the rest (its events: a flip done).
+    pub fn fd(&self) -> i32 {
+        self.file.as_raw_fd()
+    }
+
+    /// Whether a flip was asked for and is not done yet (no new picture may be drawn).
+    pub fn flip_pending(&self) -> bool {
+        self.flip.as_ref().is_some_and(|f| f.pending)
+    }
+
     /// Whether the screen flips two buffers.
     pub fn flipping(&self) -> bool {
         self.flip.is_some()
