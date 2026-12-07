@@ -91,6 +91,27 @@ pub fn shadow_hash<'a>(shadow: &'a str, name: &str) -> Option<&'a str> {
     h.starts_with('$').then_some(h)
 }
 
+/// The office's ids (phai-directory: 20000-59999, everyone's group 19999).
+pub const OFFICE_GID: u32 = 19999;
+
+/// Whether `a` is an office person (signed in through the Server, remembered here).
+pub fn is_office(a: &Account) -> bool {
+    (20000..=59999).contains(&a.uid) && a.gid == OFFICE_GID
+}
+
+/// The file a Desktop keeps of its office (phai-link's `Kept`).
+pub const OFFICE_FILE: &str = "/etc/phai/link/office";
+
+/// The office's Server name from that file's text (`KEY NAME MYNAME [ADDRESS]`); None when
+/// the machine is in no office.
+pub fn office_name(text: &str) -> Option<String> {
+    let line = text.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#'))?;
+    let mut f = line.split(' ');
+    let key = f.next()?;
+    let name = f.next()?;
+    (key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit()) && !name.is_empty() && f.next().is_some()).then(|| name.to_string())
+}
+
 /// Whether `name` is one of the machine's owners: a member of the group wheel (group(5)).
 pub fn is_owner(group: &str, name: &str) -> bool {
     group.lines().any(|g| {
@@ -130,6 +151,20 @@ mod tests {
         assert!(a.env().contains(&("HOME".into(), "/home/rung".into())));
         let p = find(PASSWD, GROUP, "phai").unwrap();
         assert_eq!((p.full_name.as_str(), p.groups.clone()), ("phai", vec![1001, 27]));
+    }
+
+    #[test]
+    fn office_people_and_the_office() {
+        let passwd = "rung:x:1000:1000:รุ่ง:/home/rung:/bin/sh\nsomchai:x:20001:19999:สมชาย:/home/somchai:/bin/sh\nodd:x:20002:1000::/home/odd:/bin/sh\n";
+        let group = "office:x:19999:somchai\n";
+        assert!(is_office(&find(passwd, group, "somchai").unwrap()));
+        assert!(!is_office(&find(passwd, group, "rung").unwrap()));
+        assert!(!is_office(&find(passwd, group, "odd").unwrap()), "an office uid without the office's group");
+        let key = "ab".repeat(32);
+        assert_eq!(office_name(&format!("# phai-link\n{key} phai-server desk-1 10.0.2.2:7419\n")).as_deref(), Some("phai-server"));
+        assert_eq!(office_name(&format!("{key} phai-server desk-1\n")).as_deref(), Some("phai-server"));
+        assert_eq!(office_name("# nothing\n"), None);
+        assert_eq!(office_name("zz phai-server desk-1\n"), None);
     }
 
     #[test]

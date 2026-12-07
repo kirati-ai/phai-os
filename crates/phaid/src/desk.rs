@@ -1,0 +1,401 @@
+//! `phaid` on a Phai Desktop that joined an office: signing in with an office account
+//! (docs/directory.md step 3, docs/link.md "บริการ"). The commands `office-sign-in` and
+//! `office-password` (docs/ipc.md 5), asked by the login page (phai-display).
+//!
+//! - The Server is asked first, over phai-link: at the address kept when the Desktop joined,
+//!   and if nothing answers there, at the one its name is found at on the network (mDNS). Its
+//!   key is checked before anything is sent, so a machine that took its address learns nothing.
+//! - Its yes: the person is remembered in this machine's passwd, group and shadow (the
+//!   office's ids, phai_directory::sign), with a hash made here of what was typed, and gets a
+//!   home folder. Its no: the answer stands, and "turned off" also locks the remembered copy.
+//! - No Server (away, another key, not answering in time): the remembered copy is checked,
+//!   as Windows does with its cached logons. A person never remembered here cannot sign in.
+//! - A machine the Server removed from the office is told so, and signs no one in with the
+//!   office's accounts, not even from the remembered copy.
+
+#![cfg_attr(not(unix), allow(dead_code, unused_imports))]
+
+use crate::link::{load_keys, where_to, DIR, HANDSHAKE_SECONDS};
+use phai_directory::sign::{self, Account, No};
+use phai_ipc::{Code, Fault, Request};
+use phai_json::Value;
+use phai_link::noise::Rng;
+use phai_link::office::{self, Kept};
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+use std::path::PathBuf;
+use std::time::Duration;
+
+/// How long one address is waited for.
+const CONNECT_SECONDS: u64 = 3;
+
+/// Where a Desktop's files are (tests use their own).
+pub struct Desk {
+    pub link: PathBuf,
+    pub etc: PathBuf,
+    pub home: PathBuf,
+    /// Look for the Server by its name when its address does not answer.
+    pub browse: bool,
+}
+
+impl Desk {
+    pub fn machine() -> Desk {
+        Desk { link: DIR.into(), etc: "/etc".into(), home: "/home".into(), browse: true }
+    }
+}
+
+/// Why the Server could not be asked.
+#[derive(Debug)]
+enum Away {
+    /// Nothing answered, or not in time, or another key answered.
+    Gone(String),
+    /// The Server says this machine is not one of its own (removed).
+    Removed,
+}
+
+fn fault(m: impl Into<String>) -> Fault {
+    Fault::new(Code::Failed, m)
+}
+
+fn answer(ok: bool, pairs: Vec<(&str, Value)>) -> Value {
+    let mut v = vec![("ok", Value::from(ok))];
+    v.extend(pairs);
+    Value::object(v)
+}
+
+fn refused(why: &str, thai: &str) -> Value {
+    answer(false, vec![("why", Value::from(why)), ("thai", Value::from(thai))])
+}
+
+/// The addresses to try for `kept`'s Server, the kept one first.
+fn addresses(kept: &Kept, browse: bool) -> Vec<SocketAddr> {
+    let mut out: Vec<SocketAddr> = kept.address.iter().filter_map(|a| where_to(a).to_socket_addrs().ok()).flatten().collect();
+    if browse {
+        #[cfg(unix)]
+        if let Ok(found) = phai_discover::net::browse("_phai._tcp", Duration::from_secs(1)) {
+            for f in found {
+                let host = f.host.trim_end_matches('.').trim_end_matches(".local");
+                if host.eq_ignore_ascii_case(&kept.server_name) {
+                    if let Some(ip) = f.addr {
+                        let a = SocketAddr::new(ip.into(), crate::link::PORT);
+                        if !out.contains(&a) {
+                            out.push(a);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// One request to the Server and its answer; the address that answered is kept for next time.
+fn ask(desk: &Desk, kept: &Kept, request: &Value, rng: Rng) -> Result<Value, Away> {
+    let keys = load_keys(&desk.link, rng).map_err(|e| Away::Gone(format!("{DIR}/key: {e}")))?;
+    let mut last = "no address for the Server".to_string();
+    for to in addresses(kept, desk.browse) {
+        let s = match TcpStream::connect_timeout(&to, Duration::from_secs(CONNECT_SECONDS)) {
+            Ok(s) => s,
+            Err(e) => {
+                last = format!("{to}: {e}");
+                continue;
+            }
+        };
+        let _ = s.set_read_timeout(Some(Duration::from_secs(HANDSHAKE_SECONDS)));
+        let _ = s.set_write_timeout(Some(Duration::from_secs(HANDSHAKE_SECONDS)));
+        let (mut link, _) = match office::again(s, &keys, kept, rng) {
+            Ok(l) => l,
+            Err(office::Error::Refused(office::Refusal::Stranger)) => return Err(Away::Removed),
+            Err(e) => {
+                last = format!("{to}: {e:?}");
+                continue;
+            }
+        };
+        let sent = link.send(request.to_json().as_bytes()).and_then(|_| link.recv());
+        let reply = match sent {
+            Ok(r) => r,
+            Err(e) => {
+                last = format!("{to}: {e:?}");
+                continue;
+            }
+        };
+        let v = std::str::from_utf8(&reply).ok().and_then(|t| phai_json::parse(t).ok()).ok_or_else(|| Away::Gone(format!("{to}: an answer that is not JSON")))?;
+        // found somewhere else than kept: keep where it is now
+        let here = to.to_string();
+        if kept.address.as_deref() != Some(here.as_str()) {
+            let moved = Kept { address: Some(here), ..kept.clone() };
+            let _ = crate::link::write_atomic(&desk.link.join("office"), &moved.to_text(), false);
+        }
+        return Ok(v);
+    }
+    Err(Away::Gone(last))
+}
+
+fn read_kept(desk: &Desk) -> Result<Kept, Fault> {
+    std::fs::read_to_string(desk.link.join("office")).ok().and_then(|t| Kept::parse(&t)).ok_or_else(|| fault("not-joined: this machine is in no office (phai join ADDRESS PIN)"))
+}
+
+fn read(desk: &Desk, n: &str) -> Result<String, Fault> {
+    std::fs::read_to_string(desk.etc.join(n)).map_err(|e| fault(format!("{}/{n}: {e}", desk.etc.display())))
+}
+
+fn write(desk: &Desk, n: &str, text: &str, mode: u32) -> Result<(), Fault> {
+    crate::dir::write_over(&desk.etc.join(n), text, mode).map_err(|e| fault(format!("{}/{n}: {e}", desk.etc.display())))
+}
+
+/// The person's home: made 0700 and theirs if missing; one that is there is left as it is.
+fn home(desk: &Desk, a: &Account) {
+    let h = desk.home.join(&a.login);
+    if h.exists() {
+        return;
+    }
+    if let Err(e) = std::fs::create_dir_all(&h) {
+        eprintln!("phaid: {}: {e}", h.display());
+        return;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&h, std::fs::Permissions::from_mode(0o700));
+        let _ = std::os::unix::fs::chown(&h, Some(a.uid), Some(phai_directory::OFFICE_GID));
+    }
+}
+
+/// The remembered copy, when the Server cannot be asked.
+fn offline(desk: &Desk, login: &str, password: &str, why: &str) -> Result<Value, Fault> {
+    let (passwd, shadow) = (read(desk, "passwd")?, read(desk, "shadow").unwrap_or_default());
+    if !sign::is_office(&passwd, login) {
+        eprintln!("phaid: office sign-in of {login}: the Server is away ({why}) and {login} was never remembered here");
+        return Ok(refused("away", "ติดต่อเซิร์ฟเวอร์ไม่ได้ และเครื่องนี้ยังไม่เคยจำบัญชีนี้ไว้"));
+    }
+    let hash = shadow.lines().find(|l| l.split(':').next() == Some(login)).and_then(|l| l.split(':').nth(1)).unwrap_or("");
+    if hash.starts_with('$') && phai_crypto::shacrypt::verify(password.as_bytes(), hash) {
+        eprintln!("phaid: office sign-in of {login}: remembered copy (the Server is away: {why})");
+        Ok(answer(true, vec![("login", Value::from(login)), ("online", Value::from(false))]))
+    } else {
+        Ok(refused(No::Wrong.word(), No::Wrong.thai()))
+    }
+}
+
+/// `office-sign-in`: `{"ok":true,"login","online","must_change"}` or `{"ok":false,"why","thai"}`.
+pub fn sign_in_at(desk: &Desk, login: &str, password: &str, today: u64, rng: Rng) -> Result<Value, Fault> {
+    if !phai_directory::good_name(login) || password.is_empty() || password.len() > 1024 {
+        return Ok(refused(No::Wrong.word(), No::Wrong.thai()));
+    }
+    let kept = read_kept(desk)?;
+    let request = Value::object([("do", Value::from("sign-in")), ("login", Value::from(login)), ("password", Value::from(password))]);
+    let v = match ask(desk, &kept, &request, rng) {
+        Ok(v) => v,
+        Err(Away::Removed) => return Ok(refused("removed", "เซิร์ฟเวอร์เอาเครื่องนี้ออกจากออฟฟิศแล้ว ติดต่อผู้ดูแลออฟฟิศ")),
+        Err(Away::Gone(why)) => return offline(desk, login, password, &why),
+    };
+    if v.get("ok").and_then(Value::as_bool) != Some(true) {
+        let why = v.get("why").and_then(Value::as_str).unwrap_or("");
+        return match No::from_word(why) {
+            Some(No::Off) => {
+                // the remembered copy may not let them in either
+                let (passwd, shadow) = (read(desk, "passwd")?, read(desk, "shadow").unwrap_or_default());
+                if sign::is_office(&passwd, login) {
+                    write(desk, "shadow", &sign::lock(&passwd, &shadow, login), 0o640)?;
+                }
+                Ok(refused(why, No::Off.thai()))
+            }
+            Some(n) => Ok(refused(why, n.thai())),
+            // the Server could not read its directory, or does not know the question
+            None => offline(desk, login, password, &format!("the Server answered {why:?}")),
+        };
+    }
+    let a = v.get("account").ok_or_else(|| fault("the Server's answer has no account")).and_then(|a| Account::from_value(a).map_err(|e| fault(format!("the Server's account: {e}"))))?;
+    if a.login != login {
+        return Err(fault("the Server answered for someone else"));
+    }
+    let (passwd, group, shadow) = (read(desk, "passwd")?, read(desk, "group")?, read(desk, "shadow").unwrap_or_default());
+    let (p, g, s) = match sign::remember(&passwd, &group, &shadow, &a, &crate::dir::hash(password), today) {
+        Ok(t) => t,
+        Err(c) => return Ok(refused("clash", &c.thai())),
+    };
+    // shadow first: a passwd line without its shadow line cannot sign in; the other way can't either
+    write(desk, "shadow", &s, 0o640)?;
+    write(desk, "group", &g, 0o644)?;
+    write(desk, "passwd", &p, 0o644)?;
+    home(desk, &a);
+    eprintln!("phaid: office sign-in of {login} (uid {}): the Server said yes", a.uid);
+    Ok(answer(true, vec![("login", Value::from(login)), ("online", Value::from(true)), ("must_change", Value::from(a.must_change))]))
+}
+
+/// `office-password`: a new password, set at the Server (it must be reached), and the
+/// remembered copy made from it.
+pub fn password_at(desk: &Desk, login: &str, old: &str, new: &str, rng: Rng) -> Result<Value, Fault> {
+    if new.chars().count() < 8 {
+        return Ok(refused("short", "รหัสผ่านใหม่ต้องยาวอย่างน้อย 8 ตัว"));
+    }
+    if !phai_directory::good_name(login) || new.len() > 1024 {
+        return Ok(refused(No::Wrong.word(), No::Wrong.thai()));
+    }
+    let kept = read_kept(desk)?;
+    let request = Value::object([("do", Value::from("password")), ("login", Value::from(login)), ("old", Value::from(old)), ("new", Value::from(new))]);
+    let v = match ask(desk, &kept, &request, rng) {
+        Ok(v) => v,
+        Err(Away::Removed) => return Ok(refused("removed", "เซิร์ฟเวอร์เอาเครื่องนี้ออกจากออฟฟิศแล้ว ติดต่อผู้ดูแลออฟฟิศ")),
+        Err(Away::Gone(_)) => return Ok(refused("away", "ติดต่อเซิร์ฟเวอร์ไม่ได้ เปลี่ยนรหัสผ่านได้เมื่อเครื่องต่อกับเซิร์ฟเวอร์")),
+    };
+    if v.get("ok").and_then(Value::as_bool) != Some(true) {
+        let why = v.get("why").and_then(Value::as_str).unwrap_or("server");
+        let thai = match (No::from_word(why), why) {
+            (Some(n), _) => n.thai(),
+            (None, "short") => "รหัสผ่านใหม่ต้องยาวอย่างน้อย 8 ตัว",
+            _ => "เซิร์ฟเวอร์เปลี่ยนรหัสผ่านไม่ได้ ลองใหม่อีกครั้ง",
+        };
+        return Ok(refused(why, thai));
+    }
+    let (passwd, shadow) = (read(desk, "passwd")?, read(desk, "shadow").unwrap_or_default());
+    if sign::is_office(&passwd, login) {
+        let h = crate::dir::hash(new);
+        let s: String = shadow
+            .lines()
+            .map(|l| {
+                let f: Vec<&str> = l.splitn(3, ':').collect();
+                if f.len() == 3 && f[0] == login {
+                    format!("{login}:{h}:{}\n", f[2])
+                } else {
+                    format!("{l}\n")
+                }
+            })
+            .collect();
+        write(desk, "shadow", &s, 0o640)?;
+    }
+    eprintln!("phaid: {login} set a new password at the Server");
+    Ok(answer(true, vec![("login", Value::from(login))]))
+}
+
+pub fn command(req: &Request) -> Result<Value, Fault> {
+    let t = |n| crate::text_arg(req, n).unwrap_or_default();
+    let desk = Desk::machine();
+    match req.cmd.as_str() {
+        "office-sign-in" => sign_in_at(&desk, t("login"), t("password"), crate::link::now() / 86400, crate::link::urandom),
+        "office-password" => password_at(&desk, t("login"), t("old"), t("new"), crate::link::urandom),
+        other => Err(Fault::new(Code::UnknownCommand, format!("no command {other:?}"))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dir::Place;
+    use crate::link::Here;
+    use std::net::TcpListener;
+    use std::sync::Arc;
+
+    fn rng(b: &mut [u8]) {
+        crate::link::urandom(b)
+    }
+
+    /// A Server (its directory and phai-link on 127.0.0.1) and a Desktop that joined it, each
+    /// with its own folders; then sign-ins as the login page makes them.
+    #[test]
+    fn a_desktop_signs_in_with_an_office_account() {
+        let root = std::env::temp_dir().join(format!("phaid-desk-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (sd, dd, etc, home) = (root.join("server"), root.join("desk"), root.join("etc"), root.join("home"));
+        for d in [&sd, &dd, &etc, &home] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(etc.join("passwd"), "root:x:0:0:root:/root:/bin/sh\nrung:x:1000:1000:รุ่ง:/home/rung:/bin/sh\n").unwrap();
+        std::fs::write(etc.join("group"), "root:x:0:root\nrung:x:1000:\n").unwrap();
+        std::fs::write(etc.join("shadow"), "root:*:0:0:::::\nrung:$6$a$b:20000:0:99999:7:::\n").unwrap();
+
+        // the Server's directory: somchai with a password, in sales
+        let place = Place { file: sd.join("directory.json"), log: sd.join("directory.log"), etc: None };
+        let _one = crate::dir::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        crate::dir::forget();
+        let change = |j: &str| crate::dir::command_at(&Request { id: 1, cmd: "dir-change".into(), args: vec![("change".into(), Value::from(j))] }, &place, 1000).unwrap();
+        change(r#"{"op":"add-person","login":"somchai","display":"สมชาย ใจดี","password":"รหัสผ่านยาวๆ"}"#);
+        change(r#"{"op":"add-group","name":"sales","display":"ฝ่ายขาย"}"#);
+        change(r#"{"op":"add-member","group":"sales","member":"somchai"}"#);
+
+        // its phai-link, answering requests with that directory
+        let here = Arc::new(Here::open(&sd, "phai-server", rng).unwrap());
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap().to_string();
+        crate::dir::set_test_place(Some(Place { file: place.file.clone(), log: place.log.clone(), etc: None }));
+        let h2 = here.clone();
+        std::thread::spawn(move || {
+            for s in l.incoming().flatten() {
+                let h = h2.clone();
+                std::thread::spawn(move || h.talk(s));
+            }
+        });
+        let pin = here.command(&Request { id: 1, cmd: "office-pin".into(), args: vec![] }, crate::link::now()).unwrap();
+        let pin = pin.get("pin").and_then(Value::as_str).unwrap().to_string();
+        crate::link::join(&dd, &addr, &pin, Some("desk-1"), rng).unwrap();
+        let desk = Desk { link: dd.clone(), etc: etc.clone(), home: home.clone(), browse: false };
+
+        let ok = |v: &Value| v.get("ok").and_then(Value::as_bool) == Some(true);
+        let why = |v: &Value| v.get("why").and_then(Value::as_str).unwrap_or("").to_string();
+
+        // right: remembered, with a home; online
+        let v = sign_in_at(&desk, "somchai", "รหัสผ่านยาวๆ", 20425, rng).unwrap();
+        assert!(ok(&v) && v.get("online").and_then(Value::as_bool) == Some(true), "{}", v.to_json());
+        let passwd = std::fs::read_to_string(etc.join("passwd")).unwrap();
+        assert!(passwd.starts_with("root:x:0:0:root:/root:/bin/sh\nrung:x:1000:1000:"), "the machine's own lines stay");
+        assert!(passwd.contains(":19999:สมชาย ใจดี:/home/somchai:/bin/sh"));
+        assert!(std::fs::read_to_string(etc.join("group")).unwrap().contains("sales:x:"));
+        assert!(home.join("somchai").is_dir());
+        // the address it was found at is kept
+        assert_eq!(Kept::parse(&std::fs::read_to_string(dd.join("office")).unwrap()).unwrap().address.as_deref(), Some(addr.as_str()));
+
+        // wrong: the Server's no, no offline yes
+        assert_eq!(why(&sign_in_at(&desk, "somchai", "ผิด", 20425, rng).unwrap()), "wrong");
+        assert_eq!(why(&sign_in_at(&desk, "nobody", "รหัสผ่านยาวๆ", 20425, rng).unwrap()), "wrong");
+        assert_eq!(why(&sign_in_at(&desk, "../etc", "x", 20425, rng).unwrap()), "wrong");
+        // the log has each try, with the machine, and no password
+        let log = std::fs::read_to_string(&place.log).unwrap();
+        assert!(log.contains("desk-1(link) somchai signed in") && log.contains("sign-in of somchai refused: wrong"), "{log}");
+        assert!(!log.contains("รหัสผ่านยาวๆ"));
+
+        // a new password at the Server, and the remembered copy made from it
+        assert_eq!(why(&password_at(&desk, "somchai", "รหัสผ่านยาวๆ", "สั้น", rng).unwrap()), "short");
+        assert!(ok(&password_at(&desk, "somchai", "รหัสผ่านยาวๆ", "รหัสใหม่ของสมชาย", rng).unwrap()));
+        assert!(ok(&sign_in_at(&desk, "somchai", "รหัสใหม่ของสมชาย", 20425, rng).unwrap()));
+        assert_eq!(why(&sign_in_at(&desk, "somchai", "รหัสผ่านยาวๆ", 20425, rng).unwrap()), "wrong");
+
+        // five wrong in a minute: held, even with the right one
+        for _ in 0..5 {
+            sign_in_at(&desk, "somchai", "ผิดๆ", 20425, rng).unwrap();
+        }
+        assert_eq!(why(&sign_in_at(&desk, "somchai", "รหัสใหม่ของสมชาย", 20425, rng).unwrap()), "too-fast");
+        crate::dir::clear_tries();
+
+        // the Server away (another address, nothing there): the remembered copy
+        let gone = Kept { address: Some("127.0.0.1:1".into()), ..Kept::parse(&std::fs::read_to_string(dd.join("office")).unwrap()).unwrap() };
+        crate::link::write_atomic(&dd.join("office"), &gone.to_text(), false).unwrap();
+        let v = sign_in_at(&desk, "somchai", "รหัสใหม่ของสมชาย", 20425, rng).unwrap();
+        assert!(ok(&v) && v.get("online").and_then(Value::as_bool) == Some(false), "{}", v.to_json());
+        assert_eq!(why(&sign_in_at(&desk, "somchai", "ผิด", 20425, rng).unwrap()), "wrong");
+        assert_eq!(why(&sign_in_at(&desk, "somying", "อะไรก็ได้", 20425, rng).unwrap()), "away", "never remembered here");
+        assert_eq!(why(&password_at(&desk, "somchai", "รหัสใหม่ของสมชาย", "อีกรหัสหนึ่ง", rng).unwrap()), "away");
+
+        // back, and the admin turned somchai off: refused, and the remembered copy locked
+        let back = Kept { address: Some(addr.clone()), ..gone };
+        crate::link::write_atomic(&dd.join("office"), &back.to_text(), false).unwrap();
+        change(r#"{"op":"set-person","login":"somchai","enabled":false}"#);
+        assert_eq!(why(&sign_in_at(&desk, "somchai", "รหัสใหม่ของสมชาย", 20425, rng).unwrap()), "off");
+        crate::link::write_atomic(&dd.join("office"), &Kept { address: Some("127.0.0.1:1".into()), ..back.clone() }.to_text(), false).unwrap();
+        assert_eq!(why(&sign_in_at(&desk, "somchai", "รหัสใหม่ของสมชาย", 20425, rng).unwrap()), "wrong", "locked: not even offline");
+
+        // the Server removes the machine: told so
+        crate::link::write_atomic(&dd.join("office"), &back.to_text(), false).unwrap();
+        here.command(&Request { id: 1, cmd: "office-remove".into(), args: vec![("name".into(), Value::from("desk-1"))] }, crate::link::now()).unwrap();
+        assert_eq!(why(&sign_in_at(&desk, "somchai", "รหัสใหม่ของสมชาย", 20425, rng).unwrap()), "removed");
+
+        crate::dir::set_test_place(None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn not_in_an_office() {
+        let root = std::env::temp_dir().join(format!("phaid-desk-none-{}", std::process::id()));
+        let desk = Desk { link: root.join("link"), etc: root.join("etc"), home: root.join("home"), browse: false };
+        let e = sign_in_at(&desk, "somchai", "x", 1, rng).unwrap_err();
+        assert!(e.message.starts_with("not-joined"), "{}", e.message);
+    }
+}

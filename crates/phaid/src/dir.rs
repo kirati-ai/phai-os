@@ -50,7 +50,7 @@ fn fault(m: impl Into<String>) -> Fault {
 
 /// Writes through `path.new`, with `like`'s mode and owner if it exists (shadow stays 0640
 /// root:shadow), then renames it over `path`.
-fn write_over(path: &Path, text: &str, mode: u32) -> io::Result<()> {
+pub(crate) fn write_over(path: &Path, text: &str, mode: u32) -> io::Result<()> {
     let tmp = path.with_extension("new");
     {
         let mut f = std::fs::File::create(&tmp)?;
@@ -174,7 +174,7 @@ fn set_acl(_path: &str, _name: &str, _value: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-fn hash(password: &str) -> String {
+pub(crate) fn hash(password: &str) -> String {
     let mut r = [0u8; 16];
     crate::link::urandom(&mut r);
     phai_crypto::shacrypt::sha512_crypt(password.as_bytes(), phai_crypto::shacrypt::salt(&r).as_bytes(), None)
@@ -205,24 +205,177 @@ pub fn command_at(req: &Request, place: &Place, now: u64) -> Result<Value, Fault
             let v = phai_json::parse(crate::text_arg(req, "change").unwrap_or_default()).map_err(|e| Fault::new(Code::BadArgs, format!("change: {e}")))?;
             let c = phai_directory::change_from_value(&v, &hash).map_err(|e| Fault::new(Code::BadArgs, e))?;
             let by = crate::text_arg(req, "by").unwrap_or("root");
-            let before = d.clone();
-            d.apply(&c, now).map_err(|e| fault(format!("refused ({e}) | {}", e.thai())))?;
-            if let Err(e) = write_over(&place.file, &d.to_text(), 0o600) {
-                *d = before;
-                return Err(fault(format!("{}: {e}; nothing changed", place.file.display())));
-            }
-            audit(place, now, by, &c.describe());
-            let synced = sync(place, d, &c, now);
-            if let Err(e) = &synced {
-                eprintln!("phaid: directory: {e}");
-            }
-            let mut out = vec![("done", Value::from(c.describe().as_str()))];
-            if let Err(e) = synced {
-                out.push(("system", Value::from(format!("kept, but the system's files were not updated: {e}").as_str())));
-            }
-            Ok(Value::object(out))
+            keep(d, place, &[c], by, now)
         }
         other => Err(Fault::new(Code::UnknownCommand, format!("no command {other:?}"))),
+    }
+}
+
+/// Applies `changes` together (all or none), writes the file, logs each and syncs the system.
+fn keep(d: &mut Directory, place: &Place, changes: &[Change], by: &str, now: u64) -> Result<Value, Fault> {
+    let before = d.clone();
+    for c in changes {
+        if let Err(e) = d.apply(c, now) {
+            *d = before;
+            return Err(fault(format!("refused ({e}) | {}", e.thai())));
+        }
+    }
+    if let Err(e) = write_over(&place.file, &d.to_text(), 0o600) {
+        *d = before;
+        return Err(fault(format!("{}: {e}; nothing changed", place.file.display())));
+    }
+    let mut synced = Ok(());
+    for c in changes {
+        audit(place, now, by, &c.describe());
+        synced = synced.and(sync(place, d, c, now));
+    }
+    if let Err(e) = &synced {
+        eprintln!("phaid: directory: {e}");
+    }
+    let done: Vec<String> = changes.iter().map(Change::describe).collect();
+    let mut out = vec![("done", Value::from(done.join("; ").as_str()))];
+    if let Err(e) = synced {
+        out.push(("system", Value::from(format!("kept, but the system's files were not updated: {e}").as_str())));
+    }
+    Ok(Value::object(out))
+}
+
+// ---------------------------------------------------------------- sign-ins from Desktops
+
+/// Wrong passwords allowed for one name in [`TRY_WINDOW`] seconds, from all machines together.
+const TRIES: u32 = 5;
+const TRY_WINDOW: u64 = 60;
+/// Names remembered at once; old ones go first, and if all are new, more wait.
+const TRY_NAMES: usize = 4096;
+
+static WRONG: Mutex<Vec<(String, u64, u32)>> = Mutex::new(Vec::new());
+
+/// Whether `login` may try now.
+fn may_try(login: &str, now: u64) -> bool {
+    let mut w = WRONG.lock().unwrap();
+    w.retain(|(_, start, _)| now.saturating_sub(*start) < TRY_WINDOW);
+    !w.iter().any(|(n, _, count)| n == login && *count >= TRIES)
+}
+
+/// One more wrong try for `login` (not counted when the table is full of names tried just now:
+/// the Server's own speed, a few ms a try, still holds a guesser back).
+fn wrong(login: &str, now: u64) {
+    let mut w = WRONG.lock().unwrap();
+    if let Some(e) = w.iter_mut().find(|(n, _, _)| n == login) {
+        e.2 += 1;
+    } else if w.len() < TRY_NAMES {
+        w.push((login.to_string(), now, 1));
+    }
+}
+
+fn no(why: phai_directory::sign::No) -> Value {
+    Value::object([("ok", Value::from(false)), ("why", Value::from(why.word()))])
+}
+
+/// The directory as it is, read if it was not yet.
+fn with_directory<T>(place: &Place, f: impl FnOnce(&mut Directory) -> T) -> Result<T, String> {
+    let mut here = HERE.lock().unwrap();
+    if !matches!(&*here, Some(Ok(_))) {
+        *here = Some(load(place));
+    }
+    match here.as_mut().unwrap() {
+        Ok(d) => Ok(f(d)),
+        Err(why) => {
+            let why = why.clone();
+            *here = None;
+            Err(why)
+        }
+    }
+}
+
+/// A Desktop's `{"do":"sign-in"}` (docs/link.md, "บริการ"): `{"ok":true,"account":{..}}` or
+/// `{"ok":false,"why":"wrong|off|too-fast"}`. Each try is a line of the log, with the machine.
+pub fn sign_in_at(place: &Place, login: &str, password: &str, machine: &str, now: u64) -> Value {
+    use phai_directory::sign::No;
+    let by = format!("{machine}(link)");
+    if !may_try(login, now) {
+        audit(place, now, &by, &format!("sign-in of {login} held: too many wrong passwords"));
+        return no(No::TooFast);
+    }
+    let r = with_directory(place, |d| d.sign_in(login, password, now));
+    match r {
+        Ok(Ok(a)) => {
+            audit(place, now, &by, &format!("{login} signed in"));
+            Value::object([("ok", Value::from(true)), ("account", a.to_value())])
+        }
+        Ok(Err(why)) => {
+            if why == No::Wrong {
+                wrong(login, now);
+            }
+            audit(place, now, &by, &format!("sign-in of {login} refused: {}", why.word()));
+            no(why)
+        }
+        Err(e) => {
+            eprintln!("phaid: directory: {e}");
+            Value::object([("ok", Value::from(false)), ("why", Value::from("server"))])
+        }
+    }
+}
+
+/// A Desktop's `{"do":"password"}`: `login` sets a new password with the old one; their
+/// must-change ends. `{"ok":true}` or `{"ok":false,"why":"wrong|off|too-fast|short|server"}`.
+pub fn new_password_at(place: &Place, login: &str, old: &str, new: &str, machine: &str, now: u64) -> Value {
+    let checked = sign_in_at(place, login, old, machine, now);
+    if checked.get("ok").and_then(Value::as_bool) != Some(true) {
+        return checked;
+    }
+    if new.chars().count() < 8 {
+        return Value::object([("ok", Value::from(false)), ("why", Value::from("short"))]);
+    }
+    let changes = [Change::SetPassword { login: login.into(), hash: hash(new) }, Change::SetPerson { login: login.into(), display: None, enabled: None, expires: None, must_change: Some(false) }];
+    let by = format!("{login}@{machine}(link)");
+    match with_directory(place, |d| keep(d, place, &changes, &by, now)) {
+        Ok(Ok(_)) => Value::object([("ok", Value::from(true))]),
+        Ok(Err(e)) => {
+            eprintln!("phaid: directory: {}", e.message);
+            Value::object([("ok", Value::from(false)), ("why", Value::from("server"))])
+        }
+        Err(e) => {
+            eprintln!("phaid: directory: {e}");
+            Value::object([("ok", Value::from(false)), ("why", Value::from("server"))])
+        }
+    }
+}
+
+/// Where the directory is: the machine's, or a test's.
+fn place() -> Place {
+    #[cfg(test)]
+    if let Some(p) = TEST_PLACE.lock().unwrap().as_ref() {
+        return Place { file: p.file.clone(), log: p.log.clone(), etc: p.etc.clone() };
+    }
+    Place::machine()
+}
+
+#[cfg(test)]
+static TEST_PLACE: Mutex<Option<Place>> = Mutex::new(None);
+
+/// Tests that use the one directory (HERE) take turns.
+#[cfg(test)]
+pub static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+#[cfg(test)]
+pub fn set_test_place(p: Option<Place>) {
+    *TEST_PLACE.lock().unwrap() = p;
+}
+
+#[cfg(test)]
+pub fn clear_tries() {
+    WRONG.lock().unwrap().clear();
+}
+
+/// What a joined Desktop asks over phai-link, one JSON message, one answer.
+pub fn link_request(m: &Value, machine: &str) -> Value {
+    let t = |k: &str| m.get(k).and_then(Value::as_str).unwrap_or("");
+    let (place, now) = (place(), crate::link::now());
+    match t("do") {
+        "sign-in" => sign_in_at(&place, t("login"), t("password"), machine, now),
+        "password" => new_password_at(&place, t("login"), t("old"), t("new"), machine, now),
+        _ => Value::object([("ok", Value::from(false)), ("why", Value::from("unknown"))]),
     }
 }
 
@@ -254,6 +407,7 @@ mod tests {
         std::fs::write(etc.join("group"), "root:x:0:root\n").unwrap();
         std::fs::write(etc.join("shadow"), "root:*:0:0:99999:7:::\n").unwrap();
         let place = Place { file: root.join("directory.json"), log: root.join("directory.log"), etc: Some(etc.clone()) };
+        let _one = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         forget();
         let change = |j: &str| command_at(&req("dir-change", vec![("change", j), ("by", "somchai")]), &place, 86400 * 100);
         change(r#"{"op":"add-person","login":"somchai","display":"สมชาย","password":"รหัสผ่านยาวๆ"}"#).unwrap();

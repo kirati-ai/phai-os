@@ -48,7 +48,7 @@ fn join_with_the_pin_then_meet_again() {
     let mut peer = h.join().unwrap().unwrap();
     assert!(peer.joined);
     assert_eq!(peer.machine, Machine { key: desk.public, name: "desk-1".into(), joined: 1000 });
-    assert_eq!(kept, Kept { server_key: o.keys.public, server_name: "PHAI-SERVER".into(), my_name: "desk-1".into() });
+    assert_eq!(kept, Kept { server_key: o.keys.public, server_name: "PHAI-SERVER".into(), my_name: "desk-1".into(), address: None });
     assert_eq!(link.hash(), peer.link.hash(), "both ends see the same handshake");
     link.send("สวัสดี".as_bytes()).unwrap();
     assert_eq!(peer.link.recv().unwrap(), "สวัสดี".as_bytes());
@@ -98,7 +98,7 @@ fn a_pin_out_of_time_and_no_pin() {
 #[test]
 fn a_stranger_is_refused_and_a_changed_server_is_seen() {
     let o = office();
-    let kept = Kept { server_key: o.keys.public, server_name: "PHAI-SERVER".into(), my_name: "desk".into() };
+    let kept = Kept { server_key: o.keys.public, server_name: "PHAI-SERVER".into(), my_name: "desk".into(), address: None };
     let (c, h) = connect(&o, 0);
     assert_eq!(again(c, &Keys::generate(rng), &kept, rng).err(), Some(Error::Refused(Refusal::Stranger)));
     assert_eq!(h.join().unwrap().err(), Some(Error::Refused(Refusal::Stranger)));
@@ -221,5 +221,12 @@ fn names_and_frames() {
     assert_eq!(read_frame(&mut &out[..4]).err(), Some(Error::Io(io::ErrorKind::UnexpectedEof)));
     assert!(write_frame(&mut Vec::new(), &vec![0; 65536]).is_err());
     assert!(Kept::parse("# nothing\n").is_none());
-    assert!(Kept::parse(&format!("{} S desk extra", hex(&[1; 32]))).is_none());
+    assert!(Kept::parse(&format!("{} S desk 10.0.0.2 extra", hex(&[1; 32]))).is_none());
+    // a file from before the address was kept, and one with it
+    let old = Kept::parse(&format!("{} S desk", hex(&[1; 32]))).unwrap();
+    assert_eq!(old.address, None);
+    let with = Kept { address: Some("10.0.0.2:7419".into()), ..old.clone() };
+    assert_eq!(Kept::parse(&with.to_text()), Some(with));
+    // an address with a space is not written (it would break the line)
+    assert_eq!(Kept::parse(&Kept { address: Some("a b".into()), ..old.clone() }.to_text()), Some(old));
 }

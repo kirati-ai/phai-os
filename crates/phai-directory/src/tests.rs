@@ -279,3 +279,107 @@ fn rights_as_acls() {
     }
     assert!(acl::entries(&d, "Documents", "", 0).unwrap_err().contains("give rights to groups"));
 }
+
+// ---------------------------------------------------------------- signing in (sign.rs)
+
+fn with_password(d: &mut Directory, login: &str, password: &str) {
+    let h = phai_crypto::shacrypt::sha512_crypt(password.as_bytes(), b"saltsalt", None);
+    d.apply(&Change::SetPassword { login: s(login), hash: h }, 0).unwrap();
+}
+
+#[test]
+fn signing_in_on_the_server() {
+    use sign::No;
+    let mut d = office();
+    with_password(&mut d, "somying", "รหัสผ่านยาวๆ");
+    let a = d.sign_in("somying", "รหัสผ่านยาวๆ", 10).unwrap();
+    assert_eq!((a.login.as_str(), a.uid, a.must_change), ("somying", d.people["somying"].uid, false));
+    // every level of nesting: sales, and staff that holds sales
+    let mut names: Vec<&str> = a.groups.iter().map(|g| g.0.as_str()).collect();
+    names.sort();
+    assert_eq!(names, ["sales", "staff"]);
+    // wrong password, no such person, no password at all: one answer
+    assert_eq!(d.sign_in("somying", "รหัสผ่านยาว", 10), Err(No::Wrong));
+    assert_eq!(d.sign_in("nobody", "รหัสผ่านยาวๆ", 10), Err(No::Wrong));
+    d.apply(&Change::AddPerson { login: s("new"), display: s("คนใหม่"), password: None }, 0).unwrap();
+    assert_eq!(d.sign_in("new", "", 10), Err(No::Wrong));
+    // turned off: said only with the right password
+    d.apply(&Change::SetPerson { login: s("somying"), display: None, enabled: Some(false), expires: None, must_change: None }, 0).unwrap();
+    assert_eq!(d.sign_in("somying", "รหัสผ่านยาวๆ", 10), Err(No::Off));
+    assert_eq!(d.sign_in("somying", "x", 10), Err(No::Wrong));
+    // expired
+    d.apply(&Change::SetPerson { login: s("somying"), display: None, enabled: Some(true), expires: Some(Some(100)), must_change: Some(true) }, 0).unwrap();
+    assert!(d.sign_in("somying", "รหัสผ่านยาวๆ", 99).unwrap().must_change);
+    assert_eq!(d.sign_in("somying", "รหัสผ่านยาวๆ", 100), Err(No::Off));
+    for n in [No::Wrong, No::Off, No::TooFast] {
+        assert_eq!(No::from_word(n.word()), Some(n));
+    }
+}
+
+#[test]
+fn an_account_through_json_and_what_is_refused() {
+    let mut d = office();
+    with_password(&mut d, "somying", "รหัสผ่านยาวๆ");
+    let a = d.sign_in("somying", "รหัสผ่านยาวๆ", 0).unwrap();
+    let back = sign::Account::from_value(&phai_json::parse(&a.to_value().to_json()).unwrap()).unwrap();
+    assert_eq!(back, a);
+    let bad = |edit: &dyn Fn(&mut String)| {
+        let mut t = a.to_value().to_json();
+        edit(&mut t);
+        sign::Account::from_value(&phai_json::parse(&t).unwrap())
+    };
+    assert!(bad(&|t| *t = t.replace("\"somying\"", "\"root:x:0:0\"")).is_err(), "a name with ':'");
+    assert!(bad(&|t| *t = t.replace(&format!("\"uid\":{}", a.uid), "\"uid\":0")).is_err(), "uid 0");
+    assert!(bad(&|t| *t = t.replace(&format!("\"uid\":{}", a.uid), "\"uid\":1000")).is_err(), "a local uid");
+    assert!(bad(&|t| *t = t.replace("\"sales\"", "\"office\"")).is_err(), "the office's own group");
+    assert!(bad(&|t| *t = t.replace("กลุ่ม sales", "a\\u0001b")).is_err(), "a control character");
+}
+
+#[test]
+fn remembered_on_a_desktop() {
+    let mut d = office();
+    with_password(&mut d, "somying", "รหัสผ่านยาวๆ");
+    with_password(&mut d, "mana", "รหัสผ่านของมานะ");
+    let somying = d.sign_in("somying", "รหัสผ่านยาวๆ", 0).unwrap();
+    let mana = d.sign_in("mana", "รหัสผ่านของมานะ", 0).unwrap();
+    let passwd = "root:x:0:0:root:/root:/bin/sh\nrung:x:1000:1000:รุ่ง:/home/rung:/bin/sh\n";
+    let group = "root:x:0:root\nwheel:x:10:root,rung\nrung:x:1000:\n";
+    let shadow = "root:*:0:0:::::\nrung:$6$a$b:20000:0:99999:7:::\n";
+    let (p, g, s1) = sign::remember(passwd, group, shadow, &somying, "$6$x$y", 20425).unwrap();
+    assert!(p.starts_with(passwd), "the machine's own lines stay, in their place");
+    assert!(p.ends_with(&format!("somying:x:{}:19999:คุณ somying:/home/somying:/bin/sh\n", somying.uid)));
+    assert!(g.contains("office:x:19999:somying\n") && g.contains(":somying\n") && g.starts_with(group));
+    assert!(s1.ends_with("somying:$6$x$y:20425:0:99999:7:::\n") && s1.starts_with(shadow));
+    assert!(sign::is_office(&p, "somying") && !sign::is_office(&p, "rung"));
+
+    // a second person: both stay; staff holds both
+    let (p, g, s2) = sign::remember(&p, &g, &s1, &mana, "$6$m$n", 20425).unwrap();
+    assert!(p.contains("somying:x:") && p.contains("mana:x:"));
+    assert!(g.contains("office:x:19999:somying,mana\n"));
+    let staff = g.lines().find(|l| l.starts_with("staff:")).unwrap();
+    assert!(staff.ends_with(":somying,mana"), "{staff}");
+    assert!(s2.contains("somying:$6$x$y") && s2.contains("mana:$6$m$n"));
+
+    // somying signs in again after leaving sales: out of sales, the empty group gone; a new hash
+    let mut d2 = d.clone();
+    d2.apply(&Change::RemoveMember { group: s("sales"), member: s("somying") }, 0).unwrap();
+    let again = d2.sign_in("somying", "รหัสผ่านยาวๆ", 0).unwrap();
+    let (p3, g3, s3) = sign::remember(&p, &g, &s2, &again, "$6$z$z", 20426).unwrap();
+    assert!(!g3.contains("sales:"), "{g3}");
+    assert!(g3.lines().find(|l| l.starts_with("staff:")).unwrap().ends_with(":mana"), "staff holds sales no more for her");
+    assert_eq!(p3.lines().filter(|l| l.starts_with("somying:")).count(), 1);
+    assert_eq!(s3.lines().filter(|l| l.starts_with("somying:")).count(), 1);
+    assert!(s3.contains("somying:$6$z$z:20426"));
+
+    // turned off: her remembered password is locked, a local person's never is
+    let l = sign::lock(&p3, &s3, "somying");
+    assert!(l.contains("somying:!$6$z$z:20426"));
+    assert_eq!(sign::lock(&p3, &l, "somying"), l, "locked once");
+    assert_eq!(sign::lock(&p3, &l, "rung"), l, "a local account is the machine's own");
+
+    // a local account of that name is never taken over
+    let local = sign::Account { login: s("rung"), ..somying.clone() };
+    assert_eq!(sign::remember(passwd, group, shadow, &local, "$6$x$y", 1), Err(sign::Clash::Name(s("rung"))));
+    let wheel = sign::Account { groups: vec![(s("wheel"), 20500, s("ผู้ดูแล"))], ..somying.clone() };
+    assert_eq!(sign::remember(passwd, group, shadow, &wheel, "$6$x$y", 1), Err(sign::Clash::Name(s("wheel"))));
+}

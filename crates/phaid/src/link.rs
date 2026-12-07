@@ -24,7 +24,7 @@ pub const PORT: u16 = 7419;
 /// Connections answered at once; more wait in the kernel's queue.
 const MAX_CONNECTIONS: usize = 64;
 /// Silence during the handshake ends the connection.
-const HANDSHAKE_SECONDS: u64 = 10;
+pub(crate) const HANDSHAKE_SECONDS: u64 = 10;
 /// Silence after it.
 const IDLE_SECONDS: u64 = 15 * 60;
 
@@ -70,7 +70,7 @@ pub fn urandom(b: &mut [u8]) {
 
 /// Writes `text` to `path` through a file beside it, renamed over it: a power cut leaves the old
 /// file or the new one, never half of one.
-fn write_atomic(path: &Path, text: &str, private: bool) -> io::Result<()> {
+pub(crate) fn write_atomic(path: &Path, text: &str, private: bool) -> io::Result<()> {
     let tmp = path.with_extension("new");
     {
         let mut o = std::fs::OpenOptions::new();
@@ -179,11 +179,16 @@ impl Here {
         // after the handshake: requests, one message each (docs/link.md, "บริการ"; more to come)
         let _ = same.set_read_timeout(Some(Duration::from_secs(IDLE_SECONDS)));
         while let Ok(m) = link.recv() {
-            let answer: &[u8] = match m.as_slice() {
-                b"ping" => b"pong",
-                _ => b"unknown",
+            let answer: Vec<u8> = match m.as_slice() {
+                b"ping" => b"pong".to_vec(),
+                // a JSON request: sign-in, password (docs/link.md, "บริการ")
+                [b'{', ..] => match std::str::from_utf8(&m).ok().and_then(|t| phai_json::parse(t).ok()) {
+                    Some(v) => crate::dir::link_request(&v, &machine.name).to_json().into_bytes(),
+                    None => br#"{"ok":false,"why":"bad"}"#.to_vec(),
+                },
+                _ => b"unknown".to_vec(),
             };
-            if link.send(answer).is_err() {
+            if link.send(&answer).is_err() {
                 break;
             }
         }
@@ -254,6 +259,7 @@ pub fn join(dir: &Path, address: &str, pin: &str, name: Option<&str>, rng: Rng) 
         office::Error::ServerChanged => fault("server-changed: another key answers at that address"),
         other => fault(format!("{other:?}")),
     })?;
+    let kept = Kept { address: Some(to.to_string()), ..kept };
     write_atomic(&dir.join("office"), &kept.to_text(), false).map_err(|e| fault(format!("{DIR}/office: {e}")))?;
     // the channel works: one request and its answer
     link.send(b"ping").map_err(|e| fault(format!("{e:?}")))?;
@@ -286,8 +292,11 @@ pub fn where_to(address: &str) -> String {
     }
 }
 
-/// The four commands, with this machine's phai-link (started or not).
+/// The office's commands, with this machine's phai-link (started or not).
 pub fn command(req: &Request) -> Result<Value, Fault> {
+    if matches!(req.cmd.as_str(), "office-sign-in" | "office-password") {
+        return crate::desk::command(req);
+    }
     if req.cmd == "office-join" {
         let t = |n| crate::text_arg(req, n);
         return join(Path::new(DIR), t("address").unwrap_or_default(), t("pin").unwrap_or_default(), t("name"), urandom);

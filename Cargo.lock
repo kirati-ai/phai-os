@@ -648,6 +648,7 @@ version = "0.1.0"
 name = "phai-directory"
 version = "0.1.0"
 dependencies = [
+ "phai-crypto",
  "phai-json",
 ]
 
@@ -668,6 +669,7 @@ dependencies = [
  "phai-input",
  "phai-install",
  "phai-ipc",
+ "phai-json",
  "phai-surface",
  "phai-sys",
  "phai-wayland",

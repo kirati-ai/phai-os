@@ -1037,7 +1037,34 @@ pub struct Login {
     pub chosen: usize,
     /// The password shown as typed (its eye pressed), for a key pressed by mistake.
     pub show: bool,
+    /// The office's Server, when this machine joined one (docs/directory.md step 3): the page
+    /// offers [`OTHER`] too, a person of the office who never signed in here.
+    pub office: Option<String>,
+    pub step: Step,
+    /// The office login being typed ([`Step::Name`]), then the one signing in.
+    pub typed: String,
+    /// While a new password is set: the one that signed in, and the new one typed first.
+    pub old: String,
+    pub first: String,
+    /// The Server is being asked: Enter waits, the note says so.
+    pub busy: bool,
 }
+
+/// What the field takes now.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Step {
+    #[default]
+    Password,
+    /// An office login name (a-z, 0-9, '.', '_', '-').
+    Name,
+    /// A new password (the account must change it), then the same again.
+    New,
+    Again,
+}
+
+/// The login page's entry for "someone of the office" (no login name of its own).
+pub const OTHER: &str = "";
+pub const OTHER_SHOWN: &str = "คนอื่นในออฟฟิศ";
 
 impl Login {
     /// The login page for these people, the one named `first` chosen (the last to log in).
@@ -1047,19 +1074,127 @@ impl Login {
         Login { who, people, chosen, ..Default::default() }
     }
 
+    /// The page of a machine in `server`'s office: [`OTHER`] last; chosen if no one else is there.
+    pub fn with_office(mut self, server: &str) -> Login {
+        self.office = Some(server.to_string());
+        self.people.retain(|p| p.0 != OTHER);
+        self.people.push((OTHER.into(), OTHER_SHOWN.into()));
+        if self.people.len() == 1 {
+            self.choose(0);
+        }
+        self
+    }
+
     /// Another person chosen: what was typed is forgotten.
     pub fn choose(&mut self, i: usize) {
         if let Some(p) = self.people.get(i) {
             self.chosen = i;
             self.who = p.1.clone();
+            self.step = if p.0 == OTHER { Step::Name } else { Step::Password };
             self.password.clear();
+            self.typed.clear();
+            self.old.clear();
+            self.first.clear();
             self.note.clear();
         }
     }
 
-    /// The login name of the one chosen.
+    /// The login name of the one chosen (for [`OTHER`], what was typed).
     pub fn chosen_name(&self) -> Option<&str> {
-        self.people.get(self.chosen).map(|p| p.0.as_str())
+        match self.people.get(self.chosen) {
+            Some(p) if p.0 == OTHER => Some(self.typed.as_str()).filter(|t| !t.is_empty()),
+            Some(p) => Some(p.0.as_str()),
+            None => None,
+        }
+    }
+
+    /// A letter typed into the field, as the step takes it. False: refused (a name is a-z).
+    pub fn type_char(&mut self, c: char) -> bool {
+        if self.busy {
+            return false;
+        }
+        if self.step == Step::Name {
+            let c = c.to_ascii_lowercase();
+            if !(c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')) || self.typed.len() >= 32 {
+                self.note = "ชื่อเข้าระบบเป็นอักษรอังกฤษ a-z 0-9 (กด ~ เพื่อสลับภาษา)".into();
+                return false;
+            }
+            self.typed.push(c);
+        } else if self.password.chars().count() < 128 {
+            self.password.push(c);
+        }
+        self.note.clear();
+        true
+    }
+
+    /// Backspace: one letter of the name, or one whole Thai letter of the password.
+    pub fn back(&mut self) {
+        if self.step == Step::Name {
+            self.typed.pop();
+        } else {
+            let stops = phai_font::shape::caret_stops(&self.password);
+            let cut = stops.iter().rev().nth(1).copied().unwrap_or(0);
+            self.password.truncate(cut);
+        }
+    }
+
+    /// Enter on the name: the password next. False when there is no name yet.
+    pub fn name_done(&mut self) -> bool {
+        if self.typed.is_empty() {
+            self.note = "พิมพ์ชื่อเข้าระบบของออฟฟิศก่อน".into();
+            return false;
+        }
+        self.step = Step::Password;
+        self.who = self.typed.clone();
+        self.note.clear();
+        true
+    }
+
+    /// The account must set a new password: `old` signed in, the field takes the new one.
+    pub fn must_change(&mut self, old: String) {
+        self.old = old;
+        self.first.clear();
+        self.password.clear();
+        self.step = Step::New;
+        self.note.clear();
+    }
+
+    /// Enter on a new password: the first time kept, the second compared. Some(new) when both
+    /// match and it is long enough.
+    pub fn new_done(&mut self) -> Option<String> {
+        let typed = std::mem::take(&mut self.password);
+        match self.step {
+            Step::New if typed.chars().count() < 8 => {
+                self.note = "รหัสผ่านใหม่ต้องยาวอย่างน้อย 8 ตัว".into();
+                None
+            }
+            Step::New => {
+                self.first = typed;
+                self.step = Step::Again;
+                self.note.clear();
+                None
+            }
+            Step::Again if typed != self.first => {
+                self.first.clear();
+                self.step = Step::New;
+                self.note = "สองครั้งไม่ตรงกัน ตั้งรหัสผ่านใหม่อีกครั้ง".into();
+                None
+            }
+            Step::Again => Some(typed),
+            _ => None,
+        }
+    }
+
+    /// The line under the person's name: what the field wants now.
+    pub fn asks(&self) -> String {
+        let office = self.office.as_deref().unwrap_or("");
+        match self.step {
+            Step::Name => format!("พิมพ์ชื่อเข้าระบบของออฟฟิศ {office}"),
+            Step::New => "บัญชีนี้ต้องตั้งรหัสผ่านใหม่ก่อนใช้ (อย่างน้อย 8 ตัว)".into(),
+            Step::Again => "พิมพ์รหัสผ่านใหม่อีกครั้ง".into(),
+            Step::Password if self.locked => "ล็อกอยู่ ใส่รหัสผ่านเพื่อกลับไปทำงานต่อ".into(),
+            Step::Password => "ใส่รหัสผ่านเพื่อเข้าใช้".into(),
+        }
     }
 
     /// Whether the page shows the people to choose from (not on the lock screen: the one who
@@ -1138,15 +1273,23 @@ fn draw_login(c: &mut Canvas, look: &mut Look, w: i32, h: i32, l: &Login, when: 
     icon(c, look, "user", card.x + (card.w - 24) / 2, card.y + 26, EMERALD);
     let nw = look.width(&l.who, 20.0, true) as i32;
     text(c, look, &l.who, 20.0, card.x + (card.w - nw) / 2, card.y + 80, TEXT, true);
-    let hint = if l.locked { "ล็อกอยู่ ใส่รหัสผ่านเพื่อกลับไปทำงานต่อ" } else { "ใส่รหัสผ่านเพื่อเข้าใช้" };
-    let hw = look.width(hint, 13.0, false) as i32;
-    text(c, look, hint, 13.0, card.x + (card.w - hw) / 2, card.y + 108, DIM, false);
+    let hint = l.asks();
+    let hw = look.width(&hint, 13.0, false) as i32;
+    text(c, look, &hint, 13.0, card.x + (card.w - hw) / 2, card.y + 108, DIM, false);
     c.round(field, 10.0, |_, _, d| if d > -1.4 { rgba(52, 211, 153, 220) } else { rgba(0, 0, 0, 120) });
-    draw_secret(c, look, Rect::new(field.x, field.y, field.w - 28, field.h), &l.password, l.show, true, field.x + 14);
+    if l.step == Step::Name {
+        // a name is no secret: shown, no eye
+        let f = Rect::new(field.x, field.y, field.w - 28, field.h);
+        let t = fit(look, &l.typed, 15.0, false, (f.w - 44) as f32);
+        let end = field.x + 14 + text(c, look, &t, 15.0, field.x + 14, f.y + f.h / 2 + 6, TEXT, false) as i32;
+        c.fill(Rect::new(end + 2, f.y + (f.h - 19) / 2, 2, 19), rgba(52, 211, 153, 255));
+    } else {
+        draw_secret(c, look, Rect::new(field.x, field.y, field.w - 28, field.h), &l.password, l.show, !l.busy, field.x + 14);
+    }
     // the language being typed, inside the field, left of the eye
     lang_mark(c, look, field.right() - 30, field.y + 10, thai, false);
     let hint = if l.choosing() { "กด Enter เพื่อเข้าใช้ · ลูกศรซ้ายขวาเลือกคน · ~ สลับไทย/อังกฤษ" } else { "กด Enter เพื่อเข้าใช้ · ~ สลับไทย/อังกฤษ" };
-    let (note, col) = if l.note.is_empty() { (hint.to_string(), (110, 160, 135)) } else { (l.note.clone(), (250, 170, 160)) };
+    let (note, col) = if l.note.is_empty() { (hint.to_string(), (110, 160, 135)) } else if l.busy { (l.note.clone(), (170, 230, 200)) } else { (l.note.clone(), (250, 170, 160)) };
     let ow = look.width(&note, 13.0, false) as i32;
     text(c, look, &note, 13.0, card.x + (card.w - ow) / 2, field.bottom() + 30, col, false);
     if !l.choosing() {
@@ -4372,5 +4515,71 @@ mod tests {
         assert!(listed_for(true).contains(&setup));
         assert!(!listed_for(false).contains(&setup));
         assert!(listed_for(true).iter().all(|&i| !matches!(apps()[i].cmd, "lock" | "logout" | "programs")));
+    }
+
+    #[test]
+    fn the_login_page_of_an_office() {
+        // a machine in an office with one person of its own: "someone of the office" last
+        let mut l = Login::of(vec![("rung".into(), "รุ่ง".into())], "rung").with_office("phai-server");
+        assert_eq!(l.people.len(), 2);
+        assert!(l.choosing() && l.step == Step::Password && l.chosen_name() == Some("rung"));
+        l.choose(1);
+        assert_eq!((l.step, l.who.as_str(), l.chosen_name()), (Step::Name, OTHER_SHOWN, None));
+        assert!(l.asks().contains("phai-server"));
+        // a name is a-z: Thai is refused with a word, upper case made lower
+        assert!(!l.type_char('ก') && l.note.contains("อังกฤษ"));
+        for c in "SomChai".chars() {
+            assert!(l.type_char(c));
+        }
+        assert_eq!(l.typed, "somchai");
+        assert!(l.note.is_empty());
+        l.back();
+        assert_eq!(l.typed, "somcha");
+        l.type_char('i');
+        assert!(l.name_done());
+        assert_eq!((l.step, l.who.as_str(), l.chosen_name()), (Step::Password, "somchai", Some("somchai")));
+        // the password: Thai is fine, a whole letter goes at a time
+        for c in "รหัสผ่าน".chars() {
+            l.type_char(c);
+        }
+        assert_eq!(l.password, "รหัสผ่าน");
+        l.back();
+        assert_eq!(l.password, "รหัสผ่า", "one letter at a time: น goes");
+        l.back();
+        l.back();
+        assert_eq!(l.password, "รหัส", "ผ goes with its tone mark");
+        // nothing typed while the Server is asked
+        l.busy = true;
+        assert!(!l.type_char('x'));
+        l.busy = false;
+
+        // must change: too short, then two that differ, then the same twice
+        l.must_change("รหัสเดิม".into());
+        assert_eq!((l.step, l.old.as_str()), (Step::New, "รหัสเดิม"));
+        l.password = "สั้น".into();
+        assert_eq!(l.new_done(), None);
+        assert!(l.note.contains("8") && l.step == Step::New);
+        l.password = "รหัสใหม่ยาวพอ".into();
+        assert_eq!(l.new_done(), None);
+        assert_eq!(l.step, Step::Again);
+        l.password = "รหัสใหม่ยาวพอ!".into();
+        assert_eq!(l.new_done(), None);
+        assert_eq!(l.step, Step::New, "two that differ start again");
+        for _ in 0..2 {
+            l.password = "รหัสใหม่ยาวพอ".into();
+            if let Some(n) = l.new_done() {
+                assert_eq!(n, "รหัสใหม่ยาวพอ");
+            }
+        }
+
+        // in an office with no one of its own: straight to the name
+        let l = Login::of(vec![], "").with_office("phai-server");
+        assert_eq!((l.people.len(), l.step), (1, Step::Name));
+        // made twice: still one "someone of the office"
+        let l = l.with_office("phai-server");
+        assert_eq!(l.people.len(), 1);
+        // the lock screen asks for the password, as before
+        let l = Login { locked: true, ..Default::default() };
+        assert!(l.asks().contains("ล็อก"));
     }
 }

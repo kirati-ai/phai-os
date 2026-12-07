@@ -19,6 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub mod acl;
 pub mod linux;
+pub mod sign;
 #[cfg(test)]
 mod tests;
 
@@ -247,7 +248,7 @@ pub fn good_share(n: &str) -> bool {
     !b.is_empty() && b.len() <= 32 && b[0].is_ascii_alphanumeric() && b.iter().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.'))
 }
 
-fn good_display(d: &str) -> bool {
+pub(crate) fn good_display(d: &str) -> bool {
     let n = d.chars().count();
     (1..=128).contains(&n) && !d.chars().any(char::is_control) && d.trim() == d
 }

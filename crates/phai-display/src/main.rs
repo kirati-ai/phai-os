@@ -363,6 +363,8 @@ mod desk {
         asks: Option<UnixListener>,
         sudo_fails: u32,
         sudo_after: Instant,
+        /// The office's answer to the login page, coming (office_ask).
+        sign_rx: Option<std::sync::mpsc::Receiver<(&'static str, String, Result<phai_json::Value, String>)>>,
         /// The login page or the lock screen while Some; the person's session starts at the first
         /// right password of the boot.
         login: Option<shell::Login>,
@@ -487,6 +489,15 @@ mod desk {
         }
         let _ = std::fs::write(account::DESKTOP_USER, format!("{}\n", account::LIVE_USER));
         read(account::LIVE_USER)
+    }
+
+    /// The login page for `people`, with "someone of the office" when this machine joined one.
+    fn login_page(people: Vec<(String, String)>, first: &str) -> shell::Login {
+        let l = shell::Login::of(people, first);
+        match std::fs::read_to_string(account::OFFICE_FILE).ok().and_then(|t| account::office_name(&t)) {
+            Some(server) => l.with_office(&server),
+            None => l,
+        }
     }
 
     /// The people the login page offers: everyone who can log in here and has a password
@@ -758,6 +769,7 @@ mod desk {
             asks: None,
             sudo_fails: 0,
             sudo_after: Instant::now(),
+            sign_rx: None,
             login: None,
             server: shell::ServerView::default(),
             server_rx: None,
@@ -814,12 +826,13 @@ mod desk {
                 // a person with a password logs in first (blueprint: "รีบูต login แล้ว..."); the live
                 // CD's person has none
                 let shadow = std::fs::read_to_string("/etc/shadow").unwrap_or_default();
-                if !live && account::shadow_hash(&shadow, &a.name).is_some() {
+                // an office person always logs in: their remembered copy may be locked
+                if !live && (account::shadow_hash(&shadow, &a.name).is_some() || account::is_office(a)) {
                     let mut people = login_people();
                     if !people.iter().any(|p| p.0 == a.name) {
                         people.insert(0, (a.name.clone(), a.full_name.clone()));
                     }
-                    d.login = Some(shell::Login::of(people, &a.name));
+                    d.login = Some(login_page(people, &a.name));
                     eprintln!("phai-display: the login page");
                 } else {
                     d.start_session();
@@ -1042,7 +1055,7 @@ mod desk {
             }
             let Some(a) = &self.person else { return };
             let shadow = std::fs::read_to_string("/etc/shadow").unwrap_or_default();
-            if account::shadow_hash(&shadow, &a.name).is_none() {
+            if account::shadow_hash(&shadow, &a.name).is_none() && !account::is_office(a) {
                 self.toast("บัญชีนี้ไม่มีรหัสผ่าน จึงล็อกไม่ได้".into());
                 return;
             }
@@ -1099,7 +1112,7 @@ mod desk {
             if !people.iter().any(|p| p.0 == a.name) {
                 people.insert(0, (a.name.clone(), a.full_name.clone()));
             }
-            self.login = Some(shell::Login::of(people, &a.name));
+            self.login = Some(login_page(people, &a.name));
             eprintln!("phai-display: {} logged out", a.name);
             self.full = true;
         }
@@ -1107,17 +1120,18 @@ mod desk {
         /// Typing on the login page: Thai or English (Grave switches), Enter checks.
         fn login_key(&mut self, press: Option<Press>) {
             let Some(l) = self.login.as_mut() else { return };
+            if l.busy {
+                return;
+            }
             match press {
-                Some(Press::Char(c)) if !c.is_control() && l.password.chars().count() < 128 => {
-                    l.password.push(c);
-                    l.note.clear();
+                Some(Press::Char(c)) if !c.is_control() => {
+                    l.type_char(c);
                 }
-                Some(Press::Key(phai_input::KEY_BACKSPACE)) => {
-                    let stops = phai_font::shape::caret_stops(&l.password);
-                    let cut = stops.iter().rev().nth(1).copied().unwrap_or(0);
-                    l.password.truncate(cut);
+                Some(Press::Key(phai_input::KEY_BACKSPACE)) => l.back(),
+                Some(Press::Key(phai_input::KEY_ESC)) => {
+                    l.password.clear();
+                    l.typed.clear();
                 }
-                Some(Press::Key(phai_input::KEY_ESC)) => l.password.clear(),
                 // ← → choose who logs in (the password has no caret to move)
                 Some(Press::Key(k @ (phai_input::KEY_LEFT | phai_input::KEY_RIGHT))) if l.choosing() => {
                     let n = l.people.len();
@@ -1131,6 +1145,57 @@ mod desk {
         }
 
         fn login_try(&mut self) {
+            use shell::Step;
+            let Some(l) = self.login.as_mut() else { return };
+            if l.busy {
+                return;
+            }
+            match l.step {
+                Step::Name => {
+                    l.name_done();
+                    self.full = true;
+                    return;
+                }
+                Step::New | Step::Again => {
+                    if let Some(new) = l.new_done() {
+                        let (login, old) = (l.typed.clone(), std::mem::take(&mut l.old));
+                        l.busy = true;
+                        l.note = format!("กำลังตั้งรหัสผ่านใหม่ที่เซิร์ฟเวอร์ {}…", l.office.clone().unwrap_or_default());
+                        self.office_ask(login, vec![("old", old), ("new", new)], "office-password");
+                    }
+                    self.full = true;
+                    return;
+                }
+                Step::Password => {}
+            }
+            // an office person (one typed, or one remembered here): the Server is asked, through
+            // phaid, in a thread (it may take seconds; the screen never waits)
+            let office_login = match l.people.get(l.chosen) {
+                Some(p) if l.choosing() || l.people.len() == 1 => {
+                    if p.0 == shell::OTHER {
+                        Some(l.typed.clone())
+                    } else {
+                        let passwd = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
+                        let group = std::fs::read_to_string("/etc/group").unwrap_or_default();
+                        account::find(&passwd, &group, &p.0).filter(account::is_office).map(|a| a.name)
+                    }
+                }
+                _ => self.person.as_ref().filter(|a| account::is_office(a)).map(|a| a.name.clone()),
+            };
+            if let Some(login) = office_login.filter(|n| !n.is_empty()) {
+                if Instant::now() < self.sudo_after {
+                    l.note = "รอสักครู่ แล้วลองใหม่".into();
+                    return;
+                }
+                let password = std::mem::take(&mut l.password);
+                l.typed = login.clone();
+                l.old = password.clone();
+                l.busy = true;
+                l.note = format!("กำลังตรวจรหัสผ่านกับเซิร์ฟเวอร์ {}…", l.office.clone().unwrap_or_default());
+                self.office_ask(login, vec![("password", password)], "office-sign-in");
+                self.full = true;
+                return;
+            }
             // the one chosen on the page; the person of the locked session on the lock screen
             let chosen = self.login.as_ref().filter(|l| l.choosing()).and_then(|l| l.chosen_name()).map(str::to_string);
             let a = match chosen {
@@ -1165,6 +1230,84 @@ mod desk {
                 eprintln!("phai-display: a wrong password at the login ({} in a row)", self.sudo_fails);
                 return;
             }
+            self.login_done(a);
+        }
+
+        /// phaid asked `cmd` for `login` (office-sign-in, office-password), in a thread; the
+        /// answer is taken by [`Self::login_tick`].
+        fn office_ask(&mut self, login: String, args: Vec<(&'static str, String)>, cmd: &'static str) {
+            let (tx, rx) = std::sync::mpsc::channel();
+            self.sign_rx = Some(rx);
+            std::thread::spawn(move || {
+                let mut a = vec![("login".to_string(), phai_json::Value::from(login.as_str()))];
+                a.extend(args.into_iter().map(|(k, v)| (k.to_string(), phai_json::Value::from(v.as_str()))));
+                // the Server's address, then the network: at most about 30 s in all
+                let r = phai_ipc::call_with(cmd, a, Some(Duration::from_secs(40)));
+                let _ = tx.send((cmd, login, r.map_err(|e| e.to_string())));
+            });
+        }
+
+        /// The Server's answer to the login page.
+        fn login_tick(&mut self) {
+            let Some(rx) = &self.sign_rx else { return };
+            let (cmd, login, r) = match rx.try_recv() {
+                Ok(x) => x,
+                Err(std::sync::mpsc::TryRecvError::Empty) => return,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.sign_rx = None;
+                    return;
+                }
+            };
+            self.sign_rx = None;
+            self.full = true;
+            let Some(l) = self.login.as_mut() else { return };
+            l.busy = false;
+            let v = match r {
+                Ok(v) => v,
+                Err(e) => {
+                    eprintln!("phai-display: {cmd}: {e}");
+                    l.old.clear();
+                    l.note = "ตรวจกับเซิร์ฟเวอร์ไม่ได้ เพราะตัวดูแลระบบของเครื่องไม่ตอบ ลองใหม่อีกครั้ง".into();
+                    return;
+                }
+            };
+            let ok = v.get("ok").and_then(|x| x.as_bool()) == Some(true);
+            if !ok {
+                let why = v.get("why").and_then(|x| x.as_str()).unwrap_or("");
+                l.note = v.get("thai").and_then(|x| x.as_str()).unwrap_or("เข้าใช้ไม่ได้").to_string();
+                l.old.clear();
+                if cmd == "office-password" {
+                    // the old one no longer works, or the Server is away: start again from the password
+                    l.step = shell::Step::Password;
+                }
+                if why == "wrong" {
+                    self.sudo_fails += 1;
+                    self.sudo_after = Instant::now() + Duration::from_secs(u64::from(self.sudo_fails.min(30)));
+                }
+                eprintln!("phai-display: {cmd} of {login}: {why}");
+                return;
+            }
+            if cmd == "office-sign-in" && v.get("must_change").and_then(|x| x.as_bool()) == Some(true) {
+                let old = std::mem::take(&mut l.old);
+                l.must_change(old);
+                return;
+            }
+            l.old.clear();
+            let passwd = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
+            let group = std::fs::read_to_string("/etc/group").unwrap_or_default();
+            match account::find(&passwd, &group, &login) {
+                Some(a) => {
+                    if v.get("online").and_then(|x| x.as_bool()) == Some(false) {
+                        eprintln!("phai-display: {login} signed in from the remembered copy (the Server is away)");
+                    }
+                    self.login_done(a)
+                }
+                None => l.note = "เครื่องนี้หาบัญชีที่เซิร์ฟเวอร์ตอบมาไม่พบ".into(),
+            }
+        }
+
+        /// The password was right: the person's session.
+        fn login_done(&mut self, a: Account) {
             self.sudo_fails = 0;
             self.login = None;
             // another person than the last: their runtime folder and the screen's socket are
@@ -4718,6 +4861,7 @@ mod desk {
         }
 
         fn tick(&mut self) {
+            self.login_tick();
             if let Some((k, t)) = self.light_since {
                 if self.snap_menu != Some(k) && t.elapsed() >= Duration::from_millis(500) {
                     self.snap_menu = Some(k);

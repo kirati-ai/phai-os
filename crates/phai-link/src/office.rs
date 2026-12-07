@@ -503,18 +503,22 @@ pub struct Kept {
     pub server_name: String,
     /// The name the Server gave this machine.
     pub my_name: String,
+    /// Where the Server was last found (`HOST`, `IP` or `IP:PORT`); a file written before this
+    /// was kept has none, and the Server is looked for by its name.
+    pub address: Option<String>,
 }
 
 impl Kept {
     pub fn parse(text: &str) -> Option<Kept> {
         let line = text.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#'))?;
         let mut f = line.split(' ');
-        let k = Kept { server_key: unhex32(f.next()?)?, server_name: f.next()?.to_string(), my_name: f.next()?.to_string() };
+        let k = Kept { server_key: unhex32(f.next()?)?, server_name: f.next()?.to_string(), my_name: f.next()?.to_string(), address: f.next().filter(|a| !a.is_empty() && a.len() <= 255).map(str::to_string) };
         (f.next().is_none() && !k.server_name.is_empty() && good_name(&k.my_name)).then_some(k)
     }
 
     pub fn to_text(&self) -> String {
-        format!("# phai-link: this machine's office (its key, its name, this machine's name)\n{} {} {}\n", hex(&self.server_key), self.server_name, self.my_name)
+        let at = self.address.as_deref().filter(|a| !a.contains(char::is_whitespace)).map(|a| format!(" {a}")).unwrap_or_default();
+        format!("# phai-link: this machine's office (its key, its name, this machine's name, where it was found)\n{} {} {}{at}\n", hex(&self.server_key), self.server_name, self.my_name)
     }
 }
 
@@ -567,7 +571,7 @@ pub fn join<S: Read + Write>(mut stream: S, pin: &str, keys: &Keys, my_name: &st
     write_frame(&mut stream, &hs.write(my_name.as_bytes())?)?;
     let server_key = hs.remote_static().ok_or(Error::Bad)?;
     let (link, given) = read_welcome(stream, hs.split()?)?;
-    Ok((link, Kept { server_key, server_name, my_name: given }))
+    Ok((link, Kept { server_key, server_name, my_name: given, address: None }))
 }
 
 /// Meets the office this Desktop joined. The Server's key is checked before this machine shows
