@@ -2311,7 +2311,8 @@ mod desk {
             eprintln!("phai-display: screen {w}x{h} ({}), made again in {} ms", String::from_utf8_lossy(&mode.name).trim_end_matches('\0'), t.elapsed().as_millis());
             // a scale not chosen (ตามจอ, or installing) follows the screen's new size: the
             // installer at 800x600 stayed at 100 % when QEMU's window grew to 2880 wide
-            let pct = shell::start_scale(self.live, self.settings.scale, w as u32, h as u32, self.screen.size_mm().map(|m| m.0).unwrap_or(0));
+            // the installer's scale only while the installer is alone (ลองใช้ก่อน: the desktop's own)
+            let pct = shell::start_scale(self.bare(), self.settings.scale, w as u32, h as u32, self.screen.size_mm().map(|m| m.0).unwrap_or(0));
             if pct != (self.canvas.scale * 100.0).round() as u16 {
                 self.set_scale(pct);
             }
@@ -3513,6 +3514,13 @@ mod desk {
         fn start_trying(&mut self) {
             self.trying = true;
             self.setup.try_first = false;
+            // the desktop at its own scale, not the installer's (largest that leaves 800 x 600):
+            // trying from a stick on a 2032 x 1422 screen had been 225 %, 903 x 632 units, and
+            // ไฟล์ ran off the screen (the owner, 2026-12-07: "การปรับสมดุลหน้าจอมีปัญหาหรือป่าว")
+            let pct = shell::start_scale(false, self.settings.scale, self.screen.width as u32, self.screen.height as u32, self.screen.size_mm().map(|m| m.0).unwrap_or(0));
+            if pct != (self.canvas.scale * 100.0).round() as u16 {
+                self.set_scale(pct);
+            }
             self.full = true;
         }
 

@@ -4035,6 +4035,15 @@ mod tests {
         assert_eq!(shot_name(1_796_345_712), "ภาพหน้าจอ 2569-12-04 07.55.12.png");
     }
 
+    /// Trying from a stick (ลองใช้ก่อน) takes the desktop's own scale, not the installer's: on QEMU's
+    /// 2032 x 1422 the installer's is 225 % (903 x 632 units, ไฟล์'s 940 would not fit).
+    #[test]
+    fn trying_takes_the_desktop_s_scale() {
+        assert_eq!(start_scale(true, None, 2032, 1422, 0), 225, "installing: the installer fills the screen");
+        let pct = start_scale(false, None, 2032, 1422, 0) as u32;
+        assert!(2032 * 100 / pct >= 1280 && 1422 * 100 / pct >= 800, "the desktop: room for ไฟล์ and more ({pct} %)");
+    }
+
     #[test]
     fn windows_group_by_program() {
         let calc = app_index("phai-calc").unwrap();

@@ -128,6 +128,9 @@ pub struct Files {
     /// ตัวเลือก (settings.rs) and when their file was read.
     settings: Settings,
     settings_time: Option<SystemTime>,
+    /// The person's folders' own icons (เอกสาร, ดาวน์โหลด...), by path: the same mark in the
+    /// middle as on the side.
+    place_icons: HashMap<PathBuf, &'static str>,
     /// The scale the pictures were made at (the screen's, from phai-app): another, made again.
     made_at: f32,
 }
@@ -195,6 +198,7 @@ impl Files {
             settings: Settings::default(),
             settings_time: None,
             made_at: phai_app::scale(),
+            place_icons: HashMap::new(),
         };
         // ตัวเลือก: the view, the sort, hidden files; the details pane closed at first unless
         // they say (the owner, 2026-12-07: "ตอนเปิดมา ให้ปิด รายละเอียดไว้")
@@ -289,6 +293,9 @@ impl Files {
     /// Reads where the tab is, again (the choice kept by path).
     pub fn read(&mut self) {
         self.trashed.clear();
+        if self.place_icons.is_empty() {
+            self.place_icons = fsys::places(&self.home).into_iter().map(|p| (p.path, p.icon)).collect();
+        }
         let mut entries = match self.at().clone() {
             Loc::Dir(d) => match fsys::read_dir(&d) {
                 Ok(v) => v,
@@ -368,9 +375,10 @@ impl Files {
             let date = fsys::date_words(e.modified);
             let from = self.trashed.get(&e.path).map(|(f, _)| f.parent().map(|p| p.display().to_string()).unwrap_or_default());
             let mut r = Row::new(e.path.to_string_lossy(), name);
+            let icon = self.place_icons.get(&e.path).copied().unwrap_or(k.icon);
             r.picture = Some(match self.thumbs.get(&e.path).filter(|t| t.0 == e.modified && self.picture_px() >= 36 && !self.settings.icons_only) {
                 Some(t) => t.2.clone(),
-                None => self.icon(k.icon, px),
+                None => self.icon(icon, px),
             });
             match self.view {
                 View::Details => {
