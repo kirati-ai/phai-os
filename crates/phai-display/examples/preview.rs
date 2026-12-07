@@ -107,6 +107,24 @@ fn main() {
         scene.springs = Some(&sp);
         scene.live = false;
     }
+    // `pins=CMD,CMD`: the dock pinned so (ไผ่ always first); with `pinmenu`, the right-click menu of
+    // the second pinned tile ("เอาออกจาก dock") and of the first unpinned open one ("ปักไว้ที่ dock")
+    if let Some(p) = a.iter().find_map(|v| v.strip_prefix("pins=")) {
+        phai_display::shell::set_pins(Some(p.split(',').map(String::from).collect()));
+        scene.springs = Some(&sp);
+        scene.live = false;
+        scene.toast = None;
+    }
+    let pin_rows: Vec<(String, &'static str, bool)> = vec![("เปิด".into(), "forward", true), ("เอาออกจาก dock".into(), "pin", true), ("เปลี่ยนชื่อ…".into(), "edit", true), ("ถอนโปรแกรม (มากับเครื่อง)".into(), "delete", false), ("ติดตั้งโปรแกรม…".into(), "install", true)];
+    let unpinned_rows: Vec<(String, &'static str, bool)> = vec![("สลับไปหน้าต่างนี้".into(), "window", true), ("ปักไว้ที่ dock".into(), "pin", true), ("ย่อ".into(), "back", true), ("ขยายเต็มจอ".into(), "add", true), ("ปิด".into(), "close", true)];
+    if a.iter().any(|v| v == "pinmenu" || v == "pinmenu2") {
+        let owners: Vec<_> = scene.tasks.iter().map(|t| t.owner.clone()).collect();
+        let d = phai_display::shell::dock(lw, lh, phai_display::shell::dock_apps(), phai_display::shell::extras(&owners).len());
+        let (rows, r) = if a.iter().any(|v| v == "pinmenu2") { (&unpinned_rows, d.wins[0]) } else { (&pin_rows, d.apps[1]) };
+        scene.ctx = Some((&rows[..], (r.x + r.w / 2, r.y + 6)));
+        scene.springs = None;
+        scene.pointer = (r.x + r.w / 2, r.y + 6);
+    }
     // Phai Server's desktop: `preview OUT.png W H server[N]` draws จัดการเซิร์ฟเวอร์ at page N
     let server_page: Option<usize> = a.iter().find_map(|v| v.strip_prefix("server").map(|n| n.parse().unwrap_or(0)));
     let mut sv = phai_display::shell::ServerView {

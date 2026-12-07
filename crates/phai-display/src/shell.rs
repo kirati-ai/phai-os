@@ -239,14 +239,83 @@ fn windows_apps_dir() -> Option<std::path::PathBuf> {
     Some(std::path::Path::new(&a.home).join(".local/share/phai-win/apps"))
 }
 
-/// How many of `apps()` the dock shows.
+/// How many tiles the dock's pinned programs take.
 pub fn dock_apps() -> usize {
-    if server() {
-        // ไผ่, แผงควบคุม, จัดการเซิร์ฟเวอร์, ไฟล์ (as Windows Server pins Server Manager and Explorer)
-        4
-    } else {
-        DOCK_APPS
+    pinned().len()
+}
+
+/// The dock's programs as set in ตั้งค่า (`dock = CMD` lines in desktop.conf, by command so the
+/// list holds when programs are added); None: the edition's own. The owner, 2026-12-07: "กลุ่ม
+/// icon น่าจะมี pin/unpin ด้วย แต่ start menu unpin ไม่ได้".
+static PINS: std::sync::RwLock<Option<Vec<String>>> = std::sync::RwLock::new(None);
+
+/// At most this many pinned (a desktop.conf written by hand with thousands of lines stays small;
+/// the dock shows what fits the screen, the rest are in the program panel).
+pub const MAX_PINS: usize = 32;
+
+pub fn set_pins(cmds: Option<Vec<String>>) {
+    *PINS.write().unwrap_or_else(|e| e.into_inner()) = cmds;
+}
+
+/// The dock's tiles, as indices into `apps()`: ไผ่ (the program panel) always first.
+pub fn pinned() -> Vec<usize> {
+    let pins = PINS.read().unwrap_or_else(|e| e.into_inner());
+    // ไผ่, แผงควบคุม, จัดการเซิร์ฟเวอร์, ไฟล์ on a Server (as Windows Server pins Server Manager and Explorer)
+    pins_among(apps(), pins.as_deref(), if server() { 4 } else { DOCK_APPS })
+}
+
+/// `cmds` found among `list`, each once, those no longer there left out, the first (ไผ่) always
+/// first; with no `cmds`, the first `default`.
+pub fn pins_among(list: &[App], cmds: Option<&[String]>, default: usize) -> Vec<usize> {
+    let mut v: Vec<usize> = Vec::new();
+    if list.is_empty() {
+        return v;
     }
+    v.push(0);
+    match cmds {
+        None => v.extend(1..default.min(list.len())),
+        Some(cmds) => {
+            for c in cmds {
+                if let Some(i) = list.iter().position(|a| a.cmd == c.as_str()) {
+                    if !v.contains(&i) && v.len() < MAX_PINS {
+                        v.push(i);
+                    }
+                }
+            }
+        }
+    }
+    v
+}
+
+/// The pinned list (commands) with the tile at `from` moved to `to` (the owner, 2026-12-07: "dock
+/// move ได้ด้วย"); ไผ่ stays first: it does not move and nothing goes before it.
+pub fn pins_moved(cmds: &[String], from: usize, to: usize) -> Vec<String> {
+    let mut v = cmds.to_vec();
+    if from == 0 || from >= v.len() {
+        return v;
+    }
+    let c = v.remove(from);
+    v.insert(to.clamp(1, v.len()), c);
+    v
+}
+
+/// Which pinned tile's place `x` is nearest, for a tile dragged along the dock (1 at least: ไผ่'s
+/// place is its own); None with no tile but ไผ่.
+pub fn dock_slot(d: &Dock, x: i32) -> Option<usize> {
+    (1..d.apps.len()).min_by_key(|&k| (d.apps[k].x + d.apps[k].w / 2 - x).abs())
+}
+
+/// The pinned list with `cmd` pinned (at the end) or unpinned; ไผ่ is never unpinned.
+pub fn pins_with(cmd: &str, pin: bool) -> Vec<String> {
+    let mut v: Vec<String> = pinned().iter().map(|&i| apps()[i].cmd.to_string()).collect();
+    if pin {
+        if !v.iter().any(|c| c == cmd) && v.len() < MAX_PINS {
+            v.push(cmd.to_string());
+        }
+    } else if cmd != "programs" {
+        v.retain(|c| c != cmd);
+    }
+    v
 }
 
 // No Firefox, Thunderbird or LibreOffice (the owner, 2026-12-06: "เราต้องถอดออกทั้งหมด เพราะฉันจะเขียนด้วย
@@ -323,8 +392,9 @@ pub fn owner(app_id: &str, title: &str) -> Owner {
 /// each, in the order given (the order they were opened).
 pub fn extras(owners: &[Owner]) -> Vec<Owner> {
     let mut v: Vec<Owner> = Vec::new();
+    let pins = pinned();
     for o in owners {
-        if matches!(o, Owner::App(i) if *i < dock_apps()) || v.contains(o) {
+        if matches!(o, Owner::App(i) if pins.contains(i)) || v.contains(o) {
             continue;
         }
         v.push(o.clone());
@@ -490,7 +560,9 @@ pub struct Dock {
 pub fn dock(w: i32, h: i32, apps: usize, wins: usize) -> Dock {
     let gap = 6;
     // never wider than the screen: what does not fit is in the menu (and its windows still open)
-    let fit = ((w - 40 - 16 - 14 + gap) / (TILE + gap)).max(apps as i32) as usize;
+    let fit = ((w - 40 - 16 - 14 + gap) / (TILE + gap)).max(1) as usize;
+    // more pinned than fit (a narrow screen): the first that fit, the rest in the program panel
+    let apps = apps.min(fit);
     let wins = wins.min(fit - apps);
     let sep = if wins > 0 { 14 } else { 0 };
     let n = (apps + wins) as i32;
@@ -605,7 +677,7 @@ pub fn menu(query: &str, scroll: i32, cat: Option<usize>, w: i32, h: i32) -> Men
     } else {
         heads.push((Rect::new(x0 + 6, y, 200, tx(22)), "ปักหมุด".into()));
         y += tx(26);
-        let mut pinned: Vec<usize> = (0..dock_apps().min(apps().len())).filter(|i| all.contains(i)).collect();
+        let mut pinned: Vec<usize> = pinned().into_iter().filter(|i| all.contains(i)).collect();
         // trying Phai from the CD: the installer first
         if let Some(s) = app_index("setup").filter(|s| live() && !pinned.contains(s)) {
             pinned.insert(0, s);
@@ -1736,18 +1808,21 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
         // round or open icon)
         let mut label: Option<(String, Rect)> = None;
         // the water drop: the tile under the pointer swells and lifts, springing
+        let pins = pinned();
         for (i, r) in d.apps.iter().enumerate() {
             let over = r.contains(s.pointer.0, s.pointer.1);
-            let colour = if apps()[i].icon == "help" { "mark" } else { apps()[i].icon };
+            // tile i is the i-th pinned program
+            let Some(&a) = pins.get(i) else { continue };
+            let colour = if apps()[a].icon == "help" { "mark" } else { apps()[a].icon };
             let (k, px) = (ks[i], sizes[i]);
             let shift = (extra[..i].iter().sum::<i32>() - extra[i + 1..].iter().sum::<i32>()) / 2;
             let (ix, iy) = (r.x + (r.w - px) / 2 + shift, r.y + 4 - (px - 34) - (k.min(1.2) * 6.0) as i32);
             if !app_icon(c, look, colour, px, ix, iy, over) {
-                icon(c, look, apps()[i].icon, r.x + 10, r.y + 10 - (k.min(1.2) * 6.0) as i32, if over { EMERALD } else { (215, 245, 228) });
+                icon(c, look, apps()[a].icon, r.x + 10, r.y + 10 - (k.min(1.2) * 6.0) as i32, if over { EMERALD } else { (215, 245, 228) });
             }
-            dot(c, *r, &Owner::App(i));
+            dot(c, *r, &Owner::App(a));
             if over {
-                label = Some((apps()[i].th.to_string(), *r));
+                label = Some((apps()[a].th.to_string(), *r));
             }
         }
         if !d.wins.is_empty() {
@@ -2952,6 +3027,9 @@ pub struct Settings {
     /// The screen's refresh chosen in แผงควบคุม (`refresh = 60`); None: the screen's highest (and 60
     /// while the battery saver is on). The owner, 2026-12-07: "สามารถลด refresh rate ได้ถ้าต้องการ".
     pub refresh: Option<u32>,
+    /// The dock's programs by command (`dock = CMD`, one line each, in order); None: the edition's
+    /// own. Pinned and unpinned from the right-click menu.
+    pub dock: Option<Vec<String>>,
     /// The screen's size now, to light its button (not written).
     pub now: (u16, u16),
     /// Lines about the machine, filled when the window opens.
@@ -2960,7 +3038,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { thai_layout: 0, wine_wayland: true, icon_px: ICON_DEFAULT, text_px: TEXT_DEFAULT, genie: false, screen: None, scale: None, refresh: None, now: (0, 0), machine: vec![] }
+        Settings { thai_layout: 0, wine_wayland: true, icon_px: ICON_DEFAULT, text_px: TEXT_DEFAULT, genie: false, screen: None, scale: None, refresh: None, dock: None, now: (0, 0), machine: vec![] }
     }
 }
 
@@ -2981,6 +3059,13 @@ impl Settings {
                 ("scale", v) => s.scale = v.trim_end_matches('%').trim().parse().ok().filter(|p| scale_choices().contains(p)),
                 ("refresh", v) => s.refresh = v.trim_end_matches("Hz").trim().parse().ok().filter(|h| (24..=360).contains(h)),
                 ("desktop_icons", v) => s.icon_px = v.parse::<i32>().ok().filter(|p| ICON_SIZES.contains(p)).unwrap_or(ICON_DEFAULT),
+                // a line each: a command may hold any character but a line's end
+                ("dock", v) if !v.is_empty() => {
+                    let d = s.dock.get_or_insert_with(Vec::new);
+                    if d.len() < MAX_PINS && !d.iter().any(|c| c == v) {
+                        d.push(v.to_string());
+                    }
+                }
                 ("text_size", v) => s.text_px = v.parse::<i32>().ok().filter(|p| TEXT_SIZES.contains(p)).unwrap_or(TEXT_DEFAULT),
                 _ => {}
             }
@@ -3007,6 +3092,13 @@ impl Settings {
         }
         if self.text_px != TEXT_DEFAULT {
             t.push_str(&format!("text_size = {}\n", self.text_px));
+        }
+        if let Some(d) = &self.dock {
+            // ไผ่ first, so an empty dock (ไผ่ alone) is still written
+            t.push_str("dock = programs\n");
+            for c in d.iter().filter(|c| c.as_str() != "programs" && !c.contains('\n')) {
+                t.push_str(&format!("dock = {c}\n"));
+            }
         }
         t
     }
@@ -4416,6 +4508,56 @@ mod tests {
         assert!(app_index("phai-help").unwrap() >= dock_apps());
         let v = vec![foot.clone(), files.clone(), foot.clone(), help.clone(), files, foot.clone()];
         assert_eq!(extras(&v), vec![foot, help]);
+    }
+
+    /// Moving a tile along the dock (the owner, 2026-12-07: "dock move ได้ด้วย"): ไผ่ never moves
+    /// and nothing goes before it; out of range, nothing changes.
+    #[test]
+    fn the_dock_moves() {
+        let v: Vec<String> = ["programs", "a", "b", "c", "d"].iter().map(|c| c.to_string()).collect();
+        let m = |f, t| pins_moved(&v, f, t).join(",");
+        assert_eq!(m(1, 3), "programs,b,c,a,d");
+        assert_eq!(m(4, 1), "programs,d,a,b,c");
+        assert_eq!(m(3, 0), "programs,c,a,b,d", "not before ไผ่");
+        assert_eq!(m(0, 3), "programs,a,b,c,d", "ไผ่ stays");
+        assert_eq!(m(2, 99), "programs,a,c,d,b", "past the end: last");
+        assert_eq!(m(9, 1), "programs,a,b,c,d");
+        assert_eq!(pins_moved(&[], 1, 0), Vec::<String>::new());
+        let d = dock(1280, 800, 5, 2);
+        assert_eq!(dock_slot(&d, d.apps[0].x), Some(1), "ไผ่'s place is its own");
+        assert_eq!(dock_slot(&d, d.apps[3].x + 20), Some(3));
+        assert_eq!(dock_slot(&d, 5000), Some(4), "past the end: the last");
+        assert_eq!(dock_slot(&dock(1280, 800, 1, 0), 640), None);
+    }
+
+    /// Pinning and unpinning (the owner, 2026-12-07): ไผ่ always first and never unpinned, each
+    /// program once, programs gone left out, at most MAX_PINS, kept in desktop.conf by command.
+    #[test]
+    fn the_docks_pins() {
+        let list = apps_for(false);
+        let s = |v: &[&str]| v.iter().map(|c| c.to_string()).collect::<Vec<_>>();
+        assert_eq!(pins_among(list, None, DOCK_APPS), (0..DOCK_APPS).collect::<Vec<_>>(), "the edition's own");
+        assert_eq!(pins_among(apps_for(true), None, 4), vec![0, 1, 2, 3]);
+        // ไผ่ unpinned by a hand-written file, a program twice, one no longer installed
+        let p = pins_among(list, Some(&s(&["foot", "phai-calc", "foot", "gone-program", "phai-files"])), DOCK_APPS);
+        let cmds: Vec<&str> = p.iter().map(|&i| list[i].cmd).collect();
+        assert_eq!(cmds, ["programs", "foot", "phai-calc", "phai-files"]);
+        assert_eq!(pins_among(list, Some(&[]), DOCK_APPS), vec![0], "ไผ่ alone");
+        assert!(pins_among(&[], None, DOCK_APPS).is_empty());
+        let many: Vec<String> = list.iter().map(|a| a.cmd.to_string()).cycle().take(5000).collect();
+        assert!(pins_among(list, Some(&many), DOCK_APPS).len() <= MAX_PINS.min(list.len()));
+        // desktop.conf: a line each, in order, a command with '=' and ',' kept whole
+        let mut st = Settings::default();
+        st.dock = Some(s(&["phai-files", "mpv --player-operation-mode=pseudo-gui", "phai-win run a,b.app"]));
+        let back = Settings::parse(&st.to_text());
+        assert_eq!(back.dock, Some(s(&["programs", "phai-files", "mpv --player-operation-mode=pseudo-gui", "phai-win run a,b.app"])));
+        st.dock = Some(vec![]);
+        assert_eq!(Settings::parse(&st.to_text()).dock, Some(s(&["programs"])), "ไผ่ alone is still written");
+        let lines: String = (0..10_000).map(|i| format!("dock = p{i}\n")).collect();
+        assert_eq!(Settings::parse(&lines).dock.map(|d| d.len()), Some(MAX_PINS));
+        // more pinned than the screen holds: the dock never wider than the screen
+        let d = dock(640, 480, MAX_PINS, 5);
+        assert!(d.dock.right() <= 640 && d.dock.x >= 0 && d.apps.len() < MAX_PINS && d.wins.is_empty(), "{:?}", d.dock);
     }
 
     #[test]

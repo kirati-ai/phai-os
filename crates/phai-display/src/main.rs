@@ -93,6 +93,8 @@ mod desk {
         Control(usize),
         Screenshot,
         Lock,
+        /// ปักไว้ที่ dock (true) or เอาออกจาก dock, a program by its command.
+        Pin(String, bool),
     }
 
     /// What แผงควบคุม > ออฟฟิศ asks phaid, on a thread of its own: look for Servers, join one
@@ -419,6 +421,9 @@ mod desk {
         light_since: Option<(Key, Instant)>,
         quick_hw: (Option<f32>, Option<bool>, Option<bool>),
         quick_drag: Option<u8>,
+        /// A dock tile held: which, where it was pressed, and whether it is being moved (a click
+        /// opens its program when let go; moved, the dock's new order is kept).
+        dock_held: Option<(usize, (i32, i32), bool)>,
         /// แผงควบคุม's slider being dragged, and the window's content then.
         cp_held: Option<(&'static str, Rect)>,
         night: bool,
@@ -815,6 +820,7 @@ mod desk {
             light_since: None,
             quick_hw: (None, None, None),
             quick_drag: None,
+            dock_held: None,
             cp_held: None,
             night: false,
             drives: vec![],
@@ -871,6 +877,8 @@ mod desk {
         if d.settings.thai_layout == 1 {
             d.apply_layout(1);
         }
+        // the dock's programs as pinned (after set_server: the edition's list is known)
+        shell::set_pins(d.settings.dock.clone());
         d.settings.now = (w as u16, h as u16);
         // the screen size chosen in ตั้งค่า (a VM's window, or a screen that shows more)
         if let Some((sw, sh)) = d.settings.screen.filter(|&s| s != (w as u16, h as u16)) {
@@ -2073,12 +2081,24 @@ mod desk {
         /// The right-click menu's rows for what is under the pointer; none for a program's own
         /// content (its right button is its own).
         fn ctx_rows(&self, hit: &Hit) -> Vec<(String, &'static str, bool, CtxAct)> {
+            let pin_row = |i: usize| -> (String, &'static str, bool, CtxAct) {
+                let cmd = shell::apps()[i].cmd.to_string();
+                if shell::pinned().contains(&i) {
+                    ("เอาออกจาก dock".into(), "pin", true, CtxAct::Pin(cmd, false))
+                } else {
+                    ("ปักไว้ที่ dock".into(), "pin", true, CtxAct::Pin(cmd, true))
+                }
+            };
             let app_rows = |i: usize| -> Vec<(String, &'static str, bool, CtxAct)> {
                 let a = &shell::apps()[i];
                 let windows = a.cmd.starts_with("phai-win run ");
                 let mut v = vec![("เปิด".to_string(), "forward", true, CtxAct::Open(a.cmd.into()))];
                 if let Some(k) = (0..self.wins.len()).find(|&j| self.owner_of(j) == shell::Owner::App(i)).map(|j| (self.wins[j].client, self.wins[j].toplevel)) {
                     v.push(("ปิดหน้าต่าง".into(), "close", true, CtxAct::Close(k)));
+                }
+                // ไผ่ (the program panel) is always on the dock (the owner: "start menu unpin ไม่ได้")
+                if a.cmd != "programs" {
+                    v.push(pin_row(i));
                 }
                 if !matches!(a.cmd, "programs" | "settings" | "lock" | "logout") {
                     v.push(("เปลี่ยนชื่อ…".into(), "edit", true, CtxAct::Rename(a.cmd.into())));
@@ -2097,14 +2117,21 @@ mod desk {
                 ]
             };
             match *hit {
-                Hit::Menu(shell::MenuItem::App(i), _) | Hit::DockApp(i) => app_rows(i),
+                Hit::Menu(shell::MenuItem::App(i), _) => app_rows(i),
+                // the dock's tile k is the k-th pinned program
+                Hit::DockApp(k) => shell::pinned().get(k).map(|&i| app_rows(i)).unwrap_or_default(),
                 Hit::DockWin(k) => {
                     let owners: Vec<shell::Owner> = self.listed().into_iter().map(|i| self.owner_of(i)).collect();
                     let Some(o) = shell::extras(&owners).get(k).cloned() else { return vec![] };
-                    match (0..self.wins.len()).find(|&j| self.owner_of(j) == o) {
+                    let mut v = match (0..self.wins.len()).find(|&j| self.owner_of(j) == o) {
                         Some(j) => win_rows((self.wins[j].client, self.wins[j].toplevel)),
                         None => vec![],
+                    };
+                    // a program of the list, open but not pinned: it may be pinned from its tile
+                    if let shell::Owner::App(i) = o {
+                        v.insert(1, pin_row(i));
                     }
+                    v
                 }
                 Hit::Tab(k) => match self.listed().get(k) {
                     Some(&j) => win_rows((self.wins[j].client, self.wins[j].toplevel)),
@@ -2137,6 +2164,12 @@ mod desk {
                     self.launch("phai-center");
                 }
                 CtxAct::Uninstall(cmd, name) => self.uninstall(&cmd, &name),
+                CtxAct::Pin(cmd, pin) => {
+                    let pins = shell::pins_with(&cmd, pin);
+                    shell::set_pins(Some(pins.clone()));
+                    self.settings.dock = Some(pins);
+                    self.save_settings();
+                }
                 CtxAct::Rename(cmd) => {
                     // แผงควบคุม > โปรแกรม, the program chosen, the keyboard in its new name's box
                     self.menu = None;
@@ -3572,7 +3605,7 @@ mod desk {
             let extras = shell::extras(&owners);
             let d = shell::dock(self.w(), self.h(), shell::dock_apps(), extras.len());
             match self.owner_of(i) {
-                shell::Owner::App(a) if a < shell::dock_apps() => d.apps.get(a).copied(),
+                shell::Owner::App(a) if shell::pinned().contains(&a) => shell::pinned().iter().position(|&p| p == a).and_then(|k| d.apps.get(k).copied()),
                 o => extras.iter().position(|x| *x == o).and_then(|k| d.wins.get(k).copied()),
             }
         }
@@ -4178,6 +4211,19 @@ mod desk {
             }
         }
 
+        /// The dock's tile k clicked: its program comes forward, or opens.
+        fn dock_open(&mut self, k: usize) {
+            let owners: Vec<shell::Owner> = self.listed().into_iter().map(|j| self.owner_of(j)).collect();
+            let d = shell::dock(self.w(), self.h(), shell::dock_apps(), shell::extras(&owners).len());
+            // tile k is the k-th pinned program
+            if let Some(&i) = shell::pinned().get(k) {
+                self.launched_from = d.apps.get(k).map(|r| (*r, Instant::now()));
+                if !self.activate(&shell::Owner::App(i)) {
+                    self.launch(shell::apps()[i].cmd);
+                }
+            }
+        }
+
         fn moved(&mut self) {
             let (x, y) = (self.ptr.0 as i32, self.ptr.1 as i32);
             if (x, y) != self.drawn_ptr {
@@ -4222,6 +4268,22 @@ mod desk {
                 }
                 self.full = true;
                 return;
+            }
+            // a dock tile held and dragged: past 6 pixels it moves, the others making room (ไผ่ stays)
+            if let Some((k, from, moving)) = self.dock_held {
+                let moving = moving || (k > 0 && ((x - from.0).abs() > 6 || (y - from.1).abs() > 6));
+                if moving {
+                    let owners: Vec<shell::Owner> = self.listed().into_iter().map(|j| self.owner_of(j)).collect();
+                    let d = shell::dock(self.w(), self.h(), shell::dock_apps(), shell::extras(&owners).len());
+                    let to = shell::dock_slot(&d, x).unwrap_or(k);
+                    if to != k {
+                        let cmds: Vec<String> = shell::pinned().iter().map(|&i| shell::apps()[i].cmd.to_string()).collect();
+                        shell::set_pins(Some(shell::pins_moved(&cmds, k, to)));
+                    }
+                    self.dock_held = Some((to, from, true));
+                    self.full = true;
+                    return;
+                }
             }
             // a bar of การตั้งค่าด่วน held and dragged
             if let Some(which) = self.quick_drag {
@@ -4513,8 +4575,25 @@ mod desk {
                 return;
             }
             let (x, y) = (self.ptr.0 as i32, self.ptr.1 as i32);
+            // a release that never came (the screen switched away): a new press lets the tile go
+            if pressed {
+                self.dock_held = None;
+            }
             if !pressed && self.quick_drag.take().is_some() {
                 return;
+            }
+            if !pressed {
+                if let Some((k, _, moving)) = self.dock_held.take() {
+                    if moving {
+                        let cmds: Vec<String> = shell::pinned().iter().map(|&i| shell::apps()[i].cmd.to_string()).collect();
+                        self.settings.dock = Some(cmds);
+                        self.save_settings();
+                    } else {
+                        self.dock_open(k);
+                    }
+                    self.full = true;
+                    return;
+                }
             }
             if !pressed && self.cp_held.take().is_some() {
                 return;
@@ -4715,13 +4794,9 @@ mod desk {
                     self.launch(shell::desk_list()[i].cmd);
                     self.full = true;
                 }
-                Hit::DockApp(i) => {
-                    let owners: Vec<shell::Owner> = self.listed().into_iter().map(|j| self.owner_of(j)).collect();
-                    let d = shell::dock(self.w(), self.h(), shell::dock_apps(), shell::extras(&owners).len());
-                    self.launched_from = d.apps.get(i).map(|r| (*r, Instant::now()));
-                    if !self.activate(&shell::Owner::App(i)) {
-                        self.launch(shell::apps()[i].cmd);
-                    }
+                // held: opened when let go, or moved along the dock (`moved`)
+                Hit::DockApp(k) => {
+                    self.dock_held = Some((k, (x, y), false));
                     self.full = true;
                 }
                 Hit::Lang => self.switch_language(),
