@@ -13,3 +13,9 @@ phai-display = { path = "../phai-display" }
 phai-input = { path = "../phai-input" }
 phai-surface = { path = "../../../phai-studio/crates/phai-surface" }
 phai-icon = { path = "../../../phai-studio/crates/phai-icon" }
+
+[features]
+# A theme's grove and glass drawn by the graphics card (phai-surface's gpu: wgpu, the lens and rim
+# of glass.js) - for a build that can load a card's driver (Mesa); off by default: Phai OS's static
+# programs cannot load one, so they draw the CPU's grove (blueprint 2.6, the plain glass; ด9).
+gpu = ["phai-surface/gpu"]

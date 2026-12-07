@@ -24,3 +24,9 @@ phai-ipc = { path = "../phai-ipc" }
 phai-wifi = { path = "../phai-wifi" }
 # Forms designed in Phai Studio (platform = "phai"), drawn in water-drop glass; the springs too.
 phai-surface = { path = "../../../phai-studio/crates/phai-surface" }
+
+[features]
+# A theme's grove and glass drawn by the graphics card (phai-surface's gpu: wgpu, the lens and rim
+# of glass.js) - for a build that can load a card's driver (Mesa); off by default: Phai OS's static
+# programs cannot load one, so they draw the CPU's grove (blueprint 2.6, the plain glass; ด9).
+gpu = ["phai-surface/gpu"]

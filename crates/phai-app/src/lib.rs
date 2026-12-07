@@ -411,6 +411,17 @@ pub fn menu_shortcut(prog: &mut dyn Program, k: Key) -> bool {
 /// program hears of the move. True when the window should be drawn again.
 pub fn moved(prog: &mut dyn Program, area: Rect, x: i32, y: i32) -> bool {
     let mut dirty = false;
+    // the light on the form's glass follows the pointer (glass.js's tilt): a frosted card's rim
+    // turns with it - eased, and drawn again only when it moved enough, only over a grove
+    if phai_surface::window_grove(prog.live()).is_some() && area.w > 0 && area.h > 0 {
+        let want = [(((x - area.x) as f32 / area.w as f32 - 0.5) * 1.6).clamp(-1.0, 1.0), (((y - area.y) as f32 / area.h as f32 - 0.5) * 1.6).clamp(-1.0, 1.0)];
+        let t = prog.live().tilt;
+        let next = [t[0] + (want[0] - t[0]) * 0.35, t[1] + (want[1] - t[1]) * 0.35];
+        if (next[0] - t[0]).abs() > 0.02 || (next[1] - t[1]).abs() > 0.02 {
+            prog.live_mut().tilt = next;
+            dirty = true;
+        }
+    }
     // a menu bar's menu open: the pointer on another title opens that one, as a menu bar does
     let open = prog.live().menu.as_ref().map(|m| m.from.clone()).filter(|f| !f.is_empty());
     if let Some(open) = open {
@@ -1655,6 +1666,24 @@ mod tests {
         fn clicked(&mut self, _c: &Control<'static>) {
             self.clicks += 1;
         }
+    }
+
+    /// Over a grove the light on the glass follows the pointer, eased, and the window is drawn
+    /// again only when it moved; with no grove nothing changes.
+    #[test]
+    fn the_light_on_the_glass_follows_the_pointer() {
+        let area = Rect::new(0, 0, 200, 100);
+        let mut t = Try { live: Live::default(), clicks: 0 };
+        moved(&mut t, area, 200, 50);
+        assert_eq!(t.live.tilt, [0.0, 0.0], "no grove: no light to move");
+        t.live.css = phai_surface::sheet::layered("@import \"phai:grove\";", "");
+        assert!(moved(&mut t, area, 200, 50), "to the right edge: drawn again");
+        assert!(t.live.tilt[0] > 0.2 && t.live.tilt[0] < 0.8, "eased: {:?}", t.live.tilt);
+        for _ in 0..20 {
+            moved(&mut t, area, 200, 50);
+        }
+        assert!((t.live.tilt[0] - 0.8).abs() < 0.05, "it arrives: {:?}", t.live.tilt);
+        assert!(!moved(&mut t, area, 200, 50), "still there: not drawn again for it");
     }
 
     /// A program's window: the glass background, the form's button drawn over it with its words.
