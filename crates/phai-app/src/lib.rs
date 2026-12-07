@@ -698,6 +698,13 @@ pub fn press(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, x: i32, y:
         prog.clicked(c);
         return true;
     }
+    // a tick box or a switch: turned (Live::checked), then its method if it has one
+    if down && left {
+        if let Some(c) = form.click_check(area, prog.live_mut(), x, y) {
+            prog.clicked(c);
+            return true;
+        }
+    }
     if !down {
         DRAGGING.with(|d| d.borrow_mut().take());
         if let Some(drag) = LIST_DRAG.with(|d| d.borrow_mut().take()) {

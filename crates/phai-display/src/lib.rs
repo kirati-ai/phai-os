@@ -125,6 +125,37 @@ const APP_SVGS: [(&str, &str); 16] = [
     ("install", include_str!("../../../assets/apps/install.svg")),
 ];
 
+/// Files' and places' colour icons (assets/files): a page with its kind's badge, the side's
+/// green folders (phai-files, 2026-12-07; the owner: "ให้แสดง icon ของ ไฟล์นามสกุลนั้นๆ ด้วย",
+/// "folder ด้านซ้ายมือ ใช้ icon สีเขียว ด้วย").
+const FILE_SVGS: [(&str, &str); 25] = [
+    ("file-audio", include_str!("../../../assets/files/file-audio.svg")),
+    ("file-blank", include_str!("../../../assets/files/file-blank.svg")),
+    ("file-code", include_str!("../../../assets/files/file-code.svg")),
+    ("file-disc", include_str!("../../../assets/files/file-disc.svg")),
+    ("file-doc", include_str!("../../../assets/files/file-doc.svg")),
+    ("file-exe", include_str!("../../../assets/files/file-exe.svg")),
+    ("file-image", include_str!("../../../assets/files/file-image.svg")),
+    ("file-pdf", include_str!("../../../assets/files/file-pdf.svg")),
+    ("file-sheet", include_str!("../../../assets/files/file-sheet.svg")),
+    ("file-slides", include_str!("../../../assets/files/file-slides.svg")),
+    ("file-text", include_str!("../../../assets/files/file-text.svg")),
+    ("file-video", include_str!("../../../assets/files/file-video.svg")),
+    ("file-web", include_str!("../../../assets/files/file-web.svg")),
+    ("file-zip", include_str!("../../../assets/files/file-zip.svg")),
+    ("folder-desk", include_str!("../../../assets/files/folder-desk.svg")),
+    ("folder-doc", include_str!("../../../assets/files/folder-doc.svg")),
+    ("folder-down", include_str!("../../../assets/files/folder-down.svg")),
+    ("folder-music", include_str!("../../../assets/files/folder-music.svg")),
+    ("folder-photo", include_str!("../../../assets/files/folder-photo.svg")),
+    ("folder-plain", include_str!("../../../assets/files/folder-plain.svg")),
+    ("folder-video", include_str!("../../../assets/files/folder-video.svg")),
+    ("place-disk", include_str!("../../../assets/files/place-disk.svg")),
+    ("place-home", include_str!("../../../assets/files/place-home.svg")),
+    ("place-trash", include_str!("../../../assets/files/place-trash.svg")),
+    ("place-usb", include_str!("../../../assets/files/place-usb.svg")),
+];
+
 /// A program's colour icon (or the bamboo mark, "mark": in 3D at 40 px and up, flat below) at
 /// `px`, premultiplied ARGB.
 pub fn app_icon(name: &str, px: usize) -> Option<(Vec<u32>, usize, usize)> {
@@ -134,7 +165,7 @@ pub fn app_icon(name: &str, px: usize) -> Option<(Vec<u32>, usize, usize)> {
     let i = if name == "mark" && px >= 40 {
         phai_icon::read(LOGO, phai_icon::Kind::Logo).ok()?
     } else {
-        let svg = if name == "mark" { MARK } else { APP_SVGS.iter().find(|(n, _)| *n == name)?.1 };
+        let svg = if name == "mark" { MARK } else { APP_SVGS.iter().chain(FILE_SVGS.iter()).find(|(n, _)| *n == name)?.1 };
         phai_icon::read(svg, phai_icon::Kind::Mark).ok()?
     };
     let img = phai_icon::draw::draw(&i, px, px, (255, 255, 255));

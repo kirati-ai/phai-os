@@ -17,6 +17,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use crate::files_ui::{clicked, menu_named, FilesEvents, FORM};
 use crate::fsys::{self, Clash, Entry, Job, Opener, Progress, SortBy};
+use crate::settings::Settings;
 use phai_app::{Order, Program};
 use phai_surface::{Column, Control, Dialog, Edit, Form, List, ListHit, Live, Menu, MenuItem, Picture, Rect, Row, View};
 
@@ -45,6 +46,19 @@ enum Side {
     Heading,
 }
 
+/// What may be undone (เลิกทำ, Ctrl+Z), the latest last.
+#[derive(Debug, Clone, PartialEq)]
+enum Undo {
+    /// A rename: (now, before).
+    Rename(PathBuf, PathBuf),
+    /// Made here (a new folder, a copy): to the trash.
+    Made(Vec<PathBuf>),
+    /// Moved: (from, to).
+    Moved(Vec<(PathBuf, PathBuf)>),
+    /// Into the trash: (from, where in the trash, its .trashinfo).
+    Trashed(Vec<(PathBuf, PathBuf, PathBuf)>),
+}
+
 /// What the dialog open now is asking.
 #[derive(Debug, Clone, PartialEq)]
 enum Ask {
@@ -54,6 +68,8 @@ enum Ask {
     /// A paste whose names are there already: which job, waiting for แทนที่ / ข้าม / เก็บทั้งสอง.
     Clash(Job),
     EmptyTrash,
+    /// To the trash, asked first (ตัวเลือก: ถามก่อนย้ายไปถังขยะ).
+    Trash(Vec<PathBuf>),
     /// Only to be read (properties, a message).
     Nothing,
 }
@@ -82,7 +98,6 @@ pub struct Files {
     view: View,
     sort: (SortBy, bool),
     show_hidden: bool,
-    show_ext: bool,
     pane: bool,
     /// Copied or cut (true) files, waiting to be pasted.
     clip: Option<(bool, Vec<PathBuf>)>,
@@ -106,6 +121,13 @@ pub struct Files {
     area: Rect,
     /// What the status says of work, for a moment after it ends.
     said: Option<(String, Instant)>,
+    /// What may be undone, the latest last (at most 50).
+    undo: Vec<Undo>,
+    /// The work running is an undo (not itself to be undone).
+    undoing: bool,
+    /// ตัวเลือก (settings.rs) and when their file was read.
+    settings: Settings,
+    settings_time: Option<SystemTime>,
     /// The scale the pictures were made at (the screen's, from phai-app): another, made again.
     made_at: f32,
 }
@@ -153,8 +175,7 @@ impl Files {
             view: View::Icons(96),
             sort: (SortBy::Name, false),
             show_hidden: false,
-            show_ext: true,
-            pane: true,
+            pane: false,
             clip: None,
             job: None,
             asking: None,
@@ -169,12 +190,53 @@ impl Files {
             icons: HashMap::new(),
             area: Rect::new(0, 0, FORM.size[0], FORM.size[1]),
             said: None,
+            undo: Vec::new(),
+            undoing: false,
+            settings: Settings::default(),
+            settings_time: None,
             made_at: phai_app::scale(),
         };
-        f.live.focus = Some(list_id(true).into());
+        // ตัวเลือก: the view, the sort, hidden files; the details pane closed at first unless
+        // they say (the owner, 2026-12-07: "ตอนเปิดมา ให้ปิด รายละเอียดไว้")
+        f.take_settings();
+        f.pane = f.settings.pane;
+        f.live.focus = Some(list_id(f.pane).into());
         f.show_pane();
         f.read();
         f
+    }
+
+    /// ตัวเลือก read (again): the view, the sort, hidden files as they say.
+    fn take_settings(&mut self) {
+        self.settings = Settings::load(&self.home);
+        self.settings_time = Settings::time(&self.home);
+        let s = &self.settings;
+        self.view = VIEWS.iter().find(|(id, _)| *id == s.view).map(|v| v.1).unwrap_or(View::Icons(96));
+        let by = match s.sort.as_str() {
+            "date" => SortBy::Date,
+            "kind" => SortBy::Kind,
+            "size" => SortBy::Size,
+            _ => SortBy::Name,
+        };
+        self.sort = (by, s.desc);
+        self.show_hidden = s.hidden;
+    }
+
+    /// The view, the sort and hidden files written to ตัวเลือก (every window opens so).
+    fn keep_settings(&mut self) {
+        self.settings.view = VIEWS.iter().find(|(_, v)| *v == self.view).map(|v| v.0.to_string()).unwrap_or_else(|| "v_l".into());
+        self.settings.sort = match self.sort.0 {
+            SortBy::Name => "name",
+            SortBy::Date => "date",
+            SortBy::Kind => "kind",
+            SortBy::Size => "size",
+        }
+        .into();
+        self.settings.desc = self.sort.1;
+        self.settings.hidden = self.show_hidden;
+        if self.settings.save(&self.home).is_ok() {
+            self.settings_time = Settings::time(&self.home);
+        }
     }
 
     fn at(&self) -> &Loc {
@@ -300,12 +362,13 @@ impl Files {
         let mut rows = Vec::with_capacity(shown.len());
         for e in &shown {
             let k = e.kind();
-            let name = if self.show_ext || e.dir { e.name.clone() } else { fsys::split_ext(&e.name).0.to_string() };
+            // the extension always shown (the owner, 2026-12-07: "นามสกุลไฟล์ ไม่ต้องซ่อนดีกว่า")
+            let name = e.name.clone();
             let size = if e.dir { String::new() } else { fsys::size_words(e.size) };
             let date = fsys::date_words(e.modified);
             let from = self.trashed.get(&e.path).map(|(f, _)| f.parent().map(|p| p.display().to_string()).unwrap_or_default());
             let mut r = Row::new(e.path.to_string_lossy(), name);
-            r.picture = Some(match self.thumbs.get(&e.path).filter(|t| t.0 == e.modified && self.picture_px() >= 36) {
+            r.picture = Some(match self.thumbs.get(&e.path).filter(|t| t.0 == e.modified && self.picture_px() >= 36 && !self.settings.icons_only) {
                 Some(t) => t.2.clone(),
                 None => self.icon(k.icon, px),
             });
@@ -362,25 +425,28 @@ impl Files {
     /// The side pane: หน้าแรก, ปักหมุด (the person's folders and those pinned), เครื่องนี้ (the
     /// drives, with their space and ⏏), ถังขยะ.
     fn side_rows(&mut self) {
-        let mut rows = vec![Row::new("home", "หน้าแรก").icon("home")];
+        // the side's icons in colour, green folders each with its mark (the owner: "folder ด้านซ้ายมือ ใช้ icon สีเขียว ด้วย")
+        let px = (24.0 * phai_app::scale()).round() as usize;
+        let mut rows = vec![Row { picture: Some(self.icon("place-home", px)), ..Row::new("home", "หน้าแรก") }];
         let mut side = vec![Side::Go(Loc::Dir(self.home.clone()))];
         rows.push(Row::heading("ปักหมุด"));
         side.push(Side::Heading);
-        let mut pinned: Vec<(String, PathBuf, &str)> = fsys::places(&self.home).into_iter().map(|p| (p.words, p.path, "folder")).collect();
+        let mut pinned: Vec<(String, PathBuf, &'static str)> = fsys::places(&self.home).into_iter().map(|p| (p.words, p.path, p.icon)).collect();
         for p in self.pins() {
             if !pinned.iter().any(|x| x.1 == p) {
-                pinned.push((p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), p, "pin"));
+                pinned.push((p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), p, "folder-plain"));
             }
         }
         for (words, path, icon) in pinned {
-            rows.push(Row::new(path.to_string_lossy(), words).icon(icon));
+            let pic = self.icon(icon, px);
+            rows.push(Row { picture: Some(pic), ..Row::new(path.to_string_lossy(), words) });
             side.push(Side::Go(Loc::Dir(path)));
         }
         rows.push(Row::heading("เครื่องนี้"));
         side.push(Side::Heading);
         let mounts = std::fs::read_to_string("/proc/mounts").unwrap_or_default();
         for d in fsys::drives(&mounts) {
-            let mut r = Row::new(d.path.to_string_lossy(), &d.words).icon(if d.removable { "usb" } else { "disk" });
+            let mut r = Row { picture: Some(self.icon(if d.removable { "place-usb" } else { "place-disk" }, px)), ..Row::new(d.path.to_string_lossy(), &d.words) };
             if let Some((all, free)) = fsys::space(&d.path).filter(|s| s.0 > 0) {
                 r = r.meter(1.0 - free as f32 / all as f32);
             }
@@ -390,7 +456,7 @@ impl Files {
             rows.push(r);
             side.push(Side::Go(Loc::Dir(d.path)));
         }
-        rows.push(Row::new("trash", "ถังขยะ").icon("delete"));
+        rows.push(Row { picture: Some(self.icon("place-trash", px)), ..Row::new("trash", "ถังขยะ") });
         side.push(Side::Go(Loc::Trash));
         // the row of where the tab is, lit
         let here = self.at().clone();
@@ -644,6 +710,39 @@ impl Files {
         }
     }
 
+    fn remember(&mut self, u: Undo) {
+        self.undo.push(u);
+        if self.undo.len() > 50 {
+            self.undo.remove(0);
+        }
+    }
+
+    /// เลิกทำ (Ctrl+Z): the last thing done, undone (a rename named back, what was made to the
+    /// trash, what was moved moved back, what was thrown away brought back).
+    pub fn undo_last(&mut self) {
+        if self.job.is_some() {
+            return self.say("รอให้งานที่ทำอยู่เสร็จก่อน".into());
+        }
+        let Some(u) = self.undo.pop() else { return self.say("ไม่มีอะไรให้เลิกทำ".into()) };
+        self.undoing = true;
+        match u {
+            Undo::Rename(now, before) => {
+                self.undoing = false;
+                match std::fs::rename(&now, &before) {
+                    Ok(()) => {
+                        self.read();
+                        self.choose_path(&before);
+                        self.say("เลิกเปลี่ยนชื่อแล้ว".into());
+                    }
+                    Err(e) => self.say(format!("เลิกทำไม่ได้: {}", fsys::thai_error(&e))),
+                }
+            }
+            Undo::Made(v) => self.start(Job::Trash { from: v, trash: self.trash() }, Clash::KeepBoth),
+            Undo::Moved(v) => self.start(Job::Back { pairs: v.into_iter().map(|(from, to)| (to, from)).collect() }, Clash::KeepBoth),
+            Undo::Trashed(v) => self.start(Job::Restore { items: v.into_iter().map(|(from, at, info)| (at, from, info)).collect() }, Clash::KeepBoth),
+        }
+    }
+
     /// Starts long work on its own thread.
     fn start(&mut self, job: Job, clash: Clash) {
         if self.job.is_some() {
@@ -703,6 +802,10 @@ impl Files {
             let what = if files.len() == 1 { format!("“{}”", files[0].file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()) } else { format!("{} รายการ", files.len()) };
             self.asking = Some(Ask::Delete(files));
             self.live.dialog = Some(Dialog::confirm("ลบถาวร", &format!("ลบ {what} ถาวร กู้คืนไม่ได้อีก"), "ยกเลิก", "ลบถาวร"));
+        } else if self.settings.ask_trash {
+            let what = if files.len() == 1 { format!("“{}”", files[0].file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()) } else { format!("{} รายการ", files.len()) };
+            self.asking = Some(Ask::Trash(files));
+            self.live.dialog = Some(Dialog::confirm("ย้ายไปถังขยะ", &format!("ย้าย {what} ไปถังขยะ"), "ยกเลิก", "ย้ายไปถังขยะ"));
         } else {
             self.start(Job::Trash { from: files, trash: self.trash() }, Clash::KeepBoth);
         }
@@ -735,6 +838,7 @@ impl Files {
         let p = fsys::free_name(&d, "โฟลเดอร์ใหม่");
         match std::fs::create_dir(&p) {
             Ok(()) => {
+                self.remember(Undo::Made(vec![p.clone()]));
                 self.read();
                 self.choose_path(&p);
                 self.rename_ask(p);
@@ -748,6 +852,7 @@ impl Files {
         let p = fsys::free_name(&d, "เอกสารข้อความใหม่.txt");
         match std::fs::write(&p, b"") {
             Ok(()) => {
+                self.remember(Undo::Made(vec![p.clone()]));
                 self.read();
                 self.choose_path(&p);
                 self.rename_ask(p);
@@ -770,8 +875,23 @@ impl Files {
         self.details();
     }
 
-    /// Properties: what the one chosen is (or the folder), in a dialog to read.
+    /// คุณสมบัติ: a window of its own (props.rs) for what is chosen, or the folder.
     fn properties(&mut self) {
+        let mut chosen = self.chosen();
+        if chosen.is_empty() {
+            chosen.extend(self.dir().map(Path::to_path_buf));
+        }
+        if chosen.is_empty() {
+            return;
+        }
+        match std::env::current_exe().and_then(|me| std::process::Command::new(me).arg("--properties").args(&chosen).spawn()) {
+            Ok(_) => {}
+            Err(_) => self.properties_here(),
+        }
+    }
+
+    /// The same in a dialog to read (where no window of its own can open).
+    fn properties_here(&mut self) {
         let chosen = self.chosen();
         let target = chosen.first().cloned().or_else(|| self.dir().map(Path::to_path_buf));
         let Some(p) = target else { return };
@@ -807,7 +927,6 @@ impl Files {
                 let id = plain(&i.id).to_string();
                 let on = match id.as_str() {
                     "pane" => self.pane,
-                    "show_ext" => self.show_ext,
                     "show_hidden" => self.show_hidden,
                     "s_name" => self.sort.0 == SortBy::Name,
                     "s_date" => self.sort.0 == SortBy::Date,
@@ -822,6 +941,7 @@ impl Files {
                     "empty_trash" => !matches!(self.at(), Loc::Trash) && fsys::trash_list(&self.trash()).is_empty(),
                     "new_folder" | "new_text" | "terminal" => !matches!(self.at(), Loc::Dir(_)),
                     "rename" | "open_tab" => self.chosen().len() != 1,
+                    "undo" => self.undo.is_empty(),
                     _ => false,
                 };
                 i.checked(on).off(off)
@@ -841,12 +961,14 @@ impl Files {
     fn set_view(&mut self, v: View) {
         self.view = v;
         self.rows();
+        self.keep_settings();
     }
 
     fn set_sort(&mut self, by: SortBy, desc: bool) {
         self.sort = (by, desc);
         fsys::sort(&mut self.entries, by, desc);
         self.rows();
+        self.keep_settings();
     }
 
     /// A small copy of a picture is asked of the thread (once).
@@ -870,7 +992,7 @@ impl Files {
 
     /// The pictures in view are asked for their small copies (the icon views and tiles only).
     fn thumbs_in_view(&mut self) {
-        if self.picture_px() < 36 {
+        if self.picture_px() < 36 || self.settings.icons_only {
             return;
         }
         let lid = list_id(self.pane);
@@ -931,13 +1053,17 @@ impl Files {
                 self.pane = !self.pane;
                 self.show_pane();
             }
-            "show_ext" => {
-                self.show_ext = !self.show_ext;
-                self.rows();
-            }
             "show_hidden" => {
                 self.show_hidden = !self.show_hidden;
                 self.rows();
+                self.keep_settings();
+            }
+            "options" => {
+                if let Ok(me) = std::env::current_exe() {
+                    if std::process::Command::new(me).arg("--options").spawn().is_err() {
+                        self.say("เปิดตัวเลือกไม่ได้".into());
+                    }
+                }
             }
             "s_name" => self.set_sort(SortBy::Name, self.sort.1),
             "s_date" => self.set_sort(SortBy::Date, self.sort.1),
@@ -975,6 +1101,7 @@ impl Files {
                 self.live.dialog = Some(Dialog::confirm("ล้างถังขยะ", "ลบทุกอย่างในถังขยะถาวร กู้คืนไม่ได้อีก", "ยกเลิก", "ล้างถังขยะ"));
             }
             "props" => self.properties(),
+            "undo" => self.undo_last(),
             "open" => self.open_chosen(),
             "open_tab" => {
                 if let Some(d) = self.chosen().into_iter().find(|p| p.is_dir()) {
@@ -1047,7 +1174,17 @@ impl Files {
             }
             if j.last.finished {
                 let j = self.job.take().expect("the job");
-                let _ = j.cut;
+                if !std::mem::take(&mut self.undoing) && !j.last.pairs.is_empty() {
+                    let pairs = &j.last.pairs;
+                    let u = if pairs.iter().all(|p| p.2.is_some()) {
+                        Undo::Trashed(pairs.iter().map(|(a, b, c)| (a.clone(), b.clone(), c.clone().unwrap_or_default())).collect())
+                    } else if j.cut {
+                        Undo::Moved(pairs.iter().map(|(a, b, _)| (a.clone(), b.clone())).collect())
+                    } else {
+                        Undo::Made(pairs.iter().map(|(_, b, _)| b.clone()).collect())
+                    };
+                    self.remember(u);
+                }
                 self.read();
                 if !j.last.made.is_empty() {
                     let ids: std::collections::HashSet<String> = j.last.made.iter().map(|p| p.to_string_lossy().into_owned()).collect();
@@ -1123,6 +1260,12 @@ impl Files {
                 self.read();
                 dirty = true;
             }
+        }
+        // ตัวเลือก changed in its window (or another ไฟล์): taken
+        if self.watch.1.elapsed().as_millis() < 20 && Settings::time(&self.home) != self.settings_time {
+            self.take_settings();
+            self.rows();
+            dirty = true;
         }
         if self.said.as_ref().is_some_and(|s| s.1.elapsed() > Duration::from_secs(6)) {
             self.said = None;
@@ -1332,6 +1475,10 @@ impl Program for Files {
         if id == list_id(self.pane) {
             self.status();
             self.details();
+            // ตัวเลือก: one click opens, as a link
+            if self.settings.single_click && !phai_app::mods().0 && !phai_app::mods().1 {
+                self.open_chosen();
+            }
         }
     }
 
@@ -1495,6 +1642,7 @@ impl Program for Files {
             K::Ctrl('c', false) => self.copy_or_cut(false),
             K::Ctrl('x', false) => self.copy_or_cut(true),
             K::Ctrl('v', false) => self.paste_here(),
+            K::Ctrl('z', false) => self.undo_last(),
             K::Ctrl('n', true) => self.new_folder(),
             K::Ctrl('h', false) => self.command("show_hidden"),
             K::Ctrl('t', false) => self.new_tab(Loc::Dir(self.home.clone())),
@@ -1546,6 +1694,11 @@ impl Program for Files {
                 }
                 match std::fs::rename(&p, &to) {
                     Ok(()) => {
+                        // a folder just made and named: undone as the folder made (to the trash)
+                        match self.undo.last_mut() {
+                            Some(Undo::Made(v)) if v.len() == 1 && v[0] == p => v[0] = to.clone(),
+                            _ => self.remember(Undo::Rename(to.clone(), p.clone())),
+                        }
                         self.read();
                         self.choose_path(&to);
                     }
@@ -1553,6 +1706,7 @@ impl Program for Files {
                 }
             }
             Ask::Delete(files) if id == "ok" => self.start(Job::Delete { from: files }, Clash::KeepBoth),
+            Ask::Trash(files) if id == "ok" => self.start(Job::Trash { from: files, trash: self.trash() }, Clash::KeepBoth),
             Ask::EmptyTrash if id == "ok" => {
                 let t = self.trash();
                 let files: Vec<PathBuf> = fsys::trash_list(&t).into_iter().flat_map(|x| [x.entry.path, x.info]).collect();
@@ -1595,6 +1749,11 @@ impl Program for Files {
     }
 
     fn title(&self) -> Option<String> {
+        if self.settings.full_path {
+            if let Some(d) = self.dir() {
+                return Some(d.display().to_string());
+            }
+        }
         Some(match self.at() {
             Loc::Trash => "ถังขยะ".into(),
             Loc::Search(_, w) => format!("ค้นหา {w}"),
@@ -1612,6 +1771,61 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    fn wait(f: &mut Files) {
+        while f.job.is_some() {
+            std::thread::sleep(Duration::from_millis(20));
+            f.news();
+        }
+    }
+
+    /// เลิกทำ, as Explorer's Undo: a rename named back, a new folder to the trash, a move moved
+    /// back, a thing thrown away brought back; with nothing left, nothing.
+    #[test]
+    fn undo_as_explorer() {
+        let home = tmp("undo");
+        let a = home.join("ก");
+        let b = home.join("ข");
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        std::fs::write(a.join("x.txt"), b"x").unwrap();
+        let mut f = Files::open(home.clone(), a.clone());
+        // a rename
+        f.asking = Some(Ask::Rename(a.join("x.txt")));
+        f.dialog("ok", Some("y.txt".into()));
+        assert!(a.join("y.txt").exists());
+        f.undo_last();
+        assert!(a.join("x.txt").exists() && !a.join("y.txt").exists(), "named back");
+        // a new folder (named as it was made): to the trash
+        f.new_folder();
+        f.dialog("ok", Some("งาน".into()));
+        assert!(a.join("งาน").is_dir());
+        f.undo_last();
+        wait(&mut f);
+        assert!(!a.join("งาน").exists(), "the folder made is gone (to the trash)");
+        // a move to ข, undone
+        f.clip = Some((true, vec![a.join("x.txt")]));
+        f.go(Loc::Dir(b.clone()));
+        f.paste_here();
+        wait(&mut f);
+        assert!(b.join("x.txt").exists());
+        f.undo_last();
+        wait(&mut f);
+        assert!(a.join("x.txt").exists() && !b.join("x.txt").exists(), "moved back");
+        // thrown away, brought back
+        f.go(Loc::Dir(a.clone()));
+        let i = f.list().rows.iter().position(|r| r.words == "x.txt").unwrap();
+        f.list_mut().click(i, false, false);
+        f.command("delete");
+        wait(&mut f);
+        assert!(!a.join("x.txt").exists());
+        f.undo_last();
+        wait(&mut f);
+        assert!(a.join("x.txt").exists(), "back from the trash");
+        f.undo_last();
+        assert!(f.said.as_ref().is_some_and(|s| s.0 == "ไม่มีอะไรให้เลิกทำ") || f.undo.is_empty());
+        std::fs::remove_dir_all(&home).unwrap();
     }
 
     #[test]
@@ -1646,7 +1860,7 @@ mod tests {
         f.command("v_details");
         assert_eq!(f.list().view, View::Details);
         assert_eq!(f.list().columns.len(), 4);
-        f.list_part("files", ListHit::Head(3));
+        f.list_part(list_id(f.pane), ListHit::Head(3));
         assert_eq!(f.sort, (SortBy::Size, true), "a click on ขนาด: the largest first");
         // a new folder, named
         f.new_folder();
@@ -1687,11 +1901,12 @@ mod tests {
         <Files as FilesEvents>::back(&mut f, &FORM.controls[0]);
         assert_eq!(*f.at(), Loc::Dir(docs.join("งานประชุม")));
         let n = f.list().rows.len();
+        assert!(f.live.hidden.contains("files") && !f.live.hidden.contains("files_wide"), "the details pane closed at first: the wide list");
         f.command("pane");
-        assert!(f.live.hidden.contains("files") && !f.live.hidden.contains("files_wide"));
-        assert_eq!(f.list().rows.len(), n, "the same rows in the wide list");
+        assert!(!f.live.hidden.contains("files") && f.live.hidden.contains("files_wide"));
+        assert_eq!(f.list().rows.len(), n, "the same rows in the narrow list");
         f.command("pane");
-        assert!(!f.live.hidden.contains("files"));
+        assert!(f.live.hidden.contains("files"));
         std::fs::remove_dir_all(&home).unwrap();
     }
 }

@@ -34,7 +34,6 @@ items = [
   { separator = true },
   { id = "pane", label = "บานรายละเอียด", glyph = "pane" },
   { separator = true },
-  { id = "show_ext", label = "แสดงนามสกุลไฟล์" },
   { id = "show_hidden", label = "แสดงไฟล์ที่ซ่อน", key = "Ctrl+H" },
 ]
 
@@ -53,6 +52,10 @@ items = [
 [[menu]]
 label = "more"
 items = [
+  { id = "undo", label = "เลิกทำ", key = "Ctrl+Z", glyph = "back" },
+  { separator = true },
+  { id = "pin", label = "ปักหมุดไว้ด้านข้าง", glyph = "pin" },
+  { separator = true },
   { id = "select_all", label = "เลือกทั้งหมด", key = "Ctrl+A" },
   { id = "select_none", label = "ไม่เลือก" },
   { id = "invert", label = "กลับการเลือก" },
@@ -60,7 +63,8 @@ items = [
   { id = "terminal", label = "เปิดในเทอร์มินัล", glyph = "terminal" },
   { id = "empty_trash", label = "ล้างถังขยะ", glyph = "delete" },
   { separator = true },
-  { id = "props", label = "คุณสมบัติ", glyph = "settings" },
+  { id = "props", label = "คุณสมบัติ", glyph = "edit" },
+  { id = "options", label = "ตัวเลือก", glyph = "settings" },
 ]
 
 [[menu]]

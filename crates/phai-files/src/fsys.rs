@@ -119,25 +119,25 @@ pub fn kind_of(name: &str, dir: bool) -> Kind {
     }
     let ext = name.rsplit_once('.').filter(|(stem, _)| !stem.is_empty()).map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
     match ext.as_str() {
-        "png" => Kind { picture: true, ..k("รูป PNG", "photos", Opener::View) },
-        "jpg" | "jpeg" => Kind { picture: true, ..k("รูป JPEG", "photos", Opener::View) },
-        "gif" | "bmp" | "webp" | "tif" | "tiff" | "ico" => k("รูป", "photos", Opener::View),
-        "svg" => k("รูป SVG", "photos", Opener::Web),
-        "txt" | "log" | "md" | "ini" | "conf" | "cfg" | "json" | "xml" | "toml" | "yaml" | "yml" => k("ข้อความ", "text", Opener::Notes),
-        "rs" | "py" | "sh" | "c" | "h" | "js" | "ts" | "css" | "php" | "java" | "go" => k("โค้ด", "terminal", Opener::Notes),
-        "odt" | "doc" | "docx" | "rtf" => k("เอกสาร", "doc", Opener::Writer),
-        "ods" | "xls" | "xlsx" | "csv" => k("ตารางคำนวณ", "sheet", Opener::Calc),
-        "odp" | "ppt" | "pptx" => k("งานนำเสนอ", "slides", Opener::Impress),
-        "pdf" => k("เอกสาร PDF", "doc", Opener::Web),
-        "html" | "htm" => k("หน้าเว็บ", "web", Opener::Web),
-        "mp3" | "ogg" | "oga" | "wav" | "flac" | "m4a" | "opus" => k("เสียง", "media", Opener::Media),
-        "mp4" | "mkv" | "webm" | "avi" | "mov" | "m4v" | "mpg" | "mpeg" => k("วิดีโอ", "media", Opener::Media),
-        "zip" | "tar" | "gz" | "tgz" | "xz" | "bz2" | "7z" | "rar" => k("ไฟล์บีบอัด", "install", Opener::None),
-        "exe" | "msi" => k("โปรแกรม Windows", "window", Opener::Windows),
-        "iso" | "img" => k("แผ่นดิสก์", "install", Opener::None),
-        "phu" => k("อัปเดตของไผ่", "install", Opener::None),
-        "" => k("ไฟล์", "doc", Opener::None),
-        _ => k("ไฟล์", "doc", Opener::None),
+        "png" => Kind { picture: true, ..k("รูป PNG", "file-image", Opener::View) },
+        "jpg" | "jpeg" => Kind { picture: true, ..k("รูป JPEG", "file-image", Opener::View) },
+        "gif" | "bmp" | "webp" | "tif" | "tiff" | "ico" => k("รูป", "file-image", Opener::View),
+        "svg" => k("รูป SVG", "file-image", Opener::Web),
+        "txt" | "log" | "md" | "ini" | "conf" | "cfg" | "json" | "xml" | "toml" | "yaml" | "yml" => k("ข้อความ", "file-text", Opener::Notes),
+        "rs" | "py" | "sh" | "c" | "h" | "js" | "ts" | "css" | "php" | "java" | "go" => k("โค้ด", "file-code", Opener::Notes),
+        "odt" | "doc" | "docx" | "rtf" => k("เอกสาร", "file-doc", Opener::Writer),
+        "ods" | "xls" | "xlsx" | "csv" => k("ตารางคำนวณ", "file-sheet", Opener::Calc),
+        "odp" | "ppt" | "pptx" => k("งานนำเสนอ", "file-slides", Opener::Impress),
+        "pdf" => k("เอกสาร PDF", "file-pdf", Opener::Web),
+        "html" | "htm" => k("หน้าเว็บ", "file-web", Opener::Web),
+        "mp3" | "ogg" | "oga" | "wav" | "flac" | "m4a" | "opus" => k("เสียง", "file-audio", Opener::Media),
+        "mp4" | "mkv" | "webm" | "avi" | "mov" | "m4v" | "mpg" | "mpeg" => k("วิดีโอ", "file-video", Opener::Media),
+        "zip" | "tar" | "gz" | "tgz" | "xz" | "bz2" | "7z" | "rar" => k("ไฟล์บีบอัด", "file-zip", Opener::None),
+        "exe" | "msi" => k("โปรแกรม Windows", "file-exe", Opener::Windows),
+        "iso" | "img" => k("แผ่นดิสก์", "file-disc", Opener::None),
+        "phu" => k("อัปเดตของไผ่", "file-zip", Opener::None),
+        "" => k("ไฟล์", "file-blank", Opener::None),
+        _ => k("ไฟล์", "file-blank", Opener::None),
     }
 }
 
@@ -342,7 +342,7 @@ pub fn places(home: &Path) -> Vec<Place> {
         let p = if let Some(rest) = v.strip_prefix("$HOME") { home.join(rest.trim_start_matches('/')) } else { PathBuf::from(v) };
         (p != home).then_some(p)
     };
-    [("XDG_DESKTOP_DIR", "เดสก์ท็อป", "window"), ("XDG_DOWNLOAD_DIR", "ดาวน์โหลด", "install"), ("XDG_DOCUMENTS_DIR", "เอกสาร", "doc"), ("XDG_PICTURES_DIR", "รูปภาพ", "photos"), ("XDG_MUSIC_DIR", "เพลง", "media"), ("XDG_VIDEOS_DIR", "วิดีโอ", "media")]
+    [("XDG_DESKTOP_DIR", "เดสก์ท็อป", "folder-desk"), ("XDG_DOWNLOAD_DIR", "ดาวน์โหลด", "folder-down"), ("XDG_DOCUMENTS_DIR", "เอกสาร", "folder-doc"), ("XDG_PICTURES_DIR", "รูปภาพ", "folder-photo"), ("XDG_MUSIC_DIR", "เพลง", "folder-music"), ("XDG_VIDEOS_DIR", "วิดีโอ", "folder-video")]
         .iter()
         .filter_map(|(key, thai, icon)| {
             let path = named(key).unwrap_or_else(|| home.join(thai));
@@ -511,6 +511,8 @@ pub enum Job {
     Delete { from: Vec<PathBuf> },
     /// Back from the trash to where each came from.
     Restore { items: Vec<(PathBuf, PathBuf, PathBuf)> },
+    /// Each moved back where it was (an undone move): (where it is, where it was).
+    Back { pairs: Vec<(PathBuf, PathBuf)> },
 }
 
 /// What to do with a name already there.
@@ -539,6 +541,8 @@ pub struct Progress {
     pub errors: Vec<String>,
     /// What it made (to be chosen in the window after a paste).
     pub made: Vec<PathBuf>,
+    /// Each thing it moved or copied: (from, to), and for the trash its .trashinfo (to undo it).
+    pub pairs: Vec<(PathBuf, PathBuf, Option<PathBuf>)>,
 }
 
 /// The names in `from` that are already in `to` (a paste that would clash).
@@ -592,8 +596,12 @@ pub fn run(job: Job, clash: Clash, tx: &Sender<Progress>, stop: &AtomicBool) -> 
                 }
                 p.doing = format!("กำลังย้ายไปถังขยะ {} ({} จาก {})", name_of(f), p.done + 1, p.total);
                 send(&p);
-                if let Err(e) = to_trash(f, &trash) {
-                    p.errors.push(format!("{}: {}", name_of(f), thai_error(&e)));
+                match to_trash(f, &trash) {
+                    Ok(at) => {
+                        let info = trash.join("info").join(format!("{}.trashinfo", name_of(&at)));
+                        p.pairs.push((f.clone(), at, Some(info)));
+                    }
+                    Err(e) => p.errors.push(format!("{}: {}", name_of(f), thai_error(&e))),
                 }
                 p.done += 1;
             }
@@ -613,6 +621,25 @@ pub fn run(job: Job, clash: Clash, tx: &Sender<Progress>, stop: &AtomicBool) -> 
                 };
                 if let Err(e) = r {
                     p.errors.push(format!("{}: {}", name_of(f), thai_error(&e)));
+                }
+                p.done += 1;
+            }
+        }
+        Job::Back { pairs } => {
+            p.total = pairs.len();
+            for (now, was) in &pairs {
+                p.doing = format!("กำลังย้ายกลับ {} ({} จาก {})", name_of(was), p.done + 1, p.total);
+                send(&p);
+                if fs::symlink_metadata(was).is_ok() {
+                    p.errors.push(format!("{}: มีชื่อนี้อยู่ที่เดิมแล้ว", name_of(was)));
+                } else {
+                    if let Some(dir) = was.parent() {
+                        let _ = fs::create_dir_all(dir);
+                    }
+                    match move_one(now, was) {
+                        Ok(()) => p.made.push(was.clone()),
+                        Err(e) => p.errors.push(format!("{}: {}", name_of(was), thai_error(&e))),
+                    }
                 }
                 p.done += 1;
             }
@@ -775,7 +802,10 @@ fn copy_or_move(from: &[PathBuf], to: &Path, moving: bool, clash: Clash, p: &mut
             copy_tree(f, &dest, &mut |step| tell(p, step, send), stop)
         };
         match r {
-            Ok(()) => p.made.push(dest),
+            Ok(()) => {
+                p.pairs.push((f.clone(), dest.clone(), None));
+                p.made.push(dest);
+            }
             Err(e) => p.errors.push(format!("{name}: {}", thai_error(&e))),
         }
     }

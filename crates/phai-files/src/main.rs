@@ -4,11 +4,16 @@
 //!
 //! `phai-files --picture OUT.png [FOLDER]` draws the window to a PNG (on Windows too);
 //! `--view details|l|xl|m|s|list|tiles|content`, `--choose NAME`, `--menu view|sort|new|more`,
-//! `--no-pane`, `--scale 2` (200 %).
+//! `--pane` (the details pane open), `--scale 2` (200 %).
 
 mod files;
 mod files_ui;
 mod fsys;
+mod options;
+mod options_ui;
+mod props;
+mod props_ui;
+mod settings;
 
 use std::path::PathBuf;
 
@@ -21,6 +26,16 @@ fn main() {
     let start = folder.unwrap_or_else(|| home.clone());
     if let Some(s) = after("--scale").and_then(|s| s.parse::<f32>().ok()) {
         phai_app::set_scale(s);
+    }
+    // คุณสมบัติ and ตัวเลือก: windows of their own
+    if let Some(i) = args.iter().position(|a| a == "--properties") {
+        let paths: Vec<PathBuf> = args[i + 1..].iter().take_while(|a| !a.starts_with("--")).map(PathBuf::from).collect();
+        let mut p = props::Props::open(paths);
+        return window_or_picture(&mut p, "คุณสมบัติ", after("--picture"));
+    }
+    if args.iter().any(|a| a == "--options") {
+        let mut o = options::Options::open(home);
+        return window_or_picture(&mut o, "ตัวเลือก", after("--picture"));
     }
     let mut f = files::Files::open(home, start);
     if let Some(out) = after("--picture") {
@@ -38,7 +53,7 @@ fn main() {
             };
             f.menu(id);
         }
-        if args.iter().any(|a| a == "--no-pane") {
+        if args.iter().any(|a| a == "--pane") {
             f.menu("pane");
         }
         if let Some(name) = after("--choose") {
@@ -74,6 +89,28 @@ fn main() {
     }
     #[cfg(any(unix, windows))]
     if let Err(e) = phai_app::run("ไฟล์", "phai-files", &mut f) {
+        eprintln!("phai-files: {e}");
+        std::process::exit(1);
+    }
+}
+
+/// A small window of its own (คุณสมบัติ, ตัวเลือก), or its picture.
+fn window_or_picture(p: &mut dyn phai_app::Program, title: &str, picture: Option<String>) {
+    if let Some(out) = picture {
+        let until = std::time::Instant::now() + std::time::Duration::from_millis(800);
+        while std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            p.tick();
+        }
+        let c = phai_app::picture_scaled(p, None);
+        if let Err(e) = phai_app::save_png(&c, std::path::Path::new(&out)) {
+            eprintln!("phai-files: {out}: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    #[cfg(any(unix, windows))]
+    if let Err(e) = phai_app::run(title, "phai-files", p) {
         eprintln!("phai-files: {e}");
         std::process::exit(1);
     }

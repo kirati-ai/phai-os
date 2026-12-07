@@ -117,7 +117,6 @@ pub fn menu_view_for(english: bool) -> Vec<phai_surface::MenuItem> {
         MenuItem::line(),
         MenuItem::new("pane", "บานรายละเอียด").icon("pane").keys(""),
         MenuItem::line(),
-        MenuItem::new("show_ext", "แสดงนามสกุลไฟล์").icon("").keys(""),
         MenuItem::new("show_hidden", "แสดงไฟล์ที่ซ่อน").icon("").keys("Ctrl+H"),
     ]
 }
@@ -152,6 +151,10 @@ pub fn menu_more_for(english: bool) -> Vec<phai_surface::MenuItem> {
     use phai_surface::MenuItem;
     let _ = english;
     vec![
+        MenuItem::new("undo", "เลิกทำ").icon("back").keys("Ctrl+Z"),
+        MenuItem::line(),
+        MenuItem::new("pin", "ปักหมุดไว้ด้านข้าง").icon("pin").keys(""),
+        MenuItem::line(),
         MenuItem::new("select_all", "เลือกทั้งหมด").icon("").keys("Ctrl+A"),
         MenuItem::new("select_none", "ไม่เลือก").icon("").keys(""),
         MenuItem::new("invert", "กลับการเลือก").icon("").keys(""),
@@ -159,7 +162,8 @@ pub fn menu_more_for(english: bool) -> Vec<phai_surface::MenuItem> {
         MenuItem::new("terminal", "เปิดในเทอร์มินัล").icon("terminal").keys(""),
         MenuItem::new("empty_trash", "ล้างถังขยะ").icon("delete").keys(""),
         MenuItem::line(),
-        MenuItem::new("props", "คุณสมบัติ").icon("settings").keys(""),
+        MenuItem::new("props", "คุณสมบัติ").icon("edit").keys(""),
+        MenuItem::new("options", "ตัวเลือก").icon("settings").keys(""),
     ]
 }
 

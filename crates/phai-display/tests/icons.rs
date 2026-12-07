@@ -31,6 +31,13 @@ fn every_file_in_assets_is_a_phai_icon() {
         let text = std::fs::read_to_string(root.join("apps").join(format!("{f}.svg"))).unwrap();
         read(&text, Kind::Mark).unwrap_or_else(|p| panic!("apps/{f}.svg: {p:?}"));
     }
+    // files' kinds and the side's places (phai-files): every one in assets/files read and drawn
+    for f in std::fs::read_dir(root.join("files")).unwrap().flatten() {
+        let n = f.file_name().to_string_lossy().into_owned();
+        let text = std::fs::read_to_string(f.path()).unwrap();
+        read(&text, Kind::Mark).unwrap_or_else(|p| panic!("files/{n}: {p:?}"));
+        assert!(phai_display::app_icon(n.trim_end_matches(".svg"), 48).is_some(), "files/{n} is in phai-display's table");
+    }
     for f in ["bamboo.svg", "bamboo-16.svg", "favicon.svg"] {
         let text = std::fs::read_to_string(root.join("mark").join(f)).unwrap();
         read(&text, Kind::Mark).unwrap_or_else(|p| panic!("mark/{f}: {p:?}"));
