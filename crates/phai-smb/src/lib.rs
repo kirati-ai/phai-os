@@ -18,6 +18,7 @@ pub mod der;
 pub mod negotiate;
 pub mod conn;
 pub mod ntlm;
+pub mod share;
 pub mod sign;
 pub mod wire;
 
