@@ -313,7 +313,7 @@ fn list_key(prog: &mut dyn Program, area: Rect, id: &str, k: Key) -> bool {
             }
             let Some(l) = prog.live().lists.get(id) else { return false };
             let Some(i) = phai_surface::list::find(l, &typed) else { return true };
-            let r = form.rect(area, id).unwrap_or(area);
+            let r = form.rect_live(area, prog.live(), id).unwrap_or(area);
             let l = prog.live_mut().lists.get_mut(id).expect("the list");
             l.click(i, false, false);
             phai_surface::list::keep_chosen_in_view(r, l);
@@ -457,7 +457,7 @@ pub fn moved(prog: &mut dyn Program, area: Rect, x: i32, y: i32) -> bool {
     }
     if let Some(id) = DRAGGING.with(|d| d.borrow().clone()) {
         let form = *prog.form();
-        if let (Some(r), Some(doc)) = (form.rect(area, &id), prog.live().docs.get(&id)) {
+        if let (Some(r), Some(doc)) = (form.rect_live(area, prog.live(), &id), prog.live().docs.get(&id)) {
             let at = doc.nearest(r, x, y);
             prog.doc(&id, at, true);
             dirty = true;
@@ -834,7 +834,7 @@ pub fn press(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, x: i32, y:
                     }
                 }
                 Some(H::Edge(k)) => {
-                    let w = form.rect(area, c.id).map(|r| phai_surface::list::column_rects(r, &prog.live().lists[c.id])[k].w).unwrap_or(100);
+                    let w = form.rect_live(area, prog.live(), c.id).map(|r| phai_surface::list::column_rects(r, &prog.live().lists[c.id])[k].w).unwrap_or(100);
                     LIST_DRAG.with(|d| *d.borrow_mut() = Some(ListDrag::Column { id: c.id.to_string(), k, x, w }));
                 }
                 Some(hit) => prog.list_part(c.id, hit),
