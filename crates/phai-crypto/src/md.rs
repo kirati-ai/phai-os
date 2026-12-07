@@ -1,0 +1,165 @@
+//! MD4 (RFC 1320) and MD5 (RFC 1321), and HMAC-MD5 (RFC 2104): old hashes, broken for
+//! signatures, kept only because NTLM (MS-NLMP) is built on them and Windows' file sharing
+//! (SMB, phai-smb) still signs in with NTLM. Never use them for anything new.
+
+/// The four 32-bit words of state and the message cut into 64-byte blocks, as both hashes do.
+fn run(data: &[u8], mut state: [u32; 4], block: fn(&mut [u32; 4], &[u32; 16])) -> [u8; 16] {
+    let bits = (data.len() as u64).wrapping_mul(8);
+    let mut tail = data[data.len() / 64 * 64..].to_vec();
+    tail.push(0x80);
+    while tail.len() % 64 != 56 {
+        tail.push(0);
+    }
+    tail.extend_from_slice(&bits.to_le_bytes());
+    let whole = &data[..data.len() / 64 * 64];
+    for chunk in whole.chunks_exact(64).chain(tail.chunks_exact(64)) {
+        let x: [u32; 16] = core::array::from_fn(|i| u32::from_le_bytes([chunk[4 * i], chunk[4 * i + 1], chunk[4 * i + 2], chunk[4 * i + 3]]));
+        block(&mut state, &x);
+    }
+    let mut out = [0u8; 16];
+    for (i, w) in state.iter().enumerate() {
+        out[4 * i..4 * i + 4].copy_from_slice(&w.to_le_bytes());
+    }
+    out
+}
+
+const START: [u32; 4] = [0x6745_2301, 0xefcd_ab89, 0x98ba_dcfe, 0x1032_5476];
+
+/// MD4 of `data` (RFC 1320 section 3).
+pub fn md4(data: &[u8]) -> [u8; 16] {
+    fn block(s: &mut [u32; 4], x: &[u32; 16]) {
+        let [mut a, mut b, mut c, mut d] = *s;
+        let f = |x: u32, y: u32, z: u32| (x & y) | (!x & z);
+        let g = |x: u32, y: u32, z: u32| (x & y) | (x & z) | (y & z);
+        let h = |x: u32, y: u32, z: u32| x ^ y ^ z;
+        // round 1
+        for i in 0..4 {
+            let k = 4 * i;
+            a = a.wrapping_add(f(b, c, d)).wrapping_add(x[k]).rotate_left(3);
+            d = d.wrapping_add(f(a, b, c)).wrapping_add(x[k + 1]).rotate_left(7);
+            c = c.wrapping_add(f(d, a, b)).wrapping_add(x[k + 2]).rotate_left(11);
+            b = b.wrapping_add(f(c, d, a)).wrapping_add(x[k + 3]).rotate_left(19);
+        }
+        // round 2
+        for k in 0..4 {
+            let r = 0x5a82_7999u32;
+            a = a.wrapping_add(g(b, c, d)).wrapping_add(x[k]).wrapping_add(r).rotate_left(3);
+            d = d.wrapping_add(g(a, b, c)).wrapping_add(x[k + 4]).wrapping_add(r).rotate_left(5);
+            c = c.wrapping_add(g(d, a, b)).wrapping_add(x[k + 8]).wrapping_add(r).rotate_left(9);
+            b = b.wrapping_add(g(c, d, a)).wrapping_add(x[k + 12]).wrapping_add(r).rotate_left(13);
+        }
+        // round 3
+        for k in [0usize, 2, 1, 3] {
+            let r = 0x6ed9_eba1u32;
+            a = a.wrapping_add(h(b, c, d)).wrapping_add(x[k]).wrapping_add(r).rotate_left(3);
+            d = d.wrapping_add(h(a, b, c)).wrapping_add(x[k + 8]).wrapping_add(r).rotate_left(9);
+            c = c.wrapping_add(h(d, a, b)).wrapping_add(x[k + 4]).wrapping_add(r).rotate_left(11);
+            b = b.wrapping_add(h(c, d, a)).wrapping_add(x[k + 12]).wrapping_add(r).rotate_left(15);
+        }
+        s[0] = s[0].wrapping_add(a);
+        s[1] = s[1].wrapping_add(b);
+        s[2] = s[2].wrapping_add(c);
+        s[3] = s[3].wrapping_add(d);
+    }
+    run(data, START, block)
+}
+
+/// MD5's table T[i] = floor(2^32 * |sin(i + 1)|) (RFC 1321 section 3.4), made from its
+/// definition, not typed in.
+fn md5_t() -> &'static [u32; 64] {
+    static T: std::sync::OnceLock<[u32; 64]> = std::sync::OnceLock::new();
+    T.get_or_init(|| core::array::from_fn(|i| ((i as f64 + 1.0).sin().abs() * 4_294_967_296.0) as u32))
+}
+
+/// MD5 of `data` (RFC 1321 section 3).
+pub fn md5(data: &[u8]) -> [u8; 16] {
+    fn block(s: &mut [u32; 4], x: &[u32; 16]) {
+        const SHIFT: [[u32; 4]; 4] = [[7, 12, 17, 22], [5, 9, 14, 20], [4, 11, 16, 23], [6, 10, 15, 21]];
+        let t = md5_t();
+        let [mut a, mut b, mut c, mut d] = *s;
+        for i in 0..64 {
+            let (f, k) = match i / 16 {
+                0 => ((b & c) | (!b & d), i),
+                1 => ((b & d) | (c & !d), (5 * i + 1) % 16),
+                2 => (b ^ c ^ d, (3 * i + 5) % 16),
+                _ => (c ^ (b | !d), (7 * i) % 16),
+            };
+            let n = b.wrapping_add(a.wrapping_add(f).wrapping_add(t[i]).wrapping_add(x[k]).rotate_left(SHIFT[i / 16][i % 4]));
+            a = d;
+            d = c;
+            c = b;
+            b = n;
+        }
+        s[0] = s[0].wrapping_add(a);
+        s[1] = s[1].wrapping_add(b);
+        s[2] = s[2].wrapping_add(c);
+        s[3] = s[3].wrapping_add(d);
+    }
+    run(data, START, block)
+}
+
+/// HMAC-MD5 (RFC 2104): NTLMv2's whole key and proof scheme (MS-NLMP 3.3.2).
+pub fn hmac_md5(key: &[u8], data: &[u8]) -> [u8; 16] {
+    let mut k = [0u8; 64];
+    if key.len() > 64 {
+        k[..16].copy_from_slice(&md5(key));
+    } else {
+        k[..key.len()].copy_from_slice(key);
+    }
+    let mut inner: Vec<u8> = k.iter().map(|b| b ^ 0x36).collect();
+    inner.extend_from_slice(data);
+    let mut outer: Vec<u8> = k.iter().map(|b| b ^ 0x5c).collect();
+    outer.extend_from_slice(&md5(&inner));
+    md5(&outer)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hex;
+
+    #[test]
+    fn md4_by_rfc_1320_a5() {
+        let cases = [
+            ("", "31d6cfe0d16ae931b73c59d7e0c089c0"),
+            ("a", "bde52cb31de33e46245e05fbdbd6fb24"),
+            ("abc", "a448017aaf21d8525fc10ae87aa6729d"),
+            ("message digest", "d9130a8164549fe818874806e1c7014b"),
+            ("abcdefghijklmnopqrstuvwxyz", "d79e1c308aa5bbcdeea8ed63df412da9"),
+            ("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789", "043f8582f241db351ce627e153e7f0e4"),
+            ("12345678901234567890123456789012345678901234567890123456789012345678901234567890", "e33b4ddc9c38f2199c3e7b164fcc0536"),
+        ];
+        for (m, want) in cases {
+            assert_eq!(hex(&md4(m.as_bytes())), want, "{m:?}");
+        }
+    }
+
+    #[test]
+    fn md5_by_rfc_1321_a5() {
+        let cases = [
+            ("", "d41d8cd98f00b204e9800998ecf8427e"),
+            ("a", "0cc175b9c0f1b6a831c399e269772661"),
+            ("abc", "900150983cd24fb0d6963f7d28e17f72"),
+            ("message digest", "f96b697d7cb7938d525a2f31aaf161d0"),
+            ("abcdefghijklmnopqrstuvwxyz", "c3fcd3d76192e4007dfb496cca67e13b"),
+            ("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789", "d174ab98d277d9f5a5611c2c9f419d9f"),
+            ("12345678901234567890123456789012345678901234567890123456789012345678901234567890", "57edf4a22be3c955ac49da2e2107b67a"),
+        ];
+        for (m, want) in cases {
+            assert_eq!(hex(&md5(m.as_bytes())), want, "{m:?}");
+        }
+        // lengths around the padding's edges (55, 56, 63, 64, 65 bytes), against Python's hashlib
+        for (n, want) in [(55, "ef1772b6dff9a122358552954ad0df65"), (56, "3b0c8ac703f828b04c6c197006d17218"), (63, "b06521f39153d618550606be297466d5"), (64, "014842d480b571495a4a0363793f7367"), (65, "c743a45e0d2e6a95cb859adae0248435")] {
+            assert_eq!(hex(&md5(&vec![b'a'; n])), want, "{n} bytes");
+        }
+    }
+
+    #[test]
+    fn hmac_md5_by_rfc_2202() {
+        assert_eq!(hex(&hmac_md5(&[0x0b; 16], b"Hi There")), "9294727a3638bb1c13f48ef8158bfc9d");
+        assert_eq!(hex(&hmac_md5(b"Jefe", b"what do ya want for nothing?")), "750c783e6ab0b503eaa86e310a5db738");
+        assert_eq!(hex(&hmac_md5(&[0xaa; 16], &[0xdd; 50])), "56be34521d144c88dbb8c733f0e8b3f6");
+        // a key longer than the block: hashed first
+        assert_eq!(hex(&hmac_md5(&[0xaa; 80], b"Test Using Larger Than Block-Size Key - Hash Key First")), "6b1ab7fe4bd7bf8f0b62e6ce61b9d0cd");
+    }
+}

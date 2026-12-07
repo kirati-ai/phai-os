@@ -1,0 +1,11 @@
+[package]
+name = "phai-smb"
+description = "Phai's file sharing for Windows, macOS and Linux: SMB 2 and 3 from Microsoft's open specifications ([MS-SMB2], [MS-NLMP], [MS-SPNG], [MS-FSCC]), on phai-crypto (docs/smb.md)"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+phai-crypto = { path = "../phai-crypto" }
