@@ -1,0 +1,10 @@
+[package]
+name = "phai-box"
+description = "A wall around a process that runs what it does not trust (docs/blueprint.md 2.9): Landlock, seccomp-bpf, namespaces; for สะพานไผ่'s boxes, Phai Browser's site processes and Studio's browser control"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]

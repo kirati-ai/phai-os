@@ -7,23 +7,9 @@
 //! and all it starts. This file is the list, as plain data, so it is tested anywhere; `main.rs`
 //! hands it to the kernel.
 
-/// What may be done beneath a path.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Access {
-    /// Read files and list folders.
-    Read,
-    /// Read, and run programs and libraries.
-    ReadRun,
-    /// Everything: read, write, make, remove, rename, run.
-    All,
-}
-
-/// One rule: a path and what may be done beneath it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Rule {
-    pub path: String,
-    pub access: Access,
-}
+// The rules' types and how the kernel reads them live in phai-box (lifted there for every Phai
+// program that walls something in); this file keeps what a Windows program's box needs.
+pub use phai_box::rules::{allowed, Access, Rule};
 
 /// The system's folders a Windows program needs and may read (Wine, its libraries, fonts, the
 /// settings in /etc), and run programs from.
@@ -98,19 +84,4 @@ pub fn rules(home: &str, boxdir: &str, user_dirs: &[String], runtime: Option<&st
     // point, not through the box, so the box's rule does not reach it; its own rule does
     add(format!("{boxdir}/tmp"), Access::All);
     r
-}
-
-/// Whether `path` lies beneath (or is) one of the rules' paths, and with what: the strongest
-/// access of those that hold it. What the kernel will decide, said in plain code for the tests.
-pub fn allowed(rules: &[Rule], path: &str) -> Option<Access> {
-    let rank = |a: Access| match a {
-        Access::Read => 0,
-        Access::ReadRun => 1,
-        Access::All => 2,
-    };
-    rules
-        .iter()
-        .filter(|r| path == r.path || path.strip_prefix(r.path.as_str()).is_some_and(|rest| rest.starts_with('/')))
-        .map(|r| r.access)
-        .max_by_key(|a| rank(*a))
 }

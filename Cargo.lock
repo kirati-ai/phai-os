@@ -603,6 +603,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "phai-box"
+version = "0.1.0"
+
+[[package]]
 name = "phai-calc"
 version = "0.1.0"
 dependencies = [
@@ -948,6 +952,7 @@ name = "phai-win"
 version = "0.1.0"
 dependencies = [
  "phai-app",
+ "phai-box",
  "phai-icon",
  "phai-image",
  "phai-surface",
