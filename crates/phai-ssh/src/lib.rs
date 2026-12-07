@@ -9,10 +9,13 @@
 //!   PasswordAuthentication are honoured).
 //! - [`server`] (Linux): one connection: key exchange, authentication, sessions (RFC 4254).
 //! - [`sftp`] (Linux): SFTP v3, which scp uses.
+//! - [`client`] (every system): the client side, a way through a server to a host and port
+//!   (direct-tcpip), for Phai's programs that reach a database over SSH.
 //!
 //! Every cipher and signature is phai-crypto's, Phai's own from the specifications.
 
 pub mod auth;
+pub mod client;
 pub mod keys;
 #[cfg(target_os = "linux")]
 pub mod server;
