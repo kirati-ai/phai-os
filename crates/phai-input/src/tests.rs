@@ -131,3 +131,21 @@ fn events_parse() {
     }
     let _ = b;
 }
+
+/// A PIN typed with any layout: the number row's keys by place, Thai digits as digits.
+#[test]
+fn digits_from_any_layout() {
+    let typed = |s: &str| s.chars().map(|c| digit_of(c).unwrap_or('x')).collect::<String>();
+    assert_eq!(typed("1234567890"), "1234567890");
+    assert_eq!(typed("ๅ/-ภถุึคตจ"), "1234567890", "Kedmanee's number row");
+    assert_eq!(typed("=๒๓๔๕ู๗๘๙๐"), "1234567890", "Pattachote's");
+    assert_eq!(typed("๑๒๓๔๕๖๗๘๙๐"), "1234567890");
+    assert_eq!(typed("aกข_ "), "xxxxx");
+    // every key of the row, read back from the layout itself
+    for l in [&KEDMANEE, &PATTACHOTE, &US] {
+        // evdev's KEY_1 (2) to KEY_0 (11)
+        for (k, code) in (2u16..=11).enumerate() {
+            assert_eq!(digit_of(l.char(code, false).unwrap()), char::from_digit((k as u32 + 1) % 10, 10), "{} key {}", l.name, k + 1);
+        }
+    }
+}

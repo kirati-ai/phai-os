@@ -32,6 +32,7 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Button, id: "p_time", text: "เวลาและภาษา", bounds: [10, 348, 220, 38], anchor: 3, class: "nav tile tile-pink", image: "clock", font_size: 0, bold: false, on_click: "page_time" },
         Control { kind: Kind::Button, id: "p_windows", text: "โปรแกรม Windows", bounds: [10, 392, 220, 38], anchor: 3, class: "nav tile tile-teal", image: "office", font_size: 0, bold: false, on_click: "page_windows" },
         Control { kind: Kind::Button, id: "p_update", text: "อัปเดต", bounds: [10, 436, 220, 38], anchor: 3, class: "nav tile tile-indigo", image: "update", font_size: 0, bold: false, on_click: "page_update" },
+        Control { kind: Kind::Button, id: "p_office", text: "ออฟฟิศ", bounds: [10, 480, 220, 38], anchor: 3, class: "nav tile tile-green", image: "share", font_size: 0, bold: false, on_click: "page_office" },
         Control { kind: Kind::Panel, id: "divider", text: "", bounds: [240, 10, 1, 620], anchor: 11, class: "line", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Edit, id: "search", text: "ค้นหาการตั้งค่า", bounds: [260, 14, 480, 36], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "title", text: "หน้าแรก", bounds: [260, 62, 700, 40], anchor: 7, class: "heading", image: "", font_size: 0, bold: false, on_click: "" },
@@ -122,6 +123,17 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Label, id: "sec_look", text: "หน้าต่าง", bounds: [262, 112, 300, 22], anchor: 3, class: "section", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Picture, id: "t_look", text: "", bounds: [274, 152, 22, 22], anchor: 3, class: "tile tile-violet", image: "window", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Combo, id: "win_anim", text: "ค่อยๆ จาง\nไหลเข้า dock", bounds: [666, 146, 300, 34], anchor: 3, class: "segmented", image: "", font_size: 0, bold: false, on_click: "windows_anim" },
+        Control { kind: Kind::Panel, id: "g_off", text: "", bounds: [260, 112, 720, 76], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Picture, id: "t_o0", text: "", bounds: [274, 120, 22, 22], anchor: 3, class: "tile tile-green", image: "share", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Picture, id: "t_o1", text: "", bounds: [274, 158, 22, 22], anchor: 3, class: "tile tile-blue", image: "network", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "sec_find", text: "เซิร์ฟเวอร์ในเครือข่ายนี้", bounds: [262, 208, 300, 22], anchor: 3, class: "section", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Button, id: "office_find", text: "ค้นหาใหม่", bounds: [780, 200, 140, 34], anchor: 6, class: "flat", image: "search", font_size: 0, bold: false, on_click: "office_find" },
+        Control { kind: Kind::List, id: "servers", text: "ยังไม่พบเซิร์ฟเวอร์ในเครือข่ายนี้", bounds: [260, 240, 720, 246], anchor: 15, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Edit, id: "office_addr", text: "หรือพิมพ์ที่อยู่เซิร์ฟเวอร์", bounds: [260, 500, 300, 38], anchor: 9, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Edit, id: "office_pin", text: "PIN 6 หลัก", bounds: [568, 500, 160, 38], anchor: 9, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Button, id: "office_join", text: "เข้าร่วม", bounds: [736, 500, 140, 38], anchor: 9, class: "primary", image: "forward", font_size: 0, bold: false, on_click: "office_join" },
+        Control { kind: Kind::Button, id: "office_leave", text: "ออกจากออฟฟิศ", bounds: [260, 208, 200, 38], anchor: 3, class: "", image: "close", font_size: 0, bold: false, on_click: "office_leave" },
+        Control { kind: Kind::Label, id: "office_note", text: "", bounds: [260, 552, 720, 28], anchor: 13, class: "", image: "", font_size: 0, bold: false, on_click: "" },
     ],
 };
 
@@ -167,6 +179,9 @@ pub trait ControlPanelEvents {
         let _ = sender;
     }
     fn page_update(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn page_office(&mut self, sender: &Control) {
         let _ = sender;
     }
     fn wifi_power(&mut self, sender: &Control) {
@@ -235,6 +250,15 @@ pub trait ControlPanelEvents {
     fn windows_anim(&mut self, sender: &Control) {
         let _ = sender;
     }
+    fn office_find(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn office_join(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn office_leave(&mut self, sender: &Control) {
+        let _ = sender;
+    }
 }
 
 /// Calls the method of the control clicked (from `FORM.hit`).
@@ -249,6 +273,7 @@ pub fn clicked<E: ControlPanelEvents + ?Sized>(events: &mut E, c: &Control) {
         "page_time" => events.page_time(c),
         "page_windows" => events.page_windows(c),
         "page_update" => events.page_update(c),
+        "page_office" => events.page_office(c),
         "wifi_power" => events.wifi_power(c),
         "wifi_scan" => events.wifi_scan(c),
         "wifi_join" => events.wifi_join(c),
@@ -271,6 +296,9 @@ pub fn clicked<E: ControlPanelEvents + ?Sized>(events: &mut E, c: &Control) {
         "logout" => events.logout(c),
         "layout_changed" => events.layout_changed(c),
         "windows_anim" => events.windows_anim(c),
+        "office_find" => events.office_find(c),
+        "office_join" => events.office_join(c),
+        "office_leave" => events.office_leave(c),
         _ => {}
     }
 }

@@ -89,6 +89,16 @@ image = "power"
 bounds = [10, 368, 200, 38]
 on_click = "page_power"
 
+# ออฟฟิศ (docs/link.md): the PIN a Phai Desktop joins with, and the machines that joined
+[[control]]
+kind = "button"
+id = "office"
+text = "ออฟฟิศ"
+class = "nav"
+image = "share"
+bounds = [10, 412, 200, 38]
+on_click = "page_office"
+
 [[control]]
 kind = "panel"
 id = "divider"
@@ -135,3 +145,20 @@ text = "ปิดเครื่อง"
 image = "power"
 bounds = [456, 140, 200, 42]
 on_click = "shutdown"
+
+[[control]]
+kind = "button"
+id = "pin_new"
+text = "เปิดรับเครื่องใหม่"
+class = "primary"
+image = "add"
+bounds = [236, 212, 200, 38]
+on_click = "pin_new"
+
+[[control]]
+kind = "button"
+id = "pin_cancel"
+text = "ปิดรับ"
+image = "close"
+bounds = [446, 212, 130, 38]
+on_click = "pin_cancel"

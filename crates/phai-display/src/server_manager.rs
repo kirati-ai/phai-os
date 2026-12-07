@@ -51,6 +51,18 @@ impl ServerManagerEvents for ServerManager {
         self.asked = Some(SrvCtl::Page(8));
     }
 
+    fn page_office(&mut self, _sender: &Control) {
+        self.asked = Some(SrvCtl::Page(9));
+    }
+
+    fn pin_new(&mut self, _sender: &Control) {
+        self.asked = Some(SrvCtl::PinNew);
+    }
+
+    fn pin_cancel(&mut self, _sender: &Control) {
+        self.asked = Some(SrvCtl::PinCancel);
+    }
+
     fn backup_now(&mut self, _sender: &Control) {
         self.asked = Some(SrvCtl::BackupNow);
     }
@@ -65,7 +77,7 @@ impl ServerManagerEvents for ServerManager {
 }
 
 /// The nav rows' ids, in the order of [`SERVER_PAGES`].
-pub const PAGES: [&str; 9] = ["overview", "perf", "services", "network", "name_time", "users", "backup", "update", "power"];
+pub const PAGES: [&str; 10] = ["overview", "perf", "services", "network", "name_time", "users", "backup", "update", "power", "office"];
 
 /// The form as the view shows it: its page checked and named, the buttons of other pages hidden.
 pub fn live(s: &ServerView) -> Live {
@@ -82,9 +94,18 @@ pub fn live(s: &ServerView) -> Live {
         l.hidden.insert("restart".into());
         l.hidden.insert("shutdown".into());
     }
+    // ออฟฟิศ: a new PIN while one is open ("PIN ใหม่"), closing only an open one
+    let pin_open = s.data.office.as_ref().is_some_and(|o| o.pin.is_some());
+    if page != 9 || s.data.office.is_none() {
+        l.hidden.extend(["pin_new", "pin_cancel"].map(String::from));
+    } else if !pin_open {
+        l.hidden.insert("pin_cancel".into());
+    } else {
+        l.set_text("pin_new", "PIN ใหม่");
+    }
     if !s.read {
         // nothing to back up or power yet: the page says it is still reading
-        l.hidden.extend(["backup_now", "restart", "shutdown"].map(String::from));
+        l.hidden.extend(["backup_now", "restart", "shutdown", "pin_new", "pin_cancel"].map(String::from));
     }
     l
 }
@@ -120,5 +141,46 @@ mod tests {
         assert_eq!(click(r, &s, restart.x + 5, restart.y + 5), Some(SrvCtl::Restart));
         assert!(live(&s).checked.contains("power"));
         assert_eq!(live(&s).text.get("title").map(String::as_str), Some("พลังงาน"));
+    }
+
+    /// ออฟฟิศ: เปิดรับเครื่องใหม่ alone while no PIN is open, PIN ใหม่ and ปิดรับ while one is;
+    /// none of them where phai-link does not run, nor on another page; a row's เอาออก and the
+    /// pages of machines where the page draws them.
+    #[test]
+    fn the_office_page() {
+        use crate::server::Office;
+        use crate::shell::{server_controls, OFFICE_ROWS};
+        let r = Rect::new(100, 50, 860, 540);
+        let machines: Vec<(String, u64)> = (0..7).map(|i| (format!("desk-{i}"), 1_796_000_000)).collect();
+        let mut s = ServerView { read: true, page: 9, ..ServerView::default() };
+        s.data.office = Some(Office { server: "phai-office".into(), pin: None, machines: machines.clone() });
+        let l = live(&s);
+        assert!(!l.hidden.contains("pin_new") && l.hidden.contains("pin_cancel"));
+        let b = FORM.rect(r, "pin_new").unwrap();
+        assert_eq!(click(r, &s, b.x + 5, b.y + 5), Some(SrvCtl::PinNew));
+        s.data.office.as_mut().unwrap().pin = Some(("123456".into(), 600, 0));
+        let l = live(&s);
+        assert!(!l.hidden.contains("pin_cancel"));
+        assert_eq!(l.text.get("pin_new").map(String::as_str), Some("PIN ใหม่"));
+        let b = FORM.rect(r, "pin_cancel").unwrap();
+        assert_eq!(click(r, &s, b.x + 5, b.y + 5), Some(SrvCtl::PinCancel));
+        // a page of machines, then the next; the last page has the rest and no "next"
+        let shell_r = crate::canvas::Rect::new(100, 50, 860, 540);
+        let c = server_controls(shell_r, &s);
+        assert_eq!(c.iter().filter(|(_, k)| matches!(k, SrvCtl::Remove(_))).count(), OFFICE_ROWS);
+        assert!(c.iter().any(|(_, k)| *k == SrvCtl::Machines(true)) && !c.iter().any(|(_, k)| *k == SrvCtl::Machines(false)));
+        s.office_from = OFFICE_ROWS;
+        let c = server_controls(shell_r, &s);
+        assert_eq!(c.iter().filter_map(|(_, k)| if let SrvCtl::Remove(i) = k { Some(*i) } else { None }).collect::<Vec<_>>(), (OFFICE_ROWS..7).collect::<Vec<_>>());
+        assert!(!c.iter().any(|(_, k)| *k == SrvCtl::Machines(true)) && c.iter().any(|(_, k)| *k == SrvCtl::Machines(false)));
+        // the controls stay inside the window
+        assert!(c.iter().all(|(b, _)| b.bottom() <= shell_r.bottom() - 24), "above the note line");
+        // no phai-link here; another page
+        s.data.office = None;
+        assert!(live(&s).hidden.contains("pin_new"));
+        assert!(server_controls(shell_r, &s).is_empty());
+        s.data.office = Some(Office::default());
+        s.page = 0;
+        assert!(live(&s).hidden.contains("pin_new") && live(&s).hidden.contains("pin_cancel"));
     }
 }

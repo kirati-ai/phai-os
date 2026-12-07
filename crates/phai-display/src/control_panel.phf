@@ -160,6 +160,15 @@ bounds = [10, 436, 220, 38]
 on_click = "page_update"
 
 [[control]]
+kind = "button"
+id = "p_office"
+text = "ออฟฟิศ"
+class = "nav tile tile-green"
+image = "share"
+bounds = [10, 480, 220, 38]
+on_click = "page_office"
+
+[[control]]
 kind = "panel"
 id = "divider"
 class = "line"
@@ -817,3 +826,89 @@ items = ["ค่อยๆ จาง", "ไหลเข้า dock"]
 on_change = "windows_anim"
 class = "segmented"
 bounds = [666, 146, 300, 34]
+
+# ออฟฟิศ (docs/link.md): this machine joins the office of a Phai Server with the PIN shown in its
+# จัดการเซิร์ฟเวอร์ > ออฟฟิศ, or leaves it. line0-1 say which office it is in; the Servers found on
+# the network below, an address for one not found, the PIN, and what is being done now.
+[[control]]
+kind = "panel"
+id = "g_off"
+class = "group"
+bounds = [260, 112, 720, 76]
+
+[[control]]
+kind = "picture"
+id = "t_o0"
+image = "share"
+class = "tile tile-green"
+bounds = [274, 120, 22, 22]
+
+[[control]]
+kind = "picture"
+id = "t_o1"
+image = "network"
+class = "tile tile-blue"
+bounds = [274, 158, 22, 22]
+
+[[control]]
+kind = "label"
+id = "sec_find"
+text = "เซิร์ฟเวอร์ในเครือข่ายนี้"
+class = "section"
+bounds = [262, 208, 300, 22]
+
+[[control]]
+kind = "button"
+id = "office_find"
+text = "ค้นหาใหม่"
+image = "search"
+bounds = [780, 200, 140, 34]
+anchor = "right top"
+on_click = "office_find"
+class = "flat"
+
+[[control]]
+kind = "list"
+id = "servers"
+text = "ยังไม่พบเซิร์ฟเวอร์ในเครือข่ายนี้"
+bounds = [260, 240, 720, 246]
+anchor = "all"
+
+[[control]]
+kind = "edit"
+id = "office_addr"
+text = "หรือพิมพ์ที่อยู่เซิร์ฟเวอร์"
+bounds = [260, 500, 300, 38]
+anchor = "left bottom"
+
+[[control]]
+kind = "edit"
+id = "office_pin"
+text = "PIN 6 หลัก"
+bounds = [568, 500, 160, 38]
+anchor = "left bottom"
+
+[[control]]
+kind = "button"
+id = "office_join"
+text = "เข้าร่วม"
+class = "primary"
+image = "forward"
+bounds = [736, 500, 140, 38]
+anchor = "left bottom"
+on_click = "office_join"
+
+[[control]]
+kind = "button"
+id = "office_leave"
+text = "ออกจากออฟฟิศ"
+image = "close"
+bounds = [260, 208, 200, 38]
+on_click = "office_leave"
+
+[[control]]
+kind = "label"
+id = "office_note"
+text = ""
+bounds = [260, 552, 720, 28]
+anchor = "left bottom right"

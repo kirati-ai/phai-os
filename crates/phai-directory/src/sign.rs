@@ -237,6 +237,11 @@ pub fn lock(passwd: &str, shadow: &str, login: &str) -> String {
         .collect()
 }
 
+/// The office's people remembered in `passwd` (a machine leaving its office locks them all).
+pub fn office_people(passwd: &str) -> Vec<String> {
+    passwd.lines().filter(|l| office_line(l)).map(|l| name_of(l).to_string()).filter(|n| !n.is_empty()).collect()
+}
+
 /// Whether `login` is an office person on this machine (their passwd line is in the office's ids).
 pub fn is_office(passwd: &str, login: &str) -> bool {
     passwd.lines().any(|l| office_line(l) && name_of(l) == login)

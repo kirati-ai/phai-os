@@ -198,6 +198,18 @@ impl Here {
                             Err(no) => no.to_json().into_bytes(),
                         }
                     }
+                    // the Desktop leaves the office: off the list, and this link ends
+                    Some(v) if v.get("do").and_then(Value::as_str) == Some("leave") => {
+                        let removed = self.office.machines.lock().unwrap().remove(&machine.name);
+                        if removed {
+                            if let Err(e) = self.save_machines() {
+                                eprintln!("phaid: {}/machines: {e}", self.dir.display());
+                            }
+                            eprintln!("phaid: phai-link: {} left the office, from {ip}", machine.name);
+                        }
+                        let _ = link.send(br#"{"ok":true}"#);
+                        break;
+                    }
                     Some(v) => crate::dir::link_request(&v, &machine.name).to_json().into_bytes(),
                     None => br#"{"ok":false,"why":"bad"}"#.to_vec(),
                 },
@@ -217,6 +229,10 @@ impl Here {
                 if crate::arg(req, "cancel").and_then(Value::as_bool) == Some(true) {
                     pins.cancel();
                     return Ok(Value::object([("pin", Value::Null)]));
+                }
+                // only looked at (จัดการเซิร์ฟเวอร์ shows it): none is made
+                if crate::arg(req, "look").and_then(Value::as_bool) == Some(true) && pins.shown(now).is_none() {
+                    return Ok(Value::object([("pin", Value::Null), ("server", Value::from(self.office.name.as_str())), ("port", Value::from(PORT as u64))]));
                 }
                 let shown = match pins.shown(now) {
                     Some(s) if crate::arg(req, "new").and_then(Value::as_bool) != Some(true) => s,
@@ -309,7 +325,7 @@ pub fn where_to(address: &str) -> String {
 
 /// The office's commands, with this machine's phai-link (started or not).
 pub fn command(req: &Request) -> Result<Value, Fault> {
-    if matches!(req.cmd.as_str(), "office-sign-in" | "office-password") {
+    if matches!(req.cmd.as_str(), "office-sign-in" | "office-password" | "office-leave" | "office-find") {
         return crate::desk::command(req);
     }
     if req.cmd == "office-join" {

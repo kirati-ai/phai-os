@@ -19,6 +19,29 @@ pub struct ServerData {
     /// The backup files, newest first.
     pub backups: Vec<String>,
     pub version: String,
+    /// ออฟฟิศ: None when phai-link does not run here.
+    pub office: Option<Office>,
+}
+
+/// What ออฟฟิศ shows: the office's name, the PIN open now (its digits, seconds left, wrong
+/// tries), the machines that joined (name, when, in Unix seconds), by name.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Office {
+    pub server: String,
+    pub pin: Option<(String, u64, u64)>,
+    pub machines: Vec<(String, u64)>,
+}
+
+/// ออฟฟิศ from phaid's answers to `office-pin` (looked at) and `office-machines`.
+pub fn office(pin: &phai_json::Value, machines: &phai_json::Value) -> Office {
+    let n = |v: &phai_json::Value, k: &str| v.get(k).and_then(|x| x.as_u64()).unwrap_or(0);
+    let mut m: Vec<(String, u64)> = machines.get("machines").and_then(|a| a.as_array()).unwrap_or(&[]).iter().filter_map(|v| Some((v.get("name")?.as_str()?.to_string(), n(v, "joined")))).collect();
+    m.sort();
+    Office {
+        server: pin.get("server").or_else(|| machines.get("server")).and_then(|s| s.as_str()).unwrap_or("").to_string(),
+        pin: pin.get("pin").and_then(|p| p.as_str()).map(|p| (p.to_string(), n(pin, "seconds"), n(pin, "wrong"))),
+        machines: m,
+    }
 }
 
 /// The services a Phai Server runs, by their OpenRC names, with the names people read.
@@ -136,6 +159,11 @@ pub fn gather() -> ServerData {
     b.sort();
     b.reverse();
     d.backups = b;
+    let look = phai_ipc::call_with("office-pin", vec![("look".into(), phai_json::Value::from(true))], None);
+    let machines = phai_ipc::call("office-machines");
+    if let (Ok(p), Ok(m)) = (look, machines) {
+        d.office = Some(office(&p, &m));
+    }
     d
 }
 
@@ -289,6 +317,19 @@ mod tests {
         assert_eq!(people(pw), vec![("rung".into(), "รุ่ง กิตติคุณ".into()), ("phai".into(), "phai".into())]);
         let ip = "1: lo    inet 127.0.0.1/8 scope host lo\\       valid_lft forever\n2: eth0    inet 10.0.2.15/24 brd 10.0.2.255 scope global eth0\\       valid_lft forever\n";
         assert_eq!(addresses(ip), vec![("eth0".into(), "10.0.2.15/24".into())]);
+    }
+
+    /// ออฟฟิศ from phaid's answers: the PIN open or none, the machines by name.
+    #[test]
+    fn the_office_from_phaid() {
+        let pin = phai_json::parse(r#"{"pin":"482915","seconds":540,"wrong":1,"server":"phai-office","port":7419}"#).unwrap();
+        let m = phai_json::parse(r#"{"server":"phai-office","key":"ab","machines":[{"name":"sales-1","key":"cd","joined":20},{"name":"acc-01","key":"ef","joined":10},{"key":"no name"}]}"#).unwrap();
+        let o = office(&pin, &m);
+        assert_eq!(o.server, "phai-office");
+        assert_eq!(o.pin, Some(("482915".into(), 540, 1)));
+        assert_eq!(o.machines, vec![("acc-01".into(), 10), ("sales-1".into(), 20)]);
+        let closed = phai_json::parse(r#"{"pin":null,"server":"phai-office","port":7419}"#).unwrap();
+        assert_eq!(office(&closed, &phai_json::parse("{}").unwrap()), Office { server: "phai-office".into(), pin: None, machines: vec![] });
     }
 
     /// The counters of proc(5), and what a second between two readings makes of them.

@@ -124,7 +124,14 @@ fn main() {
             users: vec![("รุ่ง กิตติคุณ".into(), "ชื่อเข้าระบบ rung".into()), ("กุญแจ SSH ของผู้ดูแล".into(), "1 กุญแจ".into())],
             backups: vec!["phai-office-20261203-020000-nightly.phai-backup".into(), "phai-office-20261202-020000-nightly.phai-backup".into()],
             version: "0.1.0".into(),
+            office: Some(phai_display::server::Office {
+                server: "phai-office".into(),
+                pin: Some(("482915".into(), 540, 1)),
+                machines: ["acc-01", "acc-02", "boss", "desk-1", "front", "sales-1", "sales-2"].iter().enumerate().map(|(i, n)| (n.to_string(), 1_796_000_000 + i as u64 * 86_400)).collect(),
+            }),
         },
+        office_from: 0,
+        confirm: Some("boss".into()),
     };
     {
         // a minute of made-up work for ประสิทธิภาพ
@@ -192,7 +199,7 @@ fn main() {
     // `control`: แผงควบคุม's System page; `control-open`: its text-size combo open (Studio's combo);
     // `control-wifi`: its network page with Wi-Fi networks, one chosen, a password typed
     let mut cp = phai_surface::Live::default();
-    if a.iter().any(|v| v == "control" || v == "control-open" || v == "control-wifi") {
+    if a.iter().any(|v| v == "control" || v == "control-open" || v == "control-wifi" || v == "control-office" || v == "control-office-in") {
         let form = &phai_display::control_panel_ui::FORM;
         let (ww, wh) = (form.size[0], form.size[1]);
         let mut v = phai_display::control_panel::View { page: 1, person: "ไผ่ทดสอบ".into(), size: (w as u16, h as u16), auto: true, modes: vec![(w as u16, h as u16), (1920, 1200), (1920, 1080), (1600, 900), (1280, 800), (1024, 768), (800, 600)], scale: (sc * 100.0).round() as u16, volume: Some((40, false)), rates: vec![90, 60], hz: 90, ..Default::default() };
@@ -230,6 +237,23 @@ fn main() {
             cp.lists.get_mut("wifi").unwrap().chosen = Some(1);
             cp.edits.entry("wifi_pass".into()).or_default().text = "ไผ่12345".into();
             cp.focus = Some("wifi_pass".into());
+        }
+        // `control-office`: ออฟฟิศ in no office, two Servers found, one chosen, a PIN typed;
+        // `control-office-in`: in one, with ออกจากออฟฟิศ
+        if a.iter().any(|v| v == "control-office" || v == "control-office-in") {
+            v.page = 9;
+            v.office_may = true;
+            if a.iter().any(|v| v == "control-office-in") {
+                v.office = Some("phai-office".into());
+                v.lines = vec!["เครื่องนี้อยู่ในออฟฟิศ phai-office".into(), "ชื่อในออฟฟิศ desk-1 · เซิร์ฟเวอร์ที่ 192.168.1.20".into()];
+            } else {
+                v.lines = vec!["เครื่องนี้ยังไม่ได้อยู่ในออฟฟิศใด".into(), "เมื่อเข้าร่วมแล้ว คนในออฟฟิศเข้าระบบเครื่องนี้ด้วยบัญชีของออฟฟิศได้".into()];
+                v.servers = vec![("192.168.1.20".into(), "phai-office".into(), "192.168.1.20 · Phai Server 0.1.0".into()), ("192.168.1.31".into(), "phai-branch".into(), "192.168.1.31 · Phai Server 0.1.0".into())];
+                v.office_note = "พบเซิร์ฟเวอร์ 2 เครื่อง เลือกเครื่องหนึ่ง แล้วใส่ PIN ที่ขึ้นใน จัดการเซิร์ฟเวอร์ > ออฟฟิศ".into();
+                phai_display::control_panel::refresh(&mut cp, &v);
+                cp.lists.get_mut("servers").unwrap().chosen = Some(0);
+                cp.edits.entry("office_pin".into()).or_default().text = "482915".into();
+            }
         }
         phai_display::control_panel::refresh(&mut cp, &v);
         // `max`: แผงควบคุม maximized, as every maximized window

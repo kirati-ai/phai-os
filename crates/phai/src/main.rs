@@ -46,6 +46,7 @@ Usage:
   phai join ADDRESS PIN [--name NAME]
                        join this Desktop to the office at ADDRESS (port 7419) with the PIN
                        its Server shows
+  phai leave           leave the office: the Server is told, its people locked here
   phai dir             the office's directory: people, groups, shares and their rights
   phai dir OP key=value ...
                        one change (docs/directory.md): add-person login= display=
@@ -121,6 +122,7 @@ fn main() -> ExitCode {
             Some(args) => office::call("office-join", args, thai, json),
             None => usage_error("phai join needs ADDRESS and PIN, and --name NAME if any"),
         },
+        ["leave"] => office::call("office-leave", vec![], thai, json),
         ["exe", file] => exe::run(file),
         ["wine-prepare"] => exe::prepare(None),
         ["wine-prepare", g] => exe::prepare(Some(g)),

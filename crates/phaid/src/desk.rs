@@ -267,12 +267,78 @@ pub fn password_at(desk: &Desk, login: &str, old: &str, new: &str, rng: Rng) -> 
     Ok(answer(true, vec![("login", Value::from(login))]))
 }
 
+/// `office-leave` (a Desktop): the Server is told (when it answers) to take this machine off its
+/// list; every office person remembered here is locked (their homes stay: their files are
+/// theirs); the office is forgotten. A Server that does not answer is not waited for: the
+/// machine leaves anyway, and the answer says the Server still lists it.
+pub fn leave_at(desk: &Desk, rng: Rng) -> Result<Value, Fault> {
+    let kept = read_kept(desk)?;
+    let told = match ask(desk, &kept, &Value::object([("do", Value::from("leave"))]), rng) {
+        Ok(v) => v.get("ok").and_then(Value::as_bool) == Some(true),
+        // already off its list
+        Err(Away::Removed) => true,
+        Err(Away::Gone(why)) => {
+            eprintln!("phaid: leaving the office of {}: the Server is away ({why})", kept.server_name);
+            false
+        }
+    };
+    let (passwd, shadow) = (read(desk, "passwd")?, read(desk, "shadow").unwrap_or_default());
+    let people = sign::office_people(&passwd);
+    let locked = people.iter().fold(shadow.clone(), |s, p| sign::lock(&passwd, &s, p));
+    if locked != shadow {
+        write(desk, "shadow", &locked, 0o640)?;
+    }
+    match std::fs::remove_file(desk.link.join("office")) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(fault(format!("{}/office: {e}", desk.link.display()))),
+    }
+    eprintln!("phaid: left the office of {} (the Server {}; {} office people locked here)", kept.server_name, if told { "was told" } else { "still lists this machine" }, people.len());
+    Ok(answer(true, vec![("server", Value::from(kept.server_name.as_str())), ("told", Value::from(told)), ("locked", Value::from(people.len() as u64))]))
+}
+
+/// The Phai Servers among what answered `_phai._tcp` (a Desktop answers too, and is left out),
+/// each once by its address, sorted by name: `{"name","address","version"}`.
+pub fn servers(found: &[phai_discover::Found]) -> Vec<Value> {
+    let mut out: Vec<(String, String, String)> = Vec::new();
+    for f in found {
+        let txt = |k: &str| f.txt.iter().find_map(|t| t.strip_prefix(k).and_then(|v| v.strip_prefix('='))).unwrap_or("");
+        if txt("edition") != "server" {
+            continue;
+        }
+        let Some(ip) = f.addr else { continue };
+        let name = f.host.trim_end_matches('.').trim_end_matches(".local").to_string();
+        let name = if name.is_empty() { f.instance.clone() } else { name };
+        if name.is_empty() || name.len() > 255 || out.iter().any(|(_, a, _)| *a == ip.to_string()) {
+            continue;
+        }
+        out.push((name, ip.to_string(), txt("version").chars().take(32).collect()));
+        // a network that answers with thousands is not listed past a page
+        if out.len() >= 256 {
+            break;
+        }
+    }
+    out.sort();
+    out.into_iter().map(|(n, a, v)| Value::object([("name", Value::from(n.as_str())), ("address", Value::from(a.as_str())), ("version", Value::from(v.as_str()))])).collect()
+}
+
+/// `office-find`: the Servers on this machine's networks, asked by mDNS for two seconds.
+pub fn find() -> Result<Value, Fault> {
+    #[cfg(unix)]
+    let found = phai_discover::net::browse("_phai._tcp", Duration::from_secs(2)).map_err(|e| fault(format!("mDNS: {e}")))?;
+    #[cfg(not(unix))]
+    let found: Vec<phai_discover::Found> = vec![];
+    Ok(Value::object([("servers", Value::Array(servers(&found)))]))
+}
+
 pub fn command(req: &Request) -> Result<Value, Fault> {
     let t = |n| crate::text_arg(req, n).unwrap_or_default();
     let desk = Desk::machine();
     match req.cmd.as_str() {
         "office-sign-in" => sign_in_at(&desk, t("login"), t("password"), crate::link::now() / 86400, crate::link::urandom),
         "office-password" => password_at(&desk, t("login"), t("old"), t("new"), crate::link::urandom),
+        "office-leave" => leave_at(&desk, crate::link::urandom),
+        "office-find" => find(),
         other => Err(Fault::new(Code::UnknownCommand, format!("no command {other:?}"))),
     }
 }
@@ -389,6 +455,95 @@ mod tests {
 
         crate::dir::set_test_place(None);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Leaving: the Server takes the machine off its list, the office people remembered here are
+    /// locked, the office is forgotten; a second leave is "not-joined". With the Server away the
+    /// machine leaves too, and says the Server still lists it.
+    #[test]
+    fn a_desktop_leaves_its_office() {
+        let root = std::env::temp_dir().join(format!("phaid-leave-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (sd, dd, etc, home) = (root.join("server"), root.join("desk"), root.join("etc"), root.join("home"));
+        for d in [&sd, &dd, &etc, &home] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(etc.join("passwd"), "root:x:0:0:root:/root:/bin/sh\nrung:x:1000:1000:รุ่ง:/home/rung:/bin/sh\n").unwrap();
+        std::fs::write(etc.join("group"), "root:x:0:root\nrung:x:1000:\n").unwrap();
+        std::fs::write(etc.join("shadow"), "root:*:0:0:::::\nrung:$6$a$b:20000:0:99999:7:::\n").unwrap();
+        let place = Place { file: sd.join("directory.json"), log: sd.join("directory.log"), etc: None };
+        let _one = crate::dir::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        crate::dir::forget();
+        crate::dir::command_at(&Request { id: 1, cmd: "dir-change".into(), args: vec![("change".into(), Value::from(r#"{"op":"add-person","login":"somchai","display":"สมชาย","password":"รหัสผ่านยาวๆ"}"#))] }, &place, 1000).unwrap();
+        let here = Arc::new(Here::open(&sd, "phai-server", rng).unwrap());
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap().to_string();
+        crate::dir::set_test_place(Some(Place { file: place.file.clone(), log: place.log.clone(), etc: None }));
+        let h2 = here.clone();
+        std::thread::spawn(move || {
+            for s in l.incoming().flatten() {
+                let h = h2.clone();
+                std::thread::spawn(move || h.talk(s));
+            }
+        });
+        let machines = |h: &Here| h.command(&Request { id: 1, cmd: "office-machines".into(), args: vec![] }, crate::link::now()).unwrap().get("machines").and_then(|m| m.as_array().map(|a| a.len())).unwrap();
+        let join = |name: &str| {
+            let pin = here.command(&Request { id: 1, cmd: "office-pin".into(), args: vec![("new".into(), Value::from(true))] }, crate::link::now()).unwrap();
+            crate::link::join(&dd, &addr, pin.get("pin").and_then(Value::as_str).unwrap(), Some(name), rng).unwrap();
+        };
+        join("desk-1");
+        let desk = Desk { link: dd.clone(), etc: etc.clone(), home: home.clone(), browse: false };
+        assert!(sign_in_at(&desk, "somchai", "รหัสผ่านยาวๆ", 20425, rng).unwrap().get("ok").and_then(Value::as_bool) == Some(true));
+        assert_eq!(machines(&here), 1);
+
+        let v = leave_at(&desk, rng).unwrap();
+        assert_eq!(v.get("told").and_then(Value::as_bool), Some(true), "{}", v.to_json());
+        assert_eq!(v.get("locked").and_then(Value::as_u64), Some(1));
+        assert_eq!(machines(&here), 0, "off the Server's list");
+        assert!(!dd.join("office").exists());
+        let shadow = std::fs::read_to_string(etc.join("shadow")).unwrap();
+        assert!(shadow.contains("somchai:!$") && shadow.contains("rung:$6$a$b:"), "office people locked, the machine's own not: {shadow}");
+        assert!(home.join("somchai").is_dir(), "their files stay");
+        assert!(leave_at(&desk, rng).unwrap_err().message.starts_with("not-joined"));
+        // not in an office: no office sign-in at all
+        assert!(sign_in_at(&desk, "somchai", "รหัสผ่านยาวๆ", 20425, rng).unwrap_err().message.starts_with("not-joined"));
+
+        // joined again, signed in again (the hash made anew, unlocked), then left with the Server away
+        join("desk-1");
+        assert!(sign_in_at(&desk, "somchai", "รหัสผ่านยาวๆ", 20425, rng).unwrap().get("ok").and_then(Value::as_bool) == Some(true));
+        assert!(!std::fs::read_to_string(etc.join("shadow")).unwrap().contains("somchai:!"));
+        let kept = Kept::parse(&std::fs::read_to_string(dd.join("office")).unwrap()).unwrap();
+        crate::link::write_atomic(&dd.join("office"), &Kept { address: Some("127.0.0.1:1".into()), ..kept }.to_text(), false).unwrap();
+        let v = leave_at(&desk, rng).unwrap();
+        assert_eq!(v.get("told").and_then(Value::as_bool), Some(false));
+        assert!(!dd.join("office").exists());
+        assert_eq!(machines(&here), 1, "the Server still lists it; its admin removes it");
+
+        crate::dir::set_test_place(None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// What mDNS found: only Servers, each address once, sorted; a Desktop and an answer with no
+    /// address are left out.
+    #[test]
+    fn servers_among_what_answered() {
+        use phai_discover::Found;
+        use std::net::Ipv4Addr;
+        let f = |inst: &str, host: &str, ip: Option<[u8; 4]>, edition: &str| Found { instance: inst.into(), host: host.into(), addr: ip.map(Ipv4Addr::from), port: 80, txt: vec!["path=/phai/".into(), "version=0.1.0".into(), format!("edition={edition}")] };
+        let found = vec![
+            f("Phai Server office", "office.local", Some([192, 168, 1, 2]), "server"),
+            f("Phai Desktop desk", "desk.local", Some([192, 168, 1, 9]), "desktop"),
+            f("Phai Server again", "office.local", Some([192, 168, 1, 2]), "server"),
+            f("Phai Server branch", "branch.local.", Some([10, 0, 0, 5]), "server"),
+            f("Phai Server lost", "lost.local", None, "server"),
+        ];
+        let s = servers(&found);
+        let names: Vec<(&str, &str)> = s.iter().map(|v| (v.get("name").and_then(Value::as_str).unwrap(), v.get("address").and_then(Value::as_str).unwrap())).collect();
+        assert_eq!(names, vec![("branch", "10.0.0.5"), ("office", "192.168.1.2")]);
+        assert_eq!(s[0].get("version").and_then(Value::as_str), Some("0.1.0"));
+        // thousands answering: one page
+        let many: Vec<Found> = (0..3000u32).map(|i| f("s", &format!("s{i}.local"), Some((0x0a000000 + i).to_be_bytes()), "server")).collect();
+        assert_eq!(servers(&many).len(), 256);
     }
 
     #[test]

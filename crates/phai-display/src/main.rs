@@ -95,6 +95,14 @@ mod desk {
         Lock,
     }
 
+    /// What แผงควบคุม > ออฟฟิศ asks phaid, on a thread of its own: look for Servers, join one
+    /// (its name as shown), leave the office (its name).
+    enum OfficeJob {
+        Find,
+        Join(String),
+        Leave(String),
+    }
+
     /// What the Wi-Fi thread is asked to do (iwd over D-Bus, phai-wifi); each ends by looking again.
     enum WifiJob {
         Look,
@@ -386,6 +394,12 @@ mod desk {
         wifi_rx: Option<std::sync::mpsc::Receiver<WifiAnswer>>,
         wifi_note: String,
         wifi_noted: Instant,
+        /// ออฟฟิศ (แผงควบคุม): the Servers found last (address, name, second line), the thread asking
+        /// phaid, what is being done or was just done, ออกจากออฟฟิศ pressed once (a second press leaves).
+        office_servers: Vec<(String, String, String)>,
+        office_rx: Option<std::sync::mpsc::Receiver<(OfficeJob, Result<phai_json::Value, String>)>>,
+        office_note: String,
+        office_sure: bool,
         wifi_asked: Instant,
         battery: Option<phai_sys::Battery>,
         /// การตั้งค่าด่วน (crate::quick): open; the machine's backlight, airplane mode and battery
@@ -785,6 +799,10 @@ mod desk {
             wifi_rx: None,
             wifi_note: String::new(),
             wifi_noted: Instant::now(),
+            office_servers: vec![],
+            office_rx: None,
+            office_note: String::new(),
+            office_sure: false,
             wifi_asked: Instant::now(),
             battery: phai_sys::read_battery(),
             quick_open: false,
@@ -958,6 +976,7 @@ mod desk {
             d.sync_windows();
             d.sound_answer();
             d.wifi_tick();
+            d.office_tick();
             d.bounce();
             d.animate();
             d.cursor_tick();
@@ -1390,12 +1409,53 @@ mod desk {
             }
         }
 
+        /// A question to phaid for จัดการเซิร์ฟเวอร์ on a thread (one at a time, as a backup is): `doing`
+        /// shown meanwhile, `said` makes the words of its answer; the page read again after.
+        fn server_job(&mut self, doing: &str, cmd: &'static str, args: Vec<(String, phai_json::Value)>, said: impl FnOnce(&phai_json::Value) -> String + Send + 'static) {
+            if self.backup_rx.is_some() {
+                self.server.note = "กำลังทำอยู่ รอสักครู่".into();
+                return;
+            }
+            self.server.note = doing.into();
+            let (tx, rx) = std::sync::mpsc::channel();
+            self.backup_rx = Some(rx);
+            std::thread::spawn(move || {
+                let _ = tx.send(match phai_ipc::call_with(cmd, args, Some(Duration::from_secs(20))) {
+                    Ok(v) => said(&v),
+                    Err(e) => format!("ทำไม่สำเร็จ: {e}"),
+                });
+            });
+        }
+
         fn server_click(&mut self, k: shell::SrvCtl) {
             use shell::SrvCtl;
             match k {
                 SrvCtl::Page(i) => {
                     self.server.page = i;
                     self.server.note.clear();
+                    self.server.confirm = None;
+                }
+                SrvCtl::PinNew => self.server_job("กำลังสร้าง PIN…", "office-pin", vec![("new".into(), phai_json::Value::from(true))], |_| "PIN ใหม่พร้อมแล้ว บอก PIN นี้กับคนที่เครื่องที่จะเข้าร่วม".into()),
+                SrvCtl::PinCancel => self.server_job("กำลังปิดรับเครื่องใหม่…", "office-pin", vec![("cancel".into(), phai_json::Value::from(true))], |_| "ปิดรับเครื่องใหม่แล้ว PIN เดิมใช้ไม่ได้อีก".into()),
+                SrvCtl::Remove(i) => {
+                    let Some(name) = self.server.data.office.as_ref().and_then(|o| o.machines.get(i)).map(|m| m.0.clone()) else { return };
+                    if self.server.confirm.as_deref() != Some(name.as_str()) {
+                        // pressed once: asked again, the button now says so
+                        self.server.note = format!("กด ยืนยันเอาออก เพื่อเอา {name} ออกจากออฟฟิศ เครื่องนั้นต้องเข้าร่วมใหม่ด้วย PIN");
+                        self.server.confirm = Some(name);
+                    } else {
+                        self.server.confirm = None;
+                        let said = name.clone();
+                        self.server_job(&format!("กำลังเอา {name} ออก…"), "office-remove", vec![("name".into(), phai_json::Value::from(name.as_str()))], move |v| {
+                            if v.get("removed").and_then(|x| x.as_bool()) == Some(true) { format!("เอา {said} ออกจากออฟฟิศแล้ว") } else { format!("{said} ไม่ได้อยู่ในออฟฟิศแล้ว") }
+                        });
+                    }
+                }
+                SrvCtl::Machines(next) => {
+                    let n = self.server.data.office.as_ref().map_or(0, |o| o.machines.len());
+                    let rows = shell::OFFICE_ROWS;
+                    self.server.office_from = if next { (self.server.office_from + rows).min(n.saturating_sub(1) / rows * rows) } else { self.server.office_from.saturating_sub(rows) };
+                    self.server.confirm = None;
                 }
                 SrvCtl::Role(i) => {
                     self.server.note = format!("{}: กำลังทำ จะเปิดใช้ได้ในรุ่นถัดไป", shell::SERVER_ROLES[i].0);
@@ -1832,6 +1892,16 @@ mod desk {
                 7 => {
                     lines = vec![String::new(), String::new(), String::new(), "ปิดเมื่อโปรแกรม Windows ตัวไหนวาดผิด จะวาดผ่าน X11 แทน".into()];
                 }
+                9 => match std::fs::read_to_string(account::OFFICE_FILE).ok().and_then(|t| account::office_of(&t)) {
+                    Some((server, mine, at)) => {
+                        lines.push(format!("เครื่องนี้อยู่ในออฟฟิศ {server}"));
+                        lines.push(format!("ชื่อในออฟฟิศ {mine}{}", at.map(|a| format!(" · เซิร์ฟเวอร์ที่ {}", a.trim_end_matches(":7419"))).unwrap_or_default()));
+                    }
+                    None => {
+                        lines.push("เครื่องนี้ยังไม่ได้อยู่ในออฟฟิศใด".into());
+                        lines.push("เมื่อเข้าร่วมแล้ว คนในออฟฟิศเข้าระบบเครื่องนี้ด้วยบัญชีของออฟฟิศได้".into());
+                    }
+                },
                 8 => {
                     lines.push(format!("Phai {} {}", if shell::server() { "Server" } else { "Desktop" }, env!("CARGO_PKG_VERSION")));
                     lines.push("อัปเดตของไผ่ลงนามแล้วทุกชิ้น ดูและติดตั้งในศูนย์โปรแกรม".into());
@@ -1902,6 +1972,10 @@ mod desk {
                         .collect(),
                     _ => vec![],
                 },
+                office: std::fs::read_to_string(account::OFFICE_FILE).ok().and_then(|t| account::office_name(&t)),
+                servers: self.office_servers.clone(),
+                office_note: self.office_note.clone(),
+                office_may: self.office_may(),
             };
             phai_display::control_panel::refresh(&mut self.cp, &self.cp_view);
         }
@@ -1941,6 +2015,21 @@ mod desk {
                 self.cp_do(phai_display::control_panel::Cp::Rename);
                 return true;
             }
+            // the PIN's box: 6 digits, typed with any layout (the number row by its place)
+            let k = match k {
+                phai_surface::EditKey::Enter if self.cp.focus.as_deref() == Some("office_pin") => {
+                    self.cp_do(phai_display::control_panel::Cp::OfficeJoin);
+                    return true;
+                }
+                phai_surface::EditKey::Char(c) if self.cp.focus.as_deref() == Some("office_pin") => {
+                    let n = self.cp.edits.get("office_pin").map(|e| e.text.chars().count()).unwrap_or(0);
+                    match phai_input::digit_of(c) {
+                        Some(d) if n < 6 => phai_surface::EditKey::Char(d),
+                        _ => return true,
+                    }
+                }
+                k => k,
+            };
             if k == phai_surface::EditKey::Enter && self.cp.focus.as_deref() == Some("wifi_pass") {
                 self.cp_do(phai_display::control_panel::Cp::WifiJoin);
                 return true;
@@ -2097,9 +2186,17 @@ mod desk {
             match k {
                 Cp::Page(p) => {
                     self.cp_view.page = p;
+                    self.office_sure = false;
                     if p == 2 {
                         self.wifi_note.clear();
                         self.wifi_ask(WifiJob::Scan);
+                    }
+                    // ออฟฟิศ in no office: the Servers looked for at once
+                    if p == 9 && self.office_rx.is_none() && self.office_may() {
+                        self.office_note.clear();
+                        if !std::path::Path::new(account::OFFICE_FILE).exists() {
+                            self.office_job(OfficeJob::Find, vec![]);
+                        }
                     }
                 }
                 Cp::WifiPower => {
@@ -2128,6 +2225,36 @@ mod desk {
                     self.cp.edits.remove("wifi_pass");
                     self.cp.focus = None;
                     self.wifi_ask(WifiJob::Join(n, pass));
+                }
+                Cp::OfficeFind => self.office_job(OfficeJob::Find, vec![]),
+                Cp::OfficeJoin => {
+                    let typed = self.cp.edits.get("office_addr").map(|e| e.text.trim().to_string()).filter(|t| !t.is_empty());
+                    let chosen = self.cp.chosen("servers").map(|r| (r.id.clone(), r.words.clone()));
+                    let Some((address, name)) = typed.map(|t| (t.clone(), t)).or(chosen) else {
+                        self.toast("เลือกเซิร์ฟเวอร์ในรายการ หรือพิมพ์ที่อยู่ของมัน".into());
+                        return;
+                    };
+                    let pin: String = self.cp.edits.get("office_pin").map(|e| e.text.chars().filter_map(phai_input::digit_of).collect()).unwrap_or_default();
+                    if pin.len() != 6 {
+                        self.toast("ใส่ PIN 6 หลักที่ขึ้นใน จัดการเซิร์ฟเวอร์ > ออฟฟิศ".into());
+                        self.cp.focus = Some("office_pin".into());
+                        self.full = true;
+                        return;
+                    }
+                    // the PIN is not kept on the screen
+                    self.cp.edits.remove("office_pin");
+                    self.cp.focus = None;
+                    self.office_job(OfficeJob::Join(name), vec![("address".into(), phai_json::Value::from(address.as_str())), ("pin".into(), phai_json::Value::from(pin.as_str()))]);
+                }
+                Cp::OfficeLeave => {
+                    let name = std::fs::read_to_string(account::OFFICE_FILE).ok().and_then(|t| account::office_name(&t)).unwrap_or_default();
+                    if !self.office_sure {
+                        self.office_sure = true;
+                        self.office_note = "กด ออกจากออฟฟิศ อีกครั้งเพื่อยืนยัน: คนในออฟฟิศจะเข้าระบบเครื่องนี้ไม่ได้ (ไฟล์ของพวกเขายังอยู่)".into();
+                    } else {
+                        self.office_sure = false;
+                        self.office_job(OfficeJob::Leave(name), vec![]);
+                    }
                 }
                 Cp::WifiForget => match self.wifi_chosen() {
                     Some(n) if n.known.is_some() => self.wifi_ask(WifiJob::Forget(n)),
@@ -2386,6 +2513,87 @@ mod desk {
                 self.volume = Some((pct, false));
                 self.sound(vec!["set-volume".into(), "@DEFAULT_AUDIO_SINK@".into(), format!("{pct}%")]);
             }
+            self.full = true;
+        }
+
+        /// A question to phaid for ออฟฟิศ, on its thread, one at a time; the page says meanwhile
+        /// what is being done.
+        fn office_job(&mut self, job: OfficeJob, args: Vec<(String, phai_json::Value)>) {
+            if self.office_rx.is_some() {
+                self.toast("กำลังทำอยู่ รอสักครู่".into());
+                return;
+            }
+            let (cmd, wait) = match &job {
+                OfficeJob::Find => ("office-find", 10),
+                OfficeJob::Join(_) => ("office-join", 40),
+                OfficeJob::Leave(_) => ("office-leave", 40),
+            };
+            self.office_note = phai_display::control_panel::office_doing(match &job {
+                OfficeJob::Find => None,
+                OfficeJob::Join(n) => Some((true, n.as_str())),
+                OfficeJob::Leave(n) => Some((false, n.as_str())),
+            });
+            let (tx, rx) = std::sync::mpsc::channel();
+            self.office_rx = Some(rx);
+            std::thread::spawn(move || {
+                let r = phai_ipc::call_with(cmd, args, Some(Duration::from_secs(wait))).map_err(|e| e.to_string());
+                let _ = tx.send((job, r));
+            });
+            self.cp_fill();
+            self.full = true;
+        }
+
+        /// Whether the person may join or leave an office: the machine's owners only (group wheel,
+        /// as for every change to the machine), never an office person; with no one signed in (a
+        /// live CD's installer) the machine is the person's.
+        fn office_may(&self) -> bool {
+            match &self.person {
+                None => true,
+                Some(a) => !account::is_office(a) && account::is_owner(&std::fs::read_to_string("/etc/group").unwrap_or_default(), &a.name),
+            }
+        }
+
+        /// phaid's answer to ออฟฟิศ, in words people read.
+        fn office_tick(&mut self) {
+            let Some(rx) = &self.office_rx else { return };
+            let (job, r) = match rx.try_recv() {
+                Ok(x) => x,
+                Err(std::sync::mpsc::TryRecvError::Empty) => return,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.office_rx = None;
+                    return;
+                }
+            };
+            self.office_rx = None;
+            let text = |v: &phai_json::Value, k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+            self.office_note = match (&job, r) {
+                (OfficeJob::Find, Ok(v)) => {
+                    self.office_servers = phai_display::control_panel::servers_found(&v);
+                    match self.office_servers.len() {
+                        0 => "ไม่พบเซิร์ฟเวอร์ในเครือข่ายนี้ ถ้าเซิร์ฟเวอร์อยู่อีกเครือข่าย พิมพ์ที่อยู่ของมันแทน".into(),
+                        n => format!("พบเซิร์ฟเวอร์ {n} เครื่อง เลือกเครื่องหนึ่ง แล้วใส่ PIN ที่ขึ้นใน จัดการเซิร์ฟเวอร์ > ออฟฟิศ"),
+                    }
+                }
+                (OfficeJob::Join(_), Ok(v)) => {
+                    self.cp.edits.remove("office_addr");
+                    let gone = text(&v, "replaced");
+                    eprintln!("phai-display: joined the office of {}", text(&v, "server"));
+                    format!("เข้าร่วมออฟฟิศ {} แล้ว{} คนในออฟฟิศเข้าระบบเครื่องนี้ได้ที่ คนอื่นในออฟฟิศ บนหน้าเข้าระบบ", text(&v, "server"), if gone.is_empty() { String::new() } else { format!(" (ออกจาก {gone} แล้ว)") })
+                }
+                (OfficeJob::Leave(_), Ok(v)) => {
+                    eprintln!("phai-display: left the office of {}", text(&v, "server"));
+                    let told = v.get("told").and_then(|x| x.as_bool()) == Some(true);
+                    format!("ออกจากออฟฟิศ {} แล้ว{}", text(&v, "server"), if told { "" } else { " · ติดต่อเซิร์ฟเวอร์ไม่ได้ ให้ผู้ดูแลเอาเครื่องนี้ออกที่ จัดการเซิร์ฟเวอร์ > ออฟฟิศ" })
+                }
+                (_, Err(e)) => {
+                    eprintln!("phai-display: office: {e}");
+                    phai_display::control_panel::office_error(&e)
+                }
+            };
+            if matches!(job, OfficeJob::Leave(_)) {
+                self.office_servers.clear();
+            }
+            self.cp_fill();
             self.full = true;
         }
 

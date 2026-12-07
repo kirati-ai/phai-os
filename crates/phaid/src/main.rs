@@ -40,7 +40,7 @@ fn run(req: &Request, work: &Work) -> Result<Value, Fault> {
         "version" => Ok(Value::object([("phaid", Value::from(env!("CARGO_PKG_VERSION"))), ("protocol", Value::from(phai_ipc::VERSION))])),
         "status" => (work.machine)().map_err(|e| Fault::new(Code::Failed, e)),
         "backup" | "restore" | "update" => (work.job)(req),
-        "office-pin" | "office-machines" | "office-remove" | "office-join" | "office-sign-in" | "office-password" => (work.office)(req),
+        "office-pin" | "office-machines" | "office-remove" | "office-join" | "office-sign-in" | "office-password" | "office-leave" | "office-find" => (work.office)(req),
         "dir-show" | "dir-change" | "dir-access" => (work.dir)(req),
         other => Err(Fault::new(Code::UnknownCommand, format!("no command {other:?}"))),
     }

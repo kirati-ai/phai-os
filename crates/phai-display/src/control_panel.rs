@@ -50,13 +50,18 @@ pub enum Cp {
     WifiScan,
     WifiJoin,
     WifiLeave,
+    /// ออฟฟิศ: look for Servers again, join the chosen one (or the address typed) with the PIN,
+    /// leave the office.
+    OfficeFind,
+    OfficeJoin,
+    OfficeLeave,
     WifiForget,
     /// A click spent on a combo (its list opened or closed): nothing more to do.
     Nothing,
 }
 
 /// The pages: their nav row and name, and the words a search finds them by.
-pub const PAGES: [(&str, &str, &str); 9] = [
+pub const PAGES: [(&str, &str, &str); 10] = [
     ("p_home", "หน้าแรก", "เครื่อง ชื่อ"),
     ("p_system", "ระบบ", "จอ ขนาด ความละเอียด ตัวอักษร ใหญ่ เล็ก ชัด scale dpi เสียง ดัง เบา พลังงาน ปิดเครื่อง เริ่มใหม่ ออกจากระบบ"),
     ("p_network", "เครือข่าย", "อินเทอร์เน็ต ไอพี ip wifi สาย"),
@@ -66,10 +71,11 @@ pub const PAGES: [(&str, &str, &str); 9] = [
     ("p_time", "เวลาและภาษา", "วัน เวลา แป้นพิมพ์ เกษมณี ปัตตะโชติ ภาษา ไทย"),
     ("p_windows", "โปรแกรม Windows", "wine exe วินโดวส์"),
     ("p_update", "อัปเดต", "ปรับปรุง รุ่น"),
+    ("p_office", "ออฟฟิศ", "เข้าร่วม เซิร์ฟเวอร์ server PIN โดเมน domain ออกจาก องค์กร บริษัท"),
 ];
 
 /// Each page's own controls (the rest of the form is hidden while it shows).
-const ON_PAGE: [&[&str]; 9] = [
+const ON_PAGE: [&[&str]; 10] = [
     &["machine_card", "machine_pic", "machine_name", "machine_model", "machine_net", "machine_update", "lbl_often", "g_often", "go_programs", "go_display", "go_users", "go_power", "defaults"],
     // Look 2 (desktop/docs/look2.md): groups of rows, a slider for the text size and the sound, a switch for mute
     &["sec_display", "g_display", "t_res", "lbl_size", "screen", "refresh", "l_display", "t_scale", "lbl_scale", "text_scale", "sec_text", "g_text", "t_text", "lbl_text", "text_now", "text_size", "text_sample", "sec_sound", "g_sound", "t_vol", "lbl_sound", "volume", "l_sound", "t_mute", "lbl_mute", "mute", "lbl_power", "restart", "shutdown", "logout"],
@@ -80,6 +86,7 @@ const ON_PAGE: [&[&str]; 9] = [
     &["g_time", "t_t0", "t_t1", "line0", "line1", "sec_kb", "g_kb", "t_kb", "lbl_kb", "kb_layout", "lbl_switch"],
     &["g_win", "t_w", "lbl_wine", "wine_wayland", "line3", "open_center"],
     &["g_upd", "t_up0", "t_up1", "line0", "line1", "open_update"],
+    &["g_off", "t_o0", "t_o1", "line0", "line1", "sec_find", "office_find", "servers", "office_addr", "office_pin", "office_join", "office_leave", "office_note"],
 ];
 
 /// Always shown: the person, the pages, the search, the page's name.
@@ -118,6 +125,14 @@ pub struct View {
     pub wifi_on: Option<bool>,
     /// The networks in range: an id (iwd's path), the name, a second line, an icon.
     pub wifi: Vec<(String, String, String, String)>,
+    /// ออฟฟิศ: the office this machine is in (its Server's name), none when in none.
+    pub office: Option<String>,
+    /// The Servers found on the network: an id (the address), the name, a second line.
+    pub servers: Vec<(String, String, String)>,
+    /// What is being done or was just done, in words.
+    pub office_note: String,
+    /// The person may join and leave (one of the machine's owners, not an office person).
+    pub office_may: bool,
 }
 
 
@@ -198,6 +213,21 @@ pub fn refresh(l: &mut Live, v: &View) {
         list.rows = rows.iter().map(|(id, name, more, icon)| Row::new(id, name).more(more).icon(icon)).collect();
         list.chosen = was.and_then(|w| list.rows.iter().position(|r| r.id == w));
     }
+    // ออฟฟิศ: joining while in none, leaving while in one; only the machine's owners do either
+    let servers = l.lists.entry("servers".into()).or_default();
+    let was = servers.chosen.and_then(|i| servers.rows.get(i)).map(|r| r.id.clone());
+    servers.rows = v.servers.iter().map(|(id, name, more)| Row::new(id, name).more(more).icon("share")).collect();
+    servers.chosen = was.and_then(|w| servers.rows.iter().position(|r| r.id == w)).or(if servers.rows.len() == 1 { Some(0) } else { None });
+    // someone who may not: told why there is nothing to press
+    let note = if v.office_may || !v.office_note.is_empty() { v.office_note.as_str() } else { "เฉพาะเจ้าของเครื่อง (กลุ่ม wheel) เข้าร่วมหรือออกจากออฟฟิศได้" };
+    l.set_text("office_note", note);
+    let joining = ["sec_find", "office_find", "servers", "office_addr", "office_pin", "office_join"];
+    if v.office.is_some() || !v.office_may {
+        l.hidden.extend(joining.map(String::from));
+    }
+    if v.office.is_none() || !v.office_may {
+        l.hidden.insert("office_leave".into());
+    }
     match v.wifi_on {
         // no Wi-Fi device: line0 says so, nothing of Wi-Fi to press
         None => {
@@ -220,6 +250,61 @@ pub fn refresh(l: &mut Live, v: &View) {
             }
         }
     }
+}
+
+/// What ออฟฟิศ says while phaid works: looking for Servers (None), joining (true) or leaving
+/// (false) the office named.
+pub fn office_doing(job: Option<(bool, &str)>) -> String {
+    match job {
+        None => "กำลังค้นหาเซิร์ฟเวอร์ในเครือข่ายนี้…".into(),
+        Some((true, n)) => format!("กำลังติดต่อ {n} ตรวจกุญแจของเซิร์ฟเวอร์ และตรวจ PIN…"),
+        Some((false, n)) => format!("กำลังบอก {n} ว่าเครื่องนี้ออกจากออฟฟิศ…"),
+    }
+}
+
+/// phaid's `office-find` answer as the list's rows: the address (the row's id), the name, a
+/// second line with the address and the Server's version.
+pub fn servers_found(v: &phai_json::Value) -> Vec<(String, String, String)> {
+    v.get("servers")
+        .and_then(|a| a.as_array())
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|s| {
+            let a = s.get("address")?.as_str()?;
+            let n = s.get("name")?.as_str()?;
+            let ver = s.get("version").and_then(|x| x.as_str()).unwrap_or("");
+            Some((a.to_string(), n.to_string(), if ver.is_empty() { a.to_string() } else { format!("{a} · Phai Server {ver}") }))
+        })
+        .collect()
+}
+
+/// What a fault of `office-join`, `office-leave` or `office-find` means, in words people read.
+pub fn office_error(e: &str) -> String {
+    // the Server's own refusals first (phai-link's codes), then the way there
+    let said = [
+        ("refused (wrong-pin)", "PIN ไม่ถูกต้อง ดู PIN อีกครั้งที่ จัดการเซิร์ฟเวอร์ > ออฟฟิศ"),
+        ("refused (no-pin)", "เซิร์ฟเวอร์ยังไม่ได้เปิดรับเครื่องใหม่ หรือ PIN หมดเวลาแล้ว กด เปิดรับเครื่องใหม่ ที่เซิร์ฟเวอร์ก่อน"),
+        ("refused (pin-used)", "PIN นี้ใช้ไปแล้ว ขอ PIN ใหม่ที่เซิร์ฟเวอร์"),
+        ("refused (too-fast)", "ลองบ่อยเกินไป รอสักครู่แล้วลองใหม่"),
+        ("refused (bad-name)", "ชื่อของเครื่องนี้ใช้ในออฟฟิศไม่ได้ เปลี่ยนชื่อเครื่องแล้วลองใหม่"),
+        ("refused (stranger)", "เซิร์ฟเวอร์ไม่รู้จักเครื่องนี้"),
+        ("server-changed", "ที่อยู่นี้ตอบด้วยกุญแจอื่น ไม่ใช่เซิร์ฟเวอร์ที่เครื่องนี้รู้จัก ตรวจว่าเป็นเครื่องที่ถูกต้อง"),
+        ("the PIN is 6 digits", "PIN มี 6 หลัก"),
+        ("not-joined", "เครื่องนี้ไม่ได้อยู่ในออฟฟิศใด"),
+        ("mDNS", "ค้นหาในเครือข่ายไม่ได้ พิมพ์ที่อยู่ของเซิร์ฟเวอร์แทน"),
+        ("phai-link is not running", "phai-link ไม่ได้ทำงานบนเครื่องนี้"),
+    ];
+    if let Some((_, t)) = said.iter().find(|(k, _)| e.contains(k)) {
+        return t.to_string();
+    }
+    let lower = e.to_lowercase();
+    if ["refused", "timed out", "unreachable", "no address", "failed to lookup", "name or service", "os error"].iter().any(|k| lower.contains(k)) {
+        return "ติดต่อเซิร์ฟเวอร์ไม่ได้ ตรวจว่าเปิดเครื่องอยู่ อยู่ในเครือข่ายเดียวกัน และที่อยู่ถูกต้อง".into();
+    }
+    if lower.contains("phaid") || lower.contains("socket") || lower.contains("connect") {
+        return "ตัวดูแลระบบของเครื่อง (phaid) ไม่ตอบ ลองใหม่อีกครั้ง".into();
+    }
+    format!("ทำไม่สำเร็จ: {e}")
 }
 
 /// The page a search finds: the first whose name or words hold what was typed.
@@ -262,6 +347,18 @@ impl ControlPanelEvents for Asked {
     }
     fn page_update(&mut self, _: &Control) {
         self.0 = Some(Cp::Page(8));
+    }
+    fn page_office(&mut self, _: &Control) {
+        self.0 = Some(Cp::Page(9));
+    }
+    fn office_find(&mut self, _: &Control) {
+        self.0 = Some(Cp::OfficeFind);
+    }
+    fn office_join(&mut self, _: &Control) {
+        self.0 = Some(Cp::OfficeJoin);
+    }
+    fn office_leave(&mut self, _: &Control) {
+        self.0 = Some(Cp::OfficeLeave);
     }
     fn screen_changed(&mut self, _: &Control) {
         self.0 = Some(Cp::ScreenChanged);
@@ -451,5 +548,60 @@ mod tests {
         assert_eq!(l.text.get("wifi_power").map(String::as_str), Some("เปิด Wi-Fi"));
         refresh(&mut l, &View { page: 2, wifi_on: None, ..View::default() });
         assert!(l.hidden.contains("wifi_power") && l.hidden.contains("wifi"));
+    }
+
+    /// ออฟฟิศ: in no office, the Servers found, the address, the PIN and เข้าร่วม (a lone Server
+    /// chosen at once); in one, only ออกจากออฟฟิศ; an office person, or someone not an owner,
+    /// neither; each button asks for its own.
+    #[test]
+    fn the_office_page() {
+        let r = Rect::new(50, 40, 1000, 640);
+        let mut l = Live::default();
+        let one = vec![("192.168.1.20".to_string(), "phai-office".to_string(), "192.168.1.20 · Phai Server 0.1.0".to_string())];
+        refresh(&mut l, &View { page: 9, office_may: true, servers: one.clone(), office_note: "พบ".into(), ..View::default() });
+        for id in ["servers", "office_addr", "office_pin", "office_join", "office_find", "office_note"] {
+            assert!(!l.hidden.contains(id), "{id}");
+        }
+        assert!(l.hidden.contains("office_leave") && l.hidden.contains("wifi"));
+        assert_eq!(l.chosen("servers").map(|r| r.id.as_str()), Some("192.168.1.20"), "the only one chosen");
+        assert_eq!(l.text.get("office_note").map(String::as_str), Some("พบ"));
+        for (id, cp) in [("office_join", Cp::OfficeJoin), ("office_find", Cp::OfficeFind)] {
+            let b = FORM.rect(r, id).unwrap();
+            assert_eq!(click(r, &mut l, b.x + 5, b.y + 5), Some(cp), "{id}");
+        }
+        let nav = FORM.rect(r, "p_office").unwrap();
+        assert_eq!(click(r, &mut l, nav.x + 5, nav.y + 5), Some(Cp::Page(9)));
+        assert_eq!(search("PIN"), Some(9));
+        // two found: none chosen for the person
+        let mut two = one.clone();
+        two.push(("10.0.0.5".into(), "phai-branch".into(), String::new()));
+        let mut l = Live::default();
+        refresh(&mut l, &View { page: 9, office_may: true, servers: two, ..View::default() });
+        assert_eq!(l.chosen("servers"), None);
+        // in an office
+        refresh(&mut l, &View { page: 9, office_may: true, office: Some("phai-office".into()), ..View::default() });
+        assert!(!l.hidden.contains("office_leave") && l.hidden.contains("servers") && l.hidden.contains("office_pin"));
+        let b = FORM.rect(r, "office_leave").unwrap();
+        assert_eq!(click(r, &mut l, b.x + 5, b.y + 5), Some(Cp::OfficeLeave));
+        // not the machine's owner: nothing to press
+        refresh(&mut l, &View { page: 9, office_may: false, office: Some("phai-office".into()), ..View::default() });
+        assert!(l.hidden.contains("office_leave") && l.hidden.contains("office_join"));
+        assert!(l.text.get("office_note").is_some_and(|t| t.contains("เจ้าของเครื่อง")), "told why");
+    }
+
+    /// phaid's answers in words people read: the Server's refusals, the way there, phaid itself.
+    #[test]
+    fn office_words() {
+        assert!(office_error("refused (wrong-pin): the PIN is wrong").starts_with("PIN ไม่ถูกต้อง"));
+        assert!(office_error("refused (no-pin): no PIN is open").contains("เปิดรับเครื่องใหม่"));
+        assert!(office_error("server-changed: another key answers at that address").contains("กุญแจอื่น"));
+        assert!(office_error("10.0.0.9:7419: Connection refused (os error 111)").starts_with("ติดต่อเซิร์ฟเวอร์ไม่ได้"));
+        assert!(office_error("phai.local: failed to lookup address information").starts_with("ติดต่อเซิร์ฟเวอร์ไม่ได้"));
+        assert!(office_error("not-joined: this machine is in no office").contains("ไม่ได้อยู่ในออฟฟิศ"));
+        assert!(office_error("something new").starts_with("ทำไม่สำเร็จ"));
+        let v = phai_json::parse(r#"{"servers":[{"name":"phai-office","address":"192.168.1.20","version":"0.1.0"},{"name":"x"},{"name":"old","address":"10.0.0.2","version":""}]}"#).unwrap();
+        assert_eq!(servers_found(&v), vec![("192.168.1.20".into(), "phai-office".into(), "192.168.1.20 · Phai Server 0.1.0".into()), ("10.0.0.2".into(), "old".into(), "10.0.0.2".into())]);
+        assert!(servers_found(&phai_json::parse("{}").unwrap()).is_empty());
+        assert!(office_doing(Some((true, "phai-office"))).contains("phai-office"));
     }
 }

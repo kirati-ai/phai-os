@@ -188,5 +188,24 @@ impl Keyboard {
     }
 }
 
+/// The digit `c` stands for in a box that takes only digits (a PIN): a digit, a Thai digit
+/// (๐-๙), or what a Thai layout's number row types without Shift, by the key's place (Kedmanee's
+/// ๅ / - ภ ถ ุ ึ ค ต จ are 1 to 0), so a PIN is typed right whichever layout is on.
+pub fn digit_of(c: char) -> Option<char> {
+    if c.is_ascii_digit() {
+        return Some(c);
+    }
+    if ('๐'..='๙').contains(&c) {
+        return char::from_digit(c as u32 - '๐' as u32, 10);
+    }
+    for l in [&KEDMANEE, &PATTACHOTE] {
+        // the row's keys after ` are 1..9 then 0
+        if let Some(i) = l.rows[0].0.chars().skip(1).take(10).position(|k| k == c) {
+            return char::from_digit((i as u32 + 1) % 10, 10);
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests;

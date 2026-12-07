@@ -2047,11 +2047,18 @@ pub struct ServerView {
     pub note: String,
     /// The last minute of the machine's work, for ประสิทธิภาพ.
     pub perf: crate::server::Perf,
+    /// ออฟฟิศ: the first machine of the page shown (pages of [`OFFICE_ROWS`]), and the machine
+    /// whose เอาออก was pressed once (a second press removes it).
+    pub office_from: usize,
+    pub confirm: Option<String>,
 }
+
+/// How many machines ออฟฟิศ shows at once (the rest a page further).
+pub const OFFICE_ROWS: usize = 4;
 
 /// The pages, as Windows Server's Server Manager has them: an overview, adding services, and one
 /// page for each part of the machine.
-pub const SERVER_PAGES: [(&str, &str); 9] = [
+pub const SERVER_PAGES: [(&str, &str); 10] = [
     ("ภาพรวม", "ok"),
     ("ประสิทธิภาพ", "memory"),
     ("เพิ่มบริการ", "add"),
@@ -2061,6 +2068,7 @@ pub const SERVER_PAGES: [(&str, &str); 9] = [
     ("สำรองข้อมูล", "backup"),
     ("อัปเดต", "update"),
     ("พลังงาน", "power"),
+    ("ออฟฟิศ", "share"),
 ];
 
 /// The standard services เพิ่มบริการ will turn on, with what each does (each one a page of its own
@@ -2079,6 +2087,12 @@ pub enum SrvCtl {
     BackupNow,
     Restart,
     Shutdown,
+    /// ออฟฟิศ: a new PIN, the PIN closed, the machine in row i removed (pressed twice), the page
+    /// of machines before or after.
+    PinNew,
+    PinCancel,
+    Remove(usize),
+    Machines(bool),
 }
 
 pub const SERVER_W: i32 = 860;
@@ -2092,6 +2106,18 @@ pub fn server_controls(r: Rect, s: &ServerView) -> Vec<(Rect, SrvCtl)> {
     let (x, w) = (r.x + 236, r.w - 260);
     if s.page == 2 {
         v.extend((0..SERVER_ROLES.len()).map(|i| (Rect::new(x + w - 120, r.y + 108 + i as i32 * 74, 110, 34), SrvCtl::Role(i))));
+    }
+    if s.page == 9 {
+        if let Some(o) = &s.data.office {
+            let shown = o.machines.len().saturating_sub(s.office_from).min(OFFICE_ROWS);
+            v.extend((0..shown).map(|i| (Rect::new(x + w - 110, r.y + OFFICE_TOP + 14 + i as i32 * 38, 104, 30), SrvCtl::Remove(s.office_from + i))));
+            if s.office_from > 0 {
+                v.push((Rect::new(x, r.y + OFFICE_TOP + 14 + OFFICE_ROWS as i32 * 38, 110, 30), SrvCtl::Machines(false)));
+            }
+            if s.office_from + OFFICE_ROWS < o.machines.len() {
+                v.push((Rect::new(x + w - 110, r.y + OFFICE_TOP + 14 + OFFICE_ROWS as i32 * 38, 104, 30), SrvCtl::Machines(true)));
+            }
+        }
     }
     v
 }
@@ -2326,13 +2352,78 @@ fn draw_server(c: &mut Canvas, look: &mut Look, r: Rect, s: &ServerView) {
             let v = if d.version.is_empty() { "-".to_string() } else { d.version.clone() };
             rows(c, look, r.y + 90, &[("รุ่นของระบบ".into(), v), ("วิธีอัปเดต".into(), "เสียบ USB ที่มีไฟล์อัปเดตของไผ่ (ลงลายเซ็นแล้ว) หรือส่งจากหน้าเว็บ /phai/".into())]);
         }
-        _ => {
+        8 => {
             text(c, look, "งานที่เครื่องทำอยู่จะหยุด ถามรหัสผ่านเจ้าของเครื่องก่อนทุกครั้ง", 14.0, x, r.y + 100, DIM, false);
         }
+        _ => draw_office(c, look, r, s, &ctl),
     }
     if !s.note.is_empty() {
         let t = fit(look, &s.note, 13.0, false, (w - 10) as f32);
         text(c, look, &t, 13.0, x, r.bottom() - 16, (251, 205, 120), false);
+    }
+}
+
+/// Where ออฟฟิศ's list of machines starts, below the PIN and its buttons.
+const OFFICE_TOP: i32 = 286;
+
+/// ออฟฟิศ: the PIN a Phai Desktop joins with (large, with the minutes it has left and its wrong
+/// tries), and the machines that joined, a page at a time, each with เอาออก.
+fn draw_office(c: &mut Canvas, look: &mut Look, r: Rect, s: &ServerView, ctl: &[(Rect, SrvCtl)]) {
+    let (x, w) = (r.x + 236, r.w - 260);
+    let Some(o) = &s.data.office else {
+        text(c, look, "phai-link ไม่ได้ทำงานบนเครื่องนี้ เครื่องอื่นจึงยังเข้าร่วมออฟฟิศไม่ได้", 14.0, x, r.y + 90, (251, 205, 120), false);
+        return;
+    };
+    let intro = fit(look, &format!("เครื่อง Phai Desktop เข้าร่วมออฟฟิศ {} ได้ที่ แผงควบคุม > ออฟฟิศ ของเครื่องนั้น", o.server), 13.0, false, w as f32);
+    text(c, look, &intro, 13.0, x, r.y + 80, DIM, false);
+    let card = Rect::new(x, r.y + 94, w, 104);
+    c.round(card, 14.0, |_, _, d| if d > -1.4 { rgba(52, 211, 153, 110) } else { rgba(6, 30, 20, 150) });
+    match &o.pin {
+        Some((digits, secs, wrong)) => {
+            // three and three, as people read a PIN aloud
+            let shown = if digits.len() == 6 { format!("{} {}", &digits[..3], &digits[3..]) } else { digits.clone() };
+            text(c, look, &shown, 40.0, card.x + 24, card.y + 62, EMERALD, true);
+            let left = format!("ใช้ได้อีก {} นาที · ใช้ได้ครั้งเดียว", (secs + 59) / 60);
+            text(c, look, &left, 13.0, card.x + 24, card.y + 88, TEXT, false);
+            if *wrong > 0 {
+                let t = format!("ใส่ผิดแล้ว {wrong} ครั้ง (ครบ 3 ครั้ง PIN นี้ใช้ไม่ได้)");
+                let tw = look.width(&t, 13.0, false) as i32;
+                text(c, look, &t, 13.0, card.right() - tw - 20, card.y + 88, (251, 205, 120), false);
+            }
+        }
+        None => {
+            text(c, look, "ยังไม่ได้เปิดรับเครื่องใหม่", 20.0, card.x + 24, card.y + 50, TEXT, true);
+            text(c, look, "กด เปิดรับเครื่องใหม่ แล้วบอก PIN ที่ขึ้นตรงนี้กับคนที่เครื่องนั้น", 13.0, card.x + 24, card.y + 80, DIM, false);
+        }
+    }
+    let head = format!("เครื่องในออฟฟิศ ({} เครื่อง)", o.machines.len());
+    text(c, look, &head, 15.0, x, r.y + OFFICE_TOP, TEXT, true);
+    if o.machines.is_empty() {
+        text(c, look, "ยังไม่มีเครื่องเข้าร่วม", 13.0, x, r.y + OFFICE_TOP + 34, DIM, false);
+    }
+    for (b, k) in ctl {
+        match k {
+            SrvCtl::Remove(i) => {
+                let Some((name, joined)) = o.machines.get(*i) else { continue };
+                let row = Rect::new(x, b.y - 4, w, 38);
+                c.fill(Rect::new(x, row.bottom() - 1, w, 1), rgba(150, 255, 200, 22));
+                icon(c, look, "disk-16", x + 4, b.y + 7, EMERALD);
+                let t = fit(look, name, 14.0, true, (w - 330) as f32);
+                text(c, look, &t, 14.0, x + 30, b.y + 21, TEXT, true);
+                let when = When::from_unix(*joined as i64);
+                let since = format!("เข้าร่วมเมื่อ {} {} {}", when.day, MONTHS[when.month], when.year_be);
+                text(c, look, &since, 12.0, x + w - 300, b.y + 20, DIM, false);
+                let sure = s.confirm.as_deref() == Some(name.as_str());
+                push_button(c, look, *b, if sure { "ยืนยันเอาออก" } else { "เอาออก" }, sure, true);
+            }
+            SrvCtl::Machines(next) => push_button(c, look, *b, if *next { "ถัดไป" } else { "ก่อนหน้า" }, false, true),
+            _ => {}
+        }
+    }
+    if o.machines.len() > OFFICE_ROWS {
+        let t = format!("{}-{} จาก {}", s.office_from + 1, (s.office_from + OFFICE_ROWS).min(o.machines.len()), o.machines.len());
+        let tw = look.width(&t, 12.0, false) as i32;
+        text(c, look, &t, 12.0, x + (w - tw) / 2, r.y + OFFICE_TOP + 34 + OFFICE_ROWS as i32 * 38, DIM, false);
     }
 }
 

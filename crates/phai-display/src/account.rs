@@ -105,11 +105,18 @@ pub const OFFICE_FILE: &str = "/etc/phai/link/office";
 /// The office's Server name from that file's text (`KEY NAME MYNAME [ADDRESS]`); None when
 /// the machine is in no office.
 pub fn office_name(text: &str) -> Option<String> {
+    office_of(text).map(|o| o.0)
+}
+
+/// The whole of that file: the Server's name, this machine's name in the office, and where the
+/// Server was last found (a file written before addresses were kept has none).
+pub fn office_of(text: &str) -> Option<(String, String, Option<String>)> {
     let line = text.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#'))?;
     let mut f = line.split(' ');
     let key = f.next()?;
     let name = f.next()?;
-    (key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit()) && !name.is_empty() && f.next().is_some()).then(|| name.to_string())
+    let mine = f.next()?;
+    (key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit()) && !name.is_empty() && !mine.is_empty()).then(|| (name.to_string(), mine.to_string(), f.next().filter(|a| !a.is_empty()).map(str::to_string)))
 }
 
 /// Whether `name` is one of the machine's owners: a member of the group wheel (group(5)).
@@ -165,6 +172,8 @@ mod tests {
         assert_eq!(office_name(&format!("{key} phai-server desk-1\n")).as_deref(), Some("phai-server"));
         assert_eq!(office_name("# nothing\n"), None);
         assert_eq!(office_name("zz phai-server desk-1\n"), None);
+        assert_eq!(office_of(&format!("{key} phai-server desk-1 10.0.2.2:7419\n")), Some(("phai-server".into(), "desk-1".into(), Some("10.0.2.2:7419".into()))));
+        assert_eq!(office_of(&format!("{key} phai-server desk-1\n")), Some(("phai-server".into(), "desk-1".into(), None)));
     }
 
     #[test]
