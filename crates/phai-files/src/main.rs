@@ -1,0 +1,80 @@
+//! `phai-files [FOLDER]`, ไฟล์: Phai Desktop's file manager, as Windows' File Explorer is (the
+//! owner, 2026-12-07). Its window is a Phai Studio form (files.phf), run by phai-app. With no
+//! FOLDER: the person's home.
+//!
+//! `phai-files --picture OUT.png [FOLDER]` draws the window to a PNG (on Windows too);
+//! `--view details|l|xl|m|s|list|tiles|content`, `--choose NAME`, `--menu view|sort|new|more`,
+//! `--no-pane`, `--scale 2` (200 %).
+
+mod files;
+mod files_ui;
+mod fsys;
+
+use std::path::PathBuf;
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let after = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1).cloned());
+    let valued = ["--picture", "--view", "--choose", "--menu", "--scale"];
+    let folder = args.iter().enumerate().find(|(i, a)| !a.starts_with("--") && !(*i > 0 && valued.contains(&args[i - 1].as_str()))).map(|(_, a)| PathBuf::from(a));
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"));
+    let start = folder.unwrap_or_else(|| home.clone());
+    if let Some(s) = after("--scale").and_then(|s| s.parse::<f32>().ok()) {
+        phai_app::set_scale(s);
+    }
+    let mut f = files::Files::open(home, start);
+    if let Some(out) = after("--picture") {
+        use phai_app::Program;
+        if let Some(v) = after("--view") {
+            let id = match v.as_str() {
+                "xl" => "v_xl",
+                "l" => "v_l",
+                "m" => "v_m",
+                "s" => "v_s",
+                "list" => "v_list",
+                "details" => "v_details",
+                "tiles" => "v_tiles",
+                _ => "v_content",
+            };
+            f.menu(id);
+        }
+        if args.iter().any(|a| a == "--no-pane") {
+            f.menu("pane");
+        }
+        if let Some(name) = after("--choose") {
+            let id = f.live().lists.iter().find(|(k, l)| k.starts_with("files") && !f.live().hidden.contains(k.as_str()) && l.rows.iter().any(|r| r.words == name)).map(|(k, _)| k.clone());
+            if let Some(k) = id {
+                let l = f.live_mut().lists.get_mut(&k).expect("the list");
+                let i = l.rows.iter().position(|r| r.words == name).expect("the row");
+                l.click(i, false, false);
+                let r = files_ui::FORM.rect(phai_surface::Rect::new(0, 0, files_ui::FORM.size[0], files_ui::FORM.size[1]), &k).expect("its place");
+                phai_surface::list::keep_chosen_in_view(r, l);
+                f.chose(&k, i);
+            }
+        }
+        // pictures' small copies: asked, then waited for a moment
+        let _ = phai_app::picture_scaled(&mut f, None);
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            f.tick();
+        }
+        if let Some(m) = after("--menu") {
+            let id = format!("{m}_menu");
+            if let Some(c) = files_ui::FORM.controls.iter().find(|c| c.on_click == id) {
+                f.clicked(c);
+            }
+        }
+        let c = phai_app::picture_scaled(&mut f, None);
+        if let Err(e) = phai_app::save_png(&c, std::path::Path::new(&out)) {
+            eprintln!("phai-files: {out}: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    #[cfg(any(unix, windows))]
+    if let Err(e) = phai_app::run("ไฟล์", "phai-files", &mut f) {
+        eprintln!("phai-files: {e}");
+        std::process::exit(1);
+    }
+}

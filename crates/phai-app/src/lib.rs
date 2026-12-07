@@ -1008,6 +1008,23 @@ mod run_unix {
         let seat = bind(&mut wl, "wl_seat", 5).ok();
         let surface = wl.new_id("wl_surface");
         wl.call(compositor, "create_surface", vec![Arg::NewId(surface)], &[])?;
+        // the screen's scale (desktop/docs/scaling.md; CLAUDE.md: text drawn at the screen's own
+        // pixels, never drawn small and enlarged): the exact one (wp_fractional_scale_v1, 1.5 at
+        // 150 %) with a viewport saying the window's size in units; else wl_output's whole one
+        // with wl_surface.set_buffer_scale
+        let viewporter = bind(&mut wl, "wp_viewporter", 1).ok();
+        let fractional = bind(&mut wl, "wp_fractional_scale_manager_v1", 1).ok();
+        let viewport = match (viewporter, fractional) {
+            (Some(vp), Some(fm)) => {
+                let v = wl.new_id("wp_viewport");
+                wl.call(vp, "get_viewport", vec![Arg::NewId(v), Arg::Object(surface)], &[])?;
+                let f = wl.new_id("wp_fractional_scale_v1");
+                wl.call(fm, "get_fractional_scale", vec![Arg::NewId(f), Arg::Object(surface)], &[])?;
+                Some(v)
+            }
+            _ => None,
+        };
+        let _output = bind(&mut wl, "wl_output", 2).ok();
         let xdg = wl.new_id("xdg_surface");
         wl.call(wm, "get_xdg_surface", vec![Arg::NewId(xdg), Arg::Object(surface)], &[])?;
         let top = wl.new_id("xdg_toplevel");
@@ -1037,6 +1054,9 @@ mod run_unix {
         let started = Instant::now();
         // the form's units to the window's pixels (below 1: drawn smaller to fit, fit_to)
         let mut fit = 1.0f32;
+        // device pixels per window unit (1.5 at 150 %); the buffer is the window's size times it
+        let mut dev = 1.0f32;
+        let px = |v: i32, dev: f32| ((v as f32) * dev).round().max(1.0) as i32;
         let (mut ptr, mut pointer, mut keyboard) = ((-1i32, -1i32), 0u32, 0u32);
         let (mut shift, mut ctrl, mut group) = (false, false, 0u32);
         let mut dirty = true;
@@ -1056,15 +1076,35 @@ mod run_unix {
                         fit = sc;
                         if cw > 0 && ch > 0 && (cw, ch) != (w, h) {
                             (w, h) = (cw, ch);
-                            canvas = Canvas::new(w as usize, h as usize);
-                            look = phai_display::look(w as usize, h as usize);
+                            canvas = Canvas::new(px(w, dev) as usize, px(h, dev) as usize);
+                            look = phai_display::look(px(w, dev) as usize, px(h, dev) as usize);
                             bufs = None;
                         }
+                        set_scale(fit * dev);
                     }
                     ("xdg_surface", "configure") => {
                         wl.call(xdg, "ack_configure", vec![Arg::Uint(e.uint(0))], &[])?;
                         configured = true;
                         dirty = true;
+                    }
+                    // the screen's scale: the exact one, or (without it) wl_output's whole one
+                    ("wp_fractional_scale_v1", "preferred_scale") | ("wl_output", "scale") => {
+                        let exact = e.interface == "wp_fractional_scale_v1";
+                        if exact == viewport.is_some() {
+                            let d = if exact { e.uint(0) as f32 / 120.0 } else { e.int(0) as f32 };
+                            let d = d.clamp(1.0, 4.0);
+                            if (d - dev).abs() > 0.001 {
+                                dev = d;
+                                if !exact {
+                                    wl.call(surface, "set_buffer_scale", vec![Arg::Int(dev as i32)], &[])?;
+                                }
+                                canvas = Canvas::new(px(w, dev) as usize, px(h, dev) as usize);
+                                look = phai_display::look(px(w, dev) as usize, px(h, dev) as usize);
+                                bufs = None;
+                                set_scale(fit * dev);
+                                dirty = true;
+                            }
+                        }
                     }
                     ("wl_display", "delete_id") => wl.forget(e.uint(0)),
                     ("wl_display", "error") => return Err(io::Error::other(format!("the compositor says: {}", e.string(2)))),
@@ -1176,23 +1216,28 @@ mod run_unix {
             if !(configured && dirty) {
                 continue;
             }
-            if bufs.as_ref().is_none_or(|b| (b.w, b.h) != (w, h)) {
+            let (bw, bh) = (px(w, dev), px(h, dev));
+            if bufs.as_ref().is_none_or(|b| (b.w, b.h) != (bw, bh)) {
                 if let Some(old) = bufs.take() {
                     for id in old.ids {
                         wl.call(id, "destroy", vec![], &[])?;
                     }
                     wl.call(old.pool, "destroy", vec![], &[])?;
                 }
-                bufs = Some(buffers(&mut wl, shm, w, h)?);
+                bufs = Some(buffers(&mut wl, shm, bw, bh)?);
+                // the window's size in units, its buffer in the screen's pixels
+                if let Some(v) = viewport {
+                    wl.call(v, "set_destination", vec![Arg::Int(w), Arg::Int(h)], &[])?;
+                }
             }
             let Some(b) = bufs.as_mut() else { continue };
             let Some(k) = b.busy.iter().position(|x| !x) else { continue };
-            render_at(&mut canvas, &mut look, prog, Some(&springs), fit);
+            render_at(&mut canvas, &mut look, prog, Some(&springs), fit * dev);
             let bytes: Vec<u8> = canvas.px.iter().flat_map(|p| p.to_le_bytes()).collect();
             b.file.write_all_at(&bytes, (k * b.size / 2) as u64)?;
             b.busy[k] = true;
             wl.call(surface, "attach", vec![Arg::Object(b.ids[k]), Arg::Int(0), Arg::Int(0)], &[])?;
-            wl.call(surface, "damage_buffer", vec![Arg::Int(0), Arg::Int(0), Arg::Int(w), Arg::Int(h)], &[])?;
+            wl.call(surface, "damage_buffer", vec![Arg::Int(0), Arg::Int(0), Arg::Int(bw), Arg::Int(bh)], &[])?;
             wl.call(surface, "commit", vec![], &[])?;
             dirty = false;
         }

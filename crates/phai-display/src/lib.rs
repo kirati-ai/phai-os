@@ -29,7 +29,7 @@ pub const PLEX_BOLD: &[u8] = include_bytes!("../../../assets/fonts/IBMPlexSansTh
 pub const SIGNS: &[u8] = include_bytes!("../../../assets/fonts/google-thai/sarabun/Sarabun-Regular.ttf");
 pub const SIGNS_BOLD: &[u8] = include_bytes!("../../../assets/fonts/google-thai/sarabun/Sarabun-SemiBold.ttf");
 
-const ICONS: [(&str, &str); 50] = [
+const ICONS: [(&str, &str); 68] = [
     ("wifi", include_str!("../../../assets/icons/wifi.svg")),
     ("bluetooth", include_str!("../../../assets/icons/bluetooth.svg")),
     ("brightness", include_str!("../../../assets/icons/brightness.svg")),
@@ -81,6 +81,25 @@ const ICONS: [(&str, &str); 50] = [
     ("delete", include_str!("../../../assets/icons/delete.svg")),
     ("warning", include_str!("../../../assets/icons/warning.svg")),
     ("yes", include_str!("../../../assets/icons/yes.svg")),
+    // phai-files' (2026-12-07)
+    ("up", include_str!("../../../assets/icons/up.svg")),
+    ("cut", include_str!("../../../assets/icons/cut.svg")),
+    ("copy", include_str!("../../../assets/icons/copy.svg")),
+    ("paste", include_str!("../../../assets/icons/paste.svg")),
+    ("rename", include_str!("../../../assets/icons/rename.svg")),
+    ("share", include_str!("../../../assets/icons/share.svg")),
+    ("sort", include_str!("../../../assets/icons/sort.svg")),
+    ("view", include_str!("../../../assets/icons/view.svg")),
+    ("pane", include_str!("../../../assets/icons/pane.svg")),
+    ("home", include_str!("../../../assets/icons/home.svg")),
+    ("pin", include_str!("../../../assets/icons/pin.svg")),
+    ("usb", include_str!("../../../assets/icons/usb.svg")),
+    ("eject", include_str!("../../../assets/icons/eject.svg")),
+    ("folder", include_str!("../../../assets/icons/folder.svg")),
+    ("file", include_str!("../../../assets/icons/file.svg")),
+    ("grid", include_str!("../../../assets/icons/grid.svg")),
+    ("list", include_str!("../../../assets/icons/list.svg")),
+    ("more", include_str!("../../../assets/icons/more.svg")),
 ];
 const MARK: &str = include_str!("../../../assets/mark/bamboo.svg");
 /// The mark with light and shade (a logo: gradients), for the colour icon at 40 px and up.

@@ -112,6 +112,16 @@ name = "phai-drm"
 version = "0.1.0"
 
 [[package]]
+name = "phai-files"
+version = "0.1.0"
+dependencies = [
+ "phai-app",
+ "phai-display",
+ "phai-image",
+ "phai-surface",
+]
+
+[[package]]
 name = "phai-font"
 version = "0.1.0"
 dependencies = [

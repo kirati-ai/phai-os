@@ -1,0 +1,1698 @@
+//! Files: what its controls do. Phai Studio made this file once; it is yours.
+//! The form itself is in files_ui.rs, which Phai Studio writes from files.phf.
+//!
+//! ไฟล์ as Windows' File Explorer is to its people (the owner, 2026-12-07): tabs, ← → ↑ and the
+//! path in parts, the search, ใหม่ / ตัด คัดลอก วาง เปลี่ยนชื่อ แชร์ ลบ / เรียง / มุมมอง / ···, the
+//! places and drives on the left, the files in eight views, the details pane, the status; the
+//! right button's menus, the keys Explorer has (Enter, Backspace, F2, F5, Delete and Shift+Delete,
+//! Ctrl+C X V A, Ctrl+T W L F, Ctrl+Shift+N, Ctrl+Shift+1 to 8), a band to choose many, a name
+//! typed to jump. Long work goes on its own thread and the status says what it is doing.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender};
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime};
+
+use crate::files_ui::{clicked, menu_named, FilesEvents, FORM};
+use crate::fsys::{self, Clash, Entry, Job, Opener, Progress, SortBy};
+use phai_app::{Order, Program};
+use phai_surface::{Column, Control, Dialog, Edit, Form, List, ListHit, Live, Menu, MenuItem, Picture, Rect, Row, View};
+
+/// Where a tab is.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Loc {
+    Dir(PathBuf),
+    /// The person's trash.
+    Trash,
+    /// Names holding the words, under the folder.
+    Search(PathBuf, String),
+}
+
+/// A tab: where it is, where it was and where it went back from.
+#[derive(Debug, Clone)]
+struct Tab {
+    at: Loc,
+    back: Vec<Loc>,
+    forward: Vec<Loc>,
+}
+
+/// What a row of the side pane opens.
+#[derive(Debug, Clone, PartialEq)]
+enum Side {
+    Go(Loc),
+    Heading,
+}
+
+/// What the dialog open now is asking.
+#[derive(Debug, Clone, PartialEq)]
+enum Ask {
+    Rename(PathBuf),
+    /// Gone for good: these.
+    Delete(Vec<PathBuf>),
+    /// A paste whose names are there already: which job, waiting for แทนที่ / ข้าม / เก็บทั้งสอง.
+    Clash(Job),
+    EmptyTrash,
+    /// Only to be read (properties, a message).
+    Nothing,
+}
+
+/// Work going on.
+struct Running {
+    rx: Receiver<Progress>,
+    stop: Arc<AtomicBool>,
+    last: Progress,
+    cut: bool,
+}
+
+/// A small copy of a picture, made on the thumbnail thread: path, its time, its size, the copy.
+type Thumb = (PathBuf, i64, (usize, usize), Picture);
+
+pub struct Files {
+    live: Live,
+    home: PathBuf,
+    tabs: Vec<Tab>,
+    shown: usize,
+    /// The things where the tab is, as read (hidden ones too), sorted.
+    entries: Vec<Entry>,
+    /// The trash's own: where each came from and its .trashinfo, by its path there.
+    trashed: HashMap<PathBuf, (PathBuf, PathBuf)>,
+    side: Vec<Side>,
+    view: View,
+    sort: (SortBy, bool),
+    show_hidden: bool,
+    show_ext: bool,
+    pane: bool,
+    /// Copied or cut (true) files, waiting to be pasted.
+    clip: Option<(bool, Vec<PathBuf>)>,
+    job: Option<Running>,
+    asking: Option<Ask>,
+    order: Option<Order>,
+    /// The folder's own time when read, and when it was last looked at (it is read again when it
+    /// changes: another program wrote there).
+    watch: (Option<SystemTime>, Instant),
+    /// What is typed in the search box, and since when (searched after a short pause).
+    typed: Option<Instant>,
+    searching: Option<(Receiver<Vec<Entry>>, Arc<AtomicBool>)>,
+    /// Pictures' small copies: asked of the thread, kept by path (cleared past a thousand).
+    thumbs: HashMap<PathBuf, (i64, (usize, usize), Picture)>,
+    asked: std::collections::HashSet<PathBuf>,
+    thumb_tx: Option<Sender<(PathBuf, usize)>>,
+    thumb_rx: Option<Receiver<Thumb>>,
+    /// Each kind's colour icon at a size, made once.
+    icons: HashMap<(&'static str, usize), Picture>,
+    /// The window's place as last drawn (which rows are in view).
+    area: Rect,
+    /// What the status says of work, for a moment after it ends.
+    said: Option<(String, Instant)>,
+    /// The scale the pictures were made at (the screen's, from phai-app): another, made again.
+    made_at: f32,
+}
+
+/// The list the files are in now: the narrower one beside the details pane, or the whole width.
+fn list_id(pane: bool) -> &'static str {
+    if pane {
+        "files"
+    } else {
+        "files_wide"
+    }
+}
+
+/// The views of the View menu, by its rows' ids.
+pub const VIEWS: [(&str, View); 8] = [
+    ("v_xl", View::Icons(192)),
+    ("v_l", View::Icons(96)),
+    ("v_m", View::Icons(48)),
+    ("v_s", View::Small),
+    ("v_list", View::Columns),
+    ("v_details", View::Details),
+    ("v_tiles", View::Tiles),
+    ("v_content", View::Rows),
+];
+
+/// A menu item's id without the prefix that keeps it apart in the form (i_ the item's menu, b_ the
+/// background's, t_ the trash's).
+fn plain(id: &str) -> &str {
+    id.strip_prefix("i_").or_else(|| id.strip_prefix("b_")).or_else(|| id.strip_prefix("t_")).unwrap_or(id)
+}
+
+impl Files {
+    /// ไฟล์ at `start` (a folder), for the person whose home is `home`.
+    pub fn open(home: PathBuf, start: PathBuf) -> Files {
+        let mut live = Live::default();
+        live.css = crate::files_ui::sheet();
+        let mut f = Files {
+            live,
+            home,
+            tabs: vec![Tab { at: Loc::Dir(start), back: vec![], forward: vec![] }],
+            shown: 0,
+            entries: vec![],
+            trashed: HashMap::new(),
+            side: vec![],
+            view: View::Icons(96),
+            sort: (SortBy::Name, false),
+            show_hidden: false,
+            show_ext: true,
+            pane: true,
+            clip: None,
+            job: None,
+            asking: None,
+            order: None,
+            watch: (None, Instant::now()),
+            typed: None,
+            searching: None,
+            thumbs: HashMap::new(),
+            asked: Default::default(),
+            thumb_tx: None,
+            thumb_rx: None,
+            icons: HashMap::new(),
+            area: Rect::new(0, 0, FORM.size[0], FORM.size[1]),
+            said: None,
+            made_at: phai_app::scale(),
+        };
+        f.live.focus = Some(list_id(true).into());
+        f.show_pane();
+        f.read();
+        f
+    }
+
+    fn at(&self) -> &Loc {
+        &self.tabs[self.shown].at
+    }
+
+    fn dir(&self) -> Option<&Path> {
+        match self.at() {
+            Loc::Dir(p) | Loc::Search(p, _) => Some(p),
+            Loc::Trash => None,
+        }
+    }
+
+    fn trash(&self) -> PathBuf {
+        fsys::home_trash(&self.home)
+    }
+
+    fn list(&self) -> &List {
+        static EMPTY: std::sync::OnceLock<List> = std::sync::OnceLock::new();
+        self.live.lists.get(list_id(self.pane)).unwrap_or_else(|| EMPTY.get_or_init(List::default))
+    }
+
+    fn list_mut(&mut self) -> &mut List {
+        self.live.lists.entry(list_id(self.pane).into()).or_default()
+    }
+
+    /// The paths chosen, in order.
+    pub fn chosen(&self) -> Vec<PathBuf> {
+        let l = self.list();
+        l.selected().into_iter().filter_map(|i| l.rows.get(i)).map(|r| PathBuf::from(&r.id)).collect()
+    }
+
+    /// Goes to `loc` in the tab shown (where it was kept for ←).
+    pub fn go(&mut self, loc: Loc) {
+        if *self.at() == loc {
+            return self.read();
+        }
+        let t = &mut self.tabs[self.shown];
+        let was = std::mem::replace(&mut t.at, loc);
+        t.back.push(was);
+        if t.back.len() > 200 {
+            t.back.remove(0);
+        }
+        t.forward.clear();
+        self.list_mut().choose_none();
+        self.list_mut().top = 0;
+        self.read();
+    }
+
+    /// Reads where the tab is, again (the choice kept by path).
+    pub fn read(&mut self) {
+        self.trashed.clear();
+        let mut entries = match self.at().clone() {
+            Loc::Dir(d) => match fsys::read_dir(&d) {
+                Ok(v) => v,
+                Err(e) => {
+                    self.say(format!("เปิด {} ไม่ได้: {}", d.display(), fsys::thai_error(&e)));
+                    vec![]
+                }
+            },
+            Loc::Trash => fsys::trash_list(&self.trash())
+                .into_iter()
+                .map(|t| {
+                    self.trashed.insert(t.entry.path.clone(), (t.from.clone(), t.info.clone()));
+                    t.entry
+                })
+                .collect(),
+            Loc::Search(..) => std::mem::take(&mut self.entries),
+        };
+        fsys::sort(&mut entries, self.sort.0, self.sort.1);
+        self.entries = entries;
+        self.watch = (self.dir_time(), Instant::now());
+        self.rows();
+        self.side_rows();
+        self.path_words();
+    }
+
+    fn dir_time(&self) -> Option<SystemTime> {
+        match self.at() {
+            Loc::Dir(d) => std::fs::metadata(d).and_then(|m| m.modified()).ok(),
+            Loc::Trash => std::fs::metadata(self.trash().join("files")).and_then(|m| m.modified()).ok(),
+            Loc::Search(..) => None,
+        }
+    }
+
+    /// A kind's colour icon at `px` (device pixels), made once.
+    fn icon(&mut self, name: &'static str, px: usize) -> Picture {
+        if let Some(p) = self.icons.get(&(name, px)) {
+            return p.clone();
+        }
+        let pic = phai_display::app_icon(name, px)
+            .map(|(argb, w, h)| {
+                // premultiplied ARGB back to R G B A
+                let rgba: Vec<u8> = argb
+                    .iter()
+                    .flat_map(|&p| {
+                        let a = (p >> 24) as u8;
+                        let un = |c: u32| if a == 0 { 0 } else { ((c & 0xFF) * 255 / a as u32).min(255) as u8 };
+                        [un(p >> 16), un(p >> 8), un(p), a]
+                    })
+                    .collect();
+                Picture::new(w, h, rgba)
+            })
+            .unwrap_or_else(|| Picture::new(1, 1, vec![0u8; 4]));
+        self.icons.insert((name, px), pic.clone());
+        pic
+    }
+
+    /// How large a row's picture is in the view now (units).
+    fn picture_px(&self) -> usize {
+        match self.view {
+            View::Icons(px) => px as usize,
+            View::Tiles => 48,
+            View::Rows => 36,
+            _ => 18,
+        }
+    }
+
+    /// The rows of the files' list, from the entries: their words, picture and cells for the view.
+    fn rows(&mut self) {
+        let px = ((self.picture_px() as f32) * phai_app::scale()).round() as usize;
+        let shown: Vec<Entry> = self.entries.iter().filter(|e| self.show_hidden || !e.hidden).cloned().collect();
+        let mut rows = Vec::with_capacity(shown.len());
+        for e in &shown {
+            let k = e.kind();
+            let name = if self.show_ext || e.dir { e.name.clone() } else { fsys::split_ext(&e.name).0.to_string() };
+            let size = if e.dir { String::new() } else { fsys::size_words(e.size) };
+            let date = fsys::date_words(e.modified);
+            let from = self.trashed.get(&e.path).map(|(f, _)| f.parent().map(|p| p.display().to_string()).unwrap_or_default());
+            let mut r = Row::new(e.path.to_string_lossy(), name);
+            r.picture = Some(match self.thumbs.get(&e.path).filter(|t| t.0 == e.modified && self.picture_px() >= 36) {
+                Some(t) => t.2.clone(),
+                None => self.icon(k.icon, px),
+            });
+            match self.view {
+                View::Details => {
+                    r.cells = match (&from, self.at()) {
+                        (Some(f), _) => vec![f.clone(), date, k.words.into(), size],
+                        (None, Loc::Search(..)) => vec![e.path.parent().map(|p| p.display().to_string()).unwrap_or_default(), date, k.words.into(), size],
+                        _ => vec![date, k.words.into(), size],
+                    }
+                }
+                View::Tiles => {
+                    r.more = k.words.into();
+                    r.cells = vec![if e.dir { date } else { size }];
+                }
+                View::Rows => {
+                    r.more = format!("{}{}", k.words, from.map(|f| format!("  ·  จาก {f}")).unwrap_or_default());
+                    r.cells = vec![date, size];
+                }
+                _ => {}
+            }
+            rows.push(r);
+        }
+        let columns = match (self.at(), !self.trashed.is_empty()) {
+            (_, true) => vec![Column::new("ชื่อ", 0), Column::new("ที่เดิม", 160), Column::new("วันที่แก้ไข", 132), Column::new("ชนิด", 96), Column::new("ขนาด", 76).right()],
+            (Loc::Search(..), _) => vec![Column::new("ชื่อ", 0), Column::new("อยู่ที่", 160), Column::new("วันที่แก้ไข", 132), Column::new("ชนิด", 96), Column::new("ขนาด", 76).right()],
+            _ => vec![Column::new("ชื่อ", 0), Column::new("วันที่แก้ไข", 132), Column::new("ชนิด", 96), Column::new("ขนาด", 76).right()],
+        };
+        let (view, sort) = (self.view, self.sort);
+        let l = self.list_mut();
+        l.view = view;
+        if l.columns.len() != columns.len() {
+            l.columns = columns;
+        } else {
+            for (c, n) in l.columns.iter_mut().zip(columns) {
+                c.words = n.words;
+            }
+        }
+        let k = match (sort.0, l.columns.len()) {
+            (SortBy::Name, _) => 0,
+            (SortBy::Date, 4) => 1,
+            (SortBy::Date, _) => 2,
+            (SortBy::Kind, 4) => 2,
+            (SortBy::Kind, _) => 3,
+            (SortBy::Size, 4) => 3,
+            (SortBy::Size, _) => 4,
+        };
+        l.sort = Some((k, sort.1));
+        l.set_rows(rows);
+        self.status();
+        self.details();
+    }
+
+    /// The side pane: หน้าแรก, ปักหมุด (the person's folders and those pinned), เครื่องนี้ (the
+    /// drives, with their space and ⏏), ถังขยะ.
+    fn side_rows(&mut self) {
+        let mut rows = vec![Row::new("home", "หน้าแรก").icon("home")];
+        let mut side = vec![Side::Go(Loc::Dir(self.home.clone()))];
+        rows.push(Row::heading("ปักหมุด"));
+        side.push(Side::Heading);
+        let mut pinned: Vec<(String, PathBuf, &str)> = fsys::places(&self.home).into_iter().map(|p| (p.words, p.path, "folder")).collect();
+        for p in self.pins() {
+            if !pinned.iter().any(|x| x.1 == p) {
+                pinned.push((p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), p, "pin"));
+            }
+        }
+        for (words, path, icon) in pinned {
+            rows.push(Row::new(path.to_string_lossy(), words).icon(icon));
+            side.push(Side::Go(Loc::Dir(path)));
+        }
+        rows.push(Row::heading("เครื่องนี้"));
+        side.push(Side::Heading);
+        let mounts = std::fs::read_to_string("/proc/mounts").unwrap_or_default();
+        for d in fsys::drives(&mounts) {
+            let mut r = Row::new(d.path.to_string_lossy(), &d.words).icon(if d.removable { "usb" } else { "disk" });
+            if let Some((all, free)) = fsys::space(&d.path).filter(|s| s.0 > 0) {
+                r = r.meter(1.0 - free as f32 / all as f32);
+            }
+            if d.removable {
+                r = r.action("eject");
+            }
+            rows.push(r);
+            side.push(Side::Go(Loc::Dir(d.path)));
+        }
+        rows.push(Row::new("trash", "ถังขยะ").icon("delete"));
+        side.push(Side::Go(Loc::Trash));
+        // the row of where the tab is, lit
+        let here = self.at().clone();
+        let lit = side.iter().position(|s| *s == Side::Go(here.clone()));
+        let l = self.live.lists.entry("places".into()).or_default();
+        l.rows = rows;
+        l.marked.clear();
+        l.chosen = lit;
+        self.side = side;
+    }
+
+    /// The folders the person pinned (`~/.config/phai-files/pins`, a path a line).
+    fn pins(&self) -> Vec<PathBuf> {
+        std::fs::read_to_string(self.home.join(".config/phai-files/pins")).unwrap_or_default().lines().filter(|l| !l.trim().is_empty()).map(PathBuf::from).filter(|p| p.is_dir()).collect()
+    }
+
+    fn pin(&mut self, p: &Path) {
+        let mut pins = self.pins();
+        if pins.iter().any(|x| x == p) {
+            pins.retain(|x| x != p);
+        } else {
+            pins.push(p.to_path_buf());
+        }
+        let dir = self.home.join(".config/phai-files");
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::fs::write(dir.join("pins"), pins.iter().map(|p| format!("{}\n", p.display())).collect::<String>());
+        self.side_rows();
+    }
+
+    /// The parts of the path (the address box while it has not the keyboard) and its words.
+    fn path_words(&mut self) {
+        let (parts, words) = match self.at().clone() {
+            Loc::Trash => (vec!["ถังขยะ".to_string()], String::new()),
+            Loc::Search(d, w) => {
+                let mut p: Vec<String> = crumbs(&self.home, &d).into_iter().map(|c| c.0).collect();
+                p.push(format!("ผลการค้นหา “{w}”"));
+                (p, d.display().to_string())
+            }
+            Loc::Dir(d) => (crumbs(&self.home, &d).into_iter().map(|c| c.0).collect(), d.display().to_string()),
+        };
+        self.live.crumbs.insert("path".into(), parts);
+        if self.live.focus.as_deref() != Some("path") {
+            self.live.edits.insert("path".into(), Edit::new(words));
+        }
+        let title = match self.at() {
+            Loc::Trash => "ถังขยะ".to_string(),
+            Loc::Search(_, w) => format!("ค้นหา {w}"),
+            Loc::Dir(d) => crumbs(&self.home, d).last().map(|c| c.0.clone()).unwrap_or_default(),
+        };
+        let names: Vec<String> = self.tabs.iter().map(|t| match &t.at {
+            Loc::Trash => "ถังขยะ".to_string(),
+            Loc::Search(_, w) => format!("ค้นหา {w}"),
+            Loc::Dir(d) => crumbs(&self.home, d).last().map(|c| c.0.clone()).unwrap_or_default(),
+        }).collect();
+        let tb = self.live.tabs.entry("tabs".into()).or_default();
+        tb.names = names;
+        tb.shown = self.shown;
+        let _ = title;
+        // ← → ↑ only when they go somewhere
+        let t = &self.tabs[self.shown];
+        let (back, fwd) = (t.back.is_empty(), t.forward.is_empty());
+        let up = self.dir().and_then(Path::parent).is_none();
+        for (id, off) in [("back", back), ("forward", fwd), ("up", up)] {
+            set_off(&mut self.live, id, off);
+        }
+    }
+
+    /// The status: how many, how many chosen and their size; or what the work is doing.
+    fn status(&mut self) {
+        let words = if let Some(j) = &self.job {
+            let p = &j.last;
+            let pct = if p.total_bytes > 0 { format!(" {}%", p.done_bytes * 100 / p.total_bytes) } else { String::new() };
+            format!("{}{pct}", p.doing)
+        } else if let Some((s, at)) = self.said.as_ref().filter(|s| s.1.elapsed() < Duration::from_secs(6)) {
+            let _ = at;
+            s.clone()
+        } else if self.searching.is_some() {
+            "กำลังค้นหา…".to_string()
+        } else {
+            let l = self.list();
+            let n = l.rows.len();
+            let sel = l.selected();
+            let size: u64 = sel.iter().filter_map(|&i| self.entry_at(i)).filter(|e| !e.dir).map(|e| e.size).sum();
+            let mut s = format!("{n} รายการ");
+            if !sel.is_empty() {
+                s.push_str(&format!("   ·   เลือก {} รายการ", sel.len()));
+                if size > 0 {
+                    s.push_str(&format!(" {}", fsys::size_words(size)));
+                }
+            }
+            if let Some((cut, files)) = &self.clip {
+                s.push_str(&format!("   ·   {} {} รายการรอวาง", if *cut { "ตัด" } else { "คัดลอก" }, files.len()));
+            }
+            s
+        };
+        self.live.set_text("status", words);
+        // what cannot be done now is quiet (Explorer's grey): nothing chosen, nothing to paste
+        let none = self.list().selected().is_empty();
+        let trash = matches!(self.at(), Loc::Trash);
+        let dir = matches!(self.at(), Loc::Dir(_));
+        for (id, off) in [("cut", none || trash), ("copy", none || trash), ("rename", self.list().selected().len() != 1 || trash), ("share", none || trash), ("delete", none), ("paste", self.clip.is_none() || !dir), ("new", !dir), ("open", none || trash)] {
+            set_off(&mut self.live, id, off);
+        }
+        let list = matches!(self.view, View::Details | View::Columns | View::Small | View::Rows);
+        set(&mut self.live, "as_list", list);
+        set(&mut self.live, "as_icons", !list);
+        set(&mut self.live, "pane_button", self.pane);
+    }
+
+    fn say(&mut self, s: String) {
+        self.said = Some((s, Instant::now()));
+        self.status();
+    }
+
+    fn entry_at(&self, i: usize) -> Option<&Entry> {
+        let id = &self.list().rows.get(i)?.id;
+        self.entries.iter().find(|e| e.path.as_os_str().to_string_lossy() == id.as_str())
+    }
+
+    /// The details pane: the one chosen (its picture, kind, size, date, where), or how many and
+    /// their size, or the folder itself.
+    fn details(&mut self) {
+        if !self.pane {
+            return;
+        }
+        let sel = self.list().selected();
+        let mut facts: Vec<(&str, String)> = vec![];
+        let (name, pic) = match sel.as_slice() {
+            [i] => match self.entry_at(*i).cloned() {
+                Some(e) => {
+                    let k = e.kind();
+                    facts.push(("ชนิด", k.words.into()));
+                    if !e.dir {
+                        facts.push(("ขนาด", fsys::size_words(e.size)));
+                    }
+                    if let Some(t) = self.thumbs.get(&e.path) {
+                        facts.push(("ภาพ", format!("{} × {}", t.1 .0, t.1 .1)));
+                    }
+                    facts.push(("แก้ไขเมื่อ", fsys::date_words(e.modified)));
+                    if let Some((from, _)) = self.trashed.get(&e.path) {
+                        facts.push(("ที่เดิม", from.display().to_string()));
+                    } else if let Some(p) = e.path.parent() {
+                        facts.push(("อยู่ที่", crumbs(&self.home, p).into_iter().map(|c| c.0).collect::<Vec<_>>().join(" › ")));
+                    }
+                    if e.link {
+                        facts.push(("ลิงก์ไปที่", std::fs::read_link(&e.path).map(|p| p.display().to_string()).unwrap_or_default()));
+                    }
+                    let pic = match self.thumbs.get(&e.path) {
+                        Some(t) => t.2.clone(),
+                        None => {
+                            if k.picture {
+                                self.ask_thumb(&e.path);
+                            }
+                            self.icon(k.icon, (96.0 * phai_app::scale()) as usize)
+                        }
+                    };
+                    (e.name.clone(), pic)
+                }
+                None => (String::new(), self.icon("files", 96)),
+            },
+            [] => {
+                let n = self.list().rows.len();
+                facts.push(("มี", format!("{n} รายการ")));
+                let name = match self.at() {
+                    Loc::Trash => "ถังขยะ".into(),
+                    Loc::Search(_, w) => format!("ค้นหา “{w}”"),
+                    Loc::Dir(d) => crumbs(&self.home, d).last().map(|c| c.0.clone()).unwrap_or_default(),
+                };
+                if let Some(d) = self.dir().map(Path::to_path_buf) {
+                    if let Some((all, free)) = fsys::space(&d) {
+                        facts.push(("ดิสก์ว่าง", format!("{} จาก {}", fsys::size_words(free), fsys::size_words(all))));
+                    }
+                }
+                (name, self.icon("files", (96.0 * phai_app::scale()) as usize))
+            }
+            many => {
+                let size: u64 = many.iter().filter_map(|&i| self.entry_at(i)).filter(|e| !e.dir).map(|e| e.size).sum();
+                facts.push(("ขนาดรวม", fsys::size_words(size)));
+                (format!("เลือก {} รายการ", many.len()), self.icon("files", (96.0 * phai_app::scale()) as usize))
+            }
+        };
+        self.live.set_text("pane_name", name);
+        self.live.set_image("preview", pic.w, pic.h, pic.rgba.clone());
+        let rows = facts.into_iter().map(|(k, v)| Row::new(k, k).cells([v])).collect();
+        let l = self.live.lists.entry("facts".into()).or_default();
+        l.rows = rows;
+        l.chosen = None;
+        l.marked.clear();
+    }
+
+    /// Shows or hides the details pane: the files move to the narrow list or the wide one.
+    fn show_pane(&mut self) {
+        let (from, to) = (list_id(!self.pane), list_id(self.pane));
+        if let Some(l) = self.live.lists.remove(from) {
+            self.live.lists.insert(to.into(), l);
+        }
+        if self.live.focus.as_deref() == Some(from) {
+            self.live.focus = Some(to.into());
+        }
+        self.live.hidden.insert(from.into());
+        self.live.hidden.remove(to);
+        for id in ["sep4", "preview", "pane_name", "facts", "open", "share2"] {
+            if self.pane {
+                self.live.hidden.remove(id);
+            } else {
+                self.live.hidden.insert(id.into());
+            }
+        }
+        self.status();
+        self.details();
+    }
+
+    /// Opens what is chosen: a folder here (the first), each file in its program.
+    pub fn open_chosen(&mut self) {
+        let chosen = self.chosen();
+        if matches!(self.at(), Loc::Trash) {
+            return self.say("ของในถังขยะ กู้คืนก่อนจึงเปิดได้".into());
+        }
+        if let Some(d) = chosen.iter().find(|p| p.is_dir()).cloned() {
+            return self.go(Loc::Dir(d));
+        }
+        for f in chosen {
+            self.open_file(&f);
+        }
+    }
+
+    fn open_file(&mut self, f: &Path) {
+        let name = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let (cmd, args): (&str, &[&str]) = match fsys::kind_of(&name, false).opener {
+            Opener::View => ("phai-view", &[]),
+            Opener::Notes => ("phai-notes", &[]),
+            Opener::Writer => ("libreoffice", &["--writer"]),
+            Opener::Calc => ("libreoffice", &["--calc"]),
+            Opener::Impress => ("libreoffice", &["--impress"]),
+            Opener::Web => ("firefox", &[]),
+            Opener::Media => ("mpv", &["--force-window", "--player-operation-mode=pseudo-gui"]),
+            Opener::Windows => ("phai-win", &[]),
+            Opener::Folder => return self.go(Loc::Dir(f.to_path_buf())),
+            Opener::None => {
+                self.asking = Some(Ask::Nothing);
+                self.live.dialog = Some(Dialog::alert("เปิดไม่ได้", &format!("ยังไม่มีโปรแกรมที่เปิดไฟล์ชนิดนี้ ({name})"), "ตกลง"));
+                return;
+            }
+        };
+        match std::process::Command::new(cmd).args(args).arg(f).spawn() {
+            Ok(_) => self.say(format!("กำลังเปิด {name}…")),
+            Err(_) => {
+                self.asking = Some(Ask::Nothing);
+                self.live.dialog = Some(Dialog::alert("เปิดไม่ได้", &format!("ไม่พบโปรแกรมที่เปิด {name} ในเครื่องนี้"), "ตกลง"));
+            }
+        }
+    }
+
+    /// Starts long work on its own thread.
+    fn start(&mut self, job: Job, clash: Clash) {
+        if self.job.is_some() {
+            return self.say("รอให้งานที่ทำอยู่เสร็จก่อน".into());
+        }
+        let cut = matches!(job, Job::Move { .. });
+        let (rx, stop) = fsys::start(job, clash);
+        self.job = Some(Running { rx, stop, last: Progress { doing: "กำลังเริ่ม…".into(), ..Progress::default() }, cut });
+        self.status();
+    }
+
+    /// Pastes what was copied or cut, here (asking first when names are already here).
+    pub fn paste_here(&mut self) {
+        let (Some((cut, files)), Some(to)) = (self.clip.clone(), self.dir().map(Path::to_path_buf)) else {
+            return self.say("ยังไม่ได้คัดลอกหรือตัดอะไร".into());
+        };
+        if matches!(self.at(), Loc::Search(..)) {
+            return self.say("วางในผลการค้นหาไม่ได้ เปิดโฟลเดอร์ก่อน".into());
+        }
+        let job = if cut { Job::Move { from: files.clone(), to: to.clone() } } else { Job::Copy { from: files.clone(), to: to.clone() } };
+        let same = fsys::clashes(&files, &to);
+        if same.is_empty() {
+            self.start(job, Clash::KeepBoth);
+        } else {
+            let what = if same.len() == 1 { format!("มี “{}” อยู่ที่นี่แล้ว", same[0]) } else { format!("มีชื่อเดียวกันอยู่ที่นี่แล้ว {} รายการ", same.len()) };
+            self.asking = Some(Ask::Clash(job));
+            self.live.dialog = Some(Dialog {
+                title: "ชื่อซ้ำ".into(),
+                message: format!("{what} จะทำอย่างไร"),
+                buttons: vec![("skip".into(), "ข้าม".into()), ("both".into(), "เก็บทั้งสอง".into()), ("replace".into(), "แทนที่".into())],
+                cancel: Some(0),
+                ..Dialog::default()
+            });
+        }
+        if cut {
+            self.clip = None;
+        }
+    }
+
+    fn copy_or_cut(&mut self, cut: bool) {
+        let files = self.chosen();
+        if files.is_empty() || matches!(self.at(), Loc::Trash) {
+            return;
+        }
+        self.say(format!("{} {} รายการ กด วาง ในโฟลเดอร์ที่ต้องการ", if cut { "ตัด" } else { "คัดลอก" }, files.len()));
+        self.clip = Some((cut, files));
+    }
+
+    /// Delete: into the trash (as Explorer, no question); `forever` (Shift+Delete, or in the
+    /// trash): gone for good, asked first.
+    pub fn delete_chosen(&mut self, forever: bool) {
+        let files = self.chosen();
+        if files.is_empty() {
+            return;
+        }
+        if forever || matches!(self.at(), Loc::Trash) {
+            let what = if files.len() == 1 { format!("“{}”", files[0].file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()) } else { format!("{} รายการ", files.len()) };
+            self.asking = Some(Ask::Delete(files));
+            self.live.dialog = Some(Dialog::confirm("ลบถาวร", &format!("ลบ {what} ถาวร กู้คืนไม่ได้อีก"), "ยกเลิก", "ลบถาวร"));
+        } else {
+            self.start(Job::Trash { from: files, trash: self.trash() }, Clash::KeepBoth);
+        }
+    }
+
+    /// Asks a new name for the one chosen (its name without the extension chosen, as Explorer).
+    pub fn rename_chosen(&mut self) {
+        let Some(p) = self.chosen().into_iter().next() else { return };
+        if matches!(self.at(), Loc::Trash) {
+            return;
+        }
+        self.rename_ask(p);
+    }
+
+    fn rename_ask(&mut self, p: PathBuf) {
+        let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let mut d = Dialog::prompt("เปลี่ยนชื่อ", "ชื่อใหม่", &name, "ยกเลิก", "เปลี่ยนชื่อ");
+        if let Some(e) = d.input.as_mut() {
+            let stem = if p.is_dir() { name.len() } else { fsys::split_ext(&name).0.len() };
+            e.anchor = Some(0);
+            e.caret = stem;
+        }
+        self.asking = Some(Ask::Rename(p));
+        self.live.dialog = Some(d);
+    }
+
+    /// A new folder here, named then (โฟลเดอร์ใหม่, โฟลเดอร์ใหม่ (2)...).
+    pub fn new_folder(&mut self) {
+        let Some(d) = self.dir().map(Path::to_path_buf).filter(|_| matches!(self.at(), Loc::Dir(_))) else { return };
+        let p = fsys::free_name(&d, "โฟลเดอร์ใหม่");
+        match std::fs::create_dir(&p) {
+            Ok(()) => {
+                self.read();
+                self.choose_path(&p);
+                self.rename_ask(p);
+            }
+            Err(e) => self.say(format!("สร้างโฟลเดอร์ไม่ได้: {}", fsys::thai_error(&e))),
+        }
+    }
+
+    fn new_text(&mut self) {
+        let Some(d) = self.dir().map(Path::to_path_buf).filter(|_| matches!(self.at(), Loc::Dir(_))) else { return };
+        let p = fsys::free_name(&d, "เอกสารข้อความใหม่.txt");
+        match std::fs::write(&p, b"") {
+            Ok(()) => {
+                self.read();
+                self.choose_path(&p);
+                self.rename_ask(p);
+            }
+            Err(e) => self.say(format!("สร้างไฟล์ไม่ได้: {}", fsys::thai_error(&e))),
+        }
+    }
+
+    fn choose_path(&mut self, p: &Path) {
+        let id = p.to_string_lossy().into_owned();
+        let area = self.area;
+        let lid = list_id(self.pane);
+        let r = FORM.rect(area, lid).unwrap_or(area);
+        let l = self.list_mut();
+        if let Some(i) = l.rows.iter().position(|r| r.id == id) {
+            l.click(i, false, false);
+            phai_surface::list::keep_chosen_in_view(r, l);
+        }
+        self.status();
+        self.details();
+    }
+
+    /// Properties: what the one chosen is (or the folder), in a dialog to read.
+    fn properties(&mut self) {
+        let chosen = self.chosen();
+        let target = chosen.first().cloned().or_else(|| self.dir().map(Path::to_path_buf));
+        let Some(p) = target else { return };
+        let Ok(e) = fsys::entry(&p) else { return };
+        let mut lines = vec![format!("ชนิด: {}", e.kind().words), format!("ที่อยู่: {}", p.display())];
+        if e.dir {
+            let stop = AtomicBool::new(false);
+            let (bytes, n) = fsys::measure(&[p.clone()], &stop);
+            lines.push(format!("ขนาด: {} ({} รายการข้างใน)", fsys::size_words(bytes), n.saturating_sub(1)));
+        } else {
+            lines.push(format!("ขนาด: {} ({} ไบต์)", fsys::size_words(e.size), e.size));
+        }
+        lines.push(format!("แก้ไขเมื่อ: {}", fsys::date_words(e.modified)));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if let Ok(m) = std::fs::metadata(&p) {
+                let mode = m.permissions().mode();
+                lines.push(format!("สิทธิ์: {}", if mode & 0o200 != 0 { "อ่านและเขียนได้" } else { "อ่านอย่างเดียว" }));
+            }
+        }
+        self.asking = Some(Ask::Nothing);
+        self.live.dialog = Some(Dialog::alert(&format!("คุณสมบัติของ {}", e.name), &lines.join("\n"), "ตกลง"));
+    }
+
+    /// The menu `name` of the form with its rows' state now (the view and sort in force dotted,
+    /// วาง off with nothing to paste), at (x, y) (its top-left corner).
+    fn menu_at(&mut self, name: &str, x: i32, y: i32) {
+        let Some(items) = menu_named(name, false) else { return };
+        let items: Vec<MenuItem> = items
+            .into_iter()
+            .map(|i| {
+                let id = plain(&i.id).to_string();
+                let on = match id.as_str() {
+                    "pane" => self.pane,
+                    "show_ext" => self.show_ext,
+                    "show_hidden" => self.show_hidden,
+                    "s_name" => self.sort.0 == SortBy::Name,
+                    "s_date" => self.sort.0 == SortBy::Date,
+                    "s_kind" => self.sort.0 == SortBy::Kind,
+                    "s_size" => self.sort.0 == SortBy::Size,
+                    "s_up" => !self.sort.1,
+                    "s_down" => self.sort.1,
+                    v => VIEWS.iter().any(|(k, w)| *k == v && *w == self.view),
+                };
+                let off = match id.as_str() {
+                    "paste" => self.clip.is_none() || !matches!(self.at(), Loc::Dir(_)),
+                    "empty_trash" => !matches!(self.at(), Loc::Trash) && fsys::trash_list(&self.trash()).is_empty(),
+                    "new_folder" | "new_text" | "terminal" => !matches!(self.at(), Loc::Dir(_)),
+                    "rename" | "open_tab" => self.chosen().len() != 1,
+                    _ => false,
+                };
+                i.checked(on).off(off)
+            })
+            .collect();
+        let mut m = Menu::new(items, x + 300, y);
+        m.width = 300;
+        self.live.menu = Some(m);
+    }
+
+    /// A menu dropping from under button `id`.
+    fn menu_under(&mut self, name: &str, id: &str) {
+        let r = FORM.rect(self.area, id).unwrap_or(self.area);
+        self.menu_at(name, r.x, r.bottom() + 2);
+    }
+
+    fn set_view(&mut self, v: View) {
+        self.view = v;
+        self.rows();
+    }
+
+    fn set_sort(&mut self, by: SortBy, desc: bool) {
+        self.sort = (by, desc);
+        fsys::sort(&mut self.entries, by, desc);
+        self.rows();
+    }
+
+    /// A small copy of a picture is asked of the thread (once).
+    fn ask_thumb(&mut self, p: &Path) {
+        if self.asked.contains(p) {
+            return;
+        }
+        if self.thumb_tx.is_none() {
+            let (tx, rx) = std::sync::mpsc::channel::<(PathBuf, usize)>();
+            let (back_tx, back_rx) = std::sync::mpsc::channel::<Thumb>();
+            std::thread::spawn(move || thumbnails(rx, back_tx));
+            self.thumb_tx = Some(tx);
+            self.thumb_rx = Some(back_rx);
+        }
+        self.asked.insert(p.to_path_buf());
+        let px = (256.0 * phai_app::scale()) as usize;
+        if let Some(tx) = &self.thumb_tx {
+            let _ = tx.send((p.to_path_buf(), px));
+        }
+    }
+
+    /// The pictures in view are asked for their small copies (the icon views and tiles only).
+    fn thumbs_in_view(&mut self) {
+        if self.picture_px() < 36 {
+            return;
+        }
+        let lid = list_id(self.pane);
+        let Some(r) = FORM.rect(self.area, lid) else { return };
+        let l = self.list();
+        let g = phai_surface::list::geo(r, l);
+        let end = (l.top + g.fit() + g.per).min(l.rows.len());
+        let want: Vec<PathBuf> = l.rows[l.top.min(end)..end].iter().map(|r| PathBuf::from(&r.id)).filter(|p| fsys::kind_of(&p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), false).picture).filter(|p| !self.thumbs.contains_key(p)).collect();
+        for p in want {
+            self.ask_thumb(&p);
+        }
+    }
+
+    fn search_now(&mut self) {
+        let words = self.live.edits.get("find").map(|e| e.text.trim().to_string()).unwrap_or_default();
+        if let Some((_, stop)) = self.searching.take() {
+            stop.store(true, Ordering::Relaxed);
+        }
+        let base = match self.at().clone() {
+            Loc::Search(d, _) | Loc::Dir(d) => d,
+            Loc::Trash => return,
+        };
+        if words.is_empty() {
+            if matches!(self.at(), Loc::Search(..)) {
+                self.go(Loc::Dir(base));
+            }
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let s = stop.clone();
+        let (d, w, hidden) = (base.clone(), words.clone(), self.show_hidden);
+        std::thread::spawn(move || {
+            let _ = tx.send(fsys::search(&d, &w, 5000, hidden, &s));
+        });
+        self.searching = Some((rx, stop));
+        let t = &mut self.tabs[self.shown];
+        if !matches!(t.at, Loc::Search(..)) {
+            let was = std::mem::replace(&mut t.at, Loc::Search(base.clone(), words.clone()));
+            t.back.push(was);
+        } else {
+            t.at = Loc::Search(base, words);
+        }
+        self.entries.clear();
+        self.rows();
+        self.path_words();
+    }
+
+    /// What a menu row, a key or a button asks, by its plain id.
+    fn command(&mut self, id: &str) {
+        if let Some((_, v)) = VIEWS.iter().find(|(k, _)| *k == id) {
+            return self.set_view(*v);
+        }
+        match id {
+            "new_folder" => self.new_folder(),
+            "new_text" => self.new_text(),
+            "pane" => {
+                self.pane = !self.pane;
+                self.show_pane();
+            }
+            "show_ext" => {
+                self.show_ext = !self.show_ext;
+                self.rows();
+            }
+            "show_hidden" => {
+                self.show_hidden = !self.show_hidden;
+                self.rows();
+            }
+            "s_name" => self.set_sort(SortBy::Name, self.sort.1),
+            "s_date" => self.set_sort(SortBy::Date, self.sort.1),
+            "s_kind" => self.set_sort(SortBy::Kind, self.sort.1),
+            "s_size" => self.set_sort(SortBy::Size, self.sort.1),
+            "s_up" => self.set_sort(self.sort.0, false),
+            "s_down" => self.set_sort(self.sort.0, true),
+            "select_all" => {
+                self.list_mut().choose_all();
+                self.status();
+                self.details();
+            }
+            "select_none" => {
+                self.list_mut().choose_none();
+                self.status();
+                self.details();
+            }
+            "invert" => {
+                let l = self.list_mut();
+                let was: std::collections::BTreeSet<usize> = l.selected().into_iter().collect();
+                l.marked = (0..l.rows.len()).filter(|i| !was.contains(i)).collect();
+                l.chosen = l.marked.iter().next().copied();
+                self.status();
+                self.details();
+            }
+            "terminal" => {
+                if let Some(d) = self.dir().map(Path::to_path_buf) {
+                    if std::process::Command::new("foot").current_dir(&d).spawn().is_err() {
+                        self.say("ไม่พบเทอร์มินัลในเครื่องนี้".into());
+                    }
+                }
+            }
+            "empty_trash" => {
+                self.asking = Some(Ask::EmptyTrash);
+                self.live.dialog = Some(Dialog::confirm("ล้างถังขยะ", "ลบทุกอย่างในถังขยะถาวร กู้คืนไม่ได้อีก", "ยกเลิก", "ล้างถังขยะ"));
+            }
+            "props" => self.properties(),
+            "open" => self.open_chosen(),
+            "open_tab" => {
+                if let Some(d) = self.chosen().into_iter().find(|p| p.is_dir()) {
+                    self.new_tab(Loc::Dir(d));
+                }
+            }
+            "cut" => self.copy_or_cut(true),
+            "copy" => self.copy_or_cut(false),
+            "paste" => self.paste_here(),
+            "rename" => self.rename_chosen(),
+            "delete" => self.delete_chosen(false),
+            "delete_forever" => self.delete_chosen(true),
+            "refresh" => self.read(),
+            "pin" => {
+                if let Some(d) = self.chosen().into_iter().find(|p| p.is_dir()).or_else(|| self.dir().map(Path::to_path_buf)) {
+                    self.pin(&d);
+                }
+            }
+            "restore" => {
+                let items: Vec<(PathBuf, PathBuf, PathBuf)> = self.chosen().into_iter().filter_map(|p| self.trashed.get(&p).map(|(from, info)| (p.clone(), from.clone(), info.clone()))).collect();
+                if !items.is_empty() {
+                    self.start(Job::Restore { items }, Clash::KeepBoth);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn new_tab(&mut self, at: Loc) {
+        self.tabs.push(Tab { at, back: vec![], forward: vec![] });
+        self.shown = self.tabs.len() - 1;
+        self.list_mut().choose_none();
+        self.list_mut().top = 0;
+        self.read();
+    }
+
+    fn close_tab(&mut self, i: usize) {
+        if self.tabs.len() == 1 {
+            self.order = Some(Order::Close);
+            return;
+        }
+        self.tabs.remove(i);
+        self.shown = self.shown.min(self.tabs.len() - 1);
+        self.read();
+    }
+
+    /// The work's news, a picture's small copy, a folder changed, a search done: true when the
+    /// window should be drawn again.
+    fn news(&mut self) -> bool {
+        let mut dirty = false;
+        // the window moved to a screen of another scale (or learnt its own): pictures made again
+        // at the screen's pixels
+        if (phai_app::scale() - self.made_at).abs() > 0.01 {
+            self.made_at = phai_app::scale();
+            self.icons.clear();
+            self.thumbs.clear();
+            self.asked.clear();
+            self.rows();
+            dirty = true;
+        }
+        // the work
+        if let Some(j) = self.job.as_mut() {
+            let mut last = None;
+            while let Ok(p) = j.rx.try_recv() {
+                last = Some(p);
+            }
+            if let Some(p) = last {
+                j.last = p;
+                dirty = true;
+            }
+            if j.last.finished {
+                let j = self.job.take().expect("the job");
+                let _ = j.cut;
+                self.read();
+                if !j.last.made.is_empty() {
+                    let ids: std::collections::HashSet<String> = j.last.made.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+                    let l = self.list_mut();
+                    l.marked = l.rows.iter().enumerate().filter(|(_, r)| ids.contains(&r.id)).map(|(i, _)| i).collect();
+                    l.chosen = l.marked.iter().next().copied();
+                    if l.marked.len() == 1 {
+                        l.marked.clear();
+                    }
+                }
+                if j.last.errors.is_empty() {
+                    self.say(j.last.doing.clone());
+                } else {
+                    self.asking = Some(Ask::Nothing);
+                    let list = j.last.errors.iter().take(8).cloned().collect::<Vec<_>>().join("\n");
+                    let more = if j.last.errors.len() > 8 { format!("\nและอีก {} รายการ", j.last.errors.len() - 8) } else { String::new() };
+                    self.live.dialog = Some(Dialog::alert("ทำไม่ได้บางรายการ", &format!("{list}{more}"), "ตกลง"));
+                    self.say(j.last.doing.clone());
+                }
+                dirty = true;
+            }
+            self.status();
+        }
+        // a picture's small copies
+        let mut got = vec![];
+        if let Some(rx) = &self.thumb_rx {
+            while let Ok(t) = rx.try_recv() {
+                got.push(t);
+            }
+        }
+        if !got.is_empty() {
+            if self.thumbs.len() > 1000 {
+                self.thumbs.clear();
+                self.asked.clear();
+            }
+            for (p, t, dims, pic) in got {
+                self.thumbs.insert(p, (t, dims, pic));
+            }
+            let px = self.picture_px();
+            let lid = list_id(self.pane);
+            if let Some(l) = self.live.lists.get_mut(lid) {
+                for r in l.rows.iter_mut() {
+                    if let Some(t) = self.thumbs.get(Path::new(&r.id)).filter(|_| px >= 36) {
+                        if r.picture.as_ref() != Some(&t.2) {
+                            r.picture = Some(t.2.clone());
+                        }
+                    }
+                }
+            }
+            self.details();
+            dirty = true;
+        }
+        // a search's names
+        if let Some((rx, _)) = &self.searching {
+            if let Ok(found) = rx.try_recv() {
+                self.searching = None;
+                self.entries = found;
+                fsys::sort(&mut self.entries, self.sort.0, self.sort.1);
+                self.rows();
+                dirty = true;
+            }
+        }
+        // a pause after typing in the search box: search
+        if self.typed.is_some_and(|t| t.elapsed() > Duration::from_millis(350)) {
+            self.typed = None;
+            self.search_now();
+            dirty = true;
+        }
+        // the folder changed (another program wrote there): read again, each second and a half
+        if self.watch.1.elapsed() > Duration::from_millis(1500) && self.job.is_none() {
+            self.watch.1 = Instant::now();
+            if self.dir_time() != self.watch.0 && !matches!(self.at(), Loc::Search(..)) {
+                self.read();
+                dirty = true;
+            }
+        }
+        if self.said.as_ref().is_some_and(|s| s.1.elapsed() > Duration::from_secs(6)) {
+            self.said = None;
+            self.status();
+            dirty = true;
+        }
+        dirty
+    }
+}
+
+/// A control not to be used now, or again.
+fn set_off(live: &mut Live, id: &str, off: bool) {
+    if off {
+        live.off.insert(id.into());
+    } else {
+        live.off.remove(id);
+    }
+}
+
+/// A button lit (checked) or not.
+fn set(live: &mut Live, id: &str, on: bool) {
+    if on {
+        live.checked.insert(id.into());
+    } else {
+        live.checked.remove(id);
+    }
+}
+
+/// The parts of a path as people read them, each with where it goes: under the home, from its
+/// name; on a USB stick, from its name; else from ดิสก์ระบบ.
+pub fn crumbs(home: &Path, p: &Path) -> Vec<(String, PathBuf)> {
+    let name = |q: &Path| q.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let (mut out, base) = if let Ok(rest) = p.strip_prefix(home) {
+        (vec![(name(home), home.to_path_buf())], rest.to_path_buf())
+    } else if let Some(m) = ["/media", "/run/media", "/mnt"].iter().find(|m| p.starts_with(m)) {
+        // /media/PERSON/LABEL: the stick's name first
+        let parts: Vec<_> = p.strip_prefix(m).unwrap_or(p).components().collect();
+        let skip = if *m == "/mnt" { 1 } else { 2 }.min(parts.len());
+        let root: PathBuf = Path::new(m).join(parts[..skip].iter().collect::<PathBuf>());
+        let rest: PathBuf = parts[skip..].iter().collect();
+        (vec![(name(&root), root)], rest)
+    } else {
+        (vec![("ดิสก์ระบบ".to_string(), PathBuf::from("/"))], p.strip_prefix("/").unwrap_or(p).to_path_buf())
+    };
+    let mut at = out[0].1.clone();
+    for c in base.components() {
+        at = at.join(c);
+        out.push((c.as_os_str().to_string_lossy().into_owned(), at.clone()));
+    }
+    out
+}
+
+/// The thumbnail thread: each picture read and made small (at most `px` on its longer side), sent
+/// back with its own size; a file too large or not a picture it can read is passed over.
+fn thumbnails(rx: Receiver<(PathBuf, usize)>, tx: Sender<Thumb>) {
+    for (p, px) in rx {
+        let Ok(m) = std::fs::metadata(&p) else { continue };
+        if m.len() > 64 << 20 {
+            continue;
+        }
+        let t = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64).unwrap_or(0);
+        let Ok(bytes) = std::fs::read(&p) else { continue };
+        let Ok(img) = phai_image::decode(&bytes) else { continue };
+        let dims = (img.width, img.height);
+        let k = (px as f32 / img.width.max(img.height).max(1) as f32).min(1.0);
+        let (w, h) = (((img.width as f32 * k).round() as usize).max(1), ((img.height as f32 * k).round() as usize).max(1));
+        let small = if (w, h) == dims { img } else { phai_image::resize(&img, w, h) };
+        if tx.send((p, t, dims, Picture::new(small.width, small.height, small.rgba))).is_err() {
+            return;
+        }
+    }
+}
+
+impl FilesEvents for Files {
+    fn back(&mut self, _sender: &Control) {
+        let t = &mut self.tabs[self.shown];
+        if let Some(loc) = t.back.pop() {
+            let was = std::mem::replace(&mut t.at, loc);
+            t.forward.push(was);
+            self.read();
+        }
+    }
+
+    fn forward(&mut self, _sender: &Control) {
+        let t = &mut self.tabs[self.shown];
+        if let Some(loc) = t.forward.pop() {
+            let was = std::mem::replace(&mut t.at, loc);
+            t.back.push(was);
+            self.read();
+        }
+    }
+
+    fn up(&mut self, _sender: &Control) {
+        let here = self.dir().map(Path::to_path_buf);
+        if let Some(parent) = here.as_deref().and_then(Path::parent).map(Path::to_path_buf) {
+            self.go(Loc::Dir(parent));
+            if let Some(h) = here {
+                self.choose_path(&h);
+            }
+        }
+    }
+
+    fn refresh(&mut self, _sender: &Control) {
+        self.read();
+    }
+
+    fn new_menu(&mut self, _sender: &Control) {
+        self.menu_under("new", "new");
+    }
+
+    fn cut(&mut self, _sender: &Control) {
+        self.copy_or_cut(true);
+    }
+
+    fn copy(&mut self, _sender: &Control) {
+        self.copy_or_cut(false);
+    }
+
+    fn paste(&mut self, _sender: &Control) {
+        self.paste_here();
+    }
+
+    fn rename(&mut self, _sender: &Control) {
+        self.rename_chosen();
+    }
+
+    fn share(&mut self, _sender: &Control) {
+        // no sharing service on Phai Desktop yet: say where the file is, to send it by hand
+        let chosen = self.chosen();
+        let what = match chosen.as_slice() {
+            [] => return self.say("เลือกไฟล์ที่จะแชร์ก่อน".into()),
+            [one] => one.display().to_string(),
+            many => format!("{} รายการ", many.len()),
+        };
+        self.asking = Some(Ask::Nothing);
+        self.live.dialog = Some(Dialog::alert("แชร์", &format!("การแชร์ผ่านเครือข่ายจะมากับ Phai Server ตอนนี้คัดลอกลงแฟลชไดรฟ์ได้: {what}"), "ตกลง"));
+    }
+
+    fn delete(&mut self, _sender: &Control) {
+        let (shift, _) = phai_app::mods();
+        self.delete_chosen(shift);
+    }
+
+    fn sort_menu(&mut self, _sender: &Control) {
+        self.menu_under("sort", "sort");
+    }
+
+    fn view_menu(&mut self, _sender: &Control) {
+        self.menu_under("view", "view");
+    }
+
+    fn more_menu(&mut self, _sender: &Control) {
+        self.menu_under("more", "more");
+    }
+
+    fn pane(&mut self, _sender: &Control) {
+        self.command("pane");
+    }
+
+    fn open(&mut self, _sender: &Control) {
+        self.open_chosen();
+    }
+
+    fn as_list(&mut self, _sender: &Control) {
+        self.set_view(View::Details);
+    }
+
+    fn as_icons(&mut self, _sender: &Control) {
+        self.set_view(View::Icons(96));
+    }
+}
+
+impl Program for Files {
+    fn form(&self) -> &Form<'static> {
+        &FORM
+    }
+
+    fn live(&self) -> &Live {
+        &self.live
+    }
+
+    fn live_mut(&mut self) -> &mut Live {
+        &mut self.live
+    }
+
+    fn clicked(&mut self, c: &Control<'static>) {
+        clicked(self, c);
+    }
+
+    fn menu_named(&self, name: &str) -> Option<Vec<MenuItem>> {
+        menu_named(name, false)
+    }
+
+    fn menu(&mut self, id: &str) {
+        let id = plain(id).to_string();
+        self.command(&id);
+    }
+
+    fn chose(&mut self, id: &str, index: usize) {
+        if id == "places" {
+            match self.side.get(index).cloned() {
+                Some(Side::Go(loc)) => self.go(loc),
+                _ => {}
+            }
+            return;
+        }
+        if id == list_id(self.pane) {
+            self.status();
+            self.details();
+        }
+    }
+
+    fn selection(&mut self, id: &str) {
+        if id == list_id(self.pane) {
+            self.status();
+            self.details();
+        }
+    }
+
+    fn open_row(&mut self, id: &str, _index: usize) {
+        if id == list_id(self.pane) {
+            self.open_chosen();
+        }
+    }
+
+    fn list_part(&mut self, id: &str, hit: ListHit) {
+        match hit {
+            // a details view's header: sort by it; again, the other way
+            ListHit::Head(k) if id == list_id(self.pane) => {
+                let cols = self.list().columns.len();
+                let by = match (k, cols) {
+                    (0, _) => SortBy::Name,
+                    (1, 4) | (2, 5) => SortBy::Date,
+                    (2, 4) | (3, 5) => SortBy::Kind,
+                    (3, 4) | (4, 5) => SortBy::Size,
+                    _ => return,
+                };
+                let desc = if self.sort.0 == by { !self.sort.1 } else { matches!(by, SortBy::Date | SortBy::Size) };
+                self.set_sort(by, desc);
+            }
+            // a USB stick's ⏏
+            ListHit::Action(i) if id == "places" => {
+                if let Some(Side::Go(Loc::Dir(p))) = self.side.get(i).cloned() {
+                    let ok = std::process::Command::new("umount").arg(&p).status().is_ok_and(|s| s.success());
+                    if ok {
+                        self.say(format!("ถอด {} ได้อย่างปลอดภัยแล้ว", p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
+                        if self.dir().is_some_and(|d| d.starts_with(&p)) {
+                            self.go(Loc::Dir(self.home.clone()));
+                        }
+                    } else {
+                        self.asking = Some(Ask::Nothing);
+                        self.live.dialog = Some(Dialog::alert("ถอดแฟลชไดรฟ์", "กดปุ่ม ⏏ ถอด บนแถบด้านบนของจอ แล้วรอให้ขึ้นว่าถอดได้อย่างปลอดภัย", "ตกลง"));
+                    }
+                    self.side_rows();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn crumb(&mut self, _id: &str, index: usize) {
+        let to = match self.at().clone() {
+            Loc::Dir(d) | Loc::Search(d, _) => crumbs(&self.home, &d).get(index).map(|c| Loc::Dir(c.1.clone())),
+            Loc::Trash => None,
+        };
+        if let Some(loc) = to {
+            self.go(loc);
+        }
+    }
+
+    fn context(&mut self, on: Option<&str>, x: i32, y: i32) -> bool {
+        let files = list_id(self.pane);
+        if on == Some(files) {
+            let any = !self.list().selected().is_empty();
+            let name = match (self.at(), any) {
+                (Loc::Trash, true) => "trashed",
+                (_, true) => "item",
+                _ => "back",
+            };
+            self.menu_at(name, x, y);
+            self.status();
+            self.details();
+            return true;
+        }
+        if on == Some("places") {
+            return false;
+        }
+        false
+    }
+
+    fn tab(&mut self, _id: &str, hit: phai_surface::TabHit) {
+        use phai_surface::TabHit as T;
+        match hit {
+            T::Show(i) if i < self.tabs.len() => {
+                self.shown = i;
+                self.list_mut().choose_none();
+                self.read();
+            }
+            T::Close(i) if i < self.tabs.len() => self.close_tab(i),
+            T::New => self.new_tab(Loc::Dir(self.home.clone())),
+            _ => {}
+        }
+    }
+
+    fn typed(&mut self, id: &str) {
+        if id == "find" {
+            self.typed = Some(Instant::now());
+        }
+    }
+
+    fn key(&mut self, k: phai_app::Key) {
+        use phai_app::Key as K;
+        let (shift, _) = phai_app::mods();
+        // the path typed: Enter goes there, Escape gives it back
+        if self.live.focus.as_deref() == Some("path") {
+            match k {
+                K::Enter => {
+                    let typed = self.live.edits.get("path").map(|e| e.text.trim().to_string()).unwrap_or_default();
+                    let p = if let Some(rest) = typed.strip_prefix('~') { self.home.join(rest.trim_start_matches('/')) } else { PathBuf::from(&typed) };
+                    self.live.focus = Some(list_id(self.pane).into());
+                    if p.is_dir() {
+                        self.go(Loc::Dir(p));
+                    } else if p.is_file() {
+                        self.open_file(&p);
+                    } else {
+                        self.say(format!("ไม่พบ “{typed}”"));
+                    }
+                    self.path_words();
+                }
+                K::Escape => {
+                    self.live.focus = Some(list_id(self.pane).into());
+                    self.path_words();
+                }
+                _ => {}
+            }
+            return;
+        }
+        if self.live.focus.as_deref() == Some("find") {
+            match k {
+                K::Enter => {
+                    self.typed = None;
+                    self.search_now();
+                }
+                K::Escape => {
+                    self.live.edits.insert("find".into(), Edit::default());
+                    self.live.focus = Some(list_id(self.pane).into());
+                    self.typed = None;
+                    self.search_now();
+                }
+                _ => {}
+            }
+            return;
+        }
+        match k {
+            K::Enter => self.open_chosen(),
+            K::Backspace => <Files as FilesEvents>::back(self, &FORM.controls[0]),
+            K::Delete => self.delete_chosen(shift),
+            K::Escape => {
+                if let Some(j) = &self.job {
+                    j.stop.store(true, Ordering::Relaxed);
+                    self.say("กำลังหยุด…".into());
+                } else {
+                    self.list_mut().choose_none();
+                    self.status();
+                    self.details();
+                }
+            }
+            K::F(2) => self.rename_chosen(),
+            K::F(5) => self.read(),
+            K::Ctrl('c', false) => self.copy_or_cut(false),
+            K::Ctrl('x', false) => self.copy_or_cut(true),
+            K::Ctrl('v', false) => self.paste_here(),
+            K::Ctrl('n', true) => self.new_folder(),
+            K::Ctrl('h', false) => self.command("show_hidden"),
+            K::Ctrl('t', false) => self.new_tab(Loc::Dir(self.home.clone())),
+            K::Ctrl('w', false) => self.close_tab(self.shown),
+            K::Ctrl('l', false) => {
+                self.live.focus = Some("path".into());
+                if let Some(e) = self.live.edits.get_mut("path") {
+                    e.select_all();
+                }
+            }
+            K::Ctrl('f' | 'e', false) => {
+                self.live.focus = Some("find".into());
+                if let Some(e) = self.live.edits.get_mut("find") {
+                    e.select_all();
+                }
+            }
+            K::Ctrl(c @ '1'..='8', true) => {
+                let v = VIEWS[(c as u8 - b'1') as usize].1;
+                self.set_view(v);
+            }
+            K::Ctrl('n', false) => {
+                if let (Ok(me), Some(d)) = (std::env::current_exe(), self.dir()) {
+                    let _ = std::process::Command::new(me).arg(d).spawn();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn dialog(&mut self, id: &str, typed: Option<String>) {
+        let Some(ask) = self.asking.take() else { return };
+        match ask {
+            Ask::Rename(p) if id == "ok" => {
+                let new = typed.unwrap_or_default().trim().to_string();
+                let old = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                if new == old {
+                    return;
+                }
+                if let Err(why) = fsys::check_name(&new) {
+                    self.asking = Some(Ask::Nothing);
+                    self.live.dialog = Some(Dialog::alert("เปลี่ยนชื่อไม่ได้", why, "ตกลง"));
+                    return;
+                }
+                let to = p.with_file_name(&new);
+                if std::fs::symlink_metadata(&to).is_ok() {
+                    self.asking = Some(Ask::Nothing);
+                    self.live.dialog = Some(Dialog::alert("เปลี่ยนชื่อไม่ได้", &format!("มี “{new}” อยู่ที่นี่แล้ว"), "ตกลง"));
+                    return;
+                }
+                match std::fs::rename(&p, &to) {
+                    Ok(()) => {
+                        self.read();
+                        self.choose_path(&to);
+                    }
+                    Err(e) => self.say(format!("เปลี่ยนชื่อไม่ได้: {}", fsys::thai_error(&e))),
+                }
+            }
+            Ask::Delete(files) if id == "ok" => self.start(Job::Delete { from: files }, Clash::KeepBoth),
+            Ask::EmptyTrash if id == "ok" => {
+                let t = self.trash();
+                let files: Vec<PathBuf> = fsys::trash_list(&t).into_iter().flat_map(|x| [x.entry.path, x.info]).collect();
+                self.start(Job::Delete { from: files }, Clash::KeepBoth);
+            }
+            Ask::Clash(job) => {
+                let clash = match id {
+                    "replace" => Clash::Replace,
+                    "both" => Clash::KeepBoth,
+                    _ => Clash::Skip,
+                };
+                self.start(job, clash);
+            }
+            _ => {}
+        }
+    }
+
+    fn paint(&mut self, _p: &mut dyn phai_surface::Painter, area: Rect) {
+        self.area = area;
+        self.thumbs_in_view();
+    }
+
+    fn busy(&self) -> bool {
+        self.job.is_some() || self.searching.is_some()
+    }
+
+    fn tick(&mut self) -> bool {
+        self.news()
+    }
+
+    fn order(&mut self) -> Option<Order> {
+        self.order.take()
+    }
+
+    fn closing(&mut self) {
+        if let Some(j) = &self.job {
+            // a copy left running goes on? no: it stops, each half file removed
+            j.stop.store(true, Ordering::Relaxed);
+        }
+    }
+
+    fn title(&self) -> Option<String> {
+        Some(match self.at() {
+            Loc::Trash => "ถังขยะ".into(),
+            Loc::Search(_, w) => format!("ค้นหา {w}"),
+            Loc::Dir(d) => crumbs(&self.home, d).last().map(|c| c.0.clone()).unwrap_or_else(|| "ไฟล์".into()),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("phai-files-ui-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn the_path_in_parts() {
+        let home = Path::new("/home/phai");
+        let c = crumbs(home, Path::new("/home/phai/เอกสาร/งานประชุม"));
+        assert_eq!(c.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), vec!["phai", "เอกสาร", "งานประชุม"]);
+        assert_eq!(c[1].1, PathBuf::from("/home/phai/เอกสาร"));
+        let c = crumbs(home, Path::new("/media/phai/PHAITEST/รูป"));
+        assert_eq!(c.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), vec!["PHAITEST", "รูป"]);
+        let c = crumbs(home, Path::new("/etc/apk"));
+        assert_eq!(c.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), vec!["ดิสก์ระบบ", "etc", "apk"]);
+        assert_eq!(c[0].1, PathBuf::from("/"));
+    }
+
+    /// The window as a person uses it: a folder read, a view chosen, a folder made and named, the
+    /// files copied and pasted, one to the trash and back, the pane closed and opened.
+    #[test]
+    fn a_person_s_afternoon() {
+        let home = tmp("home");
+        let docs = home.join("เอกสาร");
+        std::fs::create_dir(&docs).unwrap();
+        std::fs::write(docs.join("ข.txt"), b"two").unwrap();
+        std::fs::write(docs.join("ก.txt"), b"one").unwrap();
+        let mut f = Files::open(home.clone(), docs.clone());
+        let names: Vec<String> = f.list().rows.iter().map(|r| r.words.clone()).collect();
+        assert_eq!(names, vec!["ก.txt", "ข.txt"]);
+        assert!(f.live.off.contains("cut") && f.live.off.contains("paste") && f.live.off.contains("back"), "nothing chosen, nothing to paste, nowhere to go back: quiet ({:?})", f.live.off);
+        assert_eq!(f.live.crumbs["path"], vec!["phai-files-ui-home-".to_string() + &std::process::id().to_string(), "เอกสาร".into()]);
+        assert!(f.live.lists["places"].rows.iter().any(|r| r.words == "เอกสาร"), "the person's folder on the side");
+        // the views
+        f.command("v_details");
+        assert_eq!(f.list().view, View::Details);
+        assert_eq!(f.list().columns.len(), 4);
+        f.list_part("files", ListHit::Head(3));
+        assert_eq!(f.sort, (SortBy::Size, true), "a click on ขนาด: the largest first");
+        // a new folder, named
+        f.new_folder();
+        assert!(matches!(f.asking, Some(Ask::Rename(_))));
+        f.live.dialog = None;
+        f.dialog("ok", Some("งานประชุม".into()));
+        assert!(docs.join("งานประชุม").is_dir());
+        // ก.txt copied and pasted into งานประชุม
+        f.command("v_content");
+        let i = f.list().rows.iter().position(|r| r.words == "ก.txt").unwrap();
+        f.list_mut().click(i, false, false);
+        f.command("copy");
+        f.go(Loc::Dir(docs.join("งานประชุม")));
+        f.paste_here();
+        while f.job.is_some() {
+            std::thread::sleep(Duration::from_millis(20));
+            f.news();
+        }
+        assert_eq!(std::fs::read(docs.join("งานประชุม/ก.txt")).unwrap(), b"one");
+        assert_eq!(f.list().selected().len(), 1, "what was pasted is chosen");
+        // to the trash and back
+        f.command("delete");
+        while f.job.is_some() {
+            std::thread::sleep(Duration::from_millis(20));
+            f.news();
+        }
+        assert!(!docs.join("งานประชุม/ก.txt").exists());
+        f.go(Loc::Trash);
+        assert_eq!(f.list().rows.len(), 1);
+        f.list_mut().click(0, false, false);
+        f.command("restore");
+        while f.job.is_some() {
+            std::thread::sleep(Duration::from_millis(20));
+            f.news();
+        }
+        assert!(docs.join("งานประชุม/ก.txt").exists(), "back where it was");
+        // ← goes back, the pane closes and the files keep their list
+        <Files as FilesEvents>::back(&mut f, &FORM.controls[0]);
+        assert_eq!(*f.at(), Loc::Dir(docs.join("งานประชุม")));
+        let n = f.list().rows.len();
+        f.command("pane");
+        assert!(f.live.hidden.contains("files") && !f.live.hidden.contains("files_wide"));
+        assert_eq!(f.list().rows.len(), n, "the same rows in the wide list");
+        f.command("pane");
+        assert!(!f.live.hidden.contains("files"));
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+}
+

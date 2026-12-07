@@ -3879,7 +3879,7 @@ mod desk {
                     self.drives.push((dev, at.clone(), name.clone()));
                     self.toast(format!("{name} พร้อมใช้แล้ว"));
                     // shown at once in the file manager, as the person
-                    if let Ok(c) = self.command("thunar").arg(&at).spawn() {
+                    if let Ok(c) = self.command("phai-files").arg(&at).spawn() {
                         self.children.push(c);
                     }
                     self.full = true;

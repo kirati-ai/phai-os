@@ -128,11 +128,14 @@ pub struct Canvas {
     /// (cleared, then drawn on; the display frosts what is behind it), false on the screen, where
     /// every pixel is opaque whatever its top byte says. The water drop reads it.
     pub see_through: bool,
+    /// The clip before a painter's own (phai-surface's `Painter::clip`: a list's place), given
+    /// back when that ends; None: no painter's clip in force.
+    pub outer_clip: Option<Rect>,
 }
 
 impl Canvas {
     pub fn new(w: usize, h: usize) -> Canvas {
-        Canvas { w, h, px: vec![0; w * h], clip: Rect::new(0, 0, w as i32, h as i32), scale: 1.0, see_through: false }
+        Canvas { w, h, px: vec![0; w * h], clip: Rect::new(0, 0, w as i32, h as i32), scale: 1.0, see_through: false, outer_clip: None }
     }
 
     /// A canvas of `w` x `h` physical pixels at `scale`; its clip the whole screen.

@@ -249,7 +249,8 @@ pub fn dock_apps() -> usize {
 pub const APPS: [App; 22] = [
     App { th: "ไผ่", en: "Programs", cmd: "programs", icon: "help" },
     App { th: "แผงควบคุม", en: "Control panel", cmd: "settings", icon: "settings" },
-    App { th: "ไฟล์", en: "Files", cmd: "thunar", icon: "files" },
+    // ไฟล์ is Phai's own since 2026-12-07 (phai-files, made through Studio), in Thunar's place
+    App { th: "ไฟล์", en: "Files", cmd: "phai-files", icon: "files" },
     App { th: "หนังและเพลง", en: "mpv", cmd: "mpv --player-operation-mode=pseudo-gui", icon: "media" },
     App { th: "ดูรูป", en: "Pictures", cmd: "phai-view", icon: "photos" },
     App { th: "แอป Windows", en: "Wine", cmd: "wine winefile", icon: "window" },
@@ -287,9 +288,9 @@ pub enum Owner {
 }
 
 /// Words in an app id (xdg_toplevel.set_app_id) that say which of APPS a window belongs to: the
-/// ids seen on the VM (phai-calc, phai-notes, thunar, firefox, winefile.exe...).
+/// ids seen on the VM (phai-calc, phai-notes, phai-files, firefox, winefile.exe...).
 const OWNERS: [(&str, &str); 10] = [
-    ("thunar", "thunar"),
+    ("phai-files", "phai-files"),
     ("mpv", "mpv --player-operation-mode=pseudo-gui"),
     ("phai-view", "phai-view"),
     ("phai-help", "phai-help"),
@@ -1965,6 +1966,21 @@ impl phai_surface::Painter for Surface<'_> {
     fn clear(&mut self, r: phai_surface::Rect) {
         self.c.clear(from_surface(r));
     }
+    /// Draws only inside `r` (within the clip already in force, a redraw's band), until None
+    /// gives that clip back.
+    fn clip(&mut self, r: Option<phai_surface::Rect>) {
+        match r {
+            Some(r) => {
+                let outer = *self.c.outer_clip.get_or_insert(self.c.clip);
+                self.c.clip = from_surface(r).intersect(&outer);
+            }
+            None => {
+                if let Some(o) = self.c.outer_clip.take() {
+                    self.c.clip = o;
+                }
+            }
+        }
+    }
     fn round(&mut self, r: phai_surface::Rect, radius: f32, paint: &mut dyn FnMut(i32, i32, f32) -> u32) {
         self.c.round(from_surface(r), radius, paint);
     }
@@ -2493,7 +2509,7 @@ pub fn desk_list() -> &'static [DeskIcon] {
 
 pub const DESK_ICONS: [DeskIcon; 5] = [
     DeskIcon { label: "ไผ่มีอะไรให้", icon: "mark", cmd: "about" },
-    DeskIcon { label: "ไฟล์", icon: "files", cmd: "thunar" },
+    DeskIcon { label: "ไฟล์", icon: "files", cmd: "phai-files" },
     DeskIcon { label: "แอป Windows", icon: "window", cmd: "wine winefile" },
     DeskIcon { label: "ตั้งค่า", icon: "settings", cmd: "settings" },
     DeskIcon { label: "ติดตั้งลงเครื่อง", icon: "install", cmd: "setup" },
@@ -3815,7 +3831,7 @@ mod tests {
         assert_eq!(find("ล็อก"), vec![at("lock")]);
         assert_eq!(find("ผู้ดูแล"), vec![at("admin-terminal")]);
         assert_eq!(find("เครื่องคิด"), vec![at("phai-calc")]);
-        assert_eq!(find("ไฟล์"), vec![at("thunar")]);
+        assert_eq!(find("ไฟล์"), vec![at("phai-files")]);
         assert_eq!(find("").len(), apps().len());
         assert!(find("zzz").is_empty());
     }
@@ -3849,7 +3865,7 @@ mod tests {
         assert_eq!((apps_for(true)[0].cmd, apps_for(true)[1].cmd, SERVER_DESK_ICONS.len()), ("programs", "settings", 4), "ไผ่ first, then แผงควบคุม");
         assert_eq!(SERVER_DESK_ICONS[3].cmd, "setup", "the installer last, hidden once installed");
         assert!(!apps_for(true).iter().any(|a| a.cmd.contains("libreoffice") || a.cmd == "firefox"), "no Desktop programs on the Server");
-        assert_eq!((apps_for(false)[0].cmd, apps_for(false)[1].cmd, apps_for(false)[2].cmd), ("programs", "settings", "thunar"));
+        assert_eq!((apps_for(false)[0].cmd, apps_for(false)[1].cmd, apps_for(false)[2].cmd), ("programs", "settings", "phai-files"));
     }
 
     /// A window fades where it stands: whole at 0, gone at 1, half way at 0.5, never back up.
@@ -4023,14 +4039,14 @@ mod tests {
     fn windows_group_by_program() {
         let calc = app_index("phai-calc").unwrap();
         assert_eq!(owner("phai-calc", "เครื่องคิดเลข"), Owner::App(calc), "Phai's own calculator (phai-app's app id)");
-        assert_eq!(owner("thunar", "File System - Thunar"), Owner::App(app_index("thunar").unwrap()));
+        assert_eq!(owner("phai-files", "เอกสาร"), Owner::App(app_index("phai-files").unwrap()), "ไฟล์, phai-app's app id");
         assert_eq!(owner("winefile.exe", "Wine File Manager"), Owner::App(app_index("wine winefile").unwrap()));
         assert_eq!(owner("org.mozilla.firefox", "x"), Owner::Other("org.mozilla.firefox".into()), "not one of Phai's programs");
         assert_eq!(owner("", "weston-flower"), Owner::Other("weston-flower".into()));
         // three windows of a program not in the list, two files windows (in the dock), the guide:
         // two tiles after the dock's own
         let foot = owner("", "weston-flower");
-        let files = owner("thunar", "a");
+        let files = owner("phai-files", "a");
         // (a program past the dock's first ones: the guide)
         let help = Owner::App(app_index("phai-help").unwrap());
         assert!(app_index("phai-help").unwrap() >= dock_apps());
