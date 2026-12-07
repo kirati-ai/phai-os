@@ -187,6 +187,8 @@ pub fn menu_item_for(english: bool) -> Vec<phai_surface::MenuItem> {
         MenuItem::new("i_delete", "ลบ").icon("delete").keys("Delete"),
         MenuItem::line(),
         MenuItem::new("i_pin", "ปักหมุด").icon("pin").keys(""),
+        MenuItem::new("i_share", "แชร์โฟลเดอร์นี้").icon("share").keys(""),
+        MenuItem::new("i_admin", "เปิดในฐานะผู้ดูแลเครื่อง").icon("key").keys(""),
         MenuItem::new("i_props", "คุณสมบัติ").icon("settings").keys(""),
     ]
 }
@@ -208,6 +210,7 @@ pub fn menu_back_for(english: bool) -> Vec<phai_surface::MenuItem> {
         MenuItem::new("b_refresh", "รีเฟรช").icon("restart").keys("F5"),
         MenuItem::new("b_select_all", "เลือกทั้งหมด").icon("").keys("Ctrl+A"),
         MenuItem::new("b_terminal", "เปิดในเทอร์มินัล").icon("terminal").keys(""),
+        MenuItem::new("b_admin", "เปิดในฐานะผู้ดูแลเครื่อง").icon("key").keys(""),
         MenuItem::line(),
         MenuItem::new("b_props", "คุณสมบัติ").icon("settings").keys(""),
     ]

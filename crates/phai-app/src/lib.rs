@@ -1067,6 +1067,9 @@ mod run_unix {
         let (mut ptr, mut pointer, mut keyboard) = ((-1i32, -1i32), 0u32, 0u32);
         let (mut shift, mut ctrl, mut group) = (false, false, 0u32);
         let mut dirty = true;
+        // the title shown, set again whenever the program's own changes (a folder opened in ไฟล์,
+        // "(ผู้ดูแลเครื่อง)" in a window run as the keeper)
+        let mut shown_title = title.to_string();
         loop {
             let Some(evs) = wl.read()? else { return Ok(()) };
             for e in &evs {
@@ -1237,6 +1240,11 @@ mod run_unix {
                     wl.call(v, "set_destination", vec![Arg::Int(w), Arg::Int(h)], &[])?;
                 }
             }
+            let now_title = prog.title().unwrap_or_else(|| title.to_string());
+            if now_title != shown_title {
+                wl.call(top, "set_title", vec![Arg::String(Some(now_title.clone()))], &[])?;
+                shown_title = now_title;
+            }
             let Some(b) = bufs.as_mut() else { continue };
             let Some(k) = b.busy.iter().position(|x| !x) else { continue };
             render_at(&mut canvas, &mut look, prog, Some(&springs), fit * dev);
@@ -1267,6 +1275,28 @@ pub mod win;
 #[cfg(windows)]
 pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> std::io::Result<()> {
     win::run(title, app_id, prog)
+}
+
+/// Asks Phai Desktop (or Server) to run something as root after the owner's password, through the
+/// session's `$XDG_RUNTIME_DIR/phai-ask` (phai-display's; only the person logged in may use it):
+/// `["files", "/etc"]` (ไฟล์ as the machine's keeper), `["notes", PATH, DRAFT]` (สมุดจด, with what was
+/// typed), `["share", DIR]`, `["unshare", DIR]`. The window asks the password; this returns at once.
+pub fn ask_owner(request: &[&str]) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        if request.iter().any(|p| p.chars().any(|c| c.is_control())) {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "a request with a control character"));
+        }
+        let dir = std::env::var_os("XDG_RUNTIME_DIR").ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "no XDG_RUNTIME_DIR"))?;
+        let mut s = std::os::unix::net::UnixStream::connect(std::path::Path::new(&dir).join("phai-ask"))?;
+        s.write_all(format!("{}\n", request.join("\t")).as_bytes())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = request;
+        Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "only on Phai OS"))
+    }
 }
 
 /// Wakes the window's loop at once, from any thread (the program's tick then runs, without

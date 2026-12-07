@@ -16,6 +16,7 @@ items = [
   { id = "new_window", label = "หน้าต่างใหม่", key = "Ctrl+Shift+N", glyph = "window" },
   { separator = true },
   { id = "save", label = "บันทึก", key = "Ctrl+S", glyph = "ok" },
+  { id = "admin", label = "เปิดในฐานะผู้ดูแลเครื่อง", glyph = "key" },
   { separator = true },
   { id = "close", label = "ปิดหน้าต่าง", key = "Ctrl+W" },
 ]

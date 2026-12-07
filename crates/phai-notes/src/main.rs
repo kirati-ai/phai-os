@@ -13,9 +13,13 @@ fn main() {
     let picture = args.iter().position(|a| a == "--picture").map(|i| args.get(i + 1).cloned().unwrap_or_else(|| "phai-notes.png".into()));
     let after = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1).cloned());
     let (menu, scale) = (after("--menu"), after("--scale").and_then(|s| s.parse::<f32>().ok()));
-    let file = args.iter().enumerate().find(|(i, a)| !a.starts_with("--") && !matches!(args.get(i.wrapping_sub(1)).map(String::as_str), Some("--picture" | "--menu" | "--scale"))).map(|(_, a)| std::path::PathBuf::from(a));
+    let file = args.iter().enumerate().find(|(i, a)| !a.starts_with("--") && !matches!(args.get(i.wrapping_sub(1)).map(String::as_str), Some("--picture" | "--menu" | "--scale" | "--draft"))).map(|(_, a)| std::path::PathBuf::from(a));
     let file = file.unwrap_or_else(|| notes::next_name(&notes::folder(), true).with_file_name("สมุดจด.txt"));
     let mut n = notes::Notes::open(file);
+    // opened again as the machine's keeper: what was typed in the window before
+    if let Some(d) = after("--draft") {
+        n.take_draft(std::path::Path::new(&d));
+    }
     if let Some(out) = picture {
         use phai_app::Program;
         if let Some(name) = menu {

@@ -80,6 +80,8 @@ items = [
   { id = "i_delete", label = "ลบ", key = "Delete", glyph = "delete" },
   { separator = true },
   { id = "i_pin", label = "ปักหมุด", glyph = "pin" },
+  { id = "i_share", label = "แชร์โฟลเดอร์นี้", glyph = "share" },
+  { id = "i_admin", label = "เปิดในฐานะผู้ดูแลเครื่อง", glyph = "key" },
   { id = "i_props", label = "คุณสมบัติ", glyph = "settings" },
 ]
 
@@ -93,6 +95,7 @@ items = [
   { id = "b_refresh", label = "รีเฟรช", key = "F5", glyph = "restart" },
   { id = "b_select_all", label = "เลือกทั้งหมด", key = "Ctrl+A" },
   { id = "b_terminal", label = "เปิดในเทอร์มินัล", glyph = "terminal" },
+  { id = "b_admin", label = "เปิดในฐานะผู้ดูแลเครื่อง", glyph = "key" },
   { separator = true },
   { id = "b_props", label = "คุณสมบัติ", glyph = "settings" },
 ]

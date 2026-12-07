@@ -70,6 +70,8 @@ enum Ask {
     EmptyTrash,
     /// To the trash, asked first (ตัวเลือก: ถามก่อนย้ายไปถังขยะ).
     Trash(Vec<PathBuf>),
+    /// No permission here: open the folder as the machine's keeper (after the owner's password).
+    Admin(PathBuf),
     /// Only to be read (properties, a message).
     Nothing,
 }
@@ -125,6 +127,8 @@ pub struct Files {
     undo: Vec<Undo>,
     /// The work running is an undo (not itself to be undone).
     undoing: bool,
+    /// When the Server's shares file was last seen (it is watched).
+    shares_time: Option<SystemTime>,
     /// ตัวเลือก (settings.rs) and when their file was read.
     settings: Settings,
     settings_time: Option<SystemTime>,
@@ -197,6 +201,7 @@ impl Files {
             undoing: false,
             settings: Settings::default(),
             settings_time: None,
+            shares_time: None,
             made_at: phai_app::scale(),
             place_icons: HashMap::new(),
         };
@@ -449,6 +454,29 @@ impl Files {
             let pic = self.icon(icon, px);
             rows.push(Row { picture: Some(pic), ..Row::new(path.to_string_lossy(), words) });
             side.push(Side::Go(Loc::Dir(path)));
+        }
+        // Phai Server: the machine's own places (as Windows Server's), and the folders it shares
+        if fsys::is_server() {
+            rows.push(Row::heading("เซิร์ฟเวอร์"));
+            side.push(Side::Heading);
+            for (words, path, icon) in [("บันทึกของระบบ", "/var/log", "folder-doc"), ("สำรองข้อมูล", "/var/backups/phai", "folder-down"), ("ตั้งค่าของระบบ", "/etc", "folder-plain")] {
+                if Path::new(path).is_dir() {
+                    let pic = self.icon(icon, px);
+                    rows.push(Row { picture: Some(pic), ..Row::new(path, words) });
+                    side.push(Side::Go(Loc::Dir(path.into())));
+                }
+            }
+            let shares = fsys::shares();
+            if !shares.is_empty() {
+                rows.push(Row::heading("แชร์ไฟล์"));
+                side.push(Side::Heading);
+                for p in shares {
+                    let pic = self.icon("folder-plain", px);
+                    let words = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.display().to_string());
+                    rows.push(Row { picture: Some(pic), ..Row::new(p.to_string_lossy(), words) });
+                    side.push(Side::Go(Loc::Dir(p)));
+                }
+            }
         }
         rows.push(Row::heading("เครื่องนี้"));
         side.push(Side::Heading);
@@ -751,6 +779,37 @@ impl Files {
         }
     }
 
+    /// What is chosen (or the folder) opened as the machine's keeper, after the owner's password:
+    /// a folder in ไฟล์, a text file in สมุดจด (phai-app's ask_owner; phai-display asks).
+    fn as_keeper(&mut self) {
+        let target = self.chosen().into_iter().next().or_else(|| self.dir().map(Path::to_path_buf));
+        let Some(p) = target else { return };
+        let path = p.to_string_lossy().into_owned();
+        let text = !p.is_dir() && fsys::kind_of(&path, false).opener == Opener::Notes;
+        let what = if p.is_dir() { "files" } else if text { "notes" } else { "files" };
+        let path = if p.is_dir() || text { path } else { p.parent().map(|d| d.to_string_lossy().into_owned()).unwrap_or(path) };
+        match phai_app::ask_owner(&[what, &path]) {
+            Ok(()) => self.say("รอรหัสผ่านของเจ้าของเครื่อง".into()),
+            Err(e) => self.say(format!("ขอสิทธิ์ไม่ได้: {e}")),
+        }
+    }
+
+    /// A refusal for want of permission here: the keeper offered (the folder as the keeper).
+    fn no_permission(&mut self, what: &str) {
+        let Some(d) = self.dir().map(Path::to_path_buf) else { return };
+        if fsys::is_root() {
+            return self.say(format!("{what}: ไม่มีสิทธิ์"));
+        }
+        self.asking = Some(Ask::Admin(d));
+        self.live.dialog = Some(Dialog {
+            title: "ไม่มีสิทธิ์".into(),
+            message: format!("{what} ที่นี่ต้องเป็นผู้ดูแลเครื่อง เปิดโฟลเดอร์นี้ในฐานะผู้ดูแลไหม (ถามรหัสผ่านของเจ้าของเครื่องก่อน)"),
+            buttons: vec![("cancel".into(), "ไม่เป็นไร".into()), ("ok".into(), "เปิดในฐานะผู้ดูแล".into())],
+            cancel: Some(0),
+            ..Dialog::default()
+        });
+    }
+
     /// Starts long work on its own thread.
     fn start(&mut self, job: Job, clash: Clash) {
         if self.job.is_some() {
@@ -851,6 +910,7 @@ impl Files {
                 self.choose_path(&p);
                 self.rename_ask(p);
             }
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => self.no_permission("สร้างโฟลเดอร์"),
             Err(e) => self.say(format!("สร้างโฟลเดอร์ไม่ได้: {}", fsys::thai_error(&e))),
         }
     }
@@ -865,6 +925,7 @@ impl Files {
                 self.choose_path(&p);
                 self.rename_ask(p);
             }
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => self.no_permission("สร้างไฟล์"),
             Err(e) => self.say(format!("สร้างไฟล์ไม่ได้: {}", fsys::thai_error(&e))),
         }
     }
@@ -929,8 +990,21 @@ impl Files {
     /// วาง off with nothing to paste), at (x, y) (its top-left corner).
     fn menu_at(&mut self, name: &str, x: i32, y: i32) {
         let Some(items) = menu_named(name, false) else { return };
+        let server = fsys::is_server();
+        let shared = fsys::shares();
+        let one_dir = match self.chosen().as_slice() {
+            [p] if p.is_dir() => Some(p.clone()),
+            _ => None,
+        };
         let items: Vec<MenuItem> = items
             .into_iter()
+            .filter(|i| server || plain(&i.id) != "share")
+            .map(|mut i| {
+                if plain(&i.id) == "share" && one_dir.as_ref().is_some_and(|d| shared.contains(d)) {
+                    i.words = "เลิกแชร์โฟลเดอร์นี้".into();
+                }
+                i
+            })
             .map(|i| {
                 let id = plain(&i.id).to_string();
                 let on = match id.as_str() {
@@ -950,6 +1024,8 @@ impl Files {
                     "new_folder" | "new_text" | "terminal" => !matches!(self.at(), Loc::Dir(_)),
                     "rename" | "open_tab" => self.chosen().len() != 1,
                     "undo" => self.undo.is_empty(),
+                    "share" => one_dir.is_none(),
+                    "admin" => fsys::is_root(),
                     _ => false,
                 };
                 i.checked(on).off(off)
@@ -1110,6 +1186,17 @@ impl Files {
             }
             "props" => self.properties(),
             "undo" => self.undo_last(),
+            "share" => {
+                if let [d] = self.chosen().as_slice() {
+                    let on = !fsys::shares().contains(d);
+                    let path = d.to_string_lossy().into_owned();
+                    match phai_app::ask_owner(&[if on { "share" } else { "unshare" }, &path]) {
+                        Ok(()) => self.say(format!("{} รอรหัสผ่านของเจ้าของเครื่อง", if on { "แชร์" } else { "เลิกแชร์" })),
+                        Err(e) => self.say(format!("ขอสิทธิ์ไม่ได้: {e}")),
+                    }
+                }
+            }
+            "admin" => self.as_keeper(),
             "open" => self.open_chosen(),
             "open_tab" => {
                 if let Some(d) = self.chosen().into_iter().find(|p| p.is_dir()) {
@@ -1205,6 +1292,8 @@ impl Files {
                 }
                 if j.last.errors.is_empty() {
                     self.say(j.last.doing.clone());
+                } else if j.last.errors.iter().all(|e| e.ends_with("ไม่มีสิทธิ์")) && !fsys::is_root() {
+                    self.no_permission("งานนี้");
                 } else {
                     self.asking = Some(Ask::Nothing);
                     let list = j.last.errors.iter().take(8).cloned().collect::<Vec<_>>().join("\n");
@@ -1268,6 +1357,13 @@ impl Files {
                 self.read();
                 dirty = true;
             }
+        }
+        // the Server's shares changed (แชร์โฟลเดอร์นี้, after the owner's password): the side again
+        let shares_time = std::fs::metadata(fsys::SHARES_FILE).and_then(|m| m.modified()).ok();
+        if self.watch.1.elapsed().as_millis() < 20 && shares_time != self.shares_time {
+            self.shares_time = shares_time;
+            self.side_rows();
+            dirty = true;
         }
         // ตัวเลือก changed in its window (or another ไฟล์): taken
         if self.watch.1.elapsed().as_millis() < 20 && Settings::time(&self.home) != self.settings_time {
@@ -1710,11 +1806,16 @@ impl Program for Files {
                         self.read();
                         self.choose_path(&to);
                     }
+                    Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => self.no_permission("เปลี่ยนชื่อ"),
                     Err(e) => self.say(format!("เปลี่ยนชื่อไม่ได้: {}", fsys::thai_error(&e))),
                 }
             }
             Ask::Delete(files) if id == "ok" => self.start(Job::Delete { from: files }, Clash::KeepBoth),
             Ask::Trash(files) if id == "ok" => self.start(Job::Trash { from: files, trash: self.trash() }, Clash::KeepBoth),
+            Ask::Admin(d) if id == "ok" => match phai_app::ask_owner(&["files", &d.to_string_lossy()]) {
+                Ok(()) => self.say("รอรหัสผ่านของเจ้าของเครื่อง".into()),
+                Err(e) => self.say(format!("ขอสิทธิ์ไม่ได้: {e}")),
+            },
             Ask::EmptyTrash if id == "ok" => {
                 let t = self.trash();
                 let files: Vec<PathBuf> = fsys::trash_list(&t).into_iter().flat_map(|x| [x.entry.path, x.info]).collect();
@@ -1757,6 +1858,17 @@ impl Program for Files {
     }
 
     fn title(&self) -> Option<String> {
+        let t = self.title_words();
+        Some(if fsys::is_root() { format!("{t} (ผู้ดูแลเครื่อง)") } else { t })
+    }
+}
+
+impl Files {
+    fn title_words(&self) -> String {
+        self.title_plain().unwrap_or_else(|| "ไฟล์".into())
+    }
+
+    fn title_plain(&self) -> Option<String> {
         if self.settings.full_path {
             if let Some(d) = self.dir() {
                 return Some(d.display().to_string());

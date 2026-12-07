@@ -237,11 +237,15 @@ impl Screen {
         Ok(())
     }
 
-    /// One buffer again (a driver that never says its flips are done): the second freed.
+    /// One buffer again (a driver slow to say its flips are done): the buffer drawn last set on
+    /// the screen first (the other may still be the one shown: freed while shown, the screen would
+    /// go dark), then the second freed.
     pub fn flip_off(&mut self) {
-        if let Some(f) = self.flip.take() {
-            self.free(f.back.handle, f.back.fb_id, f.back.pixels, f.back.size);
-        }
+        let Some(f) = self.flip.take() else { return };
+        let mut conn = [self.connector];
+        let mut set = Crtc { set_connectors_ptr: conn.as_mut_ptr() as u64, count_connectors: 1, crtc_id: self.crtc, fb_id: self.fb_id, mode_valid: 1, mode: self.mode, ..Default::default() };
+        let _ = call(&self.file, SETCRTC, &mut set);
+        self.free(f.back.handle, f.back.fb_id, f.back.pixels, f.back.size);
     }
 
     /// The card's file, to wait on with the rest (its events: a flip done).

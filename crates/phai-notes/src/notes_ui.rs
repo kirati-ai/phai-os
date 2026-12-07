@@ -57,6 +57,7 @@ pub fn menu_file_for(english: bool) -> Vec<phai_surface::MenuItem> {
         MenuItem::new("new_window", "หน้าต่างใหม่").icon("window").keys("Ctrl+Shift+N"),
         MenuItem::line(),
         MenuItem::new("save", "บันทึก").icon("ok").keys("Ctrl+S"),
+        MenuItem::new("admin", "เปิดในฐานะผู้ดูแลเครื่อง").icon("key").keys(""),
         MenuItem::line(),
         MenuItem::new("close", "ปิดหน้าต่าง").icon("").keys("Ctrl+W"),
     ]

@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use crate::notes_ui::{clicked, menu_named, NotesEvents, FORM};
 use phai_app::{Order, Program};
-use phai_surface::{Control, Edit, Form, Live, MenuItem};
+use phai_surface::{Control, Dialog, Edit, Form, Live, MenuItem};
 
 pub struct Notes {
     live: Live,
@@ -21,6 +21,19 @@ pub struct Notes {
     state: String,
     /// What the window is asked to do (ปิดหน้าต่าง).
     order: Option<Order>,
+    /// The file refused the page (a system file): the keeper was offered once.
+    refused: bool,
+}
+
+/// Whether this program runs as root (the machine's keeper).
+pub fn is_root() -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::metadata("/proc/self").is_ok_and(|m| m.uid() == 0)
+    }
+    #[cfg(not(unix))]
+    false
 }
 
 /// Where notes are kept: the person's เอกสาร folder when there is one, else their home.
@@ -78,7 +91,7 @@ impl Notes {
         live.css = crate::notes_ui::sheet();
         live.edits.insert("page".into(), Edit { caret: 0, ..Edit::new(text) });
         live.focus = Some("page".into());
-        let mut n = Notes { live, file, changed: None, state: String::new(), order: None };
+        let mut n = Notes { live, file, changed: None, state: String::new(), order: None, refused: false };
         n.say(if n.text().is_empty() { "หน้าใหม่" } else { "เปิดแล้ว" });
         n
     }
@@ -118,9 +131,50 @@ impl Notes {
         }
         match std::fs::write(&self.file, self.text()) {
             Ok(()) => self.say("บันทึกแล้ว"),
+            // a file of the system (on a Server, /etc's): the keeper offered, once, with the page kept
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && !is_root() => {
+                self.say("ไฟล์นี้เป็นของระบบ ยังไม่ได้บันทึก");
+                if !self.refused {
+                    self.refused = true;
+                    self.live.dialog = Some(Dialog {
+                        title: "ไฟล์ของระบบ".into(),
+                        message: "ไฟล์นี้แก้ได้เฉพาะผู้ดูแลเครื่อง เปิดในฐานะผู้ดูแลไหม สิ่งที่พิมพ์ไว้จะตามไปด้วย (ถามรหัสผ่านของเจ้าของเครื่องก่อน)".into(),
+                        buttons: vec![("cancel".into(), "ไม่เป็นไร".into()), ("ok".into(), "เปิดในฐานะผู้ดูแล".into())],
+                        cancel: Some(0),
+                        ..Dialog::default()
+                    });
+                }
+            }
             Err(e) => self.say(&format!("บันทึกไม่ได้: {e}")),
         }
         self.changed = None;
+    }
+
+    /// The page as typed in another window (its draft, a file the person wrote): the words taken,
+    /// saved here a second later, the draft removed.
+    pub fn take_draft(&mut self, draft: &Path) {
+        if let Ok(b) = std::fs::read(draft) {
+            let text = String::from_utf8_lossy(&b).into_owned();
+            self.live.edits.insert("page".into(), Edit { caret: 0, ..Edit::new(text) });
+            self.changed = Some(Instant::now());
+            self.say("ต่อจากหน้าต่างเดิม");
+        }
+        let _ = std::fs::remove_file(draft);
+    }
+
+    /// This file opened again as the machine's keeper (phai-app's ask_owner; the owner's password
+    /// first): what was typed goes with it as a draft in the person's own runtime folder.
+    fn as_keeper(&mut self) {
+        let dir = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+        let draft = dir.join(format!("phai-notes-draft-{}.txt", std::process::id()));
+        if let Err(e) = std::fs::write(&draft, self.text()) {
+            return self.say(&format!("เก็บสิ่งที่พิมพ์ไม่ได้: {e}"));
+        }
+        let (file, d) = (self.file.to_string_lossy().into_owned(), draft.to_string_lossy().into_owned());
+        match phai_app::ask_owner(&["notes", &file, &d]) {
+            Ok(()) => self.say("รอรหัสผ่านของเจ้าของเครื่อง"),
+            Err(e) => self.say(&format!("ขอสิทธิ์ไม่ได้: {e}")),
+        }
     }
 
     /// The next page, in the next file beside this one (the page before saved first).
@@ -181,6 +235,7 @@ impl Program for Notes {
                 }
             }
             "save" => self.write(),
+            "admin" => self.as_keeper(),
             "close" => self.order = Some(Order::Close),
             "select_all" => {
                 if let Some(e) = self.live.edits.get_mut("page") {
@@ -203,6 +258,17 @@ impl Program for Notes {
 
     fn order(&mut self) -> Option<Order> {
         self.order.take()
+    }
+
+    fn dialog(&mut self, id: &str, _typed: Option<String>) {
+        if id == "ok" {
+            self.as_keeper();
+        }
+    }
+
+    fn title(&self) -> Option<String> {
+        let name = self.file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        Some(if is_root() { format!("{name} - สมุดจด (ผู้ดูแลเครื่อง)") } else { format!("{name} - สมุดจด") })
     }
 
     fn typed(&mut self, _id: &str) {
@@ -253,6 +319,27 @@ mod tests {
         assert!(!n.file.exists(), "an empty new page is not written");
         let again = Notes::open(first);
         assert_eq!(again.text(), "ภาษาไทยพิมพ์ได้");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Opened again as the keeper: the page typed in the window before (its draft) is taken,
+    /// saved here a second later, and the draft is gone.
+    #[test]
+    fn a_draft_from_the_window_before() {
+        let dir = std::env::temp_dir().join(format!("phai-notes-draft-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (file, draft) = (dir.join("hosts"), dir.join("draft.txt"));
+        std::fs::write(&file, "127.0.0.1 localhost").unwrap();
+        std::fs::write(&draft, "127.0.0.1 localhost phai").unwrap();
+        let mut n = Notes::open(file.clone());
+        n.take_draft(&draft);
+        assert_eq!(n.text(), "127.0.0.1 localhost phai");
+        assert!(!draft.exists(), "the draft removed");
+        n.changed = Some(Instant::now() - Duration::from_secs(2));
+        n.tick();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "127.0.0.1 localhost phai");
+        assert!(n.title().unwrap().starts_with("hosts - สมุดจด"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

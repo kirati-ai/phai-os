@@ -421,6 +421,58 @@ pub fn space(_dir: &Path) -> Option<(u64, u64)> {
     None
 }
 
+/// The Server's shared folders, a path a line (written as root, after the owner's password, by
+/// `phai-files --share`; the file sharing service serves them).
+pub const SHARES_FILE: &str = "/etc/phai/shares";
+
+/// Whether this machine is Phai Server (`VARIANT_ID=server` in /etc/phai-release).
+pub fn is_server() -> bool {
+    std::fs::read_to_string("/etc/phai-release").is_ok_and(|r| r.lines().any(|l| l.trim() == "VARIANT_ID=server"))
+}
+
+/// Whether this program runs as root (the machine's keeper).
+pub fn is_root() -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        fs::metadata("/proc/self").is_ok_and(|m| m.uid() == 0)
+    }
+    #[cfg(not(unix))]
+    false
+}
+
+/// The shared folders in a shares file's words (blank lines and `#` lines left out, each once).
+pub fn parse_shares(text: &str) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = Vec::new();
+    for l in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+        let p = PathBuf::from(l);
+        if l.starts_with('/') && !v.contains(&p) {
+            v.push(p);
+        }
+    }
+    v
+}
+
+/// A shares file's words with `dir` shared (`on`) or not, the others kept in their order.
+pub fn shares_with(text: &str, dir: &Path, on: bool) -> String {
+    let mut v = parse_shares(text);
+    v.retain(|p| p != dir);
+    if on {
+        v.push(dir.to_path_buf());
+    }
+    let mut out = String::from("# Phai Server's shared folders, a path a line (ไฟล์: แชร์โฟลเดอร์นี้)\n");
+    for p in v {
+        out.push_str(&p.to_string_lossy());
+        out.push('\n');
+    }
+    out
+}
+
+/// The Server's shared folders now.
+pub fn shares() -> Vec<PathBuf> {
+    parse_shares(&fs::read_to_string(SHARES_FILE).unwrap_or_default())
+}
+
 /// The person's trash (Trash specification 1.0): `$XDG_DATA_HOME/Trash`, else
 /// `~/.local/share/Trash`.
 pub fn home_trash(home: &Path) -> PathBuf {
@@ -938,6 +990,18 @@ mod tests {
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    /// The Server's shares: read, one added, one taken away, each once.
+    #[test]
+    fn the_server_s_shares() {
+        let text = "# x\n/srv/งาน\n\nrelative\n/srv/บัญชี\n/srv/งาน\n";
+        assert_eq!(parse_shares(text), vec![PathBuf::from("/srv/งาน"), PathBuf::from("/srv/บัญชี")]);
+        let more = shares_with(text, Path::new("/srv/ห้องประชุม"), true);
+        assert_eq!(parse_shares(&more).len(), 3);
+        let less = shares_with(&more, Path::new("/srv/งาน"), false);
+        assert_eq!(parse_shares(&less), vec![PathBuf::from("/srv/บัญชี"), PathBuf::from("/srv/ห้องประชุม")]);
+        assert_eq!(parse_shares(&shares_with(&less, Path::new("/srv/บัญชี"), true)).len(), 2, "shared twice: once");
     }
 
     #[test]

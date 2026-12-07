@@ -300,6 +300,8 @@ mod desk {
         /// statistics (frames a second, against the screen's refresh).
         second: (Instant, u32),
         busiest: u32,
+        /// Flips that came late in a row (three: one buffer).
+        late_flips: u32,
         last_draw: Instant,
         minute: u32,
         quit: bool,
@@ -356,7 +358,9 @@ mod desk {
         /// The password window: what it asks, the command to run as root once it is right, how
         /// many tries were wrong, and no try before this moment (each wrong one waits longer).
         sudo: Sudo,
-        sudo_then: String,
+        sudo_then: Vec<String>,
+        /// The session's `phai-ask` socket (ask_socket), once a person is logged in.
+        asks: Option<UnixListener>,
         sudo_fails: u32,
         sudo_after: Instant,
         /// The login page or the lock screen while Some; the person's session starts at the first
@@ -525,6 +529,37 @@ mod desk {
 
     /// The person's runtime directory with the Wayland socket in it (a link to phai-display's,
     /// which they may now use and no one else but root).
+    /// The session's `phai-ask`: programs of the person logged in ask for something to run as root
+    /// after the owner's password (shell::OwnerAsk). The socket is theirs alone (0600) and linked
+    /// from their own runtime folder, as the screen's socket is.
+    fn ask_socket(a: &Account, runtime: &str) -> Option<UnixListener> {
+        use std::os::unix::fs::{chown, PermissionsExt};
+        let path = format!("{runtime}/ask");
+        let _ = std::fs::remove_file(&path);
+        let l = UnixListener::bind(&path).map_err(|e| eprintln!("phai-display: {path}: {e}")).ok()?;
+        l.set_nonblocking(true).ok()?;
+        let _ = chown(&path, Some(a.uid), Some(a.gid));
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+        let link = format!("{}/phai-ask", a.runtime());
+        let _ = std::fs::remove_file(&link);
+        let _ = std::os::unix::fs::symlink(&path, &link);
+        Some(l)
+    }
+
+    /// The uid of the program at the other end of a Unix socket (SO_PEERCRED).
+    fn peer_uid(s: &std::os::unix::net::UnixStream) -> Option<u32> {
+        use std::os::unix::io::AsRawFd;
+        extern "C" {
+            fn getsockopt(fd: i32, level: i32, name: i32, val: *mut u8, len: *mut u32) -> i32;
+        }
+        // struct ucred: pid, uid, gid (i32, u32, u32); SOL_SOCKET 1, SO_PEERCRED 17
+        let mut cred = [0u32; 3];
+        let mut len = 12u32;
+        // SAFETY: `cred` is 12 bytes and `len` says so; the kernel writes at most that.
+        let r = unsafe { getsockopt(s.as_raw_fd(), 1, 17, cred.as_mut_ptr() as *mut u8, &mut len) };
+        (r == 0 && len == 12).then_some(cred[1])
+    }
+
     fn prepare_runtime(a: &Account, runtime: &str, sock: &str) {
         use std::os::unix::fs::{chown, PermissionsExt};
         let _ = std::fs::set_permissions(runtime, std::fs::Permissions::from_mode(0o711));
@@ -684,6 +719,7 @@ mod desk {
             draw_ms: 0.0,
             second: (Instant::now(), 0),
             busiest: 0,
+            late_flips: 0,
             last_draw: Instant::now() - Duration::from_secs(1),
             minute: 99,
             quit: false,
@@ -718,7 +754,8 @@ mod desk {
             toast_seen: None,
             started_at: Instant::now(),
             sudo: Sudo::default(),
-            sudo_then: String::new(),
+            sudo_then: Vec::new(),
+            asks: None,
             sudo_fails: 0,
             sudo_after: Instant::now(),
             login: None,
@@ -772,6 +809,7 @@ mod desk {
         match &d.person {
             Some(a) => {
                 prepare_runtime(a, &d.runtime, &sock);
+                d.asks = ask_socket(a, &d.runtime);
                 eprintln!("phai-display: programs run as {} ({})", a.name, a.uid);
                 // a person with a password logs in first (blueprint: "รีบูต login แล้ว..."); the live
                 // CD's person has none
@@ -838,6 +876,9 @@ mod desk {
             // changed. Flipping: the next frame the moment the last flip is done (the kernel's event on
             // the card's file), so frames go with the refresh, never a refresh late. One buffer: by
             // the clock, counted from the last frame's start
+            if let Some(a) = &d.asks {
+                fds.push(PollFd { fd: a.as_raw_fd(), events: 1, revents: 0 });
+            }
             let flips = d.screen.flipping();
             if flips {
                 fds.push(PollFd { fd: d.screen.fd(), events: 1, revents: 0 });
@@ -900,6 +941,7 @@ mod desk {
                 eprintln!("phai-display: {} gone", d.devices[n].name);
                 d.devices.remove(n);
             }
+            d.owner_asks();
             d.sync_windows();
             d.sound_answer();
             d.wifi_tick();
@@ -912,7 +954,21 @@ mod desk {
             // flipping: a frame as soon as the last flip is done; one buffer: by the clock (half a
             // millisecond early is in time: poll's waits are whole milliseconds)
             let due = if d.screen.flipping() {
-                d.screen.wait_flip(0) || d.last_draw.elapsed() >= shell::frame_interval(d.screen.mode.vrefresh) * 2
+                let done = d.screen.wait_flip(0);
+                if done {
+                    d.late_flips = 0;
+                } else if d.last_draw.elapsed() >= shell::frame_interval(d.screen.mode.vrefresh) * 4 {
+                    // a flip four refreshes late (a VM's hidden window answers once a second, a slow
+                    // driver): three in a row, one buffer from then on, so drawing never waits on it
+                    d.late_flips += 1;
+                    d.last_draw = Instant::now();
+                    if d.late_flips >= 3 {
+                        eprintln!("phai-display: the screen's flips came late three times; one buffer from now on");
+                        d.screen.flip_off();
+                        d.full = true;
+                    }
+                }
+                done || !d.screen.flipping()
             } else {
                 d.last_draw.elapsed() + std::time::Duration::from_micros(500) >= shell::frame_interval(d.screen.mode.vrefresh)
             };
@@ -1116,6 +1172,7 @@ mod desk {
             if self.person.as_ref().map(|p| p.uid) != Some(a.uid) {
                 let sock = format!("{}/wayland-0", self.runtime);
                 prepare_runtime(&a, &self.runtime, &sock);
+                self.asks = ask_socket(&a, &self.runtime);
                 let _ = std::fs::write(account::DESKTOP_USER, format!("{}\n", a.name));
                 eprintln!("phai-display: programs run as {} ({})", a.name, a.uid);
                 self.person = Some(a);
@@ -1455,12 +1512,18 @@ mod desk {
         /// Something that runs as root: the owner's password first, in Phai's own window. With no
         /// person (an older disk) or on the live CD, where nobody has a password, it runs at once.
         fn ask_owner(&mut self, what: &str, cmd: &str) {
+            let argv: Vec<String> = cmd.split_whitespace().map(String::from).collect();
+            self.ask_owner_argv(what, argv);
+        }
+
+        /// The same with the program and its arguments apart (a path may hold spaces).
+        fn ask_owner_argv(&mut self, what: &str, argv: Vec<String>) {
             let Some(a) = self.person.clone().filter(|_| !self.live) else {
-                self.run_root(cmd);
+                self.run_root(&argv);
                 return;
             };
             self.sudo = Sudo { who: a.full_name.clone(), what: what.into(), password: String::new(), note: String::new(), show: false };
-            self.sudo_then = cmd.into();
+            self.sudo_then = argv;
             if !self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, SUDO_WIN)) {
                 let (x, y) = ((self.w() - SUDO_W) / 2, (self.h() - SUDO_H + menubar_h()) / 2);
                 self.wins.push(Win { client: ABOUT, toplevel: SUDO_WIN, surface: 0, x, y, minimized: false, saved: None, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None });
@@ -1469,10 +1532,10 @@ mod desk {
             self.full = true;
         }
 
-        fn run_root(&mut self, cmd: &str) {
-            let mut parts = cmd.split_whitespace();
-            let Some(prog) = parts.next() else { return };
-            match self.command_as(prog, true).args(parts).spawn() {
+        fn run_root(&mut self, argv: &[String]) {
+            let Some(prog) = argv.first() else { return };
+            let cmd = argv.join(" ");
+            match self.command_as(prog, true).args(&argv[1..]).spawn() {
                 Ok(c) => {
                     eprintln!("phai-display: started {cmd} as root ({})", c.id());
                     self.children.push(c);
@@ -1508,9 +1571,9 @@ mod desk {
             }
             self.sudo_fails = 0;
             self.sudo_close();
-            let cmd = std::mem::take(&mut self.sudo_then);
-            eprintln!("phai-display: the owner's password was right: {cmd} as root");
-            self.run_root(&cmd);
+            let argv = std::mem::take(&mut self.sudo_then);
+            eprintln!("phai-display: the owner's password was right: {} as root", argv.join(" "));
+            self.run_root(&argv);
         }
 
         fn sudo_close(&mut self) {
@@ -2330,6 +2393,36 @@ mod desk {
                 }
                 if self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, CONTROL_WIN)) {
                     self.cp_fill();
+                }
+            }
+        }
+
+        /// Requests on the session's phai-ask: each read (a line, waited for at most 300 ms), from the
+        /// person logged in only, checked (shell::OwnerAsk), then the owner's password asked.
+        fn owner_asks(&mut self) {
+            let mut got = vec![];
+            if let Some(l) = &self.asks {
+                while let Ok((s, _)) = l.accept() {
+                    let me = self.person.as_ref().map(|p| p.uid);
+                    if peer_uid(&s).is_none_or(|u| Some(u) != me && u != 0) {
+                        eprintln!("phai-display: a request from someone else, refused");
+                        continue;
+                    }
+                    let _ = s.set_nonblocking(false);
+                    let _ = s.set_read_timeout(Some(Duration::from_millis(300)));
+                    let mut line = String::new();
+                    let _ = std::io::Read::read_to_string(&mut std::io::Read::take(&s, 8192), &mut line);
+                    got.push(line);
+                }
+            }
+            for line in got {
+                match shell::OwnerAsk::parse(&line) {
+                    Some(ask) => {
+                        let (what, argv) = ask.plan();
+                        eprintln!("phai-display: asked: {}", argv.join(" "));
+                        self.ask_owner_argv(&what, argv);
+                    }
+                    None => eprintln!("phai-display: a request not known, refused"),
                 }
             }
         }
@@ -4866,7 +4959,7 @@ mod desk {
             let (px, py) = (self.ptr.0 as i32, self.ptr.1 as i32);
             // the last flip done first: its buffer may not be written while the screen still reads it;
             // a driver that never says (a second and more): one buffer from now on
-            if self.screen.flipping() && !self.screen.wait_flip(1000) {
+            if self.screen.flipping() && !self.screen.wait_flip(100) {
                 eprintln!("phai-display: the screen did not say its flip was done; one buffer from now on");
                 self.screen.flip_off();
                 self.full = true;

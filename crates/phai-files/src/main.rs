@@ -27,6 +27,23 @@ fn main() {
     if let Some(s) = after("--scale").and_then(|s| s.parse::<f32>().ok()) {
         phai_app::set_scale(s);
     }
+    // the Server's shares, as root (phai-display runs this after the owner's password)
+    for (flag, on) in [("--share", true), ("--unshare", false)] {
+        if let Some(dir) = after(flag) {
+            let dir = PathBuf::from(dir);
+            if on && !dir.is_dir() {
+                eprintln!("phai-files: {}: not a folder", dir.display());
+                std::process::exit(1);
+            }
+            let _ = std::fs::create_dir_all("/etc/phai");
+            let text = std::fs::read_to_string(fsys::SHARES_FILE).unwrap_or_default();
+            if let Err(e) = std::fs::write(fsys::SHARES_FILE, fsys::shares_with(&text, &dir, on)) {
+                eprintln!("phai-files: {}: {e}", fsys::SHARES_FILE);
+                std::process::exit(1);
+            }
+            return;
+        }
+    }
     // คุณสมบัติ and ตัวเลือก: windows of their own
     if let Some(i) = args.iter().position(|a| a == "--properties") {
         let paths: Vec<PathBuf> = args[i + 1..].iter().take_while(|a| !a.starts_with("--")).map(PathBuf::from).collect();

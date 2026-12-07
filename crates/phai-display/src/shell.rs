@@ -115,10 +115,14 @@ pub fn server() -> bool {
 
 /// Phai Server's programs: a server's tools, not a person's (the owner, 2026-12-03: "ชุดโปรแกรม
 /// ติดตั้ง จะไม่เหมือนกัน เพราะ ต่างใช้คนละหน้าที่").
-pub const SERVER_APPS: [App; 7] = [
+pub const SERVER_APPS: [App; 9] = [
     App { th: "ไผ่", en: "Programs", cmd: "programs", icon: "help" },
     App { th: "แผงควบคุม", en: "Control panel", cmd: "settings", icon: "settings" },
     App { th: "จัดการเซิร์ฟเวอร์", en: "Server manager", cmd: "server-manager", icon: "server" },
+    // as Windows Server has File Explorer and Notepad: the machine's files, shares, logs and its
+    // settings' files (the owner, 2026-12-07: "Do this list")
+    App { th: "ไฟล์", en: "Files", cmd: "phai-files", icon: "files" },
+    App { th: "สมุดจด", en: "Notes", cmd: "phai-notes", icon: "text" },
     App { th: "ไผ่มีอะไรให้", en: "About Phai", cmd: "about", icon: "help" },
     App { th: "เทอร์มินัลผู้ดูแล", en: "Admin terminal", cmd: "admin-terminal", icon: "terminal" },
     App { th: "ล็อกหน้าจอ", en: "Lock screen (Win+L)", cmd: "lock", icon: "key" },
@@ -238,7 +242,8 @@ fn windows_apps_dir() -> Option<std::path::PathBuf> {
 /// How many of `apps()` the dock shows.
 pub fn dock_apps() -> usize {
     if server() {
-        3
+        // ไผ่, แผงควบคุม, จัดการเซิร์ฟเวอร์, ไฟล์ (as Windows Server pins Server Manager and Explorer)
+        4
     } else {
         DOCK_APPS
     }
@@ -693,6 +698,61 @@ pub fn frame_interval(hz: u32) -> std::time::Duration {
     std::time::Duration::from_micros(1_000_000 / hz as u64)
 }
 
+/// A request from a program of the session (phai-app's `ask_owner`, the `phai-ask` socket): what
+/// to run as root after the owner's password. Only these; anything else is refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OwnerAsk {
+    /// ไฟล์ at a folder, as the machine's keeper.
+    Files(String),
+    /// สมุดจด at a file, with a draft of what was typed (a file the person owns), if any.
+    Notes(String, Option<String>),
+    /// A folder shared (or no longer) by the Server's file sharing.
+    Share(String),
+    Unshare(String),
+}
+
+impl OwnerAsk {
+    /// One line of the socket: fields apart by tabs. A path must be absolute, without `..`, at most
+    /// 4096 bytes, with no control character (the line is split at tabs and its end).
+    pub fn parse(line: &str) -> Option<OwnerAsk> {
+        let mut f = line.trim_end_matches(['\n', '\r']).split('\t');
+        let (kind, path) = (f.next()?, f.next()?);
+        let ok = |p: &str| p.starts_with('/') && p.len() <= 4096 && !p.chars().any(|c| c.is_control()) && !p.split('/').any(|s| s == "..");
+        if !ok(path) {
+            return None;
+        }
+        let extra = f.next();
+        if f.next().is_some() {
+            return None;
+        }
+        Some(match (kind, extra) {
+            ("files", None) => OwnerAsk::Files(path.into()),
+            ("notes", None) => OwnerAsk::Notes(path.into(), None),
+            ("notes", Some(d)) if ok(d) => OwnerAsk::Notes(path.into(), Some(d.into())),
+            ("share", None) => OwnerAsk::Share(path.into()),
+            ("unshare", None) => OwnerAsk::Unshare(path.into()),
+            _ => return None,
+        })
+    }
+
+    /// What the owner's window says, and what runs as root.
+    pub fn plan(&self) -> (String, Vec<String>) {
+        let name = |p: &str| p.rsplit('/').find(|s| !s.is_empty()).unwrap_or(p).to_string();
+        match self {
+            OwnerAsk::Files(p) => (format!("เปิด {} ในฐานะผู้ดูแลเครื่อง", name(p)), vec!["phai-files".into(), p.clone()]),
+            OwnerAsk::Notes(p, d) => {
+                let mut v = vec!["phai-notes".into(), p.clone()];
+                if let Some(d) = d {
+                    v.extend(["--draft".into(), d.clone()]);
+                }
+                (format!("แก้ {} ไฟล์ของระบบ", name(p)), v)
+            }
+            OwnerAsk::Share(p) => (format!("แชร์โฟลเดอร์ {}", name(p)), vec!["phai-files".into(), "--share".into(), p.clone()]),
+            OwnerAsk::Unshare(p) => (format!("เลิกแชร์โฟลเดอร์ {}", name(p)), vec!["phai-files".into(), "--unshare".into(), p.clone()]),
+        }
+    }
+}
+
 /// Running from the CD to install (its packages are there, nothing installed yet).
 pub fn live_cd() -> bool {
     phai_sys::medium::live()
@@ -1124,6 +1184,15 @@ impl Look {
                 self.layouts.clear();
             }
             let fonts: Vec<&Font> = if bold { self.bold.iter().collect() } else { self.regular.iter().collect() };
+            // a tab has no glyph and would show as a box (seen in a title from สมุดจด): four
+            // spaces; other control characters are left out, never drawn as boxes
+            let plain: String;
+            let s = if s.chars().any(|c| c.is_control()) {
+                plain = s.chars().filter(|&c| c == '\t' || !c.is_control()).collect::<String>().replace('\t', "    ");
+                plain.as_str()
+            } else {
+                s
+            };
             let l = layout(&fonts, s, size);
             self.layouts.insert(key.clone(), l);
         }
@@ -4054,6 +4123,22 @@ mod tests {
     /// 2032 x 1422 the installer's is 225 % (903 x 632 units, ไฟล์'s 940 would not fit).
     /// A frame for each refresh of the screen: 90 Hz every 11.1 ms, 60 Hz every 16.7, none said: 60.
     /// The refresh chosen, written and read back; a word not a rate is the screen's own.
+    /// A program's request for the owner's password: only the known ones, with sound paths.
+    #[test]
+    fn requests_for_the_owner() {
+        assert_eq!(OwnerAsk::parse("files\t/etc\n"), Some(OwnerAsk::Files("/etc".into())));
+        assert_eq!(OwnerAsk::parse("notes\t/etc/hosts\t/run/user/1000/draft"), Some(OwnerAsk::Notes("/etc/hosts".into(), Some("/run/user/1000/draft".into()))));
+        assert_eq!(OwnerAsk::parse("share\t/srv/งาน ออฟฟิศ"), Some(OwnerAsk::Share("/srv/งาน ออฟฟิศ".into())), "a space and Thai in a path");
+        assert_eq!(OwnerAsk::parse("files\tetc"), None, "not absolute");
+        assert_eq!(OwnerAsk::parse("files\t/home/../etc"), None, "no ..");
+        assert_eq!(OwnerAsk::parse("run\t/bin/sh"), None, "not a request Phai knows");
+        assert_eq!(OwnerAsk::parse("files\t/etc\textra\tmore"), None);
+        assert_eq!(OwnerAsk::parse("notes\t/etc/hosts\trelative"), None, "a draft must be absolute too");
+        let (what, argv) = OwnerAsk::Share("/srv/งาน".into()).plan();
+        assert_eq!((what.as_str(), argv), ("แชร์โฟลเดอร์ งาน", vec!["phai-files".to_string(), "--share".into(), "/srv/งาน".into()]));
+        assert_eq!(OwnerAsk::Notes("/etc/hosts".into(), Some("/d".into())).plan().1, vec!["phai-notes".to_string(), "/etc/hosts".into(), "--draft".into(), "/d".into()]);
+    }
+
     #[test]
     fn a_refresh_chosen() {
         let s = Settings::parse("refresh = 60");
