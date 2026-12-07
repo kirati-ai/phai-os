@@ -183,6 +183,21 @@ impl Here {
                 b"ping" => b"pong".to_vec(),
                 // a JSON request: sign-in, password (docs/link.md, "บริการ")
                 [b'{', ..] => match std::str::from_utf8(&m).ok().and_then(|t| phai_json::parse(t).ok()) {
+                    // a file session: this link (and its thread) is the person's from now on
+                    Some(v) if v.get("do").and_then(Value::as_str) == Some("files") => {
+                        let token = v.get("token").and_then(Value::as_str).unwrap_or("");
+                        match crate::files::open(token, &machine.name) {
+                            Ok(session) => {
+                                if link.send(session.welcome().to_json().as_bytes()).is_err() {
+                                    break;
+                                }
+                                #[cfg(unix)]
+                                crate::files::serve(&mut link, session, &machine.name);
+                                break;
+                            }
+                            Err(no) => no.to_json().into_bytes(),
+                        }
+                    }
                     Some(v) => crate::dir::link_request(&v, &machine.name).to_json().into_bytes(),
                     None => br#"{"ok":false,"why":"bad"}"#.to_vec(),
                 },

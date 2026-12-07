@@ -48,6 +48,7 @@ fn run(req: &Request, work: &Work) -> Result<Value, Fault> {
 
 mod desk;
 mod dir;
+mod files;
 mod link;
 #[cfg(unix)]
 mod web;

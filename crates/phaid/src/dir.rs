@@ -301,7 +301,8 @@ pub fn sign_in_at(place: &Place, login: &str, password: &str, machine: &str, now
     match r {
         Ok(Ok(a)) => {
             audit(place, now, &by, &format!("{login} signed in"));
-            Value::object([("ok", Value::from(true)), ("account", a.to_value())])
+            let token = new_token(place, login, machine, now);
+            Value::object([("ok", Value::from(true)), ("account", a.to_value()), ("token", Value::from(token.as_str()))])
         }
         Ok(Err(why)) => {
             if why == No::Wrong {
@@ -342,8 +343,103 @@ pub fn new_password_at(place: &Place, login: &str, old: &str, new: &str, machine
     }
 }
 
+// ---------------------------------------------------------------- tokens for file sessions
+
+/// A token lives this long after the sign-in that made it.
+const TOKEN_SECONDS: u64 = 24 * 3600;
+/// Tokens kept at once; the oldest goes first.
+const TOKENS: usize = 4096;
+
+/// (token, login, machine, until)
+static SESSIONS: Mutex<Option<Vec<(String, String, String, u64)>>> = Mutex::new(None);
+
+fn sessions_file(place: &Place) -> PathBuf {
+    place.file.with_file_name("link-sessions")
+}
+
+fn with_sessions<T>(place: &Place, now: u64, f: impl FnOnce(&mut Vec<(String, String, String, u64)>) -> (T, bool)) -> T {
+    let mut s = SESSIONS.lock().unwrap();
+    let list = s.get_or_insert_with(|| {
+        std::fs::read_to_string(sessions_file(place))
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|l| {
+                let f: Vec<&str> = l.split(' ').collect();
+                (f.len() == 4 && f[0].len() == 64).then(|| (f[0].to_string(), f[1].to_string(), f[2].to_string(), f[3].parse().unwrap_or(0)))
+            })
+            .collect()
+    });
+    let before = list.len();
+    list.retain(|e| e.3 > now);
+    let (out, changed) = f(list);
+    if changed || list.len() != before {
+        let text: String = list.iter().map(|(t, l, m, u)| format!("{t} {l} {m} {u}\n")).collect();
+        if let Err(e) = write_over(&sessions_file(place), &text, 0o600) {
+            eprintln!("phaid: {}: {e}", sessions_file(place).display());
+        }
+    }
+    out
+}
+
+/// A new token for `login` at `machine`.
+fn new_token(place: &Place, login: &str, machine: &str, now: u64) -> String {
+    let mut r = [0u8; 32];
+    crate::link::urandom(&mut r);
+    let token: String = r.iter().map(|b| format!("{b:02x}")).collect();
+    with_sessions(place, now, |list| {
+        if list.len() >= TOKENS {
+            list.sort_by_key(|e| e.3);
+            list.remove(0);
+        }
+        list.push((token.clone(), login.to_string(), machine.to_string(), now + TOKEN_SECONDS));
+        ((), true)
+    });
+    token
+}
+
+/// Whose `token` is, if it is good and was given to `machine`.
+pub fn token_owner(place: &Place, token: &str, machine: &str, now: u64) -> Option<String> {
+    with_sessions(place, now, |list| (list.iter().find(|e| e.0 == token && e.2 == machine).map(|e| e.1.clone()), false))
+}
+
+fn drop_token(place: &Place, token: &str, machine: &str, now: u64) -> bool {
+    with_sessions(place, now, |list| {
+        let n = list.len();
+        list.retain(|e| !(e.0 == token && e.2 == machine));
+        (list.len() != n, list.len() != n)
+    })
+}
+
+/// What a file session needs of `login`: their uid, their groups' gids (19999 first), and the
+/// shares they have any right in (name, shown name, folder); None if they may not sign in now.
+pub fn for_files(place: &Place, login: &str, now: u64) -> Option<(u32, Vec<u32>, Vec<(String, String, PathBuf)>)> {
+    use phai_directory::Level;
+    with_directory(place, |d| {
+        if !d.active(login, now) {
+            return None;
+        }
+        let uid = d.people.get(login)?.uid;
+        let mut gids = vec![phai_directory::OFFICE_GID];
+        gids.extend(d.groups_of(login).filter_map(|g| d.groups.get(g)).map(|g| g.gid));
+        let shares = d
+            .shares
+            .values()
+            .filter(|s| std::iter::once("").chain(s.rules.iter().map(|r| r.path.as_str())).any(|p| !matches!(d.access(login, &s.name, p, now), Level::None | Level::Deny)))
+            .map(|s| (s.name.clone(), s.display.clone(), PathBuf::from(&s.dir)))
+            .collect();
+        Some((uid, gids, shares))
+    })
+    .ok()
+    .flatten()
+}
+
+/// Whether `login` may still sign in (asked before each file request).
+pub fn still_active(place: &Place, login: &str, now: u64) -> bool {
+    with_directory(place, |d| d.active(login, now)).unwrap_or(false)
+}
+
 /// Where the directory is: the machine's, or a test's.
-fn place() -> Place {
+pub(crate) fn place() -> Place {
     #[cfg(test)]
     if let Some(p) = TEST_PLACE.lock().unwrap().as_ref() {
         return Place { file: p.file.clone(), log: p.log.clone(), etc: p.etc.clone() };
@@ -375,6 +471,7 @@ pub fn link_request(m: &Value, machine: &str) -> Value {
     match t("do") {
         "sign-in" => sign_in_at(&place, t("login"), t("password"), machine, now),
         "password" => new_password_at(&place, t("login"), t("old"), t("new"), machine, now),
+        "sign-out" => Value::object([("ok", Value::from(drop_token(&place, t("token"), machine, now)))]),
         _ => Value::object([("ok", Value::from(false)), ("why", Value::from("unknown"))]),
     }
 }
