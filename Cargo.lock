@@ -661,6 +661,7 @@ name = "phai-display"
 version = "0.1.0"
 dependencies = [
  "phai-crypto",
+ "phai-directory",
  "phai-drm",
  "phai-font",
  "phai-icon",

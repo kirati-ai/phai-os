@@ -17,6 +17,7 @@
 
 use crate::link::{load_keys, where_to, DIR, HANDSHAKE_SECONDS};
 use phai_directory::sign::{self, Account, No};
+use phai_directory::Policy;
 use phai_ipc::{Code, Fault, Request};
 use phai_json::Value;
 use phai_link::noise::Rng;
@@ -169,6 +170,29 @@ fn home(desk: &Desk, a: &Account) {
     }
 }
 
+/// Where `login`'s policy is kept on this Desktop (root's), for a sign-in while the Server is away.
+fn policy_file(desk: &Desk, login: &str) -> PathBuf {
+    desk.link.join("policy").join(login)
+}
+
+/// Keeps the policy the Server gave `login` (none: the file goes).
+fn keep_policy(desk: &Desk, login: &str, p: &Policy) {
+    let f = policy_file(desk, login);
+    if p.is_empty() {
+        let _ = std::fs::remove_file(&f);
+        return;
+    }
+    let dir = desk.link.join("policy");
+    if let Err(e) = std::fs::create_dir_all(&dir).and_then(|_| crate::dir::write_over(&f, &(p.to_value().to_json() + "\n"), 0o600)) {
+        eprintln!("phaid: {}: {e}", f.display());
+    }
+}
+
+/// The policy kept for `login`: none if there is none, or it cannot be read.
+pub(crate) fn kept_policy(desk: &Desk, login: &str) -> Policy {
+    std::fs::read_to_string(policy_file(desk, login)).ok().and_then(|t| phai_json::parse(&t).ok()).and_then(|v| Policy::from_value(&v, false).ok()).unwrap_or_default()
+}
+
 /// The remembered copy, when the Server cannot be asked.
 fn offline(desk: &Desk, login: &str, password: &str, why: &str) -> Result<Value, Fault> {
     let (passwd, shadow) = (read(desk, "passwd")?, read(desk, "shadow").unwrap_or_default());
@@ -179,7 +203,7 @@ fn offline(desk: &Desk, login: &str, password: &str, why: &str) -> Result<Value,
     let hash = shadow.lines().find(|l| l.split(':').next() == Some(login)).and_then(|l| l.split(':').nth(1)).unwrap_or("");
     if hash.starts_with('$') && phai_crypto::shacrypt::verify(password.as_bytes(), hash) {
         eprintln!("phaid: office sign-in of {login}: remembered copy (the Server is away: {why})");
-        Ok(answer(true, vec![("login", Value::from(login)), ("online", Value::from(false))]))
+        Ok(answer(true, vec![("login", Value::from(login)), ("online", Value::from(false)), ("policy", kept_policy(desk, login).to_value())]))
     } else {
         Ok(refused(No::Wrong.word(), No::Wrong.thai()))
     }
@@ -227,7 +251,8 @@ pub fn sign_in_at(desk: &Desk, login: &str, password: &str, today: u64, rng: Rng
     write(desk, "group", &g, 0o644)?;
     write(desk, "passwd", &p, 0o644)?;
     home(desk, &a);
-    eprintln!("phaid: office sign-in of {login} (uid {}): the Server said yes", a.uid);
+    keep_policy(desk, login, &a.policy);
+    eprintln!("phaid: office sign-in of {login} (uid {}): the Server said yes{}", a.uid, if a.policy.is_empty() { String::new() } else { format!("; policy: {}", a.policy.describe()) });
     // the shares, mounted for this person with the token the Server gave (docs/link.md)
     if let (true, Some(token)) = (desk.mount, v.get("token").and_then(Value::as_str)) {
         let gid = sign::primary_gid(&p, login).unwrap_or(a.uid);
@@ -240,7 +265,7 @@ pub fn sign_in_at(desk: &Desk, login: &str, password: &str, today: u64, rng: Rng
             });
         }
     }
-    Ok(answer(true, vec![("login", Value::from(login)), ("online", Value::from(true)), ("must_change", Value::from(a.must_change))]))
+    Ok(answer(true, vec![("login", Value::from(login)), ("online", Value::from(true)), ("must_change", Value::from(a.must_change)), ("policy", a.policy.to_value())]))
 }
 
 /// `office-password`: a new password, set at the Server (it must be reached), and the
@@ -263,9 +288,14 @@ pub fn password_at(desk: &Desk, login: &str, old: &str, new: &str, rng: Rng) -> 
         let why = v.get("why").and_then(Value::as_str).unwrap_or("server");
         let thai = match (No::from_word(why), why) {
             (Some(n), _) => n.thai(),
-            (None, "short") => "รหัสผ่านใหม่ต้องยาวอย่างน้อย 8 ตัว",
+            (None, "short") => "",
             _ => "เซิร์ฟเวอร์เปลี่ยนรหัสผ่านไม่ได้ ลองใหม่อีกครั้ง",
         };
+        if why == "short" {
+            // the office's policy may ask for more than 8
+            let least = v.get("min").and_then(Value::as_u64).unwrap_or(8).clamp(8, 64);
+            return Ok(refused(why, &format!("รหัสผ่านใหม่ต้องยาวอย่างน้อย {least} ตัว ตามนโยบายของออฟฟิศ")));
+        }
         return Ok(refused(why, thai));
     }
     let (passwd, shadow) = (read(desk, "passwd")?, read(desk, "shadow").unwrap_or_default());
@@ -459,6 +489,21 @@ mod tests {
         assert!(log.contains("desk-1(link) somchai signed in") && log.contains("sign-in of somchai refused: wrong"), "{log}");
         assert!(!log.contains("รหัสผ่านยาวๆ"));
 
+        // sales' policy: told at sign-in, kept here
+        change(r#"{"op":"set-policy","who":"sales","password_min":14,"lock_minutes":10,"deny_programs":["foot"]}"#);
+        let v = sign_in_at(&desk, "somchai", "รหัสผ่านยาวๆ", 20425, rng).unwrap();
+        let p = Policy::from_value(v.get("policy").unwrap(), true).unwrap();
+        assert_eq!((p.password_min, p.lock_minutes, p.denies("foot")), (Some(14), Some(10), true), "{}", v.to_json());
+        assert_eq!(kept_policy(&desk, "somchai"), p);
+        assert!(kept_policy(&desk, "nobody").is_empty());
+        // a password as long as the policy asks: 13 letters refused, at the Server and in the pages
+        let r = password_at(&desk, "somchai", "รหัสผ่านยาวๆ", "1234567890123", rng).unwrap();
+        assert_eq!(why(&r), "short");
+        assert!(r.get("thai").and_then(Value::as_str).unwrap().contains("14 ตัว"), "{}", r.to_json());
+        let e = crate::dir::command_at(&Request { id: 1, cmd: "dir-change".into(), args: vec![("change".into(), Value::from(r#"{"op":"set-password","login":"somchai","password":"1234567890123"}"#))] }, &place, 1000).unwrap_err();
+        assert!(e.message.contains("อย่างน้อย 14 ตัว"), "{}", e.message);
+        change(r#"{"op":"set-policy","who":"sales","lock_minutes":10,"deny_programs":["foot"]}"#);
+
         // a new password at the Server, and the remembered copy made from it
         assert_eq!(why(&password_at(&desk, "somchai", "รหัสผ่านยาวๆ", "สั้น", rng).unwrap()), "short");
         assert!(ok(&password_at(&desk, "somchai", "รหัสผ่านยาวๆ", "รหัสใหม่ของสมชาย", rng).unwrap()));
@@ -477,6 +522,7 @@ mod tests {
         crate::link::write_atomic(&dd.join("office"), &gone.to_text(), false).unwrap();
         let v = sign_in_at(&desk, "somchai", "รหัสใหม่ของสมชาย", 20425, rng).unwrap();
         assert!(ok(&v) && v.get("online").and_then(Value::as_bool) == Some(false), "{}", v.to_json());
+        assert_eq!(v.get("policy").and_then(|p| p.get("lock_minutes")).and_then(Value::as_u64), Some(10), "the kept policy, offline");
         assert_eq!(why(&sign_in_at(&desk, "somchai", "ผิด", 20425, rng).unwrap()), "wrong");
         assert_eq!(why(&sign_in_at(&desk, "somying", "อะไรก็ได้", 20425, rng).unwrap()), "away", "never remembered here");
         assert_eq!(why(&password_at(&desk, "somchai", "รหัสใหม่ของสมชาย", "อีกรหัสหนึ่ง", rng).unwrap()), "away");

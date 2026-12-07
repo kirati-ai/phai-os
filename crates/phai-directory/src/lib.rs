@@ -13,13 +13,16 @@
 //! - The group `admins` (ผู้ดูแลออฟฟิศ) is always there; no change may leave it with no one enabled.
 //! - Deleting a person or a group takes every membership and right of theirs with it: nothing is
 //!   left pointing at a name that is gone (or at the next one given that name).
+//! - A policy ([`policy`]) is for a group or for everyone; a person gets the strictest of theirs.
 
 use phai_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub mod acl;
 pub mod linux;
+pub mod policy;
 pub mod sign;
+pub use policy::Policy;
 #[cfg(test)]
 mod tests;
 
@@ -55,6 +58,9 @@ pub enum Refused {
     Full,
     TooManyRules,
     BadFile(String),
+    BadPolicy(String),
+    /// A password shorter than the person's policy allows.
+    Short(usize),
 }
 
 impl std::fmt::Display for Refused {
@@ -72,6 +78,8 @@ impl std::fmt::Display for Refused {
             Refused::Full => write!(f, "no ids left"),
             Refused::TooManyRules => write!(f, "a share holds at most {MAX_RULES} rules"),
             Refused::BadFile(w) => write!(f, "the directory's file: {w}"),
+            Refused::BadPolicy(w) => write!(f, "a policy: {w}"),
+            Refused::Short(n) => write!(f, "a password is at least {n} letters here"),
         }
     }
 }
@@ -92,6 +100,8 @@ impl Refused {
             Refused::Full => "เลขประจำตัวหมดแล้ว".into(),
             Refused::TooManyRules => format!("แชร์หนึ่งมีสิทธิ์ได้ไม่เกิน {MAX_RULES} รายการ"),
             Refused::BadFile(w) => format!("ไฟล์ directory เสีย: {w}"),
+            Refused::BadPolicy(w) => format!("นโยบายไม่ถูกต้อง: {w}"),
+            Refused::Short(n) => format!("รหัสผ่านต้องยาวอย่างน้อย {n} ตัว"),
         }
     }
 }
@@ -191,6 +201,8 @@ pub enum Change {
     RemoveShare { name: String },
     /// Sets the rule for `who` on `path` (replacing theirs there); `Level::None` removes it.
     Grant { share: String, path: String, who: String, level: Level },
+    /// Sets the policy of a group or of everyone (`*`), replacing theirs; an empty one removes it.
+    SetPolicy { who: String, policy: Policy },
 }
 
 impl Change {
@@ -227,6 +239,7 @@ impl Change {
             Change::AddShare { name, display, dir } => format!("add share {name} ({display}) at {}", dir.clone().unwrap_or_else(|| default_dir(name))),
             Change::RemoveShare { name } => format!("remove share {name}"),
             Change::Grant { share, path, who, level } => format!("{who} on {share}/{path}: {}", level.word()),
+            Change::SetPolicy { who, policy } => format!("policy of {who}: {}", policy.describe()),
         }
     }
 }
@@ -275,6 +288,8 @@ pub struct Directory {
     pub people: BTreeMap<String, Person>,
     pub groups: BTreeMap<String, Group>,
     pub shares: BTreeMap<String, Share>,
+    /// Policies, by group or [`EVERYONE`].
+    pub policies: BTreeMap<String, Policy>,
     next_id: u32,
     /// Names the system has (not saved): refused for people and groups.
     reserved: BTreeSet<String>,
@@ -292,7 +307,7 @@ impl Default for Directory {
 impl Directory {
     /// A new directory: only the admins' group.
     pub fn new() -> Directory {
-        let mut d = Directory { people: BTreeMap::new(), groups: BTreeMap::new(), shares: BTreeMap::new(), next_id: FIRST_ID + 1, reserved: SYSTEM_NAMES.iter().map(|s| s.to_string()).collect(), groups_of: BTreeMap::new() };
+        let mut d = Directory { people: BTreeMap::new(), groups: BTreeMap::new(), shares: BTreeMap::new(), policies: BTreeMap::new(), next_id: FIRST_ID + 1, reserved: SYSTEM_NAMES.iter().map(|s| s.to_string()).collect(), groups_of: BTreeMap::new() };
         d.groups.insert(ADMINS.into(), Group { name: ADMINS.into(), display: "ผู้ดูแลออฟฟิศ".into(), gid: FIRST_ID, people: BTreeSet::new(), groups: BTreeSet::new() });
         d
     }
@@ -412,10 +427,34 @@ impl Directory {
         best
     }
 
+    /// The policy `login` works under: everyone's and their groups' at every depth, the
+    /// strictest of each. A name not (yet) in the directory gets everyone's.
+    pub fn policy_for(&self, login: &str) -> Policy {
+        let mut p = self.policies.get(EVERYONE).cloned().unwrap_or_default();
+        for g in self.groups_of(login) {
+            if let Some(q) = self.policies.get(g) {
+                p.merge(q);
+            }
+        }
+        p
+    }
+
+    /// Whether `password` (as typed) is long enough for `login`'s policy.
+    pub fn password_ok(&self, login: &str, password: &str) -> Result<(), Refused> {
+        let least = self.policy_for(login).least_password();
+        if password.chars().count() < least {
+            return Err(Refused::Short(least));
+        }
+        Ok(())
+    }
+
     /// Where `name` (a person or a group) is used: groups it is in, rights it has. Shown before
     /// a delete, which takes them all away together.
     pub fn uses(&self, name: &str) -> Vec<String> {
         let mut out: Vec<String> = self.groups.values().filter(|g| g.people.contains(name) || g.groups.contains(name)).map(|g| format!("member of {}", g.name)).collect();
+        if let Some(p) = self.policies.get(name) {
+            out.push(format!("policy: {}", p.describe()));
+        }
         for s in self.shares.values() {
             for r in s.rules.iter().filter(|r| r.who == name) {
                 out.push(format!("{} on {}/{}", r.level.word(), s.name, r.path));
@@ -560,6 +599,17 @@ impl Directory {
                     s.rules.push(Rule { path: path.clone(), who: who.clone(), level: *level });
                 }
             }
+            Change::SetPolicy { who, policy } => {
+                if who != EVERYONE && !self.groups.contains_key(who) {
+                    return Err(if self.people.contains_key(who) { Refused::BadPolicy("a policy is for a group or everyone (*), not one person".into()) } else { Refused::NoSuch(who.clone()) });
+                }
+                policy.check()?;
+                if policy.is_empty() {
+                    self.policies.remove(who);
+                } else {
+                    self.policies.insert(who.clone(), policy.clone());
+                }
+            }
         }
         Ok(())
     }
@@ -573,6 +623,7 @@ impl Directory {
         for s in self.shares.values_mut() {
             s.rules.retain(|r| r.who != name);
         }
+        self.policies.remove(name);
     }
 
     // ------------------------------------------------------------ the file
@@ -606,6 +657,13 @@ impl Directory {
             ("people", Value::Array(people.collect())),
             ("groups", Value::Array(groups.collect())),
             ("shares", Value::Array(shares.collect())),
+            ("policies", Value::Array(self.policies.iter().map(|(who, p)| {
+                let mut v = p.to_value();
+                if let Value::Object(m) = &mut v {
+                    m.insert(0, ("who".into(), Value::from(who.as_str())));
+                }
+                v
+            }).collect())),
         ])
     }
 
@@ -680,6 +738,10 @@ impl Directory {
                 d.change(&Change::Grant { share: name.clone(), path: s(&r, "path")?, who: s(&r, "who")?, level })?;
             }
         }
+        for p in list(v, "policies") {
+            let policy = Policy::from_value(&p, true).map_err(|e| bad(&format!("policy: {e}")))?;
+            d.change(&Change::SetPolicy { who: s(&p, "who")?, policy })?;
+        }
         d.rebuild();
         Ok(d)
     }
@@ -711,6 +773,7 @@ pub fn change_from_value(v: &Value, hash: &dyn Fn(&str) -> String) -> Result<Cha
         "add-member" | "remove-member" => &["group", "member"],
         "add-share" => &["name", "display", "dir"],
         "grant" => &["share", "path", "who", "level"],
+        "set-policy" => &["who", "password_min", "lock_minutes", "deny_programs"],
         other => return Err(format!("no op {other:?}")),
     };
     if let Some((k, _)) = v.as_object().unwrap_or(&[]).iter().find(|(k, _)| k != "op" && !takes.contains(&k.as_str())) {
@@ -746,6 +809,7 @@ pub fn change_from_value(v: &Value, hash: &dyn Fn(&str) -> String) -> Result<Cha
         "add-share" => Change::AddShare { name: t("name")?, display: t("display")?, dir: maybe("dir") },
         "remove-share" => Change::RemoveShare { name: t("name")? },
         "grant" => Change::Grant { share: t("share")?, path: maybe("path").unwrap_or_default(), who: t("who")?, level: Level::from_word(&t("level")?).ok_or("level is none, read, read-write, manage or deny")? },
+        "set-policy" => Change::SetPolicy { who: t("who")?, policy: Policy::from_value(v, true)? },
         _ => unreachable!("every op was matched above"),
     })
 }

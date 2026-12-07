@@ -203,6 +203,12 @@ pub fn command_at(req: &Request, place: &Place, now: u64) -> Result<Value, Fault
         }
         "dir-change" => {
             let v = phai_json::parse(crate::text_arg(req, "change").unwrap_or_default()).map_err(|e| Fault::new(Code::BadArgs, format!("change: {e}")))?;
+            // a new password as long as the person's policy asks (a new person: everyone's)
+            if let (Some("add-person" | "set-password"), Some(login), Some(pw)) = (v.get("op").and_then(Value::as_str), v.get("login").and_then(Value::as_str), v.get("password").and_then(Value::as_str)) {
+                if let Err(e) = d.password_ok(login, pw) {
+                    return Err(Fault::new(Code::BadArgs, format!("refused ({e}) | {}", e.thai())));
+                }
+            }
             let c = phai_directory::change_from_value(&v, &hash).map_err(|e| Fault::new(Code::BadArgs, e))?;
             let by = crate::text_arg(req, "by").unwrap_or("root");
             keep(d, place, &[c], by, now)
@@ -325,8 +331,14 @@ pub fn new_password_at(place: &Place, login: &str, old: &str, new: &str, machine
     if checked.get("ok").and_then(Value::as_bool) != Some(true) {
         return checked;
     }
-    if new.chars().count() < 8 {
-        return Value::object([("ok", Value::from(false)), ("why", Value::from("short"))]);
+    // the person's policy: at least 8, more if their groups ask
+    match with_directory(place, |d| d.password_ok(login, new)) {
+        Ok(Err(phai_directory::Refused::Short(least))) => return Value::object([("ok", Value::from(false)), ("why", Value::from("short")), ("min", Value::from(least as u64))]),
+        Ok(_) => {}
+        Err(e) => {
+            eprintln!("phaid: directory: {e}");
+            return Value::object([("ok", Value::from(false)), ("why", Value::from("server"))]);
+        }
     }
     let changes = [Change::SetPassword { login: login.into(), hash: hash(new) }, Change::SetPerson { login: login.into(), display: None, enabled: None, expires: None, must_change: Some(false) }];
     let by = format!("{login}@{machine}(link)");

@@ -383,3 +383,73 @@ fn remembered_on_a_desktop() {
     let wheel = sign::Account { groups: vec![(s("wheel"), 20500, s("ผู้ดูแล"))], ..somying.clone() };
     assert_eq!(sign::remember(passwd, group, shadow, &wheel, "$6$x$y", 1), Err(sign::Clash::Name(s("wheel"))));
 }
+
+#[test]
+fn policies_the_strictest_wins() {
+    let mut d = Directory::new();
+    person(&mut d, "somchai");
+    person(&mut d, "mana");
+    group(&mut d, "sales");
+    group(&mut d, "staff");
+    put(&mut d, "staff", "sales").unwrap();
+    put(&mut d, "sales", "somchai").unwrap();
+    let pol = |v: &str| Policy::from_value(&phai_json::parse(v).unwrap(), true).unwrap();
+    let set = |d: &mut Directory, who: &str, p: Policy| d.apply(&Change::SetPolicy { who: s(who), policy: p }, 0);
+
+    // none: passwords of 8, nothing else
+    assert!(d.policy_for("somchai").is_empty());
+    assert_eq!(d.password_ok("somchai", "12345678"), Ok(()));
+    assert_eq!(d.password_ok("somchai", "1234567"), Err(Refused::Short(8)));
+
+    set(&mut d, "*", pol(r#"{"password_min":10,"lock_minutes":30}"#)).unwrap();
+    set(&mut d, "staff", pol(r#"{"lock_minutes":10,"deny_programs":["foot"]}"#)).unwrap();
+    set(&mut d, "sales", pol(r#"{"password_min":12,"lock_minutes":20,"deny_programs":["firefox"]}"#)).unwrap();
+    // somchai: sales and staff (through sales) and everyone
+    let p = d.policy_for("somchai");
+    assert_eq!((p.password_min, p.lock_minutes), (Some(12), Some(10)));
+    assert_eq!(p.deny_programs.iter().map(String::as_str).collect::<Vec<_>>(), vec!["firefox", "foot"]);
+    assert!(p.denies("/usr/bin/foot -e top") && p.denies("FOOT") && !p.denies("footnote") && !p.denies(""));
+    assert_eq!(d.password_ok("somchai", "สิบเอ็ดตัวอักษ"), Ok(()), "letters, not bytes");
+    assert_eq!(d.password_ok("somchai", "12345678901"), Err(Refused::Short(12)));
+    // mana: everyone's only; a name not in the directory too
+    assert_eq!(d.policy_for("mana"), pol(r#"{"password_min":10,"lock_minutes":30}"#));
+    assert_eq!(d.policy_for("nobody").least_password(), 10);
+    // the account a Desktop is told carries it, and reads it back
+    let a = d.account("somchai").unwrap();
+    assert_eq!(sign::Account::from_value(&a.to_value()).unwrap().policy, p);
+
+    // what is refused: out of range, a person, a group not there, a bad program, a typo
+    assert!(Policy::from_value(&phai_json::parse(r#"{"password_min":7}"#).unwrap(), true).is_err());
+    assert!(Policy::from_value(&phai_json::parse(r#"{"lock_minutes":0}"#).unwrap(), true).is_err());
+    assert!(Policy::from_value(&phai_json::parse(r#"{"lock_minutes":1441}"#).unwrap(), true).is_err());
+    assert!(Policy::from_value(&phai_json::parse(r#"{"deny_programs":["rm -rf"]}"#).unwrap(), true).is_err());
+    assert!(Policy::from_value(&phai_json::parse(r#"{"lock_minute":5}"#).unwrap(), true).is_err());
+    let many: Vec<String> = (0..257).map(|i| format!("\"p{i}\"")).collect();
+    assert!(Policy::from_value(&phai_json::parse(&format!("{{\"deny_programs\":[{}]}}", many.join(","))).unwrap(), true).is_err());
+    // not strict (a Desktop reading a newer Server): an unknown setting passed over, known ones still checked
+    assert_eq!(Policy::from_value(&phai_json::parse(r#"{"lock_minutes":5,"printers":["x"]}"#).unwrap(), false).unwrap().lock_minutes, Some(5));
+    assert!(Policy::from_value(&phai_json::parse(r#"{"lock_minutes":0,"printers":[]}"#).unwrap(), false).is_err());
+    assert!(matches!(set(&mut d, "somchai", pol(r#"{"lock_minutes":5}"#)), Err(Refused::BadPolicy(_))));
+    assert_eq!(set(&mut d, "ghosts", pol(r#"{"lock_minutes":5}"#)), Err(Refused::NoSuch(s("ghosts"))));
+
+    // the file keeps them, in order, and refuses a bad one
+    let back = Directory::parse(&d.to_text()).unwrap();
+    assert_eq!(back.policies, d.policies);
+    assert_eq!(back.policy_for("somchai"), p);
+    let broken = d.to_text().replace("\"lock_minutes\":10", "\"lock_minutes\":0");
+    assert!(matches!(Directory::parse(&broken), Err(Refused::BadFile(_))), "{broken}");
+
+    // an empty policy removes it; a group deleted takes its policy with it
+    set(&mut d, "*", Policy::default()).unwrap();
+    assert!(!d.policies.contains_key("*"));
+    assert!(d.uses("sales").iter().any(|u| u.starts_with("policy")));
+    d.apply(&Change::RemoveGroup { name: s("sales") }, 0).unwrap();
+    assert!(!d.policies.contains_key("sales"));
+    assert_eq!(d.policy_for("somchai").password_min, None);
+
+    // as JSON from the pages and phai dir
+    let c = change_from_value(&phai_json::parse(r#"{"op":"set-policy","who":"staff","lock_minutes":15}"#).unwrap(), &|p| p.into()).unwrap();
+    assert_eq!(c, Change::SetPolicy { who: s("staff"), policy: Policy { lock_minutes: Some(15), ..Policy::default() } });
+    assert!(c.describe().contains("lock after 15 min"));
+    assert!(change_from_value(&phai_json::parse(r#"{"op":"set-policy","who":"staff","lock":15}"#).unwrap(), &|p| p.into()).is_err());
+}

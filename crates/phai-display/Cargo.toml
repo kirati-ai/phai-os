@@ -21,6 +21,8 @@ phai-sys = { path = "../phai-sys" }
 phai-init = { path = "../phai-init" }
 phai-ipc = { path = "../phai-ipc" }
 phai-json = { path = "../phai-json" }
+# the office's policy for a person who signed in with an office account (docs/directory.md, นโยบาย)
+phai-directory = { path = "../phai-directory" }
 # Wi-Fi through iwd (แผงควบคุม > เครือข่าย)
 phai-wifi = { path = "../phai-wifi" }
 # Forms designed in Phai Studio (platform = "phai"), drawn in water-drop glass; the springs too.

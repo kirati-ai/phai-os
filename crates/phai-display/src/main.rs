@@ -375,6 +375,11 @@ mod desk {
         sudo_after: Instant,
         /// The office's answer to the login page, coming (office_ask).
         sign_rx: Option<std::sync::mpsc::Receiver<(&'static str, String, Result<phai_json::Value, String>)>>,
+        /// The office's policy for the person in the session (empty for a local account): the
+        /// screen locked after `lock_minutes` with no input, the programs it denies not opened.
+        policy: phai_directory::Policy,
+        /// The last key, mouse or touch, for the policy's lock.
+        last_input: Instant,
         /// The login page or the lock screen while Some; the person's session starts at the first
         /// right password of the boot.
         login: Option<shell::Login>,
@@ -789,6 +794,8 @@ mod desk {
             sudo_fails: 0,
             sudo_after: Instant::now(),
             sign_rx: None,
+            policy: phai_directory::Policy::default(),
+            last_input: Instant::now(),
             login: None,
             server: shell::ServerView::default(),
             server_rx: None,
@@ -1140,6 +1147,7 @@ mod desk {
             });
             // the ones phai-display started are reaped by its loop, as always (their handles stay)
             self.session_started = false;
+            self.policy = phai_directory::Policy::default();
             self.menu = None;
             self.set_focus(None);
             self.focus_before_lock = None;
@@ -1328,10 +1336,18 @@ mod desk {
                 return;
             }
             l.old.clear();
+            // the office's policy, from the Server or as kept for when it is away; one this
+            // Desktop cannot read is none (phaid read it already)
+            let policy = v.get("policy").and_then(|p| phai_directory::Policy::from_value(p, false).ok()).unwrap_or_default();
             let passwd = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
             let group = std::fs::read_to_string("/etc/group").unwrap_or_default();
             match account::find(&passwd, &group, &login) {
                 Some(a) => {
+                    if !policy.is_empty() {
+                        eprintln!("phai-display: the office's policy for {login}: {}", policy.describe());
+                    }
+                    self.policy = policy;
+                    self.last_input = Instant::now();
                     if v.get("online").and_then(|x| x.as_bool()) == Some(false) {
                         eprintln!("phai-display: {login} signed in from the remembered copy (the Server is away)");
                     }
@@ -1344,6 +1360,10 @@ mod desk {
         /// The password was right: the person's session.
         fn login_done(&mut self, a: Account) {
             self.sudo_fails = 0;
+            // a local account works under no office policy (an office person's was set above)
+            if !(phai_directory::FIRST_ID..=phai_directory::LAST_ID).contains(&a.uid) {
+                self.policy = phai_directory::Policy::default();
+            }
             self.login = None;
             // another person than the last: their runtime folder and the screen's socket are
             // theirs now, and they are the one the next start offers first
@@ -1529,6 +1549,12 @@ mod desk {
             } else {
                 cmd
             };
+            // the office's policy: a program it denies is not opened (the desktop's own actions are not programs)
+            if self.policy.denies(cmd) && !matches!(cmd, "programs" | "lock" | "logout" | "screenshot" | "about") {
+                eprintln!("phai-display: {cmd}: denied by the office's policy");
+                self.toast("ออฟฟิศไม่ได้เปิดให้ใช้โปรแกรมนี้ ติดต่อผู้ดูแลออฟฟิศ".into());
+                return;
+            }
             // รายการล่าสุด: programs, newest first, each once (not the desktop's own actions)
             if !matches!(cmd, "programs" | "lock" | "logout" | "screenshot" | "setup" | "admin-terminal") {
                 self.recent.retain(|c| c != cmd);
@@ -4173,6 +4199,7 @@ mod desk {
         }
 
         fn input(&mut self, kind: Kind, e: evdev::Event) {
+            self.last_input = Instant::now();
             let (w, h) = (self.w() as f64, self.h() as f64);
             match (e.kind, kind) {
                 (EV_REL, _) => match e.code {
@@ -4204,6 +4231,7 @@ mod desk {
         /// What a touchpad's fingers meant: the pointer moved (as far on the glass at every scale),
         /// a button, the wheel.
         fn pad(&mut self, acts: Vec<phai_input::touchpad::Act>) {
+            self.last_input = Instant::now();
             use phai_input::touchpad::Act;
             let (w, h) = (self.w() as f64, self.h() as f64);
             for a in acts {
@@ -5153,6 +5181,14 @@ mod desk {
 
         fn tick(&mut self) {
             self.login_tick();
+            // the office's policy: locked after so long with no key, mouse or touch
+            if let Some(m) = self.policy.lock_minutes {
+                if self.login.is_none() && self.session_started && !self.live && self.last_input.elapsed() >= Duration::from_secs(u64::from(m) * 60) {
+                    eprintln!("phai-display: no input for {m} minutes: locked (the office's policy)");
+                    self.menu = None;
+                    self.lock();
+                }
+            }
             if let Some((k, t)) = self.light_since {
                 if self.snap_menu != Some(k) && t.elapsed() >= Duration::from_millis(500) {
                     self.snap_menu = Some(k);

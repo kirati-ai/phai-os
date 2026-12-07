@@ -353,17 +353,26 @@ fn people_and_groups_page() {
     post("op=add-share&display=Docs&name=Docs");
     let p = post("op=grant&share=Docs&path=&who=sales&level=read-write");
     assert!(p.contains("อ่านเขียน") && !p.contains("ยังไม่มีผู้ดูแลออฟฟิศ"));
+    // a policy for sales, shown in Thai; out of range refused in Thai
+    assert!(p.contains("ยังไม่มีนโยบาย"));
+    let p = post("op=set-policy&who=sales&password_min=12&lock_minutes=10&deny_programs=foot");
+    assert!(p.contains("บันทึกแล้ว") && p.contains("รหัสผ่านอย่างน้อย 12 ตัว") && p.contains("ล็อกจอเมื่อไม่ใช้ 10 นาที") && p.contains("ห้ามใช้ foot"), "{p}");
+    assert!(post("op=set-policy&who=sales&lock_minutes=0").contains("ทำไม่ได้"));
+    let p = post("op=set-policy&who=sales");
+    assert!(p.contains("ยังไม่มีนโยบาย"), "an empty one takes it away");
+    post("op=set-policy&who=sales&lock_minutes=5");
     // refused: the Thai half only
     let p = post("op=set-person&login=somchai&enabled=false");
     assert!(p.contains("ทำไม่ได้: ออฟฟิศจะไม่เหลือผู้ดูแลเลย") && !p.contains("refused"), "{p}");
     assert!(post("op=set-person&login=somchai&enabled=maybe").contains("ทำไม่ได้"));
     // a delete is asked again, with what goes with it; nothing changed yet
     let p = post("op=remove-group&name=sales");
-    assert!(p.contains("ลบกลุ่ม") && p.contains("สิทธิ์อ่านเขียน ใน Docs/") && p.contains("name=\"sure\" value=\"yes\""), "{p}");
+    assert!(p.contains("ลบกลุ่ม") && p.contains("สิทธิ์อ่านเขียน ใน Docs/") && p.contains("นโยบายของกลุ่มนี้") && p.contains("name=\"sure\" value=\"yes\""), "{p}");
     assert!(a.work.dir.lock().unwrap().groups.contains_key("sales"));
     let p = post("op=remove-group&name=sales&sure=yes");
     assert!(p.contains("บันทึกแล้ว") && !a.work.dir.lock().unwrap().groups.contains_key("sales"));
     assert!(a.work.dir.lock().unwrap().shares["Docs"].rules.is_empty(), "its rights went with it");
+    assert!(a.work.dir.lock().unwrap().policies.is_empty(), "its policy too");
     // the menu has the page for someone signed in
     assert!(page.contains("href=\"/phai/people\""));
 }
@@ -374,4 +383,7 @@ fn people_page_change_json() {
     assert_eq!(f(&[("op", "set-person"), ("login", "a"), ("enabled", "true"), ("display", "")]).unwrap(), r#"{"op":"set-person","login":"a","enabled":true}"#);
     assert!(f(&[("login", "a")]).is_err());
     assert_eq!(f(&[("op", "grant"), ("who", "a"), ("who", "b")]).unwrap(), r#"{"op":"grant","who":"b"}"#, "one value per key");
+    // a policy: numbers, programs as a list, blank fields left out
+    assert_eq!(f(&[("op", "set-policy"), ("who", "sales"), ("password_min", "12"), ("lock_minutes", ""), ("deny_programs", "Foot,  firefox")]).unwrap(), r#"{"op":"set-policy","who":"sales","password_min":12,"deny_programs":["foot","firefox"]}"#);
+    assert!(f(&[("op", "set-policy"), ("who", "*"), ("lock_minutes", "ten")]).is_err());
 }

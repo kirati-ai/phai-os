@@ -11,7 +11,7 @@
 //!   is written: a name, a uid or a shown name that does not fit is refused, so no answer can add
 //!   a line of its own making, or take a local account's name.
 
-use crate::{good_display, good_name, Directory, FIRST_ID, LAST_ID, OFFICE, OFFICE_GID};
+use crate::{good_display, good_name, Directory, Policy, FIRST_ID, LAST_ID, OFFICE, OFFICE_GID};
 use phai_json::Value;
 
 /// A person as a Desktop needs them.
@@ -24,6 +24,8 @@ pub struct Account {
     pub groups: Vec<(String, u32, String)>,
     /// They must set a new password before they work.
     pub must_change: bool,
+    /// The office's policy for them, the strictest of their groups' (crate::policy).
+    pub policy: Policy,
 }
 
 /// Why a sign-in is refused.
@@ -81,7 +83,7 @@ impl Directory {
     pub fn account(&self, login: &str) -> Option<Account> {
         let p = self.people.get(login)?;
         let groups = self.groups_of(login).filter_map(|g| self.groups.get(g)).map(|g| (g.name.clone(), g.gid, g.display.clone())).collect();
-        Some(Account { login: p.login.clone(), display: p.display.clone(), uid: p.uid, groups, must_change: p.must_change })
+        Some(Account { login: p.login.clone(), display: p.display.clone(), uid: p.uid, groups, must_change: p.must_change, policy: self.policy_for(login) })
     }
 }
 
@@ -94,6 +96,7 @@ impl Account {
             ("uid", Value::from(self.uid as u64)),
             ("groups", Value::Array(groups)),
             ("must_change", Value::from(self.must_change)),
+            ("policy", self.policy.to_value()),
         ])
     }
 
@@ -126,7 +129,12 @@ impl Account {
             }
             groups.push((name, gid, display));
         }
-        Ok(Account { uid: id(v, "uid")?, login, display, groups, must_change: v.get("must_change").and_then(Value::as_bool).unwrap_or(false) })
+        // an older Server sends none; a newer one may send settings this Desktop does not know yet
+        let policy = match v.get("policy") {
+            None | Some(Value::Null) => Policy::default(),
+            Some(p) => Policy::from_value(p, false).map_err(|e| format!("policy: {e}"))?,
+        };
+        Ok(Account { uid: id(v, "uid")?, login, display, groups, must_change: v.get("must_change").and_then(Value::as_bool).unwrap_or(false), policy })
     }
 }
 

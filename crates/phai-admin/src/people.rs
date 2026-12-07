@@ -8,12 +8,13 @@ use crate::icons::icon;
 use phai_json::Value;
 
 /// Keys a form may send for a change (anything else is dropped, never passed on).
-const KEYS: &[&str] = &["login", "display", "password", "enabled", "must_change", "name", "group", "member", "dir", "share", "path", "who", "level"];
+const KEYS: &[&str] = &["login", "display", "password", "enabled", "must_change", "name", "group", "member", "dir", "share", "path", "who", "level", "password_min", "lock_minutes", "deny_programs"];
 /// The changes that delete, asked again first.
 pub const DELETES: &[&str] = &["remove-person", "remove-group", "remove-share"];
 
-/// A form as a change's JSON: `enabled` and `must_change` as true/false, empty fields left out
-/// (a blank `dir` means the usual place), the rest as text.
+/// A form as a change's JSON: `enabled` and `must_change` as true/false, a policy's minutes and
+/// letters as numbers and its programs as a list (by spaces or commas), empty fields left out (a
+/// blank `dir` means the usual place), the rest as text.
 pub fn change_json(form: &[(String, String)]) -> Result<String, String> {
     let op = form.iter().find(|(k, _)| k == "op").map(|(_, v)| v.as_str()).ok_or("no op")?;
     let mut m = vec![("op".to_string(), Value::from(op))];
@@ -22,6 +23,8 @@ pub fn change_json(form: &[(String, String)]) -> Result<String, String> {
             ("enabled" | "must_change", "true") => Value::Bool(true),
             ("enabled" | "must_change", "false") => Value::Bool(false),
             ("enabled" | "must_change", _) => return Err(format!("{k} is true or false")),
+            ("password_min" | "lock_minutes", n) => Value::from(n.trim().parse::<u64>().map_err(|_| format!("{k} is a number"))?),
+            ("deny_programs", list) => Value::Array(list.split([' ', ',']).filter(|p| !p.is_empty()).map(|p| Value::from(p.to_ascii_lowercase().as_str())).collect()),
             (_, v) => Value::from(v),
         };
         m.retain(|(n, _)| n != k);
@@ -77,6 +80,9 @@ pub fn uses(dir: &Value, name: &str) -> Vec<String> {
         for r in list(sh, "rules").iter().filter(|r| s(r, "who") == name) {
             out.push(format!("สิทธิ์{} ใน {}/{}", level_thai(s(r, "level")), escape(s(sh, "name")), escape(s(r, "path"))));
         }
+    }
+    if list(dir, "policies").iter().any(|p| s(p, "who") == name) {
+        out.push("นโยบายของกลุ่มนี้".into());
     }
     out
 }
@@ -149,6 +155,38 @@ pub fn body(dir: &Value, message: Option<(bool, &str)>) -> String {
     }
     out += "</table>";
     out += &format!("<form method=\"post\" action=\"/phai/people\" class=\"row\"><input type=\"hidden\" name=\"op\" value=\"add-group\"><input name=\"display\" required maxlength=\"128\" placeholder=\"ชื่อกลุ่ม เช่น ฝ่ายขาย\"><input name=\"name\" required pattern=\"[a-z_][a-z0-9_\\-]{{0,31}}\" placeholder=\"ชื่อในระบบ เช่น sales\" autocapitalize=\"none\" spellcheck=\"false\"><button>{}เพิ่มกลุ่ม</button></form>", icon("add", 16));
+
+    // policies (docs/directory.md, นโยบาย): for a group or everyone; the strictest of a person's holds
+    let policies = list(dir, "policies");
+    out += &format!("<h2>นโยบาย ({})</h2>", policies.len());
+    if policies.is_empty() {
+        out += "<p class=\"note\">ยังไม่มีนโยบาย: รหัสผ่านอย่างน้อย 8 ตัว ไม่ล็อกจอเอง และใช้ได้ทุกโปรแกรม</p>";
+    } else {
+        out += "<table class=\"cards\"><tr><th>ใคร</th><th>นโยบาย</th><th></th></tr>";
+        for p in policies {
+            let mut parts = vec![];
+            if let Some(n) = p.get("password_min").and_then(Value::as_u64) {
+                parts.push(format!("รหัสผ่านอย่างน้อย {n} ตัว"));
+            }
+            if let Some(n) = p.get("lock_minutes").and_then(Value::as_u64) {
+                parts.push(format!("ล็อกจอเมื่อไม่ใช้ {n} นาที"));
+            }
+            let denied = strs(p, "deny_programs");
+            if !denied.is_empty() {
+                parts.push(format!("ห้ามใช้ {}", escape(&denied.join(" "))));
+            }
+            out += &format!("<tr><td>{}</td><td>{}</td><td class=\"acts\">{}</td></tr>", who_text(dir, s(p, "who")), parts.join("<br>"), button("set-policy", &[("who", s(p, "who"))], "เอาออก", "close", "flat"));
+        }
+        out += "</table>";
+    }
+    let group_whos: String = groups.iter().map(|g| format!("<option value=\"{}\">กลุ่ม {}</option>", escape(s(g, "name")), escape(s(g, "display")))).collect();
+    out += &format!(
+        "<form method=\"post\" action=\"/phai/people\" class=\"row\"><input type=\"hidden\" name=\"op\" value=\"set-policy\"><select name=\"who\" aria-label=\"ใคร\"><option value=\"*\">ทุกคน</option>{group_whos}</select>\
+<input type=\"number\" name=\"password_min\" min=\"8\" max=\"64\" placeholder=\"รหัสผ่านอย่างน้อย (8-64 ตัว)\"><input type=\"number\" name=\"lock_minutes\" min=\"1\" max=\"1440\" placeholder=\"ล็อกจอเมื่อไม่ใช้ (นาที)\">\
+<input name=\"deny_programs\" placeholder=\"โปรแกรมที่ห้ามใช้ เช่น foot\" autocapitalize=\"none\" spellcheck=\"false\"><button>{}ตั้งนโยบาย</button></form>",
+        icon("settings", 16)
+    );
+    out += "<p class=\"note\">ตั้งใหม่แทนนโยบายเดิมของกลุ่มนั้นทั้งหมด คนที่อยู่หลายกลุ่มได้ข้อที่เข้มที่สุด (รหัสยาวที่สุด ล็อกเร็วที่สุด ห้ามทุกโปรแกรมที่กลุ่มใดห้าม) เครื่อง Phai Desktop ได้นโยบายตอนลงชื่อ</p>";
 
     // shares
     out += &format!("<h2>โฟลเดอร์ที่แชร์ ({})</h2>", shares.len());

@@ -53,7 +53,9 @@ Usage:
                        [password=-], set-person, set-password, remove-person, add-group,
                        set-group, remove-group, add-member group= member=, remove-member,
                        add-share name= display= [dir=], remove-share, grant share= [path=]
-                       who= level=none|read|read-write|manage|deny (password=- reads stdin)
+                       who= level=none|read|read-write|manage|deny (password=- reads stdin),
+                       set-policy who=GROUP|* [password_min=8-64] [lock_minutes=1-1440]
+                       [deny_programs=foot,firefox] (none set: the policy goes)
   phai dir access LOGIN SHARE [PATH]
                        what LOGIN may do there
   phai find [--json]   the Phai machines on this network (mDNS, 2 seconds)

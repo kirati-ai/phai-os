@@ -20,7 +20,9 @@ pub fn change_json(op: &str, words: &[&str], stdin: &mut dyn FnMut() -> String) 
             "false" => Value::Bool(false),
             "null" => Value::Null,
             "-" if k == "password" => Value::from(stdin().trim_end_matches(['\r', '\n'])),
-            n if k == "expires" && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => Value::from(n.parse::<u64>().map_err(|e| e.to_string())?),
+            n if matches!(k, "expires" | "password_min" | "lock_minutes") && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => Value::from(n.parse::<u64>().map_err(|e| e.to_string())?),
+            // programs as one word: foot,firefox
+            n if k == "deny_programs" => Value::Array(n.split(',').map(str::trim).filter(|p| !p.is_empty()).map(Value::from).collect()),
             s => Value::from(s),
         };
         m.push((k.to_string(), v));
@@ -68,6 +70,20 @@ pub fn lines(v: &Value, thai: bool) -> Vec<String> {
             members = if members.is_empty() { format!("+{inner}") } else { format!("{members}, +{inner}") };
         }
         out.push(format!("  @{:<19} {}  [{members}]", s(g, "name"), s(g, "display")));
+    }
+    for p in list("policies") {
+        let mut parts = vec![];
+        if let Some(n) = p.get("password_min").and_then(Value::as_u64) {
+            parts.push(if thai { format!("รหัสผ่านอย่างน้อย {n} ตัว") } else { format!("passwords at least {n}") });
+        }
+        if let Some(n) = p.get("lock_minutes").and_then(Value::as_u64) {
+            parts.push(if thai { format!("ล็อกจอเมื่อไม่ใช้ {n} นาที") } else { format!("lock after {n} min") });
+        }
+        let denied = names(&p, "deny_programs");
+        if !denied.is_empty() {
+            parts.push(if thai { format!("ห้ามใช้ {denied}") } else { format!("programs denied: {denied}") });
+        }
+        out.push(format!("  !{:<19} {}", s(&p, "who"), parts.join(", ")));
     }
     for sh in &shares {
         out.push(format!("  //{:<18} {}  {}", s(sh, "name"), s(sh, "display"), s(sh, "dir")));
@@ -151,6 +167,8 @@ mod tests {
         assert_eq!(change_json("add-person", &["login=somchai", "display=สมชาย ใจดี", "password=-"], &mut stdin).unwrap(), r#"{"op":"add-person","login":"somchai","display":"สมชาย ใจดี","password":"ความลับ12345"}"#);
         assert_eq!(change_json("set-person", &["login=a", "enabled=false", "expires=1800000000"], &mut stdin).unwrap(), r#"{"op":"set-person","login":"a","enabled":false,"expires":1800000000}"#);
         assert_eq!(change_json("set-person", &["login=a", "expires=null"], &mut stdin).unwrap(), r#"{"op":"set-person","login":"a","expires":null}"#);
+        assert_eq!(change_json("set-policy", &["who=staff", "password_min=12", "lock_minutes=10", "deny_programs=foot, firefox"], &mut stdin).unwrap(), r#"{"op":"set-policy","who":"staff","password_min":12,"lock_minutes":10,"deny_programs":["foot","firefox"]}"#);
+        assert_eq!(change_json("set-policy", &["who=*", "deny_programs="], &mut stdin).unwrap(), r#"{"op":"set-policy","who":"*","deny_programs":[]}"#);
         assert!(change_json("grant", &["share"], &mut stdin).is_err());
         assert_eq!(half("refused (x) | ทำไม่ได้", true), "ทำไม่ได้");
         assert_eq!(half("refused (x) | ทำไม่ได้", false), "refused (x)");
