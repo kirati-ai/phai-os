@@ -11,5 +11,9 @@ license.workspace = true
 phai-http = { path = "../phai-http" }
 phai-qr = { path = "../phai-qr" }
 phai-sys = { path = "../phai-sys" }
+phai-json = { path = "../phai-json" }
 # Phai's icon drawing, Phai Studio's since 2026-12-04
 phai-icon = { path = "../../../phai-studio/crates/phai-icon" }
+
+[dev-dependencies]
+phai-directory = { path = "../phai-directory" }

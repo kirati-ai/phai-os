@@ -74,6 +74,19 @@ display:inline-flex;align-items:center}
 main button:hover{background:linear-gradient(180deg,rgba(16,185,129,.62),rgba(16,185,129,.48))}
 main button:active{transform:scale(.97)}
 main button.danger{background:linear-gradient(180deg,rgba(255,255,255,.07),rgba(255,255,255,.03));color:#ff8a8a;border-color:rgba(255,160,160,.30)}
+main button.flat{background:none;box-shadow:none;border-color:rgba(255,255,255,.14);padding:.25em .9em;font-size:.9em}
+main button.flat:hover{background:rgba(255,255,255,.08)}
+main button.tiny{padding:.1em .35em;margin:0 .5em 0 .1em;border:none}main button.tiny .i{margin:0}
+main button,td.one{white-space:nowrap}td.acts{white-space:nowrap;text-align:right}
+@media (max-width:640px){table.cards,table.cards tbody,table.cards tr,table.cards td{display:block;width:auto}table.cards tr:first-child{display:none}
+table.cards tr{padding:.5em 0;border-bottom:1px solid var(--line)}table.cards td{border:none;padding:.15em .8em}td.acts{text-align:left;white-space:normal}}
+form.inline{display:inline;margin:0}form.row{display:flex;flex-wrap:wrap;gap:.4em;align-items:center}
+main input:not([type=hidden]):not([type=radio]):not([type=checkbox]):not([name=pin]):not([name=hostname]),main select{font:inherit;padding:.35em .8em;border-radius:14px;color:var(--ink);
+background:rgba(0,0,0,.28);border:1px solid rgba(255,255,255,.16);outline:none;min-width:0;max-width:100%}
+main select option{background:#062b19;color:var(--ink)}
+main input:focus,main select:focus{border-color:rgba(43,255,138,.6)}
+a.button{padding:.42em 1.2em;border-radius:999px;border:1px solid rgba(255,255,255,.14);text-decoration:none}
+h2{margin-top:1.6em}h3{margin:1.2em 0 .3em}
 main button.danger:hover{background:linear-gradient(180deg,rgba(255,90,90,.24),rgba(255,90,90,.14))}
 .bar{height:1.3em;border-radius:999px;overflow:hidden;padding:3px}
 .bar div{height:100%;border-radius:999px;background:linear-gradient(90deg,#00b05a,#45ff9b);box-shadow:0 0 16px rgba(43,255,138,.7)}

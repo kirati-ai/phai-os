@@ -83,6 +83,15 @@ pub trait Work: Send + Sync {
     /// The 1 s of a PIN try (docs/admin.md 3); a test does not wait.
     fn pause(&self, d: Duration);
     fn log(&self, line: &str);
+    /// The office's directory as `phaid`'s `dir-show` gives it (docs/ipc.md 5).
+    fn directory(&self) -> Result<phai_json::Value, String> {
+        Err("no directory here".into())
+    }
+    /// One change (a change's JSON, docs/directory.md) by `by`: what was done, or why not
+    /// (`refused (English) | Thai`).
+    fn directory_change(&self, _change: &str, _by: &str) -> Result<String, String> {
+        Err("no directory here".into())
+    }
 }
 
 /// A 6-digit PIN from 16 random bytes.
@@ -237,6 +246,7 @@ struct Who {
 fn page(title: &str, here: &str, who: &Who, body: &str, refresh: Option<u32>) -> String {
     let mut nav = vec![("/phai/", "สถานะ", "ok")];
     if who.signed_in {
+        nav.push(("/phai/people", "ผู้ใช้และกลุ่ม", "user"));
         nav.push(("/phai/backup", "สำรองข้อมูล", "backup"));
         if who.on_cd {
             nav.push(("/phai/install", "ติดตั้ง", "install"));
@@ -504,7 +514,7 @@ impl<W: Work> Admin<W> {
         }
         let path = req.path.as_str();
         // pages that need a session send the asker to sign in first
-        let needs_session = matches!(path, "/phai/backup" | "/phai/install" | "/phai/install/progress" | "/phai/power" | "/phai/logout");
+        let needs_session = matches!(path, "/phai/people" | "/phai/backup" | "/phai/install" | "/phai/install/progress" | "/phai/power" | "/phai/logout");
         if needs_session && !signed_in {
             return if get { Response::see_other("/phai/login") } else { Response::html(403, page("ไม่อนุญาต", "", &who, &done_body("ต้องเข้าสู่ระบบก่อน"), None)) };
         }
@@ -598,6 +608,33 @@ impl<W: Work> Admin<W> {
                     html("กำลังติดตั้ง", "/phai/install", progress_body(&p), refresh)
                 }
             },
+            ("/phai/people", true, _) => match self.work.directory() {
+                Ok(d) => html("ผู้ใช้และกลุ่ม", "/phai/people", people::body(&d, None), None),
+                Err(e) => {
+                    self.work.log(&format!("phaid: the directory: {e}"));
+                    html("ผู้ใช้และกลุ่ม", "/phai/people", done_body("อ่าน directory ไม่ได้ ดูรายละเอียดได้ใน /var/log/phaid.log"), None)
+                }
+            },
+            ("/phai/people", false, "POST") => {
+                let form = req.form();
+                let dir = match self.work.directory() {
+                    Ok(d) => d,
+                    Err(_) => return html("ผู้ใช้และกลุ่ม", "/phai/people", done_body("อ่าน directory ไม่ได้ ดูรายละเอียดได้ใน /var/log/phaid.log"), None),
+                };
+                let op = form.iter().find(|(k, _)| k == "op").map(|(_, v)| v.as_str()).unwrap_or("");
+                let sure = form.iter().any(|(k, v)| k == "sure" && v == "yes");
+                if people::DELETES.contains(&op) && !sure {
+                    return html("ผู้ใช้และกลุ่ม", "/phai/people", people::confirm_body(&dir, &form), None);
+                }
+                let result = people::change_json(&form).and_then(|c| self.work.directory_change(&c, "page"));
+                let message = match &result {
+                    Ok(_) => (true, "บันทึกแล้ว".to_string()),
+                    // the Thai half of `refused (English) | Thai`, or a plain reason
+                    Err(e) => (false, e.split_once(" | ").map(|(_, th)| th.to_string()).unwrap_or_else(|| format!("ทำไม่ได้: {e}"))),
+                };
+                let dir = self.work.directory().unwrap_or(dir);
+                html("ผู้ใช้และกลุ่ม", "/phai/people", people::body(&dir, Some((message.0, &message.1))), None)
+            }
             ("/phai/power", true, _) => html("เปิดปิดเครื่อง", "/phai/power", power_body(None), None),
             ("/phai/power", false, "POST") => {
                 let form = req.form();
@@ -630,5 +667,6 @@ impl<W: Work> Admin<W> {
     }
 }
 
+mod people;
 #[cfg(test)]
 mod tests;

@@ -9,6 +9,9 @@ struct Fake {
     install_started: Mutex<Option<(String, String)>>,
     powered: Mutex<Option<Power>>,
     logged: Mutex<Vec<String>>,
+    /// A real directory behind the page, and the changes it was sent.
+    dir: Mutex<phai_directory::Directory>,
+    changes: Mutex<Vec<String>>,
 }
 
 impl Work for Fake {
@@ -60,6 +63,16 @@ impl Work for Fake {
     }
     fn log(&self, line: &str) {
         self.logged.lock().unwrap().push(line.into());
+    }
+    fn directory(&self) -> Result<phai_json::Value, String> {
+        Ok(phai_directory::shown(&self.dir.lock().unwrap(), NOW))
+    }
+    fn directory_change(&self, change: &str, by: &str) -> Result<String, String> {
+        self.changes.lock().unwrap().push(format!("{by} {change}"));
+        let v = phai_json::parse(change).map_err(|e| e.to_string())?;
+        let c = phai_directory::change_from_value(&v, &|p| format!("$6$t${}", p.len()))?;
+        self.dir.lock().unwrap().apply(&c, NOW).map_err(|e| format!("refused ({e}) | {}", e.thai()))?;
+        Ok(c.describe())
     }
 }
 
@@ -319,4 +332,46 @@ fn the_wrong_method() {
     assert_eq!(a.handle(&request("DELETE", "/phai/", None, ""), NOW).status, 405);
     let head = a.handle(&request("HEAD", "/phai/", None, ""), NOW);
     assert_eq!(head.status, 200);
+}
+
+#[test]
+fn people_and_groups_page() {
+    let a = admin(true);
+    assert_eq!(a.handle(&request("GET", "/phai/people", None, ""), NOW).status, 303, "signed in first");
+    assert_eq!(a.handle(&request("POST", "/phai/people", None, "op=add-group&name=x&display=x"), NOW).status, 403);
+    let c = sign_in(&a);
+    let page = text(&a.handle(&request("GET", "/phai/people", Some(&c), ""), NOW));
+    assert!(page.contains("ผู้ใช้และกลุ่ม") && page.contains("ยังไม่มีผู้ดูแลออฟฟิศ"), "a new directory says it needs an admin");
+    let post = |body: &str| text(&a.handle(&request("POST", "/phai/people", Some(&c), body), NOW));
+    // a person, with Thai and a tag in the shown name: shown as text, never as HTML
+    let p = post("op=add-person&display=%E0%B8%AA%E0%B8%A1%E0%B8%8A%E0%B8%B2%E0%B8%A2+%3Cb%3E&login=somchai&password=12345678&extra=1");
+    assert!(p.contains("บันทึกแล้ว") && p.contains("สมชาย &lt;b&gt;") && !p.contains("สมชาย <b>"), "{p}");
+    assert_eq!(a.work.changes.lock().unwrap()[0], r#"page {"op":"add-person","display":"สมชาย <b>","login":"somchai","password":"12345678"}"#, "unknown fields dropped");
+    post("op=add-member&group=admins&member=somchai");
+    post("op=add-group&display=%E0%B8%9D%E0%B9%88%E0%B8%B2%E0%B8%A2%E0%B8%82%E0%B8%B2%E0%B8%A2&name=sales");
+    post("op=add-member&group=sales&member=somchai");
+    post("op=add-share&display=Docs&name=Docs");
+    let p = post("op=grant&share=Docs&path=&who=sales&level=read-write");
+    assert!(p.contains("อ่านเขียน") && !p.contains("ยังไม่มีผู้ดูแลออฟฟิศ"));
+    // refused: the Thai half only
+    let p = post("op=set-person&login=somchai&enabled=false");
+    assert!(p.contains("ทำไม่ได้: ออฟฟิศจะไม่เหลือผู้ดูแลเลย") && !p.contains("refused"), "{p}");
+    assert!(post("op=set-person&login=somchai&enabled=maybe").contains("ทำไม่ได้"));
+    // a delete is asked again, with what goes with it; nothing changed yet
+    let p = post("op=remove-group&name=sales");
+    assert!(p.contains("ลบกลุ่ม") && p.contains("สิทธิ์อ่านเขียน ใน Docs/") && p.contains("name=\"sure\" value=\"yes\""), "{p}");
+    assert!(a.work.dir.lock().unwrap().groups.contains_key("sales"));
+    let p = post("op=remove-group&name=sales&sure=yes");
+    assert!(p.contains("บันทึกแล้ว") && !a.work.dir.lock().unwrap().groups.contains_key("sales"));
+    assert!(a.work.dir.lock().unwrap().shares["Docs"].rules.is_empty(), "its rights went with it");
+    // the menu has the page for someone signed in
+    assert!(page.contains("href=\"/phai/people\""));
+}
+
+#[test]
+fn people_page_change_json() {
+    let f = |pairs: &[(&str, &str)]| people::change_json(&pairs.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>());
+    assert_eq!(f(&[("op", "set-person"), ("login", "a"), ("enabled", "true"), ("display", "")]).unwrap(), r#"{"op":"set-person","login":"a","enabled":true}"#);
+    assert!(f(&[("login", "a")]).is_err());
+    assert_eq!(f(&[("op", "grant"), ("who", "a"), ("who", "b")]).unwrap(), r#"{"op":"grant","who":"b"}"#, "one value per key");
 }

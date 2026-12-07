@@ -571,8 +571,10 @@ dependencies = [
 name = "phai-admin"
 version = "0.1.0"
 dependencies = [
+ "phai-directory",
  "phai-http",
  "phai-icon",
+ "phai-json",
  "phai-qr",
  "phai-sys",
 ]

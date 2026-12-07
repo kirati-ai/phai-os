@@ -188,6 +188,20 @@ impl Work for Machine {
         std::thread::sleep(d);
     }
 
+    fn directory(&self) -> Result<phai_json::Value, String> {
+        let req = phai_ipc::Request { id: 0, cmd: "dir-show".into(), args: vec![] };
+        crate::dir::command(&req).map_err(|f| f.message)
+    }
+
+    fn directory_change(&self, change: &str, by: &str) -> Result<String, String> {
+        let req = phai_ipc::Request { id: 0, cmd: "dir-change".into(), args: vec![("change".into(), phai_json::Value::from(change)), ("by".into(), phai_json::Value::from(by))] };
+        let v = crate::dir::command(&req).map_err(|f| f.message)?;
+        if let Some(w) = v.get("system").and_then(phai_json::Value::as_str) {
+            eprintln!("phaid: directory from the page: {w}");
+        }
+        Ok(v.get("done").and_then(phai_json::Value::as_str).unwrap_or("").to_string())
+    }
+
     fn log(&self, line: &str) {
         eprintln!("{line}");
     }
