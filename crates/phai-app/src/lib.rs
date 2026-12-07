@@ -481,6 +481,12 @@ pub fn wheel(prog: &mut dyn Program, area: Rect, x: i32, y: i32, dx: f32, dy: f3
         }
         let notches = ((dy / 48.0).round() as i32).clamp(-20, 20);
         let notches = if notches == 0 { dy.signum() as i32 } else { notches };
+        // Ctrl over a sheet (a grid): its zoom, ten per cent a notch; the program reads
+        // `live.grids[id].zoom` when it is told of the wheel below.
+        if ctrl && form.zoom_grid(area, prog.live_mut(), x, y, notches) {
+            prog.pointer(Pointer::Wheel(x, y, dx, dy));
+            return true;
+        }
         if form.scroll(area, prog.live_mut(), x, y, notches) {
             return true;
         }
@@ -1847,6 +1853,55 @@ mod tests {
         fn clicked(&mut self, _c: &Control<'static>) {
             self.clicks += 1;
         }
+    }
+
+    /// Ctrl and the wheel over a sheet zoom it, ten per cent a notch, and the program is told of
+    /// the wheel (to save the zoom); without Ctrl the wheel scrolls it.
+    #[test]
+    fn ctrl_and_the_wheel_zoom_a_sheet() {
+        static SHEET: Form<'static> = Form {
+            name: "S",
+            title: "",
+            size: [400, 300],
+            controls: &[Control { kind: Kind::Panel, id: "sheet", text: "", bounds: [0, 0, 400, 300], anchor: LEFT | TOP, class: "sheet", image: "", font_size: 0, bold: false, on_click: "" }],
+        };
+        struct S {
+            live: Live,
+            wheels: u32,
+        }
+        impl Program for S {
+            fn form(&self) -> &Form<'static> {
+                &SHEET
+            }
+            fn live(&self) -> &Live {
+                &self.live
+            }
+            fn live_mut(&mut self) -> &mut Live {
+                &mut self.live
+            }
+            fn clicked(&mut self, _c: &Control<'static>) {}
+            fn pointer(&mut self, p: Pointer) -> bool {
+                if matches!(p, Pointer::Wheel(..)) {
+                    self.wheels += 1;
+                }
+                false
+            }
+        }
+        let area = Rect::new(0, 0, 400, 300);
+        let mut s = S { live: Live::default(), wheels: 0 };
+        assert!(wheel(&mut s, area, 200, 150, 0.0, -48.0, true));
+        assert_eq!(s.live.grids["sheet"].zoom, 110, "up: bigger");
+        assert_eq!(s.wheels, 1, "the program is told, to save the zoom");
+        assert!(wheel(&mut s, area, 200, 150, 0.0, 96.0, true));
+        assert_eq!(s.live.grids["sheet"].zoom, 90, "down two notches");
+        for _ in 0..40 {
+            wheel(&mut s, area, 200, 150, 0.0, 480.0, true);
+        }
+        assert_eq!(s.live.grids["sheet"].zoom, 10, "never below ten per cent");
+        let top = s.live.grids["sheet"].top;
+        assert!(wheel(&mut s, area, 200, 150, 0.0, 48.0, false));
+        assert_eq!(s.live.grids["sheet"].zoom, 10, "without Ctrl the zoom stays");
+        assert!(s.live.grids["sheet"].top > top, "and the sheet scrolls");
     }
 
     /// Over a grove the light on the glass follows the pointer, eased, and the window is drawn
