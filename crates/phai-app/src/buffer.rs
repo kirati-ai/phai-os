@@ -252,6 +252,9 @@ impl Painter for Record<'_, '_> {
     fn metrics_run(&mut self, f: &phai_surface::RunFace) -> Option<phai_surface::RunMetrics> {
         self.s.metrics_run(f)
     }
+    fn stand_in_for(&mut self, face: &str) -> Option<String> {
+        self.s.stand_in_for(face)
+    }
     fn icon(&mut self, name: &str, x: i32, y: i32, color: (u8, u8, u8)) {
         // an icon it does not have is not drawn
         let Some((_, w, h)) = self.s.look.icons.get(name) else { return };
@@ -352,6 +355,9 @@ impl Painter for Banded<'_, '_> {
     }
     fn metrics_run(&mut self, f: &phai_surface::RunFace) -> Option<phai_surface::RunMetrics> {
         self.s.metrics_run(f)
+    }
+    fn stand_in_for(&mut self, face: &str) -> Option<String> {
+        self.s.stand_in_for(face)
     }
     fn icon(&mut self, name: &str, x: i32, y: i32, color: (u8, u8, u8)) {
         self.each(|s| s.icon(name, x, y, color))

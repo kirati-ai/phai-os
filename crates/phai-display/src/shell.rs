@@ -2334,6 +2334,9 @@ impl phai_surface::Painter for Surface<'_> {
     fn metrics_run(&mut self, f: &phai_surface::RunFace) -> Option<phai_surface::RunMetrics> {
         Some(self.look.metrics_run(f.face, f.size, f.bold, f.italic))
     }
+    fn stand_in_for(&mut self, face: &str) -> Option<String> {
+        self.look.stand_in_for(face, false, false).map(str::to_string)
+    }
     fn icon(&mut self, name: &str, x: i32, y: i32, color: (u8, u8, u8)) {
         icon(self.c, self.look, name, x, y, color);
     }
