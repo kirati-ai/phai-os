@@ -11,6 +11,10 @@
 #   desktop/tools/qemu-build.sh status   running or not
 #
 # The disk: $PHAI_BUILD_DISK, default ~/qemu/phai-build.qcow2 (outside every repository).
+# It is 20 GB since 2026-12-09: the Desktop's firmware (2042743) needed more than the 10 GB
+# copied from the VDI had free ("No space left on device"). A new copy is 10 GB again: grow it as
+# it was grown then - qemu-img resize DISK 20G; in the VM fdisk /dev/sda: d 3, n p 3 at the same
+# start sector, to the end, w; power off and start (a reboot hangs under WHPX); resize2fs /dev/sda3.
 # SSH: root@127.0.0.1 -p 2227 with ~/.ssh/alpine-phai_ed25519 (the copy keeps Alpine-Phai's key).
 # QEMU's monitor: 127.0.0.1:4446.
 set -eu
