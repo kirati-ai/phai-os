@@ -108,6 +108,40 @@ pub fn hostname_ok(h: &str) -> bool {
     (1..=63).contains(&h.len()) && h.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') && !h.starts_with('-') && !h.ends_with('-')
 }
 
+/// What is wrong with this machine's name, as every installer says it (the screen's on both editions
+/// and the Server's page for phones): (Thai, English); None: good.
+pub fn machine_problem(name: &str) -> Option<(&'static str, &'static str)> {
+    if name.is_empty() {
+        return Some(("ตั้งชื่อเครื่องก่อน", "Give the computer a name first"));
+    }
+    if !hostname_ok(name) {
+        return Some(("ชื่อเครื่อง: ภาษาอังกฤษ ตัวเลข และ - ไม่เกิน 63 ตัว ไม่ขึ้นหรือลงท้ายด้วย -", "Computer name: English letters, digits and -, at most 63, not starting or ending with -"));
+    }
+    None
+}
+
+/// What is wrong with the person the installer makes, as every installer says it: the field
+/// (0 the name, 1 the login, 2 the password, 3 the password again) and (Thai, English); None: ready.
+pub fn person_problem(full_name: &str, login: &str, password: &str, again: &str) -> Option<(usize, &'static str, &'static str)> {
+    let full_name = full_name.trim();
+    if full_name.is_empty() {
+        return Some((0, "ใส่ชื่อก่อน", "Type a name first"));
+    }
+    if !full_name_ok(full_name) {
+        return Some((0, "ชื่อยาวไม่เกิน 64 ตัว และไม่มี : หรือ ,", "A name of at most 64 characters, without : or ,"));
+    }
+    if !user_ok(login) {
+        return Some((1, "ชื่อเข้าระบบ: ภาษาอังกฤษตัวเล็ก ขึ้นต้นด้วยตัวอักษร (ไม่ใช่ root หรือชื่อของระบบ)", "User name: small English letters, a letter first (not root or a system name)"));
+    }
+    if password.chars().count() < 4 {
+        return Some((2, "รหัสผ่านอย่างน้อย 4 ตัว", "A password of at least 4 characters"));
+    }
+    if password != again {
+        return Some((3, "รหัสผ่านสองช่องไม่ตรงกัน", "The two passwords are not the same"));
+    }
+    None
+}
+
 /// A tz database name: `Area/Location` parts of letters, digits, `_`, `-` and `+`, no `..`.
 fn timezone_ok(t: &str) -> bool {
     t == "UTC" || (t.contains('/') && t.split('/').all(|p| !p.is_empty() && p != ".." && p != "." && p.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '+'))))

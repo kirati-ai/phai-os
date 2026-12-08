@@ -12,6 +12,8 @@ phai-http = { path = "../phai-http" }
 phai-qr = { path = "../phai-qr" }
 phai-sys = { path = "../phai-sys" }
 phai-json = { path = "../phai-json" }
+# the installer's checks and words, the same as the screen's installer
+phai-install = { path = "../phai-install" }
 # Phai's icon drawing, Phai Studio's since 2026-12-04
 phai-icon = { path = "../../../phai-studio/crates/phai-icon" }
 

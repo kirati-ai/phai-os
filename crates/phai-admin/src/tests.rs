@@ -6,7 +6,7 @@ struct Fake {
     installed: bool,
     pauses: AtomicU64,
     backups_made: AtomicU64,
-    install_started: Mutex<Option<(String, String)>>,
+    install_started: Mutex<Option<(String, String, Person)>>,
     powered: Mutex<Option<Power>>,
     logged: Mutex<Vec<String>>,
     /// A real directory behind the page, and the changes it was sent.
@@ -43,8 +43,8 @@ impl Work for Fake {
     fn disks(&self) -> Vec<Disk> {
         vec![Disk { path: "/dev/sda".into(), bytes: 8_589_934_592, model: "VBOX HARDDISK".into() }]
     }
-    fn start_install(&self, disk: &str, hostname: &str) -> Result<(), String> {
-        *self.install_started.lock().unwrap() = Some((disk.into(), hostname.into()));
+    fn start_install(&self, disk: &str, hostname: &str, person: &Person) -> Result<(), String> {
+        *self.install_started.lock().unwrap() = Some((disk.into(), hostname.into(), person.clone()));
         Ok(())
     }
     fn install_progress(&self) -> Option<Progress> {
@@ -163,7 +163,7 @@ fn thai_only(html: &str, data: &[&str]) {
 #[test]
 fn every_page_is_thai() {
     let a = admin(false);
-    let data = ["busybox 1.37.0-r30", "GPL-2.0-only", "musl 1.2.5-r21", "Alpine Linux (aports)", "Phai Server 0.1.0", "phai.local", "/dev/sda", "VBOX HARDDISK", "/var/log/phaid.log", "/var/backups/phai", "phai restore", "/run/phai/install.log", "phai-install", "phaid", "LICENSE", "MIT", "busybox", "musl"];
+    let data = ["busybox 1.37.0-r30", "GPL-2.0-only", "musl 1.2.5-r21", "Alpine Linux (aports)", "Phai Server 0.1.0", "phai.local", "/dev/sda", "VBOX HARDDISK", "/var/log/phaid.log", "/var/backups/phai", "phai restore", "/run/phai/install.log", "phai-install", "phaid", "LICENSE", "MIT", "busybox", "musl", "(root)"];
     let s = sign_in(&a);
     for (method, path, body) in [
         ("GET", "/phai/", ""),
@@ -301,18 +301,34 @@ fn installing_from_the_cd_only() {
     let s = sign_in(&cd);
     let t = text(&cd.handle(&request("GET", "/phai/install", Some(&s), ""), NOW));
     assert!(t.contains("value=\"/dev/sda\" checked") && t.contains("8.6 GB · VBOX HARDDISK"), "{t}");
+    // the screen installer's order on both editions: the disk, this machine, the person
+    let (d, m, p) = (t.find("name=\"disk\"").unwrap(), t.find("name=\"hostname\"").unwrap(), t.find("name=\"full_name\"").unwrap());
+    assert!(d < m && m < p && t.find("name=\"login\"").unwrap() > p && t.contains("name=\"again\""), "{t}");
+    assert!(t.contains("value=\"phai-server\""), "the screen's name for a Server");
+    let person = "&full_name=%E0%B8%AA%E0%B8%A1%E0%B8%8A%E0%B8%B2%E0%B8%A2&login=somchai&password=abcd&again=abcd";
     for (body, why) in [
-        ("disk=/dev/sdz&hostname=phai&erase=yes", "เลือกดิสก์ก่อน"),
-        ("disk=/dev/sda&hostname=-bad&erase=yes", "ชื่อเครื่องใช้ได้แค่"),
-        ("disk=/dev/sda&hostname=phai", "ติ๊กยืนยันก่อน"),
+        (format!("disk=/dev/sdz&hostname=phai&erase=yes{person}"), "เลือกดิสก์ก่อน"),
+        (format!("disk=/dev/sda&hostname=phai{person}"), "ติ๊กยืนยันก่อน"),
+        (format!("disk=/dev/sda&hostname=-bad&erase=yes{person}"), "ชื่อเครื่อง: ภาษาอังกฤษ"),
+        (format!("disk=/dev/sda&hostname=&erase=yes{person}"), "ตั้งชื่อเครื่องก่อน"),
+        ("disk=/dev/sda&hostname=phai&erase=yes&login=somchai&password=abcd&again=abcd".to_string(), "ใส่ชื่อก่อน"),
+        ("disk=/dev/sda&hostname=phai&erase=yes&full_name=a&login=root&password=abcd&again=abcd".to_string(), "ชื่อเข้าระบบ: ภาษาอังกฤษตัวเล็ก"),
+        ("disk=/dev/sda&hostname=phai&erase=yes&full_name=a&login=somchai&password=abc&again=abc".to_string(), "รหัสผ่านอย่างน้อย 4 ตัว"),
+        ("disk=/dev/sda&hostname=phai&erase=yes&full_name=a&login=somchai&password=abcd&again=abce".to_string(), "รหัสผ่านสองช่องไม่ตรงกัน"),
     ] {
-        let t = text(&cd.handle(&request("POST", "/phai/install", Some(&s), body), NOW));
+        let t = text(&cd.handle(&request("POST", "/phai/install", Some(&s), &body), NOW));
         assert!(t.contains(why), "{body}");
+        assert!(!t.contains("abcd") && !t.contains("abce"), "a password never comes back in the page");
     }
+    // what was typed stays after a problem (the person's name, the login, the machine's name, the tick)
+    let t = text(&cd.handle(&request("POST", "/phai/install", Some(&s), "disk=/dev/sda&hostname=office-1&erase=yes&full_name=%3Cb%3E&login=somchai&password=ab&again=ab"), NOW));
+    assert!(t.contains("value=\"office-1\"") && t.contains("value=\"somchai\"") && t.contains("value=\"&lt;b&gt;\"") && t.contains("value=\"yes\" checked"), "{t}");
     assert!(cd.work().install_started.lock().unwrap().is_none());
-    let r = cd.handle(&request("POST", "/phai/install", Some(&s), "disk=%2Fdev%2Fsda&hostname=office-1&erase=yes"), NOW);
+    let r = cd.handle(&request("POST", "/phai/install", Some(&s), &format!("disk=%2Fdev%2Fsda&hostname=office-1&erase=yes{person}")), NOW);
     assert_eq!(r.header("location"), Some("/phai/install/progress"));
-    assert_eq!(*cd.work().install_started.lock().unwrap(), Some(("/dev/sda".into(), "office-1".into())));
+    let person = Person { full_name: "สมชาย".into(), login: "somchai".into(), password: "abcd".into() };
+    assert_eq!(*cd.work().install_started.lock().unwrap(), Some(("/dev/sda".into(), "office-1".into(), person)));
+    assert!(!format!("{:?}", Person { password: "abcd".into(), ..Person::default() }).contains("abcd"), "Debug hides the password");
     let t = text(&cd.handle(&request("GET", "/phai/install/progress", Some(&s), ""), NOW));
     assert!(t.contains("ขั้นที่ 3 จาก 12") && t.contains("width:25%") && t.contains("content=\"2\""));
     assert_eq!(cd.handle(&request("GET", "/phai/install", Some(&s), ""), NOW).header("location"), Some("/phai/install/progress"), "while it runs");

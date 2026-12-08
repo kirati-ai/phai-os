@@ -1995,33 +1995,13 @@ impl Setup {
     /// What is wrong with the person's page, in the language chosen, with the field to go back
     /// to; None: ready.
     pub fn person_problem(&self) -> Option<(usize, &'static str)> {
-        if self.full_name.trim().is_empty() {
-            return Some((0, self.say("ใส่ชื่อก่อน", "Type a name first")));
-        }
-        if !phai_install::answers::full_name_ok(self.full_name.trim()) {
-            return Some((0, self.say("ชื่อยาวไม่เกิน 64 ตัว และไม่มี : หรือ ,", "A name of at most 64 characters, without : or ,")));
-        }
-        if !phai_install::answers::user_ok(&self.login) {
-            return Some((1, self.say("ชื่อเข้าระบบ: ภาษาอังกฤษตัวเล็ก ขึ้นต้นด้วยตัวอักษร (ไม่ใช่ root หรือชื่อของระบบ)", "User name: small English letters, a letter first (not root or a system name)")));
-        }
-        if self.password.chars().count() < 4 {
-            return Some((2, self.say("รหัสผ่านอย่างน้อย 4 ตัว", "A password of at least 4 characters")));
-        }
-        if self.password != self.again {
-            return Some((3, self.say("รหัสผ่านสองช่องไม่ตรงกัน", "The two passwords are not the same")));
-        }
-        None
+        // the same checks and words as the Server's install page for phones (phai_install::answers)
+        phai_install::answers::person_problem(&self.full_name, &self.login, &self.password, &self.again).map(|(field, th, en)| (field, self.say(th, en)))
     }
 
     /// What is wrong with the first card (the machine's name), in the language chosen; None: ready.
     pub fn machine_problem(&self) -> Option<&'static str> {
-        if self.machine.is_empty() {
-            return Some(self.say("ตั้งชื่อเครื่องก่อน", "Give the computer a name first"));
-        }
-        if !phai_install::answers::hostname_ok(&self.machine) {
-            return Some(self.say("ชื่อเครื่อง: ภาษาอังกฤษ ตัวเลข และ - ไม่เกิน 63 ตัว ไม่ขึ้นหรือลงท้ายด้วย -", "Computer name: English letters, digits and -, at most 63, not starting or ending with -"));
-        }
-        None
+        phai_install::answers::machine_problem(&self.machine).map(|(th, en)| self.say(th, en))
     }
 
     /// Lets go of the password (after its hash is made, or when the install starts over).

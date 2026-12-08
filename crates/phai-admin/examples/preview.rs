@@ -33,7 +33,7 @@ impl Work for Fake {
     fn disks(&self) -> Vec<Disk> {
         vec![Disk { path: "/dev/nvme0n1".into(), bytes: 256_060_514_304, model: "Samsung SSD 980".into() }, Disk { path: "/dev/sda".into(), bytes: 1_000_204_886_016, model: "WDC WD10EZEX".into() }]
     }
-    fn start_install(&self, _: &str, _: &str) -> Result<(), String> {
+    fn start_install(&self, _: &str, _: &str, _: &phai_admin::Person) -> Result<(), String> {
         Ok(())
     }
     fn install_progress(&self) -> Option<Progress> {

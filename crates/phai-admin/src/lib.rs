@@ -42,6 +42,23 @@ pub struct BackupDone {
     pub ms: u64,
 }
 
+/// The person the installer makes (programs run as them, not as root), asked after the disk and
+/// this machine, as the screen's installer asks on both editions.
+#[derive(Clone, PartialEq, Eq, Default)]
+pub struct Person {
+    pub full_name: String,
+    pub login: String,
+    /// as typed: `phaid` makes its hash and lets it go
+    pub password: String,
+}
+
+/// The password never printed, not even in a test's failure.
+impl std::fmt::Debug for Person {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.debug_struct("Person").field("full_name", &self.full_name).field("login", &self.login).field("password", &"(hidden)").finish()
+    }
+}
+
 /// A disk Phai Server could be installed on.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Disk {
@@ -73,7 +90,7 @@ pub trait Work: Send + Sync {
     fn backups(&self) -> Vec<BackupFile>;
     fn backup(&self) -> Result<BackupDone, String>;
     fn disks(&self) -> Vec<Disk>;
-    fn start_install(&self, disk: &str, hostname: &str) -> Result<(), String>;
+    fn start_install(&self, disk: &str, hostname: &str, person: &Person) -> Result<(), String>;
     fn install_progress(&self) -> Option<Progress>;
     fn power(&self, what: Power) -> Result<(), String>;
     /// `apk list --installed`'s text, for the thanks page.
@@ -394,7 +411,11 @@ fn backup_failed(e: &str) -> String {
     format!("<p class=\"bad\">{}{why}</p>", icon("warning", 20))
 }
 
-fn install_body(disks: &[Disk], message: Option<&str>) -> String {
+/// The install page for phones, in the screen installer's order (the owner, 2026-12-09: the same
+/// on both editions): the disk, then this machine, then the person. What was typed stays after a
+/// problem, except the passwords.
+fn install_body(disks: &[Disk], message: Option<&str>, typed: &[(String, String)]) -> String {
+    let field = |k: &str| typed.iter().find(|(n, _)| n == k).map(|(_, v)| v.trim().to_string());
     let mut out = String::from("<h1>ติดตั้ง Phai Server ลงดิสก์</h1>");
     if let Some(m) = message {
         out += &format!("<p class=\"bad\">{}{m}</p>", icon("warning", 20));
@@ -402,15 +423,27 @@ fn install_body(disks: &[Disk], message: Option<&str>) -> String {
     if disks.is_empty() {
         return out + "<p>ไม่พบดิสก์ที่ติดตั้งได้</p>";
     }
+    let chosen = field("disk").filter(|d| disks.iter().any(|x| &x.path == d)).unwrap_or_else(|| disks[0].path.clone());
     out += "<form method=\"post\" action=\"/phai/install\"><div class=\"panel\"><div class=\"label\">ดิสก์</div>";
-    for (i, d) in disks.iter().enumerate() {
-        let checked = if i == 0 { " checked" } else { "" };
+    for d in disks {
+        let checked = if d.path == chosen { " checked" } else { "" };
         let model = if d.model.is_empty() { String::new() } else { format!(" · {}", escape(&d.model)) };
         out += &format!("<label class=\"pick\"><input type=\"radio\" name=\"disk\" value=\"{p}\"{checked}> {p} · {s}{model}</label>", p = escape(&d.path), s = size_text(d.bytes));
     }
-    out += "</div><label>ชื่อเครื่อง (ตัวอักษรอังกฤษ ตัวเลข และ - )<br><input name=\"hostname\" value=\"phai\" maxlength=\"63\"></label>\
-<label class=\"pick\"><input type=\"checkbox\" name=\"erase\" value=\"yes\"> ฉันเข้าใจว่าทุกอย่างในดิสก์นี้จะถูกลบ</label>\
-<button>__INSTALL__ติดตั้ง</button></form><p class=\"note\">ไม่ต้องต่ออินเทอร์เน็ต ใช้เวลาไม่กี่นาที</p>";
+    let agreed = if field("erase").as_deref() == Some("yes") { " checked" } else { "" };
+    out += &format!("<label class=\"pick\"><input type=\"checkbox\" name=\"erase\" value=\"yes\"{agreed}> ฉันเข้าใจว่าทุกอย่างในดิสก์นี้จะถูกลบ</label></div>");
+    let host = field("hostname").unwrap_or_else(|| "phai-server".into());
+    out += &format!("<div class=\"panel\"><div class=\"label\">เครื่องนี้</div><label>ชื่อเครื่อง (ตัวอักษรอังกฤษ ตัวเลข และ - )<br><input name=\"hostname\" value=\"{}\" maxlength=\"63\" autocapitalize=\"none\"></label></div>", escape(&host));
+    out += &format!(
+        "<div class=\"panel\"><div class=\"label\">ผู้ใช้เครื่องนี้</div><p class=\"note\">โปรแกรมทั้งหมดทำงานในชื่อนี้ ไม่ใช่ผู้ดูแลระบบ (root)</p>\
+<label>ชื่อ<br><input name=\"full_name\" value=\"{}\" maxlength=\"64\"></label>\
+<label>ชื่อเข้าระบบ<br><input name=\"login\" value=\"{}\" maxlength=\"32\" placeholder=\"ภาษาอังกฤษตัวเล็ก\" autocapitalize=\"none\" autocomplete=\"username\"></label>\
+<label>รหัสผ่าน<br><input type=\"password\" name=\"password\" placeholder=\"อย่างน้อย 4 ตัว\" autocomplete=\"new-password\"></label>\
+<label>รหัสผ่านอีกครั้ง<br><input type=\"password\" name=\"again\" placeholder=\"ให้ตรงกับช่องบน\" autocomplete=\"new-password\"></label></div>",
+        escape(&field("full_name").unwrap_or_default()),
+        escape(&field("login").unwrap_or_default())
+    );
+    out += "<button>__INSTALL__ติดตั้ง</button></form><p class=\"note\">ไม่ต้องต่ออินเทอร์เน็ต ใช้เวลาไม่กี่นาที</p>";
     out = out.replace("__INSTALL__", &icon("install", 20));
     out
 }
@@ -589,30 +622,34 @@ impl<W: Work> Admin<W> {
             ("/phai/install", _, _) | ("/phai/install/progress", _, _) if !on_cd => html("ติดตั้ง", "", done_body("เครื่องนี้ติดตั้งลงดิสก์แล้ว"), None),
             ("/phai/install", true, _) => match self.work.install_progress() {
                 Some(Progress { finished: None, .. }) => Response::see_other("/phai/install/progress"),
-                _ => html("ติดตั้ง", "/phai/install", install_body(&self.work.disks(), None), None),
+                _ => html("ติดตั้ง", "/phai/install", install_body(&self.work.disks(), None, &[]), None),
             },
             ("/phai/install", false, "POST") => {
                 let form = req.form();
                 let field = |k: &str| form.iter().find(|(n, _)| n == k).map(|(_, v)| v.trim().to_string()).unwrap_or_default();
                 let (disk, hostname) = (field("disk"), field("hostname"));
                 let disks = self.work.disks();
+                // in the page's order: the disk, this machine, the person (the passwords as typed, not trimmed)
+                let raw = |k: &str| form.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone()).unwrap_or_default();
+                let (password, again) = (raw("password"), raw("again"));
                 let problem = if !disks.iter().any(|d| d.path == disk) {
                     Some("เลือกดิสก์ก่อน")
-                } else if !good_hostname(&hostname) {
-                    Some("ชื่อเครื่องใช้ได้แค่ตัวอักษรอังกฤษ ตัวเลข และ - ไม่เกิน 63 ตัว")
                 } else if field("erase") != "yes" {
                     Some("ติ๊กยืนยันก่อนว่าเข้าใจว่าทุกอย่างในดิสก์จะถูกลบ")
+                } else if let Some((th, _)) = phai_install::answers::machine_problem(&hostname) {
+                    Some(th)
                 } else {
-                    None
+                    phai_install::answers::person_problem(&field("full_name"), &field("login"), &password, &again).map(|(_, th, _)| th)
                 };
                 if let Some(p) = problem {
-                    return html("ติดตั้ง", "/phai/install", install_body(&disks, Some(p)), None);
+                    return html("ติดตั้ง", "/phai/install", install_body(&disks, Some(p), &form), None);
                 }
-                match self.work.start_install(&disk, &hostname) {
+                let person = Person { full_name: field("full_name"), login: field("login"), password };
+                match self.work.start_install(&disk, &hostname, &person) {
                     Ok(()) => Response::see_other("/phai/install/progress"),
                     Err(e) => {
                         self.work.log(&format!("phaid: install from the page: {e}"));
-                        html("ติดตั้ง", "/phai/install", install_body(&disks, Some("เริ่มติดตั้งไม่ได้ ดูรายละเอียดได้ใน /var/log/phaid.log")), None)
+                        html("ติดตั้ง", "/phai/install", install_body(&disks, Some("เริ่มติดตั้งไม่ได้ ดูรายละเอียดได้ใน /var/log/phaid.log"), &form), None)
                     }
                 }
             }

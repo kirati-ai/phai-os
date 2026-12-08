@@ -112,7 +112,12 @@ impl Work for Machine {
         out
     }
 
-    fn start_install(&self, disk: &str, hostname: &str) -> Result<(), String> {
+    fn start_install(&self, disk: &str, hostname: &str, person: &phai_admin::Person) -> Result<(), String> {
+        // one value a line in the answers file: a line break would make a key of its own (the page
+        // checked each already; phai-install reads the file and checks it again)
+        if [disk, hostname, person.full_name.as_str(), person.login.as_str()].iter().any(|v| v.contains(['\n', '\r'])) {
+            return Err("a line break in an answer".into());
+        }
         let mut slot = self.install.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(c) = slot.as_mut() {
             if c.try_wait().map_err(|e| e.to_string())?.is_none() {
@@ -125,6 +130,10 @@ impl Work for Machine {
         if let Some(k) = key {
             answers += &format!("ssh_key = {k}\n");
         }
+        // the person, as the screen's installer makes them: the password only as its SHA-512 crypt hash
+        let salt = phai_crypto::shacrypt::salt(&self.random());
+        let hash = phai_crypto::shacrypt::sha512_crypt(person.password.as_bytes(), salt.as_bytes(), None);
+        answers += &format!("user = {}\nfull_name = {}\npassword = {hash}\n", person.login, person.full_name);
         std::fs::create_dir_all(RUN).map_err(|e| format!("{RUN}: {e}"))?;
         std::fs::write(ANSWERS, answers).map_err(|e| format!("{ANSWERS}: {e}"))?;
         let log = std::fs::File::create(INSTALL_LOG).map_err(|e| format!("{INSTALL_LOG}: {e}"))?;
@@ -140,7 +149,7 @@ impl Work for Machine {
             .stderr(err)
             .spawn()
             .map_err(|e| format!("{}: {e}", program.display()))?;
-        eprintln!("phaid: installing to {disk} as {hostname} from the admin page (pid {})", child.id());
+        eprintln!("phaid: installing to {disk} as {hostname} for {} from the admin page (pid {})", person.login, child.id());
         *slot = Some(child);
         *self.ended.lock().unwrap_or_else(|e| e.into_inner()) = None;
         Ok(())
