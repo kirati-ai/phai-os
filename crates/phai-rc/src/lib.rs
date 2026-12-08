@@ -283,5 +283,14 @@ pub fn retry_schedule(s: &str) -> Vec<(i32, u64)> {
     out
 }
 
+/// A process's state letter from its /proc/PID/stat (proc(5): after the name in brackets, which
+/// may itself hold ')' or spaces). `Z` (zombie) and `X` (dead) have ended: waiting for a stopped
+/// daemon must not count them as running (seen 2026-12-08: iwd, stopped under phai-init, stayed
+/// a zombie until PID 1 reaped it after the script, so every stop "did not stop" and the next
+/// start found it "already started" while nothing ran).
+pub fn proc_state(stat: &str) -> Option<char> {
+    stat.get(stat.rfind(')')? + 1..)?.trim_start().chars().next()
+}
+
 #[cfg(test)]
 mod tests;

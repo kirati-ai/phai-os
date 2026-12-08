@@ -755,6 +755,30 @@ impl Init {
             wanted.extend(level_names(level));
         }
         let (mut changed, mut added, mut stopped) = (0, 0, 0);
+        // a service run by its OpenRC script that now has a Phai service file: stopped by its
+        // script, then run and watched by phai-init (seen 2026-12-08: sshd given its file on a
+        // running Desktop)
+        for i in 0..self.svcs.len() {
+            if self.svcs[i].kind != Kind::OpenRc || !wanted.contains(&self.svcs[i].name) {
+                continue;
+            }
+            let name = self.svcs[i].name.clone();
+            match service_file(&name).map(|t| Service::parse(&name, &t)) {
+                Some(Ok(new)) if !new.once => {
+                    let was = self.svcs[i].state.clone();
+                    self.stop(i);
+                    self.svcs[i].kind = Kind::Phai(new);
+                    self.svcs[i].backoff.reset();
+                    if was == State::Done {
+                        self.svcs[i].state = State::Waiting;
+                        self.svcs[i].next = Some(Instant::now() + Duration::from_millis(300));
+                    }
+                    changed += 1;
+                }
+                Some(Err(e)) => log(&format!("reload: {name}: {e}; its OpenRC script kept")),
+                _ => {}
+            }
+        }
         for i in 0..self.svcs.len() {
             let Kind::Phai(old) = &self.svcs[i].kind else { continue };
             let name = self.svcs[i].name.clone();

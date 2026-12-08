@@ -127,6 +127,14 @@ if [ -s "$PHAI_SRC"/test-key.pub ]; then
 	# and an SSH server to use it (mkimg.phai-desktop.sh puts openssh on a test CD only)
 	echo openssh >> "$tmp"/etc/apk/world
 	rc_add sshd default
+	# run and watched by phai-init itself, as the Server's overlay has it (by its OpenRC script
+	# it is started once and never again if it dies); phai-install copies /etc/phai to the disk
+	mkdir -p "$tmp"/etc/phai/services
+	makefile root:root 0644 "$tmp"/etc/phai/services/sshd <<-EOF
+	# OpenSSH, on a test CD only; host keys made first, as its OpenRC script does
+	before = ssh-keygen -A
+	run = /usr/sbin/sshd -D -e
+	EOF
 	echo "genapkovl: TEST BUILD - a root SSH key is on this CD" >&2
 fi
 

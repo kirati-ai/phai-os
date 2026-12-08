@@ -73,3 +73,11 @@ fn the_prelude_defines_every_function_alpines_scripts_use() {
         assert!(PRELUDE.contains(&format!("\n{f}() {{")) || PRELUDE.contains(&format!(" {f}() {{")) || PRELUDE.contains(&format!("; {f}() {{")), "{f}");
     }
 }
+
+#[test]
+fn a_zombie_has_ended() {
+    assert_eq!(proc_state("1173 (iwd) Z 1 1173 1173 0 -1 4194564 0"), Some('Z'));
+    assert_eq!(proc_state("1224 (sshd) S 1 1224 1224 0 -1"), Some('S'));
+    assert_eq!(proc_state("77 (a) b (c)) R 1 2"), Some('R'), "a name with ') ' in it");
+    assert_eq!(proc_state("broken"), None);
+}

@@ -187,9 +187,11 @@ mod linux {
         Ok(0)
     }
 
+    /// There and not ended: a zombie waits only for its parent (PID 1, busy with this very
+    /// script) to reap it, so it counts as stopped.
     fn alive(pid: i32) -> bool {
         // SAFETY: kill(2) with signal 0 only asks whether the process is there.
-        pid > 0 && unsafe { kill(pid, 0) } == 0
+        pid > 0 && unsafe { kill(pid, 0) } == 0 && !std::fs::read_to_string(format!("/proc/{pid}/stat")).ok().and_then(|t| phai_rc::proc_state(&t)).is_some_and(|c| c == 'Z' || c == 'X')
     }
 
     fn read_pid(pidfile: &str) -> Option<i32> {
