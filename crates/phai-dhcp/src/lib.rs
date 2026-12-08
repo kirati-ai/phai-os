@@ -8,10 +8,13 @@
 //! - [`netlink`]: the rtnetlink messages (RFC 3549, linux/rtnetlink.h) that put an address and
 //!   routes on an interface, as bytes.
 //! - [`net`] (Linux): the socket on port 68, netlink, the interface's state, /etc/resolv.conf.
+//! - [`server`]: the server's side (RFC 2131 4.3), Phai Server's แจกที่อยู่ IP role (blueprint 7.1
+//!   decision 50): its settings, the pool, the leases kept in a file, as a pure machine like the client.
 
 pub mod client;
 pub mod ip;
 pub mod netlink;
+pub mod server;
 #[cfg(target_os = "linux")]
 pub mod net;
 
@@ -32,6 +35,7 @@ pub const DECLINE: u8 = 4;
 pub const ACK: u8 = 5;
 pub const NAK: u8 = 6;
 pub const RELEASE: u8 = 7;
+pub const INFORM: u8 = 8;
 
 /// Options used here (RFC 2132; 121 is RFC 3442).
 pub mod opt {
