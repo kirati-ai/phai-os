@@ -45,8 +45,13 @@ profile_phai_server() {
 	# What installing to a hard disk offline will need (stage 2)
 	apks="$apks linux-lts linux-firmware-none mkinitfs
 		grub grub-efi efibootmgr dosfstools"
-	# Hardware support for real mini PCs (LAN and graphics)
+	# Hardware support for real mini PCs and servers: their LAN (Realtek; Broadcom NetXtreme and
+	# NetXtreme II, Chelsio, QLogic, Intel's old e100) and graphics (Intel, AMD); the owner,
+	# 2026-12-09: "เพิ่มใน firmware เลย". Keep crates/phai-install's SERVER_FIRMWARE the same
+	# (its test reads this list).
 	phai_firmware="linux-firmware-rtl_nic
+		linux-firmware-bnx2 linux-firmware-bnx2x linux-firmware-tigon
+		linux-firmware-cxgb4 linux-firmware-qed linux-firmware-e100
 		linux-firmware-i915 linux-firmware-xe
 		linux-firmware-amdgpu linux-firmware-radeon"
 	apks="$apks $phai_firmware"

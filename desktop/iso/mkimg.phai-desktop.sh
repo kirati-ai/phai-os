@@ -60,7 +60,14 @@ profile_phai_desktop() {
 	# Screens of real computers (Intel, AMD) besides the VM's; Intel's Wi-Fi and Bluetooth (the
 	# owner's laptop: BE200, iwlwifi-gl-c0-fm-c0 in linux-firmware-intel) and laptop sound (SOF:
 	# Meteor and Lunar Lake), so a laptop has its network and sound from the CD (2026-12-05)
-	phai_firmware="linux-firmware-i915 linux-firmware-xe linux-firmware-amdgpu linux-firmware-radeon linux-firmware-intel sof-firmware"
+	# And the rest of a laptop's or desktop's Wi-Fi and Bluetooth (Realtek rtw88/rtw89/rtlwifi,
+	# MediaTek, Qualcomm ath10k/ath11k/ath12k, Broadcom), Realtek's LAN, NVIDIA's cards (nouveau)
+	# and laptops' Cirrus amplifiers (the owner, 2026-12-09: "เพิ่มใน firmware เลย"). Keep
+	# crates/phai-install's DESKTOP_FIRMWARE the same (its test reads this list).
+	phai_firmware="linux-firmware-i915 linux-firmware-xe linux-firmware-amdgpu linux-firmware-radeon linux-firmware-nvidia
+		linux-firmware-intel linux-firmware-rtl_nic linux-firmware-rtw88 linux-firmware-rtw89 linux-firmware-rtlwifi linux-firmware-rtl_bt
+		linux-firmware-mediatek linux-firmware-ath10k linux-firmware-ath11k linux-firmware-ath12k linux-firmware-qca
+		linux-firmware-brcm linux-firmware-cypress linux-firmware-cirrus sof-firmware"
 	apks="$apks $phai_firmware alsa-ucm-conf syslinux intel-ucode amd-ucode"
 	boot_addons="amd-ucode intel-ucode"
 	initrd_ucode="/boot/amd-ucode.img /boot/intel-ucode.img"

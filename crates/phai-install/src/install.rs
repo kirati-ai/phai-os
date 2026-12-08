@@ -22,20 +22,11 @@ pub const BOOT_LABEL: &str = "PHAI-BOOT";
 /// What the kernel needs on its command line to reach the root on any disk the installer takes.
 pub const KERNEL_ARGS: &str = "root=LABEL=phai-root rootfstype=ext4 modules=sd-mod,usb-storage,ext4,vfat,nvme quiet";
 /// Packages the installed system has beyond the CD's running set (`/etc/apk/world`): the kernel,
-/// which a CD boots straight from its own files, the firmware and microcode the CD carries for
-/// mini PCs (server/iso/mkimg.phai-server.sh), the boot loaders and the file tools.
-pub const EXTRA_PACKAGES: [&str; 17] = [
+/// which a CD boots straight from its own files, the microcode, the boot loaders and the file
+/// tools; and the firmware its edition's CD carries (`SERVER_FIRMWARE`, `DESKTOP_FIRMWARE`).
+pub const EXTRA_PACKAGES: [&str; 9] = [
     "linux-lts",
     "linux-firmware-none",
-    "linux-firmware-rtl_nic",
-    "linux-firmware-i915",
-    "linux-firmware-xe",
-    "linux-firmware-amdgpu",
-    "linux-firmware-radeon",
-    // a laptop's Wi-Fi and Bluetooth (Intel BE200 and others) and its sound (SOF, its UCM settings)
-    "linux-firmware-intel",
-    "sof-firmware",
-    "alsa-ucm-conf",
     "intel-ucode",
     "amd-ucode",
     "mkinitfs",
@@ -43,6 +34,47 @@ pub const EXTRA_PACKAGES: [&str; 17] = [
     "grub-efi",
     "e2fsprogs",
     "dosfstools",
+];
+/// The firmware the Server's CD carries (server/iso/mkimg.phai-server.sh's `phai_firmware`, which
+/// a test checks against this): mini PCs' and servers' LAN, and graphics.
+pub const SERVER_FIRMWARE: [&str; 11] = [
+    "linux-firmware-rtl_nic",
+    "linux-firmware-bnx2",
+    "linux-firmware-bnx2x",
+    "linux-firmware-tigon",
+    "linux-firmware-cxgb4",
+    "linux-firmware-qed",
+    "linux-firmware-e100",
+    "linux-firmware-i915",
+    "linux-firmware-xe",
+    "linux-firmware-amdgpu",
+    "linux-firmware-radeon",
+];
+/// The firmware the Desktop's CD carries (desktop/iso/mkimg.phai-desktop.sh's `phai_firmware`, the
+/// same test): graphics, Wi-Fi and Bluetooth of every common maker, LAN, sound (SOF, its UCM
+/// settings, Cirrus amplifiers); the owner, 2026-12-09: "เพิ่มใน firmware เลย".
+pub const DESKTOP_FIRMWARE: [&str; 21] = [
+    "linux-firmware-i915",
+    "linux-firmware-xe",
+    "linux-firmware-amdgpu",
+    "linux-firmware-radeon",
+    "linux-firmware-nvidia",
+    "linux-firmware-intel",
+    "linux-firmware-rtl_nic",
+    "linux-firmware-rtw88",
+    "linux-firmware-rtw89",
+    "linux-firmware-rtlwifi",
+    "linux-firmware-rtl_bt",
+    "linux-firmware-mediatek",
+    "linux-firmware-ath10k",
+    "linux-firmware-ath11k",
+    "linux-firmware-ath12k",
+    "linux-firmware-qca",
+    "linux-firmware-brcm",
+    "linux-firmware-cypress",
+    "linux-firmware-cirrus",
+    "sof-firmware",
+    "alsa-ucm-conf",
 ];
 /// The machine's kind (milestone ก9): x86_64 boots by BIOS or UEFI; 64-bit ARM by UEFI only, with
 /// no syslinux and no Intel or AMD microcode (server/iso/mkimg.phai-server.sh does the same).
@@ -308,9 +340,9 @@ pub fn steps_for(arch: Arch, edition: Edition, a: &Answers, version: &str, world
     let root = partition(&a.disk, 2);
     let t = TARGET;
     let mut packages: Vec<String> = world.to_vec();
-    // the Server's CD carries rtl_nic (mini PCs' network), the Desktop's the laptop firmware
-    const DESKTOP_ONLY: [&str; 3] = ["linux-firmware-intel", "sof-firmware", "alsa-ucm-conf"];
-    for p in arch.extra_packages().into_iter().filter(|p| if edition == Edition::Server { !DESKTOP_ONLY.contains(p) } else { *p != "linux-firmware-rtl_nic" }) {
+    // each edition's own firmware, as its CD carries it
+    let firmware: &[&str] = if edition == Edition::Server { &SERVER_FIRMWARE } else { &DESKTOP_FIRMWARE };
+    for p in arch.extra_packages().into_iter().chain(firmware.iter().copied()) {
         if !packages.iter().any(|w| w == p) {
             packages.push(p.to_string());
         }
@@ -423,6 +455,27 @@ mod tests {
         assert_eq!(installed_file("0.1.0", "/dev/sda", 5), "version=0.1.0\ndisk=/dev/sda\ninstalled_unix=5\n");
     }
 
+    /// Each edition installs the firmware its CD carries, no more and no less: the lists here and
+    /// mkimg's `phai_firmware` read alike (the owner, 2026-12-09: "เพิ่มใน firmware เลย").
+    #[test]
+    fn the_firmware_is_what_the_cd_carries() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        for (file, list) in [("server/iso/mkimg.phai-server.sh", &SERVER_FIRMWARE[..]), ("desktop/iso/mkimg.phai-desktop.sh", &DESKTOP_FIRMWARE[..])] {
+            let text = std::fs::read_to_string(root.join(file)).unwrap();
+            let at = text.find("phai_firmware=\"").unwrap() + "phai_firmware=\"".len();
+            let end = at + text[at..].find('"').unwrap();
+            let mut cd: Vec<&str> = text[at..end].split_whitespace().collect();
+            // alsa-ucm-conf goes on the Desktop's CD by its own line
+            let mut ours: Vec<&str> = list.iter().copied().filter(|p| *p != "alsa-ucm-conf").collect();
+            cd.sort_unstable();
+            ours.sort_unstable();
+            assert_eq!(cd, ours, "{file}");
+        }
+        let server = steps_for(Arch::X86_64, Edition::Server, &answers::parse("disk = /dev/sda\nerase = yes\n").unwrap(), "0.1.0", &[], 1);
+        let apk = server.iter().find_map(|(_, x)| if let Step::Run(v) = x { v.join(" ").starts_with("apk add --root").then(|| v.join(" ")) } else { None }).unwrap();
+        assert!(SERVER_FIRMWARE.iter().all(|f| apk.contains(f)) && !apk.contains("nvidia") && !apk.contains("sof-firmware"), "{apk}");
+    }
+
     #[test]
     fn the_disk_needs_no_modloop_and_mounts_boot() {
         let r = runlevels();
@@ -488,8 +541,8 @@ erase = yes
         assert!(copy.contains(&"/usr/local/bin/phai-display".to_string()) && copy.contains(&"/etc/init.d/phai-display".to_string()));
         assert!(!copy.iter().any(|c| c.contains("phaid")), "no server daemon");
         let apk = s.iter().find_map(|(_, x)| if let Step::Run(v) = x { v.join(" ").starts_with("apk add --root").then(|| v.join(" ")) } else { None }).unwrap();
-        assert!(apk.contains("weston-clients") && !apk.contains("rtl_nic"), "{apk}");
-        assert!(apk.contains("linux-firmware-intel sof-firmware alsa-ucm-conf"), "the laptop firmware on the Desktop: {apk}");
+        assert!(apk.contains("weston-clients") && !apk.contains("bnx2"), "{apk}");
+        assert!(DESKTOP_FIRMWARE.iter().all(|f| apk.contains(f)), "the Desktop's firmware: {apk}");
         assert!(extlinux_conf("0.1.0", Edition::Desktop).contains("MENU LABEL Phai Desktop 0.1.0"));
         assert!(grub_cfg("0.1.0", Arch::X86_64, Edition::Desktop).contains("menuentry \"Phai Desktop 0.1.0\""));
         assert!(runlevels().contains(&("phai-display", "default")));
