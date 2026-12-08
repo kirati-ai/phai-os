@@ -397,6 +397,195 @@ fn print(owner: HWND, p: &Printout) {
     }
 }
 
+#[link(name = "winspool")]
+extern "system" {
+    fn EnumPrintersW(flags: u32, name: *const u16, level: u32, buf: *mut u8, size: u32, needed: *mut u32, returned: *mut u32) -> BOOL;
+    fn GetDefaultPrinterW(buf: *mut u16, size: *mut u32) -> BOOL;
+    fn OpenPrinterW(name: *const u16, printer: *mut isize, defaults: *const c_void) -> BOOL;
+    fn ClosePrinter(printer: isize) -> BOOL;
+    fn DocumentPropertiesW(owner: HWND, printer: isize, name: *const u16, out: *mut u8, input: *const u8, mode: u32) -> i32;
+}
+
+#[link(name = "gdi32")]
+extern "system" {
+    fn CreateDCW(driver: *const u16, device: *const u16, port: *const u16, mode: *const u8) -> isize;
+    fn ResetDCW(dc: isize, mode: *const u8) -> isize;
+}
+
+/// A string Windows wrote: UTF-16 up to its nul.
+unsafe fn from_wide(p: *const u16) -> String {
+    if p.is_null() {
+        return String::new();
+    }
+    let mut n = 0;
+    while *p.add(n) != 0 && n < 4096 {
+        n += 1;
+    }
+    String::from_utf16_lossy(std::slice::from_raw_parts(p, n))
+}
+
+/// The printers this machine prints to (its own and those connected), by name, and which is the
+/// default (EnumPrintersW level 4, GetDefaultPrinterW).
+pub fn printers() -> (Vec<String>, Option<String>) {
+    let mut out = Vec::new();
+    // PRINTER_ENUM_LOCAL | PRINTER_ENUM_CONNECTIONS
+    let flags = 0x2 | 0x4;
+    let (mut needed, mut count) = (0u32, 0u32);
+    unsafe {
+        EnumPrintersW(flags, std::ptr::null(), 4, std::ptr::null_mut(), 0, &mut needed, &mut count);
+        if needed > 0 && needed < 16 << 20 {
+            // u64s: the records' pointers stay aligned
+            let mut buf = vec![0u64; (needed as usize).div_ceil(8)];
+            if EnumPrintersW(flags, std::ptr::null(), 4, buf.as_mut_ptr() as *mut u8, needed, &mut needed, &mut count) != 0 {
+                // PRINTER_INFO_4W: pPrinterName, pServerName, Attributes
+                let rec = std::mem::size_of::<usize>() * 2 + 8;
+                let base = buf.as_ptr() as *const u8;
+                for i in 0..count.min(4096) as usize {
+                    let name = *(base.add(i * rec) as *const *const u16);
+                    let n = from_wide(name);
+                    if !n.is_empty() {
+                        out.push(n);
+                    }
+                }
+            }
+        }
+        let mut size = 0u32;
+        GetDefaultPrinterW(std::ptr::null_mut(), &mut size);
+        let default = if size > 0 && size < 4096 {
+            let mut b = vec![0u16; size as usize];
+            (GetDefaultPrinterW(b.as_mut_ptr(), &mut size) != 0).then(|| String::from_utf16_lossy(&b[..b.iter().position(|&c| c == 0).unwrap_or(b.len())]))
+        } else {
+            None
+        };
+        (out, default)
+    }
+}
+
+/// A print job: to which printer, under what name, how many copies (each whole, collated), one
+/// or two sides (1 one side, 2 flipped on the long edge, 3 on the short), the paper's way (None:
+/// the printer's own) and size (a DMPAPER number), and for a printer that writes a file
+/// (Microsoft Print to PDF) the file, so no window asks for it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PrintJob {
+    pub printer: String,
+    pub title: String,
+    pub copies: u32,
+    pub duplex: u8,
+    pub landscape: Option<bool>,
+    pub paper: Option<i16>,
+    pub output: Option<std::path::PathBuf>,
+    /// The pages' pictures' dots per inch: each is printed at its own size on the paper (0: made
+    /// to fill the printable width).
+    pub dpi: u32,
+    /// Each page's own way round and paper, by its place among the pages (a document whose
+    /// sections differ: a landscape Letter page among portrait A4 ones), where `landscape` and
+    /// `paper` leave it to the page; a page with none: the job's.
+    pub each: Vec<(Option<bool>, Option<i16>)>,
+}
+
+/// Prints `count` pages through the Windows spooler, each drawn when it is needed by `page(i)`
+/// (width, height, R G B A at the job's dpi; only one page is kept at a time, so a long document
+/// costs what one page does), each at its own size from the paper's corner (the printer's
+/// unprintable margin taken off, so a page's margins land where they are). How many
+/// sheets went to the spooler, or why none.
+pub fn print_pages(job: &PrintJob, count: usize, page: &mut dyn FnMut(usize) -> Option<(u32, u32, Vec<u8>)>) -> Result<usize, String> {
+    let name = wide(&job.printer);
+    let mut handle = 0isize;
+    unsafe {
+        if OpenPrinterW(name.as_ptr(), &mut handle, std::ptr::null()) == 0 {
+            return Err(format!("เปิดเครื่องพิมพ์ «{}» ไม่ได้", job.printer));
+        }
+        // the printer's settings (DEVMODEW), changed where the job says
+        let size = DocumentPropertiesW(0, handle, name.as_ptr(), std::ptr::null_mut(), std::ptr::null(), 0);
+        let mut mode = vec![0u8; size.max(0) as usize + 64];
+        let got = size > 0 && DocumentPropertiesW(0, handle, name.as_ptr(), mode.as_mut_ptr(), std::ptr::null(), 2) >= 0;
+        if got && mode.len() >= 96 {
+            // dmFields at 72; dmOrientation 76, dmPaperSize 78, dmCopies 86, dmDuplex 94
+            set_mode(&mut mode, job.landscape, job.paper);
+            let mut fields = u32::from_le_bytes([mode[72], mode[73], mode[74], mode[75]]);
+            if job.duplex > 0 {
+                mode[94..96].copy_from_slice(&(job.duplex.clamp(1, 3) as i16).to_le_bytes());
+                fields |= 0x1000;
+            }
+            mode[72..76].copy_from_slice(&fields.to_le_bytes());
+            // DM_IN_BUFFER | DM_OUT_BUFFER: the driver checks what was changed
+            let copy = mode.clone();
+            DocumentPropertiesW(0, handle, name.as_ptr(), mode.as_mut_ptr(), copy.as_ptr(), 2 | 8);
+        }
+        ClosePrinter(handle);
+        let driver = wide("WINSPOOL");
+        let dc = CreateDCW(driver.as_ptr(), name.as_ptr(), std::ptr::null(), if got { mode.as_ptr() } else { std::ptr::null() });
+        if dc == 0 {
+            return Err(format!("เครื่องพิมพ์ «{}» ไม่รับงาน", job.printer));
+        }
+        let title = wide(if job.title.is_empty() { "Phai" } else { &job.title });
+        let output = job.output.as_ref().map(|o| wide(&o.to_string_lossy()));
+        let di = DOCINFOW { size: std::mem::size_of::<DOCINFOW>() as i32, doc_name: title.as_ptr(), output: output.as_ref().map(|o| o.as_ptr()).unwrap_or(std::ptr::null()), datatype: std::ptr::null(), kind: 0 };
+        let (mut pw, mut ph) = (GetDeviceCaps(dc, 8), GetDeviceCaps(dc, 10));
+        SetStretchBltMode(dc, 4);
+        if StartDocW(dc, &di) <= 0 {
+            DeleteDC(dc);
+            return Err("เริ่มงานพิมพ์ไม่ได้".into());
+        }
+        let mut sheets = 0;
+        // the paper in force: the job's, until a page asks for its own (ResetDC between pages)
+        let mut now = (job.landscape, job.paper);
+        for _ in 0..job.copies.clamp(1, 999) {
+            for i in 0..count {
+                let Some((w, h, rgba)) = page(i) else { continue };
+                if rgba.len() < (w * h * 4) as usize {
+                    continue;
+                }
+                let want = job.each.get(i).map(|&(l, p)| (l.or(job.landscape), p.or(job.paper))).unwrap_or((job.landscape, job.paper));
+                if got && want != now {
+                    set_mode(&mut mode, want.0, want.1);
+                    if ResetDCW(dc, mode.as_ptr()) != 0 {
+                        (pw, ph) = (GetDeviceCaps(dc, 8), GetDeviceCaps(dc, 10));
+                    }
+                    now = want;
+                }
+                let bgr: Vec<u8> = rgba.chunks_exact(4).flat_map(|c| [c[2], c[1], c[0], 0]).collect();
+                let info = BITMAPINFO { size: 40, width: w as i32, height: -(h as i32), planes: 1, bit_count: 32, compression: 0, size_image: 0, x_ppm: 0, y_ppm: 0, clr_used: 0, clr_important: 0, colors: [0] };
+                // LOGPIXELSX/Y 88/90, PHYSICALOFFSETX/Y 112/113
+                let (dx, dy) = (GetDeviceCaps(dc, 88).max(1), GetDeviceCaps(dc, 90).max(1));
+                let (ox, oy) = (GetDeviceCaps(dc, 112), GetDeviceCaps(dc, 113));
+                let (x, y, dw, dh) = if job.dpi > 0 {
+                    let k = |v: u32, d: i32| (v as f64 * d as f64 / job.dpi as f64).round() as i32;
+                    (-ox, -oy, k(w, dx), k(h, dy))
+                } else {
+                    let (x, y, dw, dh) = on_paper(w, h, pw, ph);
+                    (x, y, dw, dh)
+                };
+                StartPage(dc);
+                StretchDIBits(dc, x, y, dw, dh, 0, 0, w as i32, h as i32, bgr.as_ptr() as *const c_void, &info, 0, 0x00CC_0020);
+                EndPage(dc);
+                sheets += 1;
+            }
+        }
+        EndDoc(dc);
+        DeleteDC(dc);
+        Ok(sheets)
+    }
+}
+
+/// A DEVMODEW changed to the paper's way round (dmOrientation at 76: 1 portrait, 2 landscape) and
+/// size (dmPaperSize at 78), each marked in dmFields (72) as set; None leaves it as it is.
+fn set_mode(mode: &mut [u8], landscape: Option<bool>, paper: Option<i16>) {
+    if mode.len() < 96 {
+        return;
+    }
+    let mut fields = u32::from_le_bytes([mode[72], mode[73], mode[74], mode[75]]);
+    if let Some(l) = landscape {
+        mode[76..78].copy_from_slice(&(if l { 2i16 } else { 1 }).to_le_bytes());
+        fields |= 0x1;
+    }
+    if let Some(p) = paper {
+        mode[78..80].copy_from_slice(&p.to_le_bytes());
+        fields |= 0x2;
+    }
+    mode[72..76].copy_from_slice(&fields.to_le_bytes());
+}
+
 /// The paths in GetOpenFileNameW's answer: one path, or (many chosen) the folder then each name,
 /// each ending in a nul, the whole ending in two.
 pub fn picked_paths(buf: &[u16]) -> Vec<std::path::PathBuf> {
