@@ -210,6 +210,18 @@ impl Canvas {
 
     pub fn fill(&mut self, r: Rect, color: u32) {
         let c = self.visible(r);
+        // nothing at all: nothing to do; opaque: each row set at once (what `over` gives for every
+        // pixel), a window's whole desk is millions of pixels each frame
+        if color == 0 || c.w <= 0 || c.h <= 0 {
+            return;
+        }
+        if color >> 24 == 255 {
+            for y in c.y..c.bottom() {
+                let a = y as usize * self.w + c.x as usize;
+                self.px[a..a + c.w as usize].fill(color);
+            }
+            return;
+        }
         for y in c.y..c.bottom() {
             for x in c.x..c.right() {
                 let i = y as usize * self.w + x as usize;
@@ -915,6 +927,35 @@ mod speed_tests {
 #[cfg(test)]
 mod scale_tests {
     use super::*;
+
+    /// A fill's quick ways (opaque: rows set; nothing: skipped) give what blending each pixel gives,
+    /// at every scale, clipped, off the canvas, over see-through and solid pixels.
+    #[test]
+    fn a_fill_is_each_pixel_blended_whatever_its_colour() {
+        for s in [1.0f32, 1.5, 2.0] {
+            for color in [0xFF33_6699u32, 0x0000_0000, 0x8020_3040, 0x0011_2233, 0x0100_0000] {
+                for r in [Rect::new(10, 10, 50, 40), Rect::new(-20, -5, 500, 30), Rect::new(390, 290, 50, 50), Rect::new(5, 5, 0, 9), Rect::new(600, 10, 9, 9)] {
+                    let mut c = Canvas::scaled(400, 300, s);
+                    for (i, p) in c.px.iter_mut().enumerate() {
+                        *p = if i % 3 == 0 { 0 } else { 0xFF10_2030 + i as u32 % 200 };
+                    }
+                    c.clip = Rect::new(0, 0, 300, 250);
+                    let mut want = Canvas::scaled(400, 300, s);
+                    want.px = c.px.clone();
+                    want.clip = c.clip;
+                    let v = want.visible(r);
+                    for y in v.y..v.bottom() {
+                        for x in v.x..v.right() {
+                            let i = y as usize * want.w + x as usize;
+                            want.px[i] = over(want.px[i], color);
+                        }
+                    }
+                    c.fill(r, color);
+                    assert_eq!(c.px, want.px, "scale {s} colour {color:08x} {r:?}");
+                }
+            }
+        }
+    }
 
     /// Rectangles side by side meet at every scale: no gap, no overlap.
     #[test]
