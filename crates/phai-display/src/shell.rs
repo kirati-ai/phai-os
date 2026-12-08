@@ -469,7 +469,7 @@ pub fn frame(content: Rect) -> Rect {
 
 /// The three lights on the right, from the right: close, maximize, minimize (the owner,
 /// 2026-12-02: "ปุ่ม max/mini/close เอาไว้ด้านขวาเหมือนเดิม").
-fn button(content: Rect, k: i32) -> Rect {
+pub fn button(content: Rect, k: i32) -> Rect {
     Rect::new(content.right() - 24 - k * 20, content.y - title_h() + 8, 12, 12)
 }
 
@@ -1841,11 +1841,15 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
         let r = Rect::new((w - tw) / 2 - 18, menubar_h() + 14 - ((1.0 - k) * 44.0) as i32, tw + 36, 30);
         toast(c, look, r, t);
     }
+    // Snap's target: where a window dragged to an edge will go (snap_target.phf, desktop.css)
     if let Some(z) = s.snap_target {
-        draw_snap_target(c, look, z);
+        let a = crate::snap::target_area(w, h, z);
+        phai_surface::draw(&mut Surface { c, look }, &crate::snap_target_ui::FORM, to_surface(a), &crate::snap::target_live(), None);
     }
+    // Snap's menu under a window's green light (snap.phf, desktop.css), its tile under the pointer lit
     if let Some(win) = s.snap_menu {
-        draw_snap_menu(c, look, win, s.pointer);
+        let springs = SWELL.with(|m| phai_surface::Springs { all: m.borrow().iter().map(|(k, v)| (k.clone(), phai_surface::Spring { pos: *v, vel: 0.0, target: *v })).collect() });
+        phai_surface::draw(&mut Surface { c, look }, &crate::snap_ui::FORM, to_surface(crate::snap::area(win, w)), &crate::snap::live(), Some(&springs));
     }
     if let Some(q) = s.quick {
         quick_panel(c, look, q, s.pointer);
@@ -3656,14 +3660,6 @@ fn draw_phai_menu(c: &mut Canvas, look: &mut Look, person: &str, recent: &[&str]
 /// the menu bar and the dock's top, as maximized windows have (desktop/docs/windows-like.md, Snap).
 pub type Zone = (i32, i32, i32, i32);
 
-/// The layouts offered on the green light: halves, two thirds and a third, three columns, quarters.
-pub const LAYOUTS: [&[Zone]; 4] = [
-    &[(0, 0, 6, 12), (6, 0, 6, 12)],
-    &[(0, 0, 8, 12), (8, 0, 4, 12)],
-    &[(0, 0, 4, 12), (4, 0, 4, 12), (8, 0, 4, 12)],
-    &[(0, 0, 6, 6), (6, 0, 6, 6), (0, 6, 6, 6), (6, 6, 6, 6)],
-];
-
 /// The whole place of a zone on a `w` x `h` screen, title bar included.
 pub fn zone_outer(w: i32, h: i32, z: Zone) -> Rect {
     let m = maximized(w, h);
@@ -3699,46 +3695,6 @@ pub fn edge_zone(x: i32, y: i32, w: i32, h: i32) -> Option<Zone> {
         return Some((cx, 0, 6, 12));
     }
     (y <= 1).then_some((0, 0, 12, 12))
-}
-
-/// The green light's menu for a window with content `win` on a screen `sw` wide: its panel and
-/// each layout's zones (the layout, the zone, where it is drawn).
-pub fn snap_menu(win: Rect, sw: i32) -> (Rect, Vec<(usize, usize, Rect)>) {
-    let light = button(win, 1);
-    let (mw, mh, gap) = (84, 54, 10);
-    let (rw, rh) = (4 * mw + 3 * gap + 24, 2 * mh + gap + 24 + 26);
-    let r = Rect::new((light.x + light.w / 2 - rw / 2).clamp(8, (sw - rw - 8).max(8)), light.bottom() + 10, rw, rh);
-    let mut zones = vec![];
-    for (k, layout) in LAYOUTS.iter().enumerate() {
-        let m = Rect::new(r.x + 12 + k as i32 * (mw + gap), r.y + 34, mw, mh * 2 + gap);
-        for (z, &(x, y, w, h)) in layout.iter().enumerate() {
-            zones.push((k, z, Rect::new(m.x + x * m.w / 12 + 2, m.y + y * m.h / 12 + 2, w * m.w / 12 - 4, h * m.h / 12 - 4)));
-        }
-    }
-    (r, zones)
-}
-
-/// The green light's menu drawn, the zone under the pointer lit.
-fn draw_snap_menu(c: &mut Canvas, look: &mut Look, win: Rect, pointer: (i32, i32)) {
-    let (r, zones) = snap_menu(win, c.logical().w);
-    c.shadow(r, 12.0, 22.0, 8, 0.55);
-    // Look 2: the bar's even frost, a little darker for the words, its rim the bar's line
-    c.frost_round(r, 12.0, &look.frosted, 0.62);
-    c.round(r, 12.0, |_, _, d| if d > -1.0 { EDGE } else { rgba(6, 20, 13, 90) });
-    text(c, look, "จัดหน้าต่าง", 11.5, r.x + 14, r.y + 22, DIM, false);
-    for (_, _, zr) in zones {
-        let on = zr.contains(pointer.0, pointer.1);
-        c.round(zr, 5.0, |_, _, _| if on { rgba(52, 211, 153, 255) } else { rgba(255, 255, 255, 34) });
-    }
-}
-
-/// A window being dragged to an edge: where it will go, as lit glass.
-fn draw_snap_target(c: &mut Canvas, look: &mut Look, z: Zone) {
-    let l = c.logical();
-    let o = zone_outer(l.w, l.h, z);
-    let r = Rect::new(o.x + 6, o.y + 6, o.w - 12, o.h - 12);
-    c.glass(r, 12.0, &look.frosted, 0.2, 0.3);
-    c.round(r, 12.0, |_, _, d| if d > -2.0 { rgba(52, 211, 153, 220) } else { rgba(52, 211, 153, 40) });
 }
 
 /// Drafts of a newer look (the owner, 2026-12-06: "control panel ดูแล้วมันล้าสมัยมากๆ และเมนู หรืออะไร
@@ -4631,10 +4587,6 @@ timezone = {tz}
         assert_eq!(edge_zone(1279, 700, 1280, 800), Some((6, 6, 6, 6)));
         assert_eq!(edge_zone(600, 0, 1280, 800), Some((0, 0, 12, 12)), "the top: the whole area");
         assert_eq!(edge_zone(600, 400, 1280, 800), None);
-        let (p, zones) = snap_menu(Rect::new(1000, 100, 270, 200), 1280);
-        assert!(p.right() <= 1280 - 8 && p.x >= 8);
-        assert_eq!(zones.len(), 2 + 2 + 3 + 4);
-        assert!(zones.iter().all(|(_, _, z)| z.x >= p.x && z.right() <= p.right() && z.bottom() <= p.bottom()));
     }
 
     /// The text size: kept in desktop.conf (only when not Phai's own), out of range is Phai's own;

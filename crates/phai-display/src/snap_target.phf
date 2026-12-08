@@ -1,0 +1,19 @@
+# Where a window dragged to a screen's edge will go (Snap, desktop/docs/windows-like.md): a form for
+# Phai OS, designed in Phai Studio (the owner, 2026-12-08: "ทุกอย่าง ต้องออกจาก phai studio ทั้งหมด"),
+# laid over the zone: one frosted card lit emerald (desktop.css's `panel.card.success`). snap.rs
+# says where; Studio writes snap_target_ui.rs.
+format = 1
+
+[form]
+name = "SnapTarget"
+title = "ที่ของหน้าต่าง"
+size = [628, 600]
+platform = "phai"
+theme = "desktop.css"
+
+[[control]]
+kind = "panel"
+id = "target"
+class = "card success"
+bounds = [0, 0, 628, 600]
+anchor = "left top right bottom"
