@@ -417,8 +417,8 @@ mod desk {
         /// Snap: where the window being dragged would go; the window whose green light's menu is
         /// open; since when the pointer rests on a green light (the menu opens after 500 ms).
         snap_hint: Option<shell::Zone>,
-        /// The Phai menu open; the programs opened lately (commands, newest first).
-        phai_open: bool,
+        /// The Phai menu open (topbar.phf's menu `start`, phai_display::phai_menu).
+        phai_menu: Option<phai_surface::menu::Menu>,
         /// The Win key pressed with no other key yet (let go, it opens the program panel).
         meta_alone: bool,
         recent: Vec<String>,
@@ -887,7 +887,7 @@ mod desk {
             quick_open: false,
             switcher: None,
             snap_hint: None,
-            phai_open: false,
+            phai_menu: None,
             meta_alone: false,
             recent: vec![],
             snap_menu: None,
@@ -3104,14 +3104,15 @@ mod desk {
         fn open_setup(&mut self) {
             if self.setup.page != 1 {
                 // ลองใช้ก่อน while the desktop is not shown yet (from the CD, not trying)
-                // the first card: this machine (the owner, 2026-12-08: "ต้องเพิ่ม card ในการติดตั้ง และให้
-                // ความสำคัญอันดับแรก"), the language and keyboard as the CD has them now
+                // the disk first, then this machine's card, then the person (the owner, 2026-12-09:
+                // "ต้องเลือก disk ก่อน ถึงตั้งชื่อเครื่อง นะ", "หลังจากนั้น ก็ตั้งชื่อผู้ใช้งาน"; the card itself
+                // 2026-12-08), the language and keyboard as the CD has them now
                 self.setup = Setup {
                     disks: disks(),
                     try_first: self.bare(),
                     machine: if shell::server() { "phai-server" } else { "phai-desktop" }.into(),
-                    page: 6,
-                    field: shell::MACHINE_FIELD,
+                    page: 0,
+                    field: 0,
                     lang: self.settings.language,
                     thai_layout: self.settings.thai_layout,
                     ..Setup::default()
@@ -3151,19 +3152,21 @@ mod desk {
                         self.setup.note = why.into();
                     }
                     None => {
-                        self.setup.page = 0;
+                        self.setup.page = 4;
+                        self.setup.field = 0;
                         self.setup.note.clear();
                     }
                 },
                 Ctl::Next => {
                     if self.setup.chosen.is_some() && self.setup.agreed {
-                        self.setup.page = 4;
-                        self.setup.field = 0;
+                        self.setup.page = 6;
+                        self.setup.field = shell::MACHINE_FIELD;
                         self.setup.note.clear();
                     }
                 }
                 Ctl::Back => {
-                    self.setup.page = if self.setup.page == 0 { 6 } else { 0 };
+                    // the person's page back to this machine, this machine back to the disk
+                    self.setup.page = if self.setup.page == 4 { 6 } else { 0 };
                     self.setup.field = if self.setup.page == 6 { shell::MACHINE_FIELD } else { 0 };
                     self.setup.note.clear();
                 }
@@ -3828,6 +3831,9 @@ mod desk {
             } else if self.quick_open && phai_display::quick::panel(self.w(), menubar_h()).contains(self.ptr.0 as i32, self.ptr.1 as i32) {
                 // การตั้งค่าด่วน (quick.phf): its switch, arrow or round key under the pointer lights
                 phai_display::quick::hover_keys(&self.quick_view(), self.w(), menubar_h(), self.ptr.0 as i32, self.ptr.1 as i32)
+            } else if let Some(m) = &self.phai_menu {
+                // the Phai menu (topbar.phf's menu `start`) is over the desktop: only its rows light
+                phai_display::phai_menu::hover_keys(m, self.w(), self.ptr.0 as i32, self.ptr.1 as i32)
             } else if let Some(r) = self.snap_menu_win().filter(|r| snap::area(*r, self.w()).contains(self.ptr.0 as i32, self.ptr.1 as i32)) {
                 // Snap's menu (snap.phf): its tile under the pointer lights
                 snap::hover_keys(r, self.w(), self.ptr.0 as i32, self.ptr.1 as i32)
@@ -3899,6 +3905,9 @@ mod desk {
                 }
                 if self.quick_open {
                     d = d.union(&phai_display::quick::panel(w, menubar_h()).grow(4));
+                }
+                if let Some(m) = &self.phai_menu {
+                    d = d.union(&phai_display::phai_menu::covers(m, w));
                 }
                 for i in self.shown() {
                     if let Some((r, _)) = self.content(&self.wins[i]) {
@@ -4055,16 +4064,24 @@ mod desk {
             self.full = true;
         }
 
+        /// The Phai menu opened: the programs opened lately by their Thai names, the person's name.
+        fn open_phai_menu(&self) -> phai_surface::menu::Menu {
+            let names: Vec<String> = self.recent.iter().map(|c| shell::app_index(c).map(|i| shell::apps()[i].th.to_string()).unwrap_or_else(|| c.clone())).collect();
+            let names: Vec<&str> = names.iter().map(String::as_str).collect();
+            let person = self.person.as_ref().map(|a| a.full_name.clone()).unwrap_or_default();
+            phai_display::phai_menu::open(self.w(), self.h(), &person, &names)
+        }
+
         /// What the Phai menu's row does.
-        fn phai_item(&mut self, it: shell::PhaiItem) {
-            use shell::PhaiItem as P;
-            self.phai_open = false;
+        fn phai_item(&mut self, it: phai_display::phai_menu::PhaiItem) {
+            use phai_display::phai_menu::PhaiItem as P;
+            self.phai_menu = None;
             match it {
                 P::About => self.launch("about"),
                 P::Settings => self.open_settings(),
                 P::Center => self.launch("phai-center"),
                 P::Recent => {}
-                P::ForceQuit => self.force_quit_list((shell::phai_menu().0.x + 20, shell::phai_menu().0.y + 20)),
+                P::ForceQuit => self.force_quit_list(phai_display::phai_menu::corner(self.w())),
                 P::Sleep => {
                     // locked first, as a laptop comes back to its lock screen, then to RAM
                     self.lock();
@@ -4508,7 +4525,10 @@ mod desk {
                     }
                 }
             }
-            if self.phai_open {
+            // the Phai menu: รายการล่าสุด's side menu opens and closes as the pointer comes and goes
+            let w = self.w();
+            if let Some(m) = self.phai_menu.as_mut() {
+                phai_display::phai_menu::point(m, w, x, y);
                 self.full = true;
             }
             // แผงควบคุม's slider held and dragged
@@ -4848,33 +4868,32 @@ mod desk {
                 return;
             }
             // the Phai menu open: a row does its thing (รายการล่าสุด opens a program); anywhere else closes it
-            if pressed && self.phai_open && code != phai_input::BTN_RIGHT {
-                let names = self.recent.len();
-                if shell::recent_open((x, y), names) {
-                    let (_, places) = shell::recent_menu(names);
-                    if let Some(k) = places.iter().position(|r| r.contains(x, y)) {
-                        if let Some(cmd) = self.recent.get(k).cloned() {
-                            self.phai_open = false;
-                            self.launch(&cmd);
+            if pressed && code != phai_input::BTN_RIGHT {
+                if let Some(m) = self.phai_menu.as_mut() {
+                    use phai_display::phai_menu::{self as pm, Choice};
+                    // a press opens รายการล่าสุด's side menu as resting there does
+                    pm::point(m, sw, x, y);
+                    match pm::hit(m, sw, x, y) {
+                        Choice::Recent(k) => {
+                            self.phai_menu = None;
+                            if let Some(cmd) = self.recent.get(k).cloned() {
+                                self.launch(&cmd);
+                            }
                         }
-                        self.full = true;
-                        return;
+                        Choice::Item(it) => self.phai_item(it),
+                        Choice::On => {}
+                        Choice::Off => {
+                            self.phai_menu = None;
+                            self.full = true;
+                            // the bamboo itself toggles it: the press goes on to close it, not open it again
+                            if pm::title(sw).contains(x, y) {
+                                return;
+                            }
+                        }
                     }
-                }
-                let (panel, rows) = shell::phai_menu();
-                if let Some(&(_, it)) = rows.iter().find(|(r, _)| r.contains(x, y)) {
-                    self.phai_item(it);
+                    self.full = true;
                     return;
                 }
-                if !panel.contains(x, y) {
-                    self.phai_open = false;
-                    self.full = true;
-                    // the bamboo itself toggles it: the press goes on to close it, not open it again
-                    if phai_display::topbar::place(sw, "start").is_some_and(|r| r.contains(x, y)) {
-                        return;
-                    }
-                }
-                return;
             }
             // the green light's menu open: a zone puts the window there; anywhere else closes it
             if pressed && code != phai_input::BTN_RIGHT {
@@ -4989,7 +5008,7 @@ mod desk {
                 // the bamboo at the top left: the Phai menu, as the Apple menu (the program panel
                 // stays on the Win key and the dock's bamboo)
                 Hit::Start => {
-                    self.phai_open = !self.phai_open;
+                    self.phai_menu = if self.phai_menu.is_some() { None } else { Some(self.open_phai_menu()) };
                     self.menu = None;
                     self.ctx = None;
                     self.quick_open = false;
@@ -5240,8 +5259,8 @@ mod desk {
                 self.open_settings();
                 return;
             }
-            if value == 1 && code == phai_input::KEY_ESC && self.phai_open {
-                self.phai_open = false;
+            if value == 1 && code == phai_input::KEY_ESC && self.phai_menu.is_some() {
+                self.phai_menu = None;
                 self.full = true;
                 return;
             }
@@ -5515,9 +5534,6 @@ mod desk {
             let framed: Vec<bool> = self.wins.iter().map(|w| self.framed(w)).collect();
             let ctx_view: Option<(Vec<(String, &'static str, bool)>, (i32, i32))> = self.ctx.as_ref().map(|c| (c.rows.iter().map(|(t, i, on, _)| (t.clone(), *i, *on)).collect(), c.at));
             let quick_view = self.quick_open.then(|| self.quick_view());
-            let recent_names: Vec<String> = self.recent.iter().map(|c| shell::app_index(c).map(|i| shell::apps()[i].th.to_string()).unwrap_or_else(|| c.clone())).collect();
-            let recent_refs: Vec<&str> = recent_names.iter().map(String::as_str).collect();
-            let phai_person = self.person.as_ref().map(|a| a.full_name.clone()).unwrap_or_default();
             let snap_target = self.snap_hint;
             let snap_menu_win = self.snap_menu_win();
             let switch_view: Option<(Vec<switcher::Card>, usize)> = self.switcher.as_ref().map(|(cards, chosen)| (cards.iter().map(|(p, t, i, _)| switcher::Card { picture: p.as_ref(), title: t.as_str(), icon: i }).collect(), *chosen));
@@ -5574,7 +5590,7 @@ mod desk {
                 switcher: switch_view.as_ref().map(|(v, c)| (&v[..], *c)),
                 snap_target: snap_target,
                 snap_menu: snap_menu_win,
-                phai_menu: if self.phai_open { Some((phai_person.as_str(), &recent_refs[..])) } else { None },
+                phai_menu: self.phai_menu.as_ref(),
             };
             canvas.clip = clip;
             // a large redraw is shared among up to four cores (PHAI_PAINTERS=1 draws on one)

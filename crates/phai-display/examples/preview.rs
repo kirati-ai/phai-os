@@ -366,11 +366,23 @@ fn main() {
         scene.live = false;
     }
     // `phai-menu`: the Phai menu open, the pointer on รายการล่าสุด (its programs beside it)
+    // (topbar.phf's menu `start`, phai_display::phai_menu), its row lit as main.rs lights it
     let recent = ["เครื่องคิดเลข", "ไฟล์", "แผงควบคุม", "สมุดจด"];
-    if a.iter().any(|v| v == "phai-menu") {
-        scene.phai_menu = Some(("ไผ่ทดสอบ", &recent));
-        let r = phai_display::shell::phai_menu().1.iter().find(|(_, it)| *it == phai_display::shell::PhaiItem::Recent).unwrap().0;
-        scene.pointer = (r.x + 120, r.y + 14);
+    let phai_menu = a.iter().any(|v| v == "phai-menu").then(|| {
+        let mut m = phai_display::phai_menu::open(lw, lh, "ไผ่ทดสอบ", &recent);
+        let r = phai_display::phai_menu::place(&m, lw, "recent").unwrap();
+        let at = (r.x + 120, r.y + r.h / 2);
+        phai_display::phai_menu::point(&mut m, lw, at.0, at.1);
+        (m, at)
+    });
+    let mut sp_menu = phai_display::spring::Springs::default();
+    if let Some((m, at)) = &phai_menu {
+        scene.phai_menu = Some(m);
+        scene.pointer = *at;
+        for k in phai_display::phai_menu::hover_keys(m, lw, at.0, at.1) {
+            sp_menu.set(&k, 1.0);
+        }
+        scene.springs = Some(&sp_menu);
         scene.toast = None;
     }
     let mut c = Canvas::scaled(w, h, sc);

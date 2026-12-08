@@ -1056,8 +1056,8 @@ pub struct Scene<'a> {
     /// content).
     pub snap_target: Option<Zone>,
     pub snap_menu: Option<Rect>,
-    /// The Phai menu open: the person's name and the programs opened lately (newest first).
-    pub phai_menu: Option<(&'a str, &'a [&'a str])>,
+    /// The Phai menu open (topbar.phf's menu `start`, crate::phai_menu).
+    pub phai_menu: Option<&'a phai_surface::menu::Menu>,
 }
 
 /// The login page and the lock screen (docs/blueprint.md: phai-shell's "หน้า login ... ล็อกจอ"):
@@ -1875,8 +1875,11 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
     if let Some(q) = s.quick {
         quick_panel(c, look, q);
     }
-    if let Some((person, recent)) = s.phai_menu {
-        draw_phai_menu(c, look, person, recent, s.pointer);
+    // the Phai menu hanging from ไผ่ (topbar.phf's menu `start`, desktop.css), its row under the
+    // pointer lit
+    if let Some(m) = s.phai_menu {
+        let springs = SWELL.with(|m| phai_surface::Springs { all: m.borrow().iter().map(|(k, v)| (k.clone(), phai_surface::Spring { pos: *v, vel: 0.0, target: *v })).collect() });
+        crate::phai_menu::draw(&mut Surface { c, look }, m, w, Some(&springs));
     }
     if let Some((cards, chosen)) = s.switcher {
         switcher(c, look, cards, chosen);
@@ -2627,24 +2630,26 @@ pub fn setup_controls(r: Rect, s: &Setup) -> Vec<(Rect, Ctl)> {
     let button = Rect::new(r.right() - 164, r.bottom() - 54, 144, 34);
     match s.page {
         0 => {
+            // the disk, the first thing seen (the owner, 2026-12-09: "ต้องเลือก disk ก่อน ถึงตั้งชื่อเครื่อง นะ", "หลังจากนั้น ก็ตั้งชื่อผู้ใช้งาน"):
+            // ลองใช้ก่อน here, ถัดไป to this machine's card
             let mut v: Vec<(Rect, Ctl)> = (0..s.disks.len().min(4)).map(|i| (Rect::new(r.x + 20, r.y + 116 + i as i32 * 38, r.w - 40, 34), Ctl::Disk(i))).collect();
             v.push((Rect::new(r.x + 20, r.bottom() - 98, r.w - 40, 30), Ctl::Agree));
-            v.push((Rect::new(r.x + 20, r.bottom() - 54, 120, 34), Ctl::Back));
+            if s.try_first {
+                v.push((Rect::new(r.x + 20, r.bottom() - 54, 130, 34), Ctl::Try));
+            }
             v.push((button, Ctl::Next));
             v
         }
         6 => {
-            // this machine: the language, its name, the time zone, the Thai keyboard; ลองใช้ก่อน here
-            // (the first thing seen), ถัดไป to the disk
+            // this machine: the language, its name, the time zone, the Thai keyboard; back to the
+            // disk, ถัดไป to the person's page
             let rows = setup_rows(r);
             let mut v: Vec<(Rect, Ctl)> = (0..2).map(|k| (segment(pill(rows[0]), 2, k), Ctl::Lang(k as u8))).collect();
             v.push((rows[1], Ctl::Field(MACHINE_FIELD)));
             v.push((Rect::new(rows[2].x, rows[2].y, 34, 34), Ctl::Zone(false)));
             v.push((Rect::new(rows[2].right() - 34, rows[2].y, 34, 34), Ctl::Zone(true)));
             v.extend((0..2).map(|k| (segment(pill(rows[3]), 2, k), Ctl::Layout(k as u8))));
-            if s.try_first {
-                v.push((Rect::new(r.x + 20, r.bottom() - 54, 130, 34), Ctl::Try));
-            }
+            v.push((Rect::new(r.x + 20, r.bottom() - 54, 120, 34), Ctl::Back));
             v.push((button, Ctl::Next));
             v
         }
@@ -2896,7 +2901,7 @@ fn draw_setup(c: &mut Canvas, look: &mut Look, r: Rect, s: &Setup) {
             look2::segmented(c, look, pill(rows[3]), &[t("เกษมณี", "Kedmanee"), t("ปัตตะโชติ", "Pattachote")], s.thai_layout.min(1) as usize);
             for (b, k) in &ctl {
                 match k {
-                    Ctl::Try => plain(c, look, *b, t("ลองใช้ก่อน", "Try it first")),
+                    Ctl::Back => plain(c, look, *b, t("ย้อนกลับ", "Back")),
                     Ctl::Next => button(c, look, *b, t("ถัดไป", "Next"), s.machine_problem().is_none()),
                     _ => {}
                 }
@@ -2935,7 +2940,7 @@ fn draw_setup(c: &mut Canvas, look: &mut Look, r: Rect, s: &Setup) {
                         text(c, look, t("ลบทุกอย่างบนดิสก์ที่เลือก ข้อมูลเดิมจะหายหมด", "Erase everything on the chosen disk: what is on it will be lost"), 14.0, b.x + 30, b.y + 21, (251, 205, 120), false);
                     }
                     Ctl::Next => button(c, look, *b, t("ถัดไป", "Next"), s.chosen.is_some() && s.agreed),
-                    Ctl::Back => plain(c, look, *b, t("ย้อนกลับ", "Back")),
+                    Ctl::Try => plain(c, look, *b, t("ลองใช้ก่อน", "Try it first")),
                     _ => {}
                 }
             }
@@ -3437,197 +3442,6 @@ pub fn switcher(c: &mut Canvas, look: &mut Look, cards: &[crate::switcher::Card]
     let l = c.logical();
     let live = crate::switcher::live(cards, chosen, l.w, l.h);
     phai_surface::draw(&mut Surface { c, look }, &crate::switcher_ui::FORM, to_surface(crate::switcher::area(l.w, l.h, cards.len())), &live, None);
-}
-
-/// The Phai menu (the bamboo at the top left), as the Apple menu (the owner, 2026-12-06: "คลิก menu
-/// ซ้ายบน ใน macos มีอะไร?", then "จัดมา"); the program panel stays on the Win key and the dock's
-/// bamboo.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PhaiItem {
-    About,
-    Settings,
-    Center,
-    Recent,
-    ForceQuit,
-    Sleep,
-    Restart,
-    Shutdown,
-    Lock,
-    Logout,
-}
-
-/// The rows: the item, its words, its icon, its keys (None: a line between groups).
-pub const PHAI_MENU: [Option<(PhaiItem, &str, &str, &str)>; 15] = [
-    Some((PhaiItem::About, "เกี่ยวกับเครื่องนี้", "help", "")),
-    None,
-    Some((PhaiItem::Settings, "แผงควบคุม", "settings", "Win+I")),
-    Some((PhaiItem::Center, "ศูนย์โปรแกรม", "install", "")),
-    None,
-    Some((PhaiItem::Recent, "รายการล่าสุด", "clock", "")),
-    None,
-    Some((PhaiItem::ForceQuit, "บังคับปิดโปรแกรม", "close", "Ctrl+Alt+Esc")),
-    None,
-    Some((PhaiItem::Sleep, "พักเครื่อง", "night", "")),
-    Some((PhaiItem::Restart, "เริ่มใหม่", "restart", "")),
-    Some((PhaiItem::Shutdown, "ปิดเครื่อง", "power", "")),
-    None,
-    Some((PhaiItem::Lock, "ล็อกหน้าจอ", "key", "Win+L")),
-    Some((PhaiItem::Logout, "ออกจากระบบ", "user", "")),
-];
-
-const PM_LINE: i32 = 9;
-
-fn pm_row() -> i32 {
-    tx(34)
-}
-
-pub fn pm_w() -> i32 {
-    tx(320)
-}
-
-/// Each row's tile colour (Look 2: an icon on a tile of its colour).
-fn pm_tile(it: PhaiItem) -> (u8, u8, u8) {
-    match it {
-        PhaiItem::About => (100, 116, 139),
-        PhaiItem::Settings => (71, 85, 105),
-        PhaiItem::Center => (16, 185, 129),
-        PhaiItem::Recent => (219, 39, 119),
-        PhaiItem::ForceQuit | PhaiItem::Shutdown => (220, 38, 38),
-        PhaiItem::Sleep => (79, 70, 229),
-        PhaiItem::Restart => (37, 99, 235),
-        PhaiItem::Lock => (234, 88, 12),
-        PhaiItem::Logout => (100, 116, 139),
-    }
-}
-
-/// The Phai menu's panel and its rows' places: hanging from the bamboo's place on the menu bar, no
-/// gap, square (Look 2, desktop/docs/look2.md; the owner: "เหลี่ยมๆ ออกมาจาก menu เลย ให้ชิดติดกันกับ
-/// menu เลย"); a row is the panel's whole width.
-pub fn phai_menu() -> (Rect, Vec<(Rect, PhaiItem)>) {
-    let x = crate::topbar::place(1280, "start").map_or(6, |r| r.x);
-    let top = menubar_h();
-    let mut y = top + 4;
-    let mut rows = vec![];
-    for r in PHAI_MENU.iter() {
-        match r {
-            Some((it, ..)) => {
-                rows.push((Rect::new(x + 1, y, pm_w() - 2, pm_row()), *it));
-                y += pm_row();
-            }
-            None => y += PM_LINE,
-        }
-    }
-    (Rect::new(x, top, pm_w(), y + 4 - top), rows)
-}
-
-/// รายการล่าสุด's own menu, against the panel's right edge at its row: `n` programs (at least one row,
-/// for "nothing yet").
-pub fn recent_menu(n: usize) -> (Rect, Vec<Rect>) {
-    let (panel, rows) = phai_menu();
-    let at = rows.iter().find(|(_, it)| *it == PhaiItem::Recent).map(|(r, _)| *r).unwrap_or(panel);
-    let n = n.max(1) as i32;
-    let r = Rect::new(panel.right() - 1, at.y - 4, tx(250), n * pm_row() + 8);
-    (r, (0..n).map(|k| Rect::new(r.x + 1, r.y + 4 + k * pm_row(), r.w - 2, pm_row())).collect())
-}
-
-/// Whether รายการล่าสุด's own menu shows: the pointer on its row or in it.
-pub fn recent_open(pointer: (i32, i32), n: usize) -> bool {
-    let (_, rows) = phai_menu();
-    let on_row = rows.iter().any(|(r, it)| *it == PhaiItem::Recent && r.contains(pointer.0, pointer.1));
-    on_row || recent_menu(n).0.contains(pointer.0, pointer.1)
-}
-
-/// A sheet of the menu bar's own frost with the bar's line round it (left, right, bottom; the top
-/// is the bar's).
-fn sheet(c: &mut Canvas, look: &mut Look, r: Rect) {
-    c.shadow(r, 0.0, 22.0, 10, 0.55);
-    c.frost(r, &look.frosted, 0.55);
-    for e in [Rect::new(r.x, r.y, 1, r.h), Rect::new(r.right() - 1, r.y, 1, r.h), Rect::new(r.x, r.bottom() - 1, r.w, 1)] {
-        c.fill(e, EDGE);
-    }
-}
-
-/// An icon on a rounded tile of its colour, lighter at the top.
-fn tile_icon(c: &mut Canvas, look: &mut Look, r: Rect, ic: &str, col: (u8, u8, u8)) {
-    let top = (col.0.saturating_add(40), col.1.saturating_add(40), col.2.saturating_add(40));
-    c.round_at(r, r.w as f32 * 0.28, |_, y, _| {
-        let t = ((y - r.y as f32) / r.h.max(1) as f32).clamp(0.0, 1.0);
-        let m = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t) as u8;
-        rgba(m(top.0, col.0), m(top.1, col.1), m(top.2, col.2), 255)
-    });
-    icon(c, look, &format!("{ic}-16"), r.x + (r.w - 16) / 2, r.y + (r.h - 16) / 2, (255, 255, 255));
-}
-
-fn draw_phai_menu(c: &mut Canvas, look: &mut Look, person: &str, recent: &[&str], pointer: (i32, i32)) {
-    let (panel, rows) = phai_menu();
-    // the bamboo's place on the bar and the menu: one sheet, no line between them
-    let w = c.logical().w;
-    let start = crate::topbar::place(w, "start").map_or(Rect::new(6, 0, 58, menubar_h()), |r| Rect::new(r.x, 0, r.w, menubar_h()));
-    let tab = Rect::new(start.x, 0, start.w, menubar_h());
-    c.frost(tab, &look.frosted, 0.55);
-    crate::topbar::draw_title(&mut Surface { c, look }, &crate::topbar::live(&Default::default()), w, "start");
-    sheet(c, look, panel);
-    c.frost(Rect::new(start.x + 1, menubar_h() - 1, start.w - 2, 1), &look.frosted, 0.55);
-    c.fill(Rect::new(start.x, 0, 1, menubar_h()), EDGE);
-    c.fill(Rect::new(start.right() - 1, 0, 1, menubar_h()), EDGE);
-    // the lines between groups
-    let mut y = menubar_h() + 4;
-    for r in PHAI_MENU.iter() {
-        match r {
-            Some(_) => y += pm_row(),
-            None => {
-                c.fill(Rect::new(panel.x + 12, y + PM_LINE / 2, panel.w - 24, 1), EDGE);
-                y += PM_LINE;
-            }
-        }
-    }
-    let sub = recent_open(pointer, recent.len());
-    for (r, it) in &rows {
-        let (_, words, ic, keys) = PHAI_MENU.iter().flatten().find(|(i, ..)| i == it).copied().unwrap();
-        // the row under the pointer: a see-through bar, edge to edge
-        let lit = r.contains(pointer.0, pointer.1) || (*it == PhaiItem::Recent && sub);
-        if lit {
-            c.fill(*r, rgba(52, 211, 153, 80));
-        }
-        let t = tx(22);
-        tile_icon(c, look, Rect::new(r.x + 11, r.y + (r.h - t) / 2, t, t), ic, pm_tile(*it));
-        let base = r.y + r.h * 2 / 3;
-        let words = if *it == PhaiItem::Logout && !person.is_empty() { format!("ออกจากระบบ {person}…") } else { words.to_string() };
-        // the keys as small caps from the right
-        let caps: Vec<&str> = if keys.is_empty() { vec![] } else { keys.split('+').collect() };
-        let caps_w: i32 = caps.iter().map(|k| look.width(k, 10.5, false) as i32 + 16).sum();
-        let tw = fit(look, &words, 12.5, false, (r.w - 56 - caps_w) as f32);
-        text(c, look, &tw, 12.5, r.x + 11 + t + 11, base, if lit { (255, 255, 255) } else { TEXT }, false);
-        if *it == PhaiItem::Recent {
-            icon(c, look, "forward-16", r.right() - 26, r.y + (r.h - 16) / 2, if lit { (255, 255, 255) } else { DIM });
-        } else {
-            let mut x = r.right() - 10;
-            for k in caps.iter().rev() {
-                let w = look.width(k, 10.5, false) as i32 + 12;
-                x -= w;
-                let cap = Rect::new(x, r.y + (r.h - tx(18)) / 2, w, tx(18));
-                c.fill(cap, rgba(255, 255, 255, if lit { 60 } else { 22 }));
-                text(c, look, k, 10.5, cap.x + 6, cap.y + cap.h * 3 / 4, if lit { (255, 255, 255) } else { DIM }, false);
-                x -= 4;
-            }
-        }
-    }
-    if sub {
-        let (m, places) = recent_menu(recent.len());
-        sheet(c, look, m);
-        c.fill(Rect::new(m.x, m.y, m.w, 1), EDGE);
-        if recent.is_empty() {
-            text(c, look, "ยังไม่ได้เปิดโปรแกรมใด", 12.0, places[0].x + 12, places[0].y + places[0].h * 2 / 3, DIM, false);
-        }
-        for (r, name) in places.iter().zip(recent) {
-            let lit = r.contains(pointer.0, pointer.1);
-            if lit {
-                c.fill(*r, rgba(52, 211, 153, 80));
-            }
-            let t = fit(look, name, 12.5, false, (r.w - 24) as f32);
-            text(c, look, &t, 12.5, r.x + 12, r.y + r.h * 2 / 3, if lit { (255, 255, 255) } else { TEXT }, false);
-        }
-    }
 }
 
 /// A place on the screen for a window, in twelfths of the work area (x, y, w, h): the area between
@@ -4472,10 +4286,12 @@ mod tests {
         let five = setup_controls(r, &Setup { page: 5, ..Setup::default() });
         assert_eq!(five.iter().map(|(_, k)| *k).collect::<Vec<_>>(), vec![Ctl::Reinstall, Ctl::Restart]);
         assert!(five.iter().all(|(b, _)| b.x >= r.x && b.right() <= r.right() && b.bottom() <= r.bottom()));
-        // the disk page leads to the person's page, and back to the first card
-        let zero = setup_controls(r, &Setup::default());
-        assert!(zero.iter().any(|(_, k)| *k == Ctl::Next) && zero.iter().any(|(_, k)| *k == Ctl::Back));
-        assert!(!zero.iter().any(|(_, k)| *k == Ctl::Try), "ลองใช้ก่อน is on the first card");
+        // the disk page comes first: ลองใช้ก่อน (from the CD) and ถัดไป, nothing to go back to
+        for try_first in [true, false] {
+            let zero: Vec<Ctl> = setup_controls(r, &Setup { try_first, ..Setup::default() }).iter().map(|(_, k)| *k).collect();
+            assert!(zero.contains(&Ctl::Next) && !zero.contains(&Ctl::Back));
+            assert_eq!(zero.contains(&Ctl::Try), try_first, "ลองใช้ก่อน is on the first page");
+        }
     }
 
     /// The first card (the owner, 2026-12-08): the language, the machine's name, the time zone and
@@ -4487,11 +4303,8 @@ mod tests {
             let s = Setup { page: 6, try_first, machine: "phai-desktop".into(), ..Setup::default() };
             let ctl = setup_controls(r, &s);
             let kinds: Vec<Ctl> = ctl.iter().map(|(_, k)| *k).collect();
-            let mut want = vec![Ctl::Lang(0), Ctl::Lang(1), Ctl::Field(MACHINE_FIELD), Ctl::Zone(false), Ctl::Zone(true), Ctl::Layout(0), Ctl::Layout(1)];
-            if try_first {
-                want.push(Ctl::Try);
-            }
-            want.push(Ctl::Next);
+            // after the disk: back to it, never ลองใช้ก่อน (that is on the first page)
+            let want = vec![Ctl::Lang(0), Ctl::Lang(1), Ctl::Field(MACHINE_FIELD), Ctl::Zone(false), Ctl::Zone(true), Ctl::Layout(0), Ctl::Layout(1), Ctl::Back, Ctl::Next];
             assert_eq!(kinds, want);
             assert!(ctl.iter().all(|(b, _)| b.x >= r.x && b.right() <= r.right() && b.y >= r.y && b.bottom() <= r.bottom()), "{ctl:?}");
             // none overlaps another but the zone's arrows, which sit inside its box (no control)
@@ -4576,23 +4389,6 @@ timezone = {tz}
 ").text_px, TEXT_DEFAULT);
         assert!(!Settings::default().to_text().contains("text_size"));
         assert_eq!((tx(28), menubar_h()), (28, 28), "Phai's own size: nothing moves");
-    }
-
-    /// The Phai menu: every row inside, the groups in their order, its recent programs beside it.
-    #[test]
-    fn the_phai_menu() {
-        let (p, rows) = phai_menu();
-        assert_eq!(rows.len(), 10);
-        assert!(rows.iter().all(|(r, _)| r.x >= p.x && r.right() <= p.right() && r.bottom() <= p.bottom()));
-        assert_eq!((rows[0].1, rows[9].1), (PhaiItem::About, PhaiItem::Logout));
-        assert!(rows.windows(2).all(|w| w[0].0.bottom() <= w[1].0.y), "one under another");
-        let (m, places) = recent_menu(3);
-        assert_eq!(places.len(), 3);
-        assert_eq!(m.x, p.right() - 1, "against the menu's right edge, sharing its line");
-        assert_eq!(p.y, menubar_h(), "hanging from the menu bar, no gap");
-        let rec = rows.iter().find(|(_, it)| *it == PhaiItem::Recent).unwrap().0;
-        assert!(recent_open((rec.x + 20, rec.y + 10), 3) && recent_open((m.x + 10, m.y + 10), 3) && !recent_open((rec.x, rec.y - 40), 3));
-        assert_eq!(recent_menu(0).1.len(), 1, "a row saying nothing was opened yet");
     }
 
     /// One bamboo in the dock: ไผ่ (the programs) only.

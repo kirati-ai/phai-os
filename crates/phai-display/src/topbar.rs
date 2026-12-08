@@ -68,7 +68,12 @@ pub fn tab_of(name: &str) -> Option<usize> {
 /// The form's state for `s`: the words of the clock, battery and sound, their icons by level,
 /// the language, what is lit, faint, warning, hidden, and the windows.
 pub fn live(s: &Status) -> Live {
-    let mut text = FORM.get(ID).map(|c| c.text.to_string()).unwrap_or_default();
+    let mut live = Live { css: crate::topbar_ui::sheet(), ..Live::default() };
+    // in the language the desktop shows (desktop.conf's `language`; topbar.en.phs, Phai Studio):
+    // the bar's words in it (ไผ่ is Phai), the program's own put in them below
+    crate::topbar_ui::set_language(&mut live, &phai_surface::words::language());
+    let own = FORM.get(ID).map(|c| c.text.to_string()).unwrap_or_default();
+    let mut text = live.words.and_then(|t| phai_surface::words::find(t, "bar.Text")).filter(|t| !t.is_empty()).map_or(own, str::to_string);
     text = menu::set_bar_words(&text, "clock", &s.clock);
     text = menu::set_bar_icon(&text, "lang", if s.thai { "lang-th-16" } else { "lang-en-16" });
     let mut bar = Bar { text_k: shell::text_k(), ..Bar::default() };
@@ -122,9 +127,6 @@ pub fn live(s: &Status) -> Live {
     if !s.installing {
         bar.tabs = s.tabs.clone();
     }
-    let mut live = Live { css: crate::topbar_ui::sheet(), ..Live::default() };
-    // in the language the desktop shows (desktop.conf's `language`; topbar.en.phs, Phai Studio)
-    crate::topbar_ui::set_language(&mut live, &phai_surface::words::language());
     live.text.insert(ID.into(), text);
     live.bars.insert(ID.into(), bar);
     live
