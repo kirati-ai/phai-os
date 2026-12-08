@@ -60,8 +60,15 @@ fn a_resolve_for_this_machine_only() {
 #[test]
 fn what_this_machine_says_reads_back() {
     let m = me();
-    let x = xaddrs(&m, std::net::Ipv4Addr::new(10, 9, 0, 1));
+    let x = xaddrs(&m, &[std::net::Ipv4Addr::new(10, 9, 0, 1).into()]);
     assert_eq!(x, "http://10.9.0.1:5357/6a1f2b3c-4d5e-4071-8293-a4b5c6d7e8f9");
+    // a link with IPv4 and IPv6: every address, IPv6 in brackets with no zone
+    let ll: std::net::Ipv6Addr = "fe80::a00:27ff:fe4e:66a1".parse().unwrap();
+    let both = xaddrs(&m, &[std::net::Ipv4Addr::new(10, 9, 0, 1).into(), "fd00::a".parse::<std::net::Ipv6Addr>().unwrap().into(), ll.into()]);
+    assert_eq!(both, "http://10.9.0.1:5357/6a1f2b3c-4d5e-4071-8293-a4b5c6d7e8f9 http://[fd00::a]:5357/6a1f2b3c-4d5e-4071-8293-a4b5c6d7e8f9 http://[fe80::a00:27ff:fe4e:66a1]:5357/6a1f2b3c-4d5e-4071-8293-a4b5c6d7e8f9");
+    let (els, ns) = elements(&probe_matches(&m, 1, "urn:uuid:2", "urn:uuid:9", &both)).unwrap();
+    assert_eq!(text_of(&els, &ns, WSD, "XAddrs"), Some(both.as_str()));
+    assert_eq!(xaddrs(&m, &[]), "", "no address: an empty list, never a broken URI");
     let h = hello(&m, 1, "urn:uuid:2", &x);
     let (els, ns) = elements(&h).unwrap();
     assert_eq!(text_of(&els, &ns, WSA, "Action"), Some("http://schemas.xmlsoap.org/ws/2005/04/discovery/Hello"));

@@ -259,9 +259,17 @@ fn match_body(me: &Device, xaddrs: &str) -> String {
     format!("{}<wsd:Types>wsdp:Device pub:Computer</wsd:Types><wsd:XAddrs>{}</wsd:XAddrs><wsd:MetadataVersion>1</wsd:MetadataVersion>", endpoint(me), escape(xaddrs))
 }
 
-/// Where Windows reads the metadata from this address: http://IP:5357/UUID.
-pub fn xaddrs(me: &Device, ip: std::net::Ipv4Addr) -> String {
-    format!("http://{ip}:{HTTP_PORT}/{}", me.address.trim_start_matches("urn:uuid:"))
+/// Where Windows reads the metadata: http://IP:5357/UUID for each of `ips`, space between them
+/// (XAddrs is a list of URIs, WS-Discovery 2005/04 4.1). An IPv6 address goes in brackets
+/// (RFC 3986 3.2.2) without a zone: the zone is the asker's own interface, which only the asker
+/// knows, and a link-local address is reached on the link the message came in on.
+pub fn xaddrs(me: &Device, ips: &[std::net::IpAddr]) -> String {
+    let id = me.address.trim_start_matches("urn:uuid:");
+    let one = |ip: &std::net::IpAddr| match ip {
+        std::net::IpAddr::V4(a) => format!("http://{a}:{HTTP_PORT}/{id}"),
+        std::net::IpAddr::V6(a) => format!("http://[{a}]:{HTTP_PORT}/{id}"),
+    };
+    ips.iter().map(one).collect::<Vec<_>>().join(" ")
 }
 
 /// Hello, multicast when the service starts (WS-Discovery 2005/04, 4.1).

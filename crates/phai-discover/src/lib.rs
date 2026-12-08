@@ -7,14 +7,17 @@
 //! [`net`] (Linux) does the sockets.
 
 pub mod dns;
+pub mod here;
 #[cfg(unix)]
 pub mod net;
 
 use dns::{Data, Message, Name, Question, Record};
-use std::net::Ipv4Addr;
+pub use here::{Addr6, Carriers, Here};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
-/// The mDNS group and port (RFC 6762 3).
+/// The mDNS group and port (RFC 6762 3); the IPv6 group is link-local, FF02::FB.
 pub const GROUP: Ipv4Addr = Ipv4Addr::new(224, 0, 0, 251);
+pub const GROUP6: Ipv6Addr = Ipv6Addr::new(0xff02, 0, 0, 0, 0, 0, 0, 0xfb);
 pub const PORT: u16 = 5353;
 
 /// TTLs of RFC 6762 10: 120 s for records tied to a host name, 75 minutes for the others.
@@ -65,8 +68,25 @@ impl Responder {
         Name::with_instance(&self.instance, &local(&s.kind))
     }
 
-    fn a_records(&self, addrs: &[Ipv4Addr]) -> Vec<Record> {
-        addrs.iter().map(|&ip| Record { name: self.host_name(), flush: true, ttl: TTL_HOST, data: Data::A(ip) }).collect()
+    /// The host's address records: A for IPv4, AAAA for IPv6 (RFC 3596).
+    fn a_records(&self, addrs: &[IpAddr]) -> Vec<Record> {
+        addrs
+            .iter()
+            .map(|ip| Record {
+                name: self.host_name(),
+                flush: true,
+                ttl: TTL_HOST,
+                data: match ip {
+                    IpAddr::V4(a) => Data::A(*a),
+                    IpAddr::V6(a) => Data::Aaaa(*a),
+                },
+            })
+            .collect()
+    }
+
+    fn records_of(&self, addrs: &[IpAddr], v6: bool) -> Vec<Record> {
+        let some: Vec<IpAddr> = addrs.iter().copied().filter(|a| a.is_ipv6() == v6).collect();
+        self.a_records(&some)
     }
 
     fn srv_txt(&self, s: &Service) -> [Record; 2] {
@@ -96,7 +116,7 @@ impl Responder {
     }
 
     /// Every record this machine has: for announcing (RFC 6762 8.3).
-    pub fn all_records(&self, addrs: &[Ipv4Addr]) -> Vec<Record> {
+    pub fn all_records(&self, addrs: &[IpAddr]) -> Vec<Record> {
         let mut out = self.a_records(addrs);
         for s in &self.services {
             out.push(self.ptr(s));
@@ -108,12 +128,19 @@ impl Responder {
 
     /// The records that answer `q`, and the additional ones a DNS-SD reader will want next
     /// (RFC 6763 12: SRV, TXT and the address with a PTR; the address with an SRV).
-    fn answer_one(&self, q: &Question, addrs: &[Ipv4Addr]) -> (Vec<Record>, Vec<Record>) {
+    fn answer_one(&self, q: &Question, addrs: &[IpAddr]) -> (Vec<Record>, Vec<Record>) {
         let any = q.qtype == dns::TYPE_ANY;
         let (mut ans, mut add) = (Vec::new(), Vec::new());
         if q.name == self.host_name() {
-            if q.qtype == dns::TYPE_A || any {
+            // RFC 6762 6.2: an A asked brings the AAAA along as additional records, and the other way
+            if any {
                 ans.extend(self.a_records(addrs));
+            } else if q.qtype == dns::TYPE_A || q.qtype == dns::TYPE_AAAA {
+                let v6 = q.qtype == dns::TYPE_AAAA;
+                ans.extend(self.records_of(addrs, v6));
+                if !ans.is_empty() {
+                    add.extend(self.records_of(addrs, !v6));
+                }
             }
             return (ans, add);
         }
@@ -145,7 +172,7 @@ impl Responder {
     /// The response to a query, or `None` when nothing in it is ours (then nothing is sent:
     /// RFC 6762 6 never answers with "no"). `legacy` is a query from a port other than 5353
     /// (RFC 6762 6.7): its id and questions come back, and TTLs are at most 10 s.
-    pub fn answer(&self, query: &Message, addrs: &[Ipv4Addr], legacy: bool) -> Option<Message> {
+    pub fn answer(&self, query: &Message, addrs: &[IpAddr], legacy: bool) -> Option<Message> {
         if query.is_response() || query.flags & 0x7800 != 0 {
             return None; // responses, and opcodes other than a standard query (RFC 6762 18.3)
         }
@@ -185,7 +212,7 @@ impl Responder {
     }
 
     /// The probe of RFC 6762 8.1: "is anyone using my host name?", with the record proposed.
-    pub fn probe(&self, addrs: &[Ipv4Addr]) -> Message {
+    pub fn probe(&self, addrs: &[IpAddr]) -> Message {
         Message {
             questions: vec![Question { name: self.host_name(), qtype: dns::TYPE_ANY, unicast: true }],
             authority: self.a_records(addrs),
@@ -195,8 +222,16 @@ impl Responder {
 
     /// Whether `m` (a response from another machine) claims our host name with other data: a
     /// conflict (RFC 6762 9).
-    pub fn conflicts(&self, m: &Message, addrs: &[Ipv4Addr]) -> bool {
-        m.is_response() && m.answers.iter().chain(&m.additional).any(|r| r.name == self.host_name() && matches!(r.data, Data::A(ip) if !addrs.contains(&ip)))
+    pub fn conflicts(&self, m: &Message, addrs: &[IpAddr]) -> bool {
+        m.is_response()
+            && m.answers.iter().chain(&m.additional).any(|r| {
+                r.name == self.host_name()
+                    && match r.data {
+                        Data::A(ip) => !addrs.contains(&IpAddr::V4(ip)),
+                        Data::Aaaa(ip) => !addrs.contains(&IpAddr::V6(ip)),
+                        _ => false,
+                    }
+            })
     }
 }
 
@@ -252,10 +287,16 @@ pub fn found_in(m: &Message, kind: &str) -> Vec<Found> {
 /// as `/32 host LOCAL` entries) and `/proc/net/route` (the networks, in hexadecimal, little-end
 /// first as the kernel prints them). Loopback is left out.
 pub fn parse_addresses(fib_trie: &str, route: &str) -> Vec<(Ipv4Addr, Ipv4Addr, u8)> {
+    let ips = local_ips(fib_trie);
+    with_links(ips, route).into_iter().map(|(ip, net, bits, _)| (ip, net, bits)).collect()
+}
+
+/// The IPv4 addresses `/proc/net/fib_trie` holds as `/32 host LOCAL`, loopback left out.
+fn local_ips(fib_trie: &str) -> Vec<Ipv4Addr> {
     let mut ips: Vec<Ipv4Addr> = Vec::new();
     let mut last: Option<Ipv4Addr> = None;
     for line in fib_trie.lines() {
-        let t = line.trim_start_matches(|c: char| c == ' ' || c == '|' || c == '+' || c == '-').trim();
+        let t = line.trim_start_matches([' ', '|', '+', '-']).trim();
         if let Ok(ip) = t.parse::<Ipv4Addr>() {
             last = Some(ip);
         } else if t.contains("/32 host LOCAL") {
@@ -266,15 +307,26 @@ pub fn parse_addresses(fib_trie: &str, route: &str) -> Vec<(Ipv4Addr, Ipv4Addr, 
             }
         }
     }
+    ips
+}
+
+/// The addresses with their networks and the interface each network is on (`/proc/net/route`'s
+/// first column; empty when no route says).
+fn with_links(ips: Vec<Ipv4Addr>, route: &str) -> Vec<(Ipv4Addr, Ipv4Addr, u8, String)> {
     let hex = |s: &str| u32::from_str_radix(s, 16).ok().map(|v| Ipv4Addr::from(v.swap_bytes()));
-    let nets: Vec<(Ipv4Addr, Ipv4Addr)> = route.lines().skip(1).filter_map(|l| {
-        let f: Vec<&str> = l.split_whitespace().collect();
-        Some((hex(f.get(1)?)?, hex(f.get(7)?)?))
-    }).filter(|(_, mask)| !mask.is_unspecified()).collect();
+    let nets: Vec<(Ipv4Addr, Ipv4Addr, String)> = route
+        .lines()
+        .skip(1)
+        .filter_map(|l| {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            Some((hex(f.get(1)?)?, hex(f.get(7)?)?, f.first()?.to_string()))
+        })
+        .filter(|(_, mask, _)| !mask.is_unspecified())
+        .collect();
     ips.into_iter()
         .map(|ip| {
-            let (net, mask) = nets.iter().copied().find(|(net, mask)| u32::from(ip) & u32::from(*mask) == u32::from(*net)).unwrap_or((ip, Ipv4Addr::BROADCAST));
-            (ip, net, u32::from(mask).count_ones() as u8)
+            let (net, mask, link) = nets.iter().find(|(net, mask, _)| u32::from(ip) & u32::from(*mask) == u32::from(*net)).cloned().unwrap_or((ip, Ipv4Addr::BROADCAST, String::new()));
+            (ip, net, u32::from(mask).count_ones() as u8, link)
         })
         .collect()
 }
@@ -316,7 +368,7 @@ mod tests {
     }
 
     fn ask(name: &str, qtype: u16) -> Option<Message> {
-        me().answer(&query(name, qtype), &[IP], false)
+        me().answer(&query(name, qtype), &[IP.into()], false)
     }
 
     #[test]
@@ -328,6 +380,36 @@ mod tests {
         assert_eq!(m.answers, vec![Record { name: Name::new("phai.local"), flush: true, ttl: 120, data: Data::A(IP) }]);
         assert!(ask("other.local", dns::TYPE_A).is_none(), "not ours: silence");
         assert!(ask("phai.local", dns::TYPE_AAAA).is_none(), "no IPv6 address: nothing");
+    }
+
+    #[test]
+    fn ipv6_addresses_answer_too() {
+        let ll: std::net::Ipv6Addr = "fe80::a00:27ff:fe4e:66a1".parse().unwrap();
+        let both = [IpAddr::V4(IP), IpAddr::V6(ll)];
+        let a = |qtype| me().answer(&query("phai.local", qtype), &both, false).unwrap();
+        // RFC 6762 6.2: the other family comes along as additional records
+        let m = a(dns::TYPE_AAAA);
+        assert_eq!(m.answers.iter().map(|r| r.data.clone()).collect::<Vec<_>>(), vec![Data::Aaaa(ll)]);
+        assert_eq!(m.additional.iter().map(|r| r.data.clone()).collect::<Vec<_>>(), vec![Data::A(IP)]);
+        let m = a(dns::TYPE_A);
+        assert_eq!((m.answers.len(), m.additional.len()), (1, 1));
+        assert!(matches!(m.additional[0].data, Data::Aaaa(_)));
+        assert_eq!(a(dns::TYPE_ANY).answers.len(), 2);
+        // a service's SRV brings both addresses
+        let srv = me().answer(&query("Phai Server phai._http._tcp.local", dns::TYPE_SRV), &both, false).unwrap();
+        assert_eq!(srv.additional.len(), 2);
+        // an IPv6-only link: AAAA answered, nothing to add, and A not answered at all
+        let only = [IpAddr::V6(ll)];
+        let m = me().answer(&query("phai.local", dns::TYPE_AAAA), &only, false).unwrap();
+        assert!(m.additional.is_empty());
+        assert!(me().answer(&query("phai.local", dns::TYPE_A), &only, false).is_none());
+        // the probe proposes both; another machine's AAAA for our name is a conflict
+        assert_eq!(me().probe(&both).authority.len(), 2);
+        let mut other = Message { flags: 0x8400, ..Message::default() };
+        other.answers.push(Record { name: Name::new("phai.local"), flush: true, ttl: 120, data: Data::Aaaa("fe80::99".parse().unwrap()) });
+        assert!(me().conflicts(&other, &both));
+        other.answers[0].data = Data::Aaaa(ll);
+        assert!(!me().conflicts(&other, &both));
     }
 
     #[test]
@@ -346,7 +428,7 @@ mod tests {
     fn legacy_unicast_queries() {
         let mut q = query("phai.local", dns::TYPE_A);
         q.id = 0x1234;
-        let m = me().answer(&q, &[IP], true).unwrap();
+        let m = me().answer(&q, &[IP.into()], true).unwrap();
         assert_eq!(m.id, 0x1234);
         assert_eq!(m.questions, q.questions);
         assert_eq!((m.answers[0].ttl, m.answers[0].flush), (10, false));
@@ -356,24 +438,24 @@ mod tests {
     fn known_answers_and_responses_are_not_answered() {
         let mut q = query("phai.local", dns::TYPE_A);
         q.answers.push(Record { name: Name::new("phai.local"), flush: false, ttl: 100, data: Data::A(IP) });
-        assert!(me().answer(&q, &[IP], false).is_none(), "the asker holds it with over half its TTL");
+        assert!(me().answer(&q, &[IP.into()], false).is_none(), "the asker holds it with over half its TTL");
         q.answers[0].ttl = 30;
-        assert!(me().answer(&q, &[IP], false).is_some());
+        assert!(me().answer(&q, &[IP.into()], false).is_some());
         let mut r = query("phai.local", dns::TYPE_A);
         r.flags = dns::FLAG_RESPONSE;
-        assert!(me().answer(&r, &[IP], false).is_none());
+        assert!(me().answer(&r, &[IP.into()], false).is_none());
     }
 
     #[test]
     fn probes_and_conflicts() {
-        let p = me().probe(&[IP]);
+        let p = me().probe(&[IP.into()]);
         assert!(p.questions[0].unicast && p.questions[0].qtype == dns::TYPE_ANY);
         assert_eq!(p.authority.len(), 1);
         let mut other = Message { flags: 0x8400, ..Message::default() };
         other.answers.push(Record { name: Name::new("phai.local"), flush: true, ttl: 120, data: Data::A(Ipv4Addr::new(192, 168, 56, 7)) });
-        assert!(me().conflicts(&other, &[IP]));
+        assert!(me().conflicts(&other, &[IP.into()]));
         other.answers[0].data = Data::A(IP);
-        assert!(!me().conflicts(&other, &[IP]), "our own announcement heard back");
+        assert!(!me().conflicts(&other, &[IP.into()]), "our own announcement heard back");
     }
 
     #[test]

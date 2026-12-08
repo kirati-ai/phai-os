@@ -2,7 +2,7 @@
 //! 10.2). Names are read with compression pointers (4.1.4) and written without them, which every
 //! reader accepts.
 
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, Ipv6Addr};
 
 pub const TYPE_A: u16 = 1;
 pub const TYPE_PTR: u16 = 12;
@@ -63,6 +63,8 @@ pub struct Question {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Data {
     A(Ipv4Addr),
+    /// RFC 3596 2.2: an IPv6 address.
+    Aaaa(Ipv6Addr),
     Ptr(Name),
     /// RFC 2782.
     Srv { priority: u16, weight: u16, port: u16, target: Name },
@@ -75,6 +77,7 @@ impl Data {
     pub fn rtype(&self) -> u16 {
         match self {
             Data::A(_) => TYPE_A,
+            Data::Aaaa(_) => TYPE_AAAA,
             Data::Ptr(_) => TYPE_PTR,
             Data::Srv { .. } => TYPE_SRV,
             Data::Txt(_) => TYPE_TXT,
@@ -131,6 +134,7 @@ impl Message {
             let mut rdata = Vec::new();
             match &r.data {
                 Data::A(ip) => rdata.extend_from_slice(&ip.octets()),
+                Data::Aaaa(ip) => rdata.extend_from_slice(&ip.octets()),
                 Data::Ptr(n) => n.write(&mut rdata),
                 Data::Srv { priority, weight, port, target } => {
                     for v in [priority, weight, port] {
@@ -246,6 +250,10 @@ impl<'a> Reader<'a> {
                 let b = self.bytes(4)?;
                 Data::A(Ipv4Addr::new(b[0], b[1], b[2], b[3]))
             }
+            TYPE_AAAA if len == 16 => {
+                let b: [u8; 16] = self.bytes(16)?.try_into().map_err(|_| BadMessage("short record"))?;
+                Data::Aaaa(Ipv6Addr::from(b))
+            }
             TYPE_PTR => Data::Ptr(self.name()?),
             TYPE_SRV if len >= 7 => Data::Srv { priority: self.u16()?, weight: self.u16()?, port: self.u16()?, target: self.name()? },
             TYPE_TXT => {
@@ -306,12 +314,25 @@ mod tests {
     }
 
     #[test]
+    fn aaaa_as_bytes() {
+        // RFC 3596 2.2: type 28, the 16 bytes of the address in network order
+        let ip: Ipv6Addr = "2001:db8::1".parse().unwrap();
+        let m = Message { answers: vec![Record { name: Name::new("p.local"), flush: true, ttl: 120, data: Data::Aaaa(ip) }], ..Default::default() };
+        let b = m.to_bytes();
+        let at = 12 + b"plocal ".len();
+        assert_eq!(&b[at..at + 10], &[0, 28, 0x80, 1, 0, 0, 0, 120, 0, 16]);
+        assert_eq!(&b[at + 10..], &ip.octets());
+        assert_eq!(parse(&b).unwrap(), m);
+    }
+
+    #[test]
     fn records_round_trip() {
         let m = Message {
             id: 7,
             flags: FLAG_RESPONSE | FLAG_AUTHORITATIVE,
             answers: vec![
                 Record { name: Name::new("phai.local"), flush: true, ttl: 120, data: Data::A(Ipv4Addr::new(192, 168, 56, 101)) },
+                Record { name: Name::new("phai.local"), flush: true, ttl: 120, data: Data::Aaaa("fe80::a00:27ff:fe4e:66a1".parse().unwrap()) },
                 Record { name: Name::new("_phai._tcp.local"), flush: false, ttl: 4500, data: Data::Ptr(Name::with_instance("Phai Server phai", &Name::new("_phai._tcp.local"))) },
             ],
             additional: vec![
@@ -350,5 +371,10 @@ mod tests {
         let mut b = vec![0, 0, 0x84, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0];
         b.extend_from_slice(&[0, 1, 0, 1, 0, 0, 0, 1, 0, 5, 1, 2, 3, 4, 5]);
         assert_eq!(parse(&b).unwrap().answers[0].data, Data::Other(1, vec![1, 2, 3, 4, 5]));
+        // and an AAAA of 15 bytes the same way (RFC 3596 2.2: 16 bytes)
+        let mut b = vec![0, 0, 0x84, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0];
+        b.extend_from_slice(&[0, 28, 0, 1, 0, 0, 0, 1, 0, 15]);
+        b.extend_from_slice(&[7; 15]);
+        assert_eq!(parse(&b).unwrap().answers[0].data, Data::Other(28, vec![7; 15]));
     }
 }

@@ -61,15 +61,15 @@ fn errno(e: std::io::Error) -> i32 {
 mod sys {
     use std::ffi::CString;
     use std::fs::File;
-    use std::os::raw::{c_int, c_long};
+    use std::os::raw::{c_char, c_int, c_long};
     use std::os::unix::io::{AsRawFd, FromRawFd};
     use std::path::Path;
 
     extern "C" {
         fn syscall(n: c_long, ...) -> c_long;
-        fn unlinkat(dirfd: c_int, path: *const i8, flags: c_int) -> c_int;
-        fn mkdirat(dirfd: c_int, path: *const i8, mode: u32) -> c_int;
-        fn renameat(olddir: c_int, old: *const i8, newdir: c_int, new: *const i8) -> c_int;
+        fn unlinkat(dirfd: c_int, path: *const c_char, flags: c_int) -> c_int;
+        fn mkdirat(dirfd: c_int, path: *const c_char, mode: u32) -> c_int;
+        fn renameat(olddir: c_int, old: *const c_char, newdir: c_int, new: *const c_char) -> c_int;
         fn __errno_location() -> *mut c_int;
     }
 
