@@ -106,3 +106,5 @@ panel.card.glass {
     box-shadow: 0 10px 26px rgba(0, 0, 0, 0.5);
 }
 label.danger { color: #faaaa0; }
+/* the owner's password (sudo.phf): the person's icon and the warning in amber */
+picture.warning { color: #fbbf24; }

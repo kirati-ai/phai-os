@@ -1253,25 +1253,6 @@ fn draw_eye(c: &mut Canvas, look: &Look, field: Rect, shown: bool) {
     icon(c, look, if shown { "eye-off-16" } else { "eye-16" }, e.x + 6, e.y + 4, (170, 215, 190));
 }
 
-/// A password in `field`: dots, one a letter, or the letters when `shown`; then the caret, the eye.
-fn draw_secret(c: &mut Canvas, look: &mut Look, field: Rect, value: &str, shown: bool, caret: bool, left: i32) {
-    let room = field.w - (left - field.x) - 44;
-    let end = if shown {
-        let t = fit(look, value, 15.0, false, room as f32);
-        left + text(c, look, &t, 15.0, left, field.y + field.h / 2 + 6, TEXT, false) as i32
-    } else {
-        let n = (value.chars().count() as i32).min(room / 12);
-        for k in 0..n {
-            c.round(Rect::new(left + k * 12, field.y + (field.h - 8) / 2, 8, 8), 4.0, |_, _, _| rgba(232, 255, 243, 235));
-        }
-        left + n * 12
-    };
-    if caret {
-        c.fill(Rect::new(end + 2, field.y + (field.h - 19) / 2, 2, 19), rgba(52, 211, 153, 255));
-    }
-    draw_eye(c, look, field, shown);
-}
-
 impl Look {
     /// A line shaped once and kept.
     fn shaped(&mut self, s: &str, size: f32, bold: bool) -> &(Vec<Placed>, f32) {
@@ -1705,7 +1686,11 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
             None if win.showcase => draw_showcase(c, look, win.rect),
             None if win.control.is_some() => draw_control(c, look, win.rect, win.control.unwrap_or(&phai_surface::Live::default())),
             None if win.settings.is_some() => draw_settings(c, look, win.rect, win.settings.unwrap_or(&Settings::default())),
-            None if win.sudo.is_some() => draw_sudo(c, look, win.rect, win.sudo.unwrap_or(&Sudo::default())),
+            // sudo.phf's form, its buttons lit as the pointer lights them
+            None if win.sudo.is_some() => {
+                let springs = SWELL.with(|m| phai_surface::Springs { all: m.borrow().iter().map(|(k, v)| (k.clone(), phai_surface::Spring { pos: *v, vel: 0.0, target: *v })).collect() });
+                crate::sudo::draw(&mut Surface { c, look }, win.rect, win.sudo.unwrap_or(&Sudo::default()), Some(&springs));
+            }
             None if win.server.is_some() => draw_server(c, look, win.rect, win.server.unwrap_or(&ServerView::default())),
             None => {
                 let r = win.rect;
@@ -2475,41 +2460,6 @@ fn draw_office(c: &mut Canvas, look: &mut Look, r: Rect, s: &ServerView, ctl: &[
 
 pub const SUDO_W: i32 = 440;
 pub const SUDO_H: i32 = 240;
-
-/// Where the password window's controls are, for window content `r`.
-pub fn sudo_controls(r: Rect) -> Vec<(Rect, SudoCtl)> {
-    vec![
-        (eye_rect(Rect::new(r.x + 24, r.y + 104, r.w - 48, 34)), SudoCtl::Eye),
-        (Rect::new(r.x + 24, r.y + 104, r.w - 48, 34), SudoCtl::Field),
-        (Rect::new(r.x + 24, r.bottom() - 52, 120, 34), SudoCtl::Cancel),
-        (Rect::new(r.right() - 144, r.bottom() - 52, 120, 34), SudoCtl::Ok),
-    ]
-}
-
-fn draw_sudo(c: &mut Canvas, look: &mut Look, r: Rect, s: &Sudo) {
-    icon(c, look, "user", r.x + 22, r.y + 20, (251, 191, 36));
-    text(c, look, "ยืนยันว่าเป็นเจ้าของเครื่อง", 18.0, r.x + 56, r.y + 38, TEXT, true);
-    let line = fit(look, &format!("ใส่รหัสผ่านของ {} เพื่อเปิด{}", s.who, s.what), 13.0, false, (r.w - 80) as f32);
-    text(c, look, &line, 13.0, r.x + 56, r.y + 62, DIM, false);
-    text(c, look, "สิ่งที่เปิดจะทำได้ทุกอย่างกับเครื่องนี้", 12.0, r.x + 56, r.y + 82, (251, 205, 120), false);
-    for (b, k) in sudo_controls(r) {
-        match k {
-            SudoCtl::Field => {
-                c.round(b, 9.0, |_, _, d| if d > -1.4 { rgba(52, 211, 153, 220) } else { rgba(0, 0, 0, 110) });
-                draw_secret(c, look, b, &s.password, s.show, true, b.x + 12);
-            }
-            SudoCtl::Eye => {}
-            SudoCtl::Cancel | SudoCtl::Ok => {
-                let on = k == SudoCtl::Cancel || !s.password.is_empty();
-                let label = if k == SudoCtl::Ok { "ตกลง" } else { "ยกเลิก" };
-                push_button(c, look, b, label, k == SudoCtl::Ok, on);
-            }
-        }
-    }
-    if !s.note.is_empty() {
-        text(c, look, &s.note, 13.0, r.x + 24, r.y + 160, (250, 170, 160), false);
-    }
-}
 
 pub const SETUP_W: i32 = 560;
 pub const SETUP_H: i32 = 360;

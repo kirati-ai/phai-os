@@ -1,0 +1,17 @@
+# Sudo (ยืนยันเจ้าของเครื่อง) in en: key = words, a line each (Phai Studio, docs/phaiform.md "ตารางคำ").
+# An empty one shows the form's own words. \n is a new line.
+
+# ยืนยันเจ้าของเครื่อง
+form.Title = Confirm the owner
+# ยืนยันว่าเป็นเจ้าของเครื่อง
+title.Text = Confirm you own this machine
+# ใส่รหัสผ่านของ รุ่ง เพื่อเปิดเทอร์มินัลผู้ดูแล
+line.Text = Type the password of Rung to open the admin terminal
+# สิ่งที่เปิดจะทำได้ทุกอย่างกับเครื่องนี้
+warn.Text = What opens can do anything to this machine
+# รหัสผ่านไม่ถูกต้อง
+note.Text = Wrong password
+# ยกเลิก
+cancel.Text = Cancel
+# ตกลง
+ok.Text = OK

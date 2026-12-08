@@ -36,6 +36,8 @@ pub mod toast;
 pub mod toast_ui;
 pub mod sound;
 pub mod spring;
+pub mod sudo;
+pub mod sudo_ui;
 pub mod topbar;
 pub mod topbar_ui;
 

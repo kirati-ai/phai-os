@@ -2841,7 +2841,7 @@ mod desk {
                     }
                     // a text field of Phai's own windows
                     let text = self.content(w).is_some_and(|(r, _)| match w.toplevel {
-                        SUDO_WIN => shell::sudo_controls(r).iter().any(|(b, k)| *k == SudoCtl::Field && b.contains(x, y)),
+                        SUDO_WIN => phai_display::sudo::controls(r).iter().any(|(b, k)| *k == SudoCtl::Field && b.contains(x, y)),
                         SETUP_WIN => shell::setup_controls(r, &self.setup).iter().any(|(b, k)| matches!(k, Ctl::Field(_)) && b.contains(x, y)),
                         // a Studio form: its boxes to type in (edit, textarea, password)
                         SERVER_WIN => phai_display::server_manager_ui::FORM
@@ -3865,10 +3865,13 @@ mod desk {
                         let rects: Vec<Rect> = match (self.content(&self.wins[i]), self.wins[i].toplevel) {
                             (Some((r, _)), SERVER_WIN) => shell::server_controls(r, &self.server).into_iter().map(|(b, _)| b).collect(),
                             (Some((r, _)), SETUP_WIN) => shell::setup_controls(r, &self.setup).into_iter().map(|(b, _)| b).collect(),
-                            (Some((r, _)), SUDO_WIN) => shell::sudo_controls(r).into_iter().map(|(b, _)| b).collect(),
                             _ => vec![],
                         };
                         let mut keys: Vec<String> = rects.into_iter().filter(|b| b.contains(x, y)).map(shell::cap_key).collect();
+                        // the password window's buttons (sudo.phf) light as the form lights them
+                        if let (Some((r, _)), SUDO_WIN) = (self.content(&self.wins[i]), self.wins[i].toplevel) {
+                            keys.extend(phai_display::sudo::hover_keys(r, &self.sudo, x, y));
+                        }
                         if let (Some((r, _)), SERVER_WIN) = (self.content(&self.wins[i]), self.wins[i].toplevel) {
                             keys.extend(phai_display::server_manager_ui::FORM.hover_keys(shell::to_surface(r), &phai_display::server_manager::live(&self.server), x, y));
                         }
@@ -5127,7 +5130,7 @@ mod desk {
                         }
                         Part::Content if (key.0, key.1) == (ABOUT, SUDO_WIN) => {
                             if let Some((r, _)) = self.content(&self.wins[i]) {
-                                match shell::sudo_controls(r).iter().find(|(b, _)| b.contains(x, y)).map(|&(_, k)| k) {
+                                match phai_display::sudo::controls(r).iter().find(|(b, _)| b.contains(x, y)).map(|&(_, k)| k) {
                                     Some(SudoCtl::Eye) => self.sudo.show = !self.sudo.show,
                                     Some(SudoCtl::Ok) => self.sudo_try(),
                                     Some(SudoCtl::Cancel) => self.sudo_close(),

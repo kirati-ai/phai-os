@@ -1,0 +1,79 @@
+# ยืนยันเจ้าของเครื่อง: the owner's password, asked by Phai itself before a program runs as root (the
+# person's own programs never do). A form for Phai OS, designed in Phai Studio (the owner, 2026-12-08:
+# "ทุกอย่าง ต้องออกจาก phai studio ทั้งหมด"), the inside of its window: the person's icon in amber, what
+# is asked, for whom and what (sudo.rs says it), a warning, the password box with its eye, what went
+# wrong, ยกเลิก and ตกลง (not usable until something is typed). Studio writes sudo_ui.rs.
+format = 1
+
+[form]
+name = "Sudo"
+title = "ยืนยันเจ้าของเครื่อง"
+size = [440, 240]
+platform = "phai"
+theme = "desktop.css"
+
+[[control]]
+kind = "picture"
+id = "face"
+image = "user"
+class = "warning"
+bounds = [22, 20, 24, 24]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "title"
+text = "ยืนยันว่าเป็นเจ้าของเครื่อง"
+font_size = 14
+bold = true
+bounds = [56, 18, 360, 24]
+anchor = "left top right"
+
+[[control]]
+kind = "label"
+id = "line"
+text = "ใส่รหัสผ่านของ รุ่ง เพื่อเปิดเทอร์มินัลผู้ดูแล"
+class = "dim"
+font_size = 10
+bounds = [56, 46, 360, 20]
+anchor = "left top right"
+
+[[control]]
+kind = "label"
+id = "warn"
+text = "สิ่งที่เปิดจะทำได้ทุกอย่างกับเครื่องนี้"
+class = "warning"
+font_size = 9
+bounds = [56, 68, 360, 18]
+anchor = "left top right"
+
+[[control]]
+kind = "edit"
+id = "password"
+class = "password"
+bounds = [24, 104, 392, 34]
+anchor = "left top right"
+
+[[control]]
+kind = "label"
+id = "note"
+text = "รหัสผ่านไม่ถูกต้อง"
+class = "danger"
+font_size = 10
+bounds = [24, 144, 392, 20]
+anchor = "left top right"
+
+[[control]]
+kind = "button"
+id = "cancel"
+text = "ยกเลิก"
+bounds = [24, 188, 120, 34]
+anchor = "left bottom"
+
+[[control]]
+kind = "button"
+id = "ok"
+text = "ตกลง"
+class = "primary"
+bounds = [296, 188, 120, 34]
+anchor = "right bottom"
