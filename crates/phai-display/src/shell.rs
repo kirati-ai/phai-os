@@ -543,14 +543,13 @@ pub fn listed_for(live: bool) -> Vec<usize> {
     (0..apps().len()).filter(|&i| !matches!(apps()[i].cmd, "lock" | "logout" | "programs") && (apps()[i].cmd != "setup" || live)).collect()
 }
 
-/// Thai date and time (Thailand, UTC+7; the Buddhist year).
-pub struct When {
-    pub hour: u32,
-    pub minute: u32,
-    pub weekday: usize,
-    pub day: u32,
-    pub month: usize,
-    pub year_be: i64,
+/// Thai date and time: phai-surface's (the words, the Buddhist year), in the machine's zone.
+pub use phai_surface::when::{When, DAYS, DAYS_SHORT, MONTHS, MONTHS_SHORT};
+
+/// The time at `secs` (since 1970, UTC) in the machine's time zone, the one chosen when
+/// installing ([`zone_offset`]; Thailand's when none can be read).
+pub fn when(secs: i64) -> When {
+    When::from_unix_in(secs, zone_offset(secs))
 }
 
 /// The most a window's content may be on a `w` x `h` screen: below the menu bar and its own
@@ -694,8 +693,7 @@ pub fn size_words(bytes: u64) -> String {
 
 /// A day in Thai with the Buddhist year: 5 ธ.ค. 2569.
 pub fn day_words(unix: i64) -> String {
-    let w = When::from_unix(unix);
-    format!("{} {} {}", w.day, MONTHS_SHORT[w.month], w.year_be)
+    when(unix).day_words()
 }
 
 /// The second line of a program on แผงควบคุม's programs page, as Windows' Installed apps has
@@ -722,14 +720,10 @@ pub fn program_line(kind: &str, version: &str, maker: &str, day: Option<i64>, si
 
 /// A screenshot's file name: ภาพหน้าจอ and the time, in the Thai year (Buddhist Era).
 pub fn shot_name(unix: i64) -> String {
-    let w = When::from_unix(unix);
-    format!("ภาพหน้าจอ {}-{:02}-{:02} {:02}.{:02}.{:02}.png", w.year_be, w.month + 1, w.day, w.hour, w.minute, unix.rem_euclid(60))
+    let w = when(unix);
+    format!("ภาพหน้าจอ {}-{:02}-{:02} {:02}.{:02}.{:02}.png", w.year_be(), w.month + 1, w.day, w.hour, w.minute, unix.rem_euclid(60))
 }
 
-pub const DAYS: [&str; 7] = ["อาทิตย์", "จันทร์", "อังคาร", "พุธ", "พฤหัสบดี", "ศุกร์", "เสาร์"];
-pub const DAYS_SHORT: [&str; 7] = ["อา.", "จ.", "อ.", "พ.", "พฤ.", "ศ.", "ส."];
-pub const MONTHS: [&str; 12] = ["มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน", "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม"];
-pub const MONTHS_SHORT: [&str; 12] = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
 
 /// The machine's offset from UTC at `unix`: /etc/localtime (TZif) read again at most once a
 /// minute of the clock, so a zone changed while running shows within a minute; +7 without one.
@@ -743,27 +737,6 @@ pub fn zone_offset(unix: i64) -> i32 {
         z.0 = minute;
     }
     z.1.as_deref().and_then(|b| phai_sys::tz::offset_at(b, unix)).unwrap_or(7 * 3600)
-}
-
-impl When {
-    /// From seconds since 1970 (UTC), in the machine's time zone (the one chosen when
-    /// installing; Thailand's when none can be read).
-    pub fn from_unix(secs: i64) -> When {
-        let t = secs + zone_offset(secs) as i64;
-        let days = t.div_euclid(86400);
-        let sod = t.rem_euclid(86400);
-        // civil from days (H. Hinnant's algorithm)
-        let z = days + 719_468;
-        let era = z.div_euclid(146_097);
-        let doe = z - era * 146_097;
-        let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-        let mp = (5 * doy + 2) / 153;
-        let d = doy - (153 * mp + 2) / 5 + 1;
-        let m = if mp < 10 { mp + 3 } else { mp - 9 };
-        let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
-        When { hour: (sod / 3600) as u32, minute: (sod / 60 % 60) as u32, weekday: (days + 4).rem_euclid(7) as usize, day: d as u32, month: (m - 1) as usize, year_be: y + 543 }
-    }
 }
 
 /// Icons as alpha masks, by name.
@@ -1260,7 +1233,7 @@ fn draw_login(c: &mut Canvas, look: &mut Look, w: i32, h: i32, l: &Login, when: 
     let time = format!("{:02}:{:02}", when.hour, when.minute);
     let tw = look.width(&time, 64.0, true) as i32;
     text(c, look, &time, 64.0, (w - tw) / 2, h / 2 - 150, TEXT, true);
-    let date = format!("วัน{} {} {} {}", DAYS[when.weekday], when.day, MONTHS[when.month], when.year_be);
+    let date = format!("วัน{} {} {} {}", DAYS[when.weekday], when.day, MONTHS[when.month], when.year_be());
     let dw = look.width(&date, 18.0, false) as i32;
     text(c, look, &date, 18.0, (w - dw) / 2, h / 2 - 115, DIM, false);
     let (card, field) = login_card(w, h);
@@ -2489,8 +2462,8 @@ fn draw_office(c: &mut Canvas, look: &mut Look, r: Rect, s: &ServerView, ctl: &[
                 icon(c, look, "disk-16", x + 4, b.y + 7, EMERALD);
                 let t = fit(look, name, 14.0, true, (w - 330) as f32);
                 text(c, look, &t, 14.0, x + 30, b.y + 21, TEXT, true);
-                let when = When::from_unix(*joined as i64);
-                let since = format!("เข้าร่วมเมื่อ {} {} {}", when.day, MONTHS[when.month], when.year_be);
+                let when = when(*joined as i64);
+                let since = format!("เข้าร่วมเมื่อ {} {} {}", when.day, MONTHS[when.month], when.year_be());
                 text(c, look, &since, 12.0, x + w - 300, b.y + 20, DIM, false);
                 let sure = s.confirm.as_deref() == Some(name.as_str());
                 push_button(c, look, *b, if sure { "ยืนยันเอาออก" } else { "เอาออก" }, sure, true);
@@ -4374,10 +4347,10 @@ mod tests {
     #[test]
     fn thai_time() {
         // 2026-12-02 12:00 UTC = 19:00 in Thailand, a Wednesday, 2569 BE
-        let w = When::from_unix(1_796_212_800);
-        assert_eq!((w.hour, w.minute, w.day, w.month, w.year_be, DAYS[w.weekday]), (19, 0, 2, 11, 2569, "พุธ"));
-        let w = When::from_unix(0);
-        assert_eq!((w.hour, w.day, w.month, w.year_be, DAYS[w.weekday]), (7, 1, 0, 2513, "พฤหัสบดี"));
+        let w = when(1_796_212_800);
+        assert_eq!((w.hour, w.minute, w.day, w.month, w.year_be(), DAYS[w.weekday]), (19, 0, 2, 11, 2569, "พุธ"));
+        let w = when(0);
+        assert_eq!((w.hour, w.day, w.month, w.year_be(), DAYS[w.weekday]), (7, 1, 0, 2513, "พฤหัสบดี"));
     }
 
     #[test]

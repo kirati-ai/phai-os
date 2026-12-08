@@ -20,7 +20,7 @@ fn main() {
 mod desk {
     use phai_display::account::{self, Account};
     use phai_display::canvas::{Canvas, Rect};
-    use phai_display::shell::{self, Ctl, Look, Part, Scene, Set, Settings, Setup, Sudo, SudoCtl, When, WinView, BOTTOM, menubar_h, SETTINGS_H, SETTINGS_W, SETUP_H, SETUP_W, SHOWCASE_H, SHOWCASE_W, SUDO_H, SUDO_W, title_h};
+    use phai_display::shell::{self, Ctl, Look, Part, Scene, Set, Settings, Setup, Sudo, SudoCtl, WinView, BOTTOM, menubar_h, SETTINGS_H, SETTINGS_W, SETUP_H, SETUP_W, SHOWCASE_H, SHOWCASE_W, SUDO_H, SUDO_W, title_h};
     use phai_input::evdev::{self, Device, Kind, ABS_X, ABS_Y, EV_ABS, EV_KEY, EV_REL, EV_SYN, REL_WHEEL, REL_X, REL_Y};
     use phai_input::{Keyboard, Press};
     use phai_wayland::server::{Ask, Client, Screen as WlScreen};
@@ -1965,7 +1965,7 @@ mod desk {
                 (dev != "lo").then_some((dev, addr))
             }).collect();
             let net = addrs.first().map(|(d, a)| format!("{d} · {}", a.split('/').next().unwrap_or(a))).unwrap_or_else(|| "ไม่ได้ต่อเครือข่าย".into());
-            let when = shell::When::from_unix(now_unix());
+            let when = shell::when(now_unix());
             let mut lines = vec![];
             match page {
                 2 => {
@@ -2010,7 +2010,7 @@ mod desk {
                     lines.push("เพิ่มคน เปลี่ยนรหัสผ่าน ต้องใส่รหัสของเจ้าของเครื่องก่อน".into());
                 }
                 6 => {
-                    lines.push(format!("วัน{} {} {} {}  {:02}:{:02}", shell::DAYS[when.weekday], when.day, shell::MONTHS[when.month], when.year_be, when.hour, when.minute));
+                    lines.push(format!("วัน{} {} {} {}  {:02}:{:02}", shell::DAYS[when.weekday], when.day, shell::MONTHS[when.month], when.year_be(), when.hour, when.minute));
                     lines.push("เวลาประเทศไทย (UTC+7) ปีพุทธศักราช".into());
                 }
                 7 => {
@@ -4276,7 +4276,7 @@ mod desk {
                 programs_open: self.menu.is_some(),
                 thai: self.kb.group == 1,
                 caps: self.kb.caps,
-                clock: phai_display::topbar::clock(&When::from_unix(now_unix())),
+                clock: phai_display::topbar::clock(&shell::when(now_unix())),
                 volume: self.volume,
                 battery: self.battery,
                 drives: self.drives.len(),
@@ -5384,7 +5384,7 @@ mod desk {
                     }
                 }
             }
-            let when = When::from_unix(now_unix());
+            let when = shell::when(now_unix());
             if when.minute != self.minute {
                 self.minute = when.minute;
                 self.full = true;
@@ -5521,7 +5521,7 @@ mod desk {
                 person: self.person.as_ref().map(|a| a.full_name.as_str()).unwrap_or(""),
                 thai: kb.group == 1,
                 caps: kb.caps,
-                when: When::from_unix(now_unix()),
+                when: shell::when(now_unix()),
                 pointer: (px, py),
                 hover,
                 toast: toast.as_ref().map(|t| t.0.as_str()),

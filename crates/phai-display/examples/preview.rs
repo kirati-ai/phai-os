@@ -4,7 +4,7 @@
 //!   cargo run -p phai-display --example preview -- OUT.png [W H] [menu]
 
 use phai_display::canvas::{Canvas, Rect};
-use phai_display::shell::{draw, Part, Scene, When, WinView};
+use phai_display::shell::{draw, when, Part, Scene, WinView};
 
 fn main() {
     let a: Vec<String> = std::env::args().collect();
@@ -61,7 +61,7 @@ fn main() {
         person: "ไผ่ทดสอบ",
         thai: true,
         caps: false,
-        when: When::from_unix(secs),
+        when: when(secs),
         pointer: (900, 300),
         hover: Some((1, Part::Close)),
         volume: Some((40, false)),

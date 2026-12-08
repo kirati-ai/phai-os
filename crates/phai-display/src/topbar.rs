@@ -9,7 +9,7 @@
 //! out what is clicked.
 
 use crate::canvas::Rect;
-use crate::shell::{self, Owner, When, DAYS_SHORT, MONTHS_SHORT};
+use crate::shell::{self, Owner, When};
 use crate::topbar_ui::FORM;
 use phai_surface::menu::{self, Bar, BarTab};
 use phai_surface::Live;
@@ -41,7 +41,7 @@ pub struct Status {
 
 /// The clock's words: `อา. 6 ธ.ค.  14:05`.
 pub fn clock(w: &When) -> String {
-    format!("{} {} {}  {:02}:{:02}", DAYS_SHORT[w.weekday], w.day, MONTHS_SHORT[w.month], w.hour, w.minute)
+    w.clock()
 }
 
 /// The open windows as tabs: the program's Thai name and icon when Phai knows it (ไฟล์, not
