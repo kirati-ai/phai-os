@@ -260,6 +260,26 @@ fn alpha(img: &phai_icon::draw::Image) -> Vec<u8> {
     img.rgba.chunks_exact(4).map(|p| p[3]).collect()
 }
 
+/// The icon [`icons_at`] keeps as `key` ("home" 24 px, "home-16", "mark" 32 px, "mark-40"...), drawn
+/// on its own at `scale`, the same mask: a window that has not drawn every icon at its start
+/// (phai-app's look, which took 1.5 s for them) draws each the first time it is asked for. None for
+/// a name that is no icon, or a size past 512.
+pub fn icon_keyed(key: &str, scale: f32) -> Option<(Vec<u8>, usize, usize)> {
+    let known = |n: &str| n == "mark" || ICONS.iter().any(|(i, _)| *i == n);
+    let (name, px) = if known(key) {
+        (key, if key == "mark" { 32 } else { 24 })
+    } else {
+        let (name, size) = key.rsplit_once('-')?;
+        let px: usize = size.parse().ok().filter(|p| (1..=512).contains(p))?;
+        if !known(name) {
+            return None;
+        }
+        (name, px)
+    };
+    let p = ((px as f32 * scale).round() as usize).clamp(1, 2048);
+    icon_mask(name, p)
+}
+
 /// One of Phai's icons (or "mark") as a mask of `px` pixels, drawn when first wanted.
 pub fn icon_mask(name: &str, px: usize) -> Option<(Vec<u8>, usize, usize)> {
     if name == "mark" {
@@ -368,6 +388,26 @@ pub fn look_scaled(w: usize, h: usize, scale: f32) -> Look {
 
 #[cfg(test)]
 mod file_icon_tests {
+    /// An icon drawn on its own when first asked for is the very mask the whole set has under its
+    /// name (phai-app's windows no longer draw every icon at their start); a name that is no icon,
+    /// or an odd size, is none.
+    #[test]
+    fn an_icon_drawn_when_first_wanted_is_the_one_of_the_set() {
+        for scale in [1.0, 1.5] {
+            let all = super::icons_at(scale);
+            let mut keys: Vec<&String> = all.keys().collect();
+            keys.sort();
+            assert!(keys.len() > 40);
+            for k in keys.iter().step_by(5).chain(keys.iter().filter(|k| k.starts_with("mark"))) {
+                assert_eq!(super::icon_keyed(k, scale).as_ref(), all.get(*k), "{k} at {scale}");
+            }
+        }
+        for odd in ["", "-", "nothing", "nothing-16", "home-", "home-x", "home-0", "home-99999", "home--16", "-16"] {
+            assert!(super::icon_keyed(odd, 1.0).is_none(), "{odd:?}");
+        }
+        assert_eq!(super::icon_keyed("home-20", 2.0).map(|m| (m.1, m.2)), Some((40, 40)), "a size the set has not");
+    }
+
     /// A Windows program's own icon in the menu: its picture, scaled, with the "แอป Windows"
     /// badge in the lower right corner and nowhere else.
     #[test]

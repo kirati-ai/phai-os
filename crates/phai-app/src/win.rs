@@ -1301,6 +1301,12 @@ fn draw_window_buttons_in(c: &mut dyn Painter, w: i32, ptr: (i32, i32), maximize
     }
 }
 
+/// How the window is first shown: SW_SHOWMAXIMIZED (3) for a form that opens maximized, else
+/// SW_SHOWNORMAL (1).
+fn show_command(maximized: bool) -> i32 {
+    if maximized { 3 } else { 1 }
+}
+
 /// A frameless window's edge: a line one pixel wide round it, so it stands apart from the windows
 /// behind (the owner, 2026-12-04: "ขีดเส้นขอบของโปรแกรมหน่อย"); none when maximized or full screen.
 pub fn draw_edge(c: &mut Canvas, t: &Theme) {
@@ -1366,11 +1372,12 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
         // SWP_NOMOVE | SWP_NOZORDER, and the frame worked out again (WM_NCCALCSIZE)
         SetWindowPos(hwnd, 0, 0, 0, r.right - r.left, r.bottom - r.top, 0x0020 | 0x0002 | 0x0004);
     }
-    unsafe { ShowWindow(hwnd, 1) };
+    // SW_SHOWMAXIMIZED when the form says so (the size set above is the one it is restored to), else SW_SHOWNORMAL
+    unsafe { ShowWindow(hwnd, show_command(prog.maximized())) };
     WOKEN.store(hwnd, std::sync::atomic::Ordering::Relaxed);
     prog.opened(hwnd);
     let mut canvas = Canvas::new(pw as usize, ph as usize);
-    let mut look = phai_display::look(pw as usize, ph as usize);
+    let mut look = crate::new_look();
     // only what changed is drawn again and put on the window (buffer.rs)
     let mut buffer = Buffer::new();
     // the pointer in device pixels too (the window's own buttons are measured so)
@@ -1401,7 +1408,8 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
                         (pw, ph) = (cw, ch);
                         (w, h) = ((cw as f32 / sc).round() as i32, (ch as f32 / sc).round() as i32);
                         canvas = Canvas::new(pw as usize, ph as usize);
-                        look = phai_display::look(pw as usize, ph as usize);
+                        // the look kept: its fonts and caches stay (crate::new_look)
+                        crate::resized(&mut look);
                     }
                     dirty = true;
                 }
@@ -1744,6 +1752,7 @@ mod tests {
         assert_eq!((min.x, max.x, close.x, close.right()), (962, 1008, 1054, 1100));
         assert_eq!(frame_hit(close.x + 20, 15, 1100, 720, false, &drag), 1, "its buttons are phai-app's");
         assert_eq!(frame_hit(2, 2, 1100, 720, true, &drag), 1, "maximized: no edges to resize");
+        assert_eq!((show_command(true), show_command(false)), (3, 1), "a form that opens maximized is shown so");
     }
 
     #[test]

@@ -269,6 +269,13 @@ pub trait Program {
     fn frameless(&self) -> bool {
         false
     }
+    /// Whether the window opens maximized: the form's `maximized` (Phai Studio writes `MAXIMIZED`
+    /// beside the form when it is set, and the program gives it here: `fn maximized(&self) -> bool
+    /// { MAXIMIZED }`). Restored, the window is the form's own size. On Windows SW_SHOWMAXIMIZED;
+    /// on Phai Desktop xdg_toplevel's set_maximized, which the desktop may grant or not.
+    fn maximized(&self) -> bool {
+        false
+    }
     /// Where a frameless window is moved from (the empty part of its top row): dragged there it
     /// moves, double-clicked it is maximized, as by a title bar.
     fn drag_rects(&self, _area: Rect) -> Vec<Rect> {
@@ -1130,7 +1137,7 @@ thread_local! {
 /// `f` with a painter of a window `w` x `h` that is not shown (kept between calls of the same size).
 fn offscreen(w: i32, h: i32, f: &mut dyn FnMut(&mut dyn Painter)) {
     let kept = OFFSCREEN.with(|o| o.borrow_mut().take()).filter(|k| k.0 == (w, h));
-    let (_, mut c, mut look) = kept.unwrap_or_else(|| ((w, h), Canvas::new(w.max(1) as usize, h.max(1) as usize), phai_display::look(w.max(1) as usize, h.max(1) as usize)));
+    let (_, mut c, mut look) = kept.unwrap_or_else(|| ((w, h), Canvas::new(w.max(1) as usize, h.max(1) as usize), new_look()));
     {
         let mut s = Surface { c: &mut c, look: &mut look };
         f(&mut s);
@@ -1207,6 +1214,38 @@ thread_local! {
 /// Phai Desktop; the pictures: Frost).
 pub fn set_ground(g: Ground) {
     GROUND.with(|c| c.set(g));
+}
+
+/// What a window draws with, at the start: the fonts; each icon drawn the first time the form asks
+/// for it ([`phai_display::icon_keyed`]) and the bamboo only when the window's ground is the frost
+/// ([`frost_for`]). Made once per window and kept when the window changes size ([`resized`]): a
+/// whole [`phai_display::look`] at 2560 x 1400 took 2.5 s (1.3 the blurred bamboo, 1.2 every icon
+/// at every size), so maximizing froze the window on its old frame (the owner, 2026-12-09: "ตอนขยาย
+/// form เต็มจอ มันนิ่งไปสักพักนึง"), and opening it waited as long.
+pub fn new_look() -> Look {
+    phai_display::look_with(1.0, Vec::new(), Vec::new())
+}
+
+/// The window has changed size: its look is kept (the fonts, the icons, the lines already shaped,
+/// the glyphs, the installed faces); only the bamboo of the old size is let go, made again at the
+/// new size by [`frost_for`] if the ground wants it.
+pub fn resized(look: &mut Look) {
+    if !look.frosted.is_empty() || !look.wallpaper.is_empty() {
+        look.wallpaper = std::sync::Arc::new(Vec::new());
+        look.frosted = std::sync::Arc::new(Vec::new());
+    }
+}
+
+/// The frosted bamboo the ground of a window in theme `t` needs, made for `c`'s size when it is
+/// not there yet; nothing when the ground is not the frost (a theme that is not glass, a window on
+/// Windows), so a window never makes a bamboo it does not draw.
+pub fn frost_for(c: &Canvas, look: &mut Look, t: &Theme) {
+    let frost = t.glass && GROUND.with(|g| g.get()) == Ground::Frost;
+    if frost && look.frosted.len() != c.px.len() && !c.px.is_empty() {
+        let (wallpaper, frosted) = phai_display::wallpaper(c.w, c.h);
+        look.wallpaper = std::sync::Arc::new(wallpaper);
+        look.frosted = std::sync::Arc::new(frosted);
+    }
 }
 
 /// How dark the frost is under a window in front, as phai-display draws a window's frame.
@@ -1291,6 +1330,7 @@ pub fn set_scale(s: f32) {
 /// The program's window drawn into `c` (device pixels) at `scale`: the form laid out in its own
 /// units (`c` / `scale`) and drawn sharp through phai-surface's [`Scaled`].
 pub fn render_at(c: &mut Canvas, look: &mut Look, prog: &mut dyn Program, springs: Option<&Springs>, scale: f32) {
+    frost_for(c, look, &prog.live().theme);
     ground_in(c, look, &prog.live().theme);
     let size = (c.w as i32, c.h as i32);
     buffer::scene(&mut Surface { c, look }, size, prog, springs, scale);
@@ -1392,6 +1432,9 @@ mod run_unix {
         wl.call(xdg, "get_toplevel", vec![Arg::NewId(top)], &[])?;
         wl.call(top, "set_title", vec![Arg::String(Some(title.into()))], &[])?;
         wl.call(top, "set_app_id", vec![Arg::String(Some(app_id.into()))], &[])?;
+        if prog.maximized() {
+            wl.call(top, "set_maximized", vec![], &[])?;
+        }
         // Phai Desktop draws the window's frame: its title and its three buttons (minimize,
         // maximize, close) as every window has them (the owner, 2026-12-06: "ทุกหน้าต่าง จะต้องมี
         // max/min/close"); a frameless program draws its own top row
@@ -1409,7 +1452,7 @@ mod run_unix {
         let mut configured = false;
         let mut bufs: Option<Buffers> = None;
         let mut canvas = Canvas::new(w as usize, h as usize);
-        let mut look = phai_display::look(w as usize, h as usize);
+        let mut look = new_look();
         // only what changed is drawn again (buffer.rs); each of the two buffers the compositor
         // takes in turn keeps what it has not been given since it was last written (its age)
         let mut buffer = Buffer::new();
@@ -1445,7 +1488,7 @@ mod run_unix {
                         if cw > 0 && ch > 0 && (cw, ch) != (w, h) {
                             (w, h) = (cw, ch);
                             canvas = Canvas::new(px(w, dev) as usize, px(h, dev) as usize);
-                            look = phai_display::look(px(w, dev) as usize, px(h, dev) as usize);
+                            resized(&mut look);
                             bufs = None;
                         }
                         set_scale(fit * dev);
@@ -1467,7 +1510,7 @@ mod run_unix {
                                     wl.call(surface, "set_buffer_scale", vec![Arg::Int(dev as i32)], &[])?;
                                 }
                                 canvas = Canvas::new(px(w, dev) as usize, px(h, dev) as usize);
-                                look = phai_display::look(px(w, dev) as usize, px(h, dev) as usize);
+                                resized(&mut look);
                                 bufs = None;
                                 set_scale(fit * dev);
                                 dirty = true;
@@ -1784,6 +1827,61 @@ pub fn picture(prog: &mut dyn Program, springs: Option<&Springs>) -> Canvas {
 mod tests {
     use super::*;
     use phai_surface::{Kind, LEFT, TOP};
+
+    /// Maximizing a window (the owner, 2026-12-09: it froze on its old frame): the look is kept
+    /// through a new size, with its fonts and every line already shaped, and the frosted bamboo is
+    /// made only for a ground that draws it, once per size.
+    #[test]
+    fn a_new_size_keeps_the_look_and_makes_the_bamboo_only_when_it_is_drawn() {
+        let mut look = new_look();
+        assert!(look.frosted.is_empty() && look.wallpaper.is_empty(), "no bamboo at the start");
+        assert!(look.icons.is_empty() && look.regular.len() == 3 && look.bold.len() == 3, "no icon drawn yet");
+        let mut c = Canvas::new(40, 40);
+        Surface { c: &mut c, look: &mut look }.icon("home-16", 2, 2, (0, 0, 0));
+        assert!(look.icons.contains_key("home-16") && c.px.iter().any(|&p| p != c.px[0]), "an icon drawn when first wanted");
+        look.layouts.insert(("ไผ่".to_string(), 12, false), (Vec::new(), 1.0));
+        let c = Canvas::new(300, 200);
+        set_ground(Ground::Solid);
+        frost_for(&c, &mut look, &Theme::PHAI);
+        assert!(look.frosted.is_empty(), "a solid ground (Windows): no bamboo made");
+        set_ground(Ground::Frost);
+        frost_for(&c, &mut look, &Theme::LIGHT);
+        assert!(look.frosted.is_empty(), "a theme that is not glass draws no bamboo");
+        frost_for(&c, &mut look, &Theme::PHAI);
+        assert_eq!((look.frosted.len(), look.wallpaper.len()), (300 * 200, 300 * 200));
+        let made = std::sync::Arc::as_ptr(&look.frosted);
+        frost_for(&c, &mut look, &Theme::PHAI);
+        assert_eq!(std::sync::Arc::as_ptr(&look.frosted), made, "the same size: not made again");
+        // maximized
+        let c = Canvas::new(500, 320);
+        resized(&mut look);
+        assert!(look.frosted.is_empty(), "the old size's bamboo let go");
+        assert!(look.layouts.contains_key(&("ไผ่".to_string(), 12, false)), "the shaped lines kept");
+        assert!(look.icons.contains_key("home-16") && look.regular.len() == 3);
+        frost_for(&c, &mut look, &Theme::PHAI);
+        assert_eq!(look.frosted.len(), 500 * 320);
+        // drawn: the bamboo shows on the window's ground at the new size
+        struct Plain(Live);
+        static FORM: Form<'static> = Form { name: "T", title: "", size: [500, 320], controls: &[] };
+        impl Program for Plain {
+            fn form(&self) -> &Form<'static> { &FORM }
+            fn live(&self) -> &Live { &self.0 }
+            fn live_mut(&mut self) -> &mut Live { &mut self.0 }
+            fn clicked(&mut self, _c: &Control<'static>) {}
+        }
+        let mut prog = Plain(Live { theme: Theme::PHAI, ..Live::default() });
+        let mut c = c;
+        render_at(&mut c, &mut look, &mut prog, None, 1.0);
+        assert!(c.px.iter().any(|&p| p != c.px[0]), "the frost is drawn");
+        // what if: a window of no size, resized many times in a row
+        let empty = Canvas::new(0, 0);
+        frost_for(&empty, &mut look, &Theme::PHAI);
+        for _ in 0..1000 {
+            resized(&mut look);
+        }
+        assert!(look.frosted.is_empty() && look.layouts.len() == 1);
+        set_ground(Ground::Solid);
+    }
 
 
     /// A settings window of pages and parts (Word's Font window): a part changed tells the program

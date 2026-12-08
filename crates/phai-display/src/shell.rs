@@ -2342,6 +2342,12 @@ impl phai_surface::Painter for Surface<'_> {
         self.look.stand_in_for(face, false, false).map(str::to_string)
     }
     fn icon(&mut self, name: &str, x: i32, y: i32, color: (u8, u8, u8)) {
+        // a look made without every icon (phai-app's) draws each the first time, then keeps it
+        if !self.look.icons.contains_key(name) {
+            if let Some(m) = crate::icon_keyed(name, self.look.scale) {
+                self.look.icons.insert(name.to_string(), m);
+            }
+        }
         icon(self.c, self.look, name, x, y, color);
     }
     /// A program's own colour icon with its soft shadow (Phai's "help" has its colour icon as

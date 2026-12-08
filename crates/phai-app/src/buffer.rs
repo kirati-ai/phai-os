@@ -423,6 +423,7 @@ impl Buffer {
     /// window's buttons and edge, in device pixels), drawing again only what changed since the last
     /// frame it drew into this canvas; tells what it drew.
     pub fn render(&mut self, c: &mut Canvas, look: &mut Look, prog: &mut dyn Program, springs: Option<&Springs>, scale: f32, extra: &mut dyn FnMut(&mut dyn Painter)) -> Damage {
+        crate::frost_for(c, look, &prog.live().theme);
         let key = Buffer::key(c, look, &prog.live().theme, scale);
         let size = (c.w as i32, c.h as i32);
         let mut tiles = Tiles::new(c.w, c.h);
