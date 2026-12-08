@@ -3800,6 +3800,11 @@ mod desk {
                 phai_display::programs_ui::FORM.hover_keys(r, l, self.ptr.0 as i32, self.ptr.1 as i32)
             } else {
                 match self.hit(self.ptr.0 as i32, self.ptr.1 as i32) {
+                    // the top bar's titles and tabs light as the form lights them
+                    Hit::Start | Hit::Lang | Hit::Sound | Hit::Drive | Hit::Tab(_) | Hit::Bar => {
+                        let area = shell::to_surface(phai_display::topbar::area(self.w()));
+                        phai_display::topbar_ui::FORM.hover_keys(area, &self.bar(), self.ptr.0 as i32, self.ptr.1 as i32)
+                    }
                     Hit::DockApp(i) => vec![format!("dock{i}")],
                     Hit::DockWin(k) => vec![format!("dockw{k}")],
                     Hit::DeskIcon(i) => vec![format!("desk{i}")],
@@ -4248,6 +4253,40 @@ mod desk {
             self.live && !self.trying
         }
 
+        /// The top bar's form state as it stands (topbar.phf): what a click or the pointer meets
+        /// there. The tabs' words do not move anything, so they are left out.
+        fn bar(&self) -> phai_surface::Live {
+            let tabs = (0..self.listed().len()).map(|k| phai_surface::menu::BarTab { name: format!("tab{k}"), ..Default::default() }).collect();
+            phai_display::topbar::live(&phai_display::topbar::Status {
+                tabs,
+                installing: self.bare(),
+                programs_open: self.menu.is_some(),
+                thai: self.kb.group == 1,
+                caps: self.kb.caps,
+                clock: phai_display::topbar::clock(&When::from_unix(now_unix())),
+                volume: self.volume,
+                battery: self.battery,
+                drives: self.drives.len(),
+            })
+        }
+
+        /// What on the top bar is at (x, y), if the bar is there.
+        fn bar_hit(&self, x: i32, y: i32) -> Option<Hit> {
+            if y < 0 || y >= menubar_h() {
+                return None;
+            }
+            let hit = phai_display::topbar::hit(&self.bar(), self.w(), x, y);
+            Some(match hit.as_ref().map(|(n, _)| n.as_str()) {
+                Some("start") => Hit::Start,
+                Some("lang") => Hit::Lang,
+                // the battery and the sound both open การตั้งค่าด่วน; the wheel over either changes the volume
+                Some("sound" | "battery") => Hit::Sound,
+                Some("drive") => Hit::Drive,
+                Some(n) => phai_display::topbar::tab_of(n).map_or(Hit::Bar, Hit::Tab),
+                None => Hit::Bar,
+            })
+        }
+
         /// Trying Phai from the CD: the installer goes, the desktop comes (ลองใช้ก่อน, or the
         /// installer closed).
         fn start_trying(&mut self) {
@@ -4266,7 +4305,7 @@ mod desk {
         fn hit(&self, x: i32, y: i32) -> Hit {
             // installing from the CD: only the windows (the installer) and the language button
             if self.bare() {
-                if shell::menubar(self.w()).lang.contains(x, y) {
+                if let Some(Hit::Lang) = self.bar_hit(x, y) {
                     return Hit::Lang;
                 }
                 for &i in self.shown().iter().rev() {
@@ -4297,24 +4336,8 @@ mod desk {
                     return Hit::Notice(2);
                 }
             }
-            let mb = shell::menubar(self.w());
-            if mb.bar.contains(x, y) {
-                if mb.start.contains(x, y) {
-                    return Hit::Start;
-                }
-                if mb.lang.contains(x, y) {
-                    return Hit::Lang;
-                }
-                if (mb.sound.contains(x, y) && self.volume.is_some()) || (mb.battery.contains(x, y) && self.battery.is_some()) {
-                    return Hit::Sound;
-                }
-                if mb.drive.contains(x, y) && !self.drives.is_empty() {
-                    return Hit::Drive;
-                }
-                if let Some(k) = shell::tabs(self.w(), self.listed().len()).iter().position(|r| r.contains(x, y)) {
-                    return Hit::Tab(k);
-                }
-                return Hit::Bar;
+            if let Some(h) = self.bar_hit(x, y) {
+                return h;
             }
             let owners: Vec<shell::Owner> = self.listed().into_iter().map(|i| self.owner_of(i)).collect();
             let d = shell::dock(self.w(), self.h(), shell::dock_apps(), shell::extras(&owners).len());
@@ -4808,7 +4831,7 @@ mod desk {
                     self.phai_open = false;
                     self.full = true;
                     // the bamboo itself toggles it: the press goes on to close it, not open it again
-                    if shell::menubar(sw).start.contains(x, y) {
+                    if phai_display::topbar::place(sw, "start").is_some_and(|r| r.contains(x, y)) {
                         return;
                     }
                 }

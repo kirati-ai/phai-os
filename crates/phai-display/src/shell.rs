@@ -48,14 +48,6 @@ pub fn title_h() -> i32 {
     tx(28)
 }
 
-/// The menu bar's words' baseline and its 16-pixel icons' top.
-fn mb_base() -> i32 {
-    menubar_h() * 2 / 3
-}
-
-fn mb_icon_y() -> i32 {
-    (menubar_h() - 16) / 2
-}
 pub const FRAME_R: f32 = 10.0;
 pub const DOCK_H: i32 = 58;
 pub const DOCK_GAP: i32 = 8;
@@ -531,25 +523,6 @@ pub fn part(content: Rect, x: i32, y: i32) -> Option<Part> {
     }
 }
 
-/// The menu bar's places.
-pub struct MenuBar {
-    pub bar: Rect,
-    pub start: Rect,
-    pub lang: Rect,
-    /// The sound: a click mutes, the wheel over it changes the volume.
-    pub sound: Rect,
-    pub battery: Rect,
-    /// Take the plugged-in drives off safely.
-    pub drive: Rect,
-}
-
-pub fn menubar(w: i32) -> MenuBar {
-    // every place grown with the text size (tx), from the right: the clock, the language, the sound,
-    // the battery, the drives
-    let h = menubar_h();
-    MenuBar { bar: Rect::new(0, 0, w, h), start: Rect::new(6, 2, tx(58), h - 4), lang: Rect::new(w - tx(196), 4, tx(40), h - 8), sound: Rect::new(w - tx(262), 4, tx(60), h - 8), battery: Rect::new(w - tx(362), 4, tx(96), h - 8), drive: Rect::new(w - tx(394), 4, tx(28), h - 8) }
-}
-
 /// The dock's places: the programs, then the open windows.
 pub struct Dock {
     pub dock: Rect,
@@ -1022,27 +995,6 @@ fn draw_extras(c: &mut Canvas, extras: &[(&[u32], usize, usize, i32, i32, bool, 
         c.picture_into(epx, ew, Rect::new(0, 0, ew as i32, eh as i32), r, 0.0);
     }
 }
-
-/// The open windows as tabs on the menu bar, in the order they were opened (the owner,
-/// 2026-12-05: "โปรแกรมก้ไปซ้อนๆ กันที่ taskbar ด้านบน ให้คลิกเลือกได้"): between ไผ่ and the
-/// drive's button, each as wide as the room allows between 72 and 136 pixels. What does not fit
-/// has no tab (its window is still in the dock).
-pub fn tabs(w: i32, n: usize) -> Vec<Rect> {
-    let mb = menubar(w);
-    let (left, right) = (mb.start.right() + 10, mb.drive.x - 12);
-    let gap = 4;
-    let room = right - left;
-    if n == 0 || room < TAB_MIN {
-        return vec![];
-    }
-    let fit = ((room + gap) / (TAB_MIN + gap)) as usize;
-    let n = n.min(fit);
-    let tw = ((room + gap) / n as i32 - gap).clamp(TAB_MIN, TAB_MAX);
-    (0..n as i32).map(|k| Rect::new(left + k * (tw + gap), 3, tw, menubar_h() - 6)).collect()
-}
-
-const TAB_MIN: i32 = 72;
-const TAB_MAX: i32 = 136;
 
 pub struct Scene<'a> {
     /// The pointer's picture (Phai's cursor set, or a program's own); None: the drawn arrow.
@@ -1841,21 +1793,25 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
     }
     // windows on their way out, over the others
     draw_ghosts(c, &s.ghosts);
-    // the menu bar
-    let mb = menubar(w);
-    c.glass(Rect::new(-20, -20, w + 40, menubar_h() + 20), 0.0, &look.frosted, 0.5, 0.0);
-    c.fill(Rect::new(0, menubar_h() - 1, w, 1), EDGE);
-    if s.programs.is_some() {
-        c.round(mb.start, 6.0, |_, _, _| rgba(52, 211, 153, 60));
+    // the menu bar: the form topbar.phf (ไผ่, the windows as tabs, the drives, the battery, the
+    // sound, the language, the clock), drawn by phai-surface on frosted glass
+    let bar = crate::topbar::live(&crate::topbar::Status {
+        tabs: crate::topbar::tabs(&s.tasks),
+        installing: s.live,
+        programs_open: s.programs.is_some(),
+        thai: s.thai,
+        caps: s.caps,
+        clock: crate::topbar::clock(&s.when),
+        volume: s.volume,
+        battery: s.battery,
+        drives: s.drives,
+    });
+    {
+        let springs = SWELL.with(|m| phai_surface::Springs { all: m.borrow().iter().map(|(k, v)| (k.clone(), phai_surface::Spring { pos: *v, vel: 0.0, target: *v })).collect() });
+        phai_surface::draw(&mut Surface { c, look }, &crate::topbar_ui::FORM, to_surface(crate::topbar::area(w)), &bar, Some(&springs));
     }
-    icon(c, look, "mark-18", mb.start.x + 6, (menubar_h() - 18) / 2, EMERALD);
-    text(c, look, "ไผ่", 13.0, mb.start.x + 28, mb_base(), TEXT, false);
     if s.live {
         // the menu bar while installing: the mark, the clock and the language, nothing to open
-        lang_mark(c, look, mb.lang.x + (mb.lang.w - 16) / 2, mb_icon_y(), s.thai, s.caps);
-        let clock = format!("{} {} {}  {:02}:{:02}", DAYS_SHORT[s.when.weekday], s.when.day, MONTHS_SHORT[s.when.month], s.when.hour, s.when.minute);
-        let cw = look.width(&clock, 13.0, false) as i32;
-        text(c, look, &clock, 13.0, w - cw - 14, mb_base(), TEXT, false);
         if let Some(t) = s.toast {
             let tw = look.width(t, 13.5, false) as i32;
             let p = Rect::new((w - tw) / 2 - 18, menubar_h() + 14, tw + 36, 30);
@@ -1864,74 +1820,6 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
         draw_cursor(c, s.cursor, s.pointer.0, s.pointer.1);
         return;
     }
-    // the open windows as tabs, a click brings one forward; regular weight (the owner,
-    // 2026-12-05: "font ก้ไม่ต้องเอา bold ด้วย")
-    for (r, t) in tabs(w, s.tasks.len()).into_iter().zip(&s.tasks) {
-        let (name, icon_name) = match &t.owner {
-            Owner::App(j) => (apps()[*j].th, Some(apps()[*j].icon)),
-            Owner::Other(_) => (t.title, None),
-        };
-        if t.active && !t.minimized {
-            c.round(r, 6.0, |_, _, d| if d > -1.2 { rgba(150, 255, 200, 70) } else { rgba(52, 211, 153, 60) });
-        } else {
-            c.round(r, 6.0, |_, _, _| rgba(255, 255, 255, 12));
-        }
-        let mut tx = r.x + 8;
-        if let Some(i) = icon_name {
-            if app_icon(c, look, i, 16, r.x + 6, r.y + (r.h - 16) / 2, false) {
-                tx = r.x + 27;
-            }
-        }
-        let col = if t.minimized { (150, 160, 155) } else { TEXT };
-        let a = fit(look, name, 12.0, false, (r.right() - 8 - tx) as f32);
-        text(c, look, &a, 12.0, tx, mb_base(), col, false);
-    }
-    // the language indicator (blueprint 2.7): ก or A drawn as lines in its icon, not a font
-    lang_mark(c, look, mb.lang.x + (mb.lang.w - 16) / 2, mb_icon_y(), s.thai, s.caps);
-    if s.drives > 0 {
-        c.round(mb.drive, 6.0, |_, _, d| if d > -1.2 { rgba(150, 255, 200, 70) } else { rgba(52, 211, 153, 26) });
-        icon(c, look, "disk-16", mb.drive.x + 6, mb_icon_y(), EMERALD);
-    }
-    if let Some(b) = s.battery {
-        let r = mb.battery;
-        // the 16 px battery, its level filled inside: emerald, amber at 20 % or below
-        let t = if b.charging { format!("{}% ชาร์จ", b.percent) } else { format!("{}%", b.percent) };
-        // the icon and the words set from the battery's right end, so a larger text grows leftwards
-        let x = r.right() - 20 - look.width(&t, 12.0, false) as i32 - 4;
-        let low = b.percent <= 20 && !b.plugged;
-        if b.charging {
-            icon(c, look, "battery-charge-16", x, mb_icon_y(), TEXT);
-        } else if low {
-            icon(c, look, "battery-low-16", x, mb_icon_y(), (251, 191, 36));
-        } else {
-            icon(c, look, "battery-16", x, mb_icon_y(), TEXT);
-            let fill = ((b.percent as i32 * 8) + 50) / 100;
-            if fill > 0 {
-                c.fill(Rect::new(x + 3, mb_icon_y() + 6, fill, 4), rgba(52, 211, 153, 255));
-            }
-        }
-        text(c, look, &t, 12.0, x + 20, mb_base(), TEXT, false);
-    }
-    if let Some((v, muted)) = s.volume {
-        let r = mb.sound;
-        let col = if muted { (150, 160, 155) } else { TEXT };
-        let speaker = if muted {
-            "mute-16"
-        } else {
-            match v {
-                0 => "sound-0-16",
-                1..=33 => "sound-1-16",
-                34..=66 => "sound-16",
-                _ => "sound-3-16",
-            }
-        };
-        icon(c, look, speaker, r.x + 4, mb_icon_y(), col);
-        let t = if muted { "ปิด".to_string() } else { format!("{v}%") };
-        text(c, look, &t, 12.0, r.x + 24, mb_base(), col, false);
-    }
-    let clock = format!("{} {} {}  {:02}:{:02}", DAYS_SHORT[s.when.weekday], s.when.day, MONTHS_SHORT[s.when.month], s.when.hour, s.when.minute);
-    let cw = look.width(&clock, 13.0, false) as i32;
-    text(c, look, &clock, 13.0, w - cw - 14, mb_base(), TEXT, false);
     if let Some(f) = s.notice.filter(|f| !f.is_empty()) {
         draw_notice(c, look, w, f);
     }
@@ -3777,7 +3665,7 @@ fn pm_tile(it: PhaiItem) -> (u8, u8, u8) {
 /// gap, square (Look 2, desktop/docs/look2.md; the owner: "เหลี่ยมๆ ออกมาจาก menu เลย ให้ชิดติดกันกับ
 /// menu เลย"); a row is the panel's whole width.
 pub fn phai_menu() -> (Rect, Vec<(Rect, PhaiItem)>) {
-    let x = menubar(0).start.x;
+    let x = crate::topbar::place(1280, "start").map_or(6, |r| r.x);
     let top = menubar_h();
     let mut y = top + 4;
     let mut rows = vec![];
@@ -3834,11 +3722,11 @@ fn tile_icon(c: &mut Canvas, look: &mut Look, r: Rect, ic: &str, col: (u8, u8, u
 fn draw_phai_menu(c: &mut Canvas, look: &mut Look, person: &str, recent: &[&str], pointer: (i32, i32)) {
     let (panel, rows) = phai_menu();
     // the bamboo's place on the bar and the menu: one sheet, no line between them
-    let start = menubar(c.logical().w).start;
+    let w = c.logical().w;
+    let start = crate::topbar::place(w, "start").map_or(Rect::new(6, 0, 58, menubar_h()), |r| Rect::new(r.x, 0, r.w, menubar_h()));
     let tab = Rect::new(start.x, 0, start.w, menubar_h());
     c.frost(tab, &look.frosted, 0.55);
-    icon(c, look, "mark-18", start.x + 6, (menubar_h() - 18) / 2, EMERALD);
-    text(c, look, "ไผ่", 13.0, start.x + 28, mb_base(), TEXT, false);
+    crate::topbar::draw_title(&mut Surface { c, look }, &crate::topbar::live(&Default::default()), w, "start");
     sheet(c, look, panel);
     c.frost(Rect::new(start.x + 1, menubar_h() - 1, start.w - 2, 1), &look.frosted, 0.55);
     c.fill(Rect::new(start.x, 0, 1, menubar_h()), EDGE);
@@ -4202,15 +4090,15 @@ pub mod look2 {
         // เอาเป็น เหลี่ยมๆ ออกมาจาก menu เลย ให้ชิดติดกันกับ menu เลย"); the bamboo's own place on the
         // bar lit in the menu's colour, so the two are one piece
         let h: i32 = rows.iter().map(|r| if r.is_some() { 34 } else { 9 }).sum::<i32>() + 8;
-        let start = menubar(c.logical().w).start;
+        let w = c.logical().w;
+        let start = crate::topbar::place(w, "start").map_or(Rect::new(6, 0, 58, menubar_h()), |r| Rect::new(r.x, 0, r.w, menubar_h()));
         let p = Rect::new(start.x, menubar_h(), 320, h);
         // see-through, as the menu bar is: frosted glass (the owner: "over ก้โปร่งแสงด้วย")
         // the menu bar's own glass and its own line (the owner: "เส้นขอบ เหมือน เส้นขอบเมนูด้านบน")
         let edge = EDGE;
         // the bamboo's place and the menu: one sheet of the same frost, no line between them
         c.frost(Rect::new(start.x, 0, start.w, menubar_h()), &look.frosted, 0.55);
-        icon(c, look, "mark-18", start.x + 6, (menubar_h() - 18) / 2, EMERALD);
-        text(c, look, "ไผ่", 13.0, start.x + 28, mb_base(), TEXT, false);
+        crate::topbar::draw_title(&mut Surface { c: &mut *c, look: &mut *look }, &crate::topbar::live(&Default::default()), w, "start");
         c.shadow(p, 0.0, 22.0, 10, 0.6);
         c.frost(p, &look.frosted, 0.55);
         // its outline, all in the bar's line: around the bamboo's place and down around the menu
@@ -5047,30 +4935,6 @@ timezone = {tz}
             assert_eq!(r.bottom(), dock(w, h, dock_apps(), 0).dock.y, "{w}x{h}: standing on the dock's top edge");
         }
         assert_eq!((category("phai-notes"), category("phai-win run a"), category("weston-flower"), category("foot")), (1, 4, 5, 3));
-    }
-
-    #[test]
-    fn tabs_stay_between_the_mark_and_the_drive() {
-        for w in [640, 800, 1024, 1280, 1920, 2880, 3840] {
-            let mb = menubar(w);
-            for n in 0..40 {
-                let t = tabs(w, n);
-                assert!(t.len() <= n);
-                if n > 0 && w >= 800 {
-                    assert!(!t.is_empty(), "{w} {n}");
-                }
-                for (k, r) in t.iter().enumerate() {
-                    assert!(r.x > mb.start.right() && r.right() < mb.drive.x, "{w} {n}: {r:?}");
-                    assert!(r.w >= TAB_MIN && r.w <= TAB_MAX && r.y >= 0 && r.bottom() <= menubar_h());
-                    if k > 0 {
-                        assert!(t[k - 1].right() < r.x);
-                    }
-                }
-            }
-        }
-        // a few windows get their full width, many share the room
-        assert_eq!(tabs(1920, 3)[0].w, TAB_MAX);
-        assert!(tabs(1280, 10).len() == 10 && tabs(1280, 10)[0].w < TAB_MAX);
     }
 
     #[test]

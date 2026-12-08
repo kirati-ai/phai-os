@@ -1,0 +1,29 @@
+# แถบบนสุด (the top bar) of Phai Desktop: a form for Phai OS, designed in Phai Studio (the owner,
+# 2026-12-08: "ทุกอย่าง ต้องออกจาก phai studio ทั้งหมด"). One panel of class `menubar top`: ไผ่ at
+# the left (it opens the Phai menu), the open windows as tabs after it, and at the right end the
+# drives, the battery, the sound, the language and the clock. phai-surface lays it out and draws it
+# on frosted glass; topbar.rs says what is there now (the time, the level, the windows, what is
+# hidden); Studio writes topbar_ui.rs.
+format = 1
+
+[form]
+name = "Topbar"
+title = "แถบบนสุด"
+size = [1280, 28]
+platform = "phai"
+
+[[control]]
+kind = "panel"
+id = "bar"
+class = "menubar top"
+text = """
+start | @mark-18:accent ไผ่
+>
+drive | @disk-16:accent
+battery | @battery-16 100%
+sound | @sound-16 50%
+lang | @lang-th-16
+clock | อา. 1 ม.ค.  00:00
+"""
+bounds = [0, 0, 1280, 28]
+anchor = "left top right bottom"

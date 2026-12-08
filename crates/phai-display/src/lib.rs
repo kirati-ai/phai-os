@@ -18,6 +18,8 @@ pub mod server_manager_ui;
 pub mod shell;
 pub mod sound;
 pub mod spring;
+pub mod topbar;
+pub mod topbar_ui;
 
 use phai_font::Font;
 use shell::{Icons, Look};

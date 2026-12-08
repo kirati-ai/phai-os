@@ -1,0 +1,254 @@
+//! Topbar (แถบบนสุด): what its bar shows now. Phai Studio made this file once; it is yours.
+//! The form itself is in topbar_ui.rs, which Phai Studio writes from topbar.phf.
+//!
+//! The bar was made in shell.rs's code first (`shell::menubar`, `shell::tabs` and their drawing);
+//! it is now the form's panel of class `menubar top`, laid out and drawn by phai-surface (the
+//! owner, 2026-12-08: "ทุกอย่าง ต้องออกจาก phai studio ทั้งหมด"). This file says what is there:
+//! the clock's words, the battery's and the sound's words, icons and levels, the language, the
+//! windows as tabs, what is hidden (no battery, no drives; the installer's bar); main.rs carries
+//! out what is clicked.
+
+use crate::canvas::Rect;
+use crate::shell::{self, Owner, When, DAYS_SHORT, MONTHS_SHORT};
+use crate::topbar_ui::FORM;
+use phai_surface::menu::{self, Bar, BarTab};
+use phai_surface::Live;
+
+/// The bar's id in the form (topbar.phf).
+pub const ID: &str = "bar";
+
+/// What the bar shows: the machine's state now.
+#[derive(Debug, Clone, Default)]
+pub struct Status {
+    /// The open windows, in the order they were opened ([`tabs`]).
+    pub tabs: Vec<BarTab>,
+    /// Installing from the CD: ไผ่, the language and the clock alone, nothing to open.
+    pub installing: bool,
+    /// The program panel is open: ไผ่ lit.
+    pub programs_open: bool,
+    /// Typing Thai (ก) or English (A), and Caps Lock (a line under the A).
+    pub thai: bool,
+    pub caps: bool,
+    /// The clock's words ([`clock`]).
+    pub clock: String,
+    /// The sound's level and whether it is muted; None: no sound.
+    pub volume: Option<(u8, bool)>,
+    /// The battery; None: none (a desktop computer).
+    pub battery: Option<phai_sys::Battery>,
+    /// Drives the person plugged in: a button to take them off.
+    pub drives: usize,
+}
+
+/// The clock's words: `อา. 6 ธ.ค.  14:05`.
+pub fn clock(w: &When) -> String {
+    format!("{} {} {}  {:02}:{:02}", DAYS_SHORT[w.weekday], w.day, MONTHS_SHORT[w.month], w.hour, w.minute)
+}
+
+/// The open windows as tabs: the program's Thai name and icon when Phai knows it (ไฟล์, not
+/// "File System - Thunar"), else the window's title; `tab<k>` the k-th.
+pub fn tabs(tasks: &[shell::Task]) -> Vec<BarTab> {
+    tasks
+        .iter()
+        .enumerate()
+        .map(|(k, t)| {
+            let (words, icon) = match &t.owner {
+                Owner::App(j) => (shell::apps()[*j].th.to_string(), shell::apps()[*j].icon.to_string()),
+                Owner::Other(_) => (t.title.to_string(), String::new()),
+            };
+            BarTab { name: format!("tab{k}"), words, icon, front: t.active, faint: t.minimized }
+        })
+        .collect()
+}
+
+/// The k-th window's tab from its name (`tab3`: 3).
+pub fn tab_of(name: &str) -> Option<usize> {
+    name.strip_prefix("tab").and_then(|k| k.parse().ok())
+}
+
+/// The form's state for `s`: the words of the clock, battery and sound, their icons by level,
+/// the language, what is lit, faint, warning, hidden, and the windows.
+pub fn live(s: &Status) -> Live {
+    let mut text = FORM.get(ID).map(|c| c.text.to_string()).unwrap_or_default();
+    text = menu::set_bar_words(&text, "clock", &s.clock);
+    text = menu::set_bar_icon(&text, "lang", if s.thai { "lang-th-16" } else { "lang-en-16" });
+    let mut bar = Bar { text_k: shell::text_k(), ..Bar::default() };
+    if s.programs_open {
+        bar.on.push("start".into());
+    }
+    if s.caps && !s.thai {
+        bar.under.push("lang".into());
+    }
+    match s.battery.filter(|_| !s.installing) {
+        Some(b) => {
+            let low = b.percent <= 20 && !b.plugged;
+            let words = if b.charging { format!("{}% ชาร์จ", b.percent) } else { format!("{}%", b.percent) };
+            text = menu::set_bar_words(&text, "battery", &words);
+            let icon = if b.charging {
+                "battery-charge-16"
+            } else if low {
+                bar.warn.push("battery".into());
+                "battery-low-16"
+            } else {
+                bar.levels.push(("battery".into(), b.percent.min(100) as f32 / 100.0));
+                "battery-16"
+            };
+            text = menu::set_bar_icon(&text, "battery", icon);
+        }
+        None => bar.hidden.push("battery".into()),
+    }
+    match s.volume.filter(|_| !s.installing) {
+        Some((v, muted)) => {
+            let icon = if muted {
+                bar.faint.push("sound".into());
+                "mute-16"
+            } else {
+                match v {
+                    0 => "sound-0-16",
+                    1..=33 => "sound-1-16",
+                    34..=66 => "sound-16",
+                    _ => "sound-3-16",
+                }
+            };
+            text = menu::set_bar_icon(&text, "sound", icon);
+            text = menu::set_bar_words(&text, "sound", &if muted { "ปิด".to_string() } else { format!("{v}%") });
+        }
+        None => bar.hidden.push("sound".into()),
+    }
+    if s.drives == 0 || s.installing {
+        bar.hidden.push("drive".into());
+    } else {
+        bar.ringed.push("drive".into());
+    }
+    if !s.installing {
+        bar.tabs = s.tabs.clone();
+    }
+    let mut live = Live { css: crate::topbar_ui::sheet(), ..Live::default() };
+    live.text.insert(ID.into(), text);
+    live.bars.insert(ID.into(), bar);
+    live
+}
+
+/// Where the form stands on a screen `w` wide: the whole width, the menu bar's height.
+pub fn area(w: i32) -> Rect {
+    Rect::new(0, 0, w, shell::menubar_h())
+}
+
+/// What is at (x, y): a title's name (`start`, `drive`, `battery`, `sound`, `lang`, `clock`) or a
+/// window's tab (`tab<k>`), and its place. None: not on a title or a tab.
+pub fn hit(live: &Live, w: i32, x: i32, y: i32) -> Option<(String, Rect)> {
+    FORM.bar_hit(shell::to_surface(area(w)), live, x, y).map(|(_, _, name, r)| (name, Rect::new(r.x, r.y, r.w, r.h)))
+}
+
+/// Title `name`'s place on a bar `w` wide as it stands with nothing open (ไผ่'s, under which the
+/// Phai menu hangs).
+pub fn place(w: i32, name: &str) -> Option<Rect> {
+    let live = live(&Status::default());
+    let titles = menu::bar_titles(&live.text[ID]);
+    let i = titles.iter().position(|t| t.name == name)?;
+    let r = shell::to_surface(area(w));
+    let p = menu::bar_layout(r, &titles, &live.bars[ID]).titles[i]?;
+    Some(Rect::new(p.x, p.y, p.w, p.h))
+}
+
+/// Title `name` drawn alone at its place (not lit), as the bar draws it: the Phai menu lays its
+/// sheet over ไผ่'s place and draws ไผ่ again on it.
+pub fn draw_title(p: &mut dyn phai_surface::Painter, live: &Live, w: i32, name: &str) {
+    let titles = menu::bar_titles(live.text.get(ID).map(String::as_str).unwrap_or(""));
+    let own = Bar::default();
+    menu::draw_bar_title(p, shell::to_surface(area(w)), &titles, name, &live.theme, live.bars.get(ID).unwrap_or(&own));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn status(n: usize) -> Status {
+        let tab = |k: usize| BarTab { name: format!("tab{k}"), words: format!("หน้าต่าง {k}"), icon: "folder".into(), front: k == 0, faint: false };
+        Status {
+            tabs: (0..n).map(tab).collect(),
+            clock: "อา. 6 ธ.ค.  14:05".into(),
+            volume: Some((40, false)),
+            battery: Some(phai_sys::Battery { percent: 80, charging: false, plugged: false }),
+            drives: 1,
+            thai: true,
+            ..Status::default()
+        }
+    }
+
+    /// Every title and tab is reached by a click at its place; between them, nothing.
+    #[test]
+    fn a_click_names_the_title_or_the_window() {
+        for w in [800, 1280, 1920, 3840] {
+            let live = live(&status(5));
+            for name in ["start", "drive", "battery", "sound", "lang", "clock"] {
+                let titles = menu::bar_titles(&live.text[ID]);
+                let i = titles.iter().position(|t| t.name == name).unwrap();
+                let p = menu::bar_layout(shell::to_surface(area(w)), &titles, &live.bars[ID]);
+                let r = p.titles[i].unwrap_or_else(|| panic!("{name} shown at {w}"));
+                assert_eq!(hit(&live, w, r.x + r.w / 2, r.y + r.h / 2).map(|h| h.0), Some(name.to_string()), "{w}");
+            }
+            let p = menu::bar_layout(shell::to_surface(area(w)), &menu::bar_titles(&live.text[ID]), &live.bars[ID]);
+            assert!(!p.tabs.is_empty(), "{w}");
+            for (k, t) in p.tabs.iter().enumerate() {
+                let (name, _) = hit(&live, w, t.x + 2, t.y + 2).unwrap();
+                assert_eq!(tab_of(&name), Some(k));
+            }
+        }
+    }
+
+    /// The installer's bar: ไผ่, the language and the clock alone; no windows, battery, sound or
+    /// drives. A desktop computer: no battery. No drives: no button.
+    #[test]
+    fn what_is_not_there_is_not_shown() {
+        let mut s = status(3);
+        s.installing = true;
+        let l = live(&s);
+        let b = &l.bars[ID];
+        assert!(b.tabs.is_empty());
+        for n in ["battery", "sound", "drive"] {
+            assert!(b.hidden.iter().any(|h| h == n), "{n}");
+        }
+        let mut s = status(0);
+        s.battery = None;
+        s.drives = 0;
+        let b = &live(&s).bars[ID];
+        assert!(b.hidden.contains(&"battery".to_string()) && b.hidden.contains(&"drive".to_string()));
+        assert!(!b.hidden.contains(&"sound".to_string()));
+    }
+
+    /// The battery and sound by their level: low is amber with no level, charging says so, a
+    /// muted sound is faint and says ปิด; Caps Lock underlines the A, not the ก.
+    #[test]
+    fn levels_and_states() {
+        let t = |l: &Live, n: &str| menu::bar_titles(&l.text[ID]).into_iter().find(|t| t.name == n).unwrap();
+        let mut s = status(0);
+        let l = live(&s);
+        assert_eq!((t(&l, "battery").icon.as_str(), t(&l, "battery").words.as_str()), ("battery-16", "80%"));
+        assert_eq!(l.bars[ID].levels, vec![("battery".to_string(), 0.8)]);
+        assert_eq!(t(&l, "clock").words, "อา. 6 ธ.ค.  14:05");
+        assert_eq!(t(&l, "start").icon, "mark-18:accent");
+        s.battery = Some(phai_sys::Battery { percent: 15, charging: false, plugged: false });
+        s.volume = Some((70, true));
+        s.caps = true;
+        let l = live(&s);
+        assert_eq!(t(&l, "battery").icon, "battery-low-16");
+        assert!(l.bars[ID].warn.contains(&"battery".to_string()) && l.bars[ID].levels.is_empty());
+        assert_eq!((t(&l, "sound").icon.as_str(), t(&l, "sound").words.as_str()), ("mute-16", "ปิด"));
+        assert!(l.bars[ID].faint.contains(&"sound".to_string()));
+        assert!(l.bars[ID].under.is_empty(), "Thai: no Caps line");
+        s.thai = false;
+        s.battery = Some(phai_sys::Battery { percent: 50, charging: true, plugged: true });
+        let l = live(&s);
+        assert_eq!(t(&l, "lang").icon, "lang-en-16");
+        assert!(l.bars[ID].under.contains(&"lang".to_string()));
+        assert_eq!((t(&l, "battery").icon.as_str(), t(&l, "battery").words.as_str()), ("battery-charge-16", "50% ชาร์จ"));
+    }
+
+    /// ไผ่'s place: at the bar's left, the Phai menu hangs from it.
+    #[test]
+    fn the_bamboo_is_at_the_left() {
+        let r = place(1280, "start").unwrap();
+        assert_eq!((r.x, r.y), (6, 3));
+        assert!(r.w > 40 && r.bottom() <= shell::menubar_h());
+    }
+}
