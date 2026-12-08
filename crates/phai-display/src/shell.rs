@@ -1701,14 +1701,6 @@ fn drop_at(c: &mut Canvas, look: &mut Look, r: Rect, lit: bool, alive: bool) {
     phai_surface::modern::drop_button(&mut Surface { c, look }, to_surface(r), lit, k);
 }
 
-/// A toast (ภาษาไทย (เกษมณี), a program removed): the same water as a button, words in the middle,
-/// not bold, so nothing on the screen wears the old glowing capsule.
-fn toast(c: &mut Canvas, look: &mut Look, r: Rect, words: &str) {
-    drop_at(c, look, r, false, false);
-    let w = look.width(words, 13.5, false) as i32;
-    text(c, look, words, 13.5, r.x + (r.w - w) / 2, r.y + (r.h as f32 / 2.0 + 13.5 * 0.42).round() as i32, TEXT, false);
-}
-
 /// Draws the whole scene (inside the canvas's clip).
 pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
     SWELL.with(|m| *m.borrow_mut() = s.springs.map(|sp| sp.all.iter().map(|(k, v)| (k.clone(), v.pos)).collect()).unwrap_or_default());
@@ -1832,16 +1824,17 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
     }
     if s.live {
         // the menu bar while installing: the mark, the clock and the language, nothing to open
+        // a toast (toast.phf), in place
         if let Some(t) = s.toast {
-            let tw = look.width(t, 13.5, false) as i32;
-            let p = Rect::new((w - tw) / 2 - 18, menubar_h() + 14, tw + 36, 30);
-            toast(c, look, p, t);
+            crate::toast::draw(&mut Surface { c, look }, w, t, 1.0);
         }
         draw_cursor(c, s.cursor, s.pointer.0, s.pointer.1);
         return;
     }
+    // what did not start at this boot (notice.phf, desktop.css), its button under the pointer lit
     if let Some(f) = s.notice.filter(|f| !f.is_empty()) {
-        draw_notice(c, look, w, f);
+        let springs = SWELL.with(|m| phai_surface::Springs { all: m.borrow().iter().map(|(k, v)| (k.clone(), phai_surface::Spring { pos: *v, vel: 0.0, target: *v })).collect() });
+        crate::notice::draw(&mut Surface { c, look }, w, f, Some(&springs));
     }
     // the dock: the form dock.phf, drawn by phai-surface; not while installing (the owner,
     // 2026-12-03: "ตอนติดตั้ง ไม่ควรจะมี icon อะไรพวกนี้")
@@ -1855,12 +1848,10 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
         let springs = SWELL.with(|m| phai_surface::Springs { all: m.borrow().iter().map(|(k, v)| (k.clone(), phai_surface::Spring { pos: *v, vel: 0.0, target: *v })).collect() });
         phai_surface::draw(&mut Surface { c, look }, &crate::programs_ui::FORM, to_surface(crate::programs::area(l, w, h)), l, Some(&springs));
     }
+    // a toast (toast.phf) dropping in from under the menu bar, springing
     if let Some(t) = s.toast {
-        let tw = look.width(t, 13.5, false) as i32;
-        // dropping in from under the menu bar, springing
         let k = if s.springs.is_some() { sw("@toast") } else { 1.0 };
-        let r = Rect::new((w - tw) / 2 - 18, menubar_h() + 14 - ((1.0 - k) * 44.0) as i32, tw + 36, 30);
-        toast(c, look, r, t);
+        crate::toast::draw(&mut Surface { c, look }, w, t, k);
     }
     // Snap's target: where a window dragged to an edge will go (snap_target.phf, desktop.css)
     if let Some(z) = s.snap_target {
@@ -2724,27 +2715,6 @@ pub fn boot_screen(c: &mut Canvas, look: &mut Look, k: f32, phase: f32, status: 
         let fw = look.width(f, 13.0, false) as i32;
         text(c, look, f, 13.0, (w - fw) / 2, bar.bottom() + 116 + i as i32 * 22, AMBER, false);
     }
-}
-
-/// The notice of steps that did not start (the owner, 2026-12-05: "ถ้าโหลดไม่ผ่าน แล้วทำยังไง?"): a
-/// card at the top right under the menu bar, and its two buttons (ดูรายละเอียด, ปิด).
-pub fn notice_layout(w: i32) -> (Rect, Rect, Rect) {
-    let card = Rect::new(w - 372, menubar_h() + 10, 360, 124);
-    let details = Rect::new(card.x + 20, card.bottom() - 46, 150, 32);
-    let close = Rect::new(card.right() - 100, card.bottom() - 46, 80, 32);
-    (card, details, close)
-}
-
-fn draw_notice(c: &mut Canvas, look: &mut Look, w: i32, failed: &[String]) {
-    let (card, details, close) = notice_layout(w);
-    c.shadow(card, 14.0, 20.0, 6, 0.45);
-    c.glass(card, 14.0, &look.frosted, 0.6, 0.1);
-    c.round(card, 14.0, |_, _, d| if d > -1.2 { rgba(251, 191, 36, 110) } else { 0 });
-    text(c, look, "บางอย่างเริ่มไม่สำเร็จ", 15.0, card.x + 20, card.y + 30, AMBER, false);
-    let names = fit(look, &failed.join(", "), 13.0, false, (card.w - 40) as f32);
-    text(c, look, &names, 13.0, card.x + 20, card.y + 54, TEXT, false);
-    push_button(c, look, details, "ดูรายละเอียด", true, true);
-    push_button(c, look, close, "ปิด", false, true);
 }
 
 /// Amber, for what went wrong (on the boot screen and its trouble page).

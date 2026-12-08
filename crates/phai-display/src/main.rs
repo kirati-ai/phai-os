@@ -3853,6 +3853,8 @@ mod desk {
                         phai_display::dock_ui::FORM.hover_keys(area, &self.dock(), self.ptr.0 as i32, self.ptr.1 as i32)
                     }
                     Hit::DeskIcon(i) => vec![format!("desk{i}")],
+                    // the notice's buttons (notice.phf) light as the form lights them
+                    Hit::Notice(_) => phai_display::notice::hover_keys(self.w(), self.ptr.0 as i32, self.ptr.1 as i32),
                     Hit::Win(i, Part::Close) => vec![format!("light{}.0", self.shown().iter().position(|&s| s == i).unwrap_or(i))],
                     Hit::Win(i, Part::Maximize) => vec![format!("light{}.1", self.shown().iter().position(|&s| s == i).unwrap_or(i))],
                     Hit::Win(i, Part::Minimize) => vec![format!("light{}.2", self.shown().iter().position(|&s| s == i).unwrap_or(i))],
@@ -3908,6 +3910,9 @@ mod desk {
                 }
                 if let Some(m) = &self.phai_menu {
                     d = d.union(&phai_display::phai_menu::covers(m, w));
+                }
+                if self.notice.is_some() {
+                    d = d.union(&phai_display::notice::area(w).grow(24));
                 }
                 for i in self.shown() {
                     if let Some((r, _)) = self.content(&self.wins[i]) {
@@ -4395,15 +4400,12 @@ mod desk {
                 }
             }
             if self.notice.is_some() && self.login.is_none() {
-                let (card, details, close) = shell::notice_layout(self.w());
-                if details.contains(x, y) {
-                    return Hit::Notice(0);
-                }
-                if close.contains(x, y) {
-                    return Hit::Notice(1);
-                }
-                if card.contains(x, y) {
-                    return Hit::Notice(2);
+                use phai_display::notice::Press;
+                match phai_display::notice::hit(self.w(), x, y) {
+                    Some(Press::Details) => return Hit::Notice(0),
+                    Some(Press::Close) => return Hit::Notice(1),
+                    Some(Press::Card) => return Hit::Notice(2),
+                    None => {}
                 }
             }
             if let Some(h) = self.bar_hit(x, y) {

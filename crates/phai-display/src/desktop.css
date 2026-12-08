@@ -86,3 +86,12 @@ picture.success { color: #34d399; }
    under a switch that is on brighter */
 label.muted, label:disabled { color: #82aa94; }
 label.dim:checked { color: #d2ffe8; }
+
+/* what did not start at this boot (notice.phf): the card's frost, its rim amber, what happened in amber */
+panel.card.warning {
+    border-radius: 14px;
+    background: rgba(6, 20, 13, 0.6);
+    border-color: rgba(251, 191, 36, 0.43);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+}
+label.warning { color: #fbbf24; }
