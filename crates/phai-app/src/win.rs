@@ -98,6 +98,8 @@ extern "system" {
     fn LoadIconW(inst: isize, name: usize) -> isize;
     fn AdjustWindowRectEx(r: *mut RECT, style: u32, menu: BOOL, ex: u32) -> BOOL;
     fn SetCapture(h: HWND) -> HWND;
+    fn SetTimer(h: HWND, id: usize, ms: u32, f: *const c_void) -> usize;
+    fn KillTimer(h: HWND, id: usize) -> BOOL;
     fn ReleaseCapture() -> BOOL;
     fn ScreenToClient(h: HWND, p: *mut [i32; 2]) -> BOOL;
     fn GetClientRect(h: HWND, r: *mut RECT) -> BOOL;
@@ -754,6 +756,9 @@ const WS_OVERLAPPEDWINDOW: u32 = 0x00CF_0000;
 const WM_DESTROY: u32 = 0x0002;
 const WM_SIZE: u32 = 0x0005;
 const WM_PAINT: u32 = 0x000F;
+const WM_TIMER: u32 = 0x0113;
+const WM_ENTERSIZEMOVE: u32 = 0x0231;
+const WM_EXITSIZEMOVE: u32 = 0x0232;
 const WM_CLOSE: u32 = 0x0010;
 const WM_ERASEBKGND: u32 = 0x0014;
 const WM_KEYDOWN: u32 = 0x0100;
@@ -883,6 +888,39 @@ thread_local! {
     static ALT_ALONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The place of the key last pressed, for the letter it types next (WM_CHAR).
     static PLACE_DOWN: std::cell::Cell<Option<char>> = const { std::cell::Cell::new(None) };
+    /// Windows holds the window in its own loop (moved by its title bar, resized by an edge,
+    /// WM_ENTERSIZEMOVE to WM_EXITSIZEMOVE): `run`'s loop waits inside DispatchMessageW meanwhile.
+    static SIZE_MOVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// One turn of `run`'s loop (the events taken, the springs stepped, drawn when anything
+    /// changed), for the window procedure to take while Windows holds the window; None outside `run`.
+    static STEP: std::cell::Cell<Option<*mut dyn FnMut() -> Option<io::Result<()>>>> = const { std::cell::Cell::new(None) };
+    /// The step is running: a message it causes itself (SetWindowPos sends WM_SIZE) never runs it again inside.
+    static IN_STEP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// What a step taken while Windows held the window ended the program with, for `run` to give.
+    static ENDED: RefCell<Option<io::Result<()>>> = const { RefCell::new(None) };
+}
+
+/// The timer that turns `run`'s loop while Windows holds the window (as the loop's own 16 ms wait).
+const STEP_TIMER: usize = 0x5048; // "PH"
+
+/// Takes one turn of `run`'s loop from the window procedure, while Windows holds the window: the
+/// window drawn at its new size as an edge is dragged, the springs and the program's ticks going on as
+/// it is moved. Never inside a turn already running, never once the program has ended.
+fn step_held() {
+    if !SIZE_MOVE.with(|m| m.get()) || IN_STEP.with(|s| s.get()) {
+        return;
+    }
+    let Some(step) = STEP.with(|s| s.get()) else { return };
+    IN_STEP.with(|s| s.set(true));
+    // SAFETY: STEP is set only by `run` for the life of its loop, to a closure that lives on its
+    // stack; `run` is inside DispatchMessageW now (not inside the closure: IN_STEP), so nothing else
+    // holds it
+    let ended = unsafe { (*step)() };
+    IN_STEP.with(|s| s.set(false));
+    if let Some(e) = ended {
+        STEP.with(|s| s.set(None));
+        ENDED.with(|d| *d.borrow_mut() = Some(e));
+    }
 }
 
 /// Shows shape `idc` (0: no pointer).
@@ -1015,7 +1053,21 @@ unsafe extern "system" fn proc_(h: HWND, m: u32, w: usize, l: isize) -> isize {
         }
         WM_CLOSE => note(Ev::Close),
         WM_DESTROY => {}
-        WM_SIZE => note(Ev::Size(lo(l), hi(l))),
+        WM_SIZE => {
+            note(Ev::Size(lo(l), hi(l)));
+            // an edge dragged: drawn at the new size now, not when the button is let go
+            step_held();
+        }
+        // Windows' own loop for moving and resizing: `run`'s loop is turned by a timer meanwhile
+        WM_ENTERSIZEMOVE => {
+            SIZE_MOVE.with(|m| m.set(true));
+            unsafe { SetTimer(h, STEP_TIMER, 16, std::ptr::null()) };
+        }
+        WM_EXITSIZEMOVE => {
+            SIZE_MOVE.with(|m| m.set(false));
+            unsafe { KillTimer(h, STEP_TIMER) };
+        }
+        WM_TIMER if w == STEP_TIMER => step_held(),
         WM_PAINT => {
             let mut ps: PAINTSTRUCT = unsafe { std::mem::zeroed() };
             unsafe {
@@ -1310,17 +1362,10 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
     let mut shown_title = String::new();
     // full screen: where the window was before, to go back to
     let mut before_full: Option<RECT> = None;
-    loop {
-        let mut msg = MSG::default();
-        while unsafe { PeekMessageW(&mut msg, 0, 0, 0, 1) } != 0 {
-            if msg.message == WM_QUIT {
-                return Ok(());
-            }
-            unsafe {
-                TranslateMessage(&msg);
-                DispatchMessageW(&msg);
-            }
-        }
+    // one turn of the loop: the events taken, the springs stepped, drawn when anything changed;
+    // Some when the program has ended. The window procedure takes it too while Windows holds the
+    // window (moved, resized: [`step_held`]), when this loop waits inside DispatchMessageW
+    let mut step = || -> Option<io::Result<()>> {
         let evs: Vec<Ev> = EVENTS.with(|q| std::mem::take(&mut *q.borrow_mut()));
         for e in evs {
             let area = Rect::new(0, 0, w, h);
@@ -1328,7 +1373,7 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
                 Ev::Close => {
                     prog.closing();
                     unsafe { DestroyWindow(hwnd) };
-                    return Ok(());
+                    return Some(Ok(()));
                 }
                 Ev::Size(cw, ch) => {
                     if cw > 0 && ch > 0 && (cw, ch) != (pw, ph) {
@@ -1379,7 +1424,7 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
                                     _ => {
                                         prog.closing();
                                         unsafe { DestroyWindow(hwnd) };
-                                        return Ok(());
+                                        return Some(Ok(()));
                                     }
                                 };
                             }
@@ -1475,7 +1520,7 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
                 Order::Close => {
                     prog.closing();
                     unsafe { DestroyWindow(hwnd) };
-                    return Ok(());
+                    return Some(Ok(()));
                 }
                 Order::Fullscreen => unsafe {
                     if let Some(r) = before_full.take() {
@@ -1513,6 +1558,43 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
             }
             dirty = false;
         }
+        None
+    };
+    // SAFETY: the pointer is taken away (Unset, on every way out of `run`) before `step` is dropped
+    let step_ptr: *mut (dyn FnMut() -> Option<io::Result<()>> + '_) = &mut step;
+    STEP.with(|s| s.set(Some(unsafe { std::mem::transmute::<*mut (dyn FnMut() -> Option<io::Result<()>> + '_), *mut (dyn FnMut() -> Option<io::Result<()>> + 'static)>(step_ptr) })));
+    struct Unset;
+    impl Drop for Unset {
+        fn drop(&mut self) {
+            STEP.with(|s| s.set(None));
+            SIZE_MOVE.with(|m| m.set(false));
+        }
+    }
+    let _unset = Unset;
+    loop {
+        let mut msg = MSG::default();
+        while unsafe { PeekMessageW(&mut msg, 0, 0, 0, 1) } != 0 {
+            if msg.message == WM_QUIT {
+                return Ok(());
+            }
+            unsafe {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+        // a turn taken while Windows held the window ended the program
+        if let Some(e) = ENDED.with(|d| d.borrow_mut().take()) {
+            return e;
+        }
+        // SAFETY: as above; not inside a held turn (this is `run`'s own loop, outside DispatchMessageW).
+        // IN_STEP while it runs: a window it opens (the files to pick, the printer's) turns messages
+        // itself, and a held turn must not start inside this one
+        IN_STEP.with(|s| s.set(true));
+        let ended = unsafe { (*step_ptr)() };
+        IN_STEP.with(|s| s.set(false));
+        if let Some(e) = ended {
+            return e;
+        }
         // wait for input, or 16 ms (the springs and the program's own work go on)
         unsafe { MsgWaitForMultipleObjects(0, std::ptr::null(), 0, 16, 0x04FF) };
     }
@@ -1521,6 +1603,36 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A turn of the loop is taken from the window procedure only while Windows holds the window,
+    /// never inside a turn already running, and a turn that ends the program ends it once.
+    #[test]
+    fn a_turn_is_taken_while_windows_holds_the_window_and_only_then() {
+        let (turns, end_on) = (std::cell::Cell::new(0), std::cell::Cell::new(usize::MAX));
+        let mut step = || -> Option<io::Result<()>> {
+            turns.set(turns.get() + 1);
+            (turns.get() >= end_on.get()).then_some(Ok(()))
+        };
+        let ptr: *mut (dyn FnMut() -> Option<io::Result<()>> + '_) = &mut step;
+        STEP.with(|s| s.set(Some(unsafe { std::mem::transmute::<*mut (dyn FnMut() -> Option<io::Result<()>> + '_), *mut (dyn FnMut() -> Option<io::Result<()>> + 'static)>(ptr) })));
+        step_held();
+        assert_eq!(turns.get(), 0, "not held: run's own loop turns it");
+        SIZE_MOVE.with(|m| m.set(true));
+        step_held();
+        step_held();
+        assert_eq!(turns.get(), 2, "held: a turn each WM_TIMER and WM_SIZE");
+        IN_STEP.with(|s| s.set(true));
+        step_held();
+        assert_eq!(turns.get(), 2, "never inside a turn running");
+        IN_STEP.with(|s| s.set(false));
+        end_on.set(3);
+        step_held();
+        assert!(ENDED.with(|d| d.borrow_mut().take()).is_some_and(|e| e.is_ok()), "the end kept for run");
+        step_held();
+        assert_eq!(turns.get(), 3, "nothing turned after the end");
+        assert!(STEP.with(|s| s.get()).is_none());
+        SIZE_MOVE.with(|m| m.set(false));
+    }
 
     #[test]
     fn a_frameless_window_is_moved_resized_and_closed_as_one_with_a_title_bar() {
