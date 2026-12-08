@@ -46,6 +46,11 @@ rm -rf "$desktop/iso/overlay/usr/share/fonts/google-thai"
 mkdir -p "$desktop/iso/overlay/usr/share/fonts"
 cp -R "$root/assets/fonts/google-thai" "$desktop/iso/overlay/usr/share/fonts/google-thai"
 rm -f "$desktop/iso/overlay/usr/share/fonts/google-thai/SHA256SUMS" "$desktop/iso/overlay/usr/share/fonts/google-thai"/*/METADATA.pb
+# Fonts as wide as Microsoft's (OFL, assets/fonts/office): Carlito, Caladea, Liberation, with their licences,
+# so documents that name Calibri, Arial, Times New Roman or Courier New keep their lines (phai-font substitute)
+rm -rf "$desktop/iso/overlay/usr/share/fonts/office"
+cp -R "$root/assets/fonts/office" "$desktop/iso/overlay/usr/share/fonts/office"
+rm -f "$desktop/iso/overlay/usr/share/fonts/office/SHA256SUMS"
 for p in phai phai-display phai-install phai-calc phai-notes phai-files phai-view phai-help phai-center phai-ntp phai-dhcp phai-print phai-win phai-users phai-init phai-rc phai-initramfs phai-splash phai-wifi; do
 	cp "$root/target/x86_64-unknown-linux-musl/release/$p" "$desktop/iso/overlay/usr/local/bin/$p"
 done

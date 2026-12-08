@@ -20,3 +20,11 @@ Copyright 2019 IBM Corp. The Latin part of the font Phai ERP and Phai Desk alrea
 from WOFF2 to plain TrueType on 2026-12-02 with fontTools (no glyph changed), because Noto Sans Thai
 has no Latin letters. Phai Desktop draws Thai with Noto Sans Thai and falls back to Plex for Latin
 letters and digits. The OFL text in IBMPlexSansThai-LICENSE.txt is the same licence Noto's fonts use.
+
+| office/carlito, office/caladea, office/liberation | Carlito 1.104, Caladea 1.001, Liberation Sans/Serif/Mono 2.1.5 | SIL Open Font License 1.1, each family's text beside it (OFL.txt, LICENSE) |
+
+Fonts as wide as Microsoft's, letter by letter (Calibri, Arial, Times New Roman, Courier New), so a
+document that names one keeps its lines where Word broke them (phai-font's `substitute`). Downloaded
+on 2026-12-09 at the owner's word: Carlito and Caladea from github.com/google/fonts (ofl/carlito,
+ofl/caladea), Liberation from github.com/liberationfonts/liberation-fonts' release 2.1.5
+(liberation-fonts-ttf-2.1.5.tar.gz); unchanged, their sums in office/SHA256SUMS.

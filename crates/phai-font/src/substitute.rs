@@ -76,6 +76,33 @@ mod tests {
         assert!(substitute("No Such Font").is_none() && substitute("").is_none());
     }
 
+    /// The fonts as wide as Microsoft's (assets/fonts/office, OFL): each file is the one its
+    /// SHA256SUMS line names and reads with its own family; Arial, Times New Roman, Courier New
+    /// and Calibri each have theirs first, at their own size, every letter as wide (miss 0).
+    #[test]
+    fn microsoft_s_widths_have_their_free_fonts() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts/office");
+        let sums = std::fs::read_to_string(dir.join("SHA256SUMS")).unwrap();
+        let mut n = 0;
+        for line in sums.lines().filter(|l| !l.trim().is_empty()) {
+            let (sum, file) = line.split_once("  ").unwrap();
+            let data = std::fs::read(dir.join(file.trim())).unwrap();
+            let got: String = phai_crypto::Sha256::digest(&data).iter().map(|b| format!("{b:02x}")).collect();
+            assert_eq!(got, sum, "{file}");
+            let f = crate::Font::parse(data).unwrap();
+            let fam = f.name(16).or_else(|| f.name(1)).unwrap();
+            assert!(["Carlito", "Caladea", "Liberation Sans", "Liberation Serif", "Liberation Mono"].contains(&fam.as_str()), "{file}: {fam}");
+            assert!(f.has('A') && f.has('0') && !f.has('ก'), "{file}");
+            n += 1;
+        }
+        assert_eq!(n, 20, "four faces of five families");
+        for (missing, free) in [("Arial", "Liberation Sans"), ("Times New Roman", "Liberation Serif"), ("Courier New", "Liberation Mono"), ("Calibri", "Carlito")] {
+            let (c, _) = stand_in(missing, |_| true).unwrap();
+            assert_eq!(c.family, free, "{missing}");
+            assert!((c.scale - 1.0).abs() < 1e-3 && c.miss < 1e-3, "{missing}: {c:?}");
+        }
+    }
+
     /// The table measured again from the fonts installed here, when they are: the same numbers
     /// (a font updated by Windows would show here).
     #[test]

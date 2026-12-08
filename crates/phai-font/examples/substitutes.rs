@@ -3,8 +3,10 @@
 //! `src/substitutes_table.rs` (phai-font's [`phai_font::substitute`]): for each missing family its
 //! line metrics (as Word sets a line) and the free fonts that stand in, nearest in width first, each
 //! with the size it is drawn at so its words are as wide.
-//!   cargo run -p phai-font --example substitutes > crates/phai-font/src/substitutes_table.rs
-//! Only numbers are written: no part of a measured font.
+//!   cargo run -p phai-font --example substitutes [FOLDER...] > crates/phai-font/src/substitutes_table.rs
+//! Only numbers are written: no part of a measured font. A missing family not installed here is
+//! looked for in each FOLDER given (its regular face's file, read and measured, never kept: so TH
+//! SarabunPSK, GPL and kept out of Phai's files, is measured from a downloaded copy).
 //!
 //! Width: character by character over three samples (Thai words with Thai digits, Latin words,
 //! digits and signs), each character's advance in the missing font over its advance in the free
@@ -38,7 +40,36 @@ const FREE: &[&str] = &[
     "google-thai/niramit/Niramit-Regular.ttf", "google-thai/krub/Krub-Regular.ttf", "google-thai/koho/KoHo-Regular.ttf",
     "google-thai/k2d/K2D-Regular.ttf", "google-thai/athiti/Athiti-Regular.ttf", "google-thai/baijamjuree/BaiJamjuree-Regular.ttf",
     "google-thai/chakrapetch/ChakraPetch-Regular.ttf", "google-thai/thasadith/Thasadith-Regular.ttf", "google-thai/fahkwang/Fahkwang-Regular.ttf",
+    // as wide as Microsoft's, letter by letter (office/: OFL)
+    "office/carlito/Carlito-Regular.ttf", "office/caladea/Caladea-Regular.ttf", "office/liberation/LiberationSans-Regular.ttf",
+    "office/liberation/LiberationSerif-Regular.ttf", "office/liberation/LiberationMono-Regular.ttf",
 ];
+
+/// The regular faces of the fonts in `dirs` (not in folders under them), by family: name ID 16,
+/// else 1; a face is regular when its name ID 2 is "Regular".
+fn regular_faces_in(dirs: &[String]) -> Vec<(String, Font)> {
+    let mut out = Vec::new();
+    for dir in dirs {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            eprintln!("{dir}: cannot be read, left out");
+            continue;
+        };
+        for e in entries.flatten() {
+            let p = e.path();
+            let ext = p.extension().and_then(|x| x.to_str()).unwrap_or("").to_ascii_lowercase();
+            if ext != "ttf" && ext != "otf" {
+                continue;
+            }
+            let Some(f) = std::fs::read(&p).ok().and_then(|d| Font::parse(d).ok()) else { continue };
+            if f.name(2).is_some_and(|n| n.eq_ignore_ascii_case("Regular")) {
+                if let Some(fam) = f.name(16).or_else(|| f.name(1)) {
+                    out.push((fam, f));
+                }
+            }
+        }
+    }
+    out
+}
 
 /// The advance of `c` in ems; `None` when the font has no glyph for it.
 fn em(f: &Font, c: char) -> Option<f32> {
@@ -56,15 +87,25 @@ fn main() {
         })
         .collect();
     let faces = installed_faces();
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut elsewhere = regular_faces_in(&args);
     println!("// Written by `cargo run -p phai-font --example substitutes` (examples/substitutes.rs) from the fonts");
     println!("// installed where it ran: numbers only. Do not edit by hand: run it again.");
     println!("pub(crate) const TABLE: &[Substitute] = &[");
     for &name in MISSING {
-        let Some(face) = find_face(&faces, name, false, false).filter(|f| f.family.eq_ignore_ascii_case(name) && !f.italic && f.weight < 600) else {
-            eprintln!("{name}: not installed here, left out");
-            continue;
+        let m = match find_face(&faces, name, false, false).filter(|f| f.family.eq_ignore_ascii_case(name) && !f.italic && f.weight < 600) {
+            Some(face) => match std::fs::read(&face.path).ok().and_then(|d| Font::parse_index(d, face.index).ok()) {
+                Some(m) => m,
+                None => continue,
+            },
+            None => match elsewhere.iter().position(|(fam, _)| fam.eq_ignore_ascii_case(name)) {
+                Some(i) => elsewhere.swap_remove(i).1,
+                None => {
+                    eprintln!("{name}: not installed here nor in the folders given, left out");
+                    continue;
+                }
+            },
         };
-        let Some(m) = std::fs::read(&face.path).ok().and_then(|d| Font::parse_index(d, face.index).ok()) else { continue };
         let thai = m.has('ก');
         let samples: Vec<(&str, f32)> = if thai { vec![(THAI, 3.0), (LATIN, 1.0), (DIGITS, 1.0)] } else { vec![(LATIN, 1.0), (DIGITS, 1.0)] };
         // each character with its weight, those the missing font draws with an advance
