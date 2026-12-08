@@ -6,8 +6,8 @@
 //! - mitigation policies: no legacy extension points (AppInit DLLs, hooks put in by others), a
 //!   wrong handle ends it at once, no DLLs from the network or of low integrity.
 //!
-//! A restricted token, low integrity and an AppContainer can only be given when the process is
-//! made, and would cut it off from the channel its parent opened (named pipes): the next step.
+//! The AppContainer, which walls the person's files, the network and other processes, can only be
+//! given when the process is made: `container.rs`.
 
 use std::ffi::c_void;
 
@@ -50,6 +50,29 @@ extern "system" {
     fn AssignProcessToJobObject(job: Handle, process: Handle) -> i32;
     fn GetCurrentProcess() -> Handle;
     fn SetProcessMitigationPolicy(policy: i32, buffer: *const c_void, size: usize) -> i32;
+}
+
+/// Whether this process runs in an AppContainer (its token says so).
+pub fn in_container() -> bool {
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn OpenProcessToken(process: Handle, access: u32, token: *mut Handle) -> i32;
+        fn GetTokenInformation(token: Handle, class: u32, info: *mut c_void, size: u32, needed: *mut u32) -> i32;
+    }
+    extern "system" {
+        fn CloseHandle(h: Handle) -> i32;
+    }
+    // SAFETY: this process's token, queried for a u32 (TokenIsAppContainer, 29)
+    unsafe {
+        let mut token = std::ptr::null_mut();
+        if OpenProcessToken(GetCurrentProcess(), 8, &mut token) == 0 {
+            return false;
+        }
+        let (mut is, mut needed) = (0u32, 0u32);
+        let ok = GetTokenInformation(token, 29, (&mut is as *mut u32).cast(), 4, &mut needed) != 0;
+        CloseHandle(token);
+        ok && is != 0
+    }
 }
 
 const JOB_BASIC_UI_RESTRICTIONS: i32 = 4;

@@ -22,6 +22,10 @@ pub mod landlock;
 pub mod ns;
 #[cfg(windows)]
 pub mod windows;
+#[cfg(windows)]
+pub mod container;
+#[cfg(windows)]
+pub mod tries;
 
 pub use rules::{allowed, Access, Rule};
 
@@ -121,15 +125,18 @@ pub fn enter(profile: &Profile) -> Result<Report, String> {
     Ok(report)
 }
 
-/// Windows (Phai Browser's ส3, the first part): the walls a process can put up around itself
-/// (`windows`); the paths of the profile are not walled yet (that needs an AppContainer).
+/// Windows (Phai Browser's ส3): the walls a process can put up around itself (`windows`). The
+/// paths, the network and other processes are walled by the AppContainer it was started in
+/// ([`container::Container::spawn`]); started outside one, the report says they are not.
 /// `seccomp` here means the job object and the mitigation policies stand.
 #[cfg(windows)]
 pub fn enter(profile: &Profile) -> Result<Report, String> {
     let memory = windows_memory_limit();
     let w = windows::enter(profile.programs, memory);
     let mut report = Report { seccomp: w.job && w.mitigations.len() == 3, missing: w.missing, ..Report::default() };
-    report.missing.push("paths: not walled on Windows yet (an AppContainer: docs/security.md ส3)".into());
+    if !windows::in_container() {
+        report.missing.push("paths, network, other processes: not started in an AppContainer".into());
+    }
     Ok(report)
 }
 
