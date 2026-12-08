@@ -10,7 +10,7 @@ macro_rules! files {
     };
 }
 
-files!("ok", "warning", "error", "disk", "memory", "network", "clock", "install", "backup", "restore", "update", "settings", "user", "key", "office", "power", "restart", "yes", "cancel", "close", "back", "search", "add", "delete", "edit", "menu", "help");
+files!("ok", "warning", "error", "disk", "memory", "network", "clock", "install", "backup", "restore", "update", "settings", "user", "key", "office", "power", "restart", "yes", "cancel", "close", "back", "search", "add", "delete", "edit", "menu", "help", "folder");
 
 pub const FAVICON_SVG: &str = include_str!("../../../assets/mark/favicon.svg");
 

@@ -2478,7 +2478,7 @@ pub const OFFICE_ROWS: usize = 4;
 
 /// The pages, as Windows Server's Server Manager has them: an overview, adding services, and one
 /// page for each part of the machine.
-pub const SERVER_PAGES: [(&str, &str); 10] = [
+pub const SERVER_PAGES: [(&str, &str); 11] = [
     ("ภาพรวม", "ok"),
     ("ประสิทธิภาพ", "memory"),
     ("เพิ่มบริการ", "add"),
@@ -2489,6 +2489,7 @@ pub const SERVER_PAGES: [(&str, &str); 10] = [
     ("อัปเดต", "update"),
     ("พลังงาน", "power"),
     ("ออฟฟิศ", "share"),
+    ("แชร์ไฟล์", "folder"),
 ];
 
 /// The standard services เพิ่มบริการ will turn on, with what each does (each one a page of its own
@@ -2520,6 +2521,49 @@ pub enum SrvCtl {
 
 pub const SERVER_W: i32 = 860;
 pub const SERVER_H: i32 = 540;
+
+/// แชร์ไฟล์ (docs/smb.md ส6): on or off, the address to type in each kind of computer, then the
+/// shares and who may use each, as many as fit above the form's button (the rest counted).
+fn draw_shares(c: &mut Canvas, look: &mut Look, r: Rect, d: &crate::server::ServerData) {
+    let (x, w) = (r.x, r.w);
+    let host = d.name_time.first().map(|n| n.1.clone()).filter(|h| !h.is_empty()).unwrap_or_else(|| "phai-server".into());
+    let green = (52, 211, 153);
+    match d.roles.first().copied().flatten() {
+        Some(true) => {
+            c.round(Rect::new(x, r.y + 67, 10, 10), 5.0, |_, _, _| rgba(52, 211, 153, 255));
+            text(c, look, "เปิดอยู่ เครื่องในออฟฟิศเปิดโฟลเดอร์ด้วยชื่อและรหัสผ่านของแต่ละคน", 14.0, x + 18, r.y + 76, green, false);
+            let t = fit(look, &format!("Windows: พิมพ์ \\\\{host} ใน File Explorer · Mac และ Linux: smb://{host}.local"), 13.0, false, w as f32);
+            text(c, look, &t, 13.0, x, r.y + 100, DIM, false);
+        }
+        Some(false) => {
+            text(c, look, "ปิดอยู่ เปิดแล้วเครื่อง Windows, Mac และ Linux ในออฟฟิศเปิดโฟลเดอร์เหล่านี้ได้", 14.0, x, r.y + 76, DIM, false);
+        }
+        None => {
+            text(c, look, "ถาม phaid ไม่ได้ หรือเครื่องนี้ยังไม่มีบริการแชร์ไฟล์", 14.0, x, r.y + 76, DIM, false);
+        }
+    }
+    // below the form's button (share_toggle, 116-152 of the form)
+    let top = r.y + 186;
+    if d.shares.is_empty() {
+        text(c, look, "ยังไม่มีโฟลเดอร์ที่แชร์", 14.0, x, top, TEXT, false);
+        return;
+    }
+    // rows of 52 down to the note line (16 above the window's bottom)
+    let room = ((r.bottom() - 40 - top + 14) / 52).max(1) as usize;
+    let shown = if d.shares.len() > room { room - 1 } else { d.shares.len() };
+    for (i, sh) in d.shares.iter().take(shown).enumerate() {
+        let y = top + i as i32 * 52;
+        icon(c, look, "folder-16", x, y - 13, EMERALD);
+        let name = if sh.display.is_empty() || sh.display == sh.name { sh.name.clone() } else { format!("{} ({})", sh.display, sh.name) };
+        let t = fit(look, &name, 15.0, true, (w - 30) as f32);
+        text(c, look, &t, 15.0, x + 26, y, TEXT, true);
+        let t = fit(look, &format!("{} · {}", sh.who, sh.dir), 13.0, false, (w - 30) as f32);
+        text(c, look, &t, 13.0, x + 26, y + 22, DIM, false);
+    }
+    if shown < d.shares.len() {
+        text(c, look, &format!("และอีก {} แชร์", d.shares.len() - shown), 13.0, x + 26, top + shown as i32 * 52, DIM, false);
+    }
+}
 
 /// Where จัดการเซิร์ฟเวอร์'s controls are, for window content `r`.
 pub fn server_controls(r: Rect, s: &ServerView) -> Vec<(Rect, SrvCtl)> {
@@ -2801,6 +2845,7 @@ fn draw_server(c: &mut Canvas, look: &mut Look, r: Rect, s: &ServerView) {
         8 => {
             text(c, look, "งานที่เครื่องทำอยู่จะหยุด ถามรหัสผ่านเจ้าของเครื่องก่อนทุกครั้ง", 14.0, x, r.y + 100, DIM, false);
         }
+        10 => draw_shares(c, look, Rect::new(x, r.y, w, r.h), d),
         _ => draw_office(c, look, r, s, &ctl),
     }
     if !s.note.is_empty() {

@@ -92,6 +92,14 @@ pub trait Work: Send + Sync {
     fn directory_change(&self, _change: &str, _by: &str) -> Result<String, String> {
         Err("no directory here".into())
     }
+    /// เพิ่มบริการ's roles as `phaid`'s `services` gives them (docs/ipc.md 5).
+    fn services(&self) -> Result<phai_json::Value, String> {
+        Err("no services here".into())
+    }
+    /// A role (`files`) turned on or off, as `service-on` / `service-off` do.
+    fn service_switch(&self, _name: &str, _on: bool) -> Result<(), String> {
+        Err("no services here".into())
+    }
 }
 
 /// A 6-digit PIN from 16 random bytes.
@@ -247,6 +255,7 @@ fn page(title: &str, here: &str, who: &Who, body: &str, refresh: Option<u32>) ->
     let mut nav = vec![("/phai/", "สถานะ", "ok")];
     if who.signed_in {
         nav.push(("/phai/people", "ผู้ใช้และกลุ่ม", "user"));
+        nav.push(("/phai/shares", "แชร์ไฟล์", "folder"));
         nav.push(("/phai/backup", "สำรองข้อมูล", "backup"));
         if who.on_cd {
             nav.push(("/phai/install", "ติดตั้ง", "install"));
@@ -500,6 +509,12 @@ impl<W: Work> Admin<W> {
         Ok(token)
     }
 
+    /// The machine's own name for the addresses people type (the Host header's name, without a
+    /// port or `.local`, when phaid cannot say).
+    fn machine_name(&self, host: &str) -> String {
+        self.work.status().map(|s| s.machine.hostname).ok().filter(|h| good_hostname(h)).unwrap_or_else(|| host.split(':').next().unwrap_or("").trim_end_matches(".local").to_string())
+    }
+
     /// The answer to one request at `now` (seconds since 1970).
     pub fn handle(&self, req: &Request, now: u64) -> Response {
         let method = req.method.as_str();
@@ -514,7 +529,7 @@ impl<W: Work> Admin<W> {
         }
         let path = req.path.as_str();
         // pages that need a session send the asker to sign in first
-        let needs_session = matches!(path, "/phai/people" | "/phai/backup" | "/phai/install" | "/phai/install/progress" | "/phai/power" | "/phai/logout");
+        let needs_session = matches!(path, "/phai/people" | "/phai/shares" | "/phai/backup" | "/phai/install" | "/phai/install/progress" | "/phai/power" | "/phai/logout");
         if needs_session && !signed_in {
             return if get { Response::see_other("/phai/login") } else { Response::html(403, page("ไม่อนุญาต", "", &who, &done_body("ต้องเข้าสู่ระบบก่อน"), None)) };
         }
@@ -635,6 +650,29 @@ impl<W: Work> Admin<W> {
                 let dir = self.work.directory().unwrap_or(dir);
                 html("ผู้ใช้และกลุ่ม", "/phai/people", people::body(&dir, Some((message.0, &message.1))), None)
             }
+            ("/phai/shares", true, _) => html("แชร์ไฟล์", "/phai/shares", shares::body(self.work.services().ok().as_ref(), self.work.directory().ok().as_ref(), &self.machine_name(&host), None, None), None),
+            ("/phai/shares", false, "POST") => {
+                let form = req.form();
+                let field = |k: &str| form.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str()).unwrap_or("");
+                let on = match field("do") {
+                    "on" => true,
+                    "off" => false,
+                    _ => return Response::see_other("/phai/shares"),
+                };
+                let (services, dir) = (self.work.services().ok(), self.work.directory().ok());
+                // turning off is asked again: people with files open lose them
+                if !on && field("sure") != "yes" {
+                    return html("แชร์ไฟล์", "/phai/shares", shares::body(services.as_ref(), dir.as_ref(), &self.machine_name(&host), Some(true), None), None);
+                }
+                let said = match self.work.service_switch("files", on) {
+                    Ok(()) => (true, if on { "เปิดแชร์ไฟล์แล้ว" } else { "ปิดแชร์ไฟล์แล้ว" }.to_string()),
+                    Err(e) => {
+                        self.work.log(&format!("phaid: shared folders from the page: {e}"));
+                        (false, "ทำไม่สำเร็จ ดูรายละเอียดได้ใน /var/log/phaid.log".to_string())
+                    }
+                };
+                html("แชร์ไฟล์", "/phai/shares", shares::body(self.work.services().ok().as_ref(), dir.as_ref(), &self.machine_name(&host), None, Some((said.0, &said.1))), None)
+            }
             ("/phai/power", true, _) => html("เปิดปิดเครื่อง", "/phai/power", power_body(None), None),
             ("/phai/power", false, "POST") => {
                 let form = req.form();
@@ -668,5 +706,6 @@ impl<W: Work> Admin<W> {
 }
 
 mod people;
+mod shares;
 #[cfg(test)]
 mod tests;

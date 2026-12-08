@@ -12,6 +12,8 @@ struct Fake {
     /// A real directory behind the page, and the changes it was sent.
     dir: Mutex<phai_directory::Directory>,
     changes: Mutex<Vec<String>>,
+    /// The shared folders' service: None where this machine has none.
+    files: Mutex<Option<bool>>,
 }
 
 impl Work for Fake {
@@ -73,6 +75,19 @@ impl Work for Fake {
         let c = phai_directory::change_from_value(&v, &|p| format!("$6$t${}", p.len()))?;
         self.dir.lock().unwrap().apply(&c, NOW).map_err(|e| format!("refused ({e}) | {}", e.thai()))?;
         Ok(c.describe())
+    }
+    fn services(&self) -> Result<phai_json::Value, String> {
+        let f = *self.files.lock().unwrap();
+        Ok(phai_json::parse(&format!(r#"{{"services":[{{"name":"files","service":"phai-smb","on":{},"here":{}}}]}}"#, f == Some(true), f.is_some())).unwrap())
+    }
+    fn service_switch(&self, name: &str, on: bool) -> Result<(), String> {
+        assert_eq!(name, "files");
+        let mut f = self.files.lock().unwrap();
+        if f.is_none() {
+            return Err("/etc/phai/services/phai-smb: not on this machine".into());
+        }
+        *f = Some(on);
+        Ok(())
     }
 }
 
@@ -386,4 +401,42 @@ fn people_page_change_json() {
     // a policy: numbers, programs as a list, blank fields left out
     assert_eq!(f(&[("op", "set-policy"), ("who", "sales"), ("password_min", "12"), ("lock_minutes", ""), ("deny_programs", "Foot,  firefox")]).unwrap(), r#"{"op":"set-policy","who":"sales","password_min":12,"deny_programs":["foot","firefox"]}"#);
     assert!(f(&[("op", "set-policy"), ("who", "*"), ("lock_minutes", "ten")]).is_err());
+}
+
+#[test]
+fn the_shared_folders_page() {
+    let a = admin(true);
+    assert_eq!(a.handle(&request("GET", "/phai/shares", None, ""), NOW).status, 303, "signed in first");
+    assert_eq!(a.handle(&request("POST", "/phai/shares", None, "do=on"), NOW).status, 403);
+    let c = sign_in(&a);
+    let get = || text(&a.handle(&request("GET", "/phai/shares", Some(&c), ""), NOW));
+    let post = |body: &str| text(&a.handle(&request("POST", "/phai/shares", Some(&c), body), NOW));
+    // a machine without the service
+    assert!(get().contains("เครื่องนี้ยังไม่มีบริการแชร์ไฟล์"));
+    let p = post("do=on");
+    assert!(p.contains("ทำไม่สำเร็จ") && a.work.logged.lock().unwrap().iter().any(|l| l.contains("not on this machine")), "{p}");
+    // off, then on: the address for each kind of computer, by the machine's name
+    *a.work.files.lock().unwrap() = Some(false);
+    let p = get();
+    assert!(p.contains("ปิดอยู่") && p.contains("value=\"on\"") && p.contains("href=\"/phai/shares\" class=\"here\""), "{p}");
+    let p = post("do=on");
+    assert!(p.contains("เปิดแชร์ไฟล์แล้ว") && p.contains(r"\phai</b>") && p.contains("smb://phai.local"), "{p}");
+    assert_eq!(*a.work.files.lock().unwrap(), Some(true));
+    // off is asked again; nothing changed until sure
+    let p = post("do=off");
+    assert!(p.contains("คนที่เปิดไฟล์อยู่จะหลุด") && p.contains("name=\"sure\" value=\"yes\""), "{p}");
+    assert_eq!(*a.work.files.lock().unwrap(), Some(true));
+    assert!(post("do=off&sure=yes").contains("ปิดแชร์ไฟล์แล้ว"));
+    assert_eq!(*a.work.files.lock().unwrap(), Some(false));
+    // anything else is no change
+    assert_eq!(a.handle(&request("POST", "/phai/shares", Some(&c), "do=rm"), NOW).status, 303);
+    // the shares, who may use them in Thai, a name with a tag shown as text
+    let people = |body: &str| text(&a.handle(&request("POST", "/phai/people", Some(&c), body), NOW));
+    people("op=add-group&display=%E0%B8%9D%E0%B9%88%E0%B8%B2%E0%B8%A2%E0%B8%82%E0%B8%B2%E0%B8%A2&name=sales");
+    people("op=add-share&display=Docs+%3Cb%3E&name=docs");
+    people("op=grant&share=docs&path=&who=sales&level=read-write");
+    people("op=grant&share=docs&path=&who=*&level=read");
+    let p = get();
+    assert!(p.contains("Docs &lt;b&gt; (docs)") && (p.contains("ทุกคน อ่าน · ฝ่ายขาย อ่านเขียน") || p.contains("ฝ่ายขาย อ่านเขียน · ทุกคน อ่าน")), "{p}");
+    assert!(!p.contains("Docs <b>"));
 }

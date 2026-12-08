@@ -55,6 +55,15 @@ impl ServerManagerEvents for ServerManager {
         self.asked = Some(SrvCtl::Page(9));
     }
 
+    fn page_shares(&mut self, _sender: &Control) {
+        self.asked = Some(SrvCtl::Page(10));
+    }
+
+    /// แชร์ไฟล์'s own button does what เพิ่มบริการ's does (on; off asked twice)
+    fn share_toggle(&mut self, _sender: &Control) {
+        self.asked = Some(SrvCtl::Role(0));
+    }
+
     fn pin_new(&mut self, _sender: &Control) {
         self.asked = Some(SrvCtl::PinNew);
     }
@@ -77,7 +86,7 @@ impl ServerManagerEvents for ServerManager {
 }
 
 /// The nav rows' ids, in the order of [`SERVER_PAGES`].
-pub const PAGES: [&str; 10] = ["overview", "perf", "services", "network", "name_time", "users", "backup", "update", "power", "office"];
+pub const PAGES: [&str; 11] = ["overview", "perf", "services", "network", "name_time", "users", "backup", "update", "power", "office", "shares"];
 
 /// The form as the view shows it: its page checked and named, the buttons of other pages hidden.
 pub fn live(s: &ServerView) -> Live {
@@ -103,9 +112,20 @@ pub fn live(s: &ServerView) -> Live {
     } else {
         l.set_text("pin_new", "PIN ใหม่");
     }
+    // แชร์ไฟล์: เปิด while off, ปิด while on, ยืนยันปิด after a first press; none where phaid
+    // cannot turn it on
+    match s.data.roles.first().copied().flatten() {
+        Some(on) if page == 10 => {
+            let asked = on && s.confirm.as_deref() == Some(crate::shell::SERVER_ROLE_NAMES[0]);
+            l.set_text("share_toggle", if asked { "ยืนยันปิด" } else if on { "ปิดแชร์ไฟล์" } else { "เปิดแชร์ไฟล์" });
+        }
+        _ => {
+            l.hidden.insert("share_toggle".into());
+        }
+    }
     if !s.read {
         // nothing to back up or power yet: the page says it is still reading
-        l.hidden.extend(["backup_now", "restart", "shutdown", "pin_new", "pin_cancel"].map(String::from));
+        l.hidden.extend(["backup_now", "restart", "shutdown", "pin_new", "pin_cancel", "share_toggle"].map(String::from));
     }
     l
 }
@@ -182,5 +202,25 @@ mod tests {
         s.data.office = Some(Office::default());
         s.page = 0;
         assert!(live(&s).hidden.contains("pin_new") && live(&s).hidden.contains("pin_cancel"));
+    }
+
+    /// แชร์ไฟล์: its button says what a press does and does what เพิ่มบริการ's does; hidden
+    /// where phaid cannot turn it on and on every other page.
+    #[test]
+    fn the_shares_page() {
+        let r = Rect::new(100, 50, 860, 540);
+        let mut s = ServerView { read: true, page: 10, ..ServerView::default() };
+        assert!(live(&s).hidden.contains("share_toggle"), "phaid has not said");
+        s.data.roles = vec![Some(false), None, None, None];
+        assert_eq!(live(&s).text.get("share_toggle").map(String::as_str), Some("เปิดแชร์ไฟล์"));
+        let b = FORM.rect(r, "share_toggle").unwrap();
+        assert_eq!(click(r, &s, b.x + 5, b.y + 5), Some(SrvCtl::Role(0)));
+        s.data.roles[0] = Some(true);
+        assert_eq!(live(&s).text.get("share_toggle").map(String::as_str), Some("ปิดแชร์ไฟล์"));
+        s.confirm = Some("files".into());
+        assert_eq!(live(&s).text.get("share_toggle").map(String::as_str), Some("ยืนยันปิด"));
+        s.page = 2;
+        assert!(live(&s).hidden.contains("share_toggle"));
+        assert_eq!(click(r, &s, b.x + 5, b.y + 5), None);
     }
 }

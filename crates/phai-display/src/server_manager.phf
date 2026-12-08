@@ -99,6 +99,17 @@ image = "share"
 bounds = [10, 412, 200, 38]
 on_click = "page_office"
 
+# แชร์ไฟล์ (docs/smb.md ส6): the shared folders, who may use each, the address to type in
+# Windows; turned on and off here as from เพิ่มบริการ
+[[control]]
+kind = "button"
+id = "shares"
+text = "แชร์ไฟล์"
+class = "nav"
+image = "folder"
+bounds = [10, 456, 200, 38]
+on_click = "page_shares"
+
 [[control]]
 kind = "panel"
 id = "divider"
@@ -125,7 +136,8 @@ kind = "button"
 id = "backup_now"
 text = "สำรองตอนนี้"
 class = "primary"
-bounds = [236, 480, 170, 38]
+# above the note line at the window's foot
+bounds = [236, 464, 170, 38]
 anchor = "left bottom"
 on_click = "backup_now"
 
@@ -162,3 +174,12 @@ text = "ปิดรับ"
 image = "close"
 bounds = [446, 212, 130, 38]
 on_click = "pin_cancel"
+
+[[control]]
+kind = "button"
+id = "share_toggle"
+text = "เปิดแชร์ไฟล์"
+class = "primary"
+image = "folder"
+bounds = [236, 116, 190, 36]
+on_click = "share_toggle"

@@ -193,6 +193,16 @@ impl Work for Machine {
         crate::dir::command(&req).map_err(|f| f.message)
     }
 
+    fn services(&self) -> Result<phai_json::Value, String> {
+        let req = phai_ipc::Request { id: 0, cmd: "services".into(), args: vec![] };
+        crate::services::command(&req).map_err(|f| f.message)
+    }
+
+    fn service_switch(&self, name: &str, on: bool) -> Result<(), String> {
+        let req = phai_ipc::Request { id: 0, cmd: if on { "service-on" } else { "service-off" }.into(), args: vec![("name".into(), phai_json::Value::from(name))] };
+        crate::services::command(&req).map(|_| ()).map_err(|f| f.message)
+    }
+
     fn directory_change(&self, change: &str, by: &str) -> Result<String, String> {
         let req = phai_ipc::Request { id: 0, cmd: "dir-change".into(), args: vec![("change".into(), phai_json::Value::from(change)), ("by".into(), phai_json::Value::from(by))] };
         let v = crate::dir::command(&req).map_err(|f| f.message)?;

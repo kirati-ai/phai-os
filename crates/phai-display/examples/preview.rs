@@ -154,6 +154,10 @@ fn main() {
             }),
             // แชร์ไฟล์ on (phaid can turn it on and off); the others not yet
             roles: vec![Some(true), None, None, None],
+            shares: [("docs", "เอกสารกลาง", "/srv/docs", "ทุกคน อ่าน · ฝ่ายบัญชี อ่านเขียน"), ("sales", "ฝ่ายขาย", "/srv/sales", "ฝ่ายขาย อ่านเขียน · หัวหน้า จัดการ"), ("boss", "ผู้บริหาร", "/srv/boss", "มานะ อ่านเขียน · สิทธิ์ของโฟลเดอร์ย่อย 2 ข้อ")]
+                .iter()
+                .map(|(n, d, dir, w)| phai_display::server::ShareRow { name: n.to_string(), display: d.to_string(), dir: dir.to_string(), who: w.to_string() })
+                .collect(),
         },
         office_from: 0,
         confirm: Some("boss".into()),

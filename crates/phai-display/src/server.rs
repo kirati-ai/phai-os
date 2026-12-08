@@ -24,6 +24,73 @@ pub struct ServerData {
     /// เพิ่มบริการ: each of shell::SERVER_ROLES on or off as phaid's `services` says; None for a
     /// role phaid cannot turn on yet (or when it did not answer).
     pub roles: Vec<Option<bool>>,
+    /// แชร์ไฟล์: the directory's shares as the page lists them (phaid's `dir-show`).
+    pub shares: Vec<ShareRow>,
+}
+
+/// A share on the แชร์ไฟล์ page: its name to type, the name people see, its folder, and who may
+/// use it (the rules of the whole share, in Thai; rules of folders inside it counted).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ShareRow {
+    pub name: String,
+    pub display: String,
+    pub dir: String,
+    pub who: String,
+}
+
+/// แชร์ไฟล์'s rows from `dir-show`: who in a rule shown by the name people see (a group's, a
+/// person's; ทุกคน for everyone), each with its level in Thai, deny rules first as they win.
+pub fn share_rows(dir: &phai_json::Value) -> Vec<ShareRow> {
+    let list = |k: &str| dir.get(k).and_then(|v| v.as_array()).unwrap_or(&[]);
+    let s = |v: &phai_json::Value, k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let shown = |who: &str| -> String {
+        if who == phai_directory::EVERYONE {
+            return "ทุกคน".into();
+        }
+        for k in ["groups", "people"] {
+            let key = if k == "groups" { "name" } else { "login" };
+            if let Some(g) = list(k).iter().find(|g| g.get(key).and_then(|x| x.as_str()) == Some(who)) {
+                let d = s(g, "display");
+                return if d.is_empty() { who.to_string() } else { d };
+            }
+        }
+        who.to_string()
+    };
+    list("shares")
+        .iter()
+        .map(|sh| {
+            let rules = list_of(sh, "rules");
+            let whole: Vec<&phai_json::Value> = rules.iter().filter(|r| s(r, "path").is_empty()).collect();
+            let mut parts: Vec<(bool, String)> = whole
+                .iter()
+                .map(|r| {
+                    let level = s(r, "level");
+                    let th = match level.as_str() {
+                        "read" => "อ่าน",
+                        "read-write" => "อ่านเขียน",
+                        "manage" => "จัดการ",
+                        "deny" => "ห้าม",
+                        _ => "ไม่มีสิทธิ์",
+                    };
+                    (level != "deny", format!("{} {th}", shown(&s(r, "who"))))
+                })
+                .collect();
+            parts.sort_by_key(|p| p.0);
+            let mut who: Vec<String> = parts.into_iter().map(|p| p.1).collect();
+            if who.is_empty() {
+                who.push("ยังไม่มีใครใช้ได้".into());
+            }
+            let inner = rules.len() - whole.len();
+            if inner > 0 {
+                who.push(format!("สิทธิ์ของโฟลเดอร์ย่อย {inner} ข้อ"));
+            }
+            ShareRow { name: s(sh, "name"), display: s(sh, "display"), dir: s(sh, "dir"), who: who.join(" · ") }
+        })
+        .collect()
+}
+
+fn list_of<'a>(v: &'a phai_json::Value, k: &str) -> &'a [phai_json::Value] {
+    v.get(k).and_then(|x| x.as_array()).unwrap_or(&[])
 }
 
 /// เพิ่มบริการ's roles from phaid's answer to `services`, in shell::SERVER_ROLE_NAMES' order: a
@@ -183,6 +250,9 @@ pub fn gather() -> ServerData {
     if let (Ok(p), Ok(m)) = (look, machines) {
         d.office = Some(office(&p, &m));
     }
+    if let Ok(dir) = phai_ipc::call("dir-show") {
+        d.shares = share_rows(&dir);
+    }
     d.roles = match phai_ipc::call("services") {
         Ok(v) => roles(&v, &crate::shell::SERVER_ROLE_NAMES),
         Err(_) => vec![None; crate::shell::SERVER_ROLE_NAMES.len()],
@@ -330,6 +400,19 @@ pub fn rate(b: f64) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_shares_in_thai() {
+        let v = phai_json::parse(r#"{"people":[{"login":"somchai","display":"สมชาย"}],"groups":[{"name":"sales","display":"ฝ่ายขาย"}],
+            "shares":[{"name":"docs","display":"เอกสาร","dir":"/srv/docs","rules":[{"path":"","who":"*","level":"read"},{"path":"","who":"somchai","level":"deny"},{"path":"ลับ","who":"sales","level":"read-write"}]},
+            {"name":"sales","display":"ฝ่ายขาย","dir":"/srv/sales","rules":[{"path":"","who":"sales","level":"read-write"}]},{"name":"empty","display":"","dir":"/srv/e","rules":[]}]}"#).unwrap();
+        let r = share_rows(&v);
+        assert_eq!(r[0].who, "สมชาย ห้าม · ทุกคน อ่าน · สิทธิ์ของโฟลเดอร์ย่อย 1 ข้อ");
+        assert_eq!((r[0].name.as_str(), r[0].display.as_str(), r[0].dir.as_str()), ("docs", "เอกสาร", "/srv/docs"));
+        assert_eq!(r[1].who, "ฝ่ายขาย อ่านเขียน");
+        assert_eq!(r[2].who, "ยังไม่มีใครใช้ได้");
+        assert!(share_rows(&phai_json::parse("{}").unwrap()).is_empty());
+    }
 
     #[test]
     fn the_roles_from_phaids_services() {

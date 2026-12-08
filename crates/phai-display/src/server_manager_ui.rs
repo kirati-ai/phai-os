@@ -22,14 +22,16 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Button, id: "update", text: "อัปเดต", bounds: [10, 324, 200, 38], anchor: 3, class: "nav", image: "update", font_size: 0, bold: false, on_click: "page_update" },
         Control { kind: Kind::Button, id: "power", text: "พลังงาน", bounds: [10, 368, 200, 38], anchor: 3, class: "nav", image: "power", font_size: 0, bold: false, on_click: "page_power" },
         Control { kind: Kind::Button, id: "office", text: "ออฟฟิศ", bounds: [10, 412, 200, 38], anchor: 3, class: "nav", image: "share", font_size: 0, bold: false, on_click: "page_office" },
+        Control { kind: Kind::Button, id: "shares", text: "แชร์ไฟล์", bounds: [10, 456, 200, 38], anchor: 3, class: "nav", image: "folder", font_size: 0, bold: false, on_click: "page_shares" },
         Control { kind: Kind::Panel, id: "divider", text: "", bounds: [220, 10, 1, 520], anchor: 11, class: "line", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "title", text: "ภาพรวม", bounds: [236, 17, 600, 36], anchor: 7, class: "heading", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Panel, id: "page", text: "", bounds: [236, 70, 600, 460], anchor: 15, class: "", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Button, id: "backup_now", text: "สำรองตอนนี้", bounds: [236, 480, 170, 38], anchor: 9, class: "primary", image: "", font_size: 0, bold: false, on_click: "backup_now" },
+        Control { kind: Kind::Button, id: "backup_now", text: "สำรองตอนนี้", bounds: [236, 464, 170, 38], anchor: 9, class: "primary", image: "", font_size: 0, bold: false, on_click: "backup_now" },
         Control { kind: Kind::Button, id: "restart", text: "เริ่มเครื่องใหม่", bounds: [236, 140, 200, 42], anchor: 3, class: "primary", image: "restart", font_size: 0, bold: false, on_click: "restart" },
         Control { kind: Kind::Button, id: "shutdown", text: "ปิดเครื่อง", bounds: [456, 140, 200, 42], anchor: 3, class: "", image: "power", font_size: 0, bold: false, on_click: "shutdown" },
         Control { kind: Kind::Button, id: "pin_new", text: "เปิดรับเครื่องใหม่", bounds: [236, 212, 200, 38], anchor: 3, class: "primary", image: "add", font_size: 0, bold: false, on_click: "pin_new" },
         Control { kind: Kind::Button, id: "pin_cancel", text: "ปิดรับ", bounds: [446, 212, 130, 38], anchor: 3, class: "", image: "close", font_size: 0, bold: false, on_click: "pin_cancel" },
+        Control { kind: Kind::Button, id: "share_toggle", text: "เปิดแชร์ไฟล์", bounds: [236, 116, 190, 36], anchor: 3, class: "primary", image: "folder", font_size: 0, bold: false, on_click: "share_toggle" },
     ],
 };
 
@@ -80,6 +82,9 @@ pub trait ServerManagerEvents {
     fn page_office(&mut self, sender: &Control) {
         let _ = sender;
     }
+    fn page_shares(&mut self, sender: &Control) {
+        let _ = sender;
+    }
     fn backup_now(&mut self, sender: &Control) {
         let _ = sender;
     }
@@ -93,6 +98,9 @@ pub trait ServerManagerEvents {
         let _ = sender;
     }
     fn pin_cancel(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn share_toggle(&mut self, sender: &Control) {
         let _ = sender;
     }
 }
@@ -110,11 +118,13 @@ pub fn clicked<E: ServerManagerEvents + ?Sized>(events: &mut E, c: &Control) {
         "page_update" => events.page_update(c),
         "page_power" => events.page_power(c),
         "page_office" => events.page_office(c),
+        "page_shares" => events.page_shares(c),
         "backup_now" => events.backup_now(c),
         "restart" => events.restart(c),
         "shutdown" => events.shutdown(c),
         "pin_new" => events.pin_new(c),
         "pin_cancel" => events.pin_cancel(c),
+        "share_toggle" => events.share_toggle(c),
         _ => {}
     }
 }
