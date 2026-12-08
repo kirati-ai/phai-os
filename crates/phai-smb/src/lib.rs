@@ -21,6 +21,7 @@ pub mod negotiate;
 pub mod conn;
 pub mod lock;
 pub mod ntlm;
+pub mod rpc;
 pub mod seal;
 pub mod share;
 pub mod sign;

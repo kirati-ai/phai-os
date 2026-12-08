@@ -42,8 +42,23 @@ const ALL_ACCESS: u32 = 0x001f_01ff;
 const WRITE_BITS: u32 = 0x2 | 0x4 | 0x10 | 0x40 | 0x100 | 0x1_0000 | 0x4_0000 | 0x8_0000 | 0x4000_0000 | 0x1000_0000;
 const MAXIMUM_ALLOWED: u32 = 0x0200_0000;
 
-/// The pipe share (IPC$): the share list comes through it in ส4.
+/// The pipe share (IPC$): the share list comes through its `srvsvc` pipe (ส4, rpc.rs).
 const IPC: usize = usize::MAX;
+
+/// Pipes one connection may hold open.
+const MAX_PIPES: usize = 16;
+
+/// FSCTL_PIPE_TRANSCEIVE ([MS-FSCC] 2.3.49): a write and a read in one IOCTL.
+const PIPE_TRANSCEIVE: u32 = 0x0011_c017;
+const PIPE_EMPTY: u32 = 0xc000_00d9;
+const PIPE_BROKEN: u32 = 0xc000_014b;
+
+/// An open of the `srvsvc` pipe.
+pub(super) struct PipeOpen {
+    tree: u32,
+    session: u64,
+    pipe: crate::rpc::Pipe,
+}
 
 pub(super) struct Tree {
     share: usize,
@@ -318,6 +333,7 @@ impl Connection {
     /// The trees and files of a session that ended.
     pub(super) fn forget_session(&mut self, session: u64) {
         self.trees.retain(|_, t| t.session != session);
+        self.pipes.retain(|_, p| p.session != session);
         self.let_go(|o| o.session == session);
     }
 
@@ -558,14 +574,15 @@ impl Connection {
         let Some(tree) = self.trees.get(&tid).filter(|t| t.session == sid).map(|t| (t.share, t.write)) else { return Some(no(status::NETWORK_NAME_DELETED)) };
         if command == cmd::TREE_DISCONNECT {
             self.trees.remove(&tid);
+            self.pipes.retain(|_, p| p.tree != tid);
             self.let_go(|o| o.tree == tid);
             return Some((status::SUCCESS, vec![4, 0, 0, 0], None));
         }
-        if command == cmd::IOCTL {
+        if command == cmd::IOCTL && !(tree.0 == IPC && u32_at(b, 4) == Some(PIPE_TRANSCEIVE)) {
             return self.ioctl(b, msg);
         }
         if tree.0 == IPC {
-            return Some(no(if command == cmd::CREATE { status::OBJECT_NAME_NOT_FOUND } else { status::NOT_SUPPORTED }));
+            return Some(self.pipe_command(command, sid, tid, b, msg, last));
         }
         if !self.become_user(sid) {
             self.events.push(format!("session {sid:#x}: its person has no account on this machine"));
@@ -611,6 +628,118 @@ impl Connection {
             cmd::CHANGE_NOTIFY => self.change_notify(fid, b),
             _ => no(status::NOT_SUPPORTED),
         })
+    }
+
+    /// A command in IPC$: only the `srvsvc` pipe is there ([MS-SRVS] 2.1), and FSCTL_PIPE_TRANSCEIVE
+    /// on it (other IOCTLs, VALIDATE_NEGOTIATE_INFO among them, as in any tree).
+    fn pipe_command(&mut self, command: u16, sid: u64, tid: u32, b: &[u8], msg: &[u8], last: Option<u64>) -> Answer {
+        let fid_at = |at: usize| match file_id(b, at) {
+            Some(u64::MAX) => last,
+            f => f,
+        };
+        let mine = |s: &Self, fid: Option<u64>| fid.filter(|f| s.pipes.get(f).is_some_and(|p| p.session == sid && p.tree == tid));
+        match command {
+            cmd::IOCTL if u32_at(b, 4) == Some(PIPE_TRANSCEIVE) => {
+                let Some(fid) = mine(self, fid_at(8)) else { return no(status::FILE_CLOSED) };
+                let (ioff, ilen, max) = (u32_at(b, 24).unwrap_or(0) as usize, u32_at(b, 28).unwrap_or(0) as usize, u32_at(b, 44).unwrap_or(0) as usize);
+                let Some(input) = msg.get(ioff..ioff + ilen) else { return no(status::INVALID_PARAMETER) };
+                let Some(host) = self.host_for(sid) else { return no(status::USER_SESSION_DELETED) };
+                let p = &mut self.pipes.get_mut(&fid).unwrap().pipe;
+                if p.write(input, &host).is_err() {
+                    return no(PIPE_BROKEN);
+                }
+                let Some((out, more)) = p.read(max.min(crate::wire::MAX_IO as usize)) else { return no(PIPE_EMPTY) };
+                let mut r = 49u16.to_le_bytes().to_vec();
+                r.extend_from_slice(&[0; 2]);
+                r.extend_from_slice(&PIPE_TRANSCEIVE.to_le_bytes());
+                r.extend_from_slice(&id_bytes(fid));
+                r.extend_from_slice(&((HEADER + 48) as u32).to_le_bytes()); // input: none given back
+                r.extend_from_slice(&0u32.to_le_bytes());
+                r.extend_from_slice(&((HEADER + 48) as u32).to_le_bytes());
+                r.extend_from_slice(&(out.len() as u32).to_le_bytes());
+                r.extend_from_slice(&[0; 8]);
+                r.extend_from_slice(&out);
+                (if more { status::BUFFER_OVERFLOW } else { status::SUCCESS }, r, None)
+            }
+            cmd::CREATE => {
+                let (Some(noff), Some(nlen)) = (u16_at(b, 44), u16_at(b, 46)) else { return no(status::INVALID_PARAMETER) };
+                let name = msg.get(noff as usize..noff as usize + nlen as usize).and_then(share::utf16_text).unwrap_or_default();
+                if !name.trim_start_matches('\\').eq_ignore_ascii_case("srvsvc") {
+                    return no(status::OBJECT_NAME_NOT_FOUND);
+                }
+                if self.pipes.iter().filter(|(_, p)| p.session == sid).count() >= MAX_PIPES {
+                    return no(status::INSUFFICIENT_RESOURCES);
+                }
+                let fid = self.new_file_id();
+                self.pipes.insert(fid, PipeOpen { tree: tid, session: sid, pipe: crate::rpc::Pipe::new() });
+                let mut r = 89u16.to_le_bytes().to_vec();
+                r.extend_from_slice(&[0, 0]);
+                r.extend_from_slice(&1u32.to_le_bytes()); // FILE_OPENED
+                r.extend_from_slice(&[0; 32]); // no times
+                r.extend_from_slice(&4096u64.to_le_bytes());
+                r.extend_from_slice(&0u64.to_le_bytes());
+                r.extend_from_slice(&0x80u32.to_le_bytes()); // FILE_ATTRIBUTE_NORMAL
+                r.extend_from_slice(&[0; 4]);
+                r.extend_from_slice(&id_bytes(fid));
+                r.extend_from_slice(&[0; 8]);
+                (status::SUCCESS, r, None)
+            }
+            cmd::WRITE => {
+                let Some(fid) = mine(self, fid_at(16)) else { return no(status::FILE_CLOSED) };
+                let (doff, len) = (u16_at(b, 2).unwrap_or(0) as usize, u32_at(b, 4).unwrap_or(0) as usize);
+                let Some(data) = msg.get(doff..doff + len) else { return no(status::INVALID_PARAMETER) };
+                let Some(host) = self.host_for(sid) else { return no(status::USER_SESSION_DELETED) };
+                if self.pipes.get_mut(&fid).unwrap().pipe.write(data, &host).is_err() {
+                    return no(PIPE_BROKEN);
+                }
+                let mut r = 17u16.to_le_bytes().to_vec();
+                r.extend_from_slice(&[0; 2]);
+                r.extend_from_slice(&(len as u32).to_le_bytes());
+                r.extend_from_slice(&[0; 8]);
+                (status::SUCCESS, r, None)
+            }
+            cmd::READ => {
+                let Some(fid) = mine(self, fid_at(16)) else { return no(status::FILE_CLOSED) };
+                let len = u32_at(b, 4).unwrap_or(0).min(crate::wire::MAX_IO) as usize;
+                let Some((out, more)) = self.pipes.get_mut(&fid).unwrap().pipe.read(len) else { return no(PIPE_EMPTY) };
+                let mut r = 17u16.to_le_bytes().to_vec();
+                r.push((HEADER + 16) as u8);
+                r.push(0);
+                r.extend_from_slice(&(out.len() as u32).to_le_bytes());
+                r.extend_from_slice(&[0; 8]);
+                r.extend_from_slice(&out);
+                (if more { status::BUFFER_OVERFLOW } else { status::SUCCESS }, r, None)
+            }
+            cmd::CLOSE => {
+                let Some(fid) = mine(self, fid_at(8)) else { return no(status::FILE_CLOSED) };
+                self.pipes.remove(&fid);
+                let mut r = 60u16.to_le_bytes().to_vec();
+                r.resize(60, 0);
+                (status::SUCCESS, r, None)
+            }
+            cmd::FLUSH => match mine(self, fid_at(8)) {
+                Some(_) => (status::SUCCESS, vec![4, 0, 0, 0], None),
+                None => no(status::FILE_CLOSED),
+            },
+            _ => no(status::NOT_SUPPORTED),
+        }
+    }
+
+    /// What srvsvc answers a session's person: the machine's name, and the shares they may open.
+    fn host_for(&self, sid: u64) -> Option<crate::rpc::Host> {
+        let user = self.user_of(sid)?;
+        let shares = self.cfg.shares.iter().filter(|s| (self.cfg.access)(&user, &s.name) != Access::None).map(|s| crate::rpc::ShareEntry { name: s.name.clone(), kind: crate::rpc::STYPE_DISKTREE, remark: s.remark.clone() }).collect();
+        Some(crate::rpc::Host { name: self.cfg.name.clone(), comment: String::new(), shares })
+    }
+
+    /// A file id no open and no pipe has.
+    fn new_file_id(&mut self) -> u64 {
+        let mut fid = self.next_file;
+        while fid == 0 || fid == u64::MAX || self.opens.contains_key(&fid) || self.pipes.contains_key(&fid) {
+            fid = fid.wrapping_add(1);
+        }
+        self.next_file = fid.wrapping_add(1);
+        fid
     }
 
     /// TREE_CONNECT (2.2.9, 3.3.5.7): `\\server\share`; IPC$ as a pipe share.
@@ -741,11 +870,7 @@ impl Connection {
         };
         let info = Info::of(&meta, path.file_name().and_then(|n| n.to_str()).unwrap_or(""));
         let access = if want & MAXIMUM_ALLOWED != 0 || want == 0 { if tree.1 { ALL_ACCESS } else { READ_ACCESS } } else { want };
-        let mut fid = self.next_file;
-        while fid == 0 || fid == u64::MAX || self.opens.contains_key(&fid) {
-            fid = fid.wrapping_add(1);
-        }
-        self.next_file = fid.wrapping_add(1);
+        let fid = self.new_file_id();
         let shown = share::parts(&name).map(|p| p.join("\\")).unwrap_or_default();
         let held = (!dir).then(|| crate::lock::Held { locks: self.cfg.locks.clone(), key: crate::lock::key_of(&meta, &path), owner: crate::lock::owner() });
         self.opens.insert(fid, Open { tree: tid, session: sid, path, name: shown, dir, file, access, delete, scan: None, held, notify: None });

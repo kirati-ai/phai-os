@@ -254,7 +254,7 @@ fn what_ends_a_connection() {
 fn file_server(root: &std::path::Path) -> Connection {
     let mut users = HashMap::new();
     users.insert("somchai".to_string(), nt_hash("ไผ่-2026"));
-    let shares = vec![crate::share::ShareDef { name: "Docs".into(), dir: root.join("docs") }, crate::share::ShareDef { name: "sales".into(), dir: root.join("sales") }];
+    let shares = vec![crate::share::ShareDef { name: "Docs".into(), dir: root.join("docs"), remark: "เอกสาร".into() }, crate::share::ShareDef { name: "sales".into(), dir: root.join("sales"), remark: "ฝ่ายขาย".into() }];
     let access = Box::new(|u: &str, s: &str| match (u, s) {
         ("somchai", "Docs") => crate::share::Access::Write,
         ("somchai", "sales") => crate::share::Access::Read,
@@ -770,4 +770,124 @@ fn a_tree_watched_tells_what_changes_below() {
     assert_eq!(status_of(&ask(&mut c, cmd::CLOSE, tid, &fid_body(8, 24, &fid, &[24, 0]))), status::SUCCESS);
     assert!(c.watcher.is_empty());
     let _ = std::fs::remove_dir_all(&root);
+}
+
+// ---------------------------------------------------------------- ส4: the share list
+
+/// Through a whole signed session: IPC$, the `srvsvc` pipe, a bind written and read, the share
+/// list by FSCTL_PIPE_TRANSCEIVE (a short buffer: the rest by READ); the person sees only the
+/// shares they may open, and IPC$.
+#[test]
+fn the_share_list_comes_through_ipc() {
+    let mut users = HashMap::new();
+    users.insert("somchai".to_string(), nt_hash("ไผ่-2026"));
+    let share = |n: &str, r: &str| crate::share::ShareDef { name: n.into(), dir: std::env::temp_dir(), remark: r.into() };
+    let shares = vec![share("Docs", "เอกสาร"), share("hr", "บุคคล"), share("sales", "ฝ่ายขาย")];
+    let access = Box::new(|u: &str, s: &str| match (u, s) {
+        ("somchai", "Docs") => crate::share::Access::Write,
+        ("somchai", "sales") => crate::share::Access::Read,
+        _ => crate::share::Access::None,
+    });
+    let mut c = Connection::new(Arc::new(Config { name: "phai-server".into(), guid: [0x22; 16], users, shares, access, ids: Box::new(|_| Some((20001, 19999, vec![19999]))), locks: Default::default(), encrypt: false }), rng);
+    let (_, s, sid) = sign_in(&mut c, &[0x0300, 0x0311], "somchai", "ไผ่-2026");
+    let mut id = 10;
+    let mut ask = |c: &mut Connection, command: u16, tid: u32, body: &[u8]| {
+        id += 1;
+        let a = send(c, &req(&s, command, sid, tid, id, body));
+        assert!(s.verify(&a), "every answer signed");
+        a
+    };
+    let ipc = Header::parse(&ask(&mut c, cmd::TREE_CONNECT, 0, &tree_req(r"\\phai-server\IPC$"))).unwrap().tree_id;
+    assert_eq!(status_of(&ask(&mut c, cmd::CREATE, ipc, &create_req("lsarpc", 0x0012_019f, 1, 0))), status::OBJECT_NAME_NOT_FOUND, "only srvsvc");
+    let cr = ask(&mut c, cmd::CREATE, ipc, &create_req("srvsvc", 0x0012_019f, 1, 0));
+    assert_eq!(status_of(&cr), status::SUCCESS);
+    let fid = cr[HEADER + 64..HEADER + 80].to_vec();
+
+    // bind: srvsvc 3.0 over NDR 2.0 (the UUIDs as carried: their first three fields little-endian)
+    let srvsvc = [0xc8, 0x4f, 0x32, 0x4b, 0x70, 0x16, 0xd3, 0x01, 0x12, 0x78, 0x5a, 0x47, 0xbf, 0x6e, 0xe1, 0x88];
+    let ndr = [0x04, 0x5d, 0x88, 0x8a, 0xeb, 0x1c, 0xc9, 0x11, 0x9f, 0xe8, 0x08, 0x00, 0x2b, 0x10, 0x48, 0x60];
+    let pdu = |kind: u8, call: u32, body: &[u8]| {
+        let mut p = vec![5, 0, kind, 3, 0x10, 0, 0, 0];
+        p.extend_from_slice(&((16 + body.len()) as u16).to_le_bytes());
+        p.extend_from_slice(&[0, 0]);
+        p.extend_from_slice(&call.to_le_bytes());
+        p.extend_from_slice(body);
+        p
+    };
+    let mut b = vec![0xb8, 0x10, 0xb8, 0x10, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0];
+    b.extend_from_slice(&srvsvc);
+    b.extend_from_slice(&[3, 0, 0, 0]);
+    b.extend_from_slice(&ndr);
+    b.extend_from_slice(&[2, 0, 0, 0]);
+    let bind = pdu(11, 1, &b);
+    let mut w = 49u16.to_le_bytes().to_vec();
+    w.extend_from_slice(&((HEADER + 48) as u16).to_le_bytes());
+    w.extend_from_slice(&(bind.len() as u32).to_le_bytes());
+    w.extend_from_slice(&[0; 8]);
+    w.extend_from_slice(&fid);
+    w.resize(48, 0);
+    w.extend_from_slice(&bind);
+    let wr = ask(&mut c, cmd::WRITE, ipc, &w);
+    assert_eq!((status_of(&wr), u32_at(&wr, HEADER + 4)), (status::SUCCESS, Some(bind.len() as u32)));
+    let read = |len: u32| {
+        let mut r = 49u16.to_le_bytes().to_vec();
+        r.extend_from_slice(&[0, 0]);
+        r.extend_from_slice(&len.to_le_bytes());
+        r.extend_from_slice(&[0; 8]);
+        r.extend_from_slice(&fid);
+        r.resize(49, 0);
+        r
+    };
+    let ack = ask(&mut c, cmd::READ, ipc, &read(4280));
+    assert_eq!(status_of(&ack), status::SUCCESS);
+    let a = &ack[HEADER + 16..];
+    assert_eq!((a[2], &a[26..38], a[38]), (12, &br"\PIPE\srvsvc"[..], 0), "bind_ack");
+    assert_eq!(u16::from_le_bytes([a[44], a[45]]), 0, "accepted");
+    assert_eq!(status_of(&ask(&mut c, cmd::READ, ipc, &read(4280))), 0xc000_00d9, "nothing more: the pipe is empty");
+
+    // NetrShareEnum, level 1: ServerName null, the level twice, an empty container, no limit, no resume
+    let mut stub = Vec::new();
+    for v in [0u32, 1, 1, 0x2_0000, 0, 0, u32::MAX, 0] {
+        stub.extend_from_slice(&v.to_le_bytes());
+    }
+    let mut rq = (stub.len() as u32).to_le_bytes().to_vec();
+    rq.extend_from_slice(&[0, 0, 15, 0]);
+    rq.extend_from_slice(&stub);
+    let call = pdu(0, 2, &rq);
+    let io = |max: u32| {
+        let mut b = 57u16.to_le_bytes().to_vec();
+        b.extend_from_slice(&[0, 0]);
+        b.extend_from_slice(&0x0011_c017u32.to_le_bytes());
+        b.extend_from_slice(&fid);
+        b.extend_from_slice(&((HEADER + 56) as u32).to_le_bytes());
+        b.extend_from_slice(&(call.len() as u32).to_le_bytes());
+        b.extend_from_slice(&[0; 12]);
+        b.extend_from_slice(&max.to_le_bytes());
+        b.extend_from_slice(&1u32.to_le_bytes());
+        b.resize(56, 0);
+        b.extend_from_slice(&call);
+        b
+    };
+    let t = ask(&mut c, cmd::IOCTL, ipc, &io(4280));
+    assert_eq!(status_of(&t), status::SUCCESS);
+    let out = &t[HEADER + 48..];
+    assert_eq!(u32_at(&t, HEADER + 36).unwrap() as usize, out.len());
+    assert_eq!((out[2], out[3]), (2, 3), "one response, whole");
+    assert_eq!(u32_at(out, 24 + 12), Some(3), "Docs, sales and IPC$");
+    let text = String::from_utf16_lossy(&out.chunks(2).map(|c| u16::from_le_bytes([c[0], *c.get(1).unwrap_or(&0)])).collect::<Vec<_>>());
+    assert!(text.contains("Docs\0") && text.contains("sales\0") && text.contains("IPC$\0") && text.contains("ฝ่ายขาย\0"), "{text:?}");
+    assert!(!text.contains("hr\0") && !text.contains("บุคคล"), "hr is not somchai's");
+    // a buffer too short: what fits, BUFFER_OVERFLOW, the rest by READ
+    let t = ask(&mut c, cmd::IOCTL, ipc, &io(40));
+    assert_eq!((status_of(&t), t.len() - HEADER - 48), (status::BUFFER_OVERFLOW, 40));
+    let rest = ask(&mut c, cmd::READ, ipc, &read(4280));
+    assert_eq!(status_of(&rest), status::SUCCESS);
+    assert_eq!([&t[HEADER + 48..], &rest[HEADER + 16..]].concat(), out, "the same answer, in two pieces");
+
+    // closed: gone
+    let mut cl = 24u16.to_le_bytes().to_vec();
+    cl.extend_from_slice(&[0; 6]);
+    cl.extend_from_slice(&fid);
+    assert_eq!(status_of(&ask(&mut c, cmd::CLOSE, ipc, &cl)), status::SUCCESS);
+    assert_eq!(status_of(&ask(&mut c, cmd::READ, ipc, &read(10))), status::FILE_CLOSED);
 }

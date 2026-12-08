@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 pub struct ShareDef {
     pub name: String,
     pub dir: PathBuf,
+    /// What the share list says of it (the directory's display name).
+    pub remark: String,
 }
 
 /// What a person may do in a share, as the directory says (the kernel holds every folder's own

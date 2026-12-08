@@ -69,6 +69,8 @@ pub struct Connection {
     sessions: HashMap<u64, Session>,
     trees: HashMap<u32, files::Tree>,
     opens: HashMap<u64, files::Open>,
+    /// The `srvsvc` pipes open on IPC$ (ส4), by file id (from the same numbers as `opens`).
+    pipes: HashMap<u64, files::PipeOpen>,
     next_tree: u32,
     next_file: u64,
     /// Whose file identity this thread has now (None: root's).
@@ -100,7 +102,7 @@ fn body_of(status_: u32, body: &[u8]) -> Vec<u8> {
 
 impl Connection {
     pub fn new(cfg: Arc<Config>, rng: Rng) -> Connection {
-        Connection { cfg, rng, agreed: None, wildcard: false, preauth: Preauth::default(), sessions: HashMap::new(), trees: HashMap::new(), opens: HashMap::new(), next_tree: 1, next_file: 1, acting: None, last_file: None, chain_failed: None, sealed_in: None, events: Vec::new(), watcher: Default::default(), pending: Vec::new(), next_async: 0, parked: None, outbox: Vec::new() }
+        Connection { cfg, rng, agreed: None, wildcard: false, preauth: Preauth::default(), sessions: HashMap::new(), trees: HashMap::new(), opens: HashMap::new(), pipes: HashMap::new(), next_tree: 1, next_file: 1, acting: None, last_file: None, chain_failed: None, sealed_in: None, events: Vec::new(), watcher: Default::default(), pending: Vec::new(), next_async: 0, parked: None, outbox: Vec::new() }
     }
 
     /// The descriptor that becomes readable when a watched folder changes (None: none watched).

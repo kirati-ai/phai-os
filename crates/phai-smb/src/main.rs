@@ -223,7 +223,7 @@ fn run(args: &[String]) -> Result<(), String> {
     let name = arg(args, "--name").unwrap_or_else(hostname);
     let dpath = arg(args, "--directory").unwrap_or_else(|| "/var/lib/phai/directory.json".into());
     let dir = std::fs::read_to_string(&dpath).ok().and_then(|t| phai_directory::Directory::parse(&t).ok()).unwrap_or_default();
-    let shares: Vec<ShareDef> = dir.shares.values().map(|s| ShareDef { name: s.name.clone(), dir: s.dir.clone().into() }).collect();
+    let shares: Vec<ShareDef> = dir.shares.values().map(|s| ShareDef { name: s.name.clone(), dir: s.dir.clone().into(), remark: s.display.clone() }).collect();
     // each person's right is the directory's as it is when they connect (read again when it changed)
     let kept = std::sync::Mutex::new((std::time::SystemTime::UNIX_EPOCH, dir));
     let access = Box::new(move |user: &str, share: &str| {
