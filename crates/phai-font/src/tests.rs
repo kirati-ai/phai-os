@@ -226,3 +226,96 @@ fn a_font_of_a_collection() {
     assert!(Font::parse_index(ttc, 1).is_err(), "no font 1");
     assert!(Font::parse_index(one, 1).is_err(), "a file of one font has no font 1");
 }
+
+/// A line's room as Word sets it: Noto Sans Thai says USE_TYPO_METRICS (its typographic metrics,
+/// 1061 + 450 + 0 of 1000); a font that does not falls back to Windows' metrics and GDI's external
+/// leading (a copy of the font with the bit cleared, its Windows ascent raised and hhea's gap set).
+#[test]
+fn line_metrics_are_word_s() {
+    let f = noto();
+    let m = f.line_metrics();
+    assert_eq!((m.ascent, m.descent, m.gap), (1.061, 0.45, 0.0));
+    assert!((m.height() - 1.511).abs() < 1e-6);
+    assert_eq!((f.weight(), f.italic()), (400, false));
+    // the same font with fsSelection bit 7 off, usWinAscent 1200, hhea's line gap 300
+    let mut d = f.data().to_vec();
+    let n = u16::from_be_bytes([d[4], d[5]]) as usize;
+    let at = |d: &[u8], tag: &[u8; 4]| -> usize {
+        (0..n).map(|i| 12 + i * 16).find(|&r| &d[r..r + 4] == tag).map(|r| u32::from_be_bytes([d[r + 8], d[r + 9], d[r + 10], d[r + 11]]) as usize).unwrap()
+    };
+    let (os2, hhea) = (at(&d, b"OS/2"), at(&d, b"hhea"));
+    d[os2 + 62] &= 0xFF;
+    d[os2 + 63] &= !0x80;
+    d[os2 + 74..os2 + 76].copy_from_slice(&1200u16.to_be_bytes());
+    d[hhea + 8..hhea + 10].copy_from_slice(&300i16.to_be_bytes());
+    let g = Font::parse(d).unwrap();
+    let m = g.line_metrics();
+    // Windows' 1200 + 450; GDI's external leading: hhea's gap 300 less (1650 - 1511) = 161
+    assert_eq!((m.ascent, m.descent), (1.2, 0.45));
+    assert!((m.gap - 0.161).abs() < 1e-6, "{}", m.gap);
+}
+
+/// A made-up italic leans the outline right by tan 12 degrees for each unit up; a made-up bold
+/// spreads the coverage right and keeps its place.
+#[test]
+fn made_up_italic_and_bold() {
+    use crate::shape::{embolden, oblique, OBLIQUE};
+    let sq = [Cmd::Move(0.0, 0.0), Cmd::Line(10.0, 0.0), Cmd::Line(10.0, 10.0), Cmd::Line(0.0, 10.0), Cmd::Close];
+    let o = oblique(&sq);
+    assert_eq!(o[0], Cmd::Move(0.0, 0.0));
+    assert_eq!(o[2], Cmd::Line(10.0 + 10.0 * OBLIQUE, 10.0));
+    let b = rasterize(&sq, 1.0, 0.0);
+    let heavy = embolden(&b, 1.5);
+    assert_eq!((heavy.w, heavy.h, heavy.left, heavy.top), (12, 10, b.left, b.top));
+    let ink = |b: &crate::raster::Bitmap| b.cov.iter().map(|&c| c as u32).sum::<u32>();
+    assert!(ink(&heavy) > ink(&b) + 10 * 255, "{} {}", ink(&heavy), ink(&b));
+    assert_eq!(ink(&embolden(&b, 0.0)), ink(&b));
+    assert_eq!(embolden(&b, 100.0).w, b.w + 9, "at most 8 pixels");
+    // drawn through the cache: the leaned glyph is wider than the upright one
+    let f = noto();
+    let (glyphs, _) = layout(&[&f], "l", 40.0);
+    let mut cache = crate::shape::Cache::default();
+    let up = cache.glyph(&[&f], &glyphs[0], 40.0).0.w;
+    let lean = cache.glyph_styled(&[&f], &glyphs[0], 40.0, true, false).0.w;
+    assert!(lean > up + 4, "{lean} {up}");
+}
+
+/// A GPOS lookup of extension subtables (type 9) whose real subtables are pair tables: each of
+/// them is followed, not only the first (Cambria's kerning is three; Word kerns with all).
+#[test]
+fn every_extension_subtable_is_followed() {
+    fn pair(first: u16, second: u16, adv: i16) -> Vec<u8> {
+        let mut p = Vec::new();
+        for v in [1u16, 18, 4, 0, 1, 12] {
+            p.extend(v.to_be_bytes()); // format 1, coverage at 18, x advance of the first, one set at 12
+        }
+        p.extend(1u16.to_be_bytes());
+        p.extend(second.to_be_bytes());
+        p.extend(adv.to_be_bytes());
+        for v in [1u16, 1, first] {
+            p.extend(v.to_be_bytes()); // coverage format 1 of one glyph
+        }
+        p
+    }
+    let (p1, p2) = (pair(1, 2, -50), pair(3, 4, -70));
+    let mut t = Vec::new();
+    for v in [1u16, 0, 0, 0, 10] {
+        t.extend(v.to_be_bytes()); // version 1.0, no scripts or features, lookups at 10
+    }
+    t.extend([0, 1, 0, 4]); // one lookup at 4 from the list
+    for v in [9u16, 0, 2, 10, 18] {
+        t.extend(v.to_be_bytes()); // extension, no flags, two subtables
+    }
+    let ext = |to: u32| [1u16.to_be_bytes().as_slice(), 2u16.to_be_bytes().as_slice(), to.to_be_bytes().as_slice()].concat();
+    t.extend(ext(16));
+    t.extend(ext(8 + p1.len() as u32));
+    t.extend(&p1);
+    t.extend(&p2);
+    let gpos = crate::ot::Table::new(&t, &[], true);
+    for (a, b, want) in [(1, 2, -50), (3, 4, -70), (1, 4, 0)] {
+        let buf = [crate::ot::Info { id: a, cluster: 0, class: 1 }, crate::ot::Info { id: b, cluster: 1, class: 1 }];
+        let mut pos = vec![crate::ot::Pos::default(); 2];
+        gpos.position(0, &buf, &mut pos);
+        assert_eq!(pos[0].x_adv, want, "{a} then {b}");
+    }
+}

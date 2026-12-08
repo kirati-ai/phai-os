@@ -240,7 +240,10 @@ impl<'a> Table<'a> {
         let l = from(ll, u16be(ll, 2 + i as usize * 2) as usize);
         let (mut kind, flag, n) = (u16be(l, 0), u16be(l, 2), u16be(l, 4) as usize);
         let filter = if flag & 0x10 != 0 { u16be(l, 6 + n * 2) } else { 0 };
-        let ext = if self.gpos { 9 } else { 7 };
+        // an extension lookup (GPOS 9, GSUB 7): every subtable is one, each pointing at a subtable
+        // of the real kind (Cambria's kerning is three of them: the second and third were read as
+        // pair tables before, and their pairs lost)
+        let is_ext = kind == if self.gpos { 9 } else { 7 };
         let mut subs = Vec::new();
         for k in 0..n {
             // each subtable read is a step too: a broken font may list 65535 of them
@@ -248,11 +251,13 @@ impl<'a> Table<'a> {
                 break;
             }
             let mut s = from(l, u16be(l, 6 + k * 2) as usize);
-            if kind == ext {
+            if is_ext {
                 let real = u16be(s, 2);
                 s = from(s, u32be(s, 4) as usize);
                 if k == 0 {
                     kind = real;
+                } else if real != kind {
+                    continue; // the spec says they are all one kind; one that is not is left out
                 }
             }
             subs.push(s);

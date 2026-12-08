@@ -2,7 +2,7 @@
 //! drawing a name in its own face ([`find`]): every family
 //! once, sorted without regard to case, Thai and Latin names alike, each with whether it has Thai.
 //!
-//! Where: Windows' `%WINDIR%\Fonts` and the user's `%LOCALAPPDATA%\Microsoft\Windows\Fonts`; other
+//! Where: Windows' `%WINDIR%\Fonts`, the user's `%LOCALAPPDATA%\Microsoft\Windows\Fonts` and the fonts Office fetched (`...\Microsoft\FontCache\4\CloudFonts`); other
 //! systems `/usr/share/fonts`, `/usr/local/share/fonts`, `~/.local/share/fonts` (or
 //! `$XDG_DATA_HOME/fonts`) and `~/.fonts`, with their subfolders. The walk is bounded: links to
 //! folders are not followed (so no loops; a link to a file is read), at most 16 folders deep, at
@@ -52,6 +52,23 @@ pub struct FontName {
     pub index: u32,
 }
 
+/// One face of a family (regular, bold, italic...), for drawing a run in the face its document
+/// asks for ([`installed_faces`], [`find_face`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FaceName {
+    /// The family as [`FontName::family`] has it (name ID 16, else 1).
+    pub family: String,
+    /// Name ID 1 when the face has a typographic family too ("Sarabun Light" of "Sarabun"): a
+    /// document may name either.
+    pub legacy: Option<String>,
+    pub path: PathBuf,
+    pub index: u32,
+    /// `OS/2` usWeightClass (400 regular, 700 bold).
+    pub weight: u16,
+    /// fsSelection ITALIC or OBLIQUE.
+    pub italic: bool,
+}
+
 /// The font files of these kinds are opened; everything else is never read.
 const EXTENSIONS: [&str; 4] = ["ttf", "otf", "ttc", "otc"];
 /// At most this many font files are read, this many folder entries looked at, folders this deep.
@@ -74,6 +91,41 @@ const SFNT_1: u32 = 0x0001_0000;
 /// Every font family installed on this machine, each once, sorted without regard to case.
 pub fn installed() -> Vec<FontName> {
     scan(&roots(), MAX_FILES)
+}
+
+/// Every face installed on this machine (each family's regular, bold, italic...), sorted by
+/// family without regard to case, then weight, upright first.
+pub fn installed_faces() -> Vec<FaceName> {
+    faces_under(&roots(), MAX_FILES)
+}
+
+/// Every face in these folders, sorted as [`installed_faces`] sorts them.
+fn faces_under(roots: &[PathBuf], limit: usize) -> Vec<FaceName> {
+    let files = font_files(roots, limit);
+    let mut out: Vec<FaceName> = read_all(&files).into_iter().map(|(path, f)| FaceName { family: f.family, legacy: f.legacy, path: path.to_path_buf(), index: f.index, weight: f.weight, italic: f.italic }).collect();
+    out.sort_by(|a, b| a.family.to_lowercase().cmp(&b.family.to_lowercase()).then(a.weight.cmp(&b.weight)).then(a.italic.cmp(&b.italic)).then(a.path.cmp(&b.path)).then(a.index.cmp(&b.index)));
+    out
+}
+
+/// The face of family `name` (case not minded; its family or its name ID 1) nearest to bold
+/// (weight 700, else 400) and italic: a face of the right slant first, then the nearest weight.
+/// The face found may be upright or regular when the family has no other: the caller makes up
+/// what is missing (a made-up italic or bold), as Word does.
+pub fn find_face<'a>(faces: &'a [FaceName], name: &str, bold: bool, italic: bool) -> Option<&'a FaceName> {
+    let name = name.trim();
+    if name.is_empty() {
+        return None;
+    }
+    let want = if bold { 700 } else { 400 };
+    // a face whose own family (ID 1) is another name ("Arial Narrow", "Arial Black" of "Arial")
+    // only when the family has nothing nearer: asked for Arial, Word draws Arial, not its narrow face
+    let other = |f: &FaceName| f.legacy.as_deref().is_some_and(|l| !l.eq_ignore_ascii_case(name));
+    let score = |f: &FaceName| u32::from(f.italic != italic) * 10_000 + u32::from(other(f)) * 1_500 + u32::from(f.weight.abs_diff(want)) * 2 + u32::from(f.weight < want && bold);
+    let of = |f: &&FaceName| f.family.eq_ignore_ascii_case(name);
+    let by_legacy = |f: &&FaceName| f.legacy.as_deref().is_some_and(|l| l.eq_ignore_ascii_case(name));
+    // the typographic family first ("Sarabun" with all its weights), else the faces whose own
+    // family is that name ("Sarabun Light")
+    faces.iter().filter(of).min_by_key(|f| score(f)).or_else(|| faces.iter().filter(by_legacy).min_by_key(|f| score(f)))
 }
 
 /// The family named `name` (case not minded) among `fonts` ([`installed`]'s list): its regular
@@ -103,6 +155,9 @@ fn roots() -> Vec<PathBuf> {
         r.push(windir.join("Fonts"));
         if let Some(local) = env("LOCALAPPDATA") {
             r.push(local.join(r"Microsoft\Windows\Fonts"));
+            // the fonts Office fetched when a document asked for them (Aptos, TH SarabunPSK...):
+            // Word draws with them, so a document that names them is drawn with them here too
+            r.push(local.join(r"Microsoft\FontCache\4\CloudFonts"));
         }
     } else {
         r.push(PathBuf::from("/usr/share/fonts"));
@@ -281,8 +336,12 @@ impl Source for Bytes<'_> {
 /// One font of a file.
 struct Face {
     family: String,
+    /// Name ID 1 when it differs from `family` (which is ID 16).
+    legacy: Option<String>,
     thai: bool,
     index: u32,
+    weight: u16,
+    italic: bool,
     /// How far from the family's regular face it is: 0 is the regular face, more is bolder,
     /// lighter or slanted (10,000 when the font does not say).
     plain: u32,
@@ -340,17 +399,24 @@ fn face<S: Source>(s: &mut S, at: u64, index: u32) -> Option<Face> {
         }
     }
     let (off, len) = name?;
-    let family = family(s, off, len)?;
-    let (claims, plain) = os2.and_then(|(off, len)| style(s, off, len)).unwrap_or((false, 10_000));
+    let family = family(s, off, len, &[16, 1])?;
+    let legacy = family_id(s, off, len, 1).filter(|l| !l.eq_ignore_ascii_case(&family));
+    let (claims, plain, weight, italic) = os2.and_then(|(off, len)| style(s, off, len)).unwrap_or((false, 10_000, 400, false));
     // the bit is what the font says; its cmap is what it draws (Carlito and Cascadia Code set the
     // bit for the baht sign alone): Thai when ก (U+0E01) has a glyph, the bit only when the cmap
     // cannot be read
     let thai = cmap.and_then(|(off, len)| maps(s, off, len, 0x0E01)).unwrap_or(claims);
-    Some(Face { family, thai, index, plain })
+    Some(Face { family, legacy, thai, index, plain, weight, italic })
 }
 
-/// The family's name from the `name` table at `off`, `len` bytes long.
-fn family<S: Source>(s: &mut S, off: u64, len: u64) -> Option<String> {
+/// The name of ID `id` alone (1: the family a face belongs to without the typographic grouping).
+fn family_id<S: Source>(s: &mut S, off: u64, len: u64, id: u16) -> Option<String> {
+    family(s, off, len, &[id])
+}
+
+/// The family's name from the `name` table at `off`, `len` bytes long: the first of the name IDs
+/// `ids` it has.
+fn family<S: Source>(s: &mut S, off: u64, len: u64, ids: &[u16]) -> Option<String> {
     // naming table: version, count, storageOffset, then count records of six u16s:
     // platformID, encodingID, languageID, nameID, length, stringOffset (from storageOffset)
     if len < 6 {
@@ -360,7 +426,7 @@ fn family<S: Source>(s: &mut S, off: u64, len: u64) -> Option<String> {
     let storage = u64::from(be16(&head, 4));
     let count = (be16(&head, 2) as usize).min(((len - 6) / 12) as usize);
     let recs = s.read(off + 6, count * 12)?;
-    for id in [16u16, 1] {
+    for &id in ids {
         let mut found: Vec<(u8, usize)> =
             recs.as_chunks::<12>().0.iter().enumerate().filter(|(_, r)| be16(*r, 6) == id).filter_map(|(i, r)| rank(be16(r, 0), be16(r, 2), be16(r, 4)).map(|k| (k, i))).collect();
         found.sort_unstable();
@@ -529,7 +595,7 @@ fn format12<S: Source>(s: &mut S, at: &mut At<S>, sub: u64, c: u32) -> Option<bo
 }
 
 /// From `OS/2`: whether the font says it covers Thai, and how far it is from its family's regular face.
-fn style<S: Source>(s: &mut S, off: u64, len: u64) -> Option<(bool, u32)> {
+fn style<S: Source>(s: &mut S, off: u64, len: u64) -> Option<(bool, u32, u16, bool)> {
     // usWeightClass at 4, ulUnicodeRange1 at 42 (every version), fsSelection at 62
     if len < 46 {
         return None;
@@ -542,7 +608,13 @@ fn style<S: Source>(s: &mut S, off: u64, len: u64) -> Option<(bool, u32)> {
     // nearest 400, then REGULAR (bit 6)
     let sel = if b.len() >= 64 { be16(&b, 62) } else { 0 };
     let plain = u32::from(sel & 1) * 4000 + u32::from(sel & 0x20 != 0) * 2000 + weight.abs_diff(400) * 2 + u32::from(sel & 0x40 == 0);
-    Some((thai, plain))
+    // a face that says no weight (0) is regular; one that says bold in fsSelection but 400 is bold
+    let w = match weight {
+        0 => 400,
+        w if sel & 0x20 != 0 && w < 600 => 700,
+        w => w.min(1000),
+    } as u16;
+    Some((thai, plain, w, sel & 0x201 != 0))
 }
 
 #[cfg(test)]
@@ -739,6 +811,40 @@ mod tests {
             assert!(got[0].thai, "{file} has Thai");
             assert_eq!((got[0].index, got[0].path.clone()), (0, dir.join(file)));
         }
+    }
+
+    /// A run's face: Sarabun's bold and italic faces found by the family's name, the nearest
+    /// weight when asked for bold, upright when the family has no italic (Noto Sans Thai: the
+    /// caller leans it), a face by its own family (name ID 1, "Sarabun Light") too.
+    #[test]
+    fn a_run_s_face_is_found_by_family_bold_and_italic() {
+        let Some(dir) = phai_os_fonts() else { return };
+        let faces = faces_under(std::slice::from_ref(&dir), MAX_FILES);
+        let file = |f: Option<&FaceName>| f.map(|f| f.path.file_name().unwrap().to_string_lossy().to_string()).unwrap_or_default();
+        assert_eq!(file(find_face(&faces, "Sarabun", false, false)), "Sarabun-Regular.ttf");
+        assert_eq!(file(find_face(&faces, "sarabun", true, false)), "Sarabun-Bold.ttf");
+        assert_eq!(file(find_face(&faces, "Sarabun", false, true)), "Sarabun-Italic.ttf");
+        assert_eq!(file(find_face(&faces, "Sarabun", true, true)), "Sarabun-BoldItalic.ttf");
+        assert_eq!(file(find_face(&faces, "Sarabun Light", false, false)), "Sarabun-Light.ttf");
+        let noto = find_face(&faces, "Noto Sans Thai", false, true).expect("an upright face");
+        assert!(!noto.italic && noto.weight == 400);
+        assert_eq!(find_face(&faces, "Noto Sans Thai", true, false).map(|f| f.weight), Some(700));
+        assert!(find_face(&faces, "No Such Font", false, false).is_none());
+        assert!(find_face(&faces, "  ", false, false).is_none());
+    }
+
+    /// Arial Narrow and Arial Black say their typographic family is Arial (as Windows ships
+    /// them): asked for Arial, the face whose own family is Arial; asked for Arial Narrow, its own.
+    #[test]
+    fn a_family_s_narrow_face_is_not_its_regular() {
+        let face = |legacy: Option<&str>, path: &str, weight: u16| FaceName { family: "Arial".into(), legacy: legacy.map(str::to_string), path: PathBuf::from(path), index: 0, weight, italic: false };
+        // sorted as installed_faces sorts them: the narrow file's name comes first
+        let faces = vec![face(Some("Arial Narrow"), "ARIALN.TTF", 400), face(None, "arial.ttf", 400), face(Some("Arial Narrow"), "ARIALNB.TTF", 700), face(None, "arialbd.ttf", 700), face(Some("Arial Black"), "ariblk.ttf", 900)];
+        let file = |f: Option<&FaceName>| f.map(|f| f.path.to_string_lossy().to_string()).unwrap_or_default();
+        assert_eq!(file(find_face(&faces, "Arial", false, false)), "arial.ttf");
+        assert_eq!(file(find_face(&faces, "Arial", true, false)), "arialbd.ttf");
+        assert_eq!(file(find_face(&faces, "Arial Narrow", false, false)), "ARIALN.TTF");
+        assert_eq!(file(find_face(&faces, "Arial Black", false, false)), "ariblk.ttf");
     }
 
     #[test]

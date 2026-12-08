@@ -8,7 +8,7 @@
 
 use crate::ot::{Info, Pos, Table};
 use crate::raster::{rasterize, Bitmap};
-use crate::Font;
+use crate::{Cmd, Font};
 use std::collections::HashMap;
 
 /// Thai marks that sit above or below a letter (no width of their own).
@@ -242,21 +242,87 @@ impl Words {
     }
 }
 
-/// Glyphs drawn once and kept, by font, glyph and size.
+/// Glyphs drawn once and kept, by font, glyph, size and made-up style.
 #[derive(Default)]
 pub struct Cache {
-    map: HashMap<(usize, u16, u32, u8), Bitmap>,
+    map: HashMap<(usize, u16, u32, u8, u8), Bitmap>,
+}
+
+/// How far a made-up italic leans: x moves right by this much for each unit up (tan 12 degrees,
+/// about the slant of the italic faces Windows ships).
+pub const OBLIQUE: f32 = 0.2126;
+
+/// An outline leaned right as a made-up italic ([`OBLIQUE`]), for a family with no italic face.
+pub fn oblique(cmds: &[Cmd]) -> Vec<Cmd> {
+    let k = OBLIQUE;
+    cmds.iter()
+        .map(|c| match *c {
+            Cmd::Move(x, y) => Cmd::Move(x + k * y, y),
+            Cmd::Line(x, y) => Cmd::Line(x + k * y, y),
+            Cmd::Quad(a, b, x, y) => Cmd::Quad(a + k * b, b, x + k * y, y),
+            Cmd::Close => Cmd::Close,
+        })
+        .collect()
+}
+
+/// A glyph's coverage made heavier as a made-up bold, for a family with no bold face: each row
+/// spread right by `by` pixels (the stems thicken, the letters keep their places). `by` is kept
+/// between 0 and 8.
+pub fn embolden(b: &Bitmap, by: f32) -> Bitmap {
+    let by = by.clamp(0.0, 8.0);
+    if by <= 0.0 || b.w == 0 {
+        return b.clone();
+    }
+    let whole = by.floor() as usize;
+    let part = by - whole as f32;
+    let w = b.w + whole + 1;
+    let mut cov = vec![0u8; w * b.h];
+    for r in 0..b.h {
+        for x in 0..w {
+            let at = |c: isize| -> f32 { if c >= 0 && (c as usize) < b.w { b.cov[r * b.w + c as usize] as f32 } else { 0.0 } };
+            let mut m: f32 = 0.0;
+            for k in 0..=whole {
+                m = m.max(at(x as isize - k as isize));
+            }
+            m = m.max(at(x as isize - whole as isize - 1) * part);
+            cov[r * w + x] = m.round().min(255.0) as u8;
+        }
+    }
+    Bitmap { left: b.left, top: b.top, w, h: b.h, cov }
+}
+
+/// How much a made-up bold spreads a glyph at `px` pixels per em (a twenty-fourth of the em, at
+/// least half a pixel).
+pub fn bold_spread(px: f32) -> f32 {
+    (px / 24.0).max(0.5)
 }
 
 impl Cache {
     /// The coverage of a placed glyph at `px`, a quarter-pixel step for its x.
     pub fn glyph(&mut self, fonts: &[&Font], g: &Placed, px: f32) -> (&Bitmap, i32) {
+        self.glyph_styled(fonts, g, px, false, false)
+    }
+
+    /// The same, leaned (`slant`: a made-up italic) or made heavier (`bold`: a made-up bold) when
+    /// the face itself is not.
+    pub fn glyph_styled(&mut self, fonts: &[&Font], g: &Placed, px: f32, slant: bool, bold: bool) -> (&Bitmap, i32) {
         let xi = g.x.floor();
         let frac = ((g.x - xi) * 4.0).round() as u8 % 4;
-        let key = (g.font, g.id, px.to_bits(), frac);
+        let key = (g.font, g.id, px.to_bits(), frac, u8::from(slant) | u8::from(bold) << 1);
+        if self.map.len() > 20_000 {
+            // a long session drawing many sizes: let the glyphs go and draw them again when asked
+            self.map.clear();
+        }
         let b = self.map.entry(key).or_insert_with(|| {
             let f = fonts[g.font.min(fonts.len() - 1)];
-            rasterize(&f.outline(g.id), px / f.units_per_em as f32, frac as f32 / 4.0)
+            let outline = f.outline(g.id);
+            let outline = if slant { oblique(&outline) } else { outline };
+            let b = rasterize(&outline, px / f.units_per_em as f32, frac as f32 / 4.0);
+            if bold {
+                embolden(&b, bold_spread(px))
+            } else {
+                b
+            }
         });
         (b, xi as i32)
     }

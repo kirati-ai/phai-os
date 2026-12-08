@@ -960,6 +960,24 @@ pub struct Faces {
     bytes: usize,
     /// Lines already shaped in a face: (face, text, size).
     layouts: HashMap<(String, String, u32), (Vec<Placed>, f32)>,
+    /// Every installed face of every family ([`phai_font::system::installed_faces`]), listed the
+    /// first time a document's run asks for one.
+    face_list: Option<Vec<phai_font::system::FaceName>>,
+    /// A document's runs' faces by (lower-case family, bold, italic): None when the family is not
+    /// installed (asked once).
+    runs: HashMap<(String, bool, bool), Option<RunFont>>,
+    /// Runs already shaped: (family, bold, italic, text, size).
+    run_layouts: HashMap<(String, bool, bool, String, u32), (Vec<Placed>, f32)>,
+}
+
+/// The face a document's run is drawn in: the file found for its family, bold and italic, and
+/// what is made up because the family lacks it (a family with no italic face is leaned, one with
+/// no bold face made heavier, as Word does), with its glyphs.
+pub struct RunFont {
+    font: Font,
+    cache: Cache,
+    fake_bold: bool,
+    fake_italic: bool,
 }
 
 impl Faces {
@@ -992,6 +1010,37 @@ impl Faces {
     /// that knows its own fonts).
     pub fn with_list(list: Vec<phai_font::system::FontName>) -> Faces {
         Faces { list: Some(list), ..Default::default() }
+    }
+
+    /// The list of installed faces given rather than read from the machine (tests, a Desktop that
+    /// knows its own fonts).
+    pub fn with_faces(faces: Vec<phai_font::system::FaceName>) -> Faces {
+        Faces { face_list: Some(faces), ..Default::default() }
+    }
+
+    /// The face of family `name` nearest to `bold` and `italic` read (once): true when the family
+    /// is installed. Bounded as [`Faces::load`] is.
+    fn load_run(&mut self, name: &str, bold: bool, italic: bool) -> bool {
+        let key = (name.trim().to_lowercase(), bold, italic);
+        if let Some(f) = self.runs.get(&key) {
+            return f.is_some();
+        }
+        if self.fonts.len() + self.runs.len() >= Faces::MAX_FONTS || self.bytes >= Faces::MAX_BYTES {
+            self.fonts.clear();
+            self.layouts.clear();
+            self.runs.clear();
+            self.run_layouts.clear();
+            self.bytes = 0;
+        }
+        let list = self.face_list.get_or_insert_with(phai_font::system::installed_faces);
+        let found = phai_font::system::find_face(list, name, bold, italic)
+            .filter(|f| std::fs::metadata(&f.path).is_ok_and(|m| m.len() <= Faces::MAX_FILE))
+            .and_then(|f| std::fs::read(&f.path).ok().and_then(|d| Font::parse_index(d, f.index).ok()).map(|font| (font, f.weight, f.italic)));
+        let run = found.map(|(font, weight, slanted)| RunFont { font, cache: Cache::default(), fake_bold: bold && weight < 600, fake_italic: italic && !slanted });
+        self.bytes += run.as_ref().map_or(0, |r| r.font.data().len());
+        let ok = run.is_some();
+        self.runs.insert(key, run);
+        ok
     }
 }
 
@@ -1505,6 +1554,81 @@ impl Look {
     }
 }
 
+impl Look {
+    /// A document's run shaped at the physical size `px` in its face (letters it lacks from the
+    /// regular fonts, so Thai always shows); in the regular fonts when it names none or its
+    /// family is not installed. The glyphs, the width, and what is made up (bold, italic).
+    fn shaped_run(&mut self, face: Option<&str>, s: &str, px: f32, bold: bool, italic: bool) -> (Vec<Placed>, f32, bool, bool) {
+        let plain: String;
+        let s = if s.chars().any(|c| c.is_control()) {
+            plain = s.chars().filter(|&c| c == '\t' || !c.is_control()).collect::<String>().replace('\t', "    ");
+            plain.as_str()
+        } else {
+            s
+        };
+        if let Some(name) = face.filter(|n| self.faces.load_run(n, bold, italic)) {
+            let key = (name.trim().to_lowercase(), bold, italic, s.to_string(), px.to_bits());
+            let Some(Some(run)) = self.faces.runs.get(&(key.0.clone(), bold, italic)) else { return (Vec::new(), 0.0, false, false) };
+            let (fb, fi) = (run.fake_bold, run.fake_italic);
+            if let Some((g, w)) = self.faces.run_layouts.get(&key) {
+                return (g.clone(), *w, fb, fi);
+            }
+            if self.faces.run_layouts.len() > 4000 {
+                self.faces.run_layouts.clear();
+            }
+            let fonts: Vec<&Font> = std::iter::once(&run.font).chain(self.regular.iter()).collect();
+            let (g, w) = layout(&fonts, s, px);
+            self.faces.run_layouts.insert(key, (g.clone(), w));
+            return (g, w, fb, fi);
+        }
+        let (g, w) = self.shaped(s, px, bold).clone();
+        (g, w, false, italic)
+    }
+
+    /// A document's run's width in logical units (exact: the desktop's text size does not change it).
+    pub fn width_run(&mut self, face: Option<&str>, s: &str, size: f32, bold: bool, italic: bool) -> f32 {
+        let sc = self.scale;
+        self.shaped_run(face, s, size * sc, bold, italic).1 / sc
+    }
+
+    /// The room a line of the run's face takes at `size` logical units ([`Font::line_metrics`]:
+    /// as Word sets a line of single spacing); the regular font's when it names none or is not installed.
+    pub fn metrics_run(&mut self, face: Option<&str>, size: f32, bold: bool, italic: bool) -> phai_surface::RunMetrics {
+        let m = match face.filter(|n| self.faces.load_run(n, bold, italic)) {
+            Some(name) => match self.faces.runs.get(&(name.trim().to_lowercase(), bold, italic)) {
+                Some(Some(run)) => run.font.line_metrics(),
+                _ => Default::default(),
+            },
+            None => self.regular.first().map(|f| f.line_metrics()).unwrap_or_default(),
+        };
+        phai_surface::RunMetrics { ascent: m.ascent * size, descent: m.descent * size, gap: m.gap * size }
+    }
+}
+
+/// A document's run drawn at its exact size (the desktop's text size does not change it), in its
+/// face, leaned or made heavier where the face is not ([`Look::shaped_run`]).
+#[allow(clippy::too_many_arguments)]
+fn text_run(c: &mut Canvas, look: &mut Look, face: Option<&str>, s: &str, size: f32, x: i32, y: i32, color: (u8, u8, u8), bold: bool, italic: bool) -> f32 {
+    let sc = look.scale;
+    let px = size * sc;
+    let (glyphs, w, fake_bold, fake_italic) = look.shaped_run(face, s, px, bold, italic);
+    let (x, y) = c.phys_at(x, y);
+    let key = face.map(|n| (n.trim().to_lowercase(), bold, italic));
+    let Look { regular, bold: heavy, cache, cache_bold, faces, .. } = look;
+    match key.and_then(|k| faces.runs.get_mut(&k)) {
+        Some(Some(run)) => {
+            let RunFont { font, cache, .. } = run;
+            let fonts: Vec<&Font> = std::iter::once(&*font).chain(regular.iter()).collect();
+            draw_glyphs_styled(c, &glyphs, &fonts, cache, px, x, y, color, fake_italic, fake_bold);
+        }
+        _ => {
+            let (fonts, cache): (Vec<&Font>, &mut Cache) = if bold { (heavy.iter().collect(), cache_bold) } else { (regular.iter().collect(), cache) };
+            draw_glyphs_styled(c, &glyphs, &fonts, cache, px, x, y, color, fake_italic, false);
+        }
+    }
+    w / sc
+}
+
 /// A line in the face `face` (bold, or no such face: the regular fonts, as [`text`]).
 #[allow(clippy::too_many_arguments)]
 fn text_face(c: &mut Canvas, look: &mut Look, face: &str, s: &str, size: f32, x: i32, y: i32, color: (u8, u8, u8), bold: bool) -> f32 {
@@ -1536,13 +1660,19 @@ fn text(c: &mut Canvas, look: &mut Look, s: &str, size: f32, x: i32, y: i32, col
 /// Shaped glyphs drawn from the physical point (x, y) at the physical size `size`.
 #[allow(clippy::too_many_arguments)]
 fn draw_glyphs(c: &mut Canvas, glyphs: &[Placed], fonts: &[&Font], cache: &mut Cache, size: f32, x: i32, y: i32, color: (u8, u8, u8)) {
+    draw_glyphs_styled(c, glyphs, fonts, cache, size, x, y, color, false, false);
+}
+
+/// The same, leaned as a made-up italic (`slant`) or made heavier as a made-up bold (`heavy`).
+#[allow(clippy::too_many_arguments)]
+fn draw_glyphs_styled(c: &mut Canvas, glyphs: &[Placed], fonts: &[&Font], cache: &mut Cache, size: f32, x: i32, y: i32, color: (u8, u8, u8), slant: bool, heavy: bool) {
     // dark words on a light ground: their edges thinned (coverage to the power 1.25), or blended
     // straight they spread and read bold (the owner, 2026-12-04, on Phai Browser's light theme:
     // "toolbar ยัง bold อยู่"); light words on dark glass stay as they were
     let dark = (color.0 as u32 * 299 + color.1 as u32 * 587 + color.2 as u32 * 114) / 1000 < 128;
     for g in glyphs {
         let gy = g.y.round() as i32;
-        let (b, xi) = cache.glyph(fonts, g, size);
+        let (b, xi) = cache.glyph_styled(fonts, g, size, slant, heavy);
         if dark {
             let thin: Vec<u8> = b.cov.iter().map(|&a| THIN[a as usize]).collect();
             c.mask_px(&thin, b.w, b.h, x + xi + b.left, y - gy + b.top, color);
@@ -2427,6 +2557,15 @@ impl phai_surface::Painter for Surface<'_> {
     }
     fn width_face(&mut self, face: &str, s: &str, size: f32, bold: bool) -> f32 {
         self.look.width_face(face, s, size, bold)
+    }
+    fn text_run(&mut self, f: &phai_surface::RunFace, s: &str, x: i32, baseline: i32, color: (u8, u8, u8)) -> f32 {
+        text_run(self.c, self.look, f.face, s, f.size, x, baseline, color, f.bold, f.italic)
+    }
+    fn width_run(&mut self, f: &phai_surface::RunFace, s: &str) -> f32 {
+        self.look.width_run(f.face, s, f.size, f.bold, f.italic)
+    }
+    fn metrics_run(&mut self, f: &phai_surface::RunFace) -> Option<phai_surface::RunMetrics> {
+        Some(self.look.metrics_run(f.face, f.size, f.bold, f.italic))
     }
     fn icon(&mut self, name: &str, x: i32, y: i32, color: (u8, u8, u8)) {
         icon(self.c, self.look, name, x, y, color);

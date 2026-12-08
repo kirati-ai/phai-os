@@ -39,6 +39,22 @@ pub enum Cmd {
     Close,
 }
 
+/// A line's room in a font, in fractions of the em ([`Font::line_metrics`]): above the baseline,
+/// below it, and the extra space a line takes besides (Windows' external leading).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct LineMetrics {
+    pub ascent: f32,
+    pub descent: f32,
+    pub gap: f32,
+}
+
+impl LineMetrics {
+    /// A line of single spacing, in fractions of the em.
+    pub fn height(&self) -> f32 {
+        self.ascent + self.descent + self.gap
+    }
+}
+
 #[derive(Debug)]
 pub enum Error {
     NotAFont,
@@ -310,6 +326,44 @@ impl Font {
                     break;
                 }
             }
+        }
+    }
+
+    /// How tall a line of this font is, as Word on Windows sets a line of single spacing (in
+    /// fractions of the em; multiply by the size): with `OS/2`'s USE_TYPO_METRICS (fsSelection bit
+    /// 7) the typographic ascender, descender and line gap; else Windows' `usWinAscent` and
+    /// `usWinDescent` with the external leading GDI gives (`hhea`'s line gap less what the Windows
+    /// metrics already add over `hhea`'s ascender and descender, never below 0). A font with no
+    /// `OS/2` (or a broken one) takes `hhea`'s. Measured against Word 16 (2026-12-08, Phai Office's
+    /// tests/files/word/lines): Aptos 12 pt is 14.648 pt (typographic), Cordia New 15 pt 20.79 pt
+    /// (Windows'), Calibri and Times New Roman as GDI gives them.
+    pub fn line_metrics(&self) -> LineMetrics {
+        let em = self.units_per_em.max(16) as f32;
+        let hhea = LineMetrics { ascent: self.ascender.max(0) as f32 / em, descent: (-(self.descender as i32)).max(0) as f32 / em, gap: self.line_gap.max(0) as f32 / em };
+        let Some(t) = self.table(b"OS/2").filter(|t| t.len() >= 78) else { return hhea };
+        let sel = u16be(t, 62);
+        let (ta, td, tg) = (i16be(t, 68) as i32, i16be(t, 70) as i32, i16be(t, 72) as i32);
+        let (wa, wd) = (u16be(t, 74) as i32, u16be(t, 76) as i32);
+        if sel & 0x80 != 0 && ta > 0 {
+            return LineMetrics { ascent: ta as f32 / em, descent: (-td).max(0) as f32 / em, gap: tg.max(0) as f32 / em };
+        }
+        if wa + wd <= 0 {
+            return hhea;
+        }
+        let extra = (wa + wd) - (self.ascender as i32 - self.descender as i32);
+        LineMetrics { ascent: wa as f32 / em, descent: wd as f32 / em, gap: (self.line_gap as i32 - extra).max(0) as f32 / em }
+    }
+
+    /// The face's weight (`OS/2` usWeightClass: 400 regular, 700 bold; 400 when it does not say).
+    pub fn weight(&self) -> u16 {
+        self.table(b"OS/2").map(|t| u16be(t, 4)).filter(|&w| (1..=1000).contains(&w)).unwrap_or(400)
+    }
+
+    /// Whether the face is slanted (`OS/2` fsSelection ITALIC or OBLIQUE, else `head` macStyle italic).
+    pub fn italic(&self) -> bool {
+        match self.table(b"OS/2").filter(|t| t.len() >= 64) {
+            Some(t) => u16be(t, 62) & 0x201 != 0,
+            None => self.table(b"head").is_some_and(|h| u16be(h, 44) & 2 != 0),
         }
     }
 
