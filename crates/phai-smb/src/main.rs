@@ -104,6 +104,21 @@ fn serve(mut s: std::net::TcpStream, cfg: Arc<Config>) {
     let mut c = Connection::new(cfg, random);
     eprintln!("phai-smb: {peer}: connected");
     loop {
+        // a watched folder's changes are answered as they come, between the client's messages
+        match wait(&s, c.watch_fd()) {
+            Wait::Message => {}
+            Wait::Changes => {
+                c.changes();
+                if !send_all(&mut s, &mut c) {
+                    break;
+                }
+                continue;
+            }
+            Wait::Silent => {
+                eprintln!("phai-smb: {peer}: gone (silent 15 minutes)");
+                break;
+            }
+        }
         let mut head = [0u8; 4];
         if let Err(e) = s.read_exact(&mut head) {
             eprintln!("phai-smb: {peer}: gone ({})", e.kind());
@@ -136,7 +151,59 @@ fn serve(mut s: std::net::TcpStream, cfg: Arc<Config>) {
                 break;
             }
         }
+        // a CANCEL or a CLOSE answers a waiting CHANGE_NOTIFY too
+        if !send_all(&mut s, &mut c) {
+            break;
+        }
     }
+}
+
+/// The messages the connection has ready apart from its answers; false when the client is gone.
+fn send_all(s: &mut std::net::TcpStream, c: &mut Connection) -> bool {
+    c.outgoing().iter().all(|m| s.write_all(&wire::frame(m)).is_ok())
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+enum Wait {
+    Message,
+    Changes,
+    Silent,
+}
+
+/// Until the client sends something or a watched folder changes (with no folder watched, the
+/// socket's own read waits, with its 15-minute timeout).
+#[cfg(target_os = "linux")]
+fn wait(s: &std::net::TcpStream, watch: Option<i32>) -> Wait {
+    use std::os::fd::AsRawFd;
+    #[repr(C)]
+    struct PollFd {
+        fd: i32,
+        events: i16,
+        revents: i16,
+    }
+    extern "C" {
+        fn poll(fds: *mut PollFd, n: u64, timeout: i32) -> i32;
+    }
+    let Some(w) = watch else { return Wait::Message };
+    // POLLIN; a closed or broken socket shows as readable, and its read says so
+    let mut fds = [PollFd { fd: s.as_raw_fd(), events: 1, revents: 0 }, PollFd { fd: w, events: 1, revents: 0 }];
+    loop {
+        // SAFETY: two live pollfd structures
+        let n = unsafe { poll(fds.as_mut_ptr(), 2, 15 * 60 * 1000) };
+        if n < 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+            continue;
+        }
+        return match n {
+            0 => Wait::Silent,
+            _ if fds[0].revents != 0 || n < 0 => Wait::Message,
+            _ => Wait::Changes,
+        };
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn wait(_s: &std::net::TcpStream, _watch: Option<i32>) -> Wait {
+    Wait::Message
 }
 
 fn run(args: &[String]) -> Result<(), String> {

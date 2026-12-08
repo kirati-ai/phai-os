@@ -605,3 +605,109 @@ fn locks_hold_between_two_connections() {
     assert_eq!(cfg.locks.files(), 0);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// CHANGE_NOTIFY's body (2.2.35): WATCH_TREE or not, the client's room, the folder, the filter.
+fn notify_req(fid: &[u8], room: u32, filter: u32) -> Vec<u8> {
+    let mut b = 32u16.to_le_bytes().to_vec();
+    b.extend_from_slice(&0u16.to_le_bytes());
+    b.extend_from_slice(&room.to_le_bytes());
+    b.extend_from_slice(fid);
+    b.extend_from_slice(&filter.to_le_bytes());
+    b.extend_from_slice(&[0; 4]);
+    b
+}
+
+#[test]
+fn a_folder_watched_tells_its_changes() {
+    use crate::watch::{action, filter, Change, Read};
+    let root = std::env::temp_dir().join(format!("phai-smb-notify-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("docs").join("ปี 2569")).unwrap();
+    std::fs::write(root.join("docs").join("a.txt"), "x").unwrap();
+    std::fs::create_dir_all(root.join("sales")).unwrap();
+    let dir = root.join("docs").join("ปี 2569");
+    let mut c = file_server(&root);
+    let (_, s, sid) = sign_in(&mut c, &[0x0311], "somchai", "ไผ่-2026");
+    let mut id = 10;
+    let mut ask = |c: &mut Connection, command: u16, tid: u32, body: &[u8]| {
+        id += 1;
+        (send(c, &req(&s, command, sid, tid, id, body)), id)
+    };
+    let tid = Header::parse(&ask(&mut c, cmd::TREE_CONNECT, 0, &tree_req(r"\\phai-server\docs")).0).unwrap().tree_id;
+    let open = |c: &mut Connection, ask: &mut dyn FnMut(&mut Connection, u16, u32, &[u8]) -> (Vec<u8>, u64)| {
+        let r = ask(c, cmd::CREATE, tid, &create_req("ปี 2569", 0x0012_0089, 1, 1)).0;
+        assert_eq!(status_of(&r), status::SUCCESS);
+        r[HEADER + 64..HEADER + 80].to_vec()
+    };
+    let fid = open(&mut c, &mut ask);
+    let change = |name: &str, a: u32, f: u32| Change { dir: dir.clone(), name: name.into(), action: a, filter: f };
+
+    // nothing changed yet: STATUS_PENDING, async, unsigned (3.3.4.1.1), credits granted
+    let (r, mid) = ask(&mut c, cmd::CHANGE_NOTIFY, tid, &notify_req(&fid, 4096, filter::FILE_NAME | filter::DIR_NAME));
+    let h = Header::parse(&r).unwrap();
+    assert_eq!((h.status, h.flags & flags::ASYNC_COMMAND != 0, h.message_id), (status::PENDING, true, mid));
+    assert!(h.async_id != 0 && h.signature == [0; 16] && h.credits >= 1);
+    assert!(c.outgoing().is_empty());
+
+    // a file made there (and a write the filter does not ask about): the final answer, by its
+    // async id, signed, no credits, one FILE_NOTIFY_INFORMATION
+    c.take(Read { changes: vec![change("ใหม่.txt", action::ADDED, filter::FILE_NAME), change("a", action::MODIFIED, filter::SIZE)], overflow: false });
+    c.fire();
+    let out = c.outgoing();
+    assert_eq!(out.len(), 1);
+    let f = Header::parse(&out[0]).unwrap();
+    assert_eq!((f.status, f.async_id, f.message_id, f.credits, f.command), (status::SUCCESS, h.async_id, mid, 0, cmd::CHANGE_NOTIFY));
+    assert!(s.verify(&out[0]), "signed");
+    let len = u32_at(&out[0], HEADER + 4).unwrap() as usize;
+    assert_eq!(&out[0][HEADER + 2..HEADER + 4], &((HEADER + 8) as u16).to_le_bytes());
+    assert_eq!(out[0][HEADER + 8..HEADER + 8 + len], crate::watch::entries(&[(action::ADDED, "ใหม่.txt".into())], 4096).unwrap()[..]);
+    c.take(Read { changes: vec![change("ใหม่.txt", action::ADDED, filter::FILE_NAME)], overflow: false });
+    c.fire();
+    assert!(c.outgoing().is_empty(), "answered once: a change with no request waits");
+
+    // the next request takes what waited, at once
+    let (r, _) = ask(&mut c, cmd::CHANGE_NOTIFY, tid, &notify_req(&fid, 4096, filter::FILE_NAME));
+    assert_eq!(status_of(&r), status::SUCCESS);
+    assert!(s.verify(&r));
+
+    // CANCEL by message id: CANCELLED, by the same async id
+    let (r, mid) = ask(&mut c, cmd::CHANGE_NOTIFY, tid, &notify_req(&fid, 4096, filter::FILE_NAME));
+    let aid = Header::parse(&r).unwrap().async_id;
+    let cancel = wire::message(&Header { command: cmd::CANCEL, message_id: mid, session_id: sid, ..Header::default() }, &[4, 0, 0, 0]);
+    assert!(send(&mut c, &cancel).is_empty(), "CANCEL has no answer of its own");
+    let out = c.outgoing();
+    assert_eq!(out.len(), 1);
+    assert_eq!((Header::parse(&out[0]).unwrap().status, Header::parse(&out[0]).unwrap().async_id), (status::CANCELLED, aid));
+
+    // more than the client's room, or more than are kept: NOTIFY_ENUM_DIR (read the folder again)
+    let (_, _) = ask(&mut c, cmd::CHANGE_NOTIFY, tid, &notify_req(&fid, 16, filter::FILE_NAME));
+    c.take(Read { changes: vec![change("ชื่อที่ยาวกว่าสิบหกไบต์.txt", action::ADDED, filter::FILE_NAME)], overflow: false });
+    c.fire();
+    assert_eq!(Header::parse(&c.outgoing()[0]).unwrap().status, 0x0000_010c);
+    let many: Vec<Change> = (0..600).map(|i| change(&format!("{i}.txt"), action::ADDED, filter::FILE_NAME)).collect();
+    c.take(Read { changes: many, overflow: false });
+    let (r, _) = ask(&mut c, cmd::CHANGE_NOTIFY, tid, &notify_req(&fid, 65536, filter::FILE_NAME));
+    assert_eq!(status_of(&r), 0x0000_010c, "600 kept as one 'read again'");
+    let (_, _) = ask(&mut c, cmd::CHANGE_NOTIFY, tid, &notify_req(&fid, 65536, filter::FILE_NAME));
+    c.take(Read { changes: vec![], overflow: true });
+    c.fire();
+    assert_eq!(Header::parse(&c.outgoing()[0]).unwrap().status, 0x0000_010c, "the kernel lost some");
+
+    // the folder closed under a waiting request: NOTIFY_CLEANUP, then the CLOSE's own answer
+    let (_, _) = ask(&mut c, cmd::CHANGE_NOTIFY, tid, &notify_req(&fid, 4096, filter::FILE_NAME));
+    let (r, _) = ask(&mut c, cmd::CLOSE, tid, &fid_body(8, 24, &fid, &[24, 0]));
+    assert_eq!(status_of(&r), status::SUCCESS);
+    assert_eq!(Header::parse(&c.outgoing()[0]).unwrap().status, 0x0000_010b);
+
+    // a file is not watched; no filter is refused; a tree let go takes its waiting requests
+    let file = ask(&mut c, cmd::CREATE, tid, &create_req("a.txt", 0x0012_0089, 1, 0x40)).0[HEADER + 64..HEADER + 80].to_vec();
+    assert_eq!(status_of(&ask(&mut c, cmd::CHANGE_NOTIFY, tid, &notify_req(&file, 4096, filter::FILE_NAME)).0), status::INVALID_PARAMETER);
+    let fid = open(&mut c, &mut ask);
+    assert_eq!(status_of(&ask(&mut c, cmd::CHANGE_NOTIFY, tid, &notify_req(&fid, 4096, 0)).0), status::INVALID_PARAMETER);
+    assert_eq!(status_of(&ask(&mut c, cmd::CHANGE_NOTIFY, tid, &notify_req(&fid, 4096, filter::FILE_NAME)).0), status::PENDING);
+    assert_eq!(status_of(&ask(&mut c, cmd::TREE_DISCONNECT, tid, &[4, 0, 0, 0]).0), status::SUCCESS);
+    c.take(Read { changes: vec![change("b", action::ADDED, filter::FILE_NAME)], overflow: false });
+    c.fire();
+    assert!(c.outgoing().is_empty() && c.pending.is_empty(), "nothing left waiting");
+    let _ = std::fs::remove_dir_all(&root);
+}

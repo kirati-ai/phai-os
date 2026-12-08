@@ -19,6 +19,14 @@ const FILE_LOCK_CONFLICT: u32 = 0xc000_0054;
 const LOCK_NOT_GRANTED: u32 = 0xc000_0055;
 const RANGE_NOT_LOCKED: u32 = 0xc000_007e;
 const INVALID_LOCK_RANGE: u32 = 0xc000_01a1;
+/// CHANGE_NOTIFY's own (MS-ERREF 2.3.1): the folder closed under a waiting request; more
+/// changed than the answer could hold (the client reads the folder again).
+const NOTIFY_CLEANUP: u32 = 0x0000_010b;
+const NOTIFY_ENUM_DIR: u32 = 0x0000_010c;
+/// CHANGE_NOTIFY requests waiting at once on one connection, and changes kept for one folder
+/// before they are given up for NOTIFY_ENUM_DIR: nothing grows without end.
+const MAX_PENDING: usize = 256;
+const MAX_QUEUED: usize = 512;
 
 /// Trees one connection may hold, and open files: a client with thousands is broken or hostile.
 const MAX_TREES: usize = 64;
@@ -54,6 +62,27 @@ pub(super) struct Open {
     scan: Option<(Vec<String>, usize)>,
     /// A file's place in the byte-range locks (None: a folder); let go with the open.
     held: Option<crate::lock::Held>,
+    /// A folder watched for CHANGE_NOTIFY: from its first request until it closes.
+    notify: Option<Notify>,
+}
+
+/// A watched folder's filter and the changes not yet given to a request.
+pub(super) struct Notify {
+    filter: u32,
+    queue: Vec<(u32, String)>,
+    overflow: bool,
+}
+
+/// A CHANGE_NOTIFY answered STATUS_PENDING (3.3.4.2): answered again, by its async id, when its
+/// folder changes, it is cancelled, or the folder closes.
+pub(super) struct Pending {
+    fid: u64,
+    session: u64,
+    message_id: u64,
+    async_id: u64,
+    /// Asked sealed: answered sealed.
+    sealed: bool,
+    room: u32,
 }
 
 /// An io error as NTSTATUS.
@@ -282,7 +311,137 @@ impl Connection {
     /// The trees and files of a session that ended.
     pub(super) fn forget_session(&mut self, session: u64) {
         self.trees.retain(|_, t| t.session != session);
-        self.opens.retain(|_, o| o.session != session);
+        self.let_go(|o| o.session == session);
+    }
+
+    /// Opens dropped without a CLOSE (their tree or session ended): their watches and waiting
+    /// requests go with them (no answer: the session or tree they would be answered in is gone).
+    fn let_go(&mut self, gone: impl Fn(&Open) -> bool) {
+        let fids: Vec<u64> = self.opens.iter().filter(|(_, o)| gone(o)).map(|(f, _)| *f).collect();
+        for f in fids {
+            if let Some(o) = self.opens.remove(&f) {
+                if o.notify.is_some() {
+                    self.watcher.remove(&o.path);
+                }
+            }
+            self.pending.retain(|p| p.fid != f);
+        }
+    }
+
+    /// CHANGE_NOTIFY (2.2.35, 3.3.5.19): the folder watched from now on; answered at once when
+    /// changes wait, else parked for `one` to answer STATUS_PENDING. Only the folder's own names
+    /// are watched: WATCH_TREE's subfolders are not (inotify is one folder deep), so a client
+    /// asking for them hears of the folder's own changes only.
+    fn change_notify(&mut self, fid: u64, b: &[u8]) -> Answer {
+        let (room, filter) = (u32_at(b, 4).unwrap_or(0).min(crate::wire::MAX_IO), u32_at(b, 24).unwrap_or(0));
+        let Some(o) = self.opens.get_mut(&fid) else { return no(status::FILE_CLOSED) };
+        if !o.dir || filter == 0 {
+            return no(status::INVALID_PARAMETER);
+        }
+        match &mut o.notify {
+            Some(n) => n.filter = filter,
+            None => {
+                // watched as the person (this thread's identity): a folder they may not read is refused
+                if !self.watcher.add(&o.path) {
+                    return no(status::ACCESS_DENIED);
+                }
+                o.notify = Some(Notify { filter, queue: Vec::new(), overflow: false });
+            }
+        }
+        // what changed just now counts too
+        let r = self.watcher.read();
+        self.take(r);
+        if self.opens[&fid].notify.as_ref().is_some_and(|n| n.overflow || !n.queue.is_empty()) {
+            return self.notify_answer(fid, room);
+        }
+        if self.pending.len() >= MAX_PENDING {
+            return no(status::INSUFFICIENT_RESOURCES);
+        }
+        self.parked = Some((fid, room));
+        no(status::PENDING)
+    }
+
+    /// The changes kept for `fid`, as CHANGE_NOTIFY's answer in `room` bytes (or
+    /// NOTIFY_ENUM_DIR: too many, or the kernel lost some).
+    fn notify_answer(&mut self, fid: u64, room: u32) -> Answer {
+        let Some(n) = self.opens.get_mut(&fid).and_then(|o| o.notify.as_mut()) else { return no(NOTIFY_CLEANUP) };
+        let (queue, overflow) = (std::mem::take(&mut n.queue), std::mem::replace(&mut n.overflow, false));
+        match crate::watch::entries(&queue, room as usize) {
+            Some(buf) if !overflow => {
+                let mut r = 9u16.to_le_bytes().to_vec();
+                r.extend_from_slice(&((HEADER + 8) as u16).to_le_bytes());
+                r.extend_from_slice(&(buf.len() as u32).to_le_bytes());
+                r.extend_from_slice(&buf);
+                (status::SUCCESS, r, None)
+            }
+            _ => no(NOTIFY_ENUM_DIR),
+        }
+    }
+
+    /// What the kernel said, given to the watched folders it is about.
+    pub(super) fn take(&mut self, r: crate::watch::Read) {
+        for o in self.opens.values_mut() {
+            let Some(n) = o.notify.as_mut() else { continue };
+            if r.overflow {
+                n.overflow = true;
+            }
+            for c in r.changes.iter().filter(|c| c.dir == o.path && c.filter & n.filter != 0) {
+                if n.queue.len() >= MAX_QUEUED {
+                    n.overflow = true;
+                    n.queue.clear();
+                }
+                if !n.overflow {
+                    n.queue.push((c.action, c.name.clone()));
+                }
+            }
+        }
+    }
+
+    /// Waiting requests whose folders have changes: answered now.
+    pub(super) fn fire(&mut self) {
+        let mut i = 0;
+        while i < self.pending.len() {
+            let fid = self.pending[i].fid;
+            if self.opens.get(&fid).and_then(|o| o.notify.as_ref()).is_some_and(|n| n.overflow || !n.queue.is_empty()) {
+                let p = self.pending.remove(i);
+                let (st, body, _) = self.notify_answer(fid, p.room);
+                self.finish(&p, st, &body);
+            } else {
+                i += 1;
+            }
+        }
+    }
+
+    /// The final answer of a waiting request (2.2.1.2's async header, no credits: the interim
+    /// answer granted them), signed, or sealed when it was asked sealed; to `outbox`.
+    pub(super) fn finish(&mut self, p: &Pending, st: u32, body: &[u8]) {
+        let a = crate::wire::Header { command: cmd::CHANGE_NOTIFY, status: st, flags: crate::wire::flags::SERVER_TO_REDIR | crate::wire::flags::ASYNC_COMMAND, message_id: p.message_id, async_id: p.async_id, session_id: p.session, ..Default::default() };
+        let mut m = crate::wire::message(&a, &super::body_of(st, body));
+        if p.sealed {
+            self.outbox.push((m, Some(p.session)));
+        } else if let Some(s) = self.signer(p.session) {
+            s.sign(&mut m);
+            self.outbox.push((m, None));
+        }
+    }
+
+    /// The parked CHANGE_NOTIFY made a waiting request; its async id.
+    pub(super) fn park(&mut self, session: u64, message_id: u64) -> Option<u64> {
+        let (fid, room) = self.parked.take()?;
+        self.next_async += 1;
+        let async_id = self.next_async;
+        self.pending.push(Pending { fid, session, message_id, async_id, sealed: self.sealed_in.is_some(), room });
+        Some(async_id)
+    }
+
+    /// CANCEL (2.2.30, 3.3.5.16): the waiting request it names (by async id, or by message id
+    /// in the sync form) answered STATUS_CANCELLED; nothing when none waits.
+    pub(super) fn cancel(&mut self, h: &crate::wire::Header) {
+        let by_async = h.flags & crate::wire::flags::ASYNC_COMMAND != 0;
+        if let Some(i) = self.pending.iter().position(|p| p.session == h.session_id && if by_async { p.async_id == h.async_id } else { p.message_id == h.message_id }) {
+            let p = self.pending.remove(i);
+            self.finish(&p, status::CANCELLED, &[]);
+        }
     }
 
     /// One command on files, for the session `sid`, tree `tid`; `last` is the related compound's
@@ -296,7 +455,7 @@ impl Connection {
         let Some(tree) = self.trees.get(&tid).filter(|t| t.session == sid).map(|t| (t.share, t.write)) else { return Some(no(status::NETWORK_NAME_DELETED)) };
         if command == cmd::TREE_DISCONNECT {
             self.trees.remove(&tid);
-            self.opens.retain(|_, o| o.tree != tid);
+            self.let_go(|o| o.tree == tid);
             return Some((status::SUCCESS, vec![4, 0, 0, 0], None));
         }
         if command == cmd::IOCTL {
@@ -346,7 +505,7 @@ impl Connection {
             cmd::QUERY_INFO => self.query_info(fid, tree.0, b),
             cmd::SET_INFO => self.set_info(fid, tree, b, msg),
             cmd::LOCK => self.lock(fid, b, msg),
-            // a folder's changes are not watched yet: clients look again by themselves
+            cmd::CHANGE_NOTIFY => self.change_notify(fid, b),
             _ => no(status::NOT_SUPPORTED),
         })
     }
@@ -486,7 +645,7 @@ impl Connection {
         self.next_file = fid.wrapping_add(1);
         let shown = share::parts(&name).map(|p| p.join("\\")).unwrap_or_default();
         let held = (!dir).then(|| crate::lock::Held { locks: self.cfg.locks.clone(), key: crate::lock::key_of(&meta, &path), owner: crate::lock::owner() });
-        self.opens.insert(fid, Open { tree: tid, session: sid, path, name: shown, dir, file, access, delete, scan: None, held });
+        self.opens.insert(fid, Open { tree: tid, session: sid, path, name: shown, dir, file, access, delete, scan: None, held, notify: None });
         let mut r = 89u16.to_le_bytes().to_vec();
         r.push(0); // no oplock
         r.push(0);
@@ -501,6 +660,14 @@ impl Connection {
     /// CLOSE (2.2.15): the file let go; deleted if asked; its last attributes if asked.
     fn close(&mut self, fid: u64, b: &[u8]) -> Answer {
         let Some(o) = self.opens.remove(&fid) else { return no(status::FILE_CLOSED) };
+        // its waiting CHANGE_NOTIFYs end (3.3.5.10), and its watch
+        let waiting: Vec<Pending> = self.pending.extract_if(.., |p| p.fid == fid).collect();
+        for p in waiting {
+            self.finish(&p, NOTIFY_CLEANUP, &[]);
+        }
+        if o.notify.is_some() {
+            self.watcher.remove(&o.path);
+        }
         let post = u16_at(b, 2).unwrap_or(0) & 1 != 0;
         drop(o.file);
         let mut r = 60u16.to_le_bytes().to_vec();

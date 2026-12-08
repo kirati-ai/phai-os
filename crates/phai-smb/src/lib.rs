@@ -10,6 +10,8 @@
 //!   signing algorithm), and an old client's SMB1 negotiate moved up to SMB2 (3.3.5.3).
 //! - [`der`]: the little of ASN.1 DER that SPNEGO needs (X.690), and the SPNEGO token the server
 //!   offers (RFC 4178, MS-SPNG): NTLM.
+//! - [`watch`]: folders watched for CHANGE_NOTIFY (the kernel's inotify), and the changes laid
+//!   out as FILE_NOTIFY_INFORMATION (MS-FSCC 2.7.1).
 //!
 //! What is still to come (sign-in with NTLMv2, files, the share list, encryption, the service)
 //! is in docs/smb.md, in order.
@@ -22,6 +24,7 @@ pub mod ntlm;
 pub mod seal;
 pub mod share;
 pub mod sign;
+pub mod watch;
 pub mod wire;
 
 /// Windows' time: 100-nanosecond steps since 1601-01-01 (MS-DTYP 2.3.3).

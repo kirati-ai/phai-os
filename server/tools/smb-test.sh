@@ -7,6 +7,7 @@
 # $SRV (10.9.0.1 by default). Build first:
 #
 #   cargo build --offline --release --target x86_64-unknown-linux-musl -p phaid -p phai -p phai-smb
+#   cargo build --offline --release --target x86_64-unknown-linux-musl -p phai-smb --example notify
 #   sh server/tools/smb-test.sh [SERVER-SSH-PORT [CLIENT-SSH-PORT]]     (2227; no client: one VM)
 #
 # The people's password is made on the Server from /dev/urandom and goes to the client VM over
@@ -65,6 +66,10 @@ chmod 600 /etc/phai/smb-users
 setsid /usr/local/bin/phai-smb > /var/log/phai-smb.log 2>&1 < /dev/null &
 sleep 1
 SERVER
+
+# the client's side of CHANGE_NOTIFY (crates/phai-smb/examples/notify.rs)
+# shellcheck disable=SC2086
+scp -q $o -P "${cport:-$sport}" "$R/examples/notify" root@127.0.0.1:/root/notify
 
 if [ -n "$cport" ]; then
 	# the client VM: the password, and a key of its own to look at the Server's disk
@@ -169,6 +174,30 @@ wait
 rm -f /tmp/held
 cd /
 off /mnt/docs /mnt/docs2 /mnt/sales
+
+# CHANGE_NOTIFY: `notify` waits on a folder of the share (cifs asks the Server to tell it) while a
+# name is made or removed there, on the Server's own disk or through another mount; at most 5 s
+chmod 755 /root/notify
+notified() {
+	rm -f /tmp/notify-out
+	/root/notify "$1" > /tmp/notify-out 2>&1 &
+	np=$!
+	sleep 1
+	sh -c "$2"
+	t=0; while kill -0 $np 2> /dev/null && [ $t -lt 50 ]; do sleep 0.1; t=$((t + 1)); done
+	kill $np 2> /dev/null
+	grep -q "$3" /tmp/notify-out || { cat /tmp/notify-out; false; }
+}
+mnt somchai docs /mnt/docs; mnt somchai docs /mnt/docs2 3.1.1 ,nosharesock
+yes "a name made on the Server's disk: told to the client watching" notified /mnt/docs "on 'touch /srv/share/docs/จากเซิร์ฟเวอร์.txt'" "action 1: จากเซิร์ฟเวอร์.txt"
+yes "a name made through another connection: told" notified /mnt/docs "echo x > /mnt/docs2/จากอีกเครื่อง.txt" "action 1: จากอีกเครื่อง.txt"
+yes "a name removed: told" notified /mnt/docs "rm /mnt/docs2/จากอีกเครื่อง.txt /mnt/docs2/จากเซิร์ฟเวอร์.txt" "action 2: "
+yes "a folder made in a Thai folder: told" notified "/mnt/docs/ปี 2569" "mkdir '/mnt/docs2/ปี 2569/ไตรมาส 1'" "action 1: ไตรมาส 1"
+off /mnt/docs /mnt/docs2
+yes "sealed (3.1.1): mounted to be told" mnt somchai docs /mnt/docs 3.1.1 ,seal
+yes "sealed: a name made, told" notified /mnt/docs "on 'touch /srv/share/docs/ลับ-ใหม่.txt; rm /srv/share/docs/ลับ-ใหม่.txt'" "action 1: ลับ-ใหม่.txt"
+off /mnt/docs
+on "rmdir '/srv/share/docs/ปี 2569/ไตรมาส 1'"
 
 # encryption (ส5): asked by the client (seal), then required by the server (--encrypt)
 for v in 3.1.1 3.0; do

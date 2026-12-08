@@ -81,6 +81,13 @@ pub struct Connection {
     sealed_in: Option<u64>,
     /// What happened that a log should say (a sign-in, a refusal), taken by the caller.
     pub events: Vec<String>,
+    /// CHANGE_NOTIFY: the folders watched, the requests waiting, the last async id given, the
+    /// request just parked by `files`, and final answers to send (with the session to seal for).
+    watcher: crate::watch::Watcher,
+    pending: Vec<files::Pending>,
+    next_async: u64,
+    parked: Option<(u64, u32)>,
+    outbox: Vec<(Vec<u8>, Option<u64>)>,
 }
 
 fn body_of(status_: u32, body: &[u8]) -> Vec<u8> {
@@ -93,7 +100,37 @@ fn body_of(status_: u32, body: &[u8]) -> Vec<u8> {
 
 impl Connection {
     pub fn new(cfg: Arc<Config>, rng: Rng) -> Connection {
-        Connection { cfg, rng, agreed: None, wildcard: false, preauth: Preauth::default(), sessions: HashMap::new(), trees: HashMap::new(), opens: HashMap::new(), next_tree: 1, next_file: 1, acting: None, last_file: None, chain_failed: None, sealed_in: None, events: Vec::new() }
+        Connection { cfg, rng, agreed: None, wildcard: false, preauth: Preauth::default(), sessions: HashMap::new(), trees: HashMap::new(), opens: HashMap::new(), next_tree: 1, next_file: 1, acting: None, last_file: None, chain_failed: None, sealed_in: None, events: Vec::new(), watcher: Default::default(), pending: Vec::new(), next_async: 0, parked: None, outbox: Vec::new() }
+    }
+
+    /// The descriptor that becomes readable when a watched folder changes (None: none watched).
+    pub fn watch_fd(&self) -> Option<i32> {
+        self.watcher.fd()
+    }
+
+    /// The watched folders' changes read and given to the requests waiting on them; their
+    /// answers wait in `outgoing`.
+    pub fn changes(&mut self) {
+        let r = self.watcher.read();
+        self.take(r);
+        self.fire();
+    }
+
+    /// Messages to send that answer no message just received (CHANGE_NOTIFY's final answers),
+    /// sealed now with their session's keys when asked sealed (so nonces stay in order).
+    pub fn outgoing(&mut self) -> Vec<Vec<u8>> {
+        let mut out = Vec::new();
+        for (m, seal) in std::mem::take(&mut self.outbox) {
+            match seal {
+                None => out.push(m),
+                Some(sid) => {
+                    if let Some(Session::Valid { seal: Some(s), .. }) = self.sessions.get_mut(&sid) {
+                        out.push(s.seal(&m, sid));
+                    }
+                }
+            }
+        }
+        out
     }
 
     fn random<const N: usize>(&self) -> [u8; N] {
@@ -178,8 +215,9 @@ impl Connection {
                 self.last_file = None;
                 self.chain_failed = None;
             }
-            // CANCEL has no answer (2.2.30): pending requests are none here, so nothing to stop
+            // CANCEL has no answer of its own (2.2.30): the request it names answers CANCELLED
             if h.command == cmd::CANCEL {
+                self.cancel(&h);
                 prev = Some((h.session_id, h.tree_id));
             } else {
                 match self.one(&h, &msg[at..end], related) {
@@ -295,6 +333,14 @@ impl Connection {
                     return self.reply(h, self.chain_failed.unwrap(), &[], Some(signer));
                 }
                 let (st, body, tid) = self.files(c, h.session_id, h.tree_id, msg, self.last_file)?;
+                // CHANGE_NOTIFY waiting: the interim answer (3.3.4.2), async, never signed
+                if st == status::PENDING {
+                    let Some(id) = self.park(h.session_id, h.message_id) else { return self.reply(h, status::INVALID_PARAMETER, &[], Some(signer)) };
+                    let mut a = h.answer(status::PENDING, h.credits.clamp(1, MAX_CREDITS));
+                    a.flags |= flags::ASYNC_COMMAND;
+                    a.async_id = id;
+                    return Some((wire::message(&a, &wire::error_body()), None));
+                }
                 if c == cmd::CREATE {
                     if st == status::SUCCESS {
                         self.last_file = u64_at(&body, 64 + 8);
