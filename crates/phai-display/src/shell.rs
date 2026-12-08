@@ -1591,7 +1591,11 @@ impl Look {
             if self.faces.run_layouts.len() > 4000 {
                 self.faces.run_layouts.clear();
             }
-            let fonts: Vec<&Font> = std::iter::once(&run.font).chain(self.regular.iter()).collect();
+            // letters the face lacks (Thai in Times New Roman) come from the desktop's fonts: its bold
+            // ones for a bold run, or a bold Thai header in a Latin face is drawn regular (ใบไผ่,
+            // phai-office's session, 2026-12-08)
+            let fallback = if bold { &self.bold } else { &self.regular };
+            let fonts: Vec<&Font> = std::iter::once(&run.font).chain(fallback.iter()).collect();
             let (g, w) = layout(&fonts, s, px);
             self.faces.run_layouts.insert(key, (g.clone(), w));
             return (g, w, fb, fi);
@@ -1633,7 +1637,9 @@ fn text_run(c: &mut Canvas, look: &mut Look, face: Option<&str>, s: &str, size: 
     match key.and_then(|k| faces.runs.get_mut(&k)) {
         Some(Some(run)) => {
             let RunFont { font, cache, .. } = run;
-            let fonts: Vec<&Font> = std::iter::once(&*font).chain(regular.iter()).collect();
+            // the fonts it was shaped with ([`Look::shaped_run`]): the bold ones after the face for bold
+            let fallback = if bold { &*heavy } else { &*regular };
+            let fonts: Vec<&Font> = std::iter::once(&*font).chain(fallback.iter()).collect();
             draw_glyphs_styled(c, &glyphs, &fonts, cache, px, x, y, color, fake_italic, fake_bold);
         }
         _ => {
@@ -1678,7 +1684,8 @@ fn draw_glyphs(c: &mut Canvas, glyphs: &[Placed], fonts: &[&Font], cache: &mut C
     draw_glyphs_styled(c, glyphs, fonts, cache, size, x, y, color, false, false);
 }
 
-/// The same, leaned as a made-up italic (`slant`) or made heavier as a made-up bold (`heavy`).
+/// The same, leaned as a made-up italic (`slant`) or made heavier as a made-up bold (`heavy`: the
+/// glyphs of the first font only, the face that has no bold; the letters it lacks come from bold fonts).
 #[allow(clippy::too_many_arguments)]
 fn draw_glyphs_styled(c: &mut Canvas, glyphs: &[Placed], fonts: &[&Font], cache: &mut Cache, size: f32, x: i32, y: i32, color: (u8, u8, u8), slant: bool, heavy: bool) {
     // dark words on a light ground: their edges thinned (coverage to the power 1.25), or blended
@@ -1687,7 +1694,7 @@ fn draw_glyphs_styled(c: &mut Canvas, glyphs: &[Placed], fonts: &[&Font], cache:
     let dark = (color.0 as u32 * 299 + color.1 as u32 * 587 + color.2 as u32 * 114) / 1000 < 128;
     for g in glyphs {
         let gy = g.y.round() as i32;
-        let (b, xi) = cache.glyph_styled(fonts, g, size, slant, heavy);
+        let (b, xi) = cache.glyph_styled(fonts, g, size, slant, heavy && g.font == 0);
         if dark {
             let thin: Vec<u8> = b.cov.iter().map(|&a| THIN[a as usize]).collect();
             c.mask_px(&thin, b.w, b.h, x + xi + b.left, y - gy + b.top, color);
@@ -4676,6 +4683,31 @@ mod tests {
             look.faces.load(&format!("none {i}"));
         }
         assert!(look.faces.fonts.len() <= Faces::MAX_FONTS, "bounded: {}", look.faces.fonts.len());
+    }
+
+    /// A bold run in a face that lacks some of its letters (Thai in Times New Roman; here Latin in
+    /// Noto Sans Thai, which has a bold face): the letters the face lacks are bold too, wider and
+    /// darker than the regular run's (ใบไผ่'s bold Thai header row, phai-office's session, 2026-12-08).
+    #[test]
+    fn letters_a_bold_face_lacks_are_bold_too() {
+        use phai_font::system::FaceName;
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts");
+        let face = |file: &str, weight: u16| FaceName { family: "Noto Sans Thai".into(), legacy: None, path: dir.join(file), index: 0, weight, italic: false };
+        let mut look = crate::look(400, 60);
+        look.faces = Faces::with_faces(vec![face("NotoSansThai-Regular.ttf", 400), face("NotoSansThai-Bold.ttf", 700)]);
+        let s = "Header Price Total";
+        let (regular, bold) = (look.width_run(Some("Noto Sans Thai"), s, 20.0, false, false), look.width_run(Some("Noto Sans Thai"), s, 20.0, true, false));
+        assert!(bold > regular + 2.0, "bold Latin from the bold fonts: {bold} against {regular}");
+        let ink = |look: &mut Look, b: bool| {
+            let mut c = Canvas::new(400, 60);
+            text_run(&mut c, look, Some("Noto Sans Thai"), s, 20.0, 4, 40, (255, 255, 255), b, false);
+            c.px.iter().filter(|&&p| p & 0xFF >= 0x80).count()
+        };
+        let (thin, heavy) = (ink(&mut look, false), ink(&mut look, true));
+        assert!(heavy as f32 > thin as f32 * 1.15, "drawn bold: {heavy} lit pixels against {thin}");
+        // Thai the face has: its own bold face, not made up and not from the fallback
+        let th = "ราคาบาท";
+        assert!(look.width_run(Some("Noto Sans Thai"), th, 20.0, true, false) > look.width_run(Some("Noto Sans Thai"), th, 20.0, false, false));
     }
 
     #[test]
