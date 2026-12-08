@@ -291,6 +291,19 @@ pub trait Program {
     fn dialog_answer(&mut self, id: &str, fields: Vec<String>, _ticks: Vec<(String, bool)>) {
         self.dialog(id, fields.into_iter().next());
     }
+    /// The whole dialog answered, its pages of parts too (`Dialog::pages`: a settings window, read
+    /// with `Dialog::text_of`, `number`, `ticked`, `colour`...). The default tells
+    /// [`Program::dialog_answer`] its fields and ticks ([`dialog_values`]).
+    fn dialog_closed(&mut self, id: &str, d: phai_surface::Dialog) {
+        let (fields, ticks) = dialog_values(&d);
+        self.dialog_answer(id, fields, ticks);
+    }
+    /// A part of the open dialog changed (`id`: a number stepped, a tick turned, a colour chosen),
+    /// or a button part that keeps it open was pressed: the program may change the dialog
+    /// (`live_mut().dialog`), its preview drawn again.
+    fn dialog_changed(&mut self, _id: &str) {}
+    /// Draws the open dialog's box `id` of the program's own (a preview) in `r`.
+    fn paint_part(&mut self, _p: &mut dyn Painter, _id: &str, _r: Rect) {}
     /// Files chosen in the system's file picker that [`Order::PickFiles`] opened (none: cancelled).
     fn files_chosen(&mut self, _paths: Vec<std::path::PathBuf>) {}
     /// A row of list `id` was chosen (a click, or ↑ ↓ Home End with the list's keyboard):
@@ -662,6 +675,14 @@ pub fn moved(prog: &mut dyn Program, area: Rect, x: i32, y: i32) -> bool {
 /// The wheel at (x, y), `dy` pixels down (48 a notch): a list or document under the pointer
 /// scrolls (Ctrl: a document zooms, round the pointer); else the program hears of it.
 pub fn wheel(prog: &mut dyn Program, area: Rect, x: i32, y: i32, dx: f32, dy: f32, ctrl: bool) -> bool {
+    // an open dialog: its list under the pointer scrolls; nothing behind it does (it is modal)
+    if prog.live().dialog.is_some() {
+        let notches = ((dy / 48.0).round() as i32).clamp(-20, 20);
+        let notches = if notches == 0 { dy.signum() as i32 } else { notches };
+        if let Some(d) = prog.live_mut().dialog.as_mut() {
+            return d.wheel(&mut Measuring, area, x, y, notches);
+        }
+    }
     let form = *prog.form();
     if dy != 0.0 {
         if ctrl {
@@ -750,14 +771,44 @@ pub fn clipboard_key(form: &Form, p: &mut dyn Painter, area: Rect, live: &mut Li
     true
 }
 
+/// A painter that only measures, 8 units a letter: where a dialog's parts are when the wheel turns
+/// (no canvas at hand there; a settings window's parts do not depend on the words' widths).
+struct Measuring;
+impl Painter for Measuring {
+    fn fill(&mut self, _: Rect, _: u32) {}
+    fn round(&mut self, _: Rect, _: f32, _: &mut dyn FnMut(i32, i32, f32) -> u32) {}
+    fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+    fn text(&mut self, s: &str, size: f32, _: i32, _: i32, _: (u8, u8, u8), b: bool) -> f32 {
+        self.width(s, size, b)
+    }
+    fn width(&mut self, s: &str, size: f32, _: bool) -> f32 {
+        s.chars().count() as f32 * size * 0.55
+    }
+    fn icon(&mut self, _: &str, _: i32, _: i32, _: (u8, u8, u8)) {}
+}
+
+/// A dialog's fields and ticks as [`Program::dialog_answer`] hears them: the one line of `input`
+/// first, then the fields; ticks as they stand.
+pub fn dialog_values(d: &phai_surface::Dialog) -> (Vec<String>, Vec<(String, bool)>) {
+    let mut fields: Vec<String> = d.input.iter().map(|e| e.text.clone()).collect();
+    fields.extend(d.texts());
+    (fields, d.tick_states())
+}
+
 /// A dialog's answer: its button `id` (the dialog closed), told to the program.
 fn answer(prog: &mut dyn Program, id: &str) {
     if let Some(d) = prog.live_mut().dialog.take() {
-        // the one line of `input` comes first, then the fields; ticks as they stand
-        let mut fields: Vec<String> = d.input.iter().map(|e| e.text.clone()).collect();
-        fields.extend(d.texts());
-        let ticks = d.tick_states();
-        prog.dialog_answer(id, fields, ticks);
+        prog.dialog_closed(id, d);
+    }
+}
+
+/// What a dialog's press or key did, told to the program.
+fn dialog_did(prog: &mut dyn Program, did: phai_surface::DialogPress) {
+    use phai_surface::DialogPress as D;
+    match did {
+        D::Answer(id) => answer(prog, &id),
+        D::Changed(id) | D::Pressed(id) => prog.dialog_changed(&id),
+        D::Nothing => {}
     }
 }
 
@@ -769,27 +820,26 @@ pub fn dialog_hover(prog: &dyn Program, p: &mut dyn Painter, area: Rect, x: i32,
 /// A key while a dialog is open: Enter its main button, Escape its cancel, others typed in its
 /// line. True: the key was the dialog's (all keys are while one is open).
 pub fn dialog_key(prog: &mut dyn Program, p: &mut dyn Painter, k: Key) -> bool {
-    let Some(d) = prog.live().dialog.clone() else { return false };
-    match k {
-        Key::Enter => answer(prog, d.main_id().unwrap_or("ok")),
-        Key::Escape => {
-            if let Some(c) = d.cancel_id() {
-                answer(prog, c);
-            }
-        }
-        // Tab and Shift+Tab between a dialog's fields (they go nowhere else while it is open)
-        Key::Tab | Key::BackTab => {
-            if let Some(dl) = prog.live_mut().dialog.as_mut() {
-                dl.focus_step(k == Key::BackTab);
-            }
-        }
-        k => {
-            if let (Some(ek), Some(dl)) = (edit_key(k), prog.live_mut().dialog.as_mut()) {
-                if let Some(e) = dl.focused_mut() {
-                    phai_surface::edit::key(p, e, ek, true, 15.0, 380.0);
-                }
-            }
-        }
+    use phai_surface::DialogKey as D;
+    if prog.live().dialog.is_none() {
+        return false;
+    }
+    // Tab and Shift+Tab between a dialog's fields and parts (they go nowhere else while it is open),
+    // PageDown and PageUp between its pages
+    let dk = match k {
+        Key::Escape => D::Escape,
+        Key::Tab => D::Tab,
+        Key::BackTab => D::BackTab,
+        Key::PageUp => D::PageUp,
+        Key::PageDown => D::PageDown,
+        k => match edit_key(k) {
+            Some(ek) => D::Edit(ek),
+            None => return true,
+        },
+    };
+    let did = prog.live_mut().dialog.as_mut().map(|d| d.key(p, dk));
+    if let Some(did) = did {
+        dialog_did(prog, did);
     }
     true
 }
@@ -878,33 +928,11 @@ pub fn press(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, x: i32, y:
     let left = button == phai_input::BTN_LEFT as u32;
     let middle = button == phai_input::BTN_MIDDLE as u32;
     // an open dialog takes every click: a button answers it, the rest wait (it is modal)
-    if let Some(d) = prog.live().dialog.clone() {
+    if prog.live().dialog.is_some() {
         if down && left {
-            match d.hit_part(s, area, x, y) {
-                Some(phai_surface::DialogHit::Button(id)) => answer(prog, &id),
-                Some(phai_surface::DialogHit::Field(i)) => {
-                    let l = d.layout(s, area);
-                    if let (Some((_, r)), Some(dl)) = (l.fields.get(i), prog.live_mut().dialog.as_mut()) {
-                        dl.focus = i;
-                        if let Some((_, e)) = dl.fields.get_mut(i) {
-                            phai_surface::edit::click(s, e, *r, 10, true, x, y);
-                        }
-                    }
-                }
-                Some(phai_surface::DialogHit::Input) => {
-                    let l = d.layout(s, area);
-                    if let (Some(r), Some(dl)) = (l.input, prog.live_mut().dialog.as_mut()) {
-                        if let Some(e) = dl.input.as_mut() {
-                            phai_surface::edit::click(s, e, r, 10, true, x, y);
-                        }
-                    }
-                }
-                Some(phai_surface::DialogHit::Tick(i)) => {
-                    if let Some(dl) = prog.live_mut().dialog.as_mut() {
-                        dl.toggle(i);
-                    }
-                }
-                None => {}
+            let did = prog.live_mut().dialog.as_mut().map(|d| d.press(s, area, x, y));
+            if let Some(did) = did {
+                dialog_did(prog, did);
             }
         }
         return true;
@@ -1262,7 +1290,7 @@ pub fn render_at(c: &mut Canvas, look: &mut Look, prog: &mut dyn Program, spring
         phai_surface::draw(&mut s, &form, area, &live, springs);
         prog.paint(&mut s, area);
         let live = prog.live().clone();
-        phai_surface::draw_over(&mut s, &form, area, &live, springs);
+        phai_surface::draw_over_with(&mut s, &form, area, &live, springs, &mut |p, id, r| prog.paint_part(p, id, r));
         return;
     }
     ground_in(c, look, &prog.live().theme);
@@ -1272,9 +1300,9 @@ pub fn render_at(c: &mut Canvas, look: &mut Look, prog: &mut dyn Program, spring
     let mut s = Surface { c, look };
     phai_surface::draw(&mut s, &form, area, &live, springs);
     prog.paint(&mut s, area);
-    // over the program's own drawing: floating labels, an open menu
+    // over the program's own drawing: floating labels, an open menu, a dialog (its preview the program's)
     let live = prog.live().clone();
-    phai_surface::draw_over(&mut s, &form, area, &live, springs);
+    phai_surface::draw_over_with(&mut s, &form, area, &live, springs, &mut |p, id, r| prog.paint_part(p, id, r));
 }
 
 #[cfg(unix)]
@@ -1722,6 +1750,70 @@ mod tests {
     use super::*;
     use phai_surface::{Kind, LEFT, TOP};
 
+
+    /// A settings window of pages and parts (Word's Font window): a part changed tells the program
+    /// (it draws its preview again, in the box it draws itself), the keys and the wheel reach the
+    /// parts, and the answer gives the whole dialog to read.
+    #[test]
+    fn a_window_of_pages_tells_its_changes_and_is_read_when_answered() {
+        use phai_surface::dialogparts::{Page, Part};
+        use phai_surface::Dialog;
+        struct P(Live, Vec<String>, Option<(String, Dialog)>, u32);
+        static FORM: Form<'static> = Form { name: "T", title: "", size: [900, 700], controls: &[] };
+        impl Program for P {
+            fn form(&self) -> &Form<'static> { &FORM }
+            fn live(&self) -> &Live { &self.0 }
+            fn live_mut(&mut self) -> &mut Live { &mut self.0 }
+            fn clicked(&mut self, _c: &Control<'static>) {}
+            fn dialog_changed(&mut self, id: &str) { self.1.push(id.into()); }
+            fn dialog_closed(&mut self, id: &str, d: Dialog) { self.2 = Some((id.into(), d)); }
+            fn paint_part(&mut self, p: &mut dyn Painter, id: &str, r: Rect) {
+                assert_eq!(id, "preview");
+                p.fill(r, rgba(255, 0, 0, 255));
+                self.3 += 1;
+            }
+        }
+        let fonts: Vec<String> = (0..50).map(|i| format!("F{i}")).collect();
+        let window = Dialog::with_pages(
+            "แบบอักษร",
+            vec![Page::new("แบบอักษร").row(vec![Part::list("face", "แบบอักษร", fonts, Some(0), 6, true), Part::number("size", "ขนาด", 16.0, "", 0.5, 1.0, 1638.0, 1)]).row(vec![Part::tick("strike", "ขีดทับ", false)]).row(vec![Part::own("preview", "ตัวอย่าง", 60)]), Page::new("ขั้นสูง")],
+            600,
+            "ยกเลิก",
+            "ตกลง",
+        );
+        let area = Rect::new(0, 0, 900, 700);
+        let mut c = Canvas::new(900, 700);
+        let mut look = phai_display::look(900, 700);
+        let mut p = P(Live::default(), Vec::new(), None, 0);
+        p.0.dialog = Some(window);
+        let l = { let mut s = Surface { c: &mut c, look: &mut look }; p.0.dialog.clone().unwrap().layout(&mut s, area) };
+        {
+            let mut s = Surface { c: &mut c, look: &mut look };
+            let up = l.parts[0][1].up.unwrap();
+            press(&mut p, &mut s, area, up.x + 3, up.y + 3, phai_input::BTN_LEFT as u32, true);
+            let tick = l.parts[1][0].body;
+            press(&mut p, &mut s, area, tick.x + 3, tick.y + 3, phai_input::BTN_LEFT as u32, true);
+        }
+        assert_eq!(p.1, ["size", "strike"], "each change told");
+        // the keys reach the part with the keyboard (Shift+Tab back to the list); the wheel scrolls it
+        key(&mut p, Key::BackTab, None);
+        key(&mut p, Key::BackTab, None);
+        key(&mut p, Key::Down, None);
+        assert_eq!(p.1.last().map(String::as_str), Some("face"));
+        let rows = l.parts[0][0].rows.unwrap();
+        assert!(wheel(&mut p, area, rows.x + 4, rows.y + 4, 0.0, 96.0, false));
+        assert!(matches!(&p.0.dialog.as_ref().unwrap().pages[0].rows[0][0].kind, phai_surface::DialogPartKind::List(lb) if lb.combo.top == 6));
+        // drawn: the program draws its preview in its box, inside the card
+        render(&mut c, &mut look, &mut p, None);
+        assert_eq!(p.3, 1);
+        let pr = l.parts[2][0].body;
+        assert_eq!(c.px[((pr.y + pr.h / 2) as usize) * 900 + (pr.x + pr.w / 2) as usize] & 0x00ff_ffff, 0x00ff_0000 & 0x00ff_ffff, "red where the program drew");
+        // Enter answers with the whole dialog
+        key(&mut p, Key::Enter, None);
+        let (id, d) = p.2.take().unwrap();
+        assert_eq!((id.as_str(), d.number("size"), d.ticked("strike"), d.text_of("face").as_deref()), ("ok", Some(16.5), Some(true), Some("F1")));
+        assert!(p.0.dialog.is_none());
+    }
 
     /// A dialog with fields and ticks (Find and Replace): Tab and a click choose the field that
     /// is typed in, a click turns a tick, and the program hears every text and tick through

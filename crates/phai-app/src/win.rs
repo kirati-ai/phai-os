@@ -150,6 +150,11 @@ extern "system" {
     fn EmptyClipboard() -> BOOL;
     fn GetClipboardData(format: u32) -> isize;
     fn SetClipboardData(format: u32, h: isize) -> isize;
+    fn RegisterClipboardFormatW(name: *const u16) -> u32;
+}
+#[link(name = "kernel32")]
+extern "system" {
+    fn GlobalSize(h: isize) -> usize;
 }
 
 /// CF_UNICODETEXT.
@@ -198,6 +203,72 @@ pub fn set_clipboard_text(text: &str) {
             }
         }
         CloseClipboard();
+    }
+}
+
+/// Puts `text` on Windows' clipboard with other forms of the same words beside it, each a
+/// registered format by its name and its bytes ("HTML Format": CF_HTML, UTF-8 with its header;
+/// "Rich Text Format"), so a program that reads one of them (Word) keeps the look.
+pub fn set_clipboard(text: &str, formats: &[(&str, &[u8])]) {
+    let wide: Vec<u16> = text.encode_utf16().chain([0]).collect();
+    // SAFETY: the clipboard is opened and closed here; each block is allocated movable, filled while
+    // locked, and handed to the clipboard, which owns it from then
+    unsafe {
+        if OpenClipboard(0) == 0 {
+            return;
+        }
+        EmptyClipboard();
+        let put = |format: u32, bytes: &[u8]| {
+            let h = GlobalAlloc(0x0002, bytes.len().max(1));
+            if h != 0 {
+                let p = GlobalLock(h) as *mut u8;
+                if !p.is_null() {
+                    std::ptr::copy_nonoverlapping(bytes.as_ptr(), p, bytes.len());
+                    GlobalUnlock(h);
+                    SetClipboardData(format, h);
+                }
+            }
+        };
+        let bytes: Vec<u8> = wide.iter().flat_map(|u| u.to_le_bytes()).collect();
+        put(CF_TEXT16, &bytes);
+        for (name, data) in formats {
+            let n: Vec<u16> = name.encode_utf16().chain([0]).collect();
+            let f = RegisterClipboardFormatW(n.as_ptr());
+            if f != 0 {
+                // a zero at the end, as these formats are read as C strings
+                let mut d = data.to_vec();
+                d.push(0);
+                put(f, &d);
+            }
+        }
+        CloseClipboard();
+    }
+}
+
+/// The bytes of a registered format on Windows' clipboard ("HTML Format", "Rich Text Format"), up
+/// to the first zero; None when it is not there.
+pub fn clipboard_format(name: &str) -> Option<Vec<u8>> {
+    let n: Vec<u16> = name.encode_utf16().chain([0]).collect();
+    // SAFETY: the block is read only while locked, within the size the clipboard reports
+    unsafe {
+        let f = RegisterClipboardFormatW(n.as_ptr());
+        if f == 0 || OpenClipboard(0) == 0 {
+            return None;
+        }
+        let h = GetClipboardData(f);
+        let mut out = None;
+        if h != 0 {
+            let size = GlobalSize(h);
+            let p = GlobalLock(h) as *const u8;
+            if !p.is_null() {
+                let all = std::slice::from_raw_parts(p, size);
+                let end = all.iter().position(|&b| b == 0).unwrap_or(size);
+                out = Some(all[..end].to_vec());
+                GlobalUnlock(h);
+            }
+        }
+        CloseClipboard();
+        out
     }
 }
 
