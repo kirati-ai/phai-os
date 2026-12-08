@@ -48,6 +48,8 @@ fn main() -> ExitCode {
 struct Peer {
     name: String,
     addr: SocketAddr,
+    /// The interface a link-local server was heard on (empty for any other).
+    zone: String,
     filter: Filter,
     poll: i8,
     next: Instant,
@@ -61,10 +63,11 @@ struct Peer {
 }
 
 impl Peer {
-    fn new(name: String, addr: SocketAddr) -> Peer {
+    fn new(name: String, addr: SocketAddr, zone: String) -> Peer {
         Peer {
             name,
             addr,
+            zone,
             filter: Filter::default(),
             poll: MINPOLL,
             next: Instant::now(),
@@ -143,7 +146,7 @@ fn query(hosts: &[String]) -> Result<(), String> {
                     Err(_) => break "(no answer in 2 s)".to_string(),
                 }
             };
-            println!("{:<28} {line}", format!("{h} {}", a.ip()));
+            println!("{:<28} {line}", format!("{h} {}", phai_ntp::address_text(a, "")));
         }
     }
     Ok(())
@@ -210,10 +213,10 @@ fn run(conf_path: Option<String>, once: bool) -> Result<(), String> {
         // Names again every hour, or while none answers (the network may have just come up).
         let none_reach = peers.iter().all(|p| p.reach == 0);
         if resolved_at.is_none_or(|t| t.elapsed() > Duration::from_secs(if none_reach { 30 } else { 3600 })) {
-            let mut fresh: Vec<(String, SocketAddr)> = Vec::new();
+            let mut fresh: Vec<(String, SocketAddr, String)> = Vec::new();
             for (name, n) in &c.servers {
                 for a in resolve(name, *n) {
-                    fresh.push((name.clone(), a));
+                    fresh.push((name.clone(), a, String::new()));
                 }
             }
             #[cfg(unix)]
@@ -233,14 +236,15 @@ fn run(conf_path: Option<String>, once: bool) -> Result<(), String> {
                             (None, None) => None,
                         };
                         if let Some(to) = to.filter(|a| !mine.contains(&a.ip())) {
-                            fresh.push((f.host.clone(), to));
+                            let zone = if to.is_ipv6() { f.link.clone() } else { String::new() };
+                            fresh.push((f.host.clone(), to, zone));
                         }
                     }
                 }
             }
-            for (name, a) in fresh {
+            for (name, a, zone) in fresh {
                 if !peers.iter().any(|p| p.addr == a) {
-                    peers.push(Peer::new(name, a));
+                    peers.push(Peer::new(name, a, zone));
                 }
             }
             peers.retain(|p| !p.gone);
@@ -288,7 +292,7 @@ fn run(conf_path: Option<String>, once: bool) -> Result<(), String> {
                     p.poll = (p.poll + 1).min(MAXPOLL + 2);
                 }
                 Err(Reject::Kiss(code)) if code == "DENY" || code == "RSTR" => {
-                    eprintln!("phai-ntp: {} {} said {code}; not asked again", p.name, p.addr.ip());
+                    eprintln!("phai-ntp: {} {} said {code}; not asked again", p.name, phai_ntp::address_text(p.addr, &p.zone));
                     p.gone = true;
                 }
                 Err(Reject::Bogus) => {} // not the answer to our request: keep waiting for it
@@ -380,7 +384,7 @@ fn write_status(peers: &[Peer], cands: &[Candidate], ch: Option<&phai_ntp::Choic
     }
     s.push_str(&format!("frequency_ppm {freq:.3}\nerror_ms {:.3}\n", err * 1e3));
     for p in peers {
-        s.push_str(&format!("server {} {} reach {:o} poll {}\n", p.name, p.addr.ip(), p.reach, 1u32 << p.poll));
+        s.push_str(&format!("server {} {} reach {:o} poll {}\n", p.name, phai_ntp::address_text(p.addr, &p.zone), p.reach, 1u32 << p.poll));
     }
     let tmp = format!("{STATUS}.new");
     if std::fs::write(&tmp, s).is_ok() {

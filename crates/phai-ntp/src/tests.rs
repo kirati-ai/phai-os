@@ -216,3 +216,19 @@ fn rate_limiting_is_bounded() {
         assert!(l.len() <= LIMIT_CLIENTS);
     }
 }
+
+#[test]
+fn a_link_local_server_is_shown_with_its_interface() {
+    use std::net::SocketAddrV6;
+    let ll = |scope| SocketAddr::V6(SocketAddrV6::new("fe80::5054:ff:fe0a:901".parse().unwrap(), 123, 0, scope));
+    assert_eq!(address_text(ll(3), "eth1"), "fe80::5054:ff:fe0a:901%eth1");
+    assert_eq!(address_text(ll(3), ""), "fe80::5054:ff:fe0a:901%3", "no name: its number");
+    assert_eq!(address_text(ll(3), "two words"), "fe80::5054:ff:fe0a:901%3", "a name that would break the status line is not written");
+    assert_eq!(address_text(ll(3), "a-name-too-long-for-linux"), "fe80::5054:ff:fe0a:901%3");
+    assert_eq!(address_text(ll(3), "../x"), "fe80::5054:ff:fe0a:901%3");
+    assert_eq!(address_text(ll(0), ""), "fe80::5054:ff:fe0a:901", "nothing known: the address alone");
+    let wide: SocketAddr = "[fd00:9::1]:123".parse().unwrap();
+    assert_eq!(address_text(wide, "eth1"), "fd00:9::1", "a wider address needs no zone");
+    let v4: SocketAddr = "10.9.0.1:123".parse().unwrap();
+    assert_eq!(address_text(v4, "eth1"), "10.9.0.1");
+}

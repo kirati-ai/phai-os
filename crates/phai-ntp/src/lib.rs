@@ -501,6 +501,27 @@ pub fn pick_addresses(addrs: impl Iterator<Item = SocketAddr>, n: usize) -> Vec<
     out
 }
 
+/// How a server's address is written for people (`phai-ntp status`, `query`): an IPv6 link-local
+/// address with the interface it is reached through (`fe80::1%eth1`, RFC 4007 11), because without
+/// it the address does not say where it is; the interface's number when its name is not known or
+/// is no interface name (it must stay one word: the status file is read by spaces); any other
+/// address as it is.
+pub fn address_text(a: SocketAddr, zone: &str) -> String {
+    match a {
+        SocketAddr::V6(v6) if (v6.ip().segments()[0] & 0xffc0) == 0xfe80 => {
+            let named = !zone.is_empty() && zone.len() <= 15 && zone.bytes().all(|b| b.is_ascii_graphic() && b != b'/' && b != b'%');
+            if named {
+                format!("{}%{zone}", v6.ip())
+            } else if v6.scope_id() != 0 {
+                format!("{}%{}", v6.ip(), v6.scope_id())
+            } else {
+                v6.ip().to_string()
+            }
+        }
+        _ => a.ip().to_string(),
+    }
+}
+
 /// The most clients [`Limiter`] remembers: IPv6 lets one asker use any number of addresses, so the
 /// list is bounded, not only aged.
 pub const LIMIT_CLIENTS: usize = 4096;
