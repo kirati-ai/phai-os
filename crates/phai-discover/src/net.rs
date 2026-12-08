@@ -469,26 +469,57 @@ fn multicast(s: &UdpSocket, m: &dns::Message, from: &[Ipv4Addr]) {
     }
 }
 
-/// Asks the LAN for services of kind `kind` (`_phai._tcp`) and gathers the answers for `wait`.
-/// The query goes from a port other than 5353, so responders answer it straight back (6.7).
+/// Asks the LAN for services of kind `kind` (`_phai._tcp`) and gathers the answers for `wait`:
+/// on IPv4 from each address (224.0.0.251), and on IPv6 on each link (FF02::FB with that link's
+/// scope id), so a machine reached only over IPv6 is found too; a machine heard over both is one
+/// [`Found`] with both addresses ([`crate::gather`]). The query goes from a port other than 5353,
+/// so responders answer it straight back (6.7). A kernel without IPv6: IPv4 alone, as before.
 pub fn browse(kind: &str, wait: Duration) -> io::Result<Vec<Found>> {
-    let s = UdpSocket::bind(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0))?;
-    s.set_multicast_loop_v4(true)?;
+    let here = here();
+    let s4 = UdpSocket::bind(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0))?;
+    s4.set_multicast_loop_v4(true)?;
+    s4.set_nonblocking(true)?;
     let mut q = query(&format!("{kind}.local"), dns::TYPE_PTR);
     q.id = std::process::id() as u16;
-    let mine: Vec<Ipv4Addr> = addresses().iter().map(|(ip, _, _)| *ip).collect();
-    multicast(&s, &q, &mine);
+    let mine: Vec<Ipv4Addr> = here.v4.iter().map(|a| a.0).collect();
+    multicast(&s4, &q, &mine);
+    let links = here.links6();
+    let s6 = if links.is_empty() {
+        None
+    } else {
+        udp6(0)
+            .and_then(|s| {
+                set_hops6(&s, 255)?;
+                s.set_multicast_loop_v6(true)?;
+                s.set_nonblocking(true)?;
+                Ok(s)
+            })
+            .ok()
+    };
+    if let Some(s6) = &s6 {
+        let bytes = q.to_bytes();
+        for (index, _) in &links {
+            let _ = s6.send_to(&bytes, SocketAddrV6::new(GROUP6, PORT, 0, *index));
+        }
+    }
+    let socks: Vec<&UdpSocket> = std::iter::once(&s4).chain(s6.as_ref()).collect();
     let mut out: Vec<Found> = Vec::new();
     let until = Instant::now() + wait;
     let mut buf = vec![0u8; 9000];
     while let Some(left) = until.checked_duration_since(Instant::now()) {
-        s.set_read_timeout(Some(left.max(Duration::from_millis(1))))?;
-        let Ok((len, _)) = s.recv_from(&mut buf) else { break };
-        if let Ok(m) = dns::parse(&buf[..len]) {
-            for f in found_in(&m, kind) {
-                if !out.iter().any(|o| o.instance == f.instance) {
-                    out.push(f);
-                }
+        let ready = readable(&socks, left.max(Duration::from_millis(1)))?;
+        for (s, _) in socks.iter().zip(&ready).filter(|(_, r)| **r) {
+            let Ok((len, from)) = s.recv_from(&mut buf) else { continue };
+            let Ok(m) = dns::parse(&buf[..len]) else { continue };
+            // the link it came in on: a link-local address is reached only through it
+            let link = match from {
+                SocketAddr::V4(f) => here.link_of(IpAddr::V4(*f.ip()), 0),
+                SocketAddr::V6(f) => here.link_of(IpAddr::V6(*f.ip()), f.scope_id()),
+            }
+            .unwrap_or_default();
+            for mut f in found_in(&m, kind) {
+                f.heard_on(&link, &here);
+                crate::gather(&mut out, f);
             }
         }
     }

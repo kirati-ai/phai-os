@@ -616,7 +616,7 @@ mod tests {
     fn servers_among_what_answered() {
         use phai_discover::Found;
         use std::net::Ipv4Addr;
-        let f = |inst: &str, host: &str, ip: Option<[u8; 4]>, edition: &str| Found { instance: inst.into(), host: host.into(), addr: ip.map(Ipv4Addr::from), port: 80, txt: vec!["path=/phai/".into(), "version=0.1.0".into(), format!("edition={edition}")] };
+        let f = |inst: &str, host: &str, ip: Option<[u8; 4]>, edition: &str| Found { instance: inst.into(), host: host.into(), addr: ip.map(Ipv4Addr::from), port: 80, txt: vec!["path=/phai/".into(), "version=0.1.0".into(), format!("edition={edition}")], ..Found::default() };
         let found = vec![
             f("Phai Server office", "office.local", Some([192, 168, 1, 2]), "server"),
             f("Phai Desktop desk", "desk.local", Some([192, 168, 1, 9]), "desktop"),

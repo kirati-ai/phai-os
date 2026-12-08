@@ -240,14 +240,111 @@ pub fn query(name: &str, qtype: u16) -> Message {
     Message { questions: vec![Question { name: Name::new(name), qtype, unicast: false }], ..Message::default() }
 }
 
-/// A Phai machine found by [`net::browse`]: its instance name, host, address and port.
-#[derive(Debug, Clone, PartialEq)]
+/// The most IPv6 addresses kept for one machine found.
+pub const MAX_ADDRS6: usize = 8;
+
+/// The address to use from `all`: a wider one (global, unique-local) when `wide_ok`, else, and when
+/// there is none, the link-local one.
+fn choose6(all: &[Ipv6Addr], wide_ok: bool) -> Option<Ipv6Addr> {
+    let wide = all.iter().find(|ip| !here::is_link_local(ip));
+    let near = all.iter().find(|ip| here::is_link_local(ip));
+    if wide_ok { wide.or(near) } else { near.or(wide) }.copied()
+}
+
+/// The most machines [`gather`] keeps: a network flooding answers with new names costs no more.
+pub const MAX_FOUND: usize = 256;
+
+/// A Phai machine found by [`net::browse`]: its instance name, host, addresses and port.
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Found {
     pub instance: String,
     pub host: String,
     pub addr: Option<Ipv4Addr>,
+    /// Its IPv6 address to use: a global or unique-local one when it gave one and this machine can
+    /// reach it ([`Found::heard_on`]), else its link-local one.
+    pub addr6: Option<Ipv6Addr>,
+    /// Every IPv6 address it gave (at most [`MAX_ADDRS6`]), `addr6` chosen from them.
+    pub addrs6: Vec<Ipv6Addr>,
+    /// The interface the answer came in on ("" when not known): a link-local `addr6` is reached
+    /// only through it (its zone, RFC 4007 11).
+    pub link: String,
     pub port: u16,
     pub txt: Vec<String>,
+}
+
+impl Found {
+    /// Where to reach it, as people and URLs write it: `10.9.0.1:80`, `[fd00::1]:80` or
+    /// `[fe80::1%eth1]:80` (IPv4 first; `?:80` when no address came).
+    pub fn place(&self) -> String {
+        match (self.addr, self.addr6) {
+            (Some(ip), _) => format!("{ip}:{}", self.port),
+            (None, Some(ip)) if here::is_link_local(&ip) && !self.link.is_empty() => format!("[{ip}%{}]:{}", self.link, self.port),
+            (None, Some(ip)) => format!("[{ip}]:{}", self.port),
+            (None, None) => format!("?:{}", self.port),
+        }
+    }
+
+    /// Heard on interface `link` of a machine `here`: the link is kept (a link-local address's zone),
+    /// and an IPv4 address is let go when `here` has no IPv4 address on that link: a responder answers
+    /// with every address of its link (RFC 6762 6.2), and an IPv4 one is out of reach of a machine
+    /// that is on that link only by IPv6. An unknown link ("") changes nothing.
+    /// The same for IPv6: a global or unique-local address is taken only when `here` has one of its
+    /// own on that link (else nothing routes to it, and the link-local address is taken).
+    pub fn heard_on(&mut self, link: &str, here: &Here) {
+        self.link = link.to_string();
+        if link.is_empty() {
+            return;
+        }
+        if !here.v4.iter().any(|a| a.3 == link) {
+            self.addr = None;
+        }
+        let wide_ok = here.v6.iter().any(|a| a.link == link && !a.link_local());
+        self.addr6 = choose6(&self.addrs6, wide_ok);
+    }
+
+    /// The IPv6 address as text, with its zone when it is link-local: `fe80::1%eth1`.
+    pub fn addr6_text(&self) -> Option<String> {
+        self.addr6.map(|ip| if here::is_link_local(&ip) && !self.link.is_empty() { format!("{ip}%{}", self.link) } else { ip.to_string() })
+    }
+
+    /// Takes what `other` (the same machine heard again, maybe over the other family or another
+    /// link) knows and this does not; a link-local IPv6 address gives way to a wider one.
+    pub fn merge(&mut self, other: Found) {
+        if self.host.is_empty() {
+            self.host = other.host;
+        }
+        if self.port == 0 {
+            self.port = other.port;
+        }
+        if self.txt.is_empty() {
+            self.txt = other.txt;
+        }
+        if self.addr.is_none() {
+            self.addr = other.addr;
+        }
+        for ip in &other.addrs6 {
+            if !self.addrs6.contains(ip) && self.addrs6.len() < MAX_ADDRS6 {
+                self.addrs6.push(*ip);
+            }
+        }
+        let wider = |a: &Option<Ipv6Addr>| a.is_some_and(|ip| !here::is_link_local(&ip));
+        if other.addr6.is_some() && (self.addr6.is_none() || (!wider(&self.addr6) && wider(&other.addr6))) {
+            self.addr6 = other.addr6;
+            self.link = other.link;
+        } else if self.link.is_empty() && self.addr6.is_none() {
+            self.link = other.link;
+        }
+    }
+}
+
+/// Adds `f` to `out`: merged into the machine of the same instance name, or new while fewer than
+/// [`MAX_FOUND`] are known.
+pub fn gather(out: &mut Vec<Found>, f: Found) {
+    if let Some(o) = out.iter_mut().find(|o| o.instance == f.instance) {
+        o.merge(f);
+    } else if out.len() < MAX_FOUND {
+        out.push(f);
+    }
 }
 
 /// The services of kind `kind` (`_phai._tcp`) in a response.
@@ -259,7 +356,7 @@ pub fn found_in(m: &Message, kind: &str) -> Vec<Found> {
             if r.name != local(kind) {
                 continue;
             }
-            let mut f = Found { instance: inst.0.first().cloned().unwrap_or_default(), host: String::new(), addr: None, port: 0, txt: Vec::new() };
+            let mut f = Found { instance: inst.0.first().cloned().unwrap_or_default(), ..Found::default() };
             for x in &all {
                 if x.name != *inst {
                     continue;
@@ -272,6 +369,15 @@ pub fn found_in(m: &Message, kind: &str) -> Vec<Found> {
                             Data::A(ip) if a.name == *target => Some(ip),
                             _ => None,
                         });
+                        f.addrs6 = Vec::new();
+                        for a in &all {
+                            if let Data::Aaaa(ip) = a.data {
+                                if a.name == *target && !f.addrs6.contains(&ip) && f.addrs6.len() < MAX_ADDRS6 {
+                                    f.addrs6.push(ip);
+                                }
+                            }
+                        }
+                        f.addr6 = choose6(&f.addrs6, true);
                     }
                     Data::Txt(t) => f.txt = t.iter().map(|s| String::from_utf8_lossy(s).into_owned()).collect(),
                     _ => {}
@@ -416,12 +522,97 @@ mod tests {
     fn dns_sd_browsing() {
         let m = ask("_phai._tcp.local", dns::TYPE_PTR).unwrap();
         let found = found_in(&dns::parse(&m.to_bytes()).unwrap(), "_phai._tcp");
-        assert_eq!(found, vec![Found { instance: "Phai Server phai".into(), host: "phai.local".into(), addr: Some(IP), port: 80, txt: vec!["path=/phai/".into(), "version=0.1.0".into(), "edition=server".into()] }]);
+        assert_eq!(found, vec![Found { instance: "Phai Server phai".into(), host: "phai.local".into(), addr: Some(IP), port: 80, txt: vec!["path=/phai/".into(), "version=0.1.0".into(), "edition=server".into()], ..Found::default() }]);
         let types = ask("_services._dns-sd._udp.local", dns::TYPE_PTR).unwrap();
         assert_eq!(types.answers.len(), 2);
         let srv = ask("Phai Server phai._http._tcp.local", dns::TYPE_SRV).unwrap();
         assert!(matches!(srv.answers[0].data, Data::Srv { port: 80, .. }));
         assert_eq!(srv.additional.len(), 1, "the address comes along");
+    }
+
+    #[test]
+    fn browsing_finds_ipv6_addresses_too() {
+        let ll: Ipv6Addr = "fe80::5054:ff:fe0a:901".parse().unwrap();
+        let ula: Ipv6Addr = "fd00:9::1".parse().unwrap();
+        let found = |addrs: &[IpAddr]| {
+            let m = me().answer(&query("_phai._tcp.local", dns::TYPE_PTR), addrs, false).unwrap();
+            found_in(&dns::parse(&m.to_bytes()).unwrap(), "_phai._tcp").remove(0)
+        };
+        // both families on the link: IPv4 first in the place, the IPv6 address kept beside it
+        let f = found(&[IP.into(), ll.into()]);
+        assert_eq!((f.addr, f.addr6), (Some(IP), Some(ll)));
+        assert_eq!(f.place(), "192.168.56.101:80");
+        // a wider address is chosen over the link-local one, whatever their order
+        assert_eq!(found(&[ll.into(), ula.into()]).addr6, Some(ula));
+        assert_eq!(found(&[ula.into(), ll.into()]).addr6, Some(ula));
+        // an IPv6-only link: the place in brackets, a link-local one with its zone
+        let mut f = found(&[ll.into()]);
+        assert_eq!(f.addr, None);
+        assert_eq!(f.place(), "[fe80::5054:ff:fe0a:901]:80", "no link known: no zone");
+        f.link = "eth1".into();
+        assert_eq!(f.place(), "[fe80::5054:ff:fe0a:901%eth1]:80");
+        assert_eq!(f.addr6_text().as_deref(), Some("fe80::5054:ff:fe0a:901%eth1"));
+        assert_eq!(found(&[ula.into()]).place(), "[fd00:9::1]:80");
+        assert_eq!(Found { port: 80, ..Found::default() }.place(), "?:80");
+        // heard on a link where this machine has IPv6 only: the IPv4 address is out of reach
+        let mut here = Here::default();
+        here.v4.push((Ipv4Addr::new(10, 0, 2, 15), Ipv4Addr::new(10, 0, 2, 0), 24, "eth0".into()));
+        let mut f = found(&[IP.into(), ll.into()]);
+        f.heard_on("eth1", &here);
+        assert_eq!((f.addr, f.place().as_str()), (None, "[fe80::5054:ff:fe0a:901%eth1]:80"));
+        let mut f = found(&[IP.into(), ll.into()]);
+        f.heard_on("eth0", &here);
+        assert_eq!(f.addr, Some(IP), "IPv4 here on that link: kept");
+        let mut f = found(&[IP.into(), ll.into()]);
+        f.heard_on("", &here);
+        assert_eq!(f.addr, Some(IP), "a link not known: nothing taken away");
+        // IPv6: a wider address only when this machine has one of its own on that link
+        let mut f = found(&[ll.into(), ula.into()]);
+        assert_eq!(f.addrs6, vec![ll, ula]);
+        f.heard_on("eth1", &here);
+        assert_eq!(f.addr6, Some(ll), "only link-local here on eth1: the link-local one");
+        here.v6.push(Addr6 { ip: "fe80::2".parse().unwrap(), index: 3, prefix: 64, link: "eth1".into() });
+        f.heard_on("eth1", &here);
+        assert_eq!(f.addr6, Some(ll));
+        here.v6.push(Addr6 { ip: "fd00:9::2".parse().unwrap(), index: 3, prefix: 64, link: "eth1".into() });
+        f.heard_on("eth1", &here);
+        assert_eq!(f.addr6, Some(ula), "a wider address here too: the wider one");
+        let mut f = found(&[ula.into()]);
+        f.heard_on("eth2", &here);
+        assert_eq!(f.addr6, Some(ula), "no link-local one given: the only one there is");
+    }
+
+    #[test]
+    fn one_machine_heard_twice_is_one() {
+        let ll: Ipv6Addr = "fe80::1".parse().unwrap();
+        let ula: Ipv6Addr = "fd00::1".parse().unwrap();
+        let v4 = Found { instance: "Phai Server a".into(), host: "a.local".into(), addr: Some(IP), link: "eth1".into(), port: 80, ..Found::default() };
+        let v6 = |ip: Ipv6Addr, link: &str| Found { instance: "Phai Server a".into(), host: "a.local".into(), addr6: Some(ip), addrs6: vec![ip], link: link.into(), port: 80, ..Found::default() };
+        let mut out = Vec::new();
+        gather(&mut out, v4.clone());
+        gather(&mut out, v6(ll, "eth2"));
+        assert_eq!(out.len(), 1);
+        assert_eq!((out[0].addr, out[0].addr6, out[0].link.as_str()), (Some(IP), Some(ll), "eth2"), "the zone goes with the link-local address");
+        // heard again on another link: the first link-local address stays; a wider one wins
+        gather(&mut out, v6("fe80::2".parse().unwrap(), "eth3"));
+        assert_eq!((out[0].addr6, out[0].link.as_str()), (Some(ll), "eth2"));
+        gather(&mut out, v6(ula, "eth3"));
+        assert_eq!(out[0].addr6, Some(ula));
+        gather(&mut out, v6(ll, "eth2"));
+        assert_eq!(out[0].addr6, Some(ula), "never back to a narrower one");
+        assert_eq!(out[0].addrs6, vec![ll, "fe80::2".parse().unwrap(), ula], "every address kept once");
+        // what was missing is filled; what was known stays
+        let mut bare = Found { instance: "x".into(), ..Found::default() };
+        bare.merge(v4.clone());
+        assert_eq!((bare.addr, bare.port, bare.host.as_str()), (Some(IP), 80, "a.local"));
+        // a flood of answers with new names: at most MAX_FOUND kept, each merged in one pass
+        let mut many = Vec::new();
+        for i in 0..10_000 {
+            gather(&mut many, Found { instance: format!("m{i}"), ..Found::default() });
+        }
+        assert_eq!(many.len(), MAX_FOUND);
+        gather(&mut many, Found { instance: "m0".into(), addr: Some(IP), ..Found::default() });
+        assert_eq!(many[0].addr, Some(IP), "a known one is still merged when full");
     }
 
     #[test]

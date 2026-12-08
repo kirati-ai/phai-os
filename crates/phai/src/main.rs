@@ -219,6 +219,7 @@ fn find(kind: &str, json: bool) -> ExitCode {
                     ("name", phai_json::Value::from(f.instance.as_str())),
                     ("host", phai_json::Value::from(f.host.as_str())),
                     ("address", f.addr.map(|a| phai_json::Value::from(a.to_string().as_str())).unwrap_or(phai_json::Value::Null)),
+                    ("address6", f.addr6_text().map(|a| phai_json::Value::from(a.as_str())).unwrap_or(phai_json::Value::Null)),
                     ("port", phai_json::Value::from(u64::from(f.port))),
                     ("txt", phai_json::Value::Array(f.txt.iter().map(|t| phai_json::Value::from(t.as_str())).collect())),
                 ])).collect();
@@ -227,8 +228,11 @@ fn find(kind: &str, json: bool) -> ExitCode {
                 println!("{}", if kind == "_phai._tcp" { "No Phai machine answered.".to_string() } else { format!("No machine answered for {kind}.") });
             } else {
                 for f in &found {
-                    let addr = f.addr.map(|a| a.to_string()).unwrap_or_else(|| "?".into());
-                    println!("{:<28} {:<20} {addr}:{}  {}", f.instance, f.host, f.port, f.txt.join(" "));
+                    let also = match (f.addr, f.addr6_text()) {
+                        (Some(_), Some(v6)) => format!("  {v6}"),
+                        _ => String::new(),
+                    };
+                    println!("{:<28} {:<20} {}{also}  {}", f.instance, f.host, f.place(), f.txt.join(" "));
                 }
             }
             ExitCode::SUCCESS

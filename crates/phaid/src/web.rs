@@ -288,8 +288,8 @@ fn answer_tls(s: TcpStream, admin: &Admin<Machine>, cfg: &phai_tls::server::Serv
 
 /// The admin pages over HTTPS on `addr` (ร7), as `serve_http` does over HTTP.
 pub fn serve_https(addr: &str, admin: Arc<Admin<Machine>>) -> io::Result<()> {
+    let l = listen(addr)?;
     let cfg = Arc::new(crate::https::config()?);
-    let l = TcpListener::bind(addr)?;
     eprintln!("phaid: admin pages on https://{addr}/phai/");
     let active = Arc::new(AtomicUsize::new(0));
     loop {
@@ -312,9 +312,18 @@ pub fn serve_https(addr: &str, admin: Arc<Admin<Machine>>) -> io::Result<()> {
     }
 }
 
+/// A listener on `addr`: `[::]:PORT` is IPv6 only (IPV6_V6ONLY), so it lives beside `0.0.0.0:PORT`
+/// whatever net.ipv6.bindv6only says; anything else as std binds it.
+fn listen(addr: &str) -> io::Result<TcpListener> {
+    match addr.strip_prefix("[::]:").map(str::parse::<u16>) {
+        Some(Ok(port)) => phai_discover::net::tcp6(port),
+        _ => TcpListener::bind(addr),
+    }
+}
+
 /// The admin pages on `addr` until the process ends: a thread per connection, at most 32 at once.
 pub fn serve_http(addr: &str, admin: Arc<Admin<Machine>>) -> io::Result<()> {
-    let l = TcpListener::bind(addr)?;
+    let l = listen(addr)?;
     eprintln!("phaid: admin pages on http://{addr}/phai/");
     let active = Arc::new(AtomicUsize::new(0));
     loop {
@@ -369,25 +378,39 @@ pub fn start(http: Option<&str>, mdns: bool) {
     let Some(addr) = http else { return };
     let port = addr.rsplit(':').next().and_then(|p| p.parse().ok()).unwrap_or(80);
     let admin = Arc::new(Admin::new(Machine::new(), boot_pin()));
+    let host = addr.rsplit_once(':').map(|(h, _)| h).unwrap_or("0.0.0.0");
     // HTTPS beside HTTP on the usual ports (ร7); /etc/phai/no-https turns it off
+    let mut https = Vec::new();
     if port == 80 && !Path::new("/etc/phai/no-https").exists() {
-        let host = addr.rsplit_once(':').map(|(h, _)| h).unwrap_or("0.0.0.0");
-        let https = format!("{host}:443");
+        https.push(format!("{host}:443"));
+    }
+    let mut http = vec![addr.to_string()];
+    // every address of the machine (the default): IPv6 too, on a socket of its own, so the place
+    // `phai find` and mDNS give over IPv6 opens
+    if host == "0.0.0.0" {
+        http.push(format!("[::]:{port}"));
+        if !https.is_empty() {
+            https.push("[::]:443".into());
+        }
+    }
+    for (addr, tls) in http.into_iter().map(|a| (a, false)).chain(https.into_iter().map(|a| (a, true))) {
         let a = admin.clone();
-        let _ = std::thread::Builder::new().name("https".into()).spawn(move || loop {
-            if let Err(e) = serve_https(&https, a.clone()) {
-                eprintln!("phaid: {https}: {e}; trying again in 30 s");
+        let _ = std::thread::Builder::new().name(if tls { "https" } else { "http" }.into()).spawn(move || {
+            let mut said = String::new();
+            loop {
+                let r = if tls { serve_https(&addr, a.clone()) } else { serve_http(&addr, a.clone()) };
+                // the same trouble said once (a kernel without IPv6 would say it every 30 s)
+                if let Err(e) = r {
+                    let now = e.to_string();
+                    if now != said {
+                        eprintln!("phaid: {addr}: {now}; trying again every 30 s");
+                        said = now;
+                    }
+                }
+                std::thread::sleep(Duration::from_secs(30));
             }
-            std::thread::sleep(Duration::from_secs(30));
         });
     }
-    let addr = addr.to_string();
-    let _ = std::thread::Builder::new().name("http".into()).spawn(move || loop {
-        if let Err(e) = serve_http(&addr, admin.clone()) {
-            eprintln!("phaid: {addr}: {e}; trying again in 30 s");
-        }
-        std::thread::sleep(Duration::from_secs(30));
-    });
     if mdns && !Path::new("/etc/phai/no-mdns").exists() {
         let _ = std::thread::Builder::new().name("mdns".into()).spawn(move || serve_mdns(port));
     }

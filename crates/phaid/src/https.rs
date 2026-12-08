@@ -56,8 +56,12 @@ pub fn ca() -> io::Result<(Vec<u8>, [u8; 32])> {
 fn wanted() -> (Vec<String>, Vec<IpAddr>) {
     let h = hostname();
     let names = vec![h.clone(), format!("{h}.local"), "localhost".into()];
-    let mut ips: Vec<IpAddr> = phai_discover::net::addresses().into_iter().map(|(ip, _, _)| IpAddr::V4(ip)).collect();
+    // IPv4 and the wider IPv6 addresses (a link-local one needs a zone, which a certificate cannot name)
+    let here = phai_discover::net::here();
+    let mut ips: Vec<IpAddr> = here.v4.iter().map(|a| IpAddr::V4(a.0)).collect();
+    ips.extend(here.v6.iter().filter(|a| !a.link_local()).map(|a| IpAddr::V6(a.ip)));
     ips.push(IpAddr::V4(std::net::Ipv4Addr::LOCALHOST));
+    ips.push(IpAddr::V6(std::net::Ipv6Addr::LOCALHOST));
     (names, ips)
 }
 
