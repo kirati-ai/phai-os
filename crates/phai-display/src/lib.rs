@@ -13,6 +13,8 @@ pub mod desktop_ui;
 pub mod dock;
 pub mod dock_ui;
 pub mod drives;
+pub mod login;
+pub mod login_ui;
 pub mod notice;
 pub mod notice_ui;
 pub mod phai_menu;

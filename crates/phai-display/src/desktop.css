@@ -95,3 +95,14 @@ panel.card.warning {
     box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
 }
 label.warning { color: #fbbf24; }
+
+/* the login page and the lock screen (login.phf): a clear frosted card over the bamboo, its rim a
+   faint light, a deep shadow; what went wrong in a soft red */
+panel.card.glass {
+    border-radius: 18px;
+    background: rgba(6, 20, 13, 0.25);
+    backdrop-filter: blur(12px);
+    border-color: rgba(150, 255, 200, 0.3);
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.5);
+}
+label.danger { color: #faaaa0; }

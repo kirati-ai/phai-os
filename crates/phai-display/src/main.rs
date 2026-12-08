@@ -2818,8 +2818,8 @@ mod desk {
                 _ => {}
             }
             let (x, y) = (self.ptr.0 as i32, self.ptr.1 as i32);
-            if self.login.is_some() {
-                return named(if shell::login_card(self.w(), self.h()).1.contains(x, y) { "text" } else { idle });
+            if let Some(l) = self.login.as_ref() {
+                return named(if phai_display::login::field(self.w(), self.h(), l).contains(x, y) { "text" } else { idle });
             }
             match self.hit(x, y) {
                 Hit::Win(_, Part::Grip) => named("nwse-resize"),
@@ -4827,22 +4827,19 @@ mod desk {
         fn button(&mut self, code: u16, pressed: bool) {
             let (sw, sh) = (self.w(), self.h());
             if let Some(l) = self.login.as_mut() {
-                // the password's eye: shown or hidden (as drawn: left of the language mark)
+                // nothing under the login page may be clicked (login.phf's form): the password's eye
+                // shows or hides it, a person under the card is chosen
                 let (x, y) = (self.ptr.0 as i32, self.ptr.1 as i32);
-                let field = shell::login_card(sw, sh).1;
-                if pressed && shell::eye_rect(Rect::new(field.x, field.y, field.w - 28, field.h)).contains(x, y) {
-                    l.show = !l.show;
-                    self.full = true;
-                    return;
-                }
-                // nothing under the login page may be clicked; a person on it is chosen
-                if pressed && l.choosing() {
-                    let (x, y) = (self.ptr.0 as i32, self.ptr.1 as i32);
-                    let rows = shell::login_people(sw, sh, l.people.len());
-                    if let Some(i) = rows.iter().position(|r| r.contains(x, y)) {
+                match phai_display::login::hit(sw, sh, l, x, y) {
+                    Some(phai_display::login::Press::Eye) if pressed => {
+                        l.show = !l.show;
+                        self.full = true;
+                    }
+                    Some(phai_display::login::Press::Person(i)) if pressed => {
                         l.choose(i);
                         self.full = true;
                     }
+                    _ => {}
                 }
                 return;
             }

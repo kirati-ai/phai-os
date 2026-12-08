@@ -1,0 +1,123 @@
+# The login page and the lock screen (blueprint: phai-shell's "หน้า login ... ล็อกจอ"): a form for
+# Phai OS, designed in Phai Studio (the owner, 2026-12-08: "ทุกอย่าง ต้องออกจาก phai studio ทั้งหมด").
+# It fills the screen, everything in its middle (no anchor: centred): the time large as on a phone's
+# lock screen, the date, a frosted card (desktop.css's `panel.card.glass`) with the person, what the
+# field wants, the password (dots, its eye) or an office login name, the line under it (the keys, what
+# went wrong, the Server being asked; as wide as the date, as the words grow past the card), and
+# under the card everyone who can log in (a list in the People view). login.rs fills it from shell::Login; Studio writes login_ui.rs.
+format = 1
+
+[form]
+name = "Login"
+title = "เข้าสู่ระบบ"
+size = [1280, 800]
+platform = "phai"
+theme = "desktop.css"
+
+[[control]]
+kind = "label"
+id = "time"
+text = "14:05"
+class = "center"
+font_size = 48
+bold = true
+bounds = [340, 183, 600, 80]
+anchor = ""
+
+[[control]]
+kind = "label"
+id = "date"
+text = "วันพุธ 9 ธันวาคม 2569"
+class = "center dim"
+font_size = 14
+bounds = [340, 262, 600, 30]
+anchor = ""
+
+[[control]]
+kind = "panel"
+id = "card"
+class = "card glass"
+bounds = [430, 315, 420, 250]
+anchor = ""
+
+[[control]]
+kind = "picture"
+id = "face"
+image = "user"
+class = "success"
+bounds = [628, 341, 24, 24]
+anchor = ""
+
+[[control]]
+kind = "label"
+id = "who"
+text = "รุ่ง"
+class = "center"
+font_size = 15
+bold = true
+bounds = [340, 372, 600, 30]
+anchor = ""
+
+[[control]]
+kind = "label"
+id = "asks"
+text = "ใส่รหัสผ่านเพื่อเข้าใช้"
+class = "center dim"
+font_size = 10
+bounds = [340, 405, 600, 24]
+anchor = ""
+
+[[control]]
+kind = "edit"
+id = "password"
+class = "password"
+bounds = [470, 447, 340, 36]
+anchor = ""
+
+[[control]]
+kind = "edit"
+id = "name"
+bounds = [470, 447, 340, 36]
+anchor = ""
+
+[[control]]
+kind = "label"
+id = "hint"
+text = "กด Enter เพื่อเข้าใช้ · ~ สลับไทย/อังกฤษ"
+class = "center muted"
+font_size = 10
+bounds = [340, 495, 600, 24]
+anchor = ""
+
+[[control]]
+kind = "label"
+id = "hint_people"
+text = "กด Enter เพื่อเข้าใช้ · ลูกศรซ้ายขวาเลือกคน · ~ สลับไทย/อังกฤษ"
+class = "center muted"
+font_size = 10
+bounds = [340, 495, 600, 24]
+anchor = ""
+
+[[control]]
+kind = "label"
+id = "busy"
+text = "กำลังถามเซิร์ฟเวอร์ของออฟฟิศ..."
+class = "center"
+font_size = 10
+bounds = [340, 495, 600, 24]
+anchor = ""
+
+[[control]]
+kind = "label"
+id = "wrong"
+text = "รหัสผ่านไม่ถูกต้อง"
+class = "center danger"
+font_size = 10
+bounds = [340, 495, 600, 24]
+anchor = ""
+
+[[control]]
+kind = "list"
+id = "people"
+bounds = [20, 587, 1240, 104]
+anchor = "left right"

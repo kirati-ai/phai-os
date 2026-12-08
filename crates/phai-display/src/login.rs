@@ -1,0 +1,241 @@
+//! Login (หน้าเข้าสู่ระบบ, ล็อกจอ): the page a person logs in on, and the one that comes back when
+//! the screen is locked. Phai Studio made this file once; it is yours. The form itself is in
+//! login_ui.rs, which Phai Studio writes from login.phf.
+//!
+//! It was drawn in shell.rs's code first (`draw_login`, `login_card`, `login_people`, `lang_mark`);
+//! it is now the form, in desktop.css's look (`panel.card.glass`, `label.danger`), laid out and drawn
+//! by phai-surface (the owner, 2026-12-08: "ทุกอย่าง ต้องออกจาก phai studio ทั้งหมด"): the password
+//! box with its eye and the language typed inside it (`Live::typing`), the people in a list's People
+//! view. What it shows comes from [`shell::Login`] (who, what was typed, what went wrong), which
+//! main.rs keeps and changes; this file turns it into the form's state and says what a press hit.
+
+use crate::canvas::Rect;
+use crate::login_ui::{LoginEvents, FORM};
+use crate::shell::{self, Step, When, DAYS, MONTHS};
+use phai_surface::edit::Edit;
+use phai_surface::list::{self, List, Row, View};
+use phai_surface::{Live, Painter};
+
+/// The form's events (none: main.rs handles a press by [`hit`] and the keys itself).
+#[derive(Default)]
+pub struct Login {}
+
+impl LoginEvents for Login {}
+
+/// What a press on the page hit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Press {
+    /// The password's eye: shown or hidden.
+    Eye,
+    /// A person under the card, by their place among [`shell::Login::people`].
+    Person(usize),
+    /// The field being typed in.
+    Field,
+}
+
+/// The form fills the `w` x `h` screen; everything in it stays in the middle.
+pub fn area(w: i32, h: i32) -> Rect {
+    Rect::new(0, 0, w.max(0), h.max(0))
+}
+
+/// A moment for what does not show the time (where a press lands).
+const ANY_TIME: When = When { hour: 0, minute: 0, second: 0, weekday: 0, day: 1, month: 0, year: 2026 };
+
+/// The box that takes what is typed now: the office login name, or the password.
+fn field_id(l: &shell::Login) -> &'static str {
+    if l.step == Step::Name {
+        "name"
+    } else {
+        "password"
+    }
+}
+
+/// The form's state for the page `l` at `when`, the keyboard typing Thai (`thai`) or English.
+pub fn live(l: &shell::Login, when: &When, thai: bool) -> Live {
+    let mut live = Live { css: crate::login_ui::sheet(), ..Live::default() };
+    crate::login_ui::set_language(&mut live, &phai_surface::words::language());
+    // the time large above, as a phone's lock screen; the date in Thai under it
+    live.text.insert("time".into(), format!("{:02}:{:02}", when.hour, when.minute));
+    live.text.insert("date".into(), format!("วัน{} {} {} {}", DAYS[when.weekday % 7], when.day, MONTHS[when.month % 12], when.year_be()));
+    live.text.insert("who".into(), l.who.clone());
+    live.text.insert("asks".into(), l.asks());
+    // the field: a name is no secret (shown, no eye); a password is dots until its eye is pressed
+    let field = field_id(l);
+    live.hidden.insert(if field == "name" { "password" } else { "name" }.into());
+    live.edits.insert(field.into(), Edit::new(if field == "name" { l.typed.as_str() } else { l.password.as_str() }));
+    live.focus = Some(field.into());
+    if l.show {
+        live.shown.insert("password".into());
+    }
+    live.typing = Some(if thai { "lang-th" } else { "lang-en" }.into());
+    // while the Server is asked, no caret: Enter waits
+    if l.busy {
+        live.phase = 0.4;
+    }
+    // the line under the field: the keys, the Server being asked, or what went wrong
+    let line = match (l.note.is_empty(), l.busy) {
+        (true, _) if l.choosing() => "hint_people",
+        (true, _) => "hint",
+        (false, true) => "busy",
+        (false, false) => "wrong",
+    };
+    for id in ["hint", "hint_people", "busy", "wrong"] {
+        if id != line {
+            live.hidden.insert(id.into());
+        }
+    }
+    if !l.note.is_empty() {
+        live.text.insert(line.into(), l.note.clone());
+    }
+    // everyone who can log in, under the card (not on the lock screen: the one who locked it
+    // comes back)
+    if l.choosing() {
+        let mut people = List::new(l.people.iter().map(|(name, shown)| Row::new(name, shown).icon("user")).collect());
+        people.view = View::People;
+        people.chosen = Some(l.chosen.min(l.people.len().saturating_sub(1)));
+        live.lists.insert("people".into(), people);
+    } else {
+        live.hidden.insert("people".into());
+    }
+    live
+}
+
+/// Control `id`'s place on a `w` x `h` screen in the state `live`.
+fn place_in(w: i32, h: i32, live: &Live, id: &str) -> Option<phai_surface::Rect> {
+    let i = FORM.controls.iter().position(|c| c.id == id)?;
+    Some(FORM.layout_live(shell::to_surface(area(w, h)), live)[i])
+}
+
+/// The state `live` with the one chosen kept in view, when more people than fit in the line.
+fn chosen_in_view(w: i32, h: i32, live: &mut Live) {
+    if let Some(r) = place_in(w, h, live, "people") {
+        if let Some(people) = live.lists.get_mut("people") {
+            list::keep_chosen_in_view(r, people);
+        }
+    }
+}
+
+/// The page `l` drawn on a `w` x `h` screen (over the wallpaper, which shell::draw puts first).
+pub fn draw(p: &mut dyn Painter, w: i32, h: i32, l: &shell::Login, when: &When, thai: bool) {
+    let mut live = live(l, when, thai);
+    chosen_in_view(w, h, &mut live);
+    phai_surface::draw(p, &FORM, shell::to_surface(area(w, h)), &live, None);
+}
+
+/// What a press at (x, y) on the page `l` hit, if anything (nothing under the page may be clicked).
+pub fn hit(w: i32, h: i32, l: &shell::Login, x: i32, y: i32) -> Option<Press> {
+    let mut live = live(l, &ANY_TIME, true);
+    if l.step != Step::Name && place_in(w, h, &live, "password").is_some_and(|r| phai_surface::eye_rect(r).contains(x, y)) {
+        return Some(Press::Eye);
+    }
+    if l.choosing() {
+        chosen_in_view(w, h, &mut live);
+        if let (Some(r), Some(people)) = (place_in(w, h, &live, "people"), live.lists.get("people")) {
+            if let Some(i) = list::hit(r, people, x, y) {
+                return Some(Press::Person(i));
+            }
+        }
+    }
+    field(w, h, l).contains(x, y).then_some(Press::Field)
+}
+
+/// The field being typed in, on a `w` x `h` screen (the pointer is a text cursor over it).
+pub fn field(w: i32, h: i32, l: &shell::Login) -> Rect {
+    place(w, h, l, field_id(l)).unwrap_or(Rect::new(0, 0, 0, 0))
+}
+
+/// A control's place on a `w` x `h` screen for the page `l` (the preview, the tests).
+pub fn place(w: i32, h: i32, l: &shell::Login, id: &str) -> Option<Rect> {
+    let r = place_in(w, h, &live(l, &ANY_TIME, true), id)?;
+    Some(Rect::new(r.x, r.y, r.w, r.h))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shell::{Login as Page, OTHER_SHOWN};
+
+    fn three() -> Page {
+        Page::of(vec![("rung".into(), "รุ่ง กิตติคุณ".into()), ("noi".into(), "น้อย".into()), ("somchai".into(), "Somchai Jaidee".into())], "noi")
+    }
+
+    /// The page stands where shell.rs drew it: the card in the middle, 40 below it, the field in
+    /// the card, the people in a line under it; a press finds the eye, a person, the field.
+    #[test]
+    fn the_login_page_comes_out_of_its_form() {
+        for (w, h) in [(1280, 800), (1920, 1080), (800, 600), (1366, 768)] {
+            let l = three();
+            let card = place(w, h, &l, "card").unwrap();
+            assert_eq!((card.x, card.y, card.w, card.h), ((w - 420) / 2, (h - 250) / 2 + 40, 420, 250), "{w}x{h}");
+            let f = field(w, h, &l);
+            assert_eq!((f.x, f.y, f.w, f.h), (card.x + 40, card.y + 132, 340, 36));
+            let eye = phai_surface::eye_rect(shell::to_surface(f));
+            assert_eq!(hit(w, h, &l, eye.x + 10, eye.y + 10), Some(Press::Eye));
+            assert_eq!(hit(w, h, &l, f.x + 20, f.y + 18), Some(Press::Field));
+            // the people: 112 wide, 12 apart, in the middle, 22 under the card
+            let row = place(w, h, &l, "people").unwrap();
+            assert!(row.y == card.bottom() + 22 && row.h == 104, "{row:?}");
+            let x0 = (w - (3 * 112 + 2 * 12)) / 2;
+            for i in 0..3 {
+                assert_eq!(hit(w, h, &l, x0 + i * 124 + 56, row.y + 50), Some(Press::Person(i as usize)), "{w}x{h} person {i}");
+            }
+            assert_eq!(hit(w, h, &l, 5, h - 5), None, "nothing else");
+        }
+    }
+
+    /// What the page shows for each state of shell::Login: the password or the name, the line under
+    /// it, the people only when choosing, the language typed.
+    #[test]
+    fn the_page_follows_the_login() {
+        let mut l = three();
+        let s = live(&l, &ANY_TIME, true);
+        assert!(s.hidden.contains("name") && !s.hidden.contains("password"));
+        assert_eq!(s.focus.as_deref(), Some("password"));
+        assert_eq!(s.typing.as_deref(), Some("lang-th"));
+        assert!(!s.hidden.contains("hint_people") && s.hidden.contains("hint") && s.hidden.contains("wrong"));
+        assert_eq!(s.lists["people"].chosen, Some(1));
+        assert_eq!(s.text["who"], "น้อย");
+        // a wrong password: the note in its colour, in place of the keys
+        l.note = "รหัสผ่านไม่ถูกต้อง".into();
+        let s = live(&l, &ANY_TIME, false);
+        assert!(!s.hidden.contains("wrong") && s.hidden.contains("hint_people"));
+        assert_eq!((s.text["wrong"].as_str(), s.typing.as_deref()), ("รหัสผ่านไม่ถูกต้อง", Some("lang-en")));
+        // the Server asked: its own line, no caret
+        l.busy = true;
+        let s = live(&l, &ANY_TIME, true);
+        assert!(!s.hidden.contains("busy") && s.hidden.contains("wrong") && (s.phase * 2.0).fract() >= 0.6);
+        // the lock screen: no one to choose, the one who locked it
+        let lock = Page { who: "รุ่ง".into(), locked: true, ..Page::default() };
+        let s = live(&lock, &ANY_TIME, true);
+        assert!(s.hidden.contains("people") && !s.hidden.contains("hint"));
+        assert!(s.text["asks"].contains("ล็อก"));
+        // someone of the office: the name box, shown, no eye
+        let mut office = Page::of(vec![("rung".into(), "รุ่ง".into())], "rung").with_office("phai-server");
+        office.choose(1);
+        office.type_char('s');
+        let s = live(&office, &ANY_TIME, true);
+        assert!(s.hidden.contains("password") && s.edits["name"].text == "s" && s.text["who"] == OTHER_SHOWN);
+        let f = field(1280, 800, &office);
+        assert_eq!(hit(1280, 800, &office, f.right() - 20, f.y + 18), Some(Press::Field), "no eye on a name");
+        // no one at all (a machine whose accounts were read wrong): nothing to choose, no panic
+        let none = Page::default();
+        let _ = live(&none, &ANY_TIME, true);
+        assert_eq!(hit(1280, 800, &none, 640, 650), None);
+    }
+
+    /// More people than fit in the screen's width: the line holds what fits, the one chosen in view.
+    #[test]
+    fn many_people_on_a_small_screen() {
+        let mut l = Page::of((0..40).map(|i| (format!("p{i}"), format!("คนที่ {i}"))).collect(), "p0");
+        l.choose(30);
+        let mut s = live(&l, &ANY_TIME, true);
+        chosen_in_view(800, 600, &mut s);
+        let r = place_in(800, 600, &s, "people").unwrap();
+        let people = &s.lists["people"];
+        let g = list::geo(r, people);
+        assert_eq!(g.per, 6, "as many as fit in 760");
+        assert!(people.top <= 30 && 30 < people.top + g.fit(), "the chosen one in view: top {}", people.top);
+        let row = place(800, 600, &l, "people").unwrap();
+        assert!(matches!(hit(800, 600, &l, 400, row.y + 50), Some(Press::Person(i)) if i >= people.top));
+    }
+}

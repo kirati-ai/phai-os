@@ -1242,17 +1242,6 @@ impl Login {
     }
 }
 
-/// Where each person is on the login page: a row under the card, in the middle.
-pub fn login_people(w: i32, h: i32, n: usize) -> Vec<Rect> {
-    let (card, _) = login_card(w, h);
-    let (pw, gap) = (112, 12);
-    let n = n.min(((w - 40) / (pw + gap)).max(1) as usize) as i32;
-    let x0 = (w - (n * pw + (n - 1) * gap)) / 2;
-    (0..n).map(|i| Rect::new(x0 + i * (pw + gap), card.bottom() + 22, pw, 104)).collect()
-}
-
-
-
 /// The eye at the right of a password field (the owner, 2026-12-05: "ช่อง password ให้มีลูกตาเปิดดูได้
 /// ด้วย เผื่อคนคีย์กดแป้นผิด"): pressed, what is typed shows; pressed again, dots.
 pub fn eye_rect(field: Rect) -> Rect {
@@ -1281,79 +1270,6 @@ fn draw_secret(c: &mut Canvas, look: &mut Look, field: Rect, value: &str, shown:
         c.fill(Rect::new(end + 2, field.y + (field.h - 19) / 2, 2, 19), rgba(52, 211, 153, 255));
     }
     draw_eye(c, look, field, shown);
-}
-
-/// Where the login card is on a `w` x `h` screen, and its password field.
-pub fn login_card(w: i32, h: i32) -> (Rect, Rect) {
-    let card = Rect::new((w - 420) / 2, (h - 250) / 2 + 40, 420, 250);
-    (card, Rect::new(card.x + 40, card.y + 132, card.w - 80, 36))
-}
-
-/// The language indicator at (x, y), 16 px: ก for Thai, A for English, underlined for Caps Lock.
-fn lang_mark(c: &mut Canvas, look: &Look, x: i32, y: i32, thai: bool, caps: bool) {
-    icon(c, look, if thai { "lang-th-16" } else { "lang-en-16" }, x, y, TEXT);
-    if caps && !thai {
-        c.fill(Rect::new(x + 4, y + 17, 8, 2), rgba(52, 211, 153, 255));
-    }
-}
-
-fn draw_login(c: &mut Canvas, look: &mut Look, w: i32, h: i32, l: &Login, when: &When, thai: bool) {
-    // the time large above, as a phone's lock screen
-    let time = format!("{:02}:{:02}", when.hour, when.minute);
-    let tw = look.width(&time, 64.0, true) as i32;
-    text(c, look, &time, 64.0, (w - tw) / 2, h / 2 - 150, TEXT, true);
-    let date = format!("วัน{} {} {} {}", DAYS[when.weekday], when.day, MONTHS[when.month], when.year_be());
-    let dw = look.width(&date, 18.0, false) as i32;
-    text(c, look, &date, 18.0, (w - dw) / 2, h / 2 - 115, DIM, false);
-    let (card, field) = login_card(w, h);
-    c.shadow(card, 18.0, 26.0, 10, 0.5);
-    c.glass(card, 18.0, &look.frosted, 0.5, 0.25);
-    icon(c, look, "user", card.x + (card.w - 24) / 2, card.y + 26, EMERALD);
-    let nw = look.width(&l.who, 20.0, true) as i32;
-    text(c, look, &l.who, 20.0, card.x + (card.w - nw) / 2, card.y + 80, TEXT, true);
-    let hint = l.asks();
-    let hw = look.width(&hint, 13.0, false) as i32;
-    text(c, look, &hint, 13.0, card.x + (card.w - hw) / 2, card.y + 108, DIM, false);
-    c.round(field, 10.0, |_, _, d| if d > -1.4 { rgba(52, 211, 153, 220) } else { rgba(0, 0, 0, 120) });
-    if l.step == Step::Name {
-        // a name is no secret: shown, no eye
-        let f = Rect::new(field.x, field.y, field.w - 28, field.h);
-        let t = fit(look, &l.typed, 15.0, false, (f.w - 44) as f32);
-        let end = field.x + 14 + text(c, look, &t, 15.0, field.x + 14, f.y + f.h / 2 + 6, TEXT, false) as i32;
-        c.fill(Rect::new(end + 2, f.y + (f.h - 19) / 2, 2, 19), rgba(52, 211, 153, 255));
-    } else {
-        draw_secret(c, look, Rect::new(field.x, field.y, field.w - 28, field.h), &l.password, l.show, !l.busy, field.x + 14);
-    }
-    // the language being typed, inside the field, left of the eye
-    lang_mark(c, look, field.right() - 30, field.y + 10, thai, false);
-    let hint = if l.choosing() { "กด Enter เพื่อเข้าใช้ · ลูกศรซ้ายขวาเลือกคน · ~ สลับไทย/อังกฤษ" } else { "กด Enter เพื่อเข้าใช้ · ~ สลับไทย/อังกฤษ" };
-    let (note, col) = if l.note.is_empty() { (hint.to_string(), (110, 160, 135)) } else if l.busy { (l.note.clone(), (170, 230, 200)) } else { (l.note.clone(), (250, 170, 160)) };
-    let ow = look.width(&note, 13.0, false) as i32;
-    text(c, look, &note, 13.0, card.x + (card.w - ow) / 2, field.bottom() + 30, col, false);
-    if !l.choosing() {
-        return;
-    }
-    // everyone who can log in: a round picture, the name under it (not a first letter: Phai's Thai
-    // face is loopless, and ร or น alone reads as a Latin s or u)
-    for (i, r) in login_people(w, h, l.people.len()).into_iter().enumerate() {
-        let on = i == l.chosen;
-        if on {
-            c.round(r, 16.0, |_, _, d| if d > -1.4 { rgba(52, 211, 153, 200) } else { rgba(52, 211, 153, 46) });
-        }
-        let disc = Rect::new(r.x + (r.w - 52) / 2, r.y + 10, 52, 52);
-        c.round(disc, 26.0, |_, _, d| if d > -1.4 { rgba(150, 255, 200, 120) } else if on { rgba(16, 120, 80, 235) } else { rgba(10, 60, 40, 200) });
-        icon(c, look, "user", disc.x + 14, disc.y + 14, if on { TEXT } else { (170, 230, 200) });
-        let name = &l.people[i].1;
-        let mut shown = name.clone();
-        while look.width(&shown, 13.0, false) as i32 > r.w - 8 && shown.chars().count() > 2 {
-            shown.pop();
-        }
-        if shown != *name {
-            shown.push('…');
-        }
-        let nw = look.width(&shown, 13.0, on) as i32;
-        text(c, look, &shown, 13.0, r.x + (r.w - nw) / 2, r.y + 88, if on { TEXT } else { DIM }, on);
-    }
 }
 
 impl Look {
@@ -1708,8 +1624,8 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
     let wallpaper = look.wallpaper.clone();
     c.copy_from(&wallpaper);
     if let Some(l) = s.login {
-        // nothing of the desktop shows, not a window, not a name in the menu bar
-        draw_login(c, look, w, h, l, &s.when, s.thai);
+        // nothing of the desktop shows, not a window, not a name in the menu bar (login.phf's form)
+        crate::login::draw(&mut Surface { c, look }, w, h, l, &s.when, s.thai);
         return;
     }
     // installing from the CD: the installer alone on the bamboo, no icons, dock or menu
