@@ -3786,6 +3786,13 @@ mod desk {
             phai_display::dock::place(&self.dock(), self.w(), self.h(), tile)
         }
 
+        /// The desktop form's state with the right-click menu open (desktop.phf), if it is.
+        fn ctx_live(&self) -> Option<phai_surface::Live> {
+            let c = self.ctx.as_ref()?;
+            let rows: Vec<(String, &'static str, bool)> = c.rows.iter().map(|(t, i, on, _)| (t.clone(), *i, *on)).collect();
+            Some(phai_display::desktop::live(&rows, c.at))
+        }
+
         /// The dock's state (dock.phf): the pinned programs, then the others with windows open.
         fn dock(&self) -> phai_surface::Live {
             let listed = self.listed();
@@ -3805,6 +3812,9 @@ mod desk {
             self.springs_at = Instant::now();
             let on: Vec<String> = if self.login.is_some() {
                 vec![]
+            } else if let Some(l) = self.ctx_live() {
+                // the right-click menu (desktop.phf) is over everything: only its rows light
+                phai_display::desktop::hover_keys(&l, self.w(), self.h(), self.ptr.0 as i32, self.ptr.1 as i32)
             } else if let Some(l) = &self.menu {
                 let r = shell::to_surface(phai_display::programs::area(l, self.w(), self.h()));
                 phai_display::programs_ui::FORM.hover_keys(r, l, self.ptr.0 as i32, self.ptr.1 as i32)
@@ -3864,6 +3874,9 @@ mod desk {
                 let mut d = self.damage.union(&Rect::new(0, h - BOTTOM - 200, w, BOTTOM + 200)).union(&Rect::new(0, menubar_h(), 140, h - menubar_h())).union(&Rect::new(0, 0, w, menubar_h() + 60));
                 if let Some(l) = &self.menu {
                     d = d.union(&phai_display::programs::area(l, w, h).grow(12));
+                }
+                if let Some(r) = self.ctx_live().and_then(|l| phai_display::desktop::paper(&l, w, h)) {
+                    d = d.union(&r.grow(4));
                 }
                 for i in self.shown() {
                     if let Some((r, _)) = self.content(&self.wins[i]) {
@@ -4914,12 +4927,11 @@ mod desk {
                 }
             }
             // the right-click menu open: a row acts, a press anywhere else closes it
-            if let Some(ctx) = self.ctx.take() {
+            if let Some(l) = self.ctx_live() {
+                let ctx = self.ctx.take().expect("open");
                 self.full = true;
-                let (_, places) = shell::ctx_layout(ctx.at, ctx.rows.len(), self.w(), self.h());
-                if let Some(k) = places.iter().position(|r| r.contains(x, y)) {
-                    let (_, _, on, act) = ctx.rows[k].clone();
-                    if on {
+                if let Some(row) = phai_display::desktop::hit(&l, self.w(), self.h(), x, y) {
+                    if let Some((_, _, true, act)) = row.and_then(|k| ctx.rows.get(k)).cloned() {
                         self.ctx_act(act);
                     }
                     return;

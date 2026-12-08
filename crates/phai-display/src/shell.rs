@@ -2261,6 +2261,14 @@ impl phai_surface::Painter for Surface<'_> {
     fn glass(&mut self, r: phai_surface::Rect, radius: f32, dark: f32, glow: f32) {
         self.c.glass(from_surface(r), radius, &self.look.frosted, dark, glow);
     }
+    /// The canvas's own frost (the right-click menu, as it was before it was a form's).
+    fn frost(&mut self, r: phai_surface::Rect, radius: f32, dark: f32) {
+        if radius <= 0.5 {
+            self.c.frost(from_surface(r), &self.look.frosted, dark);
+        } else {
+            self.c.frost_round(from_surface(r), radius, &self.look.frosted, dark);
+        }
+    }
     fn water(&mut self, r: phai_surface::Rect, radius: f32, tint: (u8, u8, u8), tint_a: f32) {
         self.c.water(from_surface(r), radius, tint, tint_a);
     }

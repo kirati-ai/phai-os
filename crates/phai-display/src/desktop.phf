@@ -1,0 +1,12 @@
+# The desktop of Phai Desktop: a form for Phai OS as large as the screen, designed in Phai Studio
+# (the owner, 2026-12-08: "ทุกอย่าง ต้องออกจาก phai studio ทั้งหมด"). What lies over the whole
+# screen comes out of it, one by one: first the right-click menu (live.menu, its look in
+# desktop.css). desktop.rs says what is there; Studio writes desktop_ui.rs.
+format = 1
+
+[form]
+name = "Desktop"
+title = "เดสก์ท็อป"
+size = [1280, 800]
+platform = "phai"
+theme = "desktop.css"

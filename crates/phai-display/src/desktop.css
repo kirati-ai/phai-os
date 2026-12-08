@@ -1,0 +1,16 @@
+/* Phai Desktop's own look over Phai OS's (Look 2), read by Phai Studio's forms of the desktop
+   (desktop.phf): what the theme says, not phai-display's code (the owner, 2026-12-06: "css ต่างกัน
+   แต่ properties และ method ไม่ต่างกัน"; 2026-12-08: "ทุกอย่าง ต้องออกจาก phai studio ทั้งหมด"). */
+
+/* the right-click menu (the owner, 2026-12-05: "ทำอะไรให้เล็กๆ ดูมินิมอล"): square, the top bar's
+   frost, its edges the bar's line, a see-through band under the pointer from edge to edge */
+menu {
+    border-radius: 0;
+    background: rgba(6, 20, 14, 0.55);
+    backdrop-filter: blur(12px);
+    border-color: #2e5c46;
+    color: #e8fff3;
+    icon-color: #34d399;
+    font-size: 12px;
+}
+menu:hover { background: rgba(52, 211, 153, 0.31); }
