@@ -299,6 +299,28 @@ pub const SPLASH_FIFO: &str = "/run/phai-init/splash";
 /// While phai-splash shows: `PID WIDTH HEIGHT PERCENT` (its screen and scale); gone when it ends.
 pub const SPLASH_PID: &str = "/run/phai-init/splash.pid";
 
+/// The machine going down with its screen (the owner, 2026-12-08: "ฉันไม่ชอบหน้าดำๆ"): phai-init
+/// makes this file before it stops the services, and starts `phai-splash --down`; phai-display,
+/// told to stop while it is there, gives its screen to the splash instead of closing it (when the
+/// last program holding the card closes it, the kernel shows its text console: tty1's login text).
+pub const SPLASH_DOWN: &str = "/run/phai-init/down";
+
+/// Written by `phai-splash --down` when its first picture is made (phai-init waits for it, at most
+/// 3 s, before stopping the services).
+pub const SPLASH_READY: &str = "/run/phai-init/splash.ready";
+
+/// Written by `phai-splash --down` when the screen is its own (phai-display waits for it, at most
+/// 2 s, before closing its card).
+pub const SPLASH_SHOWN: &str = "/run/phai-init/splash.shown";
+
+/// What the shutdown screen says, in Thai: `how` is `poweroff`, `reboot` or `halt`.
+pub fn down_words(how: &str) -> &'static str {
+    match how {
+        "reboot" => "กำลังเริ่มเครื่องใหม่",
+        _ => "กำลังปิดเครื่อง",
+    }
+}
+
 /// What [`SPLASH_PID`] holds: the splash's pid, its screen's size and its scale in percent.
 pub fn parse_splash_pid(text: &str) -> Option<(u32, usize, usize, u16)> {
     let mut f = text.split_whitespace().map(|v| v.parse::<u64>().ok());

@@ -153,3 +153,14 @@ fn the_live_cds_modloop_comes_before_the_drivers() {
     let names: Vec<String> = ["devfs", "dmesg", "mdev", "hwdrivers", "modloop"].iter().map(|s| s.to_string()).collect();
     assert_eq!(order("sysinit", &names), ["devfs", "dmesg", "modloop", "mdev", "hwdrivers"]);
 }
+
+/// The shutdown screen says what is happening, in Thai (the owner, 2026-12-08: "ฉันไม่ชอบหน้าดำๆ").
+#[test]
+fn the_shutdown_screen_words() {
+    assert_eq!(down_words("poweroff"), "กำลังปิดเครื่อง");
+    assert_eq!(down_words("halt"), "กำลังปิดเครื่อง");
+    assert_eq!(down_words("reboot"), "กำลังเริ่มเครื่องใหม่");
+    // its line is the boot screen's, so phai-splash reads both the same way
+    assert_eq!(splash_line(0.5, down_words("reboot"), "phaid"), "500\tกำลังเริ่มเครื่องใหม่\tphaid\n");
+    assert!(SPLASH_DOWN.starts_with("/run/phai-init/") && SPLASH_READY.starts_with("/run/phai-init/") && SPLASH_SHOWN.starts_with("/run/phai-init/"));
+}

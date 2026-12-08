@@ -445,6 +445,29 @@ impl Drop for Hotplug {
 }
 
 
+/// The size [`Screen::open`] would show on `path`'s first connected screen, asked without taking
+/// it (another program may be its master): so a picture can be made for it before it is free
+/// (phai-splash at shutdown, made while phai-display still shows).
+pub fn open_size(path: &str) -> io::Result<(usize, usize)> {
+    let file = std::fs::OpenOptions::new().read(true).write(true).open(path)?;
+    let mut res = CardRes::default();
+    call(&file, GETRESOURCES, &mut res)?;
+    let mut conns = vec![0u32; res.count_connectors as usize];
+    let mut res2 = CardRes { connector_id_ptr: conns.as_mut_ptr() as u64, count_connectors: res.count_connectors, ..Default::default() };
+    call(&file, GETRESOURCES, &mut res2)?;
+    conns.truncate((res2.count_connectors as usize).min(conns.len()));
+    for &c in &conns {
+        let (gc, modes, _) = connector_modes(&file, c)?;
+        if gc.connection != CONNECTED {
+            continue;
+        }
+        if let Some(m) = pick_mode(&modes) {
+            return Ok((m.hdisplay as usize, m.vdisplay as usize));
+        }
+    }
+    Err(io::Error::new(io::ErrorKind::NotFound, "no connected screen with a mode"))
+}
+
 /// The cards there now, each with its driver's name (sysfs), in `card_order`'s order.
 pub fn cards() -> Vec<String> {
     let mut v = vec![];

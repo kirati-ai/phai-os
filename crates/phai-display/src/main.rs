@@ -640,6 +640,71 @@ mod desk {
         eprintln!("phai-display: the boot screen went in {} ms", t.elapsed().as_millis());
     }
 
+    /// The machine going down (the owner, 2026-12-08: "ฉันไม่ชอบหน้าดำๆ"): phai-init has started the
+    /// shutdown screen (`phai-splash --down`) and made `phai_init::SPLASH_DOWN` before it stops the
+    /// services. Told to stop then, phai-display lets the screen go (DROP_MASTER) and keeps its card
+    /// open until the splash shows (`SPLASH_SHOWN`, at most 2 s): closed first, the kernel would
+    /// show its text console between the two. Any other SIGTERM ends it as before.
+    mod going_down {
+        use std::sync::atomic::{AtomicI32, Ordering};
+
+        static CARD: AtomicI32 = AtomicI32::new(-1);
+        /// phai_init::SPLASH_DOWN and SPLASH_SHOWN, NUL-terminated for access(2) in the handler.
+        const DOWN: &[u8] = b"/run/phai-init/down\0";
+        const SHOWN: &[u8] = b"/run/phai-init/splash.shown\0";
+        /// The paths checked against phai-init's when this is built.
+        const fn same(a: &[u8], b: &str) -> bool {
+            let b = b.as_bytes();
+            if a.len() != b.len() + 1 || a[b.len()] != 0 {
+                return false;
+            }
+            let mut i = 0;
+            while i < b.len() {
+                if a[i] != b[i] {
+                    return false;
+                }
+                i += 1;
+            }
+            true
+        }
+        const _: () = assert!(same(DOWN, phai_init::SPLASH_DOWN) && same(SHOWN, phai_init::SPLASH_SHOWN));
+        /// DRM_IOCTL_DROP_MASTER: _IO('d', 0x1f).
+        const DROP_MASTER: u64 = 0x641f;
+
+        extern "C" {
+            fn signal(sig: i32, handler: usize) -> usize;
+            fn access(path: *const u8, mode: i32) -> i32;
+            fn ioctl(fd: i32, req: u64, ...) -> i32;
+            fn nanosleep(req: *const [i64; 2], rem: *mut [i64; 2]) -> i32;
+            fn _exit(code: i32) -> !;
+        }
+
+        /// Only async-signal-safe calls (signal-safety(7)): access, ioctl, nanosleep, _exit.
+        extern "C" fn on_term(_sig: i32) {
+            let fd = CARD.load(Ordering::Relaxed);
+            // SAFETY: NUL-terminated paths; a descriptor this program opened; a 20 ms wait.
+            unsafe {
+                if fd >= 0 && access(DOWN.as_ptr(), 0) == 0 {
+                    ioctl(fd, DROP_MASTER);
+                    let wait = [0i64, 20_000_000];
+                    for _ in 0..100 {
+                        if access(SHOWN.as_ptr(), 0) == 0 {
+                            break;
+                        }
+                        nanosleep(&wait, std::ptr::null_mut());
+                    }
+                }
+                _exit(0)
+            }
+        }
+
+        pub fn arm(card: i32) {
+            CARD.store(card, Ordering::Relaxed);
+            // SAFETY: signal(2) with SIGTERM and a handler of the right type.
+            unsafe { signal(15, on_term as extern "C" fn(i32) as usize) };
+        }
+    }
+
     fn now_unix() -> i64 {
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
     }
@@ -697,6 +762,8 @@ mod desk {
         };
         let (w, h) = (screen.width, screen.height);
         eprintln!("phai-display: screen {w}x{h} ({}) on {card}", String::from_utf8_lossy(&screen.mode.name).trim_end_matches('\0'));
+        // told to stop while the machine goes down: the screen given to the shutdown screen
+        going_down::arm(screen.fd());
         // two buffers, each picture shown at the screen's refresh: never changed while the screen
         // reads it (no tearing; the owner, 2026-12-07: "หน้าจอมี buffer ไหม"); PHAI_ONE_BUFFER=1 for one
         if std::env::var_os("PHAI_ONE_BUFFER").is_none() {

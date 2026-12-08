@@ -37,6 +37,38 @@ const SYSTEM_LIBS: [&str; 7] = ["c", "kernel32", "user32", "gdi32", "comdlg32", 
 /// The budget of Phai's programs on a machine (rule 5, blueprint 5.2).
 const BUDGET: u64 = 50 * 1024 * 1024;
 
+/// The crates the CDs build: `cargo tree` of the whole workspace for both musl targets, default
+/// features, normal and build dependencies (not dev). None when cargo cannot say (then every crate
+/// in Cargo.lock is judged).
+fn cd_crates(root: &Path) -> Option<Vec<String>> {
+    let mut all: Vec<String> = Vec::new();
+    for target in ["x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl"] {
+        let out = std::process::Command::new("cargo")
+            .args(["tree", "--offline", "--workspace", "--target", target, "-e", "normal,build", "--prefix", "none", "--format", "{p}"])
+            .current_dir(root)
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        all.extend(cd_tree_names(&String::from_utf8_lossy(&out.stdout)));
+    }
+    all.sort();
+    all.dedup();
+    Some(all)
+}
+
+/// The packages' names in `cargo tree --prefix none --format {p}` lines (`name v1.2.3 (path)`,
+/// `name v1.2.3 (*)` when shown before).
+fn cd_tree_names(text: &str) -> Vec<String> {
+    text.lines().filter_map(|l| l.split_whitespace().next()).filter(|n| !n.is_empty()).map(str::to_string).collect()
+}
+
+#[test]
+fn names_from_cargo_tree() {
+    assert_eq!(cd_tree_names("phai v0.1.0 (D:\\phai-os\\crates\\phai)\nlibc v0.2.1\nphai-json v0.1.0 (D:\\x) (*)\n\n"), ["phai", "libc", "phai-json"]);
+}
+
 fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
     for e in rd.flatten() {
@@ -120,6 +152,17 @@ fn main() {
         let name = block.lines().find_map(|l| l.strip_prefix("name = ")).map(|s| s.trim_matches('"').to_string()).unwrap_or_default();
         names.push((name, block.contains("\nsource = ")));
     }
+    // Cargo.lock holds every optional crate too (phai-surface's `gpu` feature brings wgpu for
+    // Phai Studio on Windows, off on Phai OS): rules 2 and 3 judge what the CDs build, as cargo
+    // resolves it for both musl targets with their default features; the rest is named, not failed
+    let built_names = cd_crates(&root);
+    let mut only_in_lock: Vec<String> = Vec::new();
+    if let Some(b) = &built_names {
+        only_in_lock = names.iter().filter(|(n, s)| *s && !b.contains(n)).map(|(n, _)| n.clone()).collect();
+        only_in_lock.sort();
+        only_in_lock.dedup();
+        names.retain(|(n, s)| !*s || b.contains(n));
+    }
     // a crate from outside that binds a C library (Phai's own phai-sys is not one)
     c_code.extend(names.iter().filter(|(n, s)| *s && n.ends_with("-sys")).map(|(n, _)| format!("crate {n}")));
     say(c_code.is_empty(), "2", if c_code.is_empty() { "no C: no build.rs compiling C, no -sys crate, no #[link] but libc".into() } else { c_code.join("; ") });
@@ -127,7 +170,10 @@ fn main() {
     // rule 3
     let outside: Vec<&str> = names.iter().filter(|(n, s)| *s && !ALLOWED.contains(&n.as_str())).map(|(n, _)| n.as_str()).collect();
     let from_outside = names.iter().filter(|(_, s)| *s).count();
-    say(outside.is_empty(), "3", if outside.is_empty() { format!("{} crates in Cargo.lock, {from_outside} from outside, all allowed", names.len()) } else { format!("from outside and not allowed: {}", outside.join(", ")) });
+    say(outside.is_empty(), "3", if outside.is_empty() { format!("{} crates built for the CDs, {from_outside} from outside, all allowed", names.len()) } else { format!("from outside and not allowed: {}", outside.join(", ")) });
+    if !only_in_lock.is_empty() {
+        println!("NOTE rules 2, 3: {} crates from outside are in Cargo.lock only through features the CDs do not build: {}", only_in_lock.len(), only_in_lock.join(", "));
+    }
 
     // rule 5
     let built = root.join("target/x86_64-unknown-linux-musl/release");

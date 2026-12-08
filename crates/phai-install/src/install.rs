@@ -108,7 +108,7 @@ impl Edition {
     /// Phai's own files and settings the installed system takes from the CD.
     pub fn copies(self) -> Vec<String> {
         let list: &[&str] = match self {
-            Edition::Server => &["/usr/local/bin/phai", "/usr/local/bin/phaid", "/usr/local/bin/phai-install", "/usr/local/bin/phai-display", "/usr/local/bin/phai-files", "/usr/local/bin/phai-notes", "/usr/local/bin/phai-ntp", "/etc/init.d/phai-ntp", "/usr/local/bin/phai-dhcp", "/usr/libexec/ifupdown-ng/phai-dhcp", "/usr/local/bin/phai-fw", "/etc/init.d/phai-fw", "/usr/local/bin/phai-ssh", "/usr/local/bin/phai-print", "/usr/local/bin/phai-init", "/usr/local/bin/phai-rc", "/usr/local/bin/phai-initramfs", "/etc/init.d/phai-ssh", "/etc/init.d/phai-display", "/etc/phai", "/etc/init.d/phaid", "/etc/local.d/phai.start", "/etc/nftables.d", "/etc/motd", "/etc/network/interfaces", "/etc/phai-release", "/etc/issue", "/etc/ssh/sshd_config", "/etc/conf.d/chronyd", "/etc/periodic/daily/phai-backup"],
+            Edition::Server => &["/usr/local/bin/phai", "/usr/local/bin/phaid", "/usr/local/bin/phai-install", "/usr/local/bin/phai-display", "/usr/local/bin/phai-files", "/usr/local/bin/phai-notes", "/usr/local/bin/phai-ntp", "/etc/init.d/phai-ntp", "/usr/local/bin/phai-dhcp", "/usr/libexec/ifupdown-ng/phai-dhcp", "/usr/local/bin/phai-fw", "/etc/init.d/phai-fw", "/usr/local/bin/phai-ssh", "/usr/local/bin/phai-print", "/usr/local/bin/phai-init", "/usr/local/bin/phai-rc", "/usr/local/bin/phai-initramfs", "/usr/local/bin/phai-splash", "/etc/init.d/phai-ssh", "/etc/init.d/phai-display", "/etc/phai", "/etc/init.d/phaid", "/etc/local.d/phai.start", "/etc/nftables.d", "/etc/motd", "/etc/network/interfaces", "/etc/phai-release", "/etc/issue", "/etc/ssh/sshd_config", "/etc/conf.d/chronyd", "/etc/periodic/daily/phai-backup"],
             Edition::Desktop => &["/usr/local/bin/phai", "/usr/local/sbin/rc-service", "/usr/local/sbin/rc-update", "/usr/local/sbin/rc-status", "/usr/local/bin/phai-display", "/usr/local/bin/phai-ntp", "/etc/init.d/phai-ntp", "/usr/local/bin/phai-dhcp", "/usr/local/bin/phai-print", "/usr/libexec/ifupdown-ng/phai-dhcp", "/usr/local/bin/phai-calc", "/usr/local/bin/phai-notes", "/usr/local/bin/phai-files", "/usr/local/bin/phai-view", "/usr/local/bin/phai-help", "/usr/local/bin/phai-center", "/usr/local/bin/phai-win", "/usr/local/bin/phai-users", "/usr/local/bin/phai-init", "/usr/local/bin/phai-rc", "/usr/local/bin/phai-initramfs", "/usr/local/bin/phai-splash", "/usr/local/bin/phai-install", "/usr/local/bin/phai-wifi", "/etc/init.d/phai-wifi", "/etc/iwd/main.conf", "/etc/phai", "/etc/init.d/phai-display", "/etc/network/interfaces", "/etc/phai-release", "/etc/conf.d/chronyd", "/etc/xdg/gtk-3.0", "/etc/xdg/gtk-4.0", "/etc/fonts/conf.d/60-phai.conf", "/etc/profile.d/phai-look.sh", "/root/.config", "/etc/skel", "/etc/xdg/mimeapps.list", "/usr/share/applications/phai-exe.desktop", "/usr/share/applications/phai-notes.desktop", "/usr/share/applications/phai-view.desktop", "/usr/share/fonts/google-thai"],
         };
         list.iter().map(|x| x.to_string()).collect()
@@ -152,17 +152,14 @@ LABEL phai-initramfs\n  MENU LABEL {n} {version}\n  LINUX /vmlinuz-lts\n  INITRD
 /// Phai's initramfs on the boot partition (phai-initramfs, ร3 step 3), beside mkinitfs's.
 pub const PHAI_INITRAMFS: &str = ",/initramfs-phai";
 
-/// The kernel's line for an edition's own boot (phai-init's entries): the Desktop's quiet (the
-/// owner, 2026-12-05: "ถ้าเราไม่ให้เห็นว่า เราโหลดอะไรในหน้าดำๆ จะได้ไหม"): no kernel messages, no blinking
-/// cursor; its boot screen (phai-splash) is the first picture. The Server keeps its words, and the
-/// way back (OpenRC) keeps them on both, for rescue.
-pub fn kernel_args(e: Edition) -> String {
-    match e {
-        // console=tty2: what is said while booting goes to the second console, for rescue
-        // (Ctrl+Alt+F2), not on the screen
-        Edition::Desktop => format!("{KERNEL_ARGS} loglevel=0 vt.global_cursor_default=0 console=tty2"),
-        _ => KERNEL_ARGS.to_string(),
-    }
+/// The kernel's line for an edition's own boot (phai-init's entries), quiet on both (the owner,
+/// 2026-12-05: "ถ้าเราไม่ให้เห็นว่า เราโหลดอะไรในหน้าดำๆ จะได้ไหม"; 2026-12-08, of the Server: "อย่าลืม boot
+/// screen ด้วยนะ ฉันไม่ชอบหน้าดำๆ"; decision 42): no kernel messages, no blinking cursor; the boot
+/// screen (phai-splash) is the first picture. The way back (OpenRC) keeps its words, for rescue.
+pub fn kernel_args(_e: Edition) -> String {
+    // console=tty2: what is said while booting goes to the second console, for rescue
+    // (Ctrl+Alt+F2), not on the screen
+    format!("{KERNEL_ARGS} loglevel=0 vt.global_cursor_default=0 console=tty2")
 }
 
 /// The kernel argument that makes phai-init PID 1 (ร3).
@@ -172,8 +169,8 @@ pub const INIT_ARG: &str = "init=/usr/local/bin/phai-init";
 pub fn grub_cfg(version: &str, arch: Arch, e: Edition) -> String {
     let n = e.name();
     let initrd = if arch == Arch::X86_64 { "/amd-ucode.img /intel-ucode.img /initramfs-lts" } else { "/initramfs-lts" };
-    // the Desktop's menu hidden (Esc or Shift in that second shows it), its line quiet
-    let hidden = if e == Edition::Desktop { "set timeout_style=hidden\nset timeout=1\n" } else { "set timeout=2\n" };
+    // the menu hidden (Esc or Shift in that second shows it), the line quiet
+    let hidden = "set timeout_style=hidden\nset timeout=1\n";
     let args = kernel_args(e);
     format!(
         "# {n} {version}, installed by phai-install\n{hidden}set default=0\nmenuentry \"{n} {version}\" {{\n  linux /vmlinuz-lts {args}\n  initrd {initrd}\n}}\n"
@@ -268,7 +265,7 @@ pub enum Step {
     /// On an x86 machine started by UEFI (`direct`), a firmware boot entry that starts the
     /// kernel itself (`efi`, ร5: no boot loader); otherwise the `fallback` command (grub,
     /// removable path) as before, until Phai has its own loader for the removable path.
-    UefiBoot { boot: String, description: String, cmdline: String, direct: bool, fallback: String, phai_init: bool },
+    UefiBoot { boot: String, description: String, cmdline: String, recovery: String, direct: bool, fallback: String, phai_init: bool },
 }
 
 /// The groups a person's account joins: sound, the screen's devices, the network, CDs, and wheel
@@ -382,7 +379,7 @@ pub fn steps_for(arch: Arch, edition: Edition, a: &Answers, version: &str, world
     s.extend([
         (
             "Letting UEFI machines start the kernel straight from the disk",
-            Step::UefiBoot { boot: boot.clone(), description: edition.name().to_string(), cmdline: crate::efi::cmdline(&uefi_initrds(arch), &kernel_args(edition)), direct: arch == Arch::X86_64, fallback: grub, phai_init: true },
+            Step::UefiBoot { boot: boot.clone(), description: edition.name().to_string(), cmdline: crate::efi::cmdline(&uefi_initrds(arch), &kernel_args(edition)), recovery: crate::efi::cmdline(&uefi_initrds(arch), KERNEL_ARGS), direct: arch == Arch::X86_64, fallback: grub, phai_init: true },
         ),
         ("", Step::Dir("/boot/grub".into())),
         ("", Step::Write("/boot/grub/grub.cfg".into(), grub_cfg(version, arch, edition))),
@@ -446,6 +443,8 @@ mod tests {
         assert!(s.iter().any(|(_, x)| *x == Step::Mkfs(Fs::Ext4, "/dev/nvme0n1p2".into(), "phai-root".into())));
         assert!(!runs.iter().any(|r| r.contains("mkfs")), "no mkfs program: phai-fs makes them");
         assert!(s.iter().any(|(_, x)| matches!(x, Step::UefiBoot { direct: true, cmdline, .. } if cmdline.starts_with("initrd=\\amd-ucode.img "))));
+        // phai-init's UEFI entries quiet, the way back with its words (seen in QEMU, 2026-12-08)
+        assert!(s.iter().any(|(_, x)| matches!(x, Step::UefiBoot { cmdline, recovery, .. } if cmdline.contains("loglevel=0") && !recovery.contains("loglevel") && recovery.ends_with(KERNEL_ARGS))));
         assert!(!runs.iter().any(|r| r.contains("dosfstools") && !r.starts_with("apk add --root")), "the CD gets no file tools before installing");
         let apk = runs.iter().find(|r| r.starts_with("apk add --root")).unwrap();
         assert!(apk.contains("--no-network") && apk.contains("--repository /media/cdrom/apks") && apk.contains("alpine-base openssh e2fsprogs linux-lts linux-firmware-none") && apk.contains("syslinux grub-efi"), "{apk}");
@@ -519,11 +518,12 @@ erase = yes
 mod quiet_tests {
     use super::*;
 
-    /// The Desktop boots quietly into its boot screen; the Server and the way back keep their words.
+    /// Both editions boot quietly into their boot screen; the way back keeps its words.
     #[test]
-    fn the_desktop_boots_quietly() {
+    fn both_editions_boot_quietly() {
         assert!(kernel_args(Edition::Desktop).ends_with("quiet loglevel=0 vt.global_cursor_default=0 console=tty2"));
-        assert_eq!(kernel_args(Edition::Server), KERNEL_ARGS);
+        assert_eq!(kernel_args(Edition::Server), kernel_args(Edition::Desktop));
+        assert!(Edition::Server.copies().iter().any(|f| f == "/usr/local/bin/phai-splash"), "the Server's boot screen on its disk");
         let x = extlinux_conf("0.1.0", Edition::Desktop);
         let quiet = x.lines().filter(|l| l.contains("APPEND") && l.contains("loglevel=0")).count();
         assert_eq!(quiet, 2, "phai-init's two entries: {x}");
@@ -532,6 +532,8 @@ mod quiet_tests {
         let g = grub_cfg("0.1.0", Arch::X86_64, Edition::Desktop);
         assert!(g.contains("set timeout_style=hidden\nset timeout=1\n") && g.contains("loglevel=0"), "{g}");
         let s = grub_cfg("0.1.0", Arch::X86_64, Edition::Server);
-        assert!(s.contains("set timeout=2\n") && !s.contains("hidden") && !s.contains("loglevel"), "{s}");
+        assert!(s.contains("set timeout_style=hidden\nset timeout=1\n") && s.contains("loglevel=0"), "{s}");
+        let x = extlinux_conf("0.1.0", Edition::Server);
+        assert_eq!(x.lines().filter(|l| l.contains("APPEND") && l.contains("loglevel=0")).count(), 2, "{x}");
     }
 }

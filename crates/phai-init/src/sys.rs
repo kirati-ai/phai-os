@@ -8,7 +8,7 @@
 //! - if phai-init itself fails before the services are up (a panic, a step it cannot take), it
 //!   hands the machine to the old init (`exec /sbin/init`: BusyBox init and OpenRC), the way back.
 
-use crate::{boot_progress, boot_times_text, splash_fail_line, FAILED, inittab_respawns, module_lines, modaliases, order, order_after, parse_boot_times, run_as, splash_line, splash_words, step, Backoff, RunAs, Service, Step, BOOT_TIMES, RUNLEVELS, SERVICES, SPLASH_FIFO, STATE};
+use crate::{boot_progress, boot_times_text, splash_fail_line, FAILED, inittab_respawns, module_lines, modaliases, order, order_after, parse_boot_times, run_as, splash_line, splash_words, step, down_words, Backoff, RunAs, Service, Step, BOOT_TIMES, RUNLEVELS, SERVICES, SPLASH_DOWN, SPLASH_FIFO, SPLASH_READY, STATE};
 use std::ffi::CString;
 use std::io::{Read, Write};
 use std::os::unix::process::CommandExt;
@@ -239,6 +239,56 @@ impl Splash {
         }
     }
 
+    /// The shutdown screen (`phai-splash --down KIND`), when there is a splash and a screen: started
+    /// before the services stop, so phai-display gives it the screen instead of closing it
+    /// ([`SPLASH_DOWN`]). Waits at most 3 s for its first picture; its pid is spared by killprocs.
+    fn down(kind: &str) -> Option<i32> {
+        let cmdline = std::fs::read_to_string("/proc/cmdline").unwrap_or_default();
+        let any_card = std::fs::read_dir("/dev/dri").is_ok_and(|d| d.flatten().any(|e| e.file_name().to_string_lossy().starts_with("card")));
+        if cmdline.split_whitespace().any(|w| w == "nosplash") || !std::path::Path::new(SPLASH).exists() || !any_card {
+            return None;
+        }
+        let _ = std::fs::create_dir_all("/run/phai-init");
+        let _ = std::fs::remove_file(SPLASH_READY);
+        let _ = std::fs::remove_file(crate::SPLASH_SHOWN);
+        if !std::path::Path::new(SPLASH_FIFO).exists() {
+            let f = c(SPLASH_FIFO);
+            // SAFETY: mkfifo(3) with a NUL-terminated path.
+            unsafe { mkfifo(f.as_ptr() as _, 0o600) };
+        }
+        let mut cmd = Command::new(SPLASH);
+        cmd.args(["--down", kind]).env_clear().env("PATH", PATH).stdin(Stdio::null()).stdout(Stdio::null());
+        match std::fs::OpenOptions::new().create(true).append(true).open("/run/phai-init/splash.log") {
+            Ok(f) => {
+                cmd.stderr(f);
+            }
+            Err(_) => {
+                cmd.stderr(Stdio::null());
+            }
+        }
+        child_setup(&mut cmd);
+        let pid = match cmd.spawn() {
+            Ok(ch) => ch.id() as i32,
+            Err(e) => {
+                log(&format!("phai-splash --down: {e}"));
+                return None;
+            }
+        };
+        SPARE.store(pid, std::sync::atomic::Ordering::Relaxed);
+        let t = Instant::now();
+        while !std::path::Path::new(SPLASH_READY).exists() && t.elapsed() < Duration::from_secs(3) {
+            if reap_all().0.contains(&pid) {
+                log("phai-splash --down ended at once");
+                SPARE.store(0, std::sync::atomic::Ordering::Relaxed);
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let _ = std::fs::write(SPLASH_DOWN, kind);
+        log(&format!("phai-splash --down {kind} ({pid}) ready in {} ms", t.elapsed().as_millis()));
+        Some(pid)
+    }
+
     /// A line to the splash; nothing when it is not reading (not started, ended).
     fn say(&self, line: &str) {
         if !self.started {
@@ -365,14 +415,16 @@ fn builtin(name: &str) {
             }
         }
         "killprocs" => {
-            // SAFETY: kill(2) to every process but PID 1 (and ourselves).
-            unsafe { kill(-1, SIGTERM) };
+            // every process but PID 1, and but the shutdown screen (it holds the screen to the end:
+            // if it went, the kernel would show its text console)
+            let spare = SPARE.load(std::sync::atomic::Ordering::Relaxed);
+            kill_all_but(spare, SIGTERM);
             let until = Instant::now() + t(3);
-            while Instant::now() < until && reap_all().1 {
+            while Instant::now() < until && (if spare > 0 { others_left(spare) } else { reap_all().1 }) {
+                reap_all();
                 std::thread::sleep(Duration::from_millis(50));
             }
-            // SAFETY: as above.
-            unsafe { kill(-1, SIGKILL) };
+            kill_all_but(spare, SIGKILL);
             std::thread::sleep(Duration::from_millis(200));
             reap_all();
         }
@@ -438,6 +490,36 @@ fn walk_modalias(dir: &str, out: &mut Vec<String>, depth: u32) {
 }
 
 /// Reaps every child that has ended; returns their pids and whether any child is left.
+/// The shutdown screen's pid (phai-splash --down), spared by `killprocs`; 0 when there is none.
+static SPARE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+/// The pids in /proc but 1, this one and `spare`.
+fn other_pids(spare: i32) -> Vec<i32> {
+    // SAFETY: getpid(2) takes nothing.
+    let me = unsafe { getpid() };
+    std::fs::read_dir("/proc").map(|d| d.flatten().filter_map(|e| e.file_name().to_str()?.parse::<i32>().ok()).filter(|&p| p > 1 && p != me && p != spare).collect()).unwrap_or_default()
+}
+
+/// `sig` to every process: kill(-1) when nothing is spared, else to each but `spare` (kernel
+/// threads ignore it, as with kill(-1)).
+fn kill_all_but(spare: i32, sig: i32) {
+    if spare <= 0 {
+        // SAFETY: kill(2) to every process but PID 1 (and ourselves).
+        unsafe { kill(-1, sig) };
+        return;
+    }
+    for p in other_pids(spare) {
+        // SAFETY: kill(2) to one process.
+        unsafe { kill(p, sig) };
+    }
+}
+
+/// Whether a process that is not a kernel thread is left besides `spare` (kernel threads have no
+/// command line).
+fn others_left(spare: i32) -> bool {
+    other_pids(spare).into_iter().any(|p| std::fs::read(format!("/proc/{p}/cmdline")).is_ok_and(|c| !c.is_empty()))
+}
+
 fn reap_all() -> (Vec<i32>, bool) {
     let mut done = Vec::new();
     loop {
@@ -747,8 +829,25 @@ impl Init {
             RB_HALT => "halting",
             _ => "rebooting",
         });
+        let kind = match how {
+            RB_POWER_OFF => "poweroff",
+            RB_HALT => "halt",
+            _ => "reboot",
+        };
+        let down = Splash::down(kind);
+        let words = down_words(kind);
+        let say = |k: f32, step: &str| {
+            if down.is_some() {
+                Splash { started: true, off: false }.say(&splash_line(k, words, step));
+            }
+        };
+        let running = self.svcs.iter().filter(|s| s.pid.is_some() || s.kind == Kind::OpenRc && s.state == State::Done).count().max(1);
+        say(0.02, "");
         for i in (0..self.svcs.len()).rev() {
             if self.svcs[i].pid.is_some() || self.svcs[i].kind == Kind::OpenRc && self.svcs[i].state == State::Done {
+                if self.svcs[i].kind == Kind::OpenRc {
+                    say(0.02, &self.svcs[i].name.clone());
+                }
                 self.stop(i);
             }
         }
@@ -757,20 +856,27 @@ impl Init {
             for pid in reap_all().0 {
                 if let Some(s) = self.svcs.iter_mut().find(|s| s.pid == Some(pid)) {
                     s.pid = None;
+                    let name = s.name.clone();
+                    let left = self.svcs.iter().filter(|s| s.pid.is_some()).count();
+                    say(0.8 * (1.0 - left as f32 / running as f32), &name);
                 }
             }
             std::thread::sleep(Duration::from_millis(50));
         }
+        say(0.85, "");
         for s in self.svcs.iter().filter(|s| s.pid.is_some()) {
             log(&format!("{} did not stop in 10 s: killed", s.name));
             // SAFETY: kill(2) to its group.
             unsafe { kill(-s.pid.unwrap_or(0), SIGKILL) };
         }
-        for name in order("shutdown", &level_names("shutdown")) {
-            if let Ok(Step::Builtin(b)) = step(&name, None) {
+        let last = order("shutdown", &level_names("shutdown"));
+        for (k, name) in last.iter().enumerate() {
+            if let Ok(Step::Builtin(b)) = step(name, None) {
+                say(0.85 + 0.15 * k as f32 / last.len().max(1) as f32, name);
                 builtin(&b);
             }
         }
+        say(1.0, "");
         // SAFETY: sync(2), then reboot(2) with one of its documented commands.
         unsafe {
             sync();

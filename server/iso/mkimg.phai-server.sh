@@ -12,6 +12,17 @@ profile_phai_server() {
 	arm*|aarch64)
 		kernel_cmdline="console=tty0 console=ttyAMA0"
 		;;
+	*)
+		# the quiet boot, as the Desktop's (the owner, 2026-12-08: "อย่าลืม boot screen ด้วยนะ
+		# ฉันไม่ชอบหน้าดำๆ"; decision 42: no black text screen for people): phai-init as PID 1
+		# (Alpine's initramfs reads init= and switch_roots to it), the kernel silent, its words
+		# and the CD initramfs's on the second console (Ctrl+Alt+F2, for rescue); phai-init's
+		# boot screen (phai-splash) is the first picture. If phai-init fails it hands over to
+		# /sbin/init (BusyBox init and OpenRC).
+		kernel_cmdline="quiet loglevel=0 vt.global_cursor_default=0 console=tty2 init=/usr/local/bin/phai-init"
+		# the boot menu's second entry: Alpine's init and OpenRC with their words, the way back
+		kernel_cmdline_back="quiet"
+		;;
 	esac
 	syslinux_serial="0 115200"
 
@@ -23,8 +34,11 @@ profile_phai_server() {
 	arch="aarch64 x86_64"
 	hostname="phai-server"
 	apkovl="genapkovl-phai-server.sh"
-	syslinux_timeout=30
-	phai_bootmsg=yes
+	# no menu and no banner: it boots at once; holding Shift (or Alt) shows the boot: prompt,
+	# where lts-recovery is the way back (the Desktop's, seen in QEMU on 2026-12-05)
+	syslinux_timeout=10
+	syslinux_prompt=0
+	phai_bootmsg=
 
 	# Reached from other machines, the right time, a closed firewall
 	apks="$apks dhcpcd ifupdown-ng openssh chrony nftables nftables-openrc tzdata lsblk"
@@ -118,13 +132,28 @@ syslinux_gen_config() {
 			FDTDIR /boot/dtbs-$_f
 			APPEND $initfs_cmdline $kernel_cmdline
 		EOF
+		[ -z "$kernel_cmdline_back" ] || cat <<- EOF
+
+		LABEL $_f-recovery
+			MENU LABEL ${title:-Linux} $_f (recovery)
+			KERNEL /boot/vmlinuz-$_f
+			INITRD $_initrd
+			FDTDIR /boot/dtbs-$_f
+			APPEND $initfs_cmdline $kernel_cmdline_back
+		EOF
 	done
 }
 
 # Same as mkimg.base.sh, but with a named menu entry and a 3 second wait (UEFI)
 grub_gen_config() {
 	local _f _p _initrd
-	echo "set timeout=3"
+	# hidden: Esc or Shift in that second shows the menu (the way back); ARM keeps its 3 s
+	if [ -n "$kernel_cmdline_back" ]; then
+		echo "set timeout_style=hidden"
+		echo "set timeout=1"
+	else
+		echo "set timeout=3"
+	fi
 	for _f in $kernel_flavors; do
 		_initrd="/boot/initramfs-$_f"
 		for _p in $initrd_ucode; do
@@ -135,6 +164,13 @@ grub_gen_config() {
 
 		menuentry "${title:-Linux} $RELEASE" {
 			linux	/boot/vmlinuz-$_f $initfs_cmdline $kernel_cmdline
+			initrd	$_initrd
+		}
+		EOF
+		[ -z "$kernel_cmdline_back" ] || cat <<- EOF
+
+		menuentry "${title:-Linux} $RELEASE (recovery)" {
+			linux	/boot/vmlinuz-$_f $initfs_cmdline $kernel_cmdline_back
 			initrd	$_initrd
 		}
 		EOF

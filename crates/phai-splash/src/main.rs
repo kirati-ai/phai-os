@@ -24,6 +24,88 @@ fn main() {
 #[cfg(target_os = "linux")]
 use phai_init::SPLASH_PID as PID_FILE;
 
+/// `phai-splash --down poweroff|reboot|halt`: the shutdown screen (the owner, 2026-12-08:
+/// "ฉันไม่ชอบหน้าดำๆ"), the boot screen's look with what is being stopped. Started by phai-init
+/// before the services stop: its picture made first (`SPLASH_READY`), then the screen taken as
+/// soon as phai-display lets it go (`SPLASH_SHOWN`), then shown until the machine is off.
+#[cfg(target_os = "linux")]
+fn down(kind: &str) -> Result<(), String> {
+    use phai_display::canvas::Canvas;
+    use phai_splash::{parse, Bar, Msg};
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    use std::time::{Duration, Instant};
+    extern "C" {
+        fn signal(sig: i32, handler: usize) -> usize;
+    }
+    // SAFETY: signal(2), SIGTERM ignored (SIG_IGN): killprocs spares this one, and a stray TERM
+    // must not bring the text console back before the machine is off
+    unsafe { signal(15, 1) };
+
+    let begun = Instant::now();
+    let card = phai_drm::card::find(Duration::ZERO).ok_or("no screen (no /dev/dri/card*)")?;
+    let (w, h) = phai_drm::card::open_size(&card).map_err(|e| format!("{card}: {e}"))?;
+    let chosen = phai_display::shell::Settings::parse(&std::fs::read_to_string("/etc/phai/desktop.conf").unwrap_or_default()).scale;
+    let pct = phai_display::shell::start_scale(phai_display::shell::live_cd(), chosen, w as u32, h as u32, 0);
+    let sc = pct as f32 / 100.0;
+    let ground = phai_display::boot_ground(w, h);
+    let mut look = phai_display::look_with(sc, ground.clone(), ground.clone());
+    let mut canvas = Canvas::scaled(w, h, sc);
+    let mut words = phai_init::down_words(kind).to_string();
+    let mut step = String::new();
+    let mut bar = Bar::default();
+    let draw = |canvas: &mut Canvas, look: &mut phai_display::shell::Look, k: f32, t: f32, words: &str, step: &str| {
+        canvas.clip = canvas.logical();
+        canvas.copy_from(&ground);
+        phai_display::shell::boot_screen(canvas, look, k, t, words, step, &[], 128, true);
+    };
+    draw(&mut canvas, &mut look, 0.0, 0.0, &words, &step);
+    let _ = std::fs::write(phai_init::SPLASH_READY, "");
+    eprintln!("phai-splash --down {kind}: {w}x{h} at {pct} %, ready in {} ms", begun.elapsed().as_millis());
+    // the screen as soon as phai-display lets it go, with this picture already in it (no black)
+    let first = canvas.px.clone();
+    let mut screen = loop {
+        match phai_drm::card::Screen::open_with(&card, Some(&first)) {
+            Ok(s) => break s,
+            Err(_) if begun.elapsed() < Duration::from_secs(15) => std::thread::sleep(Duration::from_millis(20)),
+            Err(e) => return Err(format!("{card}: the screen was not given in 15 s: {e}")),
+        }
+    };
+    let _ = std::fs::write(phai_init::SPLASH_SHOWN, "");
+    eprintln!("phai-splash --down: the screen taken after {} ms", begun.elapsed().as_millis());
+    let mut fifo = std::fs::OpenOptions::new().read(true).write(true).custom_flags(0o4000).open(phai_init::SPLASH_FIFO).ok();
+    let mut pending = String::new();
+    let mut last = Instant::now();
+    // until the machine is off (reboot(2) ends everything)
+    loop {
+        if let Some(f) = fifo.as_mut() {
+            let mut buf = [0u8; 4096];
+            while let Ok(n) = f.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                pending.push_str(&String::from_utf8_lossy(&buf[..n]));
+            }
+        }
+        while let Some(i) = pending.find('\n') {
+            let line: String = pending.drain(..=i).collect();
+            if let Some(Msg::Progress(k, t, s)) = parse(&line) {
+                bar.aim(k);
+                if !t.is_empty() {
+                    words = t;
+                }
+                step = s;
+            }
+        }
+        let dt = last.elapsed().as_secs_f32().min(0.2);
+        last = Instant::now();
+        bar.step(dt);
+        draw(&mut canvas, &mut look, bar.shown, begun.elapsed().as_secs_f32(), &words, &step);
+        show(&mut screen, &canvas);
+        std::thread::sleep(Duration::from_millis(33).saturating_sub(last.elapsed()));
+    }
+}
+
 #[cfg(target_os = "linux")]
 fn run() -> Result<(), String> {
     use phai_display::canvas::Canvas;
@@ -32,6 +114,10 @@ fn run() -> Result<(), String> {
     use std::os::unix::fs::OpenOptionsExt;
     use std::time::{Duration, Instant};
 
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("--down") {
+        return down(args.get(2).map(String::as_str).unwrap_or("poweroff"));
+    }
     let begun = Instant::now();
     // the card's node may come a moment after its driver
     // a real driver's card, the firmware's (UEFI) after 1 s without one: the boot screen shows

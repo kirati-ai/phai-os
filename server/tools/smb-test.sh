@@ -32,9 +32,11 @@ set -u
 for f in phaid phai phai-smb; do chmod 755 /root/$f; mv /root/$f /usr/local/bin/$f; done
 grep -q VARIANT_ID=server /etc/phai-release || echo VARIANT_ID=server >> /etc/phai-release
 kill $(pidof phai-smb) 2> /dev/null
-# Phai Server's own phaid runs under OpenRC (supervise-daemon would start its own again); the
-# test CD of the Desktop has none
-if [ -x /etc/init.d/phaid ] && rc-service phaid status > /dev/null 2>&1; then
+# Phai Server's own phaid runs under phai-init (PID 1) or OpenRC (each would start its own again);
+# the test CD of the Desktop has none
+if [ "$(cat /proc/1/comm)" = phai-init ] && phai-init status 2> /dev/null | grep -q phaid; then
+	phai-init restart phaid > /dev/null 2>&1
+elif [ -x /etc/init.d/phaid ] && rc-service phaid status > /dev/null 2>&1; then
 	rc-service phaid restart > /dev/null 2>&1
 else
 	kill $(pidof phaid) 2> /dev/null; sleep 1

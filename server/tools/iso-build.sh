@@ -8,7 +8,9 @@
 #                                              # log in as root (server/tools/iso-test.sh)
 #   ARCH=aarch64 server/tools/iso-build.sh     # for 64-bit ARM boards (milestone ก9; UEFI only)
 #
-# The VM is started if it is off, and powered off again afterwards.
+# The build machine is QEMU's copy of Alpine-Phai (desktop/tools/qemu-build.sh; the owner,
+# 2026-12-05: "ต่อไปเราไม่ใช้ vm แล้ว เราจะใข้ qemu"); BUILD_VM=virtualbox uses Alpine-Phai itself.
+# It is started if it is off, and powered off again afterwards.
 set -eu
 
 # server/ (iso/, out/) and the workspace root above it (Cargo.toml, target/)
@@ -17,7 +19,16 @@ root=$(cd "$server/.." && pwd)
 VB="${VBOXMANAGE:-/c/Program Files/Oracle/VirtualBox/VBoxManage.exe}"
 VM=Alpine-Phai
 KEY="$HOME/.ssh/alpine-phai_ed25519"
-SSH="ssh -i $KEY -p 2222 -o ConnectTimeout=5 -o BatchMode=yes root@127.0.0.1"
+BUILD_VM="${BUILD_VM:-qemu}"
+if [ "$BUILD_VM" = qemu ]; then
+	VM="the QEMU build machine"
+	PORT=2227
+	OPTS="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR"
+else
+	PORT=2222
+	OPTS=
+fi
+SSH="ssh -i $KEY -p $PORT -o ConnectTimeout=5 -o BatchMode=yes $OPTS root@127.0.0.1"
 
 die() {
 	echo "iso-build: $*" >&2
@@ -37,7 +48,7 @@ echo ">>> The rules of clean (blueprint 2.8): phai-clean"
 cargo run --offline --release -q --manifest-path "$root/Cargo.toml" -p phai-clean -- "$root" || die "a rule of clean does not hold (blueprint 2.8); see above"
 echo ">>> Building phai and phaid for Alpine (musl, $arch)"
 cargo build --offline --release --target "$arch-unknown-linux-musl" --manifest-path "$root/Cargo.toml"
-for p in phai phaid phai-install phai-display phai-files phai-notes phai-ntp phai-dhcp phai-fw phai-ssh phai-print phai-init phai-rc phai-initramfs; do
+for p in phai phaid phai-install phai-display phai-files phai-notes phai-ntp phai-dhcp phai-fw phai-ssh phai-print phai-init phai-rc phai-initramfs phai-splash; do
 	cp "$root/target/$arch-unknown-linux-musl/release/$p" "$server/iso/overlay/usr/local/bin/$p"
 done
 printf '%s\n' "$version" > "$server/iso/VERSION"
@@ -45,7 +56,13 @@ rm -f "$server/iso/test-key.pub"
 [ -n "$test_build" ] && cp "$KEY.pub" "$server/iso/test-key.pub"
 
 started=
-if ! "$VB" list runningvms | grep -q "\"$VM\""; then
+if [ "$BUILD_VM" = qemu ]; then
+	if ! $SSH true 2> /dev/null; then
+		echo ">>> Starting $VM"
+		sh "$root/desktop/tools/qemu-build.sh" start
+		started=1
+	fi
+elif ! "$VB" list runningvms | grep -q "\"$VM\""; then
 	echo ">>> Starting $VM"
 	"$VB" startvm "$VM" --type headless > /dev/null
 	started=1
@@ -70,11 +87,15 @@ took=$(( $(date +%s) - start ))
 
 name="phai-server-$version-$arch"
 dest="$server/out/$name${test_build:+-test}.iso"
-scp -i "$KEY" -P 2222 -o BatchMode=yes "root@127.0.0.1:/root/phai-server/iso/out/$name.iso" "$dest"
+scp -i "$KEY" -P $PORT -o BatchMode=yes $OPTS "root@127.0.0.1:/root/phai-server/iso/out/$name.iso" "$dest"
 rm -f "$server/iso/test-key.pub"
 
 if [ -n "$started" ]; then
 	echo ">>> Powering off $VM"
-	$SSH poweroff || true
+	if [ "$BUILD_VM" = qemu ]; then
+		sh "$root/desktop/tools/qemu-build.sh" stop
+	else
+		$SSH poweroff || true
+	fi
 fi
 echo ">>> Done: $dest ($(du -h "$dest" | cut -f1), built in $((took / 60)) min $((took % 60)) s)"

@@ -175,7 +175,7 @@ fn install_disk(file: &str) -> ExitCode {
             Step::Services => services(),
             Step::MbrCode => mbr_code(&a.disk),
             Step::Mkfs(fs, dev, label) => mkfs(*fs, dev, label),
-            Step::UefiBoot { boot, description, cmdline, direct, fallback, phai_init } => uefi_boot(&a.disk, boot, description, cmdline, *direct, fallback, *phai_init),
+            Step::UefiBoot { boot, description, cmdline, recovery, direct, fallback, phai_init } => uefi_boot(&a.disk, boot, description, cmdline, recovery, *direct, fallback, *phai_init),
             Step::Password(user, hash) => {
                 let path = at("/etc/shadow");
                 std::fs::read_to_string(&path)
@@ -249,7 +249,9 @@ fn mkfs(fs: phai_install::install::Fs, dev: &str, label: &str) -> Result<(), Str
 
 /// The UEFI step (ร5): on an x86 machine started by UEFI, a firmware boot entry for the kernel
 /// itself; otherwise grub on the removable path, as before.
-fn uefi_boot(disk: &str, boot: &str, description: &str, cmdline: &str, direct: bool, fallback: &str, phai_init: bool) -> Result<(), String> {
+/// `cmdline` is phai-init's line (quiet), `recovery` the way back's (its words kept, for rescue).
+#[allow(clippy::too_many_arguments)]
+fn uefi_boot(disk: &str, boot: &str, description: &str, cmdline: &str, recovery: &str, direct: bool, fallback: &str, phai_init: bool) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     if direct && phai_install::efi::booted_by_uefi() {
         use phai_install::efi;
@@ -258,11 +260,13 @@ fn uefi_boot(disk: &str, boot: &str, description: &str, cmdline: &str, direct: b
         // BootOrder when its initramfs was made; OpenRC's entry is then the way back
         let phai_first = phai_init && std::path::Path::new(&format!("{}/boot/initramfs-phai", phai_install::install::TARGET)).metadata().is_ok_and(|m| m.len() > 0);
         let d1 = if phai_init { format!("{description} (recovery)") } else { description.to_string() };
-        let opt = efi::load_option(&d1, &p, "\\vmlinuz-lts", cmdline);
+        // the way back keeps its words (it was given the quiet line too until 2026-12-08)
+        let line1 = if phai_init { recovery } else { cmdline };
+        let opt = efi::load_option(&d1, &p, "\\vmlinuz-lts", line1);
         // first now; Phai's initramfs entry, when it comes, goes in front of it (so a failure
         // there leaves OpenRC's first)
         let n = efi::add_entry(&d1, &opt, true).map_err(|e| format!("UEFI variables: {e}"))?;
-        println!("  Boot{n:04X} \"{d1}\": \\vmlinuz-lts {cmdline}");
+        println!("  Boot{n:04X} \"{d1}\": \\vmlinuz-lts {line1}");
         if phai_init {
             let d2 = format!("{description} (phai-init)");
             let c2 = format!("{cmdline} {}", phai_install::install::INIT_ARG);
@@ -282,7 +286,7 @@ fn uefi_boot(disk: &str, boot: &str, description: &str, cmdline: &str, direct: b
         }
         return Ok(());
     }
-    let _ = (disk, boot, description, cmdline, direct, phai_init);
+    let _ = (disk, boot, description, cmdline, recovery, direct, phai_init);
     match std::process::Command::new("sh").args(["-c", fallback]).status() {
         Ok(s) if s.success() => Ok(()),
         Ok(s) => Err(format!("grub ended with {s}")),
