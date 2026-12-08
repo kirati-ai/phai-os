@@ -130,14 +130,20 @@ pub fn caret_stops(text: &str) -> Vec<usize> {
 }
 
 /// The dictionary for line breaks (one word a line), and words a program adds.
+///
+/// The default is Phai's own list (`words.txt`, about 980 words) with ICU's Thai dictionary (`thaidict.txt`,
+/// 26,390 words, Unicode License V3: `thaidict-LICENSE.txt`), read once and shared: a `Words::default()` costs a
+/// pointer, however often a program asks for one.
+#[derive(Clone)]
 pub struct Words {
-    set: std::collections::HashSet<String>,
+    set: std::sync::Arc<std::collections::HashSet<String>>,
     longest: usize,
 }
 
 impl Default for Words {
     fn default() -> Self {
-        Words::from_list(include_str!("words.txt"))
+        static SHARED: std::sync::OnceLock<Words> = std::sync::OnceLock::new();
+        SHARED.get_or_init(|| Words::from_list(&[include_str!("words.txt"), include_str!("thaidict.txt")].join("\n"))).clone()
     }
 }
 
@@ -159,11 +165,12 @@ impl Words {
     pub fn from_list(list: &str) -> Words {
         let mut set = std::collections::HashSet::new();
         let mut longest = 0;
-        for w in list.lines().map(str::trim).filter(|w| !w.is_empty() && !w.starts_with('#')) {
+        // a byte-order mark at a list's start is not a letter; lines with `#` are notes
+        for w in list.lines().map(|l| l.trim_start_matches('\u{FEFF}').trim()).filter(|w| !w.is_empty() && !w.starts_with('#')) {
             longest = longest.max(w.chars().count());
             set.insert(w.to_string());
         }
-        Words { set, longest }
+        Words { set: std::sync::Arc::new(set), longest }
     }
 
     /// Byte offsets inside `text` where a line may break (between words; after spaces).
