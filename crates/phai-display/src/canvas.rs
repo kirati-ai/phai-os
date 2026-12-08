@@ -713,7 +713,9 @@ impl Canvas {
     }
 
     /// The water-drop glass: what is below seen through frost (`frosted`, the blurred wallpaper),
-    /// darkened toward green-black, lit along the upper rim, `glow` of emerald inside.
+    /// darkened toward green-black, lit along the upper rim, `glow` of emerald inside. A window that
+    /// made no bamboo (a solid ground: Windows) gives none: what is on the canvas under it is seen,
+    /// here and in [`Canvas::frost`] and [`Canvas::frost_round`] (never a read past the end).
     pub fn glass(&mut self, r: Rect, radius: f32, frosted: &[u32], dark: f32, glow: f32) {
         let w = self.w;
         let c = self.visible(r);
@@ -742,7 +744,7 @@ impl Canvas {
                 if cov <= 0.0 {
                     continue;
                 }
-                let f = frosted[i];
+                let f = frosted.get(i).copied().unwrap_or(self.px[i]);
                 let mut col = 0u32;
                 for (k, sh) in [16u32, 8, 0].into_iter().enumerate() {
                     let below = (f >> sh) & 0xFF;
@@ -784,7 +786,7 @@ impl Canvas {
         for y in c.y..c.bottom() {
             for x in c.x..c.right() {
                 let i = y as usize * w + x as usize;
-                let f = frosted[i];
+                let f = frosted.get(i).copied().unwrap_or(self.px[i]);
                 let mut col = 0xFF00_0000u32;
                 for (k, sh) in [16u32, 8, 0].into_iter().enumerate() {
                     let below = (f >> sh) & 0xFF;
@@ -812,7 +814,8 @@ impl Canvas {
                     continue;
                 }
                 let i = y as usize * w + x as usize;
-                let (p, f) = (self.px[i], frosted[i]);
+                let p = self.px[i];
+                let f = frosted.get(i).copied().unwrap_or(p);
                 let mut col = 0xFF00_0000u32;
                 for (k, sh) in [16u32, 8, 0].into_iter().enumerate() {
                     let below = (f >> sh) & 0xFF;
@@ -1045,5 +1048,30 @@ mod buffer_scale_tests {
         a.picture_into(&pic, 4, Rect::new(0, 0, 4, 2), Rect::new(3, 3, 4, 2), 0.0);
         b.picture(&pic, 4, Rect::new(0, 0, 4, 2), 3, 3, 0.0);
         assert_eq!(a.px, b.px, "1x at 100 %: the old way exactly");
+    }
+}
+
+#[cfg(test)]
+mod glass_tests {
+    use super::*;
+
+    /// A window that made no bamboo (Windows' solid ground) draws glass and frost over what is on
+    /// the canvas: never a read past the end of the empty frost (2026-12-09: ใบไผ่'s choice boxes
+    /// stopped it), the white under it darkened as the frost would be.
+    #[test]
+    fn glass_and_frost_without_bamboo_show_the_canvas_under_them() {
+        for scale in [1.0f32, 1.5] {
+            let mut c = Canvas::new(60, 40);
+            c.scale = scale;
+            c.px.fill(0xFFFF_FFFF);
+            c.glass(Rect::new(4, 4, 30, 20), 10.0, &[], 0.45, 0.0);
+            let mid = c.px[(14.0 * scale) as usize * 60 + (18.0 * scale) as usize];
+            let g = (mid >> 8) & 0xFF;
+            assert!((100..250).contains(&g), "white seen through, darkened: {mid:08x}");
+            c.frost(Rect::new(0, 30, 10, 5), &[], 0.5);
+            c.frost_round(Rect::new(20, 28, 30, 10), 4.0, &[], 0.5);
+            // a frost shorter than the canvas (a size it was not made for): no read past it
+            c.glass(Rect::new(0, 0, 60, 40), 0.0, &[0xFF00_0000; 10], 0.0, 0.0);
+        }
     }
 }
