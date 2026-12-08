@@ -891,7 +891,7 @@ pub fn program_line(kind: &str, version: &str, maker: &str, day: Option<i64>, si
 /// A screenshot's file name: ภาพหน้าจอ and the time, in the Thai year (Buddhist Era).
 pub fn shot_name(unix: i64) -> String {
     let w = When::from_unix(unix);
-    format!("ภาพหน้าจอ {}-{:02}-{:02} {:02}.{:02}.{:02}.png", w.year_be, w.month + 1, w.day, w.hour, w.minute, (unix + 7 * 3600).rem_euclid(60))
+    format!("ภาพหน้าจอ {}-{:02}-{:02} {:02}.{:02}.{:02}.png", w.year_be, w.month + 1, w.day, w.hour, w.minute, unix.rem_euclid(60))
 }
 
 pub const DAYS: [&str; 7] = ["อาทิตย์", "จันทร์", "อังคาร", "พุธ", "พฤหัสบดี", "ศุกร์", "เสาร์"];
@@ -899,10 +899,25 @@ pub const DAYS_SHORT: [&str; 7] = ["อา.", "จ.", "อ.", "พ.", "พฤ.",
 pub const MONTHS: [&str; 12] = ["มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน", "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม"];
 pub const MONTHS_SHORT: [&str; 12] = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
 
+/// The machine's offset from UTC at `unix`: /etc/localtime (TZif) read again at most once a
+/// minute of the clock, so a zone changed while running shows within a minute; +7 without one.
+pub fn zone_offset(unix: i64) -> i32 {
+    static ZONE: std::sync::Mutex<(i64, Option<Vec<u8>>)> = std::sync::Mutex::new((i64::MIN, None));
+    let minute = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64 / 60).unwrap_or(0);
+    let mut z = ZONE.lock().unwrap_or_else(|e| e.into_inner());
+    if z.0 != minute {
+        // a zone file is a few KB; anything far larger is not one
+        z.1 = std::fs::read(phai_sys::tz::LOCALTIME).ok().filter(|b| b.len() < 1 << 20);
+        z.0 = minute;
+    }
+    z.1.as_deref().and_then(|b| phai_sys::tz::offset_at(b, unix)).unwrap_or(7 * 3600)
+}
+
 impl When {
-    /// From seconds since 1970 (UTC).
+    /// From seconds since 1970 (UTC), in the machine's time zone (the one chosen when
+    /// installing; Thailand's when none can be read).
     pub fn from_unix(secs: i64) -> When {
-        let t = secs + 7 * 3600;
+        let t = secs + zone_offset(secs) as i64;
         let days = t.div_euclid(86400);
         let sod = t.rem_euclid(86400);
         // civil from days (H. Hinnant's algorithm)
