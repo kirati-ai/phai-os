@@ -58,7 +58,8 @@ Usage:
                        [deny_programs=foot,firefox] (none set: the policy goes)
   phai dir access LOGIN SHARE [PATH]
                        what LOGIN may do there
-  phai find [--json]   the Phai machines on this network (mDNS, 2 seconds)
+  phai find [TYPE] [--json]  the Phai machines on this network (mDNS, 2 seconds); TYPE another
+                       DNS-SD service, e.g. _smb._tcp (the machines sharing folders)
   phai qr TEXT         draw TEXT as a QR code on the console
   phai issue [ROWS COLS]
                        the login screen (/etc/issue) for this boot, with the admin page's
@@ -132,7 +133,9 @@ fn main() -> ExitCode {
         ["wine-prepare", g] => exe::prepare(Some(g)),
         // binfmt_misc hands an executable Windows program (MZ) here as `phai FILE` (exe.rs)
         [file] if exe::is_windows_program(file) => exe::run(file),
-        ["find"] => find(json),
+        ["find"] => find("_phai._tcp", json),
+        // another DNS-SD type: `phai find _smb._tcp` lists the machines that share folders
+        ["find", kind] if kind.starts_with('_') && (kind.ends_with("._tcp") || kind.ends_with("._udp")) => find(kind, json),
         ["issue"] => issue(25, 80),
         ["issue", rows, cols] => issue(rows.parse().unwrap_or(25), cols.parse().unwrap_or(80)),
         ["qr", text] => match phai_qr::encode(text.as_bytes(), phai_qr::Level::L) {
@@ -208,8 +211,8 @@ fn pin() -> ExitCode {
 
 /// `phai find`: Phai machines answering `_phai._tcp` by mDNS.
 #[cfg(unix)]
-fn find(json: bool) -> ExitCode {
-    match phai_discover::net::browse("_phai._tcp", std::time::Duration::from_secs(2)) {
+fn find(kind: &str, json: bool) -> ExitCode {
+    match phai_discover::net::browse(kind, std::time::Duration::from_secs(2)) {
         Ok(found) => {
             if json {
                 let list = found.iter().map(|f| phai_json::Value::object([
@@ -221,7 +224,7 @@ fn find(json: bool) -> ExitCode {
                 ])).collect();
                 println!("{}", phai_json::Value::Array(list).to_json());
             } else if found.is_empty() {
-                println!("No Phai machine answered.");
+                println!("{}", if kind == "_phai._tcp" { "No Phai machine answered.".to_string() } else { format!("No machine answered for {kind}.") });
             } else {
                 for f in &found {
                     let addr = f.addr.map(|a| a.to_string()).unwrap_or_else(|| "?".into());
@@ -238,7 +241,7 @@ fn find(json: bool) -> ExitCode {
 }
 
 #[cfg(not(unix))]
-fn find(_json: bool) -> ExitCode {
+fn find(_kind: &str, _json: bool) -> ExitCode {
     eprintln!("phai find runs on Linux");
     ExitCode::FAILURE
 }

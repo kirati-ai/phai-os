@@ -1604,6 +1604,23 @@ impl Look {
         (g, w, false, italic)
     }
 
+    /// A document's run as [`text_run`] draws it, for a program that draws it elsewhere (ใบไผ่'s
+    /// PDF: the same glyphs embedded): its glyphs shaped at `px` (each glyph's `font` a place in the
+    /// fonts given back), its width, whether bold and italic are made up, and the fonts (the face's,
+    /// then the desktop's fallbacks it was shaped with). Control characters are left out and a tab
+    /// is four spaces, as on the screen: `s` should have none for the clusters to be its offsets.
+    #[allow(clippy::type_complexity)]
+    pub fn run_glyphs(&mut self, face: Option<&str>, s: &str, px: f32, bold: bool, italic: bool) -> (Vec<Placed>, f32, bool, bool, Vec<&Font>) {
+        let (glyphs, w, fake_bold, fake_italic) = self.shaped_run(face, s, px, bold, italic);
+        let key = face.map(|n| (n.trim().to_lowercase(), bold, italic));
+        let Look { regular, bold: heavy, faces, .. } = self;
+        let fonts: Vec<&Font> = match key.and_then(|k| faces.runs.get(&k)) {
+            Some(Some(run)) => std::iter::once(&run.font).chain(if bold { heavy.iter() } else { regular.iter() }).collect(),
+            _ => if bold { heavy.iter().collect() } else { regular.iter().collect() },
+        };
+        (glyphs, w, fake_bold, fake_italic, fonts)
+    }
+
     /// A document's run's width in logical units (exact: the desktop's text size does not change it).
     pub fn width_run(&mut self, face: Option<&str>, s: &str, size: f32, bold: bool, italic: bool) -> f32 {
         let sc = self.scale;
@@ -2483,6 +2500,9 @@ pub const SERVER_ROLES: [(&str, &str); 4] = [
     ("สำรองข้อมูลของเครื่องอื่น", "เครื่องในออฟฟิศสำรองไฟล์มาเก็บที่นี่ทุกคืน"),
 ];
 
+/// Each role's name to phaid (`service-on`, `service-off`), in SERVER_ROLES' order.
+pub const SERVER_ROLE_NAMES: [&str; 4] = ["files", "print", "web", "backup-others"];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SrvCtl {
     Page(usize),
@@ -2740,7 +2760,15 @@ fn draw_server(c: &mut Canvas, look: &mut Look, r: Rect, s: &ServerView) {
                     text(c, look, SERVER_ROLES[*i].0, 16.0, x + 16, row.y + 26, TEXT, true);
                     let t = fit(look, SERVER_ROLES[*i].1, 13.0, false, (w - 170) as f32);
                     text(c, look, &t, 13.0, x + 16, row.y + 48, DIM, false);
-                    push_button(c, look, *b, "เปิดใช้", true, true);
+                    // on: a green dot and เปิดอยู่ beside the name, the button turns it off (asked twice)
+                    let on = d.roles.get(*i).copied().flatten() == Some(true);
+                    if on {
+                        let nx = x + 16 + look.width(SERVER_ROLES[*i].0, 16.0, true) as i32 + 14;
+                        c.round(Rect::new(nx, row.y + 17, 10, 10), 5.0, |_, _, _| rgba(52, 211, 153, 255));
+                        text(c, look, "เปิดอยู่", 13.0, nx + 16, row.y + 26, (52, 211, 153), false);
+                    }
+                    let asked = on && s.confirm.as_deref() == Some(SERVER_ROLE_NAMES[*i]);
+                    push_button(c, look, *b, if asked { "ยืนยันปิด" } else if on { "ปิดใช้" } else { "เปิดใช้" }, !on || asked, true);
                 }
             }
         }

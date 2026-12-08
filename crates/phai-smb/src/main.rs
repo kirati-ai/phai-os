@@ -215,47 +215,26 @@ fn run(args: &[String]) -> Result<(), String> {
     }
     let port: u16 = arg(args, "--port").and_then(|p| p.parse().ok()).unwrap_or(445);
     let path = arg(args, "--users").unwrap_or_else(|| "/etc/phai/smb-users".into());
-    let text = std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?;
-    let users = users(&text);
-    if users.is_empty() {
-        eprintln!("phai-smb: {path} names nobody: no one can sign in");
-    }
     let name = arg(args, "--name").unwrap_or_else(hostname);
     let dpath = arg(args, "--directory").unwrap_or_else(|| "/var/lib/phai/directory.json".into());
-    let dir = std::fs::read_to_string(&dpath).ok().and_then(|t| phai_directory::Directory::parse(&t).ok()).unwrap_or_default();
-    let shares: Vec<ShareDef> = dir.shares.values().map(|s| ShareDef { name: s.name.clone(), dir: s.dir.clone().into(), remark: s.display.clone() }).collect();
-    // each person's right is the directory's as it is when they connect (read again when it changed)
-    let kept = std::sync::Mutex::new((std::time::SystemTime::UNIX_EPOCH, dir));
-    let access = Box::new(move |user: &str, share: &str| {
-        let mut k = kept.lock().unwrap_or_else(|e| e.into_inner());
-        if let Ok(m) = std::fs::metadata(&dpath).and_then(|m| m.modified()) {
-            if m != k.0 {
-                if let Some(d) = std::fs::read_to_string(&dpath).ok().and_then(|t| phai_directory::Directory::parse(&t).ok()) {
-                    *k = (m, d);
-                }
-            }
+    let encrypt = args.iter().any(|a| a == "--encrypt");
+    let (guid, locks) = (guid(), Arc::new(phai_smb::lock::Locks::default()));
+    // what a new connection is given, made again when the users file or the directory changed
+    // (a person added, a password changed, a share made in จัดการเซิร์ฟเวอร์) and once a minute
+    // (an account that expired); connections already open keep the one they started with
+    let build = |seen: &mut Seen| -> Arc<Config> {
+        let users_text = std::fs::read_to_string(&path).ok();
+        if users_text.is_none() {
+            eprintln!("phai-smb: {path}: none yet, no one can sign in");
         }
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-        match k.1.access(user, share, "", now) {
-            phai_directory::Level::Read => Access::Read,
-            phai_directory::Level::ReadWrite | phai_directory::Level::Manage => Access::Write,
-            _ => Access::None,
-        }
-    });
-    let ids = Box::new(|user: &str| {
-        let passwd = std::fs::read_to_string("/etc/passwd").ok()?;
-        let f: Vec<&str> = passwd.lines().find(|l| l.split(':').next() == Some(user))?.split(':').collect();
-        let (uid, gid) = (f.get(2)?.parse().ok()?, f.get(3)?.parse().ok()?);
-        // the person's groups: their own, and every group that names them (the office's nesting is
-        // written out there by phaid)
-        let group = std::fs::read_to_string("/etc/group").unwrap_or_default();
-        let mut groups: Vec<u32> = vec![gid];
-        groups.extend(group.lines().filter(|l| l.split(':').nth(3).is_some_and(|m| m.split(',').any(|x| x == user))).filter_map(|l| l.split(':').nth(2)?.parse::<u32>().ok()));
-        groups.dedup();
-        Some((uid, gid, groups))
-    });
-    eprintln!("phai-smb: {} shares from {}", shares.len(), arg(args, "--directory").unwrap_or_else(|| "/var/lib/phai/directory.json".into()));
-    let cfg = Arc::new(Config { name: name.clone(), guid: guid(), users, shares, access, ids, locks: Default::default(), encrypt: args.iter().any(|a| a == "--encrypt") });
+        let dir = std::fs::read_to_string(&dpath).ok().and_then(|t| phai_directory::Directory::parse(&t).ok()).unwrap_or_default();
+        let (users, shares) = people_and_shares(users_text.as_deref(), &dir, now_secs());
+        *seen = Seen::now(&path, &dpath);
+        Arc::new(Config { name: name.clone(), guid, users, shares, access: access(&dpath, dir), ids: Box::new(ids), locks: locks.clone(), encrypt })
+    };
+    let mut seen = Seen::now(&path, &dpath);
+    let mut cfg = build(&mut seen);
+    eprintln!("phai-smb: {} shares from {dpath}", cfg.shares.len());
     let listener = match arg(args, "--listen") {
         Some(a) => std::net::TcpListener::bind((a.as_str(), port)),
         None => std::net::TcpListener::bind(("::", port)).or_else(|_| std::net::TcpListener::bind(("0.0.0.0", port))),
@@ -265,6 +244,10 @@ fn run(args: &[String]) -> Result<(), String> {
     let live = Arc::new(AtomicUsize::new(0));
     for s in listener.incoming() {
         let Ok(s) = s else { continue };
+        if seen.changed(&path, &dpath) {
+            cfg = build(&mut seen);
+            eprintln!("phai-smb: read again: {} people may sign in, {} shares", cfg.users.len(), cfg.shares.len());
+        }
         // at most 200 clients at once; more are turned away, not queued without end
         if live.load(Ordering::SeqCst) >= 200 {
             continue;
@@ -278,6 +261,74 @@ fn run(args: &[String]) -> Result<(), String> {
         });
     }
     Ok(())
+}
+
+/// The modification times of the users file and the directory, and when they were read.
+struct Seen {
+    users: Option<std::time::SystemTime>,
+    dir: Option<std::time::SystemTime>,
+    at: std::time::Instant,
+}
+
+impl Seen {
+    fn now(users: &str, dir: &str) -> Seen {
+        let m = |p: &str| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+        Seen { users: m(users), dir: m(dir), at: std::time::Instant::now() }
+    }
+
+    fn changed(&self, users: &str, dir: &str) -> bool {
+        let n = Seen::now(users, dir);
+        n.users != self.users || n.dir != self.dir || self.at.elapsed() >= Duration::from_secs(60)
+    }
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// Who may sign in and the shares, from the users file and the directory: a person the
+/// directory knows who may not sign in now (turned off, expired) is left out, so their old
+/// password opens nothing; a name only in the users file (a machine without a directory yet)
+/// is kept.
+fn people_and_shares(users_text: Option<&str>, dir: &phai_directory::Directory, now: u64) -> (HashMap<String, [u8; 16]>, Vec<ShareDef>) {
+    let mut u = users(users_text.unwrap_or(""));
+    u.retain(|login, _| !dir.people.contains_key(login) || dir.active(login, now));
+    let shares = dir.shares.values().map(|s| ShareDef { name: s.name.clone(), dir: s.dir.clone().into(), remark: s.display.clone() }).collect();
+    (u, shares)
+}
+
+/// Each person's right in a share: the directory's as it is when they connect (read again when it changed).
+fn access(dpath: &str, dir: phai_directory::Directory) -> Box<dyn Fn(&str, &str) -> Access + Send + Sync> {
+    let dpath = dpath.to_string();
+    let kept = std::sync::Mutex::new((std::time::SystemTime::UNIX_EPOCH, dir));
+    Box::new(move |user: &str, share: &str| {
+        let mut k = kept.lock().unwrap_or_else(|e| e.into_inner());
+        if let Ok(m) = std::fs::metadata(&dpath).and_then(|m| m.modified()) {
+            if m != k.0 {
+                if let Some(d) = std::fs::read_to_string(&dpath).ok().and_then(|t| phai_directory::Directory::parse(&t).ok()) {
+                    *k = (m, d);
+                }
+            }
+        }
+        match k.1.access(user, share, "", now_secs()) {
+            phai_directory::Level::Read => Access::Read,
+            phai_directory::Level::ReadWrite | phai_directory::Level::Manage => Access::Write,
+            _ => Access::None,
+        }
+    })
+}
+
+/// A person's Linux ids: their uid and gid, and every group that names them (the office's
+/// nesting is written out there by phaid).
+fn ids(user: &str) -> Option<(u32, u32, Vec<u32>)> {
+    let passwd = std::fs::read_to_string("/etc/passwd").ok()?;
+    let f: Vec<&str> = passwd.lines().find(|l| l.split(':').next() == Some(user))?.split(':').collect();
+    let (uid, gid) = (f.get(2)?.parse().ok()?, f.get(3)?.parse().ok()?);
+    let group = std::fs::read_to_string("/etc/group").unwrap_or_default();
+    let mut groups: Vec<u32> = vec![gid];
+    groups.extend(group.lines().filter(|l| l.split(':').nth(3).is_some_and(|m| m.split(',').any(|x| x == user))).filter_map(|l| l.split(':').nth(2)?.parse::<u32>().ok()));
+    groups.dedup();
+    Some((uid, gid, groups))
 }
 
 fn main() -> ExitCode {
@@ -298,5 +349,24 @@ mod tests {
         let u = super::users("# who may sign in\nSomchai:a4f49c406510bdcab6824ee7c30fd852\n\nbroken line\nx:12\n");
         assert_eq!(u.len(), 1);
         assert!(u.contains_key("somchai"));
+    }
+
+    #[test]
+    fn a_person_turned_off_signs_in_no_more() {
+        let mut dir = phai_directory::Directory::default();
+        let person = |login: &str, enabled: bool, expires: Option<u64>| phai_directory::Person { login: login.into(), display: login.into(), uid: 1000, enabled, expires, must_change: false, password: None };
+        dir.people.insert("somchai".into(), person("somchai", true, None));
+        dir.people.insert("malee".into(), person("malee", false, None));
+        dir.people.insert("old".into(), person("old", true, Some(100)));
+        let text = "somchai:a4f49c406510bdcab6824ee7c30fd852\nmalee:a4f49c406510bdcab6824ee7c30fd852\nold:a4f49c406510bdcab6824ee7c30fd852\nlocal:a4f49c406510bdcab6824ee7c30fd852\n";
+        let (u, shares) = super::people_and_shares(Some(text), &dir, 200);
+        let mut names: Vec<&str> = u.keys().map(String::as_str).collect();
+        names.sort();
+        assert_eq!(names, ["local", "somchai"], "malee is turned off, old expired at 100; local is only in the file");
+        assert!(shares.is_empty());
+        // before old's account ended
+        assert!(super::people_and_shares(Some(text), &dir, 50).0.contains_key("old"));
+        // no users file yet: nobody, and no error
+        assert!(super::people_and_shares(None, &dir, 50).0.is_empty());
     }
 }

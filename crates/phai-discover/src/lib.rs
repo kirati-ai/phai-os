@@ -81,6 +81,20 @@ impl Responder {
         Record { name: local(&s.kind), flush: false, ttl: TTL_OTHER, data: Data::Ptr(self.instance_name(s)) }
     }
 
+    /// The goodbye for services no longer offered (RFC 6762 10.1): their PTR, SRV and TXT with a
+    /// TTL of 0 (the host's address stays).
+    pub fn goodbye(&self, gone: &[Service]) -> Vec<Record> {
+        let mut out = Vec::new();
+        for s in gone {
+            out.push(self.ptr(s));
+            out.extend(self.srv_txt(s));
+        }
+        for r in &mut out {
+            r.ttl = 0;
+        }
+        out
+    }
+
     /// Every record this machine has: for announcing (RFC 6762 8.3).
     pub fn all_records(&self, addrs: &[Ipv4Addr]) -> Vec<Record> {
         let mut out = self.a_records(addrs);
@@ -285,6 +299,17 @@ mod tests {
     use super::*;
 
     const IP: Ipv4Addr = Ipv4Addr::new(192, 168, 56, 101);
+
+    #[test]
+    fn a_service_going_says_goodbye() {
+        let me = Responder::phai_server("phai", 80, "0.1.0");
+        let smb = Service { kind: "_smb._tcp".into(), port: 445, txt: vec![] };
+        let g = me.goodbye(&[smb]);
+        assert!(!g.is_empty() && g.iter().all(|r| r.ttl == 0));
+        assert!(g.iter().any(|r| r.name == Name::new("_smb._tcp.local") && matches!(&r.data, Data::Ptr(n) if *n == Name::with_instance("Phai Server phai", &Name::new("_smb._tcp.local")))));
+        assert!(g.iter().any(|r| matches!(r.data, Data::Srv { port: 445, .. })));
+        assert!(!g.iter().any(|r| matches!(r.data, Data::A(_))), "the host stays");
+    }
 
     fn me() -> Responder {
         Responder::phai_server("phai", 80, "0.1.0")

@@ -48,7 +48,14 @@ fn multicast(s: &UdpSocket, m: &dns::Message, from: &[Ipv4Addr]) {
 /// Answers for `me` until the process ends: joins the group on every interface (again as
 /// addresses come and go), probes the host name and takes `<host>-2`, `-3`... on a conflict
 /// (RFC 6762 8.1, 9), announces twice (8.3), then answers each query (6, 6.7).
-pub fn serve(mut me: Responder) -> io::Result<()> {
+pub fn serve(me: Responder) -> io::Result<()> {
+    serve_watching(me, &|| None)
+}
+
+/// [`serve`], and every 2 s `services()` may give the services offered now (None: unchanged): a
+/// new one is announced, one gone is said goodbye to (RFC 6762 10.1), as a service is turned on
+/// or off while this runs.
+pub fn serve_watching(mut me: Responder, services: &dyn Fn() -> Option<Vec<crate::Service>>) -> io::Result<()> {
     let s = UdpSocket::bind(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, PORT))?;
     s.set_multicast_ttl_v4(255)?; // RFC 6762 11
     s.set_multicast_loop_v4(true)?; // so `phai find` on this machine hears it too
@@ -110,7 +117,17 @@ pub fn serve(mut me: Responder) -> io::Result<()> {
         if last_refresh.elapsed() > Duration::from_secs(2) {
             let before = ips(&mine);
             refresh(&s, &mut joined, &mut mine);
-            if ips(&mine) != before {
+            let mut changed = ips(&mine) != before;
+            if let Some(now) = services().filter(|n| *n != me.services) {
+                let gone: Vec<crate::Service> = me.services.iter().filter(|s| !now.contains(s)).cloned().collect();
+                if !gone.is_empty() {
+                    let bye = dns::Message { flags: dns::FLAG_RESPONSE | dns::FLAG_AUTHORITATIVE, answers: me.goodbye(&gone), ..Default::default() };
+                    multicast(&s, &bye, &ips(&mine));
+                }
+                me.services = now;
+                changed = true;
+            }
+            if changed {
                 announce(&me, &mine);
             }
             last_refresh = Instant::now();

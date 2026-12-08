@@ -1561,7 +1561,26 @@ mod desk {
                     self.server.confirm = None;
                 }
                 SrvCtl::Role(i) => {
-                    self.server.note = format!("{}: กำลังทำ จะเปิดใช้ได้ในรุ่นถัดไป", shell::SERVER_ROLES[i].0);
+                    let (role, name) = (shell::SERVER_ROLES[i].0, shell::SERVER_ROLE_NAMES[i]);
+                    match self.server.data.roles.get(i).copied().flatten() {
+                        // phaid cannot turn it on yet
+                        None => self.server.note = format!("{role}: กำลังทำ จะเปิดใช้ได้ในรุ่นถัดไป"),
+                        Some(false) => {
+                            self.server.confirm = None;
+                            self.server_job(&format!("กำลังเปิด {role}…"), "service-on", vec![("name".into(), phai_json::Value::from(name))], move |_| {
+                                format!("เปิด {role} แล้ว เครื่องในออฟฟิศเห็นเครื่องนี้ในเครือข่าย และเปิดโฟลเดอร์ด้วยชื่อและรหัสผ่านของแต่ละคน")
+                            });
+                        }
+                        // on: pressed once asks again (people may have files open), twice turns it off
+                        Some(true) if self.server.confirm.as_deref() != Some(name) => {
+                            self.server.note = format!("กด ยืนยันปิด เพื่อปิด {role} คนที่เปิดไฟล์อยู่จะหลุด");
+                            self.server.confirm = Some(name.to_string());
+                        }
+                        Some(true) => {
+                            self.server.confirm = None;
+                            self.server_job(&format!("กำลังปิด {role}…"), "service-off", vec![("name".into(), phai_json::Value::from(name))], move |_| format!("ปิด {role} แล้ว"));
+                        }
+                    }
                 }
                 SrvCtl::BackupNow => {
                     if self.backup_rx.is_none() {

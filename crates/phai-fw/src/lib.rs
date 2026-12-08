@@ -76,15 +76,44 @@ pub struct Port {
     pub proto: u8,
     pub port: u16,
     pub comment: String,
+    /// Open only to the office's own networks ([`LAN_V4`], [`LAN_V6`]), never to the internet a
+    /// server's other card may face (the shared folders, docs/smb.md ส6).
+    pub lan_only: bool,
+}
+
+/// The office's own IPv4 networks: RFC 1918's private ranges and RFC 3927's link-local.
+pub const LAN_V4: [([u8; 4], u8); 4] = [([10, 0, 0, 0], 8), ([172, 16, 0, 0], 12), ([192, 168, 0, 0], 16), ([169, 254, 0, 0], 16)];
+/// The office's own IPv6 networks: unique local fc00::/7 (RFC 4193) and link-local fe80::/10 (RFC 4291).
+pub const LAN_V6: [([u8; 2], u8); 2] = [([0xfc, 0x00], 7), ([0xfe, 0x80], 10)];
+
+/// A source address in `prefix/len` (the network header's saddr: IPv4 at byte 12, IPv6 at 8).
+fn source_in(prefix: &[u8], len: u8, offset: u32, size: usize) -> Match {
+    let mut value = vec![0u8; size];
+    let mut mask = vec![0u8; size];
+    for (i, m) in mask.iter_mut().enumerate() {
+        let bits = (len as usize).saturating_sub(i * 8).min(8);
+        *m = if bits == 0 { 0 } else { 0xffu8 << (8 - bits) };
+        value[i] = prefix.get(i).copied().unwrap_or(0) & *m;
+    }
+    Match::Payload { base: Base::Network, offset, value, mask: Some(mask) }
 }
 
 impl Port {
-    pub fn rule(&self) -> Rule {
-        rule(
-            vec![Match::L4proto(self.proto), Match::Payload { base: Base::Transport, offset: 2, value: self.port.to_be_bytes().to_vec(), mask: None }],
-            Verdict::Accept,
-            &self.comment,
-        )
+    /// The rules that open it: one, or one for each of the office's networks when `lan_only`.
+    pub fn rules(&self) -> Vec<Rule> {
+        let port = vec![Match::L4proto(self.proto), Match::Payload { base: Base::Transport, offset: 2, value: self.port.to_be_bytes().to_vec(), mask: None }];
+        if !self.lan_only {
+            return vec![rule(port, Verdict::Accept, &self.comment)];
+        }
+        let v4 = LAN_V4.iter().map(|(p, l)| (NFPROTO_IPV4, source_in(p, *l, 12, 4)));
+        let v6 = LAN_V6.iter().map(|(p, l)| (NFPROTO_IPV6, source_in(p, *l, 8, 16)));
+        v4.chain(v6)
+            .map(|(nf, from)| {
+                let mut m = vec![Match::Nfproto(nf), from];
+                m.extend(port.iter().cloned());
+                rule(m, Verdict::Accept, &self.comment)
+            })
+            .collect()
     }
 }
 
@@ -142,7 +171,7 @@ pub fn input_rules(ports: &[Port]) -> Vec<Rule> {
         Verdict::Accept,
         "Accept DHCPv6 replies from IPv6 link-local addresses",
     ));
-    r.extend(ports.iter().map(Port::rule));
+    r.extend(ports.iter().flat_map(Port::rules));
     r
 }
 

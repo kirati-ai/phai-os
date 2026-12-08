@@ -337,7 +337,17 @@ pub fn serve_mdns(port: u16) {
     loop {
         let host = std::fs::read_to_string("/etc/hostname").ok().map(|h| h.trim().to_string()).filter(|h| !h.is_empty()).unwrap_or_else(|| "phai".into());
         let me = phai_discover::Responder::phai_server(&host, port, env!("CARGO_PKG_VERSION"));
-        if let Err(e) = phai_discover::net::serve(me) {
+        // the shared folders, announced while their service is turned on (เพิ่มบริการ: the
+        // runlevel's link, docs/smb.md ส6), so Macs and Linux's file managers find them
+        let base = me.services.clone();
+        let services = move || {
+            let mut v = base.clone();
+            if crate::services::smb_on() {
+                v.push(phai_discover::Service { kind: "_smb._tcp".into(), port: 445, txt: vec![] });
+            }
+            Some(v)
+        };
+        if let Err(e) = phai_discover::net::serve_watching(me, &services) {
             eprintln!("phaid: mDNS on UDP 5353: {e}; trying again in 30 s");
         }
         std::thread::sleep(Duration::from_secs(30));

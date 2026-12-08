@@ -216,7 +216,18 @@ pub fn command_at(req: &Request, place: &Place, now: u64) -> Result<Value, Fault
             }
             let c = phai_directory::change_from_value(&v, &hash).map_err(|e| Fault::new(Code::BadArgs, e))?;
             let by = crate::text_arg(req, "by").unwrap_or("root");
-            keep(d, place, &[c], by, now)
+            let done = keep(d, place, &[c], by, now)?;
+            // the shared folders' sign-in follows: a new password, or the person gone
+            let login = v.get("login").and_then(Value::as_str).unwrap_or_default();
+            let kept = match v.get("op").and_then(Value::as_str) {
+                Some("add-person" | "set-password") => v.get("password").and_then(Value::as_str).map(|pw| smb_password(place, login, Some(pw))),
+                Some("remove-person") => Some(smb_password(place, login, None)),
+                _ => None,
+            };
+            if let Some(Err(e)) = kept {
+                eprintln!("phaid: smb-users: {e}");
+            }
+            Ok(done)
         }
         other => Err(Fault::new(Code::UnknownCommand, format!("no command {other:?}"))),
     }
@@ -249,6 +260,36 @@ fn keep(d: &mut Directory, place: &Place, changes: &[Change], by: &str, now: u64
         out.push(("system", Value::from(format!("kept, but the system's files were not updated: {e}").as_str())));
     }
     Ok(Value::object(out))
+}
+
+/// The shared folders' sign-in (phai-smb, docs/smb.md ส6): each person's NT hash (MD4 of the
+/// password in UTF-16LE, [MS-NLMP] 3.3.1) in `etc/phai/smb-users`, root only, a line each
+/// (`login:hex`); set when phaid sets a password, the line dropped when the person is removed. The
+/// hash is as good as the password to an SMB client, so the file is 0600 and never leaves the
+/// machine (backups hold /etc/phai: they are the owner's).
+pub(crate) fn smb_password(place: &Place, login: &str, password: Option<&str>) -> Result<(), String> {
+    let Some(etc) = &place.etc else { return Ok(()) };
+    if login.is_empty() || login.contains([':', '\n', '\r']) {
+        return Err(format!("{login:?}: not a login"));
+    }
+    let path = etc.join("phai").join("smb-users");
+    let old = std::fs::read_to_string(&path).unwrap_or_default();
+    let mut lines: Vec<String> = old.lines().filter(|l| !l.is_empty() && l.split(':').next() != Some(login)).map(str::to_string).collect();
+    if let Some(pw) = password {
+        let utf16: Vec<u8> = pw.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        lines.push(format!("{login}:{}", phai_crypto::hex(&phai_crypto::md::md4(&utf16))));
+    }
+    let mut text = lines.join("\n");
+    if !text.is_empty() {
+        text.push('\n');
+    }
+    if text == old {
+        return Ok(());
+    }
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    write_over(&path, &text, 0o600).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 // ---------------------------------------------------------------- sign-ins from Desktops
@@ -348,7 +389,12 @@ pub fn new_password_at(place: &Place, login: &str, old: &str, new: &str, machine
     let changes = [Change::SetPassword { login: login.into(), hash: hash(new) }, Change::SetPerson { login: login.into(), display: None, enabled: None, expires: None, must_change: Some(false) }];
     let by = format!("{login}@{machine}(link)");
     match with_directory(place, |d| keep(d, place, &changes, &by, now)) {
-        Ok(Ok(_)) => Value::object([("ok", Value::from(true))]),
+        Ok(Ok(_)) => {
+            if let Err(e) = smb_password(place, login, Some(new)) {
+                eprintln!("phaid: smb-users: {e}");
+            }
+            Value::object([("ok", Value::from(true))])
+        }
         Ok(Err(e)) => {
             eprintln!("phaid: directory: {}", e.message);
             Value::object([("ok", Value::from(false)), ("why", Value::from("server"))])
@@ -577,5 +623,45 @@ mod write_over_tests {
         super::write_over(&file, "{}", 0o600).unwrap();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "{}");
         let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+#[cfg(test)]
+mod smb_users_tests {
+    use super::*;
+
+    /// The shared folders' passwords follow the directory's: set, changed, dropped; MS-NLMP
+    /// 4.2.2.1.2's NTOWFv1("Password") is a4f49c406510bdcab6824ee7c30fd852.
+    #[test]
+    fn smb_users_follow_passwords() {
+        let etc = std::env::temp_dir().join(format!("phaid-smb-users-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&etc);
+        let place = Place { file: etc.join("d.json"), log: etc.join("d.log"), etc: Some(etc.clone()) };
+        let file = etc.join("phai").join("smb-users");
+        smb_password(&place, "somchai", Some("Password")).unwrap();
+        smb_password(&place, "mana", Some("ไผ่-2026")).unwrap();
+        let t = std::fs::read_to_string(&file).unwrap();
+        assert!(t.starts_with("somchai:a4f49c406510bdcab6824ee7c30fd852\nmana:"), "{t}");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        // a new password: one line still, the new hash
+        smb_password(&place, "somchai", Some("other")).unwrap();
+        let t = std::fs::read_to_string(&file).unwrap();
+        assert_eq!(t.matches("somchai:").count(), 1);
+        assert!(!t.contains("a4f49c40"));
+        // removed: gone, the others kept
+        smb_password(&place, "somchai", None).unwrap();
+        let t = std::fs::read_to_string(&file).unwrap();
+        assert!(!t.contains("somchai") && t.starts_with("mana:") && t.ends_with('\n'));
+        // a login that would break the file is refused
+        for bad in ["", "a:b", "a\nb"] {
+            assert!(smb_password(&place, bad, Some("x")).is_err(), "{bad:?}");
+        }
+        // no system files to keep (etc None): nothing written
+        assert_eq!(smb_password(&Place { file: etc.join("x"), log: etc.join("y"), etc: None }, "x", Some("y")), Ok(()));
+        let _ = std::fs::remove_dir_all(&etc);
     }
 }

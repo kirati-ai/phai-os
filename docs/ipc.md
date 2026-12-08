@@ -100,6 +100,8 @@ by `code`.
 | `dir-show` | none | the directory (docs/directory.md) with no password hashes: `people` (with `has_password`, `active`, `in`: groups at every depth), `groups`, `shares` with their `rules`, `admins` |
 | `dir-change` | `change`: text, required (a change as JSON: `{"op": "add-person", "login", "display", "password"}`, ops in phai-directory's `change_from_value`, `set-policy` among them; a new password shorter than the person's policy asks is refused); `by`: text, optional (who, for the log; `root`) | `{"done": "what was done"}`, `system` too when Linux's files could not be updated; a refused change is `failed` as `refused (English) \| Thai` and nothing changed |
 | `dir-access` | `login`, `share`: text, required; `path`: text, optional | `{"level": "read-write", "thai": "อ่านเขียน"}`: what that person may do there now |
+| `services` | none | เพิ่มบริการ's roles (`crates/phaid/src/services.rs`): `{"services": [{"name": "files", "service": "phai-smb", "on", "here"}]}`, `on` while its name is in the default runlevel, `here` when its service file (/etc/phai/services) is on this machine |
+| `service-on`, `service-off` | `name`: text, required, a role's name (`files`; any other name is `bad-args`, never a service named by the request) | the role's service linked into the default runlevel or unlinked, as `rc-update add\|del` does, then `phai-init reload` starts or stops it: `{"service", "on", "note"}`; `failed` when its service file is not on this machine |
 
 `update` data: `{"file", "version", "from", "files", "key", "before": <backup data of the backup
 made first>, "ms"}`; with `check`: `{"file", "version", "from", "files", "key", "ms"}`. Its `failed`

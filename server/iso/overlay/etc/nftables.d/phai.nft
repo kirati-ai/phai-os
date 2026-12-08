@@ -17,6 +17,7 @@ table inet filter {
 		udp dport 5353 accept comment "mDNS (phaid)"
 		tcp dport 7419 accept comment "phai-link: Desktops join and meet the office (phaid)"
 		udp dport 123 accept comment "NTP for the office (phai-ntp)"
-		tcp dport 445 accept comment "shared folders for Windows and Linux (phai-smb)"
+		ip saddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } tcp dport 445 accept comment "shared folders, from the office's own networks only (phai-smb)"
+		ip6 saddr { fc00::/7, fe80::/10 } tcp dport 445 accept comment "shared folders, from the office's own networks only (phai-smb)"
 	}
 }

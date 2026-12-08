@@ -6,6 +6,7 @@
 //! tcp 80   admin pages (phaid)
 //! udp 5353 mDNS (phaid)
 //! udp 123  NTP for the office (phai-ntp)
+//! lan tcp 445  shared folders (open only to the office's own networks)
 //! ```
 
 use crate::{Port, TCP, UDP};
@@ -22,14 +23,14 @@ pub const DEFAULT: &str = "\
 # the network. Everything else coming in is dropped, except replies, loopback, ping and IPv6's
 # housekeeping. After a change: rc-service phai-fw reload
 #
-# proto port  what it is
+# [lan] proto port  what it is (lan: open only to the office's own networks, never the internet)
 tcp 22   SSH
 tcp 80   admin pages (phaid)
 tcp 443  admin pages over HTTPS (phaid)
 udp 5353 mDNS (phaid)
 tcp 7419 phai-link: Desktops join and meet the office (phaid)
 udp 123  NTP for the office (phai-ntp)
-tcp 445  shared folders for Windows and Linux (phai-smb)
+lan tcp 445  shared folders for Windows and Linux (phai-smb), from the office's own networks only
 ";
 
 pub fn parse(text: &str) -> Result<Vec<Port>, String> {
@@ -39,8 +40,13 @@ pub fn parse(text: &str) -> Result<Vec<Port>, String> {
         if line.is_empty() {
             continue;
         }
-        let mut w = line.splitn(3, char::is_whitespace);
         let bad = || format!("line {}: {line}", n + 1);
+        // `lan` first: the office's own networks only
+        let (lan_only, line) = match line.strip_prefix("lan") {
+            Some(rest) if rest.starts_with(char::is_whitespace) => (true, rest.trim_start()),
+            _ => (false, line),
+        };
+        let mut w = line.splitn(3, char::is_whitespace);
         let proto = match w.next() {
             Some("tcp") => TCP,
             Some("udp") => UDP,
@@ -49,7 +55,7 @@ pub fn parse(text: &str) -> Result<Vec<Port>, String> {
         let port: u16 = w.next().and_then(|p| p.parse().ok()).filter(|p| *p > 0).ok_or_else(bad)?;
         let comment = w.next().unwrap_or("").trim().to_string();
         let comment = if comment.is_empty() { format!("{} {port}", if proto == TCP { "tcp" } else { "udp" }) } else { comment };
-        out.push(Port { proto, port, comment });
+        out.push(Port { proto, port, comment, lan_only });
     }
     Ok(out)
 }

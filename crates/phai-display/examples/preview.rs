@@ -152,6 +152,8 @@ fn main() {
                 pin: Some(("482915".into(), 540, 1)),
                 machines: ["acc-01", "acc-02", "boss", "desk-1", "front", "sales-1", "sales-2"].iter().enumerate().map(|(i, n)| (n.to_string(), 1_796_000_000 + i as u64 * 86_400)).collect(),
             }),
+            // แชร์ไฟล์ on (phaid can turn it on and off); the others not yet
+            roles: vec![Some(true), None, None, None],
         },
         office_from: 0,
         confirm: Some("boss".into()),

@@ -21,6 +21,25 @@ pub struct ServerData {
     pub version: String,
     /// ออฟฟิศ: None when phai-link does not run here.
     pub office: Option<Office>,
+    /// เพิ่มบริการ: each of shell::SERVER_ROLES on or off as phaid's `services` says; None for a
+    /// role phaid cannot turn on yet (or when it did not answer).
+    pub roles: Vec<Option<bool>>,
+}
+
+/// เพิ่มบริการ's roles from phaid's answer to `services`, in shell::SERVER_ROLE_NAMES' order: a
+/// role is offered only when phaid knows it and its service is on this machine.
+pub fn roles(services: &phai_json::Value, names: &[&str]) -> Vec<Option<bool>> {
+    let list = services.get("services").and_then(|v| v.as_array()).unwrap_or(&[]);
+    names
+        .iter()
+        .map(|n| {
+            let s = list.iter().find(|s| s.get("name").and_then(|x| x.as_str()) == Some(*n))?;
+            if s.get("here").and_then(|x| x.as_bool()) != Some(true) {
+                return None;
+            }
+            s.get("on").and_then(|x| x.as_bool())
+        })
+        .collect()
 }
 
 /// What ออฟฟิศ shows: the office's name, the PIN open now (its digits, seconds left, wrong
@@ -45,7 +64,7 @@ pub fn office(pin: &phai_json::Value, machines: &phai_json::Value) -> Office {
 }
 
 /// The services a Phai Server runs, by their OpenRC names, with the names people read.
-pub const SERVICES: [(&str, &str); 7] = [("phaid", "ไผ่ (phaid)"), ("sshd", "เข้าจากที่อื่น (SSH)"), ("phai-ntp", "นาฬิกา (phai-ntp)"), ("chronyd", "นาฬิกา (chrony)"), ("crond", "งานตามเวลา (cron)"), ("syslog", "บันทึกระบบ (syslog)"), ("networking", "เครือข่าย")];
+pub const SERVICES: [(&str, &str); 8] = [("phaid", "ไผ่ (phaid)"), ("sshd", "เข้าจากที่อื่น (SSH)"), ("phai-ntp", "นาฬิกา (phai-ntp)"), ("chronyd", "นาฬิกา (chrony)"), ("crond", "งานตามเวลา (cron)"), ("syslog", "บันทึกระบบ (syslog)"), ("networking", "เครือข่าย"), ("phai-smb", "แชร์ไฟล์ (phai-smb)")];
 
 /// How the network is set (ifupdown's /etc/network/interfaces): each interface and "อัตโนมัติ
 /// (DHCP)" or "กำหนดเอง" with its address.
@@ -164,6 +183,10 @@ pub fn gather() -> ServerData {
     if let (Ok(p), Ok(m)) = (look, machines) {
         d.office = Some(office(&p, &m));
     }
+    d.roles = match phai_ipc::call("services") {
+        Ok(v) => roles(&v, &crate::shell::SERVER_ROLE_NAMES),
+        Err(_) => vec![None; crate::shell::SERVER_ROLE_NAMES.len()],
+    };
     d
 }
 
@@ -307,6 +330,16 @@ pub fn rate(b: f64) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_roles_from_phaids_services() {
+        let v = phai_json::parse(r#"{"services":[{"name":"files","service":"phai-smb","on":true,"here":true},{"name":"print","service":"x","on":false,"here":false}]}"#).unwrap();
+        assert_eq!(roles(&v, &["files", "print", "web"]), vec![Some(true), None, None]);
+        let off = phai_json::parse(r#"{"services":[{"name":"files","service":"phai-smb","on":false,"here":true}]}"#).unwrap();
+        assert_eq!(roles(&off, &["files"]), vec![Some(false)]);
+        // an older phaid, or a strange answer: nothing offered
+        assert_eq!(roles(&phai_json::parse("{}").unwrap(), &["files"]), vec![None]);
+    }
     use super::*;
 
     #[test]

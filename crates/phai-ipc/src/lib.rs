@@ -18,7 +18,7 @@ pub const VERSION: u64 = 1;
 /// The largest body a frame may carry (docs/ipc.md section 2).
 pub const MAX_FRAME: usize = 1 << 20;
 /// The commands of version 1 (docs/ipc.md section 5); anything else is `unknown-command`.
-pub const COMMANDS: [&str; 18] = ["ping", "version", "status", "backup", "restore", "update", "office-pin", "office-machines", "office-remove", "office-join", "office-leave", "office-find", "office-sign-in", "office-sign-out", "office-password", "dir-show", "dir-change", "dir-access"];
+pub const COMMANDS: [&str; 21] = ["ping", "version", "status", "backup", "restore", "update", "office-pin", "office-machines", "office-remove", "office-join", "office-leave", "office-find", "office-sign-in", "office-sign-out", "office-password", "dir-show", "dir-change", "dir-access", "services", "service-on", "service-off"];
 
 /// The type of an argument (docs/ipc.md section 5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,6 +41,7 @@ pub fn command_args(cmd: &str) -> &'static [(&'static str, Arg)] {
         "office-password" => &[("login", Arg::Text), ("old", Arg::Text), ("new", Arg::Text)],
         "dir-change" => &[("change", Arg::Text), ("by", Arg::Text)],
         "dir-access" => &[("login", Arg::Text), ("share", Arg::Text), ("path", Arg::Text)],
+        "service-on" | "service-off" => &[("name", Arg::Text)],
         _ => &[],
     }
 }
@@ -56,6 +57,7 @@ pub fn required_args(cmd: &str) -> &'static [&'static str] {
         "office-password" => &["login", "old", "new"],
         "dir-change" => &["change"],
         "dir-access" => &["login", "share"],
+        "service-on" | "service-off" => &["name"],
         _ => &[],
     }
 }

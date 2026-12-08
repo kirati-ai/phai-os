@@ -17,7 +17,8 @@ fn phais_ports_come_after_the_base() {
     let ports = conf::default_ports();
     assert_eq!(ports.iter().map(|p| (p.proto, p.port)).collect::<Vec<_>>(), vec![(TCP, 22), (TCP, 80), (TCP, 443), (UDP, 5353), (TCP, 7419), (UDP, 123), (TCP, 445)]);
     let r = input_rules(&ports);
-    assert_eq!(r.len(), 31);
+    assert_eq!(r.len(), 36, "24 of the base, 6 ports, 445 six times (the office's networks only)");
+    assert!(r[30..].iter().all(|r| r.matches[0] != Match::L4proto(TCP)), "445 never without its source");
     assert_eq!(r[24].matches[1], Match::Payload { base: Base::Transport, offset: 2, value: vec![0, 22], mask: None });
 }
 
@@ -44,8 +45,8 @@ fn attrs(b: &[u8]) -> Vec<(u16, &[u8])> {
 
 #[test]
 fn a_port_rule_is_meta_cmp_payload_cmp_immediate() {
-    let p = Port { proto: TCP, port: 22, comment: "SSH".into() };
-    let (batch, seqs) = nft::apply(&Ruleset { table: "phai".into(), input: vec![p.rule()] }, 100);
+    let p = Port { proto: TCP, port: 22, comment: "SSH".into(), lan_only: false };
+    let (batch, seqs) = nft::apply(&Ruleset { table: "phai".into(), input: p.rules() }, 100);
     // BEGIN, newtable, deltable, newtable, 3 chains, 1 rule, END.
     assert_eq!(seqs, (101..=107).collect::<Vec<_>>());
     // Walk the messages; the 8th is the rule.
@@ -135,4 +136,37 @@ fn every_message_is_four_byte_aligned() {
 fn the_cds_file_says_what_the_default_says() {
     let file = include_str!("../../../server/iso/overlay/etc/phai/firewall.conf");
     assert_eq!(conf::parse(file).unwrap(), conf::default_ports());
+}
+
+#[test]
+fn the_shared_folders_open_only_to_the_offices_own_networks() {
+    let ports = crate::conf::parse("lan tcp 445  shared folders
+tcp 22 SSH
+lanes tcp 1 x
+");
+    assert!(ports.is_err(), "lanes is no protocol");
+    let ports = crate::conf::parse("lan tcp 445  shared folders
+tcp 22 lan party
+").unwrap();
+    assert!(ports[0].lan_only && !ports[1].lan_only);
+    assert_eq!(ports[1].comment, "lan party", "lan after the port is the comment's");
+    let rules = ports[0].rules();
+    assert_eq!(rules.len(), 6, "four IPv4 networks and two IPv6");
+    let d = Ruleset { table: "phai".into(), input: rules }.describe();
+    for want in [
+        "meta nfproto ipv4 @nh,96,32 & ff000000 == 0a000000 meta l4proto tcp @th,16,16 == 01bd accept",
+        "meta nfproto ipv4 @nh,96,32 & fff00000 == ac100000",
+        "meta nfproto ipv4 @nh,96,32 & ffff0000 == c0a80000",
+        "meta nfproto ipv4 @nh,96,32 & ffff0000 == a9fe0000",
+        "meta nfproto ipv6 @nh,64,128 & fe000000000000000000000000000000 == fc000000000000000000000000000000",
+        "meta nfproto ipv6 @nh,64,128 & ffc00000000000000000000000000000 == fe800000000000000000000000000000",
+    ] {
+        assert!(d.contains(want), "{want}
+{d}");
+    }
+    // a public address matches none: 8.8.8.8 against each IPv4 network
+    for (p, l) in crate::LAN_V4 {
+        let m = if l == 0 { 0 } else { u32::MAX << (32 - l) };
+        assert_ne!(u32::from_be_bytes([8, 8, 8, 8]) & m, u32::from_be_bytes(p) & m);
+    }
 }
