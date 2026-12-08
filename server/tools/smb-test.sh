@@ -31,8 +31,15 @@ S sh -s << 'SERVER'
 set -u
 for f in phaid phai phai-smb; do chmod 755 /root/$f; mv /root/$f /usr/local/bin/$f; done
 grep -q VARIANT_ID=server /etc/phai-release || echo VARIANT_ID=server >> /etc/phai-release
-kill $(pidof phaid) $(pidof phai-smb) 2> /dev/null; sleep 1
-setsid /usr/local/bin/phaid --http none > /var/log/phaid.log 2>&1 < /dev/null &
+kill $(pidof phai-smb) 2> /dev/null
+# Phai Server's own phaid runs under OpenRC (supervise-daemon would start its own again); the
+# test CD of the Desktop has none
+if [ -x /etc/init.d/phaid ] && rc-service phaid status > /dev/null 2>&1; then
+	rc-service phaid restart > /dev/null 2>&1
+else
+	kill $(pidof phaid) 2> /dev/null; sleep 1
+	setsid /usr/local/bin/phaid --http none > /var/log/phaid.log 2>&1 < /dev/null &
+fi
 sleep 2
 umask 077
 [ -s /root/smb-pw ] || head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n' > /root/smb-pw
