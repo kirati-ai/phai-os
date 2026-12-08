@@ -788,6 +788,8 @@ pub struct Faces {
     runs: HashMap<(String, bool, bool), Option<RunFont>>,
     /// Runs already shaped: (family, bold, italic, text, size).
     run_layouts: HashMap<(String, bool, bool, String, u32), (Vec<Placed>, f32)>,
+    /// [`phai_font::private::generation`] when the runs' faces were last looked for.
+    private_generation: u64,
 }
 
 /// The face a document's run is drawn in: the file found for its family, bold and italic, and
@@ -841,6 +843,14 @@ impl Faces {
     /// The face of family `name` nearest to `bold` and `italic` read (once): true when the family
     /// is installed. Bounded as [`Faces::load`] is.
     fn load_run(&mut self, name: &str, bold: bool, italic: bool) -> bool {
+        // a font given since (a document's own, a program's: phai_font::private): the families not
+        // found before, and lines shaped in their stand-ins, looked for again
+        let generation = phai_font::private::generation();
+        if generation != self.private_generation {
+            self.private_generation = generation;
+            self.runs.retain(|_, f| f.is_some());
+            self.run_layouts.clear();
+        }
         let key = (name.trim().to_lowercase(), bold, italic);
         if let Some(f) = self.runs.get(&key) {
             return f.is_some();
@@ -853,9 +863,16 @@ impl Faces {
             self.bytes = 0;
         }
         let list = self.face_list.get_or_insert_with(phai_font::system::installed_faces);
+        // installed first (as Word does), else a font the program or the document gave
         let found = phai_font::system::find_face(list, name, bold, italic)
             .filter(|f| std::fs::metadata(&f.path).is_ok_and(|m| m.len() <= Faces::MAX_FILE))
-            .and_then(|f| std::fs::read(&f.path).ok().and_then(|d| Font::parse_index(d, f.index).ok()).map(|font| (font, f.weight, f.italic)));
+            .and_then(|f| std::fs::read(&f.path).ok().and_then(|d| Font::parse_index(d, f.index).ok()).map(|font| (font, f.weight, f.italic)))
+            .or_else(|| {
+                let private = phai_font::private::faces();
+                let f = phai_font::system::find_face(&private, name, bold, italic)?;
+                let data = phai_font::private::data(&f.path)?;
+                Font::parse(data.to_vec()).ok().map(|font| (font, f.weight, f.italic))
+            });
         let run = found.map(|(font, weight, slanted)| RunFont { font, cache: Cache::default(), fake_bold: bold && weight < 600, fake_italic: italic && !slanted });
         self.bytes += run.as_ref().map_or(0, |r| r.font.data().len());
         let ok = run.is_some();
@@ -1799,8 +1816,10 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
         switcher(c, look, cards, chosen);
     }
     // the right-click menu, over everything
+    // the desktop form's menu (desktop.phf), in desktop.css's look
     if let Some((rows, at)) = s.ctx {
-        draw_ctx(c, look, rows, at, s.pointer);
+        let springs = SWELL.with(|m| phai_surface::Springs { all: m.borrow().iter().map(|(k, v)| (k.clone(), phai_surface::Spring { pos: *v, vel: 0.0, target: *v })).collect() });
+        phai_surface::draw_over(&mut Surface { c, look }, &crate::desktop_ui::FORM, to_surface(crate::desktop::area(w, h)), &crate::desktop::live(rows, at), Some(&springs));
     }
     draw_cursor(c, s.cursor, s.pointer.0, s.pointer.1);
 }
@@ -3272,39 +3291,6 @@ pub fn pointer(c: &mut Canvas, x: i32, y: i32) {
     paint(c, &inner, x + 1, y + 2, (240, 255, 247), 1.0);
 }
 
-/// The right-click menu's box and rows (the owner, 2026-12-05: "คลิกขวา ก็แสดง dialog"), opened
-/// at `at`: narrow and plain ("ทำอะไรให้เล็กๆ ดูมินิมอล"), kept on the screen.
-pub fn ctx_layout(at: (i32, i32), rows: usize, w: i32, h: i32) -> (Rect, Vec<Rect>) {
-    let (rw, rh, pad) = (tx(200), tx(28), 5);
-    let bh = rows as i32 * rh + 2 * pad;
-    let x = at.0.min(w - rw - 4).max(4);
-    let y = if at.1 + bh > h - 4 { (at.1 - bh).max(menubar_h()) } else { at.1 };
-    let r = Rect::new(x, y, rw, bh);
-    (r, (0..rows as i32).map(|k| Rect::new(x + pad, y + pad + k * rh, rw - 2 * pad, rh)).collect())
-}
-
-fn draw_ctx(c: &mut Canvas, look: &mut Look, rows: &[(String, &'static str, bool)], at: (i32, i32), pointer: (i32, i32)) {
-    // Look 2, as the Phai menu: square, the bar's frost, its edges the bar's line, a see-through
-    // bar under the pointer edge to edge
-    let (r, places) = ctx_layout(at, rows.len(), c.logical().w, c.logical().h);
-    c.shadow(r, 0.0, 22.0, 10, 0.55);
-    c.frost(r, &look.frosted, 0.55);
-    for e in [Rect::new(r.x, r.y, r.w, 1), Rect::new(r.x, r.bottom() - 1, r.w, 1), Rect::new(r.x, r.y, 1, r.h), Rect::new(r.right() - 1, r.y, 1, r.h)] {
-        c.fill(e, EDGE);
-    }
-    for ((words, ic, on), p) in rows.iter().zip(places) {
-        if *on && p.contains(pointer.0, pointer.1) {
-            c.fill(Rect::new(r.x + 1, p.y, r.w - 2, p.h), rgba(52, 211, 153, 80));
-        }
-        let col = if *on { TEXT } else { DIM };
-        if !ic.is_empty() {
-            icon(c, look, &format!("{ic}-16"), p.x + 8, p.y + (p.h - 16) / 2, if *on { EMERALD } else { DIM });
-        }
-        let t = fit(look, words, 12.0, false, (p.w - 40) as f32);
-        text(c, look, &t, 12.0, p.x + 32, p.y + p.h * 2 / 3, col, false);
-    }
-}
-
 /// The pointer at (x, y): `cur` (its hotspot there) over a soft shadow, or the drawn arrow.
 pub fn draw_cursor(c: &mut Canvas, cur: Option<&crate::cursor::Cursor>, x: i32, y: i32) {
     let Some(cur) = cur else {
@@ -4342,6 +4328,33 @@ mod tests {
         // Thai the face has: its own bold face, not made up and not from the fallback
         let th = "ราคาบาท";
         assert!(look.width_run(Some("Noto Sans Thai"), th, 20.0, true, false) > look.width_run(Some("Noto Sans Thai"), th, 20.0, false, false));
+    }
+
+    /// A family not installed, given later as a private font (a document's own, carried in its file;
+    /// phai_font::private): runs asked before are drawn in a stand-in, and in the family once it is
+    /// given (phai-office's session, 2026-12-08).
+    #[test]
+    fn a_font_given_later_is_drawn_in_place_of_its_stand_in() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts/google-thai/kanit");
+        let Ok(bold) = std::fs::read(dir.join("Kanit-Bold.ttf")) else { return eprintln!("skipped: no Kanit here") };
+        let mut look = crate::look(400, 60);
+        look.faces = Faces::with_faces(Vec::new());
+        let name = "Phai Display Test Kanit";
+        let s = "Kanit ภาษาไทย";
+        let before = look.width_run(Some(name), s, 20.0, true, false);
+        assert!(!look.faces.load_run(name, true, false), "not installed, not given");
+        phai_font::private::add(name, bold.clone()).unwrap();
+        assert!(look.faces.load_run(name, true, false), "found once given");
+        let after = look.width_run(Some(name), s, 20.0, true, false);
+        let own = phai_font::Font::parse(bold).unwrap();
+        // the same as Kanit Bold installed would give
+        let mut installed = crate::look(400, 60);
+        installed.faces = Faces::with_faces(vec![phai_font::system::FaceName { family: name.into(), legacy: None, path: dir.join("Kanit-Bold.ttf"), index: 0, weight: 700, italic: false }]);
+        let want = installed.width_run(Some(name), s, 20.0, true, false);
+        assert!((after - want).abs() < 0.01, "drawn in its own face now: {after}, Kanit Bold {want} (the stand-in {before})");
+        // its own bold face, nothing made up
+        let run = look.faces.runs.get(&(name.to_lowercase(), true, false)).unwrap().as_ref().unwrap();
+        assert!(!run.fake_bold && run.font.weight() == own.weight());
     }
 
     #[test]

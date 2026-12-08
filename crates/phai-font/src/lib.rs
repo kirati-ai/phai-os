@@ -11,6 +11,7 @@
 pub mod ot;
 pub mod raster;
 pub mod shape;
+pub mod private;
 pub mod system;
 
 use std::collections::HashMap;

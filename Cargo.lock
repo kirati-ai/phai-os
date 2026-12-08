@@ -832,6 +832,7 @@ dependencies = [
 name = "phai-ntp"
 version = "0.1.0"
 dependencies = [
+ "phai-crypto",
  "phai-discover",
 ]
 
