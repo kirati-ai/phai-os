@@ -8,6 +8,8 @@ pub mod canvas;
 pub mod control_panel;
 pub mod control_panel_ui;
 pub mod cursor;
+pub mod dock;
+pub mod dock_ui;
 pub mod drives;
 pub mod programs;
 pub mod programs_ui;

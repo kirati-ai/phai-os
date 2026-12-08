@@ -3778,14 +3778,24 @@ mod desk {
 
         /// The dock tile a window would fly into: its program's tile, or its own among the others.
         fn dock_tile(&self, i: usize) -> Option<Rect> {
+            let owners: Vec<shell::Owner> = self.listed().iter().map(|&j| self.owner_of(j)).collect();
+            let tile = match self.owner_of(i) {
+                shell::Owner::App(a) if shell::pinned().contains(&a) => shell::pinned().iter().position(|&p| p == a).map(phai_display::dock::Tile::App),
+                o => shell::extras(&owners).iter().position(|x| *x == o).map(phai_display::dock::Tile::Win),
+            }?;
+            phai_display::dock::place(&self.dock(), self.w(), self.h(), tile)
+        }
+
+        /// The dock's state (dock.phf): the pinned programs, then the others with windows open.
+        fn dock(&self) -> phai_surface::Live {
             let listed = self.listed();
-            let owners: Vec<shell::Owner> = listed.iter().map(|&j| self.owner_of(j)).collect();
-            let extras = shell::extras(&owners);
-            let d = shell::dock(self.w(), self.h(), shell::dock_apps(), extras.len());
-            match self.owner_of(i) {
-                shell::Owner::App(a) if shell::pinned().contains(&a) => shell::pinned().iter().position(|&p| p == a).and_then(|k| d.apps.get(k).copied()),
-                o => extras.iter().position(|x| *x == o).and_then(|k| d.wins.get(k).copied()),
-            }
+            let titles: Vec<String> = listed.iter().map(|&i| self.title_of(i)).collect();
+            let tasks: Vec<shell::Task> = listed
+                .iter()
+                .zip(&titles)
+                .map(|(&i, t)| shell::Task { title: t, active: self.focus == Some((self.wins[i].client, self.wins[i].toplevel)), owner: self.owner_of(i), minimized: self.wins[i].minimized })
+                .collect();
+            phai_display::dock::live(&tasks)
         }
 
         /// The water drops: what is under the pointer swells, the rest springs back; while any
@@ -3805,8 +3815,11 @@ mod desk {
                         let area = shell::to_surface(phai_display::topbar::area(self.w()));
                         phai_display::topbar_ui::FORM.hover_keys(area, &self.bar(), self.ptr.0 as i32, self.ptr.1 as i32)
                     }
-                    Hit::DockApp(i) => vec![format!("dock{i}")],
-                    Hit::DockWin(k) => vec![format!("dockw{k}")],
+                    // the dock's tiles swell as the form swells them
+                    Hit::DockApp(_) | Hit::DockWin(_) => {
+                        let area = shell::to_surface(phai_display::dock::area(self.w(), self.h()));
+                        phai_display::dock_ui::FORM.hover_keys(area, &self.dock(), self.ptr.0 as i32, self.ptr.1 as i32)
+                    }
                     Hit::DeskIcon(i) => vec![format!("desk{i}")],
                     Hit::Win(i, Part::Close) => vec![format!("light{}.0", self.shown().iter().position(|&s| s == i).unwrap_or(i))],
                     Hit::Win(i, Part::Maximize) => vec![format!("light{}.1", self.shown().iter().position(|&s| s == i).unwrap_or(i))],
@@ -4339,20 +4352,12 @@ mod desk {
             if let Some(h) = self.bar_hit(x, y) {
                 return h;
             }
-            let owners: Vec<shell::Owner> = self.listed().into_iter().map(|i| self.owner_of(i)).collect();
-            let d = shell::dock(self.w(), self.h(), shell::dock_apps(), shell::extras(&owners).len());
-            if d.dock.contains(x, y) {
-                for (k, r) in d.apps.iter().enumerate() {
-                    if r.contains(x, y) {
-                        return Hit::DockApp(k);
-                    }
-                }
-                for (k, r) in d.wins.iter().enumerate() {
-                    if r.contains(x, y) {
-                        return Hit::DockWin(k);
-                    }
-                }
-                return Hit::Dock;
+            let dock = self.dock();
+            match phai_display::dock::hit(&dock, self.w(), self.h(), x, y) {
+                Some(phai_display::dock::Tile::App(k)) => return Hit::DockApp(k),
+                Some(phai_display::dock::Tile::Win(k)) => return Hit::DockWin(k),
+                None if phai_display::dock::bar(&dock, self.w(), self.h()).contains(x, y) => return Hit::Dock,
+                None => {}
             }
             for &i in self.shown().iter().rev() {
                 if let Some((r, _)) = self.content(&self.wins[i]) {
@@ -4420,11 +4425,9 @@ mod desk {
 
         /// The dock's tile k clicked: its program comes forward, or opens.
         fn dock_open(&mut self, k: usize) {
-            let owners: Vec<shell::Owner> = self.listed().into_iter().map(|j| self.owner_of(j)).collect();
-            let d = shell::dock(self.w(), self.h(), shell::dock_apps(), shell::extras(&owners).len());
             // tile k is the k-th pinned program
             if let Some(&i) = shell::pinned().get(k) {
-                self.launched_from = d.apps.get(k).map(|r| (*r, Instant::now()));
+                self.launched_from = phai_display::dock::place(&self.dock(), self.w(), self.h(), phai_display::dock::Tile::App(k)).map(|r| (r, Instant::now()));
                 if !self.activate(&shell::Owner::App(i)) {
                     self.launch(shell::apps()[i].cmd);
                 }
@@ -4480,9 +4483,7 @@ mod desk {
             if let Some((k, from, moving)) = self.dock_held {
                 let moving = moving || (k > 0 && ((x - from.0).abs() > 6 || (y - from.1).abs() > 6));
                 if moving {
-                    let owners: Vec<shell::Owner> = self.listed().into_iter().map(|j| self.owner_of(j)).collect();
-                    let d = shell::dock(self.w(), self.h(), shell::dock_apps(), shell::extras(&owners).len());
-                    let to = shell::dock_slot(&d, x).unwrap_or(k);
+                    let to = phai_display::dock::slot(&self.dock(), self.w(), self.h(), x).unwrap_or(k);
                     if to != k {
                         let cmds: Vec<String> = shell::pinned().iter().map(|&i| shell::apps()[i].cmd.to_string()).collect();
                         shell::set_pins(Some(shell::pins_moved(&cmds, k, to)));

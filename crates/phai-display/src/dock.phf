@@ -1,0 +1,20 @@
+# Dock ของ Phai Desktop: a form for Phai OS, designed in Phai Studio (the owner, 2026-12-08:
+# "ทุกอย่าง ต้องออกจาก phai studio ทั้งหมด"). One panel of class `dock ghost`: the pinned programs
+# (ไผ่ first), a thin line, then the other programs with windows open, each icon standing on the
+# wallpaper with no glass behind it (the owner, 2026-12-07: "ไม่ต้องมี card อะไรเลยตรงนี้"), the one
+# under the pointer swelling as a Mac's. phai-surface lays it out and draws it; dock.rs says what is
+# on it; Studio writes dock_ui.rs.
+format = 1
+
+[form]
+name = "Dock"
+title = "Dock"
+size = [1240, 58]
+platform = "phai"
+
+[[control]]
+kind = "panel"
+id = "dock"
+class = "dock ghost"
+bounds = [0, 0, 1240, 58]
+anchor = "left top right bottom"

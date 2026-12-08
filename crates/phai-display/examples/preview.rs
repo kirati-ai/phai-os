@@ -107,7 +107,7 @@ fn main() {
     let mut scene = scene;
     // `hover`: the dock's fourth icon under the pointer, as a spring that has settled
     let mut sp = phai_display::spring::Springs::default();
-    sp.set("dock3", 1.0);
+    sp.set("Dock.dock#dock3", 1.0);
     if a.iter().any(|v| v == "hover") {
         scene.springs = Some(&sp);
         scene.live = false;
@@ -123,9 +123,10 @@ fn main() {
     let pin_rows: Vec<(String, &'static str, bool)> = vec![("เปิด".into(), "forward", true), ("เอาออกจาก dock".into(), "pin", true), ("เปลี่ยนชื่อ…".into(), "edit", true), ("ถอนโปรแกรม (มากับเครื่อง)".into(), "delete", false), ("ติดตั้งโปรแกรม…".into(), "install", true)];
     let unpinned_rows: Vec<(String, &'static str, bool)> = vec![("สลับไปหน้าต่างนี้".into(), "window", true), ("ปักไว้ที่ dock".into(), "pin", true), ("ย่อ".into(), "back", true), ("ขยายเต็มจอ".into(), "add", true), ("ปิด".into(), "close", true)];
     if a.iter().any(|v| v == "pinmenu" || v == "pinmenu2") {
-        let owners: Vec<_> = scene.tasks.iter().map(|t| t.owner.clone()).collect();
-        let d = phai_display::shell::dock(lw, lh, phai_display::shell::dock_apps(), phai_display::shell::extras(&owners).len());
-        let (rows, r) = if a.iter().any(|v| v == "pinmenu2") { (&unpinned_rows, d.wins[0]) } else { (&pin_rows, d.apps[1]) };
+        use phai_display::dock::Tile;
+        let live = phai_display::dock::live(&scene.tasks);
+        let (rows, tile) = if a.iter().any(|v| v == "pinmenu2") { (&unpinned_rows, Tile::Win(0)) } else { (&pin_rows, Tile::App(1)) };
+        let r = phai_display::dock::place(&live, lw, lh, tile).expect("the tile");
         scene.ctx = Some((&rows[..], (r.x + r.w / 2, r.y + 6)));
         scene.springs = None;
         scene.pointer = (r.x + r.w / 2, r.y + 6);

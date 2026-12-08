@@ -51,7 +51,6 @@ pub fn title_h() -> i32 {
 pub const FRAME_R: f32 = 10.0;
 pub const DOCK_H: i32 = 58;
 pub const DOCK_GAP: i32 = 8;
-const TILE: i32 = 44;
 /// The room the dock keeps at the bottom.
 pub const BOTTOM: i32 = DOCK_H + 2 * DOCK_GAP;
 
@@ -291,12 +290,6 @@ pub fn pins_moved(cmds: &[String], from: usize, to: usize) -> Vec<String> {
     v
 }
 
-/// Which pinned tile's place `x` is nearest, for a tile dragged along the dock (1 at least: ไผ่'s
-/// place is its own); None with no tile but ไผ่.
-pub fn dock_slot(d: &Dock, x: i32) -> Option<usize> {
-    (1..d.apps.len()).min_by_key(|&k| (d.apps[k].x + d.apps[k].w / 2 - x).abs())
-}
-
 /// The pinned list with `cmd` pinned (at the end) or unpinned; ไผ่ is never unpinned.
 pub fn pins_with(cmd: &str, pin: bool) -> Vec<String> {
     let mut v: Vec<String> = pinned().iter().map(|&i| apps()[i].cmd.to_string()).collect();
@@ -521,31 +514,6 @@ pub fn part(content: Rect, x: i32, y: i32) -> Option<Part> {
     } else {
         Some(Part::Content)
     }
-}
-
-/// The dock's places: the programs, then the open windows.
-pub struct Dock {
-    pub dock: Rect,
-    pub apps: Vec<Rect>,
-    pub wins: Vec<Rect>,
-}
-
-pub fn dock(w: i32, h: i32, apps: usize, wins: usize) -> Dock {
-    let gap = 6;
-    // never wider than the screen: what does not fit is in the menu (and its windows still open)
-    let fit = ((w - 40 - 16 - 14 + gap) / (TILE + gap)).max(1) as usize;
-    // more pinned than fit (a narrow screen): the first that fit, the rest in the program panel
-    let apps = apps.min(fit);
-    let wins = wins.min(fit - apps);
-    let sep = if wins > 0 { 14 } else { 0 };
-    let n = (apps + wins) as i32;
-    let total = 16 + n * TILE + (n - 1).max(0) * gap + sep;
-    let dock = Rect::new((w - total) / 2, h - DOCK_GAP - DOCK_H, total, DOCK_H);
-    let y = dock.y + (DOCK_H - TILE) / 2;
-    let apps_r = (0..apps as i32).map(|i| Rect::new(dock.x + 8 + i * (TILE + gap), y, TILE, TILE)).collect();
-    let after = dock.x + 8 + apps as i32 * (TILE + gap) + sep;
-    let wins_r = (0..wins as i32).map(|i| Rect::new(after + i * (TILE + gap), y, TILE, TILE)).collect();
-    Dock { dock, apps: apps_r, wins: wins_r }
 }
 
 /// The categories of ทั้งหมด.
@@ -1823,102 +1791,11 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
     if let Some(f) = s.notice.filter(|f| !f.is_empty()) {
         draw_notice(c, look, w, f);
     }
-    // the dock
-    // the dock: not while installing (the owner, 2026-12-03: "ตอนติดตั้ง ไม่ควรจะมี icon อะไรพวกนี้")
+    // the dock: the form dock.phf, drawn by phai-surface; not while installing (the owner,
+    // 2026-12-03: "ตอนติดตั้ง ไม่ควรจะมี icon อะไรพวกนี้")
     if !s.live {
-        let owners: Vec<Owner> = s.tasks.iter().map(|t| t.owner.clone()).collect();
-        let more = extras(&owners);
-        let d = dock(w, h, dock_apps(), more.len());
-        // a dot under a program with windows open, bright when one of them is in front
-        let dot = |c: &mut Canvas, r: Rect, owner: &Owner| {
-            let (mut any, mut front) = (false, false);
-            for t in s.tasks.iter().filter(|t| t.owner == *owner) {
-                any = true;
-                front |= t.active;
-            }
-            if any {
-                let colour = if front { rgba(52, 211, 153, 255) } else { rgba(150, 205, 175, 200) };
-                // no glass under it: a dark ring keeps it seen on any wallpaper
-                c.round(Rect::new(r.x + r.w / 2 - 3, d.dock.bottom() - 7, 6, 6), 3.0, |_, _, _| rgba(0, 0, 0, 110));
-                c.round(Rect::new(r.x + r.w / 2 - 2, d.dock.bottom() - 6, 4, 4), 2.0, |_, _, _| colour);
-            }
-            front
-        };
-        let swell = |key: String| s.springs.map(|sp| sp.get(&key)).unwrap_or(0.0);
-        // balanced as a Mac's dock (the owner: "icon ตรง task bar มันใหญ่ไปมาก ขอสมดุลหน่อย"): the
-        // icon under the pointer 1.5 times, its neighbours 1.3 and 1.1, and the row parts to make
-        // room for them
-        let n = d.apps.len();
-        let ks: Vec<f32> = (0..n)
-            .map(|i| {
-                let at = |j: isize| if j >= 0 && (j as usize) < n { swell(format!("dock{j}")) } else { 0.0 };
-                let i = i as isize;
-                at(i) + 0.57 * (at(i - 1) + at(i + 1)) + 0.21 * (at(i - 2) + at(i + 2))
-            })
-            .collect();
-        let sizes: Vec<i32> = ks.iter().map(|k| (34.0 * (1.0 + 0.5 * k)).round() as i32).collect();
-        let extra: Vec<i32> = sizes.iter().map(|px| px - 34).collect();
-        // no glass behind the icons (the owner, 2026-12-07: "ไม่ต้องมี card อะไรเลยตรงนี้"): each
-        // icon stands on the wallpaper as it is (a shadow the shape of a square showed under a
-        // round or open icon)
-        let mut label: Option<(String, Rect)> = None;
-        // the water drop: the tile under the pointer swells and lifts, springing
-        let pins = pinned();
-        for (i, r) in d.apps.iter().enumerate() {
-            let over = r.contains(s.pointer.0, s.pointer.1);
-            // tile i is the i-th pinned program
-            let Some(&a) = pins.get(i) else { continue };
-            let colour = if apps()[a].icon == "help" { "mark" } else { apps()[a].icon };
-            let (k, px) = (ks[i], sizes[i]);
-            let shift = (extra[..i].iter().sum::<i32>() - extra[i + 1..].iter().sum::<i32>()) / 2;
-            let (ix, iy) = (r.x + (r.w - px) / 2 + shift, r.y + 4 - (px - 34) - (k.min(1.2) * 6.0) as i32);
-            if !app_icon(c, look, colour, px, ix, iy, over) {
-                icon(c, look, apps()[a].icon, r.x + 10, r.y + 10 - (k.min(1.2) * 6.0) as i32, if over { EMERALD } else { (215, 245, 228) });
-            }
-            dot(c, *r, &Owner::App(a));
-            if over {
-                label = Some((apps()[a].th.to_string(), *r));
-            }
-        }
-        if !d.wins.is_empty() {
-            let x = d.wins[0].x - 10;
-            c.fill(Rect::new(x, d.dock.y + 12, 1, DOCK_H - 24), rgba(150, 255, 200, 60));
-        }
-        for (k, r) in d.wins.iter().enumerate() {
-            let r = *r;
-            let owner = &more[k];
-            let over = r.contains(s.pointer.0, s.pointer.1);
-            let active = dot(c, r, owner);
-            let title = s.tasks.iter().find(|t| t.owner == *owner).map(|t| t.title).unwrap_or("");
-            let k = swell(format!("dockw{k}"));
-            let px = (34.0 * (1.0 + 0.5 * k)).round() as i32;
-            let drawn = match owner {
-                Owner::App(j) => app_icon(c, look, if apps()[*j].icon == "help" { "mark" } else { apps()[*j].icon }, px, r.x + (r.w - px) / 2, r.y + 4 - (px - 34) - (k.min(1.2) * 6.0) as i32, over),
-                Owner::Other(_) => false,
-            };
-            if !drawn {
-                // a program Phai has no picture for: its first letter, past a leading vowel (เ แ โ ใ ไ)
-                let skip = title.char_indices().find(|(_, ch)| !matches!(ch, 'เ'..='ไ')).map(|(i, _)| i).unwrap_or(0);
-                let rest = &title[skip..];
-                let first: String = phai_font::shape::caret_stops(rest).get(1).map(|&e| rest[..e].to_string()).unwrap_or_default();
-                let fw = look.width(&first, 20.0, true) as i32;
-                text(c, look, &first, 20.0, r.x + (r.w - fw) / 2, r.y + 30, if over { EMERALD } else if active { TEXT } else { DIM }, true);
-            }
-            if over {
-                let name = match owner {
-                    Owner::App(j) => apps()[*j].th.to_string(),
-                    Owner::Other(_) => title.to_string(),
-                };
-                label = Some((name, r));
-            }
-        }
-        if let Some((t, r)) = label {
-            let t = fit(look, &t, 12.0, false, 260.0);
-            let tw = look.width(&t, 12.0, false) as i32;
-            let p = Rect::new(r.x + r.w / 2 - tw / 2 - 10, d.dock.y - 30, tw + 20, 22);
-            c.glass(p, 11.0, &look.frosted, 0.55, 0.2);
-            text(c, look, &t, 12.0, p.x + 10, p.y + 15, TEXT, false);
-        }
+        let springs = SWELL.with(|m| phai_surface::Springs { all: m.borrow().iter().map(|(k, v)| (k.clone(), phai_surface::Spring { pos: *v, vel: 0.0, target: *v })).collect() });
+        phai_surface::draw(&mut Surface { c, look }, &crate::dock_ui::FORM, to_surface(crate::dock::area(w, h)), &crate::dock::live(&s.tasks), Some(&springs));
     }
     // the program panel (Windows 11's Start as the example): the form programs.phf, standing on
     // the dock, drawn by phai-surface's launcher
@@ -2424,6 +2301,13 @@ impl phai_surface::Painter for Surface<'_> {
     fn app_icon(&mut self, name: &str, r: phai_surface::Rect, color: (u8, u8, u8)) {
         let colour = if name == "help" { "mark" } else { name };
         if !app_icon(self.c, self.look, colour, r.w.min(r.h), r.x, r.y, false) {
+            self.icon_sized(name, r, color);
+        }
+    }
+    /// The dock's tile under the pointer: the colour icon glowing emerald in place of its shadow.
+    fn app_icon_lit(&mut self, name: &str, r: phai_surface::Rect, color: (u8, u8, u8), lit: bool) {
+        let colour = if name == "help" { "mark" } else { name };
+        if !app_icon(self.c, self.look, colour, r.w.min(r.h), r.x, r.y, lit) {
             self.icon_sized(name, r, color);
         }
     }
@@ -4688,7 +4572,7 @@ timezone = {tz}
     fn maximized_fills_the_screen() {
         let m = maximized(1280, 800);
         assert_eq!((m.x, m.y, m.w), (0, menubar_h() + title_h(), 1280));
-        assert_eq!(m.bottom(), dock(1280, 800, dock_apps(), 0).dock.y, "down to the dock's top");
+        assert_eq!(m.bottom(), crate::dock::area(1280, 800).y, "down to the dock's top");
     }
 
     /// Snap's zones: halves meet and fill the work area; the edges and corners; the menu inside
@@ -4751,6 +4635,29 @@ timezone = {tz}
     fn one_bamboo_in_the_dock() {
         let icons: Vec<&str> = apps_for(false)[..dock_apps()].iter().map(|a| a.icon).collect();
         assert_eq!(icons.iter().filter(|i| **i == "help").count(), 1, "{icons:?}");
+    }
+
+    /// The dock (dock.phf) with `apps` pinned tiles and `wins` others, as phai-surface places it.
+    struct TestDock {
+        dock: Rect,
+        apps: Vec<Rect>,
+        wins: Vec<Rect>,
+        live: phai_surface::Live,
+        size: (i32, i32),
+    }
+
+    fn dock(w: i32, h: i32, apps: usize, wins: usize) -> TestDock {
+        use crate::dock::{place, Tile};
+        let items = (0..apps + wins).map(|i| phai_surface::dock::Item::new(format!("t{i}"), "")).collect();
+        let mut live = phai_surface::Live::default();
+        live.docks.insert(crate::dock::ID.into(), phai_surface::dock::Dock { items, programs: apps });
+        let apps = (0..).map_while(|k| place(&live, w, h, Tile::App(k))).collect();
+        let wins = (0..).map_while(|k| place(&live, w, h, Tile::Win(k))).collect();
+        TestDock { dock: crate::dock::bar(&live, w, h), apps, wins, live, size: (w, h) }
+    }
+
+    fn dock_slot(d: &TestDock, x: i32) -> Option<usize> {
+        crate::dock::slot(&d.live, d.size.0, d.size.1, x)
     }
 
     #[test]
