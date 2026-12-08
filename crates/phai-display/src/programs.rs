@@ -46,6 +46,7 @@ pub fn launcher_for(live_cd: bool, person: &str) -> Launcher {
 /// The form's state as it opens: no search, no group open, at the top.
 pub fn live(person: &str) -> Live {
     let mut live = Live { css: crate::programs_ui::sheet(), ..Live::default() };
+    crate::programs_ui::set_language(&mut live, &phai_surface::words::language());
     live.launchers.insert(ID.into(), launcher_for(shell::live(), person));
     live
 }

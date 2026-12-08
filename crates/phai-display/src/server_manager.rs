@@ -92,10 +92,14 @@ pub const PAGES: [&str; 11] = ["overview", "perf", "services", "network", "name_
 pub fn live(s: &ServerView) -> Live {
     let page = s.page.min(PAGES.len() - 1);
     let mut l = Live::default();
+    // in the language the desktop shows (server_manager.en.phs, Phai Studio)
+    crate::server_manager_ui::set_language(&mut l, &phai_surface::words::language());
     // its look: the form's sheet (the project's theme and its controls' own) over Phai OS's own (Phai Studio)
     l.css = crate::server_manager_ui::sheet();
     l.check_nav(&FORM, PAGES[page]);
-    l.set_text("title", SERVER_PAGES[page].0);
+    // the page's title: its row's words, in the language shown
+    let title = FORM.get(PAGES[page]).map(|c| l.designed(c).to_string()).unwrap_or_else(|| SERVER_PAGES[page].0.to_string());
+    l.set_text("title", title);
     if page != 6 {
         l.hidden.insert("backup_now".into());
     }

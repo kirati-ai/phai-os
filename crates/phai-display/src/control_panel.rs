@@ -139,8 +139,15 @@ pub struct View {
 /// The form's Live made to show `v`; what the person typed and chose stays.
 pub fn refresh(l: &mut Live, v: &View) {
     let page = v.page.min(PAGES.len() - 1);
+    // in the language the desktop shows (control_panel.en.phs, Phai Studio); the page's title is
+    // its row's words in that language
+    let lang = phai_surface::words::language();
+    if l.language != lang {
+        crate::control_panel_ui::set_language(l, &lang);
+    }
     l.check_nav(&FORM, PAGES[page].0);
-    l.set_text("title", PAGES[page].1);
+    let title = FORM.get(PAGES[page].0).map(|c| l.designed(c).to_string()).unwrap_or_else(|| PAGES[page].1.to_string());
+    l.set_text("title", title);
     l.set_text("person", if v.person.is_empty() { "ผู้ใช้" } else { &v.person });
     l.hidden.clear();
     for c in FORM.controls.iter() {
@@ -468,6 +475,22 @@ mod tests {
 
     /// Every page has its row in the form, a click on it asks for it, each page shows its own
     /// controls and hides the others', the chosen options are marked, a search finds a page.
+    /// The control panel in English (`language = en`; control_panel.en.phs, built in by Phai
+    /// Studio): its rows, its labels and its menu's words; Thai again with its own words.
+    #[test]
+    fn the_control_panel_in_english() {
+        let mut l = Live::default();
+        crate::control_panel_ui::set_language(&mut l, "en");
+        assert!(l.english());
+        for (id, en) in [("p_system", "System"), ("p_look", "Appearance"), ("restart", "Restart"), ("search", "Search settings")] {
+            assert_eq!(l.designed(FORM.get(id).unwrap()), en, "{id}");
+        }
+        assert_eq!(crate::control_panel_ui::title_in(l.words), "Control Panel");
+        crate::control_panel_ui::set_language(&mut l, "");
+        assert_eq!(l.designed(FORM.get("p_system").unwrap()), "ระบบ");
+        assert!(crate::control_panel_ui::words("lo").is_none(), "no Lao table: its own words");
+    }
+
     #[test]
     fn the_pages_and_their_controls() {
         let r = Rect::new(50, 40, 1000, 640);

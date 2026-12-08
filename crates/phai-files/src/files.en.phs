@@ -1,0 +1,121 @@
+# Files (ไฟล์) in en: key = words, a line each (Phai Studio, docs/phaiform.md "ตารางคำ").
+# An empty one shows the form's own words. \n is a new line.
+
+# ไฟล์
+form.Title = Files
+# ค้นหา
+find.Text = Search
+# ใหม่
+new.Text = New
+# เรียง
+sort.Text = Sort
+# มุมมอง
+view.Text = View
+# รายละเอียด
+pane_button.Text = Details
+# โฟลเดอร์นี้ว่าง
+files.Text = This folder is empty
+# โฟลเดอร์นี้ว่าง
+files_wide.Text = This folder is empty
+# เปิด
+open.Text = Open
+# แชร์
+share2.Text = Share
+# โฟลเดอร์
+menu.new.new_folder = Folder
+# เอกสารข้อความ
+menu.new.new_text = Text document
+# ไอคอนใหญ่พิเศษ
+menu.view.v_xl = Extra large icons
+# ไอคอนใหญ่
+menu.view.v_l = Large icons
+# ไอคอนกลาง
+menu.view.v_m = Medium icons
+# ไอคอนเล็ก
+menu.view.v_s = Small icons
+# รายการ
+menu.view.v_list = List
+# รายละเอียด
+menu.view.v_details = Details
+# ไทล์
+menu.view.v_tiles = Tiles
+# เนื้อหา
+menu.view.v_content = Content
+# บานรายละเอียด
+menu.view.pane = Details pane
+# แสดงไฟล์ที่ซ่อน
+menu.view.show_hidden = Show hidden files
+# ชื่อ
+menu.sort.s_name = Name
+# วันที่แก้ไข
+menu.sort.s_date = Date modified
+# ชนิด
+menu.sort.s_kind = Type
+# ขนาด
+menu.sort.s_size = Size
+# น้อยไปมาก
+menu.sort.s_up = Ascending
+# มากไปน้อย
+menu.sort.s_down = Descending
+# เลิกทำ
+menu.more.undo = Undo
+# ปักหมุดไว้ด้านข้าง
+menu.more.pin = Pin to the side
+# เลือกทั้งหมด
+menu.more.select_all = Select all
+# ไม่เลือก
+menu.more.select_none = Select none
+# กลับการเลือก
+menu.more.invert = Invert selection
+# เปิดในเทอร์มินัล
+menu.more.terminal = Open in terminal
+# ล้างถังขยะ
+menu.more.empty_trash = Empty Trash
+# คุณสมบัติ
+menu.more.props = Properties
+# ตัวเลือก
+menu.more.options = Options
+# เปิด
+menu.item.i_open = Open
+# เปิดในแท็บใหม่
+menu.item.i_open_tab = Open in a new tab
+# ตัด
+menu.item.i_cut = Cut
+# คัดลอก
+menu.item.i_copy = Copy
+# วาง
+menu.item.i_paste = Paste
+# เปลี่ยนชื่อ
+menu.item.i_rename = Rename
+# ลบ
+menu.item.i_delete = Delete
+# ปักหมุด
+menu.item.i_pin = Pin
+# แชร์โฟลเดอร์นี้
+menu.item.i_share = Share this folder
+# เปิดในฐานะผู้ดูแลเครื่อง
+menu.item.i_admin = Open as the machine's administrator
+# คุณสมบัติ
+menu.item.i_props = Properties
+# วาง
+menu.back.b_paste = Paste
+# โฟลเดอร์ใหม่
+menu.back.b_new_folder = New folder
+# เอกสารข้อความใหม่
+menu.back.b_new_text = New text document
+# รีเฟรช
+menu.back.b_refresh = Refresh
+# เลือกทั้งหมด
+menu.back.b_select_all = Select all
+# เปิดในเทอร์มินัล
+menu.back.b_terminal = Open in terminal
+# เปิดในฐานะผู้ดูแลเครื่อง
+menu.back.b_admin = Open as the machine's administrator
+# คุณสมบัติ
+menu.back.b_props = Properties
+# กู้คืน
+menu.trashed.t_restore = Restore
+# ลบถาวร
+menu.trashed.t_delete_forever = Delete forever
+# ล้างถังขยะ
+menu.trashed.t_empty_trash = Empty Trash

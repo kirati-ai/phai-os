@@ -62,6 +62,7 @@ pub fn live(tasks: &[Task]) -> Live {
         items.push(with(it, &o));
     }
     let mut live = Live::default();
+    crate::dock_ui::set_language(&mut live, &phai_surface::words::language());
     live.docks.insert(ID.into(), sdock::Dock { items, programs: pins.len() });
     live
 }

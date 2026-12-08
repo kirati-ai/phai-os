@@ -20,7 +20,6 @@ fn main() {
 mod desk {
     use phai_display::account::{self, Account};
     use phai_display::canvas::{Canvas, Rect};
-    use phai_display::snap;
     use phai_display::switcher;
     use phai_display::shell::{self, Ctl, Look, Part, Scene, Set, Settings, Setup, Sudo, SudoCtl, WinView, BOTTOM, menubar_h, SETTINGS_H, SETTINGS_W, SETUP_H, SETUP_W, SHOWCASE_H, SHOWCASE_W, SUDO_H, SUDO_W, title_h};
     use phai_input::evdev::{self, Device, Kind, ABS_X, ABS_Y, EV_ABS, EV_KEY, EV_REL, EV_SYN, REL_WHEEL, REL_X, REL_Y};
@@ -777,6 +776,8 @@ mod desk {
         let chosen = Settings::parse(&std::fs::read_to_string(SETTINGS_FILE).unwrap_or_default()).scale;
         // the text size chosen (แผงควบคุม > หน้าตา), before anything is drawn
         shell::set_text_px(Settings::parse(&std::fs::read_to_string(SETTINGS_FILE).unwrap_or_default()).text_px);
+        // the language people read (`language = en`): every form from Phai Studio in it (its .en.phs)
+        phai_surface::words::set_language(if Settings::parse(&std::fs::read_to_string(SETTINGS_FILE).unwrap_or_default()).language == 1 { "en" } else { "" });
         let pct = shell::start_scale(shell::live_cd(), chosen, w as u32, h as u32, screen.size_mm().map(|m| m.0).unwrap_or(0));
         let sc = pct as f32 / 100.0;
         eprintln!("phai-display: drawn at {pct} %");
@@ -3239,6 +3240,7 @@ mod desk {
                     }
                     // the language and keyboard chosen go with the system: phai-install copies /etc/phai
                     self.settings.language = self.setup.lang;
+                    phai_surface::words::set_language(if self.settings.language == 1 { "en" } else { "" });
                     self.settings.thai_layout = self.setup.thai_layout;
                     if let Err(e) = std::fs::write(SETTINGS_FILE, self.settings.to_text()) {
                         eprintln!("phai-display: {SETTINGS_FILE}: {e}");
@@ -3788,11 +3790,6 @@ mod desk {
             phai_display::dock::place(&self.dock(), self.w(), self.h(), tile)
         }
 
-        /// The content of the window whose Snap menu is open.
-        fn snap_menu_win(&self) -> Option<Rect> {
-            self.snap_menu.and_then(|k| self.index(k)).and_then(|i| self.content(&self.wins[i])).map(|(r, _)| r)
-        }
-
         /// The desktop form's state with the right-click menu open (desktop.phf), if it is.
         fn ctx_live(&self) -> Option<phai_surface::Live> {
             let c = self.ctx.as_ref()?;
@@ -3822,9 +3819,6 @@ mod desk {
             } else if let Some(l) = self.ctx_live() {
                 // the right-click menu (desktop.phf) is over everything: only its rows light
                 phai_display::desktop::hover_keys(&l, self.w(), self.h(), self.ptr.0 as i32, self.ptr.1 as i32)
-            } else if let Some(r) = self.snap_menu_win().filter(|r| snap::area(*r, self.w()).contains(self.ptr.0 as i32, self.ptr.1 as i32)) {
-                // Snap's menu (snap.phf): its tile under the pointer lights
-                snap::hover_keys(r, self.w(), self.ptr.0 as i32, self.ptr.1 as i32)
             } else if let Some(l) = &self.menu {
                 let r = shell::to_surface(phai_display::programs::area(l, self.w(), self.h()));
                 phai_display::programs_ui::FORM.hover_keys(r, l, self.ptr.0 as i32, self.ptr.1 as i32)
@@ -3887,9 +3881,6 @@ mod desk {
                 }
                 if let Some(r) = self.ctx_live().and_then(|l| phai_display::desktop::paper(&l, w, h)) {
                     d = d.union(&r.grow(4));
-                }
-                if let Some(r) = self.snap_menu_win() {
-                    d = d.union(&snap::area(r, w).grow(4));
                 }
                 for i in self.shown() {
                     if let Some((r, _)) = self.content(&self.wins[i]) {
@@ -4489,7 +4480,7 @@ mod desk {
                     self.light_since = None;
                     // the menu stays while the pointer is on it
                     if let Some(k) = self.snap_menu {
-                        let keep = self.index(k).and_then(|i| self.content(&self.wins[i])).is_some_and(|(r, _)| snap::area(r, self.w()).grow(12).contains(x, y));
+                        let keep = self.index(k).and_then(|i| self.content(&self.wins[i])).is_some_and(|(r, _)| shell::snap_menu(r, self.w()).0.grow(12).contains(x, y));
                         if !keep {
                             self.snap_menu = None;
                             self.full = true;
@@ -4874,14 +4865,13 @@ mod desk {
                 if let Some(k) = self.snap_menu.take() {
                     if let Some(i) = self.index(k) {
                         if let Some((r, _)) = self.content(&self.wins[i]) {
-                            // snap.phf: a tile puts the window in its zone
-                            let on = snap::hit(r, sw, x, y);
-                            if let Some(Some(z)) = on {
-                                self.snap_to(i, z);
+                            let (panel, zones) = shell::snap_menu(r, sw);
+                            if let Some(&(l, z, _)) = zones.iter().find(|(_, _, zr)| zr.contains(x, y)) {
+                                self.snap_to(i, shell::LAYOUTS[l][z]);
                                 return;
                             }
                             self.full = true;
-                            if on.is_some() {
+                            if panel.contains(x, y) {
                                 return;
                             }
                         }
@@ -5512,7 +5502,7 @@ mod desk {
             let recent_refs: Vec<&str> = recent_names.iter().map(String::as_str).collect();
             let phai_person = self.person.as_ref().map(|a| a.full_name.clone()).unwrap_or_default();
             let snap_target = self.snap_hint;
-            let snap_menu_win = self.snap_menu_win();
+            let snap_menu_win = self.snap_menu.and_then(|k| self.index(k)).and_then(|i| self.content(&self.wins[i])).map(|(r, _)| r);
             let switch_view: Option<(Vec<switcher::Card>, usize)> = self.switcher.as_ref().map(|(cards, chosen)| (cards.iter().map(|(p, t, i, _)| switcher::Card { picture: p.as_ref(), title: t.as_str(), icon: i }).collect(), *chosen));
             let Desk { canvas, look, painters, clients, wins, focus, menu, toast, kb, about, setup, settings, live, trying, sudo, server, ghosts, cp, .. } = self;
             let mut views = Vec::new();

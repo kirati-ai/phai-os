@@ -1,0 +1,5 @@
+# Desktop (เดสก์ท็อป) in en: key = words, a line each (Phai Studio, docs/phaiform.md "ตารางคำ").
+# An empty one shows the form's own words. \n is a new line.
+
+# เดสก์ท็อป
+form.Title = Desktop

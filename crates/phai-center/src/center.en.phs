@@ -1,0 +1,19 @@
+# Center (ศูนย์โปรแกรม) in en: key = words, a line each (Phai Studio, docs/phaiform.md "ตารางคำ").
+# An empty one shows the form's own words. \n is a new line.
+
+# ศูนย์โปรแกรม
+form.Title = Program Center
+# โปรแกรมในเครื่อง
+installed.Text = Installed
+# อัปเดต
+updates.Text = Updates
+# โปรแกรม Windows
+windows.Text = Windows programs
+# หาอัปเดต
+find.Text = Check for updates
+# ติดตั้งอัปเดต
+install.Text = Install updates
+# ถอนออก
+remove.Text = Remove
+# ยังไม่มีโปรแกรมของ Windows
+winlist.Text = No Windows programs yet

@@ -1,0 +1,41 @@
+# ServerManager (จัดการเซิร์ฟเวอร์) in en: key = words, a line each (Phai Studio, docs/phaiform.md "ตารางคำ").
+# An empty one shows the form's own words. \n is a new line.
+
+# จัดการเซิร์ฟเวอร์
+form.Title = Server Manager
+# ภาพรวม
+overview.Text = Overview
+# ประสิทธิภาพ
+perf.Text = Performance
+# เพิ่มบริการ
+services.Text = Add services
+# เครือข่าย
+network.Text = Network
+# ชื่อเครื่องและเวลา
+name_time.Text = Name and time
+# ผู้ใช้และ SSH
+users.Text = Users and SSH
+# สำรองข้อมูล
+backup.Text = Backup
+# อัปเดต
+update.Text = Updates
+# พลังงาน
+power.Text = Power
+# ออฟฟิศ
+office.Text = Office
+# แชร์ไฟล์
+shares.Text = File sharing
+# ภาพรวม
+title.Text = Overview
+# สำรองตอนนี้
+backup_now.Text = Back up now
+# เริ่มเครื่องใหม่
+restart.Text = Restart
+# ปิดเครื่อง
+shutdown.Text = Shut down
+# เปิดรับเครื่องใหม่
+pin_new.Text = Accept new machines
+# ปิดรับ
+pin_cancel.Text = Stop accepting
+# เปิดแชร์ไฟล์
+share_toggle.Text = Turn on file sharing

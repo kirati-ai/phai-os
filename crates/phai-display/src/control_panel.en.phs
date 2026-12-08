@@ -1,0 +1,139 @@
+# ControlPanel (แผงควบคุม) in en: key = words, a line each (Phai Studio, docs/phaiform.md "ตารางคำ").
+# An empty one shows the form's own words. \n is a new line.
+
+# แผงควบคุม
+form.Title = Control Panel
+# ผู้ใช้
+person.Text = User
+# เจ้าของเครื่อง
+person_sub.Text = Owner of this computer
+# หน้าแรก
+p_home.Text = Home
+# ระบบ
+p_system.Text = System
+# เครือข่าย
+p_network.Text = Network
+# หน้าตา
+p_look.Text = Appearance
+# โปรแกรม
+p_programs.Text = Programs
+# ผู้ใช้
+p_users.Text = Users
+# เวลาและภาษา
+p_time.Text = Time and language
+# โปรแกรม Windows
+p_windows.Text = Windows programs
+# อัปเดต
+p_update.Text = Updates
+# ออฟฟิศ
+p_office.Text = Office
+# ค้นหาการตั้งค่า
+search.Text = Search settings
+# หน้าแรก
+title.Text = Home
+# ค้นหาใหม่
+wifi_scan.Text = Scan again
+# ไม่พบเครือข่าย Wi-Fi
+wifi.Text = No Wi-Fi networks found
+# รหัสผ่าน Wi-Fi
+wifi_pass.Text = Wi-Fi password
+# เชื่อมต่อ
+wifi_join.Text = Connect
+# ตัดการเชื่อมต่อ
+wifi_leave.Text = Disconnect
+# ลืม
+wifi_forget.Text = Forget
+# ใช้บ่อย
+lbl_often.Text = Often used
+# โปรแกรมที่ติดตั้ง
+go_programs.Text = Installed programs
+# ขนาดจอและหน้าต่าง
+go_display.Text = Screen and window size
+# ผู้ใช้ของเครื่อง
+go_users.Text = Users of this computer
+# พลังงาน: ปิดเครื่อง เริ่มใหม่ ออกจากระบบ
+go_power.Text = Power: shut down, restart, sign out
+# หน้าต่างเปิดและปิด
+lbl_win.Text = Windows opening and closing
+# ไม่มีโปรแกรม
+apps.Text = No programs
+# ติดตั้งโปรแกรม
+install_new.Text = Install a program
+# ถอนโปรแกรม
+uninstall.Text = Uninstall
+# ชื่อใหม่
+new_name.Text = New name
+# เปลี่ยนชื่อ
+rename.Text = Rename
+# จัดการผู้ใช้ของเครื่อง
+open_users.Text = Manage this computer's users
+# แป้นพิมพ์ไทย
+lbl_kb.Text = Thai keyboard
+# สลับภาษา: กดปุ่ม ~ (ซ้ายของเลข 1) หรือคลิก ไทย/EN บนแถบเมนู
+lbl_switch.Text = Switch language: press ~ (left of 1) or click ไทย/EN on the menu bar
+# วาดบนจอของไผ่ (Wayland)
+lbl_wine.Text = Drawn on Phai's screen (Wayland)
+# ติดตั้งโปรแกรม Windows
+open_center.Text = Install Windows programs
+# ดูอัปเดตในศูนย์โปรแกรม
+open_update.Text = See updates in the Program Center
+# คืนค่าเริ่มต้น
+defaults.Text = Restore defaults
+# จอภาพ
+sec_display.Text = Display
+# ความละเอียดและรีเฟรช
+lbl_size.Text = Resolution and refresh rate
+# ตามจอ
+screen.Text = Fit to screen
+# ตามจอ
+refresh.Text = Fit to screen
+# ขนาดการแสดงผล
+lbl_scale.Text = Scale
+# ตามจอ\n100%\n125%\n150%\n175%\n200%\n225%\n250%\n300%\n350%
+text_scale.Text = Fit to screen\n100%\n125%\n150%\n175%\n200%\n225%\n250%\n300%\n350%
+# ตัวอักษร
+sec_text.Text = Text
+# ขนาดตัวอักษร
+lbl_text.Text = Text size
+# 13 px
+text_now.Text = 13 px
+# ตัวอย่าง: ภาษาไทย น้ำ ที่ ปิ่น ญุ่ง Aa 123
+text_sample.Text = Sample: ภาษาไทย น้ำ ที่ ปิ่น ญุ่ง Aa 123
+# เสียง
+sec_sound.Text = Sound
+# ระดับเสียง
+lbl_sound.Text = Volume
+# ปิดเสียง
+lbl_mute.Text = Mute
+# พลังงาน
+lbl_power.Text = Power
+# เริ่มเครื่องใหม่
+restart.Text = Restart
+# ปิดเครื่อง
+shutdown.Text = Shut down
+# ออกจากระบบ
+logout.Text = Sign out
+# Wi-Fi
+sec_wifi.Text = Wi-Fi
+# แป้นพิมพ์
+sec_kb.Text = Keyboard
+# เกษมณี\nปัตตะโชติ
+kb_layout.Text = Kedmanee\nPattachote
+# หน้าต่าง
+sec_look.Text = Windows
+# ค่อยๆ จาง\nไหลเข้า dock
+win_anim.Text = Fade\nFlow into the dock
+# เซิร์ฟเวอร์ในเครือข่ายนี้
+sec_find.Text = Servers on this network
+# ค้นหาใหม่
+office_find.Text = Search again
+# ยังไม่พบเซิร์ฟเวอร์ในเครือข่ายนี้
+servers.Text = No server found on this network yet
+# หรือพิมพ์ที่อยู่เซิร์ฟเวอร์
+office_addr.Text = Or type the server's address
+# PIN 6 หลัก
+office_pin.Text = 6-digit PIN
+# เข้าร่วม
+office_join.Text = Join
+# ออกจากออฟฟิศ
+office_leave.Text = Leave the office

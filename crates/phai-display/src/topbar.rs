@@ -123,6 +123,8 @@ pub fn live(s: &Status) -> Live {
         bar.tabs = s.tabs.clone();
     }
     let mut live = Live { css: crate::topbar_ui::sheet(), ..Live::default() };
+    // in the language the desktop shows (desktop.conf's `language`; topbar.en.phs, Phai Studio)
+    crate::topbar_ui::set_language(&mut live, &phai_surface::words::language());
     live.text.insert(ID.into(), text);
     live.bars.insert(ID.into(), bar);
     live

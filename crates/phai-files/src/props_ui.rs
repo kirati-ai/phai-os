@@ -41,9 +41,47 @@ pub static FORM: Form = Form {
     ],
 };
 
-/// The controls' words in English, by id: `live.english = Some(ENGLISH)` shows the form in English.
-pub static ENGLISH: &[(&str, &str)] = &[
+/// The languages the form has words in besides its own (Thai): a table beside it each
+/// (`<form>.<lang>.phs`), and English from its controls' `text_en` too.
+pub const LANGUAGES: &[&str] = &["en"];
+
+/// The form's words in en, by key (`ok.Text`, `menu.file.new`), sorted.
+pub static WORDS_EN: phai_surface::words::Table = &[
+    ("apply.Text", "Apply"),
+    ("cancel.Text", "Cancel"),
+    ("form.Title", "Properties"),
+    ("hidden.Text", "Hidden"),
+    ("k_changed.Text", "Modified"),
+    ("k_disk.Text", "Size on disk"),
+    ("k_holds.Text", "Contains"),
+    ("k_made.Text", "Created"),
+    ("k_opened.Text", "Opened"),
+    ("k_size.Text", "Size"),
+    ("k_type.Text", "Type"),
+    ("k_where.Text", "Location"),
+    ("name.Text", "Name"),
+    ("ok.Text", "OK"),
+    ("readonly.Text", "Read-only"),
 ];
+
+/// The form's words in `lang` (`en`); none when it has none in that language: its own then.
+pub fn words(lang: &str) -> Option<phai_surface::words::Table> {
+    match lang {
+        "en" => Some(WORDS_EN),
+        _ => None,
+    }
+}
+
+/// Shows the form in `lang` (`en`; empty, or one it has no words in: its own, Thai): every
+/// word changes at once, on the next drawing.
+pub fn set_language(live: &mut phai_surface::Live, lang: &str) {
+    live.set_words(lang, words(lang));
+}
+
+/// The form's title in the language of `table` (`live.words`).
+pub fn title_in(table: Option<phai_surface::words::Table>) -> &'static str {
+    phai_surface::words::word(table, "form.Title", FORM.title)
+}
 
 /// The form's theme as designed (its `theme`, the project's sheet): laid over Phai OS's own look.
 pub const THEME_CSS: &str = "";

@@ -220,7 +220,7 @@ impl Program for Notes {
     }
 
     fn menu_named(&self, name: &str) -> Option<Vec<MenuItem>> {
-        menu_named(name, self.live.english.is_some())
+        menu_named(name, self.live.english())
     }
 
     /// A row of the menu bar's menus, chosen or by its keys.

@@ -19,6 +19,10 @@ fn main() {
     if let Some(px) = a.iter().find_map(|v| v.strip_prefix("text=").and_then(|n| n.parse().ok())) {
         phai_display::shell::set_text_px(px);
     }
+    // `lang=en`: the desktop in English (desktop.conf's `language = en`): every form in its .en.phs
+    if let Some(lang) = a.iter().find_map(|v| v.strip_prefix("lang=")) {
+        phai_surface::words::set_language(lang);
+    }
     let mut look = phai_display::look_scaled(w, h, sc);
     // the screen in logical units, for placing windows
     let (lw, lh) = ((w as f32 / sc).round() as i32, (h as f32 / sc).round() as i32);
@@ -108,8 +112,6 @@ fn main() {
     // `hover`: the dock's fourth icon under the pointer, as a spring that has settled
     let mut sp = phai_display::spring::Springs::default();
     sp.set("Dock.dock#dock3", 1.0);
-    // `snap`: the tile under the pointer, lit as main.rs lights it (snap::hover_keys)
-    let mut sp_snap = phai_display::spring::Springs::default();
     if a.iter().any(|v| v == "hover") {
         scene.springs = Some(&sp);
         scene.live = false;
@@ -338,21 +340,15 @@ fn main() {
     if a.iter().any(|v| v == "snap") {
         let win = scene.windows[1].rect;
         scene.snap_menu = Some(win);
-        // the pointer on two thirds at the left (snap.phf's `wide_left`)
-        let z = phai_display::snap::tiles(win, lw).into_iter().find(|(z, _)| *z == (0, 0, 8, 12)).unwrap().1;
+        let (_, zones) = phai_display::shell::snap_menu(win, lw);
+        let z = zones.iter().find(|(k, z, _)| (*k, *z) == (1, 0)).unwrap().2;
         scene.pointer = (z.x + z.w / 2, z.y + z.h / 2);
-        for k in phai_display::snap::hover_keys(win, lw, scene.pointer.0, scene.pointer.1) {
-            sp_snap.set(&k, 1.0);
-        }
-        scene.springs = Some(&sp_snap);
         scene.toast = None;
-        scene.live = false;
     }
     if a.iter().any(|v| v == "snap-edge") {
         scene.snap_target = Some((0, 0, 6, 12));
         scene.pointer = (0, 300);
         scene.toast = None;
-        scene.live = false;
     }
     // `phai-menu`: the Phai menu open, the pointer on รายการล่าสุด (its programs beside it)
     let recent = ["เครื่องคิดเลข", "ไฟล์", "แผงควบคุม", "สมุดจด"];

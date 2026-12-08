@@ -24,24 +24,3 @@ panel.card {
     border-color: #2e5c46;
     box-shadow: 0 8px 22px rgba(0, 0, 0, 0.55);
 }
-/* a small card (Snap's menu under a window's green light, snap.phf): the same, its corners smaller */
-panel.card.sm { border-radius: 12px; }
-
-/* where a window dragged to an edge will go (snap_target.phf): frosted glass lit emerald, its rim */
-panel.card.success {
-    border-radius: 12px;
-    background: rgba(52, 211, 153, 0.16);
-    backdrop-filter: blur(12px);
-    border-color: rgba(52, 211, 153, 0.86);
-    border-width: 2px;
-    box-shadow: none;
-}
-
-/* the desktop's quiet buttons (Snap's zones): flat faint tiles, emerald under the pointer */
-button.ghost {
-    background: rgba(255, 255, 255, 0.13);
-    backdrop-filter: none;
-    border-radius: 5px;
-    box-shadow: none;
-}
-button.ghost:hover { background: #34d399; }

@@ -1,0 +1,25 @@
+# Users (ผู้ใช้) in en: key = words, a line each (Phai Studio, docs/phaiform.md "ตารางคำ").
+# An empty one shows the form's own words. \n is a new line.
+
+# ผู้ใช้
+form.Title = Users
+# คนที่ใช้เครื่องนี้
+title.Text = People who use this computer
+# ยังไม่มีผู้ใช้
+list.Text = No users yet
+# เพิ่มผู้ใช้
+addtitle.Text = Add a user
+# ชื่อที่แสดง
+l_full.Text = Display name
+# ภาษาไทยได้ เช่น น้อย สมใจ
+full.Text = Any language, e.g. Noi Somjai
+# ชื่อเข้าใช้
+l_login.Text = Login name
+# อังกฤษตัวเล็ก ตัวเลข เช่น noi
+login.Text = Small letters and digits, e.g. noi
+# รหัสผ่าน
+l_pw.Text = Password
+# พิมพ์รหัสผ่านอีกครั้ง
+l_pw2.Text = Type the password again
+# เพิ่มผู้ใช้
+add.Text = Add user

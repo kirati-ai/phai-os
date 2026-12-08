@@ -1,0 +1,89 @@
+# Calc (เครื่องคิดเลข) in en: key = words, a line each (Phai Studio, docs/phaiform.md "ตารางคำ").
+# An empty one shows the form's own words. \n is a new line.
+
+# เครื่องคิดเลข
+form.Title = Calculator
+# 0
+display.Text = 
+# องศา\nเรเดียน
+angle.Text = Degrees\nRadians
+# MC
+mc.Text = MC
+# MR
+mr.Text = MR
+# M+
+mplus.Text = M+
+# M−
+mminus.Text = M−
+# sin
+sin.Text = sin
+# cos
+cos.Text = cos
+# tan
+tan.Text = tan
+# C
+clear.Text = C
+# %
+percent.Text = 
+# ÷
+divide.Text = 
+# ln
+ln.Text = ln
+# log
+log.Text = log
+# √
+sqrt.Text = 
+# 7
+d7.Text = 
+# 8
+d8.Text = 
+# 9
+d9.Text = 
+# ×
+times.Text = 
+# x²
+square.Text = x²
+# xⁿ
+power.Text = xⁿ
+# 1/x
+recip.Text = 1/x
+# 4
+d4.Text = 
+# 5
+d5.Text = 
+# 6
+d6.Text = 
+# −
+minus.Text = 
+# (
+open.Text = 
+# )
+close.Text = 
+# n!
+fact.Text = n!
+# 1
+d1.Text = 
+# 2
+d2.Text = 
+# 3
+d3.Text = 
+# +
+plus.Text = 
+# π
+pi.Text = π
+# e
+e.Text = e
+# Ans
+ans.Text = Ans
+# ±
+negate.Text = 
+# 0
+d0.Text = 
+# .
+point.Text = 
+# =
+equals.Text = 
+# ที่คิดไว้
+history_title.Text = History
+# ยังไม่ได้คิด
+history.Text = Nothing worked out yet

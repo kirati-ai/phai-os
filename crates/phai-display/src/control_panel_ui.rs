@@ -137,9 +137,100 @@ pub static FORM: Form = Form {
     ],
 };
 
-/// The controls' words in English, by id: `live.english = Some(ENGLISH)` shows the form in English.
-pub static ENGLISH: &[(&str, &str)] = &[
+/// The languages the form has words in besides its own (Thai): a table beside it each
+/// (`<form>.<lang>.phs`), and English from its controls' `text_en` too.
+pub const LANGUAGES: &[&str] = &["en"];
+
+/// The form's words in en, by key (`ok.Text`, `menu.file.new`), sorted.
+pub static WORDS_EN: phai_surface::words::Table = &[
+    ("apps.Text", "No programs"),
+    ("defaults.Text", "Restore defaults"),
+    ("form.Title", "Control Panel"),
+    ("go_display.Text", "Screen and window size"),
+    ("go_power.Text", "Power: shut down, restart, sign out"),
+    ("go_programs.Text", "Installed programs"),
+    ("go_users.Text", "Users of this computer"),
+    ("install_new.Text", "Install a program"),
+    ("kb_layout.Text", "Kedmanee\nPattachote"),
+    ("lbl_kb.Text", "Thai keyboard"),
+    ("lbl_mute.Text", "Mute"),
+    ("lbl_often.Text", "Often used"),
+    ("lbl_power.Text", "Power"),
+    ("lbl_scale.Text", "Scale"),
+    ("lbl_size.Text", "Resolution and refresh rate"),
+    ("lbl_sound.Text", "Volume"),
+    ("lbl_switch.Text", "Switch language: press ~ (left of 1) or click ไทย/EN on the menu bar"),
+    ("lbl_text.Text", "Text size"),
+    ("lbl_win.Text", "Windows opening and closing"),
+    ("lbl_wine.Text", "Drawn on Phai's screen (Wayland)"),
+    ("logout.Text", "Sign out"),
+    ("new_name.Text", "New name"),
+    ("office_addr.Text", "Or type the server's address"),
+    ("office_find.Text", "Search again"),
+    ("office_join.Text", "Join"),
+    ("office_leave.Text", "Leave the office"),
+    ("office_pin.Text", "6-digit PIN"),
+    ("open_center.Text", "Install Windows programs"),
+    ("open_update.Text", "See updates in the Program Center"),
+    ("open_users.Text", "Manage this computer's users"),
+    ("p_home.Text", "Home"),
+    ("p_look.Text", "Appearance"),
+    ("p_network.Text", "Network"),
+    ("p_office.Text", "Office"),
+    ("p_programs.Text", "Programs"),
+    ("p_system.Text", "System"),
+    ("p_time.Text", "Time and language"),
+    ("p_update.Text", "Updates"),
+    ("p_users.Text", "Users"),
+    ("p_windows.Text", "Windows programs"),
+    ("person.Text", "User"),
+    ("person_sub.Text", "Owner of this computer"),
+    ("refresh.Text", "Fit to screen"),
+    ("rename.Text", "Rename"),
+    ("restart.Text", "Restart"),
+    ("screen.Text", "Fit to screen"),
+    ("search.Text", "Search settings"),
+    ("sec_display.Text", "Display"),
+    ("sec_find.Text", "Servers on this network"),
+    ("sec_kb.Text", "Keyboard"),
+    ("sec_look.Text", "Windows"),
+    ("sec_sound.Text", "Sound"),
+    ("sec_text.Text", "Text"),
+    ("sec_wifi.Text", "Wi-Fi"),
+    ("servers.Text", "No server found on this network yet"),
+    ("shutdown.Text", "Shut down"),
+    ("text_now.Text", "13 px"),
+    ("text_sample.Text", "Sample: ภาษาไทย น้ำ ที่ ปิ่น ญุ่ง Aa 123"),
+    ("text_scale.Text", "Fit to screen\n100%\n125%\n150%\n175%\n200%\n225%\n250%\n300%\n350%"),
+    ("title.Text", "Home"),
+    ("uninstall.Text", "Uninstall"),
+    ("wifi.Text", "No Wi-Fi networks found"),
+    ("wifi_forget.Text", "Forget"),
+    ("wifi_join.Text", "Connect"),
+    ("wifi_leave.Text", "Disconnect"),
+    ("wifi_pass.Text", "Wi-Fi password"),
+    ("wifi_scan.Text", "Scan again"),
+    ("win_anim.Text", "Fade\nFlow into the dock"),
 ];
+
+/// The form's words in `lang` (`en`); none when it has none in that language: its own then.
+pub fn words(lang: &str) -> Option<phai_surface::words::Table> {
+    match lang {
+        "en" => Some(WORDS_EN),
+        _ => None,
+    }
+}
+
+/// Shows the form in `lang` (`en`; empty, or one it has no words in: its own, Thai): every
+/// word changes at once, on the next drawing.
+pub fn set_language(live: &mut phai_surface::Live, lang: &str) {
+    live.set_words(lang, words(lang));
+}
+
+/// The form's title in the language of `table` (`live.words`).
+pub fn title_in(table: Option<phai_surface::words::Table>) -> &'static str {
+    phai_surface::words::word(table, "form.Title", FORM.title)
+}
 
 /// The form's theme as designed (its `theme`, the project's sheet): laid over Phai OS's own look.
 pub const THEME_CSS: &str = "";

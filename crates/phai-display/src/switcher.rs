@@ -88,6 +88,7 @@ pub fn live(cards: &[Card], chosen: usize, w: i32, h: i32) -> Live {
         list::keep_chosen_in_view(r, &mut l);
     }
     let mut live = Live::default();
+    crate::switcher_ui::set_language(&mut live, &phai_surface::words::language());
     live.lists.insert(ID.into(), l);
     live.focus = Some(ID.into());
     live.css = crate::switcher_ui::sheet();

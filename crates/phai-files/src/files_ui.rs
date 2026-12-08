@@ -52,9 +52,91 @@ pub static FORM: Form = Form {
     ],
 };
 
-/// The controls' words in English, by id: `live.english = Some(ENGLISH)` shows the form in English.
-pub static ENGLISH: &[(&str, &str)] = &[
+/// The languages the form has words in besides its own (Thai): a table beside it each
+/// (`<form>.<lang>.phs`), and English from its controls' `text_en` too.
+pub const LANGUAGES: &[&str] = &["en"];
+
+/// The form's words in en, by key (`ok.Text`, `menu.file.new`), sorted.
+pub static WORDS_EN: phai_surface::words::Table = &[
+    ("files.Text", "This folder is empty"),
+    ("files_wide.Text", "This folder is empty"),
+    ("find.Text", "Search"),
+    ("form.Title", "Files"),
+    ("menu.back.b_admin", "Open as the machine's administrator"),
+    ("menu.back.b_new_folder", "New folder"),
+    ("menu.back.b_new_text", "New text document"),
+    ("menu.back.b_paste", "Paste"),
+    ("menu.back.b_props", "Properties"),
+    ("menu.back.b_refresh", "Refresh"),
+    ("menu.back.b_select_all", "Select all"),
+    ("menu.back.b_terminal", "Open in terminal"),
+    ("menu.item.i_admin", "Open as the machine's administrator"),
+    ("menu.item.i_copy", "Copy"),
+    ("menu.item.i_cut", "Cut"),
+    ("menu.item.i_delete", "Delete"),
+    ("menu.item.i_open", "Open"),
+    ("menu.item.i_open_tab", "Open in a new tab"),
+    ("menu.item.i_paste", "Paste"),
+    ("menu.item.i_pin", "Pin"),
+    ("menu.item.i_props", "Properties"),
+    ("menu.item.i_rename", "Rename"),
+    ("menu.item.i_share", "Share this folder"),
+    ("menu.more.empty_trash", "Empty Trash"),
+    ("menu.more.invert", "Invert selection"),
+    ("menu.more.options", "Options"),
+    ("menu.more.pin", "Pin to the side"),
+    ("menu.more.props", "Properties"),
+    ("menu.more.select_all", "Select all"),
+    ("menu.more.select_none", "Select none"),
+    ("menu.more.terminal", "Open in terminal"),
+    ("menu.more.undo", "Undo"),
+    ("menu.new.new_folder", "Folder"),
+    ("menu.new.new_text", "Text document"),
+    ("menu.sort.s_date", "Date modified"),
+    ("menu.sort.s_down", "Descending"),
+    ("menu.sort.s_kind", "Type"),
+    ("menu.sort.s_name", "Name"),
+    ("menu.sort.s_size", "Size"),
+    ("menu.sort.s_up", "Ascending"),
+    ("menu.trashed.t_delete_forever", "Delete forever"),
+    ("menu.trashed.t_empty_trash", "Empty Trash"),
+    ("menu.trashed.t_restore", "Restore"),
+    ("menu.view.pane", "Details pane"),
+    ("menu.view.show_hidden", "Show hidden files"),
+    ("menu.view.v_content", "Content"),
+    ("menu.view.v_details", "Details"),
+    ("menu.view.v_l", "Large icons"),
+    ("menu.view.v_list", "List"),
+    ("menu.view.v_m", "Medium icons"),
+    ("menu.view.v_s", "Small icons"),
+    ("menu.view.v_tiles", "Tiles"),
+    ("menu.view.v_xl", "Extra large icons"),
+    ("new.Text", "New"),
+    ("open.Text", "Open"),
+    ("pane_button.Text", "Details"),
+    ("share2.Text", "Share"),
+    ("sort.Text", "Sort"),
+    ("view.Text", "View"),
 ];
+
+/// The form's words in `lang` (`en`); none when it has none in that language: its own then.
+pub fn words(lang: &str) -> Option<phai_surface::words::Table> {
+    match lang {
+        "en" => Some(WORDS_EN),
+        _ => None,
+    }
+}
+
+/// Shows the form in `lang` (`en`; empty, or one it has no words in: its own, Thai): every
+/// word changes at once, on the next drawing.
+pub fn set_language(live: &mut phai_surface::Live, lang: &str) {
+    live.set_words(lang, words(lang));
+}
+
+/// The form's title in the language of `table` (`live.words`).
+pub fn title_in(table: Option<phai_surface::words::Table>) -> &'static str {
+    phai_surface::words::word(table, "form.Title", FORM.title)
+}
 
 /// The form's theme as designed (its `theme`, the project's sheet): laid over Phai OS's own look.
 pub const THEME_CSS: &str = "";
@@ -66,170 +148,218 @@ pub fn sheet() -> Option<std::sync::Arc<phai_surface::sheet::Sheet>> {
     SHEET.get_or_init(|| phai_surface::sheet::layered(THEME_CSS, OWN_CSS)).clone()
 }
 
-/// A menu by its name (`file` for `menu_file`), for a menu bar's titles (a panel of class `menubar`).
+/// A menu by its name (`file` for `menu_file`), for a menu bar's titles (a panel of class `menubar`),
+/// in English when `english` (`live.english()`).
 pub fn menu_named(name: &str, english: bool) -> Option<Vec<phai_surface::MenuItem>> {
-    let _ = english;
+    menu_named_in(name, if english { words("en") } else { None })
+}
+
+/// A menu by its name in the language of `table` (`live.words`; none: the form's own words).
+pub fn menu_named_in(name: &str, table: Option<phai_surface::words::Table>) -> Option<Vec<phai_surface::MenuItem>> {
+    let _ = table;
     match name {
-        "new" => Some(menu_new_for(english)),
-        "view" => Some(menu_view_for(english)),
-        "sort" => Some(menu_sort_for(english)),
-        "more" => Some(menu_more_for(english)),
-        "item" => Some(menu_item_for(english)),
-        "back" => Some(menu_back_for(english)),
-        "trashed" => Some(menu_trashed_for(english)),
+        "new" => Some(menu_new_in(table)),
+        "view" => Some(menu_view_in(table)),
+        "sort" => Some(menu_sort_in(table)),
+        "more" => Some(menu_more_in(table)),
+        "item" => Some(menu_item_in(table)),
+        "back" => Some(menu_back_in(table)),
+        "trashed" => Some(menu_trashed_in(table)),
         _ => None,
     }
 }
 
 /// The menu "new" as designed.
 pub fn menu_new() -> Vec<phai_surface::MenuItem> {
-    menu_new_for(false)
+    menu_new_in(None)
 }
 
-/// The menu "new", its words in English when `english` (each item's label_en; none: its Thai).
+/// The menu "new", in English when `english`.
 pub fn menu_new_for(english: bool) -> Vec<phai_surface::MenuItem> {
+    menu_new_in(if english { words("en") } else { None })
+}
+
+/// The menu "new" in the language of `table` (`live.words`; none: the form's own words).
+pub fn menu_new_in(table: Option<phai_surface::words::Table>) -> Vec<phai_surface::MenuItem> {
     use phai_surface::MenuItem;
-    let _ = english;
+    use phai_surface::words::word;
+    let _ = table;
     vec![
-        MenuItem::new("new_folder", "โฟลเดอร์").icon("folder").keys("Ctrl+Shift+N"),
-        MenuItem::new("new_text", "เอกสารข้อความ").icon("file").keys(""),
+        MenuItem::new("new_folder", word(table, "menu.new.new_folder", "โฟลเดอร์")).icon("folder").keys("Ctrl+Shift+N"),
+        MenuItem::new("new_text", word(table, "menu.new.new_text", "เอกสารข้อความ")).icon("file").keys(""),
     ]
 }
 
 /// The menu "view" as designed.
 pub fn menu_view() -> Vec<phai_surface::MenuItem> {
-    menu_view_for(false)
+    menu_view_in(None)
 }
 
-/// The menu "view", its words in English when `english` (each item's label_en; none: its Thai).
+/// The menu "view", in English when `english`.
 pub fn menu_view_for(english: bool) -> Vec<phai_surface::MenuItem> {
+    menu_view_in(if english { words("en") } else { None })
+}
+
+/// The menu "view" in the language of `table` (`live.words`; none: the form's own words).
+pub fn menu_view_in(table: Option<phai_surface::words::Table>) -> Vec<phai_surface::MenuItem> {
     use phai_surface::MenuItem;
-    let _ = english;
+    use phai_surface::words::word;
+    let _ = table;
     vec![
-        MenuItem::new("v_xl", "ไอคอนใหญ่พิเศษ").icon("grid").keys("Ctrl+Shift+1"),
-        MenuItem::new("v_l", "ไอคอนใหญ่").icon("grid").keys("Ctrl+Shift+2"),
-        MenuItem::new("v_m", "ไอคอนกลาง").icon("grid").keys("Ctrl+Shift+3"),
-        MenuItem::new("v_s", "ไอคอนเล็ก").icon("grid").keys("Ctrl+Shift+4"),
-        MenuItem::new("v_list", "รายการ").icon("list").keys("Ctrl+Shift+5"),
-        MenuItem::new("v_details", "รายละเอียด").icon("list").keys("Ctrl+Shift+6"),
-        MenuItem::new("v_tiles", "ไทล์").icon("view").keys("Ctrl+Shift+7"),
-        MenuItem::new("v_content", "เนื้อหา").icon("view").keys("Ctrl+Shift+8"),
+        MenuItem::new("v_xl", word(table, "menu.view.v_xl", "ไอคอนใหญ่พิเศษ")).icon("grid").keys("Ctrl+Shift+1"),
+        MenuItem::new("v_l", word(table, "menu.view.v_l", "ไอคอนใหญ่")).icon("grid").keys("Ctrl+Shift+2"),
+        MenuItem::new("v_m", word(table, "menu.view.v_m", "ไอคอนกลาง")).icon("grid").keys("Ctrl+Shift+3"),
+        MenuItem::new("v_s", word(table, "menu.view.v_s", "ไอคอนเล็ก")).icon("grid").keys("Ctrl+Shift+4"),
+        MenuItem::new("v_list", word(table, "menu.view.v_list", "รายการ")).icon("list").keys("Ctrl+Shift+5"),
+        MenuItem::new("v_details", word(table, "menu.view.v_details", "รายละเอียด")).icon("list").keys("Ctrl+Shift+6"),
+        MenuItem::new("v_tiles", word(table, "menu.view.v_tiles", "ไทล์")).icon("view").keys("Ctrl+Shift+7"),
+        MenuItem::new("v_content", word(table, "menu.view.v_content", "เนื้อหา")).icon("view").keys("Ctrl+Shift+8"),
         MenuItem::line(),
-        MenuItem::new("pane", "บานรายละเอียด").icon("pane").keys(""),
+        MenuItem::new("pane", word(table, "menu.view.pane", "บานรายละเอียด")).icon("pane").keys(""),
         MenuItem::line(),
-        MenuItem::new("show_hidden", "แสดงไฟล์ที่ซ่อน").icon("").keys("Ctrl+H"),
+        MenuItem::new("show_hidden", word(table, "menu.view.show_hidden", "แสดงไฟล์ที่ซ่อน")).icon("").keys("Ctrl+H"),
     ]
 }
 
 /// The menu "sort" as designed.
 pub fn menu_sort() -> Vec<phai_surface::MenuItem> {
-    menu_sort_for(false)
+    menu_sort_in(None)
 }
 
-/// The menu "sort", its words in English when `english` (each item's label_en; none: its Thai).
+/// The menu "sort", in English when `english`.
 pub fn menu_sort_for(english: bool) -> Vec<phai_surface::MenuItem> {
+    menu_sort_in(if english { words("en") } else { None })
+}
+
+/// The menu "sort" in the language of `table` (`live.words`; none: the form's own words).
+pub fn menu_sort_in(table: Option<phai_surface::words::Table>) -> Vec<phai_surface::MenuItem> {
     use phai_surface::MenuItem;
-    let _ = english;
+    use phai_surface::words::word;
+    let _ = table;
     vec![
-        MenuItem::new("s_name", "ชื่อ").icon("").keys(""),
-        MenuItem::new("s_date", "วันที่แก้ไข").icon("").keys(""),
-        MenuItem::new("s_kind", "ชนิด").icon("").keys(""),
-        MenuItem::new("s_size", "ขนาด").icon("").keys(""),
+        MenuItem::new("s_name", word(table, "menu.sort.s_name", "ชื่อ")).icon("").keys(""),
+        MenuItem::new("s_date", word(table, "menu.sort.s_date", "วันที่แก้ไข")).icon("").keys(""),
+        MenuItem::new("s_kind", word(table, "menu.sort.s_kind", "ชนิด")).icon("").keys(""),
+        MenuItem::new("s_size", word(table, "menu.sort.s_size", "ขนาด")).icon("").keys(""),
         MenuItem::line(),
-        MenuItem::new("s_up", "น้อยไปมาก").icon("").keys(""),
-        MenuItem::new("s_down", "มากไปน้อย").icon("").keys(""),
+        MenuItem::new("s_up", word(table, "menu.sort.s_up", "น้อยไปมาก")).icon("").keys(""),
+        MenuItem::new("s_down", word(table, "menu.sort.s_down", "มากไปน้อย")).icon("").keys(""),
     ]
 }
 
 /// The menu "more" as designed.
 pub fn menu_more() -> Vec<phai_surface::MenuItem> {
-    menu_more_for(false)
+    menu_more_in(None)
 }
 
-/// The menu "more", its words in English when `english` (each item's label_en; none: its Thai).
+/// The menu "more", in English when `english`.
 pub fn menu_more_for(english: bool) -> Vec<phai_surface::MenuItem> {
+    menu_more_in(if english { words("en") } else { None })
+}
+
+/// The menu "more" in the language of `table` (`live.words`; none: the form's own words).
+pub fn menu_more_in(table: Option<phai_surface::words::Table>) -> Vec<phai_surface::MenuItem> {
     use phai_surface::MenuItem;
-    let _ = english;
+    use phai_surface::words::word;
+    let _ = table;
     vec![
-        MenuItem::new("undo", "เลิกทำ").icon("back").keys("Ctrl+Z"),
+        MenuItem::new("undo", word(table, "menu.more.undo", "เลิกทำ")).icon("back").keys("Ctrl+Z"),
         MenuItem::line(),
-        MenuItem::new("pin", "ปักหมุดไว้ด้านข้าง").icon("pin").keys(""),
+        MenuItem::new("pin", word(table, "menu.more.pin", "ปักหมุดไว้ด้านข้าง")).icon("pin").keys(""),
         MenuItem::line(),
-        MenuItem::new("select_all", "เลือกทั้งหมด").icon("").keys("Ctrl+A"),
-        MenuItem::new("select_none", "ไม่เลือก").icon("").keys(""),
-        MenuItem::new("invert", "กลับการเลือก").icon("").keys(""),
+        MenuItem::new("select_all", word(table, "menu.more.select_all", "เลือกทั้งหมด")).icon("").keys("Ctrl+A"),
+        MenuItem::new("select_none", word(table, "menu.more.select_none", "ไม่เลือก")).icon("").keys(""),
+        MenuItem::new("invert", word(table, "menu.more.invert", "กลับการเลือก")).icon("").keys(""),
         MenuItem::line(),
-        MenuItem::new("terminal", "เปิดในเทอร์มินัล").icon("terminal").keys(""),
-        MenuItem::new("empty_trash", "ล้างถังขยะ").icon("delete").keys(""),
+        MenuItem::new("terminal", word(table, "menu.more.terminal", "เปิดในเทอร์มินัล")).icon("terminal").keys(""),
+        MenuItem::new("empty_trash", word(table, "menu.more.empty_trash", "ล้างถังขยะ")).icon("delete").keys(""),
         MenuItem::line(),
-        MenuItem::new("props", "คุณสมบัติ").icon("edit").keys(""),
-        MenuItem::new("options", "ตัวเลือก").icon("settings").keys(""),
+        MenuItem::new("props", word(table, "menu.more.props", "คุณสมบัติ")).icon("edit").keys(""),
+        MenuItem::new("options", word(table, "menu.more.options", "ตัวเลือก")).icon("settings").keys(""),
     ]
 }
 
 /// The menu "item" as designed.
 pub fn menu_item() -> Vec<phai_surface::MenuItem> {
-    menu_item_for(false)
+    menu_item_in(None)
 }
 
-/// The menu "item", its words in English when `english` (each item's label_en; none: its Thai).
+/// The menu "item", in English when `english`.
 pub fn menu_item_for(english: bool) -> Vec<phai_surface::MenuItem> {
+    menu_item_in(if english { words("en") } else { None })
+}
+
+/// The menu "item" in the language of `table` (`live.words`; none: the form's own words).
+pub fn menu_item_in(table: Option<phai_surface::words::Table>) -> Vec<phai_surface::MenuItem> {
     use phai_surface::MenuItem;
-    let _ = english;
+    use phai_surface::words::word;
+    let _ = table;
     vec![
-        MenuItem::new("i_open", "เปิด").icon("").keys("Enter"),
-        MenuItem::new("i_open_tab", "เปิดในแท็บใหม่").icon("").keys(""),
+        MenuItem::new("i_open", word(table, "menu.item.i_open", "เปิด")).icon("").keys("Enter"),
+        MenuItem::new("i_open_tab", word(table, "menu.item.i_open_tab", "เปิดในแท็บใหม่")).icon("").keys(""),
         MenuItem::line(),
-        MenuItem::new("i_cut", "ตัด").icon("cut").keys("Ctrl+X"),
-        MenuItem::new("i_copy", "คัดลอก").icon("copy").keys("Ctrl+C"),
-        MenuItem::new("i_paste", "วาง").icon("paste").keys("Ctrl+V"),
-        MenuItem::new("i_rename", "เปลี่ยนชื่อ").icon("rename").keys("F2"),
-        MenuItem::new("i_delete", "ลบ").icon("delete").keys("Delete"),
+        MenuItem::new("i_cut", word(table, "menu.item.i_cut", "ตัด")).icon("cut").keys("Ctrl+X"),
+        MenuItem::new("i_copy", word(table, "menu.item.i_copy", "คัดลอก")).icon("copy").keys("Ctrl+C"),
+        MenuItem::new("i_paste", word(table, "menu.item.i_paste", "วาง")).icon("paste").keys("Ctrl+V"),
+        MenuItem::new("i_rename", word(table, "menu.item.i_rename", "เปลี่ยนชื่อ")).icon("rename").keys("F2"),
+        MenuItem::new("i_delete", word(table, "menu.item.i_delete", "ลบ")).icon("delete").keys("Delete"),
         MenuItem::line(),
-        MenuItem::new("i_pin", "ปักหมุด").icon("pin").keys(""),
-        MenuItem::new("i_share", "แชร์โฟลเดอร์นี้").icon("share").keys(""),
-        MenuItem::new("i_admin", "เปิดในฐานะผู้ดูแลเครื่อง").icon("key").keys(""),
-        MenuItem::new("i_props", "คุณสมบัติ").icon("settings").keys(""),
+        MenuItem::new("i_pin", word(table, "menu.item.i_pin", "ปักหมุด")).icon("pin").keys(""),
+        MenuItem::new("i_share", word(table, "menu.item.i_share", "แชร์โฟลเดอร์นี้")).icon("share").keys(""),
+        MenuItem::new("i_admin", word(table, "menu.item.i_admin", "เปิดในฐานะผู้ดูแลเครื่อง")).icon("key").keys(""),
+        MenuItem::new("i_props", word(table, "menu.item.i_props", "คุณสมบัติ")).icon("settings").keys(""),
     ]
 }
 
 /// The menu "back" as designed.
 pub fn menu_back() -> Vec<phai_surface::MenuItem> {
-    menu_back_for(false)
+    menu_back_in(None)
 }
 
-/// The menu "back", its words in English when `english` (each item's label_en; none: its Thai).
+/// The menu "back", in English when `english`.
 pub fn menu_back_for(english: bool) -> Vec<phai_surface::MenuItem> {
+    menu_back_in(if english { words("en") } else { None })
+}
+
+/// The menu "back" in the language of `table` (`live.words`; none: the form's own words).
+pub fn menu_back_in(table: Option<phai_surface::words::Table>) -> Vec<phai_surface::MenuItem> {
     use phai_surface::MenuItem;
-    let _ = english;
+    use phai_surface::words::word;
+    let _ = table;
     vec![
-        MenuItem::new("b_paste", "วาง").icon("paste").keys("Ctrl+V"),
-        MenuItem::new("b_new_folder", "โฟลเดอร์ใหม่").icon("folder").keys("Ctrl+Shift+N"),
-        MenuItem::new("b_new_text", "เอกสารข้อความใหม่").icon("file").keys(""),
+        MenuItem::new("b_paste", word(table, "menu.back.b_paste", "วาง")).icon("paste").keys("Ctrl+V"),
+        MenuItem::new("b_new_folder", word(table, "menu.back.b_new_folder", "โฟลเดอร์ใหม่")).icon("folder").keys("Ctrl+Shift+N"),
+        MenuItem::new("b_new_text", word(table, "menu.back.b_new_text", "เอกสารข้อความใหม่")).icon("file").keys(""),
         MenuItem::line(),
-        MenuItem::new("b_refresh", "รีเฟรช").icon("restart").keys("F5"),
-        MenuItem::new("b_select_all", "เลือกทั้งหมด").icon("").keys("Ctrl+A"),
-        MenuItem::new("b_terminal", "เปิดในเทอร์มินัล").icon("terminal").keys(""),
-        MenuItem::new("b_admin", "เปิดในฐานะผู้ดูแลเครื่อง").icon("key").keys(""),
+        MenuItem::new("b_refresh", word(table, "menu.back.b_refresh", "รีเฟรช")).icon("restart").keys("F5"),
+        MenuItem::new("b_select_all", word(table, "menu.back.b_select_all", "เลือกทั้งหมด")).icon("").keys("Ctrl+A"),
+        MenuItem::new("b_terminal", word(table, "menu.back.b_terminal", "เปิดในเทอร์มินัล")).icon("terminal").keys(""),
+        MenuItem::new("b_admin", word(table, "menu.back.b_admin", "เปิดในฐานะผู้ดูแลเครื่อง")).icon("key").keys(""),
         MenuItem::line(),
-        MenuItem::new("b_props", "คุณสมบัติ").icon("settings").keys(""),
+        MenuItem::new("b_props", word(table, "menu.back.b_props", "คุณสมบัติ")).icon("settings").keys(""),
     ]
 }
 
 /// The menu "trashed" as designed.
 pub fn menu_trashed() -> Vec<phai_surface::MenuItem> {
-    menu_trashed_for(false)
+    menu_trashed_in(None)
 }
 
-/// The menu "trashed", its words in English when `english` (each item's label_en; none: its Thai).
+/// The menu "trashed", in English when `english`.
 pub fn menu_trashed_for(english: bool) -> Vec<phai_surface::MenuItem> {
+    menu_trashed_in(if english { words("en") } else { None })
+}
+
+/// The menu "trashed" in the language of `table` (`live.words`; none: the form's own words).
+pub fn menu_trashed_in(table: Option<phai_surface::words::Table>) -> Vec<phai_surface::MenuItem> {
     use phai_surface::MenuItem;
-    let _ = english;
+    use phai_surface::words::word;
+    let _ = table;
     vec![
-        MenuItem::new("t_restore", "กู้คืน").icon("restore").keys(""),
-        MenuItem::new("t_delete_forever", "ลบถาวร").icon("delete").keys(""),
+        MenuItem::new("t_restore", word(table, "menu.trashed.t_restore", "กู้คืน")).icon("restore").keys(""),
+        MenuItem::new("t_delete_forever", word(table, "menu.trashed.t_delete_forever", "ลบถาวร")).icon("delete").keys(""),
         MenuItem::line(),
-        MenuItem::new("t_empty_trash", "ล้างถังขยะ").icon("").keys(""),
+        MenuItem::new("t_empty_trash", word(table, "menu.trashed.t_empty_trash", "ล้างถังขยะ")).icon("").keys(""),
     ]
 }
 

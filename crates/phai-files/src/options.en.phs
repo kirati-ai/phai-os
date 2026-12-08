@@ -1,0 +1,33 @@
+# Options (ตัวเลือก) in en: key = words, a line each (Phai Studio, docs/phaiform.md "ตารางคำ").
+# An empty one shows the form's own words. \n is a new line.
+
+# ตัวเลือก
+form.Title = Options
+# ตัวเลือกของไฟล์
+title.Text = File options
+# การเปิด
+s_open.Text = Opening
+# คลิกครั้งเดียวเพื่อเปิด (เหมือนลิงก์)
+single_click.Text = Single-click to open (like a link)
+# เปิดบานรายละเอียดเมื่อเปิดหน้าต่าง
+pane.Text = Show the details pane when a window opens
+# การแสดง
+s_show.Text = Showing
+# แสดงไอคอนเสมอ ไม่แสดงรูปย่อ
+icons_only.Text = Always show icons, never thumbnails
+# แสดงไฟล์และโฟลเดอร์ที่ซ่อนอยู่
+hidden.Text = Show hidden files and folders
+# แสดงที่อยู่เต็มในแถบชื่อเรื่อง
+full_path.Text = Show the full path in the title bar
+# การลบ
+s_delete.Text = Deleting
+# ถามก่อนย้ายไปถังขยะ
+ask_trash.Text = Ask before moving to the Trash
+# คืนค่าเริ่มต้น
+restore.Text = Restore defaults
+# ตกลง
+ok.Text = OK
+# ยกเลิก
+cancel.Text = Cancel
+# นำไปใช้
+apply.Text = Apply

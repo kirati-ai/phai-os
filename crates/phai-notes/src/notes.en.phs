@@ -1,0 +1,25 @@
+# Notes (สมุดจด) in en: key = words, a line each (Phai Studio, docs/phaiform.md "ตารางคำ").
+# An empty one shows the form's own words. \n is a new line.
+
+# สมุดจด
+form.Title = Notes
+# file | ไฟล์\nedit | แก้ไข\nview | มุมมอง\n
+menubar.Text = file | File\nedit | Edit\nview | View\n
+# พิมพ์ที่นี่ บันทึกให้เองทุกครั้งที่หยุดพิมพ์
+page.Text = Type here. It saves itself whenever you stop typing.
+# หน้าใหม่
+menu.file.new_page = New page
+# หน้าต่างใหม่
+menu.file.new_window = New window
+# บันทึก
+menu.file.save = Save
+# เปิดในฐานะผู้ดูแลเครื่อง
+menu.file.admin = Open as the machine's administrator
+# ปิดหน้าต่าง
+menu.file.close = Close window
+# เลือกทั้งหมด
+menu.edit.select_all = Select all
+# วันที่และเวลา
+menu.edit.date_time = Date and time
+# แถบสถานะ
+menu.view.status_bar = Status bar

@@ -38,6 +38,7 @@ pub fn live(rows: &[(String, &'static str, bool)], at: (i32, i32)) -> Live {
     m.width = width;
     m.above = Some(at.1);
     let mut live = Live::default();
+    crate::desktop_ui::set_language(&mut live, &phai_surface::words::language());
     live.menu = Some(m);
     live.css = crate::desktop_ui::sheet();
     live
