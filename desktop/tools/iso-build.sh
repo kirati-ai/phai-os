@@ -51,6 +51,11 @@ rm -f "$desktop/iso/overlay/usr/share/fonts/google-thai/SHA256SUMS" "$desktop/is
 rm -rf "$desktop/iso/overlay/usr/share/fonts/office"
 cp -R "$root/assets/fonts/office" "$desktop/iso/overlay/usr/share/fonts/office"
 rm -f "$desktop/iso/overlay/usr/share/fonts/office/SHA256SUMS"
+# TH Sarabun PSK (GPL v2+ with the font exception, assets/fonts/gpl): its own files with the GPL's text, never
+# read into Phai's code (the owner, 2026-12-09: "Put it on the CD"); Thai government documents name it
+rm -rf "$desktop/iso/overlay/usr/share/fonts/th-sarabun-psk"
+cp -R "$root/assets/fonts/gpl/th-sarabun-psk" "$desktop/iso/overlay/usr/share/fonts/th-sarabun-psk"
+rm -f "$desktop/iso/overlay/usr/share/fonts/th-sarabun-psk/SHA256SUMS"
 for p in phai phai-display phai-install phai-calc phai-notes phai-files phai-view phai-help phai-center phai-ntp phai-dhcp phai-print phai-win phai-users phai-init phai-rc phai-initramfs phai-splash phai-wifi; do
 	cp "$root/target/x86_64-unknown-linux-musl/release/$p" "$desktop/iso/overlay/usr/local/bin/$p"
 done

@@ -12,5 +12,5 @@ license.workspace = true
 [dev-dependencies]
 # Phai's icon drawing, Phai Studio's since 2026-12-04
 phai-icon = { path = "../../../phai-studio/crates/phai-icon" }
-# SHA-256 (FIPS 180-4) for the font files' sums
+# SHA-256 (FIPS 180-4) for the font files' sums (tests)
 phai-crypto = { path = "../phai-crypto" }
