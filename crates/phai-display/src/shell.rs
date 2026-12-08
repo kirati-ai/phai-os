@@ -790,6 +790,8 @@ pub struct Faces {
     run_layouts: HashMap<(String, bool, bool, String, u32), (Vec<Placed>, f32)>,
     /// [`phai_font::private::generation`] when the runs' faces were last looked for.
     private_generation: u64,
+    /// No free font stands in for a missing one (to measure what the stand-ins give).
+    no_stand_ins: bool,
 }
 
 /// The face a document's run is drawn in: the file found for its family, bold and italic, and
@@ -800,6 +802,12 @@ pub struct RunFont {
     cache: Cache,
     fake_bold: bool,
     fake_italic: bool,
+    /// A free font standing in for a missing one (phai_font::substitute): drawn this many times the
+    /// size asked (1 for the family itself), its lines as tall as the missing font's (`line`), and
+    /// the stand-in's family (`stands_in`).
+    scale: f32,
+    line: Option<phai_font::LineMetrics>,
+    stands_in: Option<&'static str>,
 }
 
 impl Faces {
@@ -840,6 +848,13 @@ impl Faces {
         Faces { face_list: Some(faces), ..Default::default() }
     }
 
+    /// The same, with no stand-in for a missing font (a missing family drawn in the regular fonts,
+    /// as before phai_font::substitute): to measure what the stand-ins give.
+    pub fn without_stand_ins(mut self) -> Faces {
+        self.no_stand_ins = true;
+        self
+    }
+
     /// The face of family `name` nearest to `bold` and `italic` read (once): true when the family
     /// is installed. Bounded as [`Faces::load`] is.
     fn load_run(&mut self, name: &str, bold: bool, italic: bool) -> bool {
@@ -873,7 +888,23 @@ impl Faces {
                 let data = phai_font::private::data(&f.path)?;
                 Font::parse(data.to_vec()).ok().map(|font| (font, f.weight, f.italic))
             });
-        let run = found.map(|(font, weight, slanted)| RunFont { font, cache: Cache::default(), fake_bold: bold && weight < 600, fake_italic: italic && !slanted });
+        let mut run = found.map(|(font, weight, slanted)| RunFont { font, cache: Cache::default(), fake_bold: bold && weight < 600, fake_italic: italic && !slanted, scale: 1.0, line: None, stands_in: None });
+        if run.is_none() && !self.no_stand_ins {
+            // missing here (Microsoft's Cordia New on a machine without it): the free font nearest
+            // in width, at the size that makes it as wide, in the missing font's line height
+            let private = phai_font::private::faces();
+            let find = |fam: &str| phai_font::system::find_face(list, fam, bold, italic).filter(|f| !f.family.is_empty()).or_else(|| phai_font::system::find_face(&private, fam, bold, italic));
+            if let Some((c, line)) = phai_font::substitute::stand_in(name, |fam| find(fam).is_some()) {
+                let face = find(c.family);
+                let font = face.and_then(|f| match phai_font::private::data(&f.path) {
+                    Some(d) => Font::parse(d.to_vec()).ok(),
+                    None => std::fs::metadata(&f.path).ok().filter(|m| m.len() <= Faces::MAX_FILE).and_then(|_| std::fs::read(&f.path).ok()).and_then(|d| Font::parse_index(d, f.index).ok()),
+                });
+                if let (Some(font), Some(f)) = (font, face) {
+                    run = Some(RunFont { font, cache: Cache::default(), fake_bold: bold && f.weight < 600, fake_italic: italic && !f.italic, scale: c.scale, line: Some(line), stands_in: Some(c.family) });
+                }
+            }
+        }
         self.bytes += run.as_ref().map_or(0, |r| r.font.data().len());
         let ok = run.is_some();
         self.runs.insert(key, run);
@@ -1383,7 +1414,7 @@ impl Look {
         if let Some(name) = face.filter(|n| self.faces.load_run(n, bold, italic)) {
             let key = (name.trim().to_lowercase(), bold, italic, s.to_string(), px.to_bits());
             let Some(Some(run)) = self.faces.runs.get(&(key.0.clone(), bold, italic)) else { return (Vec::new(), 0.0, false, false) };
-            let (fb, fi) = (run.fake_bold, run.fake_italic);
+            let (fb, fi, scale) = (run.fake_bold, run.fake_italic, run.scale);
             if let Some((g, w)) = self.faces.run_layouts.get(&key) {
                 return (g.clone(), *w, fb, fi);
             }
@@ -1395,7 +1426,7 @@ impl Look {
             // phai-office's session, 2026-12-08)
             let fallback = if bold { &self.bold } else { &self.regular };
             let fonts: Vec<&Font> = std::iter::once(&run.font).chain(fallback.iter()).collect();
-            let (g, w) = layout(&fonts, s, px);
+            let (g, w) = layout(&fonts, s, px * scale);
             self.faces.run_layouts.insert(key, (g.clone(), w));
             return (g, w, fb, fi);
         }
@@ -1405,19 +1436,29 @@ impl Look {
 
     /// A document's run as [`text_run`] draws it, for a program that draws it elsewhere (ใบไผ่'s
     /// PDF: the same glyphs embedded): its glyphs shaped at `px` (each glyph's `font` a place in the
-    /// fonts given back), its width, whether bold and italic are made up, and the fonts (the face's,
-    /// then the desktop's fallbacks it was shaped with). Control characters are left out and a tab
+    /// fonts given back), its width, whether bold and italic are made up, the fonts (the face's,
+    /// then the desktop's fallbacks it was shaped with), and the size they were shaped at over `px`
+    /// (a stand-in's scale, 1 for the face itself). Control characters are left out and a tab
     /// is four spaces, as on the screen: `s` should have none for the clusters to be its offsets.
     #[allow(clippy::type_complexity)]
-    pub fn run_glyphs(&mut self, face: Option<&str>, s: &str, px: f32, bold: bool, italic: bool) -> (Vec<Placed>, f32, bool, bool, Vec<&Font>) {
+    pub fn run_glyphs(&mut self, face: Option<&str>, s: &str, px: f32, bold: bool, italic: bool) -> (Vec<Placed>, f32, bool, bool, Vec<&Font>, f32) {
         let (glyphs, w, fake_bold, fake_italic) = self.shaped_run(face, s, px, bold, italic);
         let key = face.map(|n| (n.trim().to_lowercase(), bold, italic));
         let Look { regular, bold: heavy, faces, .. } = self;
-        let fonts: Vec<&Font> = match key.and_then(|k| faces.runs.get(&k)) {
-            Some(Some(run)) => std::iter::once(&run.font).chain(if bold { heavy.iter() } else { regular.iter() }).collect(),
-            _ => if bold { heavy.iter().collect() } else { regular.iter().collect() },
+        let (fonts, scale): (Vec<&Font>, f32) = match key.and_then(|k| faces.runs.get(&k)) {
+            Some(Some(run)) => (std::iter::once(&run.font).chain(if bold { heavy.iter() } else { regular.iter() }).collect(), run.scale),
+            _ => (if bold { heavy.iter().collect() } else { regular.iter().collect() }, 1.0),
         };
-        (glyphs, w, fake_bold, fake_italic, fonts)
+        (glyphs, w, fake_bold, fake_italic, fonts, scale)
+    }
+
+    /// The free font standing in for `face` when it is missing here (phai_font::substitute), for
+    /// a font box that says which font draws it; `None` when the face is there or has no stand-in.
+    pub fn stand_in_for(&mut self, face: &str, bold: bool, italic: bool) -> Option<&'static str> {
+        if !self.faces.load_run(face, bold, italic) {
+            return None;
+        }
+        self.faces.runs.get(&(face.trim().to_lowercase(), bold, italic))?.as_ref()?.stands_in
     }
 
     /// A document's run's width in logical units (exact: the desktop's text size does not change it).
@@ -1431,7 +1472,7 @@ impl Look {
     pub fn metrics_run(&mut self, face: Option<&str>, size: f32, bold: bool, italic: bool) -> phai_surface::RunMetrics {
         let m = match face.filter(|n| self.faces.load_run(n, bold, italic)) {
             Some(name) => match self.faces.runs.get(&(name.trim().to_lowercase(), bold, italic)) {
-                Some(Some(run)) => run.font.line_metrics(),
+                Some(Some(run)) => run.line.unwrap_or_else(|| run.font.line_metrics()),
                 _ => Default::default(),
             },
             None => self.regular.first().map(|f| f.line_metrics()).unwrap_or_default(),
@@ -1452,11 +1493,11 @@ fn text_run(c: &mut Canvas, look: &mut Look, face: Option<&str>, s: &str, size: 
     let Look { regular, bold: heavy, cache, cache_bold, faces, .. } = look;
     match key.and_then(|k| faces.runs.get_mut(&k)) {
         Some(Some(run)) => {
-            let RunFont { font, cache, .. } = run;
+            let RunFont { font, cache, scale, .. } = run;
             // the fonts it was shaped with ([`Look::shaped_run`]): the bold ones after the face for bold
             let fallback = if bold { &*heavy } else { &*regular };
             let fonts: Vec<&Font> = std::iter::once(&*font).chain(fallback.iter()).collect();
-            draw_glyphs_styled(c, &glyphs, &fonts, cache, px, x, y, color, fake_italic, fake_bold);
+            draw_glyphs_styled(c, &glyphs, &fonts, cache, px * *scale, x, y, color, fake_italic, fake_bold);
         }
         _ => {
             let (fonts, cache): (Vec<&Font>, &mut Cache) = if bold { (heavy.iter().collect(), cache_bold) } else { (regular.iter().collect(), cache) };
@@ -4363,6 +4404,41 @@ mod tests {
         // its own bold face, nothing made up
         let run = look.faces.runs.get(&(name.to_lowercase(), true, false)).unwrap().as_ref().unwrap();
         assert!(!run.fake_bold && run.font.weight() == own.weight());
+    }
+
+    /// A document in Cordia New on a machine without it: Sarabun (here as a program brings it)
+    /// stands in at the size that makes it as wide, in Cordia New's own line height (phai_font::
+    /// substitute), and says so; installed, Cordia New is drawn itself (phai-office's session).
+    #[test]
+    fn a_missing_font_is_drawn_in_its_nearest_free_stand_in() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts/google-thai/sarabun");
+        let Ok(regular) = std::fs::read(dir.join("Sarabun-Regular.ttf")) else { return eprintln!("skipped: no Sarabun here") };
+        phai_font::private::add("Sarabun", regular);
+        let mut look = crate::look(400, 60);
+        look.faces = Faces::with_faces(Vec::new());
+        let s = "การประชุมคณะกรรมการ Committee 2026";
+        let (sub, line) = phai_font::substitute::stand_in("Cordia New", |f| f == "Sarabun").unwrap();
+        assert_eq!(look.stand_in_for("Cordia New", false, false), Some("Sarabun"));
+        let w = look.width_run(Some("Cordia New"), s, 20.0, false, false);
+        let sarabun = look.width_run(Some("Sarabun"), s, 20.0 * sub.scale, false, false);
+        assert!((w - sarabun).abs() < 0.05, "{w} against Sarabun at {} pt: {sarabun}", 20.0 * sub.scale);
+        let m = look.metrics_run(Some("Cordia New"), 20.0, false, false);
+        assert!((m.ascent - line.ascent * 20.0).abs() < 1e-3 && (m.descent - line.descent * 20.0).abs() < 1e-3, "Cordia New's own line");
+        let (_, _, _, _, _, scale) = look.run_glyphs(Some("Cordia New"), s, 20.0, false, false);
+        assert_eq!(scale, sub.scale);
+        // drawn: something on the canvas
+        let mut c = Canvas::new(400, 60);
+        text_run(&mut c, &mut look, Some("Cordia New"), s, 20.0, 4, 40, (255, 255, 255), false, false);
+        assert!(c.px.iter().any(|&p| p & 0xFF >= 0x80));
+        // a family with no stand-in in the table, and one that is there, say nothing
+        assert_eq!(look.stand_in_for("No Such Font", false, false), None);
+        assert_eq!(look.stand_in_for("Sarabun", false, false), None);
+        // where Cordia New is installed (Windows), it is drawn itself
+        let faces = phai_font::system::installed_faces();
+        if phai_font::system::find_face(&faces, "Cordia New", false, false).is_some_and(|f| f.family.eq_ignore_ascii_case("Cordia New")) {
+            let mut here = crate::look(400, 60);
+            assert_eq!(here.stand_in_for("Cordia New", false, false), None);
+        }
     }
 
     #[test]
