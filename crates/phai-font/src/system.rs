@@ -146,6 +146,31 @@ pub fn read_names(path: &Path) -> Vec<FontName> {
     faces(&mut src).into_iter().map(|f| FontName { family: f.family, thai: f.thai, path: path.to_path_buf(), index: f.index }).collect()
 }
 
+/// The folders of fonts programs brought ([`add_folder`]), looked in after the system's own.
+static BROUGHT: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+/// At most this many folders brought: a program that adds one each time it opens a document must not
+/// make every list of the fonts longer without end.
+const MAX_BROUGHT: usize = 32;
+
+/// A folder of fonts a program brings beside it (ใบไผ่'s fonts as wide as Microsoft's: Liberation,
+/// Carlito, Caladea, phai-os assets/fonts/office), found by [`installed`] and [`installed_faces`]
+/// after the system's own folders, as if installed: each file read only when it is drawn. Lists made
+/// before are not changed (a program adds its folders at its start). False, and nothing kept, for a
+/// folder that is not there, one given already, or past [`MAX_BROUGHT`].
+pub fn add_folder(dir: &Path) -> bool {
+    if !dir.is_dir() {
+        return false;
+    }
+    let real = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let mut b = BROUGHT.lock().unwrap_or_else(|e| e.into_inner());
+    if b.contains(&real) || b.len() >= MAX_BROUGHT {
+        return false;
+    }
+    b.push(real);
+    true
+}
+
 /// The folders fonts are installed in, on this system.
 fn roots() -> Vec<PathBuf> {
     let env = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
@@ -172,6 +197,7 @@ fn roots() -> Vec<PathBuf> {
             r.push(h.join(".fonts"));
         }
     }
+    r.extend(BROUGHT.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned());
     r
 }
 
@@ -620,6 +646,33 @@ fn style<S: Source>(s: &mut S, off: u64, len: u64) -> Option<(bool, u32, u16, bo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A program's own folder of fonts (ใบไผ่'s Liberation, Carlito, Caladea) is found as if installed,
+    /// every face of it; a folder not there, given twice, or past the bound is not kept.
+    #[test]
+    fn a_folder_a_program_brings_is_found_as_installed() {
+        let Some(dir) = phai_os_fonts() else { return };
+        let office = dir.join("office");
+        assert!(!add_folder(&office.join("no-such-folder")));
+        assert!(!add_folder(&office.join("SHA256SUMS")), "a file is no folder");
+        let first = add_folder(&office);
+        assert!(!add_folder(&office) && !add_folder(&office.join("../office")), "the same folder once");
+        assert!(first || BROUGHT.lock().unwrap().len() <= MAX_BROUGHT);
+        let faces = installed_faces();
+        for (family, bold, italic) in [("Liberation Sans", false, false), ("Liberation Serif", true, false), ("Liberation Mono", false, true), ("Carlito", true, true), ("Caladea", false, false)] {
+            let f = find_face(&faces, family, bold, italic).unwrap_or_else(|| panic!("{family}"));
+            assert_eq!((f.weight >= 600, f.italic), (bold, italic), "{family}");
+        }
+        assert!(find(&installed(), "carlito").is_some(), "in the font menu's list too");
+        // bounded: a program that adds folders without end keeps at most MAX_BROUGHT
+        for i in 0..(MAX_BROUGHT + 8) {
+            let d = std::env::temp_dir().join(format!("phai-font-brought-{}-{i}", std::process::id()));
+            let _ = std::fs::create_dir_all(&d);
+            add_folder(&d);
+            let _ = std::fs::remove_dir(&d);
+        }
+        assert_eq!(BROUGHT.lock().unwrap().len(), MAX_BROUGHT);
+    }
 
     /// phai-os's fonts (read only), or None with a note when that folder is not beside this one.
     fn phai_os_fonts() -> Option<PathBuf> {

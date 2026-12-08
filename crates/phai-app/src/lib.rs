@@ -861,14 +861,19 @@ pub fn dialog_key(prog: &mut dyn Program, p: &mut dyn Painter, k: Key) -> bool {
     true
 }
 
-/// The pointer's shape at (x, y): an open menu's arrow, a text box's I-beam, else the program's.
+/// The pointer's shape at (x, y): an open menu's arrow, a text box's I-beam, else the program's. On
+/// a document's page (a panel of class `document`, an I-beam on its words) the program is asked
+/// first: what it draws there itself has its own shape (a chosen picture's handles: the resize
+/// arrows, the owner 2026-12-09: "cursor ในการย่อรูปก็เปลี่ยนด้วย").
 pub fn cursor_at(prog: &dyn Program, area: Rect, x: i32, y: i32) -> Cursor {
     if prog.live().dialog.is_some() {
         return Cursor::Default;
     }
     let form = *prog.form();
+    let outside_menu = prog.live().menu.as_ref().is_none_or(|m| m.hit(area, x, y) == MenuHit::Outside);
     match form.cursor_at(area, prog.live(), x, y) {
-        Cursor::Default if prog.live().menu.as_ref().is_none_or(|m| m.hit(area, x, y) == MenuHit::Outside) => prog.cursor(x, y).unwrap_or_default(),
+        Cursor::Default if outside_menu => prog.cursor(x, y).unwrap_or_default(),
+        Cursor::Text if outside_menu && form.doc_box(area, prog.live(), x, y).is_some() => prog.cursor(x, y).unwrap_or(Cursor::Text),
         c => c,
     }
 }
