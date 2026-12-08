@@ -273,6 +273,50 @@ impl<'a> Reader<'a> {
     }
 }
 
+/// The question of a unicast DNS message (RFC 1035 4.1.2) without reading the rest: its name,
+/// type and class as they are (no mDNS bits), and where the question ends. For a server that
+/// answers or passes messages on as bytes.
+pub fn question(b: &[u8]) -> Result<(Name, u16, u16, usize), BadMessage> {
+    let mut r = Reader { b, at: 12 };
+    if b.len() < 12 || u16::from_be_bytes([b[4], b[5]]) != 1 {
+        return Err(BadMessage("not one question"));
+    }
+    let name = r.name()?;
+    let qtype = r.u16()?;
+    let class = r.u16()?;
+    Ok((name, qtype, class, r.at))
+}
+
+/// Where each record's TTL is in a message, as byte offsets, so the TTLs can be lowered in place
+/// (RFC 1035 4.1.3) without writing the message again: a record's data may hold pointers into
+/// the message (CNAME, MX, SOA...), which would break if it were re-encoded. The EDNS OPT record
+/// (type 41, RFC 6891 6.1.3) is left out: its "TTL" is flags.
+pub fn ttl_places(b: &[u8]) -> Result<Vec<usize>, BadMessage> {
+    let mut r = Reader { b, at: 0 };
+    r.u16()?;
+    r.u16()?;
+    let q = r.u16()?;
+    let n = r.u16()? as usize + r.u16()? as usize + r.u16()? as usize;
+    for _ in 0..q {
+        r.name()?;
+        r.u16()?;
+        r.u16()?;
+    }
+    let mut out = Vec::new();
+    for _ in 0..n {
+        r.name()?;
+        let rtype = r.u16()?;
+        r.u16()?;
+        if rtype != 41 {
+            out.push(r.at);
+        }
+        r.u32()?;
+        let len = r.u16()? as usize;
+        r.bytes(len)?;
+    }
+    Ok(out)
+}
+
 /// Reads a message.
 pub fn parse(b: &[u8]) -> Result<Message, BadMessage> {
     let mut r = Reader { b, at: 0 };
@@ -356,6 +400,25 @@ mod tests {
         assert_eq!(m.answers[0].name, Name::new("f.isi.arpa"), "case does not matter");
         assert_eq!(m.answers[1].name.to_text(), "FOO.F.ISI.ARPA");
         assert_eq!(m.answers[1].data, Data::Ptr(Name::new("F.ISI.ARPA")));
+    }
+
+    #[test]
+    fn the_question_and_the_ttls_in_place() {
+        // RFC 1035 4.1.4's shape again: an answer whose PTR data points back into the message
+        let mut b = vec![0, 1, 0x84, 0, 0, 1, 0, 2, 0, 0, 0, 1];
+        b.extend_from_slice(b"\x01F\x03ISI\x04ARPA\x00\x00\x01\x00\x01"); // the question, 12..28
+        b.extend_from_slice(&[0xC0, 12, 0, 1, 0, 1, 0, 0, 0, 10, 0, 4, 10, 0, 0, 1]); // A, TTL at 34
+        b.extend_from_slice(b"\x03FOO\xC0\x0C"); // FOO.F.ISI.ARPA
+        b.extend_from_slice(&[0, 12, 0, 1, 0, 0, 0, 20, 0, 2, 0xC0, 0x0C]); // PTR, TTL at 54
+        b.extend_from_slice(&[0, 0, 41, 0x10, 0, 0, 0, 0x80, 0, 0, 0]); // EDNS OPT: not a TTL
+        let (name, qtype, class, end) = question(&b).unwrap();
+        assert_eq!((name.to_text().as_str(), qtype, class, end), ("F.ISI.ARPA", 1, 1, 28));
+        assert_eq!(ttl_places(&b).unwrap(), vec![34, 54]);
+        assert_eq!(&b[54..58], &[0, 0, 0, 20]);
+        // two questions, or none: not one question
+        b[5] = 2;
+        assert!(question(&b).is_err());
+        assert!(ttl_places(&b[..40]).is_err());
     }
 
     #[test]
