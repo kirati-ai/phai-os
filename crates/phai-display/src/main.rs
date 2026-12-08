@@ -3852,7 +3852,8 @@ mod desk {
                         let area = shell::to_surface(phai_display::dock::area(self.w(), self.h()));
                         phai_display::dock_ui::FORM.hover_keys(area, &self.dock(), self.ptr.0 as i32, self.ptr.1 as i32)
                     }
-                    Hit::DeskIcon(i) => vec![format!("desk{i}")],
+                    // the desktop's icons (desktop.phf) swell as the form swells them
+                    Hit::DeskIcon(_) => phai_display::desktop::icon_hover_keys(&phai_display::desktop::icons(self.live, self.settings.icon_px), self.w(), self.h(), self.ptr.0 as i32, self.ptr.1 as i32),
                     // the notice's buttons (notice.phf) light as the form lights them
                     Hit::Notice(_) => phai_display::notice::hover_keys(self.w(), self.ptr.0 as i32, self.ptr.1 as i32),
                     Hit::Win(i, Part::Close) => vec![format!("light{}.0", self.shown().iter().position(|&s| s == i).unwrap_or(i))],
@@ -4425,10 +4426,10 @@ mod desk {
                     }
                 }
             }
-            for (r, i) in shell::desk_icons(self.w(), self.live, self.settings.icon_px) {
-                if r.contains(x, y) {
-                    return Hit::DeskIcon(i);
-                }
+            // the desktop's icons (desktop.phf; hidden while shell::DESK_ICONS_SHOWN says so)
+            let icons = phai_display::desktop::icons(self.live, self.settings.icon_px);
+            if let Some(i) = phai_display::desktop::icon_at(&icons, self.w(), self.h(), x, y) {
+                return Hit::DeskIcon(i);
             }
             Hit::Desktop
         }
@@ -5055,11 +5056,13 @@ mod desk {
                     self.full = true;
                 }
                 Hit::DeskIcon(i) => {
-                    let px = self.settings.icon_px;
-                    if let Some((r, _)) = shell::desk_icons(self.w(), self.live, px).into_iter().find(|(_, k)| *k == i) {
-                        self.launched_from = Some((Rect::new(r.x + (r.w - px) / 2, r.y + 8, px, px), Instant::now()));
+                    let icons = phai_display::desktop::icons(self.live, self.settings.icon_px);
+                    if let Some(r) = phai_display::desktop::icon_place(&icons, self.w(), self.h(), i) {
+                        self.launched_from = Some((r, Instant::now()));
                     }
-                    self.launch(shell::desk_list()[i].cmd);
+                    if let Some(d) = shell::desk_list().get(i) {
+                        self.launch(d.cmd);
+                    }
                     self.full = true;
                 }
                 // held: opened when let go, or moved along the dock (`moved`)

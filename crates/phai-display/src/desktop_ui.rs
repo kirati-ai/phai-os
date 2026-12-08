@@ -4,7 +4,7 @@
 
 #![allow(dead_code)]
 
-use phai_surface::{Control, Form};
+use phai_surface::{Control, Form, Kind};
 
 /// The form as designed.
 pub static FORM: Form = Form {
@@ -12,6 +12,7 @@ pub static FORM: Form = Form {
     title: "เดสก์ท็อป",
     size: [1280, 800],
     controls: &[
+        Control { kind: Kind::List, id: "icons", text: "", bounds: [8, 46, 104, 740], anchor: 11, class: "desktop", image: "", font_size: 0, bold: false, on_click: "" },
     ],
 };
 

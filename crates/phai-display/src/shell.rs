@@ -1713,8 +1713,10 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
         return;
     }
     // installing from the CD: the installer alone on the bamboo, no icons, dock or menu
+    // the desktop's icons (desktop.phf's list `icons`, hidden as the owner asked: DESK_ICONS_SHOWN)
     if !s.live {
-        draw_desk_icons(c, look, s.live, s.pointer, s.icon_px, s.springs);
+        let springs = SWELL.with(|m| phai_surface::Springs { all: m.borrow().iter().map(|(k, v)| (k.clone(), phai_surface::Spring { pos: *v, vel: 0.0, target: *v })).collect() });
+        crate::desktop::draw_icons(&mut Surface { c, look }, &crate::desktop::icons(s.live, s.icon_px), w, h, Some(&springs));
     }
     // windows, bottom to top
     for (i, win) in s.windows.iter().enumerate() {
@@ -3039,21 +3041,6 @@ pub const DESK_ICONS: [DeskIcon; 5] = [
     DeskIcon { label: "ติดตั้งลงเครื่อง", icon: "install", cmd: "setup" },
 ];
 
-/// Where the desktop's icons are: a column on the left, under the menu bar. `live`: the CD
-/// (only then the installer's icon).
-pub fn desk_icons(w: i32, live: bool, px: i32) -> Vec<(Rect, usize)> {
-    // none at the side any more (the owner, 2026-12-05: "ไม่ต้องเอาไว้ด้านข้างๆ"): every program is
-    // in the program panel and the dock; the layout is kept for a desktop that asks for icons again
-    if !DESK_ICONS_SHOWN {
-        return vec![];
-    }
-    let n = if live { desk_list().len() } else { desk_list().len() - 1 };
-    let _ = w;
-    // on the left (the owner, 2026-12-02: "เอาไปชิดซ้ายสิ"); each cell grows with the icon
-    let (cw, ch) = ((px + 64).max(92), px + 44);
-    (0..n).map(|i| (Rect::new(8, menubar_h() + 18 + i as i32 * ch, cw, ch - 6), i)).collect()
-}
-
 /// Whether the desktop shows program icons at its side (no: the program panel has them all).
 pub const DESK_ICONS_SHOWN: bool = false;
 
@@ -3067,34 +3054,6 @@ pub const ICON_DEFAULT: i32 = 28;
 pub fn icon_step(px: i32, up: bool) -> i32 {
     let i = ICON_SIZES.iter().position(|&s| s >= px).unwrap_or(1);
     if up { ICON_SIZES[(i + 1).min(ICON_SIZES.len() - 1)] } else { ICON_SIZES[i.saturating_sub(1)] }
-}
-
-fn draw_desk_icons(c: &mut Canvas, look: &mut Look, live: bool, pointer: (i32, i32), base: i32, springs: Option<&crate::spring::Springs>) {
-    for (r, i) in desk_icons(c.logical().w, live, base) {
-        let over = r.contains(pointer.0, pointer.1);
-        // the water drop: up to 18 % bigger under the pointer, springing
-        let k = springs.map(|s| s.get(&format!("desk{i}"))).unwrap_or(0.0);
-        let px = (base as f32 * (1.0 + 0.36 * k)).round() as i32;
-        // bare icons, no frame (the owner, 2026-12-02: "icon ไม่ต้องใส่กรอบมา"): a soft shadow
-        // under them so they read on the grove, emerald when the pointer is on one
-        let tile = Rect::new(r.x + (r.w - px) / 2, r.y + 8 - (px - base) / 2 - (k * 6.0) as i32, px, px);
-        let d = &desk_list()[i];
-        if !app_icon(c, look, d.icon, px, tile.x, tile.y, over) {
-            let name = format!("{}-{px}", d.icon);
-            if !look.icons.contains_key(&name) {
-                if let Some(m) = crate::icon_mask(d.icon, px as usize) {
-                    look.icons.insert(name.clone(), m);
-                }
-            }
-            icon(c, look, &name, tile.x + 1, tile.y + 2, (0, 12, 6));
-            icon(c, look, &name, tile.x, tile.y, if over { EMERALD } else { (232, 252, 240) });
-        }
-        let t = fit(look, d.label, 12.0, false, (r.w - 4) as f32);
-        let tw = look.width(&t, 12.0, false) as i32;
-        let (tx, ty) = (r.x + (r.w - tw) / 2, r.y + 8 + base + 17);
-        text(c, look, &t, 12.0, tx + 1, ty + 1, (0, 10, 5), false);
-        text(c, look, &t, 12.0, tx, ty, TEXT, false);
-    }
 }
 
 /// What Phai gives, shown plainly (the owner, 2026-12-02: "เราต้องชู สิ่งที่เรามีและจัดให้").
@@ -4545,21 +4504,14 @@ timezone = {tz}
         assert_eq!(Settings::parse("screen = big\n").screen, None);
     }
 
+    /// The desktop icons' sizes step as Ctrl and the wheel ask and are kept (where they stand:
+    /// desktop.rs's `the_desktop_icons_come_out_of_their_form`).
     #[test]
     fn desktop_icons_stay_clear() {
-        let live = desk_icons(1280, true, 40);
-        let disk = desk_icons(1280, false, 40);
         assert_eq!((icon_step(28, true), icon_step(28, false), icon_step(64, true), icon_step(20, false)), (32, 24, 64, 20));
-        assert!(desk_icons(1280, true, 40).iter().all(|(r, _)| r.bottom() < 800 - BOTTOM), "bigger ones still fit");
         let mut st = Settings::default();
         st.icon_px = 64;
         assert_eq!(Settings::parse(&st.to_text()).icon_px, 64);
-        if DESK_ICONS_SHOWN {
-            assert_eq!(live.len(), disk.len() + 1, "the installer only on the CD");
-            assert!(live.iter().all(|(r, _)| r.x >= 0 && r.right() < 200 && r.y >= menubar_h() && r.bottom() < 800 - BOTTOM));
-        } else {
-            assert!(live.is_empty() && disk.is_empty(), "nothing at the side: the program panel has them");
-        }
     }
 
     /// The program panel (the form programs.phf): inside the screen on every size, standing on
