@@ -66,6 +66,13 @@ profile_phai_server() {
 	esac
 }
 
+# Alpine's build_section names its folder after every word it is given, so a long firmware list
+# made a name over 255 bytes ("can't stat", 2026-12-09): the packages go by a variable instead,
+# and the folder is named by the flavor and the checksum of the packages (id) alone.
+build_phai_kernel() {
+	build_kernel "$@" $phai_kernel_pkgs
+}
+
 # Only the firmware packages for mini PCs, not the huge linux-firmware
 section_kernels() {
 	local _f _a _pkgs
@@ -76,7 +83,8 @@ section_kernels() {
 			_pkgs="$_pkgs $_a-$_f"
 		done
 		local id=$( (echo "$initfs_features::$_hostkeys" ; apk fetch --root "$APKROOT" --simulate alpine-base $_pkgs | sort) | checksum)
-		build_section kernel $ARCH $_f $id $_pkgs
+		phai_kernel_pkgs="$_pkgs"
+		build_section phai_kernel $ARCH $_f $id
 	done
 }
 
