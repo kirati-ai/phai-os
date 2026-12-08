@@ -114,6 +114,30 @@ pub fn round_rect_distance(r: &Rect, radius: f32, px: f32, py: f32) -> f32 {
     outside + qx.max(qy).min(0.0) - radius
 }
 
+/// The pixels of a rounded rectangle `r` (physical, `radius` physical) inside `c`, each asked of
+/// `paint` (logical place and distance at scale `sc`) and given to `put` with its edge's coverage.
+#[inline(always)]
+fn round_px(c: Rect, r: Rect, radius: f32, sc: f32, paint: &mut impl FnMut(i32, i32, f32) -> u32, mut put: impl FnMut(i32, i32, u32)) {
+    let inner = radius.ceil() as i32 + 1;
+    for y in c.y..c.bottom() {
+        let near_y = y < r.y + inner || y >= r.bottom() - inner;
+        for x in c.x..c.right() {
+            let near = near_y || x < r.x + inner || x >= r.right() - inner;
+            let (cov, d) = if near {
+                let d = round_rect_distance(&r, radius, x as f32 + 0.5, y as f32 + 0.5);
+                ((0.5 - d).clamp(0.0, 1.0), d)
+            } else {
+                (1.0, -radius)
+            };
+            if cov <= 0.0 {
+                continue;
+            }
+            let col = if sc == 1.0 { paint(x, y, d) } else { paint((x as f32 / sc).floor() as i32, (y as f32 / sc).floor() as i32, d / sc) };
+            put(x, y, if cov < 1.0 { scale(col, cov) } else { col });
+        }
+    }
+}
+
 /// The screen's pixels. `w`, `h` and `px` are the screen's own pixels; everything drawn is given in
 /// logical units, `scale` physical pixels each (desktop/docs/scaling.md: 1, 1.25, 1.5, 2), and is
 /// drawn at the physical size, never drawn small and enlarged (the owner, 2026-12-05: "font ต่างๆ
@@ -131,11 +155,14 @@ pub struct Canvas {
     /// The clip before a painter's own (phai-surface's `Painter::clip`: a list's place), given
     /// back when that ends; None: no painter's clip in force.
     pub outer_clip: Option<Rect>,
+    /// The part of the screen being drawn again, in physical pixels (phai-app's buffer: only what
+    /// changed since the last frame); nothing is drawn outside it, whatever the clip. None: all.
+    pub band: Option<Rect>,
 }
 
 impl Canvas {
     pub fn new(w: usize, h: usize) -> Canvas {
-        Canvas { w, h, px: vec![0; w * h], clip: Rect::new(0, 0, w as i32, h as i32), scale: 1.0, see_through: false, outer_clip: None }
+        Canvas { w, h, px: vec![0; w * h], clip: Rect::new(0, 0, w as i32, h as i32), scale: 1.0, see_through: false, outer_clip: None, band: None }
     }
 
     /// A canvas of `w` x `h` physical pixels at `scale`; its clip the whole screen.
@@ -173,16 +200,11 @@ impl Canvas {
 
     /// The physical pixels that may be drawn.
     fn phys_clip(&self) -> Rect {
-        self.phys(self.clip).intersect(&self.full())
-    }
-
-    /// A physical pixel as the logical point a paint closure is given, and a physical distance
-    /// as a logical one.
-    fn to_logical(&self, x: i32, y: i32, d: f32) -> (i32, i32, f32) {
-        if self.scale == 1.0 {
-            return (x, y, d);
+        let c = self.phys(self.clip).intersect(&self.full());
+        match self.band {
+            Some(b) => c.intersect(&b),
+            None => c,
         }
-        ((x as f32 / self.scale).floor() as i32, (y as f32 / self.scale).floor() as i32, d / self.scale)
     }
 
     pub fn full(&self) -> Rect {
@@ -232,27 +254,27 @@ impl Canvas {
 
     /// A rounded rectangle painted by `paint(x, y)` (premultiplied), its edge smoothed.
     pub fn round(&mut self, r: Rect, radius: f32, mut paint: impl FnMut(i32, i32, f32) -> u32) {
-        let c = self.visible(r);
-        let (r, radius) = (self.phys(r), radius * self.scale);
-        let inner = radius.ceil() as i32 + 1;
+        let (c, rr, rad, sc, w) = (self.visible(r), self.phys(r), radius * self.scale, self.scale, self.w);
+        let px = &mut self.px;
+        round_px(c, rr, rad, sc, &mut paint, |x, y, col| {
+            let i = y as usize * w + x as usize;
+            px[i] = over(px[i], col);
+        });
+    }
+
+    /// The colours [`Canvas::round`] would lay, each with its physical pixel, none laid: the same
+    /// pixels asked of `paint` in the same order (phai-app's buffer tells by them what changed).
+    pub fn round_colors(&self, r: Rect, radius: f32, mut paint: impl FnMut(i32, i32, f32) -> u32, put: impl FnMut(i32, i32, u32)) {
+        round_px(self.visible(r), self.phys(r), radius * self.scale, self.scale, &mut paint, put);
+    }
+
+    /// The physical pixels of `r` made see-through (0), inside the clip: the window's ground when
+    /// it is clear ([`Canvas::clear`] in physical pixels, so no edge is lost to rounding).
+    pub fn clear_px(&mut self, r: Rect) {
+        let c = self.visible_px(r);
         for y in c.y..c.bottom() {
-            let near_y = y < r.y + inner || y >= r.bottom() - inner;
-            for x in c.x..c.right() {
-                let near = near_y || x < r.x + inner || x >= r.right() - inner;
-                let (cov, d) = if near {
-                    let d = round_rect_distance(&r, radius, x as f32 + 0.5, y as f32 + 0.5);
-                    ((0.5 - d).clamp(0.0, 1.0), d)
-                } else {
-                    (1.0, -radius)
-                };
-                if cov <= 0.0 {
-                    continue;
-                }
-                let (lx, ly, ld) = self.to_logical(x, y, d);
-                let col = paint(lx, ly, ld);
-                let i = y as usize * self.w + x as usize;
-                self.px[i] = over(self.px[i], if cov < 1.0 { scale(col, cov) } else { col });
-            }
+            let row = y as usize * self.w;
+            self.px[row + c.x as usize..row + c.right() as usize].fill(0);
         }
     }
 

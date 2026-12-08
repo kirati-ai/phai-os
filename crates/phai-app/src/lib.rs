@@ -13,8 +13,11 @@ use phai_display::canvas::{Canvas, Rect as CRect};
 use phai_display::shell::{Look, Surface};
 use phai_surface::{rgba, Control, Cursor, Form, Live, MenuHit, Painter, Rect, Scaled, Springs, Theme};
 
+pub mod buffer;
 #[cfg(unix)]
 pub mod wl;
+
+pub use buffer::{Buffer, Damage};
 
 /// A key the program is told of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -238,6 +241,13 @@ pub trait Program {
     /// graphics card. True when it did; false and the window shows the frame as it always does.
     fn present(&mut self, _frame: &[u32], _w: usize, _h: usize) -> bool {
         false
+    }
+    /// [`Program::present`] told what the frame drew again (`damage`, device pixels; all of it
+    /// when `damage.full`): a program that shows the frame itself may send only that. Unless it
+    /// says otherwise, the whole frame goes to `present`.
+    fn present_part(&mut self, frame: &[u32], w: usize, h: usize, damage: &Damage) -> bool {
+        let _ = damage;
+        self.present(frame, w, h)
     }
     /// The pointer over what the program draws itself (a web page, say): moves, the buttons that
     /// land on no control, the wheel. True when the window should be drawn again.
@@ -1208,7 +1218,8 @@ pub fn ground_in(c: &mut Canvas, look: &Look, t: &Theme) {
     c.see_through = g == Ground::Clear;
     match g {
         Ground::Solid => background_in(c, t),
-        Ground::Clear => c.px.fill(0),
+        // inside the band being drawn again, when there is one
+        Ground::Clear => c.clear_px(c.full()),
         Ground::Frost if look.frosted.len() == c.px.len() => {
             let r = CRect::new(0, 0, (c.w as f32 / c.scale) as i32, (c.h as f32 / c.scale) as i32);
             c.frost_round(r, 0.0, &look.frosted, FROST_DARK);
@@ -1280,29 +1291,9 @@ pub fn set_scale(s: f32) {
 /// The program's window drawn into `c` (device pixels) at `scale`: the form laid out in its own
 /// units (`c` / `scale`) and drawn sharp through phai-surface's [`Scaled`].
 pub fn render_at(c: &mut Canvas, look: &mut Look, prog: &mut dyn Program, springs: Option<&Springs>, scale: f32) {
-    if (scale - 1.0).abs() > 0.01 {
-        ground_in(c, look, &prog.live().theme);
-        let area = Rect::new(0, 0, (c.w as f32 / scale).round() as i32, (c.h as f32 / scale).round() as i32);
-        let form = *prog.form();
-        let live = prog.live().clone();
-        let mut sf = Surface { c, look };
-        let mut s = Scaled { inner: &mut sf, scale };
-        phai_surface::draw(&mut s, &form, area, &live, springs);
-        prog.paint(&mut s, area);
-        let live = prog.live().clone();
-        phai_surface::draw_over_with(&mut s, &form, area, &live, springs, &mut |p, id, r| prog.paint_part(p, id, r));
-        return;
-    }
     ground_in(c, look, &prog.live().theme);
-    let area = Rect::new(0, 0, c.w as i32, c.h as i32);
-    let form = *prog.form();
-    let live = prog.live().clone();
-    let mut s = Surface { c, look };
-    phai_surface::draw(&mut s, &form, area, &live, springs);
-    prog.paint(&mut s, area);
-    // over the program's own drawing: floating labels, an open menu, a dialog (its preview the program's)
-    let live = prog.live().clone();
-    phai_surface::draw_over_with(&mut s, &form, area, &live, springs, &mut |p, id, r| prog.paint_part(p, id, r));
+    let size = (c.w as i32, c.h as i32);
+    buffer::scene(&mut Surface { c, look }, size, prog, springs, scale);
 }
 
 #[cfg(unix)]
@@ -1419,6 +1410,10 @@ mod run_unix {
         let mut bufs: Option<Buffers> = None;
         let mut canvas = Canvas::new(w as usize, h as usize);
         let mut look = phai_display::look(w as usize, h as usize);
+        // only what changed is drawn again (buffer.rs); each of the two buffers the compositor
+        // takes in turn keeps what it has not been given since it was last written (its age)
+        let mut buffer = Buffer::new();
+        let mut owed: [Vec<CRect>; 2] = Default::default();
         let mut springs = Springs::default();
         let mut stepped = Instant::now();
         let started = Instant::now();
@@ -1631,6 +1626,8 @@ mod run_unix {
                     wl.call(old.pool, "destroy", vec![], &[])?;
                 }
                 bufs = Some(buffers(&mut wl, shm, bw, bh)?);
+                // new buffers hold nothing yet: all of it, into both
+                buffer.invalidate();
                 // the window's size in units, its buffer in the screen's pixels
                 if let Some(v) = viewport {
                     wl.call(v, "set_destination", vec![Arg::Int(w), Arg::Int(h)], &[])?;
@@ -1643,12 +1640,50 @@ mod run_unix {
             }
             let Some(b) = bufs.as_mut() else { continue };
             let Some(k) = b.busy.iter().position(|x| !x) else { continue };
-            render_at(&mut canvas, &mut look, prog, Some(&springs), fit * dev);
-            let bytes: Vec<u8> = canvas.px.iter().flat_map(|p| p.to_le_bytes()).collect();
-            b.file.write_all_at(&bytes, (k * b.size / 2) as u64)?;
+            if (canvas.w, canvas.h) != (bw as usize, bh as usize) {
+                buffer.invalidate();
+            }
+            let damage = buffer.render(&mut canvas, &mut look, prog, Some(&springs), fit * dev, &mut |_| {});
+            if damage.is_empty() {
+                dirty = false;
+                continue;
+            }
+            for o in owed.iter_mut() {
+                if damage.full {
+                    *o = vec![CRect::new(0, 0, bw, bh)];
+                } else {
+                    o.extend_from_slice(&damage.rects);
+                    // never more than a few: past that the whole buffer is written
+                    if o.len() > 4 * buffer::MOST {
+                        *o = vec![CRect::new(0, 0, bw, bh)];
+                    }
+                }
+            }
+            // the rows of every part this buffer lacks, written into it
+            let base = (k * b.size / 2) as u64;
+            for r in std::mem::take(&mut owed[k]) {
+                let r = r.intersect(&CRect::new(0, 0, bw, bh));
+                if r.is_empty() {
+                    continue;
+                }
+                if r.x == 0 && r.w == bw {
+                    let rows = &canvas.px[r.y as usize * canvas.w..(r.y + r.h) as usize * canvas.w];
+                    let bytes: Vec<u8> = rows.iter().flat_map(|p| p.to_le_bytes()).collect();
+                    b.file.write_all_at(&bytes, base + (r.y as usize * canvas.w * 4) as u64)?;
+                    continue;
+                }
+                for y in r.y..r.bottom() {
+                    let a = y as usize * canvas.w + r.x as usize;
+                    let bytes: Vec<u8> = canvas.px[a..a + r.w as usize].iter().flat_map(|p| p.to_le_bytes()).collect();
+                    b.file.write_all_at(&bytes, base + (a * 4) as u64)?;
+                }
+            }
             b.busy[k] = true;
             wl.call(surface, "attach", vec![Arg::Object(b.ids[k]), Arg::Int(0), Arg::Int(0)], &[])?;
-            wl.call(surface, "damage_buffer", vec![Arg::Int(0), Arg::Int(0), Arg::Int(bw), Arg::Int(bh)], &[])?;
+            // the compositor is told only what changed since the frame it shows (wl_surface v4)
+            for r in &damage.rects {
+                wl.call(surface, "damage_buffer", vec![Arg::Int(r.x), Arg::Int(r.y), Arg::Int(r.w), Arg::Int(r.h)], &[])?;
+            }
             wl.call(surface, "commit", vec![], &[])?;
             dirty = false;
         }

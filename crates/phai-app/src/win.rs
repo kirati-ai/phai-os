@@ -1216,25 +1216,36 @@ pub fn wake() {
 
 /// Puts the canvas on the window.
 fn blit(h: HWND, c: &Canvas) {
-    let info = BITMAPINFO {
-        size: 40,
-        width: c.w as i32,
-        // negative: the first row is the top one
-        height: -(c.h as i32),
-        planes: 1,
-        bit_count: 32,
-        compression: 0,
-        size_image: 0,
-        x_ppm: 0,
-        y_ppm: 0,
-        clr_used: 0,
-        clr_important: 0,
-        colors: [0],
-    };
+    blit_parts(h, c, &[CRect::new(0, 0, c.w as i32, c.h as i32)]);
+}
+
+/// Puts the parts `rects` (device pixels) of the canvas on the window: what a frame drew again.
+/// Each part is given to Windows as a picture of its own rows (its first row the top one, the
+/// canvas's width the stride), so no row is counted from the bottom.
+fn blit_parts(h: HWND, c: &Canvas, rects: &[CRect]) {
+    let full = CRect::new(0, 0, c.w as i32, c.h as i32);
     unsafe {
         let dc = GetDC(h);
-        // SRCCOPY, DIB_RGB_COLORS
-        StretchDIBits(dc, 0, 0, c.w as i32, c.h as i32, 0, 0, c.w as i32, c.h as i32, c.px.as_ptr() as *const c_void, &info, 0, 0x00CC_0020);
+        for r in rects.iter().map(|r| r.intersect(&full)).filter(|r| !r.is_empty()) {
+            let info = BITMAPINFO {
+                size: 40,
+                width: c.w as i32,
+                // negative: the first row is the top one
+                height: -r.h,
+                planes: 1,
+                bit_count: 32,
+                compression: 0,
+                size_image: 0,
+                x_ppm: 0,
+                y_ppm: 0,
+                clr_used: 0,
+                clr_important: 0,
+                colors: [0],
+            };
+            let rows = c.px.as_ptr().add(r.y as usize * c.w);
+            // SRCCOPY, DIB_RGB_COLORS
+            StretchDIBits(dc, r.x, r.y, r.w, r.h, r.x, 0, r.w, r.h, rows as *const c_void, &info, 0, 0x00CC_0020);
+        }
         ReleaseDC(h, dc);
     }
 }
@@ -1243,39 +1254,42 @@ fn blit(h: HWND, c: &Canvas) {
 /// restore), close; lit under the pointer, close in Windows' red.
 #[cfg(test)]
 fn draw_window_buttons(c: &mut Canvas, ptr: (i32, i32), maximized: bool) {
-    draw_window_buttons_in(c, ptr, maximized, &Theme::PHAI)
+    let w = c.w as i32;
+    let mut look = phai_display::look(1, 1);
+    draw_window_buttons_in(&mut Surface { c, look: &mut look }, w, ptr, maximized, &Theme::PHAI)
 }
 
-/// The same in theme `t`'s colours.
-fn draw_window_buttons_in(c: &mut Canvas, ptr: (i32, i32), maximized: bool, t: &Theme) {
+/// The same in theme `t`'s colours, through `c` (device pixels) on a window `w` pixels wide: the
+/// window's buffer walks them as it walks the form.
+fn draw_window_buttons_in(c: &mut dyn Painter, w: i32, ptr: (i32, i32), maximized: bool, t: &Theme) {
     let ink = if t.glass { rgba(225, 240, 232, 255) } else { Theme::solid(t.text) };
-    let px = |c: &mut Canvas, x: i32, y: i32| c.fill(CRect::new(x, y, 1, 1), ink);
+    let px = |c: &mut dyn Painter, x: i32, y: i32| c.fill(Rect::new(x, y, 1, 1), ink);
     // the marks' sizes at the window's scale (10 units: 15 pixels at 150 %), lines one pixel
     let u = |v: i32| (v as f32 * scale()).round() as i32;
-    for (i, r) in window_buttons(c.w as i32).iter().enumerate() {
+    for (i, r) in window_buttons(w).iter().enumerate() {
         if r.contains(ptr.0, ptr.1) {
             let light = if i == 2 { rgba(232, 17, 35, 255) } else if t.glass { rgba(255, 255, 255, 28) } else { t.lit(40) };
-            c.fill(CRect::new(r.x, r.y, r.w, r.h), light);
+            c.fill(Rect::new(r.x, r.y, r.w, r.h), light);
         }
         let (cx, cy) = (r.x + r.w / 2, r.y + r.h / 2);
         let (m, n) = (u(5), u(10));
         match i {
-            0 => c.fill(CRect::new(cx - m, cy, n, 1), ink),
+            0 => c.fill(Rect::new(cx - m, cy, n, 1), ink),
             1 if maximized => {
                 // two windows, one behind the other
                 for (ox, oy, s) in [(-u(3), -u(1), u(8)), (-u(1), -u(3), u(8))] {
                     let (x0, y0) = (cx + ox, cy + oy);
-                    c.fill(CRect::new(x0, y0, s, 1), ink);
-                    c.fill(CRect::new(x0, y0 + s - 1, s, 1), ink);
-                    c.fill(CRect::new(x0, y0, 1, s), ink);
-                    c.fill(CRect::new(x0 + s - 1, y0, 1, s), ink);
+                    c.fill(Rect::new(x0, y0, s, 1), ink);
+                    c.fill(Rect::new(x0, y0 + s - 1, s, 1), ink);
+                    c.fill(Rect::new(x0, y0, 1, s), ink);
+                    c.fill(Rect::new(x0 + s - 1, y0, 1, s), ink);
                 }
             }
             1 => {
-                c.fill(CRect::new(cx - m, cy - m, n, 1), ink);
-                c.fill(CRect::new(cx - m, cy - m + n - 1, n, 1), ink);
-                c.fill(CRect::new(cx - m, cy - m, 1, n), ink);
-                c.fill(CRect::new(cx - m + n - 1, cy - m, 1, n), ink);
+                c.fill(Rect::new(cx - m, cy - m, n, 1), ink);
+                c.fill(Rect::new(cx - m, cy - m + n - 1, n, 1), ink);
+                c.fill(Rect::new(cx - m, cy - m, 1, n), ink);
+                c.fill(Rect::new(cx - m + n - 1, cy - m, 1, n), ink);
             }
             _ => {
                 for k in 0..n {
@@ -1290,10 +1304,15 @@ fn draw_window_buttons_in(c: &mut Canvas, ptr: (i32, i32), maximized: bool, t: &
 /// A frameless window's edge: a line one pixel wide round it, so it stands apart from the windows
 /// behind (the owner, 2026-12-04: "ขีดเส้นขอบของโปรแกรมหน่อย"); none when maximized or full screen.
 pub fn draw_edge(c: &mut Canvas, t: &Theme) {
-    // Phai Studio's edge (phai_surface::edge), so a form looks the same wherever it runs
-    let area = Rect::new(0, 0, c.w as i32, c.h as i32);
+    let (w, h) = (c.w as i32, c.h as i32);
     let mut look = phai_display::look(1, 1);
-    phai_surface::edge(&mut Surface { c, look: &mut look }, area, t);
+    edge_in(&mut Surface { c, look: &mut look }, w, h, t);
+}
+
+/// The same through `p` (device pixels) on a window `w` x `h`.
+fn edge_in(p: &mut dyn Painter, w: i32, h: i32, t: &Theme) {
+    // Phai Studio's edge (phai_surface::edge), so a form looks the same wherever it runs
+    phai_surface::edge(p, Rect::new(0, 0, w, h), t);
 }
 
 /// Opens the window and runs until it is closed.
@@ -1352,6 +1371,8 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
     prog.opened(hwnd);
     let mut canvas = Canvas::new(pw as usize, ph as usize);
     let mut look = phai_display::look(pw as usize, ph as usize);
+    // only what changed is drawn again and put on the window (buffer.rs)
+    let mut buffer = Buffer::new();
     // the pointer in device pixels too (the window's own buttons are measured so)
     let mut ptr_dev = (-1i32, -1i32);
     let mut springs = Springs::default();
@@ -1397,7 +1418,11 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
                         dirty |= text_size_changed(true, before, now);
                     }
                 }
-                Ev::Paint => dirty = true,
+                // uncovered: Windows has lost what was there, so all of it is put back
+                Ev::Paint => {
+                    buffer.invalidate();
+                    dirty = true;
+                }
                 Ev::Move(dx, dy) => {
                     // the program is told in the form's units
                     let (x, y) = if dx < 0 { (-1, -1) } else { ((dx as f32 / sc) as i32, (dy as f32 / sc) as i32) };
@@ -1543,18 +1568,28 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
             dirty = true;
         }
         if dirty {
-            render_at(&mut canvas, &mut look, prog, Some(&springs), sc);
-            if prog.frameless() {
-                let theme = prog.live().theme;
-                let maxed = unsafe { IsZoomed(hwnd) } != 0;
-                draw_window_buttons_in(&mut canvas, ptr_dev, maxed, &theme);
-                if !maxed && before_full.is_none() {
-                    draw_edge(&mut canvas, &theme);
+            // the window's own buttons and edge over the form, walked and drawn with it
+            let (frameless, theme) = (prog.frameless(), prog.live().theme);
+            let maxed = frameless && unsafe { IsZoomed(hwnd) } != 0;
+            let edged = frameless && !maxed && before_full.is_none();
+            let (cw, ch) = (canvas.w as i32, canvas.h as i32);
+            let damage = buffer.render(&mut canvas, &mut look, prog, Some(&springs), sc, &mut |p| {
+                if frameless {
+                    draw_window_buttons_in(p, cw, ptr_dev, maxed, &theme);
+                    if edged {
+                        edge_in(p, cw, ch, &theme);
+                    }
                 }
-            }
-            // the program shows it itself (with the graphics card), else it is put on the window
-            if !prog.present(&canvas.px, canvas.w, canvas.h) {
-                blit(hwnd, &canvas);
+            });
+            // the program shows it itself (with the graphics card), else it is put on the window:
+            // what changed, or all of it while Windows holds the window (moved, resized); the
+            // program is asked every time (what it draws with the card may have changed alone)
+            if !prog.present_part(&canvas.px, canvas.w, canvas.h, &damage) && !damage.is_empty() {
+                if SIZE_MOVE.with(|m| m.get()) {
+                    blit(hwnd, &canvas);
+                } else {
+                    blit_parts(hwnd, &canvas, &damage.rects);
+                }
             }
             dirty = false;
         }
@@ -1603,6 +1638,69 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[link(name = "gdi32")]
+    extern "system" {
+        fn GetPixel(dc: isize, x: i32, y: i32) -> u32;
+    }
+
+    /// Parts of the canvas put on a window land where they are and leave the rest as it was
+    /// (each part a top-down picture of its own rows); and how long it takes, whole and in part
+    /// (a window 2000 x 1130 on the screen, as ใบไผ่ at 150 %: `-- --ignored --nocapture`).
+    #[test]
+    #[ignore]
+    fn parts_of_the_canvas_are_put_where_they_are() {
+        let (w, h) = (2000usize, 1130usize);
+        let class = wide("STATIC");
+        let hwnd = unsafe { CreateWindowExW(0x8, class.as_ptr(), class.as_ptr(), 0x8000_0000 | 0x1000_0000, 0, 0, w as i32, h as i32, 0, 0, 0, std::ptr::null_mut()) };
+        assert!(hwnd != 0);
+        let pump = || {
+            let mut msg = MSG::default();
+            for _ in 0..20 {
+                while unsafe { PeekMessageW(&mut msg, 0, 0, 0, 1) } != 0 {
+                    unsafe { DispatchMessageW(&msg) };
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        };
+        pump();
+        let mut c = Canvas::new(w, h);
+        c.px.fill(0xFFFF_0000);
+        blit(hwnd, &c);
+        pump();
+        let parts = [CRect::new(352, 64, 224, 64), CRect::new(64, 96, 192, 64), CRect::new(900, 400, 300, 130)];
+        for r in &parts {
+            c.fill(*r, 0xFF00_FF00);
+        }
+        blit_parts(hwnd, &c, &parts);
+        pump();
+        let at = |x: i32, y: i32| unsafe {
+            let dc = GetDC(hwnd);
+            let p = GetPixel(dc, x, y);
+            ReleaseDC(hwnd, dc);
+            // COLORREF: 0x00BBGGRR
+            p
+        };
+        assert_eq!(at(5, 5), 0x0000_00FF, "red where nothing was put again");
+        for r in &parts {
+            assert_eq!(at(r.x, r.y), 0x0000_FF00, "the part's top left: green");
+            assert_eq!(at(r.right() - 1, r.bottom() - 1), 0x0000_FF00, "its bottom right");
+            assert_eq!(at(r.x - 1, r.y), 0x0000_00FF, "beside it: red still");
+            assert_eq!(at(r.x, r.bottom()), 0x0000_00FF, "below it: red still");
+        }
+        let n = 60;
+        let t = Instant::now();
+        for _ in 0..n {
+            blit(hwnd, &c);
+        }
+        let whole = t.elapsed() / n;
+        let t = Instant::now();
+        for _ in 0..n {
+            blit_parts(hwnd, &c, &parts[..2]);
+        }
+        eprintln!("put on the window: whole {whole:?}, two parts (ribbon buttons) {:?}", t.elapsed() / n);
+        unsafe { DestroyWindow(hwnd) };
+    }
 
     /// A turn of the loop is taken from the window procedure only while Windows holds the window,
     /// never inside a turn already running, and a turn that ends the program ends it once.

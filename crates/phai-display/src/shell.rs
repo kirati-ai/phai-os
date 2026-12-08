@@ -1712,6 +1712,10 @@ fn draw_glyphs_styled(c: &mut Canvas, glyphs: &[Placed], fonts: &[&Font], cache:
     for g in glyphs {
         let gy = g.y.round() as i32;
         let (b, xi) = cache.glyph_styled(fonts, g, size, slant, heavy && g.font == 0);
+        // outside what may be drawn (a frame drawn again in part): nothing to lay, nothing to thin
+        if c.visible_px(Rect::new(x + xi + b.left, y - gy + b.top, b.w as i32, b.h as i32)).is_empty() {
+            continue;
+        }
         if dark {
             let thin: Vec<u8> = b.cov.iter().map(|&a| THIN[a as usize]).collect();
             c.mask_px(&thin, b.w, b.h, x + xi + b.left, y - gy + b.top, color);
