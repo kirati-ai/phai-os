@@ -4,8 +4,8 @@
 # file. It already drops everything coming in except replies, loopback, ping
 # and the IPv6 housekeeping, and forwards nothing; this only adds to its
 # "input" chain: SSH, the admin pages phaid answers (docs/admin.md), NTP for the
-# office (phai-ntp) and mDNS,
-# so the machine is found as NAME.local (RFC 6762).
+# office (phai-ntp), mDNS,
+# so the machine is found as NAME.local (RFC 6762), and SMB for the shared folders (phai-smb).
 #
 # After a change: rc-service nftables reload
 
@@ -17,5 +17,6 @@ table inet filter {
 		udp dport 5353 accept comment "mDNS (phaid)"
 		tcp dport 7419 accept comment "phai-link: Desktops join and meet the office (phaid)"
 		udp dport 123 accept comment "NTP for the office (phai-ntp)"
+		tcp dport 445 accept comment "shared folders for Windows and Linux (phai-smb)"
 	}
 }

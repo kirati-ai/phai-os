@@ -85,12 +85,17 @@ ok() { echo "PASS $*"; }
 bad() { echo "FAIL $*"; fails=$((fails + 1)); }
 # yes/no WHAT COMMAND...: the command must work / must be refused
 yes() { w=$1; shift; if "$@" > /tmp/smb-out 2>&1; then ok "$w"; else bad "$w: $(tail -1 /tmp/smb-out)"; fi; }
-no() { w=$1; shift; if "$@" > /tmp/smb-out 2>&1; then bad "$w: allowed"; else ok "$w (refused: $(tail -1 /tmp/smb-out | sed 's/.*: //'))"; fi; }
+# a refusal is the Server's answer: no answer (the port closed, a firewall, a timeout) fails the
+# check (seen 2026-12-08: Phai Server's firewall dropped 445 and every refused mount passed;
+# /mnt/x is made first, so a mount is never refused for want of its folder)
+noanswer='Operation in progress|Connection refused|Connection timed out|No route to host|Host is unreachable|Network is unreachable'
+no() { w=$1; shift; if "$@" > /tmp/smb-out 2>&1; then bad "$w: allowed"; elif tail -1 /tmp/smb-out | grep -Eq "$noanswer"; then bad "$w: no answer ($(tail -1 /tmp/smb-out | sed 's/.*: //'))"; else ok "$w (refused: $(tail -1 /tmp/smb-out | sed 's/.*: //'))"; fi; }
 # `on CMD`: a command on the Server's own disk (a file, so `sh -c` sees it too; /tmp may not run programs)
 printf '#!/bin/sh
 exec %s "$*"
 ' "$THERE" > /root/on; chmod 755 /root/on; PATH=/root:$PATH; export PATH
 modprobe cifs
+mkdir -p /mnt/x
 mnt() { mkdir -p "$3"; mount -t cifs "//$SRV/$2" "$3" -o "username=$1,password=$(cat /root/smb-pw),vers=${4:-3.1.1},noperm,actimeo=0${5:-}"; }
 off() { umount "$@" 2> /dev/null; true; }
 off /mnt/docs /mnt/docs2 /mnt/sales /mnt/boss

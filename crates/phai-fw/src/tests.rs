@@ -15,9 +15,9 @@ fn the_base_follows_alpines_input_chain_in_order() {
 #[test]
 fn phais_ports_come_after_the_base() {
     let ports = conf::default_ports();
-    assert_eq!(ports.iter().map(|p| (p.proto, p.port)).collect::<Vec<_>>(), vec![(TCP, 22), (TCP, 80), (TCP, 443), (UDP, 5353), (TCP, 7419), (UDP, 123)]);
+    assert_eq!(ports.iter().map(|p| (p.proto, p.port)).collect::<Vec<_>>(), vec![(TCP, 22), (TCP, 80), (TCP, 443), (UDP, 5353), (TCP, 7419), (UDP, 123), (TCP, 445)]);
     let r = input_rules(&ports);
-    assert_eq!(r.len(), 30);
+    assert_eq!(r.len(), 31);
     assert_eq!(r[24].matches[1], Match::Payload { base: Base::Transport, offset: 2, value: vec![0, 22], mask: None });
 }
 

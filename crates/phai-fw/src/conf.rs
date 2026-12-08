@@ -29,6 +29,7 @@ tcp 443  admin pages over HTTPS (phaid)
 udp 5353 mDNS (phaid)
 tcp 7419 phai-link: Desktops join and meet the office (phaid)
 udp 123  NTP for the office (phai-ntp)
+tcp 445  shared folders for Windows and Linux (phai-smb)
 ";
 
 pub fn parse(text: &str) -> Result<Vec<Port>, String> {
