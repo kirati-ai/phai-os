@@ -166,8 +166,12 @@ impl UserKey {
                 let n = r.string().ok()?.to_vec();
                 let strip = |v: Vec<u8>| v.into_iter().skip_while(|x| *x == 0).collect::<Vec<u8>>();
                 let (e, n) = (strip(e), strip(n));
-                // RSA keys under 2048 bits are refused, as OpenSSH does since 9.0.
-                (n.len() * 8 >= 2048).then_some(UserKey::Rsa(rsa::PublicKey { n, e }))
+                // RSA keys under 2048 bits (counted to the top bit) are refused, as OpenSSH does
+                // since 9.0, and so is a public exponent that is even, below 3 or over 64 bits
+                // (e = 1 would make the signature the message itself)
+                let bits = n.first().map_or(0, |top| n.len() * 8 - top.leading_zeros() as usize);
+                let e_ok = !e.is_empty() && e.len() <= 8 && e[e.len() - 1] & 1 == 1 && !(e.len() == 1 && e[0] < 3);
+                ((2048..=16384).contains(&bits) && e_ok).then_some(UserKey::Rsa(rsa::PublicKey { n, e }))
             }
             _ => None,
         }
@@ -184,10 +188,23 @@ impl UserKey {
         }
         match (self, alg) {
             (UserKey::Ed25519(pk), "ssh-ed25519") => s.try_into().map(|s: [u8; 64]| ed25519::verify(pk, msg, &s)).unwrap_or(false),
-            (UserKey::Rsa(pk), "rsa-sha2-256") => pk.verify_pkcs1(rsa::Hash::Sha256, msg, s),
-            (UserKey::Rsa(pk), "rsa-sha2-512") => pk.verify_pkcs1(rsa::Hash::Sha512, msg, s),
+            (UserKey::Rsa(pk), "rsa-sha2-256") => pk.verify_pkcs1(rsa::Hash::Sha256, msg, &rsa_full_length(pk, s)),
+            (UserKey::Rsa(pk), "rsa-sha2-512") => pk.verify_pkcs1(rsa::Hash::Sha512, msg, &rsa_full_length(pk, s)),
             _ => false,
         }
+    }
+}
+
+/// An RSA signature as long as the modulus: some clients drop its leading zero bytes, and
+/// OpenSSH puts them back (ssh-rsa.c); one longer than the modulus is left as it is (refused).
+fn rsa_full_length(pk: &rsa::PublicKey, sig: &[u8]) -> Vec<u8> {
+    let k = pk.n.len();
+    if sig.len() < k {
+        let mut v = vec![0u8; k - sig.len()];
+        v.extend_from_slice(sig);
+        v
+    } else {
+        sig.to_vec()
     }
 }
 

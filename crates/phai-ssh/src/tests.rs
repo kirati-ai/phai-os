@@ -34,8 +34,8 @@ fn packets_round_trip_under_each_cipher() {
     let iv = [9u8; 12];
     for name in ["none", "aes256-gcm@openssh.com", "aes128-gcm@openssh.com", "chacha20-poly1305@openssh.com"] {
         let cipher = if name == "none" { Cipher::None } else { Cipher::new(name, &key, &iv) };
-        let mut a = Direction { cipher: cipher.clone(), seq: 3 };
-        let mut b = Direction { cipher, seq: 3 };
+        let mut a = Direction::with(cipher.clone(), 3);
+        let mut b = Direction::with(cipher, 3);
         for payload in [&b"x"[..], &[1u8; 1000], &[]] {
             let p = a.seal(payload, &[0x55; 64]);
             let first: [u8; 4] = p[..4].try_into().unwrap();
@@ -54,8 +54,8 @@ fn packets_round_trip_under_each_cipher() {
 #[test]
 fn a_changed_byte_is_caught() {
     for name in ["aes256-gcm@openssh.com", "chacha20-poly1305@openssh.com"] {
-        let mut a = Direction { cipher: Cipher::new(name, &[1; 64], &[2; 12]), seq: 0 };
-        let mut b = Direction { cipher: Cipher::new(name, &[1; 64], &[2; 12]), seq: 0 };
+        let mut a = Direction::with(Cipher::new(name, &[1; 64], &[2; 12]), 0);
+        let mut b = Direction::with(Cipher::new(name, &[1; 64], &[2; 12]), 0);
         let mut p = a.seal(b"secret", &[0; 64]);
         let last = p.len() - 20;
         p[last] ^= 1;
@@ -66,7 +66,7 @@ fn a_changed_byte_is_caught() {
 
 #[test]
 fn chacha_packets_differ_by_sequence_number() {
-    let mut a = Direction { cipher: Cipher::new("chacha20-poly1305@openssh.com", &[1; 64], &[]), seq: 0 };
+    let mut a = Direction::with(Cipher::new("chacha20-poly1305@openssh.com", &[1; 64], &[]), 0);
     let p1 = a.seal(b"same", &[0; 64]);
     let p2 = a.seal(b"same", &[0; 64]);
     assert_ne!(p1, p2);
@@ -79,11 +79,25 @@ fn kexinit_negotiation_takes_the_clients_first_shared_choice() {
     assert!(k.kex.contains(&"kex-strict-s-v00@openssh.com".to_string()));
     let mut client = k.clone();
     client.kex = vec!["sntrup761x25519-sha512".into(), "curve25519-sha256".into(), "ext-info-c".into(), "kex-strict-c-v00@openssh.com".into()];
+    // the server lists ChaCha20-Poly1305 alone, so a client that would rather have AES-GCM
+    // still lands on it, by RFC 4253 7.1's own rule (both sides work it out alike)
+    assert_eq!(k.cipher_cs, vec!["chacha20-poly1305@openssh.com"]);
+    assert_eq!(k.cipher_sc, k.cipher_cs);
     client.cipher_cs = vec!["aes256-gcm@openssh.com".into(), "chacha20-poly1305@openssh.com".into()];
     let a = transport::agree(&client).unwrap();
     assert_eq!(a.kex, "curve25519-sha256");
-    assert_eq!(a.cipher_cs, "aes256-gcm@openssh.com");
+    assert_eq!(a.cipher_cs, "chacha20-poly1305@openssh.com");
     assert!(a.strict && a.ext_info);
+    // with a list of several the client's first is taken
+    let a = transport::agree_with(&client, &transport::CIPHERS).unwrap();
+    assert_eq!(a.cipher_cs, "aes256-gcm@openssh.com");
+    // no strict KEX: agreed, and marked so, for the server to refuse
+    let mut old = client.clone();
+    old.kex.retain(|k| k != "kex-strict-c-v00@openssh.com");
+    assert!(!transport::agree(&old).unwrap().strict);
+    // a client with AES-GCM only finds nothing in common
+    old.cipher_cs = vec!["aes128-gcm@openssh.com".into()];
+    assert!(transport::agree(&old).is_none());
     // a guess that was wrong is to be skipped
     client.first_follows = true;
     assert!(transport::agree(&client).unwrap().ignore_guess);
@@ -204,4 +218,187 @@ fn malformed_input_is_an_error_not_a_crash() {
             }
         }
     }
+}
+
+#[test]
+fn a_packet_that_does_not_fill_whole_blocks_is_refused() {
+    let d = Direction::with(Cipher::new("aes256-gcm@openssh.com", &[1; 64], &[2; 12]), 0);
+    assert!(d.rest_len(&32u32.to_be_bytes()).is_ok());
+    assert_eq!(d.rest_len(&33u32.to_be_bytes()), Err(transport::PacketError::BadPadding));
+    let none = Direction::new();
+    assert!(none.rest_len(&12u32.to_be_bytes()).is_ok());
+    assert_eq!(none.rest_len(&13u32.to_be_bytes()), Err(transport::PacketError::BadPadding));
+}
+
+#[test]
+fn new_keys_are_asked_for_in_time() {
+    let mut d = Direction::with(Cipher::new("chacha20-poly1305@openssh.com", &[1; 64], &[]), 0);
+    assert!(!d.needs_rekey() && !d.exhausted());
+    d.seal(b"x", &[0; 64]);
+    assert_eq!(d.packets, 1);
+    assert!(d.bytes > 0);
+    d.packets = transport::REKEY_PACKETS;
+    assert!(d.needs_rekey() && !d.exhausted());
+    d.packets = transport::LAST_PACKETS;
+    assert!(d.exhausted());
+    // new keys: the counts start again
+    d.set_cipher(Cipher::new("chacha20-poly1305@openssh.com", &[3; 64], &[]));
+    assert!(!d.needs_rekey() && !d.exhausted() && d.packets == 0 && d.bytes == 0);
+    d.bytes = transport::REKEY_BYTES;
+    assert!(d.needs_rekey());
+    // before the first exchange there are no keys to renew
+    let mut n = Direction::new();
+    n.packets = transport::LAST_PACKETS;
+    assert!(!n.needs_rekey() && !n.exhausted());
+}
+
+#[test]
+fn rsa_keys_with_a_bad_exponent_or_too_few_bits_are_refused() {
+    let blob = |e: &[u8], n: &[u8]| {
+        let mut w = Writer::default();
+        w.text("ssh-rsa").string(e).string(n);
+        w.0
+    };
+    let mut n2048 = vec![0u8; 257];
+    n2048[1] = 0x80; // 2048 bits, top bit set (an mpint with its zero byte)
+    n2048[256] = 1;
+    assert!(UserKey::from_blob(&blob(&[1, 0, 1], &n2048)).is_some(), "65537, 2048 bits");
+    assert!(UserKey::from_blob(&blob(&[3], &n2048)).is_some(), "3");
+    assert!(UserKey::from_blob(&blob(&[1], &n2048)).is_none(), "e = 1: the signature would be the message");
+    assert!(UserKey::from_blob(&blob(&[2], &n2048)).is_none(), "even");
+    assert!(UserKey::from_blob(&blob(&[1, 0, 0], &n2048)).is_none(), "even");
+    assert!(UserKey::from_blob(&blob(&[], &n2048)).is_none(), "none");
+    assert!(UserKey::from_blob(&blob(&[1; 9], &n2048)).is_none(), "over 64 bits");
+    // 2041 bits in 256 bytes: counted to the top bit, refused
+    let mut n2041 = vec![0u8; 256];
+    n2041[0] = 0x01;
+    n2041[255] = 1;
+    assert!(UserKey::from_blob(&blob(&[1, 0, 1], &n2041)).is_none());
+}
+
+#[test]
+fn sshd_config_allow_deny_match_and_root() {
+    let u = |name: &str, uid: u32| auth::User { name: name.into(), uid, gid: 100, home: format!("/home/{name}"), shell: "/bin/sh".into() };
+    let p = auth::policy("AllowUsers somchai boss@10.0.0.*\nDenyUsers bad*\nAllowGroups office\n");
+    let office = vec!["office".to_string()];
+    assert!(p.allowed(&u("somchai", 1000), &office, "192.168.1.5"));
+    assert!(p.allowed(&u("boss", 1001), &office, "10.0.0.7"));
+    assert!(!p.allowed(&u("boss", 1001), &office, "10.0.1.7"), "@host is matched");
+    assert!(!p.allowed(&u("noi", 1002), &office, "10.0.0.7"), "not in AllowUsers");
+    assert!(!p.allowed(&u("somchai", 1000), &[], "10.0.0.7"), "not in AllowGroups");
+    let p = auth::policy("DenyUsers bad*\nDenyGroups guests");
+    assert!(!p.allowed(&u("badguy", 1003), &[], ""));
+    assert!(!p.allowed(&u("noi", 1002), &["guests".into()], ""));
+    assert!(p.allowed(&u("noi", 1002), &["office".into()], ""));
+    // Match blocks: what tightens is taken for everyone, what loosens is not
+    let p = auth::policy("PasswordAuthentication yes\nPermitRootLogin prohibit-password\nMatch User guest\n  PasswordAuthentication no\n  PermitRootLogin yes\n  DenyUsers guest\n  MaxAuthTries 3\n");
+    assert!(!p.password && p.root == RootLogin::ProhibitPassword && p.max_tries == 3);
+    assert!(!p.allowed(&u("guest", 1004), &[], ""));
+    // forced-commands-only: no root at all (no forced command is carried out); "Key=value" read
+    assert_eq!(auth::policy("PermitRootLogin forced-commands-only").root, RootLogin::No);
+    assert_eq!(auth::policy("PermitRootLogin=yes").root, RootLogin::Yes);
+    assert_eq!(auth::policy("PermitRootLogin maybe").root, RootLogin::No, "not understood: no");
+    // root with prohibit-password: keys only; MaxAuthTries never above 6
+    assert_eq!(auth::policy("").methods(&u("root", 0)), vec!["publickey"]);
+    assert_eq!(auth::policy("MaxAuthTries 50").max_tries, 6);
+    assert!(auth::policy("").strict_modes && !auth::policy("StrictModes no").strict_modes);
+}
+
+#[test]
+fn patterns_as_sshd_matches_them() {
+    for (p, t, want) in [("*", "", true), ("a*", "abc", true), ("a?c", "abc", true), ("a?c", "ac", false), ("*b*", "abc", true), ("*.local", "x.local", true), ("10.0.0.*", "10.0.1.1", false), ("a*b*c", "aXbYbZc", true), ("abc", "abcd", false)] {
+        assert_eq!(auth::pattern_matches(p, t), want, "{p} {t}");
+    }
+    // a long hostile pattern is still quick (no backtracking blow-up)
+    let p = "*a".repeat(200);
+    let t = "a".repeat(5000) + "b";
+    let start = std::time::Instant::now();
+    assert!(!auth::pattern_matches(&p, &t));
+    assert!(start.elapsed().as_secs() < 2);
+}
+
+#[test]
+fn shadow_expiry_groups_and_the_stand_in() {
+    let e = auth::shadow_entry("noi:$6$s$h:19000:0:99999:7::20000:\nold:$6$s$h:1::::::x\n", "noi").unwrap();
+    assert_eq!(e.expires, Some(20000));
+    assert!(!e.expired(19999) && e.expired(20000));
+    assert!(auth::shadow_entry("old:$6$s$h:1:::::x:\n", "old").unwrap().expired(1), "a field not a number: expired");
+    assert!(auth::shadow_entry("x:y\n", "").is_none());
+    let u = auth::User { name: "noi".into(), uid: 1002, gid: 100, home: "/home/noi".into(), shell: "/bin/sh".into() };
+    assert_eq!(auth::groups_of("users:x:100:\noffice:x:1500:boss,noi\nwheel:x:10:root\n", &u), vec!["users", "office"]);
+    // the stand-in is a sha512-crypt hash: verify works it out, and no ordinary word matches it
+    assert!(auth::STAND_IN_HASH.starts_with("$6$"));
+    assert!(!phai_crypto::shacrypt::verify(b"", auth::STAND_IN_HASH) && !phai_crypto::shacrypt::verify(b"password", auth::STAND_IN_HASH));
+    // a password longer than shacrypt takes is wrong at once
+    let long = vec![b'a'; phai_crypto::shacrypt::MAX_PASSWORD + 1];
+    let start = std::time::Instant::now();
+    assert!(!phai_crypto::shacrypt::verify(&long, "$6$saltstring$svn8UoSVapNtMuq1ukKS4tPQd8iKwSMHWjl/O817G3uBnIFNjnQJuesI68u4OTLiBFdcbYEdFCoEOfaS35inz1"));
+    assert!(start.elapsed().as_millis() < 50);
+    // StrictModes
+    assert!(auth::safe_owner_and_mode(1002, 0o100600, 1002) && auth::safe_owner_and_mode(0, 0o40755, 1002));
+    assert!(!auth::safe_owner_and_mode(1003, 0o100600, 1002), "someone else's file");
+    assert!(!auth::safe_owner_and_mode(1002, 0o100620, 1002) && !auth::safe_owner_and_mode(0, 0o41777, 1002), "writable by others");
+    // the log: no line breaks from a client
+    assert_eq!(auth::for_log("root\nfake line"), "root?fake line");
+    assert!(auth::for_log(&"x".repeat(500)).chars().count() <= 65);
+}
+
+#[test]
+fn the_guard_per_address() {
+    use crate::guard::{self, Guard, Refused};
+    use std::net::IpAddr;
+    let g = Guard::new();
+    let a: IpAddr = "192.168.1.9".parse().unwrap();
+    let b: IpAddr = "192.168.1.10".parse().unwrap();
+    // at most PER_SOURCE waiting from one address; another address is not held up
+    let mut held: Vec<_> = (0..guard::PER_SOURCE).map(|_| g.admit(a, 1000).unwrap()).collect();
+    assert_eq!(g.admit(a, 1000).err().unwrap(), Refused::TooMany);
+    let tb = g.admit(b, 1000).unwrap();
+    // one logs in: a place frees; a dropped ticket gives its place back too
+    g.logged_in(&mut held[0]);
+    let t = g.admit(a, 1000).unwrap();
+    drop(t);
+    let t = g.admit(a, 1000).unwrap();
+    // failed logins: FAILS within the window shut the address out, doubling each time
+    for i in 0..guard::FAILS {
+        assert_eq!(g.failed(&t, 1000 + i as u64), i + 1 == guard::FAILS);
+    }
+    assert_eq!(g.admit(a, 1010).err().unwrap(), Refused::Penalised(guard::PENALTY - 1));
+    assert!(g.admit(b, 1010).is_ok(), "only that address");
+    let later = 1009 + guard::PENALTY + 1;
+    drop(held);
+    for i in 0..guard::FAILS {
+        g.failed(&t, later + i as u64);
+    }
+    assert!(matches!(g.admit(a, later + 20), Err(Refused::Penalised(n)) if n > guard::PENALTY), "doubled");
+    // failures spread wider than the window never add up
+    let c: IpAddr = "10.1.1.1".parse().unwrap();
+    let tc = g.admit(c, 0).unwrap();
+    for i in 0..(guard::FAILS * 3) as u64 {
+        assert!(!g.failed(&tc, i * (guard::WINDOW / 4)));
+    }
+    // IPv6: one /64 is one source; IPv4-mapped is IPv4
+    let v6a: IpAddr = "2001:db8:1:2::5".parse().unwrap();
+    let v6b: IpAddr = "2001:db8:1:2:ffff::9".parse().unwrap();
+    assert_eq!(guard::Source::of(v6a), guard::Source::of(v6b));
+    assert_eq!(guard::Source::of("::ffff:192.168.1.9".parse().unwrap()), guard::Source::of(a));
+    drop((tb, t, tc));
+}
+
+#[test]
+fn the_guard_under_a_flood_of_addresses() {
+    use crate::guard::{self, Guard, Refused};
+    use std::net::{IpAddr, Ipv4Addr};
+    let g = Guard::new();
+    // many addresses, one at a time, each gone at once: the table stays bounded
+    for i in 0..(guard::MAX_SOURCES as u32 * 3) {
+        let t = g.admit(IpAddr::V4(Ipv4Addr::from(0x0a00_0000 + i)), 5000).unwrap();
+        drop(t);
+    }
+    assert!(g.remembered() <= guard::MAX_SOURCES);
+    // many waiting at once: at most MAX_UNAUTH in all
+    let held: Vec<_> = (0..guard::MAX_UNAUTH).map(|i| g.admit(IpAddr::V4(Ipv4Addr::from(0x0b00_0000 + i)), 5000).unwrap()).collect();
+    assert_eq!(g.admit(IpAddr::V4(Ipv4Addr::new(9, 9, 9, 9)), 5000).err().unwrap(), Refused::Busy);
+    drop(held);
+    assert!(g.admit(IpAddr::V4(Ipv4Addr::new(9, 9, 9, 9)), 5000).is_ok());
 }

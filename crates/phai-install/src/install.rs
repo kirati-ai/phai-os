@@ -109,7 +109,7 @@ impl Edition {
     pub fn copies(self) -> Vec<String> {
         let list: &[&str] = match self {
             Edition::Server => &["/usr/local/bin/phai", "/usr/local/bin/phaid", "/usr/local/bin/phai-install", "/usr/local/bin/phai-display", "/usr/local/bin/phai-files", "/usr/local/bin/phai-notes", "/usr/local/bin/phai-ntp", "/etc/init.d/phai-ntp", "/usr/local/bin/phai-dhcp", "/usr/libexec/ifupdown-ng/phai-dhcp", "/usr/local/bin/phai-fw", "/etc/init.d/phai-fw", "/usr/local/bin/phai-ssh", "/usr/local/bin/phai-smb", "/usr/local/bin/phai-print", "/usr/local/bin/phai-init", "/usr/local/bin/phai-rc", "/usr/local/bin/phai-initramfs", "/usr/local/bin/phai-splash", "/etc/init.d/phai-ssh", "/etc/init.d/phai-display", "/etc/phai", "/etc/init.d/phaid", "/etc/local.d/phai.start", "/etc/nftables.d", "/etc/motd", "/etc/network/interfaces", "/etc/phai-release", "/etc/issue", "/etc/ssh/sshd_config", "/etc/conf.d/chronyd", "/etc/periodic/daily/phai-backup"],
-            Edition::Desktop => &["/usr/local/bin/phai", "/usr/local/sbin/rc-service", "/usr/local/sbin/rc-update", "/usr/local/sbin/rc-status", "/usr/local/bin/phai-display", "/usr/local/bin/phai-ntp", "/etc/init.d/phai-ntp", "/usr/local/bin/phai-dhcp", "/usr/local/bin/phai-print", "/usr/libexec/ifupdown-ng/phai-dhcp", "/usr/local/bin/phai-calc", "/usr/local/bin/phai-notes", "/usr/local/bin/phai-files", "/usr/local/bin/phai-view", "/usr/local/bin/phai-help", "/usr/local/bin/phai-center", "/usr/local/bin/phai-win", "/usr/local/bin/phai-users", "/usr/local/bin/phai-init", "/usr/local/bin/phai-rc", "/usr/local/bin/phai-initramfs", "/usr/local/bin/phai-splash", "/usr/local/bin/phai-install", "/usr/local/bin/phai-wifi", "/etc/init.d/phai-wifi", "/etc/iwd/main.conf", "/etc/phai", "/etc/init.d/phai-display", "/etc/network/interfaces", "/etc/phai-release", "/etc/conf.d/chronyd", "/etc/xdg/gtk-3.0", "/etc/xdg/gtk-4.0", "/etc/fonts/conf.d/60-phai.conf", "/etc/profile.d/phai-look.sh", "/root/.config", "/etc/skel", "/etc/xdg/mimeapps.list", "/usr/share/applications/phai-exe.desktop", "/usr/share/applications/phai-notes.desktop", "/usr/share/applications/phai-view.desktop", "/usr/share/fonts/google-thai"],
+            Edition::Desktop => &["/usr/local/bin/phai", "/usr/local/sbin/rc-service", "/usr/local/sbin/rc-update", "/usr/local/sbin/rc-status", "/usr/local/bin/phai-display", "/usr/local/bin/phai-ntp", "/etc/init.d/phai-ntp", "/usr/local/bin/phai-dhcp", "/usr/local/bin/phai-print", "/usr/libexec/ifupdown-ng/phai-dhcp", "/usr/local/bin/phai-calc", "/usr/local/bin/phai-notes", "/usr/local/bin/phai-files", "/usr/local/bin/phai-view", "/usr/local/bin/phai-help", "/usr/local/bin/phai-center", "/usr/local/bin/phai-win", "/usr/local/bin/phai-users", "/usr/local/bin/phai-ssh", "/etc/init.d/phai-ssh", "/usr/local/bin/phai-init", "/usr/local/bin/phai-rc", "/usr/local/bin/phai-initramfs", "/usr/local/bin/phai-splash", "/usr/local/bin/phai-install", "/usr/local/bin/phai-wifi", "/etc/init.d/phai-wifi", "/etc/iwd/main.conf", "/etc/phai", "/etc/init.d/phai-display", "/etc/network/interfaces", "/etc/phai-release", "/etc/conf.d/chronyd", "/etc/xdg/gtk-3.0", "/etc/xdg/gtk-4.0", "/etc/fonts/conf.d/60-phai.conf", "/etc/profile.d/phai-look.sh", "/root/.config", "/etc/skel", "/etc/xdg/mimeapps.list", "/usr/share/applications/phai-exe.desktop", "/usr/share/applications/phai-notes.desktop", "/usr/share/applications/phai-view.desktop", "/usr/share/fonts/google-thai"],
         };
         list.iter().map(|x| x.to_string()).collect()
     }
@@ -215,7 +215,9 @@ pub fn runlevels() -> Vec<(&'static str, &'static str)> {
         ("phai-wifi", "default"),
         ("phai-ntp", "default"),
         ("crond", "default"),
-        ("sshd", "default"),
+        // Phai's SSH (ร6) in sshd's place since 2026-12-09: linked where its script is (the
+        // Server; a Desktop test CD)
+        ("phai-ssh", "default"),
         ("phaid", "default"),
         ("phai-display", "default"),
         ("local", "default"),
@@ -425,7 +427,8 @@ mod tests {
     fn the_disk_needs_no_modloop_and_mounts_boot() {
         let r = runlevels();
         assert!(!r.iter().any(|(s, _)| *s == "modloop"), "modloop is the CD's");
-        assert!(r.contains(&("localmount", "boot")) && r.contains(&("phaid", "default")) && r.contains(&("sshd", "default")));
+        assert!(r.contains(&("localmount", "boot")) && r.contains(&("phaid", "default")) && r.contains(&("phai-ssh", "default")));
+        assert!(!r.iter().any(|(s, _)| *s == "sshd"), "OpenSSH is the way back, not on");
     }
 
     #[test]

@@ -124,16 +124,31 @@ if [ -s "$PHAI_SRC"/test-key.pub ]; then
 	mkdir -p "$tmp"/root/.ssh
 	chmod 0700 "$tmp"/root/.ssh
 	makefile root:root 0600 "$tmp"/root/.ssh/authorized_keys < "$PHAI_SRC"/test-key.pub
-	# and an SSH server to use it (mkimg.phai-desktop.sh puts openssh on a test CD only)
-	echo openssh >> "$tmp"/etc/apk/world
-	rc_add sshd default
-	# run and watched by phai-init itself, as the Server's overlay has it (by its OpenRC script
-	# it is started once and never again if it dies); phai-install copies /etc/phai to the disk
-	mkdir -p "$tmp"/etc/phai/services
-	makefile root:root 0644 "$tmp"/etc/phai/services/sshd <<-EOF
-	# OpenSSH, on a test CD only; host keys made first, as its OpenRC script does
-	before = ssh-keygen -A
-	run = /usr/sbin/sshd -D -e
+	# and an SSH server to use it: Phai's own (ร6), as on the Server, on a test CD only
+	rc_add phai-ssh default
+	# run and watched by phai-init itself, as the Server's overlay has it; phai-install copies
+	# /etc/phai and /etc/init.d/phai-ssh to the disk (the runlevel link is made where the script is)
+	mkdir -p "$tmp"/etc/phai/services "$tmp"/etc/init.d
+	makefile root:root 0644 "$tmp"/etc/phai/services/phai-ssh <<-EOF
+	# Phai's SSH (ร6), on a test CD only
+	run = /usr/local/bin/phai-ssh
+	EOF
+	makefile root:root 0755 "$tmp"/etc/init.d/phai-ssh <<-'EOF'
+	#!/sbin/openrc-run
+	# phai-ssh, on a test CD only (the Server's overlay has the same script)
+	name="phai-ssh"
+	description="Phai's SSH server"
+	supervisor=supervise-daemon
+	command=/usr/local/bin/phai-ssh
+	respawn_delay=2
+	respawn_max=0
+	output_log=/var/log/phai-ssh.log
+	error_log=/var/log/phai-ssh.log
+	depend() {
+		need net
+		after phai-fw firewall
+		provide ssh-server
+	}
 	EOF
 	echo "genapkovl: TEST BUILD - a root SSH key is on this CD" >&2
 fi

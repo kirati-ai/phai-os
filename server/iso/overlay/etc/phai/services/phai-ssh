@@ -1,2 +1,2 @@
-# Phai's SSH (ร6): not in a runlevel until it is turned on
+# Phai's SSH (ร6): the SSH server since 2026-12-09, in sshd's place (the owner: "ใช้เลย")
 run = /usr/local/bin/phai-ssh

@@ -5,17 +5,14 @@
 
 use std::sync::OnceLock;
 
+/// a b in GF(2^8), eight steps whatever the bytes, by masks rather than branches (a is the
+/// state, a secret: phai-ssh's audit, 2026-12-09).
 fn gmul(mut a: u8, mut b: u8) -> u8 {
     let mut p = 0u8;
-    while b != 0 {
-        if b & 1 != 0 {
-            p ^= a;
-        }
-        let hi = a & 0x80;
-        a <<= 1;
-        if hi != 0 {
-            a ^= 0x1b;
-        }
+    for _ in 0..8 {
+        p ^= a & (b & 1).wrapping_neg();
+        let hi = a >> 7;
+        a = (a << 1) ^ (0x1b & hi.wrapping_neg());
         b >>= 1;
     }
     p
@@ -106,15 +103,11 @@ impl Aes {
 fn gf_mul(x: u128, y: u128) -> u128 {
     let mut z = 0u128;
     let mut v = y;
+    // masks, not branches: x and v carry H, GHASH's secret key (phai-ssh's audit, 2026-12-09)
     for i in 0..128 {
-        if (x >> (127 - i)) & 1 == 1 {
-            z ^= v;
-        }
+        z ^= v & ((x >> (127 - i)) & 1).wrapping_neg();
         let lsb = v & 1;
-        v >>= 1;
-        if lsb == 1 {
-            v ^= 0xe1 << 120;
-        }
+        v = (v >> 1) ^ ((0xe1u128 << 120) & lsb.wrapping_neg());
     }
     z
 }

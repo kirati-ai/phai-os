@@ -3,9 +3,10 @@
 # same host key (/etc/ssh/ssh_host_ed25519_key) and the same sshd_config settings
 # (PermitRootLogin, PasswordAuthentication, AuthorizedKeysFile), so clients see no change.
 #
-# Not on by default: ร6 is done only once someone outside has read its code (the blueprint's
-# done-when line). To switch:  rc-update del sshd; rc-service sshd stop
-#                              rc-update add phai-ssh; rc-service phai-ssh start
+# On by default since 2026-12-09 (the owner: "ใช้เลย"). It talks chacha20-poly1305 only and
+# refuses clients without strict key exchange (Terrapin). OpenSSH stays one release as the way
+# back:  rc-update del phai-ssh; rc-service phai-ssh stop
+#        rc-update add sshd; rc-service sshd start
 
 name="phai-ssh"
 description="Phai's SSH server"

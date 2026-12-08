@@ -1,5 +1,14 @@
-//! Who may log in, and how (RFC 4252), decided on text: /etc/passwd, /etc/shadow, sshd_config's
-//! PermitRootLogin and PasswordAuthentication (so an admin's settings for OpenSSH still hold).
+//! Who may log in, and how (RFC 4252), decided on text: /etc/passwd, /etc/shadow, /etc/group and
+//! sshd_config (so an admin's settings for OpenSSH still hold). Pure: text in, answers out; the
+//! connection (server.rs) reads the files.
+//!
+//! Where Phai does less than OpenSSH it says no rather than yes (fail closed):
+//! - a `Match` block's settings are not matched per user: those that tighten (PermitRootLogin,
+//!   PasswordAuthentication or PubkeyAuthentication no, DenyUsers, DenyGroups, MaxAuthTries)
+//!   are taken for everyone, those that would loosen are left out;
+//! - PermitRootLogin forced-commands-only is `no` (authorized_keys options such as command= are
+//!   never carried out, and lines with options are skipped);
+//! - an AllowUsers/DenyUsers pattern with `@host` is matched against the client's address.
 
 use crate::wire::Writer;
 
@@ -14,6 +23,9 @@ pub struct User {
 
 /// A line of /etc/passwd (passwd(5)).
 pub fn find_user(passwd: &str, name: &str) -> Option<User> {
+    if name.is_empty() || name.len() > 64 {
+        return None;
+    }
     passwd.lines().find_map(|l| {
         let f: Vec<&str> = l.split(':').collect();
         (f.len() >= 7 && f[0] == name).then(|| User {
@@ -28,10 +40,36 @@ pub fn find_user(passwd: &str, name: &str) -> Option<User> {
 
 /// The password hash of a user in /etc/shadow (shadow(5)).
 pub fn shadow_hash(shadow: &str, name: &str) -> Option<String> {
+    shadow_entry(shadow, name).map(|e| e.hash)
+}
+
+/// A user's line of /etc/shadow: the hash and the day the account expires (field 8, days since
+/// 1970-01-01; none when empty).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Shadow {
+    pub hash: String,
+    pub expires: Option<u64>,
+}
+
+pub fn shadow_entry(shadow: &str, name: &str) -> Option<Shadow> {
+    if name.is_empty() {
+        return None;
+    }
     shadow.lines().find_map(|l| {
-        let mut f = l.split(':');
-        (f.next()? == name).then(|| f.next().unwrap_or("").to_string())
+        let f: Vec<&str> = l.split(':').collect();
+        (f.first() == Some(&name)).then(|| Shadow {
+            hash: f.get(1).unwrap_or(&"").to_string(),
+            // a field that is there but not a number: the account is taken as expired
+            expires: f.get(7).filter(|x| !x.is_empty()).map(|x| x.parse().unwrap_or(0)),
+        })
     })
+}
+
+impl Shadow {
+    /// Expired on `today` (days since 1970-01-01), as shadow(5) says: on and after that day.
+    pub fn expired(&self, today: u64) -> bool {
+        self.expires.is_some_and(|d| today >= d)
+    }
 }
 
 /// An account locked the way passwd -l locks it ("!" first), as OpenSSH treats it without PAM:
@@ -40,12 +78,33 @@ pub fn locked(hash: &str) -> bool {
     hash.starts_with('!')
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// A sha512-crypt hash of nothing anyone knows, checked when there is no real one (no such user,
+/// a locked or expired account, a hash of another kind), so a wrong name takes as long to refuse
+/// as a wrong password: the time does not tell which names are real.
+pub const STAND_IN_HASH: &str = "$6$phaissh.standin$Qk1nW0k0dS9sZ2V0Lmp2b2xqZ2xxV0ZtYnR6R1RyQ0x2bnRqZ3J0d1h1YzBmYk9JU0pWZWdvR2tL";
+
+/// The groups a user is in (group(5)): its primary group's name and every group naming it.
+pub fn groups_of(group: &str, user: &User) -> Vec<String> {
+    let mut out = Vec::new();
+    for l in group.lines() {
+        let f: Vec<&str> = l.split(':').collect();
+        if f.len() < 4 {
+            continue;
+        }
+        let primary = f[2].parse::<u32>().ok() == Some(user.gid);
+        if primary || f[3].split(',').any(|m| m == user.name) {
+            out.push(f[0].to_string());
+        }
+    }
+    out
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum RootLogin {
-    Yes,
+    No,
     /// OpenSSH's default: keys only.
     ProhibitPassword,
-    No,
+    Yes,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -55,49 +114,141 @@ pub struct Policy {
     pub pubkey: bool,
     /// AuthorizedKeysFile, relative to the home.
     pub authorized_keys: String,
+    /// AllowUsers, DenyUsers, AllowGroups, DenyGroups (sshd_config(5)): patterns.
+    pub allow_users: Vec<String>,
+    pub deny_users: Vec<String>,
+    pub allow_groups: Vec<String>,
+    pub deny_groups: Vec<String>,
+    /// MaxAuthTries, never more than 6.
+    pub max_tries: u32,
+    /// StrictModes: authorized_keys and the folders above it may be changed only by the user
+    /// or root (on unless the config says `no`).
+    pub strict_modes: bool,
 }
+
+/// The most failed tries on one connection, whatever the config says.
+pub const MAX_TRIES: u32 = 6;
 
 impl Default for Policy {
     fn default() -> Policy {
-        Policy { root: RootLogin::ProhibitPassword, password: true, pubkey: true, authorized_keys: ".ssh/authorized_keys".into() }
+        Policy {
+            root: RootLogin::ProhibitPassword,
+            password: true,
+            pubkey: true,
+            authorized_keys: ".ssh/authorized_keys".into(),
+            allow_users: Vec::new(),
+            deny_users: Vec::new(),
+            allow_groups: Vec::new(),
+            deny_groups: Vec::new(),
+            max_tries: MAX_TRIES,
+            strict_modes: true,
+        }
     }
 }
 
-/// The settings of sshd_config(5) Phai honours; the first value of a keyword wins, as in sshd.
+fn root_login(v: &str) -> RootLogin {
+    match v.to_ascii_lowercase().as_str() {
+        "yes" => RootLogin::Yes,
+        "prohibit-password" | "without-password" => RootLogin::ProhibitPassword,
+        // forced-commands-only: Phai carries out no forced command, so no root at all; anything
+        // else not understood: no
+        _ => RootLogin::No,
+    }
+}
+
+/// The settings of sshd_config(5) Phai honours; the first value of a keyword wins, as in sshd
+/// (AllowUsers and the like add up, as in sshd). After the first `Match`, only what tightens.
 pub fn policy(sshd_config: &str) -> Policy {
     let mut p = Policy::default();
     let mut seen: Vec<String> = Vec::new();
-    for l in sshd_config.lines() {
+    let mut in_match = false;
+    for l in sshd_config.lines().take(10_000) {
         let l = l.trim();
         if l.is_empty() || l.starts_with('#') {
             continue;
         }
-        let mut w = l.split_whitespace();
-        let (Some(k), Some(v)) = (w.next(), w.next()) else { continue };
+        // "Keyword value", or "Keyword=value"
+        let (k, rest) = match l.find(|c: char| c.is_whitespace() || c == '=') {
+            Some(i) => (&l[..i], l[i + 1..].trim_start_matches(|c: char| c.is_whitespace() || c == '=')),
+            None => (l, ""),
+        };
         let k = k.to_ascii_lowercase();
+        let values: Vec<&str> = rest.split_whitespace().collect();
+        let Some(&v) = values.first() else { continue };
         if k == "match" {
-            break; // Match blocks are not read: their settings never loosen the defaults here
-        }
-        if seen.contains(&k) {
+            in_match = true;
             continue;
         }
-        seen.push(k.clone());
-        let yes = v.eq_ignore_ascii_case("yes");
+        let no = v.eq_ignore_ascii_case("no");
+        let list = |into: &mut Vec<String>| into.extend(values.iter().map(|x| x.to_string()));
+        if in_match {
+            match k.as_str() {
+                "permitrootlogin" => p.root = p.root.min(root_login(v)),
+                "passwordauthentication" if no => p.password = false,
+                "pubkeyauthentication" if no => p.pubkey = false,
+                "denyusers" => list(&mut p.deny_users),
+                "denygroups" => list(&mut p.deny_groups),
+                "maxauthtries" => p.max_tries = p.max_tries.min(v.parse().unwrap_or(MAX_TRIES)).max(1),
+                _ => {}
+            }
+            continue;
+        }
         match k.as_str() {
-            "permitrootlogin" => {
-                p.root = match v {
-                    "yes" => RootLogin::Yes,
-                    "no" => RootLogin::No,
-                    _ => RootLogin::ProhibitPassword, // prohibit-password, without-password, forced-commands-only
+            "allowusers" => list(&mut p.allow_users),
+            "denyusers" => list(&mut p.deny_users),
+            "allowgroups" => list(&mut p.allow_groups),
+            "denygroups" => list(&mut p.deny_groups),
+            _ if seen.contains(&k) => {}
+            _ => {
+                seen.push(k.clone());
+                match k.as_str() {
+                    "permitrootlogin" => p.root = root_login(v),
+                    "passwordauthentication" => p.password = !no && v.eq_ignore_ascii_case("yes"),
+                    "pubkeyauthentication" => p.pubkey = !no && v.eq_ignore_ascii_case("yes"),
+                    "authorizedkeysfile" => p.authorized_keys = v.to_string(),
+                    "maxauthtries" => p.max_tries = v.parse::<u32>().unwrap_or(MAX_TRIES).clamp(1, MAX_TRIES),
+                    "strictmodes" => p.strict_modes = !no,
+                    _ => {}
                 }
             }
-            "passwordauthentication" => p.password = yes,
-            "pubkeyauthentication" => p.pubkey = yes,
-            "authorizedkeysfile" => p.authorized_keys = v.to_string(),
-            _ => {}
         }
     }
     p
+}
+
+/// sshd_config's patterns (ssh_config(5) PATTERNS): `*` any run, `?` one character.
+pub fn pattern_matches(pattern: &str, text: &str) -> bool {
+    let (p, t): (Vec<char>, Vec<char>) = (pattern.chars().collect(), text.chars().collect());
+    // iterative glob with one backtrack point: linear in practice, no recursion to blow up
+    let (mut pi, mut ti, mut star, mut mark) = (0, 0, None, 0);
+    while ti < t.len() {
+        if pi < p.len() && (p[pi] == '?' || p[pi] == t[ti]) {
+            pi += 1;
+            ti += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star = Some(pi);
+            mark = ti;
+            pi += 1;
+        } else if let Some(s) = star {
+            pi = s + 1;
+            mark += 1;
+            ti = mark;
+        } else {
+            return false;
+        }
+    }
+    while pi < p.len() && p[pi] == '*' {
+        pi += 1;
+    }
+    pi == p.len()
+}
+
+/// A user pattern (`name` or `name@address`) against a user and the client's address.
+fn user_pattern(pattern: &str, user: &str, address: &str) -> bool {
+    match pattern.split_once('@') {
+        Some((u, host)) => pattern_matches(u, user) && pattern_matches(host, address),
+        None => pattern_matches(pattern, user),
+    }
 }
 
 impl Policy {
@@ -110,11 +261,35 @@ impl Policy {
         if self.pubkey {
             m.push("publickey");
         }
-        if self.password && !(user.uid == 0 && self.root == RootLogin::ProhibitPassword) {
+        if self.password && !(user.uid == 0 && self.root != RootLogin::Yes) {
             m.push("password");
         }
         m
     }
+
+    /// AllowUsers, DenyUsers, AllowGroups and DenyGroups, in sshd's order: Deny first, then
+    /// Allow (when an Allow list is given, only those in it).
+    pub fn allowed(&self, user: &User, groups: &[String], address: &str) -> bool {
+        if self.deny_users.iter().any(|p| user_pattern(p, &user.name, address)) {
+            return false;
+        }
+        if !self.allow_users.is_empty() && !self.allow_users.iter().any(|p| user_pattern(p, &user.name, address)) {
+            return false;
+        }
+        if self.deny_groups.iter().any(|p| groups.iter().any(|g| pattern_matches(p, g))) {
+            return false;
+        }
+        if !self.allow_groups.is_empty() && !self.allow_groups.iter().any(|p| groups.iter().any(|g| pattern_matches(p, g))) {
+            return false;
+        }
+        true
+    }
+}
+
+/// StrictModes for one path (a file, or a folder above it): owned by the user or root, and no
+/// one else may write it (no group or other write bit).
+pub fn safe_owner_and_mode(owner: u32, mode: u32, user_uid: u32) -> bool {
+    (owner == user_uid || owner == 0) && mode & 0o022 == 0
 }
 
 /// What a client signs for publickey authentication (RFC 4252 7).
@@ -122,4 +297,14 @@ pub fn signed_data(session_id: &[u8], user: &str, service: &str, alg: &str, blob
     let mut w = Writer::default();
     w.string(session_id).byte(50).text(user).text(service).text("publickey").boolean(true).text(alg).string(blob);
     w.0
+}
+
+/// Text a client sent, made safe for one line of the log: no control characters (a name with a
+/// line break could write a false line), at most 64 characters.
+pub fn for_log(s: &str) -> String {
+    let mut out: String = s.chars().take(64).map(|c| if c.is_control() { '?' } else { c }).collect();
+    if s.chars().count() > 64 {
+        out.push('…');
+    }
+    out
 }

@@ -8,7 +8,7 @@
 use super::*;
 use crate::keys::{HostKey, KeyFileError};
 use phai_crypto::Sha256;
-use crate::transport::{agree, KexInit};
+use crate::transport::KexInit;
 use std::net::TcpListener;
 
 const V_S: &str = "SSH-2.0-TestServer";
@@ -41,7 +41,9 @@ impl Side {
 
     /// The server's half of a key exchange, its KEXINIT sent first.
     fn kex(&mut self, host: &HostKey) {
-        let i_s = KexInit::ours(&[3u8; 16], self.strict);
+        // a strict server as phai-ssh's; a plain one as an older OpenSSH, with AES-GCM too
+        let ciphers: &[&str] = if self.strict { &transport::SERVER_CIPHERS } else { &transport::CIPHERS[1..] };
+        let i_s = if self.strict { KexInit::ours(&[3u8; 16], true) } else { transport::kexinit_payload(&[3u8; 16], &transport::KEX, &transport::HOST_KEYS, ciphers) };
         self.send(&i_s);
         let i_c = loop {
             let p = self.read();
@@ -51,7 +53,7 @@ impl Side {
             assert!(self.sid.is_some(), "message {} before the first KEXINIT", p[0]);
             self.held.push(p);
         };
-        let a = agree(&KexInit::parse(&i_c).unwrap()).unwrap();
+        let a = transport::agree_with(&KexInit::parse(&i_c).unwrap(), ciphers).unwrap();
         let first = self.sid.is_none();
         if first {
             self.strict = self.strict && a.strict;
@@ -481,12 +483,13 @@ fn against_phai_ssh_s_own_server() {
     let (user, file) = spec.split_once(':').unwrap();
     let key = HostKey::read_openssh(&std::fs::read_to_string(file).unwrap()).unwrap();
     let host = HostKey::from_seed([8u8; 32]);
-    let cfg = std::sync::Arc::new(crate::server::Config { host: host.clone(), sftp_program: String::new() });
+    let cfg = std::sync::Arc::new(crate::server::Config { host: host.clone(), sftp_program: String::new(), guard: crate::guard::Guard::new() });
     let (l, port) = listener();
     let server = std::thread::spawn(move || {
         for _ in 0..2 {
-            let (s, _) = l.accept().unwrap();
-            crate::server::serve(s, cfg.clone());
+            let (s, peer) = l.accept().unwrap();
+            let ticket = cfg.guard.admit(peer.ip(), crate::server::now()).ok().unwrap();
+            crate::server::serve(s, cfg.clone(), ticket);
         }
     });
     let l = Login { user, auth: Auth::Key(&key), ..login(port, Auth::Password(""), None) };
@@ -499,5 +502,64 @@ fn against_phai_ssh_s_own_server() {
     let fp = host.fingerprint();
     let e = Client::connect(&Login { known: Some("SHA256:AAAA"), ..l }).err().unwrap().to_string();
     assert!(e.contains(&format!("is {fp}, not SHA256:AAAA")), "{e}");
+    server.join().unwrap();
+}
+
+/// A server without strict key exchange that would talk ChaCha20-Poly1305 (OpenSSH before 9.6):
+/// open to Terrapin, so the client goes no further, and says why.
+#[test]
+fn a_server_open_to_terrapin_is_refused() {
+    let (l, port) = listener();
+    let t = std::thread::spawn(move || {
+        let (mut s, _) = l.accept().unwrap();
+        s.write_all(format!("{V_S}\r\n").as_bytes()).unwrap();
+        let mut tx = Direction::new();
+        let i_s = transport::kexinit_payload(&[3u8; 16], &transport::KEX, &transport::HOST_KEYS, &transport::CIPHERS);
+        let _ = s.write_all(&tx.seal(&i_s, &[0; 32]));
+        let mut rest = Vec::new();
+        let _ = s.read_to_end(&mut rest);
+    });
+    let e = Client::connect(&login(port, Auth::Password("x"), None)).err().unwrap().to_string();
+    assert!(e.contains("Terrapin"), "{e}");
+    let _ = t.join();
+}
+
+/// phai-ssh's own server and a client without strict key exchange (Linux only, as the server
+/// is): its KEXINIT comes, then a DISCONNECT that says what to update.
+#[cfg(target_os = "linux")]
+#[test]
+fn phai_ssh_refuses_a_client_open_to_terrapin() {
+    use std::net::TcpStream;
+    let cfg = std::sync::Arc::new(crate::server::Config { host: HostKey::from_seed([8u8; 32]), sftp_program: String::new(), guard: crate::guard::Guard::new() });
+    let (l, port) = listener();
+    let server = std::thread::spawn(move || {
+        let (s, peer) = l.accept().unwrap();
+        let ticket = cfg.guard.admit(peer.ip(), crate::server::now()).ok().unwrap();
+        crate::server::serve(s, cfg.clone(), ticket);
+    });
+    let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    s.write_all(b"SSH-2.0-OpenSSH_9.0\r\n").unwrap();
+    let mut line = Vec::new();
+    let mut b = [0u8; 1];
+    while b[0] != b'\n' {
+        s.read_exact(&mut b).unwrap();
+        line.push(b[0]);
+    }
+    assert!(line.starts_with(b"SSH-2.0-"));
+    let (mut tx, mut rx) = (Direction::new(), Direction::new());
+    let i_c = transport::kexinit_payload(&[4u8; 16], &transport::KEX, &transport::HOST_KEYS, &transport::CIPHERS);
+    s.write_all(&tx.seal(&i_c, &[0; 32])).unwrap();
+    let mut read = || {
+        let mut first = [0u8; 4];
+        s.read_exact(&mut first).unwrap();
+        let mut rest = vec![0u8; rx.rest_len(&first).unwrap()];
+        s.read_exact(&mut rest).unwrap();
+        rx.open(&first, &rest).unwrap()
+    };
+    assert_eq!(read()[0], transport::MSG_KEXINIT);
+    let d = read();
+    assert_eq!(d[0], transport::MSG_DISCONNECT);
+    assert!(String::from_utf8_lossy(&d).contains("strict key exchange required"));
     server.join().unwrap();
 }

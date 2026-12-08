@@ -28,6 +28,14 @@ pub const KEX_STRICT_S: &str = "kex-strict-s-v00@openssh.com";
 pub const KEX_STRICT_C: &str = "kex-strict-c-v00@openssh.com";
 pub const HOST_KEYS: [&str; 1] = ["ssh-ed25519"];
 pub const CIPHERS: [&str; 3] = ["chacha20-poly1305@openssh.com", "aes256-gcm@openssh.com", "aes128-gcm@openssh.com"];
+/// What phai-ssh's server lists: ChaCha20-Poly1305 alone. Both sides take the client's first
+/// choice the server lists (RFC 4253 7.1), so the server chooses only by what it lists.
+/// phai-crypto's AES reads its S-box at places that depend on the key (a cache-timing leak to
+/// someone on the same machine), so the server does not offer AES-GCM; and ChaCha20-Poly1305 is
+/// safe from Terrapin only with strict key exchange, which the server therefore requires
+/// (phai-ssh's audit, 2026-12-09). Every SSH client since 2014 has ChaCha20-Poly1305, and strict
+/// key exchange since the end of 2023 (OpenSSH 9.6, PuTTY 0.80).
+pub const SERVER_CIPHERS: [&str; 1] = ["chacha20-poly1305@openssh.com"];
 /// Only named because the lists must meet; with AEAD ciphers no MAC is used (RFC 5647 5.1).
 pub const MACS: [&str; 2] = ["hmac-sha2-256", "hmac-sha2-512"];
 
@@ -69,9 +77,9 @@ pub fn first_choice<C: AsRef<str>, S: AsRef<str>>(client: &[C], server: &[S]) ->
 
 /// A KEXINIT payload (RFC 4253 7.1) with these key exchanges and host key algorithms; the
 /// ciphers and MACs are Phai's own, the same both ways, no compression.
-pub fn kexinit_payload(cookie: &[u8; 16], kex: &[&str], host_keys: &[&str]) -> Vec<u8> {
+pub fn kexinit_payload(cookie: &[u8; 16], kex: &[&str], host_keys: &[&str], ciphers: &[&str]) -> Vec<u8> {
     let mut w = Writer::new(MSG_KEXINIT);
-    w.raw(cookie).name_list(kex).name_list(host_keys).name_list(&CIPHERS).name_list(&CIPHERS).name_list(&MACS).name_list(&MACS).name_list(&["none"]).name_list(&["none"]).name_list(&[]).name_list(&[]).boolean(false).u32(0);
+    w.raw(cookie).name_list(kex).name_list(host_keys).name_list(ciphers).name_list(ciphers).name_list(&MACS).name_list(&MACS).name_list(&["none"]).name_list(&["none"]).name_list(&[]).name_list(&[]).boolean(false).u32(0);
     w.0
 }
 
@@ -102,11 +110,23 @@ impl Cipher {
     }
 }
 
-/// One direction: its cipher and its packet sequence number (RFC 4253 6.4).
+/// One direction: its cipher and its packet sequence number (RFC 4253 6.4), and how much has
+/// gone under the present keys.
 pub struct Direction {
     pub cipher: Cipher,
     pub seq: u32,
+    /// Packets and bytes since these keys came into use ([`Direction::set_cipher`]).
+    pub packets: u64,
+    pub bytes: u64,
 }
+
+/// New keys are asked for (a KEXINIT from the server) after this many packets or bytes under
+/// one set of keys, either way (OpenSSH asks at 2^31 packets; RFC 4253 9 says after a gigabyte).
+pub const REKEY_PACKETS: u64 = 1 << 28;
+pub const REKEY_BYTES: u64 = 1 << 30;
+/// And the connection ends rather than go on past this without new keys: the sequence number,
+/// which is ChaCha20's nonce, must never come round again under the same key.
+pub const LAST_PACKETS: u64 = 1 << 31;
 
 #[derive(Debug, PartialEq)]
 pub enum PacketError {
@@ -126,7 +146,28 @@ fn chacha_nonce(seq: u32) -> [u8; 12] {
 
 impl Direction {
     pub fn new() -> Direction {
-        Direction { cipher: Cipher::None, seq: 0 }
+        Direction::with(Cipher::None, 0)
+    }
+
+    pub fn with(cipher: Cipher, seq: u32) -> Direction {
+        Direction { cipher, seq, packets: 0, bytes: 0 }
+    }
+
+    /// New keys from the next packet on: the counts start again.
+    pub fn set_cipher(&mut self, cipher: Cipher) {
+        self.cipher = cipher;
+        self.packets = 0;
+        self.bytes = 0;
+    }
+
+    /// Time to ask for new keys (only under real keys: before the first exchange there are none).
+    pub fn needs_rekey(&self) -> bool {
+        !matches!(self.cipher, Cipher::None) && (self.packets >= REKEY_PACKETS || self.bytes >= REKEY_BYTES)
+    }
+
+    /// No more packets under these keys.
+    pub fn exhausted(&self) -> bool {
+        !matches!(self.cipher, Cipher::None) && self.packets >= LAST_PACKETS
     }
 
     /// A payload into a packet: length, padding length, payload, random padding (at least 4
@@ -172,6 +213,8 @@ impl Direction {
             }
         };
         self.seq = self.seq.wrapping_add(1);
+        self.packets += 1;
+        self.bytes += out.len() as u64;
         out
     }
 
@@ -188,6 +231,16 @@ impl Direction {
         };
         if !(5..=MAX_PACKET).contains(&len) {
             return Err(PacketError::TooLong(len));
+        }
+        // RFC 4253 6: the packet fills whole cipher blocks (8 bytes, 16 for GCM; the length's
+        // four bytes counted only where the cipher encrypts them)
+        let whole = match self.cipher {
+            Cipher::None => (len + 4) % 8 == 0,
+            Cipher::Gcm { .. } => len % 16 == 0,
+            Cipher::Chacha { .. } => len % 8 == 0,
+        };
+        if !whole {
+            return Err(PacketError::BadPadding);
         }
         Ok(len + tag)
     }
@@ -217,6 +270,8 @@ impl Direction {
             }
         };
         self.seq = self.seq.wrapping_add(1);
+        self.packets += 1;
+        self.bytes += (4 + rest.len()) as u64;
         let pad = *body.first().ok_or(PacketError::BadPadding)? as usize;
         if pad < 4 || pad + 1 > body.len() {
             return Err(PacketError::BadPadding);
@@ -276,7 +331,7 @@ impl KexInit {
         if strict {
             kex.push(KEX_STRICT_S);
         }
-        kexinit_payload(cookie, &kex, &HOST_KEYS)
+        kexinit_payload(cookie, &kex, &HOST_KEYS, &SERVER_CIPHERS)
     }
 }
 
@@ -292,11 +347,19 @@ pub struct Agreed {
     pub ext_info: bool,
 }
 
+/// The agreement with what phai-ssh's server lists (`SERVER_CIPHERS`). Whether the client has
+/// strict key exchange is in `strict`: the server refuses one that has not (`on_kexinit`).
 pub fn agree(client: &KexInit) -> Option<Agreed> {
+    agree_with(client, &SERVER_CIPHERS)
+}
+
+/// The agreement of RFC 4253 7.1 with a server that lists `ciphers`.
+pub fn agree_with(client: &KexInit, ciphers: &[&str]) -> Option<Agreed> {
     let kex = first_choice(&client.kex, &KEX)?;
     let host = first_choice(&client.host_key, &HOST_KEYS)?;
-    let cipher_cs = first_choice(&client.cipher_cs, &CIPHERS)?;
-    let cipher_sc = first_choice(&client.cipher_sc, &CIPHERS)?;
+    let strict = client.kex.iter().any(|k| k == KEX_STRICT_C);
+    let cipher_cs = first_choice(&client.cipher_cs, ciphers)?;
+    let cipher_sc = first_choice(&client.cipher_sc, ciphers)?;
     if !client.comp_cs.iter().any(|c| c == "none") || !client.comp_sc.iter().any(|c| c == "none") {
         return None;
     }
@@ -306,7 +369,7 @@ pub fn agree(client: &KexInit) -> Option<Agreed> {
         cipher_cs,
         cipher_sc,
         ignore_guess,
-        strict: client.kex.iter().any(|k| k == KEX_STRICT_C),
+        strict,
         ext_info: client.kex.iter().any(|k| k == "ext-info-c"),
     })
 }
@@ -346,5 +409,6 @@ pub fn ecdh(q_c: &[u8], private: &[u8; 32]) -> Option<([u8; 32], [u8; 32])> {
     let q_c: [u8; 32] = q_c.try_into().ok()?;
     let q_s = x25519::public(private);
     let shared = x25519::x25519(private, &q_c);
-    (shared != [0u8; 32]).then_some((q_s, shared))
+    // all zeros: told without stopping at the first byte that is not
+    (shared.iter().fold(0u8, |a, b| a | b) != 0).then_some((q_s, shared))
 }

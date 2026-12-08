@@ -2,6 +2,7 @@
 //! user authentication, and session channels (RFC 4254) with a pty or pipes.
 
 use crate::auth::{self, User};
+use crate::guard::{Guard, Ticket};
 use crate::keys::{authorized_keys, HostKey, UserKey};
 use crate::transport::{self, Agreed, Cipher, Direction, KexInit};
 use crate::wire::{Reader, Writer};
@@ -10,7 +11,7 @@ use std::io::{self, Read, Write};
 use std::net::TcpStream;
 use std::os::unix::io::{AsRawFd, FromRawFd};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub use crate::transport::VERSION;
 
@@ -23,7 +24,14 @@ use crate::transport::{
     MSG_USERAUTH_REQUEST as USERAUTH_REQUEST, MSG_USERAUTH_SUCCESS as USERAUTH_SUCCESS,
 };
 
-const MAX_AUTH_TRIES: u32 = 6;
+/// How long a client has to log in, from its first byte (sshd's LoginGraceTime): whatever it
+/// sends meanwhile, it does not get longer.
+const LOGIN_GRACE: Duration = Duration::from_secs(120);
+/// The most `env` requests kept on one channel, and the longest value.
+const MAX_ENV: usize = 32;
+/// The longest password hashed.
+const MAX_PASSWORD: usize = 1024;
+const MAX_ENV_VALUE: usize = 1024;
 
 extern "C" {
     fn posix_openpt(flags: i32) -> i32;
@@ -43,10 +51,26 @@ const O_CLOEXEC: i32 = 0o2000000;
 const TIOCSCTTY: u64 = 0x540E;
 const TIOCSWINSZ: u64 = 0x5414;
 
-/// Random bytes from the kernel.
+extern "C" {
+    fn getrandom(buf: *mut u8, len: usize, flags: u32) -> isize;
+}
+
+/// Random bytes from the kernel: getrandom(2), which needs no /dev (and waits, at boot, until
+/// the kernel's pool is ready); /dev/urandom only if the call is not there. Without either the
+/// server cannot be safe, so it stops.
 pub fn random(n: usize) -> Vec<u8> {
     let mut b = vec![0u8; n];
-    std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut b)).expect("/dev/urandom");
+    let mut got = 0;
+    while got < n {
+        // SAFETY: writes at most n - got bytes into b's buffer from b[got].
+        let r = unsafe { getrandom(b[got..].as_mut_ptr(), n - got, 0) };
+        if r > 0 {
+            got += r as usize;
+        } else if std::io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+            std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut b)).expect("no source of random bytes");
+            break;
+        }
+    }
     b
 }
 
@@ -75,6 +99,13 @@ impl Tx {
         if s.closed {
             return Err(io::ErrorKind::BrokenPipe.into());
         }
+        // never past the last packet one set of keys may carry (the rekey asked for long before)
+        if s.dir.exhausted() {
+            s.closed = true;
+            let _ = s.stream.shutdown(std::net::Shutdown::Both);
+            self.cond.notify_all();
+            return Err(io::Error::other("no new keys in time"));
+        }
         let pad = random(32);
         let pkt = s.dir.seal(payload, &pad);
         s.stream.write_all(&pkt)
@@ -85,7 +116,7 @@ impl Tx {
         let mut s = self.state.lock().unwrap();
         let pkt = s.dir.seal(&[transport::MSG_NEWKEYS], &random(32));
         s.stream.write_all(&pkt)?;
-        s.dir.cipher = cipher;
+        s.dir.set_cipher(cipher);
         if reset_seq {
             s.dir.seq = 0;
         }
@@ -168,6 +199,13 @@ fn open_pty() -> io::Result<(std::fs::File, String)> {
 pub struct Config {
     pub host: HostKey,
     pub sftp_program: String,
+    /// What is kept per client address (main.rs admits each connection through it).
+    pub guard: Guard,
+}
+
+/// Seconds since 1970 (the guard's clock).
+pub fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
 struct Conn {
@@ -185,6 +223,12 @@ struct Conn {
     pending_rx: Option<Cipher>,
     first_kex_done: bool,
     skip_guess: bool,
+    /// A KEXINIT came in this round: only then is a KEX_ECDH_INIT taken.
+    kex_round: bool,
+    /// The client asked for ssh-userauth (RFC 4252 4).
+    userauth_service: bool,
+    started: Instant,
+    ticket: Option<Ticket>,
     user: Option<User>,
     auth_tries: u32,
     channels: HashMap<u32, Arc<Channel>>,
@@ -195,8 +239,8 @@ fn log(peer: &str, s: &str) {
     eprintln!("phai-ssh {peer}: {s}");
 }
 
-/// Serves one client until it goes.
-pub fn serve(stream: TcpStream, cfg: Arc<Config>) {
+/// Serves one client until it goes; `ticket` is its place in the guard, given back at the end.
+pub fn serve(stream: TcpStream, cfg: Arc<Config>, ticket: Ticket) {
     let peer = stream.peer_addr().map(|a| a.to_string()).unwrap_or_default();
     let _ = stream.set_nodelay(true);
     let Ok(wstream) = stream.try_clone() else { return };
@@ -215,6 +259,10 @@ pub fn serve(stream: TcpStream, cfg: Arc<Config>) {
         pending_rx: None,
         first_kex_done: false,
         skip_guess: false,
+        kex_round: false,
+        userauth_service: false,
+        started: Instant::now(),
+        ticket: Some(ticket),
         user: None,
         auth_tries: 0,
         channels: HashMap::new(),
@@ -230,6 +278,9 @@ pub fn serve(stream: TcpStream, cfg: Arc<Config>) {
         hang_up(ch);
     }
     c.tx.close();
+    if let Some(t) = c.ticket.take() {
+        c.cfg.guard.gone(t);
+    }
 }
 
 fn hang_up(ch: &Channel) {
@@ -247,7 +298,7 @@ fn bad(s: &str) -> io::Error {
 
 impl Conn {
     fn run(&mut self) -> io::Result<()> {
-        self.stream.set_read_timeout(Some(Duration::from_secs(120)))?;
+        self.stream.set_read_timeout(Some(LOGIN_GRACE))?;
         // RFC 4253 4.2: our version, then theirs (lines before it are allowed and skipped).
         self.tx.state.lock().unwrap().stream.write_all(format!("{VERSION}\r\n").as_bytes())?;
         let mut line = Vec::new();
@@ -273,14 +324,25 @@ impl Conn {
         }
         self.v_c = line.clone();
         self.send_kexinit()?;
-        // Until the first key exchange is over, wait at most 2 minutes for a client;
-        // afterwards a quiet session may stay as long as it likes.
+        // Until it has logged in, a client has LOGIN_GRACE from its first byte, however busy it
+        // keeps the line; afterwards a quiet session may stay as long as it likes.
         loop {
-            let (payload, seq) = self.read_packet()?;
-            if self.first_kex_done {
+            if self.user.is_none() {
+                let left = LOGIN_GRACE.saturating_sub(self.started.elapsed());
+                if left.is_zero() {
+                    self.tx.disconnect(2, "login time is over");
+                    return Err(bad("login time is over"));
+                }
+                self.stream.set_read_timeout(Some(left))?;
+            } else {
                 self.stream.set_read_timeout(None)?;
             }
+            let (payload, seq) = self.read_packet()?;
             self.handle(&payload, seq)?;
+            // new keys asked for in time, either way (the sequence number is ChaCha20's nonce)
+            if self.first_kex_done && !self.tx.state.lock().unwrap().in_kex && (self.rx.needs_rekey() || self.tx.state.lock().unwrap().dir.needs_rekey()) {
+                self.send_kexinit()?;
+            }
         }
     }
 
@@ -288,6 +350,10 @@ impl Conn {
         let mut first = [0u8; 4];
         self.stream.read_exact(&mut first)?;
         let n = self.rx.rest_len(&first).map_err(|e| bad(&format!("{e:?}")))?;
+        if self.rx.exhausted() {
+            self.tx.disconnect(2, "no new keys in time");
+            return Err(bad("no new keys in time"));
+        }
         let mut rest = vec![0u8; n];
         self.stream.read_exact(&mut rest)?;
         let seq = self.rx.seq;
@@ -332,6 +398,7 @@ impl Conn {
                     self.tx.disconnect(7, "service not available");
                     return Err(bad("service"));
                 }
+                self.userauth_service = true;
                 let mut w = Writer::new(transport::MSG_SERVICE_ACCEPT);
                 w.text(&svc);
                 self.tx.send(&w.0)
@@ -397,9 +464,15 @@ impl Conn {
     fn on_kexinit(&mut self, p: &[u8]) -> io::Result<()> {
         let k = KexInit::parse(p).ok_or_else(|| bad("KEXINIT"))?;
         let Some(a) = transport::agree(&k) else {
-            self.tx.disconnect(3, "no matching algorithms");
+            self.tx.disconnect(3, "no matching algorithms: phai-ssh talks chacha20-poly1305@openssh.com only");
             return Err(bad("no matching algorithms"));
         };
+        if !self.first_kex_done && !a.strict {
+            // Without strict key exchange someone on the way can drop packets unseen (Terrapin,
+            // CVE-2023-48795): such a client is refused, with what to do in its words.
+            self.tx.disconnect(3, "strict key exchange required (Terrapin, CVE-2023-48795): update the SSH client (OpenSSH 9.6 or later, PuTTY 0.80 or later)");
+            return Err(bad("a client without strict key exchange"));
+        }
         if self.first_kex_done {
             // A rekey the client started: our KEXINIT goes now (we had none in flight).
             if !self.tx.state.lock().unwrap().in_kex {
@@ -412,15 +485,21 @@ impl Conn {
             self.agreed = Some(a);
         }
         self.skip_guess = self.agreed.as_ref().unwrap().ignore_guess;
+        self.kex_round = true;
         self.i_c = p.to_vec();
         Ok(())
     }
 
     fn on_ecdh(&mut self, p: &[u8]) -> io::Result<()> {
+        if !self.kex_round {
+            self.tx.disconnect(2, "key exchange out of turn");
+            return Err(bad("KEX_ECDH_INIT without a KEXINIT"));
+        }
         if self.skip_guess {
             self.skip_guess = false;
             return Ok(());
         }
+        self.kex_round = false;
         let a = self.agreed.clone().ok_or_else(|| bad("ECDH before KEXINIT"))?;
         let q_c = Reader::new(&p[1..]).string().map_err(|_| bad("ECDH"))?.to_vec();
         let private: [u8; 32] = random(32).try_into().unwrap();
@@ -448,7 +527,7 @@ impl Conn {
     fn on_newkeys(&mut self) -> io::Result<()> {
         let c = self.pending_rx.take().ok_or_else(|| bad("NEWKEYS before the exchange"))?;
         let a = self.agreed.clone().unwrap();
-        self.rx.cipher = c;
+        self.rx.set_cipher(c);
         if a.strict {
             self.rx.seq = 0;
         }
@@ -474,6 +553,10 @@ impl Conn {
         if self.user.is_some() {
             return Ok(()); // RFC 4252 5.1: later requests are ignored
         }
+        if !self.userauth_service {
+            self.tx.disconnect(2, "ssh-userauth was not asked for");
+            return Err(bad("USERAUTH_REQUEST before SERVICE_REQUEST"));
+        }
         let mut r = Reader::new(&p[1..]);
         let e = |_| bad("userauth");
         let name = r.text().map_err(e)?;
@@ -486,23 +569,45 @@ impl Conn {
         let policy = auth::policy(&std::fs::read_to_string("/etc/ssh/sshd_config").unwrap_or_default());
         let passwd = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
         let shadow = std::fs::read_to_string("/etc/shadow").unwrap_or_default();
+        let group = std::fs::read_to_string("/etc/group").unwrap_or_default();
+        let address = self.peer.rsplit_once(':').map(|(a, _)| a.trim_start_matches('[').trim_end_matches(']').trim_start_matches("::ffff:")).unwrap_or("").to_string();
         let user = auth::find_user(&passwd, &name);
-        let hash = shadow_hash_or_locked(&shadow, &name);
-        let methods = match (&user, &hash) {
-            (Some(u), Some(h)) if !auth::locked(h) => policy.methods(u),
-            _ => vec!["publickey", "password"], // the same answer for no such user: no hint
+        let entry = auth::shadow_entry(&shadow, &name);
+        // a real account: in passwd and shadow, not locked, not expired, its shell there, let
+        // in by AllowUsers/DenyUsers/AllowGroups/DenyGroups
+        let real = match (&user, &entry) {
+            (Some(u), Some(sh)) => {
+                !auth::locked(&sh.hash) && !sh.expired(now() / 86_400) && std::path::Path::new(&u.shell).is_file() && policy.allowed(u, &auth::groups_of(&group, u), &address)
+            }
+            _ => false,
         };
-        let real = user.is_some() && hash.as_deref().is_some_and(|h| !auth::locked(h));
+        let methods = match &user {
+            Some(u) if real => policy.methods(u),
+            // the same answer for anyone not let in, as for a real user: no hint who is real
+            _ => {
+                let mut m = Vec::new();
+                if policy.pubkey {
+                    m.push("publickey");
+                }
+                if policy.password {
+                    m.push("password");
+                }
+                m
+            }
+        };
         match method.as_str() {
-            "publickey" if methods.contains(&"publickey") && real => {
-                let u = user.unwrap();
+            "publickey" if methods.contains(&"publickey") => {
                 let has_sig = r.boolean().map_err(e)?;
                 let alg = r.text().map_err(e)?;
                 let blob = r.string().map_err(e)?.to_vec();
-                let file = format!("{}/{}", u.home, policy.authorized_keys.replace("%h", &u.home).replace("%u", &u.name).trim_start_matches(&format!("{}/", u.home)));
-                let file = if policy.authorized_keys.starts_with('/') { policy.authorized_keys.replace("%u", &u.name) } else { file };
-                let keys = authorized_keys(&std::fs::read_to_string(&file).unwrap_or_default());
-                let Some(key) = UserKey::from_blob(&blob).filter(|k| keys.contains(k)) else {
+                let key = match (&user, real) {
+                    (Some(u), true) => self.authorized(u, &policy).into_iter().find(|k| UserKey::from_blob(&blob).is_some_and(|b| b == *k)),
+                    _ => None,
+                };
+                let Some(key) = key else {
+                    // a key not let in counts as a try, as sshd counts it (else a real name, with
+                    // its endless tries, would differ from a made-up one)
+                    self.count_failure(&name, &method, policy.max_tries)?;
                     return self.fail_auth(&methods);
                 };
                 if !has_sig {
@@ -513,38 +618,86 @@ impl Conn {
                 let sig = r.string().map_err(e)?;
                 let msg = auth::signed_data(&self.session_id.unwrap(), &name, &service, &alg, &blob);
                 if key.verify(&alg, &msg, sig) {
-                    log(&self.peer, &format!("accepted publickey ({alg}) for {name}"));
-                    self.user = Some(u);
-                    return self.tx.send(&[USERAUTH_SUCCESS]);
+                    log(&self.peer, &format!("accepted publickey ({}) for {}", auth::for_log(&alg), auth::for_log(&name)));
+                    return self.logged_in(user.unwrap());
                 }
-                self.count_failure(&name, &method)?;
+                self.count_failure(&name, &method, policy.max_tries)?;
                 self.fail_auth(&methods)
             }
             "password" if methods.contains(&"password") => {
                 let _change = r.boolean().map_err(e)?;
                 let pw = r.string().map_err(e)?;
-                let ok = real && hash.as_deref().is_some_and(|h| h.starts_with("$6$") && phai_crypto::shacrypt::verify(pw, h));
-                if ok {
-                    log(&self.peer, &format!("accepted password for {name}"));
-                    self.user = user;
-                    return self.tx.send(&[USERAUTH_SUCCESS]);
+                // OpenSSH's MAX_PASSWORD_LEN: a longer one is wrong, and only the stand-in is
+                // hashed for it (the hash's work grows as the square of the length)
+                let too_long = pw.len() > MAX_PASSWORD;
+                // the hash is always worked out, a stand-in's when there is no real one, so the
+                // time does not tell a real name from a made-up one
+                let hash = entry.as_ref().map(|x| x.hash.as_str()).filter(|h| real && !too_long && h.starts_with("$6$")).unwrap_or(auth::STAND_IN_HASH);
+                let matched = phai_crypto::shacrypt::verify(if too_long { b"" } else { pw }, hash) && !too_long;
+                if matched && real && hash != auth::STAND_IN_HASH {
+                    log(&self.peer, &format!("accepted password for {}", auth::for_log(&name)));
+                    return self.logged_in(user.unwrap());
                 }
                 std::thread::sleep(Duration::from_secs(2)); // slows a guesser down
-                self.count_failure(&name, &method)?;
+                self.count_failure(&name, &method, policy.max_tries)?;
                 self.fail_auth(&methods)
             }
             "none" => self.fail_auth(&methods),
             _ => {
-                self.count_failure(&name, &method)?;
+                self.count_failure(&name, &method, policy.max_tries)?;
                 self.fail_auth(&methods)
             }
         }
     }
 
-    fn count_failure(&mut self, name: &str, method: &str) -> io::Result<()> {
+    /// The keys in a user's authorized_keys, when the file and the folders above it are safe
+    /// (StrictModes: only the user or root may change them, as sshd checks).
+    fn authorized(&self, u: &User, policy: &auth::Policy) -> Vec<UserKey> {
+        use std::os::unix::fs::MetadataExt;
+        let file = if policy.authorized_keys.starts_with('/') {
+            policy.authorized_keys.replace("%u", &u.name).replace("%h", &u.home)
+        } else {
+            format!("{}/{}", u.home.trim_end_matches('/'), policy.authorized_keys.replace("%u", &u.name).replace("%h/", "").replace("%h", ""))
+        };
+        if policy.strict_modes {
+            let mut at = std::path::Path::new(&file);
+            loop {
+                // symlink_metadata for the file itself: a link pointing elsewhere is not followed
+                let Ok(m) = std::fs::symlink_metadata(at) else { return Vec::new() };
+                if m.file_type().is_symlink() || !auth::safe_owner_and_mode(m.uid(), m.mode(), u.uid) {
+                    log(&self.peer, &format!("refused {}: StrictModes (owner or rights)", auth::for_log(&at.to_string_lossy())));
+                    return Vec::new();
+                }
+                match at.parent() {
+                    Some(up) if !up.as_os_str().is_empty() && up != at => at = up,
+                    _ => break,
+                }
+            }
+        }
+        // at most 1 MB of authorized_keys is read
+        let mut text = String::new();
+        if let Ok(f) = std::fs::File::open(&file) {
+            let _ = f.take(1 << 20).read_to_string(&mut text);
+        }
+        authorized_keys(&text)
+    }
+
+    fn logged_in(&mut self, u: User) -> io::Result<()> {
+        self.user = Some(u);
+        if let Some(t) = self.ticket.as_mut() {
+            self.cfg.guard.logged_in(t);
+        }
+        self.tx.send(&[USERAUTH_SUCCESS])
+    }
+
+    fn count_failure(&mut self, name: &str, method: &str, max_tries: u32) -> io::Result<()> {
         self.auth_tries += 1;
-        log(&self.peer, &format!("failed {method} for {name}"));
-        if self.auth_tries >= MAX_AUTH_TRIES {
+        log(&self.peer, &format!("failed {} for {}", auth::for_log(method), auth::for_log(name)));
+        let shut_out = self.ticket.as_ref().is_some_and(|t| self.cfg.guard.failed(t, now()));
+        if shut_out {
+            log(&self.peer, "too many failed logins from this address: shut out for a while");
+        }
+        if shut_out || self.auth_tries >= max_tries.min(auth::MAX_TRIES) {
             self.tx.disconnect(14, "too many authentication failures");
             return Err(bad("too many authentication failures"));
         }
@@ -619,10 +772,14 @@ impl Conn {
             }
             "env" => {
                 let (k, v) = (r.text().map_err(e)?, r.text().map_err(e)?);
-                // only the language, as sshd's usual AcceptEnv LANG LC_*
-                let ok = k == "LANG" || k.starts_with("LC_");
+                // only the language, as sshd's usual AcceptEnv LANG LC_*: a name of letters,
+                // digits and _, a value with no control character, a bounded number of them
+                let name_ok = (k == "LANG" || k.starts_with("LC_")) && k.len() <= 64 && k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+                let value_ok = v.len() <= MAX_ENV_VALUE && !v.chars().any(char::is_control);
+                let mut env = ch.env.lock().unwrap();
+                let ok = name_ok && value_ok && env.len() < MAX_ENV;
                 if ok {
-                    ch.env.lock().unwrap().push((k, v));
+                    env.push((k, v));
                 }
                 ok
             }
@@ -838,6 +995,3 @@ fn pump(tx: Arc<Tx>, ch: Arc<Channel>, mut from: std::fs::File, ext: Option<u32>
     })
 }
 
-fn shadow_hash_or_locked(shadow: &str, name: &str) -> Option<String> {
-    auth::shadow_hash(shadow, name)
-}

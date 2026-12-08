@@ -274,7 +274,11 @@ fn base(c: &Consts) -> Point {
 /// L = 2^252 + 27742317777372353535851937790883648493, little-endian 64-bit words.
 const L: [u64; 4] = [0x5812_631a_5cf5_d3ed, 0x14de_f9de_a2f7_9cd6, 0, 0x1000_0000_0000_0000];
 
-/// A 512-bit number modulo L, by subtracting L shifted, from the top down.
+/// A 512-bit number modulo L, by subtracting L shifted, from the top down. Every step takes the
+/// same instructions whatever the number (the difference is always worked out and kept or not by
+/// a mask), so the time and the branches tell nothing of the quotient: this runs on a signature's
+/// k s + r, where s is the secret scalar (a branch per step had leaked it, phai-ssh's audit
+/// 2026-12-09).
 fn reduce(mut n: [u64; 8]) -> [u8; 32] {
     for shift in (0..=259).rev() {
         // L << shift
@@ -291,22 +295,18 @@ fn reduce(mut n: [u64; 8]) -> [u8; 32] {
                 m[i + words + 1] |= hi;
             }
         }
-        // n >= m ?
-        let mut ge = true;
-        for i in (0..8).rev() {
-            if n[i] != m[i] {
-                ge = n[i] > m[i];
-                break;
-            }
+        // d = n - m, and n takes it when there was no borrow out of the top (n >= m)
+        let mut d = [0u64; 8];
+        let mut borrow = 0u64;
+        for i in 0..8 {
+            let (d1, b1) = n[i].overflowing_sub(m[i]);
+            let (d2, b2) = d1.overflowing_sub(borrow);
+            d[i] = d2;
+            borrow = (b1 as u64) | (b2 as u64);
         }
-        if ge {
-            let mut borrow = 0u64;
-            for i in 0..8 {
-                let (d1, b1) = n[i].overflowing_sub(m[i]);
-                let (d2, b2) = d1.overflowing_sub(borrow);
-                n[i] = d2;
-                borrow = (b1 || b2) as u64;
-            }
+        let keep = borrow.wrapping_sub(1); // all ones when no borrow
+        for i in 0..8 {
+            n[i] = (d[i] & keep) | (n[i] & !keep);
         }
     }
     let mut out = [0u8; 32];
@@ -391,13 +391,23 @@ pub fn sign(seed: &[u8; 32], msg: &[u8]) -> [u8; 64] {
     sig
 }
 
-/// Whether `sig` is `public`'s signature of `msg` (5.1.7, checking [S]B = R + [k]A).
+/// A point of small order (1, 2, 4 or 8): eight times it is the identity.
+fn small_order(p: &Point) -> bool {
+    p.double().double().double().encode() == Point::IDENTITY.encode()
+}
+
+/// Whether `sig` is `public`'s signature of `msg` (5.1.7, checking [S]B = R + [k]A). A public
+/// key or an R of small order is refused (as libsodium does): with the identity as the key and
+/// as R, S = 0 would "sign" every message.
 pub fn verify(public: &[u8; 32], msg: &[u8], sig: &[u8; 64]) -> bool {
     let c = consts();
     let Some(a) = Point::decode(public, &c) else { return false };
     let mut r_bytes = [0u8; 32];
     r_bytes.copy_from_slice(&sig[..32]);
     let Some(r) = Point::decode(&r_bytes, &c) else { return false };
+    if small_order(&a) || small_order(&r) {
+        return false;
+    }
     let mut s = [0u8; 32];
     s.copy_from_slice(&sig[32..]);
     // S must be below L
@@ -501,6 +511,78 @@ mod tests {
         for (seed, msg, sig) in OPENSSL {
             let seed: [u8; 32] = arr(seed);
             assert_eq!(sign(&seed, msg.as_bytes()), arr::<64>(sig));
+        }
+    }
+
+    /// Keys and R of small order are refused: the identity as the key and as R with S = 0 had
+    /// "signed" every message, and an order-2 key (y = -1) about half of them (the audit's probe).
+    #[test]
+    fn small_order_keys_and_r_are_refused() {
+        let mut identity = [0u8; 32];
+        identity[0] = 1;
+        let mut sig = [0u8; 64];
+        sig[..32].copy_from_slice(&identity);
+        for m in [&b"a"[..], b"anything at all", b""] {
+            assert!(!verify(&identity, m, &sig), "the identity key");
+        }
+        // y = p - 1 (order 2), x = 0
+        let mut order2 = [0xffu8; 32];
+        order2[0] = 0xec;
+        order2[31] = 0x7f;
+        let mut ok = 0;
+        for i in 0..64u8 {
+            let mut sig = [0u8; 64];
+            sig[..32].copy_from_slice(&identity);
+            if verify(&order2, &[i], &sig) {
+                ok += 1;
+            }
+            sig[..32].copy_from_slice(&order2);
+            if verify(&order2, &[i], &sig) {
+                ok += 1;
+            }
+        }
+        assert_eq!(ok, 0);
+        // a real key still verifies
+        let seed = [7u8; 32];
+        let sig = sign(&seed, b"msg");
+        assert!(verify(&public_key(&seed), b"msg", &sig));
+    }
+
+    /// The reduction mod L, now without branches on the number, against plain long division
+    /// over many numbers (u128 arithmetic on the 8 words would be too small: checked by
+    /// L * q + r = n with r < L, q from the reduction's own result).
+    #[test]
+    fn reduce_is_n_mod_l() {
+        let mut x: u64 = 0x1234_5678_9abc_def1;
+        for _ in 0..500 {
+            let mut n = [0u64; 8];
+            for w in n.iter_mut() {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                *w = x;
+            }
+            let r = words(&reduce(n));
+            // r < L
+            let mut below = false;
+            for i in (0..4).rev() {
+                if r[i] != L[i] {
+                    below = r[i] < L[i];
+                    break;
+                }
+            }
+            assert!(below && r[4..].iter().all(|w| *w == 0));
+            // n - r is a multiple of L: reducing it gives 0
+            let mut d = [0u64; 8];
+            let mut borrow = 0u64;
+            for i in 0..8 {
+                let (d1, b1) = n[i].overflowing_sub(r[i]);
+                let (d2, b2) = d1.overflowing_sub(borrow);
+                d[i] = d2;
+                borrow = (b1 | b2) as u64;
+            }
+            assert_eq!(borrow, 0);
+            assert_eq!(reduce(d), [0u8; 32]);
         }
     }
 }

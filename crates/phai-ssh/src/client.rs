@@ -219,7 +219,7 @@ impl Client {
     fn kex(&mut self, theirs: Option<Vec<u8>>) -> io::Result<()> {
         let first = self.session_id.is_none();
         let cookie: [u8; 16] = random(16).try_into().unwrap();
-        let i_c = kexinit_payload(&cookie, &[KEX[0], KEX[1], KEX_STRICT_C], &HOST_KEYS);
+        let i_c = kexinit_payload(&cookie, &[KEX[0], KEX[1], KEX_STRICT_C], &HOST_KEYS, &transport::CIPHERS);
         self.send(&i_c)?;
         let i_s = match theirs {
             Some(p) => p,
@@ -242,6 +242,12 @@ impl Client {
                 return Err(fail("the SSH server sent packets before its KEXINIT"));
             }
         }
+        if !self.strict && (cipher_cs == transport::CIPHERS[0] || cipher_sc == transport::CIPHERS[0]) {
+            // ChaCha20-Poly1305 without strict key exchange is open to Terrapin (CVE-2023-48795):
+            // someone on the way can drop packets unseen. The KEXINITs were sent together, so
+            // the choice cannot be changed now: refused, as the server should be updated.
+            return Err(fail("the SSH server has no strict key exchange and would talk ChaCha20-Poly1305: open to the Terrapin attack (CVE-2023-48795), refused; update the server (OpenSSH 9.6 or later)"));
+        }
         let mut private = [0u8; 32];
         fill_random(&mut private);
         let q_c = x25519::public(&private);
@@ -253,7 +259,8 @@ impl Client {
         let (Ok(k_s), Ok(q_s), Ok(sig)) = (r.string(), r.string(), r.string()) else { return Err(fail("the SSH server's key exchange reply is damaged")) };
         let q_s: [u8; 32] = q_s.try_into().map_err(|_| fail("the SSH server's key exchange value is not 32 bytes"))?;
         let shared = x25519::x25519(&private, &q_s);
-        if shared == [0u8; 32] {
+        // all bytes looked at, whatever they are: the secret's first non-zero byte is not told
+        if shared.iter().fold(0u8, |a, b| a | b) == 0 {
             return Err(fail("the SSH server's key exchange value is not acceptable"));
         }
         let h = transport::exchange_hash(VERSION.as_bytes(), &self.v_s, &i_c, &i_s, k_s, &q_c, &q_s, &shared);

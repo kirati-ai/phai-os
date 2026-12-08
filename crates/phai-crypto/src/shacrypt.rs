@@ -119,7 +119,15 @@ pub fn salt(random: &[u8; 16]) -> String {
 }
 
 /// Whether `password` gives `hash` (a `$6$` hash as /etc/shadow keeps it).
+/// The longest password [`verify`] works on: steps 13-16 hash the password once per byte of it,
+/// so the work grows as the square of its length (64 KiB took 20 s): anything longer is wrong
+/// at once (phai-ssh's audit, 2026-12-09; OpenSSH stops at 1024).
+pub const MAX_PASSWORD: usize = 4096;
+
 pub fn verify(password: &[u8], hash: &str) -> bool {
+    if password.len() > MAX_PASSWORD {
+        return false;
+    }
     let Some(rest) = hash.strip_prefix("$6$") else { return false };
     let (rounds, rest) = match rest.strip_prefix("rounds=").and_then(|r| r.split_once('$')) {
         Some((n, r)) => match n.parse::<u32>() {

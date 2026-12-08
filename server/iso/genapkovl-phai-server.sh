@@ -121,7 +121,7 @@ rc_add networking boot
 rc_add acpid default
 rc_add phai-ntp default  # Phai's clock (ร1); chrony stays on the CD one release as the way back
 rc_add crond default
-rc_add sshd default
+rc_add phai-ssh default  # Phai's SSH (ร6), on since 2026-12-09; openssh stays on the CD one release as the way back
 rc_add phaid default
 rc_add phai-display default
 rc_add local default
