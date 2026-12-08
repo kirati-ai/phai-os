@@ -14,3 +14,13 @@ menu {
     font-size: 12px;
 }
 menu:hover { background: rgba(52, 211, 153, 0.31); }
+
+/* a card over the desktop (Alt+Tab's, switcher.phf): the bar's frost a little darker for the words,
+   its rim the bar's line, a soft shadow under it */
+panel.card {
+    border-radius: 18px;
+    background: rgba(6, 20, 13, 0.75);
+    backdrop-filter: blur(12px);
+    border-color: #2e5c46;
+    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.55);
+}

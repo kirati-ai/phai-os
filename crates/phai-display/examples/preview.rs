@@ -399,7 +399,9 @@ fn main() {
         }
         owned.push((shot(Rect::new(30, 50, 440, 300)), "ไฟล์ · /home/ไผ่ทดสอบ", "files"));
         owned.push(((vec![], 0, 0), "เครื่องคิดเลข (ย่ออยู่)", "calc"));
-        let cards: Vec<(&[u32], usize, usize, &str, &str)> = owned.iter().map(|(p, t, i)| (&p.0[..], p.1, p.2, *t, *i)).collect();
+        // made small once, as main.rs does, then the switcher form (switcher.phf) drawn over
+        let pics: Vec<Option<phai_surface::Picture>> = owned.iter().map(|(p, _, _)| phai_display::switcher::picture(&p.0, p.1, p.2, c.scale)).collect();
+        let cards: Vec<phai_display::switcher::Card> = owned.iter().zip(&pics).map(|((_, t, i), p)| phai_display::switcher::Card { picture: p.as_ref(), title: t, icon: i }).collect();
         phai_display::shell::switcher(&mut c, &mut look, &cards, 1);
     }
     // the newer look's drafts (shell::look2): `look2-settings`, `look2-menu`

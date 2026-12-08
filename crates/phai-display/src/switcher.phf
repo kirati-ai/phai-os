@@ -1,0 +1,27 @@
+# Alt+Tab of Phai Desktop (desktop/docs/windows-like.md): a form for Phai OS, designed in Phai Studio
+# (the owner, 2026-12-08: "ทุกอย่าง ต้องออกจาก phai studio ทั้งหมด"). A frosted card in the middle of
+# the screen (desktop.css's card) and on it a list of the windows as cards in a line, each its
+# picture, its program's icon and its title, the one chosen ringed in emerald. The form is drawn
+# three cards wide; switcher.rs makes it as wide as the windows that fit and says what is on it;
+# Studio writes switcher_ui.rs.
+format = 1
+
+[form]
+name = "Switcher"
+title = "สลับหน้าต่าง"
+size = [744, 246]
+platform = "phai"
+theme = "desktop.css"
+
+[[control]]
+kind = "panel"
+id = "card"
+class = "card"
+bounds = [0, 0, 744, 246]
+anchor = "left top right bottom"
+
+[[control]]
+kind = "list"
+id = "cards"
+bounds = [15, 16, 714, 200]
+anchor = "left top right bottom"

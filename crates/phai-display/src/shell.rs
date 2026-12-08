@@ -1028,9 +1028,9 @@ pub struct Scene<'a> {
     pub login: Option<&'a Login>,
     /// การตั้งค่าด่วน, open (crate::quick).
     pub quick: Option<&'a crate::quick::Quick>,
-    /// Alt+Tab: each window's picture (pixels, width, height; empty: none), title and icon, and
-    /// the one chosen.
-    pub switcher: Option<(&'a [(&'a [u32], usize, usize, &'a str, &'a str)], usize)>,
+    /// Alt+Tab: each window's card (its picture made small, title and icon), and the one chosen
+    /// (switcher.phf, crate::switcher).
+    pub switcher: Option<(&'a [crate::switcher::Card<'a>], usize)>,
     /// Snap: where a window dragged to an edge would go; the green light's menu of a window (its
     /// content).
     pub snap_target: Option<Zone>,
@@ -3453,46 +3453,12 @@ fn quick_panel(c: &mut Canvas, look: &mut Look, q: &crate::quick::Quick, pointer
     }
 }
 
-/// Alt+Tab (desktop/docs/windows-like.md): the windows as pictures in a row in the middle of the
-/// screen, the one chosen outlined in emerald, each one's icon and title under it; as many as fit,
-/// the row moving so the chosen one is always there.
-pub fn switcher(c: &mut Canvas, look: &mut Look, cards: &[(&[u32], usize, usize, &str, &str)], chosen: usize) {
+/// Alt+Tab (desktop/docs/windows-like.md): the switcher form (switcher.phf) in the middle of the
+/// screen, its card in desktop.css's look, the windows' cards on it (crate::switcher).
+pub fn switcher(c: &mut Canvas, look: &mut Look, cards: &[crate::switcher::Card], chosen: usize) {
     let l = c.logical();
-    let (cw, ch, gap) = (220, 150, 18);
-    let room = (((l.w - 80 + gap) / (cw + gap)) as usize).clamp(1, 8);
-    let n = cards.len().min(room);
-    let first = if chosen < n { 0 } else { chosen + 1 - n };
-    let ni = n as i32;
-    let width = ni * cw + (ni - 1) * gap + 48;
-    let r = Rect::new((l.w - width) / 2, (l.h - ch - 96) / 2, width, ch + 96);
-    c.shadow(r, 18.0, 22.0, 8, 0.55);
-    // Look 2: the bar's even frost, a little darker for the words, its rim the bar's line
-    c.frost_round(r, 18.0, &look.frosted, 0.62);
-    c.round(r, 18.0, |_, _, d| if d > -1.0 { EDGE } else { rgba(6, 20, 13, 90) });
-    for (slot_k, (k, &(px, pw, ph, title, ic))) in cards.iter().enumerate().skip(first).take(n).enumerate() {
-        let slot = Rect::new(r.x + 24 + slot_k as i32 * (cw + gap), r.y + 24, cw, ch);
-        let on = k == chosen;
-        if on {
-            c.round(slot.grow(6), 12.0, |_, _, _| rgba(52, 211, 153, 60));
-            c.round(slot.grow(6), 12.0, |_, _, d| if d > -2.5 { rgba(52, 211, 153, 255) } else { 0 });
-        }
-        if pw > 0 && ph > 0 && px.len() >= pw * ph {
-            let k2 = (slot.w as f32 / pw as f32).min(slot.h as f32 / ph as f32);
-            let (dw, dh) = ((pw as f32 * k2) as i32, (ph as f32 * k2) as i32);
-            c.picture_scaled(px, pw, ph, Rect::new(slot.x + (slot.w - dw) / 2, slot.y + (slot.h - dh) / 2, dw, dh), 1.0);
-        } else {
-            // no picture (minimized before it was seen): its program's icon, large
-            c.round(slot, 8.0, |_, _, _| rgba(255, 255, 255, 14));
-            if !app_icon(c, look, ic, 64, slot.x + (slot.w - 64) / 2, slot.y + (slot.h - 64) / 2, false) {
-                icon(c, look, "window-40", slot.x + (slot.w - 40) / 2, slot.y + (slot.h - 40) / 2, DIM);
-            }
-        }
-        if !app_icon(c, look, ic, 18, slot.x + 2, slot.bottom() + 12, false) {
-            icon(c, look, "window-16", slot.x + 3, slot.bottom() + 13, if on { EMERALD } else { DIM });
-        }
-        let t = fit(look, title, 12.0, on, (slot.w - 28) as f32);
-        text(c, look, &t, 12.0, slot.x + 26, slot.bottom() + 25, if on { TEXT } else { DIM }, on);
-    }
+    let live = crate::switcher::live(cards, chosen, l.w, l.h);
+    phai_surface::draw(&mut Surface { c, look }, &crate::switcher_ui::FORM, to_surface(crate::switcher::area(l.w, l.h, cards.len())), &live, None);
 }
 
 /// The Phai menu (the bamboo at the top left), as the Apple menu (the owner, 2026-12-06: "คลิก menu

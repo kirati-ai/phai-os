@@ -20,6 +20,7 @@ fn main() {
 mod desk {
     use phai_display::account::{self, Account};
     use phai_display::canvas::{Canvas, Rect};
+    use phai_display::switcher;
     use phai_display::shell::{self, Ctl, Look, Part, Scene, Set, Settings, Setup, Sudo, SudoCtl, WinView, BOTTOM, menubar_h, SETTINGS_H, SETTINGS_W, SETUP_H, SETUP_W, SHOWCASE_H, SHOWCASE_W, SUDO_H, SUDO_W, title_h};
     use phai_input::evdev::{self, Device, Kind, ABS_X, ABS_Y, EV_ABS, EV_KEY, EV_REL, EV_SYN, REL_WHEEL, REL_X, REL_Y};
     use phai_input::{Keyboard, Press};
@@ -411,7 +412,7 @@ mod desk {
         /// saving as last read; a bar being dragged (0 brightness, 1 sound); the night light.
         quick_open: bool,
         /// Alt+Tab open: each window's picture, title, icon and key, and the one chosen.
-        switcher: Option<(Vec<((Vec<u32>, usize, usize), String, &'static str, Key)>, usize)>,
+        switcher: Option<(Vec<(Option<phai_surface::Picture>, String, &'static str, Key)>, usize)>,
         /// Snap: where the window being dragged would go; the window whose green light's menu is
         /// open; since when the pointer rests on a green light (the menu opens after 500 ms).
         snap_hint: Option<shell::Zone>,
@@ -4117,15 +4118,20 @@ mod desk {
                 return;
             }
             let mut cards = vec![];
+            let scale = self.canvas.scale;
             for &i in &order {
                 let w = &self.wins[i];
+                // made small once, for its card (switcher.rs): not the window's whole picture
                 let pic = if w.client == ABOUT {
                     match self.content(w) {
-                        Some((r, _)) if shown.contains(&i) => self.canvas.snapshot(shell::outline(r, true), 0.0),
-                        _ => (vec![], 0, 0),
+                        Some((r, _)) if shown.contains(&i) => {
+                            let (px, pw, ph) = self.canvas.snapshot(shell::outline(r, true), 0.0);
+                            switcher::picture(&px, pw, ph, scale)
+                        }
+                        _ => None,
                     }
                 } else {
-                    self.clients.get(&w.client).and_then(|c| c.pictures.get(&w.surface)).map(|p| (p.px.clone(), p.w, p.h)).unwrap_or((vec![], 0, 0))
+                    self.clients.get(&w.client).and_then(|c| c.pictures.get(&w.surface)).and_then(|p| switcher::picture(&p.px, p.w, p.h, scale))
                 };
                 let icon = match self.owner_of(i) {
                     shell::Owner::App(a) => shell::apps()[a].icon,
@@ -5494,7 +5500,7 @@ mod desk {
             let phai_person = self.person.as_ref().map(|a| a.full_name.clone()).unwrap_or_default();
             let snap_target = self.snap_hint;
             let snap_menu_win = self.snap_menu.and_then(|k| self.index(k)).and_then(|i| self.content(&self.wins[i])).map(|(r, _)| r);
-            let switch_view: Option<(Vec<(&[u32], usize, usize, &str, &str)>, usize)> = self.switcher.as_ref().map(|(cards, chosen)| (cards.iter().map(|(p, t, i, _)| (&p.0[..], p.1, p.2, t.as_str(), *i)).collect(), *chosen));
+            let switch_view: Option<(Vec<switcher::Card>, usize)> = self.switcher.as_ref().map(|(cards, chosen)| (cards.iter().map(|(p, t, i, _)| switcher::Card { picture: p.as_ref(), title: t.as_str(), icon: i }).collect(), *chosen));
             let Desk { canvas, look, painters, clients, wins, focus, menu, toast, kb, about, setup, settings, live, trying, sudo, server, ghosts, cp, .. } = self;
             let mut views = Vec::new();
             for &i in &shown {

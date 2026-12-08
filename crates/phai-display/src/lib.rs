@@ -20,6 +20,8 @@ pub mod server;
 pub mod server_manager;
 pub mod server_manager_ui;
 pub mod shell;
+pub mod switcher;
+pub mod switcher_ui;
 pub mod sound;
 pub mod spring;
 pub mod topbar;
