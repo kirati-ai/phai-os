@@ -96,8 +96,13 @@ fn main() {
         login: "rung".into(),
         password: "ไผ่1234".into(),
         again: "ไผ่12".into(),
-        field: 3,
-        note: "รหัสผ่านสองช่องไม่ตรงกัน".into(),
+        machine: "office-1".into(),
+        // `en`: the installer in English; `zone5`: the sixth time zone
+        zone: a.iter().find_map(|v| v.strip_prefix("zone").and_then(|n| n.parse().ok())).unwrap_or(0),
+        lang: a.iter().any(|v| v == "en") as u8,
+        thai_layout: 0,
+        field: if page == Some(6) { phai_display::shell::MACHINE_FIELD } else { 3 },
+        note: if page == Some(6) { String::new() } else if a.iter().any(|v| v == "en") { "The two passwords are not the same".into() } else { "รหัสผ่านสองช่องไม่ตรงกัน".into() },
     };
     let mut scene = scene;
     // `hover`: the dock's fourth icon under the pointer, as a spring that has settled

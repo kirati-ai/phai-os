@@ -2231,8 +2231,9 @@ pub struct Setup {
     pub show: bool,
     /// ลองใช้ก่อน is offered (from the CD, the desktop not shown yet).
     pub try_first: bool,
-    /// 0 choose a disk, 4 the person, 1 installing, 2 done, 3 failed, 5 Phai is already on a
-    /// disk (the CD left in after installing).
+    /// 6 this machine (its language, name, time zone, Thai keyboard: first, as the owner asked
+    /// on 2026-12-08), 0 choose a disk, 4 the person, 1 installing, 2 done, 3 failed, 5 Phai is
+    /// already on a disk (the CD left in after installing).
     pub page: u8,
     /// The disk Phai is already installed on, when the CD finds one.
     pub installed_on: Option<String>,
@@ -2254,16 +2255,58 @@ pub struct Setup {
     pub login: String,
     pub password: String,
     pub again: String,
+    /// The machine's name (RFC 1123), as the office will see it: `\NAME` and NAME.local.
+    pub machine: String,
+    /// The time zone chosen on the first card: an index into [`ZONES`].
+    pub zone: usize,
+    /// The language chosen on the first card: 0 Thai, 1 English (the owner, 2026-12-08: "ภาษาอังกฤษ
+    /// ต้องมีมาด้วยเลย เหมือนๆ กับ windows"). The installer speaks it at once; the installed machine
+    /// keeps it as `language` in /etc/phai/desktop.conf.
+    pub lang: u8,
+    /// The Thai keyboard chosen on the first card: 0 Kedmanee, 1 Pattachote (applied at once).
+    pub thai_layout: u8,
     pub field: usize,
     pub note: String,
 }
 
 /// The fields of the person's page, in order.
-pub const PERSON_FIELDS: [(&str, &str); 4] = [
-    ("ชื่อ", "ชื่อที่จะแสดง เขียนภาษาไทยได้"),
-    ("ชื่อเข้าระบบ", "ภาษาอังกฤษตัวเล็ก เช่น somchai"),
-    ("รหัสผ่าน", "อย่างน้อย 4 ตัว"),
-    ("รหัสผ่านอีกครั้ง", "ให้ตรงกับช่องบน"),
+/// The fields of the person's page, in order: (Thai name, Thai hint, English name, English hint).
+pub const PERSON_FIELDS: [(&str, &str, &str, &str); 4] = [
+    ("ชื่อ", "ชื่อที่จะแสดง เขียนภาษาไทยได้", "Name", "The name shown; Thai is fine"),
+    ("ชื่อเข้าระบบ", "ภาษาอังกฤษตัวเล็ก เช่น somchai", "User name", "Small English letters, e.g. somchai"),
+    ("รหัสผ่าน", "อย่างน้อย 4 ตัว", "Password", "At least 4 characters"),
+    ("รหัสผ่านอีกครั้ง", "ให้ตรงกับช่องบน", "Password again", "The same as above"),
+];
+
+/// The machine's name on the first card: `Setup::field_text`'s field number.
+pub const MACHINE_FIELD: usize = 4;
+
+/// The time zones the first card offers: (tz database name, Thai, English). Thailand's first, its
+/// neighbours, then the places Thai offices most often work with; UTC last. tzdata is on both CDs.
+pub const ZONES: [(&str, &str, &str); 23] = [
+    ("Asia/Bangkok", "ประเทศไทย", "Thailand"),
+    ("Asia/Vientiane", "ลาว", "Laos"),
+    ("Asia/Phnom_Penh", "กัมพูชา", "Cambodia"),
+    ("Asia/Yangon", "เมียนมา", "Myanmar"),
+    ("Asia/Ho_Chi_Minh", "เวียดนาม", "Vietnam"),
+    ("Asia/Kuala_Lumpur", "มาเลเซีย", "Malaysia"),
+    ("Asia/Singapore", "สิงคโปร์", "Singapore"),
+    ("Asia/Jakarta", "อินโดนีเซีย (จาการ์ตา)", "Indonesia (Jakarta)"),
+    ("Asia/Manila", "ฟิลิปปินส์", "Philippines"),
+    ("Asia/Shanghai", "จีน", "China"),
+    ("Asia/Hong_Kong", "ฮ่องกง", "Hong Kong"),
+    ("Asia/Taipei", "ไต้หวัน", "Taiwan"),
+    ("Asia/Tokyo", "ญี่ปุ่น", "Japan"),
+    ("Asia/Seoul", "เกาหลีใต้", "South Korea"),
+    ("Asia/Kolkata", "อินเดีย", "India"),
+    ("Asia/Dubai", "สหรัฐอาหรับเอมิเรตส์", "United Arab Emirates"),
+    ("Europe/London", "สหราชอาณาจักร", "United Kingdom"),
+    ("Europe/Berlin", "เยอรมนี", "Germany"),
+    ("Europe/Paris", "ฝรั่งเศส", "France"),
+    ("America/New_York", "สหรัฐอเมริกา (ตะวันออก)", "United States (Eastern)"),
+    ("America/Los_Angeles", "สหรัฐอเมริกา (ตะวันตก)", "United States (Pacific)"),
+    ("Australia/Sydney", "ออสเตรเลีย (ซิดนีย์)", "Australia (Sydney)"),
+    ("UTC", "เวลาสากล (UTC)", "Coordinated Universal Time"),
 ];
 
 impl Setup {
@@ -2273,26 +2316,48 @@ impl Setup {
             0 => &mut self.full_name,
             1 => &mut self.login,
             2 => &mut self.password,
-            _ => &mut self.again,
+            3 => &mut self.again,
+            _ => &mut self.machine,
         }
     }
 
-    /// What is wrong with the person's page, in Thai, with the field to go back to; None: ready.
+    /// The words in the language chosen: Thai `th` or English `en`.
+    pub fn say(&self, th: &'static str, en: &'static str) -> &'static str {
+        if self.lang == 1 {
+            en
+        } else {
+            th
+        }
+    }
+
+    /// What is wrong with the person's page, in the language chosen, with the field to go back
+    /// to; None: ready.
     pub fn person_problem(&self) -> Option<(usize, &'static str)> {
         if self.full_name.trim().is_empty() {
-            return Some((0, "ใส่ชื่อก่อน"));
+            return Some((0, self.say("ใส่ชื่อก่อน", "Type a name first")));
         }
         if !phai_install::answers::full_name_ok(self.full_name.trim()) {
-            return Some((0, "ชื่อยาวไม่เกิน 64 ตัว และไม่มี : หรือ ,"));
+            return Some((0, self.say("ชื่อยาวไม่เกิน 64 ตัว และไม่มี : หรือ ,", "A name of at most 64 characters, without : or ,")));
         }
         if !phai_install::answers::user_ok(&self.login) {
-            return Some((1, "ชื่อเข้าระบบ: ภาษาอังกฤษตัวเล็ก ขึ้นต้นด้วยตัวอักษร (ไม่ใช่ root หรือชื่อของระบบ)"));
+            return Some((1, self.say("ชื่อเข้าระบบ: ภาษาอังกฤษตัวเล็ก ขึ้นต้นด้วยตัวอักษร (ไม่ใช่ root หรือชื่อของระบบ)", "User name: small English letters, a letter first (not root or a system name)")));
         }
         if self.password.chars().count() < 4 {
-            return Some((2, "รหัสผ่านอย่างน้อย 4 ตัว"));
+            return Some((2, self.say("รหัสผ่านอย่างน้อย 4 ตัว", "A password of at least 4 characters")));
         }
         if self.password != self.again {
-            return Some((3, "รหัสผ่านสองช่องไม่ตรงกัน"));
+            return Some((3, self.say("รหัสผ่านสองช่องไม่ตรงกัน", "The two passwords are not the same")));
+        }
+        None
+    }
+
+    /// What is wrong with the first card (the machine's name), in the language chosen; None: ready.
+    pub fn machine_problem(&self) -> Option<&'static str> {
+        if self.machine.is_empty() {
+            return Some(self.say("ตั้งชื่อเครื่องก่อน", "Give the computer a name first"));
+        }
+        if !phai_install::answers::hostname_ok(&self.machine) {
+            return Some(self.say("ชื่อเครื่อง: ภาษาอังกฤษ ตัวเลข และ - ไม่เกิน 63 ตัว ไม่ขึ้นหรือลงท้ายด้วย -", "Computer name: English letters, digits and -, at most 63, not starting or ending with -"));
         }
         None
     }
@@ -2324,6 +2389,12 @@ pub enum Ctl {
     Field(usize),
     /// The eye in a password field: both passwords shown or hidden.
     Eye,
+    /// The first card's language: 0 Thai, 1 English.
+    Lang(u8),
+    /// The first card's Thai keyboard: 0 Kedmanee, 1 Pattachote.
+    Layout(u8),
+    /// The first card's time zone: the next one (true) or the one before.
+    Zone(bool),
 }
 
 /// The owner's password, asked by Phai itself before a program runs as root (the person's own
@@ -2800,6 +2871,19 @@ pub fn setup_controls(r: Rect, s: &Setup) -> Vec<(Rect, Ctl)> {
         0 => {
             let mut v: Vec<(Rect, Ctl)> = (0..s.disks.len().min(4)).map(|i| (Rect::new(r.x + 20, r.y + 116 + i as i32 * 38, r.w - 40, 34), Ctl::Disk(i))).collect();
             v.push((Rect::new(r.x + 20, r.bottom() - 98, r.w - 40, 30), Ctl::Agree));
+            v.push((Rect::new(r.x + 20, r.bottom() - 54, 120, 34), Ctl::Back));
+            v.push((button, Ctl::Next));
+            v
+        }
+        6 => {
+            // this machine: the language, its name, the time zone, the Thai keyboard; ลองใช้ก่อน here
+            // (the first thing seen), ถัดไป to the disk
+            let rows = setup_rows(r);
+            let mut v: Vec<(Rect, Ctl)> = (0..2).map(|k| (segment(pill(rows[0]), 2, k), Ctl::Lang(k as u8))).collect();
+            v.push((rows[1], Ctl::Field(MACHINE_FIELD)));
+            v.push((Rect::new(rows[2].x, rows[2].y, 34, 34), Ctl::Zone(false)));
+            v.push((Rect::new(rows[2].right() - 34, rows[2].y, 34, 34), Ctl::Zone(true)));
+            v.extend((0..2).map(|k| (segment(pill(rows[3]), 2, k), Ctl::Layout(k as u8))));
             if s.try_first {
                 v.push((Rect::new(r.x + 20, r.bottom() - 54, 130, 34), Ctl::Try));
             }
@@ -2808,8 +2892,8 @@ pub fn setup_controls(r: Rect, s: &Setup) -> Vec<(Rect, Ctl)> {
         }
         4 => {
             // the passwords' eyes first (inside their fields), then the fields
-            let mut v: Vec<(Rect, Ctl)> = (2..4).map(|i| (eye_rect(Rect::new(r.x + 170, r.y + 92 + i as i32 * 44, r.w - 194, 34)), Ctl::Eye)).collect();
-            v.extend((0..PERSON_FIELDS.len()).map(|i| (Rect::new(r.x + 170, r.y + 92 + i as i32 * 44, r.w - 194, 34), Ctl::Field(i))));
+            let mut v: Vec<(Rect, Ctl)> = (2..4).map(|i| (eye_rect(setup_rows(r)[i]), Ctl::Eye)).collect();
+            v.extend((0..PERSON_FIELDS.len()).map(|i| (setup_rows(r)[i], Ctl::Field(i))));
             v.push((Rect::new(r.x + 20, r.bottom() - 54, 120, 34), Ctl::Back));
             v.push((button, Ctl::Start));
             v
@@ -2819,6 +2903,23 @@ pub fn setup_controls(r: Rect, s: &Setup) -> Vec<(Rect, Ctl)> {
         3 => vec![(button, Ctl::Again)],
         _ => vec![],
     }
+}
+
+/// The rows of the first card and the person's page, for window content `r`: where each field
+/// or choice is, its label to the left.
+pub fn setup_rows(r: Rect) -> [Rect; 4] {
+    std::array::from_fn(|k| Rect::new(r.x + 170, r.y + 92 + k as i32 * 44, r.w - 194, 34))
+}
+
+/// A two-way choice's pill in its row.
+fn pill(row: Rect) -> Rect {
+    Rect::new(row.x, row.y, row.w.min(240), row.h)
+}
+
+/// Segment `k` of `n` in a pill, as [`look2::segmented`] draws it.
+fn segment(pill: Rect, n: i32, k: i32) -> Rect {
+    let w = (pill.w - 4) / n;
+    Rect::new(pill.x + 2 + k * w, pill.y + 2, w, pill.h - 4)
 }
 
 /// A water-drop glass tube with emerald liquid in it, `k` full (0..1), flowing with time `phase`
@@ -2969,14 +3070,88 @@ fn draw_setup(c: &mut Canvas, look: &mut Look, r: Rect, s: &Setup) {
     // the button that goes on is emerald; back and the second choice are plain water
     let button = |c: &mut Canvas, look: &mut Look, b: Rect, label: &str, on: bool| push_button(c, look, b, label, true, on);
     let plain = |c: &mut Canvas, look: &mut Look, b: Rect, label: &str| push_button(c, look, b, label, false, true);
+    let t = |th: &'static str, en: &'static str| s.say(th, en);
+    let edition = if server() { "Phai Server" } else { "Phai Desktop" };
+    // a field: its box, the text typed or its hint, the caret when typed into
+    let field = |c: &mut Canvas, look: &mut Look, b: Rect, on: bool, raw: &str, hint: &str, dots: usize| {
+        c.round(b, 9.0, |_, _, d| if d > -1.4 { if on { rgba(52, 211, 153, 220) } else { rgba(150, 255, 200, 50) } } else { rgba(0, 0, 0, 110) });
+        // a password is drawn as dots, one a letter (no font needed)
+        let dots = dots.min(((b.w - 30) / 12) as usize) as i32;
+        let tx = b.x + 12;
+        let end = if dots > 0 {
+            for k in 0..dots {
+                c.round(Rect::new(tx + k * 12, b.y + 13, 8, 8), 4.0, |_, _, _| rgba(232, 255, 243, 235));
+            }
+            (tx + dots * 12) as f32
+        } else if raw.is_empty() {
+            if !on {
+                text(c, look, hint, 13.0, tx, b.y + 22, (95, 140, 118), false);
+            }
+            tx as f32
+        } else {
+            let f = fit(look, raw, 14.0, false, (b.w - 28) as f32);
+            tx as f32 + text(c, look, &f, 14.0, tx, b.y + 22, TEXT, false)
+        };
+        if on {
+            c.fill(Rect::new(end as i32 + 2, b.y + 8, 2, 19), rgba(52, 211, 153, 255));
+        }
+    };
+    // what is wrong, in amber, in place of the title's second line
+    let second = |c: &mut Canvas, look: &mut Look, line: &str| {
+        let (words, col) = if s.note.is_empty() { (line, DIM) } else { (s.note.as_str(), (251, 205, 120)) };
+        let f = fit(look, words, 13.0, false, (r.right() - 24 - (r.x + 56)) as f32);
+        text(c, look, &f, 13.0, r.x + 56, r.y + 64, col, false);
+    };
     match s.page {
+        6 => {
+            icon(c, look, "settings", r.x + 22, r.y + 20, EMERALD);
+            text(c, look, t("เครื่องนี้", "This computer"), 20.0, r.x + 56, r.y + 40, TEXT, true);
+            let m = if s.machine.is_empty() { "…" } else { s.machine.as_str() };
+            let lan = if s.lang == 1 { format!("Other computers on the network see it as \\\\{m} and {m}.local") } else { format!("เครื่องอื่นในวงแลนเห็นเครื่องนี้เป็น \\\\{m} และ {m}.local") };
+            second(c, look, &lan);
+            let rows = setup_rows(r);
+            let labels = [t("ภาษา", "Language"), t("ชื่อเครื่อง", "Computer name"), t("เขตเวลา", "Time zone"), t("แป้นพิมพ์ไทย", "Thai keyboard")];
+            for (k, l) in labels.iter().enumerate() {
+                let on = k == 1;
+                text(c, look, l, 14.0, r.x + 24, rows[k].y + 22, if on { TEXT } else { DIM }, on);
+            }
+            // each language's name in itself, as Windows lists them
+            look2::segmented(c, look, pill(rows[0]), &["ไทย", "English"], s.lang.min(1) as usize);
+            field(c, look, rows[1], true, &s.machine, t("ภาษาอังกฤษ ตัวเลข และ - เช่น office-1", "English letters, digits and -, e.g. office-1"), 0);
+            // the zone: a box with a step back and a step on, its name and its tz name
+            let z = rows[2];
+            c.round(z, 9.0, |_, _, d| if d > -1.4 { rgba(150, 255, 200, 50) } else { rgba(0, 0, 0, 110) });
+            for (b, k) in &ctl {
+                if let Ctl::Zone(on) = k {
+                    c.round(b.grow(-3), 7.0, |_, _, _| rgba(255, 255, 255, 22));
+                    icon(c, look, if *on { "forward-16" } else { "back-16" }, b.x + 9, b.y + 9, TEXT);
+                }
+            }
+            let (tz, th, en) = ZONES[s.zone.min(ZONES.len() - 1)];
+            let room = (z.w - 2 * 34 - 24) as f32;
+            let name = fit(look, if s.lang == 1 { en } else { th }, 14.0, false, room);
+            let nw = text(c, look, &name, 14.0, z.x + 44, z.y + 22, TEXT, false);
+            let tw = look.width(tz, 12.0, false);
+            if nw + 12.0 + tw <= room {
+                text(c, look, tz, 12.0, z.right() - 44 - tw as i32, z.y + 22, DIM, false);
+            }
+            look2::segmented(c, look, pill(rows[3]), &[t("เกษมณี", "Kedmanee"), t("ปัตตะโชติ", "Pattachote")], s.thai_layout.min(1) as usize);
+            for (b, k) in &ctl {
+                match k {
+                    Ctl::Try => plain(c, look, *b, t("ลองใช้ก่อน", "Try it first")),
+                    Ctl::Next => button(c, look, *b, t("ถัดไป", "Next"), s.machine_problem().is_none()),
+                    _ => {}
+                }
+            }
+        }
         0 => {
             icon(c, look, "install", r.x + 22, r.y + 20, EMERALD);
-            text(c, look, if server() { "ติดตั้ง Phai Server ลงเครื่องนี้" } else { "ติดตั้ง Phai Desktop ลงเครื่องนี้" }, 20.0, r.x + 56, r.y + 40, TEXT, true);
-            text(c, look, "ใช้ของในแผ่นนี้ทั้งหมด ไม่ต้องต่ออินเทอร์เน็ต ใช้เวลาไม่กี่นาที", 13.0, r.x + 56, r.y + 64, DIM, false);
-            text(c, look, "เลือกดิสก์", 14.0, r.x + 24, r.y + 104, TEXT, true);
+            let title = if s.lang == 1 { format!("Install {edition} on this computer") } else { format!("ติดตั้ง {edition} ลงเครื่องนี้") };
+            text(c, look, &title, 20.0, r.x + 56, r.y + 40, TEXT, true);
+            second(c, look, t("ใช้ของในแผ่นนี้ทั้งหมด ไม่ต้องต่ออินเทอร์เน็ต ใช้เวลาไม่กี่นาที", "Everything comes from this disc: no internet needed, a few minutes"));
+            text(c, look, t("เลือกดิสก์", "Choose a disk"), 14.0, r.x + 24, r.y + 104, TEXT, true);
             if s.disks.is_empty() {
-                text(c, look, "ไม่พบดิสก์ที่ติดตั้งได้ (ต้องมีอย่างน้อย 2 GB และไม่ได้ใช้อยู่)", 13.0, r.x + 24, r.y + 140, (251, 191, 36), false);
+                text(c, look, t("ไม่พบดิสก์ที่ติดตั้งได้ (ต้องมีอย่างน้อย 2 GB และไม่ได้ใช้อยู่)", "No disk to install on (it needs 2 GB or more, not in use)"), 13.0, r.x + 24, r.y + 140, (251, 191, 36), false);
             }
             for (b, k) in &ctl {
                 match k {
@@ -2985,8 +3160,8 @@ fn draw_setup(c: &mut Canvas, look: &mut Look, r: Rect, s: &Setup) {
                         let on = s.chosen == Some(*i);
                         drop_at(c, look, *b, on, true);
                         icon(c, look, "disk-16", b.x + 14, b.y + (b.h - 16) / 2, if on { TEXT } else { DIM });
-                        let t = fit(look, &s.disks[*i].1, 13.5, false, (b.w - 54) as f32);
-                        text(c, look, &t, 13.5, b.x + 40, b.y + (b.h as f32 / 2.0 + 13.5 * 0.42).round() as i32, TEXT, false);
+                        let f = fit(look, &s.disks[*i].1, 13.5, false, (b.w - 54) as f32);
+                        text(c, look, &f, 13.5, b.x + 40, b.y + (b.h as f32 / 2.0 + 13.5 * 0.42).round() as i32, TEXT, false);
                     }
                     Ctl::Agree => {
                         let bx = Rect::new(b.x + 4, b.y + 7, 16, 16);
@@ -2999,74 +3174,51 @@ fn draw_setup(c: &mut Canvas, look: &mut Look, r: Rect, s: &Setup) {
                                 c.fill(Rect::new(bx.x + 6 + k, bx.y + 10 - k, 2, 2), rgba(20, 30, 10, 255));
                             }
                         }
-                        text(c, look, "ลบทุกอย่างบนดิสก์ที่เลือก ข้อมูลเดิมจะหายหมด", 14.0, b.x + 30, b.y + 21, (251, 205, 120), false);
+                        text(c, look, t("ลบทุกอย่างบนดิสก์ที่เลือก ข้อมูลเดิมจะหายหมด", "Erase everything on the chosen disk: what is on it will be lost"), 14.0, b.x + 30, b.y + 21, (251, 205, 120), false);
                     }
-                    Ctl::Next => button(c, look, *b, "ถัดไป", s.chosen.is_some() && s.agreed),
-                    Ctl::Try => plain(c, look, *b, "ลองใช้ก่อน"),
+                    Ctl::Next => button(c, look, *b, t("ถัดไป", "Next"), s.chosen.is_some() && s.agreed),
+                    Ctl::Back => plain(c, look, *b, t("ย้อนกลับ", "Back")),
                     _ => {}
                 }
             }
         }
         4 => {
             icon(c, look, "user", r.x + 22, r.y + 20, EMERALD);
-            text(c, look, "ผู้ใช้เครื่องนี้", 20.0, r.x + 56, r.y + 40, TEXT, true);
-            text(c, look, "โปรแกรมทั้งหมดทำงานในชื่อนี้ ไม่ใช่ผู้ดูแลระบบ (root)", 13.0, r.x + 56, r.y + 64, DIM, false);
+            text(c, look, t("ผู้ใช้เครื่องนี้", "Who uses this computer"), 20.0, r.x + 56, r.y + 40, TEXT, true);
+            second(c, look, t("โปรแกรมทั้งหมดทำงานในชื่อนี้ ไม่ใช่ผู้ดูแลระบบ (root)", "Every program runs as this person, not as the administrator (root)"));
             for (b, k) in &ctl {
                 match k {
                     Ctl::Field(i) => {
                         let on = s.field == *i;
-                        text(c, look, PERSON_FIELDS[*i].0, 14.0, r.x + 24, b.y + 22, if on { TEXT } else { DIM }, on);
-                        c.round(*b, 9.0, |_, _, d| if d > -1.4 { if on { rgba(52, 211, 153, 220) } else { rgba(150, 255, 200, 50) } } else { rgba(0, 0, 0, 110) });
+                        let (th, th_hint, en, en_hint) = PERSON_FIELDS[*i];
+                        text(c, look, t(th, en), 14.0, r.x + 24, b.y + 22, if on { TEXT } else { DIM }, on);
                         let raw = match i {
-                            0 => s.full_name.clone(),
-                            1 => s.login.clone(),
-                            2 if s.show => s.password.clone(),
-                            3 if s.show => s.again.clone(),
-                            _ => String::new(),
+                            0 => s.full_name.as_str(),
+                            1 => s.login.as_str(),
+                            2 if s.show => s.password.as_str(),
+                            3 if s.show => s.again.as_str(),
+                            _ => "",
                         };
-                        if *i >= 2 {
-                            draw_eye(c, look, *b, s.show);
-                        }
-                        // a password is drawn as dots, one a letter (no font needed), unless shown
                         let dots = match i {
                             2 if !s.show => s.password.chars().count(),
                             3 if !s.show => s.again.chars().count(),
                             _ => 0,
-                        }
-                        .min(((b.w - 30) / 12) as usize) as i32;
-                        let tx = b.x + 12;
-                        let end = if dots > 0 {
-                            for k in 0..dots {
-                                c.round(Rect::new(tx + k * 12, b.y + 13, 8, 8), 4.0, |_, _, _| rgba(232, 255, 243, 235));
-                            }
-                            (tx + dots * 12) as f32
-                        } else if raw.is_empty() {
-                            if !on {
-                                text(c, look, PERSON_FIELDS[*i].1, 13.0, tx, b.y + 22, (95, 140, 118), false);
-                            }
-                            tx as f32
-                        } else {
-                            let t = fit(look, &raw, 14.0, false, (b.w - 28) as f32);
-                            tx as f32 + text(c, look, &t, 14.0, tx, b.y + 22, TEXT, false)
                         };
-                        if on {
-                            c.fill(Rect::new(end as i32 + 2, b.y + 8, 2, 19), rgba(52, 211, 153, 255));
+                        field(c, look, *b, on, raw, t(th_hint, en_hint), dots);
+                        if *i == 2 || *i == 3 {
+                            draw_eye(c, look, *b, s.show);
                         }
                     }
-                    Ctl::Back => plain(c, look, *b, "ย้อนกลับ"),
-                    Ctl::Start => button(c, look, *b, "ติดตั้ง", s.person_problem().is_none()),
+                    Ctl::Back => plain(c, look, *b, t("ย้อนกลับ", "Back")),
+                    Ctl::Start => button(c, look, *b, t("ติดตั้ง", "Install"), s.person_problem().is_none()),
                     _ => {}
                 }
-            }
-            if !s.note.is_empty() {
-                let t = fit(look, &s.note, 13.0, false, (r.w - 48) as f32);
-                text(c, look, &t, 13.0, r.x + 24, r.y + 92 + 4 * 44 + 6, (251, 205, 120), false);
             }
         }
         1 => {
             icon(c, look, "install", r.x + 22, r.y + 20, EMERALD);
-            text(c, look, "กำลังติดตั้ง…", 20.0, r.x + 56, r.y + 40, TEXT, true);
-            text(c, look, "อย่าปิดเครื่องระหว่างนี้", 13.0, r.x + 56, r.y + 64, DIM, false);
+            text(c, look, t("กำลังติดตั้ง…", "Installing…"), 20.0, r.x + 56, r.y + 40, TEXT, true);
+            text(c, look, t("อย่าปิดเครื่องระหว่างนี้", "Do not turn the computer off meanwhile"), 13.0, r.x + 56, r.y + 64, DIM, false);
             let k = if s.fill > 0.0 { s.fill } else if s.total > 0 { s.done as f32 / s.total as f32 } else { 0.0 };
             let pct = format!("{}%", (k * 100.0).round() as i32);
             let pw = look.width(&pct, 34.0, true) as i32;
@@ -3074,45 +3226,48 @@ fn draw_setup(c: &mut Canvas, look: &mut Look, r: Rect, s: &Setup) {
             let st = fit(look, &s.step, 15.0, false, (r.w - 90 - pw) as f32);
             text(c, look, &st, 15.0, r.x + 28, r.y + 128, TEXT, false);
             liquid_bar(c, look, Rect::new(r.x + 28, r.y + 150, r.w - 56, 26), k, s.phase);
-            let n = format!("ขั้นที่ {} จาก {}", s.done, s.total);
+            let n = if s.lang == 1 { format!("Step {} of {}", s.done, s.total) } else { format!("ขั้นที่ {} จาก {}", s.done, s.total) };
             text(c, look, &n, 13.0, r.x + 28, r.y + 204, DIM, false);
         }
         2 => {
             icon(c, look, "ok", r.x + 22, r.y + 20, EMERALD);
-            text(c, look, "ติดตั้งเสร็จแล้ว", 20.0, r.x + 56, r.y + 40, TEXT, true);
-            text(c, look, "เอาแผ่นออก แล้วเริ่มเครื่องใหม่", 15.0, r.x + 28, r.y + 110, TEXT, false);
-            text(c, look, if server() { "เครื่องจะเปิดเข้า Phai Server จากดิสก์ได้เลย" } else { "เครื่องจะเปิดเข้า Phai Desktop จากดิสก์ได้เลย" }, 13.0, r.x + 28, r.y + 136, DIM, false);
+            text(c, look, t("ติดตั้งเสร็จแล้ว", "Installed"), 20.0, r.x + 56, r.y + 40, TEXT, true);
+            text(c, look, t("เอาแผ่นออก แล้วเริ่มเครื่องใหม่", "Take the disc out and restart"), 15.0, r.x + 28, r.y + 110, TEXT, false);
+            let then = if s.lang == 1 { format!("The computer will start {edition} from its disk") } else { format!("เครื่องจะเปิดเข้า {edition} จากดิสก์ได้เลย") };
+            text(c, look, &then, 13.0, r.x + 28, r.y + 136, DIM, false);
             for (b, _) in &ctl {
-                button(c, look, *b, "เริ่มเครื่องใหม่", true);
+                button(c, look, *b, t("เริ่มเครื่องใหม่", "Restart"), true);
             }
         }
         5 => {
-            let name = if server() { "Phai Server" } else { "Phai Desktop" };
             icon(c, look, "ok", r.x + 22, r.y + 20, EMERALD);
-            text(c, look, &format!("{name} ติดตั้งไว้แล้วในเครื่องนี้"), 20.0, r.x + 56, r.y + 40, TEXT, true);
+            let title = if s.lang == 1 { format!("{edition} is already installed here") } else { format!("{edition} ติดตั้งไว้แล้วในเครื่องนี้") };
+            text(c, look, &title, 20.0, r.x + 56, r.y + 40, TEXT, true);
             let on = s.installed_on.clone().unwrap_or_default();
-            text(c, look, &format!("อยู่บนดิสก์ {on}"), 13.0, r.x + 56, r.y + 64, DIM, false);
-            text(c, look, "เอาแผ่นออก แล้วกดเริ่มเครื่องใหม่ เครื่องจะเปิดจากดิสก์", 15.0, r.x + 28, r.y + 120, TEXT, false);
-            text(c, look, "ถ้าตั้งใจติดตั้งใหม่ทับของเดิม กด ติดตั้งใหม่ทับ (ข้อมูลบนดิสก์จะหายหมด)", 13.0, r.x + 28, r.y + 148, (251, 205, 120), false);
+            let at = if s.lang == 1 { format!("On the disk {on}") } else { format!("อยู่บนดิสก์ {on}") };
+            text(c, look, &at, 13.0, r.x + 56, r.y + 64, DIM, false);
+            text(c, look, t("เอาแผ่นออก แล้วกดเริ่มเครื่องใหม่ เครื่องจะเปิดจากดิสก์", "Take the disc out and press Restart: the computer starts from its disk"), 15.0, r.x + 28, r.y + 120, TEXT, false);
+            let over = fit(look, t("ถ้าตั้งใจติดตั้งใหม่ทับของเดิม กด ติดตั้งใหม่ทับ (ข้อมูลบนดิสก์จะหายหมด)", "To install again over it, press Install again (what is on the disk will be lost)"), 13.0, false, (r.w - 56) as f32);
+            text(c, look, &over, 13.0, r.x + 28, r.y + 148, (251, 205, 120), false);
             for (b, k) in &ctl {
                 match k {
-                    Ctl::Reinstall => plain(c, look, *b, "ติดตั้งใหม่ทับ"),
-                    _ => button(c, look, *b, "เริ่มเครื่องใหม่", true),
+                    Ctl::Reinstall => plain(c, look, *b, t("ติดตั้งใหม่ทับ", "Install again")),
+                    _ => button(c, look, *b, t("เริ่มเครื่องใหม่", "Restart"), true),
                 }
             }
         }
         _ => {
             icon(c, look, "error", r.x + 22, r.y + 20, (248, 113, 113));
-            text(c, look, "ติดตั้งไม่สำเร็จ", 20.0, r.x + 56, r.y + 40, TEXT, true);
-            text(c, look, "ดิสก์ยังใช้ไม่ได้ ลองอีกครั้งได้เลย ตัวติดตั้งจะเริ่มใหม่ตั้งแต่ต้น", 13.0, r.x + 56, r.y + 64, DIM, false);
+            text(c, look, t("ติดตั้งไม่สำเร็จ", "The install did not finish"), 20.0, r.x + 56, r.y + 40, TEXT, true);
+            text(c, look, t("ดิสก์ยังใช้ไม่ได้ ลองอีกครั้งได้เลย ตัวติดตั้งจะเริ่มใหม่ตั้งแต่ต้น", "The disk cannot be used yet. Try again: the installer starts from the beginning"), 13.0, r.x + 56, r.y + 64, DIM, false);
             let mut y = r.y + 110;
             for l in s.error.iter().rev().take(5).rev() {
-                let t = fit(look, l, 12.0, false, (r.w - 56) as f32);
-                text(c, look, &t, 12.0, r.x + 28, y, (250, 170, 160), false);
+                let f = fit(look, l, 12.0, false, (r.w - 56) as f32);
+                text(c, look, &f, 12.0, r.x + 28, y, (250, 170, 160), false);
                 y += 20;
             }
             for (b, _) in &ctl {
-                button(c, look, *b, "ลองอีกครั้ง", true);
+                button(c, look, *b, t("ลองอีกครั้ง", "Try again"), true);
             }
         }
     }
@@ -3259,6 +3414,10 @@ fn draw_showcase(c: &mut Canvas, look: &mut Look, r: Rect) {
 pub struct Settings {
     /// 0 Kedmanee (default), 1 Pattachote.
     pub thai_layout: u8,
+    /// The language people read (`language = th` or `en`), chosen when installing: 0 Thai
+    /// (default), 1 English. The installer speaks it today; the rest of the system follows as its
+    /// words get English (desktop/HANDOFF.md).
+    pub language: u8,
     /// Windows programs draw on Phai's screen (Wine's Wayland driver); default on.
     pub wine_wayland: bool,
     /// The desktop icons' size (Ctrl + the wheel); default 40.
@@ -3288,7 +3447,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { thai_layout: 0, wine_wayland: true, icon_px: ICON_DEFAULT, text_px: TEXT_DEFAULT, genie: false, screen: None, scale: None, refresh: None, dock: None, now: (0, 0), machine: vec![] }
+        Settings { thai_layout: 0, language: 0, wine_wayland: true, icon_px: ICON_DEFAULT, text_px: TEXT_DEFAULT, genie: false, screen: None, scale: None, refresh: None, dock: None, now: (0, 0), machine: vec![] }
     }
 }
 
@@ -3301,6 +3460,7 @@ impl Settings {
             match (k.trim(), v.trim()) {
                 ("thai_layout", "pattachote") => s.thai_layout = 1,
                 ("thai_layout", _) => s.thai_layout = 0,
+                ("language", v) => s.language = (v == "en") as u8,
                 ("wine_wayland", "no") => s.wine_wayland = false,
                 ("wine_wayland", _) => s.wine_wayland = true,
                 // Phai's own word "pour", or the one the world knows, "genie" (the owner, 2026-12-05: both)
@@ -3325,8 +3485,9 @@ impl Settings {
 
     pub fn to_text(&self) -> String {
         let mut t = format!(
-            "# Phai Desktop's settings, written by the settings window (ตั้งค่า)\nthai_layout = {}\nwine_wayland = {}\ndesktop_icons = {}\nwindows = {}\n",
+            "# Phai Desktop's settings, written by the settings window (ตั้งค่า)\nthai_layout = {}\nlanguage = {}\nwine_wayland = {}\ndesktop_icons = {}\nwindows = {}\n",
             if self.thai_layout == 1 { "pattachote" } else { "kedmanee" },
+            if self.language == 1 { "en" } else { "th" },
             if self.wine_wayland { "yes" } else { "no" },
             self.icon_px,
             if self.genie { "pour" } else { "fade" }
@@ -4608,6 +4769,9 @@ mod tests {
         let ctl = setup_controls(r, &s);
         // four fields, back, install, and the two passwords' eyes (found first: inside their fields)
         assert_eq!(ctl.len(), 8);
+        let last = ctl.iter().find(|(_, k)| *k == Ctl::Field(3)).unwrap().0;
+        let back = ctl.iter().find(|(_, k)| *k == Ctl::Back).unwrap().0;
+        assert!(last.bottom() + 8 <= back.y, "the last field above the buttons: {last:?} {back:?}");
         let eye = ctl.iter().find(|(_, k)| *k == Ctl::Eye).unwrap().0;
         assert_eq!(ctl.iter().find(|(b, _)| b.contains(eye.x + 4, eye.y + 4)).map(|(_, k)| *k), Some(Ctl::Eye), "a click on the eye is the eye's");
         let f2 = ctl.iter().find(|(_, k)| *k == Ctl::Field(2)).unwrap().0;
@@ -4631,8 +4795,68 @@ mod tests {
         let five = setup_controls(r, &Setup { page: 5, ..Setup::default() });
         assert_eq!(five.iter().map(|(_, k)| *k).collect::<Vec<_>>(), vec![Ctl::Reinstall, Ctl::Restart]);
         assert!(five.iter().all(|(b, _)| b.x >= r.x && b.right() <= r.right() && b.bottom() <= r.bottom()));
-        // the disk page now leads to the person's page
-        assert!(setup_controls(r, &Setup::default()).iter().any(|(_, k)| *k == Ctl::Next));
+        // the disk page leads to the person's page, and back to the first card
+        let zero = setup_controls(r, &Setup::default());
+        assert!(zero.iter().any(|(_, k)| *k == Ctl::Next) && zero.iter().any(|(_, k)| *k == Ctl::Back));
+        assert!(!zero.iter().any(|(_, k)| *k == Ctl::Try), "ลองใช้ก่อน is on the first card");
+    }
+
+    /// The first card (the owner, 2026-12-08): the language, the machine's name, the time zone and
+    /// the Thai keyboard, each in its row inside the window, none over another or the buttons.
+    #[test]
+    fn the_first_card() {
+        let r = Rect::new(100, 100, SETUP_W, SETUP_H - 30);
+        for try_first in [true, false] {
+            let s = Setup { page: 6, try_first, machine: "phai-desktop".into(), ..Setup::default() };
+            let ctl = setup_controls(r, &s);
+            let kinds: Vec<Ctl> = ctl.iter().map(|(_, k)| *k).collect();
+            let mut want = vec![Ctl::Lang(0), Ctl::Lang(1), Ctl::Field(MACHINE_FIELD), Ctl::Zone(false), Ctl::Zone(true), Ctl::Layout(0), Ctl::Layout(1)];
+            if try_first {
+                want.push(Ctl::Try);
+            }
+            want.push(Ctl::Next);
+            assert_eq!(kinds, want);
+            assert!(ctl.iter().all(|(b, _)| b.x >= r.x && b.right() <= r.right() && b.y >= r.y && b.bottom() <= r.bottom()), "{ctl:?}");
+            // none overlaps another but the zone's arrows, which sit inside its box (no control)
+            for (i, (a, ka)) in ctl.iter().enumerate() {
+                for (b, kb) in &ctl[i + 1..] {
+                    let apart = a.right() <= b.x || b.right() <= a.x || a.bottom() <= b.y || b.bottom() <= a.y;
+                    assert!(apart, "{ka:?} {a:?} over {kb:?} {b:?}");
+                }
+            }
+            // the rows above the buttons, the labels' column left of them
+            let next = ctl.iter().find(|(_, k)| *k == Ctl::Next).unwrap().0;
+            assert!(setup_rows(r).iter().all(|row| row.bottom() + 8 <= next.y && row.x >= r.x + 160));
+            assert_eq!(s.machine_problem(), None);
+        }
+        let mut s = Setup { page: 6, ..Setup::default() };
+        assert_eq!(s.machine_problem(), Some("ตั้งชื่อเครื่องก่อน"));
+        s.lang = 1;
+        assert_eq!(s.machine_problem(), Some("Give the computer a name first"), "in the language chosen");
+        for bad in ["-office", "office-", "office_1", "ออฟฟิศ", &"x".repeat(64)] {
+            s.machine = bad.into();
+            assert!(s.machine_problem().is_some(), "{bad}");
+        }
+        s.machine = "office-1".into();
+        assert_eq!(s.machine_problem(), None);
+        // every zone is a name of the tz database, Thailand's first; none twice
+        assert_eq!(ZONES[0].0, "Asia/Bangkok");
+        for (i, (tz, th, en)) in ZONES.iter().enumerate() {
+            assert!(phai_install::answers::parse(&format!("disk = /dev/sda
+erase = yes
+timezone = {tz}
+")).is_ok(), "{tz}");
+            assert!(!th.is_empty() && !en.is_empty() && en.is_ascii());
+            assert!(!ZONES[i + 1..].iter().any(|z| z.0 == *tz), "{tz} twice");
+        }
+        // the language is kept with the system's settings, Thai unless English was chosen
+        assert_eq!(Settings::default().language, 0);
+        let en = Settings { language: 1, ..Settings::default() };
+        assert_eq!(Settings::parse(&en.to_text()).language, 1);
+        assert_eq!(Settings::parse("language = th
+").language, 0);
+        assert_eq!(Settings::parse("language = klingon
+").language, 0, "anything else is Thai");
     }
 
     /// A maximized window: the whole width, from under the menu bar to the top of the dock.

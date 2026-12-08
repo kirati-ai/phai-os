@@ -237,7 +237,7 @@ mod desk {
             "Getting the package keys ready" => "เตรียมกุญแจของแพ็กเกจ",
             "Installing the system from the CD" => "ติดตั้งระบบจากแผ่น (ขั้นนี้นานที่สุด)",
             "Copying Phai's own files and settings" => "คัดลอกโปรแกรมและค่าของไผ่",
-            "Naming the machine and setting its time zone" => "ตั้งชื่อเครื่องและเวลาไทย",
+            "Naming the machine and setting its time zone" => "ตั้งชื่อเครื่องและเขตเวลา",
             "Writing the file system table" => "เขียนตารางพื้นที่",
             "Turning on the services" => "เปิดบริการของระบบ",
             "Installing the BIOS boot loader (syslinux)" => "ติดตั้งตัวบูตแบบ BIOS",
@@ -3086,7 +3086,18 @@ mod desk {
         fn open_setup(&mut self) {
             if self.setup.page != 1 {
                 // ลองใช้ก่อน while the desktop is not shown yet (from the CD, not trying)
-                self.setup = Setup { disks: disks(), try_first: self.bare(), ..Setup::default() };
+                // the first card: this machine (the owner, 2026-12-08: "ต้องเพิ่ม card ในการติดตั้ง และให้
+                // ความสำคัญอันดับแรก"), the language and keyboard as the CD has them now
+                self.setup = Setup {
+                    disks: disks(),
+                    try_first: self.bare(),
+                    machine: if shell::server() { "phai-server" } else { "phai-desktop" }.into(),
+                    page: 6,
+                    field: shell::MACHINE_FIELD,
+                    lang: self.settings.language,
+                    thai_layout: self.settings.thai_layout,
+                    ..Setup::default()
+                };
                 if self.setup.disks.len() == 1 {
                     self.setup.chosen = Some(0);
                 }
@@ -3116,6 +3127,16 @@ mod desk {
                 Ctl::Eye => {}
                 Ctl::Disk(i) => self.setup.chosen = Some(i),
                 Ctl::Agree => self.setup.agreed = !self.setup.agreed,
+                Ctl::Next if self.setup.page == 6 => match self.setup.machine_problem() {
+                    Some(why) => {
+                        self.setup.field = shell::MACHINE_FIELD;
+                        self.setup.note = why.into();
+                    }
+                    None => {
+                        self.setup.page = 0;
+                        self.setup.note.clear();
+                    }
+                },
                 Ctl::Next => {
                     if self.setup.chosen.is_some() && self.setup.agreed {
                         self.setup.page = 4;
@@ -3123,7 +3144,25 @@ mod desk {
                         self.setup.note.clear();
                     }
                 }
-                Ctl::Back => self.setup.page = 0,
+                Ctl::Back => {
+                    self.setup.page = if self.setup.page == 0 { 6 } else { 0 };
+                    self.setup.field = if self.setup.page == 6 { shell::MACHINE_FIELD } else { 0 };
+                    self.setup.note.clear();
+                }
+                Ctl::Lang(l) => {
+                    self.setup.lang = l.min(1);
+                    self.setup.note.clear();
+                }
+                Ctl::Layout(l) => {
+                    // at once, as in ตั้งค่า: what is typed from here on is in this layout
+                    self.setup.thai_layout = l.min(1);
+                    self.settings.thai_layout = l.min(1);
+                    self.apply_layout(l.min(1));
+                }
+                Ctl::Zone(on) => {
+                    let n = shell::ZONES.len();
+                    self.setup.zone = if on { (self.setup.zone + 1) % n } else { (self.setup.zone + n - 1) % n };
+                }
                 Ctl::Try => {
                     if let Some(i) = self.wins.iter().position(|w| (w.client, w.toplevel) == (ABOUT, SETUP_WIN)) {
                         self.close(i);
@@ -3143,6 +3182,13 @@ mod desk {
                 }
                 Ctl::Start => {
                     let (Some(i), true) = (self.setup.chosen, self.setup.agreed) else { return };
+                    if let Some(why) = self.setup.machine_problem() {
+                        self.setup.page = 6;
+                        self.setup.field = shell::MACHINE_FIELD;
+                        self.setup.note = why.into();
+                        self.full = true;
+                        return;
+                    }
                     if let Some((field, why)) = self.setup.person_problem() {
                         self.setup.field = field;
                         self.setup.note = why.into();
@@ -3157,8 +3203,9 @@ mod desk {
                     let hash = phai_crypto::shacrypt::sha512_crypt(self.setup.password.as_bytes(), salt.as_bytes(), None);
                     self.setup.forget_password();
                     let answers = format!(
-                        "# written by the installer window (phai-display)\ndisk = {disk}\nerase = yes\nhostname = {}\ntimezone = Asia/Bangkok\nuser = {}\nfull_name = {}\npassword = {hash}\n",
-                        if shell::server() { "phai-server" } else { "phai-desktop" },
+                        "# written by the installer window (phai-display)\ndisk = {disk}\nerase = yes\nhostname = {}\ntimezone = {}\nuser = {}\nfull_name = {}\npassword = {hash}\n",
+                        self.setup.machine,
+                        shell::ZONES[self.setup.zone.min(shell::ZONES.len() - 1)].0,
                         self.setup.login,
                         self.setup.full_name.trim()
                     );
@@ -3173,6 +3220,12 @@ mod desk {
                         self.setup.page = 3;
                         self.setup.error = vec![format!("{path}: {e}")];
                         return;
+                    }
+                    // the language and keyboard chosen go with the system: phai-install copies /etc/phai
+                    self.settings.language = self.setup.lang;
+                    self.settings.thai_layout = self.setup.thai_layout;
+                    if let Err(e) = std::fs::write(SETTINGS_FILE, self.settings.to_text()) {
+                        eprintln!("phai-display: {SETTINGS_FILE}: {e}");
                     }
                     let prog = if std::path::Path::new("/usr/local/bin/phai-install").exists() { "/usr/local/bin/phai-install" } else { "phai-install" };
                     match std::process::Command::new(prog).args(["disk", path]).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn() {
@@ -3189,7 +3242,7 @@ mod desk {
                             }
                             eprintln!("phai-display: installing to {disk}");
                             self.setup.page = 1;
-                            self.setup.step = "เริ่มติดตั้ง".into();
+                            self.setup.step = self.setup.say("เริ่มติดตั้ง", "Starting").into();
                             self.setup.done = 0;
                             self.setup.total = 0;
                             self.setup.error.clear();
@@ -3208,14 +3261,24 @@ mod desk {
         /// Typing on the installer's person page: Tab, the arrows and Enter go between the fields,
         /// Enter on the last one installs, Esc goes back. The login name takes only what it may hold.
         fn person_key(&mut self, press: Option<Press>) {
+            // the first card has one field, the machine's name; the arrows step through the zones
+            if self.setup.page == 6 {
+                self.setup.field = shell::MACHINE_FIELD;
+                match press {
+                    Some(Press::Char(_) | Press::Key(phai_input::KEY_BACKSPACE)) => {}
+                    Some(Press::Key(k @ (phai_input::KEY_UP | phai_input::KEY_DOWN))) => return self.setup_click(Ctl::Zone(k == phai_input::KEY_DOWN)),
+                    _ => return,
+                }
+            }
             let s = &mut self.setup;
             let n = shell::PERSON_FIELDS.len();
             match press {
                 Some(Press::Char(c)) => {
                     let f = s.field;
-                    let c = if f == 1 { c.to_ascii_lowercase() } else { c };
+                    let c = if f == 1 || f == 4 { c.to_ascii_lowercase() } else { c };
                     let ok = match f {
                         1 => (c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_') && s.login.len() < 32,
+                        4 => (c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') && s.machine.len() < 63,
                         0 => !c.is_control() && s.full_name.chars().count() < 64,
                         _ => !c.is_control() && s.field_text(f).chars().count() < 128,
                     };
@@ -3258,7 +3321,7 @@ mod desk {
                         if let Some((k, n)) = nums.split_once('/') {
                             self.setup.done = k.parse().unwrap_or(0);
                             self.setup.total = n.parse().unwrap_or(0);
-                            self.setup.step = thai_step(name);
+                            self.setup.step = if self.setup.lang == 1 { name.to_string() } else { thai_step(name) };
                         }
                     }
                 } else if !line.starts_with("  ") {
@@ -3884,7 +3947,7 @@ mod desk {
             let w = &self.wins[i];
             if w.client == ABOUT {
                 return match w.toplevel {
-                    SETUP_WIN => "ติดตั้งไผ่",
+                    SETUP_WIN => self.setup.say("ติดตั้งไผ่", "Install Phai"),
                     SETTINGS_WIN => "ตั้งค่า",
                     CONTROL_WIN => "แผงควบคุม",
                     SUDO_WIN => "ยืนยันเจ้าของเครื่อง",
@@ -5134,7 +5197,8 @@ mod desk {
                     (0, phai_input::KEY_DOWN) if n > 0 => Some(Ctl::Disk(self.setup.chosen.map(|c| (c + 1).min(n - 1)).unwrap_or(0))),
                     (0, phai_input::KEY_UP) if n > 0 => Some(Ctl::Disk(self.setup.chosen.map(|c| c.saturating_sub(1)).unwrap_or(0))),
                     (0, phai_input::KEY_SPACE) => Some(Ctl::Agree),
-                    (0, phai_input::KEY_ENTER) => Some(Ctl::Next),
+                    (0 | 6, phai_input::KEY_ENTER) => Some(Ctl::Next),
+                    (0, phai_input::KEY_ESC) => Some(Ctl::Back),
                     (2, phai_input::KEY_ENTER) => Some(Ctl::Restart),
                     (5, phai_input::KEY_ENTER) => Some(Ctl::Restart),
                     (3, phai_input::KEY_ENTER) => Some(Ctl::Again),
@@ -5185,7 +5249,7 @@ mod desk {
                     }
                 }
             }
-            if pressed && self.menu.is_none() && self.focus == Some((ABOUT, SETUP_WIN)) && self.setup.page == 4 {
+            if pressed && self.menu.is_none() && self.focus == Some((ABOUT, SETUP_WIN)) && matches!(self.setup.page, 4 | 6) {
                 self.person_key(press);
                 return;
             }

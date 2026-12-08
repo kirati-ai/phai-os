@@ -104,7 +104,7 @@ fn whole_disk(d: &str) -> bool {
 
 /// RFC 1123 section 2.1: a host name label of letters, digits and hyphens, not starting or ending
 /// with a hyphen, 1 to 63 characters.
-fn hostname_ok(h: &str) -> bool {
+pub fn hostname_ok(h: &str) -> bool {
     (1..=63).contains(&h.len()) && h.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') && !h.starts_with('-') && !h.ends_with('-')
 }
 
