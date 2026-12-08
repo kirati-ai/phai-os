@@ -9,6 +9,8 @@ pub mod control_panel;
 pub mod control_panel_ui;
 pub mod cursor;
 pub mod drives;
+pub mod programs;
+pub mod programs_ui;
 pub mod quick;
 pub mod server;
 pub mod server_manager;

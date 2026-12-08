@@ -185,7 +185,7 @@ mod desk {
     #[derive(Debug, Clone, Copy, PartialEq)]
     enum Hit {
         /// A place of the program panel, and where it is.
-        Menu(shell::MenuItem, Rect),
+        Menu(phai_surface::launcher::Item, Rect),
         /// The notice of steps that did not start: 0 its details, 1 close, 2 the card itself.
         Notice(u8),
         MenuPanel,
@@ -292,7 +292,8 @@ mod desk {
         ptr: (f64, f64),
         drawn_ptr: (i32, i32),
         drag: Option<Drag>,
-        menu: Option<(String, usize)>,
+        /// The program panel, open: its form's state (programs.phf).
+        menu: Option<phai_surface::Live>,
         toast: Option<(String, Instant)>,
         /// The steps that did not start at this boot (phai-init's list), until the card is closed.
         notice: Option<Vec<String>>,
@@ -362,9 +363,6 @@ mod desk {
         cp_view: phai_display::control_panel::View,
         /// The right-click menu, when open.
         ctx: Option<Ctx>,
-        /// The program panel's scroll and the category open in it.
-        menu_scroll: i32,
-        menu_cat: Option<usize>,
         /// The password window: what it asks, the command to run as root once it is right, how
         /// many tries were wrong, and no try before this moment (each wrong one waits longer).
         sudo: Sudo,
@@ -848,8 +846,6 @@ mod desk {
             cp_view: Default::default(),
             ctx: None,
             hotplug: phai_drm::card::Hotplug::open().map_err(|e| eprintln!("phai-display: no hotplug messages: {e}")).ok(),
-            menu_scroll: 0,
-            menu_cat: None,
             springs: Default::default(),
             springs_at: Instant::now(),
             launched_from: None,
@@ -2237,7 +2233,7 @@ mod desk {
                 ]
             };
             match *hit {
-                Hit::Menu(shell::MenuItem::App(i), _) => app_rows(i),
+                Hit::Menu(phai_surface::launcher::Item::App(i), _) => self.menu.as_ref().and_then(|l| phai_display::programs::app_of(l, i)).map(app_rows).unwrap_or_default(),
                 // the dock's tile k is the k-th pinned program
                 Hit::DockApp(k) => shell::pinned().get(k).map(|&i| app_rows(i)).unwrap_or_default(),
                 Hit::DockWin(k) => {
@@ -2874,9 +2870,8 @@ mod desk {
 
         /// The program panel opened (from its start: no search, no category, at the top) or closed.
         fn toggle_menu(&mut self) {
-            self.menu = if self.menu.is_some() { None } else { Some((String::new(), 0)) };
-            self.menu_scroll = 0;
-            self.menu_cat = None;
+            let person = self.person.as_ref().map(|a| a.full_name.clone()).unwrap_or_default();
+            self.menu = if self.menu.is_some() { None } else { Some(phai_display::programs::live(&person)) };
             self.full = true;
         }
 
@@ -3798,8 +3793,11 @@ mod desk {
         fn bounce(&mut self) {
             let dt = self.springs_at.elapsed().as_secs_f32().min(0.05);
             self.springs_at = Instant::now();
-            let on: Vec<String> = if self.login.is_some() || self.menu.is_some() {
+            let on: Vec<String> = if self.login.is_some() {
                 vec![]
+            } else if let Some(l) = &self.menu {
+                let r = shell::to_surface(phai_display::programs::area(l, self.w(), self.h()));
+                phai_display::programs_ui::FORM.hover_keys(r, l, self.ptr.0 as i32, self.ptr.1 as i32)
             } else {
                 match self.hit(self.ptr.0 as i32, self.ptr.1 as i32) {
                     Hit::DockApp(i) => vec![format!("dock{i}")],
@@ -3846,6 +3844,9 @@ mod desk {
                 // windows (their buttons), the toast
                 let (w, h) = (self.w(), self.h());
                 let mut d = self.damage.union(&Rect::new(0, h - BOTTOM - 200, w, BOTTOM + 200)).union(&Rect::new(0, menubar_h(), 140, h - menubar_h())).union(&Rect::new(0, 0, w, menubar_h() + 60));
+                if let Some(l) = &self.menu {
+                    d = d.union(&phai_display::programs::area(l, w, h).grow(12));
+                }
                 for i in self.shown() {
                     if let Some((r, _)) = self.content(&self.wins[i]) {
                         d = d.union(&Rect::new(r.right() - 80, r.y - title_h(), 80, title_h()));
@@ -4277,13 +4278,11 @@ mod desk {
                 }
                 return Hit::Desktop;
             }
-            if let Some((q, _)) = &self.menu {
-                let m = shell::menu(q, self.menu_scroll, self.menu_cat, self.w(), self.h());
-                if m.panel.contains(x, y) {
-                    if let Some((r, it)) = m.items.iter().find(|(r, _)| r.contains(x, y)) {
-                        return Hit::Menu(*it, *r);
-                    }
-                    return Hit::MenuPanel;
+            if let Some(l) = &self.menu {
+                match phai_display::programs::hit(l, self.w(), self.h(), x, y) {
+                    Some(Some((it, r))) => return Hit::Menu(it, r),
+                    Some(None) => return Hit::MenuPanel,
+                    None => {}
                 }
             }
             if self.notice.is_some() && self.login.is_none() {
@@ -4708,9 +4707,12 @@ mod desk {
                 }
             }
             // the program panel: the wheel scrolls its body
-            if let Some((q, _)) = &self.menu {
-                let m = shell::menu(q, self.menu_scroll, self.menu_cat, self.w(), self.h());
-                self.menu_scroll = (self.menu_scroll + (v * 4.0) as i32).clamp(0, (m.content_h - m.body.h).max(0));
+            let (w, h) = (self.w(), self.h());
+            if let Some(l) = self.menu.as_mut() {
+                let r = shell::to_surface(phai_display::programs::area(l, w, h));
+                if let Some(p) = l.launchers.get_mut(phai_display::programs::ID) {
+                    phai_surface::launcher::scroll(r, p, (v * 4.0) as i32);
+                }
                 self.full = true;
                 return;
             }
@@ -4931,26 +4933,24 @@ mod desk {
                     self.quick_open = false;
                     self.full = true;
                 }
-                Hit::Menu(it, r) => {
-                    use shell::MenuItem as M;
+                Hit::Menu(_, r) => {
+                    use phai_surface::launcher::Item as M;
                     self.full = true;
+                    // the form's own click: a group opens, back closes it; the rest is phai-display's
+                    let (w, h) = (self.w(), self.h());
+                    let Some(l) = self.menu.as_mut() else { return };
+                    let area = shell::to_surface(phai_display::programs::area(l, w, h));
+                    let Some((_, it)) = phai_display::programs_ui::FORM.click_launcher(area, l, x, y) else { return };
                     match it {
                         M::App(i) => {
+                            let app = phai_display::programs::app_of(l, i);
                             self.launched_from = Some((r, Instant::now()));
                             self.menu = None;
-                            self.launch(shell::apps()[i].cmd);
-                        }
-                        M::Category(k) => {
-                            self.menu_cat = Some(k);
-                            self.menu_scroll = 0;
-                            if let Some((_, sel)) = self.menu.as_mut() {
-                                *sel = 0;
+                            if let Some(i) = app {
+                                self.launch(shell::apps()[i].cmd);
                             }
                         }
-                        M::Back => {
-                            self.menu_cat = None;
-                            self.menu_scroll = 0;
-                        }
+                        M::Group(_) | M::Back => {}
                         M::Lock => {
                             self.menu = None;
                             self.lock();
@@ -5273,46 +5273,41 @@ mod desk {
                 return;
             }
             let (w, h) = (self.w(), self.h());
-            let (scroll, cat) = (self.menu_scroll, self.menu_cat);
-            let cols = ((w - 120) / shell::CELL.0).clamp(1, 6) as usize;
-            if let Some((q, sel)) = self.menu.as_mut() {
+            if self.menu.is_some() {
                 if pressed {
-                    match press {
-                        Some(Press::Char(c)) => {
-                            q.push(c);
-                            *sel = 0;
-                        }
-                        Some(Press::Key(phai_input::KEY_BACKSPACE)) => {
-                            let stops = phai_font::shape::caret_stops(q);
-                            let cut = stops.iter().rev().nth(1).copied().unwrap_or(0);
-                            q.truncate(cut);
-                            *sel = 0;
-                        }
+                    use phai_surface::EditKey as E;
+                    let k = match press {
+                        Some(Press::Char(c)) => Some(E::Char(c)),
+                        Some(Press::Key(phai_input::KEY_BACKSPACE)) => Some(E::Backspace),
                         // the grid: left and right one, up and down a row
-                        Some(Press::Key(phai_input::KEY_RIGHT)) => *sel += 1,
-                        Some(Press::Key(phai_input::KEY_LEFT)) => *sel = sel.saturating_sub(1),
-                        Some(Press::Key(phai_input::KEY_DOWN)) => *sel += cols,
-                        Some(Press::Key(phai_input::KEY_UP)) => *sel = sel.saturating_sub(cols),
+                        Some(Press::Key(phai_input::KEY_RIGHT)) => Some(E::Right),
+                        Some(Press::Key(phai_input::KEY_LEFT)) => Some(E::Left),
+                        Some(Press::Key(phai_input::KEY_DOWN)) => Some(E::Down),
+                        Some(Press::Key(phai_input::KEY_UP)) => Some(E::Up),
+                        Some(Press::Key(phai_input::KEY_ENTER)) => Some(E::Enter),
                         Some(Press::Key(phai_input::KEY_ESC)) => {
                             self.menu = None;
                             self.full = true;
                             return;
                         }
-                        Some(Press::Key(phai_input::KEY_ENTER)) => {
-                            let found = shell::menu_apps(&shell::menu(q, scroll, cat, w, h));
-                            let pick = found.get((*sel).min(found.len().saturating_sub(1))).copied();
+                        _ => None,
+                    };
+                    let Desk { menu, canvas, look, .. } = self;
+                    let Some(l) = menu.as_mut() else { return };
+                    let area = shell::to_surface(phai_display::programs::area(l, w, h));
+                    let did = k.and_then(|k| phai_display::programs_ui::FORM.launcher_key(&mut shell::Surface { c: canvas, look }, area, l, k));
+                    match did.map(|(_, d)| d) {
+                        Some(phai_surface::launcher::KeyDid::Open(i)) => {
+                            let app = phai_display::programs::app_of(l, i);
                             self.menu = None;
-                            if let Some(i) = pick {
+                            if let Some(i) = app {
                                 self.launch(shell::apps()[i].cmd);
                             }
                             self.full = true;
-                            return;
                         }
+                        Some(phai_surface::launcher::KeyDid::Changed) => self.full = true,
                         _ => {}
                     }
-                    let n = shell::menu_apps(&shell::menu(q, scroll, cat, w, h)).len();
-                    *sel = (*sel).min(n.saturating_sub(1));
-                    self.full = true;
                 }
                 return;
             }
@@ -5497,10 +5492,8 @@ mod desk {
                 live: *live && !*trying,
                 icon_px: settings.icon_px,
                 springs: Some(&self.springs),
-                menu: menu.as_ref().map(|(q, s)| (q.as_str(), *s)),
+                programs: menu.as_ref(),
                 ctx: ctx_view.as_ref().map(|(r, at)| (&r[..], *at)),
-                menu_scroll: self.menu_scroll,
-                menu_cat: self.menu_cat,
                 person: self.person.as_ref().map(|a| a.full_name.as_str()).unwrap_or(""),
                 thai: kb.group == 1,
                 caps: kb.caps,

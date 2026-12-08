@@ -37,6 +37,8 @@ fn main() {
     // `notice`: the card of steps that did not start
     let failed_demo = vec!["networking".to_string(), "phai-ntp".to_string()];
     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    // the program panel (programs.phf), as it opens
+    let programs = with_menu.then(|| phai_display::programs::live("ไผ่ทดสอบ"));
     let scene = Scene {
         cursor: None,
         windows: vec![
@@ -54,10 +56,8 @@ fn main() {
         live: !with_menu,
         icon_px: a.iter().find_map(|v| v.strip_prefix("icons").and_then(|n| n.parse().ok())).unwrap_or(phai_display::shell::ICON_DEFAULT),
         springs: None,
-        menu: if with_menu { Some(("", 0)) } else { None },
+        programs: programs.as_ref(),
         ctx: None,
-        menu_scroll: 0,
-        menu_cat: None,
         person: "ไผ่ทดสอบ",
         thai: true,
         caps: false,
