@@ -18,6 +18,7 @@
 pub mod clock;
 pub mod conf;
 
+use std::net::{IpAddr, SocketAddr};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// The NTP port (RFC 5905 7.2).
@@ -472,6 +473,70 @@ pub fn random_stamp() -> Stamp {
     // Not Linux (a test on Windows): the clock's bits mixed, still unpredictable enough here.
     let n = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos() as u64;
     Stamp(n.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ (std::process::id() as u64) << 17)
+}
+
+/// The reference id a server synchronized to `peer` gives (RFC 5905 7.3): an IPv4 peer's address;
+/// for an IPv6 peer the first four octets of the MD5 hash of its address.
+pub fn refid_for(peer: IpAddr) -> [u8; 4] {
+    match peer {
+        IpAddr::V4(v) => v.octets(),
+        IpAddr::V6(v) => {
+            let h = phai_crypto::md::md5(&v.octets());
+            [h[0], h[1], h[2], h[3]]
+        }
+    }
+}
+
+/// The addresses of a server's name to ask: IPv4 first, then IPv6, `n` at most, each once. IPv4
+/// comes first because an office with IPv6 on its LAN often has none to the internet, and a name
+/// that gives only IPv6 is still asked.
+pub fn pick_addresses(addrs: impl Iterator<Item = SocketAddr>, n: usize) -> Vec<SocketAddr> {
+    let all: Vec<SocketAddr> = addrs.take(64).collect();
+    let mut out: Vec<SocketAddr> = Vec::new();
+    for a in all.iter().filter(|a| a.is_ipv4()).chain(all.iter().filter(|a| a.is_ipv6())) {
+        if !out.contains(a) && out.len() < n {
+            out.push(*a);
+        }
+    }
+    out
+}
+
+/// The most clients [`Limiter`] remembers: IPv6 lets one asker use any number of addresses, so the
+/// list is bounded, not only aged.
+pub const LIMIT_CLIENTS: usize = 4096;
+
+/// Rate limiting for the server side (RFC 8633 3.4): a client asking again within 900 ms is not
+/// answered. At most [`LIMIT_CLIENTS`] are remembered; past that the ones older than 10 s are
+/// dropped, and when a flood of new addresses keeps it full, all of them (for a moment every client
+/// is answered once more, which is less harm than memory without end).
+#[derive(Debug, Default)]
+pub struct Limiter {
+    last: std::collections::HashMap<IpAddr, std::time::Instant>,
+}
+
+impl Limiter {
+    /// Whether to answer `from` at `now`.
+    pub fn allow(&mut self, from: IpAddr, now: std::time::Instant) -> bool {
+        if self.last.get(&from).is_some_and(|t| now.saturating_duration_since(*t) < Duration::from_millis(900)) {
+            return false;
+        }
+        if self.last.len() >= LIMIT_CLIENTS {
+            self.last.retain(|_, t| now.saturating_duration_since(*t) < Duration::from_secs(10));
+            if self.last.len() >= LIMIT_CLIENTS {
+                self.last.clear();
+            }
+        }
+        self.last.insert(from, now);
+        true
+    }
+
+    pub fn len(&self) -> usize {
+        self.last.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.last.is_empty()
+    }
 }
 
 #[cfg(test)]

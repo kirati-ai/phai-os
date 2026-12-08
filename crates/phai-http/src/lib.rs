@@ -515,13 +515,49 @@ pub fn get(addr: &str, path: &str) -> Result<Response, Error> {
     send(addr, "GET", path, &[], &[])
 }
 
+/// Where `addr` (`HOST:PORT`, `IPv4:PORT`, `[IPv6]:PORT` or `[IPv6%ZONE]:PORT`) is, and the Host header
+/// to send there. A zone (RFC 4007 11: an interface's name, `eth1`, or its index, `3`) says which link a
+/// link-local address is on; it becomes the address's scope id, and is never sent in the Host header
+/// (RFC 6874 4). `index_of` gives an interface's index by its name. A zone that names no interface, or
+/// is no interface name at all (`../x`, longer than 15 bytes), is refused.
+pub fn target(addr: &str, index_of: &dyn Fn(&str) -> Option<u32>) -> io::Result<(std::net::SocketAddr, String)> {
+    use std::net::{Ipv6Addr, SocketAddr, SocketAddrV6, ToSocketAddrs};
+    let bad = |why: &str| io::Error::new(io::ErrorKind::InvalidInput, format!("{addr}: {why}"));
+    if let Some((inside, port)) = addr.strip_prefix('[').and_then(|r| r.split_once("]:")) {
+        if let Some((ip, zone)) = inside.split_once('%') {
+            let ip: Ipv6Addr = ip.parse().map_err(|_| bad("not an IPv6 address"))?;
+            let port: u16 = port.parse().map_err(|_| bad("not a port"))?;
+            let scope = match zone.parse::<u32>() {
+                Ok(n) => n,
+                Err(_) if interface_name(zone) => index_of(zone).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("{addr}: no interface {zone}")))?,
+                Err(_) => return Err(bad("not an interface name")),
+            };
+            return Ok((SocketAddr::V6(SocketAddrV6::new(ip, port, 0, scope)), format!("[{ip}]:{port}")));
+        }
+    }
+    let to = addr.to_socket_addrs()?.next().ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no address"))?;
+    Ok((to, addr.to_string()))
+}
+
+/// A Linux interface name: 1 to 15 bytes of letters, digits, `.`, `-`, `_` (never `/` or `..`).
+fn interface_name(z: &str) -> bool {
+    (1..=15).contains(&z.len()) && z != "." && z != ".." && z.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-@".contains(&b))
+}
+
+/// An interface's index by its name, from /sys/class/net (Linux; elsewhere none).
+fn interface_index(name: &str) -> Option<u32> {
+    if !interface_name(name) {
+        return None;
+    }
+    std::fs::read_to_string(format!("/sys/class/net/{name}/ifindex")).ok()?.trim().parse().ok()
+}
+
 /// Sends one request with `headers` and `body` (Content-Length added) and reads the answer.
 pub fn send(addr: &str, method: &str, path: &str, headers: &[(&str, &str)], body: &[u8]) -> Result<Response, Error> {
-    use std::net::ToSocketAddrs;
-    let to = addr.to_socket_addrs()?.next().ok_or_else(|| Error::Io(io::Error::new(io::ErrorKind::NotFound, "no address")))?;
+    let (to, host) = target(addr, &interface_index)?;
     let mut s = std::net::TcpStream::connect_timeout(&to, std::time::Duration::from_secs(10))?;
     s.set_read_timeout(Some(std::time::Duration::from_secs(10)))?;
-    let mut req = format!("{method} {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n");
+    let mut req = format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n");
     for (n, v) in headers {
         req += &format!("{n}: {v}\r\n");
     }
@@ -689,5 +725,25 @@ mod tests {
         let r = send(&addr, "POST", "/phai/x", &[("Content-Type", "text/plain")], b"hello").unwrap();
         t.join().unwrap();
         assert_eq!((r.status, r.body.as_slice()), (200, &b"POST /phai/x hello"[..]));
+    }
+
+    #[test]
+    fn where_an_address_is() {
+        let idx = |n: &str| (n == "eth1").then_some(3);
+        let (to, host) = target("[fe80::5054:ff:fe0a:901%eth1]:631", &idx).unwrap();
+        assert_eq!(to.to_string(), "[fe80::5054:ff:fe0a:901%3]:631");
+        assert_eq!(host, "[fe80::5054:ff:fe0a:901]:631", "no zone in the Host header");
+        let (to, _) = target("[fe80::1%7]:80", &idx).unwrap();
+        assert_eq!(to.to_string(), "[fe80::1%7]:80", "a zone by its index");
+        assert_eq!(target("[fe80::1%eth9]:80", &idx).unwrap_err().kind(), io::ErrorKind::NotFound);
+        for bad in ["[fe80::1%../x]:80", "[fe80::1%]:80", "[fe80::1%averyveryverylongname]:80", "[nonsense%eth1]:80", "[fe80::1%eth1]:x"] {
+            assert_eq!(target(bad, &idx).unwrap_err().kind(), io::ErrorKind::InvalidInput, "{bad}");
+        }
+        let (to, host) = target("[fd00:9::1]:631", &idx).unwrap();
+        assert_eq!((to.to_string().as_str(), host.as_str()), ("[fd00:9::1]:631", "[fd00:9::1]:631"));
+        let (to, host) = target("10.9.0.1:80", &idx).unwrap();
+        assert_eq!((to.to_string().as_str(), host.as_str()), ("10.9.0.1:80", "10.9.0.1:80"));
+        assert!(!interface_name(".."));
+        assert!(interface_name("eth1") && interface_name("br-lan.10"));
     }
 }

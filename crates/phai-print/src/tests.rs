@@ -117,4 +117,23 @@ fn printer_addresses() {
     assert_eq!(split_uri("ipp://printer.local:8631/ipp/print"), Some(("printer.local:8631".into(), "/ipp/print".into())));
     assert_eq!(split_uri("ipp://p"), Some(("p:631".into(), "/ipp/print".into())));
     assert_eq!(split_uri("lpd://x"), None);
+    // IPv6 (RFC 6874): brackets, the zone written %25
+    assert_eq!(split_uri("ipp://[fd00:9::1]/ipp/print"), Some(("[fd00:9::1]:631".into(), "/ipp/print".into())));
+    assert_eq!(split_uri("ipp://[fd00:9::1]:8631/x"), Some(("[fd00:9::1]:8631".into(), "/x".into())));
+    assert_eq!(split_uri("ipp://[fe80::1%25eth1]/ipp/print"), Some(("[fe80::1%eth1]:631".into(), "/ipp/print".into())));
+    assert_eq!(split_uri("ipp://[fe80::1%eth1]:631/ipp/print"), Some(("[fe80::1%eth1]:631".into(), "/ipp/print".into())), "a bare % taken too");
+}
+
+#[test]
+fn a_found_printer_s_address() {
+    let none: Vec<String> = Vec::new();
+    assert_eq!(uri_for("10.9.0.7", 631, &none), "ipp://10.9.0.7/ipp/print");
+    assert_eq!(uri_for("fd00:9::7", 631, &none), "ipp://[fd00:9::7]/ipp/print");
+    assert_eq!(uri_for("fe80::7%eth1", 631, &none), "ipp://[fe80::7%25eth1]/ipp/print");
+    assert_eq!(uri_for("printer.local", 8631, &["rp=ipp/print/color".into()]), "ipp://printer.local:8631/ipp/print/color");
+    assert_eq!(uri_for("p", 631, &["rp=".into()]), "ipp://p/ipp/print", "an empty rp: the usual path");
+    assert_eq!(uri_for("p", 631, &["rp=a b?c".into()]), "ipp://p/ipp/print", "an rp no URI can hold: the usual path");
+    // what it gives is read back to the same place
+    let u = uri_for("fe80::7%eth1", 631, &["rp=ipp/print".into()]);
+    assert_eq!(split_uri(&u), Some(("[fe80::7%eth1]:631".into(), "/ipp/print".into())));
 }

@@ -5,7 +5,7 @@
 //!   phai-ntp once [--conf FILE] set the clock once and end (at boot, before services start)
 //!   phai-ntp status             what the running phai-ntp knows (from /run/phai-ntp.status)
 
-use phai_ntp::{answer, random_stamp, sample, select, Candidate, Filter, Packet, Reject, Stamp, System, PORT, STEP};
+use phai_ntp::{answer, pick_addresses, random_stamp, refid_for, sample, select, Candidate, Filter, Packet, Reject, Stamp, System, PORT, STEP};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
@@ -77,20 +77,33 @@ impl Peer {
 }
 
 fn resolve(name: &str, n: usize) -> Vec<SocketAddr> {
-    let mut out: Vec<SocketAddr> = Vec::new();
-    if let Ok(addrs) = (name, PORT).to_socket_addrs() {
-        for a in addrs.filter(|a| a.is_ipv4()) {
-            if !out.contains(&a) && out.len() < n {
-                out.push(a);
-            }
-        }
+    match (name, PORT).to_socket_addrs() {
+        Ok(addrs) => pick_addresses(addrs, n),
+        Err(_) => Vec::new(),
     }
-    out
+}
+
+/// The asking sockets: IPv4, and IPv6 when the machine has it (None without).
+struct Socks {
+    v4: UdpSocket,
+    v6: Option<UdpSocket>,
+}
+
+impl Socks {
+    fn new() -> Result<Socks, String> {
+        Ok(Socks { v4: UdpSocket::bind("0.0.0.0:0").map_err(|e| e.to_string())?, v6: UdpSocket::bind("[::]:0").ok() })
+    }
+
+    fn for_addr(&self, a: SocketAddr) -> Option<&UdpSocket> {
+        if a.is_ipv4() { Some(&self.v4) } else { self.v6.as_ref() }
+    }
 }
 
 fn query(hosts: &[String]) -> Result<(), String> {
-    let s = UdpSocket::bind("0.0.0.0:0").map_err(|e| e.to_string())?;
-    s.set_read_timeout(Some(Duration::from_secs(2))).map_err(|e| e.to_string())?;
+    let socks = Socks::new()?;
+    for s in std::iter::once(&socks.v4).chain(socks.v6.as_ref()) {
+        s.set_read_timeout(Some(Duration::from_secs(2))).map_err(|e| e.to_string())?;
+    }
     println!("{:<28} {:>11} {:>9} {:>3}  refid", "server", "offset ms", "delay ms", "st");
     for h in hosts {
         let addrs = resolve(h, 4);
@@ -100,6 +113,10 @@ fn query(hosts: &[String]) -> Result<(), String> {
         for a in addrs {
             let sent = random_stamp();
             let t1 = Stamp::now();
+            let Some(s) = socks.for_addr(a) else {
+                println!("{a:<28} (no IPv6 on this machine)");
+                continue;
+            };
             if s.send_to(&Packet::request(sent, MINPOLL).to_bytes(), a).is_err() {
                 println!("{a:<28} (cannot send)");
                 continue;
@@ -164,11 +181,23 @@ fn run(conf_path: Option<String>, once: bool) -> Result<(), String> {
 
     if c.serve && !once {
         let s = UdpSocket::bind(("0.0.0.0", PORT)).map_err(|e| format!("port {PORT}: {e}"))?;
-        let sys = Arc::clone(&sys);
-        std::thread::spawn(move || serve(s, sys));
+        let sys4 = Arc::clone(&sys);
+        std::thread::spawn(move || serve(s, sys4));
+        // the office over IPv6 too, on a socket of its own (IPv6 only, beside the IPv4 one); a
+        // kernel without IPv6 answers over IPv4 alone
+        match phai_discover::net::udp6(PORT) {
+            Ok(s) => {
+                let sys6 = Arc::clone(&sys);
+                std::thread::spawn(move || serve(s, sys6));
+            }
+            Err(e) => eprintln!("phai-ntp: port {PORT} on IPv6: {e}; IPv4 only"),
+        }
     }
 
-    let sock = UdpSocket::bind("0.0.0.0:0").map_err(|e| e.to_string())?;
+    let socks = Socks::new()?;
+    for s in std::iter::once(&socks.v4).chain(socks.v6.as_ref()) {
+        s.set_nonblocking(true).map_err(|e| e.to_string())?;
+    }
     let mut peers: Vec<Peer> = Vec::new();
     let mut resolved_at: Option<Instant> = None;
     let mut stepped = false;
@@ -190,10 +219,21 @@ fn run(conf_path: Option<String>, once: bool) -> Result<(), String> {
             #[cfg(unix)]
             if c.find {
                 if let Ok(found) = phai_discover::net::browse("_phai._tcp", Duration::from_secs(2)) {
-                    let mine: Vec<Ipv4Addr> = phai_discover::net::addresses().iter().map(|a| a.0).collect();
+                    let here = phai_discover::net::here();
+                    let mine = here.ips();
                     for f in found {
-                        if let Some(ip) = f.addr.filter(|ip| !mine.contains(ip)) {
-                            fresh.push((f.host.clone(), SocketAddr::new(IpAddr::V4(ip), PORT)));
+                        // IPv4 first; a machine on this link by IPv6 alone by its IPv6 address (a
+                        // link-local one through the interface it answered on)
+                        let to = match (f.addr, f.addr6) {
+                            (Some(ip), _) => Some(SocketAddr::new(IpAddr::V4(ip), PORT)),
+                            (None, Some(ip)) => {
+                                let scope = if phai_discover::here::is_link_local(&ip) { here.links6().into_iter().find(|l| l.1 == f.link).map(|l| l.0) } else { Some(0) };
+                                scope.map(|s| SocketAddr::V6(std::net::SocketAddrV6::new(ip, PORT, 0, s)))
+                            }
+                            (None, None) => None,
+                        };
+                        if let Some(to) = to.filter(|a| !mine.contains(&a.ip())) {
+                            fresh.push((f.host.clone(), to));
                         }
                     }
                 }
@@ -212,7 +252,7 @@ fn run(conf_path: Option<String>, once: bool) -> Result<(), String> {
         for p in peers.iter_mut().filter(|p| p.next <= now) {
             let sent = random_stamp();
             let t1 = Stamp::now();
-            if sock.send_to(&Packet::request(sent, p.poll).to_bytes(), p.addr).is_ok() {
+            if socks.for_addr(p.addr).is_some_and(|s| s.send_to(&Packet::request(sent, p.poll).to_bytes(), p.addr).is_ok()) {
                 p.sent = Some((sent, t1));
             }
             p.reach <<= 1;
@@ -222,10 +262,18 @@ fn run(conf_path: Option<String>, once: bool) -> Result<(), String> {
 
         // Hear the answers for up to 2 s.
         let until = Instant::now() + Duration::from_secs(2);
+        let both: Vec<&UdpSocket> = std::iter::once(&socks.v4).chain(socks.v6.as_ref()).collect();
+        let mut heard: Vec<(usize, SocketAddr, Stamp)> = Vec::new();
         while let Some(left) = until.checked_duration_since(Instant::now()) {
-            let _ = sock.set_read_timeout(Some(left.max(Duration::from_millis(1))));
-            let Ok((n, from)) = sock.recv_from(&mut buf) else { break };
-            let t4 = Stamp::now();
+            heard.clear();
+            let Ok(ready) = phai_discover::net::readable(&both, left.max(Duration::from_millis(1))) else { break };
+            for (s, _) in both.iter().zip(&ready).filter(|(_, r)| **r) {
+                if let Ok((n, from)) = s.recv_from(&mut buf) {
+                    heard.push((n, from, Stamp::now()));
+                    break; // one at a time: `buf` holds it
+                }
+            }
+            let Some(&(n, from, t4)) = heard.first() else { continue };
             let Some(p) = peers.iter_mut().find(|p| p.addr == from) else { continue };
             let Some((sent, t1)) = p.sent else { continue };
             let Ok(pkt) = Packet::parse(&buf[..n]) else { continue };
@@ -286,11 +334,7 @@ fn run(conf_path: Option<String>, once: bool) -> Result<(), String> {
                 }
                 stepped = true;
                 last_sync = Some(Instant::now());
-                let ip = match peers[peer_i].addr.ip() {
-                    IpAddr::V4(v) => v.octets(),
-                    IpAddr::V6(_) => *b"IPV6",
-                };
-                *sys.lock().unwrap() = System::from_peer(&cands[ch.peer], ip, Stamp::now());
+                *sys.lock().unwrap() = System::from_peer(&cands[ch.peer], refid_for(peers[peer_i].addr.ip()), Stamp::now());
                 // Poll less often while the clock holds, more when it wanders (A.5.5.6, in short).
                 for &k in &ch.kept {
                     let p = &mut peers[ready[k]];
@@ -348,21 +392,15 @@ fn write_status(peers: &[Peer], cands: &[Candidate], ch: Option<&phai_ntp::Choic
 /// answered (RFC 8633 3.4: rate limiting, so the server cannot be used to flood someone).
 #[cfg(target_os = "linux")]
 fn serve(s: UdpSocket, sys: std::sync::Arc<std::sync::Mutex<System>>) {
-    use std::collections::HashMap;
-    let mut last: HashMap<IpAddr, Instant> = HashMap::new();
+    let mut limit = phai_ntp::Limiter::default();
     let mut buf = [0u8; 1024];
     loop {
         let Ok((n, from)) = s.recv_from(&mut buf) else { continue };
         let received = Stamp::now();
         let Ok(req) = Packet::parse(&buf[..n]) else { continue };
-        let now = Instant::now();
-        if last.get(&from.ip()).is_some_and(|t| now.duration_since(*t) < Duration::from_millis(900)) {
+        if !limit.allow(from.ip(), Instant::now()) {
             continue;
         }
-        if last.len() > 4096 {
-            last.retain(|_, t| now.duration_since(*t) < Duration::from_secs(10));
-        }
-        last.insert(from.ip(), now);
         let sys = sys.lock().unwrap().clone();
         if let Some(a) = answer(&req, &sys, received, Stamp::now()) {
             let _ = s.send_to(&a.to_bytes(), from);

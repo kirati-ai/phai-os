@@ -15,8 +15,20 @@ use raster::Page;
 pub fn split_uri(uri: &str) -> Option<(String, String)> {
     let rest = uri.strip_prefix("ipp://").or_else(|| uri.strip_prefix("http://"))?;
     let (host, path) = rest.split_once('/').map(|(h, p)| (h, format!("/{p}"))).unwrap_or((rest, "/ipp/print".into()));
-    let host = if host.contains(':') && !host.starts_with('[') || host.contains("]:") { host.to_string() } else { format!("{host}:631") };
+    // a zone in a URI is written %25 (RFC 6874 2); phai-http takes it as a plain %
+    let host = host.replace("%25", "%");
+    let host = if host.contains(':') && !host.starts_with('[') || host.contains("]:") { host } else { format!("{host}:631") };
     Some((host, path))
+}
+
+/// The address of a printer found by DNS-SD: `host` is its IPv4 address, its IPv6 address (with
+/// `%ZONE` when link-local) or its name; `port` from its SRV record (631 left out); the resource path
+/// from its TXT `rp` (PWG 5100.14 / Bonjour Printing: `rp=ipp/print`), `/ipp/print` when it gives none.
+pub fn uri_for(host: &str, port: u16, txt: &[String]) -> String {
+    let host = if host.contains(':') { format!("[{}]", host.replacen('%', "%25", 1)) } else { host.to_string() };
+    let port = if port == 631 || port == 0 { String::new() } else { format!(":{port}") };
+    let rp = txt.iter().find_map(|t| t.strip_prefix("rp=")).map(|r| r.trim_start_matches('/')).filter(|r| !r.is_empty() && !r.contains(['?', '#', ' '])).unwrap_or("ipp/print");
+    format!("ipp://{host}{port}/{rp}")
 }
 
 /// An IPP request sent over HTTP (RFC 8010 4: POST, Content-Type application/ipp), its answer.

@@ -183,3 +183,36 @@ fn conf_reads_its_words_and_refuses_typos() {
     assert!(conf::parse("local-stratum 16").is_err());
     assert_eq!(conf::parse("local-stratum off").unwrap().local_stratum, None);
 }
+
+#[test]
+fn an_ipv6_peer_s_reference_id() {
+    // RFC 5905 7.3: an IPv4 peer as itself, an IPv6 one as MD5's first four octets (Python's hashlib as the reference)
+    assert_eq!(refid_for("10.9.0.1".parse().unwrap()), [10, 9, 0, 1]);
+    assert_eq!(refid_for("fe80::5054:ff:fe0a:901".parse().unwrap()), [0xcb, 0x81, 0xfe, 0x52]);
+    assert_eq!(refid_for("2001:db8::1".parse().unwrap()), [0x39, 0xab, 0x9b, 0x37]);
+}
+
+#[test]
+fn ipv4_first_then_ipv6() {
+    let a = |s: &str| s.parse::<SocketAddr>().unwrap();
+    let got = pick_addresses([a("[2001:db8::1]:123"), a("192.0.2.1:123"), a("[2001:db8::2]:123"), a("192.0.2.1:123"), a("192.0.2.2:123")].into_iter(), 3);
+    assert_eq!(got, vec![a("192.0.2.1:123"), a("192.0.2.2:123"), a("[2001:db8::1]:123")]);
+    assert_eq!(pick_addresses([a("[2001:db8::1]:123")].into_iter(), 4), vec![a("[2001:db8::1]:123")], "IPv6 only: still asked");
+    assert!(pick_addresses(std::iter::repeat(a("192.0.2.9:123")), 4).len() == 1, "an endless list costs 64 at most");
+}
+
+#[test]
+fn rate_limiting_is_bounded() {
+    let t0 = std::time::Instant::now();
+    let mut l = Limiter::default();
+    let ip: IpAddr = "fd00::5".parse().unwrap();
+    assert!(l.allow(ip, t0));
+    assert!(!l.allow(ip, t0 + Duration::from_millis(500)), "again within 900 ms: not answered");
+    assert!(l.allow(ip, t0 + Duration::from_millis(950)));
+    // a flood of new IPv6 addresses inside one second: never more than LIMIT_CLIENTS remembered
+    for i in 0..100_000u128 {
+        let from = IpAddr::V6(std::net::Ipv6Addr::from(0xfd00_0000_0000_0000_0000_0000_0001_0000u128 + i));
+        assert!(l.allow(from, t0 + Duration::from_millis(990)));
+        assert!(l.len() <= LIMIT_CLIENTS);
+    }
+}

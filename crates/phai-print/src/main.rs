@@ -151,8 +151,9 @@ fn find() -> Result<(), String> {
         println!("no IPP printer answered on this network");
     }
     for f in found {
-        let addr = f.addr.map(|a| a.to_string()).unwrap_or_else(|| format!("{}.local", f.host));
-        println!("{}  ipp://{addr}/ipp/print", f.instance);
+        // IPv4 first; else its IPv6 address (with the link it was heard on when link-local); else its name
+        let host = f.addr.map(|a| a.to_string()).or_else(|| f.addr6_text()).unwrap_or_else(|| f.host.trim_end_matches('.').to_string());
+        println!("{}  {}", f.instance, phai_print::uri_for(&host, f.port, &f.txt));
     }
     Ok(())
 }
