@@ -146,6 +146,7 @@ extern "system" {
 #[link(name = "user32")]
 extern "system" {
     fn OpenClipboard(owner: HWND) -> BOOL;
+    fn GetForegroundWindow() -> HWND;
     fn CloseClipboard() -> BOOL;
     fn EmptyClipboard() -> BOOL;
     fn GetClipboardData(format: u32) -> isize;
@@ -461,6 +462,114 @@ pub fn printers() -> (Vec<String>, Option<String>) {
     }
 }
 
+/// A printer as the spooler tells of it (EnumPrintersW level 2): its name, whether it can print
+/// now, what it says in Thai (พร้อม, ออฟไลน์, หยุดชั่วคราว, มีปัญหา) and how many jobs wait.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PrinterState {
+    pub name: String,
+    pub ready: bool,
+    pub words: String,
+    pub jobs: u32,
+}
+
+/// What a printer's Attributes and Status (PRINTER_INFO_2W) say: ready, and the words for it.
+pub fn printer_words(attributes: u32, status: u32, jobs: u32) -> (bool, String) {
+    // PRINTER_ATTRIBUTE_WORK_OFFLINE; PRINTER_STATUS_OFFLINE, PAUSED, and the troubles (error,
+    // paper jam, out, problem, no toner, the person needed, a door open, server unknown)
+    let (ready, words) = if attributes & 0x400 != 0 || status & 0x80 != 0 {
+        (false, "ออฟไลน์")
+    } else if status & 0x1 != 0 {
+        (false, "หยุดชั่วคราว")
+    } else if status & (0x2 | 0x8 | 0x10 | 0x40 | 0x4_0000 | 0x10_0000 | 0x40_0000 | 0x80_0000) != 0 {
+        (false, "มีปัญหา")
+    } else {
+        (true, "พร้อม")
+    };
+    if jobs > 0 {
+        (ready, format!("{words} · {jobs} งานรอ"))
+    } else {
+        (ready, words.to_string())
+    }
+}
+
+/// Every printer with its state now (level 2 asks a shared printer's server: a server that does
+/// not answer is slow, so this is asked when the print page opens, not at every frame).
+pub fn printer_states() -> Vec<PrinterState> {
+    let mut out = Vec::new();
+    let flags = 0x2 | 0x4;
+    let (mut needed, mut count) = (0u32, 0u32);
+    unsafe {
+        EnumPrintersW(flags, std::ptr::null(), 2, std::ptr::null_mut(), 0, &mut needed, &mut count);
+        if needed == 0 || needed >= 64 << 20 {
+            return out;
+        }
+        let mut buf = vec![0u64; (needed as usize).div_ceil(8)];
+        if EnumPrintersW(flags, std::ptr::null(), 2, buf.as_mut_ptr() as *mut u8, needed, &mut needed, &mut count) == 0 {
+            return out;
+        }
+        // PRINTER_INFO_2W: thirteen pointers (pPrinterName the second), then Attributes, Priority,
+        // DefaultPriority, StartTime, UntilTime, Status, cJobs, AveragePPM
+        let ptr = std::mem::size_of::<usize>();
+        let rec = 13 * ptr + 8 * 4;
+        let base = buf.as_ptr() as *const u8;
+        let at = |i: usize, k: usize| *(base.add(i * rec + 13 * ptr + 4 * k) as *const u32);
+        for i in 0..count.min(4096) as usize {
+            let name = from_wide(*(base.add(i * rec + ptr) as *const *const u16));
+            if name.is_empty() {
+                continue;
+            }
+            let (attributes, status, jobs) = (at(i, 0), at(i, 5), at(i, 6));
+            let (ready, words) = printer_words(attributes, status, jobs);
+            out.push(PrinterState { name, ready, words, jobs });
+        }
+    }
+    out
+}
+
+/// The printer's own settings window (its driver's: paper, trays, quality), started from `mode`
+/// when given (a DEVMODEW this asked before); the settings chosen, or None when cancelled or the
+/// printer cannot be opened. `owner`: the window it belongs to (0: the one in front).
+pub fn printer_properties(printer: &str, owner: isize, mode: Option<&[u8]>) -> Option<Vec<u8>> {
+    let name = wide(printer);
+    let mut handle = 0isize;
+    unsafe {
+        if OpenPrinterW(name.as_ptr(), &mut handle, std::ptr::null()) == 0 {
+            return None;
+        }
+        let owner = if owner == 0 { GetForegroundWindow() } else { owner };
+        let size = DocumentPropertiesW(0, handle, name.as_ptr(), std::ptr::null_mut(), std::ptr::null(), 0);
+        let mut out = vec![0u8; size.max(0) as usize + 64];
+        let given = mode.filter(|m| m.len() >= 96 && m.len() <= out.len());
+        // DM_IN_PROMPT | DM_OUT_BUFFER (| DM_IN_BUFFER): the driver's window, its answer written
+        let flags = 4 | 2 | if given.is_some() { 8 } else { 0 };
+        let input = given.map(|m| {
+            let mut v = m.to_vec();
+            v.resize(out.len(), 0);
+            v
+        });
+        let ok = size > 0 && DocumentPropertiesW(owner, handle, name.as_ptr(), out.as_mut_ptr(), input.as_ref().map(|v| v.as_ptr()).unwrap_or(std::ptr::null()), flags) == 1;
+        ClosePrinter(handle);
+        ok.then_some(out)
+    }
+}
+
+/// What a DEVMODEW sets: the way round (Some(true) landscape), the paper, copies, sides (1-3) and
+/// whether copies are collated, where its fields say they are set.
+pub fn mode_settings(mode: &[u8]) -> (Option<bool>, Option<i16>, Option<u32>, Option<u8>, Option<bool>) {
+    if mode.len() < 102 {
+        return (None, None, None, None, None);
+    }
+    let fields = u32::from_le_bytes([mode[72], mode[73], mode[74], mode[75]]);
+    let i16_at = |o: usize| i16::from_le_bytes([mode[o], mode[o + 1]]);
+    (
+        (fields & 0x1 != 0).then(|| i16_at(76) == 2),
+        (fields & 0x2 != 0).then(|| i16_at(78)),
+        (fields & 0x100 != 0).then(|| i16_at(86).max(1) as u32),
+        (fields & 0x1000 != 0).then(|| i16_at(94).clamp(1, 3) as u8),
+        (fields & 0x8000 != 0).then(|| i16_at(100) == 1),
+    )
+}
+
 /// A print job: to which printer, under what name, how many copies (each whole, collated), one
 /// or two sides (1 one side, 2 flipped on the long edge, 3 on the short), the paper's way (None:
 /// the printer's own) and size (a DMPAPER number), and for a printer that writes a file
@@ -481,6 +590,9 @@ pub struct PrintJob {
     /// sections differ: a landscape Letter page among portrait A4 ones), where `landscape` and
     /// `paper` leave it to the page; a page with none: the job's.
     pub each: Vec<(Option<bool>, Option<i16>)>,
+    /// The printer's own settings from its window ([`printer_properties`]), the job's start (what
+    /// the job says is set over it).
+    pub mode: Option<Vec<u8>>,
 }
 
 /// Prints `count` pages through the Windows spooler, each drawn when it is needed by `page(i)`
@@ -499,6 +611,10 @@ pub fn print_pages(job: &PrintJob, count: usize, page: &mut dyn FnMut(usize) -> 
         let size = DocumentPropertiesW(0, handle, name.as_ptr(), std::ptr::null_mut(), std::ptr::null(), 0);
         let mut mode = vec![0u8; size.max(0) as usize + 64];
         let got = size > 0 && DocumentPropertiesW(0, handle, name.as_ptr(), mode.as_mut_ptr(), std::ptr::null(), 2) >= 0;
+        // the settings from the printer's own window, when they are of this driver's size
+        if let Some(own) = job.mode.as_ref().filter(|m| got && m.len() >= 96 && m.len() <= mode.len()) {
+            mode[..own.len()].copy_from_slice(own);
+        }
         if got && mode.len() >= 96 {
             // dmFields at 72; dmOrientation 76, dmPaperSize 78, dmCopies 86, dmDuplex 94
             set_mode(&mut mode, job.landscape, job.paper);
@@ -1524,5 +1640,31 @@ mod tests {
         assert_eq!(char_of(0xDE00, &mut high), Some('😀'));
         assert_eq!((lo(0x0050_0020), hi(0x0050_0020)), (0x20, 0x50));
         assert_eq!(hi(0xFF88_0000u32 as i32 as isize), -120, "a wheel notch toward the person");
+    }
+
+    /// A printer's state in Thai, from what the spooler says; a DEVMODE's settings read back, only
+    /// those its fields set; and the printers listed with a state (Microsoft Print to PDF is on
+    /// every Windows; nothing is printed).
+    #[test]
+    fn printers_their_state_and_their_settings() {
+        assert_eq!(printer_words(0, 0, 0), (true, "พร้อม".to_string()));
+        assert_eq!(printer_words(0x400, 0, 0), (false, "ออฟไลน์".to_string()), "worked offline");
+        assert_eq!(printer_words(0, 0x80, 2), (false, "ออฟไลน์ · 2 งานรอ".to_string()));
+        assert_eq!(printer_words(0, 0x1, 0).1, "หยุดชั่วคราว");
+        assert_eq!(printer_words(0, 0x10, 0).1, "มีปัญหา", "out of paper");
+        let mut m = vec![0u8; 220];
+        assert_eq!(mode_settings(&m), (None, None, None, None, None));
+        assert_eq!(mode_settings(&m[..50]), (None, None, None, None, None), "too short: nothing read");
+        set_mode(&mut m, Some(true), Some(9));
+        m[86..88].copy_from_slice(&3i16.to_le_bytes());
+        m[94..96].copy_from_slice(&2i16.to_le_bytes());
+        m[100..102].copy_from_slice(&0i16.to_le_bytes());
+        let f = u32::from_le_bytes([m[72], m[73], m[74], m[75]]) | 0x100 | 0x1000 | 0x8000;
+        m[72..76].copy_from_slice(&f.to_le_bytes());
+        assert_eq!(mode_settings(&m), (Some(true), Some(9), Some(3), Some(2), Some(false)));
+        let states = printer_states();
+        let (names, _) = printers();
+        assert_eq!(states.len(), names.len());
+        assert!(states.iter().all(|s| !s.words.is_empty()));
     }
 }
