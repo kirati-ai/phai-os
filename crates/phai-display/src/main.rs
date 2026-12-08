@@ -20,6 +20,7 @@ fn main() {
 mod desk {
     use phai_display::account::{self, Account};
     use phai_display::canvas::{Canvas, Rect};
+    use phai_display::snap;
     use phai_display::switcher;
     use phai_display::shell::{self, Ctl, Look, Part, Scene, Set, Settings, Setup, Sudo, SudoCtl, WinView, BOTTOM, menubar_h, SETTINGS_H, SETTINGS_W, SETUP_H, SETUP_W, SHOWCASE_H, SHOWCASE_W, SUDO_H, SUDO_W, title_h};
     use phai_input::evdev::{self, Device, Kind, ABS_X, ABS_Y, EV_ABS, EV_KEY, EV_REL, EV_SYN, REL_WHEEL, REL_X, REL_Y};
@@ -3787,6 +3788,11 @@ mod desk {
             phai_display::dock::place(&self.dock(), self.w(), self.h(), tile)
         }
 
+        /// The content of the window whose Snap menu is open.
+        fn snap_menu_win(&self) -> Option<Rect> {
+            self.snap_menu.and_then(|k| self.index(k)).and_then(|i| self.content(&self.wins[i])).map(|(r, _)| r)
+        }
+
         /// The desktop form's state with the right-click menu open (desktop.phf), if it is.
         fn ctx_live(&self) -> Option<phai_surface::Live> {
             let c = self.ctx.as_ref()?;
@@ -3816,6 +3822,9 @@ mod desk {
             } else if let Some(l) = self.ctx_live() {
                 // the right-click menu (desktop.phf) is over everything: only its rows light
                 phai_display::desktop::hover_keys(&l, self.w(), self.h(), self.ptr.0 as i32, self.ptr.1 as i32)
+            } else if let Some(r) = self.snap_menu_win().filter(|r| snap::area(*r, self.w()).contains(self.ptr.0 as i32, self.ptr.1 as i32)) {
+                // Snap's menu (snap.phf): its tile under the pointer lights
+                snap::hover_keys(r, self.w(), self.ptr.0 as i32, self.ptr.1 as i32)
             } else if let Some(l) = &self.menu {
                 let r = shell::to_surface(phai_display::programs::area(l, self.w(), self.h()));
                 phai_display::programs_ui::FORM.hover_keys(r, l, self.ptr.0 as i32, self.ptr.1 as i32)
@@ -3878,6 +3887,9 @@ mod desk {
                 }
                 if let Some(r) = self.ctx_live().and_then(|l| phai_display::desktop::paper(&l, w, h)) {
                     d = d.union(&r.grow(4));
+                }
+                if let Some(r) = self.snap_menu_win() {
+                    d = d.union(&snap::area(r, w).grow(4));
                 }
                 for i in self.shown() {
                     if let Some((r, _)) = self.content(&self.wins[i]) {
@@ -4477,7 +4489,7 @@ mod desk {
                     self.light_since = None;
                     // the menu stays while the pointer is on it
                     if let Some(k) = self.snap_menu {
-                        let keep = self.index(k).and_then(|i| self.content(&self.wins[i])).is_some_and(|(r, _)| shell::snap_menu(r, self.w()).0.grow(12).contains(x, y));
+                        let keep = self.index(k).and_then(|i| self.content(&self.wins[i])).is_some_and(|(r, _)| snap::area(r, self.w()).grow(12).contains(x, y));
                         if !keep {
                             self.snap_menu = None;
                             self.full = true;
@@ -4862,13 +4874,14 @@ mod desk {
                 if let Some(k) = self.snap_menu.take() {
                     if let Some(i) = self.index(k) {
                         if let Some((r, _)) = self.content(&self.wins[i]) {
-                            let (panel, zones) = shell::snap_menu(r, sw);
-                            if let Some(&(l, z, _)) = zones.iter().find(|(_, _, zr)| zr.contains(x, y)) {
-                                self.snap_to(i, shell::LAYOUTS[l][z]);
+                            // snap.phf: a tile puts the window in its zone
+                            let on = snap::hit(r, sw, x, y);
+                            if let Some(Some(z)) = on {
+                                self.snap_to(i, z);
                                 return;
                             }
                             self.full = true;
-                            if panel.contains(x, y) {
+                            if on.is_some() {
                                 return;
                             }
                         }
@@ -5499,7 +5512,7 @@ mod desk {
             let recent_refs: Vec<&str> = recent_names.iter().map(String::as_str).collect();
             let phai_person = self.person.as_ref().map(|a| a.full_name.clone()).unwrap_or_default();
             let snap_target = self.snap_hint;
-            let snap_menu_win = self.snap_menu.and_then(|k| self.index(k)).and_then(|i| self.content(&self.wins[i])).map(|(r, _)| r);
+            let snap_menu_win = self.snap_menu_win();
             let switch_view: Option<(Vec<switcher::Card>, usize)> = self.switcher.as_ref().map(|(cards, chosen)| (cards.iter().map(|(p, t, i, _)| switcher::Card { picture: p.as_ref(), title: t.as_str(), icon: i }).collect(), *chosen));
             let Desk { canvas, look, painters, clients, wins, focus, menu, toast, kb, about, setup, settings, live, trying, sudo, server, ghosts, cp, .. } = self;
             let mut views = Vec::new();
