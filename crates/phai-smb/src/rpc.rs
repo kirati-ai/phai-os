@@ -196,14 +196,15 @@ impl Pipe {
                     return self.send(fault_pdu(call, ctx, fault::UNK_IF));
                 }
                 let answer = match opnum {
-                    15 => share_enum(&stub, host),
+                    15 => share_enum(&stub, host, false),
+                    36 => share_enum(&stub, host, true),
                     16 => share_get_info(&stub, host),
                     21 => server_get_info(&stub, host),
                     _ => None,
                 };
                 match answer {
                     Some(a) => self.respond(call, ctx, &a),
-                    None if matches!(opnum, 15 | 16 | 21) => self.send(fault_pdu(call, ctx, fault::PROTO_ERROR)),
+                    None if matches!(opnum, 15 | 16 | 21 | 36) => self.send(fault_pdu(call, ctx, fault::PROTO_ERROR)),
                     None => self.send(fault_pdu(call, ctx, fault::OP_RNG_ERROR)),
                 }
             }
@@ -401,8 +402,10 @@ fn listed(host: &Host) -> Vec<ShareEntry> {
 }
 
 /// NetrShareEnum ([MS-SRVS] 3.1.4.8): levels 0 and 1; 2 and 502 (paths and rights) only for
-/// administrators, so never here; others are not levels.
-fn share_enum(stub: &[u8], host: &Host) -> Option<Vec<u8>> {
+/// administrators, so never here; others are not levels. `sticky`: NetrShareEnumSticky (opnum
+/// 36, 3.1.4.9, the same parameters; Samba's `rpcclient netshareenum` asks it): the shares that
+/// stay, so not IPC$.
+fn share_enum(stub: &[u8], host: &Host, sticky: bool) -> Option<Vec<u8>> {
     let mut r = Reader { b: stub, at: 0 };
     r.unique_string()?; // ServerName
     let level = r.u32()?;
@@ -420,7 +423,10 @@ fn share_enum(stub: &[u8], host: &Host) -> Option<Vec<u8>> {
         _ => Some(r.u32()?),
     };
     let mut w = Writer::new();
-    let shares = listed(host);
+    let mut shares = listed(host);
+    if sticky {
+        shares.retain(|s| s.kind & 0x8000_0000 == 0);
+    }
     let from = resume.unwrap_or(0) as usize;
     let status = match level {
         0 | 1 if tag == level => 0,

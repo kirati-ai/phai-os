@@ -238,6 +238,11 @@ fn levels_with_paths_and_unknown_calls_are_refused() {
         let u = |at: usize| u32::from_le_bytes(s[at..at + 4].try_into().unwrap());
         assert_eq!((u(0), u(8), u(12), u(16), u(20), s.len()), (level, 0, 0, 0, want, 24), "level {level}");
     }
+    // NetrShareEnumSticky (36): the same list without IPC$
+    p.write(&request(6, 0, 36, &enum_stub(1, None), 3), &host(2)).unwrap();
+    let (list, tail) = read_level1(&answer(&mut p).0);
+    assert_eq!(list.iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["Docs", "share1"]);
+    assert_eq!(tail, vec![2, 0, 0]);
     // an opnum srvsvc does not answer: a fault, op range error
     p.write(&request(4, 0, 9, &[0; 8], 3), &host(1)).unwrap();
     let f = p.read(usize::MAX).unwrap().0;
