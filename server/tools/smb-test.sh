@@ -1,32 +1,34 @@
 #!/bin/sh
 # phai-smb with a real client: Linux's own SMB client (the kernel's cifs, written apart from
 # Phai's code) mounts Phai Server's shares and uses them as a person would; every right is
-# checked both ways. Runs on a VM reached by SSH as root (the Desktop test CD in QEMU, made a
-# Server: VARIANT_ID=server, as server/HANDOFF.md says), with phaid, phai and phai-smb built:
+# checked both ways. The Server is a VM reached by SSH as root (the Desktop test CD in QEMU, made
+# a Server: VARIANT_ID=server, as server/HANDOFF.md says); the client is the same VM over
+# 127.0.0.1, or a second VM on the office network (QEMU's socket network) with the Server at
+# $SRV (10.9.0.1 by default). Build first:
 #
 #   cargo build --offline --release --target x86_64-unknown-linux-musl -p phaid -p phai -p phai-smb
-#   sh server/tools/smb-test.sh [SSH-PORT]      (2227 by default)
+#   sh server/tools/smb-test.sh [SERVER-SSH-PORT [CLIENT-SSH-PORT]]     (2227; no client: one VM)
 #
-# The people's password is made on the VM from /dev/urandom and never leaves it. Ends with 1
-# when anything failed.
+# The people's password is made on the Server from /dev/urandom and goes to the client VM over
+# SSH, never shown. In two-VM mode the client makes a key of its own for this test, to look at
+# the Server's disk. Ends with 1 when anything failed.
 set -eu
-port=${1:-2227}
+sport=${1:-2227}
+cport=${2:-}
 here=$(cd "$(dirname "$0")/../.." && pwd)
 R="$here/target/x86_64-unknown-linux-musl/release"
 key="$HOME/.ssh/alpine-phai_ed25519"
 o="-i $key -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR"
-scp -q $o -P "$port" "$R/phaid" "$R/phai" "$R/phai-smb" root@127.0.0.1:/root/
 # shellcheck disable=SC2086
-ssh $o -p "$port" root@127.0.0.1 sh -s << 'VM'
-set -u
-fails=0
-ok() { echo "PASS $*"; }
-bad() { echo "FAIL $*"; fails=$((fails + 1)); }
-# yes/no WHAT COMMAND...: the command must work / must be refused
-yes() { w=$1; shift; if "$@" > /tmp/smb-out 2>&1; then ok "$w"; else bad "$w: $(tail -1 /tmp/smb-out)"; fi; }
-no() { w=$1; shift; if "$@" > /tmp/smb-out 2>&1; then bad "$w: allowed"; else ok "$w (refused: $(tail -1 /tmp/smb-out | sed 's/.*: //'))"; fi; }
+S() { ssh $o -p "$sport" root@127.0.0.1 "$@"; }
+# shellcheck disable=SC2086
+C() { ssh $o -p "${cport:-$sport}" root@127.0.0.1 "$@"; }
+# shellcheck disable=SC2086
+scp -q $o -P "$sport" "$R/phaid" "$R/phai" "$R/phai-smb" root@127.0.0.1:/root/
 
-# the Server: phaid with the directory, two people, three shares
+# the Server: phaid with the directory, two people, three shares, phai-smb
+S sh -s << 'SERVER'
+set -u
 for f in phaid phai phai-smb; do chmod 755 /root/$f; mv /root/$f /usr/local/bin/$f; done
 grep -q VARIANT_ID=server /etc/phai-release || echo VARIANT_ID=server >> /etc/phai-release
 kill $(pidof phaid) $(pidof phai-smb) 2> /dev/null; sleep 1
@@ -41,31 +43,60 @@ phai dir grant share=sales who=somchai level=read > /dev/null
 phai dir grant share=boss who=mana level=read-write > /dev/null
 umask 022
 D=/srv/share/docs
-rm -rf "${D:?}"/* /srv/share/sales/*
+rm -rf "${D:?}"/* /srv/share/sales/* /srv/share/boss/*
 printf 'สวัสดี\n' > "$D/สรุปงาน.txt"; printf 'c\n' > "$D/Readme.txt"; mkdir -p "$D/ปี 2569"; printf 'x\n' > "$D/ปี 2569/รายงาน.txt"
 mkdir "$D/ลับ"; printf 's\n' > "$D/ลับ/a.txt"; chmod 700 "$D/ลับ"
 mkdir "$D/ดูได้"; printf 'k\n' > "$D/ดูได้/เก็บ.txt"; chgrp office "$D/ดูได้" "$D/ดูได้/เก็บ.txt"; chmod 750 "$D/ดูได้"; chmod 660 "$D/ดูได้/เก็บ.txt"
 printf 'r\n' > "$D/อ่านอย่างเดียว.txt"; chmod 640 "$D/อ่านอย่างเดียว.txt"
+printf 'งบประมาณ\n' > "$D/งบ.txt"; chown somchai "$D/งบ.txt"
 mkdir "$D/มาก"; i=0; while [ $i -lt 3000 ]; do : > "$D/มาก/ไฟล์ $i.txt"; i=$((i + 1)); done; chown -R somchai "$D/มาก"
 printf 'p\n' > /srv/share/sales/ราคา.txt
 for p in somchai mana; do printf '%s:%s\n' $p "$(phai-smb --hash < /root/smb-pw)"; done > /etc/phai/smb-users
 chmod 600 /etc/phai/smb-users
 setsid /usr/local/bin/phai-smb > /var/log/phai-smb.log 2>&1 < /dev/null &
 sleep 1
+SERVER
+
+if [ -n "$cport" ]; then
+	# the client VM: the password, and a key of its own to look at the Server's disk
+	S cat /root/smb-pw | C 'umask 077; cat > /root/smb-pw'
+	C 'umask 077; [ -f /root/.ssh/smbtest ] || ssh-keygen -q -t ed25519 -N "" -f /root/.ssh/smbtest; cat /root/.ssh/smbtest.pub' | S 'umask 077; k=$(cat); grep -qF "$k" /root/.ssh/authorized_keys || echo "$k" >> /root/.ssh/authorized_keys'
+	srv=${SRV:-10.9.0.1}
+	there="ssh -n -i /root/.ssh/smbtest -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR root@$srv"
+else
+	srv=127.0.0.1
+	there="sh -c"
+fi
+
+# the client: every check; `on` runs a command on the Server's own disk
+C "SRV=$srv THERE='$there' sh -s" << 'CLIENT'
+set -u
+fails=0
+ok() { echo "PASS $*"; }
+bad() { echo "FAIL $*"; fails=$((fails + 1)); }
+# yes/no WHAT COMMAND...: the command must work / must be refused
+yes() { w=$1; shift; if "$@" > /tmp/smb-out 2>&1; then ok "$w"; else bad "$w: $(tail -1 /tmp/smb-out)"; fi; }
+no() { w=$1; shift; if "$@" > /tmp/smb-out 2>&1; then bad "$w: allowed"; else ok "$w (refused: $(tail -1 /tmp/smb-out | sed 's/.*: //'))"; fi; }
+# `on CMD`: a command on the Server's own disk (a file, so `sh -c` sees it too; /tmp may not run programs)
+printf '#!/bin/sh
+exec %s "$*"
+' "$THERE" > /root/on; chmod 755 /root/on; PATH=/root:$PATH; export PATH
 modprobe cifs
-mnt() { mkdir -p "$3"; mount -t cifs "//127.0.0.1/$2" "$3" -o "username=$1,password=$(cat /root/smb-pw),vers=${4:-3.1.1},noperm,actimeo=0"; }
+mnt() { mkdir -p "$3"; mount -t cifs "//$SRV/$2" "$3" -o "username=$1,password=$(cat /root/smb-pw),vers=${4:-3.1.1},noperm,actimeo=0${5:-}"; }
 off() { umount "$@" 2> /dev/null; true; }
+off /mnt/docs /mnt/docs2 /mnt/sales /mnt/boss
+echo "client: $(hostname), the Server at $SRV"
 
 for v in 3.1.1 3.0 2.1; do
 	yes "somchai mounts docs on SMB $v" mnt somchai docs /mnt/docs $v
 	off /mnt/docs
 done
-no "a wrong password" mount -t cifs //127.0.0.1/docs /mnt/x -o username=somchai,password=wrong,noperm
-no "somebody unknown" mount -t cifs //127.0.0.1/docs /mnt/x -o username=nobody,password=wrong,noperm
+no "a wrong password" mount -t cifs "//$SRV/docs" /mnt/x -o username=somchai,password=wrong,noperm
+no "somebody unknown" mount -t cifs "//$SRV/docs" /mnt/x -o username=nobody,password=wrong,noperm
 no "somchai mounts boss (no right)" mnt somchai boss /mnt/boss
 no "mana mounts docs (no right)" mnt mana docs /mnt/docs2
 yes "mana mounts boss" mnt mana boss /mnt/boss
-yes "mana writes in boss" sh -c 'echo m > /mnt/boss/ของมานะ.txt && [ "$(stat -c %U /srv/share/boss/ของมานะ.txt)" = mana ]'
+yes "mana writes in boss" sh -c 'echo m > /mnt/boss/ของมานะ.txt && [ "$(on stat -c %U /srv/share/boss/ของมานะ.txt)" = mana ]'
 off /mnt/boss
 
 mnt somchai docs /mnt/docs; mnt somchai sales /mnt/sales
@@ -74,15 +105,16 @@ yes "a Thai name read" sh -c '[ "$(cat สรุปงาน.txt)" = สวั�
 yes "a file in a Thai folder" sh -c '[ "$(cat "ปี 2569/รายงาน.txt")" = x ]'
 yes "a name in other letter case found" sh -c '[ "$(cat /mnt/docs/README.TXT)" = c ]'
 head -c 25165824 /dev/urandom > /root/big
-yes "24 MB written, the same bytes there" sh -c 'cp /root/big big.bin && [ "$(sha256sum < /root/big)" = "$(sha256sum < /srv/share/docs/big.bin)" ]'
-yes "24 MB read back the same" sh -c '[ "$(sha256sum < big.bin)" = "$(sha256sum < /root/big)" ]'
-yes "a new file is the person's" sh -c '[ "$(stat -c %U /srv/share/docs/big.bin)" = somchai ]'
-yes "cut to 100 bytes" sh -c 'truncate -s 100 big.bin && [ "$(stat -c %s /srv/share/docs/big.bin)" = 100 ]'
-yes "made a folder, moved a file in, renamed" sh -c 'mkdir งาน && echo n > ใหม่.txt && mv ใหม่.txt งาน/ย้าย.txt && [ -f /srv/share/docs/งาน/ย้าย.txt ]'
+sum=$(sha256sum < /root/big)
+yes "24 MB written, the same bytes there" sh -c "cp /root/big big.bin && [ \"\$(on 'sha256sum < /srv/share/docs/big.bin')\" = '$sum' ]"
+yes "24 MB read back the same" sh -c "[ \"\$(sha256sum < big.bin)\" = '$sum' ]"
+yes "a new file is the person's" sh -c '[ "$(on stat -c %U /srv/share/docs/big.bin)" = somchai ]'
+yes "cut to 100 bytes" sh -c 'truncate -s 100 big.bin && [ "$(on stat -c %s /srv/share/docs/big.bin)" = 100 ]'
+yes "made a folder, moved a file in, renamed" sh -c 'mkdir งาน && echo n > ใหม่.txt && mv ใหม่.txt งาน/ย้าย.txt && on test -f /srv/share/docs/งาน/ย้าย.txt'
 no "a folder that is not empty removed" rmdir งาน
-yes "a file and its folder removed" sh -c 'rm งาน/ย้าย.txt big.bin && rmdir งาน && [ ! -e /srv/share/docs/งาน ]'
+yes "a file and its folder removed" sh -c 'rm งาน/ย้าย.txt big.bin && rmdir งาน && ! on test -e /srv/share/docs/งาน'
 yes "3000 files listed" sh -c '[ "$(ls มาก | wc -l)" = 3000 ]'
-yes "a time set on another's file the person may write" sh -c 'touch -d "2020-01-02 03:04:05" สรุปงาน.txt && [ "$(stat -c %Y /srv/share/docs/สรุปงาน.txt)" = "$(date -d "2020-01-02 03:04:05" +%s)" ]'
+yes "a time set on another's file the person may write" sh -c 'touch -d "2020-01-02 03:04:05" สรุปงาน.txt && [ "$(on stat -c %Y /srv/share/docs/สรุปงาน.txt)" = "$(date -d "2020-01-02 03:04:05" +%s)" ]'
 yes "a time set on a folder the person may write" sh -c 'touch -d "2021-03-04 05:06:07" "ปี 2569"'
 no "a time on a file the person may not write" touch -d "2020-01-02 03:04:05" อ่านอย่างเดียว.txt
 no "writing a file the person may only read" sh -c 'echo x >> อ่านอย่างเดียว.txt'
@@ -91,7 +123,7 @@ no "writing a file the person may only read" sh -c 'echo x >> อ่านอย
 no "a folder closed to the person: none of its names seen" sh -c 'ls -a ลับ | grep -q a.txt'
 no "reading a file in it" cat ลับ/a.txt
 no "removing it" rm -r ลับ
-yes "it is still there" test -f /srv/share/docs/ลับ/a.txt
+yes "it is still there" on test -f /srv/share/docs/ลับ/a.txt
 yes "a folder the person may read: listed" sh -c '[ "$(ls ดูได้)" = เก็บ.txt ]'
 yes "a file there written (the file allows it)" sh -c 'echo w >> ดูได้/เก็บ.txt'
 no "but not removed (the folder does not)" rm ดูได้/เก็บ.txt
@@ -102,12 +134,30 @@ no "the read share: a new file" sh -c 'echo z > /mnt/sales/new.txt'
 no "the read share: removing" rm /mnt/sales/ราคา.txt
 no "the read share: a folder" mkdir /mnt/sales/d
 no "the read share: a time" touch /mnt/sales/ราคา.txt
-yes "free space told" sh -c 'df /mnt/docs | grep -q //127.0.0.1/docs'
+yes "free space told" sh -c "df /mnt/docs | grep -q //$SRV/docs"
+
+# locks: a second connection of its own (nosharesock), read without the client's cache
+mnt somchai docs /mnt/docs2 3.1.1 ,nosharesock,cache=none
+flock -x /mnt/docs/งบ.txt -c 'touch /tmp/held; sleep 6' &
+t=0; while [ ! -f /tmp/held ] && [ $t -lt 50 ]; do sleep 0.1; t=$((t + 1)); done
+no "a file locked by one connection: the other may not lock it" flock -n -x /mnt/docs2/งบ.txt true
+no "nor read it" cat /mnt/docs2/งบ.txt
+no "nor write it" sh -c 'echo x >> /mnt/docs2/งบ.txt'
+wait
+rm -f /tmp/held
+yes "let go: the other locks it" flock -n -x /mnt/docs2/งบ.txt true
+yes "and reads it" sh -c '[ "$(cat /mnt/docs2/งบ.txt)" = งบประมาณ ]'
+flock -s /mnt/docs/งบ.txt -c 'touch /tmp/held; sleep 4' &
+t=0; while [ ! -f /tmp/held ] && [ $t -lt 50 ]; do sleep 0.1; t=$((t + 1)); done
+yes "a shared lock: another shared one with it" flock -n -s /mnt/docs2/งบ.txt true
+no "but not an exclusive one" flock -n -x /mnt/docs2/งบ.txt true
+wait
+rm -f /tmp/held
 cd /
-off /mnt/docs /mnt/sales
-yes "phai-smb still running" pidof phai-smb
-echo "phai-smb's log:"; tail -4 /var/log/phai-smb.log
+off /mnt/docs /mnt/docs2 /mnt/sales
+yes "phai-smb still running" on pidof phai-smb
+echo "phai-smb's log:"; on tail -3 /var/log/phai-smb.log
 rm -f /root/big /tmp/smb-out
 echo "$fails failed"
 [ $fails = 0 ]
-VM
+CLIENT

@@ -15,6 +15,10 @@ const INVALID_INFO_CLASS: u32 = 0xc000_0003;
 const NO_SUCH_FILE: u32 = 0xc000_000f;
 const UNEXPECTED_IO_ERROR: u32 = 0xc000_00e9;
 const FS_DRIVER_REQUIRED: u32 = 0xc000_019c;
+const FILE_LOCK_CONFLICT: u32 = 0xc000_0054;
+const LOCK_NOT_GRANTED: u32 = 0xc000_0055;
+const RANGE_NOT_LOCKED: u32 = 0xc000_007e;
+const INVALID_LOCK_RANGE: u32 = 0xc000_01a1;
 
 /// Trees one connection may hold, and open files: a client with thousands is broken or hostile.
 const MAX_TREES: usize = 64;
@@ -48,6 +52,8 @@ pub(super) struct Open {
     delete: bool,
     /// A folder's listing: the names that match, and how many were given.
     scan: Option<(Vec<String>, usize)>,
+    /// A file's place in the byte-range locks (None: a folder); let go with the open.
+    held: Option<crate::lock::Held>,
 }
 
 /// An io error as NTSTATUS.
@@ -339,8 +345,7 @@ impl Connection {
             cmd::QUERY_DIRECTORY => self.query_directory(fid, b, msg),
             cmd::QUERY_INFO => self.query_info(fid, tree.0, b),
             cmd::SET_INFO => self.set_info(fid, tree, b, msg),
-            // byte-range locks are granted and not kept yet (docs/smb.md ส3: LOCK)
-            cmd::LOCK => (status::SUCCESS, vec![4, 0, 0, 0], None),
+            cmd::LOCK => self.lock(fid, b, msg),
             // a folder's changes are not watched yet: clients look again by themselves
             _ => no(status::NOT_SUPPORTED),
         })
@@ -480,7 +485,8 @@ impl Connection {
         }
         self.next_file = fid.wrapping_add(1);
         let shown = share::parts(&name).map(|p| p.join("\\")).unwrap_or_default();
-        self.opens.insert(fid, Open { tree: tid, session: sid, path, name: shown, dir, file, access, delete, scan: None });
+        let held = (!dir).then(|| crate::lock::Held { locks: self.cfg.locks.clone(), key: crate::lock::key_of(&meta, &path), owner: crate::lock::owner() });
+        self.opens.insert(fid, Open { tree: tid, session: sid, path, name: shown, dir, file, access, delete, scan: None, held });
         let mut r = 89u16.to_le_bytes().to_vec();
         r.push(0); // no oplock
         r.push(0);
@@ -519,6 +525,9 @@ impl Connection {
         let (len, off, min) = (u32_at(b, 4).unwrap_or(0).min(crate::wire::MAX_IO), u64_at(b, 8).unwrap_or(0), u32_at(b, 32).unwrap_or(0));
         let o = &self.opens[&fid];
         let Some(f) = &o.file else { return no(status::INVALID_DEVICE_REQUEST) };
+        if !o.held.as_ref().is_none_or(|h| h.locks.may(h.key, h.owner, off, len as u64, false)) {
+            return no(FILE_LOCK_CONFLICT);
+        }
         let mut buf = vec![0u8; len as usize];
         let mut n = 0;
         while n < buf.len() {
@@ -542,6 +551,43 @@ impl Connection {
         (status::SUCCESS, r, None)
     }
 
+    /// LOCK (2.2.26, 3.3.5.14): ranges taken or let go, all of one kind in one request. A lock
+    /// that would have to wait (no FAIL_IMMEDIATELY) is refused at once as well: the client tries
+    /// again (Windows' and Linux's both do), and nothing waits in the server without end.
+    fn lock(&mut self, fid: u64, b: &[u8], msg: &[u8]) -> Answer {
+        let count = u16_at(b, 2).unwrap_or(0) as usize;
+        let Some(h) = self.opens.get(&fid).and_then(|o| o.held.as_ref()) else { return no(status::INVALID_PARAMETER) };
+        // the elements, 24 bytes each, from byte 24 of the body (2.2.26.1)
+        let Some(els) = msg.get(HEADER + 24..HEADER + 24 + count * 24).filter(|_| (1..=64).contains(&count)) else { return no(status::INVALID_PARAMETER) };
+        let el = |i: usize| (u64_at(els, i * 24).unwrap_or(0), u64_at(els, i * 24 + 8).unwrap_or(0), u32_at(els, i * 24 + 16).unwrap_or(0));
+        let unlocking = el(0).2 & 0x4 != 0;
+        let refused = |e| no(match e {
+            crate::lock::Refused::Conflict | crate::lock::Refused::TooMany => LOCK_NOT_GRANTED,
+            crate::lock::Refused::NotLocked => RANGE_NOT_LOCKED,
+            crate::lock::Refused::BadRange => INVALID_LOCK_RANGE,
+        });
+        let ok = (status::SUCCESS, vec![4, 0, 0, 0], None);
+        if unlocking {
+            // only UNLOCK in it (3.3.5.14.1)
+            if (0..count).any(|i| el(i).2 != 0x4) {
+                return no(status::INVALID_PARAMETER);
+            }
+            let ranges: Vec<(u64, u64)> = (0..count).map(|i| (el(i).0, el(i).1)).collect();
+            return h.locks.unlock(h.key, h.owner, &ranges).map_or_else(refused, |_| ok);
+        }
+        // shared or exclusive, never both, never UNLOCK; FAIL_IMMEDIATELY may be with either
+        let mut ranges = Vec::with_capacity(count);
+        for i in 0..count {
+            let (off, len, f) = el(i);
+            match f & !0x10 {
+                0x1 => ranges.push((off, len, false)),
+                0x2 => ranges.push((off, len, true)),
+                _ => return no(status::INVALID_PARAMETER),
+            }
+        }
+        h.locks.lock(h.key, h.owner, &ranges).map_or_else(refused, |_| ok)
+    }
+
     /// WRITE (2.2.21).
     fn write(&mut self, fid: u64, tree_write: bool, b: &[u8], msg: &[u8]) -> Answer {
         let (doff, len, off) = (u16_at(b, 2).unwrap_or(0) as usize, u32_at(b, 4).unwrap_or(0) as usize, u64_at(b, 8).unwrap_or(0));
@@ -550,6 +596,9 @@ impl Connection {
         let Some(f) = &o.file else { return no(status::INVALID_DEVICE_REQUEST) };
         if !tree_write || o.access & (0x2 | 0x4 | 0x1000_0000 | 0x4000_0000) == 0 {
             return no(status::ACCESS_DENIED);
+        }
+        if !o.held.as_ref().is_none_or(|h| h.locks.may(h.key, h.owner, off, len as u64, true)) {
+            return no(FILE_LOCK_CONFLICT);
         }
         if let Err(e) = write_at(f, data, off) {
             return no(ntstatus(&e));

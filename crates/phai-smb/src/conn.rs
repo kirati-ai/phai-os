@@ -24,6 +24,8 @@ pub struct Config {
     pub access: Box<dyn Fn(&str, &str) -> crate::share::Access + Send + Sync>,
     /// A person's Linux ids (uid, gid, groups), to work as them; None: no account here.
     pub ids: Box<dyn Fn(&str) -> Option<(u32, u32, Vec<u32>)> + Send + Sync>,
+    /// The byte-range locks of every connection.
+    pub locks: Arc<crate::lock::Locks>,
 }
 
 #[path = "conn_files.rs"]

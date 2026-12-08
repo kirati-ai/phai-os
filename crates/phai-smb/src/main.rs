@@ -187,7 +187,7 @@ fn run(args: &[String]) -> Result<(), String> {
         Some((uid, gid, groups))
     });
     eprintln!("phai-smb: {} shares from {}", shares.len(), arg(args, "--directory").unwrap_or_else(|| "/var/lib/phai/directory.json".into()));
-    let cfg = Arc::new(Config { name: name.clone(), guid: guid(), users, shares, access, ids });
+    let cfg = Arc::new(Config { name: name.clone(), guid: guid(), users, shares, access, ids, locks: Default::default() });
     let listener = match arg(args, "--listen") {
         Some(a) => std::net::TcpListener::bind((a.as_str(), port)),
         None => std::net::TcpListener::bind(("::", port)).or_else(|_| std::net::TcpListener::bind(("0.0.0.0", port))),

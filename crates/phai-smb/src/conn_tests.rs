@@ -21,7 +21,7 @@ fn rng(b: &mut [u8]) {
 fn server() -> Connection {
     let mut users = HashMap::new();
     users.insert("somchai".to_string(), nt_hash("ไผ่-2026"));
-    Connection::new(Arc::new(Config { name: "phai-server".into(), guid: [0x22; 16], users, shares: vec![], access: Box::new(|_, _| crate::share::Access::None), ids: Box::new(|_| None) }), rng)
+    Connection::new(Arc::new(Config { name: "phai-server".into(), guid: [0x22; 16], users, shares: vec![], access: Box::new(|_, _| crate::share::Access::None), ids: Box::new(|_| None), locks: Default::default() }), rng)
 }
 
 fn send(c: &mut Connection, m: &[u8]) -> Vec<u8> {
@@ -260,7 +260,7 @@ fn file_server(root: &std::path::Path) -> Connection {
         ("somchai", "sales") => crate::share::Access::Read,
         _ => crate::share::Access::None,
     });
-    Connection::new(Arc::new(Config { name: "phai-server".into(), guid: [0x22; 16], users, shares, access, ids: Box::new(|_| Some((20001, 19999, vec![19999]))) }), rng)
+    Connection::new(Arc::new(Config { name: "phai-server".into(), guid: [0x22; 16], users, shares, access, ids: Box::new(|_| Some((20001, 19999, vec![19999]))), locks: Default::default() }), rng)
 }
 
 /// A signed request of `command` with `body` (offsets in it counted from the header's start).
@@ -517,5 +517,91 @@ fn validate_negotiate_on_3_0() {
     let mut bad = input.clone();
     bad[20] = 0;
     assert_eq!(c.handle(&req(&s, cmd::IOCTL, sid, ipc, 7, &io(&bad))), Out::Close);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn locks_hold_between_two_connections() {
+    let root = std::env::temp_dir().join(format!("phai-smb-locks-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("docs")).unwrap();
+    std::fs::create_dir_all(root.join("sales")).unwrap();
+    std::fs::write(root.join("docs").join("งบ.xlsx"), vec![7u8; 100]).unwrap();
+    // one server (one lock table), two clients; the second names the file in other letters
+    let cfg = file_server(&root).cfg.clone();
+    let mut cs = Vec::new();
+    let mut fids = Vec::new();
+    for name in ["งบ.xlsx", "งบ.XLSX"] {
+        let mut c = Connection::new(cfg.clone(), rng);
+        let (r, s, sid) = sign_in(&mut c, &[0x0311], "somchai", "ไผ่-2026");
+        assert_eq!(status_of(&r), status::SUCCESS);
+        let t = send(&mut c, &req(&s, cmd::TREE_CONNECT, sid, 0, 20, &tree_req("\\\\phai-server\\docs")));
+        let tid = Header::parse(&t).unwrap().tree_id;
+        let cr = send(&mut c, &req(&s, cmd::CREATE, sid, tid, 21, &create_req(name, 0x0012_019f, 1, 0x40)));
+        assert_eq!(status_of(&cr), status::SUCCESS);
+        fids.push(cr[HEADER + 64..HEADER + 80].to_vec());
+        cs.push((c, s, sid, tid));
+    }
+    let mut id = 30;
+    let mut ask = |who: usize, command: u16, body: &[u8]| {
+        id += 1;
+        let (c, s, sid, tid) = &mut cs[who];
+        status_of(&send(c, &req(s, command, *sid, *tid, id, body)))
+    };
+    let lock = |fid: &[u8], els: &[(u64, u64, u32)]| {
+        let mut b = 48u16.to_le_bytes().to_vec();
+        b.extend_from_slice(&(els.len() as u16).to_le_bytes());
+        b.extend_from_slice(&0u32.to_le_bytes());
+        b.extend_from_slice(fid);
+        for (off, len, f) in els {
+            b.extend_from_slice(&off.to_le_bytes());
+            b.extend_from_slice(&len.to_le_bytes());
+            b.extend_from_slice(&f.to_le_bytes());
+            b.extend_from_slice(&[0; 4]);
+        }
+        b
+    };
+    let io = |fid: &[u8], write: bool, off: u64| {
+        let mut b = 49u16.to_le_bytes().to_vec();
+        b.extend_from_slice(&(if write { (HEADER + 48) as u16 } else { 0 }).to_le_bytes());
+        b.extend_from_slice(&4u32.to_le_bytes());
+        b.extend_from_slice(&off.to_le_bytes());
+        b.extend_from_slice(fid);
+        b.resize(48, 0);
+        if write {
+            b.extend_from_slice(b"abcd");
+        }
+        b
+    };
+    let (a, b) = (&fids[0], &fids[1]);
+    const SHARED: u32 = 0x1 | 0x10;
+    const EXCL: u32 = 0x2 | 0x10;
+    const UNLOCK: u32 = 0x4;
+    // the first takes bytes 0-9 for itself
+    assert_eq!(ask(0, cmd::LOCK, &lock(a, &[(0, 10, EXCL)])), status::SUCCESS);
+    // the second may neither lock, read nor write there; past it, it may
+    assert_eq!(ask(1, cmd::LOCK, &lock(b, &[(5, 10, SHARED)])), 0xc000_0055, "LOCK_NOT_GRANTED");
+    assert_eq!(ask(1, cmd::LOCK, &lock(b, &[(5, 10, 0x1)])), 0xc000_0055, "a lock that would wait: refused at once");
+    assert_eq!(ask(1, cmd::READ, &io(b, false, 8)), 0xc000_0054, "FILE_LOCK_CONFLICT");
+    assert_eq!(ask(1, cmd::WRITE, &io(b, true, 0)), 0xc000_0054);
+    assert_eq!(ask(1, cmd::READ, &io(b, false, 10)), status::SUCCESS);
+    assert_eq!(ask(1, cmd::WRITE, &io(b, true, 50)), status::SUCCESS);
+    // its own may
+    assert_eq!(ask(0, cmd::WRITE, &io(a, true, 2)), status::SUCCESS);
+    // a mixed request, and unlocking what was never locked, refused
+    assert_eq!(ask(0, cmd::LOCK, &lock(a, &[(0, 10, UNLOCK), (20, 1, EXCL)])), status::INVALID_PARAMETER);
+    assert_eq!(ask(0, cmd::LOCK, &lock(a, &[(0, 9, UNLOCK)])), 0xc000_007e, "RANGE_NOT_LOCKED");
+    assert_eq!(ask(0, cmd::LOCK, &lock(a, &[(0, 10, UNLOCK)])), status::SUCCESS);
+    assert_eq!(ask(1, cmd::LOCK, &lock(b, &[(5, 10, SHARED)])), status::SUCCESS);
+    // shared: the other reads, cannot write; a close lets every range go
+    assert_eq!(ask(0, cmd::READ, &io(a, false, 5)), status::SUCCESS);
+    assert_eq!(ask(0, cmd::WRITE, &io(a, true, 5)), 0xc000_0054);
+    assert_eq!(ask(1, cmd::CLOSE, &fid_body(8, 24, b, &[24, 0, 0, 0])), status::SUCCESS);
+    assert_eq!(ask(0, cmd::WRITE, &io(a, true, 5)), status::SUCCESS);
+    assert_eq!(ask(0, cmd::LOCK, &lock(a, &[(0, u64::MAX, EXCL)])), status::SUCCESS);
+    // the connection gone: its ranges with it
+    drop(ask);
+    drop(cs.remove(0));
+    assert_eq!(cfg.locks.files(), 0);
     let _ = std::fs::remove_dir_all(&root);
 }
