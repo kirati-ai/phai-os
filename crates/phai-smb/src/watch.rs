@@ -161,6 +161,15 @@ impl Watcher {
         }
     }
 
+    /// How many folders are watched.
+    pub fn len(&self) -> usize {
+        self.users.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.users.is_empty()
+    }
+
     /// Everything the kernel has to say now (never waits).
     #[cfg(target_os = "linux")]
     pub fn read(&mut self) -> Read {

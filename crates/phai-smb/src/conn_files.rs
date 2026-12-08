@@ -27,6 +27,9 @@ const NOTIFY_ENUM_DIR: u32 = 0x0000_010c;
 /// before they are given up for NOTIFY_ENUM_DIR: nothing grows without end.
 const MAX_PENDING: usize = 256;
 const MAX_QUEUED: usize = 512;
+/// Folders one connection watches at most (WATCH_TREE's subfolders included); past it, deeper
+/// changes are not told, and the log says so.
+const MAX_WATCHED: usize = 8192;
 
 /// Trees one connection may hold, and open files: a client with thousands is broken or hostile.
 const MAX_TREES: usize = 64;
@@ -69,6 +72,10 @@ pub(super) struct Open {
 /// A watched folder's filter and the changes not yet given to a request.
 pub(super) struct Notify {
     filter: u32,
+    /// WATCH_TREE: the subfolders too, each watched (inotify is one folder deep); `subs` are the
+    /// ones this open asked for, let go with it.
+    tree: bool,
+    subs: Vec<PathBuf>,
     queue: Vec<(u32, String)>,
     overflow: bool,
 }
@@ -320,33 +327,46 @@ impl Connection {
         let fids: Vec<u64> = self.opens.iter().filter(|(_, o)| gone(o)).map(|(f, _)| *f).collect();
         for f in fids {
             if let Some(o) = self.opens.remove(&f) {
-                if o.notify.is_some() {
+                if let Some(n) = &o.notify {
                     self.watcher.remove(&o.path);
+                    for d in &n.subs {
+                        self.watcher.remove(d);
+                    }
                 }
             }
             self.pending.retain(|p| p.fid != f);
         }
     }
 
-    /// CHANGE_NOTIFY (2.2.35, 3.3.5.19): the folder watched from now on; answered at once when
-    /// changes wait, else parked for `one` to answer STATUS_PENDING. Only the folder's own names
-    /// are watched: WATCH_TREE's subfolders are not (inotify is one folder deep), so a client
-    /// asking for them hears of the folder's own changes only.
+    /// CHANGE_NOTIFY (2.2.35, 3.3.5.19): the folder watched from now on (with WATCH_TREE, every
+    /// folder under it too); answered at once when changes wait, else parked for `one` to answer
+    /// STATUS_PENDING.
     fn change_notify(&mut self, fid: u64, b: &[u8]) -> Answer {
         let (room, filter) = (u32_at(b, 4).unwrap_or(0).min(crate::wire::MAX_IO), u32_at(b, 24).unwrap_or(0));
+        let tree = u16_at(b, 2).unwrap_or(0) & 1 != 0;
         let Some(o) = self.opens.get_mut(&fid) else { return no(status::FILE_CLOSED) };
         if !o.dir || filter == 0 {
             return no(status::INVALID_PARAMETER);
         }
-        match &mut o.notify {
-            Some(n) => n.filter = filter,
+        let path = o.path.clone();
+        let below = match &mut o.notify {
+            Some(n) => {
+                n.filter = filter;
+                let more = tree && !n.tree;
+                n.tree |= tree;
+                more
+            }
             None => {
                 // watched as the person (this thread's identity): a folder they may not read is refused
                 if !self.watcher.add(&o.path) {
                     return no(status::ACCESS_DENIED);
                 }
-                o.notify = Some(Notify { filter, queue: Vec::new(), overflow: false });
+                o.notify = Some(Notify { filter, tree, subs: Vec::new(), queue: Vec::new(), overflow: false });
+                tree
             }
+        };
+        if below {
+            self.watch_below(fid, &path);
         }
         // what changed just now counts too
         let r = self.watcher.read();
@@ -378,21 +398,104 @@ impl Connection {
         }
     }
 
-    /// What the kernel said, given to the watched folders it is about.
+    /// Every folder under `dir` watched for the open `fid` (WATCH_TREE), as its person, breadth
+    /// first, never past MAX_WATCHED; links are not followed (a link to a folder is a name).
+    fn watch_below(&mut self, fid: u64, dir: &std::path::Path) {
+        let Some(session) = self.opens.get(&fid).map(|o| o.session) else { return };
+        if !self.become_user(session) {
+            return;
+        }
+        let mut todo = std::collections::VecDeque::from([dir.to_path_buf()]);
+        let mut added = Vec::new();
+        while let Some(d) = todo.pop_front() {
+            let Ok(rd) = std::fs::read_dir(&d) else { continue };
+            for e in rd.flatten() {
+                if !e.file_type().is_ok_and(|t| t.is_dir()) {
+                    continue;
+                }
+                if self.watcher.len() >= MAX_WATCHED {
+                    self.events.push(format!("more than {MAX_WATCHED} folders watched: changes under {} not told", e.path().display()));
+                    todo.clear();
+                    break;
+                }
+                if self.watcher.add(&e.path()) {
+                    added.push(e.path());
+                    todo.push_back(e.path());
+                }
+            }
+        }
+        if let Some(n) = self.opens.get_mut(&fid).and_then(|o| o.notify.as_mut()) {
+            n.subs.extend(added);
+        }
+    }
+
+    /// What the kernel said, given to the watched folders it is about: a folder's own names, and
+    /// with WATCH_TREE the names under it, as `sub\name`. A folder made or moved in under a
+    /// tree-watched one is watched too; one moved away or renamed is let go (its watches would
+    /// name the old place; the new name is watched again).
     pub(super) fn take(&mut self, r: crate::watch::Read) {
-        for o in self.opens.values_mut() {
+        use crate::watch::{action, filter};
+        let mut grow: Vec<(u64, PathBuf)> = Vec::new();
+        let mut moved: Vec<PathBuf> = Vec::new();
+        for (fid, o) in self.opens.iter_mut() {
             let Some(n) = o.notify.as_mut() else { continue };
             if r.overflow {
                 n.overflow = true;
             }
-            for c in r.changes.iter().filter(|c| c.dir == o.path && c.filter & n.filter != 0) {
+            for c in &r.changes {
+                let name = if c.dir == o.path {
+                    c.name.clone()
+                } else if n.tree && c.dir.starts_with(&o.path) {
+                    let Ok(rel) = c.dir.strip_prefix(&o.path) else { continue };
+                    let mut s: Vec<String> = rel.components().map(|p| p.as_os_str().to_string_lossy().into_owned()).collect();
+                    s.push(c.name.clone());
+                    s.join("\\")
+                } else {
+                    continue;
+                };
+                if n.tree && c.filter == filter::DIR_NAME {
+                    match c.action {
+                        action::ADDED | action::RENAMED_NEW_NAME => grow.push((*fid, c.dir.join(&c.name))),
+                        action::RENAMED_OLD_NAME => moved.push(c.dir.join(&c.name)),
+                        _ => {}
+                    }
+                }
+                if c.filter & n.filter == 0 {
+                    continue;
+                }
                 if n.queue.len() >= MAX_QUEUED {
                     n.overflow = true;
                     n.queue.clear();
                 }
                 if !n.overflow {
-                    n.queue.push((c.action, c.name.clone()));
+                    n.queue.push((c.action, name));
                 }
+            }
+        }
+        // a folder moved away: the watches tree-watching opens took for it and under it let go
+        // (by count: an open watching that folder itself keeps its own)
+        for d in moved {
+            let mut gone = Vec::new();
+            for o in self.opens.values_mut() {
+                if let Some(n) = o.notify.as_mut() {
+                    gone.extend(n.subs.extract_if(.., |s| s.starts_with(&d)));
+                }
+            }
+            for g in gone {
+                self.watcher.remove(&g);
+            }
+        }
+        for (fid, d) in grow {
+            if self.watcher.len() >= MAX_WATCHED {
+                self.events.push(format!("more than {MAX_WATCHED} folders watched: changes under {} not told", d.display()));
+                break;
+            }
+            let Some(session) = self.opens.get(&fid).map(|o| o.session) else { continue };
+            if self.become_user(session) && self.watcher.add(&d) {
+                if let Some(n) = self.opens.get_mut(&fid).and_then(|o| o.notify.as_mut()) {
+                    n.subs.push(d.clone());
+                }
+                self.watch_below(fid, &d);
             }
         }
     }
@@ -665,8 +768,11 @@ impl Connection {
         for p in waiting {
             self.finish(&p, NOTIFY_CLEANUP, &[]);
         }
-        if o.notify.is_some() {
+        if let Some(n) = &o.notify {
             self.watcher.remove(&o.path);
+            for d in &n.subs {
+                self.watcher.remove(d);
+            }
         }
         let post = u16_at(b, 2).unwrap_or(0) & 1 != 0;
         drop(o.file);

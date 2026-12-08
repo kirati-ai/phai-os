@@ -180,7 +180,8 @@ off /mnt/docs /mnt/docs2 /mnt/sales
 chmod 755 /root/notify
 notified() {
 	rm -f /tmp/notify-out
-	/root/notify "$1" > /tmp/notify-out 2>&1 &
+	# shellcheck disable=SC2086
+	/root/notify ${TREE:-} "$1" > /tmp/notify-out 2>&1 &
 	np=$!
 	sleep 1
 	sh -c "$2"
@@ -193,11 +194,15 @@ yes "a name made on the Server's disk: told to the client watching" notified /mn
 yes "a name made through another connection: told" notified /mnt/docs "echo x > /mnt/docs2/จากอีกเครื่อง.txt" "action 1: จากอีกเครื่อง.txt"
 yes "a name removed: told" notified /mnt/docs "rm /mnt/docs2/จากอีกเครื่อง.txt /mnt/docs2/จากเซิร์ฟเวอร์.txt" "action 2: "
 yes "a folder made in a Thai folder: told" notified "/mnt/docs/ปี 2569" "mkdir '/mnt/docs2/ปี 2569/ไตรมาส 1'" "action 1: ไตรมาส 1"
+TREE=--tree
+yes "the whole tree watched (WATCH_TREE): a file two folders down told by its path" notified /mnt/docs "echo x > '/mnt/docs2/ปี 2569/ไตรมาส 1/งบ.txt'" "action 1: ปี 2569.ไตรมาส 1.งบ.txt"
+yes "and a folder made down there: told" notified /mnt/docs "mkdir '/mnt/docs2/ปี 2569/ไตรมาส 1/ใหม่'" "action 1: ปี 2569.ไตรมาส 1.ใหม่"
+TREE=
+rm -r '/mnt/docs2/ปี 2569/ไตรมาส 1'
 off /mnt/docs /mnt/docs2
 yes "sealed (3.1.1): mounted to be told" mnt somchai docs /mnt/docs 3.1.1 ,seal
 yes "sealed: a name made, told" notified /mnt/docs "on 'touch /srv/share/docs/ลับ-ใหม่.txt; rm /srv/share/docs/ลับ-ใหม่.txt'" "action 1: ลับ-ใหม่.txt"
 off /mnt/docs
-on "rmdir '/srv/share/docs/ปี 2569/ไตรมาส 1'"
 
 # encryption (ส5): asked by the client (seal), then required by the server (--encrypt)
 for v in 3.1.1 3.0; do

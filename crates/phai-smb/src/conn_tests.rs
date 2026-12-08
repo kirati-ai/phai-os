@@ -711,3 +711,63 @@ fn a_folder_watched_tells_its_changes() {
     assert!(c.outgoing().is_empty() && c.pending.is_empty(), "nothing left waiting");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn a_tree_watched_tells_what_changes_below() {
+    use crate::watch::{action, filter, Change, Read};
+    let root = std::env::temp_dir().join(format!("phai-smb-tree-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("docs").join("ปี 2569").join("ไตรมาส 1")).unwrap();
+    std::fs::create_dir_all(root.join("sales")).unwrap();
+    let docs = root.join("docs");
+    let mut c = file_server(&root);
+    let (_, s, sid) = sign_in(&mut c, &[0x0311], "somchai", "ไผ่-2026");
+    let mut id = 10;
+    let mut ask = |c: &mut Connection, command: u16, tid: u32, body: &[u8]| {
+        id += 1;
+        send(c, &req(&s, command, sid, tid, id, body))
+    };
+    let tid = Header::parse(&ask(&mut c, cmd::TREE_CONNECT, 0, &tree_req(r"\phai-server\docs"))).unwrap().tree_id;
+    let r = ask(&mut c, cmd::CREATE, tid, &create_req("", 0x0012_0089, 1, 1));
+    let fid = r[HEADER + 64..HEADER + 80].to_vec();
+    let mut tree = notify_req(&fid, 4096, filter::FILE_NAME | filter::DIR_NAME);
+    tree[2] = 1; // WATCH_TREE
+    assert_eq!(status_of(&ask(&mut c, cmd::CHANGE_NOTIFY, tid, &tree)), status::PENDING);
+    assert_eq!(c.watcher.len(), 3, "the share's folder and the two under it");
+
+    // a name two folders down: told as its path from the watched folder
+    let q1 = docs.join("ปี 2569").join("ไตรมาส 1");
+    c.take(Read { changes: vec![Change { dir: q1.clone(), name: "งบ.xlsx".into(), action: action::ADDED, filter: filter::FILE_NAME }], overflow: false });
+    c.fire();
+    let out = c.outgoing();
+    let len = u32_at(&out[0], HEADER + 4).unwrap() as usize;
+    assert_eq!(out[0][HEADER + 8..HEADER + 8 + len], crate::watch::entries(&[(action::ADDED, r"ปี 2569\ไตรมาส 1\งบ.xlsx".into())], 4096).unwrap()[..]);
+
+    // a folder made below is watched too; one moved away is let go, with what is under it
+    std::fs::create_dir_all(q1.join("ใหม่")).unwrap();
+    c.take(Read { changes: vec![Change { dir: q1.clone(), name: "ใหม่".into(), action: action::ADDED, filter: filter::DIR_NAME }], overflow: false });
+    assert_eq!(c.watcher.len(), 4);
+    c.take(Read { changes: vec![Change { dir: docs.clone(), name: "ปี 2569".into(), action: action::RENAMED_OLD_NAME, filter: filter::DIR_NAME }], overflow: false });
+    assert_eq!(c.watcher.len(), 1, "only the share's folder left");
+    std::fs::rename(docs.join("ปี 2569"), docs.join("ปี 2570")).unwrap();
+    c.take(Read { changes: vec![Change { dir: docs.clone(), name: "ปี 2570".into(), action: action::RENAMED_NEW_NAME, filter: filter::DIR_NAME }], overflow: false });
+    assert_eq!(c.watcher.len(), 4, "the new name and all under it");
+
+    // a folder not asked for as a tree: what is below is not its business
+    let r = ask(&mut c, cmd::CREATE, tid, &create_req("ปี 2570", 0x0012_0089, 1, 1));
+    let sub = r[HEADER + 64..HEADER + 80].to_vec();
+    assert_eq!(status_of(&ask(&mut c, cmd::CHANGE_NOTIFY, tid, &notify_req(&sub, 4096, filter::FILE_NAME))), status::PENDING);
+    let q1 = docs.join("ปี 2570").join("ไตรมาส 1");
+    c.take(Read { changes: vec![Change { dir: q1, name: "x.txt".into(), action: action::ADDED, filter: filter::FILE_NAME }], overflow: false });
+    c.fire();
+    assert!(c.outgoing().is_empty(), "below it: not told to the folder that did not ask for its tree");
+    c.take(Read { changes: vec![Change { dir: docs.join("ปี 2570"), name: "y.txt".into(), action: action::ADDED, filter: filter::FILE_NAME }], overflow: false });
+    c.fire();
+    assert_eq!(Header::parse(&c.outgoing()[0]).unwrap().status, status::SUCCESS, "in it: told");
+
+    // closed: every watch it took let go
+    assert_eq!(status_of(&ask(&mut c, cmd::CLOSE, tid, &fid_body(8, 24, &sub, &[24, 0]))), status::SUCCESS);
+    assert_eq!(status_of(&ask(&mut c, cmd::CLOSE, tid, &fid_body(8, 24, &fid, &[24, 0]))), status::SUCCESS);
+    assert!(c.watcher.is_empty());
+    let _ = std::fs::remove_dir_all(&root);
+}
