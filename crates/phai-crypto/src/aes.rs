@@ -186,6 +186,96 @@ pub fn gcm_open(key: &[u8], nonce: &[u8; 12], aad: &[u8], sealed: &[u8]) -> Opti
     Some(out)
 }
 
+/// AES-CCM (NIST SP 800-38C; RFC 3610): a nonce of 7 to 13 bytes, a tag of 4 to 16 (even);
+/// SMB 3 uses 11 and 16. Sealing gives the ciphertext then the tag.
+pub fn ccm_seal(key: &[u8], nonce: &[u8], aad: &[u8], plain: &[u8], tag_len: usize) -> Vec<u8> {
+    assert!((7..=13).contains(&nonce.len()) && (4..=16).contains(&tag_len) && tag_len % 2 == 0);
+    let aes = Aes::new(key);
+    let t = ccm_mac(&aes, nonce, aad, plain, tag_len);
+    let mut out = plain.to_vec();
+    ccm_ctr(&aes, nonce, &mut out);
+    let s0 = aes.encrypt(&ccm_block(nonce, 0));
+    out.extend((0..tag_len).map(|i| t[i] ^ s0[i]));
+    out
+}
+
+/// Opening CCM: the plaintext, or None when the tag is wrong (or the sizes cannot be).
+pub fn ccm_open(key: &[u8], nonce: &[u8], aad: &[u8], sealed: &[u8], tag_len: usize) -> Option<Vec<u8>> {
+    if !(7..=13).contains(&nonce.len()) || !(4..=16).contains(&tag_len) || tag_len % 2 != 0 || sealed.len() < tag_len {
+        return None;
+    }
+    let aes = Aes::new(key);
+    let (ct, t) = sealed.split_at(sealed.len() - tag_len);
+    let mut out = ct.to_vec();
+    ccm_ctr(&aes, nonce, &mut out);
+    let want = ccm_mac(&aes, nonce, aad, &out, tag_len);
+    let s0 = aes.encrypt(&ccm_block(nonce, 0));
+    if (0..tag_len).fold(0u8, |a, i| a | (want[i] ^ s0[i] ^ t[i])) != 0 {
+        return None;
+    }
+    Some(out)
+}
+
+/// The counter block A_i (SP 800-38C A.3): the size of the length field less one, the nonce, i.
+fn ccm_block(nonce: &[u8], i: u64) -> [u8; 16] {
+    let q = 15 - nonce.len();
+    let mut a = [0u8; 16];
+    a[0] = (q - 1) as u8;
+    a[1..1 + nonce.len()].copy_from_slice(nonce);
+    let be = i.to_be_bytes();
+    a[16 - q.min(8)..].copy_from_slice(&be[8 - q.min(8)..]);
+    a
+}
+
+fn ccm_ctr(aes: &Aes, nonce: &[u8], data: &mut [u8]) {
+    for (i, chunk) in data.chunks_mut(16).enumerate() {
+        let ks = aes.encrypt(&ccm_block(nonce, i as u64 + 1));
+        for (b, k) in chunk.iter_mut().zip(ks) {
+            *b ^= k;
+        }
+    }
+}
+
+/// CBC-MAC over B0, the associated data with its length, and the payload (SP 800-38C A.2).
+fn ccm_mac(aes: &Aes, nonce: &[u8], aad: &[u8], plain: &[u8], tag_len: usize) -> [u8; 16] {
+    let q = 15 - nonce.len();
+    let mut b0 = [0u8; 16];
+    b0[0] = (u8::from(!aad.is_empty()) << 6) | ((((tag_len - 2) / 2) as u8) << 3) | (q - 1) as u8;
+    b0[1..1 + nonce.len()].copy_from_slice(nonce);
+    let n = (plain.len() as u64).to_be_bytes();
+    b0[16 - q.min(8)..].copy_from_slice(&n[8 - q.min(8)..]);
+    let mut x = aes.encrypt(&b0);
+    let absorb = |x: &mut [u8; 16], data: &[u8]| {
+        for chunk in data.chunks(16) {
+            for (a, b) in x.iter_mut().zip(chunk) {
+                *a ^= b;
+            }
+            *x = aes.encrypt(x);
+        }
+    };
+    if !aad.is_empty() {
+        let mut a = if aad.len() < 0xff00 {
+            (aad.len() as u16).to_be_bytes().to_vec()
+        } else if (aad.len() as u64) < 1 << 32 {
+            [&[0xff, 0xfe][..], &(aad.len() as u32).to_be_bytes()].concat()
+        } else {
+            [&[0xff, 0xff][..], &(aad.len() as u64).to_be_bytes()].concat()
+        };
+        a.extend_from_slice(aad);
+        a.resize(a.len().div_ceil(16) * 16, 0);
+        absorb(&mut x, &a);
+    }
+    // the payload, its last block padded with zeros
+    let whole = plain.len() / 16 * 16;
+    absorb(&mut x, &plain[..whole]);
+    if whole < plain.len() {
+        let mut last = [0u8; 16];
+        last[..plain.len() - whole].copy_from_slice(&plain[whole..]);
+        absorb(&mut x, &last);
+    }
+    x
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -217,5 +307,35 @@ mod tests {
         let mut bad = s.clone();
         bad[0] ^= 1;
         assert_eq!(gcm_open(&[3; 16], &[9; 12], b"aad", &bad), None);
+    }
+
+    #[test]
+    fn ccm_sp800_38c_and_rfc3610() {
+        let unhex = |t: &str| (0..t.len()).step_by(2).map(|i| u8::from_str_radix(&t[i..i + 2], 16).unwrap()).collect::<Vec<u8>>();
+        let k = unhex("404142434445464748494a4b4c4d4e4f");
+        let p = |a: u8, b: u8| (a..=b).collect::<Vec<u8>>();
+        // SP 800-38C appendix C, examples 1 to 3
+        assert_eq!(hex(&ccm_seal(&k, &p(0x10, 0x16), &p(0, 7), &p(0x20, 0x23), 4)), "7162015b4dac255d");
+        assert_eq!(hex(&ccm_seal(&k, &p(0x10, 0x17), &p(0, 15), &p(0x20, 0x2f), 6)), "d2a1f0e051ea5f62081a7792073d593d1fc64fbfaccd");
+        assert_eq!(hex(&ccm_seal(&k, &p(0x10, 0x1b), &p(0, 19), &p(0x20, 0x37), 8)), "e3b201a9f5b71a7a9b1ceaeccd97e70b6176aad9a4428aa5484392fbc1b09951");
+        // RFC 3610 packet vector 1: a 13-byte nonce, 8 bytes in the clear before, an 8-byte tag
+        let k3 = p(0xc0, 0xcf);
+        let n3 = unhex("00000003020100a0a1a2a3a4a5");
+        let sealed = ccm_seal(&k3, &n3, &p(0, 7), &p(8, 0x1e), 8);
+        assert_eq!(hex(&sealed), "588c979a61c663d2f066d0c2c0f989806d5f6b61dac38417e8d12cfdf926e0");
+        assert_eq!(ccm_open(&k3, &n3, &p(0, 7), &sealed, 8), Some(p(8, 0x1e)));
+        // SMB 3's sizes, both ways; one bit changed anywhere: refused
+        let s = ccm_seal(&[7; 16], &[1; 11], &[2; 32], "ปล้องไผ่".as_bytes(), 16);
+        assert_eq!(ccm_open(&[7; 16], &[1; 11], &[2; 32], &s, 16).as_deref(), Some("ปล้องไผ่".as_bytes()));
+        for at in [0, s.len() - 1] {
+            let mut bad = s.clone();
+            bad[at] ^= 1;
+            assert_eq!(ccm_open(&[7; 16], &[1; 11], &[2; 32], &bad, 16), None);
+        }
+        assert_eq!(ccm_open(&[7; 16], &[1; 11], &[3; 32], &s, 16), None, "the associated data is checked");
+        assert_eq!(ccm_open(&[7; 16], &[1; 11], &[2; 32], &s[..5], 16), None);
+        // AES-256 and an empty message
+        let e = ccm_seal(&[9; 32], &[4; 11], &[], &[], 16);
+        assert_eq!(ccm_open(&[9; 32], &[4; 11], &[], &e, 16), Some(vec![]));
     }
 }

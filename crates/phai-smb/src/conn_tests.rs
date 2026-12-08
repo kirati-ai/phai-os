@@ -21,7 +21,7 @@ fn rng(b: &mut [u8]) {
 fn server() -> Connection {
     let mut users = HashMap::new();
     users.insert("somchai".to_string(), nt_hash("ไผ่-2026"));
-    Connection::new(Arc::new(Config { name: "phai-server".into(), guid: [0x22; 16], users, shares: vec![], access: Box::new(|_, _| crate::share::Access::None), ids: Box::new(|_| None), locks: Default::default() }), rng)
+    Connection::new(Arc::new(Config { name: "phai-server".into(), guid: [0x22; 16], users, shares: vec![], access: Box::new(|_, _| crate::share::Access::None), ids: Box::new(|_| None), locks: Default::default(), encrypt: false }), rng)
 }
 
 fn send(c: &mut Connection, m: &[u8]) -> Vec<u8> {
@@ -260,7 +260,7 @@ fn file_server(root: &std::path::Path) -> Connection {
         ("somchai", "sales") => crate::share::Access::Read,
         _ => crate::share::Access::None,
     });
-    Connection::new(Arc::new(Config { name: "phai-server".into(), guid: [0x22; 16], users, shares, access, ids: Box::new(|_| Some((20001, 19999, vec![19999]))), locks: Default::default() }), rng)
+    Connection::new(Arc::new(Config { name: "phai-server".into(), guid: [0x22; 16], users, shares, access, ids: Box::new(|_| Some((20001, 19999, vec![19999]))), locks: Default::default(), encrypt: false }), rng)
 }
 
 /// A signed request of `command` with `body` (offsets in it counted from the header's start).

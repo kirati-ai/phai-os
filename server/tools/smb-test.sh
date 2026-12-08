@@ -155,6 +155,19 @@ wait
 rm -f /tmp/held
 cd /
 off /mnt/docs /mnt/docs2 /mnt/sales
+
+# encryption (ส5): asked by the client (seal), then required by the server (--encrypt)
+for v in 3.1.1 3.0; do
+	yes "sealed on SMB $v: mounted" mnt somchai docs /mnt/docs $v ,seal
+	yes "sealed on SMB $v: 24 MB written and read back the same" sh -c "cp /root/big /mnt/docs/sealed.bin && [ \"\$(on 'sha256sum < /srv/share/docs/sealed.bin')\" = '$sum' ] && [ \"\$(sha256sum < /mnt/docs/sealed.bin)\" = '$sum' ] && rm /mnt/docs/sealed.bin"
+	off /mnt/docs
+done
+on 'kill $(pidof phai-smb); sleep 1; setsid /usr/local/bin/phai-smb --encrypt > /var/log/phai-smb.log 2>&1 < /dev/null & sleep 1'
+yes "the server encrypting every session: 3.1.1 mounts unasked" mnt somchai docs /mnt/docs 3.1.1
+yes "and its messages are sealed" sh -c '[ "$(cat /mnt/docs/สรุปงาน.txt)" = สวัสดี ] && on "grep -q \"somchai signed in .*, sealed\" /var/log/phai-smb.log"'
+off /mnt/docs
+no "a 2.1 client refused (it cannot seal)" mnt somchai docs /mnt/docs 2.1
+on 'kill $(pidof phai-smb); sleep 1; setsid /usr/local/bin/phai-smb > /var/log/phai-smb.log 2>&1 < /dev/null & sleep 1'
 yes "phai-smb still running" on pidof phai-smb
 echo "phai-smb's log:"; on tail -3 /var/log/phai-smb.log
 rm -f /root/big /tmp/smb-out

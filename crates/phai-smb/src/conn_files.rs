@@ -822,7 +822,10 @@ impl Connection {
                     self.events.push("VALIDATE_NEGOTIATE_INFO did not match the NEGOTIATE: closed".into());
                     return None;
                 }
-                let caps: u32 = if a.dialect >= crate::negotiate::dialect::SMB21 { crate::negotiate::cap::LARGE_MTU } else { 0 };
+                // the capabilities exactly as NEGOTIATE gave them, ENCRYPTION included (3.0's CCM)
+                let d = a.dialect;
+                let enc = (d == crate::negotiate::dialect::SMB30 || d == crate::negotiate::dialect::SMB302) && a.cipher != 0;
+                let caps: u32 = if d >= crate::negotiate::dialect::SMB21 { crate::negotiate::cap::LARGE_MTU } else { 0 } | if enc { crate::negotiate::cap::ENCRYPTION } else { 0 };
                 let mut out = caps.to_le_bytes().to_vec();
                 out.extend_from_slice(&self.cfg.guid);
                 out.extend_from_slice(&3u16.to_le_bytes()); // signing enabled and required

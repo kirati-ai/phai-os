@@ -6,6 +6,7 @@
 use crate::der::{self, state, Token};
 use crate::negotiate::{self, dialect, sign, Agreed, Offer, Preauth};
 use crate::ntlm;
+use crate::seal::Sealer;
 use crate::sign::Signer;
 use crate::wire::{self, cmd, flags, status, u16_at, u64_at, Header, HEADER};
 use std::collections::HashMap;
@@ -26,6 +27,9 @@ pub struct Config {
     pub ids: Box<dyn Fn(&str) -> Option<(u32, u32, Vec<u32>)> + Send + Sync>,
     /// The byte-range locks of every connection.
     pub locks: Arc<crate::lock::Locks>,
+    /// Every session must be encrypted (SMB 3 only; a 2.x client or one without a cipher in
+    /// common is refused at sign-in, as RejectUnencryptedAccess says).
+    pub encrypt: bool,
 }
 
 #[path = "conn_files.rs"]
@@ -43,7 +47,7 @@ enum Session {
     /// Signing in: NTLM's messages so far, for the MIC and the next step.
     Pending { spnego: bool, mech_list: Vec<u8>, ntlm: Option<(u32, [u8; 8], Vec<u8>, Vec<u8>)>, preauth: Preauth },
     /// Signed in.
-    Valid { user: String, signer: Signer },
+    Valid { user: String, signer: Signer, seal: Option<Sealer>, encrypt: bool },
 }
 
 /// What to do after a message.
@@ -73,6 +77,8 @@ pub struct Connection {
     /// CREATE that failed (the related ones after it fail the same way, 3.3.5.2.7.2).
     last_file: Option<u64>,
     chain_failed: Option<u32>,
+    /// The session whose sealed message is being answered (its answer is sealed too).
+    sealed_in: Option<u64>,
     /// What happened that a log should say (a sign-in, a refusal), taken by the caller.
     pub events: Vec<String>,
 }
@@ -87,7 +93,7 @@ fn body_of(status_: u32, body: &[u8]) -> Vec<u8> {
 
 impl Connection {
     pub fn new(cfg: Arc<Config>, rng: Rng) -> Connection {
-        Connection { cfg, rng, agreed: None, wildcard: false, preauth: Preauth::default(), sessions: HashMap::new(), trees: HashMap::new(), opens: HashMap::new(), next_tree: 1, next_file: 1, acting: None, last_file: None, chain_failed: None, events: Vec::new() }
+        Connection { cfg, rng, agreed: None, wildcard: false, preauth: Preauth::default(), sessions: HashMap::new(), trees: HashMap::new(), opens: HashMap::new(), next_tree: 1, next_file: 1, acting: None, last_file: None, chain_failed: None, sealed_in: None, events: Vec::new() }
     }
 
     fn random<const N: usize>(&self) -> [u8; N] {
@@ -106,6 +112,34 @@ impl Connection {
 
     /// One message (or a compound of them) from the client.
     pub fn handle(&mut self, msg: &[u8]) -> Out {
+        if msg.starts_with(&wire::PROTOCOL_TRANSFORM) {
+            // a sealed message: opened with its session's keys, answered sealed (3.3.5.2.1.1);
+            // one that does not open ends the connection
+            let Some(sid) = crate::seal::session_of(msg) else { return Out::Close };
+            let Some(Session::Valid { seal: Some(sealer), .. }) = self.sessions.get(&sid) else { return Out::Close };
+            let mut sealer = sealer.clone();
+            let Some(plain) = sealer.open(msg) else {
+                self.events.push(format!("a sealed message of session {sid:#x} did not open"));
+                return Out::Close;
+            };
+            if plain.starts_with(&wire::PROTOCOL_TRANSFORM) || plain.starts_with(&wire::PROTOCOL1) {
+                return Out::Close;
+            }
+            self.sealed_in = Some(sid);
+            let out = self.handle(&plain);
+            self.sealed_in = None;
+            return match out {
+                Out::Send(m) => {
+                    // the session may have ended in it (LOGOFF): its keys were kept for this answer
+                    let sealed = sealer.seal(&m, sid);
+                    if let Some(Session::Valid { seal: Some(s), .. }) = self.sessions.get_mut(&sid) {
+                        *s = sealer;
+                    }
+                    Out::Send(sealed)
+                }
+                o => o,
+            };
+        }
         if msg.starts_with(&wire::PROTOCOL1) {
             if self.agreed.is_some() || self.wildcard {
                 return Out::Close;
@@ -176,7 +210,8 @@ impl Connection {
                 let next = m.len() as u32;
                 m[20..24].copy_from_slice(&next.to_le_bytes());
             }
-            if let Some(s) = signer {
+            // a sealed answer is not signed as well (3.3.4.1.1)
+            if let (Some(s), None) = (signer, self.sealed_in) {
                 s.sign(&mut m);
             }
             out.extend_from_slice(&m);
@@ -227,11 +262,21 @@ impl Connection {
         if h.command == cmd::SESSION_SETUP {
             return self.session_setup(h, msg);
         }
-        // everything else belongs to a signed-in session, and comes signed
+        // everything else belongs to a signed-in session, and comes signed or sealed
         let Some(signer) = self.signer(h.session_id) else {
             return self.reply(h, status::USER_SESSION_DELETED, &[], None);
         };
-        if !signer.verify(msg) {
+        match self.sealed_in {
+            // sealed for another session than the message names: 3.3.5.2.1.1 says disconnect
+            Some(s) if s != h.session_id => return None,
+            Some(_) => {}
+            None if matches!(self.sessions.get(&h.session_id), Some(Session::Valid { encrypt: true, .. })) => {
+                self.events.push(format!("a message of session {:#x} not sealed, and it must be", h.session_id));
+                return self.reply(h, status::ACCESS_DENIED, &[], Some(signer));
+            }
+            None => {}
+        }
+        if self.sealed_in.is_none() && !signer.verify(msg) {
             self.events.push(format!("a message of session {:#x} with a wrong or no signature", h.session_id));
             return self.reply(h, status::ACCESS_DENIED, &[], None);
         }
@@ -369,9 +414,23 @@ impl Connection {
                 };
                 let sec = if spnego { der::server_resp(state::ACCEPT_COMPLETED, false, None, server_mic.as_ref().map(|m| &m[..])) } else { Vec::new() };
                 let signer = Signer::new(dialect, signing, &key, &pre);
-                self.events.push(format!("{} signed in (session {sid:#x})", auth.user));
-                self.sessions.insert(sid, Session::Valid { user: auth.user, signer: signer.clone() });
-                Some((setup_response(h, sid, status::SUCCESS, &sec), Some(signer)))
+                // encryption's keys, when a cipher was agreed (3.3.5.5.3)
+                let cipher_ = self.agreed.as_ref().map_or(0, |a| a.cipher);
+                let seal = (cipher_ != 0 && dialect >= dialect::SMB30).then(|| Sealer::new(dialect, cipher_, &key, &pre, self.random()));
+                if self.cfg.encrypt && seal.is_none() {
+                    self.sessions.remove(&sid);
+                    self.events.push(format!("sign-in refused: {}: the server encrypts every session and this client cannot", auth.user));
+                    return self.reply(h, status::ACCESS_DENIED, &[], None).map(|(m, s)| (with_sid(m, sid), s));
+                }
+                let encrypt = self.cfg.encrypt;
+                self.events.push(format!("{} signed in (session {sid:#x}{})", auth.user, if encrypt { ", sealed" } else { "" }));
+                self.sessions.insert(sid, Session::Valid { user: auth.user, signer: signer.clone(), seal, encrypt });
+                // SESSION_FLAG_ENCRYPT_DATA: the client seals everything from now on
+                let mut r = setup_response(h, sid, status::SUCCESS, &sec);
+                if encrypt {
+                    r[HEADER + 2..HEADER + 4].copy_from_slice(&0x0004u16.to_le_bytes());
+                }
+                Some((r, Some(signer)))
             }
             // SPNEGO without NTLM's token yet (the client's first choice was another): ask for NTLM
             (None, _) if first => {

@@ -59,9 +59,8 @@ pub mod cipher {
     pub const AES256_GCM: u16 = 0x0004;
 }
 
-/// The ciphers this server seals with, in the order it prefers them. Empty until encryption
-/// is written (docs/smb.md, phase ส5): the answer says "no cipher in common" (0), honestly.
-pub const CIPHERS: [u16; 0] = [];
+/// The ciphers this server seals with (seal.rs); the client's order decides among them.
+pub const CIPHERS: [u16; 4] = [cipher::AES128_GCM, cipher::AES128_CCM, cipher::AES256_GCM, cipher::AES256_CCM];
 
 /// Signing algorithms (2.2.3.1.7).
 pub mod sign {
@@ -210,9 +209,9 @@ fn context(kind: u16, data: &[u8]) -> Vec<u8> {
 }
 
 /// The response body (2.2.4) for `dialect`, with the server's SPNEGO offer and `contexts`.
-fn body(dialect: u16, offer: &Offer, contexts: &[Vec<u8>]) -> Vec<u8> {
+fn body(dialect: u16, offer: &Offer, contexts: &[Vec<u8>], encryption: bool) -> Vec<u8> {
     let blob = crate::der::server_init();
-    let caps = if dialect >= dialect::SMB21 && dialect != dialect::WILDCARD { cap::LARGE_MTU } else { 0 };
+    let caps = if dialect >= dialect::SMB21 && dialect != dialect::WILDCARD { cap::LARGE_MTU } else { 0 } | if encryption { cap::ENCRYPTION } else { 0 };
     let io = if caps & cap::LARGE_MTU != 0 { wire::MAX_IO } else { 65536 };
     let mut b = Vec::with_capacity(128 + blob.len());
     b.extend_from_slice(&65u16.to_le_bytes());
@@ -279,8 +278,14 @@ pub fn answer(req: &Request, offer: &Offer) -> Result<(Agreed, Vec<u8>), u32> {
             contexts.push(context(ctx::SIGNING, &g));
         }
     }
+    // 3.0 and 3.0.2 encrypt with AES-128-CCM when both say so by the capability (3.3.5.4);
+    // 3.1.1 by its context above
+    let cap30 = (d == dialect::SMB30 || d == dialect::SMB302) && req.capabilities & cap::ENCRYPTION != 0;
+    if cap30 {
+        cipher = self::cipher::AES128_CCM;
+    }
     let agreed = Agreed { dialect: d, signing, cipher, client_guid: req.client_guid, client_security_mode: req.security_mode, client_capabilities: req.capabilities };
-    Ok((agreed, body(d, offer, &contexts)))
+    Ok((agreed, body(d, offer, &contexts, cap30)))
 }
 
 /// An SMB1 NEGOTIATE (MS-CIFS 2.2.4.52.1) read for SMB2's names (3.3.5.3.1): the dialect to
@@ -309,7 +314,7 @@ pub fn smb1(msg: &[u8]) -> Option<u16> {
 /// message id 0, with `dialect` (2.??? or 2.0.2).
 pub fn smb1_answer(dialect: u16, offer: &Offer) -> Vec<u8> {
     let h = Header { command: cmd::NEGOTIATE, credits: 1, flags: wire::flags::SERVER_TO_REDIR, ..Header::default() };
-    wire::message(&h, &body(dialect, offer, &[]))
+    wire::message(&h, &body(dialect, offer, &[], false))
 }
 
 /// SHA-512 pre-authentication integrity (3.3.5.4, 3.3.5.5): each message of the
@@ -398,7 +403,7 @@ mod tests {
         let (a, body) = answer(&req, &offer()).unwrap();
         assert_eq!(a.dialect, dialect::SMB311);
         assert_eq!(a.signing, sign::AES_GMAC);
-        assert_eq!(a.cipher, 0, "no cipher until ส5: said honestly");
+        assert_eq!(a.cipher, cipher::AES256_GCM, "the client's first that the server has");
         // the response's layout (2.2.4)
         assert_eq!(u16_at(&body, 0), Some(65));
         assert_eq!(u16_at(&body, 2), Some(SIGNING_ENABLED | SIGNING_REQUIRED));
@@ -419,9 +424,9 @@ mod tests {
         assert_eq!(u16_at(&whole, coff + 2), Some(38));
         assert_eq!(&whole[coff + 8..coff + 14], &[1, 0, 32, 0, 1, 0]);
         assert_eq!(&whole[coff + 14..coff + 46], &[0x33; 32]);
-        // the next on its own boundary: ENCRYPTION with cipher 0, then SIGNING with GMAC
+        // the next on its own boundary: ENCRYPTION with AES-256-GCM, then SIGNING with GMAC
         let c2 = (coff + 46).next_multiple_of(8);
-        assert_eq!(&whole[c2..c2 + 12], &[2, 0, 4, 0, 0, 0, 0, 0, 1, 0, 0, 0]);
+        assert_eq!(&whole[c2..c2 + 12], &[2, 0, 4, 0, 0, 0, 0, 0, 1, 0, 4, 0]);
         let c3 = (c2 + 12).next_multiple_of(8);
         assert_eq!(&whole[c3..c3 + 12], &[8, 0, 4, 0, 0, 0, 0, 0, 1, 0, 2, 0]);
         assert_eq!(whole.len(), c3 + 12, "nothing after the last context");

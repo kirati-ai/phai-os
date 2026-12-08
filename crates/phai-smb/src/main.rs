@@ -1,7 +1,8 @@
 //! `phai-smb`: Phai's file sharing server (docs/smb.md).
 //!
-//!   phai-smb [--listen ADDR] [--port N] [--users FILE] [--name NAME] [--directory FILE]
-//!       listen (port 445 on every address) and serve each client in a thread of its own
+//!   phai-smb [--listen ADDR] [--port N] [--users FILE] [--name NAME] [--directory FILE] [--encrypt]
+//!       listen (port 445 on every address) and serve each client in a thread of its own;
+//!       --encrypt: every session sealed (SMB 3; clients that cannot are refused)
 //!   phai-smb --hash
 //!       reads a password from the first line of stdin and prints its NT hash, for a line
 //!       `name:hash` of the users file
@@ -187,13 +188,13 @@ fn run(args: &[String]) -> Result<(), String> {
         Some((uid, gid, groups))
     });
     eprintln!("phai-smb: {} shares from {}", shares.len(), arg(args, "--directory").unwrap_or_else(|| "/var/lib/phai/directory.json".into()));
-    let cfg = Arc::new(Config { name: name.clone(), guid: guid(), users, shares, access, ids, locks: Default::default() });
+    let cfg = Arc::new(Config { name: name.clone(), guid: guid(), users, shares, access, ids, locks: Default::default(), encrypt: args.iter().any(|a| a == "--encrypt") });
     let listener = match arg(args, "--listen") {
         Some(a) => std::net::TcpListener::bind((a.as_str(), port)),
         None => std::net::TcpListener::bind(("::", port)).or_else(|_| std::net::TcpListener::bind(("0.0.0.0", port))),
     }
     .map_err(|e| format!("port {port}: {e}"))?;
-    eprintln!("phai-smb: {name} listening on port {port}, {} people may sign in", cfg.users.len());
+    eprintln!("phai-smb: {name} listening on port {port}, {} people may sign in{}", cfg.users.len(), if cfg.encrypt { ", every session sealed" } else { "" });
     let live = Arc::new(AtomicUsize::new(0));
     for s in listener.incoming() {
         let Ok(s) = s else { continue };
