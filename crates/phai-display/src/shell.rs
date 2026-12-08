@@ -30,9 +30,30 @@ pub fn text_px() -> i32 {
     TEXT_PX.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// How much larger words are than Phai's own size.
+/// How much larger words are than Phai's own size (1 while [`words_at_own_size`] draws).
 pub fn text_k() -> f32 {
+    if AT_OWN_SIZE.with(|a| a.get()) {
+        return 1.0;
+    }
     text_px() as f32 / TEXT_DEFAULT as f32
+}
+
+thread_local! {
+    static AT_OWN_SIZE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `f` with words drawn and measured at Phai's own size: for a form drawn as large as the words
+/// through phai-surface's Scaled (การตั้งค่าด่วน), which grows its words with everything else; they
+/// are not grown a second time. As it was after, even if `f` panics.
+pub fn words_at_own_size<R>(f: impl FnOnce() -> R) -> R {
+    struct Back(bool);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            AT_OWN_SIZE.with(|a| a.set(self.0));
+        }
+    }
+    let _back = Back(AT_OWN_SIZE.with(|a| a.replace(true)));
+    f()
 }
 
 /// A size that holds words, grown with them (never smaller than it is at Phai's own size).
@@ -1852,7 +1873,7 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
         phai_surface::draw(&mut Surface { c, look }, &crate::snap_ui::FORM, to_surface(crate::snap::area(win, w)), &crate::snap::live(), Some(&springs));
     }
     if let Some(q) = s.quick {
-        quick_panel(c, look, q, s.pointer);
+        quick_panel(c, look, q);
     }
     if let Some((person, recent)) = s.phai_menu {
         draw_phai_menu(c, look, person, recent, s.pointer);
@@ -3399,68 +3420,15 @@ pub fn cursor_rect(cur: &crate::cursor::Cursor, x: i32, y: i32) -> Rect {
     Rect::new(x - cur.hot.0 - 1, y - cur.hot.1 - 1, cur.w as i32 + 4, cur.h as i32 + 5)
 }
 
-/// การตั้งค่าด่วน (crate::quick): six switches, brightness and sound, the battery, แผงควบคุม and power;
-/// a switch the machine lacks is dimmed with the reason under its name.
-fn quick_panel(c: &mut Canvas, look: &mut Look, q: &crate::quick::Quick, pointer: (i32, i32)) {
-    use crate::quick::{layout, TILES};
-    let l = layout(c.logical().w, menubar_h());
-    let r = l.panel;
-    c.shadow(r, 14.0, 22.0, 8, 0.55);
-    // Look 2: the bar's even frost, a little darker for the words, its rim the bar's line
-    c.frost_round(r, 14.0, &look.frosted, 0.62);
-    c.round(r, 14.0, |_, _, d| if d > -1.0 { EDGE } else { rgba(6, 20, 13, 90) });
-    for (k, t) in TILES.iter().enumerate() {
-        let tr = l.tiles[k];
-        let (on, can, more) = q.state(*t);
-        let over = can && tr.contains(pointer.0, pointer.1);
-        let fill = match (on, over) {
-            (true, false) => rgba(16, 150, 100, 235),
-            (true, true) => rgba(24, 170, 115, 245),
-            (false, true) => rgba(255, 255, 255, 34),
-            (false, false) => rgba(255, 255, 255, 20),
-        };
-        c.round(tr, 10.0, |_, _, _| fill);
-        let (ic, name) = t.look();
-        let ic = if *t == crate::quick::Tile::Lang && !q.thai { "lang-en" } else { ic };
-        let col = if !can { (110, 150, 128) } else if on { (240, 255, 248) } else { TEXT };
-        icon(c, look, ic, tr.x + 10, tr.y + 9, col);
-        let n = fit(look, name, 12.0, true, (tr.w - 20) as f32);
-        text(c, look, &n, 12.0, tr.x + 10, tr.y + tr.h * 48 / 68, if can { TEXT } else { (130, 170, 148) }, true);
-        let m = fit(look, &more, 10.5, false, (tr.w - 20) as f32);
-        text(c, look, &m, 10.5, tr.x + 10, tr.y + tr.h * 62 / 68, if on { (210, 255, 232) } else { DIM }, false);
-        if t.has_more() && can {
-            icon(c, look, "forward-16", tr.right() - 24, tr.y + 12, if on { (240, 255, 248) } else { DIM });
-        }
-    }
-    let slider = |c: &mut Canvas, look: &mut Look, (row, bar): (Rect, Rect), name: &str, v: Option<f32>, note: &str| {
-        icon(c, look, name, row.x, row.y + (row.h - 24) / 2, if v.is_some() { TEXT } else { (110, 150, 128) });
-        match v {
-            Some(v) => {
-                c.round(bar, 3.0, |_, _, _| rgba(255, 255, 255, 40));
-                let fill = Rect::new(bar.x, bar.y, (bar.w as f32 * v) as i32, bar.h);
-                c.round(fill, 3.0, |_, _, _| rgba(52, 211, 153, 255));
-                let k = Rect::new(fill.right() - 9, bar.y - 6, 18, 18);
-                c.shadow(k, 9.0, 4.0, 1, 0.5);
-                c.round(k, 9.0, |_, _, _| rgba(232, 255, 243, 255));
-            }
-            None => {
-                text(c, look, note, 11.5, bar.x, row.y + row.h * 2 / 3, (130, 170, 148), false);
-            }
-        }
-    };
-    slider(c, look, l.bright, "brightness", q.brightness, "จอนี้ปรับความสว่างจากเครื่องไม่ได้");
-    let vol = q.volume.map(|(v, m)| if m { 0.0 } else { v as f32 / 100.0 });
-    slider(c, look, l.sound, if q.volume.is_some_and(|v| v.1) { "mute" } else { "sound" }, vol, "ไม่มีเสียงออก");
-    c.round(l.foot, 13.0, |_, _, _| rgba(0, 0, 0, 70));
-    if !q.battery.is_empty() {
-        icon(c, look, "battery-charge", l.foot.x + 18, l.foot.y + (l.foot.h - 24) / 2, EMERALD);
-        text(c, look, &q.battery, 12.0, l.foot.x + 50, l.foot.y + l.foot.h * 3 / 5, TEXT, false);
-    }
-    for (b, ic) in [(l.settings, "settings"), (l.power, "power")] {
-        let over = b.contains(pointer.0, pointer.1);
-        c.round(b, 18.0, |_, _, _| rgba(255, 255, 255, if over { 50 } else { 26 }));
-        icon(c, look, ic, b.x + 6, b.y + 6, TEXT);
-    }
+/// การตั้งค่าด่วน (crate::quick): the form quick.phf in desktop.css's look under the menu bar at the
+/// right, as large as the desktop's words (drawn through phai-surface's Scaled, [`words_at_own_size`]
+/// so they do not grow twice), its switch under the pointer lit.
+fn quick_panel(c: &mut Canvas, look: &mut Look, q: &crate::quick::Quick) {
+    let area = crate::quick::area(c.logical().w, menubar_h());
+    let live = crate::quick::live(q);
+    let springs = SWELL.with(|m| phai_surface::Springs { all: m.borrow().iter().map(|(k, v)| (k.clone(), phai_surface::Spring { pos: *v, vel: 0.0, target: *v })).collect() });
+    let scale = crate::quick::zoom();
+    words_at_own_size(|| phai_surface::draw(&mut phai_surface::Scaled { inner: &mut Surface { c, look }, scale }, &crate::quick_ui::FORM, area, &live, Some(&springs)));
 }
 
 /// Alt+Tab (desktop/docs/windows-like.md): the switcher form (switcher.phf) in the middle of the

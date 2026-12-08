@@ -1,0 +1,341 @@
+# การตั้งค่าด่วน of Phai Desktop (Win+A, or a click on the menu bar's right side; desktop/docs/windows-like.md
+# stage 1): a form for Phai OS, designed in Phai Studio (the owner, 2026-12-08: "ทุกอย่าง ต้องออกจาก phai
+# studio ทั้งหมด"). A frosted card (desktop.css's `panel.card.md`) under the menu bar at the right: six
+# switches (`button.choice`, lit emerald when on: checked), each with its icon, its name and a line
+# under it, an arrow to more on Wi-Fi, Bluetooth and the language (`button.flat.sm`); brightness and
+# sound (sliders, or a note when the machine has none); at the foot (`panel.group`) the battery and
+# two round keys, แผงควบคุม and power (`button.soft`). A switch the machine lacks is off (`:disabled`:
+# faded). quick.rs fills it from the machine and says what each press does; Studio writes quick_ui.rs.
+format = 1
+
+[form]
+name = "Quick"
+title = "การตั้งค่าด่วน"
+size = [376, 329]
+platform = "phai"
+theme = "desktop.css"
+
+[[control]]
+kind = "panel"
+id = "card"
+class = "card md"
+bounds = [0, 0, 376, 329]
+anchor = "left top right bottom"
+
+[[control]]
+kind = "button"
+id = "wifi"
+class = "choice"
+bounds = [16, 16, 108, 68]
+anchor = "left top"
+
+[[control]]
+kind = "picture"
+id = "wifi_icon"
+image = "wifi"
+bounds = [26, 25, 24, 24]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "wifi_name"
+text = "Wi-Fi"
+font_size = 9
+bold = true
+bounds = [26, 51, 88, 16]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "wifi_line"
+class = "dim"
+font_size = 8
+bounds = [26, 67, 88, 14]
+anchor = "left top"
+
+[[control]]
+kind = "button"
+id = "wifi_more"
+class = "flat sm"
+image = "forward"
+bounds = [95, 22, 26, 28]
+anchor = "left top"
+
+[[control]]
+kind = "button"
+id = "bluetooth"
+class = "choice"
+bounds = [134, 16, 108, 68]
+anchor = "left top"
+
+[[control]]
+kind = "picture"
+id = "bluetooth_icon"
+image = "bluetooth"
+bounds = [144, 25, 24, 24]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "bluetooth_name"
+text = "Bluetooth"
+font_size = 9
+bold = true
+bounds = [144, 51, 88, 16]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "bluetooth_line"
+class = "dim"
+font_size = 8
+bounds = [144, 67, 88, 14]
+anchor = "left top"
+
+[[control]]
+kind = "button"
+id = "bluetooth_more"
+class = "flat sm"
+image = "forward"
+bounds = [213, 22, 26, 28]
+anchor = "left top"
+
+[[control]]
+kind = "button"
+id = "night"
+class = "choice"
+bounds = [252, 16, 108, 68]
+anchor = "left top"
+
+[[control]]
+kind = "picture"
+id = "night_icon"
+image = "night"
+bounds = [262, 25, 24, 24]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "night_name"
+text = "แสงกลางคืน"
+font_size = 9
+bold = true
+bounds = [262, 51, 88, 16]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "night_line"
+class = "dim"
+font_size = 8
+bounds = [262, 67, 88, 14]
+anchor = "left top"
+
+[[control]]
+kind = "button"
+id = "airplane"
+class = "choice"
+bounds = [16, 94, 108, 68]
+anchor = "left top"
+
+[[control]]
+kind = "picture"
+id = "airplane_icon"
+image = "airplane"
+bounds = [26, 103, 24, 24]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "airplane_name"
+text = "โหมดเครื่องบิน"
+font_size = 9
+bold = true
+bounds = [26, 129, 88, 16]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "airplane_line"
+class = "dim"
+font_size = 8
+bounds = [26, 145, 88, 14]
+anchor = "left top"
+
+[[control]]
+kind = "button"
+id = "saver"
+class = "choice"
+bounds = [134, 94, 108, 68]
+anchor = "left top"
+
+[[control]]
+kind = "picture"
+id = "saver_icon"
+image = "saver"
+bounds = [144, 103, 24, 24]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "saver_name"
+text = "ประหยัดแบต"
+font_size = 9
+bold = true
+bounds = [144, 129, 88, 16]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "saver_line"
+class = "dim"
+font_size = 8
+bounds = [144, 145, 88, 14]
+anchor = "left top"
+
+[[control]]
+kind = "button"
+id = "lang"
+class = "choice"
+bounds = [252, 94, 108, 68]
+anchor = "left top"
+
+[[control]]
+kind = "picture"
+id = "lang_icon"
+image = "lang-th"
+bounds = [262, 103, 24, 24]
+anchor = "left top"
+
+[[control]]
+kind = "picture"
+id = "lang_en_icon"
+image = "lang-en"
+bounds = [262, 103, 24, 24]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "lang_name"
+text = "ภาษา"
+font_size = 9
+bold = true
+bounds = [262, 129, 88, 16]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "lang_line"
+class = "dim"
+font_size = 8
+bounds = [262, 145, 88, 14]
+anchor = "left top"
+
+[[control]]
+kind = "button"
+id = "lang_more"
+class = "flat sm"
+image = "forward"
+bounds = [331, 100, 26, 28]
+anchor = "left top"
+
+[[control]]
+kind = "picture"
+id = "bright_icon"
+image = "brightness"
+bounds = [20, 184, 24, 24]
+anchor = "left top"
+
+[[control]]
+kind = "slider"
+id = "brightness"
+bounds = [46, 180, 320, 32]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "brightness_note"
+text = "จอนี้ปรับความสว่างจากเครื่องไม่ได้"
+class = "muted"
+font_size = 9
+bounds = [56, 188, 300, 16]
+anchor = "left top"
+
+[[control]]
+kind = "picture"
+id = "sound_icon"
+image = "sound"
+bounds = [20, 228, 24, 24]
+anchor = "left top"
+
+[[control]]
+kind = "picture"
+id = "mute_icon"
+image = "mute"
+bounds = [20, 228, 24, 24]
+anchor = "left top"
+
+[[control]]
+kind = "slider"
+id = "volume"
+bounds = [46, 224, 320, 32]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "volume_note"
+text = "ไม่มีเสียงออก"
+class = "muted"
+font_size = 9
+bounds = [56, 232, 300, 16]
+anchor = "left top"
+
+[[control]]
+kind = "panel"
+id = "foot"
+class = "group"
+bounds = [1, 271, 374, 57]
+anchor = "left top"
+
+[[control]]
+kind = "picture"
+id = "battery_icon"
+class = "success"
+image = "battery-charge"
+bounds = [19, 287, 24, 24]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "battery"
+font_size = 9
+bounds = [51, 292, 220, 16]
+anchor = "left top"
+
+[[control]]
+kind = "button"
+id = "settings"
+class = "soft"
+bounds = [277, 281, 36, 36]
+anchor = "left top"
+
+[[control]]
+kind = "picture"
+id = "settings_icon"
+image = "settings"
+bounds = [283, 287, 24, 24]
+anchor = "left top"
+
+[[control]]
+kind = "button"
+id = "power"
+class = "soft"
+bounds = [323, 281, 36, 36]
+anchor = "left top"
+
+[[control]]
+kind = "picture"
+id = "power_icon"
+image = "power"
+bounds = [329, 287, 24, 24]
+anchor = "left top"

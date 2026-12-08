@@ -114,6 +114,7 @@ fn main() {
     sp.set("Dock.dock#dock3", 1.0);
     // `snap`: the tile under the pointer, lit as main.rs lights it (snap::hover_keys)
     let mut sp_snap = phai_display::spring::Springs::default();
+    let mut sp_quick = phai_display::spring::Springs::default();
     if a.iter().any(|v| v == "hover") {
         scene.springs = Some(&sp);
         scene.live = false;
@@ -334,8 +335,14 @@ fn main() {
         scene.quick = Some(&qv);
         scene.toast = None;
         scene.live = false;
-        let t = phai_display::quick::layout(lw, phai_display::shell::menubar_h()).tiles[2];
+        // the pointer on แสงกลางคืน (quick.phf's `night`), lit
+        let mb = phai_display::shell::menubar_h();
+        let t = phai_display::quick::place(lw, mb, "night").unwrap();
         scene.pointer = (t.x + 40, t.y + 30);
+        for k in phai_display::quick::hover_keys(&qv, lw, mb, scene.pointer.0, scene.pointer.1) {
+            sp_quick.set(&k, 1.0);
+        }
+        scene.springs = Some(&sp_quick);
     }
     // `snap`: the green light's menu of the window in front, the pointer on a zone; `snap-edge`:
     // a window dragged to the left edge

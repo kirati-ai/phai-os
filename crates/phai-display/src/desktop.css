@@ -45,3 +45,44 @@ button.ghost {
     box-shadow: none;
 }
 button.ghost:hover { background: #34d399; }
+
+/* การตั้งค่าด่วน (quick.phf): the card's corners a little rounder than Snap's */
+panel.card.md { border-radius: 14px; }
+/* its switches: faint tiles, emerald when on (checked), a little brighter under the pointer */
+button.choice {
+    background: rgba(255, 255, 255, 0.08);
+    backdrop-filter: none;
+    border-radius: 10px;
+    box-shadow: none;
+}
+button.choice:hover { background: rgba(255, 255, 255, 0.13); }
+button.choice:checked { background: rgba(16, 150, 100, 0.92); }
+button.choice:checked:hover { background: rgba(24, 170, 115, 0.96); }
+/* the arrow to more (Wi-Fi's networks): an icon alone, brighter when its switch is on */
+button.flat.sm {
+    background: rgba(0, 0, 0, 0);
+    backdrop-filter: none;
+    box-shadow: none;
+    color: #96cdaf;
+}
+button.flat.sm:checked { color: #f0fff8; accent-color: #f0fff8; }
+/* round keys (แผงควบคุม, power): faint circles */
+button.soft {
+    background: rgba(255, 255, 255, 0.10);
+    backdrop-filter: none;
+    border-radius: 18px;
+    box-shadow: none;
+}
+button.soft:hover { background: rgba(255, 255, 255, 0.20); }
+/* a row of its own at the foot (the battery, the round keys): darker */
+panel.group { background: rgba(0, 0, 0, 0.27); border-radius: 13px; }
+/* the desktop's icons in the words' colour, brighter on a switch that is on, faded where the
+   machine lacks it (off: :disabled); one that says success in emerald (the battery) */
+picture { color: #e8fff3; }
+picture:checked { color: #f0fff8; }
+picture:disabled { color: #6e9680; }
+picture.success { color: #34d399; }
+/* words: quieter where there is nothing to set (a note, a switch the machine lacks), the line
+   under a switch that is on brighter */
+label.muted, label:disabled { color: #82aa94; }
+label.dim:checked { color: #d2ffe8; }

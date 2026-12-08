@@ -3825,6 +3825,9 @@ mod desk {
             } else if let Some(l) = self.ctx_live() {
                 // the right-click menu (desktop.phf) is over everything: only its rows light
                 phai_display::desktop::hover_keys(&l, self.w(), self.h(), self.ptr.0 as i32, self.ptr.1 as i32)
+            } else if self.quick_open && phai_display::quick::panel(self.w(), menubar_h()).contains(self.ptr.0 as i32, self.ptr.1 as i32) {
+                // การตั้งค่าด่วน (quick.phf): its switch, arrow or round key under the pointer lights
+                phai_display::quick::hover_keys(&self.quick_view(), self.w(), menubar_h(), self.ptr.0 as i32, self.ptr.1 as i32)
             } else if let Some(r) = self.snap_menu_win().filter(|r| snap::area(*r, self.w()).contains(self.ptr.0 as i32, self.ptr.1 as i32)) {
                 // Snap's menu (snap.phf): its tile under the pointer lights
                 snap::hover_keys(r, self.w(), self.ptr.0 as i32, self.ptr.1 as i32)
@@ -3893,6 +3896,9 @@ mod desk {
                 }
                 if let Some(r) = self.snap_menu_win() {
                     d = d.union(&snap::area(r, w).grow(4));
+                }
+                if self.quick_open {
+                    d = d.union(&phai_display::quick::panel(w, menubar_h()).grow(4));
                 }
                 for i in self.shown() {
                     if let Some((r, _)) = self.content(&self.wins[i]) {
@@ -4529,9 +4535,7 @@ mod desk {
             }
             // a bar of การตั้งค่าด่วน held and dragged
             if let Some(which) = self.quick_drag {
-                let l = phai_display::quick::layout(self.w(), menubar_h());
-                let bar = if which == 0 { l.bright.1 } else { l.sound.1 };
-                self.quick_bar(which, phai_display::quick::along(bar, x));
+                self.quick_bar(which, phai_display::quick::slide(self.w(), menubar_h(), which, x));
                 return;
             }
             match self.drag {
@@ -4894,7 +4898,7 @@ mod desk {
             // การตั้งค่าด่วน open: a press inside it is its own; outside, it closes (and the press
             // goes nowhere else, as on Windows)
             if pressed && self.quick_open && code != phai_input::BTN_RIGHT {
-                match phai_display::quick::press(&phai_display::quick::layout(sw, menubar_h()), x, y) {
+                match phai_display::quick::press(sw, menubar_h(), x, y) {
                     Some(p) => self.quick_press(p),
                     None => self.quick_toggle(),
                 }

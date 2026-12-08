@@ -13,8 +13,16 @@
 //! - ภาษา: Thai or English (as the ~ key);
 //! - ความสว่าง: the backlight (`/sys/class/backlight/*/brightness` of `max_brightness`, the kernel's
 //!   Documentation/ABI/stable/sysfs-class-backlight); none on a desktop monitor or a VM.
+//!
+//! The panel itself is the Studio form quick.phf in desktop.css's look, laid out and drawn by
+//! phai-surface (Studio writes quick_ui.rs); it was drawn in shell.rs's code first (`quick_panel`,
+//! this file's `layout`) (the owner, 2026-12-08: "ทุกอย่าง ต้องออกจาก phai studio ทั้งหมด"). This file
+//! fills it from the machine ([`live`]), says what each press means ([`press`]) and where it lies
+//! ([`area`]), as large as the desktop's words ([`zoom`]).
 
 use crate::canvas::Rect;
+use crate::quick_ui::FORM;
+use phai_surface::Live;
 
 /// What the panel shows. None in a field: the machine has no such thing (the switch is dimmed and
 /// says so).
@@ -97,42 +105,6 @@ impl Quick {
     }
 }
 
-/// Where everything is, for a screen `w` wide (logical units).
-#[derive(Debug, Clone, PartialEq)]
-pub struct Layout {
-    pub panel: Rect,
-    pub tiles: [Rect; 6],
-    /// The arrows of Wi-Fi, Bluetooth and the language (inside their tiles).
-    pub more: [Rect; 6],
-    /// The two bars: their whole places (to press) and the bars themselves (for the value).
-    pub bright: (Rect, Rect),
-    pub sound: (Rect, Rect),
-    pub foot: Rect,
-    pub settings: Rect,
-    pub power: Rect,
-}
-
-pub fn layout(w: i32, menubar_h: i32) -> Layout {
-    use crate::shell::tx;
-    // grown with the text size (shell::tx), as everything holding words
-    let (tw, th, gap) = (tx(108), tx(68), 10);
-    let (pw, row_h, foot_h) = (32 + 3 * tw + 2 * gap, tx(32), tx(57));
-    let ph = 16 + 2 * (th + gap) + 8 + row_h + 12 + row_h + 16 + foot_h;
-    let panel = Rect::new(w - 8 - pw, menubar_h + 6, pw, ph);
-    let tile = |k: i32| Rect::new(panel.x + 16 + (k % 3) * (tw + gap), panel.y + 16 + (k / 3) * (th + gap), tw, th);
-    let tiles = [tile(0), tile(1), tile(2), tile(3), tile(4), tile(5)];
-    let more = tiles.map(|t| Rect::new(t.right() - 30, t.y + 4, 26, 28));
-    let y = panel.y + 16 + 2 * (th + gap) + 8;
-    let row = |y: i32| {
-        let r = Rect::new(panel.x + 20, y, panel.w - 40, row_h);
-        (r, Rect::new(r.x + 36, r.y + r.h / 2 - 3, r.w - 36, 6))
-    };
-    let foot = Rect::new(panel.x + 1, panel.bottom() - foot_h - 1, panel.w - 2, foot_h);
-    let power = Rect::new(foot.right() - 52, foot.y + (foot.h - 36) / 2, 36, 36);
-    let settings = Rect::new(power.x - 46, power.y, 36, 36);
-    Layout { panel, tiles, more, bright: row(y), sound: row(y + row_h + 12), foot, settings, power }
-}
-
 /// What a press at (x, y) means.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Press {
@@ -146,36 +118,169 @@ pub enum Press {
     Panel,
 }
 
-/// A value from where the pointer is along a bar.
-pub fn along(bar: Rect, x: i32) -> f32 {
-    ((x - bar.x) as f32 / bar.w.max(1) as f32).clamp(0.0, 1.0)
+impl Tile {
+    /// Its button in quick.phf (its icon `<id>_icon`, its name `<id>_name`, its line `<id>_line`, its
+    /// arrow `<id>_more`).
+    pub fn id(self) -> &'static str {
+        match self {
+            Tile::Wifi => "wifi",
+            Tile::Bluetooth => "bluetooth",
+            Tile::Night => "night",
+            Tile::Airplane => "airplane",
+            Tile::Saver => "saver",
+            Tile::Lang => "lang",
+        }
+    }
 }
 
-pub fn press(l: &Layout, x: i32, y: i32) -> Option<Press> {
-    if !l.panel.contains(x, y) {
+/// How much larger than designed the panel is drawn: as large as the desktop's words are
+/// (shell::text_k), as it grew with them before it was a form.
+pub fn zoom() -> f32 {
+    crate::shell::text_k()
+}
+
+/// Where the panel lies, in the form's units (drawn [`zoom`] times larger: shell::quick_panel), on a
+/// screen `w` wide under a menu bar `menubar_h` high: 8 in from the right, 6 under the bar.
+pub fn area(w: i32, menubar_h: i32) -> phai_surface::Rect {
+    let k = zoom();
+    let (fw, fh) = (FORM.size[0] as i32, FORM.size[1] as i32);
+    let right = ((w - 8) as f32 / k).round() as i32;
+    phai_surface::Rect::new(right - fw, ((menubar_h + 6) as f32 / k).round() as i32, fw, fh)
+}
+
+/// A place in the form's units on the screen, its edges [`zoom`] times out (as phai-surface's
+/// Scaled draws it).
+fn on_screen(r: phai_surface::Rect) -> Rect {
+    let k = zoom();
+    let n = |v: i32| (v as f32 * k).round() as i32;
+    Rect::new(n(r.x), n(r.y), n(r.right()) - n(r.x), n(r.bottom()) - n(r.y))
+}
+
+/// A point on the screen in the form's units.
+fn units(x: i32, y: i32) -> (i32, i32) {
+    let k = zoom();
+    ((x as f32 / k).floor() as i32, (y as f32 / k).floor() as i32)
+}
+
+/// The panel's place on the screen (to redraw it, and to know a press is on it).
+pub fn panel(w: i32, menubar_h: i32) -> Rect {
+    on_screen(area(w, menubar_h))
+}
+
+/// Where control `id` of the form lies on the screen (the preview points at a switch).
+pub fn place(w: i32, menubar_h: i32, id: &str) -> Option<Rect> {
+    FORM.rect(area(w, menubar_h), id).map(on_screen)
+}
+
+/// The panel showing `q`: each switch lit when on (checked: its tile, icon, line and arrow), off
+/// when the machine lacks it (`:disabled`, faded; its arrow hidden), its line; a slider or the note
+/// saying there is none; the battery; the words in the desktop's language; its look from desktop.css.
+pub fn live(q: &Quick) -> Live {
+    let mut live = Live::default();
+    live.css = crate::quick_ui::sheet();
+    crate::quick_ui::set_language(&mut live, &phai_surface::words::language());
+    for t in TILES {
+        let (on, can, line) = q.state(t);
+        let id = t.id();
+        if on {
+            for part in ["", "_icon", "_line", "_more"] {
+                live.checked.insert(format!("{id}{part}"));
+            }
+        }
+        if !can {
+            for part in ["", "_icon", "_name"] {
+                live.off.insert(format!("{id}{part}"));
+            }
+            live.hidden.insert(format!("{id}_more"));
+        }
+        live.text.insert(format!("{id}_line"), line);
+    }
+    // the language's icon: ก (Thai) or A (English); on (lit) when Thai
+    if q.thai {
+        live.hidden.insert("lang_en_icon".into());
+    } else {
+        live.hidden.insert("lang_icon".into());
+    }
+    match q.brightness {
+        Some(v) => {
+            live.value.insert("brightness".into(), v.clamp(0.0, 1.0));
+            live.hidden.insert("brightness_note".into());
+        }
+        None => {
+            live.hidden.insert("brightness".into());
+            live.off.insert("bright_icon".into());
+        }
+    }
+    match q.volume {
+        Some((v, muted)) => {
+            live.value.insert("volume".into(), if muted { 0.0 } else { v.min(100) as f32 / 100.0 });
+            live.hidden.insert("volume_note".into());
+            live.hidden.insert(if muted { "sound_icon" } else { "mute_icon" }.into());
+        }
+        None => {
+            live.hidden.insert("volume".into());
+            live.hidden.insert("mute_icon".into());
+            live.off.insert("sound_icon".into());
+        }
+    }
+    if q.battery.is_empty() {
+        live.hidden.insert("battery_icon".into());
+        live.hidden.insert("battery".into());
+    } else {
+        live.text.insert("battery".into(), q.battery.clone());
+    }
+    live
+}
+
+/// A slider's row: from its icon to its end, pressed anywhere (the icon is the bar's start).
+fn slider_row(a: phai_surface::Rect, slider: &str, icon: &str) -> Option<(phai_surface::Rect, phai_surface::Rect)> {
+    let (s, i) = (FORM.rect(a, slider)?, FORM.rect(a, icon)?);
+    Some((phai_surface::Rect::new(i.x, s.y, s.right() - i.x, s.h), s))
+}
+
+/// What a press at (x, y) on a screen `w` wide means; None outside the panel. Every switch can be
+/// pressed here (main.rs does nothing for one the machine lacks).
+pub fn press(w: i32, menubar_h: i32, x: i32, y: i32) -> Option<Press> {
+    let a = area(w, menubar_h);
+    let (ux, uy) = units(x, y);
+    if !a.contains(ux, uy) {
         return None;
     }
-    for (k, t) in TILES.iter().enumerate() {
-        if t.has_more() && l.more[k].contains(x, y) {
-            return Some(Press::More(*t));
+    if let Some(c) = FORM.hit(a, &Live::default(), ux, uy) {
+        match c.id {
+            "settings" => return Some(Press::Settings),
+            "power" => return Some(Press::Power),
+            id => {
+                for t in TILES {
+                    if id == t.id() {
+                        return Some(Press::Switch(t));
+                    }
+                    if t.has_more() && id.strip_suffix("_more") == Some(t.id()) {
+                        return Some(Press::More(t));
+                    }
+                }
+            }
         }
-        if l.tiles[k].contains(x, y) {
-            return Some(Press::Switch(*t));
+    }
+    for (slider, icon, make) in [("brightness", "bright_icon", Press::Brightness as fn(f32) -> Press), ("volume", "sound_icon", Press::Sound)] {
+        if let Some((_, s)) = slider_row(a, slider, icon).filter(|(row, _)| row.contains(ux, uy)) {
+            return Some(make(phai_surface::modern::slider_value(s, false, ux)));
         }
-    }
-    if l.bright.0.contains(x, y) {
-        return Some(Press::Brightness(along(l.bright.1, x)));
-    }
-    if l.sound.0.contains(x, y) {
-        return Some(Press::Sound(along(l.sound.1, x)));
-    }
-    if l.settings.contains(x, y) {
-        return Some(Press::Settings);
-    }
-    if l.power.contains(x, y) {
-        return Some(Press::Power);
     }
     Some(Press::Panel)
+}
+
+/// The value of slider `which` (0 brightness, 1 sound) held and dragged to `x`.
+pub fn slide(w: i32, menubar_h: i32, which: u8, x: i32) -> f32 {
+    let id = if which == 0 { "brightness" } else { "volume" };
+    FORM.rect(area(w, menubar_h), id).map_or(0.0, |s| phai_surface::modern::slider_value(s, false, units(x, 0).0))
+}
+
+/// What lights under the pointer at (x, y): the switch, the arrow or the round key (a switch the
+/// machine lacks does not).
+pub fn hover_keys(q: &Quick, w: i32, menubar_h: i32, x: i32, y: i32) -> Vec<String> {
+    let (ux, uy) = units(x, y);
+    FORM.hover_keys(area(w, menubar_h), &live(q), ux, uy)
 }
 
 /// The backlight from its two files' text (`brightness`, `max_brightness`), 0..1.
@@ -275,29 +380,60 @@ pub mod machine {
 mod tests {
     use super::*;
 
-    /// Every place inside the panel and the screen; a press finds what is there.
+    /// The panel comes out of its form (quick.phf): under the menu bar at the right, every place
+    /// inside it; a press finds what is there; what it shows follows the machine.
     #[test]
-    fn the_panel_and_its_presses() {
-        let l = layout(1280, 28);
-        assert!(l.panel.right() <= 1280 && l.panel.y > 28);
-        for r in l.tiles.iter().chain([&l.bright.0, &l.sound.0, &l.settings, &l.power]) {
-            assert!(r.x >= l.panel.x && r.right() <= l.panel.right() && r.y >= l.panel.y && r.bottom() <= l.panel.bottom(), "{r:?}");
+    fn quick_settings_come_out_of_their_form() {
+        let p = panel(1280, 28);
+        assert_eq!((p.right(), p.y), (1280 - 8, 28 + 6), "{p:?}");
+        assert_eq!((p.w, p.h), (FORM.size[0] as i32, FORM.size[1] as i32), "at Phai's own text size, as designed");
+        let at = |id: &str| place(1280, 28, id).unwrap_or_else(|| panic!("{id}"));
+        for id in ["wifi", "lang", "brightness", "volume", "foot", "settings", "power"] {
+            let r = at(id);
+            assert!(r.x >= p.x && r.right() <= p.right() && r.y >= p.y && r.bottom() <= p.bottom(), "{id} {r:?}");
         }
         let c = |r: Rect| (r.x + r.w / 2, r.y + r.h / 2);
-        let (x, y) = c(l.tiles[2]);
-        assert_eq!(press(&l, x, y), Some(Press::Switch(Tile::Night)));
-        let (x, y) = c(l.more[0]);
-        assert_eq!(press(&l, x, y), Some(Press::More(Tile::Wifi)));
+        let (x, y) = c(at("night"));
+        assert_eq!(press(1280, 28, x, y), Some(Press::Switch(Tile::Night)));
+        let (x, y) = c(at("wifi_more"));
+        assert_eq!(press(1280, 28, x, y), Some(Press::More(Tile::Wifi)));
         // the night light has no arrow: its corner is the switch
-        let (x, y) = c(l.more[2]);
-        assert_eq!(press(&l, x, y), Some(Press::Switch(Tile::Night)));
-        let b = l.bright.1;
-        assert_eq!(press(&l, b.x + b.w / 2, b.y + 2), Some(Press::Brightness(0.5)));
-        assert!(matches!(press(&l, l.sound.1.right() - 1, l.sound.1.y), Some(Press::Sound(v)) if v > 0.99));
-        assert_eq!(press(&l, l.sound.1.x - 30, l.sound.1.y), Some(Press::Sound(0.0)), "the icon is the bar's start");
-        let (x, y) = c(l.power);
-        assert_eq!(press(&l, x, y), Some(Press::Power));
-        assert_eq!(press(&l, 10, 400), None);
+        let n = at("night");
+        assert_eq!(press(1280, 28, n.right() - 12, n.y + 18), Some(Press::Switch(Tile::Night)));
+        let b = at("brightness");
+        assert!(matches!(press(1280, 28, b.x + b.w / 2, b.y + 2), Some(Press::Brightness(v)) if (v - 0.5).abs() < 0.01));
+        let s = at("volume");
+        assert!(matches!(press(1280, 28, s.right() - 1, s.y), Some(Press::Sound(v)) if v > 0.99));
+        assert_eq!(press(1280, 28, at("sound_icon").x + 2, s.y + 4), Some(Press::Sound(0.0)), "the icon is the bar's start");
+        assert!((slide(1280, 28, 1, s.x + s.w / 2) - 0.5).abs() < 0.01);
+        let (x, y) = c(at("power"));
+        assert_eq!(press(1280, 28, x, y), Some(Press::Power));
+        let (x, y) = c(at("settings"));
+        assert_eq!(press(1280, 28, x, y), Some(Press::Settings));
+        assert_eq!(press(1280, 28, p.x + 3, p.y + 3), Some(Press::Panel));
+        assert_eq!(press(1280, 28, 10, 400), None);
+
+        // a laptop: Wi-Fi joined, Bluetooth missing, Thai, a backlight, sound, a battery
+        let q = Quick { wifi: Some((true, "office".into())), thai: true, layout: "เกษมณี".into(), brightness: Some(0.7), volume: Some((40, false)), battery: "76%".into(), ..Quick::default() };
+        let l = live(&q);
+        assert!(l.css.is_some(), "desktop.css's look");
+        assert!(["wifi", "wifi_icon", "wifi_line", "wifi_more", "lang"].iter().all(|id| l.checked.contains(*id)));
+        assert!(!l.checked.contains("night"));
+        assert!(["bluetooth", "bluetooth_icon", "bluetooth_name"].iter().all(|id| l.off.contains(*id)) && l.hidden.contains("bluetooth_more"), "the machine lacks it");
+        assert_eq!(l.text.get("wifi_line").map(String::as_str), Some("office"));
+        assert_eq!((l.value.get("brightness"), l.value.get("volume")), (Some(&0.7), Some(&0.4)));
+        assert!(["brightness_note", "volume_note", "mute_icon", "lang_en_icon"].iter().all(|id| l.hidden.contains(*id)));
+        assert_eq!(l.text.get("battery").map(String::as_str), Some("76%"));
+        let (x, y) = c(at("night"));
+        assert!(!hover_keys(&q, 1280, 28, x, y).is_empty(), "the switch under the pointer lights");
+        let (x, y) = c(at("bluetooth"));
+        assert!(hover_keys(&q, 1280, 28, x, y).is_empty(), "one the machine lacks does not");
+        // a VM: no backlight, no sound card, no battery, English, sound muted elsewhere
+        let l = live(&Quick { volume: None, ..Quick::default() });
+        assert!(["brightness", "volume", "mute_icon", "battery", "battery_icon", "lang_icon"].iter().all(|id| l.hidden.contains(*id)));
+        assert!(l.off.contains("bright_icon") && l.off.contains("sound_icon"));
+        let l = live(&Quick { volume: Some((40, true)), ..Quick::default() });
+        assert!(l.hidden.contains("sound_icon") && !l.hidden.contains("mute_icon") && l.value.get("volume") == Some(&0.0), "muted");
     }
 
     /// Each switch's words, and the ones the machine lacks dimmed.

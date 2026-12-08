@@ -16,6 +16,7 @@ pub mod drives;
 pub mod programs;
 pub mod programs_ui;
 pub mod quick;
+pub mod quick_ui;
 pub mod server;
 pub mod server_manager;
 pub mod server_manager_ui;
