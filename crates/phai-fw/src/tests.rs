@@ -15,10 +15,10 @@ fn the_base_follows_alpines_input_chain_in_order() {
 #[test]
 fn phais_ports_come_after_the_base() {
     let ports = conf::default_ports();
-    assert_eq!(ports.iter().map(|p| (p.proto, p.port)).collect::<Vec<_>>(), vec![(TCP, 22), (TCP, 80), (TCP, 443), (UDP, 5353), (TCP, 7419), (UDP, 123), (TCP, 445)]);
+    assert_eq!(ports.iter().map(|p| (p.proto, p.port)).collect::<Vec<_>>(), vec![(TCP, 22), (TCP, 80), (TCP, 443), (UDP, 5353), (TCP, 7419), (UDP, 123), (TCP, 445), (UDP, 3702), (TCP, 5357)]);
     let r = input_rules(&ports);
-    assert_eq!(r.len(), 36, "24 of the base, 6 ports, 445 six times (the office's networks only)");
-    assert!(r[30..].iter().all(|r| r.matches[0] != Match::L4proto(TCP)), "445 never without its source");
+    assert_eq!(r.len(), 48, "24 of the base, 6 ports, 445, 3702 and 5357 six times each (the office's networks only)");
+    assert!(r[30..].iter().all(|r| matches!(r.matches[0], Match::Nfproto(_))), "445, 3702, 5357 never without their source");
     assert_eq!(r[24].matches[1], Match::Payload { base: Base::Transport, offset: 2, value: vec![0, 22], mask: None });
 }
 

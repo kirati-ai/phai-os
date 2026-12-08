@@ -11,3 +11,6 @@ license.workspace = true
 phai-crypto = { path = "../phai-crypto" }
 # the shares and who may use them: Phai Directory's file (docs/directory.md)
 phai-directory = { path = "../phai-directory" }
+# WS-Discovery (wsd_net.rs): this machine's addresses, and the HTTP its metadata is read over
+phai-discover = { path = "../phai-discover" }
+phai-http = { path = "../phai-http" }

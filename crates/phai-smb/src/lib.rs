@@ -27,6 +27,7 @@ pub mod share;
 pub mod sign;
 pub mod watch;
 pub mod wire;
+pub mod wsd;
 
 /// Windows' time: 100-nanosecond steps since 1601-01-01 (MS-DTYP 2.3.3).
 pub fn filetime(unix_secs: u64, nanos: u32) -> u64 {

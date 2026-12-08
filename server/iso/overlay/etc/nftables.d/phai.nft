@@ -19,5 +19,9 @@ table inet filter {
 		udp dport 123 accept comment "NTP for the office (phai-ntp)"
 		ip saddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } tcp dport 445 accept comment "shared folders, from the office's own networks only (phai-smb)"
 		ip6 saddr { fc00::/7, fe80::/10 } tcp dport 445 accept comment "shared folders, from the office's own networks only (phai-smb)"
+		ip saddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } udp dport 3702 accept comment "WS-Discovery (phai-smb)"
+		ip6 saddr { fc00::/7, fe80::/10 } udp dport 3702 accept comment "WS-Discovery (phai-smb)"
+		ip saddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } tcp dport 5357 accept comment "WS-Discovery's metadata (phai-smb)"
+		ip6 saddr { fc00::/7, fe80::/10 } tcp dport 5357 accept comment "WS-Discovery's metadata (phai-smb)"
 	}
 }

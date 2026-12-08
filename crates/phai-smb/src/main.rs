@@ -1,6 +1,8 @@
 //! `phai-smb`: Phai's file sharing server (docs/smb.md).
 //!
 //!   phai-smb [--listen ADDR] [--port N] [--users FILE] [--name NAME] [--directory FILE] [--encrypt]
+//!            [--workgroup NAME] [--no-wsd]
+//!       --no-wsd: no WS-Discovery (UDP 3702, TCP 5357), for Windows' Network; WORKGROUP unless --workgroup
 //!       listen (port 445 on every address) and serve each client in a thread of its own;
 //!       --encrypt: every session sealed (SMB 3; clients that cannot are refused)
 //!   phai-smb --hash
@@ -23,6 +25,9 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
+
+#[cfg(unix)]
+mod wsd_net;
 
 /// Random bytes from the operating system.
 fn random(b: &mut [u8]) {
@@ -241,6 +246,13 @@ fn run(args: &[String]) -> Result<(), String> {
     }
     .map_err(|e| format!("port {port}: {e}"))?;
     eprintln!("phai-smb: {name} listening on port {port}, {} people may sign in{}", cfg.users.len(), if cfg.encrypt { ", every session sealed" } else { "" });
+    // Windows' Network finds it (WS-Discovery, docs/smb.md ส6); --no-wsd for a second server on
+    // another port, as the tests run
+    #[cfg(unix)]
+    if !args.iter().any(|a| a == "--no-wsd") {
+        let me = phai_smb::wsd::Device { address: phai_smb::wsd::urn(&guid), name: name.clone(), workgroup: arg(args, "--workgroup").unwrap_or_else(|| "WORKGROUP".into()), version: env!("CARGO_PKG_VERSION").into(), instance: now_secs() };
+        wsd_net::start(me, random);
+    }
     let live = Arc::new(AtomicUsize::new(0));
     for s in listener.incoming() {
         let Ok(s) = s else { continue };

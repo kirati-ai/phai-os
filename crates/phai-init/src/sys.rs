@@ -571,6 +571,11 @@ struct Init {
     svcs: Vec<Svc>,
     begun: Instant,
     ctl: Option<std::fs::File>,
+    /// Phai services a reload stopped because they left their runlevels (or their file went):
+    /// started again when a reload finds them wanted once more (seen 2026-12-08: phai-smb turned
+    /// off and on again from จัดการเซิร์ฟเวอร์ stayed stopped). One stopped by `phai-init stop`
+    /// is not here, and stays stopped.
+    left: Vec<String>,
 }
 
 impl Init {
@@ -728,6 +733,8 @@ impl Init {
             return None;
         };
         log(&format!("{verb} {name} (asked)"));
+        // asked by name: what the admin said holds, not what a reload did
+        self.left.retain(|n| n != name);
         if verb == "stop" || verb == "restart" {
             self.stop(i);
             if verb == "restart" {
@@ -795,12 +802,23 @@ impl Init {
                             self.svcs[i].next = Some(Instant::now() + Duration::from_millis(300));
                         }
                     }
+                    // back in a runlevel after a reload took it out: started again
+                    if self.svcs[i].state == State::Stopped && self.left.contains(&name) {
+                        self.left.retain(|n| *n != name);
+                        self.svcs[i].backoff.reset();
+                        self.svcs[i].state = State::Waiting;
+                        self.svcs[i].next = Some(Instant::now() + Duration::from_millis(300));
+                        added += 1;
+                    }
                 }
                 Some(Err(e)) => log(&format!("reload: {name}: {e}; the running one kept")),
                 _ => {
                     if self.svcs[i].state != State::Stopped {
                         self.stop(i);
                         stopped += 1;
+                        if !self.left.contains(&name) {
+                            self.left.push(name);
+                        }
                     }
                 }
             }
@@ -962,7 +980,7 @@ pub fn main() -> ! {
         sigprocmask(SIG_BLOCK, &set, std::ptr::null_mut());
         reboot(RB_DISABLE_CAD);
     }
-    let mut init = Init { svcs: Vec::new(), begun, ctl: None };
+    let mut init = Init { svcs: Vec::new(), begun, ctl: None, left: Vec::new() };
     // The boot: a panic here hands over to OpenRC.
     if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| init.boot())).is_err() {
         fall_back("phai-init failed while booting");
