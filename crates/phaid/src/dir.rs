@@ -51,6 +51,11 @@ fn fault(m: impl Into<String>) -> Fault {
 /// Writes through `path.new`, with `like`'s mode and owner if it exists (shadow stays 0640
 /// root:shadow), then renames it over `path`.
 pub(crate) fn write_over(path: &Path, text: &str, mode: u32) -> io::Result<()> {
+    // a new machine has no /var/lib/phai yet (Phai Server's CD, 2026-12-08: the first person
+    // added was refused "No such file or directory")
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir)?;
+    }
     let tmp = path.with_extension("new");
     {
         let mut f = std::fs::File::create(&tmp)?;
@@ -558,6 +563,19 @@ mod tests {
         std::fs::write(&place.file, "{broken").unwrap();
         forget();
         assert!(command_at(&req("dir-show", vec![]), &place, 0).unwrap_err().message.starts_with("the directory is not used until its file is right"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+#[cfg(test)]
+mod write_over_tests {
+    #[test]
+    fn a_new_machine_gets_its_folder() {
+        let root = std::env::temp_dir().join(format!("phaid-write-over-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let file = root.join("var").join("lib").join("phai").join("directory.json");
+        super::write_over(&file, "{}", 0o600).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "{}");
         let _ = std::fs::remove_dir_all(&root);
     }
 }
