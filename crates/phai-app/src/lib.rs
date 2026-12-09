@@ -720,6 +720,12 @@ pub fn wheel(prog: &mut dyn Program, area: Rect, x: i32, y: i32, dx: f32, dy: f3
             prog.pointer(Pointer::Wheel(x, y, dx, dy));
             return true;
         }
+        // Ctrl over a text box its program zooms (สารไผ่'s reading pane, Outlook's): ten per cent a
+        // notch; the program reads `live.zoom[id]` when it is told of the wheel below
+        if ctrl && form.zoom_text(area, prog.live_mut(), x, y, notches) {
+            prog.pointer(Pointer::Wheel(x, y, dx, dy));
+            return true;
+        }
         if form.scroll(area, prog.live_mut(), x, y, notches) {
             return true;
         }
@@ -2396,6 +2402,56 @@ mod tests {
         assert!(wheel(&mut s, area, 200, 150, 0.0, 48.0, false));
         assert_eq!(s.live.grids["sheet"].zoom, 10, "without Ctrl the zoom stays");
         assert!(s.live.grids["sheet"].top > top, "and the sheet scrolls");
+    }
+
+    /// Ctrl and the wheel over a text box its program zooms (สารไผ่'s reading pane) zoom its words,
+    /// ten per cent a notch, and the program is told; a box not zoomed, or no Ctrl, only scrolls.
+    #[test]
+    fn ctrl_and_the_wheel_zoom_a_text_box() {
+        static PANE: Form<'static> = Form {
+            name: "P",
+            title: "",
+            size: [400, 300],
+            controls: &[
+                Control { kind: Kind::Text, id: "body", text: "", bounds: [0, 0, 400, 250], anchor: LEFT | TOP, class: "readonly", image: "", font_size: 0, bold: false, on_click: "" },
+                Control { kind: Kind::Edit, id: "find", text: "", bounds: [0, 260, 400, 36], anchor: LEFT | TOP, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+            ],
+        };
+        struct P {
+            live: Live,
+            wheels: u32,
+        }
+        impl Program for P {
+            fn form(&self) -> &Form<'static> {
+                &PANE
+            }
+            fn live(&self) -> &Live {
+                &self.live
+            }
+            fn live_mut(&mut self) -> &mut Live {
+                &mut self.live
+            }
+            fn clicked(&mut self, _c: &Control<'static>) {}
+            fn pointer(&mut self, p: Pointer) -> bool {
+                if matches!(p, Pointer::Wheel(..)) {
+                    self.wheels += 1;
+                }
+                false
+            }
+        }
+        let area = Rect::new(0, 0, 400, 300);
+        let mut s = P { live: Live::default(), wheels: 0 };
+        s.live.zoom.insert("body".into(), 100);
+        assert!(wheel(&mut s, area, 200, 100, 0.0, -48.0, true));
+        assert_eq!(s.live.zoom["body"], 110, "up: larger");
+        assert_eq!(s.wheels, 1, "the program is told, to show the zoom");
+        assert!(wheel(&mut s, area, 200, 100, 0.0, 96.0, true));
+        assert_eq!(s.live.zoom["body"], 90, "down two notches");
+        wheel(&mut s, area, 200, 100, 0.0, 48.0, false);
+        assert_eq!(s.live.zoom["body"], 90, "without Ctrl the zoom stays");
+        wheel(&mut s, area, 200, 278, 0.0, -48.0, true);
+        assert!(!s.live.zoom.contains_key("find"), "a box its program does not zoom");
+        assert_eq!(s.live.zoom["body"], 90);
     }
 
     /// Over a grove the light on the glass follows the pointer, eased, and the window is drawn
