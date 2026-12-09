@@ -42,6 +42,12 @@ fn opt(fd: i32, name: i32, value: &[u8]) -> io::Result<()> {
 /// UDP port 68 on this interface only (SO_BINDTODEVICE), able to broadcast. Bound before the
 /// interface has an address: the server's broadcast answers (flag B, RFC 2131 4.1) still come in.
 pub fn dhcp_socket(iface: &str) -> io::Result<UdpSocket> {
+    udp_socket(iface, CLIENT_PORT)
+}
+
+/// A UDP port on this interface only, able to broadcast: 68 for the client, 67 for the server
+/// (whose DISCOVERs come to 255.255.255.255, which a socket bound to 0.0.0.0 hears).
+pub fn udp_socket(iface: &str, port: u16) -> io::Result<UdpSocket> {
     // SAFETY: plain socket(2); the descriptor goes into a UdpSocket that closes it.
     let fd = check(unsafe { socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0) })?;
     let one = 1i32.to_ne_bytes();
@@ -52,7 +58,7 @@ pub fn dhcp_socket(iface: &str) -> io::Result<UdpSocket> {
         // struct sockaddr_in: family, port (network order), 0.0.0.0, zero.
         let mut sa = [0u8; 16];
         sa[0..2].copy_from_slice(&(AF_INET as u16).to_ne_bytes());
-        sa[2..4].copy_from_slice(&CLIENT_PORT.to_be_bytes());
+        sa[2..4].copy_from_slice(&port.to_be_bytes());
         // SAFETY: the kernel reads 16 bytes of `sa`.
         check(unsafe { bind(fd, sa.as_ptr(), 16) })?;
         Ok(())
@@ -203,42 +209,66 @@ extern "C" {
 }
 
 const AF_PACKET: i32 = 17;
-const ETH_P_IP: u16 = 0x0800;
+pub const ETH_P_IP: u16 = 0x0800;
+pub const ETH_P_ARP: u16 = 0x0806;
 
 /// A packet socket (packet(7), SOCK_DGRAM: frames without their Ethernet header) on one
-/// interface, for IPv4 only: how DHCP is heard before the interface has an address.
+/// interface, for one protocol: IPv4, how DHCP is heard before the interface has an address,
+/// or ARP, how the server checks an address is free.
 pub struct Packet {
     fd: i32,
     index: u32,
+    proto: u16,
 }
 
 impl Packet {
+    /// IPv4, sending and receiving.
     pub fn open(index: u32) -> io::Result<Packet> {
+        Packet::bound(index, ETH_P_IP)
+    }
+
+    /// Sending and receiving `proto`.
+    pub fn bound(index: u32, proto: u16) -> io::Result<Packet> {
         // SAFETY: plain socket(2); the protocol is in network order.
-        let fd = check(unsafe { socket(AF_PACKET, SOCK_DGRAM | SOCK_CLOEXEC, ETH_P_IP.to_be() as i32) })?;
-        let p = Packet { fd, index };
+        let fd = check(unsafe { socket(AF_PACKET, SOCK_DGRAM | SOCK_CLOEXEC, proto.to_be() as i32) })?;
+        let p = Packet { fd, index, proto };
         let sa = p.sockaddr(&[0; 6]);
         // SAFETY: the kernel reads the 20 bytes of a struct sockaddr_ll.
+        // on failure `p` is dropped, which closes the descriptor
         check(unsafe { bind(fd, sa.as_ptr(), sa.len() as u32) })?;
         Ok(p)
+    }
+
+    /// Sending `proto` only: protocol 0 and no bind, so nothing queues on it (a socket that took
+    /// every IPv4 packet of the interface would fill with what it never reads).
+    pub fn sender(index: u32, proto: u16) -> io::Result<Packet> {
+        // SAFETY: plain socket(2).
+        let fd = check(unsafe { socket(AF_PACKET, SOCK_DGRAM | SOCK_CLOEXEC, 0) })?;
+        Ok(Packet { fd, index, proto })
     }
 
     /// struct sockaddr_ll: family, protocol (network order), ifindex, hatype, pkttype, halen, addr[8].
     fn sockaddr(&self, mac: &[u8; 6]) -> [u8; 20] {
         let mut sa = [0u8; 20];
         sa[0..2].copy_from_slice(&(AF_PACKET as u16).to_ne_bytes());
-        sa[2..4].copy_from_slice(&ETH_P_IP.to_be_bytes());
+        sa[2..4].copy_from_slice(&self.proto.to_be_bytes());
         sa[4..8].copy_from_slice(&(self.index as i32).to_ne_bytes());
         sa[11] = 6;
         sa[12..18].copy_from_slice(mac);
         sa
     }
 
-    /// Sends an IPv4 packet to every machine on the link (ff:ff:ff:ff:ff:ff).
-    pub fn broadcast(&self, ip_packet: &[u8]) -> io::Result<()> {
-        let sa = self.sockaddr(&[0xff; 6]);
-        // SAFETY: the kernel reads `ip_packet` and the 20-byte address.
-        let n = unsafe { sendto(self.fd, ip_packet.as_ptr(), ip_packet.len(), 0, sa.as_ptr(), sa.len() as u32) };
+    /// Sends a packet to every machine on the link (ff:ff:ff:ff:ff:ff).
+    pub fn broadcast(&self, packet: &[u8]) -> io::Result<()> {
+        self.send(packet, &[0xff; 6])
+    }
+
+    /// Sends a packet in a frame to one hardware address: a reply to a client that has no address
+    /// yet, which the kernel's own routing could not deliver (RFC 2131 4.1).
+    pub fn send(&self, packet: &[u8], mac: &[u8; 6]) -> io::Result<()> {
+        let sa = self.sockaddr(mac);
+        // SAFETY: the kernel reads `packet` and the 20-byte address.
+        let n = unsafe { sendto(self.fd, packet.as_ptr(), packet.len(), 0, sa.as_ptr(), sa.len() as u32) };
         if n < 0 {
             return Err(io::Error::last_os_error());
         }
@@ -261,5 +291,25 @@ impl Drop for Packet {
     fn drop(&mut self) {
         // SAFETY: the descriptor is ours.
         unsafe { close(self.fd) };
+    }
+}
+
+/// Does a machine on the link answer for `target`? An ARP request from this server, then
+/// whatever ARP comes back within `wait` (RFC 2131 4.4.1's check before an address is offered).
+pub fn arp_in_use(index: u32, mac: &[u8; 6], me: std::net::Ipv4Addr, target: std::net::Ipv4Addr, wait: std::time::Duration) -> io::Result<bool> {
+    let p = Packet::bound(index, ETH_P_ARP)?;
+    p.broadcast(&crate::server::arp_request(mac, me, target))?;
+    let end = std::time::Instant::now() + wait;
+    let mut buf = [0u8; 64];
+    loop {
+        let left = end.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return Ok(false);
+        }
+        if let Some(n) = p.recv(&mut buf, left) {
+            if crate::server::arp_sender(&buf[..n]) == Some(target) {
+                return Ok(true);
+            }
+        }
     }
 }

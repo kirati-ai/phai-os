@@ -322,7 +322,7 @@ fn netlink_add_address_is_laid_out_as_rtnetlink_h() {
     assert_eq!(&b[16..20], &[2, 24, 0, 0]); // AF_INET, /24, flags, scope universe
     assert_eq!(u32::from_ne_bytes(b[20..24].try_into().unwrap()), 2);
     // IFA_LOCAL: length 8, type 2, the address.
-    assert_eq!(&b[24..28], &[8, 0, 2, 0][..].iter().copied().collect::<Vec<_>>()[..]);
+    assert_eq!(&b[24..28], &[8, 0, 2, 0][..]);
     assert_eq!(&b[28..32], &ME.octets());
     // Every attribute starts on 4 bytes, and the route message too.
     let r = netlink::route(3, true, 2, (Ipv4Addr::UNSPECIFIED, 0, SERVER), ME, 202);
@@ -374,4 +374,11 @@ fn udp_in_ipv4_round_trips_and_bad_checksums_are_refused() {
     let mut frag = p.clone();
     frag[6] = 0x20; // more fragments
     assert_eq!(ip::parse_udp(&frag), None);
+}
+
+#[test]
+fn log_times() {
+    assert_eq!(crate::stamp(0), "1970-01-01T00:00:00Z");
+    assert_eq!(crate::stamp(951_782_400), "2000-02-29T00:00:00Z");
+    assert_eq!(crate::stamp(1_800_000_000), "2027-01-15T08:00:00Z");
 }

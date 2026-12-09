@@ -1,0 +1,3 @@
+# Phai Server's ชื่อเครื่องในออฟฟิศ role (phai-dns serve, RFC 1035; blueprint decision 50): not in a runlevel
+# until จัดการเซิร์ฟเวอร์ > เพิ่มบริการ > ชื่อเครื่องในออฟฟิศ turns it on (phaid's service-on dns)
+run = /usr/local/bin/phai-dns serve

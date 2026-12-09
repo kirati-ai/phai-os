@@ -8,7 +8,7 @@ use phai_json::Value;
 use std::path::Path;
 
 /// (what จัดการเซิร์ฟเวอร์ asks for, the service's file in /etc/phai/services)
-pub const ROLES: [(&str, &str); 1] = [("files", "phai-smb")];
+pub const ROLES: [(&str, &str); 3] = [("files", "phai-smb"), ("dhcp", "phai-dhcp-server"), ("dns", "phai-dns")];
 
 /// The shared folders' service is turned on (phaid's mDNS announces `_smb._tcp` while it is).
 #[cfg_attr(not(unix), allow(dead_code))]
@@ -41,7 +41,16 @@ pub fn command(req: &Request) -> Result<Value, Fault> {
         let known: Vec<&str> = ROLES.iter().map(|r| r.0).collect();
         return Err(Fault::new(Code::BadArgs, format!("no service {name:?} (services: {})", known.join(", "))));
     };
+    let mut fixed_note = String::new();
+    if *role == "dhcp" && on {
+        // a DHCP server keeps its address: one from DHCP is made fixed first (the same address)
+        fixed_note = fix_address().map_err(|e| Fault::new(Code::Failed, e))?;
+    }
     switch(Path::new(SERVICES), Path::new(RUNLEVEL), svc, on).map_err(|e| Fault::new(Code::Failed, e))?;
+    if *role == "dns" {
+        // the DHCP role gives clients this server as their name server only while DNS is on
+        hup("phai-dhcp serve");
+    }
     // phai-init (PID 1) reads the runlevel again: what came is started, what left is stopped
     let reload = std::process::Command::new("phai-init").arg("reload").output();
     let note = match reload {
@@ -49,7 +58,90 @@ pub fn command(req: &Request) -> Result<Value, Fault> {
         Ok(o) => format!("phai-init reload: {}", String::from_utf8_lossy(&o.stderr).trim()),
         Err(e) => format!("phai-init reload: {e} (it starts at the next boot)"),
     };
+    let note = if fixed_note.is_empty() { note } else { format!("{fixed_note}; {note}") };
     Ok(Value::object([("service", Value::from(*role)), ("on", Value::from(on)), ("note", Value::from(note.as_str()))]))
+}
+
+/// SIGHUP to the process whose command line is `cmd` (its words joined by spaces): read your
+/// settings again.
+#[cfg(unix)]
+pub fn hup(cmd: &str) {
+    extern "C" {
+        fn kill(pid: i32, sig: i32) -> i32;
+    }
+    let Ok(dir) = std::fs::read_dir("/proc") else { return };
+    for e in dir.flatten() {
+        let Ok(pid) = e.file_name().to_string_lossy().parse::<i32>() else { continue };
+        let line = std::fs::read(e.path().join("cmdline")).unwrap_or_default();
+        let words: Vec<String> = line.split(|b| *b == 0).filter(|w| !w.is_empty()).map(|w| String::from_utf8_lossy(w).into_owned()).collect();
+        let name = words.first().map(|w| w.rsplit('/').next().unwrap_or(w).to_string()).unwrap_or_default();
+        if !words.is_empty() && std::iter::once(name).chain(words[1..].iter().cloned()).collect::<Vec<_>>().join(" ") == cmd {
+            // SAFETY: kill(2) with a pid read from /proc.
+            unsafe { kill(pid, 1) };
+        }
+    }
+}
+
+#[cfg(not(unix))]
+pub fn hup(_: &str) {}
+
+/// The interface with the default route made fixed when its address came from DHCP: the
+/// stanza in /etc/network/interfaces written `inet static` with the address and gateway it has
+/// now (for the next boot), then `phai-dhcp keep` (the client stops without giving the address
+/// back, and the address is kept with no end). Says what it did ("" when nothing was needed).
+#[cfg(unix)]
+fn fix_address() -> Result<String, String> {
+    let route = std::fs::read_to_string("/proc/net/route").unwrap_or_default();
+    let Some((iface, gw)) = phai_dhcp::server::default_route(&route) else { return Ok(String::new()) };
+    if !Path::new(&format!("/run/phai-dhcp.{iface}.pid")).exists() {
+        return Ok(String::new());
+    }
+    let here = phai_discover::net::here();
+    let Some((addr, _, prefix, _)) = here.v4.iter().find(|v| v.3 == iface).cloned() else { return Ok(String::new()) };
+    let path = "/etc/network/interfaces";
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    if let Some(new) = fixed(&text, &iface, addr, prefix, Some(gw)) {
+        std::fs::write(format!("{path}.phaid"), new).and_then(|_| std::fs::rename(format!("{path}.phaid"), path)).map_err(|e| format!("{path}: {e}"))?;
+    }
+    let out = std::process::Command::new("phai-dhcp").args(["keep", &iface]).output().map_err(|e| format!("phai-dhcp keep: {e}"))?;
+    if !out.status.success() {
+        return Err(format!("phai-dhcp keep {iface}: {}", String::from_utf8_lossy(&out.stderr).trim()));
+    }
+    Ok(format!("{iface} fixed at {addr}/{prefix}"))
+}
+
+#[cfg(not(unix))]
+fn fix_address() -> Result<String, String> {
+    Ok(String::new())
+}
+
+/// /etc/network/interfaces with `iface`'s `inet dhcp` stanza written `inet static` at
+/// `addr/prefix` (and `gateway`), its DHCP-only lines dropped, everything else as it was. None
+/// when there is no such stanza (already fixed, or not written there).
+pub fn fixed(text: &str, iface: &str, addr: std::net::Ipv4Addr, prefix: u8, gateway: Option<std::net::Ipv4Addr>) -> Option<String> {
+    let mut out = String::new();
+    let mut found = false;
+    let mut skipping = false;
+    for line in text.lines() {
+        let w: Vec<&str> = line.split_whitespace().collect();
+        let indented = line.starts_with(|c: char| c.is_whitespace()) && !w.is_empty();
+        if skipping && indented {
+            continue;
+        }
+        skipping = false;
+        if !found && w.len() == 4 && w[0] == "iface" && w[1] == iface && w[2] == "inet" && w[3] == "dhcp" {
+            found = true;
+            skipping = true;
+            out += &format!("iface {iface} inet static\n\taddress {addr}/{prefix}\n");
+            if let Some(g) = gateway {
+                out += &format!("\tgateway {g}\n");
+            }
+            continue;
+        }
+        out += line;
+        out.push('\n');
+    }
+    found.then_some(out)
 }
 
 /// The runlevel's link for `svc` made or removed; Ok when it already is as asked.
@@ -106,6 +198,22 @@ mod tests {
         assert!(std::fs::symlink_metadata(runlevel.join("phai-smb")).is_err());
         switch(&services, &runlevel, "phai-smb", false).unwrap();
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_dhcp_address_is_made_fixed() {
+        let ifs = "auto lo\niface lo inet loopback\n\nauto eth0\niface eth0 inet dhcp\n\thostname phai\n\nauto eth1\niface eth1 inet dhcp\n";
+        let a = std::net::Ipv4Addr::new(192, 168, 1, 10);
+        let g = std::net::Ipv4Addr::new(192, 168, 1, 1);
+        assert_eq!(
+            fixed(ifs, "eth0", a, 24, Some(g)).unwrap(),
+            "auto lo\niface lo inet loopback\n\nauto eth0\niface eth0 inet static\n\taddress 192.168.1.10/24\n\tgateway 192.168.1.1\n\nauto eth1\niface eth1 inet dhcp\n"
+        );
+        // already fixed, or not there: nothing to write
+        let done = fixed(ifs, "eth0", a, 24, None).unwrap();
+        assert_eq!(fixed(&done, "eth0", a, 24, None), None);
+        assert_eq!(fixed(ifs, "wlan0", a, 24, None), None);
+        assert!(!done.contains("hostname"), "the DHCP-only line went");
     }
 
     #[test]

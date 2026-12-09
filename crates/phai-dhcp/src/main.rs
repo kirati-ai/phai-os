@@ -2,20 +2,30 @@
 //!
 //!   phai-dhcp start IFACE   start keeping IFACE's address; returns when it has one (or after 15 s)
 //!   phai-dhcp stop IFACE    give the address back and stop
+//!   phai-dhcp keep IFACE    stop, keeping the address for good (a server turning DHCP on: phaid)
 //!   phai-dhcp run IFACE     the same as start, in the foreground
 //!   phai-dhcp status        each interface's lease
+//!   phai-dhcp serve         Phai Server's DHCP role in the foreground (supervise-daemon runs it)
+//!   phai-dhcp leases        the role's leases in use now
 //!
 //! ifupdown-ng calls start and stop through /usr/libexec/ifupdown-ng/phai-dhcp.
 
 use std::process::ExitCode;
 
+#[cfg(target_os = "linux")]
+mod serve;
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let r = match (args.first().map(String::as_str), args.get(1)) {
         (Some("status"), _) => status(),
-        (Some(cmd @ ("start" | "stop" | "run")), Some(iface)) if valid(iface) => linux::command(cmd, iface),
+        #[cfg(target_os = "linux")]
+        (Some("serve"), None) => serve::run(),
+        #[cfg(target_os = "linux")]
+        (Some("leases"), None) => serve::leases(),
+        (Some(cmd @ ("start" | "stop" | "run" | "keep")), Some(iface)) if valid(iface) => linux::command(cmd, iface),
         _ => {
-            eprintln!("usage: phai-dhcp start IFACE | stop IFACE | run IFACE | status");
+            eprintln!("usage: phai-dhcp start IFACE | stop IFACE | keep IFACE | run IFACE | status | serve | leases");
             return ExitCode::from(2);
         }
     };
@@ -67,6 +77,8 @@ mod linux {
     use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
     static STOP: AtomicBool = AtomicBool::new(false);
+    /// Stop without giving the address back (SIGUSR1, from `keep`).
+    static KEEP: AtomicBool = AtomicBool::new(false);
 
     extern "C" {
         fn signal(sig: i32, handler: extern "C" fn(i32)) -> usize;
@@ -75,6 +87,12 @@ mod linux {
     }
     const SIGINT: i32 = 2;
     const SIGTERM: i32 = 15;
+    const SIGUSR1: i32 = 10;
+
+    extern "C" fn on_keep(_: i32) {
+        KEEP.store(true, Ordering::SeqCst);
+        STOP.store(true, Ordering::SeqCst);
+    }
 
     extern "C" fn on_signal(_: i32) {
         STOP.store(true, Ordering::SeqCst);
@@ -103,6 +121,7 @@ mod linux {
     pub fn command(cmd: &str, iface: &str) -> Result<(), String> {
         match cmd {
             "run" => run(iface),
+            "keep" => keep(iface),
             "stop" => {
                 let Some(pid) = running(iface) else { return Ok(()) };
                 // SAFETY: kill(2) with a pid read from our own pid file.
@@ -153,24 +172,43 @@ mod linux {
         }
     }
 
+    /// The client stopped without a RELEASE, and its address and routes put back with no end:
+    /// what a server needs when it starts giving addresses itself (a DHCP server keeps its address,
+    /// RFC 2131 1.4's servers are configured by hand). phaid writes the same address into
+    /// /etc/network/interfaces first, for the next boot.
+    fn keep(iface: &str) -> Result<(), String> {
+        let text = std::fs::read_to_string(lease_run(iface)).map_err(|e| format!("{iface}: no lease to keep ({e})"))?;
+        let lease = Lease::from_text(&text, 0.0, unix_now()).ok_or(format!("{iface}: the lease does not read"))?;
+        if let Some(pid) = running(iface) {
+            // SAFETY: kill(2) with a pid read from our own pid file.
+            unsafe { kill(pid, SIGUSR1) };
+            let mut gone = false;
+            for _ in 0..50 {
+                if running(iface).is_none() {
+                    gone = true;
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            if !gone {
+                return Err(format!("{iface}: phai-dhcp {pid} did not stop in 5 s"));
+            }
+        }
+        let index = net::index(iface).map_err(|e| format!("{iface}: {e}"))?;
+        let mut nl = Netlink::open().map_err(|e| format!("netlink: {e}"))?;
+        net::configure(&mut nl, index, &lease, u32::MAX).map_err(|e| format!("{iface}: {e}"))?;
+        let _ = std::fs::remove_file(lease_run(iface));
+        let _ = std::fs::remove_file(lease_kept(iface));
+        log(iface, &format!("{}/{} kept for good", lease.addr, lease.prefix));
+        Ok(())
+    }
+
     fn log(iface: &str, s: &str) {
         eprintln!("{} {iface}: {s}", chrono_now());
     }
 
     fn chrono_now() -> String {
-        let t = unix_now() as u64;
-        let (d, s) = (t / 86400, t % 86400);
-        // Civil date from days (H. Hinnant's days_from_civil, inverted).
-        let z = d as i64 + 719468;
-        let era = z.div_euclid(146097);
-        let doe = z - era * 146097;
-        let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-        let mp = (5 * doy + 2) / 153;
-        let day = doy - (153 * mp + 2) / 5 + 1;
-        let month = if mp < 10 { mp + 3 } else { mp - 9 };
-        let year = yoe + era * 400 + i64::from(month <= 2);
-        format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z", s / 3600, s / 60 % 60, s % 60)
+        phai_dhcp::stamp(unix_now() as u64)
     }
 
     fn run(iface: &str) -> Result<(), String> {
@@ -181,6 +219,7 @@ mod linux {
         unsafe {
             signal(SIGTERM, on_signal);
             signal(SIGINT, on_signal);
+            signal(SIGUSR1, on_keep);
         }
         let mut nl = Netlink::open().map_err(|e| format!("netlink: {e}"))?;
         nl.ask(|s| netlink::link_up(s, index)).map_err(|e| format!("{iface} up: {e}"))?;
@@ -206,6 +245,11 @@ mod linux {
         let mut actions = Vec::new();
         loop {
             if STOP.load(Ordering::SeqCst) {
+                if KEEP.load(Ordering::SeqCst) {
+                    let _ = std::fs::remove_file(pid_file(iface));
+                    log(iface, "stopped; the address stays for good");
+                    return Ok(());
+                }
                 let acts = client.release(now());
                 do_actions(iface, index, (&sock, &raw), &mut nl, acts, now());
                 let _ = std::fs::remove_file(pid_file(iface));
@@ -280,3 +324,4 @@ mod linux {
         }
     }
 }
+

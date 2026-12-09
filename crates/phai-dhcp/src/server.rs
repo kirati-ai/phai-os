@@ -398,6 +398,10 @@ impl Server {
     }
 
     /// The binding of an address, to change its name.
+    pub fn binding(&self, a: Ipv4Addr) -> Option<&Binding> {
+        self.by_ip.get(&a)
+    }
+
     pub fn binding_mut(&mut self, a: Ipv4Addr) -> Option<&mut Binding> {
         self.by_ip.get_mut(&a)
     }
@@ -763,16 +767,23 @@ pub fn leases_text<'a>(bindings: impl Iterator<Item = &'a Binding>) -> String {
     let mut v: Vec<&Binding> = bindings.filter(|b| b.state != State::Offered).collect();
     v.sort_by_key(|b| u32::from(b.ip));
     for b in v {
-        let state = match b.state {
-            State::Bound => "bound",
-            State::Released => "released",
-            State::Conflict => "conflict",
-            State::Offered => continue,
-        };
-        let id: String = b.client.iter().map(|x| format!("{x:02x}")).collect();
-        s += &format!("{} {} {} {} {} {}\n", b.ip, mac_text(&b.mac), if id.is_empty() { "-" } else { &id }, b.until, state, if b.name.is_empty() { "-" } else { &b.name });
+        s += &lease_line(b).unwrap_or_default();
     }
     s
+}
+
+/// One line of the leases file (with its line break); None for an offer, which is not written.
+/// The daemon also appends these to the journal as each lease changes: the leases file and then
+/// the journal, read in that order, give the leases as they were last.
+pub fn lease_line(b: &Binding) -> Option<String> {
+    let state = match b.state {
+        State::Bound => "bound",
+        State::Released => "released",
+        State::Conflict => "conflict",
+        State::Offered => return None,
+    };
+    let id: String = b.client.iter().map(|x| format!("{x:02x}")).collect();
+    Some(format!("{} {} {} {} {} {}\n", b.ip, mac_text(&b.mac), if id.is_empty() { "-" } else { &id }, b.until, state, if b.name.is_empty() { "-" } else { &b.name }))
 }
 
 /// The leases file read back; lines that do not read are skipped (the file is ours, but a disk
@@ -814,12 +825,84 @@ pub fn names<'a>(cfg: &Config, bindings: impl Iterator<Item = &'a Binding>, now:
     let mut v: Vec<(String, Ipv4Addr)> = cfg.reserved.iter().filter(|r| !r.name.is_empty()).map(|r| (r.name.clone(), r.ip)).collect();
     let mut leases: Vec<&Binding> = bindings.filter(|b| b.state == State::Bound && b.until > now && !b.name.is_empty()).collect();
     leases.sort_by_key(|b| std::cmp::Reverse(b.until));
+    let mut seen: HashSet<String> = v.iter().map(|(n, _)| n.clone()).collect();
     for b in leases {
-        if !v.iter().any(|(n, _)| *n == b.name) {
+        if seen.insert(b.name.clone()) {
             v.push((b.name.clone(), b.ip));
         }
     }
     v
+}
+
+/// The names file the DNS role reads (`/run/phai-dhcp-server.names`): `NAME ADDRESS` a line.
+pub fn names_text(names: &[(String, Ipv4Addr)]) -> String {
+    names.iter().map(|(n, a)| format!("{n} {a}\n")).collect()
+}
+
+/// The interface with the default route and its gateway, from `/proc/net/route` (hexadecimal,
+/// in the kernel's byte order: little-end first on the machines Phai runs on).
+pub fn default_route(route: &str) -> Option<(String, Ipv4Addr)> {
+    let hex = |s: &str| u32::from_str_radix(s, 16).ok().map(|v| Ipv4Addr::from(v.swap_bytes()));
+    route.lines().skip(1).find_map(|l| {
+        let f: Vec<&str> = l.split_whitespace().collect();
+        let flags = u16::from_str_radix(f.get(3)?, 16).ok()?;
+        // RTF_UP and RTF_GATEWAY, to 0.0.0.0/0
+        if hex(f.get(1)?)?.is_unspecified() && hex(f.get(7)?)?.is_unspecified() && flags & 3 == 3 {
+            Some((f[0].to_string(), hex(f[2])?))
+        } else {
+            None
+        }
+    })
+}
+
+/// The settings file's `interface =`, read before the rest: the defaults depend on it.
+pub fn interface_of(text: &str) -> Option<String> {
+    text.lines().find_map(|l| {
+        let (k, v) = l.split('#').next()?.split_once('=')?;
+        (k.trim() == "interface" && !v.trim().is_empty()).then(|| v.trim().to_string())
+    })
+}
+
+/// An ARP request (RFC 826) for `target` from this server, as the 28 bytes after the Ethernet
+/// header: how an address is checked before it is offered (RFC 2131 2.2 and 4.4.1; RFC 5227).
+/// ARP, not ping: Windows answers ARP even when its firewall keeps it from answering a ping.
+pub fn arp_request(mac: &[u8; 6], me: Ipv4Addr, target: Ipv4Addr) -> [u8; 28] {
+    let mut b = [0u8; 28];
+    b[0..8].copy_from_slice(&[0, 1, 8, 0, 6, 4, 0, 1]); // Ethernet, IPv4, 6, 4, request
+    b[8..14].copy_from_slice(mac);
+    b[14..18].copy_from_slice(&me.octets());
+    b[24..28].copy_from_slice(&target.octets());
+    b
+}
+
+/// The sender's address of an ARP packet (a reply, or a machine asking or announcing): that
+/// address is in use.
+pub fn arp_sender(b: &[u8]) -> Option<Ipv4Addr> {
+    if b.len() < 28 || b[0..6] != [0, 1, 8, 0, 6, 4] {
+        return None;
+    }
+    let a = Ipv4Addr::new(b[14], b[15], b[16], b[17]);
+    (!a.is_unspecified()).then_some(a)
+}
+
+/// The DISCOVER this server sends at start (and every few minutes) to learn whether another DHCP
+/// server answers on its network: two servers giving addresses from one network give the same
+/// address twice.
+pub fn probe(mac: [u8; 6], xid: u32) -> Message {
+    let mut m = Message::new(1, xid, mac);
+    m.flags = FLAG_BROADCAST;
+    m.set(opt::MESSAGE_TYPE, &[DISCOVER]);
+    m.set(opt::PARAMS, &[opt::SUBNET_MASK, opt::ROUTER]);
+    m
+}
+
+/// Another server's OFFER to our probe: its identifier (or the address it came from).
+pub fn other_server(m: &Message, xid: u32, me: Ipv4Addr, from: Ipv4Addr) -> Option<Ipv4Addr> {
+    if m.op != 2 || m.xid != xid || m.kind() != Some(OFFER) {
+        return None;
+    }
+    let id = m.addr(opt::SERVER_ID).unwrap_or(from);
+    (id != me && from != me).then_some(id)
 }
 
 #[cfg(test)]

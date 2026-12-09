@@ -389,3 +389,55 @@ fn a_big_pool_stays_quick() {
     // one pass a message: well under a second even unoptimised
     assert!(took.as_secs() < 5, "{took:?}");
 }
+
+#[test]
+fn what_the_daemon_reads_and_sends() {
+    // /proc/net/route as the kernel prints it: eth0's default route via 192.168.1.1 (flags 0003)
+    let route = "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n\
+                 eth0\t0001A8C0\t00000000\t0001\t0\t0\t0\t00FFFFFF\t0\t0\t0\n\
+                 eth0\t00000000\t0101A8C0\t0003\t0\t0\t0\t00000000\t0\t0\t0\n";
+    assert_eq!(default_route(route), Some(("eth0".to_string(), GW)));
+    assert_eq!(default_route("Iface\n"), None);
+    assert_eq!(interface_of("# x\nrange = a b\n interface = eth1 # the office\n").as_deref(), Some("eth1"));
+    assert_eq!(interface_of("interface =\n"), None);
+    // ARP (RFC 826): who has .100, tell .10
+    let req = arp_request(&mac(9), SRV, Ipv4Addr::new(192, 168, 1, 100));
+    assert_eq!(&req[..8], &[0, 1, 8, 0, 6, 4, 0, 1]);
+    assert_eq!((&req[8..14], &req[14..18], &req[18..24], &req[24..28]), (&mac(9)[..], &[192, 168, 1, 10][..], &[0u8; 6][..], &[192, 168, 1, 100][..]));
+    let mut reply = req;
+    reply[7] = 2;
+    reply[14..18].copy_from_slice(&[192, 168, 1, 100]);
+    assert_eq!(arp_sender(&reply), Some(Ipv4Addr::new(192, 168, 1, 100)));
+    // a probe from 0.0.0.0 (RFC 5227) says nothing is in use; a short packet is nothing
+    let mut probe_pkt = req;
+    probe_pkt[14..18].fill(0);
+    assert_eq!(arp_sender(&probe_pkt), None);
+    assert_eq!(arp_sender(&req[..20]), None);
+    // another server's offer to our probe; our own is not another
+    let p = probe(mac(9), 77);
+    assert_eq!((p.kind(), p.flags & FLAG_BROADCAST != 0), (Some(DISCOVER), true));
+    let mut offer = Message::new(2, 77, mac(9));
+    offer.set(opt::MESSAGE_TYPE, &[OFFER]);
+    offer.set(opt::SERVER_ID, &GW.octets());
+    assert_eq!(other_server(&offer, 77, SRV, GW), Some(GW));
+    assert_eq!(other_server(&offer, 78, SRV, GW), None, "another probe's");
+    offer.set(opt::SERVER_ID, &SRV.octets());
+    assert_eq!(other_server(&offer, 77, SRV, SRV), None);
+    // the names file
+    assert_eq!(names_text(&[("noi".into(), Ipv4Addr::new(192, 168, 1, 100))]), "noi 192.168.1.100\n");
+}
+
+#[test]
+fn the_journal_on_top_of_the_leases_file() {
+    // the leases file, then lines appended as leases changed: the last line for an address wins,
+    // and a client that moved is at its new address only
+    let base = "# phai-dhcp serve\n192.168.1.100 52:54:00:00:00:01 01525400000001 1800003600 bound noi\n";
+    let journal = "192.168.1.100 52:54:00:00:00:01 01525400000001 1800000500 released noi\n\
+                   192.168.1.101 52:54:00:00:00:01 01525400000001 1800007200 bound noi\n\
+                   192.168.1.1";
+    let s = Server::new(server().cfg, parse_leases(&format!("{base}{journal}")));
+    let v: Vec<&Binding> = s.bindings().collect();
+    assert_eq!(v.len(), 1, "a line cut short by a crash is skipped");
+    assert_eq!((v[0].ip, v[0].state, v[0].until), (Ipv4Addr::new(192, 168, 1, 101), State::Bound, 1_800_007_200));
+    assert_eq!(lease_line(v[0]).unwrap(), "192.168.1.101 52:54:00:00:00:01 01525400000001 1800007200 bound noi\n");
+}
