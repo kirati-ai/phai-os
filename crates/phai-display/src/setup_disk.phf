@@ -1,0 +1,174 @@
+# The installer's first page (the owner, 2026-12-09: "ต้องเลือก disk ก่อน"): the disks to install on, as
+# water buttons (the one chosen lit: desktop.css's button:checked), the warning to tick, ลองใช้ก่อน, ถัดไป.
+# A form for Phai OS, designed in Phai Studio (the owner, 2026-12-08: "ทุกอย่าง ต้องออกจาก phai studio
+# ทั้งหมด"): a page of the installer window ติดตั้งไผ่ (560 x 360), in the installer's own language
+# (setup.rs sets it: Thai, or English from its .en.phs). Words in {braces} are filled by setup.rs.
+# Studio writes its _ui.rs.
+format = 1
+
+[form]
+name = "SetupDisk"
+title = "ติดตั้งไผ่"
+size = [560, 360]
+platform = "phai"
+theme = "desktop.css"
+
+[[control]]
+kind = "picture"
+id = "face"
+class = "success"
+image = "install"
+bounds = [22, 20, 24, 24]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "title"
+text = "ติดตั้ง {edition} ลงเครื่องนี้"
+font_size = 15
+bold = true
+bounds = [56, 18, 480, 28]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "line"
+text = "ใช้ของในแผ่นนี้ทั้งหมด ไม่ต้องต่ออินเทอร์เน็ต ใช้เวลาไม่กี่นาที"
+class = "dim"
+font_size = 10
+bounds = [56, 48, 480, 20]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "note"
+text = "รหัสผ่านสองช่องไม่ตรงกัน"
+class = "warning"
+font_size = 10
+bounds = [56, 48, 480, 20]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "choose"
+text = "เลือกดิสก์"
+font_size = 11
+bold = true
+bounds = [24, 88, 300, 20]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "none"
+text = "ไม่พบดิสก์ที่ติดตั้งได้ (ต้องมีอย่างน้อย 2 GB และไม่ได้ใช้อยู่)"
+class = "warning"
+font_size = 10
+bounds = [24, 124, 512, 20]
+anchor = "left top"
+
+[[control]]
+kind = "button"
+id = "disk0"
+bounds = [20, 116, 520, 34]
+anchor = "left top"
+
+[[control]]
+kind = "picture"
+id = "disk0_icon"
+image = "disk-16"
+bounds = [34, 125, 16, 16]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "disk0_name"
+text = "/dev/sda · 21.5 GB · VBOX HARDDISK"
+font_size = 10
+bounds = [60, 123, 466, 20]
+anchor = "left top"
+
+[[control]]
+kind = "button"
+id = "disk1"
+bounds = [20, 154, 520, 34]
+anchor = "left top"
+
+[[control]]
+kind = "picture"
+id = "disk1_icon"
+image = "disk-16"
+bounds = [34, 163, 16, 16]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "disk1_name"
+text = "/dev/sda · 21.5 GB · VBOX HARDDISK"
+font_size = 10
+bounds = [60, 161, 466, 20]
+anchor = "left top"
+
+[[control]]
+kind = "button"
+id = "disk2"
+bounds = [20, 192, 520, 34]
+anchor = "left top"
+
+[[control]]
+kind = "picture"
+id = "disk2_icon"
+image = "disk-16"
+bounds = [34, 201, 16, 16]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "disk2_name"
+text = "/dev/sda · 21.5 GB · VBOX HARDDISK"
+font_size = 10
+bounds = [60, 199, 466, 20]
+anchor = "left top"
+
+[[control]]
+kind = "button"
+id = "disk3"
+bounds = [20, 230, 520, 34]
+anchor = "left top"
+
+[[control]]
+kind = "picture"
+id = "disk3_icon"
+image = "disk-16"
+bounds = [34, 239, 16, 16]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "disk3_name"
+text = "/dev/sda · 21.5 GB · VBOX HARDDISK"
+font_size = 10
+bounds = [60, 237, 466, 20]
+anchor = "left top"
+
+[[control]]
+kind = "checkbox"
+id = "agree"
+text = "ลบทุกอย่างบนดิสก์ที่เลือก ข้อมูลเดิมจะหายหมด"
+class = "warning"
+bounds = [24, 262, 512, 30]
+anchor = "left top"
+
+[[control]]
+kind = "button"
+id = "try_first"
+text = "ลองใช้ก่อน"
+bounds = [20, 306, 130, 34]
+anchor = "left bottom"
+
+[[control]]
+kind = "button"
+id = "next"
+text = "ถัดไป"
+class = "primary"
+bounds = [396, 306, 144, 34]
+anchor = "right bottom"

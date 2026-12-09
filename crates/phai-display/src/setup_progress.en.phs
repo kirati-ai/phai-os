@@ -1,0 +1,15 @@
+# SetupProgress (ติดตั้งไผ่) in en: key = words, a line each (Phai Studio, docs/phaiform.md "ตารางคำ").
+# An empty one shows the form's own words. \n is a new line.
+
+# ติดตั้งไผ่
+form.Title = Install Phai
+# กำลังติดตั้ง…
+title.Text = Installing…
+# อย่าปิดเครื่องระหว่างนี้
+line.Text = Do not turn the computer off meanwhile
+# {pct}%
+pct.Text = {pct}%
+# ติดตั้งระบบจากแผ่น
+step.Text = Installing the system from the disc
+# ขั้นที่ {done} จาก {total}
+steps.Text = Step {done} of {total}

@@ -2842,7 +2842,7 @@ mod desk {
                     // a text field of Phai's own windows
                     let text = self.content(w).is_some_and(|(r, _)| match w.toplevel {
                         SUDO_WIN => phai_display::sudo::controls(r).iter().any(|(b, k)| *k == SudoCtl::Field && b.contains(x, y)),
-                        SETUP_WIN => shell::setup_controls(r, &self.setup).iter().any(|(b, k)| matches!(k, Ctl::Field(_)) && b.contains(x, y)),
+                        SETUP_WIN => phai_display::setup::controls(r, &self.setup).iter().any(|(b, k)| matches!(k, Ctl::Field(_)) && b.contains(x, y)),
                         // a Studio form: its boxes to type in (edit, textarea, password)
                         SERVER_WIN => phai_display::server_manager_ui::FORM
                             .hit(shell::to_surface(r), &phai_display::server_manager::live(&self.server), x, y)
@@ -3864,10 +3864,13 @@ mod desk {
                         let (x, y) = (self.ptr.0 as i32, self.ptr.1 as i32);
                         let rects: Vec<Rect> = match (self.content(&self.wins[i]), self.wins[i].toplevel) {
                             (Some((r, _)), SERVER_WIN) => shell::server_controls(r, &self.server).into_iter().map(|(b, _)| b).collect(),
-                            (Some((r, _)), SETUP_WIN) => shell::setup_controls(r, &self.setup).into_iter().map(|(b, _)| b).collect(),
                             _ => vec![],
                         };
                         let mut keys: Vec<String> = rects.into_iter().filter(|b| b.contains(x, y)).map(shell::cap_key).collect();
+                        // the installer's buttons (setup_*.phf) light as its page's form lights them
+                        if let (Some((r, _)), SETUP_WIN) = (self.content(&self.wins[i]), self.wins[i].toplevel) {
+                            keys.extend(phai_display::setup::hover_keys(r, &self.setup, x, y));
+                        }
                         // the password window's buttons (sudo.phf) light as the form lights them
                         if let (Some((r, _)), SUDO_WIN) = (self.content(&self.wins[i]), self.wins[i].toplevel) {
                             keys.extend(phai_display::sudo::hover_keys(r, &self.sudo, x, y));
@@ -5141,7 +5144,7 @@ mod desk {
                         }
                         Part::Content if (key.0, key.1) == (ABOUT, SETUP_WIN) => {
                             if let Some((r, _)) = self.content(&self.wins[i]) {
-                                if let Some(&(_, ctl)) = shell::setup_controls(r, &self.setup).iter().find(|(b, _)| b.contains(x, y)) {
+                                if let Some(&(_, ctl)) = phai_display::setup::controls(r, &self.setup).iter().find(|(b, _)| b.contains(x, y)) {
                                     self.setup_click(ctl);
                                 }
                             }

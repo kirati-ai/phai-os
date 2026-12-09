@@ -108,3 +108,11 @@ panel.card.glass {
 label.danger { color: #faaaa0; }
 /* the owner's password (sudo.phf): the person's icon and the warning in amber */
 picture.warning { color: #fbbf24; }
+/* the installer (setup_*.phf): a disk chosen lit as the button that goes on (a water button
+   pressed in: checked), the warning to tick in amber, a failure's icon in red */
+button:checked { background: rgba(16, 185, 129, 0.2); }
+button:checked:hover { background: rgba(16, 185, 129, 0.3); }
+checkbox.warning { color: #fbcd78; accent-color: #fbbf24; }
+/* the label of the row typed in, bright and bold (its field is focused: setup.rs checks the label) */
+label.dim:checked { color: #f0fff8; font-weight: 700; }
+picture.danger { color: #f87171; }

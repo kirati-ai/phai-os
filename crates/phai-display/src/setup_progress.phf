@@ -1,0 +1,72 @@
+# Installing: the step, its percent large, the liquid bar (a progress), which step of how many.
+# A form for Phai OS, designed in Phai Studio (the owner, 2026-12-08: "ทุกอย่าง ต้องออกจาก phai studio
+# ทั้งหมด"): a page of the installer window ติดตั้งไผ่ (560 x 360), in the installer's own language
+# (setup.rs sets it: Thai, or English from its .en.phs). Words in {braces} are filled by setup.rs.
+# Studio writes its _ui.rs.
+format = 1
+
+[form]
+name = "SetupProgress"
+title = "ติดตั้งไผ่"
+size = [560, 360]
+platform = "phai"
+theme = "desktop.css"
+
+[[control]]
+kind = "picture"
+id = "face"
+class = "success"
+image = "install"
+bounds = [22, 20, 24, 24]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "title"
+text = "กำลังติดตั้ง…"
+font_size = 15
+bold = true
+bounds = [56, 18, 480, 28]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "line"
+text = "อย่าปิดเครื่องระหว่างนี้"
+class = "dim"
+font_size = 10
+bounds = [56, 48, 480, 20]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "pct"
+text = "{pct}%"
+class = "right emerald"
+font_size = 26
+bold = true
+bounds = [400, 95, 132, 44]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "step"
+text = "ติดตั้งระบบจากแผ่น"
+font_size = 11
+bounds = [28, 110, 380, 24]
+anchor = "left top"
+
+[[control]]
+kind = "progress"
+id = "bar"
+bounds = [28, 150, 504, 26]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "steps"
+text = "ขั้นที่ {done} จาก {total}"
+class = "dim"
+font_size = 10
+bounds = [28, 188, 400, 20]
+anchor = "left top"

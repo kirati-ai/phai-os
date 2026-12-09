@@ -1,0 +1,33 @@
+# SetupMachine (ติดตั้งไผ่) in en: key = words, a line each (Phai Studio, docs/phaiform.md "ตารางคำ").
+# An empty one shows the form's own words. \n is a new line.
+
+# ติดตั้งไผ่
+form.Title = Install Phai
+# เครื่องนี้
+title.Text = This computer
+# เครื่องอื่นในวงแลนเห็นเครื่องนี้เป็น \\\\{name} และ {name}.local
+line.Text = Other computers on the network see it as \\\\{name} and {name}.local
+# ชื่อเครื่องเป็นภาษาอังกฤษ ตัวเลข และ - เท่านั้น
+note.Text = Only English letters, digits and - in the computer's name
+# ภาษา
+lang_label.Text = Language
+# ชื่อเครื่อง
+machine_label.Text = Computer name
+# เขตเวลา
+zone_label.Text = Time zone
+# แป้นพิมพ์ไทย
+keys_label.Text = Thai keyboard
+# ไทย\nEnglish
+lang.Text = ไทย\nEnglish
+# ภาษาอังกฤษ ตัวเลข และ - เช่น office-1
+machine.Text = English letters, digits and -, e.g. office-1
+# ประเทศไทย
+zone_name.Text = Thailand
+# Asia/Bangkok
+zone_tz.Text = Asia/Bangkok
+# เกษมณี\nปัตตะโชติ
+keys.Text = Kedmanee\nPattachote
+# ย้อนกลับ
+back.Text = Back
+# ถัดไป
+next.Text = Next
