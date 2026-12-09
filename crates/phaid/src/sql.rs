@@ -79,7 +79,7 @@ pub fn service_text(office: bool) -> String {
     };
     format!(
         "{head}{said}\
-         before = mkdir -p /var/lib/phai-sql /run/phai-sql && chown phai-sql:phai-sql /var/lib/phai-sql /run/phai-sql && chmod 0700 /var/lib/phai-sql && chmod 0755 /run/phai-sql\n\
+         before = mkdir -p /var/lib/phai-sql /run/phai-sql && chown -R phai-sql:phai-sql /var/lib/phai-sql && chown phai-sql:phai-sql /run/phai-sql && chmod 0700 /var/lib/phai-sql && chmod 0755 /run/phai-sql\n\
          user = phai-sql\n\
          run = /usr/local/bin/phai-sql-server /var/lib/phai-sql {listen}\n\
          after = phai-ntp\n"

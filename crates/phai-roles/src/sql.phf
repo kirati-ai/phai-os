@@ -1,7 +1,9 @@
 # Phai SQL (`phai-roles sql`): the management program of Phai Server's เซิร์ฟเวอร์ฐานข้อมูล role
 # (phai-sql-server; blueprint 7.1 decision 50, role 4; docs/sql.md). A form for Phai OS, designed in Phai
 # Studio; Studio writes sql_ui.rs. How the role is, the databases and the users, and a user added or given
-# a new password; whether the office's machines may come in (over TLS only, ฐ2).
+# a new password; whether the office's machines may come in (over TLS only, ฐ2); the tables an AI or guest
+# user may read, copies of the databases every night and brought back, and MySQL dumps imported (ฐ3).
+# Five pages on one segmented switch (`page`): the program hides the controls of the pages not shown.
 # 648 high: it fits a 1280x800 screen between the top bar and the dock (a window is never taller than that).
 format = 1
 
@@ -37,11 +39,23 @@ bounds = [24, 58, 672, 26]
 
 # the office's machines may come in (phaid's service-on sql office=yes: 0.0.0.0:3306, TLS required); on only
 # while the role is
+
+# the pages: each page's controls are hidden while another is shown (crates/phai-roles/src/sql.rs PAGES)
+[[control]]
+kind = "combo"
+id = "page"
+items = ["ฐานข้อมูล", "ผู้ใช้", "สิทธิ์อ่าน", "สำรอง", "นำเข้า"]
+class = "segmented"
+bounds = [24, 92, 672, 36]
+on_change = "page"
+
+# ---------------------------------------------------------------- page 1: the databases
+
 [[control]]
 kind = "checkbox"
 id = "office"
 text = "ให้เครื่องในออฟฟิศเข้าได้ (ผ่าน TLS เท่านั้น)"
-bounds = [24, 88, 520, 28]
+bounds = [24, 140, 520, 28]
 on_click = "office"
 
 # how the office's machines connect, and the certificate they trust once
@@ -50,33 +64,28 @@ kind = "label"
 id = "reach"
 text = ""
 class = "dim"
-bounds = [24, 118, 672, 26]
+bounds = [24, 170, 672, 26]
 
 [[control]]
 kind = "label"
 id = "l_dbs"
 text = "ฐานข้อมูลในเครื่องนี้"
-bounds = [24, 152, 400, 26]
+bounds = [24, 204, 400, 26]
 bold = true
 
 [[control]]
 kind = "list"
 id = "dbs"
-text = "ยังไม่มีฐานข้อมูล โปรแกรมสร้างเองด้วย CREATE DATABASE"
-bounds = [24, 178, 672, 112]
+text = "ยังไม่มีฐานข้อมูล โปรแกรมสร้างเองด้วย CREATE DATABASE หรือนำเข้าไฟล์ dump ที่หน้า นำเข้า"
+bounds = [24, 230, 672, 352]
 
-[[control]]
-kind = "label"
-id = "l_users"
-text = "ผู้ใช้"
-bounds = [24, 296, 400, 26]
-bold = true
+# ---------------------------------------------------------------- page 2: the users
 
 [[control]]
 kind = "list"
 id = "users"
 text = "ยังไม่มีผู้ใช้ จึงยังไม่มีใครเข้าได้ ตั้งผู้ใช้แรกข้างล่าง"
-bounds = [24, 322, 672, 112]
+bounds = [24, 140, 672, 294]
 
 [[control]]
 kind = "panel"
@@ -149,13 +158,6 @@ class = "password"
 bounds = [490, 546, 206, 38]
 
 [[control]]
-kind = "label"
-id = "said"
-text = ""
-bounds = [24, 602, 350, 26]
-anchor = "left bottom"
-
-[[control]]
 kind = "button"
 id = "new"
 text = "ผู้ใช้ใหม่"
@@ -173,3 +175,173 @@ image = "ok"
 bounds = [546, 596, 150, 40]
 anchor = "left bottom"
 on_click = "save"
+
+# ---------------------------------------------------------------- page 3: the tables an AI or guest user reads
+
+[[control]]
+kind = "label"
+id = "l_who"
+text = "ผู้ใช้"
+bounds = [24, 146, 110, 26]
+
+# the users whose role is AI or guest (an owner reads every table already)
+[[control]]
+kind = "combo"
+id = "who"
+text = ""
+bounds = [140, 140, 556, 38]
+on_change = "pick"
+
+[[control]]
+kind = "label"
+id = "l_in"
+text = "ฐานข้อมูล"
+bounds = [24, 192, 110, 26]
+
+[[control]]
+kind = "combo"
+id = "in_db"
+text = ""
+bounds = [140, 186, 556, 38]
+on_change = "pick"
+
+# each table and view of the database: may the user read it
+[[control]]
+kind = "list"
+id = "tables"
+text = "เลือกผู้ใช้บทบาท AI หรือ ผู้อ่าน และฐานข้อมูล แล้วเลือกตารางที่ให้อ่าน (เจ้าของอ่านได้ทุกตารางอยู่แล้ว)"
+bounds = [24, 236, 672, 346]
+
+[[control]]
+kind = "button"
+id = "grant_all"
+text = "ทุกตาราง"
+image = "list"
+bounds = [388, 596, 150, 40]
+anchor = "left bottom"
+on_click = "grant_all"
+
+[[control]]
+kind = "button"
+id = "grant"
+text = "ให้อ่าน"
+class = "primary"
+image = "eye"
+bounds = [546, 596, 150, 40]
+anchor = "left bottom"
+on_click = "grant"
+
+# ---------------------------------------------------------------- page 4: the copies
+
+[[control]]
+kind = "label"
+id = "l_nights"
+text = "สำรองทุกคืนตอนตีสอง เก็บ 7 คืนล่าสุด ไว้ที่ /var/backups/phai-sql"
+class = "dim"
+bounds = [24, 140, 672, 26]
+
+[[control]]
+kind = "list"
+id = "nights"
+text = "ยังไม่มีสำรอง คืนนี้ตอนตีสองจะสำรองเอง หรือกด สำรองตอนนี้"
+bounds = [24, 170, 672, 262]
+
+[[control]]
+kind = "label"
+id = "l_back_db"
+text = "ฐานข้อมูล"
+bounds = [24, 450, 110, 26]
+
+# the databases in the copy chosen above
+[[control]]
+kind = "combo"
+id = "back_db"
+text = ""
+bounds = [140, 444, 556, 38]
+
+[[control]]
+kind = "label"
+id = "l_back_note"
+text = "คืนค่า: ฐานข้อมูลนั้นกลับเป็นของสำรองที่เลือก ของตอนนี้ถูกสำรองไว้ก่อนเสมอ"
+class = "dim"
+bounds = [24, 492, 672, 26]
+
+[[control]]
+kind = "button"
+id = "backup_now"
+text = "สำรองตอนนี้"
+image = "backup"
+bounds = [388, 596, 150, 40]
+anchor = "left bottom"
+on_click = "backup_now"
+
+[[control]]
+kind = "button"
+id = "restore"
+text = "คืนค่า"
+image = "restore"
+bounds = [546, 596, 150, 40]
+anchor = "left bottom"
+on_click = "restore"
+
+# ---------------------------------------------------------------- page 5: a dump imported
+
+[[control]]
+kind = "label"
+id = "l_dumps"
+text = "ไฟล์ .sql และ .sql.gz ของ MySQL หรือ MariaDB ใน /srv /home /root /media /mnt"
+class = "dim"
+bounds = [24, 140, 672, 26]
+
+[[control]]
+kind = "list"
+id = "dumps"
+text = "ไม่พบไฟล์ dump วางไฟล์ในโฟลเดอร์ที่แชร์ (/srv) แล้วกด ค้นอีกครั้ง"
+bounds = [24, 170, 672, 290]
+
+[[control]]
+kind = "label"
+id = "l_into"
+text = "ลงฐานข้อมูล"
+bounds = [24, 484, 110, 26]
+
+[[control]]
+kind = "edit"
+id = "into"
+text = "ชื่อฐานข้อมูล เช่น shop"
+bounds = [140, 478, 556, 38]
+
+[[control]]
+kind = "label"
+id = "l_import_note"
+text = "นำเข้าทั้งไฟล์หรือไม่เข้าเลย ฐานข้อมูลที่มีอยู่แล้วถูกสำรองไว้ก่อน"
+class = "dim"
+bounds = [24, 526, 672, 26]
+
+[[control]]
+kind = "button"
+id = "look"
+text = "ค้นอีกครั้ง"
+image = "search"
+bounds = [388, 596, 150, 40]
+anchor = "left bottom"
+on_click = "look"
+
+[[control]]
+kind = "button"
+id = "import"
+text = "นำเข้า"
+class = "primary"
+image = "install"
+bounds = [546, 596, 150, 40]
+anchor = "left bottom"
+on_click = "import"
+
+# ---------------------------------------------------------------- every page: what was done
+
+[[control]]
+kind = "label"
+id = "said"
+text = ""
+bounds = [24, 602, 350, 26]
+anchor = "left bottom"

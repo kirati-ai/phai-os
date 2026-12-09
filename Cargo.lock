@@ -1525,16 +1525,19 @@ name = "phai-roles"
 version = "0.1.0"
 dependencies = [
  "phai-app",
+ "phai-backup",
+ "phai-crypto",
  "phai-dhcp",
  "phai-discover",
  "phai-dns",
+ "phai-gzip",
  "phai-ipc",
  "phai-json",
+ "phai-sql",
  "phai-surface",
  "phai-sys",
  "phai-web",
 ]
- "phai-sql",
 
 [[package]]
 name = "phai-smb"

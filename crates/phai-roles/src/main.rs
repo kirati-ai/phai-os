@@ -14,7 +14,8 @@
 //! /etc/phai.
 //!
 //! `phai-roles ROLE --picture OUT.png [--scale 2]` draws the window to a PNG (on Windows: an
-//! example office).
+//! example office); Phai SQL's other pages with `--page 2..5`. `phai-roles sql --backup nightly`
+//! copies the databases (the night's job, no window).
 
 mod dhcp;
 mod dhcp_ui;
@@ -23,6 +24,7 @@ mod dns_ui;
 mod net;
 mod net_ui;
 mod sql;
+mod sql_data;
 mod sql_ui;
 mod web;
 mod web_ui;
@@ -53,12 +55,19 @@ fn main() {
             let (seen, real) = (web::Seen::example(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() as i64 / 86400), false);
             show(&mut web::Web::new(seen, real), "Phai Web", "phai-web", after("--picture"), after("--scale"))
         }
+        // the night's copies of the databases (/etc/periodic/daily/phai-sql): no window
+        "sql" if args.iter().any(|a| a == "--backup") => std::process::exit(sql_data::backup_command(after("--backup").as_deref().unwrap_or(""))),
         "sql" => {
             #[cfg(unix)]
             let (seen, real) = (sql::Seen::read(&mut sql::Counts::new()), true);
             #[cfg(not(unix))]
             let (seen, real) = (sql::Seen::example(), false);
-            show(&mut sql::Sql::new(seen, real), "Phai SQL", "phai-sql", after("--picture"), after("--scale"))
+            let mut w = sql::Sql::new(seen, real);
+            // a picture of another page: --page 1..5
+            if let Some(p) = after("--page").and_then(|p| p.parse::<usize>().ok()) {
+                w.go(p.saturating_sub(1));
+            }
+            show(&mut w, "Phai SQL", "phai-sql", after("--picture"), after("--scale"))
         }
         "net" => {
             #[cfg(unix)]

@@ -15,12 +15,12 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Label, id: "title", text: "ฐานข้อมูลของออฟฟิศ", bounds: [24, 16, 500, 36], anchor: 3, class: "heading", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Button, id: "toggle", text: "เปิดใช้", bounds: [556, 16, 140, 36], anchor: 3, class: "primary", image: "power", font_size: 0, bold: false, on_click: "toggle" },
         Control { kind: Kind::Label, id: "state", text: "กำลังอ่าน…", bounds: [24, 58, 672, 26], anchor: 3, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Check, id: "office", text: "ให้เครื่องในออฟฟิศเข้าได้ (ผ่าน TLS เท่านั้น)", bounds: [24, 88, 520, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "office" },
-        Control { kind: Kind::Label, id: "reach", text: "", bounds: [24, 118, 672, 26], anchor: 3, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Label, id: "l_dbs", text: "ฐานข้อมูลในเครื่องนี้", bounds: [24, 152, 400, 26], anchor: 3, class: "", image: "", font_size: 0, bold: true, on_click: "" },
-        Control { kind: Kind::List, id: "dbs", text: "ยังไม่มีฐานข้อมูล โปรแกรมสร้างเองด้วย CREATE DATABASE", bounds: [24, 178, 672, 112], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Label, id: "l_users", text: "ผู้ใช้", bounds: [24, 296, 400, 26], anchor: 3, class: "", image: "", font_size: 0, bold: true, on_click: "" },
-        Control { kind: Kind::List, id: "users", text: "ยังไม่มีผู้ใช้ จึงยังไม่มีใครเข้าได้ ตั้งผู้ใช้แรกข้างล่าง", bounds: [24, 322, 672, 112], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Combo, id: "page", text: "ฐานข้อมูล\nผู้ใช้\nสิทธิ์อ่าน\nสำรอง\nนำเข้า", bounds: [24, 92, 672, 36], anchor: 3, class: "segmented", image: "", font_size: 0, bold: false, on_click: "page" },
+        Control { kind: Kind::Check, id: "office", text: "ให้เครื่องในออฟฟิศเข้าได้ (ผ่าน TLS เท่านั้น)", bounds: [24, 140, 520, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "office" },
+        Control { kind: Kind::Label, id: "reach", text: "", bounds: [24, 170, 672, 26], anchor: 3, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "l_dbs", text: "ฐานข้อมูลในเครื่องนี้", bounds: [24, 204, 400, 26], anchor: 3, class: "", image: "", font_size: 0, bold: true, on_click: "" },
+        Control { kind: Kind::List, id: "dbs", text: "ยังไม่มีฐานข้อมูล โปรแกรมสร้างเองด้วย CREATE DATABASE หรือนำเข้าไฟล์ dump ที่หน้า นำเข้า", bounds: [24, 230, 672, 352], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::List, id: "users", text: "ยังไม่มีผู้ใช้ จึงยังไม่มีใครเข้าได้ ตั้งผู้ใช้แรกข้างล่าง", bounds: [24, 140, 672, 294], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Panel, id: "divider", text: "", bounds: [24, 444, 672, 1], anchor: 3, class: "line", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "l_user", text: "ชื่อผู้ใช้", bounds: [24, 460, 110, 26], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Edit, id: "user", text: "เช่น erp", bounds: [140, 454, 200, 38], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
@@ -32,9 +32,30 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Edit, id: "pass", text: "อย่างน้อย 8 ตัว", bounds: [140, 546, 250, 38], anchor: 3, class: "password", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "l_again", text: "อีกครั้ง", bounds: [406, 552, 80, 26], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Edit, id: "again", text: "", bounds: [490, 546, 206, 38], anchor: 3, class: "password", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Label, id: "said", text: "", bounds: [24, 602, 350, 26], anchor: 9, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Button, id: "new", text: "ผู้ใช้ใหม่", bounds: [388, 596, 150, 40], anchor: 9, class: "", image: "add", font_size: 0, bold: false, on_click: "new_user" },
         Control { kind: Kind::Button, id: "save", text: "บันทึก", bounds: [546, 596, 150, 40], anchor: 9, class: "primary", image: "ok", font_size: 0, bold: false, on_click: "save" },
+        Control { kind: Kind::Label, id: "l_who", text: "ผู้ใช้", bounds: [24, 146, 110, 26], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Combo, id: "who", text: "", bounds: [140, 140, 556, 38], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "pick" },
+        Control { kind: Kind::Label, id: "l_in", text: "ฐานข้อมูล", bounds: [24, 192, 110, 26], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Combo, id: "in_db", text: "", bounds: [140, 186, 556, 38], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "pick" },
+        Control { kind: Kind::List, id: "tables", text: "เลือกผู้ใช้บทบาท AI หรือ ผู้อ่าน และฐานข้อมูล แล้วเลือกตารางที่ให้อ่าน (เจ้าของอ่านได้ทุกตารางอยู่แล้ว)", bounds: [24, 236, 672, 346], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Button, id: "grant_all", text: "ทุกตาราง", bounds: [388, 596, 150, 40], anchor: 9, class: "", image: "list", font_size: 0, bold: false, on_click: "grant_all" },
+        Control { kind: Kind::Button, id: "grant", text: "ให้อ่าน", bounds: [546, 596, 150, 40], anchor: 9, class: "primary", image: "eye", font_size: 0, bold: false, on_click: "grant" },
+        Control { kind: Kind::Label, id: "l_nights", text: "สำรองทุกคืนตอนตีสอง เก็บ 7 คืนล่าสุด ไว้ที่ /var/backups/phai-sql", bounds: [24, 140, 672, 26], anchor: 3, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::List, id: "nights", text: "ยังไม่มีสำรอง คืนนี้ตอนตีสองจะสำรองเอง หรือกด สำรองตอนนี้", bounds: [24, 170, 672, 262], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "l_back_db", text: "ฐานข้อมูล", bounds: [24, 450, 110, 26], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Combo, id: "back_db", text: "", bounds: [140, 444, 556, 38], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "l_back_note", text: "คืนค่า: ฐานข้อมูลนั้นกลับเป็นของสำรองที่เลือก ของตอนนี้ถูกสำรองไว้ก่อนเสมอ", bounds: [24, 492, 672, 26], anchor: 3, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Button, id: "backup_now", text: "สำรองตอนนี้", bounds: [388, 596, 150, 40], anchor: 9, class: "", image: "backup", font_size: 0, bold: false, on_click: "backup_now" },
+        Control { kind: Kind::Button, id: "restore", text: "คืนค่า", bounds: [546, 596, 150, 40], anchor: 9, class: "", image: "restore", font_size: 0, bold: false, on_click: "restore" },
+        Control { kind: Kind::Label, id: "l_dumps", text: "ไฟล์ .sql และ .sql.gz ของ MySQL หรือ MariaDB ใน /srv /home /root /media /mnt", bounds: [24, 140, 672, 26], anchor: 3, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::List, id: "dumps", text: "ไม่พบไฟล์ dump วางไฟล์ในโฟลเดอร์ที่แชร์ (/srv) แล้วกด ค้นอีกครั้ง", bounds: [24, 170, 672, 290], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "l_into", text: "ลงฐานข้อมูล", bounds: [24, 484, 110, 26], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Edit, id: "into", text: "ชื่อฐานข้อมูล เช่น shop", bounds: [140, 478, 556, 38], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "l_import_note", text: "นำเข้าทั้งไฟล์หรือไม่เข้าเลย ฐานข้อมูลที่มีอยู่แล้วถูกสำรองไว้ก่อน", bounds: [24, 526, 672, 26], anchor: 3, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Button, id: "look", text: "ค้นอีกครั้ง", bounds: [388, 596, 150, 40], anchor: 9, class: "", image: "search", font_size: 0, bold: false, on_click: "look" },
+        Control { kind: Kind::Button, id: "import", text: "นำเข้า", bounds: [546, 596, 150, 40], anchor: 9, class: "primary", image: "install", font_size: 0, bold: false, on_click: "import" },
+        Control { kind: Kind::Label, id: "said", text: "", bounds: [24, 602, 350, 26], anchor: 9, class: "", image: "", font_size: 0, bold: false, on_click: "" },
     ],
 };
 
@@ -44,20 +65,38 @@ pub const LANGUAGES: &[&str] = &["en"];
 
 /// The form's words in en, by key (`ok.Text`, `menu.file.new`), sorted.
 pub static WORDS_EN: phai_surface::words::Table = &[
-    ("dbs.Text", "No database yet: programs make their own with CREATE DATABASE"),
+    ("backup_now.Text", "Back up now"),
+    ("dbs.Text", "No database yet: programs make their own with CREATE DATABASE, or import a dump on the Import page"),
+    ("dumps.Text", "No dump found: put the file in a shared folder (/srv), then press Look again"),
     ("form.Title", "Phai SQL"),
+    ("grant.Text", "Let read"),
+    ("grant_all.Text", "All tables"),
+    ("import.Text", "Import"),
+    ("into.Text", "Database name, e.g. shop"),
     ("l_again.Text", "Again"),
+    ("l_back_db.Text", "Database"),
+    ("l_back_note.Text", "Restore: that database goes back to the backup chosen; it is always backed up as it is first"),
     ("l_dbs.Text", "Databases on this machine"),
+    ("l_dumps.Text", "MySQL or MariaDB .sql and .sql.gz files in /srv /home /root /media /mnt"),
     ("l_from.Text", "From"),
+    ("l_import_note.Text", "The whole file is imported or none of it; a database already there is backed up first"),
+    ("l_in.Text", "Database"),
+    ("l_into.Text", "Into database"),
+    ("l_nights.Text", "Backed up every night at 2:00, the last 7 nights kept, in /var/backups/phai-sql"),
     ("l_pass.Text", "Password"),
     ("l_role.Text", "Role"),
     ("l_user.Text", "User name"),
-    ("l_users.Text", "Users"),
+    ("l_who.Text", "User"),
+    ("look.Text", "Look again"),
     ("new.Text", "New user"),
+    ("nights.Text", "No backup yet: tonight at 2:00 it makes one, or press Back up now"),
     ("office.Text", "Let the office's machines in (over TLS only)"),
+    ("page.Text", "Databases\nUsers\nRead rights\nBackups\nImport"),
     ("pass.Text", "At least 8 characters"),
+    ("restore.Text", "Restore"),
     ("save.Text", "Save"),
     ("state.Text", "Reading…"),
+    ("tables.Text", "Choose an AI or guest user and a database, then the tables it may read (an owner reads every table already)"),
     ("title.Text", "The office's databases"),
     ("toggle.Text", "Turn on"),
     ("user.Text", "e.g. erp"),
@@ -86,7 +125,7 @@ pub fn title_in(table: Option<phai_surface::words::Table>) -> &'static str {
 /// The form's theme as designed (its `theme`, the project's sheet): laid over Phai OS's own look.
 pub const THEME_CSS: &str = "";
 /// The controls' own looks (their properties, their states): over the theme.
-pub const OWN_CSS: &str = "#l_dbs { font-weight: bold }\n#l_users { font-weight: bold }\n";
+pub const OWN_CSS: &str = "#l_dbs { font-weight: bold }\n";
 /// The form's sheet, read once: `live.css = sheet()` (None: Phai OS's own look alone).
 pub fn sheet() -> Option<std::sync::Arc<phai_surface::sheet::Sheet>> {
     static SHEET: std::sync::OnceLock<Option<std::sync::Arc<phai_surface::sheet::Sheet>>> = std::sync::OnceLock::new();
@@ -99,6 +138,9 @@ pub trait SqlEvents {
     fn toggle(&mut self, sender: &Control) {
         let _ = sender;
     }
+    fn page(&mut self, sender: &Control) {
+        let _ = sender;
+    }
     fn office(&mut self, sender: &Control) {
         let _ = sender;
     }
@@ -108,15 +150,44 @@ pub trait SqlEvents {
     fn save(&mut self, sender: &Control) {
         let _ = sender;
     }
+    fn pick(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn grant_all(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn grant(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn backup_now(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn restore(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn look(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn import(&mut self, sender: &Control) {
+        let _ = sender;
+    }
 }
 
 /// Calls the method of the control clicked (from `FORM.hit`).
 pub fn clicked<E: SqlEvents + ?Sized>(events: &mut E, c: &Control) {
     match c.on_click {
         "toggle" => events.toggle(c),
+        "page" => events.page(c),
         "office" => events.office(c),
         "new_user" => events.new_user(c),
         "save" => events.save(c),
+        "pick" => events.pick(c),
+        "grant_all" => events.grant_all(c),
+        "grant" => events.grant(c),
+        "backup_now" => events.backup_now(c),
+        "restore" => events.restore(c),
+        "look" => events.look(c),
+        "import" => events.import(c),
         _ => {}
     }
 }

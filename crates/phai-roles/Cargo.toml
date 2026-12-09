@@ -19,3 +19,7 @@ phai-sys = { path = "../phai-sys" }
 phai-web = { path = "../phai-web" }
 # Phai SQL reads its users with phai-sql's own reader and sets them with its own set_user
 phai-sql = { path = "../../../phai-sql" }
+# the databases' copies (stage 3: SHA-256, free space, UTC names) and .sql.gz dumps
+phai-backup = { path = "../phai-backup" }
+phai-crypto = { path = "../phai-crypto" }
+phai-gzip = { path = "../phai-gzip" }

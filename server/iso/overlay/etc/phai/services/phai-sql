@@ -2,7 +2,7 @@
 # decision 50, role 4; docs/sql.md): not in a runlevel until Phai SQL turns it on (phaid's service-on sql,
 # which makes the user phai-sql first). phaid writes this file from /etc/phai/sql.conf (crates/phaid/src/sql.rs):
 # this machine only, 127.0.0.1:3306 and the socket (PHP's and the mysql client's "localhost").
-before = mkdir -p /var/lib/phai-sql /run/phai-sql && chown phai-sql:phai-sql /var/lib/phai-sql /run/phai-sql && chmod 0700 /var/lib/phai-sql && chmod 0755 /run/phai-sql
+before = mkdir -p /var/lib/phai-sql /run/phai-sql && chown -R phai-sql:phai-sql /var/lib/phai-sql && chown phai-sql:phai-sql /run/phai-sql && chmod 0700 /var/lib/phai-sql && chmod 0755 /run/phai-sql
 user = phai-sql
 run = /usr/local/bin/phai-sql-server /var/lib/phai-sql --listen 127.0.0.1:3306 --socket /run/phai-sql/phai-sql.sock --time-zone +07:00
 after = phai-ntp

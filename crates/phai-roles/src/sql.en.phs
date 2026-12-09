@@ -6,8 +6,7 @@ title.Text = The office's databases
 toggle.Text = Turn on
 state.Text = Reading…
 l_dbs.Text = Databases on this machine
-dbs.Text = No database yet: programs make their own with CREATE DATABASE
-l_users.Text = Users
+dbs.Text = No database yet: programs make their own with CREATE DATABASE, or import a dump on the Import page
 users.Text = No user yet, so nobody can log in: set the first one below
 l_user.Text = User name
 user.Text = e.g. erp
@@ -21,3 +20,26 @@ save.Text = Save
 office.Text = Let the office's machines in (over TLS only)
 # where a user logs in from
 l_from.Text = From
+# the pages
+page.Text = Databases\nUsers\nRead rights\nBackups\nImport
+# the tables an AI or guest user reads
+l_who.Text = User
+l_in.Text = Database
+tables.Text = Choose an AI or guest user and a database, then the tables it may read (an owner reads every table already)
+grant_all.Text = All tables
+grant.Text = Let read
+# the copies
+l_nights.Text = Backed up every night at 2:00, the last 7 nights kept, in /var/backups/phai-sql
+nights.Text = No backup yet: tonight at 2:00 it makes one, or press Back up now
+l_back_db.Text = Database
+l_back_note.Text = Restore: that database goes back to the backup chosen; it is always backed up as it is first
+backup_now.Text = Back up now
+restore.Text = Restore
+# a dump imported
+l_dumps.Text = MySQL or MariaDB .sql and .sql.gz files in /srv /home /root /media /mnt
+dumps.Text = No dump found: put the file in a shared folder (/srv), then press Look again
+l_into.Text = Into database
+into.Text = Database name, e.g. shop
+l_import_note.Text = The whole file is imported or none of it; a database already there is backed up first
+look.Text = Look again
+import.Text = Import

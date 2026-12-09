@@ -28,9 +28,17 @@
 //!   new user is, or the office's machines too. A user made before hosts were kept may come in from
 //!   anywhere (phai-sql's rule), so turning the office on while there are such users asks again,
 //!   naming them. A user's role and where it logs in from can change without a new password.
+//! - Five pages on one switch (ฐานข้อมูล, ผู้ใช้, สิทธิ์อ่าน, สำรอง, นำเข้า): the controls of the pages not
+//!   shown are hidden, so they take no click and no Tab ([`PAGES`]).
+//! - ฐ3 (sql_data.rs does the work): the tables an AI or guest user may read, one by one or all of a
+//!   database; copies of the databases (every night, by `phai-roles sql --backup nightly`, or now),
+//!   a database brought back from one after a second press, the state before always copied first;
+//!   a dump found in the shared folders imported, a database there already asked about first. Each
+//!   runs beside the window and says what it is doing as it goes (which database, how long).
 
 #![cfg_attr(not(unix), allow(dead_code, unused_imports))]
 
+use crate::sql_data::{self, Dump, Night};
 use crate::sql_ui::{clicked, SqlEvents, FORM};
 use phai_app::Program;
 use phai_surface::{Control, Form, List, Live, Row};
@@ -52,6 +60,16 @@ pub const SOCKET: &str = "/run/phai-sql/phai-sql.sock";
 const LOOK_EVERY: Duration = Duration::from_secs(3);
 /// The most databases listed; the rest are counted.
 pub const MAX_LISTED: usize = 500;
+/// Each page's controls, in the `page` switch's order; the others are on every page.
+pub const PAGES: [&[&str]; 5] = [
+    &["office", "reach", "l_dbs", "dbs"],
+    &["users", "divider", "l_user", "user", "l_from", "from", "l_role", "role", "l_pass", "pass", "l_again", "again", "new", "save"],
+    &["l_who", "who", "l_in", "in_db", "tables", "grant_all", "grant"],
+    &["l_nights", "nights", "l_back_db", "back_db", "l_back_note", "backup_now", "restore"],
+    &["l_dumps", "dumps", "l_into", "into", "l_import_note", "look", "import"],
+];
+/// The server's zone (its `--time-zone +07:00`), given to a database a dump makes.
+const ZONE: i32 = 7 * 3600;
 /// The roles phai-sql knows, in the combo's order: its word, and what it may do in Thai.
 pub const ROLES: [(&str, &str); 3] = [("owner", "เจ้าของ: อ่านและแก้ได้ทุกอย่าง"), ("ai", "AI: อ่านเฉพาะตารางที่ให้สิทธิ์"), ("guest", "ผู้อ่าน: อ่านเฉพาะตารางที่ให้สิทธิ์")];
 
@@ -105,6 +123,10 @@ pub struct Seen {
     pub office: bool,
     /// This machine's name, as the office reaches it.
     pub name: String,
+    /// The tables AI and guest users may read: (user, database, table).
+    pub grants: Vec<(String, String, String)>,
+    /// The databases' copies, newest first.
+    pub nights: Vec<Night>,
 }
 
 /// Each database file's tables, kept between looks: (bytes, time) it was counted at, and the count.
@@ -146,7 +168,7 @@ fn size_words(b: u64) -> String {
 }
 
 /// A time as the office reads it, in Thai time (UTC+7, as the server's `--time-zone`).
-fn when_words(t: SystemTime) -> String {
+pub fn when_words(t: SystemTime) -> String {
     let s = t.duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0) + 7 * 3600;
     let (days, rest) = (s.div_euclid(86400), s.rem_euclid(86400));
     // civil from days (Howard Hinnant's algorithm)
@@ -283,7 +305,9 @@ impl Seen {
         let answers = on && ADDR.parse().ok().is_some_and(|a| std::net::TcpStream::connect_timeout(&a, Duration::from_millis(200)).is_ok());
         let office = office_in(&std::fs::read_to_string(CONF).unwrap_or_default());
         let name = std::fs::read_to_string("/etc/hostname").ok().map(|h| h.trim().to_string()).filter(|h| !h.is_empty()).unwrap_or_else(|| "phai".into());
-        Seen { on, answers, folder, dbs, more, users, users_error, version: String::new(), office, name }
+        let grants = sql_data::grants(dir).unwrap_or_default();
+        let nights = sql_data::nights(std::path::Path::new(sql_data::BACKUPS));
+        Seen { on, answers, folder, dbs, more, users, users_error, version: String::new(), office, name, grants, nights }
     }
 
     /// An office's Server as an example (a picture of the window on Windows).
@@ -305,8 +329,58 @@ impl Seen {
             version: "PhaiSQL 0.1.0".into(),
             office: true,
             name: "office-srv".into(),
+            grants: vec![("helper".into(), "erp".into(), "goods".into()), ("helper".into(), "erp".into(), "prices".into())],
+            nights: vec![example_night("20261209-190000-nightly", 1_796_842_800, sql_data::Why::Nightly, &[("erp", 25_800_000), ("hr", 1_300_000)], &[("old_stock", "file is encrypted")]), example_night("20261209-081500-hand", 1_796_804_100, sql_data::Why::Hand, &[("erp", 25_700_000)], &[]), example_night("20261208-190000-nightly", 1_796_756_400, sql_data::Why::Nightly, &[("erp", 25_600_000), ("hr", 1_300_000)], &[])],
         }
     }
+}
+
+/// A copy as an example (pictures and tests).
+fn example_night(dir: &str, made: u64, why: sql_data::Why, dbs: &[(&str, u64)], skipped: &[(&str, &str)]) -> Night {
+    let mut copies: Vec<sql_data::Copied> = dbs.iter().map(|(d, b)| sql_data::Copied { db: d.to_string(), bytes: *b, sha: "0".repeat(64) }).collect();
+    copies.push(sql_data::Copied { db: sql_data::USERS.into(), bytes: 20_480, sha: "0".repeat(64) });
+    Night { dir: dir.into(), made, why, copies, skipped: skipped.iter().map(|(d, w)| (d.to_string(), w.to_string())).collect() }
+}
+
+/// The copies as the list shows them.
+pub fn night_rows(nights: &[Night]) -> Vec<Row> {
+    nights
+        .iter()
+        .map(|n| {
+            let when = when_words(SystemTime::UNIX_EPOCH + Duration::from_secs(n.made));
+            let left = if n.skipped.is_empty() { String::new() } else { format!(" · ข้าม {}", n.skipped.iter().map(|s| s.0.as_str()).collect::<Vec<_>>().join(", ")) };
+            let icon = match n.why {
+                sql_data::Why::Nightly => "night",
+                sql_data::Why::Hand => "backup",
+                sql_data::Why::Before => "restore",
+            };
+            Row::new(n.dir.as_str(), format!("{when} · {}", n.why.words())).more(format!("{} ฐานข้อมูล · {}{left}", n.databases().count(), size_words(n.bytes()))).icon(icon)
+        })
+        .collect()
+}
+
+/// The dumps as the list shows them: the file, then where, its size and when.
+pub fn dump_rows(dumps: &[Dump]) -> Vec<Row> {
+    dumps
+        .iter()
+        .map(|d| {
+            let name = d.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let at = d.path.parent().map(|p| p.to_string_lossy().replace('\\', "/")).unwrap_or_default();
+            let path = d.path.to_string_lossy().into_owned();
+            Row::new(path.as_str(), name).more(format!("{at} · {} · {}", size_words(d.bytes), when_words(SystemTime::UNIX_EPOCH + Duration::from_secs(d.changed)))).icon("file")
+        })
+        .collect()
+}
+
+/// The tables of a database for one user: may it read each.
+pub fn table_rows(tables: &[String], grants: &[(String, String, String)], who: &str, db: &str) -> Vec<Row> {
+    tables
+        .iter()
+        .map(|t| {
+            let may = grants.iter().any(|(u, d, g)| u == who && d == db && g == t);
+            Row::new(t.as_str(), t.as_str()).more(if may { "อ่านได้" } else { "อ่านไม่ได้" }).icon(if may { "eye" } else { "eye-off" })
+        })
+        .collect()
 }
 
 /// A table people made, not one phai-sql keeps for itself (`sqlite_sequence` for AUTO_INCREMENT,
@@ -349,24 +423,6 @@ fn version() -> String {
         .unwrap_or_default()
 }
 
-/// The users' file (and the journal phai-sql keeps beside it) given to the user phai-sql: the
-/// window writes it as root, the server must still write it.
-#[cfg(unix)]
-fn give_back(dir: &std::path::Path) -> Result<(), String> {
-    let passwd = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
-    let ids = passwd.lines().find_map(|l| {
-        let f: Vec<&str> = l.split(':').collect();
-        (f.first() == Some(&"phai-sql") && f.len() > 3).then(|| (f[2].parse::<u32>().ok(), f[3].parse::<u32>().ok()))
-    });
-    let Some((Some(uid), Some(gid))) = ids else { return Err("ไม่มีผู้ใช้ phai-sql ในเครื่อง (เปิดใช้ก่อน)".into()) };
-    for e in std::fs::read_dir(dir).map_err(|e| e.to_string())?.flatten() {
-        if e.file_name().to_string_lossy().starts_with(USERS_FILE) {
-            std::os::unix::fs::chown(e.path(), Some(uid), Some(gid)).map_err(|err| format!("{}: {err}", e.path().display()))?;
-        }
-    }
-    Ok(())
-}
-
 /// Where `name` may log in from, and its role when given, set in the users' file: phai-sql's own
 /// `set_host` (crate-private in phai-sql, so its two statements are lifted here, the same SQL on
 /// phai-sql's own engine), then the file given back to phai-sql.
@@ -374,7 +430,7 @@ fn give_back(dir: &std::path::Path) -> Result<(), String> {
 fn set_host_role(name: &str, host: &str, role: Option<&str>) -> Result<(), String> {
     let dir = std::path::Path::new(DIR);
     host_role_in(dir, name, host, role)?;
-    give_back(dir)
+    sql_data::own(dir)
 }
 
 /// The two statements of phai-sql's `set_host` (and its role's) on the users' file in `dir`.
@@ -407,6 +463,18 @@ pub struct Sql {
     confirm: bool,
     /// The office switch was pressed once while some users may come in from anywhere.
     confirm_office: bool,
+    /// The page shown (the `page` switch).
+    page: usize,
+    /// The dumps found (page นำเข้า), looked for when the page is shown and when asked.
+    dumps: Vec<Dump>,
+    /// The tables of the database chosen on page สิทธิ์อ่าน: (database, its tables or why not).
+    tables: Option<(String, Result<Vec<String>, String>)>,
+    /// What a job beside the window is doing now, and since when (said as it goes).
+    doing: std::sync::Arc<std::sync::Mutex<String>>,
+    since: Instant,
+    /// คืนค่า pressed once for (copy, database); นำเข้า pressed once for (dump, database there already).
+    confirm_restore: Option<(String, String)>,
+    confirm_import: Option<(String, String)>,
 }
 
 impl Sql {
@@ -418,13 +486,23 @@ impl Sql {
         live.choose("role", Some(0));
         live.set_items("from", FROM.iter().map(|f| f.1.to_string()).collect());
         live.choose("from", Some(0));
-        let mut s = Sql { live, seen, real, counts: Counts::new(), looked: Instant::now(), job: None, confirm: false, confirm_office: false };
+        // the first page; the switch's words are the form's (and its words table's)
+        live.combos.entry("page".into()).or_default().chosen = Some(0);
+        let mut s = Sql { live, seen, real, counts: Counts::new(), looked: Instant::now(), job: None, confirm: false, confirm_office: false, page: 0, dumps: Vec::new(), tables: None, doing: Default::default(), since: Instant::now(), confirm_restore: None, confirm_import: None };
         #[cfg(unix)]
         if real {
             s.seen.version = version();
         }
         s.show(true);
         s
+    }
+
+    /// Page `page` shown, as if its place on the switch were clicked (pictures: `--page N`, 1 first).
+    pub fn go(&mut self, page: usize) {
+        self.live.combos.entry("page".into()).or_default().chosen = Some(page.min(PAGES.len() - 1));
+        if let Some(c) = FORM.get("page") {
+            SqlEvents::page(self, c);
+        }
     }
 
     fn text(&self, id: &str) -> String {
@@ -481,6 +559,140 @@ impl Sql {
         if !self.seen.on {
             self.live.off.insert("office".into());
         }
+        self.show_rights();
+        self.show_copies();
+        self.show_dumps();
+        if !self.seen.folder {
+            for id in ["grant", "grant_all", "backup_now", "restore", "import", "into"] {
+                self.live.off.insert(id.into());
+            }
+        }
+        // the page: the others' controls hidden (no click, no Tab)
+        self.live.hidden.clear();
+        for (i, ids) in PAGES.iter().enumerate() {
+            if i != self.page {
+                self.live.hidden.extend(ids.iter().map(|id| id.to_string()));
+            }
+        }
+    }
+
+    /// The AI and guest users (an owner reads every table already).
+    fn readers(&self) -> Vec<&User> {
+        self.seen.users.iter().filter(|u| u.role != "owner").collect()
+    }
+
+    fn chosen_reader(&self) -> Option<String> {
+        self.live.chosen_index("who").and_then(|i| self.readers().get(i).map(|u| u.name.clone()))
+    }
+
+    fn chosen_db(&self, id: &str) -> Option<String> {
+        self.live.chosen_index(id).and_then(|i| self.seen.dbs.get(i).map(|d| d.name.clone()))
+    }
+
+    /// Page สิทธิ์อ่าน: the readers, the databases (the choices kept by name), the tables.
+    fn show_rights(&mut self) {
+        let (who, db) = (self.chosen_reader(), self.chosen_db("in_db"));
+        let readers: Vec<String> = self.readers().iter().map(|u| format!("{} ({})", u.name, role_words(&u.role).split(':').next().unwrap_or(""))).collect();
+        let at = who.and_then(|w| self.readers().iter().position(|u| u.name == w)).or((!readers.is_empty()).then_some(0));
+        self.live.set_items("who", readers);
+        self.live.choose("who", at);
+        let names: Vec<String> = self.seen.dbs.iter().map(|d| d.name.clone()).collect();
+        let at = db.and_then(|d| names.iter().position(|n| *n == d)).or((!names.is_empty()).then_some(0));
+        self.live.set_items("in_db", names);
+        self.live.choose("in_db", at);
+        let (who, db) = (self.chosen_reader(), self.chosen_db("in_db"));
+        if let Some(d) = &db {
+            if self.tables.as_ref().is_none_or(|(had, _)| had != d) {
+                self.tables = Some((d.clone(), self.read_tables(d)));
+            }
+        }
+        let rows = match (&who, &db, &self.tables) {
+            (Some(w), Some(d), Some((_, Ok(t)))) => table_rows(t, &self.seen.grants, w, d),
+            (Some(_), Some(d), Some((_, Err(e)))) => vec![Row::new("_why", format!("อ่านตารางของ {d} ไม่ได้")).more(e.clone()).icon("cancel")],
+            _ => Vec::new(),
+        };
+        let chosen = self.live.chosen("tables").map(|r| r.id.clone());
+        let mut l = List::new(rows);
+        l.chosen = chosen.and_then(|id| l.rows.iter().position(|r| r.id == id));
+        let all = matches!((&who, &db, &self.tables), (Some(w), Some(d), Some((_, Ok(t)))) if !t.is_empty() && t.iter().all(|t| self.seen.grants.iter().any(|g| g.0 == *w && g.1 == *d && g.2 == *t)));
+        let may = l.chosen_row().is_some_and(|r| r.more == "อ่านได้");
+        self.live.lists.insert("tables".into(), l);
+        self.live.set_text("grant", if may { "เลิกให้อ่าน" } else { "ให้อ่าน" });
+        self.live.set_text("grant_all", if all { "เลิกทุกตาราง" } else { "ทุกตาราง" });
+    }
+
+    fn read_tables(&self, db: &str) -> Result<Vec<String>, String> {
+        if self.real {
+            sql_data::tables_of(std::path::Path::new(DIR), db)
+        } else if db == "old_stock" {
+            Err("file is encrypted".into())
+        } else {
+            Ok(["customers", "goods", "orders", "prices", "stock_view"].iter().map(|s| s.to_string()).collect())
+        }
+    }
+
+    /// Page สำรอง: the copies, and the databases of the one chosen.
+    fn show_copies(&mut self) {
+        let chosen = self.live.chosen("nights").map(|r| r.id.clone());
+        let mut l = List::new(night_rows(&self.seen.nights));
+        l.chosen = chosen.and_then(|id| l.rows.iter().position(|r| r.id == id)).or((!l.rows.is_empty()).then_some(0));
+        let night = l.chosen.and_then(|i| self.seen.nights.get(i));
+        let dbs: Vec<String> = night.map(|n| n.databases().map(|c| c.db.clone()).collect()).unwrap_or_default();
+        let had = self.live.chosen_index("back_db").and_then(|i| self.live.combos.get("back_db").and_then(|c| c.items.get(i).cloned()));
+        let at = had.and_then(|h| dbs.iter().position(|d| *d == h)).or((!dbs.is_empty()).then_some(0));
+        self.live.lists.insert("nights".into(), l);
+        self.live.set_items("back_db", dbs);
+        self.live.choose("back_db", at);
+        self.live.set_text("restore", if self.confirm_restore.is_some() { "ยืนยันคืนค่า" } else { "คืนค่า" });
+    }
+
+    fn chosen_copy(&self) -> Option<(String, String)> {
+        let night = self.live.chosen("nights")?.id.clone();
+        let db = self.live.combos.get("back_db").and_then(|c| c.items.get(c.chosen?).cloned())?;
+        Some((night, db))
+    }
+
+    /// Page นำเข้า: the dumps found.
+    fn show_dumps(&mut self) {
+        let chosen = self.live.chosen("dumps").map(|r| r.id.clone());
+        let mut l = List::new(dump_rows(&self.dumps));
+        l.chosen = chosen.and_then(|id| l.rows.iter().position(|r| r.id == id));
+        self.live.lists.insert("dumps".into(), l);
+        self.live.set_text("import", if self.confirm_import.is_some() { "ยืนยันนำเข้า" } else { "นำเข้า" });
+    }
+
+    fn look_for_dumps(&mut self) {
+        self.dumps = if self.real {
+            let places: Vec<&std::path::Path> = sql_data::DUMP_PLACES.iter().map(std::path::Path::new).collect();
+            sql_data::find_dumps(&places)
+        } else {
+            vec![Dump { path: "/srv/งานบัญชี/shop_2026-12-01.sql.gz".into(), bytes: 2_400_000, changed: 1_796_100_000 }, Dump { path: "/home/somchai/erp-old.sql".into(), bytes: 31_000_000, changed: 1_795_000_000 }]
+        };
+    }
+
+    /// A job beside the window: `work` runs on its own thread, told where to say what it is doing;
+    /// its answer is said when it ends. One at a time.
+    fn run(&mut self, first: String, work: impl FnOnce(std::sync::Arc<std::sync::Mutex<String>>) -> String + Send + 'static) {
+        if let Ok(mut d) = self.doing.lock() {
+            *d = first.clone();
+        }
+        self.say(first);
+        self.since = Instant::now();
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.job = Some(rx);
+        let doing = self.doing.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(work(doing));
+        });
+    }
+
+    /// Busy with a job: said, and true.
+    fn busy_now(&mut self) -> bool {
+        if self.job.is_some() {
+            self.say("กำลังทำอยู่ รอสักครู่");
+            return true;
+        }
+        false
     }
 
     fn read_again(&mut self) {
@@ -495,6 +707,119 @@ impl Sql {
 }
 
 impl SqlEvents for Sql {
+    /// Another page: its controls shown, the others' hidden; the dumps looked for on นำเข้า.
+    fn page(&mut self, _sender: &Control) {
+        self.page = self.live.chosen_index("page").unwrap_or(0).min(PAGES.len() - 1);
+        if self.page == 4 {
+            self.look_for_dumps();
+        }
+        self.show(false);
+        self.say(match self.page {
+            2 if self.readers().is_empty() => "ยังไม่มีผู้ใช้บทบาท AI หรือ ผู้อ่าน ตั้งได้ที่หน้า ผู้ใช้",
+            2 => "เลือกตาราง แล้วกด ให้อ่าน หรือ เลิกให้อ่าน",
+            3 => "เลือกสำรองและฐานข้อมูล แล้วกด คืนค่า",
+            4 if self.dumps.is_empty() => "",
+            4 => "เลือกไฟล์ ตั้งชื่อฐานข้อมูล แล้วกด นำเข้า",
+            _ => "",
+        });
+    }
+
+    /// Another reader or database on page สิทธิ์อ่าน.
+    fn pick(&mut self, _sender: &Control) {
+        if let Some(l) = self.live.lists.get_mut("tables") {
+            l.chosen = None;
+        }
+        self.show(false);
+    }
+
+    /// The table chosen: may the reader read it, or not any more.
+    fn grant(&mut self, _sender: &Control) {
+        let (Some(who), Some(db)) = (self.chosen_reader(), self.chosen_db("in_db")) else { return self.say("เลือกผู้ใช้บทบาท AI หรือ ผู้อ่าน และฐานข้อมูลก่อน") };
+        let Some(row) = self.live.chosen("tables").filter(|r| r.id != "_why").cloned() else { return self.say("เลือกตารางก่อน") };
+        let on = row.more != "อ่านได้";
+        self.set_grants(&who, &db, &[row.id.clone()], on);
+        self.say(if on { format!("{who} อ่าน {db}.{} ได้แล้ว", row.id) } else { format!("{who} อ่าน {db}.{} ไม่ได้แล้ว", row.id) });
+    }
+
+    /// Every table of the database, or none when all are given already.
+    fn grant_all(&mut self, _sender: &Control) {
+        let (Some(who), Some(db)) = (self.chosen_reader(), self.chosen_db("in_db")) else { return self.say("เลือกผู้ใช้บทบาท AI หรือ ผู้อ่าน และฐานข้อมูลก่อน") };
+        let Some((_, Ok(tables))) = self.tables.clone() else { return };
+        let on = !tables.iter().all(|t| self.seen.grants.iter().any(|g| g.0 == who && g.1 == db && g.2 == *t));
+        self.set_grants(&who, &db, &tables, on);
+        self.say(if on { format!("{who} อ่านทุกตารางของ {db} ได้แล้ว ({} ตาราง)", tables.len()) } else { format!("{who} อ่านตารางของ {db} ไม่ได้แล้ว") });
+    }
+
+    /// A copy of every database now.
+    fn backup_now(&mut self, _sender: &Control) {
+        if self.busy_now() {
+            return;
+        }
+        if !self.real {
+            let n = self.seen.dbs.iter().map(|d| (d.name.as_str(), d.bytes)).collect::<Vec<_>>();
+            self.seen.nights.insert(0, example_night("20261210-030000-hand", 1_796_871_600, sql_data::Why::Hand, &n, &[]));
+            self.show(false);
+            return self.say("สำรองแล้ว");
+        }
+        self.run("กำลังสำรอง…".into(), |doing| copy_now(doing));
+    }
+
+    /// The database chosen brought back from the copy chosen, after a second press.
+    fn restore(&mut self, _sender: &Control) {
+        if self.busy_now() {
+            return;
+        }
+        let Some((night, db)) = self.chosen_copy() else { return self.say("เลือกสำรองและฐานข้อมูลก่อน") };
+        if self.confirm_restore.as_ref() != Some(&(night.clone(), db.clone())) {
+            let when = self.seen.nights.iter().find(|n| n.dir == night).map(|n| when_words(SystemTime::UNIX_EPOCH + Duration::from_secs(n.made))).unwrap_or_default();
+            self.confirm_restore = Some((night, db.clone()));
+            self.show(false);
+            return self.say(format!("{db} จะกลับเป็นของ {when} กดยืนยัน"));
+        }
+        self.confirm_restore = None;
+        self.show(false);
+        if !self.real {
+            return self.say(format!("{db} กลับเป็นของสำรองแล้ว"));
+        }
+        self.run(format!("กำลังคืนค่า {db}…"), move |_| bring_back(&night, &db));
+    }
+
+    /// The dumps looked for again.
+    fn look(&mut self, _sender: &Control) {
+        self.look_for_dumps();
+        self.show(false);
+        self.say(format!("พบไฟล์ dump {} ไฟล์", self.dumps.len()));
+    }
+
+    /// The dump chosen imported into the database named; one there already asks first.
+    fn import(&mut self, _sender: &Control) {
+        if self.busy_now() {
+            return;
+        }
+        let Some(path) = self.live.chosen("dumps").map(|r| r.id.clone()) else { return self.say("เลือกไฟล์ dump ก่อน") };
+        let name = self.text("into").trim().to_string();
+        if let Err(why) = sql_data::db_name_ok(&name) {
+            return self.say(why);
+        }
+        let there = self.seen.dbs.iter().any(|d| d.name == name);
+        if there && self.confirm_import.as_ref() != Some(&(path.clone(), name.clone())) {
+            self.confirm_import = Some((path, name.clone()));
+            self.show(false);
+            return self.say(format!("มี {name} อยู่แล้ว ตารางชื่อซ้ำจะถูกแทน กดยืนยัน"));
+        }
+        self.confirm_import = None;
+        self.show(false);
+        if !self.real {
+            if !there {
+                self.seen.dbs.push(Db { name: name.clone(), bytes: 0, changed: None, tables: Some(1) });
+            }
+            self.show(false);
+            return self.say(format!("นำเข้าลง {name} แล้ว"));
+        }
+        let file = path.rsplit('/').next().unwrap_or("").to_string();
+        self.run(format!("กำลังนำเข้า {file} ลง {name}…"), move |_| bring_in(&path, &name));
+    }
+
     fn toggle(&mut self, _sender: &Control) {
         if self.job.is_some() {
             self.say("กำลังทำอยู่ รอสักครู่");
@@ -625,7 +950,7 @@ impl SqlEvents for Sql {
 fn set_user(name: &str, pass: &str, role: &str) -> Result<(), String> {
     let dir = std::path::Path::new(DIR);
     phai_sql::server::set_user(dir, name, pass, phai_sql::server::UserRole::parse(role)).map_err(|e| e.to_string())?;
-    give_back(dir)
+    sql_data::own(dir)
 }
 
 #[cfg(not(unix))]
@@ -666,6 +991,89 @@ fn turn_office(_: bool) -> String {
     String::new()
 }
 
+impl Sql {
+    /// Tables given or taken for a reader, in the users' file (given back to phai-sql).
+    fn set_grants(&mut self, who: &str, db: &str, tables: &[String], on: bool) {
+        let r = if self.real { set_grants_in(who, db, tables, on) } else { Ok(()) };
+        if let Err(e) = r {
+            self.read_again();
+            return self.say(format!("ให้สิทธิ์ไม่ได้: {e}"));
+        }
+        if !self.real {
+            for t in tables {
+                self.seen.grants.retain(|g| !(g.0 == who && g.1 == db && g.2 == *t));
+                if on {
+                    self.seen.grants.push((who.into(), db.into(), t.clone()));
+                }
+            }
+        }
+        self.read_again();
+    }
+}
+
+#[cfg(unix)]
+fn set_grants_in(who: &str, db: &str, tables: &[String], on: bool) -> Result<(), String> {
+    let dir = std::path::Path::new(DIR);
+    for t in tables {
+        sql_data::set_grant(dir, who, db, t, on)?;
+    }
+    sql_data::own(dir)
+}
+
+#[cfg(not(unix))]
+fn set_grants_in(_: &str, _: &str, _: &[String], _: bool) -> Result<(), String> {
+    Ok(())
+}
+
+/// A copy of every database now (beside the window): its answer in Thai.
+fn copy_now(doing: std::sync::Arc<std::sync::Mutex<String>>) -> String {
+    let (dir, to) = (std::path::Path::new(DIR), std::path::Path::new(sql_data::BACKUPS));
+    let _held = match sql_data::lock(to) {
+        Ok(f) => f,
+        Err(e) => return e,
+    };
+    let r = sql_data::back_up(dir, to, sql_data::Why::Hand, phai_backup::now(), None, &|k, n, db| {
+        if let Ok(mut d) = doing.lock() {
+            *d = format!("กำลังสำรอง {db} ({k} จาก {n})…");
+        }
+    });
+    let _ = sql_data::own(dir);
+    match r {
+        Ok(n) => {
+            sql_data::prune(to, sql_data::Why::Hand);
+            let left = if n.skipped.is_empty() { String::new() } else { format!(" ข้าม {}", n.skipped.iter().map(|s| s.0.as_str()).collect::<Vec<_>>().join(", ")) };
+            format!("สำรอง {} ฐานข้อมูลแล้ว ({}){left}", n.databases().count(), size_words(n.bytes()))
+        }
+        Err(e) => format!("สำรองไม่ได้: {}", e.th),
+    }
+}
+
+/// `db` brought back from the copy `night` (beside the window): its answer in Thai.
+fn bring_back(night: &str, db: &str) -> String {
+    let (dir, to) = (std::path::Path::new(DIR), std::path::Path::new(sql_data::BACKUPS));
+    let _held = match sql_data::lock(to) {
+        Ok(f) => f,
+        Err(e) => return e,
+    };
+    let r = sql_data::restore(dir, to, night, db, phai_backup::now());
+    let _ = sql_data::own(dir);
+    sql_data::prune(to, sql_data::Why::Before);
+    r.unwrap_or_else(|e| e)
+}
+
+/// The dump at `path` imported into `name` (beside the window): its answer in Thai.
+fn bring_in(path: &str, name: &str) -> String {
+    let (dir, to) = (std::path::Path::new(DIR), std::path::Path::new(sql_data::BACKUPS));
+    let _held = match sql_data::lock(to) {
+        Ok(f) => f,
+        Err(e) => return e,
+    };
+    let r = sql_data::import(dir, to, std::path::Path::new(path), name, ZONE, phai_backup::now());
+    let _ = sql_data::own(dir);
+    sql_data::prune(to, sql_data::Why::Before);
+    r.unwrap_or_else(|e| e)
+}
+
 impl Program for Sql {
     fn form(&self) -> &Form<'static> {
         &FORM
@@ -686,14 +1094,35 @@ impl Program for Sql {
         if c.id != "office" {
             self.confirm_office = false;
         }
+        if c.id != "restore" && self.confirm_restore.take().is_some() {
+            self.show(false);
+        }
+        if c.id != "import" && self.confirm_import.take().is_some() {
+            self.show(false);
+        }
         clicked(self, c);
     }
 
     /// A user chosen: its name, role and where it logs in from in the boxes, to change them or give
     /// it a new password.
     fn chose(&mut self, id: &str, _index: usize) {
-        if id != "users" {
-            return;
+        // another choice: a pending second press forgotten
+        if self.confirm_restore.take().is_some() | self.confirm_import.take().is_some() {
+            self.say("");
+        }
+        match id {
+            "tables" | "nights" => return self.show(false),
+            "dumps" => {
+                if let Some(r) = self.live.chosen("dumps").cloned() {
+                    let name = sql_data::name_from_dump(&r.id);
+                    self.set_box("into", &name);
+                    let there = self.seen.dbs.iter().any(|d| d.name == name);
+                    self.say(if there { format!("มี {name} อยู่แล้ว: นำเข้าแล้วตารางชื่อซ้ำจะถูกแทน (สำรองไว้ก่อน)") } else { format!("จะสร้างฐานข้อมูล {name} ใหม่ เปลี่ยนชื่อได้") });
+                }
+                return self.show(false);
+            }
+            "users" => {}
+            _ => return,
         }
         let Some(u) = self.live.chosen("users").and_then(|r| self.seen.users.iter().find(|u| u.name == r.id)).cloned() else { return };
         self.set_box("user", &u.name);
@@ -718,19 +1147,35 @@ impl Program for Sql {
         let mut again = false;
         if let Some(rx) = &self.job {
             if let Ok(words) = rx.try_recv() {
+                self.doing.lock().map(|mut d| d.clear()).ok();
+                // a copy just made (or the one made before a restore): the newest chosen
+                if self.page == 3 {
+                    if let Some(l) = self.live.lists.get_mut("nights") {
+                        l.chosen = None;
+                    }
+                }
                 self.job = None;
                 self.read_again();
                 if !words.is_empty() {
                     self.say(words);
                 }
                 again = true;
+            } else {
+                let d = self.doing.lock().map(|d| d.clone()).unwrap_or_default();
+                // what it is doing now, and for how long
+                let secs = self.since.elapsed().as_secs();
+                let words = if secs >= 2 && !d.is_empty() { format!("{d} {secs} วินาที") } else { d };
+                if !words.is_empty() && self.live.text.get("said") != Some(&words) {
+                    self.say(words);
+                    again = true;
+                }
             }
         }
         if self.real && self.looked.elapsed() >= LOOK_EVERY {
             self.looked = Instant::now();
-            let before = (self.seen.on, self.seen.answers, self.seen.folder, self.seen.dbs.clone(), self.seen.users.clone());
+            let before = (self.seen.on, self.seen.answers, self.seen.folder, self.seen.dbs.clone(), self.seen.users.clone(), self.seen.grants.clone(), self.seen.nights.clone());
             self.read_again();
-            again |= before != (self.seen.on, self.seen.answers, self.seen.folder, self.seen.dbs.clone(), self.seen.users.clone());
+            again |= before != (self.seen.on, self.seen.answers, self.seen.folder, self.seen.dbs.clone(), self.seen.users.clone(), self.seen.grants.clone(), self.seen.nights.clone());
         }
         again
     }
@@ -938,6 +1383,120 @@ mod tests {
         phai_sql::server::set_user(&dir, "erp", "another-secret", None).unwrap();
         assert_eq!(read_users(&dir.join(USERS_FILE)).unwrap()[1], User::new("erp", "owner", "localhost"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Each page shows its own controls only; another page hides them (no click, no Tab).
+    #[test]
+    fn the_pages() {
+        let mut w = example();
+        assert!(!w.live.hidden.contains("dbs") && w.live.hidden.contains("users") && w.live.hidden.contains("nights"));
+        assert!(!w.live.hidden.contains("said") && !w.live.hidden.contains("toggle"));
+        for i in 0..PAGES.len() {
+            w.go(i);
+            for (j, other) in PAGES.iter().enumerate() {
+                for id in other.iter() {
+                    assert_eq!(w.live.hidden.contains(*id), i != j, "page {i}: {id}");
+                    assert!(FORM.get(id).is_some(), "{id} is in the form");
+                }
+            }
+        }
+        // every control of the form is on one page or on all
+        let paged: Vec<&str> = PAGES.iter().flat_map(|p| p.iter().copied()).collect();
+        let everywhere = ["title", "toggle", "state", "page", "said"];
+        for c in FORM.controls.iter() {
+            assert!(paged.contains(&c.id) ^ everywhere.contains(&c.id), "{}", c.id);
+        }
+    }
+
+    /// The tables a reader may read: shown, given one by one and all at once, taken back.
+    #[test]
+    fn read_rights() {
+        let mut w = example();
+        w.go(2);
+        assert_eq!(w.live.combos["who"].items, ["helper (AI)"], "owners read everything already");
+        assert_eq!(w.chosen_reader().as_deref(), Some("helper"));
+        assert_eq!(w.chosen_db("in_db").as_deref(), Some("erp"));
+        let rows = &w.live.lists["tables"].rows;
+        assert_eq!(rows.iter().map(|r| (r.words.as_str(), r.more.as_str())).collect::<Vec<_>>(), [("customers", "อ่านไม่ได้"), ("goods", "อ่านได้"), ("orders", "อ่านไม่ได้"), ("prices", "อ่านได้"), ("stock_view", "อ่านไม่ได้")]);
+        SqlEvents::grant(&mut w, FORM.get("grant").unwrap());
+        assert_eq!(w.live.text["said"], "เลือกตารางก่อน");
+        w.live.lists.get_mut("tables").unwrap().chosen = Some(0);
+        w.chose("tables", 0);
+        assert_eq!(w.live.text["grant"], "ให้อ่าน");
+        SqlEvents::grant(&mut w, FORM.get("grant").unwrap());
+        assert_eq!(w.live.text["said"], "helper อ่าน erp.customers ได้แล้ว");
+        assert_eq!(w.live.text["grant"], "เลิกให้อ่าน", "the row chosen stays chosen");
+        SqlEvents::grant(&mut w, FORM.get("grant").unwrap());
+        assert!(!w.seen.grants.iter().any(|g| g.2 == "customers"));
+        SqlEvents::grant_all(&mut w, FORM.get("grant_all").unwrap());
+        assert_eq!(w.seen.grants.len(), 5);
+        assert_eq!(w.live.text["grant_all"], "เลิกทุกตาราง");
+        SqlEvents::grant_all(&mut w, FORM.get("grant_all").unwrap());
+        assert!(w.seen.grants.is_empty());
+        // a database it cannot read: said in the list
+        w.live.choose("in_db", Some(2));
+        SqlEvents::pick(&mut w, FORM.get("in_db").unwrap());
+        assert_eq!(w.live.lists["tables"].rows[0].words, "อ่านตารางของ old_stock ไม่ได้");
+        // no readers
+        let mut s = Seen::example();
+        s.users.retain(|u| u.role == "owner");
+        let mut w = Sql::new(s, false);
+        w.go(2);
+        assert!(w.live.text["said"].starts_with("ยังไม่มีผู้ใช้บทบาท AI"));
+        assert!(w.live.lists["tables"].rows.is_empty());
+    }
+
+    /// The copies listed; one brought back only after a second press, any other click forgets it.
+    #[test]
+    fn copies_on_the_page() {
+        let mut w = example();
+        w.go(3);
+        let rows = &w.live.lists["nights"].rows;
+        assert_eq!(rows[0].words, "2026-12-10 02:00 · ทุกคืน");
+        assert_eq!(rows[0].more, "2 ฐานข้อมูล · 25.9 MB · ข้าม old_stock");
+        assert_eq!(rows[1].words, "2026-12-09 15:15 · สำรองเอง");
+        assert_eq!(w.live.combos["back_db"].items, ["erp", "hr"], "not the users' file");
+        let restore = FORM.get("restore").unwrap();
+        w.clicked(restore);
+        assert_eq!(w.live.text["said"], "erp จะกลับเป็นของ 2026-12-10 02:00 กดยืนยัน");
+        assert_eq!(w.live.text["restore"], "ยืนยันคืนค่า");
+        w.clicked(FORM.get("look").unwrap());
+        assert_eq!(w.live.text["restore"], "คืนค่า", "another click: asked again from the start");
+        w.clicked(restore);
+        w.clicked(restore);
+        assert_eq!(w.live.text["said"], "erp กลับเป็นของสำรองแล้ว");
+        // another copy chosen: its databases
+        w.live.lists.get_mut("nights").unwrap().chosen = Some(1);
+        w.chose("nights", 1);
+        assert_eq!(w.live.combos["back_db"].items, ["erp"]);
+        SqlEvents::backup_now(&mut w, FORM.get("backup_now").unwrap());
+        assert_eq!(w.live.lists["nights"].rows.len(), 4);
+    }
+
+    /// A dump chosen names the database; one there already asks first.
+    #[test]
+    fn a_dump_on_the_page() {
+        let mut w = example();
+        w.go(4);
+        let rows = &w.live.lists["dumps"].rows;
+        assert_eq!((rows[0].words.as_str(), rows[0].more.as_str()), ("shop_2026-12-01.sql.gz", "/srv/งานบัญชี · 2.3 MB · 2026-12-01 11:40"));
+        let import = FORM.get("import").unwrap();
+        w.clicked(import);
+        assert_eq!(w.live.text["said"], "เลือกไฟล์ dump ก่อน");
+        w.live.lists.get_mut("dumps").unwrap().chosen = Some(0);
+        w.chose("dumps", 0);
+        assert_eq!(w.text("into"), "shop_2026-12-01");
+        assert!(w.live.text["said"].starts_with("จะสร้างฐานข้อมูล shop_2026-12-01 ใหม่"));
+        w.clicked(import);
+        assert!(w.seen.dbs.iter().any(|d| d.name == "shop_2026-12-01"));
+        w.set_box("into", "erp");
+        w.clicked(import);
+        assert_eq!(w.live.text["said"], "มี erp อยู่แล้ว ตารางชื่อซ้ำจะถูกแทน กดยืนยัน");
+        w.clicked(import);
+        assert_eq!(w.live.text["said"], "นำเข้าลง erp แล้ว");
+        w.set_box("into", "_users");
+        w.clicked(import);
+        assert!(w.live.text["said"].contains("ใช้ไม่ได้"));
     }
 
     /// new_user without a control (the tests' shorthand).
