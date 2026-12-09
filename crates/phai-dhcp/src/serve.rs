@@ -124,12 +124,13 @@ fn load() -> Result<(Config, u32, [u8; 6]), (&'static str, String)> {
     let Some((addr, _, prefix, _)) = here.v4.iter().find(|(_, _, _, link)| *link == iface).cloned() else {
         return Err(("waiting", format!("{iface} has no IPv4 address yet")));
     };
-    if std::path::Path::new(&format!("/run/phai-dhcp.{iface}.pid")).exists() {
+    if phai_dhcp::client_running(&iface) {
         return Err(("dynamic", format!("this server's own address on {iface} ({addr}) comes from DHCP: a DHCP server needs a fixed address")));
     }
     let router = default.filter(|d| d.0 == iface).map(|d| d.1);
     let mut defaults = Config::defaults(&iface, addr, prefix, router);
-    if !std::path::Path::new(DNS_ON).exists() {
+    // the link itself: it points where rc-update points (/etc/init.d), which Phai need not have
+    if std::fs::symlink_metadata(DNS_ON).is_err() {
         // no DNS role here: give clients the name servers this server itself uses
         let resolv = std::fs::read_to_string("/etc/resolv.conf").unwrap_or_default();
         let up: Vec<Ipv4Addr> = resolv

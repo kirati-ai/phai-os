@@ -23,5 +23,10 @@ table inet filter {
 		ip6 saddr { fc00::/7, fe80::/10 } udp dport 3702 accept comment "WS-Discovery (phai-smb)"
 		ip saddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } tcp dport 5357 accept comment "WS-Discovery's metadata (phai-smb)"
 		ip6 saddr { fc00::/7, fe80::/10 } tcp dport 5357 accept comment "WS-Discovery's metadata (phai-smb)"
+		udp dport 67 accept comment "DHCP: machines ask for an address (phai-dhcp serve)"
+		ip saddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } udp dport 53 accept comment "names for the office (phai-dns)"
+		ip6 saddr { fc00::/7, fe80::/10 } udp dport 53 accept comment "names for the office (phai-dns)"
+		ip saddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } tcp dport 53 accept comment "names for the office over TCP (phai-dns)"
+		ip6 saddr { fc00::/7, fe80::/10 } tcp dport 53 accept comment "names for the office over TCP (phai-dns)"
 	}
 }

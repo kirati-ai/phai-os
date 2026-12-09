@@ -147,6 +147,9 @@ pub struct Zone {
     reverse: HashMap<Ipv4Addr, String>,
     /// The networks this server is on: who is answered, and whose reverse names are ours.
     pub nets: Vec<(Ipv4Addr, u8)>,
+    /// This server's own addresses with their prefixes: its name is answered with the one on the
+    /// asker's network (a server on two networks is reached at a different address from each).
+    pub own: Vec<(Ipv4Addr, u8)>,
 }
 
 fn in_net(a: Ipv4Addr, (n, p): (Ipv4Addr, u8)) -> bool {
@@ -158,7 +161,7 @@ impl Zone {
     /// `hosts` in order of weight: the first given for a name wins its reverse name too. The
     /// server itself comes first.
     pub fn new(domain: &str, server: (&str, Ipv4Addr), hosts: &[(String, Ipv4Addr)], nets: &[(Ipv4Addr, u8)]) -> Zone {
-        let mut z = Zone { domain: domain.split('.').map(str::to_ascii_lowercase).collect(), server: (server.0.to_ascii_lowercase(), server.1), names: HashMap::new(), reverse: HashMap::new(), nets: nets.to_vec() };
+        let mut z = Zone { domain: domain.split('.').map(str::to_ascii_lowercase).collect(), server: (server.0.to_ascii_lowercase(), server.1), names: HashMap::new(), reverse: HashMap::new(), nets: nets.to_vec(), own: Vec::new() };
         let me = (z.server.0.clone(), server.1);
         for (n, a) in std::iter::once(&me).chain(hosts) {
             let n = n.to_ascii_lowercase();
@@ -172,6 +175,24 @@ impl Zone {
             z.reverse.entry(*a).or_insert(n);
         }
         z
+    }
+
+    /// This server's own addresses (each with its prefix), each a reverse name of its name too.
+    pub fn with_own(mut self, own: &[(Ipv4Addr, u8)]) -> Zone {
+        self.own = own.iter().filter(|(a, _)| !a.is_loopback()).cloned().collect();
+        for (a, _) in &self.own {
+            self.reverse.entry(*a).or_insert_with(|| self.server.0.clone());
+        }
+        self
+    }
+
+    /// The addresses `host` is answered with for a question from `from`.
+    fn addresses(&self, host: &str, from: Ipv4Addr) -> Option<Vec<Ipv4Addr>> {
+        if host == self.server.0 && !self.own.is_empty() {
+            let near: Vec<Ipv4Addr> = self.own.iter().filter(|o| in_net(from, **o)).map(|o| o.0).collect();
+            return Some(if near.is_empty() { self.own.iter().map(|o| o.0).collect() } else { near });
+        }
+        self.names.get(host).cloned()
     }
 
     pub fn allowed(&self, from: Ipv4Addr) -> bool {
@@ -314,7 +335,7 @@ pub fn handle(q: &[u8], from: Ipv4Addr, zone: &Zone, cache: &mut Cache, now: u64
         return Outcome::Reply(bare(id, flags, RCODE_REFUSED));
     }
     let labels: Vec<String> = name.0.iter().map(|l| l.to_ascii_lowercase()).collect();
-    if let Some(reply) = local(&labels, &name, qtype, id, flags, zone) {
+    if let Some(reply) = local(&labels, &name, qtype, id, flags, zone, from) {
         return Outcome::Reply(reply);
     }
     let (edns, dnssec) = match edns(q, qend) {
@@ -329,7 +350,7 @@ pub fn handle(q: &[u8], from: Ipv4Addr, zone: &Zone, cache: &mut Cache, now: u64
 }
 
 /// The office's own answer, if the name is the office's (or must not leave it).
-fn local(labels: &[String], name: &Name, qtype: u16, id: u16, flags: u16, zone: &Zone) -> Option<Vec<u8>> {
+fn local(labels: &[String], name: &Name, qtype: u16, id: u16, flags: u16, zone: &Zone, from: Ipv4Addr) -> Option<Vec<u8>> {
     let d = zone.domain.len();
     let reply = |rcode: u16, answers: Vec<Record>, authority: Vec<Record>| -> Vec<u8> {
         let m = Message {
@@ -342,7 +363,7 @@ fn local(labels: &[String], name: &Name, qtype: u16, id: u16, flags: u16, zone: 
         };
         m.to_bytes()
     };
-    let a_records = |host: &str| -> Option<Vec<Record>> { zone.names.get(host).map(|v| v.iter().map(|a| Record { name: name.clone(), flush: false, ttl: LOCAL_TTL, data: Data::A(*a) }).collect()) };
+    let a_records = |host: &str| -> Option<Vec<Record>> { zone.addresses(host, from).map(|v| v.iter().map(|a| Record { name: name.clone(), flush: false, ttl: LOCAL_TTL, data: Data::A(*a) }).collect()) };
     let host_answer = |host: &str| -> Option<Vec<u8>> {
         let a = a_records(host)?;
         Some(if qtype == TYPE_A || qtype == 255 { reply(0, a, vec![]) } else { reply(0, vec![], vec![zone.soa()]) })
@@ -367,10 +388,13 @@ fn local(labels: &[String], name: &Name, qtype: u16, id: u16, flags: u16, zone: 
         }
     }
     if let Some(a) = reverse_addr(labels) {
-        if qtype == TYPE_PTR || qtype == 255 {
-            if let Some(h) = zone.reverse.get(&a) {
-                return Some(reply(0, vec![Record { name: name.clone(), flush: false, ttl: LOCAL_TTL, data: Data::Ptr(zone.fqdn(h)) }], vec![]));
-            }
+        if let Some(h) = zone.reverse.get(&a) {
+            // the name is there: its PTR, or no data of the type asked (RFC 2308 2.2)
+            return Some(if qtype == TYPE_PTR || qtype == 255 {
+                reply(0, vec![Record { name: name.clone(), flush: false, ttl: LOCAL_TTL, data: Data::Ptr(zone.fqdn(h)) }], vec![])
+            } else {
+                reply(0, vec![], vec![zone.soa()])
+            });
         }
         if zone.nets.iter().any(|n| in_net(a, *n)) || private(a) {
             return Some(reply(RCODE_NXDOMAIN, vec![], vec![zone.soa()]));

@@ -267,3 +267,23 @@ fn many_names_stay_quick() {
     }
     assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
 }
+
+#[test]
+fn a_server_on_two_networks_is_found_on_each() {
+    let lan = (Ipv4Addr::new(192, 168, 50, 1), 24);
+    let up = (Ipv4Addr::new(10, 0, 2, 15), 24);
+    let nets = [(Ipv4Addr::new(192, 168, 50, 0), 24), (Ipv4Addr::new(10, 0, 2, 0), 24)];
+    let z = Zone::new("home.arpa", ("office-srv", up.0), &[], &nets).with_own(&[up, lan, (Ipv4Addr::LOCALHOST, 8)]);
+    let a = |from: Ipv4Addr| -> Vec<Data> {
+        let b = reply(handle(&query("office-srv.home.arpa", TYPE_A, 1, None), from, &z, &mut Cache::new(1), T));
+        phai_discover::dns::parse(&b).unwrap().answers.into_iter().map(|r| r.data).collect()
+    };
+    assert_eq!(a(Ipv4Addr::new(192, 168, 50, 100)), vec![Data::A(lan.0)], "the LAN's machines get the LAN's address");
+    assert_eq!(a(Ipv4Addr::new(10, 0, 2, 9)), vec![Data::A(up.0)]);
+    assert_eq!(a(Ipv4Addr::LOCALHOST), vec![Data::A(up.0), Data::A(lan.0)], "itself: all of them, loopback left out");
+    // each address's reverse name is the server's; asked for another type: NODATA, not NXDOMAIN
+    let m = phai_discover::dns::parse(&reply(handle(&query("1.50.168.192.in-addr.arpa", TYPE_PTR, 1, None), lan.0, &z, &mut Cache::new(1), T))).unwrap();
+    assert_eq!(m.answers[0].data, Data::Ptr(Name::new("office-srv.home.arpa")));
+    let b = reply(handle(&query("1.50.168.192.in-addr.arpa", TYPE_A, 1, None), lan.0, &z, &mut Cache::new(1), T));
+    assert_eq!((rcode(&b), counts(&b)), (0, [1, 0, 1, 0]));
+}

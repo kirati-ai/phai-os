@@ -58,7 +58,7 @@ pub fn command(req: &Request) -> Result<Value, Fault> {
         Ok(o) => format!("phai-init reload: {}", String::from_utf8_lossy(&o.stderr).trim()),
         Err(e) => format!("phai-init reload: {e} (it starts at the next boot)"),
     };
-    let note = if fixed_note.is_empty() { note } else { format!("{fixed_note}; {note}") };
+    let note = [fixed_note, note].into_iter().filter(|n| !n.is_empty()).collect::<Vec<_>>().join("; ");
     Ok(Value::object([("service", Value::from(*role)), ("on", Value::from(on)), ("note", Value::from(note.as_str()))]))
 }
 
@@ -85,22 +85,26 @@ pub fn hup(cmd: &str) {
 #[cfg(not(unix))]
 pub fn hup(_: &str) {}
 
-/// The interface with the default route made fixed when its address came from DHCP: the
+/// The interface the DHCP role serves made fixed when its address came from DHCP: the
 /// stanza in /etc/network/interfaces written `inet static` with the address and gateway it has
 /// now (for the next boot), then `phai-dhcp keep` (the client stops without giving the address
 /// back, and the address is kept with no end). Says what it did ("" when nothing was needed).
 #[cfg(unix)]
 fn fix_address() -> Result<String, String> {
+    // the interface the role serves: its settings', else the one with the default route
     let route = std::fs::read_to_string("/proc/net/route").unwrap_or_default();
-    let Some((iface, gw)) = phai_dhcp::server::default_route(&route) else { return Ok(String::new()) };
-    if !Path::new(&format!("/run/phai-dhcp.{iface}.pid")).exists() {
+    let default = phai_dhcp::server::default_route(&route);
+    let named = std::fs::read_to_string("/etc/phai/dhcp.conf").ok().and_then(|t| phai_dhcp::server::interface_of(&t));
+    let Some(iface) = named.or_else(|| default.as_ref().map(|d| d.0.clone())) else { return Ok(String::new()) };
+    let gw = default.filter(|d| d.0 == iface).map(|d| d.1);
+    if !phai_dhcp::client_running(&iface) {
         return Ok(String::new());
     }
     let here = phai_discover::net::here();
     let Some((addr, _, prefix, _)) = here.v4.iter().find(|v| v.3 == iface).cloned() else { return Ok(String::new()) };
     let path = "/etc/network/interfaces";
     let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
-    if let Some(new) = fixed(&text, &iface, addr, prefix, Some(gw)) {
+    if let Some(new) = fixed(&text, &iface, addr, prefix, gw) {
         std::fs::write(format!("{path}.phaid"), new).and_then(|_| std::fs::rename(format!("{path}.phaid"), path)).map_err(|e| format!("{path}: {e}"))?;
     }
     let out = std::process::Command::new("phai-dhcp").args(["keep", &iface]).output().map_err(|e| format!("phai-dhcp keep: {e}"))?;

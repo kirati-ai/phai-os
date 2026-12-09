@@ -194,6 +194,8 @@ mod linux {
                 return Err(format!("{iface}: phai-dhcp {pid} did not stop in 5 s"));
             }
         }
+        // an older client dies on SIGUSR1 without tidying up: its pid file goes here
+        let _ = std::fs::remove_file(pid_file(iface));
         let index = net::index(iface).map_err(|e| format!("{iface}: {e}"))?;
         let mut nl = Netlink::open().map_err(|e| format!("netlink: {e}"))?;
         net::configure(&mut nl, index, &lease, u32::MAX).map_err(|e| format!("{iface}: {e}"))?;

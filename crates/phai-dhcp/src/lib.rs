@@ -292,3 +292,12 @@ pub fn stamp(t: u64) -> String {
     let year = yoe + era * 400 + i64::from(month <= 2);
     format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z", s / 3600, s / 60 % 60, s % 60)
 }
+
+/// Is Phai's DHCP client keeping `iface`'s address: its pid file names a process that is alive
+/// (a file left by one that died, or by an older client stopped another way, does not count).
+pub fn client_running(iface: &str) -> bool {
+    std::fs::read_to_string(format!("/run/phai-dhcp.{iface}.pid"))
+        .ok()
+        .and_then(|t| t.trim().parse::<u32>().ok())
+        .is_some_and(|pid| std::path::Path::new(&format!("/proc/{pid}")).exists())
+}

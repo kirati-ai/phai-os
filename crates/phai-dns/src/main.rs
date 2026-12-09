@@ -132,7 +132,7 @@ mod linux {
         let text = std::fs::read_to_string(SETTINGS).unwrap_or_default();
         let s = Settings::parse(&text, dhcp_domain.as_deref().unwrap_or("home.arpa")).map_err(|p| p.iter().map(|p| format!("{SETTINGS} line {}: {}", p.line, p.message)).collect::<Vec<_>>().join("; "))?;
         let here = phai_discover::net::here();
-        let own: Vec<Ipv4Addr> = here.v4.iter().map(|v| v.0).collect();
+        let mine: Vec<Ipv4Addr> = here.v4.iter().map(|v| v.0).collect();
         let nets: Vec<(Ipv4Addr, u8)> = here.v4.iter().map(|v| (v.1, v.2)).collect();
         let route = std::fs::read_to_string("/proc/net/route").unwrap_or_default();
         let main_link = route.lines().skip(1).find_map(|l| {
@@ -150,13 +150,14 @@ mod linux {
                 }
             }
         }
-        let zone = Zone::new(&s.domain, (&hostname, me), &hosts, &nets);
+        let own: Vec<(Ipv4Addr, u8)> = here.v4.iter().map(|v| (v.0, v.2)).collect();
+        let zone = Zone::new(&s.domain, (&hostname, me), &hosts, &nets).with_own(&own);
         let ups = if !s.forward.is_empty() {
             s.forward.clone()
         } else {
-            let from_resolv = upstreams(&std::fs::read_to_string("/etc/resolv.conf").unwrap_or_default(), &own);
+            let from_resolv = upstreams(&std::fs::read_to_string("/etc/resolv.conf").unwrap_or_default(), &mine);
             if from_resolv.is_empty() {
-                upstreams(&std::fs::read_to_string(SAVED).unwrap_or_default(), &own)
+                upstreams(&std::fs::read_to_string(SAVED).unwrap_or_default(), &mine)
             } else {
                 let _ = std::fs::create_dir_all("/var/lib/phai-dns");
                 let _ = std::fs::write(SAVED, from_resolv.iter().map(|a| format!("nameserver {a}\n")).collect::<String>());
