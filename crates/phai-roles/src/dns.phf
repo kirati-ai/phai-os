@@ -1,0 +1,123 @@
+# Phai DNS (`phai-roles dns`): the management program of Phai Server's ชื่อเครื่องในออฟฟิศ role
+# (blueprint 7.1 decision 50). A form for Phai OS, designed in Phai Studio; Studio writes dns_ui.rs.
+# How the role is, the office's names it answers, a name added by hand, and where it asks the rest.
+format = 1
+
+[form]
+name = "Dns"
+title = "Phai DNS"
+size = [640, 600]
+platform = "phai"
+
+[[control]]
+kind = "label"
+id = "title"
+text = "ชื่อเครื่องในออฟฟิศ"
+class = "heading"
+bounds = [24, 16, 440, 36]
+
+# เปิดใช้ while the role is off, ปิดใช้ while it is on, ยืนยันปิด after a first press
+[[control]]
+kind = "button"
+id = "toggle"
+text = "เปิดใช้"
+class = "primary"
+image = "power"
+bounds = [476, 16, 140, 36]
+on_click = "toggle"
+
+[[control]]
+kind = "label"
+id = "state"
+text = "กำลังอ่าน…"
+class = "dim"
+bounds = [24, 58, 592, 26]
+
+[[control]]
+kind = "label"
+id = "l_names"
+text = "ชื่อที่เครื่องนี้ตอบ"
+bounds = [24, 96, 400, 26]
+bold = true
+
+[[control]]
+kind = "list"
+id = "names"
+text = "ยังไม่มีชื่อ"
+bounds = [24, 126, 592, 196]
+
+[[control]]
+kind = "button"
+id = "remove"
+text = "ลบชื่อนี้"
+image = "delete"
+bounds = [24, 330, 160, 36]
+on_click = "remove"
+
+[[control]]
+kind = "panel"
+id = "divider"
+text = ""
+class = "line"
+bounds = [24, 380, 592, 1]
+
+[[control]]
+kind = "label"
+id = "l_name"
+text = "ชื่อเครื่อง"
+bounds = [24, 400, 180, 26]
+
+[[control]]
+kind = "edit"
+id = "name"
+text = "เช่น printer"
+bounds = [210, 394, 180, 38]
+
+[[control]]
+kind = "label"
+id = "l_addr"
+text = "IP"
+bounds = [400, 400, 36, 26]
+
+[[control]]
+kind = "edit"
+id = "addr"
+text = "เช่น 192.168.1.20"
+bounds = [436, 394, 180, 38]
+
+[[control]]
+kind = "button"
+id = "add"
+text = "เพิ่มชื่อ"
+image = "add"
+bounds = [466, 440, 150, 38]
+on_click = "add"
+
+[[control]]
+kind = "label"
+id = "l_forward"
+text = "ชื่ออื่นถามต่อที่"
+bounds = [24, 498, 180, 26]
+
+[[control]]
+kind = "edit"
+id = "forward"
+text = "ว่างไว้: ถามที่ที่เครื่องนี้ถามอยู่"
+bounds = [210, 492, 406, 38]
+
+[[control]]
+kind = "label"
+id = "said"
+text = ""
+bounds = [24, 548, 420, 26]
+anchor = "left bottom"
+
+[[control]]
+kind = "button"
+id = "save"
+text = "บันทึก"
+class = "primary"
+image = "ok"
+bounds = [466, 542, 150, 40]
+anchor = "left bottom"
+on_click = "save"

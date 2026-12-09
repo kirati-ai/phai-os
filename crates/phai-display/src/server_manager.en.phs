@@ -39,3 +39,9 @@ pin_new.Text = Accept new machines
 pin_cancel.Text = Stop accepting
 # เปิดแชร์ไฟล์
 share_toggle.Text = Turn on file sharing
+# Phai DHCP
+open_dhcp.Text = Phai DHCP
+# Phai DNS
+open_dns.Text = Phai DNS
+# โปรแกรมจัดการของแต่ละบริการ
+tools.Text = Each service's own program

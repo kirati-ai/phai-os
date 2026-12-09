@@ -1598,6 +1598,7 @@ mod desk {
                 }
                 SrvCtl::Restart => self.ask_owner("การเริ่มเครื่องใหม่", "reboot"),
                 SrvCtl::Shutdown => self.ask_owner("การปิดเครื่อง", "poweroff"),
+                SrvCtl::Open(cmd) => self.launch(cmd),
             }
             self.full = true;
         }
@@ -1672,6 +1673,11 @@ mod desk {
             if cmd == "users" {
                 // ผู้ใช้: adding a person changes /etc/passwd, so it runs as root, after the owner
                 self.ask_owner("ผู้ใช้", "phai-users");
+                return;
+            }
+            // a Server role's own program writes its settings in /etc/phai and tells its daemon
+            if let Some(app) = shell::SERVER_APPS.iter().find(|a| a.cmd == cmd && cmd.starts_with("phai-roles ")) {
+                self.ask_owner(app.th, cmd);
                 return;
             }
             if self.login.is_some() {
@@ -4285,7 +4291,15 @@ mod desk {
                 let cmd = match w.toplevel {
                     SETUP_WIN => "setup",
                     CONTROL_WIN => "settings",
-                    SUDO_WIN => "admin-terminal",
+                    // the program the password is for (Phai DHCP, ผู้ใช้), else the admin terminal
+                    SUDO_WIN => {
+                        let asked = self.sudo_then.join(" ");
+                        let asked = if asked == "phai-users" { "users".to_string() } else { asked };
+                        if let Some(i) = shell::app_index(&asked) {
+                            return shell::Owner::App(i);
+                        }
+                        "admin-terminal"
+                    }
                     SERVER_WIN => "server-manager",
                     _ => "about",
                 };

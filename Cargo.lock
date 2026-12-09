@@ -879,6 +879,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "phai-roles"
+version = "0.1.0"
+dependencies = [
+ "phai-app",
+ "phai-dhcp",
+ "phai-discover",
+ "phai-dns",
+ "phai-ipc",
+ "phai-json",
+ "phai-surface",
+ "phai-sys",
+]
+
+[[package]]
 name = "phai-smb"
 version = "0.1.0"
 dependencies = [

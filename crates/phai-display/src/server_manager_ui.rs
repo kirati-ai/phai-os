@@ -32,6 +32,9 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Button, id: "pin_new", text: "เปิดรับเครื่องใหม่", bounds: [236, 212, 200, 38], anchor: 3, class: "primary", image: "add", font_size: 0, bold: false, on_click: "pin_new" },
         Control { kind: Kind::Button, id: "pin_cancel", text: "ปิดรับ", bounds: [446, 212, 130, 38], anchor: 3, class: "", image: "close", font_size: 0, bold: false, on_click: "pin_cancel" },
         Control { kind: Kind::Button, id: "share_toggle", text: "เปิดแชร์ไฟล์", bounds: [236, 116, 190, 36], anchor: 3, class: "primary", image: "folder", font_size: 0, bold: false, on_click: "share_toggle" },
+        Control { kind: Kind::Label, id: "tools", text: "โปรแกรมจัดการของแต่ละบริการ", bounds: [236, 438, 600, 26], anchor: 9, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Button, id: "open_dhcp", text: "Phai DHCP", bounds: [236, 470, 170, 38], anchor: 9, class: "", image: "network", font_size: 0, bold: false, on_click: "open_dhcp" },
+        Control { kind: Kind::Button, id: "open_dns", text: "Phai DNS", bounds: [416, 470, 170, 38], anchor: 9, class: "", image: "web", font_size: 0, bold: false, on_click: "open_dns" },
     ],
 };
 
@@ -47,6 +50,8 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("name_time.Text", "Name and time"),
     ("network.Text", "Network"),
     ("office.Text", "Office"),
+    ("open_dhcp.Text", "Phai DHCP"),
+    ("open_dns.Text", "Phai DNS"),
     ("overview.Text", "Overview"),
     ("perf.Text", "Performance"),
     ("pin_cancel.Text", "Stop accepting"),
@@ -58,6 +63,7 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("shares.Text", "File sharing"),
     ("shutdown.Text", "Shut down"),
     ("title.Text", "Overview"),
+    ("tools.Text", "Each service's own program"),
     ("update.Text", "Updates"),
     ("users.Text", "Users and SSH"),
 ];
@@ -145,6 +151,12 @@ pub trait ServerManagerEvents {
     fn share_toggle(&mut self, sender: &Control) {
         let _ = sender;
     }
+    fn open_dhcp(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn open_dns(&mut self, sender: &Control) {
+        let _ = sender;
+    }
 }
 
 /// Calls the method of the control clicked (from `FORM.hit`).
@@ -167,6 +179,8 @@ pub fn clicked<E: ServerManagerEvents + ?Sized>(events: &mut E, c: &Control) {
         "pin_new" => events.pin_new(c),
         "pin_cancel" => events.pin_cancel(c),
         "share_toggle" => events.share_toggle(c),
+        "open_dhcp" => events.open_dhcp(c),
+        "open_dns" => events.open_dns(c),
         _ => {}
     }
 }

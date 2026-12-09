@@ -83,6 +83,14 @@ impl ServerManagerEvents for ServerManager {
     fn shutdown(&mut self, _sender: &Control) {
         self.asked = Some(SrvCtl::Shutdown);
     }
+
+    fn open_dhcp(&mut self, _sender: &Control) {
+        self.asked = Some(SrvCtl::Open("phai-roles dhcp"));
+    }
+
+    fn open_dns(&mut self, _sender: &Control) {
+        self.asked = Some(SrvCtl::Open("phai-roles dns"));
+    }
 }
 
 /// The nav rows' ids, in the order of [`SERVER_PAGES`].
@@ -102,6 +110,10 @@ pub fn live(s: &ServerView) -> Live {
     l.set_text("title", title);
     if page != 6 {
         l.hidden.insert("backup_now".into());
+    }
+    // the roles' own programs: on เพิ่มบริการ
+    if page != 2 {
+        l.hidden.extend(["tools", "open_dhcp", "open_dns"].map(String::from));
     }
     if page != 8 {
         l.hidden.insert("restart".into());
@@ -206,6 +218,23 @@ mod tests {
         s.data.office = Some(Office::default());
         s.page = 0;
         assert!(live(&s).hidden.contains("pin_new") && live(&s).hidden.contains("pin_cancel"));
+    }
+
+    /// เพิ่มบริการ opens each role's own program (Phai DHCP, Phai DNS) below the roles; the buttons
+    /// are on that page only.
+    #[test]
+    fn the_roles_own_programs() {
+        let r = Rect::new(100, 50, 860, 540);
+        let mut s = ServerView { read: true, page: 2, ..ServerView::default() };
+        for (id, cmd) in [("open_dhcp", "phai-roles dhcp"), ("open_dns", "phai-roles dns")] {
+            let b = FORM.rect(r, id).unwrap();
+            assert_eq!(click(r, &s, b.x + 5, b.y + 5), Some(SrvCtl::Open(cmd)));
+            // under the roles' rows, inside the window
+            assert!(crate::shell::server_controls(crate::canvas::Rect::new(100, 50, 860, 540), &s).iter().all(|(c, _)| c.y + c.h < b.y));
+            assert!(b.bottom() <= r.bottom() - 24);
+        }
+        s.page = 0;
+        assert!(live(&s).hidden.contains("open_dhcp") && live(&s).hidden.contains("open_dns"));
     }
 
     /// แชร์ไฟล์: its button says what a press does and does what เพิ่มบริการ's does; hidden

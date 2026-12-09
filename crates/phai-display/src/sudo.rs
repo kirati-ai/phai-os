@@ -25,7 +25,9 @@ impl SudoEvents for Sudo {}
 pub fn live(s: &shell::Sudo) -> Live {
     let mut live = Live { css: crate::sudo_ui::sheet(), ..Live::default() };
     crate::sudo_ui::set_language(&mut live, &phai_surface::words::language());
-    live.text.insert("line".into(), format!("ใส่รหัสผ่านของ {} เพื่อเปิด{}", s.who, s.what));
+    // Thai runs on without a space (เพื่อเปิดผู้ใช้); a name in Latin letters stands apart (เพื่อเปิด Phai DHCP)
+    let gap = if s.what.starts_with(|c: char| c.is_ascii_alphanumeric()) { " " } else { "" };
+    live.text.insert("line".into(), format!("ใส่รหัสผ่านของ {} เพื่อเปิด{gap}{}", s.who, s.what));
     live.edits.insert("password".into(), Edit::new(s.password.as_str()));
     live.focus = Some("password".into());
     if s.show {

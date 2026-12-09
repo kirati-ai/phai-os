@@ -183,3 +183,31 @@ class = "primary"
 image = "folder"
 bounds = [236, 116, 190, 36]
 on_click = "share_toggle"
+
+# เพิ่มบริการ: each role's own program, in its own window (decision 50: "ทุกโปรแกรม มี หน้าต่างและเป็น
+# โปรแกรมจัดการของตัวเอง"), as Windows Server's Tools menu opens the DHCP and DNS consoles
+[[control]]
+kind = "label"
+id = "tools"
+text = "โปรแกรมจัดการของแต่ละบริการ"
+class = "dim"
+bounds = [236, 438, 600, 26]
+anchor = "left bottom"
+
+[[control]]
+kind = "button"
+id = "open_dhcp"
+text = "Phai DHCP"
+image = "network"
+bounds = [236, 470, 170, 38]
+anchor = "left bottom"
+on_click = "open_dhcp"
+
+[[control]]
+kind = "button"
+id = "open_dns"
+text = "Phai DNS"
+image = "web"
+bounds = [416, 470, 170, 38]
+anchor = "left bottom"
+on_click = "open_dns"

@@ -51,8 +51,8 @@
 
 | # | บทบาท | เทียบ Windows Server | ของไผ่ | สถานะ |
 |---|---|---|---|---|
-| 1 | แจกที่อยู่ IP | DHCP Server | `phai-dhcp serve` (RFC 2131/2132) | แกนและ daemon เสร็จ, phaid เปิดปิดได้ (2026-12-09); ยังไม่ได้ลง CD, ยังไม่ได้ลองใน QEMU, ยังไม่มีโปรแกรมจัดการ |
-| 1 | ชื่อเครื่องในออฟฟิศ | DNS Server | `phai-dns serve` (RFC 1035) | เหมือนแถวบน |
+| 1 | แจกที่อยู่ IP | DHCP Server | `phai-dhcp serve` (RFC 2131/2132) | เสร็จและลองใน QEMU ระหว่าง Server กับ Desktop แล้ว (2026-12-09); โปรแกรมจัดการ **Phai DHCP** (`phai-roles dhcp`) เปิดจาก จัดการเซิร์ฟเวอร์ > เพิ่มบริการ; ยังไม่ได้สร้างแผ่นใหม่, ยังไม่ได้ลองกับเครื่อง Windows |
+| 1 | ชื่อเครื่องในออฟฟิศ | DNS Server | `phai-dns serve` (RFC 1035) | เหมือนแถวบน; โปรแกรมจัดการ **Phai DNS** (`phai-roles dns`) |
 | 2 | เว็บเซิร์ฟเวอร์ | IIS | `phai-http` + `phai-tls` | ยังไม่เริ่ม |
 | 3 | Phai Browser ใน dock ของ Server | Edge | repo phai-browser | ยังไม่เริ่ม |
 | 4 | เซิร์ฟเวอร์ฐานข้อมูล | SQL Server | phai-sql เป็นบริการ | ยังไม่เริ่ม |

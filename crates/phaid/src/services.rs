@@ -62,28 +62,8 @@ pub fn command(req: &Request) -> Result<Value, Fault> {
     Ok(Value::object([("service", Value::from(*role)), ("on", Value::from(on)), ("note", Value::from(note.as_str()))]))
 }
 
-/// SIGHUP to the process whose command line is `cmd` (its words joined by spaces): read your
-/// settings again.
-#[cfg(unix)]
-pub fn hup(cmd: &str) {
-    extern "C" {
-        fn kill(pid: i32, sig: i32) -> i32;
-    }
-    let Ok(dir) = std::fs::read_dir("/proc") else { return };
-    for e in dir.flatten() {
-        let Ok(pid) = e.file_name().to_string_lossy().parse::<i32>() else { continue };
-        let line = std::fs::read(e.path().join("cmdline")).unwrap_or_default();
-        let words: Vec<String> = line.split(|b| *b == 0).filter(|w| !w.is_empty()).map(|w| String::from_utf8_lossy(w).into_owned()).collect();
-        let name = words.first().map(|w| w.rsplit('/').next().unwrap_or(w).to_string()).unwrap_or_default();
-        if !words.is_empty() && std::iter::once(name).chain(words[1..].iter().cloned()).collect::<Vec<_>>().join(" ") == cmd {
-            // SAFETY: kill(2) with a pid read from /proc.
-            unsafe { kill(pid, 1) };
-        }
-    }
-}
-
-#[cfg(not(unix))]
-pub fn hup(_: &str) {}
+/// SIGHUP to a daemon: read your settings again (phai-sys, shared with the roles' programs).
+pub use phai_sys::hup;
 
 /// The interface the DHCP role serves made fixed when its address came from DHCP: the
 /// stanza in /etc/network/interfaces written `inet static` with the address and gateway it has

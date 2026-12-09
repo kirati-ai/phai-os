@@ -1,0 +1,33 @@
+# Dns (Phai DNS) in en: key = words, a line each (Phai Studio, docs/phaiform.md "ตารางคำ").
+# An empty one shows the form's own words. \n is a new line.
+
+# Phai DNS
+form.Title = Phai DNS
+# ชื่อเครื่องในออฟฟิศ
+title.Text = The office's machine names
+# เปิดใช้
+toggle.Text = Turn on
+# กำลังอ่าน…
+state.Text = Reading…
+# ชื่อที่เครื่องนี้ตอบ
+l_names.Text = Names this server answers
+# ยังไม่มีชื่อ
+names.Text = No names yet
+# ลบชื่อนี้
+remove.Text = Remove name
+# ชื่อเครื่อง
+l_name.Text = Machine name
+# เช่น printer
+name.Text = e.g. printer
+# IP
+l_addr.Text = IP
+# เช่น 192.168.1.20
+addr.Text = e.g. 192.168.1.20
+# เพิ่มชื่อ
+add.Text = Add name
+# ชื่ออื่นถามต่อที่
+l_forward.Text = Ask other names at
+# ว่างไว้: ถามที่ที่เครื่องนี้ถามอยู่
+forward.Text = Empty: where this server asks now
+# บันทึก
+save.Text = Save
