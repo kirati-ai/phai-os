@@ -113,6 +113,7 @@ picture.warning { color: #fbbf24; }
 button:checked { background: rgba(16, 185, 129, 0.2); }
 button:checked:hover { background: rgba(16, 185, 129, 0.3); }
 checkbox.warning { color: #fbcd78; accent-color: #fbbf24; }
-/* the label of the row typed in, bright and bold (its field is focused: setup.rs checks the label) */
-label.dim:checked { color: #f0fff8; font-weight: 700; }
+/* the installer's row labels (secondary to their fields): the one typed in bright and bold (setup.rs
+   checks the label of the field focused); a plain dim label checked stays quick settings' brighter line */
+label.dim.secondary:checked { color: #f0fff8; font-weight: 700; }
 picture.danger { color: #f87171; }

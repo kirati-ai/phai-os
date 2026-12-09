@@ -147,6 +147,7 @@ pub fn live(s: &Setup) -> Live {
             pick(f, &mut live, "keys", s.thai_layout.min(1) as usize);
             live.edits.insert("machine".into(), Edit::new(s.machine.as_str()));
             live.focus = Some("machine".into());
+            live.checked.insert("machine_label".into());
             let (tz, th, en) = ZONES[s.zone.min(ZONES.len() - 1)];
             live.text.insert("zone_name".into(), if s.lang == 1 { en } else { th }.into());
             live.text.insert("zone_tz".into(), tz.into());

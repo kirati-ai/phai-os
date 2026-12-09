@@ -16,10 +16,10 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Label, id: "title", text: "เครื่องนี้", bounds: [56, 18, 480, 28], anchor: 3, class: "", image: "", font_size: 15, bold: true, on_click: "" },
         Control { kind: Kind::Label, id: "line", text: "เครื่องอื่นในวงแลนเห็นเครื่องนี้เป็น \\\\{name} และ {name}.local", bounds: [56, 48, 480, 20], anchor: 3, class: "dim", image: "", font_size: 10, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "note", text: "ชื่อเครื่องเป็นภาษาอังกฤษ ตัวเลข และ - เท่านั้น", bounds: [56, 48, 480, 20], anchor: 3, class: "warning", image: "", font_size: 10, bold: false, on_click: "" },
-        Control { kind: Kind::Label, id: "lang_label", text: "ภาษา", bounds: [24, 98, 140, 20], anchor: 3, class: "dim", image: "", font_size: 11, bold: false, on_click: "" },
-        Control { kind: Kind::Label, id: "machine_label", text: "ชื่อเครื่อง", bounds: [24, 142, 140, 20], anchor: 3, class: "", image: "", font_size: 11, bold: true, on_click: "" },
-        Control { kind: Kind::Label, id: "zone_label", text: "เขตเวลา", bounds: [24, 186, 140, 20], anchor: 3, class: "dim", image: "", font_size: 11, bold: false, on_click: "" },
-        Control { kind: Kind::Label, id: "keys_label", text: "แป้นพิมพ์ไทย", bounds: [24, 230, 140, 20], anchor: 3, class: "dim", image: "", font_size: 11, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "lang_label", text: "ภาษา", bounds: [24, 98, 140, 20], anchor: 3, class: "dim secondary", image: "", font_size: 11, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "machine_label", text: "ชื่อเครื่อง", bounds: [24, 142, 140, 20], anchor: 3, class: "dim secondary", image: "", font_size: 11, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "zone_label", text: "เขตเวลา", bounds: [24, 186, 140, 20], anchor: 3, class: "dim secondary", image: "", font_size: 11, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "keys_label", text: "แป้นพิมพ์ไทย", bounds: [24, 230, 140, 20], anchor: 3, class: "dim secondary", image: "", font_size: 11, bold: false, on_click: "" },
         Control { kind: Kind::Combo, id: "lang", text: "ไทย\nEnglish", bounds: [170, 92, 240, 34], anchor: 3, class: "segmented", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Edit, id: "machine", text: "ภาษาอังกฤษ ตัวเลข และ - เช่น office-1", bounds: [170, 136, 366, 34], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Panel, id: "zone", text: "", bounds: [170, 180, 366, 34], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
@@ -78,7 +78,7 @@ pub fn title_in(table: Option<phai_surface::words::Table>) -> &'static str {
 /// The form's theme as designed (its `theme`, the project's sheet): laid over Phai OS's own look.
 pub const THEME_CSS: &str = include_str!("desktop.css");
 /// The controls' own looks (their properties, their states): over the theme.
-pub const OWN_CSS: &str = "#title { font-weight: bold }\n#machine_label { font-weight: bold }\n";
+pub const OWN_CSS: &str = "#title { font-weight: bold }\n";
 /// The form's sheet, read once: `live.css = sheet()` (None: Phai OS's own look alone).
 pub fn sheet() -> Option<std::sync::Arc<phai_surface::sheet::Sheet>> {
     static SHEET: std::sync::OnceLock<Option<std::sync::Arc<phai_surface::sheet::Sheet>>> = std::sync::OnceLock::new();
