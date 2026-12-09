@@ -490,7 +490,7 @@ pub fn frame(content: Rect) -> Rect {
 /// The three lights on the right, from the right: close, maximize, minimize (the owner,
 /// 2026-12-02: "ปุ่ม max/mini/close เอาไว้ด้านขวาเหมือนเดิม").
 pub fn button(content: Rect, k: i32) -> Rect {
-    Rect::new(content.right() - 24 - k * 20, content.y - title_h() + 8, 12, 12)
+    from_surface(phai_surface::window::light(to_surface(frame(content)), k.clamp(0, 2) as usize))
 }
 
 const LIGHTS: [Part; 3] = [Part::Close, Part::Maximize, Part::Minimize];
@@ -1586,6 +1586,12 @@ fn drop_at(c: &mut Canvas, look: &mut Look, r: Rect, lit: bool, alive: bool) {
     phai_surface::modern::drop_button(&mut Surface { c, look }, to_surface(r), lit, k);
 }
 
+/// desktop.css, read once: the look of every window's frame (its `window` rules).
+fn window_sheet() -> Option<std::sync::Arc<phai_surface::sheet::Sheet>> {
+    static SHEET: std::sync::OnceLock<Option<std::sync::Arc<phai_surface::sheet::Sheet>>> = std::sync::OnceLock::new();
+    SHEET.get_or_init(|| phai_surface::sheet::layered(include_str!("desktop.css"), "")).clone()
+}
+
 /// Draws the whole scene (inside the canvas's clip).
 pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
     SWELL.with(|m| *m.borrow_mut() = s.springs.map(|sp| sp.all.iter().map(|(k, v)| (k.clone(), v.pos)).collect()).unwrap_or_default());
@@ -1614,57 +1620,12 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
             }
             continue;
         }
+        // its frame: Studio's (phai_surface::window), in desktop.css's look (`window`, `window:focus`)
         let f = frame(win.rect);
-        c.shadow(f, FRAME_R, 22.0, 8, if win.active { 0.55 } else { 0.38 });
-        // glass where the program's picture will not cover it: the title bar, or all of it when
-        // the picture is see-through
-        let keep = c.clip;
-        if win.pic.is_some() && !win.clear {
-            c.clip = c.clip.intersect(&Rect::new(f.x, f.y, f.w, title_h() + 2));
-        }
-        // Look 2: the menu bar's even frost (darker when not in front), its rim the bar's line
-        // the whole window, frame and inside, is this frost: Phai's own windows draw nothing
-        // solid over it, and a program's see-through buffer (phai-app's Ground::Clear) lets it show
-        // (the owner, 2026-12-06: "พื้นหลังของโปรแกรม ก็ให้มัน โปร่งแสงด้วย")
-        c.frost_round(f, FRAME_R, &look.frosted, if win.active { 0.5 } else { 0.62 });
-        c.clip = keep;
-        c.round(f, FRAME_R, |_, _, d| if d > -1.0 { EDGE } else { 0 });
-        // the title in the middle, clear of the lights on the right
-        let title = fit(look, win.title, 13.0, true, (win.rect.w - 96).max(0) as f32);
-        let tw = look.width(&title, 13.0, true) as i32;
-        let tx = (f.x + (f.w - tw) / 2).min(f.right() - 80 - tw).max(f.x + 12);
-        text(c, look, &title, 13.0, tx, f.y + title_h() * 2 / 3, if win.active { TEXT } else { DIM }, true);
-        let colors = [(255, 95, 87), (40, 200, 120), (254, 188, 46)];
-        for k in 0..3 {
-            let b0 = button(win.rect, k);
-            let sw = s.springs.map(|sp| sp.get(&format!("light{i}.{k}"))).unwrap_or(0.0);
-            let g = (sw * 2.0).round() as i32;
-            let b = Rect::new(b0.x - g, b0.y - g, b0.w + 2 * g, b0.h + 2 * g);
-            let hovered = s.hover.is_some_and(|(n, _)| n == i);
-            let col = if win.active || hovered { colors[k as usize] } else { (80, 105, 92) };
-            let (cx, cy) = (b.x as f32 + b.w as f32 / 2.0, b.y as f32 + b.h as f32 / 2.0);
-            c.round(b, b.w as f32 / 2.0, |x, y, _| {
-                let l = 1.0 - (((x as f32 - cx).powi(2) + (y as f32 - cy + 2.5).powi(2)).sqrt() / (7.0 + g as f32)).min(1.0);
-                let add = (l * 60.0) as u16;
-                rgba((col.0 as u16 + add).min(255) as u8, (col.1 as u16 + add).min(255) as u8, (col.2 as u16 + add).min(255) as u8, 240)
-            });
-            if hovered {
-                let m = 0x70_000000u32 | 0x0C_1810;
-                match k {
-                    0 => {
-                        for d in -2..=2 {
-                            c.fill(Rect::new(b0.x + 5 + d, b0.y + 5 + d, 2, 2), m);
-                            c.fill(Rect::new(b0.x + 5 + d, b0.y + 5 - d, 2, 2), m);
-                        }
-                    }
-                    1 => {
-                        c.fill(Rect::new(b0.x + 3, b0.y + 5, 6, 2), m);
-                        c.fill(Rect::new(b0.x + 5, b0.y + 3, 2, 6), m);
-                    }
-                    _ => c.fill(Rect::new(b0.x + 3, b0.y + 5, 6, 2), m),
-                }
-            }
-        }
+        let lights = [0, 1, 2].map(|k| s.springs.map(|sp| sp.get(&format!("light{i}.{k}"))).unwrap_or(0.0));
+        let fr = phai_surface::window::Frame { title: win.title, active: win.active, hovered: s.hover.is_some_and(|(n, _)| n == i), lights, opaque: win.pic.is_some() && !win.clear };
+        let css = window_sheet();
+        phai_surface::window::draw(&mut Surface { c, look }, to_surface(f), title_h(), &fr, css.as_deref());
         match win.pic {
             Some((px, pw, src, bsrc)) => {
                 c.picture_into(px, pw, bsrc, Rect::new(win.rect.x, win.rect.y, src.w, src.h), FRAME_R);
@@ -1694,9 +1655,7 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
                 }
             }
         }
-        if win.active {
-            c.round(f, FRAME_R, |_, _, d| if d > -1.2 { rgba(52, 211, 153, 60) } else { 0 });
-        }
+        phai_surface::window::draw_over(&mut Surface { c, look }, to_surface(f), &fr, css.as_deref());
     }
     // windows on their way out, over the others
     draw_ghosts(c, &s.ghosts);
@@ -2258,6 +2217,16 @@ impl phai_surface::Painter for Surface<'_> {
     /// The canvas's own blurred shadow, as the program panel had it.
     fn shadow(&mut self, r: phai_surface::Rect, radius: f32) {
         self.c.shadow(from_surface(r), radius, 28.0, 10, 0.6);
+    }
+    fn shadow_soft(&mut self, r: phai_surface::Rect, radius: f32, blur: f32, dy: i32, alpha: f32) {
+        self.c.shadow(from_surface(r), radius, blur, dy, alpha);
+    }
+    /// The frost kept to `only` by the canvas's clip, its corners still `r`'s (a window's title bar).
+    fn frost_in(&mut self, r: phai_surface::Rect, radius: f32, dark: f32, only: phai_surface::Rect) {
+        let keep = self.c.clip;
+        self.c.clip = self.c.clip.intersect(&from_surface(only));
+        self.frost(r, radius, dark);
+        self.c.clip = keep;
     }
     fn image(&mut self, rgba: &[u8], w: usize, h: usize, dest: phai_surface::Rect) {
         // at its own size (a web page at the screen's resolution): copied straight in

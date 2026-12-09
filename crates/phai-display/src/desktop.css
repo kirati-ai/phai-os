@@ -119,3 +119,7 @@ label.dim.secondary:checked { color: #f0fff8; font-weight: 700; }
 picture.danger { color: #f87171; }
 /* ไผ่มีอะไรให้'s two cards (showcase.phf): a faint emerald wash, a light rim */
 panel.group.soft { background: rgba(52, 211, 153, 0.063); border-color: rgba(150, 255, 200, 0.2); border-radius: 12px; }
+/* every window's frame (phai_surface::window): Look 2's corners and rim, its title dim behind and bright
+   in front, the rim of light over the window in front */
+window { border-radius: 10px; border-color: #2e5c46; color: #96cdaf; }
+window:focus { color: #e8fff3; accent-color: rgba(52, 211, 153, 0.235); }
