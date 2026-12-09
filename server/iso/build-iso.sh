@@ -26,6 +26,13 @@ BUILD_USER=phaibuild
 here=$(cd "$(dirname "$0")" && pwd)
 work=/var/tmp/phai-$EDITION-iso
 out="$here/out"
+# The kernel and its modules (the modloop) kept between builds: squashing them with xz is most of
+# a build (about 30 of 50 minutes on 2026-12-09), and they change only when Alpine's kernel or
+# firmware packages, the initramfs's features, the build tools or the signing key do: the
+# section's id (mkimg.phai-*.sh) says all of those, so a kept one is used only when it fits.
+# One place per edition and architecture; only what the last build used is kept.
+# PHAI_FRESH_KERNEL=1 makes it again.
+kept=/var/cache/phai-iso/$EDITION-$TARGET_ARCH
 
 die() {
 	echo "build-iso: $*" >&2
@@ -77,9 +84,26 @@ if [ -z "$key" ]; then
 fi
 cp "$key.pub" /etc/apk/keys/
 
+# A build that stopped part way left its finished kernel sections in its work folder: kept too
+# (one still being made ends in .work and is not)
+mkdir -p "$kept"
+for d in "$work"/mk/phai_kernel_*; do
+	[ -d "$d" ] || continue
+	case "$d" in *.work) continue ;; esac
+	rm -rf "$kept/${d##*/}"
+	mv "$d" "$kept/"
+done
+[ "${PHAI_FRESH_KERNEL:-}" = 1 ] && rm -rf "${kept:?}"/*
+
 echo ">>> Downloading Alpine's image scripts"
 rm -rf "$work"
-mkdir -p "$work/bin" "$work/scripts" "$work/src" "$work/out"
+mkdir -p "$work/bin" "$work/scripts" "$work/src" "$work/out" "$work/mk"
+# Alpine's mkimage makes a section only when its folder is not in the work folder yet
+for d in "$kept"/phai_kernel_*; do
+	[ -d "$d" ] || continue
+	mv "$d" "$work/mk/"
+	echo ">>> Kept from an earlier build: ${d##*/}"
+done
 for f in mkimage.sh mkimg.base.sh mkimg.standard.sh; do
 	got=
 	for base in $APORTS_SCRIPTS; do
@@ -121,6 +145,14 @@ su "$BUILD_USER" -s /bin/sh -c "
 		--repository '$MIRROR/$ALPINE_BRANCH/main' \
 		--repository '$MIRROR/$ALPINE_BRANCH/community'
 "
+
+# The kernel sections this build used are kept for the next; others (an older kernel) go
+if [ -s "$work/mk/phai-kernel-used" ]; then
+	while read -r d; do
+		[ -d "$work/mk/$d" ] && mv "$work/mk/$d" "$kept/"
+	done < "$work/mk/phai-kernel-used"
+fi
+echo ">>> Kept for the next build: $(du -sh "$kept" | cut -f1)"
 
 iso="phai-$EDITION-$PHAI_VERSION-$TARGET_ARCH.iso"
 mkdir -p "$out"

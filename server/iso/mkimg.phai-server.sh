@@ -82,9 +82,19 @@ section_kernels() {
 		for _a in $kernel_addons; do
 			_pkgs="$_pkgs $_a-$_f"
 		done
-		local id=$( (echo "$initfs_features::$_hostkeys" ; apk fetch --root "$APKROOT" --simulate alpine-base $_pkgs | sort) | checksum)
+		# The id says everything the section is made from, since build-iso.sh keeps the section
+		# between builds (the owner, 2026-12-09: "ทำ modloop เลย"): the packages and their versions,
+		# the initramfs's features, update-kernel and mkinitfs on this machine, and the key the
+		# modloop is signed with (a section made under another key would not verify on this CD).
+		local id=$( (echo "$initfs_features::$_hostkeys"
+			apk fetch --root "$APKROOT" --simulate alpine-base $_pkgs | sort
+			checksum < "$(command -v update-kernel)"
+			apk info -v mkinitfs squashfs-tools 2> /dev/null | sort
+			checksum < "$PACKAGER_PRIVKEY.pub") | checksum)
 		phai_kernel_pkgs="$_pkgs"
 		build_section phai_kernel $ARCH $_f $id
+		# build-iso.sh keeps the sections this build used, and only those
+		echo "phai_kernel $ARCH $_f $id" | sed 's/[^a-zA-Z0-9]/_/g' >> "$WORKDIR/phai-kernel-used"
 	done
 }
 
