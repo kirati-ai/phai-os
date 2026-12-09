@@ -697,6 +697,9 @@ pub fn moved(prog: &mut dyn Program, area: Rect, x: i32, y: i32) -> bool {
             dirty = true;
         }
     }
+    // the row under the pointer in each list (its tools shown there); off the window (-1, -1): none
+    let form = *prog.form();
+    dirty |= form.hover_list(area, prog.live_mut(), x, y);
     dirty | prog.pointer(Pointer::Move(x, y))
 }
 
@@ -1577,7 +1580,11 @@ mod run_unix {
                         ptr = ((e.fixed(1) as f32 / fit) as i32, (e.fixed(2) as f32 / fit) as i32);
                         dirty |= moved(prog, units(w, h, fit), ptr.0, ptr.1);
                     }
-                    ("wl_pointer", "leave") => ptr = (-1, -1),
+                    ("wl_pointer", "leave") => {
+                        // nothing stays lit under a pointer that left (a list row's tools)
+                        ptr = (-1, -1);
+                        dirty |= moved(prog, units(w, h, fit), -1, -1);
+                    }
                     ("wl_pointer", "button") => {
                         let (button, down) = (e.uint(2), e.uint(3) == 1);
                         alt_alone = false;
@@ -2511,6 +2518,51 @@ mod tests {
         wheel(&mut s, area, 200, 100, 0.0, -48.0 * 20.0, false);
         wheel(&mut s, area, 200, 100, 0.0, -48.0 * 20.0, false);
         assert_eq!(s.live.edits["body"].top, 0);
+    }
+
+    /// A row's tools through phai-app: the pointer over a row keeps it (drawn again only when the row
+    /// changes), a click on a tool is the program's `list_part` with `Tool` (the row not chosen), and
+    /// the pointer leaving the window takes it away.
+    #[test]
+    fn a_row_s_tools_follow_the_pointer() {
+        use phai_surface::{Kind, List, ListHit, Row, LEFT, TOP};
+        static MAILS: Form<'static> = Form { name: "M", title: "", size: [400, 300], controls: &[Control { kind: Kind::List, id: "mails", text: "", bounds: [0, 0, 400, 300], anchor: LEFT | TOP, class: "", image: "", font_size: 0, bold: false, on_click: "" }] };
+        struct M {
+            live: Live,
+            parts: Vec<ListHit>,
+            chosen: usize,
+        }
+        impl Program for M {
+            fn form(&self) -> &Form<'static> {
+                &MAILS
+            }
+            fn live(&self) -> &Live {
+                &self.live
+            }
+            fn live_mut(&mut self) -> &mut Live {
+                &mut self.live
+            }
+            fn clicked(&mut self, _c: &Control<'static>) {}
+            fn chose(&mut self, _id: &str, _i: usize) {
+                self.chosen += 1;
+            }
+            fn list_part(&mut self, _id: &str, hit: ListHit) {
+                self.parts.push(hit);
+            }
+        }
+        let area = Rect::new(0, 0, 400, 300);
+        let mut m = M { live: Live::default(), parts: Vec::new(), chosen: 0 };
+        m.live.lists.insert("mails".into(), List::new(vec![Row::new("1", "สมชาย").more("ประชุม").tools(["delete", "flag"]), Row::new("2", "วิภาวดี").more("รายงาน").tools(["delete", "flag"])]));
+        let h = phai_surface::list::row_height(&m.live.lists["mails"]);
+        assert!(moved(&mut m, area, 100, h / 2), "over the first row: drawn again");
+        assert!(!moved(&mut m, area, 110, h / 2), "the same row: not");
+        assert_eq!(m.live.lists["mails"].hover, Some(0));
+        let flag = phai_surface::list::tool_rects(area, &m.live.lists["mails"], 0)[1];
+        click(&mut m, flag.x + 4, flag.y + 4);
+        assert_eq!(m.parts, [ListHit::Tool(0, 1)]);
+        assert_eq!((m.chosen, m.live.lists["mails"].chosen), (0, None), "the row not chosen");
+        assert!(moved(&mut m, area, -1, -1), "left the window");
+        assert_eq!(m.live.lists["mails"].hover, None);
     }
 
     /// A key the form does not take reaches the program with a painter to measure words by
