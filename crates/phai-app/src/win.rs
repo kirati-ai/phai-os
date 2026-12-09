@@ -1496,7 +1496,7 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
                     // keyboard), then the program
                     let took = with_painter(&mut canvas, &mut look, sc, |s| form_key(prog, s, area, k, Some((&clipboard_text, &set_clipboard_text))));
                     if !took && !menu_shortcut(prog, k) {
-                        prog.key(k);
+                        with_painter(&mut canvas, &mut look, sc, |s| prog.key_with(s, area, k));
                     }
                     dirty = true;
                 }

@@ -220,6 +220,12 @@ pub trait Program {
     fn clicked(&mut self, c: &Control<'static>);
     /// A key was typed.
     fn key(&mut self, _k: Key) {}
+    /// A key was typed, with the window's painter `p` to measure words by (a page of a text area,
+    /// Space in a mail being read: `Form::page_text`) in the window's `area`. Unless a program has
+    /// one, it is [`Program::key`].
+    fn key_with(&mut self, _p: &mut dyn Painter, _area: Rect, k: Key) {
+        self.key(k);
+    }
     /// Draws what the program draws itself (a panel's contents), after the form; `area` is the
     /// whole window.
     fn paint(&mut self, _p: &mut dyn Painter, _area: Rect) {}
@@ -425,7 +431,10 @@ fn list_key(prog: &mut dyn Program, area: Rect, id: &str, k: Key) -> bool {
                 t.1 = Some(std::time::Instant::now());
                 t.0.clone()
             });
-            if c == ' ' && typed == " " {
+            // spaces alone are not a name (Space is the program's: a page of the mail being read),
+            // however fast they come; a space after letters is part of the name
+            if typed.trim().is_empty() {
+                TYPED.with(|t| t.borrow_mut().0.clear());
                 return false;
             }
             let Some(l) = prog.live().lists.get(id) else { return false };
@@ -1188,7 +1197,7 @@ pub fn key(prog: &mut dyn Program, k: Key, clip: Option<String>) {
         let get = move || got.clone();
         let set = |_: &str| {};
         if !form_key(prog, s, area, k, Some((&get, &set))) && !menu_shortcut(prog, k) {
-            prog.key(k);
+            prog.key_with(s, area, k);
         }
     });
 }
@@ -1636,7 +1645,7 @@ mod run_unix {
                             let area = units(w, h, fit);
                             let mut s = Surface { c: &mut canvas, look: &mut look };
                             if !form_key(prog, &mut s, area, k, None) && !menu_shortcut(prog, k) {
-                                prog.key(k);
+                                prog.key_with(&mut s, area, k);
                             }
                             dirty = true;
                         }
@@ -2163,6 +2172,7 @@ mod tests {
             live: Live,
             form: &'static Form<'static>,
             chosen: Vec<(String, usize)>,
+            spaces: u32,
         }
         impl Program for P {
             fn form(&self) -> &Form<'static> {
@@ -2178,8 +2188,13 @@ mod tests {
             fn chose(&mut self, id: &str, i: usize) {
                 self.chosen.push((id.into(), i));
             }
+            fn key(&mut self, k: Key) {
+                if k == Key::Char(' ') {
+                    self.spaces += 1;
+                }
+            }
         }
-        let mut p = P { live: Live::default(), form, chosen: Vec::new() };
+        let mut p = P { live: Live::default(), form, chosen: Vec::new(), spaces: 0 };
         p.live.lists.insert("people".into(), List::new(vec![Row::new("a", "รุ่ง"), Row::new("b", "น้อย"), Row::new("c", "สมใจ")]));
         p.live.edits.insert("name".into(), Edit::new("รุ่ง"));
         // Tab from nowhere: the first box; Tab again: the password; Shift+Tab: back
@@ -2205,6 +2220,17 @@ mod tests {
         key(&mut p, Key::Down, None);
         assert_eq!(p.chosen.last(), Some(&("people".to_string(), 2)));
         assert_eq!(p.live.lists["people"].chosen, Some(2));
+        // Space in the list, however fast: the program's each time (a page of the mail read); a space
+        // after letters is part of the name typed
+        for _ in 0..3 {
+            key(&mut p, Key::Char(' '), None);
+        }
+        assert_eq!(p.spaces, 3);
+        for ch in "น ".chars() {
+            key(&mut p, Key::Char(ch), None);
+        }
+        assert_eq!(p.spaces, 3, "the space after น is the name's");
+        assert_eq!(p.live.lists["people"].chosen, Some(1), "น found น้อย");
     }
 
     /// A file manager's list through phai-app (phai-files): Ctrl and Shift clicks choose many, a
@@ -2485,6 +2511,43 @@ mod tests {
         wheel(&mut s, area, 200, 100, 0.0, -48.0 * 20.0, false);
         wheel(&mut s, area, 200, 100, 0.0, -48.0 * 20.0, false);
         assert_eq!(s.live.edits["body"].top, 0);
+    }
+
+    /// A key the form does not take reaches the program with a painter to measure words by
+    /// (`Program::key_with`), and a program without one hears it in `key`, as before.
+    #[test]
+    fn a_program_hears_a_key_with_a_painter() {
+        struct K {
+            live: Live,
+            measured: f32,
+            keys: Vec<Key>,
+        }
+        impl Program for K {
+            fn form(&self) -> &Form<'static> {
+                &FORM
+            }
+            fn live(&self) -> &Live {
+                &self.live
+            }
+            fn live_mut(&mut self) -> &mut Live {
+                &mut self.live
+            }
+            fn clicked(&mut self, _c: &Control<'static>) {}
+            fn key_with(&mut self, p: &mut dyn Painter, area: Rect, k: Key) {
+                assert!(area.w > 0 && area.h > 0);
+                self.measured = p.width("ไผ่ไผ่", 15.0, false);
+                self.key(k);
+            }
+            fn key(&mut self, k: Key) {
+                self.keys.push(k);
+            }
+        }
+        let mut k = K { live: Live::default(), measured: 0.0, keys: Vec::new() };
+        key(&mut k, Key::F(9), None);
+        assert_eq!(k.keys, [Key::F(9)]);
+        assert!(k.measured > 10.0, "the words measured: {}", k.measured);
+        let mut t = Try { live: Live::default(), clicks: 0 };
+        key(&mut t, Key::F(9), None);
     }
 
     /// Over a grove the light on the glass follows the pointer, eased, and the window is drawn
