@@ -1,0 +1,25 @@
+#!/sbin/openrc-run
+# phai-cron: Phai's cron, in BusyBox crond's place (docs/blueprint.md 2.8). It runs the jobs of
+# /etc/crontabs at their times as each crontab's person, and catches up /etc/periodic/daily,
+# weekly and monthly when the machine was off at their time. Its log is /var/log/phai-cron.log;
+# `phai-cron status` shows each job's last run. BusyBox crond stays one release as the way back.
+
+name="phai-cron"
+description="Phai's cron (POSIX crontab)"
+supervisor=supervise-daemon
+command=/usr/local/bin/phai-cron
+command_args="run"
+respawn_delay=2
+respawn_max=0
+output_log=/var/log/phai-cron.log
+error_log=/var/log/phai-cron.log
+
+depend() {
+	provide cron
+	need localmount
+	after bootmisc phai-ntp ntpd chronyd
+}
+
+stop_post() {
+	rm -f /run/phai-cron.status
+}

@@ -48,7 +48,7 @@ echo ">>> The rules of clean (blueprint 2.8): phai-clean"
 cargo run --offline --release -q --manifest-path "$root/Cargo.toml" -p phai-clean -- "$root" || die "a rule of clean does not hold (blueprint 2.8); see above"
 echo ">>> Building phai and phaid for Alpine (musl, $arch)"
 cargo build --offline --release --target "$arch-unknown-linux-musl" --manifest-path "$root/Cargo.toml"
-for p in phai phaid phai-install phai-display phai-files phai-notes phai-ntp phai-dhcp phai-fw phai-ssh phai-smb phai-print phai-init phai-rc phai-initramfs phai-splash; do
+for p in phai phaid phai-install phai-display phai-files phai-notes phai-ntp phai-cron phai-dhcp phai-fw phai-ssh phai-smb phai-print phai-init phai-rc phai-initramfs phai-splash; do
 	cp "$root/target/$arch-unknown-linux-musl/release/$p" "$server/iso/overlay/usr/local/bin/$p"
 done
 printf '%s\n' "$version" > "$server/iso/VERSION"

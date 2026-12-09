@@ -339,7 +339,7 @@ pub fn splash_words(step: &str) -> &'static str {
         "networking" | "phai-dhcp" | "phai-fw" => "กำลังเตรียมเครือข่าย",
         "iwd" | "phai-wifi" => "กำลังเตรียม Wi-Fi",
         "dbus" => "กำลังเริ่มบริการ",
-        "syslog" | "crond" | "acpid" | "local" => "กำลังเริ่มบริการ",
+        "syslog" | "crond" | "phai-cron" | "acpid" | "local" => "กำลังเริ่มบริการ",
         "alsa" | "pipewire" | "sound" => "กำลังเตรียมเสียง",
         "phai-display" => "กำลังเปิดหน้าเข้าสู่ระบบ",
         _ => "กำลังเริ่มระบบ",

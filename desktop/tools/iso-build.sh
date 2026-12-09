@@ -56,7 +56,7 @@ rm -f "$desktop/iso/overlay/usr/share/fonts/office/SHA256SUMS"
 rm -rf "$desktop/iso/overlay/usr/share/fonts/th-sarabun-psk"
 cp -R "$root/assets/fonts/gpl/th-sarabun-psk" "$desktop/iso/overlay/usr/share/fonts/th-sarabun-psk"
 rm -f "$desktop/iso/overlay/usr/share/fonts/th-sarabun-psk/SHA256SUMS"
-for p in phai phai-display phai-install phai-calc phai-notes phai-files phai-view phai-help phai-center phai-ntp phai-dhcp phai-print phai-win phai-users phai-init phai-rc phai-initramfs phai-splash phai-wifi phai-ssh; do
+for p in phai phai-display phai-install phai-calc phai-notes phai-files phai-view phai-help phai-center phai-ntp phai-cron phai-dhcp phai-print phai-win phai-users phai-init phai-rc phai-initramfs phai-splash phai-wifi phai-ssh; do
 	cp "$root/target/x86_64-unknown-linux-musl/release/$p" "$desktop/iso/overlay/usr/local/bin/$p"
 done
 printf '%s\n' "$version" > "$desktop/iso/VERSION"

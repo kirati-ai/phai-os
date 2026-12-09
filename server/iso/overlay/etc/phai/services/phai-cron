@@ -1,0 +1,3 @@
+# Phai's cron, in BusyBox crond's place since 2026-12-09 (crond stays as the way back)
+run = /usr/local/bin/phai-cron run
+after = phai-ntp

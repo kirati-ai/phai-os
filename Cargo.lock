@@ -634,6 +634,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "phai-cron"
+version = "0.1.0"
+dependencies = [
+ "phai-init",
+ "phai-sys",
+]
+
+[[package]]
 name = "phai-crypto"
 version = "0.1.0"
 

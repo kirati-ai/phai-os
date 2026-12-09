@@ -131,7 +131,7 @@ pub fn office(pin: &phai_json::Value, machines: &phai_json::Value) -> Office {
 }
 
 /// The services a Phai Server runs, by their OpenRC names, with the names people read.
-pub const SERVICES: [(&str, &str); 8] = [("phaid", "ไผ่ (phaid)"), ("phai-ssh", "เข้าจากที่อื่น (phai-ssh)"), ("phai-ntp", "นาฬิกา (phai-ntp)"), ("chronyd", "นาฬิกา (chrony)"), ("crond", "งานตามเวลา (cron)"), ("syslog", "บันทึกระบบ (syslog)"), ("networking", "เครือข่าย"), ("phai-smb", "แชร์ไฟล์ (phai-smb)")];
+pub const SERVICES: [(&str, &str); 9] = [("phaid", "ไผ่ (phaid)"), ("phai-ssh", "เข้าจากที่อื่น (phai-ssh)"), ("phai-ntp", "นาฬิกา (phai-ntp)"), ("chronyd", "นาฬิกา (chrony)"), ("phai-cron", "งานตามเวลา (phai-cron)"), ("crond", "งานตามเวลา (cron)"), ("syslog", "บันทึกระบบ (syslog)"), ("networking", "เครือข่าย"), ("phai-smb", "แชร์ไฟล์ (phai-smb)")];
 
 /// How the network is set (ifupdown's /etc/network/interfaces): each interface and "อัตโนมัติ
 /// (DHCP)" or "กำหนดเอง" with its address.
