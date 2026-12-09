@@ -108,7 +108,7 @@ pub fn effective(settings: &str, ifaces: &[Iface], route: Option<&(String, Ipv4A
         return Err("ยังไม่มีเครือข่าย: ไม่มีการ์ดเครือข่ายที่ต่ออินเทอร์เน็ตหรือเราเตอร์อยู่".into());
     };
     let Some((_, addr, prefix)) = ifaces.iter().find(|i| i.0 == name) else {
-        return Err(format!("การ์ดเครือข่าย {name} ยังไม่มีที่อยู่ IP"));
+        return Err(format!("การ์ดเครือข่าย {name} ยังไม่มีที่อยู่ IP: ตั้งที่อยู่คงที่ให้การ์ดนี้ใน Phai Network (จัดการเซิร์ฟเวอร์ > เครือข่าย)"));
     };
     let router = route.filter(|r| r.0 == name).map(|r| r.1);
     Config::parse(settings, Config::defaults(&name, *addr, *prefix, router)).map_err(|p| {
@@ -252,9 +252,23 @@ pub fn state_words(on: bool, status: Option<&BTreeMap<String, String>>) -> Strin
         }
         "refused" => format!("ไม่ได้แจก: มีอีกเครื่องแจกที่อยู่อยู่แล้ว ({}) มักเป็นเราเตอร์ ปิด DHCP ของเครื่องนั้นก่อน", get("others")),
         "dynamic" => "ไม่ได้แจก: ที่อยู่ของเครื่องนี้เองได้มาจาก DHCP ปิดใช้แล้วเปิดใช้อีกครั้ง เพื่อให้เป็นที่อยู่คงที่".into(),
-        "waiting" => format!("รอเครือข่าย: {}", get("reason")),
+        "waiting" => waiting_words(get("reason")),
         "settings" => format!("ตั้งค่าไม่ถูก: {}", get("reason")),
         s => format!("{s}: {}", get("reason")),
+    }
+}
+
+/// Why the role waits (phai-dhcp serve's reason), in Thai, with where to set it right.
+pub fn waiting_words(reason: &str) -> String {
+    let set = "ตั้งที่อยู่คงที่ให้การ์ดนี้ใน Phai Network (จัดการเซิร์ฟเวอร์ > เครือข่าย)";
+    if let Some(card) = reason.strip_prefix("there is no card ") {
+        format!("ไม่มีการ์ด {card} ในเครื่องนี้ เลือกการ์ดอื่นข้างล่าง แล้วกด บันทึก")
+    } else if let Some(card) = reason.strip_suffix(" is down") {
+        format!("การ์ด {card} ปิดอยู่: {set}")
+    } else if let Some(card) = reason.strip_suffix(" has no IPv4 address yet") {
+        format!("การ์ด {card} ยังไม่มีที่อยู่ IP: {set}")
+    } else {
+        format!("รอเครือข่าย: {reason}")
     }
 }
 
@@ -559,6 +573,16 @@ impl Program for Dhcp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The role's three reasons for waiting, as phai-dhcp serve writes them, said in Thai with where
+    /// to set the card (Phai Network); any other reason as it is.
+    #[test]
+    fn why_it_waits() {
+        assert_eq!(waiting_words("eth1 is down"), "การ์ด eth1 ปิดอยู่: ตั้งที่อยู่คงที่ให้การ์ดนี้ใน Phai Network (จัดการเซิร์ฟเวอร์ > เครือข่าย)");
+        assert!(waiting_words("eth1 has no IPv4 address yet").starts_with("การ์ด eth1 ยังไม่มีที่อยู่ IP: ตั้งที่อยู่คงที่"));
+        assert!(waiting_words("there is no card eth9").starts_with("ไม่มีการ์ด eth9 ในเครื่องนี้"));
+        assert_eq!(waiting_words("no network yet: no interface named and no default route"), "รอเครือข่าย: no network yet: no interface named and no default route");
+    }
 
     fn eth() -> Vec<Iface> {
         vec![("eth0".into(), Ipv4Addr::new(10, 0, 2, 15), 24), ("eth1".into(), Ipv4Addr::new(192, 168, 50, 1), 24)]

@@ -1,0 +1,27 @@
+# Net (Phai Network) in en: key = words, a line each (Phai Studio, docs/phaiform.md "ตารางคำ").
+# An empty one shows the form's own words. \n is a new line.
+
+# Phai Network
+form.Title = Phai Network
+# การ์ดเครือข่ายของเครื่องนี้
+title.Text = This server's network cards
+# กำลังอ่าน…
+state.Text = Reading…
+# การ์ดเครือข่าย
+l_cards.Text = Network cards
+# ไม่พบการ์ดเครือข่าย
+cards.Text = No network cards found
+# เลือกการ์ดในรายการ
+l_card.Text = Choose a card in the list
+# รับที่อยู่
+l_way.Text = Address
+# ที่อยู่ IP
+l_address.Text = IP address
+# เช่น 192.168.1.1/24
+address.Text = e.g. 192.168.1.1/24
+# ทางออก (gateway)
+l_gateway.Text = Gateway
+# ว่างไว้ ถ้าไม่ใช่ทางออกอินเทอร์เน็ต
+gateway.Text = Empty unless this card is the way to the internet
+# บันทึก
+save.Text = Save

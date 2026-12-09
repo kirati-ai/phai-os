@@ -95,6 +95,11 @@ impl ServerManagerEvents for ServerManager {
     fn open_web(&mut self, _sender: &Control) {
         self.asked = Some(SrvCtl::Open("phai-roles web"));
     }
+
+    /// เครือข่าย: the cards set in their own program, Phai Network
+    fn open_net(&mut self, _sender: &Control) {
+        self.asked = Some(SrvCtl::Open("phai-roles net"));
+    }
 }
 
 /// The nav rows' ids, in the order of [`SERVER_PAGES`].
@@ -118,6 +123,9 @@ pub fn live(s: &ServerView) -> Live {
     // the roles' own programs: on เพิ่มบริการ
     if page != 2 {
         l.hidden.extend(["tools", "open_dhcp", "open_dns", "open_web"].map(String::from));
+    }
+    if page != 3 {
+        l.hidden.insert("open_net".into());
     }
     if page != 8 {
         l.hidden.insert("restart".into());
@@ -238,7 +246,21 @@ mod tests {
             assert!(b.bottom() <= r.bottom() - 24);
         }
         s.page = 0;
-        assert!(["open_dhcp", "open_dns", "open_web"].iter().all(|id| live(&s).hidden.contains(*id)));
+        assert!(["open_dhcp", "open_dns", "open_web", "open_net"].iter().all(|id| live(&s).hidden.contains(*id)));
+    }
+
+    /// เครือข่าย opens Phai Network, below the page's rows; on that page only.
+    #[test]
+    fn the_network_page_opens_phai_network() {
+        let r = Rect::new(100, 50, 860, 540);
+        let mut s = ServerView { read: true, page: 3, ..ServerView::default() };
+        s.data.network = (0..crate::server::NETWORK_ROWS).map(|i| (format!("eth{i}"), "กำหนดเอง 192.168.1.1/24 · สายต่ออยู่".to_string())).collect();
+        let b = FORM.rect(r, "open_net").unwrap();
+        assert!(!live(&s).hidden.contains("open_net"));
+        assert_eq!(click(r, &s, b.x + 5, b.y + 5), Some(SrvCtl::Open("phai-roles net")));
+        assert!(b.bottom() <= r.bottom() - 24);
+        s.page = 2;
+        assert!(live(&s).hidden.contains("open_net"));
     }
 
     /// แชร์ไฟล์: its button says what a press does and does what เพิ่มบริการ's does; hidden

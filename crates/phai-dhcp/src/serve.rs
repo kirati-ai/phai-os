@@ -122,7 +122,14 @@ fn load() -> Result<(Config, u32, [u8; 6]), (&'static str, String)> {
     };
     let here = phai_discover::net::here();
     let Some((addr, _, prefix, _)) = here.v4.iter().find(|(_, _, _, link)| *link == iface).cloned() else {
-        return Err(("waiting", format!("{iface} has no IPv4 address yet")));
+        // why it has none, as Phai DHCP tells people (its state words read these three)
+        let flags = std::fs::read_to_string(format!("/sys/class/net/{iface}/flags")).ok();
+        let up = flags.as_deref().and_then(|f| u32::from_str_radix(f.trim().trim_start_matches("0x"), 16).ok()).map(|f| f & 1 != 0);
+        return Err(("waiting", match up {
+            None => format!("there is no card {iface}"),
+            Some(false) => format!("{iface} is down"),
+            Some(true) => format!("{iface} has no IPv4 address yet"),
+        }));
     };
     if phai_dhcp::client_running(&iface) {
         return Err(("dynamic", format!("this server's own address on {iface} ({addr}) comes from DHCP: a DHCP server needs a fixed address")));
@@ -330,6 +337,8 @@ fn serve(cfg: Config, index: u32, mac: [u8; 6]) -> Result<(), String> {
         if names_due {
             names_due = false;
             let _ = write_atomic(NAMES, &server::names_text(&server::names(&s.cfg, s.bindings(), t)), false);
+            // the count of leases with them: Phai DHCP's "ใช้ไป N" agrees with its list (a minute behind until 2026-12-09)
+            status(&s, &others);
         }
 
         let Ok((n, _)) = sock.recv_from(&mut buf) else { continue };

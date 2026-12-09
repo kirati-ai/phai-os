@@ -6,6 +6,7 @@
 //! command, the admin page and the status screen.
 
 pub mod clean;
+pub mod ifaces;
 pub mod init;
 pub mod medium;
 pub mod packages;

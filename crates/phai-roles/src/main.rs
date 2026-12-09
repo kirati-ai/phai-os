@@ -3,7 +3,9 @@
 //! Phai Studio form, run by phai-app, named as people know it:
 //! - `phai-roles dhcp`: **Phai DHCP** (dhcp.phf), แจกที่อยู่ IP (`phai-dhcp serve`);
 //! - `phai-roles dns`: **Phai DNS** (dns.phf), ชื่อเครื่องในออฟฟิศ (`phai-dns serve`);
-//! - `phai-roles web`: **Phai Web** (web.phf), เว็บเซิร์ฟเวอร์ (`phai-web serve`, docs/web.md).
+//! - `phai-roles web`: **Phai Web** (web.phf), เว็บเซิร์ฟเวอร์ (`phai-web serve`, docs/web.md);
+//! - `phai-roles net`: **Phai Network** (net.phf), the server's network cards, each from DHCP or
+//!   fixed (phaid's `net-set`): the LAN card the DHCP role serves on gets its fixed address here.
 //!
 //! One file for all of them: each alone would carry the same drawing and fonts (3 MB), and the
 //! Server has more roles to come (web, database, mail...). จัดการเซิร์ฟเวอร์ and the Server's
@@ -17,6 +19,8 @@ mod dhcp;
 mod dhcp_ui;
 mod dns;
 mod dns_ui;
+mod net;
+mod net_ui;
 mod web;
 mod web_ui;
 
@@ -46,7 +50,14 @@ fn main() {
             let (seen, real) = (web::Seen::example(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() as i64 / 86400), false);
             show(&mut web::Web::new(seen, real), "Phai Web", "phai-web", after("--picture"), after("--scale"))
         }
-        _ => Err("usage: phai-roles dhcp|dns|web [--picture OUT.png [--scale 2]]".to_string()),
+        "net" => {
+            #[cfg(unix)]
+            let (seen, real) = (net::Seen::read(), true);
+            #[cfg(not(unix))]
+            let (seen, real) = (net::Seen::example(), false);
+            show(&mut net::Net::new(seen, real), "Phai Network", "phai-network", after("--picture"), after("--scale"))
+        }
+        _ => Err("usage: phai-roles dhcp|dns|web|net [--picture OUT.png [--scale 2]]".to_string()),
     };
     if let Err(e) = r {
         eprintln!("phai-roles: {e}");

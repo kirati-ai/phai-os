@@ -198,7 +198,7 @@ anchor = "left bottom"
 kind = "button"
 id = "open_dhcp"
 text = "Phai DHCP"
-image = "network"
+image = "share"
 bounds = [236, 470, 170, 38]
 anchor = "left bottom"
 on_click = "open_dhcp"
@@ -220,3 +220,14 @@ image = "web"
 bounds = [596, 470, 170, 38]
 anchor = "left bottom"
 on_click = "open_web"
+
+# เครือข่าย: the cards and their addresses, set in their own program (a second card, the office LAN
+# the DHCP role serves on, gets its fixed address there)
+[[control]]
+kind = "button"
+id = "open_net"
+text = "Phai Network"
+image = "network"
+bounds = [236, 470, 200, 38]
+anchor = "left bottom"
+on_click = "open_net"

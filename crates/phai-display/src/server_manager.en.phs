@@ -47,3 +47,5 @@ open_dns.Text = Phai DNS
 open_web.Text = Phai Web
 # โปรแกรมจัดการของแต่ละบริการ
 tools.Text = Each service's own program
+# Phai Network
+open_net.Text = Phai Network

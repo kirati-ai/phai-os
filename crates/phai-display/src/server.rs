@@ -133,29 +133,42 @@ pub fn office(pin: &phai_json::Value, machines: &phai_json::Value) -> Office {
 /// The services a Phai Server runs, by their OpenRC names, with the names people read.
 pub const SERVICES: [(&str, &str); 9] = [("phaid", "ไผ่ (phaid)"), ("phai-ssh", "เข้าจากที่อื่น (phai-ssh)"), ("phai-ntp", "นาฬิกา (phai-ntp)"), ("chronyd", "นาฬิกา (chrony)"), ("phai-cron", "งานตามเวลา (phai-cron)"), ("crond", "งานตามเวลา (cron)"), ("syslog", "บันทึกระบบ (syslog)"), ("networking", "เครือข่าย"), ("phai-smb", "แชร์ไฟล์ (phai-smb)")];
 
-/// How the network is set (ifupdown's /etc/network/interfaces): each interface and "อัตโนมัติ
-/// (DHCP)" or "กำหนดเอง" with its address.
-pub fn network_mode(interfaces: &str) -> Vec<(String, String)> {
-    let mut v = Vec::new();
-    let mut cur: Option<(String, String)> = None;
-    for l in interfaces.lines().map(str::trim) {
-        let w: Vec<&str> = l.split_whitespace().collect();
-        if w.len() >= 4 && w[0] == "iface" && w[1] != "lo" {
-            if let Some(c) = cur.take() {
-                v.push(c);
-            }
-            let mode = if w[3] == "dhcp" { "อัตโนมัติ (DHCP)".to_string() } else { "กำหนดเอง".to_string() };
-            cur = Some((w[1].to_string(), mode));
-        } else if w.len() >= 2 && w[0] == "address" {
-            if let Some(c) = cur.as_mut() {
-                c.1 = format!("กำหนดเอง {}", w[1]);
-            }
-        }
+/// The most cards the เครือข่าย page lists (bridges and VLANs can make many): the rest are
+/// counted on one more row, and Phai Network shows them all.
+pub const NETWORK_ROWS: usize = 6;
+
+/// The เครือข่าย page's rows: every card (/sys/class/net), its addresses (`v4`: card, address), how
+/// /etc/network/interfaces sets it (phai-sys `ifaces`) and its cable; a card with an address but
+/// no setting says it loses it at the next boot.
+pub fn network_rows(cards: &[phai_sys::ifaces::Card], interfaces: &str, v4: &[(String, String)]) -> Vec<(String, String)> {
+    use phai_sys::ifaces::{read, Way};
+    let set = read(interfaces);
+    let mut rows: Vec<(String, String)> = cards
+        .iter()
+        .map(|c| {
+            let addrs: Vec<&str> = v4.iter().filter(|(n, _)| *n == c.name).map(|(_, a)| a.as_str()).collect();
+            let how = match set.iter().find(|s| s.card == c.name) {
+                Some(s) if s.way == Some(Way::Dhcp) => "อัตโนมัติ (DHCP)".to_string(),
+                Some(s) if matches!(s.way, Some(Way::Fixed { .. })) => "กำหนดเอง".to_string(),
+                Some(s) => format!("ตั้งแบบ {}", s.method),
+                None if !addrs.is_empty() => "ยังไม่ได้ตั้ง หายเมื่อเริ่มเครื่องใหม่".to_string(),
+                None => "ยังไม่ได้ตั้ง".to_string(),
+            };
+            let cable = match c.link {
+                Some(true) => "สายต่ออยู่",
+                Some(false) => "ไม่ได้เสียบสาย",
+                None => "ปิดอยู่",
+            };
+            let addr = if addrs.is_empty() { "ยังไม่มีที่อยู่".to_string() } else { addrs.join(", ") };
+            (c.name.clone(), format!("{addr} · {how} · {cable}"))
+        })
+        .collect();
+    if rows.len() > NETWORK_ROWS {
+        let more = rows.len() - (NETWORK_ROWS - 1);
+        rows.truncate(NETWORK_ROWS - 1);
+        rows.push(("…".into(), format!("และอีก {more} การ์ด ดูทั้งหมดใน Phai Network")));
     }
-    if let Some(c) = cur {
-        v.push(c);
-    }
-    v
+    rows
 }
 
 /// People's accounts in /etc/passwd (uid 1000 to 59999), with their names.
@@ -228,10 +241,7 @@ pub fn gather() -> ServerData {
         d.ok = Some(false);
     }
     let ip = std::process::Command::new("ip").args(["-4", "-o", "addr"]).output().ok().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
-    d.network = network_mode(&std::fs::read_to_string("/etc/network/interfaces").unwrap_or_default());
-    for (i, a) in addresses(&ip) {
-        d.network.push((format!("ที่อยู่ของ {i}"), a));
-    }
+    d.network = network_rows(&phai_sys::ifaces::cards(), &std::fs::read_to_string("/etc/network/interfaces").unwrap_or_default(), &addresses(&ip));
     let hostname = std::fs::read_to_string("/etc/hostname").unwrap_or_default().trim().to_string();
     d.name_time = vec![
         ("ชื่อเครื่อง".into(), hostname.clone()),
@@ -428,7 +438,23 @@ mod tests {
     #[test]
     fn the_machine_from_its_files() {
         let ifs = "auto lo\niface lo inet loopback\n\nauto eth0\niface eth0 inet dhcp\n\nauto eth1\niface eth1 inet static\n    address 192.168.1.10/24\n    gateway 192.168.1.1\n";
-        assert_eq!(network_mode(ifs), vec![("eth0".into(), "อัตโนมัติ (DHCP)".into()), ("eth1".into(), "กำหนดเอง 192.168.1.10/24".into())]);
+        let card = |n: &str, link: Option<bool>| phai_sys::ifaces::Card { name: n.into(), mac: String::new(), up: link.is_some(), link, wireless: false, device: true };
+        let v4 = vec![("eth0".to_string(), "10.0.2.15/24".to_string()), ("eth1".to_string(), "192.168.1.10/24".to_string()), ("eth2".to_string(), "192.168.50.1/24".to_string())];
+        let cards = [card("eth0", Some(true)), card("eth1", Some(false)), card("eth2", Some(true)), card("eth3", None)];
+        assert_eq!(
+            network_rows(&cards, ifs, &v4),
+            vec![
+                ("eth0".into(), "10.0.2.15/24 · อัตโนมัติ (DHCP) · สายต่ออยู่".into()),
+                ("eth1".into(), "192.168.1.10/24 · กำหนดเอง · ไม่ได้เสียบสาย".into()),
+                ("eth2".into(), "192.168.50.1/24 · ยังไม่ได้ตั้ง หายเมื่อเริ่มเครื่องใหม่ · สายต่ออยู่".into()),
+                ("eth3".into(), "ยังไม่มีที่อยู่ · ยังไม่ได้ตั้ง · ปิดอยู่".into()),
+            ]
+        );
+        // many cards: the page's rows end with how many more
+        let many: Vec<_> = (0..40).map(|i| card(&format!("vlan{i}"), Some(true))).collect();
+        let r = network_rows(&many, "", &[]);
+        assert_eq!(r.len(), NETWORK_ROWS);
+        assert_eq!(r[NETWORK_ROWS - 1].1, format!("และอีก {} การ์ด ดูทั้งหมดใน Phai Network", 40 - (NETWORK_ROWS - 1)));
         let pw = "root:x:0:0:root:/root:/bin/sh\nrung:x:1000:1000:รุ่ง กิตติคุณ:/home/rung:/bin/sh\nphai:x:1001:1001::/home/phai:/bin/sh\nnobody:x:65534:65534:nobody:/:/sbin/nologin\n";
         assert_eq!(people(pw), vec![("rung".into(), "รุ่ง กิตติคุณ".into()), ("phai".into(), "phai".into())]);
         let ip = "1: lo    inet 127.0.0.1/8 scope host lo\\       valid_lft forever\n2: eth0    inet 10.0.2.15/24 brd 10.0.2.255 scope global eth0\\       valid_lft forever\n";
