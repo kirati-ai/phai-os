@@ -7,7 +7,7 @@ use std::io::{self, BufReader, Read};
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -330,8 +330,40 @@ fn listen(addr: &str) -> io::Result<TcpListener> {
     }
 }
 
+/// The web role (docs/web.md) holds port 80 while it is on, and passes `/phai/` to phaid's pages
+/// on [`LOOPBACK`]; phaid's own listeners on port 80 give it up meanwhile.
+static WEB_ON: AtomicBool = AtomicBool::new(false);
+const WEB_LINK: &str = "/etc/runlevels/default/phai-web";
+/// Where the web role finds the admin pages (`phai_web::PHAID`).
+const LOOPBACK: &str = "127.0.0.1:8180";
+
+/// Is the web role turned on (its runlevel link, looked at itself: it may dangle)?
+pub fn web_role_on() -> bool {
+    std::fs::symlink_metadata(WEB_LINK).is_ok()
+}
+
+/// Port 80 given up (`true`) or taken back (`false`). Giving it up wakes the listeners waiting in
+/// accept() with a connection of phaid's own, so the port is free before phai-web starts.
+pub fn yield_port80(on: bool) {
+    let was = WEB_ON.swap(on, Ordering::SeqCst);
+    if on && !was {
+        for a in ["127.0.0.1:80", "[::1]:80"] {
+            if let Ok(to) = a.parse() {
+                let _ = TcpStream::connect_timeout(&to, Duration::from_millis(300));
+            }
+        }
+        eprintln!("phaid: the web role is on: port 80 is its, the pages stay at /phai/ through it");
+    } else if !on && was {
+        eprintln!("phaid: the web role is off: port 80 is phaid's again");
+    }
+}
+
 /// The admin pages on `addr` until the process ends: a thread per connection, at most 32 at once.
-pub fn serve_http(addr: &str, admin: Arc<Admin<Machine>>) -> io::Result<()> {
+/// `yields`: a listener on port 80, given up while the web role is on (then Ok is returned).
+pub fn serve_http(addr: &str, admin: Arc<Admin<Machine>>, yields: bool) -> io::Result<()> {
+    if yields && WEB_ON.load(Ordering::SeqCst) {
+        return Ok(());
+    }
     let l = listen(addr)?;
     eprintln!("phaid: admin pages on http://{addr}/phai/");
     let active = Arc::new(AtomicUsize::new(0));
@@ -347,6 +379,10 @@ pub fn serve_http(addr: &str, admin: Arc<Admin<Machine>>) -> io::Result<()> {
                 continue;
             }
         };
+        if yields && WEB_ON.load(Ordering::SeqCst) {
+            // the web role's turn: this listener (and the port) let go
+            return Ok(());
+        }
         active.fetch_add(1, Ordering::SeqCst);
         let (a, n) = (admin.clone(), active.clone());
         let spawned = std::thread::Builder::new().stack_size(256 << 10).spawn(move || {
@@ -394,6 +430,15 @@ pub fn start(http: Option<&str>, mdns: bool) {
         https.push(format!("{host}:443"));
     }
     let mut http = vec![addr.to_string()];
+    WEB_ON.store(web_role_on(), Ordering::SeqCst);
+    if port == 80 {
+        // for the web role's /phai/ (only this machine reaches it)
+        http.push(LOOPBACK.into());
+        let _ = std::thread::Builder::new().name("web-role".into()).spawn(|| loop {
+            yield_port80(web_role_on());
+            std::thread::sleep(Duration::from_secs(2));
+        });
+    }
     // every address of the machine (the default): IPv6 too, on a socket of its own, so the place
     // `phai find` and mDNS give over IPv6 opens
     if host == "0.0.0.0" {
@@ -406,8 +451,12 @@ pub fn start(http: Option<&str>, mdns: bool) {
         let a = admin.clone();
         let _ = std::thread::Builder::new().name(if tls { "https" } else { "http" }.into()).spawn(move || {
             let mut said = String::new();
+            let yields = !tls && addr.rsplit(':').next() == Some("80");
             loop {
-                let r = if tls { serve_https(&addr, a.clone()) } else { serve_http(&addr, a.clone()) };
+                while yields && WEB_ON.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_secs(1));
+                }
+                let r = if tls { serve_https(&addr, a.clone()) } else { serve_http(&addr, a.clone(), yields) };
                 // the same trouble said once (a kernel without IPv6 would say it every 30 s)
                 if let Err(e) = r {
                     let now = e.to_string();
@@ -416,7 +465,8 @@ pub fn start(http: Option<&str>, mdns: bool) {
                         said = now;
                     }
                 }
-                std::thread::sleep(Duration::from_secs(30));
+                // port 80 back from the web role comes back soon; anything else every 30 s
+                std::thread::sleep(Duration::from_secs(if yields { 2 } else { 30 }));
             }
         });
     }

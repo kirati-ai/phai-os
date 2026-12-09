@@ -22,6 +22,7 @@ passwords.txt
 /server/iso/overlay/usr/local/bin/phai-dhcp
 /server/iso/overlay/usr/local/bin/phai-dns
 /server/iso/overlay/usr/local/bin/phai-roles
+/server/iso/overlay/usr/local/bin/phai-web
 /server/iso/overlay/usr/local/bin/phai-fw
 /server/iso/overlay/usr/local/bin/phai-ssh
 /server/iso/overlay/usr/local/bin/phai-smb

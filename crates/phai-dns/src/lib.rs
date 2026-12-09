@@ -150,6 +150,8 @@ pub struct Zone {
     /// This server's own addresses with their prefixes: its name is answered with the one on the
     /// asker's network (a server on two networks is reached at a different address from each).
     pub own: Vec<(Ipv4Addr, u8)>,
+    /// Names that are this server too (the web role's sites, docs/web.md): answered as its name is.
+    aliases: Vec<String>,
 }
 
 fn in_net(a: Ipv4Addr, (n, p): (Ipv4Addr, u8)) -> bool {
@@ -161,7 +163,7 @@ impl Zone {
     /// `hosts` in order of weight: the first given for a name wins its reverse name too. The
     /// server itself comes first.
     pub fn new(domain: &str, server: (&str, Ipv4Addr), hosts: &[(String, Ipv4Addr)], nets: &[(Ipv4Addr, u8)]) -> Zone {
-        let mut z = Zone { domain: domain.split('.').map(str::to_ascii_lowercase).collect(), server: (server.0.to_ascii_lowercase(), server.1), names: HashMap::new(), reverse: HashMap::new(), nets: nets.to_vec(), own: Vec::new() };
+        let mut z = Zone { domain: domain.split('.').map(str::to_ascii_lowercase).collect(), server: (server.0.to_ascii_lowercase(), server.1), names: HashMap::new(), reverse: HashMap::new(), nets: nets.to_vec(), own: Vec::new(), aliases: Vec::new() };
         let me = (z.server.0.clone(), server.1);
         for (n, a) in std::iter::once(&me).chain(hosts) {
             let n = n.to_ascii_lowercase();
@@ -186,8 +188,23 @@ impl Zone {
         self
     }
 
+    /// Names answered with this server's own addresses (the web role's sites): a name that is a
+    /// machine's already (added by hand, or from DHCP) stays that machine's.
+    pub fn with_aliases(mut self, names: &[String]) -> Zone {
+        for n in names {
+            let n = n.trim().to_ascii_lowercase();
+            if label_ok(&n) && !self.names.contains_key(&n) && !self.aliases.contains(&n) {
+                self.aliases.push(n);
+            }
+        }
+        self
+    }
+
     /// The addresses `host` is answered with for a question from `from`.
     fn addresses(&self, host: &str, from: Ipv4Addr) -> Option<Vec<Ipv4Addr>> {
+        if self.aliases.iter().any(|a| a == host) {
+            return self.addresses(&self.server.0.clone(), from);
+        }
         if host == self.server.0 && !self.own.is_empty() {
             let near: Vec<Ipv4Addr> = self.own.iter().filter(|o| in_net(from, **o)).map(|o| o.0).collect();
             return Some(if near.is_empty() { self.own.iter().map(|o| o.0).collect() } else { near });
@@ -200,7 +217,7 @@ impl Zone {
     }
 
     pub fn names(&self) -> usize {
-        self.names.len()
+        self.names.len() + self.aliases.len()
     }
 
     fn fqdn(&self, label: &str) -> Name {

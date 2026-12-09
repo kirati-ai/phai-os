@@ -1,0 +1,162 @@
+# Phai Web (`phai-roles web`): the management program of Phai Server's เว็บเซิร์ฟเวอร์ role
+# (blueprint 7.1 decision 50; docs/web.md). A form for Phai OS, designed in Phai Studio; Studio writes web_ui.rs.
+# How the role is, the office's sites and today's numbers of the one chosen, and a site added or changed.
+format = 1
+
+[form]
+name = "Web"
+title = "Phai Web"
+size = [720, 640]
+platform = "phai"
+
+[[control]]
+kind = "label"
+id = "title"
+text = "เว็บไซต์ของออฟฟิศ"
+class = "heading"
+bounds = [24, 16, 500, 36]
+
+# เปิดใช้ while the role is off, ปิดใช้ while it is on, ยืนยันปิด after a first press
+[[control]]
+kind = "button"
+id = "toggle"
+text = "เปิดใช้"
+class = "primary"
+image = "power"
+bounds = [556, 16, 140, 36]
+on_click = "toggle"
+
+[[control]]
+kind = "label"
+id = "state"
+text = "กำลังอ่าน…"
+class = "dim"
+bounds = [24, 58, 672, 26]
+
+[[control]]
+kind = "label"
+id = "l_sites"
+text = "เว็บในเครื่องนี้"
+bounds = [24, 96, 400, 26]
+bold = true
+
+[[control]]
+kind = "list"
+id = "sites"
+text = "ยังไม่มีเว็บ เพิ่มได้ข้างล่าง"
+bounds = [24, 126, 672, 170]
+
+[[control]]
+kind = "button"
+id = "open"
+text = "เปิดดู"
+image = "view"
+bounds = [24, 304, 130, 36]
+on_click = "open"
+
+# หยุด for a site that is on, เริ่ม for one that is stopped
+[[control]]
+kind = "button"
+id = "pause"
+text = "หยุด"
+image = "power"
+bounds = [162, 304, 130, 36]
+on_click = "pause"
+
+[[control]]
+kind = "button"
+id = "remove"
+text = "ลบเว็บนี้"
+image = "delete"
+bounds = [300, 304, 150, 36]
+on_click = "remove"
+
+[[control]]
+kind = "label"
+id = "today"
+text = ""
+class = "dim"
+bounds = [24, 350, 672, 26]
+
+[[control]]
+kind = "label"
+id = "top"
+text = ""
+class = "dim"
+bounds = [24, 376, 672, 26]
+
+[[control]]
+kind = "label"
+id = "last"
+text = ""
+class = "dim"
+bounds = [24, 402, 672, 26]
+
+[[control]]
+kind = "panel"
+id = "divider"
+text = ""
+class = "line"
+bounds = [24, 438, 672, 1]
+
+[[control]]
+kind = "label"
+id = "l_kind"
+text = "แบบ"
+bounds = [24, 458, 110, 26]
+
+[[control]]
+kind = "combo"
+id = "kind"
+text = ""
+bounds = [140, 452, 260, 38]
+
+[[control]]
+kind = "label"
+id = "l_name"
+text = "ชื่อ"
+bounds = [416, 458, 80, 26]
+
+[[control]]
+kind = "edit"
+id = "name"
+text = "เช่น intranet"
+bounds = [500, 452, 196, 38]
+
+[[control]]
+kind = "label"
+id = "l_folder"
+text = "โฟลเดอร์"
+bounds = [24, 506, 110, 26]
+
+[[control]]
+kind = "edit"
+id = "folder"
+text = "ว่างไว้: /srv/web/ชื่อของเว็บ"
+bounds = [140, 500, 556, 38]
+
+[[control]]
+kind = "label"
+id = "said"
+text = ""
+bounds = [24, 594, 350, 26]
+anchor = "left bottom"
+
+[[control]]
+kind = "button"
+id = "new"
+text = "เว็บใหม่"
+image = "add"
+bounds = [388, 588, 150, 40]
+anchor = "left bottom"
+on_click = "new_site"
+
+[[control]]
+kind = "button"
+id = "save"
+text = "บันทึก"
+class = "primary"
+image = "ok"
+bounds = [546, 588, 150, 40]
+anchor = "left bottom"
+on_click = "save"

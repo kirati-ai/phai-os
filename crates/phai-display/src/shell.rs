@@ -127,7 +127,7 @@ pub fn server() -> bool {
 
 /// Phai Server's programs: a server's tools, not a person's (the owner, 2026-12-03: "ชุดโปรแกรม
 /// ติดตั้ง จะไม่เหมือนกัน เพราะ ต่างใช้คนละหน้าที่").
-pub const SERVER_APPS: [App; 11] = [
+pub const SERVER_APPS: [App; 12] = [
     App { th: "ไผ่", en: "Programs", cmd: "programs", icon: "help" },
     App { th: "แผงควบคุม", en: "Control panel", cmd: "settings", icon: "settings" },
     App { th: "จัดการเซิร์ฟเวอร์", en: "Server manager", cmd: "server-manager", icon: "server" },
@@ -137,7 +137,8 @@ pub const SERVER_APPS: [App; 11] = [
     App { th: "สมุดจด", en: "Notes", cmd: "phai-notes", icon: "text" },
     // each role's own program (decision 50); its name is the program's, never its file's (the owner)
     App { th: "Phai DHCP", en: "Phai DHCP", cmd: "phai-roles dhcp", icon: "network" },
-    App { th: "Phai DNS", en: "Phai DNS", cmd: "phai-roles dns", icon: "web" },
+    App { th: "Phai DNS", en: "Phai DNS", cmd: "phai-roles dns", icon: "list" },
+    App { th: "Phai Web", en: "Phai Web", cmd: "phai-roles web", icon: "web" },
     App { th: "ไผ่มีอะไรให้", en: "About Phai", cmd: "about", icon: "help" },
     App { th: "เทอร์มินัลผู้ดูแล", en: "Admin terminal", cmd: "admin-terminal", icon: "terminal" },
     App { th: "ล็อกหน้าจอ", en: "Lock screen (Win+L)", cmd: "lock", icon: "key" },
@@ -372,11 +373,12 @@ pub enum Owner {
 
 /// Words in an app id (xdg_toplevel.set_app_id) that say which of APPS a window belongs to: the
 /// ids seen on the VM (phai-calc, phai-notes, phai-files, firefox, winefile.exe...).
-const OWNERS: [(&str, &str); 13] = [
+const OWNERS: [(&str, &str); 14] = [
     ("phai-files", "phai-files"),
-    // the Server roles' own programs (phai-roles: app ids phai-dhcp, phai-dns) and ผู้ใช้
+    // the Server roles' own programs (phai-roles: app ids phai-dhcp, phai-dns, phai-web) and ผู้ใช้
     ("phai-dhcp", "phai-roles dhcp"),
     ("phai-dns", "phai-roles dns"),
+    ("phai-web", "phai-roles web"),
     ("phai-users", "users"),
     ("mpv", "mpv --player-operation-mode=pseudo-gui"),
     ("phai-view", "phai-view"),
@@ -3884,7 +3886,7 @@ timezone = {tz}
         assert_eq!(owner("org.mozilla.firefox", "x"), Owner::Other("org.mozilla.firefox".into()), "not one of Phai's programs");
         assert_eq!(owner("", "weston-flower"), Owner::Other("weston-flower".into()));
         assert_eq!(owner("phai-users", "ผู้ใช้"), Owner::App(app_index("users").unwrap()), "ผู้ใช้ (phai-app's app id)");
-        assert_eq!(apps_for(true).iter().filter(|a| a.cmd.starts_with("phai-roles ")).count(), 2, "Phai DHCP and Phai DNS on the Server");
+        assert_eq!(apps_for(true).iter().filter(|a| a.cmd.starts_with("phai-roles ")).count(), 3, "Phai DHCP, Phai DNS and Phai Web on the Server");
         assert!(OWNERS.iter().filter(|o| o.1.starts_with("phai-roles ")).all(|o| apps_for(true).iter().any(|a| a.cmd == o.1)), "each role window finds its program");
         // three windows of a program not in the list, two files windows (in the dock), the guide:
         // two tiles after the dock's own

@@ -1,0 +1,35 @@
+# Web (Phai Web) in en: key = words, a line each (Phai Studio, docs/phaiform.md "ตารางคำ").
+# An empty one shows the form's own words. \n is a new line.
+
+# Phai Web
+form.Title = Phai Web
+# เว็บไซต์ของออฟฟิศ
+title.Text = The office's web sites
+# เปิดใช้
+toggle.Text = Turn on
+# กำลังอ่าน…
+state.Text = Reading…
+# เว็บในเครื่องนี้
+l_sites.Text = Sites on this server
+# ยังไม่มีเว็บ เพิ่มได้ข้างล่าง
+sites.Text = No sites yet: add one below
+# เปิดดู
+open.Text = Open
+# หยุด
+pause.Text = Stop
+# ลบเว็บนี้
+remove.Text = Remove site
+# แบบ
+l_kind.Text = Kind
+# ชื่อ
+l_name.Text = Name
+# เช่น intranet
+name.Text = e.g. intranet
+# โฟลเดอร์
+l_folder.Text = Folder
+# ว่างไว้: /srv/web/ชื่อของเว็บ
+folder.Text = Empty: /srv/web/the site's name
+# เว็บใหม่
+new.Text = New site
+# บันทึก
+save.Text = Save

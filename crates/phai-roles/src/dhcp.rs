@@ -75,6 +75,7 @@ impl Seen {
     }
 
     /// An office's Server as an example (a picture of the window on Windows).
+    #[cfg_attr(unix, allow(dead_code))]
     pub fn example(now: u64) -> Seen {
         let line = |ip: &str, mac: &str, left: u64, name: &str| format!("{ip} {mac} - {} bound {name}\n", now + left);
         Seen {
@@ -144,6 +145,7 @@ pub fn set_key(text: &str, key: &str, value: &str) -> String {
 }
 
 /// The settings without `key`'s lines (the role's default for it then).
+#[cfg_attr(unix, allow(dead_code))]
 pub fn drop_key(text: &str, key: &str) -> String {
     text.lines().filter(|l| l.split('#').next().unwrap_or("").split_once('=').map(|(k, _)| k.trim()) != Some(key)).map(|l| format!("{l}\n")).collect()
 }

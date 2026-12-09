@@ -2,7 +2,8 @@
 //! โปรแกรม มี หน้าต่างและเป็นโปรแกรมจัดการของตัวเอง"). Each role's program is its own window from a
 //! Phai Studio form, run by phai-app, named as people know it:
 //! - `phai-roles dhcp`: **Phai DHCP** (dhcp.phf), แจกที่อยู่ IP (`phai-dhcp serve`);
-//! - `phai-roles dns`: **Phai DNS** (dns.phf), ชื่อเครื่องในออฟฟิศ (`phai-dns serve`).
+//! - `phai-roles dns`: **Phai DNS** (dns.phf), ชื่อเครื่องในออฟฟิศ (`phai-dns serve`);
+//! - `phai-roles web`: **Phai Web** (web.phf), เว็บเซิร์ฟเวอร์ (`phai-web serve`, docs/web.md).
 //!
 //! One file for all of them: each alone would carry the same drawing and fonts (3 MB), and the
 //! Server has more roles to come (web, database, mail...). จัดการเซิร์ฟเวอร์ and the Server's
@@ -16,6 +17,8 @@ mod dhcp;
 mod dhcp_ui;
 mod dns;
 mod dns_ui;
+mod web;
+mod web_ui;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -36,7 +39,14 @@ fn main() {
             let (seen, real) = (dns::Seen::example(), false);
             show(&mut dns::Dns::new(seen, real), "Phai DNS", "phai-dns", after("--picture"), after("--scale"))
         }
-        _ => Err("usage: phai-roles dhcp|dns [--picture OUT.png [--scale 2]]".to_string()),
+        "web" => {
+            #[cfg(unix)]
+            let (seen, real) = (web::Seen::read(), true);
+            #[cfg(not(unix))]
+            let (seen, real) = (web::Seen::example(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() as i64 / 86400), false);
+            show(&mut web::Web::new(seen, real), "Phai Web", "phai-web", after("--picture"), after("--scale"))
+        }
+        _ => Err("usage: phai-roles dhcp|dns|web [--picture OUT.png [--scale 2]]".to_string()),
     };
     if let Err(e) = r {
         eprintln!("phai-roles: {e}");

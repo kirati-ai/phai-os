@@ -55,6 +55,11 @@ mod linux {
     const SETTINGS: &str = "/etc/phai/dns.conf";
     const DHCP_SETTINGS: &str = "/etc/phai/dhcp.conf";
     const NAMES: &str = "/run/phai-dhcp-server.names";
+    /// The web role's sites' names (docs/web.md), answered as this server.
+    const WEB_NAMES: &str = "/run/phai-web/names";
+    /// The web role is turned on (its runlevel link): its names count only then (a phai-web
+    /// that was killed leaves its file behind).
+    const WEB_ON: &str = "/etc/runlevels/default/phai-web";
     const STATUS: &str = "/run/phai-dns.status";
     const SAVED: &str = "/var/lib/phai-dns/upstreams";
     /// How long one server elsewhere is given before the next is asked.
@@ -151,7 +156,8 @@ mod linux {
             }
         }
         let own: Vec<(Ipv4Addr, u8)> = here.v4.iter().map(|v| (v.0, v.2)).collect();
-        let zone = Zone::new(&s.domain, (&hostname, me), &hosts, &nets).with_own(&own);
+        let web: Vec<String> = if std::fs::symlink_metadata(WEB_ON).is_ok() { std::fs::read_to_string(WEB_NAMES).unwrap_or_default().lines().map(str::to_string).collect() } else { Vec::new() };
+        let zone = Zone::new(&s.domain, (&hostname, me), &hosts, &nets).with_own(&own).with_aliases(&web);
         let ups = if !s.forward.is_empty() {
             s.forward.clone()
         } else {
@@ -246,15 +252,16 @@ mod linux {
         let mut rng = Rng::new();
         let mut pending: Vec<Pending> = Vec::new();
         let mut by_key: HashMap<Key, usize> = HashMap::new();
-        let mut names_seen = mtime(NAMES);
+        let looked = || (mtime(NAMES), mtime(WEB_NAMES), std::fs::symlink_metadata(WEB_ON).is_ok());
+        let mut names_seen = looked();
         let mut last_look = Instant::now();
         let mut buf = vec![0u8; 65536];
         let mut problem = String::new();
 
         while !STOP.load(Ordering::SeqCst) {
-            // the settings on SIGHUP, the DHCP role's names when they change, the status now and then
-            if RELOAD.swap(false, Ordering::SeqCst) || (last_look.elapsed() >= Duration::from_secs(2) && mtime(NAMES) != names_seen) {
-                names_seen = mtime(NAMES);
+            // the settings on SIGHUP, the DHCP and web roles' names when they change, the status now and then
+            if RELOAD.swap(false, Ordering::SeqCst) || (last_look.elapsed() >= Duration::from_secs(2) && looked() != names_seen) {
+                names_seen = looked();
                 match load() {
                     Ok((zone, ups)) => {
                         let mut k = known.lock().unwrap();

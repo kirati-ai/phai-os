@@ -31,6 +31,10 @@ use std::time::{Duration, Instant, SystemTime};
 pub const SETTINGS: &str = "/etc/phai/dns.conf";
 const STATUS: &str = "/run/phai-dns.status";
 const NAMES: &str = "/run/phai-dhcp-server.names";
+/// The web role's sites' names, answered as this server (docs/web.md).
+const WEB_NAMES: &str = "/run/phai-web/names";
+/// The web role is on: its names are answered only then (as the role does).
+const WEB_ON: &str = "/etc/runlevels/default/phai-web";
 const DHCP_SETTINGS: &str = "/etc/phai/dhcp.conf";
 /// The role is on: its runlevel link (the link itself; it points at /etc/init.d).
 const ON: &str = "/etc/runlevels/default/phai-dns";
@@ -44,6 +48,8 @@ pub struct Seen {
     pub status: Option<BTreeMap<String, String>>,
     /// Phai DHCP's names file: `NAME ADDRESS` a line.
     pub dhcp_names: String,
+    /// Phai Web's names file: a name a line.
+    pub web_names: String,
     /// The domain when the settings name none (Phai DHCP's, else home.arpa).
     pub domain: String,
     pub on: bool,
@@ -64,6 +70,7 @@ impl Seen {
             settings: read(SETTINGS),
             status: std::fs::read_to_string(STATUS).ok().map(|t| phai_sys::parse_status(&t)),
             dhcp_names: read(NAMES),
+            web_names: if std::fs::symlink_metadata(WEB_ON).is_ok() { read(WEB_NAMES) } else { String::new() },
             domain: domain.unwrap_or_else(|| "home.arpa".into()),
             on: std::fs::symlink_metadata(ON).is_ok(),
             host: read("/etc/hostname").trim().to_string(),
@@ -71,11 +78,13 @@ impl Seen {
     }
 
     /// An office's Server as an example (a picture of the window on Windows).
+    #[cfg_attr(unix, allow(dead_code))]
     pub fn example() -> Seen {
         Seen {
             settings: "host = printer 192.168.50.20\nhost = nas 192.168.50.30\n".into(),
             status: Some(phai_sys::parse_status("state = serving\ndomain = home.arpa\nserver = office-srv 192.168.50.1\nnames = 6\nforward = 1.1.1.1 8.8.8.8\ncached = 120\nanswered = 4210\n")),
             dhcp_names: "phai-desktop 192.168.50.100\naccounts-pc 192.168.50.101\n".into(),
+            web_names: "intranet\n".into(),
             domain: "home.arpa".into(),
             on: true,
             host: "office-srv".into(),
@@ -168,14 +177,19 @@ pub fn typed_forward(t: &str) -> Result<Vec<Ipv4Addr>, String> {
 
 /// The names the role answers, as rows: this server first, then every other name by name, each
 /// with where it comes from. A name both added and from DHCP shows once, as added (the role
-/// answers the added one: it comes first in its zone).
-pub fn rows(s: &Settings, server: Option<(&str, &str)>, dhcp_names: &str) -> Vec<Row> {
+/// answers the added one: it comes first in its zone); a web site's name that is a machine's is
+/// that machine's (the role answers so).
+pub fn rows(s: &Settings, server: Option<(&str, &str)>, dhcp_names: &str, web_names: &str) -> Vec<Row> {
     let d = &s.domain;
     let mut v: Vec<Row> = Vec::new();
     if let Some((n, a)) = server {
         v.push(Row::new("self", n).more(format!("{a} · {n}.{d} · เครื่องนี้")).icon("office"));
     }
     let mut others: BTreeMap<String, Row> = BTreeMap::new();
+    let me = server.map(|(_, a)| a).unwrap_or("ที่อยู่ของเครื่องนี้");
+    for n in web_names.lines().map(str::trim).filter(|n| label_ok(n)) {
+        others.insert(n.to_string(), Row::new(format!("web:{n}"), n).more(format!("{me} · {n}.{d} · จาก Phai Web")).icon("web"));
+    }
     for l in dhcp_names.lines() {
         let w: Vec<&str> = l.split_whitespace().collect();
         if let [n, a] = w.as_slice() {
@@ -210,14 +224,14 @@ pub fn state_words(on: bool, status: Option<&BTreeMap<String, String>>) -> Strin
 }
 
 #[cfg(unix)]
-fn stamps() -> [Option<SystemTime>; 4] {
+fn stamps() -> [Option<SystemTime>; 5] {
     let m = |p: &str| std::fs::symlink_metadata(p).and_then(|m| m.modified()).ok();
-    [m(SETTINGS), m(STATUS), m(NAMES), m(ON)]
+    [m(SETTINGS), m(STATUS), m(NAMES), m(ON), m(WEB_NAMES).or(m(WEB_ON))]
 }
 
 #[cfg(not(unix))]
-fn stamps() -> [Option<SystemTime>; 4] {
-    [None; 4]
+fn stamps() -> [Option<SystemTime>; 5] {
+    [None; 5]
 }
 
 pub struct Dns {
@@ -226,7 +240,7 @@ pub struct Dns {
     pub settings: Result<Settings, String>,
     real: bool,
     looked: Instant,
-    stamps: [Option<SystemTime>; 4],
+    stamps: [Option<SystemTime>; 5],
     on_link: bool,
     job: Option<std::sync::mpsc::Receiver<String>>,
     confirm: bool,
@@ -259,7 +273,7 @@ impl Dns {
         self.live.set_text("toggle", if self.confirm { "ยืนยันปิด" } else if self.seen.on { "ปิดใช้" } else { "เปิดใช้" });
         let empty = Settings { domain: self.seen.domain.clone(), ..Settings::default() };
         let server = self.server();
-        let rows = rows(self.settings.as_ref().unwrap_or(&empty), server.as_ref().map(|(n, a)| (n.as_str(), a.as_str())), &self.seen.dhcp_names);
+        let rows = rows(self.settings.as_ref().unwrap_or(&empty), server.as_ref().map(|(n, a)| (n.as_str(), a.as_str())), &self.seen.dhcp_names, &self.seen.web_names);
         let chosen = self.live.chosen("names").map(|r| r.id.clone());
         let mut list = List::new(rows);
         list.chosen = chosen.and_then(|id| list.rows.iter().position(|r| r.id == id));
@@ -504,11 +518,12 @@ mod tests {
         let mut d = Dns::new(Seen::example(), false);
         let rows = &d.live.lists["names"].rows;
         let names: Vec<&str> = rows.iter().map(|r| r.words.as_str()).collect();
-        assert_eq!(names, ["office-srv", "accounts-pc", "nas", "phai-desktop", "printer"]);
+        assert_eq!(names, ["office-srv", "accounts-pc", "intranet", "nas", "phai-desktop", "printer"]);
         assert!(rows[0].more.starts_with("192.168.50.1 · office-srv.home.arpa"));
-        assert!(rows[2].more.ends_with("เพิ่มเอง") && rows[1].more.ends_with("Phai DHCP"));
+        assert!(rows[3].more.ends_with("เพิ่มเอง") && rows[1].more.ends_with("Phai DHCP"));
+        assert_eq!(rows[2].more, "192.168.50.1 · intranet.home.arpa · จาก Phai Web");
         assert!(d.live.off.contains("remove"));
-        d.live.lists.get_mut("names").unwrap().chosen = Some(2);
+        d.live.lists.get_mut("names").unwrap().chosen = Some(3);
         d.buttons();
         assert!(!d.live.off.contains("remove"));
         DnsEvents::remove(&mut d, FORM.get("remove").unwrap());

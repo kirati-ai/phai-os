@@ -382,11 +382,17 @@ pub fn read_request<R: BufRead>(r: &mut R, limits: &Limits) -> Result<Option<Req
 pub fn reason(status: u16) -> &'static str {
     match status {
         200 => "OK",
+        201 => "Created",
         204 => "No Content",
+        206 => "Partial Content",
         301 => "Moved Permanently",
+        302 => "Found",
         303 => "See Other",
         304 => "Not Modified",
+        307 => "Temporary Redirect",
+        308 => "Permanent Redirect",
         400 => "Bad Request",
+        401 => "Unauthorized",
         403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
@@ -394,11 +400,14 @@ pub fn reason(status: u16) -> &'static str {
         409 => "Conflict",
         413 => "Content Too Large",
         414 => "URI Too Long",
+        416 => "Range Not Satisfiable",
         429 => "Too Many Requests",
         431 => "Request Header Fields Too Large",
         500 => "Internal Server Error",
         501 => "Not Implemented",
+        502 => "Bad Gateway",
         503 => "Service Unavailable",
+        504 => "Gateway Timeout",
         505 => "HTTP Version Not Supported",
         _ => "",
     }
@@ -448,12 +457,27 @@ impl Response {
 
     /// The bytes on the wire: status line, Date, Server, Content-Length, Connection: close, the
     /// response's own fields, then the body (none for HEAD, 204 and 304, RFC 9110 9.3.2, 6.4.1).
+    /// A `Server` field among the response's own replaces the default (`phaid`).
     pub fn to_bytes(&self, now_unix: u64, head: bool) -> Vec<u8> {
+        let no_body = self.status == 204 || self.status == 304 || (100..200).contains(&self.status);
+        let mut out = self.head_bytes(now_unix, self.body.len() as u64);
+        if !head && !no_body {
+            out.extend_from_slice(&self.body);
+        }
+        out
+    }
+
+    /// The status line and fields only, with `Content-Length: length` (none for 1xx, 204 and
+    /// 304): for a body sent after them a piece at a time (a large file).
+    pub fn head_bytes(&self, now_unix: u64, length: u64) -> Vec<u8> {
         let mut out = format!("HTTP/1.1 {} {}\r\n", self.status, reason(self.status)).into_bytes();
         let no_body = self.status == 204 || self.status == 304 || (100..200).contains(&self.status);
-        let mut fields = vec![("Date".to_string(), date::imf_fixdate(now_unix)), ("Server".to_string(), "phaid".to_string())];
+        let mut fields = vec![("Date".to_string(), date::imf_fixdate(now_unix))];
+        if self.header("Server").is_none() {
+            fields.push(("Server".to_string(), "phaid".to_string()));
+        }
         if !no_body {
-            fields.push(("Content-Length".to_string(), self.body.len().to_string()));
+            fields.push(("Content-Length".to_string(), length.to_string()));
         }
         fields.push(("Connection".to_string(), "close".to_string()));
         for (n, v) in fields.iter().chain(self.headers.iter()) {
@@ -462,9 +486,6 @@ impl Response {
             out.extend_from_slice(format!("{n}: {v}\r\n").as_bytes());
         }
         out.extend_from_slice(b"\r\n");
-        if !head && !no_body {
-            out.extend_from_slice(&self.body);
-        }
         out
     }
 

@@ -207,7 +207,16 @@ on_click = "open_dhcp"
 kind = "button"
 id = "open_dns"
 text = "Phai DNS"
-image = "web"
+image = "list"
 bounds = [416, 470, 170, 38]
 anchor = "left bottom"
 on_click = "open_dns"
+
+[[control]]
+kind = "button"
+id = "open_web"
+text = "Phai Web"
+image = "web"
+bounds = [596, 470, 170, 38]
+anchor = "left bottom"
+on_click = "open_web"

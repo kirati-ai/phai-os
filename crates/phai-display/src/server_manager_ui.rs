@@ -34,7 +34,8 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Button, id: "share_toggle", text: "เปิดแชร์ไฟล์", bounds: [236, 116, 190, 36], anchor: 3, class: "primary", image: "folder", font_size: 0, bold: false, on_click: "share_toggle" },
         Control { kind: Kind::Label, id: "tools", text: "โปรแกรมจัดการของแต่ละบริการ", bounds: [236, 438, 600, 26], anchor: 9, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Button, id: "open_dhcp", text: "Phai DHCP", bounds: [236, 470, 170, 38], anchor: 9, class: "", image: "network", font_size: 0, bold: false, on_click: "open_dhcp" },
-        Control { kind: Kind::Button, id: "open_dns", text: "Phai DNS", bounds: [416, 470, 170, 38], anchor: 9, class: "", image: "web", font_size: 0, bold: false, on_click: "open_dns" },
+        Control { kind: Kind::Button, id: "open_dns", text: "Phai DNS", bounds: [416, 470, 170, 38], anchor: 9, class: "", image: "list", font_size: 0, bold: false, on_click: "open_dns" },
+        Control { kind: Kind::Button, id: "open_web", text: "Phai Web", bounds: [596, 470, 170, 38], anchor: 9, class: "", image: "web", font_size: 0, bold: false, on_click: "open_web" },
     ],
 };
 
@@ -52,6 +53,7 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("office.Text", "Office"),
     ("open_dhcp.Text", "Phai DHCP"),
     ("open_dns.Text", "Phai DNS"),
+    ("open_web.Text", "Phai Web"),
     ("overview.Text", "Overview"),
     ("perf.Text", "Performance"),
     ("pin_cancel.Text", "Stop accepting"),
@@ -157,6 +159,9 @@ pub trait ServerManagerEvents {
     fn open_dns(&mut self, sender: &Control) {
         let _ = sender;
     }
+    fn open_web(&mut self, sender: &Control) {
+        let _ = sender;
+    }
 }
 
 /// Calls the method of the control clicked (from `FORM.hit`).
@@ -181,6 +186,7 @@ pub fn clicked<E: ServerManagerEvents + ?Sized>(events: &mut E, c: &Control) {
         "share_toggle" => events.share_toggle(c),
         "open_dhcp" => events.open_dhcp(c),
         "open_dns" => events.open_dns(c),
+        "open_web" => events.open_web(c),
         _ => {}
     }
 }

@@ -8,7 +8,7 @@ use phai_json::Value;
 use std::path::Path;
 
 /// (what จัดการเซิร์ฟเวอร์ asks for, the service's file in /etc/phai/services)
-pub const ROLES: [(&str, &str); 3] = [("files", "phai-smb"), ("dhcp", "phai-dhcp-server"), ("dns", "phai-dns")];
+pub const ROLES: [(&str, &str); 4] = [("files", "phai-smb"), ("dhcp", "phai-dhcp-server"), ("dns", "phai-dns"), ("web", "phai-web")];
 
 /// The shared folders' service is turned on (phaid's mDNS announces `_smb._tcp` while it is).
 #[cfg_attr(not(unix), allow(dead_code))]
@@ -47,6 +47,11 @@ pub fn command(req: &Request) -> Result<Value, Fault> {
         fixed_note = fix_address().map_err(|e| Fault::new(Code::Failed, e))?;
     }
     switch(Path::new(SERVICES), Path::new(RUNLEVEL), svc, on).map_err(|e| Fault::new(Code::Failed, e))?;
+    if *role == "web" && on {
+        // port 80 free before phai-init starts phai-web (docs/web.md)
+        #[cfg(unix)]
+        crate::web::yield_port80(true);
+    }
     if *role == "dns" {
         // the DHCP role gives clients this server as their name server only while DNS is on
         hup("phai-dhcp serve");
@@ -59,6 +64,11 @@ pub fn command(req: &Request) -> Result<Value, Fault> {
         Err(e) => format!("phai-init reload: {e} (it starts at the next boot)"),
     };
     let note = [fixed_note, note].into_iter().filter(|n| !n.is_empty()).collect::<Vec<_>>().join("; ");
+    if *role == "web" && !on {
+        // phai-web has stopped: the port is phaid's again at once (not at the next look)
+        #[cfg(unix)]
+        crate::web::yield_port80(false);
+    }
     Ok(Value::object([("service", Value::from(*role)), ("on", Value::from(on)), ("note", Value::from(note.as_str()))]))
 }
 

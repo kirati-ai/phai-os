@@ -890,6 +890,7 @@ dependencies = [
  "phai-json",
  "phai-surface",
  "phai-sys",
+ "phai-web",
 ]
 
 [[package]]
@@ -983,6 +984,18 @@ name = "phai-wayland"
 version = "0.1.0"
 dependencies = [
  "phai-xml",
+]
+
+[[package]]
+name = "phai-web"
+version = "0.1.0"
+dependencies = [
+ "phai-dhcp",
+ "phai-discover",
+ "phai-dns",
+ "phai-http",
+ "phai-json",
+ "phai-sys",
 ]
 
 [[package]]

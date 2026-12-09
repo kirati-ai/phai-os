@@ -16,3 +16,4 @@ phai-discover = { path = "../phai-discover" }
 phai-ipc = { path = "../phai-ipc" }
 phai-json = { path = "../phai-json" }
 phai-sys = { path = "../phai-sys" }
+phai-web = { path = "../phai-web" }

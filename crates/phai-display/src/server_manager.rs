@@ -91,6 +91,10 @@ impl ServerManagerEvents for ServerManager {
     fn open_dns(&mut self, _sender: &Control) {
         self.asked = Some(SrvCtl::Open("phai-roles dns"));
     }
+
+    fn open_web(&mut self, _sender: &Control) {
+        self.asked = Some(SrvCtl::Open("phai-roles web"));
+    }
 }
 
 /// The nav rows' ids, in the order of [`SERVER_PAGES`].
@@ -113,7 +117,7 @@ pub fn live(s: &ServerView) -> Live {
     }
     // the roles' own programs: on เพิ่มบริการ
     if page != 2 {
-        l.hidden.extend(["tools", "open_dhcp", "open_dns"].map(String::from));
+        l.hidden.extend(["tools", "open_dhcp", "open_dns", "open_web"].map(String::from));
     }
     if page != 8 {
         l.hidden.insert("restart".into());
@@ -226,7 +230,7 @@ mod tests {
     fn the_roles_own_programs() {
         let r = Rect::new(100, 50, 860, 540);
         let mut s = ServerView { read: true, page: 2, ..ServerView::default() };
-        for (id, cmd) in [("open_dhcp", "phai-roles dhcp"), ("open_dns", "phai-roles dns")] {
+        for (id, cmd) in [("open_dhcp", "phai-roles dhcp"), ("open_dns", "phai-roles dns"), ("open_web", "phai-roles web")] {
             let b = FORM.rect(r, id).unwrap();
             assert_eq!(click(r, &s, b.x + 5, b.y + 5), Some(SrvCtl::Open(cmd)));
             // under the roles' rows, inside the window
@@ -234,7 +238,7 @@ mod tests {
             assert!(b.bottom() <= r.bottom() - 24);
         }
         s.page = 0;
-        assert!(live(&s).hidden.contains("open_dhcp") && live(&s).hidden.contains("open_dns"));
+        assert!(["open_dhcp", "open_dns", "open_web"].iter().all(|id| live(&s).hidden.contains(*id)));
     }
 
     /// แชร์ไฟล์: its button says what a press does and does what เพิ่มบริการ's does; hidden

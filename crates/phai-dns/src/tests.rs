@@ -287,3 +287,24 @@ fn a_server_on_two_networks_is_found_on_each() {
     let b = reply(handle(&query("1.50.168.192.in-addr.arpa", TYPE_A, 1, None), lan.0, &z, &mut Cache::new(1), T));
     assert_eq!((rcode(&b), counts(&b)), (0, [1, 0, 1, 0]));
 }
+
+#[test]
+fn the_web_roles_sites_are_this_server() {
+    let lan = (Ipv4Addr::new(192, 168, 50, 1), 24);
+    let up = (Ipv4Addr::new(10, 0, 2, 15), 24);
+    let nets = [(Ipv4Addr::new(192, 168, 50, 0), 24), (Ipv4Addr::new(10, 0, 2, 0), 24)];
+    let hosts = [("nas".to_string(), Ipv4Addr::new(192, 168, 50, 30))];
+    // `nas` is a machine already: it stays that machine's; a bad label is left out
+    let web = ["intranet".to_string(), "ERP".to_string(), "nas".to_string(), "not_a_label".to_string(), "intranet".to_string()];
+    let z = Zone::new("home.arpa", ("office-srv", up.0), &hosts, &nets).with_own(&[up, lan]).with_aliases(&web);
+    assert_eq!(z.names(), 4, "office-srv, nas, intranet, erp");
+    let a = |name: &str, from: Ipv4Addr| -> Vec<Data> {
+        let b = reply(handle(&query(name, TYPE_A, 1, None), from, &z, &mut Cache::new(1), T));
+        phai_discover::dns::parse(&b).unwrap().answers.into_iter().map(|r| r.data).collect()
+    };
+    let pc = Ipv4Addr::new(192, 168, 50, 100);
+    assert_eq!(a("intranet.home.arpa", pc), vec![Data::A(lan.0)], "the server's address on the asker's network");
+    assert_eq!(a("erp.home.arpa", Ipv4Addr::new(10, 0, 2, 9)), vec![Data::A(up.0)]);
+    assert_eq!(a("nas.home.arpa", pc), vec![Data::A(hosts[0].1)]);
+    assert_eq!(a("wiki.home.arpa", pc), vec![]);
+}

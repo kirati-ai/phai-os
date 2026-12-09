@@ -43,5 +43,7 @@ share_toggle.Text = Turn on file sharing
 open_dhcp.Text = Phai DHCP
 # Phai DNS
 open_dns.Text = Phai DNS
+# Phai Web
+open_web.Text = Phai Web
 # โปรแกรมจัดการของแต่ละบริการ
 tools.Text = Each service's own program
