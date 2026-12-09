@@ -928,13 +928,20 @@ fn show_shape(idc: usize) {
     unsafe { SetCursor(if idc == 0 { 0 } else { LoadCursorW(0, idc) }) };
 }
 
-/// The key a WM_KEYDOWN is with Ctrl held: a letter (lower case), a digit, `=` or `-`.
+/// The key a WM_KEYDOWN is with Ctrl held: a letter (lower case), a digit, `=`, `-`, `[`, `]`, `.`, `,`
+/// or a space (by the key's place, whatever the keyboard's language: Ctrl+] in Thai too, as Office takes
+/// it; Ctrl+Shift+. is Office's Ctrl+Shift+>).
 pub fn ctrl_key(vk: usize, shift: bool) -> Option<Key> {
     let c = match vk {
         0x41..=0x5A => (vk as u8 + 32) as char,
         0x30..=0x39 => vk as u8 as char,
         0xBB | 0x6B => '=', // VK_OEM_PLUS, VK_ADD
         0xBD | 0x6D => '-', // VK_OEM_MINUS, VK_SUBTRACT
+        0xDB => '[',        // VK_OEM_4
+        0xDD => ']',        // VK_OEM_6
+        0xBE => '.',        // VK_OEM_PERIOD
+        0xBC => ',',        // VK_OEM_COMMA
+        0x20 => ' ',        // VK_SPACE
         _ => return None,
     };
     Some(Key::Ctrl(c, shift))
@@ -1162,6 +1169,9 @@ unsafe extern "system" fn proc_(h: HWND, m: u32, w: usize, l: isize) -> isize {
                 note(Ev::Key(if k == Key::Tab && shift { Key::BackTab } else { k }));
             }
         }
+        // Ctrl+Space was told as Key::Ctrl(' '): its space is not typed as well (AltGr, Ctrl with Alt,
+        // types what its layout gives)
+        WM_CHAR if w == 0x20 && unsafe { GetKeyState(0x11) } < 0 && unsafe { GetKeyState(0x12) } >= 0 => {}
         WM_CHAR => {
             if let Some(c) = HIGH.with(|hg| char_of(w as u16, &mut hg.borrow_mut())) {
                 note(Ev::Place(PLACE_DOWN.with(|p| p.get())));
@@ -1821,6 +1831,11 @@ mod tests {
         assert_eq!(ctrl_key(0x4E, true), Some(Key::Ctrl('n', true)), "Ctrl+Shift+N");
         assert_eq!(ctrl_key(0xBB, false), Some(Key::Ctrl('=', false)), "Ctrl+= zooms in");
         assert_eq!(ctrl_key(0x30, false), Some(Key::Ctrl('0', false)));
+        assert_eq!(ctrl_key(0xDD, false), Some(Key::Ctrl(']', false)), "Ctrl+] grows the letters");
+        assert_eq!(ctrl_key(0xDB, false), Some(Key::Ctrl('[', false)));
+        assert_eq!(ctrl_key(0xBE, true), Some(Key::Ctrl('.', true)), "Ctrl+Shift+> (Office)");
+        assert_eq!(ctrl_key(0xBC, true), Some(Key::Ctrl(',', true)));
+        assert_eq!(ctrl_key(0x20, false), Some(Key::Ctrl(' ', false)), "Ctrl+Space");
         assert_eq!(ctrl_key(0x70, false), None);
         assert_eq!(idc(Cursor::Pointer), 32649, "a link: the hand");
         assert_eq!(idc(Cursor::Text), 32513, "text: the I-beam");

@@ -126,7 +126,8 @@ pub fn edit_key(k: Key) -> Option<phai_surface::EditKey> {
     })
 }
 
-/// The key an evdev code means with Ctrl held too: Ctrl with a letter, digit, `=` or `-` (by the
+/// The key an evdev code means with Ctrl held too: Ctrl with a letter, digit, `=`, `-`, `[`, `]`, `.`, `,` or
+/// a space (by the
 /// US layout, whatever the language: Ctrl+S is Ctrl+S in Thai too), F1 to F12; else [`key_of`].
 pub fn key_with_ctrl(code: u16, shift: bool, ctrl: bool, group: u32) -> Option<Key> {
     // F1-F10 are evdev 59-68, F11 and F12 87 and 88
@@ -137,7 +138,7 @@ pub fn key_with_ctrl(code: u16, shift: bool, ctrl: bool, group: u32) -> Option<K
         _ => {}
     }
     if ctrl {
-        if let Some(c) = phai_input::US.char(code, false).filter(|c| c.is_ascii_alphanumeric() || *c == '=' || *c == '-') {
+        if let Some(c) = phai_input::US.char(code, false).filter(|c| c.is_ascii_alphanumeric() || "=-[]., ".contains(*c)) {
             return Some(Key::Ctrl(c.to_ascii_lowercase(), shift));
         }
     }
@@ -509,6 +510,7 @@ fn open_bar_menu(prog: &mut dyn Program, name: &str, title: Rect) {
 /// How a key is written in a menu's row (`Ctrl+Shift+N`, `F5`), if it is one a row may have.
 pub fn key_words(k: Key) -> Option<String> {
     match k {
+        Key::Ctrl(' ', shift) => Some(format!("Ctrl+{}Space", if shift { "Shift+" } else { "" })),
         Key::Ctrl(c, shift) => Some(format!("Ctrl+{}{}", if shift { "Shift+" } else { "" }, c.to_ascii_uppercase())),
         Key::F(n) => Some(format!("F{n}")),
         _ => None,
