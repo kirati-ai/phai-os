@@ -22,3 +22,8 @@ phai-link = { path = "../phai-link" }
 phai-directory = { path = "../phai-directory" }
 phai-fuse = { path = "../phai-fuse" }
 phai-dhcp = { path = "../phai-dhcp" }
+
+[dev-dependencies]
+# the database role's service file and firewall line checked with their own readers (sql.rs)
+phai-init = { path = "../phai-init" }
+phai-fw = { path = "../phai-fw" }

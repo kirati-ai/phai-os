@@ -198,6 +198,22 @@ pub fn make_server(ca_cn: &str, ca_key: &[u8; 32], key: [u8; 32], names: &[Strin
 
 /// PEM for a DER certificate.
 pub fn pem(der: &[u8]) -> String {
+    armour("CERTIFICATE", der)
+}
+
+/// A P-256 private key as SEC1's ECPrivateKey (RFC 5915 3: version 1, the key, the curve
+/// prime256v1, the public point) in PEM, "EC PRIVATE KEY": what OpenSSL's `ec` writes and what
+/// servers built on rustls (phai-sql-server's `--tls-key`) read. None: not a key on the curve.
+pub fn pem_key(key: &[u8; 32]) -> Option<String> {
+    let public = p256::public_key(key)?;
+    let mut bits = vec![0u8];
+    bits.extend_from_slice(&public);
+    let der = seq(&[tlv(0x02, &[1]), tlv(0x04, key), tlv(0xa0, &oid("1.2.840.10045.3.1.7")), tlv(0xa1, &tlv(0x03, &bits))]);
+    Some(armour("EC PRIVATE KEY", &der))
+}
+
+/// PEM (RFC 7468): base64 in lines of 64 between the label's lines.
+fn armour(label: &str, der: &[u8]) -> String {
     const B: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut s = String::new();
     for c in der.chunks(3) {
@@ -206,12 +222,12 @@ pub fn pem(der: &[u8]) -> String {
             s.push(if i <= c.len() { B[(n >> (18 - 6 * i)) as usize & 63] as char } else { '=' });
         }
     }
-    let mut out = String::from("-----BEGIN CERTIFICATE-----\n");
+    let mut out = format!("-----BEGIN {label}-----\n");
     for line in s.as_bytes().chunks(64) {
         out.push_str(std::str::from_utf8(line).unwrap());
         out.push('\n');
     }
-    out.push_str("-----END CERTIFICATE-----\n");
+    out.push_str(&format!("-----END {label}-----\n"));
     out
 }
 
@@ -228,6 +244,19 @@ mod tests {
         assert_eq!(time(2_556_143_999), tlv(0x18, b"20501231235959Z")); // from 2050: GeneralizedTime
         assert_eq!(key_usage(&[0]), tlv(0x03, &[7, 0x80]));
         assert_eq!(key_usage(&[0, 5, 6]), tlv(0x03, &[1, 0x86]));
+    }
+
+    /// The key 01 02 .. 20 as OpenSSL 3.5's `openssl ec -outform PEM` wrote it.
+    #[test]
+    fn a_key_as_openssl_writes_it() {
+        let key: [u8; 32] = std::array::from_fn(|i| i as u8 + 1);
+        let openssl = "-----BEGIN EC PRIVATE KEY-----\n\
+            MHcCAQEEIAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8goAoGCCqGSM49\n\
+            AwEHoUQDQgAEUVw9brnjlrkE0/7Kf1T9zQzB6Ze/N13KUVrQpsO0A19FNr46UPMY\n\
+            +/mlR1kCoiFQK+8NV+CMU7LMClbxfZ+TVA==\n\
+            -----END EC PRIVATE KEY-----\n";
+        assert_eq!(pem_key(&key).unwrap(), openssl);
+        assert_eq!(pem_key(&[0; 32]), None);
     }
 
     #[test]

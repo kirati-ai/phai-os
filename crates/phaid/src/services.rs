@@ -49,6 +49,20 @@ pub fn command(req: &Request) -> Result<Value, Fault> {
     if *role == "sql" && on {
         // the database runs as its own user, never root: phai-init will not start it without one
         sql_user().map_err(|e| Fault::new(Code::Failed, e))?;
+        // `office`: may the office's machines reach it (TLS only; docs/sql.md ฐ2)? The service file,
+        // certificate and firewall follow; an already running server is started again to see them.
+        if let Some(office) = req.args.iter().find(|(k, _)| k == "office").and_then(|(_, v)| v.as_bool()) {
+            #[cfg(unix)]
+            {
+                let already = std::fs::symlink_metadata(Path::new(RUNLEVEL).join(svc)).is_ok();
+                let note = crate::sql::set_office(office).map_err(|e| Fault::new(Code::Failed, e))?;
+                if already {
+                    return Ok(Value::object([("service", Value::from(*role)), ("on", Value::from(true)), ("office", Value::from(office)), ("note", Value::from(note.as_str()))]));
+                }
+            }
+            #[cfg(not(unix))]
+            let _ = office;
+        }
     }
     switch(Path::new(SERVICES), Path::new(RUNLEVEL), svc, on).map_err(|e| Fault::new(Code::Failed, e))?;
     if *role == "web" && on {
@@ -109,6 +123,7 @@ fn sql_user() -> Result<(), String> {
 
 /// The database role's user and its folder of .phdb files (docs/sql.md).
 pub const SQL_USER: &str = "phai-sql";
+#[cfg_attr(not(unix), allow(dead_code))]
 pub const SQL_DIR: &str = "/var/lib/phai-sql";
 
 /// The interface the DHCP role serves made fixed when its address came from DHCP: the

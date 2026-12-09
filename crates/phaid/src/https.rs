@@ -67,6 +67,10 @@ fn wanted() -> (Vec<String>, Vec<IpAddr>) {
 
 /// The server's certificate and key, made again when needed.
 pub fn config() -> io::Result<ServerConfig> {
+    // one at a time: the admin pages and the database role (crate::sql) may both ask at boot, and
+    // the files are written by removing and making them again
+    static MAKING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = MAKING.lock().unwrap_or_else(|e| e.into_inner());
     let (ca_der, ca_key) = ca()?;
     let (cert, key) = (format!("{DIR}/server.der"), format!("{DIR}/server.key"));
     let (names, ips) = wanted();

@@ -17,3 +17,7 @@ pass.Text = At least 8 characters
 l_again.Text = Again
 new.Text = New user
 save.Text = Save
+# the office
+office.Text = Let the office's machines in (over TLS only)
+# where a user logs in from
+l_from.Text = From

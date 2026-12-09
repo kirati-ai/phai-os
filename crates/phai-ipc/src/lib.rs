@@ -41,7 +41,8 @@ pub fn command_args(cmd: &str) -> &'static [(&'static str, Arg)] {
         "office-password" => &[("login", Arg::Text), ("old", Arg::Text), ("new", Arg::Text)],
         "dir-change" => &[("change", Arg::Text), ("by", Arg::Text)],
         "dir-access" => &[("login", Arg::Text), ("share", Arg::Text), ("path", Arg::Text)],
-        "service-on" | "service-off" => &[("name", Arg::Text)],
+        "service-on" => &[("name", Arg::Text), ("office", Arg::Bool)],
+        "service-off" => &[("name", Arg::Text)],
         "net-set" => &[("card", Arg::Text), ("way", Arg::Text), ("address", Arg::Text), ("gateway", Arg::Text)],
         _ => &[],
     }

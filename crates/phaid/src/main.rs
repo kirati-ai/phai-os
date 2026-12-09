@@ -59,6 +59,7 @@ mod link;
 mod net;
 mod office_fs;
 mod services;
+mod sql;
 #[cfg(unix)]
 mod web;
 #[cfg(unix)]
@@ -358,6 +359,8 @@ fn main() -> std::process::ExitCode {
             Some(a) => link::start(a),
             None => link::start(&format!("[::]:{}", link::PORT)),
         }
+        // the database role's service file, certificate and firewall line as sql.conf says (docs/sql.md)
+        sql::start();
         // the shares of people still signed in, mounted again after phaid started again
         office_fs::restore();
         if let Err(e) = serve::main(path) {

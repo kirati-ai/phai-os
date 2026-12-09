@@ -10,27 +10,31 @@ use phai_surface::{Control, Form, Kind};
 pub static FORM: Form = Form {
     name: "Sql",
     title: "Phai SQL",
-    size: [720, 640],
+    size: [720, 648],
     controls: &[
         Control { kind: Kind::Label, id: "title", text: "ฐานข้อมูลของออฟฟิศ", bounds: [24, 16, 500, 36], anchor: 3, class: "heading", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Button, id: "toggle", text: "เปิดใช้", bounds: [556, 16, 140, 36], anchor: 3, class: "primary", image: "power", font_size: 0, bold: false, on_click: "toggle" },
         Control { kind: Kind::Label, id: "state", text: "กำลังอ่าน…", bounds: [24, 58, 672, 26], anchor: 3, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Label, id: "l_dbs", text: "ฐานข้อมูลในเครื่องนี้", bounds: [24, 96, 400, 26], anchor: 3, class: "", image: "", font_size: 0, bold: true, on_click: "" },
-        Control { kind: Kind::List, id: "dbs", text: "ยังไม่มีฐานข้อมูล โปรแกรมสร้างเองด้วย CREATE DATABASE", bounds: [24, 126, 672, 150], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Label, id: "l_users", text: "ผู้ใช้", bounds: [24, 288, 400, 26], anchor: 3, class: "", image: "", font_size: 0, bold: true, on_click: "" },
-        Control { kind: Kind::List, id: "users", text: "ยังไม่มีผู้ใช้ จึงยังไม่มีใครเข้าได้ ตั้งผู้ใช้แรกข้างล่าง", bounds: [24, 318, 672, 130], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Panel, id: "divider", text: "", bounds: [24, 460, 672, 1], anchor: 3, class: "line", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Label, id: "l_user", text: "ชื่อผู้ใช้", bounds: [24, 480, 110, 26], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Edit, id: "user", text: "เช่น erp", bounds: [140, 474, 200, 38], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Label, id: "l_role", text: "บทบาท", bounds: [356, 480, 80, 26], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Combo, id: "role", text: "", bounds: [440, 474, 256, 38], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Label, id: "l_pass", text: "รหัสผ่าน", bounds: [24, 526, 110, 26], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Edit, id: "pass", text: "อย่างน้อย 8 ตัว", bounds: [140, 520, 250, 38], anchor: 3, class: "password", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Label, id: "l_again", text: "อีกครั้ง", bounds: [406, 526, 80, 26], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Edit, id: "again", text: "", bounds: [490, 520, 206, 38], anchor: 3, class: "password", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Label, id: "said", text: "", bounds: [24, 594, 350, 26], anchor: 9, class: "", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Button, id: "new", text: "ผู้ใช้ใหม่", bounds: [388, 588, 150, 40], anchor: 9, class: "", image: "add", font_size: 0, bold: false, on_click: "new_user" },
-        Control { kind: Kind::Button, id: "save", text: "บันทึก", bounds: [546, 588, 150, 40], anchor: 9, class: "primary", image: "ok", font_size: 0, bold: false, on_click: "save" },
+        Control { kind: Kind::Check, id: "office", text: "ให้เครื่องในออฟฟิศเข้าได้ (ผ่าน TLS เท่านั้น)", bounds: [24, 88, 520, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "office" },
+        Control { kind: Kind::Label, id: "reach", text: "", bounds: [24, 118, 672, 26], anchor: 3, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "l_dbs", text: "ฐานข้อมูลในเครื่องนี้", bounds: [24, 152, 400, 26], anchor: 3, class: "", image: "", font_size: 0, bold: true, on_click: "" },
+        Control { kind: Kind::List, id: "dbs", text: "ยังไม่มีฐานข้อมูล โปรแกรมสร้างเองด้วย CREATE DATABASE", bounds: [24, 178, 672, 112], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "l_users", text: "ผู้ใช้", bounds: [24, 296, 400, 26], anchor: 3, class: "", image: "", font_size: 0, bold: true, on_click: "" },
+        Control { kind: Kind::List, id: "users", text: "ยังไม่มีผู้ใช้ จึงยังไม่มีใครเข้าได้ ตั้งผู้ใช้แรกข้างล่าง", bounds: [24, 322, 672, 112], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Panel, id: "divider", text: "", bounds: [24, 444, 672, 1], anchor: 3, class: "line", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "l_user", text: "ชื่อผู้ใช้", bounds: [24, 460, 110, 26], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Edit, id: "user", text: "เช่น erp", bounds: [140, 454, 200, 38], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "l_from", text: "เข้าจาก", bounds: [356, 460, 80, 26], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Combo, id: "from", text: "", bounds: [440, 454, 256, 38], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "l_role", text: "บทบาท", bounds: [24, 506, 110, 26], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Combo, id: "role", text: "", bounds: [140, 500, 556, 38], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "l_pass", text: "รหัสผ่าน", bounds: [24, 552, 110, 26], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Edit, id: "pass", text: "อย่างน้อย 8 ตัว", bounds: [140, 546, 250, 38], anchor: 3, class: "password", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "l_again", text: "อีกครั้ง", bounds: [406, 552, 80, 26], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Edit, id: "again", text: "", bounds: [490, 546, 206, 38], anchor: 3, class: "password", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "said", text: "", bounds: [24, 602, 350, 26], anchor: 9, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Button, id: "new", text: "ผู้ใช้ใหม่", bounds: [388, 596, 150, 40], anchor: 9, class: "", image: "add", font_size: 0, bold: false, on_click: "new_user" },
+        Control { kind: Kind::Button, id: "save", text: "บันทึก", bounds: [546, 596, 150, 40], anchor: 9, class: "primary", image: "ok", font_size: 0, bold: false, on_click: "save" },
     ],
 };
 
@@ -44,11 +48,13 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("form.Title", "Phai SQL"),
     ("l_again.Text", "Again"),
     ("l_dbs.Text", "Databases on this machine"),
+    ("l_from.Text", "From"),
     ("l_pass.Text", "Password"),
     ("l_role.Text", "Role"),
     ("l_user.Text", "User name"),
     ("l_users.Text", "Users"),
     ("new.Text", "New user"),
+    ("office.Text", "Let the office's machines in (over TLS only)"),
     ("pass.Text", "At least 8 characters"),
     ("save.Text", "Save"),
     ("state.Text", "Reading…"),
@@ -93,6 +99,9 @@ pub trait SqlEvents {
     fn toggle(&mut self, sender: &Control) {
         let _ = sender;
     }
+    fn office(&mut self, sender: &Control) {
+        let _ = sender;
+    }
     fn new_user(&mut self, sender: &Control) {
         let _ = sender;
     }
@@ -105,6 +114,7 @@ pub trait SqlEvents {
 pub fn clicked<E: SqlEvents + ?Sized>(events: &mut E, c: &Control) {
     match c.on_click {
         "toggle" => events.toggle(c),
+        "office" => events.office(c),
         "new_user" => events.new_user(c),
         "save" => events.save(c),
         _ => {}

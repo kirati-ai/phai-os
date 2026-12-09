@@ -1,13 +1,14 @@
 # Phai SQL (`phai-roles sql`): the management program of Phai Server's เซิร์ฟเวอร์ฐานข้อมูล role
 # (phai-sql-server; blueprint 7.1 decision 50, role 4; docs/sql.md). A form for Phai OS, designed in Phai
 # Studio; Studio writes sql_ui.rs. How the role is, the databases and the users, and a user added or given
-# a new password.
+# a new password; whether the office's machines may come in (over TLS only, ฐ2).
+# 648 high: it fits a 1280x800 screen between the top bar and the dock (a window is never taller than that).
 format = 1
 
 [form]
 name = "Sql"
 title = "Phai SQL"
-size = [720, 640]
+size = [720, 648]
 platform = "phai"
 
 [[control]]
@@ -34,94 +35,124 @@ text = "กำลังอ่าน…"
 class = "dim"
 bounds = [24, 58, 672, 26]
 
+# the office's machines may come in (phaid's service-on sql office=yes: 0.0.0.0:3306, TLS required); on only
+# while the role is
+[[control]]
+kind = "checkbox"
+id = "office"
+text = "ให้เครื่องในออฟฟิศเข้าได้ (ผ่าน TLS เท่านั้น)"
+bounds = [24, 88, 520, 28]
+on_click = "office"
+
+# how the office's machines connect, and the certificate they trust once
+[[control]]
+kind = "label"
+id = "reach"
+text = ""
+class = "dim"
+bounds = [24, 118, 672, 26]
+
 [[control]]
 kind = "label"
 id = "l_dbs"
 text = "ฐานข้อมูลในเครื่องนี้"
-bounds = [24, 96, 400, 26]
+bounds = [24, 152, 400, 26]
 bold = true
 
 [[control]]
 kind = "list"
 id = "dbs"
 text = "ยังไม่มีฐานข้อมูล โปรแกรมสร้างเองด้วย CREATE DATABASE"
-bounds = [24, 126, 672, 150]
+bounds = [24, 178, 672, 112]
 
 [[control]]
 kind = "label"
 id = "l_users"
 text = "ผู้ใช้"
-bounds = [24, 288, 400, 26]
+bounds = [24, 296, 400, 26]
 bold = true
 
 [[control]]
 kind = "list"
 id = "users"
 text = "ยังไม่มีผู้ใช้ จึงยังไม่มีใครเข้าได้ ตั้งผู้ใช้แรกข้างล่าง"
-bounds = [24, 318, 672, 130]
+bounds = [24, 322, 672, 112]
 
 [[control]]
 kind = "panel"
 id = "divider"
 text = ""
 class = "line"
-bounds = [24, 460, 672, 1]
+bounds = [24, 444, 672, 1]
 
 [[control]]
 kind = "label"
 id = "l_user"
 text = "ชื่อผู้ใช้"
-bounds = [24, 480, 110, 26]
+bounds = [24, 460, 110, 26]
 
 [[control]]
 kind = "edit"
 id = "user"
 text = "เช่น erp"
-bounds = [140, 474, 200, 38]
+bounds = [140, 454, 200, 38]
+
+# where the user may log in from: this machine only (phai-sql's 'localhost') or the office's machines too ('%')
+[[control]]
+kind = "label"
+id = "l_from"
+text = "เข้าจาก"
+bounds = [356, 460, 80, 26]
+
+[[control]]
+kind = "combo"
+id = "from"
+text = ""
+bounds = [440, 454, 256, 38]
 
 [[control]]
 kind = "label"
 id = "l_role"
 text = "บทบาท"
-bounds = [356, 480, 80, 26]
+bounds = [24, 506, 110, 26]
 
 [[control]]
 kind = "combo"
 id = "role"
 text = ""
-bounds = [440, 474, 256, 38]
+bounds = [140, 500, 556, 38]
 
 [[control]]
 kind = "label"
 id = "l_pass"
 text = "รหัสผ่าน"
-bounds = [24, 526, 110, 26]
+bounds = [24, 552, 110, 26]
 
 [[control]]
 kind = "edit"
 id = "pass"
 text = "อย่างน้อย 8 ตัว"
 class = "password"
-bounds = [140, 520, 250, 38]
+bounds = [140, 546, 250, 38]
 
 [[control]]
 kind = "label"
 id = "l_again"
 text = "อีกครั้ง"
-bounds = [406, 526, 80, 26]
+bounds = [406, 552, 80, 26]
 
 [[control]]
 kind = "edit"
 id = "again"
 text = ""
 class = "password"
-bounds = [490, 520, 206, 38]
+bounds = [490, 546, 206, 38]
 
 [[control]]
 kind = "label"
 id = "said"
 text = ""
-bounds = [24, 594, 350, 26]
+bounds = [24, 602, 350, 26]
 anchor = "left bottom"
 
 [[control]]
@@ -129,7 +160,7 @@ kind = "button"
 id = "new"
 text = "ผู้ใช้ใหม่"
 image = "add"
-bounds = [388, 588, 150, 40]
+bounds = [388, 596, 150, 40]
 anchor = "left bottom"
 on_click = "new_user"
 
@@ -139,6 +170,6 @@ id = "save"
 text = "บันทึก"
 class = "primary"
 image = "ok"
-bounds = [546, 588, 150, 40]
+bounds = [546, 596, 150, 40]
 anchor = "left bottom"
 on_click = "save"
