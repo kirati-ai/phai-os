@@ -8,7 +8,7 @@ use phai_json::Value;
 use std::path::Path;
 
 /// (what จัดการเซิร์ฟเวอร์ asks for, the service's file in /etc/phai/services)
-pub const ROLES: [(&str, &str); 4] = [("files", "phai-smb"), ("dhcp", "phai-dhcp-server"), ("dns", "phai-dns"), ("web", "phai-web")];
+pub const ROLES: [(&str, &str); 5] = [("files", "phai-smb"), ("dhcp", "phai-dhcp-server"), ("dns", "phai-dns"), ("web", "phai-web"), ("sql", "phai-sql")];
 
 /// The shared folders' service is turned on (phaid's mDNS announces `_smb._tcp` while it is).
 #[cfg_attr(not(unix), allow(dead_code))]
@@ -46,6 +46,10 @@ pub fn command(req: &Request) -> Result<Value, Fault> {
         // a DHCP server keeps its address: one from DHCP is made fixed first (the same address)
         fixed_note = fix_address().map_err(|e| Fault::new(Code::Failed, e))?;
     }
+    if *role == "sql" && on {
+        // the database runs as its own user, never root: phai-init will not start it without one
+        sql_user().map_err(|e| Fault::new(Code::Failed, e))?;
+    }
     switch(Path::new(SERVICES), Path::new(RUNLEVEL), svc, on).map_err(|e| Fault::new(Code::Failed, e))?;
     if *role == "web" && on {
         // port 80 free before phai-init starts phai-web (docs/web.md)
@@ -74,6 +78,38 @@ pub fn command(req: &Request) -> Result<Value, Fault> {
 
 /// SIGHUP to a daemon: read your settings again (phai-sys, shared with the roles' programs).
 pub use phai_sys::hup;
+
+/// The database role's user (`phai-sql`, a system user with no login and no shell, its home the
+/// data folder), made with BusyBox's addgroup/adduser the first time the role is turned on. The
+/// folders themselves are the service's `before` steps (/run is new at every boot).
+#[cfg(unix)]
+fn sql_user() -> Result<(), String> {
+    let has = |file: &str| std::fs::read_to_string(file).unwrap_or_default().lines().any(|l| l.split(':').next() == Some(SQL_USER));
+    let run = |args: &[&str]| -> Result<(), String> {
+        let o = std::process::Command::new(args[0]).args(&args[1..]).output().map_err(|e| format!("{}: {e}", args[0]))?;
+        if o.status.success() {
+            Ok(())
+        } else {
+            Err(format!("{}: {}", args.join(" "), String::from_utf8_lossy(&o.stderr).trim()))
+        }
+    };
+    if !has("/etc/group") {
+        run(&["addgroup", "-S", SQL_USER])?;
+    }
+    if !has("/etc/passwd") {
+        run(&["adduser", "-S", "-D", "-H", "-h", SQL_DIR, "-s", "/sbin/nologin", "-G", SQL_USER, SQL_USER])?;
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn sql_user() -> Result<(), String> {
+    Ok(())
+}
+
+/// The database role's user and its folder of .phdb files (docs/sql.md).
+pub const SQL_USER: &str = "phai-sql";
+pub const SQL_DIR: &str = "/var/lib/phai-sql";
 
 /// The interface the DHCP role serves made fixed when its address came from DHCP: the
 /// stanza in /etc/network/interfaces written `inet static` with the address and gateway it has

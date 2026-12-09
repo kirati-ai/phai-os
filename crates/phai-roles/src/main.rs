@@ -4,6 +4,7 @@
 //! - `phai-roles dhcp`: **Phai DHCP** (dhcp.phf), แจกที่อยู่ IP (`phai-dhcp serve`);
 //! - `phai-roles dns`: **Phai DNS** (dns.phf), ชื่อเครื่องในออฟฟิศ (`phai-dns serve`);
 //! - `phai-roles web`: **Phai Web** (web.phf), เว็บเซิร์ฟเวอร์ (`phai-web serve`, docs/web.md);
+//! - `phai-roles sql`: **Phai SQL** (sql.phf), เซิร์ฟเวอร์ฐานข้อมูล (`phai-sql-server`, docs/sql.md);
 //! - `phai-roles net`: **Phai Network** (net.phf), the server's network cards, each from DHCP or
 //!   fixed (phaid's `net-set`): the LAN card the DHCP role serves on gets its fixed address here.
 //!
@@ -21,6 +22,8 @@ mod dns;
 mod dns_ui;
 mod net;
 mod net_ui;
+mod sql;
+mod sql_ui;
 mod web;
 mod web_ui;
 
@@ -50,6 +53,13 @@ fn main() {
             let (seen, real) = (web::Seen::example(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() as i64 / 86400), false);
             show(&mut web::Web::new(seen, real), "Phai Web", "phai-web", after("--picture"), after("--scale"))
         }
+        "sql" => {
+            #[cfg(unix)]
+            let (seen, real) = (sql::Seen::read(&mut sql::Counts::new()), true);
+            #[cfg(not(unix))]
+            let (seen, real) = (sql::Seen::example(), false);
+            show(&mut sql::Sql::new(seen, real), "Phai SQL", "phai-sql", after("--picture"), after("--scale"))
+        }
         "net" => {
             #[cfg(unix)]
             let (seen, real) = (net::Seen::read(), true);
@@ -57,7 +67,7 @@ fn main() {
             let (seen, real) = (net::Seen::example(), false);
             show(&mut net::Net::new(seen, real), "Phai Network", "phai-network", after("--picture"), after("--scale"))
         }
-        _ => Err("usage: phai-roles dhcp|dns|web|net [--picture OUT.png [--scale 2]]".to_string()),
+        _ => Err("usage: phai-roles dhcp|dns|web|sql|net [--picture OUT.png [--scale 2]]".to_string()),
     };
     if let Err(e) = r {
         eprintln!("phai-roles: {e}");

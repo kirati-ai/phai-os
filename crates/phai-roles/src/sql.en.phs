@@ -1,0 +1,19 @@
+# Sql (Phai SQL) in en: key = words, a line each (Phai Studio, docs/phaiform.md "ตารางคำ").
+# An empty one shows the form's own words. \n is a new line.
+
+form.Title = Phai SQL
+title.Text = The office's databases
+toggle.Text = Turn on
+state.Text = Reading…
+l_dbs.Text = Databases on this machine
+dbs.Text = No database yet: programs make their own with CREATE DATABASE
+l_users.Text = Users
+users.Text = No user yet, so nobody can log in: set the first one below
+l_user.Text = User name
+user.Text = e.g. erp
+l_role.Text = Role
+l_pass.Text = Password
+pass.Text = At least 8 characters
+l_again.Text = Again
+new.Text = New user
+save.Text = Save

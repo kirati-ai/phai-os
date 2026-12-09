@@ -51,6 +51,13 @@ cargo build --offline --release --target "$arch-unknown-linux-musl" --manifest-p
 for p in phai phaid phai-install phai-display phai-files phai-notes phai-ntp phai-cron phai-dhcp phai-dns phai-roles phai-web phai-fw phai-ssh phai-smb phai-print phai-init phai-rc phai-initramfs phai-splash; do
 	cp "$root/target/$arch-unknown-linux-musl/release/$p" "$server/iso/overlay/usr/local/bin/$p"
 done
+# the database role (decision 50, role 4; docs/sql.md): phai-sql's own server, built from its repository
+# into phai-os's target folder (its repository is only read)
+sql=${PHAI_SQL:-$root/../phai-sql}
+[ -f "$sql/Cargo.toml" ] || die "no phai-sql at $sql (the database role needs it; PHAI_SQL=its folder)"
+echo ">>> phai-sql-server from $sql"
+CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld 	cargo build --offline --release --target "$arch-unknown-linux-musl" --manifest-path "$sql/Cargo.toml" --target-dir "$root/target/phai-sql" --bin phai-sql-server
+cp "$root/target/phai-sql/$arch-unknown-linux-musl/release/phai-sql-server" "$server/iso/overlay/usr/local/bin/phai-sql-server"
 printf '%s\n' "$version" > "$server/iso/VERSION"
 rm -f "$server/iso/test-key.pub"
 [ -n "$test_build" ] && cp "$KEY.pub" "$server/iso/test-key.pub"

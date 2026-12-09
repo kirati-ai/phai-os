@@ -54,8 +54,8 @@
 | 1 | แจกที่อยู่ IP | DHCP Server | `phai-dhcp serve` (RFC 2131/2132) | เสร็จและลองใน QEMU ระหว่าง Server กับ Desktop แล้ว (2026-12-09); โปรแกรมจัดการ **Phai DHCP** (`phai-roles dhcp`) เปิดจาก จัดการเซิร์ฟเวอร์ > เพิ่มบริการ; ติดตั้งจากแผ่นที่สร้างใหม่แล้วลองแล้ว (2026-12-09); ยังไม่ได้ลองกับเครื่อง Windows |
 | 1 | ชื่อเครื่องในออฟฟิศ | DNS Server | `phai-dns serve` (RFC 1035) | เหมือนแถวบน; โปรแกรมจัดการ **Phai DNS** (`phai-roles dns`) |
 | 2 | เว็บเซิร์ฟเวอร์ | IIS | `phai-web serve` (`phai-http`; docs/web.md) | ว1 เสร็จและลองใน QEMU แล้ว (2026-12-09): เว็บแบบโฟลเดอร์ แยกตามชื่อและตามทาง, `/phai/` ผ่านเว็บไปถึงหน้าจัดการเครื่อง, ชื่อเว็บเข้า Phai DNS เอง; โปรแกรมจัดการ **Phai Web** (`phai-roles web`); ว2 ส่งต่อให้โปรแกรมในเครื่อง (รวม WebSocket) เสร็จและลองใน QEMU แล้ว (2026-12-09); ว3 PHP, ว4 HTTPS ยังไม่ทำ; ติดตั้งจากแผ่นที่สร้างใหม่แล้วลองแล้ว (2026-12-09) |
-| 3 | Phai Browser ใน dock ของ Server | Edge | repo phai-browser | ยังไม่เริ่ม |
-| 4 | เซิร์ฟเวอร์ฐานข้อมูล | SQL Server | phai-sql เป็นบริการ | ยังไม่เริ่ม |
+| 3 | Phai Browser ใน dock ของ Server | Edge | repo phai-browser | รอ Phai Browser พร้อม (เจ้านาย 2026-12-09: "phai browser ยังไม่พร้อม ทำอย่างอื่นก่อน") |
+| 4 | เซิร์ฟเวอร์ฐานข้อมูล | SQL Server | `phai-sql-server` (MySQL protocol; docs/sql.md) | ฐ1 เสร็จและลองใน QEMU แล้ว (2026-12-09): ใช้ได้จากเครื่องนี้ที่ 127.0.0.1:3306 และ socket, ผู้ใช้ระบบ `phai-sql`; โปรแกรมจัดการ **Phai SQL** (`phai-roles sql`): เปิด/ปิด ฐานข้อมูล ผู้ใช้และรหัสผ่าน; PHP mysqli ต่อได้; ฐ2 เครื่องในออฟฟิศผ่าน TLS, ฐ3 สำรองทุกคืนและนำเข้า ยังไม่ทำ; ยังไม่ได้สร้างแผ่นใหม่ |
 | 5 | Phai ERP | - | บนเว็บของไผ่ + phai-sql (MySQL), PHP ของ Alpine ชั่วคราว | ยังไม่เริ่ม |
 | 6 | ศูนย์ Phai Desk | - | repo phai-desk | ยังไม่เริ่ม |
 | 7 | อีเมลของออฟฟิศ | Exchange | SMTP (RFC 5321), IMAP (RFC 9051), อ่านผ่านเว็บ | ยังไม่เริ่ม |

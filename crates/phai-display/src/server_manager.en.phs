@@ -45,6 +45,8 @@ open_dhcp.Text = Phai DHCP
 open_dns.Text = Phai DNS
 # Phai Web
 open_web.Text = Phai Web
+# Phai SQL
+open_sql.Text = Phai SQL
 # โปรแกรมจัดการของแต่ละบริการ
 tools.Text = Each service's own program
 # Phai Network
