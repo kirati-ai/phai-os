@@ -158,9 +158,9 @@ mod daemon {
     }
 
     /// Sleeps `secs` seconds of the machine's own time (CLOCK_MONOTONIC), which setting the clock
-    /// does not move. std's sleep is musl's clock_nanosleep on CLOCK_REALTIME: with the clock set
-    /// back an hour (summer time ending) it slept an hour longer and every-minute jobs stopped
-    /// (seen on the VM, 2026-12-09).
+    /// does not move. std's sleep (musl's relative clock_nanosleep on CLOCK_REALTIME) is not moved
+    /// by setting the clock either, as Linux promises and the VM showed (2026-12-09, a std build:
+    /// the clock set back 97 s, the next tick on time); this says it in the code, not in a promise.
     fn sleep_monotonic(secs: u64) {
         const CLOCK_MONOTONIC: i32 = 1;
         const EINTR: i32 = 4;
@@ -199,6 +199,9 @@ mod daemon {
         /// each job's last start (wall-clock minute) and how it ended (None: running)
         last: Mutex<HashMap<String, (i64, Option<String>)>>,
         running: Mutex<HashSet<String>>,
+        /// what the status lists (person, time, key, command), held while the status is written,
+        /// so the loop and a job that ends write it one at a time
+        table: Mutex<Vec<[String; 4]>>,
     }
 
     fn log(sh: &Shared, line: &str) {
@@ -289,9 +292,10 @@ mod daemon {
         for d in [RUN, RUNNING, STAMPS] {
             std::fs::DirBuilder::new().recursive(true).mode(0o700).create(d).map_err(|e| format!("{d}: {e}"))?;
         }
-        let sh = Arc::new(Shared { log: Mutex::new(()), last: Mutex::new(HashMap::new()), running: Mutex::new(HashSet::new()) });
+        let sh = Arc::new(Shared { log: Mutex::new(()), last: Mutex::new(HashMap::new()), running: Mutex::new(HashSet::new()), table: Mutex::new(Vec::new()) });
         log(&sh, &format!("phai-cron {} started", env!("CARGO_PKG_VERSION")));
         let mut entries = load(&sh);
+        set_table(&entries, &sh);
         let mut sig = signature();
         let mut planner = plan::Planner::default();
         // the minute it starts in is not run (it may have run before a restart), as cronie does
@@ -305,6 +309,8 @@ mod daemon {
         }
         let mut pending: Vec<(String, i64)> = Vec::new();
         catch_up(&entries, &sh, &mut pending);
+        // at once, so `phai-cron status` (and จัดการเซิร์ฟเวอร์) sees it running before its first minute
+        write_status(&sh);
         loop {
             // to the first second of the next minute
             let wait = 61 - unix_now().rem_euclid(60) as u64;
@@ -313,6 +319,7 @@ mod daemon {
             let s = signature();
             if s != sig {
                 entries = load(&sh);
+                set_table(&entries, &sh);
                 sig = s;
             }
             let whens: Vec<&tab::When> = entries.iter().map(|e| &e.job.when).collect();
@@ -337,7 +344,7 @@ mod daemon {
                     launch(e, &sh);
                 }
             }
-            write_status(&entries, &sh);
+            write_status(&sh);
         }
     }
 
@@ -366,16 +373,26 @@ mod daemon {
         }
     }
 
-    fn write_status(entries: &[Entry], sh: &Shared) {
-        let last = sh.last.lock().unwrap_or_else(|e| e.into_inner());
+    fn set_table(entries: &[Entry], sh: &Shared) {
+        let rows = entries.iter().map(|e| [e.person.clone(), e.job.spec.clone(), e.key.clone(), e.job.command.replace(['\t', '\n'], " ")]).collect();
+        *sh.table.lock().unwrap_or_else(|e| e.into_inner()) = rows;
+    }
+
+    /// /run/phai-cron.status, written whole and renamed into place: each minute, and when a job
+    /// ends (so it never says "running" for up to a minute after the end)
+    fn write_status(sh: &Shared) {
+        let table = sh.table.lock().unwrap_or_else(|e| e.into_inner());
         let mut s = String::from("# person\ttime\tlast start\tlast end\tcommand\n");
-        for e in entries {
-            let (start, end) = match last.get(&e.key) {
-                Some((t, Some(r))) => (cal::text(*t), r.clone()),
-                Some((t, None)) => (cal::text(*t), "running".into()),
-                None => ("-".into(), "-".into()),
-            };
-            s += &format!("{}\t{}\t{start}\t{end}\t{}\n", e.person, e.job.spec, e.job.command.replace(['\t', '\n'], " "));
+        {
+            let last = sh.last.lock().unwrap_or_else(|e| e.into_inner());
+            for [person, spec, key, command] in table.iter() {
+                let (start, end) = match last.get(key) {
+                    Some((t, Some(r))) => (cal::text(*t), r.clone()),
+                    Some((t, None)) => (cal::text(*t), "running".into()),
+                    None => ("-".into(), "-".into()),
+                };
+                s += &format!("{person}\t{spec}\t{start}\t{end}\t{command}\n");
+            }
         }
         let tmp = format!("{STATUS}.new");
         if std::fs::write(&tmp, s).is_ok() {
@@ -407,6 +424,7 @@ mod daemon {
         std::thread::spawn(move || {
             run_job(&e, &sh);
             sh.running.lock().unwrap_or_else(|x| x.into_inner()).remove(&e.key);
+            write_status(&sh);
         });
     }
 

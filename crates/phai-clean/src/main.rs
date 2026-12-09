@@ -32,8 +32,8 @@ const WINDOWS_ONLY: [&str; 1] = ["phai-app/src/win.rs"];
 
 /// Libraries a program may link: the system's own (libc on Linux; Windows's DLLs, in code that
 /// is compiled only for Windows: phai-app's window and printing (winspool, Windows's print
-/// spooler), phai-tls's random numbers).
-const SYSTEM_LIBS: [&str; 8] = ["c", "kernel32", "user32", "gdi32", "comdlg32", "winspool", "bcrypt", "advapi32"];
+/// spooler), phai-tls's random numbers, phai-box's AppContainer (userenv, shell32); never on a CD).
+const SYSTEM_LIBS: [&str; 10] = ["c", "kernel32", "user32", "gdi32", "comdlg32", "winspool", "bcrypt", "advapi32", "userenv", "shell32"];
 
 /// The budget of Phai's programs on a machine (rule 5, blueprint 5.2).
 const BUDGET: u64 = 50 * 1024 * 1024;
