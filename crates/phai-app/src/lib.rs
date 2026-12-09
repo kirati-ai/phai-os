@@ -694,6 +694,13 @@ pub fn moved(prog: &mut dyn Program, area: Rect, x: i32, y: i32) -> bool {
 /// The wheel at (x, y), `dy` pixels down (48 a notch): a list or document under the pointer
 /// scrolls (Ctrl: a document zooms, round the pointer); else the program hears of it.
 pub fn wheel(prog: &mut dyn Program, area: Rect, x: i32, y: i32, dx: f32, dy: f32, ctrl: bool) -> bool {
+    wheel_with(prog, &mut Measuring, area, x, y, dx, dy, ctrl)
+}
+
+/// The same, measuring words with `s` (the window's painter, its fonts): a text area under the
+/// pointer scrolls as its lines are drawn, never stopping short of its last line.
+#[allow(clippy::too_many_arguments)]
+pub fn wheel_with(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, x: i32, y: i32, dx: f32, dy: f32, ctrl: bool) -> bool {
     // an open dialog: its list under the pointer scrolls; nothing behind it does (it is modal)
     if prog.live().dialog.is_some() {
         let notches = ((dy / 48.0).round() as i32).clamp(-20, 20);
@@ -727,6 +734,12 @@ pub fn wheel(prog: &mut dyn Program, area: Rect, x: i32, y: i32, dx: f32, dy: f3
             return true;
         }
         if form.scroll(area, prog.live_mut(), x, y, notches) {
+            return true;
+        }
+        // a text area under the pointer (a mail being read): three lines a notch, the caret staying;
+        // the program is told, as it reads where the words are when it paints
+        if form.scroll_text(s, area, prog.live_mut(), x, y, notches) {
+            prog.pointer(Pointer::Wheel(x, y, dx, dy));
             return true;
         }
     }
@@ -1566,7 +1579,8 @@ mod run_unix {
                         // axis 0 is up and down, 1 across (wl_pointer.axis), in surface pixels
                         let v = e.fixed(2) as f32;
                         let (dx, dy) = if e.uint(1) == 1 { (v, 0.0) } else { (0.0, v) };
-                        dirty |= wheel(prog, units(w, h, fit), ptr.0, ptr.1, dx, dy, ctrl);
+                        let mut s = Surface { c: &mut canvas, look: &mut look };
+                        dirty |= wheel_with(prog, &mut s, units(w, h, fit), ptr.0, ptr.1, dx, dy, ctrl);
                     }
                     ("wl_keyboard", "keymap") => {
                         for fd in &e.fds {
@@ -2452,6 +2466,25 @@ mod tests {
         wheel(&mut s, area, 200, 278, 0.0, -48.0, true);
         assert!(!s.live.zoom.contains_key("find"), "a box its program does not zoom");
         assert_eq!(s.live.zoom["body"], 90);
+        // without Ctrl over a long text area: it scrolls, three lines a notch, the caret staying, and
+        // the program is told; at its end the wheel goes no further
+        let long = (0..80).map(|i| format!("line {i}")).collect::<Vec<_>>().join("\n");
+        s.live.edits.insert("body".into(), phai_surface::Edit { caret: 0, ..phai_surface::Edit::new(long) });
+        let told = s.wheels;
+        assert!(wheel(&mut s, area, 200, 100, 0.0, 96.0, false));
+        assert_eq!((s.live.edits["body"].top, s.live.edits["body"].caret), (6, 0));
+        assert!(s.live.edits["body"].scrolled);
+        assert_eq!(s.wheels, told + 1);
+        for _ in 0..3 {
+            wheel(&mut s, area, 200, 100, 0.0, 48.0 * 20.0, false);
+        }
+        let end = s.live.edits["body"].top;
+        assert!(end > 6 && end < 80, "{end}");
+        wheel(&mut s, area, 200, 100, 0.0, 48.0 * 20.0, false);
+        assert_eq!(s.live.edits["body"].top, end, "no further than the last page");
+        wheel(&mut s, area, 200, 100, 0.0, -48.0 * 20.0, false);
+        wheel(&mut s, area, 200, 100, 0.0, -48.0 * 20.0, false);
+        assert_eq!(s.live.edits["body"].top, 0);
     }
 
     /// Over a grove the light on the glass follows the pointer, eased, and the window is drawn

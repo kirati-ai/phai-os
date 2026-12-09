@@ -1479,7 +1479,7 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
                 }
                 Ev::Wheel(x, y, down) => {
                     let ctrl = unsafe { GetKeyState(0x11) } < 0;
-                    dirty |= wheel(prog, area, (x as f32 / sc) as i32, (y as f32 / sc) as i32, 0.0, down / sc, ctrl);
+                    dirty |= with_painter(&mut canvas, &mut look, sc, |s| crate::wheel_with(prog, s, area, (x as f32 / sc) as i32, (y as f32 / sc) as i32, 0.0, down / sc, ctrl));
                 }
                 Ev::Place(p) => set_key_place(p),
                 Ev::Alt(a) => {
