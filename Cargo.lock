@@ -1003,6 +1003,7 @@ name = "phai-wifi"
 version = "0.1.0"
 dependencies = [
  "phai-dbus",
+ "phai-sys",
 ]
 
 [[package]]

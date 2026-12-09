@@ -9,8 +9,9 @@
 //!   phai-wifi leave         leave the network
 //!   phai-wifi forget NAME   forget a network's password
 //!   phai-wifi on | off      the device on or off
-//!   phai-wifi watch         the phai-wifi service: phai-dhcp on every Wi-Fi interface, one
-//!                           plugged in later too; iwd started again when it lost one (lib's Watch)
+//!   phai-wifi watch         the phai-wifi service: phai-dhcp on every Wi-Fi interface and every
+//!                           cabled card /etc/network/interfaces does not name, one plugged in
+//!                           later too; iwd started again when it lost one (lib's Watch, cabled)
 
 use std::process::ExitCode;
 
@@ -33,7 +34,7 @@ fn run(_: &[String]) -> Result<(), String> {
 /// `phai-wifi watch`: runs until stopped (supervise-daemon), one look every 2 s.
 #[cfg(unix)]
 fn watch() -> Result<(), String> {
-    use phai_wifi::{wireless_ifaces, Act, Watch, Wifi};
+    use phai_wifi::{cabled, wireless_ifaces, Act, Watch, Wifi};
     let started = std::time::Instant::now();
     let mut w = Watch::default();
     let mut bus: Option<Wifi> = None;
@@ -42,6 +43,8 @@ fn watch() -> Result<(), String> {
     };
     loop {
         let sys = wireless_ifaces();
+        let file = phai_sys::ifaces::read(&std::fs::read_to_string("/etc/network/interfaces").unwrap_or_default());
+        let wired = cabled(&phai_sys::ifaces::cards(), &file, |n| std::path::Path::new(&format!("/sys/class/net/{n}/master")).exists());
         if bus.is_none() {
             bus = Wifi::open().ok();
         }
@@ -53,7 +56,7 @@ fn watch() -> Result<(), String> {
                 None
             }
         };
-        for a in w.look(&sys, iwd.as_deref(), running, started.elapsed().as_secs()) {
+        for a in w.look(&sys, &wired, iwd.as_deref(), running, started.elapsed().as_secs()) {
             match a {
                 Act::Dhcp(i) => {
                     println!("phai-wifi: phai-dhcp on {i}");

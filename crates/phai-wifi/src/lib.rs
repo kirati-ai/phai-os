@@ -211,10 +211,25 @@ pub fn wireless_ifaces() -> Vec<String> {
     v
 }
 
-/// What `phai-wifi watch` does about the Wi-Fi interfaces it sees.
+/// The cabled cards Phai's DHCP client keeps an address on, a card plugged in after boot too (the
+/// owner, 2026-12-09: "แก้ LAN ของ Desktop"; a Desktop's second card got no address until
+/// `phai-dhcp start eth1` was typed): real cards (they have a device: not a bridge, VLAN, tunnel or
+/// veth), not Wi-Fi (those are [`wireless_ifaces`]'), not a member of a bridge or bond
+/// (`enslaved`: its master has the address), and not named in /etc/network/interfaces (`file`): a
+/// card written there is the file's (ifupdown starts phai-dhcp on a `dhcp` one itself, and a
+/// `static` or `manual` one must not get a lease on top). Sorted by name.
+pub fn cabled(cards: &[phai_sys::ifaces::Card], file: &[phai_sys::ifaces::Stanza], enslaved: impl Fn(&str) -> bool) -> Vec<String> {
+    let mut v: Vec<String> = cards.iter().filter(|c| c.device && !c.wireless && !file.iter().any(|s| s.card == c.name) && !enslaved(&c.name)).map(|c| c.name.clone()).collect();
+    v.sort();
+    v.dedup();
+    v
+}
+
+/// What `phai-wifi watch` does about the interfaces it sees.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Act {
-    /// Phai's DHCP client on an interface that has none running (one plugged in after boot).
+    /// Phai's DHCP client on an interface that has none running (one plugged in after boot; a
+    /// Wi-Fi one or a cabled one).
     Dhcp(String),
     /// iwd again: it lost an interface the kernel has.
     RestartIwd,
@@ -228,7 +243,13 @@ pub struct Watch {
     /// When iwd was last restarted (seconds) and how many times for the same missing interfaces.
     restarted: Option<u64>,
     tries: u32,
+    /// When phai-dhcp was last started on each interface (seconds).
+    began: Vec<(String, u64)>,
 }
+
+/// The least time between two starts of phai-dhcp on the same interface: one whose client dies
+/// at once (a card that fails, a driver that goes) is not started every two seconds for ever.
+pub const DHCP_GAP_S: u64 = 30;
 
 /// Looks in a row an interface may be missing from iwd before iwd is restarted (6 s: iwd sets a
 /// new radio up in well under a second when it does).
@@ -239,15 +260,29 @@ pub const RESTART_GAP_S: u64 = 30;
 pub const RESTART_TRIES: u32 = 3;
 
 impl Watch {
-    /// One look. `sys`: the kernel's Wi-Fi interfaces (`wireless_ifaces`); `iwd`: iwd's devices'
+    /// One look. `sys`: the kernel's Wi-Fi interfaces (`wireless_ifaces`); `wired`: the cabled
+    /// cards with no word in /etc/network/interfaces ([`cabled`]); `iwd`: iwd's devices'
     /// interfaces, None when iwd is not on the bus (died: it has none then); `dhcp_running`
     /// whether phai-dhcp runs on an interface; `now` in seconds.
     ///
     /// iwd (3.12) can lose a radio that comes while it runs: the kernel tells of the radio before
     /// its interface, iwd finds "No default interface for wiphy N" and sets up only P2P (seen 3
     /// times in 6 in QEMU with mac80211_hwsim, iwd -d, 2026-12-06). Started again, it takes it.
-    pub fn look(&mut self, sys: &[String], iwd: Option<&[String]>, dhcp_running: impl Fn(&str) -> bool, now: u64) -> Vec<Act> {
-        let mut acts: Vec<Act> = sys.iter().filter(|i| !dhcp_running(i)).map(|i| Act::Dhcp(i.clone())).collect();
+    pub fn look(&mut self, sys: &[String], wired: &[String], iwd: Option<&[String]>, dhcp_running: impl Fn(&str) -> bool, now: u64) -> Vec<Act> {
+        // interfaces gone are forgotten (the list stays as long as the machine's cards)
+        self.began.retain(|(i, _)| sys.contains(i) || wired.contains(i));
+        let mut acts: Vec<Act> = Vec::new();
+        for i in sys.iter().chain(wired) {
+            if dhcp_running(i) || acts.contains(&Act::Dhcp(i.clone())) {
+                continue;
+            }
+            if self.began.iter().any(|(b, t)| b == i && now.saturating_sub(*t) < DHCP_GAP_S) {
+                continue;
+            }
+            self.began.retain(|(b, _)| b != i);
+            self.began.push((i.clone(), now));
+            acts.push(Act::Dhcp(i.clone()));
+        }
         // iwd gone from the bus (stopped or died) has no interfaces: with Wi-Fi there, it is
         // started again the same way, after the same wait (at boot iwd comes in well under 6 s)
         let iwd = iwd.unwrap_or(&[]);

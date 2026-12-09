@@ -95,39 +95,82 @@ fn the_watcher() {
     let sys = s(&["wlan0", "wlan1"]);
     let mut w = Watch::default();
     // a new interface with no phai-dhcp: started; iwd has both: nothing more
-    assert_eq!(w.look(&sys, Some(&sys), |i| i == "wlan0", 0), vec![Act::Dhcp("wlan1".into())]);
+    assert_eq!(w.look(&sys, &[], Some(&sys), |i| i == "wlan0", 0), vec![Act::Dhcp("wlan1".into())]);
     // iwd lost wlan0: two looks wait, the third restarts it
     let only1 = s(&["wlan1"]);
-    assert_eq!(w.look(&sys, Some(&only1), |_| true, 2), vec![]);
-    assert_eq!(w.look(&sys, Some(&only1), |_| true, 4), vec![]);
-    assert_eq!(w.look(&sys, Some(&only1), |_| true, 6), vec![Act::RestartIwd]);
+    assert_eq!(w.look(&sys, &[], Some(&only1), |_| true, 2), vec![]);
+    assert_eq!(w.look(&sys, &[], Some(&only1), |_| true, 4), vec![]);
+    assert_eq!(w.look(&sys, &[], Some(&only1), |_| true, 6), vec![Act::RestartIwd]);
     // still lost: not again before 30 s have passed
     for t in [8, 10, 12, 14, 34] {
-        assert_eq!(w.look(&sys, Some(&only1), |_| true, t), vec![], "{t}");
+        assert_eq!(w.look(&sys, &[], Some(&only1), |_| true, t), vec![], "{t}");
     }
-    assert_eq!(w.look(&sys, Some(&only1), |_| true, 40), vec![Act::RestartIwd]);
+    assert_eq!(w.look(&sys, &[], Some(&only1), |_| true, 40), vec![Act::RestartIwd]);
     // the third restart is the last for interfaces iwd will not take
     for t in [80, 82, 84, 86] {
-        w.look(&sys, Some(&only1), |_| true, t);
+        w.look(&sys, &[], Some(&only1), |_| true, t);
     }
     let mut more = 0;
     for t in (88..400).step_by(2) {
-        more += w.look(&sys, Some(&only1), |_| true, t).len();
+        more += w.look(&sys, &[], Some(&only1), |_| true, t).len();
     }
     assert_eq!(more, 0, "three restarts at most");
     // iwd has them all again: the tries start over
-    assert_eq!(w.look(&sys, Some(&sys), |_| true, 402), vec![]);
+    assert_eq!(w.look(&sys, &[], Some(&sys), |_| true, 402), vec![]);
     for t in [404, 406] {
-        w.look(&sys, Some(&only1), |_| true, t);
+        w.look(&sys, &[], Some(&only1), |_| true, t);
     }
-    assert_eq!(w.look(&sys, Some(&only1), |_| true, 408), vec![Act::RestartIwd]);
+    assert_eq!(w.look(&sys, &[], Some(&only1), |_| true, 408), vec![Act::RestartIwd]);
     // iwd not on the bus (died) with Wi-Fi there: started again after the same wait
     let mut d = Watch::default();
-    assert_eq!(d.look(&sys, None, |_| true, 0), vec![]);
-    assert_eq!(d.look(&sys, None, |_| true, 2), vec![]);
-    assert_eq!(d.look(&sys, None, |_| true, 4), vec![Act::RestartIwd]);
+    assert_eq!(d.look(&sys, &[], None, |_| true, 0), vec![]);
+    assert_eq!(d.look(&sys, &[], None, |_| true, 2), vec![]);
+    assert_eq!(d.look(&sys, &[], None, |_| true, 4), vec![Act::RestartIwd]);
     // no Wi-Fi at all: nothing, iwd there or not
-    assert_eq!(Watch::default().look(&[], Some(&[]), |_| false, 0), vec![]);
+    assert_eq!(Watch::default().look(&[], &[], Some(&[]), |_| false, 0), vec![]);
     let mut n = Watch::default();
-    assert!((0..20).all(|t| n.look(&[], None, |_| false, t * 2).is_empty()));
+    assert!((0..20).all(|t| n.look(&[], &[], None, |_| false, t * 2).is_empty()));
+}
+
+/// The cabled cards the watcher keeps an address on: real ones, not Wi-Fi, not in a bridge, not
+/// written in /etc/network/interfaces (the Desktop's eth0 is: ifupdown has it).
+#[test]
+fn the_cabled_cards() {
+    use phai_sys::ifaces::{read, Card};
+    let card = |name: &str, wireless: bool, device: bool| Card { name: name.into(), mac: String::new(), up: false, link: None, wireless, device };
+    let cards = [card("eth0", false, true), card("eth1", false, true), card("wlan0", true, true), card("br0", false, false), card("eth2", false, true), card("veth9", false, false), card("enx001122", false, true), card("eth3", false, true)];
+    let file = read("auto lo\niface lo inet loopback\n\nauto eth0\niface eth0 inet dhcp\n\tdhcp-program phai\n\tuse phai-dhcp\n\niface eth3 inet manual\n");
+    // eth2 is in br0
+    assert_eq!(crate::cabled(&cards, &file, |n| n == "eth2"), ["enx001122", "eth1"]);
+    // with no file (unreadable): eth0 too; the watcher then finds ifupdown's phai-dhcp running on it
+    assert_eq!(crate::cabled(&cards, &[], |_| false), ["enx001122", "eth0", "eth1", "eth2", "eth3"]);
+    assert!(crate::cabled(&[], &file, |_| false).is_empty());
+}
+
+/// A cabled card plugged in after boot gets phai-dhcp beside the Wi-Fi ones; one whose client dies
+/// at once is started again only after 30 s; a card taken out is forgotten.
+#[test]
+fn the_watcher_with_cables() {
+    use crate::{Act, Watch};
+    let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+    let mut w = Watch::default();
+    let wifi = s(&["wlan0"]);
+    assert_eq!(w.look(&wifi, &[], Some(&wifi), |_| true, 0), vec![]);
+    let wired = s(&["eth1"]);
+    assert_eq!(w.look(&wifi, &wired, Some(&wifi), |i| i == "wlan0", 2), vec![Act::Dhcp("eth1".into())]);
+    // its client did not stay: not again until 30 s after the start
+    for t in [4, 6, 20, 31] {
+        assert_eq!(w.look(&wifi, &wired, Some(&wifi), |i| i == "wlan0", t), vec![], "{t}");
+    }
+    assert_eq!(w.look(&wifi, &wired, Some(&wifi), |i| i == "wlan0", 32), vec![Act::Dhcp("eth1".into())]);
+    // taken out, then in again: started at once
+    assert_eq!(w.look(&wifi, &[], Some(&wifi), |_| true, 34), vec![]);
+    assert_eq!(w.look(&wifi, &wired, Some(&wifi), |i| i == "wlan0", 36), vec![Act::Dhcp("eth1".into())]);
+    // no Wi-Fi at all (a desktop PC): cables alone, iwd never restarted for them
+    let mut w = Watch::default();
+    let two = s(&["eth0", "eth1"]);
+    assert_eq!(w.look(&[], &two, None, |_| false, 0), vec![Act::Dhcp("eth0".into()), Act::Dhcp("eth1".into())]);
+    for t in (2..120).step_by(2) {
+        assert!(w.look(&[], &two, None, |_| true, t).is_empty(), "{t}");
+    }
 }
