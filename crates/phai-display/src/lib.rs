@@ -37,6 +37,8 @@ pub mod setup_person_ui;
 pub mod setup_progress;
 pub mod setup_progress_ui;
 pub mod shell;
+pub mod showcase;
+pub mod showcase_ui;
 pub mod snap;
 pub mod snap_target;
 pub mod snap_target_ui;

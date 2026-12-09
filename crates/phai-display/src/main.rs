@@ -22,7 +22,7 @@ mod desk {
     use phai_display::canvas::{Canvas, Rect};
     use phai_display::snap;
     use phai_display::switcher;
-    use phai_display::shell::{self, Ctl, Look, Part, Scene, Set, Settings, Setup, Sudo, SudoCtl, WinView, BOTTOM, menubar_h, SETTINGS_H, SETTINGS_W, SETUP_H, SETUP_W, SHOWCASE_H, SHOWCASE_W, SUDO_H, SUDO_W, title_h};
+    use phai_display::shell::{self, Ctl, Look, Part, Scene, Set, Settings, Setup, Sudo, SudoCtl, WinView, BOTTOM, menubar_h, SETUP_H, SETUP_W, SHOWCASE_H, SHOWCASE_W, SUDO_H, SUDO_W, title_h};
     use phai_input::evdev::{self, Device, Kind, ABS_X, ABS_Y, EV_ABS, EV_KEY, EV_REL, EV_SYN, REL_WHEEL, REL_X, REL_Y};
     use phai_input::{Keyboard, Press};
     use phai_wayland::server::{Ask, Client, Screen as WlScreen};
@@ -210,7 +210,7 @@ mod desk {
     const ABOUT: u64 = 0;
     const ABOUT_WIN: u32 = 1;
     const SETUP_WIN: u32 = 2;
-    const SETTINGS_WIN: u32 = 3;
+    // 3 was the settings window ตั้งค่า (drawn in shell.rs's code): แผงควบคุม (control_panel.phf) took its place
     /// The owner's password before something runs as root.
     const SUDO_WIN: u32 = 4;
     /// จัดการเซิร์ฟเวอร์ (Phai Server).
@@ -3400,7 +3400,6 @@ mod desk {
             if w.client == ABOUT {
                 let (cw, ch) = match w.toplevel {
                     SETUP_WIN => (SETUP_W, SETUP_H),
-                    SETTINGS_WIN => (SETTINGS_W, SETTINGS_H),
                     SUDO_WIN => (SUDO_W, SUDO_H),
                     SERVER_WIN => (shell::SERVER_W, shell::SERVER_H),
                     CONTROL_WIN => (shell::CONTROL_W, shell::CONTROL_H),
@@ -4042,7 +4041,6 @@ mod desk {
             if w.client == ABOUT {
                 return match w.toplevel {
                     SETUP_WIN => self.setup.say("ติดตั้งไผ่", "Install Phai"),
-                    SETTINGS_WIN => "ตั้งค่า",
                     CONTROL_WIN => "แผงควบคุม",
                     SUDO_WIN => "ยืนยันเจ้าของเครื่อง",
                     SERVER_WIN => "จัดการเซิร์ฟเวอร์",
@@ -4286,7 +4284,7 @@ mod desk {
             if w.client == ABOUT {
                 let cmd = match w.toplevel {
                     SETUP_WIN => "setup",
-                    SETTINGS_WIN | CONTROL_WIN => "settings",
+                    CONTROL_WIN => "settings",
                     SUDO_WIN => "admin-terminal",
                     SERVER_WIN => "server-manager",
                     _ => "about",
@@ -5114,13 +5112,6 @@ mod desk {
                                 self.cp_click(r, x, y);
                             }
                         }
-                        Part::Content if (key.0, key.1) == (ABOUT, SETTINGS_WIN) => {
-                            if let Some((r, _)) = self.content(&self.wins[i]) {
-                                if let Some(&(_, k)) = shell::settings_controls(r).iter().find(|(b, _)| b.contains(x, y)) {
-                                    self.settings_click(k);
-                                }
-                            }
-                        }
                         Part::Content if (key.0, key.1) == (ABOUT, SERVER_WIN) => {
                             if let Some((r, _)) = self.content(&self.wins[i]) {
                                 // the form's (designed in Phai Studio), then what a page lists
@@ -5559,7 +5550,7 @@ mod desk {
                 }) };
                 let clear = w.client != ABOUT && clients.get(&w.client).and_then(|c| c.pictures.get(&w.surface)).is_some_and(|p| p.see_through);
                 let extras = layers[i].iter().filter_map(|&(s, x, y, _, _, popup)| clients.get(&w.client).and_then(|c| c.pictures.get(&s)).map(|p| (&p.px[..], p.w, p.h, x, y, popup, p.units()))).collect();
-                views.push(WinView { title: &titles[i], rect, pic, active: *focus == Some((w.client, w.toplevel)), lines: if w.client == ABOUT { &about[..] } else { &[] }, setup: if (w.client, w.toplevel) == (ABOUT, SETUP_WIN) { Some(&*setup) } else { None }, framed: framed[i], showcase: (w.client, w.toplevel) == (ABOUT, ABOUT_WIN), settings: if (w.client, w.toplevel) == (ABOUT, SETTINGS_WIN) { Some(&*settings) } else { None }, control: if (w.client, w.toplevel) == (ABOUT, CONTROL_WIN) { Some(&*cp) } else { None }, sudo: if (w.client, w.toplevel) == (ABOUT, SUDO_WIN) { Some(&*sudo) } else { None }, server: if (w.client, w.toplevel) == (ABOUT, SERVER_WIN) { Some(&*server) } else { None }, extras, clear });
+                views.push(WinView { title: &titles[i], rect, pic, active: *focus == Some((w.client, w.toplevel)), lines: if w.client == ABOUT { &about[..] } else { &[] }, setup: if (w.client, w.toplevel) == (ABOUT, SETUP_WIN) { Some(&*setup) } else { None }, framed: framed[i], showcase: (w.client, w.toplevel) == (ABOUT, ABOUT_WIN), control: if (w.client, w.toplevel) == (ABOUT, CONTROL_WIN) { Some(&*cp) } else { None }, sudo: if (w.client, w.toplevel) == (ABOUT, SUDO_WIN) { Some(&*sudo) } else { None }, server: if (w.client, w.toplevel) == (ABOUT, SERVER_WIN) { Some(&*server) } else { None }, extras, clear });
             }
             let tasks: Vec<shell::Task> = listed.iter().map(|&i| shell::Task { title: titles[i].as_str(), active: *focus == Some((wins[i].client, wins[i].toplevel)), owner: owners[i].clone(), minimized: wins[i].minimized }).collect();
             // the menu bar names the program in front, in Thai when Phai knows it (ไฟล์, not "File System - Thunar")

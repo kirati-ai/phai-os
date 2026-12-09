@@ -1,0 +1,45 @@
+# Showcase (ไผ่มีอะไรให้) in en: key = words, a line each (Phai Studio, docs/phaiform.md "ตารางคำ").
+# An empty one shows the form's own words. \n is a new line.
+
+# ไผ่มีอะไรให้
+form.Title = What Phai gives
+# ไผ่มีอะไรให้
+title.Text = What Phai gives
+# ฟรี ภาษาไทย ข้อมูลอยู่ในเครื่องของคุณ
+line.Text = Free, in Thai, your data stays on your computer
+# Phai Desktop
+desktop_title.Text = Phai Desktop
+# คอมพิวเตอร์สำหรับบ้าน โรงเรียน ออฟฟิศ
+desktop_line.Text = A computer for home, school and office
+# เว็บ เมล ไฟล์ ออฟฟิศ หนัง เพลง พร้อมใช้
+desktop0.Text = Web, mail, files, office, films and music, ready
+# รันโปรแกรม Windows ได้ ไม่ต้องมี Windows
+desktop1.Text = Runs Windows programs without Windows
+# พิมพ์ไทยเกษมณีหรือปัตตะโชติ กด ~ สลับภาษา
+desktop2.Text = Thai Kedmanee or Pattachote; ~ switches language
+# ตัวอักษรไทยถูกต้อง สระวรรณยุกต์ถูกที่
+desktop3.Text = Thai letters right, vowels and tones in place
+# ติดตั้งจากแผ่นในราว 4 นาที ไม่ต้องต่อเน็ต
+desktop4.Text = Installs from the disc in about 4 minutes, offline
+# จอของไผ่เอง วาดด้วย CPU ไม่ต้องมีการ์ดจอ
+desktop5.Text = Phai's own screen, drawn by the CPU, no graphics card
+# กำลังมา: กอไผ่ ชุดสำนักงานของไผ่
+desktop6.Text = Coming: กอไผ่, Phai's office suite
+# Phai Server
+server_title.Text = Phai Server
+# เครื่องแม่ข่ายประจำออฟฟิศ
+server_line.Text = The office's own server
+# ติดตั้งจากแผ่นเดียว ไม่ต้องต่ออินเทอร์เน็ต
+server0.Text = Installs from one disc, no internet needed
+# เบา: ใช้หน่วยความจำราว 100 MB
+server1.Text = Light: about 100 MB of memory
+# ดูแลจากหน้าเว็บภาษาไทยหรือมือถือ
+server2.Text = Looked after from a web page in Thai, or a phone
+# เข้าด้วย QR และ PIN ไม่ต้องจำรหัสยาว
+server3.Text = In with a QR code and a PIN, no long password
+# สำรองข้อมูลทุกคืน เก็บ 7 วัน กู้คืนได้
+server4.Text = Backed up every night, kept 7 days, restorable
+# อัปเดตที่มีลายเซ็น ปลอดภัย ย้อนกลับได้
+server5.Text = Signed updates: safe, and can be undone
+# หาเครื่องในออฟฟิศเจอเอง ใช้ได้ทั้ง PC และบอร์ด ARM
+server6.Text = Finds the office's machines itself, PCs and ARM boards

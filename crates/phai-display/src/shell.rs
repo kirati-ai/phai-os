@@ -432,9 +432,8 @@ pub struct WinView<'a> {
     pub setup: Option<&'a Setup>,
     /// Phai draws its frame (title, lights); false: the program draws its own.
     pub framed: bool,
-    /// The showcase (ไผ่มีอะไรให้) or the settings, built-in windows.
+    /// The showcase (ไผ่มีอะไรให้), a built-in window (showcase.phf).
     pub showcase: bool,
-    pub settings: Option<&'a Settings>,
     /// แผงควบคุม: the Studio form's Live (control_panel.phf).
     pub control: Option<&'a phai_surface::Live>,
     /// The owner's password asked before something runs as root, a built-in window.
@@ -1676,9 +1675,9 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
                 let springs = SWELL.with(|m| phai_surface::Springs { all: m.borrow().iter().map(|(k, v)| (k.clone(), phai_surface::Spring { pos: *v, vel: 0.0, target: *v })).collect() });
                 crate::setup::draw(&mut Surface { c, look }, win.rect, win.setup.unwrap_or(&Setup::default()), Some(&springs));
             }
-            None if win.showcase => draw_showcase(c, look, win.rect),
+            // ไผ่มีอะไรให้: its form (showcase.phf)
+            None if win.showcase => crate::showcase::draw(&mut Surface { c, look }, win.rect),
             None if win.control.is_some() => draw_control(c, look, win.rect, win.control.unwrap_or(&phai_surface::Live::default())),
-            None if win.settings.is_some() => draw_settings(c, look, win.rect, win.settings.unwrap_or(&Settings::default())),
             // sudo.phf's form, its buttons lit as the pointer lights them
             None if win.sudo.is_some() => {
                 let springs = SWELL.with(|m| phai_surface::Springs { all: m.borrow().iter().map(|(k, v)| (k.clone(), phai_surface::Spring { pos: *v, vel: 0.0, target: *v })).collect() });
@@ -2631,46 +2630,6 @@ pub fn icon_step(px: i32, up: bool) -> i32 {
 pub const SHOWCASE_W: i32 = 760;
 pub const SHOWCASE_H: i32 = 440;
 
-const DESKTOP_GIVES: [(&str, &str); 7] = [
-    ("web", "เว็บ เมล ไฟล์ ออฟฟิศ หนัง เพลง พร้อมใช้"),
-    ("window", "รันโปรแกรม Windows ได้ ไม่ต้องมี Windows"),
-    ("edit", "พิมพ์ไทยเกษมณีหรือปัตตะโชติ กด ~ สลับภาษา"),
-    ("ok", "ตัวอักษรไทยถูกต้อง สระวรรณยุกต์ถูกที่"),
-    ("install", "ติดตั้งจากแผ่นในราว 4 นาที ไม่ต้องต่อเน็ต"),
-    ("memory", "จอของไผ่เอง วาดด้วย CPU ไม่ต้องมีการ์ดจอ"),
-    ("office", "กำลังมา: กอไผ่ ชุดสำนักงานของไผ่"),
-];
-
-const SERVER_GIVES: [(&str, &str); 7] = [
-    ("disk", "ติดตั้งจากแผ่นเดียว ไม่ต้องต่ออินเทอร์เน็ต"),
-    ("memory", "เบา: ใช้หน่วยความจำราว 100 MB"),
-    ("user", "ดูแลจากหน้าเว็บภาษาไทยหรือมือถือ"),
-    ("key", "เข้าด้วย QR และ PIN ไม่ต้องจำรหัสยาว"),
-    ("backup", "สำรองข้อมูลทุกคืน เก็บ 7 วัน กู้คืนได้"),
-    ("update", "อัปเดตที่มีลายเซ็น ปลอดภัย ย้อนกลับได้"),
-    ("network", "หาเครื่องในออฟฟิศเจอเอง ใช้ได้ทั้ง PC และบอร์ด ARM"),
-];
-
-fn draw_showcase(c: &mut Canvas, look: &mut Look, r: Rect) {
-    icon(c, look, "mark", r.x + 24, r.y + 18, EMERALD);
-    text(c, look, "ไผ่มีอะไรให้", 22.0, r.x + 64, r.y + 42, TEXT, true);
-    text(c, look, "ฟรี ภาษาไทย ข้อมูลอยู่ในเครื่องของคุณ", 13.0, r.x + 64, r.y + 64, DIM, false);
-    let col = (r.w - 60) / 2;
-    for (k, (title, sub, items)) in [("Phai Desktop", "คอมพิวเตอร์สำหรับบ้าน โรงเรียน ออฟฟิศ", &DESKTOP_GIVES), ("Phai Server", "เครื่องแม่ข่ายประจำออฟฟิศ", &SERVER_GIVES)].iter().enumerate() {
-        let x = r.x + 20 + k as i32 * (col + 20);
-        let card = Rect::new(x, r.y + 86, col, r.h - 106);
-        c.round(card, 12.0, |_, _, d| if d > -1.2 { rgba(150, 255, 200, 50) } else { rgba(52, 211, 153, 16) });
-        text(c, look, title, 17.0, x + 18, card.y + 30, TEXT, true);
-        text(c, look, sub, 12.0, x + 18, card.y + 50, DIM, false);
-        for (n, (ic, line)) in items.iter().enumerate() {
-            let y = card.y + 70 + n as i32 * 38;
-            icon(c, look, &format!("{ic}-16"), x + 18, y + 4, EMERALD);
-            let t = fit(look, line, 13.0, false, (col - 60) as f32);
-            text(c, look, &t, 13.0, x + 44, y + 17, TEXT, false);
-        }
-    }
-}
-
 /// The settings a person can change, each with its default (the owner, 2026-12-02: "ถ้าใน การ
 /// config ไม่มีแบบ gui ก็จัดให้เขาเลย พร้อม default").
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2795,24 +2754,6 @@ pub enum Set {
 /// ones; a size the screen lacks is refused with a word.
 pub const SCREEN_SIZES: [(u16, u16); 3] = [(1280, 800), (1600, 900), (1920, 1080)];
 
-pub const SETTINGS_W: i32 = 560;
-pub const SETTINGS_H: i32 = 496;
-
-pub fn settings_controls(r: Rect) -> Vec<(Rect, Set)> {
-    vec![
-        (Rect::new(r.x + 220, r.y + 92, 130, 32), Set::Layout(0)),
-        (Rect::new(r.x + 356, r.y + 92, 150, 32), Set::Layout(1)),
-        (Rect::new(r.x + 220, r.y + 192, 286, 32), Set::WineWayland),
-        (Rect::new(r.x + 220, r.y + 288, 130, 32), Set::Windows(false)),
-        (Rect::new(r.x + 356, r.y + 288, 150, 32), Set::Windows(true)),
-        (Rect::new(r.x + 220, r.y + 336, 92, 32), Set::Screen(SCREEN_SIZES[0].0, SCREEN_SIZES[0].1)),
-        (Rect::new(r.x + 317, r.y + 336, 92, 32), Set::Screen(SCREEN_SIZES[1].0, SCREEN_SIZES[1].1)),
-        (Rect::new(r.x + 414, r.y + 336, 92, 32), Set::Screen(SCREEN_SIZES[2].0, SCREEN_SIZES[2].1)),
-        (Rect::new(r.right() - 200, r.bottom() - 54, 180, 34), Set::Defaults),
-        (Rect::new(r.x + 28, r.bottom() - 54, 200, 34), Set::Users),
-    ]
-}
-
 /// แผงควบคุม's size: its form's (control_panel.phf).
 pub const CONTROL_W: i32 = 1000;
 pub const CONTROL_H: i32 = 640;
@@ -2823,37 +2764,6 @@ fn draw_control(c: &mut Canvas, look: &mut Look, r: Rect, l: &phai_surface::Live
     phai_surface::draw(&mut Surface { c, look }, &crate::control_panel_ui::FORM, to_surface(r), l, Some(&springs));
     // an open combo's list, over the other controls
     phai_surface::draw_over(&mut Surface { c, look }, &crate::control_panel_ui::FORM, to_surface(r), l, Some(&springs));
-}
-
-fn draw_settings(c: &mut Canvas, look: &mut Look, r: Rect, s: &Settings) {
-    icon(c, look, "settings", r.x + 22, r.y + 20, EMERALD);
-    text(c, look, "ตั้งค่า", 20.0, r.x + 56, r.y + 40, TEXT, true);
-    text(c, look, "ทุกอย่างตั้งไว้ให้ใช้ได้เลย เปลี่ยนได้ที่นี่", 13.0, r.x + 56, r.y + 62, DIM, false);
-    let rows: [(&str, i32); 6] = [("แป้นพิมพ์ภาษาไทย", 112), ("สลับภาษา", 160), ("โปรแกรม Windows", 212), ("เวลา", 260), ("หน้าต่างเปิดปิด", 308), ("ขนาดจอ", 356)];
-    for (label, y) in rows {
-        text(c, look, label, 14.0, r.x + 28, r.y + y + 1, TEXT, true);
-    }
-    text(c, look, "กดปุ่ม ~ (ซ้ายของเลข 1) หรือคลิก ไทย/EN บนแถบเมนู", 13.0, r.x + 220, r.y + 161, DIM, false);
-    text(c, look, "เวลาประเทศไทย (UTC+7) ปีพุทธศักราช", 13.0, r.x + 220, r.y + 261, DIM, false);
-    for m in s.machine.iter().take(2).enumerate() {
-        text(c, look, m.1, 12.0, r.x + 28, r.y + 396 + m.0 as i32 * 20, (110, 165, 138), false);
-    }
-    for (b, k) in settings_controls(r) {
-        let (label, on) = match k {
-            Set::Layout(0) => ("เกษมณี", s.thai_layout == 0),
-            Set::Layout(_) => ("ปัตตะโชติ", s.thai_layout == 1),
-            Set::WineWayland => (if s.wine_wayland { "ใช้จอของไผ่ · เปิดอยู่" } else { "ใช้จอของไผ่ · ปิดอยู่" }, s.wine_wayland),
-            Set::Defaults => ("คืนค่าเริ่มต้น", false),
-            Set::Users => ("ผู้ใช้ของเครื่อง", false),
-            Set::Windows(false) => ("ค่อยๆ จาง", !s.genie),
-            Set::Windows(true) => ("ไหลเข้า dock", s.genie),
-            Set::Screen(w, h) => (["1280×800", "1600×900", "1920×1080"][SCREEN_SIZES.iter().position(|z| *z == (w, h)).unwrap_or(0)], s.now == (w, h)),
-        };
-        // a choice, as a form's buttons of class `choice`: the one chosen is emerald water
-        drop_at(c, look, b, on, true);
-        let lw = look.width(label, 13.5, false) as i32;
-        text(c, look, label, 13.5, b.x + (b.w - lw) / 2, b.y + (b.h as f32 / 2.0 + 13.5 * 0.42).round() as i32, if on { TEXT } else { DIM }, false);
-    }
 }
 
 /// The arrow pointer at (x, y), its tip there.
