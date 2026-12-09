@@ -6,7 +6,7 @@ format = 1
 [form]
 name = "Web"
 title = "Phai Web"
-size = [720, 640]
+size = [720, 686]
 platform = "phai"
 
 [[control]]
@@ -123,23 +123,36 @@ id = "name"
 text = "เช่น intranet"
 bounds = [500, 452, 196, 38]
 
+# what the site answers with: its folder's files, or a program it passes every request on to (ว2)
+[[control]]
+kind = "label"
+id = "l_serve"
+text = "เนื้อหา"
+bounds = [24, 506, 110, 26]
+
+[[control]]
+kind = "combo"
+id = "serve"
+text = ""
+bounds = [140, 500, 260, 38]
+
 [[control]]
 kind = "label"
 id = "l_folder"
 text = "โฟลเดอร์"
-bounds = [24, 506, 110, 26]
+bounds = [24, 552, 110, 26]
 
 [[control]]
 kind = "edit"
 id = "folder"
 text = "ว่างไว้: /srv/web/ชื่อของเว็บ"
-bounds = [140, 500, 556, 38]
+bounds = [140, 546, 556, 38]
 
 [[control]]
 kind = "label"
 id = "said"
 text = ""
-bounds = [24, 594, 350, 26]
+bounds = [24, 640, 350, 26]
 anchor = "left bottom"
 
 [[control]]
@@ -147,7 +160,7 @@ kind = "button"
 id = "new"
 text = "เว็บใหม่"
 image = "add"
-bounds = [388, 588, 150, 40]
+bounds = [388, 634, 150, 40]
 anchor = "left bottom"
 on_click = "new_site"
 
@@ -157,6 +170,6 @@ id = "save"
 text = "บันทึก"
 class = "primary"
 image = "ok"
-bounds = [546, 588, 150, 40]
+bounds = [546, 634, 150, 40]
 anchor = "left bottom"
 on_click = "save"

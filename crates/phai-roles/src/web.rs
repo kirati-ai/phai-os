@@ -24,7 +24,7 @@
 use crate::web_ui::{clicked, WebEvents, FORM};
 use phai_app::Program;
 use phai_surface::{Control, Form, List, Live, Row};
-use phai_web::{folder_ok, label_ok, name_ok, office_domain, remove_site, set_site, Day, Kind, Settings, Site, Stats, SETTINGS, SITES_HOME, STATS, STATUS};
+use phai_web::{folder_ok, label_ok, name_ok, office_domain, pass_ok, remove_site, set_site, Day, Kind, Settings, Site, Stats, SETTINGS, SITES_HOME, STATS, STATUS};
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -33,6 +33,11 @@ const ON: &str = "/etc/runlevels/default/phai-web";
 const LOOK_EVERY: Duration = Duration::from_secs(2);
 /// The kinds, in the combo's order.
 const KINDS: [&str; 3] = ["ชื่อของมันเอง", "ทางใต้ชื่อเครื่องนี้", "หน้าแรกของเครื่องนี้"];
+/// What a site answers with, in the combo's order (ว2: passing requests on to a program).
+const SERVES: [&str; 2] = ["ไฟล์ในโฟลเดอร์", "ส่งต่อให้โปรแกรม"];
+/// How often the programs sites pass requests on to are knocked on (a connection opened and
+/// closed: a program's log may show it, so not every two seconds).
+const KNOCK_EVERY: Duration = Duration::from_secs(10);
 const BROWSER: &str = "/usr/local/bin/phai-browser";
 
 /// What the window knows of the machine, from its files (or given, in tests and pictures).
@@ -47,6 +52,22 @@ pub struct Seen {
     pub on: bool,
     pub host: String,
     pub domain: String,
+    /// Whether each site that passes requests on has its program answering (a connection taken).
+    pub answers: BTreeMap<String, bool>,
+}
+
+/// Each site that passes requests on and is on: does its program take a connection (in a fifth
+/// of a second, so the window never waits long).
+#[cfg(unix)]
+pub fn knock(s: &Settings) -> BTreeMap<String, bool> {
+    s.sites
+        .iter()
+        .filter(|site| site.on)
+        .filter_map(|site| {
+            let a: std::net::SocketAddr = site.pass.as_ref()?.parse().ok()?;
+            Some((site.id.clone(), std::net::TcpStream::connect_timeout(&a, Duration::from_millis(200)).is_ok()))
+        })
+        .collect()
 }
 
 impl Seen {
@@ -61,6 +82,7 @@ impl Seen {
             on: std::fs::symlink_metadata(ON).is_ok(),
             host: read("/etc/hostname").trim().to_string(),
             domain: office_domain(&read("/etc/phai/dns.conf"), &read("/etc/phai/dhcp.conf")),
+            answers: Settings::parse(&read(SETTINGS)).map(|s| knock(&s)).unwrap_or_default(),
         }
     }
 
@@ -75,13 +97,14 @@ impl Seen {
         stats.record(day, "intranet", "/old.html", 404, 900, 1);
         stats.record(day, "wiki", "/", 200, 7_000, 3);
         Seen {
-            settings: "# the office's sites\n[site intranet]\nname = intranet\nfolder = /srv/web/intranet\n\n[site wiki]\npath = /wiki\nfolder = /srv/web/wiki\n\n[site photos]\nname = photos\nfolder = /srv/web/photos\non = no\n".into(),
-            status: Some(phai_sys::parse_status("state = serving\nsites = 3\non = 2\ndomain = home.arpa\n")),
+            settings: "# the office's sites\n[site intranet]\nname = intranet\nfolder = /srv/web/intranet\n\n[site wiki]\npath = /wiki\nfolder = /srv/web/wiki\n\n[site desk]\nname = desk\npass = 127.0.0.1:7070\n\n[site photos]\nname = photos\nfolder = /srv/web/photos\non = no\n".into(),
+            status: Some(phai_sys::parse_status("state = serving\nsites = 4\non = 3\ndomain = home.arpa\n")),
             stats,
             last: [("intranet".to_string(), "2026-12-09 14:02:11 192.168.50.101 GET /news/ 200 27000 9ms".to_string())].into(),
             on: true,
             host: "office-srv".into(),
             domain: "home.arpa".into(),
+            answers: [("desk".to_string(), true)].into(),
         }
     }
 }
@@ -113,7 +136,14 @@ pub fn size(b: u64) -> String {
 }
 
 /// The sites as rows: by the order in the file, each with where it opens, its folder and today.
+#[cfg(test)]
 pub fn rows(s: &Settings, stats: &Stats, server: &str, domain: &str) -> Vec<Row> {
+    rows_with(s, stats, server, domain, &BTreeMap::new())
+}
+
+/// [`rows`] with whether each passing site's program answers (`answers`; a site not in it: not
+/// known yet, nothing said).
+pub fn rows_with(s: &Settings, stats: &Stats, server: &str, domain: &str, answers: &BTreeMap<String, bool>) -> Vec<Row> {
     s.sites
         .iter()
         .map(|site| {
@@ -132,7 +162,13 @@ pub fn rows(s: &Settings, stats: &Stats, server: &str, domain: &str) -> Vec<Row>
                 Kind::Path(_) => "folder",
                 Kind::Home => "home",
             };
-            Row::new(site.id.as_str(), words).more(format!("{} · {} · {today}", url(site, server, domain), site.folder)).icon(if site.on { icon } else { "cancel" })
+            let what = match &site.pass {
+                Some(p) if answers.get(&site.id) == Some(&false) => format!("ส่งต่อให้ {p} (โปรแกรมไม่ตอบ)"),
+                Some(p) => format!("ส่งต่อให้ {p}"),
+                None => site.folder.clone(),
+            };
+            let icon = if site.pass.is_some() && site.on { "share" } else { icon };
+            Row::new(site.id.as_str(), words).more(format!("{} · {what} · {today}", url(site, server, domain))).icon(if site.on { icon } else { "cancel" })
         })
         .collect()
 }
@@ -174,7 +210,27 @@ pub fn state_words(on: bool, status: Option<&BTreeMap<String, String>>) -> Strin
 /// The site typed in the boxes: `kind` (KINDS' index), the name or path, the folder (empty:
 /// /srv/web/ID). `editing`: the site being changed (its id and on stay), else a new one with an
 /// id of its own. Err: why not, in Thai.
+#[cfg(test)]
 pub fn typed(s: &Settings, kind: usize, name: &str, folder: &str, editing: Option<&str>) -> Result<Site, String> {
+    typed_with(s, kind, 0, name, folder, editing)
+}
+
+/// [`typed`] with what the site answers with: `serve` 0 its folder's files, 1 a program it
+/// passes requests on to (ว2), whose address and port are in the folder box then.
+pub fn typed_with(s: &Settings, kind: usize, serve: usize, name: &str, folder: &str, editing: Option<&str>) -> Result<Site, String> {
+    if serve == 1 {
+        let to = folder.trim();
+        if to.is_empty() {
+            return Err("ใส่ที่อยู่และพอร์ตของโปรแกรม เช่น 127.0.0.1:3000".into());
+        }
+        let Some(pass) = pass_ok(to) else {
+            return Err(format!("ส่งต่อให้ {to} ไม่ได้: เขียนเป็นที่อยู่กับพอร์ต เช่น 127.0.0.1:3000 (ไม่ใช่ชื่อ และไม่ใช่พอร์ต 80 ของเครื่องนี้)"));
+        };
+        let mut site = typed_with(s, kind, 0, name, "", editing)?;
+        site.folder = String::new();
+        site.pass = Some(pass);
+        return Ok(site);
+    }
     let name = name.trim().to_ascii_lowercase();
     let (kind, want) = match kind {
         0 => {
@@ -222,7 +278,7 @@ pub fn typed(s: &Settings, kind: usize, name: &str, folder: &str, editing: Optio
     if !folder_ok(&folder) {
         return Err(format!("โฟลเดอร์ {folder} เป็นเว็บไม่ได้: ต้องขึ้นต้นด้วย / และไม่ใช่โฟลเดอร์ของระบบ เช่น /srv/web/{id}"));
     }
-    Ok(Site { id, kind, folder, on })
+    Ok(Site { id, kind, folder, pass: None, on })
 }
 
 /// The settings with `site` in them, checked by the role's own parser (a name or path another
@@ -304,6 +360,9 @@ pub struct Web {
     /// The site the boxes show (None: a new one).
     editing: Option<String>,
     shown_kind: Option<usize>,
+    shown_serve: Option<usize>,
+    /// When the programs of passing sites were last knocked on.
+    knocked: Instant,
 }
 
 impl Web {
@@ -312,9 +371,10 @@ impl Web {
         // its look: the form's sheet (the project's theme and its controls' own) over Phai OS's own (Phai Studio)
         live.css = crate::web_ui::sheet();
         live.set_items("kind", KINDS.iter().map(|k| k.to_string()).collect());
+        live.set_items("serve", SERVES.iter().map(|k| k.to_string()).collect());
         let settings = parsed(&seen.settings);
         let on_link = seen.on;
-        let mut w = Web { live, seen, settings, real, looked: Instant::now(), stamps: stamps(), on_link, job: None, confirm: false, confirm_remove: None, editing: None, shown_kind: None };
+        let mut w = Web { live, seen, settings, real, looked: Instant::now(), stamps: stamps(), on_link, job: None, confirm: false, confirm_remove: None, editing: None, shown_kind: None, shown_serve: None, knocked: Instant::now() };
         // the first site chosen, so its numbers show at once
         if w.settings.as_ref().is_ok_and(|s| !s.sites.is_empty()) {
             w.editing = w.settings.as_ref().ok().map(|s| s.sites[0].id.clone());
@@ -337,7 +397,7 @@ impl Web {
         self.live.set_text("toggle", if self.confirm { "ยืนยันปิด" } else if self.seen.on { "ปิดใช้" } else { "เปิดใช้" });
         let empty = Settings::default();
         let s = self.settings.as_ref().unwrap_or(&empty);
-        let mut list = List::new(rows(s, &self.seen.stats, &self.seen.host, &self.seen.domain));
+        let mut list = List::new(rows_with(s, &self.seen.stats, &self.seen.host, &self.seen.domain, &self.seen.answers));
         list.chosen = self.editing.as_ref().and_then(|id| list.rows.iter().position(|r| &r.id == id));
         self.live.lists.insert("sites".into(), list);
         let site = self.chosen_site();
@@ -350,15 +410,22 @@ impl Web {
         let last = site.as_ref().and_then(|site| self.last(&site.id)).map(|l| format!("ล่าสุด: {l}")).unwrap_or_default();
         self.live.set_text("last", last);
         if boxes {
-            let (k, name, folder) = match &site {
+            let (k, name) = match &site {
                 Some(site) => match &site.kind {
-                    Kind::Names(n) => (0, n.join(" "), site.folder.clone()),
-                    Kind::Path(p) => (1, p.trim_start_matches('/').to_string(), site.folder.clone()),
-                    Kind::Home => (2, String::new(), site.folder.clone()),
+                    Kind::Names(n) => (0, n.join(" ")),
+                    Kind::Path(p) => (1, p.trim_start_matches('/').to_string()),
+                    Kind::Home => (2, String::new()),
                 },
-                None => (0, String::new(), String::new()),
+                None => (0, String::new()),
+            };
+            // the folder box holds the program's address for a site that passes requests on
+            let (serve, folder) = match &site {
+                Some(Site { pass: Some(p), .. }) => (1, p.clone()),
+                Some(site) => (0, site.folder.clone()),
+                None => (0, String::new()),
             };
             self.live.choose("kind", Some(k));
+            self.live.choose("serve", Some(serve));
             self.live.edits.insert("name".into(), phai_surface::edit::Edit::new(name));
             self.live.edits.insert("folder".into(), phai_surface::edit::Edit::new(folder));
         }
@@ -379,6 +446,9 @@ impl Web {
         let k = self.live.chosen_index("kind").unwrap_or(0);
         self.shown_kind = Some(k);
         self.live.set_text("l_name", if k == 1 { "ทาง" } else { "ชื่อ" });
+        let serve = self.live.chosen_index("serve").unwrap_or(0);
+        self.shown_serve = Some(serve);
+        self.live.set_text("l_folder", if serve == 1 { "ส่งต่อให้" } else { "โฟลเดอร์" });
     }
 
     /// The buttons that mean something for the site chosen (or none).
@@ -494,14 +564,16 @@ impl WebEvents for Web {
         let Some(site) = self.chosen_site() else { return };
         if self.confirm_remove.as_deref() != Some(site.id.as_str()) {
             self.confirm_remove = Some(site.id.clone());
-            self.say(format!("กด ยืนยันลบ เพื่อลบเว็บ {} (โฟลเดอร์ {} ยังอยู่)", site.id, site.folder));
+            let kept = if site.pass.is_some() { "โปรแกรมของมันไม่ถูกแตะ".to_string() } else { format!("โฟลเดอร์ {} ยังอยู่", site.folder) };
+            self.say(format!("กด ยืนยันลบ เพื่อลบเว็บ {} ({kept})", site.id));
             self.buttons();
             return;
         }
         self.confirm_remove = None;
         self.editing = None;
         let text = remove_site(&self.seen.settings, &site.id);
-        self.write(&text, &format!("ลบเว็บ {} แล้ว ไฟล์ใน {} ยังอยู่", site.id, site.folder));
+        let done = if site.pass.is_some() { format!("ลบเว็บ {} แล้ว", site.id) } else { format!("ลบเว็บ {} แล้ว ไฟล์ใน {} ยังอยู่", site.id, site.folder) };
+        self.write(&text, &done);
     }
 
     fn new_site(&mut self, _sender: &Control) {
@@ -522,7 +594,8 @@ impl WebEvents for Web {
         };
         let editing = self.live.chosen("sites").map(|r| r.id.clone());
         let kind = self.live.chosen_index("kind").unwrap_or(0);
-        let site = match typed(&s, kind, &self.text("name"), &self.text("folder"), editing.as_deref()) {
+        let serve = self.live.chosen_index("serve").unwrap_or(0);
+        let site = match typed_with(&s, kind, serve, &self.text("name"), &self.text("folder"), editing.as_deref()) {
             Ok(site) => site,
             Err(why) => return self.say(why),
         };
@@ -530,13 +603,24 @@ impl WebEvents for Web {
             Ok(t) => t,
             Err(why) => return self.say(why),
         };
-        if self.real {
+        if self.real && site.pass.is_none() {
             if let Err(why) = make_folder(&site) {
                 return self.say(why);
             }
         }
         let u = url(&site, &self.seen.host, &self.seen.domain);
-        let done = if editing.is_some() { format!("บันทึก {} แล้ว", site.id) } else { format!("เพิ่ม {} แล้ว เปิดที่ {u}", site.id) };
+        #[cfg_attr(not(unix), allow(unused_mut))]
+        let mut done = if editing.is_some() { format!("บันทึก {} แล้ว", site.id) } else { format!("เพิ่ม {} แล้ว เปิดที่ {u}", site.id) };
+        // a program not answering yet is said now, not found later by the office
+        #[cfg(unix)]
+        if self.real {
+            if let Some(p) = &site.pass {
+                let one = Settings { sites: vec![site.clone()] };
+                if knock(&one).get(&site.id) == Some(&false) {
+                    done += &format!(" (ยังไม่มีโปรแกรมตอบที่ {p})");
+                }
+            }
+        }
         self.editing = Some(site.id.clone());
         self.write(&text, &done);
     }
@@ -600,10 +684,26 @@ impl Program for Web {
 
     fn tick(&mut self) -> bool {
         let mut again = false;
-        if self.live.chosen_index("kind") != self.shown_kind {
+        if self.live.chosen_index("kind") != self.shown_kind || self.live.chosen_index("serve") != self.shown_serve {
+            let to_pass = self.live.chosen_index("serve") == Some(1) && self.shown_serve == Some(0);
             self.kind_shown();
             self.buttons();
+            if to_pass {
+                self.say("ใส่ที่อยู่และพอร์ต เช่น 127.0.0.1:3000");
+            }
             again = true;
+        }
+        #[cfg(unix)]
+        if self.real && self.knocked.elapsed() >= KNOCK_EVERY {
+            self.knocked = Instant::now();
+            if let Ok(s) = &self.settings {
+                let a = knock(s);
+                if a != self.seen.answers {
+                    self.seen.answers = a;
+                    self.show(false);
+                    again = true;
+                }
+            }
         }
         if let Some(rx) = &self.job {
             if let Ok(words) = rx.try_recv() {
@@ -649,17 +749,58 @@ mod tests {
     fn the_sites_and_the_numbers_of_the_one_chosen() {
         let w = example();
         let rows = &w.live.lists["sites"].rows;
-        assert_eq!(rows.iter().map(|r| r.words.as_str()).collect::<Vec<_>>(), ["intranet", "/wiki", "photos"]);
+        assert_eq!(rows.iter().map(|r| r.words.as_str()).collect::<Vec<_>>(), ["intranet", "/wiki", "desk", "photos"]);
         assert_eq!(rows[0].more, "http://intranet.home.arpa/ · /srv/web/intranet · วันนี้ 9 ครั้ง");
         assert_eq!(rows[1].more, "http://office-srv.home.arpa/wiki/ · /srv/web/wiki · วันนี้ 1 ครั้ง");
-        assert!(rows[2].more.ends_with("หยุดอยู่"));
+        assert_eq!(rows[2].more, "http://desk.home.arpa/ · ส่งต่อให้ 127.0.0.1:7070 · วันนี้ยังไม่มีใครเปิด");
+        assert!(rows[3].more.ends_with("หยุดอยู่"));
         // the first is chosen, its numbers shown
         assert_eq!(w.live.lists["sites"].chosen, Some(0));
         assert!(w.live.text["today"].starts_with("วันนี้ 9 ครั้ง · ") && w.live.text["today"].contains("ไม่พบหน้า 1") && w.live.text["today"].contains("ช้าสุด /report/ 820 ms"), "{}", w.live.text["today"]);
         assert!(w.live.text["top"].starts_with("เปิดบ่อย: / (4) · /news/ (2)"), "{}", w.live.text["top"]);
         assert!(w.live.text["last"].contains("GET /news/ 200"));
         assert_eq!(w.text("name"), "intranet");
-        assert_eq!(w.live.text["state"], "เปิดให้ดู 2 จาก 3 เว็บ · ชื่อลงท้าย .home.arpa · หน้าจัดการเครื่องยังอยู่ที่ /phai/");
+        assert_eq!(w.live.text["state"], "เปิดให้ดู 3 จาก 4 เว็บ · ชื่อลงท้าย .home.arpa · หน้าจัดการเครื่องยังอยู่ที่ /phai/");
+    }
+
+    /// ว2: a site that passes requests on, from the boxes: its program's address checked, kept in
+    /// the folder box when chosen again; its program not answering said on its row.
+    #[test]
+    fn a_site_that_passes_requests_on() {
+        let mut w = example();
+        WebEvents::new_site(&mut w, FORM.get("new").unwrap());
+        w.live.edits.insert("name".into(), phai_surface::edit::Edit::new("api"));
+        w.live.choose("kind", Some(1));
+        w.live.choose("serve", Some(1));
+        w.tick();
+        assert_eq!(w.live.text["l_folder"], "ส่งต่อให้");
+        assert!(w.live.text["said"].contains("127.0.0.1:3000"));
+        WebEvents::save(&mut w, FORM.get("save").unwrap());
+        assert!(w.live.text["said"].contains("ใส่ที่อยู่และพอร์ต"), "nothing typed: {}", w.live.text["said"]);
+        for bad in ["127.0.0.1:80", "erp.example.com:8080", "127.0.0.1"] {
+            w.live.edits.insert("folder".into(), phai_surface::edit::Edit::new(bad));
+            WebEvents::save(&mut w, FORM.get("save").unwrap());
+            assert!(w.live.text["said"].starts_with(&format!("ส่งต่อให้ {bad} ไม่ได้")), "{bad}: {}", w.live.text["said"]);
+        }
+        w.live.edits.insert("folder".into(), phai_surface::edit::Edit::new("localhost:9000"));
+        WebEvents::save(&mut w, FORM.get("save").unwrap());
+        assert!(w.seen.settings.ends_with("[site api]
+path = /api
+pass = 127.0.0.1:9000
+"), "{}", w.seen.settings);
+        // chosen again: the boxes as it was saved
+        let i = w.live.lists["sites"].rows.iter().position(|r| r.id == "api").unwrap();
+        w.live.lists.get_mut("sites").unwrap().chosen = Some(i);
+        w.chose("sites", i);
+        assert_eq!(w.live.chosen_index("serve"), Some(1));
+        assert_eq!(w.text("folder"), "127.0.0.1:9000");
+        // its program not answering, on its row
+        w.seen.answers.insert("api".into(), false);
+        w.show(false);
+        assert!(w.live.lists["sites"].rows[i].more.contains("ส่งต่อให้ 127.0.0.1:9000 (โปรแกรมไม่ตอบ)"));
+        // removed: nothing said of a folder
+        WebEvents::remove(&mut w, FORM.get("remove").unwrap());
+        assert!(w.live.text["said"].contains("โปรแกรมของมันไม่ถูกแตะ"));
     }
 
     #[test]
@@ -717,7 +858,7 @@ mod tests {
         assert!(typed(&s, 1, "a/b", "", None).is_err());
         assert!(typed(&s, 0, "x", "/etc/www", None).unwrap_err().contains("ไม่ใช่โฟลเดอร์ของระบบ"));
         // the first page: an id of its own; a taken id gets a number
-        assert_eq!(typed(&s, 2, "ignored", "", None).unwrap(), Site { id: "home".into(), kind: Kind::Home, folder: "/srv/web/home".into(), on: true });
+        assert_eq!(typed(&s, 2, "ignored", "", None).unwrap(), Site { id: "home".into(), kind: Kind::Home, folder: "/srv/web/home".into(), pass: None, on: true });
         assert_eq!(typed(&s, 0, "intranet.example.com", "", None).unwrap().id, "intranet-2");
         // a site changed keeps its id and whether it is on
         let photos = typed(&s, 0, "pics", "", Some("photos")).unwrap();

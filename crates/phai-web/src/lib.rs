@@ -41,8 +41,41 @@ pub struct Site {
     /// The section's name: a label, also its log's name.
     pub id: String,
     pub kind: Kind,
+    /// The folder whose files it answers with; empty when it passes requests on.
     pub folder: String,
+    /// The program it passes every request on to (stage ว2: `127.0.0.1:3000`, `[::1]:8080`,
+    /// `192.168.1.20:8080`), in place of a folder.
+    pub pass: Option<String>,
     pub on: bool,
+}
+
+/// Where a site may pass requests on to, written as it is kept: `ADDRESS:PORT` (IPv4),
+/// `[ADDRESS]:PORT` (IPv6), with `http://` and a last `/` taken off and `localhost` read as
+/// 127.0.0.1. No names: phai-web looks nothing up, so a site never waits on a name server. Not
+/// this machine's port 80 (its own requests would come back to it), 443 and 8180 (phaid's), nor an
+/// address that is no one machine (0.0.0.0, broadcast, multicast). `None`: not one of those.
+pub fn pass_ok(v: &str) -> Option<String> {
+    use std::net::{IpAddr, SocketAddr};
+    let v = v.trim();
+    let v = v.strip_prefix("http://").unwrap_or(v);
+    let v = v.strip_suffix('/').unwrap_or(v);
+    let v = match v.strip_prefix("localhost:") {
+        Some(port) => format!("127.0.0.1:{port}"),
+        None => v.to_string(),
+    };
+    let a: SocketAddr = v.parse().ok()?;
+    let ip = a.ip();
+    let no_one = match ip {
+        IpAddr::V4(x) => x.is_unspecified() || x.is_broadcast() || x.is_multicast(),
+        IpAddr::V6(x) => x.is_unspecified() || x.is_multicast(),
+    };
+    if a.port() == 0 || no_one || (ip.is_loopback() && [80, 443, 8180].contains(&a.port())) {
+        return None;
+    }
+    Some(match a {
+        SocketAddr::V4(x) => x.to_string(),
+        SocketAddr::V6(x) => format!("[{}]:{}", x.ip(), x.port()),
+    })
 }
 
 /// A line of the settings that is wrong, in English (the log) and Thai (Phai Web).
@@ -112,6 +145,7 @@ impl Settings {
             path: Option<String>,
             home: bool,
             folder: Option<String>,
+            pass: Option<String>,
             on: bool,
         }
         let mut problems = Vec::new();
@@ -125,7 +159,7 @@ impl Settings {
                 } else if open.iter().any(|o| o.id == id) {
                     bad(n, format!("site {id} twice"), format!("มีเว็บ {id} สองครั้ง"));
                 }
-                open.push(Open { id: id.to_string(), line: n, names: None, path: None, home: false, folder: None, on: true });
+                open.push(Open { id: id.to_string(), line: n, names: None, path: None, home: false, folder: None, pass: None, on: true });
                 continue;
             }
             let line = raw.split('#').next().unwrap_or("").trim();
@@ -173,6 +207,10 @@ impl Settings {
                         bad(n, format!("this folder cannot be a site: {v}"), format!("โฟลเดอร์นี้เป็นเว็บไม่ได้: {v} (ต้องเป็นทางเต็ม และไม่ใช่โฟลเดอร์ของระบบ)"));
                     }
                 }
+                "pass" => match pass_ok(v) {
+                    Some(a) => o.pass = Some(a),
+                    None => bad(n, format!("cannot pass requests on to {v}: an address and a port, as 127.0.0.1:3000"), format!("ส่งต่อให้ {v} ไม่ได้: เขียนเป็นที่อยู่กับพอร์ต เช่น 127.0.0.1:3000 (ไม่ใช่พอร์ต 80 ของเครื่องนี้)")),
+                },
                 _ => bad(n, format!("no setting {k}"), format!("ไม่มีค่าชื่อ {k}")),
             }
         }
@@ -192,9 +230,17 @@ impl Settings {
                     continue;
                 }
             };
-            let Some(folder) = o.folder else {
-                bad(o.line, format!("site {} has no folder", o.id), format!("เว็บ {} ยังไม่มีโฟลเดอร์", o.id));
-                continue;
+            let (folder, pass) = match (o.folder, o.pass) {
+                (Some(f), None) => (f, None),
+                (None, Some(p)) => (String::new(), Some(p)),
+                (Some(_), Some(_)) => {
+                    bad(o.line, format!("site {} has both a folder and pass", o.id), format!("เว็บ {} มีได้อย่างเดียว: โฟลเดอร์ หรือส่งต่อให้โปรแกรม", o.id));
+                    continue;
+                }
+                (None, None) => {
+                    bad(o.line, format!("site {} has no folder (or pass)", o.id), format!("เว็บ {} ยังไม่มีโฟลเดอร์ หรือโปรแกรมที่ส่งต่อให้", o.id));
+                    continue;
+                }
             };
             // a name, a path or the first page belongs to one site only
             for other in &s.sites {
@@ -208,7 +254,7 @@ impl Settings {
                     bad(o.line, format!("site {} has {c} as site {} does", o.id, other.id), format!("เว็บ {} ใช้ {c} ซ้ำกับเว็บ {}", o.id, other.id));
                 }
             }
-            s.sites.push(Site { id: o.id, kind, folder, on: o.on });
+            s.sites.push(Site { id: o.id, kind, folder, pass, on: o.on });
         }
         if problems.is_empty() {
             Ok(s)
@@ -296,6 +342,8 @@ pub enum Route<'a> {
     Phai,
     /// A file of a site: the path inside its folder (begins with `/`).
     File(&'a Site, String),
+    /// A site that passes requests on: the path below the site's own (begins with `/`).
+    Pass(&'a Site, String),
     /// A site that is stopped.
     Off(&'a Site),
     /// The same with a `/` added (a site's path given without it).
@@ -313,7 +361,11 @@ pub fn route<'a>(s: &'a Settings, domain: &str, host: Option<&str>, path: &str) 
     if p == "/phai" || p.starts_with("/phai/") {
         return Route::Phai;
     }
-    let on = |site: &'a Site, rest: String| if site.on { Route::File(site, rest) } else { Route::Off(site) };
+    let on = |site: &'a Site, rest: String| match (site.on, &site.pass) {
+        (false, _) => Route::Off(site),
+        (true, Some(_)) => Route::Pass(site, rest),
+        (true, None) => Route::File(site, rest),
+    };
     if let Some(h) = host {
         let named = s.sites.iter().find(|site| match &site.kind {
             Kind::Names(ns) => ns.iter().any(|n| h == n || (!n.contains('.') && h.strip_suffix(domain).and_then(|x| x.strip_suffix('.')) == Some(n.as_str()))),
@@ -344,6 +396,142 @@ pub fn route<'a>(s: &'a Settings, domain: &str, host: Option<&str>, path: &str) 
     } else {
         Route::NotFound
     }
+}
+
+// ---- passing requests on (stage ว2) ----
+
+/// Fields that belong to one connection, never passed on (RFC 9110 7.6.1), with those a request's
+/// own Connection names; and those phai-web writes itself (the body's framing, Expect, which it
+/// answers, and who asked, which only it knows).
+const HOP: [&str; 9] = ["connection", "keep-alive", "proxy-connection", "te", "trailer", "transfer-encoding", "upgrade", "proxy-authorization", "proxy-authenticate"];
+const OWN_FIELDS: [&str; 9] = ["content-length", "expect", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-forwarded-prefix", "forwarded", "via", "host"];
+
+/// The names a message's Connection field lists (they go no further either), in small letters.
+fn connection_names(headers: &[(String, String)]) -> Vec<String> {
+    headers.iter().filter(|(n, _)| n.eq_ignore_ascii_case("connection")).flat_map(|(_, v)| v.split(',')).map(|t| t.trim().to_ascii_lowercase()).filter(|t| !t.is_empty()).collect()
+}
+
+/// The protocol a request asks to change to (`Upgrade: websocket` with `Connection: upgrade`),
+/// when it asks: the connection then goes on as a tunnel once the program agrees (101).
+pub fn upgrade_of(headers: &[(String, String)]) -> Option<String> {
+    let up = headers.iter().find(|(n, _)| n.eq_ignore_ascii_case("upgrade")).map(|(_, v)| v.trim().to_string())?;
+    (!up.is_empty() && !up.contains(['\r', '\n']) && connection_names(headers).iter().any(|t| t == "upgrade")).then_some(up)
+}
+
+/// This server's own mark in Via: a request that already carries it has come round (508).
+pub fn via_mark(server: &str) -> String {
+    format!("1.1 {server} (Phai Web)")
+}
+
+/// Bytes of a path made safe for a request line: what is not unreserved, a sub-delimiter, `:`,
+/// `@` or `/` percent-encoded (RFC 3986 3.3).
+fn encode_path(p: &str) -> String {
+    let mut out = String::new();
+    for b in p.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~!$&'()*+,;=:@/".contains(&b) {
+            out.push(b as char);
+        } else {
+            out += &format!("%{b:02X}");
+        }
+    }
+    out
+}
+
+/// The target asked of the program: the request's own (its encoding kept), without the site's
+/// path for a path site (`/desk/api?x` → `/api?x`; the program is told it in X-Forwarded-Prefix).
+pub fn pass_target(site: &Site, path: &str, query: &str, rest: &str) -> String {
+    let p = match &site.kind {
+        Kind::Path(sp) => match path.strip_prefix(sp.as_str()).filter(|r| r.starts_with('/')) {
+            Some(r) => r.to_string(),
+            // the site's path was sent percent-encoded: the cleaned path below it, encoded again
+            None => encode_path(rest),
+        },
+        _ => path.to_string(),
+    };
+    let p = if p.starts_with('/') { p } else { format!("/{p}") };
+    if query.is_empty() {
+        p
+    } else {
+        format!("{p}?{query}")
+    }
+}
+
+/// The head of a request passed on to a site's program: its method and target, its fields
+/// without those of this connection, Host as it was asked (the program's own links and checks of
+/// Origin need it), who asked (X-Forwarded-For/-Host/-Proto, Forwarded of RFC 7239: those the
+/// asker sent are dropped, it could say anything), the site's path (X-Forwarded-Prefix), Via with
+/// this server's mark, and the body's framing. `Err(508)`: the request has passed here before,
+/// or through more than eight such servers (a loop of sites passing to each other).
+#[allow(clippy::too_many_arguments)]
+pub fn pass_head(method: &str, target: &str, headers: &[(String, String)], peer: &str, host: Option<&str>, site: &Site, server: &str, body: phai_http::Framing) -> Result<String, u16> {
+    let vias: Vec<String> = headers.iter().filter(|(n, _)| n.eq_ignore_ascii_case("via")).flat_map(|(_, v)| v.split(',')).map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect();
+    let mark = via_mark(server);
+    if vias.iter().any(|v| *v == mark) || vias.len() >= 8 {
+        return Err(508);
+    }
+    let named = connection_names(headers);
+    let upgrade = upgrade_of(headers);
+    let mut out = format!("{method} {target} HTTP/1.1\r\n");
+    let host_field = headers.iter().find(|(n, _)| n.eq_ignore_ascii_case("host")).map(|(_, v)| v.as_str()).unwrap_or(server);
+    out += &format!("Host: {host_field}\r\n");
+    for (n, v) in headers {
+        let l = n.to_ascii_lowercase();
+        if HOP.contains(&l.as_str()) || OWN_FIELDS.contains(&l.as_str()) || named.contains(&l) {
+            continue;
+        }
+        out += &format!("{}: {v}\r\n", capitals(n));
+    }
+    let host = host.unwrap_or(server);
+    let for_ = if peer.contains(':') { format!("\"[{peer}]\"") } else { peer.to_string() };
+    out += &format!("X-Forwarded-For: {peer}\r\nX-Forwarded-Host: {host}\r\nX-Forwarded-Proto: http\r\n");
+    out += &format!("Forwarded: for={for_};host=\"{}\";proto=http\r\n", host.replace(['"', '\\'], ""));
+    if let Kind::Path(sp) = &site.kind {
+        out += &format!("X-Forwarded-Prefix: {sp}\r\n");
+    }
+    let via = vias.into_iter().chain(std::iter::once(mark)).collect::<Vec<_>>().join(", ");
+    out += &format!("Via: {via}\r\n");
+    match body {
+        phai_http::Framing::Length(n) => out += &format!("Content-Length: {n}\r\n"),
+        phai_http::Framing::Chunked => out += "Transfer-Encoding: chunked\r\n",
+        _ => {}
+    }
+    match upgrade {
+        Some(u) => out += &format!("Upgrade: {u}\r\nConnection: Upgrade\r\n"),
+        None => out += "Connection: close\r\n",
+    }
+    out += "\r\n";
+    Ok(out)
+}
+
+/// A program's answer's fields as they go back to the asker: without those of its connection and
+/// its framing (phai-web frames the body itself) and its Date (written again).
+pub fn pass_back(headers: &[(String, String)]) -> Vec<(String, String)> {
+    let named = connection_names(headers);
+    headers
+        .iter()
+        .filter(|(n, _)| {
+            let l = n.to_ascii_lowercase();
+            !HOP.contains(&l.as_str()) && !named.contains(&l) && l != "content-length" && l != "date"
+        })
+        .map(|(n, v)| (capitals(n), v.clone()))
+        .collect()
+}
+
+/// A field's name as names are usually written (read back in small letters: `content-type` →
+/// `Content-Type`); names are the same in any case (RFC 9110 5.1), some programs are not.
+fn capitals(n: &str) -> String {
+    n.split('-').map(|w| w[..w.len().min(1)].to_ascii_uppercase() + &w[w.len().min(1)..]).collect::<Vec<_>>().join("-")
+}
+
+/// A short page for when a site's program does not answer as it should.
+pub fn pass_error_page(status: u16, to: &str) -> String {
+    let (title, said) = match status {
+        502 => ("โปรแกรมของเว็บนี้ไม่ตอบ", format!("เว็บนี้ส่งต่อให้โปรแกรมที่ {} แต่โปรแกรมไม่ตอบ หรือตอบผิดแบบ ผู้ดูแลดูได้ในโปรแกรม Phai Web", esc(to))),
+        504 => ("โปรแกรมของเว็บนี้ตอบช้าเกินไป", "รอเกินหนึ่งนาทีแล้วยังไม่ได้คำตอบ ลองอีกครั้งในอีกครู่".to_string()),
+        508 => ("เว็บส่งต่อวนกลับมา", "เว็บนี้ส่งต่อให้โปรแกรมที่ส่งกลับมาที่เครื่องนี้อีก ผู้ดูแลต้องแก้ที่ที่ส่งต่อใน Phai Web".to_string()),
+        _ => return error_page(status),
+    };
+    page(title, &format!("<h1>{title}</h1><p>{said}</p><p class=\"dim\">{status} · <a href=\"/\">หน้าแรก</a></p>"))
 }
 
 /// What a path inside a folder is on the disk.
@@ -727,7 +915,10 @@ pub fn set_site(text: &str, site: &Site) -> String {
         Kind::Path(p) => body.push(format!("path = {p}")),
         Kind::Home => body.push("default = yes".into()),
     }
-    body.push(format!("folder = {}", site.folder));
+    match &site.pass {
+        Some(p) => body.push(format!("pass = {p}")),
+        None => body.push(format!("folder = {}", site.folder)),
+    }
     if !site.on {
         body.push("on = no".into());
     }

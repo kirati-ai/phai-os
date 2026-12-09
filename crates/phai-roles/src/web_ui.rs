@@ -10,7 +10,7 @@ use phai_surface::{Control, Form, Kind};
 pub static FORM: Form = Form {
     name: "Web",
     title: "Phai Web",
-    size: [720, 640],
+    size: [720, 686],
     controls: &[
         Control { kind: Kind::Label, id: "title", text: "เว็บไซต์ของออฟฟิศ", bounds: [24, 16, 500, 36], anchor: 3, class: "heading", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Button, id: "toggle", text: "เปิดใช้", bounds: [556, 16, 140, 36], anchor: 3, class: "primary", image: "power", font_size: 0, bold: false, on_click: "toggle" },
@@ -28,11 +28,13 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Combo, id: "kind", text: "", bounds: [140, 452, 260, 38], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "l_name", text: "ชื่อ", bounds: [416, 458, 80, 26], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Edit, id: "name", text: "เช่น intranet", bounds: [500, 452, 196, 38], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Label, id: "l_folder", text: "โฟลเดอร์", bounds: [24, 506, 110, 26], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Edit, id: "folder", text: "ว่างไว้: /srv/web/ชื่อของเว็บ", bounds: [140, 500, 556, 38], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Label, id: "said", text: "", bounds: [24, 594, 350, 26], anchor: 9, class: "", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Button, id: "new", text: "เว็บใหม่", bounds: [388, 588, 150, 40], anchor: 9, class: "", image: "add", font_size: 0, bold: false, on_click: "new_site" },
-        Control { kind: Kind::Button, id: "save", text: "บันทึก", bounds: [546, 588, 150, 40], anchor: 9, class: "primary", image: "ok", font_size: 0, bold: false, on_click: "save" },
+        Control { kind: Kind::Label, id: "l_serve", text: "เนื้อหา", bounds: [24, 506, 110, 26], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Combo, id: "serve", text: "", bounds: [140, 500, 260, 38], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "l_folder", text: "โฟลเดอร์", bounds: [24, 552, 110, 26], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Edit, id: "folder", text: "ว่างไว้: /srv/web/ชื่อของเว็บ", bounds: [140, 546, 556, 38], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "said", text: "", bounds: [24, 640, 350, 26], anchor: 9, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Button, id: "new", text: "เว็บใหม่", bounds: [388, 634, 150, 40], anchor: 9, class: "", image: "add", font_size: 0, bold: false, on_click: "new_site" },
+        Control { kind: Kind::Button, id: "save", text: "บันทึก", bounds: [546, 634, 150, 40], anchor: 9, class: "primary", image: "ok", font_size: 0, bold: false, on_click: "save" },
     ],
 };
 
@@ -47,6 +49,7 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("l_folder.Text", "Folder"),
     ("l_kind.Text", "Kind"),
     ("l_name.Text", "Name"),
+    ("l_serve.Text", "Content"),
     ("l_sites.Text", "Sites on this server"),
     ("name.Text", "e.g. intranet"),
     ("new.Text", "New site"),

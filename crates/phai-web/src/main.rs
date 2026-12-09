@@ -311,10 +311,12 @@ mod linux {
 
     /// A reader that gives up when the whole request has taken too long: each read may wait only
     /// for what is left of the time (a byte now and then would otherwise hold a thread for ever,
-    /// and a read begun just before the end could wait a whole timeout more).
+    /// and a read begun just before the end could wait a whole timeout more), and at most `idle`.
+    /// A body passed on to a program is given a day, each piece `idle` (a large upload).
     struct Deadline {
         inner: TcpStream,
         until: Instant,
+        idle: Duration,
     }
 
     impl Read for Deadline {
@@ -323,7 +325,7 @@ mod linux {
             if left.is_zero() {
                 return Err(io::Error::new(io::ErrorKind::TimedOut, "the request took too long"));
             }
-            self.inner.set_read_timeout(Some(left))?;
+            self.inner.set_read_timeout(Some(left.min(self.idle)))?;
             self.inner.read(buf)
         }
     }
@@ -344,9 +346,10 @@ mod linux {
         let _ = s.set_read_timeout(Some(Duration::from_secs(REQUEST_SECONDS)));
         let _ = s.set_write_timeout(Some(Duration::from_secs(WRITE_SECONDS)));
         let Ok(read_half) = s.try_clone() else { return };
-        let mut r = BufReader::new(Deadline { inner: read_half, until: started + Duration::from_secs(REQUEST_SECONDS) });
+        let mut r = BufReader::new(Deadline { inner: read_half, until: started + Duration::from_secs(REQUEST_SECONDS), idle: Duration::from_secs(REQUEST_SECONDS) });
         let mut w = s;
-        let req = match phai_http::read_request(&mut r, &phai_http::Limits::default()) {
+        // the head first: a site that passes requests on takes the body a piece at a time
+        let mut req = match phai_http::read_request_head(&mut r, &phai_http::Limits::default()) {
             Ok(Some(req)) => req,
             Ok(None) => return,
             Err(e) => {
@@ -361,17 +364,31 @@ mod linux {
         let head = req.method == "HEAD";
         let host = host_of(req.header("host"));
         let route = route(&k.settings, &k.domain, host.as_deref(), &req.path);
+        if !matches!(route, Route::Pass(..)) {
+            // every other answer reads the body whole, at most Limits::default's
+            if let Err(e) = phai_http::read_request_body(&mut r, &mut req, &phai_http::Limits::default()) {
+                if let Some(res) = phai_http::error_response(&e) {
+                    let _ = res.with("Server", SERVER).write_to(&mut w, now(), false);
+                }
+                let _ = w.shutdown(std::net::Shutdown::Both);
+                return;
+            }
+        }
         // when the answer began (a file's head written): the day's slowest page is by this
         let mut began: Option<Instant> = None;
         let get = req.method == "GET" || head;
         let (site, status, bytes) = match route {
+            Route::Pass(site, rest) => {
+                let (st, n) = pass(&mut r, &mut w, &req, &peer, site, &rest, &k, host.as_deref(), &mut began);
+                (site.id.clone(), st, n)
+            }
             Route::Phai => {
                 let res = to_phaid(&req, &peer).unwrap_or_else(|_| page(502, error_page(502)));
                 let _ = res.write_to(&mut w, now(), head);
                 let _ = w.shutdown(std::net::Shutdown::Both);
                 return;
             }
-            Route::File(site, _) | Route::Off(site) if !get => (site.id.clone(), send(&mut w, page(405, error_page(405)).with("Allow", "GET, HEAD"), head), 0),
+            Route::File(site, _) if !get => (site.id.clone(), send(&mut w, page(405, error_page(405)).with("Allow", "GET, HEAD"), head), 0),
             Route::File(site, rest) => {
                 let (st, n) = file(&mut w, &req, site, &rest, head, &mut began);
                 (site.id.clone(), st, n)
@@ -451,6 +468,185 @@ mod linux {
             left -= n as u64;
         }
         (p.status, sent)
+    }
+
+    /// How long a site's program may take to begin its answer, and to send each piece after.
+    const ANSWER_SECONDS: u64 = 60;
+    /// A tunnel (WebSocket) with nothing passing either way this long is closed; WebSocket's
+    /// pings keep a live one open.
+    const TUNNEL_IDLE: u64 = 600;
+
+    /// Bytes from one side to the other in pieces of 64 KiB: how many, and which side failed
+    /// (`Some(true)`: reading, `Some(false)`: writing), `None` when the reader ended.
+    fn copy(from: &mut dyn Read, to: &mut dyn Write) -> (u64, Option<bool>) {
+        let mut buf = vec![0u8; 64 << 10];
+        let mut n = 0u64;
+        loop {
+            let k = match from.read(&mut buf) {
+                Ok(0) => return (n, None),
+                Ok(k) => k,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(_) => return (n, Some(true)),
+            };
+            if to.write_all(&buf[..k]).is_err() {
+                return (n, Some(false));
+            }
+            n += k as u64;
+        }
+    }
+
+    /// A site that passes requests on (stage ว2): the request to its program (docs/web.md), the
+    /// body a piece at a time as it comes (an upload of any size, `Expect: 100-continue`
+    /// answered here), the program's answer back a piece at a time (chunked again for an HTTP/1.1
+    /// asker when its length is not known), and an upgrade (WebSocket) the program agrees to
+    /// carried both ways until either side ends or it is idle [`TUNNEL_IDLE`]. Its status and the
+    /// bytes of its body sent back.
+    #[allow(clippy::too_many_arguments)]
+    fn pass(r: &mut BufReader<Deadline>, w: &mut TcpStream, req: &Request, peer: &SocketAddr, site: &Site, rest: &str, k: &Known, host: Option<&str>, began: &mut Option<Instant>) -> (u16, u64) {
+        use phai_http::{Chunked, ChunkedWriter, Framing};
+        let head = req.method == "HEAD";
+        let to = site.pass.clone().unwrap_or_default();
+        let fail = |w: &mut TcpStream, st: u16| (send(w, page(st, pass_error_page(st, &to)), head), 0);
+        // CONNECT would make this a tunnel to anywhere; TRACE echoes cookies back
+        if req.method == "CONNECT" || req.method == "TRACE" {
+            return (send(w, page(405, error_page(405)), head), 0);
+        }
+        let Ok(body) = phai_http::request_framing(req) else { return (send(w, page(400, error_page(400)), head), 0) };
+        let upgrade = upgrade_of(&req.headers);
+        let target = pass_target(site, &req.path, &req.query, rest);
+        let text = match pass_head(&req.method, &target, &req.headers, &peer_ip(peer), host, site, &k.server, body) {
+            Ok(t) => t,
+            Err(st) => return fail(w, st),
+        };
+        let Ok(addr) = to.parse::<SocketAddr>() else { return fail(w, 502) };
+        let Ok(mut up) = TcpStream::connect_timeout(&addr, Duration::from_secs(5)) else { return fail(w, 502) };
+        let _ = up.set_write_timeout(Some(Duration::from_secs(WRITE_SECONDS)));
+        let _ = up.set_read_timeout(Some(Duration::from_secs(ANSWER_SECONDS)));
+        // the body may take as long as it takes, each piece within WRITE_SECONDS
+        {
+            let d = r.get_mut();
+            d.until = Instant::now() + Duration::from_secs(86400);
+            d.idle = Duration::from_secs(WRITE_SECONDS);
+        }
+        if body != Framing::None && req.header("expect").is_some_and(|e| e.eq_ignore_ascii_case("100-continue")) {
+            let _ = w.write_all(b"HTTP/1.1 100 Continue\r\n\r\n");
+        }
+        if up.write_all(text.as_bytes()).is_err() {
+            return fail(w, 502);
+        }
+        let (got, failed) = match body {
+            Framing::Length(n) => {
+                let (c, f) = copy(&mut (&mut *r).take(n), &mut up);
+                (c, if f.is_none() && c < n { Some(true) } else { f })
+            }
+            Framing::Chunked => {
+                let mut cw = ChunkedWriter::new(&mut up);
+                let (c, f) = copy(&mut Chunked::new(r), &mut cw);
+                if f.is_none() && cw.finish().is_err() {
+                    (c, Some(false))
+                } else {
+                    (c, f)
+                }
+            }
+            _ => (0, None),
+        };
+        match failed {
+            // the asker stopped sending, or sent a body that breaks its framing
+            Some(true) => {
+                log(&format!("{}: the request's body ended after {got} bytes", site.id));
+                return (send(w, page(400, error_page(400)), head), 0);
+            }
+            Some(false) => return fail(w, 502),
+            None => {}
+        }
+        let Ok(clone) = up.try_clone() else { return fail(w, 502) };
+        let mut ur = BufReader::new(clone);
+        // the answer's head; 100 and 103 are not passed back (Expect was answered here)
+        let mut res = None;
+        for _ in 0..8 {
+            match phai_http::read_response_head(&mut ur) {
+                Ok(x) if x.status != 101 && x.status < 200 => continue,
+                Ok(x) => {
+                    res = Some(x);
+                    break;
+                }
+                Err(phai_http::Error::Io(e)) if matches!(e.kind(), io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock) => return fail(w, 504),
+                Err(_) => return fail(w, 502),
+            }
+        }
+        let Some(res) = res else { return fail(w, 502) };
+        let mut back = Response::new(res.status);
+        back.headers = pass_back(&res.headers);
+        if back.header("Server").is_none() {
+            back.headers.push(("Server".into(), SERVER.into()));
+        }
+        if res.status == 101 {
+            // a 101 not asked for is the program's mistake
+            let Some(asked) = upgrade else { return fail(w, 502) };
+            let proto = res.header("upgrade").map(str::to_string).unwrap_or(asked);
+            back.headers.push(("Upgrade".into(), proto));
+            back.headers.push(("Connection".into(), "Upgrade".into()));
+            if w.write_all(&back.head_framed(now(), Framing::None)).is_err() {
+                return (101, 0);
+            }
+            *began = Some(Instant::now());
+            return (101, tunnel(r, w, ur, up));
+        }
+        let Ok(framing) = phai_http::response_framing(&res, head) else { return fail(w, 502) };
+        let out = match framing {
+            Framing::Length(n) => Framing::Length(n),
+            Framing::None => Framing::None,
+            _ if req.minor >= 1 => Framing::Chunked,
+            _ => Framing::Close,
+        };
+        if w.write_all(&back.head_framed(now(), out)).is_err() {
+            return (res.status, 0);
+        }
+        *began = Some(Instant::now());
+        let (sent, _) = match (framing, out) {
+            (Framing::None, _) => (0, None),
+            (Framing::Length(n), _) => copy(&mut (&mut ur).take(n), w),
+            (Framing::Chunked, Framing::Chunked) | (Framing::Close, Framing::Chunked) => {
+                let mut cw = ChunkedWriter::new(w);
+                let (c, f) = if framing == Framing::Chunked { copy(&mut Chunked::new(&mut ur), &mut cw) } else { copy(&mut ur, &mut cw) };
+                // the last chunk only after the whole body: an asker sees a cut one as cut
+                if f.is_none() {
+                    let _ = cw.finish();
+                }
+                (c, f)
+            }
+            (Framing::Chunked, _) => copy(&mut Chunked::new(&mut ur), w),
+            (Framing::Close, _) => copy(&mut ur, w),
+        };
+        (res.status, sent)
+    }
+
+    /// An upgraded connection (WebSocket): the asker's bytes to the program in a thread of its
+    /// own, the program's back here, what each had sent with its head first. When the program
+    /// ends, both connections close; when the asker stops sending, the program is told (its
+    /// writing half closed) and may still answer. Either side quiet for [`TUNNEL_IDLE`]: closed.
+    /// The bytes the program sent.
+    fn tunnel(r: &mut BufReader<Deadline>, w: &mut TcpStream, mut ur: BufReader<TcpStream>, up: TcpStream) -> u64 {
+        let idle = Some(Duration::from_secs(TUNNEL_IDLE));
+        let early_c = r.buffer().to_vec();
+        let early_u = ur.buffer().to_vec();
+        let (Ok(mut from_c), Ok(mut to_u)) = (w.try_clone(), up.try_clone()) else { return 0 };
+        let _ = from_c.set_read_timeout(idle);
+        let _ = ur.get_mut().set_read_timeout(idle);
+        if to_u.write_all(&early_c).is_err() || w.write_all(&early_u).is_err() {
+            return 0;
+        }
+        let ahead = std::thread::Builder::new().stack_size(64 << 10).spawn(move || {
+            copy(&mut from_c, &mut to_u);
+            let _ = to_u.shutdown(std::net::Shutdown::Write);
+        });
+        let (n, _) = copy(ur.get_mut(), w);
+        let _ = w.shutdown(std::net::Shutdown::Both);
+        let _ = up.shutdown(std::net::Shutdown::Both);
+        if let Ok(t) = ahead {
+            let _ = t.join();
+        }
+        n + early_u.len() as u64
     }
 
     /// `/phai/`: the request as it came, to phaid's pages on the loopback (its Host kept: the

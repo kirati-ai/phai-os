@@ -10,7 +10,7 @@ fn settings() -> Settings {
 fn the_settings_are_read() {
     let s = settings();
     assert_eq!(s.sites.len(), 3);
-    assert_eq!(s.sites[0], Site { id: "intranet".into(), kind: Kind::Names(vec!["intranet".into(), "intranet.example.com".into()]), folder: "/srv/web/intranet".into(), on: true });
+    assert_eq!(s.sites[0], Site { id: "intranet".into(), kind: Kind::Names(vec!["intranet".into(), "intranet.example.com".into()]), folder: "/srv/web/intranet".into(), pass: None, on: true });
     assert_eq!(s.sites[1].kind, Kind::Path("/wiki".into()));
     assert!(!s.sites[1].on);
     assert_eq!(s.sites[2].kind, Kind::Home);
@@ -252,7 +252,7 @@ fn the_servers_own_pages() {
 fn phai_web_changes_one_site_and_keeps_the_rest() {
     let s = settings();
     // a new site at the end, under the others
-    let mut more = Site { id: "erp".into(), kind: Kind::Names(vec!["erp".into()]), folder: "/srv/web/erp".into(), on: true };
+    let mut more = Site { id: "erp".into(), kind: Kind::Names(vec!["erp".into()]), folder: "/srv/web/erp".into(), pass: None, on: true };
     let t = set_site(CONF, &more);
     assert!(t.starts_with("# the office's sites\n[site intranet]\n"));
     assert!(t.ends_with("folder = /srv/web/home\n\n[site erp]\nname = erp\nfolder = /srv/web/erp\n"), "{t}");
@@ -276,4 +276,106 @@ fn phai_web_changes_one_site_and_keeps_the_rest() {
     let first = set_site("", &more);
     assert!(first.starts_with("# Phai Web"));
     assert!(Settings::parse(&first).is_ok());
+}
+
+/// ว2: `pass` in place of `folder`, read, checked and written back.
+#[test]
+fn a_site_that_passes_requests_on() {
+    let t = "[site desk]\nname = desk\npass = http://localhost:7070/\n\n[site api]\npath = /api\npass = [::1]:9000\n";
+    let s = Settings::parse(t).unwrap();
+    assert_eq!(s.sites[0].pass.as_deref(), Some("127.0.0.1:7070"));
+    assert_eq!(s.sites[0].folder, "");
+    assert_eq!(s.sites[1].pass.as_deref(), Some("[::1]:9000"));
+    assert_eq!(set_site("", &s.sites[0]).lines().filter(|l| l.starts_with("pass") || l.starts_with("folder")).collect::<Vec<_>>(), vec!["pass = 127.0.0.1:7070"]);
+    // another machine of the office, any port but this machine's own web and phaid's
+    assert_eq!(pass_ok("192.168.50.20:8080").as_deref(), Some("192.168.50.20:8080"));
+    for bad in ["127.0.0.1:80", "localhost:8180", "[::1]:443", "0.0.0.0:3000", "255.255.255.255:1", "224.0.0.1:80", "erp.example.com:80", "127.0.0.1", "127.0.0.1:0", "127.0.0.1:70000", "http://127.0.0.1:3000/app"] {
+        assert_eq!(pass_ok(bad), None, "{bad}");
+    }
+    // a folder and pass, or neither: said in Thai
+    let both = Settings::parse("[site x]\nname = x\nfolder = /srv/web/x\npass = 127.0.0.1:3000\n").unwrap_err();
+    assert!(both[0].th.contains("อย่างเดียว"));
+    let neither = Settings::parse("[site x]\nname = x\n").unwrap_err();
+    assert!(neither[0].th.contains("โปรแกรมที่ส่งต่อให้"));
+    let wrong = Settings::parse("[site x]\nname = x\npass = 127.0.0.1:80\n").unwrap_err();
+    assert!(wrong.iter().any(|p| p.line == 3 && p.th.contains("127.0.0.1:80")));
+}
+
+/// Requests to a passing site are routed to it, below its path; stopped, it is Off as any site.
+#[test]
+fn passing_sites_are_routed() {
+    let mut s = Settings::parse("[site desk]\nname = desk\npass = 127.0.0.1:7070\n\n[site api]\npath = /api\npass = 127.0.0.1:9000\n").unwrap();
+    assert!(matches!(route(&s, "home.arpa", Some("desk.home.arpa"), "/a/b"), Route::Pass(site, rest) if site.id == "desk" && rest == "/a/b"));
+    assert!(matches!(route(&s, "home.arpa", Some("office-srv"), "/api/v1/x"), Route::Pass(site, rest) if site.id == "api" && rest == "/v1/x"));
+    assert_eq!(route(&s, "home.arpa", Some("office-srv"), "/api"), Route::Slash("/api/".into()));
+    assert_eq!(route(&s, "home.arpa", Some("desk"), "/phai/"), Route::Phai, "/phai/ stays the admin pages'");
+    s.sites[0].on = false;
+    assert!(matches!(route(&s, "home.arpa", Some("desk"), "/"), Route::Off(_)));
+}
+
+/// The target the program is asked: the request's own; a path site's path taken off.
+#[test]
+fn the_target_passed_on() {
+    let s = Settings::parse("[site desk]\nname = desk\npass = 127.0.0.1:7070\n\n[site api]\npath = /api\npass = 127.0.0.1:9000\n").unwrap();
+    assert_eq!(pass_target(&s.sites[0], "/a%20b/c", "x=1&y=%2F", "/a b/c"), "/a%20b/c?x=1&y=%2F", "encoding kept");
+    assert_eq!(pass_target(&s.sites[1], "/api/v1/x", "", "/v1/x"), "/v1/x");
+    assert_eq!(pass_target(&s.sites[1], "/api/", "q", "/"), "/?q");
+    // the site's path sent encoded: the cleaned rest, encoded again
+    assert_eq!(pass_target(&s.sites[1], "/%61pi/a%20b", "", "/a b"), "/a%20b");
+}
+
+fn head_of(t: &str) -> (String, Vec<(String, String)>) {
+    let mut r = t.as_bytes();
+    let req = phai_http::read_request_head(&mut r, &phai_http::Limits::default()).unwrap().unwrap();
+    (req.target.clone(), req.headers)
+}
+
+/// The head passed on: this connection's fields gone, Host kept, who asked said by this server
+/// only, Via marked, the body framed; a request that has been here before: 508.
+#[test]
+fn the_head_passed_on() {
+    let s = Settings::parse("[site api]\npath = /api\npass = 127.0.0.1:9000\n").unwrap();
+    let (_, h) = head_of("POST /api/x HTTP/1.1\r\nHost: office-srv\r\nConnection: keep-alive, X-Secret\r\nX-Secret: 1\r\nKeep-Alive: 5\r\nX-Forwarded-For: 6.6.6.6\r\nCookie: a=b\r\nExpect: 100-continue\r\nContent-Length: 3\r\nUser-Agent: t\r\n\r\n");
+    let out = pass_head("POST", "/x", &h, "192.168.50.100", Some("office-srv"), &s.sites[0], "office-srv", phai_http::Framing::Length(3)).unwrap();
+    let mut r = out.as_bytes();
+    let req = phai_http::read_request_head(&mut r, &phai_http::Limits::default()).unwrap().unwrap();
+    assert_eq!((req.method.as_str(), req.target.as_str()), ("POST", "/x"));
+    assert_eq!(req.header("host"), Some("office-srv"));
+    assert_eq!(req.header("x-secret"), None, "named in Connection");
+    assert_eq!(req.header("keep-alive"), None);
+    assert_eq!(req.header("expect"), None, "phai-web answers 100-continue itself");
+    assert_eq!(req.header("x-forwarded-for"), Some("192.168.50.100"), "the asker's own X-Forwarded-For dropped");
+    assert_eq!(req.headers.iter().filter(|(n, _)| n == "x-forwarded-for").count(), 1);
+    assert_eq!(req.header("forwarded"), Some("for=192.168.50.100;host=\"office-srv\";proto=http"));
+    assert_eq!(req.header("x-forwarded-prefix"), Some("/api"));
+    assert_eq!(req.header("via"), Some("1.1 office-srv (Phai Web)"));
+    assert_eq!(req.header("content-length"), Some("3"));
+    assert_eq!(req.header("connection"), Some("close"));
+    assert_eq!(req.header("cookie"), Some("a=b"));
+    assert_eq!(req.header("user-agent"), Some("t"));
+    // WebSocket: the Upgrade asked for is passed on with it
+    let (_, h) = head_of("GET /api/ws HTTP/1.1\r\nHost: office-srv\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: abc\r\nSec-WebSocket-Version: 13\r\n\r\n");
+    let out = pass_head("GET", "/ws", &h, "::1", None, &s.sites[0], "office-srv", phai_http::Framing::None).unwrap();
+    assert!(out.contains("\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n"), "{out}");
+    assert!(out.to_ascii_lowercase().contains("\r\nsec-websocket-key: abc\r\n") && out.contains("for=\"[::1]\""), "{out}");
+    assert_eq!(upgrade_of(&h).as_deref(), Some("websocket"));
+    // Upgrade without Connection: upgrade is not an upgrade
+    let (_, h) = head_of("GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\n\r\n");
+    assert_eq!(upgrade_of(&h), None);
+    // round and round: 508
+    let (_, h) = head_of("GET / HTTP/1.1\r\nHost: x\r\nVia: 1.1 other, 1.1 office-srv (Phai Web)\r\n\r\n");
+    assert_eq!(pass_head("GET", "/", &h, "1.2.3.4", None, &s.sites[0], "office-srv", phai_http::Framing::None), Err(508));
+    let (_, h) = head_of(&format!("GET / HTTP/1.1\r\nHost: x\r\nVia: {}\r\n\r\n", (0..8).map(|i| format!("1.1 p{i}")).collect::<Vec<_>>().join(", ")));
+    assert_eq!(pass_head("GET", "/", &h, "1.2.3.4", None, &s.sites[0], "office-srv", phai_http::Framing::None), Err(508));
+    let (_, h) = head_of("GET / HTTP/1.1\r\nHost: x\r\nVia: 1.1 other\r\n\r\n");
+    assert!(pass_head("GET", "/", &h, "1.2.3.4", None, &s.sites[0], "office-srv", phai_http::Framing::None).unwrap().contains("Via: 1.1 other, 1.1 office-srv (Phai Web)\r\n"));
+}
+
+/// The program's answer's fields going back: its connection's and its framing's gone.
+#[test]
+fn the_answer_passed_back() {
+    let h = vec![("content-type".to_string(), "text/html".to_string()), ("connection".to_string(), "close, X-Mine".to_string()), ("x-mine".to_string(), "1".to_string()), ("transfer-encoding".to_string(), "chunked".to_string()), ("set-cookie".to_string(), "s=1".to_string()), ("set-cookie".to_string(), "t=2".to_string()), ("date".to_string(), "x".to_string()), ("content-length".to_string(), "9".to_string())];
+    assert_eq!(pass_back(&h), vec![("Content-Type".to_string(), "text/html".to_string()), ("Set-Cookie".to_string(), "s=1".to_string()), ("Set-Cookie".to_string(), "t=2".to_string())]);
+    assert!(pass_error_page(502, "127.0.0.1:7070").contains("127.0.0.1:7070"));
+    assert!(pass_error_page(508, "x").contains("วนกลับ"));
 }

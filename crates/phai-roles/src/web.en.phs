@@ -33,3 +33,5 @@ folder.Text = Empty: /srv/web/the site's name
 new.Text = New site
 # บันทึก
 save.Text = Save
+# what the site answers with
+l_serve.Text = Content

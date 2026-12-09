@@ -275,10 +275,25 @@ fn split_target(method: &str, target: &str) -> Result<(String, String), Error> {
     Ok((path.to_string(), query.to_string()))
 }
 
-/// The body as RFC 9112 6.3 frames it: chunked, Content-Length, or none.
-fn read_body<R: BufRead>(r: &mut R, headers: &[(String, String)], minor: u8, limits: &Limits) -> Result<Vec<u8>, Error> {
-    let te: Vec<&str> = headers.iter().filter(|(n, _)| n == "transfer-encoding").map(|(_, v)| v.as_str()).collect();
-    let cl: Vec<&str> = headers.iter().filter(|(n, _)| n == "content-length").map(|(_, v)| v.as_str()).collect();
+/// How a message's body is framed (RFC 9112 6.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Framing {
+    /// No body (a request with neither field; a response to HEAD, 1xx, 204, 304).
+    None,
+    /// `Content-Length` bytes.
+    Length(u64),
+    /// `Transfer-Encoding: chunked`.
+    Chunked,
+    /// A response with neither field: the body runs to the end of the connection.
+    Close,
+}
+
+/// The framing of a message with these fields: chunked, Content-Length, or neither (`none` then).
+/// The rules of RFC 9112 6.3: both fields, a coding other than chunked, Transfer-Encoding in
+/// HTTP/1.0, Content-Lengths that differ or are not numbers are errors.
+fn framing(headers: &[(String, String)], minor: u8, none: Framing) -> Result<Framing, Error> {
+    let te: Vec<&str> = headers.iter().filter(|(n, _)| n.eq_ignore_ascii_case("transfer-encoding")).map(|(_, v)| v.as_str()).collect();
+    let cl: Vec<&str> = headers.iter().filter(|(n, _)| n.eq_ignore_ascii_case("content-length")).map(|(_, v)| v.as_str()).collect();
     if !te.is_empty() {
         if !cl.is_empty() {
             return Err(Error::Bad("both Transfer-Encoding and Content-Length"));
@@ -290,10 +305,10 @@ fn read_body<R: BufRead>(r: &mut R, headers: &[(String, String)], minor: u8, lim
         if codings != ["chunked"] {
             return Err(Error::NotImplemented);
         }
-        return read_chunked(r, limits.body, limits);
+        return Ok(Framing::Chunked);
     }
     if cl.is_empty() {
-        return Ok(Vec::new());
+        return Ok(none);
     }
     // Several equal values (or a list of them) count as one; different ones are an error (6.3).
     let mut n: Option<u64> = None;
@@ -308,13 +323,141 @@ fn read_body<R: BufRead>(r: &mut R, headers: &[(String, String)], minor: u8, lim
         }
         n = Some(x);
     }
-    let n = n.unwrap_or(0);
-    if n > limits.body as u64 {
-        return Err(Error::BodyTooLarge);
+    Ok(Framing::Length(n.unwrap_or(0)))
+}
+
+/// How a request's body is framed (read it with [`Chunked`] or `take`, or [`read_request_body`]).
+pub fn request_framing(req: &Request) -> Result<Framing, Error> {
+    framing(&req.headers, req.minor, Framing::None)
+}
+
+/// How a response's body is framed; `head`: it answers a HEAD (no body whatever it says).
+pub fn response_framing(res: &Response, head: bool) -> Result<Framing, Error> {
+    if head || res.status == 204 || res.status == 304 || (100..200).contains(&res.status) {
+        return Ok(Framing::None);
     }
-    let mut body = vec![0; n as usize];
-    r.read_exact(&mut body)?;
-    Ok(body)
+    framing(&res.headers, 1, Framing::Close)
+}
+
+/// The body as RFC 9112 6.3 frames it: chunked, Content-Length, or none.
+fn read_body<R: BufRead>(r: &mut R, headers: &[(String, String)], minor: u8, limits: &Limits) -> Result<Vec<u8>, Error> {
+    match framing(headers, minor, Framing::None)? {
+        Framing::Chunked => read_chunked(r, limits.body, limits),
+        Framing::Length(n) => {
+            if n > limits.body as u64 {
+                return Err(Error::BodyTooLarge);
+            }
+            let mut body = vec![0; n as usize];
+            r.read_exact(&mut body)?;
+            Ok(body)
+        }
+        Framing::None | Framing::Close => Ok(Vec::new()),
+    }
+}
+
+/// A chunked body (RFC 9112 7.1) read as plain bytes, a chunk at a time and never all in memory:
+/// sizes in hexadecimal, extensions ignored, the trailer read and dropped. A size line or trailer
+/// that breaks the grammar, or a connection that ends inside the body, is an error (never a short
+/// body taken as whole).
+pub struct Chunked<'a, R: BufRead> {
+    r: &'a mut R,
+    /// Bytes left of the chunk being read; `None` before a size line.
+    left: Option<u64>,
+    done: bool,
+}
+
+impl<'a, R: BufRead> Chunked<'a, R> {
+    pub fn new(r: &'a mut R) -> Self {
+        Chunked { r, left: None, done: false }
+    }
+}
+
+fn bad(why: &'static str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, why)
+}
+
+fn as_io(e: Error) -> io::Error {
+    match e {
+        Error::Io(e) => e,
+        e => io::Error::new(io::ErrorKind::InvalidData, e.to_string()),
+    }
+}
+
+impl<R: BufRead> Read for Chunked<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.done || buf.is_empty() {
+            return Ok(0);
+        }
+        if self.left.is_none() {
+            let line = read_line(self.r, 1024, || Error::Bad("a chunk size line too long")).map_err(as_io)?.ok_or_else(|| io::Error::from(io::ErrorKind::UnexpectedEof))?;
+            let size_text = trim_ows(line.split(|&b| b == b';').next().unwrap_or(&[]));
+            if size_text.is_empty() || size_text.len() > 15 || !size_text.iter().all(u8::is_ascii_hexdigit) {
+                return Err(bad("a chunk size that is not hexadecimal"));
+            }
+            let size = u64::from_str_radix(std::str::from_utf8(size_text).unwrap_or("0"), 16).map_err(|_| bad("a chunk size that is not hexadecimal"))?;
+            if size == 0 {
+                read_fields(self.r, &Limits::default()).map_err(as_io)?;
+                self.done = true;
+                return Ok(0);
+            }
+            self.left = Some(size);
+        }
+        let left = self.left.unwrap_or(0);
+        let want = buf.len().min(left.min(usize::MAX as u64) as usize);
+        let n = self.r.read(&mut buf[..want])?;
+        if n == 0 {
+            return Err(io::Error::from(io::ErrorKind::UnexpectedEof));
+        }
+        if left - n as u64 == 0 {
+            // the chunk's CRLF (a lone LF taken too, as for lines)
+            let mut end = [0u8; 1];
+            self.r.read_exact(&mut end)?;
+            if end[0] == b'\r' {
+                self.r.read_exact(&mut end)?;
+            }
+            if end[0] != b'\n' {
+                return Err(bad("a chunk longer than its size"));
+            }
+            self.left = None;
+        } else {
+            self.left = Some(left - n as u64);
+        }
+        Ok(n)
+    }
+}
+
+/// Bytes written as a chunked body: each `write` one chunk, [`ChunkedWriter::finish`] the last
+/// (empty) chunk. For a body whose length is not known when its head is sent.
+pub struct ChunkedWriter<'a, W: Write> {
+    w: &'a mut W,
+}
+
+impl<'a, W: Write> ChunkedWriter<'a, W> {
+    pub fn new(w: &'a mut W) -> Self {
+        ChunkedWriter { w }
+    }
+
+    pub fn finish(self) -> io::Result<()> {
+        self.w.write_all(b"0\r\n\r\n")?;
+        self.w.flush()
+    }
+}
+
+impl<W: Write> Write for ChunkedWriter<'_, W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        let mut out = format!("{:x}\r\n", buf.len()).into_bytes();
+        out.extend_from_slice(buf);
+        out.extend_from_slice(b"\r\n");
+        self.w.write_all(&out)?;
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.w.flush()
+    }
 }
 
 /// chunked (RFC 9112 7.1): sizes in hexadecimal, extensions ignored, trailer fields read and dropped.
@@ -353,6 +496,20 @@ fn read_chunked<R: BufRead>(r: &mut R, max: usize, limits: &Limits) -> Result<Ve
 
 /// Reads one request. `Ok(None)`: the connection closed before a request began.
 pub fn read_request<R: BufRead>(r: &mut R, limits: &Limits) -> Result<Option<Request>, Error> {
+    let Some(mut req) = read_request_head(r, limits)? else { return Ok(None) };
+    req.body = read_body(r, &req.headers, req.minor, limits)?;
+    Ok(Some(req))
+}
+
+/// A request's body after [`read_request_head`], all of it (at most `limits.body`).
+pub fn read_request_body<R: BufRead>(r: &mut R, req: &mut Request, limits: &Limits) -> Result<(), Error> {
+    req.body = read_body(r, &req.headers, req.minor, limits)?;
+    Ok(())
+}
+
+/// Reads a request's line and fields, and checks its framing, but not its body: for a body passed
+/// on a piece at a time ([`request_framing`]). `body` is empty.
+pub fn read_request_head<R: BufRead>(r: &mut R, limits: &Limits) -> Result<Option<Request>, Error> {
     // RFC 9112 2.2: at least one empty line before the request line is ignored.
     let mut line = None;
     for _ in 0..4 {
@@ -374,13 +531,15 @@ pub fn read_request<R: BufRead>(r: &mut R, limits: &Limits) -> Result<Option<Req
         return Err(Error::Bad("not exactly one Host"));
     }
     let (path, query) = split_target(&method, &target)?;
-    let body = read_body(r, &headers, minor, limits)?;
-    Ok(Some(Request { method, target, path, query, minor, headers, body }))
+    framing(&headers, minor, Framing::None)?;
+    Ok(Some(Request { method, target, path, query, minor, headers, body: Vec::new() }))
 }
 
 /// The reason phrase for a status code (RFC 9110 15).
 pub fn reason(status: u16) -> &'static str {
     match status {
+        100 => "Continue",
+        101 => "Switching Protocols",
         200 => "OK",
         201 => "Created",
         204 => "No Content",
@@ -409,6 +568,7 @@ pub fn reason(status: u16) -> &'static str {
         503 => "Service Unavailable",
         504 => "Gateway Timeout",
         505 => "HTTP Version Not Supported",
+        508 => "Loop Detected",
         _ => "",
     }
 }
@@ -470,6 +630,14 @@ impl Response {
     /// The status line and fields only, with `Content-Length: length` (none for 1xx, 204 and
     /// 304): for a body sent after them a piece at a time (a large file).
     pub fn head_bytes(&self, now_unix: u64, length: u64) -> Vec<u8> {
+        self.head_framed(now_unix, Framing::Length(length))
+    }
+
+    /// The status line and fields, the body framed as said: `Length` (Content-Length), `Chunked`
+    /// (Transfer-Encoding: chunked, for an HTTP/1.1 asker), `Close` (neither: the body ends when the
+    /// connection does), `None` (no body field). Always `Connection: close`, except a 101 (the
+    /// connection goes on as the other protocol).
+    pub fn head_framed(&self, now_unix: u64, body: Framing) -> Vec<u8> {
         let mut out = format!("HTTP/1.1 {} {}\r\n", self.status, reason(self.status)).into_bytes();
         let no_body = self.status == 204 || self.status == 304 || (100..200).contains(&self.status);
         let mut fields = vec![("Date".to_string(), date::imf_fixdate(now_unix))];
@@ -477,9 +645,15 @@ impl Response {
             fields.push(("Server".to_string(), "phaid".to_string()));
         }
         if !no_body {
-            fields.push(("Content-Length".to_string(), length.to_string()));
+            match body {
+                Framing::Length(n) => fields.push(("Content-Length".to_string(), n.to_string())),
+                Framing::Chunked => fields.push(("Transfer-Encoding".to_string(), "chunked".to_string())),
+                Framing::Close | Framing::None => {}
+            }
         }
-        fields.push(("Connection".to_string(), "close".to_string()));
+        if self.status != 101 {
+            fields.push(("Connection".to_string(), "close".to_string()));
+        }
         for (n, v) in fields.iter().chain(self.headers.iter()) {
             // a value never carries a line break into the message
             let v: String = v.chars().filter(|c| *c != '\r' && *c != '\n').collect();
@@ -498,6 +672,24 @@ impl Response {
 /// The answer to a request that could not be read, if one can be sent.
 pub fn error_response(e: &Error) -> Option<Response> {
     e.status().map(|s| Response::text(s, &format!("{s} {}\n", reason(s))))
+}
+
+/// A response's status line and fields, its body left to read ([`response_framing`]).
+pub fn read_response_head<R: BufRead>(r: &mut R) -> Result<Response, Error> {
+    let limits = Limits { line: 8192, header_bytes: 64 * 1024, headers: 200, body: 0 };
+    let line = read_line(r, limits.line, || Error::UriTooLong)?.ok_or_else(|| Error::Io(io::ErrorKind::UnexpectedEof.into()))?;
+    let text = String::from_utf8_lossy(&line);
+    let mut parts = text.splitn(3, ' ');
+    let (Some(version), Some(code)) = (parts.next(), parts.next()) else { return Err(Error::Bad("not a status line")) };
+    if !version.starts_with("HTTP/1.") {
+        return Err(Error::Version);
+    }
+    let status: u16 = match code.parse() {
+        Ok(s) if code.len() == 3 && (100..600).contains(&s) => s,
+        _ => return Err(Error::Bad("a status code that is not three digits")),
+    };
+    let headers = read_fields(r, &limits)?;
+    Ok(Response { status, headers, body: Vec::new() })
 }
 
 /// A response as the asking side reads it (RFC 9112 4, 6.3).
@@ -766,5 +958,95 @@ mod tests {
         assert_eq!((to.to_string().as_str(), host.as_str()), ("10.9.0.1:80", "10.9.0.1:80"));
         assert!(!interface_name(".."));
         assert!(interface_name("eth1") && interface_name("br-lan.10"));
+    }
+
+    /// A request's head alone: its body left on the connection, framed as it says.
+    #[test]
+    fn a_head_then_its_body_a_piece_at_a_time() {
+        let bytes = b"POST /up HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n5;ext=1\r\nhello\r\n6\r\n world\r\n0\r\nTrailer-A: b\r\n\r\nNEXT";
+        let mut r = io::BufReader::with_capacity(3, &bytes[..]);
+        let req = read_request_head(&mut r, &Limits::default()).unwrap().unwrap();
+        assert!(req.body.is_empty());
+        assert_eq!(request_framing(&req).unwrap(), Framing::Chunked);
+        let mut body = Vec::new();
+        Chunked::new(&mut r).read_to_end(&mut body).unwrap();
+        assert_eq!(body, b"hello world");
+        let mut rest = String::new();
+        r.read_to_string(&mut rest).unwrap();
+        assert_eq!(rest, "NEXT", "the trailer read, nothing after it");
+        // a body far over Limits::body: the head is still read (it is passed on, not kept)
+        let big = b"PUT /f HTTP/1.1\r\nHost: x\r\nContent-Length: 999999999999\r\n\r\n";
+        let req = read_request_head(&mut &big[..], &Limits::default()).unwrap().unwrap();
+        assert_eq!(request_framing(&req).unwrap(), Framing::Length(999_999_999_999));
+        // framing errors are found with the head
+        let both = b"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\nTransfer-Encoding: chunked\r\n\r\n";
+        assert!(matches!(read_request_head(&mut &both[..], &Limits::default()), Err(Error::Bad(_))));
+        let gzip = b"POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: gzip, chunked\r\n\r\n";
+        assert!(matches!(read_request_head(&mut &gzip[..], &Limits::default()), Err(Error::NotImplemented)));
+        // the whole body after the head, as read_request reads it
+        let small = b"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\n\r\nabc";
+        let mut r = &small[..];
+        let mut req = read_request_head(&mut r, &Limits::default()).unwrap().unwrap();
+        read_request_body(&mut r, &mut req, &Limits::default()).unwrap();
+        assert_eq!(req.body, b"abc");
+    }
+
+    /// Chunked bodies that break the grammar, or end early, are errors, never a short body.
+    #[test]
+    fn chunked_that_is_wrong() {
+        for bad in [&b"zz\r\nabc\r\n0\r\n\r\n"[..], b"3\r\nabcd\r\n0\r\n\r\n", b"5\r\nabc", b"3\r\nabc\r\n", b"1234567890123456\r\n"] {
+            let mut r = bad;
+            let mut out = Vec::new();
+            assert!(Chunked::new(&mut r).read_to_end(&mut out).is_err(), "{:?}", String::from_utf8_lossy(bad));
+        }
+        // a lone LF after a chunk and after a size line is taken (as for lines)
+        let mut r = &b"3\nabc\n0\n\n"[..];
+        let mut out = Vec::new();
+        Chunked::new(&mut r).read_to_end(&mut out).unwrap();
+        assert_eq!(out, b"abc");
+    }
+
+    /// What ChunkedWriter writes, Chunked reads back; an empty write writes no chunk (an empty
+    /// chunk would end the body).
+    #[test]
+    fn chunked_both_ways() {
+        let mut wire = Vec::new();
+        let mut w = ChunkedWriter::new(&mut wire);
+        w.write_all(b"one ").unwrap();
+        w.write_all(b"").unwrap();
+        w.write_all(&[b'x'; 70000]).unwrap();
+        w.finish().unwrap();
+        assert!(wire.starts_with(b"4\r\none \r\n11170\r\n"));
+        assert!(wire.ends_with(b"x\r\n0\r\n\r\n"));
+        let mut r = &wire[..];
+        let mut out = Vec::new();
+        Chunked::new(&mut r).read_to_end(&mut out).unwrap();
+        assert_eq!(out.len(), 70004);
+    }
+
+    /// A response's head, and how its body is framed (RFC 9112 6.3).
+    #[test]
+    fn response_heads() {
+        let mut r = &b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello"[..];
+        let res = read_response_head(&mut r).unwrap();
+        assert_eq!(response_framing(&res, false).unwrap(), Framing::Length(5));
+        assert_eq!(response_framing(&res, true).unwrap(), Framing::None, "HEAD");
+        assert_eq!(r, b"hello");
+        let res = read_response_head(&mut &b"HTTP/1.0 200 OK\r\n\r\n"[..]).unwrap();
+        assert_eq!(response_framing(&res, false).unwrap(), Framing::Close);
+        let res = read_response_head(&mut &b"HTTP/1.1 304 Not Modified\r\nContent-Length: 9\r\n\r\n"[..]).unwrap();
+        assert_eq!(response_framing(&res, false).unwrap(), Framing::None);
+        let res = read_response_head(&mut &b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n"[..]).unwrap();
+        assert_eq!(res.status, 101);
+        assert!(read_response_head(&mut &b"HTTP/1.1 99 x\r\n\r\n"[..]).is_err());
+        assert!(read_response_head(&mut &b"HTTP/1.1 700 x\r\n\r\n"[..]).is_err());
+        // written back: each framing as asked; a 101 keeps its connection
+        let res = Response::new(200).with("Server", "t");
+        let h = String::from_utf8(res.head_framed(0, Framing::Chunked)).unwrap();
+        assert!(h.contains("Transfer-Encoding: chunked\r\n") && !h.contains("Content-Length") && h.contains("Connection: close"));
+        let h = String::from_utf8(res.head_framed(0, Framing::Close)).unwrap();
+        assert!(!h.contains("Content-Length") && !h.contains("Transfer-Encoding"));
+        let h = String::from_utf8(Response::new(101).with("Upgrade", "websocket").head_framed(0, Framing::None)).unwrap();
+        assert!(h.starts_with("HTTP/1.1 101 Switching Protocols\r\n") && !h.contains("Connection: close"));
     }
 }
