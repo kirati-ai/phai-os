@@ -2,14 +2,7 @@
 //! each with seeds: valid inputs made by the crate's own writer, or files of the repository. A
 //! reader may refuse any input; it must not panic, hang or run out of memory doing it.
 
-/// One reader to fuzz.
-pub struct Target {
-    pub name: &'static str,
-    /// Text readers get valid UTF-8 (their inputs are text before they see them).
-    pub text: bool,
-    pub seeds: fn() -> Vec<Vec<u8>>,
-    pub run: fn(&[u8]),
-}
+pub use phai_fuzz::Target;
 
 fn t(s: &str) -> Vec<u8> {
     s.as_bytes().to_vec()
@@ -19,11 +12,6 @@ fn text_of(b: &[u8]) -> String {
     String::from_utf8_lossy(b).into_owned()
 }
 
-/// A seed folder given at run time (`--seeds DIR`: DIR/NAME/*), for files too big to build in.
-pub fn extra_seeds(dir: Option<&str>, name: &str) -> Vec<Vec<u8>> {
-    let Some(d) = dir else { return Vec::new() };
-    std::fs::read_dir(std::path::Path::new(d).join(name)).map(|rd| rd.flatten().filter_map(|e| std::fs::read(e.path()).ok()).collect()).unwrap_or_default()
-}
 
 pub fn all() -> Vec<Target> {
     vec![
