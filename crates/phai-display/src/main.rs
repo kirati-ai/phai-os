@@ -285,6 +285,10 @@ mod desk {
         /// The boot screen's last picture and when phai-display began: its first frames fade from
         /// it, 0.4 s (the owner: the boot screen then the desktop, no black between).
         fade_in: Option<(Vec<u32>, Instant)>,
+        /// The login page's wind; being made in a thread; too slow on this machine (still until restart).
+        breeze: Option<Breeze>,
+        breeze_rx: Option<std::sync::mpsc::Receiver<phai_display::bamboo::Grove>>,
+        breeze_off: bool,
         clients: HashMap<u64, Client>,
         next_client: u64,
         wins: Vec<Win>,
@@ -518,14 +522,42 @@ mod desk {
         read(account::LIVE_USER)
     }
 
-    /// The login page for `people`, with "someone of the office" when this machine joined one.
+    /// The login page for `people`, with "someone of the office" when this machine joined one;
+    /// its curtain down (the time over the grove) until a key or a press lifts it.
     fn login_page(people: Vec<(String, String)>, first: &str) -> shell::Login {
-        let l = shell::Login::of(people, first);
+        let mut l = shell::Login::of(people, first);
+        l.curtain = true;
         match std::fs::read_to_string(account::OFFICE_FILE).ok().and_then(|t| account::office_name(&t)) {
             Some(server) => l.with_office(&server),
             None => l,
         }
     }
+
+    /// The wind in the login page's grove (the owner, 2026-12-10: "ต้นไผ่แต่ละต้น เอนไปมา พร้อมด้วย
+    /// แสงฟองอากาศ", "แสงข้างหลังให้เคลื่อนที่", "ไม่ต้องเป็น loop นะ ให้เป็น random"): the grove in
+    /// parts (bamboo::Grove), put together again for each frame and frosted for the card's glass.
+    struct Breeze {
+        grove: phai_display::bamboo::Grove,
+        /// This page's own wind: another login page, another.
+        seed: u32,
+        born: Instant,
+        due: Instant,
+        /// The last frames' cost (the grove and its frost), ms: only the last few are kept.
+        costs: Vec<f32>,
+        /// The log told it is slower than the wind's pace here (said again only when it changes).
+        slow_said: bool,
+        /// The still wallpaper and its frost, put back when the wind stops.
+        still: (std::sync::Arc<Vec<u32>>, std::sync::Arc<Vec<u32>>),
+    }
+
+    /// A frame of the wind each 33 ms at most (30 a second: the wind is slow; the screen's refresh
+    /// is not needed). The grove moves all the time the login page shows (the owner, 2026-12-10:
+    /// "มันควรจะไหวตลอดเลย"): a slow machine takes fewer frames, never none.
+    const BREEZE_FRAME: Duration = Duration::from_millis(33);
+    /// On battery, a frame each 100 ms at most: still moving, a third of the work.
+    const BREEZE_BATTERY: Duration = Duration::from_millis(100);
+    /// The card goes down again after this long with nothing typed.
+    const CURTAIN_AFTER: Duration = Duration::from_secs(60);
 
     /// The people the login page offers: everyone who can log in here and has a password
     /// (account::people), as (login name, the name people read).
@@ -841,6 +873,9 @@ mod desk {
             ghosts: vec![],
             backdrop: None,
             painters: Vec::new(),
+            breeze: None,
+            breeze_rx: None,
+            breeze_off: false,
             notice: None,
             fade_in: from_splash.map(|p| (p, Instant::now())),
             ghost_damage: Rect::default(),
@@ -1003,6 +1038,8 @@ mod desk {
             let wants = d.full || !d.damage.is_empty();
             let interval = shell::frame_interval(d.screen.mode.vrefresh);
             let timeout = match (wants, flips) {
+                // the login page's wind: woken for its next frame (or to see whether its grove is made)
+                (false, _) if d.breeze.is_some() || d.breeze_rx.is_some() => d.breeze.as_ref().map_or(20, |b| b.due.saturating_duration_since(Instant::now()).as_millis() as i32),
                 (false, _) => 250,
                 // waiting for the flip's event (two refreshes at most: then the clock's way)
                 (true, true) if d.screen.flip_pending() => (interval * 2).as_millis() as i32,
@@ -1164,7 +1201,7 @@ mod desk {
                 self.toast("บัญชีนี้ไม่มีรหัสผ่าน จึงล็อกไม่ได้".into());
                 return;
             }
-            self.login = Some(shell::Login { who: a.full_name.clone(), locked: true, ..Default::default() });
+            self.login = Some(shell::Login { who: a.full_name.clone(), locked: true, curtain: true, ..Default::default() });
             self.menu = None;
             // the program in front lets go of the keyboard
             let keep = self.focus;
@@ -1234,6 +1271,13 @@ mod desk {
         /// Typing on the login page: Thai or English (Grave switches), Enter checks.
         fn login_key(&mut self, press: Option<Press>) {
             let Some(l) = self.login.as_mut() else { return };
+            // the curtain: any key lifts it, and is only that (a space pressed to wake the screen
+            // is not the password's first letter), as Windows' lock screen
+            if l.curtain {
+                l.curtain = false;
+                self.full = true;
+                return;
+            }
             if l.busy {
                 return;
             }
@@ -1242,7 +1286,12 @@ mod desk {
                     l.type_char(c);
                 }
                 Some(Press::Key(phai_input::KEY_BACKSPACE)) => l.back(),
+                // Esc: what was typed forgotten; with nothing typed, the curtain down again
                 Some(Press::Key(phai_input::KEY_ESC)) => {
+                    if l.password.is_empty() && l.typed.is_empty() && l.step == shell::Step::Password {
+                        l.curtain = true;
+                        l.show = false;
+                    }
                     l.password.clear();
                     l.typed.clear();
                 }
@@ -1436,6 +1485,7 @@ mod desk {
                 self.policy = phai_directory::Policy::default();
             }
             self.login = None;
+            self.calm();
             // another person than the last: their runtime folder and the screen's socket are
             // theirs now, and they are the one the next start offers first
             if self.person.as_ref().map(|p| p.uid) != Some(a.uid) {
@@ -3028,6 +3078,9 @@ mod desk {
             let t = Instant::now();
             self.canvas = Canvas::scaled(w, h, self.canvas.scale);
             let (wall, frost) = phai_display::wallpaper(w, h);
+            // a wind of the old size let go first (it would put the old still grove back)
+            self.breeze = None;
+            self.breeze_rx = None;
             (self.look.wallpaper, self.look.frosted) = (wall.into(), frost.into());
             self.settings.now = (w as u16, h as u16);
             self.relayout(ow, oh);
@@ -4856,6 +4909,14 @@ mod desk {
         fn button(&mut self, code: u16, pressed: bool) {
             let (sw, sh) = (self.w(), self.h());
             if let Some(l) = self.login.as_mut() {
+                // a press (or a touch) lifts the curtain, and is only that
+                if l.curtain {
+                    if pressed {
+                        l.curtain = false;
+                        self.full = true;
+                    }
+                    return;
+                }
                 // nothing under the login page may be clicked (login.phf's form): the password's eye
                 // shows or hides it, a person under the card is chosen
                 let (x, y) = (self.ptr.0 as i32, self.ptr.1 as i32);
@@ -4866,6 +4927,14 @@ mod desk {
                     }
                     Some(phai_display::login::Press::Person(i)) if pressed => {
                         l.choose(i);
+                        self.full = true;
+                    }
+                    // outside the card: it goes down, what was typed forgotten (not while the
+                    // Server is being asked)
+                    Some(phai_display::login::Press::Away) if pressed && !l.busy => {
+                        l.curtain = true;
+                        l.show = false;
+                        l.password.clear();
                         self.full = true;
                     }
                     _ => {}
@@ -5485,8 +5554,106 @@ mod desk {
             }
         }
 
+        /// The wind stopped: the still wallpaper back, the grove's parts let go.
+        fn calm(&mut self) {
+            self.breeze_rx = None;
+            if let Some(b) = self.breeze.take() {
+                (self.look.wallpaper, self.look.frosted) = b.still;
+                self.full = true;
+            }
+        }
+
+        /// Whether the grove moves now: always while the login page shows, unless turned off
+        /// (`PHAI_WIND=off` in phai-display's environment) or its parts could not be made.
+        fn breeze_wanted(&self) -> bool {
+            self.login.is_some() && !self.breeze_off && std::env::var_os("PHAI_WIND").map_or(true, |v| v != "off")
+        }
+
+        /// The next frame of the login page's wind, when one is due.
+        fn breeze_tick(&mut self) {
+            if !self.breeze_wanted() {
+                self.calm();
+                return;
+            }
+            let (w, h) = (self.screen.width as usize, self.screen.height as usize);
+            if self.breeze.is_none() {
+                // the grove's parts are made in a thread (a few hundred ms on a slow machine): the
+                // page answers keys meanwhile, still
+                let Some(rx) = &self.breeze_rx else {
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    std::thread::spawn(move || {
+                        let _ = tx.send(phai_display::bamboo::Grove::new(w, h, 0x5EED_0B5));
+                    });
+                    self.breeze_rx = Some(rx);
+                    return;
+                };
+                let grove = match rx.try_recv() {
+                    Ok(g) => g,
+                    Err(std::sync::mpsc::TryRecvError::Empty) => return,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        eprintln!("phai-display: the grove's wind could not be made: still");
+                        self.breeze_rx = None;
+                        self.breeze_off = true;
+                        return;
+                    }
+                };
+                self.breeze_rx = None;
+                // made for another size (the screen changed meanwhile): made again
+                if grove.size() != (w, h) {
+                    return;
+                }
+                let seed = (now_unix() as u32).wrapping_mul(0x9E37_79B9) ^ std::process::id();
+                let now = Instant::now();
+                self.breeze = Some(Breeze { grove, seed, born: now, due: now, costs: Vec::with_capacity(12), slow_said: false, still: (self.look.wallpaper.clone(), self.look.frosted.clone()) });
+                eprintln!("phai-display: the login page's grove in the wind");
+            }
+            let Some(b) = self.breeze.as_mut() else { return };
+            let now = Instant::now();
+            if now < b.due {
+                return;
+            }
+            let t = b.born.elapsed().as_secs_f32();
+            // rising over 2 s
+            let strength = (t / 2.0).clamp(0.0, 1.0);
+            let wall = b.grove.frame(phai_display::bamboo::Wind { t: t + 40.0, strength, seed: b.seed });
+            // the card's glass only when the card is up: under the curtain nothing is glass
+            let card = self.login.as_ref().is_some_and(|l| !l.curtain);
+            let frost = card.then(|| phai_display::bamboo::frost(&wall, w, h));
+            let cost = now.elapsed().as_secs_f32() * 1000.0;
+            if b.costs.len() == 12 {
+                b.costs.remove(0);
+            }
+            b.costs.push(cost);
+            // the next frame: the wind's pace, or slower where a frame takes long (half the time
+            // left to the rest of the screen and the programs), or on battery
+            let mut c = b.costs.clone();
+            c.sort_by(f32::total_cmp);
+            let typical = Duration::from_secs_f32(c[c.len() / 2] * 2.0 / 1000.0);
+            let pace = if self.battery.is_some_and(|b| !b.plugged && !b.charging) { BREEZE_BATTERY } else { BREEZE_FRAME };
+            b.due = now + pace.max(typical);
+            if b.costs.len() == 12 && b.slow_said != (typical > BREEZE_FRAME) {
+                b.slow_said = typical > BREEZE_FRAME;
+                eprintln!("phai-display: the grove's wind takes {:.0} ms a frame here: {:.0} frames a second", c[6], 1.0 / pace.max(typical).as_secs_f32());
+            }
+            self.look.wallpaper = wall.into();
+            if let Some(f) = frost {
+                self.look.frosted = f.into();
+            }
+            self.full = true;
+        }
+
         fn tick(&mut self) {
             self.login_tick();
+            self.breeze_tick();
+            // the card down again after a minute with nothing typed (what was typed forgotten)
+            if let Some(l) = self.login.as_mut() {
+                if !l.curtain && !l.busy && self.last_input.elapsed() >= CURTAIN_AFTER {
+                    l.curtain = true;
+                    l.show = false;
+                    l.password.clear();
+                    self.full = true;
+                }
+            }
             // the office's policy: locked after so long with no key, mouse or touch
             if let Some(m) = self.policy.lock_minutes {
                 if self.login.is_none() && self.session_started && !self.live && self.last_input.elapsed() >= Duration::from_secs(u64::from(m) * 60) {

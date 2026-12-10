@@ -31,6 +31,9 @@ pub enum Press {
     Person(usize),
     /// The field being typed in.
     Field,
+    /// Outside the card and the people under it: the card goes down, the curtain back (the
+    /// owner, 2026-12-10: "คลิกนอก box login box จะหายไป").
+    Away,
 }
 
 /// The form fills the `w` x `h` screen; everything in it stays in the middle.
@@ -97,6 +100,13 @@ pub fn live(l: &shell::Login, when: &When, thai: bool) -> Live {
     } else {
         live.hidden.insert("people".into());
     }
+    // the curtain: only the time and the date over the grove, no caret, nothing to type in
+    if l.curtain {
+        for c in FORM.controls.iter().filter(|c| c.id != "time" && c.id != "date") {
+            live.hidden.insert(c.id.to_string());
+        }
+        live.focus = None;
+    }
     live
 }
 
@@ -136,7 +146,15 @@ pub fn hit(w: i32, h: i32, l: &shell::Login, x: i32, y: i32) -> Option<Press> {
             }
         }
     }
-    field(w, h, l).contains(x, y).then_some(Press::Field)
+    if field(w, h, l).contains(x, y) {
+        return Some(Press::Field);
+    }
+    let on = |id: &str| place_in(w, h, &live, id).is_some_and(|r| r.contains(x, y));
+    // the card, and the people under it while they are shown, are the page's; the rest is away
+    if on("card") || (l.choosing() && on("people")) {
+        return None;
+    }
+    Some(Press::Away)
 }
 
 /// The field being typed in, on a `w` x `h` screen (the pointer is a text cursor over it).
@@ -159,6 +177,40 @@ mod tests {
         Page::of(vec![("rung".into(), "รุ่ง กิตติคุณ".into()), ("noi".into(), "น้อย".into()), ("somchai".into(), "Somchai Jaidee".into())], "noi")
     }
 
+    /// A press outside the card (and the people under it) is away; on the card it is not.
+    #[test]
+    fn a_press_outside_the_card_is_away() {
+        for l in [three(), Page::of(vec![("rung".into(), "รุ่ง".into())], "rung")] {
+            let (w, h) = (1280, 800);
+            let card = place(w, h, &l, "card").unwrap();
+            assert_ne!(hit(w, h, &l, card.x + card.w / 2, card.y + 4), Some(Press::Away));
+            for (x, y) in [(5, 5), (w - 5, h - 5), (card.x - 20, card.y + card.h / 2), (card.x + card.w + 20, card.y)] {
+                assert_eq!(hit(w, h, &l, x, y), Some(Press::Away), "({x}, {y})");
+            }
+            if l.choosing() {
+                let people = place(w, h, &l, "people").unwrap();
+                let i = hit(w, h, &l, people.x + people.w / 2, people.y + people.h / 2);
+                assert_ne!(i, Some(Press::Away));
+            }
+        }
+    }
+
+    /// The curtain down: the time and the date alone, nothing focused to type in; lifted, the card.
+    #[test]
+    fn the_curtain_shows_the_time_alone() {
+        let mut l = three();
+        l.curtain = true;
+        let live = live(&l, &ANY_TIME, true);
+        assert!(!live.hidden.contains("time") && !live.hidden.contains("date"));
+        for id in ["card", "password", "who", "people"] {
+            assert!(live.hidden.contains(id), "{id} shown under the curtain");
+        }
+        assert_eq!(live.focus, None);
+        l.curtain = false;
+        let up = super::live(&l, &ANY_TIME, true);
+        assert!(!up.hidden.contains("card") && !up.hidden.contains("password"));
+    }
+
     /// The page stands where shell.rs drew it: the card in the middle, 40 below it, the field in
     /// the card, the people in a line under it; a press finds the eye, a person, the field.
     #[test]
@@ -179,7 +231,7 @@ mod tests {
             for i in 0..3 {
                 assert_eq!(hit(w, h, &l, x0 + i * 124 + 56, row.y + 50), Some(Press::Person(i as usize)), "{w}x{h} person {i}");
             }
-            assert_eq!(hit(w, h, &l, 5, h - 5), None, "nothing else");
+            assert_eq!(hit(w, h, &l, 5, h - 5), Some(Press::Away), "outside the card");
         }
     }
 
@@ -220,7 +272,7 @@ mod tests {
         // no one at all (a machine whose accounts were read wrong): nothing to choose, no panic
         let none = Page::default();
         let _ = live(&none, &ANY_TIME, true);
-        assert_eq!(hit(1280, 800, &none, 640, 650), None);
+        assert_eq!(hit(1280, 800, &none, 640, 750), Some(Press::Away));
     }
 
     /// More people than fit in the screen's width: the line holds what fits, the one chosen in view.

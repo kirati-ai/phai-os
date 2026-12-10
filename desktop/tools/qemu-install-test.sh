@@ -79,10 +79,15 @@ wait_green 300
 # the installer's window opens a moment after the desktop
 sleep 8
 shot 1-opened
-echo ">>> Agree (Space), next (Enter), the person, install (Enter)"
+echo ">>> Agree (Space), next (Enter), the machine as it is (Enter), the person, install (Enter)"
 key spc
 shot 2-agreed
 key ret
+# เครื่องนี้ (the language, the machine's name, the time zone, the Thai keys): kept as they are
+sleep 1
+shot 2-machine
+key ret
+sleep 1
 # ไผ่ทดสอบ on the Kedmanee keys (w z j m f l v [), the Grave key to switch to Thai and back
 key grave_accent
 type "wzjmflv"
@@ -119,6 +124,12 @@ while [ "$(date +%s)" -lt "$end" ]; do
 done
 wait_green 120 || true
 sleep 3
+shot disk-curtain
+# the login page opens with its curtain down (the time over the grove in the wind); a key lifts it
+# and is only that, as Windows' lock screen
+echo ">>> A key lifts the curtain"
+key shift
+sleep 2
 shot disk-login
 echo ">>> Logging in (the test password, Enter)"
 type "phai-test"

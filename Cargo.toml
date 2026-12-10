@@ -22,6 +22,11 @@ strip = true
 [profile.release.package.phai-wayland]
 opt-level = 3
 
+# The login page's grove in the wind is drawn on the processor every frame where there is no
+# graphics card for it: speed over size.
+[profile.release.package.phai-display]
+opt-level = 3
+
 # Deflating is bulk work (Phai Office saves workbooks with it): speed over size.
 [profile.release.package.phai-gzip]
 opt-level = 3

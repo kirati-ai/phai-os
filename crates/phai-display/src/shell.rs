@@ -1131,6 +1131,9 @@ pub struct Login {
     pub first: String,
     /// The Server is being asked: Enter waits, the note says so.
     pub busy: bool,
+    /// The curtain is down: the time and the date over the grove, nothing to type in until a key
+    /// or a press lifts it (the owner, 2026-12-10, as Windows' lock screen).
+    pub curtain: bool,
 }
 
 /// What the field takes now.

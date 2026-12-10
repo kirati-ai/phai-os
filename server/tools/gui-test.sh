@@ -65,6 +65,11 @@ echo ">>> Agree (Space), next (Enter), the person, install (Enter)"
 key 39 b9
 shot 2-agreed
 key 1c 9c
+# เครื่องนี้ (the language, the machine's name, the time zone, the Thai keys): kept as they are
+sleep 1
+shot 2-machine
+key 1c 9c
+sleep 1
 # ไผ่ทดสอบ on the Kedmanee keys (w z j m f l v [), Grave to switch to Thai and back
 key 29 a9
 type "wzjmflv"
@@ -102,6 +107,9 @@ for t in 40 80 120; do
 	shot "disk-${t}s"
 done
 echo ">>> Logging in as the person (the login page: the test password, Enter)"
+# the curtain lifted first: a key (Shift) that is only that
+key 2a aa
+sleep 2
 type "phai-test"
 key 1c 9c
 sleep 8

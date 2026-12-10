@@ -9,7 +9,8 @@
 //! Rule 3: every crate from outside (a `source =` in Cargo.lock) is on the owner's list (ALLOWED),
 //! except what only the family (crates of other Phai repositories: phai-sql, phai-studio...) brings,
 //! named apart (the owner, 2026-12-10: "ทุกอย่างเป็นครอบครัวเดียวกัน").
-//! Rule 5: Phai's programs, built for musl, together under 50 MB (when they are built).
+//! Rule 5: Phai's programs, built for musl, together under 1 GB (when they are built; the owner,
+//! 2026-12-10: "ปรับเพดาน เป็น 1Gb. น้อยกว่า usb drive นิดหน่อย"; 50 MB until then).
 //! Rule 6: `unsafe` counted per crate, each with its reason (`// SAFETY:` above it, or `# Safety`
 //!         for an `unsafe fn`); the text and file readers forbid it (`#![forbid(unsafe_code)]`).
 //! Rules 7 and 8, with `--packages` (a CD's `apk list` text): each piece's level and licence
@@ -79,15 +80,16 @@ const READERS: [&str; 16] = [
 
 /// Files that are compiled only for Windows (phai-app's Win32 window): not on a Phai machine,
 /// counted apart.
-const WINDOWS_ONLY: [&str; 1] = ["phai-app/src/win.rs"];
+const WINDOWS_ONLY: [&str; 2] = ["phai-app/src/win.rs", "phai-app/src/taskbar.rs"];
 
 /// Libraries a program may link: the system's own (libc on Linux; Windows's DLLs, in code that
 /// is compiled only for Windows: phai-app's window and printing (winspool, Windows's print
-/// spooler), phai-tls's random numbers, phai-box's AppContainer (userenv, shell32); never on a CD).
-const SYSTEM_LIBS: [&str; 10] = ["c", "kernel32", "user32", "gdi32", "comdlg32", "winspool", "bcrypt", "advapi32", "userenv", "shell32"];
+/// spooler), its input methods (imm32) and taskbar (ole32: COM), phai-tls's random numbers,
+/// phai-box's AppContainer (userenv, shell32); never on a CD).
+const SYSTEM_LIBS: [&str; 12] = ["c", "kernel32", "user32", "gdi32", "comdlg32", "winspool", "bcrypt", "advapi32", "userenv", "shell32", "imm32", "ole32"];
 
 /// The budget of Phai's programs on a machine (rule 5, blueprint 5.2).
-const BUDGET: u64 = 50 * 1024 * 1024;
+const BUDGET: u64 = 1024 * 1024 * 1024;
 
 /// The crates the CDs build: `cargo tree` of the whole workspace for both musl targets, default
 /// features, normal and build dependencies (not dev). None when cargo cannot say (then every crate
@@ -264,7 +266,7 @@ fn main() {
         sizes.sort_by(|a, b| b.cmp(a));
         let total: u64 = sizes.iter().map(|s| s.0).sum();
         let top: Vec<String> = sizes.iter().take(5).map(|(s, n)| format!("{n} {:.1} MB", *s as f64 / 1048576.0)).collect();
-        say(total <= BUDGET, "5", format!("{} programs, {:.1} MB of 50 (largest: {})", sizes.len(), total as f64 / 1048576.0, top.join(", ")));
+        say(total <= BUDGET, "5", format!("{} programs, {:.1} MB of {} (largest: {})", sizes.len(), total as f64 / 1048576.0, BUDGET / 1048576, top.join(", ")));
     } else {
         println!("SKIP rule 5: nothing built for musl yet");
     }

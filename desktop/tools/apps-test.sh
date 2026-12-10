@@ -73,6 +73,9 @@ if ! "$VB" list runningvms | grep -q "\"$VM\""; then
 	wait_green 300
 	sleep 5
 	echo ">>> Logging in (the test password of install-test.sh)"
+	# the curtain lifted first: a key (Shift) that is only that
+	key 2a aa
+	sleep 2
 	type "phai-test"
 	key 1c 9c
 	sleep 10
