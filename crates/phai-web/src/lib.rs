@@ -300,6 +300,14 @@ pub fn dns_names(s: &Settings, domain: &str) -> Vec<String> {
     out
 }
 
+/// Where a folder asked for without its `/` is sent (301): the path as asked, still
+/// percent-encoded, with one `/` before it and one after. A path that starts `//` would be a
+/// Location naming another host (`//evil.example/x/` is `http://evil.example/x/`): an open
+/// redirect (the audit of 2026-12-10, 11).
+pub fn folder_location(path: &str) -> String {
+    format!("/{}/", path.trim_start_matches('/'))
+}
+
 /// The path of a request made plain: percent-decoded, `//` as `/`, the trailing `/` kept. `None`
 /// for one that is not UTF-8 or holds NUL, `\`, `.` or `..` as a part (never let out of a folder).
 pub fn clean_path(raw: &str) -> Option<String> {

@@ -428,7 +428,7 @@ mod linux {
         let path = match find(Path::new(&site.folder), rest) {
             Found::File(p) => p,
             Found::Slash => {
-                let to = format!("{}/", req.path);
+                let to = phai_web::folder_location(&req.path);
                 return (send(w, redirect(&to, &req.query), head), 0);
             }
             Found::NotFound => return (send(w, page(404, error_page(404)), head), 0),

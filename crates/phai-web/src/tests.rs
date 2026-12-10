@@ -379,3 +379,13 @@ fn the_answer_passed_back() {
     assert!(pass_error_page(502, "127.0.0.1:7070").contains("127.0.0.1:7070"));
     assert!(pass_error_page(508, "x").contains("วนกลับ"));
 }
+
+/// The audit's 11: a folder's `/` added never makes a Location to another host.
+#[test]
+fn a_folder_redirect_stays_on_this_host() {
+    assert_eq!(folder_location("/docs"), "/docs/");
+    assert_eq!(folder_location("//evil.example/docs"), "/evil.example/docs/");
+    assert_eq!(folder_location("///evil.example"), "/evil.example/");
+    assert_eq!(folder_location("/%E0%B9%84%E0%B8%9C%E0%B9%88"), "/%E0%B9%84%E0%B8%9C%E0%B9%88/");
+    assert!(!folder_location("//x").starts_with("//"));
+}
