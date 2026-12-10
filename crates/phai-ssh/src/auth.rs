@@ -99,6 +99,32 @@ pub fn groups_of(group: &str, user: &User) -> Vec<String> {
     out
 }
 
+/// The group ids a session takes (group(5)): the user's own first, then every group naming it,
+/// each once. Worked out before the fork, so the child calls setgroups(2) alone: initgroups
+/// reads /etc/group through the C library, which may wait on a lock another thread held at the
+/// fork and never let go (the audit of 2026-12-10, MEDIUM-08).
+pub fn group_ids(group: &str, user: &User) -> Vec<u32> {
+    let mut out = vec![user.gid];
+    for l in group.lines() {
+        let f: Vec<&str> = l.split(':').collect();
+        if f.len() < 4 {
+            continue;
+        }
+        let Ok(gid) = f[2].parse::<u32>() else { continue };
+        if f[3].split(',').any(|m| m.trim() == user.name) && !out.contains(&gid) {
+            out.push(gid);
+        }
+    }
+    // setgroups takes at most NGROUPS_MAX (65536)
+    out.truncate(65536);
+    out
+}
+
+/// The `tty` group's id (Alpine's is 5), which a session's terminal belongs to.
+pub fn tty_gid(group: &str) -> Option<u32> {
+    group.lines().map(|l| l.split(':').collect::<Vec<_>>()).find(|f| f.len() >= 3 && f[0] == "tty").and_then(|f| f[2].parse().ok())
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum RootLogin {
     No,

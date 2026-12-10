@@ -42,7 +42,7 @@ extern "C" {
     fn setsid() -> i32;
     fn setgid(gid: u32) -> i32;
     fn setuid(uid: u32) -> i32;
-    fn initgroups(user: *const u8, gid: u32) -> i32;
+    fn setgroups(n: usize, list: *const u32) -> i32;
     fn kill(pid: i32, sig: i32) -> i32;
 }
 const O_RDWR: i32 = 2;
@@ -865,26 +865,37 @@ impl Conn {
             cmd.env(k, v);
         }
         let pty = ch.pty.lock().unwrap().as_ref().map(|p| (p.slave_path.clone(), p.term.clone(), p.master.try_clone()));
-        let name_c = std::ffi::CString::new(u.name.clone()).map_err(|_| bad("user name"))?;
         let (uid, gid) = (u.uid, u.gid);
+        // the groups worked out here, before the fork: the child only calls setgroups (MEDIUM-08)
+        let group_file = std::fs::read_to_string("/etc/group").unwrap_or_default();
+        let groups = auth::group_ids(&group_file, &u);
         let use_pty = pty.is_some() && !matches!(what, Start::Sftp);
         if use_pty {
             let (slave_path, term, _) = pty.as_ref().unwrap();
             cmd.env("TERM", term);
+            // the terminal is the user's (pts(4): owner the user, group tty, 0620), as login and
+            // sshd leave it; musl's grantpt does nothing, so it was root's until now (MEDIUM-08)
+            if uid != 0 {
+                use std::os::unix::fs::PermissionsExt;
+                let tty = auth::tty_gid(&group_file);
+                std::os::unix::fs::chown(slave_path, Some(uid), Some(tty.unwrap_or(gid)))?;
+                std::fs::set_permissions(slave_path, std::fs::Permissions::from_mode(if tty.is_some() { 0o620 } else { 0o600 }))?;
+            }
             let slave = std::fs::OpenOptions::new().read(true).write(true).open(slave_path)?;
             cmd.stdin(Stdio::from(slave.try_clone()?)).stdout(Stdio::from(slave.try_clone()?)).stderr(Stdio::from(slave));
         } else {
             cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         }
         // SAFETY: only async-signal-safe calls between fork and exec: setsid, ioctl on fd 0,
-        // initgroups/setgid/setuid to become the user (in that order, so the user cannot keep root).
+        // setgroups/setgid/setuid to become the user (in that order, so the user cannot keep root),
+        // on a list made before the fork.
         unsafe {
             cmd.pre_exec(move || {
                 setsid();
                 if use_pty {
                     ioctl(0, TIOCSCTTY, std::ptr::null());
                 }
-                if uid != 0 && (initgroups(name_c.as_ptr() as *const u8, gid) != 0 || setgid(gid) != 0 || setuid(uid) != 0) {
+                if uid != 0 && (setgroups(groups.len(), groups.as_ptr()) != 0 || setgid(gid) != 0 || setuid(uid) != 0) {
                     return Err(io::Error::last_os_error());
                 }
                 Ok(())

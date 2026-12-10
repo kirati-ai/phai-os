@@ -326,6 +326,11 @@ fn shadow_expiry_groups_and_the_stand_in() {
     assert!(auth::shadow_entry("x:y\n", "").is_none());
     let u = auth::User { name: "noi".into(), uid: 1002, gid: 100, home: "/home/noi".into(), shell: "/bin/sh".into() };
     assert_eq!(auth::groups_of("users:x:100:\noffice:x:1500:boss,noi\nwheel:x:10:root\n", &u), vec!["users", "office"]);
+    // the ids a session takes, worked out before the fork (MEDIUM-08): its own first, each once
+    let g = "users:x:100:noi\noffice:x:1500:boss,noi\nwheel:x:10:root\nnoisy:x:20:noiz\nbad:x:zz:noi\ntty:x:5:\n";
+    assert_eq!(auth::group_ids(g, &u), vec![100, 1500]);
+    assert_eq!(auth::tty_gid(g), Some(5));
+    assert_eq!(auth::tty_gid("users:x:100:\n"), None);
     // the stand-in is a sha512-crypt hash: verify works it out, and no ordinary word matches it
     assert!(auth::STAND_IN_HASH.starts_with("$6$"));
     assert!(!phai_crypto::shacrypt::verify(b"", auth::STAND_IN_HASH) && !phai_crypto::shacrypt::verify(b"password", auth::STAND_IN_HASH));

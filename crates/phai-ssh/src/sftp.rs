@@ -179,6 +179,11 @@ fn status(id: u32, code: u32, msg: &str) -> Vec<u8> {
     w.0
 }
 
+/// Files and folders one session may hold open at once: a client that opens and never closes is
+/// refused the next, instead of taking the process's descriptors and memory without end (the
+/// audit of 2026-12-10, MEDIUM-08; OpenSSH's sftp-server keeps 512 descriptors' worth).
+pub const MAX_HANDLES: usize = 256;
+
 fn handle_one(p: &[u8], handles: &mut HashMap<u32, (Handle, String)>, next: &mut u32) -> Option<Vec<u8>> {
     let mut r = Reader::new(p);
     let kind = r.byte().ok()?;
@@ -191,6 +196,9 @@ fn handle_one(p: &[u8], handles: &mut HashMap<u32, (Handle, String)>, next: &mut
     let fail = |e: &io::Error| status(id, status_of(e), &e.to_string());
     let bad = || status(id, BAD_MESSAGE, "bad message");
     let handle_id = |r: &mut Reader| -> Option<u32> { r.string().ok().and_then(|h| h.try_into().ok()).map(u32::from_be_bytes) };
+    if matches!(kind, OPEN | OPENDIR) && handles.len() >= MAX_HANDLES {
+        return Some(status(id, FAILURE, &format!("at most {MAX_HANDLES} files and folders open at once")));
+    }
     Some(match kind {
         OPEN => {
             let (Ok(path), Ok(pflags)) = (r.text(), r.u32()) else { return Some(bad()) };
@@ -419,4 +427,34 @@ fn handle_one(p: &[u8], handles: &mut HashMap<u32, (Handle, String)>, next: &mut
         }
         _ => status(id, OP_UNSUPPORTED, "not supported"),
     })
+}
+
+#[cfg(test)]
+mod handle_tests {
+    use super::*;
+
+    /// MEDIUM-08: the 257th folder held open is refused; closing one lets the next open.
+    #[test]
+    fn a_session_holds_at_most_max_handles() {
+        let dir = std::env::temp_dir().to_string_lossy().into_owned();
+        let opendir = |id: u32| {
+            let mut p = vec![OPENDIR];
+            p.extend(id.to_be_bytes());
+            p.extend((dir.len() as u32).to_be_bytes());
+            p.extend(dir.as_bytes());
+            p
+        };
+        let (mut handles, mut next) = (HashMap::new(), 0u32);
+        for i in 0..MAX_HANDLES as u32 {
+            assert_eq!(handle_one(&opendir(i), &mut handles, &mut next).unwrap()[0], HANDLE);
+        }
+        assert_eq!(handle_one(&opendir(999), &mut handles, &mut next).unwrap()[0], STATUS, "one too many");
+        assert_eq!(handles.len(), MAX_HANDLES);
+        let mut close = vec![CLOSE];
+        close.extend(1000u32.to_be_bytes());
+        close.extend(4u32.to_be_bytes());
+        close.extend(1u32.to_be_bytes());
+        handle_one(&close, &mut handles, &mut next);
+        assert_eq!(handle_one(&opendir(1001), &mut handles, &mut next).unwrap()[0], HANDLE);
+    }
 }
