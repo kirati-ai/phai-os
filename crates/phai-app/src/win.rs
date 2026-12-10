@@ -145,6 +145,11 @@ extern "system" {
     fn DragFinish(drop: isize);
 }
 
+#[link(name = "user32")]
+extern "system" {
+    fn GetClassLongPtrW(h: HWND, index: i32) -> usize;
+}
+
 #[link(name = "advapi32")]
 extern "system" {
     fn RegGetValueW(key: isize, sub: *const u16, value: *const u16, flags: u32, kind: *mut u32, data: *mut c_void, size: *mut u32) -> i32;
@@ -860,6 +865,8 @@ pub enum Ev {
     Command(crate::AppCommand),
     /// Files dropped at (x, y): their names wait in DROPPED (an event is copied, a list is not).
     Dropped(i32, i32),
+    /// A notification of the program's was clicked.
+    NoteClicked,
     Key(Key),
     /// Alt alone or with a key ([`crate::alt_key`]).
     Alt(Alt),
@@ -1000,6 +1007,12 @@ pub fn ctrl_key(vk: usize, shift: bool) -> Option<Key> {
 
 fn note(e: Ev) {
     EVENTS.with(|q| q.borrow_mut().push(e));
+}
+
+/// A key pressed for the person (a text box's menu row): taken in the loop's next turn, as if
+/// typed, the clipboard with it.
+pub fn key_later(k: Key) {
+    note(Ev::Key(k));
 }
 
 fn lo(l: isize) -> i32 {
@@ -1157,7 +1170,15 @@ unsafe extern "system" fn proc_(h: HWND, m: u32, w: usize, l: isize) -> isize {
             return 1;
         }
         WM_CLOSE => note(Ev::Close),
-        WM_DESTROY => {}
+        // the tray icon of a notification goes with the window
+        WM_DESTROY => crate::taskbar::remove_tray(h),
+        // a notification clicked: the window to the front, the program told
+        m if m == crate::taskbar::TRAY_MESSAGE => {
+            if (l as u32 & 0xFFFF) == crate::taskbar::BALLOON_CLICKED {
+                crate::taskbar::bring_forward(h);
+                note(Ev::NoteClicked);
+            }
+        }
         WM_SIZE => {
             note(Ev::Size(lo(l), hi(l)));
             // an edge dragged: drawn at the new size now, not when the button is let go
@@ -1325,6 +1346,19 @@ pub fn refresh_rate() -> u32 {
         ReleaseDC(0, dc);
         if hz > 1 { hz as u32 } else { 60 }
     }
+}
+
+/// The program's window (0 before it opens).
+pub fn window() -> HWND {
+    WOKEN.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The window's big icon (its class's, the program's first icon resource).
+pub fn window_icon(h: HWND) -> isize {
+    if h == 0 {
+        return 0;
+    }
+    unsafe { GetClassLongPtrW(h, -14) as isize } // GCLP_HICON
 }
 
 /// The open window, for [`wake`] (any thread may wake it).
@@ -1566,6 +1600,7 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
                     dirty |= with_painter(&mut canvas, &mut look, sc, |s| crate::wheel_with(prog, s, area, (x as f32 / sc) as i32, (y as f32 / sc) as i32, across / sc, 0.0, ctrl));
                 }
                 Ev::Command(c) => dirty |= prog.app_command(c),
+                Ev::NoteClicked => dirty |= prog.notification_clicked(),
                 Ev::Dropped(x, y) => {
                     let files = DROPPED.with(|d| std::mem::take(&mut *d.borrow_mut()));
                     dirty |= prog.files_dropped((x as f32 / sc) as i32, (y as f32 / sc) as i32, files);

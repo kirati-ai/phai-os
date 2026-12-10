@@ -408,6 +408,40 @@ pub trait Program {
     fn system_dark(&mut self, _dark: bool) -> bool {
         false
     }
+    /// A text box's right-click menu ([`TEXT_MENU`]'s rows, Windows' own) before it opens: the
+    /// program may add rows of its own (a browser's "Paste and go"); a chosen row of its own
+    /// comes to [`Program::menu`] as any other.
+    fn text_menu(&mut self, _id: &str, _items: &mut Vec<phai_surface::MenuItem>) {}
+    /// A notification of [`notify`] was clicked (the window is brought to the front first).
+    fn notification_clicked(&mut self) -> bool {
+        false
+    }
+}
+
+/// Work going on, shown on the window's taskbar button (Windows; nothing elsewhere for now).
+#[cfg(windows)]
+pub use taskbar::Progress;
+
+/// Shows `p` on the window's taskbar button; called as often as wanted, Windows is told only a
+/// change.
+#[cfg(windows)]
+pub fn set_progress(p: Progress) {
+    taskbar::set_progress(win::window(), p)
+}
+
+/// A notification from the program in the system's notification centre (Windows: the program's
+/// tray icon, added on the first and gone when the window closes); a click on it brings the
+/// window forward and tells [`Program::notification_clicked`]. False when it could not be shown.
+#[cfg(windows)]
+pub fn notify(tip: &str, title: &str, words: &str) -> bool {
+    let h = win::window();
+    taskbar::notify(h, win::window_icon(h), tip, title, words)
+}
+
+/// Whether the program's window is the one in front.
+#[cfg(windows)]
+pub fn in_front() -> bool {
+    taskbar::in_front(win::window())
 }
 
 /// Whether the system is set to dark for programs: Windows' AppsUseLightTheme (0 is dark), as
@@ -609,6 +643,77 @@ pub fn form_key(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, k: Key,
         }
     }
     true
+}
+
+/// The ids of the rows phai-app puts in a text box's right-click menu.
+pub const TEXT_MENU: &str = "phai-text:";
+
+/// What the clipboard holds as words now (None: nothing, or not on this system yet).
+fn clipboard_words() -> Option<String> {
+    #[cfg(windows)]
+    {
+        win::clipboard_text().filter(|t| !t.is_empty())
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+/// The rows of text box `id`'s right-click menu, as Windows' Edit menu: each off when it can do
+/// nothing (nothing chosen, a password's letters, an empty clipboard).
+pub fn text_menu_items(form: &Form, live: &Live, id: &str, clipboard: bool) -> Vec<phai_surface::MenuItem> {
+    use phai_surface::MenuItem;
+    let w = |th: &str, en: &str| if live.english() { en.to_string() } else { th.to_string() };
+    let e = live.edits.get(id);
+    let chosen = e.and_then(|e| e.selection()).is_some();
+    let any = e.is_some_and(|e| !e.text.is_empty());
+    let mut focused = live.clone();
+    focused.focus = Some(id.to_string());
+    let copyable = form.copy_words(&focused).is_some();
+    let row = |what: &str, th: &str, en: &str, icon: &str, keys: &str, off: bool| MenuItem::new(&format!("{TEXT_MENU}{what}"), &w(th, en)).icon(icon).keys(keys).off(off);
+    vec![
+        row("cut", "ตัด", "Cut", "cut", "Ctrl+X", !copyable),
+        row("copy", "คัดลอก", "Copy", "copy", "Ctrl+C", !copyable),
+        row("paste", "วาง", "Paste", "paste", "Ctrl+V", !clipboard),
+        row("delete", "ลบ", "Delete", "delete", "Del", !chosen),
+        MenuItem::line(),
+        row("select_all", "เลือกทั้งหมด", "Select all", "", "Ctrl+A", !any),
+    ]
+}
+
+/// Opens text box `id`'s right-click menu with its top left at (x, y).
+fn open_text_menu(prog: &mut dyn Program, id: &str, x: i32, y: i32) {
+    let form = *prog.form();
+    let mut items = text_menu_items(&form, prog.live(), id, clipboard_words().is_some());
+    prog.text_menu(id, &mut items);
+    let mut m = phai_surface::Menu::new(items, x + 220, y);
+    m.width = 220;
+    prog.live_mut().menu = Some(m);
+}
+
+/// The key a row of [`TEXT_MENU`] is (the text box does it as that key, the clipboard with it).
+pub fn text_menu_key(id: &str) -> Option<Key> {
+    Some(match id.strip_prefix(TEXT_MENU)? {
+        "cut" => Key::Ctrl('x', false),
+        "copy" => Key::Ctrl('c', false),
+        "paste" => Key::Ctrl('v', false),
+        "delete" => Key::Delete,
+        "select_all" => Key::Ctrl('a', false),
+        _ => return None,
+    })
+}
+
+/// A chosen menu row: phai-app's own text box rows done as their keys (on Windows, through the
+/// window's own key path so the clipboard is the system's), any other row the program's.
+fn menu_chosen(prog: &mut dyn Program, id: &str) {
+    match text_menu_key(id) {
+        #[cfg(windows)]
+        Some(k) => win::key_later(k),
+        #[cfg(not(windows))]
+        Some(_) => {}
+        None => prog.menu(id),
+    }
 }
 
 /// Opens the menu bar's menu `name` under its title's place `title` (nothing when the program has
@@ -1039,7 +1144,7 @@ pub fn menu_key_in(prog: &mut dyn Program, area: Rect, k: Key) -> bool {
     match m.key(area, mk) {
         MenuHit::Item(id) => {
             prog.live_mut().menu = None;
-            prog.menu(&id);
+            menu_chosen(prog, &id);
         }
         // a row that stays (a tick in a list): the menu stays open and the program hears of it
         MenuHit::Part(id) => {
@@ -1116,7 +1221,7 @@ pub fn press(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, x: i32, y:
             match hit {
                 MenuHit::Item(id) => {
                     prog.live_mut().menu = None;
-                    prog.menu(&id);
+                    menu_chosen(prog, &id);
                 }
                 // a row's small button (zoom − +): the menu stays open, the program may close it
                 MenuHit::Part(id) => prog.menu(&id),
@@ -1167,6 +1272,18 @@ pub fn press(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, x: i32, y:
             prog.live_mut().focus = Some(c.id.to_string());
         }
         if prog.context(on, x, y) {
+            return true;
+        }
+        // a text box: Windows' own menu for it (cut, copy, paste, delete, select all)
+        if let Some(c) = on.and_then(|id| form.get(id)).filter(|c| matches!(c.kind, phai_surface::Kind::Edit | phai_surface::Kind::Text)) {
+            let id = c.id.to_string();
+            let chosen = prog.live().edits.get(&id).and_then(|e| e.selection()).is_some();
+            // pressed outside what is chosen: the caret goes there first, as Windows does
+            if !chosen {
+                form.click_text(s, area, prog.live_mut(), x, y);
+            }
+            prog.live_mut().focus = Some(id.clone());
+            open_text_menu(prog, &id, x, y);
             return true;
         }
     }
@@ -1900,6 +2017,8 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> std::io::Result
 
 #[cfg(windows)]
 pub mod win;
+#[cfg(windows)]
+pub mod taskbar;
 
 /// Opens the program's window on Windows and runs until it is closed.
 #[cfg(windows)]
@@ -2276,6 +2395,30 @@ mod tests {
         assert!(clipboard_key(&F, &mut s, area, &mut live, Key::Ctrl('v', false), &|| Some("ไผ่.com\r\n".into()), &set));
         assert_eq!(live.edits["a"].text, "ไผ่.com", "pasted, the line end left out of one line");
         assert!(!clipboard_key(&F, &mut s, area, &mut live, Key::Ctrl('t', false), &|| None, &set), "Ctrl+T is the program's");
+    }
+
+    #[test]
+    fn a_text_box_has_windows_own_right_click_menu() {
+        use phai_surface::{Edit, Kind, LEFT, TOP};
+        static F: Form<'static> = Form { name: "F", title: "", size: [300, 90], controls: &[
+            Control { kind: Kind::Edit, id: "a", text: "", bounds: [0, 0, 300, 40], anchor: LEFT | TOP, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+            Control { kind: Kind::Edit, id: "pw", text: "", bounds: [0, 45, 300, 40], anchor: LEFT | TOP, class: "password", image: "", font_size: 0, bold: false, on_click: "" },
+        ] };
+        let mut live = Live::default();
+        live.edits.insert("a".into(), Edit::new("th.wikipedia.org"));
+        let off = |items: &[phai_surface::MenuItem]| items.iter().filter(|i| !i.id.is_empty()).map(|i| (i.id.trim_start_matches(TEXT_MENU).to_string(), i.off)).collect::<Vec<_>>();
+        let rows = off(&text_menu_items(&F, &live, "a", false));
+        assert_eq!(rows, [("cut".into(), true), ("copy".into(), true), ("paste".into(), true), ("delete".into(), true), ("select_all".into(), false)], "nothing chosen, an empty clipboard");
+        live.edits.get_mut("a").unwrap().select_all();
+        let rows = off(&text_menu_items(&F, &live, "a", true));
+        assert!(rows.iter().all(|(_, off)| !off), "words chosen and words to paste: every row");
+        let mut pw = Edit::new("secret");
+        pw.select_all();
+        live.edits.insert("pw".into(), pw);
+        let rows = off(&text_menu_items(&F, &live, "pw", true));
+        assert_eq!((rows[0].1, rows[1].1, rows[3].1), (true, true, false), "a password's letters are never cut or copied; they may be deleted");
+        assert_eq!(text_menu_key("phai-text:paste"), Some(Key::Ctrl('v', false)));
+        assert_eq!(text_menu_key("paste"), None, "a program's own row stays the program's");
     }
 
     /// Studio 0.2.22's forms through phai-app: Tab and Shift+Tab from box to box, a list chosen by
