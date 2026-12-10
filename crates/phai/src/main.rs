@@ -527,7 +527,7 @@ fn status(thai: bool, json: bool) -> ExitCode {
     // phai-install writes this on the disk it installs (crates/phai-install install.rs).
     let disk = std::fs::read_to_string("/etc/phai/installed").ok().map(|t| phai_sys::parse_status(&t).get("disk").cloned().unwrap_or_default());
     if thai {
-        println!("เครื่อง      {} ({})", m.hostname, m.os.name);
+        println!("เครื่อง      {} ({})", m.hostname, phai_sys::thai_first(&m.os.name));
         println!("เปิดมาแล้ว   {}", duration_th(m.uptime_seconds));
         println!("หน่วยความจำ  ใช้ {} จาก {} MiB ({}%)", mib(m.memory.used_kib()), mib(m.memory.total_kib), m.memory.used_percent());
         println!("งานที่รอ     {:.2} {:.2} {:.2}", m.load[0], m.load[1], m.load[2]);

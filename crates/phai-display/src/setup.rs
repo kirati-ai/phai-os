@@ -75,12 +75,14 @@ fn pick(f: &Form, live: &mut Live, id: &str, i: usize) {
     live.choose(id, Some(i));
 }
 
-/// The edition being installed, as the pages name it.
-fn edition() -> &'static str {
-    if shell::server() {
-        "Phai Server"
-    } else {
-        "Phai Desktop"
+/// The edition being installed, as the pages name it: its Thai name in Thai, its English one in
+/// English (the owner, 2026-12-10: Thai first).
+fn edition(s: &Setup) -> &'static str {
+    match (shell::server(), s.lang == 1) {
+        (true, false) => "เซิร์ฟเวอร์ไผ่",
+        (true, true) => "Phai Server",
+        (false, false) => "เดสก์ท็อปไผ่",
+        (false, true) => "Phai Desktop",
     }
 }
 
@@ -109,7 +111,7 @@ pub fn live(s: &Setup) -> Live {
     let mut live = blank(s);
     match s.page {
         0 => {
-            fill(f, &mut live, "title", &[("{edition}", edition())]);
+            fill(f, &mut live, "title", &[("{edition}", edition(s))]);
             line_or_note(&mut live, s);
             // up to four disks, as water buttons: the one chosen lit (button:checked)
             for i in 0..4 {
@@ -191,11 +193,11 @@ pub fn live(s: &Setup) -> Live {
         }
         2 => {
             only(f, &mut live, &["ok", "done", "take_out", "then", "restart"]);
-            fill(f, &mut live, "then", &[("{edition}", edition())]);
+            fill(f, &mut live, "then", &[("{edition}", edition(s))]);
         }
         5 => {
             only(f, &mut live, &["ok", "already", "already_on", "press_restart", "over", "reinstall", "restart"]);
-            fill(f, &mut live, "already", &[("{edition}", edition())]);
+            fill(f, &mut live, "already", &[("{edition}", edition(s))]);
             fill(f, &mut live, "already_on", &[("{disk}", s.installed_on.as_deref().unwrap_or(""))]);
         }
         _ => {
@@ -670,7 +672,7 @@ mod tests {
         let mut s = setup(0);
         let l = live(&s);
         assert!(l.off.contains("next") && l.hidden.contains("disk2") && l.hidden.contains("none") && !l.checked.contains("disk0"));
-        assert!(l.text["title"].contains("Phai Desktop") || l.text["title"].contains("Phai Server"));
+        assert!(l.text["title"].contains("ติดตั้งเดสก์ท็อปไผ่ลงเครื่องนี้") || l.text["title"].contains("ติดตั้งเซิร์ฟเวอร์ไผ่ลงเครื่องนี้"), "{}", l.text["title"]);
         s.chosen = Some(1);
         s.agreed = true;
         let l = live(&s);

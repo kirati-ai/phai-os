@@ -341,6 +341,17 @@ impl Machine {
     }
 }
 
+/// An edition's name as people read it, Thai first (the owner, 2026-12-10: "ให้ขึ้นชื่อไทยก่อน
+/// และค่อยภาษาอังกฤษ"): "Phai Server 0.1.1" is "เซิร์ฟเวอร์ไผ่ · Phai Server 0.1.1". Any other name stays.
+pub fn thai_first(name: &str) -> String {
+    for (en, th) in [("Phai Server", "เซิร์ฟเวอร์ไผ่"), ("Phai Desktop", "เดสก์ท็อปไผ่"), ("Phai OS", "ระบบปฏิบัติการไผ่")] {
+        if name == en || name.strip_prefix(en).is_some_and(|r| r.starts_with(' ')) {
+            return format!("{th} · {name}");
+        }
+    }
+    name.to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -483,5 +494,13 @@ VERSION_ID=0.1
         if !cfg!(target_os = "linux") {
             assert_eq!(Machine::read(), Err(Error::Unsupported));
         }
+    }
+
+    #[test]
+    fn an_edition_thai_first() {
+        assert_eq!(super::thai_first("Phai Server 0.1.1"), "เซิร์ฟเวอร์ไผ่ · Phai Server 0.1.1");
+        assert_eq!(super::thai_first("Phai Desktop"), "เดสก์ท็อปไผ่ · Phai Desktop");
+        assert_eq!(super::thai_first("Phai Serverless"), "Phai Serverless");
+        assert_eq!(super::thai_first("Alpine Linux v3.24"), "Alpine Linux v3.24");
     }
 }

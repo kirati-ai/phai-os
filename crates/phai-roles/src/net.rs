@@ -121,7 +121,7 @@ pub fn rows(s: &Seen) -> Vec<Row> {
                 more.push("ทางออกอินเทอร์เน็ต".into());
             }
             if s.dhcp_card.as_deref() == Some(c.name.as_str()) {
-                more.push("Phai DHCP แจกทางนี้".into());
+                more.push("โปรแกรมแจกที่อยู่ไผ่ใช้การ์ดนี้".into());
             }
             let name = if c.wireless { format!("{} (Wi-Fi)", c.name) } else { c.name.clone() };
             Row::new(c.name.clone(), name).more(more.join(" · ")).icon("network")
@@ -171,7 +171,7 @@ pub fn typed(way: usize, address: &str, gateway: &str) -> Result<Way, String> {
 pub fn check(s: &Seen, card: &str, way: &Way) -> Result<(), String> {
     ifaces::check(card, way, &s.others(card))?;
     if *way == Way::Dhcp && s.dhcp_card.as_deref() == Some(card) {
-        return Err(format!("Phai DHCP แจกที่อยู่ทางการ์ด {card} การ์ดนี้ต้องมีที่อยู่คงที่"));
+        return Err(format!("โปรแกรมแจกที่อยู่ไผ่แจกที่อยู่ทางการ์ด {card} การ์ดนี้ต้องมีที่อยู่คงที่"));
     }
     Ok(())
 }
@@ -466,7 +466,7 @@ mod tests {
         assert!(check(&s, "eth1", &typed(1, "192.168.50.1/24", "").unwrap()).is_ok());
         let mut served = s.clone();
         served.dhcp_card = Some("eth1".into());
-        assert!(check(&served, "eth1", &Way::Dhcp).unwrap_err().contains("Phai DHCP"));
+        assert!(check(&served, "eth1", &Way::Dhcp).unwrap_err().contains("แจกที่อยู่ไผ่"));
         // the suggestion steps over a network in use
         assert_eq!(suggest(&[("eth0".into(), Ipv4Addr::new(192, 168, 1, 20), 24)]), "192.168.2.1/24");
     }

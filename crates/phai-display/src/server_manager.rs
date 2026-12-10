@@ -160,7 +160,7 @@ pub fn renamed_words(v: &phai_json::Value) -> String {
     let on = |k: &str| v.get(k).and_then(|x| x.as_bool()) == Some(true);
     let mut w = format!("เปลี่ยนชื่อเป็น {name} แล้ว (เดิม {old}) ในวงแลนหาได้ที่ {name}.local");
     if on("sql") {
-        w.push_str(&format!(" · Phai SQL: ต่อด้วย {name}:3306"));
+        w.push_str(&format!(" · ฐานข้อมูลไผ่: ต่อด้วย {name}:3306"));
     }
     if on("files") {
         w.push_str(&format!(" · แชร์ไฟล์: \\\\{name}"));

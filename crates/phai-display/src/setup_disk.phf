@@ -24,7 +24,7 @@ anchor = "left top"
 [[control]]
 kind = "label"
 id = "title"
-text = "ติดตั้ง {edition} ลงเครื่องนี้"
+text = "ติดตั้ง{edition}ลงเครื่องนี้"
 font_size = 15
 bold = true
 bounds = [56, 18, 480, 28]

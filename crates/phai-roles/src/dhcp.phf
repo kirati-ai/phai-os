@@ -6,7 +6,7 @@ format = 1
 
 [form]
 name = "Dhcp"
-title = "Phai DHCP"
+title = "แจกที่อยู่ไผ่ · Phai DHCP"
 size = [640, 600]
 platform = "phai"
 

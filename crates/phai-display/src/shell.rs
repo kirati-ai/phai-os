@@ -136,12 +136,12 @@ pub const SERVER_APPS: [App; 14] = [
     App { th: "ไฟล์", en: "Files", cmd: "phai-files", icon: "files" },
     App { th: "สมุดจด", en: "Notes", cmd: "phai-notes", icon: "text" },
     // each role's own program (decision 50); its name is the program's, never its file's (the owner)
-    App { th: "Phai DHCP", en: "Phai DHCP", cmd: "phai-roles dhcp", icon: "share" },
-    App { th: "Phai DNS", en: "Phai DNS", cmd: "phai-roles dns", icon: "list" },
-    App { th: "Phai Web", en: "Phai Web", cmd: "phai-roles web", icon: "web" },
-    App { th: "Phai SQL", en: "Phai SQL", cmd: "phai-roles sql", icon: "disk" },
+    App { th: "แจกที่อยู่ไผ่", en: "Phai DHCP", cmd: "phai-roles dhcp", icon: "share" },
+    App { th: "ชื่อเครื่องไผ่", en: "Phai DNS", cmd: "phai-roles dns", icon: "list" },
+    App { th: "เว็บเซิร์ฟเวอร์ไผ่", en: "Phai Web", cmd: "phai-roles web", icon: "web" },
+    App { th: "ฐานข้อมูลไผ่", en: "Phai SQL", cmd: "phai-roles sql", icon: "disk" },
     // the server's network cards, each from DHCP or fixed (เครือข่าย's own program)
-    App { th: "Phai Network", en: "Phai Network", cmd: "phai-roles net", icon: "network" },
+    App { th: "เครือข่ายไผ่", en: "Phai Network", cmd: "phai-roles net", icon: "network" },
     App { th: "ไผ่มีอะไรให้", en: "About Phai", cmd: "about", icon: "help" },
     App { th: "เทอร์มินัลผู้ดูแล", en: "Admin terminal", cmd: "admin-terminal", icon: "terminal" },
     App { th: "ล็อกหน้าจอ", en: "Lock screen (Win+L)", cmd: "lock", icon: "key" },
@@ -2023,7 +2023,7 @@ pub const SERVER_PAGES: [(&str, &str); 11] = [
 /// The standard services เพิ่มบริการ will turn on, with what each does (each one a page of its own
 /// with defaults once it is on).
 pub const SERVER_ROLES: [(&str, &str); 4] = [
-    ("แชร์ไฟล์", "โฟลเดอร์กลางของออฟฟิศ เปิดจาก Windows, Mac และ Phai Desktop ได้"),
+    ("แชร์ไฟล์", "โฟลเดอร์กลางของออฟฟิศ เปิดจาก Windows, Mac และเดสก์ท็อปไผ่ได้"),
     ("เครื่องพิมพ์กลาง", "ทุกเครื่องในออฟฟิศสั่งพิมพ์ผ่านเครื่องนี้"),
     ("เว็บเซิร์ฟเวอร์", "เว็บไซต์ภายในหรือหน้าเว็บของออฟฟิศ"),
     ("สำรองข้อมูลของเครื่องอื่น", "เครื่องในออฟฟิศสำรองไฟล์มาเก็บที่นี่ทุกคืน"),
@@ -2444,7 +2444,7 @@ fn draw_office(c: &mut Canvas, look: &mut Look, r: Rect, s: &ServerView, ctl: &[
         text(c, look, "phai-link ไม่ได้ทำงานบนเครื่องนี้ เครื่องอื่นจึงยังเข้าร่วมออฟฟิศไม่ได้", 14.0, x, r.y + 90, (251, 205, 120), false);
         return;
     };
-    let intro = fit(look, &format!("เครื่อง Phai Desktop เข้าร่วมออฟฟิศ {} ได้ที่ แผงควบคุม > ออฟฟิศ ของเครื่องนั้น", o.server), 13.0, false, w as f32);
+    let intro = fit(look, &format!("เครื่องเดสก์ท็อปไผ่เข้าร่วมออฟฟิศ {} ได้ที่ แผงควบคุม > ออฟฟิศ ของเครื่องนั้น", o.server), 13.0, false, w as f32);
     text(c, look, &intro, 13.0, x, r.y + 80, DIM, false);
     let card = Rect::new(x, r.y + 94, w, 104);
     c.round(card, 14.0, |_, _, d| if d > -1.4 { rgba(52, 211, 153, 110) } else { rgba(6, 30, 20, 150) });

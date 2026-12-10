@@ -50,7 +50,7 @@ pub fn body(packages: &[Package], phai: &[String]) -> String {
     let l = phai_sys::clean::count(&pieces, phai.len());
     let gpl = l.gpl;
     let mut out = String::from("<h1>ขอบคุณ</h1>\
-<p>Phai Server สร้างขึ้นบนงานของโครงการซอฟต์แวร์เสรีเหล่านี้ ขอบคุณทุกคนที่เขียนและดูแลมันมา</p>\
+<p>เซิร์ฟเวอร์ไผ่สร้างขึ้นบนงานของโครงการซอฟต์แวร์เสรีเหล่านี้ ขอบคุณทุกคนที่เขียนและดูแลมันมา</p>\
 <table><tr><th>ส่วนของไผ่เอง</th><td>phai, phaid, phai-install, หน้าแอดมิน: MIT (ไฟล์ LICENSE)<br><small>ชื่อและเครื่องหมาย Phai สงวนไว้</small></td></tr></table>");
     // blueprint 2.8: every piece's level, the same numbers as `phai status --clean`
     out += &format!(

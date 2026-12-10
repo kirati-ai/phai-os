@@ -1,7 +1,7 @@
 # Web (Phai Web) in en: key = words, a line each (Phai Studio, docs/phaiform.md "ตารางคำ").
 # An empty one shows the form's own words. \n is a new line.
 
-# Phai Web
+# เว็บเซิร์ฟเวอร์ไผ่ · Phai Web
 form.Title = Phai Web
 # เว็บไซต์ของออฟฟิศ
 title.Text = The office's web sites

@@ -13,7 +13,7 @@ pub static FORM: Form = Form {
     size: [560, 360],
     controls: &[
         Control { kind: Kind::Picture, id: "face", text: "", bounds: [22, 20, 24, 24], anchor: 3, class: "success", image: "install", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Label, id: "title", text: "ติดตั้ง {edition} ลงเครื่องนี้", bounds: [56, 18, 480, 28], anchor: 3, class: "", image: "", font_size: 15, bold: true, on_click: "" },
+        Control { kind: Kind::Label, id: "title", text: "ติดตั้ง{edition}ลงเครื่องนี้", bounds: [56, 18, 480, 28], anchor: 3, class: "", image: "", font_size: 15, bold: true, on_click: "" },
         Control { kind: Kind::Label, id: "line", text: "ใช้ของในแผ่นนี้ทั้งหมด ไม่ต้องต่ออินเทอร์เน็ต ใช้เวลาไม่กี่นาที", bounds: [56, 48, 480, 20], anchor: 3, class: "dim", image: "", font_size: 10, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "note", text: "รหัสผ่านสองช่องไม่ตรงกัน", bounds: [56, 48, 480, 20], anchor: 3, class: "warning", image: "", font_size: 10, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "choose", text: "เลือกดิสก์", bounds: [24, 88, 300, 20], anchor: 3, class: "", image: "", font_size: 11, bold: true, on_click: "" },

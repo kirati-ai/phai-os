@@ -3392,7 +3392,7 @@ mod desk {
             let ms = if self.frames > 0 { self.draw_ms / self.frames as f64 } else { 0.0 };
             self.about = vec![
                 "เกี่ยวกับไผ่".into(),
-                format!("Phai Desktop {} · ไผ่ วิทยาทาน", env!("CARGO_PKG_VERSION")),
+                format!("{} {} · วิทยาทาน", if shell::server() { "เซิร์ฟเวอร์ไผ่ · Phai Server" } else { "เดสก์ท็อปไผ่ · Phai Desktop" }, env!("CARGO_PKG_VERSION")),
                 format!("Linux {} · จอ {}x{} · ใช้หน่วยความจำ {used} MiB", kernel.trim(), self.w(), self.h()),
                 format!("วาดด้วย CPU ผ่าน DRM/KMS ไม่ใช้การ์ดจอ · เฉลี่ย {ms:.1} ms ต่อภาพ"),
                 "ฟอนต์ Noto Sans Thai และ IBM Plex Sans Thai (OFL)".into(),

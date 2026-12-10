@@ -9,7 +9,7 @@ use phai_surface::{Control, Form, Kind};
 /// The form as designed.
 pub static FORM: Form = Form {
     name: "Web",
-    title: "Phai Web",
+    title: "เว็บเซิร์ฟเวอร์ไผ่ · Phai Web",
     size: [720, 686],
     controls: &[
         Control { kind: Kind::Label, id: "title", text: "เว็บไซต์ของออฟฟิศ", bounds: [24, 16, 500, 36], anchor: 3, class: "heading", image: "", font_size: 0, bold: false, on_click: "" },

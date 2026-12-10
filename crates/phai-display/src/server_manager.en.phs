@@ -39,17 +39,17 @@ pin_new.Text = Accept new machines
 pin_cancel.Text = Stop accepting
 # เปิดแชร์ไฟล์
 share_toggle.Text = Turn on file sharing
-# Phai DHCP
+# แจกที่อยู่ไผ่
 open_dhcp.Text = Phai DHCP
-# Phai DNS
+# ชื่อเครื่องไผ่
 open_dns.Text = Phai DNS
-# Phai Web
+# เว็บเซิร์ฟเวอร์ไผ่
 open_web.Text = Phai Web
-# Phai SQL
+# ฐานข้อมูลไผ่
 open_sql.Text = Phai SQL
 # โปรแกรมจัดการของแต่ละบริการ
 tools.Text = Each service's own program
-# Phai Network
+# เครือข่ายไผ่
 open_net.Text = Phai Network
 # เปลี่ยนชื่อเครื่อง
 rename_title.Text = Rename this machine

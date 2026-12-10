@@ -188,12 +188,12 @@ pub fn rows(s: &Settings, server: Option<(&str, &str)>, dhcp_names: &str, web_na
     let mut others: BTreeMap<String, Row> = BTreeMap::new();
     let me = server.map(|(_, a)| a).unwrap_or("ที่อยู่ของเครื่องนี้");
     for n in web_names.lines().map(str::trim).filter(|n| label_ok(n)) {
-        others.insert(n.to_string(), Row::new(format!("web:{n}"), n).more(format!("{me} · {n}.{d} · จาก Phai Web")).icon("web"));
+        others.insert(n.to_string(), Row::new(format!("web:{n}"), n).more(format!("{me} · {n}.{d} · จากเว็บเซิร์ฟเวอร์ไผ่")).icon("web"));
     }
     for l in dhcp_names.lines() {
         let w: Vec<&str> = l.split_whitespace().collect();
         if let [n, a] = w.as_slice() {
-            others.insert(n.to_string(), Row::new(format!("dhcp:{n}"), *n).more(format!("{a} · {n}.{d} · จาก Phai DHCP")).icon("network"));
+            others.insert(n.to_string(), Row::new(format!("dhcp:{n}"), *n).more(format!("{a} · {n}.{d} · จากโปรแกรมแจกที่อยู่ไผ่")).icon("network"));
         }
     }
     for (n, a) in &s.hosts {
@@ -397,7 +397,7 @@ impl DnsEvents for Dns {
 fn turn(on: bool) -> String {
     let cmd = if on { "service-on" } else { "service-off" };
     match phai_ipc::call_with(cmd, vec![("name".into(), phai_json::Value::from("dns"))], Some(Duration::from_secs(30))) {
-        Ok(_) if on => "เปิดใช้แล้ว เครื่องที่ได้ที่อยู่จาก Phai DHCP จะถามชื่อที่เครื่องนี้".into(),
+        Ok(_) if on => "เปิดใช้แล้ว เครื่องที่ได้ที่อยู่จากโปรแกรมแจกที่อยู่ไผ่ จะถามชื่อที่เครื่องนี้".into(),
         Ok(_) => "ปิดใช้แล้ว".into(),
         Err(e) => format!("ทำไม่สำเร็จ: {e}"),
     }
@@ -520,8 +520,8 @@ mod tests {
         let names: Vec<&str> = rows.iter().map(|r| r.words.as_str()).collect();
         assert_eq!(names, ["office-srv", "accounts-pc", "intranet", "nas", "phai-desktop", "printer"]);
         assert!(rows[0].more.starts_with("192.168.50.1 · office-srv.home.arpa"));
-        assert!(rows[3].more.ends_with("เพิ่มเอง") && rows[1].more.ends_with("Phai DHCP"));
-        assert_eq!(rows[2].more, "192.168.50.1 · intranet.home.arpa · จาก Phai Web");
+        assert!(rows[3].more.ends_with("เพิ่มเอง") && rows[1].more.ends_with("แจกที่อยู่ไผ่"));
+        assert_eq!(rows[2].more, "192.168.50.1 · intranet.home.arpa · จากเว็บเซิร์ฟเวอร์ไผ่");
         assert!(d.live.off.contains("remove"));
         d.live.lists.get_mut("names").unwrap().chosen = Some(3);
         d.buttons();

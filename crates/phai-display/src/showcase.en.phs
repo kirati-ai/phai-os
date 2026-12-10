@@ -7,7 +7,7 @@ form.Title = What Phai gives
 title.Text = What Phai gives
 # ฟรี ภาษาไทย ข้อมูลอยู่ในเครื่องของคุณ
 line.Text = Free, in Thai, your data stays on your computer
-# Phai Desktop
+# เดสก์ท็อปไผ่ · Phai Desktop
 desktop_title.Text = Phai Desktop
 # คอมพิวเตอร์สำหรับบ้าน โรงเรียน ออฟฟิศ
 desktop_line.Text = A computer for home, school and office
@@ -23,9 +23,9 @@ desktop3.Text = Thai letters right, vowels and tones in place
 desktop4.Text = Installs from the disc in about 4 minutes, offline
 # จอของไผ่เอง วาดด้วย CPU ไม่ต้องมีการ์ดจอ
 desktop5.Text = Phai's own screen, drawn by the CPU, no graphics card
-# กำลังมา: กอไผ่ ชุดสำนักงานของไผ่
-desktop6.Text = Coming: กอไผ่, Phai's office suite
-# Phai Server
+# กำลังมา: สำนักงานไผ่ · Phai Office
+desktop6.Text = Coming: Phai Office, Phai's office suite
+# เซิร์ฟเวอร์ไผ่ · Phai Server
 server_title.Text = Phai Server
 # เครื่องแม่ข่ายประจำออฟฟิศ
 server_line.Text = The office's own server

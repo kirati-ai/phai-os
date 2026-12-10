@@ -559,7 +559,7 @@ impl WebEvents for Web {
         if self.real && std::path::Path::new(BROWSER).exists() {
             match std::process::Command::new(BROWSER).arg(&u).spawn() {
                 Ok(_) => self.say(format!("เปิด {u} แล้ว")),
-                Err(e) => self.say(format!("เปิด Phai Browser ไม่ได้: {e}")),
+                Err(e) => self.say(format!("เปิดเบราว์เซอร์ไผ่ไม่ได้: {e}")),
             }
         } else {
             self.say(format!("ที่อยู่: {u}"));

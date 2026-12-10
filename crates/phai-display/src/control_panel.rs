@@ -280,7 +280,7 @@ pub fn servers_found(v: &phai_json::Value) -> Vec<(String, String, String)> {
             let a = s.get("address")?.as_str()?;
             let n = s.get("name")?.as_str()?;
             let ver = s.get("version").and_then(|x| x.as_str()).unwrap_or("");
-            Some((a.to_string(), n.to_string(), if ver.is_empty() { a.to_string() } else { format!("{a} · Phai Server {ver}") }))
+            Some((a.to_string(), n.to_string(), if ver.is_empty() { a.to_string() } else { format!("{a} · เซิร์ฟเวอร์ไผ่ {ver}") }))
         })
         .collect()
 }
@@ -580,7 +580,7 @@ mod tests {
     fn the_office_page() {
         let r = Rect::new(50, 40, 1000, 640);
         let mut l = Live::default();
-        let one = vec![("192.168.1.20".to_string(), "phai-office".to_string(), "192.168.1.20 · Phai Server 0.1.0".to_string())];
+        let one = vec![("192.168.1.20".to_string(), "phai-office".to_string(), "192.168.1.20 · เซิร์ฟเวอร์ไผ่ 0.1.0".to_string())];
         refresh(&mut l, &View { page: 9, office_may: true, servers: one.clone(), office_note: "พบ".into(), ..View::default() });
         for id in ["servers", "office_addr", "office_pin", "office_join", "office_find", "office_note"] {
             assert!(!l.hidden.contains(id), "{id}");
@@ -623,7 +623,7 @@ mod tests {
         assert!(office_error("not-joined: this machine is in no office").contains("ไม่ได้อยู่ในออฟฟิศ"));
         assert!(office_error("something new").starts_with("ทำไม่สำเร็จ"));
         let v = phai_json::parse(r#"{"servers":[{"name":"phai-office","address":"192.168.1.20","version":"0.1.0"},{"name":"x"},{"name":"old","address":"10.0.0.2","version":""}]}"#).unwrap();
-        assert_eq!(servers_found(&v), vec![("192.168.1.20".into(), "phai-office".into(), "192.168.1.20 · Phai Server 0.1.0".into()), ("10.0.0.2".into(), "old".into(), "10.0.0.2".into())]);
+        assert_eq!(servers_found(&v), vec![("192.168.1.20".into(), "phai-office".into(), "192.168.1.20 · เซิร์ฟเวอร์ไผ่ 0.1.0".into()), ("10.0.0.2".into(), "old".into(), "10.0.0.2".into())]);
         assert!(servers_found(&phai_json::parse("{}").unwrap()).is_empty());
         assert!(office_doing(Some((true, "phai-office"))).contains("phai-office"));
     }

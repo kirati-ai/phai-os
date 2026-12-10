@@ -48,7 +48,7 @@ anchor = "left top"
 [[control]]
 kind = "label"
 id = "desktop_title"
-text = "Phai Desktop"
+text = "เดสก์ท็อปไผ่ · Phai Desktop"
 font_size = 13
 bold = true
 bounds = [38, 97, 320, 24]
@@ -170,7 +170,7 @@ anchor = "left top"
 [[control]]
 kind = "label"
 id = "desktop6"
-text = "กำลังมา: กอไผ่ ชุดสำนักงานของไผ่"
+text = "กำลังมา: สำนักงานไผ่ · Phai Office"
 font_size = 10
 bounds = [64, 385, 290, 20]
 anchor = "left top"
@@ -185,7 +185,7 @@ anchor = "left top"
 [[control]]
 kind = "label"
 id = "server_title"
-text = "Phai Server"
+text = "เซิร์ฟเวอร์ไผ่ · Phai Server"
 font_size = 13
 bold = true
 bounds = [408, 97, 320, 24]

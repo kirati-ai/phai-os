@@ -5,7 +5,7 @@ format = 1
 
 [form]
 name = "Net"
-title = "Phai Network"
+title = "เครือข่ายไผ่ · Phai Network"
 size = [640, 600]
 platform = "phai"
 

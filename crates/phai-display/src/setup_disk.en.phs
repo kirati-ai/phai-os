@@ -3,7 +3,7 @@
 
 # ติดตั้งไผ่
 form.Title = Install Phai
-# ติดตั้ง {edition} ลงเครื่องนี้
+# ติดตั้ง{edition}ลงเครื่องนี้
 title.Text = Install {edition} on this computer
 # ใช้ของในแผ่นนี้ทั้งหมด ไม่ต้องต่ออินเทอร์เน็ต ใช้เวลาไม่กี่นาที
 line.Text = Everything comes from this disc: no internet needed, a few minutes

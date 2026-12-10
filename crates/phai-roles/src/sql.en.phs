@@ -1,6 +1,7 @@
 # Sql (Phai SQL) in en: key = words, a line each (Phai Studio, docs/phaiform.md "ตารางคำ").
 # An empty one shows the form's own words. \n is a new line.
 
+# ฐานข้อมูลไผ่ · Phai SQL
 form.Title = Phai SQL
 title.Text = The office's databases
 toggle.Text = Turn on

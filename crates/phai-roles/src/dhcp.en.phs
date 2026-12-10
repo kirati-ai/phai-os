@@ -1,7 +1,7 @@
 # Dhcp (Phai DHCP) in en: key = words, a line each (Phai Studio, docs/phaiform.md "ตารางคำ").
 # An empty one shows the form's own words. \n is a new line.
 
-# Phai DHCP
+# แจกที่อยู่ไผ่ · Phai DHCP
 form.Title = Phai DHCP
 # แจกที่อยู่ IP ให้เครื่องในออฟฟิศ
 title.Text = Addresses for the office's machines

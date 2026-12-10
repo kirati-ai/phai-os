@@ -41,7 +41,7 @@ anchor = "left top"
 [[control]]
 kind = "label"
 id = "already"
-text = "{edition} ติดตั้งไว้แล้วในเครื่องนี้"
+text = "{edition}ติดตั้งไว้แล้วในเครื่องนี้"
 font_size = 15
 bold = true
 bounds = [56, 18, 480, 28]
@@ -85,7 +85,7 @@ anchor = "left top"
 [[control]]
 kind = "label"
 id = "then"
-text = "เครื่องจะเปิดเข้า {edition} จากดิสก์ได้เลย"
+text = "เครื่องจะเปิดเข้า{edition}จากดิสก์ได้เลย"
 class = "dim"
 font_size = 10
 bounds = [28, 122, 504, 20]

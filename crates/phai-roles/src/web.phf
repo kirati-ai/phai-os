@@ -5,7 +5,7 @@ format = 1
 
 [form]
 name = "Web"
-title = "Phai Web"
+title = "เว็บเซิร์ฟเวอร์ไผ่ · Phai Web"
 size = [720, 686]
 platform = "phai"
 

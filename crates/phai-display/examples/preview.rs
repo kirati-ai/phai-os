@@ -156,7 +156,7 @@ fn main() {
         data: phai_display::server::ServerData {
             ok: Some(true),
             warnings: vec![],
-            facts: vec![("เครื่อง".into(), "phai-office · Phai Server 0.1.0".into()), ("เปิดมาแล้ว".into(), "3 วัน 4 ชั่วโมง".into()), ("หน่วยความจำ".into(), "ใช้ 118 MiB จาก 1973 MiB".into()), ("งานในเครื่อง".into(), "0.02 0.05 0.01".into()), ("ไผ่ (phaid)".into(), "รุ่น 0.1.0 ใช้ 3 MiB".into()), ("ดิสก์".into(), "ใช้ไป 3%".into())],
+            facts: vec![("เครื่อง".into(), "phai-office · เซิร์ฟเวอร์ไผ่ · Phai Server 0.1.0".into()), ("เปิดมาแล้ว".into(), "3 วัน 4 ชั่วโมง".into()), ("หน่วยความจำ".into(), "ใช้ 118 MiB จาก 1973 MiB".into()), ("งานในเครื่อง".into(), "0.02 0.05 0.01".into()), ("ไผ่ (phaid)".into(), "รุ่น 0.1.0 ใช้ 3 MiB".into()), ("ดิสก์".into(), "ใช้ไป 3%".into())],
             services: vec![("ไผ่ (phaid)".into(), true), ("เข้าจากที่อื่น (SSH)".into(), true), ("นาฬิกา (chrony)".into(), true), ("งานตามเวลา (cron)".into(), true), ("บันทึกระบบ (syslog)".into(), true), ("เครือข่าย".into(), true)],
             network: vec![("eth0".into(), "192.168.1.20/24 · อัตโนมัติ (DHCP) · สายต่ออยู่".into()), ("eth1".into(), "192.168.50.1/24 · กำหนดเอง · สายต่ออยู่".into())],
             name_time: vec![("ชื่อเครื่อง".into(), "phai-office".into()), ("หาในวงแลน".into(), "phai-office.local".into()), ("เขตเวลา".into(), "Asia/Bangkok".into())],

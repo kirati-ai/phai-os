@@ -5,7 +5,7 @@
 form.Title = Install Phai
 # ติดตั้งเสร็จแล้ว
 done.Text = Installed
-# {edition} ติดตั้งไว้แล้วในเครื่องนี้
+# {edition}ติดตั้งไว้แล้วในเครื่องนี้
 already.Text = {edition} is already installed here
 # ติดตั้งไม่สำเร็จ
 failed.Text = The install did not finish
@@ -15,7 +15,7 @@ already_on.Text = On the disk {disk}
 failed_line.Text = The disk cannot be used yet. Try again: the installer starts from the beginning
 # เอาแผ่นออก แล้วเริ่มเครื่องใหม่
 take_out.Text = Take the disc out and restart
-# เครื่องจะเปิดเข้า {edition} จากดิสก์ได้เลย
+# เครื่องจะเปิดเข้า{edition}จากดิสก์ได้เลย
 then.Text = The computer will start {edition} from its disk
 # เอาแผ่นออก แล้วกดเริ่มเครื่องใหม่ เครื่องจะเปิดจากดิสก์
 press_restart.Text = Take the disc out and press Restart: the computer starts from its disk

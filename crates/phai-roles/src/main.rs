@@ -39,21 +39,21 @@ fn main() {
             let (seen, real) = (dhcp::Seen::read(), true);
             #[cfg(not(unix))]
             let (seen, real) = (dhcp::Seen::example(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs()), false);
-            show(&mut dhcp::Dhcp::new(seen, real), "Phai DHCP", "phai-dhcp", after("--picture"), after("--scale"))
+            show(&mut dhcp::Dhcp::new(seen, real), "แจกที่อยู่ไผ่ · Phai DHCP", "phai-dhcp", after("--picture"), after("--scale"))
         }
         "dns" => {
             #[cfg(unix)]
             let (seen, real) = (dns::Seen::read(), true);
             #[cfg(not(unix))]
             let (seen, real) = (dns::Seen::example(), false);
-            show(&mut dns::Dns::new(seen, real), "Phai DNS", "phai-dns", after("--picture"), after("--scale"))
+            show(&mut dns::Dns::new(seen, real), "ชื่อเครื่องไผ่ · Phai DNS", "phai-dns", after("--picture"), after("--scale"))
         }
         "web" => {
             #[cfg(unix)]
             let (seen, real) = (web::Seen::read(), true);
             #[cfg(not(unix))]
             let (seen, real) = (web::Seen::example(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() as i64 / 86400), false);
-            show(&mut web::Web::new(seen, real), "Phai Web", "phai-web", after("--picture"), after("--scale"))
+            show(&mut web::Web::new(seen, real), "เว็บเซิร์ฟเวอร์ไผ่ · Phai Web", "phai-web", after("--picture"), after("--scale"))
         }
         // the night's copies of the databases (/etc/periodic/daily/phai-sql): no window
         "sql" if args.iter().any(|a| a == "--backup") => std::process::exit(sql_data::backup_command(after("--backup").as_deref().unwrap_or(""))),
@@ -67,14 +67,14 @@ fn main() {
             if let Some(p) = after("--page").and_then(|p| p.parse::<usize>().ok()) {
                 w.go(p.saturating_sub(1));
             }
-            show(&mut w, "Phai SQL", "phai-sql", after("--picture"), after("--scale"))
+            show(&mut w, "ฐานข้อมูลไผ่ · Phai SQL", "phai-sql", after("--picture"), after("--scale"))
         }
         "net" => {
             #[cfg(unix)]
             let (seen, real) = (net::Seen::read(), true);
             #[cfg(not(unix))]
             let (seen, real) = (net::Seen::example(), false);
-            show(&mut net::Net::new(seen, real), "Phai Network", "phai-network", after("--picture"), after("--scale"))
+            show(&mut net::Net::new(seen, real), "เครือข่ายไผ่ · Phai Network", "phai-network", after("--picture"), after("--scale"))
         }
         _ => Err("usage: phai-roles dhcp|dns|web|sql|net [--picture OUT.png [--scale 2]]".to_string()),
     };

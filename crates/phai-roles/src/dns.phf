@@ -5,7 +5,7 @@ format = 1
 
 [form]
 name = "Dns"
-title = "Phai DNS"
+title = "ชื่อเครื่องไผ่ · Phai DNS"
 size = [640, 600]
 platform = "phai"
 

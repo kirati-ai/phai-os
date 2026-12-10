@@ -166,7 +166,7 @@ pub fn network_rows(cards: &[phai_sys::ifaces::Card], interfaces: &str, v4: &[(S
     if rows.len() > NETWORK_ROWS {
         let more = rows.len() - (NETWORK_ROWS - 1);
         rows.truncate(NETWORK_ROWS - 1);
-        rows.push(("…".into(), format!("และอีก {more} การ์ด ดูทั้งหมดใน Phai Network")));
+        rows.push(("…".into(), format!("และอีก {more} การ์ด ดูทั้งหมดในเครือข่ายไผ่")));
     }
     rows
 }
@@ -205,7 +205,7 @@ pub fn gather() -> ServerData {
             let used = m.memory.used_kib() / 1024;
             let total = m.memory.total_kib / 1024;
             d.facts = vec![
-                ("เครื่อง".into(), format!("{} · {}", m.hostname, m.os.name)),
+                ("เครื่อง".into(), format!("{} · {}", m.hostname, phai_sys::thai_first(&m.os.name))),
                 ("เปิดมาแล้ว".into(), phai_sys::duration_th(m.uptime_seconds)),
                 ("หน่วยความจำ".into(), format!("ใช้ {used} MiB จาก {total} MiB")),
                 ("งานในเครื่อง".into(), format!("{:.2} {:.2} {:.2}", m.load[0], m.load[1], m.load[2])),
@@ -454,7 +454,7 @@ mod tests {
         let many: Vec<_> = (0..40).map(|i| card(&format!("vlan{i}"), Some(true))).collect();
         let r = network_rows(&many, "", &[]);
         assert_eq!(r.len(), NETWORK_ROWS);
-        assert_eq!(r[NETWORK_ROWS - 1].1, format!("และอีก {} การ์ด ดูทั้งหมดใน Phai Network", 40 - (NETWORK_ROWS - 1)));
+        assert_eq!(r[NETWORK_ROWS - 1].1, format!("และอีก {} การ์ด ดูทั้งหมดในเครือข่ายไผ่", 40 - (NETWORK_ROWS - 1)));
         let pw = "root:x:0:0:root:/root:/bin/sh\nrung:x:1000:1000:รุ่ง กิตติคุณ:/home/rung:/bin/sh\nphai:x:1001:1001::/home/phai:/bin/sh\nnobody:x:65534:65534:nobody:/:/sbin/nologin\n";
         assert_eq!(people(pw), vec![("rung".into(), "รุ่ง กิตติคุณ".into()), ("phai".into(), "phai".into())]);
         let ip = "1: lo    inet 127.0.0.1/8 scope host lo\\       valid_lft forever\n2: eth0    inet 10.0.2.15/24 brd 10.0.2.255 scope global eth0\\       valid_lft forever\n";

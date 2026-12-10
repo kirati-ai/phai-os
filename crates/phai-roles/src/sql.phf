@@ -9,7 +9,7 @@ format = 1
 
 [form]
 name = "Sql"
-title = "Phai SQL"
+title = "ฐานข้อมูลไผ่ · Phai SQL"
 size = [720, 648]
 platform = "phai"
 

@@ -9,7 +9,7 @@ use phai_surface::{Control, Form, Kind};
 /// The form as designed.
 pub static FORM: Form = Form {
     name: "Dhcp",
-    title: "Phai DHCP",
+    title: "แจกที่อยู่ไผ่ · Phai DHCP",
     size: [640, 600],
     controls: &[
         Control { kind: Kind::Label, id: "title", text: "แจกที่อยู่ IP ให้เครื่องในออฟฟิศ", bounds: [24, 16, 440, 36], anchor: 3, class: "heading", image: "", font_size: 0, bold: false, on_click: "" },

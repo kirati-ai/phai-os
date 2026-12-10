@@ -523,7 +523,7 @@ fn status_body(s: &Status, host: &str) -> String {
     let mib = |k: u64| k / 1024;
     let rows = [
         ("ชื่อเครื่อง", escape(&m.hostname)),
-        ("ระบบ", escape(&m.os.name)),
+        ("ระบบ", escape(&phai_sys::thai_first(&m.os.name))),
         ("ติดตั้งอยู่ที่", match &s.installed_on {
             Some(d) => format!("ดิสก์ {}", escape(d)),
             None => "รันจากแผ่น ยังไม่ได้ติดตั้ง".to_string(),
@@ -655,7 +655,7 @@ fn backup_failed(e: &str) -> String {
 /// problem, except the passwords.
 fn install_body(disks: &[Disk], message: Option<&str>, typed: &[(String, String)]) -> String {
     let field = |k: &str| typed.iter().find(|(n, _)| n == k).map(|(_, v)| v.trim().to_string());
-    let mut out = String::from("<h1>ติดตั้ง Phai Server ลงดิสก์</h1>");
+    let mut out = String::from("<h1>ติดตั้งเซิร์ฟเวอร์ไผ่ลงดิสก์</h1>");
     if let Some(m) = message {
         out += &format!("<p class=\"bad\">{}{m}</p>", icon("warning", 20));
     }
@@ -1068,14 +1068,14 @@ impl<W: Work> Admin<W> {
                 Ok(d) => html("ผู้ใช้และกลุ่ม", "/phai/people", people::body(&d, None), None),
                 Err(e) => {
                     self.work.log(&format!("phaid: the directory: {e}"));
-                    html("ผู้ใช้และกลุ่ม", "/phai/people", done_body("อ่าน Phai Directory ไม่ได้ ดูรายละเอียดได้ใน /var/log/phaid.log"), None)
+                    html("ผู้ใช้และกลุ่ม", "/phai/people", done_body("อ่านข้อมูลของผู้ใช้และกลุ่มไผ่ไม่ได้ ดูรายละเอียดได้ใน /var/log/phaid.log"), None)
                 }
             },
             ("/phai/people", false, "POST") => {
                 let form = req.form();
                 let dir = match self.work.directory() {
                     Ok(d) => d,
-                    Err(_) => return html("ผู้ใช้และกลุ่ม", "/phai/people", done_body("อ่าน Phai Directory ไม่ได้ ดูรายละเอียดได้ใน /var/log/phaid.log"), None),
+                    Err(_) => return html("ผู้ใช้และกลุ่ม", "/phai/people", done_body("อ่านข้อมูลของผู้ใช้และกลุ่มไผ่ไม่ได้ ดูรายละเอียดได้ใน /var/log/phaid.log"), None),
                 };
                 let op = form.iter().find(|(k, _)| k == "op").map(|(_, v)| v.as_str()).unwrap_or("");
                 let sure = form.iter().any(|(k, v)| k == "sure" && v == "yes");

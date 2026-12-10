@@ -197,36 +197,36 @@ anchor = "left bottom"
 [[control]]
 kind = "button"
 id = "open_dhcp"
-text = "Phai DHCP"
+text = "แจกที่อยู่ไผ่"
 image = "share"
-bounds = [236, 470, 140, 38]
+bounds = [236, 470, 136, 38]
 anchor = "left bottom"
 on_click = "open_dhcp"
 
 [[control]]
 kind = "button"
 id = "open_dns"
-text = "Phai DNS"
+text = "ชื่อเครื่องไผ่"
 image = "list"
-bounds = [384, 470, 140, 38]
+bounds = [380, 470, 136, 38]
 anchor = "left bottom"
 on_click = "open_dns"
 
 [[control]]
 kind = "button"
 id = "open_web"
-text = "Phai Web"
+text = "เว็บเซิร์ฟเวอร์ไผ่"
 image = "web"
-bounds = [532, 470, 140, 38]
+bounds = [524, 470, 168, 38]
 anchor = "left bottom"
 on_click = "open_web"
 
 [[control]]
 kind = "button"
 id = "open_sql"
-text = "Phai SQL"
+text = "ฐานข้อมูลไผ่"
 image = "disk"
-bounds = [680, 470, 140, 38]
+bounds = [700, 470, 136, 38]
 anchor = "left bottom"
 on_click = "open_sql"
 
@@ -235,7 +235,7 @@ on_click = "open_sql"
 [[control]]
 kind = "button"
 id = "open_net"
-text = "Phai Network"
+text = "เครือข่ายไผ่"
 image = "network"
 bounds = [236, 470, 200, 38]
 anchor = "left bottom"

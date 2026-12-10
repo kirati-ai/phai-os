@@ -9,7 +9,7 @@ use phai_surface::{Control, Form, Kind};
 /// The form as designed.
 pub static FORM: Form = Form {
     name: "Net",
-    title: "Phai Network",
+    title: "เครือข่ายไผ่ · Phai Network",
     size: [640, 600],
     controls: &[
         Control { kind: Kind::Label, id: "title", text: "การ์ดเครือข่ายของเครื่องนี้", bounds: [24, 16, 592, 36], anchor: 3, class: "heading", image: "", font_size: 0, bold: false, on_click: "" },
