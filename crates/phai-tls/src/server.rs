@@ -288,7 +288,7 @@ impl<S: Read + Write> Tls<S> {
         t.read_keys = Some(Keys::new(suite, &c_hs));
         let cf = t.handshake_message()?;
         let fk = expand_label_with(h, &c_hs, "finished", &[], h.len());
-        if cf.first() != Some(&20) || hmac(h, &fk, &th_sf)[..] != cf[4..] {
+        if cf.first() != Some(&20) || !crate::same(&hmac(h, &fk, &th_sf), cf.get(4..).unwrap_or(&[])) {
             alert(&mut t, 51); // decrypt_error
             return Err(Error::BadFinished);
         }

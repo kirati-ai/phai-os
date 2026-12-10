@@ -2,7 +2,16 @@
 //! signed part, issuer and subject, validity, the public key (RSA, P-256, P-384, Ed25519), basic
 //! constraints and subject alternative names; a chain from the server's certificate up to a root
 //! this machine trusts; the server's name against the certificate (RFC 6125 6.4, one-label
-//! wildcards). Roots come as PEM (RFC 7468), Alpine's /etc/ssl/certs/ca-certificates.crt.
+//! wildcards), an address against its iPAddress names (RFC 6125 6.2.1, RFC 5280 4.2.1.6). Roots
+//! come as PEM (RFC 7468), Alpine's /etc/ssl/certs/ca-certificates.crt.
+//!
+//! What RFC 5280 6.1 asks of a path, as far as a server's certificate goes (the audit of
+//! 2026-12-10, CRITICAL-02): an extension marked critical that is not understood here refuses the
+//! certificate (4.2); a CA signs only with keyCertSign when it says its key usage (4.2.1.3), and
+//! no more CAs below it than its pathLenConstraint (4.2.1.9); an extended key usage, where there
+//! is one, includes serverAuth (4.2.1.12); and the dNSName and iPAddress name constraints of every
+//! CA above are kept (4.2.1.10; other kinds of names do not appear in a server's certificate here,
+//! which is checked by its subject alternative names alone).
 
 use phai_crypto::ecdsa::{der_signature, Curve};
 use phai_crypto::rsa::{Hash, PublicKey};
@@ -125,7 +134,128 @@ pub struct Cert {
     pub signature: Vec<u8>,
     pub is_ca: bool,
     pub dns_names: Vec<String>,
+    /// iPAddress names (RFC 5280 4.2.1.6: 4 bytes for IPv4, 16 for IPv6).
+    pub ip_addrs: Vec<std::net::IpAddr>,
+    /// basicConstraints' pathLenConstraint: at most this many CAs below this one.
+    pub path_len: Option<u32>,
+    /// keyUsage's keyCertSign, when the certificate says its key usage.
+    pub cert_sign: Option<bool>,
+    /// extKeyUsage's purposes (dotted), when the certificate has them.
+    pub ext_key_usage: Option<Vec<String>>,
+    /// nameConstraints (4.2.1.10), as far as dNSName and iPAddress go.
+    pub constraints: Option<Constraints>,
+    /// An extension marked critical that this reader does not understand (4.2: such a
+    /// certificate must be refused).
+    pub unknown_critical: Option<String>,
 }
+
+/// A CA's name constraints: the names below it must be within a permitted subtree of their kind
+/// (when there is one of that kind) and in no excluded one.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Constraints {
+    pub permitted_dns: Vec<String>,
+    pub excluded_dns: Vec<String>,
+    /// An address and its mask, both 4 or both 16 bytes.
+    pub permitted_ip: Vec<(Vec<u8>, Vec<u8>)>,
+    pub excluded_ip: Vec<(Vec<u8>, Vec<u8>)>,
+}
+
+impl Constraints {
+    fn parse(val: &[u8]) -> Option<Constraints> {
+        let (seq, _) = der(val)?;
+        let mut c = Constraints::default();
+        for part in items(seq.body) {
+            let permitted = match part.tag {
+                0xa0 => true,
+                0xa1 => false,
+                _ => return None,
+            };
+            for sub in items(part.body) {
+                let (base, _) = der(sub.body)?;
+                match base.tag {
+                    0x82 => {
+                        let n = std::str::from_utf8(base.body).ok()?.to_ascii_lowercase();
+                        if permitted { c.permitted_dns.push(n) } else { c.excluded_dns.push(n) }
+                    }
+                    0x87 if base.body.len() == 8 || base.body.len() == 32 => {
+                        let half = base.body.len() / 2;
+                        let am = (base.body[..half].to_vec(), base.body[half..].to_vec());
+                        if permitted { c.permitted_ip.push(am) } else { c.excluded_ip.push(am) }
+                    }
+                    0x87 => return None,
+                    // directoryName, rfc822Name, URI...: not names a server's certificate is
+                    // checked by here
+                    _ => {}
+                }
+            }
+        }
+        Some(c)
+    }
+
+    /// Whether a DNS name is within `base` (4.2.1.10: "example.com" is it and every name under
+    /// it; ".example.com" only the names under it; "" all).
+    fn dns_within(name: &str, base: &str) -> bool {
+        let name = name.trim_end_matches('.');
+        let base = base.trim_end_matches('.');
+        if base.is_empty() {
+            return true;
+        }
+        if let Some(sub) = base.strip_prefix('.') {
+            return name.len() > sub.len() && name.ends_with(sub) && name.as_bytes()[name.len() - sub.len() - 1] == b'.';
+        }
+        name == base || (name.len() > base.len() && name.ends_with(base) && name.as_bytes()[name.len() - base.len() - 1] == b'.')
+    }
+
+    fn ip_within(ip: &[u8], (addr, mask): &(Vec<u8>, Vec<u8>)) -> bool {
+        ip.len() == addr.len() && ip.iter().zip(addr).zip(mask).all(|((i, a), m)| i & m == a & m)
+    }
+
+    /// Whether `dns` and `ips` (a certificate's names, and the name asked for) are all allowed.
+    pub fn allow(&self, dns: &[String], ips: &[std::net::IpAddr]) -> bool {
+        for n in dns {
+            // a wildcard's names are under its base: "*.a.com" is checked as a name under a.com
+            let n = n.strip_prefix("*.").map(|rest| format!("x.{rest}")).unwrap_or_else(|| n.clone());
+            if self.excluded_dns.iter().any(|b| Self::dns_within(&n, b)) {
+                return false;
+            }
+            if !self.permitted_dns.is_empty() && !self.permitted_dns.iter().any(|b| Self::dns_within(&n, b)) {
+                return false;
+            }
+        }
+        for ip in ips {
+            let b = ip_bytes(ip);
+            if self.excluded_ip.iter().any(|r| Self::ip_within(&b, r)) {
+                return false;
+            }
+            let same_kind: Vec<_> = self.permitted_ip.iter().filter(|(a, _)| a.len() == b.len()).collect();
+            if !same_kind.is_empty() && !same_kind.iter().any(|r| Self::ip_within(&b, r)) {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+fn ip_bytes(ip: &std::net::IpAddr) -> Vec<u8> {
+    match ip {
+        std::net::IpAddr::V4(v) => v.octets().to_vec(),
+        std::net::IpAddr::V6(v) => v.octets().to_vec(),
+    }
+}
+
+/// The extensions this reader understands, and so may be critical (RFC 5280 4.2.1).
+const UNDERSTOOD: [&str; 7] = [
+    "2.5.29.19", // basicConstraints
+    "2.5.29.15", // keyUsage
+    "2.5.29.17", // subjectAltName
+    "2.5.29.37", // extKeyUsage
+    "2.5.29.30", // nameConstraints
+    "2.5.29.14", // subjectKeyIdentifier (never critical; read as nothing to check)
+    "2.5.29.35", // authorityKeyIdentifier (the same)
+];
+/// serverAuth and anyExtendedKeyUsage (4.2.1.12).
+const SERVER_AUTH: &str = "1.3.6.1.5.5.7.3.1";
+const ANY_EKU: &str = "2.5.29.37.0";
 
 fn pss_hash(params: &[u8]) -> Hash {
     // RSASSA-PSS-params: [0] hashAlgorithm; SHA-1 by default, which is not accepted - the common
@@ -204,23 +334,51 @@ impl Cert {
         let spki = f.get(5)?;
         let mut is_ca = false;
         let mut dns_names = Vec::new();
+        let mut ip_addrs = Vec::new();
+        let (mut path_len, mut cert_sign, mut ext_key_usage, mut constraints, mut unknown_critical) = (None, None, None, None, None);
         for x in f.iter().skip(6).filter(|x| x.tag == 0xa3) {
             let (exts, _) = der(x.body)?;
             for e in items(exts.body) {
+                // Extension ::= SEQUENCE { extnID, critical BOOLEAN DEFAULT FALSE, extnValue }
                 let ep = items(e.body);
                 let id = oid(ep.first()?.body);
                 let val = ep.last()?.body;
+                let critical = ep.len() == 3 && ep[1].tag == 0x01 && ep[1].body.first().is_some_and(|&v| v != 0);
+                if critical && !UNDERSTOOD.contains(&id.as_str()) {
+                    unknown_critical.get_or_insert(id.clone());
+                }
                 match id.as_str() {
                     "2.5.29.19" => {
                         if let Some((seq, _)) = der(val) {
-                            is_ca = items(seq.body).first().is_some_and(|b| b.tag == 0x01 && b.body.first().is_some_and(|&v| v != 0));
+                            let bc = items(seq.body);
+                            is_ca = bc.first().is_some_and(|b| b.tag == 0x01 && b.body.first().is_some_and(|&v| v != 0));
+                            // pathLenConstraint: a small INTEGER after cA
+                            if let Some(n) = bc.iter().find(|b| b.tag == 0x02) {
+                                path_len = Some(if n.body.len() > 4 { u32::MAX } else { n.body.iter().fold(0u32, |a, &b| (a << 8) | b as u32) });
+                            }
                         }
                     }
+                    "2.5.29.15" => {
+                        // a BIT STRING: the unused-bits count, then bit 0 first; keyCertSign is bit 5
+                        let (bits, _) = der(val)?;
+                        cert_sign = Some(bits.body.get(1).is_some_and(|b| b & 0x04 != 0));
+                    }
+                    "2.5.29.37" => {
+                        let (seq, _) = der(val)?;
+                        ext_key_usage = Some(items(seq.body).iter().filter(|o| o.tag == 0x06).map(|o| oid(o.body)).collect());
+                    }
+                    "2.5.29.30" => constraints = Some(Constraints::parse(val)?),
                     "2.5.29.17" => {
                         if let Some((seq, _)) = der(val) {
                             for n in items(seq.body) {
-                                if n.tag == 0x82 {
-                                    dns_names.push(String::from_utf8_lossy(n.body).to_ascii_lowercase());
+                                match n.tag {
+                                    0x82 => dns_names.push(String::from_utf8_lossy(n.body).to_ascii_lowercase()),
+                                    0x87 => match n.body.len() {
+                                        4 => ip_addrs.push(std::net::IpAddr::from(<[u8; 4]>::try_from(n.body).ok()?)),
+                                        16 => ip_addrs.push(std::net::IpAddr::from(<[u8; 16]>::try_from(n.body).ok()?)),
+                                        _ => return None,
+                                    },
+                                    _ => {}
                                 }
                             }
                         }
@@ -242,6 +400,12 @@ impl Cert {
             signature: sig.body.get(1..)?.to_vec(),
             is_ca,
             dns_names,
+            ip_addrs,
+            path_len,
+            cert_sign,
+            ext_key_usage,
+            constraints,
+            unknown_critical,
             der: owned,
         })
     }
@@ -257,6 +421,43 @@ impl Cert {
     /// Whether `issuer`'s key signed this certificate.
     pub fn signed_by(&self, issuer: &Cert) -> bool {
         verify(&issuer.key, self.sig_alg, &self.der[self.tbs.0..self.tbs.1], &self.signature)
+    }
+
+    /// The name asked for against the certificate: an address (`192.168.1.1`, `::1`, `[::1]`)
+    /// against its iPAddress names only, any other name against its DNS names
+    /// (RFC 6125 6.2.1 and 6.4; an address is never taken as a DNS name, nor skipped).
+    pub fn matches(&self, host: &str) -> bool {
+        let bare = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')).unwrap_or(host);
+        match bare.parse::<std::net::IpAddr>() {
+            Ok(ip) => self.ip_addrs.iter().any(|a| *a == ip || a.to_canonical() == ip.to_canonical()),
+            Err(_) => self.names(host),
+        }
+    }
+
+    /// Whether a CA's key may sign the certificates under it, `below` CAs being between it and
+    /// the server's certificate, for a server (RFC 5280 4.2.1.3, 4.2.1.9, 4.2.1.12).
+    fn may_sign(&self, below: u32) -> Result<(), &'static str> {
+        if !self.is_ca {
+            return Err("not a CA");
+        }
+        if self.unknown_critical.is_some() {
+            return Err("a critical extension not understood");
+        }
+        if self.cert_sign == Some(false) {
+            return Err("a CA without keyCertSign");
+        }
+        if self.path_len.is_some_and(|n| below > n) {
+            return Err("more CAs below than its pathLenConstraint");
+        }
+        if !self.for_servers() {
+            return Err("not for servers (extKeyUsage)");
+        }
+        Ok(())
+    }
+
+    /// An extKeyUsage, where there is one, with serverAuth or any purpose.
+    fn for_servers(&self) -> bool {
+        self.ext_key_usage.as_ref().is_none_or(|u| u.iter().any(|o| o == SERVER_AUTH || o == ANY_EKU))
     }
 
     /// The server's name against the certificate's DNS names.
@@ -334,6 +535,10 @@ pub enum Problem {
     NotYetValid,
     /// No chain to a trusted root.
     Untrusted,
+    /// A certificate of the chain may not be used so (RFC 5280: a critical extension not
+    /// understood, a CA without keyCertSign or past its pathLenConstraint, not for servers, a name
+    /// outside a CA's constraints).
+    NotAllowed(&'static str),
 }
 
 /// Checks `chain` (the server's certificates, its own first) for `host` at `now` against `roots`:
@@ -341,14 +546,30 @@ pub enum Problem {
 pub fn check_chain(chain: &[Vec<u8>], host: &str, roots: &[Cert], now: i64) -> Result<(Cert, usize), Problem> {
     let first = chain.first().ok_or(Problem::NoCertificate)?;
     let leaf = Cert::parse(first).ok_or(Problem::Unreadable(0))?;
-    if host.parse::<std::net::IpAddr>().is_err() && !leaf.names(host) {
+    // an address is checked against the certificate's addresses, never skipped (CRITICAL-02)
+    if !leaf.matches(host) {
         return Err(Problem::WrongName);
+    }
+    if leaf.unknown_critical.is_some() {
+        return Err(Problem::NotAllowed("a critical extension not understood"));
+    }
+    if !leaf.for_servers() {
+        return Err(Problem::NotAllowed("not for servers (extKeyUsage)"));
+    }
+    // the names every CA above must allow: the certificate's, and the one asked for
+    let bare = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')).unwrap_or(host);
+    let (mut dns, mut ips) = (leaf.dns_names.clone(), leaf.ip_addrs.clone());
+    match bare.parse::<std::net::IpAddr>() {
+        Ok(ip) => ips.push(ip),
+        Err(_) => dns.push(host.trim_end_matches('.').to_ascii_lowercase()),
     }
     let mut others = Vec::new();
     for (i, c) in chain.iter().enumerate().skip(1) {
         others.push(Cert::parse(c).ok_or(Problem::Unreadable(i))?);
     }
     let mut cur = leaf.clone();
+    // CAs between the one at hand and the server's certificate
+    let mut below = 0u32;
     for _ in 0..8 {
         if now > cur.not_after {
             return Err(Problem::Expired);
@@ -360,10 +581,21 @@ pub fn check_chain(chain: &[Vec<u8>], host: &str, roots: &[Cert], now: i64) -> R
             return Ok((leaf, i));
         }
         if let Some(i) = roots.iter().position(|r| r.subject() == cur.issuer() && cur.signed_by(r)) {
+            // a root is trusted as it is; its own name constraints, if it has them, still hold
+            if roots[i].constraints.as_ref().is_some_and(|c| !c.allow(&dns, &ips)) {
+                return Err(Problem::NotAllowed("a name outside the CA's constraints"));
+            }
             return Ok((leaf, i));
         }
         match others.iter().find(|o| o.is_ca && o.subject() == cur.issuer() && cur.signed_by(o)) {
-            Some(next) => cur = next.clone(),
+            Some(next) => {
+                next.may_sign(below).map_err(Problem::NotAllowed)?;
+                if next.constraints.as_ref().is_some_and(|c| !c.allow(&dns, &ips)) {
+                    return Err(Problem::NotAllowed("a name outside the CA's constraints"));
+                }
+                below += 1;
+                cur = next.clone();
+            }
             None => return Err(Problem::Untrusted),
         }
     }

@@ -365,6 +365,12 @@ fn binder_patch(ch: &mut [u8], h: Hash, early: &[u8]) {
     ch[n - hl..].copy_from_slice(&b);
 }
 
+/// Two MACs compared in time that does not depend on where they differ (the audit's CRITICAL-02:
+/// a Finished was compared with `!=`, which stops at the first byte that differs).
+pub(crate) fn same(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
 /// Random bytes from the operating system: /dev/urandom, or BCryptGenRandom on Windows.
 fn random<const N: usize>() -> io::Result<[u8; N]> {
     let mut b = [0u8; N];
@@ -622,7 +628,7 @@ impl<S: Read + Write> Tls<S> {
                     }
                     let fk = expand_label_with(h, &s_hs, "finished", &[], h.len());
                     let want = hmac(h, &fk, &transcript.clone().finish());
-                    if want[..] != m[4..] {
+                    if !same(&want, m.get(4..).unwrap_or(&[])) {
                         return Err(Error::BadFinished);
                     }
                     transcript.update(&m);

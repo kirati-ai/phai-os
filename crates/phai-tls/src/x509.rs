@@ -276,6 +276,153 @@ mod tests {
         let pem_text = pem(&ca.der);
         assert_eq!(cert::pem_certificates(&pem_text), vec![ca.der.clone()]);
     }
+
+    const NOW: i64 = 1_796_342_400; // 2026-12-04
+
+    /// A certificate with the extensions given, signed by `issuer_key` for `issuer_cn`.
+    fn made(issuer_cn: &str, issuer_key: &[u8; 32], key: [u8; 32], cn: &str, exts: Vec<Vec<u8>>) -> Vec<u8> {
+        let public = p256::public_key(&key).unwrap();
+        let tbs = seq(&[tlv(0xA0, &int(&[2])), int(&[7]), ecdsa_sha256(), name(issuer_cn), seq(&[time(NOW - 86400), time(NOW + 86400)]), name(cn), spki(&public), tlv(0xA3, &seq(&exts))]);
+        signed(tbs, issuer_key).unwrap()
+    }
+
+    fn ca_exts(path_len: Option<u8>, usage: &[u8]) -> Vec<Vec<u8>> {
+        let mut bc = vec![tlv(0x01, &[0xff])];
+        if let Some(n) = path_len {
+            bc.push(int(&[n]));
+        }
+        vec![extension("2.5.29.19", true, seq(&bc)), extension("2.5.29.15", true, key_usage(usage))]
+    }
+
+    fn leaf_exts(names: &[&str], ips: &[&[u8]]) -> Vec<Vec<u8>> {
+        let mut san = Vec::new();
+        for n in names {
+            san.extend(tlv(0x82, n.as_bytes()));
+        }
+        for ip in ips {
+            san.extend(tlv(0x87, ip));
+        }
+        vec![extension("2.5.29.19", true, seq(&[])), extension("2.5.29.15", true, key_usage(&[0])), extension("2.5.29.17", false, tlv(0x30, &san))]
+    }
+
+    /// The audit's CRITICAL-02: a connection to an address checked that address against the
+    /// certificate's iPAddress names, where before any certificate passed for any address.
+    #[test]
+    fn an_address_is_checked_against_the_certificates_addresses() {
+        let ca = make_ca("Phai Server CA office", key_from([1; 32]), [9; 16], NOW).unwrap();
+        let ips: Vec<IpAddr> = vec!["192.168.1.10".parse().unwrap(), "fd00::10".parse().unwrap()];
+        let srv = make_server("Phai Server CA office", &ca.key, key_from([2; 32]), &["office".into()], &ips, [8; 16], NOW).unwrap();
+        let root = Cert::parse(&ca.der).unwrap();
+        let leaf = Cert::parse(&srv.der).unwrap();
+        assert_eq!(leaf.ip_addrs, ips);
+        let check = |host: &str| cert::check_chain(&[srv.der.clone()], host, &[root.clone()], NOW + 60);
+        assert!(check("192.168.1.10").is_ok());
+        assert!(check("fd00::10").is_ok() && check("[fd00::10]").is_ok() && check("fd00:0:0::10").is_ok());
+        assert_eq!(check("192.168.1.11").unwrap_err(), cert::Problem::WrongName, "another address");
+        assert_eq!(check("1.1.1.1").unwrap_err(), cert::Problem::WrongName);
+        assert_eq!(check("fd00::11").unwrap_err(), cert::Problem::WrongName);
+        // a certificate with names but no addresses is for no address at all
+        let named = make_server("Phai Server CA office", &ca.key, key_from([3; 32]), &["office".into()], &[], [8; 16], NOW).unwrap();
+        assert_eq!(cert::check_chain(&[named.der], "192.168.1.10", &[root.clone()], NOW + 60).unwrap_err(), cert::Problem::WrongName);
+        // an IPv4 address as text is not a DNS name either
+        let as_dns = made("Phai Server CA office", &ca.key, key_from([4; 32]), "x", leaf_exts(&["192.168.1.10"], &[]));
+        assert_eq!(cert::check_chain(&[as_dns], "192.168.1.10", &[root], NOW + 60).unwrap_err(), cert::Problem::WrongName);
+    }
+
+    /// RFC 5280 4.2: an extension marked critical that is not understood refuses the certificate;
+    /// the same extension not critical is passed over.
+    #[test]
+    fn an_unknown_critical_extension_is_refused() {
+        let ca = make_ca("CA", key_from([1; 32]), [9; 16], NOW).unwrap();
+        let root = Cert::parse(&ca.der).unwrap();
+        let odd = |critical| {
+            let mut e = leaf_exts(&["a.example"], &[]);
+            e.push(extension("1.3.6.1.4.1.99999.1", critical, tlv(0x05, &[])));
+            made("CA", &ca.key, key_from([2; 32]), "a", e)
+        };
+        assert_eq!(cert::check_chain(&[odd(true)], "a.example", &[root.clone()], NOW).unwrap_err(), cert::Problem::NotAllowed("a critical extension not understood"));
+        assert!(cert::check_chain(&[odd(false)], "a.example", &[root.clone()], NOW).is_ok());
+        // an intermediate CA with one is refused too
+        let mut ie = ca_exts(None, &[5, 6]);
+        ie.push(extension("1.3.6.1.4.1.99999.2", true, tlv(0x05, &[])));
+        let inter = made("CA", &ca.key, key_from([3; 32]), "Inter", ie);
+        let leaf = made("Inter", &key_from([3; 32]), key_from([4; 32]), "a", leaf_exts(&["a.example"], &[]));
+        assert_eq!(cert::check_chain(&[leaf, inter], "a.example", &[root], NOW).unwrap_err(), cert::Problem::NotAllowed("a critical extension not understood"));
+    }
+
+    /// keyCertSign, pathLenConstraint and extKeyUsage on the way up (RFC 5280 4.2.1.3, .9, .12).
+    #[test]
+    fn a_ca_signs_only_as_its_extensions_allow() {
+        let rk = key_from([1; 32]);
+        let ca = make_ca("Root", rk, [9; 16], NOW).unwrap();
+        let root = Cert::parse(&ca.der).unwrap();
+        let (k1, k2, kl) = (key_from([2; 32]), key_from([3; 32]), key_from([4; 32]));
+        let leaf_by = |issuer: &str, key: &[u8; 32]| made(issuer, key, kl, "a", leaf_exts(&["a.example"], &[]));
+        let check = |chain: Vec<Vec<u8>>| cert::check_chain(&chain, "a.example", &[root.clone()], NOW);
+        // root -> inter1 -> leaf: fine; inter1 without keyCertSign: refused
+        let good = made("Root", &rk, k1, "I1", ca_exts(None, &[5, 6]));
+        assert!(check(vec![leaf_by("I1", &k1), good.clone()]).is_ok());
+        let no_sign = made("Root", &rk, k1, "I1", ca_exts(None, &[0]));
+        assert_eq!(check(vec![leaf_by("I1", &k1), no_sign]).unwrap_err(), cert::Problem::NotAllowed("a CA without keyCertSign"));
+        // root -> inter1 (pathLen 0) -> inter2 -> leaf: one CA too many below inter1
+        let i1_len0 = made("Root", &rk, k1, "I1", ca_exts(Some(0), &[5, 6]));
+        let i2 = made("I1", &k1, k2, "I2", ca_exts(None, &[5, 6]));
+        assert_eq!(check(vec![leaf_by("I2", &k2), i2.clone(), i1_len0]).unwrap_err(), cert::Problem::NotAllowed("more CAs below than its pathLenConstraint"));
+        let i1_len1 = made("Root", &rk, k1, "I1", ca_exts(Some(1), &[5, 6]));
+        assert!(check(vec![leaf_by("I2", &k2), i2, i1_len1]).is_ok());
+        // a server certificate for e-mail only; an intermediate for code signing only
+        let mut mail = leaf_exts(&["a.example"], &[]);
+        mail.push(extension("2.5.29.37", false, seq(&[oid("1.3.6.1.5.5.7.3.4")])));
+        assert_eq!(check(vec![made("I1", &k1, kl, "a", mail), good.clone()]).unwrap_err(), cert::Problem::NotAllowed("not for servers (extKeyUsage)"));
+        let mut code = ca_exts(None, &[5, 6]);
+        code.push(extension("2.5.29.37", false, seq(&[oid("1.3.6.1.5.5.7.3.3")])));
+        let i_code = made("Root", &rk, k1, "I1", code);
+        assert_eq!(check(vec![leaf_by("I1", &k1), i_code]).unwrap_err(), cert::Problem::NotAllowed("not for servers (extKeyUsage)"));
+    }
+
+    /// nameConstraints (RFC 5280 4.2.1.10): dNSName and iPAddress subtrees, permitted and excluded.
+    #[test]
+    fn a_cas_name_constraints_hold_below_it() {
+        let rk = key_from([1; 32]);
+        let root = Cert::parse(&make_ca("Root", rk, [9; 16], NOW).unwrap().der).unwrap();
+        let k1 = key_from([2; 32]);
+        let inter = |permitted: Vec<Vec<u8>>, excluded: Vec<Vec<u8>>| {
+            let mut nc = Vec::new();
+            if !permitted.is_empty() {
+                nc.push(tlv(0xa0, &permitted.iter().map(|b| seq(&[b.clone()])).collect::<Vec<_>>().concat()));
+            }
+            if !excluded.is_empty() {
+                nc.push(tlv(0xa1, &excluded.iter().map(|b| seq(&[b.clone()])).collect::<Vec<_>>().concat()));
+            }
+            let mut e = ca_exts(None, &[5, 6]);
+            e.push(extension("2.5.29.30", true, seq(&nc)));
+            made("Root", &rk, k1, "I1", e)
+        };
+        let leaf = |names: &[&str], ips: &[&[u8]]| made("I1", &k1, key_from([4; 32]), "a", leaf_exts(names, ips));
+        let check = |chain: Vec<Vec<u8>>, host: &str| cert::check_chain(&chain, host, &[root.clone()], NOW);
+        let school = inter(vec![tlv(0x82, b"school.example")], vec![tlv(0x82, b"secret.school.example")]);
+        assert!(check(vec![leaf(&["www.school.example"], &[]), school.clone()], "www.school.example").is_ok());
+        assert!(check(vec![leaf(&["school.example"], &[]), school.clone()], "school.example").is_ok());
+        let outside = Err(cert::Problem::NotAllowed("a name outside the CA's constraints"));
+        assert_eq!(check(vec![leaf(&["www.bank.example"], &[]), school.clone()], "www.bank.example").map(|_| ()), outside);
+        assert_eq!(check(vec![leaf(&["evilschool.example"], &[]), school.clone()], "evilschool.example").map(|_| ()), outside, "a label boundary");
+        assert_eq!(check(vec![leaf(&["x.secret.school.example"], &[]), school.clone()], "x.secret.school.example").map(|_| ()), outside, "excluded");
+        assert_eq!(check(vec![leaf(&["*.bank.example"], &[]), school.clone()], "a.bank.example").map(|_| ()), outside, "a wildcard outside");
+        // a name inside, beside one outside in the same certificate: refused
+        assert_eq!(check(vec![leaf(&["www.school.example", "bank.example"], &[]), school], "www.school.example").map(|_| ()), outside);
+        // 10.0.0.0/8 permitted
+        let lan = inter(vec![tlv(0x87, &[10, 0, 0, 0, 255, 0, 0, 0])], vec![]);
+        assert!(check(vec![leaf(&[], &[&[10, 1, 2, 3]]), lan.clone()], "10.1.2.3").is_ok());
+        assert_eq!(check(vec![leaf(&[], &[&[192, 168, 1, 1]]), lan], "192.168.1.1").map(|_| ()), outside);
+    }
+
+    /// The same Finished compared in constant time: equal, and unequal at either end or in length.
+    #[test]
+    fn macs_are_compared_whole() {
+        assert!(crate::same(&[1, 2, 3], &[1, 2, 3]));
+        assert!(!crate::same(&[1, 2, 3], &[0, 2, 3]) && !crate::same(&[1, 2, 3], &[1, 2, 4]));
+        assert!(!crate::same(&[1, 2, 3], &[1, 2]) && crate::same(&[], &[]));
+    }
 }
 
 #[cfg(test)]
