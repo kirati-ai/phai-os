@@ -27,6 +27,89 @@ struct Pool {
     size: usize,
 }
 
+/// The size of the file behind a descriptor (fstat(2)), to know a pool is all there before it is
+/// mapped and read: reading a mapping past the end of its file kills with SIGBUS.
+fn file_size(fd: RawFd) -> io::Result<u64> {
+    use std::os::unix::io::FromRawFd;
+    // SAFETY: the descriptor is borrowed for the call; ManuallyDrop never closes it.
+    let f = std::mem::ManuallyDrop::new(unsafe { std::fs::File::from_raw_fd(fd) });
+    Ok(f.metadata()?.len())
+}
+
+/// Reading a client's memory that it cuts short meanwhile (ftruncate(2) of its pool's file) is a
+/// SIGBUS, which would end the whole display, the lock screen with it (the audit of 2026-12-10,
+/// HIGH-05). While the compositor reads a pool ([`guarded`]), a SIGBUS inside that pool's mapping
+/// puts zero pages over the mapping, so the reading goes on and finds zeros, and the client is
+/// let go; a SIGBUS anywhere else kills as it always did. As libwayland's
+/// wl_shm_buffer_begin_access does, from sigaction(2) and mmap(2).
+mod bus {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    static START: AtomicUsize = AtomicUsize::new(0);
+    static LEN: AtomicUsize = AtomicUsize::new(0);
+    static HIT: AtomicBool = AtomicBool::new(false);
+    static INSTALLED: std::sync::Once = std::sync::Once::new();
+
+    /// struct sigaction as musl and glibc lay it out on x86_64 and aarch64: the handler, a
+    /// 128-byte mask, the flags, the restorer (filled in by the C library's sigaction).
+    #[repr(C)]
+    struct SigAction {
+        handler: usize,
+        mask: [u64; 16],
+        flags: i32,
+        restorer: usize,
+    }
+    extern "C" {
+        fn sigaction(sig: i32, act: *const SigAction, old: *mut SigAction) -> i32;
+        fn mmap(addr: *mut u8, len: usize, prot: i32, flags: i32, fd: i32, off: i64) -> *mut u8;
+    }
+    const SIGBUS: i32 = 7;
+    const SA_SIGINFO: i32 = 4;
+    const PROT_READ: i32 = 1;
+    const MAP_PRIVATE_FIXED_ANONYMOUS: i32 = 0x02 | 0x10 | 0x20;
+    /// siginfo_t's si_addr: after si_signo, si_errno, si_code and padding (64-bit Linux).
+    const SI_ADDR: usize = 16;
+
+    extern "C" fn on_bus(_sig: i32, info: *const u8, _ctx: *mut u8) {
+        // SAFETY: the kernel hands a siginfo_t; si_addr is a pointer-sized field at SI_ADDR.
+        let addr = unsafe { (info.add(SI_ADDR) as *const usize).read_unaligned() };
+        let (start, len) = (START.load(Ordering::SeqCst), LEN.load(Ordering::SeqCst));
+        if len != 0 && addr >= start && addr - start < len {
+            // SAFETY: the same pages the pool's mapping holds, replaced by zero ones (MAP_FIXED).
+            let p = unsafe { mmap(start as *mut u8, len, PROT_READ, MAP_PRIVATE_FIXED_ANONYMOUS, -1, 0) };
+            if p as usize == start {
+                HIT.store(true, Ordering::SeqCst);
+                return;
+            }
+        }
+        // not a pool's: the default again, and the access that faulted kills as before
+        let dfl = SigAction { handler: 0, mask: [0; 16], flags: 0, restorer: 0 };
+        // SAFETY: sigaction with a valid struct; SIG_DFL is 0.
+        unsafe { sigaction(SIGBUS, &dfl, std::ptr::null_mut()) };
+    }
+
+    fn install() {
+        INSTALLED.call_once(|| {
+            let act = SigAction { handler: on_bus as extern "C" fn(i32, *const u8, *mut u8) as usize, mask: [0; 16], flags: SA_SIGINFO, restorer: 0 };
+            // SAFETY: sigaction with a valid struct and a handler of the SA_SIGINFO form.
+            unsafe { sigaction(SIGBUS, &act, std::ptr::null_mut()) };
+        });
+    }
+
+    /// Runs `read` with [start, start + len) guarded; true as well when the memory was cut short
+    /// while it read (it read zeros from there on).
+    pub fn guarded<T>(start: *mut u8, len: usize, read: impl FnOnce() -> T) -> (T, bool) {
+        install();
+        HIT.store(false, Ordering::SeqCst);
+        LEN.store(0, Ordering::SeqCst);
+        START.store(start as usize, Ordering::SeqCst);
+        LEN.store(len, Ordering::SeqCst);
+        let r = read();
+        LEN.store(0, Ordering::SeqCst);
+        (r, HIT.swap(false, Ordering::SeqCst))
+    }
+}
+
 impl Pool {
     fn map(fd: RawFd, size: usize) -> io::Result<Pool> {
         // SAFETY: a shared read-only mapping of a descriptor the client sent; the kernel checks
@@ -348,6 +431,19 @@ pub struct Client {
     pub error: Option<String>,
 }
 
+impl Drop for Client {
+    /// The descriptors a client sent that nothing took (HIGH-05): closed with it, so a program
+    /// that comes and goes leaves none open in the display.
+    fn drop(&mut self) {
+        for fd in self.fds.drain(..) {
+            socket::close_fd(fd);
+        }
+        for (_, fd) in self.receives.drain(..) {
+            socket::close_fd(fd);
+        }
+    }
+}
+
 impl Client {
     /// The program's process, from its socket (SO_PEERCRED, socket(7) and unix(7): the pid of the
     /// process that connected); for บังคับปิดโปรแกรม.
@@ -443,6 +539,11 @@ impl Client {
         let mut fds = Vec::new();
         let n = socket::recv(&self.stream, &mut buf, &mut fds)?;
         self.fds.extend(fds);
+        if self.fds.len() > crate::MAX_QUEUED_FDS {
+            // descriptors sent with no request to take them: a program filling the table (HIGH-05)
+            self.fail(1, wl_display::error::IMPLEMENTATION, format!("more than {} descriptors waiting", crate::MAX_QUEUED_FDS))?;
+            return Ok(false);
+        }
         if n == 0 {
             return Ok(false);
         }
@@ -476,7 +577,15 @@ impl Client {
                     self.objects.entry(*id).or_insert(Obj::Other(i));
                 }
             }
-            self.handle(iface, desc.name, desc.destructor, msg, fds)?;
+            // only these keep the descriptor they bring; any other request's is closed after it,
+            // never left open for the life of the display (HIGH-05)
+            let kept = matches!((iface, desc.name), ("wl_shm", "create_pool") | ("wl_data_offer", "receive"));
+            let close_after = if kept { vec![] } else { fds.clone() };
+            let handled = self.handle(iface, desc.name, desc.destructor, msg, fds);
+            for fd in close_after {
+                socket::close_fd(fd);
+            }
+            handled?;
             if self.error.is_some() {
                 return Ok(false);
             }
@@ -619,21 +728,55 @@ impl Client {
                 }
             }
             ("wl_shm", "create_pool") => {
-                let size = int(2).max(0) as usize;
-                let pool = Pool::map(fds[0], size)?;
-                self.objects.insert(u(0), Obj::Pool(Rc::new(pool)));
+                let fd = fds[0];
+                // a pool larger than its file would be a SIGBUS when read (HIGH-05): refused
+                let size = int(2);
+                let have = file_size(fd).unwrap_or(0);
+                if size <= 0 || (size as u64) > have {
+                    socket::close_fd(fd);
+                    return self.fail(m.object, wl_shm::error::INVALID_STRIDE, format!("a pool of {size} bytes from a file of {have}"));
+                }
+                match Pool::map(fd, size as usize) {
+                    Ok(pool) => {
+                        self.objects.insert(u(0), Obj::Pool(Rc::new(pool)));
+                    }
+                    Err(e) => {
+                        socket::close_fd(fd);
+                        return self.fail(m.object, wl_shm::error::INVALID_FD, format!("the pool cannot be mapped: {e}"));
+                    }
+                }
             }
             ("wl_shm_pool", "create_buffer") => {
                 let Some(Obj::Pool(p)) = self.objects.get(&m.object) else { return Ok(()) };
                 let pool = p.clone();
+                // inside its pool and no larger than the compositor takes (HIGH-05)
+                if let Err(why) = crate::shm_buffer_fits(pool.size, int(1), int(2), int(3), int(4)) {
+                    return self.fail(m.object, wl_shm::error::INVALID_STRIDE, format!("{why} ({} x {}, stride {}, offset {})", int(2), int(3), int(4), int(1)));
+                }
                 self.objects.insert(u(0), Obj::Buffer { pool, offset: int(1), width: int(2), height: int(3), stride: int(4), format: u(5) });
             }
             ("wl_shm_pool", "resize") => {
-                if let Some(Obj::Pool(p)) = self.objects.get_mut(&m.object) {
-                    // a fresh mapping of the same descriptor at the new size; the old one is dropped
-                    let fd2 = unsafe_dup(p.fd)?;
-                    let np = Pool::map(fd2, int(0).max(0) as usize)?;
-                    *p = Rc::new(np);
+                let Some(Obj::Pool(p)) = self.objects.get(&m.object) else { return Ok(()) };
+                let fd = p.fd;
+                let (old, size) = (p.size, int(0));
+                // a pool only grows (wayland.xml), and only within its file
+                let have = file_size(fd).unwrap_or(0);
+                if size < 0 || (size as usize) < old || (size as u64) > have {
+                    return self.fail(m.object, wl_shm::error::INVALID_STRIDE, format!("a pool of {old} bytes resized to {size}, its file {have}"));
+                }
+                // a fresh mapping of the same descriptor at the new size; the old one is dropped
+                // when its last buffer is
+                let fd2 = unsafe_dup(fd)?;
+                match Pool::map(fd2, size as usize) {
+                    Ok(np) => {
+                        if let Some(Obj::Pool(p)) = self.objects.get_mut(&m.object) {
+                            *p = Rc::new(np);
+                        }
+                    }
+                    Err(e) => {
+                        socket::close_fd(fd2);
+                        return self.fail(m.object, wl_shm::error::INVALID_FD, format!("the pool cannot be mapped again: {e}"));
+                    }
                 }
             }
             ("wl_surface", "attach") => {
@@ -882,15 +1025,31 @@ impl Client {
             Some(Some(b)) => {
                 if let Some(Obj::Buffer { pool, offset, width, height, stride, format }) = self.objects.get(&b) {
                     let (w, h, stride, format) = ((*width).max(0) as usize, (*height).max(0) as usize, (*stride).max(0) as usize, *format);
+                    if !crate::picture_fits(w, h) {
+                        // create_buffer refuses these; kept here too, so no path allocates them
+                        return self.fail(b, wl_shm::error::INVALID_STRIDE, format!("a buffer of {w} x {h}"));
+                    }
                     let mut lit = 0;
                     let scale = self.buffer_scale.get(&surface).copied().unwrap_or(1).max(1) as u32;
                     let mut pic = Picture { w, h, px: Vec::with_capacity(w * h), scale, dest: None, see_through: false };
                     let xrgb = format == wl_shm::format::XRGB8888;
-                    let sum = pool.bytes((*offset).max(0) as usize, stride * h).map(|bytes| {
-                        let (px, l, clear) = read_pixels(bytes, w, h, stride, xrgb);
-                        (pic.px, lit, pic.see_through) = (px, l, clear);
-                        bytes.iter().fold(0u64, |s, &x| s.wrapping_mul(31).wrapping_add(x as u64))
+                    let off = (*offset).max(0) as usize;
+                    // the file cut short since the pool was made: told, not read (HIGH-05)
+                    let need = (off + stride * h) as u64;
+                    if file_size(pool.fd).is_ok_and(|n| n < need.min(pool.size as u64)) {
+                        return self.fail(b, wl_shm::error::INVALID_FD, "the buffer's file was cut short".into());
+                    }
+                    // and cut short while it is read: zeros read, the client let go
+                    let (sum, cut) = bus::guarded(pool.ptr, pool.size, || {
+                        pool.bytes(off, stride * h).map(|bytes| {
+                            let (px, l, clear) = read_pixels(bytes, w, h, stride, xrgb);
+                            (pic.px, lit, pic.see_through) = (px, l, clear);
+                            bytes.iter().fold(0u64, |s, &x| s.wrapping_mul(31).wrapping_add(x as u64))
+                        })
                     });
+                    if cut {
+                        return self.fail(b, wl_shm::error::INVALID_FD, "the buffer's file was cut short while it was read".into());
+                    }
                     // a buffer shorter than it says is padded with clear pixels
                     if pic.px.len() < w * h {
                         pic.px.resize(w * h, 0);
@@ -900,6 +1059,8 @@ impl Client {
                     if let Some(&((sx, sy, sw, sh), (dw, dh))) = self.viewports.get(&surface) {
                         let (sx, sy, sw, sh) = if sw > 0.0 && sh > 0.0 { (sx.max(0.0), sy.max(0.0), sw, sh) } else { (0.0, 0.0, w as f64, h as f64) };
                         let (dw, dh) = if dw > 0 && dh > 0 { (dw as usize, dh as usize) } else { (sw.round() as usize, sh.round() as usize) };
+                        // a destination larger than the limits is no viewport at all (HIGH-05)
+                        let (dw, dh) = if crate::picture_fits(dw, dh) { (dw, dh) } else { (w, h) };
                         let whole = sx == 0.0 && sy == 0.0 && (sw - w as f64).abs() < 0.5 && (sh - h as f64).abs() < 0.5;
                         if whole && (dw, dh) != (w, h) {
                             pic.dest = Some((dw, dh));
@@ -1225,6 +1386,28 @@ mod tests {
         assert_eq!(Positioner { w: 10, h: 10, anchor_rect: (0, 0, 20, 20), ..Default::default() }.place(), (5, 5));
     }
 
+    /// HIGH-05: a client that cuts its pool's file short while the compositor reads it costs the
+    /// compositor nothing (zeros read, `cut` said), where before the SIGBUS ended the display.
+    #[test]
+    fn a_pool_cut_short_while_read_is_not_a_crash() {
+        extern "C" {
+            fn ftruncate(fd: i32, len: i64) -> i32;
+        }
+        let size = 64 * 4096;
+        let fd = memory_file("pool", &vec![0xAB; size]).unwrap();
+        assert_eq!(file_size(fd).unwrap(), size as u64);
+        let pool = Pool::map(unsafe_dup(fd).unwrap(), size).unwrap();
+        let (sum, cut) = bus::guarded(pool.ptr, pool.size, || pool.bytes(0, size).unwrap().iter().map(|&b| b as u64).sum::<u64>());
+        assert_eq!((sum, cut), (0xAB * size as u64, false));
+        // SAFETY: the test's own memory file
+        assert_eq!(unsafe { ftruncate(fd, 0) }, 0);
+        let (sum, cut) = bus::guarded(pool.ptr, pool.size, || pool.bytes(0, size).unwrap().iter().map(|&b| b as u64).sum::<u64>());
+        assert!(cut, "the cut was seen");
+        assert_eq!(sum, 0, "zeros were read where the file had gone");
+        drop(pool);
+        socket::close_fd(fd);
+    }
+
     #[test]
     fn input_regions() {
         assert!(!takes_input(Some(&vec![]), 5, 5), "an empty region takes nothing");
@@ -1236,7 +1419,7 @@ mod tests {
 
 #[cfg(test)]
 mod units_tests {
-    use super::Picture;
+    use super::{read_pixels, Picture};
 
     /// A surface's size in units: its buffer over its scale (2x at 200 %), or a viewport's
     /// destination (a 1.5x buffer at 150 %, wp_fractional_scale_v1), kept with all its pixels.

@@ -280,6 +280,66 @@ pub fn decode(bytes: &[u8], signature: &[ArgType]) -> Result<(Message, usize), E
     Ok((Message { object, opcode, args }, size))
 }
 
+/// The widest or tallest buffer the compositor takes (16384, as large as a GPU texture goes), and
+/// the most pixels in one (2^25: 8K at 4 bytes a pixel is 128 MiB). A program asking for more is
+/// told it is wrong and let go, never given 65536 x 65536 = 16 GiB of the compositor's memory
+/// (the audit of 2026-12-10, HIGH-05).
+pub const MAX_SIDE: i32 = 16384;
+pub const MAX_PIXELS: usize = 1 << 25;
+/// Descriptors a client may have sent ahead of the requests that take them (libwayland's buffer
+/// holds 28 a message); more is a program filling the compositor's table, which is let go.
+pub const MAX_QUEUED_FDS: usize = 128;
+
+/// Whether a wl_shm buffer (wl_shm_pool.create_buffer: offset, width, height, stride in bytes;
+/// 4 bytes a pixel) lies wholly inside a pool of `pool` bytes, within [`MAX_SIDE`] and
+/// [`MAX_PIXELS`]. The reason when not.
+pub fn shm_buffer_fits(pool: usize, offset: i32, width: i32, height: i32, stride: i32) -> Result<(), &'static str> {
+    if width <= 0 || height <= 0 {
+        return Err("a buffer of no size");
+    }
+    if width > MAX_SIDE || height > MAX_SIDE || width as usize * height as usize > MAX_PIXELS {
+        return Err("a buffer larger than the compositor takes");
+    }
+    if offset < 0 || (stride as i64) < width as i64 * 4 {
+        return Err("a stride shorter than its row, or an offset before the pool");
+    }
+    // the last row needs only its own pixels, not a whole stride
+    let end = offset as u64 + stride as u64 * (height as u64 - 1) + width as u64 * 4;
+    if end > pool as u64 {
+        return Err("a buffer outside its pool");
+    }
+    Ok(())
+}
+
+/// Whether a picture of `w` x `h` (a viewport's destination) is within the limits.
+pub fn picture_fits(w: usize, h: usize) -> bool {
+    w <= MAX_SIDE as usize && h <= MAX_SIDE as usize && w.saturating_mul(h) <= MAX_PIXELS
+}
+
+#[cfg(test)]
+mod limits_tests {
+    use super::*;
+
+    /// HIGH-05: a buffer is inside its pool and no larger than the limits; every edge tried.
+    #[test]
+    fn a_buffer_fits_its_pool_and_the_limits() {
+        let pool = 800 * 600 * 4;
+        assert_eq!(shm_buffer_fits(pool, 0, 800, 600, 3200), Ok(()));
+        assert!(shm_buffer_fits(pool, 4, 800, 600, 3200).is_err(), "one pixel past the end");
+        assert_eq!(shm_buffer_fits(pool, 0, 400, 600, 3200), Ok(()), "a wider stride");
+        assert_eq!(shm_buffer_fits(pool - 1600, 0, 400, 600, 3200), Ok(()), "the last row needs only its pixels");
+        assert!(shm_buffer_fits(pool, 0, 800, 600, 3196).is_err(), "a stride shorter than its row");
+        assert!(shm_buffer_fits(pool, -4, 800, 600, 3200).is_err());
+        assert!(shm_buffer_fits(pool, 0, 0, 600, 3200).is_err() && shm_buffer_fits(pool, 0, 800, -1, 3200).is_err());
+        // 65536 x 65536 (16 GiB) and the largest numbers there are
+        assert!(shm_buffer_fits(usize::MAX, 0, 65536, 65536, 65536 * 4).is_err());
+        assert!(shm_buffer_fits(usize::MAX, i32::MAX, i32::MAX, i32::MAX, i32::MAX).is_err());
+        assert!(shm_buffer_fits(usize::MAX, 0, 16384, 16384, 16384 * 4).is_err(), "2^28 pixels");
+        assert_eq!(shm_buffer_fits(usize::MAX, 0, 7680, 4320, 7680 * 4), Ok(()), "8K");
+        assert!(picture_fits(7680, 4320) && !picture_fits(16385, 1) && !picture_fits(usize::MAX, usize::MAX) && !picture_fits(16384, 16384));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
