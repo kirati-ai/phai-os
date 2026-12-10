@@ -42,6 +42,9 @@ pub enum Key {
     Ctrl(char, bool),
     /// A function key: F1 to F12.
     F(u8),
+    /// Ctrl with a function key, F1 to F12; true with Shift too (Outlook's Ctrl+F2 to Ctrl+F12 for its
+    /// categories, สารไผ่ 2026-12-10). Before it, Ctrl was dropped and the key came as [`Key::F`].
+    CtrlF(u8, bool),
 }
 
 /// Alt pressed with a key, or alone. It is not a [`Key`] (programs that match every key keep working
@@ -65,7 +68,8 @@ impl Alt {
     pub fn with(k: Key, ctrl: bool, shift: bool) -> Option<Alt> {
         let k = match k {
             Key::Char(c) if (' '..='~').contains(&c) => Key::Char(c.to_ascii_lowercase()),
-            Key::Char(_) | Key::Ctrl(..) => return None,
+            // Ctrl comes as its flag: Ctrl+Alt+F2 is With(F(2), true, ..)
+            Key::Char(_) | Key::Ctrl(..) | Key::CtrlF(..) => return None,
             Key::F(n) if !(1..=12).contains(&n) => return None,
             Key::BackTab => Key::Tab,
             k => k,
@@ -122,20 +126,33 @@ pub fn edit_key(k: Key) -> Option<phai_surface::EditKey> {
         Key::Home => E::Home,
         Key::End => E::End,
         Key::Ctrl('a', false) => E::SelectAll,
-        Key::Escape | Key::Tab | Key::BackTab | Key::Ctrl(..) | Key::F(_) | Key::PageUp | Key::PageDown => return None,
+        Key::Escape | Key::Tab | Key::BackTab | Key::Ctrl(..) | Key::F(_) | Key::CtrlF(..) | Key::PageUp | Key::PageDown => return None,
     })
+}
+
+/// [`Key::CtrlF`] offered to the program ([`Program::ctrl_f`]): None when it took it, else the plain
+/// function key; any other key as it is.
+pub fn ctrl_f_or_plain(prog: &mut dyn Program, k: Key) -> Option<Key> {
+    match k {
+        Key::CtrlF(n, shift) if prog.ctrl_f(n, shift) => None,
+        Key::CtrlF(n, _) => Some(Key::F(n)),
+        k => Some(k),
+    }
 }
 
 /// The key an evdev code means with Ctrl held too: Ctrl with a letter, digit, `=`, `-`, `[`, `]`, `.`, `,` or
 /// a space (by the
 /// US layout, whatever the language: Ctrl+S is Ctrl+S in Thai too), F1 to F12; else [`key_of`].
 pub fn key_with_ctrl(code: u16, shift: bool, ctrl: bool, group: u32) -> Option<Key> {
-    // F1-F10 are evdev 59-68, F11 and F12 87 and 88
-    match code {
-        59..=68 => return Some(Key::F((code - 58) as u8)),
-        87 => return Some(Key::F(11)),
-        88 => return Some(Key::F(12)),
-        _ => {}
+    // F1-F10 are evdev 59-68, F11 and F12 87 and 88; with Ctrl, Key::CtrlF
+    let f = match code {
+        59..=68 => Some((code - 58) as u8),
+        87 => Some(11),
+        88 => Some(12),
+        _ => None,
+    };
+    if let Some(n) = f {
+        return Some(if ctrl { Key::CtrlF(n, shift) } else { Key::F(n) });
     }
     if ctrl {
         if let Some(c) = phai_input::US.char(code, false).filter(|c| c.is_ascii_alphanumeric() || "=-[]., ".contains(*c)) {
@@ -220,6 +237,12 @@ pub trait Program {
     fn clicked(&mut self, c: &Control<'static>);
     /// A key was typed.
     fn key(&mut self, _k: Key) {}
+    /// Ctrl with function key F`n` (Shift too when `shift`), before anything else hears it: true when the
+    /// program took it (สารไผ่'s Ctrl+F2 for a category). Not taken, it is told as the plain [`Key::F`], as it
+    /// was before phai-app knew Ctrl with a function key (a browser's Ctrl+F5 reloads as F5 does).
+    fn ctrl_f(&mut self, _n: u8, _shift: bool) -> bool {
+        false
+    }
     /// A key was typed, with the window's painter `p` to measure words by (a page of a text area,
     /// Space in a mail being read: `Form::page_text`) in the window's `area`. Unless a program has
     /// one, it is [`Program::key`].
@@ -522,6 +545,7 @@ pub fn key_words(k: Key) -> Option<String> {
         Key::Ctrl(' ', shift) => Some(format!("Ctrl+{}Space", if shift { "Shift+" } else { "" })),
         Key::Ctrl(c, shift) => Some(format!("Ctrl+{}{}", if shift { "Shift+" } else { "" }, c.to_ascii_uppercase())),
         Key::F(n) => Some(format!("F{n}")),
+        Key::CtrlF(n, shift) => Some(format!("Ctrl+{}F{n}", if shift { "Shift+" } else { "" })),
         _ => None,
     }
 }
@@ -547,7 +571,7 @@ pub fn alt_words(a: Alt) -> Option<String> {
         Key::End => "End".into(),
         Key::PageUp => "PageUp".into(),
         Key::PageDown => "PageDown".into(),
-        Key::Ctrl(..) => return None,
+        Key::Ctrl(..) | Key::CtrlF(..) => return None,
     };
     Some(format!("{}Alt+{}{name}", if ctrl { "Ctrl+" } else { "" }, if shift { "Shift+" } else { "" }))
 }
@@ -1186,6 +1210,7 @@ fn offscreen(w: i32, h: i32, f: &mut dyn FnMut(&mut dyn Painter)) {
 /// A key as a person's, with no window (tests and pictures): a dialog's first, a menu's, the text
 /// box with the keyboard (`clip` the clipboard's words for Ctrl+V), else the program's.
 pub fn key(prog: &mut dyn Program, k: Key, clip: Option<String>) {
+    let Some(k) = ctrl_f_or_plain(prog, k) else { return };
     let [w, h] = prog.form().size;
     let area = Rect::new(0, 0, w, h);
     // a letter's key, as the window would say it
@@ -1633,7 +1658,15 @@ mod run_unix {
                             }
                             continue;
                         }
-                        let taken = key_with_ctrl(code, shift, ctrl, group).is_some_and(|k| {
+                        // Ctrl with a function key: the program's own first, else the plain key as before
+                        if let Some(k @ Key::CtrlF(..)) = key_with_ctrl(code, shift, ctrl, group) {
+                            if ctrl_f_or_plain(prog, k).is_none() {
+                                dirty = true;
+                                continue;
+                            }
+                        }
+                        let plain = |k: Key| if let Key::CtrlF(n, _) = k { Key::F(n) } else { k };
+                        let taken = key_with_ctrl(code, shift, ctrl, group).map(plain).is_some_and(|k| {
                             let mut s = Surface { c: &mut canvas, look: &mut look };
                             keytip_key(prog, &mut s, units(w, h, fit), k)
                         });
@@ -1641,12 +1674,12 @@ mod run_unix {
                             dirty = true;
                             continue;
                         }
-                        let dk = key_with_ctrl(e.uint(2) as u16, shift, ctrl, group).filter(|k| {
+                        let dk = key_with_ctrl(e.uint(2) as u16, shift, ctrl, group).map(plain).filter(|k| {
                             let mut s = Surface { c: &mut canvas, look: &mut look };
                             dialog_key(prog, &mut s, *k)
                         });
                         dirty |= dk.is_some();
-                        if let Some(k) = key_with_ctrl(e.uint(2) as u16, shift, ctrl, group).filter(|k| dk.is_none() && !menu_key_in(prog, units(w, h, fit), *k)) {
+                        if let Some(k) = key_with_ctrl(e.uint(2) as u16, shift, ctrl, group).map(plain).filter(|k| dk.is_none() && !menu_key_in(prog, units(w, h, fit), *k)) {
                             // the form first (Tab, the text box, list or document with the
                             // keyboard), then the program; no system clipboard here yet
                             let area = units(w, h, fit);
@@ -2167,6 +2200,52 @@ mod tests {
 
     /// Studio 0.2.22's forms through phai-app: Tab and Shift+Tab from box to box, a list chosen by
     /// a click and by ↓ (the program told each time), and a password box that copies nothing.
+    /// Ctrl with F1-F12 is Key::CtrlF (Outlook's Ctrl+F2 for a category), written so in a menu's row; without
+    /// Ctrl it is still Key::F; Alt with it gives Ctrl as its flag.
+    #[test]
+    fn ctrl_with_a_function_key() {
+        assert_eq!(key_with_ctrl(60, false, true, 0), Some(Key::CtrlF(2, false)));
+        assert_eq!(key_with_ctrl(88, true, true, 0), Some(Key::CtrlF(12, true)));
+        assert_eq!(key_with_ctrl(60, false, false, 0), Some(Key::F(2)));
+        assert_eq!(key_words(Key::CtrlF(2, false)).as_deref(), Some("Ctrl+F2"));
+        assert_eq!(key_words(Key::CtrlF(12, true)).as_deref(), Some("Ctrl+Shift+F12"));
+        assert_eq!(Alt::with(Key::CtrlF(2, false), true, false), None);
+        assert_eq!(edit_key(Key::CtrlF(2, false)), None, "not typed into a box");
+        // a program that takes Ctrl+F2 (สารไผ่'s category) hears nothing more; one that does not hears the plain
+        // key, as before (a browser's Ctrl+F5 reloads as F5)
+        struct C {
+            live: Live,
+            ctrl: Vec<(u8, bool)>,
+            keys: Vec<Key>,
+        }
+        impl Program for C {
+            fn form(&self) -> &Form<'static> {
+                &FORM
+            }
+            fn live(&self) -> &Live {
+                &self.live
+            }
+            fn live_mut(&mut self) -> &mut Live {
+                &mut self.live
+            }
+            fn clicked(&mut self, _c: &Control<'static>) {}
+            fn ctrl_f(&mut self, n: u8, shift: bool) -> bool {
+                self.ctrl.push((n, shift));
+                n == 2
+            }
+            fn key(&mut self, k: Key) {
+                self.keys.push(k);
+            }
+        }
+        let mut c = C { live: Live::default(), ctrl: Vec::new(), keys: Vec::new() };
+        key(&mut c, Key::CtrlF(2, false), None);
+        key(&mut c, Key::CtrlF(5, true), None);
+        key(&mut c, Key::F(7), None);
+        assert_eq!(c.ctrl, [(2, false), (5, true)]);
+        assert_eq!(c.keys, [Key::F(5), Key::F(7)]);
+        assert_eq!(ctrl_f_or_plain(&mut c, Key::Char('a')), Some(Key::Char('a')));
+    }
+
     #[test]
     fn tab_lists_and_passwords() {
         use phai_surface::{Edit, Kind, List, Row, LEFT, TOP};

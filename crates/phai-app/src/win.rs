@@ -1164,7 +1164,9 @@ unsafe extern "system" fn proc_(h: HWND, m: u32, w: usize, l: isize) -> isize {
             } else if let (true, Some(k)) = (ctrl, ctrl_key(w, shift)) {
                 note(Ev::Key(k));
             } else if (0x70..=0x7B).contains(&w) {
-                note(Ev::Key(Key::F((w - 0x6F) as u8)));
+                // with Ctrl held: Ctrl+F2 (Outlook's categories), never a plain F2
+                let n = (w - 0x6F) as u8;
+                note(Ev::Key(if ctrl { Key::CtrlF(n, shift) } else { Key::F(n) }));
             } else if let Some(k) = key_of_vk(w) {
                 note(Ev::Key(if k == Key::Tab && shift { Key::BackTab } else { k }));
             }
@@ -1407,6 +1409,17 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
         let evs: Vec<Ev> = EVENTS.with(|q| std::mem::take(&mut *q.borrow_mut()));
         for e in evs {
             let area = Rect::new(0, 0, w, h);
+            // Ctrl with a function key: the program's own first, else the plain key as before
+            let e = match e {
+                Ev::Key(k @ Key::CtrlF(..)) => match ctrl_f_or_plain(prog, k) {
+                    Some(k) => Ev::Key(k),
+                    None => {
+                        dirty = true;
+                        continue;
+                    }
+                },
+                e => e,
+            };
             match e {
                 Ev::Close => {
                     prog.closing();
