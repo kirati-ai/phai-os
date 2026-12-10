@@ -6,7 +6,9 @@
 //!
 //! Rule 1: every crate opens with its own documentation (`//!`), where it names its specification.
 //! Rule 2: no C: no build.rs that runs a C compiler, no `-sys` crate, no `#[link]` but libc's.
-//! Rule 3: every crate from outside (a `source =` in Cargo.lock) is on the owner's list (ALLOWED).
+//! Rule 3: every crate from outside (a `source =` in Cargo.lock) is on the owner's list (ALLOWED),
+//! except what only the family (crates of other Phai repositories: phai-sql, phai-studio...) brings,
+//! named apart (the owner, 2026-12-10: "ทุกอย่างเป็นครอบครัวเดียวกัน").
 //! Rule 5: Phai's programs, built for musl, together under 50 MB (when they are built).
 //! Rule 6: `unsafe` counted per crate, each with its reason (`// SAFETY:` above it, or `# Safety`
 //!         for an `unsafe fn`); the text and file readers forbid it (`#![forbid(unsafe_code)]`).
@@ -17,6 +19,55 @@
 //! Prints a line a rule (console English); exits 1 when one fails.
 
 use std::path::{Path, PathBuf};
+
+/// Phai is one family (the owner, 2026-12-10: "phai-xxx เป็นตระกูลเดียวกัน ฉะนั้นไม่ถือว่าขัดกัน ยังมี
+/// phai-browser อีก และ phai-office อีก ทุกอย่างเป็นครอบครัวเดียวกัน"; "กฎเปลี่ยนแปลงได้เสมอ"): a crate
+/// of another Phai repository (a path beside this one, in a folder named `phai-...`: phai-sql,
+/// phai-studio, phai-browser, phai-office...) is family, and what it brings from outside is that
+/// repository's own list, not phai-os's. Rule 3 judges what phai-os's own crates bring, and names
+/// the family's in a NOTE line.
+fn is_family_path(root: &Path, path: &str) -> bool {
+    let p = Path::new(path);
+    if p.starts_with(root) {
+        return false;
+    }
+    let parent = root.parent().unwrap_or(root);
+    match p.strip_prefix(parent).ok().and_then(|rest| rest.components().next()) {
+        Some(std::path::Component::Normal(repo)) => repo.to_string_lossy().starts_with("phai"),
+        _ => false,
+    }
+}
+
+/// The family's crates in `cargo tree --prefix none --format {p}` lines: `name v1.2.3 (path)` with
+/// a path in another Phai repository.
+fn family_names(root: &Path, text: &str) -> Vec<String> {
+    let mut v: Vec<String> = text
+        .lines()
+        .filter_map(|l| {
+            let name = l.split_whitespace().next()?;
+            let open = l.find(" (")?;
+            let path = l[open + 2..].split(')').next()?;
+            is_family_path(root, path).then(|| name.to_string())
+        })
+        .collect();
+    v.sort();
+    v.dedup();
+    v
+}
+
+#[test]
+fn the_family_is_every_phai_repository() {
+    let root = Path::new("D:/Project.Rust/phai-os");
+    let tree = "phai-roles v0.1.0 (D:/Project.Rust/phai-os/crates/phai-roles)
+phai-sql v0.1.0 (D:/Project.Rust/phai-sql)
+                phai-surface v0.2.25 (D:/Project.Rust/phai-studio/crates/phai-surface)
+phai-web v0.1.0 (D:/Project.Rust/phai-browser/crates/web) (*)
+                rustls v0.23.0
+odd v1.0.0 (D:/Project.Rust/someone-else)
+far v1.0.0 (C:/elsewhere/phai-x)
+";
+    assert_eq!(family_names(root, tree), ["phai-sql", "phai-surface", "phai-web"]);
+}
 
 /// Crates from outside the owner allows (rule 3, blueprint 2.5): none so far.
 const ALLOWED: [&str; 0] = [];
@@ -41,22 +92,33 @@ const BUDGET: u64 = 50 * 1024 * 1024;
 /// The crates the CDs build: `cargo tree` of the whole workspace for both musl targets, default
 /// features, normal and build dependencies (not dev). None when cargo cannot say (then every crate
 /// in Cargo.lock is judged).
-fn cd_crates(root: &Path) -> Option<Vec<String>> {
+/// `prune`: crates left out with what only they bring (`cargo tree --prune`). Also the family's
+/// crates met on the way ([`family_names`]).
+fn cd_crates(root: &Path, prune: &[String]) -> Option<(Vec<String>, Vec<String>)> {
     let mut all: Vec<String> = Vec::new();
+    let mut family: Vec<String> = Vec::new();
     for target in ["x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl"] {
+        let mut args = vec!["tree", "--offline", "--workspace", "--target", target, "-e", "normal,build", "--prefix", "none", "--format", "{p}"];
+        for p in prune {
+            args.extend(["--prune", p.as_str()]);
+        }
         let out = std::process::Command::new("cargo")
-            .args(["tree", "--offline", "--workspace", "--target", target, "-e", "normal,build", "--prefix", "none", "--format", "{p}"])
+            .args(&args)
             .current_dir(root)
             .output()
             .ok()?;
         if !out.status.success() {
             return None;
         }
-        all.extend(cd_tree_names(&String::from_utf8_lossy(&out.stdout)));
+        let text = String::from_utf8_lossy(&out.stdout);
+        all.extend(cd_tree_names(&text));
+        family.extend(family_names(root, &text));
     }
     all.sort();
     all.dedup();
-    Some(all)
+    family.sort();
+    family.dedup();
+    Some((all, family))
 }
 
 /// The packages' names in `cargo tree --prefix none --format {p}` lines (`name v1.2.3 (path)`,
@@ -104,6 +166,8 @@ fn unsafe_in(text: &str) -> (usize, Vec<usize>) {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let root = PathBuf::from(args.iter().find(|a| !a.starts_with("--") && args.iter().position(|x| x == "--packages").map_or(true, |i| args.get(i + 1) != Some(a))).cloned().unwrap_or_else(|| ".".into()));
+    // whole, as cargo writes the paths it names ("." would have no repository beside it)
+    let root: PathBuf = std::env::current_dir().map(|d| d.join(&root)).unwrap_or(root).components().collect();
     let packages = args.iter().position(|a| a == "--packages").and_then(|i| args.get(i + 1));
     let mut failed = false;
     let mut say = |ok: bool, rule: &str, what: String| {
@@ -156,7 +220,9 @@ fn main() {
     // Cargo.lock holds every optional crate too (phai-surface's `gpu` feature brings wgpu for
     // Phai Studio on Windows, off on Phai OS): rules 2 and 3 judge what the CDs build, as cargo
     // resolves it for both musl targets with their default features; the rest is named, not failed
-    let built_names = cd_crates(&root);
+    let built = cd_crates(&root, &[]);
+    let family = built.as_ref().map(|(_, f)| f.clone()).unwrap_or_default();
+    let built_names = built.map(|(b, _)| b);
     let mut only_in_lock: Vec<String> = Vec::new();
     if let Some(b) = &built_names {
         only_in_lock = names.iter().filter(|(n, s)| *s && !b.contains(n)).map(|(n, _)| n.clone()).collect();
@@ -168,10 +234,21 @@ fn main() {
     c_code.extend(names.iter().filter(|(n, s)| *s && n.ends_with("-sys")).map(|(n, _)| format!("crate {n}")));
     say(c_code.is_empty(), "2", if c_code.is_empty() { "no C: no build.rs compiling C, no -sys crate, no #[link] but libc".into() } else { c_code.join("; ") });
 
-    // rule 3
-    let outside: Vec<&str> = names.iter().filter(|(n, s)| *s && !ALLOWED.contains(&n.as_str())).map(|(n, _)| n.as_str()).collect();
-    let from_outside = names.iter().filter(|(_, s)| *s).count();
+    // rule 3: what phai-os's crates bring; what only Phai's own engines bring is theirs (OWN_ENGINES)
+    let mut engines_bring: Vec<String> = Vec::new();
+    if built_names.is_some() {
+        if let Some((own, _)) = cd_crates(&root, &family) {
+            engines_bring = names.iter().filter(|(n, s)| *s && !own.contains(n)).map(|(n, _)| n.clone()).collect();
+            engines_bring.sort();
+            engines_bring.dedup();
+        }
+    }
+    let outside: Vec<&str> = names.iter().filter(|(n, s)| *s && !ALLOWED.contains(&n.as_str()) && !engines_bring.contains(n)).map(|(n, _)| n.as_str()).collect();
+    let from_outside = names.iter().filter(|(n, s)| *s && !engines_bring.contains(n)).count();
     say(outside.is_empty(), "3", if outside.is_empty() { format!("{} crates built for the CDs, {from_outside} from outside, all allowed", names.len()) } else { format!("from outside and not allowed: {}", outside.join(", ")) });
+    if !engines_bring.is_empty() {
+        println!("NOTE rule 3: {} crates from outside come only through the family ({}), their repositories' lists: {}", engines_bring.len(), family.join(", "), engines_bring.join(", "));
+    }
     if !only_in_lock.is_empty() {
         println!("NOTE rules 2, 3: {} crates from outside are in Cargo.lock only through features the CDs do not build: {}", only_in_lock.len(), only_in_lock.join(", "));
     }
