@@ -337,6 +337,137 @@ fn no(why: phai_directory::sign::No) -> Value {
     Value::object([("ok", Value::from(false)), ("why", Value::from(why.word()))])
 }
 
+// ---------------------------------------------------------------- the admin pages (docs/admin.md 3)
+
+/// This machine's own owners, as the installer makes its person (group `wheel`), from passwd(5)
+/// and group(5): (login, shown name). Never root or a system account (uid under 1000), nor an
+/// office id (the directory's people are its own), nor an account that cannot sign in.
+pub fn owners(passwd: &str, group: &str) -> Vec<(String, String)> {
+    let wheel: Option<Vec<&str>> = group.lines().map(|l| l.split(':').collect::<Vec<_>>()).find(|f| f.first() == Some(&"wheel") && f.len() >= 3);
+    let Some(wheel) = wheel else { return Vec::new() };
+    let members: Vec<&str> = wheel.get(3).map(|m| m.split(',').map(str::trim).filter(|m| !m.is_empty()).collect()).unwrap_or_default();
+    let mut out: Vec<(String, String)> = Vec::new();
+    for line in passwd.lines() {
+        let f: Vec<&str> = line.split(':').collect();
+        let [login, _, uid, gid, gecos, _, shell] = f[..] else { continue };
+        let Ok(uid) = uid.parse::<u32>() else { continue };
+        let ours = uid >= 1000 && !(phai_directory::FIRST_ID..=phai_directory::LAST_ID).contains(&uid) && uid != 65534;
+        let can_sign_in = !shell.ends_with("nologin") && !shell.ends_with("/false") && !shell.is_empty();
+        if ours && can_sign_in && (members.contains(&login) || gid == wheel[2]) && !out.iter().any(|(l, _)| l == login) {
+            out.push((login.to_string(), gecos.split(',').next().unwrap_or("").trim().to_string()));
+        }
+    }
+    out
+}
+
+/// `login`'s line of shadow(5) with `hash` in it and its last change `today` (days since 1970);
+/// `None` when it has no line.
+pub fn set_shadow(shadow: &str, login: &str, hash: &str, today: u64) -> Option<String> {
+    let mut found = false;
+    let mut out = String::with_capacity(shadow.len() + hash.len());
+    for line in shadow.lines() {
+        let mut f: Vec<String> = line.split(':').map(str::to_string).collect();
+        if f.first().map(String::as_str) == Some(login) && f.len() >= 3 && !found {
+            found = true;
+            f[1] = hash.to_string();
+            f[2] = today.to_string();
+            out += &f.join(":");
+        } else {
+            out += line;
+        }
+        out.push('\n');
+    }
+    found.then_some(out)
+}
+
+fn etc_of(place: &Place) -> PathBuf {
+    place.etc.clone().unwrap_or_else(|| "/etc".into())
+}
+
+/// Checks a name and password for the admin pages: the office's directory when the name is there,
+/// this machine's own people when it is not. Wrong ones are counted for the name with the
+/// Desktops' sign-ins ([`may_try`]), and every try is a line of the directory's log.
+pub fn page_sign_in(place: &Place, login: &str, password: &str, now: u64) -> Result<phai_admin::Signed, phai_admin::Refused> {
+    use phai_admin::{Refused, Signed};
+    use phai_directory::sign::No;
+    let by = "page";
+    if !phai_directory::good_name(login) {
+        // the same time as a name that is there
+        let _ = phai_crypto::shacrypt::verify(password.as_bytes(), phai_directory::sign::NOBODY);
+        return Err(Refused::Wrong);
+    }
+    if !may_try(login, now) {
+        audit(place, now, by, &format!("sign-in of {login} held: too many wrong passwords"));
+        return Err(Refused::TooFast);
+    }
+    // the directory, when it holds the name (one that cannot be read: this machine's people only)
+    let office = with_directory(place, |d| d.people.contains_key(login).then(|| d.sign_in(login, password, now))).ok().flatten();
+    let r = match office {
+        Some(Ok(a)) => Ok(Signed { admin: a.groups.iter().any(|(g, _, _)| g == phai_directory::ADMINS), login: a.login, display: a.display }),
+        Some(Err(No::Off)) => Err(Refused::Off),
+        Some(Err(_)) => Err(Refused::Wrong),
+        None => {
+            let etc = etc_of(place);
+            let read = |n: &str| std::fs::read_to_string(etc.join(n)).unwrap_or_default();
+            let (passwd, group, shadow) = (read("passwd"), read("group"), read("shadow"));
+            let owner = owners(&passwd, &group).into_iter().find(|(l, _)| l == login);
+            let hash = shadow.lines().find(|l| l.split(':').next() == Some(login)).and_then(|l| l.split(':').nth(1)).filter(|h| h.starts_with('$'));
+            let right = phai_crypto::shacrypt::verify(password.as_bytes(), hash.unwrap_or(phai_directory::sign::NOBODY)) && hash.is_some();
+            let display = passwd.lines().find(|l| l.split(':').next() == Some(login)).and_then(|l| l.split(':').nth(4)).map(|g| g.split(',').next().unwrap_or("").to_string()).unwrap_or_default();
+            if right {
+                Ok(Signed { login: login.to_string(), display, admin: owner.is_some() })
+            } else {
+                Err(Refused::Wrong)
+            }
+        }
+    };
+    match &r {
+        Ok(s) => audit(place, now, by, &format!("{login} signed in to the admin pages{}", if s.admin { "" } else { " (not an admin: not let in)" })),
+        Err(why) => {
+            if *why == Refused::Wrong {
+                wrong(login, now);
+            }
+            audit(place, now, by, &format!("sign-in of {login} to the admin pages refused: {why:?}"));
+        }
+    }
+    r
+}
+
+/// The people the admin pages let in now: the office's admins who are turned on, then this
+/// machine's owners.
+pub fn page_admins(place: &Place, now: u64) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = with_directory(place, |d| d.admins(now).into_iter().map(|l| (l.to_string(), d.people[l].display.clone())).collect()).unwrap_or_default();
+    let etc = etc_of(place);
+    let read = |n: &str| std::fs::read_to_string(etc.join(n)).unwrap_or_default();
+    for o in owners(&read("passwd"), &read("group")) {
+        if !out.iter().any(|(l, _)| *l == o.0) {
+            out.push(o);
+        }
+    }
+    out
+}
+
+/// A new password for one of [`page_admins`], set with the PIN at the machine: through the
+/// directory for an office person (its policy and the shared folders' sign-in follow), in
+/// shadow(5) for one of this machine's owners. Errors: `refused (English) | Thai`, or English.
+pub fn page_reset(place: &Place, login: &str, password: &str, now: u64) -> Result<(), String> {
+    if !page_admins(place, now).iter().any(|(l, _)| l == login) {
+        return Err(format!("{login} is not an admin"));
+    }
+    let office = with_directory(place, |d| d.people.contains_key(login)).unwrap_or(false);
+    if office {
+        let change = Value::object([("op", Value::from("set-password")), ("login", Value::from(login)), ("password", Value::from(password))]).to_json();
+        let req = Request { id: 0, cmd: "dir-change".into(), args: vec![("change".into(), Value::from(change.as_str())), ("by".into(), Value::from("pin(page)"))] };
+        return command_at(&req, place, now).map(|_| ()).map_err(|f| f.message);
+    }
+    let path = etc_of(place).join("shadow");
+    let shadow = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let text = set_shadow(&shadow, login, &hash(password), now / 86400).ok_or_else(|| format!("{login} has no line in {}", path.display()))?;
+    write_over(&path, &text, 0o640).map_err(|e| format!("{}: {e}", path.display()))?;
+    audit(place, now, "pin(page)", &format!("a new password for {login} (this machine's own account)"));
+    Ok(())
+}
+
 /// The directory as it is, read if it was not yet.
 fn with_directory<T>(place: &Place, f: impl FnOnce(&mut Directory) -> T) -> Result<T, String> {
     let mut here = HERE.lock().unwrap();
@@ -713,5 +844,106 @@ mod smb_users_tests {
         // no system files to keep (etc None): nothing written
         assert_eq!(smb_password(&Place { file: etc.join("x"), log: etc.join("y"), etc: None }, "x", Some("y")), Ok(()));
         let _ = std::fs::remove_dir_all(&etc);
+    }
+}
+
+#[cfg(test)]
+mod page_tests {
+    use super::*;
+
+    fn req(cmd: &str, args: Vec<(&str, &str)>) -> Request {
+        Request { id: 1, cmd: cmd.into(), args: args.into_iter().map(|(n, v)| (n.to_string(), Value::from(v))).collect() }
+    }
+
+    #[test]
+    fn this_machines_owners() {
+        let passwd = "root:x:0:0:root:/root:/bin/sh\nrung:x:1000:1000:รุ่ง,,,:/home/rung:/bin/sh\nnoi:x:1001:1001:น้อย:/home/noi:/bin/sh\n\
+svc:x:1002:1002::/var/svc:/sbin/nologin\nboss:x:1003:10:หัวหน้า:/home/boss:/bin/ash\nsomchai:x:20001:20001:สมชาย:/home/somchai:/bin/sh\nbroken:x:abc:10::/:/bin/sh\nnobody:x:65534:65534:nobody:/:/bin/sh\n";
+        let group = "root:x:0:root\nwheel:x:10:root,rung, svc ,somchai,nobody\nrung:x:1000:\n";
+        // root, a system account, an account that cannot sign in, an office id and nobody never
+        assert_eq!(owners(passwd, group), vec![("rung".to_string(), "รุ่ง".to_string()), ("boss".to_string(), "หัวหน้า".to_string())], "a member, and one whose own group is wheel");
+        assert!(owners(passwd, "root:x:0:root\n").is_empty(), "no wheel, no owners");
+        assert!(owners(passwd, "wheel:x\n").is_empty(), "a wheel line cut short");
+        assert!(owners("", group).is_empty());
+    }
+
+    #[test]
+    fn a_new_hash_in_shadow() {
+        let shadow = "root:*:0:0:99999:7:::\nrung:$6$old$x:19000:0:99999:7:::\nnoi:!:19000::::::\n";
+        let t = set_shadow(shadow, "rung", "$6$new$y", 20432).unwrap();
+        assert_eq!(t, "root:*:0:0:99999:7:::\nrung:$6$new$y:20432:0:99999:7:::\nnoi:!:19000::::::\n");
+        assert_eq!(set_shadow(shadow, "nobody", "$6$a$b", 1), None);
+        assert_eq!(set_shadow("rung:x\n", "rung", "$6$a$b", 1), None, "a line cut short is not written into");
+        assert_eq!(set_shadow("rung:$6$a:1\nrung:$6$b:1\n", "rung", "$6$c$d", 2).unwrap(), "rung:$6$c$d:2\nrung:$6$b:1\n", "the first line only");
+    }
+
+    /// The admin pages' sign-in on a machine with an office directory and its own owner.
+    #[test]
+    fn signing_in_to_the_admin_pages() {
+        use phai_admin::Refused;
+        let root = std::env::temp_dir().join(format!("phaid-page-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let etc = root.join("etc");
+        std::fs::create_dir_all(&etc).unwrap();
+        std::fs::write(etc.join("passwd"), "root:x:0:0:root:/root:/bin/sh\nrung:x:1000:1000:รุ่ง:/home/rung:/bin/sh\nnoi:x:1001:1001:น้อย:/home/noi:/bin/sh\n").unwrap();
+        std::fs::write(etc.join("group"), "root:x:0:root\nwheel:x:10:root,rung\n").unwrap();
+        std::fs::write(etc.join("shadow"), format!("root:*:0:0:99999:7:::\nrung:{}:19000:0:99999:7:::\nnoi:{}:19000:0:99999:7:::\n", hash("bamboo-2026"), hash("password1"))).unwrap();
+        let place = Place { file: root.join("directory.json"), log: root.join("directory.log"), etc: Some(etc.clone()) };
+        let _one = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        forget();
+        clear_tries();
+        let now = 86400 * 20432;
+        let change = |j: &str| command_at(&req("dir-change", vec![("change", j), ("by", "test")]), &place, now).unwrap();
+        change(r#"{"op":"add-person","login":"somchai","display":"สมชาย","password":"รหัสผ่านยาวๆ"}"#);
+        change(r#"{"op":"add-member","group":"admins","member":"somchai"}"#);
+        change(r#"{"op":"add-person","login":"somying","display":"สมหญิง","password":"รหัสผ่านของสมหญิง"}"#);
+        change(r#"{"op":"add-person","login":"mana","display":"มานะ","password":"รหัสผ่านของมานะ"}"#);
+        change(r#"{"op":"add-member","group":"admins","member":"mana"}"#);
+        change(r#"{"op":"set-person","login":"mana","enabled":false}"#);
+        let sign = |l: &str, p: &str| page_sign_in(&place, l, p, now).map(|s| (s.login, s.display, s.admin));
+        // the office's admin, a person who is not one, this machine's owner and its other person
+        assert_eq!(sign("somchai", "รหัสผ่านยาวๆ"), Ok(("somchai".into(), "สมชาย".into(), true)));
+        assert_eq!(sign("somying", "รหัสผ่านของสมหญิง"), Ok(("somying".into(), "สมหญิง".into(), false)));
+        assert_eq!(sign("rung", "bamboo-2026"), Ok(("rung".into(), "รุ่ง".into(), true)));
+        assert_eq!(sign("noi", "password1"), Ok(("noi".into(), "น้อย".into(), false)));
+        // wrong, a name nobody has, root, a name Linux does not take: all the same answer
+        for (l, p) in [("somchai", "x"), ("rung", "bamboo"), ("nobody", "bamboo-2026"), ("root", ""), ("../etc", "x"), ("", "x")] {
+            assert_eq!(sign(l, p), Err(Refused::Wrong), "{l}");
+        }
+        assert_eq!(sign("mana", "รหัสผ่านของมานะ"), Err(Refused::Off), "turned off: said only to who knew the password");
+        assert_eq!(sign("mana", "x"), Err(Refused::Wrong));
+        // the admins now: the office's turned on, then this machine's owner
+        assert_eq!(page_admins(&place, now), vec![("somchai".to_string(), "สมชาย".to_string()), ("rung".to_string(), "รุ่ง".to_string())]);
+        // five wrong in a minute hold that name, even with the right password; others go on
+        clear_tries();
+        for _ in 0..5 {
+            assert_eq!(sign("rung", "guess"), Err(Refused::Wrong));
+        }
+        assert_eq!(sign("rung", "bamboo-2026"), Err(Refused::TooFast));
+        assert_eq!(sign("somchai", "รหัสผ่านยาวๆ").map(|s| s.2), Ok(true));
+        assert_eq!(page_sign_in(&place, "rung", "bamboo-2026", now + 60).map(|s| s.admin), Ok(true), "a minute later");
+        let log = std::fs::read_to_string(&place.log).unwrap();
+        assert!(log.contains(" page rung signed in to the admin pages") && log.contains("sign-in of rung held") && !log.contains("bamboo"), "every try in the log, never a password");
+        // a new password with the PIN: this machine's owner in shadow, the office's in the directory
+        clear_tries();
+        page_reset(&place, "rung", "new-bamboo", now).unwrap();
+        let shadow = std::fs::read_to_string(etc.join("shadow")).unwrap();
+        assert!(shadow.starts_with("root:*:0:0:99999:7:::\nrung:$6$") && shadow.contains(":20432:0:99999:7:::\nnoi:"), "{shadow}");
+        assert_eq!(sign("rung", "new-bamboo").map(|s| s.2), Ok(true));
+        assert_eq!(sign("rung", "bamboo-2026"), Err(Refused::Wrong));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(etc.join("shadow")).unwrap().permissions().mode() & 0o777, 0o640);
+        }
+        page_reset(&place, "somchai", "ไผ่ใหม่ปี2026", now).unwrap();
+        assert_eq!(sign("somchai", "ไผ่ใหม่ปี2026").map(|s| s.2), Ok(true));
+        assert!(page_reset(&place, "somchai", "short", now).unwrap_err().contains(" | "), "the office's policy, in Thai too");
+        assert!(page_reset(&place, "noi", "new-password", now).is_err(), "only an admin's");
+        assert!(page_reset(&place, "somying", "new-password", now).is_err());
+        assert!(std::fs::read_to_string(&place.log).unwrap().contains("pin(page)"));
+        forget();
+        clear_tries();
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

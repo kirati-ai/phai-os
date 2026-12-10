@@ -62,7 +62,7 @@ impl No {
 }
 
 /// Checked against when there is no hash to check, so a missing name costs the same time.
-const NOBODY: &str = "$6$phaiphaiphaiphai$Ue3kD6/2GbxiZ.HYzuqOELpNnPNMRvN0Ks3rTz4mY9PlAAD2/ahBi1dPQS9P8Yb0ACQ9aL7/kvK3yd5xEbdM51";
+pub const NOBODY: &str = "$6$phaiphaiphaiphai$Ue3kD6/2GbxiZ.HYzuqOELpNnPNMRvN0Ks3rTz4mY9PlAAD2/ahBi1dPQS9P8Yb0ACQ9aL7/kvK3yd5xEbdM51";
 
 impl Directory {
     /// Checks `login`'s `password` at `now`.

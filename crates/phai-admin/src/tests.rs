@@ -14,6 +14,18 @@ struct Fake {
     changes: Mutex<Vec<String>>,
     /// The shared folders' service: None where this machine has none.
     files: Mutex<Option<bool>>,
+    /// This machine's own people: (login, shown name, password, an owner); `Fake::new` gives one
+    /// owner and one person who is not.
+    accounts: Mutex<Vec<(String, String, String, bool)>>,
+    /// The passwords set with the PIN.
+    resets: Mutex<Vec<(String, String)>>,
+}
+
+impl Fake {
+    fn new(installed: bool) -> Fake {
+        let accounts = vec![("rung".into(), "รุ่ง".into(), OWNER_PASSWORD.into(), true), ("noi".into(), "น้อย".into(), "password1".into(), false)];
+        Fake { installed, accounts: Mutex::new(accounts), ..Fake::default() }
+    }
 }
 
 impl Work for Fake {
@@ -80,6 +92,24 @@ impl Work for Fake {
         let f = *self.files.lock().unwrap();
         Ok(phai_json::parse(&format!(r#"{{"services":[{{"name":"files","service":"phai-smb","on":{},"here":{}}}]}}"#, f == Some(true), f.is_some())).unwrap())
     }
+    fn sign_in(&self, login: &str, password: &str) -> Result<Signed, Refused> {
+        let accounts = self.accounts.lock().unwrap();
+        let a = accounts.iter().find(|a| a.0 == login && a.2 == password).ok_or(Refused::Wrong)?;
+        Ok(Signed { login: a.0.clone(), display: a.1.clone(), admin: a.3 })
+    }
+    fn admins(&self) -> Vec<(String, String)> {
+        let mut out: Vec<(String, String)> = self.accounts.lock().unwrap().iter().filter(|a| a.3).map(|a| (a.0.clone(), a.1.clone())).collect();
+        let d = self.dir.lock().unwrap();
+        out.extend(d.admins(NOW).into_iter().map(|l| (l.to_string(), d.people[l].display.clone())));
+        out
+    }
+    fn reset_password(&self, login: &str, password: &str) -> Result<(), String> {
+        self.resets.lock().unwrap().push((login.into(), password.into()));
+        if let Some(a) = self.accounts.lock().unwrap().iter_mut().find(|a| a.0 == login) {
+            a.2 = password.into();
+        }
+        Ok(())
+    }
     fn service_switch(&self, name: &str, on: bool) -> Result<(), String> {
         assert_eq!(name, "files");
         let mut f = self.files.lock().unwrap();
@@ -93,9 +123,10 @@ impl Work for Fake {
 
 const NOW: u64 = 1_796_000_000;
 const PIN: &str = "123456";
+const OWNER_PASSWORD: &str = "bamboo-2026";
 
 fn admin(installed: bool) -> Admin<Fake> {
-    Admin::new(Fake { installed, ..Fake::default() }, PIN.into())
+    Admin::new(Fake::new(installed), PIN.into())
 }
 
 fn request(method: &str, path: &str, cookie: Option<&str>, body: &str) -> Request {
@@ -114,10 +145,16 @@ fn text(r: &Response) -> String {
     String::from_utf8(r.body.clone()).unwrap()
 }
 
-/// Signs in with the PIN; the session token.
+/// Signs in: with the owner's name and password on an installed machine, with the PIN on the CD;
+/// the session token.
 fn sign_in(a: &Admin<Fake>) -> String {
-    let r = a.handle(&request("POST", "/phai/login", None, &format!("pin={PIN}")), NOW);
-    assert_eq!(r.status, 303);
+    let body = if a.work().installed { format!("login=rung&password={OWNER_PASSWORD}") } else { format!("pin={PIN}") };
+    session_of(&a.handle(&request("POST", "/phai/login", None, &body), NOW))
+}
+
+/// The token a sign-in's answer sets.
+fn session_of(r: &Response) -> String {
+    assert_eq!(r.status, 303, "{}", text(r));
     let c = r.header("set-cookie").unwrap();
     assert!(c.contains("HttpOnly") && c.contains("SameSite=Strict") && c.contains("Path=/phai/"));
     c.split(';').next().unwrap().split_once('=').unwrap().1.to_string()
@@ -163,7 +200,7 @@ fn thai_only(html: &str, data: &[&str]) {
 #[test]
 fn every_page_is_thai() {
     let a = admin(false);
-    let data = ["busybox 1.37.0-r30", "GPL-2.0-only", "musl 1.2.5-r21", "Alpine Linux (aports)", "Phai Server 0.1.0", "phai.local", "/dev/sda", "VBOX HARDDISK", "/var/log/phaid.log", "/var/backups/phai", "phai restore", "/run/phai/install.log", "phai-install", "phaid", "LICENSE", "MIT", "busybox", "musl", "(root)"];
+    let data = ["busybox 1.37.0-r30", "GPL-2.0-only", "musl 1.2.5-r21", "Alpine Linux (aports)", "Phai Server 0.1.0", "phai.local", "/dev/sda", "VBOX HARDDISK", "/var/log/phaid.log", "/var/backups/phai", "phai restore", "/run/phai/install.log", "phai-install", "phaid", "LICENSE", "MIT", "busybox", "musl", "(root)", "rung"];
     let s = sign_in(&a);
     for (method, path, body) in [
         ("GET", "/phai/", ""),
@@ -184,11 +221,22 @@ fn every_page_is_thai() {
     }
     let progress = [Progress { step: 3, steps: 12, finished: None }, Progress { step: 12, steps: 12, finished: Some(Ok(74)) }, Progress { step: 5, steps: 12, finished: Some(Err(())) }];
     for p in progress {
-        thai_only(&page("กำลังติดตั้ง", "", &Who { signed_in: true, on_cd: true }, &progress_body(&p), None), &data);
+        thai_only(&page("กำลังติดตั้ง", "", &Who { signed_in: true, recovering: false, on_cd: true, name: String::new() }, &progress_body(&p), None), &data);
     }
     let r = a.handle(&request("POST", "/phai/login", None, "pin=000000"), NOW);
     thai_only(&text(&r), &data);
     thai_only(&text(&a.handle(&request("GET", "/phai/login", None, ""), NOW)), &data);
+    // an installed machine: the name and password, the PIN's page, the office only
+    let a = admin(true);
+    for (path, body) in [("/phai/login", ""), ("/phai/login?pin", "")] {
+        thai_only(&text(&a.handle(&request("GET", path, None, body), NOW)), &data);
+    }
+    thai_only(&text(&a.handle(&request("POST", "/phai/login", None, "login=rung&password=x"), NOW)), &data);
+    let s = session_of(&a.handle(&request("POST", "/phai/login", None, &format!("pin={PIN}")), NOW));
+    thai_only(&text(&a.handle(&request("GET", "/phai/recover", Some(&s), ""), NOW)), &data);
+    thai_only(&text(&a.handle(&request("POST", "/phai/recover", Some(&s), "op=reset&login=rung&password=a&again=a"), NOW)), &data);
+    thai_only(&page("ตั้งรหัสผ่านใหม่", "/phai/recover", &Who { signed_in: false, recovering: true, on_cd: false, name: String::new() }, &recover_body(&[], None, &[]), None), &data);
+    thai_only(&text(&a.handle_from(&request("GET", "/phai/", None, ""), NOW, "8.8.8.8".parse().unwrap())), &data);
 }
 
 #[test]
@@ -212,7 +260,7 @@ fn the_status_page() {
 
 #[test]
 fn the_pin() {
-    let a = admin(true);
+    let a = admin(false);
     let wrong = a.handle(&request("POST", "/phai/login", None, "pin=654321"), NOW);
     assert_eq!(wrong.status, 403);
     assert!(text(&wrong).contains("PIN ไม่ถูกต้อง"));
@@ -220,6 +268,7 @@ fn the_pin() {
     assert_eq!(a.work().pauses.load(Ordering::SeqCst), 1, "every try takes a second");
     let s = sign_in(&a);
     assert_eq!(s, "07".repeat(16), "128 random bits");
+    assert!(a.work().logged.lock().unwrap().iter().any(|l| l.contains("the PIN was used")), "every use of the PIN is in the log");
     let page = a.handle(&request("GET", "/phai/backup", Some(&s), ""), NOW);
     assert_eq!(page.status, 200);
     // the session ends after 8 hours
@@ -244,6 +293,11 @@ fn ten_wrong_pins_close_signing_in() {
     assert_eq!(a.work().logged.lock().unwrap().len(), 1);
     let r = a.handle(&request("POST", "/phai/login", None, &format!("pin={PIN}")), NOW + LOCK_SECONDS + 1);
     assert_eq!(r.status, 303);
+    // the lock is the PIN's alone: an admin's own password still lets them in meanwhile
+    for _ in 0..WRONG_TRIES {
+        a.handle(&request("POST", "/phai/login", None, "pin=000000"), NOW + LOCK_SECONDS + 2);
+    }
+    assert_eq!(a.handle(&request("POST", "/phai/login", None, &format!("login=rung&password={OWNER_PASSWORD}")), NOW + LOCK_SECONDS + 3).status, 303);
 }
 
 #[test]
@@ -287,7 +341,7 @@ fn backups_from_the_page() {
     assert!(t.contains("สำรองเสร็จแล้ว 474 ไฟล์ 52 MB ใช้เวลา 1.3 วินาที"), "{t}");
     let t = text(&a.handle(&request("POST", "/phai/backup", Some(&s), ""), NOW));
     assert!(t.contains("กำลังสำรองหรือกู้คืนอยู่แล้ว"));
-    assert!(a.work().logged.lock().unwrap()[0].contains("busy"), "the English goes to the log");
+    assert!(a.work().logged.lock().unwrap().iter().any(|l| l.contains("busy")), "the English goes to the log");
 }
 
 #[test]
@@ -377,7 +431,7 @@ fn people_and_groups_page() {
     // a person, with Thai and a tag in the shown name: shown as text, never as HTML
     let p = post("op=add-person&display=%E0%B8%AA%E0%B8%A1%E0%B8%8A%E0%B8%B2%E0%B8%A2+%3Cb%3E&login=somchai&password=12345678&extra=1");
     assert!(p.contains("บันทึกแล้ว") && p.contains("สมชาย &lt;b&gt;") && !p.contains("สมชาย <b>"), "{p}");
-    assert_eq!(a.work.changes.lock().unwrap()[0], r#"page {"op":"add-person","display":"สมชาย <b>","login":"somchai","password":"12345678"}"#, "unknown fields dropped");
+    assert_eq!(a.work.changes.lock().unwrap()[0], r#"rung(page) {"op":"add-person","display":"สมชาย <b>","login":"somchai","password":"12345678"}"#, "unknown fields dropped, the admin named");
     post("op=add-member&group=admins&member=somchai");
     post("op=add-group&display=%E0%B8%9D%E0%B9%88%E0%B8%B2%E0%B8%A2%E0%B8%82%E0%B8%B2%E0%B8%A2&name=sales");
     post("op=add-member&group=sales&member=somchai");
@@ -455,4 +509,159 @@ fn the_shared_folders_page() {
     let p = get();
     assert!(p.contains("Docs &lt;b&gt; (docs)") && (p.contains("ทุกคน อ่าน · ฝ่ายขาย อ่านเขียน") || p.contains("ฝ่ายขาย อ่านเขียน · ทุกคน อ่าน")), "{p}");
     assert!(!p.contains("Docs <b>"));
+}
+
+#[test]
+fn an_admin_signs_in_with_their_own_password() {
+    let a = admin(true);
+    let page = text(&a.handle(&request("GET", "/phai/login", None, ""), NOW));
+    assert!(page.contains("name=\"login\"") && page.contains("name=\"password\"") && !page.contains("name=\"pin\""), "a name and a password: {page}");
+    assert!(page.contains("href=\"/phai/login?pin\""), "the PIN is the way back from a forgotten password");
+    // wrong: one answer for a wrong password and a name that is not there; what was typed stays, escaped
+    for body in ["login=rung&password=bamboo", "login=nobody&password=bamboo-2026", "login=%3Cb%3E&password=x", "login=rung&password=", "login=&password=x"] {
+        let r = a.handle(&request("POST", "/phai/login", None, body), NOW);
+        assert_eq!(r.status, 403, "{body}");
+        assert!(text(&r).contains("ชื่อหรือรหัสผ่านไม่ถูกต้อง") && r.header("set-cookie").is_none(), "{body}");
+    }
+    assert!(text(&a.handle(&request("POST", "/phai/login", None, "login=%3Cb%3E&password=x"), NOW)).contains("value=\"&lt;b&gt;\""));
+    assert_eq!(a.work().pauses.load(Ordering::SeqCst), 6, "every try takes a second, an empty one too");
+    // a person who is not an admin is told so, only once the password was right
+    let r = a.handle(&request("POST", "/phai/login", None, "login=noi&password=password1"), NOW);
+    assert!(r.status == 403 && text(&r).contains("ไม่ได้เป็นผู้ดูแลเครื่องนี้"));
+    // a very long password is not sent on
+    let long = format!("login=rung&password={}", "a".repeat(1025));
+    assert!(text(&a.handle(&request("POST", "/phai/login", None, &long), NOW)).contains("ชื่อหรือรหัสผ่านไม่ถูกต้อง"));
+    // right: every page, the admin's name in the header, their name on what they change
+    let s = sign_in(&a);
+    let page = text(&a.handle(&request("GET", "/phai/backup", Some(&s), ""), NOW));
+    assert!(page.contains("รุ่ง · ออกจากระบบ") && page.contains("href=\"/phai/people\"") && !page.contains("/phai/recover"), "{page}");
+    assert!(a.work().logged.lock().unwrap().iter().any(|l| l == "phaid: rung signed in to the admin pages"));
+}
+
+#[test]
+fn a_session_ends_when_its_person_is_no_longer_an_admin() {
+    let a = admin(true);
+    let s = sign_in(&a);
+    assert_eq!(a.handle(&request("GET", "/phai/power", Some(&s), ""), NOW).status, 200);
+    a.work().accounts.lock().unwrap()[0].3 = false;
+    let r = a.handle(&request("GET", "/phai/power", Some(&s), ""), NOW);
+    assert_eq!((r.status, r.header("location")), (303, Some("/phai/login")));
+    assert!(a.work().logged.lock().unwrap().iter().any(|l| l.contains("rung is no longer an admin")));
+    // made an admin again, the old session stays ended
+    a.work().accounts.lock().unwrap()[0].3 = true;
+    assert_eq!(a.handle(&request("GET", "/phai/power", Some(&s), ""), NOW).status, 303);
+}
+
+#[test]
+fn the_pin_on_an_installed_machine_only_sets_a_new_password() {
+    let a = admin(true);
+    let page = text(&a.handle(&request("GET", "/phai/login?pin", None, ""), NOW));
+    assert!(page.contains("name=\"pin\"") && page.contains("ลืมรหัสผ่าน"), "{page}");
+    let s = session_of(&a.handle(&request("POST", "/phai/login", None, &format!("pin={PIN}")), NOW));
+    let r = a.handle(&request("POST", "/phai/login", None, &format!("pin={PIN}")), NOW);
+    assert_eq!(r.header("location"), Some("/phai/recover"));
+    // nothing else: every page of work goes to /phai/recover, every change refused
+    for path in ["/phai/backup", "/phai/people", "/phai/shares", "/phai/power"] {
+        assert_eq!(a.handle(&request("GET", path, Some(&s), ""), NOW).header("location"), Some("/phai/recover"), "{path}");
+        assert_eq!(a.handle(&request("POST", path, Some(&s), "do=shutdown&sure=yes&op=add-member&group=admins&member=noi"), NOW).status, 403, "{path}");
+    }
+    assert!(a.work().powered.lock().unwrap().is_none() && a.work().changes.lock().unwrap().is_empty());
+    let page = text(&a.handle(&request("GET", "/phai/recover", Some(&s), ""), NOW));
+    assert!(page.contains("รุ่ง (rung)") && !page.contains("noi") && page.contains("href=\"/phai/recover\" class=\"here\""), "only the admins: {page}");
+    let post = |body: &str| text(&a.handle(&request("POST", "/phai/recover", Some(&s), body), NOW));
+    assert!(post("op=reset&login=rung&password=short&again=short").contains("รหัสผ่านอย่างน้อย 8 ตัว"));
+    assert!(post("op=reset&login=rung&password=new-bamboo&again=new-bambo").contains("รหัสผ่านสองช่องไม่ตรงกัน"));
+    assert!(post("op=reset&login=noi&password=new-bamboo&again=new-bamboo").contains("เลือกผู้ดูแลก่อน"), "only an admin's password");
+    assert!(post("op=first&login=x&display=x&password=new-bamboo&again=new-bamboo").contains("มีผู้ดูแลแล้ว"), "no second first admin");
+    assert!(a.work().resets.lock().unwrap().is_empty());
+    // done: the PIN's session ends, the admin signs in with the new password
+    let r = a.handle(&request("POST", "/phai/recover", Some(&s), "op=reset&login=rung&password=new-bamboo&again=new-bamboo"), NOW);
+    assert!(text(&r).contains("ตั้งรหัสผ่านแล้ว") && r.header("set-cookie").unwrap().contains("Max-Age=0"));
+    assert_eq!(*a.work().resets.lock().unwrap(), vec![("rung".to_string(), "new-bamboo".to_string())]);
+    assert_eq!(a.handle(&request("GET", "/phai/recover", Some(&s), ""), NOW).header("location"), Some("/phai/login?pin"));
+    assert_eq!(a.handle(&request("POST", "/phai/login", None, "login=rung&password=new-bamboo"), NOW).status, 303);
+    // an admin is not sent to the PIN's page
+    assert_eq!(a.handle(&request("GET", "/phai/recover", None, ""), NOW).header("location"), Some("/phai/login?pin"));
+}
+
+#[test]
+fn the_first_admin_with_the_pin() {
+    let a = Admin::new(Fake { installed: true, ..Fake::default() }, PIN.into());
+    let s = session_of(&a.handle(&request("POST", "/phai/login", None, &format!("pin={PIN}")), NOW));
+    let page = text(&a.handle(&request("GET", "/phai/recover", Some(&s), ""), NOW));
+    assert!(page.contains("ยังไม่มีผู้ดูแล") && page.contains("value=\"first\""), "{page}");
+    let r = a.handle(&request("POST", "/phai/recover", Some(&s), "op=first&display=%E0%B8%AA%E0%B8%A1%E0%B8%8A%E0%B8%B2%E0%B8%A2&login=somchai&password=12345678&again=12345678"), NOW);
+    assert!(text(&r).contains("ตั้งรหัสผ่านแล้ว"), "{}", text(&r));
+    let changes = a.work().changes.lock().unwrap().clone();
+    assert_eq!(changes, vec![r#"pin(page) {"op":"add-person","display":"สมชาย","login":"somchai","password":"12345678"}"#.to_string(), r#"pin(page) {"op":"add-member","group":"admins","member":"somchai"}"#.to_string()]);
+    assert_eq!(a.work().admins(), vec![("somchai".to_string(), "สมชาย".to_string())]);
+}
+
+#[test]
+fn only_the_office_opens_the_pages() {
+    let a = admin(true);
+    let from = |ip: &str, path: &str| a.handle_from(&request("GET", path, None, ""), NOW, ip.parse().unwrap());
+    for ip in ["8.8.8.8", "100.64.0.1", "2001:db8::1", "::ffff:8.8.8.8", "0.0.0.0", "::"] {
+        for path in ["/phai/", "/phai/login", "/phai/qr.svg", "/"] {
+            let r = from(ip, path);
+            assert!(r.status == 403 && text(&r).contains("เปิดได้จากเครือข่ายในออฟฟิศเท่านั้น"), "{ip} {path}");
+        }
+        assert_eq!(from(ip, "/phai/style.css").status, 200, "the look, for the refusal's own page");
+        let r = a.handle_from(&request("POST", "/phai/login", None, &format!("pin={PIN}")), NOW, ip.parse().unwrap());
+        assert!(r.status == 403 && r.header("set-cookie").is_none(), "no PIN tried from {ip}");
+    }
+    assert_eq!(a.work().pauses.load(Ordering::SeqCst), 0, "nothing tried at all");
+    for ip in ["127.0.0.1", "10.1.2.3", "172.16.0.9", "172.31.255.1", "192.168.1.20", "169.254.3.4", "::1", "fd12:3456::1", "fe80::1", "::ffff:192.168.1.20"] {
+        assert_eq!(from(ip, "/phai/").status, 200, "{ip}");
+    }
+    for ip in ["172.32.0.1", "11.0.0.1", "fec0::1"] {
+        assert_eq!(from(ip, "/phai/").status, 403, "{ip}");
+    }
+}
+
+#[test]
+fn who_asked() {
+    let with = |xff: Option<&str>| {
+        let mut r = request("GET", "/phai/", None, "");
+        if let Some(v) = xff {
+            r.headers.push(("x-forwarded-for".into(), v.into()));
+        }
+        r
+    };
+    let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+    // from another machine: its own address, whatever it says
+    assert_eq!(asker(ip("8.8.8.8"), &with(Some("192.168.1.2"))), ip("8.8.8.8"));
+    // through Phai Web on this machine: the address it names (the last, its own)
+    assert_eq!(asker(ip("127.0.0.1"), &with(Some("8.8.8.8"))), ip("8.8.8.8"));
+    assert_eq!(asker(ip("127.0.0.1"), &with(Some("192.168.1.2, 8.8.8.8"))), ip("8.8.8.8"));
+    assert_eq!(asker(ip("::1"), &with(Some("[fd00::1]"))), ip("fd00::1"));
+    assert_eq!(asker(ip("127.0.0.1"), &with(None)), ip("127.0.0.1"));
+    assert_eq!(asker(ip("127.0.0.1"), &with(Some("unknown"))), ip("0.0.0.0"), "unreadable is no address");
+    assert!(!office_address(ip("0.0.0.0")));
+}
+
+#[test]
+fn networks_added_by_hand() {
+    let (nets, bad) = parse_networks("# the branch office over the VPN\n100.64.0.0/10\n203.0.113.7 # one machine\n2001:db8:1::/48\n\nnot-an-address\n10.0.0.0/33\n");
+    assert_eq!(nets, vec![("100.64.0.0".parse().unwrap(), 10), ("203.0.113.7".parse().unwrap(), 32), ("2001:db8:1::".parse().unwrap(), 48)]);
+    assert_eq!(bad.len(), 2, "{bad:?}");
+    let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+    for (s, inside) in [("100.100.1.1", true), ("100.128.0.1", false), ("203.0.113.7", true), ("203.0.113.8", false), ("2001:db8:1:5::9", true), ("2001:db8:2::1", false), ("::ffff:100.64.0.1", true)] {
+        assert_eq!(in_networks(ip(s), &nets), inside, "{s}");
+    }
+    assert!(in_networks(ip("8.8.8.8"), &[(ip("0.0.0.0"), 0)]), "/0 is everything");
+    let many: String = (0..300).map(|i| format!("10.{}.0.0/16\n", i % 256)).collect();
+    assert_eq!(parse_networks(&many).0.len(), 256);
+}
+
+#[test]
+fn sessions_are_kept_to_a_number() {
+    let a = admin(false);
+    let first = sign_in(&a);
+    for _ in 0..MAX_SESSIONS {
+        sign_in(&a);
+    }
+    assert!(a.state.lock().unwrap().sessions.len() <= MAX_SESSIONS);
+    // the Fake's random bytes are all the same, so each token is the same; what matters is the count
+    let _ = first;
 }

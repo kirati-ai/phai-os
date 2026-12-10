@@ -36,7 +36,8 @@ Usage:
   phai update FILE [--check]
                        check FILE (docs/update-format.md), back up, then apply it; phaid
                        starts again afterwards. --check only checks
-  phai pin             the PIN of the admin pages (http://NAME.local/phai/), this boot's
+  phai pin             this boot's PIN of the admin pages (http://NAME.local/phai/): it
+                       installs from the CD, or sets a new password for an admin
   phai office          the machines that joined this office (a Server)
   phai office pin [--new | --cancel]
                        the PIN a Desktop joins with: 6 digits, 10 minutes, void after

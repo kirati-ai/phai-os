@@ -4,6 +4,8 @@
 //! page and every rule here is tested with a stand-in.
 
 use phai_http::{Request, Response};
+use phai_json::Value;
+use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -84,6 +86,38 @@ pub enum Power {
     ShutDown,
 }
 
+/// Someone whose own name and password were right (docs/admin.md 3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Signed {
+    pub login: String,
+    pub display: String,
+    /// In the office's ผู้ดูแลออฟฟิศ (group `admins`), or one of this machine's own owners (group
+    /// `wheel`, as the installer makes its person): the only people the pages let in.
+    pub admin: bool,
+}
+
+/// Why a name and password were refused. A name that is not there and a wrong password are the
+/// same answer, so a guesser learns no names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refused {
+    Wrong,
+    /// The password was right, but the account is turned off or has expired.
+    Off,
+    /// Too many wrong passwords for this name just now (phaid counts them for each name, with
+    /// the Desktops' sign-ins).
+    TooFast,
+}
+
+impl Refused {
+    pub fn thai(self) -> &'static str {
+        match self {
+            Refused::Wrong => "ชื่อหรือรหัสผ่านไม่ถูกต้อง",
+            Refused::Off => "บัญชีนี้ถูกปิดอยู่",
+            Refused::TooFast => "ลองผิดหลายครั้งเกินไป รอสักครู่แล้วลองใหม่",
+        }
+    }
+}
+
 /// What the pages ask of the machine. Errors are English, for the log; the pages say in Thai.
 pub trait Work: Send + Sync {
     fn status(&self) -> Result<Status, String>;
@@ -117,6 +151,106 @@ pub trait Work: Send + Sync {
     fn service_switch(&self, _name: &str, _on: bool) -> Result<(), String> {
         Err("no services here".into())
     }
+    /// Checks a name and password: the office's directory first, then this machine's own people.
+    fn sign_in(&self, _login: &str, _password: &str) -> Result<Signed, Refused> {
+        Err(Refused::Wrong)
+    }
+    /// The people who may run the pages now, (login, shown name): the office's admins who are
+    /// turned on, and this machine's owners.
+    fn admins(&self) -> Vec<(String, String)> {
+        Vec::new()
+    }
+    /// A new password for one of [`Work::admins`], set at the machine with the PIN.
+    fn reset_password(&self, _login: &str, _password: &str) -> Result<(), String> {
+        Err("no accounts here".into())
+    }
+    /// Whether `ip` is in the office (docs/admin.md 1): [`office_address`], and on a phai machine
+    /// also the networks of its own links and those `/etc/phai/admin-from` adds.
+    fn office(&self, ip: IpAddr) -> bool {
+        office_address(ip)
+    }
+}
+
+/// The addresses of an office's own networks, whatever the machine's links: loopback, IPv4's
+/// private networks (RFC 1918) and link-local (RFC 3927), IPv6's unique local (RFC 4193) and
+/// link-local (RFC 4291 2.5.6). An IPv4 address written in IPv6 (`::ffff:a.b.c.d`) is the IPv4 one.
+pub fn office_address(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(a) => a.is_loopback() || a.is_private() || a.is_link_local(),
+        IpAddr::V6(a) => match a.to_ipv4_mapped() {
+            Some(v4) => office_address(IpAddr::V4(v4)),
+            None => a.is_loopback() || a.segments()[0] & 0xfe00 == 0xfc00 || a.segments()[0] & 0xffc0 == 0xfe80,
+        },
+    }
+}
+
+/// The networks of `/etc/phai/admin-from` (docs/admin.md 1): one `ADDRESS/BITS` a line (a bare
+/// address is that address alone), `#` to the line's end a comment. What cannot be read is said
+/// (line, English) and left out; at most 256 networks are kept.
+pub fn parse_networks(text: &str) -> (Vec<(IpAddr, u8)>, Vec<String>) {
+    let (mut nets, mut bad) = (Vec::new(), Vec::new());
+    for (n, line) in text.lines().enumerate() {
+        let line = line.split('#').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        let (addr, bits) = line.split_once('/').map(|(a, b)| (a.trim(), Some(b.trim()))).unwrap_or((line, None));
+        let Ok(ip) = addr.parse::<IpAddr>() else {
+            bad.push(format!("line {}: {addr:?} is not an address", n + 1));
+            continue;
+        };
+        let most = if ip.is_ipv4() { 32 } else { 128 };
+        let bits = match bits.map(str::parse::<u8>) {
+            None => most,
+            Some(Ok(b)) if b <= most => b,
+            Some(_) => {
+                bad.push(format!("line {}: the prefix is 0 to {most}", n + 1));
+                continue;
+            }
+        };
+        if nets.len() >= 256 {
+            bad.push(format!("line {}: more than 256 networks", n + 1));
+            break;
+        }
+        nets.push((ip, bits));
+    }
+    (nets, bad)
+}
+
+/// Whether `ip` is in one of `nets` (an IPv4 address written in IPv6 counts as the IPv4 one).
+pub fn in_networks(ip: IpAddr, nets: &[(IpAddr, u8)]) -> bool {
+    let ip = match ip {
+        IpAddr::V6(a) => a.to_ipv4_mapped().map(IpAddr::V4).unwrap_or(ip),
+        v4 => v4,
+    };
+    nets.iter().any(|&(net, bits)| match (ip, net) {
+        (IpAddr::V4(a), IpAddr::V4(n)) => {
+            let mask = if bits == 0 { 0 } else { u32::MAX << (32 - u32::from(bits.min(32))) };
+            u32::from(a) & mask == u32::from(n) & mask
+        }
+        (IpAddr::V6(a), IpAddr::V6(n)) => {
+            let mask = if bits == 0 { 0 } else { u128::MAX << (128 - u32::from(bits.min(128))) };
+            u128::from(a) & mask == u128::from(n) & mask
+        }
+        _ => false,
+    })
+}
+
+/// Who asked: the connection's own address, or, when it came from this machine (Phai Web passing
+/// `/phai/` on, docs/web.md), the one its `X-Forwarded-For` names (Phai Web drops any the asker
+/// sent and writes its own). A forwarded address that cannot be read is no address
+/// (`0.0.0.0`, never in the office).
+pub fn asker(peer: IpAddr, req: &Request) -> IpAddr {
+    if !peer.is_loopback() {
+        return peer;
+    }
+    match req.header("x-forwarded-for") {
+        None => peer,
+        Some(v) => {
+            let last = v.rsplit(',').next().unwrap_or("").trim().trim_start_matches('[').trim_end_matches(']');
+            last.parse().unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED))
+        }
+    }
 }
 
 /// A 6-digit PIN from 16 random bytes.
@@ -131,9 +265,24 @@ pub const WRONG_TRIES: u32 = 10;
 pub const LOCK_SECONDS: u64 = 600;
 const COOKIE: &str = "phai_session";
 
+/// The most sessions kept at once: the oldest goes when another begins.
+pub const MAX_SESSIONS: usize = 256;
+/// A new password set with the PIN is at least this long.
+pub const RESET_MIN: usize = 8;
+
+/// What a session may do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Role {
+    /// An admin who signed in with their own password: every page.
+    Admin(String),
+    /// Someone with the PIN of the machine's screen: on the CD every page (there are no accounts
+    /// yet); on an installed machine only a new password for an admin, or the first admin.
+    Pin,
+}
+
 struct State {
     pin: String,
-    sessions: Vec<(String, u64)>,
+    sessions: Vec<(String, u64, Role)>,
     wrong: u32,
     locked_until: u64,
 }
@@ -164,6 +313,11 @@ pub fn escape(s: &str) -> String {
 
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// Two secrets compared whole, in the same time wherever they differ.
+fn same(a: &str, b: &str) -> bool {
+    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
 /// Bytes for people: `1.2 GB`, `350 MB`, `12 KB` (decimal, as disks are sold).
@@ -263,13 +417,21 @@ pub fn good_hostname(s: &str) -> bool {
 
 /// What a page needs to know about who asks.
 struct Who {
+    /// May do the machine's work (an admin; with the PIN on the CD).
     signed_in: bool,
+    /// Signed in with the PIN on an installed machine: only /phai/recover.
+    recovering: bool,
     on_cd: bool,
+    /// The admin's shown name, in the header.
+    name: String,
 }
 
 /// A whole page: the head, the menu, `body`; `refresh` seconds for pages that keep themselves current.
 fn page(title: &str, here: &str, who: &Who, body: &str, refresh: Option<u32>) -> String {
     let mut nav = vec![("/phai/", "สถานะ", "ok")];
+    if who.recovering {
+        nav.push(("/phai/recover", "ตั้งรหัสผ่านใหม่", "key"));
+    }
     if who.signed_in {
         nav.push(("/phai/people", "ผู้ใช้และกลุ่ม", "user"));
         nav.push(("/phai/shares", "แชร์ไฟล์", "folder"));
@@ -284,8 +446,9 @@ fn page(title: &str, here: &str, who: &Who, body: &str, refresh: Option<u32>) ->
         let cls = if href == here { " class=\"here\"" } else { "" };
         links += &format!("<a href=\"{href}\"{cls}>{}<span>{name}</span></a>", icon(ic, 22));
     }
-    let sign = if who.signed_in {
-        format!("<form method=\"post\" action=\"/phai/logout\" class=\"sign\"><button>{}ออกจากระบบ</button></form>", icon("close", 16))
+    let sign = if who.signed_in || who.recovering {
+        let name = if who.name.is_empty() { String::new() } else { format!("{} · ", escape(&who.name)) };
+        format!("<form method=\"post\" action=\"/phai/logout\" class=\"sign\"><button>{}{name}ออกจากระบบ</button></form>", icon("close", 16))
     } else {
         format!("<a href=\"/phai/login\" class=\"sign{}\">{}เข้าสู่ระบบ</a>", if here == "/phai/login" { " here" } else { "" }, icon("key", 16))
     };
@@ -365,14 +528,63 @@ fn status_body(s: &Status, host: &str) -> String {
     out
 }
 
-fn login_body(message: Option<&str>) -> String {
+/// The sign-in page: an admin's name and password; the PIN of the machine's screen on the CD
+/// (there are no accounts yet) or when asked for (`?pin`: a forgotten password).
+fn login_body(message: Option<&str>, with_pin: bool, on_cd: bool, login: &str) -> String {
     let msg = message.map(|m| format!("<p class=\"bad\">{}{m}</p>", icon("warning", 20))).unwrap_or_default();
-    format!(
-        "<h1>เข้าสู่ระบบ</h1>{msg}<form method=\"post\" action=\"/phai/login\"><label>PIN 6 หลักที่แสดงบนจอของเครื่อง<br>\
+    let key = icon("key", 20);
+    if with_pin || on_cd {
+        let why = if on_cd { "ติดตั้งเครื่องนี้ด้วย PIN 6 หลักที่แสดงบนจอของเครื่อง" } else { "ลืมรหัสผ่าน: ใช้ PIN 6 หลักที่แสดงบนจอของเครื่อง เพื่อตั้งรหัสผ่านใหม่ให้ผู้ดูแล" };
+        let back = if on_cd { String::new() } else { "<p><a href=\"/phai/login\">เข้าสู่ระบบด้วยชื่อและรหัสผ่าน</a></p>".to_string() };
+        return format!(
+            "<h1>เข้าสู่ระบบ</h1>{msg}<p>{why}</p><form method=\"post\" action=\"/phai/login\"><label>PIN<br>\
 <input name=\"pin\" inputmode=\"numeric\" pattern=\"[0-9]*\" maxlength=\"6\" autocomplete=\"off\" autofocus></label><button>{key}เข้าสู่ระบบ</button></form>\
-<p class=\"note\">PIN เปลี่ยนทุกครั้งที่เปิดเครื่อง</p>",
-        key = icon("key", 20)
+<p class=\"note\">PIN เปลี่ยนทุกครั้งที่เปิดเครื่อง เห็นได้ที่จอของเครื่องเท่านั้น</p>{back}"
+        );
+    }
+    format!(
+        "<h1>เข้าสู่ระบบ</h1>{msg}<form method=\"post\" action=\"/phai/login\">\
+<label>ชื่อเข้าระบบ<br><input name=\"login\" value=\"{}\" maxlength=\"32\" autocapitalize=\"none\" autocomplete=\"username\" autofocus></label>\
+<label>รหัสผ่าน<br><input type=\"password\" name=\"password\" autocomplete=\"current-password\"></label><button>{key}เข้าสู่ระบบ</button></form>\
+<p class=\"note\">สำหรับผู้ดูแลออฟฟิศ และผู้ใช้ที่ติดตั้งเครื่องนี้</p><p><a href=\"/phai/login?pin\">ลืมรหัสผ่าน</a></p>",
+        escape(login)
     )
+}
+
+/// /phai/recover: a new password for an admin, or, on a machine with none, the first admin.
+fn recover_body(admins: &[(String, String)], message: Option<(bool, &str)>, typed: &[(String, String)]) -> String {
+    let field = |k: &str| typed.iter().find(|(n, _)| n == k).map(|(_, v)| v.trim().to_string()).unwrap_or_default();
+    let mut out = String::from("<h1>ตั้งรหัสผ่านใหม่</h1>");
+    if let Some((good, m)) = message {
+        out += &format!("<p class=\"{}\">{}{}</p>", if good { "good" } else { "bad" }, icon(if good { "yes" } else { "warning" }, 20), escape(m));
+    }
+    let passwords = "<label>รหัสผ่านใหม่<br><input type=\"password\" name=\"password\" placeholder=\"อย่างน้อย 8 ตัว\" autocomplete=\"new-password\"></label>\
+<label>รหัสผ่านใหม่อีกครั้ง<br><input type=\"password\" name=\"again\" placeholder=\"ให้ตรงกับช่องบน\" autocomplete=\"new-password\"></label>";
+    if admins.is_empty() {
+        out += &format!(
+            "<p>เครื่องนี้ยังไม่มีผู้ดูแล สร้างผู้ดูแลออฟฟิศคนแรก แล้วเข้าสู่ระบบด้วยชื่อนี้</p><form method=\"post\" action=\"/phai/recover\"><input type=\"hidden\" name=\"op\" value=\"first\">\
+<label>ชื่อ<br><input name=\"display\" value=\"{}\" maxlength=\"64\"></label>\
+<label>ชื่อเข้าระบบ<br><input name=\"login\" value=\"{}\" maxlength=\"32\" placeholder=\"ภาษาอังกฤษตัวเล็ก\" autocapitalize=\"none\" autocomplete=\"username\"></label>{passwords}<button>{}สร้างผู้ดูแล</button></form>",
+            escape(&field("display")),
+            escape(&field("login")),
+            icon("user", 20)
+        );
+        return out;
+    }
+    let chosen = field("login");
+    out += "<form method=\"post\" action=\"/phai/recover\"><input type=\"hidden\" name=\"op\" value=\"reset\"><div class=\"panel\"><div class=\"label\">ผู้ดูแล</div>";
+    for (i, (login, display)) in admins.iter().enumerate() {
+        let checked = if *login == chosen || (chosen.is_empty() && i == 0) { " checked" } else { "" };
+        let shown = if display.is_empty() || display == login { escape(login) } else { format!("{} ({})", escape(display), escape(login)) };
+        out += &format!("<label class=\"pick\"><input type=\"radio\" name=\"login\" value=\"{}\"{checked}> {shown}</label>", escape(login));
+    }
+    out += &format!("</div>{passwords}<button>{}ตั้งรหัสผ่านใหม่</button></form><p class=\"note\">ทำได้เฉพาะคนที่เห็นจอของเครื่อง ตั้งแล้วเข้าสู่ระบบด้วยรหัสผ่านใหม่</p>", icon("key", 20));
+    out
+}
+
+/// The answer to an address outside the office (docs/admin.md 1).
+fn outside_body() -> String {
+    done_body("หน้าจัดการเครื่องเปิดได้จากเครือข่ายในออฟฟิศเท่านั้น")
 }
 
 fn backup_body(files: &[BackupFile], done: Option<&str>) -> String {
@@ -494,11 +706,60 @@ impl<W: Work> Admin<W> {
         &self.work
     }
 
-    fn signed_in(&self, req: &Request, now: u64) -> bool {
-        let Some(token) = req.cookie(COOKIE) else { return false };
+    /// The session's role, if the cookie names one still alive. An admin's session ends at once
+    /// when they are no longer an admin (taken out of the group, turned off, removed).
+    fn session(&self, req: &Request, now: u64) -> Option<Role> {
+        let token = req.cookie(COOKIE)?;
+        let role = {
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            st.sessions.retain(|(_, until, _)| *until > now);
+            st.sessions.iter().find(|(t, _, _)| same(t, &token)).map(|(_, _, r)| r.clone())?
+        };
+        if let Role::Admin(login) = &role {
+            if !self.work.admins().iter().any(|(l, _)| l == login) {
+                self.work.log(&format!("phaid: {login} is no longer an admin; their session on the pages ended"));
+                self.end(&token);
+                return None;
+            }
+        }
+        Some(role)
+    }
+
+    /// A new session for `role`: its token.
+    fn begin(&self, role: Role, now: u64) -> String {
+        let token = hex(&self.work.random());
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        st.sessions.retain(|(_, until)| *until > now);
-        st.sessions.iter().any(|(t, _)| *t == token)
+        st.sessions.retain(|(_, until, _)| *until > now);
+        if st.sessions.len() >= MAX_SESSIONS {
+            st.sessions.remove(0);
+        }
+        st.sessions.push((token.clone(), now + SESSION_SECONDS, role));
+        token
+    }
+
+    fn end(&self, token: &str) {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).sessions.retain(|(t, _, _)| !same(t, token));
+    }
+
+    /// Checks an admin's name and password (docs/admin.md 3): one try at a time for the whole
+    /// machine, each taking 1 s; the count of wrong ones for each name is phaid's.
+    fn try_password(&self, login: &str, password: &str, now: u64) -> Result<(String, String), String> {
+        let _one = self.trying.lock().unwrap_or_else(|e| e.into_inner());
+        self.work.pause(Duration::from_secs(1));
+        if login.is_empty() || login.len() > 32 || password.is_empty() || password.len() > 1024 {
+            return Err(Refused::Wrong.thai().into());
+        }
+        match self.work.sign_in(login, password) {
+            Ok(s) if s.admin => {
+                self.work.log(&format!("phaid: {login} signed in to the admin pages"));
+                Ok((self.begin(Role::Admin(s.login), now), s.display))
+            }
+            Ok(_) => {
+                self.work.log(&format!("phaid: {login} is not an admin; not let in to the admin pages"));
+                Err("บัญชีนี้ไม่ได้เป็นผู้ดูแลเครื่องนี้".into())
+            }
+            Err(r) => Err(r.thai().into()),
+        }
     }
 
     /// A POST from a page on another host (docs/admin.md 4).
@@ -525,7 +786,7 @@ impl<W: Work> Admin<W> {
         }
         self.work.pause(Duration::from_secs(1));
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let right = pin.len() == st.pin.len() && pin.bytes().zip(st.pin.bytes()).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0;
+        let right = same(pin, &st.pin);
         if !right {
             st.wrong += 1;
             if st.wrong >= WRONG_TRIES {
@@ -537,9 +798,9 @@ impl<W: Work> Admin<W> {
             return Err("PIN ไม่ถูกต้อง".into());
         }
         st.wrong = 0;
-        let token = hex(&self.work.random());
-        st.sessions.push((token.clone(), now + SESSION_SECONDS));
-        Ok(token)
+        drop(st);
+        self.work.log("phaid: the PIN was used on the admin pages");
+        Ok(self.begin(Role::Pin, now))
     }
 
     /// The machine's own name for the addresses people type (the Host header's name, without a
@@ -548,23 +809,50 @@ impl<W: Work> Admin<W> {
         self.work.status().map(|s| s.machine.hostname).ok().filter(|h| good_hostname(h)).unwrap_or_else(|| host.split(':').next().unwrap_or("").trim_end_matches(".local").to_string())
     }
 
-    /// The answer to one request at `now` (seconds since 1970).
+    /// The answer to one request at `now` (seconds since 1970), asked on this machine (tests).
     pub fn handle(&self, req: &Request, now: u64) -> Response {
+        self.handle_from(req, now, IpAddr::V4(Ipv4Addr::LOCALHOST))
+    }
+
+    /// The answer to one request from `from` ([`asker`]) at `now`. Only the look's files are
+    /// answered to an address outside the office (docs/admin.md 1).
+    pub fn handle_from(&self, req: &Request, now: u64, from: IpAddr) -> Response {
         let method = req.method.as_str();
+        let path = req.path.as_str();
+        let look = matches!(path, "/phai/style.css" | "/phai/glass.js" | "/phai/grove.svg" | "/phai/favicon.svg" | "/phai/logo.svg" | "/phai/icon-32.png" | "/phai/icon-180.png" | "/phai/icon-192.png");
+        if !look && !self.work.office(from) {
+            let who = Who { signed_in: false, recovering: false, on_cd: false, name: String::new() };
+            return Response::html(403, page("ไม่อนุญาต", "", &who, &outside_body(), None));
+        }
         let host = req.header("host").unwrap_or("phai.local").chars().filter(|c| c.is_ascii_graphic()).take(100).collect::<String>();
-        let signed_in = self.signed_in(req, now);
         let on_cd = matches!(self.work.status(), Ok(Status { installed_on: None, .. }));
-        let who = Who { signed_in, on_cd };
+        let role = self.session(req, now);
+        // with the PIN: everything on the CD; on an installed machine only /phai/recover
+        let signed_in = matches!(role, Some(Role::Admin(_))) || (role == Some(Role::Pin) && on_cd);
+        let recovering = role == Some(Role::Pin) && !on_cd;
+        let name = match &role {
+            Some(Role::Admin(login)) => self.work.admins().into_iter().find(|(l, _)| l == login).map(|(l, d)| if d.is_empty() { l } else { d }).unwrap_or_default(),
+            _ => String::new(),
+        };
+        let by = match &role {
+            Some(Role::Admin(login)) => format!("{login}(page)"),
+            _ => "pin(page)".to_string(),
+        };
+        let who = Who { signed_in, recovering, on_cd, name };
         let get = method == "GET" || method == "HEAD";
         let html = |title: &str, here: &str, body: String, refresh: Option<u32>| Response::html(200, page(title, here, &who, &body, refresh));
         if method == "POST" && Self::foreign(req) {
             return Response::html(403, page("ไม่อนุญาต", "", &who, &done_body("ไม่รับคำสั่งจากหน้าเว็บอื่น"), None));
         }
-        let path = req.path.as_str();
-        // pages that need a session send the asker to sign in first
-        let needs_session = matches!(path, "/phai/people" | "/phai/shares" | "/phai/backup" | "/phai/install" | "/phai/install/progress" | "/phai/power" | "/phai/logout");
+        // pages that need a session send the asker to sign in first; the PIN's session on an
+        // installed machine goes to its one page
+        let needs_session = matches!(path, "/phai/people" | "/phai/shares" | "/phai/backup" | "/phai/install" | "/phai/install/progress" | "/phai/power");
         if needs_session && !signed_in {
-            return if get { Response::see_other("/phai/login") } else { Response::html(403, page("ไม่อนุญาต", "", &who, &done_body("ต้องเข้าสู่ระบบก่อน"), None)) };
+            let to = if recovering { "/phai/recover" } else { "/phai/login" };
+            return if get { Response::see_other(to) } else { Response::html(403, page("ไม่อนุญาต", "", &who, &done_body("ต้องเข้าสู่ระบบก่อน"), None)) };
+        }
+        if (path == "/phai/recover" && !recovering) || (path == "/phai/logout" && role.is_none()) {
+            return if get { Response::see_other("/phai/login?pin") } else { Response::html(403, page("ไม่อนุญาต", "", &who, &done_body("ต้องเข้าสู่ระบบก่อน"), None)) };
         }
         match (path, get, method) {
             ("/", true, _) | ("/phai", true, _) => Response::see_other("/phai/"),
@@ -591,22 +879,89 @@ impl<W: Work> Admin<W> {
             ("/phai/login", true, _) => {
                 if signed_in {
                     Response::see_other("/phai/")
+                } else if recovering {
+                    Response::see_other("/phai/recover")
                 } else {
-                    html("เข้าสู่ระบบ", "/phai/login", login_body(None), None)
+                    let with_pin = req.query.split('&').any(|p| p == "pin" || p.starts_with("pin="));
+                    html("เข้าสู่ระบบ", "/phai/login", login_body(None, with_pin, on_cd, ""), None)
                 }
             }
             ("/phai/login", false, "POST") => {
-                let pin = req.form().into_iter().find(|(k, _)| k == "pin").map(|(_, v)| v).unwrap_or_default();
-                match self.try_pin(pin.trim(), now) {
-                    Ok(token) => Response::see_other("/phai/").with("Set-Cookie", &format!("{COOKIE}={token}; Path=/phai/; Max-Age={SESSION_SECONDS}; HttpOnly; SameSite=Strict")),
-                    Err(why) => Response::html(403, page("เข้าสู่ระบบ", "/phai/login", &who, &login_body(Some(&why)), None)),
+                let form = req.form();
+                let raw = |k: &str| form.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+                let cookie = |token: &str| format!("{COOKIE}={token}; Path=/phai/; Max-Age={SESSION_SECONDS}; HttpOnly; SameSite=Strict");
+                // the PIN's form, or the CD's (there are no accounts on it)
+                if let Some(pin) = raw("pin").or_else(|| on_cd.then(String::new)) {
+                    return match self.try_pin(pin.trim(), now) {
+                        Ok(token) => Response::see_other(if on_cd { "/phai/" } else { "/phai/recover" }).with("Set-Cookie", &cookie(&token)),
+                        Err(why) => Response::html(403, page("เข้าสู่ระบบ", "/phai/login", &who, &login_body(Some(&why), true, on_cd, ""), None)),
+                    };
+                }
+                let login = raw("login").unwrap_or_default().trim().to_string();
+                match self.try_password(&login, &raw("password").unwrap_or_default(), now) {
+                    Ok((token, _)) => Response::see_other("/phai/").with("Set-Cookie", &cookie(&token)),
+                    Err(why) => Response::html(403, page("เข้าสู่ระบบ", "/phai/login", &who, &login_body(Some(&why), false, on_cd, &login), None)),
                 }
             }
             ("/phai/logout", false, "POST") => {
                 if let Some(t) = req.cookie(COOKIE) {
-                    self.state.lock().unwrap_or_else(|e| e.into_inner()).sessions.retain(|(s, _)| *s != t);
+                    self.end(&t);
                 }
                 Response::see_other("/phai/").with("Set-Cookie", &format!("{COOKIE}=; Path=/phai/; Max-Age=0; HttpOnly; SameSite=Strict"))
+            }
+            ("/phai/recover", true, _) => html("ตั้งรหัสผ่านใหม่", "/phai/recover", recover_body(&self.work.admins(), None, &[]), None),
+            ("/phai/recover", false, "POST") => {
+                let form = req.form();
+                let field = |k: &str| form.iter().find(|(n, _)| n == k).map(|(_, v)| v.trim().to_string()).unwrap_or_default();
+                let raw = |k: &str| form.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone()).unwrap_or_default();
+                let (password, again) = (raw("password"), raw("again"));
+                let admins = self.work.admins();
+                let login = field("login");
+                let problem = if password.chars().count() < RESET_MIN {
+                    Some(format!("รหัสผ่านอย่างน้อย {RESET_MIN} ตัว"))
+                } else if password != again {
+                    Some("รหัสผ่านสองช่องไม่ตรงกัน".to_string())
+                } else {
+                    None
+                };
+                let done = match (problem, field("op").as_str()) {
+                    (Some(p), _) => Err(p),
+                    (None, "reset") if admins.iter().any(|(l, _)| *l == login) => self.work.reset_password(&login, &password).map_err(|e| {
+                        self.work.log(&format!("phaid: a new password for {login} from the page: {e}"));
+                        e.split_once(" | ").map(|(_, th)| th.to_string()).unwrap_or_else(|| "ตั้งรหัสผ่านไม่สำเร็จ ดูรายละเอียดได้ใน /var/log/phaid.log".into())
+                    }),
+                    (None, "reset") => Err("เลือกผู้ดูแลก่อน".to_string()),
+                    // the first admin only while there is none: an office person in admins
+                    (None, "first") if admins.is_empty() => {
+                        let person = Value::object([("op", Value::from("add-person")), ("display", Value::from(field("display").as_str())), ("login", Value::from(login.as_str())), ("password", Value::from(password.as_str()))]);
+                        let member = Value::object([("op", Value::from("add-member")), ("group", Value::from("admins")), ("member", Value::from(login.as_str()))]);
+                        let made = self.work.directory_change(&person.to_json(), &by).and_then(|_| {
+                            // not an admin after all: the person made a moment ago goes again, so the form can be sent once more
+                            self.work.directory_change(&member.to_json(), &by).inspect_err(|_| {
+                                let undo = Value::object([("op", Value::from("remove-person")), ("login", Value::from(login.as_str()))]);
+                                let _ = self.work.directory_change(&undo.to_json(), &by);
+                            })
+                        });
+                        made.map(|_| ()).map_err(|e| {
+                            self.work.log(&format!("phaid: the first admin from the page: {e}"));
+                            e.split_once(" | ").map(|(_, th)| th.to_string()).unwrap_or_else(|| "สร้างผู้ดูแลไม่สำเร็จ ดูรายละเอียดได้ใน /var/log/phaid.log".into())
+                        })
+                    }
+                    _ => Err("มีผู้ดูแลแล้ว เลือกผู้ดูแลแล้วตั้งรหัสผ่านใหม่".to_string()),
+                };
+                match done {
+                    Ok(()) => {
+                        // the PIN did its work: its session ends, the admin signs in with the new password
+                        self.work.log(&format!("phaid: a new password for {login}, set with the PIN at the machine"));
+                        if let Some(t) = req.cookie(COOKIE) {
+                            self.end(&t);
+                        }
+                        let who = Who { signed_in: false, recovering: false, on_cd, name: String::new() };
+                        let body = login_body(None, false, on_cd, &login).replacen("<form", &format!("<p class=\"good\">{}ตั้งรหัสผ่านแล้ว เข้าสู่ระบบด้วยชื่อ {} และรหัสผ่านใหม่</p><form", icon("yes", 20), escape(&login)), 1);
+                        Response::html(200, page("เข้าสู่ระบบ", "/phai/login", &who, &body, None)).with("Set-Cookie", &format!("{COOKIE}=; Path=/phai/; Max-Age=0; HttpOnly; SameSite=Strict"))
+                    }
+                    Err(why) => html("ตั้งรหัสผ่านใหม่", "/phai/recover", recover_body(&self.work.admins(), Some((false, &why)), &form), None),
+                }
             }
             ("/phai/backup", true, _) => html("สำรองข้อมูล", "/phai/backup", backup_body(&self.work.backups(), None), None),
             ("/phai/backup", false, "POST") => {
@@ -678,7 +1033,7 @@ impl<W: Work> Admin<W> {
                 if people::DELETES.contains(&op) && !sure {
                     return html("ผู้ใช้และกลุ่ม", "/phai/people", people::confirm_body(&dir, &form), None);
                 }
-                let result = people::change_json(&form).and_then(|c| self.work.directory_change(&c, "page"));
+                let result = people::change_json(&form).and_then(|c| self.work.directory_change(&c, &by));
                 let message = match &result {
                     Ok(_) => (true, "บันทึกแล้ว".to_string()),
                     // the Thai half of `refused (English) | Thai`, or a plain reason

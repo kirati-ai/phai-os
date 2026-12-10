@@ -4,7 +4,7 @@
 
 use phai_admin::{Admin, BackupDone, BackupFile, Disk, Power, Progress, Status, Work};
 use std::io::{self, BufReader, Read};
-use std::net::{TcpListener, TcpStream};
+use std::net::{IpAddr, Ipv4Addr, TcpListener, TcpStream};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -15,6 +15,8 @@ const RUN: &str = "/run/phai";
 const PIN_FILE: &str = "/run/phai/pin";
 const ANSWERS: &str = "/run/phai/answers.txt";
 const INSTALL_LOG: &str = "/run/phai/install.log";
+/// More networks the admin pages answer (docs/admin.md 1): `ADDRESS/BITS` a line.
+const ADMIN_FROM: &str = "/etc/phai/admin-from";
 /// docs/admin.md 4.
 const MAX_CONNECTIONS: usize = 32;
 const REQUEST_SECONDS: u64 = 10;
@@ -223,6 +225,32 @@ impl Work for Machine {
     fn log(&self, line: &str) {
         eprintln!("{line}");
     }
+
+    fn sign_in(&self, login: &str, password: &str) -> Result<phai_admin::Signed, phai_admin::Refused> {
+        crate::dir::page_sign_in(&crate::dir::place(), login, password, now())
+    }
+
+    fn admins(&self) -> Vec<(String, String)> {
+        crate::dir::page_admins(&crate::dir::place(), now())
+    }
+
+    fn reset_password(&self, login: &str, password: &str) -> Result<(), String> {
+        crate::dir::page_reset(&crate::dir::place(), login, password, now())
+    }
+
+    /// The office's own networks, the networks of this machine's links (an office on public
+    /// addresses, IPv6's global ones), and those of `/etc/phai/admin-from`.
+    fn office(&self, ip: IpAddr) -> bool {
+        let ip = match ip {
+            IpAddr::V6(a) => a.to_ipv4_mapped().map(IpAddr::V4).unwrap_or(ip),
+            v4 => v4,
+        };
+        if phai_admin::office_address(ip) || phai_discover::net::here().link_of(ip, 0).is_some() {
+            return true;
+        }
+        let (nets, _) = phai_admin::parse_networks(&std::fs::read_to_string(ADMIN_FROM).unwrap_or_default());
+        phai_admin::in_networks(ip, &nets)
+    }
 }
 
 /// A reader that fails once its connection has had `REQUEST_SECONDS` in all, so a request sent a
@@ -247,7 +275,7 @@ fn now() -> u64 {
 
 /// What to send back for what was read (the HEAD flag with it); the CA's certificate (ร7) is
 /// answered here, everything else by the admin pages.
-fn response_for(read: Result<Option<phai_http::Request>, phai_http::Error>, admin: &Admin<Machine>) -> Option<(phai_http::Response, bool)> {
+fn response_for(read: Result<Option<phai_http::Request>, phai_http::Error>, admin: &Admin<Machine>, peer: IpAddr) -> Option<(phai_http::Response, bool)> {
     match read {
         Ok(Some(req)) if req.target == crate::https::CA_PATH => {
             let der = crate::https::ca().map(|(d, _)| d).unwrap_or_default();
@@ -257,10 +285,15 @@ fn response_for(read: Result<Option<phai_http::Request>, phai_http::Error>, admi
             res.body = der;
             Some((res, req.method == "HEAD"))
         }
-        Ok(Some(req)) => Some((admin.handle(&req, now()), req.method == "HEAD")),
+        Ok(Some(req)) => Some((admin.handle_from(&req, now(), phai_admin::asker(peer, &req)), req.method == "HEAD")),
         Ok(None) => None,
         Err(e) => phai_http::error_response(&e).map(|r| (r, false)),
     }
+}
+
+/// The connection's other end; one the kernel cannot say is no address (never in the office).
+fn peer_of(s: &TcpStream) -> IpAddr {
+    s.peer_addr().map(|a| a.ip()).unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED))
 }
 
 fn answer(s: TcpStream, admin: &Admin<Machine>) {
@@ -268,8 +301,9 @@ fn answer(s: TcpStream, admin: &Admin<Machine>) {
     let _ = s.set_write_timeout(Some(Duration::from_secs(REQUEST_SECONDS)));
     let Ok(read_half) = s.try_clone() else { return };
     let mut r = BufReader::new(Deadline { inner: read_half, until: Instant::now() + Duration::from_secs(REQUEST_SECONDS) });
+    let peer = peer_of(&s);
     let mut w = s;
-    if let Some((res, head)) = response_for(phai_http::read_request(&mut r, &phai_http::Limits::default()), admin) {
+    if let Some((res, head)) = response_for(phai_http::read_request(&mut r, &phai_http::Limits::default()), admin, peer) {
         let _ = res.write_to(&mut w, now(), head);
     }
     let _ = w.shutdown(std::net::Shutdown::Both);
@@ -280,13 +314,14 @@ fn answer_tls(s: TcpStream, admin: &Admin<Machine>, cfg: &phai_tls::server::Serv
     let _ = s.set_read_timeout(Some(Duration::from_secs(REQUEST_SECONDS)));
     let _ = s.set_write_timeout(Some(Duration::from_secs(REQUEST_SECONDS)));
     let Ok(raw) = s.try_clone() else { return };
+    let peer = peer_of(&s);
     let Ok(t) = phai_tls::Tls::accept(s, cfg) else {
         let _ = raw.shutdown(std::net::Shutdown::Both);
         return;
     };
     let mut r = BufReader::new(Deadline { inner: t, until: Instant::now() + Duration::from_secs(REQUEST_SECONDS) });
     let read = phai_http::read_request(&mut r, &phai_http::Limits::default());
-    if let Some((res, head)) = response_for(read, admin) {
+    if let Some((res, head)) = response_for(read, admin, peer) {
         let _ = res.write_to(&mut r.get_mut().inner, now(), head);
     }
     let t = r.into_inner().inner;
@@ -422,6 +457,11 @@ pub fn start(http: Option<&str>, mdns: bool) {
     let Some(addr) = http else { return };
     let port = addr.rsplit(':').next().and_then(|p| p.parse().ok()).unwrap_or(80);
     let admin = Arc::new(Admin::new(Machine::new(), boot_pin()));
+    if let Ok(t) = std::fs::read_to_string(ADMIN_FROM) {
+        for bad in phai_admin::parse_networks(&t).1 {
+            eprintln!("phaid: {ADMIN_FROM}: {bad}");
+        }
+    }
     let host = addr.rsplit_once(':').map(|(h, _)| h).unwrap_or("0.0.0.0");
     // HTTPS beside HTTP on the usual ports (ร7); /etc/phai/no-https turns it off
     let mut https = Vec::new();
