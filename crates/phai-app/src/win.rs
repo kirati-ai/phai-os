@@ -137,6 +137,33 @@ struct TRACKMOUSEEVENT {
 extern "system" {
     fn StretchDIBits(dc: isize, x: i32, y: i32, w: i32, h: i32, sx: i32, sy: i32, sw: i32, sh: i32, bits: *const c_void, info: *const BITMAPINFO, usage: u32, rop: u32) -> i32;
 }
+#[link(name = "shell32")]
+extern "system" {
+    fn DragAcceptFiles(h: HWND, accept: BOOL);
+    fn DragQueryFileW(drop: isize, i: u32, file: *mut u16, n: u32) -> u32;
+    fn DragQueryPoint(drop: isize, p: *mut [i32; 2]) -> BOOL;
+    fn DragFinish(drop: isize);
+}
+
+#[link(name = "advapi32")]
+extern "system" {
+    fn RegGetValueW(key: isize, sub: *const u16, value: *const u16, flags: u32, kind: *mut u32, data: *mut c_void, size: *mut u32) -> i32;
+}
+
+/// Whether Windows is set to dark for apps (Settings > Personalisation > Colours: AppsUseLightTheme
+/// 0), lifted from Studio's phai-ui `theme::windows_dark` without the windows crate. Not set (older
+/// Windows): light.
+pub fn windows_dark() -> bool {
+    const HKEY_CURRENT_USER: isize = 0x8000_0001u32 as i32 as isize;
+    const RRF_RT_REG_DWORD: u32 = 0x10;
+    let key = wide(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+    let name = wide("AppsUseLightTheme");
+    let mut v: u32 = 1;
+    let mut size = 4u32;
+    let ok = unsafe { RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), RRF_RT_REG_DWORD, std::ptr::null_mut(), &mut v as *mut u32 as *mut c_void, &mut size) };
+    ok == 0 && v == 0
+}
+
 #[link(name = "kernel32")]
 extern "system" {
     fn GetModuleHandleW(name: *const u16) -> isize;
@@ -778,6 +805,14 @@ const WM_MBUTTONUP: u32 = 0x0208;
 const WM_MOUSEWHEEL: u32 = 0x020A;
 const WM_MOUSEHWHEEL: u32 = 0x020E;
 const WM_APPCOMMAND: u32 = 0x0319;
+const WM_DROPFILES: u32 = 0x0233;
+const WM_NCMOUSEMOVE: u32 = 0x00A0;
+const WM_NCLBUTTONDOWN: u32 = 0x00A1;
+const WM_NCLBUTTONUP: u32 = 0x00A2;
+const WM_NCLBUTTONDBLCLK: u32 = 0x00A3;
+const WM_NCMOUSELEAVE: u32 = 0x02A2;
+/// WM_NCHITTEST's answer over the maximise button: Windows 11 shows Snap layouts there.
+const HTMAXBUTTON: isize = 9;
 const WM_QUIT: u32 = 0x0012;
 const WM_NCCALCSIZE: u32 = 0x0083;
 const WM_NCHITTEST: u32 = 0x0084;
@@ -823,6 +858,8 @@ pub enum Ev {
     WheelAcross(i32, i32, f32),
     /// A command of the system's ([`crate::AppCommand`]: the mouse's side buttons...).
     Command(crate::AppCommand),
+    /// Files dropped at (x, y): their names wait in DROPPED (an event is copied, a list is not).
+    Dropped(i32, i32),
     Key(Key),
     /// Alt alone or with a key ([`crate::alt_key`]).
     Alt(Alt),
@@ -874,6 +911,11 @@ pub fn frame_hit(x: i32, y: i32, w: i32, h: i32, maximized: bool, drag: &[Rect])
             _ => {}
         }
     }
+    let [_, max, _] = window_buttons(w);
+    if max.contains(x, y) {
+        // Windows 11's Snap layouts open over it; its presses come back as WM_NCLBUTTON*
+        return HTMAXBUTTON;
+    }
     if window_buttons(w).iter().any(|r| r.contains(x, y)) {
         return 1; // HTCLIENT: phai-app's own buttons
     }
@@ -886,6 +928,8 @@ pub fn frame_hit(x: i32, y: i32, w: i32, h: i32, maximized: bool, drag: &[Rect])
 thread_local! {
     static FRAMELESS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static DRAG: RefCell<Vec<Rect>> = const { RefCell::new(Vec::new()) };
+    /// The files of the last drop, for Ev::Dropped.
+    static DROPPED: RefCell<Vec<std::path::PathBuf>> = const { RefCell::new(Vec::new()) };
     static EVENTS: RefCell<Vec<Ev>> = const { RefCell::new(Vec::new()) };
     static HIGH: RefCell<Option<u16>> = const { RefCell::new(None) };
     /// The pointer's shape over the window's inside now (an IDC_*; 0: none).
@@ -1052,6 +1096,53 @@ unsafe extern "system" fn proc_(h: HWND, m: u32, w: usize, l: isize) -> isize {
             return DRAG.with(|d| frame_hit(p[0], p[1], rc.right, rc.bottom, maxed, &d.borrow()));
         }
         WM_MOUSELEAVE => note(Ev::Move(-1, -1)),
+        // over the maximise button (HTMAXBUTTON, for Snap layouts) the pointer is Windows'
+        // non-client one: told as on the inside, so the button lights and a click works as before;
+        // Windows draws nothing of its own there
+        WM_NCMOUSEMOVE if frameless => {
+            if w as isize == HTMAXBUTTON {
+                // TME_LEAVE | TME_NONCLIENT: told when it leaves the button
+                let mut t = TRACKMOUSEEVENT { size: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, flags: 0x2 | 0x10, hwnd: h, hover_time: 0 };
+                unsafe { TrackMouseEvent(&mut t) };
+                let mut p = [lo(l), hi(l)];
+                unsafe { ScreenToClient(h, &mut p) };
+                note(Ev::Move(p[0], p[1]));
+                return 0;
+            }
+            return unsafe { DefWindowProcW(h, m, w, l) };
+        }
+        WM_NCMOUSELEAVE if frameless => note(Ev::Move(-1, -1)),
+        WM_NCLBUTTONDOWN | WM_NCLBUTTONUP | WM_NCLBUTTONDBLCLK if frameless && w as isize == HTMAXBUTTON => {
+            let mut p = [lo(l), hi(l)];
+            unsafe { ScreenToClient(h, &mut p) };
+            note(Ev::Move(p[0], p[1]));
+            // a double click is a press (its up comes after); the button acts as it is let go
+            note(Ev::Button(phai_input::BTN_LEFT as u32, m != WM_NCLBUTTONUP));
+            return 0;
+        }
+        // files dragged from File Explorer and let go (only when the program takes files)
+        WM_DROPFILES => {
+            let drop = w as isize;
+            let n = unsafe { DragQueryFileW(drop, 0xFFFF_FFFF, std::ptr::null_mut(), 0) };
+            let mut files = Vec::new();
+            for i in 0..n.min(1000) {
+                let len = unsafe { DragQueryFileW(drop, i, std::ptr::null_mut(), 0) };
+                let mut buf = vec![0u16; len as usize + 1];
+                let got = unsafe { DragQueryFileW(drop, i, buf.as_mut_ptr(), buf.len() as u32) };
+                buf.truncate(got as usize);
+                use std::os::windows::ffi::OsStringExt;
+                files.push(std::path::PathBuf::from(std::ffi::OsString::from_wide(&buf)));
+            }
+            let mut p = [0i32; 2];
+            unsafe {
+                DragQueryPoint(drop, &mut p);
+                DragFinish(drop);
+            }
+            if !files.is_empty() {
+                DROPPED.with(|d| *d.borrow_mut() = files);
+                note(Ev::Dropped(p[0], p[1]));
+            }
+        }
         // to a screen of another scale: the size Windows suggests, then drawn at the new scale
         WM_DPICHANGED => {
             let r = l as *const RECT;
@@ -1409,6 +1500,11 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
     }
     // SW_SHOWMAXIMIZED when the form says so (the size set above is the one it is restored to), else SW_SHOWNORMAL
     unsafe { ShowWindow(hwnd, show_command(prog.maximized())) };
+    if prog.takes_files() {
+        unsafe { DragAcceptFiles(hwnd, 1) };
+    }
+    // Windows' light or dark, to tell the program when it changes
+    let mut dark = windows_dark();
     WOKEN.store(hwnd, std::sync::atomic::Ordering::Relaxed);
     prog.opened(hwnd);
     let mut canvas = Canvas::new(pw as usize, ph as usize);
@@ -1470,11 +1566,21 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
                     dirty |= with_painter(&mut canvas, &mut look, sc, |s| crate::wheel_with(prog, s, area, (x as f32 / sc) as i32, (y as f32 / sc) as i32, across / sc, 0.0, ctrl));
                 }
                 Ev::Command(c) => dirty |= prog.app_command(c),
+                Ev::Dropped(x, y) => {
+                    let files = DROPPED.with(|d| std::mem::take(&mut *d.borrow_mut()));
+                    dirty |= prog.files_dropped((x as f32 / sc) as i32, (y as f32 / sc) as i32, files);
+                }
                 Ev::Settings => {
                     if phai_surface::desktop::followed() {
                         let before = phai_surface::desktop::points();
                         let now = phai_surface::desktop::follow();
                         dirty |= text_size_changed(true, before, now);
+                    }
+                    // the settings come in bursts, mostly not this: the program hears only a change
+                    let now = windows_dark();
+                    if now != dark {
+                        dark = now;
+                        dirty |= prog.system_dark(now);
                     }
                 }
                 // uncovered: Windows has lost what was there, so all of it is put back
@@ -1802,6 +1908,8 @@ mod tests {
         let [min, max, close] = window_buttons(1100);
         assert_eq!((min.x, max.x, close.x, close.right()), (962, 1008, 1054, 1100));
         assert_eq!(frame_hit(close.x + 20, 15, 1100, 720, false, &drag), 1, "its buttons are phai-app's");
+        assert_eq!(frame_hit(max.x + 20, 15, 1100, 720, false, &drag), HTMAXBUTTON, "the maximise button opens Snap layouts");
+        assert_eq!(frame_hit(min.x + 20, 15, 1100, 720, true, &drag), 1, "the minimise button stays phai-app's");
         assert_eq!(frame_hit(2, 2, 1100, 720, true, &drag), 1, "maximized: no edges to resize");
         assert_eq!((show_command(true), show_command(false)), (3, 1), "a form that opens maximized is shown so");
         // batch 1 of Windows' functions: Ctrl+Tab is a key; the side buttons' commands are known

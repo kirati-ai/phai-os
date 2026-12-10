@@ -392,6 +392,36 @@ pub trait Program {
     fn app_command(&mut self, _c: AppCommand) -> bool {
         false
     }
+    /// Whether files may be dropped on the window (dragged from File Explorer): when true, Windows
+    /// shows the drop as allowed and [`Program::files_dropped`] gets them. False by default: a
+    /// program that does nothing with them is not offered them.
+    fn takes_files(&self) -> bool {
+        false
+    }
+    /// Files dropped at (x, y) in the window (the form's units), in the order given; true when
+    /// something changed to draw.
+    fn files_dropped(&mut self, _x: i32, _y: i32, _files: Vec<std::path::PathBuf>) -> bool {
+        false
+    }
+    /// The system's light or dark for programs changed (Windows' Settings > Personalisation >
+    /// Colours); [`system_dark`] says it at any time. True when something changed to draw.
+    fn system_dark(&mut self, _dark: bool) -> bool {
+        false
+    }
+}
+
+/// Whether the system is set to dark for programs: Windows' AppsUseLightTheme (0 is dark), as
+/// Studio's phai-ui `theme::windows_dark` reads it; false elsewhere for now (Phai Desktop's own
+/// setting is to come).
+pub fn system_dark() -> bool {
+    #[cfg(windows)]
+    {
+        win::windows_dark()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
 }
 
 /// A command the system gives a program, whatever pressed it: the mouse's side buttons (back and
@@ -406,6 +436,13 @@ pub enum AppCommand {
     Search,
     Favorites,
     Home,
+    /// A keyboard's media keys: for what plays in the program (a page's video or song).
+    PlayPause,
+    Play,
+    Pause,
+    MediaStop,
+    NextTrack,
+    PreviousTrack,
 }
 
 impl AppCommand {
@@ -420,6 +457,12 @@ impl AppCommand {
             5 => Search,
             6 => Favorites,
             7 => Home,
+            11 => NextTrack,
+            12 => PreviousTrack,
+            13 => MediaStop,
+            14 => PlayPause,
+            46 => Play,
+            47 => Pause,
             _ => return None,
         })
     }
