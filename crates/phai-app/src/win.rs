@@ -118,6 +118,31 @@ extern "system" {
     fn GetMonitorInfoW(m: isize, info: *mut MONITORINFO) -> BOOL;
 }
 
+#[link(name = "imm32")]
+extern "system" {
+    fn ImmGetContext(h: HWND) -> isize;
+    fn ImmReleaseContext(h: HWND, c: isize) -> BOOL;
+    fn ImmSetCompositionWindow(c: isize, f: *const CompositionForm) -> BOOL;
+    fn ImmSetCandidateWindow(c: isize, f: *const CandidateForm) -> BOOL;
+}
+
+/// IMM's COMPOSITIONFORM: where the words being composed are shown.
+#[repr(C)]
+struct CompositionForm {
+    style: u32,
+    at: [i32; 2],
+    area: [i32; 4],
+}
+
+/// IMM's CANDIDATEFORM: where the list of choices opens.
+#[repr(C)]
+struct CandidateForm {
+    index: u32,
+    style: u32,
+    at: [i32; 2],
+    area: [i32; 4],
+}
+
 #[repr(C)]
 #[derive(Default)]
 struct MONITORINFO {
@@ -809,6 +834,11 @@ const WM_RBUTTONUP: u32 = 0x0205;
 const WM_MBUTTONDOWN: u32 = 0x0207;
 const WM_MBUTTONUP: u32 = 0x0208;
 const WM_MOUSEWHEEL: u32 = 0x020A;
+const WM_SETFOCUS: u32 = 0x0007;
+const WM_QUERYENDSESSION: u32 = 0x0011;
+const WM_ENDSESSION: u32 = 0x0016;
+const WM_DISPLAYCHANGE: u32 = 0x007E;
+const WM_IME_STARTCOMPOSITION: u32 = 0x010D;
 const WM_POINTERUPDATE: u32 = 0x0245;
 const WM_POINTERDOWN: u32 = 0x0246;
 const WM_POINTERUP: u32 = 0x0247;
@@ -962,6 +992,9 @@ thread_local! {
     /// changed), for the window procedure to take while Windows holds the window; None outside `run`.
     static STEP: std::cell::Cell<Option<*mut dyn FnMut() -> Option<io::Result<()>>>> = const { std::cell::Cell::new(None) };
     /// The step is running: a message it causes itself (SetWindowPos sends WM_SIZE) never runs it again inside.
+    /// The text box with the keyboard, in the window's pixels (x, y, width, height): an IME's
+    /// words and choices open at it (Chinese, Japanese, Korean; Thai is typed without one).
+    static IME_AT: std::cell::Cell<Option<[i32; 4]>> = const { std::cell::Cell::new(None) };
     static IN_STEP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// What a step taken while Windows held the window ended the program with, for `run` to give.
     static ENDED: RefCell<Option<io::Result<()>>> = const { RefCell::new(None) };
@@ -973,6 +1006,40 @@ const STEP_TIMER: usize = 0x5048; // "PH"
 /// Takes one turn of `run`'s loop from the window procedure, while Windows holds the window: the
 /// window drawn at its new size as an edge is dragged, the springs and the program's ticks going on as
 /// it is moved. Never inside a turn already running, never once the program has ended.
+/// A turn of `run`'s loop now, whatever Windows is doing (the session ending: the program saves
+/// before the process is ended), unless one is already turning.
+fn step_now() {
+    if IN_STEP.with(|s| s.get()) {
+        return;
+    }
+    let Some(step) = STEP.with(|s| s.get()) else { return };
+    IN_STEP.with(|s| s.set(true));
+    // SAFETY: as in `step_held`
+    let ended = unsafe { (*step)() };
+    IN_STEP.with(|s| s.set(false));
+    if let Some(e) = ended {
+        STEP.with(|s| s.set(None));
+        ENDED.with(|d| *d.borrow_mut() = Some(e));
+    }
+}
+
+/// An IME starts composing: its words over the text box with the keyboard, its choices under it.
+fn place_ime(h: HWND) {
+    let Some([x, y, _, hgt]) = IME_AT.with(|a| a.get()) else { return };
+    unsafe {
+        let c = ImmGetContext(h);
+        if c == 0 {
+            return;
+        }
+        let comp = CompositionForm { style: 0x0002, at: [x + 4, y + 2], area: [0; 4] }; // CFS_POINT
+        ImmSetCompositionWindow(c, &comp);
+        // CFS_EXCLUDE: the choices never cover the box
+        let cand = CandidateForm { index: 0, style: 0x0080, at: [x, y + hgt], area: [x, y, x + 1, y + hgt] };
+        ImmSetCandidateWindow(c, &cand);
+        ImmReleaseContext(h, c);
+    }
+}
+
 fn step_held() {
     if !SIZE_MOVE.with(|m| m.get()) || IN_STEP.with(|s| s.get()) {
         return;
@@ -1209,6 +1276,28 @@ unsafe extern "system" fn proc_(h: HWND, m: u32, w: usize, l: isize) -> isize {
             return 1;
         }
         WM_CLOSE => note(Ev::Close),
+        // Windows signs out, restarts or shuts down: yes; then the program is told it closes and
+        // saves now, in a turn of its own, before Windows ends the process
+        WM_QUERYENDSESSION => return 1,
+        WM_ENDSESSION => {
+            if w != 0 {
+                note(Ev::Close);
+                step_now();
+            }
+            return 0;
+        }
+        // the keyboard back: the caret and the chosen rows drawn in focus again
+        WM_SETFOCUS => note(Ev::Paint),
+        // a screen taken away (a laptop off its dock): the window brought back onto one
+        WM_DISPLAYCHANGE => unsafe {
+            if MonitorFromWindow(h, 0) == 0 {
+                SetWindowPos(h, 0, 40, 40, 0, 0, 0x0001 | 0x0004); // SWP_NOSIZE | SWP_NOZORDER
+            }
+        },
+        WM_IME_STARTCOMPOSITION => {
+            place_ime(h);
+            return unsafe { DefWindowProcW(h, m, w, l) };
+        }
         // the tray icon of a notification goes with the window
         WM_DESTROY => crate::taskbar::remove_tray(h),
         // a notification clicked: the window to the front, the program told
@@ -1626,6 +1715,9 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
     // window (moved, resized: [`step_held`]), when this loop waits inside DispatchMessageW
     let mut step = || -> Option<io::Result<()>> {
         touch_frame();
+        // where an IME opens: the text box with the keyboard (in the window's pixels)
+        let at = prog.live().focus.as_deref().filter(|id| prog.live().edits.contains_key(*id)).and_then(|id| prog.form().rect(Rect::new(0, 0, w, h), id));
+        IME_AT.with(|a| a.set(at.map(|r| [(r.x as f32 * sc) as i32, (r.y as f32 * sc) as i32, (r.w as f32 * sc) as i32, (r.h as f32 * sc) as i32])));
         let evs: Vec<Ev> = EVENTS.with(|q| std::mem::take(&mut *q.borrow_mut()));
         for e in evs {
             let area = Rect::new(0, 0, w, h);
