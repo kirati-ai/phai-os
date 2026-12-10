@@ -37,7 +37,7 @@ fn main() {
             0xFF00_0000 | ((20.0 + 40.0 * k) as u32) << 16 | ((60.0 + 150.0 * k) as u32) << 8 | (50.0 + 80.0 * (1.0 - k)) as u32
         })
         .collect();
-    let lines = vec!["เกี่ยวกับไผ่".to_string(), "Phai Desktop 0.1 · ไผ่ วิทยาทาน".into(), "วาดด้วย CPU ผ่าน DRM/KMS ไม่ใช้การ์ดจอ".into(), "ฟอนต์ Noto Sans Thai, IBM Plex Sans Thai (OFL)".into(), "ภาษาไทย: สระ วรรณยุกต์ น้ำ ที่ ปิ่น ญุ่ง ถูกที่".into()];
+    let lines = vec!["เกี่ยวกับไผ่".to_string(), "เดสก์ท็อปไผ่ · Phai Desktop 0.1 · วิทยาทาน".into(), "วาดด้วย CPU ผ่าน DRM/KMS ไม่ใช้การ์ดจอ".into(), "ฟอนต์ Noto Sans Thai, IBM Plex Sans Thai (OFL)".into(), "ภาษาไทย: สระ วรรณยุกต์ น้ำ ที่ ปิ่น ญุ่ง ถูกที่".into()];
     // `notice`: the card of steps that did not start
     let failed_demo = vec!["networking".to_string(), "phai-ntp".to_string()];
     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
@@ -200,7 +200,7 @@ fn main() {
         phai_display::shell::set_server(true);
         let (sw, sh) = (phai_display::shell::SERVER_W, phai_display::shell::SERVER_H);
         scene.windows = vec![WinView { title: "จัดการเซิร์ฟเวอร์", rect: Rect::new((lw - sw) / 2, (lh - sh + 28) / 2, sw, sh), pic: None, active: true, lines: &[], setup: None, framed: true, showcase: false, control: None, sudo: None, server: Some(&sv), extras: vec![], clear: false }];
-        scene.tasks = vec![phai_display::shell::Task { title: "จัดการเซิร์ฟเวอร์", active: true, owner: phai_display::shell::Owner::App(0), minimized: false }];
+        scene.tasks = vec![phai_display::shell::Task { title: "จัดการเซิร์ฟเวอร์", active: true, owner: phai_display::shell::Owner::App(phai_display::shell::app_index("server-manager").unwrap()), minimized: false }];
         scene.app = "จัดการเซิร์ฟเวอร์";
         scene.live = false;
         scene.battery = None;
@@ -258,7 +258,7 @@ fn main() {
             5 => vec!["ผู้ใช้ของเครื่อง: ไผ่ทดสอบ".into(), "เพิ่มคน เปลี่ยนรหัสผ่าน ต้องใส่รหัสของเจ้าของเครื่องก่อน".into()],
             6 => vec!["วันอาทิตย์ 6 ธันวาคม 2569  12:30".into(), "เวลาประเทศไทย (UTC+7) ปีพุทธศักราช".into()],
             7 => vec![String::new(), String::new(), String::new(), "ปิดเมื่อโปรแกรม Windows ตัวไหนวาดผิด จะวาดผ่าน X11 แทน".into()],
-            8 => vec!["Phai Desktop 0.1.0".into(), "อัปเดตของไผ่ลงนามแล้วทุกชิ้น ดูและติดตั้งในศูนย์โปรแกรม".into()],
+            8 => vec!["เดสก์ท็อปไผ่ · Phai Desktop 0.1.0".into(), "อัปเดตของไผ่ลงนามแล้วทุกชิ้น ดูและติดตั้งในศูนย์โปรแกรม".into()],
             _ => v.lines.clone(),
         };
         if v.page == 2 {

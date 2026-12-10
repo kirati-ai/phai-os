@@ -60,6 +60,17 @@ pub fn tabs(tasks: &[shell::Task]) -> Vec<BarTab> {
         .collect()
 }
 
+/// The words of the bar's first title, which opens the Phai menu: the edition this machine is, as
+/// a short place names it (the owner, 2026-12-10: Thai first; not the bare "ไผ่").
+pub fn edition(english: bool) -> &'static str {
+    match (shell::server(), english) {
+        (true, false) => "เซิร์ฟเวอร์ไผ่",
+        (true, true) => "Phai Server",
+        (false, false) => "เดสก์ท็อปไผ่",
+        (false, true) => "Phai Desktop",
+    }
+}
+
 /// The k-th window's tab from its name (`tab3`: 3).
 pub fn tab_of(name: &str) -> Option<usize> {
     name.strip_prefix("tab").and_then(|k| k.parse().ok())
@@ -74,6 +85,7 @@ pub fn live(s: &Status) -> Live {
     crate::topbar_ui::set_language(&mut live, &phai_surface::words::language());
     let own = FORM.get(ID).map(|c| c.text.to_string()).unwrap_or_default();
     let mut text = live.words.and_then(|t| phai_surface::words::find(t, "bar.Text")).filter(|t| !t.is_empty()).map_or(own, str::to_string);
+    text = menu::set_bar_words(&text, "start", edition(phai_surface::words::language() == "en"));
     text = menu::set_bar_words(&text, "clock", &s.clock);
     text = menu::set_bar_icon(&text, "lang", if s.thai { "lang-th-16" } else { "lang-en-16" });
     let mut bar = Bar { text_k: shell::text_k(), ..Bar::default() };
@@ -231,6 +243,9 @@ mod tests {
         assert_eq!(l.bars[ID].levels, vec![("battery".to_string(), 0.8)]);
         assert_eq!(t(&l, "clock").words, "อา. 6 ธ.ค.  14:05");
         assert_eq!(t(&l, "start").icon, "mark-18:accent");
+        // the edition by its own name, never the bare ไผ่ (the owner, 2026-12-10)
+        assert!(t(&l, "start").words == edition(false) || t(&l, "start").words == edition(true), "{}", t(&l, "start").words);
+        assert_eq!((edition(false).ends_with("ไผ่"), edition(true).starts_with("Phai ")), (true, true));
         s.battery = Some(phai_sys::Battery { percent: 15, charging: false, plugged: false });
         s.volume = Some((70, true));
         s.caps = true;

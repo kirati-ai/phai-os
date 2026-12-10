@@ -65,7 +65,7 @@ fn set(card: &str, way: &Way) -> Result<Value, Fault> {
     let others: Vec<(String, Ipv4Addr, u8)> = here.v4.iter().filter(|v| v.3 != card && !v.0.is_loopback()).map(|v| (v.3.clone(), v.0, v.2)).collect();
     ifaces::check(card, way, &others).map_err(|th| refused("bad setting", &th))?;
     if *way == Way::Dhcp && serves_dhcp(card) {
-        return Err(refused(&format!("the DHCP role serves on {card}"), &format!("Phai DHCP แจกที่อยู่ทางการ์ด {card} การ์ดนี้ต้องมีที่อยู่คงที่ (ปิด Phai DHCP หรือเลือกการ์ดอื่นให้ Phai DHCP ก่อน)")));
+        return Err(refused(&format!("the DHCP role serves on {card}"), &format!("โปรแกรมแจกที่อยู่ไผ่แจกที่อยู่ทางการ์ด {card} การ์ดนี้ต้องมีที่อยู่คงที่ (ปิดแจกที่อยู่ไผ่ หรือเลือกการ์ดอื่นให้แจกที่อยู่ไผ่ก่อน)")));
     }
     let run = |args: &[&str]| -> Result<(), String> {
         let o = Command::new(args[0]).args(&args[1..]).output().map_err(|e| format!("{}: {e}", args[0]))?;

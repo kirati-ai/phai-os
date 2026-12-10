@@ -128,7 +128,7 @@ pub fn server() -> bool {
 /// Phai Server's programs: a server's tools, not a person's (the owner, 2026-12-03: "ชุดโปรแกรม
 /// ติดตั้ง จะไม่เหมือนกัน เพราะ ต่างใช้คนละหน้าที่").
 pub const SERVER_APPS: [App; 14] = [
-    App { th: "ไผ่", en: "Programs", cmd: "programs", icon: "help" },
+    App { th: "โปรแกรม", en: "Programs", cmd: "programs", icon: "help" },
     App { th: "แผงควบคุม", en: "Control panel", cmd: "settings", icon: "settings" },
     App { th: "จัดการเซิร์ฟเวอร์", en: "Server manager", cmd: "server-manager", icon: "server" },
     // as Windows Server has File Explorer and Notepad: the machine's files, shares, logs and its
@@ -334,7 +334,7 @@ pub fn pins_with(cmd: &str, pin: bool) -> Vec<String> {
 // No Firefox, Thunderbird or LibreOffice (the owner, 2026-12-06: "เราต้องถอดออกทั้งหมด เพราะฉันจะเขียนด้วย
 // rust ทั้งหมด"): the web, mail and office come back as Phai's own, in Rust through Phai Studio.
 pub const APPS: [App; 22] = [
-    App { th: "ไผ่", en: "Programs", cmd: "programs", icon: "help" },
+    App { th: "โปรแกรม", en: "Programs", cmd: "programs", icon: "help" },
     App { th: "แผงควบคุม", en: "Control panel", cmd: "settings", icon: "settings" },
     // ไฟล์ is Phai's own since 2026-12-07 (phai-files, made through Studio), in Thunar's place
     App { th: "ไฟล์", en: "Files", cmd: "phai-files", icon: "files" },
@@ -3066,7 +3066,7 @@ pub mod look2 {
         });
         text(c, look, "ไผ่", 13.0, av.x + 10, av.y + 25, (4, 40, 28), true);
         text(c, look, "ไผ่ทดสอบ", 13.0, me.x + 58, me.y + 24, TEXT, true);
-        text(c, look, "เจ้าของเครื่อง · Phai ID", 11.0, me.x + 58, me.y + 41, DIM, false);
+        text(c, look, "เจ้าของเครื่อง", 11.0, me.x + 58, me.y + 41, DIM, false);
         let pages = ["หน้าแรก", "ระบบ", "เครือข่าย", "หน้าตา", "โปรแกรม", "ผู้ใช้", "เวลาและภาษา", "โปรแกรม Windows", "อัปเดต"];
         let mut y = me.bottom() + 14;
         for (k, name) in pages.iter().enumerate() {

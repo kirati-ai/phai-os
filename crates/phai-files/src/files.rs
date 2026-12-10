@@ -1545,7 +1545,7 @@ impl FilesEvents for Files {
             many => format!("{} รายการ", many.len()),
         };
         self.asking = Some(Ask::Nothing);
-        self.live.dialog = Some(Dialog::alert("แชร์", &format!("การแชร์ผ่านเครือข่ายจะมากับ Phai Server ตอนนี้คัดลอกลงแฟลชไดรฟ์ได้: {what}"), "ตกลง"));
+        self.live.dialog = Some(Dialog::alert("แชร์", &format!("การแชร์ผ่านเครือข่ายจะมากับเซิร์ฟเวอร์ไผ่ ตอนนี้คัดลอกลงแฟลชไดรฟ์ได้: {what}"), "ตกลง"));
     }
 
     fn delete(&mut self, _sender: &Control) {

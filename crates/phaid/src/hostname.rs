@@ -121,10 +121,10 @@ pub fn known_owner(name: &str, office: &[String], dhcp_names: &str, dns_hosts: &
         return Some((format!("a Desktop of the office is {name}"), format!("{name} เป็นชื่อของเครื่อง Desktop ในออฟฟิศอยู่แล้ว เลือกชื่ออื่น")));
     }
     if let Some(a) = dhcp_names.lines().find_map(|l| l.split_once(' ').filter(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, a)| a.trim().to_string())) {
-        return Some((format!("Phai DHCP gave {name} to {a}"), format!("เครื่อง {a} ได้ชื่อ {name} จาก Phai DHCP อยู่แล้ว เลือกชื่ออื่น")));
+        return Some((format!("Phai DHCP gave {name} to {a}"), format!("เครื่อง {a} ได้ชื่อ {name} จากโปรแกรมแจกที่อยู่ไผ่อยู่แล้ว เลือกชื่ออื่น")));
     }
     if let Some((_, a)) = dns_hosts.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)) {
-        return Some((format!("Phai DNS has {name} as {a}"), format!("Phai DNS มีชื่อ {name} เป็นของ {a} อยู่แล้ว เลือกชื่ออื่น หรือลบชื่อนั้นใน Phai DNS ก่อน")));
+        return Some((format!("Phai DNS has {name} as {a}"), format!("ชื่อเครื่องไผ่มีชื่อ {name} เป็นของ {a} อยู่แล้ว เลือกชื่ออื่น หรือลบชื่อนั้นในชื่อเครื่องไผ่ก่อน")));
     }
     None
 }

@@ -242,7 +242,7 @@ pub fn state_words(s: &Seen) -> String {
         return if s.folder { format!("ปิดอยู่ ฐานข้อมูลและผู้ใช้ยังอยู่ครบ กด เปิดใช้ เพื่อให้โปรแกรมเข้าใช้ได้{ver}") } else { format!("ยังไม่ได้เปิดใช้ กด เปิดใช้ แล้วตั้งผู้ใช้แรก{ver}") };
     }
     if !s.answers {
-        return format!("เปิดแล้ว แต่ยังไม่ตอบที่ {ADDR} (กำลังเริ่ม หรือดูบันทึกใน Phai Logs){ver}");
+        return format!("เปิดแล้ว แต่ยังไม่ตอบที่ {ADDR} (กำลังเริ่ม หรือดูบันทึกของเครื่อง){ver}");
     }
     let users = if s.users.is_empty() { "ยังไม่มีผู้ใช้".to_string() } else { format!("ผู้ใช้ {} คน", s.users.len()) };
     if s.office {
