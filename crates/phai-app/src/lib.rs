@@ -14,6 +14,7 @@ use phai_display::shell::{Look, Surface};
 use phai_surface::{rgba, Control, Cursor, Form, Live, MenuHit, Painter, Rect, Scaled, Springs, Theme};
 
 pub mod buffer;
+pub mod touch;
 #[cfg(unix)]
 pub mod wl;
 

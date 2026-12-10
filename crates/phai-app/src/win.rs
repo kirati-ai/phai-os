@@ -112,6 +112,7 @@ extern "system" {
     fn SetProcessDpiAwarenessContext(ctx: isize) -> BOOL;
     fn GetDpiForWindow(h: HWND) -> u32;
     fn GetKeyState(vk: i32) -> i16;
+    fn GetPointerType(id: u32, kind: *mut u32) -> BOOL;
     fn GetWindowRect(h: HWND, r: *mut RECT) -> BOOL;
     fn MonitorFromWindow(h: HWND, flags: u32) -> isize;
     fn GetMonitorInfoW(m: isize, info: *mut MONITORINFO) -> BOOL;
@@ -808,6 +809,11 @@ const WM_RBUTTONUP: u32 = 0x0205;
 const WM_MBUTTONDOWN: u32 = 0x0207;
 const WM_MBUTTONUP: u32 = 0x0208;
 const WM_MOUSEWHEEL: u32 = 0x020A;
+const WM_POINTERUPDATE: u32 = 0x0245;
+const WM_POINTERDOWN: u32 = 0x0246;
+const WM_POINTERUP: u32 = 0x0247;
+const WM_POINTERCAPTURECHANGED: u32 = 0x024C;
+const PT_TOUCH: u32 = 2;
 const WM_MOUSEHWHEEL: u32 = 0x020E;
 const WM_APPCOMMAND: u32 = 0x0319;
 const WM_DROPFILES: u32 = 0x0233;
@@ -863,6 +869,8 @@ pub enum Ev {
     WheelAcross(i32, i32, f32),
     /// A command of the system's ([`crate::AppCommand`]: the mouse's side buttons...).
     Command(crate::AppCommand),
+    /// Two fingers drawn apart (steps positive) or together about (x, y): zoom, as Ctrl with the wheel.
+    Zoom(i32, i32, i32),
     /// Files dropped at (x, y): their names wait in DROPPED (an event is copied, a list is not).
     Dropped(i32, i32),
     /// A notification of the program's was clicked.
@@ -938,6 +946,8 @@ thread_local! {
     /// The files of the last drop, for Ev::Dropped.
     static DROPPED: RefCell<Vec<std::path::PathBuf>> = const { RefCell::new(Vec::new()) };
     static EVENTS: RefCell<Vec<Ev>> = const { RefCell::new(Vec::new()) };
+    /// Fingers on a touch screen, made into clicks, scrolls and zooms (touch.rs).
+    static TOUCH: RefCell<Option<crate::touch::Touch>> = const { RefCell::new(None) };
     static HIGH: RefCell<Option<u16>> = const { RefCell::new(None) };
     /// The pointer's shape over the window's inside now (an IDC_*; 0: none).
     static SHAPE: std::cell::Cell<usize> = const { std::cell::Cell::new(32512) };
@@ -1007,6 +1017,35 @@ pub fn ctrl_key(vk: usize, shift: bool) -> Option<Key> {
 
 fn note(e: Ev) {
     EVENTS.with(|q| q.borrow_mut().push(e));
+}
+
+/// What the fingers did, as the window's own events (in device pixels, as the mouse's).
+fn touch_gestures(gs: Vec<crate::touch::Gesture>) {
+    use crate::touch::Gesture as G;
+    for g in gs {
+        note(match g {
+            G::Move(x, y) => Ev::Move(x, y),
+            G::Button(b, down) => Ev::Button(b, down),
+            G::Scroll(x, y, across, down) => {
+                if across != 0.0 {
+                    note(Ev::WheelAcross(x, y, across));
+                }
+                if down == 0.0 {
+                    continue;
+                }
+                Ev::Wheel(x, y, down)
+            }
+            G::Zoom(x, y, n) => Ev::Zoom(x, y, n),
+        });
+    }
+}
+
+/// Each turn of the loop: a fling's next step, a finger held long enough to be a right click.
+fn touch_frame() {
+    let gs = TOUCH.with(|t| t.borrow_mut().as_mut().filter(|t| t.busy()).map(|t| t.frame(std::time::Instant::now())));
+    if let Some(gs) = gs {
+        touch_gestures(gs);
+    }
 }
 
 /// A key pressed for the person (a text box's menu row): taken in the loop's next turn, as if
@@ -1219,6 +1258,33 @@ unsafe extern "system" fn proc_(h: HWND, m: u32, w: usize, l: isize) -> isize {
             unsafe { ReleaseCapture() };
             note(Ev::Move(lo(l), hi(l)));
             note(Ev::Button(button(m), false));
+        }
+        // a finger on a touch screen (a pen and the mouse go on to Windows, which makes them mouse
+        // messages): taken here, so Windows makes no mouse messages of it
+        WM_POINTERDOWN | WM_POINTERUPDATE | WM_POINTERUP | WM_POINTERCAPTURECHANGED => {
+            let id = (w & 0xFFFF) as u32;
+            let mut kind = 0u32;
+            if unsafe { GetPointerType(id, &mut kind) } == 0 || kind != PT_TOUCH {
+                return unsafe { DefWindowProcW(h, m, w, l) };
+            }
+            let mut p = [lo(l), hi(l)];
+            unsafe { ScreenToClient(h, &mut p) };
+            let (x, y) = (p[0] as f32, p[1] as f32);
+            let cancelled = (w >> 16) & 0x8000 != 0 || m == WM_POINTERCAPTURECHANGED;
+            let now = std::time::Instant::now();
+            ALT_ALONE.with(|a| a.set(false));
+            let gestures = TOUCH.with(|t| {
+                let mut t = t.borrow_mut();
+                let t = t.get_or_insert_with(|| crate::touch::Touch::new(scale()));
+                t.set_scale(scale());
+                match m {
+                    WM_POINTERDOWN => t.down(id, x, y, now),
+                    WM_POINTERUPDATE => t.moved(id, x, y, now),
+                    _ => t.up(id, x, y, now, cancelled),
+                }
+            });
+            touch_gestures(gestures);
+            return 0;
         }
         WM_MOUSEWHEEL => {
             // the wheel's place is on the screen; a notch is 120, turned away from the person
@@ -1559,6 +1625,7 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
     // Some when the program has ended. The window procedure takes it too while Windows holds the
     // window (moved, resized: [`step_held`]), when this loop waits inside DispatchMessageW
     let mut step = || -> Option<io::Result<()>> {
+        touch_frame();
         let evs: Vec<Ev> = EVENTS.with(|q| std::mem::take(&mut *q.borrow_mut()));
         for e in evs {
             let area = Rect::new(0, 0, w, h);
@@ -1594,6 +1661,14 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
                     set_scale(sc);
                     (w, h) = ((pw as f32 / sc).round() as i32, (ph as f32 / sc).round() as i32);
                     dirty = true;
+                }
+                Ev::Zoom(x, y, n) => {
+                    // as Ctrl with the wheel turned away (larger) or toward: Ctrl counts as held
+                    // meanwhile ([`crate::mods`]), for a program that reads it itself
+                    let (shift, ctrl) = crate::mods();
+                    set_mods(shift, true);
+                    dirty |= with_painter(&mut canvas, &mut look, sc, |s| crate::wheel_with(prog, s, area, (x as f32 / sc) as i32, (y as f32 / sc) as i32, 0.0, -(n as f32) * 48.0, true));
+                    set_mods(shift, ctrl);
                 }
                 Ev::WheelAcross(x, y, across) => {
                     let ctrl = unsafe { GetKeyState(0x11) } < 0;
