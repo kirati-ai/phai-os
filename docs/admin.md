@@ -16,13 +16,15 @@ The code is `crates/phai-admin` (pages and rules, tested anywhere) on `crates/ph
 | Name | `http://<hostname>.local/phai/`, from `phai-discover` (mDNS, RFC 6762) |
 | Firewall | `server/iso/overlay/etc/nftables.d/phai.nft` opens TCP 80 and UDP 5353 |
 | `/` | 303 to `/phai/` |
+| Who | **The office only** (decision 52, 2026-12-10): a page is answered only to an address of the office's own networks - loopback, IPv4's private networks (RFC 1918) and link-local (RFC 3927), IPv6's unique local (RFC 4193) and link-local - or of a network this machine is on (an office on public addresses, IPv6's global prefix), or of a network `/etc/phai/admin-from` adds (`ADDRESS/BITS` a line, `#` a comment; at most 256; a wrong line is said in `/var/log/phaid.log` when phaid starts). Any other address gets 403 and one Thai line; only the look's files (`style.css`, `glass.js`, the icons) are answered to it. Through Phai Web (`/phai/` on port 80 when the web role has it) the address is the one Phai Web writes in `X-Forwarded-For`, trusted only from this machine; one that cannot be read is no address |
 
 ## 2. Pages
 
 | Path | Who | What |
 |---|---|---|
 | `/phai/` | anyone on the LAN | status: one big word (ปกติ / เตือน), the machine, how long it has run, memory, load, phaid; a QR of the page's own address; refreshes every 30 s |
-| `/phai/login` | anyone | the PIN (section 3) |
+| `/phai/login` | anyone | an admin's name and password; `?pin` (and on the CD) the PIN (section 3) |
+| `/phai/recover` | the PIN, installed | a new password for an admin, or the first admin when there is none (section 3) |
 | `/phai/logout` | signed in | POST: ends the session |
 | `/phai/backup` | signed in | the backups in `/var/backups/phai`; POST makes one (`phai-backup`, docs/backup-format.md) |
 | `/phai/install` | signed in, running from the CD | choose the disk and the name, tick "everything on it is lost", install (`phai-install disk`); then `/phai/install/progress`, refreshed every 2 s |
@@ -32,26 +34,51 @@ The code is `crates/phai-admin` (pages and rules, tested anywhere) on `crates/ph
 Words people read are Thai (CLAUDE.md). An error from the work behind a page (English, for the
 log) is written to `/var/log/phaid.log`; the page says in Thai what happened.
 
-## 3. Signing in: the PIN
+## 3. Signing in
 
-- `phaid` makes a 6-digit PIN from `/dev/urandom` when it starts, keeps it in `/run/phai/pin`
-  (root, 0600; `/run` is emptied at each boot, so each boot has a new PIN; a restarted `phaid`
-  keeps the PIN of this boot).
-- The machine's own screen shows it, with a QR of the admin page (`/etc/local.d/phai.start` draws
-  the login screen; `phai qr TEXT` draws a QR on the console). Seeing the screen is being at the
-  machine: the same trust as its keyboard. On the CD the QR goes to `/phai/install`.
-- A right PIN gives a session: a cookie `phai_session` of 128 random bits, `HttpOnly`,
-  `SameSite=Strict`, `Path=/phai/`, good for 8 hours. Sessions live in `phaid`'s memory only.
-- Wrong PINs: every try takes 1 second, one try at a time for the whole machine; after 10 wrong in
-  a row signing in is closed for 10 minutes. Guessing then takes about a year on average.
+Decision 52 (2026-12-10), after the security audit's MEDIUM-06: as on Windows Server, an admin
+signs in with their own name and password; the PIN is the key of the machine's screen, kept for
+what has no account to sign in with.
+
+- **Who may**: a person in the office's ผู้ดูแลออฟฟิศ (group `admins` of Phai Directory,
+  docs/directory.md) whose account is turned on, and this machine's own owners: the people of
+  `/etc/passwd` (uid 1000 and up, not an office id, a shell that signs in) in group `wheel`, as the
+  installer makes its person. A name in the directory is checked there; any other in `/etc/shadow`.
+- **A try**: one at a time for the whole machine, each taking 1 second. A wrong password and a name
+  that is not there are the same answer, in the same time. "Turned off" and "not an admin" are said
+  only to someone whose password was right. Five wrong passwords for one name in a minute hold that
+  name for the rest of the minute, counted together with the Desktops' sign-ins
+  (`crates/phaid/src/dir.rs`, `may_try`); other names go on. Every try is a line of
+  `/var/lib/phai/directory.log`, never with the password.
+- **A session**: a cookie `phai_session` of 128 random bits, `HttpOnly`, `SameSite=Strict`,
+  `Path=/phai/`, good for 8 hours, in `phaid`'s memory only (at most 256 at once; the oldest goes).
+  Each request checks that its person is still an admin: taken out of `admins` or `wheel`, turned
+  off or removed, their session ends at once. Changes to the directory from the pages are logged
+  with their name (`rung(page)`).
+- **The PIN**: `phaid` makes a 6-digit PIN from the kernel's random source when it starts, keeps it
+  in `/run/phai/pin` (root, 0600; `/run` is emptied at each boot, so each boot has a new PIN; a
+  restarted `phaid` keeps the PIN of this boot). The machine's own screen shows it, with a QR of
+  the admin page (`/etc/local.d/phai.start` draws the login screen; `phai pin` prints it). Seeing
+  the screen is being at the machine: the same trust as its keyboard. It opens:
+  - **on the CD** every page: there are no accounts yet, and installing is the work (the QR goes
+    to `/phai/install`);
+  - **on an installed machine** only `/phai/recover` (`/phai/login?pin`, "ลืมรหัสผ่าน"): a new password
+    (at least 8, and the office's policy for an office person) for one of the admins above, or,
+    when there is none, the first admin, made in the directory and put in `admins` (undone if the
+    second step fails). Done, the PIN's session ends and the admin signs in with the new password.
+    Every use of the PIN is a line of `/var/log/phaid.log`.
+- **Wrong PINs**: every try takes 1 second, one at a time; after 10 wrong in a row the PIN is closed
+  for 10 minutes (an admin's own password still signs in meanwhile). Guessing then takes about a
+  year on average; and the PIN no longer opens the machine's work on an installed machine.
 
 ## 4. Safety
 
 - Every change is a POST from a form on these pages, with the session cookie. `SameSite=Strict`
   keeps the cookie off requests other sites make; a POST whose `Origin` names another host is
   refused (403) as well.
-- No TLS yet (blueprint 2.2): on the office LAN the PIN and the cookie travel in clear. Phai's TLS
-  1.3 (ร7) or Apache in front closes this.
+- Only the office's addresses are answered (section 1).
+- HTTPS beside HTTP (ร7). Over HTTP the password and the cookie travel in clear on the office LAN;
+  after ว4 (HTTPS for every site) HTTP sends to HTTPS and the cookie gets `Secure`.
 - `phai-http`'s limits: request line 8 KiB, header 16 KiB in 64 lines, body 1 MiB; 10 s to send a
   request; at most 32 connections at once (more wait their turn in the kernel's queue).
 - Everything shown is escaped HTML (`&<>"'`).
@@ -59,8 +86,16 @@ log) is written to `/var/log/phaid.log`; the page says in Thai what happened.
 ## 5. Tests
 
 - `phai-admin`: every page from fixed data; each page `lang="th"` and no English word outside
-  names (Phai, PIN, QR, units); the PIN rules (right, wrong, the 1 s, the lock, the session's end);
-  POST without a session or from another origin refused; install shown only from the CD.
+  names (Phai, PIN, QR, units); an admin's sign-in (wrong, not an admin, too long, the 1 s, their
+  name on the page and on changes), the session ended when they are no longer an admin; the PIN
+  rules (right, wrong, the 1 s, the lock, the session's end), on an installed machine only
+  `/phai/recover` (short, mismatched, not an admin's, a second first admin refused); the first
+  admin; the office's addresses and those refused, `X-Forwarded-For` from this machine only,
+  `/etc/phai/admin-from`; POST without a session or from another origin refused; install shown
+  only from the CD.
+- `phaid` (`dir.rs`): the owners read from passwd and group, a new hash in shadow, the sign-in
+  against the directory and `/etc/shadow` (admins, others, turned off, five wrong in a minute), a
+  new password through each.
 - On the VM: `server/tools/iso-test.sh` G5a-G5g (milestone ก5, docs/blueprint.md section 4).
 - With a real phone on the same LAN (the owner): `http://<name>.local/phai/` opens, and the QR on
   the screen installs.
