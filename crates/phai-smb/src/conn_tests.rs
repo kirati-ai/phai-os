@@ -251,7 +251,30 @@ fn what_ends_a_connection() {
 
 // ---------------------------------------------------------------- ส3: shares and files
 
+/// The person every test signs in as acts as uid 20001, gid 19999 (`ids` below), as phaid's
+/// directory gives an office person. On Linux the server becomes them for each file
+/// (conn_files.rs `as_person`), so a test run as root gives them its folder, as an office's shared
+/// folder is theirs to use; files the test makes later are given to them the same way.
+/// Elsewhere, or not run as root (chown is refused), nothing changes.
+pub(crate) fn give_to_person(root: &std::path::Path) {
+    #[cfg(target_os = "linux")]
+    {
+        fn walk(p: &std::path::Path) {
+            let _ = std::os::unix::fs::lchown(p, Some(20001), Some(19999));
+            if std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir()) {
+                for e in std::fs::read_dir(p).into_iter().flatten().flatten() {
+                    walk(&e.path());
+                }
+            }
+        }
+        walk(root);
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = root;
+}
+
 fn file_server(root: &std::path::Path) -> Connection {
+    give_to_person(root);
     let mut users = HashMap::new();
     users.insert("somchai".to_string(), nt_hash("ไผ่-2026"));
     let shares = vec![crate::share::ShareDef { name: "Docs".into(), dir: root.join("docs"), remark: "เอกสาร".into() }, crate::share::ShareDef { name: "sales".into(), dir: root.join("sales"), remark: "ฝ่ายขาย".into() }];
