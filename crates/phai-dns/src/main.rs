@@ -101,19 +101,29 @@ mod linux {
         eprintln!("{} {s}", phai_dhcp::stamp(now()));
     }
 
-    /// A small generator for query ids (xorshift64*), seeded from /dev/urandom.
-    struct Rng(u64);
+    /// Query ids from the kernel's random bytes (getrandom(2), phai-sys), 64 drawn at a time.
+    /// An id a stranger can foretell lets them answer for the internet's servers (cache
+    /// poisoning, RFC 5452 9.2); xorshift64* could be worked back from the ids it gave, and fell
+    /// back to a fixed seed without /dev/urandom (the audit of 2026-12-10, MEDIUM-09). Each query
+    /// also goes from a port of its own the kernel picks at random (`send_out`).
+    struct Rng {
+        buf: [u8; 128],
+        at: usize,
+    }
     impl Rng {
         fn new() -> Rng {
-            let mut b = [0u8; 8];
-            let _ = std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut b));
-            Rng(u64::from_ne_bytes(b) | 1)
+            Rng { buf: [0; 128], at: 128 }
         }
         fn id(&mut self) -> u16 {
-            self.0 ^= self.0 >> 12;
-            self.0 ^= self.0 << 25;
-            self.0 ^= self.0 >> 27;
-            (self.0.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 48) as u16
+            if self.at + 2 > self.buf.len() {
+                // without the kernel's random bytes the role stops (and is started again) rather
+                // than ask with ids anyone could guess
+                self.buf = phai_sys::random::bytes();
+                self.at = 0;
+            }
+            let v = u16::from_ne_bytes([self.buf[self.at], self.buf[self.at + 1]]);
+            self.at += 2;
+            v
         }
     }
 
