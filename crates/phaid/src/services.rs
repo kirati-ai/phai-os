@@ -128,6 +128,56 @@ pub fn web_gid() -> Option<u32> {
 
 pub const WEB_USER: &str = "phai-web";
 
+/// PHP's service (stage ว3, docs/web.md): Alpine's PHP-FPM as the user phai-php, linked by phaid
+/// while the web role is on and one of its sites has `php = yes` (crate::web).
+pub const PHP_SERVICE: &str = "phai-php";
+const PHP_USER: &str = "phai-php";
+#[cfg_attr(not(unix), allow(dead_code))]
+pub const PHP_FPM: &str = "/usr/sbin/php-fpm85";
+
+/// Does web.conf have a PHP site that is on (`php = yes`, not `on = no`; phai_web::wants_php)?
+/// Read here as text: phaid does not depend on phai-web.
+#[cfg_attr(not(unix), allow(dead_code))]
+pub fn php_wanted(conf: &str) -> bool {
+    let mut any = false;
+    let (mut php, mut on, mut in_site) = (false, true, false);
+    let mut end = |php: bool, on: bool, in_site: bool| any |= in_site && php && on;
+    for line in conf.lines().map(str::trim) {
+        if line.starts_with('[') {
+            end(php, on, in_site);
+            in_site = line.starts_with("[site ");
+            (php, on) = (false, true);
+            continue;
+        }
+        let Some((k, v)) = line.split_once('=') else { continue };
+        let v = v.trim().to_ascii_lowercase();
+        match k.trim() {
+            "php" => php = matches!(v.as_str(), "yes" | "true" | "on" | "1"),
+            "on" => on = !matches!(v.as_str(), "no" | "false" | "off" | "0"),
+            _ => {}
+        }
+    }
+    end(php, on, in_site);
+    any
+}
+
+/// Is phai-php linked into the runlevel?
+#[cfg_attr(not(unix), allow(dead_code))]
+pub fn php_linked() -> bool {
+    std::fs::symlink_metadata(Path::new(RUNLEVEL).join(PHP_SERVICE)).is_ok()
+}
+
+/// PHP turned on (its user made, the link) or off, then phai-init told; what phai-init said.
+#[cfg_attr(not(unix), allow(dead_code))]
+pub fn php_service(on: bool) -> Result<String, String> {
+    if on {
+        system_user(PHP_USER, "/var/lib/phai-php")?;
+    }
+    switch(Path::new(SERVICES), Path::new(RUNLEVEL), PHP_SERVICE, on)?;
+    let o = std::process::Command::new("phai-init").arg("reload").output().map_err(|e| format!("phai-init reload: {e}"))?;
+    Ok(String::from_utf8_lossy(if o.status.success() { &o.stdout } else { &o.stderr }).trim().to_string())
+}
+
 /// A system user with its own group, no login and no shell (BusyBox's addgroup/adduser -S).
 #[cfg(unix)]
 fn system_user(user: &str, home: &str) -> Result<(), String> {
@@ -301,5 +351,19 @@ mod tests {
             let e = command(&req).unwrap_err();
             assert_eq!(e.code, Code::BadArgs, "{name:?}");
         }
+    }
+
+    /// Stage ว3: PHP is wanted for a site with `php = yes` that is on; not for one stopped, nor for
+    /// `php` outside a site's section.
+    #[test]
+    fn php_wanted_by_a_site_that_is_on() {
+        use super::php_wanted;
+        assert!(php_wanted("[site erp]\nname = erp\nfolder = /srv/web/erp/public\nphp = yes\n"));
+        assert!(php_wanted("[site a]\nname = a\n\n[site erp]\nphp = yes\non = yes\n[site b]\nname = b\n"));
+        assert!(!php_wanted("[site erp]\nname = erp\nphp = yes\non = no\n"));
+        assert!(!php_wanted("[site erp]\nname = erp\nphp = no\n"));
+        assert!(!php_wanted("php = yes\n[site a]\nname = a\n"));
+        assert!(!php_wanted(""));
+        assert!(php_wanted("[site erp]\non = no\n[site shop]\nPHP = x\nphp = YES\n"));
     }
 }

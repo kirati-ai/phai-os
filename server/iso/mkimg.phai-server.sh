@@ -55,6 +55,13 @@ profile_phai_server() {
 		linux-firmware-i915 linux-firmware-xe
 		linux-firmware-amdgpu linux-firmware-radeon"
 	apks="$apks $phai_firmware"
+	# PHP for the web role's PHP sites (stage ว3, docs/web.md; Phai ERP's set, as Phai Suite's):
+	# not run on the CD, installed on the disk (crates/phai-install's SERVER_PHP, which a test
+	# keeps the same), started by phaid only while a site has php = yes
+	phai_php="php85 php85-fpm php85-ctype php85-iconv php85-mbstring php85-openssl
+		php85-session php85-sodium php85-xml php85-pdo php85-pdo_mysql php85-mysqli
+		php85-dom php85-zip php85-curl php85-fileinfo"
+	apks="$apks $phai_php"
 	# syslinux and grub-bios exist only on x86, for legacy BIOS boot,
 	# plus CPU microcode updates for Intel/AMD
 	case "$ARCH" in

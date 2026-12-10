@@ -167,6 +167,7 @@ pub fn rows_with(s: &Settings, stats: &Stats, server: &str, domain: &str, answer
             let what = match &site.pass {
                 Some(p) if answers.get(&site.id) == Some(&false) => format!("ส่งต่อให้ {p} (โปรแกรมไม่ตอบ)"),
                 Some(p) => format!("ส่งต่อให้ {p}"),
+                None if site.php => format!("{} · PHP", site.folder),
                 None => site.folder.clone(),
             };
             let icon = if site.pass.is_some() && site.on { "share" } else { icon };
@@ -280,7 +281,7 @@ pub fn typed_with(s: &Settings, kind: usize, serve: usize, name: &str, folder: &
     if !folder_ok(&folder) {
         return Err(format!("โฟลเดอร์ {folder} เป็นเว็บไม่ได้: ต้องขึ้นต้นด้วย / และไม่ใช่โฟลเดอร์ของระบบ เช่น /srv/web/{id}"));
     }
-    Ok(Site { id, kind, folder, pass: None, on, https_only: false })
+    Ok(Site { id, kind, folder, pass: None, on, https_only: false, php: false })
 }
 
 /// The settings with `site` in them, checked by the role's own parser (a name or path another
@@ -430,10 +431,12 @@ impl Web {
             self.live.choose("serve", Some(serve));
             self.live.edits.insert("name".into(), phai_surface::edit::Edit::new(name));
             self.live.edits.insert("folder".into(), phai_surface::edit::Edit::new(folder));
-            if site.as_ref().is_some_and(|s| s.https_only) {
-                self.live.checked.insert("https_only".into());
-            } else {
-                self.live.checked.remove("https_only");
+            for (id, on) in [("https_only", site.as_ref().is_some_and(|s| s.https_only)), ("php", site.as_ref().is_some_and(|s| s.php))] {
+                if on {
+                    self.live.checked.insert(id.into());
+                } else {
+                    self.live.checked.remove(id);
+                }
             }
         }
         self.kind_shown();
@@ -475,6 +478,10 @@ impl Web {
         self.live.set_text("remove", if asked { "ยืนยันลบ" } else { "ลบเว็บนี้" });
         if self.live.chosen_index("kind") == Some(2) {
             self.live.off.insert("name".into());
+        }
+        // PHP is for a site of files (ว3), not one that passes requests on
+        if self.live.chosen_index("serve") == Some(1) {
+            self.live.off.insert("php".into());
         }
     }
 
@@ -607,6 +614,7 @@ impl WebEvents for Web {
             Err(why) => return self.say(why),
         };
         site.https_only = self.live.checked.contains("https_only");
+        site.php = serve == 0 && self.live.checked.contains("php");
         let text = match with_site(&self.seen.settings, &site) {
             Ok(t) => t,
             Err(why) => return self.say(why),
@@ -857,6 +865,34 @@ pass = 127.0.0.1:9000
         assert!(!w.seen.settings.contains("https"), "{}", w.seen.settings);
     }
 
+    /// ว3: PHP ticked for a folder site is written as `php = yes` and shown again; for a site that
+    /// passes requests on the box is off and nothing is written.
+    #[test]
+    fn php_ticked_for_a_folder_site() {
+        let mut w = example();
+        let pick = |w: &mut Web, id: &str| {
+            let i = w.live.lists["sites"].rows.iter().position(|r| r.id == id).unwrap();
+            w.live.lists.get_mut("sites").unwrap().chosen = Some(i);
+            w.chose("sites", i);
+        };
+        pick(&mut w, "intranet");
+        assert!(!w.live.checked.contains("php") && !w.live.off.contains("php"));
+        w.live.checked.insert("php".into());
+        WebEvents::save(&mut w, FORM.get("save").unwrap());
+        assert!(w.seen.settings.contains("[site intranet]\nname = intranet\nfolder = /srv/web/intranet\nphp = yes\n"), "{}", w.seen.settings);
+        pick(&mut w, "wiki");
+        assert!(!w.live.checked.contains("php"));
+        pick(&mut w, "intranet");
+        assert!(w.live.checked.contains("php"));
+        assert!(w.live.lists["sites"].rows.iter().any(|r| r.id == "intranet" && r.more.contains("/srv/web/intranet · PHP")), "the row says PHP");
+        pick(&mut w, "desk");
+        assert!(w.live.off.contains("php"), "a site that passes on has no PHP");
+        w.live.checked.insert("php".into());
+        WebEvents::save(&mut w, FORM.get("save").unwrap());
+        let desk = w.seen.settings.split("[site desk]").nth(1).unwrap().split("[site").next().unwrap();
+        assert!(!desk.contains("php"), "{desk}");
+    }
+
     #[test]
     fn a_site_is_changed_stopped_and_removed() {
         let mut w = example();
@@ -892,7 +928,7 @@ pass = 127.0.0.1:9000
         assert!(typed(&s, 1, "a/b", "", None).is_err());
         assert!(typed(&s, 0, "x", "/etc/www", None).unwrap_err().contains("ไม่ใช่โฟลเดอร์ของระบบ"));
         // the first page: an id of its own; a taken id gets a number
-        assert_eq!(typed(&s, 2, "ignored", "", None).unwrap(), Site { id: "home".into(), kind: Kind::Home, folder: "/srv/web/home".into(), pass: None, on: true, https_only: false });
+        assert_eq!(typed(&s, 2, "ignored", "", None).unwrap(), Site { id: "home".into(), kind: Kind::Home, folder: "/srv/web/home".into(), pass: None, on: true, https_only: false, php: false });
         assert_eq!(typed(&s, 0, "intranet.example.com", "", None).unwrap().id, "intranet-2");
         // a site changed keeps its id and whether it is on
         let photos = typed(&s, 0, "pics", "", Some("photos")).unwrap();

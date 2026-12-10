@@ -253,5 +253,6 @@ log = /var/log/samba/phai.log
 | `phai-fw` | ✓ | - | `/usr/local/bin/phai-fw apply` (`once = yes`) |
 | `phai-ssh` | ✓ | - | `/usr/local/bin/phai-ssh` |
 | `sshd` | ✓ | - | `/usr/sbin/sshd -D -e` (`before = ssh-keygen -A`) |
+| `phai-php` | ✓ (ไม่อยู่ใน runlevel) | - | `/usr/sbin/php-fpm85 --nodaemonize` เป็นผู้ใช้ `phai-php`; `phaid` ใส่ลิงก์เมื่อมีเว็บ PHP (docs/web.md ว3) |
 
 ต้นฉบับ: `server/iso/overlay/etc/phai/services/` และ `desktop/iso/overlay/etc/phai/services/`

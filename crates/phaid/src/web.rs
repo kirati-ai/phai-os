@@ -440,6 +440,28 @@ fn web_role_certificate(last: &mut (Vec<Option<std::time::SystemTime>>, Instant)
     *last = (files.iter().map(|f| std::fs::metadata(f).and_then(|m| m.modified()).ok()).collect(), Instant::now());
 }
 
+/// PHP's service (stage ว3) linked while the web role is on and a site wants it, taken away when
+/// none does. `said`: PHP not on this machine is said once, not every 2 s.
+fn web_role_php(role_on: bool, said: &mut bool) {
+    use crate::services::{php_linked, php_service, PHP_FPM};
+    let want = role_on && std::fs::read_to_string("/etc/phai/web.conf").is_ok_and(|c| crate::services::php_wanted(&c));
+    if want == php_linked() {
+        return;
+    }
+    if want && !Path::new(PHP_FPM).exists() {
+        if !*said {
+            eprintln!("phaid: a site of the web role has php = yes, but PHP is not on this machine ({PHP_FPM})");
+            *said = true;
+        }
+        return;
+    }
+    *said = false;
+    match php_service(want) {
+        Ok(note) => eprintln!("phaid: PHP for the web role {}{}{note}", if want { "on" } else { "off" }, if note.is_empty() { "" } else { ": " }),
+        Err(e) => eprintln!("phaid: PHP for the web role: {e}"),
+    }
+}
+
 /// The admin pages on `addr` until the process ends: a thread per connection, at most 32 at once.
 /// `yields`: a listener on port 80, given up while the web role is on (then Ok is returned).
 pub fn serve_http(addr: &str, admin: Arc<Admin<Machine>>, yields: bool) -> io::Result<()> {
@@ -523,11 +545,13 @@ pub fn start(http: Option<&str>, mdns: bool) {
         http.push(LOOPBACK.into());
         let _ = std::thread::Builder::new().name("web-role".into()).spawn(|| {
             let mut last = (Vec::new(), Instant::now());
+            let mut said = false;
             loop {
                 let on = web_role_on();
                 if on {
                     web_role_certificate(&mut last);
                 }
+                web_role_php(on, &mut said);
                 yield_ports(on);
                 std::thread::sleep(Duration::from_secs(2));
             }

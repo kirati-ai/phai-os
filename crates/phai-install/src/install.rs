@@ -35,6 +35,27 @@ pub const EXTRA_PACKAGES: [&str; 9] = [
     "e2fsprogs",
     "dosfstools",
 ];
+/// PHP for the web role's PHP sites (stage ว3, docs/web.md; Alpine's PHP-FPM, a temporary path by
+/// blueprint decision 38), as Phai ERP needs it: on the Server's CD (mkimg's `phai_php`, which a test
+/// checks against this) and on every installed Server, run only while a site has `php = yes`.
+pub const SERVER_PHP: [&str; 16] = [
+    "php85",
+    "php85-fpm",
+    "php85-ctype",
+    "php85-iconv",
+    "php85-mbstring",
+    "php85-openssl",
+    "php85-session",
+    "php85-sodium",
+    "php85-xml",
+    "php85-pdo",
+    "php85-pdo_mysql",
+    "php85-mysqli",
+    "php85-dom",
+    "php85-zip",
+    "php85-curl",
+    "php85-fileinfo",
+];
 /// The firmware the Server's CD carries (server/iso/mkimg.phai-server.sh's `phai_firmware`, which
 /// a test checks against this): mini PCs' and servers' LAN, and graphics.
 pub const SERVER_FIRMWARE: [&str; 11] = [
@@ -343,7 +364,9 @@ pub fn steps_for(arch: Arch, edition: Edition, a: &Answers, version: &str, world
     let mut packages: Vec<String> = world.to_vec();
     // each edition's own firmware, as its CD carries it
     let firmware: &[&str] = if edition == Edition::Server { &SERVER_FIRMWARE } else { &DESKTOP_FIRMWARE };
-    for p in arch.extra_packages().into_iter().chain(firmware.iter().copied()) {
+    // and the Server's PHP (ว3), on the disk though the CD does not run it
+    let php: &[&str] = if edition == Edition::Server { &SERVER_PHP } else { &[] };
+    for p in arch.extra_packages().into_iter().chain(firmware.iter().copied()).chain(php.iter().copied()) {
         if !packages.iter().any(|w| w == p) {
             packages.push(p.to_string());
         }
@@ -475,6 +498,26 @@ mod tests {
         let server = steps_for(Arch::X86_64, Edition::Server, &answers::parse("disk = /dev/sda\nerase = yes\n").unwrap(), "0.1.0", &[], 1);
         let apk = server.iter().find_map(|(_, x)| if let Step::Run(v) = x { v.join(" ").starts_with("apk add --root").then(|| v.join(" ")) } else { None }).unwrap();
         assert!(SERVER_FIRMWARE.iter().all(|f| apk.contains(f)) && !apk.contains("nvidia") && !apk.contains("sof-firmware"), "{apk}");
+    }
+
+    /// ว3: the Server's PHP is what its CD carries (mkimg's `phai_php`), and every installed Server
+    /// gets it; a Desktop none.
+    #[test]
+    fn php_is_what_the_server_cd_carries() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let text = std::fs::read_to_string(root.join("server/iso/mkimg.phai-server.sh")).unwrap();
+        let at = text.find("phai_php=\"").unwrap() + "phai_php=\"".len();
+        let end = at + text[at..].find('"').unwrap();
+        let mut cd: Vec<&str> = text[at..end].split_whitespace().collect();
+        let mut ours = SERVER_PHP.to_vec();
+        cd.sort_unstable();
+        ours.sort_unstable();
+        assert_eq!(cd, ours);
+        let a = answers::parse("disk = /dev/sda\nerase = yes\n").unwrap();
+        let apk_of = |e| steps_for(Arch::X86_64, e, &a, "0.1.0", &[], 1).iter().find_map(|(_, x)| if let Step::Run(v) = x { v.join(" ").starts_with("apk add --root").then(|| v.join(" ")) } else { None }).unwrap();
+        let server = apk_of(Edition::Server);
+        assert!(SERVER_PHP.iter().all(|p| server.split(' ').any(|w| w == *p)), "{server}");
+        assert!(!apk_of(Edition::Desktop).contains("php85"));
     }
 
     #[test]

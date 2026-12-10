@@ -2,7 +2,7 @@
 
 > บทบาทที่ 2 ของข้อตัดสิน 50 (blueprint 7.1) เจ้านายรับแบบนี้ 2026-12-09 ("Yes, as proposed")
 > ทำเป็นขั้น: ว1 เว็บแบบโฟลเดอร์ แยกตามชื่อและตามทาง, `/phai/` ยังอยู่, Phai Web (เสร็จ) · ว2 เว็บที่ส่งต่อให้
-> โปรแกรมในเครื่อง (reverse proxy; เสร็จ 2026-12-09) · ว3 PHP สำหรับ Phai ERP (FastCGI, ทางชั่วคราวตามข้อ 38) · ว4 HTTPS ของทุกเว็บ
+> โปรแกรมในเครื่อง (reverse proxy; เสร็จ 2026-12-09) · ว3 PHP สำหรับ Phai ERP (FastCGI, ทางชั่วคราวตามข้อ 38; เสร็จ 2026-12-10) · ว4 HTTPS ของทุกเว็บ
 > (ใบรับรองของออฟฟิศ; เสร็จ 2026-12-10, ACME ทีหลัง)
 
 ## เว็บหนึ่งเว็บคืออะไร
@@ -144,3 +144,52 @@ Phai DHCP, ไม่มีก็ `home.arpa`) ชื่อเต็ม (`erp.exa
 - ตรวจ (2026-12-10, Server ใน QEMU): `w4-test.sh` บนเครื่อง 27 จาก 27 และจาก Windows (Python, TLS 1.3, ตรวจใบรับรองกับผู้รับรอง
   ของเครื่อง) 100 MiB ไบต์ตรงกันใน 3.5 วินาที, คำตอบ chunked 50 MiB, อัปโหลด 100 MiB นับครบ, 100 พร้อมกันในเครื่องตอบครบ, handshake
   ที่ส่งช้าถูกปิดที่ 10.0 วินาที; `phai-web` 900 KiB ก่อนและหลัง
+
+## ว3: PHP สำหรับ Phai ERP (เสร็จ 2026-12-10)
+
+เว็บแบบโฟลเดอร์ที่ติ๊ก **PHP** ใน Phai Web (`php = yes` ในส่วนของเว็บ) เรียกไฟล์ `.php` ของมันด้วย PHP ของ Alpine (PHP-FPM
+8.5) ซึ่งเป็นทางชั่วคราวตามข้อตัดสิน 38 (ทุกอย่างเหนือ kernel จะเป็น Rust ของไผ่) และข้อ 50 (Phai ERP เป็นบทบาทของ Server):
+
+- **phai-web คุยกับ PHP ด้วย FastCGI** ที่เขียนจากข้อกำหนด (FastCGI Specification 1.0: ระเบียน, คู่ชื่อ-ค่า, บทบาท
+  Responder; `crates/phai-web/src/fastcgi.rs`) และหัวคำตอบแบบ CGI (RFC 3875 6.2: `Status`, `Location` ไม่มี Status เป็น 302)
+  ผ่าน `/run/phai-php/php.sock` หนึ่งคำขอต่อหนึ่งการเชื่อมต่อ
+- **ทางไหนไปไหน** (`fastcgi::php_target`): ไฟล์ `.php` ที่มีจริง (ต่อด้วย PATH_INFO ได้: `/index.php/a/b`), ไฟล์อื่นส่งตามเดิม
+  (GET และ HEAD), โฟลเดอร์ใช้ `index.html` ก่อน แล้ว `index.php`; ทางที่ไม่ใช่ไฟล์ไปที่ `index.php` ของเว็บ (front controller
+  ของ Phai ERP และโปรแกรม PHP ส่วนใหญ่ เหมือน `.htaccess` ของมัน) ไม่มีก็ 404; ไฟล์ที่ขึ้นต้นด้วยจุดไม่ถูกเรียกเลย
+- **สิ่งที่ PHP ได้รู้**: ตัวแปรของ CGI/1.1 (`SCRIPT_FILENAME`, `SCRIPT_NAME` รวมทางของเว็บแบบทาง, `REQUEST_URI`,
+  `QUERY_STRING`, `REMOTE_ADDR` จริง, `HTTPS=on` ทาง HTTPS, `REDIRECT_STATUS`) และหัวของผู้ขอเป็น `HTTP_*` **ยกเว้น**
+  `Proxy` (httpoxy: จะกลายเป็น `HTTP_PROXY` ที่โปรแกรมใช้เป็น proxy), `X-Forwarded-*` และ `Forwarded` (มีแต่ phai-web ที่รู้ว่า
+  ใครขอ), และชื่อที่มี `_` (สองหัวที่ต่างกันแค่ `-` กับ `_` จะเป็นชื่อเดียวกัน) `Cookie` ที่ส่งมาสองครั้งต่อกันด้วย `; `
+- **เนื้อคำขอ** ส่งให้ PHP ทีละชิ้นตามที่มา (อัปโหลดขนาดเท่าไรก็ได้ ตาม `post_max_size` 64 MB ของ PHP); เนื้อที่ไม่บอกขนาด
+  (chunked) ได้ 411 เพราะ PHP ต้องมี `CONTENT_LENGTH`; `Expect: 100-continue` ตอบที่นี่
+- **คำตอบ**: สั้นกว่า 256 KiB ส่งพร้อมความยาว ยาวกว่านั้นส่งแบบ chunked ทีละชิ้น (ชิ้นสุดท้ายเมื่อจบครบเท่านั้น ผู้ขอจึงรู้ว่า
+  ขาด); `X-Powered-By` และหัวของการเชื่อมต่อทิ้ง; หัวที่อ่านไม่ได้หรือยาวเกิน 64 KiB คือ 502; PHP ไม่ทำงาน 503 (หน้าภาษาไทย),
+  เกิน 300 วินาที 504; สิ่งที่ PHP เขียนลง STDERR (error_log, fatal error) ไปที่ `/var/log/phai-web.log` พร้อมชื่อเว็บ ไม่เกิน
+  10 บรรทัดต่อคำขอ
+- **PHP-FPM** (`/etc/phai/services/phai-php`, `/etc/phai/php-fpm.conf`): ผู้ใช้ของมันเอง `phai-php` ตั้งแต่เริ่ม (ไม่เคยเป็น root),
+  `pm = ondemand` สูงสุด 16 ตัว หายไปเองเมื่อว่างหนึ่งนาที (ไม่มีใครใช้ก็ไม่กินหน่วยความจำ), `clear_env`, เรียกได้แต่ `.php`,
+  `expose_php` ปิด, session และไฟล์ชั่วคราวใน `/var/lib/phai-php` (0700), เขตเวลาของเครื่อง (`/etc/timezone`), บันทึก
+  `/var/log/phai-php.log`; `localhost` ของ mysqli และ PDO คือ socket ของ Phai SQL (`/run/phai-sql/phai-sql.sock`) จึงไม่มีรหัสผ่าน
+  วิ่งบน TCP และใช้ได้แม้ Phai SQL บังคับ TLS ให้เครื่องในออฟฟิศ
+  - socket อยู่ในโฟลเดอร์ `/run/phai-php` ของ phai-php กลุ่ม phai-web (0750) จึงเปิดได้แค่สองผู้ใช้นี้
+- **phaid เปิดปิด PHP เอง**: ขณะบทบาทเว็บเปิดและมีเว็บที่ `php = yes` และเปิดอยู่ `phaid` สร้างผู้ใช้ `phai-php` ใส่ลิงก์ของ
+  phai-php ใน runlevel แล้วให้ phai-init เปิด; ไม่มีเว็บ PHP แล้ว (หรือปิดบทบาท) เอาลิงก์ออกและ PHP หยุด (ดูทุก 2 วินาที) เครื่องที่ไม่มี
+  PHP บอกครั้งเดียวในบันทึกของ phaid
+- **แผ่นและเครื่องที่ติดตั้ง**: แพ็กเกจ PHP ชุดเดียวกับที่ Phai Suite ใช้ (`php85`, `-fpm`, `ctype`, `iconv`, `mbstring`, `openssl`,
+  `session`, `sodium`, `xml`, `pdo`, `pdo_mysql`, `mysqli`, `dom`, `zip`, `curl`, `fileinfo`) อยู่ในแผ่น (`phai_php` ใน
+  mkimg) แผ่นไม่รัน PHP แต่ติดตั้งลงดิสก์ทุกเครื่อง (`SERVER_PHP` ของ phai-install ซึ่งเทสต์ตรวจให้ตรงกับแผ่น)
+- **Phai ERP บน Phai Server**: วางโปรแกรมที่ `/srv/web/erp` (ไฟล์ 0644), เว็บ `erp` โฟลเดอร์ `/srv/web/erp/public` ติ๊ก PHP;
+  ให้โฟลเดอร์ `storage` และโฟลเดอร์ของโปรแกรม (สำหรับ `config.php`) เป็นของ `phai-php`; `install.defaults.php` บอกฐานข้อมูล
+  (`db_host = localhost`, ผู้ใช้ของ Phai SQL ที่เพิ่มใน Phai SQL) แล้ว `su -s /bin/sh phai-php -c "php85 bin/phai install setup.json URL"`
+  (ใส่ `-d pdo_mysql.default_socket=/run/phai-sql/phai-sql.sock` ด้วย เพราะคำสั่งไม่ได้อ่าน php-fpm.conf) หรือเปิดหน้าติดตั้งของมัน;
+  `config.php` ที่มันเขียน (0644 มีรหัสของฐานข้อมูล) ให้เหลือ 0600
+- **ยังไม่มี**: ขั้นติดตั้ง Phai ERP ในจัดการเซิร์ฟเวอร์ (ปุ่มเดียว: โปรแกรมจัดการของ Phai ERP ตามข้อ 50), ตั้ง `upload_max_filesize`
+  และ PHP ต่อเว็บในหน้าต่าง, PHP เวอร์ชันอื่น
+- ตรวจ (2026-12-10, Server ใน QEMU ที่ ว4 ใช้, PHP 8.5.13 จาก Alpine 3.24): เว็บทดสอบ PHP จาก Windows (`w3-test.py`) 27 จาก 27:
+  front controller, PATH_INFO, ไฟล์ธรรมดา, ไฟล์ซ่อนไม่ถูกเรียก, index ของโฟลเดอร์, ฟอร์มภาษาไทย, เนื้อ 20 MiB ไบต์ตรง, อัปโหลด
+  10 MiB, คำตอบ 50 MiB chunked ครบ, Status/หัว/คุกกี้สองตัวของสคริปต์, 302, สคริปต์ช้า, fatal 500 (และบรรทัดในบันทึก),
+  httpoxy, HTTPS=on, chunked 411, HEAD, session ข้ามคำขอ, รันเป็น phai-php ในเขตเวลาของเครื่อง; 100 คำขอ PHP พร้อมกันในเครื่อง
+  ตอบครบใน 1 วินาที (PHP 15 ตัว ไม่เกินที่ตั้ง), ไม่มีใครใช้หนึ่งนาที PHP เหลือ 0 ตัว, เอา `php = yes` ออก phai-php หยุดและลิงก์หาย
+  ใส่กลับมาเปิดเอง, PHP หยุดขณะเว็บต้องการ: 503 และบันทึก; **Phai ERP** ติดตั้งบน Phai SQL พร้อมข้อมูลตัวอย่างใน 11 วินาที
+  เข้าระบบผ่าน HTTPS หน้าแรกที่มีชื่อบริษัทภาษาไทย และ 25 หน้าของเมนูเปิดได้ (`w3-erp.py` 9 จาก 9); `phai-web` 948 KiB
+

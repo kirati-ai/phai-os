@@ -153,7 +153,14 @@ bounds = [140, 546, 556, 38]
 kind = "checkbox"
 id = "https_only"
 text = "HTTPS เท่านั้น: เปิดด้วย http ก็พาไป https"
-bounds = [140, 594, 556, 28]
+bounds = [140, 594, 300, 28]
+
+# ว3: a folder site's .php files run by PHP (Phai ERP); a path that is no file goes to its index.php
+[[control]]
+kind = "checkbox"
+id = "php"
+text = "PHP: เรียกไฟล์ .php ด้วย PHP"
+bounds = [450, 594, 246, 28]
 
 [[control]]
 kind = "label"

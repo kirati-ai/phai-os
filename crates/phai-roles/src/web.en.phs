@@ -31,6 +31,8 @@ l_folder.Text = Folder
 folder.Text = Empty: /srv/web/the site's name
 # HTTPS เท่านั้น: เปิดด้วย http ก็พาไป https
 https_only.Text = HTTPS only: one opened over http goes to https
+# PHP: เรียกไฟล์ .php ด้วย PHP
+php.Text = PHP: .php files run by PHP
 # เว็บใหม่
 new.Text = New site
 # บันทึก

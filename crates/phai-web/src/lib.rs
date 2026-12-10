@@ -59,6 +59,9 @@ pub struct Site {
     /// over HTTPS. Every site answers over HTTPS either way; the default answers both, since a
     /// machine that has not been told to trust the office's authority yet still opens HTTP.
     pub https_only: bool,
+    /// Its `.php` files run by PHP (stage ว3, `php = yes`; a folder site only): through PHP-FPM
+    /// over FastCGI, and a path that is no file goes to its `index.php` when it has one.
+    pub php: bool,
 }
 
 /// Where a site may pass requests on to, written as it is kept: `ADDRESS:PORT` (IPv4),
@@ -160,6 +163,7 @@ impl Settings {
             pass: Option<String>,
             on: bool,
             https_only: bool,
+            php: bool,
         }
         let mut problems = Vec::new();
         let mut bad = |line: usize, en: String, th: String| problems.push(Problem { line, en, th });
@@ -172,7 +176,7 @@ impl Settings {
                 } else if open.iter().any(|o| o.id == id) {
                     bad(n, format!("site {id} twice"), format!("มีเว็บ {id} สองครั้ง"));
                 }
-                open.push(Open { id: id.to_string(), line: n, names: None, path: None, home: false, folder: None, pass: None, on: true, https_only: false });
+                open.push(Open { id: id.to_string(), line: n, names: None, path: None, home: false, folder: None, pass: None, on: true, https_only: false, php: false });
                 continue;
             }
             let line = raw.split('#').next().unwrap_or("").trim();
@@ -225,6 +229,10 @@ impl Settings {
                     "only" => o.https_only = true,
                     _ => bad(n, format!("https is yes (HTTP and HTTPS) or only (HTTP sent to HTTPS): {v}"), format!("https ต้องเป็น yes (ทั้ง http และ https) หรือ only (http พาไป https): {v}")),
                 },
+                "php" => match yes_no(v) {
+                    Some(b) => o.php = b,
+                    None => bad(n, format!("php is yes or no: {v}"), format!("php ต้องเป็น yes หรือ no: {v}")),
+                },
                 "pass" => match pass_ok(v) {
                     Some(a) => o.pass = Some(a),
                     None => bad(n, format!("cannot pass requests on to {v}: an address and a port, as 127.0.0.1:3000"), format!("ส่งต่อให้ {v} ไม่ได้: เขียนเป็นที่อยู่กับพอร์ต เช่น 127.0.0.1:3000 (ไม่ใช่พอร์ต 80 ของเครื่องนี้)")),
@@ -250,6 +258,10 @@ impl Settings {
             };
             let (folder, pass) = match (o.folder, o.pass) {
                 (Some(f), None) => (f, None),
+                (None, Some(_)) if o.php => {
+                    bad(o.line, format!("site {} passes requests on: php is for a folder", o.id), format!("เว็บ {} ส่งต่อให้โปรแกรม: PHP ใช้ได้กับเว็บแบบโฟลเดอร์เท่านั้น", o.id));
+                    continue;
+                }
                 (None, Some(p)) => (String::new(), Some(p)),
                 (Some(_), Some(_)) => {
                     bad(o.line, format!("site {} has both a folder and pass", o.id), format!("เว็บ {} มีได้อย่างเดียว: โฟลเดอร์ หรือส่งต่อให้โปรแกรม", o.id));
@@ -272,7 +284,7 @@ impl Settings {
                     bad(o.line, format!("site {} has {c} as site {} does", o.id, other.id), format!("เว็บ {} ใช้ {c} ซ้ำกับเว็บ {}", o.id, other.id));
                 }
             }
-            s.sites.push(Site { id: o.id, kind, folder, pass, on: o.on, https_only: o.https_only });
+            s.sites.push(Site { id: o.id, kind, folder, pass, on: o.on, https_only: o.https_only, php: o.php });
         }
         if problems.is_empty() {
             Ok(s)
@@ -359,6 +371,11 @@ pub fn host_of(field: Option<&str>) -> Option<String> {
     };
     let h = h.trim_end_matches('.').to_ascii_lowercase();
     (!h.is_empty()).then_some(h)
+}
+
+/// Is a PHP site on (stage ว3)? PHP-FPM runs only then (phaid looks; docs/web.md).
+pub fn wants_php(s: &Settings) -> bool {
+    s.sites.iter().any(|x| x.on && x.php)
 }
 
 /// Where a request that came over HTTP goes over HTTPS (stage ว4): the name it was sent to
@@ -939,6 +956,18 @@ pub fn error_page(status: u16) -> String {
     page(title, &format!("<h1>{title}</h1><p>{said}</p><p class=\"dim\">{status} · <a href=\"/\">หน้าแรก</a></p>"))
 }
 
+/// The page of a PHP site's request that PHP could not answer (stage ว3).
+pub fn php_error_page(status: u16) -> String {
+    let (title, said) = match status {
+        411 => ("ต้องบอกขนาดของข้อมูล", "ส่งข้อมูลมาพร้อมขนาดของมัน (Content-Length)"),
+        502 => ("PHP ตอบไม่ถูกต้อง", "ผู้ดูแลดูบันทึกของ phai-web ได้ใน /var/log/phai-web.log"),
+        503 => ("PHP ยังไม่พร้อม", "PHP ยังไม่ทำงานหรือมีงานเต็ม ลองอีกครั้งในอีกครู่"),
+        504 => ("PHP ตอบช้าเกินไป", "หน้านี้ใช้เวลานานเกินห้านาที"),
+        _ => return error_page(status),
+    };
+    page(title, &format!("<h1>{title}</h1><p>{said}</p><p class=\"dim\">{status} · <a href=\"/\">หน้าแรก</a></p>"))
+}
+
 /// The first page Phai Web puts in a new site's folder.
 pub fn starter_page(id: &str) -> String {
     page(id, &format!("<h1>{}</h1><p>เว็บนี้พร้อมแล้ว วางไฟล์ของเว็บแทนไฟล์ index.html นี้ในโฟลเดอร์ของมันได้เลย</p>", esc(id)))
@@ -975,6 +1004,9 @@ pub fn set_site(text: &str, site: &Site) -> String {
     }
     if !site.on {
         body.push("on = no".into());
+    }
+    if site.php {
+        body.push("php = yes".into());
     }
     if site.https_only {
         body.push("https = only".into());
@@ -1021,6 +1053,8 @@ pub fn remove_site(text: &str, id: &str) -> String {
     }
     join(&out)
 }
+
+pub mod fastcgi;
 
 #[cfg(test)]
 mod tests;

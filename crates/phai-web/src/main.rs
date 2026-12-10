@@ -9,6 +9,7 @@
 //! bytes by a relay thread beside the one that answers, so both ways answer the same. A thread per connection, at most 256 at once, each request read
 //! within 10 s; a file is sent from the disk a piece at a time. `/phai/` goes to phaid's pages on
 //! the loopback with the request's own Host (their check of Origin needs it).
+//! A site with `php = yes` (stage ว3) has its `.php` files run by PHP-FPM over FastCGI (`phai_web::fastcgi`).
 
 use std::process::ExitCode;
 
@@ -506,7 +507,9 @@ mod linux {
             write_log(shared, &site, &log_line(&when, &peer_ip(&peer), &req.method, &req.target, st, 0, started.elapsed().as_millis() as u64));
             return;
         }
-        if !matches!(route, Route::Pass(..)) {
+        // a site that passes on, and a PHP site, take the body a piece at a time
+        let streams = matches!(route, Route::Pass(..)) || matches!(route, Route::File(site, _) if site.php);
+        if !streams {
             // every other answer reads the body whole, at most Limits::default's
             if let Err(e) = phai_http::read_request_body(&mut r, &mut req, &phai_http::Limits::default()) {
                 if let Some(res) = phai_http::error_response(&e) {
@@ -529,6 +532,10 @@ mod linux {
                 let _ = res.write_to(&mut w, now(), head);
                 let _ = w.close(Shutdown::Both);
                 return;
+            }
+            Route::File(site, rest) if site.php => {
+                let (st, n) = php(&mut r, &mut w, &req, &peer, site, &rest, &k, host.as_deref(), &mut began, https);
+                (site.id.clone(), st, n)
             }
             Route::File(site, _) if !get => (site.id.clone(), send(&mut w, page(405, error_page(405)).with("Allow", "GET, HEAD"), head), 0),
             Route::File(site, rest) => {
@@ -761,6 +768,233 @@ mod linux {
             (Framing::Close, _) => copy(&mut ur, w),
         };
         (res.status, sent)
+    }
+
+    /// PHP-FPM's socket (stage ว3): phaid's service phai-php, its group phai-web (docs/web.md).
+    const PHP_SOCKET: &str = "/run/phai-php/php.sock";
+    /// How long a PHP script may take to begin its answer, and each piece after (a report of a
+    /// year in Phai ERP); PHP's own max_execution_time ends it before.
+    const PHP_SECONDS: u64 = 300;
+    /// An answer of PHP's at most this long is sent with its length; a longer one is chunked.
+    const PHP_HELD: usize = 256 << 10;
+    /// The CGI head of PHP's answer at most this long.
+    const PHP_HEAD_MAX: usize = 64 << 10;
+
+    /// A site of PHP (stage ว3, `php = yes`): a `.php` file (or the site's `index.php` for a
+    /// path that is no file) run by PHP-FPM over FastCGI ([`phai_web::fastcgi`]), the body
+    /// to it a piece at a time (a body of unknown length: 411, as PHP needs CONTENT_LENGTH), its
+    /// answer back with its length when short, chunked when long; any other file sent as it is.
+    /// What PHP writes to its STDERR goes to phai-web's log (the first lines). Its status and the
+    /// bytes of the body sent back.
+    #[allow(clippy::too_many_arguments)]
+    fn php<C: Conn>(r: &mut BufReader<Deadline<C>>, w: &mut C, req: &Request, peer: &SocketAddr, site: &Site, rest: &str, k: &Known, host: Option<&str>, began: &mut Option<Instant>, https: bool) -> (u16, u64) {
+        use phai_http::{ChunkedWriter, Framing};
+        use phai_web::fastcgi::{self as cgi, Php};
+        let head = req.method == "HEAD";
+        let get = req.method == "GET" || head;
+        if req.method == "CONNECT" || req.method == "TRACE" {
+            return (send(w, page(405, error_page(405)), head), 0);
+        }
+        let (file, name, info) = match cgi::php_target(Path::new(&site.folder), rest) {
+            Php::Script { file, name, info } => (file, name, info),
+            Php::File(_) | Php::Slash if get => return file(w, req, site, rest, head, began),
+            Php::File(_) | Php::Slash => return (send(w, page(405, error_page(405)).with("Allow", "GET, HEAD"), head), 0),
+            Php::NotFound => return (send(w, page(404, error_page(404)), head), 0),
+        };
+        let length = match phai_http::request_framing(req) {
+            Ok(Framing::Length(n)) => n,
+            Ok(Framing::None) => 0,
+            Ok(_) => return (send(w, page(411, php_error_page(411)), head), 0),
+            Err(_) => return (send(w, page(400, error_page(400)), head), 0),
+        };
+        let Ok(mut up) = UnixStream::connect(PHP_SOCKET) else {
+            log(&format!("{}: PHP is not running ({PHP_SOCKET})", site.id));
+            return (send(w, page(503, php_error_page(503)), head), 0);
+        };
+        let _ = up.set_write_timeout(Some(Duration::from_secs(WRITE_SECONDS)));
+        let _ = up.set_read_timeout(Some(Duration::from_secs(PHP_SECONDS)));
+        let prefix = match &site.kind {
+            Kind::Path(p) => p.as_str(),
+            _ => "",
+        };
+        let script_name = format!("{prefix}{name}");
+        let peer_ip = peer_ip(peer);
+        let server = host.map(str::to_string).unwrap_or_else(|| k.server.clone());
+        let call = cgi::Call {
+            method: &req.method,
+            target: &req.target,
+            query: &req.query,
+            minor: req.minor,
+            headers: &req.headers,
+            file: &file,
+            name: &script_name,
+            info: &info,
+            root: &site.folder,
+            server: &server,
+            peer: &peer_ip,
+            peer_port: peer.port(),
+            https,
+            length: (length > 0 || !get).then_some(length),
+        };
+        let mut start = cgi::begin();
+        start.extend(cgi::stream(cgi::PARAMS, &cgi::pairs(&cgi::params(&call))));
+        start.extend(cgi::record(cgi::PARAMS, &[]));
+        if up.write_all(&start).is_err() {
+            return (send(w, page(502, php_error_page(502)), head), 0);
+        }
+        // the body: each piece within WRITE_SECONDS, as long as it takes in all
+        {
+            let d = r.get_mut();
+            d.until = Instant::now() + Duration::from_secs(86400);
+            d.idle = Duration::from_secs(WRITE_SECONDS);
+        }
+        if length > 0 && req.header("expect").is_some_and(|e| e.eq_ignore_ascii_case("100-continue")) {
+            let _ = w.write_all(b"HTTP/1.1 100 Continue\r\n\r\n");
+        }
+        let mut left = length;
+        let mut buf = vec![0u8; 32 << 10];
+        while left > 0 {
+            let want = buf.len().min(left as usize);
+            let n = match r.read(&mut buf[..want]) {
+                Ok(0) | Err(_) => {
+                    log(&format!("{}: the request's body ended after {} bytes", site.id, length - left));
+                    let _ = up.write_all(&cgi::record(cgi::ABORT_REQUEST, &[]));
+                    return (send(w, page(400, error_page(400)), head), 0);
+                }
+                Ok(n) => n,
+            };
+            if up.write_all(&cgi::record(cgi::STDIN, &buf[..n])).is_err() {
+                return (send(w, page(502, php_error_page(502)), head), 0);
+            }
+            left -= n as u64;
+        }
+        if up.write_all(&cgi::record(cgi::STDIN, &[])).is_err() {
+            return (send(w, page(502, php_error_page(502)), head), 0);
+        }
+        // the answer: STDOUT's head first, STDERR to the log, END_REQUEST at the end
+        let mut ur = BufReader::new(up);
+        let mut out: Vec<u8> = Vec::new();
+        let mut said = 0;
+        let mut ended = None;
+        let next = |ur: &mut BufReader<UnixStream>, said: &mut usize| -> Result<Vec<u8>, u16> {
+            loop {
+                match cgi::read_record(ur) {
+                    Ok((cgi::STDOUT, b)) => return Ok(b),
+                    Ok((cgi::STDERR, b)) => {
+                        if *said < 10 && !b.is_empty() {
+                            *said += 1;
+                            let t: String = String::from_utf8_lossy(&b).chars().map(|c| if c.is_control() { ' ' } else { c }).take(500).collect();
+                            log(&format!("{}: PHP: {t}", site.id));
+                        }
+                    }
+                    Ok((cgi::END_REQUEST, b)) => return Err(match cgi::end_of(&b).1 {
+                        0 => 0,
+                        _ => 503,
+                    }),
+                    Ok(_) => {}
+                    Err(e) if matches!(e.kind(), io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock) => return Err(504),
+                    Err(_) => return Err(502),
+                }
+            }
+        };
+        let (status, fields, used) = loop {
+            match next(&mut ur, &mut said) {
+                Ok(b) => out.extend_from_slice(&b),
+                Err(e) => {
+                    ended = Some(e);
+                    if out.is_empty() || e != 0 {
+                        let st = if e == 0 { 502 } else { e };
+                        return (send(w, page(st, php_error_page(st)), head), 0);
+                    }
+                }
+            }
+            match cgi::cgi_head(&out) {
+                Some(Ok(h)) => break h,
+                Some(Err(())) => {
+                    log(&format!("{}: PHP's answer has no head that can be read", site.id));
+                    return (send(w, page(502, php_error_page(502)), head), 0);
+                }
+                None if out.len() > PHP_HEAD_MAX || ended.is_some() => return (send(w, page(502, php_error_page(502)), head), 0),
+                None => {}
+            }
+        };
+        out.drain(..used);
+        // hold a short answer whole, to send it with its length
+        while ended.is_none() && out.len() <= PHP_HELD {
+            match next(&mut ur, &mut said) {
+                Ok(b) => out.extend_from_slice(&b),
+                Err(e) => ended = Some(e),
+            }
+        }
+        if let Some(e) = ended.filter(|e| *e != 0) {
+            // PHP stopped before its answer's end, and nothing is sent yet
+            return (send(w, page(e, php_error_page(e)), head), 0);
+        }
+        let mut back = Response::new(status);
+        back.headers = fields.into_iter().filter(|(n, _)| !cgi::dropped_field(n) && !n.eq_ignore_ascii_case("content-length")).collect();
+        if back.header("Server").is_none() {
+            back.headers.push(("Server".into(), SERVER.into()));
+        }
+        let no_body = head || status == 204 || status == 304;
+        let framing = if no_body {
+            Framing::None
+        } else if ended.is_some() {
+            Framing::Length(out.len() as u64)
+        } else if req.minor >= 1 {
+            Framing::Chunked
+        } else {
+            Framing::Close
+        };
+        if w.write_all(&back.head_framed(now(), framing)).is_err() {
+            return (status, 0);
+        }
+        *began = Some(Instant::now());
+        if no_body {
+            return (status, 0);
+        }
+        let mut sent = 0u64;
+        match framing {
+            Framing::Length(_) | Framing::Close => {
+                if w.write_all(&out).is_err() {
+                    return (status, 0);
+                }
+                sent += out.len() as u64;
+                if framing == Framing::Close {
+                    while let Ok(b) = next(&mut ur, &mut said) {
+                        if w.write_all(&b).is_err() {
+                            break;
+                        }
+                        sent += b.len() as u64;
+                    }
+                }
+            }
+            _ => {
+                let mut cw = ChunkedWriter::new(&mut *w);
+                if cw.write_all(&out).is_err() {
+                    return (status, 0);
+                }
+                sent += out.len() as u64;
+                let whole = loop {
+                    match next(&mut ur, &mut said) {
+                        Ok(b) => {
+                            if b.is_empty() {
+                                continue;
+                            }
+                            if cw.write_all(&b).is_err() {
+                                break false;
+                            }
+                            sent += b.len() as u64;
+                        }
+                        Err(e) => break e == 0,
+                    }
+                };
+                // the last chunk only after the whole answer: an asker sees a cut one as cut
+                if whole {
+                    let _ = cw.finish();
+                }
+            }
+        }
+        (status, sent)
     }
 
     /// An upgraded connection (WebSocket): the asker's bytes to the program in a thread of its

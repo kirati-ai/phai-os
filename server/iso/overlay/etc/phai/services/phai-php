@@ -1,0 +1,15 @@
+# Phai Server's PHP (stage ว3 of the web role, docs/web.md): Alpine's PHP-FPM, a temporary path
+# (blueprint 7.1 decision 38: everything but the kernel ends as Phai's own Rust) for Phai ERP.
+# Not in a runlevel: phaid links it while the web role is on and a site of /etc/phai/web.conf has
+# `php = yes`, and takes the link away when none has (crates/phaid/src/web.rs). It runs as its own
+# user phai-php from the start, never root (phaid makes the user). phai-web reaches it through
+# /run/phai-php/php.sock: the folder is phai-php's with the group phai-web, so only those two
+# open it.
+before = mkdir -p /run/phai-php /var/lib/phai-php/sessions /var/lib/phai-php/tmp && chown phai-php:phai-web /run/phai-php && chmod 0750 /run/phai-php && chown -R phai-php:phai-php /var/lib/phai-php && chmod 0700 /var/lib/phai-php
+# PHP-FPM opens its log itself, as phai-php (phai-init's open file cannot be opened again by another user)
+before = touch /var/log/phai-php.log && chown phai-php:phai-php /var/log/phai-php.log && chmod 0640 /var/log/phai-php.log
+# the settings with this machine's time zone (/etc/timezone, written by the installer and the time page)
+before = z=$(tr -cd 'A-Za-z0-9/_+-' < /etc/timezone 2>/dev/null); [ -n "$z" ] || z=Asia/Bangkok; sed "s|^php_value\[date.timezone\] = .*|php_value[date.timezone] = $z|" /etc/phai/php-fpm.conf > /run/phai-php/php-fpm.conf
+user = phai-php
+run = /usr/sbin/php-fpm85 --nodaemonize --fpm-config /run/phai-php/php-fpm.conf
+after = phaid

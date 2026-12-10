@@ -10,7 +10,7 @@ fn settings() -> Settings {
 fn the_settings_are_read() {
     let s = settings();
     assert_eq!(s.sites.len(), 3);
-    assert_eq!(s.sites[0], Site { id: "intranet".into(), kind: Kind::Names(vec!["intranet".into(), "intranet.example.com".into()]), folder: "/srv/web/intranet".into(), pass: None, on: true, https_only: false });
+    assert_eq!(s.sites[0], Site { id: "intranet".into(), kind: Kind::Names(vec!["intranet".into(), "intranet.example.com".into()]), folder: "/srv/web/intranet".into(), pass: None, on: true, https_only: false, php: false });
     assert_eq!(s.sites[1].kind, Kind::Path("/wiki".into()));
     assert!(!s.sites[1].on);
     assert_eq!(s.sites[2].kind, Kind::Home);
@@ -252,7 +252,7 @@ fn the_servers_own_pages() {
 fn phai_web_changes_one_site_and_keeps_the_rest() {
     let s = settings();
     // a new site at the end, under the others
-    let mut more = Site { id: "erp".into(), kind: Kind::Names(vec!["erp".into()]), folder: "/srv/web/erp".into(), pass: None, on: true, https_only: false };
+    let mut more = Site { id: "erp".into(), kind: Kind::Names(vec!["erp".into()]), folder: "/srv/web/erp".into(), pass: None, on: true, https_only: false, php: false };
     let t = set_site(CONF, &more);
     assert!(t.starts_with("# the office's sites\n[site intranet]\n"));
     assert!(t.ends_with("folder = /srv/web/home\n\n[site erp]\nname = erp\nfolder = /srv/web/erp\n"), "{t}");
@@ -415,4 +415,115 @@ fn https_only_and_where_http_goes() {
     let (_, h) = head_of("GET / HTTP/1.1\r\nHost: erp\r\n\r\n");
     let out = pass_head("GET", "/", &h, "192.168.50.100", Some("erp"), &s.sites[0], "office-srv", phai_http::Framing::None, true).unwrap();
     assert!(out.contains("X-Forwarded-Proto: https\r\n") && out.contains(";proto=https\r\n"), "{out}");
+}
+
+/// Stage ว3: `php = yes` read and written back, refused for a site that passes on; FastCGI's
+/// records and name-value pairs as the specification gives them (lengths of 1 and 4 bytes,
+/// padding to 8, a stream cut at 65535); the CGI head (Status, Location, LF alone, a bad head).
+#[test]
+fn fastcgi_and_php_settings() {
+    use crate::fastcgi::*;
+    let s = Settings::parse("[site erp]\nname = erp\nfolder = /srv/web/erp/public\nphp = yes\n").unwrap();
+    assert!(s.sites[0].php && wants_php(&s));
+    assert!(set_site("", &s.sites[0]).contains("folder = /srv/web/erp/public\nphp = yes\n"));
+    assert_eq!(Settings::parse(&set_site("", &s.sites[0])).unwrap().sites[0], s.sites[0]);
+    assert!(Settings::parse("[site a]\nname = a\npass = 127.0.0.1:3000\nphp = yes\n").is_err());
+    assert!(Settings::parse("[site a]\nname = a\nfolder = /srv/a\nphp = maybe\n").is_err());
+    let off = Settings::parse("[site erp]\nname = erp\nfolder = /srv/web/erp\nphp = yes\non = no\n").unwrap();
+    assert!(!wants_php(&off), "a stopped PHP site needs no PHP-FPM");
+    // records
+    let r = record(PARAMS, b"abc");
+    assert_eq!(r, [1, 4, 0, 1, 0, 3, 5, 0, b'a', b'b', b'c', 0, 0, 0, 0, 0]);
+    assert_eq!(record(STDIN, &[]), [1, 5, 0, 1, 0, 0, 0, 0]);
+    assert_eq!(begin(), [1, 1, 0, 1, 0, 8, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0]);
+    let big = vec![7u8; MAX + 10];
+    let st = stream(STDIN, &big);
+    let mut rd = &st[..];
+    let (k1, a) = read_record(&mut rd).unwrap();
+    let (k2, b) = read_record(&mut rd).unwrap();
+    assert_eq!((k1, a.len(), k2, b.len(), rd.len()), (STDIN, MAX, STDIN, 10, 0));
+    // pairs: a long value takes four bytes of length with the top bit
+    let long = "x".repeat(200);
+    let p = pairs(&[("A".into(), "1".into()), ("LONG".into(), long.clone())]);
+    assert_eq!(&p[..4], &[1, 1, b'A', b'1']);
+    assert_eq!(&p[4..9], &[4, 0x80, 0, 0, 200]);
+    assert_eq!(read_pairs(&p).unwrap(), vec![("A".to_string(), "1".to_string()), ("LONG".to_string(), long)]);
+    // the end and another request's record
+    assert_eq!(end_of(&[0, 0, 0, 3, 0, 0, 0, 0]), (3, 0));
+    let mut other = &[1u8, 6, 0, 2, 0, 0, 0, 0][..];
+    assert!(read_record(&mut other).is_err());
+    // the CGI head
+    assert_eq!(cgi_head(b"Content-Type: text/html\r\n"), None, "not ended yet");
+    let (st, f, used) = cgi_head(b"Status: 404 Not Found\r\nContent-Type: text/html\r\nSet-Cookie: a=1\r\nSet-Cookie: b=2\r\n\r\n<p>").unwrap().unwrap();
+    assert_eq!((st, f.len(), used), (404, 3, 84));
+    assert_eq!(cgi_head(b"Location: https://erp/x\n\nbody").unwrap().unwrap().0, 302);
+    assert_eq!(cgi_head(b"Location: /local\r\n\r\n").unwrap().unwrap().0, 200, "a local Location with no Status is the script's own");
+    assert_eq!(cgi_head(b"X-Powered-By: PHP/8.5\r\nContent-Type: text/plain\r\n\r\nhi").unwrap().unwrap().0, 200);
+    assert!(cgi_head(b"no colon here\r\n\r\n").unwrap().is_err());
+    assert!(cgi_head(b"Status: 99999\r\n\r\n").unwrap().is_err());
+    assert!(dropped_field("X-Powered-By") && dropped_field("Transfer-Encoding") && !dropped_field("Set-Cookie"));
+}
+
+/// Stage ว3: what a path of a PHP site is (a script with PATH_INFO, a file, a folder's index,
+/// the front controller), and what PHP is told (httpoxy, fields with `_`, forwarded fields).
+#[test]
+fn php_paths_and_params() {
+    use crate::fastcgi::*;
+    let dir = std::env::temp_dir().join(format!("phai-web-php-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("css")).unwrap();
+    std::fs::create_dir_all(dir.join("shop")).unwrap();
+    std::fs::create_dir_all(dir.join("docs")).unwrap();
+    std::fs::write(dir.join("index.php"), "<?php").unwrap();
+    std::fs::write(dir.join("info.php"), "<?php").unwrap();
+    std::fs::write(dir.join("css/a.css"), "a{}").unwrap();
+    std::fs::write(dir.join("shop/index.php"), "<?php").unwrap();
+    std::fs::write(dir.join("docs/index.html"), "<p>").unwrap();
+    std::fs::write(dir.join(".env.php"), "<?php").unwrap();
+    let real = dir.canonicalize().unwrap();
+    let script = |name: &str, info: &str, file: &str| Php::Script { file: real.join(file), name: name.into(), info: info.into() };
+    assert_eq!(php_target(&dir, "/info.php"), script("/info.php", "", "info.php"));
+    assert_eq!(php_target(&dir, "/info.php/a/b"), script("/info.php", "/a/b", "info.php"));
+    assert_eq!(php_target(&dir, "/css/a.css"), Php::File(real.join("css").join("a.css")));
+    assert_eq!(php_target(&dir, "/shop/"), script("/shop/index.php", "", "shop/index.php"));
+    assert_eq!(php_target(&dir, "/shop"), Php::Slash);
+    assert_eq!(php_target(&dir, "/docs/"), Php::File(real.join("docs").join("index.html")), "a folder's index.html before index.php");
+    assert_eq!(php_target(&dir, "/invoices/42"), script("/index.php", "", "index.php"), "the front controller");
+    assert_eq!(php_target(&dir, "/"), script("/index.php", "", "index.php"));
+    assert_eq!(php_target(&dir, "/nope.php"), script("/index.php", "", "index.php"), "a missing script: the front controller");
+    assert_eq!(php_target(&dir, "/.env.php"), script("/index.php", "", "index.php"), "a hidden file is never run");
+    std::fs::remove_file(dir.join("index.php")).unwrap();
+    assert_eq!(php_target(&dir, "/invoices/42"), Php::NotFound);
+    // what PHP is told
+    let h = vec![
+        ("host".to_string(), "erp".to_string()),
+        ("content-type".to_string(), "application/x-www-form-urlencoded".to_string()),
+        ("content-length".to_string(), "3".to_string()),
+        ("proxy".to_string(), "http://evil:8080".to_string()),
+        ("x_real_ip".to_string(), "6.6.6.6".to_string()),
+        ("x-forwarded-for".to_string(), "6.6.6.6".to_string()),
+        ("cookie".to_string(), "a=1".to_string()),
+        ("cookie".to_string(), "b=2".to_string()),
+        ("accept-language".to_string(), "th".to_string()),
+    ];
+    let file = real.join("info.php");
+    let c = Call { method: "POST", target: "/info.php/x?y=1", query: "y=1", minor: 1, headers: &h, file: &file, name: "/info.php", info: "/x", root: "/srv/web/erp", server: "erp", peer: "192.168.50.100", peer_port: 50000, https: true, length: Some(3) };
+    let p = params(&c);
+    let get = |k: &str| p.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
+    assert_eq!(get("SCRIPT_NAME"), Some("/info.php"));
+    assert_eq!(get("PATH_INFO"), Some("/x"));
+    assert_eq!(get("REQUEST_URI"), Some("/info.php/x?y=1"));
+    assert_eq!(get("CONTENT_TYPE"), Some("application/x-www-form-urlencoded"));
+    assert_eq!(get("CONTENT_LENGTH"), Some("3"));
+    assert_eq!(get("HTTPS"), Some("on"));
+    assert_eq!(get("SERVER_PORT"), Some("443"));
+    assert_eq!(get("REMOTE_ADDR"), Some("192.168.50.100"));
+    assert_eq!(get("HTTP_PROXY"), None, "httpoxy");
+    assert_eq!(get("HTTP_X_REAL_IP"), None, "a name with _ is dropped");
+    assert_eq!(get("HTTP_X_FORWARDED_FOR"), None);
+    assert_eq!(get("HTTP_CONTENT_LENGTH"), None);
+    assert_eq!(get("HTTP_COOKIE"), Some("a=1; b=2"));
+    assert_eq!(get("HTTP_ACCEPT_LANGUAGE"), Some("th"));
+    assert_eq!(get("REDIRECT_STATUS"), Some("200"));
+    let _ = std::fs::remove_dir_all(&dir);
 }
