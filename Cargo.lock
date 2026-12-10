@@ -1226,11 +1226,7 @@ dependencies = [
 name = "phai-app"
 version = "0.1.0"
 dependencies = [
- "phai-display",
- "phai-icon",
- "phai-input",
- "phai-surface",
- "phai-wayland",
+ "phai-ui",
 ]
 
 [[package]]
@@ -1278,6 +1274,10 @@ version = "0.1.0"
 dependencies = [
  "phai-sys",
 ]
+
+[[package]]
+name = "phai-counter"
+version = "0.2.25"
 
 [[package]]
 name = "phai-cron"
@@ -1622,6 +1622,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "phai-ui"
+version = "0.2.25"
+dependencies = [
+ "phai-chart",
+ "phai-counter",
+ "phai-display",
+ "phai-icon",
+ "phai-input",
+ "phai-surface",
+ "phai-theme",
+ "phai-wayland",
+ "phai-webview",
+ "windows",
+]
+
+[[package]]
 name = "phai-update"
 version = "0.1.0"
 dependencies = [
@@ -1674,6 +1690,10 @@ dependencies = [
  "phai-sys",
  "phai-tls",
 ]
+
+[[package]]
+name = "phai-webview"
+version = "0.2.25"
 
 [[package]]
 name = "phai-wifi"
