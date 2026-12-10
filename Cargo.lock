@@ -1223,13 +1223,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "phai-app"
-version = "0.1.0"
-dependencies = [
- "phai-ui",
-]
-
-[[package]]
 name = "phai-audio"
 version = "0.1.0"
 
