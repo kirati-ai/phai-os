@@ -369,6 +369,9 @@ mod desk {
         /// many tries were wrong, and no try before this moment (each wrong one waits longer).
         sudo: Sudo,
         sudo_then: Vec<String>,
+        /// The machine's new name to give phaid (`set-hostname`) once the password is right, in
+        /// place of a command (จัดการเซิร์ฟเวอร์'s ชื่อเครื่องและเวลา).
+        sudo_host: Option<String>,
         /// The session's `phai-ask` socket (ask_socket), once a person is logged in.
         asks: Option<UnixListener>,
         sudo_fails: u32,
@@ -857,6 +860,7 @@ mod desk {
             started_at: Instant::now(),
             sudo: Sudo::default(),
             sudo_then: Vec::new(),
+            sudo_host: None,
             asks: None,
             sudo_fails: 0,
             sudo_after: Instant::now(),
@@ -1599,6 +1603,37 @@ mod desk {
                 SrvCtl::Restart => self.ask_owner("การเริ่มเครื่องใหม่", "reboot"),
                 SrvCtl::Shutdown => self.ask_owner("การปิดเครื่อง", "poweroff"),
                 SrvCtl::Open(cmd) => self.launch(cmd),
+                SrvCtl::Rename => match phai_display::server_manager::rename_asked(&self.server) {
+                    Err(why) => self.server.note = why,
+                    Ok(name) => {
+                        self.server.name_focus = false;
+                        // the live CD has no password (nobody has one there): straight to phaid
+                        match self.person.clone().filter(|_| !self.live) {
+                            None => self.rename_now(name),
+                            Some(a) => {
+                                self.server.note = format!("ใส่รหัสผ่านเพื่อเปลี่ยนชื่อเครื่องเป็น {name}");
+                                self.sudo = Sudo { who: a.full_name.clone(), what: format!("การเปลี่ยนชื่อเครื่องเป็น {name}"), password: String::new(), note: String::new(), show: false };
+                                self.sudo_then = Vec::new();
+                                self.sudo_host = Some(name);
+                                if !self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, SUDO_WIN)) {
+                                    let (x, y) = ((self.w() - SUDO_W) / 2, (self.h() - SUDO_H + menubar_h()) / 2);
+                                    self.wins.push(Win { client: ABOUT, toplevel: SUDO_WIN, surface: 0, x, y, minimized: false, saved: None, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None });
+                                }
+                                self.set_focus(Some((ABOUT, SUDO_WIN)));
+                            }
+                        }
+                    }
+                },
+            }
+            self.full = true;
+        }
+
+        /// phaid renames the machine (set-hostname), the page saying what it is doing; phaid
+        /// starts again after its answer, so the page is read again a few seconds later.
+        fn rename_now(&mut self, name: String) {
+            self.server_job(&format!("กำลังเปลี่ยนชื่อเครื่องเป็น {name} (ถามในวงแลนก่อนว่ามีเครื่องอื่นใช้ชื่อนี้ไหม)…"), "set-hostname", vec![("name".into(), phai_json::Value::from(name.as_str()))], |v| phai_display::server_manager::renamed_words(v));
+            if self.server.note.starts_with("กำลังเปลี่ยนชื่อ") {
+                self.server.name_edit = Default::default();
             }
             self.full = true;
         }
@@ -1861,6 +1896,7 @@ mod desk {
             };
             self.sudo = Sudo { who: a.full_name.clone(), what: what.into(), password: String::new(), note: String::new(), show: false };
             self.sudo_then = argv;
+            self.sudo_host = None;
             if !self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, SUDO_WIN)) {
                 let (x, y) = ((self.w() - SUDO_W) / 2, (self.h() - SUDO_H + menubar_h()) / 2);
                 self.wins.push(Win { client: ABOUT, toplevel: SUDO_WIN, surface: 0, x, y, minimized: false, saved: None, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None });
@@ -1907,7 +1943,13 @@ mod desk {
                 return;
             }
             self.sudo_fails = 0;
+            let host = self.sudo_host.take();
             self.sudo_close();
+            if let Some(name) = host {
+                eprintln!("phai-display: the owner's password was right: set-hostname {name}");
+                self.rename_now(name);
+                return;
+            }
             let argv = std::mem::take(&mut self.sudo_then);
             eprintln!("phai-display: the owner's password was right: {} as root", argv.join(" "));
             self.run_root(&argv);
@@ -1915,6 +1957,7 @@ mod desk {
 
         fn sudo_close(&mut self) {
             self.sudo.password = String::new();
+            self.sudo_host = None;
             self.sudo.note.clear();
             if let Some(i) = self.wins.iter().position(|w| (w.client, w.toplevel) == (ABOUT, SUDO_WIN)) {
                 self.wins.remove(i);
@@ -3291,53 +3334,15 @@ mod desk {
             self.full = true;
         }
 
-        /// Typing on the installer's person page: Tab, the arrows and Enter go between the fields,
-        /// Enter on the last one installs, Esc goes back. The login name takes only what it may hold.
+        /// Typing on the installer's machine card and person page (`setup::key`): each field is
+        /// Studio's text box (the caret, Ctrl+A, Home, End, Delete), keeping what it may hold;
+        /// Tab, the arrows and Enter go between the fields, Enter on the last one installs, Esc
+        /// goes back; on the machine card the arrows step through the zones.
         fn person_key(&mut self, press: Option<Press>) {
-            // the first card has one field, the machine's name; the arrows step through the zones
-            if self.setup.page == 6 {
-                self.setup.field = shell::MACHINE_FIELD;
-                match press {
-                    Some(Press::Char(_) | Press::Key(phai_input::KEY_BACKSPACE)) => {}
-                    Some(Press::Key(k @ (phai_input::KEY_UP | phai_input::KEY_DOWN))) => return self.setup_click(Ctl::Zone(k == phai_input::KEY_DOWN)),
-                    _ => return,
-                }
-            }
-            let s = &mut self.setup;
-            let n = shell::PERSON_FIELDS.len();
-            match press {
-                Some(Press::Char(c)) => {
-                    let f = s.field;
-                    let c = if f == 1 || f == 4 { c.to_ascii_lowercase() } else { c };
-                    let ok = match f {
-                        1 => (c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_') && s.login.len() < 32,
-                        4 => (c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') && s.machine.len() < 63,
-                        0 => !c.is_control() && s.full_name.chars().count() < 64,
-                        _ => !c.is_control() && s.field_text(f).chars().count() < 128,
-                    };
-                    if ok {
-                        s.field_text(f).push(c);
-                        s.note.clear();
-                    }
-                }
-                Some(Press::Key(phai_input::KEY_BACKSPACE)) => {
-                    let t = s.field_text(s.field);
-                    let stops = phai_font::shape::caret_stops(t);
-                    let cut = stops.iter().rev().nth(1).copied().unwrap_or(0);
-                    t.truncate(cut);
-                }
-                Some(Press::Key(phai_input::KEY_TAB)) if self.kb.shift => s.field = (s.field + n - 1) % n,
-                Some(Press::Key(phai_input::KEY_TAB | phai_input::KEY_DOWN)) => s.field = (s.field + 1) % n,
-                Some(Press::Key(phai_input::KEY_UP)) => s.field = s.field.saturating_sub(1),
-                Some(Press::Key(phai_input::KEY_ENTER)) => {
-                    if s.field + 1 < n {
-                        s.field += 1;
-                    } else {
-                        self.setup_click(Ctl::Start);
-                    }
-                }
-                Some(Press::Key(phai_input::KEY_ESC)) => s.page = 0,
-                _ => {}
+            let Some((r, _)) = self.wins.iter().find(|w| (w.client, w.toplevel) == (ABOUT, SETUP_WIN)).and_then(|w| self.content(w)) else { return };
+            let ctl = phai_display::setup::key(&mut shell::Surface { c: &mut self.canvas, look: &mut self.look }, r, &mut self.setup, press, self.kb.shift, self.kb.ctrl);
+            if let Some(c) = ctl {
+                self.setup_click(c);
             }
             self.full = true;
         }
@@ -4297,6 +4302,7 @@ mod desk {
                     SETUP_WIN => "setup",
                     CONTROL_WIN => "settings",
                     // the program the password is for (Phai DHCP, ผู้ใช้), else the admin terminal
+                    SUDO_WIN if self.sudo_host.is_some() => "server-manager",
                     SUDO_WIN => {
                         let asked = self.sudo_then.join(" ");
                         let asked = if asked == "phai-users" { "users".to_string() } else { asked };
@@ -5133,6 +5139,15 @@ mod desk {
                         }
                         Part::Content if (key.0, key.1) == (ABOUT, SERVER_WIN) => {
                             if let Some((r, _)) = self.content(&self.wins[i]) {
+                                // the name box (Studio's text box): the keyboard in it, the caret where pressed
+                                let area = shell::to_surface(r);
+                                let mut l = phai_display::server_manager::live(&self.server);
+                                if phai_display::server_manager_ui::FORM.click_text(&mut shell::Surface { c: &mut self.canvas, look: &mut self.look }, area, &mut l, x, y) {
+                                    phai_display::server_manager::keep_name(&mut self.server, &l);
+                                    self.full = true;
+                                    return;
+                                }
+                                self.server.name_focus = false;
                                 // the form's (designed in Phai Studio), then what a page lists
                                 let k = phai_display::server_manager::click(shell::to_surface(r), &self.server, x, y)
                                     .or_else(|| shell::server_controls(r, &self.server).iter().find(|(b, _)| b.contains(x, y)).map(|&(_, k)| k));
@@ -5156,6 +5171,10 @@ mod desk {
                             if let Some((r, _)) = self.content(&self.wins[i]) {
                                 if let Some(&(_, ctl)) = phai_display::setup::controls(r, &self.setup).iter().find(|(b, _)| b.contains(x, y)) {
                                     self.setup_click(ctl);
+                                    // a field: the caret where the click landed, as in every box
+                                    if let Ctl::Field(_) = ctl {
+                                        phai_display::setup::click_field(&mut shell::Surface { c: &mut self.canvas, look: &mut self.look }, r, &mut self.setup, x, y);
+                                    }
                                 }
                             }
                         }
@@ -5344,6 +5363,49 @@ mod desk {
             if pressed && self.menu.is_none() && self.focus == Some((ABOUT, SUDO_WIN)) {
                 self.sudo_key(press);
                 return;
+            }
+            // จัดการเซิร์ฟเวอร์'s name box, in Studio's own way of typing; Enter renames
+            if pressed && self.menu.is_none() && self.focus == Some((ABOUT, SERVER_WIN)) && self.server.name_focus && self.server.page == 4 {
+                use phai_surface::EditKey as E;
+                let ctrl = self.kb.ctrl;
+                let k = match press {
+                    // Ctrl+A: KEY_A is 30 (linux/input-event-codes.h), whatever the layout gives
+                    Some(Press::Key(30)) if ctrl => Some(E::SelectAll),
+                    Some(Press::Char('a' | 'A' | 'ฟ' | 'ฤ')) if ctrl => Some(E::SelectAll),
+                    Some(Press::Char(c)) if !c.is_control() && !ctrl => Some(E::Char(c)),
+                    Some(Press::Key(phai_input::KEY_BACKSPACE)) => Some(E::Backspace),
+                    Some(Press::Key(phai_input::KEY_DELETE)) => Some(E::Delete),
+                    Some(Press::Key(phai_input::KEY_LEFT)) => Some(E::Left),
+                    Some(Press::Key(phai_input::KEY_RIGHT)) => Some(E::Right),
+                    Some(Press::Key(phai_input::KEY_HOME)) => Some(E::Home),
+                    Some(Press::Key(phai_input::KEY_END)) => Some(E::End),
+                    Some(Press::Key(phai_input::KEY_ENTER)) => Some(E::Enter),
+                    Some(Press::Key(phai_input::KEY_ESC)) => {
+                        self.server.name_focus = false;
+                        self.full = true;
+                        return;
+                    }
+                    _ => None,
+                };
+                if let Some(k) = k {
+                    if k == E::Enter {
+                        self.server_click(shell::SrvCtl::Rename);
+                        return;
+                    }
+                    let typed = self.server.name_edit.text.clone();
+                    if let Some(k) = phai_display::server_manager::name_key(&typed, k) {
+                        if let Some((r, _)) = self.wins.iter().find(|w| (w.client, w.toplevel) == (ABOUT, SERVER_WIN)).and_then(|w| self.content(w)) {
+                            let mut l = phai_display::server_manager::live(&self.server);
+                            phai_display::server_manager_ui::FORM.type_key(&mut shell::Surface { c: &mut self.canvas, look: &mut self.look }, shell::to_surface(r), &mut l, k);
+                            phai_display::server_manager::keep_name(&mut self.server, &l);
+                        }
+                    } else {
+                        // a letter it cannot take (Thai, a space, a dot): said, not typed
+                        self.server.note = "ชื่อเครื่องใช้ภาษาอังกฤษตัวเล็ก ตัวเลข และ - ได้ไม่เกิน 63 ตัว (กด ~ เพื่อสลับภาษา)".into();
+                    }
+                    self.full = true;
+                    return;
+                }
             }
             // แผงควบคุม's boxes (search, a program's new name), in Studio's own way of typing
             if pressed && self.menu.is_none() && self.focus == Some((ABOUT, CONTROL_WIN)) {

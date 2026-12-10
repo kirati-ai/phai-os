@@ -107,7 +107,15 @@ fn main() {
         thai_layout: 0,
         field: if page == Some(6) { phai_display::shell::MACHINE_FIELD } else { 3 },
         note: if page == Some(6) { String::new() } else if a.iter().any(|v| v == "en") { "The two passwords are not the same".into() } else { "รหัสผ่านสองช่องไม่ตรงกัน".into() },
+        carets: [None; 5],
     };
+    // `chosen`: each field's words all chosen (Ctrl+A), as the form draws a choice
+    let mut setup = setup;
+    if a.iter().any(|v| v == "chosen") {
+        for f in 0..5 {
+            setup.carets[f] = Some(phai_display::shell::Caret { at: setup.field_str(f).len(), anchor: Some(0), top: 0 });
+        }
+    }
     let mut scene = scene;
     // `hover`: the dock's fourth icon under the pointer, as a spring that has settled
     let mut sp = phai_display::spring::Springs::default();
@@ -169,6 +177,9 @@ fn main() {
         },
         office_from: 0,
         confirm: Some("boss".into()),
+        // ชื่อเครื่องและเวลา: a new name being typed in the box
+        name_edit: phai_surface::edit::Edit::new(if server_page == Some(4) { "office-2" } else { "" }),
+        name_focus: server_page == Some(4),
     };
     {
         // a minute of made-up work for ประสิทธิภาพ

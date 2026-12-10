@@ -1827,6 +1827,18 @@ pub struct Setup {
     pub thai_layout: u8,
     pub field: usize,
     pub note: String,
+    /// Where each field's caret was left and what is chosen in it (Studio's text box, kept
+    /// between keys; `field_text`'s numbers). None: at the end, as a field is first shown.
+    pub carets: [Option<Caret>; 5],
+}
+
+/// A field's caret, its choice and the first byte it shows ([`phai_surface::edit::Edit`]
+/// without its words, which stay in [`Setup`]'s own strings).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Caret {
+    pub at: usize,
+    pub anchor: Option<usize>,
+    pub top: usize,
 }
 
 /// The fields of the person's page, in order.
@@ -1878,6 +1890,17 @@ impl Setup {
             2 => &mut self.password,
             3 => &mut self.again,
             _ => &mut self.machine,
+        }
+    }
+
+    /// The text of field `i`, to read.
+    pub fn field_str(&self, i: usize) -> &str {
+        match i {
+            0 => &self.full_name,
+            1 => &self.login,
+            2 => &self.password,
+            3 => &self.again,
+            _ => &self.machine,
         }
     }
 
@@ -1972,6 +1995,10 @@ pub struct ServerView {
     /// whose เอาออก was pressed once (a second press removes it).
     pub office_from: usize,
     pub confirm: Option<String>,
+    /// ชื่อเครื่องและเวลา: the new name typed (Studio's text box, kept between frames) and
+    /// whether the keyboard is in it.
+    pub name_edit: phai_surface::edit::Edit,
+    pub name_focus: bool,
 }
 
 /// How many machines ออฟฟิศ shows at once (the rest a page further).
@@ -2020,6 +2047,9 @@ pub enum SrvCtl {
     Machines(bool),
     /// A role's own program (`phai-roles dhcp`), opened as root after the owner's password.
     Open(&'static str),
+    /// ชื่อเครื่องและเวลา: the machine renamed to the name typed (phaid's set-hostname), after
+    /// the owner's password.
+    Rename,
 }
 
 pub const SERVER_W: i32 = 860;

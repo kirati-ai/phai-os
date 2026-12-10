@@ -12,9 +12,10 @@
 //! state and says where each control is (`Ctl`) for main.rs's press, cursor and damage.
 
 use crate::canvas::Rect;
-use crate::shell::{self, Ctl, Setup, MACHINE_FIELD, ZONES};
+use crate::shell::{self, Caret, Ctl, Setup, MACHINE_FIELD, ZONES};
+use phai_input::Press;
 use phai_surface::edit::Edit;
-use phai_surface::{Form, Live, Painter, Springs};
+use phai_surface::{EditKey, Form, Live, Painter, Springs};
 
 /// The form of the page the installer is on.
 pub fn form(s: &Setup) -> &'static Form<'static> {
@@ -145,7 +146,7 @@ pub fn live(s: &Setup) -> Live {
             line_or_note(&mut live, s);
             pick(f, &mut live, "lang", s.lang.min(1) as usize);
             pick(f, &mut live, "keys", s.thai_layout.min(1) as usize);
-            live.edits.insert("machine".into(), Edit::new(s.machine.as_str()));
+            live.edits.insert("machine".into(), edit_of(s, MACHINE_FIELD));
             live.focus = Some("machine".into());
             live.checked.insert("machine_label".into());
             let (tz, th, en) = ZONES[s.zone.min(ZONES.len() - 1)];
@@ -158,8 +159,8 @@ pub fn live(s: &Setup) -> Live {
         4 => {
             line_or_note(&mut live, s);
             let ids = ["name", "login", "password", "again"];
-            for (id, v) in ids.iter().zip([&s.full_name, &s.login, &s.password, &s.again]) {
-                live.edits.insert((*id).into(), Edit::new(v.as_str()));
+            for (f, id) in ids.iter().enumerate() {
+                live.edits.insert((*id).into(), edit_of(s, f));
             }
             // the field typed in, and its label brighter (label.dim:checked)
             let field = s.field.min(ids.len() - 1);
@@ -210,6 +211,178 @@ pub fn live(s: &Setup) -> Live {
         }
     }
     live
+}
+
+/// The ids of the person's page's fields, in `Setup::field`'s order.
+const PERSON_IDS: [&str; 4] = ["name", "login", "password", "again"];
+
+/// The field the keyboard is in: the machine's name on its card, else one of the person's.
+fn field_of(s: &Setup) -> (usize, &'static str) {
+    if s.page == 6 {
+        (MACHINE_FIELD, "machine")
+    } else {
+        let f = s.field.min(PERSON_IDS.len() - 1);
+        (f, PERSON_IDS[f])
+    }
+}
+
+/// Field `f`'s box as Studio's text box has it: its words, with the caret and the choice where
+/// they were left; at the end when none was kept or it no longer stands on the words (a name
+/// changed by the program, or shortened).
+pub fn edit_of(s: &Setup, f: usize) -> Edit {
+    let text = s.field_str(f);
+    let mut e = Edit::new(text);
+    let on = |i: usize| i <= text.len() && text.is_char_boundary(i);
+    if let Some(c) = s.carets.get(f).copied().flatten() {
+        if on(c.at) && c.anchor.is_none_or(on) && on(c.top) {
+            (e.caret, e.anchor, e.top) = (c.at, c.anchor, c.top);
+        }
+    }
+    e
+}
+
+/// Box `e` kept as field `f`: its words and its caret.
+fn keep(s: &mut Setup, f: usize, e: &Edit) {
+    let t = s.field_text(f);
+    if *t != e.text {
+        t.clone_from(&e.text);
+        s.note.clear();
+    }
+    if let Some(c) = s.carets.get_mut(f) {
+        *c = Some(Caret { at: e.caret, anchor: e.anchor, top: e.top });
+    }
+}
+
+/// The letter field `f` keeps for `c` typed (a name's letters made small), None when it takes no
+/// such letter: the login name a-z 0-9 - _, the machine's name a-z 0-9 - (RFC 1123), the others
+/// any letter that is not a control.
+pub fn takes(f: usize, c: char) -> Option<char> {
+    let c = if f == 1 || f == MACHINE_FIELD { c.to_ascii_lowercase() } else { c };
+    let ok = match f {
+        1 => c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_',
+        MACHINE_FIELD => c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-',
+        _ => !c.is_control(),
+    };
+    ok.then_some(c)
+}
+
+/// The most field `f` holds: the full name 64 letters, the login name 32, the machine's name 63
+/// (a DNS label), a password 128.
+pub fn most(f: usize) -> usize {
+    match f {
+        0 => 64,
+        1 => 32,
+        MACHINE_FIELD => 63,
+        _ => 128,
+    }
+}
+
+/// The keyboard arrives in field `f` (Tab, the arrows, Enter): all its words chosen, so what is
+/// typed replaces them, as Studio's `Form::tab` does.
+fn arrive(s: &mut Setup, f: usize) {
+    s.field = f;
+    let len = s.field_str(f).len();
+    let top = edit_of(s, f).top;
+    s.carets[f] = Some(Caret { at: len, anchor: (len > 0).then_some(0), top });
+}
+
+/// A key for the field the keyboard is in, through Studio's text box (`Form::type_key`): the
+/// caret, Ctrl+A, Home, End, Delete and the arrows as in every box; a letter the field does not
+/// take, or one past its most, changes nothing. True when the box took the key.
+pub fn type_key(p: &mut dyn Painter, r: Rect, s: &mut Setup, k: EditKey) -> bool {
+    if !matches!(s.page, 4 | 6) {
+        return false;
+    }
+    let (f, id) = field_of(s);
+    let k = match k {
+        EditKey::Char(c) => match takes(f, c) {
+            Some(c) => EditKey::Char(c),
+            None => return true,
+        },
+        EditKey::Enter => return false,
+        k => k,
+    };
+    let mut live = live(s);
+    live.focus = Some(id.into());
+    if !form(s).type_key(p, shell::to_surface(r), &mut live, k) {
+        return false;
+    }
+    let Some(e) = live.edits.get(id) else { return false };
+    if e.text.chars().count() > most(f) {
+        return true;
+    }
+    keep(s, f, e);
+    true
+}
+
+/// A click in field `ctl`'s box at (x, y): the keyboard there and the caret where it landed
+/// (Studio's `Form::click_text`).
+pub fn click_field(p: &mut dyn Painter, r: Rect, s: &mut Setup, x: i32, y: i32) {
+    if !matches!(s.page, 4 | 6) {
+        return;
+    }
+    let (f, id) = field_of(s);
+    let mut live = live(s);
+    if form(s).click_text(p, shell::to_surface(r), &mut live, x, y) && live.focus.as_deref() == Some(id) {
+        if let Some(e) = live.edits.get(id) {
+            keep(s, f, e);
+        }
+    }
+}
+
+/// The box's own key for `press` (Ctrl held: `ctrl`), in Studio's way of typing: a letter,
+/// Backspace, Delete, ← →, Home, End, Ctrl+A to choose all.
+pub fn edit_key(press: Option<Press>, ctrl: bool) -> Option<EditKey> {
+    use phai_input::{KEY_BACKSPACE, KEY_DELETE, KEY_END, KEY_HOME, KEY_LEFT, KEY_RIGHT};
+    /// The A key (Linux input-event-codes.h).
+    const KEY_A: u16 = 30;
+    match press? {
+        Press::Char(c) if !c.is_control() && !ctrl => Some(EditKey::Char(c)),
+        Press::Key(KEY_A) if ctrl => Some(EditKey::SelectAll),
+        Press::Key(KEY_BACKSPACE) => Some(EditKey::Backspace),
+        Press::Key(KEY_DELETE) => Some(EditKey::Delete),
+        Press::Key(KEY_LEFT) => Some(EditKey::Left),
+        Press::Key(KEY_RIGHT) => Some(EditKey::Right),
+        Press::Key(KEY_HOME) => Some(EditKey::Home),
+        Press::Key(KEY_END) => Some(EditKey::End),
+        _ => None,
+    }
+}
+
+/// A key on the installer's machine card or person page, the window's inside `r`. The field's
+/// own keys go to its box ([`type_key`]); Tab, ↑ ↓ and Enter go between the person's fields
+/// (each arrived in all chosen), Esc goes back to the disk; on the machine card ↑ ↓ step
+/// through the zones. What main.rs is to do after: a control pressed (the zone, start).
+pub fn key(p: &mut dyn Painter, r: Rect, s: &mut Setup, press: Option<Press>, shift: bool, ctrl: bool) -> Option<Ctl> {
+    use phai_input::{KEY_DOWN, KEY_ENTER, KEY_ESC, KEY_TAB, KEY_UP};
+    if s.page == 6 {
+        s.field = MACHINE_FIELD;
+    }
+    if let Some(k) = edit_key(press, ctrl) {
+        type_key(p, r, s, k);
+        return None;
+    }
+    if s.page == 6 {
+        return match press {
+            Some(Press::Key(k @ (KEY_UP | KEY_DOWN))) => Some(Ctl::Zone(k == KEY_DOWN)),
+            _ => None,
+        };
+    }
+    if s.page != 4 {
+        return None;
+    }
+    let n = PERSON_IDS.len();
+    let f = s.field.min(n - 1);
+    match press {
+        Some(Press::Key(KEY_TAB)) if shift => arrive(s, (f + n - 1) % n),
+        Some(Press::Key(KEY_TAB | KEY_DOWN)) => arrive(s, (f + 1) % n),
+        Some(Press::Key(KEY_UP)) if f > 0 => arrive(s, f - 1),
+        Some(Press::Key(KEY_ENTER)) if f + 1 < n => arrive(s, f + 1),
+        Some(Press::Key(KEY_ENTER)) => return Some(Ctl::Start),
+        Some(Press::Key(KEY_ESC)) => s.page = 0,
+        _ => {}
+    }
+    None
 }
 
 /// The page in the window's inside `r`, its buttons lit by `springs`.
@@ -337,6 +510,157 @@ mod tests {
         assert!(same(find(&c, Ctl::Reinstall), Rect::new(r.x + 20, r.bottom() - 54, 150, 34)) && same(find(&c, Ctl::Restart), next));
         assert!(same(find(&controls(r, &setup(3)), Ctl::Again), next));
         assert!(controls(r, &setup(1)).is_empty(), "nothing to press while installing");
+    }
+
+    /// Presses `keys` on the installer at `s` (a window's inside 560 x 360), as main.rs does.
+    fn press(s: &mut Setup, keys: &[(Option<Press>, bool, bool)]) -> Vec<Ctl> {
+        let r = Rect::new(0, 0, shell::SETUP_W, shell::SETUP_H);
+        let mut c = crate::canvas::Canvas::new(r.w as usize, r.h as usize);
+        let mut look = crate::look(r.w as usize, r.h as usize);
+        let mut p = shell::Surface { c: &mut c, look: &mut look };
+        keys.iter().filter_map(|&(k, shift, ctrl)| key(&mut p, r, s, k, shift, ctrl)).collect()
+    }
+
+    fn ch(c: char) -> (Option<Press>, bool, bool) {
+        (Some(Press::Char(c)), false, false)
+    }
+
+    fn k(code: u16) -> (Option<Press>, bool, bool) {
+        (Some(Press::Key(code)), false, false)
+    }
+
+    const CTRL_A: (Option<Press>, bool, bool) = (Some(Press::Key(30)), false, true);
+
+    /// The machine's name is Studio's text box: Ctrl+A then typing replaces it (found on QEMU on
+    /// 2026-12-10: "phai-serveroffice-srv"), Home, End, ← → and Delete move and take where the
+    /// caret is, the choice is the form's (drawn by phai-surface), and only a-z 0-9 - up to 63.
+    #[test]
+    fn the_machine_s_name_is_a_studio_text_box() {
+        let mut s = setup(6);
+        s.machine = "phai-server".into();
+        press(&mut s, &[CTRL_A]);
+        assert_eq!(live(&s).edits["machine"].selection(), Some((0, 11)), "all of it chosen, drawn by the form");
+        let typed: Vec<_> = "office-srv".chars().map(ch).collect();
+        press(&mut s, &typed);
+        assert_eq!(s.machine, "office-srv");
+        assert_eq!(live(&s).edits["machine"].selection(), None);
+        // Home, then Delete takes the first letter; End, then a letter at the end
+        press(&mut s, &[k(phai_input::KEY_HOME), k(phai_input::KEY_DELETE), k(phai_input::KEY_END), ch('2')]);
+        assert_eq!(s.machine, "ffice-srv2");
+        // ← and a letter inside; Backspace before the caret
+        press(&mut s, &[k(phai_input::KEY_LEFT), k(phai_input::KEY_LEFT), ch('x'), k(phai_input::KEY_BACKSPACE), k(phai_input::KEY_BACKSPACE)]);
+        assert_eq!(s.machine, "ffice-sv2");
+        assert_eq!(live(&s).edits["machine"].caret, "ffice-s".len());
+        // capitals made small; a space, a Thai letter, an underscore are not a name's
+        press(&mut s, &[k(phai_input::KEY_HOME), ch('O'), ch(' '), ch('ก'), ch('_')]);
+        assert_eq!(s.machine, "office-sv2");
+        // Ctrl+A then a letter it does not take: the name stays, still chosen
+        press(&mut s, &[CTRL_A, ch('!')]);
+        assert_eq!(s.machine, "office-sv2");
+        assert_eq!(live(&s).edits["machine"].selection(), Some((0, 10)));
+        // then Delete empties it
+        press(&mut s, &[k(phai_input::KEY_DELETE)]);
+        assert!(s.machine.is_empty());
+        assert_eq!(live(&s).edits["machine"].selection(), None);
+        // 63 at most, also when typed fast; one more changes nothing
+        let long: Vec<_> = std::iter::repeat_n(ch('a'), 70).collect();
+        press(&mut s, &long);
+        assert_eq!(s.machine.len(), 63);
+        // a name chosen all and typed over at its most: the new letter replaces all of it
+        press(&mut s, &[CTRL_A, ch('b')]);
+        assert_eq!(s.machine, "b");
+        // ↑ ↓ still step through the zones; nothing else leaves the card
+        let zone = press(&mut s, &[k(phai_input::KEY_DOWN), k(phai_input::KEY_UP), k(phai_input::KEY_TAB), k(phai_input::KEY_ESC)]);
+        assert_eq!(zone, [Ctl::Zone(true), Ctl::Zone(false)]);
+        assert_eq!((s.page, s.machine.as_str()), (6, "b"));
+    }
+
+    /// The person's fields keep their rules, Tab, ↑ ↓ and Enter go between them as before (each
+    /// arrived in all chosen, as Studio's Tab does), Enter on the last installs, Esc goes back.
+    #[test]
+    fn the_person_s_fields_are_studio_text_boxes() {
+        let mut s = setup(4);
+        s.full_name.clear();
+        s.login.clear();
+        // the name: Thai, up to 64 letters
+        let thai: Vec<_> = "รุ่งโรจน์".chars().map(ch).collect();
+        press(&mut s, &thai);
+        assert_eq!(s.full_name, "รุ่งโรจน์");
+        press(&mut s, &[k(phai_input::KEY_HOME), k(phai_input::KEY_DELETE)]);
+        assert_eq!(s.full_name, "งโรจน์", "Delete takes a whole Thai letter with its marks");
+        s.full_name = "ก".repeat(64);
+        s.carets[0] = None;
+        press(&mut s, &[ch('ข')]);
+        assert_eq!(s.full_name.chars().count(), 64);
+        // Tab to the login: all chosen; small English letters only, up to 32
+        s.full_name = "รุ่ง".into();
+        let m = press(&mut s, &[k(phai_input::KEY_TAB)]);
+        assert!(m.is_empty() && s.field == 1);
+        let typed: Vec<_> = "Rung Kit_1-ก".chars().map(ch).collect();
+        press(&mut s, &typed);
+        assert_eq!(s.login, "rungkit_1-");
+        press(&mut s, &[CTRL_A, ch('x')]);
+        assert_eq!(s.login, "x");
+        let long: Vec<_> = std::iter::repeat_n(ch('y'), 40).collect();
+        press(&mut s, &long);
+        assert_eq!(s.login.len(), 32);
+        // Shift+Tab back to the name: all of it chosen, typing replaces it
+        press(&mut s, &[(Some(Press::Key(phai_input::KEY_TAB)), true, false)]);
+        assert_eq!((s.field, live(&s).edits["name"].selection()), (0, Some((0, "รุ่ง".len()))));
+        press(&mut s, &[ch('ส')]);
+        assert_eq!(s.full_name, "ส");
+        // ↓ ↓ to the password, Enter to the second, Enter there installs; ↑ at the top stays
+        press(&mut s, &[k(phai_input::KEY_DOWN), k(phai_input::KEY_DOWN), ch('p'), ch('w')]);
+        assert_eq!((s.field, s.password.as_str()), (2, "pw"));
+        assert_eq!(press(&mut s, &[k(phai_input::KEY_ENTER)]), []);
+        assert_eq!(s.field, 3);
+        assert_eq!(press(&mut s, &[k(phai_input::KEY_ENTER)]), [Ctl::Start]);
+        press(&mut s, &[k(phai_input::KEY_UP), k(phai_input::KEY_UP), k(phai_input::KEY_UP), k(phai_input::KEY_UP)]);
+        assert_eq!(s.field, 0);
+        // typing clears what was wrong
+        s.note = "x".into();
+        press(&mut s, &[ch('a')]);
+        assert!(s.note.is_empty());
+        // Esc: back to the disk
+        press(&mut s, &[k(phai_input::KEY_ESC)]);
+        assert_eq!(s.page, 0);
+    }
+
+    /// A caret kept for words the program changed (or shortened) is not trusted: the box starts
+    /// at the end, never inside a letter or past the words.
+    #[test]
+    fn a_caret_off_the_words_starts_at_the_end() {
+        let mut s = setup(6);
+        s.machine = "ไผ่".into();
+        s.carets[MACHINE_FIELD] = Some(Caret { at: 1, anchor: Some(40), top: 0 });
+        let e = edit_of(&s, MACHINE_FIELD);
+        assert_eq!((e.caret, e.anchor), ("ไผ่".len(), None));
+        s.machine = "ab".into();
+        s.carets[MACHINE_FIELD] = Some(Caret { at: 9, anchor: None, top: 0 });
+        assert_eq!(edit_of(&s, MACHINE_FIELD).caret, 2);
+        s.carets[MACHINE_FIELD] = Some(Caret { at: 1, anchor: Some(0), top: 0 });
+        assert_eq!(edit_of(&s, MACHINE_FIELD).selection(), Some((0, 1)));
+        // a key with no window page for it: not taken
+        let mut s = setup(0);
+        assert!(press(&mut s, &[ch('a')]).is_empty());
+        assert_eq!(s.machine, "office-1");
+    }
+
+    /// The box's keys from the keyboard's presses: Ctrl+A chooses all, a letter with Ctrl is not
+    /// typed, the keys that move between fields are not the box's.
+    #[test]
+    fn the_box_s_keys() {
+        assert_eq!(edit_key(Some(Press::Key(30)), true), Some(EditKey::SelectAll));
+        assert_eq!(edit_key(Some(Press::Key(30)), false), None);
+        assert_eq!(edit_key(Some(Press::Char('a')), false), Some(EditKey::Char('a')));
+        assert_eq!(edit_key(Some(Press::Char('a')), true), None);
+        assert_eq!(edit_key(Some(Press::Char('\u{8}')), false), None);
+        for code in [phai_input::KEY_TAB, phai_input::KEY_UP, phai_input::KEY_DOWN, phai_input::KEY_ENTER, phai_input::KEY_ESC] {
+            assert_eq!(edit_key(Some(Press::Key(code)), false), None, "{code}");
+        }
+        assert_eq!(edit_key(Some(Press::Key(phai_input::KEY_DELETE)), false), Some(EditKey::Delete));
+        assert_eq!(edit_key(Some(Press::Key(phai_input::KEY_HOME)), false), Some(EditKey::Home));
+        assert_eq!(edit_key(None, true), None);
     }
 
     /// What each page shows follows the installer's state and language.
