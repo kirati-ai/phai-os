@@ -240,3 +240,34 @@ image = "network"
 bounds = [236, 470, 200, 38]
 anchor = "left bottom"
 on_click = "open_net"
+
+# ชื่อเครื่องและเวลา: the machine's name changed after the install (phaid's set-hostname), after the
+# owner's password, below the page's rows (name, .local, time zone)
+[[control]]
+kind = "label"
+id = "rename_title"
+text = "เปลี่ยนชื่อเครื่อง"
+class = "dim"
+bounds = [236, 196, 600, 26]
+
+[[control]]
+kind = "edit"
+id = "new_hostname"
+text = "ภาษาอังกฤษตัวเล็ก ตัวเลข และ - เช่น office-2"
+bounds = [236, 226, 340, 36]
+
+[[control]]
+kind = "button"
+id = "rename_host"
+text = "เปลี่ยนชื่อ"
+class = "primary"
+image = "edit"
+bounds = [586, 226, 150, 36]
+on_click = "rename_host"
+
+[[control]]
+kind = "label"
+id = "rename_hint"
+text = "โปรแกรมและเครื่องในออฟฟิศที่ใช้ชื่อเดิมต้องเปลี่ยนเป็นชื่อใหม่ด้วย"
+class = "dim"
+bounds = [236, 272, 600, 26]

@@ -250,7 +250,7 @@ mod on_linux {
 }
 
 #[cfg(unix)]
-pub use on_linux::{set_office, start};
+pub use on_linux::{office, set_office, start};
 
 #[cfg(test)]
 mod tests {

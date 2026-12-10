@@ -240,6 +240,25 @@ pub fn query(name: &str, qtype: u16) -> Message {
     Message { questions: vec![Question { name: Name::new(name), qtype, unicast: false }], ..Message::default() }
 }
 
+/// The addresses a response gives for `name` (`office.local`): its A and AAAA records, in the
+/// answers or the additional records, any case of the name. A query (not a response) gives none.
+pub fn addresses_named(m: &Message, name: &str) -> Vec<IpAddr> {
+    if m.flags & dns::FLAG_RESPONSE == 0 {
+        return Vec::new();
+    }
+    let want = Name::new(name);
+    m.answers
+        .iter()
+        .chain(&m.additional)
+        .filter(|r| r.name == want)
+        .filter_map(|r| match r.data {
+            Data::A(a) => Some(IpAddr::V4(a)),
+            Data::Aaaa(a) => Some(IpAddr::V6(a)),
+            _ => None,
+        })
+        .collect()
+}
+
 /// The most IPv6 addresses kept for one machine found.
 pub const MAX_ADDRS6: usize = 8;
 
@@ -635,6 +654,20 @@ mod tests {
         let mut r = query("phai.local", dns::TYPE_A);
         r.flags = dns::FLAG_RESPONSE;
         assert!(me().answer(&r, &[IP.into()], false).is_none());
+    }
+
+    /// Who has a name: the A and AAAA records a response gives for it, nothing from a query or
+    /// for another name.
+    #[test]
+    fn addresses_for_a_name() {
+        let other = Responder::phai_server("office", 80, "0.1.0");
+        let ips: Vec<IpAddr> = vec![IP.into(), "fd00::5".parse::<Ipv6Addr>().unwrap().into()];
+        let m = Message { flags: dns::FLAG_RESPONSE | dns::FLAG_AUTHORITATIVE, answers: other.all_records(&ips), ..Default::default() };
+        let back = dns::parse(&m.to_bytes()).unwrap();
+        assert_eq!(addresses_named(&back, "Office.local"), ips);
+        assert!(addresses_named(&back, "srv.local").is_empty());
+        let q = query("office.local", dns::TYPE_A);
+        assert!(addresses_named(&q, "office.local").is_empty());
     }
 
     #[test]

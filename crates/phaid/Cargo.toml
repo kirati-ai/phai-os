@@ -23,6 +23,10 @@ phai-directory = { path = "../phai-directory" }
 phai-fuse = { path = "../phai-fuse" }
 phai-dhcp = { path = "../phai-dhcp" }
 
+# set-hostname reads the DNS role's hosts with its own reader (hostname.rs, Linux only)
+[target.'cfg(unix)'.dependencies]
+phai-dns = { path = "../phai-dns" }
+
 [dev-dependencies]
 # the database role's service file and firewall line checked with their own readers (sql.rs)
 phai-init = { path = "../phai-init" }

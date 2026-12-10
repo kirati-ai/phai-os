@@ -51,3 +51,11 @@ open_sql.Text = Phai SQL
 tools.Text = Each service's own program
 # Phai Network
 open_net.Text = Phai Network
+# เปลี่ยนชื่อเครื่อง
+rename_title.Text = Rename this machine
+# ภาษาอังกฤษตัวเล็ก ตัวเลข และ - เช่น office-2
+new_hostname.Text = Lower-case letters, digits and -, e.g. office-2
+# เปลี่ยนชื่อ
+rename_host.Text = Rename
+# โปรแกรมและเครื่องในออฟฟิศที่ใช้ชื่อเดิมต้องเปลี่ยนเป็นชื่อใหม่ด้วย
+rename_hint.Text = Programs and machines that use the old name must change to the new one

@@ -107,7 +107,7 @@ pub(crate) fn talk(desk: &Desk, kept: &Kept, request: &Value, rng: Rng) -> Resul
         let _ = s.set_read_timeout(Some(Duration::from_secs(HANDSHAKE_SECONDS)));
         let _ = s.set_write_timeout(Some(Duration::from_secs(HANDSHAKE_SECONDS)));
         let Ok(same) = s.try_clone() else { continue };
-        let (mut link, _) = match office::again(s, &keys, kept, rng) {
+        let (mut link, said) = match office::again(s, &keys, kept, rng) {
             Ok(l) => l,
             Err(office::Error::Refused(office::Refusal::Stranger)) => return Err(Away::Removed),
             Err(e) => {
@@ -124,15 +124,26 @@ pub(crate) fn talk(desk: &Desk, kept: &Kept, request: &Value, rng: Rng) -> Resul
             }
         };
         let v = std::str::from_utf8(&reply).ok().and_then(|t| phai_json::parse(t).ok()).ok_or_else(|| Away::Gone(format!("{to}: an answer that is not JSON")))?;
-        // found somewhere else than kept: keep where it is now
-        let here = to.to_string();
-        if kept.address.as_deref() != Some(here.as_str()) {
-            let moved = Kept { address: Some(here), ..kept.clone() };
-            let _ = crate::link::write_atomic(&desk.link.join("office"), &moved.to_text(), false);
+        // found somewhere else than kept, or the Server renamed (set-hostname; its key is the one
+        // kept, so the name it says is its own): keep where it is and what it is called now, so
+        // mDNS looks for the new name when the address changes too
+        if let Some(now) = kept_now(kept, &to.to_string(), &said) {
+            let _ = crate::link::write_atomic(&desk.link.join("office"), &now.to_text(), false);
         }
         return Ok((link, same, v));
     }
     Err(Away::Gone(last))
+}
+
+/// What to keep of the office after the Server answered at `at` saying it is `said`: `None` when
+/// nothing changed. A name that is not a host name (an older Server, a broken hello) is not kept.
+fn kept_now(kept: &Kept, at: &str, said: &str) -> Option<Kept> {
+    let mut now = kept.clone();
+    now.address = Some(at.to_string());
+    if office::good_name(said) && !said.eq_ignore_ascii_case(&kept.server_name) {
+        now.server_name = said.to_string();
+    }
+    (now != *kept).then_some(now)
 }
 
 /// One request to the Server and its answer.
@@ -424,6 +435,22 @@ mod tests {
 
     fn rng(b: &mut [u8]) {
         crate::link::urandom(b)
+    }
+
+    /// A Server renamed (set-hostname) is kept by its new name, with the address it answered at;
+    /// nothing written when nothing changed; a name that is not one is not kept.
+    #[test]
+    fn the_server_s_new_name_is_kept() {
+        let kept = Kept { server_key: [7; 32], server_name: "office".into(), my_name: "desk-1".into(), address: Some("192.168.50.1:7445".into()) };
+        assert_eq!(kept_now(&kept, "192.168.50.1:7445", "office"), None);
+        assert_eq!(kept_now(&kept, "192.168.50.1:7445", "OFFICE"), None, "the same name in other case");
+        let renamed = kept_now(&kept, "192.168.50.1:7445", "srv-2").unwrap();
+        assert_eq!((renamed.server_name.as_str(), renamed.address.as_deref()), ("srv-2", Some("192.168.50.1:7445")));
+        assert_eq!(Kept::parse(&renamed.to_text()), Some(renamed.clone()), "read back from the file");
+        let moved = kept_now(&kept, "192.168.50.9:7445", "office").unwrap();
+        assert_eq!((moved.server_name.as_str(), moved.address.as_deref()), ("office", Some("192.168.50.9:7445")));
+        assert_eq!(kept_now(&kept, "192.168.50.1:7445", "two words").map(|k| k.server_name), None);
+        assert_eq!(kept_now(&kept, "192.168.50.1:7445", ""), None);
     }
 
     /// A Server (its directory and phai-link on 127.0.0.1) and a Desktop that joined it, each

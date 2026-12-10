@@ -23,6 +23,14 @@ struct SockAddrIn6 {
 }
 
 #[repr(C)]
+struct SockAddrIn {
+    family: u16,
+    port: u16,
+    addr: [u8; 4],
+    zero: [u8; 8],
+}
+
+#[repr(C)]
 struct PollFd {
     fd: i32,
     events: i16,
@@ -32,7 +40,8 @@ struct PollFd {
 extern "C" {
     fn setsockopt(fd: i32, level: i32, name: i32, value: *const u8, len: u32) -> i32;
     fn socket(domain: i32, kind: i32, protocol: i32) -> i32;
-    fn bind(fd: i32, addr: *const SockAddrIn6, len: u32) -> i32;
+    /// `addr` a whole sockaddr_in or sockaddr_in6, `len` its size.
+    fn bind(fd: i32, addr: *const u8, len: u32) -> i32;
     fn listen(fd: i32, backlog: i32) -> i32;
     fn poll(fds: *mut PollFd, n: u64, timeout: i32) -> i32;
 }
@@ -41,6 +50,7 @@ extern "C" {
 /// on x86_64 and aarch64.
 const IPPROTO_IP: i32 = 0;
 const IP_MULTICAST_IF: i32 = 32;
+const AF_INET: i32 = 2;
 const AF_INET6: i32 = 10;
 const SOCK_STREAM: i32 = 1;
 const SOCK_DGRAM: i32 = 2;
@@ -75,10 +85,30 @@ fn bound6(kind: i32, port: u16) -> io::Result<OwnedFd> {
     set_int(fd, SOL_SOCKET, SO_REUSEADDR, 1)?;
     let sa = SockAddrIn6 { family: AF_INET6 as u16, port: port.to_be(), flowinfo: 0, addr: [0; 16], scope_id: 0 };
     // SAFETY: `sa` is a whole sockaddr_in6, alive for the call.
-    if unsafe { bind(fd, &sa, std::mem::size_of::<SockAddrIn6>() as u32) } != 0 {
+    if unsafe { bind(fd, (&sa as *const SockAddrIn6).cast(), std::mem::size_of::<SockAddrIn6>() as u32) } != 0 {
         return Err(io::Error::last_os_error());
     }
     Ok(owned)
+}
+
+/// A UDP socket on 0.0.0.0:`port` that others may share (SO_REUSEADDR): mDNS's port, held by the
+/// responder and, for a moment, by [`who_has`] asking from it (RFC 6762 15.1: more than one
+/// program on a machine may use 5353; each gets every multicast datagram).
+fn udp4_shared(port: u16) -> io::Result<UdpSocket> {
+    // SAFETY: plain system calls; the descriptor is owned at once, so it is closed on every path.
+    let fd = unsafe { socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0) };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `fd` is a new descriptor no one else owns.
+    let owned = unsafe { OwnedFd::from_raw_fd(fd) };
+    set_int(fd, SOL_SOCKET, SO_REUSEADDR, 1)?;
+    let sa = SockAddrIn { family: AF_INET as u16, port: port.to_be(), addr: [0; 4], zero: [0; 8] };
+    // SAFETY: `sa` is a whole sockaddr_in, alive for the call.
+    if unsafe { bind(fd, (&sa as *const SockAddrIn).cast(), std::mem::size_of::<SockAddrIn>() as u32) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(UdpSocket::from(owned))
 }
 
 /// Every interface's carrier changes and whether its link is up now, from /sys/class/net (loopback
@@ -194,7 +224,8 @@ struct Sockets {
 
 impl Sockets {
     fn new() -> io::Result<Sockets> {
-        let s4 = UdpSocket::bind(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, PORT))?;
+        // shared, so `who_has` can ask from 5353 beside it
+        let s4 = udp4_shared(PORT)?;
         s4.set_multicast_ttl_v4(255)?; // RFC 6762 11
         s4.set_multicast_loop_v4(true)?; // so `phai find` on this machine hears it too
         s4.set_nonblocking(true)?;
@@ -475,11 +506,83 @@ fn multicast(s: &UdpSocket, m: &dns::Message, from: &[Ipv4Addr]) {
 /// [`Found`] with both addresses ([`crate::gather`]). The query goes from a port other than 5353,
 /// so responders answer it straight back (6.7). A kernel without IPv6: IPv4 alone, as before.
 pub fn browse(kind: &str, wait: Duration) -> io::Result<Vec<Found>> {
+    let mut out: Vec<Found> = Vec::new();
+    ask_lan(&query(&format!("{kind}.local"), dns::TYPE_PTR), wait, |m, link, here| {
+        for mut f in found_in(m, kind) {
+            f.heard_on(link, here);
+            crate::gather(&mut out, f);
+        }
+    })?;
+    Ok(out)
+}
+
+/// The addresses machines on the LAN give for `host.local` within `wait` (A and AAAA), this
+/// machine's own among them when it answers for that name; at most [`crate::MAX_FOUND`]. Asked
+/// before taking a name, so a name another machine has is not taken.
+///
+/// Asked from port 5353 itself (shared with the responder, [`udp4_shared`]), not from a port of
+/// its own as [`browse`] asks: the answers then come multicast to 5353 (RFC 6762 5.2, 6), which a
+/// firewall that lets mDNS in lets in. A legacy question's answers come straight back to a port
+/// of its own, and a firewall that only keeps state for what it sent (Phai Server's: the query
+/// went to the group, the answer comes from a machine) drops them, so the Server heard nobody
+/// (found on QEMU, 2026-12-10).
+pub fn who_has(host: &str, wait: Duration) -> io::Result<Vec<IpAddr>> {
+    let name = format!("{host}.local");
+    let mut q = query(&name, dns::TYPE_A);
+    q.questions.push(crate::dns::Question { name: crate::dns::Name::new(&name), qtype: dns::TYPE_AAAA, unicast: false });
+    let here = here();
+    let s4 = udp4_shared(PORT)?;
+    s4.set_multicast_ttl_v4(255)?;
+    s4.set_multicast_loop_v4(true)?;
+    s4.set_nonblocking(true)?;
+    let mine: Vec<Ipv4Addr> = here.v4.iter().map(|a| a.0).collect();
+    for ip in &mine {
+        let _ = s4.join_multicast_v4(&GROUP, ip);
+    }
+    let links = here.links6();
+    let s6 = if links.is_empty() {
+        None
+    } else {
+        udp6(PORT)
+            .and_then(|s| {
+                set_hops6(&s, 255)?;
+                s.set_multicast_loop_v6(true)?;
+                s.set_nonblocking(true)?;
+                for (index, _) in &links {
+                    let _ = s.join_multicast_v6(&GROUP6, *index);
+                }
+                Ok(s)
+            })
+            .ok()
+    };
+    // a multicast question's id is 0 (RFC 6762 18.1)
+    multicast(&s4, &q, &mine);
+    if let Some(s6) = &s6 {
+        let bytes = q.to_bytes();
+        for (index, _) in &links {
+            let _ = s6.send_to(&bytes, SocketAddrV6::new(GROUP6, PORT, 0, *index));
+        }
+    }
+    let socks: Vec<&UdpSocket> = std::iter::once(&s4).chain(s6.as_ref()).collect();
+    let mut out: Vec<IpAddr> = Vec::new();
+    hear(&socks, &here, wait, |m, _, _| {
+        for ip in crate::addresses_named(m, &name) {
+            if !out.contains(&ip) && out.len() < crate::MAX_FOUND {
+                out.push(ip);
+            }
+        }
+    })?;
+    Ok(out)
+}
+
+/// Sends `q` on every IPv4 address and IPv6 link from a port of its own, and gives each answer
+/// heard within `wait` to `heard` with the link it came on.
+fn ask_lan(q: &dns::Message, wait: Duration, heard: impl FnMut(&dns::Message, &str, &Here)) -> io::Result<()> {
     let here = here();
     let s4 = UdpSocket::bind(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0))?;
     s4.set_multicast_loop_v4(true)?;
     s4.set_nonblocking(true)?;
-    let mut q = query(&format!("{kind}.local"), dns::TYPE_PTR);
+    let mut q = q.clone();
     q.id = std::process::id() as u16;
     let mine: Vec<Ipv4Addr> = here.v4.iter().map(|a| a.0).collect();
     multicast(&s4, &q, &mine);
@@ -503,11 +606,15 @@ pub fn browse(kind: &str, wait: Duration) -> io::Result<Vec<Found>> {
         }
     }
     let socks: Vec<&UdpSocket> = std::iter::once(&s4).chain(s6.as_ref()).collect();
-    let mut out: Vec<Found> = Vec::new();
+    hear(&socks, &here, wait, heard)
+}
+
+/// Every message `socks` receive within `wait`, given to `heard` with the link it came on.
+fn hear(socks: &[&UdpSocket], here: &Here, wait: Duration, mut heard: impl FnMut(&dns::Message, &str, &Here)) -> io::Result<()> {
     let until = Instant::now() + wait;
     let mut buf = vec![0u8; 9000];
     while let Some(left) = until.checked_duration_since(Instant::now()) {
-        let ready = readable(&socks, left.max(Duration::from_millis(1)))?;
+        let ready = readable(socks, left.max(Duration::from_millis(1)))?;
         for (s, _) in socks.iter().zip(&ready).filter(|(_, r)| **r) {
             let Ok((len, from)) = s.recv_from(&mut buf) else { continue };
             let Ok(m) = dns::parse(&buf[..len]) else { continue };
@@ -517,11 +624,8 @@ pub fn browse(kind: &str, wait: Duration) -> io::Result<Vec<Found>> {
                 SocketAddr::V6(f) => here.link_of(IpAddr::V6(*f.ip()), f.scope_id()),
             }
             .unwrap_or_default();
-            for mut f in found_in(&m, kind) {
-                f.heard_on(&link, &here);
-                crate::gather(&mut out, f);
-            }
+            heard(&m, &link, here);
         }
     }
-    Ok(out)
+    Ok(())
 }

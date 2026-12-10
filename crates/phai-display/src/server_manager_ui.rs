@@ -38,6 +38,10 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Button, id: "open_web", text: "Phai Web", bounds: [532, 470, 140, 38], anchor: 9, class: "", image: "web", font_size: 0, bold: false, on_click: "open_web" },
         Control { kind: Kind::Button, id: "open_sql", text: "Phai SQL", bounds: [680, 470, 140, 38], anchor: 9, class: "", image: "disk", font_size: 0, bold: false, on_click: "open_sql" },
         Control { kind: Kind::Button, id: "open_net", text: "Phai Network", bounds: [236, 470, 200, 38], anchor: 9, class: "", image: "network", font_size: 0, bold: false, on_click: "open_net" },
+        Control { kind: Kind::Label, id: "rename_title", text: "เปลี่ยนชื่อเครื่อง", bounds: [236, 196, 600, 26], anchor: 3, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Edit, id: "new_hostname", text: "ภาษาอังกฤษตัวเล็ก ตัวเลข และ - เช่น office-2", bounds: [236, 226, 340, 36], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Button, id: "rename_host", text: "เปลี่ยนชื่อ", bounds: [586, 226, 150, 36], anchor: 3, class: "primary", image: "edit", font_size: 0, bold: false, on_click: "rename_host" },
+        Control { kind: Kind::Label, id: "rename_hint", text: "โปรแกรมและเครื่องในออฟฟิศที่ใช้ชื่อเดิมต้องเปลี่ยนเป็นชื่อใหม่ด้วย", bounds: [236, 272, 600, 26], anchor: 3, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
     ],
 };
 
@@ -52,6 +56,7 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("form.Title", "Server Manager"),
     ("name_time.Text", "Name and time"),
     ("network.Text", "Network"),
+    ("new_hostname.Text", "Lower-case letters, digits and -, e.g. office-2"),
     ("office.Text", "Office"),
     ("open_dhcp.Text", "Phai DHCP"),
     ("open_dns.Text", "Phai DNS"),
@@ -63,6 +68,9 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("pin_cancel.Text", "Stop accepting"),
     ("pin_new.Text", "Accept new machines"),
     ("power.Text", "Power"),
+    ("rename_hint.Text", "Programs and machines that use the old name must change to the new one"),
+    ("rename_host.Text", "Rename"),
+    ("rename_title.Text", "Rename this machine"),
     ("restart.Text", "Restart"),
     ("services.Text", "Add services"),
     ("share_toggle.Text", "Turn on file sharing"),
@@ -172,6 +180,9 @@ pub trait ServerManagerEvents {
     fn open_net(&mut self, sender: &Control) {
         let _ = sender;
     }
+    fn rename_host(&mut self, sender: &Control) {
+        let _ = sender;
+    }
 }
 
 /// Calls the method of the control clicked (from `FORM.hit`).
@@ -199,6 +210,7 @@ pub fn clicked<E: ServerManagerEvents + ?Sized>(events: &mut E, c: &Control) {
         "open_web" => events.open_web(c),
         "open_sql" => events.open_sql(c),
         "open_net" => events.open_net(c),
+        "rename_host" => events.rename_host(c),
         _ => {}
     }
 }

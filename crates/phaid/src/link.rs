@@ -329,6 +329,15 @@ pub fn command(req: &Request) -> Result<Value, Fault> {
     }
 }
 
+/// The names of the office's Desktops (none where phai-link is not running): `set-hostname`
+/// refuses one of them for the Server.
+pub fn machine_names() -> Vec<String> {
+    match HERE.get() {
+        Some(h) => h.office.machines.lock().unwrap_or_else(|e| e.into_inner()).list().map(|m| m.name.clone()).collect(),
+        None => Vec::new(),
+    }
+}
+
 /// Starts the port on a thread of its own, unless `/etc/phai/no-link` is there.
 pub fn start(addr: &str) {
     if Path::new("/etc/phai/no-link").exists() {

@@ -18,7 +18,7 @@ pub const VERSION: u64 = 1;
 /// The largest body a frame may carry (docs/ipc.md section 2).
 pub const MAX_FRAME: usize = 1 << 20;
 /// The commands of version 1 (docs/ipc.md section 5); anything else is `unknown-command`.
-pub const COMMANDS: [&str; 22] = ["ping", "version", "status", "backup", "restore", "update", "office-pin", "office-machines", "office-remove", "office-join", "office-leave", "office-find", "office-sign-in", "office-sign-out", "office-password", "dir-show", "dir-change", "dir-access", "services", "service-on", "service-off", "net-set"];
+pub const COMMANDS: [&str; 23] = ["ping", "version", "status", "backup", "restore", "update", "office-pin", "office-machines", "office-remove", "office-join", "office-leave", "office-find", "office-sign-in", "office-sign-out", "office-password", "dir-show", "dir-change", "dir-access", "services", "service-on", "service-off", "net-set", "set-hostname"];
 
 /// The type of an argument (docs/ipc.md section 5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,6 +44,7 @@ pub fn command_args(cmd: &str) -> &'static [(&'static str, Arg)] {
         "service-on" => &[("name", Arg::Text), ("office", Arg::Bool)],
         "service-off" => &[("name", Arg::Text)],
         "net-set" => &[("card", Arg::Text), ("way", Arg::Text), ("address", Arg::Text), ("gateway", Arg::Text)],
+        "set-hostname" => &[("name", Arg::Text)],
         _ => &[],
     }
 }
@@ -61,8 +62,22 @@ pub fn required_args(cmd: &str) -> &'static [&'static str] {
         "dir-access" => &["login", "share"],
         "service-on" | "service-off" => &["name"],
         "net-set" => &["card", "way"],
+        "set-hostname" => &["name"],
         _ => &[],
     }
+}
+
+/// A machine's name as `set-hostname` takes it (docs/ipc.md section 5): one DNS label of RFC 1123
+/// 2.1 in lower case, `a-z`, `0-9` and `-`, 1 to 63 of them, not starting or ending with `-`.
+/// Lower case only, so the name is the same in /etc/hostname, mDNS, the certificate and SMB; the
+/// window lowers what is typed. All digits is refused too: `1234` reads as an address.
+pub fn machine_name_ok(name: &str) -> bool {
+    let b = name.as_bytes();
+    (1..=63).contains(&b.len())
+        && b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
+        && b[0] != b'-'
+        && b[b.len() - 1] != b'-'
+        && !b.iter().all(u8::is_ascii_digit)
 }
 
 /// An error code (docs/ipc.md section 4).
@@ -345,6 +360,19 @@ pub fn call_with(cmd: &str, args: Vec<(String, Value)>, wait: Option<std::time::
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `set-hostname`'s names: one lower-case label, as /etc/hostname, mDNS and the certificate
+    /// all take it.
+    #[test]
+    fn machine_names() {
+        for good in ["office", "office-2", "a", "srv1", "x-1-y", &"a".repeat(63)] {
+            assert!(machine_name_ok(good), "{good}");
+        }
+        for bad in ["", "-office", "office-", "Office", "office.local", "office 2", "ออฟฟิศ", "office_2", "1234", &"a".repeat(64), "office\n"] {
+            assert!(!machine_name_ok(bad), "{bad:?}");
+        }
+        assert!(COMMANDS.contains(&"set-hostname") && required_args("set-hostname") == ["name"]);
+    }
 
     #[test]
     fn a_frame_is_its_length_then_its_body() {

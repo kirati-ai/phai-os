@@ -105,6 +105,70 @@ impl ServerManagerEvents for ServerManager {
     fn open_net(&mut self, _sender: &Control) {
         self.asked = Some(SrvCtl::Open("phai-roles net"));
     }
+
+    /// ชื่อเครื่องและเวลา: the name typed becomes the machine's (after the owner's password)
+    fn rename_host(&mut self, _sender: &Control) {
+        self.asked = Some(SrvCtl::Rename);
+    }
+}
+
+/// ชื่อเครื่องและเวลา's controls: shown on that page only.
+const RENAME: [&str; 4] = ["rename_title", "new_hostname", "rename_host", "rename_hint"];
+
+/// The name box's id in the form.
+pub const NAME_BOX: &str = "new_hostname";
+
+/// A key for the name box as a host name takes it: capitals lowered, anything but a-z 0-9 -
+/// dropped (Thai typed by mistake, a space, a dot), at most 63; `None` drops the key. Moving
+/// and deleting keys pass as they are.
+pub fn name_key(typed: &str, k: phai_surface::EditKey) -> Option<phai_surface::EditKey> {
+    use phai_surface::EditKey as E;
+    match k {
+        E::Char(c) => {
+            let c = c.to_ascii_lowercase();
+            (c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-').then_some(E::Char(c)).filter(|_| typed.len() < 63)
+        }
+        k => Some(k),
+    }
+}
+
+/// What the name typed asks: `Ok(name)` to rename, or the Thai words of why not (said on the
+/// page's note line, nothing asked of phaid).
+pub fn rename_asked(s: &ServerView) -> Result<String, String> {
+    let name = s.name_edit.text.trim().to_ascii_lowercase();
+    let now = s.data.name_time.first().map(|n| n.1.as_str()).unwrap_or("");
+    if name.is_empty() {
+        return Err("พิมพ์ชื่อใหม่ของเครื่องก่อน".into());
+    }
+    if name == now {
+        return Err(format!("{name} เป็นชื่อของเครื่องนี้อยู่แล้ว"));
+    }
+    if !phai_ipc::machine_name_ok(&name) {
+        return Err("ชื่อเครื่องใช้ภาษาอังกฤษตัวเล็ก ตัวเลข และ - ได้ 1-63 ตัว ไม่ขึ้นต้นหรือลงท้ายด้วย - และไม่เป็นตัวเลขล้วน".into());
+    }
+    Ok(name)
+}
+
+/// The words for phaid's answer to `set-hostname`: the new name, and what the office must change
+/// for each role that is on.
+pub fn renamed_words(v: &phai_json::Value) -> String {
+    let name = v.get("name").and_then(|x| x.as_str()).unwrap_or("");
+    let old = v.get("old").and_then(|x| x.as_str()).unwrap_or("");
+    if v.get("changed").and_then(|x| x.as_bool()) == Some(false) {
+        return format!("{name} เป็นชื่อของเครื่องนี้อยู่แล้ว");
+    }
+    let on = |k: &str| v.get(k).and_then(|x| x.as_bool()) == Some(true);
+    let mut w = format!("เปลี่ยนชื่อเป็น {name} แล้ว (เดิม {old}) ในวงแลนหาได้ที่ {name}.local");
+    if on("sql") {
+        w.push_str(&format!(" · Phai SQL: ต่อด้วย {name}:3306"));
+    }
+    if on("files") {
+        w.push_str(&format!(" · แชร์ไฟล์: \\\\{name}"));
+    }
+    if on("web") {
+        w.push_str(&format!(" · Phai Web: http://{name}/"));
+    }
+    w
 }
 
 /// The nav rows' ids, in the order of [`SERVER_PAGES`].
@@ -131,6 +195,14 @@ pub fn live(s: &ServerView) -> Live {
     }
     if page != 3 {
         l.hidden.insert("open_net".into());
+    }
+    if page != 4 {
+        l.hidden.extend(RENAME.map(String::from));
+    }
+    // the name box as it was left: its words and caret, and the keyboard in it
+    l.edits.insert(NAME_BOX.into(), s.name_edit.clone());
+    if s.name_focus && page == 4 {
+        l.focus = Some(NAME_BOX.into());
     }
     if page != 8 {
         l.hidden.insert("restart".into());
@@ -159,8 +231,17 @@ pub fn live(s: &ServerView) -> Live {
     if !s.read {
         // nothing to back up or power yet: the page says it is still reading
         l.hidden.extend(["backup_now", "restart", "shutdown", "pin_new", "pin_cancel", "share_toggle"].map(String::from));
+        l.hidden.extend(RENAME.map(String::from));
     }
     l
+}
+
+/// The name box's words, caret and focus kept from `l` after the form typed or clicked in it.
+pub fn keep_name(s: &mut ServerView, l: &Live) {
+    if let Some(e) = l.edits.get(NAME_BOX) {
+        s.name_edit = e.clone();
+    }
+    s.name_focus = l.focus.as_deref() == Some(NAME_BOX);
 }
 
 /// What a click at (x, y) asks for, the form filling `r` (the window's content).
@@ -266,6 +347,50 @@ mod tests {
         assert!(b.bottom() <= r.bottom() - 24);
         s.page = 2;
         assert!(live(&s).hidden.contains("open_net"));
+    }
+
+    /// ชื่อเครื่องและเวลา: the name box and เปลี่ยนชื่อ on that page only, below its rows; what is
+    /// typed kept between frames; a name checked before phaid is asked; phaid's answer in words.
+    #[test]
+    fn the_name_page_renames() {
+        use phai_surface::EditKey as E;
+        let r = Rect::new(100, 50, 860, 540);
+        let mut s = ServerView { read: true, page: 4, ..ServerView::default() };
+        s.data.name_time = vec![("ชื่อเครื่อง".into(), "office".into()), ("หาในวงแลน".into(), "office.local".into()), ("เขตเวลา".into(), "Asia/Bangkok".into())];
+        let l = live(&s);
+        assert!(RENAME.iter().all(|id| !l.hidden.contains(*id)));
+        let b = FORM.rect(r, "rename_host").unwrap();
+        assert_eq!(click(r, &s, b.x + 5, b.y + 5), Some(SrvCtl::Rename));
+        // below the three rows (the last at r.y + 158), inside the window
+        let boxr = FORM.rect(r, NAME_BOX).unwrap();
+        assert!(boxr.y > r.y + 158 + 10 && b.bottom() <= r.bottom() - 24);
+        s.page = 0;
+        assert!(RENAME.iter().all(|id| live(&s).hidden.contains(*id)));
+        assert_eq!(click(r, &s, b.x + 5, b.y + 5), None);
+        s.page = 4;
+        // typed: capitals lowered, others dropped, 63 at most
+        assert_eq!(name_key("", E::Char('O')), Some(E::Char('o')));
+        assert_eq!(name_key("", E::Char('ก')), None);
+        assert_eq!(name_key("", E::Char('.')), None);
+        assert_eq!(name_key(&"a".repeat(63), E::Char('a')), None);
+        assert_eq!(name_key(&"a".repeat(63), E::Backspace), Some(E::Backspace));
+        // kept from the form's Live
+        let mut l = live(&s);
+        l.edits.insert(NAME_BOX.into(), phai_surface::edit::Edit::new("srv-2"));
+        l.focus = Some(NAME_BOX.into());
+        keep_name(&mut s, &l);
+        assert!(s.name_focus && s.name_edit.text == "srv-2");
+        assert_eq!(live(&s).edits.get(NAME_BOX).map(|e| e.text.as_str()), Some("srv-2"));
+        assert_eq!(live(&s).focus.as_deref(), Some(NAME_BOX));
+        assert_eq!(rename_asked(&s), Ok("srv-2".into()));
+        for (typed, why) in [("", "พิมพ์"), ("office", "อยู่แล้ว"), ("-x", "ภาษาอังกฤษ"), ("1234", "ตัวเลขล้วน")] {
+            s.name_edit = phai_surface::edit::Edit::new(typed);
+            assert!(rename_asked(&s).unwrap_err().contains(why), "{typed:?}");
+        }
+        let v = phai_json::parse(r#"{"name":"srv-2","old":"office","changed":true,"dns":true,"files":true,"web":false,"sql":true}"#).unwrap();
+        let w = renamed_words(&v);
+        assert!(w.contains("srv-2.local") && w.contains("srv-2:3306") && w.contains("\\\\srv-2") && !w.contains("http://"), "{w}");
+        assert!(renamed_words(&phai_json::parse(r#"{"name":"office","old":"office","changed":false}"#).unwrap()).contains("อยู่แล้ว"));
     }
 
     /// แชร์ไฟล์: its button says what a press does and does what เพิ่มบริการ's does; hidden
