@@ -78,9 +78,11 @@ const READERS: [&str; 16] = [
     "phai-json", "phai-xml", "phai-tar", "phai-gzip", "phai-ipc", "phai-crypto", "phai-image", "phai-font", "phai-audio", "phai-video", "phai-qr", "phai-http", "phai-update", "phai-install", "phai-win", "phai-initramfs",
 ];
 
-/// Files that are compiled only for Windows (phai-app's Win32 window): not on a Phai machine,
-/// counted apart.
-const WINDOWS_ONLY: [&str; 2] = ["phai-app/src/win.rs", "phai-app/src/taskbar.rs"];
+/// Files of phai-os's own crates that are compiled only for Windows: not on a Phai machine,
+/// counted apart. None now: phai-app's Win32 window and taskbar moved to Phai Studio's phai-ui
+/// (src/drawn/win.rs, src/taskbar.rs; 2026-12-10, the owner: "น่าจะรวมกันได้ ชื่อ phai-ui"), and the
+/// family's crates are named in a NOTE, not counted here.
+const WINDOWS_ONLY: [&str; 0] = [];
 
 /// Libraries a program may link: the system's own (libc on Linux; Windows's DLLs, in code that
 /// is compiled only for Windows: phai-app's window and printing (winspool, Windows's print
