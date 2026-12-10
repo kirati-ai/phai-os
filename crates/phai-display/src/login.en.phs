@@ -7,6 +7,10 @@ form.Title = Log in
 time.Text = 14:05
 # วันพุธ 9 ธันวาคม 2569
 date.Text = Wednesday 9 December 2026
+# ระบบปฏิบัติการไผ่ · เดสก์ท็อป
+os_th.Text = Phai Operating System · Desktop
+# Phai Operating System · Desktop · version 0.1.0
+os_en.Text = Phai Operating System · Desktop · version 0.1.0
 # รุ่ง
 who.Text = Rung
 # ใส่รหัสผ่านเพื่อเข้าใช้

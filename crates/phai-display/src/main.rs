@@ -321,6 +321,8 @@ mod desk {
         late_flips: u32,
         last_draw: Instant,
         minute: u32,
+        /// The second the login page's clock shows.
+        clock_second: u32,
         quit: bool,
         setup: Setup,
         /// The clipboard: the client that set it, its source, the MIME types.
@@ -861,6 +863,7 @@ mod desk {
             late_flips: 0,
             last_draw: Instant::now() - Duration::from_secs(1),
             minute: 99,
+            clock_second: 99,
             quit: false,
             setup: Setup::default(),
             selection: None,
@@ -5691,6 +5694,12 @@ mod desk {
             let when = shell::when(now_unix());
             if when.minute != self.minute {
                 self.minute = when.minute;
+                self.full = true;
+            }
+            // the login page's clock shows its seconds: drawn again each second (the wind, when
+            // it blows, draws it anyway)
+            if self.login.is_some() && when.second != self.clock_second {
+                self.clock_second = when.second;
                 self.full = true;
             }
             if self.toast.as_ref().is_some_and(|t| t.1.elapsed().as_millis() > 1600) {

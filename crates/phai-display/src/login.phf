@@ -4,7 +4,8 @@
 # lock screen, the date, a frosted card (desktop.css's `panel.card.glass`) with the person, what the
 # field wants, the password (dots, its eye) or an office login name, the line under it (the keys, what
 # went wrong, the Server being asked; as wide as the date, as the words grow past the card), and
-# under the card everyone who can log in (a list in the People view). login.rs fills it from shell::Login; Studio writes login_ui.rs.
+# under the card everyone who can log in; under the curtain (before a key or a press) the time with its
+# seconds, the date and the system's name alone (a list in the People view). login.rs fills it from shell::Login; Studio writes login_ui.rs.
 format = 1
 
 [form]
@@ -17,20 +18,39 @@ theme = "desktop.css"
 [[control]]
 kind = "label"
 id = "time"
-text = "14:05"
+text = "14:05:09"
 class = "center"
-font_size = 48
+font_size = 56
 bold = true
-bounds = [340, 183, 600, 80]
+bounds = [340, 150, 600, 84]
 anchor = ""
 
 [[control]]
 kind = "label"
 id = "date"
-text = "วันพุธ 9 ธันวาคม 2569"
+text = "วันพุธที่ 9 ธันวาคม พ.ศ. 2569"
+class = "center"
+font_size = 17
+bounds = [340, 232, 600, 32]
+anchor = ""
+
+# under the curtain only: the system's name, Thai first, then English with its version
+[[control]]
+kind = "label"
+id = "os_th"
+text = "ระบบปฏิบัติการไผ่ · เดสก์ท็อป"
 class = "center dim"
-font_size = 14
-bounds = [340, 262, 600, 30]
+font_size = 13
+bounds = [340, 266, 600, 24]
+anchor = ""
+
+[[control]]
+kind = "label"
+id = "os_en"
+text = "Phai Operating System · Desktop · version 0.1.0"
+class = "center dim"
+font_size = 11
+bounds = [340, 289, 600, 20]
 anchor = ""
 
 [[control]]

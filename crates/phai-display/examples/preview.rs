@@ -211,14 +211,15 @@ fn main() {
         scene.volume = None;
         scene.drives = 0;
     }
-    let mut login = phai_display::shell::Login { who: "รุ่ง กิตติคุณ".into(), password: "ไผ่ไผ่".into(), note: String::new(), locked: a.iter().any(|v| v == "lock"), ..Default::default() };
+    let mut login = phai_display::shell::Login { who: "รุ่ง กิตติคุณ".into(), password: "ไผ่ไผ่".into(), note: String::new(), locked: a.iter().any(|v| v == "lock"), curtain: a.iter().any(|v| v == "curtain"), ..Default::default() };
+    // `curtain`: the login page before a key or a press (the time, the date, the system's name)
     // `people`: three on the machine, the second chosen (the page to choose who logs in)
     if a.iter().any(|v| v == "people") {
         login = phai_display::shell::Login::of(vec![("rung".into(), "รุ่ง กิตติคุณ".into()), ("noi".into(), "น้อย".into()), ("somchai".into(), "Somchai Jaidee".into())], "noi");
         login.password = "ไผ่".into();
         scene.login = Some(&login);
     }
-    if a.iter().any(|v| v == "login" || v == "lock") {
+    if a.iter().any(|v| v == "login" || v == "lock" || v == "curtain") {
         scene.login = Some(&login);
     }
     let sudo = phai_display::shell::Sudo { who: "รุ่ง กิตติคุณ".into(), what: "เทอร์มินัลผู้ดูแล".into(), password: "ไผ่ไผ่".into(), note: "รหัสผ่านไม่ถูกต้อง".into(), show: false };

@@ -41,6 +41,14 @@ pub fn area(w: i32, h: i32) -> Rect {
     Rect::new(0, 0, w.max(0), h.max(0))
 }
 
+/// What the curtain shows.
+const CURTAIN: [&str; 4] = ["time", "date", "os_th", "os_en"];
+
+/// The date in Thai, as written formally: วันพฤหัสบดีที่ 10 ธันวาคม พ.ศ. 2569.
+fn date_line(when: &When) -> String {
+    format!("วัน{}ที่ {} {} พ.ศ. {}", DAYS[when.weekday % 7], when.day, MONTHS[when.month % 12], when.year_be())
+}
+
 /// A moment for what does not show the time (where a press lands).
 const ANY_TIME: When = When { hour: 0, minute: 0, second: 0, weekday: 0, day: 1, month: 0, year: 2026 };
 
@@ -58,8 +66,14 @@ pub fn live(l: &shell::Login, when: &When, thai: bool) -> Live {
     let mut live = Live { css: crate::login_ui::sheet(), ..Live::default() };
     crate::login_ui::set_language(&mut live, &phai_surface::words::language());
     // the time large above, as a phone's lock screen; the date in Thai under it
-    live.text.insert("time".into(), format!("{:02}:{:02}", when.hour, when.minute));
-    live.text.insert("date".into(), format!("วัน{} {} {} {}", DAYS[when.weekday % 7], when.day, MONTHS[when.month % 12], when.year_be()));
+    // (the owner, 2026-12-10: "เวลา HH:MM:SS และด้านล่าง ภาษาไทย วันที่ เดือน พศ. และ ระบบปฏิบัติการไผ่",
+    // "มีภาษาอังกฤษ Phai Operating System ver xxxx")
+    live.text.insert("time".into(), format!("{:02}:{:02}:{:02}", when.hour, when.minute, when.second));
+    live.text.insert("date".into(), date_line(when));
+    // and which edition (the owner: "และบอกด้วยว่า ไผ่ server หรือ desktop")
+    let (th, en) = if shell::server() { ("เซิร์ฟเวอร์", "Server") } else { ("เดสก์ท็อป", "Desktop") };
+    live.text.insert("os_th".into(), format!("ระบบปฏิบัติการไผ่ · {th}"));
+    live.text.insert("os_en".into(), format!("Phai Operating System · {en} · version {}", env!("CARGO_PKG_VERSION")));
     live.text.insert("who".into(), l.who.clone());
     live.text.insert("asks".into(), l.asks());
     // the field: a name is no secret (shown, no eye); a password is dots until its eye is pressed
@@ -100,12 +114,16 @@ pub fn live(l: &shell::Login, when: &When, thai: bool) -> Live {
     } else {
         live.hidden.insert("people".into());
     }
-    // the curtain: only the time and the date over the grove, no caret, nothing to type in
+    // the curtain: only the time, the date and the system's name over the grove, no caret,
+    // nothing to type in; the card up: the system's name gives it its room
     if l.curtain {
-        for c in FORM.controls.iter().filter(|c| c.id != "time" && c.id != "date") {
+        for c in FORM.controls.iter().filter(|c| !CURTAIN.contains(&c.id.as_ref())) {
             live.hidden.insert(c.id.to_string());
         }
         live.focus = None;
+    } else {
+        live.hidden.insert("os_th".into());
+        live.hidden.insert("os_en".into());
     }
     live
 }
@@ -201,7 +219,15 @@ mod tests {
         let mut l = three();
         l.curtain = true;
         let live = live(&l, &ANY_TIME, true);
-        assert!(!live.hidden.contains("time") && !live.hidden.contains("date"));
+        for id in CURTAIN {
+            assert!(!live.hidden.contains(id), "{id} hidden under the curtain");
+        }
+        let at = When { hour: 9, minute: 5, second: 7, weekday: 4, day: 10, month: 11, year: 2026 };
+        let shown = super::live(&l, &at, true);
+        assert_eq!(shown.text["time"], "09:05:07");
+        assert_eq!(shown.text["date"], "วันพฤหัสบดีที่ 10 ธันวาคม พ.ศ. 2569");
+        assert_eq!(shown.text["os_th"], "ระบบปฏิบัติการไผ่ · เดสก์ท็อป");
+        assert!(shown.text["os_en"].starts_with("Phai Operating System · Desktop · version "));
         for id in ["card", "password", "who", "people"] {
             assert!(live.hidden.contains(id), "{id} shown under the curtain");
         }
@@ -209,6 +235,7 @@ mod tests {
         l.curtain = false;
         let up = super::live(&l, &ANY_TIME, true);
         assert!(!up.hidden.contains("card") && !up.hidden.contains("password"));
+        assert!(up.hidden.contains("os_th") && up.hidden.contains("os_en"), "the card has the room");
     }
 
     /// The page stands where shell.rs drew it: the card in the middle, 40 below it, the field in

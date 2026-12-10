@@ -283,14 +283,19 @@ impl Grove {
                         nodes.push((yn, c - 0.45 * half, half));
                     }
                 }
-                // leaves from the upper nodes
+                // leaves from the upper nodes: a node's branch and its leaves grow on one side only,
+                // the next node's on the other, never both sides of one node (the owner,
+                // 2026-12-10: "ตาไผ่ ออกใบ สลับป้อง กัน ซ้ายขวา ในข้อเดียวกัน ไม่มี ออก ซ้ายขวา พร้อมกัน")
                 if li >= 1 {
                     let mut yn = first;
+                    let mut node_side = if hash((li * 64 + ci) as u32 * 3 + 4) < 0.5 { -1.0 } else { 1.0 };
                     while yn < hf * 0.8 {
                         if rng.next() < 0.45 {
                             let count = 2 + (rng.next() * 4.0) as usize;
                             for _ in 0..count {
-                                let side = if rng.next() < 0.5 { -1.0 } else { 1.0 };
+                                // drawn still, so every other leaf and culm stays as it was
+                                let _ = rng.next();
+                                let side = node_side;
                                 let ang = rng.range(0.25, 1.15);
                                 let len = rng.range(0.055, 0.12) * hf * (0.5 + 0.5 * li as f32 / 4.0);
                                 let wmax = len * rng.range(0.10, 0.15);
@@ -308,6 +313,7 @@ impl Grove {
                                 }
                             }
                         }
+                        node_side = -node_side;
                         yn += seg;
                     }
                 }
