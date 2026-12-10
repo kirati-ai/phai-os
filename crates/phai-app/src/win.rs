@@ -1991,14 +1991,17 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
         // SAFETY: as above; not inside a held turn (this is `run`'s own loop, outside DispatchMessageW).
         // IN_STEP while it runs: a window it opens (the files to pick, the printer's) turns messages
         // itself, and a held turn must not start inside this one
+        let turn = std::time::Instant::now();
         IN_STEP.with(|s| s.set(true));
         let ended = unsafe { (*step_ptr)() };
         IN_STEP.with(|s| s.set(false));
         if let Some(e) = ended {
             return e;
         }
-        // wait for input, or 16 ms (the springs and the program's own work go on)
-        unsafe { MsgWaitForMultipleObjects(0, std::ptr::null(), 0, 16, 0x04FF) };
+        // wait for input, or what is left of 16 ms since this turn began (the springs and the
+        // program's own work go on at 60 a second: a turn that took 12 ms waits 4, not 16)
+        let left = 16u32.saturating_sub(turn.elapsed().as_millis() as u32).max(1);
+        unsafe { MsgWaitForMultipleObjects(0, std::ptr::null(), 0, left, 0x04FF) };
     }
 }
 
