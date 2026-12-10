@@ -137,18 +137,43 @@ pub fn as_person(uid: u32, gid: u32, groups: &[u32]) -> bool {
     const N: (i64, i64, i64) = (116, 123, 122); // setgroups, setfsgid, setfsuid
     #[cfg(target_arch = "aarch64")]
     const N: (i64, i64, i64) = (159, 152, 151);
-    // SAFETY: three system calls on this thread's own credentials, with a live slice
+    // SAFETY: system calls on this thread's own credentials, with a live slice
     unsafe {
         let g = syscall(N.0 as _, groups.len().min(65536) as std::os::raw::c_long, groups.as_ptr());
         syscall(N.1 as _, gid as std::os::raw::c_long);
         syscall(N.2 as _, uid as std::os::raw::c_long);
-        g == 0
+        // setfsgid and setfsuid answer the old value whether or not they changed it (setfsuid(2)):
+        // asked again with -1, never an id, they answer the one in force. Without this check a
+        // thread that stayed fsuid 0 would go on as root (the audit of 2026-12-10, HIGH-04).
+        let fsgid = syscall(N.1 as _, -1 as std::os::raw::c_long) as u32;
+        let fsuid = syscall(N.2 as _, -1 as std::os::raw::c_long) as u32;
+        g == 0 && fsgid == gid && fsuid == uid
     }
 }
 
 #[cfg(not(target_os = "linux"))]
 pub fn as_person(_uid: u32, _gid: u32, _groups: &[u32]) -> bool {
     true
+}
+
+/// Not root, a thread cannot become another person: as_person says so, never true (HIGH-04).
+/// As root it becomes the person and root again, each checked.
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn becoming_a_person_is_checked() {
+    let root = std::fs::read_to_string("/proc/self/status").unwrap_or_default().lines().any(|l| l.starts_with("Uid:") && l.split_whitespace().nth(1) == Some("0"));
+    let r = std::thread::spawn(move || {
+        let became = as_person(4242, 4242, &[4242]);
+        let back = as_person(0, 0, &[]);
+        (became, back)
+    })
+    .join()
+    .unwrap();
+    if root {
+        assert_eq!(r, (true, true));
+    } else {
+        assert!(!r.0, "an ordinary user's thread did not become 4242, and as_person says so");
+    }
 }
 
 /// A Windows time (100 ns since 1601) as Unix seconds and nanoseconds; before 1970 is 1970.
@@ -324,6 +349,9 @@ impl Connection {
         }
         let Some((uid, gid, groups)) = (self.cfg.ids)(&user) else { return false };
         if !as_person(uid, gid, &groups) {
+            // the thread may be half changed: nobody's identity is taken as in force, so the
+            // next request sets it again whole (and is refused again if it cannot)
+            self.acting = None;
             return false;
         }
         self.acting = Some(user);

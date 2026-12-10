@@ -61,6 +61,8 @@ pub enum Refused {
     BadPolicy(String),
     /// A password shorter than the person's policy allows.
     Short(usize),
+    /// A share's folder that is the system's, or holds one of the system's ([`SYSTEM_FOLDERS`]).
+    SystemFolder(String),
 }
 
 impl std::fmt::Display for Refused {
@@ -80,6 +82,7 @@ impl std::fmt::Display for Refused {
             Refused::BadFile(w) => write!(f, "the directory's file: {w}"),
             Refused::BadPolicy(w) => write!(f, "a policy: {w}"),
             Refused::Short(n) => write!(f, "a password is at least {n} letters here"),
+            Refused::SystemFolder(p) => write!(f, "{p:?} is the system's or holds the system's folders: it is not shared"),
         }
     }
 }
@@ -91,6 +94,7 @@ impl Refused {
             Refused::BadName(n) => format!("“{n}” ใช้เป็นชื่อไม่ได้ (a-z 0-9 _ - ขึ้นต้นด้วยตัวอักษร ยาวไม่เกิน 32)"),
             Refused::BadDisplay => "ชื่อที่แสดงยาว 1-128 ตัว และไม่มีอักขระควบคุม".into(),
             Refused::BadPath(p) => format!("“{p}” ไม่ใช่โฟลเดอร์ในแชร์"),
+            Refused::SystemFolder(p) => format!("“{p}” เป็นโฟลเดอร์ของระบบ หรือมีโฟลเดอร์ของระบบอยู่ข้างใน แชร์ไม่ได้"),
             Refused::Taken(n) => format!("ชื่อ “{n}” มีอยู่แล้ว"),
             Refused::Reserved(n) => format!("ชื่อ “{n}” เป็นของระบบ"),
             Refused::NoSuch(n) => format!("ไม่มี “{n}”"),
@@ -246,6 +250,21 @@ impl Change {
 
 pub fn default_dir(share: &str) -> String {
     format!("/srv/share/{share}")
+}
+
+/// The system's folders no share may be, be inside, or hold (the audit of 2026-12-10, HIGH-04):
+/// a share at /etc, /var (it holds /var/backups) or /root would put the password hashes, the
+/// keys or the backups within reach of whoever the share's rules let in.
+pub const SYSTEM_FOLDERS: &[&str] = &[
+    "/bin", "/boot", "/dev", "/etc", "/lib", "/lib64", "/proc", "/root", "/run", "/sbin", "/sys", "/usr",
+    "/var/backups", "/var/lib/phai", "/var/lib/phai-dns", "/var/lib/phai-dhcp", "/var/log", "/var/spool", "/var/cache/apk", "/var/lib/apk",
+];
+
+/// Whether a share may be at `dir` (absolute, made plain by [`good_path`]): not one of
+/// [`SYSTEM_FOLDERS`], nor inside one, nor above one.
+pub fn shareable(dir: &str) -> bool {
+    let d = dir.trim_end_matches('/');
+    !d.is_empty() && !SYSTEM_FOLDERS.iter().any(|s| covers(&s[1..], &d[1..]) || covers(&d[1..], &s[1..]))
 }
 
 /// A login or a group's name.
@@ -577,6 +596,9 @@ impl Directory {
                 let dir = dir.clone().unwrap_or_else(|| default_dir(name));
                 if !dir.starts_with('/') || !good_path(&dir[1..]) || dir == "/" {
                     return Err(Refused::BadPath(dir));
+                }
+                if !shareable(&dir) {
+                    return Err(Refused::SystemFolder(dir));
                 }
                 self.shares.insert(name.clone(), Share { name: name.clone(), display: display.clone(), dir, rules: vec![] });
             }

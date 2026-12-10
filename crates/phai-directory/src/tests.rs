@@ -453,3 +453,19 @@ fn policies_the_strictest_wins() {
     assert!(c.describe().contains("lock after 15 min"));
     assert!(change_from_value(&phai_json::parse(r#"{"op":"set-policy","who":"staff","lock":15}"#).unwrap(), &|p| p.into()).is_err());
 }
+
+/// The audit of 2026-12-10, HIGH-04: a share is never the system's folders, inside them, or above
+/// them (/var holds /var/backups); people's folders, /srv and a drive under /media are shared.
+#[test]
+fn a_share_is_never_over_the_systems_folders() {
+    let mut d = Directory::new();
+    for bad in ["/etc", "/etc/phai", "/root", "/var", "/var/lib", "/var/backups/phai", "/var/lib/phai", "/usr", "/boot", "/run/phai"] {
+        let r = d.apply(&Change::AddShare { name: s("Sys"), display: s("ระบบ"), dir: Some(s(bad)) }, 0);
+        assert_eq!(r, Err(Refused::SystemFolder(s(bad))), "{bad}");
+        assert!(Refused::SystemFolder(s(bad)).thai().contains("โฟลเดอร์ของระบบ"));
+    }
+    for (i, good) in ["/srv/share/งาน", "/home/rung/Documents", "/media/usb", "/srv", "/var/www", "/opt/office", "/etcetera"].iter().enumerate() {
+        let r = d.apply(&Change::AddShare { name: format!("Ok{i}"), display: s("ใช้ได้"), dir: Some(s(good)) }, 0);
+        assert!(r.is_ok(), "{good}: {r:?}");
+    }
+}

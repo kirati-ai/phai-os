@@ -106,10 +106,12 @@ mod sys {
             if syscall(SYS.0, g.len() as c_long, g.as_ptr()) != 0 {
                 return Err(err());
             }
-            syscall(SYS.1, gids.first().copied().unwrap_or(65534) as c_long);
+            let gid = gids.first().copied().unwrap_or(65534);
+            syscall(SYS.1, gid as c_long);
             syscall(SYS.2, uid as c_long);
-            // setfsuid answers the old value; asking again answers the new one
-            if syscall(SYS.2, -1 as c_long) as u32 != uid {
+            // setfsgid and setfsuid answer the old value; asking again (-1) answers the one in
+            // force: the group is checked as the person is (the audit of 2026-12-10, HIGH-04)
+            if syscall(SYS.2, -1 as c_long) as u32 != uid || syscall(SYS.1, -1 as c_long) as u32 != gid {
                 return Err(super::EACCES);
             }
         }
