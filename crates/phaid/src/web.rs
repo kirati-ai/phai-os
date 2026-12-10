@@ -19,12 +19,11 @@ const INSTALL_LOG: &str = "/run/phai/install.log";
 const MAX_CONNECTIONS: usize = 32;
 const REQUEST_SECONDS: u64 = 10;
 
+/// 16 random bytes (the PIN, session tokens, password salts). Without the kernel's random bytes
+/// phaid stops (supervise-daemon starts it again) rather than make a PIN or a token anyone can
+/// guess (the audit's CRITICAL-01: this answered `[0; 16]` when /dev/urandom could not be opened).
 fn random16() -> [u8; 16] {
-    let mut b = [0u8; 16];
-    if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
-        let _ = f.read_exact(&mut b);
-    }
-    b
+    phai_sys::random::bytes()
 }
 
 /// This boot's PIN: the one in `/run/phai/pin` if `phaid` made it earlier this boot, or a new one

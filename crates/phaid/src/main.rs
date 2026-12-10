@@ -193,8 +193,10 @@ fn update_now(req: &Request, started: std::time::Instant) -> Result<Value, Fault
     let data = std::fs::read(&file).map_err(|e| failed(format!("{file}: {e}")))?;
     let keys = phai_update::trusted_keys(std::path::Path::new(phai_update::KEYS_DIR));
     let u = phai_update::read(&data, &keys).map_err(|e| failed(e.to_string()))?;
-    let os = phai_sys::parse_release(std::fs::read_to_string("/etc/phai-release").ok().as_deref(), &std::fs::read_to_string("/etc/os-release").unwrap_or_default());
-    phai_update::check_versions(&u, "server", &os.version).map_err(|e| failed(e.to_string()))?;
+    let release = std::fs::read_to_string("/etc/phai-release").ok();
+    let os = phai_sys::parse_release(release.as_deref(), &std::fs::read_to_string("/etc/os-release").unwrap_or_default());
+    // the edition this machine is: a Desktop takes desktop updates (the audit's 12)
+    phai_update::check_versions(&u, &phai_sys::edition(release.as_deref()), &os.version).map_err(|e| failed(e.to_string()))?;
     let info = |extra: Vec<(&'static str, Value)>| {
         let mut v = vec![
             ("file", Value::from(file.as_str())),

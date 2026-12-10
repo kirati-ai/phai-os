@@ -3224,8 +3224,13 @@ mod desk {
                     }
                     let disk = self.setup.disks[i].0.clone();
                     // only the password's hash is written down (SHA-512 crypt, a random salt)
+                    // the kernel's random bytes, never a salt of zeros (the audit's CRITICAL-01)
                     let mut rnd = [0u8; 16];
-                    let _ = std::fs::File::open("/dev/urandom").and_then(|mut f| std::io::Read::read_exact(&mut f, &mut rnd));
+                    if let Err(e) = phai_sys::random::fill(&mut rnd) {
+                        self.setup.note = format!("อ่านค่าสุ่มของเครื่องไม่ได้ ({e})");
+                        self.full = true;
+                        return;
+                    }
                     let salt = phai_crypto::shacrypt::salt(&rnd);
                     let hash = phai_crypto::shacrypt::sha512_crypt(self.setup.password.as_bytes(), salt.as_bytes(), None);
                     self.setup.forget_password();

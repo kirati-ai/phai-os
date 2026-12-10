@@ -10,6 +10,7 @@ pub mod ifaces;
 pub mod init;
 pub mod medium;
 pub mod packages;
+pub mod random;
 pub mod tz;
 
 use std::collections::BTreeMap;
@@ -154,6 +155,13 @@ pub fn parse_release(phai_release: Option<&str>, os_release: &str) -> OsRelease 
         }
     }
     parse_os_release(os_release)
+}
+
+/// Which edition this is: `VARIANT_ID` of /etc/phai-release (`server`, `desktop`), the product an
+/// update must be for. A file without it is a Server's from before the Desktop (their CDs wrote
+/// none), so `server`.
+pub fn edition(phai_release: Option<&str>) -> String {
+    phai_release.and_then(|t| parse_assignments(t).remove("VARIANT_ID")).map(|v| v.trim().to_ascii_lowercase()).filter(|v| !v.is_empty()).unwrap_or_else(|| "server".into())
 }
 
 fn parse_assignments(text: &str) -> BTreeMap<String, String> {
@@ -419,6 +427,23 @@ SReclaimable:       8876 kB
         let os = parse_os_release("NAME=\"Phai \\\"Server\\\" \\$1\"\nID=phai\n");
         assert_eq!(os.name, "Phai \"Server\" $1");
         assert_eq!(os.version, "");
+    }
+
+    /// An update is checked against the edition it is for (the audit's 12: phaid said "server"
+    /// on a Desktop too, so a Desktop's own updates were refused).
+    #[test]
+    fn the_edition_is_the_release_files_variant() {
+        assert_eq!(edition(Some("NAME=\"Phai Desktop\"
+VARIANT_ID=desktop
+")), "desktop");
+        assert_eq!(edition(Some("VARIANT_ID=\"server\"
+")), "server");
+        assert_eq!(edition(Some("NAME=\"Phai Server\"
+VERSION_ID=0.1
+")), "server");
+        assert_eq!(edition(Some("VARIANT_ID=
+")), "server");
+        assert_eq!(edition(None), "server");
     }
 
     #[test]

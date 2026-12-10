@@ -16,10 +16,12 @@ use std::os::unix::fs::OpenOptionsExt;
 pub const DIR: &str = "/etc/phai/tls";
 pub const CA_PATH: &str = "/phai/phai-ca.crt";
 
-fn random<const N: usize>() -> [u8; N] {
+/// Random bytes for a key or a serial: an error when the kernel has none, never zeros (the
+/// audit's CRITICAL-01: a CA key made from `[0; 32]` would have been kept for 10 years).
+fn random<const N: usize>() -> io::Result<[u8; N]> {
     let mut b = [0u8; N];
-    let _ = std::fs::File::open("/dev/urandom").and_then(|mut f| io::Read::read_exact(&mut f, &mut b));
-    b
+    phai_sys::random::fill(&mut b)?;
+    Ok(b)
 }
 
 fn write_secret(path: &str, bytes: &[u8]) -> io::Result<()> {
@@ -45,7 +47,7 @@ pub fn ca() -> io::Result<(Vec<u8>, [u8; 32])> {
             return Ok((c, k));
         }
     }
-    let made = x509::make_ca(&format!("Phai Server CA {}", hostname()), x509::key_from(random()), random(), now()).ok_or_else(|| io::Error::other("making the CA"))?;
+    let made = x509::make_ca(&format!("Phai Server CA {}", hostname()), x509::key_from(random()?), random()?, now()).ok_or_else(|| io::Error::other("making the CA"))?;
     write_secret(&key, &made.key)?;
     std::fs::write(&cert, &made.der)?;
     std::fs::write(format!("{DIR}/ca.pem"), x509::pem(&made.der))?;
@@ -87,7 +89,7 @@ pub fn config() -> io::Result<ServerConfig> {
         }
     }
     let ca_cn = ca_subject_cn(&ca_der).unwrap_or_else(|| format!("Phai Server CA {}", hostname()));
-    let made = x509::make_server(&ca_cn, &ca_key, x509::key_from(random()), &names, &ips, random(), now()).ok_or_else(|| io::Error::other("making the server certificate"))?;
+    let made = x509::make_server(&ca_cn, &ca_key, x509::key_from(random()?), &names, &ips, random()?, now()).ok_or_else(|| io::Error::other("making the server certificate"))?;
     write_secret(&key, &made.key)?;
     std::fs::write(&cert, &made.der)?;
     eprintln!("phaid: a new HTTPS certificate for {}", names.join(", "));

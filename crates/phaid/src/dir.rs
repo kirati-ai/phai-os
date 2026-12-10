@@ -57,8 +57,21 @@ pub(crate) fn write_over(path: &Path, text: &str, mode: u32) -> io::Result<()> {
         std::fs::create_dir_all(dir)?;
     }
     let tmp = path.with_extension("new");
+    // The new file is the owner's alone from its first byte (0600, whatever the umask), and only
+    // given the old file's mode below, after it is whole: /etc/shadow.new and smb-users.new hold
+    // every password's hash, and a file made 0644 first could be opened by anyone in the moment
+    // before (the audit's HIGH-03). A .new left by a stop midway is removed; create_new never
+    // follows a link someone put in its place.
+    let _ = std::fs::remove_file(&tmp);
     {
-        let mut f = std::fs::File::create(&tmp)?;
+        let mut o = std::fs::OpenOptions::new();
+        o.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            o.mode(0o600);
+        }
+        let mut f = o.open(&tmp)?;
         f.write_all(text.as_bytes())?;
         f.sync_all()?;
     }
@@ -622,6 +635,43 @@ mod write_over_tests {
         let file = root.join("var").join("lib").join("phai").join("directory.json");
         super::write_over(&file, "{}", 0o600).unwrap();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "{}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A `.new` left by a stop midway does not stop the next write, and is not written through.
+    #[test]
+    fn a_stale_new_file_is_replaced() {
+        let root = std::env::temp_dir().join(format!("phaid-write-over-stale-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let file = root.join("shadow");
+        std::fs::write(root.join("shadow.new"), "half of an earlier write").unwrap();
+        super::write_over(&file, "root:x:1::::::\n", 0o640).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "root:x:1::::::\n");
+        assert!(!root.join("shadow.new").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The new file is never open to others while it is written (HIGH-03), and a link put at
+    /// `.new` is not followed; the file ends with the old one's mode.
+    #[cfg(unix)]
+    #[test]
+    fn the_new_file_is_private_from_its_first_byte() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("phaid-write-over-mode-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let file = root.join("shadow");
+        std::fs::write(&file, "old\n").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o640)).unwrap();
+        let elsewhere = root.join("elsewhere");
+        std::fs::write(&elsewhere, "keep\n").unwrap();
+        std::os::unix::fs::symlink(&elsewhere, root.join("shadow.new")).unwrap();
+        // a umask that would make 0644 files
+        super::write_over(&file, "new\n", 0o600).unwrap();
+        assert_eq!(std::fs::read_to_string(&elsewhere).unwrap(), "keep\n", "the link was not written through");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "new\n");
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o640);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

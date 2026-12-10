@@ -12,7 +12,7 @@ use phai_ipc::{Code, Fault, Request};
 use phai_json::Value;
 use phai_link::noise::{Keys, Rng};
 use phai_link::office::{self, Kept, Machines, Office, Peer};
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
 use std::net::{TcpListener, TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -48,23 +48,11 @@ pub fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
-/// Random bytes from the kernel (getrandom's file); on Windows (the tests) from RtlGenRandom.
+/// Random bytes from the kernel (getrandom(2), phai-sys); phai-link stops rather than run on
+/// predictable keys.
 pub fn urandom(b: &mut [u8]) {
-    #[cfg(unix)]
-    {
-        let ok = std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(b)).is_ok();
-        assert!(ok, "no /dev/urandom: phai-link will not run on predictable keys");
-    }
-    #[cfg(windows)]
-    {
-        #[link(name = "advapi32")]
-        extern "system" {
-            #[link_name = "SystemFunction036"]
-            fn rtl_gen_random(buf: *mut u8, len: u32) -> u8;
-        }
-        // SAFETY: the function writes exactly `len` bytes into `b`, which is that long.
-        let ok = unsafe { rtl_gen_random(b.as_mut_ptr(), b.len() as u32) } != 0;
-        assert!(ok, "RtlGenRandom failed");
+    if let Err(e) = phai_sys::random::fill(b) {
+        panic!("no random bytes from the kernel ({e}): phai-link will not run on predictable keys");
     }
 }
 
@@ -72,9 +60,12 @@ pub fn urandom(b: &mut [u8]) {
 /// file or the new one, never half of one.
 pub(crate) fn write_atomic(path: &Path, text: &str, private: bool) -> io::Result<()> {
     let tmp = path.with_extension("new");
+    // a .new left by a stop midway keeps its own mode if only truncated (0644 from an older
+    // phaid): removed, and made anew with the mode wanted (the audit's HIGH-03)
+    let _ = std::fs::remove_file(&tmp);
     {
         let mut o = std::fs::OpenOptions::new();
-        o.write(true).create(true).truncate(true);
+        o.write(true).create_new(true);
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;

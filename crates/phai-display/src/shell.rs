@@ -672,9 +672,12 @@ impl OwnerAsk {
         })
     }
 
-    /// What the owner's window says, and what runs as root.
+    /// What the owner's window says, and what runs as root. The window names the whole path, so
+    /// a program cannot ask for /etc/shadow while the owner reads only "shadow" (the audit's 13);
+    /// a path too long for its one line keeps where it starts and the file's own name
+    /// ([`short_path`]).
     pub fn plan(&self) -> (String, Vec<String>) {
-        let name = |p: &str| p.rsplit('/').find(|s| !s.is_empty()).unwrap_or(p).to_string();
+        let name = |p: &str| short_path(p, 44);
         match self {
             OwnerAsk::Files(p) => (format!("เปิด {} ในฐานะผู้ดูแลเครื่อง", name(p)), vec!["phai-files".into(), p.clone()]),
             OwnerAsk::Notes(p, d) => {
@@ -688,6 +691,35 @@ impl OwnerAsk {
             OwnerAsk::Unshare(p) => (format!("เลิกแชร์โฟลเดอร์ {}", name(p)), vec!["phai-files".into(), "--unshare".into(), p.clone()]),
         }
     }
+}
+
+/// `path` in at most `max` letters for a line people read: whole when it fits, else its first
+/// folders and its last parts with "…" between (`/home/rung/…/งาน/รายงาน.txt`), the start and
+/// the file's own name always shown, since they say where and what it is.
+pub fn short_path(path: &str, max: usize) -> String {
+    let len = |s: &str| s.chars().count();
+    if len(path) <= max {
+        return path.to_string();
+    }
+    let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
+    let last = parts.last().copied().unwrap_or("");
+    for (head, tail) in [(2, 2), (1, 2), (2, 1), (1, 1)] {
+        if parts.len() > head + tail {
+            let s = format!("/{}/…/{}", parts[..head].join("/"), parts[parts.len() - tail..].join("/"));
+            if len(&s) <= max {
+                return s;
+            }
+        }
+    }
+    // the file's name alone is too long: its start and end, under the first folder
+    let first = if parts.len() > 1 { format!("/{}/…/", parts[0]) } else { "/".to_string() };
+    let room = max.saturating_sub(len(&first) + 1).max(8);
+    let chars: Vec<char> = last.chars().collect();
+    if chars.len() <= room {
+        return format!("{first}{last}");
+    }
+    let (a, b) = (room / 2, room - room / 2);
+    format!("{first}{}…{}", chars[..a].iter().collect::<String>(), chars[chars.len() - b..].iter().collect::<String>())
 }
 
 /// Running from the CD to install (its packages are there, nothing installed yet).
@@ -3852,8 +3884,27 @@ timezone = {tz}
         assert_eq!(OwnerAsk::parse("files\t/etc\textra\tmore"), None);
         assert_eq!(OwnerAsk::parse("notes\t/etc/hosts\trelative"), None, "a draft must be absolute too");
         let (what, argv) = OwnerAsk::Share("/srv/งาน".into()).plan();
-        assert_eq!((what.as_str(), argv), ("แชร์โฟลเดอร์ งาน", vec!["phai-files".to_string(), "--share".into(), "/srv/งาน".into()]));
+        assert_eq!((what.as_str(), argv), ("แชร์โฟลเดอร์ /srv/งาน", vec!["phai-files".to_string(), "--share".into(), "/srv/งาน".into()]));
+        // the whole path is named: /etc/shadow is never shown as "shadow" (the audit's 13)
+        assert_eq!(OwnerAsk::Notes("/etc/shadow".into(), None).plan().0, "แก้ /etc/shadow ไฟล์ของระบบ");
+        assert_eq!(OwnerAsk::Files("/home/rung/shadow".into()).plan().0, "เปิด /home/rung/shadow ในฐานะผู้ดูแลเครื่อง");
         assert_eq!(OwnerAsk::Notes("/etc/hosts".into(), Some("/d".into())).plan().1, vec!["phai-notes".to_string(), "/etc/hosts".into(), "--draft".into(), "/d".into()]);
+    }
+
+    /// A long path keeps where it starts and the file's name; nothing longer than asked.
+    #[test]
+    fn a_long_path_is_shortened_in_the_middle() {
+        assert_eq!(short_path("/etc/shadow", 44), "/etc/shadow");
+        let p = "/home/rung/เอกสาร/งาน/ปี 2569/ไตรมาส 4/ลูกค้า/รายงาน.txt";
+        let s = short_path(p, 44);
+        assert!(s.starts_with("/home/rung/…/") && s.ends_with("/รายงาน.txt"), "{s}");
+        assert!(s.chars().count() <= 44);
+        let deep = format!("/home/{}/etc/shadow", "a/".repeat(40));
+        assert_eq!(short_path(&deep, 44), "/home/a/…/etc/shadow");
+        let long_name = format!("/srv/{}.txt", "ก".repeat(100));
+        let s = short_path(&long_name, 44);
+        assert!(s.starts_with("/srv/") && s.ends_with("ก.txt") && s.contains('…') && s.chars().count() <= 44, "{s}");
+        assert!(short_path(&format!("/{}", "x".repeat(100)), 20).chars().count() <= 20);
     }
 
     #[test]
