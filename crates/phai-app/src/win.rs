@@ -776,6 +776,8 @@ const WM_RBUTTONUP: u32 = 0x0205;
 const WM_MBUTTONDOWN: u32 = 0x0207;
 const WM_MBUTTONUP: u32 = 0x0208;
 const WM_MOUSEWHEEL: u32 = 0x020A;
+const WM_MOUSEHWHEEL: u32 = 0x020E;
+const WM_APPCOMMAND: u32 = 0x0319;
 const WM_QUIT: u32 = 0x0012;
 const WM_NCCALCSIZE: u32 = 0x0083;
 const WM_NCHITTEST: u32 = 0x0084;
@@ -817,6 +819,10 @@ pub enum Ev {
     Button(u32, bool),
     /// Scrolled, in pixels, down positive.
     Wheel(i32, i32, f32),
+    /// Scrolled across (a tilted wheel, two fingers sideways on a touchpad), in pixels, right positive.
+    WheelAcross(i32, i32, f32),
+    /// A command of the system's ([`crate::AppCommand`]: the mouse's side buttons...).
+    Command(crate::AppCommand),
     Key(Key),
     /// Alt alone or with a key ([`crate::alt_key`]).
     Alt(Alt),
@@ -942,6 +948,7 @@ pub fn ctrl_key(vk: usize, shift: bool) -> Option<Key> {
         0xBE => '.',        // VK_OEM_PERIOD
         0xBC => ',',        // VK_OEM_COMMA
         0x20 => ' ',        // VK_SPACE
+        0x09 => '\t',       // VK_TAB: Ctrl+Tab and Ctrl+Shift+Tab (a browser's next and last tab)
         _ => return None,
     };
     Some(Key::Ctrl(c, shift))
@@ -1109,6 +1116,22 @@ unsafe extern "system" fn proc_(h: HWND, m: u32, w: usize, l: isize) -> isize {
             let notches = hi(w as isize) as f32 / 120.0;
             note(Ev::Wheel(p[0], p[1], -notches * 48.0));
         }
+        WM_MOUSEHWHEEL => {
+            // tilted (or two fingers sideways): 120 a notch, to the right positive
+            let mut p = [lo(l), hi(l)];
+            unsafe { ScreenToClient(h, &mut p) };
+            let notches = hi(w as isize) as f32 / 120.0;
+            note(Ev::WheelAcross(p[0], p[1], notches * 48.0));
+        }
+        // the mouse's side buttons (Windows' own WM_XBUTTONUP makes them this) and a keyboard's
+        // browser keys: taken as done; any other command goes on to Windows (volume, media...)
+        WM_APPCOMMAND => match crate::AppCommand::from_windows(((l >> 16) as u32) & 0x0FFF) {
+            Some(c) => {
+                note(Ev::Command(c));
+                return 1;
+            }
+            None => return unsafe { DefWindowProcW(h, m, w, l) },
+        },
         // Alt's keys: Alt with a key comes as [`Alt::With`] (Alt+F4, Alt+Tab, Alt+Space and Alt+Esc
         // stay Windows'), F10 as F10, Alt pressed and let go alone as [`Alt::Alone`] (Word's KeyTips);
         // none of them opens the system's menu mode
@@ -1442,6 +1465,11 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
                     (w, h) = ((pw as f32 / sc).round() as i32, (ph as f32 / sc).round() as i32);
                     dirty = true;
                 }
+                Ev::WheelAcross(x, y, across) => {
+                    let ctrl = unsafe { GetKeyState(0x11) } < 0;
+                    dirty |= with_painter(&mut canvas, &mut look, sc, |s| crate::wheel_with(prog, s, area, (x as f32 / sc) as i32, (y as f32 / sc) as i32, across / sc, 0.0, ctrl));
+                }
+                Ev::Command(c) => dirty |= prog.app_command(c),
                 Ev::Settings => {
                     if phai_surface::desktop::followed() {
                         let before = phai_surface::desktop::points();
@@ -1776,6 +1804,13 @@ mod tests {
         assert_eq!(frame_hit(close.x + 20, 15, 1100, 720, false, &drag), 1, "its buttons are phai-app's");
         assert_eq!(frame_hit(2, 2, 1100, 720, true, &drag), 1, "maximized: no edges to resize");
         assert_eq!((show_command(true), show_command(false)), (3, 1), "a form that opens maximized is shown so");
+        // batch 1 of Windows' functions: Ctrl+Tab is a key; the side buttons' commands are known
+        assert_eq!(ctrl_key(0x09, false), Some(Key::Ctrl('\t', false)), "Ctrl+Tab");
+        assert_eq!(ctrl_key(0x09, true), Some(Key::Ctrl('\t', true)), "Ctrl+Shift+Tab");
+        assert_eq!(crate::AppCommand::from_windows(1), Some(crate::AppCommand::Back), "XBUTTON1");
+        assert_eq!(crate::AppCommand::from_windows(2), Some(crate::AppCommand::Forward), "XBUTTON2");
+        assert_eq!(crate::AppCommand::from_windows(7), Some(crate::AppCommand::Home));
+        assert_eq!(crate::AppCommand::from_windows(8), None, "volume and the rest stay Windows'");
     }
 
     #[test]

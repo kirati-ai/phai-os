@@ -116,7 +116,7 @@ mod tests {
             assert!(words.chars().any(|ch| ('\u{0E01}'..='\u{0E5B}').contains(&ch)), "{id} is in Thai");
         }
         let mut h = Help::new(0);
-        assert_eq!(h.live().text["title"], "เริ่มต้นใช้ไผ่");
+        assert_eq!(h.live().text["title"], "เริ่มต้นใช้เดสก์ท็อปไผ่");
         Program::clicked(&mut h, FORM.get("windows").unwrap());
         assert_eq!((h.page, h.live().text["title"].as_str()), (1, "ย้ายมาจาก Windows"));
         assert!(h.live().checked.contains("windows"));

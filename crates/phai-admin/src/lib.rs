@@ -484,7 +484,7 @@ fn page(title: &str, here: &str, who: &Who, body: &str, refresh: Option<u32>) ->
         "<!DOCTYPE html>\n<html lang=\"th\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">{meta}\
 <title>{t}</title><link rel=\"icon\" href=\"/phai/favicon.svg\" type=\"image/svg+xml\"><link rel=\"icon\" href=\"/phai/icon-32.png\" sizes=\"32x32\">\
 <link rel=\"apple-touch-icon\" href=\"/phai/icon-180.png\"><meta name=\"theme-color\" content=\"#000000\"><link rel=\"stylesheet\" href=\"/phai/style.css?v={v}\"></head>\
-<body><div class=\"sky\" aria-hidden=\"true\"></div><header><a class=\"brand\" href=\"/phai/\"><img src=\"/phai/favicon.svg\" alt=\"\" width=\"30\" height=\"30\"><b>ไผ่</b></a>{sign}</header><nav>{links}</nav><main>{body}</main><script src=\"/phai/glass.js?v={v}\" defer></script></body></html>\n",
+<body><div class=\"sky\" aria-hidden=\"true\"></div><header><a class=\"brand\" href=\"/phai/\"><img src=\"/phai/favicon.svg\" alt=\"\" width=\"30\" height=\"30\"><b>เซิร์ฟเวอร์ไผ่</b></a>{sign}</header><nav>{links}</nav><main>{body}</main><script src=\"/phai/glass.js?v={v}\" defer></script></body></html>\n",
         t = escape(title),
         v = look_version()
     )

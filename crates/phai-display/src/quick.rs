@@ -89,7 +89,7 @@ impl Quick {
             },
             Tile::Bluetooth => match self.bluetooth {
                 Some(b) => (b, true, off(b)),
-                None => (false, false, "ยังไม่มีในไผ่".into()),
+                None => (false, false, format!("ยังไม่มีใน{}", crate::topbar::edition(false))),
             },
             Tile::Night => (self.night, true, off(self.night)),
             Tile::Airplane => match self.airplane {
@@ -441,7 +441,7 @@ mod tests {
     fn what_the_switches_say() {
         let q = Quick { wifi: Some((true, "office".into())), thai: true, layout: "เกษมณี".into(), ..Quick::default() };
         assert_eq!(q.state(Tile::Wifi), (true, true, "office".into()));
-        assert_eq!(q.state(Tile::Bluetooth), (false, false, "ยังไม่มีในไผ่".into()));
+        assert_eq!(q.state(Tile::Bluetooth), (false, false, format!("ยังไม่มีใน{}", crate::topbar::edition(false))));
         assert_eq!(q.state(Tile::Saver).1, false);
         assert_eq!(q.state(Tile::Lang), (true, true, "เกษมณี".into()));
         let q = Quick { wifi: Some((true, String::new())), airplane: Some(true), ..Quick::default() };

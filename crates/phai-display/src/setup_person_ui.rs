@@ -9,7 +9,7 @@ use phai_surface::{Control, Form, Kind};
 /// The form as designed.
 pub static FORM: Form = Form {
     name: "SetupPerson",
-    title: "ติดตั้งไผ่",
+    title: "ติดตั้งระบบปฏิบัติการไผ่",
     size: [560, 360],
     controls: &[
         Control { kind: Kind::Picture, id: "face", text: "", bounds: [22, 20, 24, 24], anchor: 3, class: "success", image: "user", font_size: 0, bold: false, on_click: "" },

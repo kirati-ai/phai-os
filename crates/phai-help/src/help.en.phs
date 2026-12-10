@@ -3,8 +3,8 @@
 
 # คู่มือ
 form.Title = Help
-# เริ่มต้นใช้ไผ่
-start.Text = Getting started with Phai
+# เริ่มต้นใช้เดสก์ท็อปไผ่
+start.Text = Getting started with Phai Desktop
 # ย้ายมาจาก Windows
 windows.Text = Moving from Windows
 # พิมพ์ภาษาไทย

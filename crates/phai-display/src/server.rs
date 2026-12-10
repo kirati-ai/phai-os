@@ -131,7 +131,7 @@ pub fn office(pin: &phai_json::Value, machines: &phai_json::Value) -> Office {
 }
 
 /// The services a Phai Server runs, by their OpenRC names, with the names people read.
-pub const SERVICES: [(&str, &str); 9] = [("phaid", "ไผ่ (phaid)"), ("phai-ssh", "เข้าจากที่อื่น (phai-ssh)"), ("phai-ntp", "นาฬิกา (phai-ntp)"), ("chronyd", "นาฬิกา (chrony)"), ("phai-cron", "งานตามเวลา (phai-cron)"), ("crond", "งานตามเวลา (cron)"), ("syslog", "บันทึกระบบ (syslog)"), ("networking", "เครือข่าย"), ("phai-smb", "แชร์ไฟล์ (phai-smb)")];
+pub const SERVICES: [(&str, &str); 9] = [("phaid", "บริการหลักไผ่ (phaid)"), ("phai-ssh", "เข้าจากที่อื่น (phai-ssh)"), ("phai-ntp", "นาฬิกา (phai-ntp)"), ("chronyd", "นาฬิกา (chrony)"), ("phai-cron", "งานตามเวลา (phai-cron)"), ("crond", "งานตามเวลา (cron)"), ("syslog", "บันทึกระบบ (syslog)"), ("networking", "เครือข่าย"), ("phai-smb", "แชร์ไฟล์ (phai-smb)")];
 
 /// The most cards the เครือข่าย page lists (bridges and VLANs can make many): the rest are
 /// counted on one more row, and Phai Network shows them all.
@@ -212,7 +212,7 @@ pub fn gather() -> ServerData {
             ];
             if let Some(p) = daemon {
                 d.version = p.version.clone();
-                d.facts.push(("ไผ่ (phaid)".into(), format!("รุ่น {} ใช้ {} MiB", p.version, p.rss_kib / 1024)));
+                d.facts.push(("บริการหลักไผ่ (phaid)".into(), format!("รุ่น {} ใช้ {} MiB", p.version, p.rss_kib / 1024)));
             }
             d.ok = Some(true);
         }

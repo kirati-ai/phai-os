@@ -105,7 +105,7 @@ fn the_metadata_windows_reads() {
     assert_eq!(text_of(&els, &ns, WSA, "Action"), Some("http://schemas.xmlsoap.org/ws/2004/09/transfer/GetResponse"));
     assert_eq!(text_of(&els, &ns, WSA, "RelatesTo"), Some("urn:uuid:get-1"));
     assert_eq!(text_of(&els, &ns, PUB, "Computer"), Some("a<b&c/Workgroup:WORKGROUP"));
-    assert_eq!(text_of(&els, &ns, WSDP, "FriendlyName"), Some("Phai Server a<b&c"));
+    assert_eq!(text_of(&els, &ns, WSDP, "FriendlyName"), Some("เซิร์ฟเวอร์ไผ่ · Phai Server a<b&c"));
     assert_eq!(text_of(&els, &ns, WSDP, "Types"), Some("pub:Computer"));
     let dialects: Vec<&str> = els.iter().filter(|e| e.local == "MetadataSection").filter_map(|e| e.attrs.iter().find(|a| a.0 == "Dialect").map(|a| a.1.as_str())).collect();
     assert_eq!(dialects, [format!("{WSDP}/ThisDevice"), format!("{WSDP}/ThisModel"), format!("{WSDP}/Relationship")]);

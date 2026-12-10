@@ -166,7 +166,7 @@ pub fn renamed_words(v: &phai_json::Value) -> String {
         w.push_str(&format!(" · แชร์ไฟล์: \\\\{name}"));
     }
     if on("web") {
-        w.push_str(&format!(" · Phai Web: http://{name}/"));
+        w.push_str(&format!(" · เว็บเซิร์ฟเวอร์ไผ่: http://{name}/"));
     }
     w
 }

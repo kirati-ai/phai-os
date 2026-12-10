@@ -7,7 +7,7 @@ pub const DESKTOP_USER: &str = "/etc/phai/desktop-user";
 
 /// The live CD's own person, made when the CD starts (no password: nobody logs in as them).
 pub const LIVE_USER: &str = "phai";
-pub const LIVE_FULL_NAME: &str = "ไผ่";
+pub const LIVE_FULL_NAME: &str = "ผู้ทดลองใช้";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Account {

@@ -337,7 +337,7 @@ impl Program for Center {
         for f in &self.found {
             let name = f.file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let (says, ok) = match &f.read {
-                Ok((prod, v)) if *prod != self.system.2 => (format!("ของ Phai {prod} ไม่ใช่ของเครื่องนี้"), false),
+                Ok((prod, v)) if *prod != self.system.2 => (format!("ของ{} ไม่ใช่ของเครื่องนี้", match prod.as_str() { "Server" | "server" => "เซิร์ฟเวอร์ไผ่".to_string(), "Desktop" | "desktop" => "เดสก์ท็อปไผ่".to_string(), p => format!(" Phai {p}") }), false),
                 Ok((_, v2)) if !phai_update::compare_versions(v2, &self.system.1).is_gt() => (format!("รุ่น {v2} ไม่ใหม่กว่าที่ใช้อยู่"), false),
                 Ok((_, v2)) => (format!("รุ่น {v2} · ลายเซ็นถูกต้อง พร้อมติดตั้ง"), true),
                 Err(e) => (format!("ใช้ไม่ได้: {e}"), false),

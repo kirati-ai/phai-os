@@ -12,7 +12,7 @@ pub static FORM: Form = Form {
     title: "คู่มือ",
     size: [820, 560],
     controls: &[
-        Control { kind: Kind::Button, id: "start", text: "เริ่มต้นใช้ไผ่", bounds: [10, 16, 210, 38], anchor: 3, class: "nav", image: "ok", font_size: 0, bold: false, on_click: "page" },
+        Control { kind: Kind::Button, id: "start", text: "เริ่มต้นใช้เดสก์ท็อปไผ่", bounds: [10, 16, 210, 38], anchor: 3, class: "nav", image: "ok", font_size: 0, bold: false, on_click: "page" },
         Control { kind: Kind::Button, id: "windows", text: "ย้ายมาจาก Windows", bounds: [10, 60, 210, 38], anchor: 3, class: "nav", image: "window", font_size: 0, bold: false, on_click: "page" },
         Control { kind: Kind::Button, id: "thai", text: "พิมพ์ภาษาไทย", bounds: [10, 104, 210, 38], anchor: 3, class: "nav", image: "lang-th", font_size: 0, bold: false, on_click: "page" },
         Control { kind: Kind::Button, id: "files", text: "ไฟล์และแฟลชไดรฟ์", bounds: [10, 148, 210, 38], anchor: 3, class: "nav", image: "disk", font_size: 0, bold: false, on_click: "page" },
@@ -33,7 +33,7 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("exe.Text", "Windows programs"),
     ("files.Text", "Files and USB drives"),
     ("form.Title", "Help"),
-    ("start.Text", "Getting started with Phai"),
+    ("start.Text", "Getting started with Phai Desktop"),
     ("thai.Text", "Typing Thai"),
     ("trouble.Text", "When something goes wrong"),
     ("windows.Text", "Moving from Windows"),

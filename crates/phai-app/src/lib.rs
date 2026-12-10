@@ -38,7 +38,7 @@ pub enum Key {
     End,
     PageUp,
     PageDown,
-    /// Ctrl with a letter (lower case), a digit, `=` or `-`; true with Shift too (Ctrl+Shift+N).
+    /// Ctrl with a letter (lower case), a digit, `=`, `-` or `\t` (Ctrl+Tab); true with Shift too (Ctrl+Shift+N).
     Ctrl(char, bool),
     /// A function key: F1 to F12.
     F(u8),
@@ -386,6 +386,43 @@ pub trait Program {
     fn ribbon(&mut self, _press: phai_surface::RibbonPress) {}
     /// Alt alone or with a key that neither KeyTips nor a menu row's shortcut took ([`alt_key`]).
     fn alt(&mut self, _a: Alt) {}
+    /// A command the system gives (the mouse's side buttons, a keyboard's Back, Refresh or Home
+    /// key: Windows' WM_APPCOMMAND); true when the program did it. A program that takes none
+    /// leaves it to the system, as before.
+    fn app_command(&mut self, _c: AppCommand) -> bool {
+        false
+    }
+}
+
+/// A command the system gives a program, whatever pressed it: the mouse's side buttons (back and
+/// forward, Windows sends them as these), a keyboard's browser keys. Phai Browser's batch 1 of
+/// Windows' functions (the owner, 2026-12-10: "function ต่างๆ บน windows ... ตอบรับหมดไหม").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppCommand {
+    Back,
+    Forward,
+    Refresh,
+    Stop,
+    Search,
+    Favorites,
+    Home,
+}
+
+impl AppCommand {
+    /// Windows' APPCOMMAND_BROWSER_* number (1 to 7) as a command; None for any other.
+    pub fn from_windows(n: u32) -> Option<AppCommand> {
+        use AppCommand::*;
+        Some(match n {
+            1 => Back,
+            2 => Forward,
+            3 => Refresh,
+            4 => Stop,
+            5 => Search,
+            6 => Favorites,
+            7 => Home,
+            _ => return None,
+        })
+    }
 }
 
 thread_local! {

@@ -296,7 +296,7 @@ pub fn resolve_matches(me: &Device, n: u64, id: &str, relates: &str, xaddrs: &st
 /// shows in Network, its workgroup).
 pub fn get_response(me: &Device, id: &str, relates: &str) -> String {
     let this_device = format!(
-        "<wsx:MetadataSection Dialect=\"{WSDP}/ThisDevice\"><wsdp:ThisDevice><wsdp:FriendlyName>Phai Server {}</wsdp:FriendlyName><wsdp:FirmwareVersion>{}</wsdp:FirmwareVersion><wsdp:SerialNumber>1</wsdp:SerialNumber></wsdp:ThisDevice></wsx:MetadataSection>",
+        "<wsx:MetadataSection Dialect=\"{WSDP}/ThisDevice\"><wsdp:ThisDevice><wsdp:FriendlyName>เซิร์ฟเวอร์ไผ่ · Phai Server {}</wsdp:FriendlyName><wsdp:FirmwareVersion>{}</wsdp:FirmwareVersion><wsdp:SerialNumber>1</wsdp:SerialNumber></wsdp:ThisDevice></wsx:MetadataSection>",
         escape(&me.name),
         escape(&me.version)
     );

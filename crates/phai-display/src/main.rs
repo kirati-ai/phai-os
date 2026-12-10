@@ -2080,7 +2080,7 @@ mod desk {
                     }
                 },
                 8 => {
-                    lines.push(format!("Phai {} {}", if shell::server() { "Server" } else { "Desktop" }, env!("CARGO_PKG_VERSION")));
+                    lines.push(phai_sys::thai_first(&format!("Phai {} {}", if shell::server() { "Server" } else { "Desktop" }, env!("CARGO_PKG_VERSION"))));
                     lines.push("อัปเดตของไผ่ลงนามแล้วทุกชิ้น ดูและติดตั้งในศูนย์โปรแกรม".into());
                 }
                 _ => {}
@@ -2120,7 +2120,7 @@ mod desk {
                 machine: read("/etc/hostname"),
                 model: [vendor, product].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" "),
                 net,
-                update: format!("Phai {} {}", if shell::server() { "Server" } else { "Desktop" }, env!("CARGO_PKG_VERSION")),
+                update: phai_sys::thai_first(&format!("Phai {} {}", if shell::server() { "Server" } else { "Desktop" }, env!("CARGO_PKG_VERSION"))),
                 lines,
                 size: (self.w() as u16, self.h() as u16),
                 auto: self.settings.screen.is_none(),
@@ -3391,7 +3391,7 @@ mod desk {
             let used = field("MemTotal:").saturating_sub(field("MemAvailable:")) / 1024;
             let ms = if self.frames > 0 { self.draw_ms / self.frames as f64 } else { 0.0 };
             self.about = vec![
-                "เกี่ยวกับไผ่".into(),
+                "เกี่ยวกับเครื่องนี้".into(),
                 format!("{} {} · วิทยาทาน", if shell::server() { "เซิร์ฟเวอร์ไผ่ · Phai Server" } else { "เดสก์ท็อปไผ่ · Phai Desktop" }, env!("CARGO_PKG_VERSION")),
                 format!("Linux {} · จอ {}x{} · ใช้หน่วยความจำ {used} MiB", kernel.trim(), self.w(), self.h()),
                 format!("วาดด้วย CPU ผ่าน DRM/KMS ไม่ใช้การ์ดจอ · เฉลี่ย {ms:.1} ms ต่อภาพ"),
@@ -4056,7 +4056,7 @@ mod desk {
             let w = &self.wins[i];
             if w.client == ABOUT {
                 return match w.toplevel {
-                    SETUP_WIN => self.setup.say("ติดตั้งไผ่", "Install Phai"),
+                    SETUP_WIN => if shell::server() { self.setup.say("ติดตั้งเซิร์ฟเวอร์ไผ่", "Install Phai Server") } else { self.setup.say("ติดตั้งเดสก์ท็อปไผ่", "Install Phai Desktop") },
                     CONTROL_WIN => "แผงควบคุม",
                     SUDO_WIN => "ยืนยันเจ้าของเครื่อง",
                     SERVER_WIN => "จัดการเซิร์ฟเวอร์",

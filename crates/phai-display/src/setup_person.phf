@@ -8,7 +8,7 @@ format = 1
 
 [form]
 name = "SetupPerson"
-title = "ติดตั้งไผ่"
+title = "ติดตั้งระบบปฏิบัติการไผ่"
 size = [560, 360]
 platform = "phai"
 theme = "desktop.css"

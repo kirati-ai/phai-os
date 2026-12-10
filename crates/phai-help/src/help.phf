@@ -10,7 +10,7 @@ platform = "phai"
 [[control]]
 kind = "button"
 id = "start"
-text = "เริ่มต้นใช้ไผ่"
+text = "เริ่มต้นใช้เดสก์ท็อปไผ่"
 class = "nav"
 image = "ok"
 bounds = [10, 16, 210, 38]
