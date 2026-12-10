@@ -131,7 +131,43 @@ pub fn live(l: &shell::Login, when: &When, thai: bool) -> Live {
 /// Control `id`'s place on a `w` x `h` screen in the state `live`.
 fn place_in(w: i32, h: i32, live: &Live, id: &str) -> Option<phai_surface::Rect> {
     let i = FORM.controls.iter().position(|c| c.id == id)?;
-    Some(FORM.layout_live(shell::to_surface(area(w, h)), live)[i])
+    Some(FORM.layout_live(shell::to_surface(area_live(w, h, live)), live)[i])
+}
+
+/// On a screen too short for all that is shown (the time, the date, the card, the people under it):
+/// the time, then the date, left out rather than anything drawn cut off.
+fn fit(w: i32, h: i32, live: &mut Live) {
+    for id in ["time", "date"] {
+        let places = FORM.layout_live(shell::to_surface(area_live(w, h, live)), live);
+        let shown = FORM.controls.iter().zip(&places).filter(|(c, _)| !live.hidden.contains::<str>(&c.id));
+        let (top, bottom) = shown.fold((i32::MAX, i32::MIN), |(t, b), (_, r)| (t.min(r.y), b.max(r.y + r.h)));
+        if top >= 0 && bottom <= h {
+            return;
+        }
+        live.hidden.insert(id.into());
+    }
+}
+
+/// Kept this far from the screen's top and bottom on a screen shorter than the form.
+const EDGE: i32 = 16;
+
+/// Where the form stands on a `w` x `h` screen for `live`: in the middle; on a screen shorter than
+/// the form (a netbook's 600, a VM's 400: the time was cut off at the top), when anything shown
+/// would be cut off, moved as little as puts it all `EDGE` inside the top and the bottom.
+fn area_live(w: i32, h: i32, live: &Live) -> Rect {
+    let base = area(w, h);
+    let places = FORM.layout_live(shell::to_surface(base), live);
+    let shown = FORM.controls.iter().zip(&places).filter(|(c, _)| !live.hidden.contains::<str>(&c.id)).map(|(_, r)| (r.y, r.y + r.h));
+    let (top, bottom) = shown.fold((i32::MAX, i32::MIN), |(t, b), (y0, y1)| (t.min(y0), b.max(y1)));
+    // nothing cut off: in the middle, as designed
+    if top == i32::MAX || (top >= 0 && bottom <= h) {
+        return base;
+    }
+    // as little as it can: none when it fits already; down from the top, up from the bottom; the
+    // top kept when it cannot fit at all (fit then leaves the time and the date out)
+    let (lo, hi) = (EDGE - top, h - EDGE - bottom);
+    let dy = if lo <= hi { 0.clamp(lo, hi) } else { lo };
+    Rect::new(base.x, base.y + dy, base.w, base.h)
 }
 
 /// The state `live` with the one chosen kept in view, when more people than fit in the line.
@@ -146,13 +182,15 @@ fn chosen_in_view(w: i32, h: i32, live: &mut Live) {
 /// The page `l` drawn on a `w` x `h` screen (over the wallpaper, which shell::draw puts first).
 pub fn draw(p: &mut dyn Painter, w: i32, h: i32, l: &shell::Login, when: &When, thai: bool) {
     let mut live = live(l, when, thai);
+    fit(w, h, &mut live);
     chosen_in_view(w, h, &mut live);
-    phai_surface::draw(p, &FORM, shell::to_surface(area(w, h)), &live, None);
+    phai_surface::draw(p, &FORM, shell::to_surface(area_live(w, h, &live)), &live, None);
 }
 
 /// What a press at (x, y) on the page `l` hit, if anything (nothing under the page may be clicked).
 pub fn hit(w: i32, h: i32, l: &shell::Login, x: i32, y: i32) -> Option<Press> {
     let mut live = live(l, &ANY_TIME, true);
+    fit(w, h, &mut live);
     if l.step != Step::Name && place_in(w, h, &live, "password").is_some_and(|r| phai_surface::eye_rect(r).contains(x, y)) {
         return Some(Press::Eye);
     }
@@ -182,7 +220,9 @@ pub fn field(w: i32, h: i32, l: &shell::Login) -> Rect {
 
 /// A control's place on a `w` x `h` screen for the page `l` (the preview, the tests).
 pub fn place(w: i32, h: i32, l: &shell::Login, id: &str) -> Option<Rect> {
-    let r = place_in(w, h, &live(l, &ANY_TIME, true), id)?;
+    let mut live = live(l, &ANY_TIME, true);
+    fit(w, h, &mut live);
+    let r = place_in(w, h, &live, id)?;
     Some(Rect::new(r.x, r.y, r.w, r.h))
 }
 
@@ -193,6 +233,34 @@ mod tests {
 
     fn three() -> Page {
         Page::of(vec![("rung".into(), "รุ่ง กิตติคุณ".into()), ("noi".into(), "น้อย".into()), ("somchai".into(), "Somchai Jaidee".into())], "noi")
+    }
+
+    /// A screen shorter than the form (a VM's 720x400, a netbook's 1024x600): under the curtain the
+    /// time and the system's name all on the screen; the card up, the card whole on it; a tall screen
+    /// as it was.
+    #[test]
+    fn a_short_screen_cuts_nothing_off() {
+        let mut l = three();
+        let (tall_time, tall_card) = (place(1280, 800, &l, "time").unwrap(), place(1280, 800, &l, "card").unwrap());
+        for (w, h) in [(720, 400), (1024, 600), (800, 480)] {
+            l.curtain = true;
+            let (time, os) = (place(w, h, &l, "time").unwrap(), place(w, h, &l, "os_en").unwrap());
+            assert!(time.y >= 0 && os.bottom() <= h, "{w}x{h}: {time:?} {os:?}");
+            l.curtain = false;
+            let card = place(w, h, &l, "card").unwrap();
+            assert!(card.y >= 0 && card.bottom() <= h, "{w}x{h}: {card:?}");
+            // the time whole, or not drawn at all
+            let mut up = live(&l, &ANY_TIME, true);
+            fit(w, h, &mut up);
+            assert!(up.hidden.contains("time") || place(w, h, &l, "time").unwrap().y >= 0, "{w}x{h}");
+            // the people under the card whole too
+            let people = place(w, h, &l, "people").unwrap();
+            assert!(people.y >= 0 && people.bottom() <= h, "{w}x{h}: {people:?}");
+            // a press on the card finds it where it is drawn
+            assert_ne!(hit(w, h, &l, card.x + card.w / 2, card.y + 4), Some(Press::Away), "{w}x{h}");
+        }
+        l.curtain = false;
+        assert_eq!((place(1280, 800, &l, "time").unwrap(), place(1280, 800, &l, "card").unwrap()), (tall_time, tall_card));
     }
 
     /// A press outside the card (and the people under it) is away; on the card it is not.

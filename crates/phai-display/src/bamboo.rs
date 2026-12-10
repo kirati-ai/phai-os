@@ -386,12 +386,12 @@ impl Grove {
         self.compose_in(wind, cores)
     }
 
-    /// The grove drawn in `cores` bands of rows at once (1: all in this thread).
-    fn compose_in(&mut self, wind: Option<Wind>, cores: usize) -> Vec<u32> {
+    /// Where the wind has everything at one moment, worked out once for the whole screen: the
+    /// lights, each culm's push and its glints, the beams' drift, the bubbles (drawn then by the
+    /// CPU in bands of rows, or by the graphics card).
+    fn plan(&self, wind: Option<Wind>) -> Plan {
         let (w, h, s) = (self.w, self.h, self.s);
         let (wf, hf) = (w as f32, h as f32);
-        // what moves, worked out once for the whole screen: the lights, each culm's push and its
-        // glints, the beams' drift, the bubbles; then drawn in bands of rows, one for each core
         let mut back = Vec::with_capacity(self.lights.len());
         for (i, l) in self.lights.iter().enumerate() {
             let (mut x, mut y, mut a) = (l.x, l.y, l.a);
@@ -448,8 +448,20 @@ impl Grove {
             glints.push(g);
         }
         let front = wind.map_or_else(Vec::new, |v| bubbles(w, h, v, s));
-        // the beams go in after the far culms (depth 0-2), before the near ones stand in front
-        let beams_after = self.culms.iter().rposition(|c| c.depth <= 2);
+        Plan { back, shift, blows, glints, front }
+    }
+
+    /// The beams go in after the far culms (depth 0-2), before the near ones stand in front.
+    fn beams_after(&self) -> Option<usize> {
+        self.culms.iter().rposition(|c| c.depth <= 2)
+    }
+
+    /// The grove drawn in `cores` bands of rows at once (1: all in this thread).
+    fn compose_in(&mut self, wind: Option<Wind>, cores: usize) -> Vec<u32> {
+        let (w, h) = (self.w, self.h);
+        let hf = h as f32;
+        let Plan { back, shift, blows, glints, front } = self.plan(wind);
+        let beams_after = self.beams_after();
         let mut out = vec![0u32; w * h];
         let cores = cores.max(1);
         let band = h.div_ceil(cores).max(1);
@@ -541,6 +553,92 @@ impl Grove {
     }
 }
 
+/// Where the wind has the grove at one moment ([`Grove::plan`]).
+struct Plan {
+    back: Vec<Mark>,
+    shift: i32,
+    blows: Vec<f32>,
+    glints: Vec<Vec<Mark>>,
+    front: Vec<Mark>,
+}
+
+/// The grove's parts on the graphics card (Phai Studio's phai-gpu).
+#[cfg(feature = "gpu")]
+pub type Card = phai_gpu::grove::Grove;
+
+/// A build without the graphics card (the feature gpu off): never made.
+#[cfg(not(feature = "gpu"))]
+pub struct Card(());
+
+/// The card's name and kind, for the log.
+#[cfg(feature = "gpu")]
+pub fn card_name(c: &Card) -> &str {
+    &c.adapter
+}
+
+/// The card's name and kind, for the log.
+#[cfg(not(feature = "gpu"))]
+pub fn card_name(_: &Card) -> &str {
+    ""
+}
+
+/// A build without the graphics card: the CPU draws, always.
+#[cfg(not(feature = "gpu"))]
+impl Grove {
+    pub fn on_card(&self) -> Option<Card> {
+        None
+    }
+
+    pub fn frame_on(&self, _: &mut Card, _: Wind) -> Option<Vec<u32>> {
+        None
+    }
+}
+
+/// The grove put together by the graphics card (Phai Studio's phai-gpu, the owner, 2026-12-11:
+/// both editions): the same parts, the same plan, laid by the card instead of the CPU's bands.
+#[cfg(feature = "gpu")]
+impl Grove {
+    /// The grove's parts on the card, or None (no card, `PHAI_GPU=off`, or more than it holds).
+    pub fn on_card(&self) -> Option<Card> {
+        let h = self.h;
+        let strips = self
+            .culms
+            .iter()
+            .map(|c| {
+                let lo = c.rows.iter().filter(|r| !r.1.is_empty()).map(|r| r.0).min().unwrap_or(0);
+                let hi = c.rows.iter().filter(|r| !r.1.is_empty()).map(|r| r.0 + r.1.len() as i32).max().unwrap_or(lo + 1).max(lo + 1);
+                let width = (hi - lo) as usize;
+                let mut px = vec![[0u8; 4]; width * h];
+                for (y, (x0, row)) in c.rows.iter().enumerate() {
+                    let at = y * width + (x0 - lo).max(0) as usize;
+                    px[at..at + row.len()].copy_from_slice(row);
+                }
+                phai_gpu::grove::Strip { x: lo, width: width as u32, px }
+            })
+            .collect();
+        phai_gpu::grove::Grove::new(&phai_gpu::grove::Parts {
+            width: self.w as u32,
+            height: h as u32,
+            sky: &self.sky,
+            strips,
+            beams: &self.beams,
+            beam_max: BEAM_MAX,
+            vignette: &self.vignette,
+            beams_after: self.beams_after(),
+        })
+    }
+
+    /// The grove at one moment of `wind`, laid by `card` (made by [`Grove::on_card`] from this
+    /// grove): None if the card failed (the CPU draws it then).
+    pub fn frame_on(&self, card: &mut Card, wind: Wind) -> Option<Vec<u32>> {
+        let ok = wind.t.is_finite() && wind.strength.is_finite() && wind.strength > 0.0;
+        let p = self.plan(ok.then_some(Wind { strength: wind.strength.min(1.0), ..wind }));
+        let lights = |m: &[Mark]| m.iter().map(Mark::light).collect::<Vec<_>>();
+        let glints: Vec<_> = p.glints.iter().map(|g| lights(g)).collect();
+        card.frame(&phai_gpu::grove::Moment { blows: &p.blows, back: &lights(&p.back), glints: &glints, front: &lights(&p.front), shift: p.shift })
+    }
+}
+
 /// Light put on the grove (added, never covering), drawn band by band.
 enum Mark {
     /// A soft disc of light.
@@ -550,6 +648,15 @@ enum Mark {
 }
 
 impl Mark {
+    /// The same light for the graphics card.
+    #[cfg(feature = "gpu")]
+    fn light(&self) -> phai_gpu::grove::Light {
+        match *self {
+            Mark::Disc { x, y, r, col, a, soft } => phai_gpu::grove::Light::Disc { x, y, r, col, a, soft },
+            Mark::Px { x, y, col, a } => phai_gpu::grove::Light::Px { x, y, col, a },
+        }
+    }
+
     /// Into the rows `y0..y1` held in `c` (`w` wide).
     fn draw(&self, c: &mut [Rgb], w: usize, y0: usize, y1: usize) {
         let mut add = |x: i32, y: i32, col: Rgb, a: f32| {
@@ -750,6 +857,37 @@ mod tests {
 
     /// Drawn in bands on many cores, the very picture drawn in one thread (lights, glints and
     /// bubbles crossing a band's edge included).
+    /// The graphics card lays the grove as the CPU does: still and in the wind, at moments far
+    /// apart, the same picture to a step of 255 in nearly every pixel (none further than 2). Without
+    /// a card: nothing to compare here.
+    #[cfg(feature = "gpu")]
+    #[test]
+    fn the_card_draws_the_cpus_grove() {
+        for (w, h) in [(320, 200), (1280, 800), (333, 217)] {
+            let mut g = Grove::new(w, h, 0x0B5);
+            let Some(mut card) = g.on_card() else {
+                eprintln!("no graphics card: the CPU's grove stands");
+                return;
+            };
+            for t in [0.0, 3.7, 11.2, 95.5] {
+                let wind = Wind { t, strength: if t == 0.0 { 0.0 } else { 1.0 }, seed: 0x0B5 };
+                let cpu = if t == 0.0 { g.compose_in(None, 1) } else { g.compose_in(Some(wind), 1) };
+                let gpu = g.frame_on(&mut card, wind).expect("drawn by the card");
+                assert_eq!(gpu.len(), cpu.len());
+                let (mut off, mut worst, mut sum) = (0usize, 0i32, 0i64);
+                for (a, b) in cpu.iter().zip(&gpu) {
+                    let d = (0..3).map(|k| (((a >> (k * 8)) & 0xFF) as i32 - ((b >> (k * 8)) & 0xFF) as i32).abs()).max().unwrap();
+                    off += (d > 1) as usize;
+                    worst = worst.max(d);
+                    sum += d as i64;
+                }
+                let n = cpu.len();
+                eprintln!("{w}x{h} t {t}: {off} pixels over 1 apart, the worst {worst}, mean {:.4}", sum as f64 / n as f64);
+                assert!(worst <= 2 && off * 1000 <= n, "{w}x{h} t {t}: {off} of {n} pixels apart, the worst {worst}");
+            }
+        }
+    }
+
     #[test]
     fn bands_draw_the_same() {
         let mut g = Grove::new(300, 211, 0x5EED_0B5);

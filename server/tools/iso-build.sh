@@ -51,6 +51,12 @@ cargo build --offline --release --target "$arch-unknown-linux-musl" --manifest-p
 for p in phai phaid phai-install phai-display phai-files phai-notes phai-ntp phai-cron phai-dhcp phai-dns phai-roles phai-web phai-fw phai-ssh phai-smb phai-print phai-init phai-rc phai-initramfs phai-splash; do
 	cp "$root/target/$arch-unknown-linux-musl/release/$p" "$server/iso/overlay/usr/local/bin/$p"
 done
+# phai-display with the graphics card on x86_64 (the login page's grove; the owner, 2026-12-11),
+# linked against Alpine's musl to load Mesa's Vulkan; ARM's stays static, drawn by the processor
+if [ "$arch" = x86_64 ]; then
+	display=$(sh "$root/desktop/tools/display-gpu.sh") || die "phai-display with the graphics card did not build"
+	cp "$display" "$server/iso/overlay/usr/local/bin/phai-display"
+fi
 # the database role (decision 50, role 4; docs/sql.md): phai-sql's own server, built from its repository
 # into phai-os's target folder (its repository is only read)
 sql=${PHAI_SQL:-$root/../phai-sql}

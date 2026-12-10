@@ -67,6 +67,11 @@ profile_phai_server() {
 	case "$ARCH" in
 	x86|x86_64)
 		apks="$apks syslinux grub-bios intel-ucode amd-ucode"
+		# The graphics card's drivers (the owner, 2026-12-11: the login page's grove laid by the
+		# card on both editions): not run on the CD, installed on the disk (crates/phai-install's
+		# CARD_PACKAGES, which a test keeps the same); no card, or none of these: the processor draws
+		phai_card="vulkan-loader mesa-vulkan-intel mesa-vulkan-ati"
+		apks="$apks $phai_card"
 		boot_addons="amd-ucode intel-ucode"
 		initrd_ucode="/boot/amd-ucode.img /boot/intel-ucode.img"
 		;;

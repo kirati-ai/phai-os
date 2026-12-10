@@ -287,7 +287,7 @@ mod desk {
         fade_in: Option<(Vec<u32>, Instant)>,
         /// The login page's wind; being made in a thread; too slow on this machine (still until restart).
         breeze: Option<Breeze>,
-        breeze_rx: Option<std::sync::mpsc::Receiver<phai_display::bamboo::Grove>>,
+        breeze_rx: Option<std::sync::mpsc::Receiver<(phai_display::bamboo::Grove, Option<phai_display::bamboo::Card>)>>,
         breeze_off: bool,
         clients: HashMap<u64, Client>,
         next_client: u64,
@@ -540,6 +540,9 @@ mod desk {
     /// parts (bamboo::Grove), put together again for each frame and frosted for the card's glass.
     struct Breeze {
         grove: phai_display::bamboo::Grove,
+        /// Its parts on the graphics card, which then lays each frame (the owner, 2026-12-11: on
+        /// both editions); None: the CPU's bands (no card, PHAI_GPU=off, or it failed).
+        card: Option<phai_display::bamboo::Card>,
         /// This page's own wind: another login page, another.
         seed: u32,
         born: Instant,
@@ -5585,12 +5588,15 @@ mod desk {
                 let Some(rx) = &self.breeze_rx else {
                     let (tx, rx) = std::sync::mpsc::channel();
                     std::thread::spawn(move || {
-                        let _ = tx.send(phai_display::bamboo::Grove::new(w, h, 0x5EED_0B5));
+                        let grove = phai_display::bamboo::Grove::new(w, h, 0x5EED_0B5);
+                        // the card, if there is one, takes the parts too
+                        let card = grove.on_card();
+                        let _ = tx.send((grove, card));
                     });
                     self.breeze_rx = Some(rx);
                     return;
                 };
-                let grove = match rx.try_recv() {
+                let (grove, card) = match rx.try_recv() {
                     Ok(g) => g,
                     Err(std::sync::mpsc::TryRecvError::Empty) => return,
                     Err(std::sync::mpsc::TryRecvError::Disconnected) => {
@@ -5607,8 +5613,11 @@ mod desk {
                 }
                 let seed = (now_unix() as u32).wrapping_mul(0x9E37_79B9) ^ std::process::id();
                 let now = Instant::now();
-                self.breeze = Some(Breeze { grove, seed, born: now, due: now, costs: Vec::with_capacity(12), slow_said: false, still: (self.look.wallpaper.clone(), self.look.frosted.clone()) });
-                eprintln!("phai-display: the login page's grove in the wind");
+                match &card {
+                    Some(c) => eprintln!("phai-display: the login page's grove in the wind, laid by the graphics card {}", phai_display::bamboo::card_name(c)),
+                    None => eprintln!("phai-display: the login page's grove in the wind, drawn by the processor"),
+                }
+                self.breeze = Some(Breeze { grove, card, seed, born: now, due: now, costs: Vec::with_capacity(12), slow_said: false, still: (self.look.wallpaper.clone(), self.look.frosted.clone()) });
             }
             let Some(b) = self.breeze.as_mut() else { return };
             let now = Instant::now();
@@ -5618,7 +5627,18 @@ mod desk {
             let t = b.born.elapsed().as_secs_f32();
             // rising over 2 s
             let strength = (t / 2.0).clamp(0.0, 1.0);
-            let wall = b.grove.frame(phai_display::bamboo::Wind { t: t + 40.0, strength, seed: b.seed });
+            let wind = phai_display::bamboo::Wind { t: t + 40.0, strength, seed: b.seed };
+            // by the card, or the processor's bands; a card that fails is let go for good
+            let on_card = b.card.as_mut().map(|c| b.grove.frame_on(c, wind));
+            let wall = match on_card {
+                Some(Some(wall)) => wall,
+                Some(None) => {
+                    eprintln!("phai-display: the graphics card failed the grove: drawn by the processor from now on");
+                    b.card = None;
+                    b.grove.frame(wind)
+                }
+                None => b.grove.frame(wind),
+            };
             // the card's glass only when the card is up: under the curtain nothing is glass
             let card = self.login.as_ref().is_some_and(|l| !l.curtain);
             let frost = card.then(|| phai_display::bamboo::frost(&wall, w, h));

@@ -35,6 +35,11 @@ pub const EXTRA_PACKAGES: [&str; 9] = [
     "e2fsprogs",
     "dosfstools",
 ];
+/// The graphics card's drivers, so the login page's grove is laid by the card (phai-display's
+/// feature gpu; the owner, 2026-12-11, "Both editions"): Vulkan's loader and Mesa's Vulkan for
+/// Intel's and AMD's cards. On both editions' CDs on x86_64 (mkimg's `phai_card`, which a test
+/// checks against this), installed on the disk; the CD itself runs without them, in RAM.
+pub const CARD_PACKAGES: [&str; 3] = ["vulkan-loader", "mesa-vulkan-intel", "mesa-vulkan-ati"];
 /// PHP for the web role's PHP sites (stage ว3, docs/web.md; Alpine's PHP-FPM, a temporary path by
 /// blueprint decision 38), as Phai ERP needs it: on the Server's CD (mkimg's `phai_php`, which a test
 /// checks against this) and on every installed Server, run only while a site has `php = yes`.
@@ -366,7 +371,9 @@ pub fn steps_for(arch: Arch, edition: Edition, a: &Answers, version: &str, world
     let firmware: &[&str] = if edition == Edition::Server { &SERVER_FIRMWARE } else { &DESKTOP_FIRMWARE };
     // and the Server's PHP (ว3), on the disk though the CD does not run it
     let php: &[&str] = if edition == Edition::Server { &SERVER_PHP } else { &[] };
-    for p in arch.extra_packages().into_iter().chain(firmware.iter().copied()).chain(php.iter().copied()) {
+    // and the card's drivers, both editions, on x86_64 (phai-display for ARM draws by the processor)
+    let card: &[&str] = if arch == Arch::X86_64 { &CARD_PACKAGES } else { &[] };
+    for p in arch.extra_packages().into_iter().chain(firmware.iter().copied()).chain(php.iter().copied()).chain(card.iter().copied()) {
         if !packages.iter().any(|w| w == p) {
             packages.push(p.to_string());
         }
@@ -502,6 +509,30 @@ mod tests {
 
     /// ว3: the Server's PHP is what its CD carries (mkimg's `phai_php`), and every installed Server
     /// gets it; a Desktop none.
+    /// Both CDs carry the card's drivers the installer puts on the disk, on x86_64 only.
+    #[test]
+    fn the_card_is_what_both_cds_carry() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        for file in ["server/iso/mkimg.phai-server.sh", "desktop/iso/mkimg.phai-desktop.sh"] {
+            let text = std::fs::read_to_string(root.join(file)).unwrap();
+            let at = text.find("phai_card=\"").unwrap() + "phai_card=\"".len();
+            let end = at + text[at..].find('"').unwrap();
+            let mut cd: Vec<&str> = text[at..end].split_whitespace().collect();
+            let mut ours = CARD_PACKAGES.to_vec();
+            cd.sort_unstable();
+            ours.sort_unstable();
+            assert_eq!(cd, ours, "{file}");
+            assert!(text.contains("apks=\"$apks $phai_card\""), "{file}");
+        }
+        let a = answers::parse("disk = /dev/sda\nerase = yes\n").unwrap();
+        let apk_of = |arch, e| steps_for(arch, e, &a, "0.1.0", &[], 1).iter().find_map(|(_, x)| if let Step::Run(v) = x { v.join(" ").starts_with("apk add --root").then(|| v.join(" ")) } else { None }).unwrap();
+        for e in [Edition::Server, Edition::Desktop] {
+            let apk = apk_of(Arch::X86_64, e);
+            assert!(CARD_PACKAGES.iter().all(|p| apk.split(' ').any(|w| w == *p)), "{apk}");
+            assert!(!apk_of(Arch::Aarch64, e).contains("mesa-vulkan"));
+        }
+    }
+
     #[test]
     fn php_is_what_the_server_cd_carries() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");

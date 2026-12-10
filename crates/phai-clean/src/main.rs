@@ -93,28 +93,39 @@ const SYSTEM_LIBS: [&str; 12] = ["c", "kernel32", "user32", "gdi32", "comdlg32",
 /// The budget of Phai's programs on a machine (rule 5, blueprint 5.2).
 const BUDGET: u64 = 1024 * 1024 * 1024;
 
+/// Crates named -sys that bind no C library: no build script, nothing linked, no C compiled; each
+/// with why (rule 2).
+const NOT_C: [(&str, &str); 1] = [(
+    "renderdoc-sys",
+    "wgpu-hal's: only the shape of RenderDoc's table of functions, used if that debugger is present when the \
+     program runs (phai-display's gpu, the owner, 2026-12-11); no build.rs, no links, no C",
+)];
+
 /// The crates the CDs build: `cargo tree` of the whole workspace for both musl targets, default
-/// features, normal and build dependencies (not dev). None when cargo cannot say (then every crate
+/// features and, on x86_64, phai-display's `gpu` (the login page's grove laid by the graphics card,
+/// desktop/tools/display-gpu.sh; the owner, 2026-12-11), normal and build dependencies (not dev). None when cargo cannot say (then every crate
 /// in Cargo.lock is judged).
 /// `prune`: crates left out with what only they bring (`cargo tree --prune`). Also the family's
 /// crates met on the way ([`family_names`]).
 fn cd_crates(root: &Path, prune: &[String]) -> Option<(Vec<String>, Vec<String>)> {
     let mut all: Vec<String> = Vec::new();
     let mut family: Vec<String> = Vec::new();
+    let tree = |args: &[&str]| -> Option<String> {
+        let out = std::process::Command::new("cargo").args(args).current_dir(root).output().ok()?;
+        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    };
     for target in ["x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl"] {
         let mut args = vec!["tree", "--offline", "--workspace", "--target", target, "-e", "normal,build", "--prefix", "none", "--format", "{p}"];
-        for p in prune {
+        if target.starts_with("x86_64") {
+            args.extend(["--features", "phai-display/gpu"]);
+        }
+        // only what this target builds is left out (cargo refuses a name not in its tree: phai-gpu
+        // is in x86_64's only)
+        let here = if prune.is_empty() { Vec::new() } else { cd_tree_names(&tree(&args)?) };
+        for p in prune.iter().filter(|p| here.contains(p)) {
             args.extend(["--prune", p.as_str()]);
         }
-        let out = std::process::Command::new("cargo")
-            .args(&args)
-            .current_dir(root)
-            .output()
-            .ok()?;
-        if !out.status.success() {
-            return None;
-        }
-        let text = String::from_utf8_lossy(&out.stdout);
+        let text = tree(&args)?;
         all.extend(cd_tree_names(&text));
         family.extend(family_names(root, &text));
     }
@@ -234,8 +245,8 @@ fn main() {
         only_in_lock.dedup();
         names.retain(|(n, s)| !*s || b.contains(n));
     }
-    // a crate from outside that binds a C library (Phai's own phai-sys is not one)
-    c_code.extend(names.iter().filter(|(n, s)| *s && n.ends_with("-sys")).map(|(n, _)| format!("crate {n}")));
+    // a crate from outside that binds a C library (Phai's own phai-sys is not one; NOT_C's are not)
+    c_code.extend(names.iter().filter(|(n, s)| *s && n.ends_with("-sys") && !NOT_C.iter().any(|(c, _)| c == n)).map(|(n, _)| format!("crate {n}")));
     say(c_code.is_empty(), "2", if c_code.is_empty() { "no C: no build.rs compiling C, no -sys crate, no #[link] but libc".into() } else { c_code.join("; ") });
 
     // rule 3: what phai-os's crates bring; what only Phai's own engines bring is theirs (OWN_ENGINES)
@@ -263,7 +274,13 @@ fn main() {
         let mut sizes: Vec<(u64, String)> = crates
             .iter()
             .filter(|(_, p)| p.join("src/main.rs").exists())
-            .filter_map(|(n, _)| std::fs::metadata(built.join(n)).ok().map(|m| (m.len(), n.clone())))
+            .filter_map(|(n, _)| {
+                // phai-display as the CDs carry it: with the graphics card (desktop/tools/display-gpu.sh),
+                // when built
+                let dyn_display = root.join("target/dyn/x86_64-unknown-linux-musl/release/phai-display");
+                let at = if n == "phai-display" && dyn_display.exists() { dyn_display } else { built.join(n) };
+                std::fs::metadata(at).ok().map(|m| (m.len(), n.clone()))
+            })
             .collect();
         sizes.sort_by(|a, b| b.cmp(a));
         let total: u64 = sizes.iter().map(|s| s.0).sum();

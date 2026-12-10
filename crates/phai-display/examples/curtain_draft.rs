@@ -24,10 +24,19 @@ fn main() {
     let tg = std::time::Instant::now();
     let mut grove = phai_display::bamboo::Grove::new(w, h, 0x5EED_0B5);
     eprintln!("the grove's parts: {:.0} ms", tg.elapsed().as_secs_f64() * 1000.0);
+    // with the feature gpu, the graphics card lays it (PHAI_GPU=off: the CPU)
+    #[cfg(feature = "gpu")]
+    let mut card = grove.on_card();
+    #[cfg(feature = "gpu")]
+    eprintln!("drawn by {}", if card.is_some() { "the graphics card" } else { "the CPU" });
     for f in 0..frames {
         let t = f as f32 / fps;
         let t0 = std::time::Instant::now();
-        let wall = grove.frame(phai_display::bamboo::Wind { t: start + t, strength: 1.0, seed: 0x0B5 });
+        let wind = phai_display::bamboo::Wind { t: start + t, strength: 1.0, seed: 0x0B5 };
+        #[cfg(feature = "gpu")]
+        let wall = card.as_mut().and_then(|c| grove.frame_on(c, wind)).unwrap_or_else(|| grove.frame(wind));
+        #[cfg(not(feature = "gpu"))]
+        let wall = grove.frame(wind);
         let tw = t0.elapsed().as_secs_f64() * 1000.0;
         let frosted = phai_display::bamboo::frost(&wall, w, h);
         let tf = t0.elapsed().as_secs_f64() * 1000.0 - tw;

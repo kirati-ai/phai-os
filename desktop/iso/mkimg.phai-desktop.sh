@@ -49,6 +49,11 @@ profile_phai_desktop() {
 	# Programs to show in windows until Phai's own come from Phai Studio (temporary: Alpine's C
 	# programs, decision 38). Their fonts: Noto Sans Thai.
 	apks="$apks weston-clients font-noto-thai"
+	# The graphics card's drivers (the owner, 2026-12-11: the login page's grove laid by the card on
+	# both editions): installed on the disk (crates/phai-install's CARD_PACKAGES, which a test keeps
+	# the same); no card, or none of these: the processor draws
+	phai_card="vulkan-loader mesa-vulkan-intel mesa-vulkan-ati"
+	apks="$apks $phai_card"
 	# Windows programs (the owner: "จัดให้หมดเลย"), with Latin fonts. No Firefox, Thunderbird or
 	# LibreOffice (the owner, 2026-12-06: "เราต้องถอดออกทั้งหมด เพราะฉันจะเขียนด้วย rust ทั้งหมด")
 	apks="$apks wine font-noto dbus"
