@@ -18,7 +18,7 @@ use std::time::{Duration, Instant, SystemTime};
 use crate::files_ui::{clicked, menu_named, FilesEvents, FORM};
 use crate::fsys::{self, Clash, Entry, Job, Opener, Progress, SortBy};
 use crate::settings::Settings;
-use phai_app::{Order, Program};
+use phai_ui::drawn::{Order, Program};
 use phai_surface::{Column, Control, Dialog, Edit, Form, List, ListHit, Live, Menu, MenuItem, Picture, Rect, Row, View};
 
 /// Where a tab is.
@@ -205,7 +205,7 @@ impl Files {
             settings_time: None,
             shares_time: None,
             login: fsys::login_name(),
-            made_at: phai_app::scale(),
+            made_at: phai_ui::drawn::scale(),
             place_icons: HashMap::new(),
         };
         // ตัวเลือก: the view, the sort, hidden files; the details pane closed at first unless
@@ -372,7 +372,7 @@ impl Files {
 
     /// The rows of the files' list, from the entries: their words, picture and cells for the view.
     fn rows(&mut self) {
-        let px = ((self.picture_px() as f32) * phai_app::scale()).round() as usize;
+        let px = ((self.picture_px() as f32) * phai_ui::drawn::scale()).round() as usize;
         let shown: Vec<Entry> = self.entries.iter().filter(|e| self.show_hidden || !e.hidden).cloned().collect();
         let mut rows = Vec::with_capacity(shown.len());
         for e in &shown {
@@ -442,7 +442,7 @@ impl Files {
     /// drives, with their space and ⏏), ถังขยะ.
     fn side_rows(&mut self) {
         // the side's icons in colour, green folders each with its mark (the owner: "folder ด้านซ้ายมือ ใช้ icon สีเขียว ด้วย")
-        let px = (24.0 * phai_app::scale()).round() as usize;
+        let px = (24.0 * phai_ui::drawn::scale()).round() as usize;
         let mut rows = vec![Row { picture: Some(self.icon("place-home", px)), ..Row::new("home", "หน้าแรก") }];
         let mut side = vec![Side::Go(Loc::Dir(self.home.clone()))];
         rows.push(Row::heading("ปักหมุด"));
@@ -662,7 +662,7 @@ impl Files {
                             if k.picture {
                                 self.ask_thumb(&e.path);
                             }
-                            self.icon(k.icon, (96.0 * phai_app::scale()) as usize)
+                            self.icon(k.icon, (96.0 * phai_ui::drawn::scale()) as usize)
                         }
                     };
                     (e.name.clone(), pic)
@@ -682,12 +682,12 @@ impl Files {
                         facts.push(("ดิสก์ว่าง", format!("{} จาก {}", fsys::size_words(free), fsys::size_words(all))));
                     }
                 }
-                (name, self.icon("files", (96.0 * phai_app::scale()) as usize))
+                (name, self.icon("files", (96.0 * phai_ui::drawn::scale()) as usize))
             }
             many => {
                 let size: u64 = many.iter().filter_map(|&i| self.entry_at(i)).filter(|e| !e.dir).map(|e| e.size).sum();
                 facts.push(("ขนาดรวม", fsys::size_words(size)));
-                (format!("เลือก {} รายการ", many.len()), self.icon("files", (96.0 * phai_app::scale()) as usize))
+                (format!("เลือก {} รายการ", many.len()), self.icon("files", (96.0 * phai_ui::drawn::scale()) as usize))
             }
         };
         self.live.set_text("pane_name", name);
@@ -804,7 +804,7 @@ impl Files {
         let text = !p.is_dir() && fsys::kind_of(&path, false).opener == Opener::Notes;
         let what = if p.is_dir() { "files" } else if text { "notes" } else { "files" };
         let path = if p.is_dir() || text { path } else { p.parent().map(|d| d.to_string_lossy().into_owned()).unwrap_or(path) };
-        match phai_app::ask_owner(&[what, &path]) {
+        match phai_ui::drawn::ask_owner(&[what, &path]) {
             Ok(()) => self.say("รอรหัสผ่านของเจ้าของเครื่อง".into()),
             Err(e) => self.say(format!("ขอสิทธิ์ไม่ได้: {e}")),
         }
@@ -1084,7 +1084,7 @@ impl Files {
             self.thumb_rx = Some(back_rx);
         }
         self.asked.insert(p.to_path_buf());
-        let px = (256.0 * phai_app::scale()) as usize;
+        let px = (256.0 * phai_ui::drawn::scale()) as usize;
         if let Some(tx) = &self.thumb_tx {
             let _ = tx.send((p.to_path_buf(), px));
         }
@@ -1206,7 +1206,7 @@ impl Files {
                 if let [d] = self.chosen().as_slice() {
                     let on = !fsys::shares().contains(d);
                     let path = d.to_string_lossy().into_owned();
-                    match phai_app::ask_owner(&[if on { "share" } else { "unshare" }, &path]) {
+                    match phai_ui::drawn::ask_owner(&[if on { "share" } else { "unshare" }, &path]) {
                         Ok(()) => self.say(format!("{} รอรหัสผ่านของเจ้าของเครื่อง", if on { "แชร์" } else { "เลิกแชร์" })),
                         Err(e) => self.say(format!("ขอสิทธิ์ไม่ได้: {e}")),
                     }
@@ -1265,8 +1265,8 @@ impl Files {
         let mut dirty = false;
         // the window moved to a screen of another scale (or learnt its own): pictures made again
         // at the screen's pixels
-        if (phai_app::scale() - self.made_at).abs() > 0.01 {
-            self.made_at = phai_app::scale();
+        if (phai_ui::drawn::scale() - self.made_at).abs() > 0.01 {
+            self.made_at = phai_ui::drawn::scale();
             self.icons.clear();
             self.thumbs.clear();
             self.asked.clear();
@@ -1549,7 +1549,7 @@ impl FilesEvents for Files {
     }
 
     fn delete(&mut self, _sender: &Control) {
-        let (shift, _) = phai_app::mods();
+        let (shift, _) = phai_ui::drawn::mods();
         self.delete_chosen(shift);
     }
 
@@ -1620,7 +1620,7 @@ impl Program for Files {
             self.status();
             self.details();
             // ตัวเลือก: one click opens, as a link
-            if self.settings.single_click && !phai_app::mods().0 && !phai_app::mods().1 {
+            if self.settings.single_click && !phai_ui::drawn::mods().0 && !phai_ui::drawn::mods().1 {
                 self.open_chosen();
             }
         }
@@ -1724,9 +1724,9 @@ impl Program for Files {
         }
     }
 
-    fn key(&mut self, k: phai_app::Key) {
-        use phai_app::Key as K;
-        let (shift, _) = phai_app::mods();
+    fn key(&mut self, k: phai_ui::drawn::Key) {
+        use phai_ui::drawn::Key as K;
+        let (shift, _) = phai_ui::drawn::mods();
         // the path typed: Enter goes there, Escape gives it back
         if self.live.focus.as_deref() == Some("path") {
             match k {
@@ -1852,7 +1852,7 @@ impl Program for Files {
             }
             Ask::Delete(files) if id == "ok" => self.start(Job::Delete { from: files }, Clash::KeepBoth),
             Ask::Trash(files) if id == "ok" => self.start(Job::Trash { from: files, trash: self.trash() }, Clash::KeepBoth),
-            Ask::Admin(d) if id == "ok" => match phai_app::ask_owner(&["files", &d.to_string_lossy()]) {
+            Ask::Admin(d) if id == "ok" => match phai_ui::drawn::ask_owner(&["files", &d.to_string_lossy()]) {
                 Ok(()) => self.say("รอรหัสผ่านของเจ้าของเครื่อง".into()),
                 Err(e) => self.say(format!("ขอสิทธิ์ไม่ได้: {e}")),
             },

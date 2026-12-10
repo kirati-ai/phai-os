@@ -7,7 +7,7 @@
 //! Only the password's SHA-512 crypt hash leaves this program (`chpasswd -e`).
 
 use crate::users_ui::{clicked, UsersEvents, FORM};
-use phai_app::Program;
+use phai_ui::drawn::Program;
 use phai_surface::{Control, Form, List, Live, Row};
 
 /// The groups a new person is put in (phai-install's USER_GROUPS without wheel).
@@ -200,8 +200,8 @@ impl Program for Users {
     }
 
     /// Enter in the last box is เพิ่มผู้ใช้ (Tab between boxes is phai-app's).
-    fn key(&mut self, k: phai_app::Key) {
-        if k == phai_app::Key::Enter && self.live.focus.as_deref() == Some(LAST_BOX) {
+    fn key(&mut self, k: phai_ui::drawn::Key) {
+        if k == phai_ui::drawn::Key::Enter && self.live.focus.as_deref() == Some(LAST_BOX) {
             if let Some(c) = FORM.get("add") {
                 UsersEvents::add(self, c);
             }
@@ -252,10 +252,10 @@ mod tests {
         let mut u = Users::new(PASSWD, GROUP);
         assert_eq!(u.live.focus.as_deref(), Some("full"));
         for _ in 0..3 {
-            phai_app::key(&mut u, phai_app::Key::Tab, None);
+            phai_ui::drawn::key(&mut u, phai_ui::drawn::Key::Tab, None);
         }
         assert_eq!(u.live.focus.as_deref(), Some("pw2"));
-        phai_app::key(&mut u, phai_app::Key::Enter, None);
+        phai_ui::drawn::key(&mut u, phai_ui::drawn::Key::Enter, None);
         assert_eq!(u.live.text.get("said").map(String::as_str), Some("ใส่ชื่อที่แสดง"));
         let rows = &u.live.lists["list"].rows;
         assert_eq!((rows[0].words.as_str(), rows[0].more.as_str()), ("ไผ่ทดสอบ", "tester · เจ้าของเครื่อง"));
@@ -269,7 +269,7 @@ mod tests {
             let mut u = Users::new(PASSWD, GROUP);
             u.live.edits.insert("pw".into(), phai_surface::edit::Edit::new(pw));
             assert_eq!(u.text("pw"), pw);
-            let pic = phai_app::picture(&mut u, None);
+            let pic = phai_ui::drawn::picture(&mut u, None);
             let r = FORM.rect(phai_surface::Rect::new(0, 0, pic.w as i32, pic.h as i32), "pw").unwrap();
             (r.y..r.y + r.h).flat_map(|y| (r.x..r.x + r.w).map(move |x| (x, y))).map(|(x, y)| pic.px[y as usize * pic.w + x as usize]).collect::<Vec<u32>>()
         };

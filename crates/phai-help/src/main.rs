@@ -14,15 +14,15 @@ fn main() {
     let page = args.iter().find_map(|a| pages::PAGES.iter().position(|(id, _)| id == a)).unwrap_or(0);
     let mut h = help::Help::new(page);
     if let Some(out) = out {
-        let c = phai_app::picture(&mut h, None);
-        if let Err(e) = phai_app::save_png(&c, std::path::Path::new(&out)) {
+        let c = phai_ui::drawn::picture(&mut h, None);
+        if let Err(e) = phai_ui::drawn::save_png(&c, std::path::Path::new(&out)) {
             eprintln!("phai-help: {out}: {e}");
             std::process::exit(1);
         }
         return;
     }
     #[cfg(any(unix, windows))]
-    if let Err(e) = phai_app::run("คู่มือ", "phai-help", &mut h) {
+    if let Err(e) = phai_ui::drawn::run("คู่มือ", "phai-help", &mut h) {
         eprintln!("phai-help: {e}");
         std::process::exit(1);
     }

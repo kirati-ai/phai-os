@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use crate::fsys;
 use crate::props_ui::{clicked, PropsEvents, FORM};
-use phai_app::{Order, Program};
+use phai_ui::drawn::{Order, Program};
 use phai_surface::{Control, Dialog, Edit, Form, Live};
 
 /// What a folder holds, counted: bytes, bytes on disk, files, folders; and whether it is done.
@@ -118,7 +118,7 @@ impl Props {
             [e] => e.kind().icon,
             _ => "files",
         };
-        let px = (48.0 * phai_app::scale()).round() as usize;
+        let px = (48.0 * phai_ui::drawn::scale()).round() as usize;
         if let Some((argb, w, h)) = phai_display::app_icon(icon, px) {
             let rgba: Vec<u8> = argb
                 .iter()
@@ -283,10 +283,10 @@ impl Program for Props {
     fn clicked(&mut self, c: &Control<'static>) {
         clicked(self, c);
     }
-    fn key(&mut self, k: phai_app::Key) {
+    fn key(&mut self, k: phai_ui::drawn::Key) {
         match k {
-            phai_app::Key::Enter => self.ok(&FORM.controls[0]),
-            phai_app::Key::Escape => self.order = Some(Order::Close),
+            phai_ui::drawn::Key::Enter => self.ok(&FORM.controls[0]),
+            phai_ui::drawn::Key::Escape => self.order = Some(Order::Close),
             _ => {}
         }
     }

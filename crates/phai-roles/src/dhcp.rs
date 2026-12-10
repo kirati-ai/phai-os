@@ -24,7 +24,7 @@
 #![cfg_attr(not(unix), allow(dead_code))]
 
 use crate::dhcp_ui::{clicked, DhcpEvents, FORM};
-use phai_app::Program;
+use phai_ui::drawn::Program;
 use phai_dhcp::server::{self, Binding, Config, Server};
 use phai_surface::{Control, Form, List, Live, Row};
 use std::collections::BTreeMap;

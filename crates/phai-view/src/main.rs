@@ -22,15 +22,15 @@ fn main() {
     });
     let mut v = view::View::open(&path);
     if let Some(out) = out {
-        let c = phai_app::picture(&mut v, None);
-        if let Err(e) = phai_app::save_png(&c, std::path::Path::new(&out)) {
+        let c = phai_ui::drawn::picture(&mut v, None);
+        if let Err(e) = phai_ui::drawn::save_png(&c, std::path::Path::new(&out)) {
             eprintln!("phai-view: {out}: {e}");
             std::process::exit(1);
         }
         return;
     }
     #[cfg(any(unix, windows))]
-    if let Err(e) = phai_app::run("ดูรูป", "phai-view", &mut v) {
+    if let Err(e) = phai_ui::drawn::run("ดูรูป", "phai-view", &mut v) {
         eprintln!("phai-view: {e}");
         std::process::exit(1);
     }

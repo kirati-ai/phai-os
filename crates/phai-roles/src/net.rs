@@ -21,7 +21,7 @@
 #![cfg_attr(not(unix), allow(dead_code))]
 
 use crate::net_ui::{clicked, NetEvents, FORM};
-use phai_app::Program;
+use phai_ui::drawn::Program;
 use phai_surface::{Control, Form, List, Live, Row};
 use phai_sys::ifaces::{self, Card, Stanza, Way};
 use std::net::Ipv4Addr;

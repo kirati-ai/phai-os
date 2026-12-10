@@ -5,7 +5,7 @@
 use crate::calc_ui::{clicked, CalcEvents, FORM};
 use crate::expr::{self, Angle};
 use crate::sum::Sum;
-use phai_app::{Key, Program};
+use phai_ui::drawn::{Key, Program};
 use phai_surface::{Control, Form, List, Live, Row};
 
 /// The calculator: the sum and what its form shows.

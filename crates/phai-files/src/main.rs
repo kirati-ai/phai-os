@@ -25,7 +25,7 @@ fn main() {
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"));
     let start = folder.unwrap_or_else(|| home.clone());
     if let Some(s) = after("--scale").and_then(|s| s.parse::<f32>().ok()) {
-        phai_app::set_scale(s);
+        phai_ui::drawn::set_scale(s);
     }
     // the Server's shares, as root (phai-display runs this after the owner's password)
     for (flag, on) in [("--share", true), ("--unshare", false)] {
@@ -56,7 +56,7 @@ fn main() {
     }
     let mut f = files::Files::open(home, start);
     if let Some(out) = after("--picture") {
-        use phai_app::Program;
+        use phai_ui::drawn::Program;
         if let Some(v) = after("--view") {
             let id = match v.as_str() {
                 "xl" => "v_xl",
@@ -85,7 +85,7 @@ fn main() {
             }
         }
         // pictures' small copies: asked, then waited for a moment
-        let _ = phai_app::picture_scaled(&mut f, None);
+        let _ = phai_ui::drawn::picture_scaled(&mut f, None);
         let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
         while std::time::Instant::now() < until {
             std::thread::sleep(std::time::Duration::from_millis(50));
@@ -97,37 +97,37 @@ fn main() {
                 f.clicked(c);
             }
         }
-        let c = phai_app::picture_scaled(&mut f, None);
-        if let Err(e) = phai_app::save_png(&c, std::path::Path::new(&out)) {
+        let c = phai_ui::drawn::picture_scaled(&mut f, None);
+        if let Err(e) = phai_ui::drawn::save_png(&c, std::path::Path::new(&out)) {
             eprintln!("phai-files: {out}: {e}");
             std::process::exit(1);
         }
         return;
     }
     #[cfg(any(unix, windows))]
-    if let Err(e) = phai_app::run("ไฟล์", "phai-files", &mut f) {
+    if let Err(e) = phai_ui::drawn::run("ไฟล์", "phai-files", &mut f) {
         eprintln!("phai-files: {e}");
         std::process::exit(1);
     }
 }
 
 /// A small window of its own (คุณสมบัติ, ตัวเลือก), or its picture.
-fn window_or_picture(p: &mut dyn phai_app::Program, title: &str, picture: Option<String>) {
+fn window_or_picture(p: &mut dyn phai_ui::drawn::Program, title: &str, picture: Option<String>) {
     if let Some(out) = picture {
         let until = std::time::Instant::now() + std::time::Duration::from_millis(800);
         while std::time::Instant::now() < until {
             std::thread::sleep(std::time::Duration::from_millis(50));
             p.tick();
         }
-        let c = phai_app::picture_scaled(p, None);
-        if let Err(e) = phai_app::save_png(&c, std::path::Path::new(&out)) {
+        let c = phai_ui::drawn::picture_scaled(p, None);
+        if let Err(e) = phai_ui::drawn::save_png(&c, std::path::Path::new(&out)) {
             eprintln!("phai-files: {out}: {e}");
             std::process::exit(1);
         }
         return;
     }
     #[cfg(any(unix, windows))]
-    if let Err(e) = phai_app::run(title, "phai-files", p) {
+    if let Err(e) = phai_ui::drawn::run(title, "phai-files", p) {
         eprintln!("phai-files: {e}");
         std::process::exit(1);
     }

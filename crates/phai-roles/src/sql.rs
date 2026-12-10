@@ -40,7 +40,7 @@
 
 use crate::sql_data::{self, Dump, Night};
 use crate::sql_ui::{clicked, SqlEvents, FORM};
-use phai_app::Program;
+use phai_ui::drawn::Program;
 use phai_surface::{Control, Form, List, Live, Row};
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant, SystemTime};
@@ -1135,8 +1135,8 @@ impl Program for Sql {
     }
 
     /// Enter in a password box saves.
-    fn key(&mut self, k: phai_app::Key) {
-        if k == phai_app::Key::Enter && matches!(self.live.focus.as_deref(), Some("pass") | Some("again")) {
+    fn key(&mut self, k: phai_ui::drawn::Key) {
+        if k == phai_ui::drawn::Key::Enter && matches!(self.live.focus.as_deref(), Some("pass") | Some("again")) {
             if let Some(c) = FORM.get("save") {
                 SqlEvents::save(self, c);
             }

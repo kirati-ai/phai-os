@@ -12,7 +12,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::center_ui::{clicked, CenterEvents, FORM};
-use phai_app::Program;
+use phai_ui::drawn::Program;
 use phai_surface::{Control, Form, List, Live, Painter, Rect, Row, DIM, EMERALD, TEXT};
 
 /// Phai's own programs: (file, Thai name, what it is).
@@ -288,8 +288,8 @@ impl Program for Center {
     }
 
     /// On the Windows programs' page, Delete is ถอนออก (the list's own keys choose).
-    fn key(&mut self, k: phai_app::Key) {
-        if self.page == 2 && k == phai_app::Key::Delete && self.chosen.is_some() {
+    fn key(&mut self, k: phai_ui::drawn::Key) {
+        if self.page == 2 && k == phai_ui::drawn::Key::Delete && self.chosen.is_some() {
             if let Some(c) = FORM.get("remove") {
                 CenterEvents::remove(self, c);
             }
@@ -412,7 +412,7 @@ mod tests {
         // a click on the second row of Studio's list (through phai-app, as a person's)
         let r = FORM.rect(Rect::new(0, 0, 760, 520), "winlist").unwrap();
         let row_h = phai_surface::list::row_height(&c.live().lists["winlist"]);
-        phai_app::click(&mut c, r.x + 50, r.y + row_h + row_h / 2);
+        phai_ui::drawn::click(&mut c, r.x + 50, r.y + row_h + row_h / 2);
         assert_eq!(c.chosen, Some(1));
         assert!(!c.live().hidden.contains("remove"));
         Program::clicked(&mut c, FORM.get("remove").unwrap());
@@ -421,9 +421,9 @@ mod tests {
         assert_eq!(size_words(3 * 1_048_576), "3 MB");
         // the keyboard does the same: ↑ chooses the first, Delete asks
         c.live_mut().dialog = None;
-        phai_app::key(&mut c, phai_app::Key::Up, None);
+        phai_ui::drawn::key(&mut c, phai_ui::drawn::Key::Up, None);
         assert_eq!(c.chosen, Some(0));
-        phai_app::key(&mut c, phai_app::Key::Delete, None);
+        phai_ui::drawn::key(&mut c, phai_ui::drawn::Key::Delete, None);
         assert!(c.live().dialog.as_ref().is_some_and(|d| d.message.contains("7-Zip")));
         let _ = std::fs::remove_dir_all(&home);
     }

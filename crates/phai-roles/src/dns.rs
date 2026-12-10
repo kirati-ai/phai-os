@@ -21,7 +21,7 @@
 #![cfg_attr(not(unix), allow(dead_code))]
 
 use crate::dns_ui::{clicked, DnsEvents, FORM};
-use phai_app::Program;
+use phai_ui::drawn::Program;
 use phai_dns::{label_ok, Settings};
 use phai_surface::{Control, Form, List, Live, Row};
 use std::collections::BTreeMap;
@@ -430,8 +430,8 @@ impl Program for Dns {
     }
 
     /// Enter in the address box adds the name.
-    fn key(&mut self, k: phai_app::Key) {
-        if k == phai_app::Key::Enter && self.live.focus.as_deref() == Some("addr") {
+    fn key(&mut self, k: phai_ui::drawn::Key) {
+        if k == phai_ui::drawn::Key::Enter && self.live.focus.as_deref() == Some("addr") {
             if let Some(c) = FORM.get("add") {
                 DnsEvents::add(self, c);
             }
@@ -537,7 +537,7 @@ mod tests {
         d.live.edits.insert("name".into(), phai_surface::edit::Edit::new("Scanner"));
         d.live.edits.insert("addr".into(), phai_surface::edit::Edit::new("192.168.50.40"));
         d.live.focus = Some("addr".into());
-        Program::key(&mut d, phai_app::Key::Enter);
+        Program::key(&mut d, phai_ui::drawn::Key::Enter);
         assert!(d.seen.settings.ends_with("host = scanner 192.168.50.40\n"));
         assert!(d.live.lists["names"].rows.iter().any(|r| r.words == "scanner"));
         assert_eq!(d.text("name"), "", "the boxes emptied for the next");

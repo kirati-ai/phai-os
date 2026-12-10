@@ -1249,18 +1249,18 @@ version = "0.1.0"
 name = "phai-calc"
 version = "0.1.0"
 dependencies = [
- "phai-app",
  "phai-surface",
+ "phai-ui",
 ]
 
 [[package]]
 name = "phai-center"
 version = "0.1.0"
 dependencies = [
- "phai-app",
  "phai-crypto",
  "phai-image",
  "phai-surface",
+ "phai-ui",
  "phai-update",
 ]
 
@@ -1352,10 +1352,10 @@ version = "0.1.0"
 name = "phai-files"
 version = "0.1.0"
 dependencies = [
- "phai-app",
  "phai-display",
  "phai-image",
  "phai-surface",
+ "phai-ui",
 ]
 
 [[package]]
@@ -1427,8 +1427,8 @@ version = "0.1.0"
 name = "phai-help"
 version = "0.1.0"
 dependencies = [
- "phai-app",
  "phai-surface",
+ "phai-ui",
 ]
 
 [[package]]
@@ -1492,8 +1492,8 @@ dependencies = [
 name = "phai-notes"
 version = "0.1.0"
 dependencies = [
- "phai-app",
  "phai-surface",
+ "phai-ui",
 ]
 
 [[package]]
@@ -1529,7 +1529,6 @@ dependencies = [
 name = "phai-roles"
 version = "0.1.0"
 dependencies = [
- "phai-app",
  "phai-backup",
  "phai-crypto",
  "phai-dhcp",
@@ -1541,6 +1540,7 @@ dependencies = [
  "phai-sql",
  "phai-surface",
  "phai-sys",
+ "phai-ui",
  "phai-web",
 ]
 
@@ -1651,10 +1651,10 @@ dependencies = [
 name = "phai-users"
 version = "0.1.0"
 dependencies = [
- "phai-app",
  "phai-crypto",
  "phai-install",
  "phai-surface",
+ "phai-ui",
 ]
 
 [[package]]
@@ -1665,9 +1665,9 @@ version = "0.1.0"
 name = "phai-view"
 version = "0.1.0"
 dependencies = [
- "phai-app",
  "phai-image",
  "phai-surface",
+ "phai-ui",
 ]
 
 [[package]]
@@ -1707,11 +1707,11 @@ dependencies = [
 name = "phai-win"
 version = "0.1.0"
 dependencies = [
- "phai-app",
  "phai-box",
  "phai-icon",
  "phai-image",
  "phai-surface",
+ "phai-ui",
 ]
 
 [[package]]

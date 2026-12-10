@@ -6,7 +6,7 @@
 
 use crate::help_ui::{clicked, HelpEvents, FORM};
 use crate::pages::PAGES;
-use phai_app::{Key, Program};
+use phai_ui::drawn::{Key, Program};
 use phai_surface::{Control, Form, Live, Painter, Rect, TEXT};
 
 pub struct Help {

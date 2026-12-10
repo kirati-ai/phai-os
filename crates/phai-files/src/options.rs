@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 use crate::options_ui::{clicked, OptionsEvents, FORM};
 use crate::settings::Settings;
-use phai_app::{Order, Program};
+use phai_ui::drawn::{Order, Program};
 use phai_surface::{Control, Dialog, Form, Live};
 
 /// The ticks of the window and the settings they are.
@@ -95,10 +95,10 @@ impl Program for Options {
     fn clicked(&mut self, c: &Control<'static>) {
         clicked(self, c);
     }
-    fn key(&mut self, k: phai_app::Key) {
+    fn key(&mut self, k: phai_ui::drawn::Key) {
         match k {
-            phai_app::Key::Enter => self.ok(&FORM.controls[0]),
-            phai_app::Key::Escape => self.order = Some(Order::Close),
+            phai_ui::drawn::Key::Enter => self.ok(&FORM.controls[0]),
+            phai_ui::drawn::Key::Escape => self.order = Some(Order::Close),
             _ => {}
         }
     }

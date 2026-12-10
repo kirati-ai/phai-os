@@ -85,16 +85,16 @@ fn main() {
 }
 
 /// The window opened (on Phai's screen), or drawn to a picture.
-fn show(prog: &mut dyn phai_app::Program, title: &str, app_id: &str, picture: Option<String>, scale: Option<String>) -> Result<(), String> {
+fn show(prog: &mut dyn phai_ui::drawn::Program, title: &str, app_id: &str, picture: Option<String>, scale: Option<String>) -> Result<(), String> {
     if let Some(out) = picture {
         if let Some(s) = scale.and_then(|s| s.parse::<f32>().ok()) {
-            phai_app::set_scale(s);
+            phai_ui::drawn::set_scale(s);
         }
-        let pic = phai_app::picture_scaled(prog, None);
-        return phai_app::save_png(&pic, std::path::Path::new(&out)).map_err(|e| format!("{out}: {e}"));
+        let pic = phai_ui::drawn::picture_scaled(prog, None);
+        return phai_ui::drawn::save_png(&pic, std::path::Path::new(&out)).map_err(|e| format!("{out}: {e}"));
     }
     #[cfg(unix)]
-    return phai_app::run(title, app_id, prog).map_err(|e| e.to_string());
+    return phai_ui::drawn::run(title, app_id, prog).map_err(|e| e.to_string());
     #[cfg(not(unix))]
     {
         let _ = (title, app_id);

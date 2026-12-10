@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::notes_ui::{clicked, menu_named, NotesEvents, FORM};
-use phai_app::{Order, Program};
+use phai_ui::drawn::{Order, Program};
 use phai_surface::{Control, Dialog, Edit, Form, Live, MenuItem};
 
 pub struct Notes {
@@ -171,7 +171,7 @@ impl Notes {
             return self.say(&format!("เก็บสิ่งที่พิมพ์ไม่ได้: {e}"));
         }
         let (file, d) = (self.file.to_string_lossy().into_owned(), draft.to_string_lossy().into_owned());
-        match phai_app::ask_owner(&["notes", &file, &d]) {
+        match phai_ui::drawn::ask_owner(&["notes", &file, &d]) {
             Ok(()) => self.say("รอรหัสผ่านของเจ้าของเครื่อง"),
             Err(e) => self.say(&format!("ขอสิทธิ์ไม่ได้: {e}")),
         }
@@ -368,19 +368,19 @@ mod tests {
         assert_eq!(FORM.bar_menus(n.live()), ["file", "edit", "view"]);
         n.live_mut().edits.get_mut("page").unwrap().text = "ไผ่".into();
         // Ctrl+S is บันทึก's key: saved
-        assert!(phai_app::menu_shortcut(&mut n, phai_app::Key::Ctrl('s', false)));
+        assert!(phai_ui::drawn::menu_shortcut(&mut n, phai_ui::drawn::Key::Ctrl('s', false)));
         assert_eq!(std::fs::read_to_string(dir.join("สมุดจด.txt")).unwrap(), "ไผ่");
         // Ctrl+W asks the window to close
-        assert!(phai_app::menu_shortcut(&mut n, phai_app::Key::Ctrl('w', false)));
+        assert!(phai_ui::drawn::menu_shortcut(&mut n, phai_ui::drawn::Key::Ctrl('w', false)));
         assert_eq!(n.order(), Some(Order::Close));
-        assert!(!phai_app::menu_shortcut(&mut n, phai_app::Key::Ctrl('q', false)), "no row has Ctrl+Q");
+        assert!(!phai_ui::drawn::menu_shortcut(&mut n, phai_ui::drawn::Key::Ctrl('q', false)), "no row has Ctrl+Q");
         // a click on ไฟล์ opens its menu under it; on it again, it closes
         let area = phai_surface::Rect::new(0, 0, 640, 480);
         let (_, _, name, title) = FORM.bar_hit(area, n.live(), 20, 16).expect("ไฟล์ at the left of the bar");
         assert_eq!(name, "file");
-        phai_app::click(&mut n, title.x + 4, title.y + 4);
+        phai_ui::drawn::click(&mut n, title.x + 4, title.y + 4);
         assert_eq!(n.live().menu.as_ref().map(|m| m.from.as_str()), Some("file"));
-        phai_app::click(&mut n, title.x + 4, title.y + 4);
+        phai_ui::drawn::click(&mut n, title.x + 4, title.y + 4);
         assert!(n.live().menu.is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }

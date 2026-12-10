@@ -13,15 +13,15 @@ fn main() {
     let group = std::fs::read_to_string("/etc/group").unwrap_or_else(|_| "wheel:x:10:root,tester\n".into());
     let mut u = users::Users::new(&passwd, &group);
     if let Some(out) = args.iter().position(|a| a == "--picture").and_then(|i| args.get(i + 1)) {
-        let pic = phai_app::picture(&mut u, None);
-        if let Err(e) = phai_app::save_png(&pic, std::path::Path::new(out)) {
+        let pic = phai_ui::drawn::picture(&mut u, None);
+        if let Err(e) = phai_ui::drawn::save_png(&pic, std::path::Path::new(out)) {
             eprintln!("phai-users: {out}: {e}");
             std::process::exit(1);
         }
         return;
     }
     #[cfg(unix)]
-    if let Err(e) = phai_app::run("ผู้ใช้", "phai-users", &mut u) {
+    if let Err(e) = phai_ui::drawn::run("ผู้ใช้", "phai-users", &mut u) {
         eprintln!("phai-users: {e}");
         std::process::exit(1);
     }

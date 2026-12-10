@@ -76,8 +76,8 @@ fn main() -> ExitCode {
         (Some("--picture"), Some(out)) => {
             let file = a.get(2).cloned().unwrap_or_default();
             window_for(&file).and_then(|mut w| {
-                let c = phai_app::picture(&mut w, None);
-                phai_app::save_png(&c, std::path::Path::new(out)).map_err(|e| e.to_string())
+                let c = phai_ui::drawn::picture(&mut w, None);
+                phai_ui::drawn::save_png(&c, std::path::Path::new(out)).map_err(|e| e.to_string())
             })
         }
         (Some("info"), Some(file)) => std::fs::read(file).map_err(|e| e.to_string()).map(|b| match phai_win::pe::read(&b) {
@@ -133,7 +133,7 @@ mod sys {
         Err("runs on Phai Desktop; here: info and --picture".into())
     }
     pub fn show(w: &mut crate::Install) -> Result<(), String> {
-        phai_app::run("แอป Windows", "phai-win", w).map_err(|e| e.to_string())
+        phai_ui::drawn::run("แอป Windows", "phai-win", w).map_err(|e| e.to_string())
     }
     pub fn detach(_: &[&str]) {}
     pub fn detach_cmd(_: &str, _: &[&str]) {}
@@ -177,7 +177,7 @@ mod sys {
     }
 
     pub fn show(w: &mut crate::Install) -> Result<(), String> {
-        phai_app::run("แอป Windows", "phai-win", w).map_err(|e| e.to_string())
+        phai_ui::drawn::run("แอป Windows", "phai-win", w).map_err(|e| e.to_string())
     }
 
     pub fn detach_cmd(prog: &str, args: &[&str]) {

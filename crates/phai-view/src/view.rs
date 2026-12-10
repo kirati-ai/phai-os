@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::view_ui::{clicked, ViewEvents, FORM};
-use phai_app::{Key, Program};
+use phai_ui::drawn::{Key, Program};
 use phai_image::Image;
 use phai_surface::{Control, Form, Live, Painter, Rect, DIM};
 

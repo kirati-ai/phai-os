@@ -9,7 +9,7 @@ license.workspace = true
 
 [dependencies]
 phai-box = { path = "../phai-box" }
-phai-app = { path = "../phai-app" }
+phai-ui = { path = "../../../phai-studio/crates/phai-ui", default-features = false, features = ["drawn"] }
 phai-surface = { path = "../../../phai-studio/crates/phai-surface" }
 phai-image = { path = "../phai-image" }
 phai-icon = { path = "../../../phai-studio/crates/phai-icon" }

@@ -22,7 +22,7 @@
 #![cfg_attr(not(unix), allow(dead_code, unused_imports))]
 
 use crate::web_ui::{clicked, WebEvents, FORM};
-use phai_app::Program;
+use phai_ui::drawn::Program;
 use phai_surface::{Control, Form, List, Live, Row};
 use phai_web::{folder_ok, label_ok, name_ok, office_domain, pass_ok, remove_site, set_site, Day, Kind, Settings, Site, Stats, SETTINGS, SITES_HOME, STATS, STATUS};
 use std::collections::BTreeMap;
@@ -690,8 +690,8 @@ impl Program for Web {
     }
 
     /// Enter in the name or folder box saves.
-    fn key(&mut self, k: phai_app::Key) {
-        if k == phai_app::Key::Enter && matches!(self.live.focus.as_deref(), Some("name") | Some("folder")) {
+    fn key(&mut self, k: phai_ui::drawn::Key) {
+        if k == phai_ui::drawn::Key::Enter && matches!(self.live.focus.as_deref(), Some("name") | Some("folder")) {
             if let Some(c) = FORM.get("save") {
                 WebEvents::save(self, c);
             }

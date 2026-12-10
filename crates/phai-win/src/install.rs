@@ -5,7 +5,7 @@
 //! ติดตั้ง puts it in a box of its own and in the menu, เปิดเลย runs it once, ยกเลิก does nothing.
 
 use crate::install_ui::{clicked, InstallEvents, FORM};
-use phai_app::Program;
+use phai_ui::drawn::Program;
 use phai_surface::{Control, Form, Live, Painter, Rect};
 use std::time::{Duration, Instant};
 
@@ -102,13 +102,13 @@ impl Program for Install {
     }
 
     /// Enter is ติดตั้ง (the main button), Escape is ยกเลิก, as in phai-app's dialogs.
-    fn key(&mut self, k: phai_app::Key) {
+    fn key(&mut self, k: phai_ui::drawn::Key) {
         if self.choice.is_some() {
             return;
         }
         match k {
-            phai_app::Key::Enter => self.choose(Choice::Install),
-            phai_app::Key::Escape => self.choose(Choice::Cancel),
+            phai_ui::drawn::Key::Enter => self.choose(Choice::Install),
+            phai_ui::drawn::Key::Escape => self.choose(Choice::Cancel),
             _ => {}
         }
     }

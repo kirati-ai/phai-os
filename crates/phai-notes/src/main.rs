@@ -21,7 +21,7 @@ fn main() {
         n.take_draft(std::path::Path::new(&d));
     }
     if let Some(out) = picture {
-        use phai_app::Program;
+        use phai_ui::drawn::Program;
         if let Some(name) = menu {
             let area = phai_surface::Rect::new(0, 0, 640, 480);
             if let Some((_, _, _, title)) = notes_ui::FORM.bar_hit(area, n.live(), 20, 16).filter(|h| h.2 == name) {
@@ -29,17 +29,17 @@ fn main() {
             }
         }
         if let Some(s) = scale {
-            phai_app::set_scale(s);
+            phai_ui::drawn::set_scale(s);
         }
-        let c = phai_app::picture_scaled(&mut n, None);
-        if let Err(e) = phai_app::save_png(&c, std::path::Path::new(&out)) {
+        let c = phai_ui::drawn::picture_scaled(&mut n, None);
+        if let Err(e) = phai_ui::drawn::save_png(&c, std::path::Path::new(&out)) {
             eprintln!("phai-notes: {out}: {e}");
             std::process::exit(1);
         }
         return;
     }
     #[cfg(any(unix, windows))]
-    if let Err(e) = phai_app::run("สมุดจด", "phai-notes", &mut n) {
+    if let Err(e) = phai_ui::drawn::run("สมุดจด", "phai-notes", &mut n) {
         eprintln!("phai-notes: {e}");
         std::process::exit(1);
     }

@@ -19,15 +19,15 @@ fn main() {
         c.show(2);
     }
     if let Some(out) = out {
-        let pic = phai_app::picture(&mut c, None);
-        if let Err(e) = phai_app::save_png(&pic, std::path::Path::new(&out)) {
+        let pic = phai_ui::drawn::picture(&mut c, None);
+        if let Err(e) = phai_ui::drawn::save_png(&pic, std::path::Path::new(&out)) {
             eprintln!("phai-center: {out}: {e}");
             std::process::exit(1);
         }
         return;
     }
     #[cfg(unix)]
-    if let Err(e) = phai_app::run("ศูนย์โปรแกรม", "phai-center", &mut c) {
+    if let Err(e) = phai_ui::drawn::run("ศูนย์โปรแกรม", "phai-center", &mut c) {
         eprintln!("phai-center: {e}");
         std::process::exit(1);
     }

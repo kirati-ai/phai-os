@@ -15,23 +15,23 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let after = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1).cloned());
     if args.iter().any(|a| a == "--picture") {
-        use phai_app::{Key, Program};
+        use phai_ui::drawn::{Key, Program};
         let out = after("--picture").unwrap_or_else(|| "phai-calc.png".into());
         for k in after("--keys").unwrap_or_default().chars() {
             calc.key(if k == '\n' { Key::Enter } else { Key::Char(k) });
         }
         if let Some(s) = after("--scale").and_then(|s| s.parse::<f32>().ok()) {
-            phai_app::set_scale(s);
+            phai_ui::drawn::set_scale(s);
         }
-        let c = phai_app::picture_scaled(&mut calc, None);
-        if let Err(e) = phai_app::save_png(&c, std::path::Path::new(&out)) {
+        let c = phai_ui::drawn::picture_scaled(&mut calc, None);
+        if let Err(e) = phai_ui::drawn::save_png(&c, std::path::Path::new(&out)) {
             eprintln!("phai-calc: {out}: {e}");
             std::process::exit(1);
         }
         return;
     }
     #[cfg(any(unix, windows))]
-    if let Err(e) = phai_app::run("เครื่องคิดเลข", "phai-calc", &mut calc) {
+    if let Err(e) = phai_ui::drawn::run("เครื่องคิดเลข", "phai-calc", &mut calc) {
         eprintln!("phai-calc: {e}");
         std::process::exit(1);
     }
