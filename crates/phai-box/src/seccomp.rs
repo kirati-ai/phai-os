@@ -33,7 +33,10 @@ const OFF_ARG0: u32 = 16;
 
 /// x32 system calls on x86_64 carry this bit: refused, as nothing of Phai uses them.
 const X32_BIT: u32 = 0x4000_0000;
+const AF_UNIX: u32 = 1;
+#[cfg(test)]
 const AF_INET: u32 = 2;
+#[cfg(test)]
 const AF_INET6: u32 = 10;
 
 /// The architecture the filter is for.
@@ -169,8 +172,10 @@ pub fn program(arch: Arch, deny: Deny) -> Vec<Insn> {
     if deny.network {
         p.push((JEQ, nr(&SOCKET), To::Next, To::Allow));
         p.push((LD_ABS, OFF_ARG0, To::Next, To::Next));
-        p.push((JEQ, AF_INET, To::Deny, To::Next));
-        p.push((JEQ, AF_INET6, To::Deny, To::Next));
+        // local sockets only: not AF_INET(6) alone but every other family too - AF_NETLINK
+        // (the machine's routes and devices), AF_PACKET, AF_VSOCK, Bluetooth... (the audit of
+        // 2026-12-10, MEDIUM-10)
+        p.push((JEQ, AF_UNIX, To::Allow, To::Deny));
     }
     p.push((RET, RET_ALLOW, To::Next, To::Next));
     p.push((RET, RET_ERRNO | EPERM, To::Next, To::Next));
@@ -255,6 +260,9 @@ mod tests {
         assert_eq!(run(&p, X, 41, AF_INET), denied, "an internet socket");
         assert_eq!(run(&p, X, 41, AF_INET6), denied);
         assert_eq!(run(&p, X, 41, 1), RET_ALLOW, "a local (AF_UNIX) socket stays");
+        for (family, name) in [(16, "AF_NETLINK"), (17, "AF_PACKET"), (40, "AF_VSOCK"), (31, "AF_BLUETOOTH"), (38, "AF_ALG"), (0, "AF_UNSPEC"), (0xFFFF_FFFF, "a number no family has")] {
+            assert_eq!(run(&p, X, 41, family), denied, "{name}");
+        }
         assert_eq!(run(&p, X, 0, 0), RET_ALLOW, "read");
         assert_eq!(run(&p, X, 1, 0), RET_ALLOW, "write");
         assert_eq!(run(&p, X, X32_BIT | 1, 0), denied, "x32 calls");
@@ -275,6 +283,8 @@ mod tests {
         assert_eq!(run(&p, A, 117, 0), RET_ERRNO | EPERM, "ptrace");
         assert_eq!(run(&p, A, 221, 0), RET_ERRNO | EPERM, "execve");
         assert_eq!(run(&p, A, 198, AF_INET), RET_ERRNO | EPERM, "socket");
+        assert_eq!(run(&p, A, 198, 16), RET_ERRNO | EPERM, "AF_NETLINK");
+        assert_eq!(run(&p, A, 198, AF_UNIX), RET_ALLOW, "AF_UNIX");
         assert_eq!(run(&p, A, 63, 0), RET_ALLOW, "read is 63 there");
         assert!(p.len() < 255, "every jump fits in a byte");
     }

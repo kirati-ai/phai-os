@@ -99,10 +99,20 @@ fn rights(a: Access, handled: u64) -> u64 {
     r & handled
 }
 
-/// A ruleset ready to be put on a child: its fd (kept open until phai-win ends; closed on exec).
+/// A ruleset ready to be put on a child: its fd (the kernel makes it close-on-exec), closed when
+/// the Wall is dropped (the audit of 2026-12-10, MEDIUM-10: a ruleset made and walled in stayed
+/// open in the walled process). A Wall given to [`Wall::put_on`] must live until the command is
+/// spawned.
 pub struct Wall {
     fd: c_int,
     pub abi: c_long,
+}
+
+impl Drop for Wall {
+    fn drop(&mut self) {
+        // SAFETY: the ruleset's own descriptor, closed once
+        unsafe { close(self.fd) };
+    }
 }
 
 /// The kernel's Landlock version: None when it has none (not built in, or not in `lsm=`).

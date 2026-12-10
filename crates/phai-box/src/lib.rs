@@ -46,6 +46,14 @@ impl Profile {
     /// channel to the browser), reaches no network, starts no program, and sees no other
     /// process and none of the person's files. `own_proc` is `/proc/<its pid>`.
     pub fn site(own_proc: &str) -> Profile {
+        Profile::site_in(own_proc, "/dev/shm")
+    }
+
+    /// As [`Profile::site`], with shared memory only at `shm` (a folder of this site's own under
+    /// /dev/shm, or one memory file): one site's process then cannot open another's channel to
+    /// the browser (the audit of 2026-12-10, MEDIUM-10; `site` keeps the whole of /dev/shm for
+    /// the callers that still put their channel there: Phai Browser's ส2, until it moves).
+    pub fn site_in(own_proc: &str, shm: &str) -> Profile {
         let r = |p: &str, a| Rule::new(p, a);
         Profile {
             rules: vec![
@@ -58,7 +66,7 @@ impl Profile {
                 r("/sys/devices/system/cpu", Access::Read),
                 r("/dev/urandom", Access::Read),
                 r("/dev/null", Access::All),
-                r("/dev/shm", Access::All),
+                r(shm, Access::All),
                 r(own_proc, Access::Read),
             ],
             network: false,
@@ -174,6 +182,17 @@ fn set_no_new_privs() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// MEDIUM-10: a site given its own shared memory reaches no other site's.
+    #[test]
+    fn a_site_in_its_own_shared_memory() {
+        let p = Profile::site_in("/proc/4242", "/dev/shm/phai-site-4242");
+        let at = |path: &str| allowed(&p.rules, path);
+        assert_eq!(at("/dev/shm/phai-site-4242/channel"), Some(Access::All));
+        assert_eq!(at("/dev/shm/phai-site-4343/channel"), None, "another site's");
+        assert_eq!(at("/dev/shm/ipc-1"), None);
+        assert_eq!(at("/usr/lib/libc.so"), Some(Access::Read), "the rest as site()");
+    }
 
     #[test]
     fn a_site_reads_the_system_and_nothing_of_the_person() {
