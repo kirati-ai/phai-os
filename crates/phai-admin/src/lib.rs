@@ -253,6 +253,33 @@ pub fn asker(peer: IpAddr, req: &Request) -> IpAddr {
     }
 }
 
+/// How a request came to the pages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Over {
+    /// HTTPS (phaid's own, or through the web role's, which says so).
+    Https,
+    /// HTTP on a machine that has HTTPS too.
+    Http,
+    /// HTTP on a machine with no HTTPS (/etc/phai/no-https): nowhere to send it.
+    HttpOnly,
+}
+
+/// Where a request over HTTP goes over HTTPS: the name or address it was sent to, without the
+/// port HTTP had, else `server`; then the same target. A Host field that is neither a name nor an
+/// address is never repeated (it could send the asker anywhere).
+pub fn https_location(host: Option<&str>, server: &str, target: &str) -> String {
+    let h = host.unwrap_or("").trim();
+    let h = if let Some(rest) = h.strip_prefix('[') { rest.split(']').next().map(|v| format!("[{v}]")).unwrap_or_default() } else { h.rsplit_once(':').filter(|(_, p)| p.bytes().all(|b| b.is_ascii_digit())).map(|(h, _)| h).unwrap_or(h).to_string() };
+    let h = h.trim_end_matches('.').to_ascii_lowercase();
+    let ok = match h.strip_prefix('[').and_then(|x| x.strip_suffix(']')) {
+        Some(v6) => v6.parse::<std::net::Ipv6Addr>().is_ok(),
+        None => h.parse::<Ipv4Addr>().is_ok() || (!h.is_empty() && h.len() <= 253 && h.split('.').all(|l| !l.is_empty() && l.len() <= 63 && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))),
+    };
+    let h = if ok { h } else if server.is_empty() { "localhost".into() } else { server.to_string() };
+    let t = if target.starts_with('/') { target } else { "/phai/" };
+    format!("https://{h}{t}")
+}
+
 /// A 6-digit PIN from 16 random bytes.
 pub fn new_pin(random: [u8; 16]) -> String {
     let n = u64::from_le_bytes(random[..8].try_into().unwrap_or([0; 8]));
@@ -807,6 +834,28 @@ impl<W: Work> Admin<W> {
     /// port or `.local`, when phaid cannot say).
     fn machine_name(&self, host: &str) -> String {
         self.work.status().map(|s| s.machine.hostname).ok().filter(|h| good_hostname(h)).unwrap_or_else(|| host.split(':').next().unwrap_or("").trim_end_matches(".local").to_string())
+    }
+
+    /// The answer to one request that came [`Over`] HTTP or HTTPS (docs/admin.md, decision 52,
+    /// after ว4): on an installed machine a page asked over HTTP is sent to the same page over
+    /// HTTPS (301 for a page, 308 for a form, which keeps its method), except the authority's
+    /// certificate, which a browser needs before it trusts HTTPS; on the CD everything stays on
+    /// HTTP (a phone installs from it before anything trusts the machine). Over HTTPS the session
+    /// cookie is `Secure`, so it is never sent over HTTP.
+    pub fn handle_over(&self, req: &Request, now: u64, from: IpAddr, over: Over) -> Response {
+        if over == Over::Http && req.path != "/phai/phai-ca.crt" && !matches!(self.work.status(), Ok(Status { installed_on: None, .. })) {
+            let get = req.method == "GET" || req.method == "HEAD";
+            return Response::new(if get { 301 } else { 308 }).with("Location", &https_location(req.header("host"), &self.machine_name(""), &req.target));
+        }
+        let mut res = self.handle_from(req, now, from);
+        if over == Over::Https {
+            for (n, v) in res.headers.iter_mut() {
+                if n.eq_ignore_ascii_case("set-cookie") && !v.contains("; Secure") {
+                    v.push_str("; Secure");
+                }
+            }
+        }
+        res
     }
 
     /// The answer to one request at `now` (seconds since 1970), asked on this machine (tests).

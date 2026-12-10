@@ -275,7 +275,7 @@ fn now() -> u64 {
 
 /// What to send back for what was read (the HEAD flag with it); the CA's certificate (ร7) is
 /// answered here, everything else by the admin pages.
-fn response_for(read: Result<Option<phai_http::Request>, phai_http::Error>, admin: &Admin<Machine>, peer: IpAddr) -> Option<(phai_http::Response, bool)> {
+fn response_for(read: Result<Option<phai_http::Request>, phai_http::Error>, admin: &Admin<Machine>, peer: IpAddr, tls: bool) -> Option<(phai_http::Response, bool)> {
     match read {
         Ok(Some(req)) if req.target == crate::https::CA_PATH => {
             let der = crate::https::ca().map(|(d, _)| d).unwrap_or_default();
@@ -285,9 +285,26 @@ fn response_for(read: Result<Option<phai_http::Request>, phai_http::Error>, admi
             res.body = der;
             Some((res, req.method == "HEAD"))
         }
-        Ok(Some(req)) => Some((admin.handle_from(&req, now(), phai_admin::asker(peer, &req)), req.method == "HEAD")),
+        Ok(Some(req)) => {
+            let over = over(&req, peer, tls);
+            Some((admin.handle_over(&req, now(), phai_admin::asker(peer, &req), over), req.method == "HEAD"))
+        }
         Ok(None) => None,
         Err(e) => phai_http::error_response(&e).map(|r| (r, false)),
+    }
+}
+
+/// How a request came: over phaid's own TLS, or through the web role, which says in
+/// X-Forwarded-Proto how it came to it (believed from this machine only, as X-Forwarded-For is);
+/// plain HTTP where this machine has no HTTPS (/etc/phai/no-https) has nowhere to go.
+fn over(req: &phai_http::Request, peer: IpAddr, tls: bool) -> phai_admin::Over {
+    let forwarded_https = peer.is_loopback() && req.header("x-forwarded-proto").is_some_and(|p| p.trim().eq_ignore_ascii_case("https"));
+    if tls || forwarded_https {
+        phai_admin::Over::Https
+    } else if Path::new("/etc/phai/no-https").exists() {
+        phai_admin::Over::HttpOnly
+    } else {
+        phai_admin::Over::Http
     }
 }
 
@@ -303,7 +320,7 @@ fn answer(s: TcpStream, admin: &Admin<Machine>) {
     let mut r = BufReader::new(Deadline { inner: read_half, until: Instant::now() + Duration::from_secs(REQUEST_SECONDS) });
     let peer = peer_of(&s);
     let mut w = s;
-    if let Some((res, head)) = response_for(phai_http::read_request(&mut r, &phai_http::Limits::default()), admin, peer) {
+    if let Some((res, head)) = response_for(phai_http::read_request(&mut r, &phai_http::Limits::default()), admin, peer, false) {
         let _ = res.write_to(&mut w, now(), head);
     }
     let _ = w.shutdown(std::net::Shutdown::Both);
@@ -321,7 +338,7 @@ fn answer_tls(s: TcpStream, admin: &Admin<Machine>, cfg: &phai_tls::server::Serv
     };
     let mut r = BufReader::new(Deadline { inner: t, until: Instant::now() + Duration::from_secs(REQUEST_SECONDS) });
     let read = phai_http::read_request(&mut r, &phai_http::Limits::default());
-    if let Some((res, head)) = response_for(read, admin, peer) {
+    if let Some((res, head)) = response_for(read, admin, peer, true) {
         let _ = res.write_to(&mut r.get_mut().inner, now(), head);
     }
     let t = r.into_inner().inner;
@@ -329,8 +346,12 @@ fn answer_tls(s: TcpStream, admin: &Admin<Machine>, cfg: &phai_tls::server::Serv
     let _ = raw.shutdown(std::net::Shutdown::Both);
 }
 
-/// The admin pages over HTTPS on `addr` (ร7), as `serve_http` does over HTTP.
-pub fn serve_https(addr: &str, admin: Arc<Admin<Machine>>) -> io::Result<()> {
+/// The admin pages over HTTPS on `addr` (ร7), as `serve_http` does over HTTP (port 443 given up
+/// to the web role in the same way).
+pub fn serve_https(addr: &str, admin: Arc<Admin<Machine>>, yields: bool) -> io::Result<()> {
+    if yields && WEB_ON.load(Ordering::SeqCst) {
+        return Ok(());
+    }
     let l = listen(addr)?;
     let cfg = Arc::new(crate::https::config()?);
     eprintln!("phaid: admin pages on https://{addr}/phai/");
@@ -343,6 +364,9 @@ pub fn serve_https(addr: &str, admin: Arc<Admin<Machine>>) -> io::Result<()> {
             std::thread::sleep(Duration::from_millis(100));
             continue;
         };
+        if yields && WEB_ON.load(Ordering::SeqCst) {
+            return Ok(());
+        }
         active.fetch_add(1, Ordering::SeqCst);
         let (a, n, c) = (admin.clone(), active.clone(), cfg.clone());
         let spawned = std::thread::Builder::new().stack_size(512 << 10).spawn(move || {
@@ -364,8 +388,8 @@ fn listen(addr: &str) -> io::Result<TcpListener> {
     }
 }
 
-/// The web role (docs/web.md) holds port 80 while it is on, and passes `/phai/` to phaid's pages
-/// on [`LOOPBACK`]; phaid's own listeners on port 80 give it up meanwhile.
+/// The web role (docs/web.md) holds ports 80 and 443 while it is on, and passes `/phai/` to
+/// phaid's pages on [`LOOPBACK`]; phaid's own listeners on those ports give them up meanwhile.
 static WEB_ON: AtomicBool = AtomicBool::new(false);
 const WEB_LINK: &str = "/etc/runlevels/default/phai-web";
 /// Where the web role finds the admin pages (`phai_web::PHAID`).
@@ -376,20 +400,44 @@ pub fn web_role_on() -> bool {
     std::fs::symlink_metadata(WEB_LINK).is_ok()
 }
 
-/// Port 80 given up (`true`) or taken back (`false`). Giving it up wakes the listeners waiting in
-/// accept() with a connection of phaid's own, so the port is free before phai-web starts.
-pub fn yield_port80(on: bool) {
+/// Ports 80 and 443 given up (`true`) or taken back (`false`). Giving them up wakes the
+/// listeners waiting in accept() with a connection of phaid's own, so the ports are free before
+/// phai-web starts.
+pub fn yield_ports(on: bool) {
     let was = WEB_ON.swap(on, Ordering::SeqCst);
     if on && !was {
-        for a in ["127.0.0.1:80", "[::1]:80"] {
+        for a in ["127.0.0.1:80", "[::1]:80", "127.0.0.1:443", "[::1]:443"] {
             if let Ok(to) = a.parse() {
                 let _ = TcpStream::connect_timeout(&to, Duration::from_millis(300));
             }
         }
-        eprintln!("phaid: the web role is on: port 80 is its, the pages stay at /phai/ through it");
+        eprintln!("phaid: the web role is on: ports 80 and 443 are its, the pages stay at /phai/ through it");
     } else if !on && was {
-        eprintln!("phaid: the web role is off: port 80 is phaid's again");
+        eprintln!("phaid: the web role is off: ports 80 and 443 are phaid's again");
     }
+}
+
+/// While the web role is on: its user, and its certificate made again when a site's name is
+/// added, the machine renamed or the year runs out (looked at when web.conf, the hostname or the
+/// office's domain change, and once an hour).
+fn web_role_certificate(last: &mut (Vec<Option<std::time::SystemTime>>, Instant)) {
+    let files = ["/etc/phai/web.conf", "/etc/hostname", "/etc/phai/dns.conf", "/etc/phai/dhcp.conf", crate::https::WEB_CERT, crate::https::WEB_KEY];
+    let seen: Vec<_> = files.iter().map(|f| std::fs::metadata(f).and_then(|m| m.modified()).ok()).collect();
+    if seen == last.0 && last.1.elapsed() < Duration::from_secs(3600) {
+        return;
+    }
+    if crate::services::web_gid().is_none() {
+        if let Err(e) = crate::services::web_user() {
+            eprintln!("phaid: the web role's user: {e}");
+        }
+    }
+    if let Some(gid) = crate::services::web_gid() {
+        if let Err(e) = crate::https::web_cert(gid) {
+            eprintln!("phaid: the web role's certificate: {e}");
+        }
+    }
+    // looked at again with what was just written, so the files it wrote do not count as a change
+    *last = (files.iter().map(|f| std::fs::metadata(f).and_then(|m| m.modified()).ok()).collect(), Instant::now());
 }
 
 /// The admin pages on `addr` until the process ends: a thread per connection, at most 32 at once.
@@ -473,9 +521,16 @@ pub fn start(http: Option<&str>, mdns: bool) {
     if port == 80 {
         // for the web role's /phai/ (only this machine reaches it)
         http.push(LOOPBACK.into());
-        let _ = std::thread::Builder::new().name("web-role".into()).spawn(|| loop {
-            yield_port80(web_role_on());
-            std::thread::sleep(Duration::from_secs(2));
+        let _ = std::thread::Builder::new().name("web-role".into()).spawn(|| {
+            let mut last = (Vec::new(), Instant::now());
+            loop {
+                let on = web_role_on();
+                if on {
+                    web_role_certificate(&mut last);
+                }
+                yield_ports(on);
+                std::thread::sleep(Duration::from_secs(2));
+            }
         });
     }
     // every address of the machine (the default): IPv6 too, on a socket of its own, so the place
@@ -490,12 +545,12 @@ pub fn start(http: Option<&str>, mdns: bool) {
         let a = admin.clone();
         let _ = std::thread::Builder::new().name(if tls { "https" } else { "http" }.into()).spawn(move || {
             let mut said = String::new();
-            let yields = !tls && addr.rsplit(':').next() == Some("80");
+            let yields = matches!(addr.rsplit(':').next(), Some("80") | Some("443"));
             loop {
                 while yields && WEB_ON.load(Ordering::SeqCst) {
                     std::thread::sleep(Duration::from_secs(1));
                 }
-                let r = if tls { serve_https(&addr, a.clone()) } else { serve_http(&addr, a.clone(), yields) };
+                let r = if tls { serve_https(&addr, a.clone(), yields) } else { serve_http(&addr, a.clone(), yields) };
                 // the same trouble said once (a kernel without IPv6 would say it every 30 s)
                 if let Err(e) = r {
                     let now = e.to_string();

@@ -898,27 +898,54 @@ fn parse_certificates(b: &[u8]) -> Vec<Vec<u8>> {
     out
 }
 
+impl<S: Read + Write> Tls<S> {
+    /// One record read and handled, never more: for a program that waits on the socket itself
+    /// (a relay between TLS and plain bytes polls both sides, and must not wait inside `read` for
+    /// a second record while the other side has bytes to send). `false` once the peer has closed
+    /// (close_notify or the end of the stream). What came is [`Tls::buffered`] bytes, which `read`
+    /// then gives without waiting.
+    pub fn read_one(&mut self) -> io::Result<bool> {
+        if self.closed {
+            return Ok(false);
+        }
+        match self.read_record() {
+            Ok(()) => self.after_record()?,
+            Err(Error::Io(e)) if e.kind() == io::ErrorKind::UnexpectedEof => self.closed = true,
+            Err(e) => return Err(io::Error::other(e.to_string())),
+        }
+        Ok(!self.closed)
+    }
+
+    /// Application data received and not yet read.
+    pub fn buffered(&self) -> usize {
+        self.app_buf.len()
+    }
+
+    /// After the handshake: NewSessionTicket and KeyUpdate are handshake messages.
+    fn after_record(&mut self) -> io::Result<()> {
+        while self.hs_buf.len() >= 4 && self.hs_buf.len() >= 4 + u24(&self.hs_buf[1..4]) {
+            let len = u24(&self.hs_buf[1..4]);
+            let m: Vec<u8> = self.hs_buf.drain(..4 + len).collect();
+            if m[0] == 24 {
+                self.key_update(&m).map_err(|e| io::Error::other(e.to_string()))?;
+            }
+            if m[0] == 4 && !self.res_master.is_empty() {
+                if let Some((lifetime, age_add, nonce, ticket)) = parse_ticket(&m[4..]) {
+                    let h = suite_hash(self.suite);
+                    let psk = expand_label_with(h, &self.res_master, "resumption", &nonce, h.len());
+                    self.tickets.push(Ticket { host: self.host.clone(), suite: self.suite, group: self.group, psk, ticket, age_add, lifetime, issued: std::time::Instant::now(), certificates: self.certificates.clone(), root: self.root.clone() });
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 impl<S: Read + Write> Read for Tls<S> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         while self.app_buf.is_empty() && !self.closed {
             match self.read_record() {
-                Ok(()) => {
-                    // after the handshake: NewSessionTicket and KeyUpdate are handshake messages
-                    while self.hs_buf.len() >= 4 && self.hs_buf.len() >= 4 + u24(&self.hs_buf[1..4]) {
-                        let len = u24(&self.hs_buf[1..4]);
-                        let m: Vec<u8> = self.hs_buf.drain(..4 + len).collect();
-                        if m[0] == 24 {
-                            self.key_update(&m).map_err(|e| io::Error::other(e.to_string()))?;
-                        }
-                        if m[0] == 4 && !self.res_master.is_empty() {
-                            if let Some((lifetime, age_add, nonce, ticket)) = parse_ticket(&m[4..]) {
-                                let h = suite_hash(self.suite);
-                                let psk = expand_label_with(h, &self.res_master, "resumption", &nonce, h.len());
-                                self.tickets.push(Ticket { host: self.host.clone(), suite: self.suite, group: self.group, psk, ticket, age_add, lifetime, issued: std::time::Instant::now(), certificates: self.certificates.clone(), root: self.root.clone() });
-                            }
-                        }
-                    }
-                }
+                Ok(()) => self.after_record()?,
                 Err(Error::Io(e)) if e.kind() == io::ErrorKind::UnexpectedEof => {
                     self.closed = true;
                 }

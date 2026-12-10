@@ -14,3 +14,8 @@ phai-sys = { path = "../phai-sys" }
 phai-dns = { path = "../phai-dns" }
 phai-dhcp = { path = "../phai-dhcp" }
 phai-discover = { path = "../phai-discover" }
+
+# HTTPS (stage ว4) is the Linux server's only
+[target.'cfg(target_os = "linux")'.dependencies]
+phai-tls = { path = "../phai-tls" }
+phai-crypto = { path = "../phai-crypto" }

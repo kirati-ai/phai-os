@@ -1,9 +1,12 @@
 //! `phai-web`: Phai Server's เว็บเซิร์ฟเวอร์ role (blueprint 7.1 decision 50; docs/web.md).
 //!
-//!   phai-web serve    answer on port 80 in the foreground (phai-init runs it)
+//!   phai-web serve    answer on ports 80 and 443 in the foreground (phai-init runs it)
 //!
-//! It starts as root only to hold port 80 (waiting while phaid gives it up), then becomes `nobody`
-//! before the first request. A thread per connection, at most 256 at once, each request read
+//! It starts as root only to hold ports 80 and 443 (waiting while phaid gives them up), then
+//! becomes its own user `phai-web` (`nobody` where there is none) before the first request.
+//! HTTPS (stage ว4): TLS 1.3 from phai-tls with the certificate phaid makes for every site's name
+//! (/etc/phai/tls/web.der, read again when it changes); each connection's TLS is turned into plain
+//! bytes by a relay thread beside the one that answers, so both ways answer the same. A thread per connection, at most 256 at once, each request read
 //! within 10 s; a file is sent from the disk a piece at a time. `/phai/` goes to phaid's pages on
 //! the loopback with the request's own Host (their check of Origin needs it).
 
@@ -45,7 +48,8 @@ mod linux {
     use std::collections::HashMap;
     use std::fs::File;
     use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
-    use std::net::{SocketAddr, TcpListener, TcpStream};
+    use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
+    use std::os::unix::net::UnixStream;
     use std::path::Path;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex, RwLock};
@@ -65,8 +69,46 @@ mod linux {
     static RELOAD: AtomicBool = AtomicBool::new(false);
     static STOP: AtomicBool = AtomicBool::new(false);
 
+    /// What a connection is, to the code that answers it: a TCP stream (HTTP), or the plain end
+    /// of a TLS connection's relay (HTTPS).
+    trait Conn: Read + Write + Send + Sized + 'static {
+        fn dup(&self) -> io::Result<Self>;
+        fn read_timeout(&self, d: Option<Duration>) -> io::Result<()>;
+        fn write_timeout(&self, d: Option<Duration>) -> io::Result<()>;
+        fn close(&self, how: Shutdown) -> io::Result<()>;
+    }
+    impl Conn for TcpStream {
+        fn dup(&self) -> io::Result<Self> {
+            self.try_clone()
+        }
+        fn read_timeout(&self, d: Option<Duration>) -> io::Result<()> {
+            self.set_read_timeout(d)
+        }
+        fn write_timeout(&self, d: Option<Duration>) -> io::Result<()> {
+            self.set_write_timeout(d)
+        }
+        fn close(&self, how: Shutdown) -> io::Result<()> {
+            self.shutdown(how)
+        }
+    }
+    impl Conn for UnixStream {
+        fn dup(&self) -> io::Result<Self> {
+            self.try_clone()
+        }
+        fn read_timeout(&self, d: Option<Duration>) -> io::Result<()> {
+            self.set_read_timeout(d)
+        }
+        fn write_timeout(&self, d: Option<Duration>) -> io::Result<()> {
+            self.set_write_timeout(d)
+        }
+        fn close(&self, how: Shutdown) -> io::Result<()> {
+            self.shutdown(how)
+        }
+    }
+
     extern "C" {
         fn signal(sig: i32, handler: extern "C" fn(i32)) -> usize;
+        fn poll(fds: *mut PollFd, n: u64, timeout: i32) -> i32;
         fn setgroups(n: usize, list: *const u32) -> i32;
         fn setgid(gid: u32) -> i32;
         fn setuid(uid: u32) -> i32;
@@ -102,6 +144,8 @@ mod linux {
 
     struct Shared {
         known: RwLock<Arc<Known>>,
+        /// HTTPS's certificate, when phaid has made one and it can be read.
+        tls: RwLock<Option<Arc<phai_tls::server::ServerConfig>>>,
         stats: Mutex<(Stats, bool)>,
         logs: Mutex<HashMap<String, (File, u64)>>,
         active: AtomicUsize,
@@ -145,16 +189,43 @@ mod linux {
         put(STATUS, &t);
     }
 
-    /// `nobody`'s uid and gid from /etc/passwd.
-    fn nobody() -> Option<(u32, u32)> {
+    /// A user's uid and gid from /etc/passwd.
+    fn user(name: &str) -> Option<(u32, u32)> {
         let t = std::fs::read_to_string("/etc/passwd").ok()?;
         t.lines().find_map(|l| {
             let f: Vec<&str> = l.split(':').collect();
-            (f.len() > 3 && f[0] == "nobody").then(|| Some((f[2].parse().ok()?, f[3].parse().ok()?)))?
+            (f.len() > 3 && f[0] == name).then(|| Some((f[2].parse().ok()?, f[3].parse().ok()?)))?
         })
     }
 
-    /// A folder of the role's own, owned by `nobody` (who writes in it after the start).
+    /// Who phai-web becomes: its own user `phai-web` (phaid makes it when the role is turned on;
+    /// its group may read HTTPS's key and no one else's), else `nobody` (HTTP only then).
+    fn who() -> Option<((u32, u32), &'static str)> {
+        user(WEB_USER).map(|u| (u, WEB_USER)).or_else(|| user("nobody").map(|u| (u, "nobody")))
+    }
+
+    /// HTTPS's certificate and key, with the office's authority after it (a browser told to
+    /// trust the authority then needs nothing else). `None` while phaid has not made them, or they
+    /// cannot be read (then HTTPS answers no one and the status says why).
+    fn load_tls() -> Result<phai_tls::server::ServerConfig, String> {
+        let cert = std::fs::read(TLS_CERT).map_err(|e| format!("{TLS_CERT}: {e}"))?;
+        let key = std::fs::read(TLS_KEY).map_err(|e| format!("{TLS_KEY}: {e}"))?;
+        let key = <[u8; 32]>::try_from(key.as_slice()).map_err(|_| format!("{TLS_KEY}: not a P-256 key"))?;
+        let c = phai_tls::cert::Cert::parse(&cert).ok_or_else(|| format!("{TLS_CERT}: not a certificate"))?;
+        // phaid writes the key, then the certificate: read between the two, they do not match
+        // (the next look, 2 s on, has both)
+        let public = phai_crypto::p256::public_key(&key).ok_or_else(|| format!("{TLS_KEY}: not a P-256 key"))?;
+        if !matches!(&c.key, phai_tls::cert::Key::P256(k) if k[..] == public[..]) {
+            return Err(format!("{TLS_CERT} and {TLS_KEY} do not match (being made?)"));
+        }
+        let mut chain = vec![cert];
+        if let Ok(ca) = std::fs::read(TLS_CA) {
+            chain.push(ca);
+        }
+        Ok(phai_tls::server::ServerConfig { chain, key, alpn: vec!["http/1.1".into()] })
+    }
+
+    /// A folder of the role's own, owned by the user it becomes (who writes in it after the start).
     fn own_dir(path: &str, who: (u32, u32), mode: u32) -> io::Result<()> {
         use std::os::unix::fs::PermissionsExt;
         std::fs::create_dir_all(path)?;
@@ -162,22 +233,27 @@ mod linux {
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
     }
 
-    /// Port 80 on every IPv4 address, and IPv6 beside it when the kernel has it. While phaid
-    /// still has it (it gives it up when the role is turned on), tried again every second.
-    fn bind(k: &Known) -> (TcpListener, Option<TcpListener>) {
+    /// `port` on every IPv4 address, and IPv6 beside it when the kernel has it. While phaid
+    /// still has it (it gives both up when the role is turned on), tried again every second; for
+    /// `give_up` seconds at most (`None`: never given up).
+    fn bind(k: &Known, port: u16, give_up: Option<u64>) -> Option<(TcpListener, Option<TcpListener>)> {
         let mut said = String::new();
+        let began = Instant::now();
         loop {
-            match TcpListener::bind("0.0.0.0:80") {
+            match TcpListener::bind(("0.0.0.0", port)) {
                 Ok(l) => {
-                    let v6 = phai_discover::net::tcp6(80).map_err(|e| log(&format!("[::]:80: {e}; IPv4 only"))).ok();
-                    return (l, v6);
+                    let v6 = phai_discover::net::tcp6(port).map_err(|e| log(&format!("[::]:{port}: {e}; IPv4 only"))).ok();
+                    return Some((l, v6));
                 }
                 Err(e) => {
                     let now = e.to_string();
                     if now != said {
-                        log(&format!("port 80: {now}; waiting for it"));
-                        status("waiting", k, Some(&format!("port 80: {now}")));
+                        log(&format!("port {port}: {now}; waiting for it"));
+                        status("waiting", k, Some(&format!("port {port}: {now}")));
                         said = now;
+                    }
+                    if give_up.is_some_and(|s| began.elapsed() >= Duration::from_secs(s)) {
+                        return None;
                     }
                     std::thread::sleep(Duration::from_secs(1));
                 }
@@ -194,38 +270,66 @@ mod linux {
             signal(SIGTERM, on_stop);
             signal(SIGINT, on_stop);
         }
-        let who = nobody().ok_or("no nobody in /etc/passwd")?;
+        let (who, name) = who().ok_or("neither phai-web nor nobody in /etc/passwd")?;
         own_dir(RUN, who, 0o755).map_err(|e| format!("{RUN}: {e}"))?;
         own_dir(LOGS, who, 0o750).map_err(|e| format!("{LOGS}: {e}"))?;
+        // the logs an earlier phai-web wrote as nobody are this user's now (each opened to add a
+        // line); a link is left alone, never followed
+        if let Ok(dir) = std::fs::read_dir(LOGS) {
+            for e in dir.flatten() {
+                if e.file_type().is_ok_and(|t| t.is_file()) {
+                    let _ = std::os::unix::fs::lchown(e.path(), Some(who.0), Some(who.1));
+                }
+            }
+        }
         let (settings, reason) = load(None);
         if let Some(r) = &reason {
             log(&format!("{SETTINGS}: {r}; serving no sites until it is right"));
         }
         let k = known(settings);
-        let (v4, v6) = bind(&k);
+        let Some((v4, v6)) = bind(&k, 80, None) else { return Err("port 80".into()) };
+        // phaid lets 443 go with 80; one it keeps (/etc/phai/no-https: then it has none) or a
+        // port held by something else leaves this server HTTP only, said in its status
+        let tls_ports = bind(&k, 443, Some(10));
         // root no longer: groups, then gid, then uid, so it cannot come back
         // SAFETY: plain system calls on values read above.
         unsafe {
             if setgroups(0, std::ptr::null()) != 0 || setgid(who.1) != 0 || setuid(who.0) != 0 {
-                return Err(format!("could not become nobody: {}", io::Error::last_os_error()));
+                return Err(format!("could not become {name}: {}", io::Error::last_os_error()));
             }
             if getuid() == 0 || setuid(0) == 0 {
                 return Err("still root after setuid".into());
             }
         }
-        log(&format!("serving {} sites on port 80 as nobody ({})", k.settings.sites.len(), if v6.is_some() { "IPv4 and IPv6" } else { "IPv4" }));
+        let tls = match (&tls_ports, load_tls()) {
+            (None, _) => None,
+            (Some(_), Ok(c)) => Some(Arc::new(c)),
+            (Some(_), Err(e)) => {
+                log(&format!("HTTPS waits for its certificate: {e}"));
+                None
+            }
+        };
+        log(&format!(
+            "serving {} sites on port 80{} as {name} ({})",
+            k.settings.sites.len(),
+            if tls_ports.is_some() { " and 443" } else { " (443 not had: HTTP only)" },
+            if v6.is_some() { "IPv4 and IPv6" } else { "IPv4" }
+        ));
         status(if reason.is_some() { "settings" } else { "serving" }, &k, reason.as_deref());
         put(NAMES, &dns_names(&k.settings, &k.domain).iter().map(|n| format!("{n}\n")).collect::<String>());
         let shared = Arc::new(Shared {
             known: RwLock::new(Arc::new(k)),
+            tls: RwLock::new(tls),
             stats: Mutex::new((Stats::from_json(&std::fs::read_to_string(STATS).unwrap_or_default()), false)),
             logs: Mutex::new(HashMap::new()),
             active: AtomicUsize::new(0),
             offset: AtomicI32::new(phai_sys::tz::local_offset(now() as i64)),
         });
-        for l in std::iter::once(v4).chain(v6) {
+        let plain = std::iter::once(v4).chain(v6).map(|l| (l, false));
+        let secure = tls_ports.into_iter().flat_map(|(a, b)| std::iter::once(a).chain(b)).map(|l| (l, true));
+        for (l, https) in plain.chain(secure) {
             let sh = shared.clone();
-            std::thread::Builder::new().name("accept".into()).spawn(move || accept(l, sh)).map_err(|e| e.to_string())?;
+            std::thread::Builder::new().name(if https { "accept-tls" } else { "accept" }.into()).spawn(move || accept(l, sh, https)).map_err(|e| e.to_string())?;
         }
         watch(shared)
     }
@@ -241,6 +345,9 @@ mod linux {
         let files = [SETTINGS, DNS_SETTINGS, DHCP_SETTINGS, "/etc/hostname"];
         let mut seen: Vec<Option<SystemTime>> = files.iter().map(|f| mtime(f)).collect();
         let mut names = String::new();
+        let tls_files = [TLS_CERT, TLS_KEY, TLS_CA];
+        let mut tls_seen: Vec<Option<SystemTime>> = tls_files.iter().map(|f| mtime(f)).collect();
+        let mut tls_said = String::new();
         loop {
             for _ in 0..20 {
                 if STOP.load(Ordering::SeqCst) {
@@ -268,6 +375,24 @@ mod linux {
                 // a removed site's log is closed
                 shared.logs.lock().unwrap_or_else(|e| e.into_inner()).clear();
             }
+            // HTTPS's certificate made again by phaid (a site's new name, the year's renewal):
+            // the next connection takes it, those open keep theirs
+            let tls_now: Vec<Option<SystemTime>> = tls_files.iter().map(|f| mtime(f)).collect();
+            if tls_now != tls_seen {
+                tls_seen = tls_now;
+                match load_tls() {
+                    Ok(c) => {
+                        *shared.tls.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(c));
+                        log("HTTPS: the certificate read again");
+                        tls_said.clear();
+                    }
+                    Err(e) if e != tls_said => {
+                        log(&format!("HTTPS: {e}; keeping the certificate it had"));
+                        tls_said = e;
+                    }
+                    Err(_) => {}
+                }
+            }
             let k = shared.known.read().unwrap_or_else(|e| e.into_inner()).clone();
             let n: String = dns_names(&k.settings, &k.domain).iter().map(|n| format!("{n}\n")).collect();
             if n != names {
@@ -285,7 +410,7 @@ mod linux {
         }
     }
 
-    fn accept(l: TcpListener, shared: Arc<Shared>) {
+    fn accept(l: TcpListener, shared: Arc<Shared>, https: bool) {
         loop {
             while shared.active.load(Ordering::SeqCst) >= MAX_CONNECTIONS {
                 std::thread::sleep(Duration::from_millis(20));
@@ -300,7 +425,11 @@ mod linux {
             shared.active.fetch_add(1, Ordering::SeqCst);
             let sh = shared.clone();
             let spawned = std::thread::Builder::new().stack_size(256 << 10).spawn(move || {
-                answer(s, peer, &sh);
+                if https {
+                    secure(s, peer, &sh);
+                } else {
+                    answer(s, peer, &sh, false);
+                }
                 sh.active.fetch_sub(1, Ordering::SeqCst);
             });
             if spawned.is_err() {
@@ -313,19 +442,19 @@ mod linux {
     /// for what is left of the time (a byte now and then would otherwise hold a thread for ever,
     /// and a read begun just before the end could wait a whole timeout more), and at most `idle`.
     /// A body passed on to a program is given a day, each piece `idle` (a large upload).
-    struct Deadline {
-        inner: TcpStream,
+    struct Deadline<C: Conn> {
+        inner: C,
         until: Instant,
         idle: Duration,
     }
 
-    impl Read for Deadline {
+    impl<C: Conn> Read for Deadline<C> {
         fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
             let left = self.until.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 return Err(io::Error::new(io::ErrorKind::TimedOut, "the request took too long"));
             }
-            self.inner.set_read_timeout(Some(left.min(self.idle)))?;
+            self.inner.read_timeout(Some(left.min(self.idle)))?;
             self.inner.read(buf)
         }
     }
@@ -341,11 +470,12 @@ mod linux {
         }
     }
 
-    fn answer(s: TcpStream, peer: SocketAddr, shared: &Shared) {
+    /// One request on `s` (`https`: the plain end of a TLS connection's relay) and its answer.
+    fn answer<C: Conn>(s: C, peer: SocketAddr, shared: &Shared, https: bool) {
         let started = Instant::now();
-        let _ = s.set_read_timeout(Some(Duration::from_secs(REQUEST_SECONDS)));
-        let _ = s.set_write_timeout(Some(Duration::from_secs(WRITE_SECONDS)));
-        let Ok(read_half) = s.try_clone() else { return };
+        let _ = s.read_timeout(Some(Duration::from_secs(REQUEST_SECONDS)));
+        let _ = s.write_timeout(Some(Duration::from_secs(WRITE_SECONDS)));
+        let Ok(read_half) = s.dup() else { return };
         let mut r = BufReader::new(Deadline { inner: read_half, until: started + Duration::from_secs(REQUEST_SECONDS), idle: Duration::from_secs(REQUEST_SECONDS) });
         let mut w = s;
         // the head first: a site that passes requests on takes the body a piece at a time
@@ -356,7 +486,7 @@ mod linux {
                 if let Some(res) = phai_http::error_response(&e) {
                     let _ = res.with("Server", SERVER).write_to(&mut w, now(), false);
                 }
-                let _ = w.shutdown(std::net::Shutdown::Both);
+                let _ = w.close(Shutdown::Both);
                 return;
             }
         };
@@ -364,13 +494,25 @@ mod linux {
         let head = req.method == "HEAD";
         let host = host_of(req.header("host"));
         let route = route(&k.settings, &k.domain, host.as_deref(), &req.path);
+        // a site that is HTTPS only sends HTTP there (while this server has HTTPS to give):
+        // 301 for a page, 308 for anything else, which keeps the method and the body
+        if !https && route.site().is_some_and(|s| s.https_only) && shared.tls.read().unwrap_or_else(|e| e.into_inner()).is_some() {
+            let to = https_location(host.as_deref(), &k.server, &req.target);
+            let res = Response::new(if req.method == "GET" || head { 301 } else { 308 }).with("Location", &to).with("Server", SERVER);
+            let site = route.site().map(|s| s.id.clone()).unwrap_or_default();
+            let st = send(&mut w, res, head);
+            let _ = w.close(Shutdown::Both);
+            let (_, when) = local(now(), shared.offset.load(Ordering::Relaxed));
+            write_log(shared, &site, &log_line(&when, &peer_ip(&peer), &req.method, &req.target, st, 0, started.elapsed().as_millis() as u64));
+            return;
+        }
         if !matches!(route, Route::Pass(..)) {
             // every other answer reads the body whole, at most Limits::default's
             if let Err(e) = phai_http::read_request_body(&mut r, &mut req, &phai_http::Limits::default()) {
                 if let Some(res) = phai_http::error_response(&e) {
                     let _ = res.with("Server", SERVER).write_to(&mut w, now(), false);
                 }
-                let _ = w.shutdown(std::net::Shutdown::Both);
+                let _ = w.close(Shutdown::Both);
                 return;
             }
         }
@@ -379,13 +521,13 @@ mod linux {
         let get = req.method == "GET" || head;
         let (site, status, bytes) = match route {
             Route::Pass(site, rest) => {
-                let (st, n) = pass(&mut r, &mut w, &req, &peer, site, &rest, &k, host.as_deref(), &mut began);
+                let (st, n) = pass(&mut r, &mut w, &req, &peer, site, &rest, &k, host.as_deref(), &mut began, https);
                 (site.id.clone(), st, n)
             }
             Route::Phai => {
-                let res = to_phaid(&req, &peer).unwrap_or_else(|_| page(502, error_page(502)));
+                let res = to_phaid(&req, &peer, https).unwrap_or_else(|_| page(502, error_page(502)));
                 let _ = res.write_to(&mut w, now(), head);
-                let _ = w.shutdown(std::net::Shutdown::Both);
+                let _ = w.close(Shutdown::Both);
                 return;
             }
             Route::File(site, _) if !get => (site.id.clone(), send(&mut w, page(405, error_page(405)).with("Allow", "GET, HEAD"), head), 0),
@@ -400,7 +542,7 @@ mod linux {
             Route::NotFound => (OWN.into(), send(&mut w, page(404, error_page(404)), head), 0),
             Route::Bad => (OWN.into(), send(&mut w, page(400, error_page(400)), head), 0),
         };
-        let _ = w.shutdown(std::net::Shutdown::Both);
+        let _ = w.close(Shutdown::Both);
         let ms = started.elapsed().as_millis() as u64;
         let (day, when) = local(now(), shared.offset.load(Ordering::Relaxed));
         write_log(shared, &site, &log_line(&when, &peer_ip(&peer), &req.method, &req.target, status, bytes, ms));
@@ -412,7 +554,7 @@ mod linux {
     }
 
     /// Writes a small answer; its status.
-    fn send(w: &mut TcpStream, res: Response, head: bool) -> u16 {
+    fn send<C: Conn>(w: &mut C, res: Response, head: bool) -> u16 {
         let _ = res.write_to(w, now(), head);
         res.status
     }
@@ -424,7 +566,7 @@ mod linux {
     }
 
     /// A file of a site: its status and the bytes of the file sent.
-    fn file(w: &mut TcpStream, req: &Request, site: &Site, rest: &str, head: bool, began: &mut Option<Instant>) -> (u16, u64) {
+    fn file<C: Conn>(w: &mut C, req: &Request, site: &Site, rest: &str, head: bool, began: &mut Option<Instant>) -> (u16, u64) {
         let path = match find(Path::new(&site.folder), rest) {
             Found::File(p) => p,
             Found::Slash => {
@@ -502,11 +644,11 @@ mod linux {
     /// carried both ways until either side ends or it is idle [`TUNNEL_IDLE`]. Its status and the
     /// bytes of its body sent back.
     #[allow(clippy::too_many_arguments)]
-    fn pass(r: &mut BufReader<Deadline>, w: &mut TcpStream, req: &Request, peer: &SocketAddr, site: &Site, rest: &str, k: &Known, host: Option<&str>, began: &mut Option<Instant>) -> (u16, u64) {
+    fn pass<C: Conn>(r: &mut BufReader<Deadline<C>>, w: &mut C, req: &Request, peer: &SocketAddr, site: &Site, rest: &str, k: &Known, host: Option<&str>, began: &mut Option<Instant>, https: bool) -> (u16, u64) {
         use phai_http::{Chunked, ChunkedWriter, Framing};
         let head = req.method == "HEAD";
         let to = site.pass.clone().unwrap_or_default();
-        let fail = |w: &mut TcpStream, st: u16| (send(w, page(st, pass_error_page(st, &to)), head), 0);
+        let fail = |w: &mut C, st: u16| (send(w, page(st, pass_error_page(st, &to)), head), 0);
         // CONNECT would make this a tunnel to anywhere; TRACE echoes cookies back
         if req.method == "CONNECT" || req.method == "TRACE" {
             return (send(w, page(405, error_page(405)), head), 0);
@@ -514,7 +656,7 @@ mod linux {
         let Ok(body) = phai_http::request_framing(req) else { return (send(w, page(400, error_page(400)), head), 0) };
         let upgrade = upgrade_of(&req.headers);
         let target = pass_target(site, &req.path, &req.query, rest);
-        let text = match pass_head(&req.method, &target, &req.headers, &peer_ip(peer), host, site, &k.server, body) {
+        let text = match pass_head(&req.method, &target, &req.headers, &peer_ip(peer), host, site, &k.server, body, https) {
             Ok(t) => t,
             Err(st) => return fail(w, st),
         };
@@ -626,42 +768,205 @@ mod linux {
     /// ends, both connections close; when the asker stops sending, the program is told (its
     /// writing half closed) and may still answer. Either side quiet for [`TUNNEL_IDLE`]: closed.
     /// The bytes the program sent.
-    fn tunnel(r: &mut BufReader<Deadline>, w: &mut TcpStream, mut ur: BufReader<TcpStream>, up: TcpStream) -> u64 {
+    fn tunnel<C: Conn>(r: &mut BufReader<Deadline<C>>, w: &mut C, mut ur: BufReader<TcpStream>, up: TcpStream) -> u64 {
         let idle = Some(Duration::from_secs(TUNNEL_IDLE));
         let early_c = r.buffer().to_vec();
         let early_u = ur.buffer().to_vec();
-        let (Ok(mut from_c), Ok(mut to_u)) = (w.try_clone(), up.try_clone()) else { return 0 };
-        let _ = from_c.set_read_timeout(idle);
+        let (Ok(mut from_c), Ok(mut to_u)) = (w.dup(), up.try_clone()) else { return 0 };
+        let _ = from_c.read_timeout(idle);
         let _ = ur.get_mut().set_read_timeout(idle);
         if to_u.write_all(&early_c).is_err() || w.write_all(&early_u).is_err() {
             return 0;
         }
         let ahead = std::thread::Builder::new().stack_size(64 << 10).spawn(move || {
             copy(&mut from_c, &mut to_u);
-            let _ = to_u.shutdown(std::net::Shutdown::Write);
+            let _ = to_u.shutdown(Shutdown::Write);
         });
         let (n, _) = copy(ur.get_mut(), w);
-        let _ = w.shutdown(std::net::Shutdown::Both);
-        let _ = up.shutdown(std::net::Shutdown::Both);
+        let _ = w.close(Shutdown::Both);
+        let _ = up.shutdown(Shutdown::Both);
         if let Ok(t) = ahead {
             let _ = t.join();
         }
         n + early_u.len() as u64
     }
 
+    #[repr(C)]
+    struct PollFd {
+        fd: i32,
+        events: i16,
+        revents: i16,
+    }
+    const POLLIN: i16 = 0x1;
+    const POLLOUT: i16 = 0x4;
+    const POLLERR: i16 = 0x8;
+    const POLLHUP: i16 = 0x10;
+    /// The most of the client's bytes held for the answering side before its records wait.
+    const RELAY_HELD: usize = 1 << 20;
+
+    /// The TCP stream under TLS. During the handshake each read waits only for what is left of
+    /// [`REQUEST_SECONDS`] in all (a client sending a byte now and then is cut, as over HTTP);
+    /// after it, the socket's own timeout ([`WRITE_SECONDS`]) is for a record begun to come whole.
+    struct Wire {
+        s: TcpStream,
+        until: std::rc::Rc<std::cell::Cell<Option<Instant>>>,
+    }
+
+    impl Read for Wire {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            if let Some(u) = self.until.get() {
+                let left = u.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    return Err(io::Error::new(io::ErrorKind::TimedOut, "the handshake took too long"));
+                }
+                self.s.set_read_timeout(Some(left))?;
+            }
+            self.s.read(buf)
+        }
+    }
+
+    impl Write for Wire {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.s.write(buf)
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            self.s.flush()
+        }
+    }
+
+    /// An HTTPS connection: the TLS handshake, then a relay between the TLS records and a plain
+    /// socket pair, whose other end is answered by [`answer`] in a thread of its own exactly as
+    /// HTTP is. No certificate yet: the connection is closed.
+    fn secure(s: TcpStream, peer: SocketAddr, shared: &Arc<Shared>) {
+        use std::os::fd::AsRawFd;
+        let cfg = shared.tls.read().unwrap_or_else(|e| e.into_inner()).clone();
+        let Some(cfg) = cfg else {
+            let _ = s.shutdown(Shutdown::Both);
+            return;
+        };
+        let _ = s.set_write_timeout(Some(Duration::from_secs(WRITE_SECONDS)));
+        let Ok(raw) = s.try_clone() else { return };
+        let until = std::rc::Rc::new(std::cell::Cell::new(Some(Instant::now() + Duration::from_secs(REQUEST_SECONDS))));
+        let mut tls = match phai_tls::Tls::accept(Wire { s, until: until.clone() }, &cfg) {
+            Ok(t) => t,
+            Err(_) => {
+                let _ = raw.shutdown(Shutdown::Both);
+                return;
+            }
+        };
+        until.set(None);
+        let _ = raw.set_read_timeout(Some(Duration::from_secs(WRITE_SECONDS)));
+        let Ok((mine, theirs)) = UnixStream::pair() else { return };
+        let sh = shared.clone();
+        let Ok(inner) = std::thread::Builder::new().stack_size(256 << 10).spawn(move || answer(theirs, peer, &sh, true)) else { return };
+        relay(&mut tls, raw.as_raw_fd(), &mine);
+        drop(mine);
+        let _ = tls.close();
+        let _ = raw.shutdown(Shutdown::Both);
+        let _ = inner.join();
+    }
+
+    /// Bytes both ways between the client's TLS records and `mine`, the plain end that is
+    /// answered, in one thread: poll says which side has something, one record is read at a
+    /// time (never waiting for a second one while the answer has bytes to send). The client's
+    /// bytes are held at most [`RELAY_HELD`] before its records wait (an upload faster than the
+    /// answer reads). It ends when the answering side closes, or nothing passes for
+    /// [`TUNNEL_IDLE`]; the client's close_notify closes the answering side's reading half.
+    fn relay(tls: &mut phai_tls::Tls<Wire>, raw_fd: i32, mine: &UnixStream) {
+        use std::os::fd::AsRawFd;
+        if mine.set_nonblocking(true).is_err() {
+            return;
+        }
+        let mut held: Vec<u8> = Vec::new();
+        let mut buf = vec![0u8; 16 << 10];
+        let mut client_open = true;
+        let mut told_end = false;
+        let mut quiet = Instant::now();
+        loop {
+            let want_client = client_open && held.len() < RELAY_HELD;
+            // a side not waited on is left out (-1): its hang-up would wake poll again and again
+            let mut fds = [
+                PollFd { fd: if want_client { raw_fd } else { -1 }, events: POLLIN, revents: 0 },
+                PollFd { fd: mine.as_raw_fd(), events: POLLIN | if held.is_empty() { 0 } else { POLLOUT }, revents: 0 },
+            ];
+            // SAFETY: two pollfd records that live through the call.
+            let n = unsafe { poll(fds.as_mut_ptr(), 2, 1000) };
+            if n < 0 {
+                if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
+                    continue;
+                }
+                return;
+            }
+            if n == 0 {
+                if quiet.elapsed() >= Duration::from_secs(TUNNEL_IDLE) {
+                    return;
+                }
+                continue;
+            }
+            quiet = Instant::now();
+            // the answer first: it may have finished and closed, with its last bytes still to read
+            if fds[1].revents & (POLLIN | POLLHUP | POLLERR) != 0 {
+                loop {
+                    match (&*mine).read(&mut buf) {
+                        Ok(0) => return,
+                        Ok(k) => {
+                            if tls.write_all(&buf[..k]).is_err() {
+                                return;
+                            }
+                        }
+                        Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                        Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                        Err(_) => return,
+                    }
+                }
+            }
+            if want_client && fds[0].revents & (POLLIN | POLLHUP | POLLERR) != 0 {
+                match tls.read_one() {
+                    Ok(open) => {
+                        while tls.buffered() > 0 {
+                            match tls.read(&mut buf) {
+                                Ok(k) if k > 0 => held.extend_from_slice(&buf[..k]),
+                                _ => break,
+                            }
+                        }
+                        client_open = open;
+                    }
+                    Err(_) => return,
+                }
+            }
+            if !held.is_empty() {
+                match (&*mine).write(&held) {
+                    Ok(k) => {
+                        held.drain(..k);
+                    }
+                    Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted) => {}
+                    // the answering side reads no more: what the client still sends goes nowhere
+                    Err(_) => held.clear(),
+                }
+            }
+            if !client_open && held.is_empty() && !told_end {
+                let _ = mine.shutdown(Shutdown::Write);
+                told_end = true;
+            }
+        }
+    }
+
     /// `/phai/`: the request as it came, to phaid's pages on the loopback (its Host kept: the
     /// pages check a form's Origin against it), and phaid's answer back.
-    fn to_phaid(req: &Request, peer: &SocketAddr) -> io::Result<Response> {
+    fn to_phaid(req: &Request, peer: &SocketAddr, https: bool) -> io::Result<Response> {
         let mut s = TcpStream::connect_timeout(&PHAID.parse().map_err(|_| io::Error::other("PHAID"))?, Duration::from_secs(5))?;
         s.set_read_timeout(Some(Duration::from_secs(60)))?;
         s.set_write_timeout(Some(Duration::from_secs(REQUEST_SECONDS)))?;
         let mut out = format!("{} {} HTTP/1.1\r\n", req.method, req.target);
         for (n, v) in &req.headers {
-            if !["connection", "content-length", "transfer-encoding", "keep-alive", "x-forwarded-for"].contains(&n.as_str()) {
+            if !["connection", "content-length", "transfer-encoding", "keep-alive", "x-forwarded-for", "x-forwarded-proto"].contains(&n.as_str()) {
                 out += &format!("{n}: {v}\r\n");
             }
         }
-        out += &format!("X-Forwarded-For: {}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n", peer_ip(peer), req.body.len());
+        // phaid believes these from this machine only: who asked, and over what (its pages send
+        // HTTP to HTTPS and mark their cookie Secure by it)
+        let proto = if https { "https" } else { "http" };
+        out += &format!("X-Forwarded-For: {}\r\nX-Forwarded-Proto: {proto}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n", peer_ip(peer), req.body.len());
         s.write_all(out.as_bytes())?;
         s.write_all(&req.body)?;
         let mut r = BufReader::new(s);

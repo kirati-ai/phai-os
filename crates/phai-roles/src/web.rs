@@ -117,11 +117,13 @@ pub fn parsed(text: &str) -> Result<Settings, String> {
 /// Where a site is opened.
 pub fn url(site: &Site, server: &str, domain: &str) -> String {
     let me = if server.is_empty() { "เครื่องนี้".to_string() } else { format!("{server}.{domain}") };
+    // a site that is HTTPS only (ว4) is given by its HTTPS address
+    let s = if site.https_only { "https" } else { "http" };
     match &site.kind {
-        Kind::Names(n) if n[0].contains('.') => format!("http://{}/", n[0]),
-        Kind::Names(n) => format!("http://{}.{domain}/", n[0]),
-        Kind::Path(p) => format!("http://{me}{p}/"),
-        Kind::Home => format!("http://{me}/"),
+        Kind::Names(n) if n[0].contains('.') => format!("{s}://{}/", n[0]),
+        Kind::Names(n) => format!("{s}://{}.{domain}/", n[0]),
+        Kind::Path(p) => format!("{s}://{me}{p}/"),
+        Kind::Home => format!("{s}://{me}/"),
     }
 }
 
@@ -278,7 +280,7 @@ pub fn typed_with(s: &Settings, kind: usize, serve: usize, name: &str, folder: &
     if !folder_ok(&folder) {
         return Err(format!("โฟลเดอร์ {folder} เป็นเว็บไม่ได้: ต้องขึ้นต้นด้วย / และไม่ใช่โฟลเดอร์ของระบบ เช่น /srv/web/{id}"));
     }
-    Ok(Site { id, kind, folder, pass: None, on })
+    Ok(Site { id, kind, folder, pass: None, on, https_only: false })
 }
 
 /// The settings with `site` in them, checked by the role's own parser (a name or path another
@@ -428,6 +430,11 @@ impl Web {
             self.live.choose("serve", Some(serve));
             self.live.edits.insert("name".into(), phai_surface::edit::Edit::new(name));
             self.live.edits.insert("folder".into(), phai_surface::edit::Edit::new(folder));
+            if site.as_ref().is_some_and(|s| s.https_only) {
+                self.live.checked.insert("https_only".into());
+            } else {
+                self.live.checked.remove("https_only");
+            }
         }
         self.kind_shown();
         self.buttons();
@@ -595,10 +602,11 @@ impl WebEvents for Web {
         let editing = self.live.chosen("sites").map(|r| r.id.clone());
         let kind = self.live.chosen_index("kind").unwrap_or(0);
         let serve = self.live.chosen_index("serve").unwrap_or(0);
-        let site = match typed_with(&s, kind, serve, &self.text("name"), &self.text("folder"), editing.as_deref()) {
+        let mut site = match typed_with(&s, kind, serve, &self.text("name"), &self.text("folder"), editing.as_deref()) {
             Ok(site) => site,
             Err(why) => return self.say(why),
         };
+        site.https_only = self.live.checked.contains("https_only");
         let text = match with_site(&self.seen.settings, &site) {
             Ok(t) => t,
             Err(why) => return self.say(why),
@@ -823,6 +831,32 @@ pass = 127.0.0.1:9000
         assert!(w.live.text["said"].contains("ซ้ำ"), "{}", w.live.text["said"]);
     }
 
+    /// ว4: HTTPS only, ticked for a site, is written as `https = only`, shown ticked when the site
+    /// is chosen again and not for another; unticked, the line goes.
+    #[test]
+    fn https_only_ticked() {
+        let mut w = example();
+        let pick = |w: &mut Web, id: &str| {
+            let i = w.live.lists["sites"].rows.iter().position(|r| r.id == id).unwrap();
+            w.live.lists.get_mut("sites").unwrap().chosen = Some(i);
+            w.chose("sites", i);
+        };
+        pick(&mut w, "intranet");
+        assert!(!w.live.checked.contains("https_only"));
+        w.live.checked.insert("https_only".into());
+        WebEvents::save(&mut w, FORM.get("save").unwrap());
+        assert!(w.seen.settings.contains("[site intranet]\nname = intranet\nfolder = /srv/web/intranet\nhttps = only\n"), "{}", w.seen.settings);
+        assert!(w.live.lists["sites"].rows.iter().any(|r| r.id == "intranet" && r.more.contains("https://intranet.home.arpa/")), "the row gives its HTTPS address");
+        assert_eq!(w.seen.settings.matches("[site ").count(), 4, "changed, not added: {}", w.seen.settings);
+        pick(&mut w, "wiki");
+        assert!(!w.live.checked.contains("https_only"));
+        pick(&mut w, "intranet");
+        assert!(w.live.checked.contains("https_only"));
+        w.live.checked.remove("https_only");
+        WebEvents::save(&mut w, FORM.get("save").unwrap());
+        assert!(!w.seen.settings.contains("https"), "{}", w.seen.settings);
+    }
+
     #[test]
     fn a_site_is_changed_stopped_and_removed() {
         let mut w = example();
@@ -858,7 +892,7 @@ pass = 127.0.0.1:9000
         assert!(typed(&s, 1, "a/b", "", None).is_err());
         assert!(typed(&s, 0, "x", "/etc/www", None).unwrap_err().contains("ไม่ใช่โฟลเดอร์ของระบบ"));
         // the first page: an id of its own; a taken id gets a number
-        assert_eq!(typed(&s, 2, "ignored", "", None).unwrap(), Site { id: "home".into(), kind: Kind::Home, folder: "/srv/web/home".into(), pass: None, on: true });
+        assert_eq!(typed(&s, 2, "ignored", "", None).unwrap(), Site { id: "home".into(), kind: Kind::Home, folder: "/srv/web/home".into(), pass: None, on: true, https_only: false });
         assert_eq!(typed(&s, 0, "intranet.example.com", "", None).unwrap().id, "intranet-2");
         // a site changed keeps its id and whether it is on
         let photos = typed(&s, 0, "pics", "", Some("photos")).unwrap();

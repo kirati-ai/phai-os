@@ -32,6 +32,7 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Combo, id: "serve", text: "", bounds: [140, 500, 260, 38], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "l_folder", text: "โฟลเดอร์", bounds: [24, 552, 110, 26], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Edit, id: "folder", text: "ว่างไว้: /srv/web/ชื่อของเว็บ", bounds: [140, 546, 556, 38], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Check, id: "https_only", text: "HTTPS เท่านั้น: เปิดด้วย http ก็พาไป https", bounds: [140, 594, 556, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "said", text: "", bounds: [24, 640, 350, 26], anchor: 9, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Button, id: "new", text: "เว็บใหม่", bounds: [388, 634, 150, 40], anchor: 9, class: "", image: "add", font_size: 0, bold: false, on_click: "new_site" },
         Control { kind: Kind::Button, id: "save", text: "บันทึก", bounds: [546, 634, 150, 40], anchor: 9, class: "primary", image: "ok", font_size: 0, bold: false, on_click: "save" },
@@ -46,6 +47,7 @@ pub const LANGUAGES: &[&str] = &["en"];
 pub static WORDS_EN: phai_surface::words::Table = &[
     ("folder.Text", "Empty: /srv/web/the site's name"),
     ("form.Title", "Phai Web"),
+    ("https_only.Text", "HTTPS only: one opened over http goes to https"),
     ("l_folder.Text", "Folder"),
     ("l_kind.Text", "Kind"),
     ("l_name.Text", "Name"),

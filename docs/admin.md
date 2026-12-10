@@ -77,8 +77,14 @@ what has no account to sign in with.
   keeps the cookie off requests other sites make; a POST whose `Origin` names another host is
   refused (403) as well.
 - Only the office's addresses are answered (section 1).
-- HTTPS beside HTTP (ร7). Over HTTP the password and the cookie travel in clear on the office LAN;
-  after ว4 (HTTPS for every site) HTTP sends to HTTPS and the cookie gets `Secure`.
+- HTTPS beside HTTP (ร7). Since ว4 (2026-12-10, docs/web.md), on an installed machine a page asked
+  over HTTP is sent to the same page over HTTPS (301; a form 308, which keeps its method), so the
+  password and the cookie no longer travel in clear; the authority's certificate
+  (`/phai/phai-ca.crt`) stays on HTTP, since a browser needs it before it trusts HTTPS. On the CD
+  everything stays on HTTP (a phone installs before anything trusts the machine), and so does a
+  machine with `/etc/phai/no-https`. Over HTTPS the session cookie is `Secure`. Through the web
+  role, phai-web says how a request came in its own `X-Forwarded-Proto` (the asker's is dropped),
+  believed from this machine only (`phai_admin::Over`).
 - `phai-http`'s limits: request line 8 KiB, header 16 KiB in 64 lines, body 1 MiB; 10 s to send a
   request; at most 32 connections at once (more wait their turn in the kernel's queue).
 - Everything shown is escaped HTML (`&<>"'`).

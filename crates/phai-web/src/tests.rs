@@ -10,7 +10,7 @@ fn settings() -> Settings {
 fn the_settings_are_read() {
     let s = settings();
     assert_eq!(s.sites.len(), 3);
-    assert_eq!(s.sites[0], Site { id: "intranet".into(), kind: Kind::Names(vec!["intranet".into(), "intranet.example.com".into()]), folder: "/srv/web/intranet".into(), pass: None, on: true });
+    assert_eq!(s.sites[0], Site { id: "intranet".into(), kind: Kind::Names(vec!["intranet".into(), "intranet.example.com".into()]), folder: "/srv/web/intranet".into(), pass: None, on: true, https_only: false });
     assert_eq!(s.sites[1].kind, Kind::Path("/wiki".into()));
     assert!(!s.sites[1].on);
     assert_eq!(s.sites[2].kind, Kind::Home);
@@ -252,7 +252,7 @@ fn the_servers_own_pages() {
 fn phai_web_changes_one_site_and_keeps_the_rest() {
     let s = settings();
     // a new site at the end, under the others
-    let mut more = Site { id: "erp".into(), kind: Kind::Names(vec!["erp".into()]), folder: "/srv/web/erp".into(), pass: None, on: true };
+    let mut more = Site { id: "erp".into(), kind: Kind::Names(vec!["erp".into()]), folder: "/srv/web/erp".into(), pass: None, on: true, https_only: false };
     let t = set_site(CONF, &more);
     assert!(t.starts_with("# the office's sites\n[site intranet]\n"));
     assert!(t.ends_with("folder = /srv/web/home\n\n[site erp]\nname = erp\nfolder = /srv/web/erp\n"), "{t}");
@@ -336,7 +336,7 @@ fn head_of(t: &str) -> (String, Vec<(String, String)>) {
 fn the_head_passed_on() {
     let s = Settings::parse("[site api]\npath = /api\npass = 127.0.0.1:9000\n").unwrap();
     let (_, h) = head_of("POST /api/x HTTP/1.1\r\nHost: office-srv\r\nConnection: keep-alive, X-Secret\r\nX-Secret: 1\r\nKeep-Alive: 5\r\nX-Forwarded-For: 6.6.6.6\r\nCookie: a=b\r\nExpect: 100-continue\r\nContent-Length: 3\r\nUser-Agent: t\r\n\r\n");
-    let out = pass_head("POST", "/x", &h, "192.168.50.100", Some("office-srv"), &s.sites[0], "office-srv", phai_http::Framing::Length(3)).unwrap();
+    let out = pass_head("POST", "/x", &h, "192.168.50.100", Some("office-srv"), &s.sites[0], "office-srv", phai_http::Framing::Length(3), false).unwrap();
     let mut r = out.as_bytes();
     let req = phai_http::read_request_head(&mut r, &phai_http::Limits::default()).unwrap().unwrap();
     assert_eq!((req.method.as_str(), req.target.as_str()), ("POST", "/x"));
@@ -355,7 +355,7 @@ fn the_head_passed_on() {
     assert_eq!(req.header("user-agent"), Some("t"));
     // WebSocket: the Upgrade asked for is passed on with it
     let (_, h) = head_of("GET /api/ws HTTP/1.1\r\nHost: office-srv\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: abc\r\nSec-WebSocket-Version: 13\r\n\r\n");
-    let out = pass_head("GET", "/ws", &h, "::1", None, &s.sites[0], "office-srv", phai_http::Framing::None).unwrap();
+    let out = pass_head("GET", "/ws", &h, "::1", None, &s.sites[0], "office-srv", phai_http::Framing::None, false).unwrap();
     assert!(out.contains("\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n"), "{out}");
     assert!(out.to_ascii_lowercase().contains("\r\nsec-websocket-key: abc\r\n") && out.contains("for=\"[::1]\""), "{out}");
     assert_eq!(upgrade_of(&h).as_deref(), Some("websocket"));
@@ -364,11 +364,11 @@ fn the_head_passed_on() {
     assert_eq!(upgrade_of(&h), None);
     // round and round: 508
     let (_, h) = head_of("GET / HTTP/1.1\r\nHost: x\r\nVia: 1.1 other, 1.1 office-srv (Phai Web)\r\n\r\n");
-    assert_eq!(pass_head("GET", "/", &h, "1.2.3.4", None, &s.sites[0], "office-srv", phai_http::Framing::None), Err(508));
+    assert_eq!(pass_head("GET", "/", &h, "1.2.3.4", None, &s.sites[0], "office-srv", phai_http::Framing::None, false), Err(508));
     let (_, h) = head_of(&format!("GET / HTTP/1.1\r\nHost: x\r\nVia: {}\r\n\r\n", (0..8).map(|i| format!("1.1 p{i}")).collect::<Vec<_>>().join(", ")));
-    assert_eq!(pass_head("GET", "/", &h, "1.2.3.4", None, &s.sites[0], "office-srv", phai_http::Framing::None), Err(508));
+    assert_eq!(pass_head("GET", "/", &h, "1.2.3.4", None, &s.sites[0], "office-srv", phai_http::Framing::None, false), Err(508));
     let (_, h) = head_of("GET / HTTP/1.1\r\nHost: x\r\nVia: 1.1 other\r\n\r\n");
-    assert!(pass_head("GET", "/", &h, "1.2.3.4", None, &s.sites[0], "office-srv", phai_http::Framing::None).unwrap().contains("Via: 1.1 other, 1.1 office-srv (Phai Web)\r\n"));
+    assert!(pass_head("GET", "/", &h, "1.2.3.4", None, &s.sites[0], "office-srv", phai_http::Framing::None, false).unwrap().contains("Via: 1.1 other, 1.1 office-srv (Phai Web)\r\n"));
 }
 
 /// The program's answer's fields going back: its connection's and its framing's gone.
@@ -388,4 +388,31 @@ fn a_folder_redirect_stays_on_this_host() {
     assert_eq!(folder_location("///evil.example"), "/evil.example/");
     assert_eq!(folder_location("/%E0%B9%84%E0%B8%9C%E0%B9%88"), "/%E0%B9%84%E0%B8%9C%E0%B9%88/");
     assert!(!folder_location("//x").starts_with("//"));
+}
+
+/// Stage ว4: `https = only` read and written back; a wrong value said; over HTTPS the program is
+/// told so; where HTTP is sent (the port dropped, a Host that is no name never repeated).
+#[test]
+fn https_only_and_where_http_goes() {
+    let s = Settings::parse("[site erp]\nname = erp\nfolder = /srv/web/erp\nhttps = only\n\n[site wiki]\npath = /wiki\nfolder = /srv/web/wiki\nhttps = yes\n").unwrap();
+    assert!(s.sites[0].https_only && !s.sites[1].https_only);
+    assert_eq!(Settings::parse("[site a]\nname = a\nfolder = /srv/a\nhttps = always\n").unwrap_err()[0].line, 4);
+    let written = set_site("", &s.sites[0]);
+    assert!(written.contains("[site erp]\nname = erp\nfolder = /srv/web/erp\nhttps = only\n"), "{written}");
+    assert_eq!(Settings::parse(&written).unwrap().sites[0], s.sites[0]);
+    assert!(!set_site("", &s.sites[1]).contains("https"));
+    // the route knows its site; the server's own pages have none
+    assert_eq!(route(&s, "home.arpa", Some("erp.home.arpa"), "/a").site().map(|x| x.id.as_str()), Some("erp"));
+    assert!(route(&s, "home.arpa", Some("x"), "/").site().is_none());
+    // where HTTP goes
+    assert_eq!(https_location(Some("erp"), "office-srv", "/a?b=1"), "https://erp/a?b=1");
+    assert_eq!(https_location(host_of(Some("erp.home.arpa:8080")).as_deref(), "office-srv", "/"), "https://erp.home.arpa/");
+    assert_eq!(https_location(host_of(Some("[fd00::1]:80")).as_deref(), "office-srv", "/x"), "https://[fd00::1]/x");
+    assert_eq!(https_location(Some("192.168.50.1"), "office-srv", "/"), "https://192.168.50.1/");
+    assert_eq!(https_location(Some("evil.com/@x"), "office-srv", "/"), "https://office-srv/");
+    assert_eq!(https_location(None, "office-srv", "*"), "https://office-srv/");
+    // the program is told the request came over HTTPS
+    let (_, h) = head_of("GET / HTTP/1.1\r\nHost: erp\r\n\r\n");
+    let out = pass_head("GET", "/", &h, "192.168.50.100", Some("erp"), &s.sites[0], "office-srv", phai_http::Framing::None, true).unwrap();
+    assert!(out.contains("X-Forwarded-Proto: https\r\n") && out.contains(";proto=https\r\n"), "{out}");
 }

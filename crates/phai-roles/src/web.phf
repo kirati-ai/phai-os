@@ -148,6 +148,13 @@ id = "folder"
 text = "ว่างไว้: /srv/web/ชื่อของเว็บ"
 bounds = [140, 546, 556, 38]
 
+# ว4: every site answers over HTTPS; this sends one opened over HTTP to HTTPS too
+[[control]]
+kind = "checkbox"
+id = "https_only"
+text = "HTTPS เท่านั้น: เปิดด้วย http ก็พาไป https"
+bounds = [140, 594, 556, 28]
+
 [[control]]
 kind = "label"
 id = "said"

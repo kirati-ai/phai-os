@@ -665,3 +665,41 @@ fn sessions_are_kept_to_a_number() {
     // the Fake's random bytes are all the same, so each token is the same; what matters is the count
     let _ = first;
 }
+
+/// After ว4 (decision 52): on an installed machine HTTP is sent to HTTPS, a page with 301 and a
+/// form with 308, the port dropped and a Host that is no name not repeated; the authority's
+/// certificate stays on HTTP; the CD and a machine without HTTPS stay on HTTP; over HTTPS the
+/// session cookie is Secure.
+#[test]
+fn http_goes_to_https_once_installed() {
+    let a = admin(true);
+    let mut r = request("GET", "/phai/backup?x=1", None, "");
+    r.target = "/phai/backup?x=1".into();
+    r.headers[0].1 = "office-srv:8080".into();
+    let res = a.handle_over(&r, NOW, IpAddr::V4(Ipv4Addr::LOCALHOST), Over::Http);
+    assert_eq!((res.status, res.header("location")), (301, Some("https://office-srv/phai/backup?x=1")));
+    let post = request("POST", "/phai/login", None, "login=rung&password=x");
+    let res = a.handle_over(&post, NOW, IpAddr::V4(Ipv4Addr::LOCALHOST), Over::Http);
+    assert_eq!((res.status, res.header("location")), (308, Some("https://phai.local/phai/login")));
+    let mut odd = request("GET", "/phai/", None, "");
+    odd.headers[0].1 = "evil.example/x@y".into();
+    assert!(a.handle_over(&odd, NOW, IpAddr::V4(Ipv4Addr::LOCALHOST), Over::Http).header("location").unwrap().starts_with("https://phai/"), "the machine's own name");
+    let ca = request("GET", "/phai/phai-ca.crt", None, "");
+    assert_ne!(a.handle_over(&ca, NOW, IpAddr::V4(Ipv4Addr::LOCALHOST), Over::Http).status, 301);
+    // no HTTPS on this machine, or the CD: answered over HTTP as before
+    assert_eq!(a.handle_over(&request("GET", "/phai/login", None, ""), NOW, IpAddr::V4(Ipv4Addr::LOCALHOST), Over::HttpOnly).status, 200);
+    let cd = admin(false);
+    assert_eq!(cd.handle_over(&request("GET", "/phai/login", None, ""), NOW, IpAddr::V4(Ipv4Addr::LOCALHOST), Over::Http).status, 200);
+    // over HTTPS: the cookie is Secure, signing out too
+    let login = request("POST", "/phai/login", None, &format!("login=rung&password={OWNER_PASSWORD}"));
+    let res = a.handle_over(&login, NOW, IpAddr::V4(Ipv4Addr::LOCALHOST), Over::Https);
+    let c = res.header("set-cookie").unwrap();
+    assert!(c.ends_with("; Secure") && c.contains("HttpOnly"), "{c}");
+    let token = session_of(&res);
+    let out = a.handle_over(&request("POST", "/phai/logout", Some(&token), ""), NOW, IpAddr::V4(Ipv4Addr::LOCALHOST), Over::Https);
+    assert!(out.header("set-cookie").unwrap().ends_with("; Secure"));
+    // where HTTP goes, for IPv6 and an address
+    assert_eq!(https_location(Some("[fd00::1]:80"), "s", "/phai/"), "https://[fd00::1]/phai/");
+    assert_eq!(https_location(Some("192.168.50.1"), "s", "/phai/"), "https://192.168.50.1/phai/");
+    assert_eq!(https_location(None, "s", "*"), "https://s/phai/");
+}

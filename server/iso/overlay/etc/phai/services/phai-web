@@ -1,6 +1,6 @@
 # Phai Server's เว็บเซิร์ฟเวอร์ role (phai-web serve, docs/web.md; blueprint decision 50): not in a runlevel
 # until จัดการเซิร์ฟเวอร์ > เพิ่มบริการ > เว็บเซิร์ฟเวอร์ or Phai Web turns it on (phaid's service-on web),
-# which hands it port 80 (phaid's pages stay at /phai/ through it). It starts as root for the port and
-# becomes nobody itself.
+# which hands it ports 80 and 443 (phaid's pages stay at /phai/ through it). It starts as root for the
+# ports and becomes its own user phai-web itself (made by phaid when the role is turned on; ว4).
 run = /usr/local/bin/phai-web serve
 after = phaid

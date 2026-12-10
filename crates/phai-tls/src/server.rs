@@ -127,8 +127,24 @@ pub fn server_hello(random: &[u8; 32], session_id: &[u8], suite: u16, key_share:
 }
 
 /// The suite: the client's order, among ours.
+/// The server's own order (RFC 8446 4.1.1 lets it choose among the client's): ChaCha20-Poly1305
+/// first, since phai-crypto's AES is constant-time software, about ten times slower (measured on
+/// Phai Server, 2026-12-10: 20 MiB over HTTPS in 0.6 s with ChaCha20, 6.9 s with AES-128-GCM);
+/// then the AES suites in the client's order.
 fn pick_suite(ch: &ClientHello) -> Option<u16> {
-    ch.suites.iter().copied().find(|s| [AES_128_GCM_SHA256, AES_256_GCM_SHA384, CHACHA20_POLY1305_SHA256].contains(s))
+    if ch.suites.contains(&CHACHA20_POLY1305_SHA256) {
+        return Some(CHACHA20_POLY1305_SHA256);
+    }
+    ch.suites.iter().copied().find(|s| [AES_128_GCM_SHA256, AES_256_GCM_SHA384].contains(s))
+}
+
+#[cfg(test)]
+#[test]
+fn chacha20_chosen_first() {
+    let ch = |suites: &[u16]| ClientHello { suites: suites.to_vec(), ..ClientHello::default() };
+    assert_eq!(pick_suite(&ch(&[AES_256_GCM_SHA384, AES_128_GCM_SHA256, CHACHA20_POLY1305_SHA256])), Some(CHACHA20_POLY1305_SHA256));
+    assert_eq!(pick_suite(&ch(&[AES_256_GCM_SHA384, AES_128_GCM_SHA256])), Some(AES_256_GCM_SHA384));
+    assert_eq!(pick_suite(&ch(&[0x1305])), None);
 }
 
 fn alert<S: Read + Write>(t: &mut Tls<S>, code: u8) {

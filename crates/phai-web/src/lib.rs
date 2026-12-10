@@ -20,6 +20,14 @@ pub const LOGS: &str = "/var/log/phai-web";
 pub const SITES_HOME: &str = "/srv/web";
 /// phaid's admin pages on the loopback, where `/phai/` is passed while this role has port 80.
 pub const PHAID: &str = "127.0.0.1:8180";
+/// The user phai-web becomes after taking its ports (made by phaid when the role is turned on):
+/// its group alone may read HTTPS's key.
+pub const WEB_USER: &str = "phai-web";
+/// HTTPS's certificate for every site's name and this server's own (stage ว4), its key (0640,
+/// root and the group `phai-web`) and the office's authority that signed it: all made by phaid.
+pub const TLS_CERT: &str = "/etc/phai/tls/web.der";
+pub const TLS_KEY: &str = "/etc/phai/tls/web.key";
+pub const TLS_CA: &str = "/etc/phai/tls/ca.der";
 /// A log is moved to `NAME.log.1` past this.
 pub const LOG_MAX: u64 = 1 << 20;
 /// Paths counted per site per day; a new one past this is not counted on its own.
@@ -47,6 +55,10 @@ pub struct Site {
     /// `192.168.1.20:8080`), in place of a folder.
     pub pass: Option<String>,
     pub on: bool,
+    /// HTTPS only (stage ว4, `https = only`): a request over HTTP is sent to the same address
+    /// over HTTPS. Every site answers over HTTPS either way; the default answers both, since a
+    /// machine that has not been told to trust the office's authority yet still opens HTTP.
+    pub https_only: bool,
 }
 
 /// Where a site may pass requests on to, written as it is kept: `ADDRESS:PORT` (IPv4),
@@ -147,6 +159,7 @@ impl Settings {
             folder: Option<String>,
             pass: Option<String>,
             on: bool,
+            https_only: bool,
         }
         let mut problems = Vec::new();
         let mut bad = |line: usize, en: String, th: String| problems.push(Problem { line, en, th });
@@ -159,7 +172,7 @@ impl Settings {
                 } else if open.iter().any(|o| o.id == id) {
                     bad(n, format!("site {id} twice"), format!("มีเว็บ {id} สองครั้ง"));
                 }
-                open.push(Open { id: id.to_string(), line: n, names: None, path: None, home: false, folder: None, pass: None, on: true });
+                open.push(Open { id: id.to_string(), line: n, names: None, path: None, home: false, folder: None, pass: None, on: true, https_only: false });
                 continue;
             }
             let line = raw.split('#').next().unwrap_or("").trim();
@@ -207,6 +220,11 @@ impl Settings {
                         bad(n, format!("this folder cannot be a site: {v}"), format!("โฟลเดอร์นี้เป็นเว็บไม่ได้: {v} (ต้องเป็นทางเต็ม และไม่ใช่โฟลเดอร์ของระบบ)"));
                     }
                 }
+                "https" => match v.to_ascii_lowercase().as_str() {
+                    "yes" => o.https_only = false,
+                    "only" => o.https_only = true,
+                    _ => bad(n, format!("https is yes (HTTP and HTTPS) or only (HTTP sent to HTTPS): {v}"), format!("https ต้องเป็น yes (ทั้ง http และ https) หรือ only (http พาไป https): {v}")),
+                },
                 "pass" => match pass_ok(v) {
                     Some(a) => o.pass = Some(a),
                     None => bad(n, format!("cannot pass requests on to {v}: an address and a port, as 127.0.0.1:3000"), format!("ส่งต่อให้ {v} ไม่ได้: เขียนเป็นที่อยู่กับพอร์ต เช่น 127.0.0.1:3000 (ไม่ใช่พอร์ต 80 ของเครื่องนี้)")),
@@ -254,7 +272,7 @@ impl Settings {
                     bad(o.line, format!("site {} has {c} as site {} does", o.id, other.id), format!("เว็บ {} ใช้ {c} ซ้ำกับเว็บ {}", o.id, other.id));
                 }
             }
-            s.sites.push(Site { id: o.id, kind, folder, pass, on: o.on });
+            s.sites.push(Site { id: o.id, kind, folder, pass, on: o.on, https_only: o.https_only });
         }
         if problems.is_empty() {
             Ok(s)
@@ -341,6 +359,33 @@ pub fn host_of(field: Option<&str>) -> Option<String> {
     };
     let h = h.trim_end_matches('.').to_ascii_lowercase();
     (!h.is_empty()).then_some(h)
+}
+
+/// Where a request that came over HTTP goes over HTTPS (stage ว4): the name it was sent to
+/// (without the port HTTP had: HTTPS is 443), else this server's name, then the same target.
+/// A Host field that is not a name or an address is not repeated (it could make the answer send
+/// the asker anywhere): this server's name then.
+pub fn https_location(host: Option<&str>, server: &str, target: &str) -> String {
+    let ok = |h: &str| {
+        let bare = h.strip_prefix('[').and_then(|x| x.strip_suffix(']'));
+        match bare {
+            Some(v6) => v6.parse::<std::net::Ipv6Addr>().is_ok(),
+            None => name_ok(h) || h.parse::<std::net::Ipv4Addr>().is_ok(),
+        }
+    };
+    let h = host.filter(|h| ok(h)).unwrap_or(server);
+    let t = if target.starts_with('/') { target } else { "/" };
+    format!("https://{h}{t}")
+}
+
+impl Route<'_> {
+    /// The site a request is for, when it is for one.
+    pub fn site(&self) -> Option<&Site> {
+        match self {
+            Route::Pass(s, _) | Route::File(s, _) | Route::Off(s) => Some(s),
+            _ => None,
+        }
+    }
 }
 
 /// What a request is for.
@@ -471,7 +516,7 @@ pub fn pass_target(site: &Site, path: &str, query: &str, rest: &str) -> String {
 /// this server's mark, and the body's framing. `Err(508)`: the request has passed here before,
 /// or through more than eight such servers (a loop of sites passing to each other).
 #[allow(clippy::too_many_arguments)]
-pub fn pass_head(method: &str, target: &str, headers: &[(String, String)], peer: &str, host: Option<&str>, site: &Site, server: &str, body: phai_http::Framing) -> Result<String, u16> {
+pub fn pass_head(method: &str, target: &str, headers: &[(String, String)], peer: &str, host: Option<&str>, site: &Site, server: &str, body: phai_http::Framing, https: bool) -> Result<String, u16> {
     let vias: Vec<String> = headers.iter().filter(|(n, _)| n.eq_ignore_ascii_case("via")).flat_map(|(_, v)| v.split(',')).map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect();
     let mark = via_mark(server);
     if vias.iter().any(|v| *v == mark) || vias.len() >= 8 {
@@ -491,8 +536,9 @@ pub fn pass_head(method: &str, target: &str, headers: &[(String, String)], peer:
     }
     let host = host.unwrap_or(server);
     let for_ = if peer.contains(':') { format!("\"[{peer}]\"") } else { peer.to_string() };
-    out += &format!("X-Forwarded-For: {peer}\r\nX-Forwarded-Host: {host}\r\nX-Forwarded-Proto: http\r\n");
-    out += &format!("Forwarded: for={for_};host=\"{}\";proto=http\r\n", host.replace(['"', '\\'], ""));
+    let proto = if https { "https" } else { "http" };
+    out += &format!("X-Forwarded-For: {peer}\r\nX-Forwarded-Host: {host}\r\nX-Forwarded-Proto: {proto}\r\n");
+    out += &format!("Forwarded: for={for_};host=\"{}\";proto={proto}\r\n", host.replace(['"', '\\'], ""));
     if let Kind::Path(sp) = &site.kind {
         out += &format!("X-Forwarded-Prefix: {sp}\r\n");
     }
@@ -929,6 +975,9 @@ pub fn set_site(text: &str, site: &Site) -> String {
     }
     if !site.on {
         body.push("on = no".into());
+    }
+    if site.https_only {
+        body.push("https = only".into());
     }
     let mut out: Vec<String> = Vec::new();
     match span(&lines, &site.id) {

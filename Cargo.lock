@@ -1665,12 +1665,14 @@ dependencies = [
 name = "phai-web"
 version = "0.1.0"
 dependencies = [
+ "phai-crypto",
  "phai-dhcp",
  "phai-discover",
  "phai-dns",
  "phai-http",
  "phai-json",
  "phai-sys",
+ "phai-tls",
 ]
 
 [[package]]

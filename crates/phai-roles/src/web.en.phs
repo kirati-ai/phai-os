@@ -29,6 +29,8 @@ name.Text = e.g. intranet
 l_folder.Text = Folder
 # ว่างไว้: /srv/web/ชื่อของเว็บ
 folder.Text = Empty: /srv/web/the site's name
+# HTTPS เท่านั้น: เปิดด้วย http ก็พาไป https
+https_only.Text = HTTPS only: one opened over http goes to https
 # เว็บใหม่
 new.Text = New site
 # บันทึก

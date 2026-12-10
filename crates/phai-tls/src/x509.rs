@@ -463,4 +463,53 @@ mod handshake_tests {
         assert_eq!(c.alpn.as_deref(), Some("http/1.1"));
         assert_eq!(server.join().unwrap().as_deref(), Some("http/1.1"));
     }
+
+    /// A relay's way of reading (phai-web's HTTPS): `read_one` takes one record and no more, what
+    /// came is `buffered` and read without waiting; `false` once the client said close_notify.
+    /// The certificate names 300 sites' names, each one matched.
+    #[test]
+    fn a_record_at_a_time_and_many_names() {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+        let ca = make_ca("Phai Server CA test", key_from([5; 32]), [1; 16], now).unwrap();
+        let names: Vec<String> = (0..300).map(|i| format!("site{i}.home.arpa")).collect();
+        let srv = make_server("Phai Server CA test", &ca.key, key_from([6; 32]), &names, &["192.168.50.1".parse().unwrap()], [2; 16], now).unwrap();
+        let c = Cert::parse(&srv.der).expect("a certificate of 300 names parses");
+        assert!(names.iter().all(|n| c.names(n)) && !c.names("other.home.arpa"));
+        let cfg = ServerConfig { chain: vec![srv.der.clone(), ca.der.clone()], key: srv.key, alpn: vec!["http/1.1".into()] };
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (s, _) = l.accept().unwrap();
+            let mut t = Tls::accept(s, &cfg).expect("server handshake");
+            let mut got = Vec::new();
+            // two records written by the client: each read_one takes exactly one
+            assert!(t.read_one().unwrap());
+            let first = t.buffered();
+            let mut buf = vec![0u8; first];
+            assert_eq!(t.read(&mut buf).unwrap(), first);
+            got.extend(buf);
+            assert_eq!(t.buffered(), 0);
+            assert!(t.read_one().unwrap());
+            let mut buf = vec![0u8; t.buffered()];
+            t.read_exact(&mut buf).unwrap();
+            got.extend(buf);
+            t.write_all(b"ok").unwrap();
+            // close_notify: false, and false again after
+            assert!(!t.read_one().unwrap());
+            assert!(!t.read_one().unwrap());
+            (first, got)
+        });
+        let s = TcpStream::connect(addr).unwrap();
+        let roots = vec![Cert::parse(&ca.der).unwrap()];
+        let mut c = Tls::connect(s, "site299.home.arpa", Verify::Roots(roots)).expect("client handshake");
+        c.write_all(b"one").unwrap();
+        c.write_all(b"two!").unwrap();
+        let mut back = [0u8; 2];
+        c.read_exact(&mut back).unwrap();
+        assert_eq!(&back, b"ok");
+        let _ = c.close();
+        let (first, got) = server.join().unwrap();
+        assert_eq!(first, 3);
+        assert_eq!(got, b"onetwo!");
+    }
 }

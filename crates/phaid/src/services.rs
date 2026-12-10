@@ -64,11 +64,22 @@ pub fn command(req: &Request) -> Result<Value, Fault> {
             let _ = office;
         }
     }
+    if *role == "web" && on {
+        // its own user, and HTTPS's certificate readable by that user's group, before it starts
+        // (docs/web.md ว4); a certificate that cannot be made leaves the role HTTP only, said
+        web_user().map_err(|e| Fault::new(Code::Failed, e))?;
+        #[cfg(unix)]
+        if let Some(gid) = web_gid() {
+            if let Err(e) = crate::https::web_cert(gid) {
+                eprintln!("phaid: the web role's certificate: {e}");
+            }
+        }
+    }
     switch(Path::new(SERVICES), Path::new(RUNLEVEL), svc, on).map_err(|e| Fault::new(Code::Failed, e))?;
     if *role == "web" && on {
-        // port 80 free before phai-init starts phai-web (docs/web.md)
+        // ports 80 and 443 free before phai-init starts phai-web (docs/web.md)
         #[cfg(unix)]
-        crate::web::yield_port80(true);
+        crate::web::yield_ports(true);
     }
     if *role == "dns" {
         // the DHCP role gives clients this server as their name server only while DNS is on
@@ -85,7 +96,7 @@ pub fn command(req: &Request) -> Result<Value, Fault> {
     if *role == "web" && !on {
         // phai-web has stopped: the port is phaid's again at once (not at the next look)
         #[cfg(unix)]
-        crate::web::yield_port80(false);
+        crate::web::yield_ports(false);
     }
     Ok(Value::object([("service", Value::from(*role)), ("on", Value::from(on)), ("note", Value::from(note.as_str()))]))
 }
@@ -96,9 +107,31 @@ pub use phai_sys::hup;
 /// The database role's user (`phai-sql`, a system user with no login and no shell, its home the
 /// data folder), made with BusyBox's addgroup/adduser the first time the role is turned on. The
 /// folders themselves are the service's `before` steps (/run is new at every boot).
-#[cfg(unix)]
 fn sql_user() -> Result<(), String> {
-    let has = |file: &str| std::fs::read_to_string(file).unwrap_or_default().lines().any(|l| l.split(':').next() == Some(SQL_USER));
+    system_user(SQL_USER, SQL_DIR)
+}
+
+/// The web role's user (`phai-web`, docs/web.md ว4): what phai-web becomes after taking its ports;
+/// its group alone may read HTTPS's key. No home of its own (/var/empty).
+pub fn web_user() -> Result<(), String> {
+    system_user(WEB_USER, "/var/empty")
+}
+
+/// The web role's user's group id, once it is made.
+#[cfg_attr(not(unix), allow(dead_code))]
+pub fn web_gid() -> Option<u32> {
+    std::fs::read_to_string("/etc/group").ok()?.lines().find_map(|l| {
+        let f: Vec<&str> = l.split(':').collect();
+        (f.len() > 2 && f[0] == WEB_USER).then(|| f[2].parse().ok())?
+    })
+}
+
+pub const WEB_USER: &str = "phai-web";
+
+/// A system user with its own group, no login and no shell (BusyBox's addgroup/adduser -S).
+#[cfg(unix)]
+fn system_user(user: &str, home: &str) -> Result<(), String> {
+    let has = |file: &str| std::fs::read_to_string(file).unwrap_or_default().lines().any(|l| l.split(':').next() == Some(user));
     let run = |args: &[&str]| -> Result<(), String> {
         let o = std::process::Command::new(args[0]).args(&args[1..]).output().map_err(|e| format!("{}: {e}", args[0]))?;
         if o.status.success() {
@@ -108,16 +141,16 @@ fn sql_user() -> Result<(), String> {
         }
     };
     if !has("/etc/group") {
-        run(&["addgroup", "-S", SQL_USER])?;
+        run(&["addgroup", "-S", user])?;
     }
     if !has("/etc/passwd") {
-        run(&["adduser", "-S", "-D", "-H", "-h", SQL_DIR, "-s", "/sbin/nologin", "-G", SQL_USER, SQL_USER])?;
+        run(&["adduser", "-S", "-D", "-H", "-h", home, "-s", "/sbin/nologin", "-G", user, user])?;
     }
     Ok(())
 }
 
 #[cfg(not(unix))]
-fn sql_user() -> Result<(), String> {
+fn system_user(_: &str, _: &str) -> Result<(), String> {
     Ok(())
 }
 

@@ -6,6 +6,7 @@
 //! the machine's addresses, 397 days). The server certificate is made again when it is missing,
 //! has under 30 days left, or no longer names this machine. The authority's certificate is at
 //! /phai/phai-ca.crt (over HTTP too), so a phone or a browser can be told to trust it once.
+//! The web role's certificate (web.der, web.key) is made here too, for every site's name.
 
 use phai_tls::server::ServerConfig;
 use phai_tls::x509;
@@ -94,6 +95,95 @@ pub fn config() -> io::Result<ServerConfig> {
     std::fs::write(&cert, &made.der)?;
     eprintln!("phaid: a new HTTPS certificate for {}", names.join(", "));
     Ok(ServerConfig { chain: vec![made.der, ca_der], key: made.key, alpn: vec!["http/1.1".into()] })
+}
+
+/// The web role's HTTPS (docs/web.md ว4): one certificate for every name of every site and this
+/// machine's own names and addresses, signed by the machine's authority, its key readable by the
+/// group `phai-web` only (phai-web reads it after it is no longer root). Made again when a name
+/// is missing (a site added, the machine renamed), under 30 days are left, or it is gone; the
+/// key is new each time. phai-web reads it again within 2 s.
+pub const WEB_CERT: &str = "/etc/phai/tls/web.der";
+pub const WEB_KEY: &str = "/etc/phai/tls/web.key";
+const WEB_CONF: &str = "/etc/phai/web.conf";
+/// More names than this are not put in one certificate (a browser takes it, but each handshake
+/// would carry them all): the first ones, as web.conf lists them.
+const WEB_NAMES_MAX: usize = 400;
+
+/// Every name a site of web.conf answers to: each `name =` word, and a short one with the
+/// office's domain too (`intranet`, `intranet.home.arpa`). The file is root's (Phai Web writes
+/// it through phaid), never what phai-web says: a certificate from the office's authority for any
+/// name phai-web asked would let it pass for any site. Names checked as phai_web::name_ok does.
+pub fn web_names(conf: &str, domain: &str) -> Vec<String> {
+    let label = |l: &str| !l.is_empty() && l.len() <= 63 && l.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') && !l.starts_with('-') && !l.ends_with('-');
+    let name_ok = |n: &str| !n.is_empty() && n.len() <= 253 && n.split('.').all(label);
+    let mut out: Vec<String> = Vec::new();
+    for line in conf.lines() {
+        let line = line.split('#').next().unwrap_or("");
+        let Some((k, v)) = line.split_once('=') else { continue };
+        if !k.trim().eq_ignore_ascii_case("name") {
+            continue;
+        }
+        for n in v.split_whitespace().map(|n| n.trim_end_matches('.').to_ascii_lowercase()).filter(|n| name_ok(n)) {
+            let long = (!n.contains('.') && name_ok(domain)).then(|| format!("{n}.{domain}"));
+            for x in std::iter::once(n).chain(long) {
+                if !out.contains(&x) {
+                    out.push(x);
+                }
+            }
+        }
+    }
+    out.truncate(WEB_NAMES_MAX);
+    out
+}
+
+/// The office's domain as Phai DNS takes it (phai_web::office_domain): dns.conf's, else
+/// dhcp.conf's, else home.arpa.
+fn office_domain() -> String {
+    let find = |f: &str| {
+        std::fs::read_to_string(f).ok()?.lines().find_map(|l| {
+            let (k, v) = l.split('#').next()?.split_once('=')?;
+            (k.trim() == "domain" && !v.trim().is_empty()).then(|| v.trim().trim_end_matches('.').to_ascii_lowercase())
+        })
+    };
+    find("/etc/phai/dns.conf").or_else(|| find("/etc/phai/dhcp.conf")).unwrap_or_else(|| "home.arpa".into())
+}
+
+/// The web role's certificate made when needed (see [`WEB_CERT`]); `Ok(true)` when it was made
+/// now. `gid`: the group `phai-web`'s, which may read the key.
+#[cfg(unix)]
+pub fn web_cert(gid: u32) -> io::Result<bool> {
+    use std::os::unix::fs::PermissionsExt;
+    static MAKING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = MAKING.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut names, ips) = wanted();
+    for n in web_names(&std::fs::read_to_string(WEB_CONF).unwrap_or_default(), &office_domain()) {
+        if !names.contains(&n) {
+            names.push(n);
+        }
+    }
+    let key_ok = std::fs::metadata(WEB_KEY).is_ok_and(|m| {
+        use std::os::unix::fs::MetadataExt;
+        m.gid() == gid && m.permissions().mode() & 0o777 == 0o640
+    });
+    if let Ok(c) = std::fs::read(WEB_CERT) {
+        let fresh = phai_tls::cert::Cert::parse(&c).is_some_and(|c| c.not_after - now() > 30 * 86400 && names.iter().all(|n| c.names(n)));
+        if fresh && key_ok {
+            return Ok(false);
+        }
+    }
+    let (ca_der, ca_key) = ca()?;
+    let ca_cn = ca_subject_cn(&ca_der).unwrap_or_else(|| format!("Phai Server CA {}", hostname()));
+    let made = x509::make_server(&ca_cn, &ca_key, x509::key_from(random()?), &names, &ips, random()?, now()).ok_or_else(|| io::Error::other("making the web certificate"))?;
+    // the key first, made 0600 and only then given to the group: never readable by others
+    write_secret(WEB_KEY, &made.key)?;
+    std::os::unix::fs::chown(WEB_KEY, Some(0), Some(gid))?;
+    std::fs::set_permissions(WEB_KEY, std::fs::Permissions::from_mode(0o640))?;
+    // the certificate after: phai-web takes the pair once the certificate has changed
+    let tmp = format!("{WEB_CERT}.new");
+    std::fs::write(&tmp, &made.der)?;
+    std::fs::rename(&tmp, WEB_CERT)?;
+    eprintln!("phaid: a new HTTPS certificate for the web role: {} names", names.len());
+    Ok(true)
 }
 
 /// The common name in a certificate's subject (OID 2.5.4.3, a UTF8String or PrintableString).
