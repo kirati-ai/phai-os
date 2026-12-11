@@ -202,6 +202,10 @@ pub struct Decoder {
     prev_mode: Option<Mode>,
     prev_redundancy: bool,
     last_size: usize,
+    /// The range decoder's final state after the last frame (4.1.5's `rng`, xored with the
+    /// redundant frame's): an encoder writes the same value, so it checks a decoder bit for bit
+    /// (0 after a lost or empty frame).
+    pub final_range: u32,
 }
 
 const F20: usize = 960;
@@ -211,7 +215,7 @@ const F2_5: usize = 120;
 impl Decoder {
     pub fn new(channels: usize) -> Decoder {
         let channels = channels.clamp(1, 2);
-        Decoder { channels, silk: Silk::new(channels), celt: Celt::new(channels), prev_mode: None, prev_redundancy: false, last_size: 960 }
+        Decoder { channels, silk: Silk::new(channels), celt: Celt::new(channels), prev_mode: None, prev_redundancy: false, last_size: 960, final_range: 0 }
     }
 
     pub fn reset(&mut self) {
@@ -223,6 +227,7 @@ impl Decoder {
     pub fn decode(&mut self, packet: Option<&[u8]>) -> Result<Vec<f32>, Error> {
         let Some(data) = packet.filter(|d| !d.is_empty()) else {
             let n = self.last_size;
+            self.final_range = 0;
             return Ok(self.conceal(n));
         };
         let p = parse_packet(data, false)?;
@@ -235,6 +240,7 @@ impl Decoder {
         let mut out = Vec::with_capacity(p.frames.len() * p.toc.frame_size * self.channels);
         for f in &p.frames {
             if f.len() <= 1 {
+                self.final_range = 0;
                 out.extend(self.conceal(p.toc.frame_size));
             } else {
                 out.extend(self.decode_frame(f, p.toc, sc));
@@ -356,10 +362,12 @@ impl Decoder {
         };
         let red = &d[len..(len + redundancy_bytes).min(d.len())];
         let mut redundant_audio = vec![0f32; F5 * c];
+        let mut redundant_rng = 0u32;
         if redundancy && celt_to_silk {
             self.celt.start = 0;
             let mut r2 = Range::new(red);
             self.celt.decode(&mut r2, F5, sc, &mut redundant_audio, false);
+            redundant_rng = r2.rng();
         }
         self.celt.start = start_band;
         if mode != Mode::Silk {
@@ -368,9 +376,10 @@ impl Decoder {
                 self.celt.reset();
                 self.celt.start = start_band;
             }
-            if len > 0 {
-                self.celt.decode(&mut rd, celt_frame, sc, &mut pcm[..celt_frame * c], mode != Mode::Celt);
-            }
+            // With no bytes left for it (len 0 after the redundancy check above) CELT conceals
+            // its part, as the reference decoder does: Range's storage is then 0 and
+            // Celt::decode takes its lost path, adding onto SILK's samples in hybrid.
+            self.celt.decode(&mut rd, celt_frame, sc, &mut pcm[..celt_frame * c], mode != Mode::Celt);
         } else if self.prev_mode == Some(Mode::Hybrid) && !(redundancy && celt_to_silk && self.prev_redundancy) {
             // a hybrid frame's CELT part fades out through a silent frame
             self.celt.start = 0;
@@ -383,6 +392,7 @@ impl Decoder {
             self.celt.start = 0;
             let mut r2 = Range::new(red);
             self.celt.decode(&mut r2, F5, sc, &mut redundant_audio, false);
+            redundant_rng = r2.rng();
             let at = c * (frame_size - F2_5);
             let tail: Vec<f32> = pcm[at..].to_vec();
             Self::smooth_fade(&tail, &redundant_audio[c * F2_5..], &mut pcm[at..], F2_5, c);
@@ -404,6 +414,7 @@ impl Decoder {
                 }
             }
         }
+        self.final_range = if len <= 1 { 0 } else { rd.rng() ^ redundant_rng };
         self.prev_mode = Some(mode);
         self.prev_redundancy = redundancy && !celt_to_silk;
         pcm

@@ -52,8 +52,12 @@ fn decode_all(b: &[u8]) -> (usize, Vec<f32>) {
 
 /// Files made by VLC's Opus encoder (libopus) and VLC's own decode of them (PHAI_OPUS_VLC: their
 /// folder, NAME.opus beside NAME.ref.wav); skipped without it. VLC's decode begins at a later
-/// packet than the file's first (its transcoder), so the lag is found and the first half second,
-/// where VLC's decoder is still settling, is left out. Seeking is checked on the same files.
+/// packet than the file's first (its transcoder starts at the fifth of its own files), so the lag
+/// is found and the first second is left out. What VLC missed stays in SILK's state (the pitch
+/// predictor's memory, the gains) for seconds in steady voiced sound, so SILK WB and hybrid files
+/// agree only to 45-60 dB here although the decoders are the same: the RFC's reference decoder
+/// started at that packet agrees with VLC exactly. The close checks are against_rfc_reference and
+/// hybrid_against_libopus. Seeking is checked on the same files.
 #[test]
 fn against_vlc() {
     let Ok(dir) = std::env::var("PHAI_OPUS_VLC") else { return };
@@ -108,6 +112,137 @@ fn against_vlc() {
         }
         let seek_snr = snr_at(&v, &a[at as usize * ch..], ch, 0, 0, 1);
         println!("{name}: {ch} ch, {secs:.2} s in {:.1} ms ({:.0}x real time); lag {lag}; SNR {all:.1} dB [{}]; after a seek to {mid}: {} frames, {seek_snr:.1} dB", dt * 1000.0, secs / dt, per.join(" "), v.len() / ch);
+    }
+}
+
+fn data(name: &str) -> Vec<u8> {
+    std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data").join(name)).unwrap_or_else(|e| panic!("{name}: {e}"))
+}
+
+/// The packets of a file in the RFC reference program's own format (opus_demo -e): each a
+/// 32-bit big-endian length, the encoder's final range (4.1.5) in the same form, then the packet.
+fn rfc_packets(b: &[u8]) -> Vec<(u32, &[u8])> {
+    let mut v = Vec::new();
+    let mut at = 0;
+    while at + 8 <= b.len() {
+        let len = u32::from_be_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]) as usize;
+        let rng = u32::from_be_bytes([b[at + 4], b[at + 5], b[at + 6], b[at + 7]]);
+        let end = (at + 8 + len).min(b.len());
+        v.push((rng, &b[at + 8..end]));
+        at = end;
+    }
+    v
+}
+
+/// Streams written by RFC 6716's own reference encoder (appendix A, built from the RFC's text)
+/// in the modes VLC's encoder cannot be made to use, one after another in one stream, and what
+/// the RFC's reference decoder made of them (tests/data/README.md). Every packet's final range
+/// must be the encoder's, bit for bit (4.1.5: what the RFC's conformance rests on), and the sound
+/// the reference decoder's: SILK's exactly (with the resampler shaped as the reference's), CELT's
+/// to within its 16-bit rounding (an error of 1/sqrt(12) = 0.29 of a step, root mean square).
+/// Left out: the first 5 ms after a change of mode, where the reference decoder blends in its own
+/// concealment (4.5.2; concealment is not normative). Hybrid differs more in some frames: Phai
+/// follows RFC 8251's corrections, as libopus does, and the 2012 reference does not.
+#[test]
+fn against_rfc_reference() {
+    for (name, ch) in [("opus-rfc-mono", 1usize), ("opus-rfc-stereo", 2)] {
+        let bits = data(&format!("{name}.bit"));
+        let r: Vec<f32> = data(&format!("{name}.pcm")).chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32).collect();
+        let mut d = crate::opus::Decoder::new(ch);
+        let mut a = Vec::new();
+        // runs of packets of one kind: (what, first frame, end frame)
+        let mut runs: Vec<(String, crate::opus::Mode, usize, usize)> = Vec::new();
+        for (i, (rng, p)) in rfc_packets(&bits).into_iter().enumerate() {
+            let toc = crate::opus::Toc::read(p[0]);
+            let what = format!("{:?} {:?} {} ms{} (config {}, code {})", toc.mode, toc.bandwidth, toc.frame_size as f32 / 48.0, if toc.stereo { " stereo" } else { "" }, p[0] >> 3, toc.code);
+            let from = a.len() / ch;
+            a.extend(d.decode(Some(p)).unwrap());
+            assert_eq!(d.final_range, rng, "{name}: packet {i} ({what}): final range");
+            match runs.last_mut() {
+                Some(l) if l.0 == what => l.3 = a.len() / ch,
+                _ => runs.push((what, toc.mode, from, a.len() / ch)),
+            }
+        }
+        assert_eq!(a.len(), r.len(), "{name}: length");
+        if let Ok(dir) = std::env::var("PHAI_OPUS_DUMP") {
+            let raw: Vec<u8> = a.iter().flat_map(|v| v.to_le_bytes()).collect();
+            std::fs::write(std::path::Path::new(&dir).join(format!("{name}.f32")), raw).unwrap();
+        }
+        for (what, mode, from, to) in &runs {
+            let (mut e2, mut s2, mut big, mut n) = (0f64, 0f64, 0f32, 0usize);
+            for k in (from + 240) * ch..to * ch {
+                let e = a[k] - r[k];
+                e2 += (e as f64).powi(2);
+                s2 += (r[k] as f64).powi(2);
+                big = big.max(e.abs());
+                n += 1;
+            }
+            let rms = (e2 / n as f64).sqrt();
+            let snr = 10.0 * (s2 / e2.max(1e-20)).log10();
+            println!("{name}: {what}: {} frames, error {rms:.2} of a 16-bit step (rms), {big:.1} at most; SNR {snr:.1} dB", to - from);
+            // SILK is integer arithmetic from end to end: the same samples exactly. CELT is the
+            // reference's float decoder against ours, rounded to 16 bits. Hybrid against the 2012
+            // reference only bounds the frames RFC 8251 changed (hybrid_against_libopus checks
+            // hybrid closely).
+            let (rms_max, big_max) = match mode {
+                crate::opus::Mode::Silk => (0.0, 0.0),
+                crate::opus::Mode::Celt => (0.35, 1.5),
+                crate::opus::Mode::Hybrid => (20.0, 400.0),
+            };
+            assert!(rms <= rms_max && big <= big_max, "{name}: {what}: error {rms:.2} rms, {big:.1} at most");
+        }
+    }
+}
+
+/// Hybrid streams (SILK wideband under CELT from band 17, 20 ms, mono 24 kbit/s and stereo 40
+/// kbit/s) written by the RFC's reference encoder after two packets of CELT silence, and what
+/// libopus 1.3 (VLC 3.0.23's) decoded them to: libopus has RFC 8251's corrections, which the
+/// 2012 reference decoder lacks (they change hybrid's folding in about one frame in ten here).
+/// VLC leaves out the first packet's samples (the silence is there so that it still decodes from
+/// the stream's start). Each 20 ms frame must agree to within the 16-bit rounding of a float
+/// decoder's output, after the first frame of hybrid, where the change from CELT is blended
+/// through each decoder's own concealment.
+#[test]
+fn hybrid_against_libopus() {
+    for (name, ch) in [("opus-hybrid-m", 1usize), ("opus-hybrid-s", 2)] {
+        let bits = data(&format!("{name}.bit"));
+        let (rch, r) = read_wav(&data(&format!("{name}.ref.wav")));
+        assert_eq!(rch, ch, "{name}");
+        let r: Vec<f32> = r.iter().map(|v| v * 32768.0).collect();
+        let mut d = crate::opus::Decoder::new(ch);
+        let mut a = Vec::new();
+        for (i, (rng, p)) in rfc_packets(&bits).into_iter().enumerate() {
+            a.extend(d.decode(Some(p)).unwrap());
+            // the two silent packets were written by hand, with no encoder's range (0)
+            if i >= 2 {
+                assert_eq!(d.final_range, rng, "{name}: packet {i}: final range");
+            }
+        }
+        if let Ok(dir) = std::env::var("PHAI_OPUS_DUMP") {
+            let raw: Vec<u8> = a.iter().flat_map(|v| v.to_le_bytes()).collect();
+            std::fs::write(std::path::Path::new(&dir).join(format!("{name}.f32")), raw).unwrap();
+        }
+        // VLC's first sample is our 961st
+        let a = &a[960 * ch..];
+        let frames = (r.len() / ch).min(a.len() / ch) / 960;
+        assert!(frames >= 48, "{name}: {frames} frames");
+        let (mut e_all, mut s_all, mut worst) = (0f64, 0f64, (0f64, 0usize));
+        for f in 2..frames {
+            let (mut e2, mut s2) = (0f64, 0f64);
+            for k in f * 960 * ch..(f + 1) * 960 * ch {
+                e2 += ((a[k] - r[k]) as f64).powi(2);
+                s2 += (r[k] as f64).powi(2);
+            }
+            e_all += e2;
+            s_all += s2;
+            let rms = (e2 / (960 * ch) as f64).sqrt();
+            if rms > worst.0 {
+                worst = (rms, f);
+            }
+        }
+        let rms = (e_all / ((frames - 2) * 960 * ch) as f64).sqrt();
+        println!("{name}: {} frames; error {rms:.2} of a 16-bit step (rms), worst frame {} at {:.2}; SNR {:.1} dB", frames - 2, worst.1, worst.0, 10.0 * (s_all / e_all.max(1e-20)).log10());
+        assert!(rms <= 0.35 && worst.0 <= 0.5, "{name}: error {rms:.2} rms, frame {} {:.2}", worst.1, worst.0);
     }
 }
 

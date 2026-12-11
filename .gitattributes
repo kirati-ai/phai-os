@@ -5,3 +5,7 @@
 *.tar binary
 *.m4a binary
 *.wav binary
+*.webm binary
+*.ivf binary
+*.bit binary
+*.pcm binary

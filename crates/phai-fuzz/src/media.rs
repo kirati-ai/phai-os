@@ -1,6 +1,6 @@
 //! The sound and video readers written 2026-12-11 (MP3/MP2/MP1, AAC in ADTS and as raw access
 //! units, WAV, AAC in MP4, the stream that plays any of them, VP9), each driven as a player drives it: opened,
-//! read to the end, then sought. Opus is not here yet (its decoder was being written that day).
+//! read to the end, then sought; and Opus (added 2026-12-12), as raw packets and in Ogg.
 //!
 //! The seeds are made here, by the formats' own rules (no file downloaded): frames of silence and
 //! frames of random bits behind right headers, so the mutations start past the headers.
@@ -471,14 +471,164 @@ fn run_wav(b: &[u8]) {
 // ------------------------------------------------------------ the player's stream
 
 fn run_stream(b: &[u8]) {
-    use phai_audio::stream::{kind, Decoder, Kind};
-    // Opus: its decoder was being written when these were made
-    if kind(b) == Some(Kind::Opus) {
-        return;
-    }
+    use phai_audio::stream::Decoder;
     let Ok(d) = Decoder::open(Arc::from(b)) else { return };
     let _ = d.seconds();
     play!(d, b, |d: &mut Decoder, _| d.next(), |d: &mut Decoder, _, to| d.seek(to));
+}
+
+// ------------------------------------------------------------ Opus
+
+/// Packets in the RFC reference program's format (opus_demo: a 32-bit big-endian length, the
+/// encoder's final range, the packet), as the test files keep them.
+fn opus_packets(b: &[u8]) -> Vec<&[u8]> {
+    let mut v = Vec::new();
+    let mut at = 0;
+    while at + 8 <= b.len() {
+        let len = u32::from_be_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]) as usize;
+        let end = at.saturating_add(8).saturating_add(len).min(b.len());
+        v.push(&b[at + 8..end]);
+        at = end;
+    }
+    v
+}
+
+/// The reference encoder's streams of every mode (phai-audio's tests/data), and a few packets
+/// made here: every TOC code with frames of random bits, padding, and the self-delimited form.
+pub fn opus_seeds() -> Vec<Vec<u8>> {
+    let mut v = vec![
+        include_bytes!("../../phai-audio/tests/data/opus-rfc-mono.bit").to_vec(),
+        include_bytes!("../../phai-audio/tests/data/opus-rfc-stereo.bit").to_vec(),
+        include_bytes!("../../phai-audio/tests/data/opus-hybrid-s.bit").to_vec(),
+    ];
+    let r = random(70, 300);
+    let made: Vec<Vec<u8>> = vec![
+        [&[0x08u8][..], &r[..40]].concat(),            // SILK NB 20 ms, code 0
+        [&[0x79u8][..], &r[..60]].concat(),            // hybrid FB 20 ms, code 1
+        [&[0x5Au8, 20][..], &r[..70]].concat(),        // SILK WB 40 ms, code 2
+        [&[0xFBu8, 0xC3, 2][..], &r[..90]].concat(),   // CELT 20 ms, code 3, VBR, padding
+        [&[0xE3u8, 0x04][..], &r[..100]].concat(),     // CELT 2.5 ms, code 3, CBR, four frames
+        [&[0x4Cu8][..], &r[..120]].concat(),           // SILK WB 20 ms stereo
+    ];
+    let mut f = Vec::new();
+    for p in made {
+        f.extend_from_slice(&(p.len() as u32).to_be_bytes());
+        f.extend_from_slice(&[0; 4]);
+        f.extend(p);
+    }
+    v.push(f);
+    v
+}
+
+fn run_opus(b: &[u8]) {
+    use phai_audio::opus::{packet_samples, parse_packet, Decoder, MultiStream};
+    // the first byte chooses the decoders' channels
+    let ch = 1 + (b.first().copied().unwrap_or(0) as usize & 1);
+    let mut d = Decoder::new(ch);
+    let mut ms = MultiStream::new(3, 2, 1, &[0, 2, 1]).ok();
+    let mut samples = 0usize;
+    for (i, p) in opus_packets(b).into_iter().enumerate() {
+        let _ = packet_samples(p);
+        let _ = parse_packet(p, true);
+        if let Ok(x) = d.decode(Some(p)) {
+            samples += x.len();
+        }
+        if i % 7 == 3 {
+            let _ = d.decode(None);
+        }
+        if let Some(m) = ms.as_mut() {
+            // two streams of a self-delimited first and a plain second (RFC 6716 appendix B)
+            let _ = m.decode(&[p, p].concat());
+        }
+        if samples > SAMPLES_MOST {
+            break;
+        }
+    }
+}
+
+/// One Ogg page (RFC 3533): header, lacing values, the CRC over both with the body.
+fn ogg_page(serial: u32, seq: u32, granule: u64, flags: u8, packets: &[&[u8]]) -> Vec<u8> {
+    let mut lacing = Vec::new();
+    for p in packets {
+        lacing.extend(std::iter::repeat_n(255u8, p.len() / 255));
+        lacing.push((p.len() % 255) as u8);
+    }
+    let mut f = b"OggS".to_vec();
+    f.push(0);
+    f.push(flags);
+    f.extend_from_slice(&granule.to_le_bytes());
+    f.extend_from_slice(&serial.to_le_bytes());
+    f.extend_from_slice(&seq.to_le_bytes());
+    f.extend_from_slice(&[0; 4]);
+    f.push(lacing.len() as u8);
+    f.extend(lacing);
+    for p in packets {
+        f.extend_from_slice(p);
+    }
+    let mut crc = 0u32;
+    for &x in &f {
+        crc ^= (x as u32) << 24;
+        for _ in 0..8 {
+            crc = if crc & 0x8000_0000 != 0 { (crc << 1) ^ 0x04C1_1DB7 } else { crc << 1 };
+        }
+    }
+    f[22..26].copy_from_slice(&crc.to_le_bytes());
+    f
+}
+
+/// An Ogg Opus file (RFC 7845) of `packets`, `per_page` to a page, with the given head.
+fn ogg_opus_file(ch: u8, pre_skip: u16, family: u8, mapping: &[u8], packets: &[&[u8]], per_page: usize) -> Vec<u8> {
+    let mut head = b"OpusHead".to_vec();
+    head.extend_from_slice(&[1, ch]);
+    head.extend_from_slice(&pre_skip.to_le_bytes());
+    head.extend_from_slice(&48000u32.to_le_bytes());
+    head.extend_from_slice(&0i16.to_le_bytes());
+    head.push(family);
+    head.extend_from_slice(mapping);
+    let tags = [&b"OpusTags"[..], &4u32.to_le_bytes(), b"Phai", &1u32.to_le_bytes(), &15u32.to_le_bytes(), "TITLE=ไผ่".as_bytes()].concat();
+    let mut f = ogg_page(7, 0, 0, 2, &[&head]);
+    f.extend(ogg_page(7, 1, 0, 0, &[&tags]));
+    let mut granule = 0u64;
+    for (k, chunk) in packets.chunks(per_page.max(1)).enumerate() {
+        for p in chunk {
+            granule += phai_audio::opus::packet_samples(p).unwrap_or(0) as u64;
+        }
+        let last = (k + 1) * per_page.max(1) >= packets.len();
+        f.extend(ogg_page(7, 2 + k as u32, granule, if last { 4 } else { 0 }, chunk));
+    }
+    f
+}
+
+/// A one-frame packet (code 0) in the self-delimited form (RFC 6716 appendix B): its frame's
+/// length written after the TOC, as a multistream packet's streams but the last are.
+fn self_delimited(p: &[u8]) -> Vec<u8> {
+    let n = p.len().saturating_sub(1);
+    let len = if n < 252 { vec![n as u8] } else { vec![(252 + (n - 252) % 4) as u8, ((n - 252) / 4) as u8] };
+    [&p[..1], &len, &p[1..]].concat()
+}
+
+pub fn ogg_opus_seeds() -> Vec<Vec<u8>> {
+    let mono = include_bytes!("../../phai-audio/tests/data/opus-rfc-mono.bit");
+    let stereo = include_bytes!("../../phai-audio/tests/data/opus-rfc-stereo.bit");
+    let m: Vec<&[u8]> = opus_packets(mono).into_iter().filter(|p| !p.is_empty()).collect();
+    let s: Vec<&[u8]> = opus_packets(stereo).into_iter().filter(|p| !p.is_empty()).collect();
+    // two streams in each packet: the stereo one self-delimited, then the same as the second
+    let two: Vec<Vec<u8>> = s.iter().take(12).filter(|p| p[0] & 3 == 0).map(|p| [self_delimited(p), p.to_vec()].concat()).collect();
+    let two: Vec<&[u8]> = two.iter().map(|p| &p[..]).collect();
+    vec![
+        ogg_opus_file(1, 312, 0, &[], &m[..40.min(m.len())], 4),
+        ogg_opus_file(2, 0, 0, &[], &s[..30.min(s.len())], 1),
+        // family 1, 3 channels from a stereo stream and a mono one
+        ogg_opus_file(3, 120, 1, &[2, 1, 0, 2, 1], &two, 3),
+        ogg_opus_file(1, 3840, 0, &[], &m[m.len() - 12..], 12),
+    ]
+}
+
+fn run_ogg_opus(b: &[u8]) {
+    use phai_audio::ogg_opus::{is_ogg_opus, Reader};
+    let _ = is_ogg_opus(b);
+    let Ok(r) = Reader::open(b) else { return };
+    play!(r, b, |r: &mut Reader, b| r.next(b), |r: &mut Reader, b, to| { r.seek(b, to); });
 }
 
 // ------------------------------------------------------------ M4A (AAC in MP4)
@@ -1041,6 +1191,8 @@ pub fn targets() -> Vec<Target> {
         Target { name: "aac-raw", text: false, seeds: raw_aac_seeds, run: run_raw_aac },
         Target { name: "wav", text: false, seeds: wav_seeds, run: run_wav },
         Target { name: "m4a", text: false, seeds: m4a_seeds, run: run_m4a },
+        Target { name: "opus", text: false, seeds: opus_seeds, run: run_opus },
+        Target { name: "ogg-opus", text: false, seeds: ogg_opus_seeds, run: run_ogg_opus },
         Target {
             name: "sound-stream",
             text: false,
@@ -1053,6 +1205,7 @@ pub fn targets() -> Vec<Target> {
                 v.push(include_bytes!("../../phai-audio/tests/data/mono8.flac").to_vec());
                 v.push(include_bytes!("../../phai-audio/tests/data/steps16.flac").to_vec());
                 v.push(include_bytes!("../../phai-audio/tests/data/mono22.ogg").to_vec());
+                v.extend(ogg_opus_seeds().into_iter().take(2));
                 v
             },
             run: run_stream,
@@ -1086,6 +1239,15 @@ mod tests {
         }
         for (i, s) in wav_seeds().iter().enumerate() {
             assert!(phai_audio::wav::info(s).is_ok(), "wav seed {i}");
+        }
+        for (i, s) in ogg_opus_seeds().iter().enumerate() {
+            let (ch, v) = phai_audio::ogg_opus::decode(s).unwrap_or_else(|e| panic!("ogg opus seed {i}: {e}"));
+            assert!(ch >= 1 && v.len() > 4800, "ogg opus seed {i}: {} samples", v.len());
+        }
+        for (i, s) in opus_seeds().iter().enumerate() {
+            let packets = opus_packets(s);
+            assert!(packets.len() >= 6, "opus seed {i}");
+            assert!(packets.iter().filter(|p| !p.is_empty()).all(|p| phai_audio::opus::parse_packet(p, false).is_ok()), "opus seed {i}");
         }
         for (i, s) in m4a_seeds().iter().enumerate() {
             let mut r = phai_audio::m4a::Reader::open(s).unwrap_or_else(|e| panic!("m4a seed {i}: {e}"));

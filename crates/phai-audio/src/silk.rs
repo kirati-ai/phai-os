@@ -686,6 +686,9 @@ struct Ctrl {
     pred_coef_q12: [[i32; 16]; 2],
     ltp_coef_q14: [i32; 20],
     ltp_scale_q14: i32,
+    /// The first half of the frame has its own (interpolated) LPC filter: w_Q2 < 4 as used, which
+    /// is 4 after a reset or an uncoded side frame whatever was coded (4.2.7.5.5, 4.2.7.9.1).
+    interp: bool,
 }
 
 /// Stereo state (4.2.8).
@@ -998,7 +1001,7 @@ fn ms_to_lr(st: &mut Stereo, x1: &mut [i16], x2: &mut [i16], pred_q13: [i32; 2],
 impl Channel {
     /// silk_decode_parameters: gains, LPC filters (interpolated for the first half), pitch, LTP.
     fn decode_parameters(&mut self, ix: &Indices, cond: Cond) -> Ctrl {
-        let mut ctrl = Ctrl { pitch_l: [0; 4], gains_q16: [0; 4], pred_coef_q12: [[0; 16]; 2], ltp_coef_q14: [0; 20], ltp_scale_q14: 0 };
+        let mut ctrl = Ctrl { pitch_l: [0; 4], gains_q16: [0; 4], pred_coef_q12: [[0; 16]; 2], ltp_coef_q14: [0; 20], ltp_scale_q14: 0, interp: false };
         // gains (4.2.7.4)
         for k in 0..self.nb_subfr {
             if k == 0 && cond != Cond::Conditionally {
@@ -1019,6 +1022,7 @@ impl Channel {
         let nlsf = nlsf_decode(&ix.nlsf, d);
         ctrl.pred_coef_q12[1] = nlsf2a(&nlsf[..d]);
         let interp = if self.first_frame_after_reset { 4 } else { ix.nlsf_interp_q2 };
+        ctrl.interp = interp < 4;
         if interp < 4 {
             let mut n0 = [0i32; 16];
             for i in 0..d {
@@ -1069,7 +1073,7 @@ impl Channel {
         let mut s_ltp_q15 = vec![0i32; ltp_mem + flen];
         let mut exc = vec![0i32; flen];
         let offset = QUANT_OFFSET_Q10[(ix.signal_type >> 1) as usize][ix.quant_offset_type as usize];
-        let interp_flag = ix.nlsf_interp_q2 < 4;
+        let interp_flag = ctrl.interp;
         let mut seed = ix.seed;
         for i in 0..flen {
             seed = seed.wrapping_mul(196314165).wrapping_add(907633515);
