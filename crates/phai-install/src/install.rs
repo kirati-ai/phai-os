@@ -167,7 +167,7 @@ impl Edition {
     pub fn copies(self) -> Vec<String> {
         let list: &[&str] = match self {
             Edition::Server => &["/usr/local/bin/phai", "/usr/local/bin/phaid", "/usr/local/bin/phai-install", "/usr/local/bin/phai-display", "/usr/local/bin/phai-files", "/usr/local/bin/phai-notes", "/usr/local/bin/phai-ntp", "/etc/init.d/phai-ntp", "/usr/local/bin/phai-cron", "/etc/init.d/phai-cron", "/usr/local/bin/phai-dhcp", "/usr/local/bin/phai-dns", "/usr/local/bin/phai-roles", "/usr/local/bin/phai-web", "/usr/local/bin/phai-sql-server", "/usr/libexec/ifupdown-ng/phai-dhcp", "/usr/local/bin/phai-fw", "/etc/init.d/phai-fw", "/usr/local/bin/phai-ssh", "/usr/local/bin/phai-smb", "/usr/local/bin/phai-print", "/usr/local/bin/phai-init", "/usr/local/bin/phai-rc", "/usr/local/bin/phai-initramfs", "/usr/local/bin/phai-splash", "/etc/init.d/phai-ssh", "/etc/init.d/phai-display", "/etc/phai", "/etc/sysctl.d/phai.conf", "/etc/acpi/PWRF/00000080", "/etc/init.d/phaid", "/etc/local.d/phai.start", "/etc/nftables.d", "/etc/motd", "/etc/network/interfaces", "/etc/phai-release", "/etc/issue", "/etc/ssh/sshd_config", "/etc/conf.d/chronyd", "/etc/periodic/daily/phai-backup", "/etc/periodic/daily/phai-sql"],
-            Edition::Desktop => &["/usr/local/bin/phai", "/usr/local/sbin/rc-service", "/usr/local/sbin/rc-update", "/usr/local/sbin/rc-status", "/usr/local/bin/phai-display", "/usr/local/bin/phai-ntp", "/etc/init.d/phai-ntp", "/usr/local/bin/phai-cron", "/etc/init.d/phai-cron", "/usr/local/bin/phai-dhcp", "/usr/local/bin/phai-print", "/usr/libexec/ifupdown-ng/phai-dhcp", "/usr/local/bin/phai-calc", "/usr/local/bin/phai-notes", "/usr/local/bin/phai-files", "/usr/local/bin/phai-view", "/usr/local/bin/phai-fonts", "/usr/local/bin/phai-help", "/usr/local/bin/phai-center", "/usr/local/bin/phai-win", "/usr/local/bin/phai-users", "/usr/local/bin/phai-ssh", "/etc/init.d/phai-ssh", "/usr/local/bin/phai-init", "/usr/local/bin/phai-rc", "/usr/local/bin/phai-initramfs", "/usr/local/bin/phai-splash", "/usr/local/bin/phai-install", "/usr/local/bin/phai-wifi", "/etc/init.d/phai-wifi", "/usr/local/bin/phai-bluetooth", "/etc/init.d/phai-bluetooth", "/etc/iwd/main.conf", "/etc/phai", "/etc/acpi/PWRF/00000080", "/etc/init.d/phai-display", "/etc/network/interfaces", "/etc/phai-release", "/etc/conf.d/chronyd", "/etc/xdg/gtk-3.0", "/etc/xdg/gtk-4.0", "/etc/fonts/conf.d/60-phai.conf", "/etc/profile.d/phai-look.sh", "/root/.config", "/etc/skel", "/etc/xdg/mimeapps.list", "/usr/share/applications/phai-exe.desktop", "/usr/share/applications/phai-notes.desktop", "/usr/share/applications/phai-view.desktop", "/usr/share/fonts/google-thai"],
+            Edition::Desktop => &["/usr/local/bin/phai", "/usr/local/sbin/rc-service", "/usr/local/sbin/rc-update", "/usr/local/sbin/rc-status", "/usr/local/bin/phai-display", "/usr/local/bin/phai-ntp", "/etc/init.d/phai-ntp", "/usr/local/bin/phai-cron", "/etc/init.d/phai-cron", "/usr/local/bin/phai-dhcp", "/usr/local/bin/phai-print", "/usr/libexec/ifupdown-ng/phai-dhcp", "/usr/local/bin/phai-calc", "/usr/local/bin/phai-notes", "/usr/local/bin/phai-files", "/usr/local/bin/phai-view", "/usr/local/bin/phai-fonts", "/usr/local/bin/phai-help", "/usr/local/bin/phai-center", "/usr/local/bin/phai-win", "/usr/local/bin/phai-users", "/usr/local/bin/phai-ssh", "/etc/init.d/phai-ssh", "/usr/local/bin/phai-init", "/usr/local/bin/phai-rc", "/usr/local/bin/phai-initramfs", "/usr/local/bin/phai-splash", "/usr/local/bin/phai-install", "/usr/local/bin/phai-wifi", "/etc/init.d/phai-wifi", "/usr/local/bin/phai-bluetooth", "/etc/init.d/phai-bluetooth", "/usr/local/bin/phai-music", "/etc/iwd/main.conf", "/etc/phai", "/etc/acpi/PWRF/00000080", "/etc/init.d/phai-display", "/etc/network/interfaces", "/etc/phai-release", "/etc/conf.d/chronyd", "/etc/xdg/gtk-3.0", "/etc/xdg/gtk-4.0", "/etc/fonts/conf.d/60-phai.conf", "/etc/profile.d/phai-look.sh", "/root/.config", "/etc/skel", "/etc/xdg/mimeapps.list", "/usr/share/applications/phai-exe.desktop", "/usr/share/applications/phai-notes.desktop", "/usr/share/applications/phai-view.desktop", "/usr/share/fonts/google-thai"],
         };
         list.iter().map(|x| x.to_string()).collect()
     }
@@ -631,6 +631,20 @@ let mut apk = vec!["apk", "add", "--root", t, "--initdb", "--no-network", "--qui
 #[cfg(test)]
 mod progress_tests {
     use super::*;
+
+    /// Every program a CD's build puts in /usr/local/bin is copied to the installed disk: the two
+    /// lists are written by hand in two places, and เพลงไผ่ was on the CD but not on the disk
+    /// (found on QEMU, 2026-12-12).
+    #[test]
+    fn every_program_on_the_cd_goes_to_the_disk() {
+        for (edition, script) in [(Edition::Desktop, include_str!("../../../desktop/tools/iso-build.sh")), (Edition::Server, include_str!("../../../server/tools/iso-build.sh"))] {
+            let line = script.lines().find(|l| l.starts_with("for p in ") && l.contains("phai-display")).expect("the CD's copy loop");
+            let copies = edition.copies();
+            for p in line.trim_start_matches("for p in ").trim_end_matches("; do").split_whitespace() {
+                assert!(copies.iter().any(|c| c == &format!("/usr/local/bin/{p}")), "{}: {p} is on the CD but not copied to the disk", edition.name());
+            }
+        }
+    }
 
     #[test]
     fn every_step_has_its_thai() {
