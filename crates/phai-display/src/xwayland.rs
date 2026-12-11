@@ -104,6 +104,10 @@ mod imp {
         pub wayland: UnixStream,
         pub wm: UnixStream,
         pub at: Instant,
+        /// Xwayland's socket for initialization clients (`-initfd`, held by Xwayland) and its
+        /// address: a connection there, kept until the window manager and the clipboard are
+        /// ready, holds X programs back until then (None: Xwayland started without it)
+        pub init: Option<(UnixListener, std::os::unix::net::SocketAddr)>,
     }
 
     extern "C" {
@@ -130,7 +134,17 @@ mod imp {
             cmd.args(["-listenfd", &fd.to_string()]);
         }
         cmd.args(["-wm", &wm_fd.to_string()]).env("WAYLAND_SOCKET", wl_fd.to_string()).env_remove("WAYLAND_DISPLAY").env_remove("DISPLAY");
-        let keep: Vec<RawFd> = lend.iter().copied().chain([wl_fd, wm_fd]).collect();
+        // an abstract socket only this display knows (no file left behind)
+        let init = {
+            use std::os::linux::net::SocketAddrExt;
+            static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            let name = format!("phai-x-init-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+            std::os::unix::net::SocketAddr::from_abstract_name(name.as_bytes()).and_then(|a| UnixListener::bind_addr(&a).map(|l| (l, a))).ok()
+        };
+        if let Some((l, _)) = &init {
+            cmd.args(["-initfd", &l.as_raw_fd().to_string()]);
+        }
+        let keep: Vec<RawFd> = lend.iter().copied().chain([wl_fd, wm_fd]).chain(init.as_ref().map(|i| i.0.as_raw_fd())).collect();
         // SAFETY: between fork and exec only fcntl runs, async-signal-safe.
         unsafe {
             cmd.pre_exec(move || {
@@ -143,7 +157,7 @@ mod imp {
         let child = cmd.spawn()?;
         drop((wl_theirs, wm_theirs));
         let _ = wl_ours.set_nonblocking(true);
-        Ok(Started { child, wayland: wl_ours, wm: wm_ours, at: Instant::now() })
+        Ok(Started { child, wayland: wl_ours, wm: wm_ours, at: Instant::now(), init })
     }
 
     /// Someone is waiting on the display's sockets (an X program connecting).

@@ -79,6 +79,8 @@ pub mod op {
     pub const GET_INPUT_FOCUS: u8 = 43;
     pub const QUERY_EXTENSION: u8 = 98;
     pub const KILL_CLIENT: u8 = 113;
+    pub const GRAB_SERVER: u8 = 36;
+    pub const UNGRAB_SERVER: u8 = 37;
 }
 
 /// The Composite extension's requests (its minor opcodes; the major one is the server's, from
@@ -452,6 +454,11 @@ pub fn set_input_focus(b: &mut Vec<u8>, revert_to: u8, focus: u32, time: u32) {
 }
 
 /// GetInputFocus (opcode 43): no arguments; the cheapest round trip.
+/// GrabServer or UngrabServer (no arguments; X11 protocol, requests 36 and 37).
+pub fn grab_server(b: &mut Vec<u8>, grab: bool) {
+    header(b, if grab { op::GRAB_SERVER } else { op::UNGRAB_SERVER }, 0, 1);
+}
+
 pub fn get_input_focus(b: &mut Vec<u8>) {
     header(b, op::GET_INPUT_FOCUS, 0, 1);
 }

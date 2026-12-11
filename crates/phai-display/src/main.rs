@@ -102,7 +102,7 @@ mod desk {
         client: u64,
         fd: RawFd,
         wm: Option<(phai_x11::Conn, phai_x11::Wm)>,
-        ready: Option<std::sync::mpsc::Receiver<Result<(phai_x11::Conn, phai_x11::Wm), String>>>,
+        ready: Option<std::sync::mpsc::Receiver<Result<XReady, String>>>,
         windows: HashMap<u32, XWin>,
         next_id: u32,
         focused: Option<u32>,
@@ -112,6 +112,130 @@ mod desk {
         counted: Instant,
         clients: usize,
         idle_since: Option<Instant>,
+        /// The clipboard between X and Wayland programs (phai-x11's Clip), once the window manager
+        /// is ready; Wayland readers waiting for an X owner's data (by fetch); a Wayland source's
+        /// bytes read on threads for X requests, coming back here.
+        clip: Option<phai_x11::Clip>,
+        fetch_to: HashMap<u64, std::fs::File>,
+        answers: (std::sync::mpsc::Sender<ClipAnswer>, std::sync::mpsc::Receiver<ClipAnswer>),
+    }
+
+    /// What the window manager's thread gives back: the connection, the window manager, and the
+    /// clipboard bridge (made there, so the clipboard is X's as early as can be).
+    type XReady = (phai_x11::Conn, phai_x11::Wm, Option<phai_x11::Clip>, Vec<phai_x11::WmEvent>, Vec<phai_x11::ClipEvent>);
+
+    /// A Wayland source's bytes for an X request (None: refused).
+    type ClipAnswer = (u64, Option<Vec<u8>>);
+
+    /// The clipboard's owner when an X program holds it (no Wayland client has this key).
+    const X_CLIP: u64 = u64::MAX;
+
+    /// The most a clipboard's contents may be when they cross between X and Wayland (phai-x11's
+    /// own limit for a fetch); and how long a program has to write them.
+    const CLIP_MOST: usize = 64 << 20;
+    const CLIP_WAIT: Duration = Duration::from_secs(30);
+
+    /// The window manager and the clipboard bridge made on Xwayland's `-wm` connection, the
+    /// server grabbed meanwhile (GrabServer): no X program's request is done before the window
+    /// manager runs and the clipboard is X's, so a program that pastes as soon as it starts
+    /// (and so started Xwayland) finds what a Wayland program copied. The grab is let go after
+    /// at most 2 s whatever happens; what came meanwhile is handed on to be told.
+    fn x_setup(wm: UnixStream, offered: Option<Vec<String>>) -> Result<XReady, String> {
+        let t0 = Instant::now();
+        let mut c = phai_x11::Conn::setup(wm).map_err(|e| e.to_string())?;
+        c.grab_server(true);
+        let _ = c.flush();
+        eprintln!("phai-display: X window manager connected in {} ms, the server grabbed", t0.elapsed().as_millis());
+        let r = (|| {
+            let mut w = phai_x11::Wm::new(&mut c).map_err(|e| e.to_string())?;
+            let (mut wm_evs, mut clip_evs) = (vec![], vec![]);
+            let clip = match phai_x11::Clip::new(&mut c, &w) {
+                Ok(mut clip) => {
+                    if let Some(m) = &offered {
+                        clip.offer(&mut c, phai_x11::Selection::Clipboard, m);
+                    }
+                    let until = Instant::now() + Duration::from_secs(2);
+                    // the bridge's atoms in, then a round trip: its SetSelectionOwner is done
+                    let mut sync = None;
+                    while Instant::now() < until {
+                        let _ = c.flush();
+                        let evs = c.read_events().map_err(|e| e.to_string())?;
+                        let mut synced = false;
+                        for e in &evs {
+                            if let (Some(s), phai_x11::Event::Reply { seq, .. }) = (sync, e) {
+                                synced |= *seq == s;
+                            }
+                            wm_evs.extend(w.handle(&mut c, e));
+                            clip_evs.extend(clip.handle(&mut c, e));
+                        }
+                        if synced {
+                            break;
+                        }
+                        if clip.ready() && sync.is_none() {
+                            sync = Some(c.get_input_focus());
+                        }
+                        if evs.is_empty() {
+                            std::thread::sleep(Duration::from_millis(2));
+                        }
+                    }
+                    Some(clip)
+                }
+                Err(e) => {
+                    eprintln!("phai-display: no clipboard with X programs: {e}");
+                    None
+                }
+            };
+            Ok((w, clip, wm_evs, clip_evs))
+        })();
+        c.grab_server(false);
+        let _ = c.flush();
+        eprintln!("phai-display: X window manager and clipboard ready in {} ms (clipboard {})", t0.elapsed().as_millis(), if offered.is_some() { "offered" } else { "empty" });
+        r.map(|(w, clip, wm_evs, clip_evs)| (c, w, clip, wm_evs, clip_evs))
+    }
+
+    /// A Wayland program's clipboard bytes read to their end: at most CLIP_MOST, within CLIP_WAIT
+    /// (a program that never closes its end is given up on); None when nothing could be read.
+    fn read_bounded(r: std::io::PipeReader) -> Option<Vec<u8>> {
+        use std::io::Read;
+        use std::os::fd::AsFd;
+        // non-blocking, so the time limit holds
+        let fd = r.as_fd();
+        let _ = rustix_nonblock(fd.as_raw_fd());
+        let mut r = r;
+        let (mut out, mut buf, start) = (Vec::new(), vec![0u8; 64 * 1024], Instant::now());
+        loop {
+            match r.read(&mut buf) {
+                Ok(0) => return Some(out),
+                Ok(n) => {
+                    if out.len() + n > CLIP_MOST {
+                        return None;
+                    }
+                    out.extend_from_slice(&buf[..n]);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock || e.kind() == std::io::ErrorKind::Interrupted => {
+                    if start.elapsed() > CLIP_WAIT {
+                        return None;
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(_) => return None,
+            }
+        }
+    }
+
+    /// O_NONBLOCK on a descriptor (fcntl F_GETFL 3, F_SETFL 4; O_NONBLOCK 0o4000 on Linux).
+    fn rustix_nonblock(fd: RawFd) -> i32 {
+        extern "C" {
+            fn fcntl(fd: i32, cmd: i32, ...) -> i32;
+        }
+        // SAFETY: fcntl(2) on a descriptor the caller owns
+        unsafe {
+            let fl = fcntl(fd, 3);
+            if fl < 0 {
+                return fl;
+            }
+            fcntl(fd, 4, fl | 0o4000)
+        }
     }
 
     fn born() -> u64 {
@@ -3281,16 +3405,33 @@ mod desk {
             let wm = st.wm;
             // the setup waits for Xwayland, which answers once this loop has answered it as a
             // Wayland program: so on a thread (phai-x11 makes the socket non-blocking after it)
+            // what a Wayland program has on the clipboard, offered to X from the start: an X program
+            // that pastes as soon as it runs (and so starts Xwayland) finds it there, but for
+            // the moments the window manager takes to start
+            let offered = self.selection.as_ref().map(|s| s.2.clone());
+            let init = st.init;
             std::thread::spawn(move || {
-                let r = phai_x11::Conn::setup(wm).map_err(|e| e.to_string()).and_then(|mut c| phai_x11::Wm::new(&mut c).map(|w| (c, w)).map_err(|e| e.to_string()));
+                // an initialization client of Xwayland's (-initfd) while the window manager and
+                // the clipboard start: X programs wait until it leaves
+                let held = init.and_then(|(l, a)| {
+                    let s = UnixStream::connect_addr(&a).ok();
+                    drop(l);
+                    s.and_then(|s| phai_x11::Conn::setup(s).ok())
+                });
+                let r = x_setup(wm, offered);
+                drop(held);
                 let _ = tx.send(r);
             });
-            self.x_run = Some(XRun { child: st.child, client: id, fd, wm: None, ready: Some(rx), windows: HashMap::new(), next_id: 0, focused: None, count_seq: None, counted: Instant::now(), clients: 1, idle_since: None });
+            self.x_run = Some(XRun { child: st.child, client: id, fd, wm: None, ready: Some(rx), windows: HashMap::new(), next_id: 0, focused: None, count_seq: None, counted: Instant::now(), clients: 1, idle_since: None, clip: None, fetch_to: HashMap::new(), answers: std::sync::mpsc::channel() });
         }
 
         /// Xwayland gone: its windows with it, its process reaped, the sockets waited on again.
         fn x_stop(&mut self, why: &str) {
             let Some(mut x) = self.x_run.take() else { return };
+            if self.selection.as_ref().is_some_and(|s| s.0 == X_CLIP) {
+                self.selection = None;
+                self.offer_clipboard();
+            }
             eprintln!("phai-display: Xwayland ended ({why})");
             let _ = x.child.kill();
             let _ = x.child.wait();
@@ -3312,6 +3453,7 @@ mod desk {
                 }
             };
             let mut out = vec![];
+            let mut clips = vec![];
             for e in &evs {
                 // the clients counted: phai-display's own question, not the window manager's
                 if let phai_x11::Event::Reply { seq, reply: phai_x11::Reply::Clients { bases } } = e {
@@ -3327,6 +3469,9 @@ mod desk {
                     }
                 }
                 out.extend(wm.handle(conn, e));
+                if let Some(c) = x.clip.as_mut() {
+                    clips.extend(c.handle(conn, e));
+                }
             }
             if !evs.is_empty() {
                 wm.client_list(conn);
@@ -3334,6 +3479,9 @@ mod desk {
             let _ = conn.flush();
             for e in out {
                 self.x_event(e);
+            }
+            for e in clips {
+                self.x_clip(e);
             }
         }
 
@@ -3510,12 +3658,17 @@ mod desk {
         /// what phai-display asked of X windows (a size, a close) carried out.
         fn x_tick(&mut self) {
             let Some(x) = self.x_run.as_mut() else { return };
+            let mut ready = false;
+            let mut early = (vec![], vec![]);
             if let Some(rx) = &x.ready {
                 match rx.try_recv() {
-                    Ok(Ok(m)) => {
+                    Ok(Ok((c, w, clip, wm_evs, clip_evs))) => {
                         eprintln!("phai-display: Xwayland's window manager ready");
-                        x.wm = Some(m);
+                        x.clip = clip;
+                        x.wm = Some((c, w));
+                        early = (wm_evs, clip_evs);
                         x.ready = None;
+                        ready = true;
                     }
                     Ok(Err(e)) => {
                         let why = format!("the window manager could not start: {e}");
@@ -3529,6 +3682,18 @@ mod desk {
                     }
                 }
             }
+            if ready {
+                // what came while the window manager started, told now
+                for e in early.0 {
+                    self.x_event(e);
+                }
+                for e in early.1 {
+                    self.x_clip(e);
+                }
+                // what a Wayland program put on the clipboard since, offered to X too
+                self.x_offer();
+            }
+            let Some(x) = self.x_run.as_mut() else { return };
             if let Ok(Some(st)) = x.child.try_wait() {
                 let why = format!("Xwayland exited ({st})");
                 self.x_stop(&why);
@@ -3576,6 +3741,17 @@ mod desk {
             for xid in close {
                 wm.close(conn, xid);
             }
+            // the clipboard's own timers, and a Wayland source's bytes that came for an X request
+            let mut clips = vec![];
+            if let Some(c) = x.clip.as_mut() {
+                clips.extend(c.tick(conn, Instant::now()));
+                while let Ok((id, bytes)) = x.answers.1.try_recv() {
+                    match bytes {
+                        Some(b) => c.answer(conn, id, b),
+                        None => c.refuse(conn, id),
+                    };
+                }
+            }
             if x.count_seq.is_none() && x.counted.elapsed() >= phai_display::xwayland::COUNT_EVERY {
                 if let Some(op) = wm.xres_opcode() {
                     x.count_seq = Some(conn.xres_query_clients(op));
@@ -3590,6 +3766,92 @@ mod desk {
                 x.focused = focus;
             }
             let _ = conn.flush();
+            for e in clips {
+                self.x_clip(e);
+            }
+        }
+
+        /// What the Wayland side has on the clipboard offered to X programs (or the X side's
+        /// cleared when nothing is): called when a Wayland program sets or clears it, and when
+        /// Xwayland's window manager becomes ready.
+        fn x_offer(&mut self) {
+            let wayland = self.selection.as_ref().filter(|s| s.0 != X_CLIP).map(|s| s.2.clone());
+            let x_owns = self.selection.as_ref().is_some_and(|s| s.0 == X_CLIP);
+            let Some(x) = self.x_run.as_mut() else { return };
+            let (Some((conn, _)), Some(c)) = (x.wm.as_mut(), x.clip.as_mut()) else { return };
+            match wayland {
+                Some(m) => c.offer(conn, phai_x11::Selection::Clipboard, &m),
+                // an X program's own clipboard stays its own
+                None if !x_owns => c.clear(conn, phai_x11::Selection::Clipboard),
+                None => {}
+            }
+            let _ = conn.flush();
+        }
+
+        /// What the clipboard bridge said.
+        fn x_clip(&mut self, e: phai_x11::ClipEvent) {
+            use phai_x11::ClipEvent as C;
+            match &e {
+                C::Data { fetch_id, bytes } => eprintln!("phai-display: X clipboard: fetch {fetch_id}: {} bytes", bytes.len()),
+                other => eprintln!("phai-display: X clipboard: {other:?}"),
+            }
+            match e {
+                // an X program pastes what a Wayland program copied: its source writes into a pipe,
+                // read on a thread (never the display's own), the bytes answered from x_tick
+                C::Wanted { request_id, selection, mime } => {
+                    let Some(x) = self.x_run.as_ref() else { return };
+                    let tx = x.answers.0.clone();
+                    let source = self.selection.clone().filter(|s| s.0 != X_CLIP && selection == phai_x11::Selection::Clipboard);
+                    let Some((owner, src, _)) = source else {
+                        let _ = tx.send((request_id, None));
+                        return;
+                    };
+                    let Ok((reader, writer)) = std::io::pipe() else {
+                        let _ = tx.send((request_id, None));
+                        return;
+                    };
+                    if let Some(oc) = self.clients.get_mut(&owner) {
+                        let _ = oc.source_send(src, &mime, writer.as_raw_fd());
+                    }
+                    drop(writer);
+                    std::thread::spawn(move || {
+                        let _ = tx.send((request_id, read_bounded(reader)));
+                    });
+                }
+                // an X program copied: Wayland programs are offered what it has
+                C::XOwns { selection: phai_x11::Selection::Clipboard, mime_types } => {
+                    if let Some((old, src, _)) = self.selection.take() {
+                        if let Some(oc) = self.clients.get_mut(&old) {
+                            let _ = oc.source_cancelled(src);
+                        }
+                    }
+                    self.selection = Some((X_CLIP, 0, mime_types.into_iter().take(64).collect()));
+                    self.offer_clipboard();
+                }
+                C::XCleared { selection: phai_x11::Selection::Clipboard } => {
+                    if self.selection.as_ref().is_some_and(|s| s.0 == X_CLIP) {
+                        self.selection = None;
+                        self.offer_clipboard();
+                    }
+                }
+                // an X owner's bytes for a Wayland program that pastes: written on a thread (a
+                // program slow to read never holds the display)
+                C::Data { fetch_id, bytes } => {
+                    if let Some(f) = self.x_run.as_mut().and_then(|x| x.fetch_to.remove(&fetch_id)) {
+                        std::thread::spawn(move || {
+                            use std::io::Write;
+                            let mut f = f;
+                            let _ = f.write_all(&bytes);
+                        });
+                    }
+                }
+                C::Failed { fetch_id } => {
+                    if let Some(x) = self.x_run.as_mut() {
+                        x.fetch_to.remove(&fetch_id);
+                    }
+                }
+                _ => {}
+            }
         }
 
         /// A request to Bluetooth's owner (answered in bt_tick).
@@ -4830,18 +5092,45 @@ mod desk {
                 }
                 self.selection = sel.map(|(src, m)| (k, src, m));
                 self.offer_clipboard();
+                self.x_offer();
             }
             if self.selection.as_ref().is_some_and(|s| s.0 == k && gone.contains(&s.1)) {
                 self.selection = None;
                 self.offer_clipboard();
+                self.x_offer();
             }
             for (mime, fd) in reads {
-                if let Some((owner, src, _)) = self.selection.clone() {
-                    if let Some(oc) = self.clients.get_mut(&owner) {
-                        let _ = oc.source_send(src, &mime, fd);
+                match self.selection.clone() {
+                    // an X program has it: fetched through Xwayland (the fd is taken)
+                    Some((X_CLIP, _, _)) if self.x_run.as_ref().is_some_and(|x| x.clip.is_some()) => {
+                        self.x_fetch(&mime, fd);
+                        continue;
                     }
+                    Some((owner, src, _)) => {
+                        if let Some(oc) = self.clients.get_mut(&owner) {
+                            let _ = oc.source_send(src, &mime, fd);
+                        }
+                    }
+                    None => {}
                 }
                 phai_wayland::socket::close_fd(fd);
+            }
+        }
+
+        /// A Wayland program pastes what an X program copied: the bytes fetched from X, written into
+        /// `fd` when they come (x_clip's Data); `fd` is taken.
+        fn x_fetch(&mut self, mime: &str, fd: RawFd) {
+            eprintln!("phai-display: X clipboard: a Wayland program pastes {mime}");
+            use std::os::fd::FromRawFd;
+            // SAFETY: `fd` came to the display with the client's request and is given to us to own
+            let file = unsafe { std::fs::File::from_raw_fd(fd) };
+            let Some(x) = self.x_run.as_mut() else { return };
+            let (Some((conn, _)), Some(c)) = (x.wm.as_mut(), x.clip.as_mut()) else { return };
+            let id = c.fetch(conn, phai_x11::Selection::Clipboard, mime);
+            let _ = conn.flush();
+            // a bounded table: phai-x11 fails what it cannot keep, and Failed takes it out
+            if x.fetch_to.len() < 256 {
+                x.fetch_to.insert(id, file);
             }
         }
 

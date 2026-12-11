@@ -208,6 +208,10 @@ struct Sel {
     names_wait: Option<(u64, Vec<u32>)>,
     active: Option<u64>,
     queue: VecDeque<u64>,
+    /// The owner has been learned once (the start's GetSelectionOwner answered, an XFIXES event,
+    /// or our own ownership): until then a fetch waits, so the first owner learned is the one it
+    /// asks, not an "owner change" that ends it (`x-try paste` right after its start on QEMU).
+    known: bool,
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -463,6 +467,7 @@ impl Clip {
 
     fn take_ownership(&mut self, conn: &mut Conn, sel: Selection) {
         let s = &mut self.sels[sel.i()];
+        s.known = true;
         s.own_seq = conn.set_selection_owner(self.window, s.atom, 0);
     }
 
@@ -699,13 +704,14 @@ impl Clip {
                     self.try_announce(sel, out);
                 }
             }
-            Pend::Owner(sel) => {
-                if let Some(Reply::Owner(o)) = reply {
-                    if seq >= self.sels[sel.i()].own_seq {
-                        self.owner_seen(conn, sel, *o, false, now, out);
-                    }
+            Pend::Owner(sel) => match reply {
+                Some(Reply::Owner(o)) if seq >= self.sels[sel.i()].own_seq => self.owner_seen(conn, sel, *o, false, now, out),
+                // older than our own ownership, or an error: known all the same (waiting fetches go on)
+                _ => {
+                    self.sels[sel.i()].known = true;
+                    self.pump(conn, sel, now, out);
                 }
-            }
+            },
             Pend::Prop(id) => self.prop_reply(conn, id, seq, reply, now, out),
         }
     }
@@ -830,13 +836,21 @@ impl Clip {
 
     /// The owner of `sel` is `o` (from XFIXES, or a GetSelectionOwner reply).
     fn owner_seen(&mut self, conn: &mut Conn, sel: Selection, o: u32, from_event: bool, now: Instant, out: &mut Vec<ClipEvent>) {
+        let first = !self.sels[sel.i()].known;
+        self.sels[sel.i()].known = true;
         if o == self.window {
+            if first {
+                self.pump(conn, sel, now, out);
+            }
             return;
         }
         let s = &mut self.sels[sel.i()];
         // The same client setting the selection again has new content: only a poll that sees
         // the same owner says nothing new.
         if o == s.x_owner && (o == 0 || !from_event) {
+            if first {
+                self.pump(conn, sel, now, out);
+            }
             return;
         }
         if o == 0 && s.offer.is_some() {
@@ -848,7 +862,23 @@ impl Clip {
             out.push(ClipEvent::Lost { selection: sel });
         }
         let said = s.x_said;
-        self.leave_x_owner(conn, sel, out);
+        // the first owner learned: nothing was asked of an earlier one, so the fetches waiting
+        // are for this one and go on; after that, a fetch not yet asked of the owner that left
+        // asks the new one (the clipboard changed before it was read: what is on it now), and
+        // only one already asked ends
+        if !first {
+            let waiting: Vec<u64> = self.fetches.iter().filter(|(_, f)| f.sel == sel && f.user && f.state == FState::Queued).map(|(&id, _)| id).collect();
+            let kept: Vec<(u64, Fetch)> = waiting.into_iter().filter_map(|id| self.fetches.remove(&id).map(|f| (id, f))).collect();
+            self.leave_x_owner(conn, sel, out);
+            let gen = self.sels[sel.i()].x_gen;
+            for (id, mut f) in kept {
+                f.gen = gen;
+                f.target = 0;
+                f.tried_intern = false;
+                self.fetches.insert(id, f);
+                self.sels[sel.i()].queue.push_back(id);
+            }
+        }
         let s = &mut self.sels[sel.i()];
         s.x_owner = o;
         if o == 0 {
@@ -1018,7 +1048,7 @@ impl Clip {
 
     /// Starts the next conversion of `sel` when none runs and a property is free.
     fn pump(&mut self, conn: &mut Conn, sel: Selection, now: Instant, out: &mut Vec<ClipEvent>) {
-        while self.ready() && self.sels[sel.i()].active.is_none() {
+        while self.ready() && self.sels[sel.i()].known && self.sels[sel.i()].active.is_none() {
             let Some(&id) = self.sels[sel.i()].queue.front() else { return };
             let Some(f) = self.fetches.get(&id) else {
                 self.sels[sel.i()].queue.pop_front();

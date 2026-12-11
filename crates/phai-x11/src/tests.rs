@@ -1104,3 +1104,14 @@ fn big_property_cut_to_the_request_limit() {
     assert!(r.len() <= 400);
     assert_eq!(f.prop32(ROOT, 500).unwrap().len(), (400 - 24) / 4);
 }
+
+#[test]
+fn grab_and_ungrab_the_server_bytes() {
+    // X11 protocol: GrabServer opcode 36, UngrabServer 37, one unit long, nothing else
+    let mut b = vec![];
+    crate::proto::grab_server(&mut b, true);
+    assert_eq!(b, [36, 0, 1, 0]);
+    b.clear();
+    crate::proto::grab_server(&mut b, false);
+    assert_eq!(b, [37, 0, 1, 0]);
+}

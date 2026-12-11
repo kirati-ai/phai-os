@@ -479,6 +479,10 @@ impl Conn {
     pub fn kill_client(&mut self, resource: u32) -> u64 {
         self.push(None, |b| proto::one_resource(b, proto::op::KILL_CLIENT, resource))
     }
+    /// GrabServer (`true`: no other client's request is done until UngrabServer) or UngrabServer.
+    pub fn grab_server(&mut self, grab: bool) -> u64 {
+        self.push(None, |b| proto::grab_server(b, grab))
+    }
 
     // ----- reading -----
 

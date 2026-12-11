@@ -278,6 +278,37 @@ fn an_x_owner_before_the_start_is_seen() {
     assert_eq!(c.clip.x_owner(Selection::Clipboard), Some(OWNER));
 }
 
+/// A fetch made at once after the start, while an X client already owns CLIPBOARD (`x-try paste`
+/// on QEMU, 2026-12-12): the owner the start learns is the one asked, not a change that ends it.
+#[test]
+fn a_fetch_at_the_start_waits_for_the_owner_and_gets_its_data() {
+    let fake = Fake::new();
+    {
+        let mut f = fake.borrow_mut();
+        f.sel_sim = true;
+        let mut src = XSource { window: OWNER, incr_over: 1 << 20, ..XSource::default() };
+        let (t, u) = (f.atom("TARGETS"), f.atom("UTF8_STRING"));
+        src.data.insert(t, (atom::ATOM, 32, [t, u].iter().flat_map(|a| a.to_le_bytes()).collect()));
+        src.data.insert(u, (u, 8, "ไผ่ from Wayland".as_bytes().to_vec()));
+        let cb = f.atom("CLIPBOARD");
+        f.owners.insert(cb, (OWNER, 1));
+        f.sources.insert(cb, src);
+    }
+    let mut conn = Conn::setup(FakeStream(fake.clone())).unwrap();
+    let root = conn.root();
+    let mut clip = Clip::with_parent(&mut conn, root).unwrap();
+    let id = clip.fetch(&mut conn, Selection::Clipboard, "text/plain;charset=utf-8");
+    let mut evs = Vec::new();
+    for _ in 0..100 {
+        conn.flush().unwrap();
+        for e in conn.read_events().unwrap() {
+            evs.extend(clip.handle(&mut conn, &e));
+        }
+    }
+    assert_eq!(data_of(&evs, id).as_deref(), Some("ไผ่ from Wayland".as_bytes()), "{evs:?}");
+    assert_eq!(clip.fetch_count(), 0);
+}
+
 #[test]
 fn offer_before_ready_waits_for_it() {
     let fake = Fake::new();
@@ -698,6 +729,28 @@ fn owner_changes_or_goes_during_a_fetch() {
     // Gone again: nothing more to say.
     c.fake.borrow_mut().x_gone(cb, 2);
     assert!(c.pump().is_empty());
+}
+
+/// The owner changes while a fetch is asked of it and another waits behind: the one asked ends,
+/// the one waiting asks the new owner (what is on the clipboard now), and so does one made
+/// while the client knew no owner yet that our own ownership then changed (x-try on QEMU).
+#[test]
+fn a_waiting_fetch_asks_the_new_owner() {
+    let mut c = start(|_| {});
+    let cb = c.clipboard();
+    let src = c.with_targets(c.source(OWNER, &[("UTF8_STRING", "UTF8_STRING", b"a")], 1 << 20), &["UTF8_STRING"]);
+    c.x_take(cb, src);
+    c.fake.borrow_mut().sources.get_mut(&cb).unwrap().silent = true;
+    let (asked, e) = c.fetch(Selection::Clipboard, "UTF8_STRING");
+    assert!(e.is_empty());
+    let (waiting, e) = c.fetch(Selection::Clipboard, "text/plain;charset=utf-8");
+    assert!(e.is_empty());
+    let src = c.with_targets(c.source(OWNER2, &[("UTF8_STRING", "UTF8_STRING", "ไผ่".as_bytes())], 1 << 20), &["UTF8_STRING"]);
+    let mut e = c.x_take(cb, src);
+    e.extend(c.pump());
+    assert!(failed(&e, asked), "{e:?}");
+    assert_eq!(data_of(&e, waiting).as_deref(), Some("ไผ่".as_bytes()), "{e:?}");
+    assert_eq!(c.clip.fetch_count(), 0);
 }
 
 #[test]

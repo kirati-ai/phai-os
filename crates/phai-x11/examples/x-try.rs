@@ -3,6 +3,11 @@
 //! second a menu-like override-redirect window (orange) over it, then prints what X tells it of
 //! its window (moves and sizes phai-display gives) for N seconds (`x-try [SECONDS]`, 20 by default).
 //! Its last line says `x-try: done`, or why it could not.
+//!
+//! The clipboard between X and Wayland programs (phai-x11's Clip on this side too, Xwayland and
+//! phai-display's bridge in the middle):
+//!   x-try copy TEXT [SECONDS]  owns CLIPBOARD with TEXT and answers who pastes it (30 s by default)
+//!   x-try paste [SECONDS]      prints what is on CLIPBOARD as `x-try: pasted "..."` (5 s to wait)
 
 #[cfg(not(unix))]
 fn main() {
@@ -16,7 +21,12 @@ fn main() {
     use std::os::unix::net::UnixStream;
     use std::time::{Duration, Instant};
 
-    let secs: u64 = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(20);
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if matches!(args.first().map(|s| s.as_str()), Some("copy" | "paste")) {
+        clipboard(&args);
+        return;
+    }
+    let secs: u64 = args.first().and_then(|s| s.parse().ok()).unwrap_or(20);
     let display = std::env::var("DISPLAY").unwrap_or_else(|_| ":0".into());
     let n: u32 = display.trim_start_matches(':').split('.').next().and_then(|s| s.parse().ok()).unwrap_or(0);
     let path = format!("/tmp/.X11-unix/X{n}");
@@ -72,6 +82,73 @@ fn main() {
         }
         let _ = c.flush();
         std::thread::sleep(Duration::from_millis(50));
+    }
+    println!("x-try: done");
+}
+
+/// `x-try copy TEXT [SECONDS]` and `x-try paste [SECONDS]`.
+#[cfg(unix)]
+fn clipboard(args: &[String]) {
+    use phai_x11::{Clip, ClipEvent, Conn, Selection};
+    use std::os::unix::net::UnixStream;
+    use std::time::{Duration, Instant};
+    let fail = |why: String| -> ! {
+        println!("x-try: {why}");
+        std::process::exit(1)
+    };
+    let display = std::env::var("DISPLAY").unwrap_or_else(|_| ":0".into());
+    let n: u32 = display.trim_start_matches(':').split('.').next().and_then(|s| s.parse().ok()).unwrap_or(0);
+    let path = format!("/tmp/.X11-unix/X{n}");
+    let stream = UnixStream::connect(&path).unwrap_or_else(|e| fail(format!("{path}: {e}")));
+    let mut c = Conn::setup(stream).unwrap_or_else(|e| fail(format!("setup: {e}")));
+    let root = c.root();
+    let mut clip = Clip::with_parent(&mut c, root).unwrap_or_else(|e| fail(format!("clip: {e}")));
+    let copy = args[0] == "copy";
+    let text = if copy { args.get(1).cloned().unwrap_or_else(|| fail("copy what?".into())) } else { String::new() };
+    let secs: u64 = args.get(if copy { 2 } else { 1 }).and_then(|s| s.parse().ok()).unwrap_or(if copy { 30 } else { 5 });
+    let mime = "text/plain;charset=utf-8".to_string();
+    if copy {
+        clip.offer(&mut c, Selection::Clipboard, &[mime.clone(), "UTF8_STRING".into()]);
+        println!("x-try: copied {text:?}");
+    } else {
+        clip.fetch(&mut c, Selection::Clipboard, &mime);
+    }
+    let _ = c.flush();
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(secs) {
+        let mut out = vec![];
+        match c.read_events() {
+            Ok(evs) => {
+                for e in &evs {
+                    out.extend(clip.handle(&mut c, e));
+                }
+            }
+            Err(e) => fail(format!("read: {e}")),
+        }
+        out.extend(clip.tick(&mut c, Instant::now()));
+        for e in out {
+            match e {
+                ClipEvent::Wanted { request_id, mime, .. } => {
+                    println!("x-try: asked for {mime}");
+                    clip.answer(&mut c, request_id, text.as_bytes().to_vec());
+                }
+                ClipEvent::Lost { .. } => {
+                    println!("x-try: another program copied; done");
+                    return;
+                }
+                ClipEvent::Data { bytes, .. } => {
+                    println!("x-try: pasted {:?}", String::from_utf8_lossy(&bytes));
+                    return;
+                }
+                ClipEvent::Failed { .. } => fail(format!("nothing to paste (after {} ms; the owner X knows: {:?})", start.elapsed().as_millis(), clip.x_owner(Selection::Clipboard))),
+                _ => {}
+            }
+        }
+        let _ = c.flush();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    if !copy {
+        fail("no answer".into());
     }
     println!("x-try: done");
 }
