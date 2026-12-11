@@ -111,6 +111,9 @@ thunar
 weston-clients
 wine
 wireplumber
+xkbcomp
+xkeyboard-config
+xwayland
 EOF
 
 # Thai time

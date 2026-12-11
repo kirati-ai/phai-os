@@ -416,7 +416,7 @@ fn main() {
     let qv = if a.iter().any(|v| v == "quick-vm") {
         phai_display::quick::Quick { wifi: None, thai: true, layout: "เกษมณี".into(), volume: Some((40, false)), ..Default::default() }
     } else {
-        phai_display::quick::Quick { wifi: Some((true, "office".into())), bluetooth: None, night: false, airplane: Some(false), saver: Some(false), thai: true, layout: "เกษมณี".into(), brightness: Some(0.7), volume: Some((40, false)), battery: "76% · กำลังชาร์จ".into() }
+        phai_display::quick::Quick { wifi: Some((true, "office".into())), bluetooth: Some((true, "แป้นพิมพ์ Phai".into())), night: false, airplane: Some(false), saver: Some(false), thai: true, layout: "เกษมณี".into(), brightness: Some(0.7), volume: Some((40, false)), battery: "76% · กำลังชาร์จ".into() }
     };
     if a.iter().any(|v| v == "quick" || v == "quick-vm") {
         scene.quick = Some(&qv);

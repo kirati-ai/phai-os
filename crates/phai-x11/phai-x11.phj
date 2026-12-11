@@ -1,0 +1,4 @@
+# Phai Studio project: double-click to open it in Phai Studio (docs/phaiproject.md in phai-studio).
+name = "phai-x11"
+about = "ฝั่ง X11 ของ XWayland ในไผ่: การต่อกับ X server ตามสเปก X Window System Protocol และตัวจัดการหน้าต่าง (ICCCM, EWMH) ที่ phai-display ใช้คุยกับ Xwayland เพื่อเปิดโปรแกรม X11 เดิมบนเดสก์ท็อปไผ่"
+cargo = "Cargo.toml"

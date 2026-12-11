@@ -344,6 +344,20 @@ impl Picture {
     }
 }
 
+/// The first id of toplevels the compositor makes up itself in a client's [`Client::windows`] (an
+/// X window under Xwayland, which has a wl_surface but no xdg_toplevel): never a Wayland object id
+/// (a client's are below 0xFF000000 and grow from 1; ids this high are not reached). What the
+/// compositor asks of one ([`Client::configure`], [`Client::close`]) is kept in
+/// [`Client::made_up`] for it to carry out its own way, never sent to the client.
+pub const MADE_UP: u32 = 0xE000_0000;
+
+/// What was asked of a made-up toplevel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MadeUp {
+    Configure(u32, i32, i32, Vec<u32>),
+    Close(u32),
+}
+
 /// A toplevel window as the compositor sees it.
 #[derive(Debug, Clone, Default)]
 pub struct Window {
@@ -429,6 +443,8 @@ pub struct Client {
     viewports: HashMap<u32, ((f64, f64, f64, f64), (i32, i32))>,
     pub seen: Seen,
     pub error: Option<String>,
+    /// What the compositor asked of toplevels it made up ([`MADE_UP`]), oldest first.
+    pub made_up: Vec<MadeUp>,
 }
 
 impl Drop for Client {
@@ -498,6 +514,7 @@ impl Client {
             viewports: HashMap::new(),
             seen: Seen::default(),
             error: None,
+            made_up: Vec::new(),
         }
     }
 
@@ -1141,6 +1158,10 @@ impl Client {
 
     /// Tells a toplevel its size (0 x 0: its own choice) and states (xdg_toplevel.state).
     pub fn configure(&mut self, toplevel: u32, w: i32, h: i32, states: &[u32]) -> io::Result<()> {
+        if toplevel >= MADE_UP && !self.objects.contains_key(&toplevel) {
+            self.made_up.push(MadeUp::Configure(toplevel, w, h, states.to_vec()));
+            return Ok(());
+        }
         let Some(Obj::Toplevel { xdg }) = self.objects.get(&toplevel) else { return Ok(()) };
         let xdg = *xdg;
         let s = self.next_serial();
@@ -1151,6 +1172,10 @@ impl Client {
 
     /// Asks a toplevel to close (the user pressed its close button).
     pub fn close(&mut self, toplevel: u32) -> io::Result<()> {
+        if toplevel >= MADE_UP && !self.objects.contains_key(&toplevel) {
+            self.made_up.push(MadeUp::Close(toplevel));
+            return Ok(());
+        }
         if self.objects.contains_key(&toplevel) {
             self.send(toplevel, xdg_toplevel::event::CLOSE, vec![])?;
         }

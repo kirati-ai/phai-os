@@ -6,6 +6,7 @@ pub mod account;
 pub mod bamboo;
 pub mod boot;
 pub mod bt;
+pub mod xwayland;
 pub mod boot_ui;
 pub mod canvas;
 pub mod control_panel;

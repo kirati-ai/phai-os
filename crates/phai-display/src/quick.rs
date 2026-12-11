@@ -30,7 +30,9 @@ use phai_surface::Live;
 pub struct Quick {
     /// Wi-Fi on, and the network joined (empty: none).
     pub wifi: Option<(bool, String)>,
-    pub bluetooth: Option<bool>,
+    /// Bluetooth on, and the device it is with (empty: none); None: no Bluetooth in the machine
+    /// (or its service not running).
+    pub bluetooth: Option<(bool, String)>,
     pub night: bool,
     pub airplane: Option<bool>,
     pub saver: Option<bool>,
@@ -87,9 +89,10 @@ impl Quick {
                 Some((on, _)) => (*on, true, if *on { "ยังไม่ได้เชื่อมต่อ".into() } else { "ปิดอยู่".into() }),
                 None => (false, false, "ไม่มี Wi-Fi".into()),
             },
-            Tile::Bluetooth => match self.bluetooth {
-                Some(b) => (b, true, off(b)),
-                None => (false, false, format!("ยังไม่มีใน{}", crate::topbar::edition(false))),
+            Tile::Bluetooth => match &self.bluetooth {
+                Some((true, with)) if !with.is_empty() => (true, true, with.clone()),
+                Some((on, _)) => (*on, true, off(*on)),
+                None => (false, false, "ไม่มีบลูทูธ".into()),
             },
             Tile::Night => (self.night, true, off(self.night)),
             Tile::Airplane => match self.airplane {
@@ -441,7 +444,12 @@ mod tests {
     fn what_the_switches_say() {
         let q = Quick { wifi: Some((true, "office".into())), thai: true, layout: "เกษมณี".into(), ..Quick::default() };
         assert_eq!(q.state(Tile::Wifi), (true, true, "office".into()));
-        assert_eq!(q.state(Tile::Bluetooth), (false, false, format!("ยังไม่มีใน{}", crate::topbar::edition(false))));
+        assert_eq!(q.state(Tile::Bluetooth), (false, false, "ไม่มีบลูทูธ".into()));
+        // Bluetooth on, with what it is connected to; on with nothing; off (or blocked by the airplane switch)
+        let bt = |on: bool, with: &str| Quick { bluetooth: Some((on, with.into())), ..Quick::default() }.state(Tile::Bluetooth);
+        assert_eq!(bt(true, "แป้นพิมพ์ Phai"), (true, true, "แป้นพิมพ์ Phai".into()));
+        assert_eq!(bt(true, ""), (true, true, "เปิดอยู่".into()));
+        assert_eq!(bt(false, "ignored"), (false, true, "ปิดอยู่".into()));
         assert_eq!(q.state(Tile::Saver).1, false);
         assert_eq!(q.state(Tile::Lang), (true, true, "เกษมณี".into()));
         let q = Quick { wifi: Some((true, String::new())), airplane: Some(true), ..Quick::default() };

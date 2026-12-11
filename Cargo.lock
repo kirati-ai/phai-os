@@ -1248,6 +1248,7 @@ dependencies = [
  "phai-sys",
  "phai-wayland",
  "phai-wifi",
+ "phai-x11",
 ]
 
 [[package]]
@@ -1662,6 +1663,10 @@ dependencies = [
  "phai-surface",
  "phai-ui",
 ]
+
+[[package]]
+name = "phai-x11"
+version = "0.1.0"
 
 [[package]]
 name = "phai-xml"

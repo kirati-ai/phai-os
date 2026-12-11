@@ -57,6 +57,10 @@ profile_phai_desktop() {
 	# Windows programs (the owner: "จัดให้หมดเลย"), with Latin fonts. No Firefox, Thunderbird or
 	# LibreOffice (the owner, 2026-12-06: "เราต้องถอดออกทั้งหมด เพราะฉันจะเขียนด้วย rust ทั้งหมด")
 	apks="$apks wine font-noto dbus"
+	# X11 programs on Phai's Wayland (ด8; the owner, 2026-12-11: "อนุญาต ดาวน์โหลดทั้งหมดเลย"):
+	# Xwayland, started by phai-display only when an X program connects (crates/phai-display's
+	# xwayland.rs; phai-display is its window manager, crates/phai-x11); its keymaps need xkbcomp
+	apks="$apks xwayland xkbcomp xkeyboard-config"
 	# Everyday programs until Phai's own come through Studio (the owner: "อนุญาต จัดให้หมดเลย"):
 	# files, films and music with sound, terminal
 	apks="$apks thunar

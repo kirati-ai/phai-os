@@ -29,6 +29,8 @@ phai-wifi = { path = "../phai-wifi" }
 phai-print = { path = "../phai-print" }
 # Bluetooth through phai-bluetooth's owner and its control socket (แผงควบคุม > บลูทูธ)
 phai-bluetooth = { path = "../phai-bluetooth" }
+# X11 programs through Xwayland: phai-display is its window manager (xwayland.rs; ด8)
+phai-x11 = { path = "../phai-x11" }
 # Forms designed in Phai Studio (platform = "phai"), drawn in water-drop glass; the springs too.
 phai-surface = { path = "../../../phai-studio/crates/phai-surface" }
 # The login curtain's grove put together by the graphics card (the feature gpu)

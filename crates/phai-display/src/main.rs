@@ -40,7 +40,12 @@ mod desk {
     }
     extern "C" {
         fn poll(fds: *mut PollFd, n: u64, timeout: i32) -> i32;
+        fn accept(fd: i32, addr: *mut u8, len: *mut u32) -> i32;
+        fn close(fd: i32) -> i32;
     }
+
+    /// Alpine's X server for Wayland (temporary, decision 38).
+    const XWAYLAND: &str = "/usr/bin/Xwayland";
 
     type Key = (u64, u32);
 
@@ -69,6 +74,44 @@ mod desk {
         hidden_until: Option<Instant>,
         /// Snapped into a zone (shell::Zone), and where it was before (its content), to go back to.
         snap: Option<(shell::Zone, Rect)>,
+    }
+
+    /// An X window as phai-display knows it (ด8, XWayland): what the window manager told of it, and
+    /// the Phai window or menu it is shown as.
+    #[derive(Default)]
+    struct XWin {
+        override_redirect: bool,
+        mapped: bool,
+        surface: Option<u32>,
+        /// Where X has it (the root's units, the screen's).
+        geo: (i32, i32, i32, i32),
+        title: String,
+        class: String,
+        transient: Option<u32>,
+        /// The made-up toplevel (a window) or popup (a menu) id it is shown with, once mapped and
+        /// with its surface.
+        shown: Option<u32>,
+        /// The place last told to X (to tell only changes).
+        told: Option<(i32, i32, i32, i32)>,
+    }
+
+    /// Xwayland running: its process, its Wayland client, the window manager's connection (made
+    /// on a thread until it answers), the X windows.
+    struct XRun {
+        child: Child,
+        client: u64,
+        fd: RawFd,
+        wm: Option<(phai_x11::Conn, phai_x11::Wm)>,
+        ready: Option<std::sync::mpsc::Receiver<Result<(phai_x11::Conn, phai_x11::Wm), String>>>,
+        windows: HashMap<u32, XWin>,
+        next_id: u32,
+        focused: Option<u32>,
+        /// Its clients counted (X-Resource): the question waiting, when last asked, the last count,
+        /// and since when only the window manager has been left.
+        count_seq: Option<u64>,
+        counted: Instant,
+        clients: usize,
+        idle_since: Option<Instant>,
     }
 
     fn born() -> u64 {
@@ -295,6 +338,11 @@ mod desk {
         breeze_off: bool,
         clients: HashMap<u64, Client>,
         next_client: u64,
+        /// XWayland: the X display's sockets waiting (None: none could be made, or Xwayland is not
+        /// installed); Xwayland while it runs; when it was started lately (a crash loop stops).
+        x_sockets: Option<phai_display::xwayland::Sockets>,
+        x_run: Option<XRun>,
+        x_starts: Vec<Instant>,
         wins: Vec<Win>,
         focus: Option<Key>,
         kb: Keyboard,
@@ -894,6 +942,9 @@ mod desk {
             look,
             clients: HashMap::new(),
             next_client: 1,
+            x_sockets: None,
+            x_run: None,
+            x_starts: vec![],
             wins: vec![],
             focus: None,
             kb: Keyboard::default(),
@@ -1115,6 +1166,17 @@ mod desk {
             if let Some(a) = &d.asks {
                 fds.push(PollFd { fd: a.as_raw_fd(), events: 1, revents: 0 });
             }
+            // XWayland: its sockets while it does not run (an X program knocking starts it), the
+            // window manager's connection while it does
+            let x_base = fds.len();
+            let x_fds: Vec<RawFd> = match (&d.x_run, &d.x_sockets) {
+                (Some(x), _) if x.wm.is_some() => vec![x.fd],
+                (None, Some(s)) => phai_display::xwayland::knocked(s),
+                _ => vec![],
+            };
+            for fd in &x_fds {
+                fds.push(PollFd { fd: *fd, events: 1, revents: 0 });
+            }
             let flips = d.screen.flipping();
             if flips {
                 fds.push(PollFd { fd: d.screen.fd(), events: 1, revents: 0 });
@@ -1141,6 +1203,14 @@ mod desk {
                     eprintln!("phai-display: client {id} came");
                 }
             }
+            if fds.get(x_base..x_base + x_fds.len()).is_some_and(|f| f.iter().any(|p| p.revents != 0)) {
+                if d.x_run.is_some() {
+                    d.x_read();
+                } else {
+                    d.x_start();
+                }
+            }
+            d.x_tick();
             for (n, k) in ckeys.iter().enumerate() {
                 if fds[1 + n].revents == 0 {
                     continue;
@@ -1929,6 +1999,10 @@ mod desk {
             // ~/.config from etc/skel, etc/fonts/conf.d/60-phai.conf on the CD)
             let look = [("GTK_THEME", "Adwaita:dark"), ("ADW_DEBUG_COLOR_SCHEME", "prefer-dark"), ("MOZ_ENABLE_WAYLAND", "1"), ("QT_QPA_PLATFORM", "wayland"), ("SAL_USE_VCLPLUGIN", "gtk3"), ("GDK_BACKEND", "wayland"), ("LANG", "th_TH.UTF-8"), ("WAYLAND_DISPLAY", "wayland-0")];
             c.envs(look).env_remove("DISPLAY");
+            // X programs reach Phai through Xwayland, started when the first one connects
+            if let Some(s) = &self.x_sockets {
+                c.env("DISPLAY", format!(":{}", s.display));
+            }
             // the text size: GTK's text alone (GDK_DPI_SCALE), Phai Studio's programs (PHAI_TEXT_PX)
             c.env("GDK_DPI_SCALE", format!("{:.3}", shell::text_k())).env("PHAI_TEXT_PX", shell::text_px().to_string());
             match self.person.as_ref().filter(|_| !root) {
@@ -1955,6 +2029,16 @@ mod desk {
         /// The person's session: their own message bus (D-Bus) and sound (PipeWire, WirePlumber,
         /// the PulseAudio side for older programs), each only where it is installed.
         fn start_session(&mut self) {
+            // XWayland's sockets, waited on (Xwayland itself starts when an X program connects)
+            if self.x_sockets.is_none() && std::path::Path::new(XWAYLAND).exists() {
+                match phai_display::xwayland::bind() {
+                    Ok(s) => {
+                        eprintln!("phai-display: X programs on :{} (Xwayland starts when one connects)", s.display);
+                        self.x_sockets = Some(s);
+                    }
+                    Err(e) => eprintln!("phai-display: no X display: {e}"),
+                }
+            }
             // บลูทูธ: the link to its owner, kept for the session (a device asking to pair opens the page)
             if self.bt.is_none() {
                 self.bt = Some(phai_display::bt::start(phai_display::bt::SOCKET));
@@ -2603,12 +2687,7 @@ mod desk {
                     }
                     // บลูทูธ: devices looked for while the page is open
                     if p == 12 {
-                        self.bt_note.clear();
-                        if let Some(a) = self.bt_adapters.iter().find(|a| a.power) {
-                            let i = a.index;
-                            self.bt_send(format!("scan on hci{i}"));
-                            self.bt_scanning = Some(i);
-                        }
+                        self.bt_look();
                     }
                     // ออฟฟิศ in no office: the Servers looked for at once
                     if p == 9 && self.office_rx.is_none() && self.office_may() {
@@ -2993,7 +3072,16 @@ mod desk {
             let battery = self.battery.map(|b| format!("{}%{}", b.percent, if b.charging { " · กำลังชาร์จ" } else if b.plugged { " · เสียบสายอยู่" } else { "" })).unwrap_or_default();
             phai_display::quick::Quick {
                 wifi,
-                bluetooth: None,
+                // the first adapter that is on (else the first), and what is connected through it
+                bluetooth: self.bt_adapters.iter().find(|a| a.power).or(self.bt_adapters.first()).filter(|_| matches!(self.bt_up, Some(Ok(())))).map(|a| {
+                    let with: Vec<&str> = self.bt_devices.iter().filter(|d| d.index == a.index && d.connected).map(|d| d.label.as_str()).collect();
+                    let line = match with.len() {
+                        0 => String::new(),
+                        1 => with[0].to_string(),
+                        n => format!("{} อุปกรณ์", n),
+                    };
+                    (a.power && a.rfkill == "no", line)
+                }),
                 night: self.night,
                 airplane: self.quick_hw.1,
                 saver: self.quick_hw.2,
@@ -3054,7 +3142,22 @@ mod desk {
                     self.power_do(d);
                 }
                 Press::Switch(Tile::Lang) => self.switch_language(),
-                Press::Switch(Tile::Bluetooth) | Press::More(Tile::Bluetooth) => {}
+                // the same as แผงควบคุม > บลูทูธ's switch, on the adapter it shows
+                Press::Switch(Tile::Bluetooth) => {
+                    if let Some(a) = self.bt_adapters.iter().find(|a| a.power).or(self.bt_adapters.first()).filter(|_| matches!(self.bt_up, Some(Ok(())))) {
+                        let (i, on) = (a.index, !a.power);
+                        self.bt_send(format!("power {} hci{i}", if on { "on" } else { "off" }));
+                        if !on {
+                            self.bt_scanning = None;
+                        }
+                    }
+                }
+                Press::More(Tile::Bluetooth) => {
+                    self.quick_open = false;
+                    self.cp_view.page = 12;
+                    self.open_settings();
+                    self.bt_look();
+                }
                 Press::More(Tile::Wifi) => {
                     self.quick_open = false;
                     self.cp_view.page = 2;
@@ -3141,6 +3244,354 @@ mod desk {
             }
         }
 
+        /// Xwayland started for an X program knocking on the display's sockets: its Wayland end
+        /// becomes a client, its window manager's connection is set up on a thread (it answers only
+        /// once Xwayland has its Wayland globals, which this loop gives).
+        fn x_start(&mut self) {
+            let Some(s) = &self.x_sockets else { return };
+            if !phai_display::xwayland::may_start(&self.x_starts, Instant::now()) {
+                // a crash loop: the knock is turned away (the program sees no display) until a minute has passed
+                for fd in phai_display::xwayland::knocked(s) {
+                    // SAFETY: accept(2) on our own listening socket; the connection is closed at once
+                    let c = unsafe { accept(fd, std::ptr::null_mut(), std::ptr::null_mut()) };
+                    if c >= 0 {
+                        unsafe { close(c) };
+                    }
+                }
+                return;
+            }
+            self.x_starts.retain(|t| t.elapsed() < Duration::from_secs(60));
+            self.x_starts.push(Instant::now());
+            let cmd = self.command_as(XWAYLAND, false);
+            let st = match phai_display::xwayland::start(s, cmd) {
+                Ok(st) => st,
+                Err(e) => {
+                    eprintln!("phai-display: {XWAYLAND}: {e}; X programs get no display");
+                    self.x_sockets = None;
+                    return;
+                }
+            };
+            eprintln!("phai-display: Xwayland started ({}) on :{}", st.child.id(), s.display);
+            let scr = self.wl_screen();
+            let id = self.next_client;
+            self.next_client += 1;
+            self.clients.insert(id, Client::with(st.wayland, scr, Some(self.keymap)));
+            let fd = st.wm.as_raw_fd();
+            let (tx, rx) = std::sync::mpsc::channel();
+            let wm = st.wm;
+            // the setup waits for Xwayland, which answers once this loop has answered it as a
+            // Wayland program: so on a thread (phai-x11 makes the socket non-blocking after it)
+            std::thread::spawn(move || {
+                let r = phai_x11::Conn::setup(wm).map_err(|e| e.to_string()).and_then(|mut c| phai_x11::Wm::new(&mut c).map(|w| (c, w)).map_err(|e| e.to_string()));
+                let _ = tx.send(r);
+            });
+            self.x_run = Some(XRun { child: st.child, client: id, fd, wm: None, ready: Some(rx), windows: HashMap::new(), next_id: 0, focused: None, count_seq: None, counted: Instant::now(), clients: 1, idle_since: None });
+        }
+
+        /// Xwayland gone: its windows with it, its process reaped, the sockets waited on again.
+        fn x_stop(&mut self, why: &str) {
+            let Some(mut x) = self.x_run.take() else { return };
+            eprintln!("phai-display: Xwayland ended ({why})");
+            let _ = x.child.kill();
+            let _ = x.child.wait();
+            if self.clients.remove(&x.client).is_some() {
+                self.client_gone(x.client);
+            }
+        }
+
+        /// The window manager's connection read: X's events turned into Phai's windows and menus.
+        fn x_read(&mut self) {
+            let Some(x) = self.x_run.as_mut() else { return };
+            let Some((conn, wm)) = x.wm.as_mut() else { return };
+            let evs = match conn.read_events() {
+                Ok(e) => e,
+                Err(e) => {
+                    let why = format!("the window manager's connection: {e:?}");
+                    self.x_stop(&why);
+                    return;
+                }
+            };
+            let mut out = vec![];
+            for e in &evs {
+                // the clients counted: phai-display's own question, not the window manager's
+                if let phai_x11::Event::Reply { seq, reply: phai_x11::Reply::Clients { bases } } = e {
+                    if Some(*seq) == x.count_seq {
+                        x.count_seq = None;
+                        x.clients = phai_display::xwayland::programs(bases, conn.info().resource_id_base);
+                        if x.clients > 0 {
+                            x.idle_since = None;
+                        } else if x.idle_since.is_none() {
+                            x.idle_since = Some(Instant::now());
+                        }
+                        continue;
+                    }
+                }
+                out.extend(wm.handle(conn, e));
+            }
+            if !evs.is_empty() {
+                wm.client_list(conn);
+            }
+            let _ = conn.flush();
+            for e in out {
+                self.x_event(e);
+            }
+        }
+
+        /// One thing the window manager said of an X window.
+        fn x_event(&mut self, e: phai_x11::WmEvent) {
+            use phai_x11::WmEvent as E;
+            let Some(k) = self.x_run.as_ref().map(|x| x.client) else { return };
+            // the log: a window's life (not its moves, titles or hints)
+            if matches!(e, E::New { .. } | E::Surface { .. } | E::Map { .. } | E::Unmap { .. } | E::Destroy { .. }) {
+                eprintln!("phai-display: X {e:?}");
+            }
+            macro_rules! xw {
+                ($w:expr) => {
+                    self.x_run.as_mut().and_then(|x| x.windows.get_mut(&$w))
+                };
+            }
+            match e {
+                E::New { window, override_redirect, x: wx, y, w, h } => {
+                    let Some(x) = self.x_run.as_mut() else { return };
+                    // a bounded count: a program making windows without end is not followed past it
+                    if x.windows.len() < 4096 {
+                        x.windows.insert(window, XWin { override_redirect, geo: (wx as i32, y as i32, w as i32, h as i32), ..Default::default() });
+                    }
+                }
+                E::Surface { window, surface } => {
+                    if let Some(w) = xw!(window) {
+                        w.surface = Some(surface);
+                    }
+                    self.x_show(window);
+                }
+                E::Map { window } => {
+                    if let Some(w) = xw!(window) {
+                        w.mapped = true;
+                    }
+                    self.x_show(window);
+                }
+                E::Unmap { window } => {
+                    if let Some(w) = xw!(window) {
+                        w.mapped = false;
+                    }
+                    self.x_hide(window);
+                }
+                E::Destroy { window } => {
+                    self.x_hide(window);
+                    if let Some(x) = self.x_run.as_mut() {
+                        x.windows.remove(&window);
+                        if x.focused == Some(window) {
+                            x.focused = None;
+                        }
+                    }
+                }
+                E::Configure { window, x: wx, y, w, h } => {
+                    let Some(xw) = xw!(window) else { return };
+                    xw.geo = (wx as i32, y as i32, w as i32, h as i32);
+                    // a menu moved: its popup follows
+                    if xw.override_redirect && xw.shown.is_some() {
+                        self.x_hide(window);
+                        self.x_show(window);
+                    }
+                }
+                E::Title { window, title } => {
+                    let Some(xw) = xw!(window) else { return };
+                    xw.title = title.clone();
+                    let shown = xw.shown;
+                    if let (Some(t), Some(c)) = (shown, self.clients.get_mut(&k)) {
+                        if let Some(win) = c.windows.iter_mut().find(|w| w.toplevel == t) {
+                            win.title = title;
+                            c.changed = true;
+                        }
+                    }
+                }
+                E::Class { window, class, .. } => {
+                    let Some(xw) = xw!(window) else { return };
+                    xw.class = class.clone();
+                    let shown = xw.shown;
+                    if let (Some(t), Some(c)) = (shown, self.clients.get_mut(&k)) {
+                        if let Some(win) = c.windows.iter_mut().find(|w| w.toplevel == t) {
+                            win.app_id = class;
+                        }
+                    }
+                }
+                E::Transient { window, parent } => {
+                    if let Some(xw) = xw!(window) {
+                        xw.transient = parent;
+                    }
+                }
+                E::Fullscreen { window, on } => self.x_ask(window, Ask::Fullscreen(on)),
+                E::Maximize { window, on } => self.x_ask(window, Ask::Maximize(on)),
+                E::Minimize { window } => self.x_ask(window, Ask::Minimize),
+                E::MoveResize { window, edge } => {
+                    // _NET_WM_MOVERESIZE's edges (EWMH: 0 top-left, clockwise to 7 left; 8 move) as xdg's
+                    let a = match edge {
+                        None | Some(8) => Ask::Move,
+                        Some(e) => Ask::Resize([5, 1, 9, 8, 10, 2, 6, 4].get(e as usize).copied().unwrap_or(10)),
+                    };
+                    self.x_ask(window, a);
+                }
+                E::Activate { window } => {
+                    let shown = xw!(window).and_then(|w| w.shown);
+                    if let Some(t) = shown {
+                        if let Some(i) = self.index((k, t)) {
+                            self.wins[i].minimized = false;
+                        }
+                        self.set_focus(Some((k, t)));
+                    }
+                }
+                _ => {}
+            }
+            self.full = true;
+        }
+
+        /// A request of an X window carried out as a Wayland window's.
+        fn x_ask(&mut self, window: u32, a: Ask) {
+            let Some(x) = &self.x_run else { return };
+            let Some(t) = x.windows.get(&window).and_then(|w| w.shown) else { return };
+            let k = x.client;
+            if let Some(c) = self.clients.get_mut(&k) {
+                c.asks.push((t, a));
+            }
+        }
+
+        /// An X window shown once it is mapped and has its surface: a window with Phai's frame, or a
+        /// menu (override-redirect) over the X window it belongs to.
+        fn x_show(&mut self, window: u32) {
+            let Some(x) = self.x_run.as_mut() else { return };
+            let k = x.client;
+            let Some(xw) = x.windows.get(&window) else { return };
+            let (Some(surface), true, None) = (xw.surface, xw.mapped, xw.shown) else { return };
+            let id = phai_wayland::server::MADE_UP + x.next_id;
+            x.next_id = (x.next_id + 1) % 0x0FFF_FFFF;
+            if !xw.override_redirect {
+                let win = phai_wayland::server::Window { toplevel: id, surface, title: xw.title.clone(), app_id: xw.class.clone(), geometry: None, framed: true };
+                if let Some(c) = self.clients.get_mut(&k) {
+                    c.windows.push(win);
+                    c.changed = true;
+                }
+                if let Some(xw) = x.windows.get_mut(&window) {
+                    xw.shown = Some(id);
+                }
+                return;
+            }
+            // a menu: over the X window it is for (its transient, else the one with the keyboard,
+            // else the last shown), placed where X has it relative to where that window is
+            let (gx, gy, gw, gh) = xw.geo;
+            let owner = xw.transient.filter(|t| x.windows.get(t).is_some_and(|w| w.shown.is_some() && !w.override_redirect)).or(x.focused).or_else(|| x.windows.iter().filter(|(_, w)| w.shown.is_some() && !w.override_redirect).map(|(k, _)| *k).max());
+            let Some(parent) = owner.and_then(|o| x.windows.get(&o)) else { return };
+            let (Some(psurf), Some(pgeo)) = (parent.surface, parent.told.or(Some(parent.geo))) else { return };
+            let pop = phai_wayland::server::PopupView { popup: id, surface, parent: psurf, x: gx - pgeo.0, y: gy - pgeo.1, w: gw, h: gh, geometry: None, grab: false };
+            if let Some(c) = self.clients.get_mut(&k) {
+                c.popups.push(pop);
+            }
+            if let Some(xw) = x.windows.get_mut(&window) {
+                xw.shown = Some(id);
+            }
+        }
+
+        /// An X window no longer shown (unmapped or gone).
+        fn x_hide(&mut self, window: u32) {
+            let Some(x) = self.x_run.as_mut() else { return };
+            let k = x.client;
+            let Some(id) = x.windows.get_mut(&window).and_then(|w| w.shown.take()) else { return };
+            if let Some(w) = x.windows.get_mut(&window) {
+                w.told = None;
+            }
+            if let Some(c) = self.clients.get_mut(&k) {
+                c.windows.retain(|w| w.toplevel != id);
+                c.popups.retain(|p| p.popup != id);
+                c.changed = true;
+            }
+        }
+
+        /// Each loop: the window manager's thread answered; X told where its windows are shown (a
+        /// menu is placed by the program from where X has its window); the keyboard's window told;
+        /// what phai-display asked of X windows (a size, a close) carried out.
+        fn x_tick(&mut self) {
+            let Some(x) = self.x_run.as_mut() else { return };
+            if let Some(rx) = &x.ready {
+                match rx.try_recv() {
+                    Ok(Ok(m)) => {
+                        eprintln!("phai-display: Xwayland's window manager ready");
+                        x.wm = Some(m);
+                        x.ready = None;
+                    }
+                    Ok(Err(e)) => {
+                        let why = format!("the window manager could not start: {e}");
+                        self.x_stop(&why);
+                        return;
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        self.x_stop("the window manager's thread ended");
+                        return;
+                    }
+                }
+            }
+            if let Ok(Some(st)) = x.child.try_wait() {
+                let why = format!("Xwayland exited ({st})");
+                self.x_stop(&why);
+                return;
+            }
+            let Some(x) = self.x_run.as_ref() else { return };
+            if x.wm.is_none() {
+                return;
+            }
+            // no X program for a while: Xwayland ended (it costs memory); the sockets wait again
+            if phai_display::xwayland::idle_enough(x.clients, x.idle_since, Instant::now()) {
+                self.x_stop("no X program left");
+                return;
+            }
+            let k = x.client;
+            let asked: Vec<phai_wayland::server::MadeUp> = self.clients.get_mut(&k).map(|c| std::mem::take(&mut c.made_up)).unwrap_or_default();
+            // where each shown X window is now, and its size asked
+            let mut place: Vec<(u32, (i32, i32, i32, i32))> = vec![];
+            let mut close: Vec<u32> = vec![];
+            for (&xid, xw) in &x.windows {
+                let Some(t) = xw.shown.filter(|_| !xw.override_redirect) else { continue };
+                let Some(i) = self.index((k, t)) else { continue };
+                let Some((r, _)) = self.content(&self.wins[i]) else { continue };
+                let mut want = (r.x, r.y, r.w, r.h);
+                for a in &asked {
+                    match a {
+                        phai_wayland::server::MadeUp::Configure(id, w, h, _) if *id == t && *w > 0 && *h > 0 => want = (r.x, r.y, *w, *h),
+                        phai_wayland::server::MadeUp::Close(id) if *id == t => close.push(xid),
+                        _ => {}
+                    }
+                }
+                if xw.told != Some(want) {
+                    place.push((xid, want));
+                }
+            }
+            let focus = self.focus.and_then(|(fk, ft)| (fk == k).then(|| x.windows.iter().find(|(_, w)| w.shown == Some(ft)).map(|(id, _)| *id)).flatten());
+            let Some(x) = self.x_run.as_mut() else { return };
+            let Some((conn, wm)) = x.wm.as_mut() else { return };
+            for (xid, (px, py, pw, ph)) in place {
+                wm.configure(conn, xid, px.clamp(-32768, 32767) as i16, py.clamp(-32768, 32767) as i16, pw.clamp(1, 32767) as u16, ph.clamp(1, 32767) as u16);
+                if let Some(w) = x.windows.get_mut(&xid) {
+                    w.told = Some((px, py, pw, ph));
+                }
+            }
+            for xid in close {
+                wm.close(conn, xid);
+            }
+            if x.count_seq.is_none() && x.counted.elapsed() >= phai_display::xwayland::COUNT_EVERY {
+                if let Some(op) = wm.xres_opcode() {
+                    x.count_seq = Some(conn.xres_query_clients(op));
+                    x.counted = Instant::now();
+                }
+            }
+            if focus != x.focused {
+                wm.focus(conn, focus);
+                if let Some(f) = focus {
+                    wm.raise(conn, f);
+                }
+                x.focused = focus;
+            }
+            let _ = conn.flush();
+        }
+
         /// A request to Bluetooth's owner (answered in bt_tick).
         fn bt_send(&mut self, line: String) {
             match &self.bt {
@@ -3152,6 +3603,15 @@ mod desk {
         }
 
         /// A device's name as the page shows it.
+        /// บลูทูธ's page opened: devices looked for while it shows (stopped when it closes).
+        fn bt_look(&mut self) {
+            self.bt_note.clear();
+            if let Some(i) = self.bt_adapters.iter().find(|a| a.power).map(|a| a.index).filter(|_| self.bt_scanning.is_none()) {
+                self.bt_send(format!("scan on hci{i}"));
+                self.bt_scanning = Some(i);
+            }
+        }
+
         fn bt_name(&self, i: u16, a: phai_bluetooth::Address) -> String {
             self.bt_devices.iter().find(|d| d.index == i && d.address == a).map(|d| d.label_th()).unwrap_or_else(|| a.to_string())
         }
@@ -4395,6 +4855,9 @@ mod desk {
         }
 
         fn client_gone(&mut self, k: u64) {
+            if self.x_run.as_ref().is_some_and(|x| x.client == k) {
+                self.x_stop("its Wayland connection closed");
+            }
             if self.selection.as_ref().is_some_and(|s| s.0 == k) {
                 self.selection = None;
             }
