@@ -14,6 +14,15 @@
 //! switch_root does) and becomes the command line's init= (phai-init), else /sbin/init. When the
 //! root cannot be found it says so on the console and waits: the boot menu's other entry is the
 //! way back.
+//!
+//! Hibernation (Documentation/power/swsusp.rst): when the line says `resume=` (UUID=, LABEL=,
+//! /dev/... or MAJ:MIN) and not `noresume`, the swap is found (its header read, by UUID) once the
+//! root's disk is found and before the root is mounted at all (a read-only ext4 mount may still
+//! replay its journal); an image whose root was mounted since is set aside (swap::verdict); its offset
+//! written to /sys/power/resume_offset when given, then its number to /sys/power/resume: with an
+//! image the kernel restores the machine and this program never goes on; without one (or with an
+//! image of another kernel, which the kernel refuses and discards) the write returns and the boot
+//! goes on as usual. The number stays set, which is how phai-display knows hibernate can work.
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -114,7 +123,7 @@ fn list(file: &str) -> Result<(), String> {
 
 #[cfg(unix)]
 mod boot {
-    use phai_initramfs::{ext4_label, ext4_uuid, parse_cmdline, Root};
+    use phai_initramfs::{ext4_label, ext4_uuid, parse_cmdline, swap, Cmdline, Root};
     use std::ffi::CString;
     use std::io::{Read, Write};
     use std::os::raw::{c_char, c_int, c_long, c_ulong, c_void};
@@ -250,6 +259,100 @@ mod boot {
         None
     }
 
+    /// How long the swap named by `resume=` is waited for (it is nearly always on the root's
+    /// disk, there in the same moment; a disk taken out must not hold every boot for long).
+    const RESUME_WAIT: Duration = Duration::from_secs(5);
+
+    /// `resume=`: the swap found and given to the kernel, which restores the image in it (and
+    /// never comes back here) or finds none and returns. Before any file system is mounted.
+    /// An image whose root was mounted since it was made (swap::verdict) is set aside here, its
+    /// swap's signature put back, so it is never restored onto a disk that changed.
+    fn resume(cmd: &Cmdline) {
+        let Some(spec) = &cmd.resume else { return };
+        if cmd.noresume {
+            say("noresume: no hibernation image looked for");
+            return;
+        }
+        if !std::path::Path::new("/sys/power/resume").exists() {
+            say("this kernel cannot resume from hibernation (no /sys/power/resume)");
+            return;
+        }
+        let page = swap::page_size();
+        let t0 = Instant::now();
+        let found = loop {
+            if let Some(f) = swap::find(std::path::Path::new("/sys/class/block"), std::path::Path::new("/dev"), spec, page) {
+                break Some(f);
+            }
+            if t0.elapsed() >= RESUME_WAIT {
+                break None;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        let Some(f) = found else {
+            say(&format!("resume: the swap {spec:?} did not appear in {} s; booting as usual", RESUME_WAIT.as_secs()));
+            return;
+        };
+        let dev = format!("/dev/{}", f.name);
+        // the header: at the device's start, or `resume_offset` pages into it (a swap file)
+        let at = cmd.resume_offset.unwrap_or(0).saturating_mul(page as u64);
+        let mut head = vec![0u8; page];
+        let read = std::fs::File::open(&dev).and_then(|mut d| {
+            use std::io::{Seek, SeekFrom};
+            d.seek(SeekFrom::Start(at))?;
+            d.read_exact(&mut head)
+        });
+        if let Err(e) = read {
+            say(&format!("resume: {dev} at {at}: {e}; booting as usual"));
+            return;
+        }
+        let verdict = swap::verdict(&head, root_by_uuid);
+        if let swap::Verdict::SetAside(why) = &verdict {
+            // the swap's own signature back over the image: neither the kernel now nor a later
+            // boot can restore it
+            say(&format!("resume: the hibernation image on {dev} is not restored: {why}"));
+            swap::restore(&mut head);
+            let w = std::fs::OpenOptions::new().write(true).open(&dev).and_then(|mut d| {
+                use std::io::{Seek, SeekFrom};
+                d.seek(SeekFrom::Start(at))?;
+                d.write_all(&head)?;
+                d.sync_all()
+            });
+            if let Err(e) = w {
+                // the kernel must not see it: no resume device this boot (hibernate not offered)
+                say(&format!("resume: setting the image on {dev} aside: {e}; not resuming"));
+                return;
+            }
+        }
+        if let Some(off) = cmd.resume_offset {
+            if let Err(e) = std::fs::write("/sys/power/resume_offset", off.to_string()) {
+                say(&format!("resume: /sys/power/resume_offset {off}: {e}; not resuming"));
+                return;
+            }
+        }
+        let image = matches!(verdict, swap::Verdict::Restore | swap::Verdict::Unchecked);
+        say(&format!("resume: {dev} ({}) {}", f.number, if image { "holds a hibernation image: restoring it" } else { "is the resume device; no image to restore" }));
+        // with a good image the kernel restores the machine here and nothing below runs
+        let r = std::fs::write("/sys/power/resume", &f.number);
+        match (r, image) {
+            (Err(e), _) => say(&format!("resume: /sys/power/resume {}: {e}; booting as usual", f.number)),
+            (Ok(()), true) => say("resume: the image was not restored (made by another kernel, or damaged); the kernel set it aside; booting as usual"),
+            (Ok(()), false) => {}
+        }
+    }
+
+    /// An ext4 file system's first 2048 bytes, found by its UUID among the block devices.
+    fn root_by_uuid(u: &[u8; 16]) -> Option<Vec<u8>> {
+        let mut names: Vec<String> = std::fs::read_dir("/sys/class/block").ok()?.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        for n in names {
+            let mut head = vec![0u8; 2048];
+            if std::fs::File::open(format!("/dev/{n}")).and_then(|mut f| f.read_exact(&mut head)).is_ok() && ext4_uuid(&head) == Some(*u) {
+                return Some(head);
+            }
+        }
+        None
+    }
+
     /// The initramfs's own files freed (they are in memory), as switch_root does; the disk
     /// mounted at /newroot and the moved mounts are left alone.
     fn free_own() {
@@ -268,6 +371,9 @@ mod boot {
         load_modules();
         let Some(root) = cmd.root.clone() else { stuck("the command line names no root= (UUID=, LABEL= or /dev/...)") };
         let Some(dev) = find_root(&root) else { stuck(&format!("the root disk ({root:?}) did not appear in 20 s")) };
+        // hibernation's image, before any file system is mounted (swsusp.rst): the root's disk
+        // is there by now (found, not mounted), so its image can be checked against it
+        resume(&cmd);
         let fstype = cmd.fstype.clone().unwrap_or_else(|| "ext4".into());
         if let Err(e) = mnt(&dev, "/newroot", &fstype, if cmd.rw { 0 } else { MS_RDONLY }) {
             stuck(&format!("mounting {dev} ({fstype}): {e}"));

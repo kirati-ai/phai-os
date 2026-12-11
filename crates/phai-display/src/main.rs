@@ -411,7 +411,7 @@ mod desk {
         power_clock: (Instant, std::time::SystemTime),
         backlight_dim: Option<f32>,
         backlight_saver: Option<f32>,
-        suspend_rx: Option<std::sync::mpsc::Receiver<std::io::Result<()>>>,
+        suspend_rx: Option<std::sync::mpsc::Receiver<(&'static str, std::io::Result<()>)>>,
         /// The login page or the lock screen while Some; the person's session starts at the first
         /// right password of the boot.
         login: Option<shell::Login>,
@@ -5806,12 +5806,22 @@ mod desk {
             let mut woke = false;
             if let Some(rx) = &self.suspend_rx {
                 match rx.try_recv() {
-                    Ok(r) => {
+                    Ok((state, r)) => {
                         self.suspend_rx = None;
                         woke = true;
                         if let Err(e) = r {
-                            eprintln!("phai-display: sleep refused: {e}");
-                            self.toast(if self.english() { format!("The machine could not sleep ({e})") } else { format!("พักเครื่องไม่สำเร็จ ({e})") });
+                            eprintln!("phai-display: {state} refused: {e}");
+                            let en = self.english();
+                            // hibernate: the memory did not fit the swap (ENOSPC, ENOMEM) said as such
+                            let full = matches!(e.raw_os_error(), Some(28) | Some(12));
+                            self.toast(match (state == "disk", full, en) {
+                                (true, true, false) => "ไฮเบอร์เนตไม่สำเร็จ: พื้นที่ swap ไม่พอเก็บงานที่เปิดอยู่ ลองปิดบางโปรแกรมแล้วลองใหม่".to_string(),
+                                (true, true, true) => "Could not hibernate: the swap space cannot hold what is open; close some programs and try again".to_string(),
+                                (true, false, false) => format!("ไฮเบอร์เนตไม่สำเร็จ ({e})"),
+                                (true, false, true) => format!("Could not hibernate ({e})"),
+                                (false, _, false) => format!("พักเครื่องไม่สำเร็จ ({e})"),
+                                (false, _, true) => format!("The machine could not sleep ({e})"),
+                            });
                         }
                     }
                     Err(std::sync::mpsc::TryRecvError::Disconnected) => self.suspend_rx = None,
@@ -5859,7 +5869,7 @@ mod desk {
             std::thread::spawn(move || {
                 // the lock screen drawn before the machine stops
                 std::thread::sleep(Duration::from_millis(600));
-                let _ = tx.send(phai_display::power::machine::suspend(state));
+                let _ = tx.send((state, phai_display::power::machine::suspend(state)));
             });
         }
 

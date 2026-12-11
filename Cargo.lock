@@ -1367,6 +1367,9 @@ dependencies = [
 [[package]]
 name = "phai-init"
 version = "0.1.0"
+dependencies = [
+ "phai-initramfs",
+]
 
 [[package]]
 name = "phai-initramfs"
@@ -1384,6 +1387,7 @@ name = "phai-install"
 version = "0.1.0"
 dependencies = [
  "phai-fs",
+ "phai-initramfs",
  "phai-sys",
 ]
 

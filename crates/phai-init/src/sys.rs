@@ -41,6 +41,7 @@ extern "C" {
     fn mkfifo(path: *const u8, mode: u32) -> i32;
     fn getpid() -> i32;
     fn execv(path: *const u8, argv: *const *const u8) -> i32;
+    fn swapon(path: *const u8, flags: i32) -> i32;
 }
 
 const SIGHUP: i32 = 1;
@@ -338,6 +339,115 @@ impl Splash {
     }
 }
 
+/// fstab's swaps turned on (swapon(2)), in place of BusyBox's `swapon -a`: each found by UUID,
+/// label or path (phai_initramfs::swap), its header read first, and Phai's note written in it (the
+/// root's mount as it is now: `Stamp`), which the initramfs checks before restoring an image. A hibernation image still in it
+/// was not restored by this boot (none tried: `noresume`, another boot entry, the swap not there
+/// in time) and never can be now that the root is read-write: restoring it later would put back a
+/// machine whose disk has changed under it. So its swap's own signature is put back (the image
+/// set aside, as the kernel does when it reads one) before the swap is turned on, and the log
+/// says so. Already on: left. A line it cannot read is left to BusyBox's `swapon -a`, the way back.
+fn swaps_on() {
+    use phai_initramfs::swap;
+    let fstab = std::fs::read_to_string("/etc/fstab").unwrap_or_default();
+    let lines = crate::fstab_swaps(&fstab);
+    if lines.is_empty() {
+        return;
+    }
+    let page = swap::page_size();
+    // the root's superblock now that it is read-write (/proc/mounts names its device)
+    let root = std::fs::read_to_string("/proc/mounts").ok().and_then(|m| {
+        m.lines().find_map(|l| {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            (f.len() > 2 && f[1] == "/" && f[0].starts_with("/dev/")).then(|| f[0].to_string())
+        })
+    });
+    let root: Option<Vec<u8>> = root.and_then(|d| {
+        let mut h = vec![0u8; 2048];
+        std::fs::File::open(d).and_then(|mut f| f.read_exact(&mut h)).ok().map(|_| h)
+    });
+    let mut left = false;
+    for l in lines {
+        let path = match swap::Spec::parse(&l.spec) {
+            Some(swap::Spec::Path(p)) => p,
+            Some(spec) => match swap::find(std::path::Path::new("/sys/class/block"), std::path::Path::new("/dev"), &spec, page) {
+                Some(f) => format!("/dev/{}", f.name),
+                None => {
+                    log(&format!("swap {}: not found", l.spec));
+                    continue;
+                }
+            },
+            None => {
+                left = true;
+                continue;
+            }
+        };
+        let active = crate::active_swaps(&std::fs::read_to_string("/proc/swaps").unwrap_or_default());
+        if active.contains(&path) {
+            continue;
+        }
+        let mut head = vec![0u8; page];
+        let mut f = match std::fs::OpenOptions::new().read(true).write(true).open(&path) {
+            Ok(f) => f,
+            Err(e) => {
+                log(&format!("swap {path}: {e}"));
+                continue;
+            }
+        };
+        if let Err(e) = f.read_exact(&mut head) {
+            log(&format!("swap {path}: {e}"));
+            continue;
+        }
+        let Some(info) = swap::read(&head) else {
+            log(&format!("swap {path}: no swap signature: left off"));
+            continue;
+        };
+        let page_len = info.page;
+        let mut changed = false;
+        if info.sig == swap::Sig::Hibernated {
+            // the header page only: the image's own pages are free swap from now on
+            swap::restore(&mut head[..page_len]);
+            changed = true;
+        }
+        // Phai's note: the root as this boot made it read-write, so a later boot restores an
+        // image only onto the same, unchanged root (phai_initramfs::swap::verdict)
+        let note = root.as_deref().and_then(swap::Stamp::of_root);
+        if swap::Stamp::read(&head) != note {
+            swap::Stamp::write(&mut head[..page_len], note.as_ref());
+            changed = true;
+        }
+        if changed {
+            use std::io::{Seek, SeekFrom};
+            let r = f.seek(SeekFrom::Start(0)).and_then(|_| f.write_all(&head[..page_len])).and_then(|_| f.sync_all());
+            match (r, info.sig) {
+                (Ok(()), swap::Sig::Hibernated) => log(&format!("swap {path}: a hibernation image that this boot did not restore was set aside (it cannot be restored once the disk is in use)")),
+                (Ok(()), _) => {}
+                (Err(e), swap::Sig::Hibernated) => {
+                    log(&format!("swap {path}: a hibernation image is in it and could not be set aside ({e}): left off"));
+                    continue;
+                }
+                // without the note a later image is left to the kernel, as on any Linux
+                (Err(e), _) => log(&format!("swap {path}: its note could not be written: {e}")),
+            }
+        }
+        drop(f);
+        let cp = c(&path);
+        // SAFETY: swapon(2) with a NUL-terminated path that lives for the call, and its flags.
+        if unsafe { swapon(cp.as_ptr() as _, crate::swap_flags(&l)) } != 0 {
+            let e = std::io::Error::last_os_error();
+            // EBUSY: on already
+            if e.raw_os_error() != Some(16) {
+                log(&format!("swap {path}: {e}"));
+            }
+        } else {
+            log(&format!("swap {path}: on"));
+        }
+    }
+    if left {
+        run("swapon -a", Duration::from_secs(30), STEP_LOG);
+    }
+}
+
 /// The builtin steps: what OpenRC's scripts of the same names do.
 fn builtin(name: &str) {
     let t = |s: u64| Duration::from_secs(s);
@@ -419,9 +529,12 @@ fn builtin(name: &str) {
                 log(&format!("/ stays read-only: {}", std::io::Error::last_os_error()));
             }
         }
+        "swap" => swaps_on(),
         "localmount" => {
             run("mount -a", t(60), STEP_LOG);
-            run("swapon -a", t(30), STEP_LOG);
+            // a swap file needs its file system; a system whose runlevels have no `swap` (one
+            // installed before it) has its swaps turned on here as before
+            swaps_on();
         }
         "bootmisc" => {
             let _ = std::fs::create_dir_all("/run/lock");

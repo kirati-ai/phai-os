@@ -12,10 +12,14 @@
 //! - [`Cmdline`]: what the kernel's command line says (Documentation/admin-guide/kernel-parameters:
 //!   `root=`, `rootfstype=`, `init=`, `ro`/`rw`; `modules=` as Alpine's boot entries write it);
 //! - [`ext4_uuid`]: a disk's UUID from its ext4 superblock (Documentation/filesystems/ext4/
-//!   super.rst: at byte 1024; `s_magic` 0xEF53 at 0x38, `s_uuid` at 0x68).
+//!   super.rst: at byte 1024; `s_magic` 0xEF53 at 0x38, `s_uuid` at 0x68);
+//! - [`swap`]: the swap header (include/linux/swap.h) Phai's installer writes and the boot reads to
+//!   find `resume=UUID=...` (Documentation/power/swsusp.rst), and a hibernation image's signature.
 
 // a reader of text and bytes: no unsafe (docs/blueprint.md 2.8 rule 6)
 #![forbid(unsafe_code)]
+
+pub mod swap;
 
 /// A newc cpio archive being written.
 #[derive(Default)]
@@ -173,6 +177,14 @@ pub struct Cmdline {
     pub init: Option<String>,
     pub rw: bool,
     pub modules: Vec<String>,
+    /// `resume=`: the swap a hibernation image is restored from (swsusp.rst), looked for before
+    /// the root is mounted at all.
+    pub resume: Option<swap::Spec>,
+    /// `resume_offset=`: where the image starts in a swap file, in pages (written to
+    /// /sys/power/resume_offset first); none for a swap partition.
+    pub resume_offset: Option<u64>,
+    /// `noresume` (or `hibernate=noresume`): no image is looked for.
+    pub noresume: bool,
 }
 
 /// A UUID written as 8-4-4-4-12 hexadecimal digits, to its 16 bytes.
@@ -209,6 +221,10 @@ pub fn parse_cmdline(text: &str) -> Cmdline {
             "rw" => c.rw = true,
             "ro" => c.rw = false,
             "modules" => c.modules.extend(v.split(',').filter(|m| !m.is_empty()).map(str::to_string)),
+            "resume" => c.resume = swap::Spec::parse(v),
+            "resume_offset" => c.resume_offset = v.parse().ok(),
+            "noresume" => c.noresume = true,
+            "hibernate" if v == "noresume" || v == "no" => c.noresume = true,
             _ => {}
         }
     }

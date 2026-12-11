@@ -10,3 +10,5 @@ license.workspace = true
 [dependencies]
 phai-fs = { path = "../phai-fs" }
 phai-sys = { path = "../phai-sys" }
+# the swap's header (include/linux/swap.h), the same code the boot reads it with
+phai-initramfs = { path = "../phai-initramfs" }

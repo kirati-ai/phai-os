@@ -187,8 +187,8 @@ pub fn inittab_respawns(text: &str) -> Vec<(String, String)> {
 }
 
 /// The boot steps phai-init does itself, in place of OpenRC's scripts of the same names.
-pub const BUILTINS: [&str; 18] = [
-    "devfs", "dmesg", "mdev", "hwdrivers", "hwclock", "modules", "sysctl", "hostname", "bootmisc", "fsck", "root", "localmount", "seedrng", "networking", "local", "killprocs", "mount-ro", "savecache",
+pub const BUILTINS: [&str; 19] = [
+    "devfs", "dmesg", "mdev", "hwdrivers", "hwclock", "modules", "sysctl", "hostname", "bootmisc", "fsck", "root", "swap", "localmount", "seedrng", "networking", "local", "killprocs", "mount-ro", "savecache",
 ];
 
 /// What a name in a runlevel becomes.
@@ -218,8 +218,11 @@ pub fn order(level: &str, names: &[String]) -> Vec<String> {
     // modloop (the live CD's kernel modules and firmware, a squashfs on the CD) after the /dev
     // mount and before anything that loads a driver, as Alpine's script asks (`after dev-mount;
     // before ... hwdrivers modules hwclock dev`)
-    const FIRST: [&str; 17] =
-        ["devfs", "dmesg", "modloop", "mdev", "hwdrivers", "hwclock", "modules", "sysctl", "hostname", "fsck", "root", "localmount", "bootmisc", "syslog", "seedrng", "phai-fw", "nftables"];
+    // swap after the root is read-write (a hibernation image left in it is set aside then: it can
+    // no longer be restored) and before localmount, as Alpine's script asks (`after root; before
+    // localmount`)
+    const FIRST: [&str; 18] =
+        ["devfs", "dmesg", "modloop", "mdev", "hwdrivers", "hwclock", "modules", "sysctl", "hostname", "fsck", "root", "swap", "localmount", "bootmisc", "syslog", "seedrng", "phai-fw", "nftables"];
     let mut out: Vec<String> = FIRST.iter().filter(|n| names.iter().any(|x| x == *n)).map(|n| n.to_string()).collect();
     let mut rest: Vec<String> = names.iter().filter(|n| !FIRST.contains(&n.as_str())).cloned().collect();
     rest.sort();
@@ -334,7 +337,7 @@ pub fn splash_words(step: &str) -> &'static str {
     match step {
         "devfs" | "dmesg" | "mdev" | "sysctl" | "hostname" => "กำลังเตรียมเครื่อง",
         "hwdrivers" | "modules" | "modloop" => "กำลังโหลดไดรเวอร์",
-        "fsck" | "root" | "localmount" | "bootmisc" | "seedrng" => "กำลังเตรียมดิสก์",
+        "fsck" | "root" | "swap" | "localmount" | "bootmisc" | "seedrng" => "กำลังเตรียมดิสก์",
         "hwclock" | "phai-ntp" | "chronyd" => "กำลังตั้งเวลา",
         "networking" | "phai-dhcp" | "phai-fw" => "กำลังเตรียมเครือข่าย",
         "iwd" | "phai-wifi" => "กำลังเตรียม Wi-Fi",
@@ -420,6 +423,58 @@ pub fn sticky_plan(mountinfo: &str, path: &str) -> Sticky {
     } else {
         Sticky::Remount { ro: has("ro"), noexec: has("noexec") }
     }
+}
+
+/// A swap line of /etc/fstab (fstab(5): `SPEC FILE swap OPTIONS ...`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SwapLine {
+    /// `UUID=...`, `LABEL=...`, a device or a swap file.
+    pub spec: String,
+    /// `pri=N` (0..=32767).
+    pub pri: Option<i32>,
+    /// `discard`: the swap's freed pages told to the disk (an SSD).
+    pub discard: bool,
+}
+
+/// The swap lines of fstab's text that are turned on at boot: type `swap`, not `noauto`; comments,
+/// short lines and other file systems left out.
+pub fn fstab_swaps(text: &str) -> Vec<SwapLine> {
+    text.lines()
+        .map(str::trim)
+        .filter(|l| !l.starts_with('#'))
+        .filter_map(|l| {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            if f.len() < 3 || f[2] != "swap" {
+                return None;
+            }
+            let opts: Vec<&str> = f.get(3).map(|o| o.split(',').collect()).unwrap_or_default();
+            if opts.contains(&"noauto") {
+                return None;
+            }
+            let pri = opts.iter().find_map(|o| o.strip_prefix("pri=")).and_then(|p| p.parse::<i32>().ok()).filter(|p| (0..=0x7fff).contains(p));
+            let discard = opts.iter().any(|o| *o == "discard" || o.starts_with("discard="));
+            Some(SwapLine { spec: f[0].replace("\\040", " "), pri, discard })
+        })
+        .collect()
+}
+
+/// swapon(2)'s flags for a line (linux/swap.h: SWAP_FLAG_PREFER 0x8000 with the priority in the
+/// low 15 bits, SWAP_FLAG_DISCARD 0x10000).
+pub fn swap_flags(l: &SwapLine) -> i32 {
+    let mut f = 0;
+    if let Some(p) = l.pri {
+        f |= 0x8000 | (p & 0x7fff);
+    }
+    if l.discard {
+        f |= 0x10000;
+    }
+    f
+}
+
+/// The swaps on now, from /proc/swaps (a heading line, then `NAME TYPE SIZE USED PRIORITY`;
+/// spaces in a name written `\040`).
+pub fn active_swaps(proc_swaps: &str) -> Vec<String> {
+    proc_swaps.lines().skip(1).filter_map(|l| l.split_whitespace().next().map(|n| n.replace("\\040", " "))).collect()
 }
 
 #[cfg(test)]

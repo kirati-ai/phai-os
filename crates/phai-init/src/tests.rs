@@ -192,3 +192,38 @@ fn the_sticky_folders_lose_suid_and_devices() {
     assert_eq!(sticky_plan("", "/var/tmp"), Sticky::Bind);
     assert_eq!(sticky_plan("garbage\n1 2\n", "/tmp"), Sticky::Bind);
 }
+
+/// The swap: a builtin of its own, after the root is read-write and before localmount (Alpine's
+/// script: `after root; before localmount`), saying "กำลังเตรียมดิสก์" on the boot screen.
+#[test]
+fn the_swap_step() {
+    let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let boot = order("boot", &names(&["localmount", "swap", "root", "fsck", "bootmisc"]));
+    assert_eq!(boot, names(&["fsck", "root", "swap", "localmount", "bootmisc"]));
+    assert_eq!(step("swap", None), Ok(Step::Builtin("swap".into())), "phai-init's own, not BusyBox's through openrc-run");
+    assert_eq!(splash_words("swap"), "กำลังเตรียมดิสก์");
+}
+
+/// fstab's swap lines as phai-install writes them and as people do; swapon(2)'s flags; /proc/swaps.
+#[test]
+fn swap_lines_of_fstab() {
+    let fstab = "# Phai Desktop, installed by phai-install\nLABEL=phai-root\t/\text4\trw,relatime\t0 1\nLABEL=PHAI-BOOT\t/boot\tvfat\trw\t0 2\n\
+                 UUID=6a1d3e1c-58b2-4f0e-9d3a-1c2b3a4d5e6f\tnone\tswap\tsw\t0 0\n\
+                 /swapfile none swap pri=5,discard 0 0\n\
+                 #UUID=1111 none swap sw 0 0\n\
+                 /dev/sdb2 none swap noauto 0 0\n\
+                 /dev/sdc1 none swap\n\
+                 LABEL=x none swap pri=99999 0 0\n\
+                 junk\n";
+    let s = fstab_swaps(fstab);
+    assert_eq!(s.iter().map(|l| l.spec.as_str()).collect::<Vec<_>>(), ["UUID=6a1d3e1c-58b2-4f0e-9d3a-1c2b3a4d5e6f", "/swapfile", "/dev/sdc1", "LABEL=x"]);
+    assert_eq!(s[0], SwapLine { spec: "UUID=6a1d3e1c-58b2-4f0e-9d3a-1c2b3a4d5e6f".into(), pri: None, discard: false });
+    assert_eq!((s[1].pri, s[1].discard), (Some(5), true));
+    assert_eq!(s[3].pri, None, "a priority out of range is not one");
+    assert_eq!(swap_flags(&s[0]), 0);
+    assert_eq!(swap_flags(&s[1]), 0x8000 | 5 | 0x10000);
+    assert!(fstab_swaps("").is_empty());
+    let proc_swaps = "Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority\n/dev/sda3                               partition\t4194300\t\t0\t\t-2\n/my\\040swap file 1024 0 -3\n";
+    assert_eq!(active_swaps(proc_swaps), ["/dev/sda3", "/my swap"]);
+    assert!(active_swaps("Filename\tType\tSize\tUsed\tPriority\n").is_empty());
+}

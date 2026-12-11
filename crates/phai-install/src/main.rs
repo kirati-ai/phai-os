@@ -1,7 +1,7 @@
 //! `phai-install`: Phai's installer, from the console (milestone ก3). Its first part: check an
 //! answers file, and write the planned GPT onto a disk or a disk image. Console words are English.
 
-use phai_install::{answers, gpt, plan};
+use phai_install::{answers, gpt, plan, plan_with_swap};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::process::ExitCode;
 
@@ -140,12 +140,12 @@ fn run_with_progress(args: &[String], share: impl Fn(f32) -> f32 + Send + Sync) 
     })
 }
 
-fn table(target: &str, boot_code: &[u8]) -> Result<String, String> {
+fn table(target: &str, boot_code: &[u8], swap_bytes: u64) -> Result<String, String> {
     let bytes = size_of(target).map_err(|e| e.to_string())?;
     if random() == [0; 16] {
         return Err("no random bytes from /dev/urandom".into());
     }
-    let (disk, parts) = plan(bytes, random).map_err(|e| e.to_string())?;
+    let (disk, parts) = plan_with_swap(bytes, swap_bytes, random).map_err(|e| e.to_string())?;
     let w = gpt::write(bytes / gpt::BLOCK, disk, &parts, boot_code).map_err(|e| format!("{e:?}"))?;
     let mut f = std::fs::OpenOptions::new().write(true).open(target).map_err(|e| e.to_string())?;
     (|| -> std::io::Result<()> {
@@ -216,7 +216,7 @@ fn install_disk(file: &str) -> ExitCode {
             println!("[%] {:.4}", install::share(&weights, k, 0.0));
         }
         let r: Result<(), String> = match step {
-            Step::Table => table(&a.disk, &[]).map(|s| println!("{s}")),
+            Step::Table(swap) => table(&a.disk, &[], *swap).map(|s| println!("{s}")),
             Step::Run(args) if args.iter().any(|x| x == "--progress-fd") => run_with_progress(args, |inner| install::share(&weights, k, inner)),
             Step::Run(args) => match std::process::Command::new(&args[0]).args(&args[1..]).status() {
                 Ok(s) if s.success() => Ok(()),
@@ -246,6 +246,7 @@ fn install_disk(file: &str) -> ExitCode {
             Step::Services => services(),
             Step::MbrCode => mbr_code(&a.disk),
             Step::Mkfs(fs, dev, label) => mkfs(*fs, dev, label),
+            Step::Mkswap(dev, uuid) => mkswap(dev, uuid),
             Step::UefiBoot { boot, description, cmdline, recovery, direct, fallback, phai_init } => uefi_boot(&a.disk, boot, description, cmdline, recovery, *direct, fallback, *phai_init),
             Step::Password(user, hash) => {
                 let path = at("/etc/shadow");
@@ -317,6 +318,23 @@ fn mkfs(fs: phai_install::install::Fs, dev: &str, label: &str) -> Result<(), Str
     let msg = r.map_err(|e| format!("{dev}: {e}"))?;
     f.sync_all().map_err(|e| format!("{dev}: {e}"))?;
     println!("{msg}");
+    Ok(())
+}
+
+/// The swap's header on its partition (phai_initramfs::swap: mkswap's format, version 1, at this
+/// kernel's page size), and the rest of its first MiB zeroed, so no older signature (a file
+/// system's, an old swap's or a hibernation image's) is left for anything to find there.
+fn mkswap(dev: &str, uuid: &[u8; 16]) -> Result<(), String> {
+    use phai_initramfs::swap;
+    let bytes = size_of(dev).map_err(|e| format!("{dev}: {e}"))?;
+    let page = swap::page_size();
+    let header = swap::make(page, bytes / page as u64, *uuid, phai_install::install::SWAP_LABEL).map_err(|e| format!("{dev}: {e}"))?;
+    let mut f = std::fs::OpenOptions::new().write(true).open(dev).map_err(|e| format!("{dev}: {e}"))?;
+    // at least 10 pages (swap::make checked), so the header fits in what is written
+    let mut first = vec![0u8; (1024 * 1024u64).min(bytes) as usize];
+    first[..page].copy_from_slice(&header);
+    f.write_all(&first).and_then(|_| f.sync_all()).map_err(|e| format!("{dev}: {e}"))?;
+    println!("  swap: {} MiB, UUID {}, page {page}", bytes / (1024 * 1024), swap::uuid_text(uuid));
     Ok(())
 }
 

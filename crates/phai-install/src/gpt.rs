@@ -60,6 +60,8 @@ pub mod types {
     pub const EFI_SYSTEM: &str = "C12A7328-F81F-11D2-BA4B-00A0C93EC93B";
     pub const BIOS_BOOT: &str = "21686148-6449-6E6F-744E-656564454649";
     pub const LINUX_FS: &str = "0FC63DAF-8483-4772-8E79-3D69D8477DE4";
+    /// "Linux swap" (the Discoverable Partitions Specification).
+    pub const LINUX_SWAP: &str = "0657FD6D-A4AB-43C4-84E5-0933C84B4F4F";
 }
 
 /// Attribute bit 2: "Legacy BIOS Bootable" (table 5.8), which a BIOS's GPT-aware MBR code looks for.

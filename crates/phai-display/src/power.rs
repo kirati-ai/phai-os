@@ -339,8 +339,9 @@ pub struct Caps {
     pub battery: bool,
     /// Sleep to RAM (`mem`) or, failing that, the kernel's light sleep (`freeze`).
     pub sleep: Option<&'static str>,
-    /// Hibernate: `disk` offered, a swap to write to, and a resume device set (without one the
-    /// machine would start fresh and lose what was open: so not offered).
+    /// Hibernate: `disk` offered, a resume device set (without one the machine would start fresh
+    /// and lose what was open: so not offered), and that device's swap turned on (the kernel
+    /// writes the image only there; another swap, a zram one or a second disk's, is not it).
     pub hibernate: bool,
     pub modes: ModeHow,
     pub backlight: bool,
@@ -348,8 +349,10 @@ pub struct Caps {
 }
 
 impl Caps {
-    /// From `/sys/power/state`, `/proc/swaps` and `/sys/power/resume`.
-    pub fn sleep_from(state: &str, swaps: &str, resume: &str) -> (Option<&'static str>, bool) {
+    /// From `/sys/power/state`, `/proc/swaps` and `/sys/power/resume` (`MAJ:MIN`); `dev_of` gives a
+    /// swap's `MAJ:MIN` from its name and type in /proc/swaps (a partition's own number; a swap
+    /// file's, the file system's device, as `resume=` names it with `resume_offset=`).
+    pub fn sleep_from(state: &str, swaps: &str, resume: &str, dev_of: impl Fn(&str, &str) -> Option<String>) -> (Option<&'static str>, bool) {
         let has = |w: &str| state.split_whitespace().any(|s| s == w);
         let sleep = if has("mem") {
             Some("mem")
@@ -358,9 +361,17 @@ impl Caps {
         } else {
             None
         };
-        let swap = swaps.lines().skip(1).any(|l| !l.trim().is_empty());
         let resume = resume.trim();
-        (sleep, has("disk") && swap && !resume.is_empty() && resume != "0:0")
+        let set = !resume.is_empty() && resume != "0:0";
+        let on = set
+            && swaps.lines().skip(1).any(|l| {
+                let mut f = l.split_whitespace();
+                match (f.next(), f.next()) {
+                    (Some(name), Some(kind)) => dev_of(&name.replace("\\040", " "), kind).is_some_and(|d| d.trim() == resume),
+                    _ => false,
+                }
+            });
+        (sleep, has("disk") && on)
     }
 
     /// The acts offered for `list` on this machine: hibernate only where it can, sleep only where it can.
@@ -810,6 +821,19 @@ pub mod machine {
         read(p).split_whitespace().map(|w| w.trim_matches(|c| c == '[' || c == ']').to_string()).collect()
     }
 
+    /// A swap's `MAJ:MIN` (see `Caps::sleep_from`): a partition's from /sys/class/block, a file's
+    /// file system's from stat(2) (Linux's dev_t: the major in bits 8-19 and 32-63, the minor in
+    /// bits 0-7 and 12-31).
+    fn swap_dev(name: &str, kind: &str) -> Option<String> {
+        if kind == "partition" {
+            let dev = name.strip_prefix("/dev/")?;
+            return Some(read(&format!("/sys/class/block/{dev}/dev")).trim().to_string()).filter(|s| !s.is_empty());
+        }
+        use std::os::unix::fs::MetadataExt;
+        let d = fs::metadata(name).ok()?.dev();
+        Some(format!("{}:{}", ((d >> 32) & 0xffff_f000) | ((d >> 8) & 0xfff), ((d >> 12) & 0xffff_ff00) | (d & 0xff)))
+    }
+
     /// The CPUs' frequency folders (`policy0`, `policy1`...), sorted.
     fn policies() -> Vec<String> {
         let mut v: Vec<String> = fs::read_dir("/sys/devices/system/cpu/cpufreq").map(|d| d.flatten().filter(|e| e.file_name().to_string_lossy().starts_with("policy")).map(|e| e.path().display().to_string()).collect()).unwrap_or_default();
@@ -820,7 +844,7 @@ pub mod machine {
     /// What the machine can do: read once at start (a lid or a battery does not come later; a
     /// swap made later is seen at the next start).
     pub fn caps(server: bool, lid: bool) -> Caps {
-        let (sleep, hibernate) = Caps::sleep_from(&read("/sys/power/state"), &read("/proc/swaps"), &read("/sys/power/resume"));
+        let (sleep, hibernate) = Caps::sleep_from(&read("/sys/power/state"), &read("/proc/swaps"), &read("/sys/power/resume"), swap_dev);
         let first = policies().into_iter().next().unwrap_or_default();
         let modes = ModeHow {
             profiles: words("/sys/firmware/acpi/platform_profile_choices"),
@@ -907,15 +931,30 @@ mod tests {
         assert_eq!(Settings::parse("", true).ac.button, Act::Shutdown);
     }
 
-    /// What the machine can do, from its files; hibernate needs a swap and a resume device.
+    /// What the machine can do, from its files; hibernate needs a resume device whose swap is on.
     #[test]
     fn what_the_machine_can_do() {
-        let swaps = "Filename\tType\tSize\tUsed\tPriority\n/dev/sda2 partition 8388604 0 -2\n";
-        assert_eq!(Caps::sleep_from("freeze mem disk\n", swaps, "8:2\n"), (Some("mem"), true));
-        assert_eq!(Caps::sleep_from("freeze mem disk\n", "Filename\tType\n", "8:2"), (Some("mem"), false), "no swap");
-        assert_eq!(Caps::sleep_from("freeze mem disk", swaps, "0:0"), (Some("mem"), false), "no resume device");
-        assert_eq!(Caps::sleep_from("freeze", "", ""), (Some("freeze"), false));
-        assert_eq!(Caps::sleep_from("", "", ""), (None, false));
+        // as phai-install makes it: the swap partition 3, the initramfs set /sys/power/resume to it
+        let dev_of = |name: &str, kind: &str| match (name, kind) {
+            ("/dev/sda3", "partition") => Some("8:3\n".to_string()),
+            ("/dev/zram0", "partition") => Some("252:0".to_string()),
+            ("/swap file", "file") => Some("8:2".to_string()),
+            _ => None,
+        };
+        let swaps = "Filename\tType\tSize\tUsed\tPriority\n/dev/sda3                               partition\t4194300\t\t0\t\t-2\n";
+        assert_eq!(Caps::sleep_from("freeze mem disk\n", swaps, "8:3\n", dev_of), (Some("mem"), true));
+        assert_eq!(Caps::sleep_from("freeze mem disk\n", "Filename\tType\n", "8:3", dev_of), (Some("mem"), false), "no swap");
+        assert_eq!(Caps::sleep_from("freeze mem disk", swaps, "0:0", dev_of), (Some("mem"), false), "no resume device");
+        assert_eq!(Caps::sleep_from("freeze mem disk", swaps, "", dev_of), (Some("mem"), false), "no resume device");
+        assert_eq!(Caps::sleep_from("freeze mem", swaps, "8:3", dev_of), (Some("mem"), false), "no disk: no hibernation in the kernel (or locked down)");
+        // a swap on, but not the resume device's (zram, or the disk's swap could not be turned on)
+        let zram = "Filename Type Size Used Priority\n/dev/zram0 partition 1000 0 100\n";
+        assert_eq!(Caps::sleep_from("mem disk", zram, "8:3", dev_of), (Some("mem"), false));
+        assert_eq!(Caps::sleep_from("mem disk", &format!("{zram}/dev/sda3 partition 4194300 0 -2\n"), "8:3", dev_of), (Some("mem"), true));
+        // a swap file: resume names its file system's device
+        assert_eq!(Caps::sleep_from("mem disk", "Filename Type\n/swap\\040file file 1000 0 -2\n", "8:2", dev_of), (Some("mem"), true));
+        assert_eq!(Caps::sleep_from("freeze", "", "", dev_of), (Some("freeze"), false));
+        assert_eq!(Caps::sleep_from("", "", "", dev_of), (None, false));
         let mut c = caps();
         c.hibernate = false;
         assert_eq!(c.offered(&LID_ACTS), [Act::Nothing, Act::Sleep, Act::Shutdown, Act::ScreenOff]);

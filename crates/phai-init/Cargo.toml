@@ -8,3 +8,7 @@ authors.workspace = true
 license.workspace = true
 
 [dependencies]
+
+# the swap's header (sys.rs, Linux only)
+[target.'cfg(target_os = "linux")'.dependencies]
+phai-initramfs = { path = "../phai-initramfs" }
