@@ -2,7 +2,7 @@
 //! (blueprint 2.8). FLAC first (RFC 9639): lossless, so checked sample for sample against
 //! libsndfile (tests/data/README.md); Vorbis (Ogg, the Vorbis I specification) within float
 //! rounding of libvorbis; WAV (RIFF, PCM and float); MPEG audio (below). `stream` reads any of
-//! them a block at a time for a player (phai-music), with seeking; AAC-LC (below). Opus follows.
+//! them a block at a time for a player (phai-music), with seeking; AAC-LC and Opus (below).
 //!
 //! ## MPEG audio: MP3, and MP2 and MP1
 //!
@@ -140,6 +140,74 @@
 //!   does not name is dropped (when none is named, all go by their order).
 //! - A rate written out (index 15) takes the tables of the nearest standard rate by the limits
 //!   92017, 75132, 55426, 46009, 37566, 27713, 23004, 18783, 13856, 11502, 9391.
+//!
+//! ## Opus
+//!
+//! Written from RFC 6716 (with RFC 8251's corrections) and RFC 7845 as remembered: no other
+//! decoder's code read, copied or translated, and nothing downloaded. `opus_range` is the range
+//! decoder (4.1) with raw bits from the end; `opus` the packet: the TOC, framing codes 0-3 with
+//! padding and the self-delimited form (multistream), the three modes and the switches between
+//! them with CELT redundancy frames and the cross-fades; `silk` the speech layer (4.2: NB, MB, WB,
+//! mono and stereo with its prediction, LBRR frames read past, the resampler to 48 kHz in the
+//! reference's shape, which 4.2.9 leaves open); `celt` and `celt_pvq` the music layer (4.3:
+//! energy, allocation, PVQ with band folding and spreading, TF, anti-collapse, the IMDCT by an
+//! FFT, the post-filter, de-emphasis); hybrid is SILK below 8 kHz and CELT from band 17.
+//! `ogg_opus` reads `.opus` files: OpusHead (pre-skip, output gain, families 0 and 1 to eight
+//! channels with their coupled streams, 255 in stream order), OpusTags left to phai-music, the
+//! granules at 48 kHz with the start trimmed by the pre-skip and the first page's granule (a
+//! negative start, as VLC's muxer writes, is allowed) and the end by the last granule, a jump by
+//! bisection over the pages with 80 ms decoded and dropped before the place. Out at 48 kHz, in
+//! WAVE's channel order (5.1 as `FL FR FC LFE BL BR`, Vorbis's order mapped as `stream` does).
+//! A lost packet: CELT fades out (its spectrum emptied, the post-filter halved); SILK gives
+//! silence. Phai's own simple choice, not the reference's concealment.
+//!
+//! How it is known to be right:
+//! - By hand (2026-12-11, nothing of it kept in the repository): files encoded on this machine by
+//!   VLC's Opus encoder and decoded by VLC, against ours (`opus_tests::against_vlc` with
+//!   PHAI_OPUS_VLC, a folder of NAME.opus and NAME.ref.wav; skipped without it). VLC's decode
+//!   starts later in the file than ours (3528 samples here); after its first half second:
+//!   CELT mono 96 kbit/s 84.3 dB, stereo 128 kbit/s 84.3 dB in each channel, 5.1 84.3 dB in five
+//!   channels and 53.9 dB in the LFE, SILK NB 6 kbit/s 81.0 dB: VLC's own 16-bit rounding, so
+//!   bit for bit but for it (the LFE excepted). Mode switches (hybrid to CELT) are in those files.
+//! - `every_config_written_again_decodes_the_same`: for all 32 TOC configurations in mono and
+//!   stereo, every symbol the decoder reads is written again by a range encoder in the tests and
+//!   decoded again to the same symbols and sound (SILK, hybrid and CELT frames ending where
+//!   their bits end); `range_coder_round_trip`: 2000 random runs of every kind of symbol, the
+//!   values, `tell` and the final range as written.
+//! - Slow references from the definitions: the IMDCT summed as written at every size; PVQ's
+//!   codebook sizes by counting and every index of small codebooks decoded to each vector once;
+//!   NLSF to LPC by finding the LPC's line spectral frequencies on the unit circle again; CELT's
+//!   caps computed from the band widths and the allocation as the RFC says, equal to the table.
+//! - Every table checked for what it must be (ICDFs falling to 0, sizes, band edges, the SILK
+//!   codebooks ordered and the NLSF minimum spacings within 32768).
+//! - Every packet framing of 3.2 and its errors (odd lengths for code 1, lengths past the end,
+//!   padding, no frames, more than 120 ms, frames over 1275 bytes, the self-delimited form);
+//!   random packets of every TOC and code, and every truncation of them, through mono and stereo
+//!   decoders one after another: no panic. Ogg: a page with a wrong CRC (the rest plays), every
+//!   byte changed in turn and every truncation (no panic, the reading ends), packets of 255 and
+//!   510 bytes and a page of 255 lacing values, a pre-skip longer than the stream, eight channels each
+//!   decoded as the stream it maps, a 25-hour position (granules past 2^32) read through with
+//!   nothing held growing, a jump to the start, the middle, the end and past it giving what a
+//!   reading from the start gives once the pre-roll settles (within 1e-3 of the peak; on VLC's
+//!   files 63 dB and better).
+//! - Speed, a release build, this machine: CELT mono 96 kbit/s 183-211 times as fast as it plays,
+//!   stereo 128 kbit/s 90-95 times, 5.1 33 times, SILK NB 1200 times, SILK WB 720 times.
+//!
+//! Not sure of, or known wrong:
+//! - **SILK WB (16 kHz) is wrong**, and so the lower band of hybrid: VLC's SILK-only WB file
+//!   comes out at -6 dB (the right levels from 3 to 8 kHz, too loud below 1 kHz). It reads in
+//!   step (every frame ends where its bits end), so the fault is in the values of the WB NLSF
+//!   codebook as remembered (stage 1, `NLSF_CB1_WB`, rows 25 and 9 set from the data, and the
+//!   WB stage-2 selection and predictor tables): needs RFC 6716's tables to fix (4.2.7.5).
+//!   Most music files (CELT, 48 kbit/s and up) do not use it; speech at low rates does.
+//! - SILK MB (12 kHz) was not in any file tried; it shares NB's tables (right at NB).
+//! - In SILK NB, the stage-2 selection rows were fixed from the files: rows the files did not use
+//!   are as remembered.
+//! - Hybrid's CELT part matched VLC (46-49 dB above 8.5 kHz, the rest being SILK WB's error); a
+//!   SILK-to-CELT redundancy frame and its cross-fade fit the files but were never singled out.
+//! - CELT's LFE channel: 53.9 dB, not VLC's rounding; something in the LFE's special case differs.
+//! - Concealment is simple (above), not 4.4's; family 255 is given in stream order, ambisonics
+//!   (families 2 and 3) and more than 8 channels are refused; chained streams play the first.
 
 // a reader of text and bytes: no unsafe (docs/blueprint.md 2.8 rule 6)
 #![forbid(unsafe_code)]
@@ -156,6 +224,16 @@ mod mp3_tables;
 pub mod mpeg;
 #[cfg(test)]
 mod mpeg_tests;
+pub mod celt;
+mod celt_pvq;
+mod celt_tables;
+pub mod ogg_opus;
+pub mod opus;
+mod opus_range;
+#[cfg(test)]
+mod opus_tests;
+pub mod silk;
+mod silk_tables;
 pub mod stream;
 pub mod synth;
 pub mod vorbis;

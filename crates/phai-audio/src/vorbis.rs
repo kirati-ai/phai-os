@@ -328,7 +328,7 @@ fn read_setup(p: &[u8], channels: usize) -> Result<Setup, Error> {
 }
 
 /// The CRC of an Ogg page (RFC 3533 6): polynomial 0x04c11db7, its own CRC field taken as zero.
-fn page_crc(page: &[u8]) -> u32 {
+pub(crate) fn page_crc(page: &[u8]) -> u32 {
     let mut c = 0u32;
     for (i, &x) in page.iter().enumerate() {
         let x = if (22..26).contains(&i) { 0 } else { x };
@@ -342,15 +342,15 @@ fn page_crc(page: &[u8]) -> u32 {
 
 /// An Ogg page at byte `at` (RFC 3533 6), its CRC checked: (its flags, its granule position, its
 /// segment table, where its body begins, where it ends).
-struct Page<'a> {
-    flags: u8,
-    granule: u64,
-    table: &'a [u8],
-    body: usize,
-    end: usize,
+pub(crate) struct Page<'a> {
+    pub flags: u8,
+    pub granule: u64,
+    pub table: &'a [u8],
+    pub body: usize,
+    pub end: usize,
 }
 
-fn page(b: &[u8], at: usize) -> Result<Page<'_>, Error> {
+pub(crate) fn page(b: &[u8], at: usize) -> Result<Page<'_>, Error> {
     if b.get(at..at + 4) != Some(b"OggS") {
         return Err(Error::Bad("Ogg: page sync"));
     }
@@ -367,7 +367,7 @@ fn page(b: &[u8], at: usize) -> Result<Page<'_>, Error> {
 }
 
 /// The first good page at or after byte `from`: its place.
-fn page_from(b: &[u8], from: usize) -> Option<usize> {
+pub(crate) fn page_from(b: &[u8], from: usize) -> Option<usize> {
     let mut at = from;
     while at + 27 <= b.len() {
         let next = b[at..].windows(4).position(|w| w == b"OggS")? + at;
@@ -380,7 +380,7 @@ fn page_from(b: &[u8], from: usize) -> Option<usize> {
 }
 
 /// The granule position of the last good page that has one (A.2: the stream's length in samples).
-fn last_granule(b: &[u8]) -> u64 {
+pub(crate) fn last_granule(b: &[u8]) -> u64 {
     let mut end = b.len();
     // pages are at most 65 307 bytes: look back a window at a time
     while end > 0 {

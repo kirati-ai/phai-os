@@ -2,8 +2,8 @@
 //! sound: FLAC's metadata blocks (RFC 9639 8: STREAMINFO for the length, VORBIS_COMMENT, PICTURE),
 //! Ogg's comment header (Vorbis I 5, the same comments in Opus's OpusTags, RFC 7845 5.2) with its
 //! METADATA_BLOCK_PICTURE, WAV's LIST INFO chunk (RIFF 1.0), MP3's ID3v2 (2.2, 2.3, 2.4) and its
-//! first frame for the length (read by phai-audio), the same for `.aac` (ADTS) files. Opus and AAC
-//! in MP4 (`.m4a`) are listed with their tags but not played yet.
+//! first frame for the length (read by phai-audio), the same for `.aac` (ADTS) files. AAC in MP4
+//! (`.m4a`) is listed with its tags but not played yet.
 //!
 //! Only the head of a file is read (and Ogg's last page, for the length): a library of fifty
 //! thousand songs is read in minutes, not hours. Nothing here panics on a damaged file; what
@@ -30,9 +30,9 @@ pub enum Format {
 }
 
 impl Format {
-    /// Whether phai-audio decodes it (Opus and MP4 come later: blueprint 2.8 ภ1).
+    /// Whether phai-audio decodes it (MP4 comes later: blueprint 2.8 ภ1).
     pub fn playable(self) -> bool {
-        matches!(self, Format::Flac | Format::Vorbis | Format::Wav | Format::Mp3 | Format::Aac)
+        matches!(self, Format::Flac | Format::Vorbis | Format::Opus | Format::Wav | Format::Mp3 | Format::Aac)
     }
 
     /// Its name as people know it.
@@ -753,6 +753,75 @@ mod tests {
         vorbis_comments(&c, &mut tt, &mut pic);
         assert_eq!(tt.title, "เพลงไทย");
         assert_eq!(pic.as_deref(), Some(&b"\x89PNG"[..]));
+    }
+
+    /// Ogg Opus (RFC 7845): OpusTags read, the length from the last granule less the pre-skip,
+    /// and phai-audio plays it at 48 kHz.
+    #[test]
+    fn opus_tags_and_length() {
+        // Ogg's page (RFC 3533): CRC-32 with 0x04C11DB7, nothing reflected
+        fn page(serial: u32, seq: u32, kind: u8, granule: i64, packets: &[&[u8]]) -> Vec<u8> {
+            let mut table = Vec::new();
+            for p in packets {
+                table.extend(std::iter::repeat_n(255u8, p.len() / 255));
+                table.push((p.len() % 255) as u8);
+            }
+            let mut f = b"OggS\0".to_vec();
+            f.push(kind);
+            f.extend_from_slice(&granule.to_le_bytes());
+            f.extend_from_slice(&serial.to_le_bytes());
+            f.extend_from_slice(&seq.to_le_bytes());
+            f.extend_from_slice(&[0; 4]);
+            f.push(table.len() as u8);
+            f.extend(table);
+            for p in packets {
+                f.extend_from_slice(p);
+            }
+            let mut crc = 0u32;
+            for &b in &f {
+                crc ^= (b as u32) << 24;
+                for _ in 0..8 {
+                    crc = if crc & 0x8000_0000 != 0 { crc << 1 ^ 0x04C1_1DB7 } else { crc << 1 };
+                }
+            }
+            f[22..26].copy_from_slice(&crc.to_le_bytes());
+            f
+        }
+        let mut head = b"OpusHead\x01\x02".to_vec();
+        head.extend_from_slice(&312u16.to_le_bytes());
+        head.extend_from_slice(&44_100u32.to_le_bytes());
+        head.extend_from_slice(&[0, 0, 0]);
+        let mut tags = b"OpusTags".to_vec();
+        let vendor = b"phai";
+        tags.extend_from_slice(&(vendor.len() as u32).to_le_bytes());
+        tags.extend_from_slice(vendor);
+        let fields = ["TITLE=เสียงขลุ่ย", "ARTIST=วงไผ่"];
+        tags.extend_from_slice(&(fields.len() as u32).to_le_bytes());
+        for f in fields {
+            tags.extend_from_slice(&(f.len() as u32).to_le_bytes());
+            tags.extend_from_slice(f.as_bytes());
+        }
+        // fifty 20 ms CELT packets, stereo, each an empty frame (decoded as a gap): one second
+        let audio: Vec<&[u8]> = vec![&[0xFC]; 50];
+        let mut f = page(7, 0, 2, 0, &[&head]);
+        f.extend(page(7, 1, 0, 0, &[&tags]));
+        f.extend(page(7, 2, 4, 48_000, &audio));
+        let d = tmp("opus");
+        let p = d.join("x.opus");
+        std::fs::write(&p, &f).unwrap();
+        let t = read(&p).unwrap();
+        assert_eq!((t.title.as_str(), t.artist.as_str()), ("เสียงขลุ่ย", "วงไผ่"));
+        assert_eq!((t.format, t.rate, t.channels), (Format::Opus, 48_000, 2));
+        assert!((t.seconds - (48_000.0 - 312.0) / 48_000.0).abs() < 1e-6, "{}", t.seconds);
+        assert!(t.format.playable());
+        let mut dec = phai_audio::stream::Decoder::open(f.into()).unwrap();
+        assert_eq!((dec.rate, dec.channels, dec.total), (48_000, 2, 48_000 - 312));
+        let mut n = 0;
+        while let Some(x) = dec.next() {
+            n += x.unwrap().len();
+        }
+        assert_eq!(n, 2 * (48_000 - 312));
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// ID3v2.3 and 2.4: UTF-16 and UTF-8 frames, a Thai title in TIS-620, a genre by its number,

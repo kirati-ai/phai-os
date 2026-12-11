@@ -1231,11 +1231,11 @@ impl Music {
             Some(Item::Song(p)) => {
                 let all: Vec<PathBuf> = self.items.iter().filter_map(|it| if let Item::Song(p) = it { Some(p.clone()) } else { None }).collect();
                 let at = all.iter().position(|x| *x == p).unwrap_or(0);
-                // a song that is not played yet (Opus, MP4): said, nothing else
+                // a song that is not played yet (MP4): said, nothing else
                 if let Some(s) = self.lib.get(&p) {
                     if !s.tags.format.playable() {
                         let f = s.tags.format.name();
-                        self.say(if self.en() { format!("{f} cannot be played yet (MP3, AAC, FLAC, Ogg Vorbis and WAV can)") } else { format!("ยังเล่นไฟล์ {f} ไม่ได้ (เล่นได้: MP3, AAC, FLAC, Ogg Vorbis, WAV)") });
+                        self.say(if self.en() { format!("{f} cannot be played yet (MP3, AAC, FLAC, Ogg Vorbis, Opus and WAV can)") } else { format!("ยังเล่นไฟล์ {f} ไม่ได้ (เล่นได้: MP3, AAC, FLAC, Ogg Vorbis, Opus, WAV)") });
                         return;
                     }
                 }
@@ -1937,8 +1937,8 @@ impl Program for Music {
             "about" => {
                 self.asking = Some(Ask::Nothing);
                 let msg = self.w(
-                    "เพลงไผ่ · Phai Music\nเครื่องเล่นเพลงของ Phai Desktop\nเล่นได้: MP3, AAC, FLAC, Ogg Vorbis, WAV (Opus และ M4A จะตามมา)\nเสียงออกทาง PipeWire หรือการ์ดเสียงโดยตรง\nสัญญาอนุญาต MIT",
-                    "Phai Music (เพลงไผ่)\nPhai Desktop's music player\nPlays MP3, AAC, FLAC, Ogg Vorbis and WAV (Opus and M4A later)\nSound through PipeWire or the sound card itself\nMIT licence",
+                    "เพลงไผ่ · Phai Music\nเครื่องเล่นเพลงของ Phai Desktop\nเล่นได้: MP3, AAC, FLAC, Ogg Vorbis, Opus, WAV (M4A จะตามมา)\nเสียงออกทาง PipeWire หรือการ์ดเสียงโดยตรง\nสัญญาอนุญาต MIT",
+                    "Phai Music (เพลงไผ่)\nPhai Desktop's music player\nPlays MP3, AAC, FLAC, Ogg Vorbis, Opus and WAV (M4A later)\nSound through PipeWire or the sound card itself\nMIT licence",
                 );
                 self.live.dialog = Some(Dialog::alert(&self.w("เกี่ยวกับเพลงไผ่", "About Phai Music"), &msg, &self.w("ตกลง", "OK")));
             }

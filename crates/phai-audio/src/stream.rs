@@ -1,16 +1,17 @@
-//! Sound read a block at a time, whatever the file (FLAC, Ogg Vorbis, WAV, MP3, AAC), for a player: it
+//! Sound read a block at a time, whatever the file (FLAC, Ogg Vorbis, Ogg Opus, WAV, MP3, AAC), for a player: it
 //! never holds a whole song decoded (five minutes of CD sound would be 106 MB of samples), it can
 //! jump to any time, and a damaged block is told and stepped over while the rest plays.
 //!
 //! Every block is floats between -1 and 1, channels interleaved in WAVE's order (front left,
 //! front right, centre, LFE, back left, back right, side left, side right): FLAC and WAV have it
-//! already; Vorbis's own order (Vorbis I 4.3.9) is turned into it. MPEG audio has one or two.
+//! already; Vorbis's own order (Vorbis I 4.3.9), which Opus's mapping family 1 shares (RFC
+//! 7845 5.1.1.2), is turned into it. MPEG audio has one or two.
 //! AAC's channel configurations are placed in it (`aac::Pos`): one, two, three (FL FR FC), six
 //! (5.1, the LFE silent where there is none; a back centre shared by BL and BR) or eight.
 
 use std::sync::Arc;
 
-use crate::{adts, flac, mpeg, vorbis, wav, Error};
+use crate::{adts, flac, mpeg, ogg_opus, vorbis, wav, Error};
 
 /// What a file is, by its first bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,12 +23,16 @@ pub enum Kind {
     Mp3,
     /// AAC-LC in ADTS frames (`.aac`); HE-AAC's core.
     Aac,
+    /// Opus in Ogg (`.opus`, RFC 7845), always 48 kHz.
+    Opus,
 }
 
 /// What kind of sound `b` is, if one read here.
 pub fn kind(b: &[u8]) -> Option<Kind> {
     if flac::is_flac(b) {
         Some(Kind::Flac)
+    } else if ogg_opus::is_ogg_opus(b) {
+        Some(Kind::Opus)
     } else if vorbis::is_ogg_vorbis(b) {
         Some(Kind::Vorbis)
     } else if wav::is_wav(b) {
@@ -49,6 +54,7 @@ enum Inner {
     Wav { info: wav::Info, at: u64 },
     Mpeg(Box<mpeg::Reader>),
     Aac(Box<adts::Reader>),
+    Opus(Box<ogg_opus::Reader>),
 }
 
 /// A song being read.
@@ -70,6 +76,21 @@ const WAV_BLOCK: u64 = 4096;
 /// Vorbis I 4.3.9's channel order, as the WAVE order's places: `ORDER[n-1][k]` is where Vorbis's
 /// channel `k` goes.
 const VORBIS_TO_WAVE: [&[usize]; 8] = [&[0], &[0, 1], &[0, 2, 1], &[0, 1, 2, 3], &[0, 2, 1, 3, 4], &[0, 2, 1, 4, 5, 3], &[0, 2, 1, 6, 7, 4, 3], &[0, 2, 1, 6, 7, 4, 5, 3]];
+
+/// Frames of `n` channels from Vorbis's order into WAVE's.
+fn vorbis_to_wave(mut v: Vec<f32>, n: usize) -> Vec<f32> {
+    if n > 2 && n <= 8 {
+        let order = VORBIS_TO_WAVE[n - 1];
+        let mut was = [0f32; 8];
+        for frame in v.chunks_exact_mut(n) {
+            was[..n].copy_from_slice(frame);
+            for (k, &place) in order.iter().enumerate() {
+                frame[place] = was[k];
+            }
+        }
+    }
+    v
+}
 
 impl Decoder {
     /// The song's headers read; nothing decoded yet.
@@ -103,7 +124,12 @@ impl Decoder {
                 let (rate, ch, total) = (r.rate, r.channels, r.total);
                 (Inner::Aac(Box::new(r)), Kind::Aac, rate, ch, 0, total)
             }
-            None => return Err(Error::Bad("not a sound file read here (FLAC, Ogg Vorbis, WAV, MP3, AAC)")),
+            Some(Kind::Opus) => {
+                let r = ogg_opus::Reader::open(b)?;
+                let (ch, total) = (r.channels, r.total);
+                (Inner::Opus(Box::new(r)), Kind::Opus, 48000, ch, 0, total)
+            }
+            None => return Err(Error::Bad("not a sound file read here (FLAC, Ogg Vorbis, Ogg Opus, WAV, MP3, AAC)")),
         };
         if rate == 0 || channels == 0 {
             return Err(Error::Bad("no rate or no channels"));
@@ -121,20 +147,13 @@ impl Decoder {
             }
             Inner::Vorbis(r) => {
                 let n = r.channels as usize;
-                r.next(b).map(|block| {
-                    block.map(|mut v| {
-                        if n > 2 && n <= 8 {
-                            let order = VORBIS_TO_WAVE[n - 1];
-                            for frame in v.chunks_exact_mut(n) {
-                                let was: Vec<f32> = frame.to_vec();
-                                for (k, &place) in order.iter().enumerate() {
-                                    frame[place] = was[k];
-                                }
-                            }
-                        }
-                        v
-                    })
-                })
+                r.next(b).map(|block| block.map(|v| vorbis_to_wave(v, n)))
+            }
+            Inner::Opus(r) => {
+                let n = r.channels as usize;
+                // family 255 says nothing of where its channels go: left as they come
+                let family = r.head.family;
+                r.next(b).map(|block| block.map(|v| if family == 255 { v } else { vorbis_to_wave(v, n) }))
             }
             Inner::Wav { info, at } => {
                 let total = info.frames();
@@ -167,6 +186,7 @@ impl Decoder {
             }
             Inner::Mpeg(r) => r.seek(b, frame),
             Inner::Aac(r) => r.seek(b, frame),
+            Inner::Opus(r) => r.seek(b, frame),
         }
     }
 
