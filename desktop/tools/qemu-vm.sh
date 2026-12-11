@@ -65,9 +65,12 @@ case "${QEMU_ACCEL:-whpx}" in
 	tcg) accel="-accel tcg" ;;
 	*) accel="-accel whpx,kernel-irqchip=off -accel tcg" ;;
 esac
+# QEMU_VGA=std: QEMU's standard VGA (the kernel's bochs driver) in virtio-gpu's place; after a hibernate
+# or a sleep virtio-gpu wedges in the kernel (2026-12-11), so the screen after a wake is checked on this one
+gpu=virtio-vga; [ "${QEMU_VGA:-}" = std ] && gpu=VGA
 # shellcheck disable=SC2086
 set -- -name "$ed_name" $accel -machine q35 -smp "$ed_smp" -m "$ed_mem" \
-	-device "virtio-vga,xres=${screen%x*},yres=${screen#*x},edid=$edid" -display "$display" \
+	-device "$gpu,xres=${screen%x*},yres=${screen#*x},edid=$edid" -display "$display" \
 	-device virtio-tablet-pci -device virtio-keyboard-pci \
 	-nic "$nic" \
 	-device ahci,id=ahci \

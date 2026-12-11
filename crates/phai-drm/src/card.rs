@@ -269,15 +269,22 @@ impl Screen {
         Ok(())
     }
 
-    /// The mode set again, as it is, after the machine woke from sleep: a device may lose what it
-    /// showed over a sleep while the kernel still counts the CRTC as on (QEMU's virtio-gpu did,
-    /// 2026-12-11), so a display server sets it again on every wake rather than trust it. Nothing
-    /// while the screen is dark (it is set when it comes back).
+    /// The mode set again after the machine woke from sleep or hibernate, with new buffers: a
+    /// device may lose what it showed while the kernel still counts the CRTC as on (QEMU's
+    /// virtio-gpu after a sleep, and after a hibernate, where the device starts afresh and the
+    /// old buffers' pictures are gone from it: 2026-12-11), so a display server makes its
+    /// buffers again on every wake rather than trust them (the caller draws the whole screen
+    /// next). If new buffers cannot be made, the old ones are set again. Nothing while the
+    /// screen is dark (it is set when it comes back).
     pub fn set_again(&mut self) -> io::Result<()> {
         if self.dark {
             return Ok(());
         }
         self.wait_flip(100);
+        let mode = self.mode;
+        if self.set_mode(mode).is_ok() {
+            return Ok(());
+        }
         self.crtc_on()
     }
 
