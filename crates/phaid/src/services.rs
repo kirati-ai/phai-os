@@ -178,25 +178,11 @@ pub fn php_service(on: bool) -> Result<String, String> {
     Ok(String::from_utf8_lossy(if o.status.success() { &o.stdout } else { &o.stderr }).trim().to_string())
 }
 
-/// A system user with its own group, no login and no shell (BusyBox's addgroup/adduser -S).
+/// A system user with its own group, no login and no shell (BusyBox's addgroup/adduser -S):
+/// phai-sys's, which the roles' daemons use too when they make their own users at start.
 #[cfg(unix)]
 fn system_user(user: &str, home: &str) -> Result<(), String> {
-    let has = |file: &str| std::fs::read_to_string(file).unwrap_or_default().lines().any(|l| l.split(':').next() == Some(user));
-    let run = |args: &[&str]| -> Result<(), String> {
-        let o = std::process::Command::new(args[0]).args(&args[1..]).output().map_err(|e| format!("{}: {e}", args[0]))?;
-        if o.status.success() {
-            Ok(())
-        } else {
-            Err(format!("{}: {}", args.join(" "), String::from_utf8_lossy(&o.stderr).trim()))
-        }
-    };
-    if !has("/etc/group") {
-        run(&["addgroup", "-S", user])?;
-    }
-    if !has("/etc/passwd") {
-        run(&["adduser", "-S", "-D", "-H", "-h", home, "-s", "/sbin/nologin", "-G", user, user])?;
-    }
-    Ok(())
+    phai_sys::account::system_user(user, home).map(|_| ())
 }
 
 #[cfg(not(unix))]

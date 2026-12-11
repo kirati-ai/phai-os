@@ -392,5 +392,35 @@ pub fn splash_line(progress: f32, words: &str, step: &str) -> String {
     format!("{}\t{}\t{}\n", (progress.clamp(0.0, 1.0) * 1000.0).round() as u32, clean(words), clean(step))
 }
 
+/// What a folder everyone writes in (/tmp, /var/tmp) needs so that nothing put there runs set-uid
+/// or opens a device through a node made there (nosuid, nodev; the security audit of 2026-12-10,
+/// item 15): read from /proc/self/mountinfo (proc(5)).
+#[derive(Debug, PartialEq)]
+pub enum Sticky {
+    /// It is a mount of its own with nosuid and nodev already (fstab said so, or done before).
+    Fine,
+    /// Not a mount of its own (a folder of the root's file system): bound onto itself first, then
+    /// [`Sticky::Remount`] as the bound mount's options say.
+    Bind,
+    /// Its own mount, remounted with nosuid and nodev added, keeping read-only and noexec when it
+    /// has them (a bind remount sets the mount's flags to exactly those given).
+    Remount { ro: bool, noexec: bool },
+}
+
+pub fn sticky_plan(mountinfo: &str, path: &str) -> Sticky {
+    // the last line for the path is the mount on top (one mounted over another comes later)
+    let top = mountinfo.lines().filter_map(|l| {
+        let f: Vec<&str> = l.split(' ').collect();
+        (f.len() > 5 && f[4] == path).then(|| f[5].split(',').map(str::to_string).collect::<Vec<String>>())
+    });
+    let Some(opts) = top.last() else { return Sticky::Bind };
+    let has = |o: &str| opts.iter().any(|x| x == o);
+    if has("nosuid") && has("nodev") {
+        Sticky::Fine
+    } else {
+        Sticky::Remount { ro: has("ro"), noexec: has("noexec") }
+    }
+}
+
 #[cfg(test)]
 mod tests;

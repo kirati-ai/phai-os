@@ -1200,6 +1200,7 @@ name = "phai-dhcp"
 version = "0.1.0"
 dependencies = [
  "phai-discover",
+ "phai-sys",
 ]
 
 [[package]]
@@ -1405,6 +1406,7 @@ version = "0.1.0"
 dependencies = [
  "phai-crypto",
  "phai-discover",
+ "phai-sys",
 ]
 
 [[package]]

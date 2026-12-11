@@ -3,14 +3,28 @@
 //!   phai-ntp query HOST...      ask each server once; prints offset, delay, stratum (changes nothing)
 //!   phai-ntp run [--conf FILE]  keep this machine's clock, and answer the office if the file says so
 //!   phai-ntp once [--conf FILE] set the clock once and end (at boot, before services start)
-//!   phai-ntp status             what the running phai-ntp knows (from /run/phai-ntp.status)
+//!   phai-ntp status             what the running phai-ntp knows (from /run/phai-ntp/status)
+//!
+//! `run` and `once` start as root, take port 123 (when the file says `serve on`), then become the
+//! user `phai-ntp` keeping CAP_SYS_TIME alone (phai_sys::account; the user made when it is not
+//! there): the clock is all they may change. Port 123 is bound once on 0.0.0.0 and [::], which
+//! follow the LAN's addresses, so nothing is kept for binding again. If the drop fails they do not
+//! run: the clock is never kept by a root that could do anything else.
 
 use phai_ntp::{answer, pick_addresses, random_stamp, refid_for, sample, select, Candidate, Filter, Packet, Reject, Stamp, System, PORT, STEP};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-const STATUS: &str = "/run/phai-ntp.status";
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+const RUN_DIR: &str = "/run/phai-ntp";
+const STATUS: &str = "/run/phai-ntp/status";
+/// Where an older phai-ntp (root's) wrote its status.
+#[cfg(target_os = "linux")]
+const OLD_STATUS: &str = "/run/phai-ntp.status";
+/// The user `run` and `once` become.
+#[cfg(target_os = "linux")]
+const USER: &str = "phai-ntp";
 /// Our clock's precision, log2 s: Linux's clock reads in nanoseconds, its true grain ~1 µs.
 const PRECISION: i8 = -20;
 const MINPOLL: i8 = 6;
@@ -28,7 +42,7 @@ fn main() -> ExitCode {
                 print!("{s}");
                 Ok(())
             }
-            Err(_) => Err("phai-ntp is not running (no /run/phai-ntp.status)".into()),
+            Err(_) => Err(format!("phai-ntp is not running (no {STATUS})")),
         },
         _ => {
             eprintln!("usage: phai-ntp query HOST... | run [--conf FILE] | once [--conf FILE] | status");
@@ -182,19 +196,29 @@ fn run(conf_path: Option<String>, once: bool) -> Result<(), String> {
         System { leap: 3, stratum: phai_ntp::MAXSTRAT, ..System::local(start) }
     }));
 
+    // port 123 while still root; the threads that answer on it only after the drop (capabilities
+    // belong to a thread: each made later starts with what the dropped one has)
+    let mut office: Vec<UdpSocket> = Vec::new();
     if c.serve && !once {
-        let s = UdpSocket::bind(("0.0.0.0", PORT)).map_err(|e| format!("port {PORT}: {e}"))?;
-        let sys4 = Arc::clone(&sys);
-        std::thread::spawn(move || serve(s, sys4));
+        office.push(UdpSocket::bind(("0.0.0.0", PORT)).map_err(|e| format!("port {PORT}: {e}"))?);
         // the office over IPv6 too, on a socket of its own (IPv6 only, beside the IPv4 one); a
         // kernel without IPv6 answers over IPv4 alone
         match phai_discover::net::udp6(PORT) {
-            Ok(s) => {
-                let sys6 = Arc::clone(&sys);
-                std::thread::spawn(move || serve(s, sys6));
-            }
+            Ok(s) => office.push(s),
             Err(e) => eprintln!("phai-ntp: port {PORT} on IPv6: {e}; IPv4 only"),
         }
+    }
+    {
+        use phai_sys::account::{drop_to, names, own_dir, system_user, CAP_SYS_TIME};
+        let who = system_user(USER, "/var/empty")?;
+        own_dir(RUN_DIR, who, 0o755).map_err(|e| format!("{RUN_DIR}: {e}"))?;
+        let _ = std::fs::remove_file(OLD_STATUS);
+        drop_to(who, &[CAP_SYS_TIME]).map_err(|e| format!("could not become {USER}: {e}; not keeping the clock"))?;
+        eprintln!("phai-ntp: running as {USER} ({}:{}) with {}", who.0, who.1, names(&[CAP_SYS_TIME]));
+    }
+    for s in office {
+        let sys = Arc::clone(&sys);
+        std::thread::spawn(move || serve(s, sys));
     }
 
     let socks = Socks::new()?;

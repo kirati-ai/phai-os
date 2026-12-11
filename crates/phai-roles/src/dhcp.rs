@@ -32,9 +32,9 @@ use std::net::Ipv4Addr;
 use std::time::{Duration, Instant, SystemTime};
 
 pub const SETTINGS: &str = "/etc/phai/dhcp.conf";
-const LEASES: &str = "/var/lib/phai-dhcp/server.leases";
-const JOURNAL: &str = "/var/lib/phai-dhcp/server.journal";
-const STATUS: &str = "/run/phai-dhcp-server.status";
+const LEASES: &str = phai_dhcp::SERVER_LEASES;
+const JOURNAL: &str = phai_dhcp::SERVER_JOURNAL;
+const STATUS: &str = phai_dhcp::SERVER_STATUS;
 /// The role is on: its runlevel link (the link itself; it points at /etc/init.d).
 const ON: &str = "/etc/runlevels/default/phai-dhcp-server";
 /// How often the files are looked at.

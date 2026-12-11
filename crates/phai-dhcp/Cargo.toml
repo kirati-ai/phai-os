@@ -9,3 +9,4 @@ license.workspace = true
 
 [dependencies]
 phai-discover = { path = "../phai-discover" }
+phai-sys = { path = "../phai-sys" }

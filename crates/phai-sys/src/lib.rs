@@ -5,6 +5,7 @@
 //! Suite's `status.php` did this job in PHP; this is its Rust replacement, shared by the `phai`
 //! command, the admin page and the status screen.
 
+pub mod account;
 pub mod clean;
 pub mod ifaces;
 pub mod init;

@@ -150,7 +150,7 @@ fn set(new: &str) -> Result<Value, Fault> {
     }
     // taken? what this machine knows first, then the LAN
     let dns_hosts = phai_dns::Settings::parse(&std::fs::read_to_string("/etc/phai/dns.conf").unwrap_or_default(), "office.lan").map(|s| s.hosts).unwrap_or_default();
-    let dhcp_names = std::fs::read_to_string("/run/phai-dhcp-server.names").unwrap_or_default();
+    let dhcp_names = std::fs::read_to_string(phai_dhcp::SERVER_NAMES).unwrap_or_default();
     if let Some((en, th)) = known_owner(new, &crate::link::machine_names(), &dhcp_names, &dns_hosts) {
         return Err(refused(&en, &th));
     }

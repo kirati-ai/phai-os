@@ -59,6 +59,7 @@ const MS_NOSUID: u64 = 2;
 const MS_NODEV: u64 = 4;
 const MS_NOEXEC: u64 = 8;
 const MS_REMOUNT: u64 = 32;
+const MS_BIND: u64 = 4096;
 const RB_AUTOBOOT: i32 = 0x0123_4567;
 const RB_HALT: i32 = 0xcdef_0123_u32 as i32;
 const RB_POWER_OFF: i32 = 0x4321_fedc;
@@ -91,6 +92,42 @@ pub fn log(s: &str) {
 
 fn mounted(target: &str) -> bool {
     std::fs::read_to_string("/proc/mounts").map(|m| m.lines().any(|l| l.split_whitespace().nth(1) == Some(target))).unwrap_or(false)
+}
+
+/// `path` (/tmp, /var/tmp) made nosuid,nodev (crate::sticky_plan): bound onto itself when it is a
+/// plain folder, then remounted. A link in its place is left alone (mounting would follow it);
+/// a failure is logged and the boot goes on (the folder works as before).
+fn sticky(path: &str) {
+    if std::fs::symlink_metadata(path).map(|m| !m.file_type().is_dir()).unwrap_or(true) {
+        log(&format!("{path}: not a folder, left as it is"));
+        return;
+    }
+    let p = c(path);
+    for _ in 0..2 {
+        let info = std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
+        if info.is_empty() {
+            // without the list it cannot tell whether a bind is already there: none stacked blind
+            log(&format!("{path}: /proc/self/mountinfo unreadable, left as it is"));
+            return;
+        }
+        // SAFETY: mount(2) with a NUL-terminated path that lives for the call.
+        let r = match crate::sticky_plan(&info, path) {
+            crate::Sticky::Fine => return,
+            crate::Sticky::Bind => unsafe { mount(p.as_ptr() as _, p.as_ptr() as _, std::ptr::null(), MS_BIND, std::ptr::null()) },
+            crate::Sticky::Remount { ro, noexec } => {
+                let flags = MS_REMOUNT | MS_BIND | MS_NOSUID | MS_NODEV | if ro { MS_RDONLY } else { 0 } | if noexec { MS_NOEXEC } else { 0 };
+                let r = unsafe { mount(std::ptr::null(), p.as_ptr() as _, std::ptr::null(), flags, std::ptr::null()) };
+                if r == 0 {
+                    return;
+                }
+                r
+            }
+        };
+        if r != 0 {
+            log(&format!("{path} nosuid,nodev: {}", std::io::Error::last_os_error()));
+            return;
+        }
+    }
 }
 
 fn mount_fs(fstype: &str, target: &str, flags: u64, data: &str) {
@@ -397,6 +434,7 @@ fn builtin(name: &str) {
                 let _ = std::fs::create_dir_all(d);
                 use std::os::unix::fs::PermissionsExt;
                 let _ = std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o1777));
+                sticky(d);
             }
             let _ = std::fs::write("/run/utmp", b"");
             let _ = std::fs::OpenOptions::new().create(true).append(true).open("/var/log/wtmp");

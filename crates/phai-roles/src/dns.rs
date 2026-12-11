@@ -29,8 +29,8 @@ use std::net::Ipv4Addr;
 use std::time::{Duration, Instant, SystemTime};
 
 pub const SETTINGS: &str = "/etc/phai/dns.conf";
-const STATUS: &str = "/run/phai-dns.status";
-const NAMES: &str = "/run/phai-dhcp-server.names";
+const STATUS: &str = phai_dns::STATUS;
+const NAMES: &str = phai_dhcp::SERVER_NAMES;
 /// The web role's sites' names, answered as this server (docs/web.md).
 const WEB_NAMES: &str = "/run/phai-web/names";
 /// The web role is on: its names are answered only then (as the role does).

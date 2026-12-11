@@ -4,13 +4,20 @@
 //! Files:
 //! - `/etc/phai/dhcp.conf`: the settings, written by the role's own program; read at start and
 //!   again on SIGHUP. Missing: the defaults (`Config::defaults`), which work.
-//! - `/var/lib/phai-dhcp/server.leases` and `server.journal`: the leases. Each change is appended
+//! - `/var/lib/phai-dhcp/server/leases` and `journal`: the leases. Each change is appended
 //!   to the journal (a bound lease synced to the disk before its ACK leaves, RFC 2131 4.3.2's
 //!   "commit"), and the whole file is written again (then the journal emptied) when the journal
 //!   has grown past the leases, each hour and at stop: so a message costs the same however many
 //!   leases there are.
-//! - `/run/phai-dhcp-server.status`: how it is, for the role's program and `phaid`.
-//! - `/run/phai-dhcp-server.names`: the office's names from the leases, for the DNS role.
+//! - `/run/phai-dhcp-server/status`: how it is, for the role's program and `phaid`.
+//! - `/run/phai-dhcp-server/names`: the office's names from the leases, for the DNS role.
+//!
+//! Who it runs as: root only to start. Before serving it becomes its own user `phai-dhcp`
+//! (phai_sys::account; made when it is not there), keeping CAP_NET_BIND_SERVICE (port 67 is bound
+//! again each time the settings or the LAN's address change) and CAP_NET_RAW (packet sockets:
+//! answers to clients with no address yet, the look for other servers, ARP checks), nothing else.
+//! Its two folders are that user's; leases an older phai-dhcp wrote as root in /var/lib/phai-dhcp
+//! are moved into `server/` and given to it. If it cannot become its user, it does not serve.
 //!
 //! What it bears:
 //! - Another DHCP server on the network (the router's, most often): found by a DISCOVER at start
@@ -33,10 +40,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const SETTINGS: &str = "/etc/phai/dhcp.conf";
-const LEASES: &str = "/var/lib/phai-dhcp/server.leases";
-const JOURNAL: &str = "/var/lib/phai-dhcp/server.journal";
-const STATUS: &str = "/run/phai-dhcp-server.status";
-const NAMES: &str = "/run/phai-dhcp-server.names";
+use phai_dhcp::{SERVER_JOURNAL as JOURNAL, SERVER_LEASES as LEASES, SERVER_NAMES as NAMES, SERVER_STATUS as STATUS};
+/// Where an older phai-dhcp (root's) kept its leases, status and names.
+const OLD_LEASES: &str = "/var/lib/phai-dhcp/server.leases";
+const OLD_JOURNAL: &str = "/var/lib/phai-dhcp/server.journal";
+const OLD_RUN: [&str; 2] = ["/run/phai-dhcp-server.status", "/run/phai-dhcp-server.names"];
 /// The DNS role turned on: clients are given this server as their name server.
 const DNS_ON: &str = "/etc/runlevels/default/phai-dns";
 
@@ -208,7 +216,7 @@ pub fn run() -> Result<(), String> {
         signal(SIGINT, on_stop);
         signal(SIGHUP, on_hup);
     }
-    let _ = std::fs::create_dir_all("/var/lib/phai-dhcp");
+    become_user()?;
     let mut said = String::new();
     loop {
         if STOP.load(Ordering::SeqCst) {
@@ -234,6 +242,34 @@ pub fn run() -> Result<(), String> {
             }
         }
     }
+}
+
+/// Root no longer (the module says how and why): the user made when missing, its folders given to
+/// it, an older phai-dhcp's leases moved in, then the drop. Before any thread; an error stops it.
+fn become_user() -> Result<(), String> {
+    use phai_sys::account::{drop_to, names, own_dir, system_user, CAP_NET_BIND_SERVICE, CAP_NET_RAW};
+    let who = system_user(phai_dhcp::SERVER_USER, phai_dhcp::SERVER_STATE)?;
+    std::fs::create_dir_all(phai_dhcp::SERVER_STATE).map_err(|e| format!("{}: {e}", phai_dhcp::SERVER_STATE))?;
+    // an older phai-dhcp's leases: moved, never over newer ones (a plain file only, not a link)
+    for (old, new) in [(OLD_LEASES, LEASES), (OLD_JOURNAL, JOURNAL)] {
+        let plain = std::fs::symlink_metadata(old).is_ok_and(|m| m.file_type().is_file());
+        if plain && std::fs::symlink_metadata(new).is_err() {
+            match std::fs::rename(old, new) {
+                Ok(()) => log(&format!("{old} moved to {new}")),
+                Err(e) => return Err(format!("moving {old} to {new}: {e}")),
+            }
+        }
+    }
+    for (dir, mode) in [(phai_dhcp::SERVER_RUN, 0o755), (phai_dhcp::SERVER_STATE, 0o755)] {
+        own_dir(dir, who, mode).map_err(|e| format!("{dir}: {e}"))?;
+    }
+    for old in OLD_RUN {
+        let _ = std::fs::remove_file(old);
+    }
+    let keep = [CAP_NET_BIND_SERVICE, CAP_NET_RAW];
+    drop_to(who, &keep).map_err(|e| format!("could not become {}: {e}; not serving", phai_dhcp::SERVER_USER))?;
+    log(&format!("running as {} ({}:{}) with {}", phai_dhcp::SERVER_USER, who.0, who.1, names(&keep)));
+    Ok(())
 }
 
 /// Serves until stopped or the settings change (Ok: load again).

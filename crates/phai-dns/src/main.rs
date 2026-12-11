@@ -2,10 +2,14 @@
 //!
 //!   phai-dns serve    answer on port 53 in the foreground (supervise-daemon runs it)
 //!
-//! Files: `/etc/phai/dns.conf` (the settings, read again on SIGHUP), `/run/phai-dhcp-server.names`
-//! (the names DHCP gave, read again when it changes), `/run/phai-dns.status` (how it is, for its
+//! Files: `/etc/phai/dns.conf` (the settings, read again on SIGHUP), `/run/phai-dhcp-server/names`
+//! (the names DHCP gave, read again when it changes), `/run/phai-dns/status` (how it is, for its
 //! program and `phaid`), `/var/lib/phai-dns/upstreams` (the last servers asked, for when
 //! resolv.conf names only this machine).
+//!
+//! It starts as root for port 53, then becomes its own user `phai-dns` with no capability at all
+//! (phai_sys::account; made when it is not there); its two folders are that user's. If it cannot
+//! become it, it does not serve.
 //!
 //! UDP is served by one thread with poll(2): a query for a name of the office or one in the cache
 //! is answered at once; any other goes to the internet's server from a socket of its own (a new
@@ -54,14 +58,15 @@ mod linux {
 
     const SETTINGS: &str = "/etc/phai/dns.conf";
     const DHCP_SETTINGS: &str = "/etc/phai/dhcp.conf";
-    const NAMES: &str = "/run/phai-dhcp-server.names";
+    const NAMES: &str = phai_dhcp::SERVER_NAMES;
     /// The web role's sites' names (docs/web.md), answered as this server.
     const WEB_NAMES: &str = "/run/phai-web/names";
     /// The web role is turned on (its runlevel link): its names count only then (a phai-web
     /// that was killed leaves its file behind).
     const WEB_ON: &str = "/etc/runlevels/default/phai-web";
-    const STATUS: &str = "/run/phai-dns.status";
-    const SAVED: &str = "/var/lib/phai-dns/upstreams";
+    use phai_dns::{SAVED, STATUS};
+    /// Where an older phai-dns (root's) wrote its status.
+    const OLD_STATUS: &str = "/run/phai-dns.status";
     /// How long one server elsewhere is given before the next is asked.
     const UPSTREAM_WAIT: Duration = Duration::from_secs(2);
     /// Questions out at once, and clients waiting on one question.
@@ -175,7 +180,7 @@ mod linux {
             if from_resolv.is_empty() {
                 upstreams(&std::fs::read_to_string(SAVED).unwrap_or_default(), &mine)
             } else {
-                let _ = std::fs::create_dir_all("/var/lib/phai-dns");
+                let _ = std::fs::create_dir_all(phai_dns::STATE_DIR);
                 let _ = std::fs::write(SAVED, from_resolv.iter().map(|a| format!("nameserver {a}\n")).collect::<String>());
                 from_resolv
             }
@@ -252,6 +257,14 @@ mod linux {
         udp.set_nonblocking(true).map_err(|e| e.to_string())?;
         let tcp = TcpListener::bind(("0.0.0.0", PORT)).map_err(|e| format!("TCP port 53: {e}"))?;
         tcp.set_nonblocking(true).map_err(|e| e.to_string())?;
+        // root no longer: its own user, no capability (it never binds again), before any thread
+        let who = phai_sys::account::system_user(phai_dns::USER, phai_dns::STATE_DIR)?;
+        for (dir, mode) in [(phai_dns::RUN_DIR, 0o755), (phai_dns::STATE_DIR, 0o755)] {
+            phai_sys::account::own_dir(dir, who, mode).map_err(|e| format!("{dir}: {e}"))?;
+        }
+        let _ = std::fs::remove_file(OLD_STATUS);
+        phai_sys::account::drop_to(who, &[]).map_err(|e| format!("could not become {}: {e}; not serving", phai_dns::USER))?;
+        log(&format!("port 53 bound; running as {} ({}:{}) with no capabilities", phai_dns::USER, who.0, who.1));
         let (zone, ups) = load()?;
         let known = Arc::new(Mutex::new(Known { zone, upstreams: ups, cache: Cache::new(CACHE_MAX), answered: 0 }));
         {

@@ -26,6 +26,16 @@ use std::collections::{BTreeSet, HashMap};
 use std::net::Ipv4Addr;
 
 pub const PORT: u16 = 53;
+
+/// The role's own user: phai-dns becomes it once port 53 is bound (it makes it when it is not
+/// there, phai_sys::account), keeping no capability (it never binds again: 0.0.0.0 follows the
+/// LAN's address however it changes).
+pub const USER: &str = "phai-dns";
+/// Its folders, the user's: the status for its program and phaid, and the servers last asked.
+pub const RUN_DIR: &str = "/run/phai-dns";
+pub const STATUS: &str = "/run/phai-dns/status";
+pub const STATE_DIR: &str = "/var/lib/phai-dns";
+pub const SAVED: &str = "/var/lib/phai-dns/upstreams";
 pub const RCODE_FORMERR: u16 = 1;
 pub const RCODE_SERVFAIL: u16 = 2;
 pub const RCODE_NXDOMAIN: u16 = 3;

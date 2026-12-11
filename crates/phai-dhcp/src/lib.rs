@@ -23,6 +23,20 @@ pub use client::{Action, Client, Lease, State};
 use std::net::Ipv4Addr;
 
 pub const SERVER_PORT: u16 = 67;
+
+/// The server role's own user: `phai-dhcp serve` becomes it at start (it makes it when it is not
+/// there, phai_sys::account), keeping CAP_NET_BIND_SERVICE (port 67 is bound again whenever the
+/// settings or the LAN's address change) and CAP_NET_RAW (its answers to a client with no address
+/// yet, the look for other servers and the ARP checks go through packet sockets).
+pub const SERVER_USER: &str = "phai-dhcp";
+/// The server's folders, its user's: its status and the names for the DNS role (run), its leases
+/// (state). The client's lease files stay root's in /var/lib/phai-dhcp, beside `server/`.
+pub const SERVER_RUN: &str = "/run/phai-dhcp-server";
+pub const SERVER_STATUS: &str = "/run/phai-dhcp-server/status";
+pub const SERVER_NAMES: &str = "/run/phai-dhcp-server/names";
+pub const SERVER_STATE: &str = "/var/lib/phai-dhcp/server";
+pub const SERVER_LEASES: &str = "/var/lib/phai-dhcp/server/leases";
+pub const SERVER_JOURNAL: &str = "/var/lib/phai-dhcp/server/journal";
 pub const CLIENT_PORT: u16 = 68;
 /// RFC 2131 3: the "magic cookie" that starts the options (RFC 2132 2).
 pub const COOKIE: [u8; 4] = [99, 130, 83, 99];

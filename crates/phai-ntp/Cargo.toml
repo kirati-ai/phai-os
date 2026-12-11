@@ -9,6 +9,7 @@ license.workspace = true
 
 [dependencies]
 phai-crypto = { path = "../phai-crypto" }
+phai-sys = { path = "../phai-sys" }
 
 [target.'cfg(unix)'.dependencies]
 phai-discover = { path = "../phai-discover" }

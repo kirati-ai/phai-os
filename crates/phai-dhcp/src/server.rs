@@ -834,7 +834,7 @@ pub fn names<'a>(cfg: &Config, bindings: impl Iterator<Item = &'a Binding>, now:
     v
 }
 
-/// The names file the DNS role reads (`/run/phai-dhcp-server.names`): `NAME ADDRESS` a line.
+/// The names file the DNS role reads (`/run/phai-dhcp-server/names`): `NAME ADDRESS` a line.
 pub fn names_text(names: &[(String, Ipv4Addr)]) -> String {
     names.iter().map(|(n, a)| format!("{n} {a}\n")).collect()
 }

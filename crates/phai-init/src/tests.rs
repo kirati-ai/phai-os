@@ -164,3 +164,31 @@ fn the_shutdown_screen_words() {
     assert_eq!(splash_line(0.5, down_words("reboot"), "phaid"), "500\tกำลังเริ่มเครื่องใหม่\tphaid\n");
     assert!(SPLASH_DOWN.starts_with("/run/phai-init/") && SPLASH_READY.starts_with("/run/phai-init/") && SPLASH_SHOWN.starts_with("/run/phai-init/"));
 }
+
+/// /tmp and /var/tmp nosuid,nodev, whatever the machine has made of them (item 15 of the audit).
+#[test]
+fn the_sticky_folders_lose_suid_and_devices() {
+    // the installed disk: /tmp a folder of the root's ext4
+    let disk = "22 1 8:3 / / rw,relatime shared:1 - ext4 /dev/sda3 rw\n23 22 0:5 / /dev rw,nosuid,relatime - devtmpfs devtmpfs rw\n";
+    assert_eq!(sticky_plan(disk, "/tmp"), Sticky::Bind);
+    // after the bind: the root's options copied, so remounted with them kept
+    let bound = format!("{disk}40 22 8:3 /tmp /tmp rw,relatime shared:1 - ext4 /dev/sda3 rw\n");
+    assert_eq!(sticky_plan(&bound, "/tmp"), Sticky::Remount { ro: false, noexec: false });
+    // done: nothing more at the next look (a restart of the step, or fstab already said so)
+    let done = format!("{disk}40 22 8:3 /tmp /tmp rw,nosuid,nodev,relatime shared:1 - ext4 /dev/sda3 rw\n");
+    assert_eq!(sticky_plan(&done, "/tmp"), Sticky::Fine);
+    // a tmpfs someone mounted with noexec only: noexec kept, the rest added
+    let tmpfs = format!("{disk}41 22 0:40 / /tmp rw,noexec,relatime - tmpfs tmpfs rw\n");
+    assert_eq!(sticky_plan(&tmpfs, "/tmp"), Sticky::Remount { ro: false, noexec: true });
+    // two mounts on /tmp: the one on top counts
+    let stacked = format!("{done}42 40 0:41 / /tmp ro,relatime - tmpfs tmpfs ro\n");
+    assert_eq!(sticky_plan(&stacked, "/tmp"), Sticky::Remount { ro: true, noexec: false });
+    // another path that only starts like it is not /tmp, nor is /tmp/x
+    let other = format!("{disk}43 22 0:42 / /tmpx rw,nosuid,nodev - tmpfs tmpfs rw\n44 22 0:43 / /tmp/x rw,nosuid,nodev - tmpfs tmpfs rw\n");
+    assert_eq!(sticky_plan(&other, "/tmp"), Sticky::Bind);
+    // the live CD: the root a tmpfs, /tmp in it
+    let cd = "20 1 0:19 / / rw,relatime - tmpfs tmpfs rw,mode=755\n";
+    assert_eq!(sticky_plan(cd, "/tmp"), Sticky::Bind);
+    assert_eq!(sticky_plan("", "/var/tmp"), Sticky::Bind);
+    assert_eq!(sticky_plan("garbage\n1 2\n", "/tmp"), Sticky::Bind);
+}
