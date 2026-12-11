@@ -228,27 +228,8 @@ mod desk {
 
     /// The installer's steps (phai-install's console English) in Thai.
     fn thai_step(s: &str) -> String {
-        let t = match s {
-            "Getting the installer's tools from the CD" => "เตรียมเครื่องมือจากแผ่น",
-            "Letting go of anything on the disk" => "ปล่อยดิสก์ให้ว่าง",
-            "Writing the partition table" => "เขียนตารางแบ่งดิสก์",
-            "Telling the kernel about it" => "แจ้งระบบเรื่องดิสก์ใหม่",
-            "Making the boot file system (FAT32)" => "สร้างพื้นที่บูต",
-            "Making the system's file system (ext4)" => "สร้างพื้นที่ระบบ",
-            "Mounting them" => "เปิดใช้พื้นที่ใหม่",
-            "Getting the package keys ready" => "เตรียมกุญแจของแพ็กเกจ",
-            "Installing the system from the CD" => "ติดตั้งระบบจากแผ่น (ขั้นนี้นานที่สุด)",
-            "Copying Phai's own files and settings" => "คัดลอกโปรแกรมและค่าของไผ่",
-            "Naming the machine and setting its time zone" => "ตั้งชื่อเครื่องและเขตเวลา",
-            "Writing the file system table" => "เขียนตารางพื้นที่",
-            "Turning on the services" => "เปิดบริการของระบบ",
-            "Installing the BIOS boot loader (syslinux)" => "ติดตั้งตัวบูตแบบ BIOS",
-            "Installing the UEFI boot loader (grub)" => "ติดตั้งตัวบูตแบบ UEFI",
-            "Marking the system as installed" => "บันทึกว่าติดตั้งแล้ว",
-            "Writing everything to the disk" => "เขียนทุกอย่างลงดิสก์",
-            other => other,
-        };
-        t.to_string()
+        // the table is phai-install's, beside its steps (a step without its Thai fails there)
+        phai_install::install::thai(s).unwrap_or(s).to_string()
     }
 
     /// Disks the installer may take: whole disks of 2 GB or more, none of whose parts is in use.

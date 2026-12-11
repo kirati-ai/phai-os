@@ -361,6 +361,36 @@ pub fn steps(a: &Answers, version: &str, world: &[String], when_unix: u64) -> Ve
     steps_for(Arch::this(), Edition::this(), a, version, world, when_unix)
 }
 
+/// Each step's words for people, in Thai: the installer's window shows them (CLAUDE.md: words a
+/// person reads are Thai; the console keeps the English). Here beside the steps, so a step added
+/// without its Thai fails `every_step_has_its_thai` instead of showing English on a Thai screen
+/// (four had, until 2026-12-11; the table was phai-display's `thai_step`, lifted here).
+pub fn thai(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "Getting the installer's tools from the CD" => "เตรียมเครื่องมือจากแผ่น",
+        "Letting go of anything on the disk" => "ปล่อยดิสก์ให้ว่าง",
+        "Writing the partition table" => "เขียนตารางแบ่งดิสก์",
+        "Telling the kernel about it" => "แจ้งระบบเรื่องดิสก์ใหม่",
+        "Making the boot file system (FAT32)" => "สร้างพื้นที่บูต",
+        "Making the system's file system (ext4)" => "สร้างพื้นที่ระบบ",
+        "Mounting them" => "เปิดใช้พื้นที่ใหม่",
+        "Getting the package keys ready" => "เตรียมกุญแจของแพ็กเกจ",
+        "Installing the system from the CD" => "ติดตั้งระบบจากแผ่น (ขั้นนี้นานที่สุด)",
+        "Copying Phai's own files and settings" => "คัดลอกโปรแกรมและค่าของไผ่",
+        "Making Phai's initramfs" => "สร้างชุดเริ่มเครื่องของไผ่",
+        "Making the person's own account" => "สร้างบัญชีของผู้ใช้",
+        "Naming the machine and setting its time zone" => "ตั้งชื่อเครื่องและเขตเวลา",
+        "Writing the file system table" => "เขียนตารางพื้นที่",
+        "Turning on the services" => "เปิดบริการของระบบ",
+        "Letting the given key log in as root" => "ให้กุญแจที่ให้มาเข้าเครื่องได้",
+        "Installing the BIOS boot loader (syslinux)" => "ติดตั้งตัวบูตแบบ BIOS",
+        "Letting UEFI machines start the kernel straight from the disk" => "ติดตั้งตัวบูตแบบ UEFI",
+        "Marking the system as installed" => "บันทึกว่าติดตั้งแล้ว",
+        "Writing everything to the disk" => "เขียนทุกอย่างลงดิสก์",
+        _ => return None,
+    })
+}
+
 /// How much of the progress bar a named step takes: by how long it takes, not one each. Measured
 /// on the Server CD in QEMU (2026-12-11, 116.7 s in all): apk's packages from the CD 106.7 s
 /// (91 %), the ext4 file system 1.8, Phai's initramfs 2.3, mounting 1.4, the UEFI and BIOS boot
@@ -507,6 +537,25 @@ let mut apk = vec!["apk", "add", "--root", t, "--initdb", "--no-network", "--qui
 #[cfg(test)]
 mod progress_tests {
     use super::*;
+
+    #[test]
+    fn every_step_has_its_thai() {
+        // every way the plan can go: both editions, both machines, a person and a key or neither
+        let full = "disk = /dev/sda\nerase = yes\nssh_key = ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIabc root@x\nuser = somchai\n";
+        for text in ["disk = /dev/sda\nerase = yes\n", full] {
+            let a = crate::answers::parse(text).unwrap();
+            for arch in [Arch::X86_64, Arch::Aarch64] {
+                for edition in [Edition::Server, Edition::Desktop] {
+                    for (name, _) in steps_for(arch, edition, &a, "0.1.0", &[], 1) {
+                        if !name.is_empty() {
+                            assert!(thai(name).is_some(), "no Thai for {name:?}");
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(thai("something new"), None);
+    }
 
     #[test]
     fn the_bar_goes_by_time_not_by_steps() {
