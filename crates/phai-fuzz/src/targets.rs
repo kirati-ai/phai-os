@@ -14,7 +14,7 @@ fn text_of(b: &[u8]) -> String {
 
 
 pub fn all() -> Vec<Target> {
-    vec![
+    let mut v = vec![
         // ---- text ----
         Target {
             name: "json",
@@ -371,5 +371,9 @@ pub fn all() -> Vec<Target> {
                 let _ = phai_initramfs::ext4_label(b);
             },
         },
-    ]
+    ];
+    // the network's readers of phai-link, phai-ssh and phai-smb (src/net.rs), after the others so
+    // their seeds (by place in the list) stay as they were
+    v.extend(crate::net::all());
+    v
 }
