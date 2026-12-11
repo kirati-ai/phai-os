@@ -98,6 +98,21 @@ label.warning { color: #fbbf24; }
 /* a state said in emerald (จัดการเซิร์ฟเวอร์'s ปกติ) */
 label.success { color: #34d399; }
 
+/* จัดการเซิร์ฟเวอร์ > ประสิทธิภาพ: each card in its own colour, its value now and its graph as a task
+   manager shows them (CPU emerald, memory sky, network amber, disk violet) */
+#cpu_now { color: #34d399; }
+#cpu_graph { accent-color: #34d399; }
+#cpu_card { border-color: rgba(52, 211, 153, 0.35); }
+#mem_now { color: #2db4e6; }
+#mem_graph { accent-color: #2db4e6; }
+#mem_card { border-color: rgba(45, 180, 230, 0.35); }
+#net_now { color: #f0a52a; }
+#net_graph { accent-color: #f0a52a; }
+#net_card { border-color: rgba(240, 165, 42, 0.35); }
+#disk_now { color: #be78f0; }
+#disk_graph { accent-color: #be78f0; }
+#disk_card { border-color: rgba(190, 120, 240, 0.35); }
+
 /* the login page and the lock screen (login.phf): a clear frosted card over the bamboo, its rim a
    faint light, a deep shadow; what went wrong in a soft red */
 panel.card.glass {

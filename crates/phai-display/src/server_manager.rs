@@ -198,6 +198,60 @@ const BODY: [(&str, &[usize]); 16] = [
     ("shares_list", &[10]),
 ];
 
+/// ประสิทธิภาพ's cards: CPU, memory, network, disk; each a card, its name, the value now, what it is
+/// made of and its last minute (a chart).
+const PERF: [&str; 4] = ["cpu", "mem", "net", "disk"];
+const PERF_PARTS: [&str; 5] = ["card", "title", "now", "sub", "graph"];
+
+/// The last minute of `series` (the newest last) as an area chart, the seconds not come yet empty
+/// at the left, from 0 to `top`: no axes' numbers, no legend, lines across at each quarter. None
+/// before the first second (the chart's words say it is measuring).
+fn minute(series: &[(&str, Vec<f64>)], top: f64) -> Option<phai_surface::chart::phai_chart::Chart> {
+    use crate::server::PERF_SECONDS;
+    use phai_surface::chart::phai_chart::{Chart, Type};
+    if series.iter().all(|(_, v)| v.is_empty()) {
+        return None;
+    }
+    let mut ch = Chart::new();
+    ch.kind = Type::Area;
+    ch.legend = false;
+    ch.menu = false;
+    ch.x.visible = false;
+    ch.y.visible = false;
+    ch.y.min = Some(0.0);
+    ch.y.max = Some(top);
+    ch.y.step = Some(top / 4.0);
+    ch.data.headers = std::iter::once("s").chain(series.iter().map(|(n, _)| *n)).map(String::from).collect();
+    for i in 0..PERF_SECONDS {
+        let ago = PERF_SECONDS - i;
+        ch.data.labels.push(format!("-{ago}"));
+        ch.data.values.push(series.iter().map(|(_, v)| if v.len() >= ago { v[v.len() - ago] } else { f64::NAN }).collect());
+    }
+    Some(ch)
+}
+
+/// ประสิทธิภาพ's cards from the last minute's readings.
+fn perf(l: &mut Live, p: &crate::server::Perf) {
+    use crate::server::rate;
+    let last = |v: &[f64]| v.last().copied().unwrap_or(0.0);
+    let pct = |v: &[f32]| v.iter().map(|x| *x as f64 * 100.0).collect::<Vec<f64>>();
+    // a rate's top: the most of the minute and a little room, never under 1 KB/s
+    let top = |a: &[f64], b: &[f64]| a.iter().chain(b).fold(1024.0f64, |m, x| m.max(*x)) * 1.15;
+    let cards: [(&str, String, String, Option<phai_surface::chart::phai_chart::Chart>); 4] = [
+        ("cpu", format!("{:.0}%", p.cpu.last().copied().unwrap_or(0.0) * 100.0), format!("{} แกน", p.cpus), minute(&[("ซีพียู", pct(&p.cpu))], 100.0)),
+        ("mem", format!("{:.0}%", p.mem.last().copied().unwrap_or(0.0) * 100.0), format!("ใช้ {} MiB จาก {} MiB", p.mem_used_kib / 1024, p.mem_total_kib / 1024), minute(&[("หน่วยความจำ", pct(&p.mem))], 100.0)),
+        ("net", rate(last(&p.rx)), format!("รับ {} · ส่ง {}", rate(last(&p.rx)), rate(last(&p.tx))), minute(&[("รับ", p.rx.clone()), ("ส่ง", p.tx.clone())], top(&p.rx, &p.tx))),
+        ("disk", rate(last(&p.read) + last(&p.written)), format!("อ่าน {} · เขียน {}", rate(last(&p.read)), rate(last(&p.written))), minute(&[("อ่าน", p.read.clone()), ("เขียน", p.written.clone())], top(&p.read, &p.written))),
+    ];
+    for (id, now, sub, chart) in cards {
+        l.set_text(&format!("{id}_now"), now);
+        l.set_text(&format!("{id}_sub"), sub);
+        if let Some(ch) = chart {
+            l.charts.insert(format!("{id}_graph"), ch);
+        }
+    }
+}
+
 /// The lists whose rows may be chosen or scrolled, kept in [`ServerView::lists`].
 const LISTS: [&str; 6] = ["facts", "rows", "name_rows", "roles", "shares_list", "office"];
 
@@ -227,6 +281,9 @@ fn body(l: &mut Live, s: &ServerView, page: usize) {
         if !s.read || !pages.contains(&page) {
             l.hidden.insert(id.into());
         }
+    }
+    if !s.read || page != 1 {
+        l.hidden.extend(PERF.iter().flat_map(|k| PERF_PARTS.iter().map(move |part| format!("{k}_{part}"))));
     }
     if s.note.is_empty() {
         l.hidden.insert("note".into());
@@ -261,6 +318,7 @@ fn body(l: &mut Live, s: &ServerView, page: usize) {
             }
             put(l, s, "facts", rows);
         }
+        1 => perf(l, &s.perf),
         2 => {
             l.set_text("intro", "เลือกบริการที่เครื่องนี้จะทำให้ออฟฟิศ แต่ละบริการมีค่าเริ่มต้นที่ใช้ได้ทันที");
             let rows = SERVER_ROLES
@@ -615,7 +673,7 @@ mod tests {
         s.data.services = vec![("ssh".into(), true), ("cron".into(), false)];
         s.data.roles = vec![Some(true), Some(false), None, None];
         s.note = "สำรองแล้ว".into();
-        for page in (0..PAGES.len()).filter(|p| ![1, 9].contains(p)) {
+        for page in (0..PAGES.len()).filter(|p| *p != 9) {
             s.page = page;
             let l = live(&s);
             let skip = |id: &str| PAGES.contains(&id) || ["divider", "title", "page"].contains(&id) || (id.starts_with("status_") || id.starts_with("word_")) && id != "status_sub";
@@ -623,7 +681,7 @@ mod tests {
             for (i, (a, ra)) in shown.iter().enumerate() {
                 assert!(ra.x >= r.x && ra.right() <= r.right() && ra.y >= r.y && ra.bottom() <= r.bottom(), "page {page}: {a} outside");
                 for (b, rb) in &shown[i + 1..] {
-                    let inside_card = *a == "status" || *b == "status";
+                    let inside_card = [a, b].iter().any(|id| **id == "status" || id.ends_with("_card"));
                     let meet = ra.x < rb.right() && rb.x < ra.right() && ra.y < rb.bottom() && rb.y < ra.bottom();
                     assert!(!meet || inside_card, "page {page}: {a} over {b}");
                 }
@@ -646,6 +704,33 @@ mod tests {
         s.read = true;
         s.note.clear();
         assert!(live(&s).hidden.contains("note"));
+    }
+
+    /// ประสิทธิภาพ: each card's value now and what it is made of, its minute a chart with the
+    /// seconds not come yet empty at the left; before the first second, no chart (its words say it
+    /// measures); a rate's top never under 1 KB/s.
+    #[test]
+    fn the_performance_cards() {
+        let mut s = ServerView { read: true, page: 1, ..ServerView::default() };
+        let l = live(&s);
+        assert!(l.charts.is_empty() && !l.hidden.contains("cpu_graph"));
+        s.perf.cpus = 4;
+        s.perf.cpu = vec![0.25, 0.5];
+        s.perf.rx = vec![10.0, 3000.0];
+        s.perf.tx = vec![0.0, 0.0];
+        let l = live(&s);
+        assert_eq!(l.text["cpu_now"], "50%");
+        assert_eq!(l.text["cpu_sub"], "4 แกน");
+        let cpu = &l.charts["cpu_graph"];
+        assert_eq!(cpu.data.values.len(), crate::server::PERF_SECONDS);
+        assert!(cpu.data.values[0][0].is_nan() && cpu.data.values[crate::server::PERF_SECONDS - 1][0] == 50.0);
+        assert_eq!(cpu.y.max, Some(100.0));
+        let net = &l.charts["net_graph"];
+        assert_eq!(net.data.headers, ["s", "รับ", "ส่ง"]);
+        assert!((net.y.max.unwrap() - 3450.0).abs() < 0.01);
+        assert!(!l.charts.contains_key("disk_graph"), "nothing read from the disk yet");
+        s.page = 0;
+        assert!(live(&s).hidden.contains("cpu_graph") && live(&s).hidden.contains("disk_card"));
     }
 
     /// เพิ่มบริการ: a service chosen in the list, the button turns that one on or off (off asked

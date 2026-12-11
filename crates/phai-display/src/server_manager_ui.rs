@@ -42,6 +42,26 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Button, id: "role_toggle", text: "เปิดใช้", bounds: [236, 336, 220, 36], anchor: 3, class: "primary", image: "", font_size: 0, bold: false, on_click: "role_toggle" },
         Control { kind: Kind::Label, id: "share_how", text: "", bounds: [236, 86, 600, 24], anchor: 7, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::List, id: "shares_list", text: "ยังไม่มีโฟลเดอร์ที่แชร์", bounds: [236, 166, 600, 330], anchor: 15, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Panel, id: "cpu_card", text: "", bounds: [236, 64, 293, 213], anchor: 3, class: "card", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "cpu_title", text: "ซีพียู", bounds: [252, 76, 120, 22], anchor: 3, class: "dim", image: "", font_size: 10, bold: true, on_click: "" },
+        Control { kind: Kind::Label, id: "cpu_now", text: "-", bounds: [383, 74, 130, 30], anchor: 3, class: "right", image: "", font_size: 18, bold: true, on_click: "" },
+        Control { kind: Kind::Label, id: "cpu_sub", text: "", bounds: [252, 106, 261, 18], anchor: 3, class: "dim", image: "", font_size: 9, bold: false, on_click: "" },
+        Control { kind: Kind::Chart, id: "cpu_graph", text: "กำลังวัด…", bounds: [252, 126, 261, 139], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Panel, id: "mem_card", text: "", bounds: [543, 64, 293, 213], anchor: 3, class: "card", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "mem_title", text: "หน่วยความจำ", bounds: [559, 76, 120, 22], anchor: 3, class: "dim", image: "", font_size: 10, bold: true, on_click: "" },
+        Control { kind: Kind::Label, id: "mem_now", text: "-", bounds: [690, 74, 130, 30], anchor: 3, class: "right", image: "", font_size: 18, bold: true, on_click: "" },
+        Control { kind: Kind::Label, id: "mem_sub", text: "", bounds: [559, 106, 261, 18], anchor: 3, class: "dim", image: "", font_size: 9, bold: false, on_click: "" },
+        Control { kind: Kind::Chart, id: "mem_graph", text: "กำลังวัด…", bounds: [559, 126, 261, 139], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Panel, id: "net_card", text: "", bounds: [236, 291, 293, 213], anchor: 3, class: "card", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "net_title", text: "เครือข่าย", bounds: [252, 303, 120, 22], anchor: 3, class: "dim", image: "", font_size: 10, bold: true, on_click: "" },
+        Control { kind: Kind::Label, id: "net_now", text: "-", bounds: [383, 301, 130, 30], anchor: 3, class: "right", image: "", font_size: 18, bold: true, on_click: "" },
+        Control { kind: Kind::Label, id: "net_sub", text: "", bounds: [252, 333, 261, 18], anchor: 3, class: "dim", image: "", font_size: 9, bold: false, on_click: "" },
+        Control { kind: Kind::Chart, id: "net_graph", text: "กำลังวัด…", bounds: [252, 353, 261, 139], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Panel, id: "disk_card", text: "", bounds: [543, 291, 293, 213], anchor: 3, class: "card", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "disk_title", text: "ดิสก์", bounds: [559, 303, 120, 22], anchor: 3, class: "dim", image: "", font_size: 10, bold: true, on_click: "" },
+        Control { kind: Kind::Label, id: "disk_now", text: "-", bounds: [690, 301, 130, 30], anchor: 3, class: "right", image: "", font_size: 18, bold: true, on_click: "" },
+        Control { kind: Kind::Label, id: "disk_sub", text: "", bounds: [559, 333, 261, 18], anchor: 3, class: "dim", image: "", font_size: 9, bold: false, on_click: "" },
+        Control { kind: Kind::Chart, id: "disk_graph", text: "กำลังวัด…", bounds: [559, 353, 261, 139], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "note", text: "", bounds: [236, 512, 600, 22], anchor: 13, class: "warning", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Button, id: "backup_now", text: "สำรองตอนนี้", bounds: [236, 464, 170, 38], anchor: 9, class: "primary", image: "", font_size: 0, bold: false, on_click: "backup_now" },
         Control { kind: Kind::Button, id: "restart", text: "เริ่มเครื่องใหม่", bounds: [236, 140, 200, 42], anchor: 3, class: "primary", image: "restart", font_size: 0, bold: false, on_click: "restart" },
@@ -130,7 +150,7 @@ pub fn title_in(table: Option<phai_surface::words::Table>) -> &'static str {
 /// The form's theme as designed (its `theme`, the project's sheet): laid over Phai OS's own look.
 pub const THEME_CSS: &str = include_str!("desktop.css");
 /// The controls' own looks (their properties, their states): over the theme.
-pub const OWN_CSS: &str = "#word_ok { font-weight: bold }\n#word_warn { font-weight: bold }\n#word_bad { font-weight: bold }\n";
+pub const OWN_CSS: &str = "#word_ok { font-weight: bold }\n#word_warn { font-weight: bold }\n#word_bad { font-weight: bold }\n#cpu_title { font-weight: bold }\n#cpu_now { font-weight: bold }\n#mem_title { font-weight: bold }\n#mem_now { font-weight: bold }\n#net_title { font-weight: bold }\n#net_now { font-weight: bold }\n#disk_title { font-weight: bold }\n#disk_now { font-weight: bold }\n";
 /// The form's sheet, read once: `live.css = sheet()` (None: Phai OS's own look alone).
 pub fn sheet() -> Option<std::sync::Arc<phai_surface::sheet::Sheet>> {
     static SHEET: std::sync::OnceLock<Option<std::sync::Arc<phai_surface::sheet::Sheet>>> = std::sync::OnceLock::new();

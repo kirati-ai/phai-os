@@ -263,6 +263,156 @@ bounds = [236, 166, 600, 330]
 anchor = "all"
 
 # what the last thing asked of phaid answered, at the window's foot
+# ประสิทธิภาพ: four cards, each its name, the value now, what it is made of, and the last minute
+# (a chart of phai-chart's, the program's data; its colour the card's in desktop.css)
+[[control]]
+kind = "panel"
+id = "cpu_card"
+class = "card"
+bounds = [236, 64, 293, 213]
+
+[[control]]
+kind = "label"
+id = "cpu_title"
+text = "ซีพียู"
+class = "dim"
+font_size = 10
+bold = true
+bounds = [252, 76, 120, 22]
+
+[[control]]
+kind = "label"
+id = "cpu_now"
+text = "-"
+class = "right"
+font_size = 18
+bold = true
+bounds = [383, 74, 130, 30]
+
+[[control]]
+kind = "label"
+id = "cpu_sub"
+class = "dim"
+font_size = 9
+bounds = [252, 106, 261, 18]
+
+[[control]]
+kind = "chart"
+id = "cpu_graph"
+text = "กำลังวัด…"
+bounds = [252, 126, 261, 139]
+
+[[control]]
+kind = "panel"
+id = "mem_card"
+class = "card"
+bounds = [543, 64, 293, 213]
+
+[[control]]
+kind = "label"
+id = "mem_title"
+text = "หน่วยความจำ"
+class = "dim"
+font_size = 10
+bold = true
+bounds = [559, 76, 120, 22]
+
+[[control]]
+kind = "label"
+id = "mem_now"
+text = "-"
+class = "right"
+font_size = 18
+bold = true
+bounds = [690, 74, 130, 30]
+
+[[control]]
+kind = "label"
+id = "mem_sub"
+class = "dim"
+font_size = 9
+bounds = [559, 106, 261, 18]
+
+[[control]]
+kind = "chart"
+id = "mem_graph"
+text = "กำลังวัด…"
+bounds = [559, 126, 261, 139]
+
+[[control]]
+kind = "panel"
+id = "net_card"
+class = "card"
+bounds = [236, 291, 293, 213]
+
+[[control]]
+kind = "label"
+id = "net_title"
+text = "เครือข่าย"
+class = "dim"
+font_size = 10
+bold = true
+bounds = [252, 303, 120, 22]
+
+[[control]]
+kind = "label"
+id = "net_now"
+text = "-"
+class = "right"
+font_size = 18
+bold = true
+bounds = [383, 301, 130, 30]
+
+[[control]]
+kind = "label"
+id = "net_sub"
+class = "dim"
+font_size = 9
+bounds = [252, 333, 261, 18]
+
+[[control]]
+kind = "chart"
+id = "net_graph"
+text = "กำลังวัด…"
+bounds = [252, 353, 261, 139]
+
+[[control]]
+kind = "panel"
+id = "disk_card"
+class = "card"
+bounds = [543, 291, 293, 213]
+
+[[control]]
+kind = "label"
+id = "disk_title"
+text = "ดิสก์"
+class = "dim"
+font_size = 10
+bold = true
+bounds = [559, 303, 120, 22]
+
+[[control]]
+kind = "label"
+id = "disk_now"
+text = "-"
+class = "right"
+font_size = 18
+bold = true
+bounds = [690, 301, 130, 30]
+
+[[control]]
+kind = "label"
+id = "disk_sub"
+class = "dim"
+font_size = 9
+bounds = [559, 333, 261, 18]
+
+[[control]]
+kind = "chart"
+id = "disk_graph"
+text = "กำลังวัด…"
+bounds = [559, 353, 261, 139]
+
 [[control]]
 kind = "label"
 id = "note"
