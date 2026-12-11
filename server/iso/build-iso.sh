@@ -19,6 +19,15 @@ EDITION="${EDITION:-server}"
 ALPINE_BRANCH=v3.24
 # Alpine's image scripts: GitLab is the original; GitHub mirrors the same files
 APORTS_SCRIPTS="https://gitlab.alpinelinux.org/alpine/aports/-/raw/3.24-stable/scripts https://raw.githubusercontent.com/alpinelinux/aports/3.24-stable/scripts"
+# ...and pinned: a file that is not the one read and built with is refused, from either mirror
+# (the security audit, item 3). The hashes are of 3.24-stable's files as both mirrors served them
+# on 2026-12-11, the same as the build VM's copies of 2026-11-15. When Alpine changes one, read
+# the change, build and test with it, then write its new hash here.
+APORTS_SHA256="
+0a0e27c69ee8a4d9f977cae5cbe898e5c14bd14b7bab05f1d20945717eb13de7  mkimage.sh
+88519fc25119d715d20226e4dd02f3a9d5a9fcb94a918e0a188960d20b549737  mkimg.base.sh
+0efb4404a69a8cb0a9758b7529f370dd4ee16d46ba38fe00890cd96d31814b67  mkimg.standard.sh
+"
 MIRROR=https://dl-cdn.alpinelinux.org/alpine
 # Alpine's mkimage refuses to run as root, so it runs as this user
 BUILD_USER=phaibuild
@@ -107,10 +116,18 @@ done
 for f in mkimage.sh mkimg.base.sh mkimg.standard.sh; do
 	got=
 	for base in $APORTS_SCRIPTS; do
-		wget -q -T 20 -O "$work/scripts/$f" "$base/$f" && got=1 && break
-		echo "build-iso: $base/$f failed, trying the next mirror" >&2
+		want=$(echo "$APORTS_SHA256" | awk -v f="$f" '$2 == f { print $1 }')
+		[ -n "$want" ] || die "no pinned hash for $f"
+		if wget -q -T 20 -O "$work/scripts/$f" "$base/$f"; then
+			have=$(sha256sum "$work/scripts/$f" | cut -d' ' -f1)
+			[ "$have" = "$want" ] && got=1 && break
+			echo "build-iso: $base/$f is not the pinned file (sha256 $have), trying the next mirror" >&2
+		else
+			echo "build-iso: $base/$f failed, trying the next mirror" >&2
+		fi
+		rm -f "$work/scripts/$f"
 	done
-	[ -n "$got" ] || die "cannot download $f from any mirror"
+	[ -n "$got" ] || die "no mirror gave the pinned $f (sha256 $want): if Alpine changed it, read the change, then pin its new hash in APORTS_SHA256"
 done
 # A private copy of update-kernel without the whole linux-firmware, so the
 # build machine's own is not changed
