@@ -19,6 +19,7 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Panel, id: "g_win", text: "", bounds: [260, 112, 720, 54], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Panel, id: "g_upd", text: "", bounds: [260, 112, 720, 76], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Panel, id: "g_look", text: "", bounds: [260, 136, 720, 54], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Panel, id: "g_fonts", text: "", bounds: [260, 228, 720, 54], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Panel, id: "g_often", text: "", bounds: [260, 272, 720, 206], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Picture, id: "person_pic", text: "", bounds: [22, 22, 40, 40], anchor: 3, class: "", image: "user", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "person", text: "ผู้ใช้", bounds: [72, 20, 150, 24], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
@@ -122,6 +123,10 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Picture, id: "t_up1", text: "", bounds: [274, 158, 22, 22], anchor: 3, class: "tile tile-gray", image: "ok", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "sec_look", text: "หน้าต่าง", bounds: [262, 112, 300, 22], anchor: 3, class: "section", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Picture, id: "t_look", text: "", bounds: [274, 152, 22, 22], anchor: 3, class: "tile tile-violet", image: "window", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "sec_fonts", text: "ฟอนต์", bounds: [262, 204, 300, 22], anchor: 3, class: "section", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Picture, id: "t_fonts", text: "", bounds: [274, 244, 22, 22], anchor: 3, class: "tile tile-teal", image: "font", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "lbl_fonts", text: "ดูตัวอย่าง ติดตั้ง และเอาฟอนต์ออก", bounds: [314, 241, 340, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Button, id: "open_fonts", text: "เปิดฟอนต์", bounds: [818, 236, 148, 38], anchor: 3, class: "", image: "font", font_size: 0, bold: false, on_click: "open_fonts" },
         Control { kind: Kind::Combo, id: "win_anim", text: "ค่อยๆ จาง\nไหลเข้า dock", bounds: [666, 146, 300, 34], anchor: 3, class: "segmented", image: "", font_size: 0, bold: false, on_click: "windows_anim" },
         Control { kind: Kind::Panel, id: "g_off", text: "", bounds: [260, 112, 720, 76], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Picture, id: "t_o0", text: "", bounds: [274, 120, 22, 22], anchor: 3, class: "tile tile-green", image: "share", font_size: 0, bold: false, on_click: "" },
@@ -152,6 +157,7 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("go_users.Text", "Users of this computer"),
     ("install_new.Text", "Install a program"),
     ("kb_layout.Text", "Kedmanee\nPattachote"),
+    ("lbl_fonts.Text", "See, install and remove fonts"),
     ("lbl_kb.Text", "Thai keyboard"),
     ("lbl_mute.Text", "Mute"),
     ("lbl_often.Text", "Often used"),
@@ -171,6 +177,7 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("office_leave.Text", "Leave the office"),
     ("office_pin.Text", "6-digit PIN"),
     ("open_center.Text", "Install Windows programs"),
+    ("open_fonts.Text", "Open Fonts"),
     ("open_update.Text", "See updates in the Program Center"),
     ("open_users.Text", "Manage this computer's users"),
     ("p_home.Text", "Home"),
@@ -192,6 +199,7 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("search.Text", "Search settings"),
     ("sec_display.Text", "Display"),
     ("sec_find.Text", "Servers on this network"),
+    ("sec_fonts.Text", "Fonts"),
     ("sec_kb.Text", "Keyboard"),
     ("sec_look.Text", "Windows"),
     ("sec_sound.Text", "Sound"),
@@ -338,6 +346,9 @@ pub trait ControlPanelEvents {
     fn layout_changed(&mut self, sender: &Control) {
         let _ = sender;
     }
+    fn open_fonts(&mut self, sender: &Control) {
+        let _ = sender;
+    }
     fn windows_anim(&mut self, sender: &Control) {
         let _ = sender;
     }
@@ -386,6 +397,7 @@ pub fn clicked<E: ControlPanelEvents + ?Sized>(events: &mut E, c: &Control) {
         "shutdown" => events.shutdown(c),
         "logout" => events.logout(c),
         "layout_changed" => events.layout_changed(c),
+        "open_fonts" => events.open_fonts(c),
         "windows_anim" => events.windows_anim(c),
         "office_find" => events.office_find(c),
         "office_join" => events.office_join(c),

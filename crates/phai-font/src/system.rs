@@ -171,6 +171,56 @@ pub fn add_folder(dir: &Path) -> bool {
     true
 }
 
+/// The fonts of a file's bytes, as [`read_names`] reads them from a file: (family, whether it
+/// draws Thai, its place in a collection). Nothing for bytes that are no font.
+pub(crate) fn names_in(data: &[u8]) -> Vec<(String, bool, u32)> {
+    faces(&mut Bytes(data)).into_iter().map(|f| (f.family, f.thai, f.index)).collect()
+}
+
+/// The folders fonts are installed in, as [`installed`] looks in them (the system's, the person's,
+/// then the folders programs brought).
+pub fn folders() -> Vec<PathBuf> {
+    roots()
+}
+
+/// At most this many folders inside each fonts folder are looked at by [`stamp`].
+const STAMP_SUBFOLDERS: usize = 64;
+
+/// A number that changes when a font is put in or taken out of a fonts folder (or one folder
+/// inside it): each folder's modification time, which a file made, renamed or removed in it
+/// changes. Cheap (a few dozen `stat`s), so a program asks it at most once a second and reads its
+/// list of fonts again only when it changed (the font installed shows at once, no restart).
+pub fn stamp() -> u64 {
+    stamp_of(&roots())
+}
+
+#[cfg(test)]
+pub(crate) fn stamp_of_for_tests(roots: &[PathBuf]) -> u64 {
+    stamp_of(roots)
+}
+
+fn stamp_of(roots: &[PathBuf]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let time = |p: &Path, h: &mut std::collections::hash_map::DefaultHasher| {
+        let m = std::fs::metadata(p).ok();
+        m.as_ref().map(|m| m.is_dir()).hash(h);
+        m.and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos()).hash(h);
+    };
+    for root in roots {
+        root.hash(&mut h);
+        time(root, &mut h);
+        let Ok(list) = std::fs::read_dir(root) else { continue };
+        let mut subs: Vec<PathBuf> = list.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).map(|e| e.path()).take(STAMP_SUBFOLDERS * 4).collect();
+        subs.sort();
+        for d in subs.iter().take(STAMP_SUBFOLDERS) {
+            d.hash(&mut h);
+            time(d, &mut h);
+        }
+    }
+    h.finish()
+}
+
 /// The folders fonts are installed in, on this system.
 fn roots() -> Vec<PathBuf> {
     let env = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
@@ -262,7 +312,7 @@ fn read_all(files: &[PathBuf]) -> Vec<(&Path, Face)> {
 
 /// The font files under these folders, sorted (so which file a family keeps does not depend on the
 /// order the system lists them in), at most `limit` of them.
-fn font_files(roots: &[PathBuf], limit: usize) -> Vec<PathBuf> {
+pub(crate) fn font_files(roots: &[PathBuf], limit: usize) -> Vec<PathBuf> {
     let mut files = Vec::new();
     let mut seen_roots = Vec::new();
     let mut stack: Vec<(PathBuf, usize)> = Vec::new();
@@ -339,10 +389,8 @@ impl Source for FileSource {
     }
 }
 
-#[cfg(test)]
 struct Bytes<'a>(&'a [u8]);
 
-#[cfg(test)]
 impl Source for Bytes<'_> {
     fn size(&self) -> u64 {
         self.0.len() as u64
@@ -651,6 +699,7 @@ mod tests {
     /// every face of it; a folder not there, given twice, or past the bound is not kept.
     #[test]
     fn a_folder_a_program_brings_is_found_as_installed() {
+        let _turn = BROUGHT_TURN.lock().unwrap_or_else(|e| e.into_inner());
         let Some(dir) = phai_os_fonts() else { return };
         let office = dir.join("office");
         assert!(!add_folder(&office.join("no-such-folder")));
@@ -1079,9 +1128,15 @@ mod tests {
         }
     }
 
+    /// Tests that add a folder of fonts ([`add_folder`], for the whole process) and those that read
+    /// [`installed`] twice and compare take turns: run side by side, the folder came between the two
+    /// reads (installed_on_this_machine failed so, 2026-12-11).
+    static BROUGHT_TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[cfg(windows)]
     #[test]
     fn installed_on_this_machine() {
+        let _turn = BROUGHT_TURN.lock().unwrap_or_else(|e| e.into_inner());
         let t = std::time::Instant::now();
         let all = installed();
         let first = t.elapsed();

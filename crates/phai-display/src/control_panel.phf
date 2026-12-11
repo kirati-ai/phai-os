@@ -53,6 +53,13 @@ id = "g_look"
 class = "group"
 bounds = [260, 136, 720, 54]
 
+# the machine's fonts (phai-fonts, 2026-12-11): a row of หน้าตา that opens ฟอนต์
+[[control]]
+kind = "panel"
+id = "g_fonts"
+class = "group"
+bounds = [260, 228, 720, 54]
+
 [[control]]
 kind = "panel"
 id = "g_often"
@@ -818,6 +825,34 @@ id = "t_look"
 image = "window"
 class = "tile tile-violet"
 bounds = [274, 152, 22, 22]
+
+[[control]]
+kind = "label"
+id = "sec_fonts"
+text = "ฟอนต์"
+class = "section"
+bounds = [262, 204, 300, 22]
+
+[[control]]
+kind = "picture"
+id = "t_fonts"
+image = "font"
+class = "tile tile-teal"
+bounds = [274, 244, 22, 22]
+
+[[control]]
+kind = "label"
+id = "lbl_fonts"
+text = "ดูตัวอย่าง ติดตั้ง และเอาฟอนต์ออก"
+bounds = [314, 241, 340, 28]
+
+[[control]]
+kind = "button"
+id = "open_fonts"
+text = "เปิดฟอนต์"
+image = "font"
+bounds = [818, 236, 148, 38]
+on_click = "open_fonts"
 
 [[control]]
 kind = "combo"

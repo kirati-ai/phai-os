@@ -14,6 +14,7 @@ pub mod shape;
 pub mod private;
 pub mod substitute;
 pub mod system;
+pub mod install;
 
 use std::collections::HashMap;
 

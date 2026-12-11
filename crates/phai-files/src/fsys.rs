@@ -107,6 +107,8 @@ pub enum Opener {
     Media,
     /// A Windows program (phai-win).
     Windows,
+    /// ฟอนต์ (phai-fonts): looked at and installed.
+    Font,
     /// Nothing known yet.
     None,
 }
@@ -134,6 +136,7 @@ pub fn kind_of(name: &str, dir: bool) -> Kind {
         "mp4" | "mkv" | "webm" | "avi" | "mov" | "m4v" | "mpg" | "mpeg" => k("วิดีโอ", "file-video", Opener::Media),
         "zip" | "tar" | "gz" | "tgz" | "xz" | "bz2" | "7z" | "rar" => k("ไฟล์บีบอัด", "file-zip", Opener::None),
         "exe" | "msi" => k("โปรแกรม Windows", "file-exe", Opener::Windows),
+        "ttf" | "otf" | "ttc" | "otc" => k("ฟอนต์", "file-font", Opener::Font),
         "iso" | "img" => k("แผ่นดิสก์", "file-disc", Opener::None),
         "phu" => k("อัปเดตของไผ่", "file-zip", Opener::None),
         "" => k("ไฟล์", "file-blank", Opener::None),
@@ -1062,6 +1065,8 @@ mod tests {
         assert!(kind_of("a.jpg", false).picture);
         assert_eq!(kind_of("งบ 2570.xlsx", false).opener, Opener::Calc);
         assert_eq!(kind_of("setup.exe", false).opener, Opener::Windows);
+        assert_eq!(kind_of("Kanit-Bold.TTF", false).opener, Opener::Font, "a font opens in ฟอนต์, its extension in any case");
+        assert_eq!(kind_of("NotoSansCJK.ttc", false).words, "ฟอนต์");
         assert_eq!(kind_of(".bashrc", false).words, "ไฟล์", "a dot file has no extension");
         assert_eq!(kind_of("งาน", true).opener, Opener::Folder);
     }

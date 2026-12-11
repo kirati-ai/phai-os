@@ -66,7 +66,7 @@ pub const PLEX_BOLD: &[u8] = include_bytes!("../../../assets/fonts/IBMPlexSansTh
 pub const SIGNS: &[u8] = include_bytes!("../../../assets/fonts/google-thai/sarabun/Sarabun-Regular.ttf");
 pub const SIGNS_BOLD: &[u8] = include_bytes!("../../../assets/fonts/google-thai/sarabun/Sarabun-SemiBold.ttf");
 
-const ICONS: [(&str, &str); 68] = [
+const ICONS: [(&str, &str); 69] = [
     ("wifi", include_str!("../../../assets/icons/wifi.svg")),
     ("bluetooth", include_str!("../../../assets/icons/bluetooth.svg")),
     ("brightness", include_str!("../../../assets/icons/brightness.svg")),
@@ -92,6 +92,7 @@ const ICONS: [(&str, &str); 68] = [
     ("add", include_str!("../../../assets/icons/add.svg")),
     ("network", include_str!("../../../assets/icons/network.svg")),
     ("edit", include_str!("../../../assets/icons/edit.svg")),
+    ("font", include_str!("../../../assets/icons/font.svg")),
     ("office", include_str!("../../../assets/icons/office.svg")),
     ("restore", include_str!("../../../assets/icons/restore.svg")),
     ("help", include_str!("../../../assets/icons/help.svg")),
@@ -143,11 +144,12 @@ const MARK: &str = include_str!("../../../assets/mark/bamboo.svg");
 const LOGO: &str = include_str!("../../../assets/mark/phai-os-logo.svg");
 
 /// The program icons in colour (assets/apps).
-const APP_SVGS: [(&str, &str); 16] = [
+const APP_SVGS: [(&str, &str); 17] = [
     ("files", include_str!("../../../assets/apps/files.svg")),
     ("photos", include_str!("../../../assets/apps/photos.svg")),
     ("media", include_str!("../../../assets/apps/media.svg")),
     ("calc", include_str!("../../../assets/apps/calc.svg")),
+    ("fonts", include_str!("../../../assets/apps/fonts.svg")),
     ("text", include_str!("../../../assets/apps/text.svg")),
     ("office", include_str!("../../../assets/apps/office.svg")),
     ("doc", include_str!("../../../assets/apps/doc.svg")),
@@ -165,10 +167,11 @@ const APP_SVGS: [(&str, &str); 16] = [
 /// Files' and places' colour icons (assets/files): a page with its kind's badge, the side's
 /// green folders (phai-files, 2026-12-07; the owner: "ให้แสดง icon ของ ไฟล์นามสกุลนั้นๆ ด้วย",
 /// "folder ด้านซ้ายมือ ใช้ icon สีเขียว ด้วย").
-const FILE_SVGS: [(&str, &str); 25] = [
+const FILE_SVGS: [(&str, &str); 26] = [
     ("file-audio", include_str!("../../../assets/files/file-audio.svg")),
     ("file-blank", include_str!("../../../assets/files/file-blank.svg")),
     ("file-code", include_str!("../../../assets/files/file-code.svg")),
+    ("file-font", include_str!("../../../assets/files/file-font.svg")),
     ("file-disc", include_str!("../../../assets/files/file-disc.svg")),
     ("file-doc", include_str!("../../../assets/files/file-doc.svg")),
     ("file-exe", include_str!("../../../assets/files/file-exe.svg")),

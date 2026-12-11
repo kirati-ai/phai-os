@@ -35,6 +35,8 @@ pub enum Cp {
     Layout(u8),
     Mute,
     Users,
+    /// ฟอนต์ (phai-fonts): the machine's fonts.
+    Fonts,
     /// ศูนย์โปรแกรม: to install programs, Windows ones and updates.
     Install,
     Uninstall,
@@ -65,7 +67,7 @@ pub const PAGES: [(&str, &str, &str); 10] = [
     ("p_home", "หน้าแรก", "เครื่อง ชื่อ"),
     ("p_system", "ระบบ", "จอ ขนาด ความละเอียด ตัวอักษร ใหญ่ เล็ก ชัด scale dpi เสียง ดัง เบา พลังงาน ปิดเครื่อง เริ่มใหม่ ออกจากระบบ"),
     ("p_network", "เครือข่าย", "อินเทอร์เน็ต ไอพี ip wifi สาย"),
-    ("p_look", "หน้าตา", "หน้าต่าง จาง ไหล dock"),
+    ("p_look", "หน้าตา", "หน้าต่าง จาง ไหล dock ฟอนต์ font แบบอักษร ตัวหนังสือ"),
     ("p_programs", "โปรแกรม", "ติดตั้ง ถอน ลบ เปลี่ยนชื่อ แอป"),
     ("p_users", "ผู้ใช้", "บัญชี รหัสผ่าน คน"),
     ("p_time", "เวลาและภาษา", "วัน เวลา แป้นพิมพ์ เกษมณี ปัตตะโชติ ภาษา ไทย"),
@@ -80,7 +82,7 @@ const ON_PAGE: [&[&str]; 10] = [
     // Look 2 (desktop/docs/look2.md): groups of rows, a slider for the text size and the sound, a switch for mute
     &["sec_display", "g_display", "t_res", "lbl_size", "screen", "refresh", "l_display", "t_scale", "lbl_scale", "text_scale", "sec_text", "g_text", "t_text", "lbl_text", "text_now", "text_size", "text_sample", "sec_sound", "g_sound", "t_vol", "lbl_sound", "volume", "l_sound", "t_mute", "lbl_mute", "mute", "lbl_power", "restart", "shutdown", "logout"],
     &["g_net", "t_n0", "t_n1", "t_n2", "line0", "line1", "line2", "sec_wifi", "wifi_power", "wifi_scan", "wifi", "wifi_pass", "wifi_join", "wifi_leave", "wifi_forget"],
-    &["sec_look", "g_look", "t_look", "lbl_win", "win_anim"],
+    &["sec_look", "g_look", "t_look", "lbl_win", "win_anim", "sec_fonts", "g_fonts", "t_fonts", "lbl_fonts", "open_fonts"],
     &["apps", "install_new", "uninstall", "new_name", "rename"],
     &["g_users", "t_u0", "t_u1", "line0", "line1", "open_users"],
     &["g_time", "t_t0", "t_t1", "line0", "line1", "sec_kb", "g_kb", "t_kb", "lbl_kb", "kb_layout", "lbl_switch"],
@@ -408,6 +410,9 @@ impl ControlPanelEvents for Asked {
     }
     fn open_users(&mut self, _: &Control) {
         self.0 = Some(Cp::Users);
+    }
+    fn open_fonts(&mut self, _: &Control) {
+        self.0 = Some(Cp::Fonts);
     }
     fn layout_changed(&mut self, _: &Control) {
         self.0 = Some(Cp::LayoutChanged);

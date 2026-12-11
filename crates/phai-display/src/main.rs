@@ -2555,6 +2555,7 @@ mod desk {
                 Cp::Mute => self.sound(phai_display::sound::toggle_mute()),
                 Cp::Users => self.ask_owner("ผู้ใช้", "phai-users"),
                 Cp::Install => self.launch("phai-center"),
+                Cp::Fonts => self.launch("phai-fonts"),
                 Cp::Restart => self.ask_owner("การเริ่มเครื่องใหม่", "reboot"),
                 Cp::Shutdown => self.power(),
                 Cp::Logout => {

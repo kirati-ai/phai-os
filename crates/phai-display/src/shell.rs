@@ -333,7 +333,7 @@ pub fn pins_with(cmd: &str, pin: bool) -> Vec<String> {
 
 // No Firefox, Thunderbird or LibreOffice (the owner, 2026-12-06: "เราต้องถอดออกทั้งหมด เพราะฉันจะเขียนด้วย
 // rust ทั้งหมด"): the web, mail and office come back as Phai's own, in Rust through Phai Studio.
-pub const APPS: [App; 22] = [
+pub const APPS: [App; 23] = [
     App { th: "โปรแกรม", en: "Programs", cmd: "programs", icon: "help" },
     App { th: "แผงควบคุม", en: "Control panel", cmd: "settings", icon: "settings" },
     // ไฟล์ is Phai's own since 2026-12-07 (phai-files, made through Studio), in Thunar's place
@@ -360,6 +360,8 @@ pub const APPS: [App; 22] = [
     // last, so no program's place in the list moves
     App { th: "ออกจากระบบ", en: "Log out", cmd: "logout", icon: "user" },
     App { th: "ผู้ใช้", en: "Users", cmd: "users", icon: "user" },
+    // the machine's fonts, looked at, installed and taken out (phai-fonts, 2026-12-11)
+    App { th: "ฟอนต์", en: "Fonts", cmd: "phai-fonts", icon: "fonts" },
 ];
 
 /// Which of APPS a command line is (by its `cmd`).
@@ -376,7 +378,7 @@ pub enum Owner {
 
 /// Words in an app id (xdg_toplevel.set_app_id) that say which of APPS a window belongs to: the
 /// ids seen on the VM (phai-calc, phai-notes, phai-files, firefox, winefile.exe...).
-const OWNERS: [(&str, &str); 16] = [
+const OWNERS: [(&str, &str); 17] = [
     ("phai-files", "phai-files"),
     // the Server roles' own programs (phai-roles: app ids phai-dhcp, phai-dns, phai-web) and ผู้ใช้
     ("phai-dhcp", "phai-roles dhcp"),
@@ -387,6 +389,7 @@ const OWNERS: [(&str, &str); 16] = [
     ("phai-users", "users"),
     ("mpv", "mpv --player-operation-mode=pseudo-gui"),
     ("phai-view", "phai-view"),
+    ("phai-fonts", "phai-fonts"),
     ("phai-help", "phai-help"),
     ("phai-center", "phai-center"),
     (".exe", "wine winefile"),
@@ -646,6 +649,10 @@ pub enum OwnerAsk {
     /// A folder shared (or no longer) by the Server's file sharing.
     Share(String),
     Unshare(String),
+    /// A font file installed for everyone on the machine (ฟอนต์, phai-fonts --for-all).
+    Font(String),
+    /// A family of the fonts installed for everyone taken out (phai-fonts --remove-for-all).
+    Unfont(String),
 }
 
 impl OwnerAsk {
@@ -668,6 +675,9 @@ impl OwnerAsk {
             ("notes", Some(d)) if ok(d) => OwnerAsk::Notes(path.into(), Some(d.into())),
             ("share", None) => OwnerAsk::Share(path.into()),
             ("unshare", None) => OwnerAsk::Unshare(path.into()),
+            ("font", None) => OwnerAsk::Font(path.into()),
+            // the folder it is taken out of, then the family's name (as a font menu has it)
+            ("unfont", Some(family)) if path == phai_font::install::MACHINE && !family.trim().is_empty() && family.chars().count() <= 128 => OwnerAsk::Unfont(family.trim().into()),
             _ => return None,
         })
     }
@@ -689,6 +699,8 @@ impl OwnerAsk {
             }
             OwnerAsk::Share(p) => (format!("แชร์โฟลเดอร์ {}", name(p)), vec!["phai-files".into(), "--share".into(), p.clone()]),
             OwnerAsk::Unshare(p) => (format!("เลิกแชร์โฟลเดอร์ {}", name(p)), vec!["phai-files".into(), "--unshare".into(), p.clone()]),
+            OwnerAsk::Font(p) => (format!("ติดตั้งฟอนต์ {} ให้ทุกคนในเครื่องนี้", name(p)), vec!["phai-fonts".into(), "--for-all".into(), p.clone()]),
+            OwnerAsk::Unfont(f) => (format!("เอาฟอนต์ {} ออกจากเครื่องนี้ (ของทุกคน)", short_path(f, 44)), vec!["phai-fonts".into(), "--remove-for-all".into(), f.clone()]),
         }
     }
 }
@@ -858,6 +870,11 @@ pub struct Faces {
     private_generation: u64,
     /// No free font stands in for a missing one (to measure what the stand-ins give).
     no_stand_ins: bool,
+    /// When the fonts folders were last looked at, and their [`phai_font::system::stamp`] then: a
+    /// font installed or taken out (ฟอนต์, phai-fonts) is drawn at once, no restart.
+    looked: Option<(std::time::Instant, u64)>,
+    /// The lists were given (tests, [`Faces::with_list`]): never read again from the machine.
+    given: bool,
 }
 
 /// The face a document's run is drawn in: the file found for its family, bold and italic, and
@@ -881,8 +898,39 @@ impl Faces {
     pub const MAX_BYTES: usize = 256 << 20;
     pub const MAX_FILE: u64 = 64 << 20;
 
-    /// The face named `name` read (once), from the installed ones: true when there is one.
+    /// The fonts folders looked at, at most once a second ([`phai_font::system::stamp`]): when a
+    /// font was put in or taken out since, the lists and every face read are let go, to be read
+    /// again as they are next asked for.
+    fn fresh(&mut self) {
+        if self.given || self.looked.is_some_and(|(t, _)| t.elapsed() < std::time::Duration::from_secs(1)) {
+            return;
+        }
+        let now = phai_font::system::stamp();
+        let before = self.looked.map(|(_, s)| s);
+        self.looked = Some((std::time::Instant::now(), now));
+        if before.is_some_and(|b| b != now) {
+            (self.list, self.face_list) = (None, None);
+            self.fonts.clear();
+            self.layouts.clear();
+            self.runs.clear();
+            self.run_layouts.clear();
+            self.bytes = 0;
+        }
+    }
+
+    /// The face named `name` read (once), from the installed ones, else from the faces a program
+    /// gave ([`phai_font::private`]: a font file looked at before it is installed): true when
+    /// there is one.
     fn load(&mut self, name: &str) -> bool {
+        self.fresh();
+        // a face given since: the names not found before looked for again
+        let generation = phai_font::private::generation();
+        if generation != self.private_generation {
+            self.private_generation = generation;
+            self.fonts.retain(|_, f| f.is_some());
+            self.runs.retain(|_, f| f.is_some());
+            self.run_layouts.clear();
+        }
         let key = name.trim().to_lowercase();
         if let Some(f) = self.fonts.get(&key) {
             return f.is_some();
@@ -895,7 +943,12 @@ impl Faces {
         let list = self.list.get_or_insert_with(phai_font::system::installed);
         let font = phai_font::system::find(list, name)
             .filter(|f| std::fs::metadata(&f.path).is_ok_and(|m| m.len() <= Faces::MAX_FILE))
-            .and_then(|f| std::fs::read(&f.path).ok().and_then(|d| Font::parse_index(d, f.index).ok()));
+            .and_then(|f| std::fs::read(&f.path).ok().and_then(|d| Font::parse_index(d, f.index).ok()))
+            .or_else(|| {
+                let private = phai_font::private::faces();
+                let f = phai_font::system::find_face(&private, name, false, false)?;
+                Font::parse(phai_font::private::data(&f.path)?.to_vec()).ok()
+            });
         self.bytes += font.as_ref().map_or(0, |f| f.data().len());
         let found = font.is_some();
         self.fonts.insert(key, font.map(|f| (f, Cache::default())));
@@ -905,13 +958,13 @@ impl Faces {
     /// The list of installed fonts given rather than read from the machine (tests, a Desktop
     /// that knows its own fonts).
     pub fn with_list(list: Vec<phai_font::system::FontName>) -> Faces {
-        Faces { list: Some(list), ..Default::default() }
+        Faces { list: Some(list), given: true, ..Default::default() }
     }
 
     /// The list of installed faces given rather than read from the machine (tests, a Desktop that
     /// knows its own fonts).
     pub fn with_faces(faces: Vec<phai_font::system::FaceName>) -> Faces {
-        Faces { face_list: Some(faces), ..Default::default() }
+        Faces { face_list: Some(faces), given: true, ..Default::default() }
     }
 
     /// The same, with no stand-in for a missing font (a missing family drawn in the regular fonts,
@@ -924,6 +977,7 @@ impl Faces {
     /// The face of family `name` nearest to `bold` and `italic` read (once): true when the family
     /// is installed. Bounded as [`Faces::load`] is.
     fn load_run(&mut self, name: &str, bold: bool, italic: bool) -> bool {
+        self.fresh();
         // a font given since (a document's own, a program's: phai_font::private): the families not
         // found before, and lines shaped in their stand-ins, looked for again
         let generation = phai_font::private::generation();
@@ -3582,6 +3636,25 @@ mod tests {
         assert!(!run.fake_bold && run.font.weight() == own.weight());
     }
 
+    /// A font file looked at before it is installed (ฟอนต์, phai-fonts): given as a private face
+    /// under a name of its own, its name in a list is drawn in it (text_face), not in the regular
+    /// fonts; a face not given is the regular fonts' width.
+    #[test]
+    fn a_font_not_installed_yet_is_drawn_by_its_given_name() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts/google-thai/kanit");
+        let Ok(bold) = std::fs::read(dir.join("Kanit-Bold.ttf")) else { return eprintln!("skipped: no Kanit here") };
+        let mut look = crate::look(400, 60);
+        look.faces = Faces::with_list(Vec::new());
+        let name = "phai-fonts preview 1";
+        let s = "Kanit ภาษาไทย";
+        let plain = look.width_face(name, s, 20.0, false);
+        assert!(!look.faces.load(name));
+        phai_font::private::add(name, bold).unwrap();
+        assert!(look.faces.load(name), "found once given, though asked before");
+        let faced = look.width_face(name, s, 20.0, false);
+        assert!((faced - plain).abs() > 1.0, "drawn in its own face: {faced} against {plain}");
+    }
+
     /// A document in Cordia New on a machine without it: Sarabun (here as a program brings it)
     /// stands in at the size that makes it as wide, in Cordia New's own line height (phai_font::
     /// substitute), and says so; installed, Cordia New is drawn itself (phai-office's session).
@@ -3919,6 +3992,17 @@ timezone = {tz}
         assert_eq!(OwnerAsk::parse("run\t/bin/sh"), None, "not a request Phai knows");
         assert_eq!(OwnerAsk::parse("files\t/etc\textra\tmore"), None);
         assert_eq!(OwnerAsk::parse("notes\t/etc/hosts\trelative"), None, "a draft must be absolute too");
+        // fonts (ฟอนต์): a file installed for everyone, a family taken out of the machine's folder only
+        assert_eq!(OwnerAsk::parse("font\t/home/rung/ดาวน์โหลด/Kanit-Bold.ttf"), Some(OwnerAsk::Font("/home/rung/ดาวน์โหลด/Kanit-Bold.ttf".into())));
+        assert_eq!(OwnerAsk::Font("/home/rung/a.ttf".into()).plan().1, ["phai-fonts", "--for-all", "/home/rung/a.ttf"]);
+        assert_eq!(OwnerAsk::parse("unfont\t/usr/local/share/fonts\tTH Sarabun New"), Some(OwnerAsk::Unfont("TH Sarabun New".into())));
+        assert_eq!(OwnerAsk::Unfont("Kanit".into()).plan().1, ["phai-fonts", "--remove-for-all", "Kanit"]);
+        assert!(OwnerAsk::Unfont("Kanit".into()).plan().0.contains("Kanit"));
+        assert_eq!(OwnerAsk::parse("unfont\t/usr/share/fonts\tSarabun"), None, "never the CD's own folder");
+        assert_eq!(OwnerAsk::parse("unfont\t/usr/local/share/fonts"), None, "a family must be named");
+        assert_eq!(OwnerAsk::parse("unfont\t/usr/local/share/fonts\t  "), None);
+        assert_eq!(OwnerAsk::parse(&format!("unfont\t/usr/local/share/fonts\t{}", "ก".repeat(200))), None, "a name too long");
+        assert_eq!(OwnerAsk::parse("font\tKanit.ttf"), None, "not absolute");
         let (what, argv) = OwnerAsk::Share("/srv/งาน".into()).plan();
         assert_eq!((what.as_str(), argv), ("แชร์โฟลเดอร์ /srv/งาน", vec!["phai-files".to_string(), "--share".into(), "/srv/งาน".into()]));
         // the whole path is named: /etc/shadow is never shown as "shadow" (the audit's 13)

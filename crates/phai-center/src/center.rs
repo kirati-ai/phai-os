@@ -16,13 +16,14 @@ use phai_ui::drawn::Program;
 use phai_surface::{Control, Form, List, Live, Painter, Rect, Row, DIM, EMERALD, TEXT};
 
 /// Phai's own programs: (file, Thai name, what it is).
-pub const PROGRAMS: [(&str, &str, &str); 9] = [
+pub const PROGRAMS: [(&str, &str, &str); 10] = [
     ("phai-display", "หน้าจอและหน้าต่าง", "display server และเดสก์ท็อปของไผ่"),
     ("phai", "คำสั่งไผ่", "status backup restore update"),
     ("phai-install", "ตัวติดตั้ง", "ลงระบบจากแผ่นลงดิสก์"),
     ("phai-calc", "เครื่องคิดเลข", "ออกแบบด้วยสตูดิโอไผ่"),
     ("phai-notes", "สมุดจด", "ออกแบบด้วยสตูดิโอไผ่"),
     ("phai-view", "ดูรูป", "PNG และ JPEG อ่านเองจากสเปก"),
+    ("phai-fonts", "ฟอนต์", "ดูตัวอย่าง ติดตั้ง และเอาฟอนต์ออก"),
     ("phai-help", "คู่มือ", "ภาษาไทย อ่านได้ไม่ต้องมีเน็ต"),
     ("phai-center", "ศูนย์โปรแกรม", "โปรแกรมในเครื่องและอัปเดต"),
     ("phaid", "ตัวดูแลเครื่อง", "ทำงานที่ต้องเป็น root"),

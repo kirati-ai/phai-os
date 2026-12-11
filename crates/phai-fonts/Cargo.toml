@@ -1,0 +1,13 @@
+[package]
+name = "phai-fonts"
+description = "ฟอนต์ · Fonts: Phai Desktop's fonts, looked at, installed and taken out (a font file opened in ไฟล์, or every family of the machine), its windows Phai Studio forms"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+phai-ui = { path = "../../../phai-studio/crates/phai-ui", default-features = false, features = ["drawn"] }
+phai-surface = { path = "../../../phai-studio/crates/phai-surface" }
+phai-font = { path = "../phai-font" }

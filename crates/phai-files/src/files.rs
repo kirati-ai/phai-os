@@ -746,6 +746,7 @@ impl Files {
             Opener::Web => ("firefox", &[]),
             Opener::Media => ("mpv", &["--force-window", "--player-operation-mode=pseudo-gui"]),
             Opener::Windows => ("phai-win", &[]),
+            Opener::Font => ("phai-fonts", &[]),
             Opener::Folder => return self.go(Loc::Dir(f.to_path_buf())),
             Opener::None => {
                 self.asking = Some(Ask::Nothing);

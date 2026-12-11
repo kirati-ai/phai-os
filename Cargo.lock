@@ -1269,6 +1269,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "phai-fonts"
+version = "0.1.0"
+dependencies = [
+ "phai-font",
+ "phai-surface",
+ "phai-ui",
+]
+
+[[package]]
 name = "phai-fs"
 version = "0.1.0"
 

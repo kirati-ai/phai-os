@@ -39,7 +39,7 @@ echo ">>> Phai Desktop $version"
 echo ">>> The rules of clean (blueprint 2.8): phai-clean"
 cargo run --offline --release -q --manifest-path "$root/Cargo.toml" -p phai-clean -- "$root" || die "a rule of clean does not hold (blueprint 2.8); see above"
 echo ">>> Building phai and phai-display for Alpine (musl, x86_64)"
-cargo build --offline --release --target x86_64-unknown-linux-musl --manifest-path "$root/Cargo.toml" -p phai -p phai-display -p phai-install -p phai-calc -p phai-notes -p phai-files -p phai-view -p phai-help -p phai-center -p phai-win -p phai-users -p phai-init -p phai-rc -p phai-initramfs -p phai-splash -p phai-wifi -p phai-ssh
+cargo build --offline --release --target x86_64-unknown-linux-musl --manifest-path "$root/Cargo.toml" -p phai -p phai-display -p phai-install -p phai-calc -p phai-notes -p phai-files -p phai-view -p phai-fonts -p phai-help -p phai-center -p phai-win -p phai-users -p phai-init -p phai-rc -p phai-initramfs -p phai-splash -p phai-wifi -p phai-ssh
 mkdir -p "$desktop/iso/overlay/usr/local/bin"
 # Google's Thai fonts (OFL, assets/fonts/google-thai): every family, with its licence
 rm -rf "$desktop/iso/overlay/usr/share/fonts/google-thai"
@@ -56,7 +56,7 @@ rm -f "$desktop/iso/overlay/usr/share/fonts/office/SHA256SUMS"
 rm -rf "$desktop/iso/overlay/usr/share/fonts/th-sarabun-psk"
 cp -R "$root/assets/fonts/gpl/th-sarabun-psk" "$desktop/iso/overlay/usr/share/fonts/th-sarabun-psk"
 rm -f "$desktop/iso/overlay/usr/share/fonts/th-sarabun-psk/SHA256SUMS"
-for p in phai phai-display phai-install phai-calc phai-notes phai-files phai-view phai-help phai-center phai-ntp phai-cron phai-dhcp phai-print phai-win phai-users phai-init phai-rc phai-initramfs phai-splash phai-wifi phai-ssh; do
+for p in phai phai-display phai-install phai-calc phai-notes phai-files phai-view phai-fonts phai-help phai-center phai-ntp phai-cron phai-dhcp phai-print phai-win phai-users phai-init phai-rc phai-initramfs phai-splash phai-wifi phai-ssh; do
 	cp "$root/target/x86_64-unknown-linux-musl/release/$p" "$desktop/iso/overlay/usr/local/bin/$p"
 done
 # phai-display with the graphics card (the login page's grove; the owner, 2026-12-11), linked

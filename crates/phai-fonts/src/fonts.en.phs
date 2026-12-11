@@ -1,0 +1,15 @@
+# Fonts (ฟอนต์) in en: key = words, a line each (Phai Studio, docs/phaiform.md "ตารางคำ").
+# An empty one shows the form's own words. \n is a new line.
+
+# ฟอนต์
+form.Title = Fonts
+# ค้นหาฟอนต์
+search.Text = Search fonts
+# มีภาษาไทย
+thai_only.Text = Has Thai
+# ไม่มีฟอนต์ที่ตรงกับที่ค้นหา
+fonts.Text = No font matches
+# ติดตั้งฟอนต์ใหม่: เปิดไฟล์ .ttf หรือ .otf ในไฟล์
+note.Text = To install a font, open its .ttf or .otf file in Files
+# เอาออก
+remove.Text = Remove

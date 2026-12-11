@@ -137,3 +137,9 @@ office_pin.Text = 6-digit PIN
 office_join.Text = Join
 # ออกจากออฟฟิศ
 office_leave.Text = Leave the office
+# ฟอนต์
+sec_fonts.Text = Fonts
+# ดูตัวอย่าง ติดตั้ง และเอาฟอนต์ออก
+lbl_fonts.Text = See, install and remove fonts
+# เปิดฟอนต์
+open_fonts.Text = Open Fonts
