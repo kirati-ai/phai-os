@@ -511,7 +511,9 @@ fn bt_page(l: &mut Live, v: &View) {
             match adapter {
                 None => l.hidden.extend(BT_ADAPTER.iter().map(|s| s.to_string())),
                 Some(a) => {
-                    l.set_text("bta_0", &a.name);
+                    // an adapter with no name of its own (a USB dongle, the test's /dev/vhci): its kernel name
+                    let name = if a.name.trim().is_empty() { format!("{} hci{}", if en { "Adapter" } else { "ตัวรับส่ง" }, a.index) } else { a.name.clone() };
+                    l.set_text("bta_0", &name);
                     l.set_text("bta_1", &format!("{} {} · Bluetooth {}", if en { "Address" } else { "ที่อยู่" }, a.address, a.version));
                     let mut can = vec![];
                     if a.connectable {
@@ -1260,6 +1262,20 @@ mod tests {
         crate::control_panel_ui::set_language(&mut l, "");
         assert_eq!(l.designed(FORM.get("p_system").unwrap()), "ระบบ");
         assert!(crate::control_panel_ui::words("lo").is_none(), "no Lao table: its own words");
+    }
+
+    /// An adapter with no name of its own (a USB dongle, the test's /dev/vhci, seen on QEMU on
+    /// 2026-12-12 as an empty first line) is shown by its kernel name.
+    #[test]
+    fn an_unnamed_adapter_shows_its_kernel_name() {
+        let line = r#"adapter hci0 02:50:48:41:49:00 power=on scan=off visible=off connectable=on rfkill=no version=4.2 """#;
+        let a = phai_bluetooth::client::adapter_line(line).expect("an adapter line");
+        let mut l = Live::default();
+        refresh(&mut l, &View { page: 12, bt: Some(Ok(())), bt_adapters: vec![a.clone()], ..View::default() });
+        assert_eq!(l.text.get("bta_0").map(String::as_str), Some("ตัวรับส่ง hci0"));
+        let named = phai_bluetooth::client::AdapterLine { name: "โน้ตบุ๊กไผ่".into(), ..a };
+        refresh(&mut l, &View { page: 12, bt: Some(Ok(())), bt_adapters: vec![named], ..View::default() });
+        assert_eq!(l.text.get("bta_0").map(String::as_str), Some("โน้ตบุ๊กไผ่"));
     }
 
     #[test]
