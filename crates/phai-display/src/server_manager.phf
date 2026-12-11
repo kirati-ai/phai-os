@@ -263,6 +263,72 @@ bounds = [236, 166, 600, 330]
 anchor = "all"
 
 # what the last thing asked of phaid answered, at the window's foot
+# ออฟฟิศ: the PIN a Phai Desktop joins with (its card above the PIN's buttons), then the machines that
+# joined, a list that scrolls, each with its delete button (pressed twice)
+[[control]]
+kind = "label"
+id = "office_none"
+text = "phai-link ไม่ได้ทำงานบนเครื่องนี้ เครื่องอื่นจึงยังเข้าร่วมออฟฟิศไม่ได้"
+class = "warning"
+bounds = [236, 66, 600, 24]
+
+[[control]]
+kind = "panel"
+id = "pin_card"
+class = "card"
+bounds = [236, 94, 600, 104]
+
+[[control]]
+kind = "label"
+id = "pin"
+text = "000 000"
+class = "success"
+font_size = 30
+bold = true
+bounds = [260, 102, 330, 54]
+
+[[control]]
+kind = "label"
+id = "pin_left"
+text = "ใช้ได้อีก 10 นาที · ใช้ได้ครั้งเดียว"
+bounds = [260, 158, 300, 26]
+
+[[control]]
+kind = "label"
+id = "pin_wrong"
+class = "warning right"
+bounds = [566, 158, 250, 26]
+
+[[control]]
+kind = "label"
+id = "pin_none"
+text = "ยังไม่ได้เปิดรับเครื่องใหม่"
+font_size = 15
+bold = true
+bounds = [260, 110, 560, 32]
+
+[[control]]
+kind = "label"
+id = "pin_how"
+text = "กด เปิดรับเครื่องใหม่ แล้วบอก PIN ที่ขึ้นตรงนี้กับคนที่เครื่องนั้น"
+class = "dim"
+bounds = [260, 150, 560, 26]
+
+[[control]]
+kind = "label"
+id = "machines_head"
+text = "เครื่องในออฟฟิศ"
+font_size = 11
+bold = true
+bounds = [236, 262, 600, 28]
+
+[[control]]
+kind = "list"
+id = "machines"
+class = "compact"
+text = "ยังไม่มีเครื่องเข้าร่วม"
+bounds = [236, 294, 600, 206]
+
 # ประสิทธิภาพ: four cards, each its name, the value now, what it is made of, and the last minute
 # (a chart of phai-chart's, the program's data; its colour the card's in desktop.css)
 [[control]]

@@ -180,7 +180,6 @@ fn main() {
                 .map(|(n, d, dir, w)| phai_display::server::ShareRow { name: n.to_string(), display: d.to_string(), dir: dir.to_string(), who: w.to_string() })
                 .collect(),
         },
-        office_from: 0,
         confirm: Some("boss".into()),
         // ชื่อเครื่องและเวลา: a new name being typed in the box
         name_edit: phai_surface::edit::Edit::new(if server_page == Some(4) { "office-2" } else { "" }),

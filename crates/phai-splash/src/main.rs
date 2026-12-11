@@ -57,7 +57,7 @@ fn down(kind: &str) -> Result<(), String> {
     let draw = |canvas: &mut Canvas, look: &mut phai_display::shell::Look, k: f32, t: f32, words: &str, step: &str| {
         canvas.clip = canvas.logical();
         canvas.copy_from(&ground);
-        phai_display::shell::boot_screen(canvas, look, k, t, words, step, &[], 128, true);
+        phai_display::shell::boot_screen(canvas, look, k, t, words, step, &[]);
     };
     draw(&mut canvas, &mut look, 0.0, 0.0, &words, &step);
     let _ = std::fs::write(phai_init::SPLASH_READY, "");
@@ -211,7 +211,7 @@ fn run() -> Result<(), String> {
         canvas.copy_from(&ground);
         match trouble {
             Some(title) => phai_display::shell::boot_trouble(&mut canvas, &mut look, title, &failed_steps, live),
-            None => phai_display::shell::boot_screen(&mut canvas, &mut look, bar.shown, begun.elapsed().as_secs_f32(), &words, &step, &failed, 128, true),
+            None => phai_display::shell::boot_screen(&mut canvas, &mut look, bar.shown, begun.elapsed().as_secs_f32(), &words, &step, &failed),
         }
         show(&mut screen, &canvas);
         if quit {

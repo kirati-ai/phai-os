@@ -654,7 +654,7 @@ mod desk {
         let mut look = phai_display::look_with(sc, ground.clone(), ground.clone());
         let mut c = Canvas::scaled(w, h, sc);
         c.copy_from(&ground);
-        shell::boot_screen(&mut c, &mut look, 1.0, 0.0, phai_init::splash_words("phai-display"), "phai-display", &[], 128, true);
+        shell::boot_screen(&mut c, &mut look, 1.0, 0.0, phai_init::splash_words("phai-display"), "phai-display", &[]);
         c.px
     }
 
@@ -1614,7 +1614,7 @@ mod desk {
                     let Some(name) = self.server.data.office.as_ref().and_then(|o| o.machines.get(i)).map(|m| m.0.clone()) else { return };
                     if self.server.confirm.as_deref() != Some(name.as_str()) {
                         // pressed once: asked again, the button now says so
-                        self.server.note = format!("กด ยืนยันเอาออก เพื่อเอา {name} ออกจากออฟฟิศ เครื่องนั้นต้องเข้าร่วมใหม่ด้วย PIN");
+                        self.server.note = format!("กดปุ่มลบที่ {name} อีกครั้ง เพื่อเอาออกจากออฟฟิศ เครื่องนั้นต้องเข้าร่วมใหม่ด้วย PIN");
                         self.server.confirm = Some(name);
                     } else {
                         self.server.confirm = None;
@@ -1623,12 +1623,6 @@ mod desk {
                             if v.get("removed").and_then(|x| x.as_bool()) == Some(true) { format!("เอา {said} ออกจากออฟฟิศแล้ว") } else { format!("{said} ไม่ได้อยู่ในออฟฟิศแล้ว") }
                         });
                     }
-                }
-                SrvCtl::Machines(next) => {
-                    let n = self.server.data.office.as_ref().map_or(0, |o| o.machines.len());
-                    let rows = shell::OFFICE_ROWS;
-                    self.server.office_from = if next { (self.server.office_from + rows).min(n.saturating_sub(1) / rows * rows) } else { self.server.office_from.saturating_sub(rows) };
-                    self.server.confirm = None;
                 }
                 SrvCtl::Role(i) => {
                     let (role, name) = (shell::SERVER_ROLES[i].0, shell::SERVER_ROLE_NAMES[i]);
@@ -3986,11 +3980,7 @@ mod desk {
                     Hit::Win(i, Part::Content) if self.wins[i].client == ABOUT => {
                         // a button or a row of Phai's own windows
                         let (x, y) = (self.ptr.0 as i32, self.ptr.1 as i32);
-                        let rects: Vec<Rect> = match (self.content(&self.wins[i]), self.wins[i].toplevel) {
-                            (Some((r, _)), SERVER_WIN) => shell::server_controls(r, &self.server).into_iter().map(|(b, _)| b).collect(),
-                            _ => vec![],
-                        };
-                        let mut keys: Vec<String> = rects.into_iter().filter(|b| b.contains(x, y)).map(shell::cap_key).collect();
+                        let mut keys: Vec<String> = Vec::new();
                         // the installer's buttons (setup_*.phf) light as its page's form lights them
                         if let (Some((r, _)), SETUP_WIN) = (self.content(&self.wins[i]), self.wins[i].toplevel) {
                             keys.extend(phai_display::setup::hover_keys(r, &self.setup, x, y));
@@ -5285,14 +5275,16 @@ mod desk {
                                 }
                                 self.server.name_focus = false;
                                 // a row of a page's list chosen (เพิ่มบริการ's service for its button)
-                                if phai_display::server_manager::press_list(area, &mut self.server, x, y) {
+                                // (ออฟฟิศ: a machine's delete button)
+                                if let Some(k) = phai_display::server_manager::press_list(area, &mut self.server, x, y) {
+                                    if let Some(k) = k {
+                                        self.server_click(k);
+                                    }
                                     self.full = true;
                                     return;
                                 }
-                                // the form's (designed in Phai Studio), then what a page lists
-                                let k = phai_display::server_manager::click(shell::to_surface(r), &self.server, x, y)
-                                    .or_else(|| shell::server_controls(r, &self.server).iter().find(|(b, _)| b.contains(x, y)).map(|&(_, k)| k));
-                                if let Some(k) = k {
+                                // the form's (designed in Phai Studio)
+                                if let Some(k) = phai_display::server_manager::click(shell::to_surface(r), &self.server, x, y) {
                                     self.server_click(k);
                                 }
                             }

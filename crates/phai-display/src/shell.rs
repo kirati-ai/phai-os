@@ -1630,21 +1630,6 @@ const fn sqrt(x: f64) -> f64 {
     r
 }
 
-/// Text cut to fit `max` pixels, with an ellipsis.
-fn fit(look: &mut Look, s: &str, size: f32, bold: bool, max: f32) -> String {
-    if look.width(s, size, bold) <= max {
-        return s.to_string();
-    }
-    let stops = phai_font::shape::caret_stops(s);
-    for &end in stops.iter().rev() {
-        let t = format!("{}…", &s[..end]);
-        if look.width(&t, size, bold) <= max {
-            return t;
-        }
-    }
-    String::new()
-}
-
 /// A program's colour icon at `px` with its top-left at (x, y), and a soft shadow (or an emerald
 /// glow when `lit`). False when there is no colour icon of that name.
 fn app_icon(c: &mut Canvas, look: &mut Look, name: &str, px: i32, x: i32, y: i32, lit: bool) -> bool {
@@ -1693,27 +1678,6 @@ pub fn sw(key: &str) -> f32 {
 /// The spring's name of a button at `r` (its place is its name: buttons do not move).
 pub fn cap_key(r: Rect) -> String {
     format!("cap{}.{}", r.x, r.y)
-}
-
-/// A push button, the one every Phai screen has (the owner, 2026-12-06: "เปลี่ยน ทั้ง project ให้เป้นปุ่ม
-/// เดียวกัน"): phai-surface's drop of water (`modern::drop_button`), the very function a Studio form's
-/// button is drawn with, so a hand-made screen's button and a form's are the same to the pixel.
-/// Slim (at most 30 high, in the middle of `r`), its words 13.5 and not bold; `primary`: emerald in
-/// the water (the button that goes on); `on` false: it cannot be pressed yet, plain water and dim
-/// words. Under the pointer a little more light.
-fn push_button(c: &mut Canvas, look: &mut Look, r: Rect, words: &str, primary: bool, on: bool) {
-    drop_at(c, look, r, primary && on, on);
-    let size = 13.5;
-    let w = look.width(words, size, false) as i32;
-    let base = r.y + (r.h as f32 / 2.0 + size * 0.42).round() as i32;
-    text(c, look, words, size, r.x + (r.w - w) / 2, base, if on { TEXT } else { (120, 155, 138) }, false);
-}
-
-/// The drop alone, for a button whose inside the screen draws itself (a disk with its icon):
-/// `lit`, emerald in the water; `alive`, it lights under the pointer.
-fn drop_at(c: &mut Canvas, look: &mut Look, r: Rect, lit: bool, alive: bool) {
-    let k = if alive { sw(&cap_key(r)) } else { 0.0 };
-    phai_surface::modern::drop_button(&mut Surface { c, look }, to_surface(r), lit, k);
 }
 
 /// desktop.css, read once: the look of every window's frame (its `window` rules).
@@ -2084,9 +2048,8 @@ pub struct ServerView {
     pub note: String,
     /// The last minute of the machine's work, for ประสิทธิภาพ.
     pub perf: crate::server::Perf,
-    /// ออฟฟิศ: the first machine of the page shown (pages of [`OFFICE_ROWS`]), and the machine
-    /// whose เอาออก was pressed once (a second press removes it).
-    pub office_from: usize,
+    /// The service turned off, or the machine taken out of ออฟฟิศ, pressed once (a second press does
+    /// it).
     pub confirm: Option<String>,
     /// ชื่อเครื่องและเวลา: the new name typed (Studio's text box, kept between frames) and
     /// whether the keyboard is in it.
@@ -2096,9 +2059,6 @@ pub struct ServerView {
     /// (their rows are the data's, made again each time; server_manager.rs `live`).
     pub lists: std::collections::HashMap<String, (Option<usize>, usize)>,
 }
-
-/// How many machines ออฟฟิศ shows at once (the rest a page further).
-pub const OFFICE_ROWS: usize = 4;
 
 /// The pages, as Windows Server's Server Manager has them: an overview, adding services, and one
 /// page for each part of the machine.
@@ -2135,12 +2095,10 @@ pub enum SrvCtl {
     BackupNow,
     Restart,
     Shutdown,
-    /// ออฟฟิศ: a new PIN, the PIN closed, the machine in row i removed (pressed twice), the page
-    /// of machines before or after.
+    /// ออฟฟิศ: a new PIN, the PIN closed, the machine in row i removed (pressed twice).
     PinNew,
     PinCancel,
     Remove(usize),
-    Machines(bool),
     /// A role's own program (`phai-roles dhcp`), opened as root after the owner's password.
     Open(&'static str),
     /// ชื่อเครื่องและเวลา: the machine renamed to the name typed (phaid's set-hostname), after
@@ -2150,26 +2108,6 @@ pub enum SrvCtl {
 
 pub const SERVER_W: i32 = 860;
 pub const SERVER_H: i32 = 540;
-
-/// Where จัดการเซิร์ฟเวอร์'s controls are, for window content `r`.
-pub fn server_controls(r: Rect, s: &ServerView) -> Vec<(Rect, SrvCtl)> {
-    // everything but ออฟฟิศ's machines is the form's (server_manager.phf, designed in Phai Studio)
-    let mut v: Vec<(Rect, SrvCtl)> = Vec::new();
-    let (x, w) = (r.x + 236, r.w - 260);
-    if s.page == 9 {
-        if let Some(o) = &s.data.office {
-            let shown = o.machines.len().saturating_sub(s.office_from).min(OFFICE_ROWS);
-            v.extend((0..shown).map(|i| (Rect::new(x + w - 110, r.y + OFFICE_TOP + 14 + i as i32 * 38, 104, 30), SrvCtl::Remove(s.office_from + i))));
-            if s.office_from > 0 {
-                v.push((Rect::new(x, r.y + OFFICE_TOP + 14 + OFFICE_ROWS as i32 * 38, 110, 30), SrvCtl::Machines(false)));
-            }
-            if s.office_from + OFFICE_ROWS < o.machines.len() {
-                v.push((Rect::new(x + w - 110, r.y + OFFICE_TOP + 14 + OFFICE_ROWS as i32 * 38, 104, 30), SrvCtl::Machines(true)));
-            }
-        }
-    }
-    v
-}
 
 /// phai-display's canvas, Thai text and icons, lent to a form from Phai Studio (phai-surface).
 pub struct Surface<'a> {
@@ -2321,76 +2259,7 @@ fn draw_server(c: &mut Canvas, look: &mut Look, r: Rect, s: &ServerView) {
     let springs = SWELL.with(|m| phai_surface::Springs { all: m.borrow().iter().map(|(k, v)| (k.clone(), phai_surface::Spring { pos: *v, vel: 0.0, target: *v })).collect() });
     let live = crate::server_manager::live(s);
     phai_surface::draw(&mut Surface { c, look }, &crate::server_manager_ui::FORM, to_surface(r), &live, Some(&springs));
-    // each page's body is the form's too (server_manager.rs `body`), but for ออฟฟิศ's PIN and
-    // machines, drawn here until Studio can make them
-    if s.read && s.page == 9 {
-        let ctl = server_controls(r, s);
-        draw_office(c, look, r, s, &ctl);
-    }
-}
-
-/// Where ออฟฟิศ's list of machines starts, below the PIN and its buttons.
-const OFFICE_TOP: i32 = 286;
-
-/// ออฟฟิศ: the PIN a Phai Desktop joins with (large, with the minutes it has left and its wrong
-/// tries), and the machines that joined, a page at a time, each with เอาออก.
-fn draw_office(c: &mut Canvas, look: &mut Look, r: Rect, s: &ServerView, ctl: &[(Rect, SrvCtl)]) {
-    let (x, w) = (r.x + 236, r.w - 260);
-    let Some(o) = &s.data.office else {
-        text(c, look, "phai-link ไม่ได้ทำงานบนเครื่องนี้ เครื่องอื่นจึงยังเข้าร่วมออฟฟิศไม่ได้", 14.0, x, r.y + 90, (251, 205, 120), false);
-        return;
-    };
-    let intro = fit(look, &format!("เครื่องเดสก์ท็อปไผ่เข้าร่วมออฟฟิศ {} ได้ที่ แผงควบคุม > ออฟฟิศ ของเครื่องนั้น", o.server), 13.0, false, w as f32);
-    text(c, look, &intro, 13.0, x, r.y + 80, DIM, false);
-    let card = Rect::new(x, r.y + 94, w, 104);
-    c.round(card, 14.0, |_, _, d| if d > -1.4 { rgba(52, 211, 153, 110) } else { rgba(6, 30, 20, 150) });
-    match &o.pin {
-        Some((digits, secs, wrong)) => {
-            // three and three, as people read a PIN aloud
-            let shown = if digits.len() == 6 { format!("{} {}", &digits[..3], &digits[3..]) } else { digits.clone() };
-            text(c, look, &shown, 40.0, card.x + 24, card.y + 62, EMERALD, true);
-            let left = format!("ใช้ได้อีก {} นาที · ใช้ได้ครั้งเดียว", (secs + 59) / 60);
-            text(c, look, &left, 13.0, card.x + 24, card.y + 88, TEXT, false);
-            if *wrong > 0 {
-                let t = format!("ใส่ผิดแล้ว {wrong} ครั้ง (ครบ 3 ครั้ง PIN นี้ใช้ไม่ได้)");
-                let tw = look.width(&t, 13.0, false) as i32;
-                text(c, look, &t, 13.0, card.right() - tw - 20, card.y + 88, (251, 205, 120), false);
-            }
-        }
-        None => {
-            text(c, look, "ยังไม่ได้เปิดรับเครื่องใหม่", 20.0, card.x + 24, card.y + 50, TEXT, true);
-            text(c, look, "กด เปิดรับเครื่องใหม่ แล้วบอก PIN ที่ขึ้นตรงนี้กับคนที่เครื่องนั้น", 13.0, card.x + 24, card.y + 80, DIM, false);
-        }
-    }
-    let head = format!("เครื่องในออฟฟิศ ({} เครื่อง)", o.machines.len());
-    text(c, look, &head, 15.0, x, r.y + OFFICE_TOP, TEXT, true);
-    if o.machines.is_empty() {
-        text(c, look, "ยังไม่มีเครื่องเข้าร่วม", 13.0, x, r.y + OFFICE_TOP + 34, DIM, false);
-    }
-    for (b, k) in ctl {
-        match k {
-            SrvCtl::Remove(i) => {
-                let Some((name, joined)) = o.machines.get(*i) else { continue };
-                let row = Rect::new(x, b.y - 4, w, 38);
-                c.fill(Rect::new(x, row.bottom() - 1, w, 1), rgba(150, 255, 200, 22));
-                icon(c, look, "disk-16", x + 4, b.y + 7, EMERALD);
-                let t = fit(look, name, 14.0, true, (w - 330) as f32);
-                text(c, look, &t, 14.0, x + 30, b.y + 21, TEXT, true);
-                let when = when(*joined as i64);
-                let since = format!("เข้าร่วมเมื่อ {} {} {}", when.day, MONTHS[when.month], when.year_be());
-                text(c, look, &since, 12.0, x + w - 300, b.y + 20, DIM, false);
-                let sure = s.confirm.as_deref() == Some(name.as_str());
-                push_button(c, look, *b, if sure { "ยืนยันเอาออก" } else { "เอาออก" }, sure, true);
-            }
-            SrvCtl::Machines(next) => push_button(c, look, *b, if *next { "ถัดไป" } else { "ก่อนหน้า" }, false, true),
-            _ => {}
-        }
-    }
-    if o.machines.len() > OFFICE_ROWS {
-        let t = format!("{}-{} จาก {}", s.office_from + 1, (s.office_from + OFFICE_ROWS).min(o.machines.len()), o.machines.len());
-        let tw = look.width(&t, 12.0, false) as i32;
-        text(c, look, &t, 12.0, x + (w - tw) / 2, r.y + OFFICE_TOP + 34 + OFFICE_ROWS as i32 * 38, DIM, false);
-    }
+    // each page's body is the form's too (server_manager.rs `body`)
 }
 
 pub const SUDO_W: i32 = 440;
@@ -2399,126 +2268,22 @@ pub const SUDO_H: i32 = 240;
 pub const SETUP_W: i32 = 560;
 pub const SETUP_H: i32 = 360;
 
-/// A water-drop glass tube with emerald liquid in it, `k` full (0..1), flowing with time `phase`
-/// (seconds): a wave along the liquid's edge, light sweeping across it, a gloss on top.
 /// The boot screen over what `c` has (its green ground), as the owner asked (2026-12-05: "สกรีน
-/// สีเขียวๆ แล้วมี progress bar ว่าโหลดได้กี่ %", "ด้านล่างก็มีสถานะ บอกว่ากำลังทำอะไรอยู่"): the mark in
-/// the middle, under it the liquid bar and its percent, the status in Thai at the bottom.
-/// `glass` draws the bar as glass over `look.frosted` (which must be the ground blurred), else flat.
-pub fn boot_screen(c: &mut Canvas, look: &mut Look, k: f32, phase: f32, status: &str, step: &str, failed: &[String], mark_px: i32, glass: bool) {
-    let (w, h) = (c.logical().w, c.logical().h);
-    // the mark a little above the middle; under it the bar, its percent, what is being done (Thai)
-    // and, quieter, the step's own name (the owner: "ไม่เห็นว่า load อะไรอยุ่บ้างเห้นแค่ %")
-    let mx = (w - mark_px) / 2;
-    let my = h / 2 - mark_px + mark_px / 6 - 20;
-    if !app_icon(c, look, "mark", mark_px, mx, my, false) {
-        icon(c, look, "mark", mx, my, TEXT);
-    }
-    let bw = (w / 4).clamp(240, 420);
-    let bar = Rect::new((w - bw) / 2, my + mark_px + 40, bw, 14);
-    if glass {
-        liquid_bar(c, look, bar, k, phase);
-    } else {
-        c.round(bar, 7.0, |_, _, _| rgba(255, 255, 255, 46));
-        let fill = Rect::new(bar.x, bar.y, ((bar.w as f32 * k.clamp(0.0, 1.0)) as i32).max(bar.h), bar.h);
-        c.round(fill, 7.0, |_, _, _| rgba(255, 255, 255, 235));
-    }
-    let pct = format!("{}%", (k.clamp(0.0, 1.0) * 100.0).round() as i32);
-    let pw = look.width(&pct, 15.0, false) as i32;
-    text(c, look, &pct, 15.0, (w - pw) / 2, bar.bottom() + 28, TEXT, false);
-    let sw = look.width(status, 16.0, false) as i32;
-    text(c, look, status, 16.0, (w - sw) / 2, bar.bottom() + 62, TEXT, false);
-    if !step.is_empty() {
-        let tw = look.width(step, 12.0, false) as i32;
-        text(c, look, step, 12.0, (w - tw) / 2, bar.bottom() + 84, (150, 190, 170), false);
-    }
-    // what did not start, in amber: the last two, and how many more (the boot goes on)
-    let shown: Vec<String> = failed.iter().rev().take(2).rev().cloned().chain((failed.len() > 2).then(|| format!("และอีก {} อย่าง", failed.len() - 2))).collect();
-    for (i, f) in shown.iter().enumerate() {
-        let fw = look.width(f, 13.0, false) as i32;
-        text(c, look, f, 13.0, (w - fw) / 2, bar.bottom() + 116 + i as i32 * 22, AMBER, false);
-    }
+/// สีเขียวๆ แล้วมี progress bar ว่าโหลดได้กี่ %", "ด้านล่างก็มีสถานะ บอกว่ากำลังทำอะไรอยู่"): boot.phf,
+/// designed in Phai Studio (boot.rs fills it): the mark in the middle, under it the liquid bar and
+/// its percent, the status in Thai, the step's own name, what did not start.
+pub fn boot_screen(c: &mut Canvas, look: &mut Look, k: f32, phase: f32, status: &str, step: &str, failed: &[String]) {
+    let l = crate::boot::screen(k, phase, status, step, failed);
+    crate::boot::draw(c, look, &l);
 }
-
-/// Amber, for what went wrong (on the boot screen and its trouble page).
-pub const AMBER: (u8, u8, u8) = (251, 191, 36);
 
 /// The boot screen's trouble page (the owner, 2026-12-05: "ถ้าโหลดไม่ผ่าน แล้วทำยังไง?", "ทำทั้งสามข้อเลย"):
-/// drawn by phai-splash when the desktop does not come: what went wrong, in Thai, and the keys
-/// that do something about it. `title` says what happened; `failed`, the steps that did not start;
-/// `live`, from the CD (no recovery entry to start once: hold Shift).
+/// drawn by phai-splash when the desktop does not come, boot.phf's card: what went wrong, in Thai,
+/// and the keys that do something about it. `title` says what happened; `failed`, the steps that
+/// did not start; `live`, from the CD (no recovery entry to start once: hold Shift).
 pub fn boot_trouble(c: &mut Canvas, look: &mut Look, title: &str, failed: &[String], live: bool) {
-    let (w, h) = (c.logical().w, c.logical().h);
-    let card = Rect::new((w - 560.min(w - 40)) / 2, (h - 330) / 2, 560.min(w - 40), 330);
-    c.glass(card, 18.0, &look.frosted, 0.62, 0.1);
-    c.round(card, 18.0, |_, _, d| if d > -1.2 { rgba(251, 191, 36, 120) } else { 0 });
-    let x = card.x + 28;
-    app_icon(c, look, "mark", 32, x, card.y + 22, false);
-    text(c, look, title, 20.0, x + 46, card.y + 48, AMBER, false);
-    let what = if failed.is_empty() { "ไม่มีส่วนใดแจ้งว่าเริ่มไม่สำเร็จ รายละเอียดอยู่ในข้อความของระบบ".to_string() } else { format!("ที่เริ่มไม่สำเร็จ: {}", failed.join(", ")) };
-    let what = fit(look, &what, 14.0, false, (card.w - 56) as f32);
-    text(c, look, &what, 14.0, x, card.y + 92, TEXT, false);
-    let rows: [(&str, &str); 3] = [
-        ("Enter", "ลองเข้าเดสก์ท็อปอีกครั้ง"),
-        ("R", if live { "เริ่มเครื่องใหม่ แล้วกด Shift ค้างไว้ เลือก recovery" } else { "เริ่มเครื่องใหม่แบบกู้ระบบ (recovery)" }),
-        ("Ctrl+Alt+F2", "ดูข้อความของระบบ"),
-    ];
-    for (i, (k, say)) in rows.iter().enumerate() {
-        let y = card.y + 140 + i as i32 * 46;
-        let kw = look.width(k, 14.0, false) as i32 + 24;
-        let pill = Rect::new(x, y - 22, kw, 32);
-        c.round(pill, 16.0, |_, _, d| if d > -1.2 { rgba(150, 255, 200, 90) } else { rgba(52, 211, 153, 40) });
-        text(c, look, k, 14.0, x + 12, y, TEXT, false);
-        let s = fit(look, say, 15.0, false, (card.right() - 28 - (x + 150)) as f32);
-        text(c, look, &s, 15.0, x + 150, y, TEXT, false);
-    }
-    text(c, look, "บันทึกการเริ่มระบบ: /var/log/phai-init.log", 12.0, x, card.bottom() - 22, (150, 190, 170), false);
-}
-
-pub fn liquid_bar(c: &mut Canvas, look: &Look, bar: Rect, k: f32, phase: f32) {
-    let rad = bar.h as f32 / 2.0;
-    // the tube: frosted glass, darker inside, a bright rim
-    c.glass(bar, rad, &look.frosted, 0.62, 0.0);
-    c.round(bar, rad, |_, y, d| {
-        if d > -1.3 {
-            rgba(150, 255, 200, 90)
-        } else {
-            // a shade inside the top, as in a glass tube
-            let t = (y as f32 - bar.y as f32) / bar.h as f32;
-            rgba(0, 8, 4, (110.0 * (1.0 - t)) as u8)
-        }
-    });
-    let inner = bar.grow(-3);
-    let edge = inner.x as f32 + (inner.w as f32 * k.clamp(0.0, 1.0)).max(inner.h as f32);
-    let (top, h) = (inner.y as f32, inner.h as f32);
-    let sweep = inner.x as f32 + ((phase * 0.6).fract() * 1.6 - 0.3) * inner.w as f32;
-    let ir = inner.h as f32 / 2.0;
-    c.round_at(inner, ir, |xf, yf, d| {
-        // the liquid's edge waves, as water in a tube
-        let wave = (yf / 2.6 + phase * 7.0).sin() * 2.2 + (yf / 1.3 - phase * 4.0).sin() * 0.8;
-        if xf > edge + wave || d > 0.0 {
-            return 0;
-        }
-        let t = ((xf - inner.x as f32) / (edge - inner.x as f32).max(1.0)).clamp(0.0, 1.0);
-        let v = (yf - top) / h;
-        // deep emerald to bright, lighter toward the top (the gloss), the light sweeping through
-        let gloss = (1.0 - (v / 0.45).min(1.0)).powi(2) * 0.55;
-        let band = (1.0 - ((xf - sweep) / 46.0).abs()).max(0.0).powi(2) * 0.45;
-        let lit = gloss + band;
-        let base = (16.0 + 40.0 * t, 140.0 + 75.0 * t, 98.0 + 55.0 * t);
-        let ch = |b: f32| (b + (255.0 - b) * lit).min(255.0) as u8;
-        rgba(ch(base.0), ch(base.1), ch(base.2), 255)
-    });
-    // bubbles rising in the liquid
-    for i in 0..5 {
-        let fx = ((i as f32 * 0.37 + 0.11).fract() * 0.9 + 0.05) * (edge - inner.x as f32 - 8.0);
-        let bx = inner.x as f32 + 4.0 + fx;
-        let by = inner.bottom() as f32 - ((phase * (0.7 + i as f32 * 0.13) + i as f32 * 0.29).fract()) * h;
-        if bx + 4.0 < edge {
-            let b = Rect::new(bx as i32, by as i32 - 2, 4, 4);
-            c.round(b, 2.0, |_, _, _| rgba(220, 255, 236, 120));
-        }
-    }
+    let l = crate::boot::trouble(title, failed, live);
+    crate::boot::draw(c, look, &l);
 }
 
 /// An icon on the desktop itself (the owner, 2026-12-02: "แสดง icon ที่หน้า desktop เลย").
@@ -3562,16 +3327,9 @@ mod tests {
         assert_eq!(part(c, 50, 50), None);
     }
 
-    /// จัดการเซิร์ฟเวอร์: every page's controls inside the window, and the edition's programs.
+    /// The edition's programs (จัดการเซิร์ฟเวอร์'s pages are its form's: server_manager.rs' tests).
     #[test]
     fn the_server_manager() {
-        let r = Rect::new(50, 60, SERVER_W, SERVER_H - 30);
-        for page in 0..SERVER_PAGES.len() {
-            let s = ServerView { page, ..ServerView::default() };
-            for (b, k) in server_controls(r, &s) {
-                assert!(b.x >= r.x && b.right() <= r.right() && b.y >= r.y && b.bottom() <= r.bottom(), "page {page} {k:?} {b:?}");
-            }
-        }
         // (the edition itself is a switch for the whole program; tests run side by side, so the
         // lists are checked as they are)
         assert_eq!((apps_for(true)[0].cmd, apps_for(true)[1].cmd, SERVER_DESK_ICONS.len()), ("programs", "settings", 4), "ไผ่ first, then แผงควบคุม");
@@ -4068,38 +3826,6 @@ timezone = {tz}
         assert_eq!(Settings::parse(&s.to_text()).scale, Some(150));
         assert_eq!(Settings::parse("scale = 175").scale, Some(175));
         assert_eq!(Settings::parse("scale = 160").scale, None, "only the sizes offered");
-    }
-
-    /// One button everywhere (the owner, 2026-12-06: "เปลี่ยน ทั้ง project ให้เป้นปุ่มเดียวกัน"): a
-    /// button drawn by hand on a Desktop screen (the installer's ถัดไป) and a Studio form's button of
-    /// class `primary`, on the same background, are the same pixels; one that cannot be pressed
-    /// yet is the form's plain button.
-    #[test]
-    fn a_hand_made_button_is_a_form_s_button() {
-        use phai_surface::{Control, Form, Kind, Live};
-        let (w, h) = (200usize, 60usize);
-        let r = Rect::new(20, 12, 144, 34);
-        let ground: Vec<u32> = (0..w * h).map(|i| rgba(10, (30 + (i % w) / 4) as u8, 20, 255)).collect();
-        let form_button = |class: &'static str| {
-            let ctl = [Control { kind: Kind::Button, id: "go", text: "", bounds: [20, 12, 144, 34], anchor: 3, class, image: "", font_size: 0, bold: false, on_click: "" }];
-            let form = Form { name: "T", title: "", size: [w as i32, h as i32], controls: &ctl };
-            let mut c = Canvas::new(w, h);
-            c.px.copy_from_slice(&ground);
-            let mut look = crate::look(w, h);
-            phai_surface::draw(&mut Surface { c: &mut c, look: &mut look }, &form, to_surface(Rect::new(0, 0, w as i32, h as i32)), &Live::default(), None);
-            c.px
-        };
-        let hand = |primary: bool, on: bool| {
-            let mut c = Canvas::new(w, h);
-            c.px.copy_from_slice(&ground);
-            let mut look = crate::look(w, h);
-            push_button(&mut c, &mut look, r, "", primary, on);
-            c.px
-        };
-        assert!(hand(true, true) == form_button("primary"), "ถัดไป is a primary button");
-        assert!(hand(false, true) == form_button(""), "ย้อนกลับ is a plain button");
-        assert!(hand(true, false) == form_button(""), "a button not ready is plain water");
-        assert!(hand(true, true) != hand(false, true), "and the two differ");
     }
 
     /// Trying Phai from the CD (ลองใช้ก่อน), the program panel has the way back to installing;

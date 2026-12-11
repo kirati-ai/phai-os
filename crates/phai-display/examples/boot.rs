@@ -18,7 +18,7 @@ fn main() {
     for (k, words) in [(0.06f32, "กำลังเตรียมเครื่อง"), (0.42, "กำลังเตรียมเครือข่าย"), (0.93, "กำลังเปิดหน้าเข้าสู่ระบบ")] {
         let t = std::time::Instant::now();
         c.copy_from(&ground);
-        phai_display::shell::boot_screen(&mut c, &mut look, k, 0.3, words, ["devfs", "networking", "phai-display"][(k * 2.5) as usize % 3], &if k > 0.4 { vec!["เริ่ม networking ไม่สำเร็จ ข้ามไปก่อน".to_string()] } else { vec![] }, 128, true);
+        phai_display::shell::boot_screen(&mut c, &mut look, k, 0.3, words, ["devfs", "networking", "phai-display"][(k * 2.5) as usize % 3], &if k > 0.4 { vec!["เริ่ม networking ไม่สำเร็จ ข้ามไปก่อน".to_string()] } else { vec![] });
         let ms = t.elapsed().as_secs_f64() * 1000.0;
         let rgba: Vec<u8> = c.px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255]).collect();
         let out = format!("{dir}/boot-{}.png", (k * 100.0) as i32);

@@ -42,6 +42,15 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Button, id: "role_toggle", text: "เปิดใช้", bounds: [236, 336, 220, 36], anchor: 3, class: "primary", image: "", font_size: 0, bold: false, on_click: "role_toggle" },
         Control { kind: Kind::Label, id: "share_how", text: "", bounds: [236, 86, 600, 24], anchor: 7, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::List, id: "shares_list", text: "ยังไม่มีโฟลเดอร์ที่แชร์", bounds: [236, 166, 600, 330], anchor: 15, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "office_none", text: "phai-link ไม่ได้ทำงานบนเครื่องนี้ เครื่องอื่นจึงยังเข้าร่วมออฟฟิศไม่ได้", bounds: [236, 66, 600, 24], anchor: 3, class: "warning", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Panel, id: "pin_card", text: "", bounds: [236, 94, 600, 104], anchor: 3, class: "card", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "pin", text: "000 000", bounds: [260, 102, 330, 54], anchor: 3, class: "success", image: "", font_size: 30, bold: true, on_click: "" },
+        Control { kind: Kind::Label, id: "pin_left", text: "ใช้ได้อีก 10 นาที · ใช้ได้ครั้งเดียว", bounds: [260, 158, 300, 26], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "pin_wrong", text: "", bounds: [566, 158, 250, 26], anchor: 3, class: "warning right", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "pin_none", text: "ยังไม่ได้เปิดรับเครื่องใหม่", bounds: [260, 110, 560, 32], anchor: 3, class: "", image: "", font_size: 15, bold: true, on_click: "" },
+        Control { kind: Kind::Label, id: "pin_how", text: "กด เปิดรับเครื่องใหม่ แล้วบอก PIN ที่ขึ้นตรงนี้กับคนที่เครื่องนั้น", bounds: [260, 150, 560, 26], anchor: 3, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "machines_head", text: "เครื่องในออฟฟิศ", bounds: [236, 262, 600, 28], anchor: 3, class: "", image: "", font_size: 11, bold: true, on_click: "" },
+        Control { kind: Kind::List, id: "machines", text: "ยังไม่มีเครื่องเข้าร่วม", bounds: [236, 294, 600, 206], anchor: 3, class: "compact", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Panel, id: "cpu_card", text: "", bounds: [236, 64, 293, 213], anchor: 3, class: "card", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "cpu_title", text: "ซีพียู", bounds: [252, 76, 120, 22], anchor: 3, class: "dim", image: "", font_size: 10, bold: true, on_click: "" },
         Control { kind: Kind::Label, id: "cpu_now", text: "-", bounds: [383, 74, 130, 30], anchor: 3, class: "right", image: "", font_size: 18, bold: true, on_click: "" },
@@ -96,6 +105,8 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("disk_title.Text", "Disk"),
     ("facts.Text", "Reading the machine…"),
     ("form.Title", "Server Manager"),
+    ("machines.Text", "No machine has joined yet"),
+    ("machines_head.Text", "Machines in the office"),
     ("mem_graph.Text", "Measuring…"),
     ("mem_title.Text", "Memory"),
     ("name_time.Text", "Name and time"),
@@ -104,6 +115,7 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("network.Text", "Network"),
     ("new_hostname.Text", "Lower-case letters, digits and -, e.g. office-2"),
     ("office.Text", "Office"),
+    ("office_none.Text", "phai-link is not running here, so other machines cannot join the office yet"),
     ("open_dhcp.Text", "Phai DHCP"),
     ("open_dns.Text", "Phai DNS"),
     ("open_net.Text", "Phai Network"),
@@ -111,8 +123,12 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("open_web.Text", "Phai Web"),
     ("overview.Text", "Overview"),
     ("perf.Text", "Performance"),
+    ("pin.Text", "000 000"),
     ("pin_cancel.Text", "Stop accepting"),
+    ("pin_how.Text", "Press Take new machines, then tell the person at that machine the PIN shown here"),
+    ("pin_left.Text", "Good for 10 more minutes · once only"),
     ("pin_new.Text", "Accept new machines"),
+    ("pin_none.Text", "Not taking new machines"),
     ("power.Text", "Power"),
     ("rename_hint.Text", "Programs and machines that use the old name must change to the new one"),
     ("rename_host.Text", "Rename"),
@@ -158,7 +174,7 @@ pub fn title_in(table: Option<phai_surface::words::Table>) -> &'static str {
 /// The form's theme as designed (its `theme`, the project's sheet): laid over Phai OS's own look.
 pub const THEME_CSS: &str = include_str!("desktop.css");
 /// The controls' own looks (their properties, their states): over the theme.
-pub const OWN_CSS: &str = "#word_ok { font-weight: bold }\n#word_warn { font-weight: bold }\n#word_bad { font-weight: bold }\n#cpu_title { font-weight: bold }\n#cpu_now { font-weight: bold }\n#mem_title { font-weight: bold }\n#mem_now { font-weight: bold }\n#net_title { font-weight: bold }\n#net_now { font-weight: bold }\n#disk_title { font-weight: bold }\n#disk_now { font-weight: bold }\n";
+pub const OWN_CSS: &str = "#word_ok { font-weight: bold }\n#word_warn { font-weight: bold }\n#word_bad { font-weight: bold }\n#pin { font-weight: bold }\n#pin_none { font-weight: bold }\n#machines_head { font-weight: bold }\n#cpu_title { font-weight: bold }\n#cpu_now { font-weight: bold }\n#mem_title { font-weight: bold }\n#mem_now { font-weight: bold }\n#net_title { font-weight: bold }\n#net_now { font-weight: bold }\n#disk_title { font-weight: bold }\n#disk_now { font-weight: bold }\n";
 /// The form's sheet, read once: `live.css = sheet()` (None: Phai OS's own look alone).
 pub fn sheet() -> Option<std::sync::Arc<phai_surface::sheet::Sheet>> {
     static SHEET: std::sync::OnceLock<Option<std::sync::Arc<phai_surface::sheet::Sheet>>> = std::sync::OnceLock::new();

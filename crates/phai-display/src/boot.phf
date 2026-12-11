@@ -1,0 +1,164 @@
+# The boot screen (the owner, 2026-12-05: "สกรีนสีเขียวๆ แล้วมี progress bar ว่าโหลดได้กี่ %", "ด้านล่างก็มี
+# สถานะ บอกว่ากำลังทำอะไรอยู่") and its trouble page ("ถ้าโหลดไม่ผ่าน แล้วทำยังไง?"), drawn by phai-splash
+# over the green ground: a form for Phai OS, designed in Phai Studio (the owner, 2026-12-08: "ทุกอย่าง
+# ต้องออกจาก phai studio ทั้งหมด"). Nothing is anchored: all of it stays in the middle of any screen.
+# The mark, the liquid bar, its percent, what is being done in Thai and, quieter, the step's own name,
+# then what did not start in amber; or the card with an amber rim (desktop.css's panel.card.warning,
+# as notice.phf's), what went wrong and the keys. boot.rs fills it; Studio writes boot_ui.rs.
+format = 1
+
+[form]
+name = "Boot"
+title = "เริ่มระบบ"
+size = [1280, 800]
+platform = "phai"
+theme = "desktop.css"
+
+[[control]]
+kind = "picture"
+id = "mark"
+class = "app"
+image = "mark"
+bounds = [576, 273, 128, 128]
+anchor = "none"
+
+[[control]]
+kind = "progress"
+id = "bar"
+bounds = [480, 441, 320, 14]
+anchor = "none"
+
+[[control]]
+kind = "label"
+id = "percent"
+text = "0%"
+class = "center"
+font_size = 11
+bounds = [440, 465, 400, 24]
+anchor = "none"
+
+[[control]]
+kind = "label"
+id = "status"
+text = "กำลังเริ่มระบบ"
+class = "center"
+font_size = 12
+bounds = [240, 497, 800, 28]
+anchor = "none"
+
+[[control]]
+kind = "label"
+id = "step"
+class = "dim center"
+font_size = 9
+bounds = [240, 525, 800, 20]
+anchor = "none"
+
+[[control]]
+kind = "label"
+id = "failed_1"
+class = "warning center"
+font_size = 10
+bounds = [240, 555, 800, 22]
+anchor = "none"
+
+[[control]]
+kind = "label"
+id = "failed_2"
+class = "warning center"
+font_size = 10
+bounds = [240, 577, 800, 22]
+anchor = "none"
+
+[[control]]
+kind = "label"
+id = "failed_3"
+class = "warning center"
+font_size = 10
+bounds = [240, 599, 800, 22]
+anchor = "none"
+
+[[control]]
+kind = "panel"
+id = "trouble"
+class = "card warning"
+bounds = [360, 235, 560, 330]
+anchor = "none"
+
+[[control]]
+kind = "picture"
+id = "trouble_mark"
+class = "app"
+image = "mark"
+bounds = [388, 257, 32, 32]
+anchor = "none"
+
+[[control]]
+kind = "label"
+id = "trouble_title"
+text = "เข้าเดสก์ท็อปไม่สำเร็จ"
+class = "warning"
+font_size = 15
+bounds = [434, 252, 460, 40]
+anchor = "none"
+
+[[control]]
+kind = "label"
+id = "trouble_what"
+font_size = 10
+bounds = [388, 304, 504, 28]
+anchor = "none"
+
+[[control]]
+kind = "button"
+id = "key_enter"
+text = "Enter"
+bounds = [388, 353, 72, 32]
+anchor = "none"
+
+[[control]]
+kind = "label"
+id = "say_enter"
+text = "ลองเข้าเดสก์ท็อปอีกครั้ง"
+font_size = 11
+bounds = [538, 353, 354, 32]
+anchor = "none"
+
+[[control]]
+kind = "button"
+id = "key_r"
+text = "R"
+bounds = [388, 399, 44, 32]
+anchor = "none"
+
+[[control]]
+kind = "label"
+id = "say_r"
+text = "เริ่มเครื่องใหม่แบบกู้ระบบ (recovery)"
+font_size = 11
+bounds = [538, 399, 354, 32]
+anchor = "none"
+
+[[control]]
+kind = "button"
+id = "key_console"
+text = "Ctrl+Alt+F2"
+bounds = [388, 445, 124, 32]
+anchor = "none"
+
+[[control]]
+kind = "label"
+id = "say_console"
+text = "ดูข้อความของระบบ"
+font_size = 11
+bounds = [538, 445, 354, 32]
+anchor = "none"
+
+[[control]]
+kind = "label"
+id = "trouble_log"
+text = "บันทึกการเริ่มระบบ: /var/log/phai-init.log"
+class = "dim"
+font_size = 9
+bounds = [388, 529, 504, 22]
+anchor = "none"

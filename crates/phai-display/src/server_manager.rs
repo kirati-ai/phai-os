@@ -179,8 +179,17 @@ pub fn renamed_words(v: &phai_json::Value) -> String {
 }
 
 /// The pages' bodies: each control shown only on the pages that have it (and `note` while it has words).
-const BODY: [(&str, &[usize]); 16] = [
-    ("intro", &[2, 6, 8, 10]),
+const BODY: &[(&str, &[usize])] = &[
+    ("intro", &[2, 6, 8, 9, 10]),
+    ("office_none", &[9]),
+    ("pin_card", &[9]),
+    ("pin", &[9]),
+    ("pin_left", &[9]),
+    ("pin_wrong", &[9]),
+    ("pin_none", &[9]),
+    ("pin_how", &[9]),
+    ("machines_head", &[9]),
+    ("machines", &[9]),
     ("status", &[0]),
     ("status_ok", &[0]),
     ("status_warn", &[0]),
@@ -253,7 +262,7 @@ fn perf(l: &mut Live, p: &crate::server::Perf) {
 }
 
 /// The lists whose rows may be chosen or scrolled, kept in [`ServerView::lists`].
-const LISTS: [&str; 6] = ["facts", "rows", "name_rows", "roles", "shares_list", "office"];
+const LISTS: [&str; 6] = ["facts", "rows", "name_rows", "roles", "shares_list", "machines"];
 
 /// Rows of words and what each is (a fact, a card's address), the words on the row's right.
 fn pairs(rows: &[(String, String)]) -> Vec<Row> {
@@ -277,7 +286,7 @@ pub fn role_chosen(s: &ServerView) -> usize {
 
 /// What each page shows, put in `l` (its controls on other pages hidden).
 fn body(l: &mut Live, s: &ServerView, page: usize) {
-    for (id, pages) in BODY {
+    for (id, pages) in BODY.iter().copied() {
         if !s.read || !pages.contains(&page) {
             l.hidden.insert(id.into());
         }
@@ -358,6 +367,7 @@ fn body(l: &mut Live, s: &ServerView, page: usize) {
             put(l, s, "rows", pairs(&[("รุ่นของระบบ".into(), v), ("วิธีอัปเดต".into(), "USB ที่มีไฟล์อัปเดตของไผ่ (ลงลายเซ็นแล้ว) หรือหน้าเว็บ /phai/".into())]));
         }
         8 => l.set_text("intro", "งานที่เครื่องทำอยู่จะหยุด ถามรหัสผ่านเจ้าของเครื่องก่อนทุกครั้ง"),
+        9 => office(l, s),
         10 => {
             let host = d.name_time.first().map(|n| n.1.clone()).filter(|h| !h.is_empty()).unwrap_or_else(|| "phai-server".into());
             let on = d.roles.first().copied().flatten();
@@ -388,11 +398,56 @@ fn body(l: &mut Live, s: &ServerView, page: usize) {
     }
 }
 
+/// ออฟฟิศ: the PIN (three and three, as people read it aloud, its minutes and wrong tries) or how to
+/// open one; the machines that joined, each with when, its delete button, and its row saying so
+/// once it was pressed (a second press removes it).
+fn office(l: &mut Live, s: &ServerView) {
+    let off = ["intro", "pin_card", "pin", "pin_left", "pin_wrong", "pin_none", "pin_how", "machines_head", "machines"];
+    let Some(o) = &s.data.office else {
+        l.hidden.extend(off.map(String::from));
+        return;
+    };
+    l.hidden.insert("office_none".into());
+    l.set_text("intro", format!("เครื่องเดสก์ท็อปไผ่เข้าร่วมออฟฟิศ {} ได้ที่ แผงควบคุม > ออฟฟิศ ของเครื่องนั้น", o.server));
+    match &o.pin {
+        Some((digits, secs, wrong)) => {
+            l.hidden.extend(["pin_none", "pin_how"].map(String::from));
+            let shown = if digits.chars().count() == 6 && digits.is_ascii() { format!("{} {}", &digits[..3], &digits[3..]) } else { digits.clone() };
+            l.set_text("pin", shown);
+            l.set_text("pin_left", format!("ใช้ได้อีก {} นาที · ใช้ได้ครั้งเดียว", (secs + 59) / 60));
+            if *wrong > 0 {
+                l.set_text("pin_wrong", format!("ใส่ผิดแล้ว {wrong} ครั้ง (ครบ 3 ครั้ง PIN นี้ใช้ไม่ได้)"));
+            } else {
+                l.hidden.insert("pin_wrong".into());
+            }
+        }
+        None => l.hidden.extend(["pin", "pin_left", "pin_wrong"].map(String::from)),
+    }
+    l.set_text("machines_head", format!("เครื่องในออฟฟิศ ({} เครื่อง)", o.machines.len()));
+    let rows = o
+        .machines
+        .iter()
+        .map(|(name, joined)| {
+            let sure = s.confirm.as_deref() == Some(name.as_str());
+            let w = crate::shell::when(*joined as i64);
+            let said = if sure { "กดปุ่มลบอีกครั้งเพื่อเอาออก".to_string() } else { format!("เข้าร่วมเมื่อ {} {} {}", w.day, crate::shell::MONTHS[w.month], w.year_be()) };
+            Row::new(name.as_str(), name.as_str()).icon(if sure { "error" } else { "disk" }).cells([said]).action("delete")
+        })
+        .collect();
+    put(l, s, "machines", rows);
+}
+
 /// A press at (x, y) on one of the pages' lists: its row chosen (เพิ่มบริการ's button then acts on
-/// it), kept in `s`. False when it was not on a list.
-pub fn press_list(r: Rect, s: &mut ServerView, x: i32, y: i32) -> bool {
+/// it), kept in `s`; a machine's delete button asks for [`SrvCtl::Remove`]. None when it was not on a
+/// list; Some(what it asks for) when it was.
+pub fn press_list(r: Rect, s: &mut ServerView, x: i32, y: i32) -> Option<Option<SrvCtl>> {
     let mut l = live(s);
-    let Some((c, _)) = FORM.press_list(r, &mut l, x, y, false, false) else { return false };
+    let (c, hit) = FORM.press_list(r, &mut l, x, y, false, false)?;
+    if c.id == "machines" {
+        if let Some(phai_surface::list::ListHit::Action(i)) = hit {
+            return Some(Some(SrvCtl::Remove(i)));
+        }
+    }
     if let Some(list) = l.lists.get(c.id) {
         if c.id == "roles" && list.chosen.is_some() && list.chosen != Some(role_chosen(s)) {
             // another service chosen: a first press of ปิด on the one before is forgotten
@@ -400,7 +455,7 @@ pub fn press_list(r: Rect, s: &mut ServerView, x: i32, y: i32) -> bool {
         }
         s.lists.insert(c.id.to_string(), (list.chosen.or(s.lists.get(c.id).and_then(|x| x.0)), list.top));
     }
-    true
+    Some(None)
 }
 
 /// The wheel over one of the pages' lists: it scrolls, kept in `s`. False when not over one.
@@ -526,12 +581,11 @@ mod tests {
     }
 
     /// ออฟฟิศ: เปิดรับเครื่องใหม่ alone while no PIN is open, PIN ใหม่ and ปิดรับ while one is;
-    /// none of them where phai-link does not run, nor on another page; a row's เอาออก and the
-    /// pages of machines where the page draws them.
+    /// none of them where phai-link does not run, nor on another page; the PIN's words; the
+    /// machines a list that scrolls, each with its delete button.
     #[test]
     fn the_office_page() {
         use crate::server::Office;
-        use crate::shell::{server_controls, OFFICE_ROWS};
         let r = Rect::new(100, 50, 860, 540);
         let machines: Vec<(String, u64)> = (0..7).map(|i| (format!("desk-{i}"), 1_796_000_000)).collect();
         let mut s = ServerView { read: true, page: 9, ..ServerView::default() };
@@ -546,21 +600,38 @@ mod tests {
         assert_eq!(l.text.get("pin_new").map(String::as_str), Some("PIN ใหม่"));
         let b = FORM.rect(r, "pin_cancel").unwrap();
         assert_eq!(click(r, &s, b.x + 5, b.y + 5), Some(SrvCtl::PinCancel));
-        // a page of machines, then the next; the last page has the rest and no "next"
-        let shell_r = crate::canvas::Rect::new(100, 50, 860, 540);
-        let c = server_controls(shell_r, &s);
-        assert_eq!(c.iter().filter(|(_, k)| matches!(k, SrvCtl::Remove(_))).count(), OFFICE_ROWS);
-        assert!(c.iter().any(|(_, k)| *k == SrvCtl::Machines(true)) && !c.iter().any(|(_, k)| *k == SrvCtl::Machines(false)));
-        s.office_from = OFFICE_ROWS;
-        let c = server_controls(shell_r, &s);
-        assert_eq!(c.iter().filter_map(|(_, k)| if let SrvCtl::Remove(i) = k { Some(*i) } else { None }).collect::<Vec<_>>(), (OFFICE_ROWS..7).collect::<Vec<_>>());
-        assert!(!c.iter().any(|(_, k)| *k == SrvCtl::Machines(true)) && c.iter().any(|(_, k)| *k == SrvCtl::Machines(false)));
-        // the controls stay inside the window
-        assert!(c.iter().all(|(b, _)| b.bottom() <= shell_r.bottom() - 24), "above the note line");
-        // no phai-link here; another page
+        // the PIN three and three, its minutes; wrong tries said only when there were some
+        assert_eq!((l.text["pin"].as_str(), l.text["pin_left"].as_str()), ("123 456", "ใช้ได้อีก 10 นาที · ใช้ได้ครั้งเดียว"));
+        assert!(l.hidden.contains("pin_wrong") && l.hidden.contains("pin_none"));
+        s.data.office.as_mut().unwrap().pin = Some(("123456".into(), 61, 2));
+        assert!(live(&s).text["pin_wrong"].contains("2 ครั้ง") && live(&s).text["pin_left"].contains("อีก 2 นาที"));
+        // every machine in one list that scrolls; its delete button asks to remove that one
+        let l = live(&s);
+        assert_eq!(l.text["machines_head"], "เครื่องในออฟฟิศ (7 เครื่อง)");
+        let list = &l.lists["machines"];
+        assert_eq!(list.rows.len(), 7);
+        assert!(list.rows.iter().all(|r| r.action == "delete"));
+        let lr = FORM.rect(r, "machines").unwrap();
+        // (the form draws it compact, its class)
+        let h = phai_surface::list::row_height(&List { compact: true, ..list.clone() });
+        let del = phai_surface::list::action_rect(Rect::new(lr.x, lr.y + h, lr.w, h), lr.w);
+        assert_eq!(press_list(r, &mut s, del.x + 4, del.y + 4), Some(Some(SrvCtl::Remove(1))));
+        assert_eq!(press_list(r, &mut s, lr.x + 40, lr.y + 4), Some(None), "the row itself: chosen, nothing asked");
+        assert_eq!(press_list(r, &mut s, b.x + 5, b.y + 5), None, "not the list");
+        // pressed once: its row says a second press removes it
+        s.confirm = Some("desk-1".into());
+        let row = &live(&s).lists["machines"].rows[1];
+        assert_eq!((row.icon.as_str(), row.cells[0].as_str()), ("error", "กดปุ่มลบอีกครั้งเพื่อเอาออก"));
+        // scrolled to the end, then the delete button there asks for the last machine
+        assert!(scroll(r, &mut s, lr.x + 40, lr.y + 40, 10));
+        let top = s.lists["machines"].1;
+        assert!(top > 0);
+        let last = phai_surface::list::action_rect(Rect::new(lr.x, lr.y + (6 - top as i32) * h, lr.w, h), lr.w);
+        assert_eq!(press_list(r, &mut s, last.x + 4, last.y + 4), Some(Some(SrvCtl::Remove(6))));
+        // no phai-link here: its words alone; another page
         s.data.office = None;
-        assert!(live(&s).hidden.contains("pin_new"));
-        assert!(server_controls(shell_r, &s).is_empty());
+        let l = live(&s);
+        assert!(l.hidden.contains("pin_new") && l.hidden.contains("machines") && l.hidden.contains("pin_card") && !l.hidden.contains("office_none"));
         s.data.office = Some(Office::default());
         s.page = 0;
         assert!(live(&s).hidden.contains("pin_new") && live(&s).hidden.contains("pin_cancel"));
@@ -575,8 +646,8 @@ mod tests {
         for (id, cmd) in [("open_dhcp", "phai-roles dhcp"), ("open_dns", "phai-roles dns"), ("open_web", "phai-roles web"), ("open_sql", "phai-roles sql")] {
             let b = FORM.rect(r, id).unwrap();
             assert_eq!(click(r, &s, b.x + 5, b.y + 5), Some(SrvCtl::Open(cmd)));
-            // under the roles' rows, inside the window
-            assert!(crate::shell::server_controls(crate::canvas::Rect::new(100, 50, 860, 540), &s).iter().all(|(c, _)| c.y + c.h < b.y));
+            // under the roles' list, inside the window
+            assert!(FORM.rect(r, "roles").unwrap().bottom() < b.y);
             assert!(b.bottom() <= r.bottom() - 24);
         }
         s.page = 0;
@@ -748,17 +819,17 @@ mod tests {
         // the second row chosen: its button, the first's ยืนยัน forgotten
         let list = FORM.rect(r, "roles").unwrap();
         let h = phai_surface::list::row_height(&live(&s).lists["roles"]);
-        assert!(press_list(r, &mut s, list.x + 40, list.y + h + h / 2));
+        assert_eq!(press_list(r, &mut s, list.x + 40, list.y + h + h / 2), Some(None));
         assert_eq!(role_chosen(&s), 1);
         assert!(s.confirm.is_none());
         assert_eq!(live(&s).text["role_toggle"], format!("เปิด{}", SERVER_ROLES[1].0));
         assert_eq!(click(r, &s, b.x + 5, b.y + 5), Some(SrvCtl::Role(1)));
         // the third: phaid has not said, no button to press
-        assert!(press_list(r, &mut s, list.x + 40, list.y + 2 * h + h / 2));
+        assert_eq!(press_list(r, &mut s, list.x + 40, list.y + 2 * h + h / 2), Some(None));
         assert!(live(&s).off.contains("role_toggle"));
         // a press below the rows keeps the choice
-        assert!(press_list(r, &mut s, list.x + 40, list.bottom() - 2));
+        assert_eq!(press_list(r, &mut s, list.x + 40, list.bottom() - 2), Some(None));
         assert_eq!(role_chosen(&s), 2);
-        assert!(!press_list(r, &mut s, b.x + 5, b.y + 5), "not a list");
+        assert_eq!(press_list(r, &mut s, b.x + 5, b.y + 5), None, "not a list");
     }
 }

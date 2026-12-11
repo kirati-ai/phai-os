@@ -4,6 +4,8 @@
 
 pub mod account;
 pub mod bamboo;
+pub mod boot;
+pub mod boot_ui;
 pub mod canvas;
 pub mod control_panel;
 pub mod control_panel_ui;
