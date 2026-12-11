@@ -1937,6 +1937,10 @@ mod desk {
         /// The person's session: their own message bus (D-Bus) and sound (PipeWire, WirePlumber,
         /// the PulseAudio side for older programs), each only where it is installed.
         fn start_session(&mut self) {
+            // the cards' own mixers: on, at 0 dB (they start muted; no udev, no alsa-utils here)
+            for l in phai_display::mixer::init_cards() {
+                eprintln!("phai-display: sound: {l}");
+            }
             // the sound cards for PipeWire, as they are at this start
             match phai_display::sound::pipewire_cards(&std::fs::read_to_string("/proc/asound/pcm").unwrap_or_default()) {
                 Some(conf) => {

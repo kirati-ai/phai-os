@@ -75,7 +75,9 @@ set -- -name "$ed_name" $accel -machine q35 -smp "$ed_smp" -m "$ed_mem" \
 # q35's ICH9 watchdog (iTCO) starts counting by itself after a wake from sleep (S3) in QEMU and
 # resets the machine 30-60 s later, with no program holding it (2026-12-11): its no-reboot strap on
 set -- "$@" -global ICH9-LPC.noreboot=true
-[ "$edition" = desktop ] && set -- "$@" -audiodev dsound,id=snd -device intel-hda -device hda-duplex,audiodev=snd
+# QEMU_SOUND_FILE=out.wav: the guest's sound written to a file (proof that a program played), not to the speakers
+if [ -n "${QEMU_SOUND_FILE:-}" ]; then sound="wav,id=snd,path=$(win "$QEMU_SOUND_FILE")"; else sound="dsound,id=snd"; fi
+[ "$edition" = desktop ] && set -- "$@" -audiodev "$sound" -device intel-hda -device hda-duplex,audiodev=snd
 [ -n "${QEMU_LAN:-}" ] && set -- "$@" -netdev "socket,id=lan,listen=127.0.0.1:$QEMU_LAN" -device e1000,netdev=lan,mac=52:54:00:50:00:01
 # installing: the installer's เริ่มเครื่องใหม่ ends QEMU, and the disk is started with qemu-vm.sh (as the
 # install tests do), instead of the CD's machine going on

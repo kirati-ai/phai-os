@@ -759,6 +759,7 @@ impl Files {
             Opener::Calc => ("libreoffice", &["--calc"]),
             Opener::Impress => ("libreoffice", &["--impress"]),
             Opener::Web => ("firefox", &[]),
+            Opener::Music => ("phai-music", &[]),
             Opener::Media => ("mpv", &["--force-window", "--player-operation-mode=pseudo-gui"]),
             Opener::Windows => ("phai-win", &[]),
             Opener::Font => ("phai-fonts", &[]),

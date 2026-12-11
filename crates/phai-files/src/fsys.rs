@@ -103,8 +103,10 @@ pub enum Opener {
     Impress,
     /// The web browser (PDF, web pages).
     Web,
-    /// The media player.
+    /// The media player (mpv: films, and the sounds เพลงไผ่ cannot play yet).
     Media,
+    /// เพลงไผ่ (phai-music): songs and playlists.
+    Music,
     /// A Windows program (phai-win).
     Windows,
     /// ฟอนต์ (phai-fonts): looked at and installed.
@@ -132,7 +134,10 @@ pub fn kind_of(name: &str, dir: bool) -> Kind {
         "odp" | "ppt" | "pptx" => k("งานนำเสนอ", "file-slides", Opener::Impress),
         "pdf" => k("เอกสาร PDF", "file-pdf", Opener::Web),
         "html" | "htm" => k("หน้าเว็บ", "file-web", Opener::Web),
-        "mp3" | "ogg" | "oga" | "wav" | "flac" | "m4a" | "opus" => k("เสียง", "file-audio", Opener::Media),
+        // what phai-audio decodes goes to เพลงไผ่; the rest to mpv until phai-audio has it (MP3 is being written)
+        "ogg" | "oga" | "wav" | "flac" => k("เสียง", "file-audio", Opener::Music),
+        "m3u" | "m3u8" => k("รายการเพลง", "file-audio", Opener::Music),
+        "mp3" | "m4a" | "opus" => k("เสียง", "file-audio", Opener::Media),
         "mp4" | "mkv" | "webm" | "avi" | "mov" | "m4v" | "mpg" | "mpeg" => k("วิดีโอ", "file-video", Opener::Media),
         "zip" | "tar" | "gz" | "tgz" | "xz" | "bz2" | "7z" | "rar" => k("ไฟล์บีบอัด", "file-zip", Opener::None),
         "exe" | "msi" => k("โปรแกรม Windows", "file-exe", Opener::Windows),

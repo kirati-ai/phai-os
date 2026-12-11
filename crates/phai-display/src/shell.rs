@@ -333,12 +333,13 @@ pub fn pins_with(cmd: &str, pin: bool) -> Vec<String> {
 
 // No Firefox, Thunderbird or LibreOffice (the owner, 2026-12-06: "เราต้องถอดออกทั้งหมด เพราะฉันจะเขียนด้วย
 // rust ทั้งหมด"): the web, mail and office come back as Phai's own, in Rust through Phai Studio.
-pub const APPS: [App; 23] = [
+pub const APPS: [App; 24] = [
     App { th: "โปรแกรม", en: "Programs", cmd: "programs", icon: "help" },
     App { th: "แผงควบคุม", en: "Control panel", cmd: "settings", icon: "settings" },
     // ไฟล์ is Phai's own since 2026-12-07 (phai-files, made through Studio), in Thunar's place
     App { th: "ไฟล์", en: "Files", cmd: "phai-files", icon: "files" },
-    App { th: "หนังและเพลง", en: "mpv", cmd: "mpv --player-operation-mode=pseudo-gui", icon: "media" },
+    // mpv for films; music is เพลงไผ่'s (phai-music) since 2026-12-11
+    App { th: "หนังและวิดีโอ", en: "Videos (mpv)", cmd: "mpv --player-operation-mode=pseudo-gui", icon: "media" },
     App { th: "ดูรูป", en: "Pictures", cmd: "phai-view", icon: "photos" },
     App { th: "แอป Windows", en: "Wine", cmd: "wine winefile", icon: "window" },
     App { th: "เครื่องคิดเลข", en: "Calculator", cmd: "phai-calc", icon: "calc" },
@@ -362,6 +363,8 @@ pub const APPS: [App; 23] = [
     App { th: "ผู้ใช้", en: "Users", cmd: "users", icon: "user" },
     // the machine's fonts, looked at, installed and taken out (phai-fonts, 2026-12-11)
     App { th: "ฟอนต์", en: "Fonts", cmd: "phai-fonts", icon: "fonts" },
+    // เพลงไผ่ · Phai Music (phai-music, ด8, 2026-12-11)
+    App { th: "เพลง", en: "Music", cmd: "phai-music", icon: "music" },
 ];
 
 /// Which of APPS a command line is (by its `cmd`).
@@ -378,8 +381,9 @@ pub enum Owner {
 
 /// Words in an app id (xdg_toplevel.set_app_id) that say which of APPS a window belongs to: the
 /// ids seen on the VM (phai-calc, phai-notes, phai-files, firefox, winefile.exe...).
-const OWNERS: [(&str, &str); 17] = [
+const OWNERS: [(&str, &str); 18] = [
     ("phai-files", "phai-files"),
+    ("phai-music", "phai-music"),
     // the Server roles' own programs (phai-roles: app ids phai-dhcp, phai-dns, phai-web) and ผู้ใช้
     ("phai-dhcp", "phai-roles dhcp"),
     ("phai-dns", "phai-roles dns"),
@@ -562,7 +566,7 @@ pub fn category(cmd: &str) -> usize {
     match c {
         // อินเทอร์เน็ต (0) waits for Phai's own web and mail
         "phai-notes" => 1,
-        "mpv" | "phai-view" | "screenshot" => 2,
+        "mpv" | "phai-view" | "phai-music" | "screenshot" => 2,
         "wine" | "phai-win" => 4,
         _ if c.starts_with("weston-") => 5,
         _ => 3,

@@ -51,6 +51,8 @@ pub mod switcher_ui;
 pub mod toast;
 pub mod toast_ui;
 pub mod sound;
+/// The sound cards' mixers unmuted at 0 dB (alsactl init's work, Phai's own).
+pub mod mixer;
 pub mod spring;
 pub mod sudo;
 pub mod sudo_ui;
@@ -69,10 +71,21 @@ pub const PLEX_BOLD: &[u8] = include_bytes!("../../../assets/fonts/IBMPlexSansTh
 pub const SIGNS: &[u8] = include_bytes!("../../../assets/fonts/google-thai/sarabun/Sarabun-Regular.ttf");
 pub const SIGNS_BOLD: &[u8] = include_bytes!("../../../assets/fonts/google-thai/sarabun/Sarabun-SemiBold.ttf");
 
-const ICONS: [(&str, &str); 70] = [
+const ICONS: [(&str, &str); 80] = [
     ("wifi", include_str!("../../../assets/icons/wifi.svg")),
     ("bluetooth", include_str!("../../../assets/icons/bluetooth.svg")),
     ("printer", include_str!("../../../assets/icons/printer.svg")),
+    // เพลงไผ่'s (phai-music, 2026-12-11)
+    ("play", include_str!("../../../assets/icons/play.svg")),
+    ("pause", include_str!("../../../assets/icons/pause.svg")),
+    ("prev", include_str!("../../../assets/icons/prev.svg")),
+    ("next", include_str!("../../../assets/icons/next.svg")),
+    ("shuffle", include_str!("../../../assets/icons/shuffle.svg")),
+    ("repeat", include_str!("../../../assets/icons/repeat.svg")),
+    ("repeat-one", include_str!("../../../assets/icons/repeat-one.svg")),
+    ("music", include_str!("../../../assets/icons/music.svg")),
+    ("album", include_str!("../../../assets/icons/album.svg")),
+    ("playlist", include_str!("../../../assets/icons/playlist.svg")),
     ("brightness", include_str!("../../../assets/icons/brightness.svg")),
     ("night", include_str!("../../../assets/icons/night.svg")),
     ("airplane", include_str!("../../../assets/icons/airplane.svg")),
