@@ -11,3 +11,7 @@ license.workspace = true
 # MP4's boxes, tracks and sample tables are read by phai-audio's mp4 (one reader for sound and
 # video; a video player needs phai-audio's decoders anyway)
 phai-audio = { path = "../phai-audio" }
+
+[dev-dependencies]
+# MD5 (RFC 1321) of decoded frames, compared with the VP9 test vectors' .md5 files
+phai-crypto = { path = "../phai-crypto" }

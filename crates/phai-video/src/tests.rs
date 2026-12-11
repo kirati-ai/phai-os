@@ -165,3 +165,50 @@ fn windows_own_matroska_files() {
         assert!(c.packets.iter().all(|p| p.offset + p.size <= bytes.len()));
     }
 }
+
+/// An IVF file as libvpx writes one: the 32-byte header, then frames of 12-byte headers.
+fn ivf(frames: &[&[u8]]) -> Vec<u8> {
+    let mut v = b"DKIF".to_vec();
+    v.extend_from_slice(&0u16.to_le_bytes());
+    v.extend_from_slice(&32u16.to_le_bytes());
+    v.extend_from_slice(b"VP90");
+    v.extend_from_slice(&352u16.to_le_bytes());
+    v.extend_from_slice(&288u16.to_le_bytes());
+    v.extend_from_slice(&30u32.to_le_bytes());
+    v.extend_from_slice(&1u32.to_le_bytes());
+    v.extend_from_slice(&(frames.len() as u32).to_le_bytes());
+    v.extend_from_slice(&0u32.to_le_bytes());
+    for (i, f) in frames.iter().enumerate() {
+        v.extend_from_slice(&(f.len() as u32).to_le_bytes());
+        v.extend_from_slice(&(i as u64).to_le_bytes());
+        v.extend_from_slice(f);
+    }
+    v
+}
+
+#[test]
+fn ivf_as_libvpx_writes_it() {
+    let f = ivf(&[b"key", b"", b"inter frame"]);
+    let c = open(&f).unwrap();
+    assert_eq!(c.format, "IVF");
+    let t = c.track(1).unwrap();
+    assert_eq!((t.kind, t.codec.as_str(), t.width, t.height), (Kind::Video, "V_VP9", 352, 288));
+    let got: Vec<(&[u8], u64)> = c.frames(1).map(|p| (&f[p.offset..p.offset + p.size], p.pts_ns)).collect();
+    assert_eq!(got, vec![(&b"key"[..], 0), (&b""[..], 33_333_333), (&b"inter frame"[..], 66_666_666)]);
+    // cut anywhere: the whole frames before the cut, never a panic
+    for cut in 0..f.len() {
+        match open(&f[..cut]) {
+            Ok(c) => assert!(c.packets.iter().all(|p| p.offset + p.size <= cut)),
+            Err(_) => assert!(cut < 32),
+        }
+    }
+    // a frame claiming 4 GB ends the list rather than being believed
+    let mut bad = ivf(&[b"one"]);
+    bad[32..36].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert_eq!(open(&bad).unwrap().packets.len(), 0);
+    // a time scale of zero and a header length below 32 are survived
+    let mut odd = ivf(&[b"x"]);
+    odd[16..20].fill(0);
+    odd[6..8].copy_from_slice(&4u16.to_le_bytes());
+    assert_eq!(open(&odd).unwrap().packets.len(), 1);
+}

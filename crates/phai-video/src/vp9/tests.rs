@@ -7,6 +7,7 @@ mod frames;
 mod parts;
 mod png;
 mod real;
+mod vectors;
 
 #[test]
 fn an_empty_packet_is_refused() {

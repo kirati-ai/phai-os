@@ -405,10 +405,14 @@ fn a_65536_square_header_is_refused_before_anything_is_allocated() {
     let mut d = Decoder::new();
     assert!(d.decode(&pkt).is_err());
     assert!(t.elapsed().as_millis() < 500, "took {:?}", t.elapsed());
-    // the largest allowed side is 16384, and the largest area 36 million samples
-    let comp = compressed_header(false);
-    let pkt = packet(key_header(16384, 4096, 0, 0, comp.len()), comp, vec![BoolEncoder::new().finish()]);
-    assert!(d.decode(&pkt).is_err());
+    // the largest area is 36 million samples, however it is shaped
+    for (w, h) in [(16384, 4096), (65536, 1024), (1024, 65536)] {
+        let comp = compressed_header(false);
+        let pkt = packet(key_header(w, h, 0, 0, comp.len()), comp, vec![BoolEncoder::new().finish()]);
+        let t = std::time::Instant::now();
+        assert!(d.decode(&pkt).is_err(), "{w}x{h}");
+        assert!(t.elapsed().as_millis() < 500, "{w}x{h} took {:?}", t.elapsed());
+    }
 }
 
 /// A key frame of every block skipped and DC (so every sample 128), any size, `tile_cols_log2`

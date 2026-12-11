@@ -1,12 +1,5 @@
-/// pareto_table (spec 9.3, the token probabilities past the third node, one row per odd
-/// probability of ONE_TOKEN). Generated from the model the table was made from (a Pareto
-/// distribution, beta 8, over the tokens' value ranges; each node rounded to the nearest of
-/// 1..255). Node 2 (THREE against FOUR) is, in the table as published, the model's odds of TWO
-/// against THREE: so generated, it gives the recalled last row (255, 246, 247, ...) and real
-/// streams decode further (checked against VLC's decode of Windows' own VP9 files); the node
-/// as the tree reads it gives 234 there and desynchronises them. Rows recalled from the spec
-/// (probabilities 1-51) match. Entries whose model value lies within 0.01 of a half are listed in
-/// lib.rs to check.
+/// pareto_table (spec 10.3): the token probabilities past the third node, one row per odd
+/// probability of ONE_TOKEN (spec 9.3.2's pareto()).
 pub static PARETO: [[u8; 8]; 128] = [
     [3, 86, 128, 6, 86, 23, 88, 29],
     [9, 86, 129, 17, 88, 61, 94, 76],
@@ -133,8 +126,8 @@ pub static PARETO: [[u8; 8]; 128] = [
     [255, 230, 233, 255, 231, 255, 252, 254],
     [255, 232, 235, 255, 232, 255, 252, 254],
     [255, 235, 237, 255, 233, 255, 252, 254],
-    [255, 238, 240, 255, 235, 255, 252, 254],
-    [255, 241, 243, 255, 236, 255, 252, 255],
+    [255, 238, 240, 255, 235, 255, 252, 255],
+    [255, 241, 243, 255, 236, 255, 252, 254],
     [255, 246, 247, 255, 239, 255, 253, 255],
 ];
 

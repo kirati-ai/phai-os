@@ -143,26 +143,60 @@ pub fn predict(dst: &mut [u16], dst_stride: usize, w: usize, h: usize, r: &RefPl
         }
         (&scratch.win[..], cols, 0)
     };
-    let store = |dst: &mut [u16], i: usize, v: i32| {
-        let v = v.clamp(0, max) as u16;
-        dst[i] = if avg { ((dst[i] as u32 + v as u32 + 1) >> 1) as u16 } else { v };
-    };
+    let kx = &FILTERS[filter & 3];
     let unscaled = p.step_x == 16 && p.step_y == 16;
-    if unscaled && fx == 0 && fy == 0 {
-        for yy in 0..h {
-            let s = base + (yy + 3) * sstride + 3;
-            for xx in 0..w {
-                store(dst, yy * dst_stride + xx, src[s + xx] as i32);
+    if unscaled {
+        // the same sums as the general path below, without the passes whose filter is the
+        // identity (a zero fraction: tap 3 is 128, so Round2(128 * v, 7) = v, already in range)
+        let (k0, k1) = (&kx[fx], &kx[fy]);
+        match (fx != 0, fy != 0) {
+            (false, false) => {
+                for yy in 0..h {
+                    let s = base + (yy + 3) * sstride + 3;
+                    put_row(&mut dst[yy * dst_stride..yy * dst_stride + w], &src[s..s + w], avg);
+                }
+            }
+            (true, false) => {
+                let mut row = [0u16; 64];
+                for yy in 0..h {
+                    let s = base + (yy + 3) * sstride;
+                    filter_row(&mut row[..w], &src[s..s + w + 7], k0, max);
+                    put_row(&mut dst[yy * dst_stride..yy * dst_stride + w], &row[..w], avg);
+                }
+            }
+            (false, true) => {
+                let mut row = [0u16; 64];
+                for yy in 0..h {
+                    let s = base + yy * sstride + 3;
+                    filter_col(&mut row[..w], src, s, sstride, k1, max);
+                    put_row(&mut dst[yy * dst_stride..yy * dst_stride + w], &row[..w], avg);
+                }
+            }
+            (true, true) => {
+                let rows = h + 7;
+                if scratch.mid.len() < rows * 64 {
+                    scratch.mid.resize(rows * 64, 0);
+                }
+                let mid = &mut scratch.mid;
+                for yy in 0..rows {
+                    let s = base + yy * sstride;
+                    filter_row(&mut mid[yy * 64..yy * 64 + w], &src[s..s + w + 7], k0, max);
+                }
+                let mut row = [0u16; 64];
+                for yy in 0..h {
+                    filter_col(&mut row[..w], mid, yy * 64, 64, k1, max);
+                    put_row(&mut dst[yy * dst_stride..yy * dst_stride + w], &row[..w], avg);
+                }
             }
         }
         return;
     }
-    // horizontal pass into `mid` (rows x w), each rounded and clipped to a sample (spec 8.5.2.4)
+    // scaled: the horizontal pass into `mid` (rows x w), each rounded and clipped to a sample
+    // (spec 8.5.2.4), then the vertical pass
     if scratch.mid.len() < rows * 64 {
         scratch.mid.resize(rows * 64, 0);
     }
     let mid = &mut scratch.mid;
-    let kx = &FILTERS[filter & 3];
     for yy in 0..rows {
         let s = base + yy * sstride;
         for xx in 0..w {
@@ -177,17 +211,70 @@ pub fn predict(dst: &mut [u16], dst_stride: usize, w: usize, h: usize, r: &RefPl
             mid[yy * 64 + xx] = ((sum + 64) >> 7).clamp(0, max) as u16;
         }
     }
-    // vertical pass
+    let mut row = [0u16; 64];
     for yy in 0..h {
         let pos = fy + yy * p.step_y as usize;
         let k = &kx[pos & 15];
         let r0 = pos >> 4;
-        for xx in 0..w {
+        for (xx, o) in row[..w].iter_mut().enumerate() {
             let mut sum = 0i32;
             for i in 0..8 {
                 sum += k[i] * mid[(r0 + i) * 64 + xx] as i32;
             }
-            store(dst, yy * dst_stride + xx, (sum + 64) >> 7);
+            *o = ((sum + 64) >> 7).clamp(0, max) as u16;
         }
+        put_row(&mut dst[yy * dst_stride..yy * dst_stride + w], &row[..w], avg);
+    }
+}
+
+/// Writes a predicted row, or averages it into what is there (compound: Round2(p0 + p1, 1)).
+#[inline(always)]
+fn put_row(dst: &mut [u16], src: &[u16], avg: bool) {
+    if avg {
+        for (d, &s) in dst.iter_mut().zip(src) {
+            *d = ((*d as u32 + s as u32 + 1) >> 1) as u16;
+        }
+    } else {
+        dst.copy_from_slice(src);
+    }
+}
+
+/// One row of the 8-tap filter across: `src` holds the row from 3 samples left of the first
+/// output to 4 right of the last (`out.len() + 7`). Summed tap by tap over the whole row, so
+/// the compiler can do eight samples at once.
+#[inline(always)]
+fn filter_row(out: &mut [u16], src: &[u16], k: &[i32; 8], max: i32) {
+    let w = out.len().min(64);
+    let mut acc = [64i32; 64];
+    let acc = &mut acc[..w];
+    for (t, &kt) in k.iter().enumerate() {
+        // taps and samples (at most 12 bits) both fit 16 bits: said so, the products are the
+        // processor's 16-bit multiplies
+        let kt = kt as i16 as i32;
+        for (a, &v) in acc.iter_mut().zip(&src[t..t + w]) {
+            *a += kt * (v as i16 as i32);
+        }
+    }
+    for (o, &a) in out.iter_mut().zip(acc.iter()) {
+        *o = (a >> 7).clamp(0, max) as u16;
+    }
+}
+
+/// One row of the 8-tap filter down: the eight rows from `at` (3 rows above the output's row),
+/// `stride` apart.
+#[inline(always)]
+fn filter_col(out: &mut [u16], src: &[u16], at: usize, stride: usize, k: &[i32; 8], max: i32) {
+    let w = out.len().min(64);
+    let mut acc = [64i32; 64];
+    let acc = &mut acc[..w];
+    for (t, &kt) in k.iter().enumerate() {
+        let row = &src[at + t * stride..at + t * stride + w];
+        let kt = kt as i16 as i32;
+        for (a, &v) in acc.iter_mut().zip(row) {
+            *a += kt * (v as i16 as i32);
+        }
+    }
+    for (o, &a) in out.iter_mut().zip(acc.iter()) {
+        *o = (a >> 7).clamp(0, max) as u16;
     }
 }

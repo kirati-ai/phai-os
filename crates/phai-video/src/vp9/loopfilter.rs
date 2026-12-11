@@ -38,31 +38,38 @@ pub(super) fn limits(level: u8, sharpness: u8, bd: u8) -> Limits {
 
 /// Filters one sample position across an edge: `s[at + k * step]` for k in -8..8 are p7..p0,
 /// q0..q7 (p0 at k = -1). `size` is 4, 8 or 16.
-#[inline(always)]
+#[cfg(test)]
 pub(super) fn filter_at(s: &mut [u16], at: usize, step: isize, size: u8, l: Limits, bd: u8) {
     let idx = |k: isize| (at as isize + k * step) as usize;
-    let p3 = s[idx(-4)] as i32;
-    let p2 = s[idx(-3)] as i32;
-    let p1 = s[idx(-2)] as i32;
-    let p0 = s[idx(-1)] as i32;
-    let q0 = s[idx(0)] as i32;
-    let q1 = s[idx(1)] as i32;
-    let q2 = s[idx(2)] as i32;
-    let q3 = s[idx(3)] as i32;
+    let reach: isize = if size == 16 { 8 } else { 4 };
+    let mut v = [0i32; 16];
+    for k in -reach..reach {
+        v[(k + 8) as usize] = s[idx(k)] as i32;
+    }
+    let n = filter_vals(&mut v, size, l, bd) as isize;
+    for k in -n..n {
+        s[idx(k)] = v[(k + 8) as usize] as u16;
+    }
+}
+
+/// The filter on the samples across one edge (spec 8.8.5): `v[0..8]` are p7..p0, `v[8..16]`
+/// q0..q7 (only `v[4..12]` are read below size 16). Returns n: `v[8 - n..8 + n]` were changed
+/// (0: none).
+#[inline(always)]
+fn filter_vals(v: &mut [i32; 16], size: u8, l: Limits, bd: u8) -> usize {
+    let (p3, p2, p1, p0, q0, q1, q2, q3) = (v[4], v[5], v[6], v[7], v[8], v[9], v[10], v[11]);
     // filter_mask
     let lim = l.limit;
     if (p3 - p2).abs() > lim || (p2 - p1).abs() > lim || (p1 - p0).abs() > lim || (q1 - q0).abs() > lim || (q2 - q1).abs() > lim || (q3 - q2).abs() > lim || (p0 - q0).abs() * 2 + (p1 - q1).abs() / 2 > l.blimit {
-        return;
+        return 0;
     }
     let one = 1 << (bd - 8);
     let flat = size >= 8 && (p1 - p0).abs() <= one && (q1 - q0).abs() <= one && (p2 - p0).abs() <= one && (q2 - q0).abs() <= one && (p3 - p0).abs() <= one && (q3 - q0).abs() <= one;
     if flat && size == 16 {
-        let v: [i32; 16] = std::array::from_fn(|i| s[idx(i as isize - 8)] as i32);
-        // v[0] = p7 .. v[7] = p0, v[8] = q0 .. v[15] = q7
         let flat2 = (1..=3).all(|k| (v[7 - 3 - k] - p0).abs() <= one && (v[8 + 3 + k] - q0).abs() <= one) && (v[0] - p0).abs() <= one && (v[15] - q0).abs() <= one;
         if flat2 {
             // the 15-tap filter: each output is the window of 15 around it (the ends repeated)
-            // plus itself again, over 16
+            // plus itself again, over 16 (spec 8.8.5.3, log2Size 4)
             let mut out = [0i32; 14];
             for (o, i) in (1..15usize).enumerate() {
                 let mut sum = v[i];
@@ -71,10 +78,8 @@ pub(super) fn filter_at(s: &mut [u16], at: usize, step: isize, size: u8, l: Limi
                 }
                 out[o] = (sum + 8) >> 4;
             }
-            for (o, k) in (-7..7isize).enumerate() {
-                s[idx(k)] = out[o] as u16;
-            }
-            return;
+            v[1..15].copy_from_slice(&out);
+            return 7;
         }
     }
     if flat {
@@ -86,12 +91,10 @@ pub(super) fn filter_at(s: &mut [u16], at: usize, step: isize, size: u8, l: Limi
             (p1 + p0 + q0 + 2 * q1 + q2 + q3 + q3 + 4) >> 3,
             (p0 + q0 + q1 + 2 * q2 + q3 + q3 + q3 + 4) >> 3,
         ];
-        for (n, k) in (-3..3isize).enumerate() {
-            s[idx(k)] = o[n] as u16;
-        }
-        return;
+        v[5..11].copy_from_slice(&o);
+        return 3;
     }
-    // filter4, in signed values around the middle of the range
+    // filter4, in signed values around the middle of the range (spec 8.8.5.2)
     let half = 0x80 << (bd - 8);
     let c = |v: i32| v.clamp(-half, half - 1);
     let ps1 = p1 - half;
@@ -103,13 +106,14 @@ pub(super) fn filter_at(s: &mut [u16], at: usize, step: isize, size: u8, l: Limi
     f = c(f + 3 * (qs0 - ps0));
     let f1 = c(f + 4) >> 3;
     let f2 = c(f + 3) >> 3;
-    s[idx(0)] = (c(qs0 - f1) + half) as u16;
-    s[idx(-1)] = (c(ps0 + f2) + half) as u16;
+    v[8] = c(qs0 - f1) + half;
+    v[7] = c(ps0 + f2) + half;
     if !hev {
         let f = (f1 + 1) >> 1;
-        s[idx(1)] = (c(qs1 - f) + half) as u16;
-        s[idx(-2)] = (c(ps1 + f) + half) as u16;
+        v[9] = c(qs1 - f) + half;
+        v[6] = c(ps1 + f) + half;
     }
+    2
 }
 
 /// A plane to filter.
@@ -124,11 +128,29 @@ pub struct PlaneMut<'a> {
 /// down 8 rows, a horizontal one (above y) along 8 columns.
 fn segment(p: &mut PlaneMut, x: usize, y: usize, vertical: bool, size: u8, l: Limits, bd: u8) {
     let stride = p.stride;
+    let reach = if size == 16 { 8 } else { 4 };
+    let mut v = [0i32; 16];
     for i in 0..8 {
         if vertical {
-            filter_at(p.data, (y + i) * stride + x, 1, size, l, bd);
+            // the samples of one row, side by side
+            let at = (y + i) * stride + x;
+            let row = &mut p.data[at - reach..at + reach];
+            for (d, &s) in v[8 - reach..8 + reach].iter_mut().zip(row.iter()) {
+                *d = s as i32;
+            }
+            let n = filter_vals(&mut v, size, l, bd);
+            for (d, &s) in row[reach - n..reach + n].iter_mut().zip(&v[8 - n..8 + n]) {
+                *d = s as u16;
+            }
         } else {
-            filter_at(p.data, y * stride + x + i, stride as isize, size, l, bd);
+            let at = y * stride + x + i;
+            for k in 0..2 * reach {
+                v[8 - reach + k] = p.data[at + k * stride - reach * stride] as i32;
+            }
+            let n = filter_vals(&mut v, size, l, bd);
+            for k in 8 - n..8 + n {
+                p.data[at + k * stride - 8 * stride] = v[k] as u16;
+            }
         }
     }
 }
@@ -143,20 +165,35 @@ fn tx_filter(tx: u8) -> u8 {
 }
 
 /// Filters the whole frame. `info(row, col)` gives the block at an mi position inside the frame.
-pub fn filter_frame<F: Fn(usize, usize) -> LfBlock>(planes: &mut [PlaneMut; 3], mi_rows: usize, mi_cols: usize, sharpness: u8, bd: u8, info: F) {
+/// The spec goes superblock by superblock and plane by plane within each (8.8); the planes share
+/// no samples, so each plane is filtered on its own, in the spec's order within it, and the three
+/// at once on frames large enough to be worth the threads (the same samples either way).
+pub fn filter_frame<F: Fn(usize, usize) -> LfBlock + Sync>(planes: &mut [PlaneMut; 3], mi_rows: usize, mi_cols: usize, sharpness: u8, bd: u8, info: F) {
     let mut table = [Limits { limit: 0, blimit: 0, thresh: 0 }; 64];
     for (lvl, t) in table.iter_mut().enumerate() {
         *t = limits(lvl as u8, sharpness, bd);
     }
-    for sb_row in (0..mi_rows).step_by(8) {
-        for sb_col in (0..mi_cols).step_by(8) {
-            for (pi, plane) in planes.iter_mut().enumerate() {
+    let one_plane = |plane: &mut PlaneMut, chroma: bool| {
+        for sb_row in (0..mi_rows).step_by(8) {
+            for sb_col in (0..mi_cols).step_by(8) {
                 for pass in 0..2 {
-                    superblock(plane, pi > 0, pass == 0, sb_row, sb_col, mi_rows, mi_cols, &table, bd, &info);
+                    superblock(plane, chroma, pass == 0, sb_row, sb_col, mi_rows, mi_cols, &table, bd, &info);
                 }
             }
         }
+    };
+    let [p0, p1, p2] = planes;
+    if mi_rows * mi_cols < 4096 {
+        one_plane(p0, false);
+        one_plane(p1, true);
+        one_plane(p2, true);
+        return;
     }
+    std::thread::scope(|s| {
+        s.spawn(|| one_plane(p1, true));
+        s.spawn(|| one_plane(p2, true));
+        one_plane(p0, false);
+    });
 }
 
 #[allow(clippy::too_many_arguments)]

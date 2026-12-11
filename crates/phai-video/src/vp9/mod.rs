@@ -1,4 +1,4 @@
-//! VP9 (ภ4): Phai's own decoder, written from the VP9 bitstream specification (v0.6) and nothing
+//! VP9 (ภ4): Phai's own decoder, written from the VP9 bitstream specification (v0.7) and nothing
 //! else. `Decoder::decode` takes one packet (a frame, or a superframe of several) and gives the
 //! frames it shows, in the order they are shown.
 //!
@@ -7,8 +7,8 @@
 //! - A broken packet gives an error and never a panic. After one, the decoder waits for the next
 //!   key frame (or intra-only frame) and carries on from there; the frames between give an error
 //!   saying so.
-//! - Sizes are refused before anything is allocated when wider or taller than 16384 or larger
-//!   than 36 million pixels.
+//! - Sizes are refused before anything is allocated when larger than 36 million pixels (any side
+//!   up to the 65536 the header can say: the test vector vp90-2-13-largescaling is 20400x120).
 //! - Nothing grows with the length of a stream: eight reference slots, four probability
 //!   contexts, and the previous frame's motion vectors and segment map.
 
@@ -33,8 +33,9 @@ use header::{Header, Persistent, RefInfo, KEY_FRAME, SWITCHABLE, TX_MODE_SELECT}
 use probs::FrameContext;
 use std::sync::Arc;
 
-/// The widest or tallest frame decoded.
-pub const MAX_SIDE: u32 = 16384;
+/// The widest or tallest frame decoded: all the header can say (16 bits + 1); the area is the
+/// bound that matters.
+pub const MAX_SIDE: u32 = 65536;
 /// The most pixels a frame may have (8K is 33.2 million).
 pub const MAX_PIXELS: u64 = 36_000_000;
 
@@ -269,7 +270,8 @@ impl Decoder {
         }
         self.prev_mvs.clear();
         self.prev_mvs.extend(mi.iter().map(|m| PrevMv { ref_frame: m.ref_frame, mv: [m.mv[3][0], m.mv[3][1]] }));
-        if seg.enabled {
+        if seg.enabled && seg.update_map {
+            // spec 8.1 step 3: only a frame that sends the map changes the one kept
             self.prev_seg = cur_seg;
         }
         self.last = Some(Last { width: h.width, height: h.height, show_frame: h.show_frame, frame_type: h.frame_type });

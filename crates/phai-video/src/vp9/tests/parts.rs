@@ -565,3 +565,29 @@ fn quantizers_at_their_ends() {
         }
     }
 }
+
+/// The speed of the 8-tap prediction alone: `cargo test --release -p phai-video -- --ignored
+/// inter_speed --nocapture`.
+#[test]
+#[ignore]
+fn inter_speed() {
+    let (w0, h0) = (1920usize, 1088usize);
+    let mut rng = Rng(7);
+    let data: Vec<u16> = (0..w0 * h0).map(|_| rng.below(256) as u16).collect();
+    let r = inter::RefPlane { data: &data, stride: w0, width: w0, height: h0 };
+    let mut scratch = inter::Scratch::default();
+    let mut dst = vec![0u16; w0 * h0];
+    for (fx, fy) in [(0, 0), (0, 0), (5, 0), (0, 5), (5, 5), (5, 0)] {
+        let t = std::time::Instant::now();
+        for _ in 0..20 {
+        for by in 0..16usize {
+            for bx in 0..28usize {
+                let p = inter::Pos { x: ((bx as i64 * 64 + 100) << 4) + fx, y: ((by as i64 * 64 + 20) << 4) + fy, step_x: 16, step_y: 16 };
+                inter::predict(&mut dst[by * 64 * w0 + bx * 64..], w0, 64, 64, &r, p, 0, 8, false, &mut scratch);
+            }
+        }
+        }
+        let s = t.elapsed().as_secs_f64();
+        eprintln!("fraction ({fx},{fy}): {:.2} ns a sample", s * 1e9 / (20.0 * 16.0 * 28.0 * 4096.0));
+    }
+}

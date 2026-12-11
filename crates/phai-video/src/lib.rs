@@ -11,9 +11,9 @@
 //!
 //! What it has: `vp9::Decoder::new()` and `decode(packet) -> Result<Vec<Frame>, Error>`, frames
 //! out in display order, never a panic, and after a broken packet it waits for the next key frame.
-//! Profile 0 (8-bit 4:2:0) throughout; the structure for profiles 1-3 is there (10 and 12 bits,
-//! 4:4:4, 4:2:2, 4:4:0: the header, the sample range, the high-bit-depth CAT6 lengths, quantizer
-//! rows, clipping, chroma sizes and split chroma vectors), tried only on Windows' 10-bit files.
+//! Profiles 0 and 1 are checked frame for frame against the official vectors (8-bit 4:2:0 and
+//! 4:4:4); profiles 2 and 3 (10 and 12 bits, 4:2:2, 4:4:0) are written from the spec and checked
+//! on Windows' own 10-bit files against VLC, as no official vectors for them are on this machine.
 //! The parts: uncompressed and compressed headers (forward updates, segmentation, loop filter
 //! levels and deltas, quantizers, tiles), the boolean decoder, backward adaptation, intra and
 //! inter mode info with find_mv_refs and the vectors, tokens with the band and context model,
@@ -21,53 +21,44 @@
 //! rules, 8-tap regular/smooth/sharp and bilinear prediction with scaled references and compound
 //! prediction, the 4/8/16 loop filters and their masks, the eight reference slots,
 //! show_existing_frame, sizes from references, intra-only frames, size changes and superframes.
-//! Limits: 16384 a side, 36 million samples, refused before anything is allocated.
+//! Limits: 36 million samples (any side up to 65536), refused before anything is allocated.
 //!
-//! How it is checked (`cargo test -p phai-video`): no VP9 test vectors are on this machine and
-//! none were downloaded, so each part is tested against a plain second version (the boolean
-//! decoder against a boolean encoder in the tests; the transforms against the cosine and sine
-//! sums; the WHT by undoing it; the intra predictors against blocks worked by hand; the 8-tap
-//! filters against a direct convolution, scaled and compound too; the loop filter against edges
-//! worked by hand), and whole frames against a tiny VP9 writer in the tests: a key frame with
-//! chosen modes and coefficients and an inter frame with chosen vectors come back exactly, each
-//! context worked out by hand. Then cut packets at every length, random and changed bytes, a
-//! 65536 x 65536 header, missing references, a size change, 1x1 and 7x3, 16 tile columns and 4
-//! tile rows, 30 000 packets with nothing growing, lying superframe indexes. Speed (release, this
-//! machine, synthetic 1080p frames of 64x64 blocks): key frames 5.5 ms, inter frames whose every
-//! block is predicted at sub-sample positions 35 ms (28 a second).
+//! How it is checked (`cargo test -p phai-video`):
 //!
-//! What it lacks: **it does not yet decode real streams right.** Windows' own VP9 files
-//! (SDRSample.mkv 1080p 8-bit, EdrCalibration.mkv 4K 10-bit), compared with VLC's decode, match for
-//! the first blocks of each tile and then lose step with the stream (SDR's tiles at their 9th to
-//! 154th transform block, EDR's first tile at its 268th), so most packets end in an error. The
-//! tables were written from memory of the spec, and the comparison has shown two wrong:
+//! - **The official test vectors, every frame's MD5** (`vp9::tests::vectors`): eight small ones
+//!   are kept in `tests/vp9/` (63 KB with their `.md5` files: sizes 8x8, 10x16 and 66x66, the
+//!   quantizer at 63, sharpness, frame-parallel, resizing in IVF, 4:4:4); all 28 in
+//!   `D:\Project.Rust\specs-dl\vp9\vectors` (or `PHAI_VP9_VECTORS`) when they are there. All
+//!   are frame-exact: quantizers, sharpness, odd sizes, delta-q, resizing and scaled references,
+//!   bilinear, frame-parallel, tiles 4x1, 4x4 and 1x2, AQ segments, loop filter deltas,
+//!   show_existing_frame, droppable frames, 20400x120, segment keys, intra-only frames, skip,
+//!   superframes, 4:4:4. The MD5 is phai-crypto's (a dev-dependency only).
+//! - Windows' own files, every frame decoded with no error (`vp9::tests::real`, ignored: run with
+//!   `--ignored`): SDRSample.mkv (1080p, 8-bit), HDRSample.mkv (1080p, 10-bit) and
+//!   EdrCalibration.mkv (4K, 10-bit); the frames VLC gives of them (`--no-video-title-show
+//!   --no-osd --no-spu`, 10-bit as I0AL) are found exactly among ours.
+//! - Each part against a plain second version (the boolean decoder against an encoder; the
+//!   transforms against cosine and sine sums; the WHT by undoing it; intra predictors against
+//!   blocks worked by hand; the 8-tap filters against a direct convolution, scaled and compound;
+//!   the loop filter against edges worked by hand), whole frames against a tiny VP9 writer, cut
+//!   packets at every length, random and changed bytes, headers up to 65536 x 65536 refused at
+//!   once, missing references, 30 000 packets with nothing growing, lying superframe indexes.
 //!
-//! - pareto_table (probs_tables.rs) was made from its model, and node 2 had to be the model's TWO
-//!   against THREE to match the streams (and the recalled last row); fixed, but other entries may
-//!   still be off by one. Entries whose model value is within 0.01 of a half (row, node): (10,1)
-//!   (30,4) (35,1) (35,4) (35,6) (46,2) (47,4) (50,1) (52,7) (55,4) (62,0) (62,2) (67,2) (72,3) (78,1)
-//!   (80,6) (83,0) (109,3) (110,1) (121,2) (121,6).
-//! - default_scan_16x16 (scan.rs) is wrong after its 17th place: in EDR's step block at (96,416)
-//!   the first four coefficients decode exactly as the picture needs (114, -39, -28, -13), but the
-//!   fifth (+8 at position 5) comes at place 26 of the stream, where this table has it at 24.
-//!   The 32x32 scan and the col/row 8x8 and 16x16 scans were written the same way.
-//! - Not yet explained: SDR's tile 1 goes wrong in the sub-8x8 block at mi (1,56) (4x4 blocks,
-//!   modes V, D117, DC, D135) though no single probability change puts it right.
+//! What was wrong until the vectors came (2026-12-12), each checked against the spec v0.7's text:
+//! coefband_8x8plus had band 5 from position 15 where the spec has it from 21; default_scan_16x16
+//! went wrong from its 39th place; pareto_table's last row had two entries swapped; MAX_SIDE
+//! (16384) refused the 20400-wide vector. The rest of the tables match the spec entry for entry.
 //!
-//! To check against the spec text, besides those: the default coefficient probabilities, the
-//! key-frame mode tables, the other scans, the 8-tap filter taps, dc/ac_qlookup at 10 and 12 bits,
-//! the high-bit-depth CAT6 probabilities, the loop filter's 16-wide pairs taking the first
-//! block's level, the sign bias cleared on error-resilient frames, intra-only frames with reset
-//! 0/1 using saved context 0, show_existing_frame leaving last_show as it was, partition counts,
-//! the hp count when the bit is not read, the counts of mv bits, the transform-size context from
-//! skip only, sub-8x8 vector lists not lowered, 4:2:2 split chroma vectors, clamping in scaled
-//! prediction, the segment map cleared on a size change.
+//! Speed (release, this machine, one thread for the tiles, the loop filter's three planes at
+//! once): SDRSample.mkv 1080p about 14.5 frames a second; a 720p stream has 2.25 times fewer
+//! samples, about 30 a second.
 //!
 //! A reference decode to compare with: `vp9::tests::real::compare_with_a_reference_decode`.
 
 // a reader of text and bytes: no unsafe (docs/blueprint.md 2.8 rule 6)
 #![forbid(unsafe_code)]
 
+pub mod ivf;
 pub mod mkv;
 pub mod mp4;
 pub mod vp9;
@@ -140,8 +131,10 @@ pub fn open(bytes: &[u8]) -> Result<Container, Error> {
         mkv::read(bytes)
     } else if mp4::is_mp4(bytes) {
         mp4::read(bytes)
+    } else if ivf::is_ivf(bytes) {
+        ivf::read(bytes)
     } else {
-        Err(Error::Bad("not Matroska, WebM or MP4"))
+        Err(Error::Bad("not Matroska, WebM, MP4 or IVF"))
     }
 }
 

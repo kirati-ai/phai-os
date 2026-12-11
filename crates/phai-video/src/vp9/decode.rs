@@ -275,7 +275,7 @@ impl<'a> FrameDecoder<'a> {
             mi: vec![MiInfo::default(); mi_rows * mi_cols],
             prev_mvs,
             prev_seg,
-            cur_seg: if seg.enabled { vec![0; mi_rows * mi_cols] } else { Vec::new() },
+            cur_seg: if seg.enabled && seg.update_map { vec![0; mi_rows * mi_cols] } else { Vec::new() },
             frame,
             refs,
             scales,
@@ -390,17 +390,11 @@ impl<'a> FrameDecoder<'a> {
         }
         let x_mis = NUM_8X8_W[bsize].min(self.mi_cols - c);
         let y_mis = NUM_8X8_H[bsize].min(self.mi_rows - r);
-        if self.seg.enabled {
-            // the map: what was read, or (no update) the previous frame's ids kept place by place
+        if self.seg.enabled && self.seg.update_map {
+            // the map read this frame; without an update the previous map stays as it was (spec 8.1, 3)
             for y in 0..y_mis {
                 let row = (r + y) * self.mi_cols + c;
-                if self.seg.update_map {
-                    self.cur_seg[row..row + x_mis].fill(mi.segment_id);
-                } else {
-                    for x in 0..x_mis {
-                        self.cur_seg[row + x] = self.prev_seg.get(row + x).copied().unwrap_or(0);
-                    }
-                }
+                self.cur_seg[row..row + x_mis].fill(mi.segment_id);
             }
         }
         let eobtotal = self.reconstruct(bd, r, c, bsize, &mi, nb.left.is_some())?;
@@ -679,7 +673,8 @@ pub fn scan_for(tx: usize, tx_type: u8) -> &'static ScanSet {
     &s[tx * 3 + kind]
 }
 
-const COEFBAND_8X8: [u8; 16] = [0, 1, 1, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4, 5];
+/// coefband_8x8plus (spec 10.2) up to its last change: 5 from position 21 on.
+const COEFBAND_8X8: [u8; 21] = [0, 1, 1, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4];
 
 /// The token probabilities past ONE_TOKEN for a context whose third probability is p (spec 9.3:
 /// an odd p has its row of the table, an even one the average of the rows on either side).
@@ -1462,7 +1457,7 @@ impl<'a> FrameDecoder<'a> {
         let band_of = |c: usize| -> usize {
             if tx == 0 {
                 COEFBAND_4X4[c] as usize
-            } else if c < 16 {
+            } else if c < 21 {
                 COEFBAND_8X8[c] as usize
             } else {
                 5

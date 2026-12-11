@@ -27,6 +27,10 @@ opt-level = 3
 [profile.release.package.phai-display]
 opt-level = 3
 
+# Video is decoded every frame (VP9 at 1080p and 4K): speed over size.
+[profile.release.package.phai-video]
+opt-level = 3
+
 # Deflating is bulk work (Phai Office saves workbooks with it): speed over size.
 [profile.release.package.phai-gzip]
 opt-level = 3

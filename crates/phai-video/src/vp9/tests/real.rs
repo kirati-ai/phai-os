@@ -68,7 +68,8 @@ fn windows_own_vp9_files_decode() {
 #[ignore]
 fn every_frame_of_windows_own_vp9_files() {
     let dump = std::env::var_os("PHAI_VP9_DUMP").map(std::path::PathBuf::from);
-    for name in ["SDRSample.mkv", "HDRSample.mkv", "EdrCalibration.mkv"] {
+    for name in std::env::var("PHAI_VP9_ONLY").map(|v| vec![v]).unwrap_or_else(|_| vec!["SDRSample.mkv".into(), "HDRSample.mkv".into(), "EdrCalibration.mkv".into()]) {
+        let name = name.as_str();
         let t = std::time::Instant::now();
         let Some((shown, errors, w, h)) = decode_file(name, usize::MAX, dump.as_deref()) else { continue };
         let s = t.elapsed().as_secs_f64();
@@ -77,28 +78,64 @@ fn every_frame_of_windows_own_vp9_files() {
 }
 
 
-/// The first frame of a file against another decoder's decode of it (8-bit Y4M; VLC writes one with
+/// A file's frames against another decoder's decode of them (8-bit Y4M; VLC writes one with
 /// `vlc -I dummy --no-audio --avcodec-hw=none --vout=yuv --yuv-file=OUT.y4m --yuv-chroma=I420
-/// --stop-time=0.5 --play-and-exit FILE vlc://quit`). Prints, for each plane, how many 8x8 (luma)
-/// or 4x4 (chroma) blocks are equal and the first that is not in each superblock column band.
-/// `PHAI_VP9_FILE=SDRSample.mkv PHAI_VP9_REF=OUT.y4m cargo test --release -p phai-video -- --ignored
-/// compare_with --nocapture`.
+/// --stop-time=0.5 --play-and-exit FILE vlc://quit`). For each frame VLC wrote: whether it is equal
+/// sample for sample (above 8 bits: after dropping the low bits, as VLC's I420 does), and if not,
+/// for each plane how many 8x8 (luma) or 4x4 (chroma) blocks are equal and the first that is off by
+/// more than 1 on average. `PHAI_VP9_FILE=SDRSample.mkv PHAI_VP9_REF=OUT.y4m cargo test --release
+/// -p phai-video -- --ignored compare_with --nocapture`.
 #[test]
 #[ignore]
 fn compare_with_a_reference_decode() {
     let (Ok(name), Ok(refpath)) = (std::env::var("PHAI_VP9_FILE"), std::env::var("PHAI_VP9_REF")) else { return };
     let Ok(bytes) = std::fs::read(std::path::Path::new(DIR).join(&name)) else { return };
-    let (_, _, frames) = read_y4m(&std::fs::read(refpath).unwrap());
+    let (_, _, frames, wide) = read_y4m(&std::fs::read(refpath).unwrap());
     let c = open(&bytes).unwrap();
     let video = c.tracks.iter().find(|t| t.kind == Kind::Video).unwrap();
-    let p = c.frames(video.id).next().unwrap();
     let mut d = Decoder::new();
-    let out = d.decode(&bytes[p.offset..p.offset + p.size]);
-    eprintln!("{name} packet 0: {:?}", out.as_ref().map(|f| f.len()));
-    let Ok(out) = out else { return };
-    let Some(f) = out.first() else { return };
-    let rf = &frames[0];
-    let sh = f.bit_depth - 8;
+    let mut shown = 0usize;
+    // a player may drop or repeat frames (VLC does at 4K): each of its frames is also looked for
+    // among all the frames decoded here, by MD5
+    let digest = |planes: &[Vec<u16>; 3]| {
+        let bytes: Vec<u8> = planes.iter().flatten().flat_map(|v| v.to_le_bytes()).collect();
+        phai_crypto::md::md5(&bytes)
+    };
+    let theirs: Vec<[u8; 16]> = frames.iter().map(digest).collect();
+    let mut ours = std::collections::HashMap::new();
+    let mut in_order = 0;
+    for (i, p) in c.frames(video.id).enumerate() {
+        if shown >= frames.len() + 30 {
+            break;
+        }
+        let out = match d.decode(&bytes[p.offset..p.offset + p.size]) {
+            Ok(out) => out,
+            Err(e) => {
+                eprintln!("{name} packet {i}: {e}");
+                continue;
+            }
+        };
+        for f in out {
+            let sh = if wide { 0 } else { f.bit_depth - 8 };
+            let mine: [Vec<u16>; 3] = std::array::from_fn(|pl| f.planes[pl].iter().map(|&v| v >> sh).collect());
+            ours.entry(digest(&mine)).or_insert(shown);
+            if let Some(rf) = frames.get(shown) {
+                let equal = mine == *rf;
+                in_order += equal as usize;
+                if !equal && std::env::var_os("PHAI_VP9_BLOCKS").is_some() {
+                    eprintln!("{name} frame {shown} differs");
+                    block_report(&f, rf, sh);
+                }
+            }
+            shown += 1;
+        }
+    }
+    let found: Vec<Option<&usize>> = theirs.iter().map(|h| ours.get(h)).collect();
+    let n = found.iter().filter(|f| f.is_some()).count();
+    eprintln!("{name}: {in_order} of {} reference frames equal in order; {n} found among the {shown} decoded here: {found:?}", frames.len());
+}
+
+fn block_report(f: &Frame, rf: &[Vec<u16>; 3], sh: u8) {
     for pl in 0..3 {
         let (pw, ph) = f.plane_size(pl);
         let unit = if pl == 0 { 8 } else { 4 };
@@ -120,16 +157,36 @@ fn compare_with_a_reference_decode() {
                 }
             }
         }
-        eprintln!("plane {pl}: {exact} of {total} blocks equal, first off by more than 1 on average at {first:?}");
+        eprintln!("  plane {pl}: {exact} of {total} blocks equal, first off by more than 1 on average at {first:?}");
+        if pl == 0 && std::env::var_os("PHAI_VP9_MAP").is_some() {
+            // a map of the luma plane, one character a 64x64: '.' equal, digits: 8x8 blocks unequal
+            for sy in (0..ph).step_by(64) {
+                let mut line = String::new();
+                for sx in (0..pw).step_by(64) {
+                    let mut n = 0;
+                    for y0 in (sy..(sy + 64).min(ph)).step_by(8) {
+                        for x0 in (sx..(sx + 64).min(pw)).step_by(8) {
+                            let bad = (y0..(y0 + 8).min(ph)).any(|y| (x0..(x0 + 8).min(pw)).any(|x| f.planes[0][y * pw + x] >> sh != rf[0][y * pw + x]));
+                            n += bad as usize;
+                        }
+                    }
+                    line.push(if n == 0 { '.' } else if n < 10 { (b'0' + n as u8) as char } else { '#' });
+                }
+                eprintln!("  {line}");
+            }
+        }
     }
 }
 
-/// Frames of a YUV4MPEG2 file (8-bit 4:2:0): each as its Y, U and V planes.
-pub fn read_y4m(bytes: &[u8]) -> (usize, usize, Vec<[Vec<u8>; 3]>) {
+/// Frames of a YUV4MPEG2 file (4:2:0; 8-bit, or 16-bit little-endian samples when the header
+/// says `C420p10`/`C420p12` or VLC's `I0AL`): each as its Y, U and V planes, and whether the
+/// samples are wide.
+pub fn read_y4m(bytes: &[u8]) -> (usize, usize, Vec<[Vec<u16>; 3]>, bool) {
     let nl = bytes.iter().position(|&b| b == b'\n').unwrap();
     let head = std::str::from_utf8(&bytes[..nl]).unwrap();
     let mut w = 0usize;
     let mut h = 0usize;
+    let mut wide = false;
     for t in head.split(' ') {
         if let Some(v) = t.strip_prefix('W') {
             w = v.parse().unwrap();
@@ -137,21 +194,25 @@ pub fn read_y4m(bytes: &[u8]) -> (usize, usize, Vec<[Vec<u8>; 3]>) {
         if let Some(v) = t.strip_prefix('H') {
             h = v.parse().unwrap();
         }
+        wide |= t == "I0AL" || t.starts_with("C420p1");
     }
+    let bps = 1 + wide as usize;
     let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
     let mut pos = nl + 1;
     let mut out = Vec::new();
+    let sample = |b: &[u8], i: usize| if wide { u16::from_le_bytes([b[2 * i], b[2 * i + 1]]) } else { b[i] as u16 };
     while pos < bytes.len() {
         let e = pos + bytes[pos..].iter().position(|&b| b == b'\n').unwrap() + 1;
-        let need = w * h + 2 * cw * ch;
+        let need = (w * h + 2 * cw * ch) * bps;
         if e + need > bytes.len() {
             break;
         }
-        let y = bytes[e..e + w * h].to_vec();
-        let u = bytes[e + w * h..e + w * h + cw * ch].to_vec();
-        let v = bytes[e + w * h + cw * ch..e + need].to_vec();
+        let f = &bytes[e..e + need];
+        let y = (0..w * h).map(|i| sample(f, i)).collect();
+        let u = (0..cw * ch).map(|i| sample(f, w * h + i)).collect();
+        let v = (0..cw * ch).map(|i| sample(f, w * h + cw * ch + i)).collect();
         out.push([y, u, v]);
         pos = e + need;
     }
-    (w, h, out)
+    (w, h, out, wide)
 }

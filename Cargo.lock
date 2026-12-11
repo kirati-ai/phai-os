@@ -1607,6 +1607,7 @@ name = "phai-video"
 version = "0.1.0"
 dependencies = [
  "phai-audio",
+ "phai-crypto",
 ]
 
 [[package]]
