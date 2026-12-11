@@ -166,7 +166,7 @@ impl Edition {
     /// Phai's own files and settings the installed system takes from the CD.
     pub fn copies(self) -> Vec<String> {
         let list: &[&str] = match self {
-            Edition::Server => &["/usr/local/bin/phai", "/usr/local/bin/phaid", "/usr/local/bin/phai-install", "/usr/local/bin/phai-display", "/usr/local/bin/phai-files", "/usr/local/bin/phai-notes", "/usr/local/bin/phai-ntp", "/etc/init.d/phai-ntp", "/usr/local/bin/phai-cron", "/etc/init.d/phai-cron", "/usr/local/bin/phai-dhcp", "/usr/local/bin/phai-dns", "/usr/local/bin/phai-roles", "/usr/local/bin/phai-web", "/usr/local/bin/phai-sql-server", "/usr/libexec/ifupdown-ng/phai-dhcp", "/usr/local/bin/phai-fw", "/etc/init.d/phai-fw", "/usr/local/bin/phai-ssh", "/usr/local/bin/phai-smb", "/usr/local/bin/phai-print", "/usr/local/bin/phai-init", "/usr/local/bin/phai-rc", "/usr/local/bin/phai-initramfs", "/usr/local/bin/phai-splash", "/etc/init.d/phai-ssh", "/etc/init.d/phai-display", "/etc/phai", "/etc/init.d/phaid", "/etc/local.d/phai.start", "/etc/nftables.d", "/etc/motd", "/etc/network/interfaces", "/etc/phai-release", "/etc/issue", "/etc/ssh/sshd_config", "/etc/conf.d/chronyd", "/etc/periodic/daily/phai-backup", "/etc/periodic/daily/phai-sql"],
+            Edition::Server => &["/usr/local/bin/phai", "/usr/local/bin/phaid", "/usr/local/bin/phai-install", "/usr/local/bin/phai-display", "/usr/local/bin/phai-files", "/usr/local/bin/phai-notes", "/usr/local/bin/phai-ntp", "/etc/init.d/phai-ntp", "/usr/local/bin/phai-cron", "/etc/init.d/phai-cron", "/usr/local/bin/phai-dhcp", "/usr/local/bin/phai-dns", "/usr/local/bin/phai-roles", "/usr/local/bin/phai-web", "/usr/local/bin/phai-sql-server", "/usr/libexec/ifupdown-ng/phai-dhcp", "/usr/local/bin/phai-fw", "/etc/init.d/phai-fw", "/usr/local/bin/phai-ssh", "/usr/local/bin/phai-smb", "/usr/local/bin/phai-print", "/usr/local/bin/phai-init", "/usr/local/bin/phai-rc", "/usr/local/bin/phai-initramfs", "/usr/local/bin/phai-splash", "/etc/init.d/phai-ssh", "/etc/init.d/phai-display", "/etc/phai", "/etc/sysctl.d/phai.conf", "/etc/init.d/phaid", "/etc/local.d/phai.start", "/etc/nftables.d", "/etc/motd", "/etc/network/interfaces", "/etc/phai-release", "/etc/issue", "/etc/ssh/sshd_config", "/etc/conf.d/chronyd", "/etc/periodic/daily/phai-backup", "/etc/periodic/daily/phai-sql"],
             Edition::Desktop => &["/usr/local/bin/phai", "/usr/local/sbin/rc-service", "/usr/local/sbin/rc-update", "/usr/local/sbin/rc-status", "/usr/local/bin/phai-display", "/usr/local/bin/phai-ntp", "/etc/init.d/phai-ntp", "/usr/local/bin/phai-cron", "/etc/init.d/phai-cron", "/usr/local/bin/phai-dhcp", "/usr/local/bin/phai-print", "/usr/libexec/ifupdown-ng/phai-dhcp", "/usr/local/bin/phai-calc", "/usr/local/bin/phai-notes", "/usr/local/bin/phai-files", "/usr/local/bin/phai-view", "/usr/local/bin/phai-help", "/usr/local/bin/phai-center", "/usr/local/bin/phai-win", "/usr/local/bin/phai-users", "/usr/local/bin/phai-ssh", "/etc/init.d/phai-ssh", "/usr/local/bin/phai-init", "/usr/local/bin/phai-rc", "/usr/local/bin/phai-initramfs", "/usr/local/bin/phai-splash", "/usr/local/bin/phai-install", "/usr/local/bin/phai-wifi", "/etc/init.d/phai-wifi", "/etc/iwd/main.conf", "/etc/phai", "/etc/init.d/phai-display", "/etc/network/interfaces", "/etc/phai-release", "/etc/conf.d/chronyd", "/etc/xdg/gtk-3.0", "/etc/xdg/gtk-4.0", "/etc/fonts/conf.d/60-phai.conf", "/etc/profile.d/phai-look.sh", "/root/.config", "/etc/skel", "/etc/xdg/mimeapps.list", "/usr/share/applications/phai-exe.desktop", "/usr/share/applications/phai-notes.desktop", "/usr/share/applications/phai-view.desktop", "/usr/share/fonts/google-thai"],
         };
         list.iter().map(|x| x.to_string()).collect()
@@ -361,6 +361,54 @@ pub fn steps(a: &Answers, version: &str, world: &[String], when_unix: u64) -> Ve
     steps_for(Arch::this(), Edition::this(), a, version, world, when_unix)
 }
 
+/// How much of the progress bar a named step takes: by how long it takes, not one each. Measured
+/// on the Server CD in QEMU (2026-12-11, 116.7 s in all): apk's packages from the CD 106.7 s
+/// (91 %), the ext4 file system 1.8, Phai's initramfs 2.3, mounting 1.4, the UEFI and BIOS boot
+/// loaders 1.4 and 1.0, the rest under a second. Each step keeps at least 1, so a step that is
+/// slow on some machine (a slow USB disk's last write) still moves the bar. A bar of equal steps
+/// sat at step 8 of 19, 42 %, through the whole of apk's (the owner, 2026-12-11).
+pub fn weight(name: &str) -> u32 {
+    match name {
+        "Installing the system from the CD" => 80,
+        "Making Phai's initramfs" | "Making the system's file system (ext4)" => 2,
+        _ => 1,
+    }
+}
+
+/// apk's own progress (its bytes) is done well before its step is: the packages' triggers run
+/// after (mkinitfs, grub's; 60 s of the 106.7 measured, nothing said on the progress channel). So
+/// the bytes move this much of the step, and the time after them the rest ([`trigger_share`]).
+pub const APK_BYTES_PART: f32 = 0.45;
+
+/// The share of apk's step `after` seconds into its triggers: from APK_BYTES_PART towards the
+/// step's end, quickly at first and slower as it goes (25 s to cover 63 % of what is left), never
+/// reaching it: the end comes when apk itself ends.
+pub fn trigger_share(after: f32) -> f32 {
+    let t = after.max(0.0);
+    APK_BYTES_PART + (1.0 - APK_BYTES_PART) * 0.98 * (1.0 - (-t / 25.0).exp())
+}
+
+/// One line of apk's `--progress-fd` ("done/total", whole numbers; apk 3 adds the stage's name,
+/// "done/total install") as the share done (0..=1); None for any other line. A total of 0, done
+/// past the total, or a first word that is not two numbers: None or clamped, never past 1.
+pub fn apk_progress(line: &str) -> Option<f32> {
+    let (d, t) = line.split_whitespace().next()?.split_once('/')?;
+    let (d, t): (u64, u64) = (d.parse().ok()?, t.parse().ok()?);
+    (t > 0).then(|| (d as f64 / t as f64).clamp(0.0, 1.0) as f32)
+}
+
+/// The whole install's share done when the `k`-th named step (1-based) is `inner` of the way
+/// through: the steps before it whole, by `weights`. 0 before the first; 1 when all are done.
+pub fn share(weights: &[u32], k: usize, inner: f32) -> f32 {
+    let all: u32 = weights.iter().sum();
+    if all == 0 || k == 0 {
+        return 0.0;
+    }
+    let before: u32 = weights.iter().take(k - 1).sum();
+    let here = weights.get(k - 1).copied().unwrap_or(0) as f32 * inner.clamp(0.0, 1.0);
+    ((before as f32 + here) / all as f32).clamp(0.0, 1.0)
+}
+
 /// Every step for `a` on a machine of `arch`.
 pub fn steps_for(arch: Arch, edition: Edition, a: &Answers, version: &str, world: &[String], when_unix: u64) -> Vec<(&'static str, Step)> {
     let boot = partition(&a.disk, 1);
@@ -379,7 +427,9 @@ pub fn steps_for(arch: Arch, edition: Edition, a: &Answers, version: &str, world
         }
     }
     let repo = phai_sys::medium::medium_repo();
-    let mut apk = vec!["apk", "add", "--root", t, "--initdb", "--no-network", "--quiet", "--repository", &repo, "--keys-dir", "/etc/apk/keys"];
+    // `--progress-fd 1`: apk's own "done/total" lines on its output, which phai-install reads to move
+// the bar through the longest step (the owner, 2026-12-11: the bar sat at 42% for a long while)
+let mut apk = vec!["apk", "add", "--root", t, "--initdb", "--no-network", "--quiet", "--progress-fd", "1", "--repository", &repo, "--keys-dir", "/etc/apk/keys"];
     apk.extend(packages.iter().map(String::as_str));
     let mut ssh = vec![];
     if let Some(k) = &a.ssh_key {
@@ -455,6 +505,51 @@ pub fn steps_for(arch: Arch, edition: Edition, a: &Answers, version: &str, world
 }
 
 #[cfg(test)]
+mod progress_tests {
+    use super::*;
+
+    #[test]
+    fn the_bar_goes_by_time_not_by_steps() {
+        assert_eq!(apk_progress("123/456"), Some(123.0 / 456.0));
+        assert_eq!(apk_progress(" 0/10 \n"), Some(0.0));
+        // apk 3.0.11's own line, as the Server CD's apk wrote it
+        assert_eq!(apk_progress("181586940/363173881 install"), Some(0.5));
+        assert_eq!(apk_progress("12/10"), Some(1.0), "never past the end");
+        for bad in ["", "5/0", "x/10", "10", "OK: 300 MiB in 120 packages", "1/2/3", "* creating /boot/initramfs-lts"] {
+            assert_eq!(apk_progress(bad), None, "{bad}");
+        }
+        let a = crate::answers::parse("disk = /dev/sda\nerase = yes\n").unwrap();
+        let names: Vec<&str> = steps_for(Arch::X86_64, Edition::Server, &a, "0.1.0", &[], 1).into_iter().map(|(n, _)| n).filter(|n| !n.is_empty()).collect();
+        let w: Vec<u32> = names.iter().map(|n| weight(n)).collect();
+        let k = names.iter().position(|n| *n == "Installing the system from the CD").unwrap() + 1;
+        // apk's step is most of the bar, as most of the time (91 % measured), and moves within itself
+        let (start, end) = (share(&w, k, 0.0), share(&w, k, 1.0));
+        assert!(start < 0.1 && end > 0.85 && end - start > 0.75, "{start} {end}");
+        // its triggers: on from where the bytes ended, slowing, never at the end before apk is
+        assert_eq!(trigger_share(0.0), APK_BYTES_PART);
+        let mut last = APK_BYTES_PART;
+        for t in [1.0, 10.0, 30.0, 60.0, 600.0, 1e9] {
+            let s = trigger_share(t);
+            assert!(s >= last && s < 1.0, "{t}: {s}");
+            last = s;
+        }
+        assert!(trigger_share(60.0) > 0.9, "the measured 60 s nearly all of it");
+        assert!((share(&w, k, 0.5) - (start + end) / 2.0).abs() < 1e-6);
+        // never back, never past 1, whatever is asked
+        let mut last = 0.0;
+        for k in 0..=names.len() + 2 {
+            for i in 0..=4 {
+                let s = share(&w, k, i as f32 / 4.0);
+                assert!(s >= last - 1e-6 && s <= 1.0, "{k} {i}: {s} after {last}");
+                last = s;
+            }
+        }
+        assert_eq!(share(&w, names.len(), 1.0), 1.0);
+        assert_eq!((share(&[], 3, 0.5), share(&w, 0, 1.0)), (0.0, 0.0));
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::answers::{self, Boot};
@@ -505,6 +600,9 @@ mod tests {
         let server = steps_for(Arch::X86_64, Edition::Server, &answers::parse("disk = /dev/sda\nerase = yes\n").unwrap(), "0.1.0", &[], 1);
         let apk = server.iter().find_map(|(_, x)| if let Step::Run(v) = x { v.join(" ").starts_with("apk add --root").then(|| v.join(" ")) } else { None }).unwrap();
         assert!(SERVER_FIRMWARE.iter().all(|f| apk.contains(f)) && !apk.contains("nvidia") && !apk.contains("sof-firmware"), "{apk}");
+        // the kernel's hardening (audit item 15) goes onto the disk, and is on the CD to be copied
+        assert!(Edition::Server.copies().iter().any(|c| c == "/etc/sysctl.d/phai.conf"));
+        assert!(root.join("server/iso/overlay/etc/sysctl.d/phai.conf").is_file());
     }
 
     /// ว3: the Server's PHP is what its CD carries (mkimg's `phai_php`), and every installed Server

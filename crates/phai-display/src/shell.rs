@@ -1807,6 +1807,9 @@ pub struct Setup {
     pub step: String,
     pub done: usize,
     pub total: usize,
+    /// The whole install's share done, by time (phai-install's `[%]` lines: its steps weighed by
+    /// how long they take, apk's packages moving within their step); None: done/total.
+    pub share: Option<f32>,
     pub error: Vec<String>,
     /// The bar as drawn (0..1), following done/total smoothly, and the time in seconds, for the
     /// liquid's flow (set by phai-display each frame while installing).

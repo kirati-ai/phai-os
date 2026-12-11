@@ -97,6 +97,7 @@ fn main() {
         step: "ติดตั้งระบบจากแผ่น (ขั้นนี้นานที่สุด)".into(),
         done: 9,
         total: 17,
+        share: None,
         error: vec!["phai-install: mkfs.ext4 ended with exit status: 1".into()],
         fill: 0.53,
         phase: 0.42,

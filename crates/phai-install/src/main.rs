@@ -80,6 +80,66 @@ fn size_of(target: &str) -> std::io::Result<u64> {
 }
 
 /// Phai's GPT on `target`, with `boot_code` in the MBR; the plan, for the console.
+/// A program that writes its progress as "done/total" lines on its output (apk's
+/// `--progress-fd 1`): its bytes move the first APK_BYTES_PART of the step, then (its triggers,
+/// which say nothing there) a clock moves the rest, a second at a time, slowing and never at the
+/// end until it ends. Each becomes `[%] SHARE` of the whole install (`share` of the step's own),
+/// at most every half a percent, so thousands of lines are not passed on; its other lines are the
+/// step's own ("  " first).
+fn run_with_progress(args: &[String], share: impl Fn(f32) -> f32 + Send + Sync) -> Result<(), String> {
+    use phai_install::install::{apk_progress, trigger_share, APK_BYTES_PART};
+    use std::io::BufRead;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Mutex;
+    let mut child = std::process::Command::new(&args[0]).args(&args[1..]).stdout(std::process::Stdio::piped()).spawn().map_err(|e| format!("{}: {e}", args[0]))?;
+    // (the step's share said last, when its bytes were all done)
+    let state: Mutex<(f32, Option<std::time::Instant>)> = Mutex::new((-1.0, None));
+    let say = |inner: f32| {
+        let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
+        let s = share(inner);
+        if s >= st.0 + 0.005 {
+            println!("[%] {s:.4}");
+            st.0 = s;
+        }
+    };
+    let ended = AtomicBool::new(false);
+    let out = child.stdout.take();
+    std::thread::scope(|sc| {
+        sc.spawn(|| {
+            while !ended.load(Ordering::Relaxed) {
+                std::thread::sleep(std::time::Duration::from_millis(250));
+                let since = state.lock().unwrap_or_else(|e| e.into_inner()).1;
+                if let Some(t) = since {
+                    say(trigger_share(t.elapsed().as_secs_f32()));
+                }
+            }
+        });
+        if let Some(out) = out {
+            for line in std::io::BufReader::new(out).lines().map_while(Result::ok) {
+                match apk_progress(&line) {
+                    Some(p) => {
+                        say(p * APK_BYTES_PART);
+                        if p >= 1.0 {
+                            let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
+                            st.1.get_or_insert_with(std::time::Instant::now);
+                        }
+                    }
+                    None if line.trim().is_empty() => {}
+                    None => println!("  {line}"),
+                }
+            }
+        }
+        // the output closed: apk is ending (or ended); the clock stops
+        let r = child.wait();
+        ended.store(true, Ordering::Relaxed);
+        match r {
+            Ok(s) if s.success() => Ok(()),
+            Ok(s) => Err(format!("{} ended with {s}", args.join(" "))),
+            Err(e) => Err(format!("{}: {e}", args[0])),
+        }
+    })
+}
+
 fn table(target: &str, boot_code: &[u8]) -> Result<String, String> {
     let bytes = size_of(target).map_err(|e| e.to_string())?;
     if random() == [0; 16] {
@@ -137,16 +197,27 @@ fn install_disk(file: &str) -> ExitCode {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let steps = install::steps(&a, version, &world, now);
     let named = steps.iter().filter(|(n, _)| !n.is_empty()).count();
+    // the bar by time, not one step each: `[%] SHARE` after each step's line and as apk goes
+    // (phai-display follows it; an older one reads only `[k/n]`)
+    let weights: Vec<u32> = steps.iter().filter(|(n, _)| !n.is_empty()).map(|(n, _)| install::weight(n)).collect();
     let started = std::time::Instant::now();
+    let mut step_began = started;
     let mut k = 0;
     let at = |p: &str| format!("{TARGET}{p}");
     for (name, step) in &steps {
         if !name.is_empty() {
+            if k > 0 {
+                // each step's time in the log, so the weights can be measured again
+                println!("  ({:.1} s)", step_began.elapsed().as_secs_f32());
+            }
+            step_began = std::time::Instant::now();
             k += 1;
             println!("[{k}/{named}] {name}");
+            println!("[%] {:.4}", install::share(&weights, k, 0.0));
         }
         let r: Result<(), String> = match step {
             Step::Table => table(&a.disk, &[]).map(|s| println!("{s}")),
+            Step::Run(args) if args.iter().any(|x| x == "--progress-fd") => run_with_progress(args, |inner| install::share(&weights, k, inner)),
             Step::Run(args) => match std::process::Command::new(&args[0]).args(&args[1..]).status() {
                 Ok(s) if s.success() => Ok(()),
                 Ok(s) => Err(format!("{} ended with {s}", args.join(" "))),
@@ -190,6 +261,8 @@ fn install_disk(file: &str) -> ExitCode {
             return ExitCode::FAILURE;
         }
     }
+    println!("  ({:.1} s)", step_began.elapsed().as_secs_f32());
+    println!("[%] 1.0000");
     let s = started.elapsed().as_secs();
     println!("{} {version} is on {} ({} min {} s). Take the CD out and restart.", install::Edition::this().name(), a.disk, s / 60, s % 60);
     ExitCode::SUCCESS

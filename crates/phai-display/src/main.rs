@@ -3380,6 +3380,7 @@ mod desk {
                             self.setup.step = self.setup.say("เริ่มติดตั้ง", "Starting").into();
                             self.setup.done = 0;
                             self.setup.total = 0;
+                            self.setup.share = None;
                             self.setup.error.clear();
                             self.setup_run = Some((rx, child));
                         }
@@ -3413,7 +3414,14 @@ mod desk {
             while let Ok(line) = rx.try_recv() {
                 eprintln!("phai-install: {line}");
                 changed = true;
-                if let Some(rest) = line.strip_prefix('[') {
+                if let Some(share) = line.strip_prefix("[%] ") {
+                    // the whole install's share by time; never back (a late or odd line)
+                    if let Ok(v) = share.trim().parse::<f32>() {
+                        if v.is_finite() {
+                            self.setup.share = Some(v.clamp(0.0, 1.0).max(self.setup.share.unwrap_or(0.0)));
+                        }
+                    }
+                } else if let Some(rest) = line.strip_prefix('[') {
                     if let Some((nums, name)) = rest.split_once("] ") {
                         if let Some((k, n)) = nums.split_once('/') {
                             self.setup.done = k.parse().unwrap_or(0);
@@ -3433,6 +3441,7 @@ mod desk {
                 self.setup.page = if status.success() { 2 } else { 3 };
                 if status.success() {
                     self.setup.done = self.setup.total;
+                    self.setup.share = Some(1.0);
                 }
                 eprintln!("phai-display: the install ended: {status}");
                 self.setup_run = None;
@@ -5702,7 +5711,7 @@ mod desk {
             self.setup_progress();
             // the installer's liquid bar: following the steps smoothly, flowing
             if self.setup.page == 1 {
-                let target = if self.setup.total > 0 { self.setup.done as f32 / self.setup.total as f32 } else { 0.0 };
+                let target = self.setup.share.unwrap_or(if self.setup.total > 0 { self.setup.done as f32 / self.setup.total as f32 } else { 0.0 });
                 self.setup.fill += (target - self.setup.fill) * 0.06;
                 self.setup.phase = self.started_at.elapsed().as_secs_f32();
                 if let Some(i) = self.wins.iter().position(|w| (w.client, w.toplevel) == (ABOUT, SETUP_WIN)) {
