@@ -12,6 +12,8 @@
 //! - [`conn`]: [`Conn`], the connection: setup, requests buffered, the server's messages read
 //!   without blocking, replies matched to their requests by sequence number.
 //! - [`wm`]: [`Wm`], the window manager, and the [`WmEvent`]s it gives the compositor.
+//! - [`clip`]: [`Clip`], copy and paste between X clients and the Wayland side (ICCCM
+//!   selections, INCR, XFIXES), and the [`ClipEvent`]s it gives the compositor.
 //!
 //! The loop phai-display runs (the socket is non-blocking after [`Conn::setup`]):
 //!
@@ -34,10 +36,12 @@
 //! # }
 //! ```
 
+pub mod clip;
 pub mod conn;
 pub mod proto;
 pub mod wm;
 
+pub use clip::{Clip, ClipEvent, Selection};
 pub use conn::{Conn, Error, Event};
 pub use proto::{Reply, XError, XEvent};
 pub use wm::{WindowKind, Wm, WmEvent};
@@ -46,3 +50,5 @@ pub use wm::{WindowKind, Wm, WmEvent};
 mod fake;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod clip_tests;

@@ -6,8 +6,10 @@
 
 /// Predefined atoms (Appendix B, "Predefined Atoms"): fixed numbers, never interned.
 pub mod atom {
+    pub const PRIMARY: u32 = 1;
     pub const ATOM: u32 = 4;
     pub const CARDINAL: u32 = 6;
+    pub const INTEGER: u32 = 19;
     pub const STRING: u32 = 31;
     pub const WINDOW: u32 = 33;
     pub const WM_HINTS: u32 = 35;
@@ -65,10 +67,13 @@ pub mod op {
     pub const GET_GEOMETRY: u8 = 14;
     pub const QUERY_TREE: u8 = 15;
     pub const INTERN_ATOM: u8 = 16;
+    pub const GET_ATOM_NAME: u8 = 17;
     pub const CHANGE_PROPERTY: u8 = 18;
     pub const DELETE_PROPERTY: u8 = 19;
     pub const GET_PROPERTY: u8 = 20;
     pub const SET_SELECTION_OWNER: u8 = 22;
+    pub const GET_SELECTION_OWNER: u8 = 23;
+    pub const CONVERT_SELECTION: u8 = 24;
     pub const SEND_EVENT: u8 = 25;
     pub const SET_INPUT_FOCUS: u8 = 42;
     pub const GET_INPUT_FOCUS: u8 = 43;
@@ -96,6 +101,68 @@ pub mod xres {
 /// XResQueryClients.
 pub fn xres_query_clients(b: &mut Vec<u8>, major_opcode: u8) {
     header(b, major_opcode, xres::QUERY_CLIENTS, 1);
+}
+
+/// The XFIXES extension's selection tracking (the XFIXES protocol, version 1 and later).
+pub mod xfixes {
+    pub const NAME: &str = "XFIXES";
+    pub const QUERY_VERSION: u8 = 0;
+    pub const SELECT_SELECTION_INPUT: u8 = 2;
+    /// SelectSelectionInput's event-mask bits.
+    pub const SET_SELECTION_OWNER: u32 = 1;
+    pub const SELECTION_WINDOW_DESTROY: u32 = 2;
+    pub const SELECTION_CLIENT_CLOSE: u32 = 4;
+    /// XFixesSelectionNotify's code is the extension's first event plus this.
+    pub const SELECTION_NOTIFY: u8 = 0;
+}
+
+/// XFixesQueryVersion: the version this client speaks (it must come before other XFIXES
+/// requests).
+pub fn xfixes_query_version(b: &mut Vec<u8>, major_opcode: u8, major: u32, minor: u32) {
+    header(b, major_opcode, xfixes::QUERY_VERSION, 3);
+    put32(b, major);
+    put32(b, minor);
+}
+
+/// XFixesSelectSelectionInput: XFixesSelectionNotify events about `selection`, sent to the
+/// client with `window` in them (`event_mask`: bits of [`xfixes`]).
+pub fn xfixes_select_selection_input(b: &mut Vec<u8>, major_opcode: u8, window: u32, selection: u32, event_mask: u32) {
+    header(b, major_opcode, xfixes::SELECT_SELECTION_INPUT, 4);
+    put32(b, window);
+    put32(b, selection);
+    put32(b, event_mask);
+}
+
+/// GetAtomName (opcode 17).
+pub fn get_atom_name(b: &mut Vec<u8>, atom: u32) {
+    one_resource(b, op::GET_ATOM_NAME, atom);
+}
+
+/// GetSelectionOwner (opcode 23).
+pub fn get_selection_owner(b: &mut Vec<u8>, selection: u32) {
+    one_resource(b, op::GET_SELECTION_OWNER, selection);
+}
+
+/// ConvertSelection (opcode 24). `property` 0 is None; `time` 0 is CurrentTime.
+pub fn convert_selection(b: &mut Vec<u8>, requestor: u32, selection: u32, target: u32, property: u32, time: u32) {
+    header(b, op::CONVERT_SELECTION, 0, 6);
+    put32(b, requestor);
+    put32(b, selection);
+    put32(b, target);
+    put32(b, property);
+    put32(b, time);
+}
+
+/// A SelectionNotify event (code 31), for SendEvent to a requestor (`property` 0: refused).
+pub fn selection_notify(time: u32, requestor: u32, selection: u32, target: u32, property: u32) -> [u8; 32] {
+    let mut e = [0u8; 32];
+    e[0] = code::SELECTION_NOTIFY;
+    e[4..8].copy_from_slice(&time.to_le_bytes());
+    e[8..12].copy_from_slice(&requestor.to_le_bytes());
+    e[12..16].copy_from_slice(&selection.to_le_bytes());
+    e[16..20].copy_from_slice(&target.to_le_bytes());
+    e[20..24].copy_from_slice(&property.to_le_bytes());
+    e
 }
 
 /// QueryExtension (the extension's name, at most 255 bytes kept).
@@ -750,6 +817,10 @@ pub enum Reply {
     /// XResQueryClients: each client's resource-id base (the server's own is 0, this client's is
     /// its setup's `resource_id_base`). At most 65536 kept.
     Clients { bases: Vec<u32> },
+    /// GetSelectionOwner: the owner window (0 None).
+    Owner(u32),
+    /// GetAtomName: the name (UTF-8 when it is, else read as Latin-1).
+    AtomName(String),
 }
 
 /// Which reply a request waits for.
@@ -763,6 +834,8 @@ pub enum ReplyKind {
     InputFocus,
     Extension,
     Clients,
+    Owner,
+    AtomName,
     /// A GetInputFocus the connection sent itself to keep sequence numbers unambiguous; its
     /// reply is not reported.
     Sync,
@@ -824,6 +897,18 @@ pub fn parse_reply(kind: ReplyKind, m: &[u8]) -> Option<Reply> {
         ReplyKind::Clients => {
             let n = (get32(m, 8) as usize).min(65536);
             Reply::Clients { bases: (0..n).map_while(|i| (32 + i * 8 + 4 <= m.len()).then(|| get32(m, 32 + i * 8))).collect() }
+        }
+        ReplyKind::Owner => Reply::Owner(get32(m, 8)),
+        ReplyKind::AtomName => {
+            let n = get16(m, 8) as usize;
+            if 32 + n > m.len() {
+                return None;
+            }
+            let b = &m[32..32 + n];
+            Reply::AtomName(match std::str::from_utf8(b) {
+                Ok(s) => s.to_string(),
+                Err(_) => latin1(b),
+            })
         }
         ReplyKind::Extension => Reply::Extension { present: m[8] != 0, major_opcode: m[9], first_event: m[10], first_error: m[11] },
     })

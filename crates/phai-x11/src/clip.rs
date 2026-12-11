@@ -857,8 +857,8 @@ impl Clip {
             }
             return;
         }
-        let id = self.next();
         let gen = s.x_gen;
+        let id = self.next();
         self.fetches.insert(
             id,
             Fetch {
@@ -1131,6 +1131,12 @@ impl Clip {
         if !incr && offset == 0 && p.kind == incr_atom {
             if p.bytes_after != 0 {
                 conn.delete_property(self.window, self.core.slots[f.slot]);
+            }
+            // The INCR property is a lower bound of the size (ICCCM 2.7.2).
+            let lower = p.value.get(..4).map_or(0, |b| u32::from_le_bytes(b.try_into().unwrap()) as usize);
+            if lower > MAX_FETCH {
+                self.fail(conn, id, true, now, out);
+                return;
             }
             let f = self.fetches.get_mut(&id).unwrap();
             f.state = FState::IncrWait;

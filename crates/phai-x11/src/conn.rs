@@ -415,6 +415,31 @@ impl Conn {
     pub fn get_property(&mut self, window: u32, property: u32, kind: u32, long_offset: u32, long_length: u32) -> u64 {
         self.push(Some(ReplyKind::Property), |b| proto::get_property(b, false, window, property, kind, long_offset, long_length))
     }
+    /// GetProperty with delete: the property is deleted when what is returned reaches its end
+    /// (`bytes_after` 0), as ICCCM's selection transfers want.
+    pub fn get_property_delete(&mut self, window: u32, property: u32, kind: u32, long_offset: u32, long_length: u32) -> u64 {
+        self.push(Some(ReplyKind::Property), |b| proto::get_property(b, true, window, property, kind, long_offset, long_length))
+    }
+    /// GetAtomName; the reply is [`Reply::AtomName`].
+    pub fn get_atom_name(&mut self, atom: u32) -> u64 {
+        self.push(Some(ReplyKind::AtomName), |b| proto::get_atom_name(b, atom))
+    }
+    /// GetSelectionOwner; the reply is [`Reply::Owner`].
+    pub fn get_selection_owner(&mut self, selection: u32) -> u64 {
+        self.push(Some(ReplyKind::Owner), |b| proto::get_selection_owner(b, selection))
+    }
+    /// ConvertSelection.
+    pub fn convert_selection(&mut self, requestor: u32, selection: u32, target: u32, property: u32, time: u32) -> u64 {
+        self.push(None, |b| proto::convert_selection(b, requestor, selection, target, property, time))
+    }
+    /// XFixesQueryVersion (5.0 asked); its reply, and an error, are not reported.
+    pub fn xfixes_query_version(&mut self, major_opcode: u8) -> u64 {
+        self.push(Some(ReplyKind::Sync), |b| proto::xfixes_query_version(b, major_opcode, 5, 0))
+    }
+    /// XFixesSelectSelectionInput.
+    pub fn xfixes_select_selection_input(&mut self, major_opcode: u8, window: u32, selection: u32, event_mask: u32) -> u64 {
+        self.push(None, |b| proto::xfixes_select_selection_input(b, major_opcode, window, selection, event_mask))
+    }
     /// SetSelectionOwner.
     pub fn set_selection_owner(&mut self, owner: u32, selection: u32, time: u32) -> u64 {
         self.push(None, |b| proto::set_selection_owner(b, owner, selection, time))
