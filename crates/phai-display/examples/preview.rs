@@ -320,15 +320,6 @@ fn main() {
         scene.hover = None;
         scene.live = false;
     }
-    // `look2-windows`, `look2-calc`: the drafts' windows alone on the desktop
-    if a.iter().any(|v| v == "look2-windows" || v == "look2-calc") {
-        scene.windows = vec![];
-        scene.tasks = vec![];
-        scene.toast = None;
-        scene.hover = None;
-        scene.live = false;
-        scene.pointer = (735, 82);
-    }
     // `maxed`: a maximized window, the whole width down to the dock's top
     if a.iter().any(|v| v == "maxed") {
         let m = phai_display::shell::maximized(lw, lh);
@@ -448,20 +439,6 @@ fn main() {
         let pics: Vec<Option<phai_surface::Picture>> = owned.iter().map(|(p, _, _)| phai_display::switcher::picture(&p.0, p.1, p.2, c.scale)).collect();
         let cards: Vec<phai_display::switcher::Card> = owned.iter().zip(&pics).map(|((_, t, i), p)| phai_display::switcher::Card { picture: p.as_ref(), title: t, icon: i }).collect();
         phai_display::shell::switcher(&mut c, &mut look, &cards, 1);
-    }
-    // the newer look's drafts (shell::look2): `look2-settings`, `look2-menu`
-    if a.iter().any(|v| v == "look2-settings") {
-        let win = Rect::new((lw - 980) / 2, (lh - 640) / 2 - 10, 980, 640);
-        phai_display::shell::look2::settings(&mut c, &mut look, win, (0, 0));
-    }
-    if a.iter().any(|v| v == "look2-windows") {
-        phai_display::shell::look2::windows(&mut c, &mut look);
-    }
-    if a.iter().any(|v| v == "look2-calc") {
-        phai_display::shell::look2::calculator(&mut c, &mut look, ((lw - 580) / 2, (lh - 372) / 2 - 20));
-    }
-    if a.iter().any(|v| v == "look2-menu") {
-        phai_display::shell::look2::phai_menu(&mut c, &mut look, (120, 100));
     }
     let rgba: Vec<u8> = c.px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255]).collect();
     std::fs::write(&out, phai_icon::png::encode(&phai_icon::draw::Image { width: w, height: h, rgba })).expect("write");
