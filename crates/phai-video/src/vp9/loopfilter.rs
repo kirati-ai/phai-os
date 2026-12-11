@@ -124,12 +124,27 @@ pub struct PlaneMut<'a> {
     pub ss_y: u32,
 }
 
+/// One superblock row of a plane while it is filtered: its own rows, and the 8 rows above it
+/// in the superblock's columns (a copy, taken when the row above was done with them: the
+/// superblock's top edge reaches 8 samples up).
+struct Band<'a> {
+    /// Rows `y0..` of the plane, `stride` apart.
+    data: &'a mut [u16],
+    stride: usize,
+    y0: usize,
+    /// Rows `y0 - 8..y0`, columns `ax..ax + aw`, `aw` apart (empty on the first row).
+    above: &'a mut [u16],
+    ax: usize,
+    aw: usize,
+}
+
 /// Filters an 8-sample segment of an edge starting at (x, y): a vertical edge (left of x) runs
 /// down 8 rows, a horizontal one (above y) along 8 columns.
-fn segment(p: &mut PlaneMut, x: usize, y: usize, vertical: bool, size: u8, l: Limits, bd: u8) {
+fn segment(p: &mut Band, x: usize, y: usize, vertical: bool, size: u8, l: Limits, bd: u8) {
     let stride = p.stride;
     let reach = if size == 16 { 8 } else { 4 };
     let mut v = [0i32; 16];
+    let y = y - p.y0;
     for i in 0..8 {
         if vertical {
             // the samples of one row, side by side
@@ -142,7 +157,7 @@ fn segment(p: &mut PlaneMut, x: usize, y: usize, vertical: bool, size: u8, l: Li
             for (d, &s) in row[reach - n..reach + n].iter_mut().zip(&v[8 - n..8 + n]) {
                 *d = s as u16;
             }
-        } else {
+        } else if y >= reach {
             let at = y * stride + x + i;
             for k in 0..2 * reach {
                 v[8 - reach + k] = p.data[at + k * stride - reach * stride] as i32;
@@ -150,6 +165,30 @@ fn segment(p: &mut PlaneMut, x: usize, y: usize, vertical: bool, size: u8, l: Li
             let n = filter_vals(&mut v, size, l, bd);
             for k in 8 - n..8 + n {
                 p.data[at + k * stride - 8 * stride] = v[k] as u16;
+            }
+        } else {
+            // the superblock's top edge: the rows above are in `above`
+            let (aw, ax) = (p.aw, p.ax);
+            let at = |k: usize| -> (bool, usize) {
+                // row y + k - 8 of the band, k in 8 - reach..8 + reach
+                if y + k < 8 {
+                    (true, (y + k) * aw + x + i - ax)
+                } else {
+                    (false, (y + k - 8) * stride + x + i)
+                }
+            };
+            for (k, d) in v.iter_mut().enumerate().take(8 + reach).skip(8 - reach) {
+                let (up, j) = at(k);
+                *d = if up { p.above[j] } else { p.data[j] } as i32;
+            }
+            let n = filter_vals(&mut v, size, l, bd);
+            for (k, &s) in v.iter().enumerate().take(8 + n).skip(8 - n) {
+                let (up, j) = at(k);
+                if up {
+                    p.above[j] = s as u16;
+                } else {
+                    p.data[j] = s as u16;
+                }
             }
         }
     }
@@ -166,39 +205,136 @@ fn tx_filter(tx: u8) -> u8 {
 
 /// Filters the whole frame. `info(row, col)` gives the block at an mi position inside the frame.
 /// The spec goes superblock by superblock and plane by plane within each (8.8); the planes share
-/// no samples, so each plane is filtered on its own, in the spec's order within it, and the three
-/// at once on frames large enough to be worth the threads (the same samples either way).
-pub fn filter_frame<F: Fn(usize, usize) -> LfBlock + Sync>(planes: &mut [PlaneMut; 3], mi_rows: usize, mi_cols: usize, sharpness: u8, bd: u8, info: F) {
+/// no samples, so each plane is filtered on its own, in the spec's order within it. Within a
+/// plane, superblock rows run on up to `threads` threads at once, each row a wavefront behind
+/// the one above: a superblock waits until the row above has finished the superblock to its
+/// right, after which nothing above touches the 8 rows its top edge reaches (spec order kept;
+/// the same samples whatever the threads). Gives false when a thread died (a fault here).
+#[allow(clippy::too_many_arguments)]
+pub fn filter_frame<F: Fn(usize, usize) -> LfBlock + Sync>(planes: &mut [PlaneMut; 3], mi_rows: usize, mi_cols: usize, sharpness: u8, bd: u8, threads: usize, info: F) -> bool {
     let mut table = [Limits { limit: 0, blimit: 0, thresh: 0 }; 64];
     for (lvl, t) in table.iter_mut().enumerate() {
         *t = limits(lvl as u8, sharpness, bd);
     }
-    let one_plane = |plane: &mut PlaneMut, chroma: bool| {
-        for sb_row in (0..mi_rows).step_by(8) {
-            for sb_col in (0..mi_cols).step_by(8) {
-                for pass in 0..2 {
-                    superblock(plane, chroma, pass == 0, sb_row, sb_col, mi_rows, mi_cols, &table, bd, &info);
+    let sb_rows = mi_rows.div_ceil(8);
+    let sb_cols = mi_cols.div_ceil(8);
+    // threads for each plane, by its share of the samples; one for small frames
+    let total: usize = planes.iter().map(|p| p.data.len()).sum::<usize>().max(1);
+    let threads = if mi_rows * mi_cols < 4096 { 1 } else { threads.max(1) };
+    let mut ok = true;
+    let back = std::thread::scope(|s| {
+        let mut handles = Vec::new();
+        let mut back: Vec<(usize, Done)> = Vec::new();
+        for (i, plane) in planes.iter_mut().enumerate() {
+            let workers = if threads == 1 { 1 } else { (threads * plane.data.len()).div_ceil(total).clamp(1, sb_rows.max(1)) };
+            let (ss_x, ss_y) = (plane.ss_x as usize, plane.ss_y as usize);
+            let bh = 64 >> ss_y;
+            let bw = 64 >> ss_x;
+            let stride = plane.stride;
+            if stride == 0 || bh < 8 || plane.data.len() < sb_rows * bh * stride || sb_cols * bw > stride {
+                ok = false;
+                continue;
+            }
+            // the rows above each superblock row's top edge (rows bh - 8.. of the band above),
+            // sent down as they are finished with
+            let mut txs = Vec::with_capacity(sb_rows);
+            let mut rxs = Vec::with_capacity(sb_rows);
+            rxs.push(None);
+            for _ in 1..sb_rows {
+                let (tx, rx) = std::sync::mpsc::channel::<Vec<u16>>();
+                txs.push(Some(tx));
+                rxs.push(Some(rx));
+            }
+            txs.push(None);
+            let mut jobs: Vec<Vec<_>> = (0..workers).map(|_| Vec::new()).collect();
+            for (r, ((band, rx), tx)) in plane.data.chunks_mut(bh * stride).take(sb_rows).zip(rxs).zip(txs).enumerate() {
+                jobs[r % workers].push((r, band, rx, tx));
+            }
+            let (table, info) = (&table, &info);
+            for job in jobs {
+                let one = move || {
+                    // what each row did to the rows above it: (row, superblock column, samples)
+                    let mut done: Done = Vec::new();
+                    for (r, band, rx, tx) in job {
+                        for c in 0..sb_cols {
+                            let mut above = match &rx {
+                                Some(rx) => match rx.recv() {
+                                    Ok(a) => a,
+                                    Err(_) => return None,
+                                },
+                                None => Vec::new(),
+                            };
+                            {
+                                let mut b = Band { data: &mut *band, stride, y0: r * bh, above: &mut above, ax: c * bw, aw: bw };
+                                for pass in 0..2 {
+                                    superblock(&mut b, i > 0, ss_x, ss_y, pass == 0, r * 8, c * 8, mi_rows, mi_cols, table, bd, info);
+                                }
+                            }
+                            if !above.is_empty() {
+                                done.push((r, c, above));
+                            }
+                            // the superblock to the left is finished with now (this one's left
+                            // edge was its last change there)
+                            if let (Some(tx), true) = (&tx, c > 0) {
+                                let _ = tx.send(tail(band, stride, bh, (c - 1) * bw, bw));
+                            }
+                        }
+                        if let Some(tx) = &tx {
+                            let _ = tx.send(tail(band, stride, bh, (sb_cols - 1) * bw, bw));
+                        }
+                    }
+                    Some(done)
+                };
+                if threads == 1 {
+                    // small frames: on this thread, plane after plane
+                    match one() {
+                        Some(d) => back.push((i, d)),
+                        None => ok = false,
+                    }
+                } else {
+                    handles.push((i, s.spawn(one)));
                 }
             }
         }
-    };
-    let [p0, p1, p2] = planes;
-    if mi_rows * mi_cols < 4096 {
-        one_plane(p0, false);
-        one_plane(p1, true);
-        one_plane(p2, true);
-        return;
-    }
-    std::thread::scope(|s| {
-        s.spawn(|| one_plane(p1, true));
-        s.spawn(|| one_plane(p2, true));
-        one_plane(p0, false);
+        for (i, h) in handles {
+            match h.join() {
+                Ok(Some(d)) => back.push((i, d)),
+                _ => ok = false,
+            }
+        }
+        back
     });
+    // the rows above each top edge, as the rows below left them, back into the planes
+    for (i, done) in back {
+        let p = &mut planes[i];
+        let (bh, bw) = (64 >> p.ss_y, 64 >> p.ss_x);
+        for (r, c, above) in done {
+            for (k, src) in above.chunks_exact(bw).enumerate() {
+                let at = (r * bh - 8 + k) * p.stride + c * bw;
+                if let Some(dst) = p.data.get_mut(at..at + bw) {
+                    dst.copy_from_slice(src);
+                }
+            }
+        }
+    }
+    ok
+}
+
+/// What a thread did to the rows above its superblock rows' top edges: (superblock row,
+/// superblock column, the 8 rows of that column as the filter left them).
+type Done = Vec<(usize, usize, Vec<u16>)>;
+
+/// The last 8 rows of a band, columns `x..x + w`.
+fn tail(band: &[u16], stride: usize, bh: usize, x: usize, w: usize) -> Vec<u16> {
+    let mut out = Vec::with_capacity(8 * w);
+    for k in bh - 8..bh {
+        out.extend_from_slice(&band[k * stride + x..k * stride + x + w]);
+    }
+    out
 }
 
 #[allow(clippy::too_many_arguments)]
-fn superblock<F: Fn(usize, usize) -> LfBlock>(p: &mut PlaneMut, chroma: bool, vertical: bool, sb_row: usize, sb_col: usize, mi_rows: usize, mi_cols: usize, table: &[Limits; 64], bd: u8, info: &F) {
-    let (ssx, ssy) = (p.ss_x as usize, p.ss_y as usize);
+fn superblock<F: Fn(usize, usize) -> LfBlock>(p: &mut Band, chroma: bool, ssx: usize, ssy: usize, vertical: bool, sb_row: usize, sb_col: usize, mi_rows: usize, mi_cols: usize, table: &[Limits; 64], bd: u8, info: &F) {
     // 8x8-sample units of this plane in the superblock
     let units_x = 8 >> ssx;
     let units_y = 8 >> ssy;

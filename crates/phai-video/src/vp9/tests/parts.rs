@@ -170,7 +170,7 @@ fn a_lone_dc_gives_a_flat_block() {
             transform::inverse_2d(&mut b, tx, transform::DCT_DCT, false, 1);
             // the 2D DC gain: cos(pi/4)^2 = 1/2 per pass pair, then the final shift
             let shift = (tx as u32 + 4).min(6);
-            let row = ((dc as i64 * 11585 + 8192) >> 14) as i64;
+            let row = (dc as i64 * 11585 + 8192) >> 14;
             let col = (row * 11585 + 8192) >> 14;
             let want = ((col + (1 << (shift - 1))) >> shift) as i32;
             assert!(b.iter().all(|&v| v == want), "tx {tx} dc {dc}: {:?} vs {want}", &b[..n]);

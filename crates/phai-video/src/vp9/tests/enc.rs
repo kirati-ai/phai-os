@@ -120,7 +120,7 @@ pub struct BitWriter {
 impl BitWriter {
     pub fn f(&mut self, v: u32, n: u32) {
         for i in (0..n).rev() {
-            if self.n % 8 == 0 {
+            if self.n.is_multiple_of(8) {
                 self.out.push(0);
             }
             if (v >> i) & 1 == 1 {

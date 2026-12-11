@@ -145,6 +145,22 @@ impl FrameBuf {
     }
 }
 
+/// Where a decoder writes: rows of the frame's mode info, segment map (empty: none) and
+/// samples, each from the decoder's first column on.
+pub struct Out<'a> {
+    pub mi: Vec<&'a mut [MiInfo]>,
+    pub cur_seg: Vec<&'a mut [u8]>,
+    pub planes: [Vec<&'a mut [u16]>; 3],
+}
+
+/// A test's way to make a tile panic: the frame's mi columns << 32 | the tile's first mi column
+/// (a frame width no other test uses keeps it to that test).
+#[cfg(test)]
+pub static PANIC_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
+
+/// The error of a tile column stopped because another failed.
+pub const STOPPED: Error = Error::Bad("another tile column of the frame failed");
+
 /// A tile's extent in mi units.
 #[derive(Clone, Copy, Debug)]
 pub struct Tile {
@@ -187,11 +203,22 @@ pub struct FrameDecoder<'a> {
     pub counts: Counts,
     pub mi_rows: usize,
     pub mi_cols: usize,
-    pub mi: Vec<MiInfo>,
+    /// The mi columns this decoder writes, `mi_c0..mi_c0 + mi_w`: the whole frame on one thread,
+    /// or a group of whole tile columns when the columns are decoded on threads of their own
+    /// (spec 6.4: tiles of different columns share nothing but the above row of their own
+    /// columns, so a group needs nobody else's samples, modes or contexts).
+    pub mi_c0: usize,
+    pub mi_w: usize,
+    /// Mode info of the columns: `mi_rows` rows, each the frame's row from column `mi_c0` on.
+    mi: Vec<&'a mut [MiInfo]>,
     pub prev_mvs: Option<&'a [PrevMv]>,
     pub prev_seg: &'a [u8],
-    pub cur_seg: Vec<u8>,
-    pub frame: FrameBuf,
+    /// The segment map read this frame, rows as `mi` (none when the frame sends no map).
+    cur_seg: Vec<&'a mut [u8]>,
+    /// The samples of the columns: each plane's rows from luma sample `mi_c0 * 8` (>> ss_x) on,
+    /// as wide as the columns rounded up to 64 luma samples. The rows of the frame being
+    /// decoded: every thread writes its own columns of them.
+    planes: [Vec<&'a mut [u16]>; 3],
     /// LAST, GOLDEN, ALTREF.
     pub refs: [Option<&'a FrameBuf>; 3],
     pub scales: [Scale; 3],
@@ -222,10 +249,16 @@ struct Nb {
 }
 
 impl<'a> FrameDecoder<'a> {
+    /// A decoder for the mi columns `cols` (their start a multiple of 8, their end one too or
+    /// the frame's last column), writing into `out`'s rows of them: `out.mi` and `out.cur_seg`
+    /// have a row for each mi row, `out.planes` one for each sample row, each from the columns'
+    /// first on.
     #[allow(clippy::too_many_arguments)]
-    pub fn new(h: &'a Header, fc: &'a FrameContext, seg: &'a Segmentation, lf: &'a LoopFilter, prev_mvs: Option<&'a [PrevMv]>, prev_seg: &'a [u8], refs: [Option<&'a FrameBuf>; 3]) -> Self {
+    pub fn new(h: &'a Header, fc: &'a FrameContext, seg: &'a Segmentation, lf: &'a LoopFilter, prev_mvs: Option<&'a [PrevMv]>, prev_seg: &'a [u8], refs: [Option<&'a FrameBuf>; 3], cols: std::ops::Range<usize>, out: Out<'a>) -> Self {
         let mi_rows = h.mi_rows();
         let mi_cols = h.mi_cols();
+        let mi_c0 = cols.start.min(mi_cols);
+        let mi_w = cols.end.min(mi_cols).saturating_sub(mi_c0);
         let aligned_cols = mi_cols.div_ceil(8) * 8;
         let mut scales = [Scale::new(1, 1, 1, 1); 3];
         let mut ref_ok = [false; 3];
@@ -262,7 +295,6 @@ impl<'a> FrameDecoder<'a> {
                 }
             }
         }
-        let frame = FrameBuf::new(h.width, h.height, h.bit_depth, h.ss_x, h.ss_y);
         let cols4 = aligned_cols * 2 + 16;
         FrameDecoder {
             h,
@@ -272,11 +304,13 @@ impl<'a> FrameDecoder<'a> {
             counts: Counts::default(),
             mi_rows,
             mi_cols,
-            mi: vec![MiInfo::default(); mi_rows * mi_cols],
+            mi_c0,
+            mi_w,
+            mi: out.mi,
             prev_mvs,
             prev_seg,
-            cur_seg: if seg.enabled && seg.update_map { vec![0; mi_rows * mi_cols] } else { Vec::new() },
-            frame,
+            cur_seg: out.cur_seg,
+            planes: out.planes,
             refs,
             scales,
             ref_ok,
@@ -294,11 +328,25 @@ impl<'a> FrameDecoder<'a> {
         }
     }
 
-    /// Decodes one tile from its bytes.
-    pub fn decode_tile(&mut self, data: &[u8], tile: Tile) -> Result<(), Error> {
+    /// Decodes one tile from its bytes. `stop`, when set by another thread (whose tiles failed),
+    /// ends the work at the next superblock row: the frame is lost anyway.
+    pub fn decode_tile(&mut self, data: &[u8], tile: Tile, stop: Option<&std::sync::atomic::AtomicBool>) -> Result<(), Error> {
+        if tile.col_start < self.mi_c0 || tile.col_end > self.mi_c0 + self.mi_w || tile.col_start > tile.col_end || self.mi.len() < tile.row_end.min(self.mi_rows) || self.mi.iter().any(|r| r.len() < self.mi_w) {
+            return Err(Error::Bad("a tile outside the columns being decoded"));
+        }
+        if self.seg.enabled && self.seg.update_map && (self.cur_seg.len() < self.mi_rows || self.cur_seg.iter().any(|r| r.len() < self.mi_w)) {
+            return Err(Error::Bad("no segment map to write the tile's into"));
+        }
+        #[cfg(test)]
+        if PANIC_AT.load(std::sync::atomic::Ordering::Relaxed) == ((self.mi_cols as u64) << 32 | tile.col_start as u64) {
+            panic!("a panic asked for by a test, in the tile column at {}", tile.col_start);
+        }
         let mut bd = BoolDecoder::new(data).ok_or(Error::Bad("a tile's marker bit is set"))?;
         self.tile = tile;
         for r in (tile.row_start..tile.row_end).step_by(8) {
+            if stop.is_some_and(|s| s.load(std::sync::atomic::Ordering::Relaxed)) {
+                return Err(STOPPED);
+            }
             self.left_nonzero = [[0; 16]; 3];
             self.left_partition = [0; 8];
             for c in (tile.col_start..tile.col_end).step_by(8) {
@@ -365,10 +413,16 @@ impl<'a> FrameDecoder<'a> {
         Ok(())
     }
 
+    /// The mode info at mi (r, c) (c inside this decoder's columns).
+    #[inline(always)]
+    fn mi_at(&self, r: usize, c: usize) -> &MiInfo {
+        &self.mi[r][c - self.mi_c0]
+    }
+
     fn nb(&self, r: usize, c: usize) -> Nb {
         Nb {
-            above: if r > 0 { Some(self.mi[(r - 1) * self.mi_cols + c]) } else { None },
-            left: if c > self.tile.col_start { Some(self.mi[r * self.mi_cols + c - 1]) } else { None },
+            above: if r > 0 { Some(*self.mi_at(r - 1, c)) } else { None },
+            left: if c > self.tile.col_start { Some(*self.mi_at(r, c - 1)) } else { None },
         }
     }
 
@@ -393,8 +447,8 @@ impl<'a> FrameDecoder<'a> {
         if self.seg.enabled && self.seg.update_map {
             // the map read this frame; without an update the previous map stays as it was (spec 8.1, 3)
             for y in 0..y_mis {
-                let row = (r + y) * self.mi_cols + c;
-                self.cur_seg[row..row + x_mis].fill(mi.segment_id);
+                let x = c - self.mi_c0;
+                self.cur_seg[r + y][x..x + x_mis].fill(mi.segment_id);
             }
         }
         let eobtotal = self.reconstruct(bd, r, c, bsize, &mi, nb.left.is_some())?;
@@ -407,8 +461,8 @@ impl<'a> FrameDecoder<'a> {
         let rf = mi.ref_frame[0].max(0) as usize;
         mi.level = self.lvl[mi.segment_id as usize & 7][rf & 3][mode_kind];
         for y in 0..y_mis {
-            let row = (r + y) * self.mi_cols + c;
-            self.mi[row..row + x_mis].fill(mi);
+            let x = c - self.mi_c0;
+            self.mi[r + y][x..x + x_mis].fill(mi);
         }
         if bd.past_end() {
             return Err(Error::Bad("a tile ends before its blocks do"));
@@ -1215,7 +1269,7 @@ impl<'a> FrameDecoder<'a> {
             if rr < 0 || rr >= mi_rows as i64 || cc < tile.col_start as i64 || cc >= tile.col_end as i64 {
                 None
             } else {
-                Some(&self.mi[rr as usize * cols + cc as usize])
+                Some(self.mi_at(rr as usize, cc as usize))
             }
         };
         let mut add = |mv: Mv, list: &mut [Mv; 2]| {
@@ -1377,7 +1431,9 @@ impl<'a> FrameDecoder<'a> {
             let max4w = (self.mi_cols * 2) >> sx as usize;
             let max4h = (self.mi_rows * 2) >> sy as usize;
             let step = 1usize << tx;
-            let max_x = ((self.mi_cols * 8) >> sx as usize).max(1) - 1;
+            // samples are kept from this decoder's first column on
+            let x_off = (self.mi_c0 * 8) >> sx as usize;
+            let max_x = ((self.mi_cols * 8) >> sx as usize).max(1) - 1 - x_off;
             let max_y = ((self.mi_rows * 8) >> sy as usize).max(1) - 1;
             let mut row = 0;
             while row < n4h && y40 + row < max4h {
@@ -1395,7 +1451,7 @@ impl<'a> FrameDecoder<'a> {
                     let tx_type = if mi.is_inter || plane > 0 || self.h.lossless || tx == 3 { transform::DCT_DCT } else { MODE2TXFM[(mode as usize).min(13)] };
                     if !mi.is_inter {
                         let e = Edge {
-                            x: x4 * 4,
+                            x: x4 * 4 - x_off,
                             y: y4 * 4,
                             log2: 2 + tx as u32,
                             have_left: col > 0 || left_avail,
@@ -1405,13 +1461,12 @@ impl<'a> FrameDecoder<'a> {
                             max_y,
                             bit_depth: bdepth,
                         };
-                        let p = &mut self.frame.planes[plane];
-                        intra::predict(&mut p.data, p.stride, &e, mode.min(intra::TM_PRED));
+                        intra::predict_rows(&mut self.planes[plane], &e, mode.min(intra::TM_PRED));
                     }
                     if !mi.skip {
                         let (eob, rows) = self.tokens(bd, plane, x4, y4, tx, tx_type, mi.is_inter, mi.segment_id as usize, max4w, max4h);
                         if eob > 0 {
-                            self.add_residual(plane, x4 * 4, y4 * 4, tx, tx_type, rows);
+                            self.add_residual(plane, x4 * 4 - x_off, y4 * 4, tx, tx_type, rows);
                         }
                         eobtotal += eob as u32;
                     }
@@ -1536,10 +1591,8 @@ impl<'a> FrameDecoder<'a> {
         let n = 4usize << tx;
         transform::inverse_2d(&mut self.coef, tx, tx_type, self.h.lossless, rows.max(1));
         let maxv = (1i32 << self.bd_bits) - 1;
-        let p = &mut self.frame.planes[plane];
         for i in 0..n {
-            let row = (y + i) * p.stride + x;
-            let dst = &mut p.data[row..row + n];
+            let dst = &mut self.planes[plane][y + i][x..x + n];
             let src = &self.coef[i * n..i * n + n];
             for (d, &s) in dst.iter_mut().zip(src) {
                 let v = (*d as i32).wrapping_add(s);
@@ -1569,8 +1622,8 @@ impl<'a> FrameDecoder<'a> {
                 let n4h = ((NUM_8X8_H[b8] * 2) >> sy as usize).max(1);
                 let rp = &rbuf.planes[plane];
                 let refp = RefPlane { data: &rp.data, stride: rp.stride, width: rp.width, height: rp.height };
-                let blk = Blk { px0: (c * 8) >> sx as usize, py0: (r * 8) >> sy as usize, bw: n4w * 4, bh: n4h * 4, sx, sy, mi_x: c * 8, mi_y: r * 8, edges };
-                let dst = &mut self.frame.planes[plane];
+                let blk = Blk { px0: (c * 8) >> sx as usize, dst_x0: ((c - self.mi_c0) * 8) >> sx as usize, py0: (r * 8) >> sy as usize, bw: n4w * 4, bh: n4h * 4, sx, sy, mi_x: c * 8, mi_y: r * 8, edges };
+                let dst = &mut self.planes[plane];
                 if bsize < BLOCK_8X8 {
                     let mut k = 0;
                     for y in 0..n4h {
@@ -1594,6 +1647,8 @@ impl<'a> FrameDecoder<'a> {
 struct Blk {
     /// Its top-left sample in the plane, and its size there.
     px0: usize,
+    /// Its first column in the decoder's own samples (px0 less where they start).
+    dst_x0: usize,
     py0: usize,
     bw: usize,
     bh: usize,
@@ -1608,7 +1663,7 @@ struct Blk {
 
 /// Predicts the part (x, y, w, h) of a block from a reference plane (dec_build_inter_predictors).
 #[allow(clippy::too_many_arguments)]
-fn predict_part(dst: &mut Plane, refp: &RefPlane, b: &Blk, part: (usize, usize, usize, usize), mv: Mv, sc: &Scale, filter: usize, bd: u8, avg: bool, scratch: &mut Scratch) {
+fn predict_part(dst: &mut [&mut [u16]], refp: &RefPlane, b: &Blk, part: (usize, usize, usize, usize), mv: Mv, sc: &Scale, filter: usize, bd: u8, avg: bool, scratch: &mut Scratch) {
     let (x, y, w, h) = part;
     let (sx, sy) = (b.sx as i64, b.sy as i64);
     let pos = if !sc.scaled {
@@ -1632,7 +1687,6 @@ fn predict_part(dst: &mut Plane, refp: &RefPlane, b: &Blk, part: (usize, usize, 
         let frac_y = sc.sy(((b.mi_y + y) as i64) << 4) & 15;
         Pos { x: (x0 << 4) + sc.sx(col) + frac_x, y: (y0 << 4) + sc.sy(row) + frac_y, step_x: sc.x_step, step_y: sc.y_step }
     };
-    let off = (b.py0 + y) * dst.stride + b.px0 + x;
-    let stride = dst.stride;
-    inter::predict(&mut dst.data[off..], stride, w, h, refp, pos, filter, bd, avg, scratch);
+    let y0 = b.py0 + y;
+    inter::predict_rows(&mut dst[y0..y0 + h], b.dst_x0 + x, w, h, refp, pos, filter, bd, avg, scratch);
 }

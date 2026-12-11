@@ -191,7 +191,7 @@ pub type CoefCounts = [[[[[[u32; 4]; 6]; 6]; 2]; 2]; 4];
 pub type MoreCoefCounts = [[[[[[u32; 2]; 6]; 6]; 2]; 2]; 4];
 
 /// What was decoded in a frame, for the adaptation after it (spec 8.4.2: the counting process).
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Counts {
     /// [tx][plane > 0][is inter][band][ctx][ZERO, ONE, TWO or more, (unused)]
     pub coef: CoefCounts,
@@ -221,40 +221,11 @@ pub struct Counts {
     pub mv_hp: [[u32; 2]; 2],
 }
 
-impl Default for Counts {
-    fn default() -> Self {
-        Counts {
-            coef: [[[[[[0; 4]; 6]; 6]; 2]; 2]; 4],
-            more_coefs: [[[[[[0; 2]; 6]; 6]; 2]; 2]; 4],
-            skip: [[0; 2]; 3],
-            tx8: [[0; 2]; 2],
-            tx16: [[0; 3]; 2],
-            tx32: [[0; 4]; 2],
-            inter_mode: [[0; 4]; 7],
-            interp_filter: [[0; 3]; 4],
-            is_inter: [[0; 2]; 4],
-            comp_mode: [[0; 2]; 5],
-            single_ref: [[[0; 2]; 2]; 5],
-            comp_ref: [[0; 2]; 5],
-            y_mode: [[0; 10]; 4],
-            uv_mode: [[0; 10]; 10],
-            partition: [[0; 4]; 16],
-            mv_joint: [0; 4],
-            mv_sign: [[0; 2]; 2],
-            mv_class: [[0; 11]; 2],
-            mv_class0_bit: [[0; 2]; 2],
-            mv_bits: [[[0; 2]; 10]; 2],
-            mv_class0_fr: [[[0; 4]; 2]; 2],
-            mv_fr: [[0; 4]; 2],
-            mv_class0_hp: [[0; 2]; 2],
-            mv_hp: [[0; 2]; 2],
-        }
-    }
-}
-
 impl Counts {
     /// Adds another tile's counts (tiles may be decoded apart; the sum is the frame's).
     pub fn add(&mut self, o: &Counts) {
+        // every field is named here, so a count added to Counts later cannot be left out below
+        let Counts { coef: _, more_coefs: _, skip: _, tx8: _, tx16: _, tx32: _, inter_mode: _, interp_filter: _, is_inter: _, comp_mode: _, single_ref: _, comp_ref: _, y_mode: _, uv_mode: _, partition: _, mv_joint: _, mv_sign: _, mv_class: _, mv_class0_bit: _, mv_bits: _, mv_class0_fr: _, mv_fr: _, mv_class0_hp: _, mv_hp: _ } = o;
         fn add_flat<const N: usize>(a: &mut [u32; N], b: &[u32; N]) {
             for (x, y) in a.iter_mut().zip(b) {
                 *x = x.wrapping_add(*y);
@@ -321,7 +292,7 @@ impl Counts {
 /// merge_prob: the probability moved toward what was counted, by at most `max_update`/256.
 pub fn merge_prob(pre: u8, ct0: u32, ct1: u32, count_sat: u32, max_update: u32) -> u8 {
     let den = ct0 as u64 + ct1 as u64;
-    let prob = if den == 0 { 128 } else { ((ct0 as u64 * 256 + (den >> 1)) / den).clamp(1, 255) as u32 };
+    let prob = (ct0 as u64 * 256 + (den >> 1)).checked_div(den).map_or(128, |p| p.clamp(1, 255) as u32);
     let count = den.min(count_sat as u64) as u32;
     let factor = max_update * count / count_sat;
     ((pre as u32 * (256 - factor) + prob * factor + 128) >> 8) as u8

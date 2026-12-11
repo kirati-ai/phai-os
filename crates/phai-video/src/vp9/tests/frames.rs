@@ -38,10 +38,16 @@ fn key_header(w: u32, h: u32, tile_cols_log2: u32, tile_rows_log2: u32, compress
 
 /// From refresh_frame_context on: the same for both kinds of frame here.
 fn tail(b: &mut BitWriter, w: u32, tile_cols_log2: u32, tile_rows_log2: u32, compressed_len: usize) {
-    b.f(0, 1); // refresh_frame_context
-    b.f(1, 1); // frame_parallel_decoding_mode
+    tail_lf(b, w, 0, false, tile_cols_log2, tile_rows_log2, compressed_len);
+}
+
+/// The same with the loop filter's level and, when `adapt`, backward adaptation (not frame
+/// parallel, the context refreshed).
+fn tail_lf(b: &mut BitWriter, w: u32, lf: u32, adapt: bool, tile_cols_log2: u32, tile_rows_log2: u32, compressed_len: usize) {
+    b.f(adapt as u32, 1); // refresh_frame_context
+    b.f(!adapt as u32, 1); // frame_parallel_decoding_mode
     b.f(0, 2); // frame_context_idx
-    b.f(0, 6); // loop filter level
+    b.f(lf, 6); // loop filter level
     b.f(0, 3); // sharpness
     b.f(0, 1); // mode_ref_delta_enabled
     b.f(Q, 8); // base_q_idx
@@ -701,4 +707,171 @@ fn vp9_speed_at_1080p() {
         ti += t.elapsed().as_secs_f64();
     }
     eprintln!("1080p: key frames {:.2} ms each, inter frames {:.2} ms each ({:.0} a second)", tk * 1000.0 / n as f64, ti * 1000.0 / n as f64, n as f64 / ti);
+}
+
+
+// ---- tile columns on threads ----
+
+/// A key frame and inter frames whose tiles are random bits (every mode, size, vector and
+/// coefficient the bits happen to say), `cols_log2` tile columns and `rows_log2` tile rows in
+/// every frame, the loop filter at `lf`, the counts adapted after each frame.
+fn random_tiled_stream(seed: u64, w: u32, h: u32, lf: u32, cols_log2: u32, rows_log2: u32, inters: usize) -> Vec<Vec<u8>> {
+    let mut rng = Rng(seed);
+    let mut tiles = |n: usize| -> Vec<Vec<u8>> {
+        (0..n)
+            .map(|_| {
+                let mut t: Vec<u8> = (0..60_000).map(|_| rng.next() as u8).collect();
+                t[0] &= 0x7f; // the bool decoder's marker bit
+                t
+            })
+            .collect()
+    };
+    let n = 1usize << (cols_log2 + rows_log2);
+    let mut out = Vec::new();
+    let comp = compressed_header_tx(false, true);
+    let mut b = BitWriter::default();
+    b.f(2, 2);
+    b.f(0, 1);
+    b.f(0, 1);
+    b.f(0, 1); // show_existing_frame
+    b.f(0, 1); // key
+    b.f(1, 1); // shown
+    b.f(0, 1); // error_resilient_mode
+    b.f(0x49, 8);
+    b.f(0x83, 8);
+    b.f(0x42, 8);
+    b.f(2, 3);
+    b.f(0, 1);
+    b.f(w - 1, 16);
+    b.f(h - 1, 16);
+    b.f(0, 1);
+    tail_lf(&mut b, w, lf, true, cols_log2, rows_log2, comp.len());
+    out.push(packet(b.out, comp, tiles(n)));
+    for _ in 0..inters {
+        let comp = compressed_header_tx(true, false);
+        let mut b = BitWriter::default();
+        b.f(2, 2);
+        b.f(0, 1);
+        b.f(0, 1);
+        b.f(0, 1);
+        b.f(1, 1); // inter
+        b.f(1, 1);
+        b.f(0, 1);
+        b.f(0, 2); // reset_frame_context
+        b.f(0x01, 8); // refresh slot 0
+        for _ in 0..3 {
+            b.f(0, 3);
+            b.f(0, 1);
+        }
+        b.f(1, 1); // found_ref
+        b.f(0, 1);
+        b.f(1, 1); // allow_high_precision_mv
+        b.f(1, 1); // switchable filters
+        tail_lf(&mut b, w, lf, true, cols_log2, rows_log2, comp.len());
+        out.push(packet(b.out, comp, tiles(n)));
+    }
+    out
+}
+
+/// What a decoder made of packets: for each, its frames' samples or that it was an error.
+fn decode_all(d: &mut Decoder, packets: &[Vec<u8>]) -> Vec<Result<Vec<[Vec<u16>; 3]>, ()>> {
+    packets.iter().map(|p| d.decode(p).map(|fs| fs.iter().map(planes).collect()).map_err(|_| ())).collect()
+}
+
+#[test]
+fn tile_columns_on_threads_give_the_same_frames() {
+    // odd sizes (a last tile column narrower than the rest, a last superblock row cut short),
+    // tile rows (a column's tiles in order down it), the loop filter on frames large enough for
+    // its threads (4096 mi and more) and on small ones, 2 to 8 tile columns
+    let mut good = 0;
+    for (seed, w, h, lf, cols, rows) in [(1u64, 1100u32, 520u32, 20u32, 2u32, 1u32), (2, 1096, 136, 36, 2, 0), (3, 520, 72, 10, 1, 0), (4, 2050, 300, 63, 3, 2), (5, 1024, 600, 0, 2, 1)] {
+        let packets = random_tiled_stream(seed, w, h, lf, cols, rows, 3);
+        let mut d = Decoder::new();
+        d.set_threads(1);
+        let want = decode_all(&mut d, &packets);
+        good += want.iter().filter(|r| r.is_ok()).count();
+        for threads in [2usize, 3, 8, 0] {
+            let mut d = Decoder::new();
+            d.set_threads(threads);
+            let got = decode_all(&mut d, &packets);
+            assert!(got == want, "{w}x{h}, 2^{cols} tile columns, 2^{rows} rows, {threads} threads: not the frames one thread made");
+        }
+    }
+    // the random bits decode to frames, not only to errors
+    assert!(good >= 8, "only {good} packets decoded");
+}
+
+#[test]
+fn sixty_four_tile_columns() {
+    // 16384 wide: 256 superblocks, 64 tile columns of 4; each thread takes several columns
+    for threads in [1usize, 5, 0] {
+        let mut d = Decoder::new();
+        d.set_threads(threads);
+        let out = d.decode(&flat_key_frame(16384, 8, 6, 0)).unwrap_or_else(|e| panic!("{threads} threads: {e}"));
+        assert_eq!((out[0].width, out[0].height), (16384, 8));
+        assert!(all_128(&out[0]), "{threads} threads");
+    }
+}
+
+#[test]
+fn lying_tile_sizes_on_threads_are_errors() {
+    let good = random_tiled_stream(7, 1100, 520, 20, 2, 1, 0).remove(0);
+    let comp_end = {
+        // where the first tile's size is: after the headers (the uncompressed header's last
+        // 16 bits are the compressed header's size)
+        let mut d = Decoder::new();
+        d.set_threads(4);
+        assert!(d.decode(&good).is_ok());
+        good.len() - 8 * 60_000 - 7 * 4
+    };
+    let mut cases: Vec<Vec<u8>> = Vec::new();
+    // each size in turn: past the data, zero, cut short
+    for k in 0..7 {
+        let at = comp_end + k * (60_000 + 4);
+        for v in [u32::MAX, 0, 60_000 * 8, 1] {
+            let mut p = good.clone();
+            p[at..at + 4].copy_from_slice(&v.to_be_bytes());
+            cases.push(p);
+        }
+    }
+    cases.push(good[..comp_end + 2].to_vec());
+    cases.push(good[..good.len() / 2].to_vec());
+    for (i, p) in cases.iter().enumerate() {
+        for threads in [1usize, 4] {
+            let mut d = Decoder::new();
+            d.set_threads(threads);
+            let _ = d.decode(p);
+            // and the good frame decodes after it
+            assert!(d.decode(&good).is_ok(), "case {i}, {threads} threads");
+        }
+    }
+    // a size past the data is refused before any tile is decoded
+    let mut p = good.clone();
+    p[comp_end..comp_end + 4].copy_from_slice(&u32::MAX.to_be_bytes());
+    let mut d = Decoder::new();
+    assert_eq!(d.decode(&p), Err(Error::Bad("a tile larger than the frame")));
+}
+
+#[test]
+fn a_panic_in_a_tile_column_is_an_error_not_a_crash() {
+    use std::sync::atomic::Ordering;
+    // 1096 wide (137 mi columns, a width no other test uses): the tile column from mi 72 panics
+    let packets = random_tiled_stream(2, 1096, 136, 36, 2, 0, 1);
+    let mut d = Decoder::new();
+    d.set_threads(1);
+    let want = decode_all(&mut d, &packets);
+    assert!(want[0].is_ok(), "the key frame decodes");
+    for threads in [4usize, 2] {
+        for col in [0u64, 72, 104] {
+            super::super::decode::PANIC_AT.store(137 << 32 | col, Ordering::Relaxed);
+            let mut d = Decoder::new();
+            d.set_threads(threads);
+            let r = d.decode(&packets[0]);
+            super::super::decode::PANIC_AT.store(u64::MAX, Ordering::Relaxed);
+            assert!(r.is_err(), "{threads} threads, column {col}: {r:?}");
+            // the decoder goes on: the same key frame again is the frame one thread made
+            let again = d.decode(&packets[0]).map(|fs| fs.iter().map(planes).collect::<Vec<_>>()).map_err(|_| ());
+            assert!(again == want[0], "{threads} threads, column {col}");
+        }
+    }
 }

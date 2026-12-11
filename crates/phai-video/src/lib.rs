@@ -49,9 +49,21 @@
 //! went wrong from its 39th place; pareto_table's last row had two entries swapped; MAX_SIDE
 //! (16384) refused the 20400-wide vector. The rest of the tables match the spec entry for entry.
 //!
-//! Speed (release, this machine, one thread for the tiles, the loop filter's three planes at
-//! once): SDRSample.mkv 1080p about 14.5 frames a second; a 720p stream has 2.25 times fewer
-//! samples, about 30 a second.
+//! Threads (2026-12-12): a frame's tile columns are decoded at once, each group of columns on
+//! its own thread writing its own columns of the frame's rows (spec 6.4: no tile reads another
+//! column's), the counts summed after; the loop filter runs superblock rows at once, each a
+//! wavefront two superblocks behind the row above (the spec's order kept for every sample it
+//! touches); a large frame is copied out on threads. As many threads as the machine has, up to
+//! 12 (`Decoder::set_threads`); the frames are the same samples on one thread or many
+//! (`tile_columns_on_threads_give_the_same_frames`, and on Windows' files
+//! `same_frames_on_one_thread_and_on_many`). A tile that fails or panics on any thread is the
+//! frame's error.
+//!
+//! Speed (release, this machine, 22 threads of 16 cores; `every_frame_of_windows_own_vp9_files`,
+//! which also reads the file and checks every sample): SDRSample.mkv 1080p 8-bit about 41 frames
+//! a second (16 before the threads), HDRSample.mkv 1080p 10-bit about 45 (17), EdrCalibration.mkv
+//! 4K 10-bit about 24 (15). Decoding alone (`same_frames_on_one_thread_and_on_many`): 1080p about
+//! 55 a second, 4K about 45; on one thread about 20 and 23.
 //!
 //! A reference decode to compare with: `vp9::tests::real::compare_with_a_reference_decode`.
 

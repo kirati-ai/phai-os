@@ -113,6 +113,13 @@ pub struct Scratch {
 /// there when `avg` (the second reference of compound prediction: Round2(p0 + p1, 1)).
 #[allow(clippy::too_many_arguments)]
 pub fn predict(dst: &mut [u16], dst_stride: usize, w: usize, h: usize, r: &RefPlane, p: Pos, filter: usize, bit_depth: u8, avg: bool, scratch: &mut Scratch) {
+    let mut rows: Vec<&mut [u16]> = dst.chunks_mut(dst_stride.max(1)).take(h).collect();
+    predict_rows(&mut rows, 0, w, h, r, p, filter, bit_depth, avg, scratch);
+}
+
+/// The same into rows: the block's row `yy` is `dst[yy][x..x + w]`.
+#[allow(clippy::too_many_arguments)]
+pub fn predict_rows(dst: &mut [&mut [u16]], x: usize, w: usize, h: usize, r: &RefPlane, p: Pos, filter: usize, bit_depth: u8, avg: bool, scratch: &mut Scratch) {
     let max = (1i32 << bit_depth) - 1;
     let fx = (p.x & 15) as usize;
     let fy = (p.y & 15) as usize;
@@ -151,25 +158,25 @@ pub fn predict(dst: &mut [u16], dst_stride: usize, w: usize, h: usize, r: &RefPl
         let (k0, k1) = (&kx[fx], &kx[fy]);
         match (fx != 0, fy != 0) {
             (false, false) => {
-                for yy in 0..h {
+                for (yy, d) in dst[..h].iter_mut().enumerate() {
                     let s = base + (yy + 3) * sstride + 3;
-                    put_row(&mut dst[yy * dst_stride..yy * dst_stride + w], &src[s..s + w], avg);
+                    put_row(&mut d[x..x + w], &src[s..s + w], avg);
                 }
             }
             (true, false) => {
                 let mut row = [0u16; 64];
-                for yy in 0..h {
+                for (yy, d) in dst[..h].iter_mut().enumerate() {
                     let s = base + (yy + 3) * sstride;
                     filter_row(&mut row[..w], &src[s..s + w + 7], k0, max);
-                    put_row(&mut dst[yy * dst_stride..yy * dst_stride + w], &row[..w], avg);
+                    put_row(&mut d[x..x + w], &row[..w], avg);
                 }
             }
             (false, true) => {
                 let mut row = [0u16; 64];
-                for yy in 0..h {
+                for (yy, d) in dst[..h].iter_mut().enumerate() {
                     let s = base + yy * sstride + 3;
                     filter_col(&mut row[..w], src, s, sstride, k1, max);
-                    put_row(&mut dst[yy * dst_stride..yy * dst_stride + w], &row[..w], avg);
+                    put_row(&mut d[x..x + w], &row[..w], avg);
                 }
             }
             (true, true) => {
@@ -183,9 +190,9 @@ pub fn predict(dst: &mut [u16], dst_stride: usize, w: usize, h: usize, r: &RefPl
                     filter_row(&mut mid[yy * 64..yy * 64 + w], &src[s..s + w + 7], k0, max);
                 }
                 let mut row = [0u16; 64];
-                for yy in 0..h {
+                for (yy, d) in dst[..h].iter_mut().enumerate() {
                     filter_col(&mut row[..w], mid, yy * 64, 64, k1, max);
-                    put_row(&mut dst[yy * dst_stride..yy * dst_stride + w], &row[..w], avg);
+                    put_row(&mut d[x..x + w], &row[..w], avg);
                 }
             }
         }
@@ -212,7 +219,7 @@ pub fn predict(dst: &mut [u16], dst_stride: usize, w: usize, h: usize, r: &RefPl
         }
     }
     let mut row = [0u16; 64];
-    for yy in 0..h {
+    for (yy, d) in dst[..h].iter_mut().enumerate() {
         let pos = fy + yy * p.step_y as usize;
         let k = &kx[pos & 15];
         let r0 = pos >> 4;
@@ -223,7 +230,7 @@ pub fn predict(dst: &mut [u16], dst_stride: usize, w: usize, h: usize, r: &RefPl
             }
             *o = ((sum + 64) >> 7).clamp(0, max) as u16;
         }
-        put_row(&mut dst[yy * dst_stride..yy * dst_stride + w], &row[..w], avg);
+        put_row(&mut d[x..x + w], &row[..w], avg);
     }
 }
 
@@ -240,41 +247,67 @@ fn put_row(dst: &mut [u16], src: &[u16], avg: bool) {
 }
 
 /// One row of the 8-tap filter across: `src` holds the row from 3 samples left of the first
-/// output to 4 right of the last (`out.len() + 7`). Summed tap by tap over the whole row, so
-/// the compiler can do eight samples at once.
+/// output to 4 right of the last (`out.len() + 7`). Eight outputs at a time, all eight taps
+/// summed into them while they stay in registers (taps and samples, at most 12 bits, both fit
+/// 16 bits: said so, the products are the processor's 16-bit multiplies).
 #[inline(always)]
 fn filter_row(out: &mut [u16], src: &[u16], k: &[i32; 8], max: i32) {
-    let w = out.len().min(64);
-    let mut acc = [64i32; 64];
-    let acc = &mut acc[..w];
-    for (t, &kt) in k.iter().enumerate() {
-        // taps and samples (at most 12 bits) both fit 16 bits: said so, the products are the
-        // processor's 16-bit multiplies
-        let kt = kt as i16 as i32;
-        for (a, &v) in acc.iter_mut().zip(&src[t..t + w]) {
-            *a += kt * (v as i16 as i32);
+    let w = out.len();
+    let kk: [i32; 8] = std::array::from_fn(|i| k[i] as i16 as i32);
+    let mut x = 0;
+    while x + 8 <= w {
+        let s: &[u16; 15] = src[x..x + 15].try_into().expect("a row of the window");
+        let mut acc = [64i32; 8];
+        for t in 0..8 {
+            for j in 0..8 {
+                acc[j] += kk[t] * (s[t + j] as i16 as i32);
+            }
         }
+        let o: &mut [u16; 8] = (&mut out[x..x + 8]).try_into().expect("eight outputs");
+        for j in 0..8 {
+            o[j] = (acc[j] >> 7).clamp(0, max) as u16;
+        }
+        x += 8;
     }
-    for (o, &a) in out.iter_mut().zip(acc.iter()) {
-        *o = (a >> 7).clamp(0, max) as u16;
+    // a 4-wide block
+    while x < w {
+        let mut a = 64i32;
+        for t in 0..8 {
+            a += kk[t] * (src[x + t] as i16 as i32);
+        }
+        out[x] = (a >> 7).clamp(0, max) as u16;
+        x += 1;
     }
 }
 
 /// One row of the 8-tap filter down: the eight rows from `at` (3 rows above the output's row),
-/// `stride` apart.
+/// `stride` apart; eight outputs at a time as across.
 #[inline(always)]
 fn filter_col(out: &mut [u16], src: &[u16], at: usize, stride: usize, k: &[i32; 8], max: i32) {
-    let w = out.len().min(64);
-    let mut acc = [64i32; 64];
-    let acc = &mut acc[..w];
-    for (t, &kt) in k.iter().enumerate() {
-        let row = &src[at + t * stride..at + t * stride + w];
-        let kt = kt as i16 as i32;
-        for (a, &v) in acc.iter_mut().zip(row) {
-            *a += kt * (v as i16 as i32);
+    let w = out.len();
+    let kk: [i32; 8] = std::array::from_fn(|i| k[i] as i16 as i32);
+    let rows: [&[u16]; 8] = std::array::from_fn(|t| &src[at + t * stride..at + t * stride + w]);
+    let mut x = 0;
+    while x + 8 <= w {
+        let mut acc = [64i32; 8];
+        for t in 0..8 {
+            let s: &[u16; 8] = rows[t][x..x + 8].try_into().expect("a row of the window");
+            for j in 0..8 {
+                acc[j] += kk[t] * (s[j] as i16 as i32);
+            }
         }
+        let o: &mut [u16; 8] = (&mut out[x..x + 8]).try_into().expect("eight outputs");
+        for j in 0..8 {
+            o[j] = (acc[j] >> 7).clamp(0, max) as u16;
+        }
+        x += 8;
     }
-    for (o, &a) in out.iter_mut().zip(acc.iter()) {
-        *o = (a >> 7).clamp(0, max) as u16;
+    while x < w {
+        let mut a = 64i32;
+        for t in 0..8 {
+            a += kk[t] * (rows[t][x] as i16 as i32);
+        }
+        out[x] = (a >> 7).clamp(0, max) as u16;
+        x += 1;
     }
 }

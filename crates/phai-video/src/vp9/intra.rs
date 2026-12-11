@@ -39,6 +39,13 @@ fn avg3(a: u16, b: u16, c: u16) -> u16 {
 
 /// Predicts into `plane` (rows of `stride`) at the block, reading its edges from the same plane.
 pub fn predict(plane: &mut [u16], stride: usize, e: &Edge, mode: u8) {
+    let mut rows: Vec<&mut [u16]> = plane.chunks_mut(stride.max(1)).collect();
+    predict_rows(&mut rows, e, mode);
+}
+
+/// The same on a plane given as its rows (`rows[y][x]`; the rows may be only some columns of
+/// the frame's, x counted from the first of them).
+pub fn predict_rows(rows: &mut [&mut [u16]], e: &Edge, mode: u8) {
     let bs = 1usize << e.log2;
     let base = 1u32 << (e.bit_depth - 1);
     // the edges (spec 8.5.1.1)
@@ -47,33 +54,34 @@ pub fn predict(plane: &mut [u16], stride: usize, e: &Edge, mode: u8) {
     if e.have_left {
         for (i, l) in left.iter_mut().enumerate().take(bs) {
             let yy = (e.y + i).min(e.max_y);
-            *l = plane[yy * stride + e.x - 1];
+            *l = rows[yy][e.x - 1];
         }
     } else {
         left[..bs].fill((base + 1) as u16);
     }
     if e.have_above {
-        let row = (e.y - 1) * stride;
+        let row = &rows[e.y - 1];
         for i in 0..bs {
-            above[1 + i] = plane[row + (e.x + i).min(e.max_x)];
+            above[1 + i] = row[(e.x + i).min(e.max_x)];
         }
         if e.have_right && bs == 4 {
             for i in bs..2 * bs {
-                above[1 + i] = plane[row + (e.x + i).min(e.max_x)];
+                above[1 + i] = row[(e.x + i).min(e.max_x)];
             }
         } else {
             let last = above[bs];
             above[1 + bs..1 + 2 * bs].fill(last);
         }
-        above[0] = if e.have_left { plane[row + e.x - 1] } else { (base + 1) as u16 };
+        above[0] = if e.have_left { row[e.x - 1] } else { (base + 1) as u16 };
     } else {
         above[..1 + 2 * bs].fill((base - 1) as u16);
     }
     let a = |i: isize| above[(i + 1) as usize];
     let l = |i: usize| left[i];
     let max = ((1u32 << e.bit_depth) - 1) as i32;
-    let at = e.y * stride + e.x;
-    let mut put = |r: usize, c: usize, v: u16| plane[at + r * stride + c] = v;
+    // the block is made here, then written row by row
+    let mut out = [[0u16; 32]; 32];
+    let mut put = |r: usize, c: usize, v: u16| out[r][c] = v;
     match mode {
         V_PRED => {
             for r in 0..bs {
@@ -236,5 +244,8 @@ pub fn predict(plane: &mut [u16], stride: usize, e: &Edge, mode: u8) {
                 }
             }
         }
+    }
+    for (row, src) in rows[e.y..e.y + bs].iter_mut().zip(out.iter()) {
+        row[e.x..e.x + bs].copy_from_slice(&src[..bs]);
     }
 }

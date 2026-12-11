@@ -70,13 +70,66 @@ fn every_frame_of_windows_own_vp9_files() {
     let dump = std::env::var_os("PHAI_VP9_DUMP").map(std::path::PathBuf::from);
     for name in std::env::var("PHAI_VP9_ONLY").map(|v| vec![v]).unwrap_or_else(|_| vec!["SDRSample.mkv".into(), "HDRSample.mkv".into(), "EdrCalibration.mkv".into()]) {
         let name = name.as_str();
+        let _ = crate::vp9::timing::take();
+        crate::vp9::timing::COLS.store(0, std::sync::atomic::Ordering::Relaxed);
         let t = std::time::Instant::now();
         let Some((shown, errors, w, h)) = decode_file(name, usize::MAX, dump.as_deref()) else { continue };
         let s = t.elapsed().as_secs_f64();
+        let [head, tiles, merge, lf, rest] = crate::vp9::timing::take();
+        let cols = crate::vp9::timing::COLS.load(std::sync::atomic::Ordering::Relaxed);
         eprintln!("{name}: {w}x{h}, {shown} frames shown in {s:.2} s ({:.1} a second), {errors} errors", shown as f64 / s);
+        eprintln!("  up to {cols} tile columns; seconds: headers {head:.2}, buffers {merge:.2}, tiles {tiles:.2}, loop filter {lf:.2}, the rest {rest:.2}");
     }
 }
 
+
+/// The same frames whatever the threads: each file decoded on one thread and on as many as the
+/// machine has, frame by frame equal; and the time of each stage both ways.
+/// `cargo test --release -p phai-video -- --ignored same_frames --nocapture` (`PHAI_VP9_ONLY`,
+/// `PHAI_VP9_FRAMES=n` for the first n packets, `PHAI_VP9_THREADS=1,4,0` for the thread counts
+/// tried, 0 meaning as many as the machine has).
+#[test]
+#[ignore]
+fn same_frames_on_one_thread_and_on_many() {
+    let limit: usize = std::env::var("PHAI_VP9_FRAMES").ok().and_then(|v| v.parse().ok()).unwrap_or(usize::MAX);
+    for name in std::env::var("PHAI_VP9_ONLY").map(|v| vec![v]).unwrap_or_else(|_| vec!["SDRSample.mkv".into(), "HDRSample.mkv".into(), "EdrCalibration.mkv".into()]) {
+        let Ok(bytes) = std::fs::read(std::path::Path::new(DIR).join(&name)) else { continue };
+        let c = open(&bytes).unwrap();
+        let video = c.tracks.iter().find(|t| t.kind == Kind::Video).unwrap();
+        let packets: Vec<&[u8]> = c.frames(video.id).take(limit).map(|p| &bytes[p.offset..p.offset + p.size]).collect();
+        let mut outs = Vec::new();
+        let counts: Vec<usize> = std::env::var("PHAI_VP9_THREADS").ok().map(|v| v.split(',').filter_map(|t| t.trim().parse().ok()).collect()).unwrap_or_else(|| vec![1, 0]);
+        for threads in counts {
+            let mut d = Decoder::new();
+            d.set_threads(threads);
+            let _ = crate::vp9::timing::take();
+            let t = std::time::Instant::now();
+            let mut digests = Vec::new();
+            let mut frames = Vec::new();
+            for p in &packets {
+                for f in d.decode(p).unwrap() {
+                    frames.push(f);
+                }
+                // the frames are kept only for a moment: their digests are compared
+                for f in frames.drain(..) {
+                    let b: Vec<u8> = f.planes.iter().flatten().flat_map(|v| v.to_le_bytes()).collect();
+                    digests.push(phai_crypto::md::md5(&b));
+                }
+            }
+            let s = t.elapsed().as_secs_f64();
+            let [head, tiles, bufs, lf, rest] = crate::vp9::timing::take();
+            let n = digests.len() as f64;
+            eprintln!("{name}, threads {}: {} frames, {:.1} a second decoding alone; ms a frame: headers {:.2}, buffers {:.2}, tiles {:.2}, loop filter {:.2}, the rest {:.2}", if threads == 0 { "all".to_string() } else { threads.to_string() }, digests.len(), n / (head + bufs + tiles + lf + rest), head * 1e3 / n, bufs * 1e3 / n, tiles * 1e3 / n, lf * 1e3 / n, rest * 1e3 / n);
+            let _ = s;
+            outs.push(digests);
+        }
+        for o in &outs[1..] {
+            assert_eq!(outs[0].len(), o.len(), "{name}");
+            let first_diff = outs[0].iter().zip(o).position(|(a, b)| a != b);
+            assert_eq!(first_diff, None, "{name}: the first frame that differs");
+        }
+    }
+}
 
 /// A file's frames against another decoder's decode of them (8-bit Y4M; VLC writes one with
 /// `vlc -I dummy --no-audio --avcodec-hw=none --vout=yuv --yuv-file=OUT.y4m --yuv-chroma=I420
