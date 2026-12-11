@@ -462,7 +462,7 @@ fn chain(b: &[u8], mut at: usize, n: usize) -> bool {
 
 /// How many bytes of junk may stand between one frame and the next when a frame is looked for
 /// (a frame counts as found when another of its stream begins within this after it).
-const JUNK_MOST: usize = 64;
+pub(crate) const JUNK_MOST: usize = 64;
 
 /// The most places the seek index keeps: past it, every other is dropped and the step doubled,
 /// so a ten-hour file's index is as small as a song's.
@@ -470,13 +470,17 @@ pub const INDEX_MOST: usize = 1024;
 
 /// Frames' places, every `step`-th frame: where a jump by counting frames starts.
 #[derive(Debug, Clone)]
-struct Index {
+pub(crate) struct Index {
     points: Vec<(u64, usize)>,
     step: u64,
 }
 
 impl Index {
-    fn add(&mut self, no: u64, at: usize) {
+    pub(crate) fn new() -> Index {
+        Index { points: Vec::new(), step: 1 }
+    }
+
+    pub(crate) fn add(&mut self, no: u64, at: usize) {
         if no % self.step != 0 || self.points.last().is_some_and(|l| l.0 >= no) {
             return;
         }
@@ -488,11 +492,11 @@ impl Index {
         }
     }
 
-    fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.points.len()
     }
 
-    fn before(&self, no: u64) -> Option<(u64, usize)> {
+    pub(crate) fn before(&self, no: u64) -> Option<(u64, usize)> {
         self.points.iter().rev().find(|p| p.0 <= no).copied()
     }
 }
@@ -512,15 +516,15 @@ enum Seek {
 
 /// Linear resampling of frames at another rate than the stream's (songs joined at two rates).
 #[derive(Debug, Clone, Default)]
-struct Resample {
-    from: u32,
+pub(crate) struct Resample {
+    pub(crate) from: u32,
     /// Where the next output falls, in input frames after `last`.
     pos: f64,
     last: Vec<f32>,
 }
 
 impl Resample {
-    fn run(&mut self, input: &[f32], ch: usize, from: u32, to: u32) -> Vec<f32> {
+    pub(crate) fn run(&mut self, input: &[f32], ch: usize, from: u32, to: u32) -> Vec<f32> {
         let n = input.len() / ch;
         if n == 0 {
             return Vec::new();

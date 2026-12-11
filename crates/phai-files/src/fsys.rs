@@ -135,7 +135,7 @@ pub fn kind_of(name: &str, dir: bool) -> Kind {
         "pdf" => k("เอกสาร PDF", "file-pdf", Opener::Web),
         "html" | "htm" => k("หน้าเว็บ", "file-web", Opener::Web),
         // what phai-audio decodes goes to เพลงไผ่; the rest to mpv until phai-audio has it
-        "mp3" | "ogg" | "oga" | "wav" | "flac" => k("เสียง", "file-audio", Opener::Music),
+        "mp3" | "aac" | "ogg" | "oga" | "wav" | "flac" => k("เสียง", "file-audio", Opener::Music),
         "m3u" | "m3u8" => k("รายการเพลง", "file-audio", Opener::Music),
         "m4a" | "opus" => k("เสียง", "file-audio", Opener::Media),
         "mp4" | "mkv" | "webm" | "avi" | "mov" | "m4v" | "mpg" | "mpeg" => k("วิดีโอ", "file-video", Opener::Media),

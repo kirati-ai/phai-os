@@ -376,7 +376,7 @@ anchor = "none"
 [[control]]
 kind = "label"
 id = "welcome_formats"
-text = "เล่นได้: FLAC, Ogg Vorbis, WAV"
+text = "เล่นได้: MP3, AAC, FLAC, Ogg Vorbis, WAV"
 class = "dim center"
 bounds = [350, 346, 500, 24]
 anchor = "none"

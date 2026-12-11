@@ -162,7 +162,7 @@ fn open_song(path: &Path) -> Result<Decoder, String> {
     if phai_audio::stream::kind(&data).is_none() {
         let f = Format::of_name(path).unwrap_or_default();
         return Err(match f {
-            Format::Aac | Format::Opus => format!("ยังเล่นไฟล์ {} ไม่ได้ (เล่นได้: FLAC, Ogg Vorbis, WAV, MP3)", f.name()),
+            Format::M4a | Format::Opus => format!("ยังเล่นไฟล์ {} ไม่ได้ (เล่นได้: MP3, AAC, FLAC, Ogg Vorbis, WAV)", f.name()),
             _ => "ไฟล์นี้ไม่ใช่เสียงที่เล่นได้ หรือเสียหาย".into(),
         });
     }

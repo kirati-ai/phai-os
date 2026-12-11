@@ -45,8 +45,8 @@ welcome_title.Text = No music yet
 welcome_text.Text = Put your music files in your เพลง or Music folder,
 # หรือเพิ่มโฟลเดอร์อื่น เช่น แฟลชไดรฟ์ แล้วเพลงไผ่จะค้นหาให้เอง
 welcome_text2.Text = or add another folder, a USB drive say, and Phai Music finds the songs itself
-# เล่นได้: FLAC, Ogg Vorbis, WAV
-welcome_formats.Text = Plays FLAC, Ogg Vorbis and WAV
+# เล่นได้: MP3, AAC, FLAC, Ogg Vorbis, WAV
+welcome_formats.Text = Plays MP3, AAC, FLAC, Ogg Vorbis and WAV
 # เพิ่มโฟลเดอร์
 welcome_add.Text = Add a folder
 # เปิดไฟล์เพลง

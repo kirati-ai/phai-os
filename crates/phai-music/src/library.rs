@@ -448,7 +448,9 @@ pub fn load_cache(path: &Path) -> Vec<Song> {
             "WAV" => Format::Wav,
             "MP3" => Format::Mp3,
             "Opus" => Format::Opus,
-            "AAC" => Format::Aac,
+            // before MP4 had a name of its own, .m4a was cached as AAC
+            "AAC" => Format::of_name(Path::new(f[0])).filter(|k| *k == Format::M4a).unwrap_or(Format::Aac),
+            "M4A" => Format::M4a,
             _ => Format::Other,
         };
         let t = Tags {

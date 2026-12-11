@@ -2,8 +2,8 @@
 //! sound: FLAC's metadata blocks (RFC 9639 8: STREAMINFO for the length, VORBIS_COMMENT, PICTURE),
 //! Ogg's comment header (Vorbis I 5, the same comments in Opus's OpusTags, RFC 7845 5.2) with its
 //! METADATA_BLOCK_PICTURE, WAV's LIST INFO chunk (RIFF 1.0), MP3's ID3v2 (2.2, 2.3, 2.4) and its
-//! first frame for the length (read by phai-audio). Opus and AAC are listed with their tags but not
-//! played yet.
+//! first frame for the length (read by phai-audio), the same for `.aac` (ADTS) files. Opus and AAC
+//! in MP4 (`.m4a`) are listed with their tags but not played yet.
 //!
 //! Only the head of a file is read (and Ogg's last page, for the length): a library of fifty
 //! thousand songs is read in minutes, not hours. Nothing here panics on a damaged file; what
@@ -21,15 +21,18 @@ pub enum Format {
     Wav,
     Mp3,
     Opus,
+    /// AAC in ADTS frames (`.aac`).
     Aac,
+    /// MP4 audio (`.m4a`): not read yet.
+    M4a,
     #[default]
     Other,
 }
 
 impl Format {
-    /// Whether phai-audio decodes it (AAC and Opus come later: blueprint 2.8 ภ1).
+    /// Whether phai-audio decodes it (Opus and MP4 come later: blueprint 2.8 ภ1).
     pub fn playable(self) -> bool {
-        matches!(self, Format::Flac | Format::Vorbis | Format::Wav | Format::Mp3)
+        matches!(self, Format::Flac | Format::Vorbis | Format::Wav | Format::Mp3 | Format::Aac)
     }
 
     /// Its name as people know it.
@@ -41,6 +44,7 @@ impl Format {
             Format::Mp3 => "MP3",
             Format::Opus => "Opus",
             Format::Aac => "AAC",
+            Format::M4a => "M4A",
             Format::Other => "?",
         }
     }
@@ -54,7 +58,8 @@ impl Format {
             "wav" | "wave" => Format::Wav,
             "mp3" => Format::Mp3,
             "opus" => Format::Opus,
-            "m4a" | "aac" | "mp4" => Format::Aac,
+            "aac" | "adts" => Format::Aac,
+            "m4a" | "m4b" | "mp4" => Format::M4a,
             _ => return None,
         })
     }
@@ -105,11 +110,15 @@ pub fn read(path: &Path) -> Result<Tags, String> {
     } else if head.starts_with(b"RIFF") && head.get(8..12) == Some(b"WAVE") {
         t.format = Format::Wav;
         wav(&mut f, len, &mut t);
-    } else if head.starts_with(b"ID3") || phai_audio::mpeg::header(&head, 0).is_some() {
-        t.format = Format::Mp3;
+    } else if head.starts_with(b"ID3") || phai_audio::mpeg::header(&head, 0).is_some() || phai_audio::adts::is_adts_at_start(&head) {
+        // MP3, or AAC's ADTS frames (both may have ID3v2 first): the frames after the tag say
+        t.format = if Format::of_name(path) == Some(Format::Aac) { Format::Aac } else { Format::Mp3 };
         mp3(&mut f, &head, len, &mut t);
     } else if head.get(4..8) == Some(b"ftyp") {
-        t.format = Format::Aac;
+        t.format = Format::M4a;
+    } else if Format::of_name(path) == Some(Format::Aac) && phai_audio::adts::is_adts(&head) {
+        // an .aac whose frames begin after some junk
+        mp3(&mut f, &head, len, &mut t);
     } else if !head.is_empty() && Format::of_name(path).is_some_and(|k| k.playable()) {
         // a .flac or .ogg whose bytes are something else (a page saved by a browser, a damaged copy)
         t.format = Format::Other;
@@ -625,7 +634,18 @@ fn mp3(f: &mut File, head: &[u8], len: u64, t: &mut Tags) {
     // the first frame, and the length its Xing, Info or VBRI header says (else its bitrate's):
     // phai-audio's reading of the frames (ISO/IEC 11172-3 2.4.1.3), the same the player decodes by
     let after = bytes_at(f, tag_len as u64, 16 << 10);
-    let Some(h) = phai_audio::mpeg::head(&after, len.saturating_sub(tag_len as u64)) else { return };
+    let stream_len = len.saturating_sub(tag_len as u64);
+    // AAC's ADTS frames (13818-7 6.2): the length from the frames in the head
+    if phai_audio::adts::is_adts_at_start(&after) || (t.format == Format::Aac && phai_audio::adts::is_adts(&after)) {
+        t.format = Format::Aac;
+        let Some(h) = phai_audio::adts::head(&after, stream_len) else { return };
+        t.rate = h.header.rate;
+        t.channels = h.channels;
+        t.seconds = h.seconds;
+        return;
+    }
+    t.format = Format::Mp3;
+    let Some(h) = phai_audio::mpeg::head(&after, stream_len) else { return };
     t.rate = h.header.rate;
     t.channels = h.header.channels();
     t.seconds = h.seconds;
@@ -779,6 +799,44 @@ mod tests {
             assert!((t.seconds - 1.0).abs() < 0.01, "{}", t.seconds);
             assert!(t.format.playable());
         }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// An .aac (ADTS frames), with ID3v2 first and without, and after junk: AAC, its rate,
+    /// channels and length; an .m4a is MP4, not played yet.
+    #[test]
+    fn aac_files() {
+        let d = tmp("aac");
+        // a silent mono frame at 44.1 kHz: the ADTS header (11 bytes long), then one SCE with
+        // nothing in it and END
+        let frame = [0xFF, 0xF1, 0x50, 0x40, 0x01, 0x7F, 0xFC, 0x00, 0xC8, 0x00, 0x07];
+        let frames: Vec<u8> = frame.iter().copied().cycle().take(frame.len() * 431).collect();
+        let mut tagged = vec![b'I', b'D', b'3', 4, 0, 0, 0, 0, 0, 17];
+        tagged.extend(b"TIT2\0\0\0\x07\0\0\x03");
+        tagged.extend("ฝน".as_bytes());
+        tagged.extend(&frames);
+        let mut junk = vec![0x55u8; 40];
+        junk.extend(&frames);
+        for (name, bytes, title) in [("plain.aac", &frames, ""), ("tagged.aac", &tagged, "ฝน"), ("junk.aac", &junk, "")] {
+            let p = d.join(name);
+            std::fs::write(&p, bytes).unwrap();
+            let t = read(&p).unwrap();
+            assert_eq!((t.format, t.rate, t.channels), (Format::Aac, 44_100, 1), "{name}");
+            assert!((t.seconds - 431.0 * 1024.0 / 44_100.0).abs() < 0.05, "{name}: {}", t.seconds);
+            assert!(t.format.playable());
+            if !title.is_empty() {
+                assert_eq!(t.title, title);
+            }
+            // and phai-audio plays it
+            let mut dec = phai_audio::stream::Decoder::open(bytes.clone().into()).unwrap();
+            assert_eq!((dec.rate, dec.channels, dec.total), (44_100, 1, 431 * 1024), "{name}");
+            assert!(dec.next().unwrap().is_ok());
+        }
+        let p = d.join("song.m4a");
+        std::fs::write(&p, b"\0\0\0\x20ftypM4A \0\0\0\0M4A mp42isom\0\0\0\0").unwrap();
+        let t = read(&p).unwrap();
+        assert_eq!(t.format, Format::M4a);
+        assert!(!t.format.playable());
         let _ = std::fs::remove_dir_all(&d);
     }
 
