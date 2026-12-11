@@ -6,8 +6,9 @@
 //! name, whether it draws Thai and lines in its own face (given to the painter as a private face
 //! under a name of its own, so an installed font of the same family is never drawn in its place);
 //! ติดตั้งสำหรับฉัน puts it in the person's fonts folder at once, ติดตั้งให้ทุกคนในเครื่อง asks the
-//! owner's password (phai-display, `font` on the session's phai-ask) and watches the machine's
-//! folder until it is there (at most ten minutes, once a second).
+//! owner's password (phai-display, `font` on the session's phai-ask) and hears what became of it
+//! (cancelled, installed, failed); with a phai-display that does not answer, it watches the
+//! machine's folder until it is there (at most ten minutes, once a second).
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -15,7 +16,7 @@ use std::time::{Duration, Instant};
 use crate::font_ui::{clicked, FontEvents, FORM};
 use phai_font::install::{self, Checked, Refusal};
 use phai_surface::{Control, Form, Live, Painter, Rect};
-use phai_ui::drawn::Program;
+use phai_ui::drawn::{OwnerAnswer, OwnerAsked, Program};
 
 /// How long ติดตั้งให้ทุกคน waits for the owner's password and the install, looking once a second.
 pub(crate) const WAIT_ALL: Duration = Duration::from_secs(600);
@@ -29,6 +30,8 @@ pub struct Font {
     face: String,
     /// Waiting for the owner's password (since when), and when the machine's folder was last looked at.
     waiting: Option<(Instant, Instant)>,
+    /// The request to the owner, its answers read in each tick.
+    asked: Option<OwnerAsked>,
     /// The person's fonts folder ([`install::person_folder`]; a test gives its own).
     pub person: Option<PathBuf>,
 }
@@ -67,7 +70,7 @@ impl Font {
     pub fn open(path: &Path) -> Font {
         let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
         let read = install::read_checked(&path);
-        let mut f = Font { live: Live { css: crate::font_ui::sheet(), ..Live::default() }, path, read, face: String::new(), waiting: None, person: install::person_folder() };
+        let mut f = Font { live: Live { css: crate::font_ui::sheet(), ..Live::default() }, path, read, face: String::new(), waiting: None, asked: None, person: install::person_folder() };
         f.show();
         f
     }
@@ -99,6 +102,30 @@ impl Font {
                 self.live.set_text("about", file.clone());
                 self.live.set_text("status", r.thai(&file));
                 self.done();
+            }
+        }
+    }
+
+    /// What the owner's machine answered: cancelled (asked again if wanted), running, ended.
+    pub fn heard(&mut self, a: OwnerAnswer) {
+        match a {
+            OwnerAnswer::No => {
+                self.waiting = None;
+                self.asked = None;
+                self.live.set_text("status", "ยกเลิกแล้ว ยังไม่ได้ติดตั้งให้ทุกคน");
+                self.live.off.remove("install_all");
+            }
+            OwnerAnswer::Yes => self.live.set_text("status", "กำลังติดตั้งให้ทุกคน…"),
+            OwnerAnswer::Done(ok) => {
+                self.waiting = None;
+                self.asked = None;
+                if ok && self.in_machine_folder() {
+                    self.live.set_text("status", "ติดตั้งให้ทุกคนในเครื่องแล้ว ใช้ได้ทันที");
+                    self.done();
+                } else {
+                    self.live.set_text("status", "ติดตั้งให้ทุกคนไม่สำเร็จ");
+                    self.live.off.remove("install_all");
+                }
             }
         }
     }
@@ -146,11 +173,14 @@ impl FontEvents for Font {
             return self.install_into(Path::new(install::MACHINE), "ติดตั้งให้ทุกคนในเครื่องแล้ว ใช้ได้ทันที");
         }
         let path = self.path.to_string_lossy().into_owned();
-        match phai_ui::drawn::ask_owner(&["font", &path]) {
-            Ok(()) => {
+        match phai_ui::drawn::ask_owner_answered(&["font", &path]) {
+            Ok(a) => {
                 self.live.set_text("status", "รอรหัสผ่านของเจ้าของเครื่อง…");
                 let now = Instant::now();
                 self.waiting = Some((now, now));
+                self.asked = Some(a);
+                // asked once: not again while the owner is asked
+                self.live.off.insert("install_all".into());
             }
             Err(e) => self.live.set_text("status", format!("ขอสิทธิ์ไม่ได้: {e}")),
         }
@@ -176,6 +206,14 @@ impl Program for Font {
 
     /// While the owner's password is asked: the machine's folder looked at once a second.
     fn tick(&mut self) -> bool {
+        let got = self.asked.as_mut().map(|a| a.answers()).unwrap_or_default();
+        let heard = !got.is_empty();
+        for a in got {
+            self.heard(a);
+        }
+        if heard {
+            return true;
+        }
         let Some((since, looked)) = self.waiting else { return false };
         if looked.elapsed() < Duration::from_secs(1) {
             return false;
@@ -189,7 +227,9 @@ impl Program for Font {
         }
         if since.elapsed() > WAIT_ALL {
             self.waiting = None;
+            self.asked = None;
             self.live.set_text("status", "ยังไม่ได้ติดตั้งให้ทุกคน (ไม่ได้ใส่รหัสผ่าน)");
+            self.live.off.remove("install_all");
             return true;
         }
         false

@@ -28,7 +28,7 @@ mod desk {
     use phai_wayland::server::{Ask, Client, Screen as WlScreen};
     use std::collections::HashMap;
     use std::os::unix::io::{AsRawFd, RawFd};
-    use std::os::unix::net::UnixListener;
+    use std::os::unix::net::{UnixListener, UnixStream};
     use std::process::Child;
     use std::time::{Duration, Instant};
 
@@ -361,6 +361,11 @@ mod desk {
         sudo_host: Option<String>,
         /// The session's `phai-ask` socket (ask_socket), once a person is logged in.
         asks: Option<UnixListener>,
+        /// The program whose request the password window is asking for, answered on its own
+        /// connection (shell::ASK_NO when it is not done, ASK_YES when it runs).
+        sudo_asker: Option<UnixStream>,
+        /// Requests run as root, answered ASK_DONE or ASK_FAILED when each ends (by its pid).
+        ask_jobs: Vec<(u32, UnixStream)>,
         sudo_fails: u32,
         sudo_after: Instant,
         /// The office's answer to the login page, coming (office_ask).
@@ -600,6 +605,15 @@ mod desk {
         let _ = std::fs::remove_file(&link);
         let _ = std::os::unix::fs::symlink(&path, &link);
         Some(l)
+    }
+
+    /// An answer to a program that asked on phai-ask (a line; one that went away is not waited for).
+    fn tell(s: &mut UnixStream, word: &str) {
+        use std::io::Write;
+        match s.write_all(format!("{word}\n").as_bytes()) {
+            Ok(()) => eprintln!("phai-display: answered the program that asked: {word}"),
+            Err(e) => eprintln!("phai-display: the program that asked is gone ({word}: {e})"),
+        }
     }
 
     /// The uid of the program at the other end of a Unix socket (SO_PEERCRED).
@@ -884,6 +898,8 @@ mod desk {
             sudo_then: Vec::new(),
             sudo_host: None,
             asks: None,
+            sudo_asker: None,
+            ask_jobs: Vec::new(),
             sudo_fails: 0,
             sudo_after: Instant::now(),
             sign_rx: None,
@@ -1124,7 +1140,20 @@ mod desk {
             }
             if last_scan.elapsed().as_secs() >= 2 {
                 d.scan_devices();
-                d.children.retain_mut(|c| !matches!(c.try_wait(), Ok(Some(_))));
+                let jobs = &mut d.ask_jobs;
+                d.children.retain_mut(|c| match c.try_wait() {
+                    Ok(Some(st)) => {
+                        // a request run as root has ended: the program that asked is told how
+                        if let Some(i) = jobs.iter().position(|(pid, _)| *pid == c.id()) {
+                            let (_, mut s) = jobs.swap_remove(i);
+                            tell(&mut s, if st.success() { shell::ASK_DONE } else { shell::ASK_FAILED });
+                        }
+                        false
+                    }
+                    _ => true,
+                });
+                // one whose program went away asks nothing more (kept no longer than its job)
+                jobs.retain(|(pid, _)| d.children.iter().any(|c| c.id() == *pid));
                 last_scan = Instant::now();
                 // drives plugged in or pulled out (not on the live CD: the installer needs its disks)
                 if d.person.is_some() && !d.live {
@@ -1649,6 +1678,7 @@ mod desk {
                             None => self.rename_now(name),
                             Some(a) => {
                                 self.server.note = format!("ใส่รหัสผ่านเพื่อเปลี่ยนชื่อเครื่องเป็น {name}");
+                                self.refuse_asker();
                                 self.sudo = Sudo { who: a.full_name.clone(), what: format!("เปลี่ยนชื่อเครื่องเป็น {name}"), act: true, only: true, ..Sudo::default() };
                                 self.sudo_then = Vec::new();
                                 self.sudo_host = Some(name);
@@ -1922,11 +1952,21 @@ mod desk {
         /// person (an older disk) or on the live CD, where nobody has a password, it runs at once.
         fn ask_owner(&mut self, what: &str, cmd: &str) {
             let argv: Vec<String> = cmd.split_whitespace().map(String::from).collect();
-            self.ask_owner_argv(what, argv);
+            self.ask_owner_argv(what, argv, None);
+        }
+
+        /// The program the password window was asking for told it is not done (cancelled, the
+        /// window closed, or another request in its place).
+        fn refuse_asker(&mut self) {
+            if let Some(mut s) = self.sudo_asker.take() {
+                tell(&mut s, shell::ASK_NO);
+            }
         }
 
         /// The same with the program and its arguments apart (a path may hold spaces).
-        fn ask_owner_argv(&mut self, what: &str, argv: Vec<String>) {
+        fn ask_owner_argv(&mut self, what: &str, argv: Vec<String>, asker: Option<UnixStream>) {
+            self.refuse_asker();
+            self.sudo_asker = asker;
             let Some(a) = self.person.clone().filter(|_| !self.live) else {
                 self.run_root(&argv);
                 return;
@@ -1943,15 +1983,23 @@ mod desk {
         }
 
         fn run_root(&mut self, argv: &[String]) {
+            let asker = self.sudo_asker.take();
             let Some(prog) = argv.first() else { return };
             let cmd = argv.join(" ");
             match self.command_as(prog, true).args(&argv[1..]).spawn() {
                 Ok(c) => {
                     eprintln!("phai-display: started {cmd} as root ({})", c.id());
+                    if let Some(mut s) = asker {
+                        tell(&mut s, shell::ASK_YES);
+                        self.ask_jobs.push((c.id(), s));
+                    }
                     self.children.push(c);
                 }
                 Err(e) => {
                     eprintln!("phai-display: {cmd}: {e}");
+                    if let Some(mut s) = asker {
+                        tell(&mut s, shell::ASK_FAILED);
+                    }
                     self.toast(format!("เปิด {prog} ไม่ได้"));
                 }
             }
@@ -1981,7 +2029,10 @@ mod desk {
             }
             self.sudo_fails = 0;
             let host = self.sudo_host.take();
+            // the program that asked is answered by run_root, not refused as the window closes
+            let asker = self.sudo_asker.take();
             self.sudo_close();
+            self.sudo_asker = asker;
             if let Some(name) = host {
                 eprintln!("phai-display: the owner's password was right: set-hostname {name}");
                 self.rename_now(name);
@@ -1993,6 +2044,7 @@ mod desk {
         }
 
         fn sudo_close(&mut self) {
+            self.refuse_asker();
             self.sudo.password = String::new();
             self.sudo_host = None;
             self.sudo.note.clear();
@@ -3000,21 +3052,26 @@ mod desk {
                     }
                     let _ = s.set_nonblocking(false);
                     let _ = s.set_read_timeout(Some(Duration::from_millis(300)));
+                    let _ = s.set_write_timeout(Some(Duration::from_millis(300)));
+                    // one line (the program keeps the connection open for the answer: no end to wait for)
                     let mut line = String::new();
-                    let _ = std::io::Read::read_to_string(&mut std::io::Read::take(&s, 8192), &mut line);
-                    got.push(line);
+                    let _ = std::io::BufRead::read_line(&mut std::io::BufReader::new(std::io::Read::take(&s, 8192)), &mut line);
+                    got.push((line, s));
                 }
             }
-            for line in got {
+            for (line, mut s) in got {
                 match shell::OwnerAsk::parse(&line) {
                     Some(ask) => {
                         let (what, argv) = ask.plan();
                         eprintln!("phai-display: asked: {}", argv.join(" "));
-                        self.ask_owner_argv(&what, argv);
+                        self.ask_owner_argv(&what, argv, Some(s));
                         self.sudo.act = true;
                         self.sudo.only = ask.only();
                     }
-                    None => eprintln!("phai-display: a request not known, refused"),
+                    None => {
+                        eprintln!("phai-display: a request not known, refused");
+                        tell(&mut s, shell::ASK_NO);
+                    }
                 }
             }
         }

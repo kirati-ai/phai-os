@@ -638,8 +638,17 @@ pub fn frame_interval(hz: u32) -> std::time::Duration {
     std::time::Duration::from_micros(1_000_000 / hz as u64)
 }
 
+/// The answers on a `phai-ask` connection, a line each (phai-ui's `OwnerAnswer` reads them): the
+/// request is not done (the window cancelled or closed, another request in its place, a request
+/// not known); the password was right and it runs as root; then, when that ends, how.
+pub const ASK_NO: &str = "no";
+pub const ASK_YES: &str = "yes";
+pub const ASK_DONE: &str = "done";
+pub const ASK_FAILED: &str = "failed";
+
 /// A request from a program of the session (phai-app's `ask_owner`, the `phai-ask` socket): what
-/// to run as root after the owner's password. Only these; anything else is refused.
+/// to run as root after the owner's password. Only these; anything else is refused. The program
+/// keeps its connection open and is answered on it ([`ASK_NO`]...); one that closes it is not.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OwnerAsk {
     /// ไฟล์ at a folder, as the machine's keeper.

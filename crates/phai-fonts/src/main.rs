@@ -126,6 +126,24 @@ mod tests {
         let _ = std::fs::remove_file(&junk);
     }
 
+    /// ติดตั้งให้ทุกคน: what the owner's machine answers is said, and the button offered again when
+    /// it was not done.
+    #[test]
+    fn the_owner_s_answer_is_said() {
+        use phai_ui::drawn::OwnerAnswer;
+        let Some(k) = kanit() else { return eprintln!("skipped: no Kanit here") };
+        let mut f = font::Font::open(&k);
+        f.live_mut().off.insert("install_all".into());
+        f.heard(OwnerAnswer::No);
+        assert_eq!(f.live().text["status"], "ยกเลิกแล้ว ยังไม่ได้ติดตั้งให้ทุกคน");
+        assert!(!f.live().off.contains("install_all"), "asked again if wanted");
+        f.heard(OwnerAnswer::Yes);
+        assert!(f.live().text["status"].starts_with("กำลังติดตั้ง"));
+        f.heard(OwnerAnswer::Done(false));
+        assert_eq!(f.live().text["status"], "ติดตั้งให้ทุกคนไม่สำเร็จ");
+        assert!(!f.live().off.contains("install_all"));
+    }
+
     /// The list: every family once, the search and มีภาษาไทย narrow it, each row in its own face,
     /// เอาออก only for a family a person installed, and it takes it out of their folder.
     #[test]

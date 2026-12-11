@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::notes_ui::{clicked, menu_named, NotesEvents, FORM};
-use phai_ui::drawn::{Order, Program};
+use phai_ui::drawn::{Order, OwnerAnswer, OwnerAsked, Program};
 use phai_surface::{Control, Dialog, Edit, Form, Live, MenuItem};
 
 pub struct Notes {
@@ -23,6 +23,10 @@ pub struct Notes {
     order: Option<Order>,
     /// The file refused the page (a system file): the keeper was offered once.
     refused: bool,
+    /// Opened as the keeper asked of the owner, its answers read in each tick, and the draft
+    /// that goes with it (taken away when the owner cancels).
+    owner: Option<OwnerAsked>,
+    draft: Option<PathBuf>,
 }
 
 /// Whether this program runs as root (the machine's keeper).
@@ -91,7 +95,7 @@ impl Notes {
         live.css = crate::notes_ui::sheet();
         live.edits.insert("page".into(), Edit { caret: 0, ..Edit::new(text) });
         live.focus = Some("page".into());
-        let mut n = Notes { live, file, changed: None, state: String::new(), order: None, refused: false };
+        let mut n = Notes { live, file, changed: None, state: String::new(), order: None, refused: false, owner: None, draft: None };
         n.say(if n.text().is_empty() { "หน้าใหม่" } else { "เปิดแล้ว" });
         n
     }
@@ -171,10 +175,36 @@ impl Notes {
             return self.say(&format!("เก็บสิ่งที่พิมพ์ไม่ได้: {e}"));
         }
         let (file, d) = (self.file.to_string_lossy().into_owned(), draft.to_string_lossy().into_owned());
-        match phai_ui::drawn::ask_owner(&["notes", &file, &d]) {
-            Ok(()) => self.say("รอรหัสผ่านของเจ้าของเครื่อง"),
-            Err(e) => self.say(&format!("ขอสิทธิ์ไม่ได้: {e}")),
+        match phai_ui::drawn::ask_owner_answered(&["notes", &file, &d]) {
+            Ok(a) => {
+                self.owner = Some(a);
+                self.draft = Some(draft);
+                self.say("รอรหัสผ่านของเจ้าของเครื่อง");
+            }
+            Err(e) => {
+                let _ = std::fs::remove_file(&draft);
+                self.say(&format!("ขอสิทธิ์ไม่ได้: {e}"));
+            }
         }
+    }
+
+    /// What the owner's machine answered: cancelled (the draft taken away, nothing else changed),
+    /// or opened as the keeper (that window takes the draft).
+    pub fn heard(&mut self, a: OwnerAnswer) {
+        match a {
+            OwnerAnswer::No => {
+                if let Some(d) = self.draft.take() {
+                    let _ = std::fs::remove_file(d);
+                }
+                self.say("ยกเลิกแล้ว (ไม่ได้ใส่รหัสผ่านของเจ้าของเครื่อง)");
+            }
+            OwnerAnswer::Yes => {
+                self.draft = None;
+                self.say("เปิดในฐานะผู้ดูแลเครื่องแล้ว");
+            }
+            OwnerAnswer::Done(_) => {}
+        }
+        self.owner = None;
     }
 
     /// The next page, in the next file beside this one (the page before saved first).
@@ -278,6 +308,13 @@ impl Program for Notes {
 
     /// A second after the typing stops, the page is saved; the status row follows the caret.
     fn tick(&mut self) -> bool {
+        let got = self.owner.as_mut().map(|a| a.answers()).unwrap_or_default();
+        if !got.is_empty() {
+            for a in got {
+                self.heard(a);
+            }
+            return true;
+        }
         if self.changed.is_some_and(|t| t.elapsed() >= Duration::from_secs(1)) {
             self.write();
             return true;
@@ -295,6 +332,28 @@ impl Program for Notes {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The owner cancels the keeper's window: said, and the draft that would have gone with it
+    /// taken away; the keeper's window opened: said, and its draft left to it.
+    #[test]
+    fn the_owner_s_answer_is_said_and_the_draft_not_left() {
+        let dir = std::env::temp_dir().join(format!("phai-notes-ask-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut n = Notes::open(dir.join("hosts"));
+        let draft = dir.join("draft.txt");
+        std::fs::write(&draft, "ไผ่").unwrap();
+        n.draft = Some(draft.clone());
+        n.heard(OwnerAnswer::No);
+        assert!(!draft.exists(), "a cancelled draft is not left behind");
+        assert!(n.live().text["status"].contains("ยกเลิกแล้ว"), "{}", n.live().text["status"]);
+        std::fs::write(&draft, "ไผ่").unwrap();
+        n.draft = Some(draft.clone());
+        n.heard(OwnerAnswer::Yes);
+        assert!(draft.exists(), "the keeper's window takes it");
+        assert!(n.live().text["status"].contains("ผู้ดูแลเครื่องแล้ว"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_page_is_kept_in_its_file() {

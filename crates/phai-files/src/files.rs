@@ -18,7 +18,7 @@ use std::time::{Duration, Instant, SystemTime};
 use crate::files_ui::{clicked, menu_named, FilesEvents, FORM};
 use crate::fsys::{self, Clash, Entry, Job, Opener, Progress, SortBy};
 use crate::settings::Settings;
-use phai_ui::drawn::{Order, Program};
+use phai_ui::drawn::{Order, OwnerAnswer, OwnerAsked, Program};
 use phai_surface::{Column, Control, Dialog, Edit, Form, List, ListHit, Live, Menu, MenuItem, Picture, Rect, Row, View};
 
 /// Where a tab is.
@@ -87,6 +87,15 @@ struct Running {
 /// A small copy of a picture, made on the thumbnail thread: path, its time, its size, the copy.
 type Thumb = (PathBuf, i64, (usize, usize), Picture);
 
+/// What the owner was asked for (phai-display's password window), so its answer is said in words.
+#[derive(Debug, Clone, PartialEq)]
+enum OwnerJob {
+    /// ไฟล์ or สมุดจด opened as the machine's keeper.
+    Keeper,
+    /// A folder shared (or no longer), by its name.
+    Share { on: bool, name: String },
+}
+
 pub struct Files {
     live: Live,
     home: PathBuf,
@@ -123,6 +132,10 @@ pub struct Files {
     area: Rect,
     /// What the status says of work, for a moment after it ends.
     said: Option<(String, Instant)>,
+    /// A request to the owner (phai-display's password window), its answers read in each tick,
+    /// and what it was for.
+    owner: Option<OwnerAsked>,
+    owner_job: Option<OwnerJob>,
     /// What may be undone, the latest last (at most 50).
     undo: Vec<Undo>,
     /// The work running is an undo (not itself to be undone).
@@ -199,6 +212,8 @@ impl Files {
             icons: HashMap::new(),
             area: Rect::new(0, 0, FORM.size[0], FORM.size[1]),
             said: None,
+            owner: None,
+            owner_job: None,
             undo: Vec::new(),
             undoing: false,
             settings: Settings::default(),
@@ -805,9 +820,44 @@ impl Files {
         let text = !p.is_dir() && fsys::kind_of(&path, false).opener == Opener::Notes;
         let what = if p.is_dir() { "files" } else if text { "notes" } else { "files" };
         let path = if p.is_dir() || text { path } else { p.parent().map(|d| d.to_string_lossy().into_owned()).unwrap_or(path) };
-        match phai_ui::drawn::ask_owner(&[what, &path]) {
-            Ok(()) => self.say("รอรหัสผ่านของเจ้าของเครื่อง".into()),
+        self.ask_owner(&[what, &path], OwnerJob::Keeper, "รอรหัสผ่านของเจ้าของเครื่อง".into());
+    }
+
+    /// Asks the owner (phai-display's password window), the answer heard in the tick.
+    fn ask_owner(&mut self, request: &[&str], job: OwnerJob, waiting: String) {
+        match phai_ui::drawn::ask_owner_answered(request) {
+            Ok(a) => {
+                self.owner = Some(a);
+                self.owner_job = Some(job);
+                self.say(waiting);
+            }
             Err(e) => self.say(format!("ขอสิทธิ์ไม่ได้: {e}")),
+        }
+    }
+
+    /// What the owner's machine answered, said: cancelled, opened, shared (the folder read again)
+    /// or not.
+    fn heard(&mut self, a: OwnerAnswer) {
+        let Some(job) = self.owner_job.clone() else { return };
+        let verb = |on: bool| if on { "แชร์" } else { "เลิกแชร์" };
+        let words = match (&job, a) {
+            (_, OwnerAnswer::No) => "ยกเลิกแล้ว (ไม่ได้ใส่รหัสผ่านของเจ้าของเครื่อง)".to_string(),
+            (OwnerJob::Keeper, OwnerAnswer::Yes) => "เปิดในฐานะผู้ดูแลเครื่องแล้ว".into(),
+            // the keeper's window was closed: nothing to say
+            (OwnerJob::Keeper, OwnerAnswer::Done(_)) => String::new(),
+            (OwnerJob::Share { on, name }, OwnerAnswer::Yes) => format!("กำลัง{}โฟลเดอร์ {name}…", verb(*on)),
+            (OwnerJob::Share { on, name }, OwnerAnswer::Done(true)) => format!("{}โฟลเดอร์ {name} แล้ว", verb(*on)),
+            (OwnerJob::Share { on, name }, OwnerAnswer::Done(false)) => format!("{}โฟลเดอร์ {name} ไม่สำเร็จ", verb(*on)),
+        };
+        if a != OwnerAnswer::Yes || job == OwnerJob::Keeper {
+            self.owner = None;
+            self.owner_job = None;
+        }
+        if a == OwnerAnswer::Done(true) && job != OwnerJob::Keeper {
+            self.read();
+        }
+        if !words.is_empty() {
+            self.say(words);
         }
     }
 
@@ -1207,10 +1257,9 @@ impl Files {
                 if let [d] = self.chosen().as_slice() {
                     let on = !fsys::shares().contains(d);
                     let path = d.to_string_lossy().into_owned();
-                    match phai_ui::drawn::ask_owner(&[if on { "share" } else { "unshare" }, &path]) {
-                        Ok(()) => self.say(format!("{} รอรหัสผ่านของเจ้าของเครื่อง", if on { "แชร์" } else { "เลิกแชร์" })),
-                        Err(e) => self.say(format!("ขอสิทธิ์ไม่ได้: {e}")),
-                    }
+                    let name = d.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.clone());
+                    let waiting = format!("{} รอรหัสผ่านของเจ้าของเครื่อง", if on { "แชร์" } else { "เลิกแชร์" });
+                    self.ask_owner(&[if on { "share" } else { "unshare" }, &path], OwnerJob::Share { on, name }, waiting);
                 }
             }
             "admin" => self.as_keeper(),
@@ -1853,10 +1902,7 @@ impl Program for Files {
             }
             Ask::Delete(files) if id == "ok" => self.start(Job::Delete { from: files }, Clash::KeepBoth),
             Ask::Trash(files) if id == "ok" => self.start(Job::Trash { from: files, trash: self.trash() }, Clash::KeepBoth),
-            Ask::Admin(d) if id == "ok" => match phai_ui::drawn::ask_owner(&["files", &d.to_string_lossy()]) {
-                Ok(()) => self.say("รอรหัสผ่านของเจ้าของเครื่อง".into()),
-                Err(e) => self.say(format!("ขอสิทธิ์ไม่ได้: {e}")),
-            },
+            Ask::Admin(d) if id == "ok" => self.ask_owner(&["files", &d.to_string_lossy()], OwnerJob::Keeper, "รอรหัสผ่านของเจ้าของเครื่อง".into()),
             Ask::EmptyTrash if id == "ok" => {
                 let t = self.trash();
                 let files: Vec<PathBuf> = fsys::trash_list(&t).into_iter().flat_map(|x| [x.entry.path, x.info]).collect();
@@ -1884,7 +1930,12 @@ impl Program for Files {
     }
 
     fn tick(&mut self) -> bool {
-        self.news()
+        let got = self.owner.as_mut().map(|a| a.answers()).unwrap_or_default();
+        let heard = !got.is_empty();
+        for a in got {
+            self.heard(a);
+        }
+        self.news() | heard
     }
 
     fn order(&mut self) -> Option<Order> {
@@ -1932,6 +1983,31 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    /// What the owner answered a share is said in words, the folder read again when it was done;
+    /// a cancel says so and asks nothing more.
+    #[test]
+    fn the_owner_s_answer_is_said() {
+        let d = tmp("owner");
+        let mut f = Files::open(d.clone(), d.clone());
+        f.owner_job = Some(OwnerJob::Share { on: true, name: "งาน".into() });
+        f.heard(OwnerAnswer::Yes);
+        assert_eq!(f.said.as_ref().unwrap().0, "กำลังแชร์โฟลเดอร์ งาน…");
+        assert!(f.owner_job.is_some(), "still waiting for its end");
+        f.heard(OwnerAnswer::Done(true));
+        assert_eq!(f.said.as_ref().unwrap().0, "แชร์โฟลเดอร์ งาน แล้ว");
+        assert!(f.owner_job.is_none());
+        f.owner_job = Some(OwnerJob::Share { on: false, name: "งาน".into() });
+        f.heard(OwnerAnswer::Done(false));
+        assert_eq!(f.said.as_ref().unwrap().0, "เลิกแชร์โฟลเดอร์ งาน ไม่สำเร็จ");
+        f.owner_job = Some(OwnerJob::Keeper);
+        f.heard(OwnerAnswer::No);
+        assert!(f.said.as_ref().unwrap().0.starts_with("ยกเลิกแล้ว"));
+        assert!(f.owner_job.is_none());
+        f.heard(OwnerAnswer::Yes);
+        assert!(f.said.as_ref().unwrap().0.starts_with("ยกเลิกแล้ว"), "nothing asked: nothing said");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     fn wait(f: &mut Files) {

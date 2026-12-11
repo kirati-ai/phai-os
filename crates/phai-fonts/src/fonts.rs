@@ -17,7 +17,7 @@ use crate::fonts_ui::{clicked, FontsEvents, FORM};
 use phai_font::install;
 use phai_font::system::FontName;
 use phai_surface::{Control, Dialog, Form, List, Live, Painter, Rect, Row};
-use phai_ui::drawn::Program;
+use phai_ui::drawn::{OwnerAnswer, OwnerAsked, Program};
 
 /// Where a family a person may take out is installed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,6 +44,8 @@ pub struct Fonts {
     /// A family of the machine's being taken out by the owner (after the password), since when:
     /// the line says when it is gone, or that it was not after a while (the password not given).
     pub taking: Option<(String, Instant)>,
+    /// The request to the owner for it, its answers read in each tick.
+    owner: Option<OwnerAsked>,
 }
 
 impl Fonts {
@@ -53,7 +55,7 @@ impl Fonts {
 
     /// The list with these folders taken as the person's and the machine's.
     pub fn with_folders(person: Option<PathBuf>, machine: PathBuf) -> Fonts {
-        let mut f = Fonts { live: Live { css: crate::fonts_ui::sheet(), ..Live::default() }, all: Vec::new(), mine: HashMap::new(), folders: (person, machine), stamp: 0, looked: Instant::now(), asked: None, taking: None };
+        let mut f = Fonts { live: Live { css: crate::fonts_ui::sheet(), ..Live::default() }, all: Vec::new(), mine: HashMap::new(), folders: (person, machine), stamp: 0, looked: Instant::now(), asked: None, taking: None, owner: None };
         f.read();
         f
     }
@@ -148,6 +150,27 @@ impl Fonts {
         self.live.set_text("note", s.into());
     }
 
+    /// What the owner's machine answered about the family asked to be taken out.
+    pub fn heard(&mut self, a: OwnerAnswer) {
+        let Some((family, _)) = self.taking.clone() else { return };
+        match a {
+            OwnerAnswer::Yes => self.note(format!("กำลังเอาฟอนต์ {family} ออก…")),
+            OwnerAnswer::No => {
+                self.taking = None;
+                self.owner = None;
+                self.note(format!("ยกเลิกแล้ว ยังไม่ได้เอาฟอนต์ {family} ออก"));
+            }
+            OwnerAnswer::Done(ok) => {
+                self.owner = None;
+                self.read();
+                if !self.taken() && !ok {
+                    self.taking = None;
+                    self.note(format!("เอาฟอนต์ {family} ออกไม่สำเร็จ"));
+                }
+            }
+        }
+    }
+
     /// The family the owner was asked to take out: gone (said so), or not after a while (said so).
     fn taken(&mut self) -> bool {
         let Some((family, since)) = self.taking.clone() else { return false };
@@ -182,10 +205,11 @@ impl Fonts {
                 }
                 self.read();
             }
-            Some(Place::Machine) => match phai_ui::drawn::ask_owner(&["unfont", install::MACHINE, family]) {
-                Ok(()) => {
+            Some(Place::Machine) => match phai_ui::drawn::ask_owner_answered(&["unfont", install::MACHINE, family]) {
+                Ok(a) => {
                     self.note("รอรหัสผ่านของเจ้าของเครื่อง…");
                     self.taking = Some((family.to_string(), Instant::now()));
+                    self.owner = Some(a);
                 }
                 Err(e) => self.note(format!("ขอสิทธิ์ไม่ได้: {e}")),
             },
@@ -251,17 +275,23 @@ impl Program for Fonts {
         }
     }
 
-    /// The fonts folders looked at once a second: the list read again when a font came or went.
+    /// The owner's answers read; the fonts folders looked at once a second: the list read again when
+    /// a font came or went.
     fn tick(&mut self) -> bool {
+        let got = self.owner.as_mut().map(|a| a.answers()).unwrap_or_default();
+        let heard = !got.is_empty();
+        for a in got {
+            self.heard(a);
+        }
         if self.looked.elapsed() < Duration::from_secs(1) {
-            return false;
+            return heard;
         }
         self.looked = Instant::now();
         let changed = phai_font::system::stamp() != self.stamp;
         if changed {
             self.read();
         }
-        changed | self.taken()
+        heard | changed | self.taken()
     }
 
     /// The family chosen in its own face, in the card beside the list.
@@ -323,6 +353,23 @@ mod tests {
             assert!(l.taken());
             assert!(l.live.text["note"].starts_with("ยังไม่ได้เอาฟอนต์ Kanit ออก"));
         }
+        // the owner cancels: said at once, nothing waited for
+        l.taking = Some(("Kanit".into(), Instant::now()));
+        l.heard(OwnerAnswer::Yes);
+        assert_eq!(l.live.text["note"], "กำลังเอาฟอนต์ Kanit ออก…");
+        l.heard(OwnerAnswer::No);
+        assert_eq!(l.live.text["note"], "ยกเลิกแล้ว ยังไม่ได้เอาฟอนต์ Kanit ออก");
+        assert!(l.taking.is_none());
+        // it ran and failed (the family still there): said so
+        l.taking = Some(("Kanit".into(), Instant::now()));
+        l.heard(OwnerAnswer::Done(false));
+        assert_eq!(l.live.text["note"], "เอาฟอนต์ Kanit ออกไม่สำเร็จ");
+        // it ran and the family is gone: said it is out
+        let file = install::files_in(&machine).into_iter().next().unwrap().0;
+        std::fs::remove_file(file).unwrap();
+        l.taking = Some(("Kanit".into(), Instant::now()));
+        l.heard(OwnerAnswer::Done(true));
+        assert_eq!(l.live.text["note"], "เอาฟอนต์ Kanit ออกจากเครื่องแล้ว");
         let _ = std::fs::remove_dir_all(&machine);
     }
 }
