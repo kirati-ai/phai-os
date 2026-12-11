@@ -91,7 +91,7 @@ id = "p_home"
 text = "หน้าแรก"
 class = "nav tile tile-gray"
 image = "menu"
-bounds = [10, 84, 220, 38]
+bounds = [10, 84, 220, 36]
 on_click = "page_home"
 
 [[control]]
@@ -100,7 +100,7 @@ id = "p_system"
 text = "ระบบ"
 class = "nav tile tile-slate"
 image = "memory"
-bounds = [10, 128, 220, 38]
+bounds = [10, 126, 220, 36]
 on_click = "page_system"
 
 [[control]]
@@ -109,7 +109,7 @@ id = "p_network"
 text = "เครือข่าย"
 class = "nav tile tile-blue"
 image = "network"
-bounds = [10, 172, 220, 38]
+bounds = [10, 168, 220, 36]
 on_click = "page_network"
 
 [[control]]
@@ -118,7 +118,7 @@ id = "p_look"
 text = "หน้าตา"
 class = "nav tile tile-violet"
 image = "window"
-bounds = [10, 216, 220, 38]
+bounds = [10, 210, 220, 36]
 on_click = "page_look"
 
 [[control]]
@@ -127,7 +127,7 @@ id = "p_programs"
 text = "โปรแกรม"
 class = "nav tile tile-green"
 image = "install"
-bounds = [10, 260, 220, 38]
+bounds = [10, 252, 220, 36]
 on_click = "page_programs"
 
 [[control]]
@@ -136,7 +136,7 @@ id = "p_users"
 text = "ผู้ใช้"
 class = "nav tile tile-orange"
 image = "user"
-bounds = [10, 304, 220, 38]
+bounds = [10, 294, 220, 36]
 on_click = "page_users"
 
 [[control]]
@@ -145,7 +145,7 @@ id = "p_time"
 text = "เวลาและภาษา"
 class = "nav tile tile-pink"
 image = "clock"
-bounds = [10, 348, 220, 38]
+bounds = [10, 336, 220, 36]
 on_click = "page_time"
 
 [[control]]
@@ -154,7 +154,7 @@ id = "p_windows"
 text = "โปรแกรม Windows"
 class = "nav tile tile-teal"
 image = "office"
-bounds = [10, 392, 220, 38]
+bounds = [10, 378, 220, 36]
 on_click = "page_windows"
 
 [[control]]
@@ -163,7 +163,7 @@ id = "p_update"
 text = "อัปเดต"
 class = "nav tile tile-indigo"
 image = "update"
-bounds = [10, 436, 220, 38]
+bounds = [10, 420, 220, 36]
 on_click = "page_update"
 
 [[control]]
@@ -172,7 +172,7 @@ id = "p_office"
 text = "ออฟฟิศ"
 class = "nav tile tile-green"
 image = "share"
-bounds = [10, 480, 220, 38]
+bounds = [10, 462, 220, 36]
 on_click = "page_office"
 
 [[control]]
@@ -955,7 +955,7 @@ text = "พลังงานและแบตเตอรี่"
 class = "nav tile tile-orange"
 image = "battery-charge"
 on_click = "page_power"
-bounds = [10, 524, 220, 38]
+bounds = [10, 504, 220, 36]
 
 [[control]]
 kind = "panel"
@@ -1367,7 +1367,7 @@ text = "เครื่องพิมพ์"
 class = "nav tile tile-slate"
 image = "printer"
 on_click = "page_print"
-bounds = [10, 568, 220, 38]
+bounds = [10, 546, 220, 36]
 
 [[control]]
 kind = "button"
@@ -1650,3 +1650,305 @@ image = "cancel"
 on_click = "job_cancel"
 class = "flat"
 bounds = [722, 598, 258, 32]
+
+[[control]]
+kind = "button"
+id = "p_bt"
+text = "บลูทูธ"
+class = "nav tile tile-blue"
+image = "bluetooth"
+on_click = "page_bt"
+bounds = [10, 588, 220, 36]
+
+[[control]]
+kind = "panel"
+id = "g_bt"
+class = "group"
+bounds = [260, 112, 720, 72]
+
+[[control]]
+kind = "picture"
+id = "bt_pic"
+class = "tile tile-blue"
+image = "bluetooth"
+bounds = [276, 132, 32, 32]
+
+[[control]]
+kind = "label"
+id = "bt_title"
+text = "บลูทูธ"
+bold = true
+bounds = [320, 124, 560, 24]
+
+[[control]]
+kind = "label"
+id = "bt_sub"
+text = ""
+class = "dim"
+bounds = [320, 148, 560, 20]
+
+[[control]]
+kind = "checkbox"
+id = "bt_power"
+class = "switch"
+on_click = "bt_power"
+bounds = [918, 135, 46, 26]
+
+[[control]]
+kind = "button"
+id = "bt_scan"
+text = "ค้นหาอุปกรณ์"
+image = "search"
+on_click = "bt_scan"
+bounds = [260, 194, 170, 34]
+
+[[control]]
+kind = "label"
+id = "bt_note"
+text = ""
+class = "dim"
+bounds = [442, 200, 538, 22]
+
+[[control]]
+kind = "list"
+id = "bt_devices"
+text = "ยังไม่พบอุปกรณ์"
+bounds = [260, 238, 300, 392]
+
+[[control]]
+kind = "panel"
+id = "g_btd"
+class = "group"
+bounds = [572, 238, 408, 214]
+
+[[control]]
+kind = "picture"
+id = "btd_pic"
+class = "tile tile-blue"
+image = "bluetooth"
+bounds = [588, 254, 32, 32]
+
+[[control]]
+kind = "picture"
+id = "btd_pic_keyboard"
+class = "tile tile-blue"
+image = "keyboard"
+bounds = [588, 254, 32, 32]
+
+[[control]]
+kind = "picture"
+id = "btd_pic_mouse"
+class = "tile tile-blue"
+image = "mouse"
+bounds = [588, 254, 32, 32]
+
+[[control]]
+kind = "picture"
+id = "btd_pic_headphones"
+class = "tile tile-blue"
+image = "headphones"
+bounds = [588, 254, 32, 32]
+
+[[control]]
+kind = "picture"
+id = "btd_pic_phone"
+class = "tile tile-blue"
+image = "phone"
+bounds = [588, 254, 32, 32]
+
+[[control]]
+kind = "picture"
+id = "btd_pic_gamepad"
+class = "tile tile-blue"
+image = "gamepad"
+bounds = [588, 254, 32, 32]
+
+[[control]]
+kind = "picture"
+id = "btd_pic_window"
+class = "tile tile-blue"
+image = "window"
+bounds = [588, 254, 32, 32]
+
+[[control]]
+kind = "picture"
+id = "btd_pic_printer"
+class = "tile tile-blue"
+image = "printer"
+bounds = [588, 254, 32, 32]
+
+[[control]]
+kind = "label"
+id = "btd_name"
+text = ""
+bold = true
+bounds = [630, 250, 334, 24]
+
+[[control]]
+kind = "label"
+id = "btd_state"
+text = ""
+class = "dim"
+bounds = [630, 274, 334, 20]
+
+[[control]]
+kind = "label"
+id = "btd_where"
+text = ""
+class = "dim"
+bounds = [588, 302, 376, 20]
+
+[[control]]
+kind = "label"
+id = "btd_signal"
+text = ""
+class = "dim"
+bounds = [588, 326, 376, 20]
+
+[[control]]
+kind = "label"
+id = "lbl_btbat"
+text = "แบตเตอรี่"
+bounds = [588, 352, 120, 20]
+
+[[control]]
+kind = "progress"
+id = "btbat"
+max = 100
+bounds = [712, 357, 196, 10]
+
+[[control]]
+kind = "label"
+id = "btbat_p"
+text = ""
+class = "dim"
+bounds = [914, 352, 50, 20]
+
+[[control]]
+kind = "button"
+id = "btd_pair"
+text = "จับคู่"
+image = "add"
+on_click = "btd_pair"
+bounds = [588, 404, 136, 32]
+
+[[control]]
+kind = "button"
+id = "btd_connect"
+text = "เชื่อมต่อ"
+on_click = "btd_connect"
+bounds = [730, 404, 150, 32]
+
+[[control]]
+kind = "button"
+id = "btd_disconnect"
+text = "ตัดการเชื่อมต่อ"
+class = "flat"
+on_click = "btd_disconnect"
+bounds = [730, 404, 150, 32]
+
+[[control]]
+kind = "button"
+id = "btd_forget"
+text = "เลิกจับคู่"
+class = "flat"
+image = "delete"
+on_click = "btd_forget"
+bounds = [588, 404, 136, 32]
+
+[[control]]
+kind = "panel"
+id = "g_ask"
+class = "group"
+bounds = [572, 464, 408, 166]
+
+[[control]]
+kind = "picture"
+id = "ask_pic"
+class = "tile tile-orange"
+image = "key"
+bounds = [588, 480, 32, 32]
+
+[[control]]
+kind = "label"
+id = "ask_title"
+text = "จับคู่อุปกรณ์"
+bold = true
+bounds = [630, 476, 334, 24]
+
+[[control]]
+kind = "label"
+id = "ask_text"
+text = ""
+bounds = [630, 500, 334, 22]
+
+[[control]]
+kind = "label"
+id = "ask_num"
+text = ""
+bold = true
+font_size = 18
+bounds = [630, 520, 334, 28]
+
+[[control]]
+kind = "edit"
+id = "ask_code"
+text = "พิมพ์ตัวเลขที่นี่"
+bounds = [588, 546, 376, 34]
+
+[[control]]
+kind = "button"
+id = "ask_yes"
+text = "ตกลง"
+class = "primary"
+image = "yes"
+on_click = "ask_yes"
+bounds = [588, 588, 184, 32]
+
+[[control]]
+kind = "button"
+id = "ask_no"
+text = "ไม่ใช่ ยกเลิก"
+class = "flat"
+on_click = "ask_no"
+bounds = [780, 588, 184, 32]
+
+[[control]]
+kind = "label"
+id = "sec_bta"
+text = "ตัวรับส่งบลูทูธของเครื่องนี้"
+class = "section"
+bounds = [574, 466, 406, 22]
+
+[[control]]
+kind = "panel"
+id = "g_bta"
+class = "group"
+bounds = [572, 490, 408, 140]
+
+[[control]]
+kind = "label"
+id = "bta_0"
+text = ""
+bounds = [588, 502, 376, 20]
+
+[[control]]
+kind = "label"
+id = "bta_1"
+text = ""
+class = "dim"
+bounds = [588, 526, 376, 20]
+
+[[control]]
+kind = "label"
+id = "bta_2"
+text = ""
+class = "dim"
+bounds = [588, 550, 376, 20]
+
+[[control]]
+kind = "label"
+id = "bta_3"
+text = ""
+class = "dim"
+bounds = [588, 574, 376, 44]

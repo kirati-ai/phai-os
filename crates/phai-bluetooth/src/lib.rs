@@ -17,6 +17,7 @@
 
 pub mod addr;
 pub mod att;
+pub mod client;
 #[cfg(unix)]
 mod bluetooth;
 pub mod control;

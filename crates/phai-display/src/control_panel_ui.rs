@@ -24,16 +24,16 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Picture, id: "person_pic", text: "", bounds: [22, 22, 40, 40], anchor: 3, class: "", image: "user", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "person", text: "ผู้ใช้", bounds: [72, 20, 150, 24], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "person_sub", text: "เจ้าของเครื่อง", bounds: [72, 44, 150, 20], anchor: 3, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Button, id: "p_home", text: "หน้าแรก", bounds: [10, 84, 220, 38], anchor: 3, class: "nav tile tile-gray", image: "menu", font_size: 0, bold: false, on_click: "page_home" },
-        Control { kind: Kind::Button, id: "p_system", text: "ระบบ", bounds: [10, 128, 220, 38], anchor: 3, class: "nav tile tile-slate", image: "memory", font_size: 0, bold: false, on_click: "page_system" },
-        Control { kind: Kind::Button, id: "p_network", text: "เครือข่าย", bounds: [10, 172, 220, 38], anchor: 3, class: "nav tile tile-blue", image: "network", font_size: 0, bold: false, on_click: "page_network" },
-        Control { kind: Kind::Button, id: "p_look", text: "หน้าตา", bounds: [10, 216, 220, 38], anchor: 3, class: "nav tile tile-violet", image: "window", font_size: 0, bold: false, on_click: "page_look" },
-        Control { kind: Kind::Button, id: "p_programs", text: "โปรแกรม", bounds: [10, 260, 220, 38], anchor: 3, class: "nav tile tile-green", image: "install", font_size: 0, bold: false, on_click: "page_programs" },
-        Control { kind: Kind::Button, id: "p_users", text: "ผู้ใช้", bounds: [10, 304, 220, 38], anchor: 3, class: "nav tile tile-orange", image: "user", font_size: 0, bold: false, on_click: "page_users" },
-        Control { kind: Kind::Button, id: "p_time", text: "เวลาและภาษา", bounds: [10, 348, 220, 38], anchor: 3, class: "nav tile tile-pink", image: "clock", font_size: 0, bold: false, on_click: "page_time" },
-        Control { kind: Kind::Button, id: "p_windows", text: "โปรแกรม Windows", bounds: [10, 392, 220, 38], anchor: 3, class: "nav tile tile-teal", image: "office", font_size: 0, bold: false, on_click: "page_windows" },
-        Control { kind: Kind::Button, id: "p_update", text: "อัปเดต", bounds: [10, 436, 220, 38], anchor: 3, class: "nav tile tile-indigo", image: "update", font_size: 0, bold: false, on_click: "page_update" },
-        Control { kind: Kind::Button, id: "p_office", text: "ออฟฟิศ", bounds: [10, 480, 220, 38], anchor: 3, class: "nav tile tile-green", image: "share", font_size: 0, bold: false, on_click: "page_office" },
+        Control { kind: Kind::Button, id: "p_home", text: "หน้าแรก", bounds: [10, 84, 220, 36], anchor: 3, class: "nav tile tile-gray", image: "menu", font_size: 0, bold: false, on_click: "page_home" },
+        Control { kind: Kind::Button, id: "p_system", text: "ระบบ", bounds: [10, 126, 220, 36], anchor: 3, class: "nav tile tile-slate", image: "memory", font_size: 0, bold: false, on_click: "page_system" },
+        Control { kind: Kind::Button, id: "p_network", text: "เครือข่าย", bounds: [10, 168, 220, 36], anchor: 3, class: "nav tile tile-blue", image: "network", font_size: 0, bold: false, on_click: "page_network" },
+        Control { kind: Kind::Button, id: "p_look", text: "หน้าตา", bounds: [10, 210, 220, 36], anchor: 3, class: "nav tile tile-violet", image: "window", font_size: 0, bold: false, on_click: "page_look" },
+        Control { kind: Kind::Button, id: "p_programs", text: "โปรแกรม", bounds: [10, 252, 220, 36], anchor: 3, class: "nav tile tile-green", image: "install", font_size: 0, bold: false, on_click: "page_programs" },
+        Control { kind: Kind::Button, id: "p_users", text: "ผู้ใช้", bounds: [10, 294, 220, 36], anchor: 3, class: "nav tile tile-orange", image: "user", font_size: 0, bold: false, on_click: "page_users" },
+        Control { kind: Kind::Button, id: "p_time", text: "เวลาและภาษา", bounds: [10, 336, 220, 36], anchor: 3, class: "nav tile tile-pink", image: "clock", font_size: 0, bold: false, on_click: "page_time" },
+        Control { kind: Kind::Button, id: "p_windows", text: "โปรแกรม Windows", bounds: [10, 378, 220, 36], anchor: 3, class: "nav tile tile-teal", image: "office", font_size: 0, bold: false, on_click: "page_windows" },
+        Control { kind: Kind::Button, id: "p_update", text: "อัปเดต", bounds: [10, 420, 220, 36], anchor: 3, class: "nav tile tile-indigo", image: "update", font_size: 0, bold: false, on_click: "page_update" },
+        Control { kind: Kind::Button, id: "p_office", text: "ออฟฟิศ", bounds: [10, 462, 220, 36], anchor: 3, class: "nav tile tile-green", image: "share", font_size: 0, bold: false, on_click: "page_office" },
         Control { kind: Kind::Panel, id: "divider", text: "", bounds: [240, 10, 1, 620], anchor: 11, class: "line", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Edit, id: "search", text: "ค้นหาการตั้งค่า", bounds: [260, 14, 480, 36], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "title", text: "หน้าแรก", bounds: [260, 62, 700, 40], anchor: 7, class: "heading", image: "", font_size: 0, bold: false, on_click: "" },
@@ -139,7 +139,7 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Button, id: "office_join", text: "เข้าร่วม", bounds: [736, 500, 140, 38], anchor: 9, class: "primary", image: "forward", font_size: 0, bold: false, on_click: "office_join" },
         Control { kind: Kind::Button, id: "office_leave", text: "ออกจากออฟฟิศ", bounds: [260, 208, 200, 38], anchor: 3, class: "", image: "close", font_size: 0, bold: false, on_click: "office_leave" },
         Control { kind: Kind::Label, id: "office_note", text: "", bounds: [260, 552, 720, 28], anchor: 13, class: "", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Button, id: "p_power", text: "พลังงานและแบตเตอรี่", bounds: [10, 524, 220, 38], anchor: 3, class: "nav tile tile-orange", image: "battery-charge", font_size: 0, bold: false, on_click: "page_power" },
+        Control { kind: Kind::Button, id: "p_power", text: "พลังงานและแบตเตอรี่", bounds: [10, 504, 220, 36], anchor: 3, class: "nav tile tile-orange", image: "battery-charge", font_size: 0, bold: false, on_click: "page_power" },
         Control { kind: Kind::Panel, id: "g_batt", text: "", bounds: [260, 112, 720, 72], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Picture, id: "t_batt", text: "", bounds: [276, 134, 28, 28], anchor: 3, class: "tile tile-green", image: "battery-charge", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "batt_pct", text: "ใช้ไฟบ้าน", bounds: [316, 118, 300, 32], anchor: 3, class: "", image: "", font_size: 15, bold: true, on_click: "" },
@@ -201,7 +201,7 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Label, id: "lbl_crit", text: "เหลือ", bounds: [642, 590, 66, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Combo, id: "critical_at", text: "5%", bounds: [712, 587, 96, 30], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "power_changed" },
         Control { kind: Kind::Combo, id: "critical_do", text: "ไฮเบอร์เนต", bounds: [814, 587, 152, 30], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "power_changed" },
-        Control { kind: Kind::Button, id: "p_print", text: "เครื่องพิมพ์", bounds: [10, 568, 220, 38], anchor: 3, class: "nav tile tile-slate", image: "printer", font_size: 0, bold: false, on_click: "page_print" },
+        Control { kind: Kind::Button, id: "p_print", text: "เครื่องพิมพ์", bounds: [10, 546, 220, 36], anchor: 3, class: "nav tile tile-slate", image: "printer", font_size: 0, bold: false, on_click: "page_print" },
         Control { kind: Kind::Button, id: "print_find", text: "ค้นหาใหม่", bounds: [260, 112, 150, 34], anchor: 3, class: "flat", image: "search", font_size: 0, bold: false, on_click: "print_find" },
         Control { kind: Kind::Edit, id: "print_addr", text: "หรือพิมพ์ที่อยู่เครื่องพิมพ์ เช่น 192.168.1.40", bounds: [420, 112, 380, 34], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Button, id: "print_add", text: "เพิ่มตามที่อยู่", bounds: [810, 112, 170, 34], anchor: 3, class: "", image: "add", font_size: 0, bold: false, on_click: "print_add" },
@@ -244,6 +244,49 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Label, id: "sec_jobs", text: "งานที่รอพิมพ์", bounds: [724, 468, 256, 22], anchor: 3, class: "section", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::List, id: "jobs", text: "ไม่มีงานค้าง", bounds: [722, 492, 258, 100], anchor: 3, class: "compact", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Button, id: "job_cancel", text: "ยกเลิกงานที่เลือก", bounds: [722, 598, 258, 32], anchor: 3, class: "flat", image: "cancel", font_size: 0, bold: false, on_click: "job_cancel" },
+        Control { kind: Kind::Button, id: "p_bt", text: "บลูทูธ", bounds: [10, 588, 220, 36], anchor: 3, class: "nav tile tile-blue", image: "bluetooth", font_size: 0, bold: false, on_click: "page_bt" },
+        Control { kind: Kind::Panel, id: "g_bt", text: "", bounds: [260, 112, 720, 72], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Picture, id: "bt_pic", text: "", bounds: [276, 132, 32, 32], anchor: 3, class: "tile tile-blue", image: "bluetooth", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "bt_title", text: "บลูทูธ", bounds: [320, 124, 560, 24], anchor: 3, class: "", image: "", font_size: 0, bold: true, on_click: "" },
+        Control { kind: Kind::Label, id: "bt_sub", text: "", bounds: [320, 148, 560, 20], anchor: 3, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Check, id: "bt_power", text: "", bounds: [918, 135, 46, 26], anchor: 3, class: "switch", image: "", font_size: 0, bold: false, on_click: "bt_power" },
+        Control { kind: Kind::Button, id: "bt_scan", text: "ค้นหาอุปกรณ์", bounds: [260, 194, 170, 34], anchor: 3, class: "", image: "search", font_size: 0, bold: false, on_click: "bt_scan" },
+        Control { kind: Kind::Label, id: "bt_note", text: "", bounds: [442, 200, 538, 22], anchor: 3, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::List, id: "bt_devices", text: "ยังไม่พบอุปกรณ์", bounds: [260, 238, 300, 392], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Panel, id: "g_btd", text: "", bounds: [572, 238, 408, 214], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Picture, id: "btd_pic", text: "", bounds: [588, 254, 32, 32], anchor: 3, class: "tile tile-blue", image: "bluetooth", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Picture, id: "btd_pic_keyboard", text: "", bounds: [588, 254, 32, 32], anchor: 3, class: "tile tile-blue", image: "keyboard", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Picture, id: "btd_pic_mouse", text: "", bounds: [588, 254, 32, 32], anchor: 3, class: "tile tile-blue", image: "mouse", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Picture, id: "btd_pic_headphones", text: "", bounds: [588, 254, 32, 32], anchor: 3, class: "tile tile-blue", image: "headphones", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Picture, id: "btd_pic_phone", text: "", bounds: [588, 254, 32, 32], anchor: 3, class: "tile tile-blue", image: "phone", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Picture, id: "btd_pic_gamepad", text: "", bounds: [588, 254, 32, 32], anchor: 3, class: "tile tile-blue", image: "gamepad", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Picture, id: "btd_pic_window", text: "", bounds: [588, 254, 32, 32], anchor: 3, class: "tile tile-blue", image: "window", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Picture, id: "btd_pic_printer", text: "", bounds: [588, 254, 32, 32], anchor: 3, class: "tile tile-blue", image: "printer", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "btd_name", text: "", bounds: [630, 250, 334, 24], anchor: 3, class: "", image: "", font_size: 0, bold: true, on_click: "" },
+        Control { kind: Kind::Label, id: "btd_state", text: "", bounds: [630, 274, 334, 20], anchor: 3, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "btd_where", text: "", bounds: [588, 302, 376, 20], anchor: 3, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "btd_signal", text: "", bounds: [588, 326, 376, 20], anchor: 3, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "lbl_btbat", text: "แบตเตอรี่", bounds: [588, 352, 120, 20], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Progress, id: "btbat", text: "", bounds: [712, 357, 196, 10], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "btbat_p", text: "", bounds: [914, 352, 50, 20], anchor: 3, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Button, id: "btd_pair", text: "จับคู่", bounds: [588, 404, 136, 32], anchor: 3, class: "", image: "add", font_size: 0, bold: false, on_click: "btd_pair" },
+        Control { kind: Kind::Button, id: "btd_connect", text: "เชื่อมต่อ", bounds: [730, 404, 150, 32], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "btd_connect" },
+        Control { kind: Kind::Button, id: "btd_disconnect", text: "ตัดการเชื่อมต่อ", bounds: [730, 404, 150, 32], anchor: 3, class: "flat", image: "", font_size: 0, bold: false, on_click: "btd_disconnect" },
+        Control { kind: Kind::Button, id: "btd_forget", text: "เลิกจับคู่", bounds: [588, 404, 136, 32], anchor: 3, class: "flat", image: "delete", font_size: 0, bold: false, on_click: "btd_forget" },
+        Control { kind: Kind::Panel, id: "g_ask", text: "", bounds: [572, 464, 408, 166], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Picture, id: "ask_pic", text: "", bounds: [588, 480, 32, 32], anchor: 3, class: "tile tile-orange", image: "key", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "ask_title", text: "จับคู่อุปกรณ์", bounds: [630, 476, 334, 24], anchor: 3, class: "", image: "", font_size: 0, bold: true, on_click: "" },
+        Control { kind: Kind::Label, id: "ask_text", text: "", bounds: [630, 500, 334, 22], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "ask_num", text: "", bounds: [630, 520, 334, 28], anchor: 3, class: "", image: "", font_size: 18, bold: true, on_click: "" },
+        Control { kind: Kind::Edit, id: "ask_code", text: "พิมพ์ตัวเลขที่นี่", bounds: [588, 546, 376, 34], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Button, id: "ask_yes", text: "ตกลง", bounds: [588, 588, 184, 32], anchor: 3, class: "primary", image: "yes", font_size: 0, bold: false, on_click: "ask_yes" },
+        Control { kind: Kind::Button, id: "ask_no", text: "ไม่ใช่ ยกเลิก", bounds: [780, 588, 184, 32], anchor: 3, class: "flat", image: "", font_size: 0, bold: false, on_click: "ask_no" },
+        Control { kind: Kind::Label, id: "sec_bta", text: "ตัวรับส่งบลูทูธของเครื่องนี้", bounds: [574, 466, 406, 22], anchor: 3, class: "section", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Panel, id: "g_bta", text: "", bounds: [572, 490, 408, 140], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "bta_0", text: "", bounds: [588, 502, 376, 20], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "bta_1", text: "", bounds: [588, 526, 376, 20], anchor: 3, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "bta_2", text: "", bounds: [588, 550, 376, 20], anchor: 3, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "bta_3", text: "", bounds: [588, 574, 376, 44], anchor: 3, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
     ],
 };
 
@@ -254,8 +297,19 @@ pub const LANGUAGES: &[&str] = &["en"];
 /// The form's words in en, by key (`ok.Text`, `menu.file.new`), sorted.
 pub static WORDS_EN: phai_surface::words::Table = &[
     ("apps.Text", "No programs"),
+    ("ask_code.Text", "Type the number here"),
+    ("ask_no.Text", "No, cancel"),
+    ("ask_title.Text", "Pairing"),
+    ("ask_yes.Text", "OK"),
     ("batt_pct.Text", "Mains power"),
     ("batt_state.Text", "This machine has no battery"),
+    ("bt_devices.Text", "No devices found yet"),
+    ("bt_scan.Text", "Look for devices"),
+    ("bt_title.Text", "Bluetooth"),
+    ("btd_connect.Text", "Connect"),
+    ("btd_disconnect.Text", "Disconnect"),
+    ("btd_forget.Text", "Remove"),
+    ("btd_pair.Text", "Pair"),
     ("button_ac.Text", "Sleep"),
     ("button_dc.Text", "Sleep"),
     ("critical_at.Text", "5%"),
@@ -272,6 +326,7 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("job_cancel.Text", "Cancel the chosen job"),
     ("jobs.Text", "No jobs waiting"),
     ("kb_layout.Text", "Kedmanee\nPattachote"),
+    ("lbl_btbat.Text", "Battery"),
     ("lbl_button.Text", "Pressing the power button"),
     ("lbl_color.Text", "Colour"),
     ("lbl_crit.Text", "At"),
@@ -320,6 +375,7 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("open_fonts.Text", "Open Fonts"),
     ("open_update.Text", "See updates in the Program Center"),
     ("open_users.Text", "Manage this computer's users"),
+    ("p_bt.Text", "Bluetooth"),
     ("p_home.Text", "Home"),
     ("p_look.Text", "Appearance"),
     ("p_network.Text", "Network"),
@@ -353,6 +409,7 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("screen.Text", "Fit to screen"),
     ("search.Text", "Search settings"),
     ("sec_batt.Text", "Battery"),
+    ("sec_bta.Text", "This computer's Bluetooth adapter"),
     ("sec_display.Text", "Display"),
     ("sec_find.Text", "Servers on this network"),
     ("sec_fonts.Text", "Fonts"),
@@ -405,7 +462,7 @@ pub fn title_in(table: Option<phai_surface::words::Table>) -> &'static str {
 /// The form's theme as designed (its `theme`, the project's sheet): laid over Phai OS's own look.
 pub const THEME_CSS: &str = "";
 /// The controls' own looks (their properties, their states): over the theme.
-pub const OWN_CSS: &str = "#batt_pct { font-weight: bold }\n#pr_name { font-weight: bold }\n";
+pub const OWN_CSS: &str = "#batt_pct { font-weight: bold }\n#pr_name { font-weight: bold }\n#bt_title { font-weight: bold }\n#btd_name { font-weight: bold }\n#ask_title { font-weight: bold }\n#ask_num { font-weight: bold }\n";
 /// The form's sheet, read once: `live.css = sheet()` (None: Phai OS's own look alone).
 pub fn sheet() -> Option<std::sync::Arc<phai_surface::sheet::Sheet>> {
     static SHEET: std::sync::OnceLock<Option<std::sync::Arc<phai_surface::sheet::Sheet>>> = std::sync::OnceLock::new();
@@ -559,6 +616,33 @@ pub trait ControlPanelEvents {
     fn job_cancel(&mut self, sender: &Control) {
         let _ = sender;
     }
+    fn page_bt(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn bt_power(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn bt_scan(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn btd_pair(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn btd_connect(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn btd_disconnect(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn btd_forget(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn ask_yes(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn ask_no(&mut self, sender: &Control) {
+        let _ = sender;
+    }
 }
 
 /// Calls the method of the control clicked (from `FORM.hit`).
@@ -612,6 +696,15 @@ pub fn clicked<E: ControlPanelEvents + ?Sized>(events: &mut E, c: &Control) {
         "pr_remove" => events.pr_remove(c),
         "pr_prefs" => events.pr_prefs(c),
         "job_cancel" => events.job_cancel(c),
+        "page_bt" => events.page_bt(c),
+        "bt_power" => events.bt_power(c),
+        "bt_scan" => events.bt_scan(c),
+        "btd_pair" => events.btd_pair(c),
+        "btd_connect" => events.btd_connect(c),
+        "btd_disconnect" => events.btd_disconnect(c),
+        "btd_forget" => events.btd_forget(c),
+        "ask_yes" => events.ask_yes(c),
+        "ask_no" => events.ask_no(c),
         _ => {}
     }
 }

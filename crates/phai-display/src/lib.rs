@@ -5,6 +5,7 @@
 pub mod account;
 pub mod bamboo;
 pub mod boot;
+pub mod bt;
 pub mod boot_ui;
 pub mod canvas;
 pub mod control_panel;
@@ -71,9 +72,15 @@ pub const PLEX_BOLD: &[u8] = include_bytes!("../../../assets/fonts/IBMPlexSansTh
 pub const SIGNS: &[u8] = include_bytes!("../../../assets/fonts/google-thai/sarabun/Sarabun-Regular.ttf");
 pub const SIGNS_BOLD: &[u8] = include_bytes!("../../../assets/fonts/google-thai/sarabun/Sarabun-SemiBold.ttf");
 
-const ICONS: [(&str, &str); 80] = [
+const ICONS: [(&str, &str); 85] = [
     ("wifi", include_str!("../../../assets/icons/wifi.svg")),
     ("bluetooth", include_str!("../../../assets/icons/bluetooth.svg")),
+    // บลูทูธ's devices (2026-12-11)
+    ("keyboard", include_str!("../../../assets/icons/keyboard.svg")),
+    ("mouse", include_str!("../../../assets/icons/mouse.svg")),
+    ("headphones", include_str!("../../../assets/icons/headphones.svg")),
+    ("phone", include_str!("../../../assets/icons/phone.svg")),
+    ("gamepad", include_str!("../../../assets/icons/gamepad.svg")),
     ("printer", include_str!("../../../assets/icons/printer.svg")),
     // เพลงไผ่'s (phai-music, 2026-12-11)
     ("play", include_str!("../../../assets/icons/play.svg")),

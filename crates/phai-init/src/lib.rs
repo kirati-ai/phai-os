@@ -341,6 +341,7 @@ pub fn splash_words(step: &str) -> &'static str {
         "hwclock" | "phai-ntp" | "chronyd" => "กำลังตั้งเวลา",
         "networking" | "phai-dhcp" | "phai-fw" => "กำลังเตรียมเครือข่าย",
         "iwd" | "phai-wifi" => "กำลังเตรียม Wi-Fi",
+        "phai-bluetooth" | "bluetooth" => "กำลังเตรียมบลูทูธ",
         "dbus" => "กำลังเริ่มบริการ",
         "syslog" | "crond" | "phai-cron" | "acpid" | "local" => "กำลังเริ่มบริการ",
         "alsa" | "pipewire" | "sound" => "กำลังเตรียมเสียง",

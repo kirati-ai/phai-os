@@ -257,3 +257,32 @@ sec_jobs.Text = Waiting to print
 jobs.Text = No jobs waiting
 # ยกเลิกงานที่เลือก
 job_cancel.Text = Cancel the chosen job
+
+# บลูทูธ
+p_bt.Text = Bluetooth
+# บลูทูธ
+bt_title.Text = Bluetooth
+# ค้นหาอุปกรณ์
+bt_scan.Text = Look for devices
+# ยังไม่มีอุปกรณ์ ...
+bt_devices.Text = No devices found yet
+# แบตเตอรี่
+lbl_btbat.Text = Battery
+# จับคู่
+btd_pair.Text = Pair
+# เชื่อมต่อ
+btd_connect.Text = Connect
+# ตัดการเชื่อมต่อ
+btd_disconnect.Text = Disconnect
+# เลิกจับคู่
+btd_forget.Text = Remove
+# จับคู่อุปกรณ์
+ask_title.Text = Pairing
+# พิมพ์ตัวเลขที่นี่
+ask_code.Text = Type the number here
+# ตกลง
+ask_yes.Text = OK
+# ไม่ใช่ ยกเลิก
+ask_no.Text = No, cancel
+# ตัวรับส่งบลูทูธของเครื่องนี้
+sec_bta.Text = This computer's Bluetooth adapter

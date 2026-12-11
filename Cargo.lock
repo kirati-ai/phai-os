@@ -1150,6 +1150,13 @@ name = "phai-box"
 version = "0.1.0"
 
 [[package]]
+name = "phai-bt-sim"
+version = "0.1.0"
+dependencies = [
+ "phai-crypto",
+]
+
+[[package]]
 name = "phai-calc"
 version = "0.1.0"
 dependencies = [
@@ -1223,6 +1230,7 @@ version = "0.1.0"
 name = "phai-display"
 version = "0.1.0"
 dependencies = [
+ "phai-bluetooth",
  "phai-crypto",
  "phai-directory",
  "phai-drm",
@@ -1597,6 +1605,9 @@ dependencies = [
 [[package]]
 name = "phai-video"
 version = "0.1.0"
+dependencies = [
+ "phai-audio",
+]
 
 [[package]]
 name = "phai-view"

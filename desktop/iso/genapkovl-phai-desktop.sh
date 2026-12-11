@@ -44,7 +44,7 @@ mkdir -p "$tmp"/usr/local/sbin
 for n in rc-service rc-update rc-status; do
 	ln -s ../bin/phai-rc "$tmp"/usr/local/sbin/$n
 done
-chmod 0755 "$tmp"/usr/local/bin/* "$tmp"/etc/init.d/phai-display "$tmp"/etc/init.d/phai-ntp "$tmp"/etc/init.d/phai-cron "$tmp"/etc/init.d/phai-wifi "$tmp"/usr/libexec/ifupdown-ng/phai-dhcp "$tmp"/etc/acpi/PWRF/00000080
+chmod 0755 "$tmp"/usr/local/bin/* "$tmp"/etc/init.d/phai-display "$tmp"/etc/init.d/phai-ntp "$tmp"/etc/init.d/phai-cron "$tmp"/etc/init.d/phai-wifi "$tmp"/etc/init.d/phai-bluetooth "$tmp"/usr/libexec/ifupdown-ng/phai-dhcp "$tmp"/etc/acpi/PWRF/00000080
 chown -R root:root "$tmp"
 
 # Phai's look for programs (GTK colours, the terminal's) lives in /etc/skel: every new person's
@@ -172,6 +172,7 @@ rc_add acpid default
 rc_add dbus default
 rc_add iwd default
 rc_add phai-wifi default
+rc_add phai-bluetooth default  # Bluetooth's owner (แผงควบคุม > บลูทูธ; nothing to do with no adapter)
 rc_add phai-ntp default  # Phai's clock (ร1); chrony stays on the CD one release as the way back
 rc_add phai-cron default  # Phai's cron (2026-12-09): the live CD too, as the installed system has it
 rc_add phai-display default

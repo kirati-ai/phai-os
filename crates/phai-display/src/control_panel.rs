@@ -74,12 +74,24 @@ pub enum Cp {
     OfficeJoin,
     OfficeLeave,
     WifiForget,
+    /// บลูทูธ: the adapter on or off (the switch's state read from the form); look for devices or
+    /// stop; a device chosen in the list; pair, connect, disconnect or remove the chosen one; the
+    /// pairing question answered yes (with the number typed) or no.
+    BtPower,
+    BtScan,
+    BtChosen,
+    BtPair,
+    BtConnect,
+    BtDisconnect,
+    BtForget,
+    AskYes,
+    AskNo,
     /// A click spent on a combo (its list opened or closed): nothing more to do.
     Nothing,
 }
 
 /// The pages: their nav row and name, and the words a search finds them by.
-pub const PAGES: [(&str, &str, &str); 12] = [
+pub const PAGES: [(&str, &str, &str); 13] = [
     ("p_home", "หน้าแรก", "เครื่อง ชื่อ"),
     ("p_system", "ระบบ", "จอ ขนาด ความละเอียด ตัวอักษร ใหญ่ เล็ก ชัด scale dpi เสียง ดัง เบา พลังงาน ปิดเครื่อง เริ่มใหม่ ออกจากระบบ"),
     ("p_network", "เครือข่าย", "อินเทอร์เน็ต ไอพี ip wifi สาย"),
@@ -92,10 +104,11 @@ pub const PAGES: [(&str, &str, &str); 12] = [
     ("p_office", "ออฟฟิศ", "เข้าร่วม เซิร์ฟเวอร์ server PIN โดเมน domain ออกจาก องค์กร บริษัท"),
     ("p_power", "พลังงานและแบตเตอรี่", "แบต แบตเตอรี่ พัก พักเครื่อง sleep ปิดจอ จอดับ ฝา ฝาจอ พับจอ ปุ่มเปิดปิด ประหยัด saver โหมด ไฮเบอร์เนต hibernate ชาร์จ"),
     ("p_print", "เครื่องพิมพ์", "พิมพ์ printer print หมึก โทนเนอร์ toner กระดาษ หน้าทดสอบ คิว งานพิมพ์ สองหน้า ipp"),
+    ("p_bt", "บลูทูธ", "bluetooth ไร้สาย หูฟัง ลำโพง เมาส์ คีย์บอร์ด แป้นพิมพ์ จอย จอยเกม โทรศัพท์ จับคู่ pair อุปกรณ์ แบตเตอรี่"),
 ];
 
 /// Each page's own controls (the rest of the form is hidden while it shows).
-const ON_PAGE: [&[&str]; 12] = [
+const ON_PAGE: [&[&str]; 13] = [
     &["machine_card", "machine_pic", "machine_name", "machine_model", "machine_net", "machine_update", "lbl_often", "g_often", "go_programs", "go_display", "go_users", "go_power", "defaults"],
     // Look 2 (desktop/docs/look2.md): groups of rows, a slider for the text size and the sound, a switch for mute
     &["sec_display", "g_display", "t_res", "lbl_size", "screen", "refresh", "l_display", "t_scale", "lbl_scale", "text_scale", "sec_text", "g_text", "t_text", "lbl_text", "text_now", "text_size", "text_sample", "sec_sound", "g_sound", "t_vol", "lbl_sound", "volume", "l_sound", "t_mute", "lbl_mute", "mute", "lbl_power", "restart", "shutdown", "logout"],
@@ -109,7 +122,20 @@ const ON_PAGE: [&[&str]; 12] = [
     &["g_off", "t_o0", "t_o1", "line0", "line1", "sec_find", "office_find", "servers", "office_addr", "office_pin", "office_join", "office_leave", "office_note"],
     POWER,
     PRINT,
+    BT,
 ];
+
+/// บลูทูธ's controls.
+const BT: &[&str] = &[
+    "g_bt", "bt_pic", "bt_title", "bt_sub", "bt_power", "bt_scan", "bt_note", "bt_devices", "g_btd", "btd_pic", "btd_pic_keyboard", "btd_pic_mouse", "btd_pic_headphones", "btd_pic_phone", "btd_pic_gamepad", "btd_pic_window", "btd_pic_printer", "btd_name", "btd_state", "btd_where", "btd_signal", "lbl_btbat", "btbat", "btbat_p", "btd_pair", "btd_connect", "btd_disconnect", "btd_forget", "g_ask", "ask_pic", "ask_title",
+    "ask_text", "ask_num", "ask_code", "ask_yes", "ask_no", "sec_bta", "g_bta", "bta_0", "bta_1", "bta_2", "bta_3",
+];
+/// The chosen device's: hidden while none is chosen.
+const BT_DEVICE: &[&str] = &["g_btd", "btd_pic", "btd_pic_keyboard", "btd_pic_mouse", "btd_pic_headphones", "btd_pic_phone", "btd_pic_gamepad", "btd_pic_window", "btd_pic_printer", "btd_name", "btd_state", "btd_where", "btd_signal", "lbl_btbat", "btbat", "btbat_p", "btd_pair", "btd_connect", "btd_disconnect", "btd_forget"];
+/// A pairing question's: hidden while none waits.
+const BT_ASK: &[&str] = &["g_ask", "ask_pic", "ask_title", "ask_text", "ask_num", "ask_code", "ask_yes", "ask_no"];
+/// This machine's adapter: in the question's place while none waits.
+const BT_ADAPTER: &[&str] = &["sec_bta", "g_bta", "bta_0", "bta_1", "bta_2", "bta_3"];
 
 /// เครื่องพิมพ์'s controls.
 const PRINT: &[&str] = &[
@@ -189,6 +215,13 @@ pub struct View {
     pub printer_status: Option<(String, Result<phai_print::printers::Status, String>)>,
     pub jobs: Vec<phai_print::printers::Job>,
     pub print_note: String,
+    /// บลูทูธ: the link to its owner (None: not asked yet; an error: why it cannot be reached);
+    /// the adapters and their devices; the pairing question waiting; what is being done, in words.
+    pub bt: Option<Result<(), String>>,
+    pub bt_adapters: Vec<phai_bluetooth::client::AdapterLine>,
+    pub bt_devices: Vec<phai_bluetooth::client::DeviceLine>,
+    pub bt_ask: Option<(u16, phai_bluetooth::Address, phai_bluetooth::client::Ask)>,
+    pub bt_note: String,
 }
 
 /// The choices each of the page's combos offers on this machine, in their order (what is shown
@@ -252,6 +285,254 @@ pub fn print_address_trouble(typed: &str) -> String {
         "ที่อยู่ต้องไม่มีช่องว่าง เช่น 192.168.1.40 หรือ ipp://printer.local/ipp/print".into()
     } else {
         "ที่อยู่นี้ใช้ไม่ได้ พิมพ์เช่น 192.168.1.40 หรือ ipp://printer.local/ipp/print".into()
+    }
+}
+
+/// The device chosen in บลูทูธ's list: its adapter and address (the row's id is "N ADDR").
+pub fn chosen_bt(l: &Live) -> Option<(u16, phai_bluetooth::Address)> {
+    let id = &l.chosen("bt_devices")?.id;
+    let (i, a) = id.split_once(' ')?;
+    Some((i.parse().ok()?, phai_bluetooth::Address::parse(a)?))
+}
+
+/// An action's word (a request's or a `failed` event's) in Thai.
+pub fn bt_action_th(w: &str) -> &'static str {
+    match w {
+        "power" => "เปิดหรือปิดบลูทูธ",
+        "scan" => "ค้นหาอุปกรณ์",
+        "pair" => "จับคู่",
+        "forget" => "เลิกจับคู่",
+        "connect" | "reconnect" => "เชื่อมต่อ",
+        "disconnect" => "ตัดการเชื่อมต่อ",
+        "confirm" | "passkey" | "pin" | "reply" => "ตอบการจับคู่",
+        "discoverable" => "ให้เครื่องอื่นมองเห็น",
+        "connectable" => "ให้อุปกรณ์เชื่อมต่อเข้ามา",
+        "name" => "เปลี่ยนชื่อเครื่อง",
+        "setup" => "เตรียมตัวรับส่งบลูทูธ",
+        "load-keys" => "โหลดกุญแจที่จับคู่ไว้",
+        _ => "บลูทูธ",
+    }
+}
+
+/// A device kind's icon.
+fn bt_icon(k: phai_bluetooth::Kind) -> &'static str {
+    use phai_bluetooth::Kind::*;
+    match k {
+        Keyboard => "keyboard",
+        Mouse | Pen => "mouse",
+        Headphones | Speaker => "headphones",
+        Phone | Tablet | Watch => "phone",
+        GameController => "gamepad",
+        Computer | Display => "window",
+        Printer => "printer",
+        _ => "bluetooth",
+    }
+}
+
+/// A device's state in words: connected (and its input's state), paired, or only seen.
+pub fn bt_state(d: &phai_bluetooth::client::DeviceLine, en: bool) -> String {
+    let input = |w: &str| match (w, en) {
+        ("connecting", false) => "กำลังเชื่อมต่อ…",
+        ("connecting", true) => "Connecting…",
+        ("waiting", false) => "จะลองเชื่อมต่ออีกครั้ง",
+        ("waiting", true) => "Will try again",
+        ("lost", false) => "อุปกรณ์ลืมการจับคู่แล้ว เลิกจับคู่แล้วจับคู่ใหม่",
+        ("lost", true) => "The device forgot the pairing: remove it and pair again",
+        _ => "",
+    };
+    let mut s = if d.connected {
+        (if en { "Connected" } else { "เชื่อมต่ออยู่" }).to_string()
+    } else if let Some(w) = d.input.as_deref().map(input).filter(|w| !w.is_empty()) {
+        w.to_string()
+    } else if d.paired {
+        (if en { "Paired" } else { "จับคู่แล้ว" }).to_string()
+    } else {
+        (if en { "Not paired" } else { "ยังไม่ได้จับคู่" }).to_string()
+    };
+    if let Some(b) = d.battery {
+        s += &format!(" · {} {b}%", if en { "battery" } else { "แบตเตอรี่" });
+    }
+    s
+}
+
+/// A signal's strength in words (RSSI in dBm, as Windows' bars).
+fn bt_signal(rssi: i8, en: bool) -> &'static str {
+    match (rssi, en) {
+        (r, false) if r >= -60 => "สัญญาณแรง",
+        (r, true) if r >= -60 => "Strong signal",
+        (r, false) if r >= -75 => "สัญญาณดี",
+        (r, true) if r >= -75 => "Good signal",
+        (_, false) => "สัญญาณอ่อน อยู่ใกล้ขึ้นอีกหน่อย",
+        (_, true) => "Weak signal: come closer",
+    }
+}
+
+fn bt_page(l: &mut Live, v: &View) {
+    let en = !l.language.is_empty() && l.language != "th";
+    let adapter = v.bt_adapters.iter().find(|a| a.power).or(v.bt_adapters.first());
+    // the top: on or off, the name others see, or why there is none
+    let sub = match (&v.bt, adapter) {
+        (None, _) => (if en { "Asking Bluetooth..." } else { "กำลังถามบลูทูธ..." }).to_string(),
+        (Some(Err(e)), _) => e.clone(),
+        (Some(Ok(())), None) => (if en { "This computer has no Bluetooth adapter (plug one in, and it shows here)" } else { "เครื่องนี้ไม่มีตัวรับส่งบลูทูธ (เสียบเข้ามา แล้วจะแสดงที่นี่)" }).to_string(),
+        (Some(Ok(())), Some(a)) if a.rfkill == "hard" => (if en { "Off by a switch on the computer" } else { "ปิดอยู่ด้วยสวิตช์บนเครื่อง เปิดที่สวิตช์ก่อน" }).to_string(),
+        (Some(Ok(())), Some(a)) if a.rfkill == "soft" => (if en { "Off: airplane mode" } else { "ปิดอยู่ด้วยโหมดเครื่องบิน" }).to_string(),
+        (Some(Ok(())), Some(a)) if !a.power => (if en { "Off" } else { "ปิดอยู่" }).to_string(),
+        (Some(Ok(())), Some(a)) if a.visible => format!("{} “{}”", if en { "On · others see this computer as" } else { "เปิดอยู่ · เครื่องอื่นเห็นเครื่องนี้ในชื่อ" }, a.name),
+        (Some(Ok(())), Some(_)) => (if en { "On" } else { "เปิดอยู่" }).to_string(),
+    };
+    l.set_text("bt_sub", &sub);
+    let on = adapter.is_some_and(|a| a.power);
+    if on {
+        l.checked.insert("bt_power".into());
+    } else {
+        l.checked.remove("bt_power");
+    }
+    if adapter.is_none() || adapter.is_some_and(|a| a.rfkill == "hard") {
+        l.hidden.insert("bt_power".into());
+    }
+    if !on {
+        l.hidden.insert("bt_scan".into());
+    }
+    let scanning = adapter.is_some_and(|a| a.scan);
+    l.set_text("bt_scan", if scanning { if en { "Stop looking" } else { "หยุดค้นหา" } } else if en { "Look for devices" } else { "ค้นหาอุปกรณ์" });
+    let note = if !v.bt_note.is_empty() {
+        v.bt_note.clone()
+    } else if scanning {
+        (if en { "Looking nearby: make the device ready to pair" } else { "กำลังค้นหา ให้อุปกรณ์อยู่ในโหมดพร้อมจับคู่" }).to_string()
+    } else {
+        String::new()
+    };
+    l.set_text("bt_note", &note);
+    // the devices: the owner's order (connected, paired, named, strong), the chosen one kept
+    let list = l.lists.entry("bt_devices".into()).or_default();
+    let was = list.chosen.and_then(|i| list.rows.get(i)).map(|r| r.id.clone());
+    list.rows = v
+        .bt_devices
+        .iter()
+        .map(|d| {
+            let name = if en { d.label.clone() } else { d.label_th() };
+            Row::new(&format!("{} {}", d.index, d.address), &name).more(&bt_state(d, en)).icon(bt_icon(d.kind))
+        })
+        .collect();
+    list.chosen = was.and_then(|w| list.rows.iter().position(|r| r.id == w));
+    // the question waiting picks its device
+    if let Some((i, a, _)) = &v.bt_ask {
+        let id = format!("{i} {a}");
+        if let Some(k) = list.rows.iter().position(|r| r.id == id) {
+            list.chosen = Some(k);
+        }
+    }
+    // the chosen device
+    let chosen = chosen_bt(l).and_then(|(i, a)| v.bt_devices.iter().find(|d| d.index == i && d.address == a));
+    match chosen {
+        None => l.hidden.extend(BT_DEVICE.iter().map(|s| s.to_string())),
+        Some(d) => {
+            l.set_text("btd_name", &if en { d.label.clone() } else { d.label_th() });
+            l.set_text("btd_state", &bt_state(d, en));
+            // the kind's picture shows, the others' are hidden (each designed in the form)
+            let pic = match bt_icon(d.kind) {
+                "bluetooth" => "btd_pic".to_string(),
+                i => format!("btd_pic_{i}"),
+            };
+            for id in BT_DEVICE.iter().filter(|c| c.starts_with("btd_pic") && **c != pic) {
+                l.hidden.insert(id.to_string());
+            }
+            let how = match d.kind_of_address {
+                phai_bluetooth::AddressType::BrEdr => if en { "classic" } else { "แบบคลาสสิก" },
+                _ => if en { "low energy" } else { "แบบพลังงานต่ำ (LE)" },
+            };
+            let kind = if en { let k = d.kind.english(); format!("{}{}", k[..1].to_uppercase(), &k[1..]) } else { d.kind.thai().to_string() };
+            l.set_text("btd_where", &format!("{kind} · {} · {how}", d.address));
+            match d.rssi {
+                Some(r) => l.set_text("btd_signal", &format!("{} ({r} dBm)", bt_signal(r, en))),
+                None if d.connected => l.set_text("btd_signal", ""),
+                None => l.set_text("btd_signal", if en { "Not in range now" } else { "ไม่อยู่ในระยะตอนนี้" }),
+            }
+            match d.battery {
+                Some(b) => {
+                    l.value.insert("btbat".into(), b as f32 / 100.0);
+                    l.set_text("btbat_p", &format!("{b}%"));
+                }
+                None => l.hidden.extend(["lbl_btbat", "btbat", "btbat_p"].map(String::from)),
+            }
+            // its buttons: pair one not paired; connect or disconnect one paired (connect only
+            // what phai-bluetooth keeps connected: keyboards, mice and the like); remove one paired
+            if d.paired {
+                l.hidden.insert("btd_pair".into());
+                if d.connected {
+                    l.hidden.insert("btd_connect".into());
+                } else {
+                    l.hidden.insert("btd_disconnect".into());
+                    if d.input.is_none() {
+                        l.hidden.insert("btd_connect".into());
+                    }
+                }
+            } else {
+                for id in ["btd_connect", "btd_disconnect", "btd_forget"] {
+                    l.hidden.insert(id.into());
+                }
+                if !on {
+                    l.hidden.insert("btd_pair".into());
+                }
+            }
+        }
+    }
+    // a pairing question, or this machine's adapter in its place
+    match &v.bt_ask {
+        Some((_, a, ask)) => {
+            l.hidden.extend(BT_ADAPTER.iter().map(|s| s.to_string()));
+            let name = v.bt_devices.iter().find(|d| d.address == *a).map(|d| if en { d.label.clone() } else { d.label_th() }).unwrap_or_else(|| a.to_string());
+            l.set_text("ask_text", &ask.words(&name, en));
+            match ask.number() {
+                Some(n) => l.set_text("ask_num", &n),
+                None => {
+                    l.hidden.insert("ask_num".into());
+                }
+            }
+            if !ask.typed() {
+                l.hidden.insert("ask_code".into());
+            }
+            use phai_bluetooth::client::Ask;
+            let (yes, no) = match ask {
+                Ask::Confirm(_) => (if en { "Yes, they match" } else { "ตรงกัน จับคู่" }, if en { "No" } else { "ไม่ตรง ยกเลิก" }),
+                Ask::JustWorks => (if en { "Allow" } else { "อนุญาต" }, if en { "Don't allow" } else { "ไม่อนุญาต" }),
+                _ => (if en { "OK" } else { "ตกลง" }, if en { "Cancel" } else { "ยกเลิก" }),
+            };
+            l.set_text("ask_yes", yes);
+            l.set_text("ask_no", no);
+            // a number shown to type on the device: only cancel here
+            if ask.told() {
+                l.hidden.insert("ask_yes".into());
+            }
+        }
+        None => {
+            l.hidden.extend(BT_ASK.iter().map(|s| s.to_string()));
+            match adapter {
+                None => l.hidden.extend(BT_ADAPTER.iter().map(|s| s.to_string())),
+                Some(a) => {
+                    l.set_text("bta_0", &a.name);
+                    l.set_text("bta_1", &format!("{} {} · Bluetooth {}", if en { "Address" } else { "ที่อยู่" }, a.address, a.version));
+                    let mut can = vec![];
+                    if a.connectable {
+                        can.push(if en { "devices may connect" } else { "อุปกรณ์เชื่อมต่อเข้ามาได้" });
+                    }
+                    can.push(if a.visible { if en { "visible to others" } else { "เครื่องอื่นมองเห็น" } } else if en { "hidden from others" } else { "เครื่องอื่นมองไม่เห็น" });
+                    l.set_text("bta_2", &can.join(" · "));
+                    let others = v.bt_adapters.len().saturating_sub(1);
+                    l.set_text(
+                        "bta_3",
+                        &if others > 0 {
+                            format!("{} {others} {}", if en { "and" } else { "และอีก" }, if en { "more adapters" } else { "ตัว" })
+                        } else if en {
+                            "Paired keyboards and mice reconnect at every start".into()
+                        } else {
+                            "คีย์บอร์ดและเมาส์ที่จับคู่แล้ว เชื่อมต่อเองทุกครั้งที่เปิดเครื่อง".into()
+                        },
+                    );
+                }
+            }
+        }
     }
 }
 
@@ -616,6 +897,9 @@ pub fn refresh(l: &mut Live, v: &View) {
     if page == 11 {
         print_page(l, v);
     }
+    if page == 12 {
+        bt_page(l, v);
+    }
     // the sound: its slider, and the switch on when it is muted
     match v.volume {
         Some((p, muted)) => {
@@ -814,6 +1098,33 @@ impl ControlPanelEvents for Asked {
     }
     fn job_cancel(&mut self, _: &Control) {
         self.0 = Some(Cp::JobCancel);
+    }
+    fn page_bt(&mut self, _: &Control) {
+        self.0 = Some(Cp::Page(12));
+    }
+    fn bt_power(&mut self, _: &Control) {
+        self.0 = Some(Cp::BtPower);
+    }
+    fn bt_scan(&mut self, _: &Control) {
+        self.0 = Some(Cp::BtScan);
+    }
+    fn btd_pair(&mut self, _: &Control) {
+        self.0 = Some(Cp::BtPair);
+    }
+    fn btd_connect(&mut self, _: &Control) {
+        self.0 = Some(Cp::BtConnect);
+    }
+    fn btd_disconnect(&mut self, _: &Control) {
+        self.0 = Some(Cp::BtDisconnect);
+    }
+    fn btd_forget(&mut self, _: &Control) {
+        self.0 = Some(Cp::BtForget);
+    }
+    fn ask_yes(&mut self, _: &Control) {
+        self.0 = Some(Cp::AskYes);
+    }
+    fn ask_no(&mut self, _: &Control) {
+        self.0 = Some(Cp::AskNo);
     }
     fn office_find(&mut self, _: &Control) {
         self.0 = Some(Cp::OfficeFind);

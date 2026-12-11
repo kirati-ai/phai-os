@@ -444,6 +444,16 @@ mod desk {
         printer_status: Option<(String, Result<phai_print::printers::Status, String>)>,
         printer_jobs: Vec<phai_print::printers::Job>,
         print_note: String,
+        /// บลูทูธ: the link to phai-bluetooth's owner (started with the session), what it says,
+        /// the question waiting, what is being done in words, and whether this page asked it to
+        /// look for devices (to stop when the page closes).
+        bt: Option<phai_display::bt::Link>,
+        bt_up: Option<Result<(), String>>,
+        bt_adapters: Vec<phai_bluetooth::client::AdapterLine>,
+        bt_devices: Vec<phai_bluetooth::client::DeviceLine>,
+        bt_ask: Option<(u16, phai_bluetooth::Address, phai_bluetooth::client::Ask)>,
+        bt_note: String,
+        bt_scanning: Option<u16>,
         print_ch: (std::sync::mpsc::Sender<PrintAns>, std::sync::mpsc::Receiver<PrintAns>),
         print_busy: std::collections::HashSet<String>,
         print_asked: Instant,
@@ -983,6 +993,13 @@ mod desk {
             printer_status: None,
             printer_jobs: vec![],
             print_note: String::new(),
+            bt: None,
+            bt_up: None,
+            bt_adapters: vec![],
+            bt_devices: vec![],
+            bt_ask: None,
+            bt_note: String::new(),
+            bt_scanning: None,
             print_ch: std::sync::mpsc::channel(),
             print_busy: Default::default(),
             print_asked: Instant::now(),
@@ -1168,6 +1185,7 @@ mod desk {
             d.wifi_tick();
             d.office_tick();
             d.print_tick();
+            d.bt_tick();
             d.bounce();
             d.animate();
             d.cursor_tick();
@@ -1937,6 +1955,10 @@ mod desk {
         /// The person's session: their own message bus (D-Bus) and sound (PipeWire, WirePlumber,
         /// the PulseAudio side for older programs), each only where it is installed.
         fn start_session(&mut self) {
+            // บลูทูธ: the link to its owner, kept for the session (a device asking to pair opens the page)
+            if self.bt.is_none() {
+                self.bt = Some(phai_display::bt::start(phai_display::bt::SOCKET));
+            }
             // the cards' own mixers: on, at 0 dB (they start muted; no udev, no alsa-utils here)
             for l in phai_display::mixer::init_cards() {
                 eprintln!("phai-display: sound: {l}");
@@ -2309,6 +2331,11 @@ mod desk {
                 printer_status: self.printer_status.clone(),
                 jobs: self.printer_jobs.clone(),
                 print_note: self.print_note.clone(),
+                bt: self.bt_up.clone(),
+                bt_adapters: self.bt_adapters.clone(),
+                bt_devices: self.bt_devices.clone(),
+                bt_ask: self.bt_ask.clone(),
+                bt_note: self.bt_note.clone(),
                 power: self.power.set.clone(),
                 power_caps: self.power.caps.clone(),
                 battery: self.power_battery,
@@ -2329,6 +2356,10 @@ mod desk {
             if let Some((c, _)) = form.click_list(area, &mut self.cp, x, y) {
                 if c.id == "printers" {
                     self.cp_do(phai_display::control_panel::Cp::PrinterChosen);
+                    return;
+                }
+                if c.id == "bt_devices" {
+                    self.cp_fill();
                     return;
                 }
                 // a job chosen: its cancel button shows at once
@@ -2570,6 +2601,15 @@ mod desk {
                         }
                         self.print_asked = Instant::now() - Duration::from_secs(60);
                     }
+                    // บลูทูธ: devices looked for while the page is open
+                    if p == 12 {
+                        self.bt_note.clear();
+                        if let Some(a) = self.bt_adapters.iter().find(|a| a.power) {
+                            let i = a.index;
+                            self.bt_send(format!("scan on hci{i}"));
+                            self.bt_scanning = Some(i);
+                        }
+                    }
                     // ออฟฟิศ in no office: the Servers looked for at once
                     if p == 9 && self.office_rx.is_none() && self.office_may() {
                         self.office_note.clear();
@@ -2607,6 +2647,79 @@ mod desk {
                 }
                 Cp::OfficeFind => self.office_job(OfficeJob::Find, vec![]),
                 Cp::PrintFind => self.print_find(),
+                Cp::BtPower => {
+                    let on = self.cp.checked.contains("bt_power");
+                    match self.bt_adapters.iter().find(|a| a.power).or(self.bt_adapters.first()).map(|a| a.index) {
+                        Some(i) => {
+                            self.bt_note = (if on { "กำลังเปิดบลูทูธ..." } else { "กำลังปิดบลูทูธ..." }).into();
+                            self.bt_send(format!("power {} hci{i}", if on { "on" } else { "off" }));
+                            if !on {
+                                self.bt_scanning = None;
+                            }
+                        }
+                        None => self.bt_note = "เครื่องนี้ไม่มีตัวรับส่งบลูทูธ".into(),
+                    }
+                    self.cp_fill();
+                }
+                Cp::BtScan => {
+                    if let Some(a) = self.bt_adapters.iter().find(|a| a.power).cloned() {
+                        let on = !a.scan;
+                        self.bt_send(format!("scan {} hci{}", if on { "on" } else { "off" }, a.index));
+                        self.bt_scanning = on.then_some(a.index);
+                        self.bt_note.clear();
+                    }
+                }
+                Cp::BtChosen => self.cp_fill(),
+                Cp::BtPair | Cp::BtConnect | Cp::BtDisconnect | Cp::BtForget => {
+                    let Some((i, a)) = phai_display::control_panel::chosen_bt(&self.cp) else { return };
+                    let name = self.bt_name(i, a);
+                    let (verb, words) = match k {
+                        Cp::BtPair => ("pair", format!("กำลังจับคู่กับ {name}... ให้อุปกรณ์อยู่ในโหมดพร้อมจับคู่")),
+                        Cp::BtConnect => ("connect", format!("กำลังเชื่อมต่อ {name}...")),
+                        Cp::BtDisconnect => ("disconnect", format!("กำลังตัดการเชื่อมต่อ {name}...")),
+                        _ => ("forget", format!("กำลังเลิกจับคู่ {name}...")),
+                    };
+                    self.bt_note = words;
+                    self.bt_send(format!("{verb} {a} hci{i}"));
+                    self.cp_fill();
+                }
+                Cp::AskYes | Cp::AskNo => {
+                    use phai_bluetooth::client::Ask;
+                    let Some((i, a, ask)) = self.bt_ask.clone() else { return };
+                    let yes = k == Cp::AskYes;
+                    let typed = self.cp.edits.get("ask_code").map(|e| e.text.trim().to_string()).unwrap_or_default();
+                    let line = match (&ask, yes) {
+                        (Ask::JustWorks | Ask::Confirm(_), _) => format!("confirm {a} {}", if yes { "yes" } else { "no" }),
+                        (Ask::Passkey, true) => match typed.parse::<u32>() {
+                            Ok(n) if n <= 999_999 && typed.chars().all(|c| c.is_ascii_digit()) => format!("passkey {a} {n}"),
+                            _ => {
+                                self.toast("พิมพ์ตัวเลขที่แสดงบนอุปกรณ์ (ไม่เกิน 6 หลัก)".into());
+                                self.cp.focus = Some("ask_code".into());
+                                return;
+                            }
+                        },
+                        (Ask::Pin { secure }, true) => {
+                            let ok = if *secure { typed.len() == 16 && typed.chars().all(|c| c.is_ascii_digit()) } else { (1..=16).contains(&typed.len()) && typed.chars().all(|c| c.is_ascii_graphic()) };
+                            if !ok {
+                                self.toast((if *secure { "PIN ต้องเป็นตัวเลข 16 หลัก" } else { "PIN ยาว 1 ถึง 16 ตัว (มักเป็น 0000 หรือ 1234)" }).into());
+                                self.cp.focus = Some("ask_code".into());
+                                return;
+                            }
+                            format!("pin {a} {typed}")
+                        }
+                        (Ask::Passkey, false) => format!("passkey {a} no"),
+                        (Ask::Pin { .. }, false) => format!("pin {a} no"),
+                        // a number to type on the device: cancelling ends the connection
+                        (Ask::Show { .. }, _) => format!("disconnect {a} hci{i}"),
+                    };
+                    self.bt_send(line);
+                    self.bt_ask = None;
+                    self.cp.edits.remove("ask_code");
+                    if !yes {
+                        self.bt_note = "ยกเลิกการจับคู่แล้ว".into();
+                    }
+                    self.cp_fill();
+                }
                 Cp::PrintAdd => {
                     let typed = self.cp.edits.get("print_addr").map(|e| e.text.clone()).unwrap_or_default();
                     match phai_print::printers::address_from(&typed) {
@@ -3025,6 +3138,128 @@ mod desk {
             match &self.person {
                 None => true,
                 Some(a) => !account::is_office(a) && account::is_owner(&std::fs::read_to_string("/etc/group").unwrap_or_default(), &a.name),
+            }
+        }
+
+        /// A request to Bluetooth's owner (answered in bt_tick).
+        fn bt_send(&mut self, line: String) {
+            match &self.bt {
+                Some(l) => {
+                    let _ = l.tx.send(line);
+                }
+                None => self.bt_note = "บริการบลูทูธยังไม่เริ่ม".into(),
+            }
+        }
+
+        /// A device's name as the page shows it.
+        fn bt_name(&self, i: u16, a: phai_bluetooth::Address) -> String {
+            self.bt_devices.iter().find(|d| d.index == i && d.address == a).map(|d| d.label_th()).unwrap_or_else(|| a.to_string())
+        }
+
+        /// What Bluetooth's owner said taken in; the page opened for a device asking to pair; the
+        /// look for devices stopped when the page is no longer open.
+        fn bt_tick(&mut self) {
+            use phai_bluetooth::client::EventLine as E;
+            use phai_display::bt::Msg;
+            let Some(link) = &self.bt else { return };
+            let msgs: Vec<Msg> = link.rx.try_iter().take(500).collect();
+            let open = self.cp_view.page == 12 && self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, CONTROL_WIN));
+            if !open {
+                if let Some(i) = self.bt_scanning.take() {
+                    self.bt_send(format!("scan off hci{i}"));
+                }
+            }
+            if msgs.is_empty() {
+                return;
+            }
+            let status = |s: u8| match s {
+                0x05 => "อุปกรณ์ไม่ยอมรับ (รหัสหรือเลขไม่ตรง)".to_string(),
+                0x04 => "อุปกรณ์ไม่ตอบ (อยู่ไกลไป หรือไม่ได้อยู่ในโหมดจับคู่)".to_string(),
+                0x0b => "อุปกรณ์นี้จับคู่อยู่แล้ว".to_string(),
+                0x08 => "อุปกรณ์ไม่ตอบทันเวลา".to_string(),
+                0x0a => "บลูทูธยุ่งอยู่ ลองใหม่อีกครั้ง".to_string(),
+                0x0f => "บลูทูธปิดอยู่".to_string(),
+                0x11 => "ยกเลิกแล้ว".to_string(),
+                0x12 | 0x14 => "บลูทูธถูกปิดด้วยสวิตช์หรือโหมดเครื่องบิน".to_string(),
+                s => format!("รหัส 0x{s:02x}"),
+            };
+            for m in msgs {
+                match m {
+                    Msg::Up(r) => {
+                        if r.is_ok() {
+                            self.bt_note.clear();
+                        } else {
+                            self.bt_adapters.clear();
+                            self.bt_devices.clear();
+                            self.bt_ask = None;
+                        }
+                        self.bt_up = Some(r);
+                    }
+                    Msg::Lists(a, d) => {
+                        // the page was opened before the adapter was known: look now
+                        if open && self.bt_scanning.is_none() && self.bt_adapters.is_empty() {
+                            if let Some(x) = a.iter().find(|x| x.power) {
+                                let i = x.index;
+                                self.bt_send(format!("scan on hci{i}"));
+                                self.bt_scanning = Some(i);
+                            }
+                        }
+                        self.bt_adapters = a;
+                        self.bt_devices = d;
+                    }
+                    Msg::Event(e) => match e {
+                        E::Request(i, a, ask) => {
+                            self.bt_ask = Some((i, a, ask));
+                            self.bt_note.clear();
+                            // a device asking: the page shows the question
+                            if !open {
+                                self.cp_view.page = 12;
+                                self.open_settings();
+                            }
+                        }
+                        E::RequestClosed(_, a) => {
+                            if self.bt_ask.as_ref().is_some_and(|q| q.1 == a) {
+                                self.bt_ask = None;
+                            }
+                        }
+                        E::Paired(i, a) => {
+                            self.bt_ask = None;
+                            self.bt_note = format!("จับคู่กับ {} แล้ว", self.bt_name(i, a));
+                        }
+                        E::PairFailed(i, a, s) => {
+                            self.bt_ask = None;
+                            self.bt_note = format!("จับคู่กับ {} ไม่สำเร็จ: {}", self.bt_name(i, a), status(s));
+                        }
+                        E::ConnectFailed(i, a, s) => self.bt_note = format!("เชื่อมต่อ {} ไม่ได้: {}", self.bt_name(i, a), status(s)),
+                        E::Failed(_, what, s) => self.bt_note = format!("{} ไม่สำเร็จ: {}", phai_display::control_panel::bt_action_th(&what), status(s)),
+                        E::KeysNotSaved(i, a, why) => self.toast(format!("จับคู่กับ {} แล้ว แต่บันทึกกุญแจไม่ได้ ({why}) เปิดเครื่องใหม่จะต้องจับคู่อีกครั้ง", self.bt_name(i, a))),
+                        E::InputFailed(i, a, why) => self.bt_note = format!("{} ใช้งานไม่ได้: {why}", self.bt_name(i, a)),
+                        E::PairingLost(i, a) => self.bt_note = format!("{} ลืมการจับคู่แล้ว เลิกจับคู่แล้วจับคู่ใหม่", self.bt_name(i, a)),
+                        _ => {}
+                    },
+                    Msg::Answer(req, Err((code, words))) => {
+                        // the look for devices refused is said once, not each time the page opens
+                        let what = phai_display::control_panel::bt_action_th(req.split(' ').next().unwrap_or(""));
+                        self.bt_note = format!("{what} ไม่สำเร็จ: {}", phai_bluetooth::client::error_thai(&code, &words));
+                        if req.starts_with("scan on") {
+                            self.bt_scanning = None;
+                        }
+                    }
+                    Msg::Answer(req, Ok(())) => {
+                        let verb = req.split(' ').next().unwrap_or("");
+                        match verb {
+                            "power" => self.bt_note.clear(),
+                            "forget" => self.bt_note = "เลิกจับคู่แล้ว".into(),
+                            "disconnect" if self.bt_ask.is_none() => self.bt_note = "ตัดการเชื่อมต่อแล้ว".into(),
+                            "connect" => self.bt_note = "กำลังเชื่อมต่อ... (อุปกรณ์ต้องเปิดอยู่ใกล้ๆ)".into(),
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            if self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, CONTROL_WIN)) && self.cp_view.page == 12 {
+                self.cp_fill();
+                self.full = true;
             }
         }
 

@@ -250,7 +250,7 @@ fn main() {
     // `control`: แผงควบคุม's System page; `control-open`: its text-size combo open (Studio's combo);
     // `control-wifi`: its network page with Wi-Fi networks, one chosen, a password typed
     let mut cp = phai_surface::Live::default();
-    if a.iter().any(|v| v == "control" || v == "control-open" || v == "control-wifi" || v == "control-office" || v == "control-office-in" || v == "control-power" || v == "control-power-pc" || v == "control-print") {
+    if a.iter().any(|v| v == "control" || v == "control-open" || v == "control-wifi" || v == "control-office" || v == "control-office-in" || v == "control-power" || v == "control-power-pc" || v == "control-print" || v == "control-bt" || v == "control-bt-none") {
         let form = &phai_display::control_panel_ui::FORM;
         let (ww, wh) = (form.size[0], form.size[1]);
         let mut v = phai_display::control_panel::View { page: 1, person: "ไผ่ทดสอบ".into(), size: (w as u16, h as u16), auto: true, modes: vec![(w as u16, h as u16), (1920, 1200), (1920, 1080), (1600, 900), (1280, 800), (1024, 768), (800, 600)], scale: (sc * 100.0).round() as u16, volume: Some((40, false)), rates: vec![90, 60], hz: 90, ..Default::default() };
@@ -353,6 +353,39 @@ fn main() {
             if a.iter().any(|v| v == "other") {
                 cp.lists.get_mut("printers").unwrap().chosen = Some(0);
                 phai_display::control_panel::refresh(&mut cp, &v);
+            }
+        }
+        // `control-bt`: บลูทูธ on, four devices (a keyboard connected with its battery, a mouse
+        // paired, headphones and a phone found), the phone chosen (`ask`: asking to compare a
+        // number); `control-bt-none`: the service not running
+        if a.iter().any(|v| v == "control-bt" || v == "control-bt-none") {
+            use phai_bluetooth::client::{adapter_line, device_line, Ask};
+            v.page = 12;
+            if a.iter().any(|v| v == "control-bt-none") {
+                v.bt = Some(Err("บริการบลูทูธไม่ได้ทำงานอยู่".into()));
+            } else {
+                v.bt = Some(Ok(()));
+                v.bt_adapters = vec![adapter_line("adapter hci0 9C:B6:D0:12:34:56 power=on scan=on visible=on connectable=on rfkill=no version=5.2 \"phai-desktop\"").unwrap()];
+                v.bt_devices = [
+                    "device hci0 DC:2C:26:01:02:03 bredr keyboard paired=yes saved=yes connected=yes input=ready battery=82 rssi=- \"Keychron K2\"",
+                    "device hci0 F4:73:35:0A:0B:0C le-random mouse paired=yes saved=yes connected=no input=waiting battery=- rssi=- \"MX Anywhere 3\"",
+                    "device hci0 00:1B:66:AA:BB:CC bredr headphones paired=no saved=no connected=no input=- battery=- rssi=-58 \"WH-1000XM4\"",
+                    "device hci0 5C:F9:38:11:22:33 le-public phone paired=no saved=no connected=no input=- battery=- rssi=-79 \"Phone (5C:F9:38:11:22:33)\"",
+                ]
+                .iter()
+                .map(|l| device_line(l).unwrap())
+                .collect();
+                if a.iter().any(|v| v == "ask") {
+                    v.bt_ask = Some((0, v.bt_devices[3].address, Ask::Confirm(482913)));
+                } else {
+                    v.bt_note = "จับคู่กับ Keychron K2 แล้ว".into();
+                }
+            }
+            phai_display::control_panel::refresh(&mut cp, &v);
+            if let Some(l) = cp.lists.get_mut("bt_devices") {
+                if l.chosen.is_none() && !l.rows.is_empty() {
+                    l.chosen = Some(0);
+                }
             }
         }
         phai_display::control_panel::refresh(&mut cp, &v);

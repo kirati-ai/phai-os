@@ -1,0 +1,29 @@
+#!/sbin/openrc-run
+# phai-bluetooth: the owner of Bluetooth (phai-bluetooth serve, desktop/docs/bluetooth.md): the
+# adapters set up and the paired devices' keys put back at every start, paired keyboards and mice
+# kept connected, and the control socket /run/phai-bluetooth.sock that แผงควบคุม > บลูทูธ asks.
+# A machine with no adapter is fine: it waits for one to be plugged in.
+
+name="phai-bluetooth"
+description="Bluetooth: adapters, pairing, keyboards and mice (phai-bluetooth serve)"
+supervisor=supervise-daemon
+command=/usr/local/bin/phai-bluetooth
+command_args="serve"
+respawn_delay=2
+respawn_max=0
+output_log=/var/log/phai-bluetooth.log
+error_log=/var/log/phai-bluetooth.log
+
+depend() {
+	need localmount
+	after modules
+}
+
+start_pre() {
+	# the kernel's parts it speaks to: the mgmt socket, classic keyboards (HIDP), LE ones (uhid);
+	# an adapter's own driver (btusb...) is loaded when it is found
+	modprobe -q bluetooth 2>/dev/null
+	modprobe -q hidp 2>/dev/null
+	modprobe -q uhid 2>/dev/null
+	return 0
+}
