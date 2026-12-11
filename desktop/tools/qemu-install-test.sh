@@ -1,20 +1,24 @@
 #!/bin/sh
 # Installs Phai Desktop from its CD in QEMU onto an empty disk, then boots the disk and logs in
 # (the VirtualBox install-test.sh, moved to QEMU: the owner, 2026-12-05, "ต่อไปเราไม่ใช้ vm แล้ว เราจะใข้
-# qemu"). The window is shown, so the owner can watch ("แสดงให้ฉันดุด้วย"); QEMU_DISPLAY=none runs it
-# with none. Keys go through QEMU's monitor (sendkey): Space agrees to erase, Enter goes on; the
-# person: the name ไผ่ทดสอบ typed in Thai, the login name "tester" and the test password
-# "phai-test", for this test disk only. Pictures (screendump) go to desktop/out/shots/qinstall/.
+# qemu"). Phai Server's the same way: server/tools/qemu-install-test.sh (QEMU_EDITION=server), as both
+# installers take the same keys. The window is shown, so the owner can watch ("แสดงให้ฉันดุด้วย");
+# QEMU_DISPLAY=none runs it with none. Keys go through QEMU's monitor (sendkey): Space agrees to erase,
+# Enter goes on; the person: the name ไผ่ทดสอบ typed in Thai, the login name "tester" and the test
+# password "phai-test", for this test disk only. Pictures (screendump) go to <edition>/out/shots/qinstall/.
+# The disk and ports are the edition's (desktop/tools/qemu-edition.sh); QEMU_DISK, QEMU_MONITOR,
+# QEMU_SSH... put the test on its own copy beside another VM.
 #
-#   desktop/tools/qemu-install-test.sh desktop/out/phai-desktop-0.1.0-x86_64.iso [minutes to install]
+#   desktop/tools/qemu-install-test.sh desktop/out/phai-desktop-0.1.0-x86_64.iso [at most minutes to install, 20]
 set -eu
-desktop=$(cd "$(dirname "$0")/.." && pwd)
+. "$(dirname "$0")/qemu-edition.sh"
 iso=${1:?usage: qemu-install-test.sh <iso> [minutes]}
-wait_min=${2:-8}
+wait_min=${2:-$ed_install_min}
 case "$iso" in /*|?:*) ;; *) iso="$PWD/$iso" ;; esac
-shots="$desktop/out/shots/qinstall"
-MONITOR=4445
-win() { cygpath -w "$1" 2> /dev/null || echo "$1"; }
+shots=${QEMU_SHOTS:-$ed_out/shots/qinstall}
+MONITOR=$monitor
+vm="$(dirname "$0")/qemu-vm.sh"
+export QEMU_EDITION="$edition" QEMU_DISK="$disk" QEMU_MONITOR="$monitor" QEMU_SSH="$ssh" QEMU_QMP="$qmp"
 mon() { printf '%s\n' "$1" | (exec 3<> /dev/tcp/127.0.0.1/$MONITOR && cat >&3 && sleep 0.3) 2> /dev/null || true; }
 shot() {
 	mon "screendump $(win "$shots")\\$1.ppm"
@@ -72,10 +76,12 @@ sys.exit(0 if green > len(px) // 3 else 1)" "$(win "$shots/.probe.ppm")" 2> /dev
 rm -rf "$shots"
 mkdir -p "$shots"
 echo ">>> Booting the CD onto an empty disk"
-sh "$desktop/tools/qemu-vm.sh" install "$iso" > "$shots/qemu-install.log" 2>&1 &
+sh "$vm" install "$iso" > "$shots/qemu-install.log" 2>&1 &
 wait_monitor
-start=$(date +%s)
-wait_green 300
+booted=$(date +%s)
+# the CD to its installer: the Server's 548 MB CD took 132 s to 4 1/2 minutes on a busy machine (2026-12-11)
+wait_green 600
+echo ">>> The installer's screen after $(( $(date +%s) - booted )) s"
 # the installer's window opens a moment after the desktop
 sleep 8
 shot 1-opened
@@ -101,18 +107,30 @@ key tab
 type "phai-test"
 shot 3-person
 key ret
+# the minutes to install count from here
+start=$(date +%s)
+# a picture each minute, then Enter: while it installs Enter does nothing; on its last page
+# (ติดตั้งเสร็จแล้ว) it is เริ่มเครื่องใหม่, which takes the CD out and restarts, and QEMU (-no-reboot)
+# ends there, so the test goes on as soon as it is installed (on ติดตั้งไม่สำเร็จ, Enter tries again:
+# that minute's picture shows it). At most wait_min minutes, then the CD is taken out by quitting.
 n=4
 t=60
-while [ $t -le $((wait_min * 60)) ]; do
-	while [ $(( $(date +%s) - start )) -lt $t ]; do sleep 2; done
+while [ $t -le $((wait_min * 60)) ] && up; do
+	while [ $(( $(date +%s) - start )) -lt $t ] && up; do sleep 2; done
+	up || break
 	shot "$n-$((t / 60))min"
+	key ret
 	n=$((n + 1))
 	t=$((t + 60))
 done
-echo ">>> The CD out, the disk booted"
-mon quit
+if up; then
+	echo "!!! not installed in $wait_min minutes; the CD out, the disk booted"
+	mon quit
+else
+	echo ">>> Installed and restarted after $(( $(date +%s) - start )) s; the disk booted"
+fi
 sleep 3
-sh "$desktop/tools/qemu-vm.sh" disk > "$shots/qemu-disk.log" 2>&1 &
+sh "$vm" disk > "$shots/qemu-disk.log" 2>&1 &
 wait_monitor
 # the boot, a picture every half second for 40 s
 i=0
