@@ -2,7 +2,8 @@
 //! sound: FLAC's metadata blocks (RFC 9639 8: STREAMINFO for the length, VORBIS_COMMENT, PICTURE),
 //! Ogg's comment header (Vorbis I 5, the same comments in Opus's OpusTags, RFC 7845 5.2) with its
 //! METADATA_BLOCK_PICTURE, WAV's LIST INFO chunk (RIFF 1.0), MP3's ID3v2 (2.2, 2.3, 2.4) and its
-//! first frame for the length. MP3, Opus and AAC are listed with their tags but not played yet.
+//! first frame for the length (read by phai-audio). Opus and AAC are listed with their tags but not
+//! played yet.
 //!
 //! Only the head of a file is read (and Ogg's last page, for the length): a library of fifty
 //! thousand songs is read in minutes, not hours. Nothing here panics on a damaged file; what
@@ -26,9 +27,9 @@ pub enum Format {
 }
 
 impl Format {
-    /// Whether phai-audio decodes it (MP3, AAC and Opus come later: blueprint 2.8 ภ1).
+    /// Whether phai-audio decodes it (AAC and Opus come later: blueprint 2.8 ภ1).
     pub fn playable(self) -> bool {
-        matches!(self, Format::Flac | Format::Vorbis | Format::Wav)
+        matches!(self, Format::Flac | Format::Vorbis | Format::Wav | Format::Mp3)
     }
 
     /// Its name as people know it.
@@ -104,7 +105,7 @@ pub fn read(path: &Path) -> Result<Tags, String> {
     } else if head.starts_with(b"RIFF") && head.get(8..12) == Some(b"WAVE") {
         t.format = Format::Wav;
         wav(&mut f, len, &mut t);
-    } else if head.starts_with(b"ID3") || mp3_frame(&head, 0).is_some() {
+    } else if head.starts_with(b"ID3") || phai_audio::mpeg::header(&head, 0).is_some() {
         t.format = Format::Mp3;
         mp3(&mut f, &head, len, &mut t);
     } else if head.get(4..8) == Some(b"ftyp") {
@@ -608,33 +609,6 @@ fn id3_picture(d: &[u8], v22: bool) -> Option<Vec<u8>> {
     Some(d.get(p..)?.to_vec())
 }
 
-/// An MPEG audio frame's header at `at` (ISO/IEC 11172-3 2.4.1.3): its bitrate in kbit/s, rate,
-/// channels and samples a frame.
-fn mp3_frame(b: &[u8], at: usize) -> Option<(u32, u32, u32, u32)> {
-    let h = b.get(at..at + 4)?;
-    if h[0] != 0xFF || h[1] & 0xE0 != 0xE0 {
-        return None;
-    }
-    let version = (h[1] >> 3) & 3; // 3: MPEG-1, 2: MPEG-2, 0: MPEG-2.5
-    let layer = (h[1] >> 1) & 3; // 1: layer III
-    let bi = (h[2] >> 4) as usize;
-    let ri = ((h[2] >> 2) & 3) as usize;
-    if version == 1 || layer == 0 || bi == 0 || bi == 15 || ri == 3 {
-        return None;
-    }
-    const V1L3: [u32; 15] = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320];
-    const V2L3: [u32; 15] = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160];
-    let rate = [44_100, 48_000, 32_000][ri] >> match version {
-        3 => 0,
-        2 => 1,
-        _ => 2,
-    };
-    let kbps = if version == 3 { V1L3[bi] } else { V2L3[bi] };
-    let channels = if h[3] >> 6 == 3 { 1 } else { 2 };
-    let per = if version == 3 { 1152 } else { 576 };
-    Some((kbps, rate, channels, per))
-}
-
 fn mp3(f: &mut File, head: &[u8], len: u64, t: &mut Tags) {
     let tag_len = id3v2(head, t, None);
     // a tag longer than the head read: read it whole
@@ -648,22 +622,13 @@ fn mp3(f: &mut File, head: &[u8], len: u64, t: &mut Tags) {
     } else {
         tag_len
     };
+    // the first frame, and the length its Xing, Info or VBRI header says (else its bitrate's):
+    // phai-audio's reading of the frames (ISO/IEC 11172-3 2.4.1.3), the same the player decodes by
     let after = bytes_at(f, tag_len as u64, 16 << 10);
-    let Some(k) = (0..after.len().saturating_sub(4)).find(|&i| mp3_frame(&after, i).is_some()) else { return };
-    let (kbps, rate, channels, per) = mp3_frame(&after, k).unwrap_or((128, 44_100, 2, 1152));
-    t.rate = rate;
-    t.channels = channels;
-    // a Xing or Info header in the first frame says how many frames there are
-    let side = after.get(k..).unwrap_or(&[]);
-    let frames = side.windows(4).take(64).position(|w| w == b"Xing" || w == b"Info").and_then(|x| {
-        let p = &side[x + 4..];
-        (p.len() >= 8 && p[3] & 1 != 0).then(|| u32::from_be_bytes([p[4], p[5], p[6], p[7]]))
-    });
-    t.seconds = match frames {
-        Some(n) => n as f64 * per as f64 / rate as f64,
-        None if kbps > 0 => len.saturating_sub(tag_len as u64) as f64 * 8.0 / (kbps as f64 * 1000.0),
-        None => 0.0,
-    };
+    let Some(h) = phai_audio::mpeg::head(&after, len.saturating_sub(tag_len as u64)) else { return };
+    t.rate = h.header.rate;
+    t.channels = h.header.channels();
+    t.seconds = h.seconds;
 }
 
 /// The song's cover picture's bytes (PNG or JPEG), when it holds one: FLAC's PICTURE (the front
@@ -812,7 +777,7 @@ mod tests {
             assert_eq!((t.title.as_str(), t.artist.as_str(), t.album.as_str(), t.genre.as_str(), t.track), ("สายฝน", "ไผ่", "อัลบั้ม", "Rock", 4), "v4 {v4}");
             assert_eq!((t.format, t.rate, t.channels), (Format::Mp3, 44_100, 2));
             assert!((t.seconds - 1.0).abs() < 0.01, "{}", t.seconds);
-            assert!(!t.format.playable());
+            assert!(t.format.playable());
         }
         let _ = std::fs::remove_dir_all(&d);
     }

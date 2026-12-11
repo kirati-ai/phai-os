@@ -2,7 +2,7 @@
 //! at and listen to on a machine with no music yet): FLAC files written as RFC 9639 says
 //! (STREAMINFO, VORBIS_COMMENT, PICTURE, then frames of verbatim and constant subframes with their
 //! CRC-8 and CRC-16), each a second of a soft tone and then quiet, its cover a PNG (ISO/IEC 15948,
-//! its pixels in stored DEFLATE blocks); a WAV; a damaged file; an MP3 to list but not play yet.
+//! its pixels in stored DEFLATE blocks); a WAV; a damaged file; an MP3 (three seconds of silence).
 //! The names are made up (no real singer's).
 
 use std::path::Path;
@@ -309,15 +309,18 @@ pub fn write(dir: &Path) -> std::io::Result<usize> {
     // a FLAC cut off half way (a copy that did not finish)
     let whole = flac(&SONGS[1], None, 44_100);
     std::fs::write(dir.join("ไฟล์เสีย.flac"), &whole[..whole.len() / 3])?;
-    // an MP3: listed with its tags, not played yet
+    // an MP3: its tags, then 3 s of silent frames (MPEG-1 Layer III, 128 kbit/s, 44.1 kHz: 417 bytes each,
+    // side information all zero, so each frame is silence by itself)
     let mut mp3 = b"ID3\x03\0\0\0\0\0\x1d".to_vec();
     let title = "เพลง MP3";
     mp3.extend_from_slice(b"TIT2");
     mp3.extend_from_slice(&(title.len() as u32 + 1).to_be_bytes());
     mp3.extend_from_slice(&[0, 0, 3]);
     mp3.extend_from_slice(title.as_bytes());
-    mp3.extend_from_slice(&[0xFF, 0xFB, 0x90, 0x44]);
-    mp3.extend(std::iter::repeat_n(0u8, 16_000 * 3));
+    for _ in 0..115 {
+        mp3.extend_from_slice(&[0xFF, 0xFB, 0x90, 0x44]);
+        mp3.extend(std::iter::repeat_n(0u8, 417 - 4));
+    }
     std::fs::write(dir.join("เพลง MP3.mp3"), mp3)?;
     Ok(n + 3)
 }

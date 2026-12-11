@@ -162,7 +162,7 @@ fn open_song(path: &Path) -> Result<Decoder, String> {
     if phai_audio::stream::kind(&data).is_none() {
         let f = Format::of_name(path).unwrap_or_default();
         return Err(match f {
-            Format::Mp3 | Format::Aac | Format::Opus => format!("ยังเล่นไฟล์ {} ไม่ได้ (เล่นได้: FLAC, Ogg Vorbis, WAV)", f.name()),
+            Format::Aac | Format::Opus => format!("ยังเล่นไฟล์ {} ไม่ได้ (เล่นได้: FLAC, Ogg Vorbis, WAV, MP3)", f.name()),
             _ => "ไฟล์นี้ไม่ใช่เสียงที่เล่นได้ หรือเสียหาย".into(),
         });
     }
@@ -514,7 +514,7 @@ mod tests {
             assert!(loud > 0.05 && loud <= 0.5 + 1e-3, "the volume: {loud}");
         }
         assert!((p.position(1).unwrap() - 3.0).abs() < 0.01);
-        // a missing file, a damaged one, an MP3
+        // a missing file, a damaged MP3 (a tag and one frame's header, no frame)
         p.play(2, &dir.join("gone.flac"), 0.0, 1.0, false);
         assert!(matches!(&wait_for(&p, |e| matches!(e, Event::Failed { .. }))[..], [.., Event::Failed { id: 2, why }] if why.contains("ไม่พบไฟล์")));
         std::fs::write(dir.join("x.mp3"), b"ID3\x03\0\0\0\0\0\0\xFF\xFB\x90\x44").unwrap();
