@@ -17,6 +17,8 @@ fn main() {
     let mut group = 0;
     let mut at = (w / 2, h / 2);
     let pause = || std::thread::sleep(std::time::Duration::from_millis(30));
+    // a lid, made at the first `lid` step (the desktop finds it within 2 s)
+    let mut lid: Option<Virtual> = None;
     for step in std::env::args().skip(1) {
         let p: Vec<&str> = step.splitn(2, ' ').collect();
         let rest = p.get(1).copied().unwrap_or("");
@@ -60,6 +62,14 @@ fn main() {
                 }
                 v.key(BTN_LEFT, false).unwrap();
                 at = (x1, y1);
+            }
+            // `lid close` / `lid open`: a laptop's lid, as its ACPI switch says it
+            "lid" => {
+                if lid.is_none() {
+                    lid = Some(Virtual::lid("phai-drive lid").expect("uinput"));
+                    std::thread::sleep(std::time::Duration::from_millis(2600));
+                }
+                lid.as_mut().unwrap().switch(phai_input::evdev::SW_LID, rest.trim() == "close").unwrap();
             }
             "key" => {
                 for n in &nums {

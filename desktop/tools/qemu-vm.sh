@@ -15,6 +15,7 @@
 #                                                     the laptop's way: the stick and a new empty disk, UEFI
 #   QEMU_UEFI=1 ...                                   UEFI (QEMU's edk2) in place of the BIOS (0: the BIOS)
 #   QEMU_DISK=FILE QEMU_SSH=P QEMU_MONITOR=P ...      another disk and ports (a test's own copy)
+#   QEMU_ACCEL=tcg ...                                QEMU's own CPU (slow): sleep wakes, as it cannot on WHPX
 #   QEMU_LAN=PORT ...                                 a second network card, an office LAN that
 #                                                     listens on 127.0.0.1:PORT (a client joins it)
 #
@@ -58,12 +59,22 @@ esac
 display=${QEMU_DISPLAY:-gtk,gl=off,zoom-to-fit=$zoom}
 nic="user,model=e1000,hostfwd=tcp:127.0.0.1:$ssh-:22"
 [ -n "$web" ] && nic="$nic,hostfwd=tcp:127.0.0.1:$web-:80"
-set -- -name "$ed_name" -accel whpx,kernel-irqchip=off -accel tcg -machine q35 -smp "$ed_smp" -m "$ed_mem" \
+# QEMU_ACCEL=tcg: QEMU's own CPU in place of WHPX, slower, but sleep (S3) wakes, which WHPX cannot
+# ("Unexpected VP exit code 4" on the wake, as on a reboot; 2026-12-11)
+case "${QEMU_ACCEL:-whpx}" in
+	tcg) accel="-accel tcg" ;;
+	*) accel="-accel whpx,kernel-irqchip=off -accel tcg" ;;
+esac
+# shellcheck disable=SC2086
+set -- -name "$ed_name" $accel -machine q35 -smp "$ed_smp" -m "$ed_mem" \
 	-device "virtio-vga,xres=${screen%x*},yres=${screen#*x},edid=$edid" -display "$display" \
 	-device virtio-tablet-pci -device virtio-keyboard-pci \
 	-nic "$nic" \
 	-device ahci,id=ahci \
 	-monitor "tcp:127.0.0.1:$monitor,server,nowait" -qmp "tcp:127.0.0.1:$qmp,server,nowait"
+# q35's ICH9 watchdog (iTCO) starts counting by itself after a wake from sleep (S3) in QEMU and
+# resets the machine 30-60 s later, with no program holding it (2026-12-11): its no-reboot strap on
+set -- "$@" -global ICH9-LPC.noreboot=true
 [ "$edition" = desktop ] && set -- "$@" -audiodev dsound,id=snd -device intel-hda -device hda-duplex,audiodev=snd
 [ -n "${QEMU_LAN:-}" ] && set -- "$@" -netdev "socket,id=lan,listen=127.0.0.1:$QEMU_LAN" -device e1000,netdev=lan,mac=52:54:00:50:00:01
 # installing: the installer's เริ่มเครื่องใหม่ ends QEMU, and the disk is started with qemu-vm.sh (as the

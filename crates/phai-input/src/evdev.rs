@@ -3,6 +3,8 @@
 //! device can do, EVIOCGABS the range of an absolute axis, EVIOCGRAB keeps its events from the
 //! text console.
 
+pub use crate::events::*;
+use crate::events::bit;
 use std::io::{self, Read};
 use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::io::{AsRawFd, RawFd};
@@ -10,16 +12,6 @@ use std::os::unix::io::{AsRawFd, RawFd};
 extern "C" {
     fn ioctl(fd: i32, req: u64, arg: *mut u8) -> i32;
 }
-
-pub const EV_SYN: u16 = 0;
-pub const EV_KEY: u16 = 1;
-pub const EV_REL: u16 = 2;
-pub const EV_ABS: u16 = 3;
-pub const REL_X: u16 = 0;
-pub const REL_Y: u16 = 1;
-pub const REL_WHEEL: u16 = 8;
-pub const ABS_X: u16 = 0;
-pub const ABS_Y: u16 = 1;
 
 const fn ioc(dir: u64, nr: u64, size: u64) -> u64 {
     (dir << 30) | (size << 16) | ((b'E' as u64) << 8) | nr
@@ -35,37 +27,6 @@ pub const fn eviocgabs(abs: u64) -> u64 {
     ioc(2, 0x40 + abs, 24)
 }
 
-/// One event.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Event {
-    pub kind: u16,
-    pub code: u16,
-    pub value: i32,
-}
-
-/// Events from the bytes of a read (whole 24-byte records).
-pub fn parse(bytes: &[u8]) -> Vec<Event> {
-    bytes
-        .chunks_exact(24)
-        .map(|r| Event { kind: u16::from_ne_bytes([r[16], r[17]]), code: u16::from_ne_bytes([r[18], r[19]]), value: i32::from_ne_bytes([r[20], r[21], r[22], r[23]]) })
-        .collect()
-}
-
-/// What kind of device it is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Kind {
-    Keyboard,
-    /// A mouse that moves by steps.
-    Mouse,
-    /// A pointer that says where it is (VirtualBox's mouse integration, touch screens, tablets),
-    /// with each axis's range.
-    Absolute { x: (i32, i32), y: (i32, i32) },
-    /// A laptop's touchpad (INPUT_PROP_POINTER and BTN_TOOL_FINGER): its finger moves the pointer
-    /// by how far it goes, not to where it is ([`crate::touchpad`]).
-    Touchpad { x: (i32, i32), y: (i32, i32) },
-    Other,
-}
-
 pub struct Device {
     file: std::fs::File,
     pub path: String,
@@ -73,10 +34,6 @@ pub struct Device {
     pub kind: Kind,
     /// A touchpad's state (taps, fingers), for Kind::Touchpad.
     pub pad: crate::touchpad::Touchpad,
-}
-
-fn bit(bits: &[u8], n: usize) -> bool {
-    bits.get(n / 8).is_some_and(|b| b & (1 << (n % 8)) != 0)
 }
 
 impl Device {
@@ -93,6 +50,10 @@ impl Device {
         get(eviocgbit(0, 4), &mut ev);
         let mut keys = [0u8; 96];
         get(eviocgbit(EV_KEY as u64, 96), &mut keys);
+        let mut sw = [0u8; 4];
+        if bit(&ev, EV_SW as usize) {
+            get(eviocgbit(EV_SW as u64, 4), &mut sw);
+        }
         let mut name = [0u8; 128];
         // EVIOCGNAME(len): _IOC(_IOC_READ, 'E', 0x06, len)
         get(ioc(2, 0x06, 128), &mut name);
@@ -106,16 +67,10 @@ impl Device {
             get(eviocgabs(axis), &mut info);
             (i32::from_ne_bytes([info[4], info[5], info[6], info[7]]), i32::from_ne_bytes([info[8], info[9], info[10], info[11]]))
         };
-        let kind = if bit(&ev, EV_ABS as usize) && bit(&keys, crate::touchpad::BTN_TOOL_FINGER as usize) && bit(&props, 0) && !bit(&props, 1) {
-            Kind::Touchpad { x: range(ABS_X as u64), y: range(ABS_Y as u64) }
-        } else if bit(&ev, EV_ABS as usize) && bit(&keys, crate::BTN_LEFT as usize) {
-            Kind::Absolute { x: range(ABS_X as u64), y: range(ABS_Y as u64) }
-        } else if bit(&ev, EV_REL as usize) && bit(&keys, crate::BTN_LEFT as usize) {
-            Kind::Mouse
-        } else if bit(&ev, EV_KEY as usize) && bit(&keys, 30) && bit(&keys, 57) {
-            Kind::Keyboard
-        } else {
-            Kind::Other
+        let kind = match kind_of(&ev, &keys, &sw, &props) {
+            Kind::Touchpad { .. } => Kind::Touchpad { x: range(ABS_X as u64), y: range(ABS_Y as u64) },
+            Kind::Absolute { .. } => Kind::Absolute { x: range(ABS_X as u64), y: range(ABS_Y as u64) },
+            k => k,
         };
         if kind != Kind::Other {
             let mut one = 1i32.to_ne_bytes();
@@ -127,6 +82,18 @@ impl Device {
             _ => crate::touchpad::Touchpad::default(),
         };
         Ok(Device { file, path: path.into(), name, kind, pad })
+    }
+
+    /// A lid's state now (EVIOCGSW): true closed. None: not a lid, or the kernel did not say.
+    pub fn lid_closed(&self) -> Option<bool> {
+        if self.kind != Kind::Lid {
+            return None;
+        }
+        let mut sw = [0u8; 4];
+        // EVIOCGSW(len): _IOC(_IOC_READ, 'E', 0x1b, len)
+        // SAFETY: the kernel writes at most 4 bytes, sw's length.
+        let r = unsafe { ioctl(self.file.as_raw_fd(), ioc(2, 0x1b, 4), sw.as_mut_ptr()) };
+        (r >= 0).then(|| bit(&sw, SW_LID as usize))
     }
 
     pub fn fd(&self) -> RawFd {

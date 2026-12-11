@@ -53,6 +53,9 @@ mod desk {
         minimized: bool,
         /// Where it was before it was maximized.
         saved: Option<Rect>,
+        /// The program asked for full screen (a film, a presentation): shown maximized, and the
+        /// screen kept on while it is in front (power.rs's keep_full).
+        full: bool,
         placed: bool,
         /// Where it was drawn last, its shadow too.
         last: Rect,
@@ -375,6 +378,20 @@ mod desk {
         policy: phai_directory::Policy,
         /// The last key, mouse or touch, for the policy's lock.
         last_input: Instant,
+        /// พลังงานและแบตเตอรี่ (power.rs): its decisions, read from /etc/phai/power.conf at the
+        /// first tick (the lid known by then); the battery last read and when; another screen
+        /// plugged in; the clocks that notice a sleep; the backlight before dimming and before the
+        /// battery saver; a sleep's answer coming.
+        power: phai_display::power::Engine,
+        power_ready: bool,
+        power_battery: Option<phai_display::power::Reading>,
+        power_read: Instant,
+        power_tick_at: Instant,
+        external: bool,
+        power_clock: (Instant, std::time::SystemTime),
+        backlight_dim: Option<f32>,
+        backlight_saver: Option<f32>,
+        suspend_rx: Option<std::sync::mpsc::Receiver<std::io::Result<()>>>,
         /// The login page or the lock screen while Some; the person's session starts at the first
         /// right password of the boot.
         login: Option<shell::Login>,
@@ -905,6 +922,16 @@ mod desk {
             sign_rx: None,
             policy: phai_directory::Policy::default(),
             last_input: Instant::now(),
+            power: phai_display::power::Engine::new(phai_display::power::Settings::default(), phai_display::power::Caps::default()),
+            power_ready: false,
+            power_battery: None,
+            power_read: Instant::now(),
+            power_tick_at: Instant::now(),
+            external: false,
+            power_clock: (Instant::now(), std::time::SystemTime::now()),
+            backlight_dim: None,
+            backlight_saver: None,
+            suspend_rx: None,
             login: None,
             server: shell::ServerView::default(),
             server_rx: None,
@@ -1535,7 +1562,7 @@ mod desk {
         fn open_server_manager(&mut self) {
             if !self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, SERVER_WIN)) {
                 let (x, y) = (((self.w() - shell::SERVER_W) / 2).max(8), ((self.h() - shell::SERVER_H + menubar_h()) / 2).max(menubar_h() + title_h() + 8));
-                self.wins.push(Win { client: ABOUT, toplevel: SERVER_WIN, surface: 0, x, y, minimized: false, saved: None, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None });
+                self.wins.push(Win { client: ABOUT, toplevel: SERVER_WIN, surface: 0, x, y, minimized: false, saved: None, full: false, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None });
             }
             self.server_asked = Instant::now() - Duration::from_secs(60);
             self.server_tick();
@@ -1678,7 +1705,7 @@ mod desk {
                                 self.sudo_host = Some(name);
                                 if !self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, SUDO_WIN)) {
                                     let (x, y) = ((self.w() - SUDO_W) / 2, (self.h() - SUDO_H + menubar_h()) / 2);
-                                    self.wins.push(Win { client: ABOUT, toplevel: SUDO_WIN, surface: 0, x, y, minimized: false, saved: None, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None });
+                                    self.wins.push(Win { client: ABOUT, toplevel: SUDO_WIN, surface: 0, x, y, minimized: false, saved: None, full: false, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None });
                                 }
                                 self.set_focus(Some((ABOUT, SUDO_WIN)));
                             }
@@ -1970,7 +1997,7 @@ mod desk {
             self.sudo_host = None;
             if !self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, SUDO_WIN)) {
                 let (x, y) = ((self.w() - SUDO_W) / 2, (self.h() - SUDO_H + menubar_h()) / 2);
-                self.wins.push(Win { client: ABOUT, toplevel: SUDO_WIN, surface: 0, x, y, minimized: false, saved: None, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None });
+                self.wins.push(Win { client: ABOUT, toplevel: SUDO_WIN, surface: 0, x, y, minimized: false, saved: None, full: false, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None });
             }
             self.set_focus(Some((ABOUT, SUDO_WIN)));
             self.full = true;
@@ -2077,7 +2104,7 @@ mod desk {
             self.cp_fill();
             if !self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, CONTROL_WIN)) {
                 let (x, y) = (((self.w() - shell::CONTROL_W) / 2).max(0), ((self.h() - shell::CONTROL_H + menubar_h()) / 2).max(menubar_h() + title_h()));
-                self.wins.push(Win { client: ABOUT, toplevel: CONTROL_WIN, surface: 0, x, y, minimized: false, saved: None, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None });
+                self.wins.push(Win { client: ABOUT, toplevel: CONTROL_WIN, surface: 0, x, y, minimized: false, saved: None, full: false, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None });
             }
             self.set_focus(Some((ABOUT, CONTROL_WIN)));
             self.full = true;
@@ -2236,6 +2263,10 @@ mod desk {
                 servers: self.office_servers.clone(),
                 office_note: self.office_note.clone(),
                 office_may: self.office_may(),
+                power: self.power.set.clone(),
+                power_caps: self.power.caps.clone(),
+                battery: self.power_battery,
+                saver: self.power.saver_on(),
             };
             phai_display::control_panel::refresh(&mut self.cp, &self.cp_view);
         }
@@ -2598,6 +2629,28 @@ mod desk {
                 Cp::Layout(l) => self.settings_click(Set::Layout(l)),
                 Cp::WineWayland => self.settings_click(Set::WineWayland),
                 Cp::Defaults => self.settings_click(Set::Defaults),
+                // พลังงานและแบตเตอรี่: the page read, kept in /etc/phai/power.conf (the machine's,
+                // as Windows' power options are), taken at once
+                Cp::PowerChanged | Cp::PowerDefaults => {
+                    let set = if k == Cp::PowerDefaults { phai_display::power::Settings::for_edition(shell::server()) } else { phai_display::control_panel::power_from(&self.cp, &self.power.caps, &self.power.set) };
+                    if let Err(e) = std::fs::create_dir_all("/etc/phai").and_then(|_| std::fs::write(phai_display::power::SETTINGS_FILE, set.to_text())) {
+                        eprintln!("phai-display: {}: {e}", phai_display::power::SETTINGS_FILE);
+                        self.toast(format!("บันทึกการตั้งค่าพลังงานไม่ได้ ({e})"));
+                    }
+                    self.power.set_settings(set);
+                    let now = self.power_now();
+                    let d = self.power.tick(&now, self.english());
+                    self.power_do(d);
+                    self.cp_fill();
+                }
+                Cp::SaverNow => {
+                    let on = !self.power.saver_on();
+                    let mut d = self.power.saver_switch(on);
+                    let now = self.power_now();
+                    d.extend(self.power.tick(&now, self.english()));
+                    self.power_do(d);
+                    self.cp_fill();
+                }
                 Cp::Mute => self.sound(phai_display::sound::toggle_mute()),
                 Cp::Users => self.ask_owner("ผู้ใช้", "phai-users"),
                 Cp::Install => self.launch("phai-center"),
@@ -2708,7 +2761,7 @@ mod desk {
             #[cfg(target_os = "linux")]
             {
                 use phai_display::quick::machine;
-                self.quick_hw = (machine::backlight(), machine::airplane(), machine::saver());
+                self.quick_hw = (machine::backlight(), machine::airplane(), (self.power.caps.battery || self.power.caps.modes.any()).then(|| self.power.saver_on()));
             }
         }
 
@@ -2743,13 +2796,13 @@ mod desk {
                         self.toast(if on { "ปิดโหมดเครื่องบินแล้ว" } else { "เปิดโหมดเครื่องบินแล้ว: ปิดวิทยุทุกตัว" }.into());
                     }
                 }
+                // the battery saver: power.rs's switch by hand (the CPUs, the backlight, 60 Hz)
                 Press::Switch(Tile::Saver) => {
-                    #[cfg(target_os = "linux")]
-                    if let Some(on) = self.quick_hw.2 {
-                        phai_display::quick::machine::set_saver(!on);
-                        // the battery saver: 60 Hz while it is on (unless a refresh was chosen)
-                        self.apply_refresh();
-                    }
+                    let on = !self.power.saver_on();
+                    let mut d = self.power.saver_switch(on);
+                    let now = self.power_now();
+                    d.extend(self.power.tick(&now, self.english()));
+                    self.power_do(d);
                 }
                 Press::Switch(Tile::Lang) => self.switch_language(),
                 Press::Switch(Tile::Bluetooth) | Press::More(Tile::Bluetooth) => {}
@@ -3073,10 +3126,7 @@ mod desk {
         /// The refresh wanted: the one chosen in แผงควบคุม, else 60 while the battery saver is on,
         /// else the screen's highest (None).
         fn wanted_hz(&self) -> Option<u32> {
-            #[cfg(target_os = "linux")]
-            let saving = phai_display::quick::machine::saver() == Some(true);
-            #[cfg(not(target_os = "linux"))]
-            let saving = false;
+            let saving = self.power.saver_on();
             self.settings.refresh.or(saving.then_some(60))
         }
 
@@ -3272,7 +3322,7 @@ mod desk {
             }
             if !self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, SETUP_WIN)) {
                 let (x, y) = ((self.w() - SETUP_W) / 2, (self.h() - SETUP_H + menubar_h()) / 2);
-                self.wins.push(Win { client: ABOUT, toplevel: SETUP_WIN, surface: 0, x, y, minimized: false, saved: None, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None });
+                self.wins.push(Win { client: ABOUT, toplevel: SETUP_WIN, surface: 0, x, y, minimized: false, saved: None, full: false, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None });
             }
             self.set_focus(Some((ABOUT, SETUP_WIN)));
             self.full = true;
@@ -3503,7 +3553,7 @@ mod desk {
             ];
             if !self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, ABOUT_WIN)) {
                 let (x, y) = ((self.w() - SHOWCASE_W) / 2, (self.h() - SHOWCASE_H + menubar_h()) / 2);
-                self.wins.push(Win { client: ABOUT, toplevel: 1, surface: 0, x, y, minimized: false, saved: None, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None });
+                self.wins.push(Win { client: ABOUT, toplevel: 1, surface: 0, x, y, minimized: false, saved: None, full: false, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None });
             }
             self.set_focus(Some((ABOUT, 1)));
             self.full = true;
@@ -3663,7 +3713,7 @@ mod desk {
                 let tops: Vec<(u32, u32)> = self.clients[&k].windows.iter().map(|w| (w.toplevel, w.surface)).collect();
                 for (t, s) in &tops {
                     if self.index((k, *t)).is_none() {
-                        self.wins.push(Win { client: k, toplevel: *t, surface: *s, x: 0, y: 0, minimized: false, saved: None, placed: false, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None });
+                        self.wins.push(Win { client: k, toplevel: *t, surface: *s, x: 0, y: 0, minimized: false, saved: None, full: false, placed: false, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None });
                         // a program's window: what was started is here, the pointer stops turning
                         self.busy = None;
                     }
@@ -3816,7 +3866,14 @@ mod desk {
                     }
                 }
                 Ask::Minimize => self.minimize(i),
-                Ask::Fullscreen(_) => {}
+                // full screen: maximized for now (the frame and bars stay), and remembered so the
+                // screen stays on while it is in front
+                Ask::Fullscreen(on) => {
+                    self.wins[i].full = on;
+                    if on != self.wins[i].saved.is_some() {
+                        self.toggle_max(i);
+                    }
+                }
             }
         }
 
@@ -4208,12 +4265,8 @@ mod desk {
                 P::Recent => {}
                 P::ForceQuit => self.force_quit_list(phai_display::phai_menu::corner(self.w())),
                 P::Sleep => {
-                    // locked first, as a laptop comes back to its lock screen, then to RAM
-                    self.lock();
-                    std::thread::spawn(|| {
-                        std::thread::sleep(Duration::from_millis(600));
-                        let _ = std::fs::write("/sys/power/state", "mem");
-                    });
+                    let state = self.power.caps.sleep.unwrap_or("mem");
+                    self.suspend(state);
                 }
                 P::Restart => {
                     if std::env::var("PHAI_DESKTOP_SESSION").is_ok_and(|v| v == "1") {
@@ -4564,7 +4617,26 @@ mod desk {
         }
 
         fn input(&mut self, kind: Kind, e: evdev::Event) {
-            self.last_input = Instant::now();
+            // the lid and the power keys are the power settings' (power.rs), not input
+            if let Some(closed) = evdev::lid_event(&e) {
+                eprintln!("phai-display: the lid {}", if closed { "closed" } else { "opened" });
+                let now = self.power_now();
+                let d = self.power.lid(closed, &now, self.english());
+                self.power_do(d);
+                return;
+            }
+            if e.kind == EV_KEY && [evdev::KEY_POWER, evdev::KEY_SLEEP, evdev::KEY_SUSPEND].contains(&e.code) {
+                if let Some(k) = evdev::power_press(&e) {
+                    let now = self.power_now();
+                    let d = if k == evdev::KEY_POWER { self.power.button(&now, self.english()) } else { self.power.sleep_key(&now, self.english()) };
+                    self.power_do(d);
+                }
+                return;
+            }
+            if kind == Kind::Lid || kind == Kind::PowerKeys {
+                return;
+            }
+            self.touched();
             let (w, h) = (self.w() as f64, self.h() as f64);
             match (e.kind, kind) {
                 (EV_REL, _) => match e.code {
@@ -4596,7 +4668,7 @@ mod desk {
         /// What a touchpad's fingers meant: the pointer moved (as far on the glass at every scale),
         /// a button, the wheel.
         fn pad(&mut self, acts: Vec<phai_input::touchpad::Act>) {
-            self.last_input = Instant::now();
+            self.touched();
             use phai_input::touchpad::Act;
             let (w, h) = (self.w() as f64, self.h() as f64);
             for a in acts {
@@ -5349,6 +5421,178 @@ mod desk {
             }
         }
 
+        /// A key, a click, a move or a touch: idle counted afresh, the screen back if it was off.
+        fn touched(&mut self) {
+            self.last_input = Instant::now();
+            let d = self.power.input();
+            if !d.is_empty() {
+                self.power_do(d);
+            }
+        }
+
+        fn english(&self) -> bool {
+            phai_surface::words::language() == "en"
+        }
+
+        /// What power.rs is told this moment.
+        fn power_now(&self) -> phai_display::power::Now {
+            let i = self.focus.and_then(|k| self.index(k));
+            phai_display::power::Now {
+                ms: self.power_clock.0.elapsed().as_millis() as u64,
+                idle_ms: self.last_input.elapsed().as_millis() as u64,
+                battery: self.power_battery,
+                full_screen: i.is_some_and(|i| self.wins[i].full && !self.wins[i].minimized),
+                installing: self.live,
+                external: self.external,
+            }
+        }
+
+        /// Once a second: the settings read the first time, the battery and the other screens every
+        /// ten seconds, a sleep noticed (ours answered, or the clock jumped: another's), then what
+        /// idle and the battery ask.
+        fn power_tick(&mut self) {
+            if self.power_ready && self.power_tick_at.elapsed() < Duration::from_secs(1) {
+                return;
+            }
+            self.power_tick_at = Instant::now();
+            if !self.power_ready {
+                self.power_ready = true;
+                let set = phai_display::power::Settings::parse(&std::fs::read_to_string(phai_display::power::SETTINGS_FILE).unwrap_or_default(), shell::server());
+                let lid = self.devices.iter().any(|d| d.kind == Kind::Lid);
+                let caps = phai_display::power::machine::caps(shell::server(), lid);
+                eprintln!("phai-display: power: lid {}, battery {}, sleep {:?}, hibernate {}, modes {}", caps.lid, caps.battery, caps.sleep, caps.hibernate, caps.modes.any());
+                self.power = phai_display::power::Engine::new(set, caps);
+                self.power_read = Instant::now() - Duration::from_secs(60);
+            }
+            if self.power_read.elapsed() >= Duration::from_secs(10) {
+                self.power_read = Instant::now();
+                self.power_battery = phai_display::power::machine::supply().reading();
+                self.external = self.screen.others_connected();
+            }
+            // a sleep: ours answered, or the wall clock ran ahead of the monotonic one (a sleep
+            // from elsewhere: the monotonic clock does not count it)
+            let mut woke = false;
+            if let Some(rx) = &self.suspend_rx {
+                match rx.try_recv() {
+                    Ok(r) => {
+                        self.suspend_rx = None;
+                        woke = true;
+                        if let Err(e) = r {
+                            eprintln!("phai-display: sleep refused: {e}");
+                            self.toast(if self.english() { format!("The machine could not sleep ({e})") } else { format!("พักเครื่องไม่สำเร็จ ({e})") });
+                        }
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => self.suspend_rx = None,
+                    Err(_) => {}
+                }
+            }
+            let mono = self.power_clock.0.elapsed();
+            let wall = std::time::SystemTime::now().duration_since(self.power_clock.1).unwrap_or_default();
+            if wall > mono + Duration::from_secs(5) {
+                woke = true;
+            }
+            // the two clocks start together again (the wall clock also moves when the time is set)
+            let ms = self.power_clock.0.elapsed().as_millis() as u64;
+            self.power_clock.1 = std::time::SystemTime::now() - mono;
+            if woke {
+                eprintln!("phai-display: awake again");
+                if let Err(e) = self.screen.set_again() {
+                    eprintln!("phai-display: the screen's mode again after the wake: {e}");
+                }
+                self.full = true;
+                self.last_input = Instant::now();
+                self.power_read = Instant::now() - Duration::from_secs(60);
+                let d = self.power.woke(ms);
+                self.power_do(d);
+            }
+            let now = self.power_now();
+            let d = self.power.tick(&now, self.english());
+            self.power_do(d);
+        }
+
+        /// Sleep (`mem` or `freeze`) or hibernate (`disk`): the screen locked first when the
+        /// settings ask (and the person has a password), then the kernel told, from a thread (the
+        /// write returns when the machine is awake).
+        fn suspend(&mut self, state: &'static str) {
+            if self.suspend_rx.is_some() {
+                return;
+            }
+            if self.power.set.wake_lock {
+                self.lock();
+            }
+            self.full = true;
+            let (tx, rx) = std::sync::mpsc::channel();
+            self.suspend_rx = Some(rx);
+            eprintln!("phai-display: to {state}");
+            std::thread::spawn(move || {
+                // the lock screen drawn before the machine stops
+                std::thread::sleep(Duration::from_millis(600));
+                let _ = tx.send(phai_display::power::machine::suspend(state));
+            });
+        }
+
+        /// What power.rs decided, done.
+        fn power_do(&mut self, ds: Vec<phai_display::power::Do>) {
+            use phai_display::power::Do;
+            use phai_display::quick::machine as hw;
+            for d in ds {
+                match d {
+                    Do::Dim(on) => {
+                        // the backlight lowered where there is one (it saves power); else the picture
+                        if on {
+                            if let Some(b) = hw::backlight() {
+                                self.backlight_dim = Some(b);
+                                hw::set_backlight(b * 0.3);
+                            }
+                        } else if let Some(b) = self.backlight_dim.take() {
+                            hw::set_backlight(b);
+                        }
+                        self.full = true;
+                    }
+                    Do::Screen(on) => {
+                        if let Err(e) = self.screen.dark(!on) {
+                            eprintln!("phai-display: the screen {}: {e}", if on { "on" } else { "off" });
+                        }
+                        if on {
+                            self.full = true;
+                        }
+                    }
+                    Do::Sleep => {
+                        let state = self.power.caps.sleep.unwrap_or("mem");
+                        self.suspend(state);
+                    }
+                    Do::Hibernate => self.suspend("disk"),
+                    Do::Shutdown => self.power(),
+                    Do::Ask => {
+                        self.phai_menu = Some(self.open_phai_menu());
+                        self.full = true;
+                    }
+                    Do::Saver(on) => {
+                        if self.power.set.saver_dim {
+                            if on {
+                                if let Some(b) = hw::backlight() {
+                                    self.backlight_saver = Some(b);
+                                    hw::set_backlight(b * 0.7);
+                                }
+                            } else if let Some(b) = self.backlight_saver.take() {
+                                hw::set_backlight(b);
+                            }
+                        }
+                        self.quick_hw.2 = Some(on);
+                        self.full = true;
+                    }
+                    Do::Mode(m) => {
+                        for f in phai_display::power::machine::set_mode(&self.power.caps.modes, m) {
+                            eprintln!("phai-display: power mode {}: {f}", m.key());
+                        }
+                        // battery saver: 60 Hz (unless a refresh was chosen)
+                        self.apply_refresh();
+                    }
+                    Do::Note(t) => self.toast(t),
+                }
+            }
+        }
+
         fn power(&mut self) {
             if std::env::var("PHAI_DESKTOP_SESSION").is_ok_and(|v| v == "1") {
                 let _ = std::process::Command::new("poweroff").spawn();
@@ -5730,6 +5974,7 @@ mod desk {
         }
 
         fn tick(&mut self) {
+            self.power_tick();
             self.login_tick();
             self.breeze_tick();
             // the card down again after a minute with nothing typed (what was typed forgotten)
@@ -5793,6 +6038,11 @@ mod desk {
         }
 
         fn render(&mut self) {
+            // the screen off (power.rs): nothing drawn until it is on again (then all of it)
+            if self.screen.is_dark() {
+                self.full = true;
+                return;
+            }
             // windows that just opened: drawn once without showing, their picture taken, then
             // they come out of their dock tile (not while installing or on the login page)
             let fresh: Vec<usize> = (0..self.wins.len()).filter(|&i| self.wins[i].appearing && self.wins[i].placed && !self.wins[i].minimized && self.content(&self.wins[i]).is_some()).collect();
@@ -6002,14 +6252,17 @@ mod desk {
             let (rx, ry, rw, rh) = self.screen.copy_region((changed.x, changed.y, changed.w, changed.h));
             let clip = Rect::new(rx, ry, rw, rh).intersect(&canvas.full());
             let (cw, pitch, night) = (canvas.w, self.screen.pitch, self.night);
+            // dimmed while idle, before the screen goes off, where there is no backlight to lower
+            let dim = self.power.dimmed() && self.backlight_dim.is_none();
             let fb = self.screen.draw_pixels();
             for y in clip.y..clip.bottom() {
                 let src = &canvas.px[y as usize * cw + clip.x as usize..y as usize * cw + clip.right() as usize];
                 let at = y as usize * pitch + clip.x as usize * 4;
                 // แสงกลางคืน: warmer as it goes out, the canvas itself kept as drawn
-                if night {
+                if night || dim {
                     for (d, s) in fb[at..at + src.len() * 4].chunks_exact_mut(4).zip(src) {
-                        d.copy_from_slice(&phai_display::quick::warm(*s).to_le_bytes());
+                        let p = if night { phai_display::quick::warm(*s) } else { *s };
+                        d.copy_from_slice(&(if dim { phai_display::power::dim(p) } else { p }).to_le_bytes());
                     }
                 } else {
                     for (d, s) in fb[at..at + src.len() * 4].chunks_exact_mut(4).zip(src) {

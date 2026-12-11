@@ -5,6 +5,7 @@
 //! clients made from the same tables (`xkb`), and a virtual mouse and keyboard through uinput for
 //! tests (`uinput`).
 
+pub mod events;
 #[cfg(unix)]
 pub mod evdev;
 pub mod touchpad;

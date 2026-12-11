@@ -20,6 +20,7 @@ pub mod login_ui;
 pub mod notice;
 pub mod notice_ui;
 pub mod phai_menu;
+pub mod power;
 pub mod programs;
 pub mod programs_ui;
 pub mod quick;

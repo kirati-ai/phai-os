@@ -51,8 +51,8 @@ go_programs.Text = Installed programs
 go_display.Text = Screen and window size
 # ผู้ใช้ของเครื่อง
 go_users.Text = Users of this computer
-# พลังงาน: ปิดเครื่อง เริ่มใหม่ ออกจากระบบ
-go_power.Text = Power: shut down, restart, sign out
+# พลังงานและแบตเตอรี่: พักเครื่อง ปิดจอ ฝาจอ แบตเตอรี่
+go_power.Text = Power & battery: sleep, screen off, lid, battery
 # หน้าต่างเปิดและปิด
 lbl_win.Text = Windows opening and closing
 # ไม่มีโปรแกรม
@@ -121,6 +121,12 @@ sec_kb.Text = Keyboard
 kb_layout.Text = Kedmanee\nPattachote
 # หน้าต่าง
 sec_look.Text = Windows
+# ฟอนต์
+sec_fonts.Text = Fonts
+# ดูตัวอย่าง ติดตั้ง และเอาฟอนต์ออก
+lbl_fonts.Text = See, install and remove fonts
+# เปิดฟอนต์
+open_fonts.Text = Open Fonts
 # ค่อยๆ จาง\nไหลเข้า dock
 win_anim.Text = Fade\nFlow into the dock
 # เซิร์ฟเวอร์ในเครือข่ายนี้
@@ -137,9 +143,75 @@ office_pin.Text = 6-digit PIN
 office_join.Text = Join
 # ออกจากออฟฟิศ
 office_leave.Text = Leave the office
-# ฟอนต์
-sec_fonts.Text = Fonts
-# ดูตัวอย่าง ติดตั้ง และเอาฟอนต์ออก
-lbl_fonts.Text = See, install and remove fonts
-# เปิดฟอนต์
-open_fonts.Text = Open Fonts
+# พลังงานและแบตเตอรี่
+p_power.Text = Power & battery
+# ใช้ไฟบ้าน
+batt_pct.Text = Mains power
+# เครื่องนี้ไม่มีแบตเตอรี่
+batt_state.Text = This machine has no battery
+# ประหยัดแบตตอนนี้
+lbl_saver_now.Text = Battery saver now
+# จอ การพักเครื่อง และปุ่ม
+sec_plan.Text = Screen, sleep and buttons
+# เสียบปลั๊ก
+head_ac.Text = Plugged in
+# ใช้แบตเตอรี่
+head_dc.Text = On battery
+# โหมดพลังงาน
+lbl_mode.Text = Power mode
+# สมดุล
+mode_ac.Text = Balanced
+# สมดุล
+mode_dc.Text = Balanced
+# ปิดจอหลังจากไม่ได้ใช้
+lbl_off.Text = Turn off the screen after
+# 10 นาที
+off_ac.Text = 10 min
+# 10 นาที
+off_dc.Text = 10 min
+# พักเครื่องหลังจากไม่ได้ใช้
+lbl_sleep.Text = Sleep after
+# 30 นาที
+sleep_ac.Text = 30 min
+# 30 นาที
+sleep_dc.Text = 30 min
+# เมื่อพับจอ
+lbl_lid.Text = Closing the lid
+# พักเครื่อง
+lid_ac.Text = Sleep
+# พักเครื่อง
+lid_dc.Text = Sleep
+# เมื่อกดปุ่มเปิดปิด
+lbl_button.Text = Pressing the power button
+# พักเครื่อง
+button_ac.Text = Sleep
+# พักเครื่อง
+button_dc.Text = Sleep
+# การใช้งาน
+sec_use.Text = While in use
+# หรี่จอก่อนปิดจอ
+lbl_dim_first.Text = Dim the screen before it turns off
+# ไม่ปิดจอเมื่อโปรแกรมเต็มจอ
+lbl_keep_full.Text = Keep the screen on for full screen
+# ถามรหัสผ่านเมื่อตื่นจากการพัก
+lbl_wake_lock.Text = Ask for the password on wake
+# คืนค่าเริ่มต้น
+power_defaults.Text = Restore defaults
+# แบตเตอรี่
+sec_batt.Text = Battery
+# ประหยัดแบตเมื่อเหลือ
+lbl_saver_at.Text = Battery saver at
+# 20%
+saver_at.Text = 20%
+# ลดแสงจอขณะประหยัดแบต
+lbl_saver_dim.Text = Lower brightness in saver
+# เตือนเมื่อแบตเหลือ
+lbl_low.Text = Warn at
+# 10%
+low_at.Text = 10%
+# เหลือ
+lbl_crit.Text = At
+# 5%
+critical_at.Text = 5%
+# ไฮเบอร์เนต
+critical_do.Text = Hibernate

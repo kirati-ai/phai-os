@@ -149,3 +149,33 @@ fn digits_from_any_layout() {
         }
     }
 }
+
+/// What a device is from its bits (linux/input-event-codes.h): the ACPI lid, the power button
+/// alone, a keyboard that also has a power key, a mouse; the lid's and the power key's events,
+/// a held key's repeats not presses.
+#[test]
+fn lids_and_power_keys() {
+    use crate::events::*;
+    let bits = |n: &[usize], len: usize| {
+        let mut v = vec![0u8; len];
+        for &i in n {
+            v[i / 8] |= 1 << (i % 8);
+        }
+        v
+    };
+    let ev = |t: &[u16]| bits(&t.iter().map(|&x| x as usize).collect::<Vec<_>>(), 4);
+    assert_eq!(kind_of(&ev(&[EV_SYN, EV_SW]), &bits(&[], 96), &bits(&[SW_LID as usize], 4), &[0; 4]), Kind::Lid);
+    assert_eq!(kind_of(&ev(&[EV_SYN, EV_KEY]), &bits(&[KEY_POWER as usize], 96), &[0; 4], &[0; 4]), Kind::PowerKeys);
+    assert_eq!(kind_of(&ev(&[EV_SYN, EV_KEY]), &bits(&[KEY_SLEEP as usize], 96), &[0; 4], &[0; 4]), Kind::PowerKeys);
+    assert_eq!(kind_of(&ev(&[EV_SYN, EV_KEY]), &bits(&[30, 57, KEY_POWER as usize], 96), &[0; 4], &[0; 4]), Kind::Keyboard);
+    assert_eq!(kind_of(&ev(&[EV_SYN, EV_KEY, EV_REL]), &bits(&[0x110], 96), &[0; 4], &[0; 4]), Kind::Mouse);
+    assert_eq!(kind_of(&ev(&[EV_SYN, EV_SW]), &[0; 96], &bits(&[1], 4), &[0; 4]), Kind::Other, "a tablet-mode switch is not a lid");
+    let e = |kind, code, value| Event { kind, code, value };
+    assert_eq!(lid_event(&e(EV_SW, SW_LID, 1)), Some(true));
+    assert_eq!(lid_event(&e(EV_SW, SW_LID, 0)), Some(false));
+    assert_eq!(lid_event(&e(EV_KEY, SW_LID, 1)), None);
+    assert_eq!(power_press(&e(EV_KEY, KEY_POWER, 1)), Some(KEY_POWER));
+    assert_eq!(power_press(&e(EV_KEY, KEY_POWER, 2)), None, "held");
+    assert_eq!(power_press(&e(EV_KEY, KEY_POWER, 0)), None, "let go");
+    assert_eq!(power_press(&e(EV_KEY, 30, 1)), None);
+}

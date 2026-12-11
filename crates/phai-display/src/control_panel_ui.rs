@@ -62,7 +62,7 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Button, id: "go_programs", text: "โปรแกรมที่ติดตั้ง", bounds: [260, 280, 720, 44], anchor: 7, class: "flat", image: "install", font_size: 0, bold: false, on_click: "page_programs" },
         Control { kind: Kind::Button, id: "go_display", text: "ขนาดจอและหน้าต่าง", bounds: [260, 330, 720, 44], anchor: 7, class: "flat", image: "window", font_size: 0, bold: false, on_click: "page_system" },
         Control { kind: Kind::Button, id: "go_users", text: "ผู้ใช้ของเครื่อง", bounds: [260, 380, 720, 44], anchor: 7, class: "flat", image: "user", font_size: 0, bold: false, on_click: "page_users" },
-        Control { kind: Kind::Button, id: "go_power", text: "พลังงาน: ปิดเครื่อง เริ่มใหม่ ออกจากระบบ", bounds: [260, 430, 720, 44], anchor: 7, class: "flat", image: "power", font_size: 0, bold: false, on_click: "page_system" },
+        Control { kind: Kind::Button, id: "go_power", text: "พลังงานและแบตเตอรี่: พักเครื่อง ปิดจอ ฝาจอ แบตเตอรี่", bounds: [260, 430, 720, 44], anchor: 7, class: "flat", image: "power", font_size: 0, bold: false, on_click: "page_power" },
         Control { kind: Kind::Label, id: "lbl_win", text: "หน้าต่างเปิดและปิด", bounds: [314, 149, 240, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::List, id: "apps", text: "ไม่มีโปรแกรม", bounds: [260, 110, 720, 450], anchor: 15, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Button, id: "install_new", text: "ติดตั้งโปรแกรม", bounds: [260, 576, 180, 38], anchor: 9, class: "primary", image: "install", font_size: 0, bold: false, on_click: "install_new" },
@@ -139,6 +139,68 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Button, id: "office_join", text: "เข้าร่วม", bounds: [736, 500, 140, 38], anchor: 9, class: "primary", image: "forward", font_size: 0, bold: false, on_click: "office_join" },
         Control { kind: Kind::Button, id: "office_leave", text: "ออกจากออฟฟิศ", bounds: [260, 208, 200, 38], anchor: 3, class: "", image: "close", font_size: 0, bold: false, on_click: "office_leave" },
         Control { kind: Kind::Label, id: "office_note", text: "", bounds: [260, 552, 720, 28], anchor: 13, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Button, id: "p_power", text: "พลังงานและแบตเตอรี่", bounds: [10, 524, 220, 38], anchor: 3, class: "nav tile tile-orange", image: "battery-charge", font_size: 0, bold: false, on_click: "page_power" },
+        Control { kind: Kind::Panel, id: "g_batt", text: "", bounds: [260, 112, 720, 72], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Picture, id: "t_batt", text: "", bounds: [276, 134, 28, 28], anchor: 3, class: "tile tile-green", image: "battery-charge", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "batt_pct", text: "ใช้ไฟบ้าน", bounds: [316, 118, 300, 32], anchor: 3, class: "", image: "", font_size: 15, bold: true, on_click: "" },
+        Control { kind: Kind::Label, id: "batt_state", text: "เครื่องนี้ไม่มีแบตเตอรี่", bounds: [316, 150, 384, 24], anchor: 3, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "batt_health", text: "", bounds: [700, 118, 266, 24], anchor: 3, class: "dim right", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "lbl_saver_now", text: "ประหยัดแบตตอนนี้", bounds: [710, 148, 200, 28], anchor: 3, class: "right", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Check, id: "saver_now", text: "", bounds: [920, 149, 46, 26], anchor: 3, class: "switch", image: "", font_size: 0, bold: false, on_click: "saver_now" },
+        Control { kind: Kind::Label, id: "sec_plan", text: "จอ การพักเครื่อง และปุ่ม", bounds: [262, 196, 380, 22], anchor: 3, class: "section", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "head_ac", text: "เสียบปลั๊ก", bounds: [672, 196, 142, 22], anchor: 3, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "head_dc", text: "ใช้แบตเตอรี่", bounds: [824, 196, 142, 22], anchor: 3, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Panel, id: "g_plan", text: "", bounds: [260, 220, 720, 202], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Picture, id: "t_mode", text: "", bounds: [276, 235, 24, 24], anchor: 3, class: "tile tile-indigo", image: "memory", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "lbl_mode", text: "โหมดพลังงาน", bounds: [312, 233, 350, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Combo, id: "mode_ac", text: "สมดุล", bounds: [672, 230, 142, 34], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "power_changed" },
+        Control { kind: Kind::Combo, id: "mode_dc", text: "สมดุล", bounds: [824, 230, 142, 34], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "power_changed" },
+        Control { kind: Kind::Panel, id: "l_plan0", text: "", bounds: [312, 266, 654, 1], anchor: 3, class: "line", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Picture, id: "t_off", text: "", bounds: [276, 273, 24, 24], anchor: 3, class: "tile tile-blue", image: "night", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "lbl_off", text: "ปิดจอหลังจากไม่ได้ใช้", bounds: [312, 271, 350, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Combo, id: "off_ac", text: "10 นาที", bounds: [672, 268, 142, 34], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "power_changed" },
+        Control { kind: Kind::Combo, id: "off_dc", text: "10 นาที", bounds: [824, 268, 142, 34], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "power_changed" },
+        Control { kind: Kind::Panel, id: "l_plan1", text: "", bounds: [312, 304, 654, 1], anchor: 3, class: "line", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Picture, id: "t_sleep", text: "", bounds: [276, 311, 24, 24], anchor: 3, class: "tile tile-violet", image: "clock", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "lbl_sleep", text: "พักเครื่องหลังจากไม่ได้ใช้", bounds: [312, 309, 350, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Combo, id: "sleep_ac", text: "30 นาที", bounds: [672, 306, 142, 34], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "power_changed" },
+        Control { kind: Kind::Combo, id: "sleep_dc", text: "30 นาที", bounds: [824, 306, 142, 34], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "power_changed" },
+        Control { kind: Kind::Panel, id: "l_plan2", text: "", bounds: [312, 342, 654, 1], anchor: 3, class: "line", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Picture, id: "t_lid", text: "", bounds: [276, 349, 24, 24], anchor: 3, class: "tile tile-teal", image: "window", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "lbl_lid", text: "เมื่อพับจอ", bounds: [312, 347, 350, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Combo, id: "lid_ac", text: "พักเครื่อง", bounds: [672, 344, 142, 34], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "power_changed" },
+        Control { kind: Kind::Combo, id: "lid_dc", text: "พักเครื่อง", bounds: [824, 344, 142, 34], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "power_changed" },
+        Control { kind: Kind::Panel, id: "l_plan3", text: "", bounds: [312, 380, 654, 1], anchor: 3, class: "line", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Picture, id: "t_button", text: "", bounds: [276, 387, 24, 24], anchor: 3, class: "tile tile-pink", image: "power", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "lbl_button", text: "เมื่อกดปุ่มเปิดปิด", bounds: [312, 385, 350, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Combo, id: "button_ac", text: "พักเครื่อง", bounds: [672, 382, 142, 34], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "power_changed" },
+        Control { kind: Kind::Combo, id: "button_dc", text: "พักเครื่อง", bounds: [824, 382, 142, 34], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "power_changed" },
+        Control { kind: Kind::Label, id: "sec_use", text: "การใช้งาน", bounds: [262, 434, 340, 22], anchor: 3, class: "section", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Panel, id: "g_use", text: "", bounds: [260, 458, 354, 172], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "lbl_dim_first", text: "หรี่จอก่อนปิดจอ", bounds: [276, 472, 270, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Check, id: "dim_first", text: "", bounds: [554, 473, 46, 26], anchor: 3, class: "switch", image: "", font_size: 0, bold: false, on_click: "power_changed" },
+        Control { kind: Kind::Panel, id: "l_use0", text: "", bounds: [276, 506, 324, 1], anchor: 3, class: "line", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "lbl_keep_full", text: "ไม่ปิดจอเมื่อโปรแกรมเต็มจอ", bounds: [276, 512, 270, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Check, id: "keep_full", text: "", bounds: [554, 513, 46, 26], anchor: 3, class: "switch", image: "", font_size: 0, bold: false, on_click: "power_changed" },
+        Control { kind: Kind::Panel, id: "l_use1", text: "", bounds: [276, 546, 324, 1], anchor: 3, class: "line", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "lbl_wake_lock", text: "ถามรหัสผ่านเมื่อตื่นจากการพัก", bounds: [276, 552, 270, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Check, id: "wake_lock", text: "", bounds: [554, 553, 46, 26], anchor: 3, class: "switch", image: "", font_size: 0, bold: false, on_click: "power_changed" },
+        Control { kind: Kind::Panel, id: "l_use2", text: "", bounds: [276, 586, 324, 1], anchor: 3, class: "line", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Button, id: "power_defaults", text: "คืนค่าเริ่มต้น", bounds: [276, 590, 200, 30], anchor: 3, class: "flat", image: "restore", font_size: 0, bold: false, on_click: "power_defaults" },
+        Control { kind: Kind::Label, id: "sec_batt", text: "แบตเตอรี่", bounds: [628, 434, 340, 22], anchor: 3, class: "section", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Panel, id: "g_battery", text: "", bounds: [626, 458, 354, 172], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "lbl_saver_at", text: "ประหยัดแบตเมื่อเหลือ", bounds: [642, 472, 180, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Combo, id: "saver_at", text: "20%", bounds: [826, 469, 140, 34], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "power_changed" },
+        Control { kind: Kind::Panel, id: "l_bat0", text: "", bounds: [642, 506, 324, 1], anchor: 3, class: "line", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "lbl_saver_dim", text: "ลดแสงจอขณะประหยัดแบต", bounds: [642, 512, 260, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Check, id: "saver_dim", text: "", bounds: [920, 513, 46, 26], anchor: 3, class: "switch", image: "", font_size: 0, bold: false, on_click: "power_changed" },
+        Control { kind: Kind::Panel, id: "l_bat1", text: "", bounds: [642, 546, 324, 1], anchor: 3, class: "line", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "lbl_low", text: "เตือนเมื่อแบตเหลือ", bounds: [642, 552, 180, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Combo, id: "low_at", text: "10%", bounds: [826, 549, 140, 34], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "power_changed" },
+        Control { kind: Kind::Panel, id: "l_bat2", text: "", bounds: [642, 586, 324, 1], anchor: 3, class: "line", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "lbl_crit", text: "เหลือ", bounds: [642, 590, 66, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Combo, id: "critical_at", text: "5%", bounds: [712, 587, 96, 30], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "power_changed" },
+        Control { kind: Kind::Combo, id: "critical_do", text: "ไฮเบอร์เนต", bounds: [814, 587, 152, 30], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "power_changed" },
     ],
 };
 
@@ -149,28 +211,56 @@ pub const LANGUAGES: &[&str] = &["en"];
 /// The form's words in en, by key (`ok.Text`, `menu.file.new`), sorted.
 pub static WORDS_EN: phai_surface::words::Table = &[
     ("apps.Text", "No programs"),
+    ("batt_pct.Text", "Mains power"),
+    ("batt_state.Text", "This machine has no battery"),
+    ("button_ac.Text", "Sleep"),
+    ("button_dc.Text", "Sleep"),
+    ("critical_at.Text", "5%"),
+    ("critical_do.Text", "Hibernate"),
     ("defaults.Text", "Restore defaults"),
     ("form.Title", "Control Panel"),
     ("go_display.Text", "Screen and window size"),
-    ("go_power.Text", "Power: shut down, restart, sign out"),
+    ("go_power.Text", "Power & battery: sleep, screen off, lid, battery"),
     ("go_programs.Text", "Installed programs"),
     ("go_users.Text", "Users of this computer"),
+    ("head_ac.Text", "Plugged in"),
+    ("head_dc.Text", "On battery"),
     ("install_new.Text", "Install a program"),
     ("kb_layout.Text", "Kedmanee\nPattachote"),
+    ("lbl_button.Text", "Pressing the power button"),
+    ("lbl_crit.Text", "At"),
+    ("lbl_dim_first.Text", "Dim the screen before it turns off"),
     ("lbl_fonts.Text", "See, install and remove fonts"),
     ("lbl_kb.Text", "Thai keyboard"),
+    ("lbl_keep_full.Text", "Keep the screen on for full screen"),
+    ("lbl_lid.Text", "Closing the lid"),
+    ("lbl_low.Text", "Warn at"),
+    ("lbl_mode.Text", "Power mode"),
     ("lbl_mute.Text", "Mute"),
+    ("lbl_off.Text", "Turn off the screen after"),
     ("lbl_often.Text", "Often used"),
     ("lbl_power.Text", "Power"),
+    ("lbl_saver_at.Text", "Battery saver at"),
+    ("lbl_saver_dim.Text", "Lower brightness in saver"),
+    ("lbl_saver_now.Text", "Battery saver now"),
     ("lbl_scale.Text", "Scale"),
     ("lbl_size.Text", "Resolution and refresh rate"),
+    ("lbl_sleep.Text", "Sleep after"),
     ("lbl_sound.Text", "Volume"),
     ("lbl_switch.Text", "Switch language: press ~ (left of 1) or click ไทย/EN on the menu bar"),
     ("lbl_text.Text", "Text size"),
+    ("lbl_wake_lock.Text", "Ask for the password on wake"),
     ("lbl_win.Text", "Windows opening and closing"),
     ("lbl_wine.Text", "Drawn on Phai's screen (Wayland)"),
+    ("lid_ac.Text", "Sleep"),
+    ("lid_dc.Text", "Sleep"),
     ("logout.Text", "Sign out"),
+    ("low_at.Text", "10%"),
+    ("mode_ac.Text", "Balanced"),
+    ("mode_dc.Text", "Balanced"),
     ("new_name.Text", "New name"),
+    ("off_ac.Text", "10 min"),
+    ("off_dc.Text", "10 min"),
     ("office_addr.Text", "Or type the server's address"),
     ("office_find.Text", "Search again"),
     ("office_join.Text", "Join"),
@@ -184,6 +274,7 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("p_look.Text", "Appearance"),
     ("p_network.Text", "Network"),
     ("p_office.Text", "Office"),
+    ("p_power.Text", "Power & battery"),
     ("p_programs.Text", "Programs"),
     ("p_system.Text", "System"),
     ("p_time.Text", "Time and language"),
@@ -192,21 +283,28 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("p_windows.Text", "Windows programs"),
     ("person.Text", "User"),
     ("person_sub.Text", "Owner of this computer"),
+    ("power_defaults.Text", "Restore defaults"),
     ("refresh.Text", "Fit to screen"),
     ("rename.Text", "Rename"),
     ("restart.Text", "Restart"),
+    ("saver_at.Text", "20%"),
     ("screen.Text", "Fit to screen"),
     ("search.Text", "Search settings"),
+    ("sec_batt.Text", "Battery"),
     ("sec_display.Text", "Display"),
     ("sec_find.Text", "Servers on this network"),
     ("sec_fonts.Text", "Fonts"),
     ("sec_kb.Text", "Keyboard"),
     ("sec_look.Text", "Windows"),
+    ("sec_plan.Text", "Screen, sleep and buttons"),
     ("sec_sound.Text", "Sound"),
     ("sec_text.Text", "Text"),
+    ("sec_use.Text", "While in use"),
     ("sec_wifi.Text", "Wi-Fi"),
     ("servers.Text", "No server found on this network yet"),
     ("shutdown.Text", "Shut down"),
+    ("sleep_ac.Text", "30 min"),
+    ("sleep_dc.Text", "30 min"),
     ("text_now.Text", "13 px"),
     ("text_sample.Text", "Sample: ภาษาไทย น้ำ ที่ ปิ่น ญุ่ง Aa 123"),
     ("text_scale.Text", "Fit to screen\n100%\n125%\n150%\n175%\n200%\n225%\n250%\n300%\n350%"),
@@ -243,7 +341,7 @@ pub fn title_in(table: Option<phai_surface::words::Table>) -> &'static str {
 /// The form's theme as designed (its `theme`, the project's sheet): laid over Phai OS's own look.
 pub const THEME_CSS: &str = "";
 /// The controls' own looks (their properties, their states): over the theme.
-pub const OWN_CSS: &str = "";
+pub const OWN_CSS: &str = "#batt_pct { font-weight: bold }\n";
 /// The form's sheet, read once: `live.css = sheet()` (None: Phai OS's own look alone).
 pub fn sheet() -> Option<std::sync::Arc<phai_surface::sheet::Sheet>> {
     static SHEET: std::sync::OnceLock<Option<std::sync::Arc<phai_surface::sheet::Sheet>>> = std::sync::OnceLock::new();
@@ -296,6 +394,9 @@ pub trait ControlPanelEvents {
         let _ = sender;
     }
     fn wifi_forget(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn page_power(&mut self, sender: &Control) {
         let _ = sender;
     }
     fn install_new(&mut self, sender: &Control) {
@@ -361,6 +462,15 @@ pub trait ControlPanelEvents {
     fn office_leave(&mut self, sender: &Control) {
         let _ = sender;
     }
+    fn saver_now(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn power_changed(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn power_defaults(&mut self, sender: &Control) {
+        let _ = sender;
+    }
 }
 
 /// Calls the method of the control clicked (from `FORM.hit`).
@@ -381,6 +491,7 @@ pub fn clicked<E: ControlPanelEvents + ?Sized>(events: &mut E, c: &Control) {
         "wifi_join" => events.wifi_join(c),
         "wifi_leave" => events.wifi_leave(c),
         "wifi_forget" => events.wifi_forget(c),
+        "page_power" => events.page_power(c),
         "install_new" => events.install_new(c),
         "uninstall" => events.uninstall(c),
         "rename" => events.rename(c),
@@ -402,6 +513,9 @@ pub fn clicked<E: ControlPanelEvents + ?Sized>(events: &mut E, c: &Control) {
         "office_find" => events.office_find(c),
         "office_join" => events.office_join(c),
         "office_leave" => events.office_leave(c),
+        "saver_now" => events.saver_now(c),
+        "power_changed" => events.power_changed(c),
+        "power_defaults" => events.power_defaults(c),
         _ => {}
     }
 }

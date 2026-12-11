@@ -396,12 +396,12 @@ on_click = "page_users"
 [[control]]
 kind = "button"
 id = "go_power"
-text = "พลังงาน: ปิดเครื่อง เริ่มใหม่ ออกจากระบบ"
+text = "พลังงานและแบตเตอรี่: พักเครื่อง ปิดจอ ฝาจอ แบตเตอรี่"
 class = "flat"
 image = "power"
 bounds = [260, 430, 720, 44]
 anchor = "left top right"
-on_click = "page_system"
+on_click = "page_power"
 
 [[control]]
 kind = "label"
@@ -947,3 +947,415 @@ id = "office_note"
 text = ""
 bounds = [260, 552, 720, 28]
 anchor = "left bottom right"
+
+[[control]]
+kind = "button"
+id = "p_power"
+text = "พลังงานและแบตเตอรี่"
+class = "nav tile tile-orange"
+image = "battery-charge"
+on_click = "page_power"
+bounds = [10, 524, 220, 38]
+
+[[control]]
+kind = "panel"
+id = "g_batt"
+class = "group"
+bounds = [260, 112, 720, 72]
+
+[[control]]
+kind = "picture"
+id = "t_batt"
+class = "tile tile-green"
+image = "battery-charge"
+bounds = [276, 134, 28, 28]
+
+[[control]]
+kind = "label"
+id = "batt_pct"
+text = "ใช้ไฟบ้าน"
+font_size = 15
+bold = true
+bounds = [316, 118, 300, 32]
+
+[[control]]
+kind = "label"
+id = "batt_state"
+text = "เครื่องนี้ไม่มีแบตเตอรี่"
+class = "dim"
+bounds = [316, 150, 384, 24]
+
+[[control]]
+kind = "label"
+id = "batt_health"
+class = "dim right"
+bounds = [700, 118, 266, 24]
+
+[[control]]
+kind = "label"
+id = "lbl_saver_now"
+text = "ประหยัดแบตตอนนี้"
+class = "right"
+bounds = [710, 148, 200, 28]
+
+[[control]]
+kind = "checkbox"
+id = "saver_now"
+class = "switch"
+on_click = "saver_now"
+bounds = [920, 149, 46, 26]
+
+[[control]]
+kind = "label"
+id = "sec_plan"
+text = "จอ การพักเครื่อง และปุ่ม"
+class = "section"
+bounds = [262, 196, 380, 22]
+
+[[control]]
+kind = "label"
+id = "head_ac"
+text = "เสียบปลั๊ก"
+class = "dim"
+bounds = [672, 196, 142, 22]
+
+[[control]]
+kind = "label"
+id = "head_dc"
+text = "ใช้แบตเตอรี่"
+class = "dim"
+bounds = [824, 196, 142, 22]
+
+[[control]]
+kind = "panel"
+id = "g_plan"
+class = "group"
+bounds = [260, 220, 720, 202]
+
+[[control]]
+kind = "picture"
+id = "t_mode"
+class = "tile tile-indigo"
+image = "memory"
+bounds = [276, 235, 24, 24]
+
+[[control]]
+kind = "label"
+id = "lbl_mode"
+text = "โหมดพลังงาน"
+bounds = [312, 233, 350, 28]
+
+[[control]]
+kind = "combo"
+id = "mode_ac"
+items = ["สมดุล"]
+on_change = "power_changed"
+bounds = [672, 230, 142, 34]
+
+[[control]]
+kind = "combo"
+id = "mode_dc"
+items = ["สมดุล"]
+on_change = "power_changed"
+bounds = [824, 230, 142, 34]
+
+[[control]]
+kind = "panel"
+id = "l_plan0"
+class = "line"
+bounds = [312, 266, 654, 1]
+
+[[control]]
+kind = "picture"
+id = "t_off"
+class = "tile tile-blue"
+image = "night"
+bounds = [276, 273, 24, 24]
+
+[[control]]
+kind = "label"
+id = "lbl_off"
+text = "ปิดจอหลังจากไม่ได้ใช้"
+bounds = [312, 271, 350, 28]
+
+[[control]]
+kind = "combo"
+id = "off_ac"
+items = ["10 นาที"]
+on_change = "power_changed"
+bounds = [672, 268, 142, 34]
+
+[[control]]
+kind = "combo"
+id = "off_dc"
+items = ["10 นาที"]
+on_change = "power_changed"
+bounds = [824, 268, 142, 34]
+
+[[control]]
+kind = "panel"
+id = "l_plan1"
+class = "line"
+bounds = [312, 304, 654, 1]
+
+[[control]]
+kind = "picture"
+id = "t_sleep"
+class = "tile tile-violet"
+image = "clock"
+bounds = [276, 311, 24, 24]
+
+[[control]]
+kind = "label"
+id = "lbl_sleep"
+text = "พักเครื่องหลังจากไม่ได้ใช้"
+bounds = [312, 309, 350, 28]
+
+[[control]]
+kind = "combo"
+id = "sleep_ac"
+items = ["30 นาที"]
+on_change = "power_changed"
+bounds = [672, 306, 142, 34]
+
+[[control]]
+kind = "combo"
+id = "sleep_dc"
+items = ["30 นาที"]
+on_change = "power_changed"
+bounds = [824, 306, 142, 34]
+
+[[control]]
+kind = "panel"
+id = "l_plan2"
+class = "line"
+bounds = [312, 342, 654, 1]
+
+[[control]]
+kind = "picture"
+id = "t_lid"
+class = "tile tile-teal"
+image = "window"
+bounds = [276, 349, 24, 24]
+
+[[control]]
+kind = "label"
+id = "lbl_lid"
+text = "เมื่อพับจอ"
+bounds = [312, 347, 350, 28]
+
+[[control]]
+kind = "combo"
+id = "lid_ac"
+items = ["พักเครื่อง"]
+on_change = "power_changed"
+bounds = [672, 344, 142, 34]
+
+[[control]]
+kind = "combo"
+id = "lid_dc"
+items = ["พักเครื่อง"]
+on_change = "power_changed"
+bounds = [824, 344, 142, 34]
+
+[[control]]
+kind = "panel"
+id = "l_plan3"
+class = "line"
+bounds = [312, 380, 654, 1]
+
+[[control]]
+kind = "picture"
+id = "t_button"
+class = "tile tile-pink"
+image = "power"
+bounds = [276, 387, 24, 24]
+
+[[control]]
+kind = "label"
+id = "lbl_button"
+text = "เมื่อกดปุ่มเปิดปิด"
+bounds = [312, 385, 350, 28]
+
+[[control]]
+kind = "combo"
+id = "button_ac"
+items = ["พักเครื่อง"]
+on_change = "power_changed"
+bounds = [672, 382, 142, 34]
+
+[[control]]
+kind = "combo"
+id = "button_dc"
+items = ["พักเครื่อง"]
+on_change = "power_changed"
+bounds = [824, 382, 142, 34]
+
+[[control]]
+kind = "label"
+id = "sec_use"
+text = "การใช้งาน"
+class = "section"
+bounds = [262, 434, 340, 22]
+
+[[control]]
+kind = "panel"
+id = "g_use"
+class = "group"
+bounds = [260, 458, 354, 172]
+
+[[control]]
+kind = "label"
+id = "lbl_dim_first"
+text = "หรี่จอก่อนปิดจอ"
+bounds = [276, 472, 270, 28]
+
+[[control]]
+kind = "checkbox"
+id = "dim_first"
+class = "switch"
+on_click = "power_changed"
+bounds = [554, 473, 46, 26]
+
+[[control]]
+kind = "panel"
+id = "l_use0"
+class = "line"
+bounds = [276, 506, 324, 1]
+
+[[control]]
+kind = "label"
+id = "lbl_keep_full"
+text = "ไม่ปิดจอเมื่อโปรแกรมเต็มจอ"
+bounds = [276, 512, 270, 28]
+
+[[control]]
+kind = "checkbox"
+id = "keep_full"
+class = "switch"
+on_click = "power_changed"
+bounds = [554, 513, 46, 26]
+
+[[control]]
+kind = "panel"
+id = "l_use1"
+class = "line"
+bounds = [276, 546, 324, 1]
+
+[[control]]
+kind = "label"
+id = "lbl_wake_lock"
+text = "ถามรหัสผ่านเมื่อตื่นจากการพัก"
+bounds = [276, 552, 270, 28]
+
+[[control]]
+kind = "checkbox"
+id = "wake_lock"
+class = "switch"
+on_click = "power_changed"
+bounds = [554, 553, 46, 26]
+
+[[control]]
+kind = "panel"
+id = "l_use2"
+class = "line"
+bounds = [276, 586, 324, 1]
+
+[[control]]
+kind = "button"
+id = "power_defaults"
+text = "คืนค่าเริ่มต้น"
+class = "flat"
+image = "restore"
+on_click = "power_defaults"
+bounds = [276, 590, 200, 30]
+
+[[control]]
+kind = "label"
+id = "sec_batt"
+text = "แบตเตอรี่"
+class = "section"
+bounds = [628, 434, 340, 22]
+
+[[control]]
+kind = "panel"
+id = "g_battery"
+class = "group"
+bounds = [626, 458, 354, 172]
+
+[[control]]
+kind = "label"
+id = "lbl_saver_at"
+text = "ประหยัดแบตเมื่อเหลือ"
+bounds = [642, 472, 180, 28]
+
+[[control]]
+kind = "combo"
+id = "saver_at"
+items = ["20%"]
+on_change = "power_changed"
+bounds = [826, 469, 140, 34]
+
+[[control]]
+kind = "panel"
+id = "l_bat0"
+class = "line"
+bounds = [642, 506, 324, 1]
+
+[[control]]
+kind = "label"
+id = "lbl_saver_dim"
+text = "ลดแสงจอขณะประหยัดแบต"
+bounds = [642, 512, 260, 28]
+
+[[control]]
+kind = "checkbox"
+id = "saver_dim"
+class = "switch"
+on_click = "power_changed"
+bounds = [920, 513, 46, 26]
+
+[[control]]
+kind = "panel"
+id = "l_bat1"
+class = "line"
+bounds = [642, 546, 324, 1]
+
+[[control]]
+kind = "label"
+id = "lbl_low"
+text = "เตือนเมื่อแบตเหลือ"
+bounds = [642, 552, 180, 28]
+
+[[control]]
+kind = "combo"
+id = "low_at"
+items = ["10%"]
+on_change = "power_changed"
+bounds = [826, 549, 140, 34]
+
+[[control]]
+kind = "panel"
+id = "l_bat2"
+class = "line"
+bounds = [642, 586, 324, 1]
+
+[[control]]
+kind = "label"
+id = "lbl_crit"
+text = "เหลือ"
+bounds = [642, 590, 66, 28]
+
+[[control]]
+kind = "combo"
+id = "critical_at"
+items = ["5%"]
+on_change = "power_changed"
+bounds = [712, 587, 96, 30]
+
+[[control]]
+kind = "combo"
+id = "critical_do"
+items = ["ไฮเบอร์เนต"]
+on_change = "power_changed"
+bounds = [814, 587, 152, 30]

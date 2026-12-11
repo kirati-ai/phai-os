@@ -100,6 +100,8 @@ pub struct Screen {
     pixels: *mut u8,
     size: usize,
     flip: Option<Flip>,
+    /// The screen turned off ([`Screen::dark`]): nothing is shown or flipped until it is on.
+    dark: bool,
 }
 
 impl Screen {
@@ -151,7 +153,7 @@ impl Screen {
             }
             let (w, h) = (mode.hdisplay as u32, mode.vdisplay as u32);
             let b = buffer(&file, w, h)?;
-            let mut s = Screen { file, width: w as usize, height: h as usize, pitch: b.pitch, fb_id: b.fb_id, mode, connector: c, crtc, handle: b.handle, pixels: b.pixels, size: b.size, flip: None };
+            let mut s = Screen { file, width: w as usize, height: h as usize, pitch: b.pitch, fb_id: b.fb_id, mode, connector: c, crtc, handle: b.handle, pixels: b.pixels, size: b.size, flip: None, dark: false };
             s.pixels_mut().fill(0);
             if let Some(p) = first.filter(|p| p.len() == w as usize * h as usize) {
                 let (pitch, wu) = (s.pitch, w as usize);
@@ -248,6 +250,74 @@ impl Screen {
         self.free(f.back.handle, f.back.fb_id, f.back.pixels, f.back.size);
     }
 
+    /// The screen off (true) or on again: off, its CRTC is set with no framebuffer and no
+    /// connector (drm_mode.h's SETCRTC, as a disabled CRTC), so the monitor goes to its own power
+    /// saving, as DPMS off does; on, the picture last drawn is set again with its mode. Off,
+    /// [`Screen::present`] shows nothing until it is on.
+    pub fn dark(&mut self, off: bool) -> io::Result<()> {
+        if off == self.dark {
+            return Ok(());
+        }
+        if off {
+            self.wait_flip(100);
+            let mut set = Crtc { crtc_id: self.crtc, ..Default::default() };
+            call(&self.file, SETCRTC, &mut set)?;
+        } else {
+            self.crtc_on()?;
+        }
+        self.dark = off;
+        Ok(())
+    }
+
+    /// The mode set again, as it is, after the machine woke from sleep: a device may lose what it
+    /// showed over a sleep while the kernel still counts the CRTC as on (QEMU's virtio-gpu did,
+    /// 2026-12-11), so a display server sets it again on every wake rather than trust it. Nothing
+    /// while the screen is dark (it is set when it comes back).
+    pub fn set_again(&mut self) -> io::Result<()> {
+        if self.dark {
+            return Ok(());
+        }
+        self.wait_flip(100);
+        self.crtc_on()
+    }
+
+    fn crtc_on(&mut self) -> io::Result<()> {
+        let mut conn = [self.connector];
+        let mut set = Crtc { set_connectors_ptr: conn.as_mut_ptr() as u64, count_connectors: 1, crtc_id: self.crtc, fb_id: self.fb_id, mode_valid: 1, mode: self.mode, ..Default::default() };
+        call(&self.file, SETCRTC, &mut set)?;
+        if let Some(f) = self.flip.as_mut() {
+            // no flip is on its way to a CRTC just set; the next picture is drawn whole
+            f.pending = false;
+            f.fresh = true;
+            f.last = None;
+        }
+        Ok(())
+    }
+
+    pub fn is_dark(&self) -> bool {
+        self.dark
+    }
+
+    /// Whether a screen other than this one is connected (a laptop on a desk with a monitor).
+    pub fn others_connected(&self) -> bool {
+        let mut res = CardRes::default();
+        if call(&self.file, GETRESOURCES, &mut res).is_err() {
+            return false;
+        }
+        let mut crtcs = vec![0u32; res.count_crtcs as usize];
+        let mut conns = vec![0u32; res.count_connectors as usize];
+        let mut encs = vec![0u32; res.count_encoders as usize];
+        let mut fbs = vec![0u32; res.count_fbs as usize];
+        res.crtc_id_ptr = crtcs.as_mut_ptr() as u64;
+        res.connector_id_ptr = conns.as_mut_ptr() as u64;
+        res.encoder_id_ptr = encs.as_mut_ptr() as u64;
+        res.fb_id_ptr = fbs.as_mut_ptr() as u64;
+        if call(&self.file, GETRESOURCES, &mut res).is_err() {
+            return false;
+        }
+        conns.iter().take(res.count_connectors as usize).filter(|&&c| c != self.connector).any(|&c| connector_modes(&self.file, c).is_ok_and(|(gc, _, _)| gc.connection == CONNECTED))
+    }
+
     /// The card's file, to wait on with the rest (its events: a flip done).
     pub fn fd(&self) -> i32 {
         self.file.as_raw_fd()
@@ -308,6 +378,9 @@ impl Screen {
     /// A driver that cannot flip (EINVAL, ENOSYS...): the picture copied into the one shown, and
     /// one buffer from then on.
     pub fn present(&mut self, changed: (i32, i32, i32, i32)) -> io::Result<()> {
+        if self.dark {
+            return Ok(());
+        }
         let Some(f) = self.flip.as_mut() else {
             let (x, y, w, h) = changed;
             return self.flush_rect(x.max(0) as u16, y.max(0) as u16, w.max(0) as u16, h.max(0) as u16);
