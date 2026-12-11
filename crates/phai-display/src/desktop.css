@@ -95,6 +95,8 @@ panel.card.warning {
     box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
 }
 label.warning { color: #fbbf24; }
+/* a state said in emerald (จัดการเซิร์ฟเวอร์'s ปกติ) */
+label.success { color: #34d399; }
 
 /* the login page and the lock screen (login.phf): a clear frosted card over the bamboo, its rim a
    faint light, a deep shadow; what went wrong in a soft red */

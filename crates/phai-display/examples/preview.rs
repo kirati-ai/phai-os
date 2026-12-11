@@ -174,7 +174,7 @@ fn main() {
                 machines: ["acc-01", "acc-02", "boss", "desk-1", "front", "sales-1", "sales-2"].iter().enumerate().map(|(i, n)| (n.to_string(), 1_796_000_000 + i as u64 * 86_400)).collect(),
             }),
             // แชร์ไฟล์ on (phaid can turn it on and off); the others not yet
-            roles: vec![Some(true), None, None, None],
+            roles: vec![Some(true), Some(false), Some(false), None],
             shares: [("docs", "เอกสารกลาง", "/srv/docs", "ทุกคน อ่าน · ฝ่ายบัญชี อ่านเขียน"), ("sales", "ฝ่ายขาย", "/srv/sales", "ฝ่ายขาย อ่านเขียน · หัวหน้า จัดการ"), ("boss", "ผู้บริหาร", "/srv/boss", "มานะ อ่านเขียน · สิทธิ์ของโฟลเดอร์ย่อย 2 ข้อ")]
                 .iter()
                 .map(|(n, d, dir, w)| phai_display::server::ShareRow { name: n.to_string(), display: d.to_string(), dir: dir.to_string(), who: w.to_string() })
@@ -185,6 +185,7 @@ fn main() {
         // ชื่อเครื่องและเวลา: a new name being typed in the box
         name_edit: phai_surface::edit::Edit::new(if server_page == Some(4) { "office-2" } else { "" }),
         name_focus: server_page == Some(4),
+        lists: Default::default(),
     };
     {
         // a minute of made-up work for ประสิทธิภาพ

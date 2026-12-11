@@ -59,3 +59,12 @@ new_hostname.Text = Lower-case letters, digits and -, e.g. office-2
 rename_host.Text = Rename
 # โปรแกรมและเครื่องในออฟฟิศที่ใช้ชื่อเดิมต้องเปลี่ยนเป็นชื่อใหม่ด้วย
 rename_hint.Text = Programs and machines that use the old name must change to the new one
+word_ok.Text = OK
+word_warn.Text = Warning
+word_bad.Text = Unknown
+status_sub.Text = Every service is running
+facts.Text = Reading the machine…
+rows.Text = None yet
+roles.Text = Cannot ask phaid
+role_toggle.Text = Turn on
+shares_list.Text = No folder is shared yet

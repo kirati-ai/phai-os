@@ -4929,6 +4929,16 @@ mod desk {
                     }
                     return;
                 }
+                // จัดการเซิร์ฟเวอร์'s lists (users, backups, shares) scroll
+                if (self.wins[i].client, self.wins[i].toplevel) == (ABOUT, SERVER_WIN) {
+                    if let Some((r, _)) = self.content(&self.wins[i]) {
+                        let notches = (v / 15.0).round() as i32;
+                        if phai_display::server_manager::scroll(shell::to_surface(r), &mut self.server, px, py, notches) {
+                            self.full = true;
+                        }
+                    }
+                    return;
+                }
             }
             // the program panel: the wheel scrolls its body
             let (w, h) = (self.w(), self.h());
@@ -5274,6 +5284,11 @@ mod desk {
                                     return;
                                 }
                                 self.server.name_focus = false;
+                                // a row of a page's list chosen (เพิ่มบริการ's service for its button)
+                                if phai_display::server_manager::press_list(area, &mut self.server, x, y) {
+                                    self.full = true;
+                                    return;
+                                }
                                 // the form's (designed in Phai Studio), then what a page lists
                                 let k = phai_display::server_manager::click(shell::to_surface(r), &self.server, x, y)
                                     .or_else(|| shell::server_controls(r, &self.server).iter().find(|(b, _)| b.contains(x, y)).map(|&(_, k)| k));

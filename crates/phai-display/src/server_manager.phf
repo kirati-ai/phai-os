@@ -7,6 +7,7 @@ name = "ServerManager"
 title = "จัดการเซิร์ฟเวอร์"
 size = [860, 540]
 platform = "phai"
+theme = "desktop.css"
 
 [[control]]
 kind = "button"
@@ -130,6 +131,144 @@ kind = "panel"
 id = "page"
 bounds = [236, 70, 600, 460]
 anchor = "all"
+
+# The pages' bodies (until 2026-12-11 drawn in shell.rs's code: draw_server, draw_shares): what each
+# shows is the program's (server_manager.rs `live`); the form says where and how it looks.
+
+# a line under the page's title: what the page is for (เพิ่มบริการ, สำรองข้อมูล, พลังงาน, แชร์ไฟล์)
+[[control]]
+kind = "label"
+id = "intro"
+class = "dim"
+bounds = [236, 60, 600, 24]
+anchor = "left top right"
+
+# ภาพรวม: the machine's state in a card (one of three, by how it is), then its facts and services
+[[control]]
+kind = "panel"
+id = "status"
+class = "card"
+bounds = [236, 66, 600, 86]
+anchor = "left top right"
+
+[[control]]
+kind = "picture"
+id = "status_ok"
+image = "ok"
+class = "success"
+bounds = [258, 97, 24, 24]
+
+[[control]]
+kind = "picture"
+id = "status_warn"
+image = "warning"
+class = "warning"
+bounds = [258, 97, 24, 24]
+
+[[control]]
+kind = "picture"
+id = "status_bad"
+image = "error"
+class = "danger"
+bounds = [258, 97, 24, 24]
+
+[[control]]
+kind = "label"
+id = "word_ok"
+text = "ปกติ"
+class = "success"
+font_size = 24
+bold = true
+bounds = [294, 86, 150, 46]
+
+[[control]]
+kind = "label"
+id = "word_warn"
+text = "เตือน"
+class = "warning"
+font_size = 24
+bold = true
+bounds = [294, 86, 150, 46]
+
+[[control]]
+kind = "label"
+id = "word_bad"
+text = "ไม่ทราบ"
+class = "danger"
+font_size = 24
+bold = true
+bounds = [294, 86, 150, 46]
+
+[[control]]
+kind = "label"
+id = "status_sub"
+text = "ทุกบริการทำงานตามปกติ"
+bounds = [450, 98, 370, 24]
+anchor = "left top right"
+
+[[control]]
+kind = "list"
+id = "facts"
+class = "compact"
+text = "กำลังอ่านข้อมูลเครื่อง…"
+bounds = [236, 166, 600, 340]
+anchor = "all"
+
+# เครือข่าย, ผู้ใช้และ SSH, สำรองข้อมูล, อัปเดต: rows of what the machine says
+[[control]]
+kind = "list"
+id = "rows"
+class = "compact"
+text = "ยังไม่มี"
+bounds = [236, 92, 600, 360]
+anchor = "all"
+
+# ชื่อเครื่องและเวลา: its rows, the box to change the name below them
+[[control]]
+kind = "list"
+id = "name_rows"
+class = "compact"
+bounds = [236, 70, 600, 110]
+anchor = "left top right"
+
+# เพิ่มบริการ: each service, เปิดอยู่ on its right; the button for the one chosen
+[[control]]
+kind = "list"
+id = "roles"
+text = "ถาม phaid ไม่ได้"
+bounds = [236, 92, 600, 232]
+anchor = "left top right"
+
+[[control]]
+kind = "button"
+id = "role_toggle"
+text = "เปิดใช้"
+class = "primary"
+bounds = [236, 336, 220, 36]
+on_click = "role_toggle"
+
+# แชร์ไฟล์: how the office opens them, then the folders shared
+[[control]]
+kind = "label"
+id = "share_how"
+class = "dim"
+bounds = [236, 86, 600, 24]
+anchor = "left top right"
+
+[[control]]
+kind = "list"
+id = "shares_list"
+text = "ยังไม่มีโฟลเดอร์ที่แชร์"
+bounds = [236, 166, 600, 330]
+anchor = "all"
+
+# what the last thing asked of phaid answered, at the window's foot
+[[control]]
+kind = "label"
+id = "note"
+class = "warning"
+bounds = [236, 512, 600, 22]
+anchor = "left right bottom"
 
 [[control]]
 kind = "button"

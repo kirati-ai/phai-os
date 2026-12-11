@@ -5,13 +5,15 @@
 //! changes as it is used (the page shown, its name, the buttons of other pages hidden) is [`live`].
 
 use crate::server_manager_ui::{clicked, ServerManagerEvents, FORM};
-use crate::shell::{ServerView, SrvCtl, SERVER_PAGES};
+use crate::shell::{ServerView, SrvCtl, SERVER_PAGES, SERVER_ROLES, SERVER_ROLE_NAMES};
+use phai_surface::list::{List, Row};
 use phai_surface::{Control, Live, Rect};
 
-/// What the last click asked for.
+/// What the last click asked for; the service chosen in เพิ่มบริการ's list (its button's).
 #[derive(Default)]
 pub struct ServerManager {
     pub asked: Option<SrvCtl>,
+    pub role: usize,
 }
 
 impl ServerManagerEvents for ServerManager {
@@ -62,6 +64,11 @@ impl ServerManagerEvents for ServerManager {
     /// แชร์ไฟล์'s own button does what เพิ่มบริการ's does (on; off asked twice)
     fn share_toggle(&mut self, _sender: &Control) {
         self.asked = Some(SrvCtl::Role(0));
+    }
+
+    /// เพิ่มบริการ: the service chosen in the list turned on, or off (asked twice)
+    fn role_toggle(&mut self, _sender: &Control) {
+        self.asked = Some(SrvCtl::Role(self.role));
     }
 
     fn pin_new(&mut self, _sender: &Control) {
@@ -171,6 +178,188 @@ pub fn renamed_words(v: &phai_json::Value) -> String {
     w
 }
 
+/// The pages' bodies: each control shown only on the pages that have it (and `note` while it has words).
+const BODY: [(&str, &[usize]); 16] = [
+    ("intro", &[2, 6, 8, 10]),
+    ("status", &[0]),
+    ("status_ok", &[0]),
+    ("status_warn", &[0]),
+    ("status_bad", &[0]),
+    ("word_ok", &[0]),
+    ("word_warn", &[0]),
+    ("word_bad", &[0]),
+    ("status_sub", &[0]),
+    ("facts", &[0]),
+    ("rows", &[3, 5, 6, 7]),
+    ("name_rows", &[4]),
+    ("roles", &[2]),
+    ("role_toggle", &[2]),
+    ("share_how", &[10]),
+    ("shares_list", &[10]),
+];
+
+/// The lists whose rows may be chosen or scrolled, kept in [`ServerView::lists`].
+const LISTS: [&str; 6] = ["facts", "rows", "name_rows", "roles", "shares_list", "office"];
+
+/// Rows of words and what each is (a fact, a card's address), the words on the row's right.
+fn pairs(rows: &[(String, String)]) -> Vec<Row> {
+    rows.iter().enumerate().map(|(i, (k, v))| Row::new(format!("r{i}"), k.as_str()).cells([v.as_str()])).collect()
+}
+
+/// List `id` with `rows`, chosen and scrolled as it was left.
+fn put(l: &mut Live, s: &ServerView, id: &str, rows: Vec<Row>) {
+    let mut list = List::new(rows);
+    if let Some(&(chosen, top)) = s.lists.get(id) {
+        list.chosen = chosen.filter(|&c| c < list.rows.len());
+        list.top = top.min(list.rows.len().saturating_sub(1));
+    }
+    l.lists.insert(id.into(), list);
+}
+
+/// The service chosen in เพิ่มบริการ (the first when none was).
+pub fn role_chosen(s: &ServerView) -> usize {
+    s.lists.get("roles").and_then(|l| l.0).unwrap_or(0).min(SERVER_ROLES.len() - 1)
+}
+
+/// What each page shows, put in `l` (its controls on other pages hidden).
+fn body(l: &mut Live, s: &ServerView, page: usize) {
+    for (id, pages) in BODY {
+        if !s.read || !pages.contains(&page) {
+            l.hidden.insert(id.into());
+        }
+    }
+    if s.note.is_empty() {
+        l.hidden.insert("note".into());
+    } else {
+        l.set_text("note", s.note.clone());
+    }
+    if !s.read {
+        // nothing read yet: the page says so
+        l.hidden.remove("intro");
+        l.set_text("intro", "กำลังอ่านข้อมูลเครื่อง…");
+        return;
+    }
+    let d = &s.data;
+    match page {
+        0 => {
+            let (keep, sub) = match d.ok {
+                Some(true) => ("ok", None),
+                Some(false) => ("warn", Some(d.warnings.join(" · "))),
+                None => ("bad", Some("ถาม phaid ไม่ได้".to_string())),
+            };
+            for k in ["ok", "warn", "bad"].into_iter().filter(|k| *k != keep) {
+                l.hidden.insert(format!("status_{k}"));
+                l.hidden.insert(format!("word_{k}"));
+            }
+            if let Some(sub) = sub.filter(|x| !x.is_empty()) {
+                l.set_text("status_sub", sub);
+            }
+            let mut rows = pairs(&d.facts);
+            if !d.services.is_empty() {
+                rows.push(Row::heading("บริการ"));
+                rows.extend(d.services.iter().map(|(name, on)| Row::new(format!("s-{name}"), name.as_str()).icon(if *on { "ok" } else { "close" }).cells([if *on { "ทำงาน" } else { "หยุด" }])));
+            }
+            put(l, s, "facts", rows);
+        }
+        2 => {
+            l.set_text("intro", "เลือกบริการที่เครื่องนี้จะทำให้ออฟฟิศ แต่ละบริการมีค่าเริ่มต้นที่ใช้ได้ทันที");
+            let rows = SERVER_ROLES
+                .iter()
+                .enumerate()
+                .map(|(i, (name, about))| {
+                    let on = d.roles.get(i).copied().flatten();
+                    Row::new(SERVER_ROLE_NAMES[i], *name).more(*about).icon(if on == Some(true) { "ok" } else { "add" }).cells(match on {
+                        Some(true) => vec!["เปิดอยู่"],
+                        Some(false) => vec![],
+                        None => vec!["ไม่ทราบ"],
+                    })
+                })
+                .collect();
+            put(l, s, "roles", rows);
+            let i = role_chosen(s);
+            if let Some(list) = l.lists.get_mut("roles") {
+                list.chosen = Some(i);
+            }
+            let on = d.roles.get(i).copied().flatten();
+            let asked = on == Some(true) && s.confirm.as_deref() == Some(SERVER_ROLE_NAMES[i]);
+            l.set_text("role_toggle", if asked { format!("ยืนยันปิด{}", SERVER_ROLES[i].0) } else if on == Some(true) { format!("ปิด{}", SERVER_ROLES[i].0) } else { format!("เปิด{}", SERVER_ROLES[i].0) });
+            if on.is_none() {
+                l.off.insert("role_toggle".into());
+            }
+        }
+        3 => put(l, s, "rows", pairs(&d.network)),
+        4 => put(l, s, "name_rows", pairs(&d.name_time)),
+        5 => put(l, s, "rows", pairs(&d.users)),
+        6 => {
+            l.set_text("intro", "ไฟล์สำรองใน /var/backups/phai (ทุกคืนเวลา 02:00 เก็บไว้ 7 วัน)");
+            l.set_text("rows", "ยังไม่มีไฟล์สำรอง");
+            put(l, s, "rows", d.backups.iter().map(|b| Row::new(b.as_str(), b.as_str()).icon("backup")).collect());
+        }
+        7 => {
+            let v = if d.version.is_empty() { "-".to_string() } else { d.version.clone() };
+            put(l, s, "rows", pairs(&[("รุ่นของระบบ".into(), v), ("วิธีอัปเดต".into(), "USB ที่มีไฟล์อัปเดตของไผ่ (ลงลายเซ็นแล้ว) หรือหน้าเว็บ /phai/".into())]));
+        }
+        8 => l.set_text("intro", "งานที่เครื่องทำอยู่จะหยุด ถามรหัสผ่านเจ้าของเครื่องก่อนทุกครั้ง"),
+        10 => {
+            let host = d.name_time.first().map(|n| n.1.clone()).filter(|h| !h.is_empty()).unwrap_or_else(|| "phai-server".into());
+            let on = d.roles.first().copied().flatten();
+            l.set_text(
+                "intro",
+                match on {
+                    Some(true) => "เปิดอยู่ เครื่องในออฟฟิศเปิดโฟลเดอร์ด้วยชื่อและรหัสผ่านของแต่ละคน",
+                    Some(false) => "ปิดอยู่ เปิดแล้วเครื่อง Windows, Mac และ Linux ในออฟฟิศเปิดโฟลเดอร์เหล่านี้ได้",
+                    None => "ถาม phaid ไม่ได้ หรือเครื่องนี้ยังไม่มีบริการแชร์ไฟล์",
+                },
+            );
+            if on == Some(true) {
+                l.set_text("share_how", format!("Windows: พิมพ์ \\\\{host} ใน File Explorer · Mac และ Linux: smb://{host}.local"));
+            } else {
+                l.hidden.insert("share_how".into());
+            }
+            let rows = d
+                .shares
+                .iter()
+                .map(|sh| {
+                    let name = if sh.display.is_empty() || sh.display == sh.name { sh.name.clone() } else { format!("{} ({})", sh.display, sh.name) };
+                    Row::new(sh.name.as_str(), name).icon("folder").more(format!("{} · {}", sh.who, sh.dir))
+                })
+                .collect();
+            put(l, s, "shares_list", rows);
+        }
+        _ => {}
+    }
+}
+
+/// A press at (x, y) on one of the pages' lists: its row chosen (เพิ่มบริการ's button then acts on
+/// it), kept in `s`. False when it was not on a list.
+pub fn press_list(r: Rect, s: &mut ServerView, x: i32, y: i32) -> bool {
+    let mut l = live(s);
+    let Some((c, _)) = FORM.press_list(r, &mut l, x, y, false, false) else { return false };
+    if let Some(list) = l.lists.get(c.id) {
+        if c.id == "roles" && list.chosen.is_some() && list.chosen != Some(role_chosen(s)) {
+            // another service chosen: a first press of ปิด on the one before is forgotten
+            s.confirm = None;
+        }
+        s.lists.insert(c.id.to_string(), (list.chosen.or(s.lists.get(c.id).and_then(|x| x.0)), list.top));
+    }
+    true
+}
+
+/// The wheel over one of the pages' lists: it scrolls, kept in `s`. False when not over one.
+pub fn scroll(r: Rect, s: &mut ServerView, x: i32, y: i32, notches: i32) -> bool {
+    let mut l = live(s);
+    if !FORM.scroll(r, &mut l, x, y, notches) {
+        return false;
+    }
+    for id in LISTS {
+        if let Some(list) = l.lists.get(id) {
+            let chosen = s.lists.get(id).and_then(|x| x.0);
+            s.lists.insert(id.into(), (chosen, list.top));
+        }
+    }
+    true
+}
+
 /// The nav rows' ids, in the order of [`SERVER_PAGES`].
 pub const PAGES: [&str; 11] = ["overview", "perf", "services", "network", "name_time", "users", "backup", "update", "power", "office", "shares"];
 
@@ -233,6 +422,7 @@ pub fn live(s: &ServerView) -> Live {
         l.hidden.extend(["backup_now", "restart", "shutdown", "pin_new", "pin_cancel", "share_toggle"].map(String::from));
         l.hidden.extend(RENAME.map(String::from));
     }
+    body(&mut l, s, page);
     l
 }
 
@@ -247,7 +437,7 @@ pub fn keep_name(s: &mut ServerView, l: &Live) {
 /// What a click at (x, y) asks for, the form filling `r` (the window's content).
 pub fn click(r: Rect, s: &ServerView, x: i32, y: i32) -> Option<SrvCtl> {
     let c = FORM.hit(r, &live(s), x, y)?;
-    let mut m = ServerManager::default();
+    let mut m = ServerManager { role: role_chosen(s), ..ServerManager::default() };
     clicked(&mut m, c);
     m.asked
 }
@@ -411,5 +601,79 @@ mod tests {
         s.page = 2;
         assert!(live(&s).hidden.contains("share_toggle"));
         assert_eq!(click(r, &s, b.x + 5, b.y + 5), None);
+    }
+    /// The pages' bodies are the form's: on each page what it shows lies inside the window and
+    /// over nothing else shown (the status card holds its icon and words); the state's own icon
+    /// and word only; nothing but "reading" before the data came; the note only with words.
+    #[test]
+    fn the_pages_bodies_are_the_form_s() {
+        let r = Rect::new(100, 50, 860, 540);
+        let mut s = ServerView { read: true, ..ServerView::default() };
+        s.data.ok = Some(false);
+        s.data.warnings = vec!["ดิสก์เหลือน้อย".into()];
+        s.data.facts = vec![("เครื่อง".into(), "phai-office".into())];
+        s.data.services = vec![("ssh".into(), true), ("cron".into(), false)];
+        s.data.roles = vec![Some(true), Some(false), None, None];
+        s.note = "สำรองแล้ว".into();
+        for page in (0..PAGES.len()).filter(|p| ![1, 9].contains(p)) {
+            s.page = page;
+            let l = live(&s);
+            let skip = |id: &str| PAGES.contains(&id) || ["divider", "title", "page"].contains(&id) || (id.starts_with("status_") || id.starts_with("word_")) && id != "status_sub";
+            let shown: Vec<(&str, Rect)> = FORM.controls.iter().filter(|c| !l.hidden.contains(c.id) && !skip(c.id)).map(|c| (c.id, FORM.rect(r, c.id).unwrap())).collect();
+            for (i, (a, ra)) in shown.iter().enumerate() {
+                assert!(ra.x >= r.x && ra.right() <= r.right() && ra.y >= r.y && ra.bottom() <= r.bottom(), "page {page}: {a} outside");
+                for (b, rb) in &shown[i + 1..] {
+                    let inside_card = *a == "status" || *b == "status";
+                    let meet = ra.x < rb.right() && rb.x < ra.right() && ra.y < rb.bottom() && rb.y < ra.bottom();
+                    assert!(!meet || inside_card, "page {page}: {a} over {b}");
+                }
+            }
+            assert_eq!(l.text.get("note").map(String::as_str), Some("สำรองแล้ว"));
+        }
+        // ภาพรวม: เตือน alone, what is wrong beside it, the facts then the services under a heading
+        s.page = 0;
+        let l = live(&s);
+        assert!(!l.hidden.contains("word_warn") && l.hidden.contains("word_ok") && l.hidden.contains("status_bad"));
+        assert_eq!(l.text["status_sub"], "ดิสก์เหลือน้อย");
+        let facts = &l.lists["facts"].rows;
+        assert_eq!(facts.len(), 4);
+        assert!(facts[1].heading && facts[3].icon == "close" && facts[3].cells == ["หยุด"]);
+        // before the data came: only "reading"
+        s.read = false;
+        let l = live(&s);
+        assert!(l.hidden.contains("facts") && !l.hidden.contains("intro") && l.text["intro"].starts_with("กำลังอ่าน"));
+        // no note: hidden
+        s.read = true;
+        s.note.clear();
+        assert!(live(&s).hidden.contains("note"));
+    }
+
+    /// เพิ่มบริการ: a service chosen in the list, the button turns that one on or off (off asked
+    /// twice, forgotten when another is chosen); none for one phaid has not said about.
+    #[test]
+    fn the_roles_list_and_its_button() {
+        let r = Rect::new(100, 50, 860, 540);
+        let mut s = ServerView { read: true, page: 2, ..ServerView::default() };
+        s.data.roles = vec![Some(true), Some(false), None, None];
+        let b = FORM.rect(r, "role_toggle").unwrap();
+        assert_eq!(live(&s).text["role_toggle"], "ปิดแชร์ไฟล์", "the first chosen at the start");
+        assert_eq!(click(r, &s, b.x + 5, b.y + 5), Some(SrvCtl::Role(0)));
+        s.confirm = Some("files".into());
+        assert_eq!(live(&s).text["role_toggle"], "ยืนยันปิดแชร์ไฟล์");
+        // the second row chosen: its button, the first's ยืนยัน forgotten
+        let list = FORM.rect(r, "roles").unwrap();
+        let h = phai_surface::list::row_height(&live(&s).lists["roles"]);
+        assert!(press_list(r, &mut s, list.x + 40, list.y + h + h / 2));
+        assert_eq!(role_chosen(&s), 1);
+        assert!(s.confirm.is_none());
+        assert_eq!(live(&s).text["role_toggle"], format!("เปิด{}", SERVER_ROLES[1].0));
+        assert_eq!(click(r, &s, b.x + 5, b.y + 5), Some(SrvCtl::Role(1)));
+        // the third: phaid has not said, no button to press
+        assert!(press_list(r, &mut s, list.x + 40, list.y + 2 * h + h / 2));
+        assert!(live(&s).off.contains("role_toggle"));
+        // a press below the rows keeps the choice
+        assert!(press_list(r, &mut s, list.x + 40, list.bottom() - 2));
+        assert_eq!(role_chosen(&s), 2);
+        assert!(!press_list(r, &mut s, b.x + 5, b.y + 5), "not a list");
     }
 }

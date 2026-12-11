@@ -2092,6 +2092,9 @@ pub struct ServerView {
     /// whether the keyboard is in it.
     pub name_edit: phai_surface::edit::Edit,
     pub name_focus: bool,
+    /// The pages' lists as they were left: the row chosen and the first in view, by the list's id
+    /// (their rows are the data's, made again each time; server_manager.rs `live`).
+    pub lists: std::collections::HashMap<String, (Option<usize>, usize)>,
 }
 
 /// How many machines ออฟฟิศ shows at once (the rest a page further).
@@ -2148,58 +2151,11 @@ pub enum SrvCtl {
 pub const SERVER_W: i32 = 860;
 pub const SERVER_H: i32 = 540;
 
-/// แชร์ไฟล์ (docs/smb.md ส6): on or off, the address to type in each kind of computer, then the
-/// shares and who may use each, as many as fit above the form's button (the rest counted).
-fn draw_shares(c: &mut Canvas, look: &mut Look, r: Rect, d: &crate::server::ServerData) {
-    let (x, w) = (r.x, r.w);
-    let host = d.name_time.first().map(|n| n.1.clone()).filter(|h| !h.is_empty()).unwrap_or_else(|| "phai-server".into());
-    let green = (52, 211, 153);
-    match d.roles.first().copied().flatten() {
-        Some(true) => {
-            c.round(Rect::new(x, r.y + 67, 10, 10), 5.0, |_, _, _| rgba(52, 211, 153, 255));
-            text(c, look, "เปิดอยู่ เครื่องในออฟฟิศเปิดโฟลเดอร์ด้วยชื่อและรหัสผ่านของแต่ละคน", 14.0, x + 18, r.y + 76, green, false);
-            let t = fit(look, &format!("Windows: พิมพ์ \\\\{host} ใน File Explorer · Mac และ Linux: smb://{host}.local"), 13.0, false, w as f32);
-            text(c, look, &t, 13.0, x, r.y + 100, DIM, false);
-        }
-        Some(false) => {
-            text(c, look, "ปิดอยู่ เปิดแล้วเครื่อง Windows, Mac และ Linux ในออฟฟิศเปิดโฟลเดอร์เหล่านี้ได้", 14.0, x, r.y + 76, DIM, false);
-        }
-        None => {
-            text(c, look, "ถาม phaid ไม่ได้ หรือเครื่องนี้ยังไม่มีบริการแชร์ไฟล์", 14.0, x, r.y + 76, DIM, false);
-        }
-    }
-    // below the form's button (share_toggle, 116-152 of the form)
-    let top = r.y + 186;
-    if d.shares.is_empty() {
-        text(c, look, "ยังไม่มีโฟลเดอร์ที่แชร์", 14.0, x, top, TEXT, false);
-        return;
-    }
-    // rows of 52 down to the note line (16 above the window's bottom)
-    let room = ((r.bottom() - 40 - top + 14) / 52).max(1) as usize;
-    let shown = if d.shares.len() > room { room - 1 } else { d.shares.len() };
-    for (i, sh) in d.shares.iter().take(shown).enumerate() {
-        let y = top + i as i32 * 52;
-        icon(c, look, "folder-16", x, y - 13, EMERALD);
-        let name = if sh.display.is_empty() || sh.display == sh.name { sh.name.clone() } else { format!("{} ({})", sh.display, sh.name) };
-        let t = fit(look, &name, 15.0, true, (w - 30) as f32);
-        text(c, look, &t, 15.0, x + 26, y, TEXT, true);
-        let t = fit(look, &format!("{} · {}", sh.who, sh.dir), 13.0, false, (w - 30) as f32);
-        text(c, look, &t, 13.0, x + 26, y + 22, DIM, false);
-    }
-    if shown < d.shares.len() {
-        text(c, look, &format!("และอีก {} แชร์", d.shares.len() - shown), 13.0, x + 26, top + shown as i32 * 52, DIM, false);
-    }
-}
-
 /// Where จัดการเซิร์ฟเวอร์'s controls are, for window content `r`.
 pub fn server_controls(r: Rect, s: &ServerView) -> Vec<(Rect, SrvCtl)> {
-    // the pages' rows and the backup and power buttons are the form's (server_manager.phf, designed
-    // in Phai Studio); what each page lists stays here
+    // everything but ออฟฟิศ's machines is the form's (server_manager.phf, designed in Phai Studio)
     let mut v: Vec<(Rect, SrvCtl)> = Vec::new();
     let (x, w) = (r.x + 236, r.w - 260);
-    if s.page == 2 {
-        v.extend((0..SERVER_ROLES.len()).map(|i| (Rect::new(x + w - 120, r.y + 108 + i as i32 * 74, 110, 34), SrvCtl::Role(i))));
-    }
     if s.page == 9 {
         if let Some(o) = &s.data.office {
             let shown = o.machines.len().saturating_sub(s.office_from).min(OFFICE_ROWS);
@@ -2426,103 +2382,19 @@ fn draw_server(c: &mut Canvas, look: &mut Look, r: Rect, s: &ServerView) {
     let springs = SWELL.with(|m| phai_surface::Springs { all: m.borrow().iter().map(|(k, v)| (k.clone(), phai_surface::Spring { pos: *v, vel: 0.0, target: *v })).collect() });
     let live = crate::server_manager::live(s);
     phai_surface::draw(&mut Surface { c, look }, &crate::server_manager_ui::FORM, to_surface(r), &live, Some(&springs));
-    let ctl = server_controls(r, s);
-    let (x, w) = (r.x + 236, r.w - 260);
-    let d = &s.data;
-    let rows = |c: &mut Canvas, look: &mut Look, y0: i32, rows: &[(String, String)]| {
-        let mut y = y0;
-        for (k, v) in rows {
-            text(c, look, k, 14.0, x, y, DIM, false);
-            let t = fit(look, v, 14.0, false, (w - 200) as f32);
-            text(c, look, &t, 14.0, x + 200, y, TEXT, false);
-            c.fill(Rect::new(x, y + 10, w, 1), rgba(150, 255, 200, 22));
-            y += 34;
-        }
-        y
-    };
+    // each page's body is the form's too (server_manager.rs `body`), but for ประสิทธิภาพ's graphs
+    // and ออฟฟิศ's PIN and machines, drawn here until Studio can make them
     if !s.read {
-        text(c, look, "กำลังอ่านข้อมูลเครื่อง…", 15.0, x, r.y + 100, DIM, false);
         return;
     }
+    let (x, w) = (r.x + 236, r.w - 260);
     match s.page {
-        0 => {
-            let (word, col, ic) = match d.ok {
-                Some(true) => ("ปกติ", EMERALD, "ok"),
-                Some(false) => ("เตือน", (251, 191, 36), "warning"),
-                None => ("ไม่ทราบ", (250, 170, 160), "error"),
-            };
-            let card = Rect::new(x, r.y + 70, w, 86);
-            c.round(card, 14.0, |_, _, dd| if dd > -1.4 { rgba(col.0, col.1, col.2, 120) } else { rgba(col.0 / 6, col.1 / 6, col.2 / 6, 150) });
-            icon(c, look, ic, card.x + 22, card.y + 31, col);
-            text(c, look, word, 34.0, card.x + 60, card.y + 56, col, true);
-            let sub = if d.warnings.is_empty() { "ทุกบริการทำงานตามปกติ".to_string() } else { d.warnings.join(" · ") };
-            let t = fit(look, &sub, 14.0, false, (w - 220) as f32);
-            text(c, look, &t, 14.0, card.x + 200, card.y + 50, TEXT, false);
-            let y = rows(c, look, r.y + 190, &d.facts);
-            text(c, look, "บริการ", 15.0, x, y + 10, TEXT, true);
-            for (i, (name, on)) in d.services.iter().enumerate() {
-                let (cx, cy) = (x + (i as i32 % 2) * (w / 2), y + 40 + (i as i32 / 2) * 28);
-                c.round(Rect::new(cx, cy - 9, 10, 10), 5.0, |_, _, _| if *on { rgba(52, 211, 153, 255) } else { rgba(150, 160, 155, 200) });
-                text(c, look, name, 13.0, cx + 18, cy, if *on { TEXT } else { DIM }, false);
-            }
-        }
         1 => draw_perf(c, look, Rect::new(x, r.y + 64, w, r.h - 80), &s.perf),
-        2 => {
-            text(c, look, "เลือกบริการที่เครื่องนี้จะทำให้ออฟฟิศ แต่ละบริการมีค่าเริ่มต้นที่ใช้ได้ทันที", 14.0, x, r.y + 72, DIM, false);
-            for (b, k) in &ctl {
-                if let SrvCtl::Role(i) = k {
-                    let row = Rect::new(x, b.y - 14, w, 62);
-                    c.round(row, 12.0, |_, _, dd| if dd > -1.2 { rgba(150, 255, 200, 50) } else { rgba(52, 211, 153, 14) });
-                    text(c, look, SERVER_ROLES[*i].0, 16.0, x + 16, row.y + 26, TEXT, true);
-                    let t = fit(look, SERVER_ROLES[*i].1, 13.0, false, (w - 170) as f32);
-                    text(c, look, &t, 13.0, x + 16, row.y + 48, DIM, false);
-                    // on: a green dot and เปิดอยู่ beside the name, the button turns it off (asked twice)
-                    let on = d.roles.get(*i).copied().flatten() == Some(true);
-                    if on {
-                        let nx = x + 16 + look.width(SERVER_ROLES[*i].0, 16.0, true) as i32 + 14;
-                        c.round(Rect::new(nx, row.y + 17, 10, 10), 5.0, |_, _, _| rgba(52, 211, 153, 255));
-                        text(c, look, "เปิดอยู่", 13.0, nx + 16, row.y + 26, (52, 211, 153), false);
-                    }
-                    let asked = on && s.confirm.as_deref() == Some(SERVER_ROLE_NAMES[*i]);
-                    push_button(c, look, *b, if asked { "ยืนยันปิด" } else if on { "ปิดใช้" } else { "เปิดใช้" }, !on || asked, true);
-                }
-            }
+        9 => {
+            let ctl = server_controls(r, s);
+            draw_office(c, look, r, s, &ctl);
         }
-        3 => {
-            rows(c, look, r.y + 90, &d.network);
-        }
-        4 => {
-            rows(c, look, r.y + 90, &d.name_time);
-        }
-        5 => {
-            rows(c, look, r.y + 90, &d.users);
-        }
-        6 => {
-            text(c, look, "ไฟล์สำรองใน /var/backups/phai (ทุกคืนเวลา 02:00 เก็บไว้ 7 วัน)", 14.0, x, r.y + 76, DIM, false);
-            let mut y = r.y + 112;
-            if d.backups.is_empty() {
-                text(c, look, "ยังไม่มีไฟล์สำรอง", 14.0, x, y, TEXT, false);
-            }
-            for b in d.backups.iter().take(8) {
-                icon(c, look, "backup-16", x, y - 13, EMERALD);
-                let t = fit(look, b, 13.0, false, (w - 30) as f32);
-                text(c, look, &t, 13.0, x + 26, y, TEXT, false);
-                y += 30;
-            }
-        }
-        7 => {
-            let v = if d.version.is_empty() { "-".to_string() } else { d.version.clone() };
-            rows(c, look, r.y + 90, &[("รุ่นของระบบ".into(), v), ("วิธีอัปเดต".into(), "เสียบ USB ที่มีไฟล์อัปเดตของไผ่ (ลงลายเซ็นแล้ว) หรือส่งจากหน้าเว็บ /phai/".into())]);
-        }
-        8 => {
-            text(c, look, "งานที่เครื่องทำอยู่จะหยุด ถามรหัสผ่านเจ้าของเครื่องก่อนทุกครั้ง", 14.0, x, r.y + 100, DIM, false);
-        }
-        10 => draw_shares(c, look, Rect::new(x, r.y, w, r.h), d),
-        _ => draw_office(c, look, r, s, &ctl),
-    }
-    if !s.note.is_empty() {
-        let t = fit(look, &s.note, 13.0, false, (w - 10) as f32);
-        text(c, look, &t, 13.0, x, r.bottom() - 16, (251, 205, 120), false);
+        _ => {}
     }
 }
 

@@ -26,6 +26,23 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Panel, id: "divider", text: "", bounds: [220, 10, 1, 520], anchor: 11, class: "line", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "title", text: "ภาพรวม", bounds: [236, 17, 600, 36], anchor: 7, class: "heading", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Panel, id: "page", text: "", bounds: [236, 70, 600, 460], anchor: 15, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "intro", text: "", bounds: [236, 60, 600, 24], anchor: 7, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Panel, id: "status", text: "", bounds: [236, 66, 600, 86], anchor: 7, class: "card", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Picture, id: "status_ok", text: "", bounds: [258, 97, 24, 24], anchor: 3, class: "success", image: "ok", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Picture, id: "status_warn", text: "", bounds: [258, 97, 24, 24], anchor: 3, class: "warning", image: "warning", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Picture, id: "status_bad", text: "", bounds: [258, 97, 24, 24], anchor: 3, class: "danger", image: "error", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "word_ok", text: "ปกติ", bounds: [294, 86, 150, 46], anchor: 3, class: "success", image: "", font_size: 24, bold: true, on_click: "" },
+        Control { kind: Kind::Label, id: "word_warn", text: "เตือน", bounds: [294, 86, 150, 46], anchor: 3, class: "warning", image: "", font_size: 24, bold: true, on_click: "" },
+        Control { kind: Kind::Label, id: "word_bad", text: "ไม่ทราบ", bounds: [294, 86, 150, 46], anchor: 3, class: "danger", image: "", font_size: 24, bold: true, on_click: "" },
+        Control { kind: Kind::Label, id: "status_sub", text: "ทุกบริการทำงานตามปกติ", bounds: [450, 98, 370, 24], anchor: 7, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::List, id: "facts", text: "กำลังอ่านข้อมูลเครื่อง…", bounds: [236, 166, 600, 340], anchor: 15, class: "compact", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::List, id: "rows", text: "ยังไม่มี", bounds: [236, 92, 600, 360], anchor: 15, class: "compact", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::List, id: "name_rows", text: "", bounds: [236, 70, 600, 110], anchor: 7, class: "compact", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::List, id: "roles", text: "ถาม phaid ไม่ได้", bounds: [236, 92, 600, 232], anchor: 7, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Button, id: "role_toggle", text: "เปิดใช้", bounds: [236, 336, 220, 36], anchor: 3, class: "primary", image: "", font_size: 0, bold: false, on_click: "role_toggle" },
+        Control { kind: Kind::Label, id: "share_how", text: "", bounds: [236, 86, 600, 24], anchor: 7, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::List, id: "shares_list", text: "ยังไม่มีโฟลเดอร์ที่แชร์", bounds: [236, 166, 600, 330], anchor: 15, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "note", text: "", bounds: [236, 512, 600, 22], anchor: 13, class: "warning", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Button, id: "backup_now", text: "สำรองตอนนี้", bounds: [236, 464, 170, 38], anchor: 9, class: "primary", image: "", font_size: 0, bold: false, on_click: "backup_now" },
         Control { kind: Kind::Button, id: "restart", text: "เริ่มเครื่องใหม่", bounds: [236, 140, 200, 42], anchor: 3, class: "primary", image: "restart", font_size: 0, bold: false, on_click: "restart" },
         Control { kind: Kind::Button, id: "shutdown", text: "ปิดเครื่อง", bounds: [456, 140, 200, 42], anchor: 3, class: "", image: "power", font_size: 0, bold: false, on_click: "shutdown" },
@@ -53,6 +70,7 @@ pub const LANGUAGES: &[&str] = &["en"];
 pub static WORDS_EN: phai_surface::words::Table = &[
     ("backup.Text", "Backup"),
     ("backup_now.Text", "Back up now"),
+    ("facts.Text", "Reading the machine…"),
     ("form.Title", "Server Manager"),
     ("name_time.Text", "Name and time"),
     ("network.Text", "Network"),
@@ -72,14 +90,22 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("rename_host.Text", "Rename"),
     ("rename_title.Text", "Rename this machine"),
     ("restart.Text", "Restart"),
+    ("role_toggle.Text", "Turn on"),
+    ("roles.Text", "Cannot ask phaid"),
+    ("rows.Text", "None yet"),
     ("services.Text", "Add services"),
     ("share_toggle.Text", "Turn on file sharing"),
     ("shares.Text", "File sharing"),
+    ("shares_list.Text", "No folder is shared yet"),
     ("shutdown.Text", "Shut down"),
+    ("status_sub.Text", "Every service is running"),
     ("title.Text", "Overview"),
     ("tools.Text", "Each service's own program"),
     ("update.Text", "Updates"),
     ("users.Text", "Users and SSH"),
+    ("word_bad.Text", "Unknown"),
+    ("word_ok.Text", "OK"),
+    ("word_warn.Text", "Warning"),
 ];
 
 /// The form's words in `lang` (`en`); none when it has none in that language: its own then.
@@ -102,9 +128,9 @@ pub fn title_in(table: Option<phai_surface::words::Table>) -> &'static str {
 }
 
 /// The form's theme as designed (its `theme`, the project's sheet): laid over Phai OS's own look.
-pub const THEME_CSS: &str = "";
+pub const THEME_CSS: &str = include_str!("desktop.css");
 /// The controls' own looks (their properties, their states): over the theme.
-pub const OWN_CSS: &str = "";
+pub const OWN_CSS: &str = "#word_ok { font-weight: bold }\n#word_warn { font-weight: bold }\n#word_bad { font-weight: bold }\n";
 /// The form's sheet, read once: `live.css = sheet()` (None: Phai OS's own look alone).
 pub fn sheet() -> Option<std::sync::Arc<phai_surface::sheet::Sheet>> {
     static SHEET: std::sync::OnceLock<Option<std::sync::Arc<phai_surface::sheet::Sheet>>> = std::sync::OnceLock::new();
@@ -145,6 +171,9 @@ pub trait ServerManagerEvents {
         let _ = sender;
     }
     fn page_shares(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn role_toggle(&mut self, sender: &Control) {
         let _ = sender;
     }
     fn backup_now(&mut self, sender: &Control) {
@@ -199,6 +228,7 @@ pub fn clicked<E: ServerManagerEvents + ?Sized>(events: &mut E, c: &Control) {
         "page_power" => events.page_power(c),
         "page_office" => events.page_office(c),
         "page_shares" => events.page_shares(c),
+        "role_toggle" => events.role_toggle(c),
         "backup_now" => events.backup_now(c),
         "restart" => events.restart(c),
         "shutdown" => events.shutdown(c),
