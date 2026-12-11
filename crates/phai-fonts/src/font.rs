@@ -18,7 +18,7 @@ use phai_surface::{Control, Form, Live, Painter, Rect};
 use phai_ui::drawn::Program;
 
 /// How long ติดตั้งให้ทุกคน waits for the owner's password and the install, looking once a second.
-const WAIT_ALL: Duration = Duration::from_secs(600);
+pub(crate) const WAIT_ALL: Duration = Duration::from_secs(600);
 
 pub struct Font {
     live: Live,

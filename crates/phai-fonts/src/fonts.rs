@@ -41,6 +41,9 @@ pub struct Fonts {
     looked: Instant,
     /// The family เอาออก was asked for (the dialog open).
     asked: Option<String>,
+    /// A family of the machine's being taken out by the owner (after the password), since when:
+    /// the line says when it is gone, or that it was not after a while (the password not given).
+    pub taking: Option<(String, Instant)>,
 }
 
 impl Fonts {
@@ -50,7 +53,7 @@ impl Fonts {
 
     /// The list with these folders taken as the person's and the machine's.
     pub fn with_folders(person: Option<PathBuf>, machine: PathBuf) -> Fonts {
-        let mut f = Fonts { live: Live { css: crate::fonts_ui::sheet(), ..Live::default() }, all: Vec::new(), mine: HashMap::new(), folders: (person, machine), stamp: 0, looked: Instant::now(), asked: None };
+        let mut f = Fonts { live: Live { css: crate::fonts_ui::sheet(), ..Live::default() }, all: Vec::new(), mine: HashMap::new(), folders: (person, machine), stamp: 0, looked: Instant::now(), asked: None, taking: None };
         f.read();
         f
     }
@@ -145,6 +148,22 @@ impl Fonts {
         self.live.set_text("note", s.into());
     }
 
+    /// The family the owner was asked to take out: gone (said so), or not after a while (said so).
+    fn taken(&mut self) -> bool {
+        let Some((family, since)) = self.taking.clone() else { return false };
+        if self.mine.get(&family.to_lowercase()) != Some(&Place::Machine) {
+            self.taking = None;
+            self.note(format!("เอาฟอนต์ {family} ออกจากเครื่องแล้ว"));
+            return true;
+        }
+        if since.elapsed() > crate::font::WAIT_ALL {
+            self.taking = None;
+            self.note(format!("ยังไม่ได้เอาฟอนต์ {family} ออก (ไม่ได้ใส่รหัสผ่าน)"));
+            return true;
+        }
+        false
+    }
+
     /// Family `family` taken out of where it is.
     fn take_out(&mut self, family: &str) {
         match self.mine.get(&family.to_lowercase()).copied() {
@@ -164,7 +183,10 @@ impl Fonts {
                 self.read();
             }
             Some(Place::Machine) => match phai_ui::drawn::ask_owner(&["unfont", install::MACHINE, family]) {
-                Ok(()) => self.note("รอรหัสผ่านของเจ้าของเครื่อง…"),
+                Ok(()) => {
+                    self.note("รอรหัสผ่านของเจ้าของเครื่อง…");
+                    self.taking = Some((family.to_string(), Instant::now()));
+                }
                 Err(e) => self.note(format!("ขอสิทธิ์ไม่ได้: {e}")),
             },
             None => self.note(format!("{family} เป็นฟอนต์ที่มากับระบบ เอาออกไม่ได้")),
@@ -235,11 +257,11 @@ impl Program for Fonts {
             return false;
         }
         self.looked = Instant::now();
-        if phai_font::system::stamp() == self.stamp {
-            return false;
+        let changed = phai_font::system::stamp() != self.stamp;
+        if changed {
+            self.read();
         }
-        self.read();
-        true
+        changed | self.taken()
     }
 
     /// The family chosen in its own face, in the card beside the list.
@@ -267,3 +289,40 @@ impl Program for Fonts {
     }
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A family of the machine's the owner was asked to take out: the line says when it is gone,
+    /// and says it was not when no password came after a while.
+    #[test]
+    fn the_owner_s_removal_is_followed() {
+        let k = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts/google-thai/kanit/Kanit-Bold.ttf");
+        let Ok((data, c)) = install::read_checked(&k) else { return eprintln!("skipped: no Kanit here") };
+        let machine = std::env::temp_dir().join(format!("phai-fonts-machine-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&machine);
+        let file = install::install(&data, &c, &machine, &[]).unwrap();
+        let mut l = Fonts::with_folders(None, machine.clone());
+        assert_eq!(l.mine.get("kanit"), Some(&Place::Machine));
+        // asked, the password not typed yet: nothing said
+        l.taking = Some(("Kanit".into(), Instant::now()));
+        assert!(!l.taken());
+        // the owner's phai-fonts took it out: the list read again, the line says so
+        std::fs::remove_file(&file).unwrap();
+        l.read();
+        assert!(l.taken());
+        assert_eq!(l.live.text["note"], "เอาฟอนต์ Kanit ออกจากเครื่องแล้ว");
+        assert!(l.taking.is_none() && !l.taken(), "said once");
+        // asked again and no password for longer than the wait: said it was not taken out
+        install::install(&data, &c, &machine, &[]).unwrap();
+        l.read();
+        let long_ago = Instant::now().checked_sub(crate::font::WAIT_ALL + Duration::from_secs(1));
+        if let Some(t) = long_ago {
+            l.taking = Some(("Kanit".into(), t));
+            assert!(l.taken());
+            assert!(l.live.text["note"].starts_with("ยังไม่ได้เอาฟอนต์ Kanit ออก"));
+        }
+        let _ = std::fs::remove_dir_all(&machine);
+    }
+}

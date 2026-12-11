@@ -1649,7 +1649,7 @@ mod desk {
                             None => self.rename_now(name),
                             Some(a) => {
                                 self.server.note = format!("ใส่รหัสผ่านเพื่อเปลี่ยนชื่อเครื่องเป็น {name}");
-                                self.sudo = Sudo { who: a.full_name.clone(), what: format!("การเปลี่ยนชื่อเครื่องเป็น {name}"), password: String::new(), note: String::new(), show: false };
+                                self.sudo = Sudo { who: a.full_name.clone(), what: format!("เปลี่ยนชื่อเครื่องเป็น {name}"), act: true, only: true, ..Sudo::default() };
                                 self.sudo_then = Vec::new();
                                 self.sudo_host = Some(name);
                                 if !self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, SUDO_WIN)) {
@@ -1931,7 +1931,7 @@ mod desk {
                 self.run_root(&argv);
                 return;
             };
-            self.sudo = Sudo { who: a.full_name.clone(), what: what.into(), password: String::new(), note: String::new(), show: false };
+            self.sudo = Sudo { who: a.full_name.clone(), what: what.into(), ..Sudo::default() };
             self.sudo_then = argv;
             self.sudo_host = None;
             if !self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, SUDO_WIN)) {
@@ -3011,6 +3011,8 @@ mod desk {
                         let (what, argv) = ask.plan();
                         eprintln!("phai-display: asked: {}", argv.join(" "));
                         self.ask_owner_argv(&what, argv);
+                        self.sudo.act = true;
+                        self.sudo.only = ask.only();
                     }
                     None => eprintln!("phai-display: a request not known, refused"),
                 }
@@ -4354,8 +4356,9 @@ mod desk {
                     // the program the password is for (Phai DHCP, ผู้ใช้), else the admin terminal
                     SUDO_WIN if self.sudo_host.is_some() => "server-manager",
                     SUDO_WIN => {
-                        let asked = self.sudo_then.join(" ");
-                        let asked = if asked == "phai-users" { "users".to_string() } else { asked };
+                        // the program that will run (phai-fonts --for-all FILE is ฟอนต์'s)
+                        let asked = self.sudo_then.first().map(String::as_str).unwrap_or("");
+                        let asked = if asked == "phai-users" { "users" } else { asked };
                         if let Some(i) = shell::app_index(&asked) {
                             return shell::Owner::App(i);
                         }

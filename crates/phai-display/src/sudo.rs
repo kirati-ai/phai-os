@@ -27,7 +27,12 @@ pub fn live(s: &shell::Sudo) -> Live {
     crate::sudo_ui::set_language(&mut live, &phai_surface::words::language());
     // Thai runs on without a space (เพื่อเปิดผู้ใช้); a name in Latin letters stands apart (เพื่อเปิด Phai DHCP)
     let gap = if s.what.starts_with(|c: char| c.is_ascii_alphanumeric()) { " " } else { "" };
-    live.text.insert("line".into(), format!("ใส่รหัสผ่านของ {} เพื่อเปิด{gap}{}", s.who, s.what));
+    // a thing done reads after เพื่อ (เพื่อติดตั้งฟอนต์ X), a program after เพื่อเปิด
+    let to = if s.act { "เพื่อ" } else { "เพื่อเปิด" };
+    live.text.insert("line".into(), format!("ใส่รหัสผ่านของ {} {to}{gap}{}", s.who, s.what));
+    if s.only {
+        live.text.insert("warn".into(), "ทำเพียงเท่านี้ ด้วยสิทธิ์ของเจ้าของเครื่อง".into());
+    }
     live.edits.insert("password".into(), Edit::new(s.password.as_str()));
     live.focus = Some("password".into());
     if s.show {
@@ -95,6 +100,12 @@ mod tests {
         let l = live(&s);
         assert!(l.off.contains("ok") && l.hidden.contains("note"));
         assert!(l.text["line"].contains("รุ่ง") && l.text["line"].contains("เทอร์มินัลผู้ดูแล"));
+        assert!(l.text["line"].contains("เพื่อเปิดเทอร์มินัลผู้ดูแล") && !l.text.contains_key("warn"), "a program: what opens can do anything");
+        // a thing done as the owner, only that: read after เพื่อ, and the warning says it is only that
+        let job = shell::Sudo { who: "รุ่ง".into(), what: "ติดตั้งฟอนต์ Kanit-Bold.ttf ให้ทุกคน".into(), act: true, only: true, ..Default::default() };
+        let j = live(&job);
+        assert_eq!(j.text["line"], "ใส่รหัสผ่านของ รุ่ง เพื่อติดตั้งฟอนต์ Kanit-Bold.ttf ให้ทุกคน");
+        assert!(j.text["warn"].contains("เพียงเท่านี้"));
         // typed, wrong once, its eye pressed
         s.password = "ไผ่".into();
         s.note = "รหัสผ่านไม่ถูกต้อง".into();

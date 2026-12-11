@@ -699,10 +699,28 @@ impl OwnerAsk {
             }
             OwnerAsk::Share(p) => (format!("แชร์โฟลเดอร์ {}", name(p)), vec!["phai-files".into(), "--share".into(), p.clone()]),
             OwnerAsk::Unshare(p) => (format!("เลิกแชร์โฟลเดอร์ {}", name(p)), vec!["phai-files".into(), "--unshare".into(), p.clone()]),
-            OwnerAsk::Font(p) => (format!("ติดตั้งฟอนต์ {} ให้ทุกคนในเครื่องนี้", name(p)), vec!["phai-fonts".into(), "--for-all".into(), p.clone()]),
-            OwnerAsk::Unfont(f) => (format!("เอาฟอนต์ {} ออกจากเครื่องนี้ (ของทุกคน)", short_path(f, 44)), vec!["phai-fonts".into(), "--remove-for-all".into(), f.clone()]),
+            // the file's own name is what people know (the folder is theirs); short, so the line fits
+            OwnerAsk::Font(p) => (format!("ติดตั้งฟอนต์ {} ให้ทุกคน", short_words(p.rsplit('/').next().unwrap_or(p), 26)), vec!["phai-fonts".into(), "--for-all".into(), p.clone()]),
+            OwnerAsk::Unfont(f) => (format!("เอาฟอนต์ {} ออกจากเครื่อง", short_words(f, 26)), vec!["phai-fonts".into(), "--remove-for-all".into(), f.clone()]),
         }
     }
+
+    /// Only the one thing asked is done as the owner (sharing, a font), not a program opened that
+    /// can then do anything (ไฟล์ and สมุดจด as the machine's keeper).
+    pub fn only(&self) -> bool {
+        !matches!(self, OwnerAsk::Files(_) | OwnerAsk::Notes(..))
+    }
+}
+
+/// `s` in at most `max` letters: whole when it fits, else its start and end with "…" between.
+pub fn short_words(s: &str, max: usize) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    if chars.len() <= max {
+        return s.to_string();
+    }
+    let head = (max.max(3) - 1) / 2;
+    let tail = max.max(3) - 1 - head;
+    format!("{}…{}", chars[..head].iter().collect::<String>(), chars[chars.len() - tail..].iter().collect::<String>())
 }
 
 /// `path` in at most `max` letters for a line people read: whole when it fits, else its first
@@ -2030,6 +2048,12 @@ pub struct Sudo {
     pub note: String,
     /// The password shown as typed (its eye pressed).
     pub show: bool,
+    /// `what` is a thing done (ติดตั้งฟอนต์ X, เปลี่ยนชื่อเครื่อง), read after "เพื่อ"; else a program
+    /// opened (เทอร์มินัลผู้ดูแล, ผู้ใช้), read after "เพื่อเปิด".
+    pub act: bool,
+    /// Only that one thing is done as the owner (a font installed, a folder shared), so the window
+    /// says so, not that what opens can do anything to the machine.
+    pub only: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -3998,6 +4022,12 @@ timezone = {tz}
         assert_eq!(OwnerAsk::parse("unfont\t/usr/local/share/fonts\tTH Sarabun New"), Some(OwnerAsk::Unfont("TH Sarabun New".into())));
         assert_eq!(OwnerAsk::Unfont("Kanit".into()).plan().1, ["phai-fonts", "--remove-for-all", "Kanit"]);
         assert!(OwnerAsk::Unfont("Kanit".into()).plan().0.contains("Kanit"));
+        // the file's name alone, a long one cut in the middle, so the window's line fits
+        assert_eq!(OwnerAsk::Font("/home/rung/ดาวน์โหลด/Kanit-Bold.ttf".into()).plan().0, "ติดตั้งฟอนต์ Kanit-Bold.ttf ให้ทุกคน");
+        let long = OwnerAsk::Font(format!("/home/rung/{}.ttf", "ก".repeat(300))).plan().0;
+        assert!(long.chars().count() <= 50 && long.contains('…') && long.contains(".ttf"), "{long}");
+        assert!(OwnerAsk::Font("/a.ttf".into()).only() && OwnerAsk::Unfont("A".into()).only() && OwnerAsk::Share("/srv/a".into()).only());
+        assert!(!OwnerAsk::Files("/etc".into()).only() && !OwnerAsk::Notes("/etc/hosts".into(), None).only());
         assert_eq!(OwnerAsk::parse("unfont\t/usr/share/fonts\tSarabun"), None, "never the CD's own folder");
         assert_eq!(OwnerAsk::parse("unfont\t/usr/local/share/fonts"), None, "a family must be named");
         assert_eq!(OwnerAsk::parse("unfont\t/usr/local/share/fonts\t  "), None);
