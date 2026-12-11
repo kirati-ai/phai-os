@@ -69,9 +69,10 @@ pub const PLEX_BOLD: &[u8] = include_bytes!("../../../assets/fonts/IBMPlexSansTh
 pub const SIGNS: &[u8] = include_bytes!("../../../assets/fonts/google-thai/sarabun/Sarabun-Regular.ttf");
 pub const SIGNS_BOLD: &[u8] = include_bytes!("../../../assets/fonts/google-thai/sarabun/Sarabun-SemiBold.ttf");
 
-const ICONS: [(&str, &str); 69] = [
+const ICONS: [(&str, &str); 70] = [
     ("wifi", include_str!("../../../assets/icons/wifi.svg")),
     ("bluetooth", include_str!("../../../assets/icons/bluetooth.svg")),
+    ("printer", include_str!("../../../assets/icons/printer.svg")),
     ("brightness", include_str!("../../../assets/icons/brightness.svg")),
     ("night", include_str!("../../../assets/icons/night.svg")),
     ("airplane", include_str!("../../../assets/icons/airplane.svg")),

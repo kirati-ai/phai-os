@@ -1231,6 +1231,7 @@ dependencies = [
  "phai-install",
  "phai-ipc",
  "phai-json",
+ "phai-print",
  "phai-surface",
  "phai-sys",
  "phai-wayland",
@@ -1399,6 +1400,17 @@ name = "phai-link"
 version = "0.1.0"
 dependencies = [
  "phai-crypto",
+]
+
+[[package]]
+name = "phai-music"
+version = "0.1.0"
+dependencies = [
+ "phai-audio",
+ "phai-icon",
+ "phai-image",
+ "phai-surface",
+ "phai-ui",
 ]
 
 [[package]]

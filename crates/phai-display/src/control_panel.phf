@@ -1359,3 +1359,294 @@ id = "critical_do"
 items = ["ไฮเบอร์เนต"]
 on_change = "power_changed"
 bounds = [814, 587, 152, 30]
+
+[[control]]
+kind = "button"
+id = "p_print"
+text = "เครื่องพิมพ์"
+class = "nav tile tile-slate"
+image = "printer"
+on_click = "page_print"
+bounds = [10, 568, 220, 38]
+
+[[control]]
+kind = "button"
+id = "print_find"
+text = "ค้นหาใหม่"
+image = "search"
+on_click = "print_find"
+class = "flat"
+bounds = [260, 112, 150, 34]
+
+[[control]]
+kind = "edit"
+id = "print_addr"
+text = "หรือพิมพ์ที่อยู่เครื่องพิมพ์ เช่น 192.168.1.40"
+bounds = [420, 112, 380, 34]
+
+[[control]]
+kind = "button"
+id = "print_add"
+text = "เพิ่มตามที่อยู่"
+image = "add"
+on_click = "print_add"
+bounds = [810, 112, 170, 34]
+
+[[control]]
+kind = "label"
+id = "print_note"
+text = ""
+class = "dim"
+bounds = [262, 150, 718, 22]
+
+[[control]]
+kind = "list"
+id = "printers"
+text = "ยังไม่มีเครื่องพิมพ์ กดค้นหาใหม่ หรือพิมพ์ที่อยู่ของมัน"
+bounds = [260, 178, 300, 276]
+
+[[control]]
+kind = "panel"
+id = "g_pr"
+class = "group"
+bounds = [572, 178, 408, 276]
+
+[[control]]
+kind = "picture"
+id = "pr_pic"
+image = "printer"
+class = "tile tile-slate"
+bounds = [588, 194, 32, 32]
+
+[[control]]
+kind = "label"
+id = "pr_name"
+text = ""
+bold = true
+bounds = [630, 190, 334, 24]
+
+[[control]]
+kind = "label"
+id = "pr_state"
+text = ""
+class = "dim"
+bounds = [630, 214, 334, 20]
+
+[[control]]
+kind = "label"
+id = "pr_where"
+text = ""
+class = "dim"
+bounds = [588, 240, 376, 20]
+
+[[control]]
+kind = "label"
+id = "lbl_ink"
+text = "หมึก"
+bounds = [588, 266, 376, 20]
+
+[[control]]
+kind = "label"
+id = "ink_l0"
+text = ""
+bounds = [588, 290, 120, 20]
+
+[[control]]
+kind = "progress"
+id = "ink0"
+max = 100
+bounds = [712, 295, 196, 10]
+
+[[control]]
+kind = "label"
+id = "ink_p0"
+text = ""
+class = "dim"
+bounds = [914, 290, 50, 20]
+
+[[control]]
+kind = "label"
+id = "ink_l1"
+text = ""
+bounds = [588, 316, 120, 20]
+
+[[control]]
+kind = "progress"
+id = "ink1"
+max = 100
+bounds = [712, 321, 196, 10]
+
+[[control]]
+kind = "label"
+id = "ink_p1"
+text = ""
+class = "dim"
+bounds = [914, 316, 50, 20]
+
+[[control]]
+kind = "label"
+id = "ink_l2"
+text = ""
+bounds = [588, 342, 120, 20]
+
+[[control]]
+kind = "progress"
+id = "ink2"
+max = 100
+bounds = [712, 347, 196, 10]
+
+[[control]]
+kind = "label"
+id = "ink_p2"
+text = ""
+class = "dim"
+bounds = [914, 342, 50, 20]
+
+[[control]]
+kind = "label"
+id = "ink_l3"
+text = ""
+bounds = [588, 368, 120, 20]
+
+[[control]]
+kind = "progress"
+id = "ink3"
+max = 100
+bounds = [712, 373, 196, 10]
+
+[[control]]
+kind = "label"
+id = "ink_p3"
+text = ""
+class = "dim"
+bounds = [914, 368, 50, 20]
+
+[[control]]
+kind = "button"
+id = "pr_default"
+text = "ตั้งเป็นเครื่องหลัก"
+on_click = "pr_default"
+class = "flat"
+bounds = [588, 406, 124, 32]
+
+[[control]]
+kind = "button"
+id = "pr_test"
+text = "พิมพ์หน้าทดสอบ"
+image = "file"
+on_click = "pr_test"
+bounds = [716, 406, 154, 32]
+
+[[control]]
+kind = "button"
+id = "pr_remove"
+text = "เอาออก"
+on_click = "pr_remove"
+class = "flat"
+bounds = [876, 406, 88, 32]
+
+[[control]]
+kind = "label"
+id = "sec_prefs"
+text = "การพิมพ์ของเครื่องนี้"
+class = "section"
+bounds = [262, 468, 440, 22]
+
+[[control]]
+kind = "panel"
+id = "g_prefs"
+class = "group"
+bounds = [260, 492, 450, 138]
+
+[[control]]
+kind = "label"
+id = "lbl_paper"
+text = "กระดาษ"
+bounds = [276, 501, 240, 22]
+
+[[control]]
+kind = "combo"
+id = "pr_paper"
+items = ["-"]
+on_change = "pr_prefs"
+bounds = [516, 497, 180, 30]
+
+[[control]]
+kind = "panel"
+id = "l_pr0"
+class = "line"
+bounds = [276, 528, 420, 1]
+
+[[control]]
+kind = "label"
+id = "lbl_color"
+text = "สี"
+bounds = [276, 534, 240, 22]
+
+[[control]]
+kind = "combo"
+id = "pr_color"
+items = ["-"]
+on_change = "pr_prefs"
+bounds = [516, 530, 180, 30]
+
+[[control]]
+kind = "panel"
+id = "l_pr1"
+class = "line"
+bounds = [276, 561, 420, 1]
+
+[[control]]
+kind = "label"
+id = "lbl_sides"
+text = "พิมพ์สองหน้า"
+bounds = [276, 567, 240, 22]
+
+[[control]]
+kind = "combo"
+id = "pr_sides"
+items = ["-"]
+on_change = "pr_prefs"
+bounds = [516, 563, 180, 30]
+
+[[control]]
+kind = "panel"
+id = "l_pr2"
+class = "line"
+bounds = [276, 594, 420, 1]
+
+[[control]]
+kind = "label"
+id = "lbl_quality"
+text = "คุณภาพ"
+bounds = [276, 600, 240, 22]
+
+[[control]]
+kind = "combo"
+id = "pr_quality"
+items = ["-"]
+on_change = "pr_prefs"
+bounds = [516, 596, 180, 30]
+
+[[control]]
+kind = "label"
+id = "sec_jobs"
+text = "งานที่รอพิมพ์"
+class = "section"
+bounds = [724, 468, 256, 22]
+
+[[control]]
+kind = "list"
+id = "jobs"
+text = "ไม่มีงานค้าง"
+class = "compact"
+bounds = [722, 492, 258, 100]
+
+[[control]]
+kind = "button"
+id = "job_cancel"
+text = "ยกเลิกงานที่เลือก"
+image = "cancel"
+on_click = "job_cancel"
+class = "flat"
+bounds = [722, 598, 258, 32]

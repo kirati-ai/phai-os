@@ -250,7 +250,7 @@ fn main() {
     // `control`: แผงควบคุม's System page; `control-open`: its text-size combo open (Studio's combo);
     // `control-wifi`: its network page with Wi-Fi networks, one chosen, a password typed
     let mut cp = phai_surface::Live::default();
-    if a.iter().any(|v| v == "control" || v == "control-open" || v == "control-wifi" || v == "control-office" || v == "control-office-in" || v == "control-power" || v == "control-power-pc") {
+    if a.iter().any(|v| v == "control" || v == "control-open" || v == "control-wifi" || v == "control-office" || v == "control-office-in" || v == "control-power" || v == "control-power-pc" || v == "control-print") {
         let form = &phai_display::control_panel_ui::FORM;
         let (ww, wh) = (form.size[0], form.size[1]);
         let mut v = phai_display::control_panel::View { page: 1, person: "ไผ่ทดสอบ".into(), size: (w as u16, h as u16), auto: true, modes: vec![(w as u16, h as u16), (1920, 1200), (1920, 1080), (1600, 900), (1280, 800), (1024, 768), (800, 600)], scale: (sc * 100.0).round() as u16, volume: Some((40, false)), rates: vec![90, 60], hz: 90, ..Default::default() };
@@ -316,6 +316,44 @@ fn main() {
             v.battery = laptop.then_some(Reading { percent: 76, plugged: false, charging: false, minutes: Some(195), health: Some(91) });
             v.saver = false;
             v.power = Settings::default();
+        }
+        // `control-print`: เครื่องพิมพ์ with three printers, the default printing (its inks, a
+        // warning, two jobs)
+        if a.iter().any(|v| v == "control-print") {
+            use phai_print::printers::*;
+            v.page = 11;
+            let mut a1 = Printer::new("Brother HL-L2350DW", "ipp://192.168.1.40/ipp/print");
+            a1.location = "ห้องบัญชี".into();
+            let mut b = Printer::new("HP Color LaserJet MFP M283fdw", "ipp://192.168.1.41/ipp/print");
+            b.location = "ชั้น 2".into();
+            let c = Printer::new("Epson L3250", "ipp://192.168.1.52/ipp/print");
+            for p in [a1, b.clone(), c] {
+                v.printers.add(p);
+            }
+            v.printers.default = Some(b.uri.clone());
+            let st = Status {
+                model: "HP Color LaserJet MFP M283fdw".into(),
+                location: "ชั้น 2".into(),
+                state: State::Busy,
+                reasons: vec!["toner-low-warning".into()],
+                markers: ["Black", "Cyan", "Magenta", "Yellow"].iter().zip([12, 64, 81, 45]).map(|(n, l)| Marker { name: n.to_string(), color: String::new(), level: l, low: 15 }).collect(),
+                media: vec![A4.into(), "iso_a5_148x210mm".into(), "na_letter_8.5x11in".into()],
+                color: true,
+                sides: Sides::ALL.to_vec(),
+                qualities: vec![Quality::Draft, Quality::Normal, Quality::High],
+                raster: true,
+                ..Status::default()
+            };
+            v.printer_status = Some((b.uri.clone(), Ok(st)));
+            v.jobs = vec![Job { id: 41, name: "รายงานประจำเดือน.pdf".into(), user: "ไผ่ทดสอบ".into(), state: 5, pages: None }, Job { id: 42, name: "ใบเสนอราคา.docx".into(), user: "ไผ่ทดสอบ".into(), state: 3, pages: None }];
+            v.print_note = "พบเครื่องพิมพ์ 3 เครื่อง ทุกเครื่องอยู่ในรายการแล้ว".into();
+            phai_display::control_panel::refresh(&mut cp, &v);
+            cp.lists.get_mut("jobs").unwrap().chosen = Some(1);
+            // `other`: the first printer chosen (not the default: its button shows)
+            if a.iter().any(|v| v == "other") {
+                cp.lists.get_mut("printers").unwrap().chosen = Some(0);
+                phai_display::control_panel::refresh(&mut cp, &v);
+            }
         }
         phai_display::control_panel::refresh(&mut cp, &v);
         // `max`: แผงควบคุม maximized, as every maximized window

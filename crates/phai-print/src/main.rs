@@ -146,14 +146,12 @@ fn test(uri: &str, dpi: u32) -> Result<(), String> {
 
 #[cfg(unix)]
 fn find() -> Result<(), String> {
-    let found = phai_discover::net::browse("_ipp._tcp", std::time::Duration::from_secs(3)).map_err(|e| e.to_string())?;
+    let found = phai_print::printers::find(std::time::Duration::from_secs(3)).map_err(|e| e.to_string())?;
     if found.is_empty() {
         println!("no IPP printer answered on this network");
     }
-    for f in found {
-        // IPv4 first; else its IPv6 address (with the link it was heard on when link-local); else its name
-        let host = f.addr.map(|a| a.to_string()).or_else(|| f.addr6_text()).unwrap_or_else(|| f.host.trim_end_matches('.').to_string());
-        println!("{}  {}", f.instance, phai_print::uri_for(&host, f.port, &f.txt));
+    for p in found {
+        println!("{}  {}{}", p.name, p.uri, if p.location.is_empty() { String::new() } else { format!("  ({})", p.location) });
     }
     Ok(())
 }

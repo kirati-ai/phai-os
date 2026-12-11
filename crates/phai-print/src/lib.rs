@@ -7,6 +7,7 @@
 //! - Printers are found on the LAN by DNS-SD (`_ipp._tcp`, RFC 6763) through phai-discover.
 
 pub mod ipp;
+pub mod printers;
 pub mod raster;
 
 use raster::Page;
@@ -43,8 +44,14 @@ pub fn send(uri: &str, m: &ipp::Message) -> Result<ipp::Message, String> {
 
 /// A4 at `dpi` with the Thai test page drawn on it.
 pub fn test_page(dpi: u32, printer: &str, fonts: &[&phai_font::Font]) -> Page {
-    let w = 210 * dpi * 10 / 254;
-    let h = 297 * dpi * 10 / 254;
+    test_page_on(dpi, printer, fonts, (2100, 2970))
+}
+
+/// The Thai test page on a paper of `size` tenths of a millimetre (the printer's chosen paper:
+/// a page of another size may wait for paper that is not in it).
+pub fn test_page_on(dpi: u32, printer: &str, fonts: &[&phai_font::Font], size: (u32, u32)) -> Page {
+    let w = size.0.clamp(500, 5000) * dpi / 254;
+    let h = size.1.clamp(500, 5000) * dpi / 254;
     let mut p = Page::white(w, h, dpi);
     let mut cache = phai_font::shape::Cache::default();
     let px = |pt: f32| pt * dpi as f32 / 72.0;
@@ -52,7 +59,7 @@ pub fn test_page(dpi: u32, printer: &str, fonts: &[&phai_font::Font]) -> Page {
     let lines: [(&str, f32); 8] = [
         ("หน้าทดสอบของไผ่", 28.0),
         ("Phai test page", 14.0),
-        ("พิมพ์จากเซิร์ฟเวอร์ไผ่ โดยไม่ผ่าน CUPS: IPP (RFC 8010/8011) และ PWG Raster", 12.0),
+        ("พิมพ์จากระบบปฏิบัติการไผ่ ด้วย IPP (RFC 8010/8011) และ PWG Raster", 12.0),
         ("ภาษาไทย: สระบน สระล่าง วรรณยุกต์ซ้อน ปู่ ปี่ ผู้ ฟ้ำ น้ำ กำ ก่ำ ญู ฐู ฎุ", 14.0),
         ("เป็นมนุษย์สุดประเสริฐเลิศคุณค่า กว่าบรรดาฝูงสัตว์เดรัจฉาน", 14.0),
         ("ตัวเลขไทย ๐๑๒๓๔๕๖๗๘๙ และ 0123456789", 14.0),

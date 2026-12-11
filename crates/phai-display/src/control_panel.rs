@@ -51,6 +51,17 @@ pub enum Cp {
     PowerChanged,
     SaverNow,
     PowerDefaults,
+    /// เครื่องพิมพ์: look on the LAN again; add the address typed; a printer chosen in the list
+    /// (ask it how it is); make it the default; print the test page on it; take it away; its
+    /// choices changed (read with [`print_prefs_from`]); cancel the job chosen.
+    PrintFind,
+    PrintAdd,
+    PrinterChosen,
+    PrintDefault,
+    PrintTest,
+    PrintRemove,
+    PrintPrefs,
+    JobCancel,
     /// Wi-Fi: the device on or off, look again, join the chosen network (with the password typed),
     /// leave, forget the chosen network.
     WifiPower,
@@ -68,7 +79,7 @@ pub enum Cp {
 }
 
 /// The pages: their nav row and name, and the words a search finds them by.
-pub const PAGES: [(&str, &str, &str); 11] = [
+pub const PAGES: [(&str, &str, &str); 12] = [
     ("p_home", "หน้าแรก", "เครื่อง ชื่อ"),
     ("p_system", "ระบบ", "จอ ขนาด ความละเอียด ตัวอักษร ใหญ่ เล็ก ชัด scale dpi เสียง ดัง เบา พลังงาน ปิดเครื่อง เริ่มใหม่ ออกจากระบบ"),
     ("p_network", "เครือข่าย", "อินเทอร์เน็ต ไอพี ip wifi สาย"),
@@ -80,10 +91,11 @@ pub const PAGES: [(&str, &str, &str); 11] = [
     ("p_update", "อัปเดต", "ปรับปรุง รุ่น"),
     ("p_office", "ออฟฟิศ", "เข้าร่วม เซิร์ฟเวอร์ server PIN โดเมน domain ออกจาก องค์กร บริษัท"),
     ("p_power", "พลังงานและแบตเตอรี่", "แบต แบตเตอรี่ พัก พักเครื่อง sleep ปิดจอ จอดับ ฝา ฝาจอ พับจอ ปุ่มเปิดปิด ประหยัด saver โหมด ไฮเบอร์เนต hibernate ชาร์จ"),
+    ("p_print", "เครื่องพิมพ์", "พิมพ์ printer print หมึก โทนเนอร์ toner กระดาษ หน้าทดสอบ คิว งานพิมพ์ สองหน้า ipp"),
 ];
 
 /// Each page's own controls (the rest of the form is hidden while it shows).
-const ON_PAGE: [&[&str]; 11] = [
+const ON_PAGE: [&[&str]; 12] = [
     &["machine_card", "machine_pic", "machine_name", "machine_model", "machine_net", "machine_update", "lbl_often", "g_often", "go_programs", "go_display", "go_users", "go_power", "defaults"],
     // Look 2 (desktop/docs/look2.md): groups of rows, a slider for the text size and the sound, a switch for mute
     &["sec_display", "g_display", "t_res", "lbl_size", "screen", "refresh", "l_display", "t_scale", "lbl_scale", "text_scale", "sec_text", "g_text", "t_text", "lbl_text", "text_now", "text_size", "text_sample", "sec_sound", "g_sound", "t_vol", "lbl_sound", "volume", "l_sound", "t_mute", "lbl_mute", "mute", "lbl_power", "restart", "shutdown", "logout"],
@@ -96,6 +108,18 @@ const ON_PAGE: [&[&str]; 11] = [
     &["g_upd", "t_up0", "t_up1", "line0", "line1", "open_update"],
     &["g_off", "t_o0", "t_o1", "line0", "line1", "sec_find", "office_find", "servers", "office_addr", "office_pin", "office_join", "office_leave", "office_note"],
     POWER,
+    PRINT,
+];
+
+/// เครื่องพิมพ์'s controls.
+const PRINT: &[&str] = &[
+    "print_find", "print_addr", "print_add", "print_note", "printers", "g_pr", "pr_pic", "pr_name", "pr_state", "pr_where", "lbl_ink", "ink_l0", "ink0", "ink_p0", "ink_l1", "ink1", "ink_p1", "ink_l2", "ink2", "ink_p2", "ink_l3", "ink3", "ink_p3", "pr_default", "pr_test", "pr_remove",
+    "sec_prefs", "g_prefs", "lbl_paper", "pr_paper", "l_pr0", "lbl_color", "pr_color", "l_pr1", "lbl_sides", "pr_sides", "l_pr2", "lbl_quality", "pr_quality", "sec_jobs", "jobs", "job_cancel",
+];
+/// The chosen printer's: hidden while the list has none.
+const PRINTER_ONLY: &[&str] = &[
+    "g_pr", "pr_pic", "pr_name", "pr_state", "pr_where", "lbl_ink", "ink_l0", "ink0", "ink_p0", "ink_l1", "ink1", "ink_p1", "ink_l2", "ink2", "ink_p2", "ink_l3", "ink3", "ink_p3", "pr_default", "pr_test", "pr_remove", "sec_prefs", "g_prefs", "lbl_paper", "pr_paper", "l_pr0",
+    "lbl_color", "pr_color", "l_pr1", "lbl_sides", "pr_sides", "l_pr2", "lbl_quality", "pr_quality", "sec_jobs", "jobs", "job_cancel",
 ];
 
 /// พลังงานและแบตเตอรี่'s controls.
@@ -159,6 +183,12 @@ pub struct View {
     pub power_caps: crate::power::Caps,
     pub battery: Option<crate::power::Reading>,
     pub saver: bool,
+    /// เครื่องพิมพ์: the machine's printers; what the chosen one said of itself (its address and
+    /// what it said), None while it has not answered; its jobs; what is being done, in words.
+    pub printers: phai_print::printers::Printers,
+    pub printer_status: Option<(String, Result<phai_print::printers::Status, String>)>,
+    pub jobs: Vec<phai_print::printers::Job>,
+    pub print_note: String,
 }
 
 /// The choices each of the page's combos offers on this machine, in their order (what is shown
@@ -190,6 +220,214 @@ pub mod power_lists {
             (100, true) => "Always".into(),
             (p, _) => format!("{p}%"),
         }
+    }
+}
+
+/// Why a printer could not be reached, in words (phai-print's errors are io's and HTTP's).
+pub fn print_error(e: &str) -> String {
+    let has = |k: &str| e.contains(k);
+    if has("TimedOut") || has("WouldBlock") || has("timed out") {
+        "ไม่ตอบภายใน 10 วินาที (ปิดอยู่ หรืออยู่คนละเครือข่าย?)".into()
+    } else if has("UnexpectedEof") || has("ConnectionReset") || has("ConnectionAborted") || has("BrokenPipe") {
+        "เครื่องตัดการเชื่อมต่อก่อนตอบ (งานอาจไปถึงแล้ว ดูในคิวงาน)".into()
+    } else if has("ConnectionRefused") {
+        "เครื่องปฏิเสธการเชื่อมต่อ (ไม่ได้เปิด IPP?)".into()
+    } else if has("HostUnreachable") || has("NetworkUnreachable") || has("Unreachable") {
+        "ไปไม่ถึงเครื่องนั้นจากเครือข่ายนี้".into()
+    } else if has("failed to lookup") || has("Name or service") || has("NotFound") {
+        "ไม่รู้จักชื่อเครื่องนี้".into()
+    } else if let Some(code) = e.strip_prefix("HTTP ") {
+        format!("เครื่องตอบ HTTP {code} (ที่อยู่อาจผิด เช่น /ipp/print)")
+    } else {
+        e.chars().take(80).collect()
+    }
+}
+
+/// Why an address typed cannot be used, in words.
+pub fn print_address_trouble(typed: &str) -> String {
+    let t = typed.trim().to_ascii_lowercase();
+    if t.starts_with("ipps://") || t.starts_with("https://") {
+        "ยังพิมพ์ผ่าน ipps:// (เข้ารหัส) ไม่ได้ ใช้ ipp:// ที่อยู่เดียวกันแทน".into()
+    } else if t.contains(char::is_whitespace) {
+        "ที่อยู่ต้องไม่มีช่องว่าง เช่น 192.168.1.40 หรือ ipp://printer.local/ipp/print".into()
+    } else {
+        "ที่อยู่นี้ใช้ไม่ได้ พิมพ์เช่น 192.168.1.40 หรือ ipp://printer.local/ipp/print".into()
+    }
+}
+
+/// The printer chosen in เครื่องพิมพ์'s list (its address).
+pub fn chosen_printer(l: &Live) -> Option<String> {
+    l.chosen("printers").map(|r| r.id.clone())
+}
+
+/// The job chosen in the queue, when it can still be cancelled (its id).
+pub fn chosen_job(l: &Live, v: &View) -> Option<i32> {
+    let id: i32 = l.chosen("jobs")?.id.parse().ok()?;
+    v.jobs.iter().find(|j| j.id == id && j.open()).map(|j| j.id)
+}
+
+/// The choices each of a printer's combos offers, in order: what the printer said it takes (its
+/// paper, colour or not, sides, qualities), the one kept first among them when it is not.
+pub mod print_lists {
+    use phai_print::printers::*;
+
+    pub fn papers(p: &Printer, s: Option<&Status>) -> Vec<String> {
+        let mut v: Vec<String> = s.map(|s| s.media.iter().filter(|m| paper_size(m).is_some()).cloned().collect()).unwrap_or_default();
+        if !v.contains(&p.paper) {
+            v.insert(0, p.paper.clone());
+        }
+        v
+    }
+
+    pub fn colors(s: Option<&Status>) -> Vec<bool> {
+        if s.is_none_or(|s| s.color) { vec![true, false] } else { vec![false] }
+    }
+
+    pub fn sides(p: &Printer, s: Option<&Status>) -> Vec<Sides> {
+        let mut v = s.map(|s| s.sides.clone()).unwrap_or_else(|| vec![p.sides]);
+        if !v.contains(&p.sides) {
+            v.insert(0, p.sides);
+        }
+        v
+    }
+
+    pub fn qualities(p: &Printer, s: Option<&Status>) -> Vec<Quality> {
+        let mut v = s.map(|s| s.qualities.clone()).unwrap_or_else(|| vec![p.quality]);
+        if !v.contains(&p.quality) {
+            v.insert(0, p.quality);
+        }
+        v
+    }
+}
+
+/// The chosen printer's choices read back from its combos; what cannot be read keeps `old`'s.
+pub fn print_prefs_from(l: &Live, s: Option<&phai_print::printers::Status>, old: &phai_print::printers::Printer) -> phai_print::printers::Printer {
+    let mut p = old.clone();
+    if let Some(x) = l.chosen_index("pr_paper").and_then(|i| print_lists::papers(old, s).get(i).cloned()) {
+        p.paper = x;
+    }
+    if let Some(x) = l.chosen_index("pr_color").and_then(|i| print_lists::colors(s).get(i).copied()) {
+        p.color = x;
+    }
+    if let Some(x) = l.chosen_index("pr_sides").and_then(|i| print_lists::sides(old, s).get(i).copied()) {
+        p.sides = x;
+    }
+    if let Some(x) = l.chosen_index("pr_quality").and_then(|i| print_lists::qualities(old, s).get(i).copied()) {
+        p.quality = x;
+    }
+    p
+}
+
+/// เครื่องพิมพ์: the printers (the default marked), the chosen one's card (its state, ink, what
+/// it is, the buttons) and choices, its queue; while it has not answered, what is known of it.
+fn print_page(l: &mut Live, v: &View) {
+    use phai_print::printers::*;
+    let en = !l.language.is_empty() && l.language != "th";
+    let default = v.printers.default_printer().map(|p| p.uri.clone());
+    let said = |uri: &str| v.printer_status.as_ref().filter(|(u, _)| u == uri).map(|(_, s)| s);
+    let list = l.lists.entry("printers".into()).or_default();
+    let was = list.chosen.and_then(|i| list.rows.get(i)).map(|r| r.id.clone());
+    list.rows = v
+        .printers
+        .list
+        .iter()
+        .map(|p| {
+            let more = match said(&p.uri) {
+                Some(Ok(s)) => s.summary(en),
+                Some(Err(_)) => (if en { "Not answering" } else { "ติดต่อไม่ได้" }).to_string(),
+                None if !p.location.is_empty() => p.location.clone(),
+                None => p.uri.clone(),
+            };
+            let mut row = Row::new(&p.uri, &p.name).more(&more).icon("printer");
+            if Some(&p.uri) == default.as_ref() {
+                row.cells = vec![(if en { "Default" } else { "เครื่องหลัก" }).into()];
+            }
+            row
+        })
+        .collect();
+    // the one chosen stays chosen; none: the default
+    list.chosen = was.or(default.clone()).and_then(|w| list.rows.iter().position(|r| r.id == w));
+    if list.chosen.is_none() && !list.rows.is_empty() {
+        list.chosen = Some(0);
+    }
+    l.set_text("print_note", &v.print_note);
+    let Some(p) = chosen_printer(l).and_then(|u| v.printers.find(&u).cloned()) else {
+        l.hidden.extend(PRINTER_ONLY.iter().map(|s| s.to_string()));
+        return;
+    };
+    let st = said(&p.uri);
+    let ok = st.and_then(|s| s.as_ref().ok());
+    l.set_text("pr_name", &p.name);
+    l.set_text(
+        "pr_state",
+        &match st {
+            None => (if en { "Asking the printer..." } else { "กำลังถามเครื่องพิมพ์..." }).to_string(),
+            Some(Ok(s)) => s.summary(en),
+            Some(Err(e)) => format!("{} ({e})", if en { "Not answering" } else { "ติดต่อไม่ได้" }),
+        },
+    );
+    let model = ok.map(|s| s.model.as_str()).filter(|m| !m.is_empty() && *m != p.name);
+    let place = ok.map(|s| s.location.as_str()).filter(|x| !x.is_empty()).unwrap_or(&p.location);
+    let mut where_: Vec<&str> = vec![];
+    where_.extend(model);
+    if !place.is_empty() {
+        where_.push(place);
+    }
+    where_.push(&p.uri);
+    l.set_text("pr_where", &where_.join(" · "));
+    // the inks: four rows at most; a level it cannot tell is said so, its bar empty
+    let markers = ok.map(|s| s.markers.as_slice()).unwrap_or(&[]);
+    if markers.is_empty() {
+        l.set_text("lbl_ink", if ok.is_some() { if en { "Ink: the printer does not say" } else { "หมึก: เครื่องไม่ได้บอกระดับ" } } else if en { "Ink" } else { "หมึก" });
+    } else {
+        l.set_text("lbl_ink", if en { "Ink" } else { "หมึก" });
+    }
+    for i in 0..4 {
+        match markers.get(i) {
+            Some(m) => {
+                l.set_text(&format!("ink_l{i}"), &m.name);
+                l.value.insert(format!("ink{i}"), m.level.max(0) as f32 / 100.0);
+                let words = match m.level {
+                    -3 => (if en { "some" } else { "ยังมี" }).to_string(),
+                    x if x < 0 => "?".to_string(),
+                    x => format!("{x}%"),
+                };
+                l.set_text(&format!("ink_p{i}"), &words);
+            }
+            None => l.hidden.extend([format!("ink_l{i}"), format!("ink{i}"), format!("ink_p{i}")]),
+        }
+    }
+    if Some(&p.uri) == default.as_ref() {
+        l.hidden.insert("pr_default".into());
+    }
+    // its choices, from what it takes
+    let papers = print_lists::papers(&p, ok);
+    l.set_items("pr_paper", papers.iter().map(|m| paper_words(m, en)).collect());
+    l.choose("pr_paper", papers.iter().position(|m| m == &p.paper));
+    let colors = print_lists::colors(ok);
+    l.set_items("pr_color", colors.iter().map(|&c| (if c { if en { "Colour" } else { "สี" } } else if en { "Black and white" } else { "ขาวดำ" }).to_string()).collect());
+    l.choose("pr_color", Some(colors.iter().position(|&c| c == p.color).unwrap_or(0)));
+    let sides = print_lists::sides(&p, ok);
+    l.set_items("pr_sides", sides.iter().map(|s| s.words(en).to_string()).collect());
+    l.choose("pr_sides", sides.iter().position(|&s| s == p.sides));
+    let qs = print_lists::qualities(&p, ok);
+    l.set_items("pr_quality", qs.iter().map(|q| q.words(en).to_string()).collect());
+    l.choose("pr_quality", qs.iter().position(|&q| q == p.quality));
+    // its queue: what is still to print, the chosen job kept
+    let jobs = l.lists.entry("jobs".into()).or_default();
+    let was = jobs.chosen.and_then(|i| jobs.rows.get(i)).map(|r| r.id.clone());
+    jobs.rows = v
+        .jobs
+        .iter()
+        .map(|j| {
+            let name = if j.name.is_empty() { format!("{} #{}", if en { "Job" } else { "งาน" }, j.id) } else { j.name.clone() };
+            let more = if j.user.is_empty() { j.state_words(en).to_string() } else { format!("{} · {}", j.state_words(en), j.user) };
+            Row::new(&j.id.to_string(), &name).more(&more)
+        })
+        .collect();
+    jobs.chosen = was.and_then(|w| jobs.rows.iter().position(|r| r.id == w));
+    if chosen_job(l, v).is_none() {
+        l.hidden.insert("job_cancel".into());
     }
 }
 
@@ -375,6 +613,9 @@ pub fn refresh(l: &mut Live, v: &View) {
     if page == 10 {
         power_page(l, v);
     }
+    if page == 11 {
+        print_page(l, v);
+    }
     // the sound: its slider, and the switch on when it is muted
     match v.volume {
         Some((p, muted)) => {
@@ -549,6 +790,30 @@ impl ControlPanelEvents for Asked {
     }
     fn power_defaults(&mut self, _: &Control) {
         self.0 = Some(Cp::PowerDefaults);
+    }
+    fn page_print(&mut self, _: &Control) {
+        self.0 = Some(Cp::Page(11));
+    }
+    fn print_find(&mut self, _: &Control) {
+        self.0 = Some(Cp::PrintFind);
+    }
+    fn print_add(&mut self, _: &Control) {
+        self.0 = Some(Cp::PrintAdd);
+    }
+    fn pr_default(&mut self, _: &Control) {
+        self.0 = Some(Cp::PrintDefault);
+    }
+    fn pr_test(&mut self, _: &Control) {
+        self.0 = Some(Cp::PrintTest);
+    }
+    fn pr_remove(&mut self, _: &Control) {
+        self.0 = Some(Cp::PrintRemove);
+    }
+    fn pr_prefs(&mut self, _: &Control) {
+        self.0 = Some(Cp::PrintPrefs);
+    }
+    fn job_cancel(&mut self, _: &Control) {
+        self.0 = Some(Cp::JobCancel);
     }
     fn office_find(&mut self, _: &Control) {
         self.0 = Some(Cp::OfficeFind);
@@ -799,6 +1064,96 @@ mod tests {
         let mut l = Live::default();
         refresh(&mut l, &View { page: 10, power: set, power_caps: Caps { sleep: None, ..caps }, ..View::default() });
         assert_eq!(l.combos["sleep_ac"].items, ["พักเครื่องไม่ได้"]);
+    }
+
+    /// เครื่องพิมพ์: the printers with the default marked and chosen first, the chosen one's card
+    /// (its state, the inks it says, what it is), its choices from what it takes and read back,
+    /// its queue; with none, only the search; a printer that does not answer says so; inside the
+    /// window, nothing over another.
+    #[test]
+    fn the_printers_page() {
+        use phai_print::printers::*;
+        let r = Rect::new(0, 0, 1000, 640);
+        let mut list = Printers::default();
+        let mut a = Printer::new("Brother HL-L2350DW", "ipp://192.168.1.40/ipp/print");
+        a.location = "ห้องบัญชี".into();
+        list.add(a.clone());
+        let mut b = Printer::new("HP Color LaserJet", "ipp://192.168.1.41/ipp/print");
+        b.color = false;
+        b.sides = Sides::Long;
+        list.add(b.clone());
+        list.default = Some(b.uri.clone());
+        let st = Status {
+            model: "HP Color LaserJet MFP M283fdw".into(),
+            state: State::Busy,
+            reasons: vec!["toner-low-warning".into()],
+            markers: vec![Marker { name: "Black".into(), color: "#000000".into(), level: 12, low: 15 }, Marker { name: "Cyan".into(), color: "#00FFFF".into(), level: -3, low: 15 }],
+            media: vec![A4.into(), "na_letter_8.5x11in".into()],
+            color: true,
+            sides: Sides::ALL.to_vec(),
+            qualities: vec![Quality::Normal, Quality::High],
+            raster: true,
+            ..Status::default()
+        };
+        let jobs = vec![Job { id: 7, name: "รายงาน.pdf".into(), user: "ไผ่".into(), state: 5, pages: None }, Job { id: 8, name: String::new(), user: String::new(), state: 3, pages: None }];
+        let v = View { page: 11, printers: list.clone(), printer_status: Some((b.uri.clone(), Ok(st.clone()))), jobs: jobs.clone(), ..View::default() };
+        let mut l = Live::default();
+        refresh(&mut l, &v);
+        let rows = &l.lists["printers"].rows;
+        assert_eq!(rows.iter().map(|r| r.words.as_str()).collect::<Vec<_>>(), ["Brother HL-L2350DW", "HP Color LaserJet"]);
+        assert_eq!((rows[0].more.as_str(), rows[1].cells.clone()), ("ห้องบัญชี", vec!["เครื่องหลัก".to_string()]));
+        assert_eq!(chosen_printer(&l).as_deref(), Some(b.uri.as_str()), "the default chosen first");
+        assert_eq!(l.text["pr_state"], "กำลังพิมพ์ · หมึกใกล้หมด");
+        assert_eq!(l.text["pr_where"], "HP Color LaserJet MFP M283fdw · ipp://192.168.1.41/ipp/print");
+        assert_eq!((l.text["ink_l0"].as_str(), l.text["ink_p0"].as_str(), l.text["ink_p1"].as_str()), ("Black", "12%", "ยังมี"));
+        assert!(l.hidden.contains("ink_l2") && l.hidden.contains("ink3") && !l.hidden.contains("ink1"), "two inks, two rows");
+        assert!(l.hidden.contains("pr_default"), "it is the default already");
+        assert_eq!(l.combos["pr_paper"].items, ["A4 (210 × 297 มม.)", "Letter (8.5 × 11 นิ้ว)"]);
+        assert_eq!((l.chosen_index("pr_color"), l.chosen_index("pr_sides")), (Some(1), Some(1)), "ขาวดำ, long edge");
+        assert_eq!(l.lists["jobs"].rows.iter().map(|r| (r.words.as_str(), r.more.as_str())).collect::<Vec<_>>(), [("รายงาน.pdf", "กำลังพิมพ์ · ไผ่"), ("งาน #8", "รอพิมพ์")]);
+        assert!(l.hidden.contains("job_cancel"), "no job chosen: nothing to cancel");
+        l.lists.get_mut("jobs").unwrap().chosen = Some(1);
+        assert_eq!(chosen_job(&l, &v), Some(8));
+        assert_eq!(print_prefs_from(&l, Some(&st), &b), b, "read back the same");
+        l.choose("pr_paper", Some(1));
+        l.choose("pr_quality", Some(1));
+        let p = print_prefs_from(&l, Some(&st), &b);
+        assert_eq!((p.paper.as_str(), p.quality), ("na_letter_8.5x11in", Quality::High));
+        // nothing over another and all inside, among what shows
+        let shown: Vec<_> = FORM.controls.iter().filter(|c| PRINT.contains(&c.id) && !l.hidden.contains(c.id)).collect();
+        for x in &shown {
+            let rx = FORM.rect(r, x.id).unwrap();
+            assert!(rx.x >= 240 && rx.right() <= 1000 && rx.bottom() <= 640, "{} {rx:?}", x.id);
+            for y in &shown {
+                let ry = FORM.rect(r, y.id).unwrap();
+                let holder = |c: &str| c.starts_with("g_") || c.starts_with("l_");
+                if x.id < y.id && !holder(x.id) && !holder(y.id) {
+                    assert!(!rx.intersects(&ry), "{} over {}", x.id, y.id);
+                }
+            }
+        }
+        // the other printer chosen, not answered yet: what is known of it, its choices as kept
+        l.lists.get_mut("printers").unwrap().chosen = Some(0);
+        refresh(&mut l, &v);
+        assert_eq!((l.text["pr_state"].as_str(), l.text["pr_where"].as_str()), ("กำลังถามเครื่องพิมพ์...", "ห้องบัญชี · ipp://192.168.1.40/ipp/print"));
+        assert_eq!(l.combos["pr_paper"].items, ["A4 (210 × 297 มม.)"]);
+        assert!(l.hidden.contains("ink_l0") && !l.hidden.contains("pr_default"));
+        // it does not answer
+        let v2 = View { printer_status: Some((a.uri.clone(), Err("ไม่ตอบภายใน 10 วินาที".into()))), ..v };
+        refresh(&mut l, &v2);
+        assert_eq!(l.text["pr_state"], "ติดต่อไม่ได้ (ไม่ตอบภายใน 10 วินาที)");
+        assert_eq!(l.lists["printers"].rows[0].more, "ติดต่อไม่ได้");
+        // none at all: only the search and the note
+        let mut l = Live::default();
+        refresh(&mut l, &View { page: 11, print_note: "กำลังค้นหาเครื่องพิมพ์ในเครือข่าย...".into(), ..View::default() });
+        assert!(PRINTER_ONLY.iter().all(|id| l.hidden.contains(*id)));
+        assert!(!l.hidden.contains("print_find") && !l.hidden.contains("printers"));
+        assert_eq!(l.text["print_note"], "กำลังค้นหาเครื่องพิมพ์ในเครือข่าย...");
+        // why, in words
+        assert_eq!(print_error("Os { code: 111, kind: ConnectionRefused, message: \"x\" }"), "เครื่องปฏิเสธการเชื่อมต่อ (ไม่ได้เปิด IPP?)");
+        assert_eq!(print_error("Io(Kind(UnexpectedEof))"), "เครื่องตัดการเชื่อมต่อก่อนตอบ (งานอาจไปถึงแล้ว ดูในคิวงาน)");
+        assert_eq!(print_error("HTTP 404"), "เครื่องตอบ HTTP 404 (ที่อยู่อาจผิด เช่น /ipp/print)");
+        assert!(print_address_trouble("ipps://p/ipp/print").contains("ipps://"));
     }
 
     /// เครือข่าย: the Wi-Fi networks in a list, the password box with its eye, the buttons; none of

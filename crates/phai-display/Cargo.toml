@@ -25,6 +25,8 @@ phai-json = { path = "../phai-json" }
 phai-directory = { path = "../phai-directory" }
 # Wi-Fi through iwd (แผงควบคุม > เครือข่าย)
 phai-wifi = { path = "../phai-wifi" }
+# printers through IPP (แผงควบคุม > เครื่องพิมพ์): the list, their state, ink, jobs, a test page
+phai-print = { path = "../phai-print" }
 # Forms designed in Phai Studio (platform = "phai"), drawn in water-drop glass; the springs too.
 phai-surface = { path = "../../../phai-studio/crates/phai-surface" }
 # The login curtain's grove put together by the graphics card (the feature gpu)

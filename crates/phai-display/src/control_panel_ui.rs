@@ -201,6 +201,49 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Label, id: "lbl_crit", text: "เหลือ", bounds: [642, 590, 66, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Combo, id: "critical_at", text: "5%", bounds: [712, 587, 96, 30], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "power_changed" },
         Control { kind: Kind::Combo, id: "critical_do", text: "ไฮเบอร์เนต", bounds: [814, 587, 152, 30], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "power_changed" },
+        Control { kind: Kind::Button, id: "p_print", text: "เครื่องพิมพ์", bounds: [10, 568, 220, 38], anchor: 3, class: "nav tile tile-slate", image: "printer", font_size: 0, bold: false, on_click: "page_print" },
+        Control { kind: Kind::Button, id: "print_find", text: "ค้นหาใหม่", bounds: [260, 112, 150, 34], anchor: 3, class: "flat", image: "search", font_size: 0, bold: false, on_click: "print_find" },
+        Control { kind: Kind::Edit, id: "print_addr", text: "หรือพิมพ์ที่อยู่เครื่องพิมพ์ เช่น 192.168.1.40", bounds: [420, 112, 380, 34], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Button, id: "print_add", text: "เพิ่มตามที่อยู่", bounds: [810, 112, 170, 34], anchor: 3, class: "", image: "add", font_size: 0, bold: false, on_click: "print_add" },
+        Control { kind: Kind::Label, id: "print_note", text: "", bounds: [262, 150, 718, 22], anchor: 3, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::List, id: "printers", text: "ยังไม่มีเครื่องพิมพ์ กดค้นหาใหม่ หรือพิมพ์ที่อยู่ของมัน", bounds: [260, 178, 300, 276], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Panel, id: "g_pr", text: "", bounds: [572, 178, 408, 276], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Picture, id: "pr_pic", text: "", bounds: [588, 194, 32, 32], anchor: 3, class: "tile tile-slate", image: "printer", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "pr_name", text: "", bounds: [630, 190, 334, 24], anchor: 3, class: "", image: "", font_size: 0, bold: true, on_click: "" },
+        Control { kind: Kind::Label, id: "pr_state", text: "", bounds: [630, 214, 334, 20], anchor: 3, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "pr_where", text: "", bounds: [588, 240, 376, 20], anchor: 3, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "lbl_ink", text: "หมึก", bounds: [588, 266, 376, 20], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "ink_l0", text: "", bounds: [588, 290, 120, 20], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Progress, id: "ink0", text: "", bounds: [712, 295, 196, 10], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "ink_p0", text: "", bounds: [914, 290, 50, 20], anchor: 3, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "ink_l1", text: "", bounds: [588, 316, 120, 20], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Progress, id: "ink1", text: "", bounds: [712, 321, 196, 10], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "ink_p1", text: "", bounds: [914, 316, 50, 20], anchor: 3, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "ink_l2", text: "", bounds: [588, 342, 120, 20], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Progress, id: "ink2", text: "", bounds: [712, 347, 196, 10], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "ink_p2", text: "", bounds: [914, 342, 50, 20], anchor: 3, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "ink_l3", text: "", bounds: [588, 368, 120, 20], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Progress, id: "ink3", text: "", bounds: [712, 373, 196, 10], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "ink_p3", text: "", bounds: [914, 368, 50, 20], anchor: 3, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Button, id: "pr_default", text: "ตั้งเป็นเครื่องหลัก", bounds: [588, 406, 124, 32], anchor: 3, class: "flat", image: "", font_size: 0, bold: false, on_click: "pr_default" },
+        Control { kind: Kind::Button, id: "pr_test", text: "พิมพ์หน้าทดสอบ", bounds: [716, 406, 154, 32], anchor: 3, class: "", image: "file", font_size: 0, bold: false, on_click: "pr_test" },
+        Control { kind: Kind::Button, id: "pr_remove", text: "เอาออก", bounds: [876, 406, 88, 32], anchor: 3, class: "flat", image: "", font_size: 0, bold: false, on_click: "pr_remove" },
+        Control { kind: Kind::Label, id: "sec_prefs", text: "การพิมพ์ของเครื่องนี้", bounds: [262, 468, 440, 22], anchor: 3, class: "section", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Panel, id: "g_prefs", text: "", bounds: [260, 492, 450, 138], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "lbl_paper", text: "กระดาษ", bounds: [276, 501, 240, 22], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Combo, id: "pr_paper", text: "-", bounds: [516, 497, 180, 30], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "pr_prefs" },
+        Control { kind: Kind::Panel, id: "l_pr0", text: "", bounds: [276, 528, 420, 1], anchor: 3, class: "line", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "lbl_color", text: "สี", bounds: [276, 534, 240, 22], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Combo, id: "pr_color", text: "-", bounds: [516, 530, 180, 30], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "pr_prefs" },
+        Control { kind: Kind::Panel, id: "l_pr1", text: "", bounds: [276, 561, 420, 1], anchor: 3, class: "line", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "lbl_sides", text: "พิมพ์สองหน้า", bounds: [276, 567, 240, 22], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Combo, id: "pr_sides", text: "-", bounds: [516, 563, 180, 30], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "pr_prefs" },
+        Control { kind: Kind::Panel, id: "l_pr2", text: "", bounds: [276, 594, 420, 1], anchor: 3, class: "line", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "lbl_quality", text: "คุณภาพ", bounds: [276, 600, 240, 22], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Combo, id: "pr_quality", text: "-", bounds: [516, 596, 180, 30], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "pr_prefs" },
+        Control { kind: Kind::Label, id: "sec_jobs", text: "งานที่รอพิมพ์", bounds: [724, 468, 256, 22], anchor: 3, class: "section", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::List, id: "jobs", text: "ไม่มีงานค้าง", bounds: [722, 492, 258, 100], anchor: 3, class: "compact", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Button, id: "job_cancel", text: "ยกเลิกงานที่เลือก", bounds: [722, 598, 258, 32], anchor: 3, class: "flat", image: "cancel", font_size: 0, bold: false, on_click: "job_cancel" },
     ],
 };
 
@@ -226,11 +269,15 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("head_ac.Text", "Plugged in"),
     ("head_dc.Text", "On battery"),
     ("install_new.Text", "Install a program"),
+    ("job_cancel.Text", "Cancel the chosen job"),
+    ("jobs.Text", "No jobs waiting"),
     ("kb_layout.Text", "Kedmanee\nPattachote"),
     ("lbl_button.Text", "Pressing the power button"),
+    ("lbl_color.Text", "Colour"),
     ("lbl_crit.Text", "At"),
     ("lbl_dim_first.Text", "Dim the screen before it turns off"),
     ("lbl_fonts.Text", "See, install and remove fonts"),
+    ("lbl_ink.Text", "Ink"),
     ("lbl_kb.Text", "Thai keyboard"),
     ("lbl_keep_full.Text", "Keep the screen on for full screen"),
     ("lbl_lid.Text", "Closing the lid"),
@@ -239,11 +286,14 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("lbl_mute.Text", "Mute"),
     ("lbl_off.Text", "Turn off the screen after"),
     ("lbl_often.Text", "Often used"),
+    ("lbl_paper.Text", "Paper"),
     ("lbl_power.Text", "Power"),
+    ("lbl_quality.Text", "Quality"),
     ("lbl_saver_at.Text", "Battery saver at"),
     ("lbl_saver_dim.Text", "Lower brightness in saver"),
     ("lbl_saver_now.Text", "Battery saver now"),
     ("lbl_scale.Text", "Scale"),
+    ("lbl_sides.Text", "Both sides"),
     ("lbl_size.Text", "Resolution and refresh rate"),
     ("lbl_sleep.Text", "Sleep after"),
     ("lbl_sound.Text", "Volume"),
@@ -275,6 +325,7 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("p_network.Text", "Network"),
     ("p_office.Text", "Office"),
     ("p_power.Text", "Power & battery"),
+    ("p_print.Text", "Printers"),
     ("p_programs.Text", "Programs"),
     ("p_system.Text", "System"),
     ("p_time.Text", "Time and language"),
@@ -284,6 +335,17 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("person.Text", "User"),
     ("person_sub.Text", "Owner of this computer"),
     ("power_defaults.Text", "Restore defaults"),
+    ("pr_color.Text", "-"),
+    ("pr_default.Text", "Make default"),
+    ("pr_paper.Text", "-"),
+    ("pr_quality.Text", "-"),
+    ("pr_remove.Text", "Remove"),
+    ("pr_sides.Text", "-"),
+    ("pr_test.Text", "Print a test page"),
+    ("print_add.Text", "Add by address"),
+    ("print_addr.Text", "Or type a printer's address, e.g. 192.168.1.40"),
+    ("print_find.Text", "Look again"),
+    ("printers.Text", "No printers yet: look again, or type a printer's address"),
     ("refresh.Text", "Fit to screen"),
     ("rename.Text", "Rename"),
     ("restart.Text", "Restart"),
@@ -294,9 +356,11 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("sec_display.Text", "Display"),
     ("sec_find.Text", "Servers on this network"),
     ("sec_fonts.Text", "Fonts"),
+    ("sec_jobs.Text", "Waiting to print"),
     ("sec_kb.Text", "Keyboard"),
     ("sec_look.Text", "Windows"),
     ("sec_plan.Text", "Screen, sleep and buttons"),
+    ("sec_prefs.Text", "This machine's printing"),
     ("sec_sound.Text", "Sound"),
     ("sec_text.Text", "Text"),
     ("sec_use.Text", "While in use"),
@@ -341,7 +405,7 @@ pub fn title_in(table: Option<phai_surface::words::Table>) -> &'static str {
 /// The form's theme as designed (its `theme`, the project's sheet): laid over Phai OS's own look.
 pub const THEME_CSS: &str = "";
 /// The controls' own looks (their properties, their states): over the theme.
-pub const OWN_CSS: &str = "#batt_pct { font-weight: bold }\n";
+pub const OWN_CSS: &str = "#batt_pct { font-weight: bold }\n#pr_name { font-weight: bold }\n";
 /// The form's sheet, read once: `live.css = sheet()` (None: Phai OS's own look alone).
 pub fn sheet() -> Option<std::sync::Arc<phai_surface::sheet::Sheet>> {
     static SHEET: std::sync::OnceLock<Option<std::sync::Arc<phai_surface::sheet::Sheet>>> = std::sync::OnceLock::new();
@@ -471,6 +535,30 @@ pub trait ControlPanelEvents {
     fn power_defaults(&mut self, sender: &Control) {
         let _ = sender;
     }
+    fn page_print(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn print_find(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn print_add(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn pr_default(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn pr_test(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn pr_remove(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn pr_prefs(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn job_cancel(&mut self, sender: &Control) {
+        let _ = sender;
+    }
 }
 
 /// Calls the method of the control clicked (from `FORM.hit`).
@@ -516,6 +604,14 @@ pub fn clicked<E: ControlPanelEvents + ?Sized>(events: &mut E, c: &Control) {
         "saver_now" => events.saver_now(c),
         "power_changed" => events.power_changed(c),
         "power_defaults" => events.power_defaults(c),
+        "page_print" => events.page_print(c),
+        "print_find" => events.print_find(c),
+        "print_add" => events.print_add(c),
+        "pr_default" => events.pr_default(c),
+        "pr_test" => events.pr_test(c),
+        "pr_remove" => events.pr_remove(c),
+        "pr_prefs" => events.pr_prefs(c),
+        "job_cancel" => events.job_cancel(c),
         _ => {}
     }
 }

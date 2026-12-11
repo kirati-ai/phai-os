@@ -110,6 +110,26 @@ mod desk {
         Leave(String),
     }
 
+    /// What แผงควบคุม > เครื่องพิมพ์'s threads answer (phai-print over IPP, each within phai-http's
+    /// 10 s): the printers on the LAN; what a printer said of itself and its jobs; a printer added
+    /// by its address and what it said; the test page sent (its job); a job cancelled.
+    enum PrintAns {
+        Found(Result<Vec<phai_print::printers::Printer>, String>),
+        Said(String, Result<phai_print::printers::Status, String>, Result<Vec<phai_print::printers::Job>, String>),
+        Added(phai_print::printers::Printer, Result<phai_print::printers::Status, String>),
+        Printed(String, Result<i32, String>),
+        Canceled(String, i32, Result<(), String>),
+    }
+
+    /// What a printer says of itself (Get-Printer-Attributes).
+    fn print_status(uri: &str) -> Result<phai_print::printers::Status, String> {
+        let m = phai_print::send(uri, &phai_print::printers::status_request(uri, 1))?;
+        if !m.ok() {
+            return Err(format!("status 0x{:04x}", m.code));
+        }
+        Ok(phai_print::printers::Status::from(&m))
+    }
+
     /// What the Wi-Fi thread is asked to do (iwd over D-Bus, phai-wifi); each ends by looking again.
     enum WifiJob {
         Look,
@@ -417,6 +437,16 @@ mod desk {
         /// phaid, what is being done or was just done, ออกจากออฟฟิศ pressed once (a second press leaves).
         office_servers: Vec<(String, String, String)>,
         office_rx: Option<std::sync::mpsc::Receiver<(OfficeJob, Result<phai_json::Value, String>)>>,
+        /// เครื่องพิมพ์: the machine's printers (/etc/phai/printers.conf); what the chosen one said
+        /// and its jobs; what is being done, in words; the threads' channel; what is on its way
+        /// (each once: "find", "ask URI", "add", "test URI", "cancel ID"); when it was last asked.
+        printers: phai_print::printers::Printers,
+        printer_status: Option<(String, Result<phai_print::printers::Status, String>)>,
+        printer_jobs: Vec<phai_print::printers::Job>,
+        print_note: String,
+        print_ch: (std::sync::mpsc::Sender<PrintAns>, std::sync::mpsc::Receiver<PrintAns>),
+        print_busy: std::collections::HashSet<String>,
+        print_asked: Instant,
         office_note: String,
         office_sure: bool,
         wifi_asked: Instant,
@@ -949,6 +979,13 @@ mod desk {
             wifi_noted: Instant::now(),
             office_servers: vec![],
             office_rx: None,
+            printers: phai_print::printers::Printers::parse(&std::fs::read_to_string(phai_print::printers::FILE).unwrap_or_default()),
+            printer_status: None,
+            printer_jobs: vec![],
+            print_note: String::new(),
+            print_ch: std::sync::mpsc::channel(),
+            print_busy: Default::default(),
+            print_asked: Instant::now(),
             office_note: String::new(),
             office_sure: false,
             wifi_asked: Instant::now(),
@@ -1130,6 +1167,7 @@ mod desk {
             d.sound_answer();
             d.wifi_tick();
             d.office_tick();
+            d.print_tick();
             d.bounce();
             d.animate();
             d.cursor_tick();
@@ -2263,6 +2301,10 @@ mod desk {
                 servers: self.office_servers.clone(),
                 office_note: self.office_note.clone(),
                 office_may: self.office_may(),
+                printers: self.printers.clone(),
+                printer_status: self.printer_status.clone(),
+                jobs: self.printer_jobs.clone(),
+                print_note: self.print_note.clone(),
                 power: self.power.set.clone(),
                 power_caps: self.power.caps.clone(),
                 battery: self.power_battery,
@@ -2281,6 +2323,15 @@ mod desk {
                 self.cp_held = Some((id, r));
             }
             if let Some((c, _)) = form.click_list(area, &mut self.cp, x, y) {
+                if c.id == "printers" {
+                    self.cp_do(phai_display::control_panel::Cp::PrinterChosen);
+                    return;
+                }
+                // a job chosen: its cancel button shows at once
+                if c.id == "jobs" {
+                    self.cp_fill();
+                    return;
+                }
                 if c.id == "wifi" && self.wifi_chosen().is_some_and(|n| n.kind == "psk" && n.known.is_none() && !n.connected) {
                     self.cp.focus = Some("wifi_pass".into());
                 }
@@ -2507,6 +2558,14 @@ mod desk {
                         self.wifi_note.clear();
                         self.wifi_ask(WifiJob::Scan);
                     }
+                    // เครื่องพิมพ์: none yet, the LAN looked at at once; the chosen one asked now
+                    if p == 11 {
+                        self.print_note.clear();
+                        if self.printers.list.is_empty() {
+                            self.print_find();
+                        }
+                        self.print_asked = Instant::now() - Duration::from_secs(60);
+                    }
                     // ออฟฟิศ in no office: the Servers looked for at once
                     if p == 9 && self.office_rx.is_none() && self.office_may() {
                         self.office_note.clear();
@@ -2543,6 +2602,79 @@ mod desk {
                     self.wifi_ask(WifiJob::Join(n, pass));
                 }
                 Cp::OfficeFind => self.office_job(OfficeJob::Find, vec![]),
+                Cp::PrintFind => self.print_find(),
+                Cp::PrintAdd => {
+                    let typed = self.cp.edits.get("print_addr").map(|e| e.text.clone()).unwrap_or_default();
+                    match phai_print::printers::address_from(&typed) {
+                        Some(uri) => self.print_add(uri),
+                        None if typed.trim().is_empty() => {
+                            self.toast("พิมพ์ที่อยู่ของเครื่องพิมพ์ก่อน เช่น 192.168.1.40".into());
+                            self.cp.focus = Some("print_addr".into());
+                        }
+                        None => self.toast(phai_display::control_panel::print_address_trouble(&typed)),
+                    }
+                }
+                Cp::PrinterChosen => {
+                    if let Some(u) = phai_display::control_panel::chosen_printer(&self.cp) {
+                        if self.printer_status.as_ref().is_none_or(|(x, _)| *x != u) {
+                            self.printer_status = None;
+                            self.printer_jobs.clear();
+                        }
+                        self.print_ask(u);
+                    }
+                    self.cp_fill();
+                }
+                Cp::PrintDefault => {
+                    if let Some(u) = phai_display::control_panel::chosen_printer(&self.cp) {
+                        self.printers.default = Some(u);
+                        self.print_save();
+                        self.cp_fill();
+                    }
+                }
+                Cp::PrintTest => {
+                    if let Some(u) = phai_display::control_panel::chosen_printer(&self.cp) {
+                        self.print_test(u);
+                    }
+                }
+                Cp::PrintRemove => {
+                    if let Some(u) = phai_display::control_panel::chosen_printer(&self.cp) {
+                        let name = self.printers.find(&u).map(|p| p.name.clone()).unwrap_or_default();
+                        self.printers.remove(&u);
+                        self.print_save();
+                        self.printer_status = None;
+                        self.printer_jobs.clear();
+                        self.print_note = format!("เอา {name} ออกแล้ว (ค้นหาใหม่จะพบอีกถ้ามันอยู่ในเครือข่าย)");
+                        if let Some(l) = self.cp.lists.get_mut("printers") {
+                            l.chosen = None;
+                        }
+                        self.cp_fill();
+                    }
+                }
+                Cp::PrintPrefs => {
+                    if let Some(u) = phai_display::control_panel::chosen_printer(&self.cp) {
+                        let st = self.printer_status.as_ref().filter(|(x, _)| *x == u).and_then(|(_, s)| s.as_ref().ok());
+                        if let Some(old) = self.printers.find(&u).cloned() {
+                            let new = phai_display::control_panel::print_prefs_from(&self.cp, st, &old);
+                            if let Some(p) = self.printers.find_mut(&u) {
+                                *p = new;
+                            }
+                            self.print_save();
+                        }
+                        self.cp_fill();
+                    }
+                }
+                Cp::JobCancel => {
+                    let uri = phai_display::control_panel::chosen_printer(&self.cp);
+                    if let (Some(uri), Some(id)) = (uri, phai_display::control_panel::chosen_job(&self.cp, &self.cp_view)) {
+                        if self.print_busy.insert(format!("cancel {id}")) {
+                            let tx = self.print_ch.0.clone();
+                            std::thread::spawn(move || {
+                                let r = phai_print::send(&uri, &phai_print::printers::cancel_request(&uri, 5, id)).and_then(|m| if m.ok() { Ok(()) } else { Err(format!("status 0x{:04x}", m.code)) });
+                                let _ = tx.send(PrintAns::Canceled(uri, id, r));
+                            });
+                        }
+                    }
+                }
                 Cp::OfficeJoin => {
                     let typed = self.cp.edits.get("office_addr").map(|e| e.text.trim().to_string()).filter(|t| !t.is_empty());
                     let chosen = self.cp.chosen("servers").map(|r| (r.id.clone(), r.words.clone()));
@@ -2889,6 +3021,202 @@ mod desk {
             match &self.person {
                 None => true,
                 Some(a) => !account::is_office(a) && account::is_owner(&std::fs::read_to_string("/etc/group").unwrap_or_default(), &a.name),
+            }
+        }
+
+        /// The printers kept for the next start.
+        fn print_save(&mut self) {
+            let f = phai_print::printers::FILE;
+            if let Err(e) = std::fs::create_dir_all("/etc/phai").and_then(|_| std::fs::write(f, self.printers.to_text())) {
+                eprintln!("phai-display: {f}: {e}");
+                self.toast(format!("บันทึกรายการเครื่องพิมพ์ไม่ได้ ({e})"));
+            }
+        }
+
+        /// The printers on the LAN looked for (DNS-SD, 3 s), on a thread.
+        fn print_find(&mut self) {
+            if !self.print_busy.insert("find".into()) {
+                return;
+            }
+            self.print_note = "กำลังค้นหาเครื่องพิมพ์ในเครือข่าย...".into();
+            let tx = self.print_ch.0.clone();
+            std::thread::spawn(move || {
+                let r = phai_print::printers::find(Duration::from_secs(3)).map_err(|e| e.to_string());
+                let _ = tx.send(PrintAns::Found(r));
+            });
+        }
+
+        /// What a printer says of itself, and its jobs, asked on a thread (one at a time each).
+        fn print_ask(&mut self, uri: String) {
+            self.print_asked = Instant::now();
+            if !self.print_busy.insert(format!("ask {uri}")) {
+                return;
+            }
+            let tx = self.print_ch.0.clone();
+            std::thread::spawn(move || {
+                let s = print_status(&uri);
+                let j = if s.is_ok() {
+                    phai_print::send(&uri, &phai_print::printers::jobs_request(&uri, 2)).and_then(|m| if m.ok() { Ok(phai_print::printers::jobs_from(&m)) } else { Err(format!("status 0x{:04x}", m.code)) })
+                } else {
+                    Ok(vec![])
+                };
+                let _ = tx.send(PrintAns::Said(uri, s, j));
+            });
+        }
+
+        /// A printer added by its address: asked first, so only one that answers is added.
+        fn print_add(&mut self, uri: String) {
+            if !self.print_busy.insert("add".into()) {
+                return;
+            }
+            self.print_note = format!("กำลังถามเครื่องพิมพ์ที่ {uri}...");
+            self.cp_fill();
+            let tx = self.print_ch.0.clone();
+            std::thread::spawn(move || {
+                let s = print_status(&uri);
+                let mut p = phai_print::printers::Printer::new(&uri, &uri);
+                p.by_hand = true;
+                let _ = tx.send(PrintAns::Added(p, s));
+            });
+        }
+
+        /// The Thai test page printed on a printer with its choices: asked first (what it takes,
+        /// its resolution), drawn on its paper, sent as PWG Raster.
+        fn print_test(&mut self, uri: String) {
+            let Some(p) = self.printers.find(&uri).cloned() else { return };
+            if !self.print_busy.insert(format!("test {uri}")) {
+                return;
+            }
+            self.print_note = format!("กำลังส่งหน้าทดสอบไปที่ {}...", p.name);
+            self.cp_fill();
+            let tx = self.print_ch.0.clone();
+            std::thread::spawn(move || {
+                let r = print_status(&uri).and_then(|st| {
+                    if !st.raster {
+                        return Err("เครื่องนี้ไม่รับ PWG Raster (แบบที่ไผ่ส่ง) จึงยังพิมพ์ไม่ได้".to_string());
+                    }
+                    let fonts: Vec<phai_font::Font> = [phai_display::NOTO, phai_display::PLEX].iter().filter_map(|b| phai_font::Font::parse(b.to_vec()).ok()).collect();
+                    let refs: Vec<&phai_font::Font> = fonts.iter().collect();
+                    // its paper when it takes it and its size is known; else A4
+                    let paper = Some(p.paper.clone()).filter(|x| st.media.is_empty() || st.media.contains(x)).filter(|x| phai_print::printers::paper_size(x).is_some()).unwrap_or_else(|| phai_print::printers::A4.to_string());
+                    let size = phai_print::printers::paper_size(&paper).unwrap_or((2100, 2970));
+                    let page = phai_print::test_page_on(st.dpi(), &p.name, &refs, size);
+                    let doc = phai_print::raster::document(&[page], &paper);
+                    let mut chosen = p.clone();
+                    chosen.paper = paper;
+                    let m = phai_print::send(&uri, &phai_print::printers::print_request(&uri, 3, "หน้าทดสอบของไผ่", &chosen, &st, doc))?;
+                    if !m.ok() {
+                        return Err(format!("เครื่องไม่รับงาน (status 0x{:04x})", m.code));
+                    }
+                    Ok(m.attr("job-id").and_then(|a| a.int()).unwrap_or(0))
+                });
+                let _ = tx.send(PrintAns::Printed(uri, r));
+            });
+        }
+
+        /// The printing threads' answers taken in; the open page's printer asked again every 5 s
+        /// (its state, ink and jobs change while it prints).
+        fn print_tick(&mut self) {
+            let mut changed = false;
+            let mut pick = None;
+            while let Ok(a) = self.print_ch.1.try_recv() {
+                changed = true;
+                let why = |e: &str| phai_display::control_panel::print_error(e);
+                match a {
+                    PrintAns::Found(r) => {
+                        self.print_busy.remove("find");
+                        self.print_note = match r {
+                            Ok(list) => {
+                                let n = list.len();
+                                let new = list.iter().filter(|p| self.printers.find(&p.uri).is_none()).count();
+                                for p in list {
+                                    self.printers.add(p);
+                                }
+                                if new > 0 {
+                                    self.print_save();
+                                }
+                                match (n, new) {
+                                    (0, _) => "ไม่พบเครื่องพิมพ์ในเครือข่ายนี้ ถ้ามันอยู่อีกเครือข่าย พิมพ์ที่อยู่ของมันแล้วกด เพิ่มตามที่อยู่".into(),
+                                    (n, 0) => format!("พบเครื่องพิมพ์ {n} เครื่อง ทุกเครื่องอยู่ในรายการแล้ว"),
+                                    (n, new) => format!("พบเครื่องพิมพ์ {n} เครื่อง เพิ่มเข้ารายการ {new} เครื่อง"),
+                                }
+                            }
+                            Err(e) => format!("ค้นหาในเครือข่ายไม่ได้ ({e})"),
+                        };
+                    }
+                    PrintAns::Said(uri, s, j) => {
+                        self.print_busy.remove(&format!("ask {uri}"));
+                        if let (Ok(st), Some(p)) = (&s, self.printers.find_mut(&uri)) {
+                            if p.location.is_empty() && !st.location.is_empty() {
+                                p.location = st.location.clone();
+                            }
+                        }
+                        if phai_display::control_panel::chosen_printer(&self.cp).as_deref() == Some(uri.as_str()) {
+                            self.printer_jobs = j.unwrap_or_default();
+                            self.printer_status = Some((uri, s.map_err(|e| why(&e))));
+                        }
+                    }
+                    PrintAns::Added(mut p, r) => {
+                        self.print_busy.remove("add");
+                        match r {
+                            Ok(st) => {
+                                if !st.model.is_empty() {
+                                    p.name = st.model.clone();
+                                }
+                                p.location = st.location.clone();
+                                // its own paper when it does not take A4
+                                if !st.media.is_empty() && !st.media.iter().any(|m| m == phai_print::printers::A4) && !st.media_default.is_empty() {
+                                    p.paper = st.media_default.clone();
+                                }
+                                if self.printers.add(p.clone()) {
+                                    self.print_save();
+                                    self.print_note = format!("เพิ่ม {} แล้ว", p.name);
+                                    self.cp.edits.remove("print_addr");
+                                    self.printer_status = Some((p.uri.clone(), Ok(st)));
+                                    pick = Some(p.uri);
+                                } else {
+                                    self.print_note = format!("รายการเต็มแล้ว ({} เครื่อง) เอาเครื่องที่ไม่ใช้ออกก่อน", phai_print::printers::MOST);
+                                }
+                            }
+                            Err(e) => self.print_note = format!("ไม่มีเครื่องพิมพ์ตอบที่ {}: {}", p.uri, why(&e)),
+                        }
+                    }
+                    PrintAns::Printed(uri, r) => {
+                        self.print_busy.remove(&format!("test {uri}"));
+                        let name = self.printers.find(&uri).map(|p| p.name.clone()).unwrap_or(uri.clone());
+                        self.print_note = match r {
+                            Ok(id) => format!("ส่งหน้าทดสอบไปที่ {name} แล้ว (งาน #{id})"),
+                            Err(e) => format!("พิมพ์หน้าทดสอบที่ {name} ไม่ได้: {}", why(&e)),
+                        };
+                        self.print_asked = Instant::now() - Duration::from_secs(60);
+                    }
+                    PrintAns::Canceled(uri, id, r) => {
+                        self.print_busy.remove(&format!("cancel {id}"));
+                        self.print_note = match r {
+                            Ok(()) => format!("ยกเลิกงาน #{id} แล้ว"),
+                            Err(e) => format!("ยกเลิกงาน #{id} ไม่ได้: {}", why(&e)),
+                        };
+                        let _ = uri;
+                        self.print_asked = Instant::now() - Duration::from_secs(60);
+                    }
+                }
+            }
+            let open = self.cp_view.page == 11 && self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, CONTROL_WIN));
+            if open && self.print_asked.elapsed() >= Duration::from_secs(5) {
+                match phai_display::control_panel::chosen_printer(&self.cp) {
+                    Some(u) => self.print_ask(u),
+                    None => self.print_asked = Instant::now(),
+                }
+            }
+            if changed {
+                self.cp_fill();
+                if let Some(u) = pick {
+                    if let Some(l) = self.cp.lists.get_mut("printers") {
+                        l.chosen = l.rows.iter().position(|r| r.id == u);
+                    }
+                    self.cp_fill();
+                }
+                self.full = true;
             }
         }
 

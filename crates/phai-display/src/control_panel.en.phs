@@ -215,3 +215,45 @@ lbl_crit.Text = At
 critical_at.Text = 5%
 # ไฮเบอร์เนต
 critical_do.Text = Hibernate
+# เครื่องพิมพ์
+p_print.Text = Printers
+# ค้นหาใหม่
+print_find.Text = Look again
+# หรือพิมพ์ที่อยู่เครื่องพิมพ์ เช่น 192.168.1.40
+print_addr.Text = Or type a printer's address, e.g. 192.168.1.40
+# เพิ่มตามที่อยู่
+print_add.Text = Add by address
+# ยังไม่มีเครื่องพิมพ์ กดค้นหาใหม่ หรือพิมพ์ที่อยู่ของมัน
+printers.Text = No printers yet: look again, or type a printer's address
+# หมึก
+lbl_ink.Text = Ink
+# ตั้งเป็นเครื่องหลัก
+pr_default.Text = Make default
+# พิมพ์หน้าทดสอบ
+pr_test.Text = Print a test page
+# เอาออก
+pr_remove.Text = Remove
+# การพิมพ์ของเครื่องนี้
+sec_prefs.Text = This machine's printing
+# กระดาษ
+lbl_paper.Text = Paper
+# -
+pr_paper.Text = -
+# สี
+lbl_color.Text = Colour
+# -
+pr_color.Text = -
+# พิมพ์สองหน้า
+lbl_sides.Text = Both sides
+# -
+pr_sides.Text = -
+# คุณภาพ
+lbl_quality.Text = Quality
+# -
+pr_quality.Text = -
+# งานที่รอพิมพ์
+sec_jobs.Text = Waiting to print
+# ไม่มีงานค้าง
+jobs.Text = No jobs waiting
+# ยกเลิกงานที่เลือก
+job_cancel.Text = Cancel the chosen job
