@@ -2,7 +2,8 @@
 //! (blueprint 2.8). FLAC first (RFC 9639): lossless, so checked sample for sample against
 //! libsndfile (tests/data/README.md); Vorbis (Ogg, the Vorbis I specification) within float
 //! rounding of libvorbis; WAV (RIFF, PCM and float); MPEG audio (below). `stream` reads any of
-//! them a block at a time for a player (phai-music), with seeking; AAC-LC and Opus (below).
+//! them a block at a time for a player (phai-music), with seeking; AAC-LC (in ADTS and in MP4),
+//! and Opus (below).
 //!
 //! ## MPEG audio: MP3, and MP2 and MP1
 //!
@@ -141,6 +142,42 @@
 //! - A rate written out (index 15) takes the tables of the nearest standard rate by the limits
 //!   92017, 75132, 55426, 46009, 37566, 27713, 23004, 18783, 13856, 11502, 9391.
 //!
+//! ## AAC in MP4 (`.m4a`)
+//!
+//! `mp4` reads the ISO base media file format (ISO/IEC 14496-12) and MP4 (14496-14) from their
+//! specifications: boxes (sizes 0 and 1), the movie and tracks, edit lists, sound sample entries
+//! (ISO's, QuickTime's versions 1 and 2 and its `wave`), the esds (14496-1), where each sample is
+//! (stsc, stsz/stz2, stco/co64, and fragments: mvex/trex, moof/traf/tfhd/trun), iTunes' ilst and
+//! QuickTime's `©xxx` text, sidx's length. It is Phai's one MP4 reader: phai-video reads its tracks
+//! with it. `m4a` plays the AAC track with `aac`: a time is the access unit `t / 1024` (stts is not
+//! trusted: VLC writes deltas of 1023 to 1043), the unit before a jump decoded and dropped so the
+//! overlap is as it was; gapless by one edit (media time and duration) or iTunSMPB; a unit not in
+//! the file or that does not decode is silence; a cut file ends after its last whole unit. ALAC,
+//! AC-3, Opus, FLAC, MP3 and PCM in MP4 and encrypted tracks are `Error::Unsupported`, by name.
+//!
+//! How it is known to be right (`m4a_tests`):
+//! - VLC's files, encoded on this machine by VLC 3.0.23 from made sounds (tests/data/vlc-*.m4a),
+//!   against VLC's own decode of them to 16-bit WAV: aligned (VLC drops the first unit), the
+//!   correlation 0.99989-0.99996 over every sample, the level 1.0000003 or nearer, and leaving out
+//!   the units with noise substitution (each decoder makes its own noise, 2-6 units a file) 83.9 to
+//!   84.5 dB with the largest difference 0.50 of a 16-bit step: VLC's rounding. 44.1 and 48 kHz,
+//!   mono and stereo, 64 to 128 kbit/s. One (vlc-mo44) is kept with VLC's decode and checked in every
+//!   run; the others by `m4a_tests::against_a_reference_when_given` (PHAI_M4A, PHAI_M4A_REF).
+//! - The same units written again here in every layout (moov after the mdat, co64, stz2 at 4, 8 and
+//!   16 bits, chunks of every size, a fixed size, 64-bit and to-the-end mdat sizes, QuickTime's v1
+//!   entry in `wave`, no esds, other tracks first, ADTS headers left on, four kinds of fragments)
+//!   decode to exactly the same samples; edit lists and iTunSMPB trim exactly; a jump to any frame
+//!   gives exactly what decoding from the start gives there.
+//! - Lies and damage: four billion samples claimed by stsz, stsc, stts, elst and trun (nothing
+//!   allocated by them; no more samples than the file's bytes), children longer than their parents,
+//!   sizes smaller than a header, every cut, every byte of a file changed three ways, random bytes:
+//!   no panic, no hang. phai-fuzz's `m4a` target: 800 000 inputs, nothing found (2026-12-11).
+//!
+//! Not done: HE-AAC's SBR and PS (the core is played, as for ADTS); an empty edit (a delay) is not
+//! played as silence, and edit lists of more than one edit are not followed (the whole track
+//! plays); several sample descriptions in one track take the first's config; ALAC and the rest
+//! above; chapters (`.m4b`) are not read.
+//!
 //! ## Opus
 //!
 //! Written from RFC 6716 (with RFC 8251's corrections) and RFC 7845 as remembered: no other
@@ -218,9 +255,13 @@ mod aac_tests;
 mod aac_tables;
 pub mod adts;
 pub mod flac;
+pub mod m4a;
+#[cfg(test)]
+mod m4a_tests;
 pub mod mp2;
 pub mod mp3;
 mod mp3_tables;
+pub mod mp4;
 pub mod mpeg;
 #[cfg(test)]
 mod mpeg_tests;
@@ -252,13 +293,15 @@ pub struct Sound {
 pub enum Error {
     Short,
     Bad(&'static str),
+    /// A file of a kind read here holding what is not read yet (ALAC in an MP4, ...): not damaged.
+    Unsupported(&'static str),
 }
 
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Error::Short => write!(f, "the file ends too soon"),
-            Error::Bad(w) => write!(f, "{w}"),
+            Error::Bad(w) | Error::Unsupported(w) => write!(f, "{w}"),
         }
     }
 }

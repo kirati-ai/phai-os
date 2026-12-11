@@ -134,10 +134,10 @@ pub fn kind_of(name: &str, dir: bool) -> Kind {
         "odp" | "ppt" | "pptx" => k("งานนำเสนอ", "file-slides", Opener::Impress),
         "pdf" => k("เอกสาร PDF", "file-pdf", Opener::Web),
         "html" | "htm" => k("หน้าเว็บ", "file-web", Opener::Web),
-        // what phai-audio decodes goes to เพลงไผ่; the rest to mpv until phai-audio has it
-        "mp3" | "aac" | "ogg" | "oga" | "opus" | "wav" | "flac" => k("เสียง", "file-audio", Opener::Music),
+        // what phai-audio decodes goes to เพลงไผ่ (an MP4 of sound: .m4a, the audiobook .m4b, the
+        // ringtone .m4r; a .mp4 is a video, for the media player); the rest to mpv until phai-audio has it
+        "mp3" | "aac" | "ogg" | "oga" | "opus" | "wav" | "flac" | "m4a" | "m4b" | "m4r" => k("เสียง", "file-audio", Opener::Music),
         "m3u" | "m3u8" => k("รายการเพลง", "file-audio", Opener::Music),
-        "m4a" => k("เสียง", "file-audio", Opener::Media),
         "mp4" | "mkv" | "webm" | "avi" | "mov" | "m4v" | "mpg" | "mpeg" => k("วิดีโอ", "file-video", Opener::Media),
         "zip" | "tar" | "gz" | "tgz" | "xz" | "bz2" | "7z" | "rar" => k("ไฟล์บีบอัด", "file-zip", Opener::None),
         "exe" | "msi" => k("โปรแกรม Windows", "file-exe", Opener::Windows),
@@ -1074,6 +1074,11 @@ mod tests {
         assert_eq!(kind_of("NotoSansCJK.ttc", false).words, "ฟอนต์");
         assert_eq!(kind_of(".bashrc", false).words, "ไฟล์", "a dot file has no extension");
         assert_eq!(kind_of("งาน", true).opener, Opener::Folder);
+        // sound in MP4 to เพลงไผ่, a video in MP4 to the media player
+        for name in ["เพลง.m4a", "หนังสือเสียง.M4B", "เสียงเรียก.m4r", "a.opus", "b.aac"] {
+            assert_eq!(kind_of(name, false).opener, Opener::Music, "{name}");
+        }
+        assert_eq!(kind_of("หนัง.mp4", false).opener, Opener::Media);
     }
 
     /// Names as a Thai dictionary and Explorer sort them: เ before its consonant reads after it,

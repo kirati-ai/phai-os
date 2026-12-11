@@ -2,8 +2,11 @@
 //! sound: FLAC's metadata blocks (RFC 9639 8: STREAMINFO for the length, VORBIS_COMMENT, PICTURE),
 //! Ogg's comment header (Vorbis I 5, the same comments in Opus's OpusTags, RFC 7845 5.2) with its
 //! METADATA_BLOCK_PICTURE, WAV's LIST INFO chunk (RIFF 1.0), MP3's ID3v2 (2.2, 2.3, 2.4) and its
-//! first frame for the length (read by phai-audio), the same for `.aac` (ADTS) files. AAC in MP4
-//! (`.m4a`) is listed with its tags but not played yet.
+//! first frame for the length (read by phai-audio), the same for `.aac` (ADTS) files; MP4's
+//! (`.m4a`, `.m4b`) iTunes-style tags (moov/udta/meta/ilst) and QuickTime's `©xxx` text, with its
+//! length from the sound track (its edit list, mdhd, or a fragmented file's mehd or sidx), read
+//! by phai-audio's `mp4` wherever the movie is in the file (its top-level boxes stepped over by
+//! their headers alone).
 //!
 //! Only the head of a file is read (and Ogg's last page, for the length): a library of fifty
 //! thousand songs is read in minutes, not hours. Nothing here panics on a damaged file; what
@@ -23,16 +26,16 @@ pub enum Format {
     Opus,
     /// AAC in ADTS frames (`.aac`).
     Aac,
-    /// MP4 audio (`.m4a`): not read yet.
+    /// MP4 audio (`.m4a`, `.m4b`): AAC in it plays (ALAC and the rest do not yet: the player says so).
     M4a,
     #[default]
     Other,
 }
 
 impl Format {
-    /// Whether phai-audio decodes it (MP4 comes later: blueprint 2.8 ภ1).
+    /// Whether phai-audio decodes it.
     pub fn playable(self) -> bool {
-        matches!(self, Format::Flac | Format::Vorbis | Format::Opus | Format::Wav | Format::Mp3 | Format::Aac)
+        matches!(self, Format::Flac | Format::Vorbis | Format::Opus | Format::Wav | Format::Mp3 | Format::Aac | Format::M4a)
     }
 
     /// Its name as people know it.
@@ -59,7 +62,7 @@ impl Format {
             "mp3" => Format::Mp3,
             "opus" => Format::Opus,
             "aac" | "adts" => Format::Aac,
-            "m4a" | "m4b" | "mp4" => Format::M4a,
+            "m4a" | "m4b" | "m4r" | "mp4" => Format::M4a,
             _ => return None,
         })
     }
@@ -110,12 +113,13 @@ pub fn read(path: &Path) -> Result<Tags, String> {
     } else if head.starts_with(b"RIFF") && head.get(8..12) == Some(b"WAVE") {
         t.format = Format::Wav;
         wav(&mut f, len, &mut t);
+    } else if phai_audio::mp4::is_iso(&head) {
+        // MP4 (before MPEG: its mdat may begin the file, full of AAC)
+        m4a(&mut f, len, &mut t, None);
     } else if head.starts_with(b"ID3") || phai_audio::mpeg::header(&head, 0).is_some() || phai_audio::adts::is_adts_at_start(&head) {
         // MP3, or AAC's ADTS frames (both may have ID3v2 first): the frames after the tag say
         t.format = if Format::of_name(path) == Some(Format::Aac) { Format::Aac } else { Format::Mp3 };
         mp3(&mut f, &head, len, &mut t);
-    } else if head.get(4..8) == Some(b"ftyp") {
-        t.format = Format::M4a;
     } else if Format::of_name(path) == Some(Format::Aac) && phai_audio::adts::is_adts(&head) {
         // an .aac whose frames begin after some junk
         mp3(&mut f, &head, len, &mut t);
@@ -651,8 +655,95 @@ fn mp3(f: &mut File, head: &[u8], len: u64, t: &mut Tags) {
     t.seconds = h.seconds;
 }
 
+/// The movie box of an MP4 file (wherever it is: before or after the mdat) and its first segment
+/// index (a fragmented file's length), found by reading the top-level boxes' headers alone. A
+/// movie larger than [`MOST`] is read to there.
+fn mp4_movie(f: &mut File, len: u64) -> Option<(Vec<u8>, Option<Vec<u8>>)> {
+    let (mut at, mut moov, mut sidx) = (0u64, None, None);
+    // a file of thousands of tiny boxes is made to be: the movie is among its first ones
+    for _ in 0..4096 {
+        if at.saturating_add(8) > len {
+            break;
+        }
+        let h = bytes_at(f, at, 16);
+        if h.len() < 8 {
+            break;
+        }
+        let size32 = u32::from_be_bytes([h[0], h[1], h[2], h[3]]) as u64;
+        let (size, head) = match size32 {
+            1 if h.len() >= 16 => (u64::from_be_bytes([h[8], h[9], h[10], h[11], h[12], h[13], h[14], h[15]]), 16),
+            1 => break,
+            0 => (len - at, 8),
+            n => (n, 8),
+        };
+        if size < head {
+            break;
+        }
+        let size = size.min(len - at);
+        match &h[4..8] {
+            b"moov" if moov.is_none() => moov = Some(bytes_at(f, at, size)),
+            b"sidx" if sidx.is_none() => sidx = Some(bytes_at(f, at, size.min(1 << 20))),
+            // the fragments or the sound after the movie: nothing more to find
+            b"moof" | b"mdat" if moov.is_some() => break,
+            _ => {}
+        }
+        at += size;
+    }
+    moov.map(|m| (m, sidx))
+}
+
+/// An MP4's tags (ilst's items, QuickTime's text), its sound's rate, channels and length; its
+/// cover's bytes when `art` asks.
+fn m4a(f: &mut File, len: u64, t: &mut Tags, mut art: Option<&mut Option<Vec<u8>>>) {
+    t.format = Format::M4a;
+    let Some((moov, sidx)) = mp4_movie(f, len) else { return };
+    if let Some(h) = phai_audio::m4a::head(&moov, sidx.as_deref()) {
+        t.rate = h.rate;
+        t.channels = h.channels;
+        t.seconds = h.seconds;
+    }
+    let Some(bx) = phai_audio::mp4::boxes(&moov, 0, moov.len()).next() else { return };
+    let mut none = None;
+    for it in phai_audio::mp4::items(&moov, &bx) {
+        let Some(v) = moov.get(it.value.clone()) else { continue };
+        let text = || {
+            let s = if it.kind == 2 { utf16(v, true) } else { text_8bit(v) };
+            s.trim_end_matches('\0').to_string()
+        };
+        let pair = || if v.len() >= 4 { u16::from_be_bytes([v[2], v[3]]) as u32 } else { 0 };
+        match &it.key {
+            b"\xA9nam" => comment(t, "TITLE", &text(), &mut none),
+            b"\xA9ART" => comment(t, "ARTIST", &text(), &mut none),
+            b"aART" => comment(t, "ALBUMARTIST", &text(), &mut none),
+            b"\xA9alb" => comment(t, "ALBUM", &text(), &mut none),
+            b"\xA9gen" => comment(t, "GENRE", &text(), &mut none),
+            // iTunes' genre by number: ID3v1's list, counted from 1
+            b"gnre" if v.len() >= 2 => {
+                if let Some(g) = (u16::from_be_bytes([v[0], v[1]]) as usize).checked_sub(1).and_then(|i| GENRES.get(i)) {
+                    comment(t, "GENRE", g, &mut none);
+                }
+            }
+            b"\xA9day" => comment(t, "DATE", &text(), &mut none),
+            b"trkn" if t.track == 0 => t.track = pair(),
+            b"disk" if t.disc == 0 => t.disc = pair(),
+            b"covr" => {
+                t.art = true;
+                if let Some(a) = art.as_deref_mut().filter(|a| a.is_none()) {
+                    *a = Some(v.to_vec()).filter(|p| !p.is_empty());
+                }
+            }
+            // free-form: com.apple.iTunes:replaygain_track_gain and the like
+            b"----" => {
+                let key = it.name.rsplit(':').next().unwrap_or("");
+                comment(t, key, &text(), &mut none);
+            }
+            _ => {}
+        }
+    }
+}
+
 /// The song's cover picture's bytes (PNG or JPEG), when it holds one: FLAC's PICTURE (the front
-/// cover first), Ogg's METADATA_BLOCK_PICTURE, ID3's APIC.
+/// cover first), Ogg's METADATA_BLOCK_PICTURE, ID3's APIC, MP4's covr.
 pub fn art(path: &Path) -> Option<Vec<u8>> {
     let mut f = File::open(path).ok()?;
     let len = f.metadata().ok()?.len();
@@ -667,6 +758,8 @@ pub fn art(path: &Path) -> Option<Vec<u8>> {
             let skip = if c.starts_with(b"\x03vorbis") { 7 } else if c.starts_with(b"OpusTags") { 8 } else { return None };
             vorbis_comments(&c[skip..], &mut t, &mut pic);
         }
+    } else if phai_audio::mp4::is_iso(&head) {
+        m4a(&mut f, len, &mut t, Some(&mut pic));
     } else if head.starts_with(b"ID3") {
         let size = head[6..10].iter().fold(0usize, |a, &c| a << 7 | (c & 0x7F) as usize) + 10;
         let whole = bytes_at(&mut f, 0, (size as u64).min(len));
@@ -872,7 +965,7 @@ mod tests {
     }
 
     /// An .aac (ADTS frames), with ID3v2 first and without, and after junk: AAC, its rate,
-    /// channels and length; an .m4a is MP4, not played yet.
+    /// channels and length; an .m4a that is only an ftyp is MP4 with nothing known.
     #[test]
     fn aac_files() {
         let d = tmp("aac");
@@ -904,9 +997,87 @@ mod tests {
         let p = d.join("song.m4a");
         std::fs::write(&p, b"\0\0\0\x20ftypM4A \0\0\0\0M4A mp42isom\0\0\0\0").unwrap();
         let t = read(&p).unwrap();
-        assert_eq!(t.format, Format::M4a);
-        assert!(!t.format.playable());
+        assert_eq!((t.format, t.seconds, t.title.as_str()), (Format::M4a, 0.0, "song"));
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A box.
+    fn bx(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
+        [((data.len() + 8) as u32).to_be_bytes().to_vec(), kind.to_vec(), data.to_vec()].concat()
+    }
+
+    /// VLC's M4A (phai-audio's test data) made again with its movie after the sound and iTunes
+    /// tags in it (Thai words, the track of 12, a cover, ReplayGain, a genre by number): its tags,
+    /// its cover, its length, and phai-audio plays it.
+    #[test]
+    fn m4a_tags_and_cover() {
+        use phai_audio::mp4;
+        let v = std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../phai-audio/tests/data/vlc-mo44.m4a")).unwrap();
+        let moov = mp4::top(&v, b"moov", 10).unwrap();
+        let mdat = mp4::top(&v, b"mdat", 10).unwrap();
+        let ftyp = &v[..moov.at];
+        // the movie's boxes but its udta, the chunk offsets moved to where the mdat will be
+        let new_mdat_at = ftyp.len();
+        let mut kids: Vec<u8> = moov.children(&v, 0).filter(|x| &x.kind != b"udta").flat_map(|x| v[x.at..x.end].to_vec()).collect();
+        let s = kids.windows(4).position(|w| w == b"stco").unwrap() + 4;
+        let n = u32::from_be_bytes(kids[s + 4..s + 8].try_into().unwrap()) as usize;
+        for i in 0..n {
+            let at = s + 8 + i * 4;
+            let o = u32::from_be_bytes(kids[at..at + 4].try_into().unwrap()) as usize;
+            kids[at..at + 4].copy_from_slice(&((o - mdat.at + new_mdat_at) as u32).to_be_bytes());
+        }
+        let item = |k: &[u8; 4], kind: u32, val: &[u8]| bx(k, &bx(b"data", &[&kind.to_be_bytes()[..], &[0; 4], val].concat()));
+        let cover = demo::cover(16, 3);
+        let ilst = [
+            item(b"\xA9nam", 1, "ฝนตก".as_bytes()),
+            item(b"\xA9ART", 1, "วงไผ่".as_bytes()),
+            item(b"aART", 1, "รวมศิลปิน".as_bytes()),
+            item(b"\xA9alb", 1, "ฤดูกาล".as_bytes()),
+            item(b"\xA9day", 1, b"2569-03-01"),
+            // iTunes counts ID3v1's genres from 1: 14 is 13, Pop
+            item(b"gnre", 0, &[0, 14]),
+            item(b"trkn", 0, &[0, 0, 0, 5, 0, 12, 0, 0]),
+            item(b"disk", 0, &[0, 0, 0, 2, 0, 2]),
+            item(b"covr", 14, &cover),
+            bx(b"----", &[bx(b"mean", b"\0\0\0\0com.apple.iTunes"), bx(b"name", b"\0\0\0\0replaygain_track_gain"), item(b"data", 1, b"-6.50 dB")[8..].to_vec()].concat()),
+        ]
+        .concat();
+        let meta = bx(b"meta", &[&[0u8; 4][..], &bx(b"hdlr", &[&[0u8; 8][..], b"mdir", &[0; 13]].concat()), &bx(b"ilst", &ilst)].concat());
+        let new_moov = bx(b"moov", &[kids, bx(b"udta", &meta)].concat());
+        let file = [ftyp, &v[mdat.at..mdat.end], &new_moov].concat();
+        let d = tmp("m4a");
+        let p = d.join("x.m4a");
+        std::fs::write(&p, &file).unwrap();
+        let t = read(&p).unwrap();
+        assert_eq!((t.title.as_str(), t.artist.as_str(), t.album_artist.as_str(), t.album.as_str(), t.year.as_str(), t.genre.as_str(), t.track, t.disc), ("ฝนตก", "วงไผ่", "รวมศิลปิน", "ฤดูกาล", "2569", "Pop", 5, 2));
+        assert_eq!((t.format, t.rate, t.channels, t.gain_track), (Format::M4a, 44_100, 1, Some(-6.5)));
+        assert!((t.seconds - 42_003.0 / 44_100.0).abs() < 1e-6, "{}", t.seconds);
+        assert!(t.art && t.format.playable());
+        assert_eq!(art(&p).as_deref(), Some(&cover[..]));
+        let mut dec = phai_audio::stream::Decoder::open(file.into()).unwrap();
+        assert_eq!((dec.kind, dec.rate, dec.channels, dec.total), (phai_audio::stream::Kind::M4a, 44_100, 1, 41 * 1024));
+        let mut n = 0;
+        while let Some(b) = dec.next() {
+            n += b.unwrap().len();
+        }
+        assert_eq!(n, 41 * 1024);
+        // VLC's own file: no ilst, QuickTime's ©enc only; the name from the file's
+        let q = d.join("03 - ลมหนาว.m4a");
+        std::fs::write(&q, &v).unwrap();
+        let t = read(&q).unwrap();
+        assert_eq!((t.title.as_str(), t.track, t.rate, t.channels), ("ลมหนาว", 3, 44_100, 1));
+        // cut and damaged M4As: a name, never a panic
+        for cut in (0..file_len(&p)).step_by(37) {
+            let c = d.join("cut.m4a");
+            std::fs::write(&c, &std::fs::read(&p).unwrap()[..cut]).unwrap();
+            assert!(!read(&c).unwrap().title.is_empty());
+            let _ = art(&c);
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    fn file_len(p: &Path) -> usize {
+        std::fs::metadata(p).unwrap().len() as usize
     }
 
     /// No tags: the title, track and artist from the file's name.

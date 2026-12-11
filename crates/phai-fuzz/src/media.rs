@@ -1,5 +1,5 @@
 //! The sound and video readers written 2026-12-11 (MP3/MP2/MP1, AAC in ADTS and as raw access
-//! units, WAV, the stream that plays any of them, VP9), each driven as a player drives it: opened,
+//! units, WAV, AAC in MP4, the stream that plays any of them, VP9), each driven as a player drives it: opened,
 //! read to the end, then sought. Opus is not here yet (its decoder was being written that day).
 //!
 //! The seeds are made here, by the formats' own rules (no file downloaded): frames of silence and
@@ -481,6 +481,124 @@ fn run_stream(b: &[u8]) {
     play!(d, b, |d: &mut Decoder, _| d.next(), |d: &mut Decoder, _, to| d.seek(to));
 }
 
+// ------------------------------------------------------------ M4A (AAC in MP4)
+
+fn bx(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
+    [((data.len() + 8) as u32).to_be_bytes().to_vec(), kind.to_vec(), data.to_vec()].concat()
+}
+
+fn full(kind: &[u8; 4], flags: u32, data: &[u8]) -> Vec<u8> {
+    bx(kind, &[&flags.to_be_bytes()[..], data].concat())
+}
+
+fn be(v: &[u32]) -> Vec<u8> {
+    v.iter().flat_map(|x| x.to_be_bytes()).collect()
+}
+
+/// A small M4A of `units` (AAC-LC, `asc`), written as 14496-12 lays one out: the movie first or
+/// last, two units a chunk in stco or co64, an edit list, an ilst; or in fragments of three
+/// (moof/traf/trun, the data's base the moof).
+fn m4a_file(asc: &[u8], units: &[Vec<u8>], moov_last: bool, co64: bool, frag: bool) -> Vec<u8> {
+    let n = units.len() as u32;
+    let ftyp = bx(b"ftyp", b"M4A \0\0\0\0M4A isom");
+    let dsi = [&[0x05, asc.len() as u8][..], asc].concat();
+    let dcd = [&[0x04, (13 + dsi.len()) as u8, 0x40, 0x15, 0, 0, 0][..], &be(&[0, 0]), &dsi].concat();
+    let esds = full(b"esds", 0, &[&[0x03, (3 + dcd.len()) as u8, 0, 1, 0][..], &dcd].concat());
+    let mp4a = bx(b"mp4a", &[vec![0; 6], vec![0, 1], vec![0; 8], vec![0, 2, 0, 16, 0, 0, 0, 0], (44_100u32 << 16).to_be_bytes().to_vec(), esds].concat());
+    let chunks: Vec<u32> = (0..n.div_ceil(2)).map(|c| (n - 2 * c).min(2)).collect();
+    let moov = |starts: &[u64]| {
+        let stco = if co64 { full(b"co64", 0, &[be(&[starts.len() as u32]), starts.iter().flat_map(|s| s.to_be_bytes()).collect()].concat()) } else { full(b"stco", 0, &[be(&[starts.len() as u32]), starts.iter().flat_map(|&s| be(&[s as u32])).collect()].concat()) };
+        let (stts, stsc, stsz) = if frag {
+            (full(b"stts", 0, &be(&[0])), full(b"stsc", 0, &be(&[0])), full(b"stsz", 0, &be(&[0, 0])))
+        } else {
+            (full(b"stts", 0, &be(&[1, n, 1024])), full(b"stsc", 0, &be(&[1, 1, 2, 1])), full(b"stsz", 0, &[be(&[0, n]), units.iter().flat_map(|u| be(&[u.len() as u32])).collect()].concat()))
+        };
+        let stbl = bx(b"stbl", &[full(b"stsd", 0, &[be(&[1]), mp4a.clone()].concat()), stts, stsc, stsz, stco].concat());
+        let mdia = bx(b"mdia", &[full(b"mdhd", 0, &be(&[0, 0, 44_100, n * 1024, 0x55C4_0000])), full(b"hdlr", 0, &[be(&[0]), b"soun".to_vec(), vec![0; 13]].concat()), bx(b"minf", &stbl)].concat());
+        let elst = bx(b"edts", &full(b"elst", 0, &be(&[1, n * 1024 - 1500, 1024, 0x10000])));
+        let trak = bx(b"trak", &[full(b"tkhd", 1, &[be(&[0, 0, 1, 0, n * 1024]), vec![0; 60]].concat()), elst, mdia].concat());
+        let ilst = bx(b"ilst", &bx(b"\xA9nam", &bx(b"data", &[be(&[1, 0]), b"name".to_vec()].concat())));
+        let udta = bx(b"udta", &full(b"meta", 0, &[full(b"hdlr", 0, &[be(&[0]), b"mdir".to_vec(), vec![0; 13]].concat()), ilst].concat()));
+        let mvex = if frag { bx(b"mvex", &full(b"trex", 0, &be(&[1, 1, 1024, 0, 0]))) } else { Vec::new() };
+        bx(b"moov", &[full(b"mvhd", 0, &[be(&[0, 0, 44_100, n * 1024, 0x10000]), vec![0; 76]].concat()), trak, mvex, udta].concat())
+    };
+    if frag {
+        let mut f = [ftyp, moov(&[])].concat();
+        for (i, g) in units.chunks(3).enumerate() {
+            let sizes: Vec<u8> = g.iter().flat_map(|u| be(&[u.len() as u32])).collect();
+            let moof = |off: u32| bx(b"moof", &[full(b"mfhd", 0, &be(&[i as u32 + 1])), bx(b"traf", &[full(b"tfhd", 0x20000, &be(&[1])), full(b"trun", 0x201, &[be(&[g.len() as u32, off]), sizes.clone()].concat())].concat())].concat());
+            let len = moof(0).len() as u32;
+            f.extend(moof(len + 8));
+            f.extend(bx(b"mdat", &g.concat()));
+        }
+        return f;
+    }
+    let mdat = bx(b"mdat", &units.concat());
+    // the chunks' places: two units each, back to back from where the data starts
+    let place = |data: u64| -> Vec<u64> {
+        let mut v = Vec::new();
+        let mut at = data;
+        for (c, &k) in chunks.iter().enumerate() {
+            v.push(at);
+            for u in &units[c * 2..c * 2 + k as usize] {
+                at += u.len() as u64;
+            }
+        }
+        v
+    };
+    if moov_last {
+        let m = moov(&place(ftyp.len() as u64 + 8));
+        [ftyp, mdat, m].concat()
+    } else {
+        let len = moov(&place(0)).len() as u64;
+        let m = moov(&place(ftyp.len() as u64 + len + 8));
+        [ftyp, m, mdat].concat()
+    }
+}
+
+pub fn m4a_seeds() -> Vec<Vec<u8>> {
+    let stereo: Vec<Vec<u8>> = (0..7).map(|k| raw_block(&[1], k % 3 == 1, 100)).collect();
+    let mono: Vec<Vec<u8>> = (0..5).map(|_| raw_block(&[0], false, 100)).collect();
+    vec![
+        include_bytes!("../../phai-audio/tests/data/vlc-mo44.m4a").to_vec(),
+        m4a_file(&[0x12, 0x10], &stereo, false, false, false),
+        m4a_file(&[0x12, 0x10], &stereo, true, true, false),
+        m4a_file(&[0x11, 0x88], &mono, false, false, true),
+    ]
+}
+
+fn run_m4a(b: &[u8]) {
+    use phai_audio::{m4a, mp4};
+    let _ = m4a::is_m4a(b);
+    if let Some(moov) = mp4::top(b, b"moov", 64) {
+        let _ = m4a::head(&b[moov.at..moov.end], None);
+        let _ = mp4::items(b, &moov);
+        let m = mp4::movie(b, moov);
+        for t in &m.tracks {
+            if let Some(e) = t.entry {
+                let _ = mp4::sound(b, &e);
+                if let Some(x) = mp4::esds_box(b, &e) {
+                    let _ = mp4::esds(b, &x);
+                }
+            }
+            let ix = mp4::Index::of(b, t, &m);
+            for k in [0, 1, ix.count / 2, ix.count.saturating_sub(1), ix.count] {
+                if let Some(a) = ix.at(b, k) {
+                    let _ = ix.after(b, a);
+                }
+            }
+        }
+        if let Some(s) = mp4::top(b, b"sidx", 64) {
+            let _ = mp4::sidx_seconds(b, &s);
+        }
+    }
+    if let Ok(r) = m4a::Reader::open(b) {
+        play!(r, b, |r: &mut m4a::Reader, b| r.next(b), |r: &mut m4a::Reader, b, to| r.seek(b, to));
+    }
+    // the same file as phai-video reads it
+    let _ = phai_video::open(b);
+}
+
 // ------------------------------------------------------------ VP9
 
 /// The widest and tallest frame decoded here, and the most samples: larger is passed over, so
@@ -922,6 +1040,7 @@ pub fn targets() -> Vec<Target> {
         Target { name: "aac", text: false, seeds: adts_seeds, run: run_adts },
         Target { name: "aac-raw", text: false, seeds: raw_aac_seeds, run: run_raw_aac },
         Target { name: "wav", text: false, seeds: wav_seeds, run: run_wav },
+        Target { name: "m4a", text: false, seeds: m4a_seeds, run: run_m4a },
         Target {
             name: "sound-stream",
             text: false,
@@ -930,6 +1049,7 @@ pub fn targets() -> Vec<Target> {
                 v.extend(mpeg_seeds().into_iter().step_by(3));
                 v.extend(adts_seeds().into_iter().step_by(2));
                 v.extend(wav_seeds().into_iter().step_by(2));
+                v.extend(m4a_seeds().into_iter().skip(1));
                 v.push(include_bytes!("../../phai-audio/tests/data/mono8.flac").to_vec());
                 v.push(include_bytes!("../../phai-audio/tests/data/steps16.flac").to_vec());
                 v.push(include_bytes!("../../phai-audio/tests/data/mono22.ogg").to_vec());
@@ -966,6 +1086,14 @@ mod tests {
         }
         for (i, s) in wav_seeds().iter().enumerate() {
             assert!(phai_audio::wav::info(s).is_ok(), "wav seed {i}");
+        }
+        for (i, s) in m4a_seeds().iter().enumerate() {
+            let mut r = phai_audio::m4a::Reader::open(s).unwrap_or_else(|e| panic!("m4a seed {i}: {e}"));
+            let mut n = 0;
+            while let Some(x) = r.next(s) {
+                n += x.unwrap().len();
+            }
+            assert!(n > 0 && r.damaged == 0, "m4a seed {i}: {n} samples, {} damaged", r.damaged);
         }
     }
 

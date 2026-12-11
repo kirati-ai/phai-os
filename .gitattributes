@@ -3,3 +3,5 @@
 *.png binary
 *.iso binary
 *.tar binary
+*.m4a binary
+*.wav binary

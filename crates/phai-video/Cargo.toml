@@ -8,3 +8,6 @@ authors.workspace = true
 license.workspace = true
 
 [dependencies]
+# MP4's boxes, tracks and sample tables are read by phai-audio's mp4 (one reader for sound and
+# video; a video player needs phai-audio's decoders anyway)
+phai-audio = { path = "../phai-audio" }

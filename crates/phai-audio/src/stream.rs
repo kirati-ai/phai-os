@@ -1,4 +1,5 @@
-//! Sound read a block at a time, whatever the file (FLAC, Ogg Vorbis, Ogg Opus, WAV, MP3, AAC), for a player: it
+//! Sound read a block at a time, whatever the file (FLAC, Ogg Vorbis, Ogg Opus, WAV, MP3, AAC in
+//! ADTS or in MP4), for a player: it
 //! never holds a whole song decoded (five minutes of CD sound would be 106 MB of samples), it can
 //! jump to any time, and a damaged block is told and stepped over while the rest plays.
 //!
@@ -11,7 +12,7 @@
 
 use std::sync::Arc;
 
-use crate::{adts, flac, mpeg, ogg_opus, vorbis, wav, Error};
+use crate::{adts, flac, m4a, mpeg, ogg_opus, vorbis, wav, Error};
 
 /// What a file is, by its first bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,6 +26,8 @@ pub enum Kind {
     Aac,
     /// Opus in Ogg (`.opus`, RFC 7845), always 48 kHz.
     Opus,
+    /// AAC in MP4 (`.m4a`, `.m4b`, an `.mp4`'s sound).
+    M4a,
 }
 
 /// What kind of sound `b` is, if one read here.
@@ -37,6 +40,9 @@ pub fn kind(b: &[u8]) -> Option<Kind> {
         Some(Kind::Vorbis)
     } else if wav::is_wav(b) {
         Some(Kind::Wav)
+    } else if m4a::is_m4a(b) {
+        // before MPEG and ADTS: an mdat full of AAC can hold what looks like their sync words
+        Some(Kind::M4a)
     } else if adts::is_adts_at_start(b) {
         Some(Kind::Aac)
     } else if mpeg::is_mpeg(b) {
@@ -55,6 +61,7 @@ enum Inner {
     Mpeg(Box<mpeg::Reader>),
     Aac(Box<adts::Reader>),
     Opus(Box<ogg_opus::Reader>),
+    M4a(Box<m4a::Reader>),
 }
 
 /// A song being read.
@@ -64,7 +71,7 @@ pub struct Decoder {
     pub kind: Kind,
     pub rate: u32,
     pub channels: u32,
-    /// Bits a sample as stored (FLAC, WAV); 0 for Vorbis, MP3 and AAC, which have none.
+    /// Bits a sample as stored (FLAC, WAV); 0 for Vorbis, MP3, AAC and M4A, which have none.
     pub bits: u32,
     /// Frames (a sample a channel) in the whole song; 0: not known.
     pub total: u64,
@@ -129,7 +136,12 @@ impl Decoder {
                 let (ch, total) = (r.channels, r.total);
                 (Inner::Opus(Box::new(r)), Kind::Opus, 48000, ch, 0, total)
             }
-            None => return Err(Error::Bad("not a sound file read here (FLAC, Ogg Vorbis, Ogg Opus, WAV, MP3, AAC)")),
+            Some(Kind::M4a) => {
+                let r = m4a::Reader::open(b)?;
+                let (rate, ch, total) = (r.rate, r.channels, r.total);
+                (Inner::M4a(Box::new(r)), Kind::M4a, rate, ch, 0, total)
+            }
+            None => return Err(Error::Bad("not a sound file read here (FLAC, Ogg Vorbis, Ogg Opus, WAV, MP3, AAC, M4A)")),
         };
         if rate == 0 || channels == 0 {
             return Err(Error::Bad("no rate or no channels"));
@@ -169,11 +181,12 @@ impl Decoder {
             }
             Inner::Mpeg(r) => r.next(b),
             Inner::Aac(r) => r.next(b),
+            Inner::M4a(r) => r.next(b),
         }
     }
 
     /// Moves to frame `frame` (a sample a channel): the next block starts there or a little before
-    /// (a FLAC frame's start; a Vorbis page's; MP3 and AAC land on the sample itself, the frames
+    /// (a FLAC frame's start; a Vorbis page's; MP3, AAC and M4A land on the sample itself, the frames
     /// before decoded to prime them). Where it starts.
     pub fn seek(&mut self, frame: u64) -> u64 {
         let b: &[u8] = &self.data;
@@ -187,6 +200,7 @@ impl Decoder {
             Inner::Mpeg(r) => r.seek(b, frame),
             Inner::Aac(r) => r.seek(b, frame),
             Inner::Opus(r) => r.seek(b, frame),
+            Inner::M4a(r) => r.seek(b, frame),
         }
     }
 

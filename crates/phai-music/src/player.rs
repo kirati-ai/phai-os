@@ -162,11 +162,16 @@ fn open_song(path: &Path) -> Result<Decoder, String> {
     if phai_audio::stream::kind(&data).is_none() {
         let f = Format::of_name(path).unwrap_or_default();
         return Err(match f {
-            Format::M4a => format!("ยังเล่นไฟล์ {} ไม่ได้ (เล่นได้: MP3, AAC, FLAC, Ogg Vorbis, Opus, WAV)", f.name()),
+            // an MP4 whose movie is not there: a download or a recording not finished
+            Format::M4a => format!("ไฟล์ {} นี้ไม่สมบูรณ์ หรือเสียหาย", f.name()),
             _ => "ไฟล์นี้ไม่ใช่เสียงที่เล่นได้ หรือเสียหาย".into(),
         });
     }
-    Decoder::open(data).map_err(|e| format!("ไฟล์เสียหาย: {e}"))
+    Decoder::open(data).map_err(|e| match e {
+        // a file of a kind read here holding a sound that is not (ALAC in an M4A...): not damaged
+        phai_audio::Error::Unsupported(w) => format!("ยังเล่นเสียงในไฟล์นี้ไม่ได้ ({w})"),
+        e => format!("ไฟล์เสียหาย: {e}"),
+    })
 }
 
 /// The decoding thread.

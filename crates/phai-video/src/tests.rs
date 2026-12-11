@@ -110,6 +110,23 @@ fn mp4_as_the_specification_lays_it_out() {
     assert_eq!(p, vec![(0, true, 0, 10), (40_000_000, false, 10, 20), (80_000_000, true, 30, 30), (120_000_000, false, 60, 40)]);
 }
 
+/// VLC's M4A (in phai-audio's test data): its one sound track, its esds, and a packet for every
+/// access unit at 1024 samples apart (VLC's stts says 1023 to 1043; the times are stts's).
+#[test]
+fn vlc_m4a_tracks() {
+    let f = std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../phai-audio/tests/data/vlc-st44.m4a")).unwrap();
+    let c = open(&f).unwrap();
+    assert_eq!(c.tracks.len(), 1);
+    let t = &c.tracks[0];
+    assert_eq!((t.kind, t.codec.as_str(), t.rate, t.channels), (Kind::Audio, "mp4a", 44_100, 2));
+    assert_eq!(&t.private[..4], &[0, 0, 0, 0], "the esds box's body, from its version");
+    let p: Vec<&Packet> = c.frames(t.id).collect();
+    assert_eq!(p.len(), 84);
+    assert!(p.windows(2).all(|w| w[1].offset == w[0].offset + w[0].size), "one chunk, back to back");
+    assert!((p[83].pts_ns as f64 / 1e9 - 83.0 * 1024.0 / 44_100.0).abs() < 0.01);
+    assert!((c.duration_ns as f64 / 1e9 - 86_034.0 / 44_100.0).abs() < 1e-6);
+}
+
 /// Damaged files: cut at every length, or a byte changed anywhere: an error or less read, never
 /// a panic.
 #[test]

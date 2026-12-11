@@ -2,6 +2,8 @@
 //! (blueprint 2.8, ภ0-ภ8). This is ภ0, the reader of the files: Matroska and WebM (RFC 8794,
 //! RFC 9559) and MP4 (ISO/IEC 14496-12, the ISO base media file format, and 14496-14): the tracks,
 //! the duration, and every frame's track, time and place, for the decoders of ภ1 onward.
+//! MP4's boxes and sample tables are read by phai-audio's `mp4` (one MP4 reader for Phai; phai-audio
+//! plays an MP4's AAC itself).
 //!
 //! Damaged files give an error or what could be read; they never make a program fall over.
 //!
