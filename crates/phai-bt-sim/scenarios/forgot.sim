@@ -1,0 +1,34 @@
+# A device that forgot its pairing (reset, or paired with another computer): the host's key is
+# refused; phai-bluetooth says pairing-lost once and does not try again and again.
+spawn serve $BT serve
+ctl-connect /run/phai-bluetooth.sock 10
+ctl watch on
+ctl-until 10 "adapter $HCI" list
+ctl power on $HCI
+ctl-until 10 "power=on" list
+# left over from an earlier run that stopped half way: only the pretend devices' own addresses
+ctl-may forget $KB $HCI
+ctl-may forget $MOUSE $HCI
+ctl scan on $HCI
+wait-event "device-found $HCI $KB" 30
+wait-event "device-found $HCI $MOUSE" 30
+ctl scan off $HCI
+ctl pair $KB $HCI
+wait-event "input-ready $HCI $KB" 30
+ctl pair $MOUSE $HCI
+wait-event "input-ready $HCI $MOUSE" 30
+device keyboard off
+device mouse off
+wait-event "input-down $HCI $KB" 15
+wait-event "input-down $HCI $MOUSE" 15
+device keyboard forget
+device mouse forget
+device keyboard on
+device mouse on
+ctl-may connect $KB $HCI
+wait-event "pairing-lost $HCI $KB" 30
+wait-event "pairing-lost $HCI $MOUSE" 60
+sleep 10
+ctl devices $HCI
+ctl forget $KB $HCI
+ctl forget $MOUSE $HCI

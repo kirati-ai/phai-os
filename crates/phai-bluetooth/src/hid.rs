@@ -578,9 +578,8 @@ impl Hid {
             CoreEvent::Disconnected(i, a, reason) => {
                 let Some(mut d) = self.take((*i, *a)) else { return };
                 // 4: the link ended because authentication failed (the device has no key now)
-                if reason.0 == 4 && !d.lost {
-                    d.lost = true;
-                    self.event(HidEvent::PairingLost(d.index, d.addr));
+                if reason.0 == 4 {
+                    self.lose(&mut d);
                 }
                 self.end_session(&mut d, "the device disconnected", now);
                 self.put(d);
@@ -590,10 +589,7 @@ impl Hid {
                 if *st == Status::AUTH_FAILED && paired {
                     if let Some(mut d) = self.take((*i, *a)) {
                         let _ = self.end_session(&mut d, "authentication failed", now);
-                        if !d.lost {
-                            d.lost = true;
-                            self.event(HidEvent::PairingLost(d.index, d.addr));
-                        }
+                        self.lose(&mut d);
                         self.put(d);
                     }
                 }
@@ -764,6 +760,23 @@ impl Hid {
             self.failed(d, why, now);
         }
         was_ready
+    }
+
+    /// The device forgot its pairing: said once, and no more attempts. An LE device also leaves
+    /// the kernel's auto-connection list (Add Device action 2), or the kernel connects it again
+    /// each time it advertises, for ever, and its discovery is held up by it (seen on the VM with
+    /// phai-bt-sim, 2026-12-11); pairing it again puts it back (`Paired` with `paused`).
+    fn lose(&mut self, d: &mut Dev) {
+        if d.lost {
+            return;
+        }
+        d.lost = true;
+        d.retry_at = 0;
+        self.event(HidEvent::PairingLost(d.index, d.addr));
+        if !d.classic() && !d.paused {
+            self.mgmt.push(Mgmt::RemoveDevice(d.index, d.addr, d.transport));
+            d.paused = true;
+        }
     }
 
     /// A failure counted, and the next attempt put off by the back-off.
@@ -1019,9 +1032,8 @@ impl Hid {
                 HogpEvent::Reply { svc, id, err, data } => self.reply(d, svc, id, err, data),
                 HogpEvent::Elevate { mitm } => self.io.push_back(Io::Elevate { link, level: if mitm { hidp::BT_SECURITY_HIGH } else { hidp::BT_SECURITY_MEDIUM } }),
                 HogpEvent::Failed { reason, lost } => {
-                    if lost && !d.lost {
-                        d.lost = true;
-                        self.event(HidEvent::PairingLost(d.index, d.addr));
+                    if lost {
+                        self.lose(d);
                     }
                     let _ = self.end_session(d, &reason, now);
                     return;

@@ -1133,9 +1133,16 @@ fn a_device_that_forgot_its_pairing_is_said_and_not_retried() {
     le_ready(&mut r, &mut s);
     r.log();
     // the link ends for an authentication failure: the device has no key for this computer
+    r.mgmt();
     r.feed(&addr_ev(ev::DEVICE_DISCONNECTED, 0, LE, 1, &[4]));
     assert!(r.log().iter().any(|l| l == "event pairing-lost hci0 0C:BE:EF:00:00:01"));
     assert_eq!(r.d.hid.state(0, Address(LE)), Some(InputState::Lost));
+    // and the kernel stops connecting it whenever it advertises (it did, every second, on the VM)
+    let removes = r.mgmt().iter().filter(|p| u16::from_le_bytes([p[0], p[1]]) == op::REMOVE_DEVICE).count();
+    assert_eq!(removes, 1, "an LE device that forgot its pairing leaves the kernel's auto-connection list once");
+    r.now += 3_600_000;
+    r.d.pump(r.now);
+    assert!(!r.mgmt().iter().any(|p| u16::from_le_bytes([p[0], p[1]]) == op::ADD_DEVICE), "nor comes back to it by itself");
     r.feed(&addr_ev(ev::DEVICE_CONNECTED, 0, LE, 1, &[0, 0, 0, 0, 0, 0]));
     assert!(connect_of(&r.io(), LinkKind::Att).is_none());
     assert!(r.d.hid.connect(0, Address(LE), &r.d.core, r.now).is_err());

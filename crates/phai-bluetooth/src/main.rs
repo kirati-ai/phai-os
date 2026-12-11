@@ -33,8 +33,27 @@ use std::process::ExitCode;
 #[cfg(unix)]
 const USAGE: &str = "usage: phai-bluetooth [--adapter hciN] list | power on|off | scan [SECONDS] | devices | pair ADDR [bredr|le-public|le-random] | forget ADDR | disconnect ADDR | name NEW | discoverable on|off [SECONDS] | connectable on|off | bondable on|off | watch | serve [--socket PATH] | ctl REQUEST...";
 
+/// Output piped into a program that stops reading (`phai-bluetooth list | grep -q hci0`) ends the
+/// command quietly, as every Unix command does, instead of Rust's "failed printing to stdout"
+/// panic (seen on the VM, 2026-12-11). Not for `serve`: the service writes to its clients' and
+/// L2CAP sockets, and one that hangs up must never end it.
+#[cfg(unix)]
+fn default_sigpipe() {
+    extern "C" {
+        fn signal(sig: i32, handler: usize) -> usize;
+    }
+    // SAFETY: SIGPIPE (13) back to SIG_DFL (0) before anything else runs; no handler is installed.
+    unsafe {
+        signal(13, 0);
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    #[cfg(unix)]
+    if !args.iter().any(|a| a == "serve") {
+        default_sigpipe();
+    }
     match run(args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

@@ -248,8 +248,46 @@ Output Report, GET_REPORT/SET_REPORT ของ kernel อ่าน/เขีย�
     "ถ้า" ในตาราง; socket ควบคุมผ่าน `Daemon` (list, devices, scan ที่แบ่งกัน, คำถามจับคู่และคำตอบ, error, ขยะ 200 KB)
 - `cargo build --offline --release --target x86_64-unknown-linux-musl -p phai-bluetooth` ผ่าน ไม่มี warning (ราว 840 KB)
 - `cargo test --offline -p phai-bluetooth --target x86_64-unknown-linux-musl --no-run` สร้างได้ (ยังไม่ได้รันบน Linux)
-- **ยังไม่เคยรันบน Linux จริง** ทั้งขั้น 1 และ 2: `link.rs`/`serve.rs` (socket L2CAP, poll, ioctl, `/dev/uhid`, SO_PEERCRED)
-  ไม่มีการทดสอบบน Windows เลย ต้องลองบนเครื่องจริงหรือ QEMU ที่ส่ง USB dongle เข้าไป
+- ~~ยังไม่เคยรันบน Linux จริง~~ **รันบน QEMU แล้ว (2026-12-11) กับ controller จำลอง `phai-bt-sim`** (ข้างล่าง)
+  ยังไม่ได้ลองกับ dongle และอุปกรณ์จริง
+
+### บน QEMU กับ `phai-bt-sim` (2026-12-11)
+
+`crates/phai-bt-sim` (เครื่องมือของนักพัฒนา ไม่ลง CD เหมือน phai-fuzz) เปิด `/dev/vhci` ของ kernel (`modprobe hci_vhci`)
+แล้วเป็น controller บลูทูธ 4.2 ทั้งตัว เขียนจาก Core spec: ตอบทุกคำสั่ง HCI ที่ kernel และ mgmt ถาม (ที่ไม่รู้จักตอบ Unknown
+HCI Command และพิมพ์ชื่อไว้ตอนจบ) และเล่นเป็นอุปกรณ์สองตัว: คีย์บอร์ดคลาสสิก `02:50:48:41:49:4B` "แป้นพิมพ์จำลอง Phai Sim
+Keyboard" (inquiry + EIR, SSP แบบ just works หรือ passkey, SDP, L2CAP PSM 17/19, HIDP) และเมาส์ LE `02:50:48:41:49:4D`
+(โฆษณา + scan response, LE connection และ accept list, SMP legacy just works ที่ตรวจ c1/s1 จริง, LTK, GATT HID 0x1812,
+Read Blob, notification) แล้วตรวจผลที่ `/dev/input/event*` ของเครื่องจริงผ่าน evdev
+
+```
+modprobe hci_vhci hidp uhid
+./phai-bt-sim list                 # สถานการณ์ที่มีในตัว
+./phai-bt-sim run keyboard [--verbose]   # หรือไฟล์ .sim ของเราเอง (phai-bt-sim show keyboard เป็นตัวอย่าง)
+```
+
+phai-bluetooth ต้องอยู่ข้าง `phai-bt-sim` (หรือบอกที่ด้วย `PHAI_BLUETOOTH`). ผลบน Desktop VM (kernel 6.18.67-lts) ทุกตัว PASSED:
+
+| สถานการณ์ | สิ่งที่พิสูจน์ |
+|---|---|
+| `keyboard` (31 ขั้น) | หาเจอพร้อมชื่อไทย, จับคู่ (link key 0x04), SDP, hidp สร้าง input "BLUETOOTH HID v1.00 Keyboard", พิมพ์ "ok" ได้ key 24, 37 ที่ evdev; ปิด/เปิดคีย์บอร์ดแล้ว `connect` ต่อด้วยกุญแจเดิมไม่ถาม SDP; พิมพ์ "phai"; `forget` |
+| `keyboard-passkey` (21) | `show-passkey` 6 หลักขึ้นใน event, link key 0x05 (authenticated), พิมพ์ได้ |
+| `mouse` (30) | SMP + LTK, GATT, Report Map 3 ครั้ง Read Blob, แบตเตอรี่ 85, uhid "Phai Sim Mouse", REL_X/REL_Y/BTN_LEFT ถูก; ปิดเมาส์ = input-down, เปิด = kernel ต่อกลับเองด้วย LTK, ขยับได้บนโหนด uhid เดิม |
+| `reboot` (38) | สิทธิ์ `drwx------`, `-rw-------`, `srw-------`; ฆ่า serve + controller หายแล้วมาใหม่ = เปิดเครื่องใหม่: ทั้งสองต่อกลับโดยไม่จับคู่ใหม่ ไม่ถาม SDP |
+| `forgot` (31) | อุปกรณ์ลืมเครื่องนี้: `pairing-lost` ครั้งเดียว, `input=lost`, ไม่ต่อซ้ำ (หลังแก้ข้างล่าง) |
+| `unplug` (32) | ถอด controller ขณะ serve ทำงาน: adapter-removed/added, โหลดกุญแจใหม่, ทั้งสองต่อกลับ |
+| `console` (12) | คำสั่ง console: rfkill บล็อกแล้ว `power on` ปลดให้เอง, `scan`, `pair ... bredr`, `devices`, `forget`, `power off` |
+
+และลองด้วยมือ: `serve` ตัวที่สองจบด้วย "another phai-bluetooth serve runs"; ผู้ใช้ tester ต่อ socket ไม่ได้ (Permission denied)
+
+บั๊กที่พบและแก้ใน phai-bluetooth:
+1. อุปกรณ์ LE ที่ลืมการจับคู่ยังอยู่ในรายการ auto-connect ของ kernel จึงต่อเข้ามาทุก 1-2 วินาทีไม่รู้จบ และขวางการค้นหา:
+   `hid.rs` `lose()` เอาออกด้วย Remove Device (ทดสอบใน `tests_hid.rs`); การจับคู่ใหม่ใส่กลับเหมือนเดิม
+2. `phai-bluetooth list | grep -q hci0` panic "failed printing to stdout": คำสั่ง console คืน SIGPIPE เป็นค่าปกติ
+   แบบเดียวกับ `phai` (ยกเว้น `serve` ที่ต้องไม่ตายเพราะ client ปิด)
+
+ที่ยังไม่จำลอง: คีย์บอร์ดเรียก (page) เครื่องเองตอนเปิด (เครื่องเป็นฝ่ายต่อเสมอ), LE Secure Connections และ BR/EDR
+Secure Connections, controller สองตัวพร้อมกัน, เสียง (A2DP), อุปกรณ์ที่ใช้ PIN แบบเก่า
 
 สิ่งที่ต้องลองบนเครื่องจริงหรือ QEMU (ส่ง USB dongle เข้า VM ด้วย `-device usb-host,vendorid=...,productid=...`
 ตัวรับส่งเสมือน `/dev/vhci` ของ kernel ต้องมีโปรแกรมจำลอง controller อยู่หลังมัน ซึ่งไผ่ยังไม่มี; โน้ตบุ๊กของเจ้านายมี

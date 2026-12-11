@@ -1,0 +1,36 @@
+# The adapter unplugged while the service runs and both devices are in use, then plugged back in:
+# the service drops the adapter and its devices, then on its return loads the keys again and both
+# devices come back by themselves.
+spawn serve $BT serve
+ctl-connect /run/phai-bluetooth.sock 10
+ctl watch on
+ctl-until 10 "adapter $HCI" list
+ctl power on $HCI
+ctl-until 10 "power=on" list
+# left over from an earlier run that stopped half way: only the pretend devices' own addresses
+ctl-may forget $KB $HCI
+ctl-may forget $MOUSE $HCI
+ctl scan on $HCI
+wait-event "device-found $HCI $KB" 30
+wait-event "device-found $HCI $MOUSE" 30
+ctl scan off $HCI
+ctl pair $KB $HCI
+wait-event "input-ready $HCI $KB" 30
+ctl pair $MOUSE $HCI
+wait-event "input-ready $HCI $MOUSE" 30
+controller restart
+wait-event "adapter-removed $HCI" 10
+wait-event "adapter-added $HCI" 10
+wait-event "input-ready $HCI $KB" 30
+wait-event "input-ready $HCI $MOUSE" 60
+input keyboard 10
+type ok
+expect-keys ok 5
+wait-ready mouse 10
+input mouse 10
+move 2 2
+expect-motion 5
+ctl list
+ctl devices $HCI
+ctl forget $KB $HCI
+ctl forget $MOUSE $HCI
