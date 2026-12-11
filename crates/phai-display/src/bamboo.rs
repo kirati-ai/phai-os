@@ -592,6 +592,10 @@ impl Grove {
     pub fn frame_on(&self, _: &mut Card, _: Wind) -> Option<Vec<u32>> {
         None
     }
+
+    pub fn frame_frosted_on(&self, _: &mut Card, _: Wind) -> Option<(Vec<u32>, Vec<u32>)> {
+        None
+    }
 }
 
 /// The grove put together by the graphics card (Phai Studio's phai-gpu, the owner, 2026-12-11:
@@ -631,11 +635,27 @@ impl Grove {
     /// The grove at one moment of `wind`, laid by `card` (made by [`Grove::on_card`] from this
     /// grove): None if the card failed (the CPU draws it then).
     pub fn frame_on(&self, card: &mut Card, wind: Wind) -> Option<Vec<u32>> {
+        self.on(card, wind, false).map(|(g, _)| g)
+    }
+
+    /// The grove and its [`frost`] for the login card's glass, both made by the card (Studio's
+    /// phai-gpu `frame_frosted`, the processor's frost to the step), read back together: the
+    /// processor's frost was the most of a frame (2560 x 1600: 29 ms against the grove's 14).
+    pub fn frame_frosted_on(&self, card: &mut Card, wind: Wind) -> Option<(Vec<u32>, Vec<u32>)> {
+        self.on(card, wind, true).and_then(|(g, f)| Some((g, f?)))
+    }
+
+    fn on(&self, card: &mut Card, wind: Wind, frosted: bool) -> Option<(Vec<u32>, Option<Vec<u32>>)> {
         let ok = wind.t.is_finite() && wind.strength.is_finite() && wind.strength > 0.0;
         let p = self.plan(ok.then_some(Wind { strength: wind.strength.min(1.0), ..wind }));
         let lights = |m: &[Mark]| m.iter().map(Mark::light).collect::<Vec<_>>();
         let glints: Vec<_> = p.glints.iter().map(|g| lights(g)).collect();
-        card.frame(&phai_gpu::grove::Moment { blows: &p.blows, back: &lights(&p.back), glints: &glints, front: &lights(&p.front), shift: p.shift })
+        let m = phai_gpu::grove::Moment { blows: &p.blows, back: &lights(&p.back), glints: &glints, front: &lights(&p.front), shift: p.shift };
+        if frosted {
+            card.frame_frosted(&m).map(|(g, f)| (g, Some(f)))
+        } else {
+            card.frame(&m).map(|g| (g, None))
+        }
     }
 }
 
@@ -885,6 +905,29 @@ mod tests {
                 eprintln!("{w}x{h} t {t}: {off} pixels over 1 apart, the worst {worst}, mean {:.4}", sum as f64 / n as f64);
                 assert!(worst <= 2 && off * 1000 <= n, "{w}x{h} t {t}: {off} of {n} pixels apart, the worst {worst}");
             }
+            // the login card's frost by the card: the processor's frost of the same picture, to the
+            // step (one in a few pixels where a float rounds the other way), and the time of each
+            // timed warm: the frost's passes are made the first time it is asked for; the least of 5
+            let wind = Wind { t: 11.2, strength: 1.0, seed: 0x0B5 };
+            let (mut grove, mut by_card) = g.frame_frosted_on(&mut card, wind).expect("frosted by the card");
+            let (mut on_card, mut plain, mut by_cpu) = (std::time::Duration::MAX, std::time::Duration::MAX, std::time::Duration::MAX);
+            for _ in 0..5 {
+                let started = std::time::Instant::now();
+                (grove, by_card) = g.frame_frosted_on(&mut card, wind).expect("frosted by the card");
+                on_card = on_card.min(started.elapsed());
+                let started = std::time::Instant::now();
+                g.frame_on(&mut card, wind).expect("drawn");
+                plain = plain.min(started.elapsed());
+                let started = std::time::Instant::now();
+                std::hint::black_box(frost(&grove, w, h));
+                by_cpu = by_cpu.min(started.elapsed());
+            }
+            let cpu = frost(&grove, w, h);
+            eprintln!("{w}x{h}: the grove on the card {plain:?}; with its frost {on_card:?}; the grove on the card and the frost by the processor {:?}", plain + by_cpu);
+            let worst = cpu.iter().zip(&by_card).map(|(a, b)| (0..4).map(|k| ((a >> (k * 8)) & 0xFF).abs_diff((b >> (k * 8)) & 0xFF)).max().unwrap()).max().unwrap();
+            let same = cpu.iter().zip(&by_card).filter(|(a, b)| a == b).count();
+            eprintln!("{w}x{h} frost: {same} of {} the same, the worst {worst}; the grove and its frost on the card {on_card:?}, the frost alone by the processor {by_cpu:?}", cpu.len());
+            assert!(worst <= 1, "{w}x{h}: the card's frost {worst} steps from the processor's");
         }
     }
 

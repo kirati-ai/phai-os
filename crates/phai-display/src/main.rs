@@ -5618,20 +5618,26 @@ mod desk {
             // rising over 2 s
             let strength = (t / 2.0).clamp(0.0, 1.0);
             let wind = phai_display::bamboo::Wind { t: t + 40.0, strength, seed: b.seed };
-            // by the card, or the processor's bands; a card that fails is let go for good
-            let on_card = b.card.as_mut().map(|c| b.grove.frame_on(c, wind));
-            let wall = match on_card {
-                Some(Some(wall)) => wall,
+            // the login card's glass only when the card is up: under the curtain nothing is glass
+            let card = self.login.as_ref().is_some_and(|l| !l.curtain);
+            // by the graphics card, the frost with it (the processor's frost cost more than the
+            // whole grove there), or the processor's bands; a card that fails is let go for good
+            let on_card = b.card.as_mut().map(|c| if card { b.grove.frame_frosted_on(c, wind).map(|(g, f)| (g, Some(f))) } else { b.grove.frame_on(c, wind).map(|g| (g, None)) });
+            let (wall, frost) = match on_card {
+                Some(Some(both)) => both,
                 Some(None) => {
                     eprintln!("phai-display: the graphics card failed the grove: drawn by the processor from now on");
                     b.card = None;
-                    b.grove.frame(wind)
+                    let wall = b.grove.frame(wind);
+                    let frost = card.then(|| phai_display::bamboo::frost(&wall, w, h));
+                    (wall, frost)
                 }
-                None => b.grove.frame(wind),
+                None => {
+                    let wall = b.grove.frame(wind);
+                    let frost = card.then(|| phai_display::bamboo::frost(&wall, w, h));
+                    (wall, frost)
+                }
             };
-            // the card's glass only when the card is up: under the curtain nothing is glass
-            let card = self.login.as_ref().is_some_and(|l| !l.curtain);
-            let frost = card.then(|| phai_display::bamboo::frost(&wall, w, h));
             let cost = now.elapsed().as_secs_f32() * 1000.0;
             if b.costs.len() == 12 {
                 b.costs.remove(0);
