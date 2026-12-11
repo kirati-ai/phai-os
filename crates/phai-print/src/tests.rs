@@ -288,3 +288,17 @@ fn a_found_printer() {
     let p = found_printer("Office printer", "printer.local", 8631, &txt(&["TY=", "note"]));
     assert_eq!((p.name.as_str(), p.uri.as_str(), p.location.as_str()), ("Office printer", "ipp://printer.local:8631/ipp/print", ""));
 }
+
+#[test]
+fn what_the_fuzzer_found() {
+    // a marker colour with bytes after '#' that are not ASCII once cut a character and panicked
+    // (phai-fuzz ipp-reply, 2026-12-11): every kept input reads without a panic
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fuzz");
+    for e in std::fs::read_dir(&dir).unwrap().flatten() {
+        let b = std::fs::read(e.path()).unwrap();
+        if let Ok(m) = crate::ipp::Message::parse(&b) {
+            let s = crate::printers::Status::from(&m);
+            assert!(s.markers.iter().all(|k| k.color.is_empty() || (k.color.starts_with('#') && k.color[1..].chars().all(|c| c.is_ascii_hexdigit()))), "{:?}", e.path());
+        }
+    }
+}

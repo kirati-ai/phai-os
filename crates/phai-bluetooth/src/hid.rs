@@ -249,7 +249,8 @@ impl HidCache {
             let (k, v) = (k.trim(), v.trim());
             match k {
                 "transport" => c = AddressType::from_word(v).map(HidCache::new),
-                "name" if !v.is_empty() => name = Some(clean_name(v)),
+                // a name that is nothing once cleaned (control characters only) is no name
+                "name" if !v.is_empty() => name = Some(clean_name(v)).filter(|n| !n.is_empty()),
                 "parser" => r.parser = num(v).unwrap_or(0x0111) as u16,
                 "subclass" => r.subclass = num(v).unwrap_or(0) as u8,
                 "country" => r.country = num(v).unwrap_or(0) as u8,
@@ -257,7 +258,7 @@ impl HidCache {
                 "reconnect_initiate" => r.reconnect_initiate = v != "no",
                 "normally_connectable" => r.normally_connectable = v == "yes",
                 "boot_device" => r.boot_device = v == "yes",
-                "service_name" if !v.is_empty() => r.name = Some(clean_name(v)),
+                "service_name" if !v.is_empty() => r.name = Some(clean_name(v)).filter(|n| !n.is_empty()),
                 "descriptor" => {
                     if v.len() % 2 == 0 && v.len() <= 2 * uhid::DESCRIPTOR_MAX && v.is_ascii() {
                         let b: Option<Vec<u8>> = (0..v.len()).step_by(2).map(|i| u8::from_str_radix(&v[i..i + 2], 16).ok()).collect();

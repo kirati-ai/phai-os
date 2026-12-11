@@ -1296,9 +1296,11 @@ version = "0.1.0"
 dependencies = [
  "phai-audio",
  "phai-backup",
+ "phai-bluetooth",
  "phai-crypto",
  "phai-dhcp",
  "phai-discover",
+ "phai-display",
  "phai-font",
  "phai-fw",
  "phai-gzip",

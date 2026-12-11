@@ -375,5 +375,10 @@ pub fn all() -> Vec<Target> {
     // the network's readers of phai-link, phai-ssh and phai-smb (src/net.rs), after the others so
     // their seeds (by place in the list) stay as they were
     v.extend(crate::net::all());
+    // the readers written 2026-12-11 (sound, VP9, swap and hibernation, printers, the mixer,
+    // Bluetooth), after the others for the same reason
+    v.extend(crate::media::targets());
+    v.extend(crate::system::targets());
+    v.extend(crate::bt::targets());
     v
 }

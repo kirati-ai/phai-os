@@ -396,7 +396,8 @@ impl Status {
             .take(12)
             .map(|(i, n)| Marker {
                 name: clean(n, 60),
-                color: colors.get(i).map(|c| c.split('#').nth(1).map(|x| format!("#{}", &x[..x.len().min(6)])).unwrap_or_default()).unwrap_or_default(),
+                // "#RRGGBB": only its hex digits, at most six (a printer's odd bytes never cut a character)
+                color: colors.get(i).and_then(|c| c.split('#').nth(1)).map(|x| x.chars().take_while(|h| h.is_ascii_hexdigit()).take(6).collect::<String>()).filter(|x| !x.is_empty()).map(|x| format!("#{x}")).unwrap_or_default(),
                 level: levels.get(i).copied().unwrap_or(-2).clamp(-3, 100),
                 low: lows.get(i).copied().unwrap_or(15).clamp(0, 100),
             })

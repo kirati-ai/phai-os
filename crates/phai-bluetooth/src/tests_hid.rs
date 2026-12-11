@@ -1377,3 +1377,14 @@ fn input_events_reach_watchers_with_their_words() {
     );
     assert_eq!(InputState::Lost.word(), "lost");
 }
+
+#[test]
+fn a_hid_name_of_control_characters_is_no_name() {
+    // phai-fuzz bt-text, 2026-12-11: read as Some(""), written back as none, read again as None
+    let b = std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fuzz/hid-name-only-control.hid")).unwrap();
+    let s = String::from_utf8_lossy(&b);
+    if let Some(h) = HidCache::from_text(&s) {
+        assert_eq!(h.name, None);
+        assert_eq!(HidCache::from_text(&h.to_text()), Some(h), "written and read again, the same");
+    }
+}
