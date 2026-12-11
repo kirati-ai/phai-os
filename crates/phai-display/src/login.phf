@@ -4,8 +4,8 @@
 # lock screen, the date, a frosted card (desktop.css's `panel.card.glass`) with the person, what the
 # field wants, the password (dots, its eye) or an office login name, the line under it (the keys, what
 # went wrong, the Server being asked; as wide as the date, as the words grow past the card), and
-# under the card everyone who can log in; under the curtain (before a key or a press) the time with its
-# seconds, the date and the system's name alone (a list in the People view). login.rs fills it from shell::Login; Studio writes login_ui.rs.
+# under the card everyone who can log in; under the curtain (before a key or a press) the system's name in
+# Thai, the time with its seconds, the date and the English name with its version alone (a list in the People view). login.rs fills it from shell::Login; Studio writes login_ui.rs.
 format = 1
 
 [form]
@@ -14,6 +14,20 @@ title = "เข้าสู่ระบบ"
 size = [1280, 800]
 platform = "phai"
 theme = "desktop.css"
+
+# under the curtain the system's name in Thai above the time, a line between, then the time with its
+# seconds and the date, two lines, and the English name with its version in bold (the owner,
+# 2026-12-11: "ระบบปฏิบัติการไผ่ - เซิร์ฟเวอร์ << ใหญ่ๆ หน่อย แต่เล็กกว่า เวลา", "เว้น 1 บันทัด", "HH:MM:SS",
+# "date month year", "เว้น 2 บันทัด", "Phai Operating System - Server v. xxxxx <<< ตัวหนา"); the card
+# lifted shows the time and the date alone, where they were
+[[control]]
+kind = "label"
+id = "os_th"
+text = "ระบบปฏิบัติการไผ่ · เดสก์ท็อป"
+class = "center"
+font_size = 28
+bounds = [340, 76, 600, 44]
+anchor = ""
 
 [[control]]
 kind = "label"
@@ -34,23 +48,14 @@ font_size = 17
 bounds = [340, 232, 600, 32]
 anchor = ""
 
-# under the curtain only: the system's name, Thai first, then English with its version
-[[control]]
-kind = "label"
-id = "os_th"
-text = "ระบบปฏิบัติการไผ่ · เดสก์ท็อป"
-class = "center dim"
-font_size = 13
-bounds = [340, 266, 600, 24]
-anchor = ""
-
 [[control]]
 kind = "label"
 id = "os_en"
-text = "Phai Operating System · Desktop · version 0.1.0"
+text = "Phai Operating System · Desktop v. 0.1.0"
 class = "center dim"
 font_size = 11
-bounds = [340, 289, 600, 20]
+bold = true
+bounds = [340, 318, 600, 20]
 anchor = ""
 
 [[control]]

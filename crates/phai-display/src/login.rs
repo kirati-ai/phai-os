@@ -73,7 +73,7 @@ pub fn live(l: &shell::Login, when: &When, thai: bool) -> Live {
     // and which edition (the owner: "และบอกด้วยว่า ไผ่ server หรือ desktop")
     let (th, en) = if shell::server() { ("เซิร์ฟเวอร์", "Server") } else { ("เดสก์ท็อป", "Desktop") };
     live.text.insert("os_th".into(), format!("ระบบปฏิบัติการไผ่ · {th}"));
-    live.text.insert("os_en".into(), format!("Phai Operating System · {en} · version {}", env!("CARGO_PKG_VERSION")));
+    live.text.insert("os_en".into(), format!("Phai Operating System · {en} v. {}", env!("CARGO_PKG_VERSION")));
     live.text.insert("who".into(), l.who.clone());
     live.text.insert("asks".into(), l.asks());
     // the field: a name is no secret (shown, no eye); a password is dots until its eye is pressed
@@ -295,7 +295,7 @@ mod tests {
         assert_eq!(shown.text["time"], "09:05:07");
         assert_eq!(shown.text["date"], "วันพฤหัสบดีที่ 10 ธันวาคม พ.ศ. 2569");
         assert_eq!(shown.text["os_th"], "ระบบปฏิบัติการไผ่ · เดสก์ท็อป");
-        assert!(shown.text["os_en"].starts_with("Phai Operating System · Desktop · version "));
+        assert!(shown.text["os_en"].starts_with("Phai Operating System · Desktop v. "));
         for id in ["card", "password", "who", "people"] {
             assert!(live.hidden.contains(id), "{id} shown under the curtain");
         }
