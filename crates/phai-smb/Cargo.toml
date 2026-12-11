@@ -9,6 +9,8 @@ license.workspace = true
 
 [dependencies]
 phai-crypto = { path = "../phai-crypto" }
+# every file and folder opened beneath its share, never out of it (openat2), shared with phaid
+phai-beneath = { path = "../phai-beneath" }
 # the shares and who may use them: Phai Directory's file (docs/directory.md)
 phai-directory = { path = "../phai-directory" }
 # WS-Discovery (wsd_net.rs): this machine's addresses, and the HTTP its metadata is read over

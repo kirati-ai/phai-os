@@ -7,8 +7,9 @@
 use super::{Connection, Session};
 use crate::share::{self, class, Access, Info};
 use crate::wire::{cmd, status, u16_at, u32_at, u64_at, HEADER};
+use phai_beneath::{How, R_OK, W_OK, X_OK};
 use std::fs::File;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// More status codes (MS-ERREF 2.3).
 const INVALID_INFO_CLASS: u32 = 0xc000_0003;
@@ -69,6 +70,8 @@ pub(super) struct Tree {
 pub(super) struct Open {
     tree: u32,
     session: u64,
+    /// The share's folder: every name is opened beneath it (phai-beneath), never by `path` alone.
+    root: PathBuf,
     path: PathBuf,
     /// From the share's root, as `a\b`.
     name: String,
@@ -120,6 +123,9 @@ fn ntstatus(e: &std::io::Error) -> u32 {
             Some(21) => status::FILE_IS_A_DIRECTORY,
             Some(20) => status::NOT_A_DIRECTORY,
             Some(1) => status::ACCESS_DENIED,
+            // a link on the way (ELOOP) or a way out of the share (EXDEV): phai-beneath's kernel
+            // refused it, so the person may not go there
+            Some(40) | Some(18) => status::ACCESS_DENIED,
             _ => UNEXPECTED_IO_ERROR,
         },
     }
@@ -181,89 +187,29 @@ fn unix_time(w: u64) -> (i64, i64) {
     ((w / 10_000_000).saturating_sub(11_644_473_600) as i64, (w % 10_000_000) as i64 * 100)
 }
 
-#[cfg(target_os = "linux")]
-mod utimes {
-    #[repr(C)]
-    pub struct Timespec {
-        pub sec: i64,
-        pub nsec: i64,
-    }
-    pub const OMIT: i64 = (1 << 30) - 2;
-    extern "C" {
-        fn utimensat(dirfd: i32, path: *const std::os::raw::c_char, times: *const Timespec, flags: i32) -> i32;
-    }
-    /// utimensat(2) on a path, never following a link at its end.
-    pub fn set(path: &std::path::Path, t: [Timespec; 2]) -> std::io::Result<()> {
-        use std::os::unix::ffi::OsStrExt;
-        let c = std::ffi::CString::new(path.as_os_str().as_bytes()).map_err(|_| std::io::ErrorKind::InvalidInput)?;
-        // SAFETY: a NUL-ended path and two timespecs that live through the call
-        match unsafe { utimensat(-100, c.as_ptr(), t.as_ptr(), 0x100) } {
-            0 => Ok(()),
-            _ => Err(std::io::Error::last_os_error()),
-        }
-    }
+/// A path in the share at `root` (as `share::resolve` builds it) relative to the share, for
+/// phai-beneath; one that is not inside it is `..`, which phai-beneath refuses.
+fn rel<'a>(root: &'a Path, path: &'a Path) -> &'a Path {
+    phai_beneath::relative(root, path).unwrap_or(Path::new(".."))
 }
 
-/// A file's or folder's last access and last write times (None: left as they are).
-#[cfg(target_os = "linux")]
-fn set_times(path: &std::path::Path, a: Option<u64>, w: Option<u64>) -> std::io::Result<()> {
-    let ts = |t: Option<u64>| t.map_or(utimes::Timespec { sec: 0, nsec: utimes::OMIT }, |w| {
-        let (sec, nsec) = unix_time(w);
-        utimes::Timespec { sec, nsec }
-    });
-    utimes::set(path, [ts(a), ts(w)])
+/// A file's or folder's last access and last write times (None: left as they are), set through
+/// the folder it is in, opened beneath the share; a link at the end is never followed.
+fn set_times(root: &Path, path: &Path, a: Option<u64>, w: Option<u64>) -> std::io::Result<()> {
+    phai_beneath::set_times(root, rel(root, path), a.map(unix_time), w.map(unix_time))
 }
-
-/// What `may` asks: to read, to write, and to go into (a folder).
-const R_OK: i32 = 4;
-const W_OK: i32 = 2;
-const X_OK: i32 = 1;
 
 /// Whether this thread's person may `mode` the file or folder at `path`, as the kernel says:
-/// faccessat2(2) with AT_EACCESS checks as the thread's fsuid, fsgid and groups (the folders'
-/// ACLs included). By raw system call: musl drops AT_EACCESS when the real and effective ids are
-/// the same (root's), and plain access(2) asks as the real id, root.
-#[cfg(target_os = "linux")]
-fn may(path: &std::path::Path, mode: i32) -> bool {
-    use std::os::unix::ffi::OsStrExt;
-    extern "C" {
-        fn syscall(n: std::os::raw::c_long, ...) -> std::os::raw::c_long;
-    }
-    let Ok(c) = std::ffi::CString::new(path.as_os_str().as_bytes()) else { return false };
-    // SAFETY: faccessat2 (439 on x86_64 and aarch64) with a NUL-ended path living through it
-    unsafe { syscall(439, -100 as std::os::raw::c_long, c.as_ptr(), mode as std::os::raw::c_long, 0x200 as std::os::raw::c_long) == 0 }
+/// faccessat2(2) with AT_EACCESS on it, opened beneath the share (phai-beneath), checks as the
+/// thread's fsuid, fsgid and groups, the folders' ACLs included. On Windows (tests only) the
+/// file system's own checks are all there is.
+fn may(root: &Path, path: &Path, mode: i32) -> bool {
+    phai_beneath::may(root, rel(root, path), mode)
 }
 
 /// Whether the person may delete `path`: write and go into the folder it is in.
-fn may_delete(path: &std::path::Path) -> bool {
-    path.parent().is_some_and(|d| may(d, W_OK | X_OK))
-}
-
-#[cfg(not(target_os = "linux"))]
-fn set_times(path: &std::path::Path, a: Option<u64>, w: Option<u64>) -> std::io::Result<()> {
-    let at = |w: u64| {
-        let (s, n) = unix_time(w);
-        std::time::UNIX_EPOCH + std::time::Duration::new(s as u64, n as u32)
-    };
-    let mut t = std::fs::FileTimes::new();
-    if let Some(a) = a {
-        t = t.set_accessed(at(a));
-    }
-    if let Some(w) = w {
-        t = t.set_modified(at(w));
-    }
-    // a folder opens for its times only with backup semantics on Windows: left as it is there
-    match std::fs::OpenOptions::new().write(true).open(path) {
-        Ok(f) => f.set_times(t),
-        Err(_) if path.is_dir() => Ok(()),
-        Err(e) => Err(e),
-    }
-}
-
-/// On Windows (tests only) the file system's own checks are all there is.
-#[cfg(not(target_os = "linux"))]
-fn may(_path: &std::path::Path, _mode: i32) -> bool {
-    true
+fn may_delete(root: &Path, path: &Path) -> bool {
+    phai_beneath::may_delete(root, rel(root, path))
 }
 
 fn read_at(f: &File, buf: &mut [u8], off: u64) -> std::io::Result<usize> {
@@ -402,7 +348,7 @@ impl Connection {
             }
             None => {
                 // watched as the person (this thread's identity): a folder they may not read is refused
-                if !self.watcher.add(&o.path) {
+                if !self.watcher.add(&o.root, &o.path) {
                     return no(status::ACCESS_DENIED);
                 }
                 o.notify = Some(Notify { filter, tree, subs: Vec::new(), queue: Vec::new(), overflow: false });
@@ -445,26 +391,28 @@ impl Connection {
     /// Every folder under `dir` watched for the open `fid` (WATCH_TREE), as its person, breadth
     /// first, never past MAX_WATCHED; links are not followed (a link to a folder is a name).
     fn watch_below(&mut self, fid: u64, dir: &std::path::Path) {
-        let Some(session) = self.opens.get(&fid).map(|o| o.session) else { return };
+        let Some((session, root)) = self.opens.get(&fid).map(|o| (o.session, o.root.clone())) else { return };
         if !self.become_user(session) {
             return;
         }
         let mut todo = std::collections::VecDeque::from([dir.to_path_buf()]);
         let mut added = Vec::new();
         while let Some(d) = todo.pop_front() {
-            let Ok(rd) = std::fs::read_dir(&d) else { continue };
+            // read beneath the share: a folder swapped for a link meanwhile is not gone into
+            let Ok(rd) = phai_beneath::list(&root, rel(&root, &d)) else { continue };
             for e in rd.flatten() {
                 if !e.file_type().is_ok_and(|t| t.is_dir()) {
                     continue;
                 }
+                let sub = d.join(e.file_name());
                 if self.watcher.len() >= MAX_WATCHED {
-                    self.events.push(format!("more than {MAX_WATCHED} folders watched: changes under {} not told", e.path().display()));
+                    self.events.push(format!("more than {MAX_WATCHED} folders watched: changes under {} not told", sub.display()));
                     todo.clear();
                     break;
                 }
-                if self.watcher.add(&e.path()) {
-                    added.push(e.path());
-                    todo.push_back(e.path());
+                if self.watcher.add(&root, &sub) {
+                    added.push(sub.clone());
+                    todo.push_back(sub);
                 }
             }
         }
@@ -534,8 +482,8 @@ impl Connection {
                 self.events.push(format!("more than {MAX_WATCHED} folders watched: changes under {} not told", d.display()));
                 break;
             }
-            let Some(session) = self.opens.get(&fid).map(|o| o.session) else { continue };
-            if self.become_user(session) && self.watcher.add(&d) {
+            let Some((session, root)) = self.opens.get(&fid).map(|o| (o.session, o.root.clone())) else { continue };
+            if self.become_user(session) && self.watcher.add(&root, &d) {
                 if let Some(n) = self.opens.get_mut(&fid).and_then(|o| o.notify.as_mut()) {
                     n.subs.push(d.clone());
                 }
@@ -834,7 +782,7 @@ impl Connection {
         if !tree.1 && (want & WRITE_BITS != 0 || makes || delete) {
             return no(status::ACCESS_DENIED);
         }
-        let is_dir = exists && path.is_dir();
+        let is_dir = exists && phai_beneath::stat(&root, rel(&root, &path)).is_ok_and(|m| m.is_dir());
         if exists && want_dir && !is_dir {
             return no(status::NOT_A_DIRECTORY);
         }
@@ -846,7 +794,7 @@ impl Connection {
         }
         // DELETE asked (to delete or rename it) where the person may not take it out of its
         // folder: refused at the open, as Windows does
-        if exists && (delete || want & 0x1_0000 != 0) && !may_delete(&path) {
+        if exists && (delete || want & 0x1_0000 != 0) && !may_delete(&root, &path) {
             return no(status::ACCESS_DENIED);
         }
         let action;
@@ -857,27 +805,27 @@ impl Connection {
             (1 | 3, true) => action = 1,
             (_, true) => {
                 // overwritten (0: superseded): emptied
-                if let Err(e) = std::fs::OpenOptions::new().write(true).truncate(true).open(&path) {
+                if let Err(e) = phai_beneath::open(&root, rel(&root, &path), How { truncate: true, ..How::WRITE }) {
                     return no(ntstatus(&e));
                 }
                 action = if disposition == 0 { 0 } else { 3 };
             }
             (_, false) => {
-                let made = if want_dir { std::fs::create_dir(&path) } else { std::fs::OpenOptions::new().write(true).create_new(true).open(&path).map(|_| ()) };
+                let made = if want_dir { phai_beneath::mkdir(&root, rel(&root, &path), 0o777) } else { phai_beneath::open(&root, rel(&root, &path), How::create_new(0o666)).map(|_| ()) };
                 if let Err(e) = made {
                     return no(ntstatus(&e));
                 }
                 action = 2;
             }
         }
-        let meta = match std::fs::symlink_metadata(&path) {
+        let meta = match phai_beneath::stat(&root, rel(&root, &path)) {
             Ok(m) => m,
             Err(e) => return no(ntstatus(&e)),
         };
         let dir = meta.is_dir();
         // a folder opened to be listed (FILE_LIST_DIRECTORY, GENERIC_READ, GENERIC_ALL) by a person
         // who may not read it: refused at the open, as Windows does, not listed empty later
-        if dir && want & (0x1 | 0x8000_0000 | 0x1000_0000) != 0 && !may(&path, R_OK | X_OK) {
+        if dir && want & (0x1 | 0x8000_0000 | 0x1000_0000) != 0 && !may(&root, &path, R_OK | X_OK) {
             return no(status::ACCESS_DENIED);
         }
         // a file is opened as the person: the kernel says whether they may read or write it
@@ -885,7 +833,7 @@ impl Connection {
         let file = if dir {
             None
         } else {
-            let open = |w: bool| std::fs::OpenOptions::new().read(true).write(w).open(&path);
+            let open = |w: bool| phai_beneath::open(&root, rel(&root, &path), if w { How::READ_WRITE } else { How::READ });
             match open(wants_write) {
                 Ok(f) => Some(f),
                 // MAXIMUM_ALLOWED: what can be had
@@ -901,7 +849,7 @@ impl Connection {
         let fid = self.new_file_id();
         let shown = share::parts(&name).map(|p| p.join("\\")).unwrap_or_default();
         let held = (!dir).then(|| crate::lock::Held { locks: self.cfg.locks.clone(), key: crate::lock::key_of(&meta, &path), owner: crate::lock::owner() });
-        self.opens.insert(fid, Open { tree: tid, session: sid, path, name: shown, dir, file, access, delete, scan: None, held, notify: None });
+        self.opens.insert(fid, Open { tree: tid, session: sid, root, path, name: shown, dir, file, access, delete, scan: None, held, notify: None });
         let mut r = 89u16.to_le_bytes().to_vec();
         r.push(0); // no oplock
         r.push(0);
@@ -934,12 +882,12 @@ impl Connection {
         r.extend_from_slice(&[0; 4]);
         if o.delete {
             // the last open of it: removed (a folder only if empty, as Windows)
-            let gone = if o.dir { std::fs::remove_dir(&o.path) } else { std::fs::remove_file(&o.path) };
+            let gone = phai_beneath::remove(&o.root, rel(&o.root, &o.path), o.dir);
             if let Err(e) = gone {
                 self.events.push(format!("{}: not deleted ({e})", o.name));
             }
         }
-        match std::fs::symlink_metadata(&o.path) {
+        match phai_beneath::stat(&o.root, rel(&o.root, &o.path)) {
             Ok(m) if post => times_of(&Info::of(&m, &o.name), &mut r),
             _ => r.resize(60, 0),
         }
@@ -1048,7 +996,7 @@ impl Connection {
         }
         let first = o.scan.is_none() || fl & 0x11 != 0;
         if first {
-            let rd = match std::fs::read_dir(&o.path) {
+            let rd = match phai_beneath::list(&o.root, rel(&o.root, &o.path)) {
                 Ok(r) => r,
                 Err(e) => return no(ntstatus(&e)),
             };
@@ -1066,12 +1014,14 @@ impl Connection {
         let mut last_start = None;
         while *at < names.len() {
             let n = &names[*at];
+            // `..` of the share itself is the share: nothing of the folder above it is told
+            let here = rel(&o.root, &o.path);
             let p = match n.as_str() {
-                "." => o.path.clone(),
-                ".." => o.path.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| o.path.clone()),
-                _ => o.path.join(n),
+                "." => here.to_path_buf(),
+                ".." => here.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| here.to_path_buf()),
+                _ => here.join(n),
             };
-            let Ok(m) = std::fs::symlink_metadata(&p) else {
+            let Ok(m) = phai_beneath::stat(&o.root, &p) else {
                 *at += 1; // gone since the names were read
                 continue;
             };
@@ -1104,7 +1054,7 @@ impl Connection {
         let o = &self.opens[&fid];
         let data = match kind {
             1 => {
-                let m = match std::fs::symlink_metadata(&o.path) {
+                let m = match phai_beneath::stat(&o.root, rel(&o.root, &o.path)) {
                     Ok(m) => m,
                     Err(e) => return no(ntstatus(&e)),
                 };
@@ -1155,16 +1105,16 @@ impl Connection {
                 if a.is_none() && w.is_none() {
                     return ok;
                 }
-                let (path, session) = (o.path.clone(), o.session);
-                match set_times(&path, a, w) {
+                let (root, path, session) = (o.root.clone(), o.path.clone(), o.session);
+                match set_times(&root, &path, a, w) {
                     Ok(()) => ok,
                     // Linux lets only the owner set a time of their choosing, Windows anyone who may
                     // write the file (Explorer and Office set them on others' files): the kernel is
                     // asked as the person whether they may write it, and only then the time asked
                     // for is set as root, for that one call
-                    Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && may(&path, W_OK) => {
+                    Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && may(&root, &path, W_OK) => {
                         self.acting = None;
-                        let r = if as_person(0, 0, &[]) { set_times(&path, a, w) } else { Err(e) };
+                        let r = if as_person(0, 0, &[]) { set_times(&root, &path, a, w) } else { Err(e) };
                         if !self.become_user(session) {
                             return no(status::ACCESS_DENIED);
                         }
@@ -1187,11 +1137,11 @@ impl Connection {
                     return no(status::ACCESS_DENIED);
                 }
                 // refused now, as Windows does, never only at the CLOSE that cannot say so
-                if del && !may_delete(&o.path) {
+                if del && !may_delete(&o.root, &o.path) {
                     return no(status::ACCESS_DENIED);
                 }
                 if del && o.dir {
-                    match std::fs::read_dir(&o.path).map(|mut r| r.next().is_some()) {
+                    match phai_beneath::list(&o.root, rel(&o.root, &o.path)).map(|mut r| r.next().is_some()) {
                         Ok(true) => return no(status::DIRECTORY_NOT_EMPTY),
                         Ok(false) => {}
                         // a folder the person may not see into is not known to be empty
@@ -1218,11 +1168,11 @@ impl Connection {
                     if !replace {
                         return no(status::OBJECT_NAME_COLLISION);
                     }
-                    if to.is_dir() {
+                    if phai_beneath::stat(&root, rel(&root, &to)).is_ok_and(|m| m.is_dir()) {
                         return no(status::ACCESS_DENIED);
                     }
                 }
-                if let Err(e) = std::fs::rename(&o.path, &to) {
+                if let Err(e) = phai_beneath::rename(&root, rel(&root, &o.path), rel(&root, &to)) {
                     return no(ntstatus(&e));
                 }
                 o.path = to;

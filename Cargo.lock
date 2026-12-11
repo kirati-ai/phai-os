@@ -1138,6 +1138,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "phai-beneath"
+version = "0.1.0"
+
+[[package]]
 name = "phai-box"
 version = "0.1.0"
 
@@ -1445,6 +1449,7 @@ dependencies = [
 name = "phai-smb"
 version = "0.1.0"
 dependencies = [
+ "phai-beneath",
  "phai-crypto",
  "phai-directory",
  "phai-discover",
@@ -1621,6 +1626,7 @@ version = "0.1.0"
 dependencies = [
  "phai-admin",
  "phai-backup",
+ "phai-beneath",
  "phai-crypto",
  "phai-dhcp",
  "phai-directory",

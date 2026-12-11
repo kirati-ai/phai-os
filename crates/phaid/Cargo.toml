@@ -20,6 +20,8 @@ phai-update = { path = "../phai-update" }
 phai-crypto = { path = "../phai-crypto" }
 phai-link = { path = "../phai-link" }
 phai-directory = { path = "../phai-directory" }
+# files opened beneath a share, never out of it (openat2), shared with phai-smb
+phai-beneath = { path = "../phai-beneath" }
 phai-fuse = { path = "../phai-fuse" }
 phai-dhcp = { path = "../phai-dhcp" }
 

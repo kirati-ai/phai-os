@@ -914,3 +914,59 @@ fn the_share_list_comes_through_ipc() {
     assert_eq!(status_of(&ask(&mut c, cmd::CLOSE, ipc, &cl)), status::SUCCESS);
     assert_eq!(status_of(&ask(&mut c, cmd::READ, ipc, &read(10))), status::FILE_CLOSED);
 }
+
+/// A folder swapped for a link out of the share while a file in it is open (the race between
+/// looking a name up and using it, the audit of 2026-12-10): every later use of the open goes
+/// through phai-beneath, so the kernel refuses the link; nothing outside is read, told or deleted.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_folder_swapped_for_a_link_leads_nowhere() {
+    let root = std::env::temp_dir().join(format!("phai-smb-swap-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("docs").join("งาน")).unwrap();
+    std::fs::create_dir_all(root.join("sales")).unwrap();
+    std::fs::create_dir_all(root.join("outside")).unwrap();
+    std::fs::write(root.join("docs").join("งาน").join("a.txt"), "ใน").unwrap();
+    std::fs::write(root.join("outside").join("a.txt"), "นอก").unwrap();
+    // the outside folder is the person's too: only the share's walls keep them out of it
+    let mut c = file_server(&root);
+    let (r, s, sid) = sign_in(&mut c, &[0x0311], "somchai", "ไผ่-2026");
+    assert_eq!(status_of(&r), status::SUCCESS);
+    let mut id = 10;
+    let mut ask = |c: &mut Connection, command: u16, tid: u32, body: &[u8]| {
+        id += 1;
+        send(c, &req(&s, command, sid, tid, id, body))
+    };
+    let tid = Header::parse(&ask(&mut c, cmd::TREE_CONNECT, 0, &tree_req("\\\\phai-server\\docs"))).unwrap().tree_id;
+    // a.txt opened to read and to be deleted when it closes
+    let cr = ask(&mut c, cmd::CREATE, tid, &create_req("งาน\\a.txt", 0x0013_0089, 1, 0x1040));
+    assert_eq!(status_of(&cr), status::SUCCESS);
+    let fid = cr[HEADER + 64..HEADER + 80].to_vec();
+
+    // the folder swapped for a link to the folder outside
+    std::fs::rename(root.join("docs").join("งาน"), root.join("docs").join("งาน-เดิม")).unwrap();
+    std::os::unix::fs::symlink(root.join("outside"), root.join("docs").join("งาน")).unwrap();
+
+    // its attributes: refused, never the outside file's
+    let q = fid_body(24, 40, &fid, &[41, 0, 1, class::STANDARD, 0, 1, 0, 0]);
+    assert_eq!(status_of(&ask(&mut c, cmd::QUERY_INFO, tid, &q)), status::ACCESS_DENIED);
+    // renamed through the link: refused, nothing moved
+    let n = crate::share::utf16("ย้าย.txt");
+    let mut info = vec![0u8; 20];
+    info[16..20].copy_from_slice(&(n.len() as u32).to_le_bytes());
+    info.extend_from_slice(&n);
+    let mut si = vec![33, 0, 1, class::RENAME];
+    si.extend_from_slice(&(info.len() as u32).to_le_bytes());
+    si.extend_from_slice(&((HEADER + 32) as u16).to_le_bytes());
+    let mut si = fid_body(16, 32, &fid, &si);
+    si.extend_from_slice(&info);
+    assert_ne!(status_of(&ask(&mut c, cmd::SET_INFO, tid, &si)), status::SUCCESS);
+    assert!(!root.join("docs").join("ย้าย.txt").exists());
+    // closed: the delete asked at the open does not reach the file outside
+    let cl = ask(&mut c, cmd::CLOSE, tid, &fid_body(8, 24, &fid, &[24, 0, 1, 0]));
+    assert_eq!(status_of(&cl), status::SUCCESS);
+    assert_eq!(std::fs::read_to_string(root.join("outside").join("a.txt")).unwrap(), "นอก");
+    // and a new open through the link finds nothing
+    assert_ne!(status_of(&ask(&mut c, cmd::CREATE, tid, &create_req("งาน\\a.txt", 0x0012_0089, 1, 0x40))), status::SUCCESS);
+    let _ = std::fs::remove_dir_all(&root);
+}

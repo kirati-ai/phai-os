@@ -888,6 +888,10 @@ svc:x:1002:1002::/var/svc:/sbin/nologin\nboss:x:1003:10:หัวหน้า:/h
         std::fs::write(etc.join("passwd"), "root:x:0:0:root:/root:/bin/sh\nrung:x:1000:1000:รุ่ง:/home/rung:/bin/sh\nnoi:x:1001:1001:น้อย:/home/noi:/bin/sh\n").unwrap();
         std::fs::write(etc.join("group"), "root:x:0:root\nwheel:x:10:root,rung\n").unwrap();
         std::fs::write(etc.join("shadow"), format!("root:*:0:0:99999:7:::\nrung:{}:19000:0:99999:7:::\nnoi:{}:19000:0:99999:7:::\n", hash("bamboo-2026"), hash("password1"))).unwrap();
+        // 0640, as Alpine's own: write_over keeps the mode it finds (the assertion below checks
+        // that, so the test's file starts as a real one does, not at the umask's 0644)
+        #[cfg(unix)]
+        std::fs::set_permissions(etc.join("shadow"), std::os::unix::fs::PermissionsExt::from_mode(0o640)).unwrap();
         let place = Place { file: root.join("directory.json"), log: root.join("directory.log"), etc: Some(etc.clone()) };
         let _one = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         forget();

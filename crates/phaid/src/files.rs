@@ -7,7 +7,8 @@
 //!   wrote, and a file made is the person's. The thread is the link's own and ends with it; it
 //!   does nothing as root after this.
 //! - Every path is opened with openat2 from the share's folder, RESOLVE_BENEATH and
-//!   RESOLVE_NO_SYMLINKS: the kernel refuses a way out of the share, by `..` or by a link.
+//!   RESOLVE_NO_SYMLINKS (phai-beneath, shared with phai-smb): the kernel refuses a way out of
+//!   the share, by `..` or by a link; names are made, removed and renamed through their folder.
 //! - Before each request: is the account still active? Turned off, the session ends at once.
 //! - A folder's listing is read and sorted once; its pages come from that copy.
 
@@ -15,8 +16,9 @@
 
 use phai_json::Value;
 use phai_link::files::{self, Attr, Op, Reply, EACCES, EINVAL, EIO, ENOENT, EXDEV};
+use phai_beneath::How;
 use std::fs::File;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// One person's file session.
 pub struct Session {
@@ -59,38 +61,17 @@ fn errno(e: std::io::Error) -> i32 {
 
 #[cfg(unix)]
 mod sys {
-    use std::ffi::CString;
-    use std::fs::File;
-    use std::os::raw::{c_char, c_int, c_long};
-    use std::os::unix::io::{AsRawFd, FromRawFd};
-    use std::path::Path;
+    use std::os::raw::{c_int, c_long};
 
     extern "C" {
         fn syscall(n: c_long, ...) -> c_long;
-        fn unlinkat(dirfd: c_int, path: *const c_char, flags: c_int) -> c_int;
-        fn mkdirat(dirfd: c_int, path: *const c_char, mode: u32) -> c_int;
-        fn renameat(olddir: c_int, old: *const c_char, newdir: c_int, new: *const c_char) -> c_int;
         fn __errno_location() -> *mut c_int;
     }
 
-    const SYS_OPENAT2: c_long = 437;
     #[cfg(target_arch = "x86_64")]
     const SYS: (c_long, c_long, c_long) = (116, 123, 122); // setgroups, setfsgid, setfsuid
     #[cfg(target_arch = "aarch64")]
     const SYS: (c_long, c_long, c_long) = (159, 152, 151);
-
-    pub const O_RDONLY: u64 = 0;
-    pub const O_WRONLY: u64 = 1;
-    pub const O_CREAT: u64 = 0o100;
-    pub const O_EXCL: u64 = 0o200;
-    pub const O_DIRECTORY: u64 = 0o200000;
-    pub const O_CLOEXEC: u64 = 0o2000000;
-    pub const O_PATH: u64 = 0o10000000;
-    const AT_FDCWD: c_int = -100;
-    const AT_REMOVEDIR: c_int = 0x200;
-    const RESOLVE_NO_MAGICLINKS: u64 = 0x02;
-    const RESOLVE_NO_SYMLINKS: u64 = 0x04;
-    const RESOLVE_BENEATH: u64 = 0x08;
 
     fn err() -> i32 {
         // SAFETY: errno is this thread's own int.
@@ -117,57 +98,6 @@ mod sys {
         }
         Ok(())
     }
-
-    /// `rel` under the folder `root`, never out of it.
-    pub fn open_beneath(root: &Path, rel: &str, flags: u64, mode: u64) -> Result<File, i32> {
-        let r = CString::new(root.as_os_str().as_encoded_bytes()).map_err(|_| super::EINVAL)?;
-        let p = CString::new(rel).map_err(|_| super::EINVAL)?;
-        #[repr(C)]
-        struct How {
-            flags: u64,
-            mode: u64,
-            resolve: u64,
-        }
-        // the share's own folder: its path is the directory's, not the person's
-        let how_root = How { flags: O_PATH | O_DIRECTORY | O_CLOEXEC, mode: 0, resolve: 0 };
-        let how = How { flags: flags | O_CLOEXEC, mode, resolve: RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS };
-        // SAFETY: the paths are NUL-terminated and live through the calls; `How` is
-        // struct open_how (linux/openat2.h), its size passed with it.
-        unsafe {
-            let rfd = syscall(SYS_OPENAT2, AT_FDCWD as c_long, r.as_ptr(), &how_root as *const How, std::mem::size_of::<How>());
-            if rfd < 0 {
-                return Err(err());
-            }
-            let root = File::from_raw_fd(rfd as c_int);
-            let fd = syscall(SYS_OPENAT2, root.as_raw_fd() as c_long, p.as_ptr(), &how as *const How, std::mem::size_of::<How>());
-            if fd < 0 {
-                return Err(err());
-            }
-            Ok(File::from_raw_fd(fd as c_int))
-        }
-    }
-
-    fn name(n: &str) -> Result<CString, i32> {
-        CString::new(n).map_err(|_| super::EINVAL)
-    }
-
-    pub fn unlink(parent: &File, n: &str, dir: bool) -> Result<(), i32> {
-        let c = name(n)?;
-        // SAFETY: a NUL-terminated name relative to an open folder.
-        (unsafe { unlinkat(parent.as_raw_fd(), c.as_ptr(), if dir { AT_REMOVEDIR } else { 0 }) } == 0).then_some(()).ok_or_else(err)
-    }
-
-    pub fn mkdir(parent: &File, n: &str, mode: u32) -> Result<(), i32> {
-        let c = name(n)?;
-        // SAFETY: as above.
-        (unsafe { mkdirat(parent.as_raw_fd(), c.as_ptr(), mode) } == 0).then_some(()).ok_or_else(err)
-    }
-
-    pub fn rename(from: &File, a: &str, to: &File, b: &str) -> Result<(), i32> {
-        let (a, b) = (name(a)?, name(b)?);
-        // SAFETY: as above, two folders and two names.
-        (unsafe { renameat(from.as_raw_fd(), a.as_ptr(), to.as_raw_fd(), b.as_ptr()) } == 0).then_some(()).ok_or_else(err)
-    }
 }
 
 #[cfg(unix)]
@@ -183,19 +113,19 @@ impl Session {
         sys::become_person(self.uid, &self.gids)
     }
 
-    fn open(&self, path: &str, flags: u64, mode: u64) -> Result<File, i32> {
+    /// `path` opened beneath its share's folder (phai-beneath: openat2, never out of it).
+    fn open(&self, path: &str, how: How) -> Result<File, i32> {
         let (dir, rel) = self.resolve(path)?;
-        sys::open_beneath(&dir, &rel, flags, mode)
+        phai_beneath::open(&dir, Path::new(&rel), how).map_err(errno)
     }
 
-    /// The folder holding `path` and its last name (not the share itself).
-    fn parent(&self, path: &str) -> Result<(File, String), i32> {
-        let p = files::parts(path).ok_or(EINVAL)?;
-        if p.len() < 2 {
+    /// The share's folder and the path in it of something that is not the share itself (made,
+    /// removed or renamed: the share stays).
+    fn named(&self, path: &str) -> Result<(PathBuf, String), i32> {
+        if files::parts(path).ok_or(EINVAL)?.len() < 2 {
             return Err(EACCES);
         }
-        let (up, last) = path.rsplit_once('/').ok_or(EINVAL)?;
-        Ok((self.open(up, sys::O_PATH | sys::O_DIRECTORY, 0)?, last.to_string()))
+        self.resolve(path)
     }
 
     /// One request, as the person.
@@ -208,14 +138,13 @@ impl Session {
 
     fn run(&mut self, op: &Op) -> Result<Reply, i32> {
         use std::os::unix::fs::FileExt;
-        use std::os::unix::io::AsRawFd;
         Ok(match op {
-            Op::Stat { path } => Reply::Attr(attr_of(&self.open(path, sys::O_PATH, 0)?.metadata().map_err(errno)?)),
+            Op::Stat { path } => Reply::Attr(attr_of(&self.open(path, How::PATH)?.metadata().map_err(errno)?)),
             Op::List { path, from } => {
                 if *from == 0 || self.listing.as_ref().is_none_or(|l| l.0 != *path) {
-                    let f = self.open(path, sys::O_RDONLY | sys::O_DIRECTORY, 0)?;
+                    let (dir, rel) = self.resolve(path)?;
                     let mut all: Vec<(String, Attr)> = Vec::new();
-                    for e in std::fs::read_dir(format!("/proc/self/fd/{}", f.as_raw_fd())).map_err(errno)? {
+                    for e in phai_beneath::list(&dir, Path::new(&rel)).map_err(errno)? {
                         let e = e.map_err(errno)?;
                         let Ok(n) = e.file_name().into_string() else { continue };
                         if let Ok(m) = e.metadata() {
@@ -230,7 +159,7 @@ impl Session {
                 Reply::List { entries, more }
             }
             Op::Read { path, at, len } => {
-                let f = self.open(path, sys::O_RDONLY, 0)?;
+                let f = self.open(path, How::READ)?;
                 let mut buf = vec![0u8; (*len as usize).min(files::MAX_DATA)];
                 let mut got = 0;
                 while got < buf.len() {
@@ -243,26 +172,26 @@ impl Session {
                 Reply::Data(buf)
             }
             Op::Write { path, at, data } => {
-                let f = self.open(path, sys::O_WRONLY, 0)?;
+                let f = self.open(path, How::WRITE)?;
                 f.write_all_at(data, *at).map_err(errno)?;
                 self.listing = None;
                 Reply::Wrote(data.len() as u32)
             }
             Op::Create { path, mode } => {
-                self.parent(path)?;
-                self.open(path, sys::O_WRONLY | sys::O_CREAT | sys::O_EXCL, (*mode & 0o777) as u64)?;
+                self.named(path)?;
+                self.open(path, How::create_new((*mode & 0o777) as u32))?;
                 self.listing = None;
                 Reply::Done
             }
             Op::Mkdir { path, mode } => {
-                let (p, n) = self.parent(path)?;
-                sys::mkdir(&p, &n, (*mode & 0o777) as u32)?;
+                let (dir, rel) = self.named(path)?;
+                phai_beneath::mkdir(&dir, Path::new(&rel), (*mode & 0o777) as u32).map_err(errno)?;
                 self.listing = None;
                 Reply::Done
             }
             Op::Unlink { path } | Op::Rmdir { path } => {
-                let (p, n) = self.parent(path)?;
-                sys::unlink(&p, &n, matches!(op, Op::Rmdir { .. }))?;
+                let (dir, rel) = self.named(path)?;
+                phai_beneath::remove(&dir, Path::new(&rel), matches!(op, Op::Rmdir { .. })).map_err(errno)?;
                 self.listing = None;
                 Reply::Done
             }
@@ -271,19 +200,19 @@ impl Session {
                 if a[0] != b[0] {
                     return Err(EXDEV);
                 }
-                let ((pa, na), (pb, nb)) = (self.parent(from)?, self.parent(to)?);
-                sys::rename(&pa, &na, &pb, &nb)?;
+                let ((dir, ra), (_, rb)) = (self.named(from)?, self.named(to)?);
+                phai_beneath::rename(&dir, Path::new(&ra), Path::new(&rb)).map_err(errno)?;
                 self.listing = None;
                 Reply::Done
             }
             Op::Truncate { path, size } => {
-                self.open(path, sys::O_WRONLY, 0)?.set_len(*size).map_err(errno)?;
+                self.open(path, How::WRITE)?.set_len(*size).map_err(errno)?;
                 self.listing = None;
                 Reply::Done
             }
             Op::Touch { path, mtime } => {
                 let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs((*mtime).max(0) as u64);
-                self.open(path, sys::O_RDONLY, 0)?.set_modified(t).map_err(errno)?;
+                self.open(path, How::READ)?.set_modified(t).map_err(errno)?;
                 Reply::Done
             }
         })

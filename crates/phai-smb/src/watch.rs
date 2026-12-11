@@ -102,11 +102,11 @@ impl Watcher {
         self.fd
     }
 
-    /// `dir` watched (once, however many opens ask); false when the kernel refuses (no right
-    /// to read it as this thread's person, too many watches).
+    /// `dir` (a folder in the share at `root`) watched (once, however many opens ask); false
+    /// when the kernel refuses (no right to read it as this thread's person, too many watches,
+    /// or no way to it beneath the share: a link on the way is never followed).
     #[cfg(target_os = "linux")]
-    pub fn add(&mut self, dir: &Path) -> bool {
-        use std::os::unix::ffi::OsStrExt;
+    pub fn add(&mut self, root: &Path, dir: &Path) -> bool {
         if let Some((_, n)) = self.users.get_mut(dir) {
             *n += 1;
             return true;
@@ -124,7 +124,11 @@ impl Watcher {
                 fd
             }
         };
-        let Ok(c) = std::ffi::CString::new(dir.as_os_str().as_bytes()) else { return false };
+        // the folder opened beneath the share (openat2), then watched through its descriptor's
+        // own name in /proc: the very folder opened, whatever was swapped in since
+        let rel = phai_beneath::relative(root, dir).unwrap_or(Path::new(".."));
+        let Ok(f) = phai_beneath::open(root, rel, phai_beneath::How { dir: true, ..phai_beneath::How::PATH }) else { return false };
+        let Ok(c) = std::ffi::CString::new(format!("/proc/self/fd/{}", std::os::unix::io::AsRawFd::as_raw_fd(&f))) else { return false };
         // names made, removed, moved, written, closed after writing, their attributes; the
         // folder itself only (IN_ONLYDIR), entries unlinked but open left out (IN_EXCL_UNLINK)
         let mask = 0x2 | 0x4 | 0x8 | 0x40 | 0x80 | 0x100 | 0x200 | 0x0100_0000 | 0x0400_0000;
@@ -139,7 +143,7 @@ impl Watcher {
     }
 
     #[cfg(not(target_os = "linux"))]
-    pub fn add(&mut self, dir: &Path) -> bool {
+    pub fn add(&mut self, _root: &Path, dir: &Path) -> bool {
         self.users.entry(dir.to_path_buf()).or_insert((0, 0)).1 += 1;
         true
     }
