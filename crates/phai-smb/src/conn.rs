@@ -205,7 +205,9 @@ impl Connection {
         loop {
             let Some(mut h) = Header::parse(&msg[at..]) else { return Out::Close };
             let end = if h.next_command == 0 { msg.len() } else { at + h.next_command as usize };
-            if end <= at || end > msg.len() || (h.next_command != 0 && h.next_command % 8 != 0) {
+            // a part shorter than its own header (NextCommand 8 to 56) ends the connection: every
+            // command reads its body from HEADER on (phai-fuzz found it, tests/fuzz/)
+            if end <= at || end > msg.len() || end - at < HEADER || (h.next_command != 0 && h.next_command % 8 != 0) {
                 return Out::Close;
             }
             // a related message takes the session and tree of the one before it (3.3.5.2.7.2)
