@@ -178,94 +178,177 @@ pub fn is_flac(b: &[u8]) -> bool {
     b.starts_with(b"fLaC")
 }
 
-/// Decodes a FLAC file to its samples, channels interleaved, at the file's own bit depth.
-pub fn decode(b: &[u8]) -> Result<Sound, Error> {
-    if !is_flac(b) {
-        return Err(Error::Bad("not FLAC"));
+/// What a FLAC file's STREAMINFO says (RFC 9639 8.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Info {
+    pub rate: u32,
+    pub channels: u32,
+    pub bits: u32,
+    /// Samples a channel in the whole stream; 0: not known.
+    pub total: u64,
+    /// The block sizes the stream uses (equal in a fixed-blocksize stream, but for its last frame).
+    pub min_block: u32,
+    pub max_block: u32,
+}
+
+/// One frame decoded: the number of its first sample (per channel) and its samples, channels
+/// interleaved, at the stream's own bit depth.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Frame {
+    pub first: u64,
+    pub samples: Vec<i32>,
+}
+
+/// A frame's header (RFC 9639 9.1) read and checked by its CRC-8: how long its block is, how many
+/// channels and how they are coded, its bits a sample, the number of its first sample, and where
+/// its subframes begin (in bits).
+struct Head {
+    block: usize,
+    chan: u32,
+    bps: u32,
+    first: u64,
+    body_bit: usize,
+}
+
+/// The header of a frame that would start at byte `at`, if one does: its sync code, no reserved
+/// value in it (a sync code inside the audio is not a frame), its CRC-8 right.
+fn head(b: &[u8], at: usize, info: &Info) -> Option<Head> {
+    if at + 4 > b.len() || !(b[at] == 0xFF && b[at + 1] & 0xFE == 0xF8) {
+        return None;
     }
-    let mut at = 4;
-    let (mut rate, mut channels, mut bits, mut total) = (0u32, 0u32, 0u32, 0u64);
-    loop {
-        let h = *b.get(at).ok_or(Error::Short)?;
-        let len = u32::from_be_bytes([0, *b.get(at + 1).ok_or(Error::Short)?, *b.get(at + 2).ok_or(Error::Short)?, *b.get(at + 3).ok_or(Error::Short)?]) as usize;
-        let body = b.get(at + 4..at + 4 + len).ok_or(Error::Short)?;
-        if h & 0x7F == 0 && len >= 18 {
-            let mut r = Bits { b: body, pos: 80 };
-            rate = r.bits(20)? as u32;
-            channels = r.bits(3)? as u32 + 1;
-            bits = r.bits(5)? as u32 + 1;
-            total = r.bits(36)?;
-        }
-        at += 4 + len;
-        if h & 0x80 != 0 {
-            break;
-        }
+    let variable = b[at + 1] & 1 == 1;
+    let mut r = Bits { b, pos: at * 8 + 16 };
+    let bs_code = r.bits(4).ok()? as u32;
+    let rate_code = r.bits(4).ok()? as u32;
+    let chan = r.bits(4).ok()? as u32;
+    let size_code = r.bits(3).ok()? as u32;
+    if bs_code == 0 || rate_code == 15 || chan > 10 || size_code == 3 || r.bit().ok()? != 0 {
+        return None;
     }
-    if rate == 0 {
-        return Err(Error::Bad("FLAC without STREAMINFO"));
-    }
-    let mut samples: Vec<i32> = Vec::with_capacity((total as usize).min(1 << 26) * channels as usize);
-    while at + 2 <= b.len() {
-        // a frame starts with its sync code
-        if !(b[at] == 0xFF && b[at + 1] & 0xFE == 0xF8) {
-            at += 1;
-            continue;
+    // the frame or sample number, coded as UTF-8 codes a character (9.1.5)
+    let lead = r.bits(8).ok()? as u8;
+    let extra = match lead.leading_ones() {
+        0 => 0,
+        n @ 2..=7 => n as usize - 1,
+        _ => return None,
+    };
+    let mut number = (lead & (0x7F >> extra)) as u64;
+    for _ in 0..extra {
+        let c = r.bits(8).ok()? as u8;
+        if c & 0xC0 != 0x80 {
+            return None;
         }
-        let start = at;
-        let mut r = Bits { b, pos: at * 8 + 16 };
-        let bs_code = r.bits(4)? as u32;
-        let rate_code = r.bits(4)? as u32;
-        let chan = r.bits(4)? as u32;
-        let size_code = r.bits(3)? as u32;
-        r.bit()?;
-        // the frame or sample number, coded as UTF-8 is
-        let first = r.bits(8)? as u8;
-        let extra = if first & 0x80 == 0 { 0 } else { (first.leading_ones() as usize).saturating_sub(1) };
-        r.bits(8 * extra as u32)?;
-        let block = match bs_code {
-            1 => 192,
-            2..=5 => 576 << (bs_code - 2),
-            6 => r.bits(8)? as usize + 1,
-            7 => r.bits(16)? as usize + 1,
-            8..=15 => 256 << (bs_code - 8),
-            _ => return Err(Error::Bad("FLAC: block size")),
-        };
-        match rate_code {
-            12 => {
-                r.bits(8)?;
+        number = number << 6 | (c & 0x3F) as u64;
+    }
+    let block = match bs_code {
+        1 => 192,
+        2..=5 => 576 << (bs_code - 2),
+        6 => r.bits(8).ok()? as usize + 1,
+        7 => r.bits(16).ok()? as usize + 1,
+        _ => 256 << (bs_code - 8),
+    };
+    match rate_code {
+        12 => {
+            r.bits(8).ok()?;
+        }
+        13 | 14 => {
+            r.bits(16).ok()?;
+        }
+        _ => {}
+    }
+    let head_end = r.pos / 8;
+    let crc = *b.get(head_end)?;
+    if crc8(&b[at..head_end]) != crc {
+        return None;
+    }
+    let bps = match size_code {
+        0 => info.bits,
+        1 => 8,
+        2 => 12,
+        4 => 16,
+        5 => 20,
+        6 => 24,
+        _ => 32,
+    };
+    // a fixed-blocksize stream numbers its frames, a variable one its samples (9.1.5)
+    let first = if variable { number } else { number * info.max_block.max(1) as u64 };
+    Some(Head { block, chan, bps, first, body_bit: (head_end + 1) * 8 })
+}
+
+/// A FLAC stream read a frame at a time (for a player that must not hold a whole song decoded):
+/// the bytes are the caller's, given to each call, so the reader keeps only where it is.
+#[derive(Debug, Clone)]
+pub struct Reader {
+    pub info: Info,
+    /// Where the next frame is looked for.
+    at: usize,
+    /// Where the first frame begins (after the metadata).
+    start: usize,
+}
+
+impl Reader {
+    /// The metadata blocks read (RFC 9639 8): STREAMINFO's numbers kept, the rest stepped over.
+    pub fn open(b: &[u8]) -> Result<Reader, Error> {
+        if !is_flac(b) {
+            return Err(Error::Bad("not FLAC"));
+        }
+        let mut at = 4;
+        let mut info = Info::default();
+        loop {
+            let h = *b.get(at).ok_or(Error::Short)?;
+            let len = u32::from_be_bytes([0, *b.get(at + 1).ok_or(Error::Short)?, *b.get(at + 2).ok_or(Error::Short)?, *b.get(at + 3).ok_or(Error::Short)?]) as usize;
+            let body = b.get(at + 4..at + 4 + len).ok_or(Error::Short)?;
+            if h & 0x7F == 0 && len >= 18 {
+                let mut r = Bits { b: body, pos: 0 };
+                info.min_block = r.bits(16)? as u32;
+                info.max_block = r.bits(16)? as u32;
+                r.bits(48)?;
+                info.rate = r.bits(20)? as u32;
+                info.channels = r.bits(3)? as u32 + 1;
+                info.bits = r.bits(5)? as u32 + 1;
+                info.total = r.bits(36)?;
             }
-            13 | 14 => {
-                r.bits(16)?;
+            at += 4 + len;
+            if h & 0x80 != 0 {
+                break;
             }
-            _ => {}
         }
-        let head_end = r.pos / 8;
-        let crc = *b.get(head_end).ok_or(Error::Short)?;
-        if crc8(&b[start..head_end]) != crc {
-            // not a frame after all (a sync code inside the audio): look further
-            at += 1;
-            continue;
+        if info.rate == 0 {
+            return Err(Error::Bad("FLAC without STREAMINFO"));
         }
-        r.pos += 8;
-        let bps = match size_code {
-            0 => bits,
-            1 => 8,
-            2 => 12,
-            4 => 16,
-            5 => 20,
-            6 => 24,
-            7 => 32,
-            _ => return Err(Error::Bad("FLAC: sample size")),
-        };
-        let n_ch = if chan <= 7 { chan + 1 } else { 2 };
+        Ok(Reader { info, at, start: at })
+    }
+
+    /// The next frame, or None at the end. A frame whose CRC-16 is wrong is an error; the next
+    /// call looks for the frame after it.
+    pub fn next(&mut self, b: &[u8]) -> Option<Result<Frame, Error>> {
+        loop {
+            if self.at + 2 > b.len() {
+                return None;
+            }
+            let Some(h) = head(b, self.at, &self.info) else {
+                // not a frame after all (a sync code inside the audio, or none): look further
+                self.at += 1;
+                continue;
+            };
+            let start = self.at;
+            // were this frame bad, the next call starts just past its sync code
+            self.at += 1;
+            return Some(self.frame(b, start, h));
+        }
+    }
+
+    fn frame(&mut self, b: &[u8], start: usize, h: Head) -> Result<Frame, Error> {
+        let mut r = Bits { b, pos: h.body_bit };
+        let n_ch = if h.chan <= 7 { h.chan + 1 } else { 2 };
         let mut chs: Vec<Vec<i64>> = Vec::with_capacity(n_ch as usize);
         for c in 0..n_ch {
             // the side channel has one bit more
-            let extra = match (chan, c) {
+            let extra = match (h.chan, c) {
                 (8, 1) | (9, 0) | (10, 1) => 1,
                 _ => 0,
             };
-            chs.push(subframe(&mut r, block, bps + extra)?);
+            chs.push(subframe(&mut r, h.block, h.bps + extra)?);
         }
         r.align();
         let end = r.pos / 8;
@@ -273,19 +356,19 @@ pub fn decode(b: &[u8]) -> Result<Sound, Error> {
         if crc16(&b[start..end]) != want {
             return Err(Error::Bad("FLAC: a frame's CRC-16 does not match"));
         }
-        match chan {
+        match h.chan {
             8 => {
-                for i in 0..block {
+                for i in 0..h.block {
                     chs[1][i] = chs[0][i] - chs[1][i];
                 }
             }
             9 => {
-                for i in 0..block {
+                for i in 0..h.block {
                     chs[0][i] += chs[1][i];
                 }
             }
             10 => {
-                for i in 0..block {
+                for i in 0..h.block {
                     let (mid, side) = (chs[0][i], chs[1][i]);
                     let mid = (mid << 1) | (side & 1);
                     chs[0][i] = (mid + side) >> 1;
@@ -294,12 +377,62 @@ pub fn decode(b: &[u8]) -> Result<Sound, Error> {
             }
             _ => {}
         }
-        for i in 0..block {
+        let mut samples = Vec::with_capacity(h.block * chs.len());
+        for i in 0..h.block {
             for ch in &chs {
                 samples.push(ch[i] as i32);
             }
         }
-        at = end + 2;
+        self.at = end + 2;
+        Ok(Frame { first: h.first, samples })
     }
-    Ok(Sound { rate, channels, bits, samples })
+
+    /// The first frame at or after byte `from` (none: past the last): its place and first sample.
+    fn frame_from(&self, b: &[u8], from: usize) -> Option<(usize, u64)> {
+        (from.max(self.start)..b.len().saturating_sub(2)).find_map(|at| head(b, at, &self.info).map(|h| (at, h.first)))
+    }
+
+    /// Moves to the frame holding sample `sample` (per channel), found by where it should be in
+    /// the file and then frame by frame; the next frame read starts there. The number of the
+    /// frame's first sample, at or before `sample` (the start, for a sample before it; the last
+    /// frame, for one past the end).
+    pub fn seek(&mut self, b: &[u8], sample: u64) -> u64 {
+        let Some((first_at, _)) = self.frame_from(b, self.start) else {
+            self.at = b.len();
+            return 0;
+        };
+        let total = self.info.total.max(1);
+        let span = b.len().saturating_sub(first_at) as u64;
+        // where it would be if every sample took as many bytes; a frame found past it is backed off
+        let mut guess = first_at + (span as u128 * sample.min(total) as u128 / total as u128) as usize;
+        let mut found = self.frame_from(b, guess).unwrap_or((first_at, 0));
+        let per = (span / total).max(1) as usize * self.info.channels.max(1) as usize;
+        let mut tries = 0;
+        while found.1 > sample && found.0 > first_at && tries < 24 {
+            let back = ((found.1 - sample) as usize).saturating_mul(per).max(8192) << tries.min(8);
+            guess = guess.saturating_sub(back).max(first_at);
+            found = self.frame_from(b, guess).unwrap_or((first_at, 0));
+            tries += 1;
+        }
+        if found.1 > sample {
+            found = (first_at, 0);
+        }
+        // then forward, frame by frame, while the next one still starts at or before it
+        while let Some(next) = self.frame_from(b, found.0 + 2).filter(|n| n.1 <= sample && n.1 > found.1) {
+            found = next;
+        }
+        self.at = found.0;
+        found.1
+    }
+}
+
+/// Decodes a FLAC file to its samples, channels interleaved, at the file's own bit depth.
+pub fn decode(b: &[u8]) -> Result<Sound, Error> {
+    let mut r = Reader::open(b)?;
+    let info = r.info;
+    let mut samples: Vec<i32> = Vec::with_capacity((info.total as usize).min(1 << 26) * info.channels as usize);
+    while let Some(f) = r.next(b) {
+        samples.extend_from_slice(&f?.samples);
+    }
+    Ok(Sound { rate: info.rate, channels: info.channels, bits: info.bits, samples })
 }

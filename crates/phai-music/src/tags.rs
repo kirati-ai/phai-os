@@ -1,0 +1,870 @@
+//! What a song file says of itself, read from each format's specification without decoding its
+//! sound: FLAC's metadata blocks (RFC 9639 8: STREAMINFO for the length, VORBIS_COMMENT, PICTURE),
+//! Ogg's comment header (Vorbis I 5, the same comments in Opus's OpusTags, RFC 7845 5.2) with its
+//! METADATA_BLOCK_PICTURE, WAV's LIST INFO chunk (RIFF 1.0), MP3's ID3v2 (2.2, 2.3, 2.4) and its
+//! first frame for the length. MP3, Opus and AAC are listed with their tags but not played yet.
+//!
+//! Only the head of a file is read (and Ogg's last page, for the length): a library of fifty
+//! thousand songs is read in minutes, not hours. Nothing here panics on a damaged file; what
+//! cannot be read is left empty, and the name comes from the file's name.
+
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::Path;
+
+/// What kind of file a song is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Format {
+    Flac,
+    Vorbis,
+    Wav,
+    Mp3,
+    Opus,
+    Aac,
+    #[default]
+    Other,
+}
+
+impl Format {
+    /// Whether phai-audio decodes it (MP3, AAC and Opus come later: blueprint 2.8 ภ1).
+    pub fn playable(self) -> bool {
+        matches!(self, Format::Flac | Format::Vorbis | Format::Wav)
+    }
+
+    /// Its name as people know it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Format::Flac => "FLAC",
+            Format::Vorbis => "Ogg Vorbis",
+            Format::Wav => "WAV",
+            Format::Mp3 => "MP3",
+            Format::Opus => "Opus",
+            Format::Aac => "AAC",
+            Format::Other => "?",
+        }
+    }
+
+    /// By the file's name (a guess the bytes correct).
+    pub fn of_name(path: &Path) -> Option<Format> {
+        let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+        Some(match ext.as_str() {
+            "flac" => Format::Flac,
+            "ogg" | "oga" => Format::Vorbis,
+            "wav" | "wave" => Format::Wav,
+            "mp3" => Format::Mp3,
+            "opus" => Format::Opus,
+            "m4a" | "aac" | "mp4" => Format::Aac,
+            _ => return None,
+        })
+    }
+}
+
+/// A song's tags and what its sound is.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Tags {
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub album_artist: String,
+    pub genre: String,
+    pub year: String,
+    pub track: u32,
+    pub disc: u32,
+    pub seconds: f64,
+    pub rate: u32,
+    pub channels: u32,
+    pub bits: u32,
+    pub format: Format,
+    /// ReplayGain (in dB) and peaks, when the file has them.
+    pub gain_track: Option<f32>,
+    pub gain_album: Option<f32>,
+    pub peak_track: Option<f32>,
+    pub peak_album: Option<f32>,
+    /// It holds a picture (the album's cover).
+    pub art: bool,
+}
+
+/// The most of a file's head read for its tags (a cover inside can be large).
+const MOST: u64 = 16 << 20;
+
+/// The tags of the song at `path`; what is missing is filled from its name. An error (in Thai,
+/// for people) when it cannot be opened at all.
+pub fn read(path: &Path) -> Result<Tags, String> {
+    let mut f = File::open(path).map_err(|e| open_words(&e))?;
+    let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+    let mut head = vec![0u8; len.min(256 << 10) as usize];
+    let n = read_full(&mut f, &mut head);
+    head.truncate(n);
+    let mut t = Tags { format: Format::of_name(path).unwrap_or_default(), ..Tags::default() };
+    if head.starts_with(b"fLaC") {
+        t.format = Format::Flac;
+        flac_blocks(&mut f, &mut t, None);
+    } else if head.starts_with(b"OggS") {
+        ogg(&mut f, &head, len, &mut t);
+    } else if head.starts_with(b"RIFF") && head.get(8..12) == Some(b"WAVE") {
+        t.format = Format::Wav;
+        wav(&mut f, len, &mut t);
+    } else if head.starts_with(b"ID3") || mp3_frame(&head, 0).is_some() {
+        t.format = Format::Mp3;
+        mp3(&mut f, &head, len, &mut t);
+    } else if head.get(4..8) == Some(b"ftyp") {
+        t.format = Format::Aac;
+    } else if !head.is_empty() && Format::of_name(path).is_some_and(|k| k.playable()) {
+        // a .flac or .ogg whose bytes are something else (a page saved by a browser, a damaged copy)
+        t.format = Format::Other;
+    }
+    from_name(path, &mut t);
+    Ok(t)
+}
+
+/// Words for why a file could not be opened.
+pub fn open_words(e: &std::io::Error) -> String {
+    match e.kind() {
+        std::io::ErrorKind::NotFound => "ไม่พบไฟล์ (ถูกลบ ย้าย หรือถอดไดรฟ์ออกแล้ว)".into(),
+        std::io::ErrorKind::PermissionDenied => "ไม่มีสิทธิ์เปิดไฟล์นี้".into(),
+        _ => format!("เปิดไฟล์ไม่ได้: {e}"),
+    }
+}
+
+fn read_full(f: &mut File, buf: &mut [u8]) -> usize {
+    let mut n = 0;
+    while n < buf.len() {
+        match f.read(&mut buf[n..]) {
+            Ok(0) | Err(_) => break,
+            Ok(k) => n += k,
+        }
+    }
+    n
+}
+
+/// `n` bytes at `at` of the file (fewer at its end).
+fn bytes_at(f: &mut File, at: u64, n: u64) -> Vec<u8> {
+    if f.seek(SeekFrom::Start(at)).is_err() {
+        return Vec::new();
+    }
+    let mut v = vec![0u8; n.min(MOST) as usize];
+    let k = read_full(f, &mut v);
+    v.truncate(k);
+    v
+}
+
+/// The title, track and album from the file's name and folder when the tags have none:
+/// `03 - ชื่อเพลง.flac` is track 3; `ศิลปิน - ชื่อเพลง.flac` gives the artist too.
+pub fn from_name(path: &Path, t: &mut Tags) {
+    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut rest = stem.trim();
+    // a leading track number: "03 ", "03. ", "03 - ", "3-"
+    let digits: usize = rest.chars().take_while(|c| c.is_ascii_digit()).count();
+    if digits > 0 && digits <= 3 && rest.len() > digits {
+        let after = rest[digits..].trim_start_matches([' ', '.', '-', '_']).trim_start();
+        if after.len() < rest.len() - digits && !after.is_empty() {
+            if t.track == 0 {
+                t.track = rest[..digits].parse().unwrap_or(0);
+            }
+            rest = after;
+        }
+    }
+    if t.title.trim().is_empty() {
+        match rest.split_once(" - ") {
+            Some((a, b)) if t.artist.trim().is_empty() && !a.trim().is_empty() && !b.trim().is_empty() => {
+                t.artist = a.trim().to_string();
+                t.title = b.trim().to_string();
+            }
+            _ => t.title = if rest.is_empty() { stem.clone() } else { rest.to_string() },
+        }
+    }
+}
+
+/// A comment's KEY=value given to the tags (Vorbis I 5.2.2's field names, case not minded).
+fn comment(t: &mut Tags, key: &str, value: &str, art: &mut Option<Vec<u8>>) {
+    let v = value.trim();
+    let num = |s: &str| s.split('/').next().unwrap_or("").trim().parse::<u32>().unwrap_or(0);
+    let db = |s: &str| s.trim().trim_end_matches("dB").trim_end_matches("db").trim().parse::<f32>().ok();
+    match key.to_ascii_uppercase().as_str() {
+        "TITLE" if t.title.is_empty() => t.title = v.into(),
+        "ARTIST" if t.artist.is_empty() => t.artist = v.into(),
+        "ALBUM" if t.album.is_empty() => t.album = v.into(),
+        "ALBUMARTIST" | "ALBUM ARTIST" | "ALBUM_ARTIST" if t.album_artist.is_empty() => t.album_artist = v.into(),
+        "GENRE" if t.genre.is_empty() => t.genre = v.into(),
+        "DATE" | "YEAR" if t.year.is_empty() => t.year = v.chars().take(4).collect(),
+        "TRACKNUMBER" => t.track = num(v),
+        "DISCNUMBER" => t.disc = num(v),
+        "REPLAYGAIN_TRACK_GAIN" => t.gain_track = db(v),
+        "REPLAYGAIN_ALBUM_GAIN" => t.gain_album = db(v),
+        "REPLAYGAIN_TRACK_PEAK" => t.peak_track = v.parse().ok(),
+        "REPLAYGAIN_ALBUM_PEAK" => t.peak_album = v.parse().ok(),
+        "METADATA_BLOCK_PICTURE" => {
+            t.art = true;
+            if art.is_none() {
+                *art = base64(v).and_then(|b| flac_picture(&b)).map(|(_, d)| d);
+            }
+        }
+        "COVERART" => {
+            t.art = true;
+            if art.is_none() {
+                *art = base64(v);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// A Vorbis comment block (Vorbis I 5.2.1; FLAC's VORBIS_COMMENT and Opus's OpusTags without
+/// their framing): the vendor, then each KEY=value.
+fn vorbis_comments(b: &[u8], t: &mut Tags, art: &mut Option<Vec<u8>>) {
+    let u32le = |at: usize| b.get(at..at + 4).map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]) as usize);
+    let Some(vendor) = u32le(0) else { return };
+    let mut at = 4usize.saturating_add(vendor);
+    let Some(count) = u32le(at) else { return };
+    at += 4;
+    for _ in 0..count.min(10_000) {
+        let Some(len) = u32le(at) else { return };
+        let Some(field) = b.get(at + 4..(at + 4).saturating_add(len)) else { return };
+        at += 4 + len;
+        let s = String::from_utf8_lossy(field);
+        if let Some((k, v)) = s.split_once('=') {
+            comment(t, k, v, art);
+        }
+    }
+}
+
+/// A FLAC PICTURE block's body (RFC 9639 8.8): its picture type and its image's bytes.
+pub fn flac_picture(b: &[u8]) -> Option<(u32, Vec<u8>)> {
+    let u32be = |at: usize| b.get(at..at + 4).map(|s| u32::from_be_bytes([s[0], s[1], s[2], s[3]]) as usize);
+    let kind = u32be(0)? as u32;
+    let mime = u32be(4)?;
+    let mut at = 8usize.checked_add(mime)?;
+    let desc = u32be(at)?;
+    at = at.checked_add(4 + desc + 16)?;
+    let len = u32be(at)?;
+    Some((kind, b.get(at + 4..(at + 4).checked_add(len)?)?.to_vec()))
+}
+
+/// Base64 (RFC 4648 4), the padding and any line breaks forgiven. None for other letters.
+pub fn base64(s: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(s.len() * 3 / 4);
+    let (mut acc, mut n) = (0u32, 0);
+    for c in s.bytes() {
+        let v = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' | b'-' => 62,
+            b'/' | b'_' => 63,
+            b'=' | b'\r' | b'\n' | b' ' => continue,
+            _ => return None,
+        };
+        acc = acc << 6 | v as u32;
+        n += 6;
+        if n >= 8 {
+            n -= 8;
+            out.push((acc >> n) as u8);
+        }
+    }
+    Some(out)
+}
+
+/// FLAC's metadata blocks, each header read and its body only when wanted (a large cover is
+/// stepped over unless `art` asks for it).
+fn flac_blocks(f: &mut File, t: &mut Tags, mut art: Option<&mut Option<Vec<u8>>>) {
+    let mut at = 4u64;
+    for _ in 0..1000 {
+        let h = bytes_at(f, at, 4);
+        if h.len() < 4 {
+            return;
+        }
+        let kind = h[0] & 0x7F;
+        let len = u32::from_be_bytes([0, h[1], h[2], h[3]]) as u64;
+        let body = at + 4;
+        match kind {
+            0 => {
+                let b = bytes_at(f, body, len.min(34));
+                if b.len() >= 18 {
+                    let rate = (b[10] as u32) << 12 | (b[11] as u32) << 4 | (b[12] as u32) >> 4;
+                    let channels = ((b[12] >> 1) & 7) as u32 + 1;
+                    let bits = (((b[12] & 1) << 4) | (b[13] >> 4)) as u32 + 1;
+                    let total = ((b[13] & 0x0F) as u64) << 32 | u32::from_be_bytes([b[14], b[15], b[16], b[17]]) as u64;
+                    t.rate = rate;
+                    t.channels = channels;
+                    t.bits = bits;
+                    if rate > 0 {
+                        t.seconds = total as f64 / rate as f64;
+                    }
+                }
+            }
+            4 => {
+                let b = bytes_at(f, body, len);
+                let mut none = None;
+                vorbis_comments(&b, t, art.as_deref_mut().unwrap_or(&mut none));
+            }
+            6 => {
+                t.art = true;
+                if let Some(a) = art.as_deref_mut() {
+                    // the front cover (type 3) first, else the first picture
+                    let b = bytes_at(f, body, len);
+                    if let Some((k, d)) = flac_picture(&b) {
+                        if a.is_none() || k == 3 {
+                            *a = Some(d);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        at = body + len;
+        if h[0] & 0x80 != 0 {
+            return;
+        }
+    }
+}
+
+/// The packets that begin an Ogg stream (RFC 3533), as far as `want` whole ones, from pages read
+/// one after another; damaged pages end it.
+fn ogg_packets(f: &mut File, want: usize) -> Vec<Vec<u8>> {
+    let (mut out, mut cur) = (Vec::new(), Vec::new());
+    let mut at = 0u64;
+    while out.len() < want && at < MOST {
+        let h = bytes_at(f, at, 27);
+        if h.len() < 27 || &h[..4] != b"OggS" {
+            break;
+        }
+        let segs = h[26] as u64;
+        let table = bytes_at(f, at + 27, segs);
+        if table.len() as u64 != segs {
+            break;
+        }
+        let size: u64 = table.iter().map(|x| *x as u64).sum();
+        let body = bytes_at(f, at + 27 + segs, size);
+        let mut p = 0;
+        for &s in &table {
+            let Some(part) = body.get(p..p + s as usize) else { break };
+            cur.extend_from_slice(part);
+            p += s as usize;
+            if s < 255 {
+                out.push(std::mem::take(&mut cur));
+                if out.len() >= want {
+                    break;
+                }
+            }
+        }
+        at += 27 + segs + size;
+    }
+    out
+}
+
+/// The granule of the last page in the file's last 70 KB (A.2: the stream's length).
+fn ogg_last_granule(f: &mut File, len: u64) -> u64 {
+    let from = len.saturating_sub(70_000);
+    let tail = bytes_at(f, from, len - from);
+    let mut g = 0;
+    let mut at = 0;
+    while let Some(k) = tail.get(at..).and_then(|t| t.windows(4).position(|w| w == b"OggS")) {
+        let p = at + k;
+        if let Some(b) = tail.get(p + 6..p + 14) {
+            let v = u64::from_le_bytes(b.try_into().unwrap_or([0; 8]));
+            if v != u64::MAX && tail.get(p + 4) == Some(&0) {
+                g = v;
+            }
+        }
+        at = p + 4;
+    }
+    g
+}
+
+fn ogg(f: &mut File, head: &[u8], len: u64, t: &mut Tags) {
+    let p = ogg_packets(f, 2);
+    let Some(id) = p.first() else { return };
+    let mut none = None;
+    if id.starts_with(b"\x01vorbis") && id.len() >= 16 {
+        t.format = Format::Vorbis;
+        t.channels = id[11] as u32;
+        t.rate = u32::from_le_bytes([id[12], id[13], id[14], id[15]]);
+        if let Some(c) = p.get(1).filter(|c| c.starts_with(b"\x03vorbis")) {
+            vorbis_comments(&c[7..], t, &mut none);
+        }
+        if t.rate > 0 {
+            t.seconds = ogg_last_granule(f, len) as f64 / t.rate as f64;
+        }
+    } else if id.starts_with(b"OpusHead") && id.len() >= 19 {
+        t.format = Format::Opus;
+        t.channels = id[9] as u32;
+        t.rate = 48_000;
+        let pre_skip = u16::from_le_bytes([id[10], id[11]]) as u64;
+        if let Some(c) = p.get(1).filter(|c| c.starts_with(b"OpusTags")) {
+            vorbis_comments(&c[8..], t, &mut none);
+        }
+        t.seconds = ogg_last_granule(f, len).saturating_sub(pre_skip) as f64 / 48_000.0;
+    }
+    let _ = head;
+}
+
+fn wav(f: &mut File, len: u64, t: &mut Tags) {
+    let mut at = 12u64;
+    let mut block = 0u64;
+    for _ in 0..1000 {
+        let h = bytes_at(f, at, 8);
+        if h.len() < 8 {
+            return;
+        }
+        let size = u32::from_le_bytes([h[4], h[5], h[6], h[7]]) as u64;
+        let body = at + 8;
+        match &h[..4] {
+            b"fmt " => {
+                let b = bytes_at(f, body, size.min(40));
+                if b.len() >= 16 {
+                    t.channels = u16::from_le_bytes([b[2], b[3]]) as u32;
+                    t.rate = u32::from_le_bytes([b[4], b[5], b[6], b[7]]);
+                    block = u16::from_le_bytes([b[12], b[13]]) as u64;
+                    t.bits = u16::from_le_bytes([b[14], b[15]]) as u32;
+                }
+            }
+            b"data" => {
+                let real = size.min(len.saturating_sub(body));
+                if block > 0 && t.rate > 0 {
+                    t.seconds = (real / block) as f64 / t.rate as f64;
+                }
+            }
+            b"LIST" => {
+                let b = bytes_at(f, body, size.min(1 << 20));
+                if b.starts_with(b"INFO") {
+                    let mut p = 4;
+                    while p + 8 <= b.len() {
+                        let n = u32::from_le_bytes([b[p + 4], b[p + 5], b[p + 6], b[p + 7]]) as usize;
+                        let Some(v) = b.get(p + 8..p + 8 + n) else { break };
+                        let s = text_8bit(v.split(|c| *c == 0).next().unwrap_or(&[]));
+                        let mut none = None;
+                        let key = match &b[p..p + 4] {
+                            b"INAM" => "TITLE",
+                            b"IART" => "ARTIST",
+                            b"IPRD" => "ALBUM",
+                            b"IGNR" => "GENRE",
+                            b"ICRD" => "DATE",
+                            b"ITRK" | b"IPRT" => "TRACKNUMBER",
+                            _ => "",
+                        };
+                        comment(t, key, &s, &mut none);
+                        p += 8 + n + (n & 1);
+                    }
+                }
+            }
+            _ => {}
+        }
+        at = body + size + (size & 1);
+        if at >= len {
+            return;
+        }
+    }
+}
+
+/// Text of one byte a letter: UTF-8 when it is that, else Thai's TIS-620 (Windows-874) when its
+/// high bytes are all Thai letters (Thai songs' tags are often written so), else ISO-8859-1.
+pub fn text_8bit(b: &[u8]) -> String {
+    if let Ok(s) = std::str::from_utf8(b) {
+        return s.to_string();
+    }
+    // Thai when every high byte is a Thai letter and every vowel or tone mark written above or
+    // below follows a Thai letter ("Caf\xE9" is Latin-1: a tone mark cannot follow an f)
+    let mark = |c: u8| c == 0xD1 || (0xD4..=0xDA).contains(&c) || (0xE7..=0xEE).contains(&c);
+    let thai = b.iter().any(|c| *c >= 0x80)
+        && b.iter().enumerate().all(|(i, &c)| c < 0x80 || ((0xA1..=0xFB).contains(&c) && (!mark(c) || (i > 0 && b[i - 1] >= 0xA1))));
+    b.iter().map(|&c| if thai && c >= 0xA1 { char::from_u32(0x0E01 + (c - 0xA1) as u32).unwrap_or('?') } else { c as char }).collect()
+}
+
+/// UTF-16 with a byte-order mark (or big-endian without one).
+fn utf16(b: &[u8], big_default: bool) -> String {
+    let (big, b) = match b {
+        [0xFE, 0xFF, rest @ ..] => (true, rest),
+        [0xFF, 0xFE, rest @ ..] => (false, rest),
+        _ => (big_default, b),
+    };
+    let units: Vec<u16> = b.chunks_exact(2).map(|c| if big { u16::from_be_bytes([c[0], c[1]]) } else { u16::from_le_bytes([c[0], c[1]]) }).collect();
+    String::from_utf16_lossy(&units)
+}
+
+/// An ID3v2 text (its first byte the encoding: 0 Latin-1, 1 UTF-16, 2 UTF-16BE, 3 UTF-8).
+fn id3_text(b: &[u8]) -> String {
+    let Some((&enc, rest)) = b.split_first() else { return String::new() };
+    let s = match enc {
+        1 => utf16(rest, false),
+        2 => utf16(rest, true),
+        3 => String::from_utf8_lossy(rest).into_owned(),
+        _ => text_8bit(rest),
+    };
+    s.trim_end_matches('\0').split('\0').next().unwrap_or("").to_string()
+}
+
+/// ID3v1's genres 0-79 (the list ID3v2's "(17)" points into), as Winamp kept them.
+const GENRES: [&str; 80] = [
+    "Blues", "Classic Rock", "Country", "Dance", "Disco", "Funk", "Grunge", "Hip-Hop", "Jazz", "Metal", "New Age", "Oldies", "Other", "Pop", "R&B", "Rap", "Reggae", "Rock", "Techno", "Industrial",
+    "Alternative", "Ska", "Death Metal", "Pranks", "Soundtrack", "Euro-Techno", "Ambient", "Trip-Hop", "Vocal", "Jazz+Funk", "Fusion", "Trance", "Classical", "Instrumental", "Acid", "House", "Game", "Sound Clip", "Gospel", "Noise",
+    "Alternative Rock", "Bass", "Soul", "Punk", "Space", "Meditative", "Instrumental Pop", "Instrumental Rock", "Ethnic", "Gothic", "Darkwave", "Techno-Industrial", "Electronic", "Pop-Folk", "Eurodance", "Dream", "Southern Rock", "Comedy", "Cult", "Gangsta",
+    "Top 40", "Christian Rap", "Pop/Funk", "Jungle", "Native American", "Cabaret", "New Wave", "Psychedelic", "Rave", "Showtunes", "Trailer", "Lo-Fi", "Tribal", "Acid Punk", "Acid Jazz", "Polka", "Retro", "Musical", "Rock & Roll", "Hard Rock",
+];
+
+/// An ID3v2 tag at the head of `b` (id3.org's 2.2, 2.3 and 2.4 structures): its frames given to
+/// the tags; the picture's bytes when `art` asks. How long the tag is.
+fn id3v2(b: &[u8], t: &mut Tags, mut art: Option<&mut Option<Vec<u8>>>) -> usize {
+    if b.len() < 10 || &b[..3] != b"ID3" {
+        return 0;
+    }
+    let ver = b[3];
+    let flags = b[5];
+    let size = b[6..10].iter().fold(0usize, |a, &c| a << 7 | (c & 0x7F) as usize);
+    let end = (10 + size).min(b.len());
+    let mut body: Vec<u8> = b[10..end].to_vec();
+    // the whole tag unsynchronised (2.3): FF 00 back to FF
+    if flags & 0x80 != 0 && ver < 4 {
+        let mut out = Vec::with_capacity(body.len());
+        let mut i = 0;
+        while i < body.len() {
+            out.push(body[i]);
+            if body[i] == 0xFF && body.get(i + 1) == Some(&0) {
+                i += 1;
+            }
+            i += 1;
+        }
+        body = out;
+    }
+    let mut p = 0;
+    // an extended header stepped over
+    if flags & 0x40 != 0 && body.len() >= 4 {
+        let n = if ver == 4 { body[..4].iter().fold(0usize, |a, &c| a << 7 | (c & 0x7F) as usize) } else { 4 + u32::from_be_bytes([body[0], body[1], body[2], body[3]]) as usize };
+        p = n.min(body.len());
+    }
+    let (id_len, head) = if ver == 2 { (3, 6) } else { (4, 10) };
+    let mut none = None;
+    while p + head <= body.len() {
+        let id = &body[p..p + id_len];
+        if id[0] == 0 {
+            break;
+        }
+        let n = match ver {
+            2 => (body[p + 3] as usize) << 16 | (body[p + 4] as usize) << 8 | body[p + 5] as usize,
+            4 => body[p + 4..p + 8].iter().fold(0usize, |a, &c| a << 7 | (c & 0x7F) as usize),
+            _ => u32::from_be_bytes([body[p + 4], body[p + 5], body[p + 6], body[p + 7]]) as usize,
+        };
+        let Some(data) = body.get(p + head..(p + head).saturating_add(n)) else { break };
+        let key = match id {
+            b"TIT2" | b"TT2" => "TITLE",
+            b"TPE1" | b"TP1" => "ARTIST",
+            b"TALB" | b"TAL" => "ALBUM",
+            b"TPE2" | b"TP2" => "ALBUMARTIST",
+            b"TRCK" | b"TRK" => "TRACKNUMBER",
+            b"TPOS" | b"TPA" => "DISCNUMBER",
+            b"TYER" | b"TDRC" | b"TYE" => "DATE",
+            b"TCON" | b"TCO" => "GENRE",
+            _ => "",
+        };
+        if !key.is_empty() {
+            let mut v = id3_text(data);
+            if key == "GENRE" {
+                // "(17)" or "17": ID3v1's list
+                let k = v.trim_start_matches('(').split(')').next().unwrap_or("");
+                if let Ok(i) = k.parse::<usize>() {
+                    if let Some(g) = GENRES.get(i) {
+                        v = g.to_string();
+                    }
+                }
+            }
+            comment(t, key, &v, &mut none);
+        } else if id == b"APIC" || id == b"PIC" {
+            t.art = true;
+            if let Some(a) = art.as_deref_mut().filter(|a| a.is_none()) {
+                *a = id3_picture(data, ver == 2);
+            }
+        } else if id == b"TXXX" {
+            // ReplayGain written by foobar2000 and others: a description and a value
+            let s = id3_text(data);
+            let enc = data.first().copied().unwrap_or(0);
+            let parts: Vec<String> = if enc == 1 || enc == 2 { utf16(&data[1..], enc == 2).split('\0').map(str::to_string).collect() } else { String::from_utf8_lossy(&data[1.min(data.len())..]).split('\0').map(str::to_string).collect() };
+            if parts.len() >= 2 {
+                comment(t, &parts[0], &parts[1], &mut none);
+            }
+            let _ = s;
+        }
+        p += head + n;
+    }
+    end
+}
+
+/// An APIC (or 2.2's PIC) frame's image bytes.
+fn id3_picture(d: &[u8], v22: bool) -> Option<Vec<u8>> {
+    let enc = *d.first()?;
+    let mut p = 1;
+    if v22 {
+        p += 3;
+    } else {
+        p += d.get(p..)?.iter().position(|c| *c == 0)? + 1;
+    }
+    p += 1; // the picture's type
+    // the description, ended by one zero (two for UTF-16)
+    if enc == 1 || enc == 2 {
+        let rest = d.get(p..)?;
+        let k = rest.chunks_exact(2).position(|c| c == [0, 0])?;
+        p += k * 2 + 2;
+    } else {
+        p += d.get(p..)?.iter().position(|c| *c == 0)? + 1;
+    }
+    Some(d.get(p..)?.to_vec())
+}
+
+/// An MPEG audio frame's header at `at` (ISO/IEC 11172-3 2.4.1.3): its bitrate in kbit/s, rate,
+/// channels and samples a frame.
+fn mp3_frame(b: &[u8], at: usize) -> Option<(u32, u32, u32, u32)> {
+    let h = b.get(at..at + 4)?;
+    if h[0] != 0xFF || h[1] & 0xE0 != 0xE0 {
+        return None;
+    }
+    let version = (h[1] >> 3) & 3; // 3: MPEG-1, 2: MPEG-2, 0: MPEG-2.5
+    let layer = (h[1] >> 1) & 3; // 1: layer III
+    let bi = (h[2] >> 4) as usize;
+    let ri = ((h[2] >> 2) & 3) as usize;
+    if version == 1 || layer == 0 || bi == 0 || bi == 15 || ri == 3 {
+        return None;
+    }
+    const V1L3: [u32; 15] = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320];
+    const V2L3: [u32; 15] = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160];
+    let rate = [44_100, 48_000, 32_000][ri] >> match version {
+        3 => 0,
+        2 => 1,
+        _ => 2,
+    };
+    let kbps = if version == 3 { V1L3[bi] } else { V2L3[bi] };
+    let channels = if h[3] >> 6 == 3 { 1 } else { 2 };
+    let per = if version == 3 { 1152 } else { 576 };
+    Some((kbps, rate, channels, per))
+}
+
+fn mp3(f: &mut File, head: &[u8], len: u64, t: &mut Tags) {
+    let tag_len = id3v2(head, t, None);
+    // a tag longer than the head read: read it whole
+    let tag_len = if tag_len >= head.len() && head.len() >= 10 {
+        let size = head[6..10].iter().fold(0usize, |a, &c| a << 7 | (c & 0x7F) as usize) + 10;
+        let whole = bytes_at(f, 0, size as u64 + 4096);
+        let mut fresh = Tags { format: t.format, ..Tags::default() };
+        id3v2(&whole, &mut fresh, None);
+        *t = fresh;
+        size
+    } else {
+        tag_len
+    };
+    let after = bytes_at(f, tag_len as u64, 16 << 10);
+    let Some(k) = (0..after.len().saturating_sub(4)).find(|&i| mp3_frame(&after, i).is_some()) else { return };
+    let (kbps, rate, channels, per) = mp3_frame(&after, k).unwrap_or((128, 44_100, 2, 1152));
+    t.rate = rate;
+    t.channels = channels;
+    // a Xing or Info header in the first frame says how many frames there are
+    let side = after.get(k..).unwrap_or(&[]);
+    let frames = side.windows(4).take(64).position(|w| w == b"Xing" || w == b"Info").and_then(|x| {
+        let p = &side[x + 4..];
+        (p.len() >= 8 && p[3] & 1 != 0).then(|| u32::from_be_bytes([p[4], p[5], p[6], p[7]]))
+    });
+    t.seconds = match frames {
+        Some(n) => n as f64 * per as f64 / rate as f64,
+        None if kbps > 0 => len.saturating_sub(tag_len as u64) as f64 * 8.0 / (kbps as f64 * 1000.0),
+        None => 0.0,
+    };
+}
+
+/// The song's cover picture's bytes (PNG or JPEG), when it holds one: FLAC's PICTURE (the front
+/// cover first), Ogg's METADATA_BLOCK_PICTURE, ID3's APIC.
+pub fn art(path: &Path) -> Option<Vec<u8>> {
+    let mut f = File::open(path).ok()?;
+    let len = f.metadata().ok()?.len();
+    let head = bytes_at(&mut f, 0, 16);
+    let mut t = Tags::default();
+    let mut pic = None;
+    if head.starts_with(b"fLaC") {
+        flac_blocks(&mut f, &mut t, Some(&mut pic));
+    } else if head.starts_with(b"OggS") {
+        let p = ogg_packets(&mut f, 2);
+        if let Some(c) = p.get(1) {
+            let skip = if c.starts_with(b"\x03vorbis") { 7 } else if c.starts_with(b"OpusTags") { 8 } else { return None };
+            vorbis_comments(&c[skip..], &mut t, &mut pic);
+        }
+    } else if head.starts_with(b"ID3") {
+        let size = head[6..10].iter().fold(0usize, |a, &c| a << 7 | (c & 0x7F) as usize) + 10;
+        let whole = bytes_at(&mut f, 0, (size as u64).min(len));
+        id3v2(&whole, &mut t, Some(&mut pic));
+    }
+    pic.filter(|p| !p.is_empty())
+}
+
+/// A picture file beside the song (cover.jpg, folder.jpg, front.png...), as Windows' players use.
+pub fn art_beside(path: &Path) -> Option<Vec<u8>> {
+    let dir = path.parent()?;
+    for name in ["cover", "folder", "front", "album", "Cover", "Folder", "Front", "AlbumArtSmall", "AlbumArt"] {
+        for ext in ["jpg", "jpeg", "png", "JPG", "PNG"] {
+            let p = dir.join(format!("{name}.{ext}"));
+            if let Ok(b) = std::fs::read(&p) {
+                if !b.is_empty() && b.len() < MOST as usize {
+                    return Some(b);
+                }
+            }
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::demo;
+
+    fn tmp(name: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("phai-music-tags-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// A FLAC file's comments, its length from STREAMINFO, its cover: Thai words kept whole.
+    #[test]
+    fn flac_tags_and_cover() {
+        let d = tmp("flac");
+        let song = demo::Song { title: "ลมหนาว", artist: "วงไผ่", album: "ฤดูกาล", year: "2569", track: 3, genre: "ลูกทุ่ง", seconds: 185, tone: 440.0 };
+        let p = d.join("x.flac");
+        std::fs::write(&p, demo::flac(&song, Some(&demo::cover(32, 1)), 44_100)).unwrap();
+        let t = read(&p).unwrap();
+        assert_eq!((t.title.as_str(), t.artist.as_str(), t.album.as_str(), t.year.as_str(), t.genre.as_str(), t.track), ("ลมหนาว", "วงไผ่", "ฤดูกาล", "2569", "ลูกทุ่ง", 3));
+        assert_eq!((t.format, t.rate, t.channels, t.bits), (Format::Flac, 44_100, 2, 16));
+        assert!((t.seconds - 185.0).abs() < 0.01, "{}", t.seconds);
+        assert!(t.art);
+        let a = art(&p).expect("its cover");
+        let img = phai_image::decode(&a).unwrap();
+        assert_eq!((img.width, img.height), (32, 32));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Ogg Vorbis: the comment header read, the length from the last page.
+    #[test]
+    fn vorbis_tags_and_length() {
+        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../phai-audio/tests/data/stereo44.ogg");
+        let t = read(&p).unwrap();
+        assert_eq!((t.format, t.rate, t.channels), (Format::Vorbis, 44_100, 2));
+        let whole = phai_audio::vorbis::decode(&std::fs::read(&p).unwrap()).unwrap();
+        assert!((t.seconds - whole.samples.len() as f64 / 2.0 / 44_100.0).abs() < 0.001);
+        assert_eq!(t.title, "stereo44", "no tags: the file's name");
+        // a comment header with a picture inside, as base64 (METADATA_BLOCK_PICTURE)
+        let mut tt = Tags::default();
+        let mut pic = None;
+        let mut block = Vec::new();
+        block.extend_from_slice(&3u32.to_be_bytes());
+        block.extend_from_slice(&9u32.to_be_bytes());
+        block.extend_from_slice(b"image/png");
+        block.extend_from_slice(&0u32.to_be_bytes());
+        block.extend_from_slice(&[0; 16]);
+        block.extend_from_slice(&4u32.to_be_bytes());
+        block.extend_from_slice(b"\x89PNG");
+        let b64 = demo::base64(&block);
+        let field = format!("METADATA_BLOCK_PICTURE={b64}");
+        let mut c = Vec::new();
+        c.extend_from_slice(&0u32.to_le_bytes());
+        c.extend_from_slice(&2u32.to_le_bytes());
+        for f in ["TITLE=เพลงไทย", field.as_str()] {
+            c.extend_from_slice(&(f.len() as u32).to_le_bytes());
+            c.extend_from_slice(f.as_bytes());
+        }
+        vorbis_comments(&c, &mut tt, &mut pic);
+        assert_eq!(tt.title, "เพลงไทย");
+        assert_eq!(pic.as_deref(), Some(&b"\x89PNG"[..]));
+    }
+
+    /// ID3v2.3 and 2.4: UTF-16 and UTF-8 frames, a Thai title in TIS-620, a genre by its number,
+    /// the track of "4/12"; the length from the first frame's bitrate.
+    #[test]
+    fn id3_tags() {
+        let d = tmp("id3");
+        let frame = |id: &str, body: &[u8], v4: bool| -> Vec<u8> {
+            let mut f = id.as_bytes().to_vec();
+            let n = body.len() as u32;
+            if v4 {
+                f.extend_from_slice(&[(n >> 21 & 0x7F) as u8, (n >> 14 & 0x7F) as u8, (n >> 7 & 0x7F) as u8, (n & 0x7F) as u8]);
+            } else {
+                f.extend_from_slice(&n.to_be_bytes());
+            }
+            f.extend_from_slice(&[0, 0]);
+            f.extend_from_slice(body);
+            f
+        };
+        for v4 in [false, true] {
+            let mut title = vec![1u8, 0xFF, 0xFE];
+            for u in "สายฝน".encode_utf16() {
+                title.extend_from_slice(&u.to_le_bytes());
+            }
+            // "ไผ่" in TIS-620: ไ 0xE4, ผ 0xBC, ่ 0xE8
+            let artist = [0u8, 0xE4, 0xBC, 0xE8];
+            let mut frames = Vec::new();
+            frames.extend(frame("TIT2", &title, v4));
+            frames.extend(frame("TPE1", &artist, v4));
+            frames.extend(frame("TALB", "\u{3}อัลบั้ม".as_bytes(), v4));
+            frames.extend(frame("TCON", b"\x00(17)", v4));
+            frames.extend(frame("TRCK", b"\x004/12", v4));
+            let n = frames.len() as u32;
+            let mut f = vec![b'I', b'D', b'3', if v4 { 4 } else { 3 }, 0, 0, (n >> 21 & 0x7F) as u8, (n >> 14 & 0x7F) as u8, (n >> 7 & 0x7F) as u8, (n & 0x7F) as u8];
+            f.extend(frames);
+            // MPEG-1 layer III, 128 kbit/s, 44.1 kHz, joint stereo; then 16 000 bytes: one second
+            f.extend_from_slice(&[0xFF, 0xFB, 0x90, 0x44]);
+            f.extend(std::iter::repeat_n(0u8, 15_996));
+            let p = d.join(format!("s{v4}.mp3"));
+            std::fs::write(&p, &f).unwrap();
+            let t = read(&p).unwrap();
+            assert_eq!((t.title.as_str(), t.artist.as_str(), t.album.as_str(), t.genre.as_str(), t.track), ("สายฝน", "ไผ่", "อัลบั้ม", "Rock", 4), "v4 {v4}");
+            assert_eq!((t.format, t.rate, t.channels), (Format::Mp3, 44_100, 2));
+            assert!((t.seconds - 1.0).abs() < 0.01, "{}", t.seconds);
+            assert!(!t.format.playable());
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// No tags: the title, track and artist from the file's name.
+    #[test]
+    fn names_when_no_tags() {
+        let mut t = Tags::default();
+        from_name(Path::new("/m/03 - ฝนตก.flac"), &mut t);
+        assert_eq!((t.title.as_str(), t.track), ("ฝนตก", 3));
+        let mut t = Tags::default();
+        from_name(Path::new("/m/คาราบาว - เมดอินไทยแลนด์.ogg"), &mut t);
+        assert_eq!((t.artist.as_str(), t.title.as_str()), ("คาราบาว", "เมดอินไทยแลนด์"));
+        let mut t = Tags::default();
+        from_name(Path::new("/m/1999.wav"), &mut t);
+        assert_eq!((t.title.as_str(), t.track), ("1999", 0), "a year is a name, not a track");
+        let mut t = Tags { title: "ของเดิม".into(), ..Tags::default() };
+        from_name(Path::new("/m/02 อื่น.flac"), &mut t);
+        assert_eq!((t.title.as_str(), t.track), ("ของเดิม", 2));
+    }
+
+    /// Damaged, cut, empty or foreign files: a name and nothing else, never a panic; a missing one
+    /// says so in Thai.
+    #[test]
+    fn damage_gives_a_name() {
+        let d = tmp("bad");
+        let song = demo::Song { title: "ก", artist: "ข", album: "ค", year: "", track: 1, genre: "", seconds: 3, tone: 300.0 };
+        let good = demo::flac(&song, Some(&demo::cover(8, 2)), 22_050);
+        // close steps through the head (where the tags are), then wide ones through the sound
+        for cut in (0..good.len().min(2048)).step_by(7).chain((2048..good.len()).step_by(997)) {
+            let p = d.join("cut.flac");
+            std::fs::write(&p, &good[..cut]).unwrap();
+            let t = read(&p).unwrap();
+            assert!(!t.title.is_empty());
+            let _ = art(&p);
+        }
+        for (name, bytes) in [("page.flac", &b"<html>not sound</html>"[..]), ("empty.ogg", b""), ("x.mp3", b"ID3\x03\0\0\x7F\x7F\x7F\x7F"), ("w.wav", b"RIFF\xFF\xFF\xFF\xFFWAVEdata\xFF\xFF\xFF\xFF")] {
+            let p = d.join(name);
+            std::fs::write(&p, bytes).unwrap();
+            let t = read(&p).unwrap();
+            assert!(!t.title.is_empty(), "{name}");
+        }
+        assert_eq!(read(&d.join("page.flac")).unwrap().format, Format::Other, "not FLAC whatever its name");
+        assert!(read(&d.join("gone.flac")).unwrap_err().contains("ไม่พบไฟล์"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn eight_bit_text() {
+        assert_eq!(text_8bit(&[0xE4, 0xBC, 0xE8]), "ไผ่");
+        assert_eq!(text_8bit(b"Caf\xE9"), "Café", "Latin-1 where the high bytes are not all Thai");
+        assert_eq!(text_8bit("ไผ่".as_bytes()), "ไผ่");
+        assert_eq!(base64("4LmE4Lic4LmI").map(|b| String::from_utf8(b).unwrap()).as_deref(), Some("ไผ่"));
+    }
+}

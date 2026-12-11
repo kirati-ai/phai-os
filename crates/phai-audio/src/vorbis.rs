@@ -327,49 +327,82 @@ fn read_setup(p: &[u8], channels: usize) -> Result<Setup, Error> {
     Ok(Setup { books, floors, residues, mappings, modes })
 }
 
-/// The Ogg pages' packets (RFC 3533), each page's CRC checked; and the last granule position.
-fn packets(b: &[u8]) -> Result<(Vec<Vec<u8>>, u64), Error> {
-    fn crc(page: &[u8]) -> u32 {
-        let mut c = 0u32;
-        for &x in page {
-            c ^= (x as u32) << 24;
-            for _ in 0..8 {
-                c = if c & 0x8000_0000 != 0 { c << 1 ^ 0x04c1_1db7 } else { c << 1 };
-            }
+/// The CRC of an Ogg page (RFC 3533 6): polynomial 0x04c11db7, its own CRC field taken as zero.
+fn page_crc(page: &[u8]) -> u32 {
+    let mut c = 0u32;
+    for (i, &x) in page.iter().enumerate() {
+        let x = if (22..26).contains(&i) { 0 } else { x };
+        c ^= (x as u32) << 24;
+        for _ in 0..8 {
+            c = if c & 0x8000_0000 != 0 { c << 1 ^ 0x04c1_1db7 } else { c << 1 };
         }
-        c
     }
-    let (mut out, mut cur, mut granule) = (Vec::new(), Vec::new(), 0u64);
-    let mut at = 0;
+    c
+}
+
+/// An Ogg page at byte `at` (RFC 3533 6), its CRC checked: (its flags, its granule position, its
+/// segment table, where its body begins, where it ends).
+struct Page<'a> {
+    flags: u8,
+    granule: u64,
+    table: &'a [u8],
+    body: usize,
+    end: usize,
+}
+
+fn page(b: &[u8], at: usize) -> Result<Page<'_>, Error> {
+    if b.get(at..at + 4) != Some(b"OggS") {
+        return Err(Error::Bad("Ogg: page sync"));
+    }
+    let segs = *b.get(at + 26).ok_or(Error::Short)? as usize;
+    let table = b.get(at + 27..at + 27 + segs).ok_or(Error::Short)?;
+    let size: usize = table.iter().map(|x| *x as usize).sum();
+    let end = at + 27 + segs + size;
+    let whole = b.get(at..end).ok_or(Error::Short)?;
+    if page_crc(whole) != u32::from_le_bytes([whole[22], whole[23], whole[24], whole[25]]) {
+        return Err(Error::Bad("Ogg: a page's CRC does not match"));
+    }
+    let granule = u64::from_le_bytes(whole[6..14].try_into().unwrap_or([0; 8]));
+    Ok(Page { flags: whole[5], granule, table, body: at + 27 + segs, end })
+}
+
+/// The first good page at or after byte `from`: its place.
+fn page_from(b: &[u8], from: usize) -> Option<usize> {
+    let mut at = from;
     while at + 27 <= b.len() {
-        if &b[at..at + 4] != b"OggS" {
-            return Err(Error::Bad("Ogg: page sync"));
+        let next = b[at..].windows(4).position(|w| w == b"OggS")? + at;
+        if page(b, next).is_ok() {
+            return Some(next);
         }
-        let segs = b[at + 26] as usize;
-        let table = b.get(at + 27..at + 27 + segs).ok_or(Error::Short)?;
-        let body: usize = table.iter().map(|x| *x as usize).sum();
-        let end = at + 27 + segs + body;
-        let page = b.get(at..end).ok_or(Error::Short)?;
-        let mut zeroed = page.to_vec();
-        zeroed[22..26].fill(0);
-        if crc(&zeroed) != u32::from_le_bytes([page[22], page[23], page[24], page[25]]) {
-            return Err(Error::Bad("Ogg: a page's CRC does not match"));
-        }
-        let g = u64::from_le_bytes(page[6..14].try_into().unwrap_or([0; 8]));
-        if g != u64::MAX {
-            granule = g;
-        }
-        let mut p = at + 27 + segs;
-        for &s in table {
-            cur.extend_from_slice(&b[p..p + s as usize]);
-            p += s as usize;
-            if s < 255 {
-                out.push(std::mem::take(&mut cur));
+        at = next + 1;
+    }
+    None
+}
+
+/// The granule position of the last good page that has one (A.2: the stream's length in samples).
+fn last_granule(b: &[u8]) -> u64 {
+    let mut end = b.len();
+    // pages are at most 65 307 bytes: look back a window at a time
+    while end > 0 {
+        let from = end.saturating_sub(70_000);
+        let mut at = from;
+        let mut best = None;
+        while let Some(p) = page_from(&b[..end.min(b.len())], at) {
+            if let Ok(pg) = page(b, p) {
+                if pg.granule != u64::MAX {
+                    best = Some(pg.granule);
+                }
+                at = pg.end;
+            } else {
+                at = p + 1;
             }
         }
-        at = end;
+        if let Some(g) = best {
+            return g;
+        }
+        end = from;
     }
-    Ok((out, granule))
+    0
 }
 
 /// floor1_inverse_dB_table (10.1): 256 steps from 1.0649863e-07 to 1.0, each the same ratio.
@@ -417,42 +450,239 @@ pub fn is_ogg_vorbis(b: &[u8]) -> bool {
     b.starts_with(b"OggS") && b.windows(7).take(64).any(|w| w == b"\x01vorbis")
 }
 
-/// Decodes an Ogg Vorbis file.
-pub fn decode(b: &[u8]) -> Result<Vorbis, Error> {
-    let (pk, granule) = packets(b)?;
-    let id = pk.first().ok_or(Error::Short)?;
-    if id.len() < 30 || &id[..7] != b"\x01vorbis" {
-        return Err(Error::Bad("not Vorbis"));
-    }
-    let channels = id[11] as usize;
-    let rate = u32::from_le_bytes([id[12], id[13], id[14], id[15]]);
-    let bs = [1usize << (id[28] & 15), 1usize << (id[28] >> 4)];
-    if channels == 0 || bs[0] < 64 || bs[1] < bs[0] || bs[1] > 8192 {
-        return Err(Error::Bad("Vorbis: identification header"));
-    }
-    let setup = read_setup(pk.get(2).ok_or(Error::Short)?, channels)?;
-    let mut out: Vec<f32> = Vec::new();
-    let mut prev: Option<(usize, Vec<Vec<f32>>)> = None;
-    let mode_bits = ilog(setup.modes.len() as u32 - 1);
-    for p in pk.iter().skip(3) {
-        let mut r = Bits { b: p, pos: 0 };
-        let Ok(kind) = r.read(1) else { continue };
-        if kind != 0 {
-            continue;
+/// An Ogg Vorbis stream read a packet at a time (for a player that must not hold a whole song
+/// decoded): the bytes are the caller's, given to each call, so the reader keeps only where it is
+/// and the window before.
+pub struct Reader {
+    pub rate: u32,
+    pub channels: u32,
+    /// Samples a channel in the whole stream (the last page's granule position); 0: not known.
+    pub total: u64,
+    /// The comment header's bytes (its "\x03vorbis" first): the tags (5).
+    pub comments: Vec<u8>,
+    setup: Setup,
+    bs: [usize; 2],
+    mode_bits: u32,
+    /// The next page to read, the packets of pages read but not decoded, a packet begun on a page
+    /// before, and where the audio's pages begin.
+    at: usize,
+    pending: std::collections::VecDeque<Vec<u8>>,
+    cur: Vec<u8>,
+    audio_at: usize,
+    /// Packets to step over before the audio (the three headers at the start).
+    headers_left: usize,
+    /// A page's first packet that began on a page not read (after a seek) is not whole: dropped.
+    drop_continued: bool,
+    prev: Option<(usize, Vec<Vec<f32>>)>,
+    /// Samples a channel given out so far: where the next block starts.
+    pub position: u64,
+    /// After a seek, the first block's place is known only once its packet is read.
+    placed_at: Option<u64>,
+}
+
+impl Reader {
+    /// The three headers read (4.2): the identification's rate and channels, the comments kept,
+    /// the setup's codebooks, floors, residues, mappings and modes.
+    pub fn open(b: &[u8]) -> Result<Reader, Error> {
+        let mut at = 0;
+        let mut heads: Vec<Vec<u8>> = Vec::new();
+        let mut cur = Vec::new();
+        let mut pending = std::collections::VecDeque::new();
+        while heads.len() < 3 {
+            let p = page(b, at)?;
+            let mut q = p.body;
+            for &s in p.table {
+                cur.extend_from_slice(&b[q..q + s as usize]);
+                q += s as usize;
+                if s < 255 {
+                    let whole = std::mem::take(&mut cur);
+                    if heads.len() < 3 {
+                        heads.push(whole);
+                    } else {
+                        pending.push_back(whole);
+                    }
+                }
+            }
+            at = p.end;
         }
-        let Ok(mode) = r.read(mode_bits) else { continue };
-        let Some(&(long, mapping)) = setup.modes.get(mode as usize) else { continue };
-        let n = bs[long as usize];
+        let id = &heads[0];
+        if id.len() < 30 || &id[..7] != b"\x01vorbis" {
+            return Err(Error::Bad("not Vorbis"));
+        }
+        let channels = id[11] as usize;
+        let rate = u32::from_le_bytes([id[12], id[13], id[14], id[15]]);
+        let bs = [1usize << (id[28] & 15), 1usize << (id[28] >> 4)];
+        if channels == 0 || bs[0] < 64 || bs[1] < bs[0] || bs[1] > 8192 {
+            return Err(Error::Bad("Vorbis: identification header"));
+        }
+        let setup = read_setup(&heads[2], channels)?;
+        if setup.modes.is_empty() {
+            return Err(Error::Bad("Vorbis: no modes"));
+        }
+        let mode_bits = ilog(setup.modes.len() as u32 - 1);
+        Ok(Reader {
+            rate,
+            channels: channels as u32,
+            total: last_granule(b),
+            comments: heads[1].clone(),
+            setup,
+            bs,
+            mode_bits,
+            at,
+            pending,
+            cur,
+            audio_at: at,
+            headers_left: 0,
+            drop_continued: false,
+            prev: None,
+            position: 0,
+            placed_at: None,
+        })
+    }
+
+    /// The next block of samples, channels interleaved, or None at the end. A damaged page is an
+    /// error; the next call goes on from the page after it.
+    pub fn next(&mut self, b: &[u8]) -> Option<Result<Vec<f32>, Error>> {
+        loop {
+            if let Some(p) = self.pending.pop_front() {
+                if self.headers_left > 0 {
+                    self.headers_left -= 1;
+                    continue;
+                }
+                let Some(mut out) = self.packet(&p) else { continue };
+                if let Some(at) = self.placed_at.take() {
+                    self.position = at;
+                }
+                let ch = self.channels as u64;
+                if self.total > 0 && self.position + out.len() as u64 / ch > self.total {
+                    out.truncate((self.total.saturating_sub(self.position) * ch) as usize);
+                }
+                self.position += out.len() as u64 / ch;
+                if out.is_empty() {
+                    continue;
+                }
+                return Some(Ok(out));
+            }
+            match self.read_page(b) {
+                None => return None,
+                Some(Err(e)) => return Some(Err(e)),
+                Some(Ok(())) => {}
+            }
+        }
+    }
+
+    /// The next page's packets put with those waiting: None at the end, an error for a damaged
+    /// page (what was begun on it is lost; the next good page is read next).
+    fn read_page(&mut self, b: &[u8]) -> Option<Result<(), Error>> {
+        if self.at + 27 > b.len() {
+            return None;
+        }
+        let pg = match page(b, self.at) {
+            Ok(p) => p,
+            Err(e) => {
+                self.cur.clear();
+                self.drop_continued = true;
+                self.at = page_from(b, self.at + 1).unwrap_or(b.len());
+                return Some(Err(e));
+            }
+        };
+        let mut q = pg.body;
+        let mut first = true;
+        let continued = pg.flags & 1 == 1;
+        for &s in pg.table {
+            self.cur.extend_from_slice(&b[q..q + s as usize]);
+            q += s as usize;
+            if s < 255 {
+                let whole = std::mem::take(&mut self.cur);
+                if !(first && continued && self.drop_continued) {
+                    self.pending.push_back(whole);
+                }
+                first = false;
+            }
+        }
+        if !continued || !first {
+            self.drop_continued = false;
+        }
+        self.at = pg.end;
+        Some(Ok(()))
+    }
+
+    /// Moves to the page whose audio holds sample `sample` (per channel), found by halving; the
+    /// window before is read again, so the samples that follow are the ones a reading from the
+    /// start gives. Where the next block starts (within a short window of `sample`).
+    pub fn seek(&mut self, b: &[u8], sample: u64) -> u64 {
+        self.pending.clear();
+        self.cur.clear();
+        self.prev = None;
+        self.placed_at = None;
+        // the last page that ends at or before it: its granule is where the audio after it starts
+        let (mut lo, mut hi) = (self.audio_at, b.len());
+        let mut best: Option<(usize, u64)> = None;
+        for _ in 0..48 {
+            if lo >= hi {
+                break;
+            }
+            let mid = lo + (hi - lo) / 2;
+            let Some(p) = page_from(b, mid).filter(|p| *p < hi) else {
+                hi = mid;
+                continue;
+            };
+            let Ok(pg) = page(b, p) else { break };
+            if pg.granule != u64::MAX && pg.granule <= sample {
+                best = Some((pg.end, pg.granule));
+                lo = pg.end;
+            } else {
+                hi = mid;
+            }
+        }
+        match best {
+            Some((after, granule)) if granule > 0 => {
+                self.at = after;
+                self.drop_continued = true;
+                self.position = granule;
+                self.placed_at = Some(granule);
+                // the first whole packet read now, to prime the window and know where it ends
+                while self.prev.is_none() {
+                    if let Some(p) = self.pending.pop_front() {
+                        let _ = self.packet(&p);
+                    } else if self.read_page(b).is_none() {
+                        break;
+                    }
+                }
+                self.placed_at.unwrap_or(granule)
+            }
+            _ => {
+                // before the first audio page's end: from the start of the audio
+                self.at = self.audio_at;
+                self.drop_continued = false;
+                self.position = 0;
+                0
+            }
+        }
+    }
+
+    /// One audio packet (4.3): None when it gives no samples (the first, or one to step over).
+    fn packet(&mut self, p: &[u8]) -> Option<Vec<f32>> {
+        let channels = self.channels as usize;
+        let mut out: Vec<f32> = Vec::new();
+        let mut r = Bits { b: p, pos: 0 };
+        let Ok(kind) = r.read(1) else { return None };
+        if kind != 0 {
+            return None;
+        }
+        let Ok(mode) = r.read(self.mode_bits) else { return None };
+        let Some(&(long, mapping)) = self.setup.modes.get(mode as usize) else { return None };
+        let n = self.bs[long as usize];
         let (prev_long, next_long) = if long { (r.flag().unwrap_or(false), r.flag().unwrap_or(false)) } else { (false, false) };
-        let Some(map) = setup.mappings.get(mapping) else { continue };
+        let Some(map) = self.setup.mappings.get(mapping) else { return None };
         let half = n / 2;
         // floors (4.3.2)
         let mut floor_y: Vec<Option<Vec<i32>>> = vec![None; channels];
         let mut bad = false;
         for (ch, fy) in floor_y.iter_mut().enumerate() {
             let Some(&(fl, _)) = map.submaps.get(map.mux[ch]) else { bad = true; break };
-            let Some(f) = setup.floors.get(fl) else { bad = true; break };
-            match decode_floor(&mut r, f, &setup.books) {
+            let Some(f) = self.setup.floors.get(fl) else { bad = true; break };
+            match decode_floor(&mut r, f, &self.setup.books) {
                 Ok(y) => *fy = y,
                 Err(_) => {
                     bad = true;
@@ -461,7 +691,7 @@ pub fn decode(b: &[u8]) -> Result<Vorbis, Error> {
             }
         }
         if bad {
-            continue;
+            return None;
         }
         // channels with no floor have nothing; a coupled pair is decoded if either has one
         let mut no_residue: Vec<bool> = floor_y.iter().map(|f| f.is_none()).collect();
@@ -474,10 +704,10 @@ pub fn decode(b: &[u8]) -> Result<Vorbis, Error> {
         let mut spectra = vec![vec![0f32; half]; channels];
         for (si, &(_, res)) in map.submaps.iter().enumerate() {
             let chs: Vec<usize> = (0..channels).filter(|c| map.mux[*c] == si).collect();
-            let Some(rs) = setup.residues.get(res) else { continue };
+            let Some(rs) = self.setup.residues.get(res) else { continue };
             let dnd: Vec<bool> = chs.iter().map(|c| no_residue[*c]).collect();
             let mut vecs: Vec<Vec<f32>> = chs.iter().map(|_| vec![0f32; half]).collect();
-            if decode_residue(&mut r, rs, &setup.books, &mut vecs, &dnd, half).is_err() {
+            if decode_residue(&mut r, rs, &self.setup.books, &mut vecs, &dnd, half).is_err() {
                 // a packet cut short: what was read stands (the specification's rule, 4.3.2)
             }
             for (k, c) in chs.iter().enumerate() {
@@ -504,15 +734,15 @@ pub fn decode(b: &[u8]) -> Result<Vorbis, Error> {
             match &floor_y[ch] {
                 Some(y) => {
                     let Some(&(fl, _)) = map.submaps.get(map.mux[ch]) else { continue };
-                    floor_curve(&setup.floors[fl], y, &mut spectra[ch]);
+                    floor_curve(&self.setup.floors[fl], y, &mut spectra[ch]);
                 }
                 None => spectra[ch].iter_mut().for_each(|s| *s = 0.0),
             }
         }
         // the inverse MDCT and the window (4.3.7-4.3.8)
-        let win = window(n, bs[0], long, prev_long, next_long);
+        let win = window(n, self.bs[0], long, prev_long, next_long);
         let blocks: Vec<Vec<f32>> = spectra.iter().map(|s| imdct(s).into_iter().zip(&win).map(|(a, w)| a * w).collect()).collect();
-        if let Some((pn, pv)) = &prev {
+        if let Some((pn, pv)) = &self.prev {
             // from the previous window's centre to this one's
             let len = pn / 4 + n / 4;
             let start_cur = (*pn / 4) as isize - (n / 4) as isize;
@@ -527,14 +757,31 @@ pub fn decode(b: &[u8]) -> Result<Vorbis, Error> {
                 }
             }
         }
-        prev = Some((n, blocks));
+        self.prev = Some((n, blocks));
+        // after a seek, the first packet only primes the window: the block it would end is placed
+        // from its size and the one before it (a long block says it; a short one, taken as short)
+        if let Some(at) = self.placed_at.as_mut() {
+            if out.is_empty() {
+                let before = if long && prev_long { self.bs[1] } else { self.bs[0] };
+                *at += (before / 4 + n / 4) as u64;
+            }
+        }
+        if out.is_empty() {
+            None
+        } else {
+            Some(out)
+        }
     }
-    // the last page's granule position is how many samples there are (A.2)
-    let total = granule as usize * channels;
-    if total > 0 && out.len() > total {
-        out.truncate(total);
+}
+
+/// Decodes an Ogg Vorbis file.
+pub fn decode(b: &[u8]) -> Result<Vorbis, Error> {
+    let mut r = Reader::open(b)?;
+    let mut samples = Vec::new();
+    while let Some(block) = r.next(b) {
+        samples.extend_from_slice(&block?);
     }
-    Ok(Vorbis { rate, channels: channels as u32, samples: out })
+    Ok(Vorbis { rate: r.rate, channels: r.channels, samples })
 }
 
 fn decode_floor(r: &mut Bits, f: &Floor1, books: &[Codebook]) -> Result<Option<Vec<i32>>, Error> {

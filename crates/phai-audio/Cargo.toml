@@ -1,6 +1,6 @@
 [package]
 name = "phai-audio"
-description = "Sound decoded from the specifications (blueprint 2.8 ภ1): FLAC (RFC 9639) first, checked sample for sample against libsndfile"
+description = "Sound decoded from the specifications (blueprint 2.8 ภ1): FLAC (RFC 9639), checked sample for sample against libsndfile; Ogg Vorbis; WAV; read a block at a time for a player"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true

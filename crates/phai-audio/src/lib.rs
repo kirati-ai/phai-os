@@ -1,13 +1,16 @@
 //! phai-audio: sound decoded from the specifications, for phai-video's ภ1 and phai-music
 //! (blueprint 2.8). FLAC first (RFC 9639): lossless, so checked sample for sample against
 //! libsndfile (tests/data/README.md); Vorbis (Ogg, the Vorbis I specification) within float
-//! rounding of libvorbis. MP3, AAC-LC and Opus follow, in that order.
+//! rounding of libvorbis; WAV (RIFF, PCM and float). `stream` reads any of them a block at a time
+//! for a player (phai-music), with seeking. MP3, AAC-LC and Opus follow, in that order.
 
 // a reader of text and bytes: no unsafe (docs/blueprint.md 2.8 rule 6)
 #![forbid(unsafe_code)]
 
 pub mod flac;
+pub mod stream;
 pub mod vorbis;
+pub mod wav;
 
 /// Decoded sound: samples at `bits` bits, `channels` interleaved, `rate` a second.
 #[derive(Debug, Clone, PartialEq, Eq)]

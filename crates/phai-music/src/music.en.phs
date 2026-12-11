@@ -1,0 +1,191 @@
+# Music (เพลงไผ่) in en: key = words, a line each (Phai Studio, docs/phaiform.md "ตารางคำ").
+# An empty one shows the form's own words. \n is a new line.
+
+# เพลงไผ่
+form.Title = Phai Music
+# file | ไฟล์\nplay | เล่น\nview | มุมมอง\n
+menubar.Text = file | File\nplay | Play\nview | View\n
+# ค้นหาเพลง
+find.Text = Search music
+# เพลงทั้งหมด
+nav_songs.Text = Songs
+# อัลบั้ม
+nav_albums.Text = Albums
+# ศิลปิน
+nav_artists.Text = Artists
+# โฟลเดอร์
+nav_folders.Text = Folders
+# คิวที่จะเล่น
+nav_queue.Text = Play queue
+# เพลย์ลิสต์
+nav_playlists.Text = Playlists
+# ตั้งค่า
+nav_settings.Text = Settings
+# เพลงทั้งหมด
+heading.Text = Songs
+# เล่นทั้งหมด
+play_all.Text = Play all
+# สุ่มเล่น
+shuffle_all.Text = Shuffle
+# เพิ่มในคิว
+queue_all.Text = Add to queue
+# เพลย์ลิสต์ใหม่
+new_playlist.Text = New playlist
+# บันทึกเป็นเพลย์ลิสต์
+save_queue.Text = Save as playlist
+# ล้างคิว
+clear_queue.Text = Clear queue
+# ศิลปิน\nชื่อเพลง\nอัลบั้ม\nความยาว\nปี\nแนวเพลง\nวันที่เพิ่ม
+sort.Text = Artist\nTitle\nAlbum\nLength\nYear\nGenre\nDate added
+# ไม่มีเพลงที่ตรงกับที่ค้นหา
+list.Text = No song matches the search
+# ยังไม่มีเพลง
+welcome_title.Text = No music yet
+# วางไฟล์เพลงไว้ในโฟลเดอร์ เพลง หรือ Music ของคุณ
+welcome_text.Text = Put your music files in your เพลง or Music folder,
+# หรือเพิ่มโฟลเดอร์อื่น เช่น แฟลชไดรฟ์ แล้วเพลงไผ่จะค้นหาให้เอง
+welcome_text2.Text = or add another folder, a USB drive say, and Phai Music finds the songs itself
+# เล่นได้: FLAC, Ogg Vorbis, WAV
+welcome_formats.Text = Plays FLAC, Ogg Vorbis and WAV
+# เพิ่มโฟลเดอร์
+welcome_add.Text = Add a folder
+# เปิดไฟล์เพลง
+welcome_open.Text = Open music files
+# โฟลเดอร์เพลง
+set_folders.Text = Music folders
+# ยังไม่มีโฟลเดอร์ เพิ่มโฟลเดอร์ที่เก็บเพลง
+folders.Text = No folder yet: add the folders your music is in
+# เพิ่มโฟลเดอร์
+add_folder.Text = Add a folder
+# ค้นหาเพลงใหม่
+rescan_now.Text = Look for new music
+# การเล่น
+set_play.Text = Playing
+# เปิดโปรแกรมแล้วเล่นต่อจากที่ค้างไว้
+lbl_resume.Text = Carry on where it stopped when opened
+# แสดงภาพปกอัลบั้ม
+lbl_art.Text = Show album covers
+# ปรับความดังให้เท่ากัน (ReplayGain)
+lbl_level.Text = Same loudness for every song (ReplayGain)
+# ปิด\nตามเพลง\nตามอัลบั้ม
+leveling.Text = Off\nBy song\nBy album
+# เสียงออกทาง
+lbl_out.Text = Sound goes to
+# อัตโนมัติ\nPipeWire\nการ์ดเสียง
+output.Text = Automatic\nPipeWire\nSound card
+# ยังไม่ได้เล่นเพลง
+np_title.Text = Nothing playing yet
+# 0:00
+time_at.Text = 
+# 0:00
+time_left.Text = 
+# เปิดไฟล์เพลง...
+menu.file.open_files = Open music files...
+# เพิ่มโฟลเดอร์เพลง...
+menu.file.add_folder_menu = Add a music folder...
+# ค้นหาเพลงใหม่
+menu.file.rescan = Look for new music
+# เพลย์ลิสต์ใหม่
+menu.file.new_playlist_menu = New playlist
+# นำเข้าเพลย์ลิสต์ (.m3u)...
+menu.file.import_playlist = Import a playlist (.m3u)...
+# บันทึกคิวเป็นเพลย์ลิสต์...
+menu.file.save_queue_menu = Save the queue as a playlist...
+# ตั้งค่า
+menu.file.settings_menu = Settings
+# เกี่ยวกับเพลงไผ่
+menu.file.about = About Phai Music
+# ปิดหน้าต่าง
+menu.file.quit = Close window
+# เล่น / หยุดชั่วคราว
+menu.play.play_pause = Play / Pause
+# หยุด
+menu.play.stop = Stop
+# เพลงก่อนหน้า
+menu.play.prev_menu = Previous song
+# เพลงถัดไป
+menu.play.next_menu = Next song
+# ย้อนหลัง 10 วินาที
+menu.play.seek_back = Back 10 seconds
+# ข้ามไป 10 วินาที
+menu.play.seek_ahead = Ahead 10 seconds
+# สุ่มลำดับ
+menu.play.shuffle_menu = Shuffle
+# ไม่เล่นซ้ำ
+menu.play.repeat_off = Repeat off
+# เล่นซ้ำทั้งหมด
+menu.play.repeat_all = Repeat all
+# เล่นซ้ำเพลงเดียว
+menu.play.repeat_one = Repeat one
+# ปิดเสียง
+menu.play.mute_menu = Mute
+# ลดเสียง
+menu.play.volume_down = Volume down
+# เพิ่มเสียง
+menu.play.volume_up = Volume up
+# เพลงทั้งหมด
+menu.view.v_songs = Songs
+# อัลบั้ม
+menu.view.v_albums = Albums
+# ศิลปิน
+menu.view.v_artists = Artists
+# โฟลเดอร์
+menu.view.v_folders = Folders
+# คิวที่จะเล่น
+menu.view.v_queue = Play queue
+# เพลย์ลิสต์
+menu.view.v_playlists = Playlists
+# ค้นหา
+menu.view.find_menu = Search
+# ไปที่เพลงที่กำลังเล่น
+menu.view.go_playing = Go to the song playing
+# อัลบั้มเป็นภาพปก
+menu.view.album_grid = Albums as covers
+# อัลบั้มเป็นรายการ
+menu.view.album_list = Albums as a list
+# เล่น
+menu.song.s_play = Play
+# เล่นถัดไป
+menu.song.s_next = Play next
+# เพิ่มในคิว
+menu.song.s_queue = Add to queue
+# เพิ่มในเพลย์ลิสต์
+menu.song.s_playlist = Add to playlist
+# ไปที่อัลบั้ม
+menu.song.s_album = Go to album
+# ไปที่ศิลปิน
+menu.song.s_artist = Go to artist
+# เอาออกจากเพลย์ลิสต์
+menu.song.s_remove = Remove from playlist
+# คุณสมบัติ
+menu.song.s_props = Properties
+# เล่น
+menu.queued.q_play = Play
+# เลื่อนขึ้น
+menu.queued.q_up = Move up
+# เลื่อนลง
+menu.queued.q_down = Move down
+# เอาออกจากคิว
+menu.queued.q_remove = Remove from queue
+# ล้างคิว
+menu.queued.q_clear = Clear queue
+# คุณสมบัติ
+menu.queued.q_props = Properties
+# เล่น
+menu.group.g_play = Play
+# สุ่มเล่น
+menu.group.g_shuffle = Shuffle
+# เล่นถัดไป
+menu.group.g_next = Play next
+# เพิ่มในคิว
+menu.group.g_queue = Add to queue
+# เพิ่มในเพลย์ลิสต์
+menu.group.g_playlist = Add to playlist
+# เล่น
+menu.list.p_play = Play
+# เพิ่มในคิว
+menu.list.p_queue = Add to queue
+# เปลี่ยนชื่อ
+menu.list.p_rename = Rename
+# ลบเพลย์ลิสต์
+menu.list.p_delete = Delete playlist
