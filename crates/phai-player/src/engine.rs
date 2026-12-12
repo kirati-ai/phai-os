@@ -184,7 +184,12 @@ pub fn tracks_of(info: &Info, kind: Kind) -> Vec<&Track> {
 
 /// Whether the picture codec `codec` is read here: VP9 and AV1, both Phai's own (phai-video).
 pub fn picture_codec_read(codec: &str) -> bool {
-    matches!(codec, "V_VP9" | "vp09" | "VP90") || is_av1(codec)
+    matches!(codec, "V_VP9" | "vp09" | "VP90") || is_av1(codec) || is_h264(codec)
+}
+
+/// H.264 as Matroska and MP4 name it.
+fn is_h264(codec: &str) -> bool {
+    matches!(codec, "V_MPEG4/ISO/AVC" | "avc1" | "avc3")
 }
 
 /// AV1 as Matroska/WebM, MP4 and IVF name it.
@@ -192,10 +197,11 @@ fn is_av1(codec: &str) -> bool {
     matches!(codec, "V_AV1" | "av01" | "AV01")
 }
 
-/// The picture's decoder for a track's codec: VP9 or AV1.
+/// The picture's decoder for a track's codec: VP9, AV1 or H.264.
 enum Pictures {
     Vp9(phai_video::vp9::Decoder),
     Av1(phai_video::av1::Decoder),
+    H264(phai_video::h264::Decoder),
 }
 
 impl Pictures {
@@ -211,6 +217,16 @@ impl Pictures {
                 let _ = d.decode(&private[4..]);
             }
             Pictures::Av1(d)
+        } else if is_h264(codec) {
+            // MP4's avcC and Matroska's CodecPrivate (ISO/IEC 14496-15 5.3.3, version 1): the
+            // NAL units' length size and the SPS and PPS; without one the packets are Annex B.
+            // A broken avcC is passed over: the stream's own SPS and PPS then count.
+            let mut d = phai_video::h264::Decoder::new();
+            d.set_threads(threads);
+            if private.first() == Some(&1) {
+                let _ = d.set_avcc(private);
+            }
+            Pictures::H264(d)
         } else {
             let mut d = phai_video::vp9::Decoder::new();
             d.set_threads(threads);
@@ -222,7 +238,46 @@ impl Pictures {
         match self {
             Pictures::Vp9(d) => d.decode(data),
             Pictures::Av1(d) => d.decode(data),
+            Pictures::H264(d) => d.decode(data),
         }
+    }
+
+    /// The frames still held for their turn at the end of the film (H.264 keeps pictures for
+    /// output order, C.4.5.3); VP9 and AV1 hold none.
+    fn flush(&mut self) -> Vec<phai_video::vp9::Frame> {
+        match self {
+            Pictures::H264(d) => d.flush(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Whether frames come out in another order than the packets go in (H.264's B pictures):
+    /// then each frame's time is the earliest packet time not yet given to a frame, as
+    /// presentation order is time order (ISO/IEC 14496-15, Matroska's timestamps).
+    fn reorders(&self) -> bool {
+        matches!(self, Pictures::H264(_))
+    }
+}
+
+/// Packet times waiting for their frames, earliest first, for a decoder that reorders. It never
+/// holds more than `TIMES_AT_MOST`: a packet that made no frame (broken, or a stream's own
+/// non-shown picture) would otherwise leave its time behind for good.
+#[derive(Default)]
+struct Times(std::collections::BinaryHeap<std::cmp::Reverse<u64>>);
+
+const TIMES_AT_MOST: usize = 64;
+
+impl Times {
+    fn push(&mut self, t: u64) {
+        self.0.push(std::cmp::Reverse(t));
+        while self.0.len() > TIMES_AT_MOST {
+            self.0.pop();
+        }
+    }
+
+    /// The time of the next frame out; `fallback` when none is waiting.
+    fn next(&mut self, fallback: u64) -> u64 {
+        self.0.pop().map_or(fallback, |r| r.0)
     }
 }
 
@@ -661,6 +716,12 @@ pub fn bench(path: &Path, w: usize, h: usize) -> Result<String, String> {
             n += 1;
         }
     }
+    for f in dec.flush() {
+        let t = Instant::now();
+        phai_video::picture::draw(&phai_video::picture::Planes::from(&f), &mut px, w, h, w, threads);
+        tp += t.elapsed();
+        n += 1;
+    }
     Ok(format!("{n} frames in {:?}: decoding {:?} a frame, to {w} x {h} pixels {:?} a frame, on {threads} threads", all.elapsed(), td / n.max(1), tp / n.max(1)))
 }
 
@@ -682,6 +743,8 @@ fn picture_thread(sh: Arc<Shared>, rx: Receiver<Item>, track: &Track, colour: ph
     let mut px: Vec<u32> = Vec::new();
     // when a frame was last made into pixels
     let mut made = Instant::now();
+    // packet times waiting for their frames (H.264: frames come out in presentation order)
+    let mut times = Times::default();
     while let Ok(item) = rx.recv() {
         if sh.stop.load(Ordering::Relaxed) {
             return;
@@ -691,10 +754,20 @@ fn picture_thread(sh: Arc<Shared>, rx: Receiver<Item>, track: &Track, colour: ph
                 gen = g;
                 not_before = ns;
                 dec = Pictures::new(&track.codec, &track.private, threads);
+                times = Times::default();
                 sh.video_done.store(false, Ordering::Relaxed);
             }
             Item::End(g) => {
                 if g == gen || gen == 0 {
+                    // the pictures still held for output order are the film's last frames
+                    let mut last = 0;
+                    for f in dec.flush() {
+                        last = times.next(last);
+                        let mut v = View { sh: &sh, g, not_before, made: &mut made, px: &mut px, colour: &colour, display, threads };
+                        if !v.show(&f, last) {
+                            return;
+                        }
+                    }
                     sh.video_done.store(true, Ordering::Relaxed);
                 }
             }
@@ -706,50 +779,79 @@ fn picture_thread(sh: Arc<Shared>, rx: Receiver<Item>, track: &Track, colour: ph
                 if g != sh.gen.load(Ordering::SeqCst) || g != gen {
                     continue;
                 }
+                let reorders = dec.reorders();
+                if reorders {
+                    times.push(p.pts_ns);
+                }
                 let Ok(frames) = dec.decode(&p.data) else { continue };
                 for f in frames {
-                    // before the time jumped to: decoded (it is a reference) but not shown,
-                    // but for the last one before it (a jump between key frames shows where it is)
-                    if p.pts_ns + LATE < not_before {
-                        continue;
-                    }
-                    // already too late to show (the picture behind the sound): decoded, as the next
-                    // frames are made from it, but not turned into pixels, which is the dear part
-                    let now = sh.clock.lock().unwrap_or_else(|e| e.into_inner()).now();
-                    if !sh.paused.load(Ordering::Relaxed) && p.pts_ns + LATE < now && made.elapsed() < STILL_AT_MOST {
-                        sh.dropped.fetch_add(1, Ordering::Relaxed);
-                        continue;
-                    }
-                    made = Instant::now();
-                    let planes = phai_video::picture::Planes::from(&f).with_colour(&colour, display);
-                    let (tw, th) = *sh.target.lock().unwrap_or_else(|e| e.into_inner());
-                    let (w, h) = if tw == 0 || th == 0 { (f.display_width as usize, f.display_height as usize) } else { (tw, th) };
-                    if w == 0 || h == 0 || w * h > 1 << 26 {
-                        continue;
-                    }
-                    px.resize(w * h, 0);
-                    phai_video::picture::draw(&planes, &mut px, w, h, w, threads);
-                    let mut rgba = Vec::new();
-                    to_rgba(&px, &mut rgba);
-                    let shown = Shown { gen: g, pts: p.pts_ns, w, h, rgba: rgba.into() };
-                    // wait for room (or a jump, or the end)
-                    loop {
-                        if sh.stop.load(Ordering::Relaxed) {
-                            return;
-                        }
-                        if sh.gen.load(Ordering::SeqCst) != g {
-                            break;
-                        }
-                        let mut q = sh.frames.lock().unwrap_or_else(|e| e.into_inner());
-                        if q.len() < FRAMES {
-                            q.push_back(shown);
-                            break;
-                        }
-                        drop(q);
-                        std::thread::sleep(Duration::from_millis(3));
+                    let pts = if reorders { times.next(p.pts_ns) } else { p.pts_ns };
+                    let mut v = View { sh: &sh, g, not_before, made: &mut made, px: &mut px, colour: &colour, display, threads };
+                    if !v.show(&f, pts) {
+                        return;
                     }
                 }
             }
+        }
+    }
+}
+
+/// What the picture thread needs to turn one decoded frame into a shown one.
+struct View<'a> {
+    sh: &'a Shared,
+    g: u64,
+    not_before: u64,
+    made: &'a mut Instant,
+    px: &'a mut Vec<u32>,
+    colour: &'a phai_video::demux::Colour,
+    display: Option<(u32, u32)>,
+    threads: usize,
+}
+
+impl View<'_> {
+    /// The frame at `pts` into pixels and onto the queue, or passed over when it is before the
+    /// time jumped to or already too late. False when the player is stopping.
+    fn show(&mut self, f: &phai_video::vp9::Frame, pts: u64) -> bool {
+        let sh = self.sh;
+        // before the time jumped to: decoded (it is a reference) but not shown,
+        // but for the last one before it (a jump between key frames shows where it is)
+        if pts + LATE < self.not_before {
+            return true;
+        }
+        // already too late to show (the picture behind the sound): decoded, as the next
+        // frames are made from it, but not turned into pixels, which is the dear part
+        let now = sh.clock.lock().unwrap_or_else(|e| e.into_inner()).now();
+        if !sh.paused.load(Ordering::Relaxed) && pts + LATE < now && self.made.elapsed() < STILL_AT_MOST {
+            sh.dropped.fetch_add(1, Ordering::Relaxed);
+            return true;
+        }
+        *self.made = Instant::now();
+        let planes = phai_video::picture::Planes::from(f).with_colour(self.colour, self.display);
+        let (tw, th) = *sh.target.lock().unwrap_or_else(|e| e.into_inner());
+        let (w, h) = if tw == 0 || th == 0 { (f.display_width as usize, f.display_height as usize) } else { (tw, th) };
+        if w == 0 || h == 0 || w * h > 1 << 26 {
+            return true;
+        }
+        self.px.resize(w * h, 0);
+        phai_video::picture::draw(&planes, self.px, w, h, w, self.threads);
+        let mut rgba = Vec::new();
+        to_rgba(self.px, &mut rgba);
+        let shown = Shown { gen: self.g, pts, w, h, rgba: rgba.into() };
+        // wait for room (or a jump, or the end)
+        loop {
+            if sh.stop.load(Ordering::Relaxed) {
+                return false;
+            }
+            if sh.gen.load(Ordering::SeqCst) != self.g {
+                return true;
+            }
+            let mut q = sh.frames.lock().unwrap_or_else(|e| e.into_inner());
+            if q.len() < FRAMES {
+                q.push_back(shown);
+                return true;
+            }
+            drop(q);
+            std::thread::sleep(Duration::from_millis(3));
         }
     }
 }
@@ -902,6 +1004,44 @@ pub fn clock(ns: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// B pictures: packets in decode order (I0 P3 B1 B2 P6 B4 B5), frames out in presentation
+    /// order, each given the earliest time still waiting.
+    #[test]
+    fn times_follow_presentation_order() {
+        let mut t = Times::default();
+        let mut out = Vec::new();
+        // the decoder holds one picture back, so frame k comes out with packet k+1
+        for (i, pts) in [0u64, 3, 1, 2, 6, 4, 5].into_iter().enumerate() {
+            t.push(pts);
+            if i > 0 {
+                out.push(t.next(u64::MAX));
+            }
+        }
+        out.push(t.next(u64::MAX));
+        assert_eq!(out, [0, 1, 2, 3, 4, 5, 6]);
+        // none waiting: the fallback
+        assert_eq!(t.next(9), 9);
+    }
+
+    /// Packets that make no frame never leave more than TIMES_AT_MOST times behind.
+    #[test]
+    fn times_never_grow_without_bound() {
+        let mut t = Times::default();
+        for i in 0..100_000u64 {
+            t.push(i);
+        }
+        assert_eq!(t.0.len(), TIMES_AT_MOST);
+        assert_eq!(t.next(0), 100_000 - TIMES_AT_MOST as u64);
+    }
+
+    #[test]
+    fn h264_is_read() {
+        for c in ["V_MPEG4/ISO/AVC", "avc1", "avc3", "V_AV1", "V_VP9"] {
+            assert!(picture_codec_read(c), "{c}");
+        }
+        assert!(!picture_codec_read("V_MPEGH/ISO/HEVC"));
+    }
 
     #[test]
     fn times_as_people_read_them() {
