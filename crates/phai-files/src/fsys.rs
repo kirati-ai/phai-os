@@ -97,7 +97,7 @@ pub enum Opener {
     View,
     /// สมุดจด (phai-notes).
     Notes,
-    /// Office: LibreOffice's Writer, Calc, Impress (until กอไผ่).
+    /// Office: Phai Office's เอกสารไผ่, ตารางไผ่, แสดงไผ่; LibreOffice where they are missing.
     Writer,
     Calc,
     Impress,
@@ -113,6 +113,63 @@ pub enum Opener {
     Font,
     /// Nothing known yet.
     None,
+}
+
+/// The programs that open what `o` opens, in order: Phai's own first, then a temporary one
+/// (decision 38), each with its arguments before the file's path.
+pub fn openers(o: Opener) -> &'static [(&'static str, &'static [&'static str])] {
+    match o {
+        Opener::View => &[("phai-view", &[])],
+        Opener::Notes => &[("phai-notes", &[])],
+        Opener::Writer => &[("phai-bai", &[]), ("libreoffice", &["--writer"])],
+        Opener::Calc => &[("phai-plong", &[]), ("libreoffice", &["--calc"])],
+        Opener::Impress => &[("phai-khlui", &[]), ("libreoffice", &["--impress"])],
+        Opener::Web => &[("phai-browser", &[]), ("firefox", &[])],
+        Opener::Music => &[("phai-music", &[])],
+        Opener::Media => &[("mpv", &["--force-window", "--player-operation-mode=pseudo-gui"])],
+        Opener::Windows => &[("phai-win", &[])],
+        Opener::Font => &[("phai-fonts", &[])],
+        Opener::Folder | Opener::None => &[],
+    }
+}
+
+/// The program people are told they need when none of `openers(o)` is on the machine (Thai first).
+pub fn opener_name(o: Opener) -> &'static str {
+    match o {
+        Opener::View => "ดูรูป · Pictures",
+        Opener::Notes => "สมุดจด · Notes",
+        Opener::Writer => "เอกสารไผ่ · Phai Docs",
+        Opener::Calc => "ตารางไผ่ · Phai Sheet",
+        Opener::Impress => "แสดงไผ่ · Phai Show",
+        Opener::Web => "เบราว์เซอร์ไผ่ · Phai Browser",
+        Opener::Music => "เพลงไผ่ · Phai Music",
+        Opener::Media => "โปรแกรมเล่นวิดีโอ",
+        Opener::Windows => "แอป Windows · Wine",
+        Opener::Font => "ฟอนต์ · Fonts",
+        Opener::Folder | Opener::None => "",
+    }
+}
+
+/// The first of `openers(o)` that `have` finds.
+pub fn pick_opener(o: Opener, have: &dyn Fn(&str) -> bool) -> Option<(&'static str, &'static [&'static str])> {
+    openers(o).iter().copied().find(|(cmd, _)| have(cmd))
+}
+
+/// Whether program `cmd` is in one of $PATH's folders (a file that can be run).
+pub fn on_path(cmd: &str) -> bool {
+    let Some(path) = std::env::var_os("PATH") else { return false };
+    std::env::split_paths(&path).any(|d| {
+        let p = d.join(cmd);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            p.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        }
+        #[cfg(not(unix))]
+        {
+            p.is_file() || p.with_extension("exe").is_file()
+        }
+    })
 }
 
 /// The kind of a file named `name` (by its extension, as Explorer does), or of a folder.
@@ -1070,6 +1127,14 @@ mod tests {
         assert!(kind_of("a.jpg", false).picture);
         assert_eq!(kind_of("งบ 2570.xlsx", false).opener, Opener::Calc);
         assert_eq!(kind_of("setup.exe", false).opener, Opener::Windows);
+        // Phai's own program first, a temporary one when it is missing, none: its name told
+        let have = |list: &'static [&'static str]| move |c: &str| list.contains(&c);
+        assert_eq!(pick_opener(Opener::Writer, &have(&["libreoffice", "phai-bai"])).map(|o| o.0), Some("phai-bai"));
+        assert_eq!(pick_opener(Opener::Writer, &have(&["libreoffice"])), Some(("libreoffice", &["--writer"][..])));
+        assert_eq!(pick_opener(Opener::Web, &have(&[])), None);
+        assert_eq!(opener_name(Opener::Web), "เบราว์เซอร์ไผ่ · Phai Browser");
+        assert_eq!(pick_opener(kind_of("ใบเสนอราคา.pdf", false).opener, &have(&["phai-browser"])).map(|o| o.0), Some("phai-browser"));
+        assert!(pick_opener(Opener::None, &|_| true).is_none() && pick_opener(Opener::Folder, &|_| true).is_none());
         assert_eq!(kind_of("Kanit-Bold.TTF", false).opener, Opener::Font, "a font opens in ฟอนต์, its extension in any case");
         assert_eq!(kind_of("NotoSansCJK.ttc", false).words, "ฟอนต์");
         assert_eq!(kind_of(".bashrc", false).words, "ไฟล์", "a dot file has no extension");

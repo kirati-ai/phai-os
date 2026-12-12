@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::files_ui::{clicked, menu_named, FilesEvents, FORM};
-use crate::fsys::{self, Clash, Entry, Job, Opener, Progress, SortBy};
+use crate::fsys::{self, on_path, pick_opener, Clash, Entry, Job, Opener, Progress, SortBy};
 use crate::settings::Settings;
 use phai_ui::drawn::{Order, OwnerAnswer, OwnerAsked, Program};
 use phai_surface::{Column, Control, Dialog, Edit, Form, List, ListHit, Live, Menu, MenuItem, Picture, Rect, Row, View};
@@ -752,23 +752,22 @@ impl Files {
 
     fn open_file(&mut self, f: &Path) {
         let name = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let (cmd, args): (&str, &[&str]) = match fsys::kind_of(&name, false).opener {
-            Opener::View => ("phai-view", &[]),
-            Opener::Notes => ("phai-notes", &[]),
-            Opener::Writer => ("libreoffice", &["--writer"]),
-            Opener::Calc => ("libreoffice", &["--calc"]),
-            Opener::Impress => ("libreoffice", &["--impress"]),
-            Opener::Web => ("firefox", &[]),
-            Opener::Music => ("phai-music", &[]),
-            Opener::Media => ("mpv", &["--force-window", "--player-operation-mode=pseudo-gui"]),
-            Opener::Windows => ("phai-win", &[]),
-            Opener::Font => ("phai-fonts", &[]),
+        let opener = fsys::kind_of(&name, false).opener;
+        match opener {
             Opener::Folder => return self.go(Loc::Dir(f.to_path_buf())),
             Opener::None => {
                 self.asking = Some(Ask::Nothing);
                 self.live.dialog = Some(Dialog::alert("เปิดไม่ได้", &format!("ยังไม่มีโปรแกรมที่เปิดไฟล์ชนิดนี้ ({name})"), "ตกลง"));
                 return;
             }
+            _ => {}
+        }
+        // Phai's own program first, then a temporary one, whichever this machine has
+        let Some((cmd, args)) = pick_opener(opener, &on_path) else {
+            let need = fsys::opener_name(opener);
+            self.asking = Some(Ask::Nothing);
+            self.live.dialog = Some(Dialog::alert("เปิดไม่ได้", &format!("ต้องมี {need} จึงจะเปิด {name} ได้ แต่ยังไม่มีในเครื่องนี้"), "ตกลง"));
+            return;
         };
         match std::process::Command::new(cmd).args(args).arg(f).spawn() {
             Ok(_) => self.say(format!("กำลังเปิด {name}…")),
