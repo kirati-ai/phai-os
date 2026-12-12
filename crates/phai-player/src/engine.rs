@@ -182,9 +182,48 @@ pub fn tracks_of(info: &Info, kind: Kind) -> Vec<&Track> {
     info.tracks.iter().filter(|t| t.kind == kind).collect()
 }
 
-/// Whether the picture codec `codec` is read here (VP9 today).
+/// Whether the picture codec `codec` is read here: VP9 and AV1, both Phai's own (phai-video).
 pub fn picture_codec_read(codec: &str) -> bool {
-    matches!(codec, "V_VP9" | "vp09" | "VP90")
+    matches!(codec, "V_VP9" | "vp09" | "VP90") || is_av1(codec)
+}
+
+/// AV1 as Matroska/WebM, MP4 and IVF name it.
+fn is_av1(codec: &str) -> bool {
+    matches!(codec, "V_AV1" | "av01" | "AV01")
+}
+
+/// The picture's decoder for a track's codec: VP9 or AV1.
+enum Pictures {
+    Vp9(phai_video::vp9::Decoder),
+    Av1(phai_video::av1::Decoder),
+}
+
+impl Pictures {
+    /// A new decoder on `threads` threads. AV1 in Matroska and MP4 keeps its sequence header in
+    /// the track's av1C (AV1 Codec ISO Media File Format Binding 2.3: 4 bytes, marker 1 and version
+    /// 1, then the configOBUs): given to the decoder first, as a stream whose key frame leaves it
+    /// out must still be read. A broken av1C is passed over (the stream's own header then counts).
+    fn new(codec: &str, private: &[u8], threads: usize) -> Pictures {
+        if is_av1(codec) {
+            let mut d = phai_video::av1::Decoder::new();
+            d.set_threads(threads);
+            if private.len() > 4 && private[0] == 0x81 {
+                let _ = d.decode(&private[4..]);
+            }
+            Pictures::Av1(d)
+        } else {
+            let mut d = phai_video::vp9::Decoder::new();
+            d.set_threads(threads);
+            Pictures::Vp9(d)
+        }
+    }
+
+    fn decode(&mut self, data: &[u8]) -> Result<Vec<phai_video::vp9::Frame>, phai_video::Error> {
+        match self {
+            Pictures::Vp9(d) => d.decode(data),
+            Pictures::Av1(d) => d.decode(data),
+        }
+    }
 }
 
 /// A codec's name for people.
@@ -258,7 +297,7 @@ impl Engine {
             if picture_codec_read(&v.codec) {
                 let sh = shared.clone();
                 let ti = info.tracks.iter().position(|t| t.id == v.id).and_then(|i| info.track_info.get(i)).cloned().unwrap_or_default();
-                std::thread::Builder::new().name("phai-player video".into()).spawn(move || picture_thread(sh, vrx, ti.colour, ti.display)).map_err(|e| e.to_string())?;
+                std::thread::Builder::new().name("phai-player video".into()).spawn(move || picture_thread(sh, vrx, &v, ti.colour, ti.display)).map_err(|e| e.to_string())?;
             } else {
                 shared.notes.lock().unwrap_or_else(|e| e.into_inner()).push(Note::NoPicture(format!("ยังแสดงภาพแบบ {} ไม่ได้ (ตัวถอดรหัสของไผ่กำลังเขียนอยู่) เสียงและคำบรรยายยังเล่นได้", codec_name(&v.codec))));
                 shared.video_done.store(true, Ordering::Relaxed);
@@ -601,10 +640,13 @@ const STILL_AT_MOST: Duration = Duration::from_millis(300);
 pub fn bench(path: &Path, w: usize, h: usize) -> Result<String, String> {
     let f = std::fs::File::open(path).map_err(|e| e.to_string())?;
     let mut dm = Demuxer::open(std::io::BufReader::new(f)).map_err(|e| e.to_string())?;
-    let v = dm.tracks().iter().find(|t| t.kind == Kind::Video).ok_or("no picture")?.id;
+    let t = dm.tracks().iter().find(|t| t.kind == Kind::Video).ok_or("no picture")?.clone();
+    if !picture_codec_read(&t.codec) {
+        return Err(format!("{} is not read yet", codec_name(&t.codec)));
+    }
+    let v = t.id;
     let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2).clamp(1, 12);
-    let mut dec = phai_video::vp9::Decoder::new();
-    dec.set_threads(threads);
+    let mut dec = Pictures::new(&t.codec, &t.private, threads);
     let (mut td, mut tp, mut n) = (Duration::ZERO, Duration::ZERO, 0u32);
     let mut px = vec![0u32; w * h];
     let all = Instant::now();
@@ -631,11 +673,10 @@ fn to_rgba(px: &[u32], out: &mut Vec<u8>) {
     }
 }
 
-fn picture_thread(sh: Arc<Shared>, rx: Receiver<Item>, colour: phai_video::demux::Colour, display: Option<(u32, u32)>) {
+fn picture_thread(sh: Arc<Shared>, rx: Receiver<Item>, track: &Track, colour: phai_video::demux::Colour, display: Option<(u32, u32)>) {
     let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2).clamp(1, 12);
-    let mut dec = phai_video::vp9::Decoder::new();
-    // the tile columns and the loop filter on threads (1080p: 16 -> 41-63 frames a second)
-    dec.set_threads(threads);
+    // the tile columns and the loop filter on threads (VP9 1080p: 16 -> 41-63 frames a second)
+    let mut dec = Pictures::new(&track.codec, &track.private, threads);
     let mut gen = 0u64;
     let mut not_before = 0u64;
     let mut px: Vec<u32> = Vec::new();
@@ -649,8 +690,7 @@ fn picture_thread(sh: Arc<Shared>, rx: Receiver<Item>, colour: phai_video::demux
             Item::Flush(g, ns) => {
                 gen = g;
                 not_before = ns;
-                dec = phai_video::vp9::Decoder::new();
-                dec.set_threads(threads);
+                dec = Pictures::new(&track.codec, &track.private, threads);
                 sh.video_done.store(false, Ordering::Relaxed);
             }
             Item::End(g) => {

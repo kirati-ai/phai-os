@@ -70,6 +70,7 @@
 // a reader of text and bytes: no unsafe (docs/blueprint.md 2.8 rule 6)
 #![forbid(unsafe_code)]
 
+pub mod av1;
 pub mod demux;
 pub mod ivf;
 pub mod mkv;
