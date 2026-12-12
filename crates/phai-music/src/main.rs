@@ -13,15 +13,17 @@
 
 mod demo;
 mod library;
-mod mix;
 mod music;
 mod music_ui;
-mod output;
 mod player;
 mod playlist;
 mod queue;
 mod settings;
 mod tags;
+
+// the sound output and mixing, shared with วิดีโอไผ่
+use phai_sound as output;
+use phai_sound::mix;
 
 use std::path::{Path, PathBuf};
 
@@ -46,6 +48,7 @@ fn demo_home(dir: &Path) -> std::io::Result<PathBuf> {
 }
 
 fn main() {
+    phai_sound::set_program("เพลงไผ่ · Phai Music", "phai-music");
     let args: Vec<String> = std::env::args().skip(1).collect();
     let out = at(&args, "--picture").cloned();
     let with_value = ["--picture", "--scale", "--demo", "--page", "--playing", "--find"];

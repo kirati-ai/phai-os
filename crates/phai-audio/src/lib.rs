@@ -266,6 +266,7 @@ pub mod mpeg;
 #[cfg(test)]
 mod mpeg_tests;
 pub mod celt;
+pub mod codec;
 mod celt_pvq;
 mod celt_tables;
 pub mod ogg_opus;

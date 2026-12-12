@@ -43,7 +43,10 @@ fn children(b: &[u8], start: usize, end: usize) -> Vec<(u64, usize, usize)> {
     let end = end.min(b.len());
     while at < end {
         let Some(e) = element(b, at) else { break };
-        let stop = e.size.map(|s| e.data.saturating_add(s)).unwrap_or(end).min(end);
+        let stop = match e.size {
+            Some(s) => e.data.saturating_add(s).min(end),
+            None => unknown_end(b, e.id, e.data, end),
+        };
         if stop < e.data {
             break;
         }
@@ -54,6 +57,31 @@ fn children(b: &[u8], start: usize, end: usize) -> Vec<(u64, usize, usize)> {
         at = stop;
     }
     out
+}
+
+/// Where an element `id` of unknown size whose data starts at `start` ends (RFC 8794 6.2): at
+/// the first element that cannot be one of its children. A Segment's children are the level-1
+/// elements, so it runs to a new EBML header or Segment (or `end`); anything else (a Cluster)
+/// ends at the next level-1 element (another Cluster, Cues, Tags...), else at `end`.
+fn unknown_end(b: &[u8], id: u64, start: usize, end: usize) -> usize {
+    const EBML: u64 = 0x1A45DFA3;
+    const SEGMENT: u64 = 0x18538067;
+    const LEVEL1: [u64; 8] = [0x1F43B675, 0x1C53BB6B, 0x1254C367, 0x1043A770, 0x1941A469, 0x114D9B74, 0x1549A966, 0x1654AE6B];
+    let mut at = start;
+    while at < end {
+        let Some(e) = element(b, at) else { return end };
+        if e.id == EBML || e.id == SEGMENT || (id != SEGMENT && LEVEL1.contains(&e.id)) {
+            return at;
+        }
+        // a child of unknown size too (not looked into: no nesting a file could make deep)
+        let Some(size) = e.size else { return end };
+        let next = e.data.saturating_add(size);
+        if next <= at {
+            return end;
+        }
+        at = next;
+    }
+    end
 }
 
 fn uint(b: &[u8], s: usize, e: usize) -> u64 {

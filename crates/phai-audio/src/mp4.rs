@@ -545,9 +545,26 @@ impl Index {
     /// The tables of `t` (stsc, stsz or stz2, stco or co64) and, when `whole` is the whole file,
     /// the fragments after the movie. `b` is the file (offsets are the file's).
     pub fn of(b: &[u8], t: &Track, movie: &Movie) -> Index {
-        let mut ix = Index { parts: Vec::new(), chunks: (0, 0, false), sizes: Sizes::Fixed(0), count: 0, fragment_samples: 0, damaged_fragments: 0 };
         // every sample takes at least a byte of the file: no more samples than bytes
-        let most = b.len() as u64;
+        let mut ix = Index::tables(b, t, b.len() as u64);
+        if movie.fragmented && movie.moov.end <= b.len() {
+            ix.fragments(b, t, movie);
+        }
+        ix
+    }
+
+    /// The sample tables of `t` alone, when `b` holds the movie box but not the file around it
+    /// (a reader that streams the file: phai-video's `demux`). `file_len` is the file's length:
+    /// every sample takes at least a byte of it, so no more samples than that are counted (as
+    /// [`Index::of`] counts no more than the bytes it is given). The offsets [`Index::at`] gives
+    /// are the file's (as the tables say them), not places in `b`, so `At::bytes(b)` is not for
+    /// them; fragments are not read here (they are not in `b`).
+    pub fn of_tables(b: &[u8], t: &Track, file_len: u64) -> Index {
+        Index::tables(b, t, file_len)
+    }
+
+    fn tables(b: &[u8], t: &Track, most: u64) -> Index {
+        let mut ix = Index { parts: Vec::new(), chunks: (0, 0, false), sizes: Sizes::Fixed(0), count: 0, fragment_samples: 0, damaged_fragments: 0 };
         if let Some(stbl) = t.stbl {
             let mut n_sizes = 0u64;
             if let Some(x) = stbl.child(b, b"stsz") {
@@ -607,9 +624,6 @@ impl Index {
                 }
                 ix.count = sample;
             }
-        }
-        if movie.fragmented && movie.moov.end <= b.len() {
-            ix.fragments(b, t, movie);
         }
         ix
     }
@@ -815,4 +829,58 @@ pub fn sidx_seconds(b: &[u8], x: &Bx) -> f64 {
     }
     let total: u64 = (0..n).map(|i| u32at(b, p + i * 12 + 4) as u64).sum();
     total as f64 / scale as f64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bx(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
+        [((data.len() + 8) as u32).to_be_bytes().to_vec(), kind.to_vec(), data.to_vec()].concat()
+    }
+
+    fn full(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
+        bx(kind, &[&[0u8, 0, 0, 0][..], data].concat())
+    }
+
+    fn be(v: &[u32]) -> Vec<u8> {
+        v.iter().flat_map(|x| x.to_be_bytes()).collect()
+    }
+
+    /// A movie box alone (as a streaming reader holds it): one sound track of 100 000 one-byte
+    /// samples (a fixed stsz) in two chunks, the second past 4 GiB (co64).
+    fn moov_alone() -> Vec<u8> {
+        let mvhd = full(b"mvhd", &[be(&[0, 0, 1000, 1000]), vec![0; 80]].concat());
+        let tkhd = full(b"tkhd", &[be(&[0, 0, 1, 0, 1000]), vec![0; 60]].concat());
+        let mdhd = full(b"mdhd", &[be(&[0, 0, 100_000, 100_000]), vec![0x15, 0xC7, 0, 0]].concat());
+        let hdlr = full(b"hdlr", &[be(&[0]), b"soun".to_vec(), vec![0; 12], b"\0".to_vec()].concat());
+        let stsd = full(b"stsd", &[be(&[1]), bx(b"sowt", &[0u8; 28])].concat());
+        let stts = full(b"stts", &be(&[1, 100_000, 1]));
+        let stsc = full(b"stsc", &be(&[1, 1, 50_000, 1]));
+        let stsz = full(b"stsz", &be(&[1, 100_000]));
+        let co64 = full(b"co64", &[be(&[2]), 1000u64.to_be_bytes().to_vec(), (5u64 << 30).to_be_bytes().to_vec()].concat());
+        let stbl = bx(b"stbl", &[stsd, stts, stsc, stsz, co64].concat());
+        let mdia = bx(b"mdia", &[mdhd, hdlr, bx(b"minf", &stbl)].concat());
+        bx(b"moov", &[mvhd, bx(b"trak", &[tkhd, mdia].concat())].concat())
+    }
+
+    #[test]
+    fn tables_of_a_movie_box_held_alone() {
+        let b = moov_alone();
+        let moov = top(&b, b"moov", 1).unwrap();
+        let m = movie(&b, moov);
+        let t = &m.tracks[0];
+        // the whole-file reading counts no more samples than the bytes it was given
+        assert_eq!(Index::of(&b, t, &m).count, b.len() as u64);
+        // the tables alone, for a file of 6 GiB: every sample, at the file's offsets
+        let ix = Index::of_tables(&b, t, 6 << 30);
+        assert_eq!(ix.count, 100_000);
+        let a = ix.at(&b, 0).unwrap();
+        assert_eq!((a.offset, a.size), (1000, 1));
+        let a = ix.at(&b, 50_001).unwrap();
+        assert_eq!((a.offset, a.size), ((5u64 << 30) + 1, 1));
+        assert!(a.bytes(&b).is_none(), "not in the movie box's bytes");
+        // a file shorter than the tables say: no more samples than its bytes
+        assert_eq!(Index::of_tables(&b, t, 30_000).count, 30_000);
+    }
 }

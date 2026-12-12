@@ -236,7 +236,7 @@ mod linux {
         }
     }
 
-    impl crate::output::Sink for Card {
+    impl crate::Sink for Card {
         fn rate(&self) -> u32 {
             self.rate
         }

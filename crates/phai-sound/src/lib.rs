@@ -1,3 +1,6 @@
+//! phai-sound: where Phai's programs' sound goes (เพลงไผ่ and วิดีโอไผ่ share it; lifted from
+//! phai-music's `output` and `mix` on 2026-12-12, unchanged).
+//!
 //! Where the sound goes. Phai Desktop runs PipeWire (desktop/iso: pipewire, wireplumber,
 //! pipewire-pulse), which holds the sound card and mixes every program's sound; programs reach it
 //! through its PulseAudio door, the socket `$XDG_RUNTIME_DIR/pulse/native` (the way Firefox and
@@ -17,7 +20,19 @@ pub mod alsa;
 #[cfg_attr(not(unix), allow(dead_code))]
 pub mod pulse;
 
-use crate::settings::Out;
+pub mod mix;
+
+/// Where the sound goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Out {
+    /// PipeWire when it runs, else the sound card itself.
+    #[default]
+    Auto,
+    /// PipeWire (through its PulseAudio door), shared with every program.
+    Server,
+    /// The sound card itself (ALSA), for a machine with no sound server.
+    Card,
+}
 
 /// A place the sound is played: written to from the player's sound thread only.
 pub trait Sink: Send {
@@ -36,6 +51,24 @@ pub trait Sink: Send {
 }
 
 /// Opens where the sound goes at `rate`, as the settings say; why not, in Thai, when it cannot.
+static PROGRAM: std::sync::OnceLock<(&'static str, &'static str)> = std::sync::OnceLock::new();
+
+/// Whose sound it is, as the sound server shows it (`wpctl status`, the volume mixer): the name
+/// people read (Thai first: "วิดีโอไผ่ · Phai Video") and the program's id ("phai-player").
+/// Said once, before the first [`open`]; a program that says nothing is named by its own binary.
+pub fn set_program(name: &'static str, id: &'static str) {
+    let _ = PROGRAM.set((name, id));
+}
+
+/// The name and id [`set_program`] gave, else the binary's name for both.
+pub fn program() -> (&'static str, &'static str) {
+    *PROGRAM.get_or_init(|| {
+        let bin = std::env::args().next().and_then(|a| std::path::Path::new(&a).file_stem().map(|s| s.to_string_lossy().into_owned())).unwrap_or_else(|| "phai".into());
+        let bin: &'static str = Box::leak(bin.into_boxed_str());
+        (bin, bin)
+    })
+}
+
 pub fn open(out: Out, rate: u32, song: &str) -> Result<Box<dyn Sink>, String> {
     let server = || pulse::Pulse::open(rate, song).map(|p| Box::new(p) as Box<dyn Sink>);
     let card = || alsa::Card::open(rate).map(|c| Box::new(c) as Box<dyn Sink>);

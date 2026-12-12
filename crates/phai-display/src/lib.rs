@@ -73,7 +73,7 @@ pub const PLEX_BOLD: &[u8] = include_bytes!("../../../assets/fonts/IBMPlexSansTh
 pub const SIGNS: &[u8] = include_bytes!("../../../assets/fonts/google-thai/sarabun/Sarabun-Regular.ttf");
 pub const SIGNS_BOLD: &[u8] = include_bytes!("../../../assets/fonts/google-thai/sarabun/Sarabun-SemiBold.ttf");
 
-const ICONS: [(&str, &str); 85] = [
+const ICONS: [(&str, &str); 92] = [
     ("wifi", include_str!("../../../assets/icons/wifi.svg")),
     ("bluetooth", include_str!("../../../assets/icons/bluetooth.svg")),
     // บลูทูธ's devices (2026-12-11)
@@ -86,6 +86,14 @@ const ICONS: [(&str, &str); 85] = [
     // เพลงไผ่'s (phai-music, 2026-12-11)
     ("play", include_str!("../../../assets/icons/play.svg")),
     ("pause", include_str!("../../../assets/icons/pause.svg")),
+    // วิดีโอไผ่'s (phai-player, 2026-12-12)
+    ("stop", include_str!("../../../assets/icons/stop.svg")),
+    ("back-10", include_str!("../../../assets/icons/back-10.svg")),
+    ("ahead-10", include_str!("../../../assets/icons/ahead-10.svg")),
+    ("fullscreen", include_str!("../../../assets/icons/fullscreen.svg")),
+    ("fullscreen-exit", include_str!("../../../assets/icons/fullscreen-exit.svg")),
+    ("subtitles", include_str!("../../../assets/icons/subtitles.svg")),
+    ("video", include_str!("../../../assets/icons/video.svg")),
     ("prev", include_str!("../../../assets/icons/prev.svg")),
     ("next", include_str!("../../../assets/icons/next.svg")),
     ("shuffle", include_str!("../../../assets/icons/shuffle.svg")),

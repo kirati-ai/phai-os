@@ -219,7 +219,8 @@ impl<W: Wire> Client<W> {
         })?;
         c.reply(tag)?;
         let tag = c.send(SET_CLIENT_NAME, |t| {
-            t.props(&[("application.name", "เพลงไผ่ · Phai Music"), ("application.id", "phai-music"), ("application.icon_name", "phai-music"), ("application.process.binary", "phai-music"), ("application.language", "th_TH.UTF-8")]);
+            let (name, id) = crate::program();
+            t.props(&[("application.name", name), ("application.id", id), ("application.icon_name", id), ("application.process.binary", id), ("application.language", "th_TH.UTF-8")]);
         })?;
         c.reply(tag)?;
         let target = c.target as u32;
@@ -383,7 +384,7 @@ impl<W: Wire> Drop for Client<W> {
     }
 }
 
-/// เพลงไผ่'s stream on the person's PipeWire.
+/// The program's stream on the person's PipeWire (named as [`crate::set_program`] says).
 pub struct Pulse {
     #[cfg(unix)]
     c: Client<std::os::unix::net::UnixStream>,

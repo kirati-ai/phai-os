@@ -1,0 +1,8 @@
+[package]
+name = "phai-sound"
+description = "Where Phai's programs' sound goes: PipeWire's PulseAudio door spoken from its protocol, or the sound card through ALSA's ioctls; stereo mixing, volume, ReplayGain and rate change (shared by เพลงไผ่ and วิดีโอไผ่)"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true

@@ -540,6 +540,54 @@ impl Reader {
         })
     }
 
+    /// A reader of packets given one by one (Matroska's A_VORBIS, whose CodecPrivate holds the
+    /// three headers): the identification, comment and setup headers (4.2).
+    pub fn from_headers(id: &[u8], comment: &[u8], setup: &[u8]) -> Result<Reader, Error> {
+        if id.len() < 30 || &id[..7] != b"\x01vorbis" {
+            return Err(Error::Bad("not Vorbis"));
+        }
+        let channels = id[11] as usize;
+        let rate = u32::from_le_bytes([id[12], id[13], id[14], id[15]]);
+        let bs = [1usize << (id[28] & 15), 1usize << (id[28] >> 4)];
+        if channels == 0 || bs[0] < 64 || bs[1] < bs[0] || bs[1] > 8192 {
+            return Err(Error::Bad("Vorbis: identification header"));
+        }
+        let setup = read_setup(setup, channels)?;
+        if setup.modes.is_empty() {
+            return Err(Error::Bad("Vorbis: no modes"));
+        }
+        let mode_bits = ilog(setup.modes.len() as u32 - 1);
+        Ok(Reader {
+            rate,
+            channels: channels as u32,
+            total: 0,
+            comments: comment.to_vec(),
+            setup,
+            bs,
+            mode_bits,
+            at: 0,
+            pending: Default::default(),
+            cur: Vec::new(),
+            audio_at: 0,
+            headers_left: 0,
+            drop_continued: false,
+            prev: None,
+            position: 0,
+            placed_at: None,
+        })
+    }
+
+    /// One audio packet decoded (channels interleaved): the first after [`Reader::forget`] gives
+    /// nothing (its window has no half before it, 4.3.8), a damaged one nothing.
+    pub fn decode_packet(&mut self, p: &[u8]) -> Vec<f32> {
+        self.packet(p).unwrap_or_default()
+    }
+
+    /// The overlap with the packet before thrown away (a jump to another time).
+    pub fn forget(&mut self) {
+        self.prev = None;
+    }
+
     /// The next block of samples, channels interleaved, or None at the end. A damaged page is an
     /// error; the next call goes on from the page after it.
     pub fn next(&mut self, b: &[u8]) -> Option<Result<Vec<f32>, Error>> {

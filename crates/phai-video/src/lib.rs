@@ -70,9 +70,12 @@
 // a reader of text and bytes: no unsafe (docs/blueprint.md 2.8 rule 6)
 #![forbid(unsafe_code)]
 
+pub mod demux;
 pub mod ivf;
 pub mod mkv;
 pub mod mp4;
+pub mod picture;
+pub mod subtitle;
 pub mod vp9;
 
 /// What a track carries.

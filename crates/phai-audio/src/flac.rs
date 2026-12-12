@@ -319,6 +319,19 @@ impl Reader {
         Ok(Reader { info, at, start: at })
     }
 
+    /// A reader of frames given one by one (Matroska's A_FLAC, MP4's fLaC): `info` from the
+    /// stream's STREAMINFO ([`Reader::open`] of the CodecPrivate's "fLaC" and blocks); each
+    /// frame then [`Reader::next`] on its own bytes after [`Reader::rewind`].
+    pub fn for_frames(info: Info) -> Reader {
+        Reader { info, at: 0, start: 0 }
+    }
+
+    /// Back to the start of what is given next.
+    pub fn rewind(&mut self) {
+        self.at = 0;
+        self.start = 0;
+    }
+
     /// The next frame, or None at the end. A frame whose CRC-16 is wrong is an error; the next
     /// call looks for the frame after it.
     pub fn next(&mut self, b: &[u8]) -> Option<Result<Frame, Error>> {

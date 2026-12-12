@@ -16,17 +16,8 @@ pub enum Leveling {
     Album,
 }
 
-/// Where the sound goes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Out {
-    /// PipeWire when it runs, else the sound card itself.
-    #[default]
-    Auto,
-    /// PipeWire (through its PulseAudio door), shared with every program.
-    Server,
-    /// The sound card itself (ALSA), for a machine with no sound server.
-    Card,
-}
+/// Where the sound goes (phai-sound's).
+pub use phai_sound::Out;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settings {

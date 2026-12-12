@@ -11,6 +11,7 @@ license.workspace = true
 phai-ui = { path = "../../../phai-studio/crates/phai-ui", default-features = false, features = ["drawn"] }
 phai-surface = { path = "../../../phai-studio/crates/phai-surface" }
 phai-audio = { path = "../phai-audio" }
+phai-sound = { path = "../phai-sound" }
 phai-image = { path = "../phai-image" }
 
 [dev-dependencies]

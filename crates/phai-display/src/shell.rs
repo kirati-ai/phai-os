@@ -295,7 +295,9 @@ pub fn pins_among(list: &[App], cmds: Option<&[String]>, default: usize) -> Vec<
         None => v.extend(1..default.min(list.len())),
         Some(cmds) => {
             for c in cmds {
-                if let Some(i) = list.iter().position(|a| a.cmd == c.as_str()) {
+                // a dock pinned before 2026-12-12 holds mpv's command: its place is วิดีโอไผ่'s
+                let c = if c.starts_with("mpv ") || c == "mpv" { "phai-player" } else { c.as_str() };
+                if let Some(i) = list.iter().position(|a| a.cmd == c) {
                     if !v.contains(&i) && v.len() < MAX_PINS {
                         v.push(i);
                     }
@@ -338,8 +340,8 @@ pub const APPS: [App; 24] = [
     App { th: "แผงควบคุม", en: "Control panel", cmd: "settings", icon: "settings" },
     // ไฟล์ is Phai's own since 2026-12-07 (phai-files, made through Studio), in Thunar's place
     App { th: "ไฟล์", en: "Files", cmd: "phai-files", icon: "files" },
-    // mpv for films; music is เพลงไผ่'s (phai-music) since 2026-12-11
-    App { th: "หนังและวิดีโอ", en: "Videos (mpv)", cmd: "mpv --player-operation-mode=pseudo-gui", icon: "media" },
+    // วิดีโอไผ่ · Phai Video (phai-player, ภ2, 2026-12-12) in mpv's place; music is เพลงไผ่'s
+    App { th: "วิดีโอ", en: "Videos", cmd: "phai-player", icon: "media" },
     App { th: "ดูรูป", en: "Pictures", cmd: "phai-view", icon: "photos" },
     App { th: "แอป Windows", en: "Wine", cmd: "wine winefile", icon: "window" },
     App { th: "เครื่องคิดเลข", en: "Calculator", cmd: "phai-calc", icon: "calc" },
@@ -381,9 +383,10 @@ pub enum Owner {
 
 /// Words in an app id (xdg_toplevel.set_app_id) that say which of APPS a window belongs to: the
 /// ids seen on the VM (phai-calc, phai-notes, phai-files, firefox, winefile.exe...).
-const OWNERS: [(&str, &str); 18] = [
+const OWNERS: [(&str, &str); 19] = [
     ("phai-files", "phai-files"),
     ("phai-music", "phai-music"),
+    ("phai-player", "phai-player"),
     // the Server roles' own programs (phai-roles: app ids phai-dhcp, phai-dns, phai-web) and ผู้ใช้
     ("phai-dhcp", "phai-roles dhcp"),
     ("phai-dns", "phai-roles dns"),
@@ -566,7 +569,7 @@ pub fn category(cmd: &str) -> usize {
     match c {
         // อินเทอร์เน็ต (0) waits for Phai's own web and mail
         "phai-notes" => 1,
-        "mpv" | "phai-view" | "phai-music" | "screenshot" => 2,
+        "mpv" | "phai-player" | "phai-view" | "phai-music" | "screenshot" => 2,
         "wine" | "phai-win" => 4,
         _ if c.starts_with("weston-") => 5,
         _ => 3,
@@ -2241,6 +2244,12 @@ impl phai_surface::Painter for Surface<'_> {
         if self.c.scale == 1.0 && dest.w == w as i32 && dest.h == h as i32 {
             return self.c.rgba_at(rgba, w, h, dest.x, dest.y);
         }
+        // made at the screen's own pixels for `dest` (a film's frame at 150 %): copied straight
+        // in too, pixel for pixel, never scaled again (sharp, and a film's 1080p frame costs a copy)
+        let k = self.c.scale;
+        if (dest.w as f32 * k).round() as usize == w && (dest.h as f32 * k).round() as usize == h {
+            return self.c.rgba_at(rgba, w, h, dest.x, dest.y);
+        }
         // premultiplied 0xAARRGGBB, as the canvas blends them
         let pic: Vec<u32> = rgba.chunks_exact(4).map(|p| {
             let a = p[3] as u32;
@@ -2610,6 +2619,36 @@ pub fn edge_zone(x: i32, y: i32, w: i32, h: i32) -> Option<Zone> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A picture made at the screen's own pixels for its place (a film's frame at 150 %) is copied
+    /// pixel for pixel, not scaled again; one of another size is still scaled into its place.
+    #[test]
+    fn a_picture_at_the_screens_pixels_is_copied_at_any_scale() {
+        use phai_surface::Painter;
+        for k in [1.0f32, 1.25, 1.5, 2.0] {
+            let (dw, dh) = (10, 6);
+            let (w, h) = ((dw as f32 * k).round() as usize, (dh as f32 * k).round() as usize);
+            // every pixel its own colour, so a scaled copy could not match
+            let rgba: Vec<u8> = (0..w * h).flat_map(|i| [(i * 7) as u8, (i * 13) as u8, (i * 29) as u8, 255]).collect();
+            let mut c = Canvas::scaled(64, 64, k);
+            let mut look = crate::look(64, 64);
+            Surface { c: &mut c, look: &mut look }.image(&rgba, w, h, phai_surface::Rect::new(4, 3, dw, dh));
+            let (px, py) = c.phys_at(4, 3);
+            for y in 0..h {
+                for x in 0..w {
+                    let p = &rgba[(y * w + x) * 4..];
+                    let want = 0xFF00_0000 | (p[0] as u32) << 16 | (p[1] as u32) << 8 | p[2] as u32;
+                    assert_eq!(c.px[(py as usize + y) * c.w + px as usize + x], want, "scale {k}, ({x}, {y})");
+                }
+            }
+        }
+        // half the size: scaled into its place, not copied into a corner
+        let rgba = vec![255u8; 5 * 3 * 4];
+        let mut c = Canvas::scaled(64, 64, 2.0);
+        let mut look = crate::look(64, 64);
+        Surface { c: &mut c, look: &mut look }.image(&rgba, 5, 3, phai_surface::Rect::new(0, 0, 10, 6));
+        assert_eq!(c.px[11 * c.w + 19], 0xFFFF_FFFF, "the far corner of its place is covered");
+    }
 
     /// A name drawn in its own face (a font menu's row): Charm's Latin is wider than the
     /// desktop's; a face not installed is drawn in the desktop's fonts; bold stays the desktop's;
@@ -3161,6 +3200,9 @@ timezone = {tz}
         let p = pins_among(list, Some(&s(&["foot", "phai-calc", "foot", "gone-program", "phai-files"])), DOCK_APPS);
         let cmds: Vec<&str> = p.iter().map(|&i| list[i].cmd).collect();
         assert_eq!(cmds, ["programs", "foot", "phai-calc", "phai-files"]);
+        // mpv pinned before วิดีโอไผ่ came: วิดีโอไผ่ in its place
+        let p = pins_among(list, Some(&s(&["mpv --player-operation-mode=pseudo-gui", "phai-player"])), DOCK_APPS);
+        assert_eq!(p.iter().map(|&i| list[i].cmd).collect::<Vec<_>>(), ["programs", "phai-player"], "once");
         assert_eq!(pins_among(list, Some(&[]), DOCK_APPS), vec![0], "ไผ่ alone");
         assert!(pins_among(&[], None, DOCK_APPS).is_empty());
         let many: Vec<String> = list.iter().map(|a| a.cmd.to_string()).cycle().take(5000).collect();

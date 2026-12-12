@@ -1428,6 +1428,7 @@ dependencies = [
  "phai-audio",
  "phai-icon",
  "phai-image",
+ "phai-sound",
  "phai-surface",
  "phai-ui",
 ]
@@ -1447,6 +1448,17 @@ dependencies = [
  "phai-crypto",
  "phai-discover",
  "phai-sys",
+]
+
+[[package]]
+name = "phai-player"
+version = "0.1.0"
+dependencies = [
+ "phai-audio",
+ "phai-sound",
+ "phai-surface",
+ "phai-ui",
+ "phai-video",
 ]
 
 [[package]]
@@ -1499,6 +1511,10 @@ dependencies = [
  "phai-discover",
  "phai-http",
 ]
+
+[[package]]
+name = "phai-sound"
+version = "0.1.0"
 
 [[package]]
 name = "phai-splash"

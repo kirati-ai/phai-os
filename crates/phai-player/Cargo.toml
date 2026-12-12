@@ -1,0 +1,15 @@
+[package]
+name = "phai-player"
+description = "วิดีโอไผ่ · Phai Video: Phai Desktop's video player (phai-video ภ2), its window a Phai Studio form; films read, decoded and shown by Phai's own Rust from the specifications"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+phai-ui = { path = "../../../phai-studio/crates/phai-ui", default-features = false, features = ["drawn"] }
+phai-surface = { path = "../../../phai-studio/crates/phai-surface" }
+phai-video = { path = "../phai-video" }
+phai-audio = { path = "../phai-audio" }
+phai-sound = { path = "../phai-sound" }

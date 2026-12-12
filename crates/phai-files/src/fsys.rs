@@ -103,7 +103,7 @@ pub enum Opener {
     Impress,
     /// The web browser (PDF, web pages).
     Web,
-    /// The media player (mpv: films, and the sounds เพลงไผ่ cannot play yet).
+    /// Films: วิดีโอไผ่ (phai-player), mpv where it is missing (and the sounds เพลงไผ่ cannot play yet).
     Media,
     /// เพลงไผ่ (phai-music): songs and playlists.
     Music,
@@ -126,7 +126,7 @@ pub fn openers(o: Opener) -> &'static [(&'static str, &'static [&'static str])] 
         Opener::Impress => &[("phai-khlui", &[]), ("libreoffice", &["--impress"])],
         Opener::Web => &[("phai-browser", &[]), ("firefox", &[])],
         Opener::Music => &[("phai-music", &[])],
-        Opener::Media => &[("mpv", &["--force-window", "--player-operation-mode=pseudo-gui"])],
+        Opener::Media => &[("phai-player", &[]), ("mpv", &["--force-window", "--player-operation-mode=pseudo-gui"])],
         Opener::Windows => &[("phai-win", &[])],
         Opener::Font => &[("phai-fonts", &[])],
         Opener::Folder | Opener::None => &[],
@@ -143,7 +143,7 @@ pub fn opener_name(o: Opener) -> &'static str {
         Opener::Impress => "แสดงไผ่ · Phai Show",
         Opener::Web => "เบราว์เซอร์ไผ่ · Phai Browser",
         Opener::Music => "เพลงไผ่ · Phai Music",
-        Opener::Media => "โปรแกรมเล่นวิดีโอ",
+        Opener::Media => "วิดีโอไผ่ · Phai Video",
         Opener::Windows => "แอป Windows · Wine",
         Opener::Font => "ฟอนต์ · Fonts",
         Opener::Folder | Opener::None => "",
