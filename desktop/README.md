@@ -21,4 +21,4 @@ cargo test --offline
 cargo build --offline --release --target x86_64-unknown-linux-musl
 ```
 
-© 2026 Monrak Net. MIT licence ([LICENSE](../LICENSE)); the Phai name and logo are not covered by it.
+© 2026 Phai Family by Monrak Net (Kirati Kittikhun). MIT licence ([LICENSE](../LICENSE)); the Phai name and logo are not covered by it.

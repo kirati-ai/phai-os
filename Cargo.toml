@@ -8,7 +8,7 @@ members = ["crates/phai-sys", "crates/phai", "crates/phai-wayland", "crates/phai
 version = "0.1.0"
 edition = "2021"
 publish = false
-authors = ["Monrak Net (Kirati Kittikhun)"]
+authors = ["Phai Family by Monrak Net (Kirati Kittikhun)"]
 license = "MIT"
 
 # Small programs for the ISO (phai is about 430 KB).
