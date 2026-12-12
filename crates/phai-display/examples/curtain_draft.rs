@@ -49,6 +49,7 @@ fn main() {
             login.curtain = curtain;
             login.password = if t > key_at + 0.6 { "•".repeat(((t - key_at - 0.6) * 3.0).min(6.0) as usize) } else { String::new() };
             let scene = Scene {
+        full_screen: false,
                 cursor: None,
                 windows: vec![],
                 tasks: vec![],

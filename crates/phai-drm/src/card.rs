@@ -102,6 +102,11 @@ pub struct Screen {
     flip: Option<Flip>,
     /// The screen turned off ([`Screen::dark`]): nothing is shown or flipped until it is on.
     dark: bool,
+    /// A card whose modes are shown at a width that is a multiple of 8 ([`crate::width_in_eights`]: QEMU's virtio-gpu).
+    even: bool,
+    /// The mode's size as the card lists it (`width` x `height` are as shown, narrower to a multiple
+    /// of 8 on [`crate::WIDTH_IN_EIGHTS_DRIVERS`]): to find its other refresh rates in the list.
+    pub listed: (u16, u16),
 }
 
 impl Screen {
@@ -132,7 +137,9 @@ impl Screen {
             if gc.connection != CONNECTED || modes.is_empty() {
                 continue;
             }
-            let Some(mode) = pick_mode(&modes) else { continue };
+            let even = driver_name(&file).is_some_and(|d| crate::WIDTH_IN_EIGHTS_DRIVERS.contains(&d.as_str()));
+            let Some(listed) = pick_mode(&modes) else { continue };
+            let mode = if even { crate::width_in_eights(listed) } else { listed };
             // the CRTC: the encoder's current one, else the first it can drive
             let mut crtc = 0;
             for &e in cencs.iter().chain(std::iter::once(&gc.encoder_id)) {
@@ -153,7 +160,7 @@ impl Screen {
             }
             let (w, h) = (mode.hdisplay as u32, mode.vdisplay as u32);
             let b = buffer(&file, w, h)?;
-            let mut s = Screen { file, width: w as usize, height: h as usize, pitch: b.pitch, fb_id: b.fb_id, mode, connector: c, crtc, handle: b.handle, pixels: b.pixels, size: b.size, flip: None, dark: false };
+            let mut s = Screen { file, width: w as usize, height: h as usize, pitch: b.pitch, fb_id: b.fb_id, mode, connector: c, crtc, handle: b.handle, pixels: b.pixels, size: b.size, flip: None, dark: false, even, listed: (listed.hdisplay, listed.vdisplay) };
             s.pixels_mut().fill(0);
             if let Some(p) = first.filter(|p| p.len() == w as usize * h as usize) {
                 let (pitch, wu) = (s.pitch, w as usize);
@@ -195,7 +202,14 @@ impl Screen {
         Ok((gc.mm_width, gc.mm_height))
     }
 
-    /// Shows `mode`: a new framebuffer of its size, black, set on the CRTC; the old one freed.
+    /// `mode` as this screen shows it: narrower to a width that is a multiple of 8 on QEMU's
+    /// virtio-gpu ([`crate::width_in_eights`]), else as it is. Compare a mode's size with the screen's through this.
+    pub fn shown(&self, mode: ModeInfo) -> ModeInfo {
+        if self.even { crate::width_in_eights(mode) } else { mode }
+    }
+
+    /// Shows `mode` (as [`Screen::shown`] makes it): a new framebuffer of its size, black, set on
+    /// the CRTC; the old one freed.
     /// On an error the screen stays as it was.
     pub fn set_mode(&mut self, mode: ModeInfo) -> io::Result<()> {
         // a flip on its way finishes first; the back buffer is made again at the new size
@@ -204,6 +218,8 @@ impl Screen {
         if let Some(f) = self.flip.take() {
             self.free(f.back.handle, f.back.fb_id, f.back.pixels, f.back.size);
         }
+        let listed = (mode.hdisplay, mode.vdisplay);
+        let mode = self.shown(mode);
         let (w, h) = (mode.hdisplay as u32, mode.vdisplay as u32);
         let b = buffer(&self.file, w, h)?;
         // SAFETY: the mapping `buffer` just made, `b.size` bytes.
@@ -216,6 +232,7 @@ impl Screen {
         }
         let (oh, of, op, os) = (self.handle, self.fb_id, self.pixels, self.size);
         (self.width, self.height, self.pitch, self.fb_id, self.mode, self.handle, self.pixels, self.size) = (w as usize, h as usize, b.pitch, b.fb_id, mode, b.handle, b.pixels, b.size);
+        self.listed = listed;
         self.free(oh, of, op, os);
         if flipping {
             let _ = self.flip_on();
@@ -584,6 +601,16 @@ pub fn find(wait_real: std::time::Duration) -> Option<String> {
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
+}
+
+/// The card's own driver name ("virtio_gpu", "i915"; DRM_IOCTL_VERSION): sysfs names the bus's
+/// driver instead on some machines ("virtio-pci" for QEMU's virtio-gpu).
+fn driver_name(file: &std::fs::File) -> Option<String> {
+    let mut name = [0u8; 64];
+    let mut v = crate::Version { name_len: name.len() as u64, name: name.as_mut_ptr() as u64, ..Default::default() };
+    call(file, crate::VERSION, &mut v).ok()?;
+    let n = (v.name_len as usize).min(name.len());
+    Some(String::from_utf8_lossy(&name[..n]).trim_end_matches('\0').to_string())
 }
 
 /// Whether `/dev/dri/cardN` is the firmware's screen (its driver is one of FIRMWARE_DRIVERS).

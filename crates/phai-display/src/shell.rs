@@ -1191,6 +1191,8 @@ pub struct Scene<'a> {
     pub snap_menu: Option<Rect>,
     /// The Phai menu open (topbar.phf's menu `start`, crate::phai_menu).
     pub phai_menu: Option<&'a phai_surface::menu::Menu>,
+    /// The window in front is full screen (a film): the menu bar and the dock are not drawn.
+    pub full_screen: bool,
 }
 
 /// The login page and the lock screen (docs/blueprint.md: phai-shell's "หน้า login ... ล็อกจอ"):
@@ -1773,7 +1775,8 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
         battery: s.battery,
         drives: s.drives,
     });
-    {
+    // a full-screen window in front: the menu bar and the dock stand aside
+    if !s.full_screen {
         let springs = SWELL.with(|m| phai_surface::Springs { all: m.borrow().iter().map(|(k, v)| (k.clone(), phai_surface::Spring { pos: *v, vel: 0.0, target: *v })).collect() });
         phai_surface::draw(&mut Surface { c, look }, &crate::topbar_ui::FORM, to_surface(crate::topbar::area(w)), &bar, Some(&springs));
     }
@@ -1793,7 +1796,7 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
     }
     // the dock: the form dock.phf, drawn by phai-surface; not while installing (the owner,
     // 2026-12-03: "ตอนติดตั้ง ไม่ควรจะมี icon อะไรพวกนี้")
-    if !s.live {
+    if !s.live && !s.full_screen {
         let springs = SWELL.with(|m| phai_surface::Springs { all: m.borrow().iter().map(|(k, v)| (k.clone(), phai_surface::Spring { pos: *v, vel: 0.0, target: *v })).collect() });
         phai_surface::draw(&mut Surface { c, look }, &crate::dock_ui::FORM, to_surface(crate::dock::area(w, h)), &crate::dock::live(&s.tasks), Some(&springs));
     }

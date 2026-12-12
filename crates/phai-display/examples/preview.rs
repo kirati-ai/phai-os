@@ -48,6 +48,7 @@ fn main() {
     // the program panel (programs.phf), as it opens
     let programs = with_menu.then(|| phai_display::programs::live("ไผ่ทดสอบ"));
     let scene = Scene {
+        full_screen: false,
         cursor: None,
         windows: vec![
             WinView { title: "ดอกไม้ · weston-flower", rect: Rect::new(520, 130, pw as i32, ph as i32), pic: Some((&pic, pw, Rect::new(0, 0, pw as i32, ph as i32), Rect::new(0, 0, pw as i32, ph as i32))), active: false, lines: &[], setup: None, framed: true, showcase: false, control: None, sudo: None, server: None, extras: vec![], clear: false },

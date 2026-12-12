@@ -58,9 +58,11 @@ mod desk {
         minimized: bool,
         /// Where it was before it was maximized.
         saved: Option<Rect>,
-        /// The program asked for full screen (a film, a presentation): shown maximized, and the
-        /// screen kept on while it is in front (power.rs's keep_full).
+        /// The program asked for full screen (a film, a presentation): the whole screen, no frame,
+        /// no menu bar or dock while it is in front, and the screen kept on (power.rs's keep_full).
         full: bool,
+        /// It was maximized when it went full screen: maximized again when it comes back.
+        full_max: bool,
         placed: bool,
         /// Where it was drawn last, its shadow too.
         last: Rect,
@@ -1251,9 +1253,10 @@ mod desk {
         }
         // the dock's programs as pinned (after set_server: the edition's list is known)
         shell::set_pins(d.settings.dock.clone());
-        d.settings.now = (w as u16, h as u16);
+        // the size as the card lists it (QEMU's width is shown a multiple of 8: phai_drm::width_in_eights)
+        d.settings.now = d.screen.listed;
         // the screen size chosen in ตั้งค่า (a VM's window, or a screen that shows more)
-        if let Some((sw, sh)) = d.settings.screen.filter(|&s| s != (w as u16, h as u16)) {
+        if let Some((sw, sh)) = d.settings.screen.filter(|&s| s != d.screen.listed) {
             if let Err(e) = d.set_screen(sw, sh) {
                 eprintln!("phai-display: the chosen screen {sw}x{sh}: {e}");
             }
@@ -1812,7 +1815,7 @@ mod desk {
         fn open_server_manager(&mut self) {
             if !self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, SERVER_WIN)) {
                 let (x, y) = (((self.w() - shell::SERVER_W) / 2).max(8), ((self.h() - shell::SERVER_H + menubar_h()) / 2).max(menubar_h() + title_h() + 8));
-                self.wins.push(Win { client: ABOUT, toplevel: SERVER_WIN, surface: 0, x, y, minimized: false, saved: None, full: false, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None });
+                self.wins.push(Win { client: ABOUT, toplevel: SERVER_WIN, surface: 0, x, y, minimized: false, saved: None, full: false, full_max: false, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None });
             }
             self.server_asked = Instant::now() - Duration::from_secs(60);
             self.server_tick();
@@ -1955,7 +1958,7 @@ mod desk {
                                 self.sudo_host = Some(name);
                                 if !self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, SUDO_WIN)) {
                                     let (x, y) = ((self.w() - SUDO_W) / 2, (self.h() - SUDO_H + menubar_h()) / 2);
-                                    self.wins.push(Win { client: ABOUT, toplevel: SUDO_WIN, surface: 0, x, y, minimized: false, saved: None, full: false, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None });
+                                    self.wins.push(Win { client: ABOUT, toplevel: SUDO_WIN, surface: 0, x, y, minimized: false, saved: None, full: false, full_max: false, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None });
                                 }
                                 self.set_focus(Some((ABOUT, SUDO_WIN)));
                             }
@@ -2269,7 +2272,7 @@ mod desk {
             self.sudo_host = None;
             if !self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, SUDO_WIN)) {
                 let (x, y) = ((self.w() - SUDO_W) / 2, (self.h() - SUDO_H + menubar_h()) / 2);
-                self.wins.push(Win { client: ABOUT, toplevel: SUDO_WIN, surface: 0, x, y, minimized: false, saved: None, full: false, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None });
+                self.wins.push(Win { client: ABOUT, toplevel: SUDO_WIN, surface: 0, x, y, minimized: false, saved: None, full: false, full_max: false, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None });
             }
             self.set_focus(Some((ABOUT, SUDO_WIN)));
             self.full = true;
@@ -2376,7 +2379,7 @@ mod desk {
             self.cp_fill();
             if !self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, CONTROL_WIN)) {
                 let (x, y) = (((self.w() - shell::CONTROL_W) / 2).max(0), ((self.h() - shell::CONTROL_H + menubar_h()) / 2).max(menubar_h() + title_h()));
-                self.wins.push(Win { client: ABOUT, toplevel: CONTROL_WIN, surface: 0, x, y, minimized: false, saved: None, full: false, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None });
+                self.wins.push(Win { client: ABOUT, toplevel: CONTROL_WIN, surface: 0, x, y, minimized: false, saved: None, full: false, full_max: false, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None });
             }
             self.set_focus(Some((ABOUT, CONTROL_WIN)));
             self.full = true;
@@ -2513,7 +2516,7 @@ mod desk {
                 scale: (self.canvas.scale * 100.0).round() as u16,
                 scale_chosen: self.settings.scale.is_some(),
                 modes: self.screen.modes().map(|m| phai_drm::sizes(&m)).unwrap_or_default(),
-                rates: self.screen.modes().map(|m| phai_drm::rates(&m, self.screen.width as u16, self.screen.height as u16)).unwrap_or_default(),
+                rates: self.screen.modes().map(|m| phai_drm::rates(&m, self.screen.listed.0, self.screen.listed.1)).unwrap_or_default(),
                 hz: self.screen.mode.vrefresh,
                 hz_chosen: self.settings.refresh,
                 programs,
@@ -4365,7 +4368,9 @@ mod desk {
         /// is not the size shown now.
         fn follow_preferred(&mut self) {
             let Some(m) = self.screen.modes().ok().and_then(|m| phai_drm::pick_mode(&m)) else { return };
-            if (m.hdisplay as usize, m.vdisplay as usize) != (self.screen.width, self.screen.height) {
+            // as the screen shows it (QEMU's width made a multiple of 8): else set again at every hotplug
+            let shown = self.screen.shown(m);
+            if (shown.hdisplay as usize, shown.vdisplay as usize) != (self.screen.width, self.screen.height) {
                 if let Err(e) = self.set_screen(m.hdisplay, m.vdisplay) {
                     eprintln!("phai-display: the screen's own size {}x{}: {e}", m.hdisplay, m.vdisplay);
                 }
@@ -4422,7 +4427,8 @@ mod desk {
         /// The screen at the refresh wanted, its size kept (a choice in แผงควบคุม, the battery saver
         /// turned on or off); nothing when it is so already.
         fn apply_refresh(&mut self) {
-            let (w, h) = (self.screen.width as u16, self.screen.height as u16);
+            // the size as the card lists it (QEMU's is shown narrower: phai_drm::width_in_eights)
+            let (w, h) = self.screen.listed;
             let Some(m) = self.screen.modes().ok().and_then(|m| phai_drm::find_mode_at(&m, w, h, self.wanted_hz())) else { return };
             if m.vrefresh != self.screen.mode.vrefresh {
                 match self.set_screen(w, h) {
@@ -4462,7 +4468,7 @@ mod desk {
             self.breeze = None;
             self.breeze_rx = None;
             (self.look.wallpaper, self.look.frosted) = (wall.into(), frost.into());
-            self.settings.now = (w as u16, h as u16);
+            self.settings.now = self.screen.listed;
             self.relayout(ow, oh);
             eprintln!("phai-display: screen {w}x{h} ({}), made again in {} ms", String::from_utf8_lossy(&mode.name).trim_end_matches('\0'), t.elapsed().as_millis());
             // a scale not chosen (ตามจอ, or installing) follows the screen's new size: the
@@ -4503,7 +4509,13 @@ mod desk {
             let (sw, sh) = (self.w(), self.h());
             for i in 0..self.wins.len() {
                 let key = (self.wins[i].client, self.wins[i].toplevel);
-                if self.wins[i].saved.is_some() {
+                if self.wins[i].full {
+                    // full screen: the whole new screen
+                    (self.wins[i].x, self.wins[i].y) = (0, 0);
+                    if let Some(c) = self.clients.get_mut(&key.0) {
+                        let _ = c.configure(key.1, sw, sh, &[2, 4]);
+                    }
+                } else if self.wins[i].saved.is_some() {
                     // maximized: fill the new screen
                     let m = shell::maximized(sw, sh);
                     self.wins[i].x = m.x;
@@ -4611,7 +4623,7 @@ mod desk {
             }
             if !self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, SETUP_WIN)) {
                 let (x, y) = ((self.w() - SETUP_W) / 2, (self.h() - SETUP_H + menubar_h()) / 2);
-                self.wins.push(Win { client: ABOUT, toplevel: SETUP_WIN, surface: 0, x, y, minimized: false, saved: None, full: false, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None });
+                self.wins.push(Win { client: ABOUT, toplevel: SETUP_WIN, surface: 0, x, y, minimized: false, saved: None, full: false, full_max: false, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None });
             }
             self.set_focus(Some((ABOUT, SETUP_WIN)));
             self.full = true;
@@ -4842,7 +4854,7 @@ mod desk {
             ];
             if !self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, ABOUT_WIN)) {
                 let (x, y) = ((self.w() - SHOWCASE_W) / 2, (self.h() - SHOWCASE_H + menubar_h()) / 2);
-                self.wins.push(Win { client: ABOUT, toplevel: 1, surface: 0, x, y, minimized: false, saved: None, full: false, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None });
+                self.wins.push(Win { client: ABOUT, toplevel: 1, surface: 0, x, y, minimized: false, saved: None, full: false, full_max: false, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None });
             }
             self.set_focus(Some((ABOUT, 1)));
             self.full = true;
@@ -4988,6 +5000,10 @@ mod desk {
 
         /// Whether Phai draws this window's frame (its own windows always; a program's when it asked).
         fn framed(&self, w: &Win) -> bool {
+            // full screen: the program's picture alone, edge to edge
+            if w.full {
+                return false;
+            }
             w.client == ABOUT || self.clients.get(&w.client).and_then(|c| c.windows.iter().find(|x| x.toplevel == w.toplevel)).is_some_and(|x| x.framed)
         }
 
@@ -5002,7 +5018,7 @@ mod desk {
                 let tops: Vec<(u32, u32)> = self.clients[&k].windows.iter().map(|w| (w.toplevel, w.surface)).collect();
                 for (t, s) in &tops {
                     if self.index((k, *t)).is_none() {
-                        self.wins.push(Win { client: k, toplevel: *t, surface: *s, x: 0, y: 0, minimized: false, saved: None, full: false, placed: false, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None });
+                        self.wins.push(Win { client: k, toplevel: *t, surface: *s, x: 0, y: 0, minimized: false, saved: None, full: false, full_max: false, placed: false, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None });
                         // a program's window: what was started is here, the pointer stops turning
                         self.busy = None;
                     }
@@ -5185,14 +5201,7 @@ mod desk {
                     }
                 }
                 Ask::Minimize => self.minimize(i),
-                // full screen: maximized for now (the frame and bars stay), and remembered so the
-                // screen stays on while it is in front
-                Ask::Fullscreen(on) => {
-                    self.wins[i].full = on;
-                    if on != self.wins[i].saved.is_some() {
-                        self.toggle_max(i);
-                    }
-                }
+                Ask::Fullscreen(on) => self.set_full(i, on),
             }
         }
 
@@ -5214,7 +5223,8 @@ mod desk {
             if let Some(k) = key {
                 self.raise(k);
                 if let Some(i) = self.index(k) {
-                    let (s, max) = (self.wins[i].surface, self.wins[i].saved.is_some());
+                    let (s, max, full) = (self.wins[i].surface, self.wins[i].saved.is_some(), self.wins[i].full);
+                    let screen = (self.w(), self.h());
                     let (dep, locked) = self.kb.masks();
                     let group = self.kb.group;
                     let size = self.content(&self.wins[i]).map(|(r, _)| (r.w, r.h));
@@ -5223,8 +5233,8 @@ mod desk {
                         let _ = c.offer_selection(mimes.as_deref());
                         let _ = c.keyboard_enter(s);
                         let _ = c.modifiers(dep, 0, locked, group);
-                        let states: Vec<u32> = if max { vec![1, 4] } else { vec![4] };
-                        let (cw, ch) = if max { size.unwrap_or((0, 0)) } else { (0, 0) };
+                        let states: Vec<u32> = if full { vec![2, 4] } else if max { vec![1, 4] } else { vec![4] };
+                        let (cw, ch) = if full { screen } else if max { size.unwrap_or((0, 0)) } else { (0, 0) };
                         let _ = c.configure(k.1, cw, ch, &states);
                     }
                 }
@@ -5456,8 +5466,67 @@ mod desk {
             self.full = true;
         }
 
+        /// Full screen (xdg_toplevel set_fullscreen, X's _NET_WM_STATE_FULLSCREEN): the window at
+        /// (0, 0) the screen's size, unframed, told it is full screen (xdg state 2), in front; the menu
+        /// bar and the dock neither drawn nor pressed while it is the front window. Back: where it
+        /// was, or maximized again when it was. Asked twice the same way: nothing.
+        fn set_full(&mut self, i: usize, on: bool) {
+            if self.wins[i].full == on {
+                return;
+            }
+            let key = (self.wins[i].client, self.wins[i].toplevel);
+            // Phai's own windows of a fixed size stay as they are, as for maximize
+            if key.0 == ABOUT && !stretches(key.1) {
+                return;
+            }
+            if on {
+                let Some((r, _)) = self.content(&self.wins[i]) else { return };
+                self.wins[i].full_max = self.wins[i].saved.is_some();
+                if self.wins[i].saved.is_none() {
+                    // a snapped one comes back to its own size, as from maximize
+                    self.wins[i].saved = Some(self.wins[i].snap.take().map(|(_, b)| b).unwrap_or(r));
+                }
+                self.wins[i].full = true;
+                (self.wins[i].x, self.wins[i].y) = (0, 0);
+                let (sw, sh) = (self.w(), self.h());
+                if let Some(c) = self.clients.get_mut(&key.0) {
+                    let _ = c.configure(key.1, sw, sh, &[2, 4]);
+                }
+                self.wins[i].minimized = false;
+                self.raise(key);
+                self.set_focus(Some(key));
+            } else {
+                self.wins[i].full = false;
+                let (cw, ch, states) = if self.wins[i].full_max {
+                    let m = shell::maximized(self.w(), self.h());
+                    (self.wins[i].x, self.wins[i].y) = (m.x, m.y);
+                    (m.w, m.h, vec![1u32, 4])
+                } else {
+                    let s = self.wins[i].saved.take().unwrap_or_else(|| shell::maximized(self.w(), self.h()));
+                    (self.wins[i].x, self.wins[i].y) = (s.x, s.y);
+                    (s.w, s.h, vec![4u32])
+                };
+                self.wins[i].full_max = false;
+                if let Some(c) = self.clients.get_mut(&key.0) {
+                    let _ = c.configure(key.1, cw, ch, &states);
+                }
+            }
+            self.backdrop = None;
+            self.full = true;
+        }
+
+        /// The window in front is full screen (the menu bar and the dock stand aside for it).
+        fn full_front(&self) -> bool {
+            self.wins.iter().rev().find(|w| !w.minimized && w.placed).is_some_and(|w| w.full)
+        }
+
         fn toggle_max(&mut self, i: usize) {
             let key = (self.wins[i].client, self.wins[i].toplevel);
+            // full screen: back from it first (maximize while full screen is the way out of it)
+            if self.wins[i].full {
+                self.set_full(i, false);
+                return;
+            }
             // Phai's own windows of a fixed size (the installer, the password box) stay as they are
             if key.0 == ABOUT && !stretches(key.1) {
                 return;
@@ -5910,14 +5979,16 @@ mod desk {
                     None => {}
                 }
             }
-            if let Some(h) = self.bar_hit(x, y) {
+            // a full-screen window in front: no menu bar or dock to press, the window takes it all
+            let full = self.full_front();
+            if let Some(h) = self.bar_hit(x, y).filter(|_| !full) {
                 return h;
             }
             let dock = self.dock();
-            match phai_display::dock::hit(&dock, self.w(), self.h(), x, y) {
+            match phai_display::dock::hit(&dock, self.w(), self.h(), x, y).filter(|_| !full) {
                 Some(phai_display::dock::Tile::App(k)) => return Hit::DockApp(k),
                 Some(phai_display::dock::Tile::Win(k)) => return Hit::DockWin(k),
-                None if phai_display::dock::bar(&dock, self.w(), self.h()).contains(x, y) => return Hit::Dock,
+                None if !full && phai_display::dock::bar(&dock, self.w(), self.h()).contains(x, y) => return Hit::Dock,
                 None => {}
             }
             for &i in self.shown().iter().rev() {
@@ -7455,6 +7526,7 @@ mod desk {
             let quick_view = self.quick_open.then(|| self.quick_view());
             let snap_target = self.snap_hint;
             let snap_menu_win = self.snap_menu_win();
+            let full_screen = self.full_front();
             let switch_view: Option<(Vec<switcher::Card>, usize)> = self.switcher.as_ref().map(|(cards, chosen)| (cards.iter().map(|(p, t, i, _)| switcher::Card { picture: p.as_ref(), title: t.as_str(), icon: i }).collect(), *chosen));
             let Desk { canvas, look, painters, clients, wins, focus, menu, toast, kb, about, setup, settings, live, trying, sudo, server, ghosts, cp, .. } = self;
             let mut views = Vec::new();
@@ -7482,6 +7554,7 @@ mod desk {
                 })
                 .unwrap_or("");
             let scene = Scene {
+                full_screen,
                 cursor: cur.as_ref(),
                 windows: views,
                 tasks,

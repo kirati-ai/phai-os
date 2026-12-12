@@ -191,6 +191,22 @@ pub fn flip_region(now: (i32, i32, i32, i32), before: Option<(i32, i32, i32, i32
 }
 
 pub const GETRESOURCES: u32 = iowr(0xA0, std::mem::size_of::<CardRes>());
+pub const VERSION: u32 = iowr(0x00, std::mem::size_of::<Version>());
+
+/// struct drm_version (drm.h): the driver's numbers, and its name, date and words into buffers given.
+#[repr(C)]
+#[derive(Default, Debug, Clone, Copy)]
+pub struct Version {
+    pub major: i32,
+    pub minor: i32,
+    pub patch: i32,
+    pub name_len: u64,
+    pub name: u64,
+    pub date_len: u64,
+    pub date: u64,
+    pub desc_len: u64,
+    pub desc: u64,
+}
 pub const SETCRTC: u32 = iowr(0xA2, std::mem::size_of::<Crtc>());
 /// DRM_IOCTL_DROP_MASTER (drm.h: DRM_IO(0x1f)): this file gives up the screen, keeping its
 /// picture shown until another program sets its own; no argument (_IO('d', 0x1f)).
@@ -281,12 +297,45 @@ pub fn card_number(name: &str) -> Option<u32> {
     name.strip_prefix("card").filter(|r| !r.is_empty() && r.bytes().all(|b| b.is_ascii_digit())).and_then(|r| r.parse().ok())
 }
 
+/// Drivers of a virtual machine's screen that QEMU shows slanted unless its width is a multiple of 8.
+pub const WIDTH_IN_EIGHTS_DRIVERS: [&str; 1] = ["virtio_gpu"];
+
+/// `m` made narrower to a width that is a multiple of 8, for a screen in QEMU: a virtio-gpu screen as
+/// wide as the VM's window was shown slanted, a pixel a row (the kernel's own console too, whatever the
+/// rows' length in bytes), at 1783 and at 1782 x 1003 (grey too), and straight at 1784 (2026-12-12).
+/// A real monitor's widths are not touched (only [`WIDTH_IN_EIGHTS_DRIVERS`] are given this); the
+/// timings are kept (the picture ends a few pixels sooner on the same line: valid, the sync unmoved).
+pub fn width_in_eights(mut m: ModeInfo) -> ModeInfo {
+    if m.hdisplay % 8 != 0 && m.hdisplay > 8 {
+        m.hdisplay -= m.hdisplay % 8;
+        let name = format!("{}x{}", m.hdisplay, m.vdisplay);
+        m.name = [0; 32];
+        let n = name.len().min(31);
+        m.name[..n].copy_from_slice(&name.as_bytes()[..n]);
+    }
+    m
+}
+
 #[cfg(unix)]
 pub mod card;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A width not a multiple of 8 made one, its name with it, the timings unmoved; others as they were.
+    #[test]
+    fn widths_made_multiples_of_eight() {
+        let mut m = ModeInfo { hdisplay: 1783, hsync_start: 1783, hsync_end: 1900, htotal: 2000, vdisplay: 1003, vrefresh: 75, ..Default::default() };
+        m.name[..9].copy_from_slice(b"1783x1003");
+        let e = width_in_eights(m);
+        assert_eq!((e.hdisplay, e.vdisplay, e.hsync_start, e.htotal, e.vrefresh), (1776, 1003, 1783, 2000, 75));
+        assert_eq!(&e.name[..10], b"1776x1003\0");
+        assert!(e.hdisplay <= e.hsync_start, "still a valid line");
+        for (w, want) in [(1782u16, 1776), (1784, 1784), (1366, 1360), (1280, 1280), (1920, 1920), (8, 8), (7, 7), (0, 0)] {
+            assert_eq!(width_in_eights(ModeInfo { hdisplay: w, ..Default::default() }).hdisplay, want, "{w}");
+        }
+    }
 
     /// A real driver's card before the firmware's screen, whatever their numbers; then by number.
     #[test]
@@ -315,6 +364,7 @@ mod tests {
     #[test]
     fn ioctl_numbers_match_the_kernel() {
         assert_eq!(GETRESOURCES, 0xC040_64A0);
+        assert_eq!(VERSION, 0xC040_6400);
         assert_eq!(SETCRTC, 0xC068_64A2);
         assert_eq!(GETENCODER, 0xC014_64A6);
         assert_eq!(GETCONNECTOR, 0xC050_64A7);
