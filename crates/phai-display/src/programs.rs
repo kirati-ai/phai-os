@@ -24,7 +24,7 @@ pub fn launcher_for(live_cd: bool, person: &str) -> Launcher {
         .iter()
         .map(|&i| {
             let a = &shell::apps()[i];
-            App::new(a.cmd, a.th).also(a.en).also(a.cmd).icon(a.icon).group(shell::category(a.cmd))
+            App::new(a.cmd, a.name()).also(a.th).also(a.en).also(a.cmd).icon(a.icon).group(shell::category(a.cmd))
         })
         .collect();
     let at = |i: usize| all.iter().position(|&j| j == i);
@@ -136,7 +136,7 @@ mod tests {
         let (ir, it) = *m.items.iter().find(|(_, it)| matches!(it, Item::App(_))).unwrap();
         let Item::App(i) = it else { unreachable!() };
         let s = app_of(&live, i).unwrap();
-        assert_eq!(live.launchers[ID].apps[i].words, shell::apps()[s].th);
+        assert_eq!(live.launchers[ID].apps[i].words, shell::apps()[s].name());
         assert_eq!(hit(&live, w, h, ir.x + 2, ir.y + 2).unwrap().unwrap().0, it);
         assert_eq!(hit(&live, w, h, pr.x + 2, pr.y + pr.h / 2).map(|x| x.is_none()), Some(true), "the panel, nothing there");
         assert!(hit(&live, w, h, 2, 2).is_none(), "outside");

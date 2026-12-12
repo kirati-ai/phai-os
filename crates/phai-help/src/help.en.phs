@@ -2,7 +2,7 @@
 # An empty one shows the form's own words. \n is a new line.
 
 # คู่มือ
-form.Title = Help
+form.Title = Phai Guide
 # เริ่มต้นใช้เดสก์ท็อปไผ่
 start.Text = Getting started with Phai Desktop
 # ย้ายมาจาก Windows

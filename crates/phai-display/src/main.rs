@@ -2053,7 +2053,7 @@ mod desk {
             }
             // a Server role's own program writes its settings in /etc/phai and tells its daemon
             if let Some(app) = shell::SERVER_APPS.iter().find(|a| a.cmd == cmd && cmd.starts_with("phai-roles ")) {
-                self.ask_owner(app.th, cmd);
+                self.ask_owner(app.name(), cmd);
                 return;
             }
             if self.login.is_some() {
@@ -2496,7 +2496,7 @@ mod desk {
                             None => shell::program_line("", "", "", installed, meta.map(|m| m.len())),
                         }
                     };
-                    (a.cmd.to_string(), a.th.to_string(), more, a.icon.to_string())
+                    (a.cmd.to_string(), a.name().to_string(), more, a.icon.to_string())
                 })
                 .collect();
             self.cp_view = View {
@@ -2682,7 +2682,7 @@ mod desk {
                 }
                 if !matches!(a.cmd, "programs" | "settings" | "lock" | "logout") {
                     v.push(("เปลี่ยนชื่อ…".into(), "edit", true, CtxAct::Rename(a.cmd.into())));
-                    v.push((if windows { "ถอนโปรแกรม" } else { "ถอนโปรแกรม (มากับเครื่อง)" }.into(), "delete", windows, CtxAct::Uninstall(a.cmd.into(), a.th.into())));
+                    v.push((if windows { "ถอนโปรแกรม" } else { "ถอนโปรแกรม (มากับเครื่อง)" }.into(), "delete", windows, CtxAct::Uninstall(a.cmd.into(), a.name().into())));
                 }
                 v.push(("ติดตั้งโปรแกรม…".into(), "install", true, CtxAct::Install));
                 v
@@ -3007,7 +3007,7 @@ mod desk {
                     };
                     let pin: String = self.cp.edits.get("office_pin").map(|e| e.text.chars().filter_map(phai_input::digit_of).collect()).unwrap_or_default();
                     if pin.len() != 6 {
-                        self.toast("ใส่ PIN 6 หลักที่ขึ้นใน จัดการเซิร์ฟเวอร์ > ออฟฟิศ".into());
+                        self.toast("ใส่ PIN 6 หลักที่ขึ้นใน จัดการเซิร์ฟเวอร์ไผ่ > ออฟฟิศ".into());
                         self.cp.focus = Some("office_pin".into());
                         self.full = true;
                         return;
@@ -4202,7 +4202,7 @@ mod desk {
                     self.office_servers = phai_display::control_panel::servers_found(&v);
                     match self.office_servers.len() {
                         0 => "ไม่พบเซิร์ฟเวอร์ในเครือข่ายนี้ ถ้าเซิร์ฟเวอร์อยู่อีกเครือข่าย พิมพ์ที่อยู่ของมันแทน".into(),
-                        n => format!("พบเซิร์ฟเวอร์ {n} เครื่อง เลือกเครื่องหนึ่ง แล้วใส่ PIN ที่ขึ้นใน จัดการเซิร์ฟเวอร์ > ออฟฟิศ"),
+                        n => format!("พบเซิร์ฟเวอร์ {n} เครื่อง เลือกเครื่องหนึ่ง แล้วใส่ PIN ที่ขึ้นใน จัดการเซิร์ฟเวอร์ไผ่ > ออฟฟิศ"),
                     }
                 }
                 (OfficeJob::Join(_), Ok(v)) => {
@@ -4214,7 +4214,7 @@ mod desk {
                 (OfficeJob::Leave(_), Ok(v)) => {
                     eprintln!("phai-display: left the office of {}", text(&v, "server"));
                     let told = v.get("told").and_then(|x| x.as_bool()) == Some(true);
-                    format!("ออกจากออฟฟิศ {} แล้ว{}", text(&v, "server"), if told { "" } else { " · ติดต่อเซิร์ฟเวอร์ไม่ได้ ให้ผู้ดูแลเอาเครื่องนี้ออกที่ จัดการเซิร์ฟเวอร์ > ออฟฟิศ" })
+                    format!("ออกจากออฟฟิศ {} แล้ว{}", text(&v, "server"), if told { "" } else { " · ติดต่อเซิร์ฟเวอร์ไม่ได้ ให้ผู้ดูแลเอาเครื่องนี้ออกที่ จัดการเซิร์ฟเวอร์ไผ่ > ออฟฟิศ" })
                 }
                 (_, Err(e)) => {
                     eprintln!("phai-display: office: {e}");
@@ -5601,9 +5601,9 @@ mod desk {
             if w.client == ABOUT {
                 return match w.toplevel {
                     SETUP_WIN => if shell::server() { self.setup.say("ติดตั้งเซิร์ฟเวอร์ไผ่", "Install Phai Server") } else { self.setup.say("ติดตั้งเดสก์ท็อปไผ่", "Install Phai Desktop") },
-                    CONTROL_WIN => "แผงควบคุม",
+                    CONTROL_WIN => "ตั้งค่าไผ่",
                     SUDO_WIN => "ยืนยันเจ้าของเครื่อง",
-                    SERVER_WIN => "จัดการเซิร์ฟเวอร์",
+                    SERVER_WIN => "จัดการเซิร์ฟเวอร์ไผ่",
                     _ => "ไผ่มีอะไรให้",
                 }
                 .to_string();
@@ -5636,7 +5636,7 @@ mod desk {
 
         /// The Phai menu opened: the programs opened lately by their Thai names, the person's name.
         fn open_phai_menu(&self) -> phai_surface::menu::Menu {
-            let names: Vec<String> = self.recent.iter().map(|c| shell::app_index(c).map(|i| shell::apps()[i].th.to_string()).unwrap_or_else(|| c.clone())).collect();
+            let names: Vec<String> = self.recent.iter().map(|c| shell::app_index(c).map(|i| shell::apps()[i].name().to_string()).unwrap_or_else(|| c.clone())).collect();
             let names: Vec<&str> = names.iter().map(String::as_str).collect();
             let person = self.person.as_ref().map(|a| a.full_name.clone()).unwrap_or_default();
             phai_display::phai_menu::open(self.w(), self.h(), &person, &names)
@@ -7545,20 +7545,21 @@ mod desk {
                 views.push(WinView { title: &titles[i], rect, pic, active: *focus == Some((w.client, w.toplevel)), lines: if w.client == ABOUT { &about[..] } else { &[] }, setup: if (w.client, w.toplevel) == (ABOUT, SETUP_WIN) { Some(&*setup) } else { None }, framed: framed[i], showcase: (w.client, w.toplevel) == (ABOUT, ABOUT_WIN), control: if (w.client, w.toplevel) == (ABOUT, CONTROL_WIN) { Some(&*cp) } else { None }, sudo: if (w.client, w.toplevel) == (ABOUT, SUDO_WIN) { Some(&*sudo) } else { None }, server: if (w.client, w.toplevel) == (ABOUT, SERVER_WIN) { Some(&*server) } else { None }, extras, clear });
             }
             let tasks: Vec<shell::Task> = listed.iter().map(|&i| shell::Task { title: titles[i].as_str(), active: *focus == Some((wins[i].client, wins[i].toplevel)), owner: owners[i].clone(), minimized: wins[i].minimized }).collect();
-            // the menu bar names the program in front, in Thai when Phai knows it (ไฟล์, not "File System - Thunar")
-            let app = focus
+            // the menu bar names the program in front, Thai then English when Phai knows it
+            // (ไฟล์ไผ่ · Phai Files, not "File System - Thunar")
+            let app: String = focus
                 .and_then(|f| wins.iter().position(|w| (w.client, w.toplevel) == f))
                 .map(|i| match &owners[i] {
-                    shell::Owner::App(j) => shell::apps()[*j].th,
-                    shell::Owner::Other(_) => titles[i].as_str(),
+                    shell::Owner::App(j) => shell::apps()[*j].full(),
+                    shell::Owner::Other(_) => titles[i].clone(),
                 })
-                .unwrap_or("");
+                .unwrap_or_default();
             let scene = Scene {
                 full_screen,
                 cursor: cur.as_ref(),
                 windows: views,
                 tasks,
-                app,
+                app: &app,
                 live: *live && !*trying,
                 icon_px: settings.icon_px,
                 springs: Some(&self.springs),

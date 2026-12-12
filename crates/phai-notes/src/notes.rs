@@ -298,7 +298,7 @@ impl Program for Notes {
 
     fn title(&self) -> Option<String> {
         let name = self.file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        Some(if is_root() { format!("{name} - สมุดจด (ผู้ดูแลเครื่อง)") } else { format!("{name} - สมุดจด") })
+        Some(if is_root() { format!("{name} - สมุดจดไผ่ · Phai Notes (ผู้ดูแลเครื่อง)") } else { format!("{name} - สมุดจดไผ่ · Phai Notes") })
     }
 
     fn typed(&mut self, _id: &str) {
@@ -398,7 +398,7 @@ mod tests {
         n.changed = Some(Instant::now() - Duration::from_secs(2));
         n.tick();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "127.0.0.1 localhost phai");
-        assert!(n.title().unwrap().starts_with("hosts - สมุดจด"));
+        assert!(n.title().unwrap().starts_with("hosts - สมุดจดไผ่ · Phai Notes"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

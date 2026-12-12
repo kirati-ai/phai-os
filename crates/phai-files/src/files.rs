@@ -1957,7 +1957,7 @@ impl Program for Files {
 
 impl Files {
     fn title_words(&self) -> String {
-        self.title_plain().unwrap_or_else(|| "ไฟล์".into())
+        self.title_plain().unwrap_or_else(|| "ไฟล์ไผ่ · Phai Files".into())
     }
 
     fn title_plain(&self) -> Option<String> {

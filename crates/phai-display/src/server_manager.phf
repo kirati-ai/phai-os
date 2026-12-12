@@ -4,7 +4,7 @@ format = 1
 
 [form]
 name = "ServerManager"
-title = "จัดการเซิร์ฟเวอร์"
+title = "จัดการเซิร์ฟเวอร์ไผ่ · Phai Server Manager"
 size = [860, 540]
 platform = "phai"
 theme = "desktop.css"

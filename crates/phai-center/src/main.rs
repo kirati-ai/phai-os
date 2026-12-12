@@ -27,7 +27,7 @@ fn main() {
         return;
     }
     #[cfg(unix)]
-    if let Err(e) = phai_ui::drawn::run("ศูนย์โปรแกรม", "phai-center", &mut c) {
+    if let Err(e) = phai_ui::drawn::run("ศูนย์โปรแกรมไผ่ · Phai Software", "phai-center", &mut c) {
         eprintln!("phai-center: {e}");
         std::process::exit(1);
     }

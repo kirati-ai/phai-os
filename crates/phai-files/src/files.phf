@@ -9,7 +9,7 @@ format = 1
 
 [form]
 name = "Files"
-title = "ไฟล์"
+title = "ไฟล์ไผ่ · Phai Files"
 size = [940, 560]
 platform = "phai"
 

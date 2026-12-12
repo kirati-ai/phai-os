@@ -9,7 +9,7 @@ format = 1
 
 [form]
 name = "Music"
-title = "เพลงไผ่"
+title = "เพลงไผ่ · Phai Music"
 size = [980, 640]
 platform = "phai"
 

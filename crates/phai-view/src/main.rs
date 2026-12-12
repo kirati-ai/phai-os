@@ -30,7 +30,7 @@ fn main() {
         return;
     }
     #[cfg(any(unix, windows))]
-    if let Err(e) = phai_ui::drawn::run("ดูรูป", "phai-view", &mut v) {
+    if let Err(e) = phai_ui::drawn::run("ดูรูปไผ่ · Phai Photos", "phai-view", &mut v) {
         eprintln!("phai-view: {e}");
         std::process::exit(1);
     }

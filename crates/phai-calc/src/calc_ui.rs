@@ -9,7 +9,7 @@ use phai_surface::{Control, Form, Kind};
 /// The form as designed.
 pub static FORM: Form = Form {
     name: "Calc",
-    title: "เครื่องคิดเลข",
+    title: "เครื่องคิดเลขไผ่ · Phai Calculator",
     size: [580, 340],
     controls: &[
         Control { kind: Kind::Label, id: "expr", text: "", bounds: [16, 6, 400, 22], anchor: 3, class: "dim right", image: "", font_size: 0, bold: false, on_click: "" },
@@ -72,7 +72,7 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("cos.Text", "cos"),
     ("e.Text", "e"),
     ("fact.Text", "n!"),
-    ("form.Title", "Calculator"),
+    ("form.Title", "Phai Calculator"),
     ("history.Text", "Nothing worked out yet"),
     ("history_title.Text", "History"),
     ("ln.Text", "ln"),

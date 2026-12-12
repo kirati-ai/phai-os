@@ -4,7 +4,7 @@ format = 1
 
 [form]
 name = "Fonts"
-title = "ฟอนต์"
+title = "ฟอนต์ไผ่ · Phai Fonts"
 size = [760, 520]
 platform = "phai"
 

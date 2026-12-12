@@ -76,7 +76,7 @@ fn main() {
         }
         return;
     }
-    let title = if given.is_some() { "ฟอนต์" } else { "ฟอนต์ · Fonts" };
+    let title = if given.is_some() { "ฟอนต์ไผ่" } else { "ฟอนต์ไผ่ · Phai Fonts" };
     #[cfg(any(unix, windows))]
     if let Err(e) = phai_ui::drawn::run(title, "phai-fonts", prog.as_mut()) {
         eprintln!("phai-fonts: {e}");

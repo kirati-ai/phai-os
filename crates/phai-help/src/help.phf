@@ -3,7 +3,7 @@ format = 1
 
 [form]
 name = "Help"
-title = "คู่มือ"
+title = "คู่มือไผ่ · Phai Guide"
 size = [820, 560]
 platform = "phai"
 

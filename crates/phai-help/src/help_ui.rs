@@ -9,7 +9,7 @@ use phai_surface::{Control, Form, Kind};
 /// The form as designed.
 pub static FORM: Form = Form {
     name: "Help",
-    title: "คู่มือ",
+    title: "คู่มือไผ่ · Phai Guide",
     size: [820, 560],
     controls: &[
         Control { kind: Kind::Button, id: "start", text: "เริ่มต้นใช้เดสก์ท็อปไผ่", bounds: [10, 16, 210, 38], anchor: 3, class: "nav", image: "ok", font_size: 0, bold: false, on_click: "page" },
@@ -32,7 +32,7 @@ pub const LANGUAGES: &[&str] = &["en"];
 pub static WORDS_EN: phai_surface::words::Table = &[
     ("exe.Text", "Windows programs"),
     ("files.Text", "Files and USB drives"),
-    ("form.Title", "Help"),
+    ("form.Title", "Phai Guide"),
     ("start.Text", "Getting started with Phai Desktop"),
     ("thai.Text", "Typing Thai"),
     ("trouble.Text", "When something goes wrong"),

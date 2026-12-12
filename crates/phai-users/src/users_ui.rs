@@ -9,7 +9,7 @@ use phai_surface::{Control, Form, Kind};
 /// The form as designed.
 pub static FORM: Form = Form {
     name: "Users",
-    title: "ผู้ใช้",
+    title: "ผู้ใช้ไผ่ · Phai Users",
     size: [640, 540],
     controls: &[
         Control { kind: Kind::Label, id: "title", text: "คนที่ใช้เครื่องนี้", bounds: [24, 16, 592, 36], anchor: 3, class: "heading", image: "", font_size: 0, bold: false, on_click: "" },
@@ -37,7 +37,7 @@ pub const LANGUAGES: &[&str] = &["en"];
 pub static WORDS_EN: phai_surface::words::Table = &[
     ("add.Text", "Add user"),
     ("addtitle.Text", "Add a user"),
-    ("form.Title", "Users"),
+    ("form.Title", "Phai Users"),
     ("full.Text", "Any language, e.g. Noi Somjai"),
     ("l_full.Text", "Display name"),
     ("l_login.Text", "Login name"),

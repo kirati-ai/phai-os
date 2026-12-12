@@ -3,7 +3,7 @@ format = 1
 
 [form]
 name = "View"
-title = "ดูรูป"
+title = "ดูรูปไผ่ · Phai Photos"
 size = [800, 560]
 platform = "phai"
 

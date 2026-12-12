@@ -2,7 +2,7 @@
 # An empty one shows the form's own words. \n is a new line.
 
 # สมุดจด
-form.Title = Notes
+form.Title = Phai Notes
 # file | ไฟล์\nedit | แก้ไข\nview | มุมมอง\n
 menubar.Text = file | File\nedit | Edit\nview | View\n
 # พิมพ์ที่นี่ บันทึกให้เองทุกครั้งที่หยุดพิมพ์

@@ -4,7 +4,7 @@ format = 1
 
 [form]
 name = "Users"
-title = "ผู้ใช้"
+title = "ผู้ใช้ไผ่ · Phai Users"
 size = [640, 540]
 platform = "phai"
 

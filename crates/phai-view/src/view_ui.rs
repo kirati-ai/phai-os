@@ -9,7 +9,7 @@ use phai_surface::{Control, Form, Kind};
 /// The form as designed.
 pub static FORM: Form = Form {
     name: "View",
-    title: "ดูรูป",
+    title: "ดูรูปไผ่ · Phai Photos",
     size: [800, 560],
     controls: &[
         Control { kind: Kind::Panel, id: "picture", text: "", bounds: [0, 0, 800, 500], anchor: 15, class: "", image: "", font_size: 0, bold: false, on_click: "" },
@@ -26,7 +26,7 @@ pub const LANGUAGES: &[&str] = &["en"];
 
 /// The form's words in en, by key (`ok.Text`, `menu.file.new`), sorted.
 pub static WORDS_EN: phai_surface::words::Table = &[
-    ("form.Title", "Pictures"),
+    ("form.Title", "Phai Photos"),
     ("next.Text", "Next"),
     ("previous.Text", "Previous"),
     ("turn.Text", "Rotate"),

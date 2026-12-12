@@ -3,7 +3,7 @@ format = 1
 
 [form]
 name = "Center"
-title = "ศูนย์โปรแกรม"
+title = "ศูนย์โปรแกรมไผ่ · Phai Software"
 size = [760, 520]
 platform = "phai"
 

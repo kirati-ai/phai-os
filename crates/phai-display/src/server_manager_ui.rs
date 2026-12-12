@@ -9,7 +9,7 @@ use phai_surface::{Control, Form, Kind};
 /// The form as designed.
 pub static FORM: Form = Form {
     name: "ServerManager",
-    title: "จัดการเซิร์ฟเวอร์",
+    title: "จัดการเซิร์ฟเวอร์ไผ่ · Phai Server Manager",
     size: [860, 540],
     controls: &[
         Control { kind: Kind::Button, id: "overview", text: "ภาพรวม", bounds: [10, 16, 200, 38], anchor: 3, class: "nav", image: "ok", font_size: 0, bold: false, on_click: "page_overview" },
@@ -104,7 +104,7 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("disk_graph.Text", "Measuring…"),
     ("disk_title.Text", "Disk"),
     ("facts.Text", "Reading the machine…"),
-    ("form.Title", "Server Manager"),
+    ("form.Title", "Phai Server Manager"),
     ("machines.Text", "No machine has joined yet"),
     ("machines_head.Text", "Machines in the office"),
     ("mem_graph.Text", "Measuring…"),

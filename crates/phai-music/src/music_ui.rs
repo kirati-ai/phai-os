@@ -9,7 +9,7 @@ use phai_surface::{Control, Form, Kind};
 /// The form as designed.
 pub static FORM: Form = Form {
     name: "Music",
-    title: "เพลงไผ่",
+    title: "เพลงไผ่ · Phai Music",
     size: [980, 640],
     controls: &[
         Control { kind: Kind::Panel, id: "menubar", text: "file | ไฟล์\nplay | เล่น\nview | มุมมอง\n", bounds: [0, 0, 980, 32], anchor: 7, class: "menubar", image: "", font_size: 0, bold: false, on_click: "" },

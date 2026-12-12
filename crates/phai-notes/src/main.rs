@@ -39,7 +39,7 @@ fn main() {
         return;
     }
     #[cfg(any(unix, windows))]
-    if let Err(e) = phai_ui::drawn::run("สมุดจด", "phai-notes", &mut n) {
+    if let Err(e) = phai_ui::drawn::run("สมุดจดไผ่ · Phai Notes", "phai-notes", &mut n) {
         eprintln!("phai-notes: {e}");
         std::process::exit(1);
     }

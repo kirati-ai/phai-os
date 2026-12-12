@@ -2,7 +2,7 @@
 # An empty one shows the form's own words. \n is a new line.
 
 # ไฟล์
-form.Title = Files
+form.Title = Phai Files
 # ค้นหา
 find.Text = Search
 # ใหม่

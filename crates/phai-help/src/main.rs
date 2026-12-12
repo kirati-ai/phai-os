@@ -22,7 +22,7 @@ fn main() {
         return;
     }
     #[cfg(any(unix, windows))]
-    if let Err(e) = phai_ui::drawn::run("คู่มือ", "phai-help", &mut h) {
+    if let Err(e) = phai_ui::drawn::run("คู่มือไผ่ · Phai Guide", "phai-help", &mut h) {
         eprintln!("phai-help: {e}");
         std::process::exit(1);
     }

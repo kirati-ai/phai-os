@@ -996,7 +996,7 @@ pub fn servers_found(v: &phai_json::Value) -> Vec<(String, String, String)> {
 pub fn office_error(e: &str) -> String {
     // the Server's own refusals first (phai-link's codes), then the way there
     let said = [
-        ("refused (wrong-pin)", "PIN ไม่ถูกต้อง ดู PIN อีกครั้งที่ จัดการเซิร์ฟเวอร์ > ออฟฟิศ"),
+        ("refused (wrong-pin)", "PIN ไม่ถูกต้อง ดู PIN อีกครั้งที่ จัดการเซิร์ฟเวอร์ไผ่ > ออฟฟิศ"),
         ("refused (no-pin)", "เซิร์ฟเวอร์ยังไม่ได้เปิดรับเครื่องใหม่ หรือ PIN หมดเวลาแล้ว กด เปิดรับเครื่องใหม่ ที่เซิร์ฟเวอร์ก่อน"),
         ("refused (pin-used)", "PIN นี้ใช้ไปแล้ว ขอ PIN ใหม่ที่เซิร์ฟเวอร์"),
         ("refused (too-fast)", "ลองบ่อยเกินไป รอสักครู่แล้วลองใหม่"),
@@ -1258,7 +1258,7 @@ mod tests {
         for (id, en) in [("p_system", "System"), ("p_look", "Appearance"), ("restart", "Restart"), ("search", "Search settings")] {
             assert_eq!(l.designed(FORM.get(id).unwrap()), en, "{id}");
         }
-        assert_eq!(crate::control_panel_ui::title_in(l.words), "Control Panel");
+        assert_eq!(crate::control_panel_ui::title_in(l.words), "Phai Settings");
         crate::control_panel_ui::set_language(&mut l, "");
         assert_eq!(l.designed(FORM.get("p_system").unwrap()), "ระบบ");
         assert!(crate::control_panel_ui::words("lo").is_none(), "no Lao table: its own words");

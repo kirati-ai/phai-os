@@ -5,7 +5,7 @@ format = 1
 
 [form]
 name = "Notes"
-title = "สมุดจด"
+title = "สมุดจดไผ่ · Phai Notes"
 size = [640, 480]
 platform = "phai"
 

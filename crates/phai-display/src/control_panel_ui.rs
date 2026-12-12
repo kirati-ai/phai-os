@@ -9,7 +9,7 @@ use phai_surface::{Control, Form, Kind};
 /// The form as designed.
 pub static FORM: Form = Form {
     name: "ControlPanel",
-    title: "แผงควบคุม",
+    title: "ตั้งค่าไผ่ · Phai Settings",
     size: [1000, 640],
     controls: &[
         Control { kind: Kind::Panel, id: "g_net", text: "", bounds: [260, 112, 720, 114], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
@@ -315,7 +315,7 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("critical_at.Text", "5%"),
     ("critical_do.Text", "Hibernate"),
     ("defaults.Text", "Restore defaults"),
-    ("form.Title", "Control Panel"),
+    ("form.Title", "Phai Settings"),
     ("go_display.Text", "Screen and window size"),
     ("go_power.Text", "Power & battery: sleep, screen off, lid, battery"),
     ("go_programs.Text", "Installed programs"),

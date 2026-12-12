@@ -2,7 +2,7 @@
 # An empty one shows the form's own words. \n is a new line.
 
 # ศูนย์โปรแกรม
-form.Title = Program Center
+form.Title = Phai Software
 # โปรแกรมในเครื่อง
 installed.Text = Installed
 # อัปเดต

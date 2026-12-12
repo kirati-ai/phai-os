@@ -105,7 +105,7 @@ fn main() {
         return;
     }
     #[cfg(any(unix, windows))]
-    if let Err(e) = phai_ui::drawn::run("ไฟล์", "phai-files", &mut f) {
+    if let Err(e) = phai_ui::drawn::run("ไฟล์ไผ่ · Phai Files", "phai-files", &mut f) {
         eprintln!("phai-files: {e}");
         std::process::exit(1);
     }

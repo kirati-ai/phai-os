@@ -9,7 +9,7 @@ use phai_surface::{Control, Form, Kind};
 /// The form as designed.
 pub static FORM: Form = Form {
     name: "Center",
-    title: "ศูนย์โปรแกรม",
+    title: "ศูนย์โปรแกรมไผ่ · Phai Software",
     size: [760, 520],
     controls: &[
         Control { kind: Kind::Button, id: "installed", text: "โปรแกรมในเครื่อง", bounds: [10, 16, 210, 38], anchor: 3, class: "nav", image: "ok", font_size: 0, bold: false, on_click: "page" },
@@ -32,7 +32,7 @@ pub const LANGUAGES: &[&str] = &["en"];
 /// The form's words in en, by key (`ok.Text`, `menu.file.new`), sorted.
 pub static WORDS_EN: phai_surface::words::Table = &[
     ("find.Text", "Check for updates"),
-    ("form.Title", "Program Center"),
+    ("form.Title", "Phai Software"),
     ("install.Text", "Install updates"),
     ("installed.Text", "Installed"),
     ("remove.Text", "Remove"),

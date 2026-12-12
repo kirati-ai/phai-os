@@ -2,7 +2,7 @@
 # An empty one shows the form's own words. \n is a new line.
 
 # ผู้ใช้
-form.Title = Users
+form.Title = Phai Users
 # คนที่ใช้เครื่องนี้
 title.Text = People who use this computer
 # ยังไม่มีผู้ใช้

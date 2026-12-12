@@ -44,7 +44,8 @@ pub fn clock(w: &When) -> String {
     w.clock()
 }
 
-/// The open windows as tabs: the program's Thai name and icon when Phai knows it (ไฟล์, not
+/// The open windows as tabs: the program's name and icon when Phai knows it (ไฟล์ไผ่, a tab being short: the whole
+/// name `ไฟล์ไผ่ · Phai Files` is the dock's and the menu bar's; not
 /// "File System - Thunar"), else the window's title; `tab<k>` the k-th.
 pub fn tabs(tasks: &[shell::Task]) -> Vec<BarTab> {
     tasks
@@ -52,7 +53,7 @@ pub fn tabs(tasks: &[shell::Task]) -> Vec<BarTab> {
         .enumerate()
         .map(|(k, t)| {
             let (words, icon) = match &t.owner {
-                Owner::App(j) => (shell::apps()[*j].th.to_string(), shell::apps()[*j].icon.to_string()),
+                Owner::App(j) => (shell::apps()[*j].name().to_string(), shell::apps()[*j].icon.to_string()),
                 Owner::Other(_) => (t.title.to_string(), String::new()),
             };
             BarTab { name: format!("tab{k}"), words, icon, front: t.active, faint: t.minimized }

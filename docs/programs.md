@@ -55,6 +55,16 @@ Studio's ribbon icons with `currentColor` made `#3c4a55`, so they read the same 
 reads the whole set (`APP_SVGS`, 27) for the dock and the program panel of both editions; tried on QEMU, Desktop and
 Server (desktop/HANDOFF.md, 2026-12-12). สะพานไผ่'s mark is a thin ring: faint at 16 px.
 
+**The names in use (2026-12-12):** the dock, the menu bar, the open windows' tabs and the program panel
+take these names from phai-display's `APPS`/`SERVER_APPS` (`th`, `en`): the whole name `ไฟล์ไผ่ · Phai Files` in the
+dock and the menu bar (`App::full`), the Thai alone on a panel tile and a window's tab, short places (`App::name`; the
+English alone in English); the panel's search finds either; each
+program's window title in its own Studio form (`title` in the `.phf`, `form.Title` in the `.en.phs`, `_ui.rs` written
+by `phai-studio --gen`) and its first title (`drawn::run`). Kept as they are: ไผ่มีอะไรให้ (a page of what Phai gives,
+its name older than this list; not renamed เกี่ยวกับไผ่), เทอร์มินัล (foot, not Phai's own yet), the actions
+(ล็อกหน้าจอ, ออกจากระบบ, เทอร์มินัลผู้ดูแล); สะพานไผ่'s entry still opens Wine's `winefile` until phai-win has a window
+of its own; วิดีโอไผ่'s own window title is phai-player's (another session works there).
+
 Also to be done: the names and icons moved out of `APPS`/`SERVER_APPS` in phai-display's `shell.rs` into each
 program's `.phj` (everything comes out of Studio); the weston examples (ดอกไม้, ควันเขียว, ภาพทดสอบ, จุดคลิก)
 taken off the list people see.

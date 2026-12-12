@@ -90,6 +90,28 @@ pub struct App {
     pub icon: &'static str,
 }
 
+impl App {
+    /// The name people read on a short place (a tile in the program panel, a window's tab): the Thai name, or the
+    /// English one when the desktop is in English (`language = en`).
+    pub fn name(&self) -> &'static str {
+        if phai_surface::words::language() == "en" {
+            self.en
+        } else {
+            self.th
+        }
+    }
+
+    /// The whole name, Thai first then English (the owner, 2026-12-10: "ไฟล์ไผ่ · Phai Files";
+    /// docs/programs.md), for the dock and the bar; the English alone when the desktop is in English.
+    pub fn full(&self) -> String {
+        if phai_surface::words::language() == "en" || self.th == self.en {
+            self.en.to_string()
+        } else {
+            format!("{} · {}", self.th, self.en)
+        }
+    }
+}
+
 /// The dock shows the first ones, the programs people use every day; the menu finds them all.
 pub const DOCK_APPS: usize = 9;
 
@@ -129,12 +151,12 @@ pub fn server() -> bool {
 /// ติดตั้ง จะไม่เหมือนกัน เพราะ ต่างใช้คนละหน้าที่").
 pub const SERVER_APPS: [App; 14] = [
     App { th: "โปรแกรม", en: "Programs", cmd: "programs", icon: "help" },
-    App { th: "แผงควบคุม", en: "Control panel", cmd: "settings", icon: "settings" },
-    App { th: "จัดการเซิร์ฟเวอร์", en: "Server manager", cmd: "server-manager", icon: "server" },
+    App { th: "ตั้งค่าไผ่", en: "Phai Settings", cmd: "settings", icon: "settings" },
+    App { th: "จัดการเซิร์ฟเวอร์ไผ่", en: "Phai Server Manager", cmd: "server-manager", icon: "server" },
     // as Windows Server has File Explorer and Notepad: the machine's files, shares, logs and its
     // settings' files (the owner, 2026-12-07: "Do this list")
-    App { th: "ไฟล์", en: "Files", cmd: "phai-files", icon: "files" },
-    App { th: "สมุดจด", en: "Notes", cmd: "phai-notes", icon: "text" },
+    App { th: "ไฟล์ไผ่", en: "Phai Files", cmd: "phai-files", icon: "files" },
+    App { th: "สมุดจดไผ่", en: "Phai Notes", cmd: "phai-notes", icon: "text" },
     // each role's own program (decision 50); its name is the program's, never its file's (the owner)
     App { th: "แจกที่อยู่ไผ่", en: "Phai DHCP", cmd: "phai-roles dhcp", icon: "dhcp" },
     App { th: "ชื่อเครื่องไผ่", en: "Phai DNS", cmd: "phai-roles dns", icon: "dns" },
@@ -145,7 +167,7 @@ pub const SERVER_APPS: [App; 14] = [
     App { th: "ไผ่มีอะไรให้", en: "About Phai", cmd: "about", icon: "help" },
     App { th: "เทอร์มินัลผู้ดูแล", en: "Admin terminal", cmd: "admin-terminal", icon: "terminal" },
     App { th: "ล็อกหน้าจอ", en: "Lock screen (Win+L)", cmd: "lock", icon: "key" },
-    App { th: "ติดตั้งลงเครื่อง", en: "Install", cmd: "setup", icon: "install" },
+    App { th: "ติดตั้งไผ่", en: "Phai Setup", cmd: "setup", icon: "install" },
 ];
 
 /// The programs of this edition, the dock's first ones first.
@@ -337,36 +359,36 @@ pub fn pins_with(cmd: &str, pin: bool) -> Vec<String> {
 // rust ทั้งหมด"): the web, mail and office come back as Phai's own, in Rust through Phai Studio.
 pub const APPS: [App; 24] = [
     App { th: "โปรแกรม", en: "Programs", cmd: "programs", icon: "help" },
-    App { th: "แผงควบคุม", en: "Control panel", cmd: "settings", icon: "settings" },
+    App { th: "ตั้งค่าไผ่", en: "Phai Settings", cmd: "settings", icon: "settings" },
     // ไฟล์ is Phai's own since 2026-12-07 (phai-files, made through Studio), in Thunar's place
-    App { th: "ไฟล์", en: "Files", cmd: "phai-files", icon: "files" },
+    App { th: "ไฟล์ไผ่", en: "Phai Files", cmd: "phai-files", icon: "files" },
     // วิดีโอไผ่ · Phai Video (phai-player, ภ2, 2026-12-12) in mpv's place; music is เพลงไผ่'s
-    App { th: "วิดีโอ", en: "Videos", cmd: "phai-player", icon: "media" },
-    App { th: "ดูรูป", en: "Pictures", cmd: "phai-view", icon: "photos" },
-    App { th: "แอป Windows", en: "Wine", cmd: "wine winefile", icon: "saphan" },
-    App { th: "เครื่องคิดเลข", en: "Calculator", cmd: "phai-calc", icon: "calc" },
-    App { th: "สมุดจด", en: "Notes", cmd: "phai-notes", icon: "text" },
+    App { th: "วิดีโอไผ่", en: "Phai Video", cmd: "phai-player", icon: "media" },
+    App { th: "ดูรูปไผ่", en: "Phai Photos", cmd: "phai-view", icon: "photos" },
+    App { th: "สะพานไผ่", en: "Saphan Phai", cmd: "wine winefile", icon: "saphan" },
+    App { th: "เครื่องคิดเลขไผ่", en: "Phai Calculator", cmd: "phai-calc", icon: "calc" },
+    App { th: "สมุดจดไผ่", en: "Phai Notes", cmd: "phai-notes", icon: "text" },
     App { th: "เทอร์มินัล", en: "Terminal", cmd: "foot", icon: "terminal" },
     // past the dock's first nine: its icon is the bamboo, as ไผ่'s (the programs) is, and the dock
     // showed two bamboos (the owner, 2026-12-06: "ทำไมมี phai icon ขึ้น 2 ที่?")
     App { th: "ไผ่มีอะไรให้", en: "About Phai", cmd: "about", icon: "help" },
     App { th: "เทอร์มินัลผู้ดูแล", en: "Admin terminal", cmd: "admin-terminal", icon: "terminal" },
     App { th: "ล็อกหน้าจอ", en: "Lock screen (Win+L)", cmd: "lock", icon: "key" },
-    App { th: "ติดตั้งลงเครื่อง", en: "Install", cmd: "setup", icon: "install" },
+    App { th: "ติดตั้งไผ่", en: "Phai Setup", cmd: "setup", icon: "install" },
     App { th: "ดอกไม้", en: "Flower", cmd: "weston-flower", icon: "add" },
     App { th: "ควันเขียว", en: "Smoke", cmd: "weston-smoke", icon: "network" },
     App { th: "ภาพทดสอบ", en: "Simple SHM", cmd: "weston-simple-shm", icon: "office" },
     App { th: "จุดคลิก", en: "Click dot", cmd: "weston-clickdot", icon: "edit" },
-    App { th: "จับภาพจอ", en: "Screenshot (Print Screen)", cmd: "screenshot", icon: "screenshot" },
-    App { th: "คู่มือ", en: "Guide", cmd: "phai-help", icon: "guide" },
-    App { th: "ศูนย์โปรแกรม", en: "Programs and updates", cmd: "phai-center", icon: "center" },
+    App { th: "จับภาพจอไผ่", en: "Phai Screenshot", cmd: "screenshot", icon: "screenshot" },
+    App { th: "คู่มือไผ่", en: "Phai Guide", cmd: "phai-help", icon: "guide" },
+    App { th: "ศูนย์โปรแกรมไผ่", en: "Phai Software", cmd: "phai-center", icon: "center" },
     // last, so no program's place in the list moves
     App { th: "ออกจากระบบ", en: "Log out", cmd: "logout", icon: "user" },
-    App { th: "ผู้ใช้", en: "Users", cmd: "users", icon: "users" },
+    App { th: "ผู้ใช้ไผ่", en: "Phai Users", cmd: "users", icon: "users" },
     // the machine's fonts, looked at, installed and taken out (phai-fonts, 2026-12-11)
-    App { th: "ฟอนต์", en: "Fonts", cmd: "phai-fonts", icon: "fonts" },
+    App { th: "ฟอนต์ไผ่", en: "Phai Fonts", cmd: "phai-fonts", icon: "fonts" },
     // เพลงไผ่ · Phai Music (phai-music, ด8, 2026-12-11)
-    App { th: "เพลง", en: "Music", cmd: "phai-music", icon: "music" },
+    App { th: "เพลงไผ่", en: "Phai Music", cmd: "phai-music", icon: "music" },
 ];
 
 /// Which of APPS a command line is (by its `cmd`).
@@ -2311,11 +2333,11 @@ pub struct DeskIcon {
 
 /// Phai Server's desktop icons.
 pub const SERVER_DESK_ICONS: [DeskIcon; 4] = [
-    DeskIcon { label: "จัดการเซิร์ฟเวอร์", icon: "server", cmd: "server-manager" },
-    DeskIcon { label: "ตั้งค่า", icon: "settings", cmd: "settings" },
+    DeskIcon { label: "จัดการเซิร์ฟเวอร์ไผ่", icon: "server", cmd: "server-manager" },
+    DeskIcon { label: "ตั้งค่าไผ่", icon: "settings", cmd: "settings" },
     DeskIcon { label: "ไผ่มีอะไรให้", icon: "help", cmd: "about" },
     // the last, as on the Desktop: shown on the live CD only
-    DeskIcon { label: "ติดตั้งลงเครื่อง", icon: "install", cmd: "setup" },
+    DeskIcon { label: "ติดตั้งไผ่", icon: "install", cmd: "setup" },
 ];
 
 /// The desktop icons of this edition (the last is the installer, shown on the live CD).
@@ -2329,10 +2351,10 @@ pub fn desk_list() -> &'static [DeskIcon] {
 
 pub const DESK_ICONS: [DeskIcon; 5] = [
     DeskIcon { label: "ไผ่มีอะไรให้", icon: "mark", cmd: "about" },
-    DeskIcon { label: "ไฟล์", icon: "files", cmd: "phai-files" },
-    DeskIcon { label: "แอป Windows", icon: "saphan", cmd: "wine winefile" },
-    DeskIcon { label: "ตั้งค่า", icon: "settings", cmd: "settings" },
-    DeskIcon { label: "ติดตั้งลงเครื่อง", icon: "install", cmd: "setup" },
+    DeskIcon { label: "ไฟล์ไผ่", icon: "files", cmd: "phai-files" },
+    DeskIcon { label: "สะพานไผ่", icon: "saphan", cmd: "wine winefile" },
+    DeskIcon { label: "ตั้งค่าไผ่", icon: "settings", cmd: "settings" },
+    DeskIcon { label: "ติดตั้งไผ่", icon: "install", cmd: "setup" },
 ];
 
 /// Whether the desktop shows program icons at its side (no: the program panel has them all).

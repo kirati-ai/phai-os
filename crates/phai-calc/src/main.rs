@@ -31,7 +31,7 @@ fn main() {
         return;
     }
     #[cfg(any(unix, windows))]
-    if let Err(e) = phai_ui::drawn::run("เครื่องคิดเลข", "phai-calc", &mut calc) {
+    if let Err(e) = phai_ui::drawn::run("เครื่องคิดเลขไผ่ · Phai Calculator", "phai-calc", &mut calc) {
         eprintln!("phai-calc: {e}");
         std::process::exit(1);
     }

@@ -2,7 +2,7 @@
 # An empty one shows the form's own words. \n is a new line.
 
 # แผงควบคุม
-form.Title = Control Panel
+form.Title = Phai Settings
 # ผู้ใช้
 person.Text = User
 # เจ้าของเครื่อง

@@ -7,7 +7,7 @@ format = 1
 
 [form]
 name = "ControlPanel"
-title = "แผงควบคุม"
+title = "ตั้งค่าไผ่ · Phai Settings"
 size = [1000, 640]
 platform = "phai"
 

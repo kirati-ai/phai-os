@@ -9,7 +9,7 @@ use phai_surface::{Control, Form, Kind};
 /// The form as designed.
 pub static FORM: Form = Form {
     name: "Files",
-    title: "ไฟล์",
+    title: "ไฟล์ไผ่ · Phai Files",
     size: [940, 560],
     controls: &[
         Control { kind: Kind::Tabs, id: "tabs", text: "", bounds: [0, 0, 940, 36], anchor: 7, class: "", image: "folder", font_size: 0, bold: false, on_click: "" },
@@ -61,7 +61,7 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("files.Text", "This folder is empty"),
     ("files_wide.Text", "This folder is empty"),
     ("find.Text", "Search"),
-    ("form.Title", "Files"),
+    ("form.Title", "Phai Files"),
     ("menu.back.b_admin", "Open as the machine's administrator"),
     ("menu.back.b_new_folder", "New folder"),
     ("menu.back.b_new_text", "New text document"),

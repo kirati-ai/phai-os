@@ -2,7 +2,7 @@
 # An empty one shows the form's own words. \n is a new line.
 
 # จัดการเซิร์ฟเวอร์
-form.Title = Server Manager
+form.Title = Phai Server Manager
 # ภาพรวม
 overview.Text = Overview
 # ประสิทธิภาพ

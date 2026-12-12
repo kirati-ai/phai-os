@@ -205,9 +205,9 @@ fn main() {
     if server_page.is_some() {
         phai_display::shell::set_server(true);
         let (sw, sh) = (phai_display::shell::SERVER_W, phai_display::shell::SERVER_H);
-        scene.windows = vec![WinView { title: "จัดการเซิร์ฟเวอร์", rect: Rect::new((lw - sw) / 2, (lh - sh + 28) / 2, sw, sh), pic: None, active: true, lines: &[], setup: None, framed: true, showcase: false, control: None, sudo: None, server: Some(&sv), extras: vec![], clear: false }];
-        scene.tasks = vec![phai_display::shell::Task { title: "จัดการเซิร์ฟเวอร์", active: true, owner: phai_display::shell::Owner::App(phai_display::shell::app_index("server-manager").unwrap()), minimized: false }];
-        scene.app = "จัดการเซิร์ฟเวอร์";
+        scene.windows = vec![WinView { title: "จัดการเซิร์ฟเวอร์ไผ่", rect: Rect::new((lw - sw) / 2, (lh - sh + 28) / 2, sw, sh), pic: None, active: true, lines: &[], setup: None, framed: true, showcase: false, control: None, sudo: None, server: Some(&sv), extras: vec![], clear: false }];
+        scene.tasks = vec![phai_display::shell::Task { title: "จัดการเซิร์ฟเวอร์ไผ่", active: true, owner: phai_display::shell::Owner::App(phai_display::shell::app_index("server-manager").unwrap()), minimized: false }];
+        scene.app = "จัดการเซิร์ฟเวอร์ไผ่ · Phai Server Manager";
         scene.live = false;
         scene.battery = None;
         scene.volume = None;
@@ -301,7 +301,7 @@ fn main() {
             } else {
                 v.lines = vec!["เครื่องนี้ยังไม่ได้อยู่ในออฟฟิศใด".into(), "เมื่อเข้าร่วมแล้ว คนในออฟฟิศเข้าระบบเครื่องนี้ด้วยบัญชีของออฟฟิศได้".into()];
                 v.servers = vec![("192.168.1.20".into(), "phai-office".into(), "192.168.1.20 · เซิร์ฟเวอร์ไผ่ 0.1.0".into()), ("192.168.1.31".into(), "phai-branch".into(), "192.168.1.31 · เซิร์ฟเวอร์ไผ่ 0.1.0".into())];
-                v.office_note = "พบเซิร์ฟเวอร์ 2 เครื่อง เลือกเครื่องหนึ่ง แล้วใส่ PIN ที่ขึ้นใน จัดการเซิร์ฟเวอร์ > ออฟฟิศ".into();
+                v.office_note = "พบเซิร์ฟเวอร์ 2 เครื่อง เลือกเครื่องหนึ่ง แล้วใส่ PIN ที่ขึ้นใน จัดการเซิร์ฟเวอร์ไผ่ > ออฟฟิศ".into();
                 phai_display::control_panel::refresh(&mut cp, &v);
                 cp.lists.get_mut("servers").unwrap().chosen = Some(0);
                 cp.edits.entry("office_pin".into()).or_default().text = "482915".into();
@@ -397,7 +397,7 @@ fn main() {
             let b = form.rect(area, "text_scale").unwrap();
             let _ = form.click_combo(area, &mut cp, b.x + 10, b.y + 10);
         }
-        scene.windows = vec![WinView { title: "แผงควบคุม", rect, pic: None, active: true, lines: &[], setup: None, framed: true, showcase: false, control: Some(&cp), sudo: None, server: None, extras: vec![], clear: false }];
+        scene.windows = vec![WinView { title: "ตั้งค่าไผ่", rect, pic: None, active: true, lines: &[], setup: None, framed: true, showcase: false, control: Some(&cp), sudo: None, server: None, extras: vec![], clear: false }];
         scene.tasks = vec![phai_display::shell::Task { title: "", active: true, owner: phai_display::shell::Owner::App(phai_display::shell::app_index("settings").unwrap()), minimized: false }];
         scene.toast = None;
         scene.hover = None;

@@ -9,7 +9,7 @@ use phai_surface::{Control, Form, Kind};
 /// The form as designed.
 pub static FORM: Form = Form {
     name: "Fonts",
-    title: "ฟอนต์",
+    title: "ฟอนต์ไผ่ · Phai Fonts",
     size: [760, 520],
     controls: &[
         Control { kind: Kind::Edit, id: "search", text: "ค้นหาฟอนต์", bounds: [16, 14, 280, 36], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
@@ -29,7 +29,7 @@ pub const LANGUAGES: &[&str] = &["en"];
 /// The form's words in en, by key (`ok.Text`, `menu.file.new`), sorted.
 pub static WORDS_EN: phai_surface::words::Table = &[
     ("fonts.Text", "No font matches"),
-    ("form.Title", "Fonts"),
+    ("form.Title", "Phai Fonts"),
     ("note.Text", "To install a font, open its .ttf or .otf file in Files"),
     ("remove.Text", "Remove"),
     ("search.Text", "Search fonts"),

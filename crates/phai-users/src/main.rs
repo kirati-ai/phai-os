@@ -21,7 +21,7 @@ fn main() {
         return;
     }
     #[cfg(unix)]
-    if let Err(e) = phai_ui::drawn::run("ผู้ใช้", "phai-users", &mut u) {
+    if let Err(e) = phai_ui::drawn::run("ผู้ใช้ไผ่ · Phai Users", "phai-users", &mut u) {
         eprintln!("phai-users: {e}");
         std::process::exit(1);
     }

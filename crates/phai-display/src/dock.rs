@@ -50,7 +50,7 @@ pub fn live(tasks: &[Task]) -> Live {
     };
     let app = |a: usize| {
         let p = &shell::apps()[a];
-        Item::new(p.cmd, p.th).icon(p.icon)
+        Item::new(p.cmd, p.full()).icon(p.icon)
     };
     let mut items: Vec<Item> = pins.iter().map(|&a| with(app(a), &Owner::App(a))).collect();
     let owners: Vec<Owner> = tasks.iter().map(|t| t.owner.clone()).collect();
