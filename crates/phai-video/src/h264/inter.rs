@@ -4,7 +4,7 @@
 //! and weighted prediction (8.4.2.3, 8.4.3).
 
 use super::mb;
-use super::pic::{ref_id, Coding, MbMotion, Mv, Picture};
+use super::pic::{ref_id, Coding, MbMotion, Mv, SharedPic};
 use super::slice;
 use super::slicedec::{mb_part, sub_part_blocks, Ctx, MbParse, B8_RASTER};
 use super::Error;
@@ -124,20 +124,21 @@ fn put_row(d: &mut [u16], p0: &[i32], p1: &[i32], used: u8, wp: Option<Wp>, max:
 /// The plane of a reference picture as one prediction sees it: a frame, or one field of it
 /// (every other row from `row0`).
 struct RefPlane<'p> {
-    s: &'p [u16],
-    stride: usize,
+    p: &'p SharedPic,
+    c: usize,
     w: i32,
     h: i32,
     row0: usize,
     rstep: usize,
+    /// 8-bit samples (the filters of simd.rs).
+    depth8: bool,
 }
 
 impl RefPlane<'_> {
     #[inline(always)]
     fn row(&self, y: i32) -> &[u16] {
         let y = y.clamp(0, self.h - 1) as usize;
-        let o = (self.row0 + y * self.rstep) * self.stride;
-        &self.s[o..o + self.stride]
+        self.p.row(self.c, self.row0 + y * self.rstep)
     }
 }
 
@@ -174,6 +175,26 @@ fn avg_row(d: &mut [i32], a: &[i32], b: &[i32]) {
 /// quarter-sample fraction (fx, fy), into `out` (w wide). Each step works on whole rows.
 #[allow(clippy::too_many_arguments)]
 fn luma_block(r: &RefPlane, xi: i32, yi: i32, fx: i32, fy: i32, w: usize, h: usize, max: i32, out: &mut [i32]) {
+    if max == 255 && (w == 4 || w == 8 || w == 16) && h <= 16 {
+        // 8-bit samples: the window copied as it is, the filters by simd.rs
+        let mut win: crate::simd::H264Win = [0; crate::simd::H264_LWS * 21];
+        let ww = w + 5;
+        let x0 = xi - 2;
+        let inside = x0 >= 0 && x0 + ww as i32 <= r.w;
+        for j in 0..h + 5 {
+            let row = r.row(yi - 2 + j as i32);
+            let dst = &mut win[j * crate::simd::H264_LWS..j * crate::simd::H264_LWS + ww];
+            if inside {
+                dst.copy_from_slice(&row[x0 as usize..x0 as usize + ww]);
+            } else {
+                for (k, d) in dst.iter_mut().enumerate() {
+                    *d = row[(x0 + k as i32).clamp(0, r.w - 1) as usize];
+                }
+            }
+        }
+        crate::simd::h264_luma8(&win, w, h, fx, fy, out);
+        return;
+    }
     // the samples around the block, positions clipped to the picture (8-239, 8-240): row j of
     // the window is the picture's row yi - 2 + j, column k its column xi - 2 + k
     let ww = w + 5;
@@ -272,6 +293,26 @@ fn luma_block(r: &RefPlane, xi: i32, yi: i32, fx: i32, fy: i32, w: usize, h: usi
 /// (fx, fy), into `out` (w wide).
 #[allow(clippy::too_many_arguments)]
 fn chroma_block(r: &RefPlane, xi: i32, yi: i32, fx: i32, fy: i32, w: usize, h: usize, out: &mut [i32]) {
+    if r.depth8 && (w == 2 || w == 4 || w == 8) && h <= 16 {
+        // 8-bit samples: the window copied as it is, the filter by simd.rs
+        use crate::simd::H264_CWS;
+        let mut win: crate::simd::H264CWin = [0; H264_CWS * 17];
+        let ww = w + 1;
+        let inside = xi >= 0 && xi + ww as i32 <= r.w;
+        for j in 0..h + 1 {
+            let row = r.row(yi + j as i32);
+            let dst = &mut win[j * H264_CWS..j * H264_CWS + ww];
+            if inside {
+                dst.copy_from_slice(&row[xi as usize..xi as usize + ww]);
+            } else {
+                for (k, d) in dst.iter_mut().enumerate() {
+                    *d = row[(xi + k as i32).clamp(0, r.w - 1) as usize];
+                }
+            }
+        }
+        crate::simd::h264_chroma8(&win, w, h, fx, fy, out);
+        return;
+    }
     let mut win = [0i32; 17 * 17];
     let ww = w + 1;
     let inside = xi >= 0 && xi + ww as i32 <= r.w;
@@ -559,7 +600,7 @@ impl<'a, 'b> Ctx<'a, 'b> {
     /// The co-located partition of the 4x4 block at (xcol, ycol) (8.4.1.2.1).
     fn colocated(&self, xcol: usize, ycol: usize) -> Result<Col, Error> {
         let l1 = self.lists[1].first().ok_or(bad("h264: reference list 1 is empty"))?;
-        let pic: &Picture = &l1.pic;
+        let pic: &SharedPic = &l1.pic;
         let w = self.wmbs;
         let addr = self.addr;
         let cur_ps = if self.field_pic {
@@ -588,10 +629,10 @@ impl<'a, 'b> Ctx<'a, 'b> {
         };
         let motion = |a: usize| -> Option<&MbMotion> {
             if col_ps == FLD {
-                let half = pic.motion.len() / 2;
-                pic.motion.get(if par == 1 { half + a } else { a })
+                let half = pic.motion_len() / 2;
+                pic.motion_at(if par == 1 { half + a } else { a })
             } else {
-                pic.motion.get(a)
+                pic.motion_at(a)
             }
         };
         let field_at = |a: usize| motion(a).is_some_and(|m| m.field);
@@ -746,7 +787,7 @@ impl<'a, 'b> Ctx<'a, 'b> {
 
     /// The reference plane of index `r` of list `l` (8.4.2.1): the picture, and its first row
     /// and row step (2 for a field).
-    fn ref_plane_of(&self, l: usize, r: i32) -> Result<(&'a Picture, usize, usize), Error> {
+    fn ref_plane_of(&self, l: usize, r: i32) -> Result<(&'a SharedPic, usize, usize), Error> {
         let lists = self.lists;
         let (e, row0, rstep) = if self.field_pic {
             let e = lists[l].get(r as usize).ok_or(bad("h264: reference index beyond the list"))?;
@@ -759,7 +800,7 @@ impl<'a, 'b> Ctx<'a, 'b> {
             let e = lists[l].get(r as usize).ok_or(bad("h264: reference index beyond the list"))?;
             (e, 0, 1)
         };
-        let p: &'a Picture = &e.pic;
+        let p: &'a SharedPic = &e.pic;
         if p.w != self.pic.w || p.h != self.pic.h || p.cw != self.pic.cw || p.ch != self.pic.ch {
             return Err(bad("h264: a reference picture of another size"));
         }
@@ -836,7 +877,7 @@ impl<'a, 'b> Ctx<'a, 'b> {
             used |= 1 << l;
             let (p, row0, rstep) = self.ref_plane_of(l, refs[l])?;
             let mv = mvs[l];
-            let rp = RefPlane { s: &p.planes[0], stride: p.w, w: p.w as i32, h: (p.h / rstep) as i32, row0, rstep };
+            let rp = RefPlane { p, c: 0, w: p.w as i32, h: (p.h / rstep) as i32, row0, rstep, depth8: self.depth_y == 8 };
             luma_block(&rp, xal + (mv[0] >> 2), yal + (mv[1] >> 2), mv[0] & 3, mv[1] & 3, w, h, max_y, &mut pl[l]);
             if chroma {
                 // the chroma vector (8.4.1.4, Table 8-10)
@@ -853,7 +894,7 @@ impl<'a, 'b> Ctx<'a, 'b> {
                 let fx = mv[0] & 7;
                 let (yi, fy) = if self.cat == 1 { (yal / 2 + (my >> 3), my & 7) } else { (yal + (my >> 2), (my & 3) << 1) };
                 for c in 0..2 {
-                    let rp = RefPlane { s: &p.planes[1 + c], stride: p.cw, w: p.cw as i32, h: (p.ch / rstep) as i32, row0, rstep };
+                    let rp = RefPlane { p, c: 1 + c, w: p.cw as i32, h: (p.ch / rstep) as i32, row0, rstep, depth8: self.depth_c == 8 };
                     chroma_block(&rp, xi, yi, fx, fy, wc, hc, &mut pc[l][c]);
                 }
             }

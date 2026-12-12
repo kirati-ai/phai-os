@@ -684,12 +684,12 @@ fn speed_of(name: &str, packets: &[&[u8]], avcc: Option<&[u8]>) {
             let inner = ms(2) + ms(3) + ms(4) + ms(5);
             let rows = [
                 ("slice headers and lists", ms(0) - ms(1)),
-                ("macroblock syntax, motion vectors", ms(1) - inner),
+                ("macroblock syntax, motion vectors", ms(1) - inner - ms(10)),
                 ("residual parse", ms(2)),
                 ("intra (prediction, transforms)", ms(3)),
                 ("inter prediction", ms(4)),
                 ("inter residual (transforms)", ms(5)),
-                ("deblocking", ms(6)),
+                ("deblocking", ms(6) + ms(10)),
                 ("picture start", ms(7)),
                 ("motion kept", ms(8)),
                 ("output (crop, copy)", ms(9)),

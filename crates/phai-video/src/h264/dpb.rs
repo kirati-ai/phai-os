@@ -7,7 +7,7 @@
 //! so it never grows with the length of a stream.
 
 use super::params::Sps;
-use super::pic::{ref_id, Picture};
+use super::pic::{ref_id, SharedPic};
 use super::slice::{Mmco, SliceHeader};
 use std::sync::Arc;
 
@@ -30,7 +30,7 @@ pub struct OutMeta {
 #[derive(Clone)]
 pub struct FrameStore {
     pub id: u32,
-    pub pic: Arc<Picture>,
+    pub pic: Arc<SharedPic>,
     pub frame_num: u32,
     pub frame_num_wrap: i32,
     pub lt_idx: u32,
@@ -70,7 +70,7 @@ impl FrameStore {
 /// An entry of a reference picture list: a frame or one field of a frame store.
 #[derive(Clone)]
 pub struct RefPic {
-    pub pic: Arc<Picture>,
+    pub pic: Arc<SharedPic>,
     pub store: u32,
     /// 0 frame, 1 top field, 2 bottom field.
     pub structure: u8,

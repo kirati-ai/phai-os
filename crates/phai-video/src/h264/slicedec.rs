@@ -29,6 +29,13 @@ pub struct SliceInput<'a> {
     pub store_id: u32,
     /// MbToSliceGroupMap when the picture has slice groups (8.2.2)
     pub groups: Option<&'a [u8]>,
+    /// Told of every macroblock decoded (the rows done are deblocked and given to the others).
+    pub done: Option<&'a mut dyn MbDone>,
+}
+
+/// What is told of each macroblock once it is decoded.
+pub trait MbDone {
+    fn mb_done(&mut self, pic: &mut Picture, mbs: &[MbInfo], addr: usize);
 }
 
 fn bad(w: &'static str) -> Error {
@@ -106,6 +113,7 @@ pub struct Ctx<'a, 'b> {
     pub dcc: [[i32; 8]; 2],
     pub level_limit: i32,
     pub groups: Option<&'a [u8]>,
+    pub done: Option<&'a mut dyn MbDone>,
 }
 
 pub fn decode_slice(s: &mut SliceInput) -> Result<usize, Error> {
@@ -179,6 +187,7 @@ pub fn decode_slice(s: &mut SliceInput) -> Result<usize, Error> {
         dcc: [[0; 8]; 2],
         level_limit: 1 << (8 + depth_y.max(depth_c)),
         groups: s.groups,
+        done: s.done.take(),
     };
     ctx.run()
 }
@@ -580,6 +589,9 @@ impl<'a, 'b> Ctx<'a, 'b> {
         self.cur.nzmask = m;
         self.cur.qp = self.qp as i8;
         self.mbs[self.addr] = self.cur;
+        if let Some(d) = self.done.as_deref_mut() {
+            d.mb_done(self.pic, self.mbs, self.addr);
+        }
     }
 
     /// Whether macroblock `a` (not the current one) is available (6.4.8 / 6.4.10).
@@ -1450,6 +1462,11 @@ impl<'a, 'b> Ctx<'a, 'b> {
 /// Copies each macroblock's motion into the picture once it is decoded (for the direct
 /// prediction of later pictures, 8.4.1.2): field pictures keep the top field's macroblocks
 /// first, then the bottom field's.
+/// What later pictures keep of a macroblock's motion (one not decoded is intra).
+pub fn motion_kept(m: &MbInfo) -> MbMotion {
+    MbMotion { mv: m.mv, ref_idx: m.ref_idx, ref_pic: m.ref_pic, intra: m.intra || m.slice == 0, field: m.field }
+}
+
 pub fn keep_motion(pic: &mut Picture, mbs: &[MbInfo], structure: u8) {
     let half = pic.motion.len() / 2;
     let base = if structure == 2 { half } else { 0 };

@@ -13,8 +13,9 @@
 //! - A broken or cut-off stream gives an error, never a panic or a hang. The decoded picture
 //!   buffer holds what the level allows (MaxDpbFrames, at most 16), never more because a stream
 //!   says so; a picture is at most level 6.2's 139264 macroblocks.
-//! - Threads (`set_threads`): the deblocking filter runs on several threads, row by row of
-//!   macroblocks in a wavefront; the frames are the same on any number of threads.
+//! - Threads (`set_threads`): each picture is decoded on a thread of its own (frames.rs), its rows
+//!   waiting only for the rows of its references they read; a field picture is deblocked by rows
+//!   in a wavefront. The frames are the same on any number of threads.
 //! - Frames whose references are missing (a stream that starts on a non-IDR picture, a lost
 //!   picture) are decoded against a grey stand-in rather than refused.
 
@@ -27,6 +28,7 @@ pub mod cabac;
 pub mod cavlc;
 pub mod deblock;
 pub mod dpb;
+pub mod frames;
 pub mod inter;
 pub mod intra;
 pub mod mb;
@@ -48,10 +50,11 @@ use bits::BitReader;
 use dpb::{CurInfo, Dpb, FrameStore, OutMeta, PocState, RefPic, LONG, SHORT, UNUSED};
 use mb::MbInfo;
 use params::{Pps, Sps};
-use pic::{Coding, Picture};
+use pic::{Coding, Picture, SharedPic};
 use slice::SliceHeader;
 use std::collections::VecDeque;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 
 fn bad(w: &'static str) -> Error {
     Error::Bad(w)
@@ -68,7 +71,10 @@ pub struct DbkSlice {
 
 /// The picture being decoded.
 struct CurPic {
-    pic: Picture,
+    /// Its samples and motion as the others see them.
+    shared: Arc<SharedPic>,
+    /// Where its macroblocks are decoded.
+    runner: frames::Runner,
     store_id: u32,
     /// 0 frame, 1 top field, 2 bottom field.
     structure: u8,
@@ -80,13 +86,11 @@ struct CurPic {
     poc: [i32; 2],
     poc_msb: i32,
     frame_num_offset: i32,
-    mbs: Vec<MbInfo>,
-    slices: Vec<DbkSlice>,
+    /// Its macroblocks and the slices given to it so far.
+    n_mbs: usize,
+    n_slices: usize,
     sps: Arc<Sps>,
     meta: Arc<OutMeta>,
-    /// Macroblocks decoded, for a picture missing slices.
-    decoded: usize,
-    broken: bool,
 }
 
 /// What is remembered of the previous picture for pairing fields and for gaps.
@@ -117,12 +121,16 @@ pub struct Decoder {
     out: VecDeque<Frame>,
     threads: usize,
     /// A grey picture standing in for missing references, by size.
-    grey: Option<Arc<Picture>>,
+    grey: Option<Arc<SharedPic>>,
     slice_count: u32,
     /// The current picture's MbToSliceGroupMap, by PPS id and slice_group_change_cycle.
-    groups: Option<(u32, u32, Vec<u8>)>,
-    /// The macroblock records of the last picture, kept to be used again.
-    spare_mbs: Vec<MbInfo>,
+    groups: Option<(u32, u32, Arc<Vec<u8>>)>,
+    /// The macroblock records of pictures done, kept to be used again.
+    spare_mbs: Arc<Mutex<Vec<Vec<MbInfo>>>>,
+    /// Pictures being decoded on threads of their own, in decoding order.
+    running: VecDeque<JoinHandle<Option<Error>>>,
+    /// An error a picture's thread met, given with the next call.
+    late_err: Option<Error>,
 }
 
 impl Default for Decoder {
@@ -206,7 +214,9 @@ impl Decoder {
             grey: None,
             slice_count: 0,
             groups: None,
-            spare_mbs: Vec::new(),
+            spare_mbs: Arc::new(Mutex::new(Vec::new())),
+            running: VecDeque::new(),
+            late_err: None,
         }
     }
 
@@ -280,6 +290,9 @@ impl Decoder {
         if let Err(e) = self.finish_picture() {
             err.get_or_insert(e);
         }
+        if let Some(e) = self.late_err.take() {
+            err.get_or_insert(e);
+        }
         match err {
             Some(e) => Err(e),
             None => Ok(self.out.drain(..).collect()),
@@ -296,6 +309,7 @@ impl Decoder {
         for s in stores {
             self.output(&s);
         }
+        self.join_all();
         self.prev = PrevPic::default();
         self.last_hdr = None;
         self.poc = PocState::default();
@@ -315,7 +329,7 @@ impl Decoder {
         match ty {
             1 | 5 => {
                 let rbsp = bits::unescape(&nal[1..]);
-                self.slice(&rbsp, ty, nal_ref_idc)
+                self.slice(rbsp, ty, nal_ref_idc)
             }
             7 => {
                 self.finish_picture()?;
@@ -388,9 +402,9 @@ impl Decoder {
             || (h.idr && p.idr && p.idr_pic_id != h.idr_pic_id)
     }
 
-    fn slice(&mut self, rbsp: &[u8], ty: u8, nal_ref_idc: u8) -> Result<(), Error> {
+    fn slice(&mut self, rbsp: Vec<u8>, ty: u8, nal_ref_idc: u8) -> Result<(), Error> {
         prof::stage!(0);
-        let mut r = BitReader::new(rbsp);
+        let mut r = BitReader::new(&rbsp);
         let h = {
             let this = &*self;
             slice::parse(&mut r, ty, nal_ref_idc, |id| this.pps_of(id))?
@@ -416,18 +430,19 @@ impl Decoder {
         }
         // every slice has a macroblock at least (7.4.3): more slices than macroblocks is a
         // stream repeating itself, not a picture
-        if cur.slices.len() >= cur.mbs.len() {
+        if cur.n_slices >= cur.n_mbs {
             return Err(bad("h264: more slices than macroblocks in a picture"));
         }
         self.last_hdr = Some(h.clone());
         self.slice_count = self.slice_count.wrapping_add(1);
-        let slice_num = cur.slices.len() as u32 + 1;
-        cur.slices.push(DbkSlice {
+        cur.n_slices += 1;
+        let slice_num = cur.n_slices as u32;
+        let dbk = DbkSlice {
             disable_idc: h.disable_deblocking_filter_idc,
             alpha_offset: h.alpha_offset,
             beta_offset: h.beta_offset,
             chroma_qp_offset: [pps.chroma_qp_index_offset, pps.second_chroma_qp_index_offset],
-        });
+        };
         // the reference lists (8.2.4)
         let lists = self.ref_lists(&h, &sps)?;
         // the slice groups (8.2.2), made once a picture
@@ -437,66 +452,55 @@ impl Decoder {
                 let fresh = matches!(&self.groups, Some((id, cycle, _)) if *id == h.pps_id && *cycle == h.slice_group_change_cycle);
                 if !fresh {
                     let structure = self.cur.as_ref().map_or(0, |c| c.structure);
-                    self.groups = Some((h.pps_id, h.slice_group_change_cycle, slicedec::slice_group_map(&sps, g, h.slice_group_change_cycle, structure, h.mbaff(&sps))));
+                    self.groups = Some((h.pps_id, h.slice_group_change_cycle, Arc::new(slicedec::slice_group_map(&sps, g, h.slice_group_change_cycle, structure, h.mbaff(&sps)))));
                 }
-                self.groups.as_ref().map(|g| g.2.as_slice())
+                self.groups.as_ref().map(|g| g.2.clone())
             }
         };
         let cur = self.cur.as_mut().ok_or(bad("h264: no picture"))?;
-        let res = {
-            prof::stage!(1);
-            slicedec::decode_slice(&mut slicedec::SliceInput {
-            sps: &sps,
-            pps: &pps,
-            h: &h,
-            rbsp,
-            pic: &mut cur.pic,
-            mbs: &mut cur.mbs,
-            slice_num,
-            structure: cur.structure,
-            lists: &lists,
-            cur_poc: cur.poc,
-            store_id: cur.store_id,
-            groups,
-            })
-        };
-        match res {
-            Ok(n) => {
-                cur.decoded += n;
+        let job = frames::SliceJob { rbsp, h, pps: Arc::new(pps), lists, slice_num, groups, dbk };
+        match &mut cur.runner {
+            frames::Runner::Here(w) => w.slice(&job),
+            frames::Runner::Thread(tx) => {
+                // a thread that stopped gives its error when it is joined
+                let _ = tx.send(job);
                 Ok(())
             }
-            Err(e) => {
-                cur.broken = true;
-                Err(e)
+        }
+    }
+
+    /// Joins the threads of pictures done, and the oldest until at most `keep` run; their
+    /// errors are given later, a panic goes on in this thread.
+    fn reap(&mut self, keep: usize) {
+        while let Some(f) = self.running.front() {
+            if self.running.len() <= keep && !f.is_finished() {
+                break;
+            }
+            let Some(f) = self.running.pop_front() else { break };
+            match f.join() {
+                Ok(Some(e)) => {
+                    self.late_err.get_or_insert(e);
+                }
+                Ok(None) => {}
+                Err(p) => std::panic::resume_unwind(p),
             }
         }
     }
 
-    /// Records for the n macroblocks of a new picture, none decoded yet: the last picture's when
-    /// they are as many (every macroblock decoded writes its whole record, so only `slice`, which
-    /// says it is not decoded, is set again), else new ones.
-    fn take_mbs(&mut self, n: usize) -> Vec<MbInfo> {
-        let mut v = std::mem::take(&mut self.spare_mbs);
-        if v.len() == n {
-            for m in &mut v {
-                m.slice = 0;
-            }
-            v
-        } else {
-            vec![MbInfo::default(); n]
-        }
+    fn join_all(&mut self) {
+        self.reap(0);
     }
 
-    fn grey_for(&mut self, sps: &Sps) -> Arc<Picture> {
+    fn grey_for(&mut self, sps: &Sps) -> Arc<SharedPic> {
         let (cwm, chm) = chroma_mb(sps);
         let wm = sps.width_mbs as usize;
         let hm = sps.frame_height_mbs() as usize;
         if let Some(g) = &self.grey {
-            if g.width_mbs == wm && g.height_mbs == hm && g.cw == wm * cwm && g.ch == hm * chm && g.planes[0].first() == Some(&(1u16 << (sps.bit_depth_luma - 1))) {
+            if g.width_mbs == wm && g.height_mbs == hm && g.cw == wm * cwm && g.ch == hm * chm && g.band(0, 0).first() == Some(&(1u16 << (sps.bit_depth_luma - 1))) {
                 return g.clone();
             }
         }
-        let g = Arc::new(Picture::new(wm, hm, cwm, chm, sps.bit_depth_luma, sps.bit_depth_chroma));
+        let g = Arc::new(SharedPic::whole(Picture::new(wm, hm, cwm, chm, sps.bit_depth_luma, sps.bit_depth_chroma)));
         self.grey = Some(g.clone());
         g
     }
@@ -581,22 +585,17 @@ impl Decoder {
         let wm = sps.width_mbs as usize;
         let hm = sps.frame_height_mbs() as usize;
         let mut store_id = 0;
-        let pic = match pair {
+        let first_field = match pair {
             Some(id) => {
                 store_id = id;
-                let found = self.dpb.find(id).map(|i| self.dpb.stores[i].pic.clone()).or_else(|| self.pending.as_ref().filter(|p| p.id == id).map(|p| p.pic.clone()));
-                match found {
-                    Some(p) => (*p).clone(),
-                    None => Picture::blank(wm, hm, cwm, chm),
-                }
+                self.dpb.find(id).map(|i| self.dpb.stores[i].pic.clone()).or_else(|| self.pending.as_ref().filter(|p| p.id == id).map(|p| p.pic.clone()))
             }
-            None => Picture::blank(wm, hm, cwm, chm),
+            None => None,
         };
         if pair.is_none() {
             store_id = self.dpb.new_id();
         }
-        let mut pic = pic;
-        pic.coding = if h.field_pic {
+        let coding = if h.field_pic {
             Coding::Fields
         } else if sps.mbaff {
             Coding::Mbaff
@@ -604,6 +603,32 @@ impl Decoder {
             Coding::Frame
         };
         let field_mbs = if h.field_pic { wm * hm / 2 } else { wm * hm };
+        let shared = Arc::new(SharedPic::empty(wm, hm, cwm, chm, coding));
+        let threads = self.thread_count(wm * hm);
+        let st = frames::Start {
+            sps: sps_arc.clone(),
+            shared: shared.clone(),
+            first_field,
+            coding,
+            structure,
+            cur_poc: [top, bottom],
+            store_id,
+            n_mbs: field_mbs,
+            threads,
+            spare: self.spare_mbs.clone(),
+        };
+        let runner = if threads > 1 {
+            // at most as many pictures at once as threads, and their samples (each twice: as
+            // decoded, and as given) within a gigabyte
+            let bytes = 2 * 2 * (wm * hm * 256 + 2 * wm * hm * cwm * chm);
+            let at_once = ((1usize << 30) / bytes.max(1)).clamp(2, threads);
+            self.reap(at_once - 1);
+            let (r, handle) = frames::spawn(st);
+            self.running.push_back(handle);
+            r
+        } else {
+            frames::Runner::Here(Box::new(frames::Work::new(st)))
+        };
         let meta = Arc::new(OutMeta {
             crop: sps.crop,
             sar: sps.vui.sar,
@@ -613,7 +638,8 @@ impl Decoder {
             matrix: sps.vui.matrix,
         });
         self.cur = Some(CurPic {
-            pic,
+            shared,
+            runner,
             store_id,
             structure,
             pair,
@@ -623,12 +649,10 @@ impl Decoder {
             poc: [top, bottom],
             poc_msb: msb,
             frame_num_offset: offset,
-            mbs: self.take_mbs(field_mbs),
-            slices: Vec::new(),
+            n_mbs: field_mbs,
+            n_slices: 0,
             sps: sps_arc,
             meta,
-            decoded: 0,
-            broken: false,
         });
         Ok(())
     }
@@ -684,18 +708,11 @@ impl Decoder {
         let Some(mut cur) = self.cur.take() else { return Ok(()) };
         let sps = cur.sps.clone();
         let max_frame_num = 1u32 << sps.log2_max_frame_num;
-        // deblocking (8.7) and the motion kept for direct prediction
-        let threads = self.thread_count(cur.mbs.len());
-        {
-            prof::stage!(6);
-            deblock::deblock_picture(&mut cur.pic, &cur.mbs, &cur.slices, &sps, cur.structure, sps.mbaff && cur.structure == 0, threads);
+        // the rest of its work (deblocking, its motion kept) where it is decoded
+        match std::mem::replace(&mut cur.runner, frames::Runner::Thread(std::sync::mpsc::channel().0)) {
+            frames::Runner::Here(w) => w.finish(),
+            frames::Runner::Thread(tx) => drop(tx),
         }
-        {
-            prof::stage!(8);
-            slicedec::keep_motion(&mut cur.pic, &cur.mbs, cur.structure);
-        }
-        let n_mbs = cur.mbs.len();
-        self.spare_mbs = std::mem::take(&mut cur.mbs);
         let h = cur.hdr.clone();
         let mmco5 = h.mmco.as_ref().is_some_and(|ops| ops.iter().any(|m| m.op == 5));
         let mut poc = cur.poc;
@@ -713,7 +730,7 @@ impl Decoder {
 
         let field = cur.structure != 0;
         let fidx = if cur.structure == 2 { 1 } else { 0 };
-        let pic = Arc::new(std::mem::take(&mut cur.pic));
+        let pic = cur.shared.clone();
         let mut stores_out = Vec::new();
 
         // the current picture's marking (8.2.5.1)
@@ -835,9 +852,6 @@ impl Decoder {
         for s in stores_out {
             self.output(&s);
         }
-        if cur.broken || cur.decoded < n_mbs {
-            // some of the picture could not be decoded: kept as it is (missing parts black)
-        }
         Ok(())
     }
 
@@ -909,7 +923,7 @@ impl Decoder {
         };
         for y in ct as usize..(ct + h) as usize {
             let yy = row_of(y, p.h);
-            planes[0].extend_from_slice(&p.planes[0][yy * p.w + cl as usize..yy * p.w + (cl + w) as usize]);
+            planes[0].extend_from_slice(&p.row(0, yy)[cl as usize..(cl + w) as usize]);
         }
         let grey = 1u16 << (m.depth_y.max(8) - 1);
         for c in 1..3 {
@@ -921,7 +935,7 @@ impl Decoder {
             let y0 = (ct >> sy as u32) as usize;
             for y in y0..y0 + chh {
                 let yy = row_of(y, p.ch);
-                planes[c].extend_from_slice(&p.planes[c][yy * p.cw + x0..yy * p.cw + x0 + cw]);
+                planes[c].extend_from_slice(&p.row(c, yy)[x0..x0 + cw]);
             }
         }
         // VP9's color_space numbering for the player (picture.rs Matrix::from_vp9)
@@ -947,6 +961,16 @@ impl Decoder {
             full_range: m.full_range,
             planes,
         });
+    }
+}
+
+impl Drop for Decoder {
+    /// The pictures still on threads are let finish (their slices end with the picture).
+    fn drop(&mut self) {
+        self.cur = None;
+        for h in self.running.drain(..) {
+            let _ = h.join();
+        }
     }
 }
 

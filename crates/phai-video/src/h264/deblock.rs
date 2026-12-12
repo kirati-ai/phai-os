@@ -474,6 +474,69 @@ pub fn deblock_picture(pic: &mut Picture, mbs: &[MbInfo], slices: &[DbkSlice], s
     });
 }
 
+/// Deblocks the rows of units `u0..u1` of a frame (units: macroblock rows, or rows of pairs in
+/// MBAFF), on the calling thread, in macroblock order: a picture deblocked row by row while it is
+/// decoded, each row once the row below it is decoded (its intra prediction read the samples
+/// before deblocking) and after the rows above it. Filtering a row changes the row above it too,
+/// so the row above is final afterwards.
+#[allow(clippy::too_many_arguments)]
+pub fn deblock_units(pic: &mut Picture, mbs: &[MbInfo], slices: &[DbkSlice], sps: &Sps, mbaff: bool, u0: usize, u1: usize) {
+    let cat = sps.chroma_array_type();
+    let (cw, chh) = match cat {
+        1 => (8, 8),
+        2 => (8, 16),
+        _ => (0, 0),
+    };
+    let d = D {
+        mbs,
+        slices,
+        w: sps.width_mbs as usize,
+        mbaff,
+        field_pic: false,
+        depth_y: sps.bit_depth_luma,
+        depth_c: sps.bit_depth_chroma,
+        off_c: 6 * (sps.bit_depth_chroma as i32 - 8),
+        cat,
+        cw,
+        chh,
+    };
+    let wt = d.w;
+    let per_unit = if mbaff { 2 } else { 1 };
+    let uh = if mbaff { 32 } else { 16 };
+    let uch = if mbaff { 2 * chh } else { chh };
+    let ht = (mbs.len() / per_unit).checked_div(wt).unwrap_or(0);
+    let u1 = u1.min(ht);
+    if u0 >= u1 || pic.w != wt * 16 || ht * uh > pic.h {
+        return;
+    }
+    let chroma = cat == 1 || cat == 2;
+    if chroma && (pic.cw != wt * cw || ht * uch > pic.ch) {
+        return;
+    }
+    // the rows of the units and of the unit above (its last rows are filtered with the top edge)
+    let first = u0.saturating_sub(1);
+    let (pw, pcw) = (pic.w, pic.cw);
+    let [l, cb, cr] = &mut pic.planes;
+    let mut parts: Vec<(&mut [u16], usize, usize)> = vec![(&mut l[first * uh * pw..u1 * uh * pw], pw, uh)];
+    if chroma {
+        parts.push((&mut cb[first * uch * pcw..u1 * uch * pcw], pcw, uch));
+        parts.push((&mut cr[first * uch * pcw..u1 * uch * pcw], pcw, uch));
+    }
+    let mut lines: Vec<Vec<&mut [u16]>> = parts.into_iter().map(|(p, stride, _)| p.chunks_mut(stride).collect()).collect();
+    let mut wins: Vec<Win> = lines
+        .iter_mut()
+        .enumerate()
+        .map(|(k, g)| {
+            let (stride, th) = if k == 0 { (pw, uh) } else { (pcw, uch) };
+            let n = g.len();
+            Win { own: &mut g[..], left: None, top: None, x0: 0, y0: first * th, tw: stride, th: n }
+        })
+        .collect();
+    for addr in u0 * wt * per_unit..u1 * wt * per_unit {
+        d.macroblock(&mut wins, addr);
+    }
+}
+
 impl D<'_> {
     /// Filters the edges of one macroblock (8.7): the left one and the inner vertical ones,
     /// then the upper one and the inner horizontal ones; luma, then chroma.

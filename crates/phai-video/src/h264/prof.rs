@@ -5,12 +5,12 @@
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 /// The stages timed.
-pub const NAMES: [&str; 10] = ["slice set-up", "mb syntax", "residual parse", "intra", "inter prediction", "inter residual", "deblocking", "picture start", "motion kept", "output"];
+pub const NAMES: [&str; 11] = ["slice set-up", "mb syntax", "residual parse", "intra", "inter prediction", "inter residual", "deblocking", "picture start", "motion kept", "output", "deblocking rows"];
 
 #[cfg(test)]
 pub static ON: AtomicBool = AtomicBool::new(false);
 #[cfg(test)]
-pub static NS: [AtomicU64; 10] = [const { AtomicU64::new(0) }; 10];
+pub static NS: [AtomicU64; 11] = [const { AtomicU64::new(0) }; 11];
 
 /// Adds the time from its making to its end to a stage.
 #[cfg(test)]
