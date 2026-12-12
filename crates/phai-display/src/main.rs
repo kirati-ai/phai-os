@@ -4826,6 +4826,8 @@ mod desk {
                             self.setup.done = 0;
                             self.setup.total = 0;
                             self.setup.share = None;
+                            // a second try (after a failed one) starts with no part and nothing doing
+                            (self.setup.part, self.setup.part_name, self.setup.doing) = ((0, 0), String::new(), None);
                             self.setup.error.clear();
                             self.setup_run = Some((rx, child));
                         }
@@ -4866,6 +4868,29 @@ mod desk {
                             self.setup.share = Some(v.clamp(0.0, 1.0).max(self.setup.share.unwrap_or(0.0)));
                         }
                     }
+                } else if let Some(rest) = line.strip_prefix("[part] ") {
+                    // the part, "p/P NAME"; a new part ends what the last one was doing
+                    if let Some((nums, name)) = rest.split_once(' ') {
+                        if let Some((p, of)) = nums.split_once('/').and_then(|(p, of)| Some((p.parse::<usize>().ok()?, of.parse::<usize>().ok()?))) {
+                            if p >= 1 && p <= of {
+                                self.setup.part = (p, of);
+                                self.setup.part_name = name.trim().to_string();
+                                self.setup.doing = None;
+                            }
+                        }
+                    }
+                } else if let Some(rest) = line.strip_prefix("[pkg] ") {
+                    // "n/N NAME" a package, "- NAME" its work after them all
+                    if let Some((nums, name)) = rest.split_once(' ') {
+                        let name: String = name.trim().chars().take(64).collect();
+                        if nums == "-" {
+                            self.setup.doing = Some((0, 0, name));
+                        } else if let Some((n, of)) = nums.split_once('/').and_then(|(n, of)| Some((n.parse::<u32>().ok()?, of.parse::<u32>().ok()?))) {
+                            if n >= 1 && n <= of {
+                                self.setup.doing = Some((n, of, name));
+                            }
+                        }
+                    }
                 } else if let Some(rest) = line.strip_prefix('[') {
                     if let Some((nums, name)) = rest.split_once("] ") {
                         if let Some((k, n)) = nums.split_once('/') {
@@ -4884,6 +4909,7 @@ mod desk {
                     self.setup.error.push(line);
                 }
                 self.setup.page = if status.success() { 2 } else { 3 };
+                self.setup.doing = None;
                 if status.success() {
                     self.setup.done = self.setup.total;
                     self.setup.share = Some(1.0);

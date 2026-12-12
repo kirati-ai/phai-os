@@ -1,4 +1,4 @@
-# Installing: the step, its percent large, the liquid bar (a progress), which step of how many.
+# Installing: the step, its percent large, the liquid bar (a progress), which part of four, what apk is doing.
 # A form for Phai OS, designed in Phai Studio (the owner, 2026-12-08: "ทุกอย่าง ต้องออกจาก phai studio
 # ทั้งหมด"): a page of the installer window ติดตั้งไผ่ (560 x 360), in the installer's own language
 # (setup.rs sets it: Thai, or English from its .en.phs). Words in {braces} are filled by setup.rs.
@@ -65,8 +65,28 @@ anchor = "left top"
 [[control]]
 kind = "label"
 id = "steps"
-text = "ขั้นที่ {done} จาก {total}"
+text = "ช่วงที่ {part} จาก {parts} · {name}"
 class = "dim"
 font_size = 10
-bounds = [28, 188, 400, 20]
+bounds = [28, 188, 504, 20]
+anchor = "left top"
+
+# what the long part is doing now: apk's package (phai-install's [pkg] lines), or a package's work
+# after them all; hidden when nothing is said
+[[control]]
+kind = "label"
+id = "doing"
+text = "แพ็กเกจ {n} จาก {total} · {name}"
+class = "dim"
+font_size = 10
+bounds = [28, 212, 504, 20]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "doing_after"
+text = "จัดระบบหลังลงแพ็กเกจ · {name}"
+class = "dim"
+font_size = 10
+bounds = [28, 212, 504, 20]
 anchor = "left top"

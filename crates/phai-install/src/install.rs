@@ -518,6 +518,95 @@ pub fn share(weights: &[u32], k: usize, inner: f32) -> f32 {
     ((before as f32 + here) / all as f32).clamp(0.0, 1.0)
 }
 
+/// The install's parts, as a person reads them (English, Thai): its twenty-odd steps in four, so the
+/// line under the bar says "ช่วงที่ 2 จาก 4 · ติดตั้งระบบ" instead of "ขั้นที่ 9 จาก 20" beside a bar at
+/// 84 % (the owner, 2026-12-12: "ขั้นตอนไม่สมดุล": the bar goes by time, the steps one each).
+pub const PARTS: [(&str, &str); 4] = [
+    ("Preparing the disk", "เตรียมดิสก์"),
+    ("Installing the system", "ติดตั้งระบบ"),
+    ("Setting up the machine", "ตั้งค่าเครื่อง"),
+    ("Installing the boot loader", "ติดตั้งตัวบูต"),
+];
+
+/// Which part (1-based, into [`PARTS`]) a named step belongs to; None for a step not placed yet
+/// (`every_step_has_its_part` fails for it). The steps' order keeps the parts in order.
+pub fn part(name: &str) -> Option<usize> {
+    Some(match name {
+        "Getting the installer's tools from the CD"
+        | "Letting go of anything on the disk"
+        | "Writing the partition table"
+        | "Telling the kernel about it"
+        | "Making the boot file system (FAT32)"
+        | "Making the system's file system (ext4)"
+        | "Making the swap (for hibernate)"
+        | "Mounting them" => 1,
+        "Getting the package keys ready" | "Installing the system from the CD" | "Copying Phai's own files and settings" | "Making Phai's initramfs" => 2,
+        "Making the person's own account" | "Naming the machine and setting its time zone" | "Writing the file system table" | "Turning on the services" | "Letting the given key log in as root" => 3,
+        "Installing the BIOS boot loader (syslinux)" | "Letting UEFI machines start the kernel straight from the disk" | "Marking the system as installed" | "Writing everything to the disk" => 4,
+        _ => return None,
+    })
+}
+
+/// What apk is doing now, read from its own lines (without `--quiet`): a package being installed,
+/// or a package's trigger run after them all (mkinitfs, grub...: a minute on the Desktop CD with
+/// nothing else said).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ApkDoing {
+    /// (n, of, the package's name)
+    Package(u32, u32, String),
+    /// the package whose trigger runs
+    Trigger(String),
+}
+
+/// apk's "(n/N) Installing NAME (VERSION)" (apk 3 pads n: "( 12/540)") or "Executing
+/// NAME-VERSION.trigger" as what it is doing; None for any other line. Never panics on odd input.
+pub fn apk_doing(line: &str) -> Option<ApkDoing> {
+    let l = line.trim();
+    if let Some(rest) = l.strip_prefix("Executing ") {
+        let file = rest.split_whitespace().next()?.strip_suffix(".trigger")?;
+        return Some(ApkDoing::Trigger(package_name(file).to_string()));
+    }
+    let rest = l.strip_prefix('(')?;
+    let (nums, rest) = rest.split_once(')')?;
+    let (n, of) = nums.split_once('/')?;
+    let (n, of): (u32, u32) = (n.trim().parse().ok()?, of.trim().parse().ok()?);
+    let mut words = rest.split_whitespace();
+    if words.next()? != "Installing" || n == 0 || n > of {
+        return None;
+    }
+    let name = words.next()?;
+    Some(ApkDoing::Package(n, of, name.to_string()))
+}
+
+/// A package's name from NAME-VERSION-rN ("busybox-1.37.0-r12" -> "busybox"); the whole when it has
+/// no version.
+fn package_name(file: &str) -> &str {
+    let mut cut = file;
+    // the release (-rN), then the version (the last "-" followed by a digit)
+    if let Some((head, r)) = cut.rsplit_once('-') {
+        if r.starts_with('r') && r[1..].chars().all(|c| c.is_ascii_digit()) && r.len() > 1 {
+            cut = head;
+        }
+    }
+    match cut.rsplit_once('-') {
+        Some((head, v)) if v.starts_with(|c: char| c.is_ascii_digit()) && !head.is_empty() => head,
+        _ => file,
+    }
+}
+
+#[test]
+fn apk_says_what_it_is_doing() {
+    use ApkDoing::*;
+    assert_eq!(apk_doing("(1/540) Installing musl (1.2.5-r0)"), Some(Package(1, 540, "musl".into())));
+    assert_eq!(apk_doing("( 12/540) Installing font-noto-thai (2.0-r1)"), Some(Package(12, 540, "font-noto-thai".into())));
+    assert_eq!(apk_doing("Executing busybox-1.37.0-r12.trigger"), Some(Trigger("busybox".into())));
+    assert_eq!(apk_doing("Executing mkinitfs-3.11.1-r0.trigger"), Some(Trigger("mkinitfs".into())));
+    assert_eq!(apk_doing("Executing odd.trigger"), Some(Trigger("odd".into())));
+    for odd in ["", "(", "()", "(1/0) Installing x (1)", "(5/3) Installing x", "(a/b) Installing x", "(1/2) Purging x (1)", "OK: 900 MiB in 540 packages", "12/540", "(1/2) Installing", "Executing x.sh"] {
+        assert_eq!(apk_doing(odd), None, "{odd:?}");
+    }
+}
+
 /// Every step for `a` on a machine of `arch`, with no swap.
 pub fn steps_for(arch: Arch, edition: Edition, a: &Answers, version: &str, world: &[String], when_unix: u64) -> Vec<(&'static str, Step)> {
     steps_with(arch, edition, a, version, world, when_unix, None)
@@ -545,8 +634,9 @@ pub fn steps_with(arch: Arch, edition: Edition, a: &Answers, version: &str, worl
     }
     let repo = phai_sys::medium::medium_repo();
     // `--progress-fd 1`: apk's own "done/total" lines on its output, which phai-install reads to move
-// the bar through the longest step (the owner, 2026-12-11: the bar sat at 42% for a long while)
-let mut apk = vec!["apk", "add", "--root", t, "--initdb", "--no-network", "--quiet", "--progress-fd", "1", "--repository", &repo, "--keys-dir", "/etc/apk/keys"];
+// the bar through the longest step (the owner, 2026-12-11: the bar sat at 42% for a long while);
+// not `--quiet`, so its "(n/N) Installing NAME" and "Executing NAME.trigger" say what it is doing
+let mut apk = vec!["apk", "add", "--root", t, "--initdb", "--no-network", "--progress-fd", "1", "--repository", &repo, "--keys-dir", "/etc/apk/keys"];
     apk.extend(packages.iter().map(String::as_str));
     let mut ssh = vec![];
     if let Some(k) = &a.ssh_key {
@@ -656,16 +746,25 @@ mod progress_tests {
                 for edition in [Edition::Server, Edition::Desktop] {
                     // with a swap and without
                     for swap in [None, Some(Swap { bytes: 4 << 30, uuid: [1; 16] })] {
+                        // each its part, the parts in order, every part met
+                        let mut last = 1;
+                        let mut met = [false; PARTS.len()];
                         for (name, _) in steps_with(arch, edition, &a, "0.1.0", &[], 1, swap) {
                             if !name.is_empty() {
                                 assert!(thai(name).is_some(), "no Thai for {name:?}");
+                                let p = part(name).unwrap_or_else(|| panic!("no part for {name:?}"));
+                                assert!(p >= last && p <= PARTS.len(), "{name:?} in part {p} after part {last}");
+                                last = p;
+                                met[p - 1] = true;
                             }
                         }
+                        assert!(met.iter().all(|m| *m), "a part with no step: {met:?}");
                     }
                 }
             }
         }
         assert_eq!(thai("something new"), None);
+        assert_eq!(part("something new"), None);
     }
 
     #[test]

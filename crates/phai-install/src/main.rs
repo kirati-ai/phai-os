@@ -125,7 +125,16 @@ fn run_with_progress(args: &[String], share: impl Fn(f32) -> f32 + Send + Sync) 
                         }
                     }
                     None if line.trim().is_empty() => {}
-                    None => println!("  {line}"),
+                    // what apk is doing, for the line under the bar: `[pkg] n/N NAME` or `[pkg] - NAME`
+                    // (a trigger); kept in the log as it said it
+                    None => {
+                        match phai_install::install::apk_doing(&line) {
+                            Some(phai_install::install::ApkDoing::Package(n, of, name)) => println!("[pkg] {n}/{of} {name}"),
+                            Some(phai_install::install::ApkDoing::Trigger(name)) => println!("[pkg] - {name}"),
+                            None => {}
+                        }
+                        println!("  {line}");
+                    }
                 }
             }
         }
@@ -203,6 +212,7 @@ fn install_disk(file: &str) -> ExitCode {
     let started = std::time::Instant::now();
     let mut step_began = started;
     let mut k = 0;
+    let mut part_now = 0;
     let at = |p: &str| format!("{TARGET}{p}");
     for (name, step) in &steps {
         if !name.is_empty() {
@@ -213,6 +223,11 @@ fn install_disk(file: &str) -> ExitCode {
             step_began = std::time::Instant::now();
             k += 1;
             println!("[{k}/{named}] {name}");
+            // the part it is in, when it changes: `[part] p/P NAME` (an older phai-display skips it)
+            if let Some(p) = install::part(name).filter(|p| *p != part_now) {
+                part_now = p;
+                println!("[part] {p}/{} {}", install::PARTS.len(), install::PARTS[p - 1].0);
+            }
             println!("[%] {:.4}", install::share(&weights, k, 0.0));
         }
         let r: Result<(), String> = match step {

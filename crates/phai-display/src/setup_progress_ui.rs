@@ -18,7 +18,9 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Label, id: "pct", text: "{pct}%", bounds: [400, 95, 132, 44], anchor: 3, class: "right emerald", image: "", font_size: 26, bold: true, on_click: "" },
         Control { kind: Kind::Label, id: "step", text: "ติดตั้งระบบจากแผ่น", bounds: [28, 110, 380, 24], anchor: 3, class: "", image: "", font_size: 11, bold: false, on_click: "" },
         Control { kind: Kind::Progress, id: "bar", text: "", bounds: [28, 150, 504, 26], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Label, id: "steps", text: "ขั้นที่ {done} จาก {total}", bounds: [28, 188, 400, 20], anchor: 3, class: "dim", image: "", font_size: 10, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "steps", text: "ช่วงที่ {part} จาก {parts} · {name}", bounds: [28, 188, 504, 20], anchor: 3, class: "dim", image: "", font_size: 10, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "doing", text: "แพ็กเกจ {n} จาก {total} · {name}", bounds: [28, 212, 504, 20], anchor: 3, class: "dim", image: "", font_size: 10, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "doing_after", text: "จัดระบบหลังลงแพ็กเกจ · {name}", bounds: [28, 212, 504, 20], anchor: 3, class: "dim", image: "", font_size: 10, bold: false, on_click: "" },
     ],
 };
 
@@ -28,11 +30,13 @@ pub const LANGUAGES: &[&str] = &["en"];
 
 /// The form's words in en, by key (`ok.Text`, `menu.file.new`), sorted.
 pub static WORDS_EN: phai_surface::words::Table = &[
+    ("doing.Text", "Package {n} of {total} · {name}"),
+    ("doing_after.Text", "Setting up after the packages · {name}"),
     ("form.Title", "Install Phai"),
     ("line.Text", "Do not turn the computer off meanwhile"),
     ("pct.Text", "{pct}%"),
     ("step.Text", "Installing the system from the disc"),
-    ("steps.Text", "Step {done} of {total}"),
+    ("steps.Text", "Part {part} of {parts} · {name}"),
     ("title.Text", "Installing…"),
 ];
 

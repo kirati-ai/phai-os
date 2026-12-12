@@ -189,7 +189,29 @@ pub fn live(s: &Setup) -> Live {
             live.text.insert("step".into(), s.step.clone());
             live.value.insert("bar".into(), k);
             live.phase = s.phase;
-            fill(f, &mut live, "steps", &[("{done}", &s.done.to_string()), ("{total}", &s.total.to_string())]);
+            // the part of four and its name in the installer's language (hidden until phai-install says one)
+            let (p, of) = s.part;
+            if p >= 1 && p <= of {
+                let name = phai_install::install::PARTS.iter().find(|(en, _)| *en == s.part_name).map(|(en, th)| if s.lang == 1 { *en } else { *th }).unwrap_or(s.part_name.as_str());
+                fill(f, &mut live, "steps", &[("{part}", &p.to_string()), ("{parts}", &of.to_string()), ("{name}", name)]);
+            } else {
+                live.hidden.insert("steps".into());
+            }
+            // what apk is doing: one of the two lines, or neither
+            match &s.doing {
+                Some((n, of, name)) if *of > 0 => {
+                    fill(f, &mut live, "doing", &[("{n}", &n.to_string()), ("{total}", &of.to_string()), ("{name}", name)]);
+                    live.hidden.insert("doing_after".into());
+                }
+                Some((_, _, name)) => {
+                    fill(f, &mut live, "doing_after", &[("{name}", name)]);
+                    live.hidden.insert("doing".into());
+                }
+                None => {
+                    live.hidden.insert("doing".into());
+                    live.hidden.insert("doing_after".into());
+                }
+            }
         }
         2 => {
             only(f, &mut live, &["ok", "done", "take_out", "then", "restart"]);
@@ -706,7 +728,28 @@ mod tests {
         let mut s = setup(1);
         (s.done, s.total) = (9, 17);
         let l = live(&s);
-        assert_eq!((l.text["pct"].as_str(), l.text["steps"].as_str()), ("53%", "ขั้นที่ 9 จาก 17"));
+        assert_eq!(l.text["pct"].as_str(), "53%");
+        assert!(l.hidden.contains("steps") && l.hidden.contains("doing") && l.hidden.contains("doing_after"), "nothing said yet: no part, no package");
+        // the part of four, by phai-install's name, in Thai and in English; apk's package; its work after
+        (s.part, s.part_name) = ((2, 4), "Installing the system".into());
+        s.doing = Some((312, 540, "firefox".into()));
+        let l = live(&s);
+        assert_eq!((l.text["steps"].as_str(), l.text["doing"].as_str()), ("ช่วงที่ 2 จาก 4 · ติดตั้งระบบ", "แพ็กเกจ 312 จาก 540 · firefox"));
+        assert!(!l.hidden.contains("steps") && !l.hidden.contains("doing") && l.hidden.contains("doing_after"));
+        s.lang = 1;
+        let l = live(&s);
+        assert_eq!((l.text["steps"].as_str(), l.text["doing"].as_str()), ("Part 2 of 4 · Installing the system", "Package 312 of 540 · firefox"));
+        s.lang = 0;
+        s.doing = Some((0, 0, "mkinitfs".into()));
+        let l = live(&s);
+        assert_eq!(l.text["doing_after"].as_str(), "จัดระบบหลังลงแพ็กเกจ · mkinitfs");
+        assert!(l.hidden.contains("doing") && !l.hidden.contains("doing_after"));
+        // a part out of range or a name phai-install has not got: hidden, or its own words
+        s.part = (5, 4);
+        assert!(live(&s).hidden.contains("steps"));
+        (s.part, s.part_name) = ((3, 5), "Something new".into());
+        assert_eq!(live(&s).text["steps"].as_str(), "ช่วงที่ 3 จาก 5 · Something new");
+        (s.part, s.doing) = ((0, 0), None);
         s.fill = f32::NAN;
         let l = live(&s);
         assert_eq!((l.text["pct"].as_str(), l.value["bar"]), ("53%", 9.0 / 17.0));

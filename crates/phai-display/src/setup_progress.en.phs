@@ -11,5 +11,9 @@ line.Text = Do not turn the computer off meanwhile
 pct.Text = {pct}%
 # ติดตั้งระบบจากแผ่น
 step.Text = Installing the system from the disc
-# ขั้นที่ {done} จาก {total}
-steps.Text = Step {done} of {total}
+# ช่วงที่ {part} จาก {parts} · {name}
+steps.Text = Part {part} of {parts} · {name}
+# แพ็กเกจ {n} จาก {total} · {name}
+doing.Text = Package {n} of {total} · {name}
+# จัดระบบหลังลงแพ็กเกจ · {name}
+doing_after.Text = Setting up after the packages · {name}

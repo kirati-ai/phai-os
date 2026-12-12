@@ -1886,6 +1886,13 @@ pub struct Setup {
     pub step: String,
     pub done: usize,
     pub total: usize,
+    /// The part of the install (phai-install's `[part] p/P NAME`): (p, P), 0 before the first or
+    /// from an older phai-install (the line is hidden then); its name as phai-install says it.
+    pub part: (usize, usize),
+    pub part_name: String,
+    /// What apk is doing (its `[pkg]` lines): (n, of, package), of 0 for a package's work after
+    /// them all; None when nothing is said (the line is hidden).
+    pub doing: Option<(u32, u32, String)>,
     /// The whole install's share done, by time (phai-install's `[%]` lines: its steps weighed by
     /// how long they take, apk's packages moving within their step); None: done/total.
     pub share: Option<f32>,
