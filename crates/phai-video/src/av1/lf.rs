@@ -10,8 +10,11 @@ use super::decode::{FrameCtx, FrameMi};
 use super::tables::{SUBSAMPLED_SIZE, TX_HEIGHT, TX_WIDTH};
 use super::Plane;
 
-/// Rows (pass 0) or columns (pass 1) of a plane's samples given to one thread at a time.
+/// Columns (pass 1) of a plane's samples given to one thread at a time.
 const BAND: usize = 64;
+
+/// Rows (pass 0) of a plane's samples given to one thread at a time (a multiple of 4).
+const ROWS: usize = 32;
 
 /// The loop filter process (7.14.1). The planes touch only their own samples, so the vertical
 /// edges of all planes are done together, then the horizontal ones (one set of threads each).
@@ -22,6 +25,7 @@ pub fn loop_filter(f: &FrameCtx, fmi: &FrameMi, planes: &mut [Plane; 3], threads
     }
     let threads = threads.max(1);
     let levels = Levels::new(f);
+    let grid = LfGrid::new(f, fmi, &levels, threads);
     let dims: [(usize, usize); 3] = std::array::from_fn(|p| (planes[p].w, planes[p].h));
     let active = |plane: usize, pl: &Plane| plane < f.num_planes && !(plane != 0 && h.loop_filter_level[1 + plane] == 0) && !pl.data.is_empty();
     // pass 0: the vertical edges, by bands of rows
@@ -32,8 +36,8 @@ pub fn loop_filter(f: &FrameCtx, fmi: &FrameMi, planes: &mut [Plane; 3], threads
                 continue;
             }
             let stride = pl.stride;
-            for (i, d) in pl.data.chunks_mut(BAND * stride).enumerate() {
-                bands.push((plane, stride, i * BAND, d));
+            for (i, d) in pl.data.chunks_mut(ROWS * stride).enumerate() {
+                bands.push((plane, stride, i * ROWS, d));
             }
         }
         let run = |(plane, stride, y0, d): (usize, usize, usize, &mut [u16])| {
@@ -52,7 +56,7 @@ pub fn loop_filter(f: &FrameCtx, fmi: &FrameMi, planes: &mut [Plane; 3], threads
                     if col >= f.mi_cols {
                         break;
                     }
-                    xp += edge(f, fmi, &levels, &mut view, plane, 0, row, col, pw, ph);
+                    xp += edge(f, &grid, &levels, &mut view, plane, 0, row, col, pw, ph);
                 }
             }
         };
@@ -97,7 +101,7 @@ pub fn loop_filter(f: &FrameCtx, fmi: &FrameMi, planes: &mut [Plane; 3], threads
                     if col >= f.mi_cols {
                         break;
                     }
-                    xp += edge(f, fmi, &levels, &mut view, plane, 1, row, col, pw, ph);
+                    xp += edge(f, &grid, &levels, &mut view, plane, 1, row, col, pw, ph);
                 }
             }
         };
@@ -208,7 +212,7 @@ impl Rows<'_> {
 /// transform's width); for horizontal ones, the 4x4s along the rest of a transform block's
 /// width answer is_tx_edge, skip and the block edge as this one does.
 #[allow(clippy::too_many_arguments)]
-fn edge(f: &FrameCtx, fmi: &FrameMi, levels: &Levels, view: &mut Rows, plane: usize, pass: usize, row: usize, col: usize, pw: usize, ph: usize) -> usize {
+fn edge(f: &FrameCtx, grid: &LfGrid, levels: &Levels, view: &mut Rows, plane: usize, pass: usize, row: usize, col: usize, pw: usize, ph: usize) -> usize {
     super::prof::count(super::prof::Stage::LfEdges);
     let h = f.hdr;
     let (sx, sy) = f.ss(plane);
@@ -224,17 +228,16 @@ fn edge(f: &FrameCtx, fmi: &FrameMi, levels: &Levels, view: &mut Rows, plane: us
     let yp = y >> sy;
     let prev_row = row - (dy << sy);
     let prev_col = col - (dx << sx);
-    let m = fmi.at(row, col);
-    let lf_tx = |r: usize, c: usize| fmi.at((r >> sy) << sy, (c >> sx) << sx).lf_tx[plane] as usize;
+    let m = grid.at(row, col);
+    let lf_tx = |r: usize, c: usize| grid.at((r >> sy) << sy, (c >> sx) << sx).tx[plane] as usize;
     let tx_sz = lf_tx(row, col);
-    let plane_size = SUBSAMPLED_SIZE[m.mi_size as usize][sx][sy] as usize;
+    let plane_size = SUBSAMPLED_SIZE[m.size as usize][sx][sy] as usize;
     // (block and transform sizes are powers of two: & in place of %)
     let is_block_edge = if pass == 0 { xp & (block_width(plane_size).max(1) - 1) == 0 } else { yp & (block_height(plane_size).max(1) - 1) == 0 };
     let is_tx_edge = if pass == 0 { xp & (TX_WIDTH[tx_sz] as usize - 1) == 0 } else { yp & (TX_HEIGHT[tx_sz] as usize - 1) == 0 };
     let tx_w = (TX_WIDTH[tx_sz] as usize).max(4);
     let step = tx_w - (xp & (tx_w - 1));
-    let is_intra = m.ref_frame[0] <= INTRA_FRAME;
-    let apply = is_tx_edge && (is_block_edge || !m.skip || is_intra);
+    let apply = is_tx_edge && (is_block_edge || !m.skip_inter);
     if !apply {
         return step;
     }
@@ -244,13 +247,16 @@ fn edge(f: &FrameCtx, fmi: &FrameMi, levels: &Levels, view: &mut Rows, plane: us
     let prev_tx_sz = lf_tx(prev_row, prev_col);
     let base = if pass == 0 { TX_WIDTH[prev_tx_sz].min(TX_WIDTH[tx_sz]) } else { TX_HEIGHT[prev_tx_sz].min(TX_HEIGHT[tx_sz]) } as usize;
     let filter_size = if plane == 0 { base.min(16) } else { base.min(8) };
-    let (mut lvl, mut limit, mut blimit, mut thresh) = levels.strength(f, fmi.at(row, col), plane, pass);
+    // the level of this block, or of the one across the edge when this one's is 0 (7.14.4)
+    let i = if plane == 0 { pass } else { plane + 1 };
+    let mut lvl = m.lvl[i];
     if lvl == 0 {
-        (lvl, limit, blimit, thresh) = levels.strength(f, fmi.at(prev_row, prev_col), plane, pass);
+        lvl = grid.at(prev_row, prev_col).lvl[i];
     }
     if lvl == 0 {
         return step;
     }
+    let (limit, blimit, thresh) = levels.limits[(lvl as usize).min(63)];
     let bd = f.bit_depth;
     // how far from the edge the filter reads (7.14.6.2): p1..q1, p2..q2, p3..q3, p6..q6
     let reach = match filter_size {
@@ -267,6 +273,53 @@ fn edge(f: &FrameCtx, fmi: &FrameMi, levels: &Levels, view: &mut Rows, plane: us
         view.store(pass, xp, yp, lo, hi, on, &lines);
     }
     step
+}
+
+/// What the edge loop filter needs of each mi, gathered once a frame (by bands of rows on
+/// threads): its four filter levels (luma vertical, luma horizontal, U, V), its LoopfilterTxSizes,
+/// its size, and whether it is skipped and inter. A row and a column past the frame's last mi
+/// are kept, as the filters read mi at row | 1 and col | 1.
+struct LfGrid {
+    v: Vec<LfMi>,
+    cols: usize,
+}
+
+#[derive(Clone, Copy, Default)]
+struct LfMi {
+    lvl: [u8; 4],
+    tx: [u8; 3],
+    size: u8,
+    skip_inter: bool,
+}
+
+impl LfGrid {
+    fn new(f: &FrameCtx, fmi: &FrameMi, levels: &Levels, threads: usize) -> LfGrid {
+        let rows = f.mi_rows + (f.mi_rows & 1);
+        let cols = f.mi_cols + (f.mi_cols & 1);
+        let mut v = vec![LfMi::default(); rows * cols];
+        let items: Vec<(usize, &mut [LfMi])> = v.chunks_mut((16 * cols).max(1)).enumerate().map(|(i, c)| (i * 16, c)).collect();
+        let run = |(r0, band): (usize, &mut [LfMi])| {
+            for (ri, row) in band.chunks_mut(cols.max(1)).enumerate() {
+                for (c, e) in row.iter_mut().enumerate() {
+                    let m = fmi.at(r0 + ri, c);
+                    let lvl = |plane: usize, pass: usize| levels.strength(f, m, plane, pass).0.clamp(0, 255) as u8;
+                    *e = LfMi {
+                        lvl: [lvl(0, 0), lvl(0, 1), lvl(1, 0), lvl(2, 0)],
+                        tx: m.lf_tx,
+                        size: m.mi_size,
+                        skip_inter: m.skip && m.ref_frame[0] > INTRA_FRAME,
+                    };
+                }
+            }
+        };
+        for_each(items, threads, run);
+        LfGrid { v, cols }
+    }
+
+    #[inline(always)]
+    fn at(&self, r: usize, c: usize) -> &LfMi {
+        &self.v[r * self.cols + c]
+    }
 }
 
 /// The filter levels of a frame: without delta_lf (every mi's DeltaLF 0), the level of

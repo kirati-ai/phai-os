@@ -6,6 +6,10 @@ use super::decode::{FrameCtx, FrameMi};
 use super::tables::{CDEF_DIRECTIONS, CDEF_PRI_TAPS, CDEF_SEC_TAPS, CDEF_UV_DIR, DIV_TABLE};
 use super::Plane;
 
+/// The rows of mi in a band of CDEF's work (32 luma rows: bands small enough to share well
+/// among 8 threads on a 1080p frame).
+const BAND_MI: usize = 8;
+
 /// The CDEF process (7.15): CdefFrame from CurrFrame. Rows of 64x64 blocks are shared among
 /// `threads` threads; each writes only its own rows and reads only `cur`, so the output is the
 /// same on any number.
@@ -19,9 +23,9 @@ pub fn cdef(f: &FrameCtx, fmi: &FrameMi, cur: &[Plane; 3], threads: usize) -> [P
     if !any {
         return out;
     }
-    // one band per 64 luma rows: the planes cut into bands, each band copied from cur (what
+    // one band per 32 luma rows: the planes cut into bands, each band copied from cur (what
     // CDEF leaves as it was) and filtered on its own thread
-    let band_rows = f.mi_rows.div_ceil(16);
+    let band_rows = f.mi_rows.div_ceil(BAND_MI);
     let mut bands: Vec<(usize, [(usize, &mut [u16]); 3])> = Vec::with_capacity(band_rows);
     {
         let [o0, o1, o2] = &mut out;
@@ -35,8 +39,8 @@ pub fn cdef(f: &FrameCtx, fmi: &FrameMi, cur: &[Plane; 3], threads: usize) -> [P
                 if pl.data.is_empty() {
                     continue;
                 }
-                let y0 = (b * 64) >> sy;
-                let y1 = (((b + 1) * 64) >> sy).min(pl.h);
+                let y0 = (b * BAND_MI * 4) >> sy;
+                let y1 = (((b + 1) * BAND_MI * 4) >> sy).min(pl.h);
                 let n = (y1 - y0.min(y1)) * pl.stride;
                 let r = std::mem::take(&mut rest[p]);
                 let (a, z) = r.split_at_mut(n.min(r.len()));
@@ -63,14 +67,14 @@ pub fn cdef(f: &FrameCtx, fmi: &FrameMi, cur: &[Plane; 3], threads: usize) -> [P
             p += 1;
             d
         });
-        let r0 = b * 16;
-        let r1 = (r0 + 16).min(f.mi_rows);
+        let r0 = b * BAND_MI;
+        let r1 = (r0 + BAND_MI).min(f.mi_rows);
         let mut r = r0;
         while r < r1 {
             let mut c = 0;
             while c < f.mi_cols {
                 let idx = fmi.cdef_idx(r & !15, c & !15);
-                cdef_block(f, fmi, cur, &mut band, b * 64, r, c, idx);
+                cdef_block(f, fmi, cur, &mut band, b * BAND_MI * 4, r, c, idx);
                 c += 2;
             }
             r += 2;
