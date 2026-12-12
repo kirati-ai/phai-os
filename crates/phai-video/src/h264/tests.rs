@@ -106,6 +106,9 @@ fn compare(frames: &[Frame], yuv: &[u8]) -> Result<(), String> {
                     off += bps;
                     let got = f.planes[c][y * w + x];
                     if got != want {
+                        if std::env::var("H264_DIAG").is_ok() {
+                            diag(f, &yuv[k * fb..(k + 1) * fb], bps);
+                        }
                         return Err(format!("frame {k} of {n} differs: plane {c} at ({x},{y}) {got} != {want}"));
                     }
                 }
@@ -116,6 +119,48 @@ fn compare(frames: &[Frame], yuv: &[u8]) -> Result<(), String> {
         return Err(format!("{} frames, the reference has {n}", frames.len()));
     }
     Ok(())
+}
+
+/// Prints which macroblocks of a frame differ from the reference (luma, then chroma), for
+/// finding faults by hand (H264_DIAG=1).
+fn diag(f: &Frame, yuv: &[u8], bps: usize) {
+    let mut off = 0;
+    let mut bad = std::collections::BTreeMap::new();
+    for c in 0..3 {
+        let (w, h) = f.plane_size(c);
+        let (mw, mh) = if c == 0 { (16, 16) } else { (16 >> f.subsampling_x as u32, 16 >> f.subsampling_y as u32) };
+        for y in 0..h {
+            for x in 0..w {
+                let want = if bps == 1 { yuv[off] as u16 } else { u16::from_le_bytes([yuv[off], yuv[off + 1]]) };
+                off += bps;
+                if f.planes[c][y * w + x] != want {
+                    *bad.entry((y / mh, x / mw)).or_insert([0usize; 3]).get_mut(c).unwrap() += 1;
+                }
+            }
+        }
+    }
+    let mut n = 0;
+    for ((my, mx), v) in &bad {
+        if n < 40 {
+            println!("  mb ({mx},{my}) differs: {v:?}");
+        }
+        n += 1;
+    }
+    println!("  {n} macroblocks differ");
+    if let Some(((my, mx), _)) = bad.iter().next() {
+        let w = f.plane_size(0).0;
+        println!("  luma of mb ({mx},{my}), got - want:");
+        for y in my * 16..my * 16 + 16 {
+            let row: Vec<String> = (mx * 16..mx * 16 + 16)
+                .map(|x| {
+                    let o = (y * w + x) * bps;
+                    let want = if bps == 1 { yuv[o] as i32 } else { u16::from_le_bytes([yuv[o], yuv[o + 1]]) as i32 };
+                    format!("{:4}", f.planes[0][y * w + x] as i32 - want)
+                })
+                .collect();
+            println!("  {}", row.join(""));
+        }
+    }
 }
 
 /// Every stream: decoded and compared. `count_only` checks the number of frames alone (phase 1).
