@@ -1,0 +1,97 @@
+# Phai OS's programs: names and icons
+
+Phai OS's programs, each with its Thai name, its English name and its icon (the owner, 2026-12-12).
+Names follow D:\Project.Rust\phai-names.md: the Thai name says what the program does and ends in ไผ่,
+and wherever a name is shown the Thai name comes first (`ไฟล์ไผ่ · Phai Files`).
+
+## One set for Desktop and Server
+
+**Phai Desktop and Phai Server share one set of program icons** (the owner, 2026-12-12: "ทั้ง desktop และ
+server จะต้องมี เป็นชุดเดียวกันนะ"). A program has one icon in both editions; there is no Server look and
+Desktop look of the same program. The set is `assets/apps/` (colour, 24-unit grid, docs/icons.md;
+assets/apps/README.md), read by phai-display for the dock, the program panel and the menus of both editions.
+
+**Use an icon that already exists** (the owner, 2026-12-12: "อะไรที่ มันมี icon แล้ว ก็ใช้ icon มันได้เลย"):
+before drawing one, look in the Phai family: `assets/apps/`, `assets/mark/`, the family's logos
+(phai-browser `assets/family/`, phai-sql `docs/brand/`, phai-suite `docs/logos/`) and Studio's colour icons
+(phai-studio `crates/phai-surface/ribbon-icons/`). A program that has its own logo uses it. Only what has
+nothing is drawn, in assets/apps's style.
+
+## Programs with a window
+
+Edition: D = Desktop, S = Server. Icon: where it is today; "draw" means nothing in the family fits yet.
+
+| Thai · English | command | in place of | edition | icon |
+|---|---|---|---|---|
+| ไฟล์ไผ่ · Phai Files | `phai-files` | File Explorer, Thunar | D S | `assets/apps/files.svg` |
+| สมุดจดไผ่ · Phai Notes | `phai-notes` | Notepad, Mousepad | D S | `assets/apps/text.svg` |
+| เครื่องคิดเลขไผ่ · Phai Calculator | `phai-calc` | Calculator | D | `assets/apps/calc.svg` |
+| ดูรูปไผ่ · Phai Photos | `phai-view` | Photos, Eye of GNOME | D | `assets/apps/photos.svg` |
+| วิดีโอไผ่ · Phai Video | `phai-player` | mpv, Movies & TV | D | `assets/apps/media.svg` |
+| เพลงไผ่ · Phai Music | `phai-music` | Groove, Rhythmbox | D | draw (phai-music has only its line icon `crates/phai-music/icons/music.svg`) |
+| ฟอนต์ไผ่ · Phai Fonts | `phai-fonts` | Fonts | D | `assets/apps/fonts.svg` |
+| คู่มือไผ่ · Phai Guide | `phai-help` | Help, Get Started | D | phai-studio `ribbon-icons/help.svg` |
+| ศูนย์โปรแกรมไผ่ · Phai Software | `phai-center` | Microsoft Store, GNOME Software | D | draw (shares `install` today) |
+| ผู้ใช้ไผ่ · Phai Users | `phai-users` | User Accounts | D | phai-studio `ribbon-icons/recipients.svg` (to be looked at) |
+| สะพานไผ่ · Saphan Phai | `phai-win` | Wine | D | phai-browser `assets/family/saphan.svg` |
+| ตั้งค่าไผ่ · Phai Settings | `settings` (phai-display) | Control Panel, Settings | D S | `assets/apps/settings.svg` |
+| จับภาพจอไผ่ · Phai Screenshot | `screenshot` (phai-display) | Snipping Tool | D | phai-studio `ribbon-icons/screenshot.svg` |
+| ติดตั้งไผ่ · Phai Setup | `setup` (phai-display) | Windows Setup, setup-alpine | D S | `assets/apps/install.svg` |
+| เกี่ยวกับไผ่ · About Phai | `about` (phai-display) | winver | D S | `assets/mark/phai-os-logo.svg` (flat `bamboo.svg` below 40 px) |
+| เทอร์มินัลไผ่ · Phai Terminal | `foot` today; Phai's own to come | Terminal | D S | `assets/apps/terminal.svg` |
+| เบราว์เซอร์ไผ่ · Phai Browser | phai-browser | a web browser | D S | phai-browser `assets/phai-browser-logo.svg` |
+| จัดการเซิร์ฟเวอร์ไผ่ · Phai Server Manager | `server-manager` (phai-display) | Server Manager | S | `assets/apps/server.svg` |
+| แจกที่อยู่ไผ่ · Phai DHCP | `phai-roles dhcp` | DHCP Manager | S | draw (shares `share` today) |
+| ชื่อเครื่องไผ่ · Phai DNS | `phai-roles dns` | DNS Manager | S | draw (shares `list` today) |
+| เว็บเซิร์ฟเวอร์ไผ่ · Phai Web | `phai-roles web` | IIS Manager | S | `assets/apps/web.svg` (free since Firefox left) |
+| ฐานข้อมูลไผ่ · Phai SQL | `phai-roles sql` | SQL Server's manager | S | phai-sql `docs/brand/phai-sql-mark.svg` |
+| เครือข่ายไผ่ · Phai Network | `phai-roles net` | Network Connections | S | draw (shares `network` line icon today) |
+
+To draw: เพลงไผ่, ศูนย์โปรแกรมไผ่, แจกที่อยู่ไผ่, ชื่อเครื่องไผ่, เครือข่ายไผ่ (and ผู้ใช้ไผ่ if
+`recipients.svg` does not fit). Each is a Server and Desktop icon alike.
+
+Also to be done: the icons from outside `assets/apps/` copied into it under the program's name, so phai-display
+reads one folder; the names and icons moved out of `APPS`/`SERVER_APPS` in phai-display's `shell.rs` into each
+program's `.phj` (everything comes out of Studio); the weston examples (ดอกไม้, ควันเขียว, ภาพทดสอบ, จุดคลิก)
+taken off the list people see.
+
+## Phai programs that will come to Phai OS (their logos exist)
+
+| Thai · English | icon |
+|---|---|
+| สตูดิโอไผ่ · Phai Studio | phai-browser `assets/family/phai-studio.svg` |
+| สตูดิโอฐานข้อมูลไผ่ · Phai DB Studio | phai-sql `docs/brand/phai-dbstudio-icon.svg` |
+| รีโมทไผ่ · Phai Desk | phai-browser `assets/family/phai-desk.svg` |
+| บัญชีไผ่ · Phai ERP | phai-browser `assets/family/phai-erp.svg` |
+| ผู้ช่วยไผ่ · Phai AI | phai-browser `assets/family/phai-ai.svg` |
+| สำนักงานไผ่ · Phai Office | phai-browser `assets/family/ko-phai.svg` |
+| ลายเซ็นไผ่ · Phai Sign | phai-suite `docs/logos/phai-sign-logo.svg` |
+| ชุดรวมไผ่ · Phai Suite | phai-browser `assets/family/phai-suite.svg` |
+
+## Services without a window (names only)
+
+Shown by name in ตั้งค่าไผ่, จัดการเซิร์ฟเวอร์ไผ่ and the boot screen; no icon of their own.
+
+| Thai | crate | in place of |
+|---|---|---|
+| จอไผ่ · Phai Display | phai-display | Weston, an X server |
+| หน้าบูตไผ่ | phai-splash | Plymouth |
+| เริ่มระบบไผ่ | phai-init, phai-rc | init, OpenRC |
+| ตั้งเวลาไผ่ | phai-cron | crond |
+| นาฬิกาไผ่ | phai-ntp | chrony, ntpd |
+| รับที่อยู่ไผ่ | phai-dhcp | udhcpc, dhcpcd |
+| ไฟร์วอลล์ไผ่ | phai-fw | nft |
+| รีโมทคำสั่งไผ่ | phai-ssh | OpenSSH |
+| แชร์ไฟล์ไผ่ | phai-smb | Samba |
+| พิมพ์ไผ่ | phai-print | CUPS |
+| บลูทูธไผ่ | phai-bluetooth | BlueZ |
+| ไวไฟไผ่ | phai-wifi | NetworkManager (iwd underneath for now) |
+| สมุดรายชื่อไผ่ | phai-directory | Active Directory, LDAP |
+| อัปเดตไผ่ | phai-update | apk upgrade |
+| สำรองข้อมูลไผ่ | phai-backup | Windows Backup |
+| ฟอร์แมตไผ่ | phai-fs | mkfs |
+| หน้าเว็บผู้ดูแลไผ่ | phai-admin | Cockpit |
+
+The other crates are libraries nobody sees (fonts, pictures, sound, video, cryptography, archives, formats,
+Wayland, X11, DRM, input, D-Bus, FUSE, sandboxing, IPC) or development tools (phai-clean, phai-fuzz,
+phai-bt-sim, phai-initramfs): no name or icon.
