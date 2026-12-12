@@ -5660,9 +5660,12 @@ mod desk {
             if w.client == ABOUT {
                 return match w.toplevel {
                     SETUP_WIN => if shell::server() { self.setup.say("ติดตั้งเซิร์ฟเวอร์ไผ่", "Install Phai Server") } else { self.setup.say("ติดตั้งเดสก์ท็อปไผ่", "Install Phai Desktop") },
-                    CONTROL_WIN => "ตั้งค่าไผ่",
+                    // Phai's own programs by their whole name, as every program's window: ตั้งค่าไผ่ · Phai Settings
+                    CONTROL_WIN | SERVER_WIN => {
+                        let cmd = if w.toplevel == CONTROL_WIN { "settings" } else { "server-manager" };
+                        return shell::app_index(cmd).map(|j| shell::apps()[j].full()).unwrap_or_else(|| cmd.to_string());
+                    }
                     SUDO_WIN => "ยืนยันเจ้าของเครื่อง",
-                    SERVER_WIN => "จัดการเซิร์ฟเวอร์ไผ่",
                     _ => "ไผ่มีอะไรให้",
                 }
                 .to_string();

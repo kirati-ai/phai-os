@@ -219,7 +219,7 @@ fn main() {
     if server_page.is_some() {
         phai_display::shell::set_server(true);
         let (sw, sh) = (phai_display::shell::SERVER_W, phai_display::shell::SERVER_H);
-        scene.windows = vec![WinView { title: "จัดการเซิร์ฟเวอร์ไผ่", rect: Rect::new((lw - sw) / 2, (lh - sh + 28) / 2, sw, sh), pic: None, active: true, lines: &[], setup: None, framed: true, showcase: false, control: None, sudo: None, server: Some(&sv), extras: vec![], clear: false }];
+        scene.windows = vec![WinView { title: "จัดการเซิร์ฟเวอร์ไผ่ · Phai Server Manager", rect: Rect::new((lw - sw) / 2, (lh - sh + 28) / 2, sw, sh), pic: None, active: true, lines: &[], setup: None, framed: true, showcase: false, control: None, sudo: None, server: Some(&sv), extras: vec![], clear: false }];
         scene.tasks = vec![phai_display::shell::Task { title: "จัดการเซิร์ฟเวอร์ไผ่", active: true, owner: phai_display::shell::Owner::App(phai_display::shell::app_index("server-manager").unwrap()), minimized: false }];
         scene.app = "จัดการเซิร์ฟเวอร์ไผ่ · Phai Server Manager";
         scene.live = false;
@@ -427,7 +427,7 @@ fn main() {
             let b = form.rect(area, "text_scale").unwrap();
             let _ = form.click_combo(area, &mut cp, b.x + 10, b.y + 10);
         }
-        scene.windows = vec![WinView { title: "ตั้งค่าไผ่", rect, pic: None, active: true, lines: &[], setup: None, framed: true, showcase: false, control: Some(&cp), sudo: None, server: None, extras: vec![], clear: false }];
+        scene.windows = vec![WinView { title: "ตั้งค่าไผ่ · Phai Settings", rect, pic: None, active: true, lines: &[], setup: None, framed: true, showcase: false, control: Some(&cp), sudo: None, server: None, extras: vec![], clear: false }];
         scene.tasks = vec![phai_display::shell::Task { title: "", active: true, owner: phai_display::shell::Owner::App(phai_display::shell::app_index("settings").unwrap()), minimized: false }];
         scene.toast = None;
         scene.hover = None;
