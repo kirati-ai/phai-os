@@ -73,6 +73,9 @@ struct State {
     tiles: Vec<Vec<u8>>,
     /// The preview's picture and the look and wall it was made for.
     preview: Option<(Look, u64, Vec<u8>)>,
+    /// หน้าแรก's: its smaller theme tiles, and the machine's wallpaper small (with what it was made for).
+    home_tiles: Vec<Vec<u8>>,
+    home_wall: Option<(Look, u64, Vec<u8>)>,
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -95,6 +98,8 @@ fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
         thumbs_rx: None,
         tiles: Vec::new(),
         preview: None,
+        home_tiles: Vec::new(),
+        home_wall: None,
     });
     f(s)
 }
@@ -103,6 +108,9 @@ fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
 pub const TILE: (usize, usize) = (138, 70);
 pub const THUMB: (usize, usize) = (84, 50);
 pub const PREVIEW: (usize, usize) = (250, 156);
+/// หน้าแรก's theme tiles (ปรับแต่งเครื่อง) and its picture of the machine's wallpaper.
+pub const HOME_TILE: (usize, usize) = (112, 58);
+pub const HOME_WALL: (usize, usize) = (140, 88);
 /// The most of a picture read (a photo is a few MB; a file of gigabytes is not one to show).
 const MOST_BYTES: u64 = 64 << 20;
 /// How many pictures of the folder are looked at for the newest (a folder of a hundred thousand
@@ -472,7 +480,7 @@ fn fill_in(s: &mut State, l: &mut Live, en: bool) {
     }
     // the themes: each its own picture, the chosen one ringed
     if s.tiles.is_empty() {
-        s.tiles = PRESETS.iter().map(|p| theme_tile(p)).collect();
+        s.tiles = PRESETS.iter().map(|p| theme_tile(p, TILE)).collect();
     }
     for (i, (p, px)) in PRESETS.iter().zip(&s.tiles).enumerate() {
         let id = format!("lk_t{i}");
@@ -484,7 +492,7 @@ fn fill_in(s: &mut State, l: &mut Live, en: bool) {
     let wall_gen = s.wall_gen;
     let fresh = s.preview.as_ref().is_some_and(|(pl, g, _)| *pl == look && *g == wall_gen);
     if !fresh {
-        let wall = preview_wall(s, &look);
+        let wall = preview_wall(s, &look, PREVIEW);
         // no look set (the machine with none): Phai's own
         let pal = sl::palette().unwrap_or_else(|| look.palette(local_hour(), None));
         let px = phai_surface::look::tile(&wall, PREVIEW.0, PREVIEW.1, &pal);
@@ -594,19 +602,47 @@ fn fill_in(s: &mut State, l: &mut Live, en: bool) {
 
 /// A theme's tile: its own wallpaper (the grove in its colour, or its plain colour) with a window
 /// of its glass and its accent on it.
-fn theme_tile(p: &sl::Preset) -> Vec<u8> {
+fn theme_tile(p: &sl::Preset, (w, h): (usize, usize)) -> Vec<u8> {
     let look = Look::of(p);
     let pal = look.palette(12, None);
     let wall: Vec<u32> = match p.plain {
-        Some(c) => vec![(c.r as u32) << 16 | (c.g as u32) << 8 | c.b as u32; TILE.0 * TILE.1],
-        None => crate::bamboo::Grove::new_tinted(TILE.0, TILE.1, 0x5EED_0B5, pal.tint()).still(),
+        Some(c) => vec![(c.r as u32) << 16 | (c.g as u32) << 8 | c.b as u32; w * h],
+        None => crate::bamboo::Grove::new_tinted(w, h, 0x5EED_0B5, pal.tint()).still(),
     };
-    rgba_of(&phai_surface::look::tile(&wall, TILE.0, TILE.1, &pal))
+    rgba_of(&phai_surface::look::tile(&wall, w, h, &pal))
+}
+
+/// หน้าแรก's part of the look (Windows Settings' "Personalize your device"): the six themes, a
+/// click on one choosing it as on ปรับแต่ง, and the machine's own wallpaper small beside its name.
+pub fn fill_home(l: &mut Live, en: bool) {
+    with(|s| {
+        if s.home_tiles.is_empty() {
+            s.home_tiles = PRESETS.iter().map(|p| theme_tile(p, HOME_TILE)).collect();
+        }
+        for (i, (p, px)) in PRESETS.iter().zip(&s.home_tiles).enumerate() {
+            let id = format!("h_t{i}");
+            l.set_image(&id, HOME_TILE.0, HOME_TILE.1, px.clone());
+            l.set_text(&id, if en { p.en } else { p.th });
+            if s.look.theme == p.id {
+                l.checked.insert(id);
+            } else {
+                l.checked.remove(&id);
+            }
+        }
+        let look = s.look.clone();
+        let wall_gen = s.wall_gen;
+        if !s.home_wall.as_ref().is_some_and(|(pl, g, _)| *pl == look && *g == wall_gen) {
+            let wall = preview_wall(s, &look, HOME_WALL);
+            s.home_wall = Some((look, wall_gen, rgba_of(&wall)));
+        }
+        if let Some((_, _, px)) = &s.home_wall {
+            l.set_image("machine_wall", HOME_WALL.0, HOME_WALL.1, px.clone());
+        }
+    })
 }
 
 /// The preview's wallpaper, small.
-fn preview_wall(s: &mut State, look: &Look) -> Vec<u32> {
-    let (w, h) = PREVIEW;
+fn preview_wall(s: &mut State, look: &Look, (w, h): (usize, usize)) -> Vec<u32> {
     let pal = sl::palette();
     let plain = pal.map(|p| p.plain).unwrap_or(phai_surface::sheet::Color::rgb(0x08, 0x12, 0x0c));
     let plain_px = (plain.r as u32) << 16 | (plain.g as u32) << 8 | plain.b as u32;
@@ -668,7 +704,8 @@ pub fn act(id: &str, l: &mut Live, en: bool) -> bool {
             "lk_frompic" => look.accent_from_picture = l.checked.contains("lk_frompic") && look.wallpaper == Wallpaper::Picture,
             "lk_w_auto" => look.window = None,
             _ => {
-                if let Some(i) = num("lk_t").filter(|i| *i < PRESETS.len()) {
+                // a theme, from ปรับแต่ง or from หน้าแรก's ปรับแต่งเครื่อง
+                if let Some(i) = num("lk_t").or_else(|| num("h_t")).filter(|i| *i < PRESETS.len()) {
                     look = look.choose(PRESETS[i].id);
                 } else if let Some(i) = num("lk_p") {
                     let Some((p, _)) = s.thumbs.get(i) else { return true };

@@ -1845,6 +1845,11 @@ mod desk {
             }
             if let Some(rx) = &self.backup_rx {
                 if let Ok(note) = rx.try_recv() {
+                    // ตั้งค่าไผ่'s หน้าแรก asked for the new name: it says how it went too
+                    if self.cp_view.machine_note.starts_with("กำลังเปลี่ยนชื่อ") {
+                        self.cp_view.machine_note = note.clone();
+                        self.cp_fill();
+                    }
                     self.server.note = note;
                     self.backup_rx = None;
                     self.server_asked = Instant::now() - Duration::from_secs(60);
@@ -1956,24 +1961,30 @@ mod desk {
                     Err(why) => self.server.note = why,
                     Ok(name) => {
                         self.server.name_focus = false;
-                        // the live CD has no password (nobody has one there): straight to phaid
-                        match self.person.clone().filter(|_| !self.live) {
-                            None => self.rename_now(name),
-                            Some(a) => {
-                                self.server.note = format!("ใส่รหัสผ่านเพื่อเปลี่ยนชื่อเครื่องเป็น {name}");
-                                self.refuse_asker();
-                                self.sudo = Sudo { who: a.full_name.clone(), what: format!("เปลี่ยนชื่อเครื่องเป็น {name}"), act: true, only: true, ..Sudo::default() };
-                                self.sudo_then = Vec::new();
-                                self.sudo_host = Some(name);
-                                if !self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, SUDO_WIN)) {
-                                    let (x, y) = ((self.w() - SUDO_W) / 2, (self.h() - SUDO_H + menubar_h()) / 2);
-                                    self.wins.push(Win { client: ABOUT, toplevel: SUDO_WIN, surface: 0, x, y, minimized: false, saved: None, full: false, full_max: false, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None });
-                                }
-                                self.set_focus(Some((ABOUT, SUDO_WIN)));
-                            }
-                        }
+                        self.server.note = format!("ใส่รหัสผ่านเพื่อเปลี่ยนชื่อเครื่องเป็น {name}");
+                        self.rename_asked(name);
                     }
                 },
+            }
+            self.full = true;
+        }
+
+        /// The machine renamed (จัดการเซิร์ฟเวอร์'s ชื่อเครื่องและเวลา, ตั้งค่าไผ่'s หน้าแรก): the owner's
+        /// password asked first; the live CD has none (nobody has one there): straight to phaid.
+        fn rename_asked(&mut self, name: String) {
+            match self.person.clone().filter(|_| !self.live) {
+                None => self.rename_now(name),
+                Some(a) => {
+                    self.refuse_asker();
+                    self.sudo = Sudo { who: a.full_name.clone(), what: format!("เปลี่ยนชื่อเครื่องเป็น {name}"), act: true, only: true, ..Sudo::default() };
+                    self.sudo_then = Vec::new();
+                    self.sudo_host = Some(name);
+                    if !self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, SUDO_WIN)) {
+                        let (x, y) = ((self.w() - SUDO_W) / 2, (self.h() - SUDO_H + menubar_h()) / 2);
+                        self.wins.push(Win { client: ABOUT, toplevel: SUDO_WIN, surface: 0, x, y, minimized: false, saved: None, full: false, full_max: false, placed: true, last: Rect::default(), born: born(), shot: None, appearing: true, hidden_until: None, snap: None });
+                    }
+                    self.set_focus(Some((ABOUT, SUDO_WIN)));
+                }
             }
             self.full = true;
         }
@@ -1981,6 +1992,7 @@ mod desk {
         /// phaid renames the machine (set-hostname), the page saying what it is doing; phaid
         /// starts again after its answer, so the page is read again a few seconds later.
         fn rename_now(&mut self, name: String) {
+            self.cp_view.machine_note = format!("กำลังเปลี่ยนชื่อเครื่องเป็น {name}…");
             self.server_job(&format!("กำลังเปลี่ยนชื่อเครื่องเป็น {name} (ถามในวงแลนก่อนว่ามีเครื่องอื่นใช้ชื่อนี้ไหม)…"), "set-hostname", vec![("name".into(), phai_json::Value::from(name.as_str()))], |v| phai_display::server_manager::renamed_words(v));
             if self.server.note.starts_with("กำลังเปลี่ยนชื่อ") {
                 self.server.name_edit = Default::default();
@@ -2353,7 +2365,11 @@ mod desk {
         fn sudo_close(&mut self) {
             self.refuse_asker();
             self.sudo.password = String::new();
-            self.sudo_host = None;
+            // the password window put away before a new name was given: หน้าแรก no longer waits
+            if self.sudo_host.take().is_some() && self.cp_view.machine_note.starts_with("ใส่รหัสผ่าน") {
+                self.cp_view.machine_note.clear();
+                phai_display::control_panel::refresh(&mut self.cp, &self.cp_view);
+            }
             self.sudo.note.clear();
             if let Some(i) = self.wins.iter().position(|w| (w.client, w.toplevel) == (ABOUT, SUDO_WIN)) {
                 self.wins.remove(i);
@@ -2510,8 +2526,14 @@ mod desk {
                     (a.cmd.to_string(), a.name().to_string(), more, a.icon.to_string())
                 })
                 .collect();
+            // เกี่ยวกับเครื่อง: read only while it shows
+            let about = if page == 14 { phai_display::control_panel::about_lines(&read("/etc/hostname"), &[vendor.as_str(), product.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ")) } else { Vec::new() };
             self.cp_view = View {
                 page,
+                server: shell::server(),
+                about,
+                renaming: self.cp_view.renaming,
+                machine_note: self.cp_view.machine_note.clone(),
                 person,
                 machine: read("/etc/hostname"),
                 model: [vendor, product].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" "),
@@ -2646,7 +2668,7 @@ mod desk {
             let took = phai_display::control_panel_ui::FORM.type_key(&mut shell::Surface { c: &mut self.canvas, look: &mut self.look }, shell::to_surface(r), &mut self.cp, k);
             if self.cp.focus.as_deref() == Some("search") {
                 let q = self.cp.edits.get("search").map(|e| e.text.clone()).unwrap_or_default();
-                if let Some(p) = phai_display::control_panel::search(&q) {
+                if let Some(p) = phai_display::control_panel::search(&q, shell::server()) {
                     if p != self.cp_view.page {
                         self.cp_view.page = p;
                         self.cp_fill();
@@ -3051,6 +3073,31 @@ mod desk {
                 }
                 // ปรับแต่ง's are carried out inside control_panel::click (personalize.rs)
                 Cp::Nothing | Cp::Look(_) => {}
+                // ‹ ระบบ: the page's group
+                Cp::Back => {
+                    let up = phai_display::control_panel::parent(self.cp_view.page, shell::server());
+                    self.cp_do(Cp::Page(up));
+                }
+                // หน้าแรก's เปลี่ยนชื่อ: the box for the name opened (the keyboard in it) or put away
+                Cp::MachineRename => {
+                    self.cp_view.renaming = !self.cp_view.renaming;
+                    self.cp_view.machine_note.clear();
+                    if self.cp_view.renaming {
+                        self.cp.edits.remove("machine_newname");
+                        self.cp.focus = Some("machine_newname".into());
+                    }
+                }
+                Cp::MachineRenameOk => {
+                    let name = self.cp.edits.get("machine_newname").map(|e| e.text.trim().to_ascii_lowercase()).unwrap_or_default();
+                    match phai_display::server_manager::name_problem(&name, &self.cp_view.machine) {
+                        Some(why) => self.cp_view.machine_note = why,
+                        None => {
+                            self.cp_view.renaming = false;
+                            self.cp_view.machine_note = format!("ใส่รหัสผ่านเพื่อเปลี่ยนชื่อเครื่องเป็น {name}");
+                            self.rename_asked(name);
+                        }
+                    }
+                }
                 Cp::ScreenChanged => match self.cp.chosen_index("screen") {
                     Some(0) | None => self.cp_do(Cp::SizeAuto),
                     Some(i) => {

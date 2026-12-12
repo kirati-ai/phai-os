@@ -280,6 +280,15 @@ fn main() {
             Some("col") => show_part(Sub::Colours),
             _ => show_part(Sub::Main),
         }
+        // as phai-display fills it on a machine: the edition, หน้าแรก's cards, เกี่ยวกับเครื่อง
+        v.server = server_page.is_some();
+        v.machine = if v.server { "phai-office".into() } else { "phai-desktop".into() };
+        v.model = "QEMU Standard PC (Q35 + ICH9, 2009)".into();
+        v.net = "eth0 · 10.0.2.15".into();
+        v.update = if v.server { "เซิร์ฟเวอร์ไผ่ · Phai Server 0.1.0".into() } else { "เดสก์ท็อปไผ่ · Phai Desktop 0.1.0".into() };
+        v.about = vec![v.machine.clone(), v.model.clone(), "Intel(R) Core(TM) i5-8250U CPU @ 1.60GHz · 4 แกน".into(), "3.8 GB".into(), "Phai Desktop 0.1.0".into(), "6.12.9-0-lts".into(), "2 ชั่วโมง 14 นาที".into()];
+        // `rename`: หน้าแรก's เปลี่ยนชื่อ open
+        v.renaming = a.iter().any(|v| v == "rename");
         // each page's lines as phai-display fills them on a machine
         v.lines = match v.page {
             2 => vec!["Wi-Fi: เชื่อมต่อกับ office แล้ว".into(), "ที่อยู่: wlan0 192.168.1.37/24".into(), "เราเตอร์: 192.168.1.1 · DNS: 192.168.1.1".into()],

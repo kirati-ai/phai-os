@@ -86,6 +86,11 @@ pub enum Cp {
     BtForget,
     AskYes,
     AskNo,
+    /// The page's group, from one of its pages (‹ ระบบ): main reads which from its view ([`parent`]).
+    Back,
+    /// หน้าแรก's เปลี่ยนชื่อ: the box for the new name shown or put away; the name typed given.
+    MachineRename,
+    MachineRenameOk,
     /// A click spent on a combo (its list opened or closed): nothing more to do.
     Nothing,
     /// One of ปรับแต่ง's controls (personalize.rs carries it out in [`click`] and [`drag`]; main sees
@@ -94,27 +99,64 @@ pub enum Cp {
 }
 
 /// The pages: their nav row and name, and the words a search finds them by.
-pub const PAGES: [(&str, &str, &str); 13] = [
-    ("p_home", "หน้าแรก", "เครื่อง ชื่อ"),
-    ("p_system", "ระบบ", "จอ ขนาด ความละเอียด ตัวอักษร ใหญ่ เล็ก ชัด scale dpi เสียง ดัง เบา พลังงาน ปิดเครื่อง เริ่มใหม่ ออกจากระบบ"),
-    ("p_network", "เครือข่าย", "อินเทอร์เน็ต ไอพี ip wifi สาย"),
+pub const PAGES: [(&str, &str, &str); 19] = [
+    ("p_home", "หน้าแรก", "เครื่อง ชื่อ เปลี่ยนชื่อ ธีม"),
+    ("r_display", "จอ", "จอ ขนาด ความละเอียด ตัวอักษร ใหญ่ เล็ก ชัด scale dpi รีเฟรช refresh hz display"),
+    ("p_network", "เครือข่ายและอินเทอร์เน็ต", "เครือข่าย อินเทอร์เน็ต ไอพี ip wifi สาย network"),
     ("p_look", "ปรับแต่ง", "หน้าตา ธีม theme พื้นหลัง wallpaper ภาพ รูป สี สีหลัก accent มืด สว่าง dark light โหมด กระจก โปร่งใส ป่าไผ่ หน้าต่าง จาง ไหล dock ฟอนต์ font แบบอักษร ตัวหนังสือ"),
-    ("p_programs", "โปรแกรม", "ติดตั้ง ถอน ลบ เปลี่ยนชื่อ แอป"),
-    ("p_users", "ผู้ใช้", "บัญชี รหัสผ่าน คน"),
+    ("r_apps", "โปรแกรมที่ติดตั้ง", "โปรแกรม ติดตั้ง ถอน ลบ เปลี่ยนชื่อ แอป app"),
+    ("r_users", "ผู้ใช้", "ผู้ใช้ บัญชี รหัสผ่าน คน user"),
     ("p_time", "เวลาและภาษา", "วัน เวลา แป้นพิมพ์ เกษมณี ปัตตะโชติ ภาษา ไทย"),
-    ("p_windows", "โปรแกรม Windows", "wine exe วินโดวส์"),
-    ("p_update", "อัปเดต", "ปรับปรุง รุ่น"),
-    ("p_office", "ออฟฟิศ", "เข้าร่วม เซิร์ฟเวอร์ server PIN โดเมน domain ออกจาก องค์กร บริษัท"),
-    ("p_power", "พลังงานและแบตเตอรี่", "แบต แบตเตอรี่ พัก พักเครื่อง sleep ปิดจอ จอดับ ฝา ฝาจอ พับจอ ปุ่มเปิดปิด ประหยัด saver โหมด ไฮเบอร์เนต hibernate ชาร์จ"),
-    ("p_print", "เครื่องพิมพ์", "พิมพ์ printer print หมึก โทนเนอร์ toner กระดาษ หน้าทดสอบ คิว งานพิมพ์ สองหน้า ipp"),
-    ("p_bt", "บลูทูธ", "bluetooth ไร้สาย หูฟัง ลำโพง เมาส์ คีย์บอร์ด แป้นพิมพ์ จอย จอยเกม โทรศัพท์ จับคู่ pair อุปกรณ์ แบตเตอรี่"),
+    ("r_windows", "โปรแกรม Windows", "wine exe วินโดวส์ สะพานไผ่"),
+    ("p_update", "อัปเดตไผ่", "อัปเดต ปรับปรุง รุ่น update"),
+    ("r_office", "ออฟฟิศ", "เข้าร่วม เซิร์ฟเวอร์ server PIN โดเมน domain ออกจาก องค์กร บริษัท"),
+    ("r_power", "พลังงานและแบตเตอรี่", "แบต แบตเตอรี่ พัก พักเครื่อง sleep ปิดจอ จอดับ ฝา ฝาจอ พับจอ ปุ่มเปิดปิด ประหยัด saver โหมด ไฮเบอร์เนต hibernate ชาร์จ"),
+    ("r_print", "เครื่องพิมพ์", "พิมพ์ printer print หมึก โทนเนอร์ toner กระดาษ หน้าทดสอบ คิว งานพิมพ์ สองหน้า ipp"),
+    ("r_bt", "บลูทูธ", "bluetooth ไร้สาย หูฟัง ลำโพง เมาส์ คีย์บอร์ด แป้นพิมพ์ จอย จอยเกม โทรศัพท์ จับคู่ pair อุปกรณ์"),
+    ("r_sound", "เสียง", "เสียง ดัง เบา ปิดเสียง ลำโพง volume sound mute"),
+    ("r_about", "เกี่ยวกับเครื่อง", "เกี่ยวกับ ชื่อเครื่อง รุ่น หน่วยความจำ แรม ram ซีพียู cpu หน่วยประมวลผล เวอร์ชัน version linux about"),
+    // the groups (Windows Settings' order in the side bar): their pages are rows that lead on
+    ("p_system", "ระบบ", "ระบบ ปิดเครื่อง เริ่มใหม่ เริ่มเครื่องใหม่ ออกจากระบบ system"),
+    ("p_devices", "บลูทูธและอุปกรณ์", "อุปกรณ์ devices"),
+    ("p_programs", "โปรแกรม", "programs"),
+    ("p_users", "บัญชี", "บัญชี accounts"),
 ];
 
+/// The groups' pages.
+pub const SYSTEM: usize = 15;
+pub const DEVICES: usize = 16;
+pub const PROGRAMS: usize = 17;
+pub const ACCOUNTS: usize = 18;
+
+/// The group a page is in (the side bar's row lit, the title's first part, ‹ back): a page of a
+/// group's, its group; a group's or one alone (หน้าแรก, ปรับแต่ง...), itself. Phai Server has no
+/// บลูทูธและอุปกรณ์: its printers are in ระบบ.
+pub fn parent(page: usize, server: bool) -> usize {
+    match page {
+        1 | 10 | 13 | 14 => SYSTEM,
+        11 if server => SYSTEM,
+        11 | 12 => DEVICES,
+        4 | 7 => PROGRAMS,
+        5 | 9 => ACCOUNTS,
+        p => p.min(PAGES.len() - 1),
+    }
+}
+
+/// Each group's rows (its page's controls besides): a card and its link for each page.
+fn rows(ids: &'static [&'static str]) -> impl Iterator<Item = String> {
+    ids.iter().flat_map(|r| [format!("c_{}", &r[2..]), r.to_string()])
+}
+const SYSTEM_ROWS: [&str; 5] = ["r_display", "r_sound", "r_power", "r_about", "r_sysprint"];
+const DEVICE_ROWS: [&str; 2] = ["r_bt", "r_print"];
+const PROGRAM_ROWS: [&str; 2] = ["r_apps", "r_windows"];
+const ACCOUNT_ROWS: [&str; 2] = ["r_users", "r_office"];
+
+
 /// Each page's own controls (the rest of the form is hidden while it shows).
-const ON_PAGE: [&[&str]; 13] = [
-    &["machine_card", "machine_pic", "machine_name", "machine_model", "machine_net", "machine_update", "lbl_often", "g_often", "go_programs", "go_display", "go_users", "go_power", "defaults"],
-    // Look 2 (desktop/docs/look2.md): groups of rows, a slider for the text size and the sound, a switch for mute
-    &["sec_display", "g_display", "t_res", "lbl_size", "screen", "refresh", "l_display", "t_scale", "lbl_scale", "text_scale", "sec_text", "g_text", "t_text", "lbl_text", "text_now", "text_size", "text_sample", "sec_sound", "g_sound", "t_vol", "lbl_sound", "volume", "l_sound", "t_mute", "lbl_mute", "mute", "lbl_power", "restart", "shutdown", "logout"],
+const ON_PAGE: [&[&str]; 19] = [
+    &["machine_card", "machine_wall", "machine_name", "machine_model", "machine_rename", "machine_note", "c_net", "h_net", "c_upd", "h_upd", "lbl_often", "c_often0", "c_often1", "c_often2", "c_often3", "go_programs", "go_display", "go_users", "go_power", "h_themes", "h_t0", "h_t1", "h_t2", "h_t3", "h_t4", "h_t5", "defaults"],
+    // Look 2 (desktop/docs/look2.md): groups of rows, a slider for the text size, a switch for mute
+    &["sec_display", "g_display", "t_res", "lbl_size", "screen", "refresh", "l_display", "t_scale", "lbl_scale", "text_scale", "sec_text", "g_text", "t_text", "lbl_text", "text_now", "text_size", "text_sample"],
     &["g_net", "t_n0", "t_n1", "t_n2", "line0", "line1", "line2", "sec_wifi", "wifi_power", "wifi_scan", "wifi", "wifi_pass", "wifi_join", "wifi_leave", "wifi_forget"],
     // ปรับแต่ง: its three parts' controls are personalize.rs's (MAIN, BACKGROUND, COLOURS)
     &[],
@@ -127,6 +169,13 @@ const ON_PAGE: [&[&str]; 13] = [
     POWER,
     PRINT,
     BT,
+    &["g_sound", "t_vol", "lbl_sound", "volume", "l_sound", "t_mute", "lbl_mute", "mute"],
+    &["g_about", "ab_k0", "ab_v0", "ab_k1", "ab_v1", "ab_l1", "ab_k2", "ab_v2", "ab_l2", "ab_k3", "ab_v3", "ab_l3", "ab_k4", "ab_v4", "ab_l4", "ab_k5", "ab_v5", "ab_l5", "ab_k6", "ab_v6", "ab_l6"],
+    // the groups: their rows (rows()), and ระบบ's way out
+    &["lbl_power", "restart", "shutdown", "logout"],
+    &[],
+    &[],
+    &[],
 ];
 
 /// บลูทูธ's controls.
@@ -171,6 +220,14 @@ const ALWAYS: [&str; 6] = ["person_pic", "person", "person_sub", "divider", "sea
 #[derive(Debug, Clone, Default)]
 pub struct View {
     pub page: usize,
+    /// Phai Server: no บลูทูธและอุปกรณ์ (its printers in ระบบ).
+    pub server: bool,
+    /// เกี่ยวกับเครื่อง, in its rows' order: the name, the model, the processor, the memory, the
+    /// system, Linux, how long it has been up (an empty one's row hidden).
+    pub about: Vec<String>,
+    /// หน้าแรก's เปลี่ยนชื่อ open (the box for the new name shown), and what it said.
+    pub renaming: bool,
+    pub machine_note: String,
     pub person: String,
     pub machine: String,
     pub model: String,
@@ -840,20 +897,38 @@ fn power_page(l: &mut Live, v: &View) {
 
 /// The form's Live made to show `v`; what the person typed and chose stays.
 pub fn refresh(l: &mut Live, v: &View) {
+    refresh_in(l, v, &phai_surface::words::language());
+}
+
+/// [`refresh`] in the language `lang` (the desktop's, or a test's).
+pub fn refresh_in(l: &mut Live, v: &View, lang: &str) {
     let page = v.page.min(PAGES.len() - 1);
+    // Phai Server has no บลูทูธและอุปกรณ์: its pages lead to ระบบ
+    let page = if v.server && matches!(page, 12 | DEVICES) { SYSTEM } else { page };
+    let up = parent(page, v.server);
     // in the language the desktop shows (control_panel.en.phs, Phai Studio); the page's title is
     // its row's words in that language
-    let lang = phai_surface::words::language();
     if l.language != lang {
-        crate::control_panel_ui::set_language(l, &lang);
+        crate::control_panel_ui::set_language(l, lang);
     }
-    l.check_nav(&FORM, PAGES[page].0);
-    let title = FORM.get(PAGES[page].0).map(|c| l.designed(c).to_string()).unwrap_or_else(|| PAGES[page].1.to_string());
+    l.check_nav(&FORM, PAGES[up].0);
+    // the title: the page's name in the desktop's language (its row's first line); a group's page
+    // after its group's (ระบบ › เสียง), the way back to the group at the right (‹ ระบบ)
+    let name = |l: &Live, i: usize| FORM.get(PAGES[i].0).and_then(|c| l.designed(c).lines().next().map(|t| t.trim().to_string())).unwrap_or_else(|| PAGES[i].1.to_string());
+    let title = if up == page { name(l, page) } else { format!("{} › {}", name(l, up), name(l, page)) };
     l.set_text("title", title);
+    l.set_text("back", format!("‹ {}", name(l, up)));
+    let group_rows: Vec<String> = match page {
+        SYSTEM => rows(&SYSTEM_ROWS).collect(),
+        DEVICES => rows(&DEVICE_ROWS).collect(),
+        PROGRAMS => rows(&PROGRAM_ROWS).collect(),
+        ACCOUNTS => rows(&ACCOUNT_ROWS).collect(),
+        _ => Vec::new(),
+    };
     l.set_text("person", if v.person.is_empty() { "ผู้ใช้" } else { &v.person });
     l.hidden.clear();
     for c in FORM.controls.iter() {
-        let keep = c.id.starts_with("p_") || ALWAYS.contains(&c.id) || ON_PAGE[page].contains(&c.id) || (page == 3 && crate::personalize::MAIN.contains(&c.id));
+        let keep = c.id.starts_with("p_") || ALWAYS.contains(&c.id) || ON_PAGE[page].contains(&c.id) || (page == 3 && crate::personalize::MAIN.contains(&c.id)) || group_rows.iter().any(|r| r == c.id) || (c.id == "back" && up != page);
         let line_empty = c.id.starts_with("line") && c.id[4..].parse::<usize>().ok().and_then(|k| v.lines.get(k)).is_none_or(|t| t.is_empty());
         // a line with no words is hidden too
         if !keep || line_empty {
@@ -863,10 +938,64 @@ pub fn refresh(l: &mut Live, v: &View) {
     for (k, t) in v.lines.iter().enumerate() {
         l.set_text(&format!("line{k}"), t);
     }
+    // the edition's own: Phai Server has no บลูทูธและอุปกรณ์, and its printers are a row of ระบบ
+    if v.server {
+        l.hidden.insert("p_devices".into());
+    } else {
+        l.hidden.extend(["c_sysprint", "r_sysprint"].map(String::from));
+    }
     l.set_text("machine_name", &v.machine);
     l.set_text("machine_model", &v.model);
-    l.set_text("machine_net", &v.net);
-    l.set_text("machine_update", &v.update);
+    // เปลี่ยนชื่อ: the box for the new name and its buttons in its place while it is open
+    if page == 0 {
+        let open = ["machine_newname", "machine_rename_ok", "machine_rename_no"];
+        if v.renaming {
+            l.hidden.insert("machine_rename".into());
+            for id in open {
+                l.hidden.remove(id);
+            }
+        } else {
+            l.hidden.extend(open.map(String::from));
+        }
+    }
+    l.set_text("machine_note", &v.machine_note);
+    if v.machine_note.is_empty() {
+        l.hidden.insert("machine_note".into());
+    }
+    // the rows' second lines: what each is now, in the desktop's language
+    let en = l.english();
+    row_line(l, "h_net", &v.net);
+    row_line(l, "h_upd", &v.update);
+    let px = crate::shell::text_px();
+    row_line(l, "r_display", &format!("{} × {} · {}% · {} {px} px", v.size.0, v.size.1, v.scale, if en { "text" } else { "ตัวอักษร" }));
+    let sound = match (v.volume, en) {
+        (Some((_, true)), false) => "ปิดเสียงอยู่".to_string(),
+        (Some((_, true)), true) => "Muted".to_string(),
+        (Some((p, false)), false) => format!("ความดัง {p}%"),
+        (Some((p, false)), true) => format!("Volume {p}%"),
+        (None, false) => "ไม่มีเสียงออก".to_string(),
+        (None, true) => "No sound output".to_string(),
+    };
+    row_line(l, "r_sound", &sound);
+    let battery = v.battery.as_ref().map(|b| match (b.charging, en) {
+        (true, false) => format!("แบตเตอรี่ {}% · กำลังชาร์จ", b.percent),
+        (false, false) => format!("แบตเตอรี่ {}%", b.percent),
+        (true, true) => format!("Battery {}%, charging", b.percent),
+        (false, true) => format!("Battery {}%", b.percent),
+    });
+    row_line(l, "r_power", battery.as_deref().unwrap_or(""));
+    row_line(l, "r_about", &v.model);
+    // เกี่ยวกับเครื่อง: a row for each thing known
+    for k in 0..7 {
+        let t = v.about.get(k).map(String::as_str).unwrap_or("");
+        l.set_text(&format!("ab_v{k}"), t);
+        if t.is_empty() {
+            l.hidden.extend([format!("ab_k{k}"), format!("ab_v{k}"), format!("ab_l{k}")]);
+        }
+    }
+    if page == 0 {
+        crate::personalize::fill_home(l, en);
+    }
     // the two combos (Phai Studio's combo; the owner: "ใส่ไปให้หมด ใน display ทำเป็น combobox"): ตามจอ
     // first, with what it gives now, then every size the screen has, every scale Windows offers
     let screens: Vec<String> = std::iter::once(if v.auto { format!("ตามจอ ({} × {})", v.size.0, v.size.1) } else { "ตามจอ".to_string() }).chain(v.modes.iter().map(|(w, h)| format!("{w} × {h}"))).collect();
@@ -977,6 +1106,53 @@ pub fn refresh(l: &mut Live, v: &View) {
     }
 }
 
+/// เกี่ยวกับเครื่อง's words, in its rows' order (an empty one's row is hidden): the name, the model, the
+/// processor, the memory, the system, Linux, how long it has been up. Read from the machine's own
+/// files (/proc, /etc); on a machine that is not Linux, the name and the model only.
+pub fn about_lines(name: &str, model: &str) -> Vec<String> {
+    let read = |p: &str| std::fs::read_to_string(p).unwrap_or_default();
+    let memory = phai_sys::parse_meminfo(&read("/proc/meminfo")).map(|m| memory_words(m.total_kib)).unwrap_or_default();
+    let os = phai_sys::parse_release(std::fs::read_to_string("/etc/phai-release").ok().as_deref(), &read("/etc/os-release")).name;
+    let up = phai_sys::parse_uptime(&read("/proc/uptime")).map(phai_sys::duration_th).unwrap_or_default();
+    vec![name.trim().to_string(), model.trim().to_string(), cpu_words(&read("/proc/cpuinfo")), memory, os, read("/proc/sys/kernel/osrelease").trim().to_string(), up]
+}
+
+/// The processor from /proc/cpuinfo: its name (x86's `model name`, else ARM's `Model` or
+/// `Hardware`) and how many it has, "Intel(R) Core(TM) i5-8250U CPU @ 1.60GHz · 8 แกน".
+pub fn cpu_words(cpuinfo: &str) -> String {
+    let field = |k: &str| cpuinfo.lines().find_map(|l| l.split_once(':').filter(|(a, _)| a.trim() == k).map(|(_, b)| b.trim().to_string())).filter(|v| !v.is_empty());
+    let cores = cpuinfo.lines().filter(|l| l.split_once(':').is_some_and(|(a, _)| a.trim() == "processor")).count();
+    let name = field("model name").or_else(|| field("Model")).or_else(|| field("Hardware")).unwrap_or_default();
+    match (name.is_empty(), cores) {
+        (true, 0) => String::new(),
+        (true, n) => format!("{n} แกน"),
+        (false, 0) => name.split_whitespace().collect::<Vec<_>>().join(" "),
+        (false, n) => format!("{} · {n} แกน", name.split_whitespace().collect::<Vec<_>>().join(" ")),
+    }
+}
+
+/// The memory, from KiB: "7.7 GB" (GiB, as people read it), under one GB in MB.
+pub fn memory_words(kib: u64) -> String {
+    let gib = kib as f64 / (1024.0 * 1024.0);
+    if gib >= 1.0 {
+        format!("{:.1} GB", gib)
+    } else {
+        format!("{} MB", kib / 1024)
+    }
+}
+
+/// A row's words: its name (the form's first line, in the desktop's language) and under it `more`,
+/// what it is now; none, the form's own second line.
+fn row_line(l: &mut Live, id: &str, more: &str) {
+    let Some(c) = FORM.get(id) else { return };
+    if more.trim().is_empty() {
+        l.text.remove(id);
+        return;
+    }
+    let head = l.designed(c).lines().next().unwrap_or("").trim().to_string();
+    l.set_text(id, format!("{head}\n{more}"));
+}
+
 /// What ออฟฟิศ says while phaid works: looking for Servers (None), joining (true) or leaving
 /// (false) the office named.
 pub fn office_doing(job: Option<(bool, &str)>) -> String {
@@ -1033,12 +1209,13 @@ pub fn office_error(e: &str) -> String {
 }
 
 /// The page a search finds: the first whose name or words hold what was typed.
-pub fn search(q: &str) -> Option<usize> {
+pub fn search(q: &str, server: bool) -> Option<usize> {
     let q = q.trim().to_lowercase();
     if q.is_empty() {
         return None;
     }
-    PAGES.iter().position(|(_, name, words)| name.to_lowercase().contains(&q) || words.to_lowercase().contains(&q))
+    // every page, a group's pages too (ระบบ › เสียง); on Phai Server not บลูทูธและอุปกรณ์'s own
+    PAGES.iter().enumerate().position(|(i, (_, name, words))| !(server && matches!(i, 12 | DEVICES)) && (name.to_lowercase().contains(&q) || words.to_lowercase().contains(&q)))
 }
 
 /// What the form's methods asked for (a click, or a combo's new choice by the keys).
@@ -1050,7 +1227,34 @@ impl ControlPanelEvents for Asked {
         self.0 = Some(Cp::Page(0));
     }
     fn page_system(&mut self, _: &Control) {
+        self.0 = Some(Cp::Page(SYSTEM));
+    }
+    fn page_devices(&mut self, _: &Control) {
+        self.0 = Some(Cp::Page(DEVICES));
+    }
+    fn page_display(&mut self, _: &Control) {
         self.0 = Some(Cp::Page(1));
+    }
+    fn page_sound(&mut self, _: &Control) {
+        self.0 = Some(Cp::Page(13));
+    }
+    fn page_about(&mut self, _: &Control) {
+        self.0 = Some(Cp::Page(14));
+    }
+    fn page_apps(&mut self, _: &Control) {
+        self.0 = Some(Cp::Page(4));
+    }
+    fn page_people(&mut self, _: &Control) {
+        self.0 = Some(Cp::Page(5));
+    }
+    fn go_back(&mut self, _: &Control) {
+        self.0 = Some(Cp::Back);
+    }
+    fn machine_rename(&mut self, _: &Control) {
+        self.0 = Some(Cp::MachineRename);
+    }
+    fn machine_rename_ok(&mut self, _: &Control) {
+        self.0 = Some(Cp::MachineRenameOk);
     }
     fn page_network(&mut self, _: &Control) {
         self.0 = Some(Cp::Page(2));
@@ -1064,10 +1268,10 @@ impl ControlPanelEvents for Asked {
         self.0 = FORM.get(c.id).map(|f| Cp::Look(f.id));
     }
     fn page_programs(&mut self, _: &Control) {
-        self.0 = Some(Cp::Page(4));
+        self.0 = Some(Cp::Page(PROGRAMS));
     }
     fn page_users(&mut self, _: &Control) {
-        self.0 = Some(Cp::Page(5));
+        self.0 = Some(Cp::Page(ACCOUNTS));
     }
     fn page_time(&mut self, _: &Control) {
         self.0 = Some(Cp::Page(6));
@@ -1315,14 +1519,101 @@ mod tests {
         assert_eq!(l.text.get("bta_0").map(String::as_str), Some("โน้ตบุ๊กไผ่"));
     }
 
+    /// The side bar's groups as Windows Settings' (the owner, 2026-12-12: "เราควร จัดกลุ่มให้เหมือนๆ กับ
+    /// windows"): a group's page is its rows, each row leads to its page, whose title says its
+    /// group (ระบบ › เสียง) with the way back; Phai Server has no บลูทูธและอุปกรณ์ and no hole for it.
+    #[test]
+    fn the_groups() {
+        let r = Rect::new(0, 0, 1000, 640);
+        let mut l = Live::default();
+        refresh(&mut l, &View { page: SYSTEM, ..View::default() });
+        assert_eq!(l.text["title"], "ระบบ");
+        assert!(l.hidden.contains("back"), "a group's own page: no way back");
+        for id in ["r_display", "r_sound", "r_power", "r_about", "c_display", "restart", "shutdown", "logout"] {
+            assert!(!l.hidden.contains(id), "{id} on ระบบ");
+        }
+        assert!(l.hidden.contains("r_sysprint") && !l.hidden.contains("p_devices"), "Desktop: printers under บลูทูธและอุปกรณ์");
+        let row = FORM.rect(r, "r_sound").unwrap();
+        assert_eq!(click(r, &mut l, row.x + 300, row.y + 20), Some(Cp::Page(13)));
+        // its page: ระบบ › เสียง, ‹ ระบบ back, the side bar's ระบบ lit
+        let v = View { page: 13, volume: Some((40, false)), ..View::default() };
+        refresh(&mut l, &v);
+        assert_eq!(l.text["title"], "ระบบ › เสียง");
+        assert_eq!(l.text["back"], "‹ ระบบ");
+        assert!(!l.hidden.contains("back") && !l.hidden.contains("volume") && l.hidden.contains("r_sound"));
+        assert!(l.checked.contains("p_system"));
+        let back = FORM.rect(r, "back").unwrap();
+        assert_eq!(click(r, &mut l, back.x + 10, back.y + 10), Some(Cp::Back));
+        assert_eq!((parent(13, false), parent(12, false), parent(11, false), parent(11, true), parent(9, false), parent(7, false), parent(3, false)), (SYSTEM, DEVICES, DEVICES, SYSTEM, ACCOUNTS, PROGRAMS, 3));
+        // the rows say what each is now
+        assert_eq!(l.text["r_sound"], "เสียง\nความดัง 40%");
+        // Phai Server: no บลูทูธและอุปกรณ์, the rows under it move up, its printers in ระบบ
+        let mut s = Live::default();
+        refresh(&mut s, &View { page: SYSTEM, server: true, ..View::default() });
+        assert!(s.hidden.contains("p_devices") && !s.hidden.contains("r_sysprint"));
+        let (sys, net) = (FORM.rect_live(r, &s, "p_system").unwrap(), FORM.rect_live(r, &s, "p_network").unwrap());
+        assert_eq!(net.y - sys.y, 42, "เครือข่าย right under ระบบ");
+        refresh(&mut s, &View { page: 11, server: true, ..View::default() });
+        assert_eq!(s.text["title"], "ระบบ › เครื่องพิมพ์");
+        refresh(&mut s, &View { page: 12, server: true, ..View::default() });
+        assert_eq!(s.text["title"], "ระบบ", "บลูทูธ asked for on the Server: ระบบ");
+        assert_eq!((search("หูฟัง", false), search("หูฟัง", true), search("ดัง", false)), (Some(12), None, Some(13)));
+        // in English
+        let mut e = Live::default();
+        crate::control_panel_ui::set_language(&mut e, "en");
+        refresh_in(&mut e, &View { page: 13, volume: Some((40, true)), ..View::default() }, "en");
+        assert_eq!(e.text["title"], "System › Sound");
+        assert_eq!(e.text["r_sound"], "Sound\nMuted");
+    }
+
+    /// เกี่ยวกับเครื่อง: what it says of the processor and the memory, and an empty row hidden.
+    #[test]
+    fn the_about_page() {
+        let x86 = "processor\t: 0\nmodel name\t: Intel(R) Core(TM) i5-8250U CPU @ 1.60GHz\nprocessor\t: 1\nmodel name\t: Intel(R) Core(TM) i5-8250U CPU @ 1.60GHz\n";
+        assert_eq!(cpu_words(x86), "Intel(R) Core(TM) i5-8250U CPU @ 1.60GHz · 2 แกน");
+        assert_eq!(cpu_words("processor : 0\nprocessor : 1\nHardware : BCM2835\n"), "BCM2835 · 2 แกน");
+        assert_eq!((cpu_words("processor : 0\n"), cpu_words("")), ("1 แกน".to_string(), String::new()));
+        assert_eq!((memory_words(8_000_000), memory_words(512 * 1024)), ("7.6 GB".to_string(), "512 MB".to_string()));
+        let mut l = Live::default();
+        let about = vec!["phai-desk".into(), String::new(), "Intel · 2 แกน".into(), "7.6 GB".into(), "Phai Desktop 0.1".into(), "6.12".into(), "5 นาที".into()];
+        refresh(&mut l, &View { page: 14, about, ..View::default() });
+        assert_eq!(l.text["title"], "ระบบ › เกี่ยวกับเครื่อง");
+        assert_eq!(l.text["ab_v0"], "phai-desk");
+        assert!(l.hidden.contains("ab_k1") && l.hidden.contains("ab_v1") && !l.hidden.contains("ab_v2"), "no model: its row hidden");
+    }
+
+    /// หน้าแรก: เปลี่ยนชื่อ opens a box for the name in its place; what it said under the card; the
+    /// network and the update as cards that lead to their pages.
+    #[test]
+    fn the_home_page() {
+        let r = Rect::new(0, 0, 1000, 640);
+        let mut l = Live::default();
+        refresh(&mut l, &View { page: 0, net: "eth0 · 10.0.2.15".into(), ..View::default() });
+        assert!(!l.hidden.contains("machine_rename") && l.hidden.contains("machine_newname") && l.hidden.contains("machine_note"));
+        assert_eq!(l.text["h_net"], "เครือข่าย\neth0 · 10.0.2.15");
+        let b = FORM.rect(r, "machine_rename").unwrap();
+        assert_eq!(click(r, &mut l, b.x + 5, b.y + 5), Some(Cp::MachineRename));
+        let h = FORM.rect(r, "h_net").unwrap();
+        assert_eq!(click(r, &mut l, h.x + 100, h.y + 20), Some(Cp::Page(2)));
+        refresh(&mut l, &View { page: 0, renaming: true, machine_note: "พิมพ์ชื่อใหม่ของเครื่องก่อน".into(), ..View::default() });
+        assert!(l.hidden.contains("machine_rename") && !l.hidden.contains("machine_newname") && !l.hidden.contains("machine_rename_ok") && !l.hidden.contains("machine_note"));
+        let ok = FORM.rect(r, "machine_rename_ok").unwrap();
+        assert_eq!(click(r, &mut l, ok.x + 5, ok.y + 5), Some(Cp::MachineRenameOk));
+        for k in 0..6 {
+            assert!(l.images.contains_key(&format!("h_t{k}")) && !l.hidden.contains(&format!("h_t{k}")), "theme {k}");
+        }
+        assert!(l.images.contains_key("machine_wall"));
+    }
+
     #[test]
     fn the_pages_and_their_controls() {
         let r = Rect::new(50, 40, 1000, 640);
         for (i, (id, name, _)) in PAGES.iter().enumerate() {
             let c = FORM.get(id).expect("a row for each page");
-            assert_eq!(c.text, *name);
+            assert_eq!(c.text.lines().next(), Some(*name));
+            // its row: in the side bar, or on its group's page
             let mut l = Live::default();
-            refresh(&mut l, &View { page: i, ..View::default() });
+            refresh(&mut l, &View { page: parent(i, false), ..View::default() });
             let b = FORM.rect(r, id).unwrap();
             assert_eq!(click(r, &mut l, b.x + 5, b.y + 5), Some(Cp::Page(i)), "{id}");
             for own in ON_PAGE[i] {
@@ -1365,7 +1656,7 @@ mod tests {
         let v = View { page: 4, programs: vec![("calc".into(), "เครื่องคิดเลข".into(), "โปรแกรมของไผ่".into(), "calc".into())], ..View::default() };
         refresh(&mut l, &v);
         assert_eq!(l.lists.get("apps").map(|x| x.rows.len()), Some(1));
-        assert_eq!((search("เกษมณี"), search("ถอน"), search("จอ"), search("")), (Some(6), Some(4), Some(1), None));
+        assert_eq!((search("เกษมณี", false), search("ถอน", false), search("จอ", false), search("", false)), (Some(6), Some(4), Some(1), None));
     }
 
     /// ปรับแต่ง: the page shows its main part (the six themes with their pictures, the rows), a row
@@ -1385,7 +1676,7 @@ mod tests {
         for id in p::all() {
             let c = FORM.get(id).unwrap_or_else(|| panic!("{id} is in the form"));
             let b = FORM.rect(r, c.id).unwrap();
-            assert!(b.x >= 250 && b.right() <= r.right() && b.y >= 60 && b.bottom() <= r.bottom(), "{id} {b:?} inside");
+            assert!(b.x >= 250 && b.right() <= r.right() && b.y >= 14 && b.bottom() <= r.bottom(), "{id} {b:?} inside");
         }
         for id in p::MAIN {
             assert!(!l.hidden.contains(*id), "{id} on ปรับแต่ง");
@@ -1635,9 +1926,12 @@ mod tests {
             let b = FORM.rect(r, id).unwrap();
             assert_eq!(click(r, &mut l, b.x + 5, b.y + 5), Some(cp), "{id}");
         }
-        let nav = FORM.rect(r, "p_office").unwrap();
-        assert_eq!(click(r, &mut l, nav.x + 5, nav.y + 5), Some(Cp::Page(9)));
-        assert_eq!(search("PIN"), Some(9));
+        // its row on บัญชี
+        let mut a = Live::default();
+        refresh(&mut a, &View { page: ACCOUNTS, ..View::default() });
+        let row = FORM.rect(r, "r_office").unwrap();
+        assert_eq!(click(r, &mut a, row.x + 5, row.y + 5), Some(Cp::Page(9)));
+        assert_eq!(search("PIN", false), Some(9));
         // two found: none chosen for the person
         let mut two = one.clone();
         two.push(("10.0.0.5".into(), "phai-branch".into(), String::new()));

@@ -11,22 +11,12 @@ person_sub.Text = Owner of this computer
 p_home.Text = Home
 # ระบบ
 p_system.Text = System
-# เครือข่าย
-p_network.Text = Network
 # หน้าตา
 p_look.Text = Personalize
 # โปรแกรม
 p_programs.Text = Programs
-# ผู้ใช้
-p_users.Text = Users
 # เวลาและภาษา
 p_time.Text = Time and language
-# โปรแกรม Windows
-p_windows.Text = Windows programs
-# อัปเดต
-p_update.Text = Updates
-# ออฟฟิศ
-p_office.Text = Office
 # ค้นหาการตั้งค่า
 search.Text = Search settings
 # หน้าแรก
@@ -45,14 +35,6 @@ wifi_leave.Text = Disconnect
 wifi_forget.Text = Forget
 # ใช้บ่อย
 lbl_often.Text = Often used
-# โปรแกรมที่ติดตั้ง
-go_programs.Text = Installed programs
-# ขนาดจอและหน้าต่าง
-go_display.Text = Screen and window size
-# ผู้ใช้ของเครื่อง
-go_users.Text = Users of this computer
-# พลังงานและแบตเตอรี่: พักเครื่อง ปิดจอ ฝาจอ แบตเตอรี่
-go_power.Text = Power & battery: sleep, screen off, lid, battery
 # หน้าต่างเปิดและปิด
 lbl_win.Text = Windows opening and closing
 # ไม่มีโปรแกรม
@@ -99,14 +81,10 @@ lbl_text.Text = Text size
 text_now.Text = 13 px
 # ตัวอย่าง: ภาษาไทย น้ำ ที่ ปิ่น ญุ่ง Aa 123
 text_sample.Text = Sample: ภาษาไทย น้ำ ที่ ปิ่น ญุ่ง Aa 123
-# เสียง
-sec_sound.Text = Sound
 # ระดับเสียง
 lbl_sound.Text = Volume
 # ปิดเสียง
 lbl_mute.Text = Mute
-# พลังงาน
-lbl_power.Text = Power
 # เริ่มเครื่องใหม่
 restart.Text = Restart
 # ปิดเครื่อง
@@ -139,8 +117,6 @@ office_pin.Text = 6-digit PIN
 office_join.Text = Join
 # ออกจากออฟฟิศ
 office_leave.Text = Leave the office
-# พลังงานและแบตเตอรี่
-p_power.Text = Power & battery
 # ใช้ไฟบ้าน
 batt_pct.Text = Mains power
 # เครื่องนี้ไม่มีแบตเตอรี่
@@ -211,8 +187,6 @@ lbl_crit.Text = At
 critical_at.Text = 5%
 # ไฮเบอร์เนต
 critical_do.Text = Hibernate
-# เครื่องพิมพ์
-p_print.Text = Printers
 # ค้นหาใหม่
 print_find.Text = Look again
 # หรือพิมพ์ที่อยู่เครื่องพิมพ์ เช่น 192.168.1.40
@@ -254,8 +228,6 @@ jobs.Text = No jobs waiting
 # ยกเลิกงานที่เลือก
 job_cancel.Text = Cancel the chosen job
 
-# บลูทูธ
-p_bt.Text = Bluetooth
 # บลูทูธ
 bt_title.Text = Bluetooth
 # ค้นหาอุปกรณ์
@@ -305,3 +277,73 @@ lk_a_auto.Text = Theme's
 lbl_lk_frompic.Text = Accent from the background picture
 lbl_lk_window.Text = Window colour
 lk_w_auto.Text = Theme's
+# เครือข่ายและอินเทอร์เน็ต
+p_network.Text = Network & internet
+# บัญชี
+p_users.Text = Accounts
+# อัปเดตไผ่
+p_update.Text = Phai Update
+# บลูทูธและอุปกรณ์
+p_devices.Text = Bluetooth & devices
+# โปรแกรมที่ติดตั้ง\nติดตั้ง ถอน และเปลี่ยนชื่อ
+go_programs.Text = Installed programs\nInstall, remove and rename
+# จอ\nความละเอียด ขนาด และตัวอักษร
+go_display.Text = Display\nResolution, scale and text
+# ผู้ใช้\nคนที่ใช้เครื่องนี้และรหัสผ่าน
+go_users.Text = Users\nPeople on this computer and passwords
+# พลังงานและแบตเตอรี่\nพักเครื่อง ปิดจอ และแบตเตอรี่
+go_power.Text = Power & battery\nSleep, screen off and battery
+# ปิดเครื่องและออกจากระบบ
+lbl_power.Text = Shut down and sign out
+# เปลี่ยนชื่อ
+machine_rename.Text = Rename
+# ชื่อใหม่ของเครื่อง
+machine_newname.Text = New name
+# เปลี่ยน
+machine_rename_ok.Text = Rename
+# ยกเลิก
+machine_rename_no.Text = Cancel
+# เครือข่าย\nยังไม่ได้ต่อ
+h_net.Text = Network\nNot connected
+# อัปเดตไผ่\nเป็นรุ่นล่าสุด
+h_upd.Text = Phai Update\nUp to date
+# ปรับแต่งเครื่อง
+h_themes.Text = Personalize your device
+# จอ\nความละเอียด ขนาด และตัวอักษร
+r_display.Text = Display\nResolution, scale and text
+# เสียง\nความดังและปิดเสียง
+r_sound.Text = Sound\nVolume and mute
+# พลังงานและแบตเตอรี่\nพักเครื่อง ปิดจอ และแบตเตอรี่
+r_power.Text = Power & battery\nSleep, screen off and battery
+# เกี่ยวกับเครื่อง\nชื่อ รุ่น หน่วยความจำ และรุ่นของระบบ
+r_about.Text = About\nName, model, memory and system version
+# เครื่องพิมพ์\nเพิ่มเครื่องพิมพ์ หน้าทดสอบ และงานพิมพ์
+r_sysprint.Text = Printers\nAdd printers, test pages and print jobs
+# บลูทูธ\nหูฟัง ลำโพง เมาส์ แป้นพิมพ์ และโทรศัพท์
+r_bt.Text = Bluetooth\nHeadphones, speakers, mice, keyboards and phones
+# เครื่องพิมพ์\nเพิ่มเครื่องพิมพ์ หน้าทดสอบ และงานพิมพ์
+r_print.Text = Printers\nAdd printers, test pages and print jobs
+# โปรแกรมที่ติดตั้ง\nติดตั้ง ถอน และเปลี่ยนชื่อ
+r_apps.Text = Installed programs\nInstall, remove and rename
+# โปรแกรม Windows\nเปิดโปรแกรม .exe บนไผ่ด้วยสะพานไผ่
+r_windows.Text = Windows programs\nRun .exe programs on Phai with Saphan Phai
+# ผู้ใช้\nคนที่ใช้เครื่องนี้และรหัสผ่าน
+r_users.Text = Users\nPeople on this computer and passwords
+# ออฟฟิศ\nเข้าร่วมเซิร์ฟเวอร์ไผ่ของที่ทำงาน
+r_office.Text = Office\nJoin your workplace's Phai Server
+# ‹ ระบบ
+back.Text = ‹ System
+# ชื่อเครื่อง
+ab_k0.Text = Device name
+# รุ่นเครื่อง
+ab_k1.Text = Model
+# หน่วยประมวลผล
+ab_k2.Text = Processor
+# หน่วยความจำ
+ab_k3.Text = Memory
+# ระบบ
+ab_k4.Text = System
+# Linux
+ab_k5.Text = Linux
+# เปิดเครื่องมาแล้ว
+ab_k6.Text = Up for

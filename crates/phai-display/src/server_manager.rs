@@ -144,16 +144,25 @@ pub fn name_key(typed: &str, k: phai_surface::EditKey) -> Option<phai_surface::E
 pub fn rename_asked(s: &ServerView) -> Result<String, String> {
     let name = s.name_edit.text.trim().to_ascii_lowercase();
     let now = s.data.name_time.first().map(|n| n.1.as_str()).unwrap_or("");
+    match name_problem(&name, now) {
+        Some(why) => Err(why),
+        None => Ok(name),
+    }
+}
+
+/// What is wrong with `name` as the machine's new name (`now`, its name now), if anything: ตั้งค่าไผ่'s
+/// หน้าแรก and จัดการเซิร์ฟเวอร์ say the same.
+pub fn name_problem(name: &str, now: &str) -> Option<String> {
     if name.is_empty() {
-        return Err("พิมพ์ชื่อใหม่ของเครื่องก่อน".into());
+        return Some("พิมพ์ชื่อใหม่ของเครื่องก่อน".into());
     }
-    if name == now {
-        return Err(format!("{name} เป็นชื่อของเครื่องนี้อยู่แล้ว"));
+    if name == now.trim() {
+        return Some(format!("{name} เป็นชื่อของเครื่องนี้อยู่แล้ว"));
     }
-    if !phai_ipc::machine_name_ok(&name) {
-        return Err("ชื่อเครื่องใช้ภาษาอังกฤษตัวเล็ก ตัวเลข และ - ได้ 1-63 ตัว ไม่ขึ้นต้นหรือลงท้ายด้วย - และไม่เป็นตัวเลขล้วน".into());
+    if !phai_ipc::machine_name_ok(name) {
+        return Some("ชื่อเครื่องใช้ภาษาอังกฤษตัวเล็ก ตัวเลข และ - ได้ 1-63 ตัว ไม่ขึ้นต้นหรือลงท้ายด้วย - และไม่เป็นตัวเลขล้วน".into());
     }
-    Ok(name)
+    None
 }
 
 /// The words for phaid's answer to `set-hostname`: the new name, and what the office must change
