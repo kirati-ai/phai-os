@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- สะพานไผ่ (Saphan Phai) mark for monrak.net, 2026-12-10: the Phai family's ring around a bridge of bamboo -
+       an arched culm under a straight deck culm, tied by posts, over water: programs cross from one system to another. -->
+  <defs>
+    <linearGradient id="culm" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1f9d72"/><stop offset="1" stop-color="#0e5c41"/>
+    </linearGradient>
+  </defs>
+  <circle cx="32" cy="32" r="30.5" fill="none" stroke="#12855f" stroke-width="1.6"/>
+  <path d="M10 44Q32 18 54 44" fill="none" stroke="#0e5c41" stroke-width="4.2" stroke-linecap="round"/>
+  <g stroke="#12855f" stroke-width="2.2" stroke-linecap="round">
+    <path d="M18.5 30.5v6.5M25 30.5v2.6M39 30.5v2.6M45.5 30.5v6.5"/>
+  </g>
+  <rect x="7" y="27" width="50" height="4.4" rx="1.2" fill="url(#culm)"/>
+  <path d="M19 27v4.4M32 27v4.4M45 27v4.4" stroke="#c6ecd9" stroke-opacity=".9" stroke-width="1.4"/>
+  <g fill="none" stroke="#5fc2a0" stroke-width="1.6" stroke-linecap="round">
+    <path d="M14 50q3-2 6 0t6 0t6 0t6 0t6 0t6 0"/>
+  </g>
+  <path d="M52 27C52.5 21.5 55.5 18.5 60 18C59.5 23 56.5 26 52 27Z" fill="#2fb07c"/>
+</svg>

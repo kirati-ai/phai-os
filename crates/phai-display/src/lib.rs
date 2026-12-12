@@ -176,8 +176,10 @@ const MARK: &str = include_str!("../../../assets/mark/bamboo.svg");
 /// The mark with light and shade (a logo: gradients), for the colour icon at 40 px and up.
 const LOGO: &str = include_str!("../../../assets/mark/phai-os-logo.svg");
 
-/// The program icons in colour (assets/apps).
-const APP_SVGS: [(&str, &str); 17] = [
+/// The program icons in colour (assets/apps): one set for Phai Desktop and Phai Server (the owner,
+/// 2026-12-12; docs/programs.md). The `*-logo.svg` ones come from the Phai family (a program's own
+/// logo, Studio's ribbon icons) and are read as logos (gradients), the rest as marks.
+const APP_SVGS: [(&str, &str); 27] = [
     ("files", include_str!("../../../assets/apps/files.svg")),
     ("photos", include_str!("../../../assets/apps/photos.svg")),
     ("media", include_str!("../../../assets/apps/media.svg")),
@@ -195,6 +197,18 @@ const APP_SVGS: [(&str, &str); 17] = [
     ("window", include_str!("../../../assets/apps/window.svg")),
     ("settings", include_str!("../../../assets/apps/settings.svg")),
     ("install", include_str!("../../../assets/apps/install.svg")),
+    // drawn 2026-12-12 for what the family had no icon of
+    ("music", include_str!("../../../assets/apps/music.svg")),
+    ("center", include_str!("../../../assets/apps/center.svg")),
+    ("dhcp", include_str!("../../../assets/apps/dhcp.svg")),
+    ("dns", include_str!("../../../assets/apps/dns.svg")),
+    ("net", include_str!("../../../assets/apps/net.svg")),
+    // the family's own (docs/programs.md): สะพานไผ่'s and phai-sql's marks, Studio's ribbon icons
+    ("saphan", include_str!("../../../assets/apps/saphan-logo.svg")),
+    ("sql", include_str!("../../../assets/apps/sql-logo.svg")),
+    ("guide", include_str!("../../../assets/apps/guide-logo.svg")),
+    ("screenshot", include_str!("../../../assets/apps/screenshot-logo.svg")),
+    ("users", include_str!("../../../assets/apps/users-logo.svg")),
 ];
 
 /// Files' and places' colour icons (assets/files): a page with its kind's badge, the side's
@@ -239,7 +253,8 @@ pub fn app_icon(name: &str, px: usize) -> Option<(Vec<u32>, usize, usize)> {
         phai_icon::read(LOGO, phai_icon::Kind::Logo).ok()?
     } else {
         let svg = if name == "mark" { MARK } else { APP_SVGS.iter().chain(FILE_SVGS.iter()).find(|(n, _)| *n == name)?.1 };
-        phai_icon::read(svg, phai_icon::Kind::Mark).ok()?
+        // a mark, or a logo with gradients (the family's `*-logo.svg`)
+        phai_icon::read(svg, phai_icon::Kind::Mark).or_else(|_| phai_icon::read(svg, phai_icon::Kind::Logo)).ok()?
     };
     let img = phai_icon::draw::draw(&i, px, px, (255, 255, 255));
     let out = img
@@ -447,6 +462,28 @@ pub fn look_scaled(w: usize, h: usize, scale: f32) -> Look {
 
 #[cfg(test)]
 mod file_icon_tests {
+    /// Every program icon of the one set (assets/apps, docs/programs.md) is read, marks and the
+    /// family's logos alike, and draws something at 16 px and at 96 (200 % of 48); every program of
+    /// both editions whose icon the set has is drawn in colour, never by a line icon of the same name.
+    #[test]
+    fn every_program_icon_of_the_one_set_draws() {
+        for (name, _) in super::APP_SVGS {
+            for px in [16, 48, 96] {
+                let (img, w, h) = super::app_icon(name, px).unwrap_or_else(|| panic!("{name} is not read"));
+                assert_eq!((w, h), (px, px));
+                let solid = img.iter().filter(|p| *p >> 24 > 200).count();
+                // 5 %: สะพานไผ่'s mark is a thin ring and bridge (18 solid pixels of 256 at 16 px)
+                assert!(solid * 20 > px * px, "{name} at {px}: {solid} solid pixels");
+            }
+        }
+        let has = |n: &str| super::APP_SVGS.iter().any(|(a, _)| *a == n);
+        for a in crate::shell::APPS.iter().chain(crate::shell::SERVER_APPS.iter()) {
+            if a.cmd.starts_with("phai-") || ["settings", "server-manager", "screenshot", "setup", "users", "wine winefile"].contains(&a.cmd) {
+                assert!(has(a.icon), "{} ({}) has no colour icon: {}", a.th, a.cmd, a.icon);
+            }
+        }
+    }
+
     /// An icon drawn on its own when first asked for is the very mask the whole set has under its
     /// name (phai-app's windows no longer draw every icon at their start); a name that is no icon,
     /// or an odd size, is none.

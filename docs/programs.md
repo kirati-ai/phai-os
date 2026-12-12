@@ -30,12 +30,12 @@ Edition: D = Desktop, S = Server. Icon: where it is today; "draw" means nothing 
 | วิดีโอไผ่ · Phai Video | `phai-player` | mpv, Movies & TV | D | `assets/apps/media.svg` |
 | เพลงไผ่ · Phai Music | `phai-music` | Groove, Rhythmbox | D | `assets/apps/music.svg` (drawn 2026-12-12) |
 | ฟอนต์ไผ่ · Phai Fonts | `phai-fonts` | Fonts | D | `assets/apps/fonts.svg` |
-| คู่มือไผ่ · Phai Guide | `phai-help` | Help, Get Started | D | phai-studio `ribbon-icons/help.svg` |
+| คู่มือไผ่ · Phai Guide | `phai-help` | Help, Get Started | D | `assets/apps/guide-logo.svg` (Studio's `ribbon-icons/help.svg`) |
 | ศูนย์โปรแกรมไผ่ · Phai Software | `phai-center` | Microsoft Store, GNOME Software | D | `assets/apps/center.svg` (drawn 2026-12-12) |
-| ผู้ใช้ไผ่ · Phai Users | `phai-users` | User Accounts | D | phai-studio `ribbon-icons/recipients.svg` (to be looked at) |
-| สะพานไผ่ · Saphan Phai | `phai-win` | Wine | D | phai-browser `assets/family/saphan.svg` |
+| ผู้ใช้ไผ่ · Phai Users | `phai-users` | User Accounts | D | `assets/apps/users-logo.svg` (Studio's `ribbon-icons/recipients.svg`) |
+| สะพานไผ่ · Saphan Phai | `phai-win` | Wine | D | `assets/apps/saphan-logo.svg` (phai-browser `assets/family/saphan.svg`) |
 | ตั้งค่าไผ่ · Phai Settings | `settings` (phai-display) | Control Panel, Settings | D S | `assets/apps/settings.svg` |
-| จับภาพจอไผ่ · Phai Screenshot | `screenshot` (phai-display) | Snipping Tool | D | phai-studio `ribbon-icons/screenshot.svg` |
+| จับภาพจอไผ่ · Phai Screenshot | `screenshot` (phai-display) | Snipping Tool | D | `assets/apps/screenshot-logo.svg` (Studio's `ribbon-icons/screenshot.svg`) |
 | ติดตั้งไผ่ · Phai Setup | `setup` (phai-display) | Windows Setup, setup-alpine | D S | `assets/apps/install.svg` |
 | เกี่ยวกับไผ่ · About Phai | `about` (phai-display) | winver | D S | `assets/mark/phai-os-logo.svg` (flat `bamboo.svg` below 40 px) |
 | เทอร์มินัลไผ่ · Phai Terminal | `foot` today; Phai's own to come | Terminal | D S | `assets/apps/terminal.svg` |
@@ -44,16 +44,18 @@ Edition: D = Desktop, S = Server. Icon: where it is today; "draw" means nothing 
 | แจกที่อยู่ไผ่ · Phai DHCP | `phai-roles dhcp` | DHCP Manager | S | `assets/apps/dhcp.svg` (drawn 2026-12-12) |
 | ชื่อเครื่องไผ่ · Phai DNS | `phai-roles dns` | DNS Manager | S | `assets/apps/dns.svg` (drawn 2026-12-12) |
 | เว็บเซิร์ฟเวอร์ไผ่ · Phai Web | `phai-roles web` | IIS Manager | S | `assets/apps/web.svg` (free since Firefox left) |
-| ฐานข้อมูลไผ่ · Phai SQL | `phai-roles sql` | SQL Server's manager | S | phai-sql `docs/brand/phai-sql-mark.svg` |
+| ฐานข้อมูลไผ่ · Phai SQL | `phai-roles sql` | SQL Server's manager | S | `assets/apps/sql-logo.svg` (phai-sql's mark, as phai-browser `assets/family/phai-sql.svg` keeps it) |
 | เครือข่ายไผ่ · Phai Network | `phai-roles net` | Network Connections | S | `assets/apps/net.svg` (drawn 2026-12-12) |
 
 The five that had nothing (เพลงไผ่, ศูนย์โปรแกรมไผ่, แจกที่อยู่ไผ่, ชื่อเครื่องไผ่, เครือข่ายไผ่) were drawn on
 2026-12-12 in assets/apps's style, checked by `phai-icon check` and looked at with `phai-icon contact` at 16-96 px
 on the dark ground and the light one (net's screens and dhcp's lines silver, not slate, so they show on the dark).
-ผู้ใช้ไผ่'s `recipients.svg` is still to be looked at beside the set. Not yet read by phai-display (`APP_SVGS`).
+The family's icons were copied into assets/apps as `NAME-logo.svg` the same day (read as logos: gradients;
+Studio's ribbon icons with `currentColor` made `#3c4a55`, so they read the same on every ground), and phai-display
+reads the whole set (`APP_SVGS`, 27) for the dock and the program panel of both editions; tried on QEMU, Desktop and
+Server (desktop/HANDOFF.md, 2026-12-12). สะพานไผ่'s mark is a thin ring: faint at 16 px.
 
-Also to be done: the icons from outside `assets/apps/` copied into it under the program's name, so phai-display
-reads one folder; the names and icons moved out of `APPS`/`SERVER_APPS` in phai-display's `shell.rs` into each
+Also to be done: the names and icons moved out of `APPS`/`SERVER_APPS` in phai-display's `shell.rs` into each
 program's `.phj` (everything comes out of Studio); the weston examples (ดอกไม้, ควันเขียว, ภาพทดสอบ, จุดคลิก)
 taken off the list people see.
 

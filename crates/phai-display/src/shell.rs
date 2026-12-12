@@ -136,12 +136,12 @@ pub const SERVER_APPS: [App; 14] = [
     App { th: "ไฟล์", en: "Files", cmd: "phai-files", icon: "files" },
     App { th: "สมุดจด", en: "Notes", cmd: "phai-notes", icon: "text" },
     // each role's own program (decision 50); its name is the program's, never its file's (the owner)
-    App { th: "แจกที่อยู่ไผ่", en: "Phai DHCP", cmd: "phai-roles dhcp", icon: "share" },
-    App { th: "ชื่อเครื่องไผ่", en: "Phai DNS", cmd: "phai-roles dns", icon: "list" },
+    App { th: "แจกที่อยู่ไผ่", en: "Phai DHCP", cmd: "phai-roles dhcp", icon: "dhcp" },
+    App { th: "ชื่อเครื่องไผ่", en: "Phai DNS", cmd: "phai-roles dns", icon: "dns" },
     App { th: "เว็บเซิร์ฟเวอร์ไผ่", en: "Phai Web", cmd: "phai-roles web", icon: "web" },
-    App { th: "ฐานข้อมูลไผ่", en: "Phai SQL", cmd: "phai-roles sql", icon: "disk" },
+    App { th: "ฐานข้อมูลไผ่", en: "Phai SQL", cmd: "phai-roles sql", icon: "sql" },
     // the server's network cards, each from DHCP or fixed (เครือข่าย's own program)
-    App { th: "เครือข่ายไผ่", en: "Phai Network", cmd: "phai-roles net", icon: "network" },
+    App { th: "เครือข่ายไผ่", en: "Phai Network", cmd: "phai-roles net", icon: "net" },
     App { th: "ไผ่มีอะไรให้", en: "About Phai", cmd: "about", icon: "help" },
     App { th: "เทอร์มินัลผู้ดูแล", en: "Admin terminal", cmd: "admin-terminal", icon: "terminal" },
     App { th: "ล็อกหน้าจอ", en: "Lock screen (Win+L)", cmd: "lock", icon: "key" },
@@ -343,7 +343,7 @@ pub const APPS: [App; 24] = [
     // วิดีโอไผ่ · Phai Video (phai-player, ภ2, 2026-12-12) in mpv's place; music is เพลงไผ่'s
     App { th: "วิดีโอ", en: "Videos", cmd: "phai-player", icon: "media" },
     App { th: "ดูรูป", en: "Pictures", cmd: "phai-view", icon: "photos" },
-    App { th: "แอป Windows", en: "Wine", cmd: "wine winefile", icon: "window" },
+    App { th: "แอป Windows", en: "Wine", cmd: "wine winefile", icon: "saphan" },
     App { th: "เครื่องคิดเลข", en: "Calculator", cmd: "phai-calc", icon: "calc" },
     App { th: "สมุดจด", en: "Notes", cmd: "phai-notes", icon: "text" },
     App { th: "เทอร์มินัล", en: "Terminal", cmd: "foot", icon: "terminal" },
@@ -357,12 +357,12 @@ pub const APPS: [App; 24] = [
     App { th: "ควันเขียว", en: "Smoke", cmd: "weston-smoke", icon: "network" },
     App { th: "ภาพทดสอบ", en: "Simple SHM", cmd: "weston-simple-shm", icon: "office" },
     App { th: "จุดคลิก", en: "Click dot", cmd: "weston-clickdot", icon: "edit" },
-    App { th: "จับภาพจอ", en: "Screenshot (Print Screen)", cmd: "screenshot", icon: "photos" },
-    App { th: "คู่มือ", en: "Guide", cmd: "phai-help", icon: "help" },
-    App { th: "ศูนย์โปรแกรม", en: "Programs and updates", cmd: "phai-center", icon: "install" },
+    App { th: "จับภาพจอ", en: "Screenshot (Print Screen)", cmd: "screenshot", icon: "screenshot" },
+    App { th: "คู่มือ", en: "Guide", cmd: "phai-help", icon: "guide" },
+    App { th: "ศูนย์โปรแกรม", en: "Programs and updates", cmd: "phai-center", icon: "center" },
     // last, so no program's place in the list moves
     App { th: "ออกจากระบบ", en: "Log out", cmd: "logout", icon: "user" },
-    App { th: "ผู้ใช้", en: "Users", cmd: "users", icon: "user" },
+    App { th: "ผู้ใช้", en: "Users", cmd: "users", icon: "users" },
     // the machine's fonts, looked at, installed and taken out (phai-fonts, 2026-12-11)
     App { th: "ฟอนต์", en: "Fonts", cmd: "phai-fonts", icon: "fonts" },
     // เพลงไผ่ · Phai Music (phai-music, ด8, 2026-12-11)
@@ -2330,7 +2330,7 @@ pub fn desk_list() -> &'static [DeskIcon] {
 pub const DESK_ICONS: [DeskIcon; 5] = [
     DeskIcon { label: "ไผ่มีอะไรให้", icon: "mark", cmd: "about" },
     DeskIcon { label: "ไฟล์", icon: "files", cmd: "phai-files" },
-    DeskIcon { label: "แอป Windows", icon: "window", cmd: "wine winefile" },
+    DeskIcon { label: "แอป Windows", icon: "saphan", cmd: "wine winefile" },
     DeskIcon { label: "ตั้งค่า", icon: "settings", cmd: "settings" },
     DeskIcon { label: "ติดตั้งลงเครื่อง", icon: "install", cmd: "setup" },
 ];
