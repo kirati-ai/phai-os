@@ -422,9 +422,11 @@ fn time_decode(pk: &[Vec<u8>], threads: usize, runs: usize) -> (usize, u64, f64)
 
 /// Speed (release builds, `--ignored --nocapture --test-threads 1`): megapixels of luma decoded
 /// a second, the best of several runs (other programs share the machine), on 1, 4 and 8
-/// threads, for each kind of vector and the 1080p film; then, with PHAI_AV1_STAGES=1, where
-/// the time goes on one thread. PHAI_AV1_FRAMES limits the film's frames (all by default),
-/// PHAI_AV1_RUNS the runs (3), PHAI_AV1_THREAD_COUNTS the thread counts (1,4,8).
+/// threads, for each kind of vector and the 1080p film; then, with PHAI_AV1_STAGES=N, where
+/// the time goes on N threads (per-tile stages are processor time summed over the threads;
+/// TileWall, the post-filters and Frame are wall time). PHAI_AV1_FRAMES limits the film's
+/// frames (all by default), PHAI_AV1_RUNS the runs (3), PHAI_AV1_THREAD_COUNTS the thread
+/// counts (1,4,8).
 #[test]
 #[ignore]
 fn speed() {
@@ -452,14 +454,14 @@ fn speed() {
             line += &format!("  {threads}t: {:.1} Mpx/s {:.1} fps", px as f64 / s / 1e6, n as f64 / s);
         }
         println!("{name}:{line}");
-        if std::env::var_os("PHAI_AV1_STAGES").is_some() {
+        if let Some(st_threads) = std::env::var("PHAI_AV1_STAGES").ok().and_then(|t| t.parse::<usize>().ok()) {
             super::prof::start(true);
-            let (_, _, s) = time_decode(pk, 1, 1);
+            let (_, _, s) = time_decode(pk, st_threads.max(1), 1);
             super::prof::start(false);
             let st = super::prof::read();
             let get = |k: &str| st.iter().find(|(x, _)| format!("{x:?}") == k).map_or(0.0, |v| v.1);
             let inner = get("Coeffs") + get("MvPred") + get("Intra") + get("Inter") + get("Recon");
-            let mut parts = format!("    1 thread {s:.2}s: parse {:.0}%", (get("Tiles") - inner) / s * 100.0);
+            let mut parts = format!("    {st_threads} thread(s) {s:.2}s: parse {:.0}%", (get("Tiles") - inner) / s * 100.0);
             for (k, v) in &st {
                 if !matches!(k, super::prof::Stage::Tiles) && *v > 0.0 {
                     // Warp and Obmc are inside Inter

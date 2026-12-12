@@ -106,6 +106,7 @@ impl FrameMi {
 
 /// decode_frame: the tiles, then decode_frame_wrapup. Gives what the reference slots keep.
 pub fn decode_frame(seq: &SequenceHeader, hdr: &FrameHeader, refs: &[RefInfo; 8], data: &[Option<Arc<RefData>>; 8], tiles: &[&[u8]], threads: usize) -> Result<RefData, Error> {
+    let _frame = super::prof::time(super::prof::Stage::Frame);
     let num_planes = seq.num_planes;
     // the CDFs the frame starts from: the defaults, or a reference's with their counts cleared
     let copies = super::prof::time(super::prof::Stage::Copies);
@@ -168,7 +169,7 @@ pub fn decode_frame(seq: &SequenceHeader, hdr: &FrameHeader, refs: &[RefInfo; 8]
     // the motion field estimation (7.9), when the frame uses its references' motion vectors
     if hdr.use_ref_frame_mvs && !hdr.frame_is_intra {
         let _t = super::prof::time(super::prof::Stage::MotionField);
-        f.motion_field = super::mvpred::motion_field_estimation(&f);
+        f.motion_field = super::mvpred::motion_field_estimation(&f, threads);
     }
     let f = f;
     let num_tiles = hdr.tile_cols * hdr.tile_rows;
@@ -186,6 +187,7 @@ pub fn decode_frame(seq: &SequenceHeader, hdr: &FrameHeader, refs: &[RefInfo; 8]
         let saved = (t == hdr.context_update_tile_id && !hdr.disable_frame_end_update_cdf).then(|| td.cdf.clone());
         Ok(TileOut { mi: td.mi, planes: td.planes, org: td.org, lr: td.lr_units, cdfs: saved })
     };
+    let tile_wall = super::prof::time(super::prof::Stage::TileWall);
     let outs: Vec<Result<TileOut, Error>> = if threads <= 1 || num_tiles == 1 {
         (0..num_tiles).map(run).collect()
     } else {
@@ -217,6 +219,7 @@ pub fn decode_frame(seq: &SequenceHeader, hdr: &FrameHeader, refs: &[RefInfo; 8]
         }
         slots.into_iter().map(|s| s.unwrap_or(Err(Error::Bad("an AV1 tile was not decoded")))).collect()
     };
+    drop(tile_wall);
     let mut tile_outs = Vec::with_capacity(num_tiles);
     for o in outs {
         tile_outs.push(o?);

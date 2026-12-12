@@ -70,21 +70,21 @@ pub fn loop_filter(f: &FrameCtx, fmi: &FrameMi, planes: &mut [Plane; 3], threads
             let items: Vec<(usize, Vec<&mut [u16]>)> = cut.into_iter().enumerate().map(|(s, v)| (s * BAND, v)).collect();
             let run = |(x0, rows): (usize, Vec<&mut [u16]>)| {
                 let mut view = Rows { rows, x0, y0: 0 };
-                // each column of 4x4s top down (the edges of different columns touch different
-                // samples, so this is the spec's order for every sample)
+                // row by row of 4x4s, left to right (the spec's order; the samples of a column
+                // are only touched by the edges in that column, top down)
                 let x1 = (x0 + BAND).min(pw);
-                for xp in (x0..x1).step_by(4) {
-                    let col = (xp << sx) >> 2;
-                    if col >= f.mi_cols {
+                for yp in (0..ph).step_by(4) {
+                    let row = (yp << sy) >> 2;
+                    if row >= f.mi_rows {
                         break;
                     }
-                    let mut yp = 0;
-                    while yp < ph {
-                        let row = (yp << sy) >> 2;
-                        if row >= f.mi_rows {
+                    let mut xp = x0;
+                    while xp < x1 {
+                        let col = (xp << sx) >> 2;
+                        if col >= f.mi_cols {
                             break;
                         }
-                        yp += edge(f, fmi, &levels, &mut view, plane, 1, row, col, pw, ph);
+                        xp += edge(f, fmi, &levels, &mut view, plane, 1, row, col, pw, ph);
                     }
                 }
             };
@@ -94,7 +94,7 @@ pub fn loop_filter(f: &FrameCtx, fmi: &FrameMi, planes: &mut [Plane; 3], threads
 }
 
 /// Runs `run` on each item, on up to `threads` threads.
-fn for_each<T: Send>(items: Vec<T>, threads: usize, run: impl Fn(T) + Sync) {
+pub(super) fn for_each<T: Send>(items: Vec<T>, threads: usize, run: impl Fn(T) + Sync) {
     let threads = threads.min(items.len());
     if threads <= 1 {
         items.into_iter().for_each(run);
@@ -190,9 +190,11 @@ impl Rows<'_> {
     }
 }
 
-/// The edge loop filter process (7.14.2) for the edge at mi (row, col). Gives how far on (in
-/// this plane's samples, across the edges) the next edge can be: the 4x4s inside a transform
-/// block are never edges (is_tx_edge needs the position a multiple of the transform's size).
+/// The edge loop filter process (7.14.2) for the edge at mi (row, col). Gives how far on along
+/// the row (in this plane's samples) the next edge to look at is: for vertical edges, the 4x4s
+/// inside a transform block are never edges (is_tx_edge needs the position a multiple of the
+/// transform's width); for horizontal ones, the 4x4s along the rest of a transform block's
+/// width answer is_tx_edge, skip and the block edge as this one does.
 #[allow(clippy::too_many_arguments)]
 fn edge(f: &FrameCtx, fmi: &FrameMi, levels: &Levels, view: &mut Rows, plane: usize, pass: usize, row: usize, col: usize, pw: usize, ph: usize) -> usize {
     super::prof::count(super::prof::Stage::LfEdges);
@@ -216,14 +218,15 @@ fn edge(f: &FrameCtx, fmi: &FrameMi, levels: &Levels, view: &mut Rows, plane: us
     let plane_size = SUBSAMPLED_SIZE[m.mi_size as usize][sx][sy] as usize;
     let is_block_edge = if pass == 0 { xp % block_width(plane_size).max(1) == 0 } else { yp % block_height(plane_size).max(1) == 0 };
     let is_tx_edge = if pass == 0 { xp % (TX_WIDTH[tx_sz] as usize) == 0 } else { yp % (TX_HEIGHT[tx_sz] as usize) == 0 };
-    let tx_len = if pass == 0 { TX_WIDTH[tx_sz] } else { TX_HEIGHT[tx_sz] } as usize;
-    let pos = if pass == 0 { xp } else { yp };
-    let step = tx_len.max(4) - pos % tx_len.max(4);
+    let tx_w = (TX_WIDTH[tx_sz] as usize).max(4);
+    let step = tx_w - xp % tx_w;
     let is_intra = m.ref_frame[0] <= INTRA_FRAME;
     let apply = is_tx_edge && (is_block_edge || !m.skip || is_intra);
     if !apply {
         return step;
     }
+    // past here, the 4x4 beside may differ (its neighbour across the edge, for pass 1)
+    let step = if pass == 0 { step } else { 4 };
     // the filter size process (7.14.3)
     let prev_tx_sz = lf_tx(prev_row, prev_col);
     let base = if pass == 0 { TX_WIDTH[prev_tx_sz].min(TX_WIDTH[tx_sz]) } else { TX_HEIGHT[prev_tx_sz].min(TX_HEIGHT[tx_sz]) } as usize;

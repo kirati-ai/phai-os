@@ -51,71 +51,103 @@ fn project(v8: i32, delta: i32, dst_sign: i32, max8: i32, max_off8: i32) -> Opti
 }
 
 /// The motion field estimation process (7.9): MotionFieldMvs for each reference frame, at 8x8,
-/// (MiRows / 2) x (MiCols / 2), -32768 where nothing was projected.
-pub fn motion_field_estimation(f: &FrameCtx) -> Vec<Vec<[i32; 2]>> {
+/// (MiRows / 2) x (MiCols / 2), -32768 where nothing was projected. MAX_OFFSET_HEIGHT is 0, so a
+/// vector projected from a row of 8x8s lands in the same band of 8 rows (64 luma rows): the bands
+/// are worked out on `threads` threads, each going through the sources in the spec's order, so
+/// the field is the same on any number.
+pub fn motion_field_estimation(f: &FrameCtx, threads: usize) -> Vec<Vec<[i32; 2]>> {
     let h = f.hdr;
     let w8 = f.mi_cols >> 1;
     let h8 = f.mi_rows >> 1;
     let invalid = [-(1 << 15), -(1 << 15)];
-    let mut field = vec![vec![invalid; w8 * h8]; 8];
     let dist = |a: u32, b: u32| FrameHeader::relative_dist(f.seq, a, b);
-    // the projection process (7.9.2)
-    let projection = |field: &mut Vec<Vec<[i32; 2]>>, src: i8, dst_sign: i32| -> bool {
+    // whether a source can be projected (7.9.2's checks before its loop)
+    let usable = |src: i8| -> bool {
         let src_idx = h.ref_frame_idx[(src - LAST_FRAME) as usize];
         let r = &f.refs[src_idx];
         let Some(d) = f.data[src_idx].as_ref() else { return false };
-        if r.mi_rows != f.mi_rows || r.mi_cols != f.mi_cols || r.frame_type == INTRA_ONLY_FRAME || r.frame_type == KEY_FRAME {
-            return false;
-        }
-        if d.mf_ref_frames.len() < f.mi_rows * f.mi_cols || d.mf_mvs.len() < f.mi_rows * f.mi_cols {
-            return false;
-        }
-        for y8 in 0..h8 {
-            for x8 in 0..w8 {
-                let row = 2 * y8 + 1;
-                let col = 2 * x8 + 1;
-                let src_ref = d.mf_ref_frames[row * f.mi_cols + col];
-                if src_ref <= INTRA_FRAME {
-                    continue;
-                }
-                let ref_to_cur = dist(h.order_hints[src as usize], h.order_hint);
-                let ref_offset = dist(h.order_hints[src as usize], d.saved_order_hints[src_ref as usize]);
-                let valid = ref_to_cur.abs() <= MAX_FRAME_DISTANCE && ref_offset.abs() <= MAX_FRAME_DISTANCE && ref_offset > 0;
-                if !valid {
-                    continue;
-                }
-                let m = d.mf_mvs[row * f.mi_cols + col];
-                let mv = [m[0] as i32, m[1] as i32];
-                let proj = mv_projection(mv, ref_to_cur * dst_sign, ref_offset);
-                let Some(pos_y8) = project(y8 as i32, proj[0], dst_sign, h8 as i32, MAX_OFFSET_HEIGHT) else { continue };
-                let Some(pos_x8) = project(x8 as i32, proj[1], dst_sign, w8 as i32, MAX_OFFSET_WIDTH) else { continue };
-                for dst in LAST_FRAME..=ALTREF_FRAME {
-                    let ref_to_dst = dist(h.order_hint, h.order_hints[dst as usize]);
-                    field[dst as usize][pos_y8 as usize * w8 + pos_x8 as usize] = mv_projection(mv, ref_to_dst, ref_offset);
-                }
-            }
-        }
-        true
+        !(r.mi_rows != f.mi_rows || r.mi_cols != f.mi_cols || r.frame_type == INTRA_ONLY_FRAME || r.frame_type == KEY_FRAME)
+            && d.mf_ref_frames.len() >= f.mi_rows * f.mi_cols
+            && d.mf_mvs.len() >= f.mi_rows * f.mi_cols
     };
+    // the sources projected, in the spec's order (7.9.1), with their dstSign
+    let mut sources: Vec<(i8, i32)> = Vec::with_capacity(4);
     let last_idx = h.ref_frame_idx[0];
     let cur_gold = h.order_hints[GOLDEN_FRAME as usize];
     let last_alt = f.data[last_idx].as_ref().map(|d| d.saved_order_hints[ALTREF_FRAME as usize]);
-    if last_alt.is_some_and(|a| a != cur_gold) {
-        projection(&mut field, LAST_FRAME, -1);
+    if last_alt.is_some_and(|a| a != cur_gold) && usable(LAST_FRAME) {
+        sources.push((LAST_FRAME, -1));
     }
     let mut ref_stamp = MFMV_STACK_SIZE as i32 - 2;
-    if dist(h.order_hints[BWDREF_FRAME as usize], h.order_hint) > 0 && projection(&mut field, BWDREF_FRAME, 1) {
+    if dist(h.order_hints[BWDREF_FRAME as usize], h.order_hint) > 0 && usable(BWDREF_FRAME) {
+        sources.push((BWDREF_FRAME, 1));
         ref_stamp -= 1;
     }
-    if dist(h.order_hints[ALTREF2_FRAME as usize], h.order_hint) > 0 && projection(&mut field, ALTREF2_FRAME, 1) {
+    if dist(h.order_hints[ALTREF2_FRAME as usize], h.order_hint) > 0 && usable(ALTREF2_FRAME) {
+        sources.push((ALTREF2_FRAME, 1));
         ref_stamp -= 1;
     }
-    if dist(h.order_hints[ALTREF_FRAME as usize], h.order_hint) > 0 && ref_stamp >= 0 && projection(&mut field, ALTREF_FRAME, 1) {
+    if dist(h.order_hints[ALTREF_FRAME as usize], h.order_hint) > 0 && ref_stamp >= 0 && usable(ALTREF_FRAME) {
+        sources.push((ALTREF_FRAME, 1));
         ref_stamp -= 1;
     }
-    if ref_stamp >= 0 {
-        projection(&mut field, LAST2_FRAME, -1);
+    if ref_stamp >= 0 && usable(LAST2_FRAME) {
+        sources.push((LAST2_FRAME, -1));
     }
+    let mut field: Vec<Vec<[i32; 2]>> = (0..8).map(|_| vec![invalid; w8 * h8]).collect();
+    if sources.is_empty() || w8 == 0 || h8 == 0 {
+        return field;
+    }
+    // the distances of the loop, worked out once: refToDst for each destination
+    let ref_to_dst: [i32; 8] = std::array::from_fn(|dst| if dst >= LAST_FRAME as usize { dist(h.order_hint, h.order_hints[dst]) } else { 0 });
+    // the bands: band k holds rows 8k..8k+8 of each destination's field
+    let band = 8 * w8;
+    let nb = h8.div_ceil(8);
+    let mut bands: Vec<(usize, Vec<&mut [[i32; 2]]>)> = (0..nb).map(|k| (k, Vec::with_capacity(8))).collect();
+    for fd in field.iter_mut().skip(LAST_FRAME as usize) {
+        for (k, chunk) in fd.chunks_mut(band).enumerate() {
+            bands[k].1.push(chunk);
+        }
+    }
+    let run = |(k, mut out): (usize, Vec<&mut [[i32; 2]]>)| {
+        // the projection process (7.9.2) for each source, over this band's rows
+        for &(src, dst_sign) in &sources {
+            let src_idx = h.ref_frame_idx[(src - LAST_FRAME) as usize];
+            let Some(d) = f.data[src_idx].as_ref() else { continue };
+            let ref_to_cur = dist(h.order_hints[src as usize], h.order_hint);
+            // refOffset for each of the source's own references, None when not valid
+            let offsets: [Option<i32>; 8] = std::array::from_fn(|sr| {
+                let ref_offset = dist(h.order_hints[src as usize], d.saved_order_hints[sr]);
+                (ref_to_cur.abs() <= MAX_FRAME_DISTANCE && ref_offset.abs() <= MAX_FRAME_DISTANCE && ref_offset > 0).then_some(ref_offset)
+            });
+            for y8 in k * 8..(k * 8 + 8).min(h8) {
+                let row = 2 * y8 + 1;
+                let refs = &d.mf_ref_frames[row * f.mi_cols..(row + 1) * f.mi_cols];
+                let mvs = &d.mf_mvs[row * f.mi_cols..(row + 1) * f.mi_cols];
+                for x8 in 0..w8 {
+                    let col = 2 * x8 + 1;
+                    let src_ref = refs[col];
+                    if src_ref <= INTRA_FRAME {
+                        continue;
+                    }
+                    let Some(ref_offset) = offsets[src_ref as usize & 7] else { continue };
+                    let m = mvs[col];
+                    let mv = [m[0] as i32, m[1] as i32];
+                    let proj = mv_projection(mv, ref_to_cur * dst_sign, ref_offset);
+                    let Some(pos_y8) = project(y8 as i32, proj[0], dst_sign, h8 as i32, MAX_OFFSET_HEIGHT) else { continue };
+                    let Some(pos_x8) = project(x8 as i32, proj[1], dst_sign, w8 as i32, MAX_OFFSET_WIDTH) else { continue };
+                    // inside this band (MAX_OFFSET_HEIGHT is 0)
+                    let at = (pos_y8 as usize - k * 8) * w8 + pos_x8 as usize;
+                    for (i, o) in out.iter_mut().enumerate() {
+                        if let Some(e) = o.get_mut(at) {
+                            *e = mv_projection(mv, ref_to_dst[i + LAST_FRAME as usize], ref_offset);
+                        }
+                    }
+                }
+            }
+        }
+    };
+    super::lf::for_each(bands, threads, run);
     field
 }
 
