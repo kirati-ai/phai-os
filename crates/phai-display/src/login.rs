@@ -42,7 +42,7 @@ pub fn area(w: i32, h: i32) -> Rect {
 }
 
 /// What the curtain shows.
-const CURTAIN: [&str; 4] = ["time", "date", "os_th", "os_en"];
+const CURTAIN: [&str; 5] = ["time", "date", "os_th", "os_en", "os_ver"];
 
 /// The date in Thai, as written formally: วันพฤหัสบดีที่ 10 ธันวาคม พ.ศ. 2569.
 fn date_line(when: &When) -> String {
@@ -73,7 +73,9 @@ pub fn live(l: &shell::Login, when: &When, thai: bool) -> Live {
     // and which edition (the owner: "และบอกด้วยว่า ไผ่ server หรือ desktop")
     let (th, en) = if shell::server() { ("เซิร์ฟเวอร์", "Server") } else { ("เดสก์ท็อป", "Desktop") };
     live.text.insert("os_th".into(), format!("ระบบปฏิบัติการไผ่ · {th}"));
-    live.text.insert("os_en".into(), format!("Phai Operating System · {en} v. {}", env!("CARGO_PKG_VERSION")));
+    // the English name as large as the Thai, the edition and its version on a line of their own
+    live.text.insert("os_en".into(), "Phai Operating System".into());
+    live.text.insert("os_ver".into(), format!("{en} v. {}", env!("CARGO_PKG_VERSION")));
     live.text.insert("who".into(), l.who.clone());
     live.text.insert("asks".into(), l.asks());
     // the field: a name is no secret (shown, no eye); a password is dots until its eye is pressed
@@ -124,6 +126,7 @@ pub fn live(l: &shell::Login, when: &When, thai: bool) -> Live {
     } else {
         live.hidden.insert("os_th".into());
         live.hidden.insert("os_en".into());
+        live.hidden.insert("os_ver".into());
     }
     live
 }
@@ -244,7 +247,7 @@ mod tests {
         let (tall_time, tall_card) = (place(1280, 800, &l, "time").unwrap(), place(1280, 800, &l, "card").unwrap());
         for (w, h) in [(720, 400), (1024, 600), (800, 480)] {
             l.curtain = true;
-            let (time, os) = (place(w, h, &l, "time").unwrap(), place(w, h, &l, "os_en").unwrap());
+            let (time, os) = (place(w, h, &l, "time").unwrap(), place(w, h, &l, "os_ver").unwrap());
             assert!(time.y >= 0 && os.bottom() <= h, "{w}x{h}: {time:?} {os:?}");
             l.curtain = false;
             let card = place(w, h, &l, "card").unwrap();
@@ -295,7 +298,13 @@ mod tests {
         assert_eq!(shown.text["time"], "09:05:07");
         assert_eq!(shown.text["date"], "วันพฤหัสบดีที่ 10 ธันวาคม พ.ศ. 2569");
         assert_eq!(shown.text["os_th"], "ระบบปฏิบัติการไผ่ · เดสก์ท็อป");
-        assert!(shown.text["os_en"].starts_with("Phai Operating System · Desktop v. "));
+        assert_eq!(shown.text["os_en"], "Phai Operating System");
+        assert!(shown.text["os_ver"].starts_with("Desktop v. "), "{}", shown.text["os_ver"]);
+        // as large as the Thai name, the version on its own line under it
+        let font = |id: &str| FORM.controls.iter().find(|c| c.id == id).map(|c| (c.font_size, c.bounds)).unwrap();
+        let (th, en, ver) = (font("os_th"), font("os_en"), font("os_ver"));
+        assert_eq!(en.0, th.0);
+        assert!(ver.1[1] >= en.1[1] + en.1[3], "the version under the name");
         for id in ["card", "password", "who", "people"] {
             assert!(live.hidden.contains(id), "{id} shown under the curtain");
         }
