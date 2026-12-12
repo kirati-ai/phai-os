@@ -39,6 +39,18 @@ mod tables;
 mod tile;
 mod transform;
 
+/// Warped_Filters (for simd.rs's tests).
+#[cfg(test)]
+pub(crate) fn warped_filters() -> [[i16; 8]; 193] {
+    tables::WARPED_FILTERS
+}
+
+/// Subpel_Filters (for simd.rs's tests).
+#[cfg(test)]
+pub(crate) fn subpel_filters() -> [[[i16; 8]; 16]; 6] {
+    tables::SUBPEL_FILTERS
+}
+
 #[cfg(test)]
 mod tests;
 

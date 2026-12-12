@@ -1177,7 +1177,7 @@ dependencies = [
 
 [[package]]
 name = "phai-chart"
-version = "0.2.25"
+version = "0.2.26"
 
 [[package]]
 name = "phai-clean"
@@ -1188,7 +1188,7 @@ dependencies = [
 
 [[package]]
 name = "phai-counter"
-version = "0.2.25"
+version = "0.2.26"
 
 [[package]]
 name = "phai-cron"
@@ -1342,7 +1342,7 @@ version = "0.1.0"
 
 [[package]]
 name = "phai-gpu"
-version = "0.2.25"
+version = "0.2.26"
 dependencies = [
  "bytemuck",
  "wgpu",
@@ -1366,7 +1366,7 @@ version = "0.1.0"
 
 [[package]]
 name = "phai-icon"
-version = "0.2.25"
+version = "0.2.26"
 
 [[package]]
 name = "phai-image"
@@ -1556,7 +1556,7 @@ dependencies = [
 
 [[package]]
 name = "phai-surface"
-version = "0.2.25"
+version = "0.2.26"
 dependencies = [
  "phai-chart",
  "phai-gpu",
@@ -1574,7 +1574,7 @@ version = "0.1.0"
 
 [[package]]
 name = "phai-theme"
-version = "0.2.25"
+version = "0.2.26"
 
 [[package]]
 name = "phai-tls"
@@ -1585,7 +1585,7 @@ dependencies = [
 
 [[package]]
 name = "phai-ui"
-version = "0.2.25"
+version = "0.2.26"
 dependencies = [
  "phai-chart",
  "phai-counter",
@@ -1659,7 +1659,7 @@ dependencies = [
 
 [[package]]
 name = "phai-webview"
-version = "0.2.25"
+version = "0.2.26"
 
 [[package]]
 name = "phai-wifi"

@@ -479,7 +479,7 @@ fn speed() {
 }
 
 /// The 1080p film (when it is here): the same frames on 1, 4 and 8 threads (its first 48 frames,
-/// or PHAI_AV1_FRAMES), and what the stream uses.
+/// or PHAI_AV1_FRAMES), with one digest of them all to compare with another run.
 #[test]
 #[ignore]
 fn film_same_on_threads() {
@@ -497,7 +497,9 @@ fn film_same_on_threads() {
     for t in [4, 8] {
         assert_eq!(decode(t), one, "{t} threads differ from 1");
     }
-    println!("{} frames of the film the same on 1, 4 and 8 threads", one.len());
+    // one digest of all the frames, to compare runs (PHAI_SIMD=plain against the SIMD)
+    let all = hex(&phai_crypto::md::md5(one.concat().as_bytes()));
+    println!("{} frames of the film the same on 1, 4 and 8 threads (all frames' MD5s: {all})", one.len());
 }
 
 /// Every vector, frame by frame: prints what matches (run by hand, `--ignored --nocapture`).

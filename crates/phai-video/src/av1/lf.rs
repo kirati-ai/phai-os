@@ -9,6 +9,7 @@ use super::consts::*;
 use super::decode::{FrameCtx, FrameMi};
 use super::tables::{SUBSAMPLED_SIZE, TX_HEIGHT, TX_WIDTH};
 use super::Plane;
+use crate::simd::Av1Lines as Lines;
 
 /// Columns (pass 1) of a plane's samples given to one thread at a time.
 const BAND: usize = 64;
@@ -269,7 +270,7 @@ fn edge(f: &FrameCtx, grid: &LfGrid, levels: &Levels, view: &mut Rows, plane: us
     let _t = super::prof::time(super::prof::Stage::LfFilter);
     let mut lines: Lines = [[0; 4]; 16];
     let on = view.load(pass, xp, yp, reach, pw, ph, &mut lines);
-    if let Some((lo, hi)) = filter4(&mut lines, on, plane, limit, blimit, thresh, filter_size, bd) {
+    if let Some((lo, hi)) = crate::simd::av1_lf_filter4(&mut lines, on, plane, limit, blimit, thresh, filter_size, bd) {
         view.store(pass, xp, yp, lo, hi, on, &lines);
     }
     step
@@ -404,175 +405,4 @@ fn level(f: &FrameCtx, i: usize, segment: usize, rf: i8, mode_type: usize, delta
         lvl = lvl.clamp(0, MAX_LOOP_FILTER);
     }
     lvl
-}
-
-/// The 4 lines of an edge side by side: `v[k][l]` is line l's sample k - 8 from the edge (q0 at
-/// k = 8, p0 at 7).
-type Lines = [[i32; 4]; 16];
-
-/// The sample filtering process (7.14.6) on the 4 lines of an edge at once (`on`: the lines
-/// inside the plane). Every choice of the spec is made for each line, as a selection between
-/// values worked out for all four, so the arithmetic runs on the four lines together. Gives the
-/// range of k it may have changed.
-#[allow(clippy::too_many_arguments)]
-fn filter4(v: &mut Lines, on: [bool; 4], plane: usize, limit: i32, blimit: i32, thresh: i32, filter_size: usize, bd: u32) -> Option<(usize, usize)> {
-    // each choice is a mask per line (-1 or 0), and each result a selection by it, so the four
-    // lines run together with no branches
-    type L = [i32; 4];
-    #[inline(always)]
-    fn ad(a: L, b: L) -> L {
-        std::array::from_fn(|l| (a[l] - b[l]).abs())
-    }
-    #[inline(always)]
-    fn gt(a: L, k: i32) -> L {
-        std::array::from_fn(|l| -((a[l] > k) as i32))
-    }
-    #[inline(always)]
-    fn or(a: L, b: L) -> L {
-        std::array::from_fn(|l| a[l] | b[l])
-    }
-    #[inline(always)]
-    fn and(a: L, b: L) -> L {
-        std::array::from_fn(|l| a[l] & b[l])
-    }
-    #[inline(always)]
-    fn not(a: L) -> L {
-        std::array::from_fn(|l| !a[l])
-    }
-    #[inline(always)]
-    fn sel(m: L, a: L, b: L) -> L {
-        std::array::from_fn(|l| (a[l] & m[l]) | (b[l] & !m[l]))
-    }
-    let sh = bd - 8;
-    let one = 1i32 << sh;
-    let thresh_bd = thresh << sh;
-    let limit_bd = limit << sh;
-    let blimit_bd = blimit << sh;
-    let filter_len = if filter_size == 4 {
-        4
-    } else if plane != 0 {
-        6
-    } else if filter_size == 8 {
-        8
-    } else {
-        16
-    };
-    let (p3, p2, p1, p0) = (v[4], v[5], v[6], v[7]);
-    let (q0, q1, q2, q3) = (v[8], v[9], v[10], v[11]);
-    // the filter mask process (7.14.6.2)
-    let (ap1, aq1) = (ad(p1, p0), ad(q1, q0));
-    let hev = or(gt(ap1, thresh_bd), gt(aq1, thresh_bd));
-    let edge: L = std::array::from_fn(|l| ad(p0, q0)[l] * 2 + (ad(p1, q1)[l] >> 1));
-    let mut bad = or(or(gt(ap1, limit_bd), gt(aq1, limit_bd)), gt(edge, blimit_bd));
-    if filter_len >= 6 {
-        bad = or(bad, or(gt(ad(p2, p1), limit_bd), gt(ad(q2, q1), limit_bd)));
-    }
-    if filter_len >= 8 {
-        bad = or(bad, or(gt(ad(p3, p2), limit_bd), gt(ad(q3, q2), limit_bd)));
-    }
-    let apply = and(on.map(|o| -(o as i32)), not(bad));
-    if apply == [0; 4] {
-        return None;
-    }
-    let mut flat = [0; 4];
-    if filter_size >= 8 {
-        let mut m = or(or(gt(ap1, one), gt(aq1, one)), or(gt(ad(p2, p0), one), gt(ad(q2, q0), one)));
-        if filter_len >= 8 {
-            m = or(m, or(gt(ad(p3, p0), one), gt(ad(q3, q0), one)));
-        }
-        flat = not(m);
-    }
-    let mut flat2 = [0; 4];
-    if filter_size >= 16 {
-        // p4..p6 lie 5..7 samples before the edge, q4..q6 4..6 after it
-        let mut m = [0; 4];
-        for k in 4..=6usize {
-            m = or(m, or(gt(ad(v[7 - k], p0), one), gt(ad(v[8 + k], q0), one)));
-        }
-        flat2 = not(m);
-    }
-    // the narrow filter process (7.14.6.3), for every line
-    let lo = -(1i32 << (bd - 1));
-    let hi = (1i32 << (bd - 1)) - 1;
-    let off = 0x80 << sh;
-    let c = |x: i32| x.max(lo).min(hi);
-    let mut narrow = [[0i32; 4]; 4];
-    for l in 0..4 {
-        let (ps1, ps0, qs0, qs1) = (p1[l] - off, p0[l] - off, q0[l] - off, q1[l] - off);
-        let f0 = c(ps1 - qs1) & hev[l];
-        let f = c(f0 + 3 * (qs0 - ps0));
-        let f1 = c(f + 4) >> 3;
-        let f2 = c(f + 3) >> 3;
-        let fh = (f1 + 1) >> 1;
-        narrow[0][l] = (p1[l] & hev[l]) | ((c(ps1 + fh) + off) & !hev[l]);
-        narrow[1][l] = c(ps0 + f2) + off;
-        narrow[2][l] = c(qs0 - f1) + off;
-        narrow[3][l] = (q1[l] & hev[l]) | ((c(qs1 - fh) + off) & !hev[l]);
-    }
-    // which lines take which filter
-    let all = [-1; 4];
-    let use_narrow = and(apply, if filter_size == 4 { all } else { not(flat) });
-    let wide_lines = if filter_size > 4 { and(apply, flat) } else { [0; 4] };
-    let use_w4 = if filter_size >= 16 { and(wide_lines, flat2) } else { [0; 4] };
-    let use_w3 = and(wide_lines, not(use_w4));
-    // the wide filters read the samples before any change, so they go first
-    let mut reach = 2;
-    if wide_lines != [0; 4] {
-        // the wide filter process (7.14.6.4): log2 3 (8 luma, 6 chroma) and log2 4 (16)
-        let w4 = if use_w4 != [0; 4] { Some(wide::<6, 1, 4>(v)) } else { None };
-        let (n3, w3) = if plane == 0 { (3, wide::<3, 0, 3>(v)) } else { (2, wide::<2, 1, 3>(v)) };
-        for i in -n3..n3 {
-            let k = (i + 8) as usize;
-            v[k] = sel(use_w3, w3[(i + 6) as usize], v[k]);
-        }
-        reach = n3.max(2) as usize;
-        if let Some(w4) = w4 {
-            for i in -6isize..6 {
-                let k = (i + 8) as usize;
-                v[k] = sel(use_w4, w4[(i + 6) as usize], v[k]);
-            }
-            reach = 6;
-        }
-    }
-    for (k, nv) in (6..10).zip(narrow) {
-        v[k] = sel(use_narrow, nv, v[k]);
-    }
-    Some((8 - reach, 8 + reach))
-}
-
-/// The wide filter process (7.14.6.4) on the 4 lines for n, n2 and log2Size, F[i] at out[i + 6]
-/// for i in -n..n (fixed numbers, so the loops unroll).
-#[inline(always)]
-fn wide<const N: isize, const N2: isize, const LOG2: u32>(src: &Lines) -> [[i32; 4]; 12] {
-    // t(i) = the sum of F[clamp(i + j)] for |j| <= n, plus that for |j| <= n2 (the taps of 2),
-    // each kept as a running sum from one i to the next
-    let at = |p: isize| src[(p.clamp(-(N + 1), N) + 8) as usize];
-    let mut outer = [0i32; 4];
-    let mut inner = [0i32; 4];
-    for j in -N..=N {
-        let s = at(-N + j);
-        for l in 0..4 {
-            outer[l] += s[l];
-        }
-    }
-    for j in -N2..=N2 {
-        let s = at(-N + j);
-        for l in 0..4 {
-            inner[l] += s[l];
-        }
-    }
-    let mut out = [[0i32; 4]; 12];
-    for i in -N..N {
-        for l in 0..4 {
-            out[(i + 6) as usize][l] = (outer[l] + inner[l] + (1 << (LOG2 - 1))) >> LOG2;
-        }
-        // on to i + 1
-        let (o_out, o_in) = (at(i - N), at(i + N + 1));
-        let (i_out, i_in) = (at(i - N2), at(i + N2 + 1));
-        for l in 0..4 {
-            outer[l] += o_in[l] - o_out[l];
-            inner[l] += i_in[l] - i_out[l];
-        }
-    }
-    out
 }

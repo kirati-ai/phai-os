@@ -176,12 +176,10 @@ fn direction(f: &FrameCtx, luma: &Plane, r: usize, c: usize) -> (usize, i32) {
     (y_dir, (best_cost - cost[(y_dir + 4) & 7]) >> 10)
 }
 
-/// A sample outside the frame in the block's window (CdefAvailable is 0 for it): constrain
-/// gives 0 for it, as large as it is, and it is left out of the maximum.
-const OUTSIDE: i32 = 1 << 29;
-
 /// Window row length: the block and 2 samples each side (the farthest tap).
 const WIN: usize = 12;
+
+use crate::simd::AV1_CDEF_OUTSIDE as OUTSIDE;
 
 /// The CDEF filter process (7.15.3) for one plane of the 8x8 block at mi (r, c). The block and
 /// the 2 samples around it are read once into a window; samples outside the frame are marked,
@@ -240,35 +238,15 @@ fn filter(f: &FrameCtx, cur: &[Plane; 3], band: &mut [&mut [u16]; 3], band_y: us
             }
         }
     }
+    let mut filtered = [[0i32; 8]; 8];
+    let win: &[i32; 144] = &win;
+    crate::simd::av1_cdef_filter(win, &taps, w, hh, &mut filtered);
     let by = band_y >> sy;
     let out = &mut band[plane];
-    for i in 0..hh {
-        let center = (i + 2) * WIN + 2;
-        let xs = &win[center..center + w];
-        let mut sum = [0i32; 8];
-        let mut max = [0i32; 8];
-        let mut min = [0i32; 8];
-        max[..w].copy_from_slice(xs);
-        min[..w].copy_from_slice(xs);
-        for &(off, weight, thr, sh) in &taps {
-            let at = (center as isize + off) as usize;
-            let ps = &win[at..at + w];
-            for j in 0..w {
-                let x = xs[j];
-                let p = ps[j];
-                // constrain (7.15.3); 0 when the threshold is 0
-                let diff = p - x;
-                let ad = diff.abs();
-                let v = (thr - (ad >> sh)).max(0).min(ad);
-                sum[j] += weight * if diff < 0 { -v } else { v };
-                max[j] = max[j].max(if p == OUTSIDE { x } else { p });
-                min[j] = min[j].min(p);
-            }
-        }
+    for (i, row) in filtered.iter().enumerate().take(hh) {
         let o = (y0 + i - by) * src.stride + x0;
-        for (j, d) in out[o..o + w].iter_mut().enumerate() {
-            let s = sum[j];
-            *d = (xs[j] + ((8 + s - (s < 0) as i32) >> 4)).clamp(min[j], max[j]) as u16;
+        for (d, &v) in out[o..o + w].iter_mut().zip(row) {
+            *d = v as u16;
         }
     }
 }

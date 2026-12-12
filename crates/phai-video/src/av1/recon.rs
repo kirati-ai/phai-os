@@ -24,8 +24,8 @@ pub struct Scratch {
     /// Inter prediction's work (inter.rs): the reference samples it reads, the filter's
     /// intermediate rows, the two predictions, the blending mask (its row length in mask_w),
     /// and the block's local warp (LocalValid, LocalWarpParams).
-    pub fetch: Vec<i32>,
-    pub inter: Vec<i32>,
+    pub fetch: Vec<i16>,
+    pub inter: Vec<i16>,
     pub preds: [Vec<i32>; 2],
     pub obmc: Vec<i32>,
     pub mask: Vec<u8>,

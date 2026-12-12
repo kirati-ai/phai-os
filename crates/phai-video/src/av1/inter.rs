@@ -207,7 +207,7 @@ struct Src<'a> {
 
 impl Src<'_> {
     /// The `w` x `h` samples from (x0, y0), edges repeated, into `out` (w wide).
-    fn rows<T: From<u16> + Copy>(&self, x0: isize, y0: isize, w: usize, h: usize, out: &mut [T]) {
+    fn rows(&self, x0: isize, y0: isize, w: usize, h: usize, out: &mut [i16]) {
         let inside_x = x0 >= 0 && x0 + w as isize - 1 <= self.last.0 && x0 - self.org.0 >= 0 && x0 - self.org.0 + w as isize <= self.size.0;
         for (r, o) in out.chunks_exact_mut(w).take(h).enumerate() {
             let y = (y0 + r as isize).clamp(0, self.last.1) - self.org.1;
@@ -216,12 +216,12 @@ impl Src<'_> {
             if inside_x {
                 let s = (x0 - self.org.0) as usize;
                 for (d, &v) in o.iter_mut().zip(&row[s..s + w]) {
-                    *d = T::from(v);
+                    *d = v as i16;
                 }
             } else {
                 for (c, d) in o.iter_mut().enumerate() {
                     let x = (x0 + c as isize).clamp(0, self.last.0) - self.org.0;
-                    *d = T::from(row[x.clamp(0, self.size.0 - 1) as usize]);
+                    *d = row[x.clamp(0, self.size.0 - 1) as usize] as i16;
                 }
             }
         }
@@ -340,8 +340,8 @@ impl TileDecoder<'_> {
             // not scaled: one filter for the whole block each way, xf and yf below 1024
             let kh = &fhs[((xf >> 6) & SUBPEL_MASK as i64) as usize];
             let kv = &fvs[((yf >> 6) & SUBPEL_MASK as i64) as usize];
-            filter_rows(&fetch, cols, kh, w, r0, &mut inter);
-            filter_cols(&inter, kv, w, h, r1, out);
+            crate::simd::av1_filter_rows(&fetch, cols, kh, w, r0, &mut inter);
+            crate::simd::av1_filter_cols(&inter, kv, w, h, r1, out);
         } else {
             for r in 0..inter_h {
                 let row = &fetch[r * cols..(r + 1) * cols];
@@ -351,9 +351,9 @@ impl TileDecoder<'_> {
                     let base = (p >> 10) as usize;
                     let mut s = 0i32;
                     for t in 0..8 {
-                        s += k[t] as i32 * row[base + t];
+                        s += k[t] as i32 * row[base + t] as i32;
                     }
-                    inter[r * w + c] = round2(s as i64, r0) as i32;
+                    inter[r * w + c] = round2(s as i64, r0).clamp(-32768, 32767) as i16;
                 }
             }
             for r in 0..h {
@@ -393,40 +393,38 @@ impl TileDecoder<'_> {
         // the 15 x 15 reference samples the 8x8 reads, from (ix4 - 7, iy4 - 7); samples and the
         // filtered values (at most about 23000 either way at any bit depth) fit in i16, so each
         // output is a dot product of 8 i16s
-        let mut win = [Px(0); 15 * 15];
+        let mut win = [0i16; 15 * 15];
         let cx = (ix4 - 7).clamp(-(1 << 30), 1 << 30) as isize;
         let cy = (iy4 - 7).clamp(-(1 << 30), 1 << 30) as isize;
         src.rows(cx, cy, 15, 15, &mut win);
-        let win: [i16; 15 * 15] = win.map(|p| p.0);
-        // the horizontal filter, kept column by column (inter_t[i2][i1]) for the vertical one
-        let mut inter_t = [[0i16; 16]; 8];
-        let add0 = (1i32 << round.0) >> 1;
         // (warpValid keeps 4|alpha| + 7|beta| and 4|gamma| + 4|delta| under 1 << 16, so the
         // positions fit in i32)
-        let offs32 = |v: i32| ((((v + (1 << (WARPEDDIFF_PREC_BITS - 1))) >> WARPEDDIFF_PREC_BITS) + WARPEDPIXEL_PREC_SHIFTS as i32).clamp(0, 192)) as usize;
+        let offs32 = |v: i32| ((((v + (1 << (WARPEDDIFF_PREC_BITS - 1))) >> WARPEDDIFF_PREC_BITS) + WARPEDPIXEL_PREC_SHIFTS as i32).clamp(0, 192)) as u8;
         let (sx4, sy4) = (sx4 as i32, sy4 as i32);
-        for i1 in 0..15 {
-            let row = &win[i1 * 15..i1 * 15 + 15];
+        // the filter of each output: the horizontal filter's 15 rows of 8, the vertical one's 8 x 8
+        let mut hoff = [0u8; 120];
+        for (i1, o) in hoff.chunks_exact_mut(8).enumerate() {
             let base = sx4 - 4 * alpha + beta * (i1 as i32 - 7);
-            for i2 in 0..8 {
-                let s = dot8(&WARPED_FILTERS[offs32(base + alpha * i2 as i32)], &row[i2..i2 + 8]);
-                inter_t[i2][i1] = ((s + add0) >> round.0) as i16;
+            for (i2, v) in o.iter_mut().enumerate() {
+                *v = offs32(base + alpha * i2 as i32);
             }
         }
-        // the vertical filter
+        let mut voff = [0u8; 64];
+        for (r, o) in voff.chunks_exact_mut(8).enumerate() {
+            let base = sy4 - 4 * gamma + delta * (r as i32 - 4);
+            for (i2, v) in o.iter_mut().enumerate() {
+                *v = offs32(base + gamma * i2 as i32);
+            }
+        }
+        let pred = crate::simd::av1_warp8x8(&win, &WARPED_FILTERS, &hoff, &voff, round.0, round.1);
+        // the rows and columns of the 8x8 inside the block
         let lim_i = (h as i64 - i8 as i64 * 8 - 4).min(4);
         let lim_j = (w as i64 - j8 as i64 * 8 - 4).min(4);
         let nj = (lim_j + 4).clamp(0, 8) as usize;
-        let add1 = (1i32 << round.1) >> 1;
         for i1 in -4i64..lim_i {
             let oy = (i8 as i64 * 8 + i1 + 4) as usize;
             let ox = j8 * 8;
-            let at = (i1 + 4) as usize;
-            let base = sy4 - 4 * gamma + delta * i1 as i32;
-            for (i2, d) in out[oy * w + ox..oy * w + ox + nj].iter_mut().enumerate() {
-                let s = dot8(&WARPED_FILTERS[offs32(base + gamma * i2 as i32)], &inter_t[i2][at..at + 8]);
-                *d = (s + add1) >> round.1;
-            }
+            out[oy * w + ox..oy * w + ox + nj].copy_from_slice(&pred[(i1 + 4) as usize][..nj]);
         }
         Ok(())
     }
@@ -620,21 +618,9 @@ impl TileDecoder<'_> {
         let (o, stride) = self.offset(plane, x, y);
         let max32 = max as i32;
         if !is_compound && !is_inter_intra {
-            let pl = &mut self.planes[plane];
-            for (src, dst) in preds[0].chunks_exact(w).zip(pl.data[o..].chunks_mut(stride)).take(h) {
-                for (d, &v) in dst[..w].iter_mut().zip(src) {
-                    *d = v.clamp(0, max32) as u16;
-                }
-            }
+            crate::simd::av1_put(&preds[0], None, w, h, 0, max32, &mut self.planes[plane].data[o..], stride);
         } else if is_compound && b.compound_type == COMPOUND_AVERAGE {
-            let pl = &mut self.planes[plane];
-            let sh = 1 + post;
-            let add = 1 << (sh - 1);
-            for ((a, bb), dst) in preds[0].chunks_exact(w).zip(preds[1].chunks_exact(w)).zip(pl.data[o..].chunks_mut(stride)).take(h) {
-                for ((d, &x), &y) in dst[..w].iter_mut().zip(a).zip(bb) {
-                    *d = ((x + y + add) >> sh).clamp(0, max32) as u16;
-                }
-            }
+            crate::simd::av1_put(&preds[0], Some(&preds[1]), w, h, 1 + post, max32, &mut self.planes[plane].data[o..], stride);
         } else if is_compound && b.compound_type == COMPOUND_DISTANCE {
             let pl = &mut self.planes[plane];
             let sh = 4 + post;
@@ -792,70 +778,4 @@ impl TileDecoder<'_> {
         self.scratch.obmc = obmc;
         Ok(())
     }
-}
-
-/// The horizontal filter of 7.11.3.4 when it is not scaled: each of `inter`'s rows (w wide)
-/// from `fetch`'s (cols wide), Round2 by r0.
-fn filter_rows(fetch: &[i32], cols: usize, k: &[i16; 8], w: usize, r0: u32, inter: &mut [i32]) {
-    let add = 1 << r0 >> 1;
-    for (src, dst) in fetch.chunks_exact(cols).zip(inter.chunks_exact_mut(w)) {
-        let src = &src[..w + 7];
-        dst.fill(add);
-        for (t, &kt) in k.iter().enumerate() {
-            let kt = kt as i32;
-            if kt == 0 {
-                continue;
-            }
-            for (d, &v) in dst.iter_mut().zip(&src[t..t + w]) {
-                *d += kt * v;
-            }
-        }
-        for d in dst.iter_mut() {
-            *d >>= r0;
-        }
-    }
-}
-
-/// The vertical filter of 7.11.3.4 when it is not scaled: `out` (w x h) from `inter`, Round2
-/// by r1.
-fn filter_cols(inter: &[i32], k: &[i16; 8], w: usize, h: usize, r1: u32, out: &mut [i32]) {
-    let add = 1 << r1 >> 1;
-    for (r, dst) in out.chunks_exact_mut(w).take(h).enumerate() {
-        dst.fill(add);
-        for (t, &kt) in k.iter().enumerate() {
-            let kt = kt as i32;
-            if kt == 0 {
-                continue;
-            }
-            let src = &inter[(r + t) * w..(r + t + 1) * w];
-            for (d, &v) in dst.iter_mut().zip(src) {
-                *d += kt * v;
-            }
-        }
-        for d in dst.iter_mut() {
-            *d >>= r1;
-        }
-    }
-}
-
-/// A sample as i16 (Src::rows into an i16 buffer; samples are at most 12 bits).
-#[derive(Clone, Copy)]
-struct Px(i16);
-
-impl From<u16> for Px {
-    #[inline(always)]
-    fn from(v: u16) -> Px {
-        Px(v as i16)
-    }
-}
-
-/// The 8-tap sum of 7.11.3.5's filters.
-#[inline(always)]
-fn dot8(k: &[i16; 8], s: &[i16]) -> i32 {
-    let s: &[i16; 8] = s[..8].try_into().unwrap_or(&[0; 8]);
-    let mut acc = 0i32;
-    for t in 0..8 {
-        acc += k[t] as i32 * s[t] as i32;
-    }
-    acc
 }
