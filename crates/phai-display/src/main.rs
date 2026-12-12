@@ -746,15 +746,15 @@ mod desk {
         read(account::LIVE_USER)
     }
 
-    /// The login page for `people`, with "someone of the office" when this machine joined one;
+    /// The login page for `people`, with someone else typed by name (of the office, when this
+    /// machine joined one);
     /// its curtain down (the time over the grove) until a key or a press lifts it.
     fn login_page(people: Vec<(String, String)>, first: &str) -> shell::Login {
         let mut l = shell::Login::of(people, first);
         l.curtain = true;
-        match std::fs::read_to_string(account::OFFICE_FILE).ok().and_then(|t| account::office_name(&t)) {
-            Some(server) => l.with_office(&server),
-            None => l,
-        }
+        // ผู้ใช้อื่น on every machine (the owner, 2026-12-13), คนอื่นในออฟฟิศ on an office's
+        let office = std::fs::read_to_string(account::OFFICE_FILE).ok().and_then(|t| account::office_name(&t));
+        l.with_other(office.as_deref())
     }
 
     /// The wind in the login page's grove (the owner, 2026-12-10: "ต้นไผ่แต่ละต้น เอนไปมา พร้อมด้วย

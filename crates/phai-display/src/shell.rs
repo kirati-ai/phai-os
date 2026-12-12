@@ -1750,6 +1750,9 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
         if let Some(a) = s.power_ask {
             crate::power_ask::draw(&mut Surface { c, look }, w, h, a, std::time::Instant::now(), None);
         }
+        // the pointer, on the login page too (it was left out: the mouse worked unseen; the owner,
+        // 2026-12-13: "ใช้เมาส์ไม่ได้ ไม่เห็นเม้าส์น่ะ")
+        draw_cursor(c, s.cursor, s.pointer.0, s.pointer.1);
         return;
     }
     // installing from the CD: the installer alone on the bamboo, no icons, dock or menu
