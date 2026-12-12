@@ -37,7 +37,12 @@ version=$(sed -n '/^\[workspace.package\]/,/^\[/ s/^version *= *"\(.*\)"/\1/p' "
 [ -n "$version" ] || die "no version in Cargo.toml"
 echo ">>> Phai Desktop $version"
 echo ">>> The rules of clean (blueprint 2.8): phai-clean"
-cargo run --offline --release -q --manifest-path "$root/Cargo.toml" -p phai-clean -- "$root" || die "a rule of clean does not hold (blueprint 2.8); see above"
+cargo run --offline --release -q --manifest-path "$root/Cargo.toml" -p phai-clean -- "$root" || {
+	# a test CD (PHAI_TEST_KEY=1) only warns: it is for seeing work in progress, never given away
+	# (the owner, 2026-12-12: "test เข้าใจไหม"); a CD for people stops here
+	[ "${PHAI_TEST_KEY:-}" = 1 ] || die "a rule of clean does not hold (blueprint 2.8); see above"
+	echo "!!! a rule of clean does not hold (see above): a TEST CD goes on, one for people would stop here"
+}
 echo ">>> Building phai and phai-display for Alpine (musl, x86_64)"
 cargo build --offline --release --target x86_64-unknown-linux-musl --manifest-path "$root/Cargo.toml" -p phai -p phai-display -p phai-install -p phai-calc -p phai-notes -p phai-files -p phai-view -p phai-fonts -p phai-help -p phai-center -p phai-win -p phai-users -p phai-init -p phai-rc -p phai-initramfs -p phai-splash -p phai-wifi -p phai-ssh -p phai-music -p phai-player -p phai-bluetooth
 mkdir -p "$desktop/iso/overlay/usr/local/bin"

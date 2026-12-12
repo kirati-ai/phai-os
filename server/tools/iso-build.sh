@@ -45,7 +45,12 @@ echo ">>> Phai Server $version${test_build:+ (TEST build)}"
 arch=${ARCH:-x86_64}
 case "$arch" in x86_64 | aarch64) ;; *) die "ARCH is x86_64 or aarch64" ;; esac
 echo ">>> The rules of clean (blueprint 2.8): phai-clean"
-cargo run --offline --release -q --manifest-path "$root/Cargo.toml" -p phai-clean -- "$root" || die "a rule of clean does not hold (blueprint 2.8); see above"
+cargo run --offline --release -q --manifest-path "$root/Cargo.toml" -p phai-clean -- "$root" || {
+	# a test CD (PHAI_TEST_KEY=1) only warns: it is for seeing work in progress, never given away
+	# (the owner, 2026-12-12: "test เข้าใจไหม"); a CD for people stops here
+	[ "${PHAI_TEST_KEY:-}" = 1 ] || die "a rule of clean does not hold (blueprint 2.8); see above"
+	echo "!!! a rule of clean does not hold (see above): a TEST CD goes on, one for people would stop here"
+}
 echo ">>> Building phai and phaid for Alpine (musl, $arch)"
 cargo build --offline --release --target "$arch-unknown-linux-musl" --manifest-path "$root/Cargo.toml"
 for p in phai phaid phai-install phai-display phai-files phai-notes phai-ntp phai-cron phai-dhcp phai-dns phai-roles phai-web phai-fw phai-ssh phai-smb phai-print phai-init phai-rc phai-initramfs phai-splash; do
