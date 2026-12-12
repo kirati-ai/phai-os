@@ -40,9 +40,12 @@ pub enum Stage {
     /// of decode_frame.
     TileWall,
     Frame,
+    /// Inside LoopFilter: the samples loaded, filtered and stored (the rest is the edges'
+    /// set-up).
+    LfFilter,
 }
 
-pub const STAGES: [Stage; 20] = [
+pub const STAGES: [Stage; 21] = [
     Stage::Tiles,
     Stage::Coeffs,
     Stage::MvPred,
@@ -63,6 +66,7 @@ pub const STAGES: [Stage; 20] = [
     Stage::LfFiltered,
     Stage::TileWall,
     Stage::Frame,
+    Stage::LfFilter,
 ];
 
 #[cfg(test)]
@@ -72,8 +76,8 @@ mod on {
     use std::time::Instant;
 
     pub static ON: AtomicBool = AtomicBool::new(false);
-    pub static NS: [AtomicU64; 20] = [const { AtomicU64::new(0) }; 20];
-    pub static CALLS: [AtomicU64; 20] = [const { AtomicU64::new(0) }; 20];
+    pub static NS: [AtomicU64; 21] = [const { AtomicU64::new(0) }; 21];
+    pub static CALLS: [AtomicU64; 21] = [const { AtomicU64::new(0) }; 21];
 
     pub struct Timer(Option<(usize, Instant)>);
 

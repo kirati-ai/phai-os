@@ -359,20 +359,29 @@ impl Decoder {
         let ch = (h + ssy as usize) >> ssy as usize;
         let mut planes: [Vec<u16>; 3] = Default::default();
         let mid = 1u16 << (info.bit_depth - 1);
+        // the rows copied by bands of 64 on threads
+        let mut items: Vec<(usize, usize, &mut [u16])> = Vec::new();
         for (i, plane) in planes.iter_mut().enumerate() {
             let (pw, ph) = if i == 0 { (w, h) } else { (cw, ch) };
             match data {
-                Some(d) if i == 0 || seq.num_planes > 1 => {
-                    let src = &d.planes[i];
-                    let mut v = Vec::with_capacity(pw * ph);
-                    for y in 0..ph {
-                        v.extend_from_slice(&src.data[y * src.stride..y * src.stride + pw]);
-                    }
-                    *plane = v;
+                Some(_) if i == 0 || seq.num_planes > 1 => {
+                    *plane = vec![0; pw * ph];
+                    items.extend(plane.chunks_mut((64 * pw).max(1)).enumerate().map(|(k, c)| (i, k * 64, c)));
                 }
                 // monochrome: the chroma planes at the middle value
                 _ => *plane = vec![mid; pw * ph],
             }
+        }
+        if let Some(d) = data {
+            let copy = |(i, y0, band): (usize, usize, &mut [u16])| {
+                let pw = if i == 0 { w } else { cw };
+                let src = &d.planes[i];
+                for (y, row) in band.chunks_mut(pw.max(1)).enumerate() {
+                    let s = (y0 + y) * src.stride;
+                    row.copy_from_slice(&src.data[s..s + pw]);
+                }
+            };
+            lf::for_each(items, self.thread_count(), copy);
         }
         let mut f = Frame {
             width: w as u32,
@@ -389,7 +398,7 @@ impl Decoder {
         drop(t);
         if seq.film_grain_params_present && grain.apply_grain && data.is_some() {
             let _t = prof::time(prof::Stage::FilmGrain);
-            grain::apply(seq, grain, &mut f);
+            grain::apply(seq, grain, &mut f, self.thread_count());
         }
         Ok(f)
     }

@@ -390,7 +390,6 @@ impl TileDecoder<'_> {
         let sx4 = x4 & ((1 << WARPEDMODEL_PREC_BITS) - 1);
         let iy4 = y4 >> WARPEDMODEL_PREC_BITS;
         let sy4 = y4 & ((1 << WARPEDMODEL_PREC_BITS) - 1);
-        let offs = |v: i64| (round2(v, WARPEDDIFF_PREC_BITS) + WARPEDPIXEL_PREC_SHIFTS as i64).clamp(0, 192) as usize;
         // the 15 x 15 reference samples the 8x8 reads, from (ix4 - 7, iy4 - 7); samples and the
         // filtered values (at most about 23000 either way at any bit depth) fit in i16, so each
         // output is a dot product of 8 i16s
@@ -402,11 +401,15 @@ impl TileDecoder<'_> {
         // the horizontal filter, kept column by column (inter_t[i2][i1]) for the vertical one
         let mut inter_t = [[0i16; 16]; 8];
         let add0 = (1i32 << round.0) >> 1;
+        // (warpValid keeps 4|alpha| + 7|beta| and 4|gamma| + 4|delta| under 1 << 16, so the
+        // positions fit in i32)
+        let offs32 = |v: i32| ((((v + (1 << (WARPEDDIFF_PREC_BITS - 1))) >> WARPEDDIFF_PREC_BITS) + WARPEDPIXEL_PREC_SHIFTS as i32).clamp(0, 192)) as usize;
+        let (sx4, sy4) = (sx4 as i32, sy4 as i32);
         for i1 in 0..15 {
             let row = &win[i1 * 15..i1 * 15 + 15];
+            let base = sx4 - 4 * alpha + beta * (i1 as i32 - 7);
             for i2 in 0..8 {
-                let sxv = sx4 + alpha as i64 * (i2 as i64 - 4) + beta as i64 * (i1 as i64 - 7);
-                let s = dot8(&WARPED_FILTERS[offs(sxv)], &row[i2..i2 + 8]);
+                let s = dot8(&WARPED_FILTERS[offs32(base + alpha * i2 as i32)], &row[i2..i2 + 8]);
                 inter_t[i2][i1] = ((s + add0) >> round.0) as i16;
             }
         }
@@ -419,9 +422,9 @@ impl TileDecoder<'_> {
             let oy = (i8 as i64 * 8 + i1 + 4) as usize;
             let ox = j8 * 8;
             let at = (i1 + 4) as usize;
+            let base = sy4 - 4 * gamma + delta * i1 as i32;
             for (i2, d) in out[oy * w + ox..oy * w + ox + nj].iter_mut().enumerate() {
-                let syv = sy4 + gamma as i64 * (i2 as i64 - 4) + delta as i64 * i1;
-                let s = dot8(&WARPED_FILTERS[offs(syv)], &inter_t[i2][at..at + 8]);
+                let s = dot8(&WARPED_FILTERS[offs32(base + gamma * i2 as i32)], &inter_t[i2][at..at + 8]);
                 *d = (s + add1) >> round.1;
             }
         }

@@ -247,24 +247,35 @@ fn wiener(f: &FrameCtx, u: &LrUnit, win: &[i32], r: &Rect, out: &mut [u16], out_
     let offset = 1i32 << (bd + FILTER_BITS - round0 - 1);
     let limit = (1i32 << (bd + 1 + FILTER_BITS - round0)) - 1;
     let ww = r.w + 6;
+    // each pass tap by tap over whole rows, in i32 (the sums stay under 1 << 26 at 12 bits)
     let mut inter = vec![0i32; (r.h + 6) * r.w];
-    for row in 0..r.h + 6 {
-        for c in 0..r.w {
-            let mut s = 0;
-            for (t, &k) in hf.iter().enumerate() {
-                s += k * win[row * ww + c + t];
+    let mut acc = vec![0i32; r.w];
+    for (row, dst) in inter.chunks_exact_mut(r.w.max(1)).enumerate().take(r.h + 6) {
+        let src = &win[row * ww..row * ww + ww];
+        acc.fill(0);
+        for (t, &k) in hf.iter().enumerate() {
+            for (a, &x) in acc.iter_mut().zip(&src[t..t + r.w]) {
+                *a += k * x;
             }
-            inter[row * r.w + c] = (round2(s as i64, round0) as i32).clamp(-offset, limit - offset);
+        }
+        let half = 1i32 << (round0 - 1);
+        for (d, &a) in dst.iter_mut().zip(&acc) {
+            *d = ((a + half) >> round0).clamp(-offset, limit - offset);
         }
     }
     let max = (1i32 << bd) - 1;
+    let half = 1i32 << (round1 - 1);
     for row in 0..r.h {
-        for c in 0..r.w {
-            let mut s = 0;
-            for (t, &k) in vf.iter().enumerate() {
-                s += k * inter[(row + t) * r.w + c];
+        acc.fill(0);
+        for (t, &k) in vf.iter().enumerate() {
+            let src = &inter[(row + t) * r.w..(row + t + 1) * r.w];
+            for (a, &x) in acc.iter_mut().zip(src) {
+                *a += k * x;
             }
-            out[row * out_w + r.x + c] = (round2(s as i64, round1) as i32).clamp(0, max) as u16;
+        }
+        let dst = &mut out[row * out_w + r.x..row * out_w + r.x + r.w];
+        for (d, &a) in dst.iter_mut().zip(&acc) {
+            *d = ((a + half) >> round1).clamp(0, max) as u16;
         }
     }
 }

@@ -13,7 +13,8 @@ use super::Plane;
 /// Rows (pass 0) or columns (pass 1) of a plane's samples given to one thread at a time.
 const BAND: usize = 64;
 
-/// The loop filter process (7.14.1).
+/// The loop filter process (7.14.1). The planes touch only their own samples, so the vertical
+/// edges of all planes are done together, then the horizontal ones (one set of threads each).
 pub fn loop_filter(f: &FrameCtx, fmi: &FrameMi, planes: &mut [Plane; 3], threads: usize) {
     let h = f.hdr;
     if h.loop_filter_level[0] == 0 && h.loop_filter_level[1] == 0 {
@@ -21,44 +22,53 @@ pub fn loop_filter(f: &FrameCtx, fmi: &FrameMi, planes: &mut [Plane; 3], threads
     }
     let threads = threads.max(1);
     let levels = Levels::new(f);
-    for (plane, pl) in planes.iter_mut().enumerate().take(f.num_planes) {
-        if plane != 0 && h.loop_filter_level[1 + plane] == 0 {
-            continue;
+    let dims: [(usize, usize); 3] = std::array::from_fn(|p| (planes[p].w, planes[p].h));
+    let active = |plane: usize, pl: &Plane| plane < f.num_planes && !(plane != 0 && h.loop_filter_level[1 + plane] == 0) && !pl.data.is_empty();
+    // pass 0: the vertical edges, by bands of rows
+    {
+        let mut bands: Vec<(usize, usize, usize, &mut [u16])> = Vec::new();
+        for (plane, pl) in planes.iter_mut().enumerate() {
+            if !active(plane, pl) {
+                continue;
+            }
+            let stride = pl.stride;
+            for (i, d) in pl.data.chunks_mut(BAND * stride).enumerate() {
+                bands.push((plane, stride, i * BAND, d));
+            }
         }
-        if pl.data.is_empty() {
-            continue;
-        }
-        let (sx, sy) = f.ss(plane);
-        let stride = pl.stride;
-        let (pw, ph) = (pl.w, pl.h);
-        // pass 0: the vertical edges, by bands of rows
-        {
-            let bands: Vec<(usize, &mut [u16])> = pl.data.chunks_mut(BAND * stride).enumerate().map(|(i, d)| (i * BAND, d)).collect();
-            let run = |(y0, d): (usize, &mut [u16])| {
-                let rows = d.len() / stride;
-                let mut view = Rows { rows: d.chunks_mut(stride).collect(), x0: 0, y0 };
-                for yp in (y0..y0 + rows).step_by(4) {
-                    let row = (yp << sy) >> 2;
-                    if row >= f.mi_rows {
+        let run = |(plane, stride, y0, d): (usize, usize, usize, &mut [u16])| {
+            let (sx, sy) = f.ss(plane);
+            let (pw, ph) = dims[plane];
+            let rows = d.len() / stride;
+            let mut view = Rows { rows: d.chunks_mut(stride).collect(), x0: 0, y0 };
+            for yp in (y0..y0 + rows).step_by(4) {
+                let row = (yp << sy) >> 2;
+                if row >= f.mi_rows {
+                    break;
+                }
+                let mut xp = 0;
+                while xp < pw {
+                    let col = (xp << sx) >> 2;
+                    if col >= f.mi_cols {
                         break;
                     }
-                    let mut xp = 0;
-                    while xp < pw {
-                        let col = (xp << sx) >> 2;
-                        if col >= f.mi_cols {
-                            break;
-                        }
-                        xp += edge(f, fmi, &levels, &mut view, plane, 0, row, col, pw, ph);
-                    }
+                    xp += edge(f, fmi, &levels, &mut view, plane, 0, row, col, pw, ph);
                 }
-            };
-            for_each(bands, threads, run);
-        }
-        // pass 1: the horizontal edges, by strips of columns
-        {
+            }
+        };
+        for_each(bands, threads, run);
+    }
+    // pass 1: the horizontal edges, by strips of columns
+    {
+        let mut items: Vec<(usize, usize, Vec<&mut [u16]>)> = Vec::new();
+        for (plane, pl) in planes.iter_mut().enumerate() {
+            if !active(plane, pl) {
+                continue;
+            }
+            let (pw, ph) = (pl.w, pl.h);
             let strips = pw.div_ceil(BAND);
             let mut cut: Vec<Vec<&mut [u16]>> = (0..strips).map(|_| Vec::with_capacity(ph)).collect();
-            for row in pl.data.chunks_mut(stride).take(ph) {
+            for row in pl.data.chunks_mut(pl.stride).take(ph) {
                 let mut rest = row;
                 for (s, v) in cut.iter_mut().enumerate() {
                     let n = if s + 1 == strips { rest.len() } else { BAND.min(rest.len()) };
@@ -67,29 +77,31 @@ pub fn loop_filter(f: &FrameCtx, fmi: &FrameMi, planes: &mut [Plane; 3], threads
                     rest = b;
                 }
             }
-            let items: Vec<(usize, Vec<&mut [u16]>)> = cut.into_iter().enumerate().map(|(s, v)| (s * BAND, v)).collect();
-            let run = |(x0, rows): (usize, Vec<&mut [u16]>)| {
-                let mut view = Rows { rows, x0, y0: 0 };
-                // row by row of 4x4s, left to right (the spec's order; the samples of a column
-                // are only touched by the edges in that column, top down)
-                let x1 = (x0 + BAND).min(pw);
-                for yp in (0..ph).step_by(4) {
-                    let row = (yp << sy) >> 2;
-                    if row >= f.mi_rows {
+            items.extend(cut.into_iter().enumerate().map(|(s, v)| (plane, s * BAND, v)));
+        }
+        let run = |(plane, x0, rows): (usize, usize, Vec<&mut [u16]>)| {
+            let (sx, sy) = f.ss(plane);
+            let (pw, ph) = dims[plane];
+            let mut view = Rows { rows, x0, y0: 0 };
+            // row by row of 4x4s, left to right (the spec's order; the samples of a column
+            // are only touched by the edges in that column, top down)
+            let x1 = (x0 + BAND).min(pw);
+            for yp in (0..ph).step_by(4) {
+                let row = (yp << sy) >> 2;
+                if row >= f.mi_rows {
+                    break;
+                }
+                let mut xp = x0;
+                while xp < x1 {
+                    let col = (xp << sx) >> 2;
+                    if col >= f.mi_cols {
                         break;
                     }
-                    let mut xp = x0;
-                    while xp < x1 {
-                        let col = (xp << sx) >> 2;
-                        if col >= f.mi_cols {
-                            break;
-                        }
-                        xp += edge(f, fmi, &levels, &mut view, plane, 1, row, col, pw, ph);
-                    }
+                    xp += edge(f, fmi, &levels, &mut view, plane, 1, row, col, pw, ph);
                 }
-            };
-            for_each(items, threads, run);
-        }
+            }
+        };
+        for_each(items, threads, run);
     }
 }
 
@@ -216,10 +228,11 @@ fn edge(f: &FrameCtx, fmi: &FrameMi, levels: &Levels, view: &mut Rows, plane: us
     let lf_tx = |r: usize, c: usize| fmi.at((r >> sy) << sy, (c >> sx) << sx).lf_tx[plane] as usize;
     let tx_sz = lf_tx(row, col);
     let plane_size = SUBSAMPLED_SIZE[m.mi_size as usize][sx][sy] as usize;
-    let is_block_edge = if pass == 0 { xp % block_width(plane_size).max(1) == 0 } else { yp % block_height(plane_size).max(1) == 0 };
-    let is_tx_edge = if pass == 0 { xp % (TX_WIDTH[tx_sz] as usize) == 0 } else { yp % (TX_HEIGHT[tx_sz] as usize) == 0 };
+    // (block and transform sizes are powers of two: & in place of %)
+    let is_block_edge = if pass == 0 { xp & (block_width(plane_size).max(1) - 1) == 0 } else { yp & (block_height(plane_size).max(1) - 1) == 0 };
+    let is_tx_edge = if pass == 0 { xp & (TX_WIDTH[tx_sz] as usize - 1) == 0 } else { yp & (TX_HEIGHT[tx_sz] as usize - 1) == 0 };
     let tx_w = (TX_WIDTH[tx_sz] as usize).max(4);
-    let step = tx_w - xp % tx_w;
+    let step = tx_w - (xp & (tx_w - 1));
     let is_intra = m.ref_frame[0] <= INTRA_FRAME;
     let apply = is_tx_edge && (is_block_edge || !m.skip || is_intra);
     if !apply {
@@ -247,6 +260,7 @@ fn edge(f: &FrameCtx, fmi: &FrameMi, levels: &Levels, view: &mut Rows, plane: us
         _ => 4,
     };
     super::prof::count(super::prof::Stage::LfFiltered);
+    let _t = super::prof::time(super::prof::Stage::LfFilter);
     let mut lines: Lines = [[0; 4]; 16];
     let on = view.load(pass, xp, yp, reach, pw, ph, &mut lines);
     if let Some((lo, hi)) = filter4(&mut lines, on, plane, limit, blimit, thresh, filter_size, bd) {
@@ -349,6 +363,33 @@ type Lines = [[i32; 4]; 16];
 /// range of k it may have changed.
 #[allow(clippy::too_many_arguments)]
 fn filter4(v: &mut Lines, on: [bool; 4], plane: usize, limit: i32, blimit: i32, thresh: i32, filter_size: usize, bd: u32) -> Option<(usize, usize)> {
+    // each choice is a mask per line (-1 or 0), and each result a selection by it, so the four
+    // lines run together with no branches
+    type L = [i32; 4];
+    #[inline(always)]
+    fn ad(a: L, b: L) -> L {
+        std::array::from_fn(|l| (a[l] - b[l]).abs())
+    }
+    #[inline(always)]
+    fn gt(a: L, k: i32) -> L {
+        std::array::from_fn(|l| -((a[l] > k) as i32))
+    }
+    #[inline(always)]
+    fn or(a: L, b: L) -> L {
+        std::array::from_fn(|l| a[l] | b[l])
+    }
+    #[inline(always)]
+    fn and(a: L, b: L) -> L {
+        std::array::from_fn(|l| a[l] & b[l])
+    }
+    #[inline(always)]
+    fn not(a: L) -> L {
+        std::array::from_fn(|l| !a[l])
+    }
+    #[inline(always)]
+    fn sel(m: L, a: L, b: L) -> L {
+        std::array::from_fn(|l| (a[l] & m[l]) | (b[l] & !m[l]))
+    }
     let sh = bd - 8;
     let one = 1i32 << sh;
     let thresh_bd = thresh << sh;
@@ -363,111 +404,122 @@ fn filter4(v: &mut Lines, on: [bool; 4], plane: usize, limit: i32, blimit: i32, 
     } else {
         16
     };
-    let at = |v: &Lines, k: isize| v[(8 + k) as usize];
-    let (p3, p2, p1, p0) = (at(v, -4), at(v, -3), at(v, -2), at(v, -1));
-    let (q0, q1, q2, q3) = (at(v, 0), at(v, 1), at(v, 2), at(v, 3));
+    let (p3, p2, p1, p0) = (v[4], v[5], v[6], v[7]);
+    let (q0, q1, q2, q3) = (v[8], v[9], v[10], v[11]);
     // the filter mask process (7.14.6.2)
-    let mut apply = [false; 4];
-    let mut hev = [false; 4];
-    let mut flat = [false; 4];
-    let mut flat2 = [false; 4];
-    for l in 0..4 {
-        hev[l] = (p1[l] - p0[l]).abs() > thresh_bd || (q1[l] - q0[l]).abs() > thresh_bd;
-        let mut mask = (p1[l] - p0[l]).abs() > limit_bd || (q1[l] - q0[l]).abs() > limit_bd || (p0[l] - q0[l]).abs() * 2 + (p1[l] - q1[l]).abs() / 2 > blimit_bd;
-        if filter_len >= 6 {
-            mask |= (p2[l] - p1[l]).abs() > limit_bd || (q2[l] - q1[l]).abs() > limit_bd;
-        }
-        if filter_len >= 8 {
-            mask |= (p3[l] - p2[l]).abs() > limit_bd || (q3[l] - q2[l]).abs() > limit_bd;
-        }
-        apply[l] = on[l] && !mask;
-        if filter_size >= 8 {
-            let mut m = (p1[l] - p0[l]).abs() > one || (q1[l] - q0[l]).abs() > one || (p2[l] - p0[l]).abs() > one || (q2[l] - q0[l]).abs() > one;
-            if filter_len >= 8 {
-                m |= (p3[l] - p0[l]).abs() > one || (q3[l] - q0[l]).abs() > one;
-            }
-            flat[l] = !m;
-        }
-        if filter_size >= 16 {
-            // p4..p6 lie 5..7 samples before the edge, q4..q6 4..6 after it
-            let mut m = false;
-            for k in 4..=6isize {
-                m |= (v[(8 - k - 1) as usize][l] - p0[l]).abs() > one || (v[(8 + k) as usize][l] - q0[l]).abs() > one;
-            }
-            flat2[l] = !m;
-        }
+    let (ap1, aq1) = (ad(p1, p0), ad(q1, q0));
+    let hev = or(gt(ap1, thresh_bd), gt(aq1, thresh_bd));
+    let edge: L = std::array::from_fn(|l| ad(p0, q0)[l] * 2 + (ad(p1, q1)[l] >> 1));
+    let mut bad = or(or(gt(ap1, limit_bd), gt(aq1, limit_bd)), gt(edge, blimit_bd));
+    if filter_len >= 6 {
+        bad = or(bad, or(gt(ad(p2, p1), limit_bd), gt(ad(q2, q1), limit_bd)));
     }
-    if !apply.iter().any(|&a| a) {
+    if filter_len >= 8 {
+        bad = or(bad, or(gt(ad(p3, p2), limit_bd), gt(ad(q3, q2), limit_bd)));
+    }
+    let apply = and(on.map(|o| -(o as i32)), not(bad));
+    if apply == [0; 4] {
         return None;
     }
-    let src = *v;
+    let mut flat = [0; 4];
+    if filter_size >= 8 {
+        let mut m = or(or(gt(ap1, one), gt(aq1, one)), or(gt(ad(p2, p0), one), gt(ad(q2, q0), one)));
+        if filter_len >= 8 {
+            m = or(m, or(gt(ad(p3, p0), one), gt(ad(q3, q0), one)));
+        }
+        flat = not(m);
+    }
+    let mut flat2 = [0; 4];
+    if filter_size >= 16 {
+        // p4..p6 lie 5..7 samples before the edge, q4..q6 4..6 after it
+        let mut m = [0; 4];
+        for k in 4..=6usize {
+            m = or(m, or(gt(ad(v[7 - k], p0), one), gt(ad(v[8 + k], q0), one)));
+        }
+        flat2 = not(m);
+    }
     // the narrow filter process (7.14.6.3), for every line
     let lo = -(1i32 << (bd - 1));
     let hi = (1i32 << (bd - 1)) - 1;
     let off = 0x80 << sh;
+    let c = |x: i32| x.max(lo).min(hi);
     let mut narrow = [[0i32; 4]; 4];
     for l in 0..4 {
-        let c = |x: i32| x.clamp(lo, hi);
         let (ps1, ps0, qs0, qs1) = (p1[l] - off, p0[l] - off, q0[l] - off, q1[l] - off);
-        let f0 = if hev[l] { c(ps1 - qs1) } else { 0 };
+        let f0 = c(ps1 - qs1) & hev[l];
         let f = c(f0 + 3 * (qs0 - ps0));
         let f1 = c(f + 4) >> 3;
         let f2 = c(f + 3) >> 3;
         let fh = (f1 + 1) >> 1;
-        narrow[0][l] = if hev[l] { p1[l] } else { c(ps1 + fh) + off };
+        narrow[0][l] = (p1[l] & hev[l]) | ((c(ps1 + fh) + off) & !hev[l]);
         narrow[1][l] = c(ps0 + f2) + off;
         narrow[2][l] = c(qs0 - f1) + off;
-        narrow[3][l] = if hev[l] { q1[l] } else { c(qs1 - fh) + off };
+        narrow[3][l] = (q1[l] & hev[l]) | ((c(qs1 - fh) + off) & !hev[l]);
     }
-    // the wide filter process (7.14.6.4): log2 3 (8 luma, 6 chroma) and log2 4 (16)
-    let wide = |log2: u32| -> (isize, [[i32; 4]; 12]) {
-        let n: isize = if log2 == 4 {
-            6
-        } else if plane == 0 {
-            3
-        } else {
-            2
-        };
-        let n2: isize = if log2 == 3 && plane == 0 { 0 } else { 1 };
-        let mut out = [[0i32; 4]; 12];
-        for i in -n..n {
-            let mut t = [1i32 << (log2 - 1); 4];
-            for j in -n..=n {
-                let p = (i + j).clamp(-(n + 1), n);
-                let tap = if j.abs() <= n2 { 2 } else { 1 };
-                let s = &src[(p + 8) as usize];
-                for l in 0..4 {
-                    t[l] += s[l] * tap;
-                }
-            }
-            for l in 0..4 {
-                out[(i + 6) as usize][l] = t[l] >> log2;
-            }
+    // which lines take which filter
+    let all = [-1; 4];
+    let use_narrow = and(apply, if filter_size == 4 { all } else { not(flat) });
+    let wide_lines = if filter_size > 4 { and(apply, flat) } else { [0; 4] };
+    let use_w4 = if filter_size >= 16 { and(wide_lines, flat2) } else { [0; 4] };
+    let use_w3 = and(wide_lines, not(use_w4));
+    // the wide filters read the samples before any change, so they go first
+    let mut reach = 2;
+    if wide_lines != [0; 4] {
+        // the wide filter process (7.14.6.4): log2 3 (8 luma, 6 chroma) and log2 4 (16)
+        let w4 = if use_w4 != [0; 4] { Some(wide::<6, 1, 4>(v)) } else { None };
+        let (n3, w3) = if plane == 0 { (3, wide::<3, 0, 3>(v)) } else { (2, wide::<2, 1, 3>(v)) };
+        for i in -n3..n3 {
+            let k = (i + 8) as usize;
+            v[k] = sel(use_w3, w3[(i + 6) as usize], v[k]);
         }
-        (n, out)
-    };
-    let use_wide = filter_size > 4 && apply.iter().zip(&flat).any(|(&a, &f)| a && f);
-    let (n3, w3) = if use_wide { wide(3) } else { (0, [[0; 4]; 12]) };
-    let use_wide4 = filter_size >= 16 && (0..4).any(|l| apply[l] && flat[l] && flat2[l]);
-    let (n4, w4) = if use_wide4 { wide(4) } else { (0, [[0; 4]; 12]) };
-    for l in 0..4 {
-        if !apply[l] {
-            continue;
-        }
-        if filter_size == 4 || !flat[l] {
-            for (k, nv) in (6..10).zip(narrow) {
-                v[k][l] = nv[l];
+        reach = n3.max(2) as usize;
+        if let Some(w4) = w4 {
+            for i in -6isize..6 {
+                let k = (i + 8) as usize;
+                v[k] = sel(use_w4, w4[(i + 6) as usize], v[k]);
             }
-        } else if filter_size == 8 || !flat2[l] {
-            for i in -n3..n3 {
-                v[(i + 8) as usize][l] = w3[(i + 6) as usize][l];
-            }
-        } else {
-            for i in -n4..n4 {
-                v[(i + 8) as usize][l] = w4[(i + 6) as usize][l];
-            }
+            reach = 6;
         }
     }
-    let reach = if use_wide4 { 6 } else if use_wide { n3.max(2) as usize } else { 2 };
+    for (k, nv) in (6..10).zip(narrow) {
+        v[k] = sel(use_narrow, nv, v[k]);
+    }
     Some((8 - reach, 8 + reach))
+}
+
+/// The wide filter process (7.14.6.4) on the 4 lines for n, n2 and log2Size, F[i] at out[i + 6]
+/// for i in -n..n (fixed numbers, so the loops unroll).
+#[inline(always)]
+fn wide<const N: isize, const N2: isize, const LOG2: u32>(src: &Lines) -> [[i32; 4]; 12] {
+    // t(i) = the sum of F[clamp(i + j)] for |j| <= n, plus that for |j| <= n2 (the taps of 2),
+    // each kept as a running sum from one i to the next
+    let at = |p: isize| src[(p.clamp(-(N + 1), N) + 8) as usize];
+    let mut outer = [0i32; 4];
+    let mut inner = [0i32; 4];
+    for j in -N..=N {
+        let s = at(-N + j);
+        for l in 0..4 {
+            outer[l] += s[l];
+        }
+    }
+    for j in -N2..=N2 {
+        let s = at(-N + j);
+        for l in 0..4 {
+            inner[l] += s[l];
+        }
+    }
+    let mut out = [[0i32; 4]; 12];
+    for i in -N..N {
+        for l in 0..4 {
+            out[(i + 6) as usize][l] = (outer[l] + inner[l] + (1 << (LOG2 - 1))) >> LOG2;
+        }
+        // on to i + 1
+        let (o_out, o_in) = (at(i - N), at(i + N + 1));
+        let (i_out, i_in) = (at(i - N2), at(i + N2 + 1));
+        for l in 0..4 {
+            outer[l] += o_in[l] - o_out[l];
+            inner[l] += i_in[l] - i_out[l];
+        }
+    }
+    out
 }

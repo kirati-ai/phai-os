@@ -227,22 +227,37 @@ pub fn decode_frame(seq: &SequenceHeader, hdr: &FrameHeader, refs: &[RefInfo; 8]
     // the frame's samples, MiCols*4 x MiRows*4 (to a whole 8x8)
     let copies = super::prof::time(super::prof::Stage::Copies);
     let mut planes: [Plane; 3] = Default::default();
-    for p in 0..num_planes {
+    for (p, pl) in planes.iter_mut().enumerate().take(num_planes) {
         let (sx, sy) = f.ss(p);
         let w = (f.mi_cols * 4) >> sx;
         let h = (f.mi_rows * 4) >> sy;
-        let mut pl = Plane::new(w, h, w, h, 0);
-        for t in &tile_outs {
-            let (x0, y0) = t.org[p];
-            let src = &t.planes[p];
-            let cw = src.w.min(w.saturating_sub(x0));
-            let ch = src.h.min(h.saturating_sub(y0));
-            for y in 0..ch {
-                let d = (y0 + y) * w + x0;
-                pl.data[d..d + cw].copy_from_slice(&src.data[y * src.stride..y * src.stride + cw]);
+        *pl = Plane::new(w, h, w, h, 0);
+    }
+    {
+        // by bands of 64 rows of each plane, on threads
+        let mut items: Vec<(usize, usize, &mut [u16])> = Vec::new();
+        for (p, pl) in planes.iter_mut().enumerate().take(num_planes) {
+            let w = pl.w;
+            for (i, band) in pl.data.chunks_mut(64 * w.max(1)).enumerate() {
+                items.push((p, i * 64, band));
             }
         }
-        planes[p] = pl;
+        let gather = |(p, y0, band): (usize, usize, &mut [u16])| {
+            let (sx, _) = f.ss(p);
+            let w = (f.mi_cols * 4) >> sx;
+            let y1 = y0 + band.len() / w.max(1);
+            for t in &tile_outs {
+                let (tx0, ty0) = t.org[p];
+                let src = &t.planes[p];
+                let cw = src.w.min(w.saturating_sub(tx0));
+                for y in y0.max(ty0)..y1.min(ty0 + src.h) {
+                    let d = (y - y0) * w + tx0;
+                    let sr = (y - ty0) * src.stride;
+                    band[d..d + cw].copy_from_slice(&src.data[sr..sr + cw]);
+                }
+            }
+        };
+        super::lf::for_each(items, threads, gather);
     }
     let mut saved_cdfs = None;
     let mut lr_units: Vec<LrUnit> = Vec::new();
@@ -302,10 +317,13 @@ pub fn decode_frame(seq: &SequenceHeader, hdr: &FrameHeader, refs: &[RefInfo; 8]
     };
     // the segment map kept (SegmentIds; when segmentation is off or the map not updated, the
     // previous one carries on: 7.4)
+    // (without segmentation every block's segment_id is 0: 5.11.8, 5.11.19)
     let mut segment_ids = vec![0u8; f.mi_rows * f.mi_cols];
-    for r in 0..f.mi_rows {
-        for c in 0..f.mi_cols {
-            segment_ids[r * f.mi_cols + c] = fmi.at(r, c).segment_id;
+    if hdr.segmentation_enabled {
+        for r in 0..f.mi_rows {
+            for c in 0..f.mi_cols {
+                segment_ids[r * f.mi_cols + c] = fmi.at(r, c).segment_id;
+            }
         }
     }
     if hdr.segmentation_enabled && !hdr.segmentation_update_map {
@@ -314,7 +332,7 @@ pub fn decode_frame(seq: &SequenceHeader, hdr: &FrameHeader, refs: &[RefInfo; 8]
         }
     }
     // the motion field kept (7.19)
-    let (mf_ref_frames, mf_mvs) = motion_field_store(&f, &fmi);
+    let (mf_ref_frames, mf_mvs) = motion_field_store(&f, &fmi, threads);
     Ok(RefData {
         planes,
         cdfs,
@@ -335,29 +353,40 @@ struct TileOut {
     cdfs: Option<Box<Cdfs>>,
 }
 
-/// The motion field motion vector storage process (7.19).
-fn motion_field_store(f: &FrameCtx, fmi: &FrameMi) -> (Vec<i8>, Vec<[i16; 2]>) {
+/// The motion field motion vector storage process (7.19), by bands of 16 mi rows on threads.
+fn motion_field_store(f: &FrameCtx, fmi: &FrameMi, threads: usize) -> (Vec<i8>, Vec<[i16; 2]>) {
     let n = f.mi_rows * f.mi_cols;
     let mut refs = vec![NONE; n];
     let mut mvs = vec![[0i16; 2]; n];
-    for r in 0..f.mi_rows {
-        for c in 0..f.mi_cols {
-            let m = fmi.at(r, c);
-            for list in 0..2 {
-                let rf = m.ref_frame[list];
-                if rf > INTRA_FRAME {
-                    let ref_idx = f.hdr.ref_frame_idx[(rf - LAST_FRAME) as usize];
-                    let dist = super::header::FrameHeader::relative_dist(f.seq, f.refs[ref_idx].order_hint, f.hdr.order_hint);
-                    if dist < 0 {
+    if n == 0 {
+        return (refs, mvs);
+    }
+    // for each reference frame, whether it is behind this one (dist < 0)
+    let behind: [bool; 8] = std::array::from_fn(|rf| {
+        rf as i8 > INTRA_FRAME && {
+            let ref_idx = f.hdr.ref_frame_idx[(rf - LAST_FRAME as usize).min(6)];
+            super::header::FrameHeader::relative_dist(f.seq, f.refs[ref_idx].order_hint, f.hdr.order_hint) < 0
+        }
+    });
+    let cols = f.mi_cols;
+    let items: Vec<(usize, &mut [i8], &mut [[i16; 2]])> = refs.chunks_mut(16 * cols).zip(mvs.chunks_mut(16 * cols)).enumerate().map(|(i, (a, b))| (i * 16, a, b)).collect();
+    let run = |(r0, rr, mm): (usize, &mut [i8], &mut [[i16; 2]])| {
+        for (ri, (rrow, mrow)) in rr.chunks_mut(cols).zip(mm.chunks_mut(cols)).enumerate() {
+            for (c, (rd, md)) in rrow.iter_mut().zip(mrow.iter_mut()).enumerate() {
+                let m = fmi.at(r0 + ri, c);
+                for list in 0..2 {
+                    let rf = m.ref_frame[list];
+                    if rf > INTRA_FRAME && behind[rf as usize & 7] {
                         let mv = m.mv[list];
                         if (mv[0] as i32).abs() <= REFMVS_LIMIT && (mv[1] as i32).abs() <= REFMVS_LIMIT {
-                            refs[r * f.mi_cols + c] = rf;
-                            mvs[r * f.mi_cols + c] = mv;
+                            *rd = rf;
+                            *md = mv;
                         }
                     }
                 }
             }
         }
-    }
+    };
+    super::lf::for_each(items, threads, run);
     (refs, mvs)
 }

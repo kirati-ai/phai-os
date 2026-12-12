@@ -10,23 +10,25 @@ use super::Plane;
 /// `threads` threads; each writes only its own rows and reads only `cur`, so the output is the
 /// same on any number.
 pub fn cdef(f: &FrameCtx, fmi: &FrameMi, cur: &[Plane; 3], threads: usize) -> [Plane; 3] {
-    let mut out: [Plane; 3] = Default::default();
-    for p in 0..f.num_planes {
-        out[p] = cur[p].clone();
-    }
     let h = f.hdr;
     let any = (0..(1usize << h.cdef_bits)).any(|i| h.cdef_y_pri_strength[i] | h.cdef_y_sec_strength[i] | h.cdef_uv_pri_strength[i] | h.cdef_uv_sec_strength[i] != 0);
+    let mut out: [Plane; 3] = Default::default();
+    for p in 0..f.num_planes {
+        out[p] = if any { Plane { data: vec![0; cur[p].data.len()], stride: cur[p].stride, w: cur[p].w, h: cur[p].h } } else { cur[p].clone() };
+    }
     if !any {
         return out;
     }
-    // one band per 64 luma rows: the planes cut into bands, each band filtered on its own
+    // one band per 64 luma rows: the planes cut into bands, each band copied from cur (what
+    // CDEF leaves as it was) and filtered on its own thread
     let band_rows = f.mi_rows.div_ceil(16);
-    let mut bands: Vec<[&mut [u16]; 3]> = Vec::with_capacity(band_rows);
+    let mut bands: Vec<(usize, [(usize, &mut [u16]); 3])> = Vec::with_capacity(band_rows);
     {
         let [o0, o1, o2] = &mut out;
         let mut rest: [&mut [u16]; 3] = [&mut o0.data[..], &mut o1.data[..], &mut o2.data[..]];
+        let mut at = [0usize; 3];
         for b in 0..band_rows {
-            let mut band: [&mut [u16]; 3] = [&mut [], &mut [], &mut []];
+            let mut band: [(usize, &mut [u16]); 3] = [(0, &mut []), (0, &mut []), (0, &mut [])];
             for p in 0..3 {
                 let (_, sy) = f.ss(p);
                 let pl = &cur[p];
@@ -38,13 +40,29 @@ pub fn cdef(f: &FrameCtx, fmi: &FrameMi, cur: &[Plane; 3], threads: usize) -> [P
                 let n = (y1 - y0.min(y1)) * pl.stride;
                 let r = std::mem::take(&mut rest[p]);
                 let (a, z) = r.split_at_mut(n.min(r.len()));
-                band[p] = a;
+                let len = a.len();
+                band[p] = (at[p], a);
+                at[p] += len;
                 rest[p] = z;
             }
-            bands.push(band);
+            bands.push((b, band));
+        }
+        // rows past the planes' height (none for the frames decode_frame makes), as they were
+        for p in 0..3 {
+            let n = rest[p].len();
+            rest[p].copy_from_slice(&cur[p].data[at[p]..at[p] + n]);
         }
     }
-    let run = |b: usize, band: &mut [&mut [u16]; 3]| {
+    let run = |(b, band): (usize, [(usize, &mut [u16]); 3])| {
+        let mut p = 0;
+        let mut band: [&mut [u16]; 3] = band.map(|(start, d)| {
+            let n = d.len();
+            if n > 0 {
+                d.copy_from_slice(&cur[p].data[start..start + n]);
+            }
+            p += 1;
+            d
+        });
         let r0 = b * 16;
         let r1 = (r0 + 16).min(f.mi_rows);
         let mut r = r0;
@@ -52,31 +70,13 @@ pub fn cdef(f: &FrameCtx, fmi: &FrameMi, cur: &[Plane; 3], threads: usize) -> [P
             let mut c = 0;
             while c < f.mi_cols {
                 let idx = fmi.cdef_idx(r & !15, c & !15);
-                cdef_block(f, fmi, cur, band, b * 64, r, c, idx);
+                cdef_block(f, fmi, cur, &mut band, b * 64, r, c, idx);
                 c += 2;
             }
             r += 2;
         }
     };
-    let threads = threads.max(1).min(band_rows.max(1));
-    if threads <= 1 {
-        for (b, band) in bands.iter_mut().enumerate() {
-            run(b, band);
-        }
-    } else {
-        let next = std::sync::Mutex::new(bands.into_iter().enumerate());
-        std::thread::scope(|s| {
-            for _ in 0..threads {
-                s.spawn(|| loop {
-                    let item = next.lock().map(|mut it| it.next()).unwrap_or(None);
-                    match item {
-                        Some((b, mut band)) => run(b, &mut band),
-                        None => break,
-                    }
-                });
-            }
-        });
-    }
+    super::lf::for_each(bands, threads.max(1), run);
     out
 }
 

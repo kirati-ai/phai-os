@@ -35,7 +35,7 @@ const LUMA_W: usize = 82;
 const LUMA_H: usize = 73;
 
 /// The film grain synthesis process (7.18.3) on the output frame.
-pub fn apply(seq: &SequenceHeader, g: &FilmGrain, f: &mut Frame) {
+pub fn apply(seq: &SequenceHeader, g: &FilmGrain, f: &mut Frame, threads: usize) {
     let bd = f.bit_depth as u32;
     if !(8..=12).contains(&bd) {
         return;
@@ -268,41 +268,59 @@ pub fn apply(seq: &SequenceHeader, g: &FilmGrain, f: &mut Frame) {
     };
     let scaling_shift = g.grain_scaling_minus_8 + 8;
     let max_px = (1i32 << bd) - 1;
-    if num_planes > 1 {
+    // every sample on its own: bands of 32 rows on threads, the chroma first (it reads the luma
+    // without its noise), then the luma
+    let [l0, l1, l2] = &mut f.planes;
+    if num_planes > 1 && ph(1) > 0 {
         let (cpw, cph) = (pw(1), ph(1));
-        for y in 0..cph {
-            for x in 0..cpw {
-                let lx = x << sx;
-                let ly = (y << sy).min(h - 1);
-                let lnx = (lx + 1).min(w - 1);
-                let lx = lx.min(w - 1);
-                let ly_row = &f.planes[0][ly * w..];
-                let avg = if sx == 1 { round2(ly_row[lx] as i32 + ly_row[lnx] as i32, 1) } else { ly_row[lx] as i32 };
-                for (plane, (n, mult, lmult, offset)) in [(g.num_cb_points, g.cb_mult, g.cb_luma_mult, g.cb_offset), (g.num_cr_points, g.cr_mult, g.cr_luma_mult, g.cr_offset)].into_iter().enumerate() {
-                    let plane = plane + 1;
-                    if n == 0 && !g.chroma_scaling_from_luma {
-                        continue;
+        let luma_plane: &[u16] = l0;
+        let n = (32 * cpw).max(1);
+        let items: Vec<(usize, &mut [u16], &mut [u16])> = l1[..cpw * cph].chunks_mut(n).zip(l2[..cpw * cph].chunks_mut(n)).enumerate().map(|(i, (a, b))| (i * 32, a, b)).collect();
+        let run = |(y0, c1, c2): (usize, &mut [u16], &mut [u16])| {
+            let rows = c1.len() / cpw.max(1);
+            for yy in 0..rows {
+                let y = y0 + yy;
+                for x in 0..cpw {
+                    let lx = x << sx;
+                    let ly = (y << sy).min(h - 1);
+                    let lnx = (lx + 1).min(w - 1);
+                    let lx = lx.min(w - 1);
+                    let ly_row = &luma_plane[ly * w..];
+                    let avg = if sx == 1 { round2(ly_row[lx] as i32 + ly_row[lnx] as i32, 1) } else { ly_row[lx] as i32 };
+                    for (plane, (n, mult, lmult, offset)) in [(g.num_cb_points, g.cb_mult, g.cb_luma_mult, g.cb_offset), (g.num_cr_points, g.cr_mult, g.cr_luma_mult, g.cr_offset)].into_iter().enumerate() {
+                        let plane = plane + 1;
+                        if n == 0 && !g.chroma_scaling_from_luma {
+                            continue;
+                        }
+                        let dst = if plane == 1 { &mut c1[yy * cpw + x] } else { &mut c2[yy * cpw + x] };
+                        let orig = *dst as i32;
+                        let merged = if g.chroma_scaling_from_luma {
+                            avg
+                        } else {
+                            let combined = avg * (lmult as i32 - 128) + orig * (mult as i32 - 128);
+                            ((combined >> 6) + ((offset as i32 - 256) << (bd - 8))).clamp(0, max_px)
+                        };
+                        let nz = round2(scale_lut(plane, merged) * noise_at(plane, y, x), scaling_shift);
+                        *dst = (orig + nz).clamp(min_v, max_chroma) as u16;
                     }
-                    let orig = f.planes[plane][y * cpw + x] as i32;
-                    let merged = if g.chroma_scaling_from_luma {
-                        avg
-                    } else {
-                        let combined = avg * (lmult as i32 - 128) + orig * (mult as i32 - 128);
-                        ((combined >> 6) + ((offset as i32 - 256) << (bd - 8))).clamp(0, max_px)
-                    };
-                    let nz = round2(scale_lut(plane, merged) * noise_at(plane, y, x), scaling_shift);
-                    f.planes[plane][y * cpw + x] = (orig + nz).clamp(min_v, max_chroma) as u16;
                 }
             }
-        }
+        };
+        super::lf::for_each(items, threads.max(1), run);
     }
     if g.num_y_points > 0 {
-        for y in 0..h {
-            for x in 0..w {
-                let orig = f.planes[0][y * w + x] as i32;
-                let nz = round2(scale_lut(0, orig) * noise_at(0, y, x), scaling_shift);
-                f.planes[0][y * w + x] = (orig + nz).clamp(min_v, max_luma) as u16;
+        let n = (32 * w).max(1);
+        let items: Vec<(usize, &mut [u16])> = l0[..w * h].chunks_mut(n).enumerate().map(|(i, a)| (i * 32, a)).collect();
+        let run = |(y0, band): (usize, &mut [u16])| {
+            for (yy, row) in band.chunks_mut(w).enumerate() {
+                let y = y0 + yy;
+                for (x, px) in row.iter_mut().enumerate() {
+                    let orig = *px as i32;
+                    let nz = round2(scale_lut(0, orig) * noise_at(0, y, x), scaling_shift);
+                    *px = (orig + nz).clamp(min_v, max_luma) as u16;
+                }
             }
-        }
+        };
+        super::lf::for_each(items, threads.max(1), run);
     }
 }
