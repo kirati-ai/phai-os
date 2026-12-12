@@ -78,6 +78,32 @@ const READERS: [&str; 16] = [
     "phai-json", "phai-xml", "phai-tar", "phai-gzip", "phai-ipc", "phai-crypto", "phai-image", "phai-font", "phai-audio", "phai-video", "phai-qr", "phai-http", "phai-update", "phai-install", "phai-win", "phai-initramfs",
 ];
 
+/// Readers allowed hand SIMD in one module (blueprint 2.8 rule 6's exception, the owner 2026-12-12:
+/// "Allow it"): the crate denies unsafe in lib.rs, and only this file (under src/) may allow it.
+const SIMD_MODULES: [(&str, &str); 1] = [("phai-video", "simd.rs")];
+
+/// Whether a reader keeps rule 6: `#![forbid(unsafe_code)]` in lib.rs, or, for a crate in
+/// SIMD_MODULES, `#![deny(unsafe_code)]` with `allow(unsafe_code)` in its one SIMD file and no other.
+/// `files` are (path under src/, text).
+fn reader_keeps_rule6(name: &str, lib: &str, files: &[(String, String)]) -> bool {
+    if lib.contains("#![forbid(unsafe_code)]") {
+        return true;
+    }
+    let Some((_, module)) = SIMD_MODULES.iter().find(|(n, _)| *n == name) else { return false };
+    lib.contains("#![deny(unsafe_code)]") && files.iter().all(|(rel, text)| rel == module || !text.contains("allow(unsafe_code)"))
+}
+
+#[test]
+fn a_reader_forbids_unsafe_or_keeps_it_in_its_simd_module() {
+    let f = |r: &str, t: &str| (r.to_string(), t.to_string());
+    assert!(reader_keeps_rule6("phai-json", "#![forbid(unsafe_code)]", &[]));
+    assert!(!reader_keeps_rule6("phai-json", "#![deny(unsafe_code)]", &[]));
+    let lib = "#![deny(unsafe_code)]";
+    assert!(reader_keeps_rule6("phai-video", lib, &[f("lib.rs", lib), f("simd.rs", "#![allow(unsafe_code)]")]));
+    assert!(!reader_keeps_rule6("phai-video", lib, &[f("simd.rs", "#![allow(unsafe_code)]"), f("av1/lf.rs", "#[allow(unsafe_code)]")]));
+    assert!(!reader_keeps_rule6("phai-video", "", &[]));
+}
+
 /// Files of phai-os's own crates that are compiled only for Windows: not on a Phai machine,
 /// counted apart. None now: phai-app's Win32 window and taskbar moved to Phai Studio's phai-ui
 /// (src/drawn/win.rs, src/taskbar.rs; 2026-12-10, the owner: "น่าจะรวมกันได้ ชื่อ phai-ui"), and the
@@ -316,7 +342,12 @@ fn main() {
         }
         if READERS.contains(&n.as_str()) {
             let lib = std::fs::read_to_string(p.join("src/lib.rs")).unwrap_or_default();
-            if !lib.contains("#![forbid(unsafe_code)]") {
+            let src = p.join("src");
+            let texts: Vec<(String, String)> = files
+                .iter()
+                .map(|f| (f.strip_prefix(&src).map(|r| r.to_string_lossy().replace('\\', "/")).unwrap_or_default(), std::fs::read_to_string(f).unwrap_or_default()))
+                .collect();
+            if !reader_keeps_rule6(n, &lib, &texts) {
                 readers_bad.push(n.clone());
             }
         }
