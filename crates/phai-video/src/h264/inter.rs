@@ -130,6 +130,8 @@ struct RefPlane<'p> {
     h: i32,
     row0: usize,
     rstep: usize,
+    /// 8-bit samples (the filters of simd.rs).
+    depth8: bool,
 }
 
 impl RefPlane<'_> {
@@ -173,6 +175,26 @@ fn avg_row(d: &mut [i32], a: &[i32], b: &[i32]) {
 /// quarter-sample fraction (fx, fy), into `out` (w wide). Each step works on whole rows.
 #[allow(clippy::too_many_arguments)]
 fn luma_block(r: &RefPlane, xi: i32, yi: i32, fx: i32, fy: i32, w: usize, h: usize, max: i32, out: &mut [i32]) {
+    if max == 255 && (w == 4 || w == 8 || w == 16) && h <= 16 {
+        // 8-bit samples: the window copied as it is, the filters by simd.rs
+        let mut win: crate::simd::H264Win = [0; crate::simd::H264_LWS * 21];
+        let ww = w + 5;
+        let x0 = xi - 2;
+        let inside = x0 >= 0 && x0 + ww as i32 <= r.w;
+        for j in 0..h + 5 {
+            let row = r.row(yi - 2 + j as i32);
+            let dst = &mut win[j * crate::simd::H264_LWS..j * crate::simd::H264_LWS + ww];
+            if inside {
+                dst.copy_from_slice(&row[x0 as usize..x0 as usize + ww]);
+            } else {
+                for (k, d) in dst.iter_mut().enumerate() {
+                    *d = row[(x0 + k as i32).clamp(0, r.w - 1) as usize];
+                }
+            }
+        }
+        crate::simd::h264_luma8(&win, w, h, fx, fy, out);
+        return;
+    }
     // the samples around the block, positions clipped to the picture (8-239, 8-240): row j of
     // the window is the picture's row yi - 2 + j, column k its column xi - 2 + k
     let ww = w + 5;
@@ -271,6 +293,26 @@ fn luma_block(r: &RefPlane, xi: i32, yi: i32, fx: i32, fy: i32, w: usize, h: usi
 /// (fx, fy), into `out` (w wide).
 #[allow(clippy::too_many_arguments)]
 fn chroma_block(r: &RefPlane, xi: i32, yi: i32, fx: i32, fy: i32, w: usize, h: usize, out: &mut [i32]) {
+    if r.depth8 && (w == 2 || w == 4 || w == 8) && h <= 16 {
+        // 8-bit samples: the window copied as it is, the filter by simd.rs
+        use crate::simd::H264_CWS;
+        let mut win: crate::simd::H264CWin = [0; H264_CWS * 17];
+        let ww = w + 1;
+        let inside = xi >= 0 && xi + ww as i32 <= r.w;
+        for j in 0..h + 1 {
+            let row = r.row(yi + j as i32);
+            let dst = &mut win[j * H264_CWS..j * H264_CWS + ww];
+            if inside {
+                dst.copy_from_slice(&row[xi as usize..xi as usize + ww]);
+            } else {
+                for (k, d) in dst.iter_mut().enumerate() {
+                    *d = row[(xi + k as i32).clamp(0, r.w - 1) as usize];
+                }
+            }
+        }
+        crate::simd::h264_chroma8(&win, w, h, fx, fy, out);
+        return;
+    }
     let mut win = [0i32; 17 * 17];
     let ww = w + 1;
     let inside = xi >= 0 && xi + ww as i32 <= r.w;
@@ -835,7 +877,7 @@ impl<'a, 'b> Ctx<'a, 'b> {
             used |= 1 << l;
             let (p, row0, rstep) = self.ref_plane_of(l, refs[l])?;
             let mv = mvs[l];
-            let rp = RefPlane { p, c: 0, w: p.w as i32, h: (p.h / rstep) as i32, row0, rstep };
+            let rp = RefPlane { p, c: 0, w: p.w as i32, h: (p.h / rstep) as i32, row0, rstep, depth8: self.depth_y == 8 };
             luma_block(&rp, xal + (mv[0] >> 2), yal + (mv[1] >> 2), mv[0] & 3, mv[1] & 3, w, h, max_y, &mut pl[l]);
             if chroma {
                 // the chroma vector (8.4.1.4, Table 8-10)
@@ -852,7 +894,7 @@ impl<'a, 'b> Ctx<'a, 'b> {
                 let fx = mv[0] & 7;
                 let (yi, fy) = if self.cat == 1 { (yal / 2 + (my >> 3), my & 7) } else { (yal + (my >> 2), (my & 3) << 1) };
                 for c in 0..2 {
-                    let rp = RefPlane { p, c: 1 + c, w: p.cw as i32, h: (p.ch / rstep) as i32, row0, rstep };
+                    let rp = RefPlane { p, c: 1 + c, w: p.cw as i32, h: (p.ch / rstep) as i32, row0, rstep, depth8: self.depth_c == 8 };
                     chroma_block(&rp, xi, yi, fx, fy, wc, hc, &mut pc[l][c]);
                 }
             }
