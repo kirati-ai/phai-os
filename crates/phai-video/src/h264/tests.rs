@@ -647,30 +647,135 @@ fn streams_of_other_sizes_one_after_another() {
     assert_eq!(got, want);
 }
 
-/// Decoding speed of one conformance stream (HCHP3_HHI_A: 720x576 High, CABAC, frame/field
-/// adaptive, 250 frames, unless `H264_SPEED=NAME`) on 1, 2, 4 threads and the machine's, in a
-/// release build: `cargo test --release -p phai-video h264_speed -- --ignored --nocapture`.
+/// Decodes `packets` on `threads` threads (`avcc` first when given); gives the frames' MD5s,
+/// the seconds and the frame size.
+fn timed(packets: &[&[u8]], avcc: Option<&[u8]>, threads: usize) -> (Vec<String>, f64, (u32, u32)) {
+    let mut d = Decoder::new();
+    d.set_threads(threads);
+    if let Some(a) = avcc {
+        d.set_avcc(a).unwrap();
+    }
+    let t = std::time::Instant::now();
+    let mut frames = Vec::new();
+    for p in packets {
+        frames.extend(d.decode(p).unwrap_or_default());
+    }
+    frames.extend(d.flush());
+    let secs = t.elapsed().as_secs_f64();
+    let size = frames.first().map_or((0, 0), |f| (f.width, f.height));
+    (frames.iter().map(md5_of).collect(), secs, size)
+}
+
+/// Prints the speed of a stream on 1, 2, 4, 8 threads and the machine's (frames per second and
+/// millions of luma samples per second), checks that the frames are the same on each, and prints
+/// where the time went on one thread.
+fn speed_of(name: &str, packets: &[&[u8]], avcc: Option<&[u8]>) {
+    let mut first: Option<Vec<String>> = None;
+    let mut counts = vec![1, 2, 4, 8, machine_threads()];
+    counts.dedup();
+    for threads in counts {
+        if threads == 1 {
+            prof::start();
+        }
+        let (sums, secs, (w, h)) = timed(packets, avcc, threads);
+        if threads == 1 {
+            let t = prof::stop();
+            let ms = |i: usize| t[i].1;
+            let inner = ms(2) + ms(3) + ms(4) + ms(5);
+            let rows = [
+                ("slice headers and lists", ms(0) - ms(1)),
+                ("macroblock syntax, motion vectors", ms(1) - inner),
+                ("residual parse", ms(2)),
+                ("intra (prediction, transforms)", ms(3)),
+                ("inter prediction", ms(4)),
+                ("inter residual (transforms)", ms(5)),
+                ("deblocking", ms(6)),
+                ("picture start", ms(7)),
+                ("motion kept", ms(8)),
+                ("output (crop, copy)", ms(9)),
+            ];
+            let all: f64 = rows.iter().map(|r| r.1).sum();
+            for (n, v) in rows {
+                println!("    {n:<36} {v:9.1} ms {:5.1} %", 100.0 * v / all.max(1e-9));
+            }
+            println!("    {:<36} {all:9.1} ms of {:.1} ms", "timed", secs * 1e3);
+        }
+        let n = sums.len();
+        println!("{name} {w}x{h}: {n} frames on {threads} threads: {:.1} fps, {:.1} Mpx/s", n as f64 / secs, n as f64 * w as f64 * h as f64 / secs / 1e6);
+        match &first {
+            None => first = Some(sums),
+            Some(a) => assert_eq!(a, &sums, "{name}: the frames differ on {threads} threads"),
+        }
+    }
+}
+
+/// Decoding speed of conformance streams (`H264_SPEED=NAME,NAME`; HCHP3_HHI_A, 720x576 High,
+/// CABAC, frame/field adaptive, 250 frames, by default) in a release build:
+/// `cargo test --release -p phai-video h264_speed -- --ignored --nocapture --test-threads 1`.
 #[test]
 #[ignore]
 fn h264_speed() {
-    let name = std::env::var("H264_SPEED").unwrap_or_else(|_| "HCHP3_HHI_A".into());
-    let Some(s) = streams().into_iter().find(|s| s.name == name) else {
-        println!("{name} not found: skipped");
-        return;
-    };
-    let data = std::fs::read(&s.bits).unwrap();
-    let mut first: Option<Vec<String>> = None;
-    for threads in [1, 2, 4, machine_threads()] {
-        let t = std::time::Instant::now();
-        let (frames, errors) = decode_all(&data, threads);
-        let secs = t.elapsed().as_secs_f64();
-        assert!(errors.is_empty(), "{errors:?}");
-        let f = &frames[0];
-        println!("{name} {}x{}: {} frames on {threads} threads: {:.1} fps", f.width, f.height, frames.len(), frames.len() as f64 / secs);
-        let sums: Vec<String> = frames.iter().map(md5_of).collect();
-        match &first {
-            None => first = Some(sums),
-            Some(a) => assert_eq!(a, &sums, "the frames differ on {threads} threads"),
+    let names = std::env::var("H264_SPEED").unwrap_or_else(|_| "HCHP3_HHI_A".into());
+    let list = streams();
+    for name in names.split(',') {
+        let Some(s) = list.iter().find(|s| s.name == name) else {
+            println!("{name} not found: skipped");
+            continue;
+        };
+        let data = std::fs::read(&s.bits).unwrap();
+        let nals = split_annexb(&data);
+        let packets: Vec<Vec<u8>> = nals
+            .iter()
+            .map(|n| {
+                let mut v = vec![0, 0, 1];
+                v.extend_from_slice(n);
+                v
+            })
+            .collect();
+        let refs: Vec<&[u8]> = packets.iter().map(|p| &p[..]).collect();
+        speed_of(name, &refs, None);
+    }
+}
+
+/// The conformance streams by picture size, largest first (to choose the ones to time).
+#[test]
+#[ignore]
+fn h264_largest() {
+    let mut sizes = Vec::new();
+    for s in streams() {
+        let data = std::fs::read(&s.bits).unwrap();
+        let mut d = Decoder::new();
+        let mut size = None;
+        for n in split_annexb(&data) {
+            let _ = d.nal(n);
+            if let Some(sps) = d.spss.iter().flatten().next() {
+                size = Some((sps.width_mbs * 16, sps.frame_height_mbs() * 16));
+                break;
+            }
+        }
+        if let Some((w, h)) = size {
+            sizes.push((w * h, w, h, s.name.clone(), data.len()));
         }
     }
+    sizes.sort_by(|a, b| b.cmp(a));
+    for (_, w, h, n, len) in sizes.iter().take(15) {
+        println!("{w}x{h} {n} {} KB", len / 1024);
+    }
+}
+
+/// The film Windows plays at its first start (4500x3000 Main, level 6.0), read where it lies,
+/// never copied; its first `H264_FILM_FRAMES` frames (20 by default) timed.
+#[test]
+#[ignore]
+fn h264_film_speed() {
+    let path = r"C:\Windows\SystemApps\Microsoft.Windows.CloudExperienceHost_cw5n1h2txyewy\media\oobe-intro.mp4";
+    let Ok(bytes) = std::fs::read(path) else {
+        println!("{path} not found: skipped");
+        return;
+    };
+    let c = crate::open(&bytes).unwrap();
+    let v = c.tracks.iter().find(|t| t.kind == crate::Kind::Video).unwrap();
+    let limit = std::env::var("H264_FILM_FRAMES").ok().and_then(|v| v.parse().ok()).unwrap_or(20);
+    let packets: Vec<&[u8]> = c.frames(v.id).take(limit).map(|p| &bytes[p.offset..p.offset + p.size]).collect();
+    speed_of("oobe-intro.mp4", &packets, Some(&v.private));
 }

@@ -904,14 +904,19 @@ impl<'a, 'b> Ctx<'a, 'b> {
             let off = self.off_y;
             self.qp = (self.qp + d + 52 + 2 * off) % (52 + off) - off;
             self.cur.qp = self.qp as i8;
-            self.residual(&p)?;
+            {
+                super::prof::stage!(2);
+                self.residual(&p)?;
+            }
         } else {
             self.last_dqp = false;
         }
         if ty.is_intra() {
+            super::prof::stage!(3);
             self.recon_intra(&p)?;
         } else {
             self.inter_mb(&p)?;
+            super::prof::stage!(5);
             self.residual_inter();
         }
         Ok(())
