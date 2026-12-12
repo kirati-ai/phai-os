@@ -63,14 +63,14 @@ impl Cabac {
         Ok(c)
     }
 
+    /// The next n bits (n at most 16), zeros past the end of the data.
     #[inline(always)]
     fn bits(&mut self, n: u32) -> u32 {
-        let mut v = 0;
-        for _ in 0..n {
-            let b = self.data.get(self.pos >> 3).map_or(0, |b| (b >> (7 - (self.pos & 7))) & 1);
-            self.pos += 1;
-            v = (v << 1) | b as u32;
-        }
+        let i = self.pos >> 3;
+        let byte = |k: usize| self.data.get(i + k).copied().unwrap_or(0) as u32;
+        let window = (byte(0) << 16) | (byte(1) << 8) | byte(2);
+        let v = (window >> (24 - (self.pos & 7) as u32 - n)) & ((1 << n) - 1);
+        self.pos += n as usize;
         v
     }
 
@@ -222,7 +222,7 @@ impl<'a, 'b> Ctx<'a, 'b> {
     pub fn cabac_field_flag(&mut self) -> Result<bool, Error> {
         let pair = self.addr / 2;
         let mut inc = 0;
-        if pair % self.wmbs > 0 && self.avail(2 * (pair - 1)) && self.mbs[2 * (pair - 1)].field {
+        if !pair.is_multiple_of(self.wmbs) && self.avail(2 * (pair - 1)) && self.mbs[2 * (pair - 1)].field {
             inc += 1;
         }
         if pair >= self.wmbs && self.avail(2 * (pair - self.wmbs)) && self.mbs[2 * (pair - self.wmbs)].field {
@@ -448,7 +448,7 @@ impl<'a, 'b> Ctx<'a, 'b> {
     pub fn cabac_cbp(&mut self) -> Result<u8, Error> {
         let mut luma = 0u8;
         for k in 0..4 {
-            let (x, y) = ((k % 2) as i32 * 8, (k / 2) as i32 * 8);
+            let (x, y) = ((k % 2) * 8, (k / 2) * 8);
             let mut inc = 0;
             for (j, (dx, dy)) in [(-1, 0), (0, -1)].into_iter().enumerate() {
                 let Some((a, xw, yw)) = self.locate(x + dx, y + dy, 16, 16) else { continue };

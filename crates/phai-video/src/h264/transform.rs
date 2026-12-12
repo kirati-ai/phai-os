@@ -19,7 +19,7 @@ fn lim(v: i64) -> i32 {
 
 /// normAdjust4x4's class of a position (8-314).
 fn class4(i: usize, j: usize) -> usize {
-    if i % 2 == 0 && j % 2 == 0 {
+    if i.is_multiple_of(2) && j.is_multiple_of(2) {
         0
     } else if i % 2 == 1 && j % 2 == 1 {
         1
@@ -30,15 +30,15 @@ fn class4(i: usize, j: usize) -> usize {
 
 /// normAdjust8x8's class of a position (8-317).
 fn class8(i: usize, j: usize) -> usize {
-    if i % 4 == 0 && j % 4 == 0 {
+    if i.is_multiple_of(4) && j.is_multiple_of(4) {
         0
     } else if i % 2 == 1 && j % 2 == 1 {
         1
     } else if i % 4 == 2 && j % 4 == 2 {
         2
-    } else if (i % 4 == 0 && j % 2 == 1) || (i % 2 == 1 && j % 4 == 0) {
+    } else if (i.is_multiple_of(4) && j % 2 == 1) || (i % 2 == 1 && j.is_multiple_of(4)) {
         3
-    } else if (i % 4 == 0 && j % 4 == 2) || (i % 4 == 2 && j % 4 == 0) {
+    } else if (i.is_multiple_of(4) && j % 4 == 2) || (i % 4 == 2 && j.is_multiple_of(4)) {
         4
     } else {
         5

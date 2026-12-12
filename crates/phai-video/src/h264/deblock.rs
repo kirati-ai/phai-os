@@ -4,6 +4,14 @@
 //! Positions are worked in the picture's own rows (a field's rows for a field picture) and in
 //! MBAFF frames where they lie in the frame, as the decoder finds neighbours: a field
 //! macroblock's rows are every other row of its pair.
+//!
+//! On several threads the rows of macroblocks (of pairs in MBAFF) are shared out in turn, each
+//! keeping two macroblocks behind the row above (a wavefront). A macroblock filters only its own
+//! samples, the three columns of its left neighbour next to it and the three rows of its upper
+//! neighbour next to it, so every macroblock whose samples meet another's is still filtered
+//! after it, as in macroblock order, and the picture comes out the same. Each macroblock's
+//! samples are a tile of their own behind a lock, so the threads share nothing else; on one
+//! thread each plane is one tile.
 
 use super::mb::{self, MbInfo};
 use super::params::Sps;
@@ -11,6 +19,8 @@ use super::pic::Picture;
 use super::slicedec::qpc_of;
 use super::tables::{ALPHA, BETA, TC0};
 use super::DbkSlice;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Mutex;
 
 struct D<'a> {
     mbs: &'a [MbInfo],
@@ -18,10 +28,13 @@ struct D<'a> {
     w: usize,
     mbaff: bool,
     field_pic: bool,
-    parity: usize,
     depth_y: u32,
     depth_c: u32,
     off_c: i32,
+    /// ChromaArrayType and a macroblock's chroma width and height.
+    cat: u32,
+    cw: usize,
+    chh: usize,
 }
 
 /// A sample's macroblock and its place inside it.
@@ -119,69 +132,152 @@ impl D<'_> {
     }
 }
 
-/// Filters one set of samples across an edge (8.7.2.2 to 8.7.2.4): q0 at `q`, the others `s`
-/// apart.
+/// The samples of one plane that a macroblock (a pair in MBAFF) may filter: its own tile, and
+/// the tiles to the left and above when they are others. Positions are the plane's own (picture
+/// rows), as the filter works them.
+struct Win<'g, 'a> {
+    own: &'g mut [&'a mut [u16]],
+    left: Option<&'g mut [&'a mut [u16]]>,
+    top: Option<&'g mut [&'a mut [u16]]>,
+    /// The own tile's first sample and its size.
+    x0: usize,
+    y0: usize,
+    tw: usize,
+    th: usize,
+}
+
+impl Win<'_, '_> {
+    #[inline(always)]
+    fn px(&mut self, x: usize, y: usize) -> &mut u16 {
+        if y < self.y0 {
+            let (th, y0, x0) = (self.th, self.y0, self.x0);
+            &mut self.top.as_mut().expect("deblocking reaches only the tile above")[y + th - y0][x - x0]
+        } else if x < self.x0 {
+            let (tw, y0, x0) = (self.tw, self.y0, self.x0);
+            &mut self.left.as_mut().expect("deblocking reaches only the tile to the left")[y - y0][x + tw - x0]
+        } else {
+            &mut self.own[y - self.y0][x - self.x0]
+        }
+    }
+
+    #[inline(always)]
+    fn get(&mut self, (x, y): (usize, usize)) -> i32 {
+        *self.px(x, y) as i32
+    }
+
+    #[inline(always)]
+    fn set(&mut self, (x, y): (usize, usize), v: i32) {
+        *self.px(x, y) = v as u16;
+    }
+}
+
+/// Filters one set of samples across an edge (8.7.2.2 to 8.7.2.4): q0 at (x, y), p0 one step
+/// (dx, dy) before it, q1 one step after it, and so on.
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
-fn filter(px: &mut [u16], q: usize, s: usize, bs: u8, alpha: i32, beta: i32, tc0: i32, chroma: bool, max: i32) {
-    let p0i = q - s;
-    let p0 = px[p0i] as i32;
-    let q0 = px[q] as i32;
-    let p1 = px[p0i - s] as i32;
-    let q1 = px[q + s] as i32;
-    if (p0 - q0).abs() >= alpha || (p1 - p0).abs() >= beta || (q1 - q0).abs() >= beta {
+fn filter(w: &mut Win, x: usize, y: usize, dx: usize, dy: usize, bs: u8, alpha: i32, beta: i32, tc0: i32, chroma: bool, max: i32) {
+    let p = |i: usize| (x - (i + 1) * dx, y - (i + 1) * dy);
+    let q = |i: usize| (x + i * dx, y + i * dy);
+    let p0 = w.get(p(0));
+    let q0 = w.get(q(0));
+    if (p0 - q0).abs() >= alpha {
+        return;
+    }
+    let p1 = w.get(p(1));
+    let q1 = w.get(q(1));
+    if (p1 - p0).abs() >= beta || (q1 - q0).abs() >= beta {
         return;
     }
     if chroma {
         if bs < 4 {
             let tc = tc0 + 1;
             let d = ((((q0 - p0) << 2) + (p1 - q1) + 4) >> 3).clamp(-tc, tc);
-            px[p0i] = (p0 + d).clamp(0, max) as u16;
-            px[q] = (q0 - d).clamp(0, max) as u16;
+            w.set(p(0), (p0 + d).clamp(0, max));
+            w.set(q(0), (q0 - d).clamp(0, max));
         } else {
-            px[p0i] = ((2 * p1 + p0 + q1 + 2) >> 2) as u16;
-            px[q] = ((2 * q1 + q0 + p1 + 2) >> 2) as u16;
+            w.set(p(0), (2 * p1 + p0 + q1 + 2) >> 2);
+            w.set(q(0), (2 * q1 + q0 + p1 + 2) >> 2);
         }
         return;
     }
-    let p2 = px[p0i - 2 * s] as i32;
-    let q2 = px[q + 2 * s] as i32;
+    let p2 = w.get(p(2));
+    let q2 = w.get(q(2));
     let ap = (p2 - p0).abs();
     let aq = (q2 - q0).abs();
     if bs < 4 {
         let tc = tc0 + (ap < beta) as i32 + (aq < beta) as i32;
         let d = ((((q0 - p0) << 2) + (p1 - q1) + 4) >> 3).clamp(-tc, tc);
-        px[p0i] = (p0 + d).clamp(0, max) as u16;
-        px[q] = (q0 - d).clamp(0, max) as u16;
+        w.set(p(0), (p0 + d).clamp(0, max));
+        w.set(q(0), (q0 - d).clamp(0, max));
         if ap < beta {
-            px[p0i - s] = (p1 + ((p2 + ((p0 + q0 + 1) >> 1) - (p1 << 1)) >> 1).clamp(-tc0, tc0)) as u16;
+            w.set(p(1), p1 + ((p2 + ((p0 + q0 + 1) >> 1) - (p1 << 1)) >> 1).clamp(-tc0, tc0));
         }
         if aq < beta {
-            px[q + s] = (q1 + ((q2 + ((p0 + q0 + 1) >> 1) - (q1 << 1)) >> 1).clamp(-tc0, tc0)) as u16;
+            w.set(q(1), q1 + ((q2 + ((p0 + q0 + 1) >> 1) - (q1 << 1)) >> 1).clamp(-tc0, tc0));
         }
     } else {
         let strong = (p0 - q0).abs() < (alpha >> 2) + 2;
         if ap < beta && strong {
-            let p3 = px[p0i - 3 * s] as i32;
-            px[p0i] = ((p2 + 2 * p1 + 2 * p0 + 2 * q0 + q1 + 4) >> 3) as u16;
-            px[p0i - s] = ((p2 + p1 + p0 + q0 + 2) >> 2) as u16;
-            px[p0i - 2 * s] = ((2 * p3 + 3 * p2 + p1 + p0 + q0 + 4) >> 3) as u16;
+            let p3 = w.get(p(3));
+            w.set(p(0), (p2 + 2 * p1 + 2 * p0 + 2 * q0 + q1 + 4) >> 3);
+            w.set(p(1), (p2 + p1 + p0 + q0 + 2) >> 2);
+            w.set(p(2), (2 * p3 + 3 * p2 + p1 + p0 + q0 + 4) >> 3);
         } else {
-            px[p0i] = ((2 * p1 + p0 + q1 + 2) >> 2) as u16;
+            w.set(p(0), (2 * p1 + p0 + q1 + 2) >> 2);
         }
         if aq < beta && strong {
-            let q3 = px[q + 3 * s] as i32;
-            px[q] = ((p1 + 2 * p0 + 2 * q0 + 2 * q1 + q2 + 4) >> 3) as u16;
-            px[q + s] = ((p0 + q0 + q1 + q2 + 2) >> 2) as u16;
-            px[q + 2 * s] = ((2 * q3 + 3 * q2 + q1 + q0 + p0 + 4) >> 3) as u16;
+            let q3 = w.get(q(3));
+            w.set(q(0), (p1 + 2 * p0 + 2 * q0 + 2 * q1 + q2 + 4) >> 3);
+            w.set(q(1), (p0 + q0 + q1 + q2 + 2) >> 2);
+            w.set(q(2), (2 * q3 + 3 * q2 + q1 + q0 + p0 + 4) >> 3);
         } else {
-            px[q] = ((2 * q1 + q0 + p1 + 2) >> 2) as u16;
+            w.set(q(0), (2 * q1 + q0 + p1 + 2) >> 2);
         }
     }
 }
 
-/// Deblocks a picture (8.7). `structure` 0 frame, 1 top field, 2 bottom field.
-pub fn deblock_picture(pic: &mut Picture, mbs: &[MbInfo], slices: &[DbkSlice], sps: &Sps, structure: u8, mbaff: bool) {
+/// A plane cut into tiles: the picture's rows (only a field's rows, for a field picture) in
+/// tiles of tw x th samples, wt across and ht down, each the pieces of its rows.
+type Tiles<'a> = Vec<Mutex<Vec<&'a mut [u16]>>>;
+
+#[allow(clippy::too_many_arguments)]
+fn tiles(plane: &mut [u16], stride: usize, rows_mul: usize, parity: usize, tw: usize, th: usize, wt: usize, ht: usize) -> Tiles<'_> {
+    let mut t: Vec<Vec<&mut [u16]>> = (0..wt * ht).map(|_| Vec::with_capacity(th)).collect();
+    for (i, line) in plane.chunks_mut(stride).enumerate() {
+        if i % rows_mul != parity {
+            continue;
+        }
+        let tr = (i / rows_mul) / th;
+        if tr >= ht {
+            break;
+        }
+        for (tc, seg) in line.chunks_mut(tw).enumerate().take(wt) {
+            t[tr * wt + tc].push(seg);
+        }
+    }
+    t.into_iter().map(Mutex::new).collect()
+}
+
+/// A tile's lock, taken even after a thread unwound while holding it.
+fn lock<'m, 'a>(m: &'m Mutex<Vec<&'a mut [u16]>>) -> std::sync::MutexGuard<'m, Vec<&'a mut [u16]>> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Sets a flag when the thread it lives on unwinds, so that the others stop waiting for it.
+struct Abort<'x>(&'x AtomicBool);
+
+impl Drop for Abort<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.0.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+/// Deblocks a picture (8.7). `structure` 0 frame, 1 top field, 2 bottom field; at most
+/// `threads` threads (the samples come out the same on any number).
+#[allow(clippy::too_many_arguments)]
+pub fn deblock_picture(pic: &mut Picture, mbs: &[MbInfo], slices: &[DbkSlice], sps: &Sps, structure: u8, mbaff: bool, threads: usize) {
     if slices.iter().all(|s| s.disable_idc == 1) {
         return;
     }
@@ -197,20 +293,128 @@ pub fn deblock_picture(pic: &mut Picture, mbs: &[MbInfo], slices: &[DbkSlice], s
         w: sps.width_mbs as usize,
         mbaff,
         field_pic: structure != 0,
-        parity: (structure == 2) as usize,
         depth_y: sps.bit_depth_luma,
         depth_c: sps.bit_depth_chroma,
         off_c: 6 * (sps.bit_depth_chroma as i32 - 8),
+        cat,
+        cw,
+        chh,
     };
     let rows_mul = if d.field_pic { 2 } else { 1 };
-    for addr in 0..mbs.len() {
+    let parity = (structure == 2) as usize;
+    let wt = d.w;
+    // units: macroblocks, or pairs in MBAFF, ht rows of them, each uh luma rows high
+    let per_unit = if mbaff { 2 } else { 1 };
+    let uh = if mbaff { 32 } else { 16 };
+    let uch = if mbaff { 2 * chh } else { chh };
+    let ht = (mbs.len() / per_unit).checked_div(wt).unwrap_or(0);
+    if ht == 0 || pic.w != wt * 16 || ht * uh * rows_mul > pic.h {
+        return;
+    }
+    let chroma = cat == 1 || cat == 2;
+    if chroma && (pic.cw != wt * cw || ht * uch * rows_mul > pic.ch) {
+        return;
+    }
+    let threads = threads.clamp(1, ht);
+    let (pw, pcw) = (pic.w, pic.cw);
+    // a plane's stride and its tiles' size
+    let size = |k: usize| if k == 0 { (pw, 16, uh) } else { (pcw, cw, uch) };
+    let [l, cb, cr] = &mut pic.planes;
+    let mut src: Vec<&mut Vec<u16>> = vec![l, cb, cr];
+    src.truncate(if chroma { 3 } else { 1 });
+    if threads == 1 {
+        // each plane one tile, in macroblock order
+        let grids: Vec<Tiles> = src
+            .into_iter()
+            .enumerate()
+            .map(|(k, pl)| {
+                let (stride, _, th) = size(k);
+                tiles(pl, stride, rows_mul, parity, stride, th * ht, 1, 1)
+            })
+            .collect();
+        let mut guards: Vec<_> = grids.iter().map(|g| lock(&g[0])).collect();
+        let mut wins: Vec<Win> = guards
+            .iter_mut()
+            .enumerate()
+            .map(|(k, g)| {
+                let (stride, _, th) = size(k);
+                Win { own: &mut g[..], left: None, top: None, x0: 0, y0: 0, tw: stride, th: th * ht }
+            })
+            .collect();
+        for addr in 0..ht * wt * per_unit {
+            d.macroblock(&mut wins, addr);
+        }
+        return;
+    }
+    let grids: Vec<Tiles> = src
+        .into_iter()
+        .enumerate()
+        .map(|(k, pl)| {
+            let (stride, tw, th) = size(k);
+            tiles(pl, stride, rows_mul, parity, tw, th, wt, ht)
+        })
+        .collect();
+    let progress: Vec<AtomicUsize> = (0..ht).map(|_| AtomicUsize::new(0)).collect();
+    let abort = AtomicBool::new(false);
+    let work = |t: usize| {
+        let _flag = Abort(&abort);
+        for r in (t..ht).step_by(threads) {
+            for x in 0..wt {
+                if r > 0 {
+                    // the row above two units ahead of this one (or finished)
+                    let need = (x + 2).min(wt);
+                    let mut spins = 0u32;
+                    while progress[r - 1].load(Ordering::Acquire) < need {
+                        if abort.load(Ordering::Relaxed) {
+                            return;
+                        }
+                        spins += 1;
+                        if spins < 64 {
+                            std::hint::spin_loop();
+                        } else {
+                            std::thread::yield_now();
+                        }
+                    }
+                }
+                let mut own: Vec<_> = grids.iter().map(|g| lock(&g[r * wt + x])).collect();
+                let mut left: Vec<_> = grids.iter().map(|g| (x > 0).then(|| lock(&g[r * wt + x - 1]))).collect();
+                let mut top: Vec<_> = grids.iter().map(|g| (r > 0).then(|| lock(&g[(r - 1) * wt + x]))).collect();
+                let mut wins: Vec<Win> = Vec::with_capacity(own.len());
+                for (k, ((o, lt), tp)) in own.iter_mut().zip(left.iter_mut()).zip(top.iter_mut()).enumerate() {
+                    let (_, tw, th) = size(k);
+                    wins.push(Win { own: &mut o[..], left: lt.as_mut().map(|g| &mut g[..]), top: tp.as_mut().map(|g| &mut g[..]), x0: x * tw, y0: r * th, tw, th });
+                }
+                let u = r * wt + x;
+                for addr in u * per_unit..(u + 1) * per_unit {
+                    d.macroblock(&mut wins, addr);
+                }
+                drop(wins);
+                progress[r].store(x + 1, Ordering::Release);
+            }
+        }
+    };
+    std::thread::scope(|s| {
+        for t in 1..threads {
+            let work = &work;
+            s.spawn(move || work(t));
+        }
+        work(0);
+    });
+}
+
+impl D<'_> {
+    /// Filters the edges of one macroblock (8.7): the left one and the inner vertical ones,
+    /// then the upper one and the inner horizontal ones; luma, then chroma.
+    fn macroblock(&self, wins: &mut [Win], addr: usize) {
+        let d = self;
+        let (mbs, mbaff, cat, cw, chh) = (self.mbs, self.mbaff, self.cat, self.cw, self.chh);
         let m = &mbs[addr];
         if m.slice == 0 {
-            continue;
+            return;
         }
-        let sl = slices[m.slice as usize - 1];
+        let sl = self.slices[m.slice as usize - 1];
         if sl.disable_idc == 1 {
-            continue;
+            return;
         }
         // where the macroblock is (6.4.1), in picture rows
         let (mbx, x0, y0, dy, first_row) = if mbaff {
@@ -246,104 +450,105 @@ pub fn deblock_picture(pic: &mut Picture, mbs: &[MbInfo], slices: &[DbkSlice], s
             let tm = &mbs[ta];
             tm.slice != 0 && (sl.disable_idc != 2 || tm.slice == m.slice)
         };
-        let internal = true; // disable_deblocking_filter_idc 1 was left out above
-        // the alpha, beta and tC0 of a set of samples
-        let fa = sl.alpha_offset;
-        let fb = sl.beta_offset;
+        let (fa, fb) = (sl.alpha_offset, sl.beta_offset);
         let qp_cur = [d.qp(addr, 0), if cat != 0 { d.qp(addr, 1) } else { 0 }, if cat != 0 { d.qp(addr, 2) } else { 0 }];
+        // alpha, beta and indexA of an edge between macroblock pa and this one (8.7.2.2)
+        let params = |pa: usize, plane: usize, sc: i32| -> (i32, i32, usize) {
+            let qpav = (d.qp(pa, plane) + qp_cur[plane] + 1) >> 1;
+            let ia = (qpav + fa).clamp(0, 51) as usize;
+            let ib = (qpav + fb).clamp(0, 51) as usize;
+            (ALPHA[ia] as i32 * sc, BETA[ib] as i32 * sc, ia)
+        };
 
         // ---- luma ----
-        let lw = pic.w;
         let max_y = (1i32 << d.depth_y) - 1;
         let sc_y = 1 << (d.depth_y - 8);
-        let luma_edges_v: &[usize] = if m.t8x8 { &[0, 8] } else { &[0, 4, 8, 12] };
-        // the bS of each set of samples, kept for chroma: [vertical][edge x / 4][row]
+        let luma_edges: &[usize] = if m.t8x8 { &[0, 8] } else { &[0, 4, 8, 12] };
+        // the bS of each set of samples, kept for chroma: [edge / 4][row or column]
         let mut bs_v = [[0u8; 16]; 4];
         let mut bs_h = [[0u8; 16]; 4];
         let mut bs_top2 = [[0u8; 16]; 2];
-        let pix_row = |y: usize| y * rows_mul + d.parity;
-        for &xe in [0usize, 4, 8, 12].iter() {
-            if (xe == 0 && !filter_left) || (xe != 0 && !internal) {
+        for xe in [0usize, 4, 8, 12] {
+            if xe == 0 && !filter_left {
                 continue;
             }
-            let filtered = luma_edges_v.contains(&xe);
-            for k in 0..16 {
+            let filtered = luma_edges.contains(&xe);
+            // bS is the same over 4 rows (one 4x4 block on each side), except at the left edge
+            // in an MBAFF frame, where the rows to the left can lie in either macroblock of a pair
+            let n = if xe == 0 && mbaff { 1 } else { 4 };
+            for k in (0..16).step_by(n) {
                 let y = y0 + dy * k;
                 let q = Loc { addr, xw: xe, yw: k };
                 let p = if xe == 0 { d.at(x0 - 1, y, 16, 16) } else { Loc { addr, xw: xe - 1, yw: k } };
                 let bs = d.bs(p, q, xe == 0, true);
-                bs_v[xe / 4][k] = bs;
+                bs_v[xe / 4][k..k + n].fill(bs);
                 if bs == 0 || !filtered {
                     continue;
                 }
-                let qpav = (d.qp(p.addr, 0) + qp_cur[0] + 1) >> 1;
-                let ia = (qpav + fa).clamp(0, 51) as usize;
-                let ib = (qpav + fb).clamp(0, 51) as usize;
-                let alpha = ALPHA[ia] as i32 * sc_y;
-                let beta = BETA[ib] as i32 * sc_y;
+                let (alpha, beta, ia) = params(p.addr, 0, sc_y);
                 if alpha == 0 || beta == 0 {
                     continue;
                 }
                 let tc0 = if bs < 4 { TC0[ia][bs as usize - 1] as i32 * sc_y } else { 0 };
-                let qi = pix_row(y) * lw + x0 + xe;
-                filter(&mut pic.planes[0], qi, 1, bs, alpha, beta, tc0, false, max_y);
+                for j in k..k + n {
+                    filter(&mut wins[0], x0 + xe, y0 + dy * j, 1, 0, bs, alpha, beta, tc0, false, max_y);
+                }
             }
         }
-        // horizontal edges; the top one in field mode twice when a frame macroblock sits under
+        // horizontal edges; the upper one in field mode twice when a frame macroblock sits under
         // a field pair (8.7, step 3c)
-        let top_field_pair = mbaff && !m.field && addr % 2 == 0 && filter_top && mbs[addr - 2 * d.w + 1].field;
-        let luma_edges_h: &[usize] = if m.t8x8 { &[0, 8] } else { &[0, 4, 8, 12] };
-        let mut hedges: Vec<(usize, usize, bool)> = Vec::with_capacity(5);
+        let top_field_pair = mbaff && !m.field && addr.is_multiple_of(2) && filter_top && mbs[addr - 2 * d.w + 1].field;
+        let mut hedges = [(0usize, 0usize, false); 5];
+        let mut nh = 0;
+        let mut push = |e: (usize, usize, bool)| {
+            hedges[nh] = e;
+            nh += 1;
+        };
         if filter_top {
             if top_field_pair {
-                hedges.push((0, 2, true));
-                hedges.push((1, 2, true));
+                push((0, 2, true));
+                push((1, 2, true));
             } else {
-                hedges.push((0, dy, false));
+                push((0, dy, false));
             }
         }
-        if internal {
-            for ye in [4usize, 8, 12] {
-                hedges.push((ye, dy, false));
-            }
+        for ye in [4usize, 8, 12] {
+            push((ye, dy, false));
         }
-        for &(ye, edy, special) in &hedges {
-            let filtered = ye < 2 || luma_edges_h.contains(&ye);
+        for &(ye, edy, special) in &hedges[..nh] {
+            let filtered = ye < 2 || luma_edges.contains(&ye);
             // q0's row and p0's row (8-444, 8-445)
             let yq = y0 + edy * ye - (ye % 2);
             let yp = yq - edy;
-            for k in 0..16 {
+            // bS is the same over 4 columns
+            for k in (0..16).step_by(4) {
                 let x = x0 + k;
                 let q = Loc { addr, xw: k, yw: if special { 0 } else { ye } };
                 let p = if ye < 2 { d.at(x, yp, 16, 16) } else { Loc { addr, xw: k, yw: ye - 1 } };
                 let bs = d.bs(p, q, ye < 2, false);
                 if special {
-                    bs_top2[ye][k] = bs;
+                    bs_top2[ye][k..k + 4].fill(bs);
                 } else {
-                    bs_h[ye / 4][k] = bs;
+                    bs_h[ye / 4][k..k + 4].fill(bs);
                 }
                 if bs == 0 || !filtered {
                     continue;
                 }
-                let qpav = (d.qp(p.addr, 0) + qp_cur[0] + 1) >> 1;
-                let ia = (qpav + fa).clamp(0, 51) as usize;
-                let ib = (qpav + fb).clamp(0, 51) as usize;
-                let alpha = ALPHA[ia] as i32 * sc_y;
-                let beta = BETA[ib] as i32 * sc_y;
+                let (alpha, beta, ia) = params(p.addr, 0, sc_y);
                 if alpha == 0 || beta == 0 {
                     continue;
                 }
                 let tc0 = if bs < 4 { TC0[ia][bs as usize - 1] as i32 * sc_y } else { 0 };
-                let qi = pix_row(yq) * lw + x;
-                filter(&mut pic.planes[0], qi, edy * rows_mul * lw, bs, alpha, beta, tc0, false, max_y);
+                for j in x..x + 4 {
+                    filter(&mut wins[0], j, yq, 0, edy, bs, alpha, beta, tc0, false, max_y);
+                }
             }
         }
 
         // ---- chroma ----
-        if cat == 0 {
-            continue;
+        if cat != 1 && cat != 2 {
+            return;
         }
-        let cwid = pic.cw;
         let max_c = (1i32 << d.depth_c) - 1;
         let sc_c = 1 << (d.depth_c - 8);
         let (cx0, cy0) = if mbaff {
@@ -364,12 +569,32 @@ pub fn deblock_picture(pic: &mut Picture, mbs: &[MbInfo], slices: &[DbkSlice], s
                 2 * k
             }
         };
+        let mut cedges = [(0usize, 0usize, false); 5];
+        let mut nc = 0;
+        if filter_top {
+            if top_field_pair {
+                cedges[0] = (0, 2, true);
+                cedges[1] = (1, 2, true);
+                nc = 2;
+            } else {
+                cedges[0] = (0, dy, false);
+                nc = 1;
+            }
+        }
+        cedges[nc] = (4, dy, false);
+        nc += 1;
+        if cat == 2 {
+            cedges[nc] = (8, dy, false);
+            cedges[nc + 1] = (12, dy, false);
+            nc += 2;
+        }
         for plane in 1..3 {
-            let px = &mut pic.planes[plane];
+            let win = &mut wins[plane];
             for xe in [0usize, 4] {
-                if (xe == 0 && !filter_left) || (xe != 0 && !internal) {
+                if xe == 0 && !filter_left {
                     continue;
                 }
+                let mut last = (usize::MAX, (0, 0, 0));
                 for k in 0..chh {
                     let bs = bs_v[xe / 2][lrow(k)];
                     if bs == 0 {
@@ -377,57 +602,34 @@ pub fn deblock_picture(pic: &mut Picture, mbs: &[MbInfo], slices: &[DbkSlice], s
                     }
                     let y = cy0 + dy * k;
                     let pa = if xe == 0 { d.at(cx0 - 1, y, cw, chh).addr } else { addr };
-                    let qpav = (d.qp(pa, plane) + qp_cur[plane] + 1) >> 1;
-                    let ia = (qpav + fa).clamp(0, 51) as usize;
-                    let ib = (qpav + fb).clamp(0, 51) as usize;
-                    let alpha = ALPHA[ia] as i32 * sc_c;
-                    let beta = BETA[ib] as i32 * sc_c;
+                    if last.0 != pa {
+                        last = (pa, params(pa, plane, sc_c));
+                    }
+                    let (alpha, beta, ia) = last.1;
                     if alpha == 0 || beta == 0 {
                         continue;
                     }
                     let tc0 = if bs < 4 { TC0[ia][bs as usize - 1] as i32 * sc_c } else { 0 };
-                    let qi = pix_row(y) * cwid + cx0 + xe;
-                    filter(px, qi, 1, bs, alpha, beta, tc0, true, max_c);
+                    filter(win, cx0 + xe, y, 1, 0, bs, alpha, beta, tc0, true, max_c);
                 }
             }
-            let mut cedges: Vec<(usize, usize, bool)> = Vec::with_capacity(5);
-            if filter_top {
-                if top_field_pair {
-                    cedges.push((0, 2, true));
-                    cedges.push((1, 2, true));
-                } else {
-                    cedges.push((0, dy, false));
-                }
-            }
-            if internal {
-                cedges.push((4, dy, false));
-                if cat == 2 {
-                    cedges.push((8, dy, false));
-                    cedges.push((12, dy, false));
-                }
-            }
-            for &(ye, edy, special) in &cedges {
+            for &(ye, edy, special) in &cedges[..nc] {
                 let yq = cy0 + edy * ye - (ye % 2);
                 let yp = yq - edy;
                 // the luma edge whose bS is taken
                 let le = if special || cat == 2 { ye } else { ye * 2 };
+                let pa = if ye < 2 { d.at(cx0, yp, cw, chh).addr } else { addr };
+                let (alpha, beta, ia) = params(pa, plane, sc_c);
+                if alpha == 0 || beta == 0 {
+                    continue;
+                }
                 for k in 0..cw {
                     let bs = if special { bs_top2[ye][k * 2] } else { bs_h[le / 4][k * 2] };
                     if bs == 0 {
                         continue;
                     }
-                    let pa = if ye < 2 { d.at(cx0 + k, yp, cw, chh).addr } else { addr };
-                    let qpav = (d.qp(pa, plane) + qp_cur[plane] + 1) >> 1;
-                    let ia = (qpav + fa).clamp(0, 51) as usize;
-                    let ib = (qpav + fb).clamp(0, 51) as usize;
-                    let alpha = ALPHA[ia] as i32 * sc_c;
-                    let beta = BETA[ib] as i32 * sc_c;
-                    if alpha == 0 || beta == 0 {
-                        continue;
-                    }
                     let tc0 = if bs < 4 { TC0[ia][bs as usize - 1] as i32 * sc_c } else { 0 };
-                    let qi = pix_row(yq) * cwid + cx0 + k;
-                    filter(px, qi, edy * rows_mul * cwid, bs, alpha, beta, tc0, true, max_c);
+                    filter(win, cx0 + k, yq, 0, edy, bs, alpha, beta, tc0, true, max_c);
                 }
             }
         }

@@ -13,6 +13,8 @@
 //! - A broken or cut-off stream gives an error, never a panic or a hang. The decoded picture
 //!   buffer holds what the level allows (MaxDpbFrames, at most 16), never more because a stream
 //!   says so; a picture is at most level 6.2's 139264 macroblocks.
+//! - Threads (`set_threads`): the deblocking filter runs on several threads, row by row of
+//!   macroblocks in a wavefront; the frames are the same on any number of threads.
 //! - Frames whose references are missing (a stream that starts on a non-IDR picture, a lost
 //!   picture) are decoded against a grey stand-in rather than refused.
 
@@ -210,10 +212,12 @@ impl Decoder {
         self.threads = n;
     }
 
-    #[allow(dead_code)]
-    fn thread_count(&self) -> usize {
+    /// The threads for work on a picture of `mbs` macroblocks: as many as asked, or when left
+    /// to the decoder, one for each 300 macroblocks (a thread is not worth starting for less)
+    /// up to the machine's.
+    fn thread_count(&self, mbs: usize) -> usize {
         if self.threads == 0 {
-            machine_threads()
+            (mbs / 300).clamp(1, machine_threads())
         } else {
             self.threads
         }
@@ -404,6 +408,11 @@ impl Decoder {
         let cur = self.cur.as_mut().ok_or(bad("h264: no picture"))?;
         if cur.sps.as_ref() != &sps {
             return Err(bad("h264: the SPS changed within a picture"));
+        }
+        // every slice has a macroblock at least (7.4.3): more slices than macroblocks is a
+        // stream repeating itself, not a picture
+        if cur.slices.len() >= cur.mbs.len() {
+            return Err(bad("h264: more slices than macroblocks in a picture"));
         }
         self.last_hdr = Some(h.clone());
         self.slice_count = self.slice_count.wrapping_add(1);
@@ -652,7 +661,8 @@ impl Decoder {
         let sps = cur.sps.clone();
         let max_frame_num = 1u32 << sps.log2_max_frame_num;
         // deblocking (8.7) and the motion kept for direct prediction
-        deblock::deblock_picture(&mut cur.pic, &cur.mbs, &cur.slices, &sps, cur.structure, sps.mbaff && cur.structure == 0);
+        let threads = self.thread_count(cur.mbs.len());
+        deblock::deblock_picture(&mut cur.pic, &cur.mbs, &cur.slices, &sps, cur.structure, sps.mbaff && cur.structure == 0, threads);
         slicedec::keep_motion(&mut cur.pic, &cur.mbs, cur.structure);
         let h = cur.hdr.clone();
         let mmco5 = h.mmco.as_ref().is_some_and(|ops| ops.iter().any(|m| m.op == 5));

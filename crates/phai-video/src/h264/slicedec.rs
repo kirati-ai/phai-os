@@ -358,7 +358,7 @@ impl<'a, 'b> Ctx<'a, 'b> {
                 }
                 prev_skipped = run > 0;
                 for i in 0..run {
-                    if self.mbaff && addr % 2 == 0 {
+                    if self.mbaff && addr.is_multiple_of(2) {
                         // 7.4.4: a skipped top macroblock takes the bottom's flag when the bottom
                         // is coded (read next), else the neighbours'
                         if i + 1 == run && self.r.more_rbsp_data() {
@@ -385,7 +385,7 @@ impl<'a, 'b> Ctx<'a, 'b> {
                 return Err(bad("h264: macroblocks beyond the picture"));
             }
             if self.mbaff {
-                if addr % 2 == 0 {
+                if addr.is_multiple_of(2) {
                     pair_field = self.r.flag();
                 } else if prev_skipped && !flag_read {
                     pair_field = self.r.flag();
@@ -421,7 +421,7 @@ impl<'a, 'b> Ctx<'a, 'b> {
             if addr >= total {
                 return Err(bad("h264: macroblocks beyond the picture"));
             }
-            if self.mbaff && addr % 2 == 0 {
+            if self.mbaff && addr.is_multiple_of(2) {
                 // until it is decoded, the pair's flag is inferred for the contexts (7.3.4)
                 pair_field = self.infer_field(addr);
                 bottom_skip = None;
@@ -434,7 +434,7 @@ impl<'a, 'b> Ctx<'a, 'b> {
                     Some(v) if addr % 2 == 1 => v,
                     _ => self.cabac_skip_flag()?,
                 };
-                if skip && self.mbaff && addr % 2 == 0 {
+                if skip && self.mbaff && addr.is_multiple_of(2) {
                     // the bottom's skip flag, and its field flag if it is coded, come first
                     self.start_mb(addr + 1, field);
                     let bs = self.cabac_skip_flag()?;
@@ -449,19 +449,18 @@ impl<'a, 'b> Ctx<'a, 'b> {
                 self.skip_mb()?;
                 self.end_mb();
             } else {
-                if self.mbaff && (addr % 2 == 0 || !prev_skipped) {
-                    if addr % 2 == 0 {
+                if self.mbaff && (addr.is_multiple_of(2) || !prev_skipped)
+                    && addr.is_multiple_of(2) {
                         self.start_mb(addr, pair_field);
                         pair_field = self.cabac_field_flag()?;
                     }
-                }
                 self.start_mb(addr, if self.mbaff { pair_field } else { self.field_pic });
                 self.macroblock()?;
                 self.end_mb();
             }
             count += 1;
             prev_skipped = skip;
-            let more = if self.mbaff && addr % 2 == 0 { true } else { !self.cabac_end_of_slice()? };
+            let more = if self.mbaff && addr.is_multiple_of(2) { true } else { !self.cabac_end_of_slice()? };
             addr = self.next_mb(addr);
             if !more {
                 break;
@@ -1101,7 +1100,7 @@ impl<'a, 'b> Ctx<'a, 'b> {
 
     /// The frame position of a sample at (x, y) of the current macroblock in a plane.
     #[inline(always)]
-    fn pos(&self, plane: usize, x: i32, y: i32) -> usize {
+    pub(super) fn pos(&self, plane: usize, x: i32, y: i32) -> usize {
         if plane == 0 {
             ((self.y0 as i32 + y * self.step as i32) as usize) * self.pic.w + (self.x0 as i32 + x) as usize
         } else {

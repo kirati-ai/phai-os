@@ -707,3 +707,9 @@ impl Dpb {
         }
     }
 }
+
+impl Default for Dpb {
+    fn default() -> Self {
+        Self::new()
+    }
+}
