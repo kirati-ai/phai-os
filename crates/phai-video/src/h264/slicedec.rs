@@ -8,7 +8,7 @@ use super::cavlc;
 use super::dpb::RefPic;
 use super::intra::{self, Edge};
 use super::mb::{self, MbInfo, MbType, BLK_RASTER};
-use super::params::{Pps, Sps};
+use super::params::{Pps, SliceGroups, Sps};
 use super::pic::{MbMotion, Picture};
 use super::slice::{self, SliceHeader};
 use super::tables::{CBP_400, CBP_420, FIELD4, FIELD8, QPC_TABLE, ZIGZAG4, ZIGZAG8};
@@ -27,6 +27,8 @@ pub struct SliceInput<'a> {
     pub lists: &'a [Vec<RefPic>; 2],
     pub cur_poc: [i32; 2],
     pub store_id: u32,
+    /// MbToSliceGroupMap when the picture has slice groups (8.2.2)
+    pub groups: Option<&'a [u8]>,
 }
 
 fn bad(w: &'static str) -> Error {
@@ -103,6 +105,7 @@ pub struct Ctx<'a, 'b> {
     pub cc: [[i32; 128]; 2],
     pub dcc: [[i32; 8]; 2],
     pub level_limit: i32,
+    pub groups: Option<&'a [u8]>,
 }
 
 pub fn decode_slice(s: &mut SliceInput) -> Result<usize, Error> {
@@ -175,13 +178,155 @@ pub fn decode_slice(s: &mut SliceInput) -> Result<usize, Error> {
         cc: [[0; 128]; 2],
         dcc: [[0; 8]; 2],
         level_limit: 1 << (8 + depth_y.max(depth_c)),
+        groups: s.groups,
     };
     ctx.run()
+}
+
+/// MbToSliceGroupMap (8.2.2): the slice group of each macroblock address of a picture with
+/// slice groups. `structure` 0 for a frame; `mbaff` for an MBAFF frame.
+pub fn slice_group_map(sps: &Sps, g: &SliceGroups, change_cycle: u32, structure: u8, mbaff: bool) -> Vec<u8> {
+    let w = sps.width_mbs as usize;
+    let hmu = sps.height_map_units as usize;
+    let n = w * hmu;
+    let ng = g.count.clamp(1, 8) as usize;
+    let mut m = vec![0u8; n];
+    // MapUnitsInSliceGroup0 (7-35) and sizeOfUpperLeftGroup (8-14)
+    let units0 = ((change_cycle as u64) * (g.change_rate as u64)).min(n as u64) as usize;
+    let dir = g.change_direction as usize;
+    let upper_left = if dir == 1 { n - units0 } else { units0 };
+    match g.map_type {
+        0 => {
+            // 8.2.2.1: interleaved
+            let mut i = 0;
+            while i < n {
+                let mut ig = 0;
+                while ig < ng && i < n {
+                    let run = g.run_length.get(ig).copied().unwrap_or(1).max(1) as usize;
+                    for j in 0..run.min(n - i) {
+                        m[i + j] = ig as u8;
+                    }
+                    i += run;
+                    ig += 1;
+                }
+            }
+        }
+        1 => {
+            // 8.2.2.2: dispersed
+            for (i, v) in m.iter_mut().enumerate() {
+                *v = (((i % w) + (((i / w) * ng) / 2)) % ng) as u8;
+            }
+        }
+        2 => {
+            // 8.2.2.3: foreground rectangles with the rest left over
+            m.fill((ng - 1) as u8);
+            for ig in (0..ng - 1).rev() {
+                let (Some(&tl), Some(&br)) = (g.top_left.get(ig), g.bottom_right.get(ig)) else { continue };
+                let (y0, x0, y1, x1) = (tl as usize / w, tl as usize % w, br as usize / w, br as usize % w);
+                for y in y0..=y1.min(hmu.saturating_sub(1)) {
+                    for x in x0..=x1.min(w - 1) {
+                        m[y * w + x] = ig as u8;
+                    }
+                }
+            }
+        }
+        3 => {
+            // 8.2.2.4: box-out, clockwise or counter-clockwise
+            m.fill(1);
+            let d = dir as i64;
+            let (wi, hi) = (w as i64, hmu as i64);
+            let mut x = (wi - d) / 2;
+            let mut y = (hi - d) / 2;
+            let (mut left, mut top, mut right, mut bottom) = (x, y, x, y);
+            let (mut xd, mut yd) = (d - 1, d);
+            let mut k = 0;
+            // every step fills a vacant unit or turns; the bound keeps a lying header finite
+            let mut steps = 0usize;
+            while k < units0 && steps < 8 * n + 64 {
+                steps += 1;
+                let idx = (y * wi + x) as usize;
+                let vacant = m[idx] == 1;
+                if vacant {
+                    m[idx] = 0;
+                }
+                if xd == -1 && x == left {
+                    left = (left - 1).max(0);
+                    x = left;
+                    xd = 0;
+                    yd = 2 * d - 1;
+                } else if xd == 1 && x == right {
+                    right = (right + 1).min(wi - 1);
+                    x = right;
+                    xd = 0;
+                    yd = 1 - 2 * d;
+                } else if yd == -1 && y == top {
+                    top = (top - 1).max(0);
+                    y = top;
+                    xd = 1 - 2 * d;
+                    yd = 0;
+                } else if yd == 1 && y == bottom {
+                    bottom = (bottom + 1).min(hi - 1);
+                    y = bottom;
+                    xd = 2 * d - 1;
+                    yd = 0;
+                } else {
+                    x += xd;
+                    y += yd;
+                }
+                k += vacant as usize;
+            }
+        }
+        4 => {
+            // 8.2.2.5: raster scan
+            for (i, v) in m.iter_mut().enumerate() {
+                *v = if i < upper_left { dir as u8 } else { 1 - dir as u8 };
+            }
+        }
+        5 => {
+            // 8.2.2.6: wipe
+            let mut k = 0;
+            for j in 0..w {
+                for i in 0..hmu {
+                    m[i * w + j] = if k < upper_left { dir as u8 } else { 1 - dir as u8 };
+                    k += 1;
+                }
+            }
+        }
+        _ => {
+            // 8.2.2.7: explicit
+            for (i, v) in m.iter_mut().enumerate() {
+                *v = g.ids.get(i).copied().unwrap_or(0).min(7) as u8;
+            }
+        }
+    }
+    // 8.2.2.8: map units to macroblocks
+    if sps.frame_mbs_only || structure != 0 {
+        m
+    } else if mbaff {
+        (0..2 * n).map(|i| m[i / 2]).collect()
+    } else {
+        (0..2 * n).map(|i| m[(i / (2 * w)) * w + i % w]).collect()
+    }
 }
 
 impl<'a, 'b> Ctx<'a, 'b> {
     fn pic_mbs(&self) -> usize {
         self.wmbs * self.hmbs
+    }
+
+    /// NextMbAddress (8-16).
+    fn next_mb(&self, n: usize) -> usize {
+        match self.groups {
+            None => n + 1,
+            Some(m) => {
+                let g = m.get(n);
+                let mut i = n + 1;
+                while i < m.len() && m.get(i) != g {
+                    i += 1;
+                }
+                i
+            }
+        }
     }
 
     /// The slice data loop (7.3.4). Gives the number of macroblocks decoded.
@@ -223,11 +368,14 @@ impl<'a, 'b> Ctx<'a, 'b> {
                             pair_field = self.infer_field(addr);
                         }
                     }
+                    if addr >= total {
+                        return Err(bad("h264: mb_skip_run beyond the picture"));
+                    }
                     self.start_mb(addr, if self.mbaff { pair_field } else { self.field_pic });
                     self.skip_mb()?;
                     self.end_mb();
                     count += 1;
-                    addr += 1;
+                    addr = self.next_mb(addr);
                 }
                 if run > 0 && !self.r.more_rbsp_data() {
                     break;
@@ -248,7 +396,7 @@ impl<'a, 'b> Ctx<'a, 'b> {
             self.macroblock()?;
             self.end_mb();
             count += 1;
-            addr += 1;
+            addr = self.next_mb(addr);
             if self.r.overrun() {
                 return Err(bad("h264: slice data cut short"));
             }
@@ -314,7 +462,7 @@ impl<'a, 'b> Ctx<'a, 'b> {
             count += 1;
             prev_skipped = skip;
             let more = if self.mbaff && addr % 2 == 0 { true } else { !self.cabac_end_of_slice()? };
-            addr += 1;
+            addr = self.next_mb(addr);
             if !more {
                 break;
             }

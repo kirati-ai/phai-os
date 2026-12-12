@@ -116,6 +116,8 @@ pub struct Decoder {
     /// A grey picture standing in for missing references, by size.
     grey: Option<Arc<Picture>>,
     slice_count: u32,
+    /// The current picture's MbToSliceGroupMap, by PPS id and slice_group_change_cycle.
+    groups: Option<(u32, u32, Vec<u8>)>,
 }
 
 impl Default for Decoder {
@@ -198,6 +200,7 @@ impl Decoder {
             threads: 0,
             grey: None,
             slice_count: 0,
+            groups: None,
         }
     }
 
@@ -413,6 +416,18 @@ impl Decoder {
         });
         // the reference lists (8.2.4)
         let lists = self.ref_lists(&h, &sps)?;
+        // the slice groups (8.2.2), made once a picture
+        let groups = match &pps.slice_groups {
+            None => None,
+            Some(g) => {
+                let fresh = matches!(&self.groups, Some((id, cycle, _)) if *id == h.pps_id && *cycle == h.slice_group_change_cycle);
+                if !fresh {
+                    let structure = self.cur.as_ref().map_or(0, |c| c.structure);
+                    self.groups = Some((h.pps_id, h.slice_group_change_cycle, slicedec::slice_group_map(&sps, g, h.slice_group_change_cycle, structure, h.mbaff(&sps))));
+                }
+                self.groups.as_ref().map(|g| g.2.as_slice())
+            }
+        };
         let cur = self.cur.as_mut().ok_or(bad("h264: no picture"))?;
         let res = slicedec::decode_slice(&mut slicedec::SliceInput {
             sps: &sps,
@@ -426,6 +441,7 @@ impl Decoder {
             lists: &lists,
             cur_poc: cur.poc,
             store_id: cur.store_id,
+            groups,
         });
         match res {
             Ok(n) => {
@@ -485,6 +501,7 @@ impl Decoder {
     /// Starts decoding a picture: activates its SPS, fills gaps in frame_num, finds its picture
     /// order count, and makes its sample buffer (a new frame, or the first field's frame).
     fn start_picture(&mut self, h: &SliceHeader, sps: &Sps) -> Result<(), Error> {
+        self.groups = None;
         let changed = match &self.active_sps {
             Some(a) => a.width_mbs != sps.width_mbs || a.frame_height_mbs() != sps.frame_height_mbs() || a.chroma_format_idc != sps.chroma_format_idc || a.bit_depth_luma != sps.bit_depth_luma || a.bit_depth_chroma != sps.bit_depth_chroma || a.dpb_size() != sps.dpb_size(),
             None => true,
