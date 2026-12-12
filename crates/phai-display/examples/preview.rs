@@ -61,6 +61,13 @@ fn main() {
     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
     // the program panel (programs.phf), as it opens
     let programs = with_menu.then(|| phai_display::programs::live("ไผ่ทดสอบ"));
+    // `ask=shutdown` / `ask=restart` / `ask=shutdown-open`: ปิดเครื่องตอนนี้ไหม over the desktop
+    // (with programs open: no count); with `server`, the Server's words
+    let power_demo = a.iter().find_map(|v| v.strip_prefix("ask=")).map(|k| {
+        use phai_display::power_ask::{Act, Ask};
+        let open: Vec<String> = if k.contains("open") { ["สมุดจด", "ไฟล์", "เพลงไผ่", "ดูรูป"].map(String::from).to_vec() } else { vec![] };
+        Ask::new(if k.starts_with("restart") { Act::Restart } else { Act::Shutdown }, &open, phai_display::shell::server(), std::time::Instant::now() - std::time::Duration::from_secs(3))
+    });
     let scene = Scene {
         full_screen: false,
         cursor: None,
@@ -92,6 +99,7 @@ fn main() {
         drives: 1,
         login: None,
         notice: if a.iter().any(|v| v == "notice") { Some(&failed_demo[..]) } else { None },
+        power_ask: power_demo.as_ref(),
         toast: if with_menu || a.iter().any(|v| v == "hover") { None } else { Some("ภาษาไทย (เกษมณี)") },
         ghosts: vec![],
         quick: None,
@@ -236,9 +244,22 @@ fn main() {
     if a.iter().any(|v| v == "people") {
         login = phai_display::shell::Login::of(vec![("rung".into(), "รุ่ง กิตติคุณ".into()), ("noi".into(), "น้อย".into()), ("somchai".into(), "Somchai Jaidee".into())], "noi");
         login.password = "ไผ่".into();
-        scene.login = Some(&login);
     }
-    if a.iter().any(|v| v == "login" || v == "lock" || v == "curtain") {
+    // `other`: one person and ผู้ใช้อื่น (with `lock`, the lock screen); `other=NAME`: ผู้ใช้อื่น chosen,
+    // NAME typed and its password asked
+    if let Some(o) = a.iter().find(|v| v.starts_with("other")) {
+        login = phai_display::shell::Login::of(vec![("rung".into(), "รุ่ง กิตติคุณ".into())], "rung").with_other(None);
+        login.locked = a.iter().any(|v| v == "lock");
+        if let Some(name) = o.strip_prefix("other=") {
+            login.choose(1);
+            name.chars().for_each(|c| {
+                login.type_char(c);
+            });
+            login.name_done();
+            login.password = "ไผ่".into();
+        }
+    }
+    if a.iter().any(|v| v == "login" || v == "lock" || v == "curtain" || v == "people" || v.starts_with("other")) {
         scene.login = Some(&login);
     }
     let sudo = phai_display::shell::Sudo { who: "รุ่ง กิตติคุณ".into(), what: "เทอร์มินัลผู้ดูแล".into(), password: "ไผ่ไผ่".into(), note: "รหัสผ่านไม่ถูกต้อง".into(), ..Default::default() };

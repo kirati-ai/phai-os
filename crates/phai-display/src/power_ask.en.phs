@@ -1,0 +1,17 @@
+# PowerAsk (ปิดเครื่อง) in en: key = words, a line each (Phai Studio, docs/phaiform.md "ตารางคำ").
+# An empty one shows the form's own words. \n is a new line.
+
+# ปิดเครื่อง
+form.Title = Shut down
+# ปิดเครื่องตอนนี้ไหม
+title.Text = Shut down now?
+# โปรแกรมที่ยังเปิดอยู่: สมุดจด, ไฟล์
+line.Text = Still open: Notes, Files
+# บันทึกงานที่ค้างไว้ก่อน แล้วค่อยปิดเครื่อง
+more.Text = Save your work first, then shut down
+# จะปิดเองใน 60 วินาที
+count.Text = Shutting down by itself in 60 seconds
+# ยกเลิก
+cancel.Text = Cancel
+# ปิดเครื่อง
+go.Text = Shut down

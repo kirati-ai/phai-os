@@ -157,3 +157,22 @@ kind = "list"
 id = "people"
 bounds = [20, 587, 1240, 104]
 anchor = "left right"
+
+# เริ่มใหม่ and ปิดเครื่อง at the bottom right corner, as Windows' login page has them (the owner, 2026-12-13:
+# "ถ้าอยาก login โดย แอดมินเพื่อเข้าเครื่อง หรือ จะปิดเครื่อง จะทำได้ยังไง?"): round faint keys; each asks
+# first (power_ask.phf). Not on a Server's page (login.rs hides them): its owner logs in to shut it down.
+[[control]]
+kind = "button"
+id = "restart"
+image = "restart"
+class = "soft"
+bounds = [1180, 744, 36, 36]
+anchor = "right bottom"
+
+[[control]]
+kind = "button"
+id = "power"
+image = "power"
+class = "soft"
+bounds = [1226, 744, 36, 36]
+anchor = "right bottom"

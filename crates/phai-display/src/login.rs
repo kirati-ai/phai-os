@@ -34,6 +34,10 @@ pub enum Press {
     /// Outside the card and the people under it: the card goes down, the curtain back (the
     /// owner, 2026-12-10: "คลิกนอก box login box จะหายไป").
     Away,
+    /// เริ่มใหม่ at the corner (asked first, power_ask.rs).
+    Restart,
+    /// ปิดเครื่อง at the corner (asked first).
+    Power,
 }
 
 /// The form fills the `w` x `h` screen; everything in it stays in the middle.
@@ -118,6 +122,11 @@ pub fn live(l: &shell::Login, when: &When, thai: bool) -> Live {
     }
     // the curtain: only the time, the date and the system's name over the grove, no caret,
     // nothing to type in; the card up: the system's name gives it its room
+    // เริ่มใหม่ and ปิดเครื่อง: not on a Server's page (its owner logs in to shut it down)
+    if shell::server() {
+        live.hidden.insert("restart".into());
+        live.hidden.insert("power".into());
+    }
     if l.curtain {
         for c in FORM.controls.iter().filter(|c| !CURTAIN.contains(&c.id.as_ref())) {
             live.hidden.insert(c.id.to_string());
@@ -208,7 +217,13 @@ pub fn hit(w: i32, h: i32, l: &shell::Login, x: i32, y: i32) -> Option<Press> {
     if field(w, h, l).contains(x, y) {
         return Some(Press::Field);
     }
-    let on = |id: &str| place_in(w, h, &live, id).is_some_and(|r| r.contains(x, y));
+    let on = |id: &str| !live.hidden.contains(id) && place_in(w, h, &live, id).is_some_and(|r| r.contains(x, y));
+    if on("restart") {
+        return Some(Press::Restart);
+    }
+    if on("power") {
+        return Some(Press::Power);
+    }
     // the card, and the people under it while they are shown, are the page's; the rest is away
     if on("card") || (l.choosing() && on("people")) {
         return None;
@@ -393,5 +408,38 @@ mod tests {
         assert!(people.top <= 30 && 30 < people.top + g.fit(), "the chosen one in view: top {}", people.top);
         let row = place(800, 600, &l, "people").unwrap();
         assert!(matches!(hit(800, 600, &l, 400, row.y + 50), Some(Press::Person(i)) if i >= people.top));
+    }
+
+    /// Someone else typed by name, on a machine in no office and on the lock screen; the corner's
+    /// เริ่มใหม่ and ปิดเครื่อง (the owner, 2026-12-13).
+    #[test]
+    fn someone_else_and_the_corner() {
+        use crate::shell::{Step, OTHER_LOCAL};
+        let home = Page::of(vec![("rung".into(), "รุ่ง".into())], "rung").with_other(None);
+        assert!(home.choosing() && home.people[1].1 == OTHER_LOCAL && home.office.is_none(), "one person and someone else");
+        let mut lock = Page::of(vec![("rung".into(), "รุ่ง".into())], "rung").with_other(None);
+        lock.locked = true;
+        assert!(lock.choosing() && !lock.other() && lock.asks().starts_with("ล็อกอยู่"));
+        lock.choose(1);
+        assert!(lock.other() && lock.step == Step::Name && lock.asks() == "พิมพ์ชื่อเข้าระบบ");
+        for c in "admin".chars() {
+            assert!(lock.type_char(c));
+        }
+        assert!(lock.name_done() && lock.step == Step::Password && lock.chosen_name() == Some("admin"));
+        assert!(lock.asks().contains("โปรแกรมที่เปิดอยู่ของ รุ่ง จะถูกปิด"), "{}", lock.asks());
+        let office = Page::of(vec![], "").with_other(Some("phai-office"));
+        assert!(office.other() && office.step == Step::Name && office.asks().contains("phai-office"));
+        // the corner's keys, on a Desktop, once the curtain is up; under it, nothing there
+        for (w, h) in [(1280, 800), (1920, 1080), (800, 600)] {
+            for (id, want) in [("restart", Press::Restart), ("power", Press::Power)] {
+                let r = place(w, h, &home, id).unwrap();
+                assert!(r.right() <= w && r.bottom() <= h, "{id} on {w}x{h}");
+                assert_eq!(hit(w, h, &home, r.x + r.w / 2, r.y + r.h / 2), Some(want), "{id} on {w}x{h}");
+            }
+        }
+        let mut down = home.clone();
+        down.curtain = true;
+        let r = place(1280, 800, &home, "power").unwrap();
+        assert_ne!(hit(1280, 800, &down, r.x + r.w / 2, r.y + r.h / 2), Some(Press::Power));
     }
 }

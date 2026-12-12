@@ -28,6 +28,8 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Label, id: "busy", text: "กำลังถามเซิร์ฟเวอร์ของออฟฟิศ...", bounds: [340, 495, 600, 24], anchor: 16, class: "center", image: "", font_size: 10, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "wrong", text: "รหัสผ่านไม่ถูกต้อง", bounds: [340, 495, 600, 24], anchor: 16, class: "center danger", image: "", font_size: 10, bold: false, on_click: "" },
         Control { kind: Kind::List, id: "people", text: "", bounds: [20, 587, 1240, 104], anchor: 5, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Button, id: "restart", text: "", bounds: [1180, 744, 36, 36], anchor: 12, class: "soft", image: "restart", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Button, id: "power", text: "", bounds: [1226, 744, 36, 36], anchor: 12, class: "soft", image: "power", font_size: 0, bold: false, on_click: "" },
     ],
 };
 

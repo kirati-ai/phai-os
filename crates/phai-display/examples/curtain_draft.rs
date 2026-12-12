@@ -70,6 +70,7 @@ fn main() {
                 drives: 0,
                 login: Some(&login),
                 notice: None,
+                power_ask: None,
                 toast: None,
                 ghosts: vec![],
                 quick: None,

@@ -1190,6 +1190,8 @@ pub struct Scene<'a> {
     pub toast: Option<&'a str>,
     /// The steps that did not start at this boot (phai-init's list), shown in a card until closed.
     pub notice: Option<&'a [String]>,
+    /// ปิดเครื่องตอนนี้ไหม (power_ask.phf), over everything until answered.
+    pub power_ask: Option<&'a crate::power_ask::Ask>,
     /// Windows fading in or out where they stand, or with the genie chosen, pouring to or from
     /// their dock tile: the picture, its size, the window's place, the tile (None: fading), the
     /// step from 0 (the window) to 1 (gone).
@@ -1263,6 +1265,9 @@ pub enum Step {
 /// The login page's entry for "someone of the office" (no login name of its own).
 pub const OTHER: &str = "";
 pub const OTHER_SHOWN: &str = "คนอื่นในออฟฟิศ";
+/// Its name on a machine in no office: anyone with an account here, typed by name (the owner,
+/// 2026-12-13: "น่าจะมี login ที่ไม่ใช่ ผู้ใช้คนนี้ ด้วย ใส่ชื่อ และ password อื่น").
+pub const OTHER_LOCAL: &str = "ผู้ใช้อื่น";
 
 impl Login {
     /// The login page for these people, the one named `first` chosen (the last to log in).
@@ -1273,10 +1278,16 @@ impl Login {
     }
 
     /// The page of a machine in `server`'s office: [`OTHER`] last; chosen if no one else is there.
-    pub fn with_office(mut self, server: &str) -> Login {
-        self.office = Some(server.to_string());
+    pub fn with_office(self, server: &str) -> Login {
+        self.with_other(Some(server))
+    }
+
+    /// The page with [`OTHER`] last, someone typed by name and password: of the office `office`
+    /// (then a local account of that name first), or of this machine; chosen if no one else is there.
+    pub fn with_other(mut self, office: Option<&str>) -> Login {
+        self.office = office.map(str::to_string);
         self.people.retain(|p| p.0 != OTHER);
-        self.people.push((OTHER.into(), OTHER_SHOWN.into()));
+        self.people.push((OTHER.into(), if office.is_some() { OTHER_SHOWN } else { OTHER_LOCAL }.into()));
         if self.people.len() == 1 {
             self.choose(0);
         }
@@ -1339,7 +1350,7 @@ impl Login {
     /// Enter on the name: the password next. False when there is no name yet.
     pub fn name_done(&mut self) -> bool {
         if self.typed.is_empty() {
-            self.note = "พิมพ์ชื่อเข้าระบบของออฟฟิศก่อน".into();
+            self.note = "พิมพ์ชื่อเข้าระบบก่อน".into();
             return false;
         }
         self.step = Step::Password;
@@ -1387,7 +1398,10 @@ impl Login {
     pub fn asks(&self) -> String {
         let office = self.office.as_deref().unwrap_or("");
         match self.step {
+            Step::Name if office.is_empty() => "พิมพ์ชื่อเข้าระบบ".into(),
             Step::Name => format!("พิมพ์ชื่อเข้าระบบของออฟฟิศ {office}"),
+            // on the lock screen another than the one who locked it: their programs will end
+            Step::Password if self.locked && self.chosen > 0 => format!("ใส่รหัสผ่าน · โปรแกรมที่เปิดอยู่ของ {} จะถูกปิด", self.people.first().map(|p| p.1.as_str()).unwrap_or("")),
             Step::New => "บัญชีนี้ต้องตั้งรหัสผ่านใหม่ก่อนใช้ (อย่างน้อย 8 ตัว)".into(),
             Step::Again => "พิมพ์รหัสผ่านใหม่อีกครั้ง".into(),
             Step::Password if self.locked => "ล็อกอยู่ ใส่รหัสผ่านเพื่อกลับไปทำงานต่อ".into(),
@@ -1395,10 +1409,15 @@ impl Login {
         }
     }
 
-    /// Whether the page shows the people to choose from (not on the lock screen: the one who
-    /// locked it comes back).
+    /// Whether the page shows the people to choose from (on the lock screen too: the one who locked
+    /// it first, then [`OTHER`], someone else typed by name).
     pub fn choosing(&self) -> bool {
-        self.people.len() > 1 && !self.locked
+        self.people.len() > 1
+    }
+
+    /// The one chosen is [`OTHER`] (typed by name).
+    pub fn other(&self) -> bool {
+        self.people.get(self.chosen).is_some_and(|p| p.0 == OTHER)
     }
 }
 
@@ -1728,6 +1747,9 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
     if let Some(l) = s.login {
         // nothing of the desktop shows, not a window, not a name in the menu bar (login.phf's form)
         crate::login::draw(&mut Surface { c, look }, w, h, l, &s.when, s.thai);
+        if let Some(a) = s.power_ask {
+            crate::power_ask::draw(&mut Surface { c, look }, w, h, a, std::time::Instant::now(), None);
+        }
         return;
     }
     // installing from the CD: the installer alone on the bamboo, no icons, dock or menu
@@ -1862,6 +1884,11 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
     if let Some((rows, at)) = s.ctx {
         let springs = SWELL.with(|m| phai_surface::Springs { all: m.borrow().iter().map(|(k, v)| (k.clone(), phai_surface::Spring { pos: *v, vel: 0.0, target: *v })).collect() });
         phai_surface::draw_over(&mut Surface { c, look }, &crate::desktop_ui::FORM, to_surface(crate::desktop::area(w, h)), &crate::desktop::live(rows, at), Some(&springs));
+    }
+    // ปิดเครื่องตอนนี้ไหม (power_ask.phf, desktop.css), over everything, its button under the pointer lit
+    if let Some(a) = s.power_ask {
+        let springs = SWELL.with(|m| phai_surface::Springs { all: m.borrow().iter().map(|(k, v)| (k.clone(), phai_surface::Spring { pos: *v, vel: 0.0, target: *v })).collect() });
+        crate::power_ask::draw(&mut Surface { c, look }, w, h, a, std::time::Instant::now(), Some(&springs));
     }
     draw_cursor(c, s.cursor, s.pointer.0, s.pointer.1);
 }

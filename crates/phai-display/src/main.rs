@@ -382,6 +382,8 @@ mod desk {
         Menu(phai_surface::launcher::Item, Rect),
         /// The notice of steps that did not start: 0 its details, 1 close, 2 the card itself.
         Notice(u8),
+        /// ปิดเครื่องตอนนี้ไหม (power_ask.phf): 0 the act, 1 cancel, 2 the card itself, 3 off the card.
+        PowerAsk(u8),
         MenuPanel,
         Start,
         DockApp(usize),
@@ -481,6 +483,9 @@ mod desk {
         toast: Option<(String, Instant)>,
         /// The steps that did not start at this boot (phai-init's list), until the card is closed.
         notice: Option<Vec<String>>,
+        /// ปิดเครื่องตอนนี้ไหม, asked (power_ask.rs), and the count last drawn.
+        power_ask: Option<phai_display::power_ask::Ask>,
+        power_ask_drawn: Option<u64>,
         pointer_in: Option<(u64, u32)>,
         full: bool,
         damage: Rect,
@@ -1117,6 +1122,8 @@ mod desk {
             breeze_rx: None,
             breeze_off: false,
             notice: None,
+            power_ask: None,
+            power_ask_drawn: None,
             fade_in: from_splash.map(|p| (p, Instant::now())),
             ghost_damage: Rect::default(),
             cursors: phai_display::cursor::all((32.0 * sc).round() as usize).into_iter().collect(),
@@ -1502,7 +1509,13 @@ mod desk {
                 self.toast("บัญชีนี้ไม่มีรหัสผ่าน จึงล็อกไม่ได้".into());
                 return;
             }
-            self.login = Some(shell::Login { who: a.full_name.clone(), locked: true, curtain: true, ..Default::default() });
+            // the one who locked it, and someone else typed by name (the owner, 2026-12-13: "น่าจะมี
+            // login ที่ไม่ใช่ ผู้ใช้คนนี้ ด้วย ใส่ชื่อ และ password อื่น"): their programs end if they log in
+            let office = std::fs::read_to_string(account::OFFICE_FILE).ok().and_then(|t| account::office_name(&t));
+            let mut l = shell::Login::of(vec![(a.name.clone(), a.full_name.clone())], &a.name).with_other(office.as_deref());
+            l.locked = true;
+            l.curtain = true;
+            self.login = Some(l);
             self.menu = None;
             // the program in front lets go of the keyboard
             let keep = self.focus;
@@ -1519,6 +1532,22 @@ mod desk {
                 return;
             }
             let Some(a) = self.person.clone() else { return };
+            self.end_session(&a);
+            self.policy = phai_directory::Policy::default();
+            let mut people = login_people();
+            if !people.iter().any(|p| p.0 == a.name) {
+                people.insert(0, (a.name.clone(), a.full_name.clone()));
+            }
+            self.login = Some(login_page(people, &a.name));
+            // the login page in the machine's look again
+            phai_display::personalize::for_machine();
+            eprintln!("phai-display: {} logged out", a.name);
+            self.full = true;
+        }
+
+        /// The person `a`'s session ends: every program of theirs (asked, then made to after 3 s), the
+        /// office's shares let go; for ออกจากระบบ, and for another person logging in on the lock screen.
+        fn end_session(&mut self, a: &Account) {
             let mine = || -> Vec<i32> {
                 std::fs::read_dir("/proc")
                     .into_iter()
@@ -1556,19 +1585,10 @@ mod desk {
             });
             // the ones phai-display started are reaped by its loop, as always (their handles stay)
             self.session_started = false;
-            self.policy = phai_directory::Policy::default();
             self.menu = None;
             self.set_focus(None);
             self.focus_before_lock = None;
-            let mut people = login_people();
-            if !people.iter().any(|p| p.0 == a.name) {
-                people.insert(0, (a.name.clone(), a.full_name.clone()));
-            }
-            self.login = Some(login_page(people, &a.name));
-            // the login page in the machine's look again
-            phai_display::personalize::for_machine();
-            eprintln!("phai-display: {} logged out", a.name);
-            self.full = true;
+            eprintln!("phai-display: the session of {} ended", a.name);
         }
 
         /// Typing on the login page: Thai or English (Grave switches), Enter checks.
@@ -1590,6 +1610,11 @@ mod desk {
                 }
                 Some(Press::Key(phai_input::KEY_BACKSPACE)) => l.back(),
                 // Esc: what was typed forgotten; with nothing typed, the curtain down again
+                // someone typed by name: Escape goes back to typing the name
+                Some(Press::Key(phai_input::KEY_ESC)) if l.other() && l.step == shell::Step::Password => {
+                    let i = l.chosen;
+                    l.choose(i);
+                }
                 Some(Press::Key(phai_input::KEY_ESC)) => {
                     if l.password.is_empty() && l.typed.is_empty() && l.step == shell::Step::Password {
                         l.curtain = true;
@@ -1639,7 +1664,11 @@ mod desk {
             let office_login = match l.people.get(l.chosen) {
                 Some(p) if l.choosing() || l.people.len() == 1 => {
                     if p.0 == shell::OTHER {
-                        Some(l.typed.clone())
+                        // a name typed: this machine's account of that name first; the office's only
+                        // when this machine joined one
+                        let passwd = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
+                        let local = account::find(&passwd, "", &l.typed).is_some_and(|a| !account::is_office(&a));
+                        (!local && l.office.is_some()).then(|| l.typed.clone())
                     } else {
                         let passwd = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
                         let group = std::fs::read_to_string("/etc/group").unwrap_or_default();
@@ -1664,17 +1693,19 @@ mod desk {
             }
             // the one chosen on the page; the person of the locked session on the lock screen
             let chosen = self.login.as_ref().filter(|l| l.choosing()).and_then(|l| l.chosen_name()).map(str::to_string);
+            let other = self.login.as_ref().is_some_and(|l| l.other());
+            // a name typed: a person's account (not the system's own, below 1000); one that is not
+            // there is told as a wrong name or password, as a wrong password is (no one learns
+            // which names exist)
             let a = match chosen {
                 Some(name) => {
                     let passwd = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
                     let group = std::fs::read_to_string("/etc/group").unwrap_or_default();
-                    match account::find(&passwd, &group, &name) {
-                        Some(a) => a,
-                        None => return,
-                    }
+                    account::find(&passwd, &group, &name).filter(|a| !other || a.uid >= 1000)
                 }
+                None if other => None,
                 None => match self.person.clone() {
-                    Some(a) => a,
+                    Some(a) => Some(a),
                     None => return,
                 },
             };
@@ -1686,16 +1717,16 @@ mod desk {
             }
             let shadow = std::fs::read_to_string("/etc/shadow").unwrap_or_default();
             let typed = self.login.as_mut().map(|l| std::mem::take(&mut l.password)).unwrap_or_default();
-            let ok = account::shadow_hash(&shadow, &a.name).is_some_and(|h| phai_crypto::shacrypt::verify(typed.as_bytes(), h));
-            if !ok {
+            let ok = a.as_ref().is_some_and(|a| account::shadow_hash(&shadow, &a.name).is_some_and(|h| phai_crypto::shacrypt::verify(typed.as_bytes(), h)));
+            let Some(a) = a.filter(|_| ok) else {
                 self.sudo_fails += 1;
                 self.sudo_after = Instant::now() + Duration::from_secs(u64::from(self.sudo_fails.min(30)));
                 if let Some(l) = self.login.as_mut() {
-                    l.note = "รหัสผ่านไม่ถูกต้อง".into();
+                    l.note = if other { "ชื่อหรือรหัสผ่านไม่ถูกต้อง" } else { "รหัสผ่านไม่ถูกต้อง" }.into();
                 }
                 eprintln!("phai-display: a wrong password at the login ({} in a row)", self.sudo_fails);
                 return;
-            }
+            };
             self.login_done(a);
         }
 
@@ -1783,6 +1814,11 @@ mod desk {
         /// The password was right: the person's session.
         fn login_done(&mut self, a: Account) {
             self.sudo_fails = 0;
+            // another person than the one who locked the screen: the locked one's programs end
+            // first (the card said so), as ออกจากระบบ ends them
+            if let Some(old) = self.person.clone().filter(|p| p.uid != a.uid && self.session_started) {
+                self.end_session(&old);
+            }
             // a local account works under no office policy (an office person's was set above)
             if !(phai_directory::FIRST_ID..=phai_directory::LAST_ID).contains(&a.uid) {
                 self.policy = phai_directory::Policy::default();
@@ -3170,7 +3206,7 @@ mod desk {
                 Cp::Install => self.launch("phai-center"),
                 Cp::Fonts => self.launch("phai-fonts"),
                 Cp::Restart => self.ask_owner("การเริ่มเครื่องใหม่", "reboot"),
-                Cp::Shutdown => self.power(),
+                Cp::Shutdown => self.ask_power(phai_display::power_ask::Act::Shutdown),
                 Cp::Logout => {
                     self.logout();
                     return;
@@ -3369,7 +3405,7 @@ mod desk {
                 }
                 Press::Power => {
                     self.quick_open = false;
-                    self.power();
+                    self.ask_power(phai_display::power_ask::Act::Shutdown);
                 }
                 Press::Panel => {}
             }
@@ -5445,6 +5481,7 @@ mod desk {
                     Hit::DeskIcon(_) => phai_display::desktop::icon_hover_keys(&phai_display::desktop::icons(self.live, self.settings.icon_px), self.w(), self.h(), self.ptr.0 as i32, self.ptr.1 as i32),
                     // the notice's buttons (notice.phf) light as the form lights them
                     Hit::Notice(_) => phai_display::notice::hover_keys(self.w(), self.ptr.0 as i32, self.ptr.1 as i32),
+                    Hit::PowerAsk(_) => self.power_ask.as_ref().map(|a| phai_display::power_ask::hover_keys(self.w(), self.h(), a, self.ptr.0 as i32, self.ptr.1 as i32)).unwrap_or_default(),
                     Hit::Win(i, Part::Close) => vec![format!("light{}.0", self.shown().iter().position(|&s| s == i).unwrap_or(i))],
                     Hit::Win(i, Part::Maximize) => vec![format!("light{}.1", self.shown().iter().position(|&s| s == i).unwrap_or(i))],
                     Hit::Win(i, Part::Minimize) => vec![format!("light{}.2", self.shown().iter().position(|&s| s == i).unwrap_or(i))],
@@ -5744,13 +5781,8 @@ mod desk {
                     let state = self.power.caps.sleep.unwrap_or("mem");
                     self.suspend(state);
                 }
-                P::Restart => {
-                    if std::env::var("PHAI_DESKTOP_SESSION").is_ok_and(|v| v == "1") {
-                        let _ = std::process::Command::new("reboot").spawn();
-                    }
-                    self.quit = true;
-                }
-                P::Shutdown => self.power(),
+                P::Restart => self.ask_power(phai_display::power_ask::Act::Restart),
+                P::Shutdown => self.ask_power(phai_display::power_ask::Act::Shutdown),
                 P::Lock => self.lock(),
                 P::Logout => self.logout(),
             }
@@ -6050,6 +6082,16 @@ mod desk {
                     }
                 }
                 return Hit::Desktop;
+            }
+            // ปิดเครื่องตอนนี้ไหม: over everything, it alone takes a press until answered
+            if let Some(a) = self.power_ask.as_ref().filter(|_| self.login.is_none()) {
+                use phai_display::power_ask::Press;
+                return Hit::PowerAsk(match phai_display::power_ask::hit(self.w(), self.h(), a, x, y) {
+                    Press::Go => 0,
+                    Press::Cancel => 1,
+                    Press::Card => 2,
+                    Press::Off => 3,
+                });
             }
             if let Some(l) = &self.menu {
                 match phai_display::programs::hit(l, self.w(), self.h(), x, y) {
@@ -6515,6 +6557,20 @@ mod desk {
 
         fn button(&mut self, code: u16, pressed: bool) {
             let (sw, sh) = (self.w(), self.h());
+            // ปิดเครื่องตอนนี้ไหม over the login page: it alone takes a press
+            if self.login.is_some() {
+                if let Some(a) = &self.power_ask {
+                    use phai_display::power_ask::Press as P;
+                    if pressed {
+                        match phai_display::power_ask::hit(sw, sh, a, self.ptr.0 as i32, self.ptr.1 as i32) {
+                            P::Go => self.power_answer(true),
+                            P::Cancel | P::Off => self.power_answer(false),
+                            P::Card => {}
+                        }
+                    }
+                    return;
+                }
+            }
             if let Some(l) = self.login.as_mut() {
                 // a press (or a touch) lifts the curtain, and is only that
                 if l.curtain {
@@ -6536,6 +6592,9 @@ mod desk {
                         l.choose(i);
                         self.full = true;
                     }
+                    // เริ่มใหม่ and ปิดเครื่อง at the page's corner (not on a Server's: log in first)
+                    Some(phai_display::login::Press::Restart) if pressed && !l.busy => self.ask_power(phai_display::power_ask::Act::Restart),
+                    Some(phai_display::login::Press::Power) if pressed && !l.busy => self.ask_power(phai_display::power_ask::Act::Shutdown),
                     // outside the card: it goes down, what was typed forgotten (not while the
                     // Server is being asked)
                     Some(phai_display::login::Press::Away) if pressed && !l.busy => {
@@ -6745,10 +6804,11 @@ mod desk {
                             self.menu = None;
                             self.logout();
                         }
-                        M::Power => self.power(),
+                        M::Power => self.ask_power(phai_display::power_ask::Act::Shutdown),
                     }
                 }
-                Hit::MenuPanel | Hit::Bar | Hit::Dock | Hit::Desktop | Hit::Notice(2..) => {}
+                Hit::MenuPanel | Hit::Bar | Hit::Dock | Hit::Desktop | Hit::Notice(2..) | Hit::PowerAsk(2) => {}
+                Hit::PowerAsk(k) => self.power_answer(k == 0),
                 Hit::Notice(k) => {
                     // the details: phai-init's log in the notes; either way the card goes
                     if k == 0 {
@@ -7088,8 +7148,47 @@ mod desk {
             self.quit = true;
         }
 
+        fn restart(&mut self) {
+            if std::env::var("PHAI_DESKTOP_SESSION").is_ok_and(|v| v == "1") {
+                let _ = std::process::Command::new("reboot").spawn();
+            }
+            self.quit = true;
+        }
+
+        /// ปิดเครื่องตอนนี้ไหม (the owner, 2026-12-13): asked before shutting down or restarting, with
+        /// the programs still open (people's own, not Phai's own panels) named; the menus close.
+        fn ask_power(&mut self, act: phai_display::power_ask::Act) {
+            let open: Vec<String> = self.listed().into_iter().filter(|&i| self.wins[i].client != ABOUT).map(|i| self.title_of(i)).collect();
+            self.power_ask = Some(phai_display::power_ask::Ask::new(act, &open, shell::server(), Instant::now()));
+            self.power_ask_drawn = None;
+            self.menu = None;
+            self.phai_menu = None;
+            self.quick_open = false;
+            self.full = true;
+        }
+
+        /// The question answered: `go` does the act, else it is put away.
+        fn power_answer(&mut self, go: bool) {
+            let act = self.power_ask.take().map(|a| a.act);
+            self.power_ask_drawn = None;
+            self.full = true;
+            match (go, act) {
+                (true, Some(phai_display::power_ask::Act::Shutdown)) => self.power(),
+                (true, Some(phai_display::power_ask::Act::Restart)) => self.restart(),
+                _ => {}
+            }
+        }
+
         fn key(&mut self, code: u16, value: i32) {
             let pressed = value != 0;
+            // ปิดเครื่องตอนนี้ไหม: Escape cancels, Enter does it
+            if value == 1 && self.power_ask.is_some() {
+                match code {
+                    phai_input::KEY_ESC => return self.power_answer(false),
+                    phai_input::KEY_ENTER | 96 => return self.power_answer(true),
+                    _ => {}
+                }
+            }
             // Win alone opens the program panel when let go, as Windows' Start; Win with another key
             // (Win+I, Win+A, Win+L, Win+arrows) does that key's thing only
             if code == phai_input::KEY_LEFTMETA {
@@ -7488,6 +7587,16 @@ mod desk {
         }
 
         fn tick(&mut self) {
+            // ปิดเครื่องตอนนี้ไหม: done by itself when its count runs out; drawn again as it moves
+            if let Some(a) = &self.power_ask {
+                let now = Instant::now();
+                if a.due(now) {
+                    self.power_answer(true);
+                } else if a.left(now) != self.power_ask_drawn {
+                    self.power_ask_drawn = a.left(now);
+                    self.full = true;
+                }
+            }
             self.look_tick();
             self.power_tick();
             self.login_tick();
@@ -7688,6 +7797,7 @@ mod desk {
                 hover,
                 toast: toast.as_ref().map(|t| t.0.as_str()),
                 notice: if self.login.is_none() { self.notice.as_deref() } else { None },
+                power_ask: self.power_ask.as_ref(),
                 // fading windows are drawn after, over the screen kept without them
                 ghosts: if ghosting { vec![] } else { ghosts.iter().map(|g| (&g.pic[..], g.w, g.h, g.from, g.to, g.step())).collect() },
                 volume: self.volume,
