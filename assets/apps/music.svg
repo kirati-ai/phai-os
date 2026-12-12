@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+<!-- เพลงไผ่ · Phai Music: an amber disc with two notes, lit from the upper left -->
+<circle cx="12" cy="12" r="10.5" fill="#f0a52a"/>
+<circle cx="13.4" cy="13.8" r="8.6" fill="#8a4b00" opacity="0.3"/>
+<ellipse cx="8.8" cy="6.6" rx="5" ry="2.8" fill="#ffffff" opacity="0.3"/>
+<path d="M10.2 16.2V7.6l6.4-1.6v8.4" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="8.4" cy="16.4" r="2.1" fill="#ffffff"/>
+<circle cx="14.8" cy="14.6" r="2.1" fill="#ffffff"/>
+</svg>

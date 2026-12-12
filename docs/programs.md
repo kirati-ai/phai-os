@@ -28,10 +28,10 @@ Edition: D = Desktop, S = Server. Icon: where it is today; "draw" means nothing 
 | เครื่องคิดเลขไผ่ · Phai Calculator | `phai-calc` | Calculator | D | `assets/apps/calc.svg` |
 | ดูรูปไผ่ · Phai Photos | `phai-view` | Photos, Eye of GNOME | D | `assets/apps/photos.svg` |
 | วิดีโอไผ่ · Phai Video | `phai-player` | mpv, Movies & TV | D | `assets/apps/media.svg` |
-| เพลงไผ่ · Phai Music | `phai-music` | Groove, Rhythmbox | D | draw (phai-music has only its line icon `crates/phai-music/icons/music.svg`) |
+| เพลงไผ่ · Phai Music | `phai-music` | Groove, Rhythmbox | D | `assets/apps/music.svg` (drawn 2026-12-12) |
 | ฟอนต์ไผ่ · Phai Fonts | `phai-fonts` | Fonts | D | `assets/apps/fonts.svg` |
 | คู่มือไผ่ · Phai Guide | `phai-help` | Help, Get Started | D | phai-studio `ribbon-icons/help.svg` |
-| ศูนย์โปรแกรมไผ่ · Phai Software | `phai-center` | Microsoft Store, GNOME Software | D | draw (shares `install` today) |
+| ศูนย์โปรแกรมไผ่ · Phai Software | `phai-center` | Microsoft Store, GNOME Software | D | `assets/apps/center.svg` (drawn 2026-12-12) |
 | ผู้ใช้ไผ่ · Phai Users | `phai-users` | User Accounts | D | phai-studio `ribbon-icons/recipients.svg` (to be looked at) |
 | สะพานไผ่ · Saphan Phai | `phai-win` | Wine | D | phai-browser `assets/family/saphan.svg` |
 | ตั้งค่าไผ่ · Phai Settings | `settings` (phai-display) | Control Panel, Settings | D S | `assets/apps/settings.svg` |
@@ -41,14 +41,16 @@ Edition: D = Desktop, S = Server. Icon: where it is today; "draw" means nothing 
 | เทอร์มินัลไผ่ · Phai Terminal | `foot` today; Phai's own to come | Terminal | D S | `assets/apps/terminal.svg` |
 | เบราว์เซอร์ไผ่ · Phai Browser | phai-browser | a web browser | D S | phai-browser `assets/phai-browser-logo.svg` |
 | จัดการเซิร์ฟเวอร์ไผ่ · Phai Server Manager | `server-manager` (phai-display) | Server Manager | S | `assets/apps/server.svg` |
-| แจกที่อยู่ไผ่ · Phai DHCP | `phai-roles dhcp` | DHCP Manager | S | draw (shares `share` today) |
-| ชื่อเครื่องไผ่ · Phai DNS | `phai-roles dns` | DNS Manager | S | draw (shares `list` today) |
+| แจกที่อยู่ไผ่ · Phai DHCP | `phai-roles dhcp` | DHCP Manager | S | `assets/apps/dhcp.svg` (drawn 2026-12-12) |
+| ชื่อเครื่องไผ่ · Phai DNS | `phai-roles dns` | DNS Manager | S | `assets/apps/dns.svg` (drawn 2026-12-12) |
 | เว็บเซิร์ฟเวอร์ไผ่ · Phai Web | `phai-roles web` | IIS Manager | S | `assets/apps/web.svg` (free since Firefox left) |
 | ฐานข้อมูลไผ่ · Phai SQL | `phai-roles sql` | SQL Server's manager | S | phai-sql `docs/brand/phai-sql-mark.svg` |
-| เครือข่ายไผ่ · Phai Network | `phai-roles net` | Network Connections | S | draw (shares `network` line icon today) |
+| เครือข่ายไผ่ · Phai Network | `phai-roles net` | Network Connections | S | `assets/apps/net.svg` (drawn 2026-12-12) |
 
-To draw: เพลงไผ่, ศูนย์โปรแกรมไผ่, แจกที่อยู่ไผ่, ชื่อเครื่องไผ่, เครือข่ายไผ่ (and ผู้ใช้ไผ่ if
-`recipients.svg` does not fit). Each is a Server and Desktop icon alike.
+The five that had nothing (เพลงไผ่, ศูนย์โปรแกรมไผ่, แจกที่อยู่ไผ่, ชื่อเครื่องไผ่, เครือข่ายไผ่) were drawn on
+2026-12-12 in assets/apps's style, checked by `phai-icon check` and looked at with `phai-icon contact` at 16-96 px
+on the dark ground and the light one (net's screens and dhcp's lines silver, not slate, so they show on the dark).
+ผู้ใช้ไผ่'s `recipients.svg` is still to be looked at beside the set. Not yet read by phai-display (`APP_SVGS`).
 
 Also to be done: the icons from outside `assets/apps/` copied into it under the program's name, so phai-display
 reads one folder; the names and icons moved out of `APPS`/`SERVER_APPS` in phai-display's `shell.rs` into each
