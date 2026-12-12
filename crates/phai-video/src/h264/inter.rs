@@ -4,7 +4,7 @@
 //! and weighted prediction (8.4.2.3, 8.4.3).
 
 use super::mb;
-use super::pic::{ref_id, Coding, MbMotion, Mv, Picture};
+use super::pic::{ref_id, Coding, MbMotion, Mv, SharedPic};
 use super::slice;
 use super::slicedec::{mb_part, sub_part_blocks, Ctx, MbParse, B8_RASTER};
 use super::Error;
@@ -124,8 +124,8 @@ fn put_row(d: &mut [u16], p0: &[i32], p1: &[i32], used: u8, wp: Option<Wp>, max:
 /// The plane of a reference picture as one prediction sees it: a frame, or one field of it
 /// (every other row from `row0`).
 struct RefPlane<'p> {
-    s: &'p [u16],
-    stride: usize,
+    p: &'p SharedPic,
+    c: usize,
     w: i32,
     h: i32,
     row0: usize,
@@ -136,8 +136,7 @@ impl RefPlane<'_> {
     #[inline(always)]
     fn row(&self, y: i32) -> &[u16] {
         let y = y.clamp(0, self.h - 1) as usize;
-        let o = (self.row0 + y * self.rstep) * self.stride;
-        &self.s[o..o + self.stride]
+        self.p.row(self.c, self.row0 + y * self.rstep)
     }
 }
 
@@ -559,7 +558,7 @@ impl<'a, 'b> Ctx<'a, 'b> {
     /// The co-located partition of the 4x4 block at (xcol, ycol) (8.4.1.2.1).
     fn colocated(&self, xcol: usize, ycol: usize) -> Result<Col, Error> {
         let l1 = self.lists[1].first().ok_or(bad("h264: reference list 1 is empty"))?;
-        let pic: &Picture = &l1.pic;
+        let pic: &SharedPic = &l1.pic;
         let w = self.wmbs;
         let addr = self.addr;
         let cur_ps = if self.field_pic {
@@ -588,10 +587,10 @@ impl<'a, 'b> Ctx<'a, 'b> {
         };
         let motion = |a: usize| -> Option<&MbMotion> {
             if col_ps == FLD {
-                let half = pic.motion.len() / 2;
-                pic.motion.get(if par == 1 { half + a } else { a })
+                let half = pic.motion_len() / 2;
+                pic.motion_at(if par == 1 { half + a } else { a })
             } else {
-                pic.motion.get(a)
+                pic.motion_at(a)
             }
         };
         let field_at = |a: usize| motion(a).is_some_and(|m| m.field);
@@ -746,7 +745,7 @@ impl<'a, 'b> Ctx<'a, 'b> {
 
     /// The reference plane of index `r` of list `l` (8.4.2.1): the picture, and its first row
     /// and row step (2 for a field).
-    fn ref_plane_of(&self, l: usize, r: i32) -> Result<(&'a Picture, usize, usize), Error> {
+    fn ref_plane_of(&self, l: usize, r: i32) -> Result<(&'a SharedPic, usize, usize), Error> {
         let lists = self.lists;
         let (e, row0, rstep) = if self.field_pic {
             let e = lists[l].get(r as usize).ok_or(bad("h264: reference index beyond the list"))?;
@@ -759,7 +758,7 @@ impl<'a, 'b> Ctx<'a, 'b> {
             let e = lists[l].get(r as usize).ok_or(bad("h264: reference index beyond the list"))?;
             (e, 0, 1)
         };
-        let p: &'a Picture = &e.pic;
+        let p: &'a SharedPic = &e.pic;
         if p.w != self.pic.w || p.h != self.pic.h || p.cw != self.pic.cw || p.ch != self.pic.ch {
             return Err(bad("h264: a reference picture of another size"));
         }
@@ -836,7 +835,7 @@ impl<'a, 'b> Ctx<'a, 'b> {
             used |= 1 << l;
             let (p, row0, rstep) = self.ref_plane_of(l, refs[l])?;
             let mv = mvs[l];
-            let rp = RefPlane { s: &p.planes[0], stride: p.w, w: p.w as i32, h: (p.h / rstep) as i32, row0, rstep };
+            let rp = RefPlane { p, c: 0, w: p.w as i32, h: (p.h / rstep) as i32, row0, rstep };
             luma_block(&rp, xal + (mv[0] >> 2), yal + (mv[1] >> 2), mv[0] & 3, mv[1] & 3, w, h, max_y, &mut pl[l]);
             if chroma {
                 // the chroma vector (8.4.1.4, Table 8-10)
@@ -853,7 +852,7 @@ impl<'a, 'b> Ctx<'a, 'b> {
                 let fx = mv[0] & 7;
                 let (yi, fy) = if self.cat == 1 { (yal / 2 + (my >> 3), my & 7) } else { (yal + (my >> 2), (my & 3) << 1) };
                 for c in 0..2 {
-                    let rp = RefPlane { s: &p.planes[1 + c], stride: p.cw, w: p.cw as i32, h: (p.ch / rstep) as i32, row0, rstep };
+                    let rp = RefPlane { p, c: 1 + c, w: p.cw as i32, h: (p.ch / rstep) as i32, row0, rstep };
                     chroma_block(&rp, xi, yi, fx, fy, wc, hc, &mut pc[l][c]);
                 }
             }
