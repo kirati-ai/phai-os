@@ -11,11 +11,14 @@ pub struct Edge {
     pub has_topright: bool,
     pub has_left: bool,
     pub has_corner: bool,
+    /// Which samples p[-1, y] are available, by row (chroma DC takes each 4x4 block's own
+    /// rows: in an MBAFF frame they can come from two macroblocks, one of them inter).
+    pub left_ok: u16,
 }
 
 impl Default for Edge {
     fn default() -> Self {
-        Edge { top: [0; 33], left: [0; 16], has_top: false, has_topright: false, has_left: false, has_corner: false }
+        Edge { top: [0; 33], left: [0; 16], has_top: false, has_topright: false, has_left: false, has_corner: false, left_ok: 0 }
     }
 }
 
@@ -215,8 +218,9 @@ pub fn pred_chroma(mode: u8, e: &Edge, w: usize, h: usize, depth: u32, out: &mut
                     let top = (st + 2) >> 2;
                     let left = (sl + 2) >> 2;
                     let grey = 1 << (depth - 1);
+                    let has_left = (e.left_ok >> yo) & 15 == 15;
                     let v = if (xo == 0 && yo == 0) || (xo > 0 && yo > 0) {
-                        match (e.has_top, e.has_left) {
+                        match (e.has_top, has_left) {
                             (true, true) => both,
                             (false, true) => left,
                             (true, false) => top,
@@ -226,12 +230,12 @@ pub fn pred_chroma(mode: u8, e: &Edge, w: usize, h: usize, depth: u32, out: &mut
                         // the top row of blocks, not the first: above first
                         if e.has_top {
                             top
-                        } else if e.has_left {
+                        } else if has_left {
                             left
                         } else {
                             grey
                         }
-                    } else if e.has_left {
+                    } else if has_left {
                         left
                     } else if e.has_top {
                         top

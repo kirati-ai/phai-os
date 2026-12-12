@@ -1186,7 +1186,15 @@ impl<'a, 'b> Ctx<'a, 'b> {
         let (mw, mh) = (self.cw as i32, self.chh as i32);
         e.has_top = self.intra_ok(self.locate(0, -1, mw, mh));
         e.has_corner = self.intra_ok(self.locate(-1, -1, mw, mh));
-        e.has_left = if self.mbaff { (0..mh).all(|y| self.intra_ok(self.locate(-1, y, mw, mh))) } else { self.intra_ok(self.locate(-1, 0, mw, mh)) };
+        let full = ((1u32 << mh) - 1) as u16;
+        e.left_ok = if self.mbaff {
+            (0..mh).filter(|&y| self.intra_ok(self.locate(-1, y, mw, mh))).fold(0u16, |m, y| m | 1 << y)
+        } else if self.intra_ok(self.locate(-1, 0, mw, mh)) {
+            full
+        } else {
+            0
+        };
+        e.has_left = e.left_ok == full;
         if e.has_top {
             for x in 0..mw {
                 e.top[(x + 1) as usize] = self.get(plane, x, -1);
@@ -1195,8 +1203,8 @@ impl<'a, 'b> Ctx<'a, 'b> {
         if e.has_corner {
             e.top[0] = self.get(plane, -1, -1);
         }
-        if e.has_left {
-            for y in 0..mh {
+        for y in 0..mh {
+            if e.left_ok & (1 << y) != 0 {
                 e.left[y as usize] = self.get(plane, -1, y);
             }
         }
