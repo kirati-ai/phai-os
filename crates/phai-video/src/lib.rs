@@ -67,8 +67,10 @@
 //!
 //! A reference decode to compare with: `vp9::tests::real::compare_with_a_reference_decode`.
 
-// a reader of text and bytes: no unsafe (docs/blueprint.md 2.8 rule 6)
-#![forbid(unsafe_code)]
+// a reader of text and bytes: no unsafe (docs/blueprint.md 2.8 rule 6), with one exception the
+// owner allowed on 2026-12-12: `simd`, where the only unsafe is calling a function written with
+// the CPU's own instructions after asking the CPU whether it has them
+#![deny(unsafe_code)]
 
 pub mod av1;
 pub mod demux;
@@ -77,6 +79,7 @@ pub mod ivf;
 pub mod mkv;
 pub mod mp4;
 pub mod picture;
+pub(crate) mod simd;
 pub mod subtitle;
 pub mod vp9;
 
