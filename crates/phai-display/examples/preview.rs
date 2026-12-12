@@ -27,6 +27,20 @@ fn main() {
     if let Some(lang) = a.iter().find_map(|v| v.strip_prefix("lang=")) {
         phai_surface::words::set_language(lang);
     }
+    // `theme=ID` (grove, morning, ocean, sunset, royal, graphite): a ready theme of แผงควบคุม ›
+    // ปรับแต่ง; `plain`: its plain colour for a wallpaper; `light` / `dark`: that mode
+    if let Some(id) = a.iter().find_map(|v| v.strip_prefix("theme=")) {
+        let mut l = phai_surface::look::Look::default().choose(id);
+        if a.iter().any(|v| v == "plain") {
+            l.wallpaper = phai_surface::look::Wallpaper::Plain;
+        }
+        if a.iter().any(|v| v == "light") {
+            l.mode = phai_surface::look::Mode::Light;
+        } else if a.iter().any(|v| v == "dark") {
+            l.mode = phai_surface::look::Mode::Dark;
+        }
+        phai_display::personalize::try_on(l);
+    }
     let mut look = phai_display::look_scaled(w, h, sc);
     // the screen in logical units, for placing windows
     let (lw, lh) = ((w as f32 / sc).round() as i32, (h as f32 / sc).round() as i32);
@@ -258,6 +272,13 @@ fn main() {
         // `page=N`: another page of แผงควบคุม (3 หน้าตา)
         if let Some(p) = a.iter().find_map(|v| v.strip_prefix("page=").and_then(|n| n.parse().ok())) {
             v.page = p;
+        }
+        // `part=bg` / `part=col`: ปรับแต่ง › พื้นหลัง or › สี
+        use phai_display::personalize::{show_part, Sub};
+        match a.iter().find_map(|v| v.strip_prefix("part=")) {
+            Some("bg") => show_part(Sub::Background),
+            Some("col") => show_part(Sub::Colours),
+            _ => show_part(Sub::Main),
         }
         // each page's lines as phai-display fills them on a machine
         v.lines = match v.page {

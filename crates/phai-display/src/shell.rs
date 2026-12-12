@@ -1678,9 +1678,11 @@ fn app_icon(c: &mut Canvas, look: &mut Look, name: &str, px: i32, x: i32, y: i32
     let (img, w, h) = &look.apps[&key];
     let alpha: Vec<u8> = img.iter().map(|p| (p >> 24) as u8).collect();
     if lit {
+        // the glow round a lit icon: the person's accent (แผงควบคุม › ปรับแต่ง), else emerald
+        let glow = phai_surface::look::palette().map_or(EMERALD, |p| (p.accent.r, p.accent.g, p.accent.b));
         for (dx, dy) in [(-2, 0), (2, 0), (0, -2), (0, 2)] {
             let a: Vec<u8> = alpha.iter().map(|v| v / 3).collect();
-            c.mask(&a, *w, *h, x + dx, y + dy, EMERALD);
+            c.mask(&a, *w, *h, x + dx, y + dy, glow);
         }
     } else {
         let a: Vec<u8> = alpha.iter().map(|v| v / 2).collect();

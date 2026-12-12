@@ -22,6 +22,7 @@ pub mod login_ui;
 pub mod notice;
 pub mod notice_ui;
 pub mod phai_menu;
+pub mod personalize;
 pub mod power;
 pub mod programs;
 pub mod programs_ui;
@@ -436,7 +437,8 @@ pub fn look_with(scale: f32, wallpaper: Vec<u32>, frosted: Vec<u32>) -> Look {
 /// The bamboo grove drawn for a `w` x `h` screen, and the same blurred for the glass (again when
 /// the screen changes size).
 pub fn wallpaper(w: usize, h: usize) -> (Vec<u32>, Vec<u32>) {
-    let wallpaper = bamboo::grove(w, h, 0x5EED_0B5);
+    // the person's look (แผงควบคุม › ปรับแต่ง): the grove in its colour, a picture or a plain colour
+    let wallpaper = personalize::wall(w, h);
     let blurred = canvas::blur(&wallpaper, w, h, 14);
     // the frost is the blur with a little (40 of 256) of the sharp grove in it, so the bamboo keeps
     // its grain; mixed here once, not from what is on the screen, so a window behind a see-through

@@ -2,26 +2,47 @@
    (desktop.phf): what the theme says, not phai-display's code (the owner, 2026-12-06: "css ต่างกัน
    แต่ properties และ method ไม่ต่างกัน"; 2026-12-08: "ทุกอย่าง ต้องออกจาก phai studio ทั้งหมด"). */
 
+/* the person's look (แผงควบคุม › ปรับแต่ง, phai-theme's look.rs): every colour below that a theme
+   changes is one of the standard variables; these are Look 2's own (the bamboo grove's theme), and the
+   person's look is laid over them while the desktop runs (phai_surface::look), so the dock, the bars,
+   the menus, the window frames and every form change at once */
+:root {
+    --accent: #34d399;
+    --surface: #0e2218;
+    --window: #0e2218;
+    --text: #e8fff3;
+    --muted: #96cdaf;
+    --glass: rgba(6, 20, 14, 0.55);
+    --glass-strong: rgba(6, 20, 13, 0.75);
+    --glass-clear: rgba(6, 20, 13, 0.25);
+    --rim: #2e5c46;
+    --group: rgba(0, 0, 0, 0.27);
+    --faint: rgba(255, 255, 255, 0.08);
+    --faint-hover: rgba(255, 255, 255, 0.13);
+    --faint-strong: rgba(255, 255, 255, 0.20);
+    --wallpaper: #08120c;
+}
+
 /* the right-click menu (the owner, 2026-12-05: "ทำอะไรให้เล็กๆ ดูมินิมอล"): square, the top bar's
    frost, its edges the bar's line, a see-through band under the pointer from edge to edge */
 menu {
     border-radius: 0;
-    background: rgba(6, 20, 14, 0.55);
+    background: var(--glass);
     backdrop-filter: blur(12px);
-    border-color: #2e5c46;
-    color: #e8fff3;
-    icon-color: #34d399;
+    border-color: var(--rim);
+    color: var(--text);
+    icon-color: var(--accent);
     font-size: 12px;
 }
-menu:hover { background: rgba(52, 211, 153, 0.31); }
+menu:hover { background: var(--accent-glass-edge); }
 
 /* a card over the desktop (Alt+Tab's, switcher.phf): the bar's frost a little darker for the words,
    its rim the bar's line, a soft shadow under it */
 panel.card {
     border-radius: 18px;
-    background: rgba(6, 20, 13, 0.75);
+    background: var(--glass-strong);
     backdrop-filter: blur(12px);
-    border-color: #2e5c46;
+    border-color: var(--rim);
     box-shadow: 0 8px 22px rgba(0, 0, 0, 0.55);
 }
 /* a small card (Snap's menu under a window's green light, snap.phf): the same, its corners smaller */
@@ -30,67 +51,67 @@ panel.card.sm { border-radius: 12px; }
 /* where a window dragged to an edge will go (snap_target.phf): frosted glass lit emerald, its rim */
 panel.card.success {
     border-radius: 12px;
-    background: rgba(52, 211, 153, 0.16);
+    background: var(--accent-glass);
     backdrop-filter: blur(12px);
-    border-color: rgba(52, 211, 153, 0.86);
+    border-color: var(--accent);
     border-width: 2px;
     box-shadow: none;
 }
 
 /* the desktop's quiet buttons (Snap's zones): flat faint tiles, emerald under the pointer */
 button.ghost {
-    background: rgba(255, 255, 255, 0.13);
+    background: var(--faint-hover);
     backdrop-filter: none;
     border-radius: 5px;
     box-shadow: none;
 }
-button.ghost:hover { background: #34d399; }
+button.ghost:hover { background: var(--accent); }
 
 /* การตั้งค่าด่วน (quick.phf): the card's corners a little rounder than Snap's */
 panel.card.md { border-radius: 14px; }
 /* its switches: faint tiles, emerald when on (checked), a little brighter under the pointer */
 button.choice {
-    background: rgba(255, 255, 255, 0.08);
+    background: var(--faint);
     backdrop-filter: none;
     border-radius: 10px;
     box-shadow: none;
 }
-button.choice:hover { background: rgba(255, 255, 255, 0.13); }
-button.choice:checked { background: rgba(16, 150, 100, 0.92); }
-button.choice:checked:hover { background: rgba(24, 170, 115, 0.96); }
+button.choice:hover { background: var(--faint-hover); }
+button.choice:checked { background: var(--accent-pressed); }
+button.choice:checked:hover { background: var(--accent); }
 /* the arrow to more (Wi-Fi's networks): an icon alone, brighter when its switch is on */
 button.flat.sm {
     background: rgba(0, 0, 0, 0);
     backdrop-filter: none;
     box-shadow: none;
-    color: #96cdaf;
+    color: var(--muted);
 }
-button.flat.sm:checked { color: #f0fff8; accent-color: #f0fff8; }
+button.flat.sm:checked { color: var(--text); accent-color: var(--text); }
 /* round keys (แผงควบคุม, power): faint circles */
 button.soft {
-    background: rgba(255, 255, 255, 0.10);
+    background: var(--faint);
     backdrop-filter: none;
     border-radius: 18px;
     box-shadow: none;
 }
-button.soft:hover { background: rgba(255, 255, 255, 0.20); }
+button.soft:hover { background: var(--faint-strong); }
 /* a row of its own at the foot (the battery, the round keys): darker */
-panel.group { background: rgba(0, 0, 0, 0.27); border-radius: 13px; }
+panel.group { background: var(--group); border-radius: 13px; }
 /* the desktop's icons in the words' colour, brighter on a switch that is on, faded where the
    machine lacks it (off: :disabled); one that says success in emerald (the battery) */
-picture { color: #e8fff3; }
-picture:checked { color: #f0fff8; }
-picture:disabled { color: #6e9680; }
+picture { color: var(--text); }
+picture:checked { color: var(--text); }
+picture:disabled { color: var(--muted); }
 picture.success { color: #34d399; }
 /* words: quieter where there is nothing to set (a note, a switch the machine lacks), the line
    under a switch that is on brighter */
-label.muted, label:disabled { color: #82aa94; }
-label.dim:checked { color: #d2ffe8; }
+label.muted, label:disabled { color: var(--muted); }
+label.dim:checked { color: var(--text); }
 
 /* what did not start at this boot (notice.phf): the card's frost, its rim amber, what happened in amber */
 panel.card.warning {
     border-radius: 14px;
-    background: rgba(6, 20, 13, 0.6);
+    background: var(--glass);
     border-color: rgba(251, 191, 36, 0.43);
     box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
 }
@@ -117,9 +138,9 @@ label.success { color: #34d399; }
    faint light, a deep shadow; what went wrong in a soft red */
 panel.card.glass {
     border-radius: 18px;
-    background: rgba(6, 20, 13, 0.25);
+    background: var(--glass-clear);
     backdrop-filter: blur(12px);
-    border-color: rgba(150, 255, 200, 0.3);
+    border-color: var(--rim);
     box-shadow: 0 10px 26px rgba(0, 0, 0, 0.5);
 }
 label.danger { color: #faaaa0; }
@@ -127,16 +148,16 @@ label.danger { color: #faaaa0; }
 picture.warning { color: #fbbf24; }
 /* the installer (setup_*.phf): a disk chosen lit as the button that goes on (a water button
    pressed in: checked), the warning to tick in amber, a failure's icon in red */
-button:checked { background: rgba(16, 185, 129, 0.2); }
-button:checked:hover { background: rgba(16, 185, 129, 0.3); }
+button:checked { background: var(--accent-glass); }
+button:checked:hover { background: var(--accent-glass-edge); }
 checkbox.warning { color: #fbcd78; accent-color: #fbbf24; }
 /* the installer's row labels (secondary to their fields): the one typed in bright and bold (setup.rs
    checks the label of the field focused); a plain dim label checked stays quick settings' brighter line */
-label.dim.secondary:checked { color: #f0fff8; font-weight: 700; }
+label.dim.secondary:checked { color: var(--text); font-weight: 700; }
 picture.danger { color: #f87171; }
 /* ไผ่มีอะไรให้'s two cards (showcase.phf): a faint emerald wash, a light rim */
-panel.group.soft { background: rgba(52, 211, 153, 0.063); border-color: rgba(150, 255, 200, 0.2); border-radius: 12px; }
+panel.group.soft { background: var(--faint); border-color: var(--accent-glass-edge); border-radius: 12px; }
 /* every window's frame (phai_surface::window): Look 2's corners and rim, its title dim behind and bright
    in front, the rim of light over the window in front */
-window { border-radius: 10px; border-color: #2e5c46; color: #96cdaf; }
-window:focus { color: #e8fff3; accent-color: rgba(52, 211, 153, 0.235); }
+window { border-radius: 10px; border-color: var(--rim); color: var(--muted); }
+window:focus { color: var(--text); accent-color: var(--accent-glass); }

@@ -1048,8 +1048,13 @@ mod desk {
         let pct = shell::start_scale(shell::live_cd(), chosen, w as u32, h as u32, screen.size_mm().map(|m| m.0).unwrap_or(0));
         let sc = pct as f32 / 100.0;
         eprintln!("phai-display: drawn at {pct} %");
+        // the machine's look (แผงควบคุม › ปรับแต่ง; /etc/phai/look) for the login page: the wallpaper
+        // below is made in it; phai-splash's (Phai's own grove) taken only when it is the same
+        phai_display::personalize::for_machine();
+        let _ = phai_display::personalize::poll();
+        let own_look = phai_display::personalize::look() == phai_surface::look::Look::default();
         let (look, from_splash) = match early {
-            Some((ew, eh, ep, l, pic)) if (ew, eh, ep) == (w, h, pct) => (l, Some(pic)),
+            Some((ew, eh, ep, l, pic)) if (ew, eh, ep) == (w, h, pct) && own_look => (l, Some(pic)),
             _ => (phai_display::look_scaled(w, h, sc), None),
         };
         eprintln!("phai-display: wallpaper and fonts ready in {} ms", t0.elapsed().as_millis());
@@ -1560,6 +1565,8 @@ mod desk {
                 people.insert(0, (a.name.clone(), a.full_name.clone()));
             }
             self.login = Some(login_page(people, &a.name));
+            // the login page in the machine's look again
+            phai_display::personalize::for_machine();
             eprintln!("phai-display: {} logged out", a.name);
             self.full = true;
         }
@@ -1792,6 +1799,8 @@ mod desk {
                 eprintln!("phai-display: programs run as {} ({})", a.name, a.uid);
                 self.person = Some(a);
             }
+            // their look (logged out, the machine's showed)
+            phai_display::personalize::for_person();
             eprintln!("phai-display: logged in");
             if !self.session_started {
                 self.session_started = true;
@@ -2156,6 +2165,8 @@ mod desk {
         /// The person's session: their own message bus (D-Bus) and sound (PipeWire, WirePlumber,
         /// the PulseAudio side for older programs), each only where it is installed.
         fn start_session(&mut self) {
+            // the person's own look (their ~/.config/phai/look), the wallpaper made in it at the next tick
+            phai_display::personalize::for_person();
             // XWayland's sockets, waited on (Xwayland itself starts when an X program connects)
             if self.x_sockets.is_none() && std::path::Path::new(XWAYLAND).exists() {
                 match phai_display::xwayland::bind() {
@@ -3038,7 +3049,8 @@ mod desk {
                     self.save_settings();
                     self.follow_preferred();
                 }
-                Cp::Nothing => {}
+                // ปรับแต่ง's are carried out inside control_panel::click (personalize.rs)
+                Cp::Nothing | Cp::Look(_) => {}
                 Cp::ScreenChanged => match self.cp.chosen_index("screen") {
                     Some(0) | None => self.cp_do(Cp::SizeAuto),
                     Some(i) => {
@@ -7272,9 +7284,35 @@ mod desk {
         }
 
         /// Whether the grove moves now: always while the login page shows, unless turned off
-        /// (`PHAI_WIND=off` in phai-display's environment) or its parts could not be made.
+        /// (`PHAI_WIND=off` in phai-display's environment, the look's wind off or no grove:
+        /// แผงควบคุม › ปรับแต่ง › พื้นหลัง) or its parts could not be made.
         fn breeze_wanted(&self) -> bool {
-            self.login.is_some() && !self.breeze_off && std::env::var_os("PHAI_WIND").map_or(true, |v| v != "off")
+            self.login.is_some() && !self.breeze_off && std::env::var_os("PHAI_WIND").map_or(true, |v| v != "off") && phai_display::personalize::wind()
+        }
+
+        /// The look changed (แผงควบคุม › ปรับแต่ง, the person's file written by another program, the
+        /// hour turning a look light by day, a login): the wallpaper made again when it is what changed,
+        /// everything drawn again in it, แผงควบคุม filled again.
+        fn look_tick(&mut self) {
+            use phai_display::personalize::Change;
+            let change = phai_display::personalize::poll();
+            if change == Change::None {
+                return;
+            }
+            if change == Change::Look {
+                let t = Instant::now();
+                let (w, h) = (self.screen.width, self.screen.height);
+                let (wall, frost) = phai_display::wallpaper(w, h);
+                // the login page's wind made again in the new colour
+                self.breeze = None;
+                self.breeze_rx = None;
+                (self.look.wallpaper, self.look.frosted) = (wall.into(), frost.into());
+                eprintln!("phai-display: the look's wallpaper made again in {} ms", t.elapsed().as_millis());
+            }
+            if self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, CONTROL_WIN)) {
+                self.cp_fill();
+            }
+            self.full = true;
         }
 
         /// The next frame of the login page's wind, when one is due.
@@ -7374,6 +7412,7 @@ mod desk {
         }
 
         fn tick(&mut self) {
+            self.look_tick();
             self.power_tick();
             self.login_tick();
             self.breeze_tick();

@@ -14,7 +14,7 @@ p_system.Text = System
 # เครือข่าย
 p_network.Text = Network
 # หน้าตา
-p_look.Text = Appearance
+p_look.Text = Personalize
 # โปรแกรม
 p_programs.Text = Programs
 # ผู้ใช้
@@ -119,10 +119,6 @@ sec_wifi.Text = Wi-Fi
 sec_kb.Text = Keyboard
 # เกษมณี\nปัตตะโชติ
 kb_layout.Text = Kedmanee\nPattachote
-# หน้าต่าง
-sec_look.Text = Windows
-# ฟอนต์
-sec_fonts.Text = Fonts
 # ดูตัวอย่าง ติดตั้ง และเอาฟอนต์ออก
 lbl_fonts.Text = See, install and remove fonts
 # เปิดฟอนต์
@@ -286,3 +282,26 @@ ask_yes.Text = OK
 ask_no.Text = No, cancel
 # ตัวรับส่งบลูทูธของเครื่องนี้
 sec_bta.Text = This computer's Bluetooth adapter
+# ปรับแต่ง (Personalize)
+lk_themes.Text = Choose a theme
+lbl_lk_bg.Text = Background
+lk_go_bg.Text = Bamboo grove  ›
+lbl_lk_col.Text = Colours
+lk_go_col.Text = Dark · Bamboo Grove  ›
+lbl_lk_glass.Text = Glass see-through
+lk_back.Text = ‹ Personalize
+lbl_lk_kind.Text = Background is
+lk_kind.Text = Bamboo grove\nPicture\nPlain colour
+lbl_lk_pics.Text = Pictures in your Pictures folder
+lk_nopics.Text = No PNG or JPEG pictures in the Pictures folder
+lbl_lk_fit.Text = Lay the picture
+lk_fit.Text = Fill\nFit\nStretch\nCentre
+lbl_lk_plain.Text = Plain colour
+lbl_lk_wind.Text = The grove sways on the login page
+lbl_lk_mode.Text = Mode
+lk_mode.Text = Light\nDark\nBy the time
+lbl_lk_accent.Text = Accent colour
+lk_a_auto.Text = Theme's
+lbl_lk_frompic.Text = Accent from the background picture
+lbl_lk_window.Text = Window colour
+lk_w_auto.Text = Theme's

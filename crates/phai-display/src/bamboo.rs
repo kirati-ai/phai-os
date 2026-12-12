@@ -180,6 +180,9 @@ pub struct Grove {
     vignette: Vec<u8>,
     /// The screen being put together, kept so no frame allocates it again.
     work: Buf,
+    /// The person's theme's colour (แผงควบคุม › ปรับแต่ง): the grove drawn green, turned to it as
+    /// each band is finished ([`phai_surface::look::Tint`]); none for the bamboo's own green.
+    tint: phai_surface::look::Tint,
 }
 
 const BEAM_MAX: f32 = 0.45;
@@ -190,8 +193,14 @@ pub fn grove(w: usize, h: usize, seed: u32) -> Vec<u32> {
 }
 
 impl Grove {
-    /// The grove's parts at `w` x `h` (the same `seed`, the same grove).
+    /// The grove's parts at `w` x `h` (the same `seed`, the same grove), in the person's theme's
+    /// colour now.
     pub fn new(w: usize, h: usize, seed: u32) -> Grove {
+        Grove::new_tinted(w, h, seed, crate::personalize::tint())
+    }
+
+    /// [`Grove::new`] in the colour of `tint` (a theme's tile shows its own).
+    pub fn new_tinted(w: usize, h: usize, seed: u32, tint: phai_surface::look::Tint) -> Grove {
         let mut rng = Rng(seed.max(1));
         let (wf, hf) = (w as f32, h as f32);
         let s = hf / 800.0;
@@ -362,7 +371,7 @@ impl Grove {
             }
         }
         let sky = sky.c.iter().map(|p| (p[0].clamp(0.0, 255.0) as u32) << 16 | (p[1].clamp(0.0, 255.0) as u32) << 8 | p[2].clamp(0.0, 255.0) as u32).collect();
-        Grove { w, h, s, sky, lights, culms, beams, vignette, work: Buf::screen(w, h) }
+        Grove { w, h, s, sky, lights, culms, beams, vignette, work: Buf::screen(w, h), tint }
     }
 
     /// Its size, as made.
@@ -465,7 +474,8 @@ impl Grove {
         let mut out = vec![0u32; w * h];
         let cores = cores.max(1);
         let band = h.div_ceil(cores).max(1);
-        let Grove { sky, culms, beams, vignette, work, .. } = self;
+        let Grove { sky, culms, beams, vignette, work, tint, .. } = self;
+        let tint = *tint;
         let job = |y0: usize, c: &mut [Rgb], out: &mut [u32]| {
             let y1 = y0 + c.len() / w;
             for (d, &p) in c.iter_mut().zip(&sky[y0 * w..y1 * w]) {
@@ -536,6 +546,12 @@ impl Grove {
                     let p = lerp(c[(y - y0) * w + x], mist, t);
                     let v = vignette[y * w + x] as f32 / 255.0;
                     out[(y - y0) * w + x] = ((p[0] * v).clamp(0.0, 255.0) as u32) << 16 | ((p[1] * v).clamp(0.0, 255.0) as u32) << 8 | (p[2] * v).clamp(0.0, 255.0) as u32;
+                }
+            }
+            // the theme's colour, this band's alone (so in the bands' threads)
+            if !tint.is_none() {
+                for o in out.iter_mut() {
+                    *o = tint.apply_px(*o);
                 }
             }
         };
@@ -651,11 +667,25 @@ impl Grove {
         let lights = |m: &[Mark]| m.iter().map(Mark::light).collect::<Vec<_>>();
         let glints: Vec<_> = p.glints.iter().map(|g| lights(g)).collect();
         let m = phai_gpu::grove::Moment { blows: &p.blows, back: &lights(&p.back), glints: &glints, front: &lights(&p.front), shift: p.shift };
-        if frosted {
-            card.frame_frosted(&m).map(|(g, f)| (g, Some(f)))
-        } else {
-            card.frame(&m).map(|g| (g, None))
+        let got = if frosted { card.frame_frosted(&m).map(|(g, f)| (g, Some(f))) } else { card.frame(&m).map(|g| (g, None)) };
+        // the card lays the bamboo's green: the theme's colour after
+        got.map(|(g, f)| (self.tinted(g), f.map(|f| self.tinted(f))))
+    }
+
+    /// `px` turned to the theme's colour, in bands at once.
+    fn tinted(&self, mut px: Vec<u32>) -> Vec<u32> {
+        let tint = self.tint;
+        if tint.is_none() {
+            return px;
         }
+        let cores = std::thread::available_parallelism().map_or(1, |n| n.get()).clamp(1, 8);
+        let band = px.len().div_ceil(cores).max(1);
+        std::thread::scope(|sc| {
+            for part in px.chunks_mut(band) {
+                sc.spawn(move || part.iter_mut().for_each(|p| *p = tint.apply_px(*p)));
+            }
+        });
+        px
     }
 }
 

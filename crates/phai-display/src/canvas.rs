@@ -138,6 +138,20 @@ fn round_px(c: Rect, r: Rect, radius: f32, sc: f32, paint: &mut impl FnMut(i32, 
     }
 }
 
+/// What glass is shaded toward and how much (of 256), for a `dark` asked: Look 2's green-black, or
+/// the person's look's glass colour (แผงควบคุม › ปรับแต่ง): near white in a light theme, so its glass
+/// is light, not grey; the look's see-through (0 opaque) shading it further.
+fn glass_shade(dark: f32) -> ([u32; 3], u32) {
+    let dark = dark.clamp(0.0, 1.0);
+    match phai_surface::look::palette() {
+        Some(p) => {
+            let k = dark + (1.0 - dark) * (1.0 - p.see.clamp(0.0, 1.0)) * 0.92;
+            ([p.glass.r as u32, p.glass.g as u32, p.glass.b as u32], (k * 256.0) as u32)
+        }
+        None => ([0x06, 0x14, 0x0E], (dark * 256.0) as u32),
+    }
+}
+
 /// The screen's pixels. `w`, `h` and `px` are the screen's own pixels; everything drawn is given in
 /// logical units, `scale` physical pixels each (desktop/docs/scaling.md: 1, 1.25, 1.5, 2), and is
 /// drawn at the physical size, never drawn small and enlarged (the owner, 2026-12-05: "font ต่างๆ
@@ -713,7 +727,7 @@ impl Canvas {
     }
 
     /// The water-drop glass: what is below seen through frost (`frosted`, the blurred wallpaper),
-    /// darkened toward green-black, lit along the upper rim, `glow` of emerald inside. A window that
+    /// darkened toward green-black (the person's look's glass), lit along the upper rim, `glow` of emerald (their accent) inside. A window that
     /// made no bamboo (a solid ground: Windows) gives none: what is on the canvas under it is seen,
     /// here and in [`Canvas::frost`] and [`Canvas::frost_round`] (never a read past the end).
     pub fn glass(&mut self, r: Rect, radius: f32, frosted: &[u32], dark: f32, glow: f32) {
@@ -724,6 +738,14 @@ impl Canvas {
         let top = r.y as f32;
         let hgt = r.h.max(1) as f32;
         let inner = radius.ceil() as i32 + 2;
+        let (dark_rgb, dk) = glass_shade(dark);
+        // the light inside: Look 2's emerald, or the person's accent at the same strength
+        // its rim's light: Look 2's mint, or the look's (phai_surface::look::rim)
+        let rim_rgb = {
+            let c = phai_surface::look::rim(255);
+            if phai_surface::look::palette().is_some() { [((c >> 16) & 255) as f32, ((c >> 8) & 255) as f32, (c & 255) as f32] } else { [140.0, 255.0, 190.0] }
+        };
+        let light_in = phai_surface::look::palette().map_or([30.0, 160.0, 95.0], |p| [p.accent.r as f32 * 0.76, p.accent.g as f32 * 0.76, p.accent.b as f32 * 0.76]);
         for y in c.y..c.bottom() {
             let t = (y as f32 + 0.5 - top) / hgt;
             // the light from above: brighter in the top third
@@ -732,9 +754,7 @@ impl Canvas {
             let g = (t - 0.35).max(0.0) / 0.65 * glow;
             let near_y = y < r.y + inner || y >= r.bottom() - inner;
             // the same for every pixel of this row, in whole numbers
-            let lift = [(sheen * 255.0 + g * 30.0) as u32, (sheen * 255.0 + g * 160.0) as u32, (sheen * 255.0 + g * 95.0) as u32];
-            let dk = (dark.clamp(0.0, 1.0) * 256.0) as u32;
-            let dark_rgb = [0x06u32, 0x14, 0x0E];
+            let lift = [(sheen * 255.0 + g * light_in[0]) as u32, (sheen * 255.0 + g * light_in[1]) as u32, (sheen * 255.0 + g * light_in[2]) as u32];
             let row = y as usize * w;
             for x in c.x..c.right() {
                 let i = row + x as usize;
@@ -762,7 +782,7 @@ impl Canvas {
                     if d > -1.6 {
                         let k = (1.0 - (d + 1.6) / 1.6).clamp(0.0, 1.0);
                         let rim = if t < 0.5 { 0.55 - t * 0.7 } else { 0.12 };
-                        col = add(col, 140.0 * rim * (1.0 - k), 255.0 * rim * (1.0 - k), 190.0 * rim * (1.0 - k));
+                        col = add(col, rim_rgb[0] * rim * (1.0 - k), rim_rgb[1] * rim * (1.0 - k), rim_rgb[2] * rim * (1.0 - k));
                     }
                     if d > -3.0 && t > 0.85 {
                         col = mix(col, 0xFF00_0000, 0.25);
@@ -781,8 +801,7 @@ impl Canvas {
     pub fn frost(&mut self, r: Rect, frosted: &[u32], dark: f32) {
         let c = self.visible(r);
         let w = self.w;
-        let dk = (dark.clamp(0.0, 1.0) * 256.0) as u32;
-        let dark_rgb = [0x06u32, 0x14, 0x0E];
+        let (dark_rgb, dk) = glass_shade(dark);
         for y in c.y..c.bottom() {
             for x in c.x..c.right() {
                 let i = y as usize * w + x as usize;
@@ -804,8 +823,7 @@ impl Canvas {
         let (pr, rad) = (self.phys(r), radius * self.scale);
         let inner = rad.ceil() as i32 + 1;
         let w = self.w;
-        let dk = (dark.clamp(0.0, 1.0) * 256.0) as u32;
-        let dark_rgb = [0x06u32, 0x14, 0x0E];
+        let (dark_rgb, dk) = glass_shade(dark);
         for y in c.y..c.bottom() {
             for x in c.x..c.right() {
                 let near = y < pr.y + inner || y >= pr.bottom() - inner || x < pr.x + inner || x >= pr.right() - inner;

@@ -88,6 +88,9 @@ pub enum Cp {
     AskNo,
     /// A click spent on a combo (its list opened or closed): nothing more to do.
     Nothing,
+    /// One of ปรับแต่ง's controls (personalize.rs carries it out in [`click`] and [`drag`]; main sees
+    /// Nothing).
+    Look(&'static str),
 }
 
 /// The pages: their nav row and name, and the words a search finds them by.
@@ -95,7 +98,7 @@ pub const PAGES: [(&str, &str, &str); 13] = [
     ("p_home", "หน้าแรก", "เครื่อง ชื่อ"),
     ("p_system", "ระบบ", "จอ ขนาด ความละเอียด ตัวอักษร ใหญ่ เล็ก ชัด scale dpi เสียง ดัง เบา พลังงาน ปิดเครื่อง เริ่มใหม่ ออกจากระบบ"),
     ("p_network", "เครือข่าย", "อินเทอร์เน็ต ไอพี ip wifi สาย"),
-    ("p_look", "หน้าตา", "หน้าต่าง จาง ไหล dock ฟอนต์ font แบบอักษร ตัวหนังสือ"),
+    ("p_look", "ปรับแต่ง", "หน้าตา ธีม theme พื้นหลัง wallpaper ภาพ รูป สี สีหลัก accent มืด สว่าง dark light โหมด กระจก โปร่งใส ป่าไผ่ หน้าต่าง จาง ไหล dock ฟอนต์ font แบบอักษร ตัวหนังสือ"),
     ("p_programs", "โปรแกรม", "ติดตั้ง ถอน ลบ เปลี่ยนชื่อ แอป"),
     ("p_users", "ผู้ใช้", "บัญชี รหัสผ่าน คน"),
     ("p_time", "เวลาและภาษา", "วัน เวลา แป้นพิมพ์ เกษมณี ปัตตะโชติ ภาษา ไทย"),
@@ -113,7 +116,8 @@ const ON_PAGE: [&[&str]; 13] = [
     // Look 2 (desktop/docs/look2.md): groups of rows, a slider for the text size and the sound, a switch for mute
     &["sec_display", "g_display", "t_res", "lbl_size", "screen", "refresh", "l_display", "t_scale", "lbl_scale", "text_scale", "sec_text", "g_text", "t_text", "lbl_text", "text_now", "text_size", "text_sample", "sec_sound", "g_sound", "t_vol", "lbl_sound", "volume", "l_sound", "t_mute", "lbl_mute", "mute", "lbl_power", "restart", "shutdown", "logout"],
     &["g_net", "t_n0", "t_n1", "t_n2", "line0", "line1", "line2", "sec_wifi", "wifi_power", "wifi_scan", "wifi", "wifi_pass", "wifi_join", "wifi_leave", "wifi_forget"],
-    &["sec_look", "g_look", "t_look", "lbl_win", "win_anim", "sec_fonts", "g_fonts", "t_fonts", "lbl_fonts", "open_fonts"],
+    // ปรับแต่ง: its three parts' controls are personalize.rs's (MAIN, BACKGROUND, COLOURS)
+    &[],
     &["apps", "install_new", "uninstall", "new_name", "rename"],
     &["g_users", "t_u0", "t_u1", "line0", "line1", "open_users"],
     &["g_time", "t_t0", "t_t1", "line0", "line1", "sec_kb", "g_kb", "t_kb", "lbl_kb", "kb_layout", "lbl_switch"],
@@ -849,7 +853,7 @@ pub fn refresh(l: &mut Live, v: &View) {
     l.set_text("person", if v.person.is_empty() { "ผู้ใช้" } else { &v.person });
     l.hidden.clear();
     for c in FORM.controls.iter() {
-        let keep = c.id.starts_with("p_") || ALWAYS.contains(&c.id) || ON_PAGE[page].contains(&c.id);
+        let keep = c.id.starts_with("p_") || ALWAYS.contains(&c.id) || ON_PAGE[page].contains(&c.id) || (page == 3 && crate::personalize::MAIN.contains(&c.id));
         let line_empty = c.id.starts_with("line") && c.id[4..].parse::<usize>().ok().and_then(|k| v.lines.get(k)).is_none_or(|t| t.is_empty());
         // a line with no words is hidden too
         if !keep || line_empty {
@@ -881,9 +885,13 @@ pub fn refresh(l: &mut Live, v: &View) {
     l.set_text("text_now", &format!("{} px", crate::shell::text_px()));
     l.choose("text_scale", Some(if v.scale_chosen { crate::shell::scale_choices().iter().position(|&p| p == v.scale).map(|i| i + 1).unwrap_or(0) } else { 0 }));
     // Look 2's segmented choices and switches
-    l.set_items("win_anim", vec!["ค่อยๆ จาง".into(), "ไหลเข้า dock".into()]);
+    // their items the form's, in the desktop's language (they stayed Thai in English)
+    let designed = |l: &Live, id: &str| FORM.get(id).map(|c| l.designed(c).lines().map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect::<Vec<_>>()).unwrap_or_default();
+    let items = designed(l, "win_anim");
+    l.set_items("win_anim", items);
     l.choose("win_anim", Some(v.pour as usize));
-    l.set_items("kb_layout", vec!["เกษมณี".into(), "ปัตตะโชติ".into()]);
+    let items = designed(l, "kb_layout");
+    l.set_items("kb_layout", items);
     l.choose("kb_layout", Some(v.layout.min(1) as usize));
     let mut check = |id: &str, on: bool| {
         if on {
@@ -893,6 +901,9 @@ pub fn refresh(l: &mut Live, v: &View) {
         }
     };
     check("wine_wayland", v.wine_wayland);
+    if page == 3 {
+        crate::personalize::fill(l, l.english());
+    }
     if page == 10 {
         power_page(l, v);
     }
@@ -1045,7 +1056,12 @@ impl ControlPanelEvents for Asked {
         self.0 = Some(Cp::Page(2));
     }
     fn page_look(&mut self, _: &Control) {
+        crate::personalize::open();
         self.0 = Some(Cp::Page(3));
+    }
+    fn look_pick(&mut self, c: &Control) {
+        // the form's own control (static), by the id of the one clicked
+        self.0 = FORM.get(c.id).map(|f| Cp::Look(f.id));
     }
     fn page_programs(&mut self, _: &Control) {
         self.0 = Some(Cp::Page(4));
@@ -1210,6 +1226,23 @@ impl ControlPanelEvents for Asked {
 
 /// What a click at (x, y) on a button asks for, the form filling `r`.
 pub fn click(r: Rect, l: &mut Live, x: i32, y: i32) -> Option<Cp> {
+    let asked = click_in(r, l, x, y);
+    look_done(asked, l)
+}
+
+/// ปรับแต่ง's control: carried out here (personalize.rs), Nothing left for main.
+fn look_done(asked: Option<Cp>, l: &mut Live) -> Option<Cp> {
+    match asked {
+        Some(Cp::Look(id)) => {
+            let en = l.english();
+            crate::personalize::act(id, l, en);
+            Some(Cp::Nothing)
+        }
+        other => other,
+    }
+}
+
+fn click_in(r: Rect, l: &mut Live, x: i32, y: i32) -> Option<Cp> {
     // a switch turns, a slider takes the pointer's place (Look 2), each calls its method
     if let Some(c) = FORM.click_check(r, l, x, y).or_else(|| FORM.slide(r, l, x, y, None).map(|(c, _)| c)) {
         let mut a = Asked::default();
@@ -1234,7 +1267,7 @@ pub fn drag(r: Rect, l: &mut Live, x: i32, y: i32, held: &str) -> Option<Cp> {
     let (c, _) = FORM.slide(r, l, x, y, Some(held))?;
     let mut a = Asked::default();
     clicked(&mut a, c);
-    a.0
+    look_done(a.0, l)
 }
 
 /// Whether (x, y) is on a slider (a press there holds it).
@@ -1255,10 +1288,14 @@ mod tests {
         let mut l = Live::default();
         crate::control_panel_ui::set_language(&mut l, "en");
         assert!(l.english());
-        for (id, en) in [("p_system", "System"), ("p_look", "Appearance"), ("restart", "Restart"), ("search", "Search settings")] {
+        for (id, en) in [("p_system", "System"), ("p_look", "Personalize"), ("restart", "Restart"), ("search", "Search settings")] {
             assert_eq!(l.designed(FORM.get(id).unwrap()), en, "{id}");
         }
         assert_eq!(crate::control_panel_ui::title_in(l.words), "Phai Settings");
+        // the segmented choices refresh fills take the form's words in the language (the machine's
+        // language is global: refresh itself is seen in English in the preview, lang=en)
+        assert_eq!(l.designed(FORM.get("win_anim").unwrap()), "Fade\nFlow into the dock");
+        assert_eq!(l.designed(FORM.get("kb_layout").unwrap()), "Kedmanee\nPattachote");
         crate::control_panel_ui::set_language(&mut l, "");
         assert_eq!(l.designed(FORM.get("p_system").unwrap()), "ระบบ");
         assert!(crate::control_panel_ui::words("lo").is_none(), "no Lao table: its own words");
@@ -1329,6 +1366,73 @@ mod tests {
         refresh(&mut l, &v);
         assert_eq!(l.lists.get("apps").map(|x| x.rows.len()), Some(1));
         assert_eq!((search("เกษมณี"), search("ถอน"), search("จอ"), search("")), (Some(6), Some(4), Some(1), None));
+    }
+
+    /// ปรับแต่ง: the page shows its main part (the six themes with their pictures, the rows), a row
+    /// opens พื้นหลัง or สี and ‹ ปรับแต่ง comes back, each part only its own controls, every one
+    /// inside the window; a theme clicked is the look drawn and is marked; nothing is written (tried
+    /// on only).
+    #[test]
+    fn the_personalize_page() {
+        use crate::personalize::{self as p, Sub};
+        use phai_surface::look::{Look, Wallpaper};
+        let r = Rect::new(0, 0, 1000, 640);
+        p::try_on(Look::default());
+        p::open();
+        let mut l = Live::default();
+        let v = View { page: 3, ..View::default() };
+        refresh(&mut l, &v);
+        for id in p::all() {
+            let c = FORM.get(id).unwrap_or_else(|| panic!("{id} is in the form"));
+            let b = FORM.rect(r, c.id).unwrap();
+            assert!(b.x >= 250 && b.right() <= r.right() && b.y >= 60 && b.bottom() <= r.bottom(), "{id} {b:?} inside");
+        }
+        for id in p::MAIN {
+            assert!(!l.hidden.contains(*id), "{id} on ปรับแต่ง");
+        }
+        for id in ["lk_back", "lk_kind", "lk_mode", "lk_a0", "g_lkb", "g_lkc"] {
+            assert!(l.hidden.contains(id), "{id} not on ปรับแต่ง");
+        }
+        assert_eq!(l.images.get("lk_t0").map(|i| (i.w, i.h)), Some(p::TILE));
+        assert!(l.images.contains_key("lk_preview"));
+        assert!(l.checked.contains("lk_t0") && !l.checked.contains("lk_t2"), "ป่าไผ่ chosen");
+        // พื้นหลัง and back
+        let b = FORM.rect(r, "lk_go_bg").unwrap();
+        assert_eq!(click(r, &mut l, b.x + 5, b.y + 5), Some(Cp::Nothing));
+        assert_eq!(p::sub(), Sub::Background);
+        assert!(!l.hidden.contains("lk_kind") && l.hidden.contains("lk_t0") && l.hidden.contains("lk_mode"));
+        assert_eq!(l.text["title"], "ปรับแต่ง › พื้นหลัง");
+        assert_eq!(l.chosen_index("lk_kind"), Some(0));
+        let b = FORM.rect(r, "lk_back").unwrap();
+        assert_eq!(click(r, &mut l, b.x + 5, b.y + 5), Some(Cp::Nothing));
+        assert_eq!(p::sub(), Sub::Main);
+        // สี
+        let b = FORM.rect(r, "lk_go_col").unwrap();
+        click(r, &mut l, b.x + 5, b.y + 5);
+        assert!(!l.hidden.contains("lk_mode") && !l.hidden.contains("lk_w3") && l.hidden.contains("lk_kind"));
+        assert!(l.checked.contains("lk_a_auto") && l.checked.contains("lk_w_auto"));
+        assert!(l.off.contains("lk_frompic"), "the picture's colour only with a picture");
+        // a colour of the accents: chosen and marked
+        let b = FORM.rect(r, "lk_a2").unwrap();
+        click(r, &mut l, b.x + 5, b.y + 5);
+        assert_eq!(p::look().accent, Some(phai_surface::look::ACCENTS[2]));
+        assert!(l.checked.contains("lk_a2") && !l.checked.contains("lk_a_auto"));
+        // a theme on the main part: the look, marked, its accent its own again
+        p::open();
+        refresh(&mut l, &v);
+        let b = FORM.rect(r, "lk_t2").unwrap();
+        click(r, &mut l, b.x + 5, b.y + 5);
+        assert_eq!(p::look().theme, "ocean");
+        assert_eq!(p::look().accent, None);
+        assert!(l.checked.contains("lk_t2") && !l.checked.contains("lk_t0"));
+        assert_eq!(p::look().wallpaper, Wallpaper::Grove);
+        // another page: none of ปรับแต่ง's
+        refresh(&mut l, &View { page: 1, ..View::default() });
+        for id in p::all() {
+            assert!(l.hidden.contains(id), "{id} hidden on another page");
+        }
+        p::try_on(Look::default());
+        phai_surface::look::set(None, 12, None);
     }
 
     /// พลังงานและแบตเตอรี่: every choice filled from the settings and read back the same; what the
