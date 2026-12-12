@@ -1,0 +1,62 @@
+# The office's server (เซิร์ฟเวอร์ไผ่ · Phai Server): on top of roles/common.list. Its roles (decision 50)
+# and their management, the firewall, the admin pages; a standard server's packages (decision 40).
+
+# phaid: the admin pages, backups, the PIN
+/usr/local/bin/phaid
+/etc/init.d/phaid
+/etc/local.d/phai.start
+/etc/periodic/daily/phai-backup
+/etc/motd
+/etc/issue
+
+# roles
+/usr/local/bin/phai-roles
+/usr/local/bin/phai-dns
+/usr/local/bin/phai-web
+/usr/local/bin/phai-sql-server
+/etc/periodic/daily/phai-sql
+/usr/local/bin/phai-smb
+
+# the firewall and the kernel's hardening
+/usr/local/bin/phai-fw
+/etc/init.d/phai-fw
+/etc/nftables.d
+/etc/sysctl.d/phai.conf
+apk lsblk
+apk nftables
+apk nftables-openrc
+
+# OpenSSH, the way back beside phai-ssh
+apk openssh
+/etc/ssh/sshd_config
+
+# PHP for the web role's PHP sites (ว3; Alpine's PHP-FPM, a temporary path by decision 38)
+apk php85
+apk php85-fpm
+apk php85-ctype
+apk php85-iconv
+apk php85-mbstring
+apk php85-openssl
+apk php85-session
+apk php85-sodium
+apk php85-xml
+apk php85-pdo
+apk php85-pdo_mysql
+apk php85-mysqli
+apk php85-dom
+apk php85-zip
+apk php85-curl
+apk php85-fileinfo
+
+# mini PCs' and servers' LAN, and graphics
+firmware linux-firmware-rtl_nic
+firmware linux-firmware-bnx2
+firmware linux-firmware-bnx2x
+firmware linux-firmware-tigon
+firmware linux-firmware-cxgb4
+firmware linux-firmware-qed
+firmware linux-firmware-e100
+firmware linux-firmware-i915
+firmware linux-firmware-xe
+firmware linux-firmware-amdgpu
+firmware linux-firmware-radeon

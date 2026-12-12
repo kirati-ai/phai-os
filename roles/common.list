@@ -1,0 +1,52 @@
+# What every Phai machine gets, whatever its role (blueprint 7.1 decision 54: one Phai OS, one CD;
+# the role chosen when installing picks roles/<role>.list on top of this). phai-install reads these
+# files (include_str!), the CD's build puts on the CD everything every list names.
+#
+# A line a thing:  /PATH         a file or folder of Phai's, copied from the CD to the disk
+#                  apk NAME      Alpine's package, installed from the CD's packages
+#                  firmware NAME the machine's firmware (Alpine's package too)
+# The owner, 2026-12-12: "เราควรจะมี list program ในการติดตั้งของแต่ละส่วน"; small Phai programs go to
+# every role ("ใน server ไม่มีเครื่องคิดเลข ... บางที ก็น่าจะมีให้ใช้นะ มันก้ไม่หนักหนาอะไร").
+
+# the system and its services
+apk alpine-base
+apk chrony
+apk dhcpcd
+apk ifupdown-ng
+apk tzdata
+/usr/local/bin/phai
+/usr/local/bin/phai-install
+/usr/local/bin/phai-init
+/usr/local/bin/phai-rc
+/usr/local/bin/phai-initramfs
+/usr/local/bin/phai-splash
+/usr/local/bin/phai-ntp
+/etc/init.d/phai-ntp
+/usr/local/bin/phai-cron
+/etc/init.d/phai-cron
+/usr/local/bin/phai-dhcp
+/usr/libexec/ifupdown-ng/phai-dhcp
+/usr/local/bin/phai-print
+/usr/local/bin/phai-ssh
+/etc/init.d/phai-ssh
+/etc/phai
+/etc/acpi/PWRF/00000080
+/etc/network/interfaces
+/etc/conf.d/chronyd
+
+# Phai's screen
+/usr/local/bin/phai-display
+/etc/init.d/phai-display
+
+# small programs of Phai's own, light enough for every role
+/usr/local/bin/phai-files
+/usr/local/bin/phai-notes
+/usr/local/bin/phai-calc
+/usr/local/bin/phai-view
+/usr/local/bin/phai-help
+/usr/local/bin/phai-fonts
+
+# เบราว์เซอร์ไผ่ · Phai Browser, on every role to see the web (the owner, 2026-12-12: "browser ก็ต้องมีไหมล่ะ
+# ดูเว็บต่างๆ"; decision 50 for the Server). Not on any CD yet: Phai Browser (Servo, the phai-browser
+# repository) has no build for Alpine. When it has, this line comes in:
+#/usr/local/bin/phai-browser

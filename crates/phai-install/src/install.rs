@@ -23,7 +23,7 @@ pub const BOOT_LABEL: &str = "PHAI-BOOT";
 pub const KERNEL_ARGS: &str = "root=LABEL=phai-root rootfstype=ext4 modules=sd-mod,usb-storage,ext4,vfat,nvme quiet";
 /// Packages the installed system has beyond the CD's running set (`/etc/apk/world`): the kernel,
 /// which a CD boots straight from its own files, the microcode, the boot loaders and the file
-/// tools; and the firmware its edition's CD carries (`SERVER_FIRMWARE`, `DESKTOP_FIRMWARE`).
+/// tools; and the firmware its role's list names (roles/*.list).
 pub const EXTRA_PACKAGES: [&str; 9] = [
     "linux-lts",
     "linux-firmware-none",
@@ -40,68 +40,88 @@ pub const EXTRA_PACKAGES: [&str; 9] = [
 /// Intel's and AMD's cards. On both editions' CDs on x86_64 (mkimg's `phai_card`, which a test
 /// checks against this), installed on the disk; the CD itself runs without them, in RAM.
 pub const CARD_PACKAGES: [&str; 3] = ["vulkan-loader", "mesa-vulkan-intel", "mesa-vulkan-ati"];
-/// PHP for the web role's PHP sites (stage ว3, docs/web.md; Alpine's PHP-FPM, a temporary path by
-/// blueprint decision 38), as Phai ERP needs it: on the Server's CD (mkimg's `phai_php`, which a test
-/// checks against this) and on every installed Server, run only while a site has `php = yes`.
-pub const SERVER_PHP: [&str; 16] = [
-    "php85",
-    "php85-fpm",
-    "php85-ctype",
-    "php85-iconv",
-    "php85-mbstring",
-    "php85-openssl",
-    "php85-session",
-    "php85-sodium",
-    "php85-xml",
-    "php85-pdo",
-    "php85-pdo_mysql",
-    "php85-mysqli",
-    "php85-dom",
-    "php85-zip",
-    "php85-curl",
-    "php85-fileinfo",
-];
-/// The firmware the Server's CD carries (server/iso/mkimg.phai-server.sh's `phai_firmware`, which
-/// a test checks against this): mini PCs' and servers' LAN, and graphics.
-pub const SERVER_FIRMWARE: [&str; 11] = [
-    "linux-firmware-rtl_nic",
-    "linux-firmware-bnx2",
-    "linux-firmware-bnx2x",
-    "linux-firmware-tigon",
-    "linux-firmware-cxgb4",
-    "linux-firmware-qed",
-    "linux-firmware-e100",
-    "linux-firmware-i915",
-    "linux-firmware-xe",
-    "linux-firmware-amdgpu",
-    "linux-firmware-radeon",
-];
-/// The firmware the Desktop's CD carries (desktop/iso/mkimg.phai-desktop.sh's `phai_firmware`, the
-/// same test): graphics, Wi-Fi and Bluetooth of every common maker, LAN, sound (SOF, its UCM
-/// settings, Cirrus amplifiers); the owner, 2026-12-09: "เพิ่มใน firmware เลย".
-pub const DESKTOP_FIRMWARE: [&str; 21] = [
-    "linux-firmware-i915",
-    "linux-firmware-xe",
-    "linux-firmware-amdgpu",
-    "linux-firmware-radeon",
-    "linux-firmware-nvidia",
-    "linux-firmware-intel",
-    "linux-firmware-rtl_nic",
-    "linux-firmware-rtw88",
-    "linux-firmware-rtw89",
-    "linux-firmware-rtlwifi",
-    "linux-firmware-rtl_bt",
-    "linux-firmware-mediatek",
-    "linux-firmware-ath10k",
-    "linux-firmware-ath11k",
-    "linux-firmware-ath12k",
-    "linux-firmware-qca",
-    "linux-firmware-brcm",
-    "linux-firmware-cypress",
-    "linux-firmware-cirrus",
-    "sof-firmware",
-    "alsa-ucm-conf",
-];
+/// What each role installs (blueprint 7.1 decision 54; the owner, 2026-12-12: "เราควรจะมี list
+/// program ในการติดตั้งของแต่ละส่วน"): roles/common.list for every machine, roles/<role>.list on top.
+/// The CD's build puts on the CD what every list names; the installer takes the chosen role's.
+pub const COMMON_LIST: &str = include_str!("../../../roles/common.list");
+pub const SERVER_LIST: &str = include_str!("../../../roles/server.list");
+pub const DESKTOP_LIST: &str = include_str!("../../../roles/desktop.list");
+
+/// A role's list read: files of Phai's copied from the CD, Alpine's packages, the firmware.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RoleList {
+    pub files: Vec<&'static str>,
+    pub apk: Vec<&'static str>,
+    pub firmware: Vec<&'static str>,
+}
+
+/// Reads a list (roles/*.list): `/PATH`, `apk NAME` or `firmware NAME` a line, `#` comments, blank
+/// lines; anything else is an error with its line, so a mistyped line never goes unseen.
+pub fn parse_list(text: &'static str) -> Result<RoleList, String> {
+    let mut l = RoleList::default();
+    for (i, line) in text.lines().enumerate() {
+        let t = line.split('#').next().unwrap_or("").trim();
+        if t.is_empty() {
+            continue;
+        }
+        let mut w = t.split_whitespace();
+        let (first, second, more) = (w.next().unwrap_or(""), w.next(), w.next());
+        match (first, second, more) {
+            (path, None, None) if path.starts_with('/') && !path.contains("..") => l.files.push(path),
+            ("apk", Some(name), None) => l.apk.push(name),
+            ("firmware", Some(name), None) => l.firmware.push(name),
+            _ => return Err(format!("line {}: {line:?} is not /PATH, apk NAME or firmware NAME", i + 1)),
+        }
+    }
+    Ok(l)
+}
+
+/// Everything `e` installs: roles/common.list and its own, each thing once, in the lists' order.
+pub fn role(e: Edition) -> RoleList {
+    let own = match e {
+        Edition::Server => SERVER_LIST,
+        Edition::Desktop => DESKTOP_LIST,
+    };
+    // the lists are this program's own (include_str!), checked by `the_role_lists_read`
+    let (mut all, more) = (parse_list(COMMON_LIST).unwrap_or_default(), parse_list(own).unwrap_or_default());
+    for (to, from) in [(&mut all.files, more.files), (&mut all.apk, more.apk), (&mut all.firmware, more.firmware)] {
+        for x in from {
+            if !to.contains(&x) {
+                to.push(x);
+            }
+        }
+    }
+    all
+}
+
+#[test]
+fn the_role_lists_read() {
+    for text in [COMMON_LIST, SERVER_LIST, DESKTOP_LIST] {
+        let l = parse_list(text).unwrap();
+        assert!(!l.files.is_empty() || !l.apk.is_empty());
+    }
+    let (server, desktop) = (role(Edition::Server), role(Edition::Desktop));
+    // every role: the system, the screen and the small programs (the owner: a calculator on the server too)
+    for f in ["/usr/local/bin/phai", "/usr/local/bin/phai-display", "/usr/local/bin/phai-calc", "/etc/phai"] {
+        assert!(server.files.contains(&f) && desktop.files.contains(&f), "{f}");
+    }
+    assert!(server.files.contains(&"/usr/local/bin/phaid") && !desktop.files.contains(&"/usr/local/bin/phaid"));
+    assert!(desktop.apk.contains(&"wine") && !server.apk.contains(&"wine"));
+    assert!(server.apk.contains(&"php85") && !desktop.apk.contains(&"php85"));
+    assert!(!server.files.contains(&"/etc/phai-release") && !desktop.files.contains(&"/etc/phai-release"), "written for the role, not copied");
+    for e in [Edition::Server, Edition::Desktop] {
+        let r = e.release("0.1.0");
+        assert!(r.contains(&format!("VARIANT_ID={}\n", e.id())) && r.contains("ID=phai\n") && r.contains("VERSION_ID=0.1.0\n"), "{r}");
+        assert_eq!(Edition::from_release(&r), e, "read back as the same role");
+        let a = crate::answers::parse("disk = /dev/sda\nerase = yes\n").unwrap();
+        assert!(steps_for(Arch::X86_64, e, &a, "0.1.0", &[], 1).iter().any(|(_, x)| *x == Step::Write("/etc/phai-release".into(), r.clone())), "the installer writes it");
+    }
+    for bad in ["apk", "apk a b", "etc/x", "/a/../b", "copy /x", "firmware"] {
+        assert!(parse_list(bad).is_err(), "{bad}");
+    }
+    assert_eq!(parse_list("# c\n\n/x # y\napk a\nfirmware f\n").unwrap(), RoleList { files: vec!["/x"], apk: vec!["a"], firmware: vec!["f"] });
+}
+
 /// The machine's kind (milestone ก9): x86_64 boots by BIOS or UEFI; 64-bit ARM by UEFI only, with
 /// no syslinux and no Intel or AMD microcode (server/iso/mkimg.phai-server.sh does the same).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -163,13 +183,28 @@ impl Edition {
         }
     }
 
-    /// Phai's own files and settings the installed system takes from the CD.
+    /// Phai's own files and settings the installed system takes from the CD: its role's lists.
     pub fn copies(self) -> Vec<String> {
-        let list: &[&str] = match self {
-            Edition::Server => &["/usr/local/bin/phai", "/usr/local/bin/phaid", "/usr/local/bin/phai-install", "/usr/local/bin/phai-display", "/usr/local/bin/phai-files", "/usr/local/bin/phai-notes", "/usr/local/bin/phai-ntp", "/etc/init.d/phai-ntp", "/usr/local/bin/phai-cron", "/etc/init.d/phai-cron", "/usr/local/bin/phai-dhcp", "/usr/local/bin/phai-dns", "/usr/local/bin/phai-roles", "/usr/local/bin/phai-web", "/usr/local/bin/phai-sql-server", "/usr/libexec/ifupdown-ng/phai-dhcp", "/usr/local/bin/phai-fw", "/etc/init.d/phai-fw", "/usr/local/bin/phai-ssh", "/usr/local/bin/phai-smb", "/usr/local/bin/phai-print", "/usr/local/bin/phai-init", "/usr/local/bin/phai-rc", "/usr/local/bin/phai-initramfs", "/usr/local/bin/phai-splash", "/etc/init.d/phai-ssh", "/etc/init.d/phai-display", "/etc/phai", "/etc/sysctl.d/phai.conf", "/etc/acpi/PWRF/00000080", "/etc/init.d/phaid", "/etc/local.d/phai.start", "/etc/nftables.d", "/etc/motd", "/etc/network/interfaces", "/etc/phai-release", "/etc/issue", "/etc/ssh/sshd_config", "/etc/conf.d/chronyd", "/etc/periodic/daily/phai-backup", "/etc/periodic/daily/phai-sql"],
-            Edition::Desktop => &["/usr/local/bin/phai", "/usr/local/sbin/rc-service", "/usr/local/sbin/rc-update", "/usr/local/sbin/rc-status", "/usr/local/bin/phai-display", "/usr/local/bin/phai-ntp", "/etc/init.d/phai-ntp", "/usr/local/bin/phai-cron", "/etc/init.d/phai-cron", "/usr/local/bin/phai-dhcp", "/usr/local/bin/phai-print", "/usr/libexec/ifupdown-ng/phai-dhcp", "/usr/local/bin/phai-calc", "/usr/local/bin/phai-notes", "/usr/local/bin/phai-files", "/usr/local/bin/phai-view", "/usr/local/bin/phai-fonts", "/usr/local/bin/phai-help", "/usr/local/bin/phai-center", "/usr/local/bin/phai-win", "/usr/local/bin/phai-users", "/usr/local/bin/phai-ssh", "/etc/init.d/phai-ssh", "/usr/local/bin/phai-init", "/usr/local/bin/phai-rc", "/usr/local/bin/phai-initramfs", "/usr/local/bin/phai-splash", "/usr/local/bin/phai-install", "/usr/local/bin/phai-wifi", "/etc/init.d/phai-wifi", "/usr/local/bin/phai-bluetooth", "/etc/init.d/phai-bluetooth", "/usr/local/bin/phai-music", "/usr/local/bin/phai-player", "/etc/iwd/main.conf", "/etc/phai", "/etc/acpi/PWRF/00000080", "/etc/init.d/phai-display", "/etc/network/interfaces", "/etc/phai-release", "/etc/conf.d/chronyd", "/etc/xdg/gtk-3.0", "/etc/xdg/gtk-4.0", "/etc/fonts/conf.d/60-phai.conf", "/etc/profile.d/phai-look.sh", "/root/.config", "/etc/skel", "/etc/xdg/mimeapps.list", "/usr/share/applications/phai-exe.desktop", "/usr/share/applications/phai-notes.desktop", "/usr/share/applications/phai-view.desktop", "/usr/share/fonts/google-thai"],
+        role(self).files.iter().map(|x| x.to_string()).collect()
+    }
+
+    /// The role's word in the answers file and in `/etc/phai-release`'s VARIANT_ID.
+    pub fn id(self) -> &'static str {
+        match self {
+            Edition::Server => "server",
+            Edition::Desktop => "desktop",
+        }
+    }
+
+    /// `/etc/phai-release` for this role (os-release's format; /etc/os-release stays Alpine's): what
+    /// every program reads to know the machine's role (VARIANT_ID), written by the installer for the
+    /// role chosen, no longer copied from the CD.
+    pub fn release(self, version: &str) -> String {
+        let (name, variant) = match self {
+            Edition::Server => ("Phai Server", "Server"),
+            Edition::Desktop => ("Phai Desktop", "Desktop"),
         };
-        list.iter().map(|x| x.to_string()).collect()
+        format!("NAME=\"{name}\"\nID=phai\nID_LIKE=alpine\nVERSION_ID={version}\nVERSION=\"{version}\"\nPRETTY_NAME=\"{name} {version}\"\nVARIANT=\"{variant}\"\nVARIANT_ID={}\nHOME_URL=\"https://monrak.net/\"\nANSI_COLOR=\"0;32\"\n", self.id())
     }
 }
 
@@ -621,13 +656,11 @@ pub fn steps_with(arch: Arch, edition: Edition, a: &Answers, version: &str, worl
     let swap_wait = if swap.is_some() { format!(" && [ -b {swap_dev} ]") } else { String::new() };
     let t = TARGET;
     let mut packages: Vec<String> = world.to_vec();
-    // each edition's own firmware, as its CD carries it
-    let firmware: &[&str] = if edition == Edition::Server { &SERVER_FIRMWARE } else { &DESKTOP_FIRMWARE };
-    // and the Server's PHP (ว3), on the disk though the CD does not run it
-    let php: &[&str] = if edition == Edition::Server { &SERVER_PHP } else { &[] };
-    // and the card's drivers, both editions, on x86_64 (phai-display for ARM draws by the processor)
+    // the role's packages and firmware (roles/*.list), the machine's kind's, and the card's drivers
+    // on x86_64 (phai-display for ARM draws by the processor)
+    let list = role(edition);
     let card: &[&str] = if arch == Arch::X86_64 { &CARD_PACKAGES } else { &[] };
-    for p in arch.extra_packages().into_iter().chain(firmware.iter().copied()).chain(php.iter().copied()).chain(card.iter().copied()) {
+    for p in list.apk.iter().copied().chain(arch.extra_packages()).chain(list.firmware.iter().copied()).chain(card.iter().copied()) {
         if !packages.iter().any(|w| w == p) {
             packages.push(p.to_string());
         }
@@ -667,6 +700,8 @@ let mut apk = vec!["apk", "add", "--root", t, "--initdb", "--no-network", "--pro
         ("", Step::Write("/etc/mkinitfs/mkinitfs.conf".into(), mkinitfs_conf().into())),
         ("Installing the system from the CD", Step::Run(apk.iter().map(|x| x.to_string()).collect())),
         ("Copying Phai's own files and settings", Step::Copy(edition.copies())),
+        // the role's name, which every program reads (VARIANT_ID): written, not copied from the CD
+        ("", Step::Write("/etc/phai-release".into(), edition.release(version))),
     ]);
     // ร3 step 3: Phai's initramfs beside mkinitfs's, on both editions; a failure here leaves
     // OpenRC's entry the default (the step after extlinux.conf), so the install goes on
@@ -845,7 +880,7 @@ mod tests {
     #[test]
     fn the_firmware_is_what_the_cd_carries() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        for (file, list) in [("server/iso/mkimg.phai-server.sh", &SERVER_FIRMWARE[..]), ("desktop/iso/mkimg.phai-desktop.sh", &DESKTOP_FIRMWARE[..])] {
+        for (file, list) in [("server/iso/mkimg.phai-server.sh", role(Edition::Server).firmware), ("desktop/iso/mkimg.phai-desktop.sh", role(Edition::Desktop).firmware)] {
             let text = std::fs::read_to_string(root.join(file)).unwrap();
             let at = text.find("phai_firmware=\"").unwrap() + "phai_firmware=\"".len();
             let end = at + text[at..].find('"').unwrap();
@@ -858,7 +893,7 @@ mod tests {
         }
         let server = steps_for(Arch::X86_64, Edition::Server, &answers::parse("disk = /dev/sda\nerase = yes\n").unwrap(), "0.1.0", &[], 1);
         let apk = server.iter().find_map(|(_, x)| if let Step::Run(v) = x { v.join(" ").starts_with("apk add --root").then(|| v.join(" ")) } else { None }).unwrap();
-        assert!(SERVER_FIRMWARE.iter().all(|f| apk.contains(f)) && !apk.contains("nvidia") && !apk.contains("sof-firmware"), "{apk}");
+        assert!(role(Edition::Server).firmware.iter().all(|f| apk.contains(f)) && !apk.contains("nvidia") && !apk.contains("sof-firmware"), "{apk}");
         // the kernel's hardening (audit item 15) goes onto the disk, and is on the CD to be copied
         assert!(Edition::Server.copies().iter().any(|c| c == "/etc/sysctl.d/phai.conf"));
         assert!(root.join("server/iso/overlay/etc/sysctl.d/phai.conf").is_file());
@@ -897,14 +932,14 @@ mod tests {
         let at = text.find("phai_php=\"").unwrap() + "phai_php=\"".len();
         let end = at + text[at..].find('"').unwrap();
         let mut cd: Vec<&str> = text[at..end].split_whitespace().collect();
-        let mut ours = SERVER_PHP.to_vec();
+        let mut ours: Vec<&str> = role(Edition::Server).apk.into_iter().filter(|p| p.starts_with("php85")).collect();
         cd.sort_unstable();
         ours.sort_unstable();
         assert_eq!(cd, ours);
         let a = answers::parse("disk = /dev/sda\nerase = yes\n").unwrap();
         let apk_of = |e| steps_for(Arch::X86_64, e, &a, "0.1.0", &[], 1).iter().find_map(|(_, x)| if let Step::Run(v) = x { v.join(" ").starts_with("apk add --root").then(|| v.join(" ")) } else { None }).unwrap();
         let server = apk_of(Edition::Server);
-        assert!(SERVER_PHP.iter().all(|p| server.split(' ').any(|w| w == *p)), "{server}");
+        assert!(role(Edition::Server).apk.iter().filter(|p| p.starts_with("php85")).all(|p| server.split(' ').any(|w| w == *p)), "{server}");
         assert!(!apk_of(Edition::Desktop).contains("php85"));
     }
 
@@ -935,7 +970,7 @@ mod tests {
         assert!(s.iter().any(|(_, x)| matches!(x, Step::UefiBoot { cmdline, recovery, .. } if cmdline.contains("loglevel=0") && !recovery.contains("loglevel") && recovery.ends_with(KERNEL_ARGS))));
         assert!(!runs.iter().any(|r| r.contains("dosfstools") && !r.starts_with("apk add --root")), "the CD gets no file tools before installing");
         let apk = runs.iter().find(|r| r.starts_with("apk add --root")).unwrap();
-        assert!(apk.contains("--no-network") && apk.contains("--repository /media/cdrom/apks") && apk.contains("alpine-base openssh e2fsprogs linux-lts linux-firmware-none") && apk.contains("syslinux grub-efi"), "{apk}");
+        assert!(apk.contains("--no-network") && apk.contains("--repository /media/cdrom/apks") && apk.contains("alpine-base openssh e2fsprogs chrony") && apk.contains("linux-lts linux-firmware-none") && apk.contains("syslinux grub-efi") && apk.contains(" php85 ") && apk.contains(" nftables "), "{apk}");
         assert_eq!(apk.matches("e2fsprogs").count(), 1, "a package once");
         assert!(s.iter().any(|(_, x)| *x == Step::Write("/etc/hostname".into(), "office\n".into())));
         assert!(s.iter().any(|(_, x)| matches!(x, Step::Write(p, k) if p == "/root/.ssh/authorized_keys" && k.starts_with("ssh-ed25519 "))));
@@ -974,7 +1009,7 @@ erase = yes
         assert!(!copy.iter().any(|c| c.contains("phaid")), "no server daemon");
         let apk = s.iter().find_map(|(_, x)| if let Step::Run(v) = x { v.join(" ").starts_with("apk add --root").then(|| v.join(" ")) } else { None }).unwrap();
         assert!(apk.contains("weston-clients") && !apk.contains("bnx2"), "{apk}");
-        assert!(DESKTOP_FIRMWARE.iter().all(|f| apk.contains(f)), "the Desktop's firmware: {apk}");
+        assert!(role(Edition::Desktop).firmware.iter().all(|f| apk.contains(f)), "the Desktop's firmware: {apk}");
         assert!(extlinux_conf("0.1.0", Edition::Desktop, None).contains("MENU LABEL Phai Desktop 0.1.0"));
         assert!(grub_cfg("0.1.0", Arch::X86_64, Edition::Desktop, None).contains("menuentry \"Phai Desktop 0.1.0\""));
         assert!(runlevels().contains(&("phai-display", "default")));
