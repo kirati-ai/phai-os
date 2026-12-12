@@ -93,6 +93,8 @@ pub struct Ctx<'a, 'b> {
     pub cx0: usize,
     pub cy0: usize,
     pub done4: u16,
+    /// 4x4 blocks (raster) of the current macroblock whose motion is known (6.4.11.7)
+    pub mvdone: u16,
     pub cur: MbInfo,
     pub last_dqp: bool,
     // residual levels in raster positions
@@ -165,6 +167,7 @@ pub fn decode_slice(s: &mut SliceInput) -> Result<usize, Error> {
         cx0: 0,
         cy0: 0,
         done4: 0,
+        mvdone: 0,
         cur: MbInfo::default(),
         last_dqp: false,
         cl: [0; 256],
@@ -407,6 +410,7 @@ impl<'a, 'b> Ctx<'a, 'b> {
             }
         }
         self.done4 = 0;
+        self.mvdone = 0;
         self.cur = MbInfo { slice: self.slice_num, field: self.field, qp: self.qp as i8, ..MbInfo::default() };
     }
 

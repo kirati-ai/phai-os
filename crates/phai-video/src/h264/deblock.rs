@@ -22,9 +22,6 @@ struct D<'a> {
     depth_y: u32,
     depth_c: u32,
     off_c: i32,
-    cat: u32,
-    cw: usize,
-    chh: usize,
 }
 
 /// A sample's macroblock and its place inside it.
@@ -204,9 +201,6 @@ pub fn deblock_picture(pic: &mut Picture, mbs: &[MbInfo], slices: &[DbkSlice], s
         depth_y: sps.bit_depth_luma,
         depth_c: sps.bit_depth_chroma,
         off_c: 6 * (sps.bit_depth_chroma as i32 - 8),
-        cat,
-        cw,
-        chh,
     };
     let rows_mul = if d.field_pic { 2 } else { 1 };
     for addr in 0..mbs.len() {
