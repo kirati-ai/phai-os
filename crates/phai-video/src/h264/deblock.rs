@@ -147,91 +147,163 @@ struct Win<'g, 'a> {
 }
 
 impl Win<'_, '_> {
+    /// n samples from (x, y) along a row, all in one tile.
     #[inline(always)]
-    fn px(&mut self, x: usize, y: usize) -> &mut u16 {
-        if y < self.y0 {
-            let (th, y0, x0) = (self.th, self.y0, self.x0);
-            &mut self.top.as_mut().expect("deblocking reaches only the tile above")[y + th - y0][x - x0]
-        } else if x < self.x0 {
-            let (tw, y0, x0) = (self.tw, self.y0, self.x0);
-            &mut self.left.as_mut().expect("deblocking reaches only the tile to the left")[y - y0][x + tw - x0]
+    fn run(&mut self, x: usize, y: usize, n: usize) -> &mut [u16] {
+        let (th, tw, y0, x0) = (self.th, self.tw, self.y0, self.x0);
+        let (lines, ly, lx) = if y < y0 {
+            (self.top.as_deref_mut().expect("deblocking reaches only the tile above"), y + th - y0, x - x0)
+        } else if x < x0 {
+            (self.left.as_deref_mut().expect("deblocking reaches only the tile to the left"), y - y0, x + tw - x0)
         } else {
-            &mut self.own[y - self.y0][x - self.x0]
-        }
-    }
-
-    #[inline(always)]
-    fn get(&mut self, (x, y): (usize, usize)) -> i32 {
-        *self.px(x, y) as i32
-    }
-
-    #[inline(always)]
-    fn set(&mut self, (x, y): (usize, usize), v: i32) {
-        *self.px(x, y) = v as u16;
+            (&mut *self.own, y - y0, x - x0)
+        };
+        &mut lines[ly][lx..lx + n]
     }
 }
 
-/// Filters one set of samples across an edge (8.7.2.2 to 8.7.2.4): q0 at (x, y), p0 one step
-/// (dx, dy) before it, q1 one step after it, and so on.
-#[allow(clippy::too_many_arguments)]
-#[inline(always)]
-fn filter(w: &mut Win, x: usize, y: usize, dx: usize, dy: usize, bs: u8, alpha: i32, beta: i32, tc0: i32, chroma: bool, max: i32) {
-    let p = |i: usize| (x - (i + 1) * dx, y - (i + 1) * dy);
-    let q = |i: usize| (x + i * dx, y + i * dy);
-    let p0 = w.get(p(0));
-    let q0 = w.get(q(0));
-    if (p0 - q0).abs() >= alpha {
-        return;
+/// The sets of samples along one edge (up to 16), each with its bS (0: left alone), alpha, beta
+/// and tC0.
+#[derive(Clone, Copy, Default)]
+struct Lanes {
+    bs: [u8; 16],
+    alpha: [i32; 16],
+    beta: [i32; 16],
+    tc0: [i32; 16],
+}
+
+impl Lanes {
+    #[inline(always)]
+    fn set(&mut self, i: usize, bs: u8, alpha: i32, beta: i32, tc0: i32) {
+        self.bs[i] = bs;
+        self.alpha[i] = alpha;
+        self.beta[i] = beta;
+        self.tc0[i] = tc0;
     }
-    let p1 = w.get(p(1));
-    let q1 = w.get(q(1));
-    if (p1 - p0).abs() >= beta || (q1 - q0).abs() >= beta {
-        return;
+
+    fn any(&self) -> bool {
+        self.bs.iter().any(|&b| b != 0)
     }
-    if chroma {
+}
+
+/// Filters the sets of samples of an edge (8.7.2.3, 8.7.2.4): v[0..8] are p3, p2, p1, p0, q0,
+/// q1, q2, q3 of each lane; the samples filtered are changed in place.
+fn filter_lanes(v: &mut [[i32; 16]; 8], n: usize, l: &Lanes, chroma: bool, max: i32) {
+    for i in 0..n {
+        let bs = l.bs[i];
+        if bs == 0 {
+            continue;
+        }
+        let (alpha, beta, tc0) = (l.alpha[i], l.beta[i], l.tc0[i]);
+        let (p1, p0, q0, q1) = (v[2][i], v[3][i], v[4][i], v[5][i]);
+        // 8-460: whether the samples across the edge are filtered at all
+        if (p0 - q0).abs() >= alpha || (p1 - p0).abs() >= beta || (q1 - q0).abs() >= beta {
+            continue;
+        }
+        if chroma {
+            if bs < 4 {
+                let tc = tc0 + 1;
+                let d = ((((q0 - p0) << 2) + (p1 - q1) + 4) >> 3).clamp(-tc, tc);
+                v[3][i] = (p0 + d).clamp(0, max);
+                v[4][i] = (q0 - d).clamp(0, max);
+            } else {
+                v[3][i] = (2 * p1 + p0 + q1 + 2) >> 2;
+                v[4][i] = (2 * q1 + q0 + p1 + 2) >> 2;
+            }
+            continue;
+        }
+        let (p3, p2, q2, q3) = (v[0][i], v[1][i], v[6][i], v[7][i]);
+        let ap = (p2 - p0).abs();
+        let aq = (q2 - q0).abs();
         if bs < 4 {
-            let tc = tc0 + 1;
+            // 8.7.2.3
+            let tc = tc0 + (ap < beta) as i32 + (aq < beta) as i32;
             let d = ((((q0 - p0) << 2) + (p1 - q1) + 4) >> 3).clamp(-tc, tc);
-            w.set(p(0), (p0 + d).clamp(0, max));
-            w.set(q(0), (q0 - d).clamp(0, max));
+            v[3][i] = (p0 + d).clamp(0, max);
+            v[4][i] = (q0 - d).clamp(0, max);
+            if ap < beta {
+                v[2][i] = p1 + ((p2 + ((p0 + q0 + 1) >> 1) - (p1 << 1)) >> 1).clamp(-tc0, tc0);
+            }
+            if aq < beta {
+                v[5][i] = q1 + ((q2 + ((p0 + q0 + 1) >> 1) - (q1 << 1)) >> 1).clamp(-tc0, tc0);
+            }
         } else {
-            w.set(p(0), (2 * p1 + p0 + q1 + 2) >> 2);
-            w.set(q(0), (2 * q1 + q0 + p1 + 2) >> 2);
+            // 8.7.2.4
+            let strong = (p0 - q0).abs() < (alpha >> 2) + 2;
+            if ap < beta && strong {
+                v[3][i] = (p2 + 2 * p1 + 2 * p0 + 2 * q0 + q1 + 4) >> 3;
+                v[2][i] = (p2 + p1 + p0 + q0 + 2) >> 2;
+                v[1][i] = (2 * p3 + 3 * p2 + p1 + p0 + q0 + 4) >> 3;
+            } else {
+                v[3][i] = (2 * p1 + p0 + q1 + 2) >> 2;
+            }
+            if aq < beta && strong {
+                v[4][i] = (p1 + 2 * p0 + 2 * q0 + 2 * q1 + q2 + 4) >> 3;
+                v[5][i] = (p0 + q0 + q1 + q2 + 2) >> 2;
+                v[6][i] = (2 * q3 + 3 * q2 + q1 + q0 + p0 + 4) >> 3;
+            } else {
+                v[4][i] = (2 * q1 + q0 + p1 + 2) >> 2;
+            }
         }
-        return;
     }
-    let p2 = w.get(p(2));
-    let q2 = w.get(q(2));
-    let ap = (p2 - p0).abs();
-    let aq = (q2 - q0).abs();
-    if bs < 4 {
-        let tc = tc0 + (ap < beta) as i32 + (aq < beta) as i32;
-        let d = ((((q0 - p0) << 2) + (p1 - q1) + 4) >> 3).clamp(-tc, tc);
-        w.set(p(0), (p0 + d).clamp(0, max));
-        w.set(q(0), (q0 - d).clamp(0, max));
-        if ap < beta {
-            w.set(p(1), p1 + ((p2 + ((p0 + q0 + 1) >> 1) - (p1 << 1)) >> 1).clamp(-tc0, tc0));
+}
+
+/// Filters a vertical edge: in lane i, q0 at (x, rows[i]) and p0 to its left. Only the samples
+/// the filter reads are gathered (p3..q3 for luma, p1..q1 for chroma) and only those it can
+/// change written back (p2..q2, p0 and q0).
+fn edge_v(w: &mut Win, x: usize, rows: &[usize; 16], n: usize, l: &Lanes, chroma: bool, max: i32) {
+    let t = if chroma { 2 } else { 4 };
+    let mut v = [[0i32; 16]; 8];
+    for i in 0..n {
+        if l.bs[i] == 0 {
+            continue;
         }
-        if aq < beta {
-            w.set(q(1), q1 + ((q2 + ((p0 + q0 + 1) >> 1) - (q1 << 1)) >> 1).clamp(-tc0, tc0));
+        let p = w.run(x - t, rows[i], t);
+        for k in 0..t {
+            v[4 - t + k][i] = p[k] as i32;
         }
-    } else {
-        let strong = (p0 - q0).abs() < (alpha >> 2) + 2;
-        if ap < beta && strong {
-            let p3 = w.get(p(3));
-            w.set(p(0), (p2 + 2 * p1 + 2 * p0 + 2 * q0 + q1 + 4) >> 3);
-            w.set(p(1), (p2 + p1 + p0 + q0 + 2) >> 2);
-            w.set(p(2), (2 * p3 + 3 * p2 + p1 + p0 + q0 + 4) >> 3);
-        } else {
-            w.set(p(0), (2 * p1 + p0 + q1 + 2) >> 2);
+        let q = w.run(x, rows[i], t);
+        for k in 0..t {
+            v[4 + k][i] = q[k] as i32;
         }
-        if aq < beta && strong {
-            let q3 = w.get(q(3));
-            w.set(q(0), (p1 + 2 * p0 + 2 * q0 + 2 * q1 + q2 + 4) >> 3);
-            w.set(q(1), (p0 + q0 + q1 + q2 + 2) >> 2);
-            w.set(q(2), (2 * q3 + 3 * q2 + q1 + q0 + p0 + 4) >> 3);
-        } else {
-            w.set(q(0), (2 * q1 + q0 + p1 + 2) >> 2);
+    }
+    filter_lanes(&mut v, n, l, chroma, max);
+    let c = t - 1; // the samples changed on each side
+    for i in 0..n {
+        if l.bs[i] == 0 {
+            continue;
+        }
+        let p = w.run(x - c, rows[i], c);
+        for k in 0..c {
+            p[k] = v[4 - c + k][i] as u16;
+        }
+        let q = w.run(x, rows[i], c);
+        for k in 0..c {
+            q[k] = v[4 + k][i] as u16;
+        }
+    }
+}
+
+/// Filters a horizontal edge: q0 on row yq from column x over n columns, the rows of p and q
+/// `dy` apart.
+fn edge_h(w: &mut Win, x: usize, yq: usize, dy: usize, n: usize, l: &Lanes, chroma: bool, max: i32) {
+    let t = if chroma { 2 } else { 4 };
+    let mut v = [[0i32; 16]; 8];
+    for k in 0..t {
+        for (d, &s) in v[3 - k][..n].iter_mut().zip(w.run(x, yq - (k + 1) * dy, n).iter()) {
+            *d = s as i32;
+        }
+        for (d, &s) in v[4 + k][..n].iter_mut().zip(w.run(x, yq + k * dy, n).iter()) {
+            *d = s as i32;
+        }
+    }
+    filter_lanes(&mut v, n, l, chroma, max);
+    for k in 0..t - 1 {
+        for (d, &s) in w.run(x, yq - (k + 1) * dy, n).iter_mut().zip(v[3 - k][..n].iter()) {
+            *d = s as u16;
+        }
+        for (d, &s) in w.run(x, yq + k * dy, n).iter_mut().zip(v[4 + k][..n].iter()) {
+            *d = s as u16;
         }
     }
 }
@@ -459,6 +531,45 @@ impl D<'_> {
             let ib = (qpav + fb).clamp(0, 51) as usize;
             (ALPHA[ia] as i32 * sc, BETA[ib] as i32 * sc, ia)
         };
+        // whether a plane can be filtered at all: qPav of each edge is at most the largest qP of
+        // the macroblock and its neighbours across its edges, and alpha and beta grow with their
+        // index (Table 8-16), so when they are 0 there, no edge is filtered and its bS is not
+        // needed (a picture of fine quantization skips the work)
+        let mut near = [addr; 6];
+        let mut nn = 1;
+        if mbaff {
+            near[0] = addr & !1;
+            near[1] = addr | 1;
+            nn = 2;
+            if filter_left {
+                near[nn] = 2 * (addr / 2) - 2;
+                near[nn + 1] = 2 * (addr / 2) - 1;
+                nn += 2;
+            }
+            if filter_top && addr / 2 >= d.w {
+                near[nn] = 2 * (addr / 2 - d.w);
+                near[nn + 1] = 2 * (addr / 2 - d.w) + 1;
+                nn += 2;
+            }
+        } else {
+            if filter_left {
+                near[nn] = addr - 1;
+                nn += 1;
+            }
+            if filter_top {
+                near[nn] = addr - d.w;
+                nn += 1;
+            }
+        }
+        let planes = if cat == 1 || cat == 2 { 3 } else { 1 };
+        let mut can = [false; 3];
+        for (plane, c) in can.iter_mut().enumerate().take(planes) {
+            let qmax = near[..nn].iter().map(|&a| d.qp(a, plane)).max().unwrap_or(0).max(qp_cur[plane]);
+            *c = ALPHA[(qmax + fa).clamp(0, 51) as usize] != 0 && BETA[(qmax + fb).clamp(0, 51) as usize] != 0;
+        }
+        if !can.iter().any(|&c| c) {
+            return;
+        }
 
         // ---- luma ----
         let max_y = (1i32 << d.depth_y) - 1;
@@ -472,10 +583,11 @@ impl D<'_> {
             if xe == 0 && !filter_left {
                 continue;
             }
-            let filtered = luma_edges.contains(&xe);
+            let filtered = can[0] && luma_edges.contains(&xe);
             // bS is the same over 4 rows (one 4x4 block on each side), except at the left edge
             // in an MBAFF frame, where the rows to the left can lie in either macroblock of a pair
             let n = if xe == 0 && mbaff { 1 } else { 4 };
+            let mut lanes = Lanes::default();
             for k in (0..16).step_by(n) {
                 let y = y0 + dy * k;
                 let q = Loc { addr, xw: xe, yw: k };
@@ -491,8 +603,12 @@ impl D<'_> {
                 }
                 let tc0 = if bs < 4 { TC0[ia][bs as usize - 1] as i32 * sc_y } else { 0 };
                 for j in k..k + n {
-                    filter(&mut wins[0], x0 + xe, y0 + dy * j, 1, 0, bs, alpha, beta, tc0, false, max_y);
+                    lanes.set(j, bs, alpha, beta, tc0);
                 }
+            }
+            if lanes.any() {
+                let rows: [usize; 16] = std::array::from_fn(|j| y0 + dy * j);
+                edge_v(&mut wins[0], x0 + xe, &rows, 16, &lanes, false, max_y);
             }
         }
         // horizontal edges; the upper one in field mode twice when a frame macroblock sits under
@@ -516,11 +632,12 @@ impl D<'_> {
             push((ye, dy, false));
         }
         for &(ye, edy, special) in &hedges[..nh] {
-            let filtered = ye < 2 || luma_edges.contains(&ye);
+            let filtered = can[0] && (ye < 2 || luma_edges.contains(&ye));
             // q0's row and p0's row (8-444, 8-445)
             let yq = y0 + edy * ye - (ye % 2);
             let yp = yq - edy;
             // bS is the same over 4 columns
+            let mut lanes = Lanes::default();
             for k in (0..16).step_by(4) {
                 let x = x0 + k;
                 let q = Loc { addr, xw: k, yw: if special { 0 } else { ye } };
@@ -539,9 +656,12 @@ impl D<'_> {
                     continue;
                 }
                 let tc0 = if bs < 4 { TC0[ia][bs as usize - 1] as i32 * sc_y } else { 0 };
-                for j in x..x + 4 {
-                    filter(&mut wins[0], j, yq, 0, edy, bs, alpha, beta, tc0, false, max_y);
+                for j in k..k + 4 {
+                    lanes.set(j, bs, alpha, beta, tc0);
                 }
+            }
+            if lanes.any() {
+                edge_h(&mut wins[0], x0, yq, edy, 16, &lanes, false, max_y);
             }
         }
 
@@ -589,12 +709,17 @@ impl D<'_> {
             nc += 2;
         }
         for plane in 1..3 {
+            if !can[plane] {
+                continue;
+            }
             let win = &mut wins[plane];
             for xe in [0usize, 4] {
                 if xe == 0 && !filter_left {
                     continue;
                 }
                 let mut last = (usize::MAX, (0, 0, 0));
+                let mut lanes = Lanes::default();
+                let mut rows = [0usize; 16];
                 for k in 0..chh {
                     let bs = bs_v[xe / 2][lrow(k)];
                     if bs == 0 {
@@ -610,7 +735,11 @@ impl D<'_> {
                         continue;
                     }
                     let tc0 = if bs < 4 { TC0[ia][bs as usize - 1] as i32 * sc_c } else { 0 };
-                    filter(win, cx0 + xe, y, 1, 0, bs, alpha, beta, tc0, true, max_c);
+                    lanes.set(k, bs, alpha, beta, tc0);
+                    rows[k] = y;
+                }
+                if lanes.any() {
+                    edge_v(win, cx0 + xe, &rows, chh, &lanes, true, max_c);
                 }
             }
             for &(ye, edy, special) in &cedges[..nc] {
@@ -623,13 +752,17 @@ impl D<'_> {
                 if alpha == 0 || beta == 0 {
                     continue;
                 }
+                let mut lanes = Lanes::default();
                 for k in 0..cw {
                     let bs = if special { bs_top2[ye][k * 2] } else { bs_h[le / 4][k * 2] };
                     if bs == 0 {
                         continue;
                     }
                     let tc0 = if bs < 4 { TC0[ia][bs as usize - 1] as i32 * sc_c } else { 0 };
-                    filter(win, cx0 + k, yq, 0, edy, bs, alpha, beta, tc0, true, max_c);
+                    lanes.set(k, bs, alpha, beta, tc0);
+                }
+                if lanes.any() {
+                    edge_h(win, cx0, yq, edy, cw, &lanes, true, max_c);
                 }
             }
         }

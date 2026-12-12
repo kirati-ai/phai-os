@@ -91,6 +91,36 @@ fn weigh(p0: i32, p1: i32, used: u8, wp: Option<Wp>, max: i32) -> i32 {
     }
 }
 
+/// Writes a row of a prediction: from list 0, list 1 or both (`used`), with weights or the
+/// default average (8.4.2.3), into the picture.
+#[inline(always)]
+fn put_row(d: &mut [u16], p0: &[i32], p1: &[i32], used: u8, wp: Option<Wp>, max: i32) {
+    let n = d.len();
+    let (p0, p1) = (&p0[..n], &p1[..n]);
+    match (wp, used) {
+        (None, 1) => {
+            for i in 0..n {
+                d[i] = p0[i] as u16;
+            }
+        }
+        (None, 2) => {
+            for i in 0..n {
+                d[i] = p1[i] as u16;
+            }
+        }
+        (None, _) => {
+            for i in 0..n {
+                d[i] = ((p0[i] + p1[i] + 1) >> 1) as u16;
+            }
+        }
+        _ => {
+            for i in 0..n {
+                d[i] = weigh(p0[i], p1[i], used, wp, max) as u16;
+            }
+        }
+    }
+}
+
 /// The plane of a reference picture as one prediction sees it: a frame, or one field of it
 /// (every other row from `row0`).
 struct RefPlane<'p> {
@@ -111,23 +141,49 @@ impl RefPlane<'_> {
     }
 }
 
+/// The 6-tap filter (8-241) over whole rows: d[i] from the six rows s at i.
 #[inline(always)]
-fn tap(a: i32, b: i32, c: i32, d: i32, e: i32, f: i32) -> i32 {
-    a - 5 * b + 20 * c + 20 * d - 5 * e + f
+fn tap_rows(d: &mut [i32], s: [&[i32]; 6]) {
+    let n = d.len();
+    let (a, b, c, e, f, g) = (&s[0][..n], &s[1][..n], &s[2][..n], &s[3][..n], &s[4][..n], &s[5][..n]);
+    for i in 0..n {
+        d[i] = a[i] - 5 * b[i] + 20 * c[i] + 20 * e[i] - 5 * f[i] + g[i];
+    }
+}
+
+/// d[i] = Clip1((s[i] + round) >> shift) over a row.
+#[inline(always)]
+fn clip_row(d: &mut [i32], s: &[i32], round: i32, shift: u32, max: i32) {
+    let s = &s[..d.len()];
+    for (d, &v) in d.iter_mut().zip(s) {
+        *d = ((v + round) >> shift).clamp(0, max);
+    }
+}
+
+/// d[i] = (a[i] + b[i] + 1) >> 1 over a row (8-250 to 8-261).
+#[inline(always)]
+fn avg_row(d: &mut [i32], a: &[i32], b: &[i32]) {
+    let n = d.len();
+    let (a, b) = (&a[..n], &b[..n]);
+    for i in 0..n {
+        d[i] = (a[i] + b[i] + 1) >> 1;
+    }
 }
 
 /// 8.4.2.2.1 for a block of w x h samples at the full-sample position (xi, yi) with the
-/// quarter-sample fraction (fx, fy), into `out` (w wide).
+/// quarter-sample fraction (fx, fy), into `out` (w wide). Each step works on whole rows.
 #[allow(clippy::too_many_arguments)]
 fn luma_block(r: &RefPlane, xi: i32, yi: i32, fx: i32, fy: i32, w: usize, h: usize, max: i32, out: &mut [i32]) {
-    // the samples around the block, positions clipped to the picture (8-239, 8-240)
+    // the samples around the block, positions clipped to the picture (8-239, 8-240): row j of
+    // the window is the picture's row yi - 2 + j, column k its column xi - 2 + k
     let ww = w + 5;
     let mut win = [0i32; 21 * 21];
+    let x0 = xi - 2;
+    let inside = x0 >= 0 && x0 + ww as i32 <= r.w;
     for j in 0..h + 5 {
         let row = r.row(yi - 2 + j as i32);
-        let x0 = xi - 2;
         let dst = &mut win[j * ww..j * ww + ww];
-        if x0 >= 0 && x0 + ww as i32 <= r.w {
+        if inside {
             for (d, s) in dst.iter_mut().zip(&row[x0 as usize..x0 as usize + ww]) {
                 *d = *s as i32;
             }
@@ -137,95 +193,110 @@ fn luma_block(r: &RefPlane, xi: i32, yi: i32, fx: i32, fy: i32, w: usize, h: usi
             }
         }
     }
-    let g = |x: usize, y: usize| win[(y + 2) * ww + x + 2];
+    // G at (x + dx, y + dy), row y
+    let g = |dx: usize, dy: usize, y: usize| &win[(y + 2 + dy) * ww + 2 + dx..(y + 2 + dy) * ww + 2 + dx + w];
     if fx == 0 && fy == 0 {
         for y in 0..h {
-            for x in 0..w {
-                out[y * w + x] = g(x, y);
-            }
+            out[y * w..y * w + w].copy_from_slice(g(0, 0, y));
         }
         return;
     }
-    let clip = |v: i32| v.clamp(0, max);
-    // b1 at (x + 1/2, y) for the rows -2..h+2, h1 at (x, y + 1/2) for the columns 0..w
-    let mut b1 = [0i32; 16 * 21];
-    let mut h1 = [0i32; 17 * 16];
-    // j (the centre half samples) needs b1 over all the rows; b alone the rows of the block
-    // and one below
     let need_j = (fx == 2 && fy != 0) || (fy == 2 && fx != 0);
-    if fx != 0 {
-        let rows = if need_j { 0..h + 5 } else { 2..h + 4 };
-        for j in rows {
-            let s = &win[j * ww..];
-            for x in 0..w {
-                b1[j * w + x] = tap(s[x], s[x + 1], s[x + 2], s[x + 3], s[x + 4], s[x + 5]);
-            }
-        }
-    }
+    let need_b = fx != 0 && fy != 2;
     let need_h = fy != 0 && fx != 2;
-    if need_h {
-        let hw = w + 1;
-        for y in 0..h {
-            for x in 0..hw {
-                let c = x + 2;
-                h1[y * hw + x] = tap(win[y * ww + c], win[(y + 1) * ww + c], win[(y + 2) * ww + c], win[(y + 3) * ww + c], win[(y + 4) * ww + c], win[(y + 5) * ww + c]);
-            }
+    // b1: the horizontal half samples before rounding, rows of the window (all of them for j,
+    // the block's rows and one below for b)
+    let mut b1 = [0i32; 16 * 21];
+    if need_j || need_b {
+        let rows = if need_j { 0..h + 5 } else { 2..h + 3 + (fy == 3) as usize };
+        for j in rows {
+            let s = &win[j * ww..j * ww + ww];
+            tap_rows(&mut b1[j * w..j * w + w], [&s[0..], &s[1..], &s[2..], &s[3..], &s[4..], &s[5..]]);
         }
     }
-    let hw = w + 1;
-    let b = |x: usize, y: usize| clip((b1[(y + 2) * w + x] + 16) >> 5);
-    let hh = |x: usize, y: usize| clip((h1[y * hw + x] + 16) >> 5);
-    let j = |x: usize, y: usize| {
-        let c = |k: usize| b1[(y + k) * w + x];
-        clip((tap(c(0), c(1), c(2), c(3), c(4), c(5)) + 512) >> 10)
-    };
-    // Table 8-12: each fraction's samples, one loop for each
-    match (fx, fy) {
-        (0, 1) => fill(out, w, h, |x, y| (g(x, y) + hh(x, y) + 1) >> 1),
-        (0, 2) => fill(out, w, h, hh),
-        (0, 3) => fill(out, w, h, |x, y| (g(x, y + 1) + hh(x, y) + 1) >> 1),
-        (1, 0) => fill(out, w, h, |x, y| (g(x, y) + b(x, y) + 1) >> 1),
-        (2, 0) => fill(out, w, h, b),
-        (3, 0) => fill(out, w, h, |x, y| (g(x + 1, y) + b(x, y) + 1) >> 1),
-        (1, 1) => fill(out, w, h, |x, y| (b(x, y) + hh(x, y) + 1) >> 1),
-        (3, 1) => fill(out, w, h, |x, y| (b(x, y) + hh(x + 1, y) + 1) >> 1),
-        (1, 3) => fill(out, w, h, |x, y| (hh(x, y) + b(x, y + 1) + 1) >> 1),
-        (3, 3) => fill(out, w, h, |x, y| (hh(x + 1, y) + b(x, y + 1) + 1) >> 1),
-        (2, 2) => fill(out, w, h, j),
-        (2, 1) => fill(out, w, h, |x, y| (b(x, y) + j(x, y) + 1) >> 1),
-        (2, 3) => fill(out, w, h, |x, y| (j(x, y) + b(x, y + 1) + 1) >> 1),
-        (1, 2) => fill(out, w, h, |x, y| (hh(x, y) + j(x, y) + 1) >> 1),
-        _ => fill(out, w, h, |x, y| (j(x, y) + hh(x + 1, y) + 1) >> 1), // (3, 2)
+    // bq: b (8-243) on the block's rows and one below
+    let mut bq = [0i32; 16 * 17];
+    if need_b {
+        for y in 0..h + (fy == 3) as usize {
+            clip_row(&mut bq[y * w..y * w + w], &b1[(y + 2) * w..], 16, 5, max);
+        }
     }
-}
-
-/// out[y * w + x] = f(x, y) over a w x h block.
-#[inline(always)]
-fn fill(out: &mut [i32], w: usize, h: usize, f: impl Fn(usize, usize) -> i32) {
-    for (y, row) in out[..w * h].chunks_exact_mut(w).enumerate() {
-        for (x, d) in row.iter_mut().enumerate() {
-            *d = f(x, y);
+    // hq: h (8-244) on the block's rows, one column more to the right (m)
+    let hw = w + 1;
+    let mut hq = [0i32; 16 * 17];
+    if need_h {
+        let mut t = [0i32; 17];
+        for y in 0..h {
+            let col = |k: usize| &win[(y + k) * ww + 2..(y + k) * ww + 2 + hw];
+            tap_rows(&mut t[..hw], [col(0), col(1), col(2), col(3), col(4), col(5)]);
+            clip_row(&mut hq[y * hw..y * hw + hw], &t[..hw], 16, 5, max);
+        }
+    }
+    // jq: j (8-245, 8-247) from b1 down the columns
+    let mut jq = [0i32; 16 * 16];
+    if need_j {
+        let mut t = [0i32; 16];
+        for y in 0..h {
+            let row = |k: usize| &b1[(y + k) * w..(y + k) * w + w];
+            tap_rows(&mut t[..w], [row(0), row(1), row(2), row(3), row(4), row(5)]);
+            clip_row(&mut jq[y * w..y * w + w], &t[..w], 512, 10, max);
+        }
+    }
+    let b = |dy: usize, y: usize| &bq[(y + dy) * w..(y + dy) * w + w];
+    let hh = |dx: usize, y: usize| &hq[y * hw + dx..y * hw + dx + w];
+    let jj = |y: usize| &jq[y * w..y * w + w];
+    // Table 8-12: each fraction's samples, a row at a time
+    for y in 0..h {
+        let d = &mut out[y * w..y * w + w];
+        match (fx, fy) {
+            (1, 0) => avg_row(d, g(0, 0, y), b(0, y)),
+            (2, 0) => d.copy_from_slice(b(0, y)),
+            (3, 0) => avg_row(d, g(1, 0, y), b(0, y)),
+            (0, 1) => avg_row(d, g(0, 0, y), hh(0, y)),
+            (0, 2) => d.copy_from_slice(hh(0, y)),
+            (0, 3) => avg_row(d, g(0, 1, y), hh(0, y)),
+            (1, 1) => avg_row(d, b(0, y), hh(0, y)),
+            (3, 1) => avg_row(d, b(0, y), hh(1, y)),
+            (1, 3) => avg_row(d, hh(0, y), b(1, y)),
+            (3, 3) => avg_row(d, hh(1, y), b(1, y)),
+            (2, 2) => d.copy_from_slice(jj(y)),
+            (2, 1) => avg_row(d, b(0, y), jj(y)),
+            (2, 3) => avg_row(d, jj(y), b(1, y)),
+            (1, 2) => avg_row(d, hh(0, y), jj(y)),
+            _ => avg_row(d, jj(y), hh(1, y)), // (3, 2)
         }
     }
 }
 
 /// 8.4.2.2.2 for a block of w x h chroma samples at (xi, yi) with the eighth-sample fraction
-/// (fx, fy).
+/// (fx, fy), into `out` (w wide).
 #[allow(clippy::too_many_arguments)]
 fn chroma_block(r: &RefPlane, xi: i32, yi: i32, fx: i32, fy: i32, w: usize, h: usize, out: &mut [i32]) {
     let mut win = [0i32; 17 * 17];
     let ww = w + 1;
+    let inside = xi >= 0 && xi + ww as i32 <= r.w;
     for j in 0..h + 1 {
         let row = r.row(yi + j as i32);
-        for k in 0..ww {
-            win[j * ww + k] = row[(xi + k as i32).clamp(0, r.w - 1) as usize] as i32;
+        let dst = &mut win[j * ww..j * ww + ww];
+        if inside {
+            for (d, s) in dst.iter_mut().zip(&row[xi as usize..xi as usize + ww]) {
+                *d = *s as i32;
+            }
+        } else {
+            for (k, d) in dst.iter_mut().enumerate() {
+                *d = row[(xi + k as i32).clamp(0, r.w - 1) as usize] as i32;
+            }
         }
     }
+    // 8-266
     let (a, bb, c, d) = ((8 - fx) * (8 - fy), fx * (8 - fy), (8 - fx) * fy, fx * fy);
     for y in 0..h {
+        let t = &win[y * ww..y * ww + ww];
+        let u = &win[(y + 1) * ww..(y + 1) * ww + ww];
+        let (t0, t1, u0, u1) = (&t[..w], &t[1..w + 1], &u[..w], &u[1..w + 1]);
+        let o = &mut out[y * w..y * w + w];
         for x in 0..w {
-            let p = y * ww + x;
-            out[y * w + x] = (a * win[p] + bb * win[p + 1] + c * win[p + ww] + d * win[p + ww + 1] + 32) >> 6;
+            o[x] = (a * t0[x] + bb * t1[x] + c * u0[x] + d * u1[x] + 32) >> 6;
         }
     }
 }
@@ -744,6 +815,7 @@ impl<'a, 'b> Ctx<'a, 'b> {
     /// (8.4.2), written into the picture.
     #[allow(clippy::needless_range_loop)]
     pub fn predict(&mut self, bx: usize, by: usize, w: usize, h: usize, refs: [i32; 2], mvs: [[i32; 2]; 2]) -> Result<(), Error> {
+        super::prof::stage!(4);
         let mut pl = [[0i32; 256]; 2];
         let mut pc = [[[0i32; 128]; 2]; 2];
         let chroma = self.cat == 1 || self.cat == 2;
@@ -790,24 +862,16 @@ impl<'a, 'b> Ctx<'a, 'b> {
             return Err(bad("h264: a partition predicted from no list"));
         }
         let wp = self.weights(refs)?;
-        let wl = wp.map(|t| t[0]);
         for y in 0..h {
             let i = self.pos(0, bx as i32, (by + y) as i32);
-            let row = &mut self.pic.planes[0][i..i + w];
-            for (x, d) in row.iter_mut().enumerate() {
-                *d = weigh(pl[0][y * w + x], pl[1][y * w + x], used, wl, max_y) as u16;
-            }
+            put_row(&mut self.pic.planes[0][i..i + w], &pl[0][y * w..], &pl[1][y * w..], used, wp.map(|t| t[0]), max_y);
         }
         if chroma {
             let (cbx, cby) = (bx / sw, by / sh);
             for c in 0..2 {
-                let wc_ = wp.map(|t| t[1 + c]);
                 for y in 0..hc {
                     let i = self.pos(1 + c, cbx as i32, (cby + y) as i32);
-                    let row = &mut self.pic.planes[1 + c][i..i + wc];
-                    for (x, d) in row.iter_mut().enumerate() {
-                        *d = weigh(pc[0][c][y * wc + x], pc[1][c][y * wc + x], used, wc_, max_c) as u16;
-                    }
+                    put_row(&mut self.pic.planes[1 + c][i..i + wc], &pc[0][c][y * wc..], &pc[1][c][y * wc..], used, wp.map(|t| t[1 + c]), max_c);
                 }
             }
         }

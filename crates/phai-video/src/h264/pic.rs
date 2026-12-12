@@ -86,6 +86,24 @@ impl Picture {
         }
     }
 
+    /// A picture to decode into: the same as `new` but its samples start at 0, given by the
+    /// allocator without being written (every macroblock decoded writes its own samples; one
+    /// lost in a broken stream shows black rather than grey).
+    pub fn blank(width_mbs: usize, height_mbs: usize, cw_mb: usize, ch_mb: usize) -> Picture {
+        let (w, h, cw, ch) = (width_mbs * 16, height_mbs * 16, width_mbs * cw_mb, height_mbs * ch_mb);
+        Picture {
+            w,
+            h,
+            cw,
+            ch,
+            width_mbs,
+            height_mbs,
+            planes: [vec![0; w * h], vec![0; cw * ch], vec![0; cw * ch]],
+            motion: vec![MbMotion::default(); width_mbs * height_mbs],
+            coding: Coding::Frame,
+        }
+    }
+
     /// The motion of macroblock `addr` of the picture as coded in `structure` (0 frame, 1 top
     /// field, 2 bottom field; for field coding the field's own addresses).
     pub fn motion_of(&self, structure: u8, addr: usize) -> &MbMotion {

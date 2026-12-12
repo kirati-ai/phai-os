@@ -31,6 +31,7 @@ pub mod inter;
 pub mod intra;
 pub mod mb;
 pub mod params;
+pub mod prof;
 pub mod pic;
 pub mod slice;
 pub mod slicedec;
@@ -120,6 +121,8 @@ pub struct Decoder {
     slice_count: u32,
     /// The current picture's MbToSliceGroupMap, by PPS id and slice_group_change_cycle.
     groups: Option<(u32, u32, Vec<u8>)>,
+    /// The macroblock records of the last picture, kept to be used again.
+    spare_mbs: Vec<MbInfo>,
 }
 
 impl Default for Decoder {
@@ -203,6 +206,7 @@ impl Decoder {
             grey: None,
             slice_count: 0,
             groups: None,
+            spare_mbs: Vec::new(),
         }
     }
 
@@ -385,6 +389,7 @@ impl Decoder {
     }
 
     fn slice(&mut self, rbsp: &[u8], ty: u8, nal_ref_idc: u8) -> Result<(), Error> {
+        prof::stage!(0);
         let mut r = BitReader::new(rbsp);
         let h = {
             let this = &*self;
@@ -438,7 +443,9 @@ impl Decoder {
             }
         };
         let cur = self.cur.as_mut().ok_or(bad("h264: no picture"))?;
-        let res = slicedec::decode_slice(&mut slicedec::SliceInput {
+        let res = {
+            prof::stage!(1);
+            slicedec::decode_slice(&mut slicedec::SliceInput {
             sps: &sps,
             pps: &pps,
             h: &h,
@@ -451,7 +458,8 @@ impl Decoder {
             cur_poc: cur.poc,
             store_id: cur.store_id,
             groups,
-        });
+            })
+        };
         match res {
             Ok(n) => {
                 cur.decoded += n;
@@ -461,6 +469,21 @@ impl Decoder {
                 cur.broken = true;
                 Err(e)
             }
+        }
+    }
+
+    /// Records for the n macroblocks of a new picture, none decoded yet: the last picture's when
+    /// they are as many (every macroblock decoded writes its whole record, so only `slice`, which
+    /// says it is not decoded, is set again), else new ones.
+    fn take_mbs(&mut self, n: usize) -> Vec<MbInfo> {
+        let mut v = std::mem::take(&mut self.spare_mbs);
+        if v.len() == n {
+            for m in &mut v {
+                m.slice = 0;
+            }
+            v
+        } else {
+            vec![MbInfo::default(); n]
         }
     }
 
@@ -510,6 +533,7 @@ impl Decoder {
     /// Starts decoding a picture: activates its SPS, fills gaps in frame_num, finds its picture
     /// order count, and makes its sample buffer (a new frame, or the first field's frame).
     fn start_picture(&mut self, h: &SliceHeader, sps: &Sps) -> Result<(), Error> {
+        prof::stage!(7);
         self.groups = None;
         let changed = match &self.active_sps {
             Some(a) => a.width_mbs != sps.width_mbs || a.frame_height_mbs() != sps.frame_height_mbs() || a.chroma_format_idc != sps.chroma_format_idc || a.bit_depth_luma != sps.bit_depth_luma || a.bit_depth_chroma != sps.bit_depth_chroma || a.dpb_size() != sps.dpb_size(),
@@ -563,10 +587,10 @@ impl Decoder {
                 let found = self.dpb.find(id).map(|i| self.dpb.stores[i].pic.clone()).or_else(|| self.pending.as_ref().filter(|p| p.id == id).map(|p| p.pic.clone()));
                 match found {
                     Some(p) => (*p).clone(),
-                    None => Picture::new(wm, hm, cwm, chm, sps.bit_depth_luma, sps.bit_depth_chroma),
+                    None => Picture::blank(wm, hm, cwm, chm),
                 }
             }
-            None => Picture::new(wm, hm, cwm, chm, sps.bit_depth_luma, sps.bit_depth_chroma),
+            None => Picture::blank(wm, hm, cwm, chm),
         };
         if pair.is_none() {
             store_id = self.dpb.new_id();
@@ -599,7 +623,7 @@ impl Decoder {
             poc: [top, bottom],
             poc_msb: msb,
             frame_num_offset: offset,
-            mbs: vec![MbInfo::default(); field_mbs],
+            mbs: self.take_mbs(field_mbs),
             slices: Vec::new(),
             sps: sps_arc,
             meta,
@@ -662,8 +686,16 @@ impl Decoder {
         let max_frame_num = 1u32 << sps.log2_max_frame_num;
         // deblocking (8.7) and the motion kept for direct prediction
         let threads = self.thread_count(cur.mbs.len());
-        deblock::deblock_picture(&mut cur.pic, &cur.mbs, &cur.slices, &sps, cur.structure, sps.mbaff && cur.structure == 0, threads);
-        slicedec::keep_motion(&mut cur.pic, &cur.mbs, cur.structure);
+        {
+            prof::stage!(6);
+            deblock::deblock_picture(&mut cur.pic, &cur.mbs, &cur.slices, &sps, cur.structure, sps.mbaff && cur.structure == 0, threads);
+        }
+        {
+            prof::stage!(8);
+            slicedec::keep_motion(&mut cur.pic, &cur.mbs, cur.structure);
+        }
+        let n_mbs = cur.mbs.len();
+        self.spare_mbs = std::mem::take(&mut cur.mbs);
         let h = cur.hdr.clone();
         let mmco5 = h.mmco.as_ref().is_some_and(|ops| ops.iter().any(|m| m.op == 5));
         let mut poc = cur.poc;
@@ -803,8 +835,8 @@ impl Decoder {
         for s in stores_out {
             self.output(&s);
         }
-        if cur.broken || cur.decoded < cur.mbs.len() {
-            // some of the picture could not be decoded: kept as it is (missing parts grey)
+        if cur.broken || cur.decoded < n_mbs {
+            // some of the picture could not be decoded: kept as it is (missing parts black)
         }
         Ok(())
     }
@@ -844,6 +876,7 @@ impl Decoder {
 
     /// The cropped frame of a store (C.4.5.3 step 2), in `Frame`'s planes.
     fn output(&mut self, s: &FrameStore) {
+        prof::stage!(9);
         if s.non_existing {
             return;
         }
