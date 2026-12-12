@@ -72,6 +72,7 @@
 
 pub mod av1;
 pub mod demux;
+pub mod h264;
 pub mod ivf;
 pub mod mkv;
 pub mod mp4;
