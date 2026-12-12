@@ -882,11 +882,62 @@ impl Canvas {
 
 /// A box blur run three times (close to a Gaussian), each way, of a whole picture.
 pub fn blur(px: &[u32], w: usize, h: usize, radius: usize) -> Vec<u32> {
-    let mut a = px.to_vec();
-    let mut b = vec![0u32; px.len()];
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get()).clamp(1, 8);
+    blur_on(px, w, h, radius, cores)
+}
+
+/// [`blur`] on `cores` threads: the rows' passes in bands of rows, the columns' in stripes of
+/// columns (each worked in its own buffer, then laid back), the same pixels as on one.
+pub fn blur_on(px: &[u32], w: usize, h: usize, radius: usize, cores: usize) -> Vec<u32> {
+    if px.len() < w * h || w == 0 || h == 0 {
+        return px.to_vec();
+    }
+    let cores = cores.clamp(1, 8);
+    let mut a = px[..w * h].to_vec();
+    let mut b = vec![0u32; w * h];
+    if cores == 1 || w * h < 128 * 128 {
+        for _ in 0..3 {
+            pass(&a, &mut b, w, h, radius, true);
+            pass(&b, &mut a, w, h, radius, false);
+        }
+        return a;
+    }
+    let rows = h.div_ceil(cores);
+    let cols = w.div_ceil(cores);
     for _ in 0..3 {
-        pass(&a, &mut b, w, h, radius, true);
-        pass(&b, &mut a, w, h, radius, false);
+        // across: each band of rows on its own core
+        std::thread::scope(|sc| {
+            for (i, out) in b.chunks_mut(rows * w).enumerate() {
+                let src = &a[i * rows * w..i * rows * w + out.len()];
+                sc.spawn(move || pass(src, out, w, out.len() / w, radius, true));
+            }
+        });
+        // down: each stripe of columns on its own core, into its own buffer
+        let stripes: Vec<(usize, Vec<u32>)> = std::thread::scope(|sc| {
+            let hs: Vec<_> = (0..w)
+                .step_by(cols)
+                .map(|x0| {
+                    let src = &b;
+                    sc.spawn(move || {
+                        let sw = cols.min(w - x0);
+                        let mut part = vec![0u32; sw * h];
+                        for y in 0..h {
+                            part[y * sw..(y + 1) * sw].copy_from_slice(&src[y * w + x0..y * w + x0 + sw]);
+                        }
+                        let mut done = vec![0u32; sw * h];
+                        pass(&part, &mut done, sw, h, radius, false);
+                        (x0, done)
+                    })
+                })
+                .collect();
+            hs.into_iter().map(|j| j.join().expect("a blur stripe")).collect()
+        });
+        for (x0, done) in stripes {
+            let sw = done.len() / h;
+            for y in 0..h {
+                a[y * w + x0..y * w + x0 + sw].copy_from_slice(&done[y * sw..(y + 1) * sw]);
+            }
+        }
     }
     a
 }
@@ -910,6 +961,22 @@ fn pass(src: &[u32], dst: &mut [u32], w: usize, h: usize, r: usize, horizontal: 
             sr = sr + ((add >> 16) & 0xFF) - ((sub >> 16) & 0xFF);
             sg = sg + ((add >> 8) & 0xFF) - ((sub >> 8) & 0xFF);
             sb = sb + (add & 0xFF) - (sub & 0xFF);
+        }
+    }
+}
+
+#[cfg(test)]
+mod blur_on_cores_tests {
+    /// The blur on several cores gives the very pixels it gives on one, at odd sizes too (rows and
+    /// columns not shared out evenly, stripes narrower than the radius).
+    #[test]
+    fn the_blur_on_many_cores_is_the_blur_on_one() {
+        for (w, h) in [(300, 200), (257, 131), (130, 129), (999, 140)] {
+            let px: Vec<u32> = (0..w * h).map(|i| (i as u32).wrapping_mul(2_654_435_761) & 0xFF_FFFF).collect();
+            let one = super::blur_on(&px, w, h, 14, 1);
+            for cores in [2, 3, 4, 8] {
+                assert!(one == super::blur_on(&px, w, h, 14, cores), "{w}x{h} on {cores}");
+            }
         }
     }
 }

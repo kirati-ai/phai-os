@@ -443,10 +443,20 @@ pub fn wallpaper(w: usize, h: usize) -> (Vec<u32>, Vec<u32>) {
     // the frost is the blur with a little (40 of 256) of the sharp grove in it, so the bamboo keeps
     // its grain; mixed here once, not from what is on the screen, so a window behind a see-through
     // one never shows through it, only the bamboo (desktop/docs/look2.md, ข้อ 47)
-    let frosted = wallpaper.iter().zip(&blurred).map(|(&p, &f)| {
-        let ch = |sh: u32| ((((p >> sh) & 0xFF) * 40 + ((f >> sh) & 0xFF) * 216) >> 8) << sh;
-        0xFF00_0000 | ch(16) | ch(8) | ch(0)
-    }).collect();
+    // on every core, in bands
+    let mut frosted = blurred;
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get()).clamp(1, 8);
+    let band = frosted.len().div_ceil(cores).max(1);
+    std::thread::scope(|sc| {
+        for (f, p) in frosted.chunks_mut(band).zip(wallpaper.chunks(band)) {
+            sc.spawn(move || {
+                for (f, &p) in f.iter_mut().zip(p) {
+                    let ch = |sh: u32| ((((p >> sh) & 0xFF) * 40 + ((*f >> sh) & 0xFF) * 216) >> 8) << sh;
+                    *f = 0xFF00_0000 | ch(16) | ch(8) | ch(0);
+                }
+            });
+        }
+    });
     (wallpaper, frosted)
 }
 
@@ -525,3 +535,22 @@ mod file_icon_tests {
     }
 }
 
+
+#[cfg(test)]
+mod theme_switch_tests {
+    use phai_surface::look::Tint;
+
+    /// A theme switch lays the colour over the grove kept: the very pixels of the grove made in that
+    /// colour, and quickly (the owner, 2026-12-12: "สลับ theme ช้า": 2.2 to 3.6 s on QEMU at 2400 x
+    /// 1430, the screen still meanwhile).
+    #[test]
+    fn a_theme_switch_is_the_grove_kept_in_the_new_colour() {
+        let (w, h) = (640, 400);
+        for tint in [Tint::NONE, Tint::new(200.0, 0.8, false), Tint::new(20.0, 0.7, true)] {
+            let made = crate::bamboo::Grove::new_tinted(w, h, 0x5EED_0B5, tint).still();
+            assert!(made == crate::bamboo::grove_in(w, h, 0x5EED_0B5, tint), "{tint:?}");
+        }
+        // how quick it is is measured, not asserted (other tests share the cores): at 2400 x 1430 in a
+        // release build the grove took 1525 ms to make, a switch after it 117-135 ms (2080 ms before)
+    }
+}

@@ -189,7 +189,47 @@ const BEAM_MAX: f32 = 0.45;
 
 /// The grove at `w` x `h`, 0x00RRGGBB.
 pub fn grove(w: usize, h: usize, seed: u32) -> Vec<u32> {
-    Grove::new(w, h, seed).still()
+    grove_in(w, h, seed, crate::personalize::tint())
+}
+
+/// [`grove`] in `tint`: the grove's own green is made once for a size and seed and kept (making it
+/// takes a second or more on a large screen), and a theme changes only its colour, laid over it on
+/// every core, the very pixels [`Grove::still`] in that tint gives (the tint is its last step). A
+/// theme switch takes a moment, not the grove's seconds (the owner, 2026-12-12: "สลับ theme ช้า").
+/// One grove is kept, the screen's; another size or seed takes its place.
+pub fn grove_in(w: usize, h: usize, seed: u32, tint: phai_surface::look::Tint) -> Vec<u32> {
+    use std::sync::{Arc, Mutex};
+    type Kept = Option<(usize, usize, u32, Arc<Vec<u32>>)>;
+    static KEPT: Mutex<Kept> = Mutex::new(None);
+    let own = {
+        let mut k = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+        match &*k {
+            Some((kw, kh, ks, px)) if (*kw, *kh, *ks) == (w, h, seed) => px.clone(),
+            _ => {
+                // the old one let go first: never two screens' worth held at once
+                *k = None;
+                let px = Arc::new(Grove::new_tinted(w, h, seed, phai_surface::look::Tint::NONE).still());
+                *k = Some((w, h, seed, px.clone()));
+                px
+            }
+        }
+    };
+    tint_all((*own).clone(), tint)
+}
+
+/// `px` turned to `tint`'s colour, in bands on every core.
+fn tint_all(mut px: Vec<u32>, tint: phai_surface::look::Tint) -> Vec<u32> {
+    if tint.is_none() || px.is_empty() {
+        return px;
+    }
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get()).clamp(1, 8);
+    let band = px.len().div_ceil(cores).max(1);
+    std::thread::scope(|sc| {
+        for part in px.chunks_mut(band) {
+            sc.spawn(move || part.iter_mut().for_each(|p| *p = tint.apply_px(*p)));
+        }
+    });
+    px
 }
 
 impl Grove {
@@ -673,19 +713,8 @@ impl Grove {
     }
 
     /// `px` turned to the theme's colour, in bands at once.
-    fn tinted(&self, mut px: Vec<u32>) -> Vec<u32> {
-        let tint = self.tint;
-        if tint.is_none() {
-            return px;
-        }
-        let cores = std::thread::available_parallelism().map_or(1, |n| n.get()).clamp(1, 8);
-        let band = px.len().div_ceil(cores).max(1);
-        std::thread::scope(|sc| {
-            for part in px.chunks_mut(band) {
-                sc.spawn(move || part.iter_mut().for_each(|p| *p = tint.apply_px(*p)));
-            }
-        });
-        px
+    fn tinted(&self, px: Vec<u32>) -> Vec<u32> {
+        tint_all(px, self.tint)
     }
 }
 
