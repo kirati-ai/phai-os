@@ -94,7 +94,8 @@ fn cdef_block(f: &FrameCtx, fmi: &FrameMi, cur: &[Plane; 3], band: &mut [&mut [u
     }
     let h = f.hdr;
     let coeff_shift = f.bit_depth as i32 - 8;
-    let (y_dir, var) = direction(f, &cur[0], r, c);
+    let need_dir = h.cdef_y_pri_strength[idx] != 0 || (f.num_planes > 1 && h.cdef_uv_pri_strength[idx] != 0);
+    let (y_dir, var) = if need_dir { direction(f, &cur[0], r, c) } else { (0, 0) };
     let pri = h.cdef_y_pri_strength[idx] << coeff_shift;
     let sec = h.cdef_y_sec_strength[idx] << coeff_shift;
     let dir = if pri == 0 { 0 } else { y_dir };
@@ -171,22 +172,16 @@ fn direction(f: &FrameCtx, luma: &Plane, r: usize, c: usize) -> (usize, i32) {
     (y_dir, (best_cost - cost[(y_dir + 4) & 7]) >> 10)
 }
 
-/// constrain (7.15.3).
-#[inline]
-fn constrain(diff: i32, threshold: i32, damping: i32) -> i32 {
-    if threshold == 0 {
-        return 0;
-    }
-    let adj = (damping - floor_log2(threshold)).max(0);
-    let v = (threshold - (diff.abs() >> adj)).clamp(0, diff.abs());
-    if diff < 0 {
-        -v
-    } else {
-        v
-    }
-}
+/// A sample outside the frame in the block's window (CdefAvailable is 0 for it): constrain
+/// gives 0 for it, as large as it is, and it is left out of the maximum.
+const OUTSIDE: i32 = 1 << 29;
 
-/// The CDEF filter process (7.15.3) for one plane of the 8x8 block at mi (r, c).
+/// Window row length: the block and 2 samples each side (the farthest tap).
+const WIN: usize = 12;
+
+/// The CDEF filter process (7.15.3) for one plane of the 8x8 block at mi (r, c). The block and
+/// the 2 samples around it are read once into a window; samples outside the frame are marked,
+/// so each tap is one loop over a row.
 #[allow(clippy::too_many_arguments)]
 fn filter(f: &FrameCtx, cur: &[Plane; 3], band: &mut [&mut [u16]; 3], band_y: usize, plane: usize, r: usize, c: usize, pri: i32, sec: i32, damping: i32, dir: usize) {
     if pri == 0 && sec == 0 {
@@ -198,50 +193,78 @@ fn filter(f: &FrameCtx, cur: &[Plane; 3], band: &mut [&mut [u16]; 3], band_y: us
     let y0 = (r * 4) >> sy;
     let w = 8 >> sx;
     let hh = 8 >> sy;
+    // is_inside_filter_region (5.11.52) for this plane's samples
+    let pw = ((f.mi_cols * 4) >> sx) as isize;
+    let ph = ((f.mi_rows * 4) >> sy) as isize;
+    let mut win = [OUTSIDE; WIN * WIN];
+    for i in 0..hh + 4 {
+        let y = y0 as isize + i as isize - 2;
+        if y < 0 || y >= ph {
+            continue;
+        }
+        let row = &src.data[y as usize * src.stride..];
+        let xa = x0 as isize - 2;
+        let line = &mut win[i * WIN..i * WIN + w + 4];
+        if xa >= 0 && xa + w as isize + 4 <= pw {
+            for (d, &v) in line.iter_mut().zip(&row[xa as usize..xa as usize + w + 4]) {
+                *d = v as i32;
+            }
+        } else {
+            for (j, d) in line.iter_mut().enumerate() {
+                let x = xa + j as isize;
+                if x >= 0 && x < pw {
+                    *d = row[x as usize] as i32;
+                }
+            }
+        }
+    }
     let coeff_shift = f.bit_depth as i32 - 8;
     let pt = ((pri >> coeff_shift) & 1) as usize;
-    let rows = f.mi_rows as isize;
-    let cols = f.mi_cols as isize;
-    // cdef_get_at: a sample, or None outside the frame (is_inside_filter_region, 5.11.52)
-    let get = |y: isize, x: isize| -> Option<i32> {
-        let cr = (y << sy) >> 2;
-        let cc = (x << sx) >> 2;
-        if y >= 0 && x >= 0 && cr < rows && cc < cols {
-            Some(src.data[y as usize * src.stride + x as usize] as i32)
-        } else {
-            None
+    // the taps: offset in the window, weight, threshold and its shift (constrain's damping)
+    let adj = |t: i32| if t == 0 { 0 } else { (damping - floor_log2(t)).max(0) as u32 };
+    let mut taps = [(0isize, 0i32, 0i32, 0u32); 12];
+    let mut n = 0;
+    for k in 0..2 {
+        for sign in [-1isize, 1] {
+            let d = CDEF_DIRECTIONS[dir][k];
+            taps[n] = (sign * (d[0] as isize * WIN as isize + d[1] as isize), CDEF_PRI_TAPS[pt][k], pri, adj(pri));
+            n += 1;
+            for off in [6usize, 2] {
+                let d = CDEF_DIRECTIONS[(dir + off) & 7][k];
+                taps[n] = (sign * (d[0] as isize * WIN as isize + d[1] as isize), CDEF_SEC_TAPS[pt][k], sec, adj(sec));
+                n += 1;
+            }
         }
-    };
+    }
     let by = band_y >> sy;
     let out = &mut band[plane];
     for i in 0..hh {
-        for j in 0..w {
-            let yy = (y0 + i) as isize;
-            let xx = (x0 + j) as isize;
-            let x = src.data[(y0 + i) * src.stride + x0 + j] as i32;
-            let mut sum = 0;
-            let mut max = x;
-            let mut min = x;
-            for k in 0..2 {
-                for sign in [-1isize, 1] {
-                    let d = CDEF_DIRECTIONS[dir][k];
-                    if let Some(p) = get(yy + sign * d[0] as isize, xx + sign * d[1] as isize) {
-                        sum += CDEF_PRI_TAPS[pt][k] * constrain(p - x, pri, damping);
-                        max = max.max(p);
-                        min = min.min(p);
-                    }
-                    for off in [6usize, 2] {
-                        let d = CDEF_DIRECTIONS[(dir + off) & 7][k];
-                        if let Some(s) = get(yy + sign * d[0] as isize, xx + sign * d[1] as isize) {
-                            sum += CDEF_SEC_TAPS[pt][k] * constrain(s - x, sec, damping);
-                            max = max.max(s);
-                            min = min.min(s);
-                        }
-                    }
-                }
+        let center = (i + 2) * WIN + 2;
+        let xs = &win[center..center + w];
+        let mut sum = [0i32; 8];
+        let mut max = [0i32; 8];
+        let mut min = [0i32; 8];
+        max[..w].copy_from_slice(xs);
+        min[..w].copy_from_slice(xs);
+        for &(off, weight, thr, sh) in &taps {
+            let at = (center as isize + off) as usize;
+            let ps = &win[at..at + w];
+            for j in 0..w {
+                let x = xs[j];
+                let p = ps[j];
+                // constrain (7.15.3); 0 when the threshold is 0
+                let diff = p - x;
+                let ad = diff.abs();
+                let v = (thr - (ad >> sh)).max(0).min(ad);
+                sum[j] += weight * if diff < 0 { -v } else { v };
+                max[j] = max[j].max(if p == OUTSIDE { x } else { p });
+                min[j] = min[j].min(p);
             }
-            let v = (x + ((8 + sum - (sum < 0) as i32) >> 4)).clamp(min, max);
-            out[(y0 + i - by) * src.stride + x0 + j] = v as u16;
+        }
+        let o = (y0 + i - by) * src.stride + x0;
+        for (j, d) in out[o..o + w].iter_mut().enumerate() {
+            let s = sum[j];
+            *d = (xs[j] + ((8 + s - (s < 0) as i32) >> 4)).clamp(min[j], max[j]) as u16;
         }
     }
 }

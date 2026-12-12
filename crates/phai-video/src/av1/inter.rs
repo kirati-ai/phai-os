@@ -206,6 +206,27 @@ struct Src<'a> {
 }
 
 impl Src<'_> {
+    /// The `w` x `h` samples from (x0, y0), edges repeated, into `out` (w wide).
+    fn rows<T: From<u16> + Copy>(&self, x0: isize, y0: isize, w: usize, h: usize, out: &mut [T]) {
+        let inside_x = x0 >= 0 && x0 + w as isize - 1 <= self.last.0 && x0 - self.org.0 >= 0 && x0 - self.org.0 + w as isize <= self.size.0;
+        for (r, o) in out.chunks_exact_mut(w).take(h).enumerate() {
+            let y = (y0 + r as isize).clamp(0, self.last.1) - self.org.1;
+            let y = y.clamp(0, self.size.1 - 1) as usize;
+            let row = &self.data[y * self.stride..];
+            if inside_x {
+                let s = (x0 - self.org.0) as usize;
+                for (d, &v) in o.iter_mut().zip(&row[s..s + w]) {
+                    *d = T::from(v);
+                }
+            } else {
+                for (c, d) in o.iter_mut().enumerate() {
+                    let x = (x0 + c as isize).clamp(0, self.last.0) - self.org.0;
+                    *d = T::from(row[x.clamp(0, self.size.0 - 1) as usize]);
+                }
+            }
+        }
+    }
+
     #[inline]
     fn at(&self, x: isize, y: isize) -> i32 {
         let x = x.clamp(0, self.last.0) - self.org.0;
@@ -260,18 +281,12 @@ impl TileDecoder<'_> {
     /// The motion vector scaling process (7.11.3.3): (startX, startY, stepX, stepY).
     fn scale_mv(&self, plane: usize, ref_idx: Option<usize>, x: usize, y: usize, mv: [i32; 2]) -> Result<(i64, i64, i64, i64), Error> {
         let f = self.f;
-        let h = f.hdr;
-        let (ref_up_w, ref_h) = match ref_idx {
-            Some(i) => (f.refs[i].upscaled_width as i64, f.refs[i].frame_height as i64),
-            None => (h.upscaled_width as i64, h.frame_height as i64),
+        // xScale and yScale: worked out once a frame for each slot; the frame itself (intrabc)
+        // is its own size
+        let (x_scale, y_scale) = match ref_idx {
+            Some(i) => f.ref_scale[i].ok_or(Error::Bad("an AV1 reference frame of a size it cannot be predicted from"))?,
+            None => (1 << REF_SCALE_SHIFT, 1 << REF_SCALE_SHIFT),
         };
-        let fw = h.frame_width as i64;
-        let fh = h.frame_height as i64;
-        if ref_up_w == 0 || ref_h == 0 || 2 * fw < ref_up_w || 2 * fh < ref_h || fw > 16 * ref_up_w || fh > 16 * ref_h {
-            return Err(Error::Bad("an AV1 reference frame of a size it cannot be predicted from"));
-        }
-        let x_scale = ((ref_up_w << REF_SCALE_SHIFT) + fw / 2) / fw;
-        let y_scale = ((ref_h << REF_SCALE_SHIFT) + fh / 2) / fh;
         let (sx, sy) = f.ss(plane);
         let half = 1i64 << (SUBPEL_BITS - 1);
         let orig_x = ((x as i64) << SUBPEL_BITS) + ((2 * mv[1] as i64) >> sx) + half;
@@ -312,43 +327,46 @@ impl TileDecoder<'_> {
             let src = self.src(plane, ref_idx)?;
             fetch.clear();
             fetch.resize(cols * inter_h, 0);
-            for r in 0..inter_h {
-                let yy = (y0 + r as i64) as isize;
-                for c in 0..cols {
-                    fetch[r * cols + c] = src.at((x0 + c as i64) as isize, yy);
-                }
-            }
+            src.rows(x0 as isize, y0 as isize, cols, inter_h, &mut fetch);
         }
         inter.clear();
         inter.resize(inter_h * w, 0);
-        let fhs = &SUBPEL_FILTERS[fh_idx];
-        for r in 0..inter_h {
-            let row = &fetch[r * cols..(r + 1) * cols];
-            for c in 0..w {
-                let p = xf + x_step * c as i64;
-                let k = &fhs[((p >> 6) & SUBPEL_MASK as i64) as usize];
-                let base = (p >> 10) as usize;
-                let mut s = 0i32;
-                for t in 0..8 {
-                    s += k[t] as i32 * row[base + t];
-                }
-                inter[r * w + c] = round2(s as i64, r0) as i32;
-            }
-        }
         out.clear();
         out.resize(w * h, 0);
+        let fhs = &SUBPEL_FILTERS[fh_idx];
         let fvs = &SUBPEL_FILTERS[fv_idx];
         let yf = y & 1023;
-        for r in 0..h {
-            let p = yf + y_step * r as i64;
-            let k = &fvs[((p >> 6) & SUBPEL_MASK as i64) as usize];
-            let base = (p >> 10) as usize;
-            for c in 0..w {
-                let mut s = 0i64;
-                for t in 0..8 {
-                    s += k[t] as i64 * inter[(base + t) * w + c] as i64;
+        if x_step == 1 << SCALE_SUBPEL_BITS && y_step == 1 << SCALE_SUBPEL_BITS {
+            // not scaled: one filter for the whole block each way, xf and yf below 1024
+            let kh = &fhs[((xf >> 6) & SUBPEL_MASK as i64) as usize];
+            let kv = &fvs[((yf >> 6) & SUBPEL_MASK as i64) as usize];
+            filter_rows(&fetch, cols, kh, w, r0, &mut inter);
+            filter_cols(&inter, kv, w, h, r1, out);
+        } else {
+            for r in 0..inter_h {
+                let row = &fetch[r * cols..(r + 1) * cols];
+                for c in 0..w {
+                    let p = xf + x_step * c as i64;
+                    let k = &fhs[((p >> 6) & SUBPEL_MASK as i64) as usize];
+                    let base = (p >> 10) as usize;
+                    let mut s = 0i32;
+                    for t in 0..8 {
+                        s += k[t] as i32 * row[base + t];
+                    }
+                    inter[r * w + c] = round2(s as i64, r0) as i32;
                 }
-                out[r * w + c] = round2(s, r1) as i32;
+            }
+            for r in 0..h {
+                let p = yf + y_step * r as i64;
+                let k = &fvs[((p >> 6) & SUBPEL_MASK as i64) as usize];
+                let base = (p >> 10) as usize;
+                for c in 0..w {
+                    let mut s = 0i64;
+                    for t in 0..8 {
+                        s += k[t] as i64 * inter[(base + t) * w + c] as i64;
+                    }
+                    out[r * w + c] = round2(s, r1) as i32;
+                }
             }
         }
         self.scratch.fetch = fetch;
@@ -358,14 +376,14 @@ impl TileDecoder<'_> {
 
     /// The block warp process (7.11.3.5) for the 8x8 at (i8, j8), into `out` (w wide).
     #[allow(clippy::too_many_arguments)]
-    fn block_warp(&self, params: &[i32; 6], plane: usize, ref_idx: usize, x: usize, y: usize, i8: usize, j8: usize, w: usize, h: usize, out: &mut [i32], round: (u32, u32)) -> Result<(), Error> {
+    fn block_warp(&self, params: &[i32; 6], shear: (i32, i32, i32, i32), plane: usize, ref_idx: usize, x: usize, y: usize, i8: usize, j8: usize, w: usize, h: usize, out: &mut [i32], round: (u32, u32)) -> Result<(), Error> {
         let src = self.src(plane, Some(ref_idx))?;
         let (sx, sy) = self.f.ss(plane);
         let src_x = ((x + j8 * 8 + 4) << sx) as i64;
         let src_y = ((y + i8 * 8 + 4) << sy) as i64;
         let dst_x = params[2] as i64 * src_x + params[3] as i64 * src_y + params[0] as i64;
         let dst_y = params[4] as i64 * src_x + params[5] as i64 * src_y + params[1] as i64;
-        let (_, alpha, beta, gamma, delta) = setup_shear(params);
+        let (alpha, beta, gamma, delta) = shear;
         let x4 = dst_x >> sx;
         let y4 = dst_y >> sy;
         let ix4 = x4 >> WARPEDMODEL_PREC_BITS;
@@ -373,31 +391,38 @@ impl TileDecoder<'_> {
         let iy4 = y4 >> WARPEDMODEL_PREC_BITS;
         let sy4 = y4 & ((1 << WARPEDMODEL_PREC_BITS) - 1);
         let offs = |v: i64| (round2(v, WARPEDDIFF_PREC_BITS) + WARPEDPIXEL_PREC_SHIFTS as i64).clamp(0, 192) as usize;
-        let mut inter = [[0i32; 8]; 15];
-        for i1 in -7i64..8 {
-            for i2 in -4i64..4 {
-                let sxv = sx4 + alpha as i64 * i2 + beta as i64 * i1;
-                let k = &WARPED_FILTERS[offs(sxv)];
-                let mut s = 0i32;
-                for i3 in 0..8i64 {
-                    s += k[i3 as usize] as i32 * src.at((ix4 + i2 - 3 + i3) as isize, (iy4 + i1) as isize);
-                }
-                inter[(i1 + 7) as usize][(i2 + 4) as usize] = round2(s as i64, round.0) as i32;
+        // the 15 x 15 reference samples the 8x8 reads, from (ix4 - 7, iy4 - 7); samples and the
+        // filtered values (at most about 23000 either way at any bit depth) fit in i16, so each
+        // output is a dot product of 8 i16s
+        let mut win = [Px(0); 15 * 15];
+        let cx = (ix4 - 7).clamp(-(1 << 30), 1 << 30) as isize;
+        let cy = (iy4 - 7).clamp(-(1 << 30), 1 << 30) as isize;
+        src.rows(cx, cy, 15, 15, &mut win);
+        let win: [i16; 15 * 15] = win.map(|p| p.0);
+        // the horizontal filter, kept column by column (inter_t[i2][i1]) for the vertical one
+        let mut inter_t = [[0i16; 16]; 8];
+        let add0 = (1i32 << round.0) >> 1;
+        for i1 in 0..15 {
+            let row = &win[i1 * 15..i1 * 15 + 15];
+            for i2 in 0..8 {
+                let sxv = sx4 + alpha as i64 * (i2 as i64 - 4) + beta as i64 * (i1 as i64 - 7);
+                let s = dot8(&WARPED_FILTERS[offs(sxv)], &row[i2..i2 + 8]);
+                inter_t[i2][i1] = ((s + add0) >> round.0) as i16;
             }
         }
+        // the vertical filter
         let lim_i = (h as i64 - i8 as i64 * 8 - 4).min(4);
         let lim_j = (w as i64 - j8 as i64 * 8 - 4).min(4);
+        let nj = (lim_j + 4).clamp(0, 8) as usize;
+        let add1 = (1i32 << round.1) >> 1;
         for i1 in -4i64..lim_i {
-            for i2 in -4i64..lim_j {
-                let syv = sy4 + gamma as i64 * i2 + delta as i64 * i1;
-                let k = &WARPED_FILTERS[offs(syv)];
-                let mut s = 0i64;
-                for i3 in 0..8i64 {
-                    s += k[i3 as usize] as i64 * inter[(i1 + i3 + 4) as usize][(i2 + 4) as usize] as i64;
-                }
-                let oy = (i8 as i64 * 8 + i1 + 4) as usize;
-                let ox = (j8 as i64 * 8 + i2 + 4) as usize;
-                out[oy * w + ox] = round2(s, round.1) as i32;
+            let oy = (i8 as i64 * 8 + i1 + 4) as usize;
+            let ox = j8 * 8;
+            let at = (i1 + 4) as usize;
+            for (i2, d) in out[oy * w + ox..oy * w + ox + nj].iter_mut().enumerate() {
+                let syv = sy4 + gamma as i64 * (i2 as i64 - 4) + delta as i64 * i1;
+                let s = dot8(&WARPED_FILTERS[offs(syv)], &inter_t[i2][at..at + 8]);
+                *d = (s + add1) >> round.1;
             }
         }
         Ok(())
@@ -484,6 +509,7 @@ impl TileDecoder<'_> {
     /// motion vectors of the mi at (cand_row, cand_col).
     #[allow(clippy::too_many_arguments)]
     pub fn predict_inter(&mut self, plane: usize, x: usize, y: usize, w: usize, h: usize, cand_row: usize, cand_col: usize) -> Result<(), Error> {
+        let _t = super::prof::time(super::prof::Stage::Inter);
         let f = self.f;
         let hdr = f.hdr;
         let cand = *self.mi.at(cand_row, cand_col);
@@ -522,13 +548,15 @@ impl TileDecoder<'_> {
                 Some(hdr.ref_frame_idx[(ref_frame - LAST_FRAME) as usize])
             };
             if use_warp != 0 {
+                let _t = super::prof::time(super::prof::Stage::Warp);
                 let params = if use_warp == 1 { self.scratch.local_warp } else { hdr.gm_params[ref_frame as usize] };
+                let (_, alpha, beta, gamma, delta) = setup_shear(&params);
                 pred.clear();
                 pred.resize(w * h, 0);
                 let ri = ref_idx.unwrap_or(0);
                 for i8 in 0..=((h - 1) >> 3) {
                     for j8 in 0..=((w - 1) >> 3) {
-                        if let Err(e) = self.block_warp(&params, plane, ri, x, y, i8, j8, w, h, pred, (r0, r1)) {
+                        if let Err(e) = self.block_warp(&params, (alpha, beta, gamma, delta), plane, ri, x, y, i8, j8, w, h, pred, (r0, r1)) {
                             self.scratch.preds = preds;
                             return Err(e);
                         }
@@ -587,28 +615,31 @@ impl TileDecoder<'_> {
         let max = (1i64 << f.bit_depth) - 1;
         let (sx, sy) = f.ss(plane);
         let (o, stride) = self.offset(plane, x, y);
+        let max32 = max as i32;
         if !is_compound && !is_inter_intra {
-            let p0 = &preds[0];
             let pl = &mut self.planes[plane];
-            for i in 0..h {
-                for j in 0..w {
-                    pl.data[o + i * stride + j] = (p0[i * w + j] as i64).clamp(0, max) as u16;
+            for (src, dst) in preds[0].chunks_exact(w).zip(pl.data[o..].chunks_mut(stride)).take(h) {
+                for (d, &v) in dst[..w].iter_mut().zip(src) {
+                    *d = v.clamp(0, max32) as u16;
                 }
             }
         } else if is_compound && b.compound_type == COMPOUND_AVERAGE {
             let pl = &mut self.planes[plane];
-            for i in 0..h {
-                for j in 0..w {
-                    let v = round2(preds[0][i * w + j] as i64 + preds[1][i * w + j] as i64, 1 + post);
-                    pl.data[o + i * stride + j] = v.clamp(0, max) as u16;
+            let sh = 1 + post;
+            let add = 1 << (sh - 1);
+            for ((a, bb), dst) in preds[0].chunks_exact(w).zip(preds[1].chunks_exact(w)).zip(pl.data[o..].chunks_mut(stride)).take(h) {
+                for ((d, &x), &y) in dst[..w].iter_mut().zip(a).zip(bb) {
+                    *d = ((x + y + add) >> sh).clamp(0, max32) as u16;
                 }
             }
         } else if is_compound && b.compound_type == COMPOUND_DISTANCE {
             let pl = &mut self.planes[plane];
-            for i in 0..h {
-                for j in 0..w {
-                    let v = round2(fwd * preds[0][i * w + j] as i64 + bck * preds[1][i * w + j] as i64, 4 + post);
-                    pl.data[o + i * stride + j] = v.clamp(0, max) as u16;
+            let sh = 4 + post;
+            let add = 1 << (sh - 1);
+            let (fw, bw) = (fwd as i32, bck as i32);
+            for ((a, bb), dst) in preds[0].chunks_exact(w).zip(preds[1].chunks_exact(w)).zip(pl.data[o..].chunks_mut(stride)).take(h) {
+                for ((d, &x), &y) in dst[..w].iter_mut().zip(a).zip(bb) {
+                    *d = ((fw * x + bw * y + add) >> sh).clamp(0, max32) as u16;
                 }
             }
         } else {
@@ -643,6 +674,7 @@ impl TileDecoder<'_> {
         }
         self.scratch.preds = preds;
         if b.motion_mode == OBMC {
+            let _t = super::prof::time(super::prof::Stage::Obmc);
             self.overlapped_motion_compensation(plane, w, h)?;
         }
         Ok(())
@@ -757,4 +789,70 @@ impl TileDecoder<'_> {
         self.scratch.obmc = obmc;
         Ok(())
     }
+}
+
+/// The horizontal filter of 7.11.3.4 when it is not scaled: each of `inter`'s rows (w wide)
+/// from `fetch`'s (cols wide), Round2 by r0.
+fn filter_rows(fetch: &[i32], cols: usize, k: &[i16; 8], w: usize, r0: u32, inter: &mut [i32]) {
+    let add = 1 << r0 >> 1;
+    for (src, dst) in fetch.chunks_exact(cols).zip(inter.chunks_exact_mut(w)) {
+        let src = &src[..w + 7];
+        dst.fill(add);
+        for (t, &kt) in k.iter().enumerate() {
+            let kt = kt as i32;
+            if kt == 0 {
+                continue;
+            }
+            for (d, &v) in dst.iter_mut().zip(&src[t..t + w]) {
+                *d += kt * v;
+            }
+        }
+        for d in dst.iter_mut() {
+            *d >>= r0;
+        }
+    }
+}
+
+/// The vertical filter of 7.11.3.4 when it is not scaled: `out` (w x h) from `inter`, Round2
+/// by r1.
+fn filter_cols(inter: &[i32], k: &[i16; 8], w: usize, h: usize, r1: u32, out: &mut [i32]) {
+    let add = 1 << r1 >> 1;
+    for (r, dst) in out.chunks_exact_mut(w).take(h).enumerate() {
+        dst.fill(add);
+        for (t, &kt) in k.iter().enumerate() {
+            let kt = kt as i32;
+            if kt == 0 {
+                continue;
+            }
+            let src = &inter[(r + t) * w..(r + t + 1) * w];
+            for (d, &v) in dst.iter_mut().zip(src) {
+                *d += kt * v;
+            }
+        }
+        for d in dst.iter_mut() {
+            *d >>= r1;
+        }
+    }
+}
+
+/// A sample as i16 (Src::rows into an i16 buffer; samples are at most 12 bits).
+#[derive(Clone, Copy)]
+struct Px(i16);
+
+impl From<u16> for Px {
+    #[inline(always)]
+    fn from(v: u16) -> Px {
+        Px(v as i16)
+    }
+}
+
+/// The 8-tap sum of 7.11.3.5's filters.
+#[inline(always)]
+fn dot8(k: &[i16; 8], s: &[i16]) -> i32 {
+    let s: &[i16; 8] = s[..8].try_into().unwrap_or(&[0; 8]);
+    let mut acc = 0i32;
+    for t in 0..8 {
+        acc += k[t] as i32 * s[t] as i32;
+    }
+    acc
 }

@@ -372,32 +372,130 @@ fn broken_packets_never_panic() {
     println!("{tries} broken packets: errors or frames, no panic, {:.1}s", started.elapsed().as_secs_f64());
 }
 
-/// Speed: frames a second for the vectors at hand (release builds; `--ignored --nocapture`).
+const FILM: &str = r"D:\Project.Rust\specs-dl\av1\films\bbb_1080p_10s_5MB_av1.webm";
+
+/// The 1080p film used to measure speed (Big Buck Bunny, kept outside the crate), or a note.
+fn film() -> Option<PathBuf> {
+    let p = std::env::var_os("PHAI_AV1_FILM").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(FILM));
+    if p.is_file() {
+        Some(p)
+    } else {
+        println!("note: {} is not here; the film is skipped", p.display());
+        None
+    }
+}
+
+/// A file's AV1 packets, with the track's av1C configuration OBUs first (as the player gives
+/// them: AV1-ISOBMFF 2.3, 4 bytes then the OBUs), at most `max` frames.
+fn film_packets(bytes: &[u8], max: usize) -> Vec<Vec<u8>> {
+    let c = open(bytes).unwrap();
+    let t = c.tracks.iter().find(|t| t.codec == "V_AV1").expect("an AV1 track");
+    let mut v = Vec::new();
+    if t.private.len() > 4 && t.private[0] == 0x81 {
+        v.push(t.private[4..].to_vec());
+    }
+    v.extend(c.frames(t.id).take(max).map(|p| bytes[p.offset..p.offset + p.size].to_vec()));
+    v
+}
+
+/// Decodes the packets on `threads` threads: (frames, samples of luma, seconds), best of `runs`.
+fn time_decode(pk: &[Vec<u8>], threads: usize, runs: usize) -> (usize, u64, f64) {
+    let mut best = f64::MAX;
+    let mut n = 0;
+    let mut px = 0u64;
+    for _ in 0..runs {
+        let mut d = Decoder::new();
+        d.set_threads(threads);
+        n = 0;
+        px = 0;
+        let t = std::time::Instant::now();
+        for p in pk {
+            for f in d.decode(p).unwrap_or_default() {
+                px += f.width as u64 * f.height as u64;
+                n += 1;
+            }
+        }
+        best = best.min(t.elapsed().as_secs_f64());
+    }
+    (n, px, best)
+}
+
+/// Speed (release builds, `--ignored --nocapture --test-threads 1`): megapixels of luma decoded
+/// a second, the best of several runs (other programs share the machine), on 1, 4 and 8
+/// threads, for each kind of vector and the 1080p film; then, with PHAI_AV1_STAGES=1, where
+/// the time goes on one thread. PHAI_AV1_FRAMES limits the film's frames (all by default),
+/// PHAI_AV1_RUNS the runs (3), PHAI_AV1_THREAD_COUNTS the thread counts (1,4,8).
 #[test]
 #[ignore]
 fn speed() {
-    for key in ["b8-00-quantizer-40", "b10-00-quantizer-40", "allintra", "mfmv"] {
+    let runs: usize = std::env::var("PHAI_AV1_RUNS").ok().and_then(|t| t.parse().ok()).unwrap_or(3);
+    let film_frames: usize = std::env::var("PHAI_AV1_FRAMES").ok().and_then(|t| t.parse().ok()).unwrap_or(usize::MAX);
+    let mut sets: Vec<(String, Vec<Vec<u8>>)> = Vec::new();
+    for key in ["b8-00-quantizer-40", "b10-00-quantizer-40", "allintra", "mfmv", "b8-23-film_grain"] {
         let Some(path) = all_vectors().into_iter().find(|p| p.to_string_lossy().contains(key)) else { continue };
         let bytes = std::fs::read(&path).unwrap();
-        let pk = packets(&bytes);
-        for threads in [1, 4, 8] {
-            let t = std::time::Instant::now();
-            let mut n = 0;
-            let mut size = (0, 0);
-            for _ in 0..3 {
-                let mut d2 = Decoder::new();
-                d2.set_threads(threads);
-                for p in &pk {
-                    for f in d2.decode(p).unwrap() {
-                        size = (f.width, f.height);
-                        n += 1;
-                    }
+        sets.push((path.file_name().unwrap().to_string_lossy().into_owned(), packets(&bytes).into_iter().map(<[u8]>::to_vec).collect()));
+    }
+    if let Some(p) = film() {
+        let bytes = std::fs::read(&p).unwrap();
+        sets.push((p.file_name().unwrap().to_string_lossy().into_owned(), film_packets(&bytes, film_frames)));
+    }
+    let only = std::env::var("PHAI_AV1_ONLY").ok();
+    for (name, pk) in &sets {
+        if only.as_ref().is_some_and(|o| !name.contains(o.as_str())) {
+            continue;
+        }
+        let mut line = String::new();
+        let counts: Vec<usize> = std::env::var("PHAI_AV1_THREAD_COUNTS").ok().map(|v| v.split(',').filter_map(|x| x.parse().ok()).collect()).unwrap_or(vec![1, 4, 8]);
+        for &threads in &counts {
+            let (n, px, s) = time_decode(pk, threads, runs);
+            line += &format!("  {threads}t: {:.1} Mpx/s {:.1} fps", px as f64 / s / 1e6, n as f64 / s);
+        }
+        println!("{name}:{line}");
+        if std::env::var_os("PHAI_AV1_STAGES").is_some() {
+            super::prof::start(true);
+            let (_, _, s) = time_decode(pk, 1, 1);
+            super::prof::start(false);
+            let st = super::prof::read();
+            let get = |k: &str| st.iter().find(|(x, _)| format!("{x:?}") == k).map_or(0.0, |v| v.1);
+            let inner = get("Coeffs") + get("MvPred") + get("Intra") + get("Inter") + get("Recon");
+            let mut parts = format!("    1 thread {s:.2}s: parse {:.0}%", (get("Tiles") - inner) / s * 100.0);
+            for (k, v) in &st {
+                if !matches!(k, super::prof::Stage::Tiles) && *v > 0.0 {
+                    // Warp and Obmc are inside Inter
+                    parts += &format!(", {k:?} {:.0}%", v / s * 100.0);
                 }
             }
-            let s = t.elapsed().as_secs_f64();
-            println!("{}: {}x{}, {threads} thread(s): {:.1} frames/s", path.file_name().unwrap().to_string_lossy(), size.0, size.1, n as f64 / s);
+            println!("{parts}");
+            let calls: Vec<String> = super::prof::calls().iter().filter(|c| c.1 > 0).map(|(k, n)| format!("{k:?} {n}")).collect();
+            println!("    calls: {}", calls.join(", "));
+            for t in super::prof::tools() {
+                println!("    uses: {t}");
+            }
         }
     }
+}
+
+/// The 1080p film (when it is here): the same frames on 1, 4 and 8 threads (its first 48 frames,
+/// or PHAI_AV1_FRAMES), and what the stream uses.
+#[test]
+#[ignore]
+fn film_same_on_threads() {
+    let Some(p) = film() else { return };
+    let max: usize = std::env::var("PHAI_AV1_FRAMES").ok().and_then(|t| t.parse().ok()).unwrap_or(48);
+    let bytes = std::fs::read(&p).unwrap();
+    let pk = film_packets(&bytes, max);
+    let decode = |threads: usize| -> Vec<String> {
+        let mut d = Decoder::new();
+        d.set_threads(threads);
+        pk.iter().flat_map(|p| d.decode(p).unwrap()).map(|f| hex(&phai_crypto::md::md5(&frame_bytes(&f)))).collect()
+    };
+    let one = decode(1);
+    assert!(!one.is_empty());
+    for t in [4, 8] {
+        assert_eq!(decode(t), one, "{t} threads differ from 1");
+    }
+    println!("{} frames of the film the same on 1, 4 and 8 threads", one.len());
 }
 
 /// Every vector, frame by frame: prints what matches (run by hand, `--ignored --nocapture`).

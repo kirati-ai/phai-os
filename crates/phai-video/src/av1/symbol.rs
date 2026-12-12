@@ -6,11 +6,15 @@
 
 pub struct SymbolDecoder<'a> {
     data: &'a [u8],
-    /// The next bit of `data` to read.
-    pos: usize,
-    value: u32,
+    /// The next byte of `data` to put in the window.
+    next: usize,
+    /// The spec's SymbolValue followed by the next `count` bits of the tile, inverted as the
+    /// renormalization of 8.2.6 puts them in (bytes past the end read as zeros): SymbolValue is
+    /// `win >> count`. Taking bits a byte at a time instead of a renormalization at a time gives
+    /// the same SymbolValue at every step.
+    win: u64,
+    count: u32,
     range: u32,
-    max_bits: i64,
     /// disable_cdf_update: the CDFs are read but not adapted.
     pub disable_update: bool,
 }
@@ -18,90 +22,98 @@ pub struct SymbolDecoder<'a> {
 impl<'a> SymbolDecoder<'a> {
     /// init_symbol(sz) (8.2.2), sz = data.len().
     pub fn new(data: &'a [u8], disable_update: bool) -> Self {
-        let sz = data.len() as i64;
-        let mut d = SymbolDecoder { data, pos: 0, value: 0, range: 1 << 15, max_bits: 8 * sz - 15, disable_update };
-        let num_bits = (sz * 8).min(15) as u32;
-        let buf = d.bits(num_bits);
-        let padded = buf << (15 - num_bits);
-        d.value = ((1 << 15) - 1) ^ padded;
+        let mut d = SymbolDecoder { data, next: 0, win: 0, count: 0, range: 1 << 15, disable_update };
+        // SymbolValue = ((1 << 15) - 1) ^ f(15): the first 15 bits inverted, then 41 more
+        for _ in 0..7 {
+            d.push_byte();
+        }
+        d.count = 56 - 15;
         d
     }
 
-    /// f(n) from the tile's bytes, n <= 24; the caller never asks past the end (SymbolMaxBits).
+    /// The bits SymbolValue has taken from the tile (15 at init, then each renormalization's),
+    /// past its end included: SymbolMaxBits is 8 * sz - used.
+    fn used(&self) -> i64 {
+        self.next as i64 * 8 - self.count as i64
+    }
+
     #[inline]
-    fn bits(&mut self, n: u32) -> u32 {
-        if n == 0 {
-            return 0;
+    fn push_byte(&mut self) {
+        let b = self.data.get(self.next).copied().unwrap_or(0);
+        self.next += 1;
+        self.win = (self.win << 8) | (b ^ 0xFF) as u64;
+    }
+
+    /// More bits after SymbolValue (at most 48, so SymbolValue, below 1 << 16, stays in 64 bits).
+    #[inline]
+    fn refill(&mut self) {
+        while self.count <= 40 {
+            self.push_byte();
+            self.count += 8;
         }
-        let byte = self.pos >> 3;
-        let mut w = 0u32;
-        for k in 0..4 {
-            w = (w << 8) | *self.data.get(byte + k).unwrap_or(&0) as u32;
-        }
-        let shift = 32 - (self.pos & 7) as u32 - n;
-        self.pos += n as usize;
-        (w >> shift) & ((1u32 << n) - 1)
     }
 
     /// read_symbol(cdf) (8.2.6): `cdf` holds N cumulative values (the last 32768) and the count.
     #[inline]
     pub fn read(&mut self, cdf: &mut [u16]) -> usize {
         let n = cdf.len() - 1;
+        let value = (self.win >> self.count) as u32;
+        let r8 = self.range >> 8;
         let mut cur = self.range;
         let mut prev;
         let mut symbol = 0usize;
         loop {
             prev = cur;
             let f = (1u32 << 15) - cdf[symbol] as u32;
-            cur = ((self.range >> 8) * (f >> 6)) >> 1;
-            cur += 4 * (n - symbol - 1) as u32;
-            if self.value >= cur {
+            cur = ((r8 * (f >> 6)) >> 1) + 4 * (n - symbol - 1) as u32;
+            if value >= cur {
                 break;
             }
             symbol += 1;
         }
-        self.range = prev - cur;
-        self.value -= cur;
-        self.renormalize();
+        self.win -= (cur as u64) << self.count;
+        self.renormalize(prev - cur);
         if !self.disable_update {
             let count = cdf[n];
             let rate = 3 + (count > 15) as u32 + (count > 31) as u32 + (31 - (n as u32).leading_zeros()).min(2);
-            for i in 0..n - 1 {
-                if i < symbol {
-                    // tmp = 0
-                    cdf[i] -= cdf[i] >> rate;
-                } else {
-                    // tmp = 1 << 15
-                    cdf[i] += (((1u32 << 15) - cdf[i] as u32) >> rate) as u16;
-                }
+            let (lo, hi) = cdf[..n - 1].split_at_mut(symbol.min(n - 1));
+            for c in lo {
+                // tmp = 0
+                *c -= *c >> rate;
+            }
+            for c in hi {
+                // tmp = 1 << 15
+                *c += (32768 - *c) >> rate;
             }
             cdf[n] += (count < 32) as u16;
         }
         symbol
     }
 
-    fn renormalize(&mut self) {
-        let bits = 15 - (31 - self.range.leading_zeros());
-        if bits == 0 {
-            return;
+    /// The renormalization of 8.2.6, with the new SymbolRange.
+    #[inline]
+    fn renormalize(&mut self, range: u32) {
+        let bits = range.leading_zeros() - 16;
+        self.range = range << bits;
+        self.count -= bits;
+        if self.count < 16 {
+            self.refill();
         }
-        self.range <<= bits;
-        let num_bits = (bits as i64).min(self.max_bits.max(0)) as u32;
-        let new_data = self.bits(num_bits);
-        let padded = new_data << (bits - num_bits);
-        self.value = padded ^ (((self.value + 1) << bits) - 1);
-        self.max_bits -= bits as i64;
     }
 
-    /// read_bool (8.2.3): an even chance, no adaptation.
+    /// read_bool (8.2.3): read_symbol with the CDF {1 << 14, 1 << 15, 0} and no adaptation.
     #[inline]
     pub fn bool(&mut self) -> bool {
-        let mut cdf = [1u16 << 14, 1 << 15, 0];
-        let keep = self.disable_update;
-        self.disable_update = true;
-        let b = self.read(&mut cdf) == 1;
-        self.disable_update = keep;
-        b
+        let value = (self.win >> self.count) as u32;
+        let cur = ((self.range >> 8) << 7) + 4;
+        if value >= cur {
+            self.win -= (cur as u64) << self.count;
+            self.renormalize(self.range - cur);
+            false
+        } else {
+            self.renormalize(cur);
+            true
+        }
     }
 
     /// read_literal(n) (8.2.5).
@@ -164,9 +176,10 @@ impl<'a> SymbolDecoder<'a> {
     /// exit_symbol's conformance check (8.2.4): the bit at trailingBitPosition is 1 and every
     /// bit after it in the tile is 0.
     pub fn trailing_bits_ok(&self) -> bool {
-        let pos = self.pos as i64;
-        let trailing = pos - (15i64).min(self.max_bits + 15);
         let end = self.data.len() as i64 * 8;
+        let max_bits = end - self.used();
+        let pos = self.used().min(end);
+        let trailing = pos - (15i64).min(max_bits + 15);
         if trailing < 0 || trailing >= end {
             return false;
         }
@@ -180,6 +193,6 @@ impl<'a> SymbolDecoder<'a> {
     /// How far past the tile's data the decoder has read, in bits (padding used; a cut tile
     /// shows here).
     pub fn overrun(&self) -> i64 {
-        (-self.max_bits).max(0)
+        (self.used() - self.data.len() as i64 * 8).max(0)
     }
 }

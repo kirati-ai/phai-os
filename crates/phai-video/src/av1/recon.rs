@@ -10,6 +10,11 @@ use super::transform;
 /// Work space a tile reuses from block to block.
 pub struct Scratch {
     pub plane_tx_type: u8,
+    /// The scan and eob of the coefficients just read (coeffs, 5.11.39): the only places of
+    /// `quant` (and of `dequant` here) that are not zero.
+    pub scan: &'static [u16],
+    pub eob: usize,
+    pub tx: transform::TxBuf,
     pub dequant: Vec<i32>,
     pub residual: Vec<i32>,
     pub pred: Vec<u16>,
@@ -33,6 +38,9 @@ impl Default for Scratch {
     fn default() -> Self {
         Scratch {
             plane_tx_type: 0,
+            scan: &[],
+            eob: 0,
+            tx: Default::default(),
             dequant: vec![0; 32 * 32],
             residual: vec![0; 64 * 64],
             pred: vec![0; 64 * 64],
@@ -148,6 +156,7 @@ impl TileDecoder<'_> {
     /// The intra prediction process (7.11.2).
     #[allow(clippy::too_many_arguments)]
     pub fn predict_intra(&mut self, plane: usize, x: usize, y: usize, have_left: bool, have_above: bool, have_above_right: bool, have_below_left: bool, mode: u8, log2w: usize, log2h: usize) {
+        let _t = super::prof::time(super::prof::Stage::Intra);
         let f = self.f;
         let bd = f.bit_depth;
         let w = 1usize << log2w;
@@ -473,6 +482,7 @@ impl TileDecoder<'_> {
 
     /// The palette prediction process (7.11.4).
     pub fn predict_palette(&mut self, plane: usize, start_x: usize, start_y: usize, x: usize, y: usize, tx_sz: usize) {
+        let _t = super::prof::time(super::prof::Stage::Intra);
         let w = TX_WIDTH[tx_sz] as usize;
         let h = TX_HEIGHT[tx_sz] as usize;
         let palette = match plane {
@@ -492,6 +502,7 @@ impl TileDecoder<'_> {
 
     /// The predict chroma from luma process (7.11.5).
     pub fn predict_chroma_from_luma(&mut self, plane: usize, start_x: usize, start_y: usize, tx_sz: usize) {
+        let _t = super::prof::time(super::prof::Stage::Intra);
         let f = self.f;
         let w = TX_WIDTH[tx_sz] as usize;
         let h = TX_HEIGHT[tx_sz] as usize;
@@ -528,6 +539,7 @@ impl TileDecoder<'_> {
 
     /// The reconstruct process (7.12.3).
     pub fn reconstruct(&mut self, plane: usize, x: usize, y: usize, tx_sz: usize) {
+        let _t = super::prof::time(super::prof::Stage::Recon);
         let f = self.f;
         let h = f.hdr;
         let bd = f.bit_depth;
@@ -540,8 +552,6 @@ impl TileDecoder<'_> {
         let log2h = TX_HEIGHT_LOG2[tx_sz] as usize;
         let w = 1usize << log2w;
         let hh = 1usize << log2h;
-        let tw = w.min(32);
-        let th = hh.min(32);
         let ptt = self.scratch.plane_tx_type;
         let flip_ud = matches!(ptt, FLIPADST_DCT | FLIPADST_ADST | V_FLIPADST | FLIPADST_FLIPADST);
         let flip_lr = matches!(ptt, DCT_FLIPADST | ADST_FLIPADST | H_FLIPADST | FLIPADST_FLIPADST);
@@ -561,36 +571,46 @@ impl TileDecoder<'_> {
         let mut dequant = std::mem::take(&mut self.scratch.dequant);
         let mut residual = std::mem::take(&mut self.scratch.residual);
         let lim = 1i64 << (7 + bd);
-        for i in 0..th {
-            for j in 0..tw {
-                let qv = self.quant[i * tw + j];
-                if qv == 0 {
-                    dequant[i * tw + j] = 0;
-                    continue;
-                }
-                let q = if i == 0 && j == 0 { dc_q } else { ac_q };
-                let q2 = if use_qm {
-                    let m = super::qm::QUANTIZER_MATRIX[qm_level][(plane > 0) as usize][QM_OFFSET[tx_sz] as usize + i * tw + j] as i64;
-                    (q * m + 16) >> 5
-                } else {
-                    q
-                };
-                let dq = qv as i64 * q2;
-                let mag = (dq.abs() & 0xFFFFFF) / dq_denom;
-                let dq2 = if dq < 0 { -mag } else { mag };
-                dequant[i * tw + j] = dq2.clamp(-lim, lim - 1) as i32;
+        let log2tw = log2w.min(5);
+        let scan = self.scratch.scan;
+        let eob = self.scratch.eob.min(scan.len());
+        let qm: &[u8] = if use_qm { &super::qm::QUANTIZER_MATRIX[qm_level][(plane > 0) as usize][QM_OFFSET[tx_sz] as usize..] } else { &[] };
+        // Dequant (7.12.3) of the coefficients read; the rest of `dequant` is zero
+        let mut rows = 0;
+        for &pos in &scan[..eob] {
+            let pos = pos as usize;
+            let qv = self.quant[pos];
+            if qv == 0 {
+                continue;
             }
+            rows = rows.max((pos >> log2tw) + 1);
+            let q = if pos == 0 { dc_q } else { ac_q };
+            let q2 = if use_qm { (q * qm[pos] as i64 + 16) >> 5 } else { q };
+            let dq = qv as i64 * q2;
+            let mag = (dq.abs() & 0xFFFFFF) / dq_denom;
+            let dq2 = if dq < 0 { -mag } else { mag };
+            dequant[pos] = dq2.clamp(-lim, lim - 1) as i32;
         }
-        transform::inverse_2d(&dequant, &mut residual, tx_sz, ptt, self.b.lossless, bd);
+        transform::inverse_2d(&dequant, rows, &mut residual, tx_sz, ptt, self.b.lossless, bd, &mut self.scratch.tx);
+        for &pos in &scan[..eob] {
+            dequant[pos as usize] = 0;
+            self.quant[pos as usize] = 0;
+        }
         let (o, stride) = self.offset(plane, x, y);
         let max = (1i32 << bd) - 1;
         let data = &mut self.planes[plane].data;
         for i in 0..hh {
             let yy = if flip_ud { hh - i - 1 } else { i };
-            for j in 0..w {
-                let xx = if flip_lr { w - j - 1 } else { j };
-                let p = &mut data[o + yy * stride + xx];
-                *p = (*p as i32 + residual[i * w + j]).clamp(0, max) as u16;
+            let dst = &mut data[o + yy * stride..o + yy * stride + w];
+            let res = &residual[i * w..i * w + w];
+            if flip_lr {
+                for (p, &r) in dst.iter_mut().rev().zip(res) {
+                    *p = (*p as i32 + r).clamp(0, max) as u16;
+                }
+            } else {
+                for (p, &r) in dst.iter_mut().zip(res) {
+                    *p = (*p as i32 + r).clamp(0, max) as u16;
+                }
             }
         }
         self.scratch.dequant = dequant;

@@ -31,6 +31,20 @@ pub struct FrameCtx<'a> {
     pub motion_field: Vec<Vec<[i32; 2]>>,
     /// A motion field entry that is not valid.
     pub mf_invalid: [i32; 2],
+    /// xScale and yScale (7.11.3.3) of each reference slot, None when its size is one the
+    /// frame cannot be predicted from (2 * FrameWidth >= RefUpscaledWidth and the rest).
+    pub ref_scale: [Option<(i64, i64)>; 8],
+}
+
+/// xScale and yScale (7.11.3.3) for a reference of ref_up_w x ref_h, or None when its size
+/// breaks the conformance requirements of 7.11.3.3.
+fn ref_scale(h: &FrameHeader, ref_up_w: i64, ref_h: i64) -> Option<(i64, i64)> {
+    let fw = h.frame_width as i64;
+    let fh = h.frame_height as i64;
+    if fw == 0 || fh == 0 || ref_up_w == 0 || ref_h == 0 || 2 * fw < ref_up_w || 2 * fh < ref_h || fw > 16 * ref_up_w || fh > 16 * ref_h {
+        return None;
+    }
+    Some((((ref_up_w << REF_SCALE_SHIFT) + fw / 2) / fw, ((ref_h << REF_SCALE_SHIFT) + fh / 2) / fh))
 }
 
 impl FrameCtx<'_> {
@@ -47,7 +61,7 @@ impl FrameCtx<'_> {
     /// is_scaled (5.11.27).
     pub fn is_scaled(&self, ref_frame: i8) -> bool {
         let h = self.hdr;
-        let idx = h.ref_frame_idx[(ref_frame - LAST_FRAME) as usize];
+        let idx = h.ref_frame_idx[((ref_frame - LAST_FRAME) as usize).min(6)];
         let r = &self.refs[idx];
         let fw = h.frame_width.max(1);
         let fh = h.frame_height.max(1);
@@ -94,6 +108,7 @@ impl FrameMi {
 pub fn decode_frame(seq: &SequenceHeader, hdr: &FrameHeader, refs: &[RefInfo; 8], data: &[Option<Arc<RefData>>; 8], tiles: &[&[u8]], threads: usize) -> Result<RefData, Error> {
     let num_planes = seq.num_planes;
     // the CDFs the frame starts from: the defaults, or a reference's with their counts cleared
+    let copies = super::prof::time(super::prof::Stage::Copies);
     let cdfs = if hdr.primary_ref_frame == PRIMARY_REF_NONE {
         Cdfs::new(hdr.base_q_idx)
     } else {
@@ -114,6 +129,22 @@ pub fn decode_frame(seq: &SequenceHeader, hdr: &FrameHeader, refs: &[RefInfo; 8]
     } else {
         None
     };
+    drop(copies);
+    #[cfg(test)]
+    super::prof::tool(format!(
+        "{}-bit {}, tiles {}x{}, sb {}, lf {}, cdef {}, lr {}, superres {}, grain {}, {}",
+        seq.bit_depth,
+        if hdr.frame_is_intra { "intra" } else { "inter" },
+        hdr.tile_cols,
+        hdr.tile_rows,
+        if seq.use_128x128_superblock { 128 } else { 64 },
+        (hdr.loop_filter_level[0] | hdr.loop_filter_level[1]) != 0,
+        hdr.cdef_bits > 0 || hdr.cdef_y_pri_strength.iter().chain(&hdr.cdef_y_sec_strength).any(|&v| v != 0),
+        hdr.uses_lr,
+        hdr.use_superres,
+        hdr.film_grain.apply_grain,
+        if hdr.reference_select { "compound" } else { "single" }
+    ));
     let sb_size = if seq.use_128x128_superblock { BLOCK_128X128 } else { BLOCK_64X64 };
     let mut f = FrameCtx {
         seq,
@@ -132,9 +163,11 @@ pub fn decode_frame(seq: &SequenceHeader, hdr: &FrameHeader, refs: &[RefInfo; 8]
         bit_depth: seq.bit_depth,
         motion_field: Vec::new(),
         mf_invalid: [-(1 << 15), -(1 << 15)],
+        ref_scale: std::array::from_fn(|i| ref_scale(hdr, refs[i].upscaled_width as i64, refs[i].frame_height as i64)),
     };
     // the motion field estimation (7.9), when the frame uses its references' motion vectors
     if hdr.use_ref_frame_mvs && !hdr.frame_is_intra {
+        let _t = super::prof::time(super::prof::Stage::MotionField);
         f.motion_field = super::mvpred::motion_field_estimation(&f);
     }
     let f = f;
@@ -144,6 +177,7 @@ pub fn decode_frame(seq: &SequenceHeader, hdr: &FrameHeader, refs: &[RefInfo; 8]
     }
     // the tiles, on threads when there are several
     let run = |t: usize| -> Result<TileOut, Error> {
+        let _t = super::prof::time(super::prof::Stage::Tiles);
         let mut td = TileDecoder::new(&f, t, tiles[t]);
         td.decode()?;
         if !td.trailing_bits_ok() {
@@ -188,6 +222,7 @@ pub fn decode_frame(seq: &SequenceHeader, hdr: &FrameHeader, refs: &[RefInfo; 8]
         tile_outs.push(o?);
     }
     // the frame's samples, MiCols*4 x MiRows*4 (to a whole 8x8)
+    let copies = super::prof::time(super::prof::Stage::Copies);
     let mut planes: [Plane; 3] = Default::default();
     for p in 0..num_planes {
         let (sx, sy) = f.ss(p);
@@ -236,18 +271,27 @@ pub fn decode_frame(seq: &SequenceHeader, hdr: &FrameHeader, refs: &[RefInfo; 8]
         row_tile[r] = (hdr.tile_rows - 1) as u16;
     }
     let fmi = FrameMi { tiles: tmis, tile_cols: hdr.tile_cols, col_tile, row_tile };
+    drop(copies);
     // decode_frame_wrapup's filters (7.4): the loop filter, CDEF, superres, loop restoration
     if hdr.loop_filter_level[0] != 0 || hdr.loop_filter_level[1] != 0 {
-        super::lf::loop_filter(&f, &fmi, &mut planes);
+        let _t = super::prof::time(super::prof::Stage::LoopFilter);
+        super::lf::loop_filter(&f, &fmi, &mut planes, threads);
     }
+    let t = super::prof::time(super::prof::Stage::Cdef);
     let cdef_planes = super::cdef::cdef(&f, &fmi, &planes, threads);
+    drop(t);
+    let t = super::prof::time(super::prof::Stage::Superres);
     let (cur, cdef_planes) = if hdr.use_superres && hdr.upscaled_width != hdr.frame_width {
         (super::lr::upscale(&f, &planes), super::lr::upscale(&f, &cdef_planes))
     } else {
         (planes, cdef_planes)
     };
+    drop(t);
+    let t = super::prof::time(super::prof::Stage::LoopRestoration);
     let planes = if hdr.uses_lr { super::lr::loop_restore(&f, &lr_units, &cur, cdef_planes, threads) } else { cdef_planes };
     drop(cur);
+    drop(t);
+    let _t = super::prof::time(super::prof::Stage::Copies);
     // the frame's CDFs after it (frame_end_update_cdf), kept with it (save_cdfs)
     let cdfs = match saved_cdfs {
         Some(c) => c,

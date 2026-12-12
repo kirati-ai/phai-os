@@ -31,6 +31,7 @@ mod lf;
 mod lr;
 mod mvpred;
 mod obu;
+mod prof;
 mod qm;
 mod recon;
 mod symbol;
@@ -350,6 +351,7 @@ impl Decoder {
     /// The output process (7.18): the upscaled frame, UpscaledWidth x FrameHeight, with film
     /// grain when the frame asks for it.
     fn output(&self, seq: &SequenceHeader, info: &RefInfo, data: Option<&RefData>, grain: &header::FilmGrain) -> Result<Frame, Error> {
+        let t = prof::time(prof::Stage::Output);
         let w = info.upscaled_width as usize;
         let h = info.frame_height as usize;
         let (ssx, ssy) = (info.subsampling_x, info.subsampling_y);
@@ -384,7 +386,9 @@ impl Decoder {
             full_range: data.map_or(seq.color_range, |d| d.full_range),
             planes,
         };
+        drop(t);
         if seq.film_grain_params_present && grain.apply_grain && data.is_some() {
+            let _t = prof::time(prof::Stage::FilmGrain);
             grain::apply(seq, grain, &mut f);
         }
         Ok(f)

@@ -263,6 +263,9 @@ pub struct TileDecoder<'a> {
     pub warp: WarpSamples,
     /// Quant (the coefficients of the transform block being read), raster in its coded size.
     pub quant: Vec<i32>,
+    /// The levels read so far (at most 15 before the Golomb part) with 4 zeros after each row
+    /// and 4 rows of zeros below: the contexts of 8.3.2 read their neighbours without tests.
+    levels: Vec<u8>,
     pub color_map_y: Vec<u8>,
     pub color_map_uv: Vec<u8>,
     /// Work space for prediction (recon.rs, inter.rs).
@@ -270,6 +273,9 @@ pub struct TileDecoder<'a> {
 }
 
 const BD_STRIDE: usize = 34;
+
+/// The longest row of `levels`: 32 (the coded width at most) and 4 of padding.
+const LEVELS_STRIDE: usize = 36;
 
 impl<'a> TileDecoder<'a> {
     pub fn new(f: &'a FrameCtx<'a>, tile_num: usize, data: &'a [u8]) -> TileDecoder<'a> {
@@ -341,6 +347,7 @@ impl<'a> TileDecoder<'a> {
             stack: MvStack::default(),
             warp: WarpSamples::default(),
             quant: vec![0; 1024],
+            levels: vec![0; LEVELS_STRIDE * LEVELS_STRIDE],
             color_map_y: vec![0; 64 * 64],
             color_map_uv: vec![0; 64 * 64],
             scratch: Default::default(),
@@ -2449,6 +2456,7 @@ impl<'a> TileDecoder<'a> {
 
     /// coeffs (5.11.39): the coefficients into `quant`; gives eob and keeps PlaneTxType.
     fn coeffs(&mut self, plane: usize, start_x: usize, start_y: usize, tx_sz: usize) -> usize {
+        let _t = super::prof::time(super::prof::Stage::Coeffs);
         let f = self.f;
         let x4 = start_x >> 2;
         let y4 = start_y >> 2;
@@ -2457,7 +2465,8 @@ impl<'a> TileDecoder<'a> {
         let tx_sz_ctx = ((TX_SIZE_SQR[tx_sz] + TX_SIZE_SQR_UP[tx_sz] + 1) >> 1) as usize;
         let ptype = (plane > 0) as usize;
         let seg_eob = if tx_sz == TX_16X64 || tx_sz == TX_64X16 { 512 } else { 1024.min((TX_WIDTH[tx_sz] * TX_HEIGHT[tx_sz]) as usize) };
-        self.quant[..seg_eob].fill(0);
+        // `quant` is all zero here: reconstruct clears the places it was given
+        self.scratch.eob = 0;
         let mut eob = 0usize;
         let mut cul_level = 0u32;
         let mut dc_category = 0u8;
@@ -2564,13 +2573,20 @@ impl<'a> TileDecoder<'a> {
                 }
             }
             eob = eob.min(seg_eob);
+            self.scratch.scan = scan;
+            self.scratch.eob = eob;
             // the levels, from the last back
             let adj = ADJUSTED_TX_SIZE[tx_sz] as usize;
             let bwl = TX_WIDTH_LOG2[adj] as usize;
             let width = 1usize << bwl;
             let height = TX_HEIGHT[adj] as usize;
+            let ls = width + 4;
+            self.levels[..(height + 4) * ls].fill(0);
             for c in (0..eob).rev() {
                 let pos = scan[c] as usize;
+                let row = pos >> bwl;
+                let col = pos & (width - 1);
+                let li = row * ls + col;
                 let mut level;
                 if c == eob - 1 {
                     let ctx = if c == 0 {
@@ -2584,11 +2600,11 @@ impl<'a> TileDecoder<'a> {
                     };
                     level = self.sd.read(&mut self.cdf.coeff_base_eob[tx_sz_ctx][ptype][ctx]) as i32 + 1;
                 } else {
-                    let ctx = coeff_base_ctx(&self.quant, tx_sz, tx_class, bwl, width, height, pos);
+                    let ctx = coeff_base_ctx(&self.levels[li..], ls, tx_sz, tx_class, row, col);
                     level = self.sd.read(&mut self.cdf.coeff_base[tx_sz_ctx][ptype][ctx]) as i32;
                 }
                 if level > NUM_BASE_LEVELS {
-                    let ctx = coeff_br_ctx(&self.quant, tx_class, bwl, height, pos);
+                    let ctx = coeff_br_ctx(&self.levels[li..], ls, tx_class, row, col);
                     for _ in 0..(COEFF_BASE_RANGE / (BR_CDF_SIZE - 1)) {
                         let br = self.sd.read(&mut self.cdf.coeff_br[tx_sz_ctx.min(TX_32X32)][ptype][ctx]) as i32;
                         level += br;
@@ -2597,6 +2613,7 @@ impl<'a> TileDecoder<'a> {
                         }
                     }
                 }
+                self.levels[li] = level as u8;
                 self.quant[pos] = level;
             }
             // the signs and the large levels, from the first
@@ -2754,19 +2771,16 @@ pub fn get_tx_class(t: u8) -> usize {
     }
 }
 
-/// get_coeff_base_ctx (8.3.2) for isEob = 0.
+/// The coeff_base context (8.3.2): `lv` starts at the coefficient's place in the padded
+/// levels (rows `ls` apart).
 #[inline]
-fn coeff_base_ctx(quant: &[i32], tx_sz: usize, tx_class: usize, bwl: usize, width: usize, height: usize, pos: usize) -> usize {
-    let row = pos >> bwl;
-    let col = pos - (row << bwl);
-    let mut mag = 0i32;
-    for idx in 0..SIG_REF_DIFF_OFFSET_NUM {
-        let rr = row as i32 + SIG_REF_DIFF_OFFSET[tx_class][idx][0];
-        let cc = col as i32 + SIG_REF_DIFF_OFFSET[tx_class][idx][1];
-        if rr >= 0 && cc >= 0 && (rr as usize) < height && (cc as usize) < width {
-            mag += quant[((rr as usize) << bwl) + cc as usize].abs().min(3);
-        }
-    }
+fn coeff_base_ctx(lv: &[u8], ls: usize, tx_sz: usize, tx_class: usize, row: usize, col: usize) -> usize {
+    let at = |r: usize, c: usize| lv[r * ls + c].min(3) as u32;
+    let mag = match tx_class {
+        TX_CLASS_2D => at(0, 1) + at(1, 0) + at(1, 1) + at(0, 2) + at(2, 0),
+        TX_CLASS_HORIZ => at(0, 1) + at(1, 0) + at(0, 2) + at(0, 3) + at(0, 4),
+        _ => at(0, 1) + at(1, 0) + at(2, 0) + at(3, 0) + at(4, 0),
+    };
     let ctx = ((mag + 1) >> 1).min(4) as usize;
     if tx_class == TX_CLASS_2D {
         if row == 0 && col == 0 {
@@ -2778,30 +2792,25 @@ fn coeff_base_ctx(quant: &[i32], tx_sz: usize, tx_class: usize, bwl: usize, widt
     ctx + COEFF_BASE_POS_CTX_OFFSET[idx.min(2)] as usize
 }
 
-/// The coeff_br context (8.3.2).
+/// The coeff_br context (8.3.2), from the padded levels as coeff_base_ctx.
 #[inline]
-fn coeff_br_ctx(quant: &[i32], tx_class: usize, bwl: usize, txh: usize, pos: usize) -> usize {
-    let txw = 1usize << bwl;
-    let row = pos >> bwl;
-    let col = pos - (row << bwl);
-    let mut mag = 0i32;
-    for idx in 0..3 {
-        let rr = row as i32 + MAG_REF_OFFSET_WITH_TX_CLASS[tx_class][idx][0];
-        let cc = col as i32 + MAG_REF_OFFSET_WITH_TX_CLASS[tx_class][idx][1];
-        if rr >= 0 && cc >= 0 && (rr as usize) < txh && (cc as usize) < txw {
-            mag += quant[rr as usize * txw + cc as usize].min(COEFF_BASE_RANGE + NUM_BASE_LEVELS + 1);
-        }
-    }
+fn coeff_br_ctx(lv: &[u8], ls: usize, tx_class: usize, row: usize, col: usize) -> usize {
+    let at = |r: usize, c: usize| lv[r * ls + c] as u32;
+    let mag = match tx_class {
+        TX_CLASS_2D => at(0, 1) + at(1, 0) + at(1, 1),
+        TX_CLASS_HORIZ => at(0, 1) + at(1, 0) + at(0, 2),
+        _ => at(0, 1) + at(1, 0) + at(2, 0),
+    };
     let mag = ((mag + 1) >> 1).min(6) as usize;
-    if pos == 0 {
+    if row == 0 && col == 0 {
         mag
-    } else if tx_class == 0 {
+    } else if tx_class == TX_CLASS_2D {
         if row < 2 && col < 2 {
             mag + 7
         } else {
             mag + 14
         }
-    } else if tx_class == 1 {
+    } else if tx_class == TX_CLASS_HORIZ {
         if col == 0 {
             mag + 7
         } else {

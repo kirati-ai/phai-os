@@ -174,6 +174,7 @@ impl TileDecoder<'_> {
 
     /// The find mv stack process (7.10.2).
     pub fn find_mv_stack(&mut self, is_compound: bool) -> Result<(), Error> {
+        let _t = super::prof::time(super::prof::Stage::MvPred);
         let bw4 = self.b.bw4;
         let bh4 = self.b.bh4;
         self.stack.num_mv_found = 0;
@@ -683,6 +684,7 @@ impl TileDecoder<'_> {
 
     /// The find warp samples process (7.10.4).
     pub fn find_warp_samples(&mut self) {
+        let _t = super::prof::time(super::prof::Stage::MvPred);
         let f = self.f;
         let b = self.b.clone();
         self.warp.num_samples = 0;
