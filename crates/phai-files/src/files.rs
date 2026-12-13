@@ -1649,6 +1649,27 @@ impl Program for Files {
         clicked(self, c);
     }
 
+    /// The mouse's side buttons (and a keyboard's browser keys): back and forward through the
+    /// folders, as the buttons at the top do. The rest are not ไฟล์ไผ่'s (false: nothing done).
+    fn app_command(&mut self, c: phai_ui::drawn::AppCommand) -> bool {
+        use phai_ui::drawn::AppCommand::*;
+        let t = &self.tabs[self.shown];
+        let can = match c {
+            Back => !t.back.is_empty(),
+            Forward => !t.forward.is_empty(),
+            _ => false,
+        };
+        if can {
+            let me = &FORM.controls[0];
+            if c == Back {
+                FilesEvents::back(self, me)
+            } else {
+                FilesEvents::forward(self, me)
+            }
+        }
+        can
+    }
+
     fn menu_named(&self, name: &str) -> Option<Vec<MenuItem>> {
         menu_named(name, false)
     }
@@ -2089,6 +2110,26 @@ mod tests {
 
     /// The window as a person uses it: a folder read, a view chosen, a folder made and named, the
     /// files copied and pasted, one to the trash and back, the pane closed and opened.
+    /// The mouse's side buttons go back and forward as the buttons at the top do; with nowhere to
+    /// go, or a command not ไฟล์ไผ่'s, nothing happens (false, so nothing is drawn again).
+    #[test]
+    fn the_side_buttons_go_back_and_forward() {
+        use phai_ui::drawn::AppCommand::*;
+        let home = tmp("side");
+        let docs = home.join("เอกสาร");
+        std::fs::create_dir_all(&docs).unwrap();
+        let mut f = Files::open(home.clone(), home.clone());
+        assert!(!f.app_command(Back), "nowhere to go back");
+        f.go(Loc::Dir(docs.clone()));
+        assert!(f.app_command(Back));
+        assert_eq!(f.dir(), Some(home.as_path()));
+        assert!(f.app_command(Forward));
+        assert_eq!(f.dir(), Some(docs.as_path()));
+        assert!(!f.app_command(Forward), "nowhere further");
+        assert!(!f.app_command(PlayPause), "not ไฟล์ไผ่'s");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
     #[test]
     fn a_person_s_afternoon() {
         let home = tmp("home");
