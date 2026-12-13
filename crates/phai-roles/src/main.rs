@@ -16,7 +16,8 @@
 //! /etc/phai.
 //!
 //! `phai-roles ROLE --picture OUT.png [--scale 2]` draws the window to a PNG (on Windows: an
-//! example office); Phai SQL's other pages with `--page 2..5`. `phai-roles sql --backup nightly`
+//! example office); Phai SQL's other pages with `--page 2..5`; Phai VPN with a
+//! device just added for a person with `--add LOGIN` (its file and QR shown). `phai-roles sql --backup nightly`
 //! copies the databases (the night's job, no window).
 
 mod dhcp;
@@ -87,7 +88,12 @@ fn main() {
             let (seen, real) = (vpn::Seen::read(), true);
             #[cfg(not(unix))]
             let (seen, real) = (vpn::Seen::example(), false);
-            show(&mut vpn::Vpn::new(seen, real), "ทางเข้าออฟฟิศ · Phai VPN", "phai-vpn", after("--picture"), after("--scale"))
+            let mut w = vpn::Vpn::new(seen, real);
+            // a device added for LOGIN first, as the button does: the picture shows its file and QR
+            if let Some(login) = after("--add") {
+                w.add_for(&login);
+            }
+            show(&mut w, "ทางเข้าออฟฟิศ · Phai VPN", "phai-vpn", after("--picture"), after("--scale"))
         }
         "net" => {
             #[cfg(unix)]

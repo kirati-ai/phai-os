@@ -31,5 +31,7 @@ device.Text = Device name (may be empty)
 add.Text = Add device
 # ไฟล์ของอุปกรณ์ใหม่จะขึ้นที่นี่ครั้งเดียว
 l_file.Text = A new device's file shows here, once
+# QR ของไฟล์อุปกรณ์
+qr.Text = QR code of the device's file
 # บันทึก
 save.Text = Save

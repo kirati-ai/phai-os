@@ -113,7 +113,7 @@ on_click = "add"
 kind = "label"
 id = "l_file"
 text = "ไฟล์ของอุปกรณ์ใหม่จะขึ้นที่นี่ครั้งเดียว"
-bounds = [24, 494, 592, 26]
+bounds = [24, 494, 404, 26]
 bold = true
 
 [[control]]
@@ -121,7 +121,14 @@ kind = "textarea"
 id = "file"
 text = ""
 class = "readonly"
-bounds = [24, 524, 592, 154]
+bounds = [24, 524, 404, 154]
+
+# the same file as a QR code, for a phone's VPN program to scan (phai-qr), shown once with it
+[[control]]
+kind = "picture"
+id = "qr"
+text = "QR ของไฟล์อุปกรณ์"
+bounds = [440, 494, 176, 176]
 
 [[control]]
 kind = "label"

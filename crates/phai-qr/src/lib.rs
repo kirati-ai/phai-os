@@ -1,5 +1,5 @@
 //! QR codes, written from ISO/IEC 18004:2015 (docs/blueprint.md 2.3): byte mode (8.4.4), versions
-//! 1 to 10 (up to 213 bytes at level M, plenty for an address), the four error correction levels,
+//! 1 to 40 (up to 2331 bytes at level M: an address, or a VPN device's whole settings), the four error correction levels,
 //! Reed-Solomon over GF(2^8) with x^8 + x^4 + x^3 + x^2 + 1 (7.5.2), the eight masks and their
 //! penalty scores (7.8), format information (7.9) and version information (7.10).
 //!
@@ -44,31 +44,74 @@ impl Level {
     }
 }
 
-/// The highest version written here.
-pub const MAX_VERSION: u8 = 10;
+/// The highest version written here (all of ISO/IEC 18004).
+pub const MAX_VERSION: u8 = 40;
 
-/// Table 9, versions 1-10: for L, M, Q, H, the error correction codewords per block, then
-/// (blocks, data codewords per block) for the first group and the second.
-const BLOCKS: [[(u8, (u8, u8), (u8, u8)); 4]; 10] = [
-    [(7, (1, 19), (0, 0)), (10, (1, 16), (0, 0)), (13, (1, 13), (0, 0)), (17, (1, 9), (0, 0))],
-    [(10, (1, 34), (0, 0)), (16, (1, 28), (0, 0)), (22, (1, 22), (0, 0)), (28, (1, 16), (0, 0))],
-    [(15, (1, 55), (0, 0)), (26, (1, 44), (0, 0)), (18, (2, 17), (0, 0)), (22, (2, 13), (0, 0))],
-    [(20, (1, 80), (0, 0)), (18, (2, 32), (0, 0)), (26, (2, 24), (0, 0)), (16, (4, 9), (0, 0))],
-    [(26, (1, 108), (0, 0)), (24, (2, 43), (0, 0)), (18, (2, 15), (2, 16)), (22, (2, 11), (2, 12))],
-    [(18, (2, 68), (0, 0)), (16, (4, 27), (0, 0)), (24, (4, 19), (0, 0)), (28, (4, 15), (0, 0))],
-    [(20, (2, 78), (0, 0)), (18, (4, 31), (0, 0)), (18, (2, 14), (4, 15)), (26, (4, 13), (1, 14))],
-    [(24, (2, 97), (0, 0)), (22, (2, 38), (2, 39)), (22, (4, 18), (2, 19)), (26, (4, 14), (2, 15))],
-    [(30, (2, 116), (0, 0)), (22, (3, 36), (2, 37)), (20, (4, 16), (4, 17)), (24, (4, 12), (4, 13))],
-    [(18, (2, 68), (2, 69)), (26, (4, 43), (1, 44)), (24, (6, 19), (2, 20)), (28, (6, 15), (2, 16))],
+/// Table 9: the error correction codewords per block, for L, M, Q and H, versions 1 to 40.
+const EC_PER_BLOCK: [[u8; 40]; 4] = [
+    [7, 10, 15, 20, 26, 18, 20, 24, 30, 18, 20, 24, 26, 30, 22, 24, 28, 30, 28, 28, 28, 28, 30, 30, 26, 28, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30],
+    [10, 16, 26, 18, 24, 16, 18, 22, 22, 26, 30, 22, 22, 24, 24, 28, 28, 26, 26, 26, 26, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28],
+    [13, 22, 18, 26, 18, 24, 18, 22, 20, 24, 28, 26, 24, 20, 30, 24, 28, 28, 26, 30, 28, 30, 30, 30, 30, 28, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30],
+    [17, 28, 22, 16, 22, 28, 26, 26, 24, 28, 24, 28, 22, 24, 24, 30, 28, 28, 26, 28, 30, 24, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30],
 ];
 
-/// Annex E: the centres of the alignment patterns, rows and columns alike.
-const ALIGN: [&[usize]; 10] = [&[], &[6, 18], &[6, 22], &[6, 26], &[6, 30], &[6, 34], &[6, 22, 38], &[6, 24, 42], &[6, 26, 46], &[6, 28, 50]];
+/// Table 9: how many blocks, for L, M, Q and H, versions 1 to 40.
+const BLOCK_COUNT: [[u8; 40]; 4] = [
+    [1, 1, 1, 1, 1, 2, 2, 2, 2, 4, 4, 4, 4, 4, 6, 6, 6, 6, 7, 8, 8, 9, 9, 10, 12, 12, 12, 13, 14, 15, 16, 17, 18, 19, 19, 20, 21, 22, 24, 25],
+    [1, 1, 1, 2, 2, 4, 4, 4, 5, 5, 5, 8, 9, 9, 10, 10, 11, 13, 14, 16, 17, 17, 18, 20, 21, 23, 25, 26, 28, 29, 31, 33, 35, 37, 38, 40, 43, 45, 47, 49],
+    [1, 1, 2, 2, 4, 4, 6, 6, 8, 8, 8, 10, 12, 16, 12, 17, 16, 18, 21, 20, 23, 23, 25, 27, 29, 34, 34, 35, 38, 40, 43, 45, 48, 51, 53, 56, 59, 62, 65, 68],
+    [1, 1, 2, 4, 4, 4, 5, 6, 8, 8, 11, 11, 16, 16, 18, 16, 19, 21, 25, 25, 25, 34, 30, 32, 35, 37, 40, 42, 45, 48, 51, 54, 57, 60, 63, 66, 70, 74, 77, 81],
+];
+
+/// The modules a version leaves for data and error correction (Table 1's "data modules"): the
+/// symbol less its finder patterns with separators, timing, alignment patterns, format and
+/// version information and the dark module. Its whole bytes are the codewords, the rest the
+/// remainder bits.
+pub fn data_modules(version: u8) -> usize {
+    let v = version as usize;
+    let mut m = (16 * v + 128) * v + 64;
+    if v >= 2 {
+        let align = v / 7 + 2;
+        m -= (25 * align - 10) * align - 55;
+        if v >= 7 {
+            m -= 36;
+        }
+    }
+    m
+}
+
+/// Table 9 for a version and level: the error correction codewords per block, then (blocks, data
+/// codewords per block) for the first group and the second (one more data codeword each). The
+/// codewords are shared out over the blocks as the standard's table has them: the longer last.
+pub fn blocks(version: u8, level: Level) -> (usize, (usize, usize), (usize, usize)) {
+    let ec = EC_PER_BLOCK[level.index()][version as usize - 1] as usize;
+    let n = BLOCK_COUNT[level.index()][version as usize - 1] as usize;
+    let total = data_modules(version) / 8;
+    let long = total % n;
+    let short_len = total / n - ec;
+    (ec, (n - long, short_len), (long, if long > 0 { short_len + 1 } else { 0 }))
+}
+
+/// Annex E: the centres of the alignment patterns, rows and columns alike: 6, then evenly spaced
+/// (by an even step) to the far side's 7th module from the edge; none for version 1.
+pub fn align(version: u8) -> Vec<usize> {
+    if version == 1 {
+        return Vec::new();
+    }
+    let v = version as usize;
+    let count = v / 7 + 2;
+    let last = 17 + 4 * v - 7;
+    let step = if v == 32 { 26 } else { (v * 4 + count * 2 + 1) / (count * 2 - 2) * 2 };
+    let mut out: Vec<usize> = (0..count - 1).map(|i| last - i * step).collect();
+    out.push(6);
+    out.reverse();
+    out
+}
 
 /// How many data codewords a version and level hold.
 pub fn data_capacity(version: u8, level: Level) -> usize {
-    let (_, (b1, d1), (b2, d2)) = BLOCKS[version as usize - 1][level.index()];
-    b1 as usize * d1 as usize + b2 as usize * d2 as usize
+    let (_, (b1, d1), (b2, d2)) = blocks(version, level);
+    b1 * d1 + b2 * d2
 }
 
 /// How many bytes of data fit (byte mode: 4 bits of mode, 8 or 16 bits of count).
@@ -175,7 +218,7 @@ pub fn version_bits(version: u8) -> u32 {
 /// Why nothing was made.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
-    /// More bytes than version 10 holds at this level.
+    /// More bytes than version 40 holds at this level.
     TooLong { bytes: usize, most: usize },
 }
 
@@ -239,9 +282,9 @@ impl Code {
                 }
             }
         }
-        let centres = ALIGN[self.version as usize - 1];
-        for &cy in centres {
-            for &cx in centres {
+        let centres = align(self.version);
+        for &cy in &centres {
+            for &cx in &centres {
                 let on_finder = (cx == 6 && cy == 6) || (cx == 6 && cy == n - 7) || (cx == n - 7 && cy == 6);
                 if on_finder {
                     continue;
@@ -465,16 +508,16 @@ pub fn data_codewords(data: &[u8], version: u8, level: Level) -> Vec<u8> {
 
 /// Data and error correction codewords, split into blocks and interleaved (7.6).
 pub fn final_codewords(data: &[u8], version: u8, level: Level) -> Vec<u8> {
-    let (ec, (b1, d1), (b2, d2)) = BLOCKS[version as usize - 1][level.index()];
+    let (ec, (b1, d1), (b2, d2)) = self::blocks(version, level);
     let mut blocks: Vec<&[u8]> = Vec::new();
     let mut at = 0;
     for (count, len) in [(b1, d1), (b2, d2)] {
         for _ in 0..count {
-            blocks.push(&data[at..at + len as usize]);
-            at += len as usize;
+            blocks.push(&data[at..at + len]);
+            at += len;
         }
     }
-    let ecs: Vec<Vec<u8>> = blocks.iter().map(|b| reed_solomon(b, ec as usize)).collect();
+    let ecs: Vec<Vec<u8>> = blocks.iter().map(|b| reed_solomon(b, ec)).collect();
     let mut out = Vec::new();
     let longest = blocks.iter().map(|b| b.len()).max().unwrap_or(0);
     for i in 0..longest {
@@ -484,7 +527,7 @@ pub fn final_codewords(data: &[u8], version: u8, level: Level) -> Vec<u8> {
             }
         }
     }
-    for i in 0..ec as usize {
+    for i in 0..ec {
         for e in &ecs {
             out.push(e[i]);
         }
@@ -562,12 +605,53 @@ mod tests {
             let mut c = Code::blank(v, Level::M);
             c.draw_function_patterns();
             let free = c.function.iter().filter(|&&f| !f).count();
-            let remainder = if (2..=6).contains(&v) { 7 } else { 0 };
+            // Table 1's remainder bits
+            let remainder = match v {
+                2..=6 => 7,
+                14..=20 | 28..=34 => 3,
+                21..=27 => 4,
+                _ => 0,
+            };
             for level in [Level::L, Level::M, Level::Q, Level::H] {
-                let (ec, (b1, _), (b2, _)) = BLOCKS[v as usize - 1][level.index()];
-                let total = data_capacity(v, level) + ec as usize * (b1 + b2) as usize;
+                let (ec, (b1, _), (b2, _)) = blocks(v, level);
+                let total = data_capacity(v, level) + ec * (b1 + b2);
                 assert_eq!(total * 8 + remainder, free, "version {v} {level:?}");
             }
+        }
+        // Table 9 as written by hand for versions 1 to 10 (before version 40): the formula gives it back
+        let by_hand: [[(u8, (u8, u8), (u8, u8)); 4]; 10] = [
+            [(7, (1, 19), (0, 0)), (10, (1, 16), (0, 0)), (13, (1, 13), (0, 0)), (17, (1, 9), (0, 0))],
+            [(10, (1, 34), (0, 0)), (16, (1, 28), (0, 0)), (22, (1, 22), (0, 0)), (28, (1, 16), (0, 0))],
+            [(15, (1, 55), (0, 0)), (26, (1, 44), (0, 0)), (18, (2, 17), (0, 0)), (22, (2, 13), (0, 0))],
+            [(20, (1, 80), (0, 0)), (18, (2, 32), (0, 0)), (26, (2, 24), (0, 0)), (16, (4, 9), (0, 0))],
+            [(26, (1, 108), (0, 0)), (24, (2, 43), (0, 0)), (18, (2, 15), (2, 16)), (22, (2, 11), (2, 12))],
+            [(18, (2, 68), (0, 0)), (16, (4, 27), (0, 0)), (24, (4, 19), (0, 0)), (28, (4, 15), (0, 0))],
+            [(20, (2, 78), (0, 0)), (18, (4, 31), (0, 0)), (18, (2, 14), (4, 15)), (26, (4, 13), (1, 14))],
+            [(24, (2, 97), (0, 0)), (22, (2, 38), (2, 39)), (22, (4, 18), (2, 19)), (26, (4, 14), (2, 15))],
+            [(30, (2, 116), (0, 0)), (22, (3, 36), (2, 37)), (20, (4, 16), (4, 17)), (24, (4, 12), (4, 13))],
+            [(18, (2, 68), (2, 69)), (26, (4, 43), (1, 44)), (24, (6, 19), (2, 20)), (28, (6, 15), (2, 16))],
+        ];
+        for (v, row) in by_hand.iter().enumerate() {
+            for (level, &(ec, (b1, d1), (b2, d2))) in [Level::L, Level::M, Level::Q, Level::H].into_iter().zip(row) {
+                let want = (ec as usize, (b1 as usize, d1 as usize), (b2 as usize, d2 as usize));
+                let got = blocks(v as u8 + 1, level);
+                // a second group of none has no length
+                assert_eq!((got.0, got.1, got.2 .0), (want.0, want.1, want.2 .0), "version {} {level:?}", v + 1);
+                if want.2 .0 > 0 {
+                    assert_eq!(got.2 .1, want.2 .1);
+                }
+            }
+        }
+        // Annex E as written by hand for versions 1 to 10, and two from its table beyond
+        let by_hand: [&[usize]; 10] = [&[], &[6, 18], &[6, 22], &[6, 26], &[6, 30], &[6, 34], &[6, 22, 38], &[6, 24, 42], &[6, 26, 46], &[6, 28, 50]];
+        for (v, a) in by_hand.iter().enumerate() {
+            assert_eq!(align(v as u8 + 1), a.to_vec());
+        }
+        assert_eq!(align(32), [6, 34, 60, 86, 112, 138]);
+        assert_eq!(align(40), [6, 30, 58, 86, 114, 142, 170]);
+        // the byte capacities of Table 7 (11-H: 140 data codewords, less 20 bits of mode and count)
+        for (v, l, m, q, h) in [(11, 321, 251, 177, 137), (20, 858, 666, 482, 382), (40, 2953, 2331, 1663, 1273)] {
+            assert_eq!([Level::L, Level::M, Level::Q, Level::H].map(|lv| byte_capacity(v, lv)), [l, m, q, h], "version {v}");
         }
         assert_eq!(byte_capacity(1, Level::M), 14);
         assert_eq!(byte_capacity(10, Level::M), 213);
@@ -605,8 +689,8 @@ mod tests {
             col -= 2;
         }
         let words: Vec<u8> = raw.chunks_exact(8).map(|b| b.iter().fold(0u8, |a, &x| a << 1 | x as u8)).collect();
-        let (ec, (b1, d1), (b2, d2)) = BLOCKS[c.version as usize - 1][level.index()];
-        let lens: Vec<usize> = std::iter::repeat(d1 as usize).take(b1 as usize).chain(std::iter::repeat(d2 as usize).take(b2 as usize)).collect();
+        let (ec, (b1, d1), (b2, d2)) = blocks(c.version, level);
+        let lens: Vec<usize> = std::iter::repeat_n(d1, b1).chain(std::iter::repeat_n(d2, b2)).collect();
         let mut blocks: Vec<Vec<u8>> = vec![Vec::new(); lens.len()];
         let mut it = words.iter();
         for i in 0..*lens.iter().max().unwrap() {
@@ -623,7 +707,7 @@ mod tests {
         }
         // every syndrome S_i = block(α^i) is zero for a codeword without errors
         for b in &blocks {
-            for i in 0..ec as usize {
+            for i in 0..ec {
                 let s = b.iter().fold(0u8, |acc, &w| gf::mul(acc, gf::T.exp[i]) ^ w);
                 assert_eq!(s, 0, "syndrome {i}");
             }
@@ -646,6 +730,10 @@ mod tests {
             ("ไผ่ Phai Server 0.1.0 – ติดตั้งจากมือถือ", Level::Q),
             (&"x".repeat(213)[..], Level::M),
             (&"y".repeat(154)[..], Level::L),
+            // beyond version 10: a VPN device's file (about 350 bytes), and the largest of all
+            (&"[Interface]\nPrivateKey = x\n".repeat(14)[..], Level::L),
+            (&"z".repeat(1000)[..], Level::Q),
+            (&"w".repeat(2331)[..], Level::M),
         ] {
             let c = encode(text.as_bytes(), level).unwrap();
             assert_eq!(read(&c), text.as_bytes(), "{text:?} as version {} {:?} mask {}", c.version, level, c.mask);
@@ -658,7 +746,8 @@ mod tests {
         assert_eq!(encode(&[b'a'; 15], Level::M).unwrap().version, 2);
         let c = encode(b"http://192.168.56.101/phai/", Level::M).unwrap();
         assert_eq!((c.version, c.size), (3, 29), "27 bytes: version 2-M holds 26");
-        assert_eq!(encode(&[0; 214], Level::M), Err(Error::TooLong { bytes: 214, most: 213 }));
+        assert_eq!(encode(&[0; 214], Level::M).unwrap().version, 11);
+        assert_eq!(encode(&[0; 2332], Level::M), Err(Error::TooLong { bytes: 2332, most: 2331 }));
     }
 
     #[test]

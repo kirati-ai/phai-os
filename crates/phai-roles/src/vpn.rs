@@ -219,6 +219,25 @@ pub fn device_name(typed: &str, user: &str, cfg: &VpnConfig) -> Result<String, S
     Ok(name)
 }
 
+/// A device's file as a QR code (phai-qr, level L: the largest modules) with four light modules
+/// round it: its side in pixels and its pixels (R G B A), one pixel a module; the screen draws it
+/// at its own size by the nearest pixel, so the edges stay sharp. None when it does not fit.
+pub fn qr_picture(text: &str) -> Option<(usize, Vec<u8>)> {
+    let code = phai_qr::encode(text.as_bytes(), phai_qr::Level::L).ok()?;
+    let quiet = 4;
+    let side = code.size + 2 * quiet;
+    let mut rgba = vec![255u8; side * side * 4];
+    for y in 0..code.size {
+        for x in 0..code.size {
+            if code.get(x, y) {
+                let i = ((y + quiet) * side + x + quiet) * 4;
+                rgba[i..i + 3].fill(0);
+            }
+        }
+    }
+    Some((side, rgba))
+}
+
 /// The secret in an otpauth URI (`...?secret=BASE32&...`), for typing into a code app.
 pub fn otp_secret(uri: &str) -> Option<String> {
     uri.split(['?', '&']).find_map(|p| p.strip_prefix("secret=")).map(str::to_string)
@@ -417,6 +436,7 @@ impl VpnEvents for Vpn {
         }
         if !secrets.is_empty() {
             self.live.set_text("l_file", "รหัสลับของแอปรหัส 6 หลัก: ให้แต่ละคนใส่ในแอปบนมือถือ");
+            self.live.clear_image("qr");
             self.show_file(secrets.join("\n"));
         }
         if cfg.reach != old.reach && self.seen.on {
@@ -459,6 +479,11 @@ impl VpnEvents for Vpn {
         let kept_ok = self.real && keep_for(&kept, &file, person.uid, person.gid).is_ok();
         #[cfg(not(unix))]
         let kept_ok = false;
+        // the QR is the file alone (a phone's VPN program reads it); the code's secret is said in words
+        match qr_picture(&file) {
+            Some((side, rgba)) => self.live.set_image("qr", side, side, rgba),
+            None => self.live.clear_image("qr"),
+        }
         let mut shown = file;
         if cfg.auth == AuthMode::PasswordTotp {
             match self.totp_secret(&login) {
@@ -466,7 +491,7 @@ impl VpnEvents for Vpn {
                 Err(e) => self.say(format!("ทำรหัสลับไม่ได้: {e}")),
             }
         }
-        self.live.set_text("l_file", format!("ไฟล์ของ {name}: ใส่ในโปรแกรม VPN ของอุปกรณ์ (แบบ WireGuard)"));
+        self.live.set_text("l_file", format!("ไฟล์ของ {name}: สแกน QR หรือใส่ไฟล์ในแอป VPN"));
         self.show_file(shown);
         self.live.edits.insert("device".into(), phai_surface::edit::Edit::new(String::new()));
         self.read_again(false);
@@ -500,6 +525,10 @@ impl VpnEvents for Vpn {
         #[cfg(not(unix))]
         let _ = gone;
         self.read_again(false);
+        // a file shown before may be the one just taken away: nothing of it is left on the screen
+        self.show_file(String::new());
+        self.live.clear_image("qr");
+        self.live.set_text("l_file", "ไฟล์ของอุปกรณ์ใหม่จะขึ้นที่นี่ครั้งเดียว");
         self.say(format!("ลบ {name} แล้ว"));
     }
 }
@@ -592,6 +621,17 @@ impl Program for Vpn {
     }
 }
 
+impl Vpn {
+    /// A new device for `login`, as typing the name and pressing เพิ่มอุปกรณ์ does (`--add`, for a
+    /// picture of the window with a device's file and its QR shown).
+    pub fn add_for(&mut self, login: &str) {
+        self.live.edits.insert("user".into(), phai_surface::edit::Edit::new(login));
+        if let Some(c) = FORM.controls.iter().find(|c| c.id == "add") {
+            Program::clicked(self, c);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -617,6 +657,20 @@ mod tests {
         let off = Vpn::new(Seen::default(), false);
         assert!(off.live.text["state"].starts_with("ปิดอยู่"));
         assert_eq!(off.live.text["toggle"], "เปิดใช้");
+    }
+
+    #[test]
+    fn a_device_file_fits_a_qr() {
+        // a device's file as phai-vpn writes it (about 350 bytes; more with branches' networks)
+        let file = format!(
+            "[Interface]\nPrivateKey = {k}\nAddress = 10.99.0.10/32\nDNS = 10.99.0.1\nMTU = 1420\n\n[Peer]\nPublicKey = {k}\nPresharedKey = {k}\nEndpoint = office.example.co.th:51820\nAllowedIPs = 10.99.0.0/24, 192.168.50.0/24, 192.168.60.0/24\nPersistentKeepalive = 25\n",
+            k = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+        );
+        let (side, rgba) = qr_picture(&file).unwrap();
+        assert_eq!(rgba.len(), side * side * 4);
+        let version = (side - 8 - 17) / 4;
+        assert!((11..=15).contains(&version), "version {version} for {} bytes", file.len());
+        assert!(rgba.chunks(4).all(|p| p == [0, 0, 0, 255] || p == [255, 255, 255, 255]), "black and white only");
     }
 
     #[test]
@@ -681,6 +735,10 @@ mod tests {
         assert!(w.live.text["said"].starts_with("เพิ่ม suda-1 แล้ว"), "{}", w.live.text["said"]);
         assert!(w.text("file").contains("Endpoint = vpn.example.co.th:51820"));
         assert!(w.text("file").contains("รหัสลับของแอปรหัส 6 หลักของ suda"));
+        let pic = &w.live.images["qr"];
+        assert_eq!(pic.w, pic.h);
+        assert!(pic.w >= 21 + 8 && pic.w <= 177 + 8, "a QR of 21 to 177 modules and its quiet zone");
+        assert_eq!(&pic.rgba[..4], &[255, 255, 255, 255], "the quiet zone is light");
 
         // remove: asked once, then gone
         let at = w.live.lists["devices"].rows.iter().position(|r| r.id == "d:somchai-laptop").unwrap();
@@ -691,6 +749,7 @@ mod tests {
         click(&mut w, "remove");
         assert!(!parsed(&w.seen.conf).unwrap().devices.iter().any(|d| d.name == "somchai-laptop"));
         assert_eq!(w.live.text["remove"], "ลบอุปกรณ์");
+        assert!(!w.live.images.contains_key("qr") && w.text("file").is_empty(), "nothing of a shown file stays");
         // turning off asks first too
         click(&mut w, "toggle");
         assert_eq!(w.live.text["toggle"], "ยืนยันปิด");
