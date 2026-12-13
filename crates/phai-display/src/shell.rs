@@ -163,8 +163,8 @@ pub const SERVER_APPS: [App; 16] = [
     App { th: "เว็บเซิร์ฟเวอร์ไผ่", en: "Phai Web", cmd: "phai-roles web", icon: "web" },
     App { th: "ฐานข้อมูลไผ่", en: "Phai SQL", cmd: "phai-roles sql", icon: "sql" },
     App { th: "จดหมายไผ่", en: "Phai Mail", cmd: "phai-roles mail", icon: "mail" },
-    // ทางเข้าออฟฟิศ (docs/vpn.md วพ4): Phai Network's icon until its own is drawn (shown to the owner first)
-    App { th: "ทางเข้าออฟฟิศ", en: "Phai VPN", cmd: "phai-roles vpn", icon: "net" },
+    // ทางเข้าออฟฟิศ (docs/vpn.md วพ4): the shield the owner chose on 2026-12-13
+    App { th: "ทางเข้าออฟฟิศ", en: "Phai VPN", cmd: "phai-roles vpn", icon: "vpn" },
     // the server's network cards, each from DHCP or fixed (เครือข่าย's own program)
     App { th: "เครือข่ายไผ่", en: "Phai Network", cmd: "phai-roles net", icon: "net" },
     App { th: "ไผ่มีอะไรให้", en: "About Phai", cmd: "about", icon: "help" },

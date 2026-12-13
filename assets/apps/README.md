@@ -30,6 +30,7 @@ used before drawing a new one: docs/programs.md. Each file is drawn to be seen o
 | dhcp.svg | แจกที่อยู่ไผ่ · Phai DHCP (2026-12-12) |
 | dns.svg | ชื่อเครื่องไผ่ · Phai DNS (2026-12-12) |
 | net.svg | เครือข่ายไผ่ · Phai Network (2026-12-12) |
+| vpn.svg | ทางเข้าออฟฟิศ · Phai VPN (2026-12-13, the shield the owner chose of three drafts) |
 | saphan-logo.svg | สะพานไผ่ · Saphan Phai: its own mark (phai-browser assets/family/saphan.svg) |
 | sql-logo.svg | ฐานข้อมูลไผ่ · Phai SQL: phai-sql's mark |
 | guide-logo.svg | คู่มือไผ่ · Phai Guide: Studio's ribbon icon help.svg (`currentColor` made `#3c4a55`) |
