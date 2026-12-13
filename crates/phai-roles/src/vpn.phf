@@ -1,0 +1,141 @@
+# Phai VPN (`phai-roles vpn`): the management program of Phai Server's ทางเข้าออฟฟิศ role (docs/vpn.md วพ4;
+# blueprint 7.1 decision 50, role 8). A form for Phai OS, designed in Phai Studio; Studio writes vpn_ui.rs.
+# How the role is, where devices dial, what they reach, how people sign in, the devices, and a new device's file.
+format = 1
+
+[form]
+name = "Vpn"
+title = "ทางเข้าออฟฟิศ · Phai VPN"
+size = [640, 740]
+platform = "phai"
+
+[[control]]
+kind = "label"
+id = "title"
+text = "ทางเข้าออฟฟิศจากที่บ้าน"
+class = "heading"
+bounds = [24, 16, 440, 36]
+
+# เปิดใช้ while the role is off, ปิดใช้ while it is on, ยืนยันปิด after a first press
+[[control]]
+kind = "button"
+id = "toggle"
+text = "เปิดใช้"
+class = "primary"
+image = "power"
+bounds = [476, 16, 140, 36]
+on_click = "toggle"
+
+[[control]]
+kind = "label"
+id = "state"
+text = "กำลังอ่าน…"
+class = "dim"
+bounds = [24, 58, 592, 26]
+
+# the address devices dial: the office's outside name (the router sends the UDP port here)
+[[control]]
+kind = "label"
+id = "l_endpoint"
+text = "ที่อยู่ให้อุปกรณ์ต่อเข้ามา"
+bounds = [24, 98, 180, 26]
+
+[[control]]
+kind = "edit"
+id = "endpoint"
+text = "ชื่อหรือ IP ภายนอกของออฟฟิศ"
+bounds = [210, 92, 406, 38]
+
+[[control]]
+kind = "checkbox"
+id = "office_lan"
+text = "เข้าเครื่องอื่นในออฟฟิศได้ด้วย"
+bounds = [24, 140, 290, 28]
+
+[[control]]
+kind = "checkbox"
+id = "totp"
+text = "ลงชื่อด้วยรหัส 6 หลักจากมือถือด้วย"
+bounds = [324, 140, 292, 28]
+
+[[control]]
+kind = "panel"
+id = "divider"
+text = ""
+class = "line"
+bounds = [24, 182, 592, 1]
+
+[[control]]
+kind = "label"
+id = "l_devices"
+text = "อุปกรณ์ที่ต่อเข้ามาได้"
+bounds = [24, 200, 300, 26]
+bold = true
+
+# the chosen device taken away (ยืนยันลบ after a first press)
+[[control]]
+kind = "button"
+id = "remove"
+text = "ลบอุปกรณ์"
+image = "delete"
+bounds = [466, 196, 150, 34]
+on_click = "remove"
+
+[[control]]
+kind = "list"
+id = "devices"
+text = "ยังไม่มีอุปกรณ์"
+bounds = [24, 236, 592, 196]
+
+# a new device: whose it is, and its name (empty: the person's name and a number)
+[[control]]
+kind = "edit"
+id = "user"
+text = "ชื่อผู้ใช้ของคนนั้น"
+bounds = [24, 444, 200, 38]
+
+[[control]]
+kind = "edit"
+id = "device"
+text = "ชื่ออุปกรณ์ (ว่างได้)"
+bounds = [232, 444, 216, 38]
+
+[[control]]
+kind = "button"
+id = "add"
+text = "เพิ่มอุปกรณ์"
+image = "add"
+bounds = [456, 444, 160, 38]
+on_click = "add"
+
+# the new device's file, shown once: copied into the device's VPN program (WireGuard's format)
+[[control]]
+kind = "label"
+id = "l_file"
+text = "ไฟล์ของอุปกรณ์ใหม่จะขึ้นที่นี่ครั้งเดียว"
+bounds = [24, 494, 592, 26]
+bold = true
+
+[[control]]
+kind = "textarea"
+id = "file"
+text = ""
+class = "readonly"
+bounds = [24, 524, 592, 154]
+
+[[control]]
+kind = "label"
+id = "said"
+text = ""
+bounds = [24, 696, 420, 26]
+anchor = "left bottom"
+
+[[control]]
+kind = "button"
+id = "save"
+text = "บันทึก"
+class = "primary"
+image = "ok"
+bounds = [466, 690, 150, 40]
+anchor = "left bottom"
+on_click = "save"

@@ -1,0 +1,35 @@
+# Vpn (ทางเข้าออฟฟิศ · Phai VPN) in en: key = words, a line each (Phai Studio, docs/phaiform.md "ตารางคำ").
+# An empty one shows the form's own words. \n is a new line.
+
+# ทางเข้าออฟฟิศ · Phai VPN
+form.Title = Phai VPN
+# ทางเข้าออฟฟิศจากที่บ้าน
+title.Text = The way into the office from home
+# เปิดใช้
+toggle.Text = Turn on
+# กำลังอ่าน…
+state.Text = Reading…
+# ที่อยู่ให้อุปกรณ์ต่อเข้ามา
+l_endpoint.Text = Address devices dial
+# ชื่อหรือ IP ภายนอกของออฟฟิศ
+endpoint.Text = The office's outside name or IP
+# เข้าเครื่องอื่นในออฟฟิศได้ด้วย
+office_lan.Text = Reach the office's other machines too
+# ลงชื่อด้วยรหัส 6 หลักจากมือถือด้วย
+totp.Text = Sign in with a 6-digit phone code too
+# อุปกรณ์ที่ต่อเข้ามาได้
+l_devices.Text = Devices that may come in
+# ลบอุปกรณ์
+remove.Text = Remove device
+# ยังไม่มีอุปกรณ์
+devices.Text = No devices yet
+# ชื่อผู้ใช้ของคนนั้น
+user.Text = The person's user name
+# ชื่ออุปกรณ์ (ว่างได้)
+device.Text = Device name (may be empty)
+# เพิ่มอุปกรณ์
+add.Text = Add device
+# ไฟล์ของอุปกรณ์ใหม่จะขึ้นที่นี่ครั้งเดียว
+l_file.Text = A new device's file shows here, once
+# บันทึก
+save.Text = Save

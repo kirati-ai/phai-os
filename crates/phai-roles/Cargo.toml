@@ -1,6 +1,6 @@
 [package]
 name = "phai-roles"
-description = "The management programs of Phai Server's roles, each its own window (Phai DHCP, Phai DNS, Phai Web, Phai Network, Phai SQL, Phai Mail; Phai Studio forms, run as root after the owner's password)"
+description = "The management programs of Phai Server's roles, each its own window (Phai DHCP, Phai DNS, Phai Web, Phai Network, Phai SQL, Phai Mail, Phai VPN; Phai Studio forms, run as root after the owner's password)"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -19,6 +19,8 @@ phai-sys = { path = "../phai-sys" }
 phai-web = { path = "../phai-web" }
 # Phai Mail reads mail.conf and the queue with phai-mail's own readers
 phai-mail = { path = "../phai-mail" }
+# Phai VPN reads and writes vpn.conf with phai-vpn's own reader and writer
+phai-vpn = { path = "../phai-vpn" }
 # Phai SQL reads its users with phai-sql's own reader and sets them with its own set_user
 phai-sql = { path = "../../../phai-sql" }
 # the databases' copies (stage 3: SHA-256, free space, UTC names) and .sql.gz dumps

@@ -6,6 +6,7 @@
 //! - `phai-roles web`: **Phai Web** (web.phf), เว็บเซิร์ฟเวอร์ (`phai-web serve`, docs/web.md);
 //! - `phai-roles sql`: **Phai SQL** (sql.phf), เซิร์ฟเวอร์ฐานข้อมูล (`phai-sql-server`, docs/sql.md);
 //! - `phai-roles mail`: **Phai Mail** (mail.phf), อีเมลของออฟฟิศ (`phai-mail serve`, docs/mail.md);
+//! - `phai-roles vpn`: **Phai VPN** (vpn.phf), ทางเข้าออฟฟิศ (`phai-vpn serve`, docs/vpn.md วพ4);
 //! - `phai-roles net`: **Phai Network** (net.phf), the server's network cards, each from DHCP or
 //!   fixed (phaid's `net-set`): the LAN card the DHCP role serves on gets its fixed address here.
 //!
@@ -29,6 +30,8 @@ mod net_ui;
 mod sql;
 mod sql_data;
 mod sql_ui;
+mod vpn;
+mod vpn_ui;
 mod web;
 mod web_ui;
 
@@ -79,6 +82,13 @@ fn main() {
             let (seen, real) = (mail::Seen::example(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs()), false);
             show(&mut mail::Mail::new(seen, real), "จดหมายไผ่ · Phai Mail", "phai-mail", after("--picture"), after("--scale"))
         }
+        "vpn" => {
+            #[cfg(unix)]
+            let (seen, real) = (vpn::Seen::read(), true);
+            #[cfg(not(unix))]
+            let (seen, real) = (vpn::Seen::example(), false);
+            show(&mut vpn::Vpn::new(seen, real), "ทางเข้าออฟฟิศ · Phai VPN", "phai-vpn", after("--picture"), after("--scale"))
+        }
         "net" => {
             #[cfg(unix)]
             let (seen, real) = (net::Seen::read(), true);
@@ -86,7 +96,7 @@ fn main() {
             let (seen, real) = (net::Seen::example(), false);
             show(&mut net::Net::new(seen, real), "เครือข่ายไผ่ · Phai Network", "phai-network", after("--picture"), after("--scale"))
         }
-        _ => Err("usage: phai-roles dhcp|dns|web|sql|mail|net [--picture OUT.png [--scale 2]]".to_string()),
+        _ => Err("usage: phai-roles dhcp|dns|web|sql|mail|vpn|net [--picture OUT.png [--scale 2]]".to_string()),
     };
     if let Err(e) = r {
         eprintln!("phai-roles: {e}");
