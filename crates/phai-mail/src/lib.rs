@@ -1,0 +1,17 @@
+//! `phai-mail`: Phai Server's mail role (อีเมลของออฟฟิศ; blueprint 7.1 decisions 50 and 55;
+//! docs/mail.md). Stage ม1: mail taken in for the office's own people and groups.
+//!
+//! - [`addr`]: addresses as SMTP carries them (RFC 5321 4.1.2, SMTPUTF8 RFC 6531).
+//! - [`book`]: who has a box: the directory's people and groups from passwd, group and shadow.
+//! - [`settings`]: the settings file, `/etc/phai/mail.conf`.
+//! - [`smtp`]: one connection, the receiving side (RFC 5321, 3207, 1870, 2920, 2034, 6152, 6531).
+//! - [`maildir`]: the boxes on disk (Maildir), one copy for many recipients.
+
+pub mod addr;
+pub mod book;
+pub mod maildir;
+pub mod settings;
+pub mod smtp;
+
+#[cfg(test)]
+mod tests;

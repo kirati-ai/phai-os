@@ -1422,6 +1422,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "phai-mail"
+version = "0.1.0"
+dependencies = [
+ "phai-crypto",
+ "phai-dhcp",
+ "phai-discover",
+ "phai-ssh",
+ "phai-sys",
+ "phai-tls",
+ "phai-web",
+]
+
+[[package]]
 name = "phai-music"
 version = "0.1.0"
 dependencies = [

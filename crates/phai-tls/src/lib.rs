@@ -782,6 +782,11 @@ impl<S: Read + Write> Tls<S> {
         Ok(())
     }
 
+    /// The stream underneath (to set a socket's timeouts while TLS is on it).
+    pub fn get_ref(&self) -> &S {
+        &self.io
+    }
+
     /// Says goodbye (close_notify) and gives the stream back.
     pub fn close(mut self) -> io::Result<S> {
         let _ = self.write_record(21, &[1, 0], 0x0303);
