@@ -1,7 +1,8 @@
 //! Whole numbers of fixed size modulo an odd number, in Montgomery form (P. Montgomery, "Modular
 //! multiplication without trial division", 1985; the CIOS loop of Koc, Acar and Kaliski, 1996):
-//! the arithmetic under RSA (RFC 8017) and the NIST curves (FIPS 186-5). Verification only: the
-//! values are public, so the work is not made constant-time.
+//! the arithmetic under RSA (RFC 8017) and the NIST curves (FIPS 186-5). Not constant-time: for
+//! public values (verification); RSA's private side (rsa.rs) blinds what it raises to its secret
+//! exponent, so the time taken does not follow the message.
 
 /// A number as 32-bit limbs, least significant first.
 pub type Limbs = Vec<u32>;
@@ -46,7 +47,7 @@ pub fn is_zero(a: &[u32]) -> bool {
 }
 
 /// a - b in place (a >= b); the borrow out.
-fn sub_in(a: &mut [u32], b: &[u32]) -> u32 {
+pub fn sub_in(a: &mut [u32], b: &[u32]) -> u32 {
     let mut borrow = 0i64;
     for i in 0..a.len() {
         let d = a[i] as i64 - b.get(i).copied().unwrap_or(0) as i64 - borrow;
@@ -57,7 +58,7 @@ fn sub_in(a: &mut [u32], b: &[u32]) -> u32 {
 }
 
 /// a + b in place; the carry out.
-fn add_in(a: &mut [u32], b: &[u32]) -> u32 {
+pub fn add_in(a: &mut [u32], b: &[u32]) -> u32 {
     let mut carry = 0u64;
     for i in 0..a.len() {
         let s = a[i] as u64 + b.get(i).copied().unwrap_or(0) as u64 + carry;
@@ -65,6 +66,60 @@ fn add_in(a: &mut [u32], b: &[u32]) -> u32 {
         carry = s >> 32;
     }
     carry as u32
+}
+
+/// a * b, as many limbs as both together (schoolbook).
+pub fn mul(a: &[u32], b: &[u32]) -> Limbs {
+    let mut r = vec![0u32; a.len() + b.len()];
+    for (i, &x) in a.iter().enumerate() {
+        let mut c = 0u64;
+        for (j, &y) in b.iter().enumerate() {
+            let s = r[i + j] as u64 + x as u64 * y as u64 + c;
+            r[i + j] = s as u32;
+            c = s >> 32;
+        }
+        r[i + b.len()] = c as u32;
+    }
+    r
+}
+
+/// a * s, one limb longer.
+pub fn mul_small(a: &[u32], s: u32) -> Limbs {
+    let mut r = Vec::with_capacity(a.len() + 1);
+    let mut c = 0u64;
+    for &x in a {
+        let t = x as u64 * s as u64 + c;
+        r.push(t as u32);
+        c = t >> 32;
+    }
+    r.push(c as u32);
+    r
+}
+
+/// a / s and a mod s (s > 0).
+pub fn div_small(a: &[u32], s: u32) -> (Limbs, u32) {
+    let mut q = vec![0u32; a.len()];
+    let mut rem = 0u64;
+    for i in (0..a.len()).rev() {
+        let cur = (rem << 32) | a[i] as u64;
+        q[i] = (cur / s as u64) as u32;
+        rem = cur % s as u64;
+    }
+    (q, rem as u32)
+}
+
+/// The number of bits in a (0 for zero).
+pub fn bits(a: &[u32]) -> usize {
+    match a.iter().rposition(|&x| x != 0) {
+        Some(i) => 32 * i + 32 - a[i].leading_zeros() as usize,
+        None => 0,
+    }
+}
+
+/// a without its high zero limbs, at least one.
+pub fn trim(a: &[u32]) -> Limbs {
+    let n = a.iter().rposition(|&x| x != 0).map_or(1, |i| i + 1);
+    a[..n].to_vec()
 }
 
 /// Arithmetic modulo an odd `m`.
@@ -201,14 +256,48 @@ impl Mont {
         self.pow(x, &to_be(&e, self.n * 4))
     }
 
-    /// x mod m for any x of up to n limbs (by subtracting: for x below a few times m).
+    /// x mod m for x of any length: its limbs taken from the top, each step x = x R + limb done as
+    /// to() of the part so far (x R mod m is mul(x, R^2) of the reduced x).
+    pub fn reduce_long(&self, x: &[u32]) -> Limbs {
+        let n = self.n;
+        let mut acc = vec![0u32; n];
+        let mut chunks: Vec<&[u32]> = x.chunks(n).collect();
+        chunks.reverse();
+        for c in chunks {
+            // acc * 2^(32n) + c, mod m
+            let shifted = if is_zero(&acc) { acc.clone() } else { self.to(&acc) };
+            let mut c = c.to_vec();
+            c.resize(n, 0);
+            acc = self.add(&shifted, &self.reduce(&c));
+        }
+        acc
+    }
+
+    /// x mod m for any x of up to n limbs: by subtracting when x is below a few times m, else bit
+    /// by bit (shift and subtract), so a small m under a big x never takes long.
     pub fn reduce(&self, x: &[u32]) -> Limbs {
         let mut r = x.to_vec();
         r.resize(self.n, 0);
-        while cmp(&r, &self.m) != std::cmp::Ordering::Less {
-            sub_in(&mut r, &self.m);
+        if bits(&r) <= bits(&self.m) + 1 {
+            while cmp(&r, &self.m) != std::cmp::Ordering::Less {
+                sub_in(&mut r, &self.m);
+            }
+            return r;
         }
-        r
+        let mut acc = vec![0u32; self.n + 1];
+        for i in (0..bits(&r)).rev() {
+            let mut carry = (r[i / 32] >> (i % 32)) & 1;
+            for limb in acc.iter_mut() {
+                let nc = *limb >> 31;
+                *limb = (*limb << 1) | carry;
+                carry = nc;
+            }
+            if cmp(&acc, &self.m) != std::cmp::Ordering::Less {
+                sub_in(&mut acc, &self.m);
+            }
+        }
+        acc.truncate(self.n);
+        acc
     }
 
     pub fn limbs(&self) -> usize {

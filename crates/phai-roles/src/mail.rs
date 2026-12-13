@@ -31,6 +31,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 pub const SETTINGS: &str = "/etc/phai/mail.conf";
 const STATUS: &str = "/run/phai-mail/status";
+const DKIM: &str = "/run/phai-mail/dkim";
 /// The role is on: its runlevel link (the link itself; it points at /etc/init.d).
 const ON: &str = "/etc/runlevels/default/phai-mail";
 const QUEUE: &str = "/var/lib/phai-mail/.queue";
@@ -58,6 +59,8 @@ pub struct Seen {
     pub queued: usize,
     /// When it was read (seconds since 1970).
     pub now: u64,
+    /// phai-mail's /run/phai-mail/dkim: `NAME TXT VALUE` for each domain (ม5).
+    pub dkim: String,
 }
 
 fn now() -> u64 {
@@ -85,6 +88,7 @@ impl Seen {
             queue,
             queued,
             now,
+            dkim: read(DKIM),
         }
     }
 
@@ -112,6 +116,7 @@ impl Seen {
             ],
             queued: 2,
             now,
+            dkim: "# example\nphai._domainkey.home.arpa TXT v=DKIM1; k=rsa; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAx3m1t0hQ5pEJ8g0fB2kq7yL9oQ1rN4sV6uW8xZ0aC2eG4iK6mO8qS0uY2wA4cE6gI8kM0oQ2sU4wY6aC8eG0iK2mO4qS6uW8yA0cE2gI4kM6oQ8sU0wY2aC4eG6iK8mO0qS2uW4yA6cE8gI0kM2oQ4sU6wY8aC0eG2iK4mO6qS8uW0yA2cE4gI6kM8oQ0sU2wY4aC6eG8iK0mO2qS4uW6yA8cE0gI2kM4oQ6sU8wY0aC2eG4iK6mO8qS0uW2yA4cE6gI8kM0oQ2sU4wY6aC8eG0iK2mO4qS6uW8yA0cE2gI4kM6oQ8sU0wIDAQAB\n".into(),
         }
     }
 }
@@ -288,6 +293,26 @@ pub fn state_words(on: bool, status: Option<&BTreeMap<String, String>>) -> Strin
 }
 
 /// What people put in their mail program: the server's name, its ports, their login and address.
+/// What the DKIM box says: each domain's record (its name, then the TXT text), or why there is none.
+pub fn dkim_words(file: &str, on: bool) -> String {
+    let lines: Vec<String> = file
+        .lines()
+        .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
+        .filter_map(|l| {
+            let (name, txt) = l.split_once(" TXT ")?;
+            Some(format!("{}  TXT\n\"{}\"", name.trim(), txt.trim()))
+        })
+        .take(20)
+        .collect();
+    if !lines.is_empty() {
+        lines.join("\n\n")
+    } else if on {
+        "กำลังสร้างกุญแจลายเซ็นของโดเมน (ครั้งแรกใช้ไม่กี่วินาที)".into()
+    } else {
+        "เปิดใช้แล้ว ระบบจะสร้างกุญแจลายเซ็นให้แต่ละโดเมนเอง".into()
+    }
+}
+
 pub fn how_words(s: &Settings, status: Option<&BTreeMap<String, String>>) -> (String, String) {
     let host = status.and_then(|s| s.get("hostname")).filter(|h| !h.is_empty()).cloned().unwrap_or_else(|| s.hostname.clone());
     (
@@ -341,6 +366,14 @@ impl Mail {
             let (a, b) = how_words(s, self.seen.status.as_ref());
             self.live.set_text("how", a);
             self.live.set_text("how2", b);
+        }
+        let dkim = dkim_words(&self.seen.dkim, self.seen.on);
+        if self.live.edits.get("dkim").map(|e| e.text.as_str()) != Some(dkim.as_str()) {
+            // read from its start: the record's name first
+            let mut e = phai_surface::edit::Edit::new(dkim);
+            e.caret = 0;
+            e.top = 0;
+            self.live.edits.insert("dkim".into(), e);
         }
         let chosen = self.live.chosen("queue").map(|r| r.id.clone());
         let mut list = List::new(rows(&self.seen.queue, self.seen.queued, self.seen.now));
@@ -630,5 +663,17 @@ mod tests {
         assert!(dir.join("broken.env").exists(), "nothing changed");
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(read_queue(&dir, NOW), (Vec::new(), 0));
+    }
+
+    #[test]
+    fn the_dkim_records_words() {
+        let file = "# comment\nphai._domainkey.home.arpa TXT v=DKIM1; k=rsa; p=AAAA\nphai._domainkey.office.co.th TXT v=DKIM1; k=rsa; p=BBBB\nbroken line\n";
+        assert_eq!(dkim_words(file, true), "phai._domainkey.home.arpa  TXT\n\"v=DKIM1; k=rsa; p=AAAA\"\n\nphai._domainkey.office.co.th  TXT\n\"v=DKIM1; k=rsa; p=BBBB\"");
+        assert!(dkim_words("", true).starts_with("กำลังสร้าง"));
+        assert!(dkim_words("", false).starts_with("เปิดใช้แล้ว"));
+        let w = Mail::new(Seen::example(NOW), false);
+        let e = &w.live.edits["dkim"];
+        assert!(e.text.starts_with("phai._domainkey.home.arpa  TXT\n\"v=DKIM1;"));
+        assert_eq!((e.caret, e.top), (0, 0), "read from its start");
     }
 }

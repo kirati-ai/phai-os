@@ -35,5 +35,7 @@ send_out.Text = Send mail out of the office (over the internet)
 l_via.Text = Send through server
 # ว่างไว้: ส่งตรงตามระเบียน MX
 send_via.Text = Empty: straight to each domain's MX
+# ลายเซ็น DKIM: ใส่ระเบียน TXT นี้ใน DNS ของโดเมน
+l_dkim.Text = DKIM signature: put this TXT record in the domain's DNS
 # บันทึก
 save.Text = Save

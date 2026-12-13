@@ -310,6 +310,10 @@ mod linux {
         log: Mutex<Option<(File, u64)>>,
         /// Queued messages being sent now (one sender each).
         sending: Mutex<HashSet<String>>,
+        /// Each of the office's domains' DKIM key, once read or made (docs/mail.md ม5).
+        signers: Mutex<std::collections::HashMap<String, Arc<phai_mail::dkim::Signer>>>,
+        /// The keys are being made (at the start, or after the domains changed).
+        making_keys: AtomicBool,
     }
 
     impl Shared {
@@ -500,6 +504,8 @@ mod linux {
             locks: Locks::default(),
             append_bytes: AtomicU64::new(0),
             sending: Mutex::new(HashSet::new()),
+            signers: Mutex::new(std::collections::HashMap::new()),
+            making_keys: AtomicBool::new(false),
             active: AtomicUsize::new(0),
             offset: AtomicI32::new(phai_sys::tz::local_offset(now() as i64)),
             log: Mutex::new(None),
@@ -512,6 +518,7 @@ mod linux {
             let sh = shared.clone();
             std::thread::Builder::new().name("outgoing".into()).spawn(move || outgoing(sh)).map_err(|e| e.to_string())?;
         }
+        make_keys(&shared);
         watch(&shared);
         let _ = std::fs::remove_file(STATUS);
         say("stopped");
@@ -552,7 +559,11 @@ mod linux {
                     }
                 }
                 status(&k, shared.tls.read().unwrap_or_else(|e| e.into_inner()).is_some());
+                let domains_changed = k.settings.domains != last.settings.domains;
                 *shared.known.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(k);
+                if domains_changed {
+                    make_keys(shared);
+                }
             }
             shared.offset.store(phai_sys::tz::local_offset(now() as i64), Ordering::Relaxed);
             if now() - last_clean > 3600 {
@@ -686,7 +697,17 @@ mod linux {
         let log = |l: &str| shared.log(l);
         let failed = || shared.guard.failed(&ticket.borrow(), now());
         let logged_in = || shared.guard.logged_in(&mut ticket.borrow_mut());
+        // mail from outside checked by SPF, DKIM and DMARC; the office's own programs on loopback not
+        let judge = |helo: &str, from: &str, open: &mut dyn FnMut() -> std::io::Result<Box<dyn Read>>| {
+            let servers = phai_mail::resolve::nameservers(&std::fs::read_to_string("/etc/resolv.conf").unwrap_or_default());
+            let dns = phai_mail::auth::Dns { servers, until: std::time::Instant::now() + phai_mail::auth::DEADLINE };
+            let mut b = [0u8; 1];
+            urandom(&mut b);
+            phai_mail::auth::judge(&dns, &k.settings.hostname, peer.ip(), helo, from, open, now(), (b[0] as u16 * 100 / 256) as u8)
+        };
+        let outside = kind == Kind::Smtp && !peer.ip().is_loopback() && !peer.ip().to_canonical().is_loopback();
         let ctx = |tls_ready| Ctx {
+            judge: outside.then_some(&judge as phai_mail::smtp::Judge),
             settings: &k.settings,
             book: &k.book,
             store: &shared.store,
@@ -832,7 +853,8 @@ mod linux {
                         let k = sh.known.read().unwrap_or_else(|e| e.into_inner()).clone();
                         let log = |l: &str| sh.log(l);
                         let w = Work { root, settings: &k.settings, book: &k.book, store: &sh.store, now: now(), offset: sh.offset.load(Ordering::Relaxed), log: &log };
-                        let net = RealNet { settings: &k.settings, log: &log };
+                        let sign = |d: &str| signer_for(&sh, &k.settings, d);
+                        let net = RealNet { settings: &k.settings, log: &log, sign: &sign };
                         outbound::work(&w, &id, &net, false);
                         sh.sending.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
                     }
@@ -847,6 +869,68 @@ mod linux {
     struct RealNet<'a> {
         settings: &'a Settings,
         log: &'a dyn Fn(&str),
+        /// The DKIM key for a From's domain, when it is one of the office's.
+        sign: &'a dyn Fn(&str) -> Option<Arc<phai_mail::dkim::Signer>>,
+    }
+
+    /// Random bytes from the kernel (getrandom's device): DKIM keys and their signatures' blinding.
+    fn urandom(buf: &mut [u8]) {
+        if File::open("/dev/urandom").and_then(|mut f| f.read_exact(buf)).is_err() {
+            // never a key from a weak source: the process stops rather than go on
+            say("phai-mail: /dev/urandom could not be read");
+            std::process::exit(1);
+        }
+    }
+
+    /// The DKIM key of `domain` when it is one of the office's: kept, else read or made (a new
+    /// one takes a few seconds; the lock is not held meanwhile).
+    fn signer_for(shared: &Shared, settings: &Settings, domain: &str) -> Option<Arc<phai_mail::dkim::Signer>> {
+        let domain = domain.to_ascii_lowercase();
+        if !settings.domains.contains(&domain) {
+            return None;
+        }
+        if let Some(s) = shared.signers.lock().unwrap_or_else(|e| e.into_inner()).get(&domain) {
+            return Some(s.clone());
+        }
+        match phai_mail::dkim::signer(std::path::Path::new(BOXES), &domain, &mut urandom) {
+            Ok(Some(s)) => {
+                let s = Arc::new(s);
+                shared.signers.lock().unwrap_or_else(|e| e.into_inner()).insert(domain, s.clone());
+                Some(s)
+            }
+            Ok(None) => None,
+            Err(e) => {
+                shared.log(&format!("DKIM key of {domain}: {e}"));
+                None
+            }
+        }
+    }
+
+    /// Every domain's key ready (made when missing), then their DNS records written to
+    /// /run/phai-mail/dkim for Phai Mail to show: in a thread of its own, one at a time.
+    fn make_keys(shared: &Arc<Shared>) {
+        if shared.making_keys.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let sh = shared.clone();
+        let started = std::thread::Builder::new().name("dkim".into()).spawn(move || {
+            let k = sh.known.read().unwrap_or_else(|e| e.into_inner()).clone();
+            let mut text = String::from("# the TXT records the office's domains need for DKIM (docs/mail.md ม5)\n");
+            for d in &k.settings.domains {
+                if let Some(s) = signer_for(&sh, &k.settings, d) {
+                    let (name, txt) = s.record();
+                    text += &format!("{name} TXT {txt}\n");
+                }
+            }
+            let tmp = format!("{RUN}/dkim.new");
+            if std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, format!("{RUN}/dkim"))).is_err() {
+                sh.log("DKIM: /run/phai-mail/dkim could not be written");
+            }
+            sh.making_keys.store(false, Ordering::SeqCst);
+        });
+        if started.is_err() {
+            shared.making_keys.store(false, Ordering::SeqCst);
+        }
     }
 
     #[derive(Clone, Copy, PartialEq, Debug)]
@@ -961,8 +1045,10 @@ mod linux {
                     Err(e) => return Tried::Next(e.to_string()),
                 };
             }
-            let mut f = match File::open(message) {
-                Ok(f) => f,
+            // as it leaves: without Return-Path, signed by DKIM when the From is the office's
+            let _ = size;
+            let (mut f, size) = match phai_mail::dkim::outgoing(message, self.sign, now(), &mut urandom) {
+                Ok(x) => x,
                 Err(e) => return Tried::Done(all(rcpts.len(), Outcome::Later(format!("4.3.0 the queued message: {e}"), 0))),
             };
             match talk.transfer(&caps, from, rcpts, &mut f, size, eight) {

@@ -6,7 +6,7 @@ format = 1
 [form]
 name = "Mail"
 title = "จดหมายไผ่ · Phai Mail"
-size = [640, 660]
+size = [640, 740]
 platform = "phai"
 
 [[control]]
@@ -58,74 +58,89 @@ bold = true
 kind = "list"
 id = "queue"
 text = "ไม่มีเมลค้าง"
-bounds = [24, 190, 592, 150]
+bounds = [24, 190, 592, 130]
 
 [[control]]
 kind = "panel"
 id = "divider"
 text = ""
 class = "line"
-bounds = [24, 356, 592, 1]
+bounds = [24, 336, 592, 1]
 
 [[control]]
 kind = "label"
 id = "l_domain"
 text = "โดเมนของเมล"
-bounds = [24, 378, 180, 26]
+bounds = [24, 358, 180, 26]
 
 [[control]]
 kind = "edit"
 id = "domain"
 text = "ว่างไว้: โดเมนของออฟฟิศ"
-bounds = [210, 372, 406, 38]
+bounds = [210, 352, 406, 38]
 
 [[control]]
 kind = "label"
 id = "l_host"
 text = "ชื่อเซิร์ฟเวอร์เมล"
-bounds = [24, 424, 180, 26]
+bounds = [24, 404, 180, 26]
 
 [[control]]
 kind = "edit"
 id = "hostname"
 text = "ว่างไว้: ชื่อเครื่อง.โดเมน"
-bounds = [210, 418, 406, 38]
+bounds = [210, 398, 406, 38]
 
 [[control]]
 kind = "label"
 id = "l_size"
 text = "ขนาดต่อฉบับ (MiB)"
-bounds = [24, 470, 180, 26]
+bounds = [24, 450, 180, 26]
 
 [[control]]
 kind = "edit"
 id = "max_size"
 text = "25"
-bounds = [210, 464, 100, 38]
+bounds = [210, 444, 100, 38]
 
 [[control]]
 kind = "checkbox"
 id = "send_out"
 text = "ส่งเมลออกนอกออฟฟิศ (ทางอินเทอร์เน็ต)"
-bounds = [24, 516, 592, 28]
+bounds = [330, 450, 286, 28]
 
 [[control]]
 kind = "label"
 id = "l_via"
 text = "ส่งผ่านเซิร์ฟเวอร์"
-bounds = [24, 562, 180, 26]
+bounds = [24, 496, 180, 26]
 
 [[control]]
 kind = "edit"
 id = "send_via"
 text = "ว่างไว้: ส่งตรงตามระเบียน MX"
-bounds = [210, 556, 406, 38]
+bounds = [210, 490, 406, 38]
+
+# DKIM (ม5): the TXT record each domain needs, made by phai-mail; read and copied, never typed
+[[control]]
+kind = "label"
+id = "l_dkim"
+text = "ลายเซ็น DKIM: ใส่ระเบียน TXT นี้ใน DNS ของโดเมน"
+bounds = [24, 540, 592, 26]
+bold = true
+
+[[control]]
+kind = "textarea"
+id = "dkim"
+text = ""
+class = "readonly"
+bounds = [24, 568, 592, 110]
 
 [[control]]
 kind = "label"
 id = "said"
 text = ""
-bounds = [24, 610, 420, 26]
+bounds = [24, 696, 420, 26]
 anchor = "left bottom"
 
 [[control]]
@@ -134,6 +149,6 @@ id = "save"
 text = "บันทึก"
 class = "primary"
 image = "ok"
-bounds = [466, 604, 150, 40]
+bounds = [466, 690, 150, 40]
 anchor = "left bottom"
 on_click = "save"

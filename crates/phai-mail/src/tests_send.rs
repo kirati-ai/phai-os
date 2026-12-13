@@ -87,7 +87,7 @@ fn submit(input: &str, peer: &str, send_out: bool, tls: bool) -> Said {
     };
     let pw = |login: &str, p: &str| !login.is_empty() && p == "Pai-1234";
     let sub = Submit { password_ok: &pw, failed: &failed, logged_in: &|| {} };
-    let ctx = Ctx { settings: &settings, book: &book, store: &store, peer: peer.parse::<IpAddr>().unwrap(), tls_ready: false, clock: &|| (1_797_130_801, 25200), log: &|_| {}, submit: Some(sub) };
+    let ctx = Ctx { settings: &settings, book: &book, store: &store, peer: peer.parse::<IpAddr>().unwrap(), tls_ready: false, clock: &|| (1_797_130_801, 25200), log: &|_| {}, submit: Some(sub), judge: None };
     let end = match smtp::serve(Pipe { input: io::Cursor::new(input.as_bytes().to_vec()), out: out.clone() }, &ctx, tls).unwrap() {
         End::Quit => "quit",
         End::Closed => "closed",
@@ -157,7 +157,7 @@ fn sending_as_oneself_and_out() {
     let kept: Kept = Rc::default();
     let store = Mem(kept);
     let out = Rc::new(RefCell::new(Vec::new()));
-    let ctx = Ctx { settings: &settings, book: &book, store: &store, peer: "127.0.0.1".parse().unwrap(), tls_ready: false, clock: &|| (0, 0), log: &|_| {}, submit: None };
+    let ctx = Ctx { settings: &settings, book: &book, store: &store, peer: "127.0.0.1".parse().unwrap(), tls_ready: false, clock: &|| (0, 0), log: &|_| {}, submit: None, judge: None };
     let input = format!("EHLO x\r\nAUTH PLAIN {PLAIN}\r\nMAIL FROM:<a@b.example>\r\nRCPT TO:<friend@gmail.example>\r\nQUIT\r\n");
     smtp::serve(Pipe { input: io::Cursor::new(input.into_bytes()), out: out.clone() }, &ctx, false).unwrap();
     let t = String::from_utf8_lossy(&out.borrow()).into_owned();

@@ -88,7 +88,7 @@ impl Store for FsStore {
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
         let file = open.open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        Ok(Box::new(FsDraft { file: Some(file), path, size: 0, root: self.root.clone(), host: self.host.clone(), seq: n }))
+        Ok(Box::new(FsDraft { file: Some(file), path, size: 0, root: self.root.clone(), host: self.host.clone(), seq: n, junk: false }))
     }
 }
 
@@ -99,6 +99,8 @@ struct FsDraft {
     root: PathBuf,
     host: String,
     seq: u64,
+    /// Into each box's Junk folder (DMARC p=quarantine).
+    junk: bool,
 }
 
 impl Drop for FsDraft {
@@ -129,8 +131,19 @@ impl Draft for FsDraft {
             _ => false,
         };
         let mut made: Vec<PathBuf> = Vec::new();
+        let junk = self.junk;
         for b in boxes {
             let res = make_box(&self.root, b).and_then(|dir| {
+                let dir = if junk {
+                    let j = dir.join(".Junk");
+                    private_dir(&j)?;
+                    for sub in ["tmp", "new", "cur"] {
+                        private_dir(&j.join(sub))?;
+                    }
+                    j
+                } else {
+                    dir
+                };
                 let to = dir.join("new").join(&name);
                 fs::hard_link(&self.path, &to).map(|_| to)
             });
@@ -154,6 +167,17 @@ impl Draft for FsDraft {
         }
         // Drop removes the .tmp name
         Ok(name)
+    }
+
+    fn reopen(&self) -> io::Result<Box<dyn std::io::Read>> {
+        if let Some(f) = &self.file {
+            f.sync_data()?;
+        }
+        Ok(Box::new(File::open(&self.path)?))
+    }
+
+    fn junk(&mut self) {
+        self.junk = true;
     }
 }
 

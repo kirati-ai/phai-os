@@ -66,6 +66,8 @@ mod linux {
     const WEB_ON: &str = "/etc/runlevels/default/phai-web";
     /// The mail role is turned on: the domain's MX is this server (docs/mail.md ม4).
     const MAIL_ON: &str = "/etc/runlevels/default/phai-mail";
+    /// The mail role's DKIM records, written by phai-mail (docs/mail.md ม5).
+    const MAIL_DKIM: &str = "/run/phai-mail/dkim";
     use phai_dns::{SAVED, STATUS};
     /// Where an older phai-dns (root's) wrote its status.
     const OLD_STATUS: &str = "/run/phai-dns.status";
@@ -174,7 +176,7 @@ mod linux {
         }
         let own: Vec<(Ipv4Addr, u8)> = here.v4.iter().map(|v| (v.0, v.2)).collect();
         let web: Vec<String> = if std::fs::symlink_metadata(WEB_ON).is_ok() { std::fs::read_to_string(WEB_NAMES).unwrap_or_default().lines().map(str::to_string).collect() } else { Vec::new() };
-        let zone = Zone::new(&s.domain, (&hostname, me), &hosts, &nets).with_own(&own).with_aliases(&web).with_mail(std::fs::symlink_metadata(MAIL_ON).is_ok());
+        let zone = Zone::new(&s.domain, (&hostname, me), &hosts, &nets).with_own(&own).with_aliases(&web).with_mail(std::fs::symlink_metadata(MAIL_ON).is_ok()).with_dkim(&std::fs::read_to_string(MAIL_DKIM).unwrap_or_default());
         let ups = if !s.forward.is_empty() {
             s.forward.clone()
         } else {
@@ -277,7 +279,7 @@ mod linux {
         let mut rng = Rng::new();
         let mut pending: Vec<Pending> = Vec::new();
         let mut by_key: HashMap<Key, usize> = HashMap::new();
-        let looked = || (mtime(NAMES), mtime(WEB_NAMES), std::fs::symlink_metadata(WEB_ON).is_ok(), std::fs::symlink_metadata(MAIL_ON).is_ok());
+        let looked = || (mtime(NAMES), mtime(WEB_NAMES), std::fs::symlink_metadata(WEB_ON).is_ok(), std::fs::symlink_metadata(MAIL_ON).is_ok(), mtime(MAIL_DKIM));
         let mut names_seen = looked();
         let mut last_look = Instant::now();
         let mut buf = vec![0u8; 65536];

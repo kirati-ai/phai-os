@@ -332,3 +332,24 @@ fn the_mail_roles_mx() {
     let z = Zone::new("home.arpa", ("office-srv", srv.0), &hosts, &nets).with_own(&[srv]).with_mail(true);
     assert_eq!(ask_in(&z, "mail.home.arpa", TYPE_A).answers[0].data, Data::A(hosts[0].1));
 }
+
+/// The mail role's DKIM keys answered as TXT (ม5): the text in pieces of 255, only under the
+/// office's domain, only while the role is on.
+#[test]
+fn the_mail_roles_dkim_records() {
+    let srv = (Ipv4Addr::new(192, 168, 50, 1), 24);
+    let nets = [(Ipv4Addr::new(192, 168, 50, 0), 24)];
+    let pc = Ipv4Addr::new(192, 168, 50, 100);
+    let ask_in = |z: &Zone, name: &str, qtype: u16| phai_discover::dns::parse(&reply(handle(&query(name, qtype, 1, None), pc, z, &mut Cache::new(1), T))).unwrap();
+    let key = format!("v=DKIM1; k=rsa; p={}", "A".repeat(392));
+    let file = format!("# made by phai-mail\nphai._domainkey.home.arpa TXT {key}\nphai._domainkey.elsewhere.example TXT v=DKIM1; p=B\nbroken\n");
+    let on = Zone::new("home.arpa", ("office-srv", srv.0), &[], &nets).with_own(&[srv]).with_mail(true).with_dkim(&file);
+    let m = ask_in(&on, "phai._domainkey.home.arpa", phai_discover::dns::TYPE_TXT);
+    let Data::Txt(parts) = &m.answers[0].data else { panic!("{m:?}") };
+    assert_eq!(parts.iter().map(|p| p.len()).collect::<Vec<_>>(), [255, key.len() - 255]);
+    assert_eq!(parts.concat(), key.as_bytes());
+    assert_eq!(ask_in(&on, "phai._domainkey.home.arpa", TYPE_A).answers.len(), 0, "the name is there: NODATA");
+    assert_eq!(ask_in(&on, "other._domainkey.home.arpa", phai_discover::dns::TYPE_TXT).flags & 0xf, 3, "another selector: NXDOMAIN");
+    let off = Zone::new("home.arpa", ("office-srv", srv.0), &[], &nets).with_own(&[srv]).with_mail(false).with_dkim(&file);
+    assert_eq!(ask_in(&off, "phai._domainkey.home.arpa", phai_discover::dns::TYPE_TXT).flags & 0xf, 3, "the role off: none");
+}

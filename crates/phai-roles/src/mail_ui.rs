@@ -10,7 +10,7 @@ use phai_surface::{Control, Form, Kind};
 pub static FORM: Form = Form {
     name: "Mail",
     title: "จดหมายไผ่ · Phai Mail",
-    size: [640, 660],
+    size: [640, 740],
     controls: &[
         Control { kind: Kind::Label, id: "title", text: "อีเมลของออฟฟิศ", bounds: [24, 16, 440, 36], anchor: 3, class: "heading", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Button, id: "toggle", text: "เปิดใช้", bounds: [476, 16, 140, 36], anchor: 3, class: "primary", image: "power", font_size: 0, bold: false, on_click: "toggle" },
@@ -18,19 +18,21 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Label, id: "how", text: "ตั้งโปรแกรมเมล: รับ IMAP พอร์ต 993 · ส่งพอร์ต 587", bounds: [24, 92, 592, 26], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "how2", text: "ชื่อผู้ใช้และรหัสผ่านเดียวกับที่เข้าเครื่อง", bounds: [24, 120, 592, 26], anchor: 3, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "l_queue", text: "เมลที่รอส่งออกนอกออฟฟิศ", bounds: [24, 160, 400, 26], anchor: 3, class: "", image: "", font_size: 0, bold: true, on_click: "" },
-        Control { kind: Kind::List, id: "queue", text: "ไม่มีเมลค้าง", bounds: [24, 190, 592, 150], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Panel, id: "divider", text: "", bounds: [24, 356, 592, 1], anchor: 3, class: "line", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Label, id: "l_domain", text: "โดเมนของเมล", bounds: [24, 378, 180, 26], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Edit, id: "domain", text: "ว่างไว้: โดเมนของออฟฟิศ", bounds: [210, 372, 406, 38], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Label, id: "l_host", text: "ชื่อเซิร์ฟเวอร์เมล", bounds: [24, 424, 180, 26], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Edit, id: "hostname", text: "ว่างไว้: ชื่อเครื่อง.โดเมน", bounds: [210, 418, 406, 38], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Label, id: "l_size", text: "ขนาดต่อฉบับ (MiB)", bounds: [24, 470, 180, 26], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Edit, id: "max_size", text: "25", bounds: [210, 464, 100, 38], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Check, id: "send_out", text: "ส่งเมลออกนอกออฟฟิศ (ทางอินเทอร์เน็ต)", bounds: [24, 516, 592, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Label, id: "l_via", text: "ส่งผ่านเซิร์ฟเวอร์", bounds: [24, 562, 180, 26], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Edit, id: "send_via", text: "ว่างไว้: ส่งตรงตามระเบียน MX", bounds: [210, 556, 406, 38], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Label, id: "said", text: "", bounds: [24, 610, 420, 26], anchor: 9, class: "", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Button, id: "save", text: "บันทึก", bounds: [466, 604, 150, 40], anchor: 9, class: "primary", image: "ok", font_size: 0, bold: false, on_click: "save" },
+        Control { kind: Kind::List, id: "queue", text: "ไม่มีเมลค้าง", bounds: [24, 190, 592, 130], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Panel, id: "divider", text: "", bounds: [24, 336, 592, 1], anchor: 3, class: "line", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "l_domain", text: "โดเมนของเมล", bounds: [24, 358, 180, 26], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Edit, id: "domain", text: "ว่างไว้: โดเมนของออฟฟิศ", bounds: [210, 352, 406, 38], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "l_host", text: "ชื่อเซิร์ฟเวอร์เมล", bounds: [24, 404, 180, 26], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Edit, id: "hostname", text: "ว่างไว้: ชื่อเครื่อง.โดเมน", bounds: [210, 398, 406, 38], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "l_size", text: "ขนาดต่อฉบับ (MiB)", bounds: [24, 450, 180, 26], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Edit, id: "max_size", text: "25", bounds: [210, 444, 100, 38], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Check, id: "send_out", text: "ส่งเมลออกนอกออฟฟิศ (ทางอินเทอร์เน็ต)", bounds: [330, 450, 286, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "l_via", text: "ส่งผ่านเซิร์ฟเวอร์", bounds: [24, 496, 180, 26], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Edit, id: "send_via", text: "ว่างไว้: ส่งตรงตามระเบียน MX", bounds: [210, 490, 406, 38], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "l_dkim", text: "ลายเซ็น DKIM: ใส่ระเบียน TXT นี้ใน DNS ของโดเมน", bounds: [24, 540, 592, 26], anchor: 3, class: "", image: "", font_size: 0, bold: true, on_click: "" },
+        Control { kind: Kind::Text, id: "dkim", text: "", bounds: [24, 568, 592, 110], anchor: 3, class: "readonly", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "said", text: "", bounds: [24, 696, 420, 26], anchor: 9, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Button, id: "save", text: "บันทึก", bounds: [466, 690, 150, 40], anchor: 9, class: "primary", image: "ok", font_size: 0, bold: false, on_click: "save" },
     ],
 };
 
@@ -45,6 +47,7 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("hostname.Text", "Empty: machine.domain"),
     ("how.Text", "Mail programs: IMAP on port 993 · sending on port 587"),
     ("how2.Text", "The same user name and password as for the computers"),
+    ("l_dkim.Text", "DKIM signature: put this TXT record in the domain's DNS"),
     ("l_domain.Text", "Mail domains"),
     ("l_host.Text", "Mail server name"),
     ("l_queue.Text", "Mail waiting to go out of the office"),
@@ -82,7 +85,7 @@ pub fn title_in(table: Option<phai_surface::words::Table>) -> &'static str {
 /// The form's theme as designed (its `theme`, the project's sheet): laid over Phai OS's own look.
 pub const THEME_CSS: &str = "";
 /// The controls' own looks (their properties, their states): over the theme.
-pub const OWN_CSS: &str = "#l_queue { font-weight: bold }\n";
+pub const OWN_CSS: &str = "#l_queue { font-weight: bold }\n#l_dkim { font-weight: bold }\n";
 /// The form's sheet, read once: `live.css = sheet()` (None: Phai OS's own look alone).
 pub fn sheet() -> Option<std::sync::Arc<phai_surface::sheet::Sheet>> {
     static SHEET: std::sync::OnceLock<Option<std::sync::Arc<phai_surface::sheet::Sheet>>> = std::sync::OnceLock::new();

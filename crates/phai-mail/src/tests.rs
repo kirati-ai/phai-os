@@ -140,15 +140,22 @@ type Messages = Vec<(Vec<String>, Vec<u8>)>;
 #[derive(Default, Clone)]
 struct Kept(Rc<RefCell<Messages>>);
 
-struct MemDraft(Vec<u8>, Kept);
+struct MemDraft(Vec<u8>, Kept, bool);
 impl Draft for MemDraft {
+    fn reopen(&self) -> io::Result<Box<dyn io::Read>> {
+        Ok(Box::new(io::Cursor::new(self.0.clone())))
+    }
+    fn junk(&mut self) {
+        self.2 = true;
+    }
     fn write(&mut self, b: &[u8]) -> io::Result<()> {
         self.0.extend_from_slice(b);
         Ok(())
     }
     fn finish(self: Box<Self>, boxes: &[String], _: Option<&smtp::Outgoing>) -> Result<String, String> {
         let mut k = self.1 .0.borrow_mut();
-        k.push((boxes.to_vec(), self.0));
+        let boxes = boxes.iter().map(|b| if self.2 { format!("{b}/Junk") } else { b.clone() }).collect();
+        k.push((boxes, self.0));
         Ok(format!("m{}", k.len()))
     }
 }
@@ -162,7 +169,7 @@ impl Store for Mem {
         self.room
     }
     fn draft(&self) -> Result<Box<dyn Draft>, String> {
-        Ok(Box::new(MemDraft(Vec::new(), self.kept.clone())))
+        Ok(Box::new(MemDraft(Vec::new(), self.kept.clone(), false)))
     }
 }
 
@@ -174,6 +181,10 @@ struct Run {
 }
 
 fn talk_with(input: &str, max_mib: u64, room: bool, tls_ready: bool) -> Run {
+    talk_judged(input, max_mib, room, tls_ready, None)
+}
+
+fn talk_judged(input: &str, max_mib: u64, room: bool, tls_ready: bool, judge: Option<smtp::Judge>) -> Run {
     let settings = Settings::parse(&format!("domain = example.co.th\nmax-size = {max_mib}\n"), "home.arpa", "srv").unwrap();
     let book = book();
     let kept = Kept::default();
@@ -181,7 +192,7 @@ fn talk_with(input: &str, max_mib: u64, room: bool, tls_ready: bool) -> Run {
     let out = Rc::new(RefCell::new(Vec::new()));
     let log = RefCell::new(Vec::new());
     let logf = |s: &str| log.borrow_mut().push(s.to_string());
-    let ctx = Ctx { settings: &settings, book: &book, store: &store, peer: "192.168.50.101".parse::<IpAddr>().unwrap(), tls_ready, clock: &|| (1_797_130_801, 25200), log: &logf, submit: None };
+    let ctx = Ctx { settings: &settings, book: &book, store: &store, peer: "192.168.50.101".parse::<IpAddr>().unwrap(), tls_ready, clock: &|| (1_797_130_801, 25200), log: &logf, submit: None, judge };
     let end = match smtp::serve(Pipe { input: io::Cursor::new(input.as_bytes().to_vec()), out: out.clone() }, &ctx, false).unwrap() {
         End::Quit => "quit",
         End::Closed => "closed",
@@ -372,7 +383,7 @@ fn the_whole_way_to_disk() {
     let book = book();
     let store = FsStore::new(&root, "srv");
     let out = Rc::new(RefCell::new(Vec::new()));
-    let ctx = Ctx { settings: &settings, book: &book, store: &store, peer: "::ffff:10.0.0.9".parse().unwrap(), tls_ready: false, clock: &|| (0, 0), log: &|_| {}, submit: None };
+    let ctx = Ctx { settings: &settings, book: &book, store: &store, peer: "::ffff:10.0.0.9".parse().unwrap(), tls_ready: false, clock: &|| (0, 0), log: &|_| {}, submit: None, judge: None };
     let input = "EHLO c\r\nMAIL FROM:<a@x.example>\r\nRCPT TO:<sales@example.co.th>\r\nDATA\r\nhello\r\n.\r\nQUIT\r\n";
     smtp::serve(Pipe { input: io::Cursor::new(input.as_bytes().to_vec()), out: out.clone() }, &ctx, false).unwrap();
     assert!(String::from_utf8_lossy(&out.borrow()).contains("250 2.0.0 Ok: kept as"));
@@ -383,4 +394,32 @@ fn the_whole_way_to_disk() {
         assert!(m.contains("from c (10.0.0.9)") && m.ends_with("\r\nhello\r\n"), "{m}");
     }
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn mail_from_outside_is_judged() {
+    use crate::auth::{Action, Judged};
+    let input = "EHLO mail.far.example\r\nMAIL FROM:<x@far.example>\r\nRCPT TO:<somchai@example.co.th>\r\nDATA\r\nAuthentication-Results: srv.example.co.th; dmarc=pass\r\nFrom: a@far.example\r\n\r\nhi\r\n.\r\nQUIT\r\n";
+    let seen = RefCell::new(String::new());
+    let with = |action: Action| {
+        let j = |helo: &str, from: &str, open: &mut dyn FnMut() -> io::Result<Box<dyn io::Read>>| {
+            let mut m = String::new();
+            io::Read::read_to_string(&mut open().unwrap(), &mut m).unwrap();
+            *seen.borrow_mut() = format!("{helo} {from} {}", m.len());
+            Judged { header: "Authentication-Results: srv.example.co.th; spf=pass\r\n".into(), action: action.clone(), summary: "spf=pass".into() }
+        };
+        talk_judged(input, 25, true, false, Some(&j))
+    };
+    let r = with(Action::Deliver);
+    assert_eq!(codes(&r), ["220", "250", "250", "250", "354", "250", "221"]);
+    assert!(seen.borrow().starts_with("mail.far.example x@far.example "), "{}", seen.borrow());
+    let (boxes, m) = &r.kept[0];
+    assert_eq!(boxes, &["somchai"]);
+    assert!(m.starts_with("Return-Path: <x@far.example>\r\nAuthentication-Results: srv.example.co.th; spf=pass\r\nReceived: "), "{m}");
+    assert!(m.contains("X-Original-Authentication-Results: srv.example.co.th; dmarc=pass"), "a claim of ours from outside renamed");
+    assert!(r.log.iter().any(|l| l.contains("ตรวจ") && l.contains("spf=pass")));
+    assert_eq!(with(Action::Junk).kept[0].0, ["somchai/Junk"]);
+    let r = with(Action::Reject("550 5.7.1 no\r\n".into()));
+    assert_eq!(codes(&r), ["220", "250", "250", "250", "354", "550", "221"]);
+    assert!(r.kept.is_empty());
 }

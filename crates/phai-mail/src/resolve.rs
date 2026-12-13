@@ -158,6 +158,28 @@ pub fn ask(servers: &[IpAddr], name: &str, qtype: u16) -> Result<Message, String
     Err(last)
 }
 
+/// A name's TXT records, each one's strings joined (RFC 7208 3.3, RFC 6376 3.6.2.2); None when
+/// the name does not exist. Err: the question could not be answered (try later: temperror).
+pub fn txt_from(m: &Message) -> Option<Vec<String>> {
+    if m.flags & 0x000f == 3 {
+        return None;
+    }
+    Some(
+        m.answers
+            .iter()
+            .filter_map(|r| match &r.data {
+                Data::Txt(parts) => Some(parts.iter().map(|p| String::from_utf8_lossy(p).into_owned()).collect::<String>()),
+                _ => None,
+            })
+            .take(32)
+            .collect(),
+    )
+}
+
+pub fn txt(servers: &[IpAddr], name: &str) -> Result<Option<Vec<String>>, String> {
+    Ok(txt_from(&ask(servers, name, dns::TYPE_TXT)?))
+}
+
 /// Where `domain`'s mail goes. Err: try later.
 pub fn mx(servers: &[IpAddr], domain: &str) -> Result<Mx, String> {
     let m = ask(servers, domain, dns::TYPE_MX)?;

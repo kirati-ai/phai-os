@@ -21,7 +21,7 @@
 //! - Odd messages: responses sent to us, opcodes other than QUERY, several questions, classes
 //!   other than IN: dropped, NOTIMP, FORMERR, REFUSED.
 
-use phai_discover::dns::{question, ttl_places, Data, Message, Name, Question, Record, TYPE_A, TYPE_MX, TYPE_PTR};
+use phai_discover::dns::{question, ttl_places, Data, Message, Name, Question, Record, TYPE_A, TYPE_MX, TYPE_PTR, TYPE_TXT};
 use std::collections::{BTreeSet, HashMap};
 use std::net::Ipv4Addr;
 
@@ -164,6 +164,8 @@ pub struct Zone {
     aliases: Vec<String>,
     /// The mail role is on (docs/mail.md ม4): the domain's MX is this server, and `mail` is it too.
     pub mail: bool,
+    /// The mail role's DKIM keys (ม5): `SELECTOR._domainkey` under the domain and its TXT text.
+    dkim: Vec<(String, String)>,
 }
 
 fn in_net(a: Ipv4Addr, (n, p): (Ipv4Addr, u8)) -> bool {
@@ -175,7 +177,7 @@ impl Zone {
     /// `hosts` in order of weight: the first given for a name wins its reverse name too. The
     /// server itself comes first.
     pub fn new(domain: &str, server: (&str, Ipv4Addr), hosts: &[(String, Ipv4Addr)], nets: &[(Ipv4Addr, u8)]) -> Zone {
-        let mut z = Zone { domain: domain.split('.').map(str::to_ascii_lowercase).collect(), server: (server.0.to_ascii_lowercase(), server.1), names: HashMap::new(), reverse: HashMap::new(), nets: nets.to_vec(), own: Vec::new(), aliases: Vec::new(), mail: false };
+        let mut z = Zone { domain: domain.split('.').map(str::to_ascii_lowercase).collect(), server: (server.0.to_ascii_lowercase(), server.1), names: HashMap::new(), reverse: HashMap::new(), nets: nets.to_vec(), own: Vec::new(), aliases: Vec::new(), mail: false, dkim: Vec::new() };
         let me = (z.server.0.clone(), server.1);
         for (n, a) in std::iter::once(&me).chain(hosts) {
             let n = n.to_ascii_lowercase();
@@ -220,6 +222,26 @@ impl Zone {
             self = self.with_aliases(&["mail".to_string()]);
         }
         self
+    }
+
+    /// The mail role's DKIM records, as phai-mail writes them (/run/phai-mail/dkim: `NAME TXT
+    /// TEXT` a line): those under this domain are answered (docs/mail.md ม5). At most 20.
+    pub fn with_dkim(mut self, file: &str) -> Zone {
+        let suffix = format!("._domainkey.{}", self.domain.join("."));
+        for l in file.lines().filter(|l| !l.starts_with('#')) {
+            let Some((name, txt)) = l.split_once(" TXT ") else { continue };
+            let name = name.trim().to_ascii_lowercase();
+            let Some(sel) = name.strip_suffix(&suffix) else { continue };
+            if label_ok(sel) && !txt.trim().is_empty() && self.dkim.len() < 20 {
+                self.dkim.push((sel.to_string(), txt.trim().to_string()));
+            }
+        }
+        self
+    }
+
+    /// A DKIM record: its text in pieces of at most 255 bytes (RFC 1035 3.3.14, RFC 6376 3.6.2.2).
+    fn dkim_txt(&self, name: &Name, text: &str) -> Record {
+        Record { name: name.clone(), flush: false, ttl: LOCAL_TTL, data: Data::Txt(text.as_bytes().chunks(255).map(|c| c.to_vec()).collect()) }
     }
 
     /// The domain's MX record: this server at preference 10.
@@ -423,6 +445,11 @@ fn local(labels: &[String], name: &Name, qtype: u16, id: u16, flags: u16, zone: 
                 _ => reply(0, vec![], vec![zone.soa()]),
             },
             [host] => host_answer(host).unwrap_or_else(|| reply(RCODE_NXDOMAIN, vec![], vec![zone.soa()])),
+            [sel, dk] if dk == "_domainkey" && zone.mail => match zone.dkim.iter().find(|(s, _)| s == sel) {
+                Some((_, text)) if qtype == TYPE_TXT || qtype == 255 => reply(0, vec![zone.dkim_txt(name, text)], vec![]),
+                Some(_) => reply(0, vec![], vec![zone.soa()]),
+                None => reply(RCODE_NXDOMAIN, vec![], vec![zone.soa()]),
+            },
             _ => reply(RCODE_NXDOMAIN, vec![], vec![zone.soa()]),
         });
     }

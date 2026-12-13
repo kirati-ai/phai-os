@@ -11,10 +11,11 @@ license.workspace = true
 phai-discover = { path = "../phai-discover" }
 phai-sys = { path = "../phai-sys" }
 phai-ssh = { path = "../phai-ssh" }
+# DKIM (RFC 6376): RSA and Ed25519 signatures, SHA-256
+phai-crypto = { path = "../phai-crypto" }
 
 # STARTTLS is the Linux server's only
 [target.'cfg(target_os = "linux")'.dependencies]
 phai-tls = { path = "../phai-tls" }
-phai-crypto = { path = "../phai-crypto" }
 phai-web = { path = "../phai-web" }
 phai-dhcp = { path = "../phai-dhcp" }

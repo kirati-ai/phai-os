@@ -52,7 +52,17 @@ pub trait Draft {
     /// Into every box (logins), and into the queue for `out` (addresses of other domains) when
     /// some; its name back. All or nothing.
     fn finish(self: Box<Self>, boxes: &[String], out: Option<&Outgoing>) -> Result<String, String>;
+    /// What was written so far, from its start (to check it before it is kept).
+    fn reopen(&self) -> io::Result<Box<dyn Read>> {
+        Err(io::Error::other("this store cannot read a draft back"))
+    }
+    /// Into each box's Junk folder instead of its inbox (DMARC p=quarantine).
+    fn junk(&mut self) {}
 }
+
+/// SPF, DKIM and DMARC for mail coming in on port 25 (ม5): given the HELO name, the MAIL FROM
+/// address and the message from its start.
+pub type Judge<'a> = &'a dyn Fn(&str, &str, &mut dyn FnMut() -> io::Result<Box<dyn Read>>) -> crate::auth::Judged;
 
 /// A message's way out of the office (ม3).
 pub struct Outgoing {
@@ -82,6 +92,8 @@ pub struct Ctx<'a> {
     pub log: &'a dyn Fn(&str),
     /// Some: a submission port (587, 465), not port 25.
     pub submit: Option<Submit<'a>>,
+    /// Some: mail from outside is checked (port 25, not the office's own programs on loopback).
+    pub judge: Option<Judge<'a>>,
 }
 
 /// How a connection ended.
@@ -713,6 +725,32 @@ fn data<C: Conn>(l: &mut Lines<C>, ctx: &Ctx, t: &Txn, helo: Option<&(String, bo
         "451 4.3.0 Cannot keep the message now, try later\r\n".into()
     } else {
         let out = (!t.out.is_empty()).then(|| Outgoing { from: from.clone(), to: t.out.clone() });
+        let mut refused = None;
+        if let (None, Some(judge)) = (user, ctx.judge) {
+            let j = judge(&name, &from, &mut || draft.reopen());
+            (ctx.log)(&format!("ตรวจ {} <{from}>: {}", ctx.peer, j.summary));
+            match &j.action {
+                crate::auth::Action::Reject(r) => refused = Some(r.clone()),
+                _ => {
+                    // the results on top: a second draft, the first dropped (and removed)
+                    let again = draft.reopen().map_err(|e| e.to_string()).and_then(|r| {
+                        let mut d2 = ctx.store.draft()?;
+                        crate::auth::rewrite(r, &j.header, &ctx.settings.hostname, &mut |b| d2.write(b)).map_err(|e| e.to_string())?;
+                        Ok(d2)
+                    });
+                    match again {
+                        Ok(d2) => draft = d2,
+                        Err(e) => (ctx.log)(&format!("Authentication-Results not added: {e}")),
+                    }
+                    if j.action == crate::auth::Action::Junk {
+                        draft.junk();
+                    }
+                }
+            }
+        }
+        if let Some(r) = refused {
+            return Ok(DataEnd::Reply(r));
+        }
         match draft.finish(&t.boxes, out.as_ref()) {
             Ok(id) => {
                 let to: Vec<String> = t.rcpts.iter().map(|r| format!("<{}>", r.text())).chain(t.out.iter().map(|a| format!("<{a}> (ส่งออก)"))).collect();

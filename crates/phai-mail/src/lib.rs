@@ -8,8 +8,10 @@
 //! - [`maildir`]: the boxes on disk (Maildir), one copy for many recipients.
 
 pub mod addr;
+pub mod auth;
 pub mod book;
 pub mod client;
+pub mod dkim;
 pub mod dsn;
 pub mod imap;
 pub mod imapwire;
