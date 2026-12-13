@@ -64,11 +64,17 @@ if [ "$arch" = x86_64 ]; then
 fi
 # the database role (decision 50, role 4; docs/sql.md): phai-sql's own server, built from its repository
 # into phai-os's target folder (its repository is only read)
-sql=${PHAI_SQL:-$root/../phai-sql}
-[ -f "$sql/Cargo.toml" ] || die "no phai-sql at $sql (the database role needs it; PHAI_SQL=its folder)"
-echo ">>> phai-sql-server from $sql"
-CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld 	cargo build --offline --release --target "$arch-unknown-linux-musl" --manifest-path "$sql/Cargo.toml" --target-dir "$root/target/phai-sql" --bin phai-sql-server
-cp "$root/target/phai-sql/$arch-unknown-linux-musl/release/phai-sql-server" "$server/iso/overlay/usr/local/bin/phai-sql-server"
+# PHAI_SQL_KEEP=1: the phai-sql-server already in the overlay (from the last build) goes on the CD as it is,
+# not built again (the owner, 2026-12-13, for a CD to boot on a friend's machine: "ไม่เอา ฐานข้อมูล")
+if [ "${PHAI_SQL_KEEP:-}" = 1 ] && [ -f "$server/iso/overlay/usr/local/bin/phai-sql-server" ]; then
+	echo ">>> phai-sql-server kept from the last build (PHAI_SQL_KEEP=1)"
+else
+	sql=${PHAI_SQL:-$root/../phai-sql}
+	[ -f "$sql/Cargo.toml" ] || die "no phai-sql at $sql (the database role needs it; PHAI_SQL=its folder)"
+	echo ">>> phai-sql-server from $sql"
+	CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld 	cargo build --offline --release --target "$arch-unknown-linux-musl" --manifest-path "$sql/Cargo.toml" --target-dir "$root/target/phai-sql" --bin phai-sql-server
+	cp "$root/target/phai-sql/$arch-unknown-linux-musl/release/phai-sql-server" "$server/iso/overlay/usr/local/bin/phai-sql-server"
+fi
 printf '%s\n' "$version" > "$server/iso/VERSION"
 rm -f "$server/iso/test-key.pub"
 [ -n "$test_build" ] && cp "$KEY.pub" "$server/iso/test-key.pub"
