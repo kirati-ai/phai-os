@@ -28,6 +28,10 @@ mod progress;
 #[allow(clippy::single_match)] // Studio writes a one-button form's click as a match
 mod progress_ui;
 mod recover;
+mod status;
+#[allow(clippy::single_match)] // Studio writes a one-button form's click as a match
+mod status_ui;
+mod message_ui;
 mod people_ui;
 mod recover_ui;
 mod shares_ui;
@@ -519,61 +523,6 @@ fn look_version() -> String {
     format!("{h:08x}")
 }
 
-/// The status page's big word: ปกติ, or เตือน and why.
-fn verdict(s: &Status) -> (&'static str, Vec<&'static str>) {
-    let mut why = Vec::new();
-    if s.machine.memory.used_percent() >= 90 {
-        why.push("หน่วยความจำใกล้เต็ม");
-    }
-    if s.machine.load[1] > 4.0 {
-        why.push("เครื่องทำงานหนักมาตลอด 5 นาที");
-    }
-    (if why.is_empty() { "ปกติ" } else { "เตือน" }, why)
-}
-
-fn status_body(s: &Status, host: &str) -> String {
-    let m = &s.machine;
-    let (word, why) = verdict(s);
-    let (cls, ic) = if why.is_empty() { ("ok", "ok") } else { ("warn", "warning") };
-    let mut out = format!("<p class=\"big {cls}\">{}{word}</p>", icon(ic, 64));
-    for w in why {
-        out += &format!("<p class=\"why\">{w}</p>");
-    }
-    let mib = |k: u64| k / 1024;
-    let rows = [
-        ("ชื่อเครื่อง", escape(&m.hostname)),
-        ("ระบบ", escape(&phai_sys::thai_first(&m.os.name))),
-        ("ติดตั้งอยู่ที่", match &s.installed_on {
-            Some(d) => format!("ดิสก์ {}", escape(d)),
-            None => "รันจากแผ่น ยังไม่ได้ติดตั้ง".to_string(),
-        }),
-        ("เปิดมาแล้ว", phai_sys::duration_th(m.uptime_seconds)),
-        ("หน่วยความจำ", format!("ใช้ {} จาก {} MiB ({}%)", mib(m.memory.used_kib()), mib(m.memory.total_kib), m.memory.used_percent())),
-        ("ภาระเครื่อง", format!("{:.2} · {:.2} · {:.2} (1, 5, 15 นาที)", m.load[0], m.load[1], m.load[2])),
-        ("ตัวดูแลระบบ", format!("ทำงานอยู่ ใช้ {} KiB", s.phaid_rss_kib)),
-    ];
-    out += "<table>";
-    for (k, v) in rows {
-        let ic = match k {
-            "ชื่อเครื่อง" => "office",
-            "ติดตั้งอยู่ที่" => "disk",
-            "เปิดมาแล้ว" => "clock",
-            "หน่วยความจำ" => "memory",
-            "ภาระเครื่อง" => "network",
-            "ระบบ" => "settings",
-            "ตัวดูแลระบบ" => "user",
-            _ => "help",
-        };
-        out += &format!("<tr><th>{}{k}</th><td>{v}</td></tr>", icon(ic, 20));
-    }
-    out += "</table>";
-    out += &format!(
-        "<div class=\"qr\"><img src=\"/phai/qr.svg\" alt=\"\" width=\"160\" height=\"160\"><p>สแกนเพื่อเปิดหน้านี้บนมือถือ<br><small>http://{}/phai/</small></p></div><p class=\"note\">หน้านี้ปรับเองทุก 30 วินาที · <a href=\"/phai/thanks\">ขอบคุณ</a></p>",
-        escape(host)
-    );
-    out
-}
-
 /// The answer to an address outside the office (docs/admin.md 1).
 fn outside_body() -> String {
     done_body("หน้าจัดการเครื่องเปิดได้จากเครือข่ายในออฟฟิศเท่านั้น")
@@ -591,8 +540,11 @@ fn backup_failed(e: &str) -> String {
     why.to_string()
 }
 
+/// A page of one message: the form message.phf (Studio's), its words `text`.
 fn done_body(text: &str) -> String {
-    format!("<p class=\"big\">{text}</p>")
+    let mut live = message_ui::FORM.live();
+    live.set_text("words", text);
+    phai_surface::html::page_with_icons(&message_ui::FORM, &live, "", &[], |n| icons::icon(n, 20))
 }
 
 impl<W: Work> Admin<W> {
@@ -789,12 +741,14 @@ impl<W: Work> Admin<W> {
                 Err(_) => Response::new(404),
             },
             ("/phai/", true, _) => match self.work.status() {
-                Ok(s) => html(&format!("สถานะ {}", s.machine.hostname), "/phai/", status_body(&s, &host), Some(30)),
+                Ok(s) => html(&format!("สถานะ {}", s.machine.hostname), "/phai/", status::body(&s, &host), Some(30)),
                 Err(e) => {
                     self.work.log(&format!("phaid: status for the page: {e}"));
                     Response::html(500, page("สถานะ", "/phai/", &who, &done_body("อ่านสถานะเครื่องไม่ได้"), Some(30)))
                 }
             },
+            // the status page's ขอบคุณ (a form's button) posts here: the page is a GET
+            ("/phai/thanks", false, "POST") => Response::see_other("/phai/thanks"),
             ("/phai/thanks", true, _) => html("ขอบคุณ", "", thanks::body(&thanks::parse_apk_list(&self.work.packages()), &phai_sys::clean::phai_programs_here()), None),
             ("/phai/login", true, _) => {
                 if signed_in {

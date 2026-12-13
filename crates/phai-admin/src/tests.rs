@@ -245,7 +245,12 @@ fn the_status_page() {
     let r = a.handle(&request("GET", "/phai/", None, ""), NOW);
     assert_eq!(r.status, 200);
     let t = text(&r);
-    assert!(t.contains("<p class=\"big ok\"><svg class=\"i\" width=\"64\"") && t.contains("ปกติ</p>"), "the big word with its 64 px icon");
+    assert!(t.contains("<h1 id=\"fine\" class=\"phai-label heading\" dir=\"auto\"><svg") && t.contains("ปกติ</h1>") && !t.contains("id=\"warn\""), "the big word with its icon: {t}");
+    assert!(t.contains("<table id=\"facts\"") && t.contains("ชื่อเครื่อง</th><td dir=\"auto\">"), "the facts a table: {t}");
+    assert!(t.contains("<img id=\"qr\" class=\"phai-picture\" src=\"/phai/qr.svg\"") && t.contains("http://phai.local/phai/"), "{t}");
+    assert!(t.contains("action=\"/phai/thanks\"") && t.contains("value=\"thanks\""), "ขอบคุณ posts to the thanks page");
+    let thanks = a.handle(&request("POST", "/phai/thanks", None, "button=thanks"), NOW);
+    assert_eq!((thanks.status, thanks.header("location")), (303, Some("/phai/thanks")));
     assert!(t.contains("1 ชั่วโมง 2 นาที"), "uptime in Thai: {t}");
     assert!(t.contains("ใช้ 107 จาก 1982 MiB (5%)"));
     assert!(t.contains("ดิสก์ /dev/sda"));
@@ -731,4 +736,18 @@ fn http_goes_to_https_once_installed() {
     assert_eq!(https_location(Some("[fd00::1]:80"), "s", "/phai/"), "https://[fd00::1]/phai/");
     assert_eq!(https_location(Some("192.168.50.1"), "s", "/phai/"), "https://192.168.50.1/phai/");
     assert_eq!(https_location(None, "s", "*"), "https://s/phai/");
+}
+
+/// The status page says เตือน and why when the memory is nearly full; the big word ปกติ is gone.
+#[test]
+fn the_status_page_warns() {
+    let mut s = admin(true).work().status().unwrap();
+    s.installed_on = None;
+    s.machine.memory.total_kib = 1000;
+    s.machine.memory.in_use_kib = 950;
+    s.machine.load = [0.1, 5.0, 1.0];
+    let t = status::body(&s, "x<y");
+    assert!(t.contains("id=\"warn\"") && !t.contains("id=\"fine\""), "{t}");
+    assert!(t.contains("หน่วยความจำใกล้เต็ม<br>เครื่องทำงานหนักมาตลอด 5 นาที"), "{t}");
+    assert!(t.contains("รันจากแผ่น ยังไม่ได้ติดตั้ง") && t.contains("http://x&lt;y/phai/"), "the Host escaped: {t}");
 }

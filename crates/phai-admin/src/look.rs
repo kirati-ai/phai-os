@@ -47,7 +47,7 @@ h1{font-size:1.45em;font-weight:650;color:var(--ink);text-shadow:0 0 18px rgba(4
 .ok{color:#3dff97;text-shadow:0 0 22px rgba(43,255,138,.75),0 0 2px #b7ffd8}
 .ok .i,.good .i,.phai-label.success .i{filter:drop-shadow(0 0 10px rgba(43,255,138,.8))}
 .warn{color:#ffc65c;text-shadow:0 0 20px rgba(255,180,60,.6)}
-.why{color:#ffc65c;font-weight:600;margin:0}
+.why{color:#ffc65c;font-weight:600;margin:0}#fine,#warn,#words{display:flex;align-items:center;gap:.25em;font-size:2.8em;font-weight:750;margin:.15em 0;line-height:1.15}#fine{color:#3dff97;text-shadow:0 0 22px rgba(43,255,138,.75),0 0 2px #b7ffd8}#warn,#why{color:#ffc65c;text-shadow:0 0 20px rgba(255,180,60,.6)}#fine svg,#warn svg{width:1.15em;height:1.15em;flex:none;filter:drop-shadow(0 0 10px rgba(43,255,138,.8))}#why{font-weight:600;margin:0;font-size:1em}#qr{display:block;margin:1.2em auto .6em;background:#fff;padding:8px;border-radius:8px;box-shadow:0 0 24px rgba(43,255,138,.35)}.phai-label.center{text-align:center;margin:.15em 0}.phai-label.dim{color:var(--dim);font-size:.9em}#note{display:inline;margin-right:.4em}#thanks{display:inline-flex}
 table{width:100%;border-collapse:separate;border-spacing:0;border-radius:12px;overflow:hidden;margin:1em 0}
 th,td{text-align:left;padding:.62em .95em;border-bottom:1px solid var(--line);vertical-align:top}
 tr:last-child th,tr:last-child td{border-bottom:0}
@@ -57,7 +57,7 @@ th .i{color:var(--g);filter:drop-shadow(0 0 6px rgba(43,255,138,.6))}
 .qr img{flex:none;background:#fff;padding:8px;border-radius:8px;box-shadow:0 0 24px rgba(43,255,138,.35)}
 .qr p{min-width:0;margin:0;overflow-wrap:anywhere}
 th{white-space:nowrap}
-@media (max-width:480px){.qr img{width:118px;height:118px}th,td{padding:.55em .75em}body{font-size:17px}}
+@media (max-width:480px){.qr img,#qr{width:118px;height:118px}th,td{padding:.55em .75em}body{font-size:17px}}
 .note,.phai-label.muted{color:var(--dim);font-size:.85em}small{color:var(--dim)}
 .bad,.phai-label.danger{color:#ff8a8a;font-weight:600;text-shadow:0 0 16px rgba(255,80,80,.45)}
 .good,.phai-label.success{color:#3dff97;font-weight:600;text-shadow:0 0 16px rgba(43,255,138,.55)}
