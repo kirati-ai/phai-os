@@ -14,9 +14,11 @@
 >   (ไบนารี static `x86_64-unknown-linux-musl` ขนาด 993.7 KB, ตรวจ `aarch64` ผ่าน)
 > - **วพ3** ยืนยันตัวตนสองชั้นกับ Phai Directory (**เขียนส่วน daemon และประตูในท่อแล้ว 2026-12-13, เหลือผูก `phai-fw`/`phai-link` และทดสอบบน QEMU**):
 >   กุญแจอุปกรณ์ผูกกับคนและกลุ่มใน Phai Directory (ปิดบัญชี = ตัดสายใน 2 วินาที), ประตูล็อกอิน HTTPS (TLS 1.3, `SO_BINDTODEVICE` บน `phai-vpn0`)
->   ในท่อตรวจรหัสผ่าน `/etc/shadow` เวลาคงที่ + `Guard` และ TOTP RFC 6238; ที่เหลือคือเพิ่มกฎ NAT/MSS clamping อัตโนมัติใน `phai-fw`
->   และการลงทะเบียนกุญแจอัตโนมัติของ Phai Desktop ผ่าน `phai-link`
-> - **วพ4** เปิดเป็นบทบาท: `ROLES` ของ `phaid`, บันทึกและสถานะ, หน้าใน `/phai/` และโปรแกรมจัดการ **ทางเข้าออฟฟิศ · Phai VPN**
+>   ในท่อตรวจรหัสผ่าน `/etc/shadow` เวลาคงที่ + `Guard` และ TOTP RFC 6238; ลองบน QEMU สองเครื่องแล้ว (2026-12-13, server/HANDOFF.md);
+>   กฎส่งต่อ, NAT และ MSS clamping ใน `phai-fw` เสร็จแล้ว (บรรทัด `forward` / `masquerade` ใน firewall.conf); ที่เหลือคือ
+>   การลงทะเบียนกุญแจอัตโนมัติของ Phai Desktop ผ่าน `phai-link`
+> - **วพ4** เปิดเป็นบทบาท (**`phaid` เปิดปิดได้แล้ว 2026-12-13**: `service-on name=vpn` สร้างผู้ใช้ `phai-vpn`, `vpn.conf` ครั้งแรก
+>   และบรรทัดกำแพงไฟแล้วใช้ทันที; ปิดแล้วปิด ip_forward), บันทึกและสถานะ, หน้าใน `/phai/` และโปรแกรมจัดการ **ทางเข้าออฟฟิศ · Phai VPN**
 >   (`phai-roles vpn`, ฟอร์มของ Phai Studio วาด QR ด้วย `phai-qr`)
 
 ## ทำไมต้องพูดโปรโตคอล WireGuard มาตรฐาน แล้วเสริมการยืนยันตัวตนข้างใน

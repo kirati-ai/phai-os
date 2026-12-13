@@ -41,6 +41,8 @@ pub enum Base {
 pub enum Match {
     /// The packet came in on this interface (meta iifname).
     IifName(String),
+    /// The interface a packet leaves by is not this one (forwarded and NAT chains only).
+    OifNameNot(String),
     /// Any of these ct state bits is set (ct state & mask != 0).
     CtAny(u32),
     /// IPv4 or IPv6 (meta nfproto), in an inet table.
@@ -57,6 +59,11 @@ pub enum Verdict {
     Drop,
     /// reject with icmpx type port-unreachable.
     RejectPortUnreachable,
+    /// `tcp option maxseg size set rt mtu`: the MSS of a SYN lowered to what the route carries;
+    /// the packet goes on to the next rule.
+    ClampMss,
+    /// `masquerade`: the source becomes this machine's address on the way out (a NAT chain only).
+    Masquerade,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -181,30 +188,87 @@ pub fn input_rules(ports: &[Port]) -> Vec<Rule> {
 pub struct Ruleset {
     pub table: String,
     pub input: Vec<Rule>,
+    pub forward: Vec<Rule>,
+    /// A `postrouting` NAT chain is made only when there is a rule for it.
+    pub nat: Vec<Rule>,
+}
+
+/// The forward chain's rules for `forward` lines: TCP's MSS clamped, replies let back, what comes
+/// in by each interface let through. Nothing at all without a `forward` line (policy drop).
+pub fn forward_rules(links: &conf::Links) -> Vec<Rule> {
+    if links.forward.is_empty() {
+        return Vec::new();
+    }
+    let syn = Match::Payload { base: Base::Transport, offset: 13, value: vec![0x02], mask: Some(vec![0x02]) };
+    let mut r = vec![
+        rule(vec![Match::L4proto(TCP), syn], Verdict::ClampMss, "Clamp TCP MSS to the route's MTU"),
+        rule(vec![Match::CtAny(CT_ESTABLISHED | CT_RELATED)], Verdict::Accept, "Accept replies"),
+        rule(vec![Match::CtAny(CT_INVALID)], Verdict::Drop, "Drop invalid connections"),
+    ];
+    for i in &links.forward {
+        r.push(rule(vec![Match::IifName(i.clone())], Verdict::Accept, &format!("Forward what comes in by {i}")));
+    }
+    r
+}
+
+/// The NAT chain's rules for `masquerade` lines: what came in by the interface leaves by another
+/// with this machine's address.
+pub fn nat_rules(links: &conf::Links) -> Vec<Rule> {
+    links
+        .masquerade
+        .iter()
+        .map(|i| rule(vec![Match::IifName(i.clone()), Match::OifNameNot(i.clone())], Verdict::Masquerade, &format!("Masquerade what came in by {i}")))
+        .collect()
 }
 
 impl Ruleset {
     pub fn new(ports: &[Port]) -> Ruleset {
-        Ruleset { table: "phai".into(), input: input_rules(ports) }
+        Ruleset::with_links(ports, &conf::Links::default())
+    }
+
+    pub fn with_links(ports: &[Port], links: &conf::Links) -> Ruleset {
+        Ruleset { table: "phai".into(), input: input_rules(ports), forward: forward_rules(links), nat: nat_rules(links) }
+    }
+
+    /// How many rules in all.
+    pub fn len(&self) -> usize {
+        self.input.len() + self.forward.len() + self.nat.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 
     /// The rules as `nft list` would show them, for people.
     pub fn describe(&self) -> String {
-        let mut s = format!("table inet {} {{\n\tchain input {{ policy drop\n", self.table);
-        for r in &self.input {
-            s.push_str("\t\t");
-            for m in &r.matches {
-                s.push_str(&describe_match(m));
-                s.push(' ');
+        let rules = |s: &mut String, list: &[Rule]| {
+            for r in list {
+                s.push_str("\t\t");
+                for m in &r.matches {
+                    s.push_str(&describe_match(m));
+                    s.push(' ');
+                }
+                s.push_str(match r.verdict {
+                    Verdict::Accept => "accept",
+                    Verdict::Drop => "drop",
+                    Verdict::RejectPortUnreachable => "reject with icmpx port-unreachable",
+                    Verdict::ClampMss => "tcp option maxseg size set rt mtu",
+                    Verdict::Masquerade => "masquerade",
+                });
+                s.push_str(&format!("  # {}\n", r.comment));
             }
-            s.push_str(match r.verdict {
-                Verdict::Accept => "accept",
-                Verdict::Drop => "drop",
-                Verdict::RejectPortUnreachable => "reject with icmpx port-unreachable",
-            });
-            s.push_str(&format!("  # {}\n", r.comment));
+        };
+        let mut s = format!("table inet {} {{\n\tchain input {{ policy drop\n", self.table);
+        rules(&mut s, &self.input);
+        s.push_str("\t}\n\tchain forward { policy drop\n");
+        rules(&mut s, &self.forward);
+        s.push_str("\t}\n\tchain output { policy accept }\n");
+        if !self.nat.is_empty() {
+            s.push_str("\tchain postrouting { type nat hook postrouting priority srcnat\n");
+            rules(&mut s, &self.nat);
+            s.push_str("\t}\n");
         }
-        s.push_str("\t}\n\tchain forward { policy drop }\n\tchain output { policy accept }\n}\n");
+        s.push_str("}\n");
         s
     }
 }
@@ -212,6 +276,7 @@ impl Ruleset {
 fn describe_match(m: &Match) -> String {
     match m {
         Match::IifName(n) => format!("iifname {n}"),
+        Match::OifNameNot(n) => format!("oifname != {n}"),
         Match::CtAny(bits) => {
             let mut names = Vec::new();
             for (b, n) in [(CT_INVALID, "invalid"), (CT_ESTABLISHED, "established"), (CT_RELATED, "related"), (CT_NEW, "new")] {

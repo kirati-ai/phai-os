@@ -36,18 +36,18 @@ fn main() -> ExitCode {
 
 fn ruleset(path: Option<String>) -> Result<Ruleset, String> {
     let path = path.unwrap_or_else(|| conf::PATH.to_string());
-    let ports = match std::fs::read_to_string(&path) {
-        Ok(t) => conf::parse(&t).map_err(|e| format!("{path}: {e}"))?,
-        Err(_) => conf::default_ports(),
+    let (ports, links) = match std::fs::read_to_string(&path) {
+        Ok(t) => (conf::parse(&t).map_err(|e| format!("{path}: {e}"))?, conf::links(&t).map_err(|e| format!("{path}: {e}"))?),
+        Err(_) => (conf::default_ports(), conf::Links::default()),
     };
-    Ok(Ruleset::new(&ports))
+    Ok(Ruleset::with_links(&ports, &links))
 }
 
 #[cfg(target_os = "linux")]
 fn apply(rs: &Ruleset) -> Result<(), String> {
     let (batch, seqs) = phai_fw::nft::apply(rs, 1);
     phai_fw::net::send_batch(&batch, &seqs).map_err(|e| format!("the kernel refused the rules: {e}"))?;
-    println!("phai-fw: {} rules in table inet {}", rs.input.len(), rs.table);
+    println!("phai-fw: {} rules in table inet {}", rs.len(), rs.table);
     Ok(())
 }
 

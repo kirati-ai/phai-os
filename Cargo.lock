@@ -1738,6 +1738,7 @@ dependencies = [
  "phai-sys",
  "phai-tls",
  "phai-update",
+ "phai-vpn",
 ]
 
 [[package]]

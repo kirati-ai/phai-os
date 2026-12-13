@@ -65,6 +65,7 @@ mod net;
 mod office_fs;
 mod services;
 mod sql;
+mod vpn;
 #[cfg(unix)]
 mod web;
 #[cfg(unix)]

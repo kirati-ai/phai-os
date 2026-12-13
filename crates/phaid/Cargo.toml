@@ -24,6 +24,8 @@ phai-directory = { path = "../phai-directory" }
 phai-beneath = { path = "../phai-beneath" }
 phai-fuse = { path = "../phai-fuse" }
 phai-dhcp = { path = "../phai-dhcp" }
+# the VPN role reads and writes vpn.conf with phai-vpn's own reader (vpn.rs)
+phai-vpn = { path = "../phai-vpn" }
 
 # set-hostname reads the DNS role's hosts with its own reader (hostname.rs, Linux only)
 [target.'cfg(unix)'.dependencies]

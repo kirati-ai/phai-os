@@ -53,7 +53,7 @@ fn attrs(b: &[u8]) -> Vec<(u16, &[u8])> {
 #[test]
 fn a_port_rule_is_meta_cmp_payload_cmp_immediate() {
     let p = Port { proto: TCP, port: 22, comment: "SSH".into(), lan_only: false };
-    let (batch, seqs) = nft::apply(&Ruleset { table: "phai".into(), input: p.rules() }, 100);
+    let (batch, seqs) = nft::apply(&Ruleset { table: "phai".into(), input: p.rules(), forward: vec![], nat: vec![] }, 100);
     // BEGIN, newtable, deltable, newtable, 3 chains, 1 rule, END.
     assert_eq!(seqs, (101..=107).collect::<Vec<_>>());
     // Walk the messages; the 8th is the rule.
@@ -159,7 +159,7 @@ tcp 22 lan party
     assert_eq!(ports[1].comment, "lan party", "lan after the port is the comment's");
     let rules = ports[0].rules();
     assert_eq!(rules.len(), 6, "four IPv4 networks and two IPv6");
-    let d = Ruleset { table: "phai".into(), input: rules }.describe();
+    let d = Ruleset { table: "phai".into(), input: rules, forward: vec![], nat: vec![] }.describe();
     for want in [
         "meta nfproto ipv4 @nh,96,32 & ff000000 == 0a000000 meta l4proto tcp @th,16,16 == 01bd accept",
         "meta nfproto ipv4 @nh,96,32 & fff00000 == ac100000",
@@ -176,4 +176,55 @@ tcp 22 lan party
         let m = if l == 0 { 0 } else { u32::MAX << (32 - l) };
         assert_ne!(u32::from_be_bytes([8, 8, 8, 8]) & m, u32::from_be_bytes(p) & m);
     }
+}
+
+#[test]
+fn forward_and_masquerade_for_the_vpn() {
+    let text = "tcp 22 SSH\nforward phai-vpn0 the VPN's devices reach the office (phai-vpn)\nmasquerade phai-vpn0 they leave as this server (phai-vpn)\nforward phai-vpn0 twice is once\n";
+    let links = conf::links(text).unwrap();
+    assert_eq!(links.forward, vec!["phai-vpn0".to_string()]);
+    assert_eq!(links.masquerade, vec!["phai-vpn0".to_string()]);
+    assert_eq!(conf::parse(text).unwrap().len(), 1, "the ports' reader passes over them");
+    assert!(conf::links("forward").is_err(), "an interface is needed");
+    assert!(conf::links("forward a/b").is_err());
+    assert!(conf::links("masquerade sixteen-letters-x").is_err(), "IFNAMSIZ");
+    assert_eq!(conf::links("# forward x\n").unwrap(), conf::Links::default());
+
+    let rs = Ruleset::with_links(&conf::parse(text).unwrap(), &links);
+    assert_eq!(rs.forward.len(), 4, "clamp, replies, invalid, the interface");
+    assert_eq!(rs.forward[0].verdict, Verdict::ClampMss);
+    assert_eq!(rs.nat.len(), 1);
+    let shown = rs.describe();
+    assert!(shown.contains("tcp option maxseg size set rt mtu"));
+    assert!(shown.contains("iifname phai-vpn0 oifname != phai-vpn0 masquerade"));
+    assert!(shown.contains("type nat hook postrouting"));
+
+    // the batch: a fourth chain, nat at postrouting, priority 100; the clamp as rt, byteorder, exthdr
+    let (batch, seqs) = nft::apply(&rs, 0);
+    let mut i = 0;
+    let (mut chains, mut exprs_seen) = (Vec::new(), Vec::new());
+    while i < batch.len() {
+        let len = u32::from_ne_bytes(batch[i..i + 4].try_into().unwrap()) as usize;
+        let m = &batch[i..i + len];
+        let kind = u16::from_ne_bytes([m[4], m[5]]);
+        if kind == (10 << 8) | nft::NFT_MSG_NEWCHAIN {
+            let a = attrs(&m[20..]);
+            let hook = attrs(a[2].1);
+            chains.push((String::from_utf8_lossy(a[1].1).trim_end_matches('\0').to_string(), hook[0].1.to_vec(), hook[1].1.to_vec(), String::from_utf8_lossy(a[4].1).trim_end_matches('\0').to_string()));
+        }
+        if kind == (10 << 8) | nft::NFT_MSG_NEWRULE {
+            let a = attrs(&m[20..]);
+            let names: Vec<String> = attrs(a[2].1).iter().map(|(_, e)| String::from_utf8_lossy(attrs(e)[0].1).trim_end_matches('\0').to_string()).collect();
+            exprs_seen.push(names.join(" "));
+        }
+        i += len;
+    }
+    assert_eq!(chains[3], ("postrouting".into(), vec![0, 0, 0, 4], vec![0, 0, 0, 100], "nat".into()));
+    assert!(exprs_seen.iter().any(|e| e == "meta cmp payload bitwise cmp rt byteorder exthdr"), "{exprs_seen:?}");
+    assert!(exprs_seen.iter().any(|e| e == "meta cmp meta cmp masq"), "{exprs_seen:?}");
+    assert_eq!(seqs.len(), 6 + rs.len() + 1, "every message acknowledged");
+
+    // no forward line: the forward chain stays empty, no NAT chain at all (no nf_nat needed)
+    let plain = Ruleset::new(&conf::default_ports());
+    assert!(plain.forward.is_empty() && plain.nat.is_empty());
 }

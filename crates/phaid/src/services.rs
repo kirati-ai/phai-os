@@ -8,7 +8,7 @@ use phai_json::Value;
 use std::path::Path;
 
 /// (what จัดการเซิร์ฟเวอร์ asks for, the service's file in /etc/phai/services)
-pub const ROLES: [(&str, &str); 6] = [("files", "phai-smb"), ("dhcp", "phai-dhcp-server"), ("dns", "phai-dns"), ("web", "phai-web"), ("sql", "phai-sql"), ("mail", "phai-mail")];
+pub const ROLES: [(&str, &str); 7] = [("files", "phai-smb"), ("dhcp", "phai-dhcp-server"), ("dns", "phai-dns"), ("web", "phai-web"), ("sql", "phai-sql"), ("mail", "phai-mail"), ("vpn", "phai-vpn")];
 
 /// The shared folders' service is turned on (phaid's mDNS announces `_smb._tcp` while it is).
 #[cfg_attr(not(unix), allow(dead_code))]
@@ -82,6 +82,13 @@ pub fn command(req: &Request) -> Result<Value, Fault> {
             fixed_note = crate::mail::ready().map_err(|e| Fault::new(Code::Failed, e))?;
         }
     }
+    if *role == "vpn" && on {
+        // its user, vpn.conf the first time, the firewall's port, forwarding and NAT (docs/vpn.md วพ4)
+        #[cfg(unix)]
+        {
+            fixed_note = crate::vpn::ready().map_err(|e| Fault::new(Code::Failed, e))?;
+        }
+    }
     switch(Path::new(SERVICES), Path::new(RUNLEVEL), svc, on).map_err(|e| Fault::new(Code::Failed, e))?;
     if *role == "web" && on {
         // ports 80 and 443 free before phai-init starts phai-web (docs/web.md)
@@ -104,6 +111,11 @@ pub fn command(req: &Request) -> Result<Value, Fault> {
         Err(e) => format!("phai-init reload: {e} (it starts at the next boot)"),
     };
     let note = [fixed_note, note].into_iter().filter(|n| !n.is_empty()).collect::<Vec<_>>().join("; ");
+    if *role == "vpn" && !on {
+        // phai-vpn has stopped: the forwarding it turned on goes with it
+        #[cfg(unix)]
+        crate::vpn::stopped();
+    }
     if *role == "web" && !on {
         // phai-web has stopped: the port is phaid's again at once (not at the next look)
         #[cfg(unix)]

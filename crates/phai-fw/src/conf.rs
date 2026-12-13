@@ -7,7 +7,13 @@
 //! udp 5353 mDNS (phaid)
 //! udp 123  NTP for the office (phai-ntp)
 //! lan tcp 445  shared folders (open only to the office's own networks)
+//! forward phai-vpn0     what comes in by this interface may go on to other networks
+//! masquerade phai-vpn0  ...and leaves with this server's address (NAT)
 //! ```
+//!
+//! `forward` and `masquerade` are for the VPN role (docs/vpn.md, `reach = office-lan`): phaid
+//! writes them when the role is turned on. With any `forward` line, TCP's MSS is clamped to the
+//! route's MTU on everything forwarded (a 1420-byte tunnel and a 1500-byte LAN).
 
 use crate::{Port, TCP, UDP};
 
@@ -44,11 +50,42 @@ lan tcp 587  people sending mail, STARTTLS and a login (phai-mail), from the off
 lan tcp 465  people sending mail in TLS with a login (phai-mail), from the office's own networks only
 ";
 
+/// The `forward` and `masquerade` lines: the interfaces named, each once.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Links {
+    pub forward: Vec<String>,
+    pub masquerade: Vec<String>,
+}
+
+/// A Linux interface name: 1 to 15 bytes, no `/`, space or NUL (dev_valid_name).
+pub fn iface_ok(n: &str) -> bool {
+    !n.is_empty() && n.len() <= 15 && n != "." && n != ".." && n.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.@".contains(&b))
+}
+
+/// The `forward IFACE` and `masquerade IFACE` lines of the file.
+pub fn links(text: &str) -> Result<Links, String> {
+    let mut out = Links::default();
+    for (n, line) in text.lines().enumerate() {
+        let line = line.split('#').next().unwrap_or("").trim();
+        let mut w = line.split_whitespace();
+        let list = match w.next() {
+            Some("forward") => &mut out.forward,
+            Some("masquerade") => &mut out.masquerade,
+            _ => continue,
+        };
+        let iface = w.next().filter(|i| iface_ok(i)).ok_or_else(|| format!("line {}: {line}", n + 1))?;
+        if !list.iter().any(|i| i == iface) {
+            list.push(iface.to_string());
+        }
+    }
+    Ok(out)
+}
+
 pub fn parse(text: &str) -> Result<Vec<Port>, String> {
     let mut out = Vec::new();
     for (n, line) in text.lines().enumerate() {
         let line = line.split('#').next().unwrap_or("").trim();
-        if line.is_empty() {
+        if line.is_empty() || line.starts_with("forward ") || line.starts_with("masquerade ") {
             continue;
         }
         let bad = || format!("line {}: {line}", n + 1);

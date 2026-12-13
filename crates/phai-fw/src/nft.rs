@@ -48,6 +48,7 @@ const NFT_REG_1: u32 = 1;
 const NFTA_META_DREG: u16 = 1;
 const NFTA_META_KEY: u16 = 2;
 const NFT_META_IIFNAME: u32 = 6;
+const NFT_META_OIFNAME: u32 = 7;
 const NFT_META_NFPROTO: u32 = 15;
 const NFT_META_L4PROTO: u32 = 16;
 
@@ -84,6 +85,29 @@ const NFT_REJECT_ICMPX_PORT_UNREACH: u8 = 1;
 pub const NF_INET_LOCAL_IN: u32 = 1;
 pub const NF_INET_FORWARD: u32 = 2;
 pub const NF_INET_LOCAL_OUT: u32 = 3;
+pub const NF_INET_POST_ROUTING: u32 = 4;
+/// NF_IP_PRI_NAT_SRC: `priority srcnat`.
+pub const PRIORITY_SRCNAT: u32 = 100;
+
+// rt (nf_tables.h nft_rt_attributes, nft_rt_keys)
+const NFTA_RT_DREG: u16 = 1;
+const NFTA_RT_KEY: u16 = 2;
+const NFT_RT_TCPMSS: u32 = 3;
+// byteorder (nft_byteorder_attributes, nft_byteorder_ops)
+const NFTA_BYTEORDER_SREG: u16 = 1;
+const NFTA_BYTEORDER_DREG: u16 = 2;
+const NFTA_BYTEORDER_OP: u16 = 3;
+const NFTA_BYTEORDER_LEN: u16 = 4;
+const NFTA_BYTEORDER_SIZE: u16 = 5;
+const NFT_BYTEORDER_HTON: u32 = 1;
+// exthdr (nft_exthdr_attributes, nft_exthdr_op)
+const NFTA_EXTHDR_TYPE: u16 = 2;
+const NFTA_EXTHDR_OFFSET: u16 = 3;
+const NFTA_EXTHDR_LEN: u16 = 4;
+const NFTA_EXTHDR_OP: u16 = 6;
+const NFTA_EXTHDR_SREG: u16 = 7;
+const NFT_EXTHDR_OP_TCPOPT: u32 = 1;
+const TCPOPT_MAXSEG: u8 = 2;
 pub const NF_DROP: u32 = 0;
 pub const NF_ACCEPT: u32 = 1;
 
@@ -151,12 +175,8 @@ fn bitwise(mask: &[u8]) -> Attrs {
 /// The expressions one match becomes, in order.
 pub fn match_exprs(m: &Match) -> Vec<Attrs> {
     match m {
-        Match::IifName(name) => {
-            // Interface names are compared as IFNAMSIZ (16) bytes, NUL-padded.
-            let mut v = [0u8; 16];
-            v[..name.len().min(15)].copy_from_slice(&name.as_bytes()[..name.len().min(15)]);
-            vec![meta(NFT_META_IIFNAME), cmp(NFT_CMP_EQ, &v)]
-        }
+        Match::IifName(name) => vec![meta(NFT_META_IIFNAME), cmp(NFT_CMP_EQ, &ifname(name))],
+        Match::OifNameNot(name) => vec![meta(NFT_META_OIFNAME), cmp(NFT_CMP_NEQ, &ifname(name))],
         Match::CtAny(bits) => {
             let mut d = Attrs::default();
             d.be32(NFTA_CT_KEY, NFT_CT_STATE).be32(NFTA_CT_DREG, NFT_REG_1);
@@ -180,8 +200,42 @@ pub fn match_exprs(m: &Match) -> Vec<Attrs> {
     }
 }
 
+/// Interface names are compared as IFNAMSIZ (16) bytes, NUL-padded.
+fn ifname(name: &str) -> [u8; 16] {
+    let mut v = [0u8; 16];
+    v[..name.len().min(15)].copy_from_slice(&name.as_bytes()[..name.len().min(15)]);
+    v
+}
+
+/// What a verdict is as expressions: one, or for ClampMss the three nft makes of
+/// `tcp option maxseg size set rt mtu` (rt load tcpmss, byteorder hton, exthdr write).
+pub fn verdict_exprs(v: Verdict) -> Vec<Attrs> {
+    match v {
+        Verdict::ClampMss => {
+            let mut rt = Attrs::default();
+            rt.be32(NFTA_RT_KEY, NFT_RT_TCPMSS).be32(NFTA_RT_DREG, NFT_REG_1);
+            let mut bo = Attrs::default();
+            bo.be32(NFTA_BYTEORDER_SREG, NFT_REG_1)
+                .be32(NFTA_BYTEORDER_DREG, NFT_REG_1)
+                .be32(NFTA_BYTEORDER_OP, NFT_BYTEORDER_HTON)
+                .be32(NFTA_BYTEORDER_LEN, 2)
+                .be32(NFTA_BYTEORDER_SIZE, 2);
+            let mut ex = Attrs::default();
+            ex.be32(NFTA_EXTHDR_SREG, NFT_REG_1)
+                .put(NFTA_EXTHDR_TYPE, &[TCPOPT_MAXSEG])
+                .be32(NFTA_EXTHDR_OFFSET, 2)
+                .be32(NFTA_EXTHDR_LEN, 2)
+                .be32(NFTA_EXTHDR_OP, NFT_EXTHDR_OP_TCPOPT);
+            vec![expr("rt", rt), expr("byteorder", bo), expr("exthdr", ex)]
+        }
+        Verdict::Masquerade => vec![expr("masq", Attrs::default())],
+        other => vec![verdict_expr(other)],
+    }
+}
+
 pub fn verdict_expr(v: Verdict) -> Attrs {
     match v {
+        Verdict::ClampMss | Verdict::Masquerade => unreachable!("more than one expression: verdict_exprs"),
         Verdict::Accept | Verdict::Drop => {
             let mut code = Attrs::default();
             code.be32(NFTA_VERDICT_CODE, if v == Verdict::Accept { NF_ACCEPT } else { NF_DROP });
@@ -236,17 +290,23 @@ fn rule_message(seq: u32, table: &str, chain: &str, r: &Rule) -> Vec<u8> {
             list.nest(NFTA_LIST_ELEM, e);
         }
     }
-    list.nest(NFTA_LIST_ELEM, verdict_expr(r.verdict));
+    for e in verdict_exprs(r.verdict) {
+        list.nest(NFTA_LIST_ELEM, e);
+    }
     let mut a = Attrs::default();
     a.str(NFTA_RULE_TABLE, table).str(NFTA_RULE_CHAIN, chain).nest(NFTA_RULE_EXPRESSIONS, list).put(NFTA_RULE_USERDATA, &userdata(&r.comment));
     message(nft_type(NFT_MSG_NEWRULE), NLM_F_CREATE | NLM_F_APPEND | NLM_F_ACK, seq, NFPROTO_INET, 0, &a)
 }
 
 fn chain_message(seq: u32, table: &str, name: &str, hook: u32, policy: u32) -> Vec<u8> {
+    chain_message_of(seq, table, name, hook, policy, 0, "filter")
+}
+
+fn chain_message_of(seq: u32, table: &str, name: &str, hook: u32, policy: u32, priority: u32, kind: &str) -> Vec<u8> {
     let mut h = Attrs::default();
-    h.be32(NFTA_HOOK_HOOKNUM, hook).be32(NFTA_HOOK_PRIORITY, 0);
+    h.be32(NFTA_HOOK_HOOKNUM, hook).be32(NFTA_HOOK_PRIORITY, priority);
     let mut a = Attrs::default();
-    a.str(NFTA_CHAIN_TABLE, table).str(NFTA_CHAIN_NAME, name).nest(NFTA_CHAIN_HOOK, h).be32(NFTA_CHAIN_POLICY, policy).str(NFTA_CHAIN_TYPE, "filter");
+    a.str(NFTA_CHAIN_TABLE, table).str(NFTA_CHAIN_NAME, name).nest(NFTA_CHAIN_HOOK, h).be32(NFTA_CHAIN_POLICY, policy).str(NFTA_CHAIN_TYPE, kind);
     message(nft_type(NFT_MSG_NEWCHAIN), NLM_F_CREATE | NLM_F_ACK, seq, NFPROTO_INET, 0, &a)
 }
 
@@ -289,6 +349,15 @@ pub fn apply(rs: &Ruleset, first_seq: u32) -> (Vec<u8>, Vec<u32>) {
     ];
     for r in &rs.input {
         body.push(rule_message(next(), t, "input", r));
+    }
+    for r in &rs.forward {
+        body.push(rule_message(next(), t, "forward", r));
+    }
+    if !rs.nat.is_empty() {
+        body.push(chain_message_of(next(), t, "postrouting", NF_INET_POST_ROUTING, NF_ACCEPT, PRIORITY_SRCNAT, "nat"));
+        for r in &rs.nat {
+            body.push(rule_message(next(), t, "postrouting", r));
+        }
     }
     batch(first_seq, body)
 }

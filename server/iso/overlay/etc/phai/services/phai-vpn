@@ -1,0 +1,7 @@
+# Phai Server's ทางเข้าออฟฟิศ role (phai-vpn serve, docs/vpn.md; blueprint decision 50, role 8): not in a runlevel
+# until จัดการเซิร์ฟเวอร์ turns it on (phaid's service-on vpn), which makes its user phai-vpn, vpn.conf the first
+# time and the firewall's lines (the UDP port, the sign-in page, forwarding and NAT) first. It starts as root to make
+# phai-vpn0 and its routes and becomes phai-vpn itself, with no capability left; turned off, phaid turns forwarding off.
+before = modprobe tun
+run = /usr/local/bin/phai-vpn serve
+after = phaid
