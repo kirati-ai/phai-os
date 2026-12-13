@@ -2468,6 +2468,11 @@ pub struct Settings {
     /// The dock's programs by command (`dock = CMD`, one line each, in order); None: the edition's
     /// own. Pinned and unpinned from the right-click menu.
     pub dock: Option<Vec<String>>,
+    /// The theme Phai's programs wear on this desktop when people let them follow the system
+    /// (`theme = light|dark|phai`, a Studio theme's name; phai-ui's `system_theme` reads it, Phai Office's
+    /// ตามระบบ follows it; the owner, 2026-12-13). None: not written, the programs take the Desktop's
+    /// own emerald glass. Kept as written, so the window's other choices never lose it.
+    pub theme: Option<String>,
     /// The screen's size now, to light its button (not written).
     pub now: (u16, u16),
     /// Lines about the machine, filled when the window opens.
@@ -2476,7 +2481,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { thai_layout: 0, language: 0, wine_wayland: true, icon_px: ICON_DEFAULT, text_px: TEXT_DEFAULT, genie: false, screen: None, scale: None, refresh: None, dock: None, now: (0, 0), machine: vec![] }
+        Settings { thai_layout: 0, language: 0, wine_wayland: true, icon_px: ICON_DEFAULT, text_px: TEXT_DEFAULT, genie: false, screen: None, scale: None, refresh: None, dock: None, theme: None, now: (0, 0), machine: vec![] }
     }
 }
 
@@ -2505,6 +2510,8 @@ impl Settings {
                         d.push(v.to_string());
                     }
                 }
+                // one word of letters (a theme's name), as it is: a later Studio's theme is kept, not lost
+                ("theme", v) if !v.is_empty() && v.len() <= 32 && v.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') => s.theme = Some(v.to_string()),
                 ("text_size", v) => s.text_px = v.parse::<i32>().ok().filter(|p| TEXT_SIZES.contains(p)).unwrap_or(TEXT_DEFAULT),
                 _ => {}
             }
@@ -2532,6 +2539,9 @@ impl Settings {
         }
         if self.text_px != TEXT_DEFAULT {
             t.push_str(&format!("text_size = {}\n", self.text_px));
+        }
+        if let Some(theme) = &self.theme {
+            t.push_str(&format!("theme = {theme}\n"));
         }
         if let Some(d) = &self.dock {
             // ไผ่ first, so an empty dock (ไผ่ alone) is still written
@@ -3337,6 +3347,16 @@ timezone = {tz}
         assert!(s.to_text().contains("screen = 1920x1080"));
         assert_eq!(Settings::parse(&s.to_text()).screen, Some((1920, 1080)));
         assert_eq!(Settings::parse("screen = big\n").screen, None);
+        // the programs' theme (phai-ui's system_theme): none by default; written, it stays through the
+        // window's other changes; a word not a name, or too long, is not kept
+        assert!(d.theme.is_none() && !d.to_text().contains("theme"));
+        let mut t = Settings::parse("theme = light\nthai_layout = pattachote\n");
+        assert_eq!(t.theme.as_deref(), Some("light"));
+        t.genie = true;
+        assert_eq!(Settings::parse(&t.to_text()).theme.as_deref(), Some("light"), "kept when another choice is written");
+        assert_eq!(Settings::parse("theme = sunset-2\n").theme.as_deref(), Some("sunset-2"), "a later theme kept as written");
+        assert_eq!(Settings::parse("theme = dark mode\n").theme, None);
+        assert_eq!(Settings::parse(&format!("theme = {}\n", "a".repeat(33))).theme, None);
     }
 
     /// The desktop icons' sizes step as Ctrl and the wheel ask and are kept (where they stand:
