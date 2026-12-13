@@ -172,6 +172,8 @@ pub struct GateRequest {
     pub path: String,
     pub cli_client: bool,
     pub form: HashMap<String, String>,
+    /// The body as sent (a browser's POST of the page is read against the form: which button).
+    pub body: String,
     /// The page that sent it (`Origin`), when the browser says: a POST from any other page than
     /// the gate's own is refused, so a web page elsewhere cannot lock a tunnel or spend its tries.
     pub origin: Option<String>,
@@ -305,25 +307,12 @@ pub fn read_gate_request<R: Read>(io: &mut R) -> Option<GateRequest> {
         form.insert(url_decode(k), url_decode(v));
     }
 
-    Some(GateRequest { method, path, cli_client, form, origin })
+    let body = body_str.into_owned();
+    Some(GateRequest { method, path, cli_client, form, origin, body })
 }
 
-fn html_escape(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for ch in s.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&#39;"),
-            _ => out.push(ch),
-        }
-    }
-    out
-}
-
-/// Renders the Thai water-drop glass HTML sign-in page for the inside-tunnel login gate (no JS).
+/// The gate's page: the Studio form ทางเข้าออฟฟิศ (phai-admin's gate.phf), with the device's owner
+/// and name, the 6-digit code when this device needs it, and what was done or wrong on top.
 pub fn render_gate_html(
     device: &DeviceConfig,
     display_name: &str,
@@ -331,72 +320,16 @@ pub fn render_gate_html(
     state: AuthState,
     message: Option<(&str, bool)>,
 ) -> String {
-    let user_esc = html_escape(display_name);
-    let login_esc = html_escape(&device.user);
-    let dev_esc = html_escape(&device.name);
-    let ip_str = format_ipv4(device.ip);
-    let unlocked = matches!(state, AuthState::Unlocked { .. });
-
-    let banner = match message {
-        Some((msg, true)) => {
-            format!("<div class=\"msg ok\">{}</div>", html_escape(msg))
-        }
-        Some((msg, false)) => {
-            format!("<div class=\"msg err\">{}</div>", html_escape(msg))
-        }
-        None => String::new(),
-    };
-
-    let totp_field = if auth_mode == AuthMode::PasswordTotp && !unlocked {
-        "<label>รหัส 6 หลักตามเวลา (TOTP)<input type=\"text\" name=\"totp\" inputmode=\"numeric\" pattern=\"[0-9]{6}\" maxlength=\"6\" autocomplete=\"one-time-code\" required></label>"
-    } else {
-        ""
-    };
-
-    let body_form = if unlocked {
-        "<p class=\"status ok-dot\">เชื่อมต่อและเปิดทางเข้าสู่ออฟฟิศแล้ว</p>\
-         <form method=\"POST\" action=\"/logout\">\
-           <button type=\"submit\" class=\"btn secondary\">ล็อกทางเข้า</button>\
-         </form>"
-            .to_string()
-    } else {
-        format!(
-            "<p class=\"status wait-dot\">ท่อเชื่อมต่อแล้ว — กรุณายืนยันรหัสผ่านเพื่อเข้าสู่เครือข่ายออฟฟิศ</p>\
-             <form method=\"POST\" action=\"/login\">\
-               <label>รหัสผ่านของออฟฟิศ<input type=\"password\" name=\"password\" autofocus required></label>\
-               {totp_field}\
-               <button type=\"submit\" class=\"btn\">เข้าสู่ออฟฟิศ</button>\
-             </form>"
-        )
-    };
-
-    format!(
-        "<!DOCTYPE html><html lang=\"th\"><head><meta charset=\"utf-8\">\
-         <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
-         <title>ทางเข้าออฟฟิศ · Phai VPN</title>\
-         <style>\
-           body{{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;\
-           background:#091712;color:#eaf6f0;font-family:sans-serif;padding:16px;box-sizing:border-box}}\
-           .card{{width:100%;max-width:400px;background:rgba(18,46,36,0.82);border:1px solid rgba(90,210,160,0.28);\
-           border-radius:18px;padding:24px;box-shadow:0 16px 40px rgba(0,0,0,0.45)}}\
-           h1{{margin:0 0 6px;font-size:20px;color:#7ef0be}}\
-           .who{{margin:0 0 16px;font-size:14px;color:#b7d8c9}}\
-           .status{{font-size:14px;margin:0 0 16px;padding:10px 12px;border-radius:10px;background:rgba(255,255,255,0.05)}}\
-           .ok-dot{{border-left:4px solid #3ce096}} .wait-dot{{border-left:4px solid #f0c35a}}\
-           label{{display:block;font-size:14px;margin-bottom:14px;color:#cfe8dc}}\
-           input{{display:block;width:100%;box-sizing:border-box;margin-top:6px;padding:10px 12px;border-radius:10px;\
-           border:1px solid rgba(126,240,190,0.3);background:rgba(6,18,14,0.85);color:#fff;font-size:16px}}\
-           .btn{{width:100%;padding:11px 16px;border-radius:12px;border:1px solid rgba(126,240,190,0.45);\
-           background:rgba(36,158,107,0.38);color:#fff;font-size:16px;white-space:nowrap;cursor:pointer}}\
-           .btn.secondary{{background:rgba(255,255,255,0.08);border-color:rgba(255,255,255,0.22)}}\
-           .msg{{padding:10px 12px;border-radius:10px;margin-bottom:14px;font-size:14px}}\
-           .msg.ok{{background:rgba(46,184,122,0.22);border:1px solid rgba(82,224,158,0.45)}}\
-           .msg.err{{background:rgba(214,68,68,0.24);border:1px solid rgba(240,112,112,0.45)}}\
-         </style></head><body><main class=\"card\">\
-         <h1>ทางเข้าออฟฟิศ · Phai VPN</h1>\
-         <p class=\"who\">{user_esc} ({login_esc}) · {dev_esc} ({ip_str})</p>\
-         {banner}{body_form}</main></body></html>"
-    )
+    let ip = format_ipv4(device.ip);
+    phai_admin::gate::page(&phai_admin::gate::Gate {
+        name: display_name,
+        login: &device.user,
+        device: &device.name,
+        ip: &ip,
+        totp: auth_mode == AuthMode::PasswordTotp,
+        unlocked: matches!(state, AuthState::Unlocked { .. }),
+        said: message.map(|(words, good)| (good, words)),
+    })
 }
 
 /// Writes a complete HTTP/1.1 response with strict security headers and `Connection: close`.
@@ -465,8 +398,21 @@ where
             return ("403 Forbidden", "text/plain; charset=utf-8", "ERR origin\n".into(), None);
         }
     }
-    match (req.method.as_str(), req.path.as_str()) {
-        ("GET", "/") => {
+    // a browser posts the page to `/` with the button pressed (phai-admin's gate form); the command
+    // line client posts to /login and /logout as before
+    let unlocked_now = matches!(current_state, AuthState::Unlocked { .. });
+    let path = if req.method == "POST" && req.path == "/" && !req.cli_client {
+        match phai_admin::gate::asked(&req.body, auth_mode == AuthMode::PasswordTotp, unlocked_now) {
+            Some(phai_admin::gate::Asked::SignIn) => "/login",
+            Some(phai_admin::gate::Asked::Lock) => "/logout",
+            // a button the page did not show: the page again, nothing changed
+            None => "/",
+        }
+    } else {
+        req.path.as_str()
+    };
+    match (req.method.as_str(), path) {
+        ("GET", "/") | ("POST", "/") => {
             if req.cli_client {
                 let st = if matches!(current_state, AuthState::Unlocked { .. }) {
                     "OK unlocked\n"
@@ -681,6 +627,23 @@ closed:!$6$rounds=5000$saltsalt$hash:20000:0:99999:7:::
         assert_eq!((other.0, other.3), ("403 Forbidden", None));
         let own = handle_gate_exchange(&from("https://10.99.0.1:8443"), [10, 99, 0, 10], &cfg, &dir, &mut store, AuthState::Locked, 1_797_120_060, |_, _| Ok(true));
         assert_eq!(own.3, Some(false), "logged out from its own page");
+
+        // a browser posts the Studio form to `/` with the button pressed
+        let browser = |body: &str| {
+            let raw = format!("POST / HTTP/1.1\r\nOrigin: https://10.99.0.1:8443\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+            read_gate_request(&mut raw.as_bytes()).unwrap()
+        };
+        let next = format!("{:06}", totp_at(seed, 1_797_120_090));
+        let signed = handle_gate_exchange(&browser(&format!("password=secret123&totp={next}&button=sign_in")), [10, 99, 0, 10], &cfg, &dir, &mut store, AuthState::Locked, 1_797_120_090, |u, p| Ok(u == "somchai" && p == "secret123"));
+        assert_eq!((signed.0, signed.3), ("200 OK", Some(true)), "signed in through the page");
+        assert!(signed.2.contains("value=\"lock\"") && signed.2.contains("<!DOCTYPE html>"), "the open page, with ล็อกทางเข้า");
+        let open = AuthState::Unlocked { signed_in_at: 1_797_120_090, last_active: 1_797_120_090 };
+        let locked = handle_gate_exchange(&browser("button=lock"), [10, 99, 0, 10], &cfg, &dir, &mut store, open, 1_797_120_100, |_, _| Ok(true));
+        assert_eq!((locked.0, locked.3), ("200 OK", Some(false)), "locked through the page");
+        // a button the page does not show: the page again, nothing changed or counted
+        let crafted = handle_gate_exchange(&browser("button=lock"), [10, 99, 0, 10], &cfg, &dir, &mut store, AuthState::Locked, 1_797_120_100, |_, _| panic!("no password is checked"));
+        assert_eq!((crafted.0, crafted.3), ("200 OK", None));
+        assert!(crafted.2.contains("name=\"totp\"") && crafted.2.contains("autocomplete=\"one-time-code\""));
 
         // no shadow at all: no one is let in
         let blind = DirectoryUsers::read(passwd, group, None, &["vpn".into()], 20_500);

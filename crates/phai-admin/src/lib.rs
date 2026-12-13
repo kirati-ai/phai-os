@@ -9,6 +9,9 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Mutex;
 use std::time::Duration;
 
+/// ทางเข้าออฟฟิศ, Phai VPN's gate page (gate.phf), answered by phai-vpn inside the tunnel
+pub mod gate;
+mod gate_ui;
 mod grove;
 mod icons;
 pub mod thanks;

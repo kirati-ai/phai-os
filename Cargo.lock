@@ -1659,6 +1659,7 @@ dependencies = [
 name = "phai-vpn"
 version = "0.1.0"
 dependencies = [
+ "phai-admin",
  "phai-crypto",
  "phai-json",
  "phai-ssh",
