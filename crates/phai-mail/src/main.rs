@@ -1,4 +1,5 @@
-//! `phai-mail serve`: the office's mail server (docs/mail.md). Starts as root to take port 25,
+//! `phai-mail serve`: the office's mail server (docs/mail.md): mail taken in on port 25 (SMTP),
+//! read on 143 (IMAP with STARTTLS) and 993 (IMAP in TLS). Starts as root to take the ports,
 //! becomes its own user `phai-mail` (with the `shadow` group, to see who is closed) before the
 //! first connection, and answers each connection in a thread of its own, at most 100 at once
 //! and 10 waiting from one address (phai-ssh's guard). Every 2 s the settings, the people
@@ -181,6 +182,8 @@ mod linux {
 #[cfg(target_os = "linux")]
 mod linux {
     use phai_mail::book::Book;
+    use phai_mail::imap;
+    use phai_mail::mailbox::Locks;
     use phai_mail::maildir::{self, FsStore};
     use phai_mail::settings::Settings;
     use phai_mail::smtp::{self, Conn, Ctx, End};
@@ -188,7 +191,7 @@ mod linux {
     use std::fs::File;
     use std::io::{self, Read, Write};
     use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
-    use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex, RwLock};
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -221,6 +224,7 @@ mod linux {
         fn setuid(uid: u32) -> i32;
         fn getuid() -> u32;
     }
+    const SIGHUP: i32 = 1;
     const SIGINT: i32 = 2;
     const SIGPIPE: i32 = 13;
     const SIGTERM: i32 = 15;
@@ -248,6 +252,10 @@ mod linux {
         tls: RwLock<Option<Arc<phai_tls::server::ServerConfig>>>,
         store: FsStore,
         guard: Guard,
+        /// One lock for each person's box, shared by all of that person's IMAP connections.
+        locks: Locks,
+        /// The bytes of every large APPEND being read now (imap::APPEND_BUDGET).
+        append_bytes: AtomicU64,
         active: AtomicUsize,
         offset: AtomicI32,
         log: Mutex<Option<(File, u64)>>,
@@ -323,7 +331,7 @@ mod linux {
 
     fn status(k: &Known, tls: bool) {
         let mut t = format!(
-            "state = {}\ndomains = {}\nhostname = {}\nports = 25\nstarttls = {}\npeople = {}\ngroups = {}\npid = {}\n",
+            "state = {}\ndomains = {}\nhostname = {}\nports = 25 143 993\nstarttls = {}\npeople = {}\ngroups = {}\npid = {}\n",
             if k.reason.is_some() { "settings" } else { "serving" },
             k.settings.domains.join(" "),
             k.settings.hostname,
@@ -366,6 +374,9 @@ mod linux {
         // error to write, not a signal that ends the server).
         unsafe {
             signal(SIGPIPE, ignore);
+            // a hangup (the terminal that started it closed) is not a reason to stop; the
+            // files are looked at every 2 s anyway
+            signal(SIGHUP, ignore);
             signal(SIGTERM, on_stop);
             signal(SIGINT, on_stop);
         }
@@ -382,8 +393,19 @@ mod linux {
         if let Some(r) = &k.reason {
             say(r);
         }
-        let v4 = TcpListener::bind(("0.0.0.0", 25)).map_err(|e| format!("port 25: {e}"))?;
-        let v6 = phai_discover::net::tcp6(25).map_err(|e| say(&format!("[::]:25: {e}; IPv4 only"))).ok();
+        // each service on IPv4 and, where the machine has it, IPv6
+        let mut listeners = Vec::new();
+        let mut v6_all = true;
+        for (port, kind) in [(25u16, Kind::Smtp), (143, Kind::Imap), (993, Kind::Imaps)] {
+            listeners.push((TcpListener::bind(("0.0.0.0", port)).map_err(|e| format!("port {port}: {e}"))?, kind));
+            match phai_discover::net::tcp6(port) {
+                Ok(l) => listeners.push((l, kind)),
+                Err(e) => {
+                    v6_all = false;
+                    say(&format!("[::]:{port}: {e}; IPv4 only"));
+                }
+            }
+        }
         // root no longer: shadow kept as the only extra group (who is closed), then gid, then uid
         let groups: Vec<u32> = group_id("shadow").into_iter().collect();
         // SAFETY: plain system calls on values read above; `groups` lives for the call.
@@ -409,7 +431,12 @@ mod linux {
                 None
             }
         };
-        say(&format!("taking mail for {} on port 25 ({}){}", k.settings.domains.join(", "), if v6.is_some() { "IPv4 and IPv6" } else { "IPv4" }, if tls.is_some() { " with STARTTLS" } else { "" }));
+        say(&format!(
+            "mail for {} on ports 25, 143 and 993 ({}){}",
+            k.settings.domains.join(", "),
+            if v6_all { "IPv4 and IPv6" } else { "IPv4" },
+            if tls.is_some() { " with TLS" } else { "; 993 and STARTTLS wait for the certificate" }
+        ));
         status(&k, tls.is_some());
         let store = FsStore::new(BOXES, &k.settings.hostname);
         let shared = Arc::new(Shared {
@@ -417,13 +444,15 @@ mod linux {
             tls: RwLock::new(tls),
             store,
             guard: Guard::new(),
+            locks: Locks::default(),
+            append_bytes: AtomicU64::new(0),
             active: AtomicUsize::new(0),
             offset: AtomicI32::new(phai_sys::tz::local_offset(now() as i64)),
             log: Mutex::new(None),
         });
-        for l in std::iter::once(v4).chain(v6) {
+        for (l, kind) in listeners {
             let sh = shared.clone();
-            std::thread::Builder::new().name("accept".into()).spawn(move || accept(l, sh)).map_err(|e| e.to_string())?;
+            std::thread::Builder::new().name("accept".into()).spawn(move || accept(l, kind, sh)).map_err(|e| e.to_string())?;
         }
         watch(&shared);
         let _ = std::fs::remove_file(STATUS);
@@ -475,7 +504,14 @@ mod linux {
         }
     }
 
-    fn accept(l: TcpListener, shared: Arc<Shared>) {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Kind {
+        Smtp,
+        Imap,
+        Imaps,
+    }
+
+    fn accept(l: TcpListener, kind: Kind, shared: Arc<Shared>) {
         loop {
             while shared.active.load(Ordering::SeqCst) >= MAX_CONNECTIONS {
                 std::thread::sleep(Duration::from_millis(20));
@@ -490,7 +526,11 @@ mod linux {
             shared.active.fetch_add(1, Ordering::SeqCst);
             let sh = shared.clone();
             let spawned = std::thread::Builder::new().stack_size(256 << 10).spawn(move || {
-                connection(s, peer, &sh);
+                if kind == Kind::Smtp {
+                    connection(s, peer, &sh);
+                } else {
+                    imap_connection(s, peer, kind == Kind::Imaps, &sh);
+                }
                 sh.active.fetch_sub(1, Ordering::SeqCst);
             });
             if spawned.is_err() {
@@ -519,23 +559,42 @@ mod linux {
         }
     }
 
-    struct Secure(phai_tls::Tls<TcpStream>);
+    /// A connection in TLS; when it ends, TLS's close_notify goes first (RFC 8446 6.1), so the
+    /// other side knows the end was meant and not cut.
+    struct Secure(Option<phai_tls::Tls<TcpStream>>);
+    impl Secure {
+        fn new(t: phai_tls::Tls<TcpStream>) -> Secure {
+            Secure(Some(t))
+        }
+        fn tls(&mut self) -> io::Result<&mut phai_tls::Tls<TcpStream>> {
+            self.0.as_mut().ok_or_else(|| io::Error::from(io::ErrorKind::NotConnected))
+        }
+    }
+    impl Drop for Secure {
+        fn drop(&mut self) {
+            if let Some(t) = self.0.take() {
+                let _ = t.close();
+            }
+        }
+    }
     impl Conn for Secure {
         fn set_wait(&mut self, d: Duration) {
-            let _ = self.0.get_ref().set_read_timeout(Some(d));
+            if let Some(t) = &self.0 {
+                let _ = t.get_ref().set_read_timeout(Some(d));
+            }
         }
     }
     impl Read for Secure {
         fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
-            self.0.read(b)
+            self.tls()?.read(b)
         }
     }
     impl Write for Secure {
         fn write(&mut self, b: &[u8]) -> io::Result<usize> {
-            self.0.write(b)
+            self.tls()?.write(b)
         }
         fn flush(&mut self) -> io::Result<()> {
-            self.0.flush()
+            self.tls()?.flush()
         }
     }
 
@@ -567,9 +626,83 @@ mod linux {
             let _ = s.set_read_timeout(Some(Duration::from_secs(HANDSHAKE_SECONDS)));
             match phai_tls::Tls::accept(s, &cfg) {
                 Ok(t) => {
-                    let _ = smtp::serve(Secure(t), &ctx, true);
+                    let _ = smtp::serve(Secure::new(t), &ctx, true);
                 }
                 Err(e) => shared.log(&format!("{}: TLS: {e:?}", peer.ip())),
+            }
+        }
+        let _ = raw.shutdown(Shutdown::Both);
+    }
+
+    /// Is `pass` the password of `login` (directory people only)? An unknown name is checked
+    /// against a stand-in hash, so it takes as long as a known one (phai-ssh does the same).
+    fn password_ok(login: &str, pass: &str) -> bool {
+        let shadow = std::fs::read_to_string("/etc/shadow").unwrap_or_default();
+        let entry = if login.is_empty() { None } else { phai_ssh::auth::shadow_entry(&shadow, login) };
+        let open = entry.as_ref().is_some_and(|e| !phai_ssh::auth::locked(&e.hash) && !e.expired(now() / 86400) && e.hash.starts_with("$6$"));
+        let hash = entry.as_ref().filter(|_| open).map(|e| e.hash.as_str()).unwrap_or(phai_ssh::auth::STAND_IN_HASH);
+        let ok = phai_crypto::shacrypt::verify(pass.as_bytes(), hash);
+        ok && open && hash != phai_ssh::auth::STAND_IN_HASH
+    }
+
+    fn imap_connection(s: TcpStream, peer: SocketAddr, implicit_tls: bool, shared: &Arc<Shared>) {
+        let _ = s.set_write_timeout(Some(Duration::from_secs(WRITE_SECONDS)));
+        let ticket = match shared.guard.admit(peer.ip(), now()) {
+            Ok(t) => t,
+            Err(_) => {
+                // said only on a plain line; in 993 the handshake has not happened yet
+                if !implicit_tls {
+                    let _ = (&s).write_all(b"* BYE Too many connections from your address, try later\r\n");
+                }
+                let _ = s.shutdown(Shutdown::Both);
+                return;
+            }
+        };
+        let ticket = std::cell::RefCell::new(ticket);
+        let k = shared.known.read().unwrap_or_else(|e| e.into_inner()).clone();
+        let tls = shared.tls.read().unwrap_or_else(|e| e.into_inner()).clone();
+        let clock = || {
+            let t = now() as i64;
+            (t, shared.offset.load(Ordering::Relaxed))
+        };
+        let log = |l: &str| shared.log(l);
+        let failed = || shared.guard.failed(&ticket.borrow(), now());
+        let logged_in = || shared.guard.logged_in(&mut ticket.borrow_mut());
+        let boxes = std::path::Path::new(BOXES);
+        let ctx = |tls_ready| imap::Ctx {
+            settings: &k.settings,
+            book: &k.book,
+            peer: peer.ip(),
+            tls_ready,
+            boxes,
+            locks: &shared.locks,
+            clock: &clock,
+            password_ok: &password_ok,
+            failed: &failed,
+            logged_in: &logged_in,
+            append_bytes: &shared.append_bytes,
+            log: &log,
+        };
+        let Ok(raw) = s.try_clone() else { return };
+        let secure = |s: TcpStream| -> Option<Secure> {
+            let cfg = tls.as_ref()?;
+            let _ = s.set_read_timeout(Some(Duration::from_secs(HANDSHAKE_SECONDS)));
+            match phai_tls::Tls::accept(s, cfg) {
+                Ok(t) => Some(Secure::new(t)),
+                Err(e) => {
+                    shared.log(&format!("{}: TLS: {e:?}", peer.ip()));
+                    None
+                }
+            }
+        };
+        if implicit_tls {
+            if let Some(t) = secure(s) {
+                let _ = imap::serve(t, &ctx(true), true, false);
+            }
+        } else if let Ok(imap::End::StartTls(Plain(s))) = imap::serve(Plain(s), &ctx(tls.is_some()), false, false) {
+            if let Some(t) = secure(s) {
+                // after STARTTLS no greeting again (RFC 9051 6.2.1)
+                let _ = imap::serve(t, &ctx(true), true, true);
             }
         }
         let _ = raw.shutdown(Shutdown::Both);

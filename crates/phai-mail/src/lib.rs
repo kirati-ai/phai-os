@@ -9,9 +9,15 @@
 
 pub mod addr;
 pub mod book;
+pub mod imap;
+pub mod imapwire;
+pub mod mailbox;
 pub mod maildir;
+pub mod mime;
 pub mod settings;
 pub mod smtp;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_imap;
