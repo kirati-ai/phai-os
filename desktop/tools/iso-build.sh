@@ -44,7 +44,7 @@ cargo run --offline --release -q --manifest-path "$root/Cargo.toml" -p phai-clea
 	echo "!!! a rule of clean does not hold (see above): a TEST CD goes on, one for people would stop here"
 }
 echo ">>> Building phai and phai-display for Alpine (musl, x86_64)"
-cargo build --offline --release --target x86_64-unknown-linux-musl --manifest-path "$root/Cargo.toml" -p phai -p phai-display -p phai-install -p phai-calc -p phai-notes -p phai-files -p phai-view -p phai-fonts -p phai-help -p phai-center -p phai-win -p phai-users -p phai-init -p phai-rc -p phai-initramfs -p phai-splash -p phai-wifi -p phai-ssh -p phai-music -p phai-player -p phai-bluetooth -p phai-ntp -p phai-cron -p phai-dhcp -p phai-print
+cargo build --offline --release --target x86_64-unknown-linux-musl --manifest-path "$root/Cargo.toml" -p phai -p phai-display -p phai-install -p phai-calc -p phai-notes -p phai-files -p phai-view -p phai-fonts -p phai-help -p phai-center -p phai-win -p phai-users -p phai-init -p phai-rc -p phai-initramfs -p phai-splash -p phai-wifi -p phai-ssh -p phai-music -p phai-player -p phai-bluetooth -p phai-ntp -p phai-cron -p phai-dhcp -p phai-print -p phai-sound
 mkdir -p "$desktop/iso/overlay/usr/local/bin"
 # Google's Thai fonts (OFL, assets/fonts/google-thai): every family, with its licence
 rm -rf "$desktop/iso/overlay/usr/share/fonts/google-thai"
@@ -61,9 +61,13 @@ rm -f "$desktop/iso/overlay/usr/share/fonts/office/SHA256SUMS"
 rm -rf "$desktop/iso/overlay/usr/share/fonts/th-sarabun-psk"
 cp -R "$root/assets/fonts/gpl/th-sarabun-psk" "$desktop/iso/overlay/usr/share/fonts/th-sarabun-psk"
 rm -f "$desktop/iso/overlay/usr/share/fonts/th-sarabun-psk/SHA256SUMS"
-for p in phai phai-display phai-install phai-calc phai-notes phai-files phai-view phai-fonts phai-help phai-center phai-ntp phai-cron phai-dhcp phai-print phai-win phai-users phai-init phai-rc phai-initramfs phai-splash phai-wifi phai-ssh phai-music phai-player phai-bluetooth; do
+for p in phai phai-display phai-install phai-calc phai-notes phai-files phai-view phai-fonts phai-help phai-center phai-ntp phai-cron phai-dhcp phai-print phai-win phai-users phai-init phai-rc phai-initramfs phai-splash phai-wifi phai-ssh phai-music phai-player phai-bluetooth phai-sound; do
 	cp "$root/target/x86_64-unknown-linux-musl/release/$p" "$desktop/iso/overlay/usr/local/bin/$p"
 done
+# เสียงของระบบ (phai-sound's chime.rs; the owner chose ลมผ่านป่าไผ่ with the strong bass, 2026-12-13):
+# made here from their recipe, by phai-sound built for this computer, never kept in git
+rm -rf "$desktop/iso/overlay/usr/share/sounds/phai"
+cargo run --offline --release -q --manifest-path "$root/Cargo.toml" -p phai-sound -- make "$desktop/iso/overlay/usr/share/sounds/phai" >/dev/null || die "the system sounds were not made"
 # phai-display with the graphics card (the login page's grove; the owner, 2026-12-11), linked
 # against Alpine's musl to load Mesa's Vulkan
 display=$(sh "$desktop/tools/display-gpu.sh") || die "phai-display with the graphics card did not build"

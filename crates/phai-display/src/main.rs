@@ -1247,6 +1247,8 @@ mod desk {
                 } else {
                     d.start_session();
                     d.session_started = true;
+                    // signed in with no password (the live CD's person): the sign-in sound too
+                    d.chime("login");
                     // on the live CD the installer comes first
                     if shell::server() && !live {
                         d.open_server_manager();
@@ -1522,6 +1524,7 @@ mod desk {
             self.set_focus(None);
             self.focus_before_lock = keep;
             eprintln!("phai-display: locked");
+            self.chime("lock");
             self.full = true;
         }
 
@@ -1841,10 +1844,14 @@ mod desk {
             if !self.session_started {
                 self.session_started = true;
                 self.start_session();
+                // the sign-in sound (it waits for the PipeWire just started)
+                self.chime("login");
                 // as Windows Server opens Server Manager at login
                 if shell::server() {
                     self.open_server_manager();
                 }
+            } else {
+                self.chime("unlock");
             }
             let back = self.focus_before_lock.take();
             if let Some(k) = back.filter(|k| self.index(*k).is_some()) {
@@ -2580,6 +2587,7 @@ mod desk {
                 layout: self.settings.thai_layout,
                 wine_wayland: self.settings.wine_wayland,
                 volume: self.volume,
+                chimes: self.chimes_on(),
                 scale: (self.canvas.scale * 100.0).round() as u16,
                 scale_chosen: self.settings.scale.is_some(),
                 modes: self.screen.modes().map(|m| phai_drm::sizes(&m)).unwrap_or_default(),
@@ -3200,6 +3208,21 @@ mod desk {
                     self.cp_fill();
                 }
                 Cp::Mute => self.sound(phai_display::sound::toggle_mute()),
+                Cp::Chimes => {
+                    // the person's own switch, kept by phai-sound in their home (written as them, so
+                    // the file is theirs); turned on, the unlock sound plays once, to hear it
+                    let on = !self.chimes_on();
+                    let arg = if on { "on" } else { "off" };
+                    match self.command("/usr/local/bin/phai-sound").arg(arg).stdout(std::process::Stdio::null()).status() {
+                        Ok(s) if s.success() => {}
+                        Ok(s) => eprintln!("phai-display: phai-sound {arg}: {s}"),
+                        Err(e) => eprintln!("phai-display: phai-sound {arg}: {e}"),
+                    }
+                    if on {
+                        self.chime("unlock");
+                    }
+                    self.cp_fill();
+                }
                 Cp::Users => self.ask_owner("ผู้ใช้", "phai-users"),
                 Cp::Install => self.launch("phai-center"),
                 Cp::Fonts => self.launch("phai-fonts"),
@@ -6393,6 +6416,30 @@ mod desk {
                 let v = run(get).and_then(|o| phai_display::sound::parse_volume(&o));
                 let _ = tx.send(v);
             });
+        }
+
+        /// A system sound (phai-sound's chime.rs: "login", "lock", "unlock"...), played as the person
+        /// by a program of its own: the screen never waits on it, and it waits itself for a PipeWire
+        /// still starting, respects the person's switch (ตั้งค่า > เสียง) and the menu bar's mute.
+        /// Nothing when the CD has no phai-sound (an older one).
+        fn chime(&mut self, id: &str) {
+            const SOUND: &str = "/usr/local/bin/phai-sound";
+            if self.person.is_none() || !std::path::Path::new(SOUND).exists() {
+                return;
+            }
+            let mut c = self.command(SOUND);
+            c.args(["play", id]).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+            match c.spawn() {
+                // reaped by a thread of its own (it ends by itself within 10 s)
+                Ok(mut child) => drop(std::thread::spawn(move || child.wait())),
+                Err(e) => eprintln!("phai-display: phai-sound play {id}: {e}"),
+            }
+        }
+
+        /// Whether the person's system sounds are on: phai-sound's switch in their home
+        /// (`~/.config/phai/sounds` holding "off" while they are off).
+        fn chimes_on(&self) -> bool {
+            self.person.as_ref().is_none_or(|a| std::fs::read_to_string(format!("{}/.config/phai/sounds", a.home)).map(|t| t.trim() != "off").unwrap_or(true))
         }
 
         /// The sound thread's answer, when it has come.

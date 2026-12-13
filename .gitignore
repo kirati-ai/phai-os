@@ -32,5 +32,8 @@ passwords.txt
 /server/iso/overlay/usr/local/bin/phai-rc
 /desktop/iso/overlay/usr/share/fonts/google-thai
 /server/iso/overlay/usr/local/bin/phai-initramfs
+/server/iso/overlay/usr/local/bin/phai-sound
+/server/iso/overlay/usr/share/sounds/phai/
+/desktop/iso/overlay/usr/share/sounds/phai/
 # CLAUDE.md is kept on this computer only; AGENTS.md is the shared guide
 CLAUDE.md

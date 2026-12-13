@@ -85,6 +85,8 @@ text_sample.Text = Sample: ภาษาไทย น้ำ ที่ ปิ่�
 lbl_sound.Text = Volume
 # ปิดเสียง
 lbl_mute.Text = Mute
+# เสียงของระบบ
+lbl_chime.Text = System sounds
 # เริ่มเครื่องใหม่
 restart.Text = Restart
 # ปิดเครื่อง

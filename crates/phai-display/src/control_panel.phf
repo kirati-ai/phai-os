@@ -678,7 +678,7 @@ bounds = [314, 290, 640, 28]
 kind = "panel"
 id = "g_sound"
 class = "group"
-bounds = [260, 66, 720, 112]
+bounds = [260, 66, 720, 168]
 
 [[control]]
 kind = "picture"
@@ -725,6 +725,32 @@ id = "mute"
 on_click = "sound_mute"
 class = "switch"
 bounds = [920, 137, 46, 26]
+
+[[control]]
+kind = "panel"
+id = "l_chime"
+class = "line"
+bounds = [314, 177, 652, 1]
+
+[[control]]
+kind = "picture"
+id = "t_chime"
+image = "music"
+class = "tile tile-green"
+bounds = [274, 192, 28, 28]
+
+[[control]]
+kind = "label"
+id = "lbl_chime"
+text = "เสียงของระบบ"
+bounds = [314, 192, 300, 28]
+
+[[control]]
+kind = "checkbox"
+id = "chimes"
+on_click = "sound_chimes"
+class = "switch"
+bounds = [920, 193, 46, 26]
 
 [[control]]
 kind = "label"

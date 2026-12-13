@@ -22,6 +22,9 @@ pub mod pulse;
 
 pub mod mix;
 
+/// เสียงของระบบ: Phai OS's own sounds (signing in, locking, notices), made, written and played.
+pub mod chime;
+
 /// Where the sound goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Out {

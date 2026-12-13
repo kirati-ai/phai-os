@@ -53,9 +53,13 @@ cargo run --offline --release -q --manifest-path "$root/Cargo.toml" -p phai-clea
 }
 echo ">>> Building phai and phaid for Alpine (musl, $arch)"
 cargo build --offline --release --target "$arch-unknown-linux-musl" --manifest-path "$root/Cargo.toml"
-for p in phai phaid phai-install phai-display phai-files phai-notes phai-ntp phai-cron phai-dhcp phai-dns phai-roles phai-web phai-fw phai-ssh phai-smb phai-mail phai-vpn phai-print phai-init phai-rc phai-initramfs phai-splash; do
+for p in phai phaid phai-install phai-display phai-files phai-notes phai-ntp phai-cron phai-dhcp phai-dns phai-roles phai-web phai-fw phai-ssh phai-smb phai-mail phai-vpn phai-print phai-init phai-rc phai-initramfs phai-splash phai-sound; do
 	cp "$root/target/$arch-unknown-linux-musl/release/$p" "$server/iso/overlay/usr/local/bin/$p"
 done
+# เสียงของระบบ (phai-sound's chime.rs; the owner chose ลมผ่านป่าไผ่ with the strong bass, 2026-12-13):
+# made here from their recipe, by phai-sound built for this computer, never kept in git
+rm -rf "$server/iso/overlay/usr/share/sounds/phai"
+cargo run --offline --release -q --manifest-path "$root/Cargo.toml" -p phai-sound -- make "$server/iso/overlay/usr/share/sounds/phai" >/dev/null || die "the system sounds were not made"
 # phai-display with the graphics card on x86_64 (the login page's grove; the owner, 2026-12-11),
 # linked against Alpine's musl to load Mesa's Vulkan; ARM's stays static, drawn by the processor
 if [ "$arch" = x86_64 ]; then

@@ -34,6 +34,8 @@ pub enum Cp {
     Volume,
     Layout(u8),
     Mute,
+    /// เสียงของระบบ's switch pressed: the person's system sounds on or off (phai-sound on|off).
+    Chimes,
     Users,
     /// ฟอนต์ (phai-fonts): the machine's fonts.
     Fonts,
@@ -169,7 +171,7 @@ const ON_PAGE: [&[&str]; 19] = [
     POWER,
     PRINT,
     BT,
-    &["g_sound", "t_vol", "lbl_sound", "volume", "l_sound", "t_mute", "lbl_mute", "mute"],
+    &["g_sound", "t_vol", "lbl_sound", "volume", "l_sound", "t_mute", "lbl_mute", "mute", "l_chime", "t_chime", "lbl_chime", "chimes"],
     &["g_about", "ab_k0", "ab_v0", "ab_k1", "ab_v1", "ab_l1", "ab_k2", "ab_v2", "ab_l2", "ab_k3", "ab_v3", "ab_l3", "ab_k4", "ab_v4", "ab_l4", "ab_k5", "ab_v5", "ab_l5", "ab_k6", "ab_v6", "ab_l6"],
     // the groups: their rows (rows()), and ระบบ's way out
     &["lbl_power", "restart", "shutdown", "logout"],
@@ -242,6 +244,8 @@ pub struct View {
     pub layout: u8,
     pub wine_wayland: bool,
     pub volume: Option<(u8, bool)>,
+    /// The person's system sounds (sign-in, lock, unlock) are on: phai-sound's switch.
+    pub chimes: bool,
     /// The scale drawn now, in percent, and whether it was chosen (false: from the screen).
     pub scale: u16,
     pub scale_chosen: bool,
@@ -1055,10 +1059,15 @@ pub fn refresh_in(l: &mut Live, v: &View, lang: &str) {
         }
         None => {
             l.set_text("lbl_sound", "ไม่มีเสียงออก");
-            for id in ["volume", "t_mute", "lbl_mute", "mute", "l_sound"] {
+            for id in ["volume", "t_mute", "lbl_mute", "mute", "l_sound", "l_chime", "t_chime", "lbl_chime", "chimes"] {
                 l.hidden.insert(id.to_string());
             }
         }
+    }
+    if v.chimes {
+        l.checked.insert("chimes".into());
+    } else {
+        l.checked.remove("chimes");
     }
     // the programs and the Wi-Fi networks, the chosen one kept by its id
     for (id, rows) in [("apps", &v.programs), ("wifi", &v.wifi)] {
@@ -1374,6 +1383,9 @@ impl ControlPanelEvents for Asked {
     }
     fn sound_mute(&mut self, _: &Control) {
         self.0 = Some(Cp::Mute);
+    }
+    fn sound_chimes(&mut self, _: &Control) {
+        self.0 = Some(Cp::Chimes);
     }
     fn restart(&mut self, _: &Control) {
         self.0 = Some(Cp::Restart);

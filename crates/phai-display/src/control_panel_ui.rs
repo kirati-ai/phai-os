@@ -101,7 +101,7 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Label, id: "text_now", text: "13 px", bounds: [500, 248, 90, 28], anchor: 3, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Slider, id: "text_size", text: "", bounds: [620, 247, 346, 30], anchor: 3, class: "", image: "edit", font_size: 0, bold: false, on_click: "text_size_changed" },
         Control { kind: Kind::Label, id: "text_sample", text: "ตัวอย่าง: ภาษาไทย น้ำ ที่ ปิ่น ญุ่ง Aa 123", bounds: [314, 290, 640, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Panel, id: "g_sound", text: "", bounds: [260, 66, 720, 112], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Panel, id: "g_sound", text: "", bounds: [260, 66, 720, 168], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Picture, id: "t_vol", text: "", bounds: [274, 80, 28, 28], anchor: 3, class: "tile tile-pink", image: "sound", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "lbl_sound", text: "ระดับเสียง", bounds: [314, 80, 200, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Slider, id: "volume", text: "", bounds: [620, 79, 346, 30], anchor: 3, class: "", image: "sound-1", font_size: 0, bold: false, on_click: "volume_changed" },
@@ -109,6 +109,10 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Picture, id: "t_mute", text: "", bounds: [274, 136, 28, 28], anchor: 3, class: "tile tile-gray", image: "mute", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "lbl_mute", text: "ปิดเสียง", bounds: [314, 136, 200, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Check, id: "mute", text: "", bounds: [920, 137, 46, 26], anchor: 3, class: "switch", image: "", font_size: 0, bold: false, on_click: "sound_mute" },
+        Control { kind: Kind::Panel, id: "l_chime", text: "", bounds: [314, 177, 652, 1], anchor: 3, class: "line", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Picture, id: "t_chime", text: "", bounds: [274, 192, 28, 28], anchor: 3, class: "tile tile-green", image: "music", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "lbl_chime", text: "เสียงของระบบ", bounds: [314, 192, 300, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Check, id: "chimes", text: "", bounds: [920, 193, 46, 26], anchor: 3, class: "switch", image: "", font_size: 0, bold: false, on_click: "sound_chimes" },
         Control { kind: Kind::Label, id: "lbl_power", text: "ปิดเครื่องและออกจากระบบ", bounds: [262, 400, 400, 22], anchor: 3, class: "section", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Button, id: "restart", text: "เริ่มเครื่องใหม่", bounds: [260, 426, 190, 38], anchor: 3, class: "", image: "restart", font_size: 0, bold: false, on_click: "restart" },
         Control { kind: Kind::Button, id: "shutdown", text: "ปิดเครื่อง", bounds: [460, 426, 160, 38], anchor: 3, class: "", image: "power", font_size: 0, bold: false, on_click: "shutdown" },
@@ -470,6 +474,7 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("kb_layout.Text", "Kedmanee\nPattachote"),
     ("lbl_btbat.Text", "Battery"),
     ("lbl_button.Text", "Pressing the power button"),
+    ("lbl_chime.Text", "System sounds"),
     ("lbl_color.Text", "Colour"),
     ("lbl_crit.Text", "At"),
     ("lbl_dim_first.Text", "Dim the screen before it turns off"),
@@ -740,6 +745,9 @@ pub trait ControlPanelEvents {
     fn sound_mute(&mut self, sender: &Control) {
         let _ = sender;
     }
+    fn sound_chimes(&mut self, sender: &Control) {
+        let _ = sender;
+    }
     fn restart(&mut self, sender: &Control) {
         let _ = sender;
     }
@@ -882,6 +890,7 @@ pub fn clicked<E: ControlPanelEvents + ?Sized>(events: &mut E, c: &Control) {
         "text_size_changed" => events.text_size_changed(c),
         "volume_changed" => events.volume_changed(c),
         "sound_mute" => events.sound_mute(c),
+        "sound_chimes" => events.sound_chimes(c),
         "restart" => events.restart(c),
         "shutdown" => events.shutdown(c),
         "logout" => events.logout(c),
