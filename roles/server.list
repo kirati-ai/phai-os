@@ -17,6 +17,8 @@
 /etc/periodic/daily/phai-sql
 /usr/local/bin/phai-smb
 /usr/local/bin/phai-mail
+# ทางเข้าออฟฟิศ (the gate): on the CD since its role, not on the installed disk until 2026-12-13 (the test had failed)
+/usr/local/bin/phai-vpn
 
 # the firewall and the kernel's hardening
 /usr/local/bin/phai-fw

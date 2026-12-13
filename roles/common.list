@@ -42,6 +42,10 @@ apk tzdata
 # Phai's screen
 /usr/local/bin/phai-display
 /etc/init.d/phai-display
+# เสียงของระบบ: the player and the 11 sounds the CD's build makes (they were on the CD but not on the
+# installed disk until this line, found on QEMU 2026-12-13: an installed Desktop signed in in silence)
+/usr/local/bin/phai-sound
+/usr/share/sounds/phai
 
 # small programs of Phai's own, light enough for every role
 /usr/local/bin/phai-files
