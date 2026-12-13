@@ -21,15 +21,15 @@ use phai_json::Value;
 use phai_ssh::guard::Guard;
 
 use crate::client::{ClientConfig, ClientTunnel};
-use crate::conf::{decode_key, encode_key, format_ipv4, AuthMode, Ipv4Net, Reach, VpnConfig};
+use crate::conf::{decode_key, encode_key, format_ipv4, Ipv4Net, Reach, VpnConfig};
 use crate::engine::{AuthState, PeerStatus, UdpOutcome, VpnEngine};
 use crate::gate::{
     handle_gate_exchange, read_gate_request, url_encode, write_http_response, DirectoryUsers,
     TotpStore,
 };
 use crate::rtnetlink::{
-    build_newaddr_ipv4, build_newlink_up_mtu, build_newroute_ipv4, parse_nl_errors,
-    parse_proc_net_route, NETLINK_ROUTE,
+    build_newaddr_ipv4, build_newlink_up_mtu, build_newroute_ipv4, build_route_ipv4, connected_routes, default_gateway,
+    parse_nl_errors, parse_proc_net_route, tunnel_routes, NETLINK_ROUTE,
 };
 use crate::{DEFAULT_MTU, GATE_PORT};
 
@@ -44,7 +44,9 @@ pub const TOTP_USED_PATH: &str = "/var/lib/phai-vpn/totp-used.json";
 pub const RUN_DIR: &str = "/run/phai-vpn";
 pub const STATUS_PATH: &str = "/run/phai-vpn/status";
 pub const PEERS_PATH: &str = "/run/phai-vpn/peers.json";
-pub const LOG_PATH: &str = "/var/log/phai-vpn.log";
+/// The log, in a folder of the daemon's own so it can turn it over (1 MiB, then `.1`) after the drop.
+pub const LOG_DIR: &str = "/var/log/phai-vpn";
+pub const LOG_PATH: &str = "/var/log/phai-vpn/phai-vpn.log";
 const LOG_MAX: u64 = 1 << 20;
 
 const OFFICE_TLS_CERT: &str = "/etc/phai/tls/vpn.der";
@@ -55,7 +57,10 @@ const LOCAL_GATE_CERT: &str = "/etc/phai/vpn/gate.der";
 const LOCAL_GATE_KEY: &str = "/etc/phai/vpn/gate.key";
 const LOCAL_GATE_CA: &str = "/etc/phai/vpn/gate-ca.der";
 
-const MAX_GATE_CONNECTIONS: usize = 16;
+/// Sign-ins at once; each must send its whole request within [`GATE_REQUEST_TIME`], so a few locked
+/// devices holding connections open cannot shut the gate for the others.
+const MAX_GATE_CONNECTIONS: usize = 64;
+const GATE_REQUEST_TIME: Duration = Duration::from_secs(15);
 
 static STOP: AtomicBool = AtomicBool::new(false);
 
@@ -71,12 +76,6 @@ unsafe extern "C" {
     fn setsockopt(fd: i32, level: i32, name: i32, value: *const u8, len: u32) -> i32;
     fn poll(fds: *mut PollFd, nfds: c_ulong, timeout_ms: i32) -> i32;
     fn signal(sig: i32, handler: extern "C" fn(i32)) -> usize;
-    fn prctl(option: i32, ...) -> i32;
-    fn capset(h: *mut CapHeader, d: *const CapData) -> i32;
-    fn setgroups(n: usize, list: *const u32) -> i32;
-    fn setgid(gid: u32) -> i32;
-    fn setuid(uid: u32) -> i32;
-    fn geteuid() -> u32;
 }
 
 #[repr(C)]
@@ -87,21 +86,14 @@ struct PollFd {
     revents: i16,
 }
 
-#[repr(C)]
-struct CapHeader {
-    version: u32,
-    pid: i32,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct CapData {
-    effective: u32,
-    permitted: u32,
-    inheritable: u32,
-}
 
 const POLLIN: i16 = 0x0001;
+const POLLERR: i16 = 0x0008;
+const POLLHUP: i16 = 0x0010;
+const POLLNVAL: i16 = 0x0020;
+/// Packets taken from one side in one turn of the loop at most: a flood on the UDP port cannot hold
+/// the loop, so the tunnel's other side, the timers and the 2-second revocation check still run.
+const BUDGET: usize = 256;
 const O_NONBLOCK: i32 = 0o4000;
 const TUNSETIFF: c_ulong = 0x4004_54ca;
 const IFF_TUN_NO_PI: i16 = 0x0001 | 0x1000;
@@ -139,6 +131,43 @@ pub fn urandom_32() -> Result<[u8; 32], String> {
         .and_then(|mut f| f.read_exact(&mut b))
         .map_err(|e| format!("/dev/urandom: {e}"))?;
     Ok(b)
+}
+
+/// /dev/urandom kept open from the start (before the drop), read for each handshake. When it cannot
+/// be read the packet that needed it is dropped: a handshake is never made with zeros.
+struct Random(File);
+
+impl Random {
+    fn open() -> Result<Random, String> {
+        File::open("/dev/urandom").map(Random).map_err(|e| format!("/dev/urandom: {e}"))
+    }
+    fn take(&mut self) -> Option<[u8; 32]> {
+        let mut b = [0u8; 32];
+        self.0.read_exact(&mut b).ok().map(|_| b)
+    }
+}
+
+/// Waits for the UDP socket (`fds[0]`) or the tunnel (`fds[1]`). An error on the tunnel (phai-vpn0
+/// deleted under it) ends the loop with a reason, not a spin at full speed; an error on the UDP socket
+/// (an ICMP "unreachable" from a server restarting) is taken off it, so it is not reported again.
+fn wait(fds: &mut [PollFd; 2], udp: &UdpSocket) -> Result<(), String> {
+    // SAFETY: `fds` holds 2 valid `PollFd` entries owned by the caller.
+    let n = unsafe { poll(fds.as_mut_ptr(), fds.len() as c_ulong, 500) };
+    if n < 0 {
+        let e = io::Error::last_os_error();
+        if e.kind() != io::ErrorKind::Interrupted {
+            return Err(format!("poll: {e}"));
+        }
+        fds[0].revents = 0;
+        fds[1].revents = 0;
+    }
+    if fds[1].revents & (POLLERR | POLLHUP | POLLNVAL) != 0 {
+        return Err("the tunnel device is gone (removed under phai-vpn)".into());
+    }
+    if fds[0].revents & (POLLERR | POLLNVAL) != 0 {
+        let _ = udp.take_error();
+    }
+    Ok(())
 }
 
 fn now_unix() -> (u64, u32) {
@@ -276,108 +305,20 @@ fn group_gid(name: &str) -> Option<u32> {
     })
 }
 
-/// Drops from `root` to `(uid, gid)` with zero capabilities (`CapEff = CapPrm = CapBnd = 0`) and
-/// `NoNewPrivs = 1`, keeping at most the `shadow` supplementary group when `need_shadow` is true.
-/// Verified against `/proc/self/status` before any worker thread is spawned.
-fn drop_privileges(who: (u32, u32), need_shadow: bool) -> Result<(), String> {
-    let shadow_gid = if need_shadow { group_gid("shadow") } else { None };
-    let Some(sgid) = shadow_gid else {
-        return phai_sys::account::drop_to(who, &[]);
-    };
-
-    const PR_SET_KEEPCAPS: i32 = 8;
-    const PR_CAPBSET_DROP: i32 = 24;
-    const PR_SET_NO_NEW_PRIVS: i32 = 38;
-    const VERSION_3: u32 = 0x2008_0522;
-
-    // SAFETY: plain `geteuid(2)` check.
-    if unsafe { geteuid() } != 0 {
-        return Err("phai-vpn must start as root to open /dev/net/tun and drop privileges".into());
-    }
-    let before = std::fs::read_to_string("/proc/self/status")
-        .ok()
-        .and_then(|t| phai_sys::account::parse_status(&t))
-        .ok_or("/proc/self/status cannot be read")?;
-    if before.threads != 1 {
-        return Err(format!("refusing to drop privileges with {} threads", before.threads));
-    }
-    let last_cap: u32 = std::fs::read_to_string("/proc/sys/kernel/cap_last_cap")
-        .ok()
-        .and_then(|t| t.trim().parse().ok())
-        .unwrap_or(40)
-        .min(63);
-    let groups = [sgid];
-
-    // SAFETY: single-threaded process dropping every capability, setting supplementary group
-    // `[sgid]`, switching gid and uid, clearing permitted/effective/inheritable caps, and enabling
-    // `PR_SET_NO_NEW_PRIVS`.
-    unsafe {
-        for cap in 0..=last_cap {
-            if prctl(
-                PR_CAPBSET_DROP,
-                cap as std::ffi::c_ulong,
-                0 as std::ffi::c_ulong,
-                0 as std::ffi::c_ulong,
-                0 as std::ffi::c_ulong,
-            ) != 0
-            {
-                return Err(format!("PR_CAPBSET_DROP({cap}): {}", io::Error::last_os_error()));
-            }
-        }
-        if setgroups(groups.len(), groups.as_ptr()) != 0
-            || setgid(who.1) != 0
-            || setuid(who.0) != 0
-        {
-            return Err(format!("setgroups/setgid/setuid: {}", io::Error::last_os_error()));
-        }
-        let data = [
-            CapData { effective: 0, permitted: 0, inheritable: 0 },
-            CapData { effective: 0, permitted: 0, inheritable: 0 },
-        ];
-        let mut hdr = CapHeader { version: VERSION_3, pid: 0 };
-        if capset(&mut hdr, data.as_ptr()) != 0 {
-            return Err(format!("capset: {}", io::Error::last_os_error()));
-        }
-        let _ = prctl(
-            PR_SET_KEEPCAPS,
-            0 as std::ffi::c_ulong,
-            0 as std::ffi::c_ulong,
-            0 as std::ffi::c_ulong,
-            0 as std::ffi::c_ulong,
-        );
-        if prctl(
-            PR_SET_NO_NEW_PRIVS,
-            1 as std::ffi::c_ulong,
-            0 as std::ffi::c_ulong,
-            0 as std::ffi::c_ulong,
-            0 as std::ffi::c_ulong,
-        ) != 0
-        {
-            return Err(format!("PR_SET_NO_NEW_PRIVS: {}", io::Error::last_os_error()));
-        }
-        if setuid(0) == 0 {
-            return Err("setuid(0) still succeeded after drop".into());
-        }
-    }
-
-    let mut after = std::fs::read_to_string("/proc/self/status")
-        .ok()
-        .and_then(|t| phai_sys::account::parse_status(&t))
-        .ok_or("/proc/self/status cannot be read after drop")?;
-    if after.groups != vec![sgid] {
-        return Err(format!("unexpected groups {:?} after drop", after.groups));
-    }
-    after.groups.clear();
-    let wrong = phai_sys::account::check(&after, who, 0, last_cap);
-    if !wrong.is_empty() {
-        return Err(format!("privilege verification failed: {}", wrong.join("; ")));
-    }
-    Ok(())
+/// Drops from `root` to `(uid, gid)` with no capabilities and `NoNewPrivs`, keeping the `shadow`
+/// group always, whatever `auth` is: the directory's closed and expired accounts are read from
+/// /etc/shadow, so a key-only device of a closed account is cut too (phai_sys's `drop_to`, grown to
+/// keep groups; no copy of it here). With no `shadow` group it does not start: it could not tell who
+/// is closed.
+fn drop_privileges(who: (u32, u32)) -> Result<(), String> {
+    let sgid = group_gid("shadow").ok_or("no group shadow: phai-vpn could not tell whose account is closed, so it does not start")?;
+    phai_sys::account::drop_to_with_groups(who, &[], &[sgid])
 }
 
 pub fn load_or_create_server_key(who_gid: Option<u32>) -> Result<([u8; 32], [u8; 32]), String> {
     use std::os::unix::fs::PermissionsExt;
     std::fs::create_dir_all(KEY_DIR).map_err(|e| format!("{KEY_DIR}: {e}"))?;
+    let _ = std::fs::set_permissions(KEY_DIR, std::fs::Permissions::from_mode(0o755));
     if let Ok(text) = std::fs::read_to_string(SERVER_KEY_PATH) {
         let priv_key = decode_key(text.trim())
             .ok_or_else(|| format!("{SERVER_KEY_PATH}: invalid base64 private key"))?;
@@ -386,12 +327,8 @@ pub fn load_or_create_server_key(who_gid: Option<u32>) -> Result<([u8; 32], [u8;
     }
     let priv_key = urandom_32()?;
     let pub_key = x25519::public(&priv_key);
-    std::fs::write(SERVER_KEY_PATH, format!("{}\n", encode_key(&priv_key)))
+    crate::write_secret(SERVER_KEY_PATH, format!("{}\n", encode_key(&priv_key)).as_bytes(), 0o640, who_gid)
         .map_err(|e| format!("{SERVER_KEY_PATH}: {e}"))?;
-    let _ = std::fs::set_permissions(SERVER_KEY_PATH, std::fs::Permissions::from_mode(0o640));
-    if let Some(gid) = who_gid {
-        let _ = std::os::unix::fs::lchown(SERVER_KEY_PATH, Some(0), Some(gid));
-    }
     std::fs::write(SERVER_PUB_PATH, format!("{}\n", encode_key(&pub_key)))
         .map_err(|e| format!("{SERVER_PUB_PATH}: {e}"))?;
     let _ = std::fs::set_permissions(SERVER_PUB_PATH, std::fs::Permissions::from_mode(0o644));
@@ -459,9 +396,7 @@ fn load_or_make_gate_tls(
     let _ = std::fs::set_permissions(LOCAL_GATE_CA, std::fs::Permissions::from_mode(0o644));
     std::fs::write(LOCAL_GATE_CERT, &srv.der).map_err(|e| format!("{LOCAL_GATE_CERT}: {e}"))?;
     let _ = std::fs::set_permissions(LOCAL_GATE_CERT, std::fs::Permissions::from_mode(0o644));
-    std::fs::write(LOCAL_GATE_KEY, srv.key).map_err(|e| format!("{LOCAL_GATE_KEY}: {e}"))?;
-    let _ = std::fs::set_permissions(LOCAL_GATE_KEY, std::fs::Permissions::from_mode(0o640));
-    let _ = std::os::unix::fs::lchown(LOCAL_GATE_KEY, Some(0), Some(who_gid));
+    crate::write_secret(LOCAL_GATE_KEY, &srv.key, 0o640, Some(who_gid)).map_err(|e| format!("{LOCAL_GATE_KEY}: {e}"))?;
 
     Ok(phai_tls::server::ServerConfig {
         chain: vec![srv.der, ca_der],
@@ -586,7 +521,7 @@ impl SharedServer {
             let _ = std::fs::rename(LOG_PATH, format!("{LOG_PATH}.1"));
         }
         if l.is_none() {
-            *l = File::options().append(true).create(true).open(LOG_PATH).ok().map(|f| {
+            *l = File::options().append(true).create(true).mode(0o640).custom_flags(0o400000 /* O_NOFOLLOW */).open(LOG_PATH).ok().map(|f| {
                 let sz = f.metadata().map(|m| m.len()).unwrap_or(0);
                 (f, sz)
             });
@@ -649,7 +584,7 @@ fn verify_shadow_password(login: &str, pass: &str, now_secs: u64) -> bool {
 }
 
 fn serve_gate_client(stream: TcpStream, peer: SocketAddr, shared: Arc<SharedServer>) {
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
     let IpAddr::V4(v4) = peer.ip() else {
         let _ = stream.shutdown(Shutdown::Both);
@@ -673,7 +608,11 @@ fn serve_gate_client(stream: TcpStream, peer: SocketAddr, shared: Arc<SharedServ
         }
     };
 
-    if let Some(req) = read_gate_request(&mut tls) {
+    let request = {
+        let mut timed = crate::gate::Deadline { inner: &mut tls, until: std::time::Instant::now() + GATE_REQUEST_TIME };
+        read_gate_request(&mut timed)
+    };
+    if let Some(req) = request {
         let cfg = shared.cfg.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let dir = shared.dir.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let cur_state = shared
@@ -696,20 +635,19 @@ fn serve_gate_client(stream: TcpStream, peer: SocketAddr, shared: Arc<SharedServ
             &mut totp_guard,
             cur_state,
             now,
-            |login, pass| {
-                if verify_shadow_password(login, pass, now) {
-                    if let Some(t) = ticket_cell.as_mut() {
-                        shared.guard.logged_in(t);
-                    }
-                    Ok(true)
-                } else {
-                    if let Some(t) = ticket_cell.as_ref() {
-                        shared.guard.failed(t, now);
-                    }
-                    Ok(false)
-                }
-            },
+            |login, pass| Ok(verify_shadow_password(login, pass, now)),
         );
+        // counted by the whole answer: a right password with a wrong 6-digit code is a failure too,
+        // so the code cannot be guessed without limit once the password is known
+        if req.method == "POST" && req.path == "/login" {
+            if let Some(t) = ticket_cell.as_mut() {
+                if action == Some(true) {
+                    shared.guard.logged_in(t);
+                } else {
+                    shared.guard.failed(t, now);
+                }
+            }
+        }
         if action == Some(true) {
             shared.save_totp_used(&totp_guard);
         }
@@ -752,15 +690,7 @@ pub fn serve(conf_path: &str, iface: &str) -> Result<(), String> {
     let who = phai_sys::account::system_user(USER, "/var/empty")?;
     phai_sys::account::own_dir(RUN_DIR, who, 0o755).map_err(|e| format!("{RUN_DIR}: {e}"))?;
     phai_sys::account::own_dir(STATE_DIR, who, 0o700).map_err(|e| format!("{STATE_DIR}: {e}"))?;
-    {
-        let _ = File::options()
-            .append(true)
-            .create(true)
-            .mode(0o640)
-            .custom_flags(0o400000 /* O_NOFOLLOW */)
-            .open(LOG_PATH);
-        let _ = std::os::unix::fs::lchown(LOG_PATH, Some(who.0), Some(who.1));
-    }
+    phai_sys::account::own_dir(LOG_DIR, who, 0o750).map_err(|e| format!("{LOG_DIR}: {e}"))?;
 
     let raw_conf = std::fs::read_to_string(conf_path).unwrap_or_default();
     let (cfg, init_reason) = match VpnConfig::parse(&raw_conf) {
@@ -773,14 +703,35 @@ pub fn serve(conf_path: &str, iface: &str) -> Result<(), String> {
 
     let (server_priv, server_pub) = load_or_create_server_key(Some(who.1))?;
     let cookie_secret = urandom_32()?;
+    let mut random = Random::open()?;
     let tls_cfg = Arc::new(load_or_make_gate_tls(cfg.subnet.addr, who.1)?);
     if Path::new(TOTP_PATH).exists() {
         let _ = std::os::unix::fs::lchown(TOTP_PATH, Some(0), Some(who.1));
     }
 
+    // the office's own LANs first: a branch's LAN that overlaps one of them gets no route through the
+    // tunnel (the office's own route stays; routes are only added, never replaced), and says why
+    let office_lans = parse_proc_net_route(
+        &std::fs::read_to_string("/proc/net/route").unwrap_or_default(),
+    );
+    let mut branch_routes: Vec<Ipv4Net> = Vec::new();
+    let mut overlapping: Vec<String> = Vec::new();
+    for d in &cfg.devices {
+        if let Some(lan) = d.lan {
+            if office_lans.iter().any(|o| o.overlaps(lan)) {
+                overlapping.push(format!("{} ({lan})", d.name));
+            } else {
+                branch_routes.push(lan);
+            }
+        }
+    }
+    let init_reason = match (init_reason, overlapping.is_empty()) {
+        (r, true) => r,
+        (None, false) => Some(format!("เครือข่ายสาขาซ้อนกับ LAN ของออฟฟิศ ไม่ได้ส่งผ่านท่อ: {}", overlapping.join(", "))),
+        (Some(r), false) => Some(format!("{r}; เครือข่ายสาขาซ้อนกับ LAN ของออฟฟิศ: {}", overlapping.join(", "))),
+    };
     // Open /dev/net/tun, assign subnet IP + MTU + branch LAN routes via NETLINK_ROUTE
     let tun = TunDevice::create(iface)?;
-    let branch_routes: Vec<Ipv4Net> = cfg.devices.iter().filter_map(|d| d.lan).collect();
     configure_tun_network(tun.ifindex, DEFAULT_MTU, cfg.subnet, &branch_routes)?;
     if cfg.reach == Reach::OfficeLan {
         let _ = std::fs::write("/proc/sys/net/ipv4/ip_forward", "1\n");
@@ -795,14 +746,8 @@ pub fn serve(conf_path: &str, iface: &str) -> Result<(), String> {
         .map_err(|e| format!("gate {gate_ip}:{GATE_PORT}: {e}"))?;
     bind_socket_to_device(gate_listener.as_raw_fd(), iface)?;
 
-    let office_lans = parse_proc_net_route(
-        &std::fs::read_to_string("/proc/net/route").unwrap_or_default(),
-    );
-
     // Drop root and every Linux capability BEFORE spawning threads or receiving any network packet!
-    let need_shadow = cfg.auth != AuthMode::KeyOnly
-        || cfg.devices.iter().any(|d| d.auth.is_some_and(|a| a != AuthMode::KeyOnly));
-    drop_privileges(who, need_shadow)?;
+    drop_privileges(who)?;
 
     let (now, _) = now_unix();
     let dir = DirectoryUsers::read(
@@ -834,7 +779,13 @@ pub fn serve(conf_path: &str, iface: &str) -> Result<(), String> {
         active_gate: AtomicUsize::new(0),
         log: Mutex::new(None),
     });
-    shared.log_line(&format!("เริ่มทำงานบน {iface} พอร์ต UDP"));
+    shared.log_line(&format!("เริ่มทำงานบน {iface} พอร์ต UDP {}", shared.cfg.lock().unwrap_or_else(|e| e.into_inner()).port));
+    // what cannot change without starting again (after the drop it has no right to): a reload that
+    // changes it is said in the status, not taken as done
+    let started = {
+        let c = shared.cfg.lock().unwrap_or_else(|e| e.into_inner());
+        (c.port, c.subnet, c.devices.iter().filter_map(|d| d.lan).collect::<Vec<_>>())
+    };
 
     // Spawn inside-tunnel TLS 1.3 login gate listener
     {
@@ -881,26 +832,36 @@ pub fn serve(conf_path: &str, iface: &str) -> Result<(), String> {
     };
     let mut last_seen = mtimes(&watched);
     let mut last_watch = now;
+    let mut last_dir = now;
     let mut last_tick = now;
     let mut reason_state = init_reason;
 
     let mut udp_buf = [0u8; 2048];
     let mut tun_buf = [0u8; 2048];
+    let mut said: std::collections::HashMap<String, u64> = std::collections::HashMap::new();
 
     while !STOP.load(Ordering::SeqCst) {
         let mut fds = [
             PollFd { fd: udp.as_raw_fd(), events: POLLIN, revents: 0 },
             PollFd { fd: tun.raw_fd(), events: POLLIN, revents: 0 },
         ];
-        // SAFETY: `fds` has 2 valid `PollFd` entries owned in this scope.
-        let _ = unsafe { poll(fds.as_mut_ptr(), fds.len() as c_ulong, 500) };
+        if let Err(e) = wait(&mut fds, &udp) {
+            shared.log_line(&format!("หยุด: {e}"));
+            let _ = std::fs::remove_file(STATUS_PATH);
+            let _ = std::fs::remove_file(PEERS_PATH);
+            return Err(e);
+        }
         let (now_s, _) = now_unix();
 
         if (fds[0].revents & POLLIN) != 0 {
-            while let Ok((n, from)) = udp.recv_from(&mut udp_buf) {
+            for _ in 0..BUDGET {
+                let Ok((n, from)) = udp.recv_from(&mut udp_buf) else { break };
                 let ep = endpoint_to_bytes(from);
                 let rnd = if udp_buf.first() == Some(&1) {
-                    urandom_32().unwrap_or([0; 32])
+                    match random.take() {
+                        Some(r) => r,
+                        None => continue,
+                    }
                 } else {
                     [0u8; 32]
                 };
@@ -916,13 +877,26 @@ pub fn serve(conf_path: &str, iface: &str) -> Result<(), String> {
                     UdpOutcome::ForwardToTun { packet, .. } => {
                         let _ = tun.write_packet(&packet);
                     }
+                    // a handshake turned away is said in the log (once a minute for each reason), so
+                    // the keeper sees why a device does not connect; a flood writes nothing more
+                    UdpOutcome::Dropped(reason) if udp_buf.first() == Some(&1) => {
+                        let why = format!("{reason:?}");
+                        if said.get(&why).is_none_or(|t| now_s.saturating_sub(*t) >= 60) {
+                            said.insert(why.clone(), now_s);
+                            if said.len() > 64 {
+                                said.retain(|_, t| now_s.saturating_sub(*t) < 60);
+                            }
+                            shared.log_line(&format!("ไม่รับการเชื่อมต่อจาก {}: {why}", from.ip()));
+                        }
+                    }
                     UdpOutcome::Keepalive { .. } | UdpOutcome::Dropped(_) => {}
                 }
             }
         }
 
         if (fds[1].revents & POLLIN) != 0 {
-            while let Ok(n) = tun.read_packet(&mut tun_buf) {
+            for _ in 0..BUDGET {
+                let Ok(n) = tun.read_packet(&mut tun_buf) else { break };
                 if n == 0 {
                     break;
                 }
@@ -940,24 +914,29 @@ pub fn serve(conf_path: &str, iface: &str) -> Result<(), String> {
         }
 
         if now_s != last_tick {
-            last_tick = now_s;
-            let entropy = urandom_32().unwrap_or([0; 32]);
-            let mut eng = shared.engine.lock().unwrap_or_else(|e| e.into_inner());
-            eng.tick(now_s, &entropy);
+            if let Some(entropy) = random.take() {
+                last_tick = now_s;
+                let mut eng = shared.engine.lock().unwrap_or_else(|e| e.into_inner());
+                eng.tick(now_s, &entropy);
+            }
         }
 
         if now_s.saturating_sub(last_watch) >= 2 {
             last_watch = now_s;
             let cur_seen = mtimes(&watched);
-            if cur_seen != last_seen {
+            // read again when a file changed, and once a minute anyway: an account's expiry day
+            // comes without any file changing
+            if cur_seen != last_seen || now_s.saturating_sub(last_dir) >= 60 {
                 last_seen = cur_seen;
+                last_dir = now_s;
                 if Path::new(conf_path).exists() {
                     match std::fs::read_to_string(conf_path)
                         .map_err(|e| e.to_string())
                         .and_then(|t| VpnConfig::parse(&t).map_err(|e| e.to_string()))
                     {
                         Ok(new_cfg) => {
-                            reason_state = None;
+                            let now_has = (new_cfg.port, new_cfg.subnet, new_cfg.devices.iter().filter_map(|d| d.lan).collect::<Vec<_>>());
+                            reason_state = (now_has != started).then(|| "ตั้งค่าพอร์ต ช่วงที่อยู่ หรือเครือข่ายสาขาใหม่แล้ว ต้องเริ่ม phai-vpn ใหม่จึงจะใช้".to_string());
                             *shared.cfg.lock().unwrap_or_else(|e| e.into_inner()) = new_cfg.clone();
                             shared
                                 .engine
@@ -1017,19 +996,38 @@ pub fn connect(client_conf_path: &str, iface: &str) -> Result<(), String> {
         .ok_or_else(|| format!("Endpoint {} resolved to no IPv4 address", cfg.endpoint))?;
 
     let who = phai_sys::account::system_user(USER, "/var/empty")?;
+    let mut random = Random::open()?;
     let tun = TunDevice::create(iface)?;
-    configure_tun_network(tun.ifindex, cfg.mtu, cfg.address, &cfg.allowed_ips)?;
+    let routes = tunnel_routes(&cfg.allowed_ips);
+    // the VPN's own server reached through the machine's old gateway when the tunnel would cover it,
+    // so the tunnel's packets never go into the tunnel; taken away again on the way out
+    let server_ip = match remote_addr.ip() {
+        IpAddr::V4(v) => v.octets(),
+        IpAddr::V6(_) => [0; 4],
+    };
+    let mut server_route: Option<(u32, Ipv4Net, Option<[u8; 4]>)> = None;
+    let proc_route = std::fs::read_to_string("/proc/net/route").unwrap_or_default();
+    if let Some((dev, gw)) = crate::rtnetlink::server_route(server_ip, &routes, &connected_routes(&proc_route), default_gateway(&proc_route))? {
+        let name: Vec<u8> = dev.bytes().chain([0]).collect();
+        // SAFETY: `name` is a NUL-terminated interface name.
+        let index = unsafe { if_nametoindex(name.as_ptr() as *const c_char) };
+        let host = Ipv4Net { addr: server_ip, prefix: 32 };
+        send_rtnetlink(&build_route_ipv4(100, true, index, host, gw), 100, true)?;
+        server_route = Some((index, host, gw));
+    }
+    configure_tun_network(tun.ifindex, cfg.mtu, cfg.address, &routes)?;
 
     let udp = UdpSocket::bind("0.0.0.0:0").map_err(|e| format!("UDP socket: {e}"))?;
     udp.connect(remote_addr).map_err(|e| format!("UDP connect {remote_addr}: {e}"))?;
     udp.set_nonblocking(true).map_err(|e| format!("UDP nonblocking: {e}"))?;
 
-    // Client needs zero capabilities and zero supplementary groups!
-    phai_sys::account::drop_to(who, &[])?;
+    // no capabilities, no groups; CAP_NET_ADMIN (12) only while there is a server route to take away
+    let keep: &[u32] = if server_route.is_some() { &[12] } else { &[] };
+    phai_sys::account::drop_to(who, keep)?;
 
     let (now_s, nanos) = now_unix();
     let mut tunnel = ClientTunnel::new(cfg, now_s);
-    if let Some(init) = tunnel.initiate(now_s, nanos, &urandom_32()?) {
+    if let Some(init) = tunnel.initiate(now_s, nanos, &random.take().ok_or("/dev/urandom cannot be read")?) {
         let _ = udp.send(&init);
     }
 
@@ -1042,14 +1040,20 @@ pub fn connect(client_conf_path: &str, iface: &str) -> Result<(), String> {
             PollFd { fd: udp.as_raw_fd(), events: POLLIN, revents: 0 },
             PollFd { fd: tun.raw_fd(), events: POLLIN, revents: 0 },
         ];
-        // SAFETY: `fds` holds 2 valid descriptors.
-        let _ = unsafe { poll(fds.as_mut_ptr(), fds.len() as c_ulong, 500) };
+        if let Err(e) = wait(&mut fds, &udp) {
+            take_server_route(server_route);
+            return Err(e);
+        }
         let (now_s, nanos) = now_unix();
 
         if (fds[0].revents & POLLIN) != 0 {
-            while let Ok(n) = udp.recv(&mut udp_buf) {
+            for _ in 0..BUDGET {
+                let Ok(n) = udp.recv(&mut udp_buf) else { break };
                 let rnd = if udp_buf.first() == Some(&3) {
-                    urandom_32().unwrap_or([0; 32])
+                    match random.take() {
+                        Some(r) => r,
+                        None => continue,
+                    }
                 } else {
                     [0u8; 32]
                 };
@@ -1064,11 +1068,12 @@ pub fn connect(client_conf_path: &str, iface: &str) -> Result<(), String> {
         }
 
         if (fds[1].revents & POLLIN) != 0 {
-            while let Ok(n) = tun.read_packet(&mut tun_buf) {
+            for _ in 0..BUDGET {
+                let Ok(n) = tun.read_packet(&mut tun_buf) else { break };
                 if n == 0 {
                     break;
                 }
-                let rnd = urandom_32().unwrap_or([0; 32]);
+                let Some(rnd) = random.take() else { continue };
                 for pkt in tunnel.send_from_tun(&tun_buf[..n], now_s, nanos, &rnd) {
                     let _ = udp.send(&pkt);
                 }
@@ -1076,14 +1081,24 @@ pub fn connect(client_conf_path: &str, iface: &str) -> Result<(), String> {
         }
 
         if now_s != last_tick {
-            last_tick = now_s;
-            let rnd = urandom_32().unwrap_or([0; 32]);
-            for pkt in tunnel.tick(now_s, nanos, &rnd) {
-                let _ = udp.send(&pkt);
+            if let Some(rnd) = random.take() {
+                last_tick = now_s;
+                for pkt in tunnel.tick(now_s, nanos, &rnd) {
+                    let _ = udp.send(&pkt);
+                }
             }
         }
     }
+    take_server_route(server_route);
     Ok(())
+}
+
+/// Takes away the route to the VPN's server through the old gateway (the routes through the tunnel go
+/// with the tunnel itself).
+fn take_server_route(route: Option<(u32, Ipv4Net, Option<[u8; 4]>)>) {
+    if let Some((index, host, gw)) = route {
+        let _ = send_rtnetlink(&build_route_ipv4(101, false, index, host, gw), 101, false);
+    }
 }
 
 /// Calls the inside-tunnel TLS 1.3 login gate (`POST /login` or `POST /logout`).
@@ -1123,7 +1138,7 @@ pub fn gate_cli(
     let _ = tcp.set_write_timeout(Some(Duration::from_secs(10)));
 
     let mut tls = phai_tls::Tls::connect(tcp, host, verify)
-        .map_err(|e| format!("TLS 1.3 to {gate_addr}: {e:?}"))?;
+        .map_err(|e| if format!("{e:?}").contains("UnexpectedEof") { format!("the gate at {gate_addr} closed the connection: too many tries from this device (wait 10 minutes), or it is restarting") } else { format!("TLS 1.3 to {gate_addr}: {e:?}") })?;
 
     let (path, body) = if logout {
         ("/logout", String::new())
@@ -1162,7 +1177,16 @@ pub fn gate_cli(
         println!("{payload}");
         Ok(())
     } else {
-        Err(payload.strip_prefix("ERR ").unwrap_or(payload).to_string())
+        // the console speaks English (the Linux console cannot draw Thai): said by the answer's code,
+        // the gate's own Thai words left to its page
+        let code = resp.split_whitespace().nth(1).unwrap_or("");
+        Err(match code {
+            "401" => "sign-in refused: wrong password or 6-digit code".into(),
+            "403" => "not allowed: this account or device may not use the VPN, or the user does not match the device".into(),
+            "429" => "too many tries: wait a few minutes".into(),
+            "" => "no answer from the gate".into(),
+            other => format!("the gate answered {other}"),
+        })
     }
 }
 

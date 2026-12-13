@@ -158,7 +158,9 @@ pub fn open_cookie_reply(
     plain.as_slice().try_into().ok()
 }
 
-/// In-flight initiator state waiting for a Type 2 Handshake Response.
+/// In-flight initiator state waiting for a Type 2 Handshake Response. Clone, so a response that
+/// does not open (late, or made by someone else) leaves the state for the right one.
+#[derive(Clone)]
 pub struct InitiatorHandshake {
     pub sender_index: u32,
     ephemeral_priv: [u8; 32],

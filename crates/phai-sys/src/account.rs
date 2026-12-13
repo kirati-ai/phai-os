@@ -95,6 +95,11 @@ pub fn parse_status(text: &str) -> Option<Standing> {
 /// empty when it is right. `last_cap` is the kernel's highest capability (the bounding set holds
 /// nothing above it whatever is asked).
 pub fn check(s: &Standing, who: (u32, u32), keep: u64, last_cap: u32) -> Vec<String> {
+    check_with_groups(s, who, keep, last_cap, &[])
+}
+
+/// [`check`] for a process that keeps exactly the supplementary `groups` (in any order).
+pub fn check_with_groups(s: &Standing, who: (u32, u32), keep: u64, last_cap: u32, groups: &[u32]) -> Vec<String> {
     let mut wrong = Vec::new();
     let known = if last_cap >= 63 { u64::MAX } else { (1u64 << (last_cap + 1)) - 1 };
     let keep = keep & known;
@@ -104,8 +109,15 @@ pub fn check(s: &Standing, who: (u32, u32), keep: u64, last_cap: u32) -> Vec<Str
     if s.gid.iter().any(|&g| g != who.1) {
         wrong.push(format!("gids {:?}, not all {}", s.gid, who.1));
     }
-    if !s.groups.is_empty() {
-        wrong.push(format!("still in groups {:?}", s.groups));
+    let (mut have, mut want) = (s.groups.clone(), groups.to_vec());
+    have.sort_unstable();
+    want.sort_unstable();
+    if have != want {
+        if want.is_empty() {
+            wrong.push(format!("still in groups {:?}", s.groups));
+        } else {
+            wrong.push(format!("in groups {:?}, not {:?}", s.groups, groups));
+        }
     }
     for (name, have) in [("effective", s.eff), ("permitted", s.prm), ("bounding", s.bnd)] {
         if have != keep {
@@ -178,6 +190,13 @@ pub fn own_dir(path: &str, who: (u32, u32), mode: u32) -> std::io::Result<()> {
 /// Call it once, before any thread is made.
 #[cfg(target_os = "linux")]
 pub fn drop_to(who: (u32, u32), keep: &[u32]) -> Result<(), String> {
+    drop_to_with_groups(who, keep, &[])
+}
+
+/// [`drop_to`], keeping the supplementary `groups` too (phai-vpn keeps `shadow` to read who is
+/// closed). Nothing else differs.
+#[cfg(target_os = "linux")]
+pub fn drop_to_with_groups(who: (u32, u32), keep: &[u32], groups: &[u32]) -> Result<(), String> {
     use std::io::Error;
     #[repr(C)]
     struct Header {
@@ -225,7 +244,7 @@ pub fn drop_to(who: (u32, u32), keep: &[u32]) -> Result<(), String> {
             return Err(format!("PR_SET_KEEPCAPS: {}", Error::last_os_error()));
         }
         // groups, then gid, then uid, so it cannot come back
-        if setgroups(0, std::ptr::null()) != 0 || setgid(who.1) != 0 || setuid(who.0) != 0 {
+        if setgroups(groups.len(), if groups.is_empty() { std::ptr::null() } else { groups.as_ptr() }) != 0 || setgid(who.1) != 0 || setuid(who.0) != 0 {
             return Err(format!("becoming {}:{}: {}", who.0, who.1, Error::last_os_error()));
         }
         let lo = keep_mask as u32;
@@ -246,7 +265,7 @@ pub fn drop_to(who: (u32, u32), keep: &[u32]) -> Result<(), String> {
         }
     }
     let after = status().ok_or("/proc/self/status cannot be read after the drop")?;
-    let wrong = check(&after, who, keep_mask, last);
+    let wrong = check_with_groups(&after, who, keep_mask, last, groups);
     if wrong.is_empty() {
         Ok(())
     } else {
@@ -325,6 +344,9 @@ NoNewPrivs:\t1\nSeccomp:\t0\n";
         // root's groups kept
         let groups = parse_status(&DROPPED.replace("Groups:\t\n", "Groups:\t0 1 2\n")).unwrap();
         assert_eq!(check(&groups, (101, 102), 0x2400, 40), ["still in groups [0, 1, 2]"]);
+        // phai-vpn keeps shadow: exactly the groups asked, in any order
+        assert!(check_with_groups(&groups, (101, 102), 0x2400, 40, &[2, 0, 1]).is_empty());
+        assert_eq!(check_with_groups(&groups, (101, 102), 0x2400, 40, &[42]).len(), 1);
         // something inheritable or ambient, or no_new_privs off
         let inh = parse_status(&DROPPED.replace("CapInh:\t0000000000000000", "CapInh:\t0000000000000400").replace("NoNewPrivs:\t1", "NoNewPrivs:\t0")).unwrap();
         assert_eq!(check(&inh, (101, 102), 0x2400, 40).len(), 2);

@@ -81,10 +81,10 @@ impl DirectoryUsers {
             if !(1000..=59999).contains(&uid) {
                 continue;
             }
-            if let Some(&is_open) = shadow_open.get(login) {
-                if !is_open {
-                    continue;
-                }
+            // open only when /etc/shadow says so: an account it does not list, or a shadow that
+            // could not be read, lets no one in (never "open because unknown")
+            if shadow_open.get(login) != Some(&true) {
+                continue;
             }
             if allowed_gids.contains(&gid) || group_members.contains(login) {
                 let shown = cols[4]
@@ -172,6 +172,9 @@ pub struct GateRequest {
     pub path: String,
     pub cli_client: bool,
     pub form: HashMap<String, String>,
+    /// The page that sent it (`Origin`), when the browser says: a POST from any other page than
+    /// the gate's own is refused, so a web page elsewhere cannot lock a tunnel or spend its tries.
+    pub origin: Option<String>,
 }
 
 fn url_decode(s: &str) -> String {
@@ -217,13 +220,33 @@ pub fn url_encode(s: &str) -> String {
 }
 
 /// Reads a single bounded HTTP/1.1 request (`<= 8 KiB`) from `io`.
+/// A reader that stops at a time: a request sent a byte now and then (to hold the gate's places)
+/// ends when its whole time is up, whatever each read's own timeout.
+pub struct Deadline<R> {
+    pub inner: R,
+    pub until: std::time::Instant,
+}
+
+impl<R: Read> Read for Deadline<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if std::time::Instant::now() >= self.until {
+            return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "the request took too long"));
+        }
+        self.inner.read(buf)
+    }
+}
+
 pub fn read_gate_request<R: Read>(io: &mut R) -> Option<GateRequest> {
     let mut buf = Vec::with_capacity(1024);
     let mut tmp = [0u8; 512];
+    // the end of the headers looked for only in what is new (and the 3 bytes before it): a request
+    // sent a byte at a time is not read again whole at each byte
+    let mut looked = 0usize;
     let header_end = loop {
-        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-            break pos + 4;
+        if let Some(pos) = buf[looked..].windows(4).position(|w| w == b"\r\n\r\n") {
+            break looked + pos + 4;
         }
+        looked = buf.len().saturating_sub(3);
         if buf.len() >= MAX_GATE_REQ_BYTES {
             return None;
         }
@@ -245,6 +268,7 @@ pub fn read_gate_request<R: Read>(io: &mut R) -> Option<GateRequest> {
 
     let mut content_len = 0usize;
     let mut cli_client = false;
+    let mut origin = None;
     for line in lines {
         if let Some((k, v)) = line.split_once(':') {
             let k = k.trim();
@@ -256,6 +280,8 @@ pub fn read_gate_request<R: Read>(io: &mut R) -> Option<GateRequest> {
                 }
             } else if k.eq_ignore_ascii_case("X-Phai-Client") && v == "1" {
                 cli_client = true;
+            } else if k.eq_ignore_ascii_case("Origin") {
+                origin = Some(v.to_string());
             }
         }
     }
@@ -279,7 +305,7 @@ pub fn read_gate_request<R: Read>(io: &mut R) -> Option<GateRequest> {
         form.insert(url_decode(k), url_decode(v));
     }
 
-    Some(GateRequest { method, path, cli_client, form })
+    Some(GateRequest { method, path, cli_client, form, origin })
 }
 
 fn html_escape(s: &str) -> String {
@@ -431,6 +457,14 @@ where
         .unwrap_or(&dev.user);
     let auth_mode = cfg.effective_auth(dev);
 
+    // a POST from a page that is not the gate's own (a browser says where it came from; `null`
+    // too): refused before anything is counted or changed
+    if req.method == "POST" {
+        let own = format!("https://{}:{}", format_ipv4(cfg.subnet.addr), crate::GATE_PORT);
+        if req.origin.as_deref().is_some_and(|o| o != own) {
+            return ("403 Forbidden", "text/plain; charset=utf-8", "ERR origin\n".into(), None);
+        }
+    }
     match (req.method.as_str(), req.path.as_str()) {
         ("GET", "/") => {
             if req.cli_client {
@@ -492,7 +526,8 @@ where
                     ("429 Too Many Requests", "text/html; charset=utf-8", html, None)
                 }
                 Ok(false) => {
-                    let msg = "รหัสผ่านไม่ถูกต้อง";
+                    // the same words whichever was wrong, so a guess does not learn the password was right
+                    let msg = if auth_mode == AuthMode::PasswordTotp { "รหัสผ่านหรือรหัส 6 หลักไม่ถูกต้อง" } else { "รหัสผ่านไม่ถูกต้อง" };
                     if req.cli_client {
                         return ("401 Unauthorized", "text/plain; charset=utf-8", format!("ERR {msg}\n"), None);
                     }
@@ -503,7 +538,7 @@ where
                     if auth_mode == AuthMode::PasswordTotp {
                         let code = req.form.get("totp").map(String::as_str).unwrap_or("");
                         if !totp_store.verify_and_advance(&dev.user, code, now_secs) {
-                            let msg = "รหัส 6 หลักไม่ถูกต้องหรือถูกใช้ไปแล้ว";
+                            let msg = "รหัสผ่านหรือรหัส 6 หลักไม่ถูกต้อง";
                             if req.cli_client {
                                 return ("401 Unauthorized", "text/plain; charset=utf-8", format!("ERR {msg}\n"), None);
                             }
@@ -620,5 +655,58 @@ closed:!$6$rounds=5000$saltsalt$hash:20000:0:99999:7:::
         );
         assert_eq!(status2, "401 Unauthorized");
         assert_eq!(action2, None);
+
+        // a wrong password and a wrong code say the same, so a guess learns nothing of which was right
+        let fresh = format!("{:06}", totp_at(seed, 1_797_120_060));
+        let wrong_code = if fresh == "000000" { "111111" } else { "000000" };
+        let ask = |pass: &str, code: &str| {
+            let body = format!("password={pass}&totp={code}");
+            let raw = format!("POST /login HTTP/1.1\r\nX-Phai-Client: 1\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+            read_gate_request(&mut raw.as_bytes()).unwrap()
+        };
+        let mut said = Vec::new();
+        for (pass, code) in [("wrong", fresh.as_str()), ("secret123", wrong_code)] {
+            let (st, _, body, act) = handle_gate_exchange(&ask(pass, code), [10, 99, 0, 10], &cfg, &dir, &mut store, AuthState::Locked, 1_797_120_060, |u, p| Ok(u == "somchai" && p == "secret123"));
+            assert_eq!((st, act), ("401 Unauthorized", None));
+            said.push(body);
+        }
+        assert_eq!(said[0], said[1], "one message for both");
+
+        // a POST from another page (Origin) is refused before anything; the gate's own is taken
+        let from = |origin: &str| {
+            let raw = format!("POST /logout HTTP/1.1\r\nOrigin: {origin}\r\nContent-Length: 0\r\n\r\n");
+            read_gate_request(&mut raw.as_bytes()).unwrap()
+        };
+        let other = handle_gate_exchange(&from("https://evil.example"), [10, 99, 0, 10], &cfg, &dir, &mut store, AuthState::Locked, 1_797_120_060, |_, _| Ok(true));
+        assert_eq!((other.0, other.3), ("403 Forbidden", None));
+        let own = handle_gate_exchange(&from("https://10.99.0.1:8443"), [10, 99, 0, 10], &cfg, &dir, &mut store, AuthState::Locked, 1_797_120_060, |_, _| Ok(true));
+        assert_eq!(own.3, Some(false), "logged out from its own page");
+
+        // no shadow at all: no one is let in
+        let blind = DirectoryUsers::read(passwd, group, None, &["vpn".into()], 20_500);
+        assert!(blind.allowed.is_empty());
+    }
+
+    /// A request that comes a byte at a time is read the same; one that takes longer than its time
+    /// ends at the deadline.
+    #[test]
+    fn slow_requests_are_read_and_end_in_time() {
+        struct Drip<'a>(&'a [u8]);
+        impl Read for Drip<'_> {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                if self.0.is_empty() || buf.is_empty() {
+                    return Ok(0);
+                }
+                buf[0] = self.0[0];
+                self.0 = &self.0[1..];
+                Ok(1)
+            }
+        }
+        let raw = b"POST /login HTTP/1.1\r\nX-Phai-Client: 1\r\nContent-Length: 11\r\n\r\npassword=ab";
+        let r = read_gate_request(&mut Drip(raw)).unwrap();
+        assert_eq!((r.method.as_str(), r.path.as_str(), r.cli_client), ("POST", "/login", true));
+        assert_eq!(r.form.get("password").map(String::as_str), Some("ab"));
+        let mut late = Deadline { inner: Drip(raw), until: std::time::Instant::now() };
+        assert!(read_gate_request(&mut late).is_none(), "past its time: nothing");
     }
 }

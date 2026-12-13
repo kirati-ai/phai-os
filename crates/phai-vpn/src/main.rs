@@ -273,16 +273,10 @@ fn cmd_add_device(args: &[String]) -> Result<(), String> {
     if let Some(parent) = std::path::Path::new(&conf_path).parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     }
-    std::fs::write(&conf_path, new_conf_text).map_err(|e| format!("{conf_path}: {e}"))?;
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&conf_path, std::fs::Permissions::from_mode(0o640));
-    }
+    phai_vpn::write_secret(&conf_path, new_conf_text.as_bytes(), 0o640, phai_vpn::vpn_group()).map_err(|e| format!("{conf_path}: {e}"))?;
 
     if let Some(client_file) = out_client {
-        std::fs::write(&client_file, &client_text).map_err(|e| format!("{client_file}: {e}"))?;
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&client_file, std::fs::Permissions::from_mode(0o600));
+        phai_vpn::write_secret(&client_file, client_text.as_bytes(), 0o600, None).map_err(|e| format!("{client_file}: {e}"))?;
         println!("added {} ({}) -> {}", dev.name, phai_vpn::conf::format_ipv4(dev.ip), client_file);
     } else {
         print!("{client_text}");
@@ -330,9 +324,7 @@ fn cmd_totp(args: &[String]) -> Result<(), String> {
         if let Some(parent) = std::path::Path::new(&file).parent() {
             std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
         }
-        std::fs::write(&file, store.to_json()).map_err(|e| format!("{file}: {e}"))?;
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o640));
+        phai_vpn::write_secret(&file, store.to_json().as_bytes(), 0o640, phai_vpn::vpn_group()).map_err(|e| format!("{file}: {e}"))?;
         sec
     };
     println!("{}", otpauth_uri("Phai VPN", &user, &secret));

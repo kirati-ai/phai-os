@@ -12,6 +12,35 @@
 
 #![deny(unsafe_code)]
 
+/// Writes a secret (a key, the devices' PSKs, a TOTP secret) so that no one else can read it at any
+/// moment: a new file made with `mode` from the start (never the umask's 0644 first), given to root and
+/// `group` (the daemon's), then put in place by rename; a link where the new file would go is refused.
+#[cfg(unix)]
+pub fn write_secret(path: &str, bytes: &[u8], mode: u32, group: Option<u32>) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let tmp = format!("{path}.new");
+    let _ = std::fs::remove_file(&tmp);
+    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(mode).open(&tmp)?;
+    f.write_all(bytes)?;
+    f.sync_all()?;
+    if let Some(g) = group {
+        std::os::unix::fs::chown(&tmp, Some(0), Some(g))?;
+    }
+    std::fs::rename(&tmp, path)
+}
+
+/// The group of the daemon's own user `phai-vpn`, once it has run (None before: `serve` gives its
+/// files to it when it starts).
+#[cfg(unix)]
+pub fn vpn_group() -> Option<u32> {
+    let text = std::fs::read_to_string("/etc/group").ok()?;
+    text.lines().find_map(|l| {
+        let f: Vec<&str> = l.split(':').collect();
+        (f.len() > 2 && f[0] == "phai-vpn").then(|| f[2].parse().ok())?
+    })
+}
+
 pub mod client;
 pub mod conf;
 pub mod engine;

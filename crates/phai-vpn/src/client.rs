@@ -15,8 +15,10 @@ use crate::{
 };
 
 const MAX_PENDING_PACKETS: usize = 16;
+/// How long handshakes are tried with no answer before giving up (WireGuard's REKEY_ATTEMPT_TIME).
+const REKEY_ATTEMPT_SECS: u64 = 90;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ClientConfig {
     pub private_key: [u8; 32],
     pub address: Ipv4Net,
@@ -27,6 +29,20 @@ pub struct ClientConfig {
     pub endpoint: String,
     pub allowed_ips: Vec<Ipv4Net>,
     pub persistent_keepalive: u64,
+}
+
+/// Shown without its private key and PSK (a log or a panic message never carries them).
+impl std::fmt::Debug for ClientConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ClientConfig")
+            .field("address", &self.address)
+            .field("dns", &self.dns)
+            .field("mtu", &self.mtu)
+            .field("endpoint", &self.endpoint)
+            .field("allowed_ips", &self.allowed_ips)
+            .field("persistent_keepalive", &self.persistent_keepalive)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Drop for ClientConfig {
@@ -49,7 +65,7 @@ impl ClientConfig {
         let mut psk = [0u8; 32];
         let mut endpoint = String::new();
         let mut allowed_ips = Vec::new();
-        let mut keepalive = 25u64;
+        let mut keepalive = 0u64;
 
         for (idx, raw) in text.lines().enumerate() {
             let line_no = idx + 1;
@@ -134,7 +150,7 @@ impl ClientConfig {
                     }
                 }
                 ("peer", k) if k.eq_ignore_ascii_case("PersistentKeepalive") => {
-                    keepalive = v.parse::<u64>().unwrap_or(25);
+                    keepalive = v.parse::<u64>().unwrap_or(0).min(65535);
                 }
                 _ => {
                     return Err(ConfigError {
@@ -186,6 +202,14 @@ pub struct ClientTunnel {
     next_index: u32,
     last_tx_at: u64,
     last_rx_at: u64,
+    /// When data went out with nothing come back since: unanswered for KEEPALIVE + REKEY_TIMEOUT,
+    /// the server has lost the session (restarted, its settings changed) and a new handshake is made
+    /// (whitepaper 6.2), not two minutes later at the next rekey.
+    unanswered_since: Option<u64>,
+    /// When the handshakes now being tried began (none answered yet).
+    trying_since: Option<u64>,
+    /// When data (not a keepalive) last came: the passive keepalive answers it (whitepaper 6.5).
+    last_data_rx_at: u64,
     pending: VecDeque<Vec<u8>>,
 }
 
@@ -201,6 +225,9 @@ impl ClientTunnel {
             next_index: 0x434c_4e54,
             last_tx_at: now_secs,
             last_rx_at: now_secs,
+            last_data_rx_at: 0,
+            trying_since: None,
+            unanswered_since: None,
             pending: VecDeque::new(),
         }
     }
@@ -215,7 +242,11 @@ impl ClientTunnel {
 
     /// Starts (or retries) a Type 1 Handshake Initiation.
     pub fn initiate(&mut self, now_secs: u64, nanos: u32, ephemeral_random: &[u8; 32]) -> Option<Vec<u8>> {
-        self.next_index = self.next_index.wrapping_add(1).max(1);
+        // an index no one can foresee: a one-way hash of this handshake's random (never its bytes)
+        let mut seed = ephemeral_random.to_vec();
+        seed.extend_from_slice(b"phai-vpn sender index");
+        let d = phai_crypto::blake2s::Blake2s::digest(&seed);
+        self.next_index = u32::from_le_bytes([d[0], d[1], d[2], d[3]]).max(1);
         let ts = Tai64n::next_after(now_secs, nanos, self.last_tai64n);
         self.last_tai64n = ts;
         let active_cookie = self.cookie.as_ref().and_then(|(c, at)| {
@@ -230,6 +261,7 @@ impl ClientTunnel {
             active_cookie,
         )?;
         self.in_flight = Some((state, now_secs));
+        self.trying_since.get_or_insert(now_secs);
         self.last_tx_at = now_secs;
         Some(pkt.to_vec())
     }
@@ -256,6 +288,7 @@ impl ClientTunnel {
         if let Some(sess) = self.current.as_mut().filter(|s| !s.is_expired(now_secs)) {
             if let Ok(wire_pkt) = seal_transport(sess, inner, self.cfg.mtu, now_secs) {
                 self.last_tx_at = now_secs;
+                self.unanswered_since.get_or_insert(now_secs);
                 out.push(wire_pkt);
             }
         } else {
@@ -293,13 +326,21 @@ impl ClientTunnel {
         };
         match kind {
             2 if packet.len() == RESPONSE_LEN => {
-                let Some((state, _)) = self.in_flight.take() else {
+                // the handshake waiting stays until a response opens: a late or forged one is dropped
+                // and the right one still finds it
+                let Some((state, _)) = self.in_flight.as_ref() else {
                     return (udp_out, tun_out);
                 };
-                let Some(mut new_sess) = consume_response(state, &self.cfg.psk, packet, now_secs)
+                if packet[8..12] != state.sender_index.to_le_bytes() {
+                    return (udp_out, tun_out);
+                }
+                let Some(mut new_sess) = consume_response(state.clone(), &self.cfg.psk, packet, now_secs)
                 else {
                     return (udp_out, tun_out);
                 };
+                self.in_flight = None;
+                self.trying_since = None;
+                self.unanswered_since = None;
                 self.last_rx_at = now_secs;
                 // Drain queued packets or send an immediate empty keepalive to confirm the key on the Server!
                 if self.pending.is_empty() {
@@ -350,8 +391,15 @@ impl ClientTunnel {
                 };
                 if let Ok(opt_inner) = opened {
                     self.last_rx_at = now_secs;
+                    self.unanswered_since = None;
                     if let Some(inner) = opt_inner {
-                        tun_out.push(inner);
+                        self.last_data_rx_at = now_secs;
+                        // only from where the server may send (AllowedIPs, cryptokey routing):
+                        // a packet claiming another source is dropped
+                        let from = inner.get(12..16).and_then(|b| <[u8; 4]>::try_from(b).ok());
+                        if inner.first().is_some_and(|v| v >> 4 == 4) && from.is_some_and(|ip| self.cfg.allowed_ips.iter().any(|n| n.contains(ip))) {
+                            tun_out.push(inner);
+                        }
                     }
                 }
             }
@@ -365,11 +413,34 @@ impl ClientTunnel {
         let mut out = Vec::new();
         if let Some((_, started)) = &self.in_flight {
             if now_secs.saturating_sub(*started) >= REKEY_TIMEOUT_SECS {
+                // tried for REKEY_ATTEMPT_TIME with no answer: given up, and what waited is dropped;
+                // the next packet (or the persistent keepalive) starts again (whitepaper 6.4)
+                if self.trying_since.is_some_and(|t| now_secs.saturating_sub(t) >= REKEY_ATTEMPT_SECS) {
+                    self.in_flight = None;
+                    self.trying_since = None;
+                    self.pending.clear();
+                    return out;
+                }
                 if let Some(retry) = self.initiate(now_secs, nanos, ephemeral_random) {
                     out.push(retry);
                 }
                 return out;
             }
+        }
+        // data went and nothing came back for KEEPALIVE + REKEY_TIMEOUT: the server lost the session
+        if self.in_flight.is_none() && self.unanswered_since.is_some_and(|t| now_secs.saturating_sub(t) >= KEEPALIVE_TIMEOUT_SECS + REKEY_TIMEOUT_SECS) {
+            self.unanswered_since = None;
+            if let Some(init) = self.initiate(now_secs, nanos, ephemeral_random) {
+                out.push(init);
+            }
+            return out;
+        }
+        // no session and none being made, but one is wanted: made now
+        if self.current.is_none() && self.in_flight.is_none() && (self.cfg.persistent_keepalive > 0 || !self.pending.is_empty()) {
+            if let Some(init) = self.initiate(now_secs, nanos, ephemeral_random) {
+                out.push(init);
+            }
+            return out;
         }
         if let Some(sess) = self.current.as_mut() {
             if sess.is_expired(now_secs) {
@@ -385,12 +456,11 @@ impl ClientTunnel {
                 }
                 return out;
             }
-            let ka_interval = if self.cfg.persistent_keepalive > 0 {
-                self.cfg.persistent_keepalive
-            } else {
-                KEEPALIVE_TIMEOUT_SECS
-            };
-            if now_secs.saturating_sub(self.last_tx_at) >= ka_interval {
+            // persistent when asked (PersistentKeepalive); otherwise only the passive one: data came,
+            // nothing went back for KEEPALIVE_TIMEOUT (whitepaper 6.5)
+            let persistent = self.cfg.persistent_keepalive > 0 && now_secs.saturating_sub(self.last_tx_at) >= self.cfg.persistent_keepalive;
+            let passive = self.last_data_rx_at > self.last_tx_at && now_secs.saturating_sub(self.last_data_rx_at) >= KEEPALIVE_TIMEOUT_SECS;
+            if persistent || passive {
                 if let Ok(ka) = seal_transport(sess, &[], self.cfg.mtu, now_secs) {
                     self.last_tx_at = now_secs;
                     out.push(ka);
@@ -485,6 +555,13 @@ mod tests {
             panic!("expected handshake response");
         };
 
+        // 4b. A response that does not open (late, or made by someone else) changes nothing: the
+        // handshake waiting is kept for the right one
+        let mut forged = hs_resp.clone();
+        forged[20] ^= 0x01;
+        assert_eq!(client.handle_udp(&forged, 2_000, 150, &[0x63; 32]), (vec![], vec![]));
+        assert!(!client.is_established(2_000));
+
         // 5. Client consumes Type 2 and automatically flushes the queued `ping` packet!
         let (flushed_udp, _) = client.handle_udp(&hs_resp, 2_000, 200, &[0x63; 32]);
         assert_eq!(flushed_udp.len(), 1);
@@ -503,5 +580,37 @@ mod tests {
         let (_, wire_pong) = server.encapsulate_from_tun(&pong, 2_001).unwrap();
         let (_, cli_tun) = client.handle_udp(&wire_pong, 2_001, 0, &[0; 32]);
         assert_eq!(cli_tun, vec![pong]);
+
+        // 8. A packet from where the server may not send (not in AllowedIPs) is dropped
+        let stray = make_ipv4_udp([8, 8, 8, 8], [10, 99, 0, 10], 53, b"not-the-office");
+        let (_, wire_stray) = server.encapsulate_from_tun(&stray, 2_002).unwrap();
+        let (_, cli_tun) = client.handle_udp(&wire_stray, 2_002, 0, &[0; 32]);
+        assert!(cli_tun.is_empty());
+
+        // 9. Data came and nothing went back: one passive keepalive after KEEPALIVE_TIMEOUT
+        assert!(client.tick(2_005, 0, &[0x64; 32]).is_empty(), "not yet");
+        assert_eq!(client.tick(2_012, 0, &[0x64; 32]).len(), 1, "the passive keepalive");
+        assert!(client.tick(2_030, 0, &[0x64; 32]).is_empty(), "once, not every 10 s");
+
+        // 10. The server lost the session (restarted, its settings changed): data goes and nothing
+        // comes back; after KEEPALIVE + REKEY_TIMEOUT a new handshake, not at the next rekey
+        assert_eq!(client.send_from_tun(&ping, 2_040, 0, &[0x65; 32]).len(), 1, "data, with the old session");
+        assert!(client.tick(2_054, 0, &[0x66; 32]).is_empty(), "14 s: not yet");
+        let again = client.tick(2_055, 0, &[0x66; 32]);
+        assert_eq!(again.len(), 1);
+        assert_eq!(again[0][0], 1, "a Handshake Initiation");
+    }
+
+    /// WireGuard's default: no persistent keepalive unless the file asks; the keys never shown.
+    #[test]
+    fn keepalive_is_off_unless_asked_and_keys_are_never_shown() {
+        let key = crate::conf::encode_key(&[0x25; 32]);
+        let text = format!("[Interface]\nPrivateKey = {key}\nAddress = 10.99.0.10/32\n[Peer]\nPublicKey = {key}\nAllowedIPs = 10.99.0.0/24\nEndpoint = 203.0.113.1:51820\n");
+        let c = ClientConfig::parse(&text).unwrap();
+        assert_eq!(c.persistent_keepalive, 0);
+        let shown = format!("{c:?}");
+        assert!(!shown.contains(&key) && !shown.contains("private_key") && !shown.contains("psk"), "{shown}");
+        let c = ClientConfig::parse(&text.replace("[Peer]\n", "[Peer]\nPersistentKeepalive = 25\n")).unwrap();
+        assert_eq!(c.persistent_keepalive, 25);
     }
 }
