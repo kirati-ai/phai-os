@@ -287,6 +287,21 @@ impl VpnEngine {
         true
     }
 
+    /// Locks every signed-in device of `user` (its password was changed): the tunnels stay up, and the
+    /// gate asks for the new password. Returns how many were open.
+    pub fn lock_user(&mut self, user: &str) -> usize {
+        let mut count = 0;
+        for p in &mut self.peers {
+            if p.cfg.user == user && matches!(p.auth_state, AuthState::Unlocked { .. }) {
+                if self.config.effective_auth(&p.cfg) != AuthMode::KeyOnly {
+                    p.auth_state = AuthState::Locked;
+                    count += 1;
+                }
+            }
+        }
+        count
+    }
+
     /// Periodic maintenance: expires keys older than 180s, rotates cookie secrets every 120s, and
     /// locks idle or expired password sessions.
     pub fn tick(&mut self, now_secs: u64, cookie_entropy: &[u8; 32]) {
@@ -824,7 +839,18 @@ mod tests {
             UdpOutcome::Dropped(DropReason::LockedNeedsSignIn)
         );
 
-        // 9. Re-unlock, then test instant Phai Directory account revocation (< 2s, zero packet leak)
+        // 9. The password changed: the device is locked again, the tunnel stays (no new handshake)
+        assert!(engine.unlock_device("somchai-laptop", "somchai", 4_802));
+        assert_eq!(engine.lock_user("someone-else"), 0);
+        assert_eq!(engine.lock_user("somchai"), 1);
+        assert_eq!(engine.lock_user("somchai"), 0, "already locked");
+        let wire_lan_relocked = seal_transport(&mut post_idle_sess, &lan_pkt, DEFAULT_MTU, 4_802).unwrap();
+        assert_eq!(
+            engine.handle_udp(&wire_lan_relocked, &ep_4g, 4_802, &[0; 32]),
+            UdpOutcome::Dropped(DropReason::LockedNeedsSignIn)
+        );
+
+        // 10. Re-unlock, then test instant Phai Directory account revocation (< 2s, zero packet leak)
         assert!(engine.unlock_device("somchai-laptop", "somchai", 4_802));
         assert_eq!(engine.revoke_user("somchai"), 1);
         let wire_after_revoke =

@@ -12,6 +12,8 @@ phai-crypto = { path = "../phai-crypto" }
 phai-json = { path = "../phai-json" }
 # the gate's page, ทางเข้าออฟฟิศ (gate.phf, designed in Phai Studio), with the admin pages' look
 phai-admin = { path = "../phai-admin" }
+# the directory's ids (20000-59999): only its people may use the VPN
+phai-directory = { path = "../phai-directory" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 phai-sys = { path = "../phai-sys" }

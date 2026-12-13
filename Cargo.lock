@@ -1661,6 +1661,7 @@ version = "0.1.0"
 dependencies = [
  "phai-admin",
  "phai-crypto",
+ "phai-directory",
  "phai-json",
  "phai-ssh",
  "phai-sys",

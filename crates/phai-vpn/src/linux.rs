@@ -56,6 +56,9 @@ const OFFICE_CA_KEY: &str = "/etc/phai/tls/ca.key";
 const LOCAL_GATE_CERT: &str = "/etc/phai/vpn/gate.der";
 const LOCAL_GATE_KEY: &str = "/etc/phai/vpn/gate.key";
 const LOCAL_GATE_CA: &str = "/etc/phai/vpn/gate-ca.der";
+/// The gate's own authority's key, root's alone: kept so a new gate certificate is signed by the same
+/// authority the devices were given.
+const LOCAL_GATE_CA_KEY: &str = "/etc/phai/vpn/gate-ca.key";
 
 /// Sign-ins at once; each must send its whole request within [`GATE_REQUEST_TIME`], so a few locked
 /// devices holding connections open cannot shut the gate for the others.
@@ -335,12 +338,37 @@ pub fn load_or_create_server_key(who_gid: Option<u32>) -> Result<([u8; 32], [u8;
     Ok((priv_key, pub_key))
 }
 
+/// The certificate the gate serves: whose it is and how long it is good for.
+#[derive(Clone, Copy)]
+struct GateCert {
+    not_before: i64,
+    not_after: i64,
+    /// Made here (gate.der), not the office's (tls/vpn.der, made by its own authority's keeper).
+    local: bool,
+}
+
+/// Whether the running gate ends to have its certificate made again: when it has ended or is in its
+/// last days, or when it is within a month of its end, is the gate's own (the office's is made again
+/// by its keeper, not by a start of this one) and no device is connected.
+fn restart_for_cert(c: GateCert, now: i64, connected: usize) -> bool {
+    match crate::gate::cert_due(c.not_before, c.not_after, now) {
+        crate::gate::CertDue::Keep => false,
+        crate::gate::CertDue::Soon => c.local && connected == 0,
+        crate::gate::CertDue::Now => true,
+    }
+}
+
+/// The gate's TLS: the office's certificate while it is good, else the gate's own, made again from
+/// the gate's own authority when it ends within [`crate::gate::CERT_RENEW_BEFORE`] (the authority is
+/// kept, so the devices that trust gate-ca.der go on trusting the new one).
 fn load_or_make_gate_tls(
     server_ip: [u8; 4],
     who_gid: u32,
-) -> Result<phai_tls::server::ServerConfig, String> {
+) -> Result<(phai_tls::server::ServerConfig, GateCert), String> {
+    use crate::gate::{cert_due, CertDue};
     use std::os::unix::fs::PermissionsExt;
-    let try_pair = |cert_p: &str, key_p: &str, ca_p: &str| -> Option<phai_tls::server::ServerConfig> {
+    let now = now_unix().0 as i64;
+    let try_pair = |cert_p: &str, key_p: &str, ca_p: &str, keep: &dyn Fn(CertDue) -> bool| -> Option<(phai_tls::server::ServerConfig, GateCert)> {
         let cert = std::fs::read(cert_p).ok()?;
         let key_bytes = std::fs::read(key_p).ok()?;
         let key: [u8; 32] = key_bytes.as_slice().try_into().ok()?;
@@ -349,48 +377,70 @@ fn load_or_make_gate_tls(
         if !matches!(&parsed.key, phai_tls::cert::Key::P256(k) if k[..] == pub_pt[..]) {
             return None;
         }
+        if !keep(cert_due(parsed.not_before, parsed.not_after, now)) {
+            return None;
+        }
         let mut chain = vec![cert];
         if let Ok(ca) = std::fs::read(ca_p) {
             chain.push(ca);
         }
-        Some(phai_tls::server::ServerConfig { chain, key, alpn: vec!["http/1.1".into()] })
+        let when = GateCert { not_before: parsed.not_before, not_after: parsed.not_after, local: cert_p == LOCAL_GATE_CERT };
+        Some((phai_tls::server::ServerConfig { chain, key, alpn: vec!["http/1.1".into()] }, when))
     };
 
-    if let Some(cfg) = try_pair(OFFICE_TLS_CERT, OFFICE_TLS_KEY, OFFICE_CA_CERT) {
-        return Ok(cfg);
+    // the office's while it has not ended (its keeper makes it again); the gate's own only while it
+    // has more than a month left, since here it can be made again
+    if let Some(got) = try_pair(OFFICE_TLS_CERT, OFFICE_TLS_KEY, OFFICE_CA_CERT, &|d| d != CertDue::Now) {
+        return Ok(got);
     }
-    if let Some(cfg) = try_pair(LOCAL_GATE_CERT, LOCAL_GATE_KEY, LOCAL_GATE_CA) {
-        return Ok(cfg);
+    if let Some(got) = try_pair(LOCAL_GATE_CERT, LOCAL_GATE_KEY, LOCAL_GATE_CA, &|d| d == CertDue::Keep) {
+        return Ok(got);
     }
 
-    let now = now_unix().0 as i64;
-    let (ca_der, ca_key, ca_cn) = if let (Ok(ca_der), Ok(ca_k)) =
-        (std::fs::read(OFFICE_CA_CERT), std::fs::read(OFFICE_CA_KEY))
-    {
-        if let Ok(k32) = <[u8; 32]>::try_from(ca_k.as_slice()) {
-            let host = std::fs::read_to_string("/etc/hostname").unwrap_or_else(|_| "phai".into());
-            (ca_der, k32, format!("Phai Server CA {}", host.trim()))
-        } else {
-            let k = phai_tls::x509::key_from(urandom_32()?);
-            let s: [u8; 16] = urandom_32()?[..16].try_into().unwrap();
-            let ca = phai_tls::x509::make_ca("Phai VPN Gate CA", k, s, now)
-                .ok_or("could not build gate CA")?;
-            (ca.der, ca.key, "Phai VPN Gate CA".to_string())
-        }
-    } else {
+    let new_ca = || -> Result<(Vec<u8>, [u8; 32], String), String> {
         let k = phai_tls::x509::key_from(urandom_32()?);
-        let s: [u8; 16] = urandom_32()?[..16].try_into().unwrap();
-        let ca = phai_tls::x509::make_ca("Phai VPN Gate CA", k, s, now)
-            .ok_or("could not build gate CA")?;
-        (ca.der, ca.key, "Phai VPN Gate CA".to_string())
+        let s: [u8; 16] = urandom_32()?[..16].try_into().unwrap_or([1; 16]);
+        let ca = phai_tls::x509::make_ca("Phai VPN Gate CA", k, s, now).ok_or("could not build gate CA")?;
+        Ok((ca.der, ca.key, "Phai VPN Gate CA".to_string()))
+    };
+    // an authority whose key is here and good for a month more: the office's, else the gate's own
+    // kept one (gate-ca.key, root's alone); only when neither is, a new one, which devices must be given
+    let usable_ca = |cert_p: &str, key_p: &str| -> Option<(Vec<u8>, [u8; 32], String)> {
+        let der = std::fs::read(cert_p).ok()?;
+        let k: [u8; 32] = std::fs::read(key_p).ok()?.as_slice().try_into().ok()?;
+        let parsed = phai_tls::cert::Cert::parse(&der)?;
+        let pub_pt = phai_crypto::p256::public_key(&k)?;
+        if !matches!(&parsed.key, phai_tls::cert::Key::P256(p) if p[..] == pub_pt[..]) {
+            return None;
+        }
+        if cert_due(parsed.not_before, parsed.not_after, now) != CertDue::Keep {
+            return None;
+        }
+        // the new certificate names its issuer as phai-tls's x509 writes names (O=Phai, CN=...): only an
+        // authority whose subject is written that way can be its issuer
+        let cn = crate::gate::common_name(parsed.subject())?;
+        Some((der, k, cn))
+    };
+    let (ca_der, ca_key, ca_cn) = match usable_ca(OFFICE_CA_CERT, OFFICE_CA_KEY).or_else(|| usable_ca(LOCAL_GATE_CA, LOCAL_GATE_CA_KEY)) {
+        Some(ca) => ca,
+        None => {
+            let ca = new_ca()?;
+            crate::write_secret(LOCAL_GATE_CA_KEY, &ca.1, 0o600, None).map_err(|e| format!("{LOCAL_GATE_CA_KEY}: {e}"))?;
+            ca
+        }
     };
 
     let srv_k = phai_tls::x509::key_from(urandom_32()?);
-    let srv_serial: [u8; 16] = urandom_32()?[..16].try_into().unwrap();
+    let srv_serial: [u8; 16] = urandom_32()?[..16].try_into().unwrap_or([2; 16]);
     let names = vec!["vpn.home.arpa".to_string(), "vpn".to_string()];
     let ips = vec![IpAddr::V4(Ipv4Addr::from(server_ip))];
     let srv = phai_tls::x509::make_server(&ca_cn, &ca_key, srv_k, &names, &ips, srv_serial, now)
         .ok_or("could not sign gate server certificate")?;
+    let parsed = phai_tls::cert::Cert::parse(&srv.der).ok_or("the new gate certificate does not read back")?;
+    let ca_parsed = phai_tls::cert::Cert::parse(&ca_der).ok_or("the gate's authority does not read")?;
+    if parsed.issuer() != ca_parsed.subject() || !parsed.signed_by(&ca_parsed) {
+        return Err("the new gate certificate is not its authority's".into());
+    }
 
     let _ = std::fs::write(LOCAL_GATE_CA, &ca_der);
     let _ = std::fs::set_permissions(LOCAL_GATE_CA, std::fs::Permissions::from_mode(0o644));
@@ -398,11 +448,10 @@ fn load_or_make_gate_tls(
     let _ = std::fs::set_permissions(LOCAL_GATE_CERT, std::fs::Permissions::from_mode(0o644));
     crate::write_secret(LOCAL_GATE_KEY, &srv.key, 0o640, Some(who_gid)).map_err(|e| format!("{LOCAL_GATE_KEY}: {e}"))?;
 
-    Ok(phai_tls::server::ServerConfig {
-        chain: vec![srv.der, ca_der],
-        key: srv.key,
-        alpn: vec!["http/1.1".into()],
-    })
+    Ok((
+        phai_tls::server::ServerConfig { chain: vec![srv.der, ca_der], key: srv.key, alpn: vec!["http/1.1".into()] },
+        GateCert { not_before: parsed.not_before, not_after: parsed.not_after, local: true },
+    ))
 }
 
 fn endpoint_to_bytes(addr: SocketAddr) -> Vec<u8> {
@@ -625,6 +674,7 @@ fn serve_gate_client(stream: TcpStream, peer: SocketAddr, shared: Arc<SharedServ
             .map(|s| s.auth_state)
             .unwrap_or(AuthState::Locked);
 
+        let tried = crate::gate::sign_in_tried(&req, client_ip, &cfg, cur_state);
         let mut totp_guard = shared.totp.lock().unwrap_or_else(|e| e.into_inner());
         let mut ticket_cell = Some(ticket);
         let (status, ctype, body, action) = handle_gate_exchange(
@@ -638,8 +688,9 @@ fn serve_gate_client(stream: TcpStream, peer: SocketAddr, shared: Arc<SharedServ
             |login, pass| Ok(verify_shadow_password(login, pass, now)),
         );
         // counted by the whole answer: a right password with a wrong 6-digit code is a failure too,
-        // so the code cannot be guessed without limit once the password is known
-        if req.method == "POST" && req.path == "/login" {
+        // so the code cannot be guessed without limit once the password is known; the page's own
+        // button (POST /) counts as the client's /login does
+        if tried {
             if let Some(t) = ticket_cell.as_mut() {
                 if action == Some(true) {
                     shared.guard.logged_in(t);
@@ -674,7 +725,7 @@ fn serve_gate_client(stream: TcpStream, peer: SocketAddr, shared: Arc<SharedServ
                     ));
                 }
             }
-        } else if req.method == "POST" && req.path == "/login" {
+        } else if tried {
             shared.log_line(&format!("ลงชื่อไม่ผ่านจาก {}", format_ipv4(client_ip)));
         }
         let _ = write_http_response(&mut tls, status, ctype, &body);
@@ -704,7 +755,8 @@ pub fn serve(conf_path: &str, iface: &str) -> Result<(), String> {
     let (server_priv, server_pub) = load_or_create_server_key(Some(who.1))?;
     let cookie_secret = urandom_32()?;
     let mut random = Random::open()?;
-    let tls_cfg = Arc::new(load_or_make_gate_tls(cfg.subnet.addr, who.1)?);
+    let (tls_cfg, gate_cert) = load_or_make_gate_tls(cfg.subnet.addr, who.1)?;
+    let tls_cfg = Arc::new(tls_cfg);
     if Path::new(TOTP_PATH).exists() {
         let _ = std::os::unix::fs::lchown(TOTP_PATH, Some(0), Some(who.1));
     }
@@ -957,17 +1009,32 @@ pub fn serve(conf_path: &str, iface: &str) -> Result<(), String> {
                     &cur_cfg.allow_groups,
                     now_s / 86400,
                 );
-                shared
-                    .engine
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .set_allowed_users(new_dir.allowed.clone());
+                // a password changed: that person's open devices are locked, so the old one opens nothing
+                let changed = new_dir.password_changed(&shared.dir.lock().unwrap_or_else(|e| e.into_inner()));
+                {
+                    let mut eng = shared.engine.lock().unwrap_or_else(|e| e.into_inner());
+                    eng.set_allowed_users(new_dir.allowed.clone());
+                    for login in &changed {
+                        let n = eng.lock_user(login);
+                        if n > 0 {
+                            shared.log_line(&format!("{login} เปลี่ยนรหัสผ่านแล้ว: ล็อกทางเข้าอุปกรณ์ {n} เครื่อง ให้ลงชื่อใหม่"));
+                        }
+                    }
+                }
                 *shared.dir.lock().unwrap_or_else(|e| e.into_inner()) = new_dir;
                 *shared.totp.lock().unwrap_or_else(|e| e.into_inner()) = load_totp_with_used();
             }
             let cur_cfg = shared.cfg.lock().unwrap_or_else(|e| e.into_inner()).clone();
             let peers = shared.engine.lock().unwrap_or_else(|e| e.into_inner()).statuses(now_s);
             write_status_files(&cur_cfg, &server_pub, reason_state.as_deref(), &peers);
+            // the gate's certificate near its end: the service ends and phai-init starts it again as
+            // root, which makes a new one from the same authority; while devices are connected only
+            // in its last days, so nobody is cut off for it before then
+            let connected = peers.iter().filter(|p| p.connected).count();
+            if restart_for_cert(gate_cert, now_s as i64, connected) {
+                shared.log_line("ใบรับรองของหน้าลงชื่อใกล้หมดอายุ: เริ่ม phai-vpn ใหม่เพื่อทำใบใหม่");
+                STOP.store(true, Ordering::SeqCst);
+            }
         }
     }
 
@@ -1193,4 +1260,71 @@ pub fn gate_cli(
 /// Helper used by `phai-vpn add-device` and `phai-vpn totp` to read 32 random bytes.
 pub fn os_random_32() -> Result<[u8; 32], String> {
     urandom_32()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn endpoints_go_to_bytes_and_back() {
+        for a in ["203.0.113.9:51820", "[2001:db8::7]:443", "0.0.0.0:0"] {
+            let addr: SocketAddr = a.parse().unwrap();
+            let b = endpoint_to_bytes(addr);
+            assert_eq!(b.len(), if addr.is_ipv4() { 6 } else { 18 });
+            assert_eq!(bytes_to_endpoint(&b), Some(addr));
+        }
+        assert_eq!(bytes_to_endpoint(&[1, 2, 3]), None, "neither 6 nor 18 bytes");
+        assert_eq!(bytes_to_endpoint(&[]), None);
+    }
+
+    /// The gate is restarted for a new certificate: its own a month before the end when nobody is
+    /// connected, anyone's in the last two days or when ended; the office's never early.
+    #[test]
+    fn the_gate_restarts_for_its_certificate_only_when_it_must() {
+        let day = 86400;
+        let own = |left: i64| GateCert { not_before: 0, not_after: 1000 * day + left, local: true };
+        let office = |left: i64| GateCert { local: false, ..own(left) };
+        let now = 1000 * day;
+        assert!(!restart_for_cert(own(31 * day), now, 0), "a month and a day left");
+        assert!(restart_for_cert(own(29 * day), now, 0), "nobody connected");
+        assert!(!restart_for_cert(own(29 * day), now, 3), "people connected wait");
+        assert!(restart_for_cert(own(day), now, 3), "the last days do not wait");
+        assert!(restart_for_cert(own(-day), now, 3), "ended");
+        assert!(!restart_for_cert(office(10 * day), now, 0), "the office's keeper makes it again");
+        assert!(restart_for_cert(office(day), now, 0));
+        assert!(restart_for_cert(GateCert { not_before: now + day, ..own(400 * day) }, now, 0), "not begun: the clock moved");
+    }
+
+    /// The real kernel (root only; `cargo test -- --ignored` on the Server): TUNSETIFF makes the
+    /// device, and every rtnetlink message phai-vpn sends is taken: up with its MTU, its address,
+    /// a branch route, again with EEXIST allowed, and a removal; the device goes with its file.
+    #[test]
+    #[ignore]
+    fn tun_and_rtnetlink_on_the_real_kernel() {
+        let name = "phai-vt0";
+        let tun = TunDevice::create(name).expect("tun (root, modprobe tun)");
+        let addr = Ipv4Net { addr: [10, 250, 77, 1], prefix: 24 };
+        let branch = Ipv4Net { addr: [10, 251, 77, 0], prefix: 24 };
+        configure_tun_network(tun.ifindex, 1380, addr, &[branch]).expect("configure");
+        let sys = |f: &str| std::fs::read_to_string(format!("/sys/class/net/{name}/{f}")).unwrap_or_default();
+        assert_eq!(sys("mtu").trim(), "1380");
+        assert_eq!(u32::from_str_radix(sys("flags").trim().trim_start_matches("0x"), 16).unwrap() & 1, 1, "IFF_UP");
+        let routes = std::fs::read_to_string("/proc/net/route").unwrap();
+        let mine: Vec<&str> = routes.lines().filter(|l| l.starts_with(name)).collect();
+        // the connected route of the address and the branch's, both out through the device
+        assert!(mine.iter().any(|l| l.split_whitespace().nth(1) == Some("004DFA0A")), "{routes}");
+        assert!(mine.iter().any(|l| l.split_whitespace().nth(1) == Some("004DFB0A")), "{routes}");
+        // the same route again: EXCL says EEXIST, which a reload allows; never replaced
+        assert!(send_rtnetlink(&build_newroute_ipv4(9, tun.ifindex, branch), 9, true).is_ok());
+        assert!(send_rtnetlink(&build_newroute_ipv4(10, tun.ifindex, branch), 10, false).is_err());
+        // a host route through a gateway on the device's network, then taken away
+        let host = Ipv4Net { addr: [203, 0, 113, 9], prefix: 32 };
+        send_rtnetlink(&build_route_ipv4(11, true, tun.ifindex, host, Some([10, 250, 77, 2])), 11, false).expect("gateway route");
+        assert!(std::fs::read_to_string("/proc/net/route").unwrap().contains("097100CB"));
+        take_server_route(Some((tun.ifindex, host, Some([10, 250, 77, 2]))));
+        assert!(!std::fs::read_to_string("/proc/net/route").unwrap().contains("097100CB"));
+        drop(tun);
+        assert!(!Path::new(&format!("/sys/class/net/{name}")).exists(), "the device goes with its file");
+    }
 }

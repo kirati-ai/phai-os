@@ -18,10 +18,14 @@ pub const MAX_GATE_REQ_BYTES: usize = 8192;
 pub struct DirectoryUsers {
     pub allowed: HashSet<String>,
     pub display_names: HashMap<String, String>,
+    /// A short fingerprint of each allowed person's password hash (never the hash itself): when it
+    /// changes, the password was changed, and that person's devices must sign in again.
+    pub stamps: HashMap<String, u64>,
 }
 
 impl DirectoryUsers {
-    /// Resolves every active account (`uid` `1000..=59999`, not locked or expired in `/etc/shadow`)
+    /// Resolves every active account of the directory (`uid` from [`phai_directory::FIRST_ID`] to
+    /// [`phai_directory::LAST_ID`], 20000-59999; not locked or expired in `/etc/shadow`)
     /// that belongs to at least one group in `allow_groups` (either as primary `gid` in
     /// `/etc/passwd` or listed in `/etc/group`).
     pub fn read(
@@ -32,6 +36,7 @@ impl DirectoryUsers {
         now_days: u64,
     ) -> DirectoryUsers {
         let mut shadow_open: HashMap<&str, bool> = HashMap::new();
+        let mut shadow_stamp: HashMap<&str, u64> = HashMap::new();
         if let Some(sh) = shadow {
             for line in sh.lines() {
                 let cols: Vec<&str> = line.split(':').collect();
@@ -46,6 +51,8 @@ impl DirectoryUsers {
                     .and_then(|s| s.trim().parse::<u64>().ok())
                     .is_some_and(|exp| exp > 0 && now_days >= exp);
                 shadow_open.insert(name, !locked && !expired);
+                let d = phai_crypto::Sha256::digest(hash.as_bytes());
+                shadow_stamp.insert(name, u64::from_be_bytes(d[..8].try_into().unwrap_or([0; 8])));
             }
         }
 
@@ -78,7 +85,7 @@ impl DirectoryUsers {
             let login = cols[0];
             let Ok(uid) = cols[2].parse::<u32>() else { continue };
             let Ok(gid) = cols[3].parse::<u32>() else { continue };
-            if !(1000..=59999).contains(&uid) {
+            if !(phai_directory::FIRST_ID..=phai_directory::LAST_ID).contains(&uid) {
                 continue;
             }
             // open only when /etc/shadow says so: an account it does not list, or a shadow that
@@ -95,9 +102,25 @@ impl DirectoryUsers {
                 let display = if shown.is_empty() { login.to_string() } else { shown.to_string() };
                 out.allowed.insert(login.to_string());
                 out.display_names.insert(login.to_string(), display);
+                if let Some(&st) = shadow_stamp.get(login) {
+                    out.stamps.insert(login.to_string(), st);
+                }
             }
         }
         out
+    }
+
+    /// The people still allowed whose password changed since `before` was read (sorted): their
+    /// devices are locked again, so the old password opens nothing once it is changed.
+    pub fn password_changed(&self, before: &DirectoryUsers) -> Vec<String> {
+        let mut v: Vec<String> = self
+            .stamps
+            .iter()
+            .filter(|(login, st)| before.stamps.get(*login).is_some_and(|old| old != *st))
+            .map(|(login, _)| login.clone())
+            .collect();
+        v.sort();
+        v
     }
 }
 
@@ -355,6 +378,77 @@ pub fn write_http_response<W: Write>(
     io.flush()
 }
 
+/// Where a request goes: a browser posts the page to `/` with the button pressed (phai-admin's gate
+/// form), which is `/login` or `/logout`, or `/` again for a button the page did not show; the
+/// command line client posts to /login and /logout itself.
+fn route<'r>(req: &'r GateRequest, auth_mode: AuthMode, current_state: AuthState) -> &'r str {
+    if req.method == "POST" && req.path == "/" && !req.cli_client {
+        let unlocked_now = matches!(current_state, AuthState::Unlocked { .. });
+        match phai_admin::gate::asked(&req.body, auth_mode == AuthMode::PasswordTotp, unlocked_now) {
+            Some(phai_admin::gate::Asked::SignIn) => "/login",
+            Some(phai_admin::gate::Asked::Lock) => "/logout",
+            None => "/",
+        }
+    } else {
+        req.path.as_str()
+    }
+}
+
+/// Is this request a sign-in (the page's button or the client's /login)? Every one that does not
+/// open the way counts as a failure against its source (phai-ssh's Guard), whichever way it came.
+pub fn sign_in_tried(req: &GateRequest, client_tunnel_ip: [u8; 4], cfg: &VpnConfig, current_state: AuthState) -> bool {
+    if req.method != "POST" {
+        return false;
+    }
+    match cfg.devices.iter().find(|d| d.ip == client_tunnel_ip) {
+        Some(dev) => route(req, cfg.effective_auth(dev), current_state) == "/login",
+        None => req.path == "/login",
+    }
+}
+
+/// The gate's certificate is made again this long before it ends (it lasts 397 days).
+pub const CERT_RENEW_BEFORE: i64 = 30 * 86400;
+/// Past this, the running gate is restarted for a new one even with devices connected.
+pub const CERT_LAST_DAYS: i64 = 2 * 86400;
+
+/// What to do with the certificate the gate serves, given its validity and the time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CertDue {
+    /// Good for more than [`CERT_RENEW_BEFORE`].
+    Keep,
+    /// Within [`CERT_RENEW_BEFORE`] of its end: made again when nobody is connected (or at the next start).
+    Soon,
+    /// Ended, not begun yet, or within [`CERT_LAST_DAYS`]: made again now.
+    Now,
+}
+
+pub fn cert_due(not_before: i64, not_after: i64, now: i64) -> CertDue {
+    if now < not_before || now >= not_after - CERT_LAST_DAYS {
+        CertDue::Now
+    } else if now >= not_after - CERT_RENEW_BEFORE {
+        CertDue::Soon
+    } else {
+        CertDue::Keep
+    }
+}
+
+/// The commonName (2.5.4.3) of a DER Name, as a UTF8String, PrintableString or IA5String; None when it
+/// has none or it does not read.
+pub fn common_name(name: &[u8]) -> Option<String> {
+    const CN: [u8; 5] = [0x06, 0x03, 0x55, 0x04, 0x03];
+    let at = name.windows(CN.len()).position(|w| w == CN)? + CN.len();
+    let tag = *name.get(at)?;
+    if !matches!(tag, 0x0c | 0x13 | 0x16) {
+        return None;
+    }
+    let len = *name.get(at + 1)? as usize;
+    if len >= 0x80 {
+        return None;
+    }
+    let bytes = name.get(at + 2..at + 2 + len)?;
+    String::from_utf8(bytes.to_vec()).ok()
+}
+
 /// Pure logic of the inside-tunnel HTTP login gate, decoupled from sockets/TLS for unit testing.
 pub fn handle_gate_exchange<F>(
     req: &GateRequest,
@@ -398,19 +492,7 @@ where
             return ("403 Forbidden", "text/plain; charset=utf-8", "ERR origin\n".into(), None);
         }
     }
-    // a browser posts the page to `/` with the button pressed (phai-admin's gate form); the command
-    // line client posts to /login and /logout as before
-    let unlocked_now = matches!(current_state, AuthState::Unlocked { .. });
-    let path = if req.method == "POST" && req.path == "/" && !req.cli_client {
-        match phai_admin::gate::asked(&req.body, auth_mode == AuthMode::PasswordTotp, unlocked_now) {
-            Some(phai_admin::gate::Asked::SignIn) => "/login",
-            Some(phai_admin::gate::Asked::Lock) => "/logout",
-            // a button the page did not show: the page again, nothing changed
-            None => "/",
-        }
-    } else {
-        req.path.as_str()
-    };
+    let path = route(req, auth_mode, current_state);
     match (req.method.as_str(), path) {
         ("GET", "/") | ("POST", "/") => {
             if req.cli_client {
@@ -645,9 +727,69 @@ closed:!$6$rounds=5000$saltsalt$hash:20000:0:99999:7:::
         assert_eq!((crafted.0, crafted.3), ("200 OK", None));
         assert!(crafted.2.contains("name=\"totp\"") && crafted.2.contains("autocomplete=\"one-time-code\""));
 
+        // the Guard counts the page's sign-in as the client's /login; a lock, a page, a crafted button do not count
+        let ip = [10, 99, 0, 10];
+        assert!(sign_in_tried(&browser("password=x&totp=1&button=sign_in"), ip, &cfg, AuthState::Locked));
+        assert!(sign_in_tried(&browser("password=x&totp=1"), ip, &cfg, AuthState::Locked), "Enter: no button, locked");
+        assert!(sign_in_tried(&ask("x", "1"), ip, &cfg, AuthState::Locked));
+        assert!(!sign_in_tried(&browser("button=lock"), ip, &cfg, open), "a lock");
+        assert!(!sign_in_tried(&browser("button=lock"), ip, &cfg, AuthState::Locked), "a button not shown");
+        assert!(!sign_in_tried(&browser("button=sign_in"), ip, &cfg, open), "sign_in is not shown when open");
+
         // no shadow at all: no one is let in
         let blind = DirectoryUsers::read(passwd, group, None, &["vpn".into()], 20_500);
         assert!(blind.allowed.is_empty());
+    }
+
+    /// Only the directory's ids (20000-59999) are its people; a changed password hash is seen (by a
+    /// fingerprint, not the hash) for those still allowed, and nothing else counts as a change.
+    #[test]
+    fn directory_ids_and_changed_passwords() {
+        let passwd = "\
+local:x:1000:1000:ผู้ใช้เครื่อง:/home/local:/bin/sh
+somchai:x:20001:19999:สมชาย:/home/somchai:/bin/sh
+suda:x:20002:19999:สุดา:/home/suda:/bin/sh
+far:x:60001:19999:นอกช่วง:/home/far:/bin/sh
+";
+        let group = "vpn:x:20100:local,somchai,suda,far\n";
+        let shadow = |s: &str, u: &str| format!("local:$6$a$1:20000::::::\nsomchai:{s}:20000::::::\nsuda:{u}:20000::::::\nfar:$6$a$1:20000::::::\n");
+        let before = DirectoryUsers::read(passwd, group, Some(&shadow("$6$a$1", "$6$b$2")), &["vpn".into()], 20_500);
+        let mut got: Vec<_> = before.allowed.iter().cloned().collect();
+        got.sort();
+        assert_eq!(got, ["somchai", "suda"], "1000 is the machine's own, 60001 past the directory's");
+        assert!(!before.stamps.values().any(|v| *v == 0));
+        let same = DirectoryUsers::read(passwd, group, Some(&shadow("$6$a$1", "$6$b$2")), &["vpn".into()], 20_501);
+        assert!(same.password_changed(&before).is_empty());
+        let changed = DirectoryUsers::read(passwd, group, Some(&shadow("$6$c$3", "$6$b$2")), &["vpn".into()], 20_501);
+        assert_eq!(changed.password_changed(&before), ["somchai"]);
+        // closed now: not allowed any more, which set_allowed_users already cuts, not a "change"
+        let closed = DirectoryUsers::read(passwd, group, Some(&shadow("!$6$a$1", "$6$b$2")), &["vpn".into()], 20_501);
+        assert!(closed.password_changed(&before).is_empty());
+        assert!(!closed.allowed.contains("somchai"));
+        // the first read sees no change for anyone
+        assert!(before.password_changed(&DirectoryUsers::default()).is_empty());
+    }
+
+    #[test]
+    fn the_gate_certificate_is_renewed_in_time() {
+        let day = 86400;
+        let (b, a) = (1_000 * day, 1_397 * day);
+        assert_eq!(cert_due(b, a, b + day), CertDue::Keep);
+        assert_eq!(cert_due(b, a, a - 31 * day), CertDue::Keep);
+        assert_eq!(cert_due(b, a, a - 30 * day), CertDue::Soon);
+        assert_eq!(cert_due(b, a, a - 3 * day), CertDue::Soon);
+        assert_eq!(cert_due(b, a, a - 2 * day), CertDue::Now);
+        assert_eq!(cert_due(b, a, a + 1), CertDue::Now, "ended");
+        assert_eq!(cert_due(b, a, b - 1), CertDue::Now, "not begun: the clock is behind it");
+        // a Name as phai-tls writes it (O=Phai, CN=...), and the CN taken back
+        let mut name = vec![0x30, 0x00];
+        let cn = "Phai Server CA office-1";
+        let mut rdn = vec![0x31, 0, 0x30, 0, 0x06, 0x03, 0x55, 0x04, 0x03, 0x0c, cn.len() as u8];
+        rdn.extend_from_slice(cn.as_bytes());
+        name.extend_from_slice(&rdn);
+        assert_eq!(common_name(&name).as_deref(), Some(cn));
+        assert_eq!(common_name(&[0x30, 0x00]), None);
+        assert_eq!(common_name(&[0x06, 0x03, 0x55, 0x04, 0x03, 0x0c, 0x09, b'a']), None, "cut short");
     }
 
     /// A request that comes a byte at a time is read the same; one that takes longer than its time
