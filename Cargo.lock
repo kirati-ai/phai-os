@@ -1122,6 +1122,7 @@ dependencies = [
  "phai-install",
  "phai-json",
  "phai-qr",
+ "phai-surface",
  "phai-sys",
 ]
 

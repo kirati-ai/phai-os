@@ -13,6 +13,8 @@ mod grove;
 mod icons;
 pub mod thanks;
 mod look;
+mod power;
+mod power_ui;
 pub use icons::{icon, FAVICON_SVG};
 pub use look::STYLE;
 
@@ -703,23 +705,6 @@ fn progress_body(p: &Progress) -> String {
     }
 }
 
-fn power_body(ask: Option<Power>) -> String {
-    match ask {
-        None => format!("<h1>เปิดปิดเครื่อง</h1><form method=\"post\" action=\"/phai/power\"><input type=\"hidden\" name=\"do\" value=\"restart\"><button>{}เริ่มเครื่องใหม่</button></form>\
-<form method=\"post\" action=\"/phai/power\"><input type=\"hidden\" name=\"do\" value=\"shutdown\"><button class=\"danger\">{}ปิดเครื่อง</button></form>", icon("restart", 20), icon("power", 20)),
-        Some(p) => {
-            let (what, value) = match p {
-                Power::Restart => ("เริ่มเครื่องใหม่", "restart"),
-                Power::ShutDown => ("ปิดเครื่อง", "shutdown"),
-            };
-            format!(
-                "<h1>{what}</h1><p>แน่ใจไหม ทุกคนที่ใช้เครื่องนี้อยู่จะหลุด</p><form method=\"post\" action=\"/phai/power\"><input type=\"hidden\" name=\"do\" value=\"{value}\">\
-<input type=\"hidden\" name=\"sure\" value=\"yes\"><button class=\"danger\">{what}เลย</button></form><p><a href=\"/phai/power\">ยกเลิก</a></p>"
-            )
-        }
-    }
-}
-
 fn done_body(text: &str) -> String {
     format!("<p class=\"big\">{text}</p>")
 }
@@ -1114,18 +1099,12 @@ impl<W: Work> Admin<W> {
                 };
                 html("แชร์ไฟล์", "/phai/shares", shares::body(self.work.services().ok().as_ref(), dir.as_ref(), &self.machine_name(&host), None, Some((said.0, &said.1))), None)
             }
-            ("/phai/power", true, _) => html("เปิดปิดเครื่อง", "/phai/power", power_body(None), None),
+            ("/phai/power", true, _) => html("เปิดปิดเครื่อง", "/phai/power", power::body(None), None),
             ("/phai/power", false, "POST") => {
-                let form = req.form();
-                let field = |k: &str| form.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str()).unwrap_or("");
-                let what = match field("do") {
-                    "restart" => Power::Restart,
-                    "shutdown" => Power::ShutDown,
-                    _ => return html("เปิดปิดเครื่อง", "/phai/power", power_body(None), None),
+                let what = match power::asked(&req.form(), &String::from_utf8_lossy(&req.body)) {
+                    power::Asked::Page(ask) => return html("เปิดปิดเครื่อง", "/phai/power", power::body(ask), None),
+                    power::Asked::Do(p) => p,
                 };
-                if field("sure") != "yes" {
-                    return html("เปิดปิดเครื่อง", "/phai/power", power_body(Some(what)), None);
-                }
                 match self.work.power(what) {
                     Ok(()) => html("เปิดปิดเครื่อง", "", done_body(if what == Power::Restart { "กำลังเริ่มเครื่องใหม่ รอสักครู่แล้วเปิดหน้านี้อีกครั้ง" } else { "กำลังปิดเครื่อง" }), None),
                     Err(e) => {

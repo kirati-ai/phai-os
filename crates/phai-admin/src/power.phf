@@ -1,0 +1,58 @@
+# เปิดปิดเครื่อง (power) of Phai Server's admin pages: a form for Phai OS, designed in Phai Studio.
+# phaid answers it as a plain HTML page (phai_surface::html, phai-os's request 4); Studio writes power_ui.rs.
+format = 1
+
+[form]
+name = "Power"
+title = "เปิดปิดเครื่อง"
+size = [420, 260]
+platform = "phai"
+
+[[control]]
+kind = "label"
+id = "title"
+text = "เปิดปิดเครื่อง"
+class = "heading"
+bounds = [16, 12, 388, 36]
+
+[[control]]
+kind = "label"
+id = "ask"
+text = "แน่ใจไหม ทุกคนที่ใช้เครื่องนี้อยู่จะหลุด"
+bounds = [16, 56, 388, 28]
+visible = false
+
+[[control]]
+kind = "button"
+id = "restart"
+text = "เริ่มเครื่องใหม่"
+image = "restart"
+bounds = [16, 96, 180, 40]
+on_click = "restart"
+
+[[control]]
+kind = "button"
+id = "shutdown"
+text = "ปิดเครื่อง"
+class = "danger"
+image = "power"
+bounds = [208, 96, 180, 40]
+on_click = "shutdown"
+
+[[control]]
+kind = "button"
+id = "sure"
+text = "ทำเลย"
+class = "danger"
+bounds = [16, 148, 180, 40]
+on_click = "sure"
+visible = false
+
+[[control]]
+kind = "button"
+id = "cancel"
+text = "ยกเลิก"
+class = "flat"
+bounds = [208, 148, 180, 40]
+on_click = "cancel"
+visible = false

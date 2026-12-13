@@ -16,6 +16,8 @@ phai-json = { path = "../phai-json" }
 phai-install = { path = "../phai-install" }
 # Phai's icon drawing, Phai Studio's since 2026-12-04
 phai-icon = { path = "../../../phai-studio/crates/phai-icon" }
+# pages designed in Phai Studio (power.phf), written as plain HTML by phai_surface::html
+phai-surface = { path = "../../../phai-studio/crates/phai-surface" }
 
 [dev-dependencies]
 phai-directory = { path = "../phai-directory" }
