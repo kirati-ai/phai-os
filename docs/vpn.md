@@ -4,9 +4,10 @@
 > ในข้อ 51) เทียบ Remote Access ของ Windows Server: Rust ของไผ่จากสเปกของ WireGuard และ RFC ที่เกี่ยวข้อง ไม่ใช้ `wireguard-tools`
 > หรือ `iproute2` ทำเป็นขั้น:
 >
-> - **วพ1** แกนโปรโตคอลและการเข้ารหัส: BLAKE2s (RFC 7693) และ XChaCha20-Poly1305 ใน `phai-crypto`, การจับมือแบบ
+> - **วพ1** แกนโปรโตคอลและการเข้ารหัส (**เสร็จ 2026-12-13**): BLAKE2s (RFC 7693) และ XChaCha20-Poly1305 ใน `phai-crypto`, การจับมือแบบ
 >   `Noise_IKpsk2_25519_ChaChaPoly_BLAKE2s`, คุกกี้กันยิงถล่ม (`mac1`/`mac2`), ห่อข้อมูล (Type 1–4), หน้าต่างกันแพ็กเกจซ้ำ
->   (RFC 6479), ตาราง Cryptokey Routing และตัวอ่าน `/etc/phai/vpn.conf` (ทดสอบบน Windows ได้ทั้งหมด, `#![forbid(unsafe_code)]`)
+>   (RFC 6479), ตาราง Cryptokey Routing, TOTP (RFC 6238) และตัวอ่าน `/etc/phai/vpn.conf` (`#![forbid(unsafe_code)]`;
+>   เทสต์ `phai-crypto` 48 ตัว, `phai-vpn` 11 ตัว รวมสุ่มกลายพันธุ์ 2,000 รอบ และเป้า `vpn-wire`/`vpn-conf` ใน `phai-fuzz`)
 > - **วพ2** ท่อจริงบน Linux: `/dev/net/tun` (`phai-vpn0`), ตั้งที่อยู่และ route ผ่าน Netlink (`NETLINK_ROUTE`), ลดสิทธิ์เป็นผู้ใช้
 >   `phai-vpn` ก่อนรับแพ็กเกจแรก, ตัวจับเวลา (rekey, keepalive, ล้างกุญแจเก่า), ย้ายเครือข่ายกลางคัน (roaming) และคำสั่ง
 >   `phai-vpn serve|up|down|status|keygen`

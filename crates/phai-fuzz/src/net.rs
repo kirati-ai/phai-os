@@ -1194,7 +1194,134 @@ pub fn all() -> Vec<Target> {
     let mut v = link::targets();
     v.extend(ssh::targets());
     v.extend(smb::targets());
+    v.extend(vpn::targets());
     v
+}
+
+mod vpn {
+    use phai_crypto::x25519;
+    use phai_fuzz::Target;
+    use phai_vpn::conf::{encode_key, DeviceConfig, Ipv4Net, VpnConfig};
+    use phai_vpn::engine::VpnEngine;
+    use phai_vpn::wire::{
+        build_initiation, consume_response, inner_ip_total_len, open_cookie_reply, seal_transport,
+        verify_mac1,
+    };
+    use phai_vpn::{Tai64n, DEFAULT_MTU};
+    use std::collections::HashSet;
+
+    fn demo_engine() -> (VpnEngine, [u8; 32], [u8; 32]) {
+        let srv_priv = [0x11; 32];
+        let cli_priv = [0x22; 32];
+        let psk = [0x33; 32];
+        let mut cfg = VpnConfig::default();
+        cfg.devices.push(DeviceConfig {
+            name: "somchai-laptop".into(),
+            user: "somchai".into(),
+            public_key: x25519::public(&cli_priv),
+            psk,
+            ip: [10, 99, 0, 10],
+            lan: None,
+            auth: None,
+            created: "2026-12-13".into(),
+        });
+        let mut allowed = HashSet::new();
+        allowed.insert("somchai".to_string());
+        let eng = VpnEngine::new(
+            srv_priv,
+            [0x44; 32],
+            cfg,
+            vec![Ipv4Net { addr: [192, 168, 50, 0], prefix: 24 }],
+            allowed,
+            1_000,
+        );
+        (eng, cli_priv, psk)
+    }
+
+    pub fn targets() -> Vec<Target> {
+        vec![
+            Target {
+                name: "vpn-wire",
+                text: false,
+                seeds: || {
+                    let (mut eng, cli_priv, psk) = demo_engine();
+                    let srv_pub = eng.server_public_key();
+                    let ts = Tai64n::from_unix(1_797_120_000, 0);
+                    let (init, st) =
+                        build_initiation(&cli_priv, &srv_pub, &[0x55; 32], 1, ts, None).unwrap();
+                    let resp = match eng.handle_udp(&init, &[203, 0, 113, 1, 0xc0, 0], 1_000, &[0x66; 32]) {
+                        phai_vpn::engine::UdpOutcome::Reply(r) => r,
+                        _ => Vec::new(),
+                    };
+                    let mut sess = consume_response(st, &psk, &resp, 1_000).unwrap();
+                    let keepalive = seal_transport(&mut sess, &[], DEFAULT_MTU, 1_001).unwrap();
+                    let mut ipv4 = vec![0u8; 40];
+                    ipv4[0] = 0x45;
+                    ipv4[3] = 40;
+                    ipv4[8] = 64;
+                    ipv4[9] = 6;
+                    ipv4[12..16].copy_from_slice(&[10, 99, 0, 10]);
+                    ipv4[16..20].copy_from_slice(&[10, 99, 0, 1]);
+                    ipv4[22..24].copy_from_slice(&8443u16.to_be_bytes());
+                    let data = seal_transport(&mut sess, &ipv4, DEFAULT_MTU, 1_001).unwrap();
+                    vec![init.to_vec(), resp, keepalive, data, ipv4]
+                },
+                run: |b| {
+                    let _ = inner_ip_total_len(b);
+                    let _ = verify_mac1(&[0x11; 32], b);
+                    let _ = open_cookie_reply(&[0x11; 32], 1, &[0x22; 16], b);
+                    let (mut eng, cli_priv, psk) = demo_engine();
+                    let srv_pub = eng.server_public_key();
+                    let _ = eng.handle_udp(b, &[203, 0, 113, 1, 0xc0, 0], 1_005, &[0x77; 32]);
+                    let _ = eng.encapsulate_from_tun(b, 1_005);
+                    eng.set_force_under_load(true);
+                    let _ = eng.handle_udp(b, &[203, 0, 113, 1, 0xc0, 0], 1_006, &[0x88; 32]);
+                    let ts = Tai64n::from_unix(1_797_120_010, 0);
+                    if let Some((init, st)) =
+                        build_initiation(&cli_priv, &srv_pub, &[0x55; 32], 2, ts, None)
+                    {
+                        if let phai_vpn::engine::UdpOutcome::Reply(r) =
+                            eng.handle_udp(&init, &[203, 0, 113, 1, 0xc0, 0], 1_010, &[0x66; 32])
+                        {
+                            let _ = consume_response(st, &psk, &r, 1_010);
+                        } else {
+                            let _ = consume_response(st, &psk, b, 1_010);
+                        }
+                    }
+                },
+            },
+            Target {
+                name: "vpn-conf",
+                text: true,
+                seeds: || {
+                    let pk = encode_key(&[0x22; 32]);
+                    let psk = encode_key(&[0x33; 32]);
+                    vec![
+                        format!(
+                            "port = 51820\nendpoint = vpn.home.arpa:51820\nsubnet = 10.99.0.1/24\n\
+                             reach = office-lan\nallow-groups = vpn admins\nauth = password\n\
+                             [device d1]\nuser = somchai\npublic-key = {pk}\npsk = {psk}\nip = 10.99.0.10\n"
+                        )
+                        .into_bytes(),
+                        b"JBSWY3DPEHPK3PXP".to_vec(),
+                    ]
+                },
+                run: |b| {
+                    let s = String::from_utf8_lossy(b);
+                    if let Ok(cfg) = VpnConfig::parse(&s) {
+                        let text = cfg.to_text();
+                        assert_eq!(
+                            VpnConfig::parse(&text).ok().as_ref(),
+                            Some(&cfg),
+                            "parsed VpnConfig must round-trip canonically"
+                        );
+                    }
+                    let _ = phai_vpn::conf::decode_key(&s);
+                    let _ = phai_vpn::totp::base32_decode(&s);
+                },
+            },
+        ]
+    }
 }
 
 #[cfg(test)]

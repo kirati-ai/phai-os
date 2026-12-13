@@ -20,7 +20,7 @@ required-features = ["readers"]
 # phai-os's readers (the program phai-fuzz); without it only the runner and the mutator, for a
 # program that fuzzes its own readers (Phai Browser)
 default = ["readers"]
-readers = ["dep:phai-json", "dep:phai-xml", "dep:phai-ipc", "dep:phai-http", "dep:phai-install", "dep:phai-fw", "dep:phai-ntp", "dep:phai-sys", "dep:phai-backup", "dep:phai-init", "dep:phai-win", "dep:phai-initramfs", "dep:phai-dhcp", "dep:phai-discover", "dep:phai-print", "dep:phai-tls", "dep:phai-ssh", "dep:phai-link", "dep:phai-smb", "dep:phai-wayland", "dep:phai-gzip", "dep:phai-tar", "dep:phai-update", "dep:phai-crypto", "dep:phai-image", "dep:phai-audio", "dep:phai-video", "dep:phai-font", "dep:phai-icon", "dep:phai-bluetooth", "dep:phai-display"]
+readers = ["dep:phai-json", "dep:phai-xml", "dep:phai-ipc", "dep:phai-http", "dep:phai-install", "dep:phai-fw", "dep:phai-ntp", "dep:phai-sys", "dep:phai-backup", "dep:phai-init", "dep:phai-win", "dep:phai-initramfs", "dep:phai-dhcp", "dep:phai-discover", "dep:phai-print", "dep:phai-tls", "dep:phai-ssh", "dep:phai-link", "dep:phai-smb", "dep:phai-wayland", "dep:phai-gzip", "dep:phai-tar", "dep:phai-update", "dep:phai-crypto", "dep:phai-image", "dep:phai-audio", "dep:phai-video", "dep:phai-font", "dep:phai-icon", "dep:phai-bluetooth", "dep:phai-display", "dep:phai-vpn"]
 
 [dependencies]
 phai-json = { path = "../phai-json", optional = true }
@@ -55,3 +55,4 @@ phai-icon = { path = "../../../phai-studio/crates/phai-icon", optional = true }
 phai-bluetooth = { path = "../phai-bluetooth", optional = true }
 # its mixer's dB tables (mixer::Db), read from the kernel
 phai-display = { path = "../phai-display", optional = true }
+phai-vpn = { path = "../phai-vpn", optional = true }

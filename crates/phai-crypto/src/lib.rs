@@ -4,12 +4,14 @@
 //! examples. Now: SHA-256 (FIPS 180-4, sections 4.1.2, 4.2.2, 5.1.1, 5.3.3 and 6.2), for
 //! `phai-backup`; SHA-512 (FIPS 180-4, 6.4) and Ed25519 (RFC 8032), for signed updates (ก6).
 //! For TLS 1.3 (`phai-tls`): HMAC-SHA-256 and HKDF (RFC 2104, 5869), X25519 (RFC 7748),
-//! ChaCha20-Poly1305 (RFC 8439), AES-128/256 and GCM (FIPS 197, SP 800-38D).
+//! ChaCha20-Poly1305 (RFC 8439), AES-128/256 and GCM (FIPS 197, SP 800-38D). For `phai-vpn`:
+//! BLAKE2s (RFC 7693) and XChaCha20-Poly1305 (draft-irtf-cfrg-xchacha).
 
 #![forbid(unsafe_code)]
 
 pub mod aes;
 pub mod bignum;
+pub mod blake2s;
 pub mod chacha;
 pub mod cmac;
 pub mod ecdsa;

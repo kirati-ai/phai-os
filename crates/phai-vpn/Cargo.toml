@@ -1,0 +1,11 @@
+[package]
+name = "phai-vpn"
+description = "Phai Server's VPN role (ทางเข้าออฟฟิศ, blueprint 7.1 decisions 51 and 55; docs/vpn.md): WireGuard protocol (Noise_IKpsk2_25519_ChaChaPoly_BLAKE2s, RFC 7693, RFC 6479) with Phai Directory two-layer authentication"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+phai-crypto = { path = "../phai-crypto" }

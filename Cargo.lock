@@ -1332,6 +1332,7 @@ dependencies = [
  "phai-tls",
  "phai-update",
  "phai-video",
+ "phai-vpn",
  "phai-wayland",
  "phai-win",
  "phai-xml",
@@ -1648,6 +1649,13 @@ dependencies = [
  "phai-image",
  "phai-surface",
  "phai-ui",
+]
+
+[[package]]
+name = "phai-vpn"
+version = "0.1.0"
+dependencies = [
+ "phai-crypto",
 ]
 
 [[package]]

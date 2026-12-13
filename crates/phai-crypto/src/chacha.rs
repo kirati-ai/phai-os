@@ -1,6 +1,6 @@
-//! ChaCha20, Poly1305 and their AEAD construction, from RFC 8439 (sections 2.3-2.8): one of the
-//! two ciphers every TLS 1.3 program offers (TLS_CHACHA20_POLY1305_SHA256), fast without AES
-//! instructions, which old machines lack.
+//! ChaCha20, Poly1305 and their AEAD construction, from RFC 8439 (sections 2.3-2.8), plus
+//! HChaCha20 and XChaCha20-Poly1305 (draft-irtf-cfrg-xchacha, for WireGuard's 24-byte cookie
+//! nonces): fast without AES instructions, which old machines lack.
 
 fn quarter(s: &mut [u32; 16], a: usize, b: usize, c: usize, d: usize) {
     s[a] = s[a].wrapping_add(s[b]);
@@ -182,6 +182,55 @@ pub fn open(key: &[u8; 32], nonce: &[u8; 12], aad: &[u8], sealed: &[u8]) -> Opti
     Some(out)
 }
 
+/// HChaCha20 (draft-irtf-cfrg-xchacha 2.2): derives a 32-byte subkey from `key` and a 16-byte
+/// nonce using 20 ChaCha rounds without the final state addition.
+pub fn hchacha20(key: &[u8; 32], nonce: &[u8; 16]) -> [u8; 32] {
+    let w = |b: &[u8], i: usize| u32::from_le_bytes([b[i * 4], b[i * 4 + 1], b[i * 4 + 2], b[i * 4 + 3]]);
+    let mut s = [
+        0x61707865, 0x3320646e, 0x79622d32, 0x6b206574,
+        w(key, 0), w(key, 1), w(key, 2), w(key, 3),
+        w(key, 4), w(key, 5), w(key, 6), w(key, 7),
+        w(nonce, 0), w(nonce, 1), w(nonce, 2), w(nonce, 3),
+    ];
+    for _ in 0..10 {
+        quarter(&mut s, 0, 4, 8, 12);
+        quarter(&mut s, 1, 5, 9, 13);
+        quarter(&mut s, 2, 6, 10, 14);
+        quarter(&mut s, 3, 7, 11, 15);
+        quarter(&mut s, 0, 5, 10, 15);
+        quarter(&mut s, 1, 6, 11, 12);
+        quarter(&mut s, 2, 7, 8, 13);
+        quarter(&mut s, 3, 4, 9, 14);
+    }
+    let mut out = [0u8; 32];
+    for (i, &word) in [s[0], s[1], s[2], s[3], s[12], s[13], s[14], s[15]].iter().enumerate() {
+        out[i * 4..i * 4 + 4].copy_from_slice(&word.to_le_bytes());
+    }
+    out
+}
+
+/// XChaCha20-Poly1305 sealing (draft-irtf-cfrg-xchacha 2.3): 24-byte nonce, ciphertext + 16-byte tag.
+pub fn xseal(key: &[u8; 32], nonce: &[u8; 24], aad: &[u8], plain: &[u8]) -> Vec<u8> {
+    let n16: [u8; 16] = nonce[..16].try_into().unwrap_or([0; 16]);
+    let mut subkey = hchacha20(key, &n16);
+    let mut n12 = [0u8; 12];
+    n12[4..12].copy_from_slice(&nonce[16..24]);
+    let out = seal(&subkey, &n12, aad, plain);
+    subkey.fill(0);
+    out
+}
+
+/// XChaCha20-Poly1305 opening: plaintext, or None when the tag is wrong.
+pub fn xopen(key: &[u8; 32], nonce: &[u8; 24], aad: &[u8], sealed: &[u8]) -> Option<Vec<u8>> {
+    let n16: [u8; 16] = nonce[..16].try_into().unwrap_or([0; 16]);
+    let mut subkey = hchacha20(key, &n16);
+    let mut n12 = [0u8; 12];
+    n12[4..12].copy_from_slice(&nonce[16..24]);
+    let out = open(&subkey, &n12, aad, sealed);
+    subkey.fill(0);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -219,5 +268,32 @@ mod tests {
         bad[3] ^= 1;
         assert_eq!(open(&key, &nonce, b"header", &bad), None, "a changed byte is refused");
         assert_eq!(open(&key, &nonce, b"other", &s), None, "other associated data is refused");
+    }
+
+    #[test]
+    fn hchacha20_and_xchacha20_poly1305_vectors() {
+        // draft-irtf-cfrg-xchacha 2.2.1
+        let key: [u8; 32] = core::array::from_fn(|i| i as u8);
+        let n16: [u8; 16] = unhex("000000090000004a0000000031415927").try_into().unwrap();
+        assert_eq!(
+            hex(&hchacha20(&key, &n16)),
+            "82413b4227b27bfed30e42508a877d73a0f9e4d58a74a853c12ec41326d3ecdc"
+        );
+
+        // draft-irtf-cfrg-xchacha Appendix A.3.1
+        let aead_key: [u8; 32] = core::array::from_fn(|i| 0x80 + i as u8);
+        let nonce: [u8; 24] = core::array::from_fn(|i| 0x40 + i as u8);
+        let aad = unhex("50515253c0c1c2c3c4c5c6c7");
+        let plain = b"Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.";
+        let sealed = xseal(&aead_key, &nonce, &aad, plain);
+        assert_eq!(
+            hex(&sealed[..32]),
+            "bd6d179d3e83d43b9576579493c0e939572a1700252bfaccbed2902c21396cbb"
+        );
+        assert_eq!(hex(&sealed[sealed.len() - 16..]), "c0875924c1c7987947deafd8780acf49");
+        assert_eq!(xopen(&aead_key, &nonce, &aad, &sealed).as_deref(), Some(&plain[..]));
+        let mut tampered = sealed.clone();
+        tampered[0] ^= 0x80;
+        assert_eq!(xopen(&aead_key, &nonce, &aad, &tampered), None);
     }
 }
