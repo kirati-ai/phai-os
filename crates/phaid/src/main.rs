@@ -60,6 +60,7 @@ mod dir;
 mod files;
 mod hostname;
 mod link;
+mod mail;
 mod net;
 mod office_fs;
 mod services;

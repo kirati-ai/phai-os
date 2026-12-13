@@ -149,7 +149,7 @@ pub fn server() -> bool {
 
 /// Phai Server's programs: a server's tools, not a person's (the owner, 2026-12-03: "ชุดโปรแกรม
 /// ติดตั้ง จะไม่เหมือนกัน เพราะ ต่างใช้คนละหน้าที่").
-pub const SERVER_APPS: [App; 14] = [
+pub const SERVER_APPS: [App; 15] = [
     App { th: "โปรแกรม", en: "Programs", cmd: "programs", icon: "help" },
     App { th: "ตั้งค่าไผ่", en: "Phai Settings", cmd: "settings", icon: "settings" },
     App { th: "จัดการเซิร์ฟเวอร์ไผ่", en: "Phai Server Manager", cmd: "server-manager", icon: "server" },
@@ -162,6 +162,7 @@ pub const SERVER_APPS: [App; 14] = [
     App { th: "ชื่อเครื่องไผ่", en: "Phai DNS", cmd: "phai-roles dns", icon: "dns" },
     App { th: "เว็บเซิร์ฟเวอร์ไผ่", en: "Phai Web", cmd: "phai-roles web", icon: "web" },
     App { th: "ฐานข้อมูลไผ่", en: "Phai SQL", cmd: "phai-roles sql", icon: "sql" },
+    App { th: "จดหมายไผ่", en: "Phai Mail", cmd: "phai-roles mail", icon: "mail" },
     // the server's network cards, each from DHCP or fixed (เครือข่าย's own program)
     App { th: "เครือข่ายไผ่", en: "Phai Network", cmd: "phai-roles net", icon: "net" },
     App { th: "ไผ่มีอะไรให้", en: "About Phai", cmd: "about", icon: "help" },
@@ -405,7 +406,7 @@ pub enum Owner {
 
 /// Words in an app id (xdg_toplevel.set_app_id) that say which of APPS a window belongs to: the
 /// ids seen on the VM (phai-calc, phai-notes, phai-files, firefox, winefile.exe...).
-const OWNERS: [(&str, &str); 19] = [
+const OWNERS: [(&str, &str); 20] = [
     ("phai-files", "phai-files"),
     ("phai-music", "phai-music"),
     ("phai-player", "phai-player"),
@@ -414,6 +415,7 @@ const OWNERS: [(&str, &str); 19] = [
     ("phai-dns", "phai-roles dns"),
     ("phai-web", "phai-roles web"),
     ("phai-sql", "phai-roles sql"),
+    ("phai-mail", "phai-roles mail"),
     ("phai-network", "phai-roles net"),
     ("phai-users", "users"),
     ("mpv", "mpv --player-operation-mode=pseudo-gui"),
@@ -2149,15 +2151,35 @@ pub const SERVER_PAGES: [(&str, &str); 11] = [
 
 /// The standard services เพิ่มบริการ will turn on, with what each does (each one a page of its own
 /// with defaults once it is on).
-pub const SERVER_ROLES: [(&str, &str); 4] = [
+pub const SERVER_ROLES: [(&str, &str); 5] = [
     ("แชร์ไฟล์", "โฟลเดอร์กลางของออฟฟิศ เปิดจาก Windows, Mac และเดสก์ท็อปไผ่ได้"),
     ("เครื่องพิมพ์กลาง", "ทุกเครื่องในออฟฟิศสั่งพิมพ์ผ่านเครื่องนี้"),
     ("เว็บเซิร์ฟเวอร์", "เว็บไซต์ภายในหรือหน้าเว็บของออฟฟิศ"),
+    ("อีเมลของออฟฟิศ", "ทุกคนมีกล่องเมล ชื่อผู้ใช้@โดเมน รับและส่งกันในออฟฟิศ"),
     ("สำรองข้อมูลของเครื่องอื่น", "เครื่องในออฟฟิศสำรองไฟล์มาเก็บที่นี่ทุกคืน"),
 ];
 
 /// Each role's name to phaid (`service-on`, `service-off`), in SERVER_ROLES' order.
-pub const SERVER_ROLE_NAMES: [&str; 4] = ["files", "print", "web", "backup-others"];
+pub const SERVER_ROLE_NAMES: [&str; 5] = ["files", "print", "web", "mail", "backup-others"];
+
+/// What is said when เพิ่มบริการ has turned a role on (`name`, phaid's; `role`, its Thai words).
+pub fn role_on_words(name: &str, role: &str) -> String {
+    match name {
+        "files" => format!("เปิด {role} แล้ว เครื่องในออฟฟิศเห็นเครื่องนี้ในเครือข่าย และเปิดโฟลเดอร์ด้วยชื่อและรหัสผ่านของแต่ละคน"),
+        "mail" => format!("เปิด {role} แล้ว ทุกคนในออฟฟิศมีกล่องเมล ตั้งค่าเพิ่มที่ จดหมายไผ่"),
+        "web" => format!("เปิด {role} แล้ว เพิ่มเว็บไซต์ได้ที่ เว็บเซิร์ฟเวอร์ไผ่"),
+        _ => format!("เปิด {role} แล้ว"),
+    }
+}
+
+/// What is asked before เพิ่มบริการ turns a role off (pressed a second time).
+pub fn role_off_ask(name: &str, role: &str) -> String {
+    match name {
+        "mail" => format!("กด ยืนยันปิด เพื่อปิด {role} จะรับและส่งเมลไม่ได้ เมลที่มีอยู่ยังเก็บไว้"),
+        "web" => format!("กด ยืนยันปิด เพื่อปิด {role} เว็บไซต์ของออฟฟิศจะเปิดไม่ได้"),
+        _ => format!("กด ยืนยันปิด เพื่อปิด {role} คนที่เปิดไฟล์อยู่จะหลุด"),
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SrvCtl {
@@ -3210,6 +3232,17 @@ timezone = {tz}
         assert!(2032 * 100 / pct >= 1280 && 1422 * 100 / pct >= 800, "the desktop: room for ไฟล์ and more ({pct} %)");
     }
 
+    /// เพิ่มบริการ says what each role is for when it comes on, and what turning it off costs.
+    #[test]
+    fn each_roles_own_words() {
+        assert_eq!(SERVER_ROLES.len(), SERVER_ROLE_NAMES.len());
+        let mail = SERVER_ROLE_NAMES.iter().position(|n| *n == "mail").unwrap();
+        assert!(role_on_words("mail", SERVER_ROLES[mail].0).contains("กล่องเมล"));
+        assert!(role_off_ask("mail", SERVER_ROLES[mail].0).contains("เมลที่มีอยู่ยังเก็บไว้"));
+        assert!(!role_on_words("web", "เว็บเซิร์ฟเวอร์").contains("โฟลเดอร์"), "the shared folders' words are theirs");
+        assert!(role_on_words("files", "แชร์ไฟล์").contains("โฟลเดอร์"));
+    }
+
     #[test]
     fn windows_group_by_program() {
         let calc = app_index("phai-calc").unwrap();
@@ -3219,7 +3252,7 @@ timezone = {tz}
         assert_eq!(owner("org.mozilla.firefox", "x"), Owner::Other("org.mozilla.firefox".into()), "not one of Phai's programs");
         assert_eq!(owner("", "weston-flower"), Owner::Other("weston-flower".into()));
         assert_eq!(owner("phai-users", "ผู้ใช้"), Owner::App(app_index("users").unwrap()), "ผู้ใช้ (phai-app's app id)");
-        assert_eq!(apps_for(true).iter().filter(|a| a.cmd.starts_with("phai-roles ")).count(), 5, "Phai DHCP, Phai DNS, Phai Web, Phai SQL and Phai Network on the Server");
+        assert_eq!(apps_for(true).iter().filter(|a| a.cmd.starts_with("phai-roles ")).count(), 6, "Phai DHCP, Phai DNS, Phai Web, Phai SQL, Phai Mail and Phai Network on the Server");
         assert!(OWNERS.iter().filter(|o| o.1.starts_with("phai-roles ")).all(|o| apps_for(true).iter().any(|a| a.cmd == o.1)), "each role window finds its program");
         // three windows of a program not in the list, two files windows (in the dock), the guide:
         // two tiles after the dock's own

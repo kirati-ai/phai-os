@@ -53,7 +53,7 @@ cargo run --offline --release -q --manifest-path "$root/Cargo.toml" -p phai-clea
 }
 echo ">>> Building phai and phaid for Alpine (musl, $arch)"
 cargo build --offline --release --target "$arch-unknown-linux-musl" --manifest-path "$root/Cargo.toml"
-for p in phai phaid phai-install phai-display phai-files phai-notes phai-ntp phai-cron phai-dhcp phai-dns phai-roles phai-web phai-fw phai-ssh phai-smb phai-print phai-init phai-rc phai-initramfs phai-splash; do
+for p in phai phaid phai-install phai-display phai-files phai-notes phai-ntp phai-cron phai-dhcp phai-dns phai-roles phai-web phai-fw phai-ssh phai-smb phai-mail phai-print phai-init phai-rc phai-initramfs phai-splash; do
 	cp "$root/target/$arch-unknown-linux-musl/release/$p" "$server/iso/overlay/usr/local/bin/$p"
 done
 # phai-display with the graphics card on x86_64 (the login page's grove; the owner, 2026-12-11),

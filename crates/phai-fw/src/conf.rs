@@ -36,6 +36,12 @@ lan tcp 5357 WS-Discovery's description of this machine, read by Windows (phai-s
 udp 67   DHCP: machines ask for an address (phai-dhcp serve); they ask from 0.0.0.0, so no source can be required
 lan udp 53   names for the office (phai-dns), from the office's own networks only
 lan tcp 53   names for the office over TCP (phai-dns), from the office's own networks only
+lan tcp 3306 the database (phai-sql) when Phai SQL lets the office in, from the office's own networks only
+tcp 25   mail coming in (phai-mail): from other mail servers, when the router sends port 25 here
+lan tcp 143  reading mail by IMAP with STARTTLS (phai-mail), from the office's own networks only
+lan tcp 993  reading mail by IMAP in TLS (phai-mail), from the office's own networks only
+lan tcp 587  people sending mail, STARTTLS and a login (phai-mail), from the office's own networks only
+lan tcp 465  people sending mail in TLS with a login (phai-mail), from the office's own networks only
 ";
 
 pub fn parse(text: &str) -> Result<Vec<Port>, String> {

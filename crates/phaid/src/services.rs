@@ -8,7 +8,7 @@ use phai_json::Value;
 use std::path::Path;
 
 /// (what จัดการเซิร์ฟเวอร์ asks for, the service's file in /etc/phai/services)
-pub const ROLES: [(&str, &str); 5] = [("files", "phai-smb"), ("dhcp", "phai-dhcp-server"), ("dns", "phai-dns"), ("web", "phai-web"), ("sql", "phai-sql")];
+pub const ROLES: [(&str, &str); 6] = [("files", "phai-smb"), ("dhcp", "phai-dhcp-server"), ("dns", "phai-dns"), ("web", "phai-web"), ("sql", "phai-sql"), ("mail", "phai-mail")];
 
 /// The shared folders' service is turned on (phaid's mDNS announces `_smb._tcp` while it is).
 #[cfg_attr(not(unix), allow(dead_code))]
@@ -75,6 +75,13 @@ pub fn command(req: &Request) -> Result<Value, Fault> {
             }
         }
     }
+    if *role == "mail" && on {
+        // its user, its certificate from the office's authority, its firewall lines (docs/mail.md ม4)
+        #[cfg(unix)]
+        {
+            fixed_note = crate::mail::ready().map_err(|e| Fault::new(Code::Failed, e))?;
+        }
+    }
     switch(Path::new(SERVICES), Path::new(RUNLEVEL), svc, on).map_err(|e| Fault::new(Code::Failed, e))?;
     if *role == "web" && on {
         // ports 80 and 443 free before phai-init starts phai-web (docs/web.md)
@@ -84,6 +91,10 @@ pub fn command(req: &Request) -> Result<Value, Fault> {
     if *role == "dns" {
         // the DHCP role gives clients this server as their name server only while DNS is on
         hup("phai-dhcp serve");
+    }
+    if *role == "mail" {
+        // Phai DNS answers the office domain's MX (and `mail`) only while mail is on
+        hup("phai-dns serve");
     }
     // phai-init (PID 1) reads the runlevel again: what came is started, what left is stopped
     let reload = std::process::Command::new("phai-init").arg("reload").output();

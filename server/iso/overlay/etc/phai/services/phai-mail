@@ -1,0 +1,6 @@
+# Phai Server's อีเมล role (phai-mail serve, docs/mail.md; blueprint decision 55, role 1): not in a runlevel
+# until จัดการเซิร์ฟเวอร์ or Phai Mail turns it on (phaid's service-on mail), which makes its user phai-mail,
+# its certificate and its firewall lines first. It starts as root for ports 25, 143, 465, 587 and 993 and
+# becomes phai-mail itself; it makes /var/lib/phai-mail and /run/phai-mail on its own.
+run = /usr/local/bin/phai-mail serve
+after = phaid

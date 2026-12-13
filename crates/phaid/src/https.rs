@@ -152,20 +152,48 @@ fn office_domain() -> String {
 /// now. `gid`: the group `phai-web`'s, which may read the key.
 #[cfg(unix)]
 pub fn web_cert(gid: u32) -> io::Result<bool> {
-    use std::os::unix::fs::PermissionsExt;
     static MAKING: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _one = MAKING.lock().unwrap_or_else(|e| e.into_inner());
+    let names = web_names(&std::fs::read_to_string(WEB_CONF).unwrap_or_default(), &office_domain());
+    role_cert(WEB_CERT, WEB_KEY, gid, &names, "web")
+}
+
+/// The mail role's certificate (docs/mail.md ม4): the machine's names and addresses, its name in
+/// the office's domain (the MX record's target), `mail` and `mail.DOMAIN`, and each mail domain's
+/// `mail.` and the server name mail.conf gives (crate::mail::names); its key readable by the group
+/// `phai-mail` only.
+/// phai-mail reads it again within 2 s.
+pub const MAIL_CERT: &str = "/etc/phai/tls/mail.der";
+pub const MAIL_KEY: &str = "/etc/phai/tls/mail.key";
+const MAIL_CONF: &str = "/etc/phai/mail.conf";
+
+/// The mail role's certificate made when needed; `gid`: the group `phai-mail`'s.
+#[cfg(unix)]
+pub fn mail_cert(gid: u32) -> io::Result<bool> {
+    static MAKING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = MAKING.lock().unwrap_or_else(|e| e.into_inner());
+    let names = crate::mail::names(&std::fs::read_to_string(MAIL_CONF).unwrap_or_default(), &office_domain(), &hostname());
+    role_cert(MAIL_CERT, MAIL_KEY, gid, &names, "mail")
+}
+
+/// A role's certificate signed by the machine's authority for this machine's own names and
+/// addresses and `extra` names, its key readable by the group `gid` only (0640, root's). Made
+/// again when a name is missing (a site added, the machine renamed), under 30 days are left, the
+/// key's owner or mode is not so, or it is gone; the key is new each time. `Ok(true)`: made now.
+#[cfg(unix)]
+fn role_cert(cert: &str, key: &str, gid: u32, extra: &[String], what: &str) -> io::Result<bool> {
+    use std::os::unix::fs::PermissionsExt;
     let (mut names, ips) = wanted();
-    for n in web_names(&std::fs::read_to_string(WEB_CONF).unwrap_or_default(), &office_domain()) {
-        if !names.contains(&n) {
-            names.push(n);
+    for n in extra {
+        if !names.contains(n) {
+            names.push(n.clone());
         }
     }
-    let key_ok = std::fs::metadata(WEB_KEY).is_ok_and(|m| {
+    let key_ok = std::fs::metadata(key).is_ok_and(|m| {
         use std::os::unix::fs::MetadataExt;
         m.gid() == gid && m.permissions().mode() & 0o777 == 0o640
     });
-    if let Ok(c) = std::fs::read(WEB_CERT) {
+    if let Ok(c) = std::fs::read(cert) {
         let fresh = phai_tls::cert::Cert::parse(&c).is_some_and(|c| c.not_after - now() > 30 * 86400 && names.iter().all(|n| c.names(n)));
         if fresh && key_ok {
             return Ok(false);
@@ -173,16 +201,16 @@ pub fn web_cert(gid: u32) -> io::Result<bool> {
     }
     let (ca_der, ca_key) = ca()?;
     let ca_cn = ca_subject_cn(&ca_der).unwrap_or_else(|| format!("Phai Server CA {}", hostname()));
-    let made = x509::make_server(&ca_cn, &ca_key, x509::key_from(random()?), &names, &ips, random()?, now()).ok_or_else(|| io::Error::other("making the web certificate"))?;
+    let made = x509::make_server(&ca_cn, &ca_key, x509::key_from(random()?), &names, &ips, random()?, now()).ok_or_else(|| io::Error::other(format!("making the {what} certificate")))?;
     // the key first, made 0600 and only then given to the group: never readable by others
-    write_secret(WEB_KEY, &made.key)?;
-    std::os::unix::fs::chown(WEB_KEY, Some(0), Some(gid))?;
-    std::fs::set_permissions(WEB_KEY, std::fs::Permissions::from_mode(0o640))?;
-    // the certificate after: phai-web takes the pair once the certificate has changed
-    let tmp = format!("{WEB_CERT}.new");
+    write_secret(key, &made.key)?;
+    std::os::unix::fs::chown(key, Some(0), Some(gid))?;
+    std::fs::set_permissions(key, std::fs::Permissions::from_mode(0o640))?;
+    // the certificate after: the role takes the pair once the certificate has changed
+    let tmp = format!("{cert}.new");
     std::fs::write(&tmp, &made.der)?;
-    std::fs::rename(&tmp, WEB_CERT)?;
-    eprintln!("phaid: a new HTTPS certificate for the web role: {} names", names.len());
+    std::fs::rename(&tmp, cert)?;
+    eprintln!("phaid: a new certificate for the {what} role: {} names", names.len());
     Ok(true)
 }
 

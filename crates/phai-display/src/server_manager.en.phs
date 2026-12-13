@@ -47,6 +47,8 @@ open_dns.Text = Phai DNS
 open_web.Text = Phai Web
 # ฐานข้อมูลไผ่
 open_sql.Text = Phai SQL
+# จดหมายไผ่
+open_mail.Text = Phai Mail
 # โปรแกรมจัดการของแต่ละบริการ
 tools.Text = Each service's own program
 # เครือข่ายไผ่

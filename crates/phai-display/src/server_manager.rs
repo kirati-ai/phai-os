@@ -108,6 +108,11 @@ impl ServerManagerEvents for ServerManager {
         self.asked = Some(SrvCtl::Open("phai-roles sql"));
     }
 
+    /// the mail role's own program (docs/mail.md ม4)
+    fn open_mail(&mut self, _sender: &Control) {
+        self.asked = Some(SrvCtl::Open("phai-roles mail"));
+    }
+
     /// เครือข่าย: the cards set in their own program, Phai Network
     fn open_net(&mut self, _sender: &Control) {
         self.asked = Some(SrvCtl::Open("phai-roles net"));
@@ -502,7 +507,7 @@ pub fn live(s: &ServerView) -> Live {
     }
     // the roles' own programs: on เพิ่มบริการ
     if page != 2 {
-        l.hidden.extend(["tools", "open_dhcp", "open_dns", "open_web", "open_sql"].map(String::from));
+        l.hidden.extend(["tools", "open_dhcp", "open_dns", "open_web", "open_sql", "open_mail"].map(String::from));
     }
     if page != 3 {
         l.hidden.insert("open_net".into());
@@ -652,7 +657,7 @@ mod tests {
     fn the_roles_own_programs() {
         let r = Rect::new(100, 50, 860, 540);
         let mut s = ServerView { read: true, page: 2, ..ServerView::default() };
-        for (id, cmd) in [("open_dhcp", "phai-roles dhcp"), ("open_dns", "phai-roles dns"), ("open_web", "phai-roles web"), ("open_sql", "phai-roles sql")] {
+        for (id, cmd) in [("open_dhcp", "phai-roles dhcp"), ("open_dns", "phai-roles dns"), ("open_web", "phai-roles web"), ("open_sql", "phai-roles sql"), ("open_mail", "phai-roles mail")] {
             let b = FORM.rect(r, id).unwrap();
             assert_eq!(click(r, &s, b.x + 5, b.y + 5), Some(SrvCtl::Open(cmd)));
             // under the roles' list, inside the window
@@ -660,7 +665,7 @@ mod tests {
             assert!(b.bottom() <= r.bottom() - 24);
         }
         s.page = 0;
-        assert!(["open_dhcp", "open_dns", "open_web", "open_sql", "open_net"].iter().all(|id| live(&s).hidden.contains(*id)));
+        assert!(["open_dhcp", "open_dns", "open_web", "open_sql", "open_mail", "open_net"].iter().all(|id| live(&s).hidden.contains(*id)));
     }
 
     /// เครือข่าย opens Phai Network, below the page's rows; on that page only.
@@ -819,7 +824,7 @@ mod tests {
     fn the_roles_list_and_its_button() {
         let r = Rect::new(100, 50, 860, 540);
         let mut s = ServerView { read: true, page: 2, ..ServerView::default() };
-        s.data.roles = vec![Some(true), Some(false), None, None];
+        s.data.roles = vec![Some(true), Some(false), None, Some(false), None];
         let b = FORM.rect(r, "role_toggle").unwrap();
         assert_eq!(live(&s).text["role_toggle"], "ปิดแชร์ไฟล์", "the first chosen at the start");
         assert_eq!(click(r, &s, b.x + 5, b.y + 5), Some(SrvCtl::Role(0)));
@@ -836,9 +841,10 @@ mod tests {
         // the third: phaid has not said, no button to press
         assert_eq!(press_list(r, &mut s, list.x + 40, list.y + 2 * h + h / 2), Some(None));
         assert!(live(&s).off.contains("role_toggle"));
-        // a press below the rows keeps the choice
-        assert_eq!(press_list(r, &mut s, list.x + 40, list.bottom() - 2), Some(None));
-        assert_eq!(role_chosen(&s), 2);
+        // the fourth, the mail role: more roles than the list shows, the rest scrolled to
+        assert_eq!(press_list(r, &mut s, list.x + 40, list.y + 3 * h + h / 2), Some(None));
+        assert_eq!(role_chosen(&s), 3);
+        assert_eq!(live(&s).text["role_toggle"], "เปิดอีเมลของออฟฟิศ");
         assert_eq!(press_list(r, &mut s, b.x + 5, b.y + 5), None, "not a list");
     }
 }

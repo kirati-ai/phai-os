@@ -1,0 +1,39 @@
+# Mail (Phai Mail) in en: key = words, a line each (Phai Studio, docs/phaiform.md "ตารางคำ").
+# An empty one shows the form's own words. \n is a new line.
+
+# จดหมายไผ่ · Phai Mail
+form.Title = Phai Mail
+# อีเมลของออฟฟิศ
+title.Text = The office's mail
+# เปิดใช้
+toggle.Text = Turn on
+# กำลังอ่าน…
+state.Text = Reading…
+# ตั้งโปรแกรมเมล: รับ IMAP พอร์ต 993 · ส่งพอร์ต 587
+how.Text = Mail programs: IMAP on port 993 · sending on port 587
+# ชื่อผู้ใช้และรหัสผ่านเดียวกับที่เข้าเครื่อง
+how2.Text = The same user name and password as for the computers
+# เมลที่รอส่งออกนอกออฟฟิศ
+l_queue.Text = Mail waiting to go out of the office
+# ไม่มีเมลค้าง
+queue.Text = Nothing waiting
+# โดเมนของเมล
+l_domain.Text = Mail domains
+# ว่างไว้: โดเมนของออฟฟิศ
+domain.Text = Empty: the office's domain
+# ชื่อเซิร์ฟเวอร์เมล
+l_host.Text = Mail server name
+# ว่างไว้: ชื่อเครื่อง.โดเมน
+hostname.Text = Empty: machine.domain
+# ขนาดต่อฉบับ (MiB)
+l_size.Text = Size per message (MiB)
+# 25
+max_size.Text = 25
+# ส่งเมลออกนอกออฟฟิศ (ทางอินเทอร์เน็ต)
+send_out.Text = Send mail out of the office (over the internet)
+# ส่งผ่านเซิร์ฟเวอร์
+l_via.Text = Send through server
+# ว่างไว้: ส่งตรงตามระเบียน MX
+send_via.Text = Empty: straight to each domain's MX
+# บันทึก
+save.Text = Save

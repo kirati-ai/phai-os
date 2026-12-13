@@ -546,7 +546,7 @@ kind = "label"
 id = "tools"
 text = "โปรแกรมจัดการของแต่ละบริการ"
 class = "dim"
-bounds = [236, 438, 600, 26]
+bounds = [236, 392, 600, 26]
 anchor = "left bottom"
 
 [[control]]
@@ -554,7 +554,7 @@ kind = "button"
 id = "open_dhcp"
 text = "แจกที่อยู่ไผ่"
 image = "share"
-bounds = [236, 470, 136, 38]
+bounds = [236, 424, 136, 38]
 anchor = "left bottom"
 on_click = "open_dhcp"
 
@@ -563,7 +563,7 @@ kind = "button"
 id = "open_dns"
 text = "ชื่อเครื่องไผ่"
 image = "list"
-bounds = [380, 470, 136, 38]
+bounds = [380, 424, 136, 38]
 anchor = "left bottom"
 on_click = "open_dns"
 
@@ -572,7 +572,7 @@ kind = "button"
 id = "open_web"
 text = "เว็บเซิร์ฟเวอร์ไผ่"
 image = "web"
-bounds = [524, 470, 168, 38]
+bounds = [524, 424, 168, 38]
 anchor = "left bottom"
 on_click = "open_web"
 
@@ -581,9 +581,19 @@ kind = "button"
 id = "open_sql"
 text = "ฐานข้อมูลไผ่"
 image = "disk"
-bounds = [700, 470, 136, 38]
+bounds = [700, 424, 136, 38]
 anchor = "left bottom"
 on_click = "open_sql"
+
+# the roles of decision 55 on the second line (mail first; the directory, VPN... after it)
+[[control]]
+kind = "button"
+id = "open_mail"
+text = "จดหมายไผ่"
+image = "mail"
+bounds = [236, 470, 136, 38]
+anchor = "left bottom"
+on_click = "open_mail"
 
 # เครือข่าย: the cards and their addresses, set in their own program (a second card, the office LAN
 # the DHCP role serves on, gets its fixed address there)

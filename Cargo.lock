@@ -1509,6 +1509,7 @@ dependencies = [
  "phai-gzip",
  "phai-ipc",
  "phai-json",
+ "phai-mail",
  "phai-sql",
  "phai-surface",
  "phai-sys",

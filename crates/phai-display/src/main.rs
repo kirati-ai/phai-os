@@ -1961,13 +1961,11 @@ mod desk {
                         None => self.server.note = format!("{role}: กำลังทำ จะเปิดใช้ได้ในรุ่นถัดไป"),
                         Some(false) => {
                             self.server.confirm = None;
-                            self.server_job(&format!("กำลังเปิด {role}…"), "service-on", vec![("name".into(), phai_json::Value::from(name))], move |_| {
-                                format!("เปิด {role} แล้ว เครื่องในออฟฟิศเห็นเครื่องนี้ในเครือข่าย และเปิดโฟลเดอร์ด้วยชื่อและรหัสผ่านของแต่ละคน")
-                            });
+                            self.server_job(&format!("กำลังเปิด {role}…"), "service-on", vec![("name".into(), phai_json::Value::from(name))], move |_| shell::role_on_words(name, role));
                         }
                         // on: pressed once asks again (people may have files open), twice turns it off
                         Some(true) if self.server.confirm.as_deref() != Some(name) => {
-                            self.server.note = format!("กด ยืนยันปิด เพื่อปิด {role} คนที่เปิดไฟล์อยู่จะหลุด");
+                            self.server.note = shell::role_off_ask(name, role);
                             self.server.confirm = Some(name.to_string());
                         }
                         Some(true) => {

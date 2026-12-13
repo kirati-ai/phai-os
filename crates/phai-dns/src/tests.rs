@@ -308,3 +308,27 @@ fn the_web_roles_sites_are_this_server() {
     assert_eq!(a("nas.home.arpa", pc), vec![Data::A(hosts[0].1)]);
     assert_eq!(a("wiki.home.arpa", pc), vec![]);
 }
+
+/// The mail role on: the domain's MX is this server and `mail` is it; off: no MX, and no `mail`.
+#[test]
+fn the_mail_roles_mx() {
+    let srv = (Ipv4Addr::new(192, 168, 50, 1), 24);
+    let nets = [(Ipv4Addr::new(192, 168, 50, 0), 24)];
+    let pc = Ipv4Addr::new(192, 168, 50, 100);
+    let ask_in = |z: &Zone, name: &str, qtype: u16| phai_discover::dns::parse(&reply(handle(&query(name, qtype, 1, None), pc, z, &mut Cache::new(1), T))).unwrap();
+    let off = Zone::new("home.arpa", ("office-srv", srv.0), &[], &nets).with_own(&[srv]).with_mail(false);
+    let m = ask_in(&off, "home.arpa", phai_discover::dns::TYPE_MX);
+    assert!(m.answers.is_empty() && m.authority.len() == 1, "no MX: NODATA with the SOA");
+    assert!(ask_in(&off, "mail.home.arpa", TYPE_A).answers.is_empty());
+    let on = Zone::new("home.arpa", ("office-srv", srv.0), &[], &nets).with_own(&[srv]).with_mail(true);
+    let m = ask_in(&on, "HOME.arpa", phai_discover::dns::TYPE_MX);
+    assert_eq!(m.answers.len(), 1);
+    assert_eq!(m.answers[0].data, Data::Mx { preference: 10, exchange: Name::new("office-srv.home.arpa") });
+    assert_eq!(ask_in(&on, "home.arpa", 255).answers.len(), 1, "ANY gives the MX");
+    assert_eq!(ask_in(&on, "home.arpa", 6).answers.len(), 1, "the SOA still");
+    assert_eq!(ask_in(&on, "mail.home.arpa", TYPE_A).answers[0].data, Data::A(srv.0));
+    // a machine named mail stays that machine
+    let hosts = [("mail".to_string(), Ipv4Addr::new(192, 168, 50, 25))];
+    let z = Zone::new("home.arpa", ("office-srv", srv.0), &hosts, &nets).with_own(&[srv]).with_mail(true);
+    assert_eq!(ask_in(&z, "mail.home.arpa", TYPE_A).answers[0].data, Data::A(hosts[0].1));
+}

@@ -78,11 +78,12 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Button, id: "pin_new", text: "เปิดรับเครื่องใหม่", bounds: [236, 212, 200, 38], anchor: 3, class: "primary", image: "add", font_size: 0, bold: false, on_click: "pin_new" },
         Control { kind: Kind::Button, id: "pin_cancel", text: "ปิดรับ", bounds: [446, 212, 130, 38], anchor: 3, class: "", image: "close", font_size: 0, bold: false, on_click: "pin_cancel" },
         Control { kind: Kind::Button, id: "share_toggle", text: "เปิดแชร์ไฟล์", bounds: [236, 116, 190, 36], anchor: 3, class: "primary", image: "folder", font_size: 0, bold: false, on_click: "share_toggle" },
-        Control { kind: Kind::Label, id: "tools", text: "โปรแกรมจัดการของแต่ละบริการ", bounds: [236, 438, 600, 26], anchor: 9, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Button, id: "open_dhcp", text: "แจกที่อยู่ไผ่", bounds: [236, 470, 136, 38], anchor: 9, class: "", image: "share", font_size: 0, bold: false, on_click: "open_dhcp" },
-        Control { kind: Kind::Button, id: "open_dns", text: "ชื่อเครื่องไผ่", bounds: [380, 470, 136, 38], anchor: 9, class: "", image: "list", font_size: 0, bold: false, on_click: "open_dns" },
-        Control { kind: Kind::Button, id: "open_web", text: "เว็บเซิร์ฟเวอร์ไผ่", bounds: [524, 470, 168, 38], anchor: 9, class: "", image: "web", font_size: 0, bold: false, on_click: "open_web" },
-        Control { kind: Kind::Button, id: "open_sql", text: "ฐานข้อมูลไผ่", bounds: [700, 470, 136, 38], anchor: 9, class: "", image: "disk", font_size: 0, bold: false, on_click: "open_sql" },
+        Control { kind: Kind::Label, id: "tools", text: "โปรแกรมจัดการของแต่ละบริการ", bounds: [236, 392, 600, 26], anchor: 9, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Button, id: "open_dhcp", text: "แจกที่อยู่ไผ่", bounds: [236, 424, 136, 38], anchor: 9, class: "", image: "share", font_size: 0, bold: false, on_click: "open_dhcp" },
+        Control { kind: Kind::Button, id: "open_dns", text: "ชื่อเครื่องไผ่", bounds: [380, 424, 136, 38], anchor: 9, class: "", image: "list", font_size: 0, bold: false, on_click: "open_dns" },
+        Control { kind: Kind::Button, id: "open_web", text: "เว็บเซิร์ฟเวอร์ไผ่", bounds: [524, 424, 168, 38], anchor: 9, class: "", image: "web", font_size: 0, bold: false, on_click: "open_web" },
+        Control { kind: Kind::Button, id: "open_sql", text: "ฐานข้อมูลไผ่", bounds: [700, 424, 136, 38], anchor: 9, class: "", image: "disk", font_size: 0, bold: false, on_click: "open_sql" },
+        Control { kind: Kind::Button, id: "open_mail", text: "จดหมายไผ่", bounds: [236, 470, 136, 38], anchor: 9, class: "", image: "mail", font_size: 0, bold: false, on_click: "open_mail" },
         Control { kind: Kind::Button, id: "open_net", text: "เครือข่ายไผ่", bounds: [236, 470, 200, 38], anchor: 9, class: "", image: "network", font_size: 0, bold: false, on_click: "open_net" },
         Control { kind: Kind::Label, id: "rename_title", text: "เปลี่ยนชื่อเครื่อง", bounds: [236, 196, 600, 26], anchor: 3, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Edit, id: "new_hostname", text: "ภาษาอังกฤษตัวเล็ก ตัวเลข และ - เช่น office-2", bounds: [236, 226, 340, 36], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
@@ -118,6 +119,7 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("office_none.Text", "phai-link is not running here, so other machines cannot join the office yet"),
     ("open_dhcp.Text", "Phai DHCP"),
     ("open_dns.Text", "Phai DNS"),
+    ("open_mail.Text", "Phai Mail"),
     ("open_net.Text", "Phai Network"),
     ("open_sql.Text", "Phai SQL"),
     ("open_web.Text", "Phai Web"),
@@ -250,6 +252,9 @@ pub trait ServerManagerEvents {
     fn open_sql(&mut self, sender: &Control) {
         let _ = sender;
     }
+    fn open_mail(&mut self, sender: &Control) {
+        let _ = sender;
+    }
     fn open_net(&mut self, sender: &Control) {
         let _ = sender;
     }
@@ -283,6 +288,7 @@ pub fn clicked<E: ServerManagerEvents + ?Sized>(events: &mut E, c: &Control) {
         "open_dns" => events.open_dns(c),
         "open_web" => events.open_web(c),
         "open_sql" => events.open_sql(c),
+        "open_mail" => events.open_mail(c),
         "open_net" => events.open_net(c),
         "rename_host" => events.rename_host(c),
         _ => {}

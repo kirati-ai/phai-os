@@ -21,7 +21,7 @@
 //! - Odd messages: responses sent to us, opcodes other than QUERY, several questions, classes
 //!   other than IN: dropped, NOTIMP, FORMERR, REFUSED.
 
-use phai_discover::dns::{question, ttl_places, Data, Message, Name, Question, Record, TYPE_A, TYPE_PTR};
+use phai_discover::dns::{question, ttl_places, Data, Message, Name, Question, Record, TYPE_A, TYPE_MX, TYPE_PTR};
 use std::collections::{BTreeSet, HashMap};
 use std::net::Ipv4Addr;
 
@@ -162,6 +162,8 @@ pub struct Zone {
     pub own: Vec<(Ipv4Addr, u8)>,
     /// Names that are this server too (the web role's sites, docs/web.md): answered as its name is.
     aliases: Vec<String>,
+    /// The mail role is on (docs/mail.md ม4): the domain's MX is this server, and `mail` is it too.
+    pub mail: bool,
 }
 
 fn in_net(a: Ipv4Addr, (n, p): (Ipv4Addr, u8)) -> bool {
@@ -173,7 +175,7 @@ impl Zone {
     /// `hosts` in order of weight: the first given for a name wins its reverse name too. The
     /// server itself comes first.
     pub fn new(domain: &str, server: (&str, Ipv4Addr), hosts: &[(String, Ipv4Addr)], nets: &[(Ipv4Addr, u8)]) -> Zone {
-        let mut z = Zone { domain: domain.split('.').map(str::to_ascii_lowercase).collect(), server: (server.0.to_ascii_lowercase(), server.1), names: HashMap::new(), reverse: HashMap::new(), nets: nets.to_vec(), own: Vec::new(), aliases: Vec::new() };
+        let mut z = Zone { domain: domain.split('.').map(str::to_ascii_lowercase).collect(), server: (server.0.to_ascii_lowercase(), server.1), names: HashMap::new(), reverse: HashMap::new(), nets: nets.to_vec(), own: Vec::new(), aliases: Vec::new(), mail: false };
         let me = (z.server.0.clone(), server.1);
         for (n, a) in std::iter::once(&me).chain(hosts) {
             let n = n.to_ascii_lowercase();
@@ -208,6 +210,21 @@ impl Zone {
             }
         }
         self
+    }
+
+    /// The mail role is on: the domain's MX (RFC 1035 3.3.9) names this server, `mail` is this
+    /// server unless a machine has that name already.
+    pub fn with_mail(mut self, on: bool) -> Zone {
+        self.mail = on;
+        if on {
+            self = self.with_aliases(&["mail".to_string()]);
+        }
+        self
+    }
+
+    /// The domain's MX record: this server at preference 10.
+    fn mx(&self, name: &Name) -> Record {
+        Record { name: name.clone(), flush: false, ttl: LOCAL_TTL, data: Data::Mx { preference: 10, exchange: self.fqdn(&self.server.0) } }
     }
 
     /// The addresses `host` is answered with for a question from `from`.
@@ -400,6 +417,7 @@ fn local(labels: &[String], name: &Name, qtype: u16, id: u16, flags: u16, zone: 
         let rest = &labels[..labels.len() - d];
         return Some(match rest {
             [] => match qtype {
+                TYPE_MX | 255 if zone.mail => reply(0, vec![zone.mx(name)], vec![]),
                 TYPE_SOA => reply(0, vec![zone.soa()], vec![]),
                 TYPE_NS => reply(0, vec![Record { name: name.clone(), flush: false, ttl: LOCAL_TTL, data: Data::Ptr(zone.fqdn(&zone.server.0)) }.retyped(TYPE_NS)], vec![]),
                 _ => reply(0, vec![], vec![zone.soa()]),
