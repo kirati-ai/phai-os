@@ -3219,9 +3219,8 @@ mod desk {
                         Ok(s) => eprintln!("phai-display: phai-sound {arg}: {s}"),
                         Err(e) => eprintln!("phai-display: phai-sound {arg}: {e}"),
                     }
-                    if on {
-                        self.chime("login");
-                    }
+                    // no sample sound: the sign-in is the only time it plays (the owner, 2026-12-13:
+                    // "เอาแค่ตอน login ได้เท่านั้น จบเลย")
                     self.cp_fill();
                 }
                 Cp::Users => self.ask_owner("ผู้ใช้", "phai-users"),
