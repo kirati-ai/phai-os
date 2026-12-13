@@ -1247,8 +1247,11 @@ mod desk {
                 } else {
                     d.start_session();
                     d.session_started = true;
-                    // signed in with no password (the live CD's person): the sign-in sound too
-                    d.chime("login");
+                    // signed in with no password on an installed machine: the sign-in sound; never on
+                    // the CD, whose installer is no sign-in (the owner, 2026-12-13: "ยังไม่ได้ login เลยได้ยินเสียงแล้ว?")
+                    if !live {
+                        d.chime("login");
+                    }
                     // on the live CD the installer comes first
                     if shell::server() && !live {
                         d.open_server_manager();
