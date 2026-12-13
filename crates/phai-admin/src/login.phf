@@ -1,0 +1,117 @@
+# เข้าสู่ระบบ (sign in) of Phai Server's admin pages: a form for Phai OS, designed in Phai Studio.
+# phaid answers it as a plain HTML page (phai_surface::html); login.rs says which step shows what.
+# Two ways: an admin's name and password, or the PIN on the machine's own screen (on the CD, or
+# a forgotten password).
+format = 1
+
+[form]
+name = "Login"
+title = "เข้าสู่ระบบ"
+size = [420, 420]
+platform = "phai"
+
+[[control]]
+kind = "label"
+id = "title"
+text = "เข้าสู่ระบบ"
+class = "heading"
+bounds = [16, 12, 388, 36]
+
+[[control]]
+kind = "label"
+id = "done"
+text = ""
+class = "success"
+image = "yes"
+bounds = [16, 52, 388, 24]
+visible = false
+
+[[control]]
+kind = "label"
+id = "said"
+text = ""
+class = "danger"
+image = "warning"
+bounds = [16, 52, 388, 24]
+visible = false
+
+[[control]]
+kind = "label"
+id = "why"
+text = "ติดตั้งเครื่องนี้ด้วย PIN 6 หลักที่แสดงบนจอของเครื่อง"
+bounds = [16, 82, 388, 40]
+visible = false
+
+[[control]]
+kind = "label"
+id = "l_login"
+text = "ชื่อเข้าระบบ"
+bounds = [16, 128, 388, 20]
+
+[[control]]
+kind = "edit"
+id = "login"
+text = ""
+class = "username"
+bounds = [16, 150, 388, 32]
+
+[[control]]
+kind = "label"
+id = "l_password"
+text = "รหัสผ่าน"
+bounds = [16, 190, 388, 20]
+
+[[control]]
+kind = "edit"
+id = "password"
+text = ""
+class = "password"
+bounds = [16, 212, 388, 32]
+
+[[control]]
+kind = "label"
+id = "l_pin"
+text = "PIN"
+bounds = [16, 250, 388, 20]
+visible = false
+
+[[control]]
+kind = "edit"
+id = "pin"
+text = ""
+class = "numeric"
+bounds = [16, 272, 388, 32]
+visible = false
+
+[[control]]
+kind = "button"
+id = "sign_in"
+text = "เข้าสู่ระบบ"
+class = "primary"
+image = "key"
+bounds = [16, 316, 180, 40]
+on_click = "sign_in"
+
+[[control]]
+kind = "label"
+id = "note"
+text = "สำหรับผู้ดูแลออฟฟิศ และผู้ใช้ที่ติดตั้งเครื่องนี้"
+class = "muted note"
+bounds = [16, 364, 388, 20]
+
+[[control]]
+kind = "button"
+id = "forgot"
+text = "ลืมรหัสผ่าน"
+class = "flat"
+bounds = [16, 388, 180, 28]
+on_click = "forgot"
+
+[[control]]
+kind = "button"
+id = "by_password"
+text = "เข้าสู่ระบบด้วยชื่อและรหัสผ่าน"
+class = "flat"
+bounds = [208, 388, 196, 28]
+on_click = "by_password"
+visible = false

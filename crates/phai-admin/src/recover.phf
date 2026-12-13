@@ -1,0 +1,135 @@
+# ตั้งรหัสผ่านใหม่ (a new password with the PIN at the machine) of Phai Server's admin pages: a form
+# for Phai OS, designed in Phai Studio, answered as plain HTML by phaid (phai_surface::html).
+# On a machine with no admin yet, the same page makes the first one.
+format = 1
+
+[form]
+name = "Recover"
+title = "ตั้งรหัสผ่านใหม่"
+size = [420, 470]
+platform = "phai"
+
+[[control]]
+kind = "label"
+id = "title"
+text = "ตั้งรหัสผ่านใหม่"
+class = "heading"
+bounds = [16, 12, 388, 36]
+
+[[control]]
+kind = "label"
+id = "done"
+text = ""
+class = "success"
+image = "yes"
+bounds = [16, 52, 388, 24]
+visible = false
+
+[[control]]
+kind = "label"
+id = "said"
+text = ""
+class = "danger"
+image = "warning"
+bounds = [16, 52, 388, 24]
+visible = false
+
+[[control]]
+kind = "label"
+id = "first"
+text = "เครื่องนี้ยังไม่มีผู้ดูแล สร้างผู้ดูแลออฟฟิศคนแรก แล้วเข้าสู่ระบบด้วยชื่อนี้"
+bounds = [16, 82, 388, 40]
+visible = false
+
+[[control]]
+kind = "label"
+id = "l_display"
+text = "ชื่อ"
+bounds = [16, 128, 388, 20]
+visible = false
+
+[[control]]
+kind = "edit"
+id = "display"
+text = ""
+bounds = [16, 150, 388, 32]
+visible = false
+
+[[control]]
+kind = "label"
+id = "l_login"
+text = "ชื่อเข้าระบบ"
+bounds = [16, 188, 388, 20]
+visible = false
+
+[[control]]
+kind = "edit"
+id = "login"
+text = "ภาษาอังกฤษตัวเล็ก"
+class = "username"
+bounds = [16, 210, 388, 32]
+visible = false
+
+[[control]]
+kind = "label"
+id = "l_admins"
+text = "ผู้ดูแล"
+bounds = [16, 128, 388, 20]
+
+[[control]]
+kind = "list"
+id = "admins"
+text = ""
+bounds = [16, 150, 388, 92]
+
+[[control]]
+kind = "label"
+id = "l_password"
+text = "รหัสผ่านใหม่"
+bounds = [16, 250, 388, 20]
+
+[[control]]
+kind = "edit"
+id = "password"
+text = "อย่างน้อย 8 ตัว"
+class = "password new-password"
+bounds = [16, 272, 388, 32]
+
+[[control]]
+kind = "label"
+id = "l_again"
+text = "รหัสผ่านใหม่อีกครั้ง"
+bounds = [16, 312, 388, 20]
+
+[[control]]
+kind = "edit"
+id = "again"
+text = "ให้ตรงกับช่องบน"
+class = "password new-password"
+bounds = [16, 334, 388, 32]
+
+[[control]]
+kind = "button"
+id = "reset"
+text = "ตั้งรหัสผ่านใหม่"
+class = "primary"
+image = "key"
+bounds = [16, 378, 180, 40]
+on_click = "reset"
+
+[[control]]
+kind = "button"
+id = "make_first"
+text = "สร้างผู้ดูแล"
+class = "primary"
+image = "user"
+bounds = [208, 378, 196, 40]
+on_click = "make_first"
+visible = false
+
+[[control]]
+kind = "label"
+id = "note"
+text = "ทำได้เฉพาะคนที่เห็นจอของเครื่อง ตั้งแล้วเข้าสู่ระบบด้วยรหัสผ่านใหม่"
+class = "muted note"
+bounds = [16, 428, 388, 36]

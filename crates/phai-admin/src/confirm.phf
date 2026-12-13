@@ -1,0 +1,47 @@
+# ลบ...? (asked again before a delete) of Phai Server's admin pages' ผู้ใช้และกลุ่ม: a form for
+# Phai OS, designed in Phai Studio, answered as plain HTML by phaid (phai_surface::html). It says
+# what goes with the delete; the step (`op` and its name) rides in hidden fields.
+format = 1
+
+[form]
+name = "Confirm"
+title = "ลบ"
+size = [440, 284]
+platform = "phai"
+
+[[control]]
+kind = "label"
+id = "title"
+text = "ลบ?"
+class = "heading"
+image = "warning"
+bounds = [16, 12, 568, 36]
+
+[[control]]
+kind = "label"
+id = "what"
+text = ""
+bounds = [16, 56, 568, 40]
+
+[[control]]
+kind = "list"
+id = "goes"
+text = ""
+bounds = [16, 104, 568, 120]
+
+[[control]]
+kind = "button"
+id = "sure"
+text = "ลบ"
+class = "danger"
+image = "delete"
+bounds = [16, 232, 200, 36]
+on_click = "sure"
+
+[[control]]
+kind = "button"
+id = "cancel"
+text = "ไม่ลบ"
+class = "flat"
+bounds = [224, 232, 200, 36]
+on_click = "cancel"

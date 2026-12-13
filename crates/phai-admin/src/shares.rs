@@ -2,10 +2,15 @@
 //! (off asked again: people with files open lose them), the address to type on each kind of
 //! computer, and the shares with who may use each, as จัดการเซิร์ฟเวอร์'s page of the same name
 //! shows them. Rights are changed on ผู้ใช้และกลุ่ม.
+//!
+//! The page is the form shares.phf, designed in Phai Studio, written as plain HTML by
+//! phai_surface::html (shares_ui.rs is Studio's). The step (`do`) is a hidden field: only the step
+//! that asks again shows ปิดแชร์ไฟล์เลย, so a crafted POST presses nothing else. `do=on`, `do=off`
+//! and `do=off&sure=yes` (the page before it was a form) are still read the same.
 
-use crate::escape;
-use crate::icons::icon;
+use crate::shares_ui::{self, SharesEvents, FORM};
 use phai_json::Value;
+use phai_surface::{html, Control, List, Row};
 
 fn s<'a>(v: &'a Value, k: &str) -> &'a str {
     v.get(k).and_then(Value::as_str).unwrap_or("")
@@ -62,52 +67,106 @@ fn who(dir: &Value, share: &Value) -> String {
     out.join(" · ")
 }
 
-/// The page: `asking` true when turning off is asked again; `said` what was just done.
-pub fn body(services: Option<&Value>, dir: Option<&Value>, host: &str, asking: Option<bool>, said: Option<(bool, &str)>) -> String {
-    let host = escape(host);
-    let mut out = String::from("<h1>แชร์ไฟล์</h1>");
-    if let Some((ok, text)) = said {
-        out += &format!("<p class=\"{}\">{}{}</p>", if ok { "ok" } else { "bad" }, icon(if ok { "yes" } else { "warning" }, 20), escape(text));
+/// What a POST asks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Asked {
+    /// The page again; `true`: asking whether to turn off.
+    Page(bool),
+    /// Turn the service on (true) or off.
+    Switch(bool),
+}
+
+struct Step {
+    asking: bool,
+    then: Asked,
+}
+
+impl SharesEvents for Step {
+    fn turn_on(&mut self, _sender: &Control) {
+        self.then = Asked::Switch(true);
     }
-    let button = |what: &str, label: &str, ic: &str, class: &str, sure: bool| {
-        let sure = if sure { "<input type=\"hidden\" name=\"sure\" value=\"yes\">" } else { "" };
-        format!("<form method=\"post\" action=\"/phai/shares\"><input type=\"hidden\" name=\"do\" value=\"{what}\">{sure}<button class=\"{class}\">{}{label}</button></form>", icon(ic, 20))
-    };
-    match files_on(services) {
-        None => out += "<p>เครื่องนี้ยังไม่มีบริการแชร์ไฟล์</p>",
-        Some(true) if asking == Some(true) => {
-            out += "<p>ปิดแชร์ไฟล์ไหม คนที่เปิดไฟล์อยู่จะหลุด</p>";
-            out += &button("off", "ปิดแชร์ไฟล์เลย", "close", "danger", true);
-            out += "<p><a href=\"/phai/shares\">ยกเลิก</a></p>";
-            return out;
+    fn turn_off(&mut self, _sender: &Control) {
+        self.then = Asked::Page(true);
+    }
+    fn sure(&mut self, _sender: &Control) {
+        if self.asking {
+            self.then = Asked::Switch(false);
+        }
+    }
+    fn cancel(&mut self, _sender: &Control) {
+        self.then = Asked::Page(false);
+    }
+}
+
+/// A POST of the page read, with whether the service is on now (`on`: None, there is none).
+pub fn asked(form: &[(String, String)], raw: &str, on: Option<bool>) -> Asked {
+    let field = |k: &str| form.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
+    let asking = field("do") == Some("off");
+    if field("button").is_none() {
+        // the page before it was a form
+        return match field("do") {
+            Some("on") => Asked::Switch(true),
+            Some("off") if field("sure") == Some("yes") => Asked::Switch(false),
+            Some("off") => Asked::Page(true),
+            _ => Asked::Page(false),
+        };
+    }
+    let mut step = Step { asking, then: Asked::Page(false) };
+    let mut live = live(on, asking, "", None, None);
+    if let Some(c) = html::post(&FORM, &mut live, raw) {
+        shares_ui::clicked(&mut step, c);
+    }
+    step.then
+}
+
+fn live(on: Option<bool>, asking: bool, host: &str, dir: Option<&Value>, said: Option<(bool, &str)>) -> phai_surface::Live {
+    let mut live = FORM.live();
+    if let Some((good, words)) = said {
+        let id = if good { "done" } else { "said" };
+        live.hidden.remove(id);
+        live.set_text(id, words);
+    }
+    match on {
+        None => {}
+        Some(true) if asking => {
+            live.set_text("state", "ปิดแชร์ไฟล์ไหม คนที่เปิดไฟล์อยู่จะหลุด");
+            live.hidden.remove("sure");
+            live.hidden.remove("cancel");
+            for id in ["l_shares", "shares", "note"] {
+                live.hidden.insert(id.into());
+            }
         }
         Some(true) => {
-            out += &format!(
-                "<p class=\"ok\">{}เปิดอยู่ เครื่องในออฟฟิศเปิดโฟลเดอร์ด้วยชื่อและรหัสผ่านของแต่ละคน</p><div class=\"panel\">\
-<div class=\"label\">Windows</div><p>พิมพ์ <b>\\\\{host}</b> ในช่องที่อยู่ของ File Explorer</p>\
-<div class=\"label\">Mac และ Linux</div><p><b>smb://{host}.local</b></p></div>",
-                icon("ok", 20)
-            );
-            out += &button("off", "ปิดแชร์ไฟล์", "close", "", false);
+            live.set_text("state", "เปิดอยู่ เครื่องในออฟฟิศเปิดโฟลเดอร์ด้วยชื่อและรหัสผ่านของแต่ละคน");
+            for id in ["l_windows", "windows", "l_mac", "mac", "turn_off"] {
+                live.hidden.remove(id);
+            }
+            live.set_text("windows", format!("พิมพ์ \\\\{host} ในช่องที่อยู่ของ File Explorer"));
+            live.set_text("mac", format!("smb://{host}.local"));
         }
         Some(false) => {
-            out += "<p>ปิดอยู่ เปิดแล้วเครื่อง Windows, Mac และ Linux ในออฟฟิศเปิดโฟลเดอร์เหล่านี้ได้ เฉพาะในวงแลนของออฟฟิศ</p>";
-            out += &button("on", "เปิดแชร์ไฟล์", "folder", "", false);
+            live.set_text("state", "ปิดอยู่ เปิดแล้วเครื่อง Windows, Mac และ Linux ในออฟฟิศเปิดโฟลเดอร์เหล่านี้ได้ เฉพาะในวงแลนของออฟฟิศ");
+            live.hidden.remove("turn_on");
         }
     }
     let shares = dir.map(|d| list(d, "shares")).unwrap_or(&[]);
-    out += "<h2>โฟลเดอร์ที่แชร์</h2>";
-    if shares.is_empty() {
-        out += "<p>ยังไม่มีโฟลเดอร์ที่แชร์</p>";
-    } else {
-        out += "<table><tr><th>แชร์</th><th>ใครใช้ได้</th><th>โฟลเดอร์</th></tr>";
-        for sh in shares {
+    let rows: Vec<Row> = shares
+        .iter()
+        .map(|sh| {
             let (name, display) = (s(sh, "name"), s(sh, "display"));
-            let n = if display.is_empty() || display == name { escape(name) } else { format!("{} ({})", escape(display), escape(name)) };
-            out += &format!("<tr><td>{}{n}</td><td>{}</td><td>{}</td></tr>", icon("folder", 16), escape(&who(dir.unwrap_or(&Value::Null), sh)), escape(s(sh, "dir")));
-        }
-        out += "</table>";
-    }
-    out += "<p class=\"note\">ตั้งแชร์และสิทธิ์ได้ที่ <a href=\"/phai/people\">ผู้ใช้และกลุ่ม</a></p>";
-    out
+            let n = if display.is_empty() || display == name { name.to_string() } else { format!("{display} ({name})") };
+            Row { id: name.to_string(), words: n, more: format!("{} · {}", who(dir.unwrap_or(&Value::Null), sh), s(sh, "dir")), ..Row::default() }
+        })
+        .collect();
+    live.lists.insert("shares".into(), List::new(rows));
+    live.off.insert("shares".into());
+    live
+}
+
+/// The page: `asking` true when turning off is asked again; `said` what was just done.
+pub fn body(services: Option<&Value>, dir: Option<&Value>, host: &str, asking: Option<bool>, said: Option<(bool, &str)>) -> String {
+    let on = files_on(services);
+    let asking = asking == Some(true) && on == Some(true);
+    let fields: &[(&str, &str)] = if asking { &[("do", "off")] } else { &[] };
+    html::page_with_icons(&FORM, &live(on, asking, host, dir, said), "/phai/shares", fields, |n| crate::icons::icon(n, 20))
 }

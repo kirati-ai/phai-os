@@ -221,7 +221,7 @@ fn every_page_is_thai() {
     }
     let progress = [Progress { step: 3, steps: 12, finished: None }, Progress { step: 12, steps: 12, finished: Some(Ok(74)) }, Progress { step: 5, steps: 12, finished: Some(Err(())) }];
     for p in progress {
-        thai_only(&page("กำลังติดตั้ง", "", &Who { signed_in: true, recovering: false, on_cd: true, name: String::new() }, &progress_body(&p), None), &data);
+        thai_only(&page("กำลังติดตั้ง", "", &Who { signed_in: true, recovering: false, on_cd: true, name: String::new() }, &progress::body(&p), None), &data);
     }
     let r = a.handle(&request("POST", "/phai/login", None, "pin=000000"), NOW);
     thai_only(&text(&r), &data);
@@ -235,7 +235,7 @@ fn every_page_is_thai() {
     let s = session_of(&a.handle(&request("POST", "/phai/login", None, &format!("pin={PIN}")), NOW));
     thai_only(&text(&a.handle(&request("GET", "/phai/recover", Some(&s), ""), NOW)), &data);
     thai_only(&text(&a.handle(&request("POST", "/phai/recover", Some(&s), "op=reset&login=rung&password=a&again=a"), NOW)), &data);
-    thai_only(&page("ตั้งรหัสผ่านใหม่", "/phai/recover", &Who { signed_in: false, recovering: true, on_cd: false, name: String::new() }, &recover_body(&[], None, &[]), None), &data);
+    thai_only(&page("ตั้งรหัสผ่านใหม่", "/phai/recover", &Who { signed_in: false, recovering: true, on_cd: false, name: String::new() }, &recover::body(&[], None, &[]), None), &data);
     thai_only(&text(&a.handle_from(&request("GET", "/phai/", None, ""), NOW, "8.8.8.8".parse().unwrap())), &data);
 }
 
@@ -354,7 +354,7 @@ fn installing_from_the_cd_only() {
     let cd = admin(false);
     let s = sign_in(&cd);
     let t = text(&cd.handle(&request("GET", "/phai/install", Some(&s), ""), NOW));
-    assert!(t.contains("value=\"/dev/sda\" checked") && t.contains("8.6 GB · VBOX HARDDISK"), "{t}");
+    assert!(t.contains("value=\"/dev/sda\" checked") && t.contains("/dev/sda · 8.6 GB<br><small>VBOX HARDDISK</small>"), "{t}");
     // the screen installer's order on both editions: the disk, this machine, the person
     let (d, m, p) = (t.find("name=\"disk\"").unwrap(), t.find("name=\"hostname\"").unwrap(), t.find("name=\"full_name\"").unwrap());
     assert!(d < m && m < p && t.find("name=\"login\"").unwrap() > p && t.contains("name=\"again\""), "{t}");
@@ -376,7 +376,7 @@ fn installing_from_the_cd_only() {
     }
     // what was typed stays after a problem (the person's name, the login, the machine's name, the tick)
     let t = text(&cd.handle(&request("POST", "/phai/install", Some(&s), "disk=/dev/sda&hostname=office-1&erase=yes&full_name=%3Cb%3E&login=somchai&password=ab&again=ab"), NOW));
-    assert!(t.contains("value=\"office-1\"") && t.contains("value=\"somchai\"") && t.contains("value=\"&lt;b&gt;\"") && t.contains("value=\"yes\" checked"), "{t}");
+    assert!(t.contains("value=\"office-1\"") && t.contains("value=\"somchai\"") && t.contains("value=\"&lt;b&gt;\"") && t.contains("name=\"erase\" id=\"erase\" value=\"on\" checked"), "{t}");
     assert!(cd.work().install_started.lock().unwrap().is_none());
     let r = cd.handle(&request("POST", "/phai/install", Some(&s), &format!("disk=%2Fdev%2Fsda&hostname=office-1&erase=yes{person}")), NOW);
     assert_eq!(r.header("location"), Some("/phai/install/progress"));
@@ -384,7 +384,7 @@ fn installing_from_the_cd_only() {
     assert_eq!(*cd.work().install_started.lock().unwrap(), Some(("/dev/sda".into(), "office-1".into(), person)));
     assert!(!format!("{:?}", Person { password: "abcd".into(), ..Person::default() }).contains("abcd"), "Debug hides the password");
     let t = text(&cd.handle(&request("GET", "/phai/install/progress", Some(&s), ""), NOW));
-    assert!(t.contains("ขั้นที่ 3 จาก 12") && t.contains("width:25%") && t.contains("content=\"2\""));
+    assert!(t.contains("ขั้นที่ 3 จาก 12") && t.contains("<progress max=\"100\" value=\"25\">") && t.contains("content=\"2\""));
     assert_eq!(cd.handle(&request("GET", "/phai/install", Some(&s), ""), NOW).header("location"), Some("/phai/install/progress"), "while it runs");
 }
 
@@ -452,7 +452,7 @@ fn people_and_groups_page() {
     assert!(post("op=set-person&login=somchai&enabled=maybe").contains("ทำไม่ได้"));
     // a delete is asked again, with what goes with it; nothing changed yet
     let p = post("op=remove-group&name=sales");
-    assert!(p.contains("ลบกลุ่ม") && p.contains("สิทธิ์อ่านเขียน ใน Docs/") && p.contains("นโยบายของกลุ่มนี้") && p.contains("name=\"sure\" value=\"yes\""), "{p}");
+    assert!(p.contains("ลบกลุ่ม") && p.contains("สิทธิ์อ่านเขียน ใน Docs/") && p.contains("นโยบายของกลุ่มนี้") && p.contains("value=\"sure\"") && p.contains("name=\"op\" value=\"remove-group\""), "{p}");
     assert!(a.work.dir.lock().unwrap().groups.contains_key("sales"));
     let p = post("op=remove-group&name=sales&sure=yes");
     assert!(p.contains("บันทึกแล้ว") && !a.work.dir.lock().unwrap().groups.contains_key("sales"));
@@ -460,6 +460,26 @@ fn people_and_groups_page() {
     assert!(a.work.dir.lock().unwrap().policies.is_empty(), "its policy too");
     // the menu has the page for someone signed in
     assert!(page.contains("href=\"/phai/people\""));
+
+    // the Studio form: a row chosen, then the button under its list
+    assert!(post("button=disable").contains("เลือกคนในรายการก่อน"));
+    assert!(post("button=add_group&group_display=%E0%B8%9A%E0%B8%B1%E0%B8%8D%E0%B8%8A%E0%B8%B5&group_name=acct").contains("บันทึกแล้ว"));
+    // the member box: the people first (somchai is the only one), then the groups
+    let p = post("groups=acct&member=0&button=add_member");
+    assert!(p.contains("บันทึกแล้ว") && a.work.dir.lock().unwrap().groups["acct"].people.iter().any(|p| p == "somchai"), "{p}");
+    assert!(post("groups=nosuch&member=0&button=add_member").contains("เลือกกลุ่มในรายการก่อน"), "a row that is not there is no choice");
+    // everyone may read Docs, then that right taken away from its row
+    assert!(post("button=grant&rule_share=0&rule_path=&rule_who=0&rule_level=0").contains("บันทึกแล้ว"));
+    assert_eq!(a.work.dir.lock().unwrap().shares["Docs"].rules.len(), 1);
+    assert!(post("rules=Docs%09%09*&button=remove_rule").contains("บันทึกแล้ว"));
+    assert!(a.work.dir.lock().unwrap().shares["Docs"].rules.is_empty());
+    // a delete from the form is asked again; ไม่ลบ goes back; ลบ does it
+    let p = post("groups=acct&button=remove_group");
+    assert!(p.contains("ลบกลุ่ม") && p.contains("name=\"name\" value=\"acct\"") && a.work.dir.lock().unwrap().groups.contains_key("acct"), "{p}");
+    assert_eq!(a.handle(&request("POST", "/phai/people", Some(&c), "op=remove-group&name=acct&button=cancel"), NOW).status, 303);
+    assert!(a.work.dir.lock().unwrap().groups.contains_key("acct"));
+    assert!(post("op=remove-group&name=acct&button=sure").contains("บันทึกแล้ว"));
+    assert!(!a.work.dir.lock().unwrap().groups.contains_key("acct"));
 }
 
 #[test]
@@ -488,15 +508,21 @@ fn the_shared_folders_page() {
     // off, then on: the address for each kind of computer, by the machine's name
     *a.work.files.lock().unwrap() = Some(false);
     let p = get();
-    assert!(p.contains("ปิดอยู่") && p.contains("value=\"on\"") && p.contains("href=\"/phai/shares\" class=\"here\""), "{p}");
+    assert!(p.contains("ปิดอยู่") && p.contains("value=\"turn_on\"") && p.contains("href=\"/phai/shares\" class=\"here\""), "{p}");
     let p = post("do=on");
-    assert!(p.contains("เปิดแชร์ไฟล์แล้ว") && p.contains(r"\phai</b>") && p.contains("smb://phai.local"), "{p}");
+    assert!(p.contains("เปิดแชร์ไฟล์แล้ว") && p.contains(r"\\phai ในช่องที่อยู่") && p.contains("smb://phai.local"), "{p}");
     assert_eq!(*a.work.files.lock().unwrap(), Some(true));
     // off is asked again; nothing changed until sure
     let p = post("do=off");
-    assert!(p.contains("คนที่เปิดไฟล์อยู่จะหลุด") && p.contains("name=\"sure\" value=\"yes\""), "{p}");
+    assert!(p.contains("คนที่เปิดไฟล์อยู่จะหลุด") && p.contains("value=\"sure\"") && p.contains("name=\"do\" value=\"off\""), "{p}");
     assert_eq!(*a.work.files.lock().unwrap(), Some(true));
-    assert!(post("do=off&sure=yes").contains("ปิดแชร์ไฟล์แล้ว"));
+    assert_eq!(a.handle(&request("POST", "/phai/shares", Some(&c), "do=off&button=cancel"), NOW).status, 303, "cancel: back to the page, still on");
+    assert_eq!(*a.work.files.lock().unwrap(), Some(true));
+    assert_eq!(a.handle(&request("POST", "/phai/shares", Some(&c), "button=sure"), NOW).status, 303, "a crafted sure without its step presses nothing");
+    assert_eq!(*a.work.files.lock().unwrap(), Some(true));
+    assert!(post("do=off&button=sure").contains("ปิดแชร์ไฟล์แล้ว"));
+    assert!(post("do=on&button=turn_on").contains("เปิดแชร์ไฟล์แล้ว"));
+    assert!(post("do=off&sure=yes").contains("ปิดแชร์ไฟล์แล้ว"), "the page before it was a form");
     assert_eq!(*a.work.files.lock().unwrap(), Some(false));
     // anything else is no change
     assert_eq!(a.handle(&request("POST", "/phai/shares", Some(&c), "do=rm"), NOW).status, 303);
@@ -516,7 +542,10 @@ fn an_admin_signs_in_with_their_own_password() {
     let a = admin(true);
     let page = text(&a.handle(&request("GET", "/phai/login", None, ""), NOW));
     assert!(page.contains("name=\"login\"") && page.contains("name=\"password\"") && !page.contains("name=\"pin\""), "a name and a password: {page}");
-    assert!(page.contains("href=\"/phai/login?pin\""), "the PIN is the way back from a forgotten password");
+    assert!(page.contains("value=\"forgot\""), "the PIN is the way back from a forgotten password");
+    let pin = text(&a.handle(&request("POST", "/phai/login", None, "way=password&button=forgot"), NOW));
+    assert!(pin.contains("name=\"pin\"") && !pin.contains("name=\"password\""), "{pin}");
+    assert!(text(&a.handle(&request("GET", "/phai/login?pin", None, ""), NOW)).contains("name=\"pin\""), "?pin still works");
     // wrong: one answer for a wrong password and a name that is not there; what was typed stays, escaped
     for body in ["login=rung&password=bamboo", "login=nobody&password=bamboo-2026", "login=%3Cb%3E&password=x", "login=rung&password=", "login=&password=x"] {
         let r = a.handle(&request("POST", "/phai/login", None, body), NOW);
@@ -534,7 +563,7 @@ fn an_admin_signs_in_with_their_own_password() {
     // right: every page, the admin's name in the header, their name on what they change
     let s = sign_in(&a);
     let page = text(&a.handle(&request("GET", "/phai/backup", Some(&s), ""), NOW));
-    assert!(page.contains("รุ่ง · ออกจากระบบ") && page.contains("href=\"/phai/people\"") && !page.contains("/phai/recover"), "{page}");
+    assert!(page.contains("title=\"เข้าระบบอยู่ในชื่อ รุ่ง\">") && page.contains("ออกจากระบบ</button>") && page.contains("href=\"/phai/people\"") && !page.contains("/phai/recover"), "{page}");
     assert!(a.work().logged.lock().unwrap().iter().any(|l| l == "phaid: rung signed in to the admin pages"));
 }
 

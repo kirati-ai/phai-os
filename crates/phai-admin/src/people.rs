@@ -2,10 +2,17 @@
 //! people, groups, shared folders and their rights, from `phaid`'s directory (`dir-show`), and
 //! every change through `dir-change`. Each form posts `op` and the change's own keys; a delete is
 //! asked again on a page that lists what goes with it (docs/directory.md: "แสดงรายการที่ผูกอยู่ก่อน").
+//!
+//! The page is the form people.phf (the delete's question confirm.phf), designed in Phai Studio,
+//! written as plain HTML by phai_surface::html (people_ui.rs and confirm_ui.rs are Studio's). Each
+//! list is chosen, then a button under it acts on that row: [`asked`] turns the press into the same
+//! `op` and keys a one-button form sent before, so phaid checks and changes exactly as it did, and a
+//! POST in the old way (`op=...`) is still read.
 
-use crate::escape;
-use crate::icons::icon;
+use crate::confirm_ui;
+use crate::people_ui::FORM;
 use phai_json::Value;
+use phai_surface::{html, List, Live, Row};
 
 /// Keys a form may send for a change (anything else is dropped, never passed on).
 const KEYS: &[&str] = &["login", "display", "password", "enabled", "must_change", "name", "group", "member", "dir", "share", "path", "who", "level", "password_min", "lock_minutes", "deny_programs"];
@@ -45,12 +52,6 @@ fn strs<'a>(v: &'a Value, k: &str) -> Vec<&'a str> {
     list(v, k).iter().filter_map(Value::as_str).collect()
 }
 
-/// A small form of one button: `op` and hidden fields.
-fn button(op: &str, fields: &[(&str, &str)], label: &str, ic: &str, class: &str) -> String {
-    let hidden: String = fields.iter().map(|(k, v)| format!("<input type=\"hidden\" name=\"{k}\" value=\"{}\">", escape(v))).collect();
-    format!("<form method=\"post\" action=\"/phai/people\" class=\"inline\"><input type=\"hidden\" name=\"op\" value=\"{op}\">{hidden}<button class=\"{class}\">{}{label}</button></form>", icon(ic, 16))
-}
-
 fn level_thai(w: &str) -> &'static str {
     match w {
         "read" => "อ่าน",
@@ -68,17 +69,17 @@ fn who_text(dir: &Value, who: &str) -> String {
     }
     let shown = list(dir, "people").iter().find(|p| s(p, "login") == who).map(|p| s(p, "display")).or_else(|| list(dir, "groups").iter().find(|g| s(g, "name") == who).map(|g| s(g, "display")));
     match shown {
-        Some(d) => format!("{} <small>{}</small>", escape(d), escape(who)),
-        None => escape(who),
+        Some(d) if !d.is_empty() && d != who => format!("{d} ({who})"),
+        _ => who.to_string(),
     }
 }
 
 /// What a person or group is part of: the groups that hold it and its rights.
 pub fn uses(dir: &Value, name: &str) -> Vec<String> {
-    let mut out: Vec<String> = list(dir, "groups").iter().filter(|g| strs(g, "people").contains(&name) || strs(g, "groups").contains(&name)).map(|g| format!("เป็นสมาชิกของ {}", escape(s(g, "display")))).collect();
+    let mut out: Vec<String> = list(dir, "groups").iter().filter(|g| strs(g, "people").contains(&name) || strs(g, "groups").contains(&name)).map(|g| format!("เป็นสมาชิกของ {}", s(g, "display"))).collect();
     for sh in list(dir, "shares") {
         for r in list(sh, "rules").iter().filter(|r| s(r, "who") == name) {
-            out.push(format!("สิทธิ์{} ใน {}/{}", level_thai(s(r, "level")), escape(s(sh, "name")), escape(s(r, "path"))));
+            out.push(format!("สิทธิ์{} ใน {}/{}", level_thai(s(r, "level")), s(sh, "name"), s(r, "path")));
         }
     }
     if list(dir, "policies").iter().any(|p| s(p, "who") == name) {
@@ -87,83 +88,64 @@ pub fn uses(dir: &Value, name: &str) -> Vec<String> {
     out
 }
 
-/// The page, with `message` (done or refused) on top.
-pub fn body(dir: &Value, message: Option<(bool, &str)>) -> String {
-    let mut out = format!("<h1>{}ผู้ใช้และกลุ่ม</h1>", icon("user", 28));
-    if let Some((ok, m)) = message {
-        out += &format!("<p class=\"{}\">{}{}</p>", if ok { "good" } else { "bad" }, icon(if ok { "yes" } else { "warning" }, 20), escape(m));
-    }
+const LEVELS: [&str; 4] = ["read", "read-write", "manage", "deny"];
+
+/// The names behind a combo's items, in the same order.
+struct Names {
+    member: Vec<String>,
+    policy_who: Vec<String>,
+    rule_share: Vec<String>,
+    rule_who: Vec<String>,
+}
+
+fn combo(live: &mut Live, id: &str, items: Vec<String>) {
+    let k = live.combos.entry(id.into()).or_default();
+    k.items = items;
+    k.chosen = if k.items.is_empty() { None } else { Some(0) };
+}
+
+/// The form filled from the directory `dir`.
+fn live(dir: &Value) -> (Live, Names) {
+    let mut live = FORM.live();
     let people = list(dir, "people");
     let groups = list(dir, "groups");
     let shares = list(dir, "shares");
-    let admins = strs(dir, "admins");
-    if admins.is_empty() {
-        out += &format!("<p class=\"bad\">{}ยังไม่มีผู้ดูแลออฟฟิศ: เพิ่มคน แล้วใส่ในกลุ่ม “ผู้ดูแลออฟฟิศ”</p>", icon("warning", 20));
+    let policies = list(dir, "policies");
+    if strs(dir, "admins").is_empty() {
+        live.hidden.remove("no_admin");
     }
-
-    // people
-    out += &format!("<h2>คน ({})</h2>", people.len());
-    if !people.is_empty() {
-        out += "<table class=\"cards\"><tr><th>ชื่อ</th><th>กลุ่ม</th><th>สถานะ</th><th></th></tr>";
-        for p in people {
-            let login = s(p, "login");
+    live.set_text("l_people", format!("คน ({})", people.len()));
+    live.set_text("l_groups", format!("กลุ่ม ({})", groups.len()));
+    live.set_text("l_policies", format!("นโยบาย ({})", policies.len()));
+    live.set_text("l_shares", format!("โฟลเดอร์ที่แชร์ ({})", shares.len()));
+    let group_name = |g: &str| groups.iter().find(|x| s(x, "name") == g).map(|x| s(x, "display").to_string()).unwrap_or_else(|| g.to_string());
+    let rows: Vec<Row> = people
+        .iter()
+        .map(|p| {
             let active = p.get("active").and_then(Value::as_bool) == Some(true);
             let state = match (active, p.get("has_password").and_then(Value::as_bool) == Some(true)) {
-                (false, _) => "<span class=\"bad\">ปิดอยู่</span>",
+                (false, _) => "ปิดอยู่",
                 (true, false) => "ยังไม่มีรหัสผ่าน",
                 _ => "ใช้งานได้",
             };
-            let groups_in: Vec<String> = strs(p, "in").iter().map(|g| groups.iter().find(|x| s(x, "name") == *g).map(|x| escape(s(x, "display"))).unwrap_or_else(|| escape(g))).collect();
-            let toggle = if active { button("set-person", &[("login", login), ("enabled", "false")], "ปิดบัญชี", "cancel", "flat") } else { button("set-person", &[("login", login), ("enabled", "true")], "เปิดบัญชี", "yes", "flat") };
-            out += &format!(
-                "<tr><td>{} <small>{}</small></td><td>{}</td><td class=\"one\">{state}</td><td class=\"acts\">{toggle}{}</td></tr>",
-                escape(s(p, "display")),
-                escape(login),
-                groups_in.join(", "),
-                button("remove-person", &[("login", login)], "ลบ", "delete", "flat")
-            );
-        }
-        out += "</table>";
-        // a new password for someone
-        let options: String = people.iter().map(|p| format!("<option value=\"{}\">{}</option>", escape(s(p, "login")), escape(s(p, "display")))).collect();
-        out += &format!("<form method=\"post\" action=\"/phai/people\" class=\"row\"><input type=\"hidden\" name=\"op\" value=\"set-password\"><select name=\"login\" aria-label=\"คน\">{options}</select><input type=\"password\" name=\"password\" minlength=\"8\" required placeholder=\"รหัสผ่านใหม่ อย่างน้อย 8 ตัว\" autocomplete=\"new-password\"><button>{}ตั้งรหัสผ่าน</button></form>", icon("key", 16));
-    }
-    out += &format!(
-        "<form method=\"post\" action=\"/phai/people\" class=\"row\"><input type=\"hidden\" name=\"op\" value=\"add-person\">\
-<input name=\"display\" required maxlength=\"128\" placeholder=\"ชื่อที่แสดง เช่น สมชาย ใจดี\">\
-<input name=\"login\" required pattern=\"[a-z_][a-z0-9_\\-]{{0,31}}\" placeholder=\"ชื่อเข้าระบบ a-z 0-9\" autocapitalize=\"none\" spellcheck=\"false\">\
-<input type=\"password\" name=\"password\" minlength=\"8\" placeholder=\"รหัสผ่าน (เว้นไว้ได้)\" autocomplete=\"new-password\"><button>{}เพิ่มคน</button></form>",
-        icon("add", 16)
-    );
-
-    // groups
-    out += &format!("<h2>กลุ่ม ({})</h2>", groups.len());
-    let names: String = people.iter().map(|p| format!("<option value=\"{}\">{}</option>", escape(s(p, "login")), escape(s(p, "display")))).chain(groups.iter().map(|g| format!("<option value=\"{}\">กลุ่ม {}</option>", escape(s(g, "name")), escape(s(g, "display"))))).collect();
-    out += "<table class=\"cards\"><tr><th>กลุ่ม</th><th>สมาชิก</th><th></th></tr>";
-    for g in groups {
-        let name = s(g, "name");
-        let members: Vec<String> = strs(g, "people").iter().chain(strs(g, "groups").iter()).map(|m| format!("{}{}", who_text(dir, m), button("remove-member", &[("group", name), ("member", m)], "", "close", "flat tiny"))).collect();
-        let remove = if name == "admins" { String::new() } else { button("remove-group", &[("name", name)], "ลบ", "delete", "flat") };
-        out += &format!(
-            "<tr><td>{} <small>{}</small></td><td>{}<form method=\"post\" action=\"/phai/people\" class=\"inline\"><input type=\"hidden\" name=\"op\" value=\"add-member\"><input type=\"hidden\" name=\"group\" value=\"{}\"><select name=\"member\" aria-label=\"ใส่ในกลุ่ม\">{names}</select><button class=\"flat\">{}ใส่</button></form></td><td class=\"acts\">{remove}</td></tr>",
-            escape(s(g, "display")),
-            escape(name),
-            members.join(" "),
-            escape(name),
-            icon("add", 16)
-        );
-    }
-    out += "</table>";
-    out += &format!("<form method=\"post\" action=\"/phai/people\" class=\"row\"><input type=\"hidden\" name=\"op\" value=\"add-group\"><input name=\"display\" required maxlength=\"128\" placeholder=\"ชื่อกลุ่ม เช่น ฝ่ายขาย\"><input name=\"name\" required pattern=\"[a-z_][a-z0-9_\\-]{{0,31}}\" placeholder=\"ชื่อในระบบ เช่น sales\" autocapitalize=\"none\" spellcheck=\"false\"><button>{}เพิ่มกลุ่ม</button></form>", icon("add", 16));
-
-    // policies (docs/directory.md, นโยบาย): for a group or everyone; the strictest of a person's holds
-    let policies = list(dir, "policies");
-    out += &format!("<h2>นโยบาย ({})</h2>", policies.len());
-    if policies.is_empty() {
-        out += "<p class=\"note\">ยังไม่มีนโยบาย: รหัสผ่านอย่างน้อย 8 ตัว ไม่ล็อกจอเอง และใช้ได้ทุกโปรแกรม</p>";
-    } else {
-        out += "<table class=\"cards\"><tr><th>ใคร</th><th>นโยบาย</th><th></th></tr>";
-        for p in policies {
+            let ins: Vec<String> = strs(p, "in").iter().map(|g| group_name(g)).collect();
+            let more = if ins.is_empty() { state.to_string() } else { format!("{state} · กลุ่ม {}", ins.join(", ")) };
+            Row { id: s(p, "login").into(), words: format!("{} ({})", s(p, "display"), s(p, "login")), more, ..Row::default() }
+        })
+        .collect();
+    live.lists.insert("people".into(), List::new(rows));
+    let rows: Vec<Row> = groups
+        .iter()
+        .map(|g| {
+            let members: Vec<String> = strs(g, "people").iter().chain(strs(g, "groups").iter()).map(|m| who_text(dir, m)).collect();
+            let more = if members.is_empty() { "ยังไม่มีสมาชิก".to_string() } else { format!("สมาชิก {}", members.join(", ")) };
+            Row { id: s(g, "name").into(), words: format!("{} ({})", s(g, "display"), s(g, "name")), more, ..Row::default() }
+        })
+        .collect();
+    live.lists.insert("groups".into(), List::new(rows));
+    let rows: Vec<Row> = policies
+        .iter()
+        .map(|p| {
             let mut parts = vec![];
             if let Some(n) = p.get("password_min").and_then(Value::as_u64) {
                 parts.push(format!("รหัสผ่านอย่างน้อย {n} ตัว"));
@@ -173,58 +155,124 @@ pub fn body(dir: &Value, message: Option<(bool, &str)>) -> String {
             }
             let denied = strs(p, "deny_programs");
             if !denied.is_empty() {
-                parts.push(format!("ห้ามใช้ {}", escape(&denied.join(" "))));
+                parts.push(format!("ห้ามใช้ {}", denied.join(" ")));
             }
-            out += &format!("<tr><td>{}</td><td>{}</td><td class=\"acts\">{}</td></tr>", who_text(dir, s(p, "who")), parts.join("<br>"), button("set-policy", &[("who", s(p, "who"))], "เอาออก", "close", "flat"));
-        }
-        out += "</table>";
-    }
-    let group_whos: String = groups.iter().map(|g| format!("<option value=\"{}\">กลุ่ม {}</option>", escape(s(g, "name")), escape(s(g, "display")))).collect();
-    out += &format!(
-        "<form method=\"post\" action=\"/phai/people\" class=\"row\"><input type=\"hidden\" name=\"op\" value=\"set-policy\"><select name=\"who\" aria-label=\"ใคร\"><option value=\"*\">ทุกคน</option>{group_whos}</select>\
-<input type=\"number\" name=\"password_min\" min=\"8\" max=\"64\" placeholder=\"รหัสผ่านอย่างน้อย (8-64 ตัว)\"><input type=\"number\" name=\"lock_minutes\" min=\"1\" max=\"1440\" placeholder=\"ล็อกจอเมื่อไม่ใช้ (นาที)\">\
-<input name=\"deny_programs\" placeholder=\"โปรแกรมที่ห้ามใช้ เช่น foot\" autocapitalize=\"none\" spellcheck=\"false\"><button>{}ตั้งนโยบาย</button></form>",
-        icon("settings", 16)
-    );
-    out += "<p class=\"note\">ตั้งใหม่แทนนโยบายเดิมของกลุ่มนั้นทั้งหมด คนที่อยู่หลายกลุ่มได้ข้อที่เข้มที่สุด (รหัสยาวที่สุด ล็อกเร็วที่สุด ห้ามทุกโปรแกรมที่กลุ่มใดห้าม) เครื่องเดสก์ท็อปไผ่ได้นโยบายตอนลงชื่อ</p>";
-
-    // shares
-    out += &format!("<h2>โฟลเดอร์ที่แชร์ ({})</h2>", shares.len());
-    let whos = format!("<option value=\"*\">ทุกคน</option>{names}");
+            Row { id: s(p, "who").into(), words: who_text(dir, s(p, "who")), more: parts.join(" · "), ..Row::default() }
+        })
+        .collect();
+    live.lists.insert("policies".into(), List::new(rows));
+    let mut rows = Vec::new();
     for sh in shares {
-        let name = s(sh, "name");
-        out += &format!("<h3>{} <small>{} · {}</small> {}</h3>", escape(s(sh, "display")), escape(name), escape(s(sh, "dir")), button("remove-share", &[("name", name)], "เลิกแชร์", "delete", "flat"));
-        let rules = list(sh, "rules");
-        if rules.is_empty() {
-            out += "<p class=\"note\">ยังไม่มีใครมีสิทธิ์ในโฟลเดอร์นี้</p>";
-        } else {
-            out += "<table class=\"cards\"><tr><th>โฟลเดอร์</th><th>ใคร</th><th>สิทธิ์</th><th></th></tr>";
-            for r in rules {
-                let path = s(r, "path");
-                out += &format!(
-                    "<tr><td>/{}</td><td>{}</td><td class=\"one\">{}</td><td class=\"acts\">{}</td></tr>",
-                    escape(path),
-                    who_text(dir, s(r, "who")),
-                    level_thai(s(r, "level")),
-                    button("grant", &[("share", name), ("path", path), ("who", s(r, "who")), ("level", "none")], "เอาออก", "close", "flat")
-                );
-            }
-            out += "</table>";
+        for r in list(sh, "rules") {
+            let (name, path, who) = (s(sh, "name"), s(r, "path"), s(r, "who"));
+            rows.push(Row { id: format!("{name}\t{path}\t{who}"), words: format!("{}/{path}", s(sh, "display")), more: format!("{} · {}", who_text(dir, who), level_thai(s(r, "level"))), ..Row::default() });
         }
-        out += &format!(
-            "<form method=\"post\" action=\"/phai/people\" class=\"row\"><input type=\"hidden\" name=\"op\" value=\"grant\"><input type=\"hidden\" name=\"share\" value=\"{}\">\
-<input name=\"path\" placeholder=\"โฟลเดอร์ย่อย (เว้นไว้ = ทั้งแชร์)\" spellcheck=\"false\"><select name=\"who\" aria-label=\"ใคร\">{whos}</select>\
-<select name=\"level\" aria-label=\"สิทธิ์\"><option value=\"read\">อ่าน</option><option value=\"read-write\">อ่านเขียน</option><option value=\"manage\">จัดการ</option><option value=\"deny\">ห้าม</option></select><button>{}ให้สิทธิ์</button></form>",
-            escape(name),
-            icon("key", 16)
-        );
     }
-    out += &format!("<form method=\"post\" action=\"/phai/people\" class=\"row\"><input type=\"hidden\" name=\"op\" value=\"add-share\"><input name=\"display\" required maxlength=\"128\" placeholder=\"ชื่อที่แสดง เช่น เอกสารบริษัท\"><input name=\"name\" required pattern=\"[A-Za-z0-9][A-Za-z0-9_.\\-]{{0,31}}\" placeholder=\"ชื่อแชร์ เช่น Docs\" spellcheck=\"false\"><button>{}เพิ่มโฟลเดอร์ที่แชร์</button></form>", icon("add", 16));
-    out += "<p class=\"note\">“ห้าม” ชนะทุกสิทธิ์ โฟลเดอร์ย่อยได้สิทธิ์ของโฟลเดอร์ข้างบนด้วย ระบบไฟล์ของเครื่องบังคับตามนี้อีกชั้น ทุกการเปลี่ยนถูกบันทึกไว้ใน /var/lib/phai/directory.log</p>";
-    out
+    live.lists.insert("rules".into(), List::new(rows));
+    let person_names = people.iter().map(|p| (s(p, "login").to_string(), s(p, "display").to_string()));
+    let group_names = groups.iter().map(|g| (s(g, "name").to_string(), format!("กลุ่ม {}", s(g, "display"))));
+    let both: Vec<(String, String)> = person_names.chain(group_names.clone()).collect();
+    let everyone = std::iter::once(("*".to_string(), "ทุกคน".to_string()));
+    let policy: Vec<(String, String)> = everyone.clone().chain(group_names).collect();
+    let rule_who: Vec<(String, String)> = everyone.chain(both.iter().cloned()).collect();
+    let share_names: Vec<(String, String)> = shares.iter().map(|sh| (s(sh, "name").to_string(), format!("{} ({})", s(sh, "display"), s(sh, "name")))).collect();
+    let mut names = Names { member: vec![], policy_who: vec![], rule_share: vec![], rule_who: vec![] };
+    for (id, items, keep) in [("member", both, &mut names.member), ("policy_who", policy, &mut names.policy_who), ("rule_share", share_names, &mut names.rule_share), ("rule_who", rule_who, &mut names.rule_who)] {
+        combo(&mut live, id, items.iter().map(|(_, w)| w.clone()).collect());
+        *keep = items.into_iter().map(|(n, _)| n).collect();
+    }
+    combo(&mut live, "rule_level", ["อ่าน", "อ่านเขียน", "จัดการ", "ห้าม"].iter().map(|w| w.to_string()).collect());
+    if shares.is_empty() {
+        for id in ["rules", "remove_rule", "rule_share", "rule_path", "rule_who", "rule_level", "grant", "remove_share"] {
+            live.hidden.insert(id.into());
+        }
+    }
+    (live, names)
 }
 
-/// "Sure?" before a delete: what it is, what goes with it, and the button that does it.
+/// The page, with `message` (done or refused) on top.
+pub fn body(dir: &Value, message: Option<(bool, &str)>) -> String {
+    let (mut live, _) = live(dir);
+    if let Some((good, words)) = message {
+        let id = if good { "done" } else { "said" };
+        live.hidden.remove(id);
+        live.set_text(id, words);
+    }
+    html::page_with_icons(&FORM, &live, "/phai/people", &[], |n| crate::icons::icon(n, 20))
+}
+
+/// What a press of the page asks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Asked {
+    /// A change, as the form of one button sent it before the page was a Studio form (`op` and its
+    /// keys); a delete is asked again first.
+    Change(Vec<(String, String)>),
+    /// Something to choose or type first.
+    Problem(&'static str),
+    /// Nothing pressed: the page again.
+    Page,
+}
+
+/// A POST of the page read back into the form filled from `dir`: the button pressed and the rows,
+/// choices and words it acts on.
+pub fn asked(dir: &Value, raw: &str) -> Asked {
+    let (mut live, names) = live(dir);
+    let Some(c) = html::post(&FORM, &mut live, raw) else { return Asked::Page };
+    let chosen = |live: &Live, id: &str| live.lists.get(id).and_then(|l| l.chosen.map(|i| l.rows[i].id.clone()));
+    let picked = |id: &str, names: &[String]| live.combos.get(id).and_then(|k| k.chosen).and_then(|i| names.get(i).cloned());
+    let typed = |id: &str| live.edits.get(id).map(|e| e.text.clone()).unwrap_or_default();
+    let trimmed = |id: &str| typed(id).trim().to_string();
+    let change = |pairs: &[(&str, String)]| Asked::Change(pairs.iter().map(|(k, v)| (k.to_string(), v.clone())).collect());
+    let person = chosen(&live, "people");
+    let group = chosen(&live, "groups");
+    match c.on_click {
+        "enable" | "disable" | "remove_person" | "set_password" => {
+            let Some(login) = person else { return Asked::Problem("เลือกคนในรายการก่อน") };
+            match c.on_click {
+                "enable" => change(&[("op", "set-person".into()), ("login", login), ("enabled", "true".into())]),
+                "disable" => change(&[("op", "set-person".into()), ("login", login), ("enabled", "false".into())]),
+                "remove_person" => change(&[("op", "remove-person".into()), ("login", login)]),
+                _ => change(&[("op", "set-password".into()), ("login", login), ("password", typed("new_password"))]),
+            }
+        }
+        "add_person" => change(&[("op", "add-person".into()), ("display", trimmed("person_display")), ("login", trimmed("person_login")), ("password", typed("person_password"))]),
+        "add_member" | "remove_member" | "remove_group" => {
+            let Some(group) = group else { return Asked::Problem("เลือกกลุ่มในรายการก่อน") };
+            if c.on_click == "remove_group" {
+                return change(&[("op", "remove-group".into()), ("name", group)]);
+            }
+            let Some(member) = picked("member", &names.member) else { return Asked::Problem("เลือกคนหรือกลุ่มที่จะใส่ก่อน") };
+            change(&[("op", c.on_click.replace('_', "-")), ("group", group), ("member", member)])
+        }
+        "add_group" => change(&[("op", "add-group".into()), ("display", trimmed("group_display")), ("name", trimmed("group_name"))]),
+        "remove_policy" => match chosen(&live, "policies") {
+            Some(who) => change(&[("op", "set-policy".into()), ("who", who)]),
+            None => Asked::Problem("เลือกนโยบายในรายการก่อน"),
+        },
+        "set_policy" => {
+            let who = picked("policy_who", &names.policy_who).unwrap_or_else(|| "*".into());
+            change(&[("op", "set-policy".into()), ("who", who), ("password_min", trimmed("policy_min")), ("lock_minutes", trimmed("policy_lock")), ("deny_programs", trimmed("policy_deny"))])
+        }
+        "remove_rule" => match chosen(&live, "rules").and_then(|id| <[String; 3]>::try_from(id.split('\t').map(str::to_string).collect::<Vec<String>>()).ok()) {
+            Some([share, path, who]) => change(&[("op", "grant".into()), ("share", share), ("path", path), ("who", who), ("level", "none".into())]),
+            None => Asked::Problem("เลือกสิทธิ์ในรายการก่อน"),
+        },
+        "grant" | "remove_share" => {
+            let Some(share) = picked("rule_share", &names.rule_share) else { return Asked::Problem("เพิ่มโฟลเดอร์ที่แชร์ก่อน") };
+            if c.on_click == "remove_share" {
+                return change(&[("op", "remove-share".into()), ("name", share)]);
+            }
+            let who = picked("rule_who", &names.rule_who).unwrap_or_else(|| "*".into());
+            let level = live.combos.get("rule_level").and_then(|k| k.chosen).and_then(|i| LEVELS.get(i)).unwrap_or(&"read").to_string();
+            change(&[("op", "grant".into()), ("share", share), ("path", trimmed("rule_path")), ("who", who), ("level", level)])
+        }
+        "add_share" => change(&[("op", "add-share".into()), ("display", trimmed("share_display")), ("name", trimmed("share_name"))]),
+        _ => Asked::Page,
+    }
+}
+
+/// "Sure?" before a delete: what it is, what goes with it, and the button that does it; the
+/// change rides in hidden fields, pressed with `sure` (or `sure=yes`, as before the form).
 pub fn confirm_body(dir: &Value, form: &[(String, String)]) -> String {
     let get = |k: &str| form.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str()).unwrap_or("");
     let op = get("op");
@@ -233,24 +281,20 @@ pub fn confirm_body(dir: &Value, form: &[(String, String)]) -> String {
         "remove-group" => ("name", get("name"), "กลุ่ม"),
         _ => ("name", get("name"), "การแชร์โฟลเดอร์"),
     };
-    let mut out = format!("<h1>{}ลบ{what} “{}” ?</h1>", icon("warning", 28), who_text(dir, name));
+    let mut live = confirm_ui::FORM.live();
+    live.set_text("title", format!("ลบ{what} “{}” ?", who_text(dir, name)));
     let goes = uses(dir, name);
     if op == "remove-share" {
-        out += "<p>เลิกแชร์และลบสิทธิ์ทั้งหมดของโฟลเดอร์นี้ ไฟล์ในโฟลเดอร์ไม่ถูกลบ ยังอยู่ในเครื่อง</p>";
+        live.set_text("what", "เลิกแชร์และลบสิทธิ์ทั้งหมดของโฟลเดอร์นี้ ไฟล์ในโฟลเดอร์ไม่ถูกลบ ยังอยู่ในเครื่อง");
+        live.hidden.insert("goes".into());
     } else if goes.is_empty() {
-        out += "<p>ไม่ได้ผูกอยู่กับกลุ่มหรือสิทธิ์ใด</p>";
+        live.set_text("what", "ไม่ได้ผูกอยู่กับกลุ่มหรือสิทธิ์ใด");
+        live.hidden.insert("goes".into());
     } else {
-        out += "<p>สิ่งที่จะหายไปพร้อมกัน:</p><ul>";
-        for g in goes {
-            out += &format!("<li>{g}</li>");
-        }
-        out += "</ul>";
+        live.set_text("what", "สิ่งที่จะหายไปพร้อมกัน:");
+        let rows = goes.into_iter().enumerate().map(|(i, g)| Row { id: i.to_string(), words: g, ..Row::default() }).collect();
+        live.lists.insert("goes".into(), List::new(rows));
+        live.off.insert("goes".into());
     }
-    out += &format!(
-        "<form method=\"post\" action=\"/phai/people\" class=\"row\"><input type=\"hidden\" name=\"op\" value=\"{}\"><input type=\"hidden\" name=\"{key}\" value=\"{}\"><input type=\"hidden\" name=\"sure\" value=\"yes\"><button class=\"danger\">{}ลบ</button><a href=\"/phai/people\" class=\"button flat\">ไม่ลบ</a></form>",
-        escape(op),
-        escape(name),
-        icon("delete", 16)
-    );
-    out
+    html::page_with_icons(&confirm_ui::FORM, &live, "/phai/people", &[("op", op), (key, name)], |n| crate::icons::icon(n, 20))
 }

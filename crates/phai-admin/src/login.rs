@@ -1,0 +1,124 @@
+//! เข้าสู่ระบบ: the page is the form login.phf, designed in Phai Studio, written as plain HTML by
+//! phai_surface::html; this file says which way of signing in it shows and what its buttons ask.
+//! The form itself is in login_ui.rs, which Phai Studio writes from login.phf.
+//!
+//! Two ways: an admin's name and password, or the PIN on the machine's own screen (on the CD,
+//! where there are no accounts yet, or `?pin` for a forgotten password). The fields keep their
+//! names from before the form (`login`, `password`, `pin`), so phaid reads a POST as it did: a
+//! POST that carries `pin` is the PIN's.
+
+use crate::login_ui::{self, LoginEvents, FORM};
+use phai_surface::{edit::Edit, html, Control, Live};
+
+/// Which way the page signs in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Way {
+    Password,
+    /// The PIN; `on_cd`: the only way, nothing to go back to.
+    Pin { on_cd: bool },
+}
+
+/// What a POST asks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Asked {
+    /// The page again, the other way (ลืมรหัสผ่าน, back to the password).
+    Page(Way),
+    /// Sign in with what was sent.
+    SignIn,
+}
+
+fn live(way: Way, said: Option<(bool, &str)>, login: &str) -> Live {
+    let mut live = FORM.live();
+    if let Way::Pin { on_cd } = way {
+        for id in ["l_login", "login", "l_password", "password", "forgot", "note"] {
+            live.hidden.insert(id.into());
+        }
+        for id in ["why", "l_pin", "pin"] {
+            live.hidden.remove(id);
+        }
+        if !on_cd {
+            live.hidden.remove("by_password");
+            live.set_text("why", "ลืมรหัสผ่าน: ใช้ PIN 6 หลักที่แสดงบนจอของเครื่อง เพื่อตั้งรหัสผ่านใหม่ให้ผู้ดูแล");
+        }
+        live.hidden.remove("note");
+        live.set_text("note", "PIN เปลี่ยนทุกครั้งที่เปิดเครื่อง เห็นได้ที่จอของเครื่องเท่านั้น");
+    }
+    live.edits.insert("login".into(), Edit::new(login));
+    if let Some((good, words)) = said {
+        let id = if good { "done" } else { "said" };
+        live.hidden.remove(id);
+        live.set_text(id, words);
+    }
+    live
+}
+
+/// The page's body: signing in `way`, with `said` (done, or what was wrong) on top and the name
+/// typed before kept.
+pub fn body(way: Way, said: Option<(bool, &str)>, login: &str) -> String {
+    let step = if matches!(way, Way::Pin { .. }) { "pin" } else { "password" };
+    html::page_with_icons(&FORM, &live(way, said, login), "/phai/login", &[("way", step)], |n| crate::icons::icon(n, 20))
+}
+
+struct Step {
+    on_cd: bool,
+    then: Asked,
+}
+
+impl LoginEvents for Step {
+    fn sign_in(&mut self, _sender: &Control) {
+        self.then = Asked::SignIn;
+    }
+    fn forgot(&mut self, _sender: &Control) {
+        self.then = Asked::Page(Way::Pin { on_cd: self.on_cd });
+    }
+    fn by_password(&mut self, _sender: &Control) {
+        self.then = Asked::Page(Way::Password);
+    }
+}
+
+/// A POST of the page read: the way it was at (`way`), then the button pressed on that form. A
+/// POST without a button (the page before it was a form, or Enter in a box) signs in.
+pub fn asked(form: &[(String, String)], raw: &str, on_cd: bool) -> Asked {
+    let field = |k: &str| form.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
+    if field("button").is_none() {
+        return Asked::SignIn;
+    }
+    let way = if on_cd || field("way") == Some("pin") { Way::Pin { on_cd } } else { Way::Password };
+    let mut step = Step { on_cd, then: Asked::Page(way) };
+    let mut live = live(way, None, "");
+    if let Some(c) = html::post(&FORM, &mut live, raw) {
+        login_ui::clicked(&mut step, c);
+    }
+    step.then
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ask(body: &str, on_cd: bool) -> Asked {
+        asked(&html::fields(body), body, on_cd)
+    }
+
+    #[test]
+    fn both_ways_and_their_buttons() {
+        let p = body(Way::Password, Some((false, "รหัสผ่านไม่ถูก <ลอง>")), "somchai\"x");
+        assert!(p.contains("name=\"login\"") && p.contains("value=\"somchai&quot;x\"") && p.contains("autocomplete=\"username\""));
+        assert!(p.contains("type=\"password\" name=\"password\"") && p.contains("autocomplete=\"current-password\""));
+        assert!(p.contains("รหัสผ่านไม่ถูก &lt;ลอง&gt;") && p.contains("<svg"), "the warning with its icon");
+        assert!(!p.contains("name=\"pin\"") && !p.contains("<script"));
+        let pin = body(Way::Pin { on_cd: false }, None, "");
+        assert!(pin.contains("name=\"pin\"") && pin.contains("inputmode=\"numeric\"") && pin.contains("ลืมรหัสผ่าน: ใช้ PIN"));
+        assert!(!pin.contains("name=\"password\"") && pin.contains("value=\"by_password\""));
+        let cd = body(Way::Pin { on_cd: true }, None, "");
+        assert!(cd.contains("ติดตั้งเครื่องนี้ด้วย PIN") && !cd.contains("value=\"by_password\""), "on the CD the PIN is the only way");
+        assert!(body(Way::Password, Some((true, "ตั้งรหัสผ่านแล้ว")), "a").contains("class=\"phai-label success\""));
+        assert_eq!(ask("way=password&button=forgot", false), Asked::Page(Way::Pin { on_cd: false }));
+        assert_eq!(ask("way=pin&button=by_password", false), Asked::Page(Way::Password));
+        assert_eq!(ask("way=password&login=a&password=b&button=sign_in", false), Asked::SignIn);
+        assert_eq!(ask("login=a&password=b", false), Asked::SignIn, "the page before");
+        // a crafted request presses only what its way shows
+        assert_eq!(ask("way=password&button=by_password", false), Asked::Page(Way::Password));
+        assert_eq!(ask("way=pin&button=forgot", true), Asked::Page(Way::Pin { on_cd: true }));
+    }
+}

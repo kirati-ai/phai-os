@@ -1,0 +1,66 @@
+# กำลังติดตั้ง (the install's progress) of Phai Server's admin pages: a form for Phai OS, designed
+# in Phai Studio, answered as plain HTML by phaid (phai_surface::html); the page asks for itself
+# again every 2 seconds while the install runs. Its one button restarts the machine at the end
+# (the form posts to /phai/power, where it is that page's ทำเลย).
+format = 1
+
+[form]
+name = "Progress"
+title = "กำลังติดตั้ง"
+size = [420, 260]
+platform = "phai"
+
+[[control]]
+kind = "label"
+id = "title"
+text = "กำลังติดตั้ง"
+class = "heading"
+bounds = [16, 12, 388, 36]
+
+[[control]]
+kind = "label"
+id = "done"
+text = "เสร็จแล้ว"
+class = "success"
+image = "yes"
+bounds = [16, 56, 388, 28]
+visible = false
+
+[[control]]
+kind = "label"
+id = "said"
+text = "การติดตั้งหยุดกลางทาง ดูรายละเอียดได้ใน /run/phai/install.log"
+class = "danger"
+image = "warning"
+bounds = [16, 56, 388, 28]
+visible = false
+
+[[control]]
+kind = "label"
+id = "step"
+text = ""
+class = "section"
+bounds = [16, 92, 388, 28]
+
+[[control]]
+kind = "progress"
+id = "bar"
+text = ""
+bounds = [16, 126, 388, 20]
+
+[[control]]
+kind = "label"
+id = "note"
+text = "อย่าปิดเครื่อง หน้านี้ปรับเองทุก 2 วินาที"
+class = "muted note"
+bounds = [16, 156, 388, 36]
+
+[[control]]
+kind = "button"
+id = "sure"
+text = "เริ่มเครื่องใหม่"
+class = "primary"
+image = "restart"
+bounds = [16, 204, 180, 40]
+on_click = "sure"
+visible = false

@@ -1,0 +1,363 @@
+# ผู้ใช้และกลุ่ม (people, groups, policies, shared folders' rights) of Phai Server's admin pages: a
+# form for Phai OS, designed in Phai Studio, answered as plain HTML by phaid (phai_surface::html).
+# Each list is chosen, then a button under it acts on the row chosen; a delete is asked again on
+# confirm.phf. Every change goes through phaid's directory (dir-change), as before the form.
+format = 1
+
+[form]
+name = "People"
+title = "ผู้ใช้และกลุ่ม"
+size = [600, 1932]
+platform = "phai"
+
+[[control]]
+kind = "label"
+id = "title"
+text = "ผู้ใช้และกลุ่ม"
+class = "heading"
+image = "user"
+bounds = [16, 12, 568, 36]
+
+[[control]]
+kind = "label"
+id = "done"
+text = ""
+class = "success"
+image = "yes"
+bounds = [16, 56, 568, 24]
+visible = false
+
+[[control]]
+kind = "label"
+id = "said"
+text = ""
+class = "danger"
+image = "warning"
+bounds = [16, 56, 568, 24]
+visible = false
+
+[[control]]
+kind = "label"
+id = "no_admin"
+text = "ยังไม่มีผู้ดูแลออฟฟิศ: เพิ่มคน แล้วใส่ในกลุ่ม “ผู้ดูแลออฟฟิศ”"
+class = "danger"
+image = "warning"
+bounds = [16, 88, 568, 24]
+visible = false
+
+[[control]]
+kind = "label"
+id = "l_people"
+text = "คน"
+class = "section"
+bounds = [16, 120, 568, 26]
+
+[[control]]
+kind = "list"
+id = "people"
+text = "ยังไม่มีคน"
+bounds = [16, 154, 568, 160]
+
+[[control]]
+kind = "button"
+id = "enable"
+text = "เปิดบัญชี"
+class = "flat"
+image = "yes"
+bounds = [16, 322, 184, 36]
+on_click = "enable"
+
+[[control]]
+kind = "button"
+id = "disable"
+text = "ปิดบัญชี"
+class = "flat"
+image = "cancel"
+bounds = [208, 322, 184, 36]
+on_click = "disable"
+
+[[control]]
+kind = "button"
+id = "remove_person"
+text = "ลบ"
+class = "flat danger"
+image = "delete"
+bounds = [400, 322, 184, 36]
+on_click = "remove_person"
+
+[[control]]
+kind = "edit"
+id = "new_password"
+text = "รหัสผ่านใหม่ อย่างน้อย 8 ตัว"
+class = "password new-password"
+bounds = [16, 366, 380, 32]
+
+[[control]]
+kind = "button"
+id = "set_password"
+text = "ตั้งรหัสผ่าน"
+image = "key"
+bounds = [404, 366, 180, 32]
+on_click = "set_password"
+
+[[control]]
+kind = "label"
+id = "l_add_person"
+text = "เพิ่มคน"
+class = "section"
+bounds = [16, 446, 568, 26]
+
+[[control]]
+kind = "edit"
+id = "person_display"
+text = "ชื่อที่แสดง เช่น สมชาย ใจดี"
+bounds = [16, 480, 568, 32]
+
+[[control]]
+kind = "edit"
+id = "person_login"
+text = "ชื่อเข้าระบบ a-z 0-9"
+class = "latin"
+bounds = [16, 520, 568, 32]
+
+[[control]]
+kind = "edit"
+id = "person_password"
+text = "รหัสผ่าน (เว้นไว้ได้)"
+class = "password new-password"
+bounds = [16, 560, 568, 32]
+
+[[control]]
+kind = "button"
+id = "add_person"
+text = "เพิ่มคน"
+class = "primary"
+image = "add"
+bounds = [16, 600, 568, 36]
+on_click = "add_person"
+
+[[control]]
+kind = "label"
+id = "l_groups"
+text = "กลุ่ม"
+class = "section"
+bounds = [16, 644, 568, 26]
+
+[[control]]
+kind = "list"
+id = "groups"
+text = "ยังไม่มีกลุ่ม"
+bounds = [16, 678, 568, 140]
+
+[[control]]
+kind = "combo"
+id = "member"
+text = ""
+bounds = [16, 826, 280, 32]
+
+[[control]]
+kind = "button"
+id = "add_member"
+text = "ใส่ในกลุ่มที่เลือก"
+class = "flat"
+image = "add"
+bounds = [304, 826, 136, 32]
+on_click = "add_member"
+
+[[control]]
+kind = "button"
+id = "remove_member"
+text = "เอาออกจากกลุ่ม"
+class = "flat"
+image = "close"
+bounds = [448, 826, 136, 32]
+on_click = "remove_member"
+
+[[control]]
+kind = "button"
+id = "remove_group"
+text = "ลบกลุ่ม"
+class = "flat danger"
+image = "delete"
+bounds = [16, 906, 568, 36]
+on_click = "remove_group"
+
+[[control]]
+kind = "edit"
+id = "group_display"
+text = "ชื่อกลุ่ม เช่น ฝ่ายขาย"
+bounds = [16, 950, 276, 32]
+
+[[control]]
+kind = "edit"
+id = "group_name"
+text = "ชื่อในระบบ เช่น sales"
+class = "latin"
+bounds = [300, 950, 284, 32]
+
+[[control]]
+kind = "button"
+id = "add_group"
+text = "เพิ่มกลุ่ม"
+class = "primary"
+image = "add"
+bounds = [16, 990, 568, 36]
+on_click = "add_group"
+
+[[control]]
+kind = "label"
+id = "l_policies"
+text = "นโยบาย"
+class = "section"
+bounds = [16, 1034, 568, 26]
+
+[[control]]
+kind = "list"
+id = "policies"
+text = "ยังไม่มีนโยบาย: รหัสผ่านอย่างน้อย 8 ตัว ไม่ล็อกจอเอง และใช้ได้ทุกโปรแกรม"
+bounds = [16, 1068, 568, 110]
+
+[[control]]
+kind = "button"
+id = "remove_policy"
+text = "เอานโยบายที่เลือกออก"
+class = "flat"
+image = "close"
+bounds = [16, 1186, 568, 36]
+on_click = "remove_policy"
+
+[[control]]
+kind = "combo"
+id = "policy_who"
+text = ""
+bounds = [16, 1230, 568, 32]
+
+[[control]]
+kind = "edit"
+id = "policy_min"
+text = "รหัสผ่านอย่างน้อย (8-64 ตัว)"
+class = "numeric"
+bounds = [16, 1270, 276, 32]
+
+[[control]]
+kind = "edit"
+id = "policy_lock"
+text = "ล็อกจอเมื่อไม่ใช้ (นาที)"
+class = "numeric"
+bounds = [300, 1270, 284, 32]
+
+[[control]]
+kind = "edit"
+id = "policy_deny"
+text = "โปรแกรมที่ห้ามใช้ เช่น foot"
+class = "latin"
+bounds = [16, 1310, 568, 32]
+
+[[control]]
+kind = "button"
+id = "set_policy"
+text = "ตั้งนโยบาย"
+class = "primary"
+image = "settings"
+bounds = [16, 1350, 568, 36]
+on_click = "set_policy"
+
+[[control]]
+kind = "label"
+id = "policy_note"
+text = "ตั้งใหม่แทนนโยบายเดิมของกลุ่มนั้นทั้งหมด คนที่อยู่หลายกลุ่มได้ข้อที่เข้มที่สุด (รหัสยาวที่สุด ล็อกเร็วที่สุด ห้ามทุกโปรแกรมที่กลุ่มใดห้าม) เครื่องเดสก์ท็อปไผ่ได้นโยบายตอนลงชื่อ"
+class = "muted note"
+bounds = [16, 1394, 568, 40]
+
+[[control]]
+kind = "label"
+id = "l_shares"
+text = "โฟลเดอร์ที่แชร์"
+class = "section"
+bounds = [16, 1442, 568, 26]
+
+[[control]]
+kind = "list"
+id = "rules"
+text = "ยังไม่มีใครมีสิทธิ์ในโฟลเดอร์ที่แชร์"
+bounds = [16, 1476, 568, 140]
+
+[[control]]
+kind = "button"
+id = "remove_rule"
+text = "เอาสิทธิ์ที่เลือกออก"
+class = "flat"
+image = "close"
+bounds = [16, 1624, 568, 36]
+on_click = "remove_rule"
+
+[[control]]
+kind = "combo"
+id = "rule_share"
+text = ""
+bounds = [16, 1668, 276, 32]
+
+[[control]]
+kind = "edit"
+id = "rule_path"
+text = "โฟลเดอร์ย่อย (เว้นไว้ = ทั้งแชร์)"
+bounds = [300, 1668, 284, 32]
+
+[[control]]
+kind = "combo"
+id = "rule_who"
+text = ""
+bounds = [16, 1708, 276, 32]
+
+[[control]]
+kind = "combo"
+id = "rule_level"
+text = "อ่าน\nอ่านเขียน\nจัดการ\nห้าม"
+bounds = [300, 1708, 284, 32]
+
+[[control]]
+kind = "button"
+id = "grant"
+text = "ให้สิทธิ์"
+class = "primary"
+image = "key"
+bounds = [16, 1748, 280, 36]
+on_click = "grant"
+
+[[control]]
+kind = "button"
+id = "remove_share"
+text = "เลิกแชร์โฟลเดอร์นี้"
+class = "flat danger"
+image = "delete"
+bounds = [304, 1748, 280, 36]
+on_click = "remove_share"
+
+[[control]]
+kind = "edit"
+id = "share_display"
+text = "ชื่อที่แสดง เช่น เอกสารบริษัท"
+bounds = [16, 1792, 276, 32]
+
+[[control]]
+kind = "edit"
+id = "share_name"
+text = "ชื่อแชร์ เช่น Docs"
+class = "latin"
+bounds = [300, 1792, 284, 32]
+
+[[control]]
+kind = "button"
+id = "add_share"
+text = "เพิ่มโฟลเดอร์ที่แชร์"
+class = "primary"
+image = "add"
+bounds = [16, 1832, 568, 36]
+on_click = "add_share"
+
+[[control]]
+kind = "label"
+id = "note"
+text = "“ห้าม” ชนะทุกสิทธิ์ โฟลเดอร์ย่อยได้สิทธิ์ของโฟลเดอร์ข้างบนด้วย ระบบไฟล์ของเครื่องบังคับตามนี้อีกชั้น ทุกการเปลี่ยนถูกบันทึกไว้ใน /var/lib/phai/directory.log"
+class = "muted note"
+bounds = [16, 1876, 568, 40]

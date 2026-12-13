@@ -13,8 +13,24 @@ mod grove;
 mod icons;
 pub mod thanks;
 mod look;
+mod backup;
+#[allow(clippy::single_match)] // Studio writes a one-button form's click as a match
+mod backup_ui;
+mod confirm_ui;
+mod install;
+#[allow(clippy::single_match)] // Studio writes a one-button form's click as a match
+mod install_ui;
+mod login;
+mod login_ui;
 mod power;
 mod power_ui;
+mod progress;
+#[allow(clippy::single_match)] // Studio writes a one-button form's click as a match
+mod progress_ui;
+mod recover;
+mod people_ui;
+mod recover_ui;
+mod shares_ui;
 pub use icons::{icon, FAVICON_SVG};
 pub use look::STYLE;
 
@@ -473,11 +489,12 @@ fn page(title: &str, here: &str, who: &Who, body: &str, refresh: Option<u32>) ->
     let mut links = String::new();
     for (href, name, ic) in nav {
         let cls = if href == here { " class=\"here\"" } else { "" };
-        links += &format!("<a href=\"{href}\"{cls}>{}<span>{name}</span></a>", icon(ic, 22));
+        links += &format!("<a href=\"{href}\"{cls} title=\"{name}\">{}<span>{name}</span></a>", icon(ic, 22));
     }
     let sign = if who.signed_in || who.recovering {
-        let name = if who.name.is_empty() { String::new() } else { format!("{} · ", escape(&who.name)) };
-        format!("<form method=\"post\" action=\"/phai/logout\" class=\"sign\"><button>{}{name}ออกจากระบบ</button></form>", icon("close", 16))
+        // the button's words on one line, a phone's too: who is signed in is its tooltip, not its words
+        let name = if who.name.is_empty() { String::new() } else { format!(" title=\"เข้าระบบอยู่ในชื่อ {}\"", escape(&who.name)) };
+        format!("<form method=\"post\" action=\"/phai/logout\" class=\"sign\"><button{name}>{}ออกจากระบบ</button></form>", icon("close", 16))
     } else {
         format!("<a href=\"/phai/login\" class=\"sign{}\">{}เข้าสู่ระบบ</a>", if here == "/phai/login" { " here" } else { "" }, icon("key", 16))
     };
@@ -557,87 +574,9 @@ fn status_body(s: &Status, host: &str) -> String {
     out
 }
 
-/// The sign-in page: an admin's name and password; the PIN of the machine's screen on the CD
-/// (there are no accounts yet) or when asked for (`?pin`: a forgotten password).
-fn login_body(message: Option<&str>, with_pin: bool, on_cd: bool, login: &str) -> String {
-    let msg = message.map(|m| format!("<p class=\"bad\">{}{m}</p>", icon("warning", 20))).unwrap_or_default();
-    let key = icon("key", 20);
-    if with_pin || on_cd {
-        let why = if on_cd { "ติดตั้งเครื่องนี้ด้วย PIN 6 หลักที่แสดงบนจอของเครื่อง" } else { "ลืมรหัสผ่าน: ใช้ PIN 6 หลักที่แสดงบนจอของเครื่อง เพื่อตั้งรหัสผ่านใหม่ให้ผู้ดูแล" };
-        let back = if on_cd { String::new() } else { "<p><a href=\"/phai/login\">เข้าสู่ระบบด้วยชื่อและรหัสผ่าน</a></p>".to_string() };
-        return format!(
-            "<h1>เข้าสู่ระบบ</h1>{msg}<p>{why}</p><form method=\"post\" action=\"/phai/login\"><label>PIN<br>\
-<input name=\"pin\" inputmode=\"numeric\" pattern=\"[0-9]*\" maxlength=\"6\" autocomplete=\"off\" autofocus></label><button>{key}เข้าสู่ระบบ</button></form>\
-<p class=\"note\">PIN เปลี่ยนทุกครั้งที่เปิดเครื่อง เห็นได้ที่จอของเครื่องเท่านั้น</p>{back}"
-        );
-    }
-    format!(
-        "<h1>เข้าสู่ระบบ</h1>{msg}<form method=\"post\" action=\"/phai/login\">\
-<label>ชื่อเข้าระบบ<br><input name=\"login\" value=\"{}\" maxlength=\"32\" autocapitalize=\"none\" autocomplete=\"username\" autofocus></label>\
-<label>รหัสผ่าน<br><input type=\"password\" name=\"password\" autocomplete=\"current-password\"></label><button>{key}เข้าสู่ระบบ</button></form>\
-<p class=\"note\">สำหรับผู้ดูแลออฟฟิศ และผู้ใช้ที่ติดตั้งเครื่องนี้</p><p><a href=\"/phai/login?pin\">ลืมรหัสผ่าน</a></p>",
-        escape(login)
-    )
-}
-
-/// /phai/recover: a new password for an admin, or, on a machine with none, the first admin.
-fn recover_body(admins: &[(String, String)], message: Option<(bool, &str)>, typed: &[(String, String)]) -> String {
-    let field = |k: &str| typed.iter().find(|(n, _)| n == k).map(|(_, v)| v.trim().to_string()).unwrap_or_default();
-    let mut out = String::from("<h1>ตั้งรหัสผ่านใหม่</h1>");
-    if let Some((good, m)) = message {
-        out += &format!("<p class=\"{}\">{}{}</p>", if good { "good" } else { "bad" }, icon(if good { "yes" } else { "warning" }, 20), escape(m));
-    }
-    let passwords = "<label>รหัสผ่านใหม่<br><input type=\"password\" name=\"password\" placeholder=\"อย่างน้อย 8 ตัว\" autocomplete=\"new-password\"></label>\
-<label>รหัสผ่านใหม่อีกครั้ง<br><input type=\"password\" name=\"again\" placeholder=\"ให้ตรงกับช่องบน\" autocomplete=\"new-password\"></label>";
-    if admins.is_empty() {
-        out += &format!(
-            "<p>เครื่องนี้ยังไม่มีผู้ดูแล สร้างผู้ดูแลออฟฟิศคนแรก แล้วเข้าสู่ระบบด้วยชื่อนี้</p><form method=\"post\" action=\"/phai/recover\"><input type=\"hidden\" name=\"op\" value=\"first\">\
-<label>ชื่อ<br><input name=\"display\" value=\"{}\" maxlength=\"64\"></label>\
-<label>ชื่อเข้าระบบ<br><input name=\"login\" value=\"{}\" maxlength=\"32\" placeholder=\"ภาษาอังกฤษตัวเล็ก\" autocapitalize=\"none\" autocomplete=\"username\"></label>{passwords}<button>{}สร้างผู้ดูแล</button></form>",
-            escape(&field("display")),
-            escape(&field("login")),
-            icon("user", 20)
-        );
-        return out;
-    }
-    let chosen = field("login");
-    out += "<form method=\"post\" action=\"/phai/recover\"><input type=\"hidden\" name=\"op\" value=\"reset\"><div class=\"panel\"><div class=\"label\">ผู้ดูแล</div>";
-    for (i, (login, display)) in admins.iter().enumerate() {
-        let checked = if *login == chosen || (chosen.is_empty() && i == 0) { " checked" } else { "" };
-        let shown = if display.is_empty() || display == login { escape(login) } else { format!("{} ({})", escape(display), escape(login)) };
-        out += &format!("<label class=\"pick\"><input type=\"radio\" name=\"login\" value=\"{}\"{checked}> {shown}</label>", escape(login));
-    }
-    out += &format!("</div>{passwords}<button>{}ตั้งรหัสผ่านใหม่</button></form><p class=\"note\">ทำได้เฉพาะคนที่เห็นจอของเครื่อง ตั้งแล้วเข้าสู่ระบบด้วยรหัสผ่านใหม่</p>", icon("key", 20));
-    out
-}
-
 /// The answer to an address outside the office (docs/admin.md 1).
 fn outside_body() -> String {
     done_body("หน้าจัดการเครื่องเปิดได้จากเครือข่ายในออฟฟิศเท่านั้น")
-}
-
-fn backup_body(files: &[BackupFile], done: Option<&str>) -> String {
-    let mut out = String::from("<h1>สำรองข้อมูล</h1>");
-    if let Some(d) = done {
-        out += d;
-    }
-    out += &format!("<form method=\"post\" action=\"/phai/backup\"><button>{}สำรองตอนนี้</button></form>", icon("backup", 20));
-    if files.is_empty() {
-        out += "<p>ยังไม่มีไฟล์สำรองในเครื่องนี้</p>";
-    } else {
-        out += "<table><tr><th>เมื่อ</th><th>ขนาด</th></tr>";
-        for f in files {
-            let when = match backup_time(&f.name) {
-                Some((t, false)) => t,
-                Some((t, true)) => format!("{t} (ก่อนกู้คืน)"),
-                None => escape(&f.name),
-            };
-            out += &format!("<tr><td>{when}</td><td>{}</td></tr>", size_text(f.bytes));
-        }
-        out += "</table>";
-    }
-    out += "<p class=\"note\">เก็บไว้ที่ /var/backups/phai ในเครื่องนี้ กู้คืนด้วยคำสั่ง phai restore</p>";
-    out
 }
 
 /// Thai for what went wrong with a backup (the English goes to the log).
@@ -649,60 +588,7 @@ fn backup_failed(e: &str) -> String {
     } else {
         "สำรองไม่สำเร็จ ดูรายละเอียดได้ใน /var/log/phaid.log"
     };
-    format!("<p class=\"bad\">{}{why}</p>", icon("warning", 20))
-}
-
-/// The install page for phones, in the screen installer's order (the owner, 2026-12-09: the same
-/// on both editions): the disk, then this machine, then the person. What was typed stays after a
-/// problem, except the passwords.
-fn install_body(disks: &[Disk], message: Option<&str>, typed: &[(String, String)]) -> String {
-    let field = |k: &str| typed.iter().find(|(n, _)| n == k).map(|(_, v)| v.trim().to_string());
-    let mut out = String::from("<h1>ติดตั้งเซิร์ฟเวอร์ไผ่ลงดิสก์</h1>");
-    if let Some(m) = message {
-        out += &format!("<p class=\"bad\">{}{m}</p>", icon("warning", 20));
-    }
-    if disks.is_empty() {
-        return out + "<p>ไม่พบดิสก์ที่ติดตั้งได้</p>";
-    }
-    let chosen = field("disk").filter(|d| disks.iter().any(|x| &x.path == d)).unwrap_or_else(|| disks[0].path.clone());
-    out += "<form method=\"post\" action=\"/phai/install\"><div class=\"panel\"><div class=\"label\">ดิสก์</div>";
-    for d in disks {
-        let checked = if d.path == chosen { " checked" } else { "" };
-        let model = if d.model.is_empty() { String::new() } else { format!(" · {}", escape(&d.model)) };
-        out += &format!("<label class=\"pick\"><input type=\"radio\" name=\"disk\" value=\"{p}\"{checked}> {p} · {s}{model}</label>", p = escape(&d.path), s = size_text(d.bytes));
-    }
-    let agreed = if field("erase").as_deref() == Some("yes") { " checked" } else { "" };
-    out += &format!("<label class=\"pick\"><input type=\"checkbox\" name=\"erase\" value=\"yes\"{agreed}> ฉันเข้าใจว่าทุกอย่างในดิสก์นี้จะถูกลบ</label></div>");
-    let host = field("hostname").unwrap_or_else(|| "phai-server".into());
-    out += &format!("<div class=\"panel\"><div class=\"label\">เครื่องนี้</div><label>ชื่อเครื่อง (ตัวอักษรอังกฤษ ตัวเลข และ - )<br><input name=\"hostname\" value=\"{}\" maxlength=\"63\" autocapitalize=\"none\"></label></div>", escape(&host));
-    out += &format!(
-        "<div class=\"panel\"><div class=\"label\">ผู้ใช้เครื่องนี้</div><p class=\"note\">โปรแกรมทั้งหมดทำงานในชื่อนี้ ไม่ใช่ผู้ดูแลระบบ (root)</p>\
-<label>ชื่อ<br><input name=\"full_name\" value=\"{}\" maxlength=\"64\"></label>\
-<label>ชื่อเข้าระบบ<br><input name=\"login\" value=\"{}\" maxlength=\"32\" placeholder=\"ภาษาอังกฤษตัวเล็ก\" autocapitalize=\"none\" autocomplete=\"username\"></label>\
-<label>รหัสผ่าน<br><input type=\"password\" name=\"password\" placeholder=\"อย่างน้อย 4 ตัว\" autocomplete=\"new-password\"></label>\
-<label>รหัสผ่านอีกครั้ง<br><input type=\"password\" name=\"again\" placeholder=\"ให้ตรงกับช่องบน\" autocomplete=\"new-password\"></label></div>",
-        escape(&field("full_name").unwrap_or_default()),
-        escape(&field("login").unwrap_or_default())
-    );
-    out += "<button>__INSTALL__ติดตั้ง</button></form><p class=\"note\">ไม่ต้องต่ออินเทอร์เน็ต ใช้เวลาไม่กี่นาที</p>";
-    out = out.replace("__INSTALL__", &icon("install", 20));
-    out
-}
-
-fn progress_body(p: &Progress) -> String {
-    match p.finished {
-        None => {
-            let pct = if p.steps == 0 { 0 } else { p.step * 100 / p.steps };
-            format!("<h1>กำลังติดตั้ง</h1><p class=\"big\">ขั้นที่ {} จาก {}</p><div class=\"bar\"><div style=\"width:{pct}%\"></div></div><p class=\"note\">อย่าปิดเครื่อง หน้านี้ปรับเองทุก 2 วินาที</p>", p.step, p.steps.max(1))
-        }
-        Some(Ok(secs)) => format!(
-            "<h1>ติดตั้งเสร็จแล้ว</h1><p class=\"big ok\">เสร็จ</p><p>ใช้เวลา {} นาที {} วินาที เอาแผ่นออก แล้วกดเริ่มเครื่องใหม่</p>\
-<form method=\"post\" action=\"/phai/power\"><input type=\"hidden\" name=\"do\" value=\"restart\"><input type=\"hidden\" name=\"sure\" value=\"yes\"><button>เริ่มเครื่องใหม่</button></form>",
-            secs / 60,
-            secs % 60
-        ),
-        Some(Err(())) => "<h1>ติดตั้งไม่สำเร็จ</h1><p class=\"bad\">การติดตั้งหยุดกลางทาง ดูรายละเอียดได้ใน /run/phai/install.log</p><p><a href=\"/phai/install\">ติดตั้งใหม่</a> ระบบจะเริ่มใหม่ทั้งหมด</p>".to_string(),
-    }
+    why.to_string()
 }
 
 fn done_body(text: &str) -> String {
@@ -917,24 +803,28 @@ impl<W: Work> Admin<W> {
                     Response::see_other("/phai/recover")
                 } else {
                     let with_pin = req.query.split('&').any(|p| p == "pin" || p.starts_with("pin="));
-                    html("เข้าสู่ระบบ", "/phai/login", login_body(None, with_pin, on_cd, ""), None)
+                    let way = if with_pin || on_cd { login::Way::Pin { on_cd } } else { login::Way::Password };
+                    html("เข้าสู่ระบบ", "/phai/login", login::body(way, None, ""), None)
                 }
             }
             ("/phai/login", false, "POST") => {
                 let form = req.form();
+                if let login::Asked::Page(way) = login::asked(&form, &String::from_utf8_lossy(&req.body), on_cd) {
+                    return html("เข้าสู่ระบบ", "/phai/login", login::body(way, None, ""), None);
+                }
                 let raw = |k: &str| form.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
                 let cookie = |token: &str| format!("{COOKIE}={token}; Path=/phai/; Max-Age={SESSION_SECONDS}; HttpOnly; SameSite=Strict");
                 // the PIN's form, or the CD's (there are no accounts on it)
                 if let Some(pin) = raw("pin").or_else(|| on_cd.then(String::new)) {
                     return match self.try_pin(pin.trim(), now) {
                         Ok(token) => Response::see_other(if on_cd { "/phai/" } else { "/phai/recover" }).with("Set-Cookie", &cookie(&token)),
-                        Err(why) => Response::html(403, page("เข้าสู่ระบบ", "/phai/login", &who, &login_body(Some(&why), true, on_cd, ""), None)),
+                        Err(why) => Response::html(403, page("เข้าสู่ระบบ", "/phai/login", &who, &login::body(login::Way::Pin { on_cd }, Some((false, &why)), ""), None)),
                     };
                 }
                 let login = raw("login").unwrap_or_default().trim().to_string();
                 match self.try_password(&login, &raw("password").unwrap_or_default(), now) {
                     Ok((token, _)) => Response::see_other("/phai/").with("Set-Cookie", &cookie(&token)),
-                    Err(why) => Response::html(403, page("เข้าสู่ระบบ", "/phai/login", &who, &login_body(Some(&why), false, on_cd, &login), None)),
+                    Err(why) => Response::html(403, page("เข้าสู่ระบบ", "/phai/login", &who, &login::body(login::Way::Password, Some((false, &why)), &login), None)),
                 }
             }
             ("/phai/logout", false, "POST") => {
@@ -943,7 +833,7 @@ impl<W: Work> Admin<W> {
                 }
                 Response::see_other("/phai/").with("Set-Cookie", &format!("{COOKIE}=; Path=/phai/; Max-Age=0; HttpOnly; SameSite=Strict"))
             }
-            ("/phai/recover", true, _) => html("ตั้งรหัสผ่านใหม่", "/phai/recover", recover_body(&self.work.admins(), None, &[]), None),
+            ("/phai/recover", true, _) => html("ตั้งรหัสผ่านใหม่", "/phai/recover", recover::body(&self.work.admins(), None, &[]), None),
             ("/phai/recover", false, "POST") => {
                 let form = req.form();
                 let field = |k: &str| form.iter().find(|(n, _)| n == k).map(|(_, v)| v.trim().to_string()).unwrap_or_default();
@@ -991,27 +881,27 @@ impl<W: Work> Admin<W> {
                             self.end(&t);
                         }
                         let who = Who { signed_in: false, recovering: false, on_cd, name: String::new() };
-                        let body = login_body(None, false, on_cd, &login).replacen("<form", &format!("<p class=\"good\">{}ตั้งรหัสผ่านแล้ว เข้าสู่ระบบด้วยชื่อ {} และรหัสผ่านใหม่</p><form", icon("yes", 20), escape(&login)), 1);
+                        let body = login::body(login::Way::Password, Some((true, &format!("ตั้งรหัสผ่านแล้ว เข้าสู่ระบบด้วยชื่อ {login} และรหัสผ่านใหม่"))), &login);
                         Response::html(200, page("เข้าสู่ระบบ", "/phai/login", &who, &body, None)).with("Set-Cookie", &format!("{COOKIE}=; Path=/phai/; Max-Age=0; HttpOnly; SameSite=Strict"))
                     }
-                    Err(why) => html("ตั้งรหัสผ่านใหม่", "/phai/recover", recover_body(&self.work.admins(), Some((false, &why)), &form), None),
+                    Err(why) => html("ตั้งรหัสผ่านใหม่", "/phai/recover", recover::body(&self.work.admins(), Some((false, &why)), &form), None),
                 }
             }
-            ("/phai/backup", true, _) => html("สำรองข้อมูล", "/phai/backup", backup_body(&self.work.backups(), None), None),
+            ("/phai/backup", true, _) => html("สำรองข้อมูล", "/phai/backup", backup::body(&self.work.backups(), None), None),
             ("/phai/backup", false, "POST") => {
                 let done = match self.work.backup() {
-                    Ok(d) => format!("<p class=\"good\">{}สำรองเสร็จแล้ว {} ไฟล์ {} ใช้เวลา {:.1} วินาที</p>", icon("yes", 20), d.files, size_text(d.bytes), d.ms as f64 / 1000.0),
+                    Ok(d) => (true, format!("สำรองเสร็จแล้ว {} ไฟล์ {} ใช้เวลา {:.1} วินาที", d.files, size_text(d.bytes), d.ms as f64 / 1000.0)),
                     Err(e) => {
                         self.work.log(&format!("phaid: backup from the page: {e}"));
-                        backup_failed(&e)
+                        (false, backup_failed(&e))
                     }
                 };
-                html("สำรองข้อมูล", "/phai/backup", backup_body(&self.work.backups(), Some(&done)), None)
+                html("สำรองข้อมูล", "/phai/backup", backup::body(&self.work.backups(), Some((done.0, &done.1))), None)
             }
             ("/phai/install", _, _) | ("/phai/install/progress", _, _) if !on_cd => html("ติดตั้ง", "", done_body("เครื่องนี้ติดตั้งลงดิสก์แล้ว"), None),
             ("/phai/install", true, _) => match self.work.install_progress() {
                 Some(Progress { finished: None, .. }) => Response::see_other("/phai/install/progress"),
-                _ => html("ติดตั้ง", "/phai/install", install_body(&self.work.disks(), None, &[]), None),
+                _ => html("ติดตั้ง", "/phai/install", install::body(&self.work.disks(), None, &[]), None),
             },
             ("/phai/install", false, "POST") => {
                 let form = req.form();
@@ -1023,7 +913,7 @@ impl<W: Work> Admin<W> {
                 let (password, again) = (raw("password"), raw("again"));
                 let problem = if !disks.iter().any(|d| d.path == disk) {
                     Some("เลือกดิสก์ก่อน")
-                } else if field("erase") != "yes" {
+                } else if !matches!(field("erase").as_str(), "yes" | "on") {
                     Some("ติ๊กยืนยันก่อนว่าเข้าใจว่าทุกอย่างในดิสก์จะถูกลบ")
                 } else if let Some((th, _)) = phai_install::answers::machine_problem(&hostname) {
                     Some(th)
@@ -1031,14 +921,14 @@ impl<W: Work> Admin<W> {
                     phai_install::answers::person_problem(&field("full_name"), &field("login"), &password, &again).map(|(_, th, _)| th)
                 };
                 if let Some(p) = problem {
-                    return html("ติดตั้ง", "/phai/install", install_body(&disks, Some(p), &form), None);
+                    return html("ติดตั้ง", "/phai/install", install::body(&disks, Some(p), &form), None);
                 }
                 let person = Person { full_name: field("full_name"), login: field("login"), password };
                 match self.work.start_install(&disk, &hostname, &person) {
                     Ok(()) => Response::see_other("/phai/install/progress"),
                     Err(e) => {
                         self.work.log(&format!("phaid: install from the page: {e}"));
-                        html("ติดตั้ง", "/phai/install", install_body(&disks, Some("เริ่มติดตั้งไม่ได้ ดูรายละเอียดได้ใน /var/log/phaid.log"), &form), None)
+                        html("ติดตั้ง", "/phai/install", install::body(&disks, Some("เริ่มติดตั้งไม่ได้ ดูรายละเอียดได้ใน /var/log/phaid.log"), &form), None)
                     }
                 }
             }
@@ -1046,7 +936,7 @@ impl<W: Work> Admin<W> {
                 None => Response::see_other("/phai/install"),
                 Some(p) => {
                     let refresh = if p.finished.is_none() { Some(2) } else { None };
-                    html("กำลังติดตั้ง", "/phai/install", progress_body(&p), refresh)
+                    html("กำลังติดตั้ง", "/phai/install", progress::body(&p), refresh)
                 }
             },
             ("/phai/people", true, _) => match self.work.directory() {
@@ -1062,8 +952,22 @@ impl<W: Work> Admin<W> {
                     Ok(d) => d,
                     Err(_) => return html("ผู้ใช้และกลุ่ม", "/phai/people", done_body("อ่านข้อมูลของผู้ใช้และกลุ่มไผ่ไม่ได้ ดูรายละเอียดได้ใน /var/log/phaid.log"), None),
                 };
+                let button = form.iter().find(|(k, _)| k == "button").map(|(_, v)| v.as_str());
+                // the delete's question: ไม่ลบ goes back; ลบ is `sure`
+                if button == Some("cancel") {
+                    return Response::see_other("/phai/people");
+                }
+                let sure = form.iter().any(|(k, v)| k == "sure" && v == "yes") || button == Some("sure");
+                // the Studio form's press, as the one-button form of before (op and its keys)
+                let form = match (form.iter().any(|(k, _)| k == "op"), button) {
+                    (false, Some(_)) => match people::asked(&dir, &String::from_utf8_lossy(&req.body)) {
+                        people::Asked::Change(pairs) => pairs,
+                        people::Asked::Problem(p) => return html("ผู้ใช้และกลุ่ม", "/phai/people", people::body(&dir, Some((false, p))), None),
+                        people::Asked::Page => return Response::see_other("/phai/people"),
+                    },
+                    _ => form,
+                };
                 let op = form.iter().find(|(k, _)| k == "op").map(|(_, v)| v.as_str()).unwrap_or("");
-                let sure = form.iter().any(|(k, v)| k == "sure" && v == "yes");
                 if people::DELETES.contains(&op) && !sure {
                     return html("ผู้ใช้และกลุ่ม", "/phai/people", people::confirm_body(&dir, &form), None);
                 }
@@ -1078,18 +982,13 @@ impl<W: Work> Admin<W> {
             }
             ("/phai/shares", true, _) => html("แชร์ไฟล์", "/phai/shares", shares::body(self.work.services().ok().as_ref(), self.work.directory().ok().as_ref(), &self.machine_name(&host), None, None), None),
             ("/phai/shares", false, "POST") => {
-                let form = req.form();
-                let field = |k: &str| form.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str()).unwrap_or("");
-                let on = match field("do") {
-                    "on" => true,
-                    "off" => false,
-                    _ => return Response::see_other("/phai/shares"),
-                };
                 let (services, dir) = (self.work.services().ok(), self.work.directory().ok());
                 // turning off is asked again: people with files open lose them
-                if !on && field("sure") != "yes" {
-                    return html("แชร์ไฟล์", "/phai/shares", shares::body(services.as_ref(), dir.as_ref(), &self.machine_name(&host), Some(true), None), None);
-                }
+                let on = match shares::asked(&req.form(), &String::from_utf8_lossy(&req.body), shares::files_on(services.as_ref())) {
+                    shares::Asked::Switch(on) => on,
+                    shares::Asked::Page(true) => return html("แชร์ไฟล์", "/phai/shares", shares::body(services.as_ref(), dir.as_ref(), &self.machine_name(&host), Some(true), None), None),
+                    shares::Asked::Page(false) => return Response::see_other("/phai/shares"),
+                };
                 let said = match self.work.service_switch("files", on) {
                     Ok(()) => (true, if on { "เปิดแชร์ไฟล์แล้ว" } else { "ปิดแชร์ไฟล์แล้ว" }.to_string()),
                     Err(e) => {

@@ -29,7 +29,15 @@ The code is `crates/phai-admin` (pages and rules, tested anywhere) on `crates/ph
 | `/phai/backup` | signed in | the backups in `/var/backups/phai`; POST makes one (`phai-backup`, docs/backup-format.md) |
 | `/phai/install` | signed in, running from the CD | choose the disk and the name, tick "everything on it is lost", install (`phai-install disk`); then `/phai/install/progress`, refreshed every 2 s |
 | `/phai/power` | signed in | restart or shut down, each asked once more before it happens |
+| `/phai/people` | signed in | ผู้ใช้และกลุ่ม: the office's people, groups, password rules and shares (docs/directory.md); a removal is asked once more |
+| `/phai/shares` | signed in | แชร์ไฟล์: turning file sharing on or off (off asked once more), the shared folders |
 | `/phai/style.css`, `/phai/glass.js`, `/phai/favicon.svg`, `/phai/icon-*.png`, `/phai/qr.svg` | anyone | the look and its 3D layer (linked with `?v=` a hash of both, so phones take new ones at once), the bamboo mark, the QR of `http://<Host>/phai/` |
+
+Every page is a Phai Studio form (`crates/phai-admin/src/*.phf`: login, recover, people, confirm, shares,
+backup, install, progress, power), written as plain HTML by `phai_surface::html` (Studio's docs/phaiform.md); the
+program's code gives the data and reads what was pressed (`button=<id>`), never lays out a page. The POSTs of before
+(`op=`, `do=...&sure=yes`, `pin=`) are still read. A button's words stay on one line from 280 px up: under 341 px the
+bar at the bottom shows its icons, its words in their tooltips; the header's two pills go on two rows.
 
 Words people read are Thai (CLAUDE.md). An error from the work behind a page (English, for the
 log) is written to `/var/log/phaid.log`; the page says in Thai what happened.
