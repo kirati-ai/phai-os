@@ -1524,7 +1524,6 @@ mod desk {
             self.set_focus(None);
             self.focus_before_lock = keep;
             eprintln!("phai-display: locked");
-            self.chime("lock");
             self.full = true;
         }
 
@@ -1850,9 +1849,8 @@ mod desk {
                 if shell::server() {
                     self.open_server_manager();
                 }
-            } else {
-                self.chime("unlock");
             }
+            // no sound at unlock or lock: only at sign-in (the owner, 2026-12-13: "เอาแค่ login เข้า ไม่แสดงพร่ำเพรื่อ")
             let back = self.focus_before_lock.take();
             if let Some(k) = back.filter(|k| self.index(*k).is_some()) {
                 self.set_focus(Some(k));
@@ -3219,7 +3217,7 @@ mod desk {
                         Err(e) => eprintln!("phai-display: phai-sound {arg}: {e}"),
                     }
                     if on {
-                        self.chime("unlock");
+                        self.chime("login");
                     }
                     self.cp_fill();
                 }
