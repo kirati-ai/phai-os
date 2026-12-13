@@ -49,6 +49,7 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("l_endpoint.Text", "Address devices dial"),
     ("l_file.Text", "A new device's file shows here, once"),
     ("office_lan.Text", "Reach the office's other machines too"),
+    ("qr.Text", "QR code of the device's file"),
     ("remove.Text", "Remove device"),
     ("save.Text", "Save"),
     ("state.Text", "Reading…"),
