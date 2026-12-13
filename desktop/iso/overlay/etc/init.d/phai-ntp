@@ -23,3 +23,13 @@ depend() {
 stop_post() {
 	rm -f /run/phai-ntp/status /run/phai-ntp.status
 }
+
+# Under phai-init (PID 1) this service is phai-init's, from /etc/phai/services/NAME: started here
+# too it would run a second copy beside it (a second phaid kept port 80, 2026-12-13). rc-service,
+# phai-rc's in /usr/local/sbin, asks phai-init; this stops OpenRC's own /sbin/rc-service.
+start_pre() {
+	if [ -e /run/phai-init/ctl ]; then
+		eerror "$RC_SVCNAME is phai-init's here: phai-init restart $RC_SVCNAME"
+		return 1
+	fi
+}

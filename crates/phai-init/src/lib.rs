@@ -251,6 +251,44 @@ pub fn order(level: &str, names: &[String]) -> Vec<String> {
     out
 }
 
+/// How long a service asked to stop (or restart) has to end after SIGTERM before its process
+/// group is sent SIGKILL: a program that ignores SIGTERM never stays beside its new copy.
+pub const STOP_GRACE: Duration = Duration::from_secs(10);
+
+/// What phai-init does when a service's process has ended.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Ended {
+    /// It was asked to stop: it stays stopped.
+    Leave,
+    /// A `once` task finished.
+    Done,
+    /// It was asked to restart: started again at once, not counted as a fall and no longer wait
+    /// (2026-12-13: three restarts in a row waited 2 s, then 4 s, and ten in a minute would have
+    /// left phaid stopped as broken).
+    Restart,
+    /// It fell by itself: started again after this long, counted.
+    Again(Duration),
+    /// It fell ten times in a minute: left stopped, shown as broken.
+    GiveUp,
+}
+
+/// A service's process ended at `now` (seconds); `stopped` it was asked to stop, `restarting` it
+/// was asked to restart (its old process is what ended), `once` it is a task.
+pub fn ended(stopped: bool, restarting: bool, once: bool, backoff: &mut Backoff, now: f64) -> Ended {
+    if stopped {
+        Ended::Leave
+    } else if restarting {
+        Ended::Restart
+    } else if once {
+        Ended::Done
+    } else {
+        match backoff.ended(now) {
+            Some(d) => Ended::Again(d),
+            None => Ended::GiveUp,
+        }
+    }
+}
+
 /// When an ended service is started again: 1 s, doubling to 30 s; given up after it ended ten
 /// times within a minute (then it is shown as broken, not started forever).
 #[derive(Debug, Clone, Default)]

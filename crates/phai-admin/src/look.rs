@@ -53,7 +53,7 @@ th,td{text-align:left;padding:.62em .95em;border-bottom:1px solid var(--line);ve
 tr:last-child th,tr:last-child td{border-bottom:0}
 th{color:var(--dim);font-weight:500;width:42%}
 th .i{color:var(--g);filter:drop-shadow(0 0 6px rgba(43,255,138,.6))}
-.qr{display:flex;gap:1em;align-items:center;border-radius:12px;padding:14px}
+.qr{display:flex;flex-direction:column;gap:.7em;align-items:center;text-align:center;width:max-content;max-width:100%;box-sizing:border-box;margin:1em auto;border-radius:12px;padding:16px 20px}
 .qr img{flex:none;background:#fff;padding:8px;border-radius:8px;box-shadow:0 0 24px rgba(43,255,138,.35)}
 .qr p{min-width:0;margin:0;overflow-wrap:anywhere}
 th{white-space:nowrap}

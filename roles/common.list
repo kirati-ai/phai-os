@@ -18,6 +18,11 @@ apk tzdata
 /usr/local/bin/phai-install
 /usr/local/bin/phai-init
 /usr/local/bin/phai-rc
+# rc-service, rc-update, rc-status ask phai-init (phai-rc): on the Server too, where OpenRC's own
+# started a second phaid beside phai-init's (2026-12-13)
+/usr/local/sbin/rc-service
+/usr/local/sbin/rc-update
+/usr/local/sbin/rc-status
 /usr/local/bin/phai-initramfs
 /usr/local/bin/phai-splash
 /usr/local/bin/phai-ntp

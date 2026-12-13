@@ -16,6 +16,7 @@
 /usr/local/bin/phai-sql-server
 /etc/periodic/daily/phai-sql
 /usr/local/bin/phai-smb
+/usr/local/bin/phai-mail
 
 # the firewall and the kernel's hardening
 /usr/local/bin/phai-fw

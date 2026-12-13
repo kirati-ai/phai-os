@@ -716,6 +716,10 @@ struct Svc {
     backoff: Backoff,
     restarts: u32,
     next: Option<Instant>,
+    /// When it was sent SIGTERM by a stop or a restart, until its process has ended
+    stopping: Option<Instant>,
+    /// Asked to restart: the old process ending is not a fall
+    restarting: bool,
 }
 
 struct Init {
@@ -815,21 +819,23 @@ impl Init {
         let now = self.begun.elapsed().as_secs_f64();
         let Some(s) = self.svcs.iter_mut().find(|s| s.pid == Some(pid)) else { return };
         s.pid = None;
-        if s.state == State::Stopped {
-            return;
-        }
-        if matches!(&s.kind, Kind::Phai(svc) if svc.once) {
-            s.state = State::Done;
-            return;
-        }
-        match s.backoff.ended(now) {
-            Some(d) => {
+        s.stopping = None;
+        let once = matches!(&s.kind, Kind::Phai(svc) if svc.once);
+        let restarting = std::mem::take(&mut s.restarting);
+        match crate::ended(s.state == State::Stopped, restarting, once, &mut s.backoff, now) {
+            crate::Ended::Leave => {}
+            crate::Ended::Done => s.state = State::Done,
+            crate::Ended::Restart => {
+                s.state = State::Waiting;
+                s.next = Some(Instant::now());
+            }
+            crate::Ended::Again(d) => {
                 s.state = State::Waiting;
                 s.restarts += 1;
                 s.next = Some(Instant::now() + d);
                 log(&format!("{} ended; started again in {} s", s.name, d.as_secs()));
             }
-            None => {
+            crate::Ended::GiveUp => {
                 s.state = State::Broken;
                 log(&format!("{} ended ten times in a minute: left stopped (phai-init start {0} to try again)", s.name));
             }
@@ -862,6 +868,7 @@ impl Init {
         } else if let Some(pid) = s.pid {
             // SAFETY: kill(2) to the service's process group (it called setsid).
             unsafe { kill(-pid, SIGTERM) };
+            s.stopping = Some(Instant::now());
         }
     }
 
@@ -889,9 +896,13 @@ impl Init {
         if verb == "stop" || verb == "restart" {
             self.stop(i);
             if verb == "restart" {
-                // started again once the old one has ended (or at once if none runs)
-                self.svcs[i].state = State::Waiting;
-                self.svcs[i].next = Some(Instant::now() + Duration::from_millis(300));
+                // started again once the old one has ended (or at once if none runs); its ending
+                // is not a fall, and a restart asked for starts from no wait
+                let s = &mut self.svcs[i];
+                s.state = State::Waiting;
+                s.restarting = s.pid.is_some();
+                s.backoff.reset();
+                s.next = Some(Instant::now() + Duration::from_millis(300));
             }
         }
         if verb == "start" {
@@ -981,18 +992,18 @@ impl Init {
             match step(&name, service_file(&name).as_deref()) {
                 Ok(Step::Phai(s)) if s.once => {
                     let ok = run(&s.run, Duration::from_secs(120), &s.log);
-                    self.svcs.push(Svc { name, kind: Kind::Phai(s), pid: None, state: if ok { State::Done } else { State::Failed }, backoff: Backoff::default(), restarts: 0, next: None });
+                    self.svcs.push(Svc { name, kind: Kind::Phai(s), pid: None, state: if ok { State::Done } else { State::Failed }, backoff: Backoff::default(), restarts: 0, next: None, stopping: None, restarting: false });
                     added += 1;
                 }
                 Ok(Step::Phai(s)) => {
-                    self.svcs.push(Svc { name, kind: Kind::Phai(s), pid: None, state: State::Waiting, backoff: Backoff::default(), restarts: 0, next: None });
+                    self.svcs.push(Svc { name, kind: Kind::Phai(s), pid: None, state: State::Waiting, backoff: Backoff::default(), restarts: 0, next: None, stopping: None, restarting: false });
                     let i = self.svcs.len() - 1;
                     self.spawn(i);
                     added += 1;
                 }
                 Ok(Step::OpenRc(n)) => {
                     let ok = run(&script_cmd(&n, "start"), Duration::from_secs(90), STEP_LOG);
-                    self.svcs.push(Svc { name: n, kind: Kind::OpenRc, pid: None, state: if ok { State::Done } else { State::Failed }, backoff: Backoff::default(), restarts: 0, next: None });
+                    self.svcs.push(Svc { name: n, kind: Kind::OpenRc, pid: None, state: if ok { State::Done } else { State::Failed }, backoff: Backoff::default(), restarts: 0, next: None, stopping: None, restarting: false });
                     added += 1;
                 }
                 // a builtin is a boot step: not done again
@@ -1168,6 +1179,16 @@ pub fn main() -> ! {
             }
             let now = Instant::now();
             for i in 0..init.svcs.len() {
+                // asked to stop and still there after STOP_GRACE: its whole group is killed, so a
+                // second copy never runs beside it
+                if let (Some(pid), Some(t)) = (init.svcs[i].pid, init.svcs[i].stopping) {
+                    if now.duration_since(t) >= crate::STOP_GRACE {
+                        log(&format!("{} did not end in {} s: killed", init.svcs[i].name, crate::STOP_GRACE.as_secs()));
+                        // SAFETY: kill(2) to the service's process group (it called setsid).
+                        unsafe { kill(-pid, SIGKILL) };
+                        init.svcs[i].stopping = Some(now);
+                    }
+                }
                 if init.svcs[i].state == State::Waiting && init.svcs[i].pid.is_none() && init.svcs[i].next.is_some_and(|t| t <= now) {
                     init.spawn(i);
                 }
@@ -1227,7 +1248,7 @@ fn boot(&mut self) {
                 Ok(Step::Builtin(b)) => {
                     builtin(&b);
                     if !self.svcs.iter().any(|s| s.name == b) {
-                        self.svcs.push(Svc { name: b, kind: Kind::Builtin, pid: None, state: State::Done, backoff: Backoff::default(), restarts: 0, next: None });
+                        self.svcs.push(Svc { name: b, kind: Kind::Builtin, pid: None, state: State::Done, backoff: Backoff::default(), restarts: 0, next: None, stopping: None, restarting: false });
                     }
                 }
                 Ok(Step::Phai(s)) if s.once => {
@@ -1235,11 +1256,11 @@ fn boot(&mut self) {
                         run(b, Duration::from_secs(60), &s.log);
                     }
                     ok = run(&s.run, Duration::from_secs(120), &s.log);
-                    self.svcs.push(Svc { name: name.clone(), kind: Kind::Phai(s), pid: None, state: if ok { State::Done } else { State::Failed }, backoff: Backoff::default(), restarts: 0, next: None });
+                    self.svcs.push(Svc { name: name.clone(), kind: Kind::Phai(s), pid: None, state: if ok { State::Done } else { State::Failed }, backoff: Backoff::default(), restarts: 0, next: None, stopping: None, restarting: false });
                 }
                 Ok(Step::Phai(s)) => {
                     let ready = s.ready.clone();
-                    self.svcs.push(Svc { name: name.clone(), kind: Kind::Phai(s), pid: None, state: State::Waiting, backoff: Backoff::default(), restarts: 0, next: None });
+                    self.svcs.push(Svc { name: name.clone(), kind: Kind::Phai(s), pid: None, state: State::Waiting, backoff: Backoff::default(), restarts: 0, next: None, stopping: None, restarting: false });
                     let i = self.svcs.len() - 1;
                     self.spawn(i);
                     ok = self.svcs[i].pid.is_some();
@@ -1257,7 +1278,7 @@ fn boot(&mut self) {
                 }
                 Ok(Step::OpenRc(n)) => {
                     ok = run(&script_cmd(&n, "start"), Duration::from_secs(90), STEP_LOG);
-                    self.svcs.push(Svc { name: n, kind: Kind::OpenRc, pid: None, state: if ok { State::Done } else { State::Failed }, backoff: Backoff::default(), restarts: 0, next: None });
+                    self.svcs.push(Svc { name: n, kind: Kind::OpenRc, pid: None, state: if ok { State::Done } else { State::Failed }, backoff: Backoff::default(), restarts: 0, next: None, stopping: None, restarting: false });
                 }
                 Err(e) => {
                     log(&format!("{name}: {e}"));
@@ -1284,7 +1305,7 @@ fn boot(&mut self) {
         log(&format!("{BOOT_TIMES}: {e}"));
     }
     for (tty, cmd) in inittab_respawns(&std::fs::read_to_string("/etc/inittab").unwrap_or_default()) {
-        self.svcs.push(Svc { name: format!("getty-{tty}"), kind: Kind::Getty(cmd), pid: None, state: State::Waiting, backoff: Backoff::default(), restarts: 0, next: None });
+        self.svcs.push(Svc { name: format!("getty-{tty}"), kind: Kind::Getty(cmd), pid: None, state: State::Waiting, backoff: Backoff::default(), restarts: 0, next: None, stopping: None, restarting: false });
         let i = self.svcs.len() - 1;
         self.spawn(i);
     }

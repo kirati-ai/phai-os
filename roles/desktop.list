@@ -1,11 +1,6 @@
 # A person's computer (เดสก์ท็อปไผ่ · Phai Desktop): on top of roles/common.list. The programs a person
 # uses every day (decision 51), the laptop's Wi-Fi, Bluetooth and sound.
 
-# rc-service, rc-update, rc-status ask phai-init (phai-rc)
-/usr/local/sbin/rc-service
-/usr/local/sbin/rc-update
-/usr/local/sbin/rc-status
-
 # programs
 /usr/local/bin/phai-center
 /usr/local/bin/phai-win

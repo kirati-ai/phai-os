@@ -227,3 +227,21 @@ fn swap_lines_of_fstab() {
     assert_eq!(active_swaps(proc_swaps), ["/dev/sda3", "/my swap"]);
     assert!(active_swaps("Filename\tType\tSize\tUsed\tPriority\n").is_empty());
 }
+
+/// A restart asked for is not a fall: no wait, nothing counted, and never "broken" however often
+/// it is asked; a fall still waits longer each time and gives up at ten in a minute.
+#[test]
+fn a_restart_asked_for_is_not_a_fall() {
+    let mut b = Backoff::default();
+    for k in 0..50 {
+        assert_eq!(ended(false, true, false, &mut b, k as f64 * 0.5), Ended::Restart);
+    }
+    assert_eq!(ended(false, false, false, &mut b, 30.0), Ended::Again(Duration::from_secs(1)), "the restarts left no wait behind");
+    assert_eq!(ended(false, false, false, &mut b, 31.0), Ended::Again(Duration::from_secs(2)));
+    assert_eq!(ended(true, true, false, &mut b, 32.0), Ended::Leave, "stopped wins");
+    assert_eq!(ended(false, false, true, &mut b, 33.0), Ended::Done);
+    let mut b = Backoff::default();
+    let falls: Vec<Ended> = (0..10).map(|k| ended(false, false, false, &mut b, k as f64)).collect();
+    assert_eq!(falls[9], Ended::GiveUp);
+    assert!(STOP_GRACE >= Duration::from_secs(5));
+}
