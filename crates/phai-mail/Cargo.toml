@@ -8,6 +8,7 @@ authors.workspace = true
 license.workspace = true
 
 [dependencies]
+phai-discover = { path = "../phai-discover" }
 phai-sys = { path = "../phai-sys" }
 phai-ssh = { path = "../phai-ssh" }
 
@@ -15,6 +16,5 @@ phai-ssh = { path = "../phai-ssh" }
 [target.'cfg(target_os = "linux")'.dependencies]
 phai-tls = { path = "../phai-tls" }
 phai-crypto = { path = "../phai-crypto" }
-phai-discover = { path = "../phai-discover" }
 phai-web = { path = "../phai-web" }
 phai-dhcp = { path = "../phai-dhcp" }

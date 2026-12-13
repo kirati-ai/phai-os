@@ -1,12 +1,15 @@
 //! `phai-mail serve`: the office's mail server (docs/mail.md): mail taken in on port 25 (SMTP),
-//! read on 143 (IMAP with STARTTLS) and 993 (IMAP in TLS). Starts as root to take the ports,
+//! read on 143 (IMAP with STARTTLS) and 993 (IMAP in TLS), sent by the office's people on 587
+//! (submission with STARTTLS) and 465 (in TLS), and sent out from the queue when `send-out = yes`. Starts as root to take the ports,
 //! becomes its own user `phai-mail` (with the `shadow` group, to see who is closed) before the
 //! first connection, and answers each connection in a thread of its own, at most 100 at once
 //! and 10 waiting from one address (phai-ssh's guard). Every 2 s the settings, the people
 //! (passwd, group, shadow) and the certificate are looked at again when their files changed.
 //!
-//! `phai-mail send --to ADDRESS [--from ADDRESS] [--server HOST:PORT] [--starttls]`: a message
-//! from standard input given to a server, for trying the role (no swaks on the CD).
+//! `phai-mail send --to ADDRESS [--from ADDRESS] [--server HOST:PORT] [--starttls | --tls]
+//! [--user NAME]`: a message from standard input given to a server, for trying the role (no swaks
+//! on the CD). `--tls` is TLS from the start (465); `--user` logs in (AUTH PLAIN) with the password
+//! in the environment's PHAI_MAIL_PASSWORD (never on the command line, where `ps` shows it).
 
 use std::process::ExitCode;
 
@@ -15,12 +18,13 @@ fn main() -> ExitCode {
     let r = match args.first().map(String::as_str) {
         Some("serve") if args.len() == 1 => linux::serve(),
         Some("send") => send(&args[1..]),
+        Some("mx") if args.len() == 2 => mx(&args[1]),
         Some("--version") => {
             println!("phai-mail {}", env!("CARGO_PKG_VERSION"));
             return ExitCode::SUCCESS;
         }
         _ => {
-            eprintln!("usage: phai-mail serve\n       phai-mail send --to ADDRESS [--from ADDRESS] [--server HOST:PORT] [--starttls] < MESSAGE");
+            eprintln!("usage: phai-mail serve\n       phai-mail send --to ADDRESS [--from ADDRESS] [--server HOST:PORT] [--starttls | --tls] [--user NAME] < MESSAGE\n       phai-mail mx DOMAIN");
             return ExitCode::from(2);
         }
     };
@@ -33,6 +37,23 @@ fn main() -> ExitCode {
     }
 }
 
+/// Where a domain's mail would go, as the queue sees it: the MX hosts in order and their addresses.
+fn mx(domain: &str) -> Result<(), String> {
+    use phai_mail::resolve::{self, Mx};
+    let servers = resolve::nameservers(&std::fs::read_to_string("/etc/resolv.conf").unwrap_or_default());
+    println!("name servers: {servers:?}");
+    match resolve::mx(&servers, domain)? {
+        Mx::Hosts(h) => {
+            for host in h {
+                println!("{host} {:?}", resolve::addresses(&servers, &host));
+            }
+        }
+        Mx::NoDomain => println!("{domain}: no such domain (mail to it fails at once)"),
+        Mx::NoMail => println!("{domain}: takes no mail (null MX, RFC 7505)"),
+    }
+    Ok(())
+}
+
 /// The client side, enough to try a server: EHLO, (STARTTLS,) MAIL, RCPT, DATA with dots
 /// doubled and bare line ends made CRLF, QUIT. Every reply is printed.
 fn send(args: &[String]) -> Result<(), String> {
@@ -41,6 +62,8 @@ fn send(args: &[String]) -> Result<(), String> {
     let mut from = String::new();
     let mut server = "127.0.0.1:25".to_string();
     let mut starttls = false;
+    let mut implicit = false;
+    let mut user: Option<String> = None;
     let mut i = 0;
     while i < args.len() {
         let next = || args.get(i + 1).cloned().ok_or(format!("{} needs a value", args[i]));
@@ -48,11 +71,16 @@ fn send(args: &[String]) -> Result<(), String> {
             "--to" => to.push(next()?),
             "--from" => from = next()?,
             "--server" => server = next()?,
-            "--starttls" => {
-                starttls = true;
+            "--starttls" | "--tls" => {
+                if args[i] == "--tls" {
+                    implicit = true;
+                } else {
+                    starttls = true;
+                }
                 i += 1;
                 continue;
             }
+            "--user" => user = Some(next()?),
             a => return Err(format!("unknown: {a}")),
         }
         i += 2;
@@ -87,12 +115,14 @@ fn send(args: &[String]) -> Result<(), String> {
         Ok(code)
     };
     let mut plain = s;
-    let mut io: Box<dyn ReadWrite> = if starttls {
+    let mut io: Box<dyn ReadWrite> = if starttls || implicit {
         #[cfg(target_os = "linux")]
         {
-            let said = phai_tls::starttls::smtp(&mut plain, &host).map_err(|e| format!("STARTTLS: {e:?}"))?;
-            for l in said {
-                println!("< {l}");
+            if starttls {
+                let said = phai_tls::starttls::smtp(&mut plain, &host).map_err(|e| format!("STARTTLS: {e:?}"))?;
+                for l in said {
+                    println!("< {l}");
+                }
             }
             // the server's name checked against this machine's roots and the office's authority
             let mut roots = phai_tls::cert::system_roots();
@@ -102,7 +132,11 @@ fn send(args: &[String]) -> Result<(), String> {
             let name = server.rsplit_once(':').map(|(h, _)| h.trim_matches(['[', ']'])).unwrap_or(&server).to_string();
             let t = phai_tls::Tls::connect(plain, &name, phai_tls::Verify::Roots(roots)).map_err(|e| format!("TLS: {e:?}"))?;
             println!("(TLS 1.3, {name} checked)");
-            Box::new(t)
+            let mut t: Box<dyn ReadWrite> = Box::new(t);
+            if implicit && talk(&mut *t, None)? != 220 {
+                return Err("the server did not greet".into());
+            }
+            t
         }
         #[cfg(not(target_os = "linux"))]
         return Err("--starttls is for Linux".into());
@@ -115,6 +149,16 @@ fn send(args: &[String]) -> Result<(), String> {
     let io = &mut *io;
     if talk(io, Some(&format!("EHLO {host}")))? != 250 {
         return Err("EHLO refused".into());
+    }
+    if let Some(u) = &user {
+        let pass = std::env::var("PHAI_MAIL_PASSWORD").map_err(|_| "--user needs PHAI_MAIL_PASSWORD in the environment".to_string())?;
+        let token = phai_mail::dsn::b64(format!("\0{u}\0{pass}").as_bytes());
+        io.write_all(format!("AUTH PLAIN {token}\r\n").as_bytes()).map_err(|e| e.to_string())?;
+        println!("> AUTH PLAIN (hidden)");
+        if talk(io, None)? != 235 {
+            let _ = talk(io, Some("QUIT"));
+            return Err("login refused".into());
+        }
     }
     let param = if utf8 { " SMTPUTF8" } else { "" };
     if talk(io, Some(&format!("MAIL FROM:<{from}>{param}")))? != 250 {
@@ -182,11 +226,16 @@ mod linux {
 #[cfg(target_os = "linux")]
 mod linux {
     use phai_mail::book::Book;
+    use phai_mail::client::{self, Client, Outcome};
     use phai_mail::imap;
+    use phai_mail::outbound::{self, Net, Work};
+    use phai_mail::queue;
+    use phai_mail::resolve::{self, Mx};
     use phai_mail::mailbox::Locks;
     use phai_mail::maildir::{self, FsStore};
     use phai_mail::settings::Settings;
-    use phai_mail::smtp::{self, Conn, Ctx, End};
+    use phai_mail::smtp::{self, Conn, Ctx, End, Submit};
+    use std::collections::HashSet;
     use phai_ssh::guard::{Guard, Refused};
     use std::fs::File;
     use std::io::{self, Read, Write};
@@ -259,6 +308,8 @@ mod linux {
         active: AtomicUsize,
         offset: AtomicI32,
         log: Mutex<Option<(File, u64)>>,
+        /// Queued messages being sent now (one sender each).
+        sending: Mutex<HashSet<String>>,
     }
 
     impl Shared {
@@ -331,13 +382,15 @@ mod linux {
 
     fn status(k: &Known, tls: bool) {
         let mut t = format!(
-            "state = {}\ndomains = {}\nhostname = {}\nports = 25 143 993\nstarttls = {}\npeople = {}\ngroups = {}\npid = {}\n",
+            "state = {}\ndomains = {}\nhostname = {}\nports = 25 143 465 587 993\nstarttls = {}\nsend-out = {}\npeople = {}\ngroups = {}\nqueue = {}\npid = {}\n",
             if k.reason.is_some() { "settings" } else { "serving" },
             k.settings.domains.join(" "),
             k.settings.hostname,
             if tls { "yes" } else { "no" },
+            if k.settings.send_out { "yes" } else { "no" },
             k.book.people.len(),
             k.book.groups.len(),
+            queue::ids(std::path::Path::new(BOXES)).len(),
             std::process::id()
         );
         if let Some(r) = &k.reason {
@@ -396,7 +449,7 @@ mod linux {
         // each service on IPv4 and, where the machine has it, IPv6
         let mut listeners = Vec::new();
         let mut v6_all = true;
-        for (port, kind) in [(25u16, Kind::Smtp), (143, Kind::Imap), (993, Kind::Imaps)] {
+        for (port, kind) in [(25u16, Kind::Smtp), (143, Kind::Imap), (993, Kind::Imaps), (587, Kind::Submit), (465, Kind::Submits)] {
             listeners.push((TcpListener::bind(("0.0.0.0", port)).map_err(|e| format!("port {port}: {e}"))?, kind));
             match phai_discover::net::tcp6(port) {
                 Ok(l) => listeners.push((l, kind)),
@@ -432,10 +485,10 @@ mod linux {
             }
         };
         say(&format!(
-            "mail for {} on ports 25, 143 and 993 ({}){}",
+            "mail for {} on ports 25, 143, 465, 587 and 993 ({}){}",
             k.settings.domains.join(", "),
             if v6_all { "IPv4 and IPv6" } else { "IPv4" },
-            if tls.is_some() { " with TLS" } else { "; 993 and STARTTLS wait for the certificate" }
+            if tls.is_some() { " with TLS" } else { "; 993, 465 and STARTTLS wait for the certificate" }
         ));
         status(&k, tls.is_some());
         let store = FsStore::new(BOXES, &k.settings.hostname);
@@ -446,6 +499,7 @@ mod linux {
             guard: Guard::new(),
             locks: Locks::default(),
             append_bytes: AtomicU64::new(0),
+            sending: Mutex::new(HashSet::new()),
             active: AtomicUsize::new(0),
             offset: AtomicI32::new(phai_sys::tz::local_offset(now() as i64)),
             log: Mutex::new(None),
@@ -453,6 +507,10 @@ mod linux {
         for (l, kind) in listeners {
             let sh = shared.clone();
             std::thread::Builder::new().name("accept".into()).spawn(move || accept(l, kind, sh)).map_err(|e| e.to_string())?;
+        }
+        {
+            let sh = shared.clone();
+            std::thread::Builder::new().name("outgoing".into()).spawn(move || outgoing(sh)).map_err(|e| e.to_string())?;
         }
         watch(&shared);
         let _ = std::fs::remove_file(STATUS);
@@ -509,6 +567,9 @@ mod linux {
         Smtp,
         Imap,
         Imaps,
+        /// Submission with STARTTLS (587), and in TLS from the start (465, RFC 8314).
+        Submit,
+        Submits,
     }
 
     fn accept(l: TcpListener, kind: Kind, shared: Arc<Shared>) {
@@ -526,10 +587,9 @@ mod linux {
             shared.active.fetch_add(1, Ordering::SeqCst);
             let sh = shared.clone();
             let spawned = std::thread::Builder::new().stack_size(256 << 10).spawn(move || {
-                if kind == Kind::Smtp {
-                    connection(s, peer, &sh);
-                } else {
-                    imap_connection(s, peer, kind == Kind::Imaps, &sh);
+                match kind {
+                    Kind::Smtp | Kind::Submit | Kind::Submits => connection(s, peer, kind, &sh),
+                    Kind::Imap | Kind::Imaps => imap_connection(s, peer, kind == Kind::Imaps, &sh),
                 }
                 sh.active.fetch_sub(1, Ordering::SeqCst);
             });
@@ -598,20 +658,25 @@ mod linux {
         }
     }
 
-    fn connection(mut s: TcpStream, peer: SocketAddr, shared: &Arc<Shared>) {
+    /// Port 25 (mail coming in), 587 and 465 (the office's people sending).
+    fn connection(s: TcpStream, peer: SocketAddr, kind: Kind, shared: &Arc<Shared>) {
         let _ = s.set_write_timeout(Some(Duration::from_secs(WRITE_SECONDS)));
-        let _ticket = match shared.guard.admit(peer.ip(), now()) {
+        let implicit_tls = kind == Kind::Submits;
+        let ticket = match shared.guard.admit(peer.ip(), now()) {
             Ok(t) => t,
             Err(r) => {
                 let why = match r {
                     Refused::Penalised(_) | Refused::TooMany => "Too many connections from your address",
                     Refused::Busy => "Too busy now",
                 };
-                let _ = s.write_all(format!("421 4.7.0 {why}, try later\r\n").as_bytes());
+                if !implicit_tls {
+                    let _ = (&s).write_all(format!("421 4.7.0 {why}, try later\r\n").as_bytes());
+                }
                 let _ = s.shutdown(Shutdown::Both);
                 return;
             }
         };
+        let ticket = std::cell::RefCell::new(ticket);
         let k = shared.known.read().unwrap_or_else(|e| e.into_inner()).clone();
         let tls = shared.tls.read().unwrap_or_else(|e| e.into_inner()).clone();
         let clock = || {
@@ -619,16 +684,38 @@ mod linux {
             (t, shared.offset.load(Ordering::Relaxed))
         };
         let log = |l: &str| shared.log(l);
-        let ctx = Ctx { settings: &k.settings, book: &k.book, store: &shared.store, peer: peer.ip(), tls_ready: tls.is_some(), clock: &clock, log: &log };
+        let failed = || shared.guard.failed(&ticket.borrow(), now());
+        let logged_in = || shared.guard.logged_in(&mut ticket.borrow_mut());
+        let ctx = |tls_ready| Ctx {
+            settings: &k.settings,
+            book: &k.book,
+            store: &shared.store,
+            peer: peer.ip(),
+            tls_ready,
+            clock: &clock,
+            log: &log,
+            submit: (kind != Kind::Smtp).then_some(Submit { password_ok: &password_ok, failed: &failed, logged_in: &logged_in }),
+        };
         let Ok(raw) = s.try_clone() else { return };
-        if let Ok(End::StartTls(Plain(s))) = smtp::serve(Plain(s), &ctx, false) {
-            let Some(cfg) = tls else { return };
+        let secure = |s: TcpStream| -> Option<Secure> {
+            let cfg = tls.as_ref()?;
             let _ = s.set_read_timeout(Some(Duration::from_secs(HANDSHAKE_SECONDS)));
-            match phai_tls::Tls::accept(s, &cfg) {
-                Ok(t) => {
-                    let _ = smtp::serve(Secure::new(t), &ctx, true);
+            match phai_tls::Tls::accept(s, cfg) {
+                Ok(t) => Some(Secure::new(t)),
+                Err(e) => {
+                    shared.log(&format!("{}: TLS: {e:?}", peer.ip()));
+                    None
                 }
-                Err(e) => shared.log(&format!("{}: TLS: {e:?}", peer.ip())),
+            }
+        };
+        if implicit_tls {
+            if let Some(t) = secure(s) {
+                // in TLS from the start: the greeting is said inside it
+                let _ = smtp::serve_in_tls(t, &ctx(true));
+            }
+        } else if let Ok(End::StartTls(Plain(s))) = smtp::serve(Plain(s), &ctx(tls.is_some()), false) {
+            if let Some(t) = secure(s) {
+                let _ = smtp::serve(t, &ctx(true), true);
             }
         }
         let _ = raw.shutdown(Shutdown::Both);
@@ -707,4 +794,188 @@ mod linux {
         }
         let _ = raw.shutdown(Shutdown::Both);
     }
+
+    /// At most this many messages being sent at once.
+    const MAX_SENDING: usize = 4;
+    /// How often the queue is looked at.
+    const QUEUE_LOOK: Duration = Duration::from_secs(5);
+    const CONNECT_SECONDS: u64 = 30;
+    /// RFC 5321 4.5.3.2: 5 minutes for each reply, 10 for the one after the message.
+    const REPLY_SECONDS: u64 = 10 * 60;
+
+    /// The queue looked at every few seconds; each message due is given to a sender thread of
+    /// its own (at most [`MAX_SENDING`]), never two for the same message.
+    fn outgoing(shared: Arc<Shared>) {
+        let root = std::path::Path::new(BOXES);
+        while !STOP.load(Ordering::SeqCst) {
+            std::thread::sleep(QUEUE_LOOK);
+            let t = now();
+            for id in queue::ids(root) {
+                let mut sending = shared.sending.lock().unwrap_or_else(|e| e.into_inner());
+                if sending.len() >= MAX_SENDING {
+                    break;
+                }
+                if sending.contains(&id) {
+                    continue;
+                }
+                // only messages due now take a thread
+                match queue::load(root, &id, t) {
+                    Some(e) if e.next <= t => {}
+                    _ => continue,
+                }
+                sending.insert(id.clone());
+                drop(sending);
+                let sh = shared.clone();
+                let started = std::thread::Builder::new().name("send".into()).stack_size(512 << 10).spawn({
+                    let id = id.clone();
+                    move || {
+                        let k = sh.known.read().unwrap_or_else(|e| e.into_inner()).clone();
+                        let log = |l: &str| sh.log(l);
+                        let w = Work { root, settings: &k.settings, book: &k.book, store: &sh.store, now: now(), offset: sh.offset.load(Ordering::Relaxed), log: &log };
+                        let net = RealNet { settings: &k.settings, log: &log };
+                        outbound::work(&w, &id, &net, false);
+                        sh.sending.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+                    }
+                });
+                if started.is_err() {
+                    shared.sending.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+                }
+            }
+        }
+    }
+
+    struct RealNet<'a> {
+        settings: &'a Settings,
+        log: &'a dyn Fn(&str),
+    }
+
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum Mode {
+        /// STARTTLS with the server's name checked against the machine's roots.
+        Checked,
+        /// STARTTLS not checked (RFC 7435: still kept from those who only listen).
+        Unchecked,
+        /// No TLS: the server could not do it.
+        Plain,
+    }
+
+    enum Tried {
+        Done(Vec<Outcome>),
+        /// This address could not be used; the next one may.
+        Next(String),
+        /// TLS failed: the same address again, in the next mode.
+        Tls(String),
+    }
+
+    fn all(n: usize, o: Outcome) -> Vec<Outcome> {
+        vec![o; n]
+    }
+
+    impl Net for RealNet<'_> {
+        fn deliver(&self, domain: &str, from: &str, rcpts: &[String], message: &std::path::Path) -> Vec<Outcome> {
+            let servers = resolve::nameservers(&std::fs::read_to_string("/etc/resolv.conf").unwrap_or_default());
+            let targets: Vec<(String, u16)> = match &self.settings.send_via {
+                Some(v) => vec![v.clone()],
+                None => match resolve::mx(&servers, domain) {
+                    Ok(Mx::Hosts(h)) => h.into_iter().map(|h| (h, 25)).collect(),
+                    Ok(Mx::NoDomain) => return all(rcpts.len(), Outcome::Never(format!("5.1.2 The domain {domain} does not exist"), 0)),
+                    Ok(Mx::NoMail) => return all(rcpts.len(), Outcome::Never(format!("5.1.10 The domain {domain} takes no mail (null MX, RFC 7505)"), 0)),
+                    Err(e) => return all(rcpts.len(), Outcome::Later(format!("4.4.3 DNS: {e}"), 0)),
+                },
+            };
+            let size = std::fs::metadata(message).map(|m| m.len()).unwrap_or(0);
+            let eight = File::open(message).and_then(|mut f| client::eight_bit(&mut f)).unwrap_or(true);
+            let mut last = String::from("no address to connect to");
+            for (host, port) in targets {
+                for ip in resolve::addresses(&servers, &host).into_iter().take(4) {
+                    let mut mode = Mode::Checked;
+                    loop {
+                        match self.attempt(&host, SocketAddr::new(ip, port), mode, from, rcpts, message, size, eight) {
+                            Tried::Done(o) => return o,
+                            Tried::Next(e) => {
+                                last = format!("{host} [{ip}]: {e}");
+                                break;
+                            }
+                            Tried::Tls(e) => {
+                                (self.log)(&format!("{host} [{ip}]: TLS {mode:?}: {e}"));
+                                mode = match mode {
+                                    Mode::Checked => Mode::Unchecked,
+                                    _ => Mode::Plain,
+                                };
+                            }
+                        }
+                    }
+                }
+            }
+            all(rcpts.len(), Outcome::Later(format!("4.4.1 {last}"), 0))
+        }
+    }
+
+    impl RealNet<'_> {
+        #[allow(clippy::too_many_arguments)]
+        fn attempt(&self, host: &str, addr: SocketAddr, mode: Mode, from: &str, rcpts: &[String], message: &std::path::Path, size: u64, eight: bool) -> Tried {
+            let s = match TcpStream::connect_timeout(&addr, Duration::from_secs(CONNECT_SECONDS)) {
+                Ok(s) => s,
+                Err(e) => return Tried::Next(e.to_string()),
+            };
+            let _ = s.set_read_timeout(Some(Duration::from_secs(REPLY_SECONDS)));
+            let _ = s.set_write_timeout(Some(Duration::from_secs(REPLY_SECONDS)));
+            let me = self.settings.hostname.clone();
+            let mut c = Client::new(s);
+            let greet = match c.reply() {
+                Ok(r) => r,
+                Err(e) => return Tried::Next(e.to_string()),
+            };
+            if greet.code != 220 {
+                return Tried::Next(greet.text());
+            }
+            let (_, caps) = match c.hello(&me) {
+                Ok(x) => x,
+                Err(e) => return Tried::Next(e.to_string()),
+            };
+            let mut talk: Client<Box<dyn RW>>;
+            let mut caps = caps;
+            if caps.starttls && mode != Mode::Plain {
+                match c.command("STARTTLS") {
+                    Ok(r) if r.code == 220 => {}
+                    Ok(_) => return Tried::Tls("STARTTLS refused".into()),
+                    Err(e) => return Tried::Next(e.to_string()),
+                }
+                let s = match c.into_inner() {
+                    Ok(s) => s,
+                    Err(e) => return Tried::Next(e.to_string()),
+                };
+                let verify = if mode == Mode::Checked { phai_tls::Verify::Roots(phai_tls::cert::system_roots()) } else { phai_tls::Verify::None };
+                let t = match phai_tls::Tls::connect(s, host, verify) {
+                    Ok(t) => t,
+                    Err(e) => return Tried::Tls(format!("{e:?}")),
+                };
+                talk = Client::new(Box::new(t));
+                caps = match talk.hello(&me) {
+                    Ok((_, c)) => c,
+                    Err(e) => return Tried::Next(e.to_string()),
+                };
+            } else {
+                talk = match c.into_inner() {
+                    Ok(s) => Client::new(Box::new(s)),
+                    Err(e) => return Tried::Next(e.to_string()),
+                };
+            }
+            let mut f = match File::open(message) {
+                Ok(f) => f,
+                Err(e) => return Tried::Done(all(rcpts.len(), Outcome::Later(format!("4.3.0 the queued message: {e}"), 0))),
+            };
+            match talk.transfer(&caps, from, rcpts, &mut f, size, eight) {
+                Ok(o) => {
+                    talk.quit();
+                    Tried::Done(o)
+                }
+                // cut while talking: not known whether it arrived; tried again (RFC 5321 6.1)
+                Err(e) => Tried::Done(all(rcpts.len(), Outcome::Later(format!("4.4.2 {host}: {e}"), 0))),
+            }
+        }
+    }
+
+    trait RW: Read + Write {}
+    impl<T: Read + Write> RW for T {}
 }

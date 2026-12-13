@@ -5,7 +5,8 @@
 //! the others' links back out, so the sender's retry brings no copies twice. A machine that dies
 //! halfway leaves only a file in `.tmp/`, removed by [`clean_tmp`] when it is 36 hours old.
 
-use crate::smtp::{Draft, Store};
+use crate::queue;
+use crate::smtp::{Draft, Outgoing, Store};
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -113,12 +114,20 @@ impl Draft for FsDraft {
         self.file.as_mut().ok_or_else(|| io::Error::other("closed"))?.write_all(b)
     }
 
-    fn finish(mut self: Box<Self>, boxes: &[String]) -> Result<String, String> {
+    fn finish(mut self: Box<Self>, boxes: &[String], out: Option<&Outgoing>) -> Result<String, String> {
         let file = self.file.take().ok_or("closed")?;
         file.sync_all().map_err(|e| e.to_string())?;
         drop(file);
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
         let name = format!("{}.M{}P{}Q{}.{},S={}", now.as_secs(), now.subsec_micros(), std::process::id(), self.seq, self.host, self.size);
+        // the way out first: when a box then fails, it is taken back with the boxes' links
+        let queued = match out {
+            Some(o) if !o.to.is_empty() => {
+                queue::add(&self.root, &self.path, &name, &o.from, &o.to, now.as_secs()).map_err(|e| format!("the queue: {e}"))?;
+                true
+            }
+            _ => false,
+        };
         let mut made: Vec<PathBuf> = Vec::new();
         for b in boxes {
             let res = make_box(&self.root, b).and_then(|dir| {
@@ -130,6 +139,9 @@ impl Draft for FsDraft {
                 Err(e) => {
                     for m in &made {
                         let _ = fs::remove_file(m);
+                    }
+                    if queued {
+                        queue::remove(&self.root, &name);
                     }
                     return Err(format!("box {b}: {e}"));
                 }

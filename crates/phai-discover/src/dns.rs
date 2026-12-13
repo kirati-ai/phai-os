@@ -6,6 +6,8 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 
 pub const TYPE_A: u16 = 1;
 pub const TYPE_PTR: u16 = 12;
+/// RFC 1035 3.3.9: where a domain's mail goes.
+pub const TYPE_MX: u16 = 15;
 pub const TYPE_TXT: u16 = 16;
 pub const TYPE_AAAA: u16 = 28;
 pub const TYPE_SRV: u16 = 33;
@@ -70,6 +72,8 @@ pub enum Data {
     Srv { priority: u16, weight: u16, port: u16, target: Name },
     /// RFC 1035 3.3.14: strings of at most 255 bytes each.
     Txt(Vec<Vec<u8>>),
+    /// RFC 1035 3.3.9: the lower preference is tried first.
+    Mx { preference: u16, exchange: Name },
     Other(u16, Vec<u8>),
 }
 
@@ -81,6 +85,7 @@ impl Data {
             Data::Ptr(_) => TYPE_PTR,
             Data::Srv { .. } => TYPE_SRV,
             Data::Txt(_) => TYPE_TXT,
+            Data::Mx { .. } => TYPE_MX,
             Data::Other(t, _) => *t,
         }
     }
@@ -151,6 +156,10 @@ impl Message {
                     if strings.is_empty() {
                         rdata.push(0); // RFC 6763 6.1: an empty TXT is one empty string
                     }
+                }
+                Data::Mx { preference, exchange } => {
+                    rdata.extend_from_slice(&preference.to_be_bytes());
+                    exchange.write(&mut rdata);
                 }
                 Data::Other(_, b) => rdata.extend_from_slice(b),
             }
@@ -255,6 +264,7 @@ impl<'a> Reader<'a> {
                 Data::Aaaa(Ipv6Addr::from(b))
             }
             TYPE_PTR => Data::Ptr(self.name()?),
+            TYPE_MX if len >= 3 => Data::Mx { preference: self.u16()?, exchange: self.name()? },
             TYPE_SRV if len >= 7 => Data::Srv { priority: self.u16()?, weight: self.u16()?, port: self.u16()?, target: self.name()? },
             TYPE_TXT => {
                 let mut strings = Vec::new();
@@ -439,5 +449,22 @@ mod tests {
         b.extend_from_slice(&[0, 28, 0, 1, 0, 0, 0, 1, 0, 15]);
         b.extend_from_slice(&[7; 15]);
         assert_eq!(parse(&b).unwrap().answers[0].data, Data::Other(28, vec![7; 15]));
+    }
+
+    #[test]
+    fn mail_exchanges() {
+        // a response for example.co.th MX: the exchange's name points back into the question
+        let mut b = vec![0x12, 0x34, 0x81, 0x80, 0, 1, 0, 1, 0, 0, 0, 0];
+        for l in ["example", "co", "th"] {
+            b.push(l.len() as u8);
+            b.extend_from_slice(l.as_bytes());
+        }
+        b.extend_from_slice(&[0, 0, 15, 0, 1]);
+        // answer: name = pointer to 12; MX; IN; ttl 300; rdata: 10, "mx" + pointer to 12
+        b.extend_from_slice(&[0xc0, 12, 0, 15, 0, 1, 0, 0, 1, 44, 0, 7, 0, 10, 2, b'm', b'x', 0xc0, 12]);
+        let m = parse(&b).unwrap();
+        assert_eq!(m.answers[0].data, Data::Mx { preference: 10, exchange: Name::new("mx.example.co.th") });
+        let back = parse(&m.to_bytes()).unwrap();
+        assert_eq!(back.answers[0].data, m.answers[0].data);
     }
 }

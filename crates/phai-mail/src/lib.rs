@@ -9,11 +9,16 @@
 
 pub mod addr;
 pub mod book;
+pub mod client;
+pub mod dsn;
 pub mod imap;
 pub mod imapwire;
 pub mod mailbox;
 pub mod maildir;
 pub mod mime;
+pub mod outbound;
+pub mod queue;
+pub mod resolve;
 pub mod settings;
 pub mod smtp;
 
@@ -21,3 +26,5 @@ pub mod smtp;
 mod tests;
 #[cfg(test)]
 mod tests_imap;
+#[cfg(test)]
+mod tests_send;

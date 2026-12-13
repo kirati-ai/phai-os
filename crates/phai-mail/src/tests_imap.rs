@@ -203,7 +203,7 @@ fn deliver_to(root: &Path, login: &str, msg: &str) {
     let st = FsStore::new(root, "srv");
     let mut d = st.draft().unwrap();
     d.write(msg.as_bytes()).unwrap();
-    d.finish(&[login.to_string()]).unwrap();
+    d.finish(&[login.to_string()], None).unwrap();
 }
 
 impl Drop for Rig {

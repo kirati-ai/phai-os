@@ -146,7 +146,7 @@ impl Draft for MemDraft {
         self.0.extend_from_slice(b);
         Ok(())
     }
-    fn finish(self: Box<Self>, boxes: &[String]) -> Result<String, String> {
+    fn finish(self: Box<Self>, boxes: &[String], _: Option<&smtp::Outgoing>) -> Result<String, String> {
         let mut k = self.1 .0.borrow_mut();
         k.push((boxes.to_vec(), self.0));
         Ok(format!("m{}", k.len()))
@@ -181,7 +181,7 @@ fn talk_with(input: &str, max_mib: u64, room: bool, tls_ready: bool) -> Run {
     let out = Rc::new(RefCell::new(Vec::new()));
     let log = RefCell::new(Vec::new());
     let logf = |s: &str| log.borrow_mut().push(s.to_string());
-    let ctx = Ctx { settings: &settings, book: &book, store: &store, peer: "192.168.50.101".parse::<IpAddr>().unwrap(), tls_ready, clock: &|| (1_797_130_801, 25200), log: &logf };
+    let ctx = Ctx { settings: &settings, book: &book, store: &store, peer: "192.168.50.101".parse::<IpAddr>().unwrap(), tls_ready, clock: &|| (1_797_130_801, 25200), log: &logf, submit: None };
     let end = match smtp::serve(Pipe { input: io::Cursor::new(input.as_bytes().to_vec()), out: out.clone() }, &ctx, false).unwrap() {
         End::Quit => "quit",
         End::Closed => "closed",
@@ -344,7 +344,7 @@ fn maildir_one_copy_many_boxes() {
     let store = FsStore::new(&root, host);
     let mut d = store.draft().unwrap();
     d.write(b"Subject: x\r\n\r\nbody\r\n").unwrap();
-    let name = d.finish(&["somchai".into(), "suda".into()]).unwrap();
+    let name = d.finish(&["somchai".into(), "suda".into()], None).unwrap();
     assert!(name.ends_with(if cfg!(unix) { ".srv\\057x\\072y,S=20" } else { ".srv,S=20" }), "{name}");
     for b in ["somchai", "suda"] {
         assert_eq!(std::fs::read(root.join(b).join("new").join(&name)).unwrap(), b"Subject: x\r\n\r\nbody\r\n");
@@ -359,7 +359,7 @@ fn maildir_one_copy_many_boxes() {
     // a box name that is a path is refused, and the boxes already linked are taken back
     let mut d = store.draft().unwrap();
     d.write(b"x").unwrap();
-    assert!(d.finish(&["suda".into(), "../etc".into()]).is_err());
+    assert!(d.finish(&["suda".into(), "../etc".into()], None).is_err());
     assert_eq!(std::fs::read_dir(root.join("suda").join("new")).unwrap().count(), 1);
     assert_eq!(maildir::clean_tmp(&root), 0);
     let _ = std::fs::remove_dir_all(&root);
@@ -372,7 +372,7 @@ fn the_whole_way_to_disk() {
     let book = book();
     let store = FsStore::new(&root, "srv");
     let out = Rc::new(RefCell::new(Vec::new()));
-    let ctx = Ctx { settings: &settings, book: &book, store: &store, peer: "::ffff:10.0.0.9".parse().unwrap(), tls_ready: false, clock: &|| (0, 0), log: &|_| {} };
+    let ctx = Ctx { settings: &settings, book: &book, store: &store, peer: "::ffff:10.0.0.9".parse().unwrap(), tls_ready: false, clock: &|| (0, 0), log: &|_| {}, submit: None };
     let input = "EHLO c\r\nMAIL FROM:<a@x.example>\r\nRCPT TO:<sales@example.co.th>\r\nDATA\r\nhello\r\n.\r\nQUIT\r\n";
     smtp::serve(Pipe { input: io::Cursor::new(input.as_bytes().to_vec()), out: out.clone() }, &ctx, false).unwrap();
     assert!(String::from_utf8_lossy(&out.borrow()).contains("250 2.0.0 Ok: kept as"));
