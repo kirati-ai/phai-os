@@ -118,16 +118,19 @@ pub(crate) fn av1_warp8x8_plain(win: &[i16; 225], filters: &[[i16; 8]; 193], hof
 /// one register.
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "sse2")]
+// SAFETY: compiled for SSE2, which its caller has checked (cpu().sse2; every x86_64 has it); its loads and stores are of fixed-size arrays or slices checked first (try_into), never past them.
 unsafe fn av1_warp8x8_sse2(win: &[i16; 225], filters: &[[i16; 8]; 193], hoff: &[u8; 120], voff: &[u8; 64], r0: u32, r1: u32) -> [[i32; 8]; 8] {
     use std::arch::x86_64::*;
     // the sums of four registers' four lanes each, as the four lanes of one
     #[inline(always)]
+    // SAFETY: SSE2 arithmetic on registers only (the enclosing function is compiled for SSE2); no memory is touched.
     unsafe fn hsum4(a: __m128i, b: __m128i, c: __m128i, d: __m128i) -> __m128i {
         let ab = _mm_add_epi32(_mm_unpacklo_epi32(a, b), _mm_unpackhi_epi32(a, b));
         let cd = _mm_add_epi32(_mm_unpacklo_epi32(c, d), _mm_unpackhi_epi32(c, d));
         _mm_add_epi32(_mm_unpacklo_epi64(ab, cd), _mm_unpackhi_epi64(ab, cd))
     }
     #[inline(always)]
+    // SAFETY: reads 16 bytes from a block of exactly 16 (a [i16; 8] or a [i32; 4] checked by try_into); SSE2 as the enclosing function.
     unsafe fn load8(s: &[i16; 8]) -> __m128i {
         _mm_loadu_si128(s.as_ptr() as *const __m128i)
     }
@@ -228,6 +231,7 @@ fn row_plain(src: &[i16], k: &[i16; 8], add: i32, r0: u32, dst: &mut [i16], from
 /// samples interleaved with their right neighbours.
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "sse2")]
+// SAFETY: compiled for SSE2, which its caller has checked (cpu().sse2; every x86_64 has it); its loads and stores are of fixed-size arrays or slices checked first (try_into), never past them.
 unsafe fn av1_filter_rows_sse2(fetch: &[i16], cols: usize, k: &[i16; 8], w: usize, r0: u32, inter: &mut [i16]) {
     use std::arch::x86_64::*;
     if w == 0 || cols < w + 7 {
@@ -317,6 +321,7 @@ fn col_plain(inter: &[i16], k: &[i16; 8], w: usize, r: usize, add: i32, r1: u32,
 /// interleaved.
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "sse2")]
+// SAFETY: compiled for SSE2, which its caller has checked (cpu().sse2; every x86_64 has it); its loads and stores are of fixed-size arrays or slices checked first (try_into), never past them.
 unsafe fn av1_filter_cols_sse2(inter: &[i16], k: &[i16; 8], w: usize, h: usize, r1: u32, out: &mut [i32]) {
     use std::arch::x86_64::*;
     if w == 0 || inter.len() < (h + 7) * w {
@@ -410,6 +415,7 @@ pub(crate) fn av1_put_plain(a: &[i32], b: Option<&[i32]>, w: usize, h: usize, sh
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "sse2")]
 #[allow(clippy::too_many_arguments)]
+// SAFETY: compiled for SSE2, which its caller has checked (cpu().sse2; every x86_64 has it); its loads and stores are of fixed-size arrays or slices checked first (try_into), never past them.
 unsafe fn av1_put_sse2(a: &[i32], b: Option<&[i32]>, w: usize, h: usize, sh: u32, max: i32, dst: &mut [u16], stride: usize) {
     use std::arch::x86_64::*;
     let addv = _mm_set1_epi32((1i32 << sh) >> 1);
@@ -418,6 +424,7 @@ unsafe fn av1_put_sse2(a: &[i32], b: Option<&[i32]>, w: usize, h: usize, sh: u32
     let maxv = _mm_set1_epi16(max as i16);
     let full = w & !7;
     #[inline(always)]
+    // SAFETY: reads 16 bytes from a block of exactly 16 (a [i16; 8] or a [i32; 4] checked by try_into); SSE2 as the enclosing function.
     unsafe fn load4(s: &[i32]) -> __m128i {
         match <&[i32; 4]>::try_from(s) {
             Ok(s) => _mm_loadu_si128(s.as_ptr() as *const __m128i),
@@ -633,37 +640,45 @@ fn av1_lf_wide<const N: isize, const N2: isize, const LOG2: u32>(src: &Av1Lines)
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "sse2")]
 #[allow(clippy::too_many_arguments)]
+// SAFETY: compiled for SSE2, which its caller has checked (cpu().sse2; every x86_64 has it); its loads and stores are of fixed-size arrays or slices checked first (try_into), never past them.
 unsafe fn av1_lf_filter4_sse2(v: &mut Av1Lines, on: [bool; 4], plane: usize, limit: i32, blimit: i32, thresh: i32, filter_size: usize, bd: u32) -> Option<(usize, usize)> {
     use std::arch::x86_64::*;
     type L = __m128i;
     #[inline(always)]
+    // SAFETY: SSE2 arithmetic on registers only (the enclosing function is compiled for SSE2); no memory is touched.
     unsafe fn ad(a: L, b: L) -> L {
         let d = _mm_sub_epi32(a, b);
         let m = _mm_srai_epi32(d, 31);
         _mm_sub_epi32(_mm_xor_si128(d, m), m)
     }
     #[inline(always)]
+    // SAFETY: SSE2 arithmetic on registers only (the enclosing function is compiled for SSE2); no memory is touched.
     unsafe fn gt(a: L, k: L) -> L {
         _mm_cmpgt_epi32(a, k)
     }
     #[inline(always)]
+    // SAFETY: SSE2 arithmetic on registers only (the enclosing function is compiled for SSE2); no memory is touched.
     unsafe fn or(a: L, b: L) -> L {
         _mm_or_si128(a, b)
     }
     #[inline(always)]
+    // SAFETY: SSE2 arithmetic on registers only (the enclosing function is compiled for SSE2); no memory is touched.
     unsafe fn and(a: L, b: L) -> L {
         _mm_and_si128(a, b)
     }
     #[inline(always)]
+    // SAFETY: SSE2 arithmetic on registers only (the enclosing function is compiled for SSE2); no memory is touched.
     unsafe fn sel(m: L, a: L, b: L) -> L {
         _mm_or_si128(_mm_and_si128(m, a), _mm_andnot_si128(m, b))
     }
     #[inline(always)]
+    // SAFETY: SSE2 arithmetic on registers only (the enclosing function is compiled for SSE2); no memory is touched.
     unsafe fn clamp(x: L, lo: L, hi: L) -> L {
         let x = sel(_mm_cmpgt_epi32(lo, x), lo, x);
         sel(_mm_cmpgt_epi32(x, hi), hi, x)
     }
     #[inline(always)]
+    // SAFETY: SSE2 arithmetic on registers only (the enclosing function is compiled for SSE2); no memory is touched.
     unsafe fn none(m: L) -> bool {
         _mm_movemask_epi8(m) == 0
     }
@@ -774,6 +789,7 @@ unsafe fn av1_lf_filter4_sse2(v: &mut Av1Lines, on: [bool; 4], plane: usize, lim
 /// [`av1_lf_wide`] with SSE2, one register a sample position.
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "sse2")]
+// SAFETY: SSE2 arithmetic on the 16 registers it is given (compiled for SSE2, called from av1_lf_filter4_sse2 only); no memory is touched.
 unsafe fn wide_sse2<const N: isize, const N2: isize, const LOG2: u32>(src: &[std::arch::x86_64::__m128i; 16]) -> [std::arch::x86_64::__m128i; 12] {
     use std::arch::x86_64::*;
     let at = |p: isize| src[(p.clamp(-(N + 1), N) + 8) as usize];
@@ -854,22 +870,27 @@ pub(crate) fn av1_cdef_filter_plain(win: &[i32; 144], taps: &[Av1CdefTap; 12], w
 /// them together (its weight times the value by pmaddwd: values are under 1 << 15).
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "sse2")]
+// SAFETY: compiled for SSE2, which its caller has checked (cpu().sse2; every x86_64 has it); its loads and stores are of fixed-size arrays or slices checked first (try_into), never past them.
 unsafe fn av1_cdef_filter_sse2(win: &[i32; 144], taps: &[Av1CdefTap; 12], w: usize, hh: usize, out: &mut [[i32; 8]; 8]) {
     use std::arch::x86_64::*;
     type L = __m128i;
     #[inline(always)]
+    // SAFETY: SSE2 arithmetic on registers only (the enclosing function is compiled for SSE2); no memory is touched.
     unsafe fn sel(m: L, a: L, b: L) -> L {
         _mm_or_si128(_mm_and_si128(m, a), _mm_andnot_si128(m, b))
     }
     #[inline(always)]
+    // SAFETY: SSE2 arithmetic on registers only (the enclosing function is compiled for SSE2); no memory is touched.
     unsafe fn max(a: L, b: L) -> L {
         sel(_mm_cmpgt_epi32(a, b), a, b)
     }
     #[inline(always)]
+    // SAFETY: SSE2 arithmetic on registers only (the enclosing function is compiled for SSE2); no memory is touched.
     unsafe fn min(a: L, b: L) -> L {
         sel(_mm_cmpgt_epi32(a, b), b, a)
     }
     #[inline(always)]
+    // SAFETY: reads 16 bytes from a block of exactly 16 (a [i16; 8] or a [i32; 4] checked by try_into); SSE2 as the enclosing function.
     unsafe fn load(s: &[i32]) -> L {
         match <&[i32; 4]>::try_from(s) {
             Ok(s) => _mm_loadu_si128(s.as_ptr() as *const __m128i),
@@ -1241,6 +1262,7 @@ pub(crate) fn h264_luma8(win: &H264Win, w: usize, h: usize, fx: i32, fy: i32, ou
     #[cfg(target_arch = "x86_64")]
     if cpu().sse2 {
         // unsafe only because the function is compiled for SSE2, which cpu() found
+        // SAFETY: compiled for SSE2, which cpu() found just above.
         unsafe { h264_luma8_sse2(win, w, h, fx, fy, out) };
         return;
     }
@@ -1296,6 +1318,7 @@ fn h264_luma8_sse2(win: &H264Win, w: usize, h: usize, fx: i32, fy: i32, out: &mu
     let ld = |r: usize, c: usize| {
         debug_assert!(r < 21 && c + 8 <= H264_LWS);
         // in the window: r < 21, c + 8 <= 32 (above)
+        // SAFETY: the window is H264_LWS samples a row and at least 21 rows; r < 21 and c + 8 <= H264_LWS (asserted at the top: w, h <= 16), so the 8 samples are inside it.
         unsafe { _mm_loadu_si128(p.add(r * H264_LWS + c) as *const __m128i) }
     };
     let five = _mm_set1_epi16(5);
@@ -1364,6 +1387,7 @@ fn h264_luma8_sse2(win: &H264Win, w: usize, h: usize, fx: i32, fy: i32, out: &mu
             let lo = _mm_unpacklo_epi16(v, zero);
             let hi = _mm_unpackhi_epi16(v, zero);
             // lanes is 8 i32 = two 16-byte stores
+            // SAFETY: `lanes` is [i32; 8], 32 bytes: the two 16-byte stores at 0 and 4 fill it exactly.
             unsafe {
                 _mm_storeu_si128(lanes.as_mut_ptr() as *mut __m128i, lo);
                 _mm_storeu_si128(lanes.as_mut_ptr().add(4) as *mut __m128i, hi);
@@ -1389,6 +1413,7 @@ pub(crate) fn h264_chroma8(win: &H264CWin, w: usize, h: usize, fx: i32, fy: i32,
     #[cfg(target_arch = "x86_64")]
     if cpu().sse2 {
         // unsafe only because the function is compiled for SSE2, which cpu() found
+        // SAFETY: compiled for SSE2, which cpu() found just above.
         unsafe { h264_chroma8_sse2(win, w, h, fx, fy, out) };
         return;
     }
@@ -1415,6 +1440,7 @@ fn h264_chroma8_sse2(win: &H264CWin, w: usize, h: usize, fx: i32, fy: i32, out: 
     let ld = |r: usize, c: usize| {
         debug_assert!(r < 17 && c + 8 <= H264_CWS);
         // in the window: r < 17, c + 8 <= 16 (above)
+        // SAFETY: the window is H264_CWS samples a row and at least 17 rows; r < 17 and c + 8 <= H264_CWS (asserted at the top), so the 8 samples are inside it.
         unsafe { _mm_loadu_si128(p.add(r * H264_CWS + c) as *const __m128i) }
     };
     // the weights sum to 64: every sum fits 16 bits for 8-bit samples (at most 16352)
@@ -1431,6 +1457,7 @@ fn h264_chroma8_sse2(win: &H264CWin, w: usize, h: usize, fx: i32, fy: i32, out: 
         let v = _mm_srli_epi16(_mm_add_epi16(s, r32), 6);
         let mut lanes = [0i32; 8];
         // lanes is 8 i32 = two 16-byte stores
+        // SAFETY: `lanes` is [i32; 8], 32 bytes: the two 16-byte stores at 0 and 4 fill it exactly.
         unsafe {
             _mm_storeu_si128(lanes.as_mut_ptr() as *mut __m128i, _mm_unpacklo_epi16(v, zero));
             _mm_storeu_si128(lanes.as_mut_ptr().add(4) as *mut __m128i, _mm_unpackhi_epi16(v, zero));
