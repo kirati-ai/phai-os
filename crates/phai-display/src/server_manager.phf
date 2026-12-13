@@ -595,6 +595,16 @@ bounds = [236, 470, 136, 38]
 anchor = "left bottom"
 on_click = "open_mail"
 
+# the VPN role's own program (docs/vpn.md วพ4)
+[[control]]
+kind = "button"
+id = "open_vpn"
+text = "ทางเข้าออฟฟิศ"
+image = "home"
+bounds = [380, 470, 168, 38]
+anchor = "left bottom"
+on_click = "open_vpn"
+
 # เครือข่าย: the cards and their addresses, set in their own program (a second card, the office LAN
 # the DHCP role serves on, gets its fixed address there)
 [[control]]

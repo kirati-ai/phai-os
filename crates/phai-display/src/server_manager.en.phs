@@ -1,7 +1,7 @@
-# ServerManager (จัดการเซิร์ฟเวอร์) in en: key = words, a line each (Phai Studio, docs/phaiform.md "ตารางคำ").
+# ServerManager (จัดการเซิร์ฟเวอร์ไผ่ · Phai Server Manager) in en: key = words, a line each (Phai Studio, docs/phaiform.md "ตารางคำ").
 # An empty one shows the form's own words. \n is a new line.
 
-# จัดการเซิร์ฟเวอร์
+# จัดการเซิร์ฟเวอร์ไผ่ · Phai Server Manager
 form.Title = Phai Server Manager
 # ภาพรวม
 overview.Text = Overview
@@ -27,6 +27,62 @@ office.Text = Office
 shares.Text = File sharing
 # ภาพรวม
 title.Text = Overview
+# ปกติ
+word_ok.Text = OK
+# เตือน
+word_warn.Text = Warning
+# ไม่ทราบ
+word_bad.Text = Unknown
+# ทุกบริการทำงานตามปกติ
+status_sub.Text = Every service is running
+# กำลังอ่านข้อมูลเครื่อง…
+facts.Text = Reading the machine…
+# ยังไม่มี
+rows.Text = None yet
+# ถาม phaid ไม่ได้
+roles.Text = Cannot ask phaid
+# เปิดใช้
+role_toggle.Text = Turn on
+# ยังไม่มีโฟลเดอร์ที่แชร์
+shares_list.Text = No folder is shared yet
+# phai-link ไม่ได้ทำงานบนเครื่องนี้ เครื่องอื่นจึงยังเข้าร่วมออฟฟิศไม่ได้
+office_none.Text = phai-link is not running here, so other machines cannot join the office yet
+# 000 000
+pin.Text = 000 000
+# ใช้ได้อีก 10 นาที · ใช้ได้ครั้งเดียว
+pin_left.Text = Good for 10 more minutes · once only
+# ยังไม่ได้เปิดรับเครื่องใหม่
+pin_none.Text = Not taking new machines
+# กด เปิดรับเครื่องใหม่ แล้วบอก PIN ที่ขึ้นตรงนี้กับคนที่เครื่องนั้น
+pin_how.Text = Press Take new machines, then tell the person at that machine the PIN shown here
+# เครื่องในออฟฟิศ
+machines_head.Text = Machines in the office
+# ยังไม่มีเครื่องเข้าร่วม
+machines.Text = No machine has joined yet
+# ซีพียู
+cpu_title.Text = CPU
+# -
+cpu_now.Text = 
+# กำลังวัด…
+cpu_graph.Text = Measuring…
+# หน่วยความจำ
+mem_title.Text = Memory
+# -
+mem_now.Text = 
+# กำลังวัด…
+mem_graph.Text = Measuring…
+# เครือข่าย
+net_title.Text = Network
+# -
+net_now.Text = 
+# กำลังวัด…
+net_graph.Text = Measuring…
+# ดิสก์
+disk_title.Text = Disk
+# -
+disk_now.Text = 
+# กำลังวัด…
+disk_graph.Text = Measuring…
 # สำรองตอนนี้
 backup_now.Text = Back up now
 # เริ่มเครื่องใหม่
@@ -39,6 +95,8 @@ pin_new.Text = Accept new machines
 pin_cancel.Text = Stop accepting
 # เปิดแชร์ไฟล์
 share_toggle.Text = Turn on file sharing
+# โปรแกรมจัดการของแต่ละบริการ
+tools.Text = Each service's own program
 # แจกที่อยู่ไผ่
 open_dhcp.Text = Phai DHCP
 # ชื่อเครื่องไผ่
@@ -49,8 +107,8 @@ open_web.Text = Phai Web
 open_sql.Text = Phai SQL
 # จดหมายไผ่
 open_mail.Text = Phai Mail
-# โปรแกรมจัดการของแต่ละบริการ
-tools.Text = Each service's own program
+# ทางเข้าออฟฟิศ
+open_vpn.Text = Phai VPN
 # เครือข่ายไผ่
 open_net.Text = Phai Network
 # เปลี่ยนชื่อเครื่อง
@@ -61,27 +119,3 @@ new_hostname.Text = Lower-case letters, digits and -, e.g. office-2
 rename_host.Text = Rename
 # โปรแกรมและเครื่องในออฟฟิศที่ใช้ชื่อเดิมต้องเปลี่ยนเป็นชื่อใหม่ด้วย
 rename_hint.Text = Programs and machines that use the old name must change to the new one
-word_ok.Text = OK
-word_warn.Text = Warning
-word_bad.Text = Unknown
-status_sub.Text = Every service is running
-facts.Text = Reading the machine…
-rows.Text = None yet
-roles.Text = Cannot ask phaid
-role_toggle.Text = Turn on
-shares_list.Text = No folder is shared yet
-cpu_title.Text = CPU
-cpu_graph.Text = Measuring…
-mem_title.Text = Memory
-mem_graph.Text = Measuring…
-net_title.Text = Network
-net_graph.Text = Measuring…
-disk_title.Text = Disk
-disk_graph.Text = Measuring…
-office_none.Text = phai-link is not running here, so other machines cannot join the office yet
-pin.Text = 000 000
-pin_left.Text = Good for 10 more minutes · once only
-pin_none.Text = Not taking new machines
-pin_how.Text = Press Take new machines, then tell the person at that machine the PIN shown here
-machines_head.Text = Machines in the office
-machines.Text = No machine has joined yet
