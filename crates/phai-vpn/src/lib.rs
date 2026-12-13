@@ -5,16 +5,21 @@
 //! (RFC 7748), ChaCha20-Poly1305 (RFC 8439), XChaCha20-Poly1305 (draft-irtf-cfrg-xchacha) and the
 //! IPsec anti-replay window (RFC 6479).
 //!
-//! Phase วพ1 provides the `#![forbid(unsafe_code)]` wire protocol, cookie DoS mitigation,
-//! anti-replay window, Cryptokey Routing, inside-tunnel login gate filter (`locked` vs `unlocked`
-//! per Phai Directory account), `/etc/phai/vpn.conf` parser/writer and standard WireGuard client
-//! configuration generator.
+//! Phase วพ1–วพ3 provides the wire protocol, cookie DoS mitigation, anti-replay window,
+//! Cryptokey Routing, inside-tunnel TLS 1.3 login gate (`locked` vs `unlocked` per Phai Directory
+//! account, plus TOTP RFC 6238), `/etc/phai/vpn.conf` and WireGuard client `.conf` support, and
+//! the Linux `/dev/net/tun` + `NETLINK_ROUTE` non-root daemon (`phai-vpn`).
 
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 
+pub mod client;
 pub mod conf;
 pub mod engine;
+pub mod gate;
+#[cfg(target_os = "linux")]
+pub mod linux;
 pub mod replay;
+pub mod rtnetlink;
 pub mod totp;
 pub mod wire;
 

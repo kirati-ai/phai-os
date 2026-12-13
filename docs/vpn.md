@@ -8,12 +8,14 @@
 >   `Noise_IKpsk2_25519_ChaChaPoly_BLAKE2s`, คุกกี้กันยิงถล่ม (`mac1`/`mac2`), ห่อข้อมูล (Type 1–4), หน้าต่างกันแพ็กเกจซ้ำ
 >   (RFC 6479), ตาราง Cryptokey Routing, TOTP (RFC 6238) และตัวอ่าน `/etc/phai/vpn.conf` (`#![forbid(unsafe_code)]`;
 >   เทสต์ `phai-crypto` 48 ตัว, `phai-vpn` 11 ตัว รวมสุ่มกลายพันธุ์ 2,000 รอบ และเป้า `vpn-wire`/`vpn-conf` ใน `phai-fuzz`)
-> - **วพ2** ท่อจริงบน Linux: `/dev/net/tun` (`phai-vpn0`), ตั้งที่อยู่และ route ผ่าน Netlink (`NETLINK_ROUTE`), ลดสิทธิ์เป็นผู้ใช้
->   `phai-vpn` ก่อนรับแพ็กเกจแรก, ตัวจับเวลา (rekey, keepalive, ล้างกุญแจเก่า), ย้ายเครือข่ายกลางคัน (roaming) และคำสั่ง
->   `phai-vpn serve|up|down|status|keygen`
-> - **วพ3** ยืนยันตัวตนสองชั้นกับ Phai Directory: กุญแจอุปกรณ์ผูกกับคนและกลุ่มใน Phai Directory (ปิดบัญชี = ตัดสายทันที),
->   ประตูล็อกอิน HTTPS ในท่อ (รหัสผ่านบัญชีออฟฟิศ และ TOTP RFC 6238 เมื่อเปิดใช้), กำแพงไฟ (`phai-fw`: NAT เข้า LAN,
->   MSS clamping, กั้นก่อนลงชื่อ) และการลงทะเบียนกุญแจอัตโนมัติของ Phai Desktop ผ่าน `phai-link`
+> - **วพ2** ท่อจริงบน Linux (**เขียนโค้ดแล้ว 2026-12-13, รอ Opus 5.5 ทดสอบบน QEMU**): `/dev/net/tun` (`phai-vpn0`), ตั้งที่อยู่และ route
+>   ผ่าน Netlink (`NETLINK_ROUTE`), ลดสิทธิ์เป็นผู้ใช้ `phai-vpn` (`CapEff = 0`, `NoNewPrivs = 1`) ก่อนรับแพ็กเกจแรก, ตัวจับเวลา
+>   (rekey, keepalive, ล้างกุญแจเก่า), ย้ายเครือข่ายกลางคัน (roaming) และคำสั่ง `phai-vpn serve|connect|login|logout|add-device|totp|keygen|check|status`
+>   (ไบนารี static `x86_64-unknown-linux-musl` ขนาด 993.7 KB, ตรวจ `aarch64` ผ่าน)
+> - **วพ3** ยืนยันตัวตนสองชั้นกับ Phai Directory (**เขียนส่วน daemon และประตูในท่อแล้ว 2026-12-13, เหลือผูก `phai-fw`/`phai-link` และทดสอบบน QEMU**):
+>   กุญแจอุปกรณ์ผูกกับคนและกลุ่มใน Phai Directory (ปิดบัญชี = ตัดสายใน 2 วินาที), ประตูล็อกอิน HTTPS (TLS 1.3, `SO_BINDTODEVICE` บน `phai-vpn0`)
+>   ในท่อตรวจรหัสผ่าน `/etc/shadow` เวลาคงที่ + `Guard` และ TOTP RFC 6238; ที่เหลือคือเพิ่มกฎ NAT/MSS clamping อัตโนมัติใน `phai-fw`
+>   และการลงทะเบียนกุญแจอัตโนมัติของ Phai Desktop ผ่าน `phai-link`
 > - **วพ4** เปิดเป็นบทบาท: `ROLES` ของ `phaid`, บันทึกและสถานะ, หน้าใน `/phai/` และโปรแกรมจัดการ **ทางเข้าออฟฟิศ · Phai VPN**
 >   (`phai-roles vpn`, ฟอร์มของ Phai Studio วาด QR ด้วย `phai-qr`)
 
@@ -213,3 +215,49 @@
   - เครื่องที่สองต่อท่อเข้ามา: ก่อนลงชื่อ ping เข้า LAN ไม่ผ่าน แต่เข้าประตูล็อกอิน `https://10.99.0.1:8443/` ได้; ลงชื่อด้วยรหัสผ่านสมชายแล้ว
     เปิดเว็บภายในและโฟลเดอร์แชร์ของออฟฟิศผ่านท่อได้; ตรวจ `/proc/<pid>/status` ของ `phai-vpn` ว่าเป็นผู้ใช้ `phai-vpn`, `CapEff = 0`, `NoNewPrivs = 1`
   - ปิดบัญชีสมชายใน Phai Directory แล้วแพ็กเกจในท่อถูกตัดภายใน 2 วินาทีทันที
+
+### ขั้นตอนทดสอบบน QEMU สำหรับ Opus 5.5 (เจ้านายสั่งให้ Opus 5.5 เป็นผู้รันทดสอบ VM)
+
+1. **คอมไพล์ไบนารี static บนโฮสต์**:
+   ```sh
+   cargo build --offline --release --target x86_64-unknown-linux-musl -p phai-vpn
+   ```
+   คัดลอก `target/x86_64-unknown-linux-musl/release/phai-vpn` ไปที่ `/root/phai-vpn` บน QEMU ทั้งสองเครื่อง (หรือทดสอบผ่านสอง network namespaces `ip netns` บนเครื่อง Alpine เดียวก่อน แล้วลองข้ามสอง VM)
+2. **บนเครื่อง Server** (สมมติ IP การ์ด LAN คือ `192.168.50.1`, เปิดพอร์ต UDP `51820` ใน `/etc/phai/firewall.conf` แล้วรัน `phai-fw`):
+   ```sh
+   addgroup vpn 2>/dev/null || true
+   adduser -D -G vpn somchai 2>/dev/null || true
+   echo "somchai:PhaiTest1234" | chpasswd
+   cat >/etc/phai/vpn.conf <<'EOF'
+   port = 51820
+   endpoint = 192.168.50.1:51820
+   subnet = 10.99.0.1/24
+   reach = office-lan
+   allow-groups = vpn admins
+   auth = password
+   EOF
+   /root/phai-vpn add-device --user somchai --name somchai-laptop --out-client /tmp/somchai.conf
+   /root/phai-vpn serve &
+   ```
+   - **ตรวจสิทธิ์โปรเซส**: อ่าน `/proc/$(pidof phai-vpn)/status` ต้องเห็น `Uid`/`Gid` เป็นของผู้ใช้ `phai-vpn` (ไม่ใช่ 0), `CapEff: 0000000000000000`, `CapPrm: 0000000000000000`, `CapBnd: 0000000000000000`, `CapInh: 0000000000000000`, `NoNewPrivs: 1`
+   - **ตรวจสถานะ**: `/root/phai-vpn status` ต้องขึ้น `state = serving`
+3. **บนเครื่องลูกข่าย** (คัดลอก `/tmp/somchai.conf` และใบรับรอง `/etc/phai/tls/ca.der` หรือ `/etc/phai/vpn/gate-ca.der` มาที่ `/tmp/ca.der`):
+   ```sh
+   /root/phai-vpn connect /tmp/somchai.conf &
+   ```
+   - **ก่อนลงชื่อ (`locked`)**: `ping -c 1 -W 1 10.99.0.1` ต้อง **ไม่ผ่าน** (ICMP ถูกกั้นเพราะยังไม่ยืนยันรหัสผ่าน) แต่พอร์ตประตูล็อกอิน `10.99.0.1:8443` ต่อเข้าถึงได้จากในท่อ (และต่อ `192.168.50.1:8443` จากนอกท่อต้อง **ไม่ได้** เพราะผูก `SO_BINDTODEVICE` กับ `phai-vpn0`)
+   - **ลงชื่อด้วยรหัสผิด / ชื่อคนอื่น**:
+     ```sh
+     PHAI_VPN_PASSWORD="wrong" /root/phai-vpn login --ca /tmp/ca.der          # ต้องได้รหัสผ่านไม่ถูกต้อง (exit 1)
+     PHAI_VPN_PASSWORD="PhaiTest1234" /root/phai-vpn login --ca /tmp/ca.der --user other  # ต้องถูกปฏิเสธสวมสิทธิ์ (exit 1)
+     ```
+   - **ลงชื่อด้วยรหัสจริงของสมชาย**:
+     ```sh
+     PHAI_VPN_PASSWORD="PhaiTest1234" /root/phai-vpn login --ca /tmp/ca.der   # ต้องได้ OK unlocked
+     ```
+   - **หลังลงชื่อ (`unlocked`)**: `ping -c 2 10.99.0.1` และเปิดหน้าเว็บบน Server ผ่าน `10.99.0.1` ได้ทันที; บน Server `/root/phai-vpn status --json` แสดง `"connected":true,"auth":"unlocked"`
+4. **ตรวจ TOTP (`password+totp`)**:
+   - บน Server รัน `/root/phai-vpn totp --user somchai --now` แก้ `auth = password+totp` ใน `/etc/phai/vpn.conf` (รอ 2 วินาทีให้ reload) แล้วลอง `login --totp <รหัส 6 หลัก>` ครั้งแรกต้องผ่าน และส่งรหัส 6 หลักเดิมซ้ำทันทีต้องถูกปฏิเสธ (anti-replay)
+5. **ตรวจตัดสิทธิ์ทันทีเมื่อปิดบัญชี**:
+   - บน Server รัน `passwd -l somchai` (หรือปิดบัญชีใน Phai Directory) รอ 2 วินาที แล้วจากเครื่องลูก `ping -c 1 -W 1 10.99.0.1` ต้องขาดทันที และ `/root/phai-vpn status --json` แสดง `"connected":false`
+   - จบการทดสอบแล้วลบผู้ใช้ `somchai`, `phai-vpn` และไฟล์ทดสอบ แล้วสั่งปิด VM (`qemu-build.sh stop` / ปิด QEMU) ตามกติกา

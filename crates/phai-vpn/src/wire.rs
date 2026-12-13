@@ -652,7 +652,7 @@ pub fn inner_ip_total_len(buf: &[u8]) -> Option<usize> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// Helper to build a minimal valid 28-byte IPv4 UDP packet (`src` -> `dst`).

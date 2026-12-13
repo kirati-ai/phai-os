@@ -1613,6 +1613,7 @@ dependencies = [
  "phai-wayland",
  "phai-webview",
  "windows",
+ "windows-core",
 ]
 
 [[package]]
@@ -1657,6 +1658,10 @@ name = "phai-vpn"
 version = "0.1.0"
 dependencies = [
  "phai-crypto",
+ "phai-json",
+ "phai-ssh",
+ "phai-sys",
+ "phai-tls",
 ]
 
 [[package]]

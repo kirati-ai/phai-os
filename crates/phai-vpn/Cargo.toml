@@ -9,3 +9,9 @@ license.workspace = true
 
 [dependencies]
 phai-crypto = { path = "../phai-crypto" }
+phai-json = { path = "../phai-json" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+phai-sys = { path = "../phai-sys" }
+phai-tls = { path = "../phai-tls" }
+phai-ssh = { path = "../phai-ssh" }
