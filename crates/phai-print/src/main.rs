@@ -6,9 +6,31 @@
 //!   phai-print page FILE [--dpi N]  write the Thai test page: FILE.pwg and FILE.png to look at
 //!   phai-print send URI FILE [--format MIME] [--name NAME]   print a file, streamed (not held in memory)
 //!   phai-print serve [CONFIG]       the office's print server (/etc/phai/print-server.conf)
+//!
+//! `info`, `test` and `send` take `ipps://` addresses too, and `--user NAME` for a printer that asks
+//! for a sign-in (the office's print server with `allow`, พม3); the password comes from
+//! PHAI_PRINT_PASSWORD, or is asked for on the terminal. It is sent by ipps:// only.
 
 use phai_print::ipp::{self, Attr, Message};
 use std::process::ExitCode;
+use std::sync::OnceLock;
+
+/// The person to sign in as (--user), with the password, asked for once.
+static SIGN: OnceLock<Option<(String, String)>> = OnceLock::new();
+
+fn sign() -> Option<(&'static str, &'static str)> {
+    SIGN.get().and_then(|s| s.as_ref()).map(|(u, p)| (u.as_str(), p.as_str()))
+}
+
+fn password_for(user: &str) -> String {
+    if let Ok(p) = std::env::var("PHAI_PRINT_PASSWORD") {
+        return p;
+    }
+    eprint!("password for {user}: ");
+    let mut line = String::new();
+    let _ = std::io::stdin().read_line(&mut line);
+    line.trim_end_matches(['\r', '\n']).to_string()
+}
 
 fn fonts() -> Vec<phai_font::Font> {
     // Carried inside the program, as phai-display carries them: Thai is never left to a file
@@ -58,6 +80,11 @@ fn phai_gzip_crc(b: &[u8]) -> u32 {
 fn main() -> ExitCode {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let dpi: u32 = a.iter().position(|x| x == "--dpi").and_then(|i| a.get(i + 1)).and_then(|d| d.parse().ok()).unwrap_or(300);
+    let user = a.iter().position(|x| x == "--user").and_then(|i| a.get(i + 1)).cloned();
+    let _ = SIGN.set(user.map(|u| {
+        let p = password_for(&u);
+        (u, p)
+    }));
     let r = match (a.first().map(String::as_str), a.get(1)) {
         (Some("find"), _) => find(),
         (Some("info"), Some(uri)) => info(uri),
@@ -66,7 +93,7 @@ fn main() -> ExitCode {
         (Some("send"), Some(uri)) => send_file(uri, a.get(2).map(String::as_str).unwrap_or(""), &a),
         (Some("serve"), conf) => serve(conf.map_or(phai_print::server::CONFIG, String::as_str)),
         _ => {
-            eprintln!("usage: phai-print find | info URI | test URI [--dpi N] | page FILE [--dpi N] | send URI FILE [--format MIME] [--name NAME] | serve [CONFIG]");
+            eprintln!("usage: phai-print find | info URI | test URI [--dpi N] | page FILE [--dpi N] | send URI FILE [--format MIME] [--name NAME] | serve [CONFIG]   (info, test, send: [--user NAME])");
             return ExitCode::from(2);
         }
     };
@@ -99,8 +126,8 @@ fn page(file: &str, dpi: u32) -> Result<(), String> {
 
 fn attributes(uri: &str) -> Result<Message, String> {
     let mut m = Message::request(ipp::GET_PRINTER_ATTRIBUTES, 1, uri);
-    m.op(Attr::new(ipp::NAME, "requesting-user-name", b"phai"));
-    let r = phai_print::send(uri, &m)?;
+    m.op(Attr::new(ipp::NAME, "requesting-user-name", sign().map_or("phai", |s| s.0).as_bytes()));
+    let r = phai_print::send_as(uri, &m, sign())?;
     if !r.ok() {
         return Err(format!("the printer answered status 0x{:04x}", r.code));
     }
@@ -135,11 +162,11 @@ fn test(uri: &str, dpi: u32) -> Result<(), String> {
     let name = info.attr("printer-make-and-model").and_then(|a| a.text().into_iter().next()).unwrap_or_else(|| uri.to_string());
     let p = the_page(&name, dpi)?;
     let mut m = Message::request(ipp::PRINT_JOB, 2, uri);
-    m.op(Attr::new(ipp::NAME, "requesting-user-name", b"phai"))
+    m.op(Attr::new(ipp::NAME, "requesting-user-name", sign().map_or("phai", |s| s.0).as_bytes()))
         .op(Attr::new(ipp::NAME, "job-name", "หน้าทดสอบของไผ่".as_bytes()))
         .op(Attr::new(ipp::MIME, "document-format", b"image/pwg-raster"));
     m.data = phai_print::raster::document(&[p], "iso_a4_210x297mm");
-    let r = phai_print::send(uri, &m)?;
+    let r = phai_print::send_as(uri, &m, sign())?;
     if !r.ok() {
         return Err(format!("the printer refused the job: status 0x{:04x}", r.code));
     }
@@ -178,13 +205,12 @@ fn send_file(uri: &str, file: &str, a: &[String]) -> Result<(), String> {
     let name = opt("--name").unwrap_or_else(|| std::path::Path::new(file).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
     let mut f = std::fs::File::open(file).map_err(|e| format!("{file}: {e}"))?;
     let size = f.metadata().map_err(|e| e.to_string())?.len();
-    let user = std::env::var("USER").unwrap_or_else(|_| "phai".into());
+    let user = sign().map(|s| s.0.to_string()).or_else(|| std::env::var("USER").ok()).unwrap_or_else(|| "phai".into());
     let mut m = Message::request(ipp::PRINT_JOB, 1, uri);
     m.op(Attr::new(ipp::NAME, "requesting-user-name", user.as_bytes())).op(Attr::new(ipp::NAME, "job-name", name.as_bytes())).op(Attr::new(ipp::MIME, "document-format", format.as_bytes()));
     let head = m.to_bytes();
-    let (host, path) = phai_print::split_uri(uri).ok_or("not an ipp:// address")?;
     let t = std::time::Instant::now();
-    let r = phai_http::send_from(&host, &path, &[("Content-Type", "application/ipp")], &head, &mut f, head.len() as u64 + size, std::time::Duration::from_secs(120)).map_err(|e| format!("{e:?}"))?;
+    let r = phai_print::post(uri, sign(), &head, &mut f, head.len() as u64 + size, std::time::Duration::from_secs(120))?;
     let r = ipp::Message::parse(&r.body).map_err(|_| "an IPP answer that does not parse")?;
     if !r.ok() {
         let why = r.attr("status-message").map(|a| a.text().join(" ")).unwrap_or_default();

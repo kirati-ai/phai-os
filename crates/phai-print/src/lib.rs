@@ -38,13 +38,91 @@ pub fn uri_for(host: &str, port: u16, txt: &[String]) -> String {
 }
 
 /// An IPP request sent over HTTP (RFC 8010 4: POST, Content-Type application/ipp), its answer.
+/// `ipps://` too (RFC 7472), with no sign-in.
 pub fn send(uri: &str, m: &ipp::Message) -> Result<ipp::Message, String> {
-    let (host, path) = split_uri(uri).ok_or("not an ipp:// address")?;
-    let r = phai_http::send(&host, "POST", &path, &[("Content-Type", "application/ipp")], &m.to_bytes()).map_err(|e| format!("{e:?}"))?;
-    if r.status != 200 {
-        return Err(format!("HTTP {}", r.status));
-    }
+    send_as(uri, m, None)
+}
+
+/// [`send`] as the person `sign` (name, password) when the printer asks for a sign-in (พม3).
+pub fn send_as(uri: &str, m: &ipp::Message, sign: Option<(&str, &str)>) -> Result<ipp::Message, String> {
+    let b = m.to_bytes();
+    let r = post(uri, sign, &b, &mut std::io::empty(), b.len() as u64, std::time::Duration::from_secs(60))?;
     ipp::Message::parse(&r.body).map_err(|_| "an IPP answer that does not parse".into())
+}
+
+/// A printer's address taken apart as [`split_uri`] does, `ipps://` too: (host:port, path, TLS).
+pub fn split_any(uri: &str) -> Option<(String, String, bool)> {
+    match uri.strip_prefix("ipps://") {
+        Some(rest) => split_uri(&format!("ipp://{rest}")).map(|(h, p)| (h, p, true)),
+        None => split_uri(uri).map(|(h, p)| (h, p, false)),
+    }
+}
+
+/// The authorities an `ipps://` printer's certificate is checked against: the system's, and the
+/// office's own (`/etc/phai/tls/ca.der`, on Phai Server and on the machines that joined its office).
+fn roots() -> Vec<phai_tls::cert::Cert> {
+    let mut r = phai_tls::cert::system_roots();
+    if let Some(ca) = std::fs::read(server::TLS_CA).ok().and_then(|d| phai_tls::cert::Cert::parse(&d)) {
+        r.push(ca);
+    }
+    r
+}
+
+/// One IPP request to `uri`: `head` (the message without its document) then `len - head.len()`
+/// bytes of `rest`, streamed. A password is sent by `ipps://` only, checked against [`roots`];
+/// HTTP's refusals are said in words (401: sign in, 403: not allowed, 426: ipps only).
+pub fn post(uri: &str, sign: Option<(&str, &str)>, head: &[u8], rest: &mut dyn std::io::Read, len: u64, wait: std::time::Duration) -> Result<phai_http::Response, String> {
+    use std::io::{BufReader, Read, Write};
+    let (host, path, tls) = split_any(uri).ok_or("not an ipp:// or ipps:// address")?;
+    let r = if !tls {
+        if sign.is_some() {
+            return Err("a password is sent to an ipps:// address only".into());
+        }
+        phai_http::send_from(&host, &path, &[("Content-Type", "application/ipp")], head, rest, len, wait).map_err(|e| format!("{e:?}"))?
+    } else {
+        use std::net::ToSocketAddrs;
+        let addrs: Vec<_> = host.to_socket_addrs().map_err(|e| format!("{host}: {e}"))?.collect();
+        let c = addrs.iter().find_map(|a| std::net::TcpStream::connect_timeout(a, std::time::Duration::from_secs(10)).ok()).ok_or(format!("{host}: no answer"))?;
+        c.set_read_timeout(Some(wait)).map_err(|e| e.to_string())?;
+        c.set_write_timeout(Some(wait)).map_err(|e| e.to_string())?;
+        // the name the certificate is checked against: the host without its port and brackets
+        let name = host.rsplit_once(':').map_or(host.as_str(), |(h, _)| h).trim_start_matches('[').trim_end_matches(']');
+        let name = name.split('%').next().unwrap_or(name);
+        let mut t = phai_tls::Tls::connect(c, name, phai_tls::Verify::Roots(roots())).map_err(|e| format!("ipps: {e:?} (is the office's authority trusted here? {})", server::TLS_CA))?;
+        let mut h = format!("POST {path} HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/ipp\r\nContent-Length: {len}\r\nConnection: close\r\n");
+        if let Some((u, p)) = sign {
+            h += &format!("Authorization: Basic {}\r\n", base64(format!("{u}:{p}").as_bytes()));
+        }
+        h += "\r\n";
+        t.write_all(h.as_bytes()).and_then(|_| t.write_all(head)).map_err(|e| e.to_string())?;
+        let more = len.saturating_sub(head.len() as u64);
+        let n = std::io::copy(&mut rest.take(more), &mut t).map_err(|e| e.to_string())?;
+        if n != more {
+            return Err(format!("the document ended after {n} of {more} bytes"));
+        }
+        t.flush().map_err(|e| e.to_string())?;
+        phai_http::read_response(&mut BufReader::new(t), false).map_err(|e| format!("{e:?}"))?
+    };
+    match r.status {
+        200 => Ok(r),
+        401 => Err(if sign.is_some() { "the name or the password is wrong (HTTP 401)" } else { "this printer asks for a sign-in: --user NAME (HTTP 401)" }.into()),
+        403 => Err("signed in, but not allowed to print here (HTTP 403)".into()),
+        426 => Err("this printer takes ipps:// only (HTTP 426)".into()),
+        s => Err(format!("HTTP {s}")),
+    }
+}
+
+/// RFC 4648 4's base64, for Basic's name and password.
+fn base64(b: &[u8]) -> String {
+    const T: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut s = String::new();
+    for c in b.chunks(3) {
+        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        for i in 0..4 {
+            s.push(if i <= c.len() { T[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' });
+        }
+    }
+    s
 }
 
 /// A4 at `dpi` with the Thai test page drawn on it.

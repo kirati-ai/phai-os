@@ -145,7 +145,7 @@ fn clean(s: &str, most: usize) -> String {
 
 /// Whether an address is one Phai can send to: ipp:// or http://, with a host.
 pub fn usable_uri(uri: &str) -> bool {
-    crate::split_uri(uri.trim()).is_some_and(|(h, _)| !h.starts_with(':') && !h.is_empty()) && !uri.contains(char::is_whitespace)
+    crate::split_any(uri.trim()).map(|(h, p, _)| (h, p)).is_some_and(|(h, _)| !h.starts_with(':') && !h.is_empty()) && !uri.contains(char::is_whitespace)
 }
 
 /// What a person typed as a printer's address made into one: `192.168.1.40`, `printer.local`,
@@ -297,12 +297,21 @@ pub fn found_printer(instance: &str, host: &str, port: u16, txt: &[String]) -> P
 /// The printers on the LAN, each once (a printer heard twice, by IPv4 and IPv6, is one).
 #[cfg(unix)]
 pub fn find(wait: std::time::Duration) -> std::io::Result<Vec<Printer>> {
-    let found = phai_discover::net::browse("_ipp._tcp", wait)?;
+    let plain = phai_discover::net::browse("_ipp._tcp", wait)?;
+    // ipps (RFC 7472): an office print server that asks for a sign-in is announced so alone (พม3);
+    // a printer that offers both keeps plain ipp, its own certificate being one nobody signed
+    let secure = phai_discover::net::browse("_ipps._tcp", wait).unwrap_or_default();
     let mut out: Vec<Printer> = Vec::new();
-    for f in found {
+    for (f, tls) in plain.iter().map(|f| (f, false)).chain(secure.iter().map(|f| (f, true))) {
+        if tls && plain.iter().any(|p| p.instance == f.instance) {
+            continue;
+        }
         // IPv4 first; else its IPv6 address (with the link it was heard on when link-local); else its name
         let host = f.addr.map(|a| a.to_string()).or_else(|| f.addr6_text()).unwrap_or_else(|| f.host.trim_end_matches('.').to_string());
-        let p = found_printer(&f.instance, &host, f.port, &f.txt);
+        let mut p = found_printer(&f.instance, &host, f.port, &f.txt);
+        if tls {
+            p.uri = p.uri.replacen("ipp://", "ipps://", 1);
+        }
         if !out.iter().any(|o| o.uri == p.uri) && out.len() < MOST {
             out.push(p);
         }

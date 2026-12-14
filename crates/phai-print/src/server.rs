@@ -105,7 +105,8 @@ impl Config {
                 if !queue_name(&q.name) {
                     return Err(format!("queue {:?}: a name is 1-32 of a-z, 0-9 and -", q.name));
                 }
-                if !crate::printers::usable_uri(&q.uri) {
+                // the printers behind the server are reached by plain ipp (an ipps:// one is a print server)
+                if !crate::printers::usable_uri(&q.uri) || crate::split_uri(&q.uri).is_none() {
                     return Err(format!("queue {}: uri {:?} is not ipp:// or http://", q.name, q.uri));
                 }
                 if c.queues.iter().any(|x| x.name == q.name) {
@@ -963,7 +964,7 @@ fn found_queues(have: &[Queue]) -> Vec<Queue> {
     let mut taken: Vec<String> = have.iter().map(|q| q.name.clone()).collect();
     let mut out = Vec::new();
     for p in found {
-        if p.uri.contains("/printers/") || have.iter().any(|q| q.uri == p.uri) || out.iter().any(|q: &Queue| q.uri == p.uri) {
+        if p.uri.contains("/printers/") || p.uri.starts_with("ipps://") || have.iter().any(|q| q.uri == p.uri) || out.iter().any(|q: &Queue| q.uri == p.uri) {
             continue;
         }
         let name = queue_name_for(&p.name, &taken);

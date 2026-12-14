@@ -453,6 +453,12 @@ fn ipps_and_who_may_print() {
         std::thread::sleep(Duration::from_millis(100));
     }
     assert_eq!(got.lock().unwrap().jobs[0].1, doc.len());
+    // the client's own way (phai-print --user): ipps checked against a root, the password by TLS only
+    let mut m = Message::request(ipp::GET_JOBS, 8, &secure);
+    m.op(Attr::new(ipp::KEYWORD, "which-jobs", b"completed"));
+    assert!(crate::send_as(&plain, &m, Some(("somchai", "รหัสลับ"))).unwrap_err().contains("ipps"), "no password on plain ipp");
+    let e = crate::send_as(&secure, &m, Some(("somchai", "รหัสลับ"))).unwrap_err();
+    assert!(e.starts_with("ipps:"), "the test's authority is not trusted here: {e}");
     // Get-Job-Attributes needs the sign-in too, and says the pages
     let mut q = Message::request(ipp::GET_JOB_ATTRIBUTES, 7, &secure);
     q.op(Attr::int_value(ipp::INTEGER, "job-id", id)).op(Attr::set(ipp::KEYWORD, "requested-attributes", &["job-originating-user-name", "job-impressions-completed"]));
