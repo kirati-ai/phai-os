@@ -546,9 +546,15 @@ impl Files {
                 side.push(Side::Go(Loc::Dir(p.path)));
             }
         }
-        rows.push(Row { picture: Some(self.icon("place-disk", px)), ..Row::new("machine", MACHINE) });
+        // เครื่องนี้ with the disk's space under it; the drives put in under it (the system disk is
+        // เครื่องนี้ itself: no row of its own)
+        let mut r = Row { picture: Some(self.icon("place-disk", px)), ..Row::new("machine", MACHINE) };
+        if let Some((all, free)) = fsys::space(Path::new("/")).filter(|s| s.0 > 0) {
+            r = r.meter(1.0 - free as f32 / all as f32);
+        }
+        rows.push(r);
         side.push(Side::Go(Loc::Machine));
-        for d in fsys::drives(&mounts) {
+        for d in fsys::drives(&mounts).into_iter().filter(|d| d.removable) {
             let mut r = Row { picture: Some(self.icon(if d.removable { "place-usb" } else { "place-disk" }, px)), ..Row::new(d.path.to_string_lossy(), &d.words) };
             if let Some((all, free)) = fsys::space(&d.path).filter(|s| s.0 > 0) {
                 r = r.meter(1.0 - free as f32 / all as f32);
@@ -595,7 +601,7 @@ impl Files {
             Loc::Trash => (vec!["ถังขยะ".to_string()], String::new()),
             Loc::Machine => (vec![MACHINE.to_string()], String::new()),
             // เครื่องนี้ first, then the way in (the owner, 2026-12-14: "เครื่องนี้ เข้าไป แล้วเป็น path เลย"):
-            // เครื่องนี้ › ดิสก์ระบบ › ผู้ใช้ › somjai, each a step back
+            // เครื่องนี้ › usr › share, each a step back
             Loc::Search(d, w) => {
                 let mut p: Vec<String> = std::iter::once(MACHINE.to_string()).chain(crumbs(&self.home, &d).into_iter().map(|c| c.0)).collect();
                 p.push(format!("ผลการค้นหา “{w}”"));
@@ -611,13 +617,13 @@ impl Files {
             Loc::Trash => "ถังขยะ".to_string(),
             Loc::Machine => MACHINE.to_string(),
             Loc::Search(_, w) => format!("ค้นหา {w}"),
-            Loc::Dir(d) => crumbs(&self.home, d).last().map(|c| c.0.clone()).unwrap_or_default(),
+            Loc::Dir(d) => crumbs(&self.home, d).last().map(|c| c.0.clone()).unwrap_or_else(|| fsys::SYSTEM_DISK.into()),
         };
         let names: Vec<String> = self.tabs.iter().map(|t| match &t.at {
             Loc::Trash => "ถังขยะ".to_string(),
             Loc::Machine => MACHINE.to_string(),
             Loc::Search(_, w) => format!("ค้นหา {w}"),
-            Loc::Dir(d) => crumbs(&self.home, d).last().map(|c| c.0.clone()).unwrap_or_default(),
+            Loc::Dir(d) => crumbs(&self.home, d).last().map(|c| c.0.clone()).unwrap_or_else(|| fsys::SYSTEM_DISK.into()),
         }).collect();
         let tb = self.live.tabs.entry("tabs".into()).or_default();
         tb.names = names;
@@ -732,7 +738,7 @@ impl Files {
                     Loc::Trash => "ถังขยะ".into(),
                     Loc::Machine => MACHINE.into(),
                     Loc::Search(_, w) => format!("ค้นหา “{w}”"),
-                    Loc::Dir(d) => crumbs(&self.home, d).last().map(|c| c.0.clone()).unwrap_or_default(),
+                    Loc::Dir(d) => crumbs(&self.home, d).last().map(|c| c.0.clone()).unwrap_or_else(|| fsys::SYSTEM_DISK.into()),
                 };
                 if let Some(d) = self.dir().map(Path::to_path_buf) {
                     if let Some((all, free)) = fsys::space(&d) {
@@ -1512,7 +1518,7 @@ fn set(live: &mut Live, id: &str, on: bool) {
 
 /// The parts of a path as people read them, each with where it goes: under the home, from its
 /// name; in the office's shares, from ออฟฟิศ and the share's shown name; on a USB stick, from its
-/// name; else from ดิสก์ระบบ.
+/// name; else from the top of the disk, which has no word of its own (เครื่องนี้ comes before it).
 pub fn crumbs(home: &Path, p: &Path) -> Vec<(String, PathBuf)> {
     let shown = |login: &str| -> Vec<(String, String)> {
         std::fs::read_to_string(format!("{}/{login}.shares", fsys::OFFICE_TOP)).unwrap_or_default().lines().filter_map(|l| l.split_once('\t')).map(|(n, d)| (n.to_string(), d.trim().to_string())).collect()
@@ -1546,15 +1552,19 @@ pub fn crumbs_with(home: &Path, p: &Path, shown: &dyn Fn(&str) -> Vec<(String, S
         let rest: PathBuf = parts[skip..].iter().collect();
         (vec![(name(&root), root)], rest)
     } else {
-        (vec![("ดิสก์ระบบ".to_string(), PathBuf::from("/"))], p.strip_prefix("/").unwrap_or(p).to_path_buf())
+        (vec![(fsys::SYSTEM_DISK.to_string(), PathBuf::from("/"))], p.strip_prefix("/").unwrap_or(p).to_path_buf())
     };
     let mut at = out[0].1.clone();
+    let root = at == Path::new("/");
     for c in base.components() {
         at = at.join(c);
         // a folder of kind at the top of the home by its Thai name (Documents is เอกสาร)
         // and the system disk's top by its (ผู้ใช้, โปรแกรม...)
         let words = fsys::shown_name(home, &at).map(str::to_string).unwrap_or_else(|| c.as_os_str().to_string_lossy().into_owned());
         out.push((words, at.clone()));
+    }
+    if root {
+        out.remove(0);
     }
     out
 }
@@ -2054,7 +2064,7 @@ impl Files {
             Loc::Trash => "ถังขยะ".into(),
             Loc::Machine => MACHINE.into(),
             Loc::Search(_, w) => format!("ค้นหา {w}"),
-            Loc::Dir(d) => crumbs(&self.home, d).last().map(|c| c.0.clone()).unwrap_or_else(|| "ไฟล์".into()),
+            Loc::Dir(d) => crumbs(&self.home, d).last().map(|c| c.0.clone()).unwrap_or_else(|| fsys::SYSTEM_DISK.into()),
         })
     }
 }
@@ -2159,8 +2169,9 @@ mod tests {
         let c = crumbs(home, Path::new("/media/phai/PHAITEST/รูป"));
         assert_eq!(c.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), vec!["PHAITEST", "รูป"]);
         let c = crumbs(home, Path::new("/etc/apk"));
-        assert_eq!(c.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), vec!["ดิสก์ระบบ", "etc", "apk"]);
-        assert_eq!(c[0].1, PathBuf::from("/"));
+        assert_eq!(c.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), vec!["etc", "apk"], "the disk's top has no word: เครื่องนี้ › etc › apk");
+        assert_eq!(c[0].1, PathBuf::from("/etc"));
+        assert!(crumbs(home, Path::new("/")).is_empty());
         // the office's shares: ออฟฟิศ, the share's shown name, then its folders
         let shown = |l: &str| if l == "somchai" { vec![("docs".to_string(), "เอกสารของออฟฟิศ".to_string())] } else { vec![] };
         let c = crumbs_with(home, Path::new("/run/phai-office/somchai/docs/ปี 2569/งาน"), &shown);

@@ -498,8 +498,10 @@ pub fn drives(mounts: &str) -> Vec<Drive> {
     out
 }
 
-/// The system disk's words.
-pub const SYSTEM_DISK: &str = "ดิสก์ระบบ";
+/// The system disk's words: all of the machine's files, its `/` (the owner, 2026-12-14, of ดิสก์ระบบ: "มันก้คือ
+/// this pc ไม่ใช่รึ", then "รวมเลย"): on เครื่องนี้ a tile of this name; in the path bar no word of its own,
+/// เครื่องนี้ › usr › share.
+pub const SYSTEM_DISK: &str = "ไฟล์ทั้งหมด";
 
 /// A place typed as Windows writes it (`C:\Users\somjai\Documents`, `d:/รูป`): the drive by its letter,
 /// then each part (Users is /home; เอกสาร is the folder of kind under the person's home). Shown back as
@@ -1307,7 +1309,7 @@ mod tests {
         let mounts = "/dev/sda2 / ext4 rw 0 0\nproc /proc proc rw 0 0\n/dev/sdb1 /media/phai/PHAI\\040TEST vfat rw 0 0\ntmpfs /media/x tmpfs rw 0 0\n";
         let d = drives(mounts);
         assert_eq!(d.len(), 2);
-        assert_eq!((d[0].words.as_str(), d[0].removable, d[0].letter), ("ดิสก์ระบบ", false, Some('C')));
+        assert_eq!((d[0].words.as_str(), d[0].removable, d[0].letter), ("ไฟล์ทั้งหมด", false, Some('C')));
         assert_eq!((d[1].words.as_str(), d[1].path.clone(), d[1].removable, d[1].letter), ("PHAI TEST", PathBuf::from("/media/phai/PHAI TEST"), true, Some('D')), "a space in the mount point");
         // past Z: no letter, the name alone
         let many: String = (0..30).map(|i| format!("/dev/sd{i} /media/p/S{i} vfat rw 0 0\n")).collect();
