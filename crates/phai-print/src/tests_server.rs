@@ -395,6 +395,7 @@ fn ipps_and_who_may_print() {
         cert: d.join("print.der"),
         key: d.join("print.key"),
         ca: d.join("ca.der"),
+        admin_token: Some("token-of-the-test".into()),
         ..Config::default()
     };
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -466,4 +467,43 @@ fn ipps_and_who_may_print() {
     let r = ipps(&addr, "/printers/office", Some(("somchai", "รหัสลับ")), &q).2.unwrap();
     assert_eq!(r.attr("job-originating-user-name").unwrap().text(), ["somchai"]);
     assert_eq!(r.attr("job-impressions-completed").and_then(|a| a.int()), Some(3));
+}
+
+/// A request on plain ipp from this machine with the administrator's token, as the window sends it.
+fn as_admin(uri: &str, m: &Message, token: &str) -> Message {
+    let (host, path) = crate::split_uri(uri).unwrap();
+    let r = phai_http::send(&host, "POST", &path, &[("Content-Type", "application/ipp"), ("Authorization", &format!("Bearer {token}"))], &m.to_bytes()).unwrap();
+    assert_eq!(r.status, 200, "{}", String::from_utf8_lossy(&r.body));
+    Message::parse(&r.body).unwrap()
+}
+
+#[test]
+fn the_administrator_from_this_machine() {
+    let (printer, _) = pretend_printer();
+    let conf = Config {
+        listen: "127.0.0.1:0".into(),
+        spool: dir("admin"),
+        queues: vec![Queue { name: "office".into(), title: "ชั้น 2".into(), uri: printer }],
+        allow: vec!["office".into()],
+        admin_token: Some("0123456789abcdef".into()),
+        ..Config::default()
+    };
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = format!("ipp://{}/printers/office", l.local_addr().unwrap());
+    let s = Server::new(conf).unwrap();
+    let s2 = Arc::clone(&s);
+    std::thread::spawn(move || s2.serve(l));
+    // a job of somchai's waiting (no sender runs here)
+    take(&mut s.spool.lock().unwrap(), "office", b"page");
+    // a wrong token is no one: told to come by ipps
+    let mut cancel = Message::request(ipp::CANCEL_JOB, 1, &at);
+    cancel.op(Attr::int_value(ipp::INTEGER, "job-id", 1)).op(Attr::new(ipp::NAME, "requesting-user-name", b"root"));
+    let (host, path) = crate::split_uri(&at).unwrap();
+    let r = phai_http::send(&host, "POST", &path, &[("Content-Type", "application/ipp"), ("Authorization", "Bearer 0123456789abcdeX")], &cancel.to_bytes()).unwrap();
+    assert_eq!(r.status, 426);
+    // the token: anyone's job is canceled, and a job is taken with no sign-in
+    assert_eq!(as_admin(&at, &cancel, "0123456789abcdef").code, status::OK);
+    assert_eq!(s.spool.lock().unwrap().get(1).unwrap().state, State::Canceled);
+    let r = as_admin(&at, &print_request(&at, b"test"), "0123456789abcdef");
+    assert!(r.ok(), "0x{:04x}", r.code);
 }

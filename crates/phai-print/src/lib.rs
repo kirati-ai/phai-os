@@ -50,6 +50,21 @@ pub fn send_as(uri: &str, m: &ipp::Message, sign: Option<(&str, &str)>) -> Resul
     ipp::Message::parse(&r.body).map_err(|_| "an IPP answer that does not parse".into())
 }
 
+/// [`send`] to this machine's own print server as its administrator (the token in its spool's
+/// `admin-token`, [`server::Config::admin_token`]): only to `ipp://` on 127.0.0.1, ::1 or localhost.
+pub fn send_admin(uri: &str, m: &ipp::Message, token: &str) -> Result<ipp::Message, String> {
+    let (host, path) = split_uri(uri).ok_or("not an ipp:// address")?;
+    let h = host.rsplit_once(':').map_or(host.as_str(), |(h, _)| h);
+    if !matches!(h, "127.0.0.1" | "[::1]" | "localhost") {
+        return Err("the administrator's token goes to this machine's own print server only".into());
+    }
+    let r = phai_http::send(&host, "POST", &path, &[("Content-Type", "application/ipp"), ("Authorization", &format!("Bearer {}", token.trim()))], &m.to_bytes()).map_err(|e| format!("{e:?}"))?;
+    if r.status != 200 {
+        return Err(format!("HTTP {}", r.status));
+    }
+    ipp::Message::parse(&r.body).map_err(|_| "an IPP answer that does not parse".into())
+}
+
 /// A printer's address taken apart as [`split_uri`] does, `ipps://` too: (host:port, path, TLS).
 pub fn split_any(uri: &str) -> Option<(String, String, bool)> {
     match uri.strip_prefix("ipps://") {

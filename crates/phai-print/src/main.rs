@@ -10,10 +10,22 @@
 //! `info`, `test` and `send` take `ipps://` addresses too, and `--user NAME` for a printer that asks
 //! for a sign-in (the office's print server with `allow`, พม3); the password comes from
 //! PHAI_PRINT_PASSWORD, or is asked for on the terminal. It is sent by ipps:// only.
+//! `--admin` (root, on Phai Server): to this machine's own print server as its administrator, by
+//! the token in /var/spool/phai-print/admin-token (งานพิมพ์ไผ่'s window prints its test page so).
 
 use phai_print::ipp::{self, Attr, Message};
 use std::process::ExitCode;
 use std::sync::OnceLock;
+
+/// The administrator's token (--admin), read from the spool.
+static ADMIN: OnceLock<Option<String>> = OnceLock::new();
+
+fn ask(uri: &str, m: &Message) -> Result<Message, String> {
+    match ADMIN.get().and_then(|t| t.as_deref()) {
+        Some(t) => phai_print::send_admin(uri, m, t),
+        None => phai_print::send_as(uri, m, sign()),
+    }
+}
 
 /// The person to sign in as (--user), with the password, asked for once.
 static SIGN: OnceLock<Option<(String, String)>> = OnceLock::new();
@@ -85,6 +97,18 @@ fn main() -> ExitCode {
         let p = password_for(&u);
         (u, p)
     }));
+    if a.iter().any(|x| x == "--admin") {
+        let path = std::path::Path::new("/var/spool/phai-print").join("admin-token");
+        match std::fs::read_to_string(&path) {
+            Ok(t) => {
+                let _ = ADMIN.set(Some(t.trim().to_string()));
+            }
+            Err(e) => {
+                eprintln!("phai-print: {}: {e} (is the print server running, and are you root?)", path.display());
+                return ExitCode::FAILURE;
+            }
+        }
+    }
     let r = match (a.first().map(String::as_str), a.get(1)) {
         (Some("find"), _) => find(),
         (Some("info"), Some(uri)) => info(uri),
@@ -93,7 +117,7 @@ fn main() -> ExitCode {
         (Some("send"), Some(uri)) => send_file(uri, a.get(2).map(String::as_str).unwrap_or(""), &a),
         (Some("serve"), conf) => serve(conf.map_or(phai_print::server::CONFIG, String::as_str)),
         _ => {
-            eprintln!("usage: phai-print find | info URI | test URI [--dpi N] | page FILE [--dpi N] | send URI FILE [--format MIME] [--name NAME] | serve [CONFIG]   (info, test, send: [--user NAME])");
+            eprintln!("usage: phai-print find | info URI | test URI [--dpi N] | page FILE [--dpi N] | send URI FILE [--format MIME] [--name NAME] | serve [CONFIG]   (info, test, send: [--user NAME]; info, test: [--admin])");
             return ExitCode::from(2);
         }
     };
@@ -127,7 +151,7 @@ fn page(file: &str, dpi: u32) -> Result<(), String> {
 fn attributes(uri: &str) -> Result<Message, String> {
     let mut m = Message::request(ipp::GET_PRINTER_ATTRIBUTES, 1, uri);
     m.op(Attr::new(ipp::NAME, "requesting-user-name", sign().map_or("phai", |s| s.0).as_bytes()));
-    let r = phai_print::send_as(uri, &m, sign())?;
+    let r = ask(uri, &m)?;
     if !r.ok() {
         return Err(format!("the printer answered status 0x{:04x}", r.code));
     }
@@ -166,7 +190,7 @@ fn test(uri: &str, dpi: u32) -> Result<(), String> {
         .op(Attr::new(ipp::NAME, "job-name", "หน้าทดสอบของไผ่".as_bytes()))
         .op(Attr::new(ipp::MIME, "document-format", b"image/pwg-raster"));
     m.data = phai_print::raster::document(&[p], "iso_a4_210x297mm");
-    let r = phai_print::send_as(uri, &m, sign())?;
+    let r = ask(uri, &m)?;
     if !r.ok() {
         return Err(format!("the printer refused the job: status 0x{:04x}", r.code));
     }

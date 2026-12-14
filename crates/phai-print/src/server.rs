@@ -63,6 +63,11 @@ pub struct Config {
     pub cert: PathBuf,
     pub key: PathBuf,
     pub ca: PathBuf,
+    /// The administrator's token (not in the file: made at each start, kept in the spool's
+    /// `admin-token`, readable by root and phai-print only): a request from this machine itself
+    /// with `Authorization: Bearer TOKEN` may cancel anyone's job and print without a sign-in,
+    /// as งานพิมพ์ไผ่'s window does.
+    pub admin_token: Option<String>,
 }
 
 impl Default for Config {
@@ -79,6 +84,7 @@ impl Default for Config {
             cert: TLS_CERT.into(),
             key: TLS_KEY.into(),
             ca: TLS_CA.into(),
+            admin_token: None,
         }
     }
 }
@@ -248,12 +254,13 @@ impl Server {
     /// Answers one IPP request that came to `path` on `host` (the Host header, for the addresses
     /// given back); `doc` is the rest of the body (a Print-Job's document).
     pub fn handle(&self, path: &str, host: &str, req: &Message, doc: &mut dyn Read, expect: u64) -> Message {
-        self.handle_as(path, &format!("ipp://{host}"), req, doc, expect, None)
+        self.handle_as(path, &format!("ipp://{host}"), req, doc, expect, None, false)
     }
 
     /// [`Server::handle`] for the person `who` signed in (None: no one), the addresses given back
-    /// starting with `base` (`ipp://HOST` or `ipps://HOST`).
-    pub fn handle_as(&self, path: &str, base: &str, req: &Message, doc: &mut dyn Read, expect: u64, who: Option<&str>) -> Message {
+    /// starting with `base` (`ipp://HOST` or `ipps://HOST`); `admin`: the administrator's token came.
+    #[allow(clippy::too_many_arguments)]
+    pub fn handle_as(&self, path: &str, base: &str, req: &Message, doc: &mut dyn Read, expect: u64, who: Option<&str>, admin: bool) -> Message {
         let th = req.op_attr("attributes-natural-language").and_then(|a| a.text().into_iter().next()).is_some_and(|l| l.starts_with("th"));
         let say = |en: &str, thai: &str| if th { thai.to_string() } else { en.to_string() };
         if req.version.0 != 1 && req.version.0 != 2 {
@@ -300,7 +307,7 @@ impl Server {
                 }
                 // the person signed in, else the name the request gives (no sign-in asked)
                 let who = who.map(String::from).unwrap_or_else(|| spool::one_line(&req.op_attr("requesting-user-name").and_then(|a| a.text().into_iter().next()).unwrap_or_default(), 255));
-                if !job.user.is_empty() && (job.signed || job.user != "anonymous") && who != job.user {
+                if !admin && !job.user.is_empty() && (job.signed || job.user != "anonymous") && who != job.user {
                     return Message::response(req, status::FORBIDDEN, &say("only the person who sent it may cancel it", "ยกเลิกได้เฉพาะคนที่สั่งพิมพ์"));
                 }
                 if let Err(e) = self.lock().set(id, |j| {
@@ -544,13 +551,15 @@ impl Server {
             let Some(cfg) = self.tls_config() else { return Ok(()) };
             let raw = c.try_clone()?;
             let r = match phai_tls::Tls::accept(c, &cfg) {
-                Ok(t) => self.exchange(t, true),
+                Ok(t) => self.exchange(t, true, false),
                 Err(_) => Ok(()),
             };
             let _ = raw.shutdown(Shutdown::Both);
             return r;
         }
-        self.exchange(c, false)
+        // the administrator's token is taken from this machine itself only
+        let local = c.peer_addr().is_ok_and(|a| a.ip().is_loopback() || a.ip().to_canonical().is_loopback());
+        self.exchange(c, false, local)
     }
 
     /// ipps's settings: the role's certificate and key, read again when the certificate changed;
@@ -577,7 +586,7 @@ impl Server {
     }
 
     /// One HTTP exchange on a plain or TLS connection.
-    fn exchange<S: Read + Write>(&self, s: S, secure: bool) -> io::Result<()> {
+    fn exchange<S: Read + Write>(&self, s: S, secure: bool, local: bool) -> io::Result<()> {
         let mut r = BufReader::new(s);
         let answer = |r: &mut BufReader<S>, res: phai_http::Response| res.write_to(r.get_mut(), spool::now(), false);
         let head = match phai_http::read_request_head(&mut r, &phai_http::Limits::default()) {
@@ -609,6 +618,7 @@ impl Server {
         };
         let mut who = None;
         let mut early = None;
+        let admin = local && head.header("authorization").and_then(|a| a.strip_prefix("Bearer ")).zip(self.conf.admin_token.as_deref()).is_some_and(|(given, token)| same(given.trim().as_bytes(), token.as_bytes()));
         if gate && secure && head.header("authorization").is_some() {
             match crate::access::check(&self.conf.people, &self.conf.allow, head.header("authorization"), spool::now() / 86400) {
                 Ok(p) => who = Some(p),
@@ -638,7 +648,7 @@ impl Server {
         }
         // a client that waits for 100 Continue before a big body (Windows, CUPS) gets it at once,
         // unless it must sign in first: then its body is not wanted
-        if waits && (!gate || who.is_some()) {
+        if waits && (!gate || who.is_some() || admin) {
             r.get_mut().write_all(b"HTTP/1.1 100 Continue\r\n\r\n")?;
         }
         let host = head.header("host").unwrap_or("localhost").to_string();
@@ -654,7 +664,7 @@ impl Server {
             };
             // the printer's description is anyone's; jobs are the signed-in people's
             let needs = gate && matches!(req.code, ipp::PRINT_JOB | ipp::VALIDATE_JOB | ipp::CANCEL_JOB | ipp::GET_JOBS | ipp::GET_JOB_ATTRIBUTES);
-            let res = if needs && who.is_none() {
+            let res = if needs && who.is_none() && !admin {
                 Err(if secure {
                     unauthorized()
                 } else {
@@ -663,7 +673,7 @@ impl Server {
                 })
             } else {
                 let base = format!("{}://{host}", if secure { "ipps" } else { "ipp" });
-                Ok(self.handle_as(&head.path, &base, &req, &mut body, expect, who.as_deref()))
+                Ok(self.handle_as(&head.path, &base, &req, &mut body, expect, who.as_deref(), admin))
             };
             // what the handler did not read (a refused document): up to 4 MiB is read and dropped,
             // so the sender gets the answer rather than a reset; past that the connection is closed
@@ -848,6 +858,11 @@ enum Sent {
     Refused(String),
 }
 
+/// Equal, in a time that does not say where they differ.
+fn same(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0
+}
+
 /// 401 asking for a sign-in by Basic (RFC 7617; UTF-8 names and passwords).
 fn unauthorized() -> phai_http::Response {
     phai_http::Response::text(401, "ลงชื่อเข้าใช้ด้วยบัญชีของสำนักงาน · sign in with your office account\n").with("WWW-Authenticate", "Basic realm=\"Phai Print\", charset=\"UTF-8\"")
@@ -922,6 +937,7 @@ pub fn run(mut conf: Config) -> io::Result<()> {
         println!("phai-print: no printer to share yet (none in {CONFIG}, none found on the network)");
     }
     become_own_user(&conf)?;
+    conf.admin_token = admin_token(&conf.spool);
     let server = Server::new(conf)?;
     server.announce();
     for i in 0..server.conf.queues.len() {
@@ -930,6 +946,22 @@ pub fn run(mut conf: Config) -> io::Result<()> {
     }
     server.serve(listener);
     Ok(())
+}
+
+/// A new administrator's token in the spool's `admin-token` (0600, phai-print's; root reads it),
+/// from the kernel's random numbers; none when there are none (then no one is the administrator).
+fn admin_token(spool: &std::path::Path) -> Option<String> {
+    let mut b = [0u8; 24];
+    std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut b)).ok()?;
+    let t: String = b.iter().map(|x| format!("{x:02x}")).collect();
+    let path = spool.join("admin-token");
+    spool::write_atomic(&path, t.as_bytes()).ok()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).ok()?;
+    }
+    Some(t)
 }
 
 /// A queue's name made from a printer's name: a-z, 0-9 and `-`, at most 32, not one of `taken`.
