@@ -23,7 +23,8 @@ fn main() {
     let valued = ["--picture", "--view", "--choose", "--menu", "--scale"];
     let folder = args.iter().enumerate().find(|(i, a)| !a.starts_with("--") && !(*i > 0 && valued.contains(&args[i - 1].as_str()))).map(|(_, a)| PathBuf::from(a));
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"));
-    let start = folder.unwrap_or_else(|| home.clone());
+    // no folder asked for: เครื่องนี้, as Explorer opens at This PC (the owner, 2026-12-14)
+    let start = folder.map(files::Loc::Dir).unwrap_or(files::Loc::Machine);
     if let Some(s) = after("--scale").and_then(|s| s.parse::<f32>().ok()) {
         phai_ui::drawn::set_scale(s);
     }

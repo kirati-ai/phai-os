@@ -198,7 +198,7 @@ mod tests {
             let x = x0 + (x1 - x0) * k / 20;
             let (live, open) = lay(&pins, &kept);
             if let Some((before, at)) = drop_at(&live, w, h, x, "phai-calc", open) {
-                (pins, kept) = shell::dropped(&pins, &kept, "phai-calc", before, at, false);
+                (pins, kept) = shell::dropped(&pins, &kept, "phai-calc", before, at);
             }
             assert!(pins.contains(&"ep1".to_string()), "step {k}, x {x}: {pins:?} {kept:?}");
         }

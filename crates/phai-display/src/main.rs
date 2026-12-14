@@ -2749,7 +2749,8 @@ mod desk {
         fn ctx_rows(&self, hit: &Hit) -> Vec<(String, &'static str, bool, CtxAct)> {
             let pin_row = |i: usize| -> (String, &'static str, bool, CtxAct) {
                 let cmd = shell::apps()[i].cmd.to_string();
-                if shell::pinned().contains(&i) {
+                // a main program, or one after the line (opened once, or installed)
+                if shell::pinned().contains(&i) || shell::is_kept(i) {
                     ("เอาออกจาก dock".into(), "pin", true, CtxAct::Pin(cmd, false))
                 } else {
                     ("ปักไว้ที่ dock".into(), "pin", true, CtxAct::Pin(cmd, true))
@@ -2831,6 +2832,9 @@ mod desk {
                 }
                 CtxAct::Uninstall(cmd, name) => self.uninstall(&cmd, &name),
                 CtxAct::Pin(cmd, pin) => {
+                    if !pin {
+                        shell::unkeep(&cmd);
+                    }
                     let pins = shell::pins_with(&cmd, pin);
                     shell::set_pins(Some(pins));
                     self.keep_dock();
@@ -6267,17 +6271,16 @@ mod desk {
         }
 
         /// The carried tile of program `cmd` let go at `x`: before the dock's line a main program at
-        /// its place, after it back among the installed (or, not installed, open only until closed).
+        /// its place, after it among those after the line, where it stays.
         fn dock_drop(&mut self, cmd: &str, x: i32) {
             let owners: Vec<shell::Owner> = self.listed().into_iter().map(|i| self.owner_of(i)).collect();
             let (pins, kept) = (shell::pinned(), shell::kept());
             let open = shell::after_line(&owners, &pins, &kept).1;
             // where, on the dock as it stood (the tile still in its place)
             let Some((before, at)) = phai_display::dock::drop_at(&self.dock_at_rest(), self.w(), self.h(), x, cmd, open) else { return };
-            let installed = shell::apps().iter().position(|a| a.cmd == cmd).is_some_and(|i| shell::installed_apps().contains(&i));
             let cmds = |v: &[usize]| v.iter().map(|&i| shell::apps()[i].cmd.to_string()).collect::<Vec<_>>();
-            let (p, k) = shell::dropped(&cmds(&pins), &cmds(&kept), cmd, before, at, installed);
-            eprintln!("dock: {cmd} let go at x {x}: {} {at}; main {p:?}, installed {k:?}", if before { "before the line" } else { "after it" });
+            let (p, k) = shell::dropped(&cmds(&pins), &cmds(&kept), cmd, before, at);
+            eprintln!("dock: {cmd} let go at x {x}: {} {at}; main {p:?}, after the line {k:?}", if before { "before the line" } else { "after it" });
             shell::set_pins(Some(p));
             shell::set_kept(k);
             self.keep_dock();

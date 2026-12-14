@@ -68,6 +68,12 @@ pub fn read_dir(dir: &Path) -> io::Result<Vec<Entry>> {
     for d in fs::read_dir(dir)? {
         let Ok(d) = d else { continue };
         match entry(&d.path()) {
+            // what the person may not open is not shown (a link that leads nowhere is still shown)
+            Ok(e) if !e.link || e.path.exists() => {
+                if may_open(&e.path, e.dir) {
+                    out.push(e);
+                }
+            }
             Ok(e) => out.push(e),
             Err(_) => {
                 let name = d.file_name().to_string_lossy().into_owned();
@@ -436,6 +442,10 @@ pub struct Drive {
     pub path: PathBuf,
     pub removable: bool,
     pub dev: String,
+    /// Its letter, as Windows gives one: C for the system, D, E... for the drives put in, in the order they
+    /// were mounted; None past Z. Never shown (the owner, 2026-12-14: "ฉันคิดว่า ไม่ต้องมี c: ดีกว่านะ"): only
+    /// a place typed as Windows writes it (`C:\Users\...`) is taken by it, for hands used to Windows.
+    pub letter: Option<char>,
 }
 
 /// The drives in `/proc/mounts`' words: the system's own (`/`) and every mount under /media,
@@ -466,13 +476,83 @@ pub fn drives(mounts: &str) -> Vec<Drive> {
         }
         let (dev, at) = (f[0], unescape(f[1]));
         if at == "/" {
-            out.insert(0, Drive { words: "ดิสก์ระบบ".into(), path: "/".into(), removable: false, dev: dev.into() });
+            out.insert(0, Drive { words: SYSTEM_DISK.into(), path: "/".into(), removable: false, dev: dev.into(), letter: None });
         } else if ["/media/", "/run/media/", "/mnt/"].iter().any(|p| at.starts_with(p)) && dev.starts_with("/dev/") {
             let words = Path::new(&at).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| at.clone());
-            out.push(Drive { words, path: at.into(), removable: true, dev: dev.into() });
+            out.push(Drive { words, path: at.into(), removable: true, dev: dev.into(), letter: None });
         }
     }
+    // the letters, kept inside (never in the words shown)
+    let mut next = b'D';
+    for d in out.iter_mut() {
+        let l = if d.path == Path::new("/") {
+            Some('C')
+        } else if next <= b'Z' {
+            next += 1;
+            Some((next - 1) as char)
+        } else {
+            None
+        };
+        d.letter = l;
+    }
     out
+}
+
+/// The system disk's words.
+pub const SYSTEM_DISK: &str = "ดิสก์ระบบ";
+
+/// A place typed as Windows writes it (`C:\Users\somjai\Documents`, `d:/รูป`): the drive by its letter,
+/// then each part (Users is /home; เอกสาร is the folder of kind under the person's home). Shown back as
+/// the place really is: Linux's own names are never renamed (the owner, 2026-12-14: "มันจะเสียเอกลักษณ์
+/// ทั้งคนที่ใช้ linux เดิม และ user windows"). None when it is not written as Windows writes it, or
+/// the letter is no drive's.
+pub fn windows_path(typed: &str, drives: &[Drive], home: &Path) -> Option<PathBuf> {
+    let t = typed.trim();
+    let mut ch = t.chars();
+    let letter = ch.next()?.to_ascii_uppercase();
+    if !letter.is_ascii_alphabetic() || ch.next() != Some(':') {
+        return None;
+    }
+    let rest = &t[2..];
+    if !(rest.is_empty() || rest.starts_with('\\') || rest.starts_with('/')) {
+        return None;
+    }
+    let top = drives.iter().find(|d| d.letter == Some(letter))?.path.clone();
+    let mut at = top.clone();
+    for part in rest.split(['\\', '/']).filter(|p| !p.is_empty() && *p != ".") {
+        // .. never goes above the drive's own top
+        let next = if part == ".." {
+            if at == top { at.clone() } else { at.parent().map(Path::to_path_buf).unwrap_or(at.clone()) }
+        } else if at == Path::new("/") && part.eq_ignore_ascii_case("users") {
+            PathBuf::from("/home")
+        } else if at == home {
+            phai_sys::home::folders_of(home).into_iter().find(|(_, _, thai)| *thai == part).map(|(p, _, _)| p).unwrap_or_else(|| at.join(part))
+        } else {
+            at.join(part)
+        };
+        at = next;
+    }
+    Some(at)
+}
+
+/// Whether the person may open what is at `path` (a folder: read and go in; a file: read), by
+/// access(2) with their own rights. What they may not open is not shown at all (the owner,
+/// 2026-12-14: "หรือไม่มีสิทธ์เลย ก็มองไม่เห็น folder นั้นๆ").
+#[cfg(unix)]
+pub fn may_open(path: &Path, dir: bool) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    extern "C" {
+        fn access(path: *const std::ffi::c_char, mode: i32) -> i32;
+    }
+    let Ok(c) = std::ffi::CString::new(path.as_os_str().as_bytes()) else { return false };
+    // R_OK 4, X_OK 1 (unistd.h)
+    // SAFETY: `c` is a NUL-terminated path living through the call.
+    unsafe { access(c.as_ptr(), if dir { 4 | 1 } else { 4 }) == 0 }
+}
+
+#[cfg(not(unix))]
+pub fn may_open(_path: &Path, _dir: bool) -> bool {
+    true
 }
 
 /// The space of the file system holding `dir`: (bytes in all, bytes free for the person), by
@@ -1227,8 +1307,30 @@ mod tests {
         let mounts = "/dev/sda2 / ext4 rw 0 0\nproc /proc proc rw 0 0\n/dev/sdb1 /media/phai/PHAI\\040TEST vfat rw 0 0\ntmpfs /media/x tmpfs rw 0 0\n";
         let d = drives(mounts);
         assert_eq!(d.len(), 2);
-        assert_eq!((d[0].words.as_str(), d[0].removable), ("ดิสก์ระบบ", false));
-        assert_eq!((d[1].words.as_str(), d[1].path.clone(), d[1].removable), ("PHAI TEST", PathBuf::from("/media/phai/PHAI TEST"), true), "a space in the mount point");
+        assert_eq!((d[0].words.as_str(), d[0].removable, d[0].letter), ("ดิสก์ระบบ", false, Some('C')));
+        assert_eq!((d[1].words.as_str(), d[1].path.clone(), d[1].removable, d[1].letter), ("PHAI TEST", PathBuf::from("/media/phai/PHAI TEST"), true, Some('D')), "a space in the mount point");
+        // past Z: no letter, the name alone
+        let many: String = (0..30).map(|i| format!("/dev/sd{i} /media/p/S{i} vfat rw 0 0\n")).collect();
+        let d = drives(&format!("/dev/sda2 / ext4 rw 0 0\n{many}"));
+        assert_eq!((d[23].letter, d[24].letter, d[24].words.as_str()), (Some('Z'), None, "S23"));
+    }
+
+    #[test]
+    fn a_place_typed_as_windows_writes_it() {
+        // typed as Windows writes it
+        let drives = drives("/dev/sda2 / ext4 rw 0 0\n/dev/sdb1 /media/p/PHAI vfat rw 0 0\n");
+        let home = Path::new("/home/somjai");
+        assert_eq!(windows_path(r"C:\Users\somjai", &drives, home), Some(PathBuf::from("/home/somjai")));
+        assert_eq!(windows_path(r"C:\Users\somjai\เอกสาร\งาน", &drives, home), Some(PathBuf::from("/home/somjai/Documents/งาน")), "เอกสาร is Documents on the disk");
+        assert_eq!(windows_path(r"C:\usr\share", &drives, home), Some(PathBuf::from("/usr/share")));
+        assert_eq!(windows_path(r"D:\รูป", &drives, home), Some(PathBuf::from("/media/p/PHAI/รูป")));
+        assert_eq!(windows_path(r"C:", &drives, home), Some(PathBuf::from("/")));
+        assert_eq!(windows_path(r"C:\..\..", &drives, home), Some(PathBuf::from("/")), "never above the drive's top");
+        assert_eq!(windows_path(r"D:\..\..", &drives, home), Some(PathBuf::from("/media/p/PHAI")));
+        assert_eq!(windows_path(r"E:\", &drives, home), None, "no drive E:");
+        assert_eq!(windows_path("/home/somjai", &drives, home), None, "a Linux path is not Windows'");
+        assert_eq!(windows_path("C:x", &drives, home), None);
+        assert_eq!(windows_path("", &drives, home), None);
     }
 
     #[test]

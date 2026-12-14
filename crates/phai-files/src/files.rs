@@ -21,9 +21,15 @@ use crate::settings::Settings;
 use phai_ui::drawn::{Order, OwnerAnswer, OwnerAsked, Program};
 use phai_surface::{Column, Control, Dialog, Edit, Form, List, ListHit, Live, Menu, MenuItem, Picture, Rect, Row, View};
 
+/// เครื่องนี้'s words (This PC).
+pub const MACHINE: &str = "เครื่องนี้";
+
 /// Where a tab is.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Loc {
+    /// เครื่องนี้ (the owner, 2026-12-14: "เปิดมาเจอ \"เครื่องนี้\" แบบ This PC"): the home's folders by kind and the
+    /// drives, C: first; where ไฟล์ไผ่ opens when no folder is asked for.
+    Machine,
     Dir(PathBuf),
     /// The person's trash.
     Trash,
@@ -101,6 +107,8 @@ pub struct Files {
     home: PathBuf,
     tabs: Vec<Tab>,
     shown: usize,
+    /// เครื่องนี้'s entries: the words and icon each is shown by.
+    named: HashMap<PathBuf, (String, &'static str)>,
     /// The things where the tab is, as read (hidden ones too), sorted.
     entries: Vec<Entry>,
     /// The trash's own: where each came from and its .trashinfo, by its path there.
@@ -183,13 +191,14 @@ fn plain(id: &str) -> &str {
 
 impl Files {
     /// ไฟล์ at `start` (a folder), for the person whose home is `home`.
-    pub fn open(home: PathBuf, start: PathBuf) -> Files {
+    pub fn open(home: PathBuf, start: Loc) -> Files {
         let mut live = Live::default();
         live.css = crate::files_ui::sheet();
         let mut f = Files {
             live,
             home,
-            tabs: vec![Tab { at: Loc::Dir(start), back: vec![], forward: vec![] }],
+            tabs: vec![Tab { at: start, back: vec![], forward: vec![] }],
+            named: HashMap::new(),
             shown: 0,
             entries: vec![],
             trashed: HashMap::new(),
@@ -273,7 +282,7 @@ impl Files {
     fn dir(&self) -> Option<&Path> {
         match self.at() {
             Loc::Dir(p) | Loc::Search(p, _) => Some(p),
-            Loc::Trash => None,
+            Loc::Trash | Loc::Machine => None,
         }
     }
 
@@ -335,8 +344,12 @@ impl Files {
                 })
                 .collect(),
             Loc::Search(..) => std::mem::take(&mut self.entries),
+            Loc::Machine => self.machine(),
         };
-        fsys::sort(&mut entries, self.sort.0, self.sort.1);
+        // เครื่องนี้ keeps its own order (the folders as Explorer lists them, then the drives)
+        if *self.at() != Loc::Machine {
+            fsys::sort(&mut entries, self.sort.0, self.sort.1);
+        }
         self.entries = entries;
         self.watch = (self.dir_time(), Instant::now());
         self.rows();
@@ -344,11 +357,30 @@ impl Files {
         self.path_words();
     }
 
+    /// เครื่องนี้'s entries: the home's folders by kind that are there, then the drives (the system's first),
+    /// each named in `named` by its Thai words and icon.
+    fn machine(&mut self) -> Vec<Entry> {
+        let mut out = Vec::new();
+        for (path, key, thai) in phai_sys::home::folders_of(&self.home) {
+            if let Ok(e) = fsys::entry(&path).map_err(|_| ()).and_then(|e| if e.dir { Ok(e) } else { Err(()) }) {
+                self.named.insert(path, (thai.to_string(), fsys::folder_icon(key)));
+                out.push(e);
+            }
+        }
+        for d in fsys::drives(&std::fs::read_to_string("/proc/mounts").unwrap_or_default()) {
+            if let Ok(e) = fsys::entry(&d.path) {
+                self.named.insert(d.path.clone(), (d.words.clone(), if d.removable { "place-usb" } else { "place-disk" }));
+                out.push(e);
+            }
+        }
+        out
+    }
+
     fn dir_time(&self) -> Option<SystemTime> {
         match self.at() {
             Loc::Dir(d) => std::fs::metadata(d).and_then(|m| m.modified()).ok(),
             Loc::Trash => std::fs::metadata(self.trash().join("files")).and_then(|m| m.modified()).ok(),
-            Loc::Search(..) => None,
+            Loc::Search(..) | Loc::Machine => None,
         }
     }
 
@@ -396,12 +428,13 @@ impl Files {
             let k = e.kind();
             // the extension always shown (the owner, 2026-12-07: "นามสกุลไฟล์ ไม่ต้องซ่อนดีกว่า")
             let kind = kinds.iter().find(|(p, _, _)| e.dir && *p == e.path);
-            let name = kind.map(|f| f.2.to_string()).unwrap_or_else(|| e.name.clone());
+            let given = self.named.get(&e.path).filter(|_| *self.at() == Loc::Machine).cloned();
+            let name = given.as_ref().map(|g| g.0.clone()).or(kind.map(|f| f.2.to_string())).unwrap_or_else(|| e.name.clone());
             let size = if e.dir { String::new() } else { fsys::size_words(e.size) };
             let date = fsys::date_words(e.modified);
             let from = self.trashed.get(&e.path).map(|(f, _)| f.parent().map(|p| p.display().to_string()).unwrap_or_default());
             let mut r = Row::new(e.path.to_string_lossy(), name);
-            let icon = self.place_icons.get(&e.path).copied().or(kind.map(|f| fsys::folder_icon(f.1))).unwrap_or(k.icon);
+            let icon = given.map(|g| g.1).or(self.place_icons.get(&e.path).copied()).or(kind.map(|f| fsys::folder_icon(f.1))).unwrap_or(k.icon);
             r.picture = Some(match self.thumbs.get(&e.path).filter(|t| t.0 == e.modified && self.picture_px() >= 36 && !self.settings.icons_only) {
                 Some(t) => t.2.clone(),
                 None => self.icon(icon, px),
@@ -513,8 +546,8 @@ impl Files {
                 side.push(Side::Go(Loc::Dir(p.path)));
             }
         }
-        rows.push(Row::heading("เครื่องนี้"));
-        side.push(Side::Heading);
+        rows.push(Row { picture: Some(self.icon("place-disk", px)), ..Row::new("machine", MACHINE) });
+        side.push(Side::Go(Loc::Machine));
         for d in fsys::drives(&mounts) {
             let mut r = Row { picture: Some(self.icon(if d.removable { "place-usb" } else { "place-disk" }, px)), ..Row::new(d.path.to_string_lossy(), &d.words) };
             if let Some((all, free)) = fsys::space(&d.path).filter(|s| s.0 > 0) {
@@ -560,12 +593,15 @@ impl Files {
     fn path_words(&mut self) {
         let (parts, words) = match self.at().clone() {
             Loc::Trash => (vec!["ถังขยะ".to_string()], String::new()),
+            Loc::Machine => (vec![MACHINE.to_string()], String::new()),
+            // เครื่องนี้ first, then the way in (the owner, 2026-12-14: "เครื่องนี้ เข้าไป แล้วเป็น path เลย"):
+            // เครื่องนี้ › ดิสก์ระบบ › ผู้ใช้ › somjai, each a step back
             Loc::Search(d, w) => {
-                let mut p: Vec<String> = crumbs(&self.home, &d).into_iter().map(|c| c.0).collect();
+                let mut p: Vec<String> = std::iter::once(MACHINE.to_string()).chain(crumbs(&self.home, &d).into_iter().map(|c| c.0)).collect();
                 p.push(format!("ผลการค้นหา “{w}”"));
                 (p, d.display().to_string())
             }
-            Loc::Dir(d) => (crumbs(&self.home, &d).into_iter().map(|c| c.0).collect(), d.display().to_string()),
+            Loc::Dir(d) => (std::iter::once(MACHINE.to_string()).chain(crumbs(&self.home, &d).into_iter().map(|c| c.0)).collect(), d.display().to_string()),
         };
         self.live.crumbs.insert("path".into(), parts);
         if self.live.focus.as_deref() != Some("path") {
@@ -573,11 +609,13 @@ impl Files {
         }
         let title = match self.at() {
             Loc::Trash => "ถังขยะ".to_string(),
+            Loc::Machine => MACHINE.to_string(),
             Loc::Search(_, w) => format!("ค้นหา {w}"),
             Loc::Dir(d) => crumbs(&self.home, d).last().map(|c| c.0.clone()).unwrap_or_default(),
         };
         let names: Vec<String> = self.tabs.iter().map(|t| match &t.at {
             Loc::Trash => "ถังขยะ".to_string(),
+            Loc::Machine => MACHINE.to_string(),
             Loc::Search(_, w) => format!("ค้นหา {w}"),
             Loc::Dir(d) => crumbs(&self.home, d).last().map(|c| c.0.clone()).unwrap_or_default(),
         }).collect();
@@ -692,6 +730,7 @@ impl Files {
                 facts.push(("มี", format!("{n} รายการ")));
                 let name = match self.at() {
                     Loc::Trash => "ถังขยะ".into(),
+                    Loc::Machine => MACHINE.into(),
                     Loc::Search(_, w) => format!("ค้นหา “{w}”"),
                     Loc::Dir(d) => crumbs(&self.home, d).last().map(|c| c.0.clone()).unwrap_or_default(),
                 };
@@ -1167,6 +1206,8 @@ impl Files {
         }
         let base = match self.at().clone() {
             Loc::Search(d, _) | Loc::Dir(d) => d,
+            // searching from เครื่องนี้ looks in the person's home
+            Loc::Machine => self.home.clone(),
             Loc::Trash => return,
         };
         if words.is_empty() {
@@ -1511,6 +1552,7 @@ pub fn crumbs_with(home: &Path, p: &Path, shown: &dyn Fn(&str) -> Vec<(String, S
     for c in base.components() {
         at = at.join(c);
         // a folder of kind at the top of the home by its Thai name (Documents is เอกสาร)
+        // and the system disk's top by its (ผู้ใช้, โปรแกรม...)
         let words = fsys::shown_name(home, &at).map(str::to_string).unwrap_or_else(|| c.as_os_str().to_string_lossy().into_owned());
         out.push((words, at.clone()));
     }
@@ -1752,8 +1794,10 @@ impl Program for Files {
 
     fn crumb(&mut self, _id: &str, index: usize) {
         let to = match self.at().clone() {
-            Loc::Dir(d) | Loc::Search(d, _) => crumbs(&self.home, &d).get(index).map(|c| Loc::Dir(c.1.clone())),
-            Loc::Trash => None,
+            // the first is เครื่องนี้ (path_words)
+            Loc::Dir(_) | Loc::Search(..) if index == 0 => Some(Loc::Machine),
+            Loc::Dir(d) | Loc::Search(d, _) => crumbs(&self.home, &d).get(index - 1).map(|c| Loc::Dir(c.1.clone())),
+            Loc::Trash | Loc::Machine => None,
         };
         if let Some(loc) = to {
             self.go(loc);
@@ -1808,7 +1852,21 @@ impl Program for Files {
             match k {
                 K::Enter => {
                     let typed = self.live.edits.get("path").map(|e| e.text.trim().to_string()).unwrap_or_default();
-                    let p = if let Some(rest) = typed.strip_prefix('~') { self.home.join(rest.trim_start_matches('/')) } else { PathBuf::from(&typed) };
+                    // ~ is home; C:\Users\... is taken as Windows writes it (hands used to Windows), shown back
+                    // as the place really is
+                    let drives = fsys::drives(&std::fs::read_to_string("/proc/mounts").unwrap_or_default());
+                    let p = if let Some(rest) = typed.strip_prefix('~') {
+                        self.home.join(rest.trim_start_matches('/'))
+                    } else if let Some(w) = fsys::windows_path(&typed, &drives, &self.home) {
+                        w
+                    } else if typed == MACHINE {
+                        self.live.focus = Some(list_id(self.pane).into());
+                        self.go(Loc::Machine);
+                        self.path_words();
+                        return;
+                    } else {
+                        PathBuf::from(&typed)
+                    };
                     self.live.focus = Some(list_id(self.pane).into());
                     if p.is_dir() {
                         self.go(Loc::Dir(p));
@@ -1994,6 +2052,7 @@ impl Files {
         }
         Some(match self.at() {
             Loc::Trash => "ถังขยะ".into(),
+            Loc::Machine => MACHINE.into(),
             Loc::Search(_, w) => format!("ค้นหา {w}"),
             Loc::Dir(d) => crumbs(&self.home, d).last().map(|c| c.0.clone()).unwrap_or_else(|| "ไฟล์".into()),
         })
@@ -2016,7 +2075,7 @@ mod tests {
     #[test]
     fn the_owner_s_answer_is_said() {
         let d = tmp("owner");
-        let mut f = Files::open(d.clone(), d.clone());
+        let mut f = Files::open(d.clone(), Loc::Dir(d.clone()));
         f.owner_job = Some(OwnerJob::Share { on: true, name: "งาน".into() });
         f.heard(OwnerAnswer::Yes);
         assert_eq!(f.said.as_ref().unwrap().0, "กำลังแชร์โฟลเดอร์ งาน…");
@@ -2053,7 +2112,7 @@ mod tests {
         std::fs::create_dir_all(&a).unwrap();
         std::fs::create_dir_all(&b).unwrap();
         std::fs::write(a.join("x.txt"), b"x").unwrap();
-        let mut f = Files::open(home.clone(), a.clone());
+        let mut f = Files::open(home.clone(), Loc::Dir(a.clone()));
         // a rename
         f.asking = Some(Ask::Rename(a.join("x.txt")));
         f.dialog("ok", Some("y.txt".into()));
@@ -2123,7 +2182,7 @@ mod tests {
         let home = tmp("side");
         let docs = home.join("เอกสาร");
         std::fs::create_dir_all(&docs).unwrap();
-        let mut f = Files::open(home.clone(), home.clone());
+        let mut f = Files::open(home.clone(), Loc::Dir(home.clone()));
         assert!(!f.app_command(Back), "nowhere to go back");
         f.go(Loc::Dir(docs.clone()));
         assert!(f.app_command(Back));
@@ -2142,11 +2201,11 @@ mod tests {
         std::fs::create_dir(&docs).unwrap();
         std::fs::write(docs.join("ข.txt"), b"two").unwrap();
         std::fs::write(docs.join("ก.txt"), b"one").unwrap();
-        let mut f = Files::open(home.clone(), docs.clone());
+        let mut f = Files::open(home.clone(), Loc::Dir(docs.clone()));
         let names: Vec<String> = f.list().rows.iter().map(|r| r.words.clone()).collect();
         assert_eq!(names, vec!["ก.txt", "ข.txt"]);
         assert!(f.live.off.contains("cut") && f.live.off.contains("paste") && f.live.off.contains("back"), "nothing chosen, nothing to paste, nowhere to go back: quiet ({:?})", f.live.off);
-        assert_eq!(f.live.crumbs["path"], vec!["phai-files-ui-home-".to_string() + &std::process::id().to_string(), "เอกสาร".into()]);
+        assert_eq!(f.live.crumbs["path"], vec![MACHINE.to_string(), "phai-files-ui-home-".to_string() + &std::process::id().to_string(), "เอกสาร".into()], "เครื่องนี้ first, then the way in");
         assert!(f.live.lists["places"].rows.iter().any(|r| r.words == "เอกสาร"), "the person's folder on the side");
         // the views
         f.command("v_details");
