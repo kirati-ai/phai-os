@@ -51,6 +51,27 @@ impl Install {
         Install { live, name: name.into(), waiting: None, icon, choice: None }
     }
 
+    /// No ติดตั้ง where a box cannot be made (no Wine): เปิดเลย opens it with สะพานไผ่.
+    pub fn no_install(&mut self) {
+        self.live.hidden.insert("install".into());
+        self.live.set_text("title", &format!("เปิด {} ไหม", self.name));
+        self.live.set_text("note", "โปรแกรมจะเปิดจากที่ที่มันอยู่ ไม่ต้องติดตั้ง");
+    }
+
+    /// Nobody here can open it yet: the window says so in Thai, with only ปิด.
+    pub fn cannot(&mut self, missing: usize) {
+        for id in ["install", "open"] {
+            self.live.hidden.insert(id.into());
+        }
+        self.live.set_text("title", &format!("ยังเปิด {} ไม่ได้", self.name));
+        self.live.set_text(
+            "note",
+            &if missing > 0 { format!("เครื่องนี้ยังขาดอีก {missing} อย่างที่โปรแกรมนี้ใช้") } else { "เครื่องนี้ยังเปิดโปรแกรมแบบนี้ไม่ได้".to_string() },
+        );
+        self.live.set_text("note2", "เมื่ออัปเดตระบบแล้ว ลองเปิดใหม่ได้");
+        self.live.set_text("cancel", "ปิด");
+    }
+
     /// The choice carried out; after ติดตั้ง the window stays, saying what is happening, until the
     /// box is ready (making a new box takes about a minute the first time, with nothing else on
     /// the screen).

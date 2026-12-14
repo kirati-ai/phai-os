@@ -53,7 +53,15 @@ cargo run --offline --release -q --manifest-path "$root/Cargo.toml" -p phai-clea
 }
 echo ">>> Building phai and phaid for Alpine (musl, $arch)"
 cargo build --offline --release --target "$arch-unknown-linux-musl" --manifest-path "$root/Cargo.toml"
-for p in phai phaid phai-install phai-display phai-files phai-notes phai-ntp phai-cron phai-dhcp phai-dns phai-roles phai-web phai-fw phai-ssh phai-smb phai-mail phai-vpn phai-print phai-init phai-rc phai-initramfs phai-splash phai-sound; do
+# สะพานไผ่: Windows programs opened on the Server too, which has no Wine (the owner, 2026-12-14: "ทั้ง
+# server และ desktop เลย ... universal os"); x86_64 only, and only when ../phai-saphan is beside this repository
+rm -f "$server/iso/overlay/usr/local/bin/saphan"
+if [ "$arch" = x86_64 ] && [ -f "$root/../phai-saphan/Cargo.toml" ]; then
+	cargo build --offline --release --target x86_64-unknown-linux-musl --manifest-path "$root/../phai-saphan/Cargo.toml" -p saphan || die "saphan was not built"
+	cp "$root/../phai-saphan/target/x86_64-unknown-linux-musl/release/saphan" "$server/iso/overlay/usr/local/bin/saphan"
+	chmod 0755 "$server/iso/overlay/usr/local/bin/saphan"
+fi
+for p in phai phaid phai-install phai-display phai-files phai-notes phai-win phai-ntp phai-cron phai-dhcp phai-dns phai-roles phai-web phai-fw phai-ssh phai-smb phai-mail phai-vpn phai-print phai-init phai-rc phai-initramfs phai-splash phai-sound; do
 	cp "$root/target/$arch-unknown-linux-musl/release/$p" "$server/iso/overlay/usr/local/bin/$p"
 done
 # เสียงของระบบ (phai-sound's chime.rs; the owner chose ลมผ่านป่าไผ่ with the strong bass, 2026-12-13):

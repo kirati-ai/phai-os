@@ -77,6 +77,35 @@ pub fn prepare(_graphics: Option<&str>) -> std::process::ExitCode {
     std::process::ExitCode::FAILURE
 }
 
+/// A program on the PATH (or in /usr/local/bin, where Phai's are).
+#[cfg_attr(not(unix), allow(dead_code))]
+pub fn on_path(name: &str) -> bool {
+    let path = std::env::var("PATH").unwrap_or_default();
+    let found = path.split(':').chain(["/usr/local/bin", "/usr/bin"]).any(|d| !d.is_empty() && std::path::Path::new(d).join(name).is_file());
+    found
+}
+
+/// Who opens a Windows program (the owner, 2026-12-14: a universal OS, Server and Desktop alike,
+/// seamless): สะพานไผ่ when it can run it all (`saphan can`), else Wine where there is Wine, else
+/// nobody yet, and phai-win says so in Thai.
+#[derive(Debug, PartialEq)]
+pub enum Opener {
+    Saphan,
+    Wine,
+    Nobody,
+}
+
+pub fn opener(file: &str, saphan_can: bool, wine_here: bool) -> Opener {
+    let msi = file.to_ascii_lowercase().ends_with(".msi");
+    if saphan_can && !msi {
+        Opener::Saphan
+    } else if wine_here {
+        Opener::Wine
+    } else {
+        Opener::Nobody
+    }
+}
+
 #[cfg(unix)]
 pub fn run(file: &str) -> std::process::ExitCode {
     use std::os::unix::process::CommandExt;
@@ -84,6 +113,22 @@ pub fn run(file: &str) -> std::process::ExitCode {
     if !path.is_file() {
         eprintln!("phai exe: {file}: no such file");
         return std::process::ExitCode::FAILURE;
+    }
+    let can = on_path("saphan") && std::process::Command::new("saphan").args(["can", file]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success());
+    match opener(file, can, on_path("wine")) {
+        Opener::Saphan => {
+            // in the program's own folder, as Windows starts a program from Explorer
+            let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
+            let e = std::process::Command::new("saphan").arg(file).current_dir(dir).exec();
+            eprintln!("phai exe: saphan: {e}");
+            return std::process::ExitCode::FAILURE;
+        }
+        Opener::Nobody => {
+            let e = std::process::Command::new("phai-win").args(["cannot", file]).exec();
+            eprintln!("phai exe: {file} cannot be opened here yet (phai-win: {e})");
+            return std::process::ExitCode::FAILURE;
+        }
+        Opener::Wine => {}
     }
     let _ = prepare(None);
     // `start /unix` opens it as Windows would: an .exe runs, an .msi goes to msiexec
@@ -110,6 +155,13 @@ mod tests {
         assert_eq!(graphics("wine_wayland=no"), "x11");
         assert!(env().contains(&("WINEDLLOVERRIDES", "mscoree,mshtml=")), "no Mono or Gecko download prompt");
         assert!(!is_windows_program("status") && !is_windows_program("/nowhere/x.exe"));
+        // who opens it: สะพานไผ่ first, Wine after, and an .msi never to สะพานไผ่ (no msiexec yet)
+        assert_eq!(opener("/home/a/app.exe", true, true), Opener::Saphan);
+        assert_eq!(opener("/home/a/app.exe", true, false), Opener::Saphan);
+        assert_eq!(opener("/home/a/app.exe", false, true), Opener::Wine);
+        assert_eq!(opener("/home/a/app.exe", false, false), Opener::Nobody);
+        assert_eq!(opener("/home/a/SETUP.MSI", true, true), Opener::Wine);
+        assert_eq!(opener("/home/a/setup.msi", true, false), Opener::Nobody);
     }
 
     #[test]

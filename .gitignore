@@ -45,3 +45,5 @@ CLAUDE.md
 /server/iso/overlay/usr/local/bin/phai-vpn
 /desktop/iso/overlay/usr/share/fonts/office
 /desktop/iso/overlay/usr/share/fonts/th-sarabun-psk
+/server/iso/overlay/usr/local/bin/phai-win
+/server/iso/overlay/usr/local/bin/saphan

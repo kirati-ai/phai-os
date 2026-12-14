@@ -127,7 +127,8 @@ pub fn openers(o: Opener) -> &'static [(&'static str, &'static [&'static str])] 
         Opener::Web => &[("phai-browser", &[]), ("firefox", &[])],
         Opener::Music => &[("phai-music", &[])],
         Opener::Media => &[("phai-player", &[]), ("mpv", &["--force-window", "--player-operation-mode=pseudo-gui"])],
-        Opener::Windows => &[("phai-win", &[])],
+        // `phai-win open FILE`: the Thai window (phai-win without `open` only prints its usage)
+        Opener::Windows => &[("phai-win", &["open"])],
         Opener::Font => &[("phai-fonts", &[])],
         Opener::Folder | Opener::None => &[],
     }

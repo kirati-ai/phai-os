@@ -61,6 +61,14 @@ rm -f "$desktop/iso/overlay/usr/share/fonts/office/SHA256SUMS"
 rm -rf "$desktop/iso/overlay/usr/share/fonts/th-sarabun-psk"
 cp -R "$root/assets/fonts/gpl/th-sarabun-psk" "$desktop/iso/overlay/usr/share/fonts/th-sarabun-psk"
 rm -f "$desktop/iso/overlay/usr/share/fonts/th-sarabun-psk/SHA256SUMS"
+# สะพานไผ่ (D:\Project.Rust\phai-saphan, beside this repository): Windows programs opened by Phai's own
+# layer before Wine (the owner, 2026-12-14: a universal OS); a build machine without it makes a CD without it
+if [ -f "$root/../phai-saphan/Cargo.toml" ]; then
+	cargo build --offline --release --target x86_64-unknown-linux-musl --manifest-path "$root/../phai-saphan/Cargo.toml" -p saphan || die "saphan was not built"
+	cp "$root/../phai-saphan/target/x86_64-unknown-linux-musl/release/saphan" "$desktop/iso/overlay/usr/local/bin/saphan"
+else
+	echo "!!! no ../phai-saphan: this CD opens Windows programs with Wine alone"
+fi
 for p in phai phai-display phai-install phai-calc phai-notes phai-files phai-view phai-fonts phai-help phai-center phai-ntp phai-cron phai-dhcp phai-print phai-win phai-users phai-init phai-rc phai-initramfs phai-splash phai-wifi phai-ssh phai-music phai-player phai-bluetooth phai-sound; do
 	cp "$root/target/x86_64-unknown-linux-musl/release/$p" "$desktop/iso/overlay/usr/local/bin/$p"
 done

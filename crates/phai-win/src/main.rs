@@ -6,6 +6,8 @@
 //!   phai-win list              the installed programs
 //!   phai-win remove ID         take a program away: its whole box
 //!   phai-win info FILE.exe     what the file says about itself
+//!   phai-win cannot FILE.exe   the Thai window that says it cannot be opened here yet (`phai exe`
+//!                              comes here when neither สะพานไผ่ nor Wine can open it: Phai Server)
 //!   phai-win --picture OUT.png FILE.exe   the window drawn to a PNG (on Windows too)
 
 mod install;
@@ -70,6 +72,11 @@ pub fn act(ch: Choice) -> Option<String> {
     std::process::exit(0);
 }
 
+/// Wine is on this machine (Phai Desktop; Phai Server has none).
+fn wine_here() -> bool {
+    std::env::var("PATH").unwrap_or_default().split(':').chain(["/usr/bin", "/usr/local/bin"]).any(|d| !d.is_empty() && std::path::Path::new(d).join("wine").is_file())
+}
+
 fn main() -> ExitCode {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let r: Result<(), String> = match (a.first().map(String::as_str), a.get(1)) {
@@ -96,8 +103,19 @@ fn main() -> ExitCode {
         }),
         (Some("open"), Some(file)) => {
             let _ = FILE.set(file.clone());
-            window_for(file).and_then(|mut w| sys::show(&mut w))
+            window_for(file).and_then(|mut w| {
+                // a box is Wine's (its own C: and registry): where there is no Wine, เปิดเลย alone
+                if !wine_here() {
+                    w.no_install();
+                }
+                sys::show(&mut w)
+            })
         }
+        (Some("cannot"), Some(file)) => window_for(file).and_then(|mut w| {
+            let missing = std::process::Command::new("saphan").args(["can", file]).output().map(|o| String::from_utf8_lossy(&o.stdout).lines().filter(|l| l.starts_with("missing ")).count()).unwrap_or(0);
+            w.cannot(missing);
+            sys::show(&mut w)
+        }),
         (Some("setup"), Some(file)) => {
             let tell = a.get(2).filter(|f| *f == "--tell").and(a.get(3)).cloned();
             let r = sys::setup(file, &display_name(file, std::fs::read(file).ok().and_then(|b| phai_win::pe::read(&b)).as_ref()), tell.as_deref());
@@ -116,7 +134,7 @@ fn main() -> ExitCode {
         (Some("inside"), Some(id)) => sys::inside(id, &a[2..]),
         (Some("remove"), Some(id)) => sys::remove(id),
         (Some("list"), _) => sys::list(),
-        _ => Err("usage: phai-win open|setup|info FILE.exe | run|remove ID | list | --picture OUT.png FILE.exe".into()),
+        _ => Err("usage: phai-win open|setup|info|cannot FILE.exe | run|remove ID | list | --picture OUT.png FILE.exe".into()),
     };
     match r {
         Ok(()) => ExitCode::SUCCESS,
