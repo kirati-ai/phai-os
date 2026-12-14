@@ -421,3 +421,35 @@ pub fn revoke_machine(name: &str, why: &str) -> usize {
     }
     n
 }
+
+/// บร5: a certificate made by hand from a device's request (PKCS #10 PEM): for the names it asks
+/// (its subjectAltName, else its common name), all within the office's limits or none made (a name
+/// outside is said, never dropped quietly), `days` days (1 to 397), in the register as `by hand`.
+/// Its PEM (the certificate, then the authority), its serial and its end.
+pub fn issue_request(csr: &str, days: i64) -> io::Result<(String, String, i64)> {
+    let r = phai_tls::cert::Request::from_pem(csr).ok_or_else(|| io::Error::other("not a certificate request, or its signature does not hold"))?;
+    let mut names = r.dns_names.clone();
+    if names.is_empty() && r.ip_addrs.is_empty() {
+        names.extend(r.common_name.clone().map(|c| c.trim().to_ascii_lowercase()).filter(|c| !c.is_empty()));
+    }
+    if names.is_empty() && r.ip_addrs.is_empty() {
+        return Err(io::Error::other("the request names no machine"));
+    }
+    if names.len() + r.ip_addrs.len() > 100 {
+        return Err(io::Error::other("more than 100 names"));
+    }
+    let (ca_der, ca_key) = ca()?;
+    let ca_c = phai_tls::cert::Cert::parse(&ca_der);
+    let (_, _, out) = x509::keep_within(ca_c.as_ref().and_then(|c| c.constraints.as_ref()), names.clone(), r.ip_addrs.clone());
+    if !out.is_empty() {
+        return Err(io::Error::other(format!("outside the office's names: {}", out.join(", "))));
+    }
+    let ca_cn = ca_subject_cn(&ca_der).unwrap_or_else(|| format!("Phai Server CA {}", hostname()));
+    let serial: [u8; 16] = random()?;
+    let der = x509::make_server_for(&ca_cn, &ca_key, &r.spki, &names, &r.ip_addrs, serial, now(), days.clamp(1, 397)).ok_or_else(|| io::Error::other("making the certificate"))?;
+    let until = phai_tls::cert::Cert::parse(&der).map(|c| c.not_after).unwrap_or(0);
+    let hex: String = serial.iter().map(|b| format!("{b:02x}")).collect();
+    let all: Vec<String> = names.iter().cloned().chain(r.ip_addrs.iter().map(|i| i.to_string())).collect();
+    register(&format!("{hex}\t{until}\tby hand\t{}\n", all.join(",")));
+    Ok((format!("{}{}", x509::pem(&der), x509::pem(&ca_der)), hex, until))
+}

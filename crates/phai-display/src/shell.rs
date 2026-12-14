@@ -149,7 +149,7 @@ pub fn server() -> bool {
 
 /// Phai Server's programs: a server's tools, not a person's (the owner, 2026-12-03: "ชุดโปรแกรม
 /// ติดตั้ง จะไม่เหมือนกัน เพราะ ต่างใช้คนละหน้าที่").
-pub const SERVER_APPS: [App; 17] = [
+pub const SERVER_APPS: [App; 18] = [
     App { th: "โปรแกรม", en: "Programs", cmd: "programs", icon: "help" },
     App { th: "ตั้งค่าไผ่", en: "Phai Settings", cmd: "settings", icon: "settings" },
     App { th: "จัดการเซิร์ฟเวอร์ไผ่", en: "Phai Server Manager", cmd: "server-manager", icon: "server" },
@@ -167,6 +167,7 @@ pub const SERVER_APPS: [App; 17] = [
     App { th: "ทางเข้าออฟฟิศ", en: "Phai VPN", cmd: "phai-roles vpn", icon: "vpn" },
     // the office's printers (blueprint 10.2 พม4): Studio's ribbon icon print.svg, as Phai Users' is
     App { th: "งานพิมพ์ไผ่", en: "Phai Print", cmd: "phai-roles print", icon: "print" },
+    App { th: "ใบรับรองไผ่", en: "Phai Certificates", cmd: "phai-roles cert", icon: "cert" },
     // the server's network cards, each from DHCP or fixed (เครือข่าย's own program)
     App { th: "เครือข่ายไผ่", en: "Phai Network", cmd: "phai-roles net", icon: "net" },
     App { th: "ไผ่มีอะไรให้", en: "About Phai", cmd: "about", icon: "help" },
@@ -410,7 +411,7 @@ pub enum Owner {
 
 /// Words in an app id (xdg_toplevel.set_app_id) that say which of APPS a window belongs to: the
 /// ids seen on the VM (phai-calc, phai-notes, phai-files, firefox, winefile.exe...).
-const OWNERS: [(&str, &str); 22] = [
+const OWNERS: [(&str, &str); 23] = [
     ("phai-files", "phai-files"),
     ("phai-music", "phai-music"),
     ("phai-player", "phai-player"),
@@ -422,6 +423,7 @@ const OWNERS: [(&str, &str); 22] = [
     ("phai-mail", "phai-roles mail"),
     ("phai-vpn", "phai-roles vpn"),
     ("phai-print", "phai-roles print"),
+    ("phai-certificates", "phai-roles cert"),
     ("phai-network", "phai-roles net"),
     ("phai-users", "users"),
     ("mpv", "mpv --player-operation-mode=pseudo-gui"),
@@ -3270,7 +3272,7 @@ timezone = {tz}
         assert_eq!(owner("org.mozilla.firefox", "x"), Owner::Other("org.mozilla.firefox".into()), "not one of Phai's programs");
         assert_eq!(owner("", "weston-flower"), Owner::Other("weston-flower".into()));
         assert_eq!(owner("phai-users", "ผู้ใช้"), Owner::App(app_index("users").unwrap()), "ผู้ใช้ (phai-app's app id)");
-        assert_eq!(apps_for(true).iter().filter(|a| a.cmd.starts_with("phai-roles ")).count(), 8, "Phai DHCP, Phai DNS, Phai Web, Phai SQL, Phai Mail, Phai VPN, Phai Print and Phai Network on the Server");
+        assert_eq!(apps_for(true).iter().filter(|a| a.cmd.starts_with("phai-roles ")).count(), 9, "Phai DHCP, Phai DNS, Phai Web, Phai SQL, Phai Mail, Phai VPN, Phai Print, Phai Certificates and Phai Network on the Server");
         assert!(OWNERS.iter().filter(|o| o.1.starts_with("phai-roles ")).all(|o| apps_for(true).iter().any(|a| a.cmd == o.1)), "each role window finds its program");
         // three windows of a program not in the list, two files windows (in the dock), the guide:
         // two tiles after the dock's own

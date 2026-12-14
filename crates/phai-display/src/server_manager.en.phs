@@ -111,6 +111,8 @@ open_mail.Text = Phai Mail
 open_vpn.Text = Phai VPN
 # งานพิมพ์ไผ่
 open_print.Text = Phai Print
+# ใบรับรองไผ่
+open_cert.Text = Certificates
 # เครือข่ายไผ่
 open_net.Text = Phai Network
 # เปลี่ยนชื่อเครื่อง

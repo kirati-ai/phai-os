@@ -297,6 +297,21 @@ impl Here {
                 let revoked = 0;
                 Ok(Value::object([("removed", Value::from(removed)), ("revoked", Value::from(revoked as u64))]))
             }
+            // บร5: a certificate made by hand for a router, a NAS, a camera, from its request
+            "cert-issue" => {
+                let csr = crate::text_arg(req, "csr").unwrap_or_default();
+                let days = crate::text_arg(req, "days").and_then(|d| d.trim().parse::<i64>().ok()).unwrap_or(397);
+                #[cfg(unix)]
+                {
+                    let (pem, serial, until) = crate::https::issue_request(csr, days).map_err(|e| fault(e.to_string()))?;
+                    Ok(Value::object([("pem", Value::from(pem.as_str())), ("serial", Value::from(serial.as_str())), ("until", Value::from(until as u64))]))
+                }
+                #[cfg(not(unix))]
+                {
+                    let _ = (csr, days);
+                    Err(fault("certificates are made on a Phai Server"))
+                }
+            }
             // บร4: a certificate revoked by its serial number, or every one of a machine's
             "cert-revoke" => {
                 let why = crate::text_arg(req, "why").unwrap_or("revoked by the administrator");

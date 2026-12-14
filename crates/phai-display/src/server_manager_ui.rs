@@ -85,7 +85,8 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Button, id: "open_sql", text: "ฐานข้อมูลไผ่", bounds: [700, 424, 136, 38], anchor: 9, class: "", image: "disk", font_size: 0, bold: false, on_click: "open_sql" },
         Control { kind: Kind::Button, id: "open_mail", text: "จดหมายไผ่", bounds: [236, 470, 136, 38], anchor: 9, class: "", image: "mail", font_size: 0, bold: false, on_click: "open_mail" },
         Control { kind: Kind::Button, id: "open_vpn", text: "ทางเข้าออฟฟิศ", bounds: [380, 470, 168, 38], anchor: 9, class: "", image: "home", font_size: 0, bold: false, on_click: "open_vpn" },
-        Control { kind: Kind::Button, id: "open_print", text: "งานพิมพ์ไผ่", bounds: [556, 470, 168, 38], anchor: 9, class: "", image: "printer", font_size: 0, bold: false, on_click: "open_print" },
+        Control { kind: Kind::Button, id: "open_print", text: "งานพิมพ์ไผ่", bounds: [556, 470, 136, 38], anchor: 9, class: "", image: "printer", font_size: 0, bold: false, on_click: "open_print" },
+        Control { kind: Kind::Button, id: "open_cert", text: "ใบรับรองไผ่", bounds: [700, 470, 136, 38], anchor: 9, class: "", image: "key", font_size: 0, bold: false, on_click: "open_cert" },
         Control { kind: Kind::Button, id: "open_net", text: "เครือข่ายไผ่", bounds: [236, 470, 200, 38], anchor: 9, class: "", image: "network", font_size: 0, bold: false, on_click: "open_net" },
         Control { kind: Kind::Label, id: "rename_title", text: "เปลี่ยนชื่อเครื่อง", bounds: [236, 196, 600, 26], anchor: 3, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Edit, id: "new_hostname", text: "ภาษาอังกฤษตัวเล็ก ตัวเลข และ - เช่น office-2", bounds: [236, 226, 340, 36], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
@@ -119,6 +120,7 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("new_hostname.Text", "Lower-case letters, digits and -, e.g. office-2"),
     ("office.Text", "Office"),
     ("office_none.Text", "phai-link is not running here, so other machines cannot join the office yet"),
+    ("open_cert.Text", "Certificates"),
     ("open_dhcp.Text", "Phai DHCP"),
     ("open_dns.Text", "Phai DNS"),
     ("open_mail.Text", "Phai Mail"),
@@ -265,6 +267,9 @@ pub trait ServerManagerEvents {
     fn open_print(&mut self, sender: &Control) {
         let _ = sender;
     }
+    fn open_cert(&mut self, sender: &Control) {
+        let _ = sender;
+    }
     fn open_net(&mut self, sender: &Control) {
         let _ = sender;
     }
@@ -301,6 +306,7 @@ pub fn clicked<E: ServerManagerEvents + ?Sized>(events: &mut E, c: &Control) {
         "open_mail" => events.open_mail(c),
         "open_vpn" => events.open_vpn(c),
         "open_print" => events.open_print(c),
+        "open_cert" => events.open_cert(c),
         "open_net" => events.open_net(c),
         "rename_host" => events.rename_host(c),
         _ => {}

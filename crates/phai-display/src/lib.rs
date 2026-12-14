@@ -182,7 +182,7 @@ const LOGO: &str = include_str!("../../../assets/mark/phai-os-logo.svg");
 /// The program icons in colour (assets/apps): one set for Phai Desktop and Phai Server (the owner,
 /// 2026-12-12; docs/programs.md). The `*-logo.svg` ones come from the Phai family (a program's own
 /// logo, Studio's ribbon icons) and are read as logos (gradients), the rest as marks.
-const APP_SVGS: [(&str, &str); 29] = [
+const APP_SVGS: [(&str, &str); 30] = [
     ("files", include_str!("../../../assets/apps/files.svg")),
     ("photos", include_str!("../../../assets/apps/photos.svg")),
     ("media", include_str!("../../../assets/apps/media.svg")),
@@ -214,6 +214,7 @@ const APP_SVGS: [(&str, &str); 29] = [
     ("screenshot", include_str!("../../../assets/apps/screenshot-logo.svg")),
     ("users", include_str!("../../../assets/apps/users-logo.svg")),
     ("print", include_str!("../../../assets/apps/print-logo.svg")),
+    ("cert", include_str!("../../../assets/apps/cert-logo.svg")),
 ];
 
 /// Files' and places' colour icons (assets/files): a page with its kind's badge, the side's

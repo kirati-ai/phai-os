@@ -1520,6 +1520,7 @@ dependencies = [
  "phai-sql",
  "phai-surface",
  "phai-sys",
+ "phai-tls",
  "phai-ui",
  "phai-vpn",
  "phai-web",

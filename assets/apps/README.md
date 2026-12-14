@@ -37,6 +37,7 @@ used before drawing a new one: docs/programs.md. Each file is drawn to be seen o
 | screenshot-logo.svg | จับภาพจอไผ่ · Phai Screenshot: Studio's ribbon icon screenshot.svg (the same) |
 | users-logo.svg | ผู้ใช้ไผ่ · Phai Users: Studio's ribbon icon recipients.svg (the same) |
 | print-logo.svg | งานพิมพ์ไผ่ · Phai Print: Studio's ribbon icon print.svg (the same; 2026-12-14) |
+| cert-logo.svg | ใบรับรองไผ่ · Phai Certificates: Studio's ribbon icon signed.svg (a rosette, currentColor as #3c4a55; 2026-12-14) |
 
 The `*-logo.svg` files are the family's own icons, kept as they are (gradients), read as logos (docs/icons.md 5).
 

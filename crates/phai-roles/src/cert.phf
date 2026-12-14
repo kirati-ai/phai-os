@@ -1,0 +1,113 @@
+# Phai Certificates (`phai-roles cert`): the management program of Phai Server's ศูนย์ใบรับรองภายใน role (blueprint
+# 10.3 บร5; decision 50). A form for Phai OS, designed in Phai Studio; Studio writes cert_ui.rs.
+# The office's authority and when it ends (a warning a year before), the register of certificates made (searched,
+# those near their end, revoked in one click) and a certificate made by hand for a router, a NAS or a camera from its
+# request (PKCS #10).
+format = 1
+
+[form]
+name = "Cert"
+title = "ใบรับรองไผ่ · Phai Certificates"
+size = [640, 780]
+platform = "phai"
+
+[[control]]
+kind = "label"
+id = "title"
+text = "ใบรับรองของออฟฟิศ"
+class = "heading"
+bounds = [24, 16, 592, 36]
+
+# the authority: its name, when it ends
+[[control]]
+kind = "label"
+id = "state"
+text = "กำลังอ่าน…"
+class = "dim"
+bounds = [24, 58, 592, 26]
+
+# a year or less left: what to do (hidden until then)
+[[control]]
+kind = "label"
+id = "warn"
+text = ""
+class = "danger"
+bounds = [24, 88, 592, 48]
+visible = false
+
+[[control]]
+kind = "label"
+id = "l_list"
+text = "ใบที่ออกแล้ว"
+bounds = [24, 144, 300, 26]
+bold = true
+
+# the chosen certificate revoked (ยืนยันเพิกถอน after a first press)
+[[control]]
+kind = "button"
+id = "revoke"
+text = "เพิกถอน"
+image = "delete"
+bounds = [456, 140, 160, 34]
+on_click = "revoke"
+
+[[control]]
+kind = "edit"
+id = "search"
+text = "ค้นหาชื่อเครื่อง หรือบริการ"
+bounds = [24, 182, 360, 38]
+
+[[control]]
+kind = "checkbox"
+id = "near"
+text = "เฉพาะที่ใกล้หมด"
+bounds = [400, 188, 216, 28]
+
+[[control]]
+kind = "list"
+id = "certs"
+text = "ยังไม่มีใบที่ออก"
+bounds = [24, 228, 592, 230]
+
+[[control]]
+kind = "panel"
+id = "line1"
+class = "line"
+bounds = [24, 472, 592, 1]
+
+[[control]]
+kind = "label"
+id = "l_hand"
+text = "ออกใบให้อุปกรณ์อื่น (เราเตอร์ NAS กล้อง)"
+bounds = [24, 484, 420, 26]
+bold = true
+
+[[control]]
+kind = "button"
+id = "issue"
+text = "ออกใบ"
+class = "primary"
+image = "add"
+bounds = [456, 480, 160, 34]
+on_click = "issue"
+
+# the request pasted, as the device's own page gives it
+[[control]]
+kind = "textarea"
+id = "csr"
+text = "วางคำขอใบรับรอง (CSR) ที่ขึ้นต้นด้วย -----BEGIN CERTIFICATE REQUEST-----"
+bounds = [24, 520, 592, 96]
+
+# the certificate made, then the authority, to give the device
+[[control]]
+kind = "textarea"
+id = "out"
+text = ""
+class = "readonly"
+bounds = [24, 624, 592, 96]
+
+[[control]]
+kind = "label"
+id = "said"
+text = ""
+bounds = [24, 728, 592, 40]

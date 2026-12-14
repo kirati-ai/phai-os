@@ -21,6 +21,8 @@
 //! device just added for a person with `--add LOGIN` (its file and QR shown). `phai-roles sql --backup nightly`
 //! copies the databases (the night's job, no window).
 
+mod cert;
+mod cert_ui;
 mod dhcp;
 mod dhcp_ui;
 mod dns;
@@ -110,6 +112,17 @@ fn main() {
             }
             show(&mut w, "งานพิมพ์ไผ่ · Phai Print", "phai-print", after("--picture"), after("--scale"))
         }
+        "cert" => {
+            #[cfg(unix)]
+            let (seen, real) = (cert::Seen::read(), true);
+            #[cfg(not(unix))]
+            let (seen, real) = (cert::Seen::example(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() as i64), false);
+            let mut w = cert::Cert::new(seen, real);
+            if args.iter().any(|a| a == "--confirm") {
+                w.confirming();
+            }
+            show(&mut w, "ใบรับรองไผ่ · Phai Certificates", "phai-certificates", after("--picture"), after("--scale"))
+        }
         "net" => {
             #[cfg(unix)]
             let (seen, real) = (net::Seen::read(), true);
@@ -117,7 +130,7 @@ fn main() {
             let (seen, real) = (net::Seen::example(), false);
             show(&mut net::Net::new(seen, real), "เครือข่ายไผ่ · Phai Network", "phai-network", after("--picture"), after("--scale"))
         }
-        _ => Err("usage: phai-roles dhcp|dns|web|sql|mail|vpn|print|net [--picture OUT.png [--scale 2]]".to_string()),
+        _ => Err("usage: phai-roles dhcp|dns|web|sql|mail|vpn|print|cert|net [--picture OUT.png [--scale 2]]".to_string()),
     };
     if let Err(e) = r {
         eprintln!("phai-roles: {e}");

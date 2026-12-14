@@ -611,9 +611,19 @@ kind = "button"
 id = "open_print"
 text = "งานพิมพ์ไผ่"
 image = "printer"
-bounds = [556, 470, 168, 38]
+bounds = [556, 470, 136, 38]
 anchor = "left bottom"
 on_click = "open_print"
+
+# the certificate centre's own program, ใบรับรองไผ่ (blueprint 10.3 บร5)
+[[control]]
+kind = "button"
+id = "open_cert"
+text = "ใบรับรองไผ่"
+image = "key"
+bounds = [700, 470, 136, 38]
+anchor = "left bottom"
+on_click = "open_cert"
 
 # เครือข่าย: the cards and their addresses, set in their own program (a second card, the office LAN
 # the DHCP role serves on, gets its fixed address there)
