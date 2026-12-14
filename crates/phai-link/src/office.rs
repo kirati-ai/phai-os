@@ -575,7 +575,7 @@ pub fn join<S: Read + Write>(mut stream: S, pin: &str, keys: &Keys, my_name: &st
 }
 
 /// Meets the office this Desktop joined. The Server's key is checked before this machine shows
-/// its own: a stranger at that address learns nothing of it.
+/// its own: a stranger at that address learns nothing of it. Gives the link and the Server's name now.
 pub fn again<S: Read + Write>(mut stream: S, keys: &Keys, kept: &Kept, rng: Rng) -> Result<(Link<S>, String), Error> {
     let server_name = read_hello(&mut stream)?;
     write_frame(&mut stream, &[2])?;
@@ -591,7 +591,9 @@ pub fn again<S: Read + Write>(mut stream: S, keys: &Keys, kept: &Kept, rng: Rng)
         return Err(Error::ServerChanged);
     }
     write_frame(&mut stream, &hs.write(b"")?)?;
-    read_welcome(stream, hs.split()?)
+    // the Server's name as its hello says it (bound to this handshake by the prologue, and the key
+    // checked is the one kept): the welcome after it carries this machine's own name, not the Server's
+    read_welcome(stream, hs.split()?).map(|(link, _mine)| (link, server_name))
 }
 
 // ---------------------------------------------------------------- after the handshake

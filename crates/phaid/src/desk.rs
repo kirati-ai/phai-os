@@ -344,6 +344,61 @@ pub fn sign_out_at(desk: &Desk, login: &str, rng: Rng) -> Result<Value, Fault> {
     Ok(answer(true, vec![("login", Value::from(login)), ("told", Value::from(told))]))
 }
 
+/// Where the office's authority is kept on this Desktop.
+fn ca_file(desk: &Desk) -> PathBuf {
+    desk.etc.join("phai/tls/office-ca.der")
+}
+
+/// บร3: the office's authority taken from the Server over phai-link (whose key was checked) and
+/// kept where phai-tls's programs trust it beside the system's (/etc/phai/tls/office-ca.der, apart
+/// from the Desktop's own authority, ca.der, which its own pages use): the office's
+/// pages, ipps and mail are trusted with no copy by hand. Taken when the machine joins, when phaid
+/// starts and once a day (the Server's authority made again with wider limits, บร1, comes so).
+/// What is not a CA's certificate is refused and the one kept stays.
+pub fn take_ca_at(desk: &Desk, rng: Rng) -> Result<Value, Fault> {
+    let kept = read_kept(desk)?;
+    let v = ask(desk, &kept, &Value::object([("do", Value::from("ca"))]), rng).map_err(|e| fault(format!("the Server: {e:?}")))?;
+    if v.get("ok").and_then(Value::as_bool) != Some(true) {
+        return Ok(answer(false, vec![("why", Value::from(v.get("why").and_then(Value::as_str).unwrap_or("no-ca")))]));
+    }
+    let hex = v.get("der").and_then(Value::as_str).unwrap_or("");
+    let der: Option<Vec<u8>> = (hex.len() % 2 == 0 && hex.len() <= 16384).then(|| (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok()).collect::<Option<Vec<u8>>>()).flatten();
+    let Some((der, cert)) = der.and_then(|d| phai_tls::cert::Cert::parse(&d).map(|c| (d, c))) else { return Err(fault("the Server's authority is not a certificate")) };
+    if !cert.is_ca {
+        return Err(fault("the Server gave a certificate that is not an authority's"));
+    }
+    let file = ca_file(desk);
+    let changed = std::fs::read(&file).map_or(true, |old| old != der);
+    if changed {
+        if let Some(dir) = file.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| fault(format!("{}: {e}", dir.display())))?;
+        }
+        let tmp = file.with_extension("der.new");
+        std::fs::write(&tmp, &der).and_then(|_| std::fs::rename(&tmp, &file)).map_err(|e| fault(format!("{}: {e}", file.display())))?;
+        eprintln!("phaid: the office's authority from {} kept ({})", kept.server_name, if cert.constraints.is_some() { "limited to the office's names" } else { "not limited" });
+    }
+    Ok(answer(true, vec![("changed", Value::from(changed)), ("limited", Value::from(cert.constraints.is_some()))]))
+}
+
+/// The office's authority kept fresh while phaid runs (a Desktop in an office): at the start, then
+/// once a day; an hour after a try the Server did not answer.
+pub fn keep_ca() {
+    let _ = std::thread::Builder::new().name("office-ca".into()).spawn(|| loop {
+        let desk = Desk::machine();
+        let wait = match read_kept(&desk) {
+            Err(_) => 3600,
+            Ok(_) => match take_ca_at(&desk, crate::link::urandom) {
+                Ok(_) => 86400,
+                Err(e) => {
+                    eprintln!("phaid: the office's authority: {}", e.message);
+                    3600
+                }
+            },
+        };
+        std::thread::sleep(Duration::from_secs(wait));
+    });
+}
+
 /// `office-leave` (a Desktop): the Server is told (when it answers) to take this machine off its
 /// list; every office person remembered here is locked (their homes stay: their files are
 /// theirs); the office is forgotten. A Server that does not answer is not waited for: the
@@ -374,6 +429,8 @@ pub fn leave_at(desk: &Desk, rng: Rng) -> Result<Value, Fault> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(fault(format!("{}/office: {e}", desk.link.display()))),
     }
+    // its authority no longer trusted here
+    let _ = std::fs::remove_file(ca_file(desk));
     eprintln!("phaid: left the office of {} (the Server {}; {} office people locked here)", kept.server_name, if told { "was told" } else { "still lists this machine" }, people.len());
     Ok(answer(true, vec![("server", Value::from(kept.server_name.as_str())), ("told", Value::from(told)), ("locked", Value::from(people.len() as u64))]))
 }
@@ -451,6 +508,66 @@ mod tests {
         assert_eq!((moved.server_name.as_str(), moved.address.as_deref()), ("office", Some("192.168.50.9:7445")));
         assert_eq!(kept_now(&kept, "192.168.50.1:7445", "two words").map(|k| k.server_name), None);
         assert_eq!(kept_now(&kept, "192.168.50.1:7445", ""), None);
+    }
+
+    /// บร3: a Desktop takes the office's authority from its Server over phai-link, keeps it while
+    /// it is the same, refuses what is not an authority's, and forgets it when it leaves.
+    #[test]
+    fn a_desktop_takes_the_offices_authority() {
+        let root = std::env::temp_dir().join(format!("phaid-desk-ca-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (sd, dd, etc, home) = (root.join("server"), root.join("desk"), root.join("etc"), root.join("home"));
+        for d in [&sd, &dd, &etc, &home] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(etc.join("passwd"), "root:x:0:0:root:/root:/bin/sh\n").unwrap();
+        std::fs::write(etc.join("shadow"), "root:*:0:0:::::\n").unwrap();
+        let key = phai_tls::x509::key_from([3; 32]);
+        let limits = phai_tls::x509::Limits::office("home.arpa", "phai-server");
+        let ca = phai_tls::x509::make_ca_limited("Phai Server CA phai-server", key, [1; 16], 1_797_000_000, Some(&limits)).unwrap();
+        std::fs::write(sd.join("ca.der"), &ca.der).unwrap();
+        let mut here = Here::open(&sd, "phai-server", rng).unwrap();
+        here.ca = sd.join("ca.der");
+        let here = Arc::new(here);
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap().to_string();
+        let h2 = here.clone();
+        std::thread::spawn(move || {
+            for s in l.incoming().flatten() {
+                let h = h2.clone();
+                std::thread::spawn(move || h.talk(s));
+            }
+        });
+        let desk = Desk { link: dd.clone(), etc: etc.clone(), home, browse: false, mount: false };
+        // not in an office: nothing to take
+        assert!(take_ca_at(&desk, rng).unwrap_err().message.starts_with("not-joined"));
+        let pin = here.command(&Request { id: 1, cmd: "office-pin".into(), args: vec![] }, crate::link::now()).unwrap();
+        crate::link::join(&dd, &addr, pin.get("pin").and_then(Value::as_str).unwrap(), Some("desk-1"), rng).unwrap();
+        let field = |v: &Value, k: &str| v.get(k).and_then(Value::as_bool);
+        let v = take_ca_at(&desk, rng).unwrap();
+        assert_eq!((field(&v, "ok"), field(&v, "changed"), field(&v, "limited")), (Some(true), Some(true), Some(true)), "{}", v.to_json());
+        assert_eq!(std::fs::read(etc.join("phai/tls/office-ca.der")).unwrap(), ca.der);
+        assert_eq!(field(&take_ca_at(&desk, rng).unwrap(), "changed"), Some(false), "the same, not written again");
+        // the office keeps its Server's name after asking it (the welcome carries the Desktop's own)
+        assert_eq!(read_kept(&desk).unwrap().server_name, "phai-server");
+        // the Server's authority made again (wider limits, บร1): taken
+        let wider = phai_tls::x509::make_ca_limited("Phai Server CA phai-server", key, [2; 16], 1_797_000_000, Some(&phai_tls::x509::Limits::office("office.example", "phai-server"))).unwrap();
+        std::fs::write(sd.join("ca.der"), &wider.der).unwrap();
+        assert_eq!(field(&take_ca_at(&desk, rng).unwrap(), "changed"), Some(true));
+        assert_eq!(std::fs::read(etc.join("phai/tls/office-ca.der")).unwrap(), wider.der);
+        // a server's certificate, not an authority's, or no certificate: refused, the kept one stays
+        let leaf = phai_tls::x509::make_server("Phai Server CA phai-server", &key, phai_tls::x509::key_from([4; 32]), &["phai-server".into()], &[], [5; 16], 1_797_000_000).unwrap();
+        std::fs::write(sd.join("ca.der"), &leaf.der).unwrap();
+        assert!(take_ca_at(&desk, rng).unwrap_err().message.contains("not an authority"));
+        std::fs::write(sd.join("ca.der"), b"not der").unwrap();
+        assert!(take_ca_at(&desk, rng).unwrap_err().message.contains("not a certificate"));
+        std::fs::remove_file(sd.join("ca.der")).unwrap();
+        assert_eq!(take_ca_at(&desk, rng).unwrap().get("why").and_then(Value::as_str), Some("no-ca"));
+        assert_eq!(std::fs::read(etc.join("phai/tls/office-ca.der")).unwrap(), wider.der);
+        // leaving: the authority is no longer trusted here
+        leave_at(&desk, rng).unwrap();
+        assert!(!etc.join("phai/tls/office-ca.der").exists());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// A Server (its directory and phai-link on 127.0.0.1) and a Desktop that joined it, each

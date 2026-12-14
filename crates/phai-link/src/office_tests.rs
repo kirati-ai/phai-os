@@ -61,7 +61,9 @@ fn join_with_the_pin_then_meet_again() {
     let (c, h) = connect(&o, 2000);
     let (mut link, name) = again(c, &desk, &kept, rng).unwrap();
     let mut peer = h.join().unwrap().unwrap();
-    assert_eq!((name.as_str(), peer.joined, peer.machine.name.as_str()), ("desk-1", false, "desk-1"));
+    // the Server's name as it says it now (a Desktop keeps it: set-hostname renames a Server), not
+    // this machine's own, which the welcome carries
+    assert_eq!((name.as_str(), peer.joined, peer.machine.name.as_str()), ("PHAI-SERVER", false, "desk-1"));
     link.send(b"again").unwrap();
     assert_eq!(peer.link.recv().unwrap(), b"again");
 }

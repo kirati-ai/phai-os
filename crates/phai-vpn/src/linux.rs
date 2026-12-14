@@ -380,6 +380,11 @@ fn load_or_make_gate_tls(
         if !keep(cert_due(parsed.not_before, parsed.not_after, now)) {
             return None;
         }
+        // a pair its authority's limits do not cover (made before บร1, a bare "vpn") is made again
+        let limits = std::fs::read(ca_p).ok().and_then(|d| phai_tls::cert::Cert::parse(&d)).and_then(|c| c.constraints);
+        if limits.is_some_and(|c| !c.allow(&parsed.dns_names, &parsed.ip_addrs)) {
+            return None;
+        }
         let mut chain = vec![cert];
         if let Ok(ca) = std::fs::read(ca_p) {
             chain.push(ca);
@@ -434,7 +439,11 @@ fn load_or_make_gate_tls(
     let srv_serial: [u8; 16] = urandom_32()?[..16].try_into().unwrap_or([2; 16]);
     let names = vec!["vpn.home.arpa".to_string(), "vpn".to_string()];
     let ips = vec![IpAddr::V4(Ipv4Addr::from(server_ip))];
-    let srv = phai_tls::x509::make_server(&ca_cn, &ca_key, srv_k, &names, &ips, srv_serial, now)
+    // only the names the office's authority may sign (บร1: one outside, a bare "vpn", would have the
+    // whole certificate refused), for 90 days as the office's roles' (บร2)
+    let limits = phai_tls::cert::Cert::parse(&ca_der).and_then(|c| c.constraints);
+    let (names, ips, _) = phai_tls::x509::keep_within(limits.as_ref(), names, ips);
+    let srv = phai_tls::x509::make_server_days(&ca_cn, &ca_key, srv_k, &names, &ips, srv_serial, now, 90)
         .ok_or("could not sign gate server certificate")?;
     let parsed = phai_tls::cert::Cert::parse(&srv.der).ok_or("the new gate certificate does not read back")?;
     let ca_parsed = phai_tls::cert::Cert::parse(&ca_der).ok_or("the gate's authority does not read")?;
@@ -445,6 +454,13 @@ fn load_or_make_gate_tls(
     let _ = std::fs::write(LOCAL_GATE_CA, &ca_der);
     let _ = std::fs::set_permissions(LOCAL_GATE_CA, std::fs::Permissions::from_mode(0o644));
     std::fs::write(LOCAL_GATE_CERT, &srv.der).map_err(|e| format!("{LOCAL_GATE_CERT}: {e}"))?;
+    // written in the office's register when the office's authority signed it (phaid's, บร1)
+    if ca_der == std::fs::read(OFFICE_CA_CERT).unwrap_or_default() {
+        use std::io::Write;
+        let all: Vec<String> = names.iter().cloned().chain(ips.iter().map(|i| i.to_string())).collect();
+        let line = format!("{}\t{}\tvpn gate\t{}\n", srv_serial.iter().map(|b| format!("{b:02x}")).collect::<String>(), parsed.not_after, all.join(","));
+        let _ = std::fs::OpenOptions::new().append(true).create(true).open("/etc/phai/tls/issued").and_then(|mut f| f.write_all(line.as_bytes()));
+    }
     let _ = std::fs::set_permissions(LOCAL_GATE_CERT, std::fs::Permissions::from_mode(0o644));
     crate::write_secret(LOCAL_GATE_KEY, &srv.key, 0o640, Some(who_gid)).map_err(|e| format!("{LOCAL_GATE_KEY}: {e}"))?;
 

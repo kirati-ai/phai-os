@@ -76,11 +76,8 @@ pub fn split_any(uri: &str) -> Option<(String, String, bool)> {
 /// The authorities an `ipps://` printer's certificate is checked against: the system's, and the
 /// office's own (`/etc/phai/tls/ca.der`, on Phai Server and on the machines that joined its office).
 fn roots() -> Vec<phai_tls::cert::Cert> {
-    let mut r = phai_tls::cert::system_roots();
-    if let Some(ca) = std::fs::read(server::TLS_CA).ok().and_then(|d| phai_tls::cert::Cert::parse(&d)) {
-        r.push(ca);
-    }
-    r
+    // the system's, this machine's authority and, on a Desktop that joined, the office's (บร3)
+    phai_tls::cert::office_roots()
 }
 
 /// One IPP request to `uri`: `head` (the message without its document) then `len - head.len()`
@@ -103,7 +100,7 @@ pub fn post(uri: &str, sign: Option<(&str, &str)>, head: &[u8], rest: &mut dyn s
         // the name the certificate is checked against: the host without its port and brackets
         let name = host.rsplit_once(':').map_or(host.as_str(), |(h, _)| h).trim_start_matches('[').trim_end_matches(']');
         let name = name.split('%').next().unwrap_or(name);
-        let mut t = phai_tls::Tls::connect(c, name, phai_tls::Verify::Roots(roots())).map_err(|e| format!("ipps: {e:?} (is the office's authority trusted here? {})", server::TLS_CA))?;
+        let mut t = phai_tls::Tls::connect(c, name, phai_tls::Verify::Roots(roots())).map_err(|e| format!("ipps: {e:?} (is the office's authority trusted here? {} or, on a Desktop, {} from joining the office)", phai_tls::cert::OWN_CA, phai_tls::cert::OFFICE_CA))?;
         let mut h = format!("POST {path} HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/ipp\r\nContent-Length: {len}\r\nConnection: close\r\n");
         if let Some((u, p)) = sign {
             h += &format!("Authorization: Basic {}\r\n", base64(format!("{u}:{p}").as_bytes()));

@@ -125,10 +125,8 @@ fn send(args: &[String]) -> Result<(), String> {
                 }
             }
             // the server's name checked against this machine's roots and the office's authority
-            let mut roots = phai_tls::cert::system_roots();
-            if let Some(ca) = std::fs::read("/etc/phai/tls/ca.der").ok().and_then(|d| phai_tls::cert::Cert::parse(&d)) {
-                roots.push(ca);
-            }
+            // (on a Desktop that joined, the office's authority beside its own: บร3)
+            let roots = phai_tls::cert::office_roots();
             let name = server.rsplit_once(':').map(|(h, _)| h.trim_matches(['[', ']'])).unwrap_or(&server).to_string();
             let t = phai_tls::Tls::connect(plain, &name, phai_tls::Verify::Roots(roots)).map_err(|e| format!("TLS: {e:?}"))?;
             println!("(TLS 1.3, {name} checked)");

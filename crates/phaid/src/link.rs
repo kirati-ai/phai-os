@@ -21,6 +21,9 @@ use std::time::Duration;
 
 pub const DIR: &str = "/etc/phai/link";
 pub const PORT: u16 = 7419;
+/// The office's authority (the Server's own, made by phaid's https; on a Desktop, the one taken
+/// from its Server): phai-tls's programs trust it beside the system's (blueprint 10.3 บร3).
+pub const CA_FILE: &str = "/etc/phai/tls/ca.der";
 /// Connections answered at once; more wait in the kernel's queue.
 const MAX_CONNECTIONS: usize = 64;
 /// Silence during the handshake ends the connection.
@@ -36,6 +39,8 @@ pub struct Here {
     /// One writer of the machines' file at a time, in the order the changes were made.
     save: Mutex<()>,
     open: AtomicUsize,
+    /// The office's authority, given to the Desktops that ask over this link (บร3).
+    pub ca: PathBuf,
 }
 
 static HERE: OnceLock<Arc<Here>> = OnceLock::new();
@@ -132,7 +137,7 @@ impl Here {
             }
             Err(_) => Machines::default(),
         };
-        Ok(Here { office: Office::new(name, keys, machines), dir: dir.to_path_buf(), rng, save: Mutex::new(()), open: AtomicUsize::new(0) })
+        Ok(Here { office: Office::new(name, keys, machines), dir: dir.to_path_buf(), rng, save: Mutex::new(()), open: AtomicUsize::new(0), ca: PathBuf::from(CA_FILE) })
     }
 
     fn save_machines(&self) -> io::Result<()> {
@@ -201,6 +206,12 @@ impl Here {
                         let _ = link.send(br#"{"ok":true}"#);
                         break;
                     }
+                    // บร3: the office's authority, for the Desktop to trust: it comes over this
+                    // link, whose key the Desktop checked, so no one between can give another
+                    Some(v) if v.get("do").and_then(Value::as_str) == Some("ca") => match std::fs::read(&self.ca) {
+                        Ok(der) => Value::object([("ok", Value::from(true)), ("der", Value::from(office::hex(&der).as_str()))]).to_json().into_bytes(),
+                        Err(_) => br#"{"ok":false,"why":"no-ca"}"#.to_vec(),
+                    },
                     Some(v) => crate::dir::link_request(&v, &machine.name).to_json().into_bytes(),
                     None => br#"{"ok":false,"why":"bad"}"#.to_vec(),
                 },
@@ -321,7 +332,16 @@ pub fn command(req: &Request) -> Result<Value, Fault> {
     }
     if req.cmd == "office-join" {
         let t = |n| crate::text_arg(req, n);
-        return join(Path::new(DIR), t("address").unwrap_or_default(), t("pin").unwrap_or_default(), t("name"), urandom);
+        let mut joined = join(Path::new(DIR), t("address").unwrap_or_default(), t("pin").unwrap_or_default(), t("name"), urandom)?;
+        // the office's authority at once (บร3): its pages, ipps and mail trusted from now on
+        let ca = crate::desk::take_ca_at(&crate::desk::Desk::machine(), urandom);
+        if let (Value::Object(m), Ok(v)) = (&mut joined, &ca) {
+            m.push(("ca".into(), Value::from(v.get("ok").and_then(Value::as_bool) == Some(true))));
+        }
+        if let Err(e) = ca {
+            eprintln!("phaid: the office's authority: {}", e.message);
+        }
+        return Ok(joined);
     }
     match HERE.get() {
         Some(h) => h.command(req, now()),
@@ -476,7 +496,7 @@ mod tests {
         // meeting again with what the Desktop kept
         let s = TcpStream::connect(&addr).unwrap();
         let (mut link, name) = office::again(s, &load_keys(&dd, rng).unwrap(), &kept, rng).unwrap();
-        assert_eq!(name, "desk-1");
+        assert_eq!(name, "phai-server", "the Server's name, not the Desktop's own");
         link.send(b"ping").unwrap();
         assert_eq!(link.recv().unwrap(), b"pong");
 

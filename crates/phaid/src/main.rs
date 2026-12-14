@@ -368,6 +368,8 @@ fn main() -> std::process::ExitCode {
             Some(a) => link::start(a),
             None => link::start(&format!("[::]:{}", link::PORT)),
         }
+        // a Desktop in an office keeps its authority fresh (บร3)
+        desk::keep_ca();
         // the database role's service file, certificate and firewall line as sql.conf says (docs/sql.md)
         sql::start();
         // the shares of people still signed in, mounted again after phaid started again
