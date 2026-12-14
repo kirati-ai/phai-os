@@ -66,6 +66,9 @@ fn installed_on() -> Option<String> {
 }
 
 impl Work for Machine {
+    fn crl(&self) -> Option<Vec<u8>> {
+        crate::https::crl().ok()
+    }
     fn ca(&self) -> Option<Vec<u8>> {
         crate::https::ca().ok().map(|(der, _)| der)
     }
@@ -592,6 +595,10 @@ pub fn start(http: Option<&str>, mdns: bool) {
                 // left, and phai-sql started again to read it (it reads it only when it starts)
                 if sql_looked.elapsed() >= Duration::from_secs(3600) {
                     sql_looked = Instant::now();
+                    // บร4: the revocation list made again daily (it is good for a week)
+                    if let Err(e) = crate::https::crl() {
+                        eprintln!("phaid: the revocation list: {e}");
+                    }
                     if crate::sql::office() {
                         crate::sql::start();
                     }

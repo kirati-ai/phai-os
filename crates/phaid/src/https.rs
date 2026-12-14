@@ -315,3 +315,109 @@ fn ca_subject_cn(der: &[u8]) -> Option<String> {
     let len = *subj.get(at + 1)? as usize;
     Some(String::from_utf8_lossy(subj.get(at + 2..at + 2 + len)?).into_owned())
 }
+
+/// บร4: the authority's revocation list, served at /phai/ca.crl.
+pub const CRL_FILE: &str = "/etc/phai/tls/ca.crl";
+/// The certificates revoked: `SERIAL<TAB>WHEN<TAB>WHY`, a line each, written at its end only.
+const REVOKED: &str = "/etc/phai/tls/revoked";
+/// A list is made daily and on each revocation, and good for a week, so a Server off for a few
+/// days does not leave its machines refusing everything.
+pub const CRL_DAYS: i64 = 7;
+
+/// The revoked serial numbers in `text` (the file's lines), each once, with when.
+pub fn revoked_list(text: &str) -> Vec<(Vec<u8>, i64)> {
+    let mut seen = std::collections::HashSet::new();
+    let mut v = Vec::new();
+    for l in text.lines() {
+        let mut f = l.split('\t');
+        let (Some(serial), Some(when)) = (f.next(), f.next().and_then(|w| w.parse::<i64>().ok())) else { continue };
+        if !hex_serial(serial) {
+            continue;
+        }
+        let bytes: Vec<u8> = (0..serial.len()).step_by(2).map(|i| u8::from_str_radix(&serial[i..i + 2], 16).unwrap()).collect();
+        if seen.insert(bytes.clone()) {
+            v.push((bytes, when));
+        }
+    }
+    v
+}
+
+fn hex_serial(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 40 && s.len() % 2 == 0 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// The revocation list as it should be now: the one kept when the authority made it, under a day
+/// old and naming every revoked certificate; else a new one (its number one more), written whole.
+pub fn crl() -> io::Result<Vec<u8>> {
+    use std::os::unix::fs::PermissionsExt;
+    let (ca_der, ca_key) = ca()?;
+    let ca_c = phai_tls::cert::Cert::parse(&ca_der).ok_or_else(|| io::Error::other("the authority does not parse"))?;
+    let list = revoked_list(&std::fs::read_to_string(REVOKED).unwrap_or_default());
+    let old = std::fs::read(CRL_FILE).ok().and_then(|d| phai_tls::cert::Crl::parse(&d));
+    if let Some(l) = &old {
+        let age = now() - l.this_update;
+        if l.signed_by(&ca_c) && (0..86400).contains(&age) && l.revoked.len() == list.len() {
+            return Ok(l.der.clone());
+        }
+    }
+    let number = old.and_then(|l| l.number).unwrap_or(0) + 1;
+    let ca_cn = ca_subject_cn(&ca_der).unwrap_or_else(|| format!("Phai Server CA {}", hostname()));
+    let der = x509::make_crl(&ca_cn, &ca_key, &list, number, now(), now() + CRL_DAYS * 86400).ok_or_else(|| io::Error::other("making the revocation list"))?;
+    let tmp = format!("{CRL_FILE}.new");
+    std::fs::write(&tmp, &der)?;
+    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o644))?;
+    std::fs::rename(&tmp, CRL_FILE)?;
+    eprintln!("phaid: the revocation list made again (number {number}, {} revoked)", list.len());
+    Ok(der)
+}
+
+/// Revokes the certificate `serial` (hex, as in the register) for `why`; false when it was already.
+/// The list is made again at once.
+pub fn revoke(serial: &str, why: &str) -> io::Result<bool> {
+    use std::io::Write;
+    let serial = serial.trim().to_ascii_lowercase();
+    if !hex_serial(&serial) {
+        return Err(io::Error::other("a serial number is hex digits, in pairs"));
+    }
+    let text = std::fs::read_to_string(REVOKED).unwrap_or_default();
+    if text.lines().any(|l| l.split('\t').next() == Some(serial.as_str())) {
+        return Ok(false);
+    }
+    let why: String = why.chars().filter(|c| !c.is_control()).take(200).collect();
+    std::fs::OpenOptions::new().append(true).create(true).mode(0o644).open(REVOKED)?.write_all(format!("{serial}\t{}\t{why}\n", now()).as_bytes())?;
+    eprintln!("phaid: certificate {serial} revoked: {why}");
+    crl()?;
+    Ok(true)
+}
+
+/// A machine's certificate (บร4) for the machine `name` that joined, its own key's public half
+/// `public`: clientAuth, 90 days, in the register as `machine`.
+pub fn machine_cert(name: &str, public: &[u8; 65]) -> io::Result<Vec<u8>> {
+    let dns = crate::machine_dns(name).ok_or_else(|| io::Error::other("a machine's name of letters, digits and hyphens"))?;
+    let (ca_der, ca_key) = ca()?;
+    let ca_cn = ca_subject_cn(&ca_der).unwrap_or_else(|| format!("Phai Server CA {}", hostname()));
+    let serial: [u8; 16] = random()?;
+    let der = x509::make_client(&ca_cn, &ca_key, public, &dns, serial, now(), DAYS).ok_or_else(|| io::Error::other("a key that is not a P-256 point"))?;
+    let until = phai_tls::cert::Cert::parse(&der).map(|c| c.not_after).unwrap_or(0);
+    register(&format!("{}\t{until}\tmachine\t{dns}\n", serial.iter().map(|b| format!("{b:02x}")).collect::<String>()));
+    Ok(der)
+}
+
+/// Revokes every certificate made for the machine `name` (it left the office or was removed);
+/// how many.
+pub fn revoke_machine(name: &str, why: &str) -> usize {
+    let Some(dns) = crate::machine_dns(name) else { return 0 };
+    let issued = std::fs::read_to_string(format!("{DIR}/issued")).unwrap_or_default();
+    let mut n = 0;
+    for l in issued.lines() {
+        let f: Vec<&str> = l.split('\t').collect();
+        if f.len() >= 4 && f[2] == "machine" && f[3] == dns {
+            match revoke(f[0], why) {
+                Ok(true) => n += 1,
+                Ok(false) => {}
+                Err(e) => eprintln!("phaid: revoking {}: {e}", f[0]),
+            }
+        }
+    }
+    n
+}

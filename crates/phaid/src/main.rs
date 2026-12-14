@@ -46,7 +46,7 @@ fn run(req: &Request, work: &Work) -> Result<Value, Fault> {
         "version" => Ok(Value::object([("phaid", Value::from(env!("CARGO_PKG_VERSION"))), ("protocol", Value::from(phai_ipc::VERSION))])),
         "status" => (work.machine)().map_err(|e| Fault::new(Code::Failed, e)),
         "backup" | "restore" | "update" => (work.job)(req),
-        "office-pin" | "office-machines" | "office-remove" | "office-join" | "office-sign-in" | "office-password" | "office-leave" | "office-find" | "office-sign-out" => (work.office)(req),
+        "office-pin" | "office-machines" | "office-remove" | "office-join" | "office-sign-in" | "office-password" | "office-leave" | "office-find" | "office-sign-out" | "cert-revoke" => (work.office)(req),
         "dir-show" | "dir-change" | "dir-access" => (work.dir)(req),
         "services" | "service-on" | "service-off" => (work.services)(req),
         "net-set" => (work.net)(req),
@@ -442,4 +442,11 @@ mod tests {
         assert_eq!(d.pid, std::process::id());
         assert_eq!(daemon_now("").rss_kib, 0, "no /proc: zero, not a failure");
     }
+}
+
+/// A machine's name as its certificate says it (`NAME.local`, บร4), from the name it joined under:
+/// letters, digits and hyphens, at most 63, or none.
+pub fn machine_dns(name: &str) -> Option<String> {
+    let n = name.trim().to_ascii_lowercase();
+    (!n.is_empty() && n.len() <= 63 && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') && !n.starts_with('-') && !n.ends_with('-')).then(|| format!("{n}.local"))
 }

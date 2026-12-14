@@ -73,6 +73,18 @@ pub fn split_any(uri: &str) -> Option<(String, String, bool)> {
     }
 }
 
+/// A refusal made plain (บร4): the office's printer ended the connection over this machine's
+/// certificate (TLS alerts 44 and 45 of RFC 8446 6.2).
+fn refused(e: String) -> String {
+    if e.contains("Alert(2, 44)") || e.contains("TLS alert 44 ") {
+        format!("ipps: the office revoked this machine's certificate (it left the office or was removed); join the office again ({e})")
+    } else if e.contains("Alert(2, 45)") || e.contains("TLS alert 45 ") {
+        format!("ipps: this machine's certificate from the office is out of date; phaid takes a new one daily ({e})")
+    } else {
+        e
+    }
+}
+
 /// The authorities an `ipps://` printer's certificate is checked against: the system's, and the
 /// office's own (`/etc/phai/tls/ca.der`, on Phai Server and on the machines that joined its office).
 fn roots() -> Vec<phai_tls::cert::Cert> {
@@ -100,7 +112,12 @@ pub fn post(uri: &str, sign: Option<(&str, &str)>, head: &[u8], rest: &mut dyn s
         // the name the certificate is checked against: the host without its port and brackets
         let name = host.rsplit_once(':').map_or(host.as_str(), |(h, _)| h).trim_start_matches('[').trim_end_matches(']');
         let name = name.split('%').next().unwrap_or(name);
-        let mut t = phai_tls::Tls::connect(c, name, phai_tls::Verify::Roots(roots())).map_err(|e| format!("ipps: {e:?} (is the office's authority trusted here? {} or, on a Desktop, {} from joining the office)", phai_tls::cert::OWN_CA, phai_tls::cert::OFFICE_CA))?;
+        // บร4: the machine's certificate shown when the office's printer asks (a Desktop that joined)
+        let t = match phai_tls::cert::machine_identity() {
+            Some(id) => phai_tls::Tls::connect_as(c, name, phai_tls::Verify::Roots(roots()), &[], &id),
+            None => phai_tls::Tls::connect(c, name, phai_tls::Verify::Roots(roots())),
+        };
+        let mut t = t.map_err(|e| format!("ipps: {e:?} (is the office's authority trusted here? {} or, on a Desktop, {} from joining the office)", phai_tls::cert::OWN_CA, phai_tls::cert::OFFICE_CA))?;
         let mut h = format!("POST {path} HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/ipp\r\nContent-Length: {len}\r\nConnection: close\r\n");
         if let Some((u, p)) = sign {
             h += &format!("Authorization: Basic {}\r\n", base64(format!("{u}:{p}").as_bytes()));
@@ -113,7 +130,7 @@ pub fn post(uri: &str, sign: Option<(&str, &str)>, head: &[u8], rest: &mut dyn s
             return Err(format!("the document ended after {n} of {more} bytes"));
         }
         t.flush().map_err(|e| e.to_string())?;
-        phai_http::read_response(&mut BufReader::new(t), false).map_err(|e| format!("{e:?}"))?
+        phai_http::read_response(&mut BufReader::new(t), false).map_err(|e| refused(format!("{e:?}")))?
     };
     match r.status {
         200 => Ok(r),

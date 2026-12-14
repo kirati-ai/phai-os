@@ -202,6 +202,8 @@ impl Here {
                                 eprintln!("phaid: {}/machines: {e}", self.dir.display());
                             }
                             eprintln!("phaid: phai-link: {} left the office, from {ip}", machine.name);
+                            #[cfg(unix)]
+                            crate::https::revoke_machine(&machine.name, "left the office");
                         }
                         let _ = link.send(br#"{"ok":true}"#);
                         break;
@@ -212,6 +214,28 @@ impl Here {
                         Ok(der) => Value::object([("ok", Value::from(true)), ("der", Value::from(office::hex(&der).as_str()))]).to_json().into_bytes(),
                         Err(_) => br#"{"ok":false,"why":"no-ca"}"#.to_vec(),
                     },
+                    // บร4: the machine's certificate, for the key it made (its public half only comes);
+                    // named as the machine that joined, never as it asks
+                    // บร4: the revocation list, for a Desktop to see whether its own certificate is on it
+                    #[cfg(unix)]
+                    Some(v) if v.get("do").and_then(Value::as_str) == Some("crl") => match crate::https::crl() {
+                        Ok(der) => Value::object([("ok", Value::from(true)), ("der", Value::from(office::hex(&der).as_str()))]).to_json().into_bytes(),
+                        Err(_) => br#"{"ok":false,"why":"no-crl"}"#.to_vec(),
+                    },
+                    Some(v) if v.get("do").and_then(Value::as_str) == Some("machine-cert") => {
+                        let key = v.get("key").and_then(Value::as_str).and_then(unhex).and_then(|k| <[u8; 65]>::try_from(k.as_slice()).ok());
+                        match key {
+                            #[cfg(unix)]
+                            Some(k) => match crate::https::machine_cert(&machine.name, &k) {
+                                Ok(der) => Value::object([("ok", Value::from(true)), ("der", Value::from(office::hex(&der).as_str()))]).to_json().into_bytes(),
+                                Err(e) => {
+                                    eprintln!("phaid: a certificate for {}: {e}", machine.name);
+                                    br#"{"ok":false,"why":"refused"}"#.to_vec()
+                                }
+                            },
+                            _ => br#"{"ok":false,"why":"bad-key"}"#.to_vec(),
+                        }
+                    }
                     Some(v) => crate::dir::link_request(&v, &machine.name).to_json().into_bytes(),
                     None => br#"{"ok":false,"why":"bad"}"#.to_vec(),
                 },
@@ -266,11 +290,42 @@ impl Here {
                     self.save_machines().map_err(|e| fault(format!("{}/machines: {e}", self.dir.display())))?;
                     eprintln!("phaid: phai-link: {name} removed");
                 }
-                Ok(Value::object([("removed", Value::from(removed))]))
+                // its certificates too, whether or not it was still on the list (บร4)
+                #[cfg(unix)]
+                let revoked = crate::https::revoke_machine(name, "removed from the office");
+                #[cfg(not(unix))]
+                let revoked = 0;
+                Ok(Value::object([("removed", Value::from(removed)), ("revoked", Value::from(revoked as u64))]))
+            }
+            // บร4: a certificate revoked by its serial number, or every one of a machine's
+            "cert-revoke" => {
+                let why = crate::text_arg(req, "why").unwrap_or("revoked by the administrator");
+                #[cfg(unix)]
+                {
+                    if let Some(m) = crate::text_arg(req, "machine") {
+                        return Ok(Value::object([("revoked", Value::from(crate::https::revoke_machine(m, why) as u64))]));
+                    }
+                    let serial = crate::text_arg(req, "serial").ok_or_else(|| fault("serial or machine"))?;
+                    let done = crate::https::revoke(serial, why).map_err(|e| fault(e.to_string()))?;
+                    Ok(Value::object([("revoked", Value::from(u64::from(done)))]))
+                }
+                #[cfg(not(unix))]
+                {
+                    let _ = why;
+                    Err(fault("revoking is done on a Phai Server"))
+                }
             }
             other => Err(Fault::new(Code::UnknownCommand, format!("no command {other:?}"))),
         }
     }
+}
+
+/// Hex digits in pairs to bytes (at most 4096 of them).
+pub fn unhex(s: &str) -> Option<Vec<u8>> {
+    if s.len() % 2 != 0 || s.len() > 8192 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some((0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect())
 }
 
 /// `office-join` (a Desktop): joins the office at `address` (`HOST` or `HOST:PORT`) with `pin`,
@@ -340,6 +395,14 @@ pub fn command(req: &Request) -> Result<Value, Fault> {
         }
         if let Err(e) = ca {
             eprintln!("phaid: the office's authority: {}", e.message);
+        }
+        // and the machine's own certificate (บร4)
+        let mc = crate::desk::take_machine_cert_at(&crate::desk::Desk::machine(), urandom, now() as i64);
+        if let (Value::Object(m), Ok(v)) = (&mut joined, &mc) {
+            m.push(("machine_cert".into(), Value::from(v.get("ok").and_then(Value::as_bool) == Some(true))));
+        }
+        if let Err(e) = mc {
+            eprintln!("phaid: the machine's certificate: {}", e.message);
         }
         return Ok(joined);
     }

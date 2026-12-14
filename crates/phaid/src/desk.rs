@@ -23,7 +23,7 @@ use phai_json::Value;
 use phai_link::noise::Rng;
 use phai_link::office::{self, Kept};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// How long one address is waited for.
@@ -380,6 +380,70 @@ pub fn take_ca_at(desk: &Desk, rng: Rng) -> Result<Value, Fault> {
     Ok(answer(true, vec![("changed", Value::from(changed)), ("limited", Value::from(cert.constraints.is_some()))]))
 }
 
+/// The machine's certificate from the office (บร4) and its key, made here and never sent.
+pub fn machine_files(desk: &Desk) -> (PathBuf, PathBuf) {
+    (desk.etc.join("phai/tls/machine.der"), desk.etc.join("phai/tls/machine.key"))
+}
+
+/// The machine's certificate (บร4): kept while it is the office authority's, for this key, and
+/// over a third of its life is left; else a new key is made here (its private half stays, 0600),
+/// its public half sent over phai-link, and what comes back checked before it is kept: a client
+/// certificate for that key, signed by the office's authority.
+pub fn take_machine_cert_at(desk: &Desk, rng: Rng, now: i64) -> Result<Value, Fault> {
+    use phai_tls::cert::Cert;
+    let ca = std::fs::read(ca_file(desk)).ok().and_then(|d| Cert::parse(&d)).ok_or_else(|| fault("no office authority here yet"))?;
+    let (cert_file, key_file) = machine_files(desk);
+    let mine = |der: &[u8], key: &[u8; 32]| {
+        Cert::parse(der).filter(|c| c.for_clients() && !c.is_ca && c.signed_by(&ca) && phai_crypto::p256::public_key(key).is_some_and(|p| matches!(&c.key, phai_tls::cert::Key::P256(k) if k.as_slice() == p.as_slice())))
+    };
+    if let (Ok(der), Ok(key)) = (std::fs::read(&cert_file), std::fs::read(&key_file)) {
+        if let Ok(key) = <[u8; 32]>::try_from(key.as_slice()) {
+            if let Some(c) = mine(&der, &key).filter(|c| now < c.not_after - (c.not_after - c.not_before).max(0) / 3) {
+                // still good unless the office revoked it alone (its key thought known): then a
+                // new key and certificate. A machine removed from the office gets none: the
+                // Server no longer knows it
+                let listed = read_kept(desk).ok().and_then(|kept| ask(desk, &kept, &Value::object([("do", Value::from("crl"))]), rng).ok()).and_then(|v| v.get("der").and_then(Value::as_str).and_then(crate::link::unhex)).and_then(|d| phai_tls::cert::Crl::parse(&d)).filter(|l| l.signed_by(&ca));
+                if !listed.is_some_and(|l| l.revokes(&c)) {
+                    return Ok(answer(true, vec![("changed", Value::from(false))]));
+                }
+                eprintln!("phaid: the machine's certificate was revoked by the office: a new one asked for");
+            }
+        }
+    }
+    let kept = read_kept(desk)?;
+    let mut r = [0u8; 32];
+    rng(&mut r);
+    let key = phai_tls::x509::key_from(r);
+    let public = phai_crypto::p256::public_key(&key).ok_or_else(|| fault("no key"))?;
+    let v = ask(desk, &kept, &Value::object([("do", Value::from("machine-cert")), ("key", Value::from(phai_link::office::hex(&public).as_str()))]), rng).map_err(|e| fault(format!("the Server: {e:?}")))?;
+    if v.get("ok").and_then(Value::as_bool) != Some(true) {
+        return Ok(answer(false, vec![("why", Value::from(v.get("why").and_then(Value::as_str).unwrap_or("refused")))]));
+    }
+    let der = v.get("der").and_then(Value::as_str).and_then(crate::link::unhex).ok_or_else(|| fault("the Server's certificate is not hex"))?;
+    let c = mine(&der, &key).ok_or_else(|| fault("the Server gave a certificate that is not this machine's under the office's authority"))?;
+    if let Some(dir) = cert_file.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| fault(format!("{}: {e}", dir.display())))?;
+    }
+    let write = |file: &Path, bytes: &[u8], secret: bool| -> std::io::Result<()> {
+        let tmp = file.with_extension("new");
+        let _ = std::fs::remove_file(&tmp);
+        let mut o = std::fs::OpenOptions::new();
+        o.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            o.mode(if secret { 0o600 } else { 0o644 });
+        }
+        #[cfg(not(unix))]
+        let _ = secret;
+        std::io::Write::write_all(&mut o.open(&tmp)?, bytes)?;
+        std::fs::rename(&tmp, file)
+    };
+    write(&key_file, &key, true).and_then(|_| write(&cert_file, &der, false)).map_err(|e| fault(format!("{}: {e}", cert_file.display())))?;
+    eprintln!("phaid: the machine's certificate from {} kept ({})", kept.server_name, c.dns_names.join(", "));
+    Ok(answer(true, vec![("changed", Value::from(true))]))
+}
+
 /// The office's authority kept fresh while phaid runs (a Desktop in an office): at the start, then
 /// once a day; an hour after a try the Server did not answer.
 pub fn keep_ca() {
@@ -388,7 +452,13 @@ pub fn keep_ca() {
         let wait = match read_kept(&desk) {
             Err(_) => 3600,
             Ok(_) => match take_ca_at(&desk, crate::link::urandom) {
-                Ok(_) => 86400,
+                Ok(_) => match take_machine_cert_at(&desk, crate::link::urandom, crate::link::now() as i64) {
+                    Ok(_) => 86400,
+                    Err(e) => {
+                        eprintln!("phaid: the machine's certificate: {}", e.message);
+                        3600
+                    }
+                },
                 Err(e) => {
                     eprintln!("phaid: the office's authority: {}", e.message);
                     3600
@@ -429,8 +499,12 @@ pub fn leave_at(desk: &Desk, rng: Rng) -> Result<Value, Fault> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(fault(format!("{}/office: {e}", desk.link.display()))),
     }
-    // its authority no longer trusted here
+    // its authority no longer trusted here, and the machine's certificate from it gone (บร4: the
+    // Server revokes it too)
     let _ = std::fs::remove_file(ca_file(desk));
+    let (cert, key) = machine_files(desk);
+    let _ = std::fs::remove_file(cert);
+    let _ = std::fs::remove_file(key);
     eprintln!("phaid: left the office of {} (the Server {}; {} office people locked here)", kept.server_name, if told { "was told" } else { "still lists this machine" }, people.len());
     Ok(answer(true, vec![("server", Value::from(kept.server_name.as_str())), ("told", Value::from(told)), ("locked", Value::from(people.len() as u64))]))
 }

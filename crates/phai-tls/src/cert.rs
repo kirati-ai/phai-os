@@ -618,6 +618,19 @@ pub const OWN_CA: &str = "/etc/phai/tls/ca.der";
 /// (blueprint 10.3 บร3); kept apart from the Desktop's own so neither writes over the other.
 pub const OFFICE_CA: &str = "/etc/phai/tls/office-ca.der";
 
+/// A Desktop's own certificate from the office (บร4: clientAuth) and its key, made by phaid when it
+/// joined; shown to the office's services that ask.
+pub const MACHINE_CERT: &str = "/etc/phai/tls/machine.der";
+pub const MACHINE_KEY: &str = "/etc/phai/tls/machine.key";
+
+/// This machine's identity for the office's services, when it has one (only root reads the key).
+pub fn machine_identity() -> Option<crate::Identity> {
+    let der = std::fs::read(MACHINE_CERT).ok()?;
+    let key = <[u8; 32]>::try_from(std::fs::read(MACHINE_KEY).ok()?.as_slice()).ok()?;
+    Cert::parse(&der)?;
+    Some(crate::Identity { chain: vec![der], key })
+}
+
 /// The roots a Phai program trusts: the system's, this machine's own authority and the office's.
 pub fn office_roots() -> Vec<Cert> {
     let mut r = system_roots();

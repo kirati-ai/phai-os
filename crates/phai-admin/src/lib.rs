@@ -160,6 +160,10 @@ pub trait Work: Send + Sync {
     fn ca(&self) -> Option<Vec<u8>> {
         None
     }
+    /// The authority's revocation list (DER), for /phai/ca.crl (บร4).
+    fn crl(&self) -> Option<Vec<u8>> {
+        None
+    }
     /// 16 bytes from the kernel's random source.
     fn random(&self) -> [u8; 16];
     /// The 1 s of a PIN try (docs/admin.md 3); a test does not wait.
@@ -677,7 +681,7 @@ impl<W: Work> Admin<W> {
     pub fn handle_over(&self, req: &Request, now: u64, from: IpAddr, over: Over) -> Response {
         // the authority and its page stay on HTTP: a phone takes it there before it trusts HTTPS
         // (with what the page itself loads: its look, its script and its pictures, nothing private)
-        let for_trust = matches!(req.path.as_str(), "/phai/phai-ca.crt" | "/phai/ca" | "/phai/ca-qr.svg" | "/phai/style.css" | "/phai/glass.js" | "/phai/favicon.svg" | "/phai/grove.svg") || (req.path.starts_with("/phai/icon-") && req.path.ends_with(".png"));
+        let for_trust = matches!(req.path.as_str(), "/phai/phai-ca.crt" | "/phai/ca.crl" | "/phai/ca" | "/phai/ca-qr.svg" | "/phai/style.css" | "/phai/glass.js" | "/phai/favicon.svg" | "/phai/grove.svg") || (req.path.starts_with("/phai/icon-") && req.path.ends_with(".png"));
         if over == Over::Http && !for_trust && !matches!(self.work.status(), Ok(Status { installed_on: None, .. })) {
             let get = req.method == "GET" || req.method == "HEAD";
             return Response::new(if get { 301 } else { 308 }).with("Location", &https_location(req.header("host"), &self.machine_name(""), &req.target));
@@ -755,6 +759,11 @@ impl<W: Work> Admin<W> {
                     Response::new(200).with("Content-Type", kind_type).with("Content-Disposition", &format!("attachment; filename=\"{name}\"")).body(bytes)
                 }
                 (_, der) => html("ใบรับรองของออฟฟิศ", "/phai/ca", ca::body(der.as_deref(), &host, Some("กดปุ่มดาวน์โหลดของเครื่องที่ใช้อยู่")), None),
+            },
+            // บร4: the revocation list, over plain HTTP as RFC 5280 4.2.1.13 expects of a CRL
+            ("/phai/ca.crl", true, _) => match self.work.crl() {
+                Some(der) => Response::new(200).with("Content-Type", "application/pkix-crl").with("Cache-Control", "max-age=60").body(der),
+                None => Response::new(404),
             },
             ("/phai/ca-qr.svg", true, _) => match phai_qr::encode(format!("http://{host}/phai/ca").as_bytes(), phai_qr::Level::M) {
                 Ok(c) => Response::new(200).with("Content-Type", "image/svg+xml").body(c.to_svg(4).into_bytes()),

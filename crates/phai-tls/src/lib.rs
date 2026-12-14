@@ -827,6 +827,13 @@ impl<S: Read + Write> Tls<S> {
     }
 
     /// The stream underneath (to set a socket's timeouts while TLS is on it).
+    /// Ends the connection with a fatal alert (RFC 8446 6.2), e.g. 44 certificate_revoked when a
+    /// client's certificate is judged after the handshake (บร4), so the other side can say why.
+    pub fn refuse(mut self, code: u8) {
+        let _ = self.write_record(21, &[2, code], 0x0303);
+        let _ = self.io.flush();
+    }
+
     pub fn get_ref(&self) -> &S {
         &self.io
     }
