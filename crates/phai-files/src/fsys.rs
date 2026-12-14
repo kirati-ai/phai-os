@@ -401,20 +401,31 @@ pub struct Place {
 /// The person's folders (xdg-user-dirs' `~/.config/user-dirs.dirs` when there is one, else Phai's
 /// Thai names), those that are there: เดสก์ท็อป ดาวน์โหลด เอกสาร รูปภาพ เพลง วิดีโอ.
 pub fn places(home: &Path) -> Vec<Place> {
-    let dirs = fs::read_to_string(home.join(".config/user-dirs.dirs")).unwrap_or_default();
-    let named = |key: &str| -> Option<PathBuf> {
-        let line = dirs.lines().find(|l| l.trim_start().starts_with(key))?;
-        let v = line.split_once('=')?.1.trim().trim_matches('"');
-        let p = if let Some(rest) = v.strip_prefix("$HOME") { home.join(rest.trim_start_matches('/')) } else { PathBuf::from(v) };
-        (p != home).then_some(p)
-    };
-    [("XDG_DESKTOP_DIR", "เดสก์ท็อป", "folder-desk"), ("XDG_DOWNLOAD_DIR", "ดาวน์โหลด", "folder-down"), ("XDG_DOCUMENTS_DIR", "เอกสาร", "folder-doc"), ("XDG_PICTURES_DIR", "รูปภาพ", "folder-photo"), ("XDG_MUSIC_DIR", "เพลง", "folder-music"), ("XDG_VIDEOS_DIR", "วิดีโอ", "folder-video")]
-        .iter()
-        .filter_map(|(key, thai, icon)| {
-            let path = named(key).unwrap_or_else(|| home.join(thai));
-            path.is_dir().then(|| Place { words: thai.to_string(), path, icon })
-        })
+    // the home's seven folders (phai-sys's home: Documents on the disk, เอกสาร shown; docs/people-files.md)
+    phai_sys::home::folders_of(home)
+        .into_iter()
+        .filter(|(path, _, _)| path.is_dir())
+        .map(|(path, key, thai)| Place { words: thai.to_string(), path, icon: folder_icon(key) })
         .collect()
+}
+
+/// The icon of a folder of kind `key` (user-dirs.dirs' key).
+pub fn folder_icon(key: &str) -> &'static str {
+    match key {
+        "XDG_DESKTOP_DIR" => "folder-desk",
+        "XDG_DOWNLOAD_DIR" => "folder-down",
+        "XDG_DOCUMENTS_DIR" => "folder-doc",
+        "XDG_PICTURES_DIR" => "folder-photo",
+        "XDG_MUSIC_DIR" => "folder-music",
+        "XDG_VIDEOS_DIR" => "folder-video",
+        _ => "folder-plain",
+    }
+}
+
+/// The words a folder is shown by: a folder of kind at the top of `home` by its Thai name (Documents
+/// is เอกสาร), anything else by its own name.
+pub fn shown_name(home: &Path, path: &Path) -> Option<&'static str> {
+    phai_sys::home::thai_name(home, path)
 }
 
 /// A drive the person may open: its words (its folder's name), where it is, whether it may be

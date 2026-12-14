@@ -390,15 +390,18 @@ impl Files {
         let px = ((self.picture_px() as f32) * phai_ui::drawn::scale()).round() as usize;
         let shown: Vec<Entry> = self.entries.iter().filter(|e| self.show_hidden || !e.hidden).cloned().collect();
         let mut rows = Vec::with_capacity(shown.len());
+        // the home's folders by kind in Thai (Documents is เอกสาร), read once for the list
+        let kinds = if shown.first().is_some_and(|e| e.path.parent() == Some(self.home.as_path())) { phai_sys::home::folders_of(&self.home) } else { Vec::new() };
         for e in &shown {
             let k = e.kind();
             // the extension always shown (the owner, 2026-12-07: "นามสกุลไฟล์ ไม่ต้องซ่อนดีกว่า")
-            let name = e.name.clone();
+            let kind = kinds.iter().find(|(p, _, _)| e.dir && *p == e.path);
+            let name = kind.map(|f| f.2.to_string()).unwrap_or_else(|| e.name.clone());
             let size = if e.dir { String::new() } else { fsys::size_words(e.size) };
             let date = fsys::date_words(e.modified);
             let from = self.trashed.get(&e.path).map(|(f, _)| f.parent().map(|p| p.display().to_string()).unwrap_or_default());
             let mut r = Row::new(e.path.to_string_lossy(), name);
-            let icon = self.place_icons.get(&e.path).copied().unwrap_or(k.icon);
+            let icon = self.place_icons.get(&e.path).copied().or(kind.map(|f| fsys::folder_icon(f.1))).unwrap_or(k.icon);
             r.picture = Some(match self.thumbs.get(&e.path).filter(|t| t.0 == e.modified && self.picture_px() >= 36 && !self.settings.icons_only) {
                 Some(t) => t.2.clone(),
                 None => self.icon(icon, px),
@@ -1507,7 +1510,9 @@ pub fn crumbs_with(home: &Path, p: &Path, shown: &dyn Fn(&str) -> Vec<(String, S
     let mut at = out[0].1.clone();
     for c in base.components() {
         at = at.join(c);
-        out.push((c.as_os_str().to_string_lossy().into_owned(), at.clone()));
+        // a folder of kind at the top of the home by its Thai name (Documents is เอกสาร)
+        let words = fsys::shown_name(home, &at).map(str::to_string).unwrap_or_else(|| c.as_os_str().to_string_lossy().into_owned());
+        out.push((words, at.clone()));
     }
     out
 }

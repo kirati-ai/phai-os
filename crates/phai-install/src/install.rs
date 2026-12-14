@@ -713,6 +713,8 @@ let mut apk = vec!["apk", "add", "--root", t, "--initdb", "--no-network", "--pro
     if let Some(u) = &a.user {
         // after the copy: /etc/skel (Phai's look for programs) goes into the new home
         s.push(("Making the person's own account", run(&["chroot", t, "adduser", "-D", "-g", &u.full_name, "-s", "/bin/sh", &u.name])));
+        // theirs alone (BusyBox makes it 0755); its seven folders come at the first login (phai-display)
+        s.push(("", run(&["chroot", t, "chmod", "700", &format!("/home/{}", u.name)])));
         for g in USER_GROUPS {
             s.push(("", run(&["chroot", t, "addgroup", &u.name, g])));
         }

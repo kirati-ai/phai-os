@@ -7,6 +7,7 @@
 
 pub mod account;
 pub mod clean;
+pub mod home;
 pub mod ifaces;
 pub mod init;
 pub mod medium;

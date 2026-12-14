@@ -2055,7 +2055,8 @@ mod desk {
                 Some(a) => (std::path::PathBuf::from(&a.home), Some((a.uid, a.gid))),
                 None => (std::path::PathBuf::from("/root"), None),
             };
-            let dir = if home.join("รูปภาพ").is_dir() { home.join("รูปภาพ") } else { home };
+            let pictures = phai_sys::home::folder(&home, "XDG_PICTURES_DIR");
+            let dir = if ids.is_some() && pictures.is_dir() { pictures } else { home };
             let name = shell::shot_name(now_unix());
             let path = dir.join(&name);
             match std::fs::write(&path, png) {
@@ -2256,6 +2257,12 @@ mod desk {
                 }
             }
             let Some(a) = &self.person else { return };
+            // the person's home theirs alone, with its seven folders (docs/people-files.md, ฟ1)
+            match phai_sys::home::make(std::path::Path::new(&a.home), a.uid, a.gid) {
+                Ok(m) if m != phai_sys::home::Made::default() => eprintln!("phai-display: {}'s home: private {}, folders made {:?}, user-dirs.dirs written {}", a.name, m.private, m.folders, m.dirs_file),
+                Ok(_) => {}
+                Err(e) => eprintln!("phai-display: {}'s home: {e}", a.name),
+            }
             // a session left from an earlier phai-display (restarted by its supervisor) holds the
             // sockets; two PipeWires at once hung every wpctl (2026-12-03): stop the old one first
             const SESSION: [&str; 4] = ["dbus-daemon", "pipewire", "wireplumber", "pipewire-pulse"];

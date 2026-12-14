@@ -75,7 +75,9 @@ pub struct Step {
 /// addgroup), in order.
 pub fn steps(full: &str, login: &str, hash: &str) -> Vec<Step> {
     let s = |v: &[&str]| Step { args: v.iter().map(|x| x.to_string()).collect(), input: None };
-    let mut v = vec![s(&["adduser", "-D", "-g", full.trim(), "-s", "/bin/sh", login]), Step { input: Some(format!("{login}:{hash}\n")), ..s(&["chpasswd", "-e"]) }];
+    // the home the person's alone from the start (BusyBox makes it 0755); its folders come at the first login
+    let home = format!("/home/{login}");
+    let mut v = vec![s(&["adduser", "-D", "-g", full.trim(), "-s", "/bin/sh", login]), s(&["chmod", "700", &home]), Step { input: Some(format!("{login}:{hash}\n")), ..s(&["chpasswd", "-e"]) }];
     for g in GROUPS {
         v.push(s(&["addgroup", login, g]));
     }
@@ -240,9 +242,10 @@ mod tests {
     fn only_the_hash_leaves_and_no_owner_is_made() {
         let st = steps("สมใจ ใจดี", "somjai", "$6$salt$hash");
         assert_eq!(st[0].args, ["adduser", "-D", "-g", "สมใจ ใจดี", "-s", "/bin/sh", "somjai"]);
-        assert_eq!((st[1].args.join(" "), st[1].input.as_deref()), ("chpasswd -e".to_string(), Some("somjai:$6$salt$hash\n")));
+        assert_eq!(st[1].args, ["chmod", "700", "/home/somjai"], "the home theirs alone");
+        assert_eq!((st[2].args.join(" "), st[2].input.as_deref()), ("chpasswd -e".to_string(), Some("somjai:$6$salt$hash\n")));
         assert!(st.iter().all(|s| !s.args.contains(&"wheel".to_string())));
-        assert_eq!(st.len(), 2 + GROUPS.len());
+        assert_eq!(st.len(), 3 + GROUPS.len());
     }
 
     /// Tab (phai-app's, Studio's Form::tab) goes from box to box; Enter in the last box adds:

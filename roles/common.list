@@ -50,6 +50,8 @@ apk tzdata
 # small programs of Phai's own, light enough for every role
 /usr/local/bin/phai-files
 /usr/local/bin/phai-notes
+# both editions: an .exe double-clicked says, in Thai, that Phai does not open it (phai exe, 2026-12-14)
+/usr/local/bin/phai-win
 /usr/local/bin/phai-calc
 /usr/local/bin/phai-view
 /usr/local/bin/phai-help

@@ -3,7 +3,6 @@
 
 # programs
 /usr/local/bin/phai-center
-/usr/local/bin/phai-win
 /usr/local/bin/phai-users
 /usr/local/bin/phai-music
 /usr/local/bin/phai-player
