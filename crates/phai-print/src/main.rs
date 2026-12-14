@@ -4,6 +4,7 @@
 //!   phai-print info URI             what a printer says about itself (Get-Printer-Attributes)
 //!   phai-print test URI [--dpi N]   print the Thai test page (PWG Raster, A4)
 //!   phai-print page FILE [--dpi N]  write the Thai test page: FILE.pwg and FILE.png to look at
+//!   phai-print send URI FILE [--format MIME] [--name NAME]   print a file, streamed (not held in memory)
 //!   phai-print serve [CONFIG]       the office's print server (/etc/phai/print-server.conf)
 
 use phai_print::ipp::{self, Attr, Message};
@@ -62,9 +63,10 @@ fn main() -> ExitCode {
         (Some("info"), Some(uri)) => info(uri),
         (Some("test"), Some(uri)) => test(uri, dpi),
         (Some("page"), Some(file)) => page(file, dpi),
+        (Some("send"), Some(uri)) => send_file(uri, a.get(2).map(String::as_str).unwrap_or(""), &a),
         (Some("serve"), conf) => serve(conf.map_or(phai_print::server::CONFIG, String::as_str)),
         _ => {
-            eprintln!("usage: phai-print find | info URI | test URI [--dpi N] | page FILE [--dpi N] | serve [CONFIG]");
+            eprintln!("usage: phai-print find | info URI | test URI [--dpi N] | page FILE [--dpi N] | send URI FILE [--format MIME] [--name NAME] | serve [CONFIG]");
             return ExitCode::from(2);
         }
     };
@@ -168,4 +170,26 @@ fn serve(path: &str) -> Result<(), String> {
     let conf = phai_print::server::Config::parse(&text).map_err(|e| format!("{path}: {e}"))?;
     println!("phai-print: serving {} printer(s) on {}", conf.queues.len(), conf.listen);
     phai_print::server::run(conf).map_err(|e| e.to_string())
+}
+
+fn send_file(uri: &str, file: &str, a: &[String]) -> Result<(), String> {
+    let opt = |n: &str| a.iter().position(|x| x == n).and_then(|i| a.get(i + 1)).cloned();
+    let format = opt("--format").unwrap_or_else(|| if file.ends_with(".pdf") { "application/pdf".into() } else if file.ends_with(".pwg") { "image/pwg-raster".into() } else { "application/octet-stream".into() });
+    let name = opt("--name").unwrap_or_else(|| std::path::Path::new(file).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+    let mut f = std::fs::File::open(file).map_err(|e| format!("{file}: {e}"))?;
+    let size = f.metadata().map_err(|e| e.to_string())?.len();
+    let user = std::env::var("USER").unwrap_or_else(|_| "phai".into());
+    let mut m = Message::request(ipp::PRINT_JOB, 1, uri);
+    m.op(Attr::new(ipp::NAME, "requesting-user-name", user.as_bytes())).op(Attr::new(ipp::NAME, "job-name", name.as_bytes())).op(Attr::new(ipp::MIME, "document-format", format.as_bytes()));
+    let head = m.to_bytes();
+    let (host, path) = phai_print::split_uri(uri).ok_or("not an ipp:// address")?;
+    let t = std::time::Instant::now();
+    let r = phai_http::send_from(&host, &path, &[("Content-Type", "application/ipp")], &head, &mut f, head.len() as u64 + size, std::time::Duration::from_secs(120)).map_err(|e| format!("{e:?}"))?;
+    let r = ipp::Message::parse(&r.body).map_err(|_| "an IPP answer that does not parse")?;
+    if !r.ok() {
+        let why = r.attr("status-message").map(|a| a.text().join(" ")).unwrap_or_default();
+        return Err(format!("refused: status 0x{:04x} {why}", r.code));
+    }
+    println!("sent {name} ({size} bytes, {format}) in {:.1} s: job {}", t.elapsed().as_secs_f32(), r.attr("job-id").and_then(|a| a.int()).unwrap_or(0));
+    Ok(())
 }
