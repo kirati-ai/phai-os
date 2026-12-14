@@ -47,6 +47,7 @@ Edition: D = Desktop, S = Server. Icon: where it is today; "draw" means nothing 
 | ฐานข้อมูลไผ่ · Phai SQL | `phai-roles sql` | SQL Server's manager | S | `assets/apps/sql-logo.svg` (phai-sql's mark, as phai-browser `assets/family/phai-sql.svg` keeps it) |
 | เครือข่ายไผ่ · Phai Network | `phai-roles net` | Network Connections | S | `assets/apps/net.svg` (drawn 2026-12-12) |
 | ทางเข้าออฟฟิศ · Phai VPN | `phai-roles vpn` | Remote Access (VPN) | S | `assets/apps/vpn.svg` (a shield with a way in; chosen by the owner of three drafts, 2026-12-13) |
+| งานพิมพ์ไผ่ · Phai Print | `phai-roles print` | Print Management | S | `assets/apps/print-logo.svg` (Studio's `ribbon-icons/print.svg`, 2026-12-14) |
 
 The five that had nothing (เพลงไผ่, ศูนย์โปรแกรมไผ่, แจกที่อยู่ไผ่, ชื่อเครื่องไผ่, เครือข่ายไผ่) were drawn on
 2026-12-12 in assets/apps's style, checked by `phai-icon check` and looked at with `phai-icon contact` at 16-96 px

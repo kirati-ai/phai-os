@@ -507,3 +507,18 @@ fn the_administrator_from_this_machine() {
     let r = as_admin(&at, &print_request(&at, b"test"), "0123456789abcdef");
     assert!(r.ok(), "0x{:04x}", r.code);
 }
+
+#[test]
+fn the_config_written_again_reads_the_same() {
+    let text = "listen = 0.0.0.0:631\nfind = no\nallow = office, print-ok\nmax_job_mb = 50\nkeep_days = 30\n[queue]\nname = office\ntitle = เครื่องพิมพ์ชั้น 2 # ห้องบัญชี\nuri = ipp://192.168.1.40/ipp/print\n[queue]\nname = color\ntitle = สี\nuri = http://10.0.0.9:631/ipp/print\n";
+    let c = Config::parse(text).unwrap();
+    let again = Config::parse(&c.to_text()).unwrap();
+    assert_eq!(again.to_text(), c.to_text());
+    assert_eq!((again.find, again.allow.clone(), again.limits.job_bytes, again.limits.keep_secs), (false, vec!["office".to_string(), "print-ok".into()], 50 << 20, 30 * 86400));
+    assert_eq!(again.queues, c.queues);
+    assert_eq!(again.queues[0].title, "เครื่องพิมพ์ชั้น 2");
+    // a title with a # typed in the window is kept whole but for the mark
+    let mut c = c;
+    c.queues[1].title = "สี #2\nบรรทัดใหม่".into();
+    assert_eq!(Config::parse(&c.to_text()).unwrap().queues[1].title, "สี  2 บรรทัดใหม่");
+}

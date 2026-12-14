@@ -118,6 +118,11 @@ impl ServerManagerEvents for ServerManager {
         self.asked = Some(SrvCtl::Open("phai-roles vpn"));
     }
 
+    /// the print role's own program, งานพิมพ์ไผ่ (blueprint 10.2 พม4)
+    fn open_print(&mut self, _sender: &Control) {
+        self.asked = Some(SrvCtl::Open("phai-roles print"));
+    }
+
     /// เครือข่าย: the cards set in their own program, Phai Network
     fn open_net(&mut self, _sender: &Control) {
         self.asked = Some(SrvCtl::Open("phai-roles net"));
@@ -512,7 +517,7 @@ pub fn live(s: &ServerView) -> Live {
     }
     // the roles' own programs: on เพิ่มบริการ
     if page != 2 {
-        l.hidden.extend(["tools", "open_dhcp", "open_dns", "open_web", "open_sql", "open_mail", "open_vpn"].map(String::from));
+        l.hidden.extend(["tools", "open_dhcp", "open_dns", "open_web", "open_sql", "open_mail", "open_vpn", "open_print"].map(String::from));
     }
     if page != 3 {
         l.hidden.insert("open_net".into());
@@ -662,7 +667,7 @@ mod tests {
     fn the_roles_own_programs() {
         let r = Rect::new(100, 50, 860, 540);
         let mut s = ServerView { read: true, page: 2, ..ServerView::default() };
-        for (id, cmd) in [("open_dhcp", "phai-roles dhcp"), ("open_dns", "phai-roles dns"), ("open_web", "phai-roles web"), ("open_sql", "phai-roles sql"), ("open_mail", "phai-roles mail"), ("open_vpn", "phai-roles vpn")] {
+        for (id, cmd) in [("open_dhcp", "phai-roles dhcp"), ("open_dns", "phai-roles dns"), ("open_web", "phai-roles web"), ("open_sql", "phai-roles sql"), ("open_mail", "phai-roles mail"), ("open_vpn", "phai-roles vpn"), ("open_print", "phai-roles print")] {
             let b = FORM.rect(r, id).unwrap();
             assert_eq!(click(r, &s, b.x + 5, b.y + 5), Some(SrvCtl::Open(cmd)));
             // under the roles' list, inside the window
@@ -670,7 +675,7 @@ mod tests {
             assert!(b.bottom() <= r.bottom() - 24);
         }
         s.page = 0;
-        assert!(["open_dhcp", "open_dns", "open_web", "open_sql", "open_mail", "open_vpn", "open_net"].iter().all(|id| live(&s).hidden.contains(*id)));
+        assert!(["open_dhcp", "open_dns", "open_web", "open_sql", "open_mail", "open_vpn", "open_print", "open_net"].iter().all(|id| live(&s).hidden.contains(*id)));
     }
 
     /// เครือข่าย opens Phai Network, below the page's rows; on that page only.

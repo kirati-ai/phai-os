@@ -109,6 +109,8 @@ open_sql.Text = Phai SQL
 open_mail.Text = Phai Mail
 # ทางเข้าออฟฟิศ
 open_vpn.Text = Phai VPN
+# งานพิมพ์ไผ่
+open_print.Text = Phai Print
 # เครือข่ายไผ่
 open_net.Text = Phai Network
 # เปลี่ยนชื่อเครื่อง

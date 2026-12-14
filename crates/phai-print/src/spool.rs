@@ -128,7 +128,8 @@ impl Job {
         )
     }
 
-    fn parse(id: u32, text: &str) -> Option<Job> {
+    /// A job's record `N.job` read back (งานพิมพ์ไผ่'s window reads them so); None when it is not one.
+    pub fn parse(id: u32, text: &str) -> Option<Job> {
         let mut j = Job::new(id, "", "", "", "", 0, 0);
         let mut state = None;
         for line in text.lines() {

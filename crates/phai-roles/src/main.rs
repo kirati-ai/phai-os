@@ -7,6 +7,7 @@
 //! - `phai-roles sql`: **Phai SQL** (sql.phf), เซิร์ฟเวอร์ฐานข้อมูล (`phai-sql-server`, docs/sql.md);
 //! - `phai-roles mail`: **Phai Mail** (mail.phf), อีเมลของออฟฟิศ (`phai-mail serve`, docs/mail.md);
 //! - `phai-roles vpn`: **Phai VPN** (vpn.phf), ทางเข้าออฟฟิศ (`phai-vpn serve`, docs/vpn.md วพ4);
+//! - `phai-roles print`: **Phai Print** (print.phf), งานพิมพ์ของออฟฟิศ (`phai-print serve`, blueprint 10.2 พม4);
 //! - `phai-roles net`: **Phai Network** (net.phf), the server's network cards, each from DHCP or
 //!   fixed (phaid's `net-set`): the LAN card the DHCP role serves on gets its fixed address here.
 //!
@@ -28,6 +29,8 @@ mod mail;
 mod mail_ui;
 mod net;
 mod net_ui;
+mod print;
+mod print_ui;
 mod sql;
 mod sql_data;
 mod sql_ui;
@@ -95,6 +98,18 @@ fn main() {
             }
             show(&mut w, "ทางเข้าออฟฟิศ · Phai VPN", "phai-vpn", after("--picture"), after("--scale"))
         }
+        "print" => {
+            #[cfg(unix)]
+            let (seen, real) = (print::Seen::read(), true);
+            #[cfg(not(unix))]
+            let (seen, real) = (print::Seen::example(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs()), false);
+            let mut w = print::Print::new(seen, real);
+            // the buttons with their confirm words (the longest), for a picture
+            if args.iter().any(|a| a == "--confirm") {
+                w.confirming();
+            }
+            show(&mut w, "งานพิมพ์ไผ่ · Phai Print", "phai-print", after("--picture"), after("--scale"))
+        }
         "net" => {
             #[cfg(unix)]
             let (seen, real) = (net::Seen::read(), true);
@@ -102,7 +117,7 @@ fn main() {
             let (seen, real) = (net::Seen::example(), false);
             show(&mut net::Net::new(seen, real), "เครือข่ายไผ่ · Phai Network", "phai-network", after("--picture"), after("--scale"))
         }
-        _ => Err("usage: phai-roles dhcp|dns|web|sql|mail|vpn|net [--picture OUT.png [--scale 2]]".to_string()),
+        _ => Err("usage: phai-roles dhcp|dns|web|sql|mail|vpn|print|net [--picture OUT.png [--scale 2]]".to_string()),
     };
     if let Err(e) = r {
         eprintln!("phai-roles: {e}");

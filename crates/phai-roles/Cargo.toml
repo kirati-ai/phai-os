@@ -21,6 +21,8 @@ phai-web = { path = "../phai-web" }
 phai-mail = { path = "../phai-mail" }
 # Phai VPN reads and writes vpn.conf with phai-vpn's own reader and writer
 phai-vpn = { path = "../phai-vpn" }
+# Phai Print reads and writes print-server.conf and reads the jobs with phai-print's own readers
+phai-print = { path = "../phai-print" }
 # its device's file as a QR code for a phone
 phai-qr = { path = "../phai-qr" }
 # Phai SQL reads its users with phai-sql's own reader and sets them with its own set_user

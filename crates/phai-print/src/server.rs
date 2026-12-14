@@ -166,6 +166,40 @@ impl Config {
     }
 }
 
+impl Config {
+    /// The file again, as [`Config::parse`] reads it: what differs from the defaults, then each
+    /// queue (งานพิมพ์ไผ่'s window writes it so).
+    pub fn to_text(&self) -> String {
+        let d = Config::default();
+        let mut t = String::from("# The office's print server (phai-print serve); งานพิมพ์ไผ่ · Phai Print writes this file.\n");
+        t += &format!("listen = {}\nspool = {}\nfind = {}\n", self.listen, self.spool.display(), if self.find { "yes" } else { "no" });
+        if !self.allow.is_empty() {
+            t += &format!("allow = {}\n", self.allow.join(", "));
+        }
+        if self.limits.job_bytes != d.limits.job_bytes {
+            t += &format!("max_job_mb = {}\n", self.limits.job_bytes >> 20);
+        }
+        if self.limits.spool_bytes != d.limits.spool_bytes {
+            t += &format!("max_spool_mb = {}\n", self.limits.spool_bytes >> 20);
+        }
+        if self.limits.pending != d.limits.pending {
+            t += &format!("max_jobs = {}\n", self.limits.pending);
+        }
+        if self.max_wait != d.max_wait {
+            t += &format!("max_wait_hours = {}\n", self.max_wait / 3600);
+        }
+        if self.limits.keep_secs != d.limits.keep_secs {
+            t += &format!("keep_days = {}\n", self.limits.keep_secs / 86400);
+        }
+        for q in &self.queues {
+            // a title is one line, without the comment mark the reader cuts at
+            let title = spool::one_line(&q.title, 120).replace('#', " ");
+            t += &format!("\n[queue]\nname = {}\ntitle = {}\nuri = {}\n", q.name, title.trim(), q.uri);
+        }
+        t
+    }
+}
+
 /// What a real printer last said of itself.
 #[derive(Debug, Clone, Default)]
 pub struct Printer {

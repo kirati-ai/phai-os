@@ -605,6 +605,16 @@ bounds = [380, 470, 168, 38]
 anchor = "left bottom"
 on_click = "open_vpn"
 
+# the print role's own program, งานพิมพ์ไผ่ (blueprint 10.2 พม4)
+[[control]]
+kind = "button"
+id = "open_print"
+text = "งานพิมพ์ไผ่"
+image = "printer"
+bounds = [556, 470, 168, 38]
+anchor = "left bottom"
+on_click = "open_print"
+
 # เครือข่าย: the cards and their addresses, set in their own program (a second card, the office LAN
 # the DHCP role serves on, gets its fixed address there)
 [[control]]
