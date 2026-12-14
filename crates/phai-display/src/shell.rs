@@ -381,6 +381,102 @@ pub fn pins_moved(cmds: &[String], from: usize, to: usize) -> Vec<String> {
     v
 }
 
+/// The dock after its line (the owner, 2026-12-14: "โปรแกรมติดตั้งใหม่ กับ เปิดอยู่ ไม่ต้องแบ่งคั่น", "จะอยู่
+/// ตรงนั้นตลอดไป", "เปิดเครื่องมาใหม่ ต้องได้แบบก่อนปิดทุกครั้ง"): the programs the person installed, each
+/// on the dock from the moment it is installed until it is removed, in the order kept here
+/// (`installed = CMD` lines in desktop.conf). The programs open that are on neither list come
+/// between the line and these.
+static KEPT: std::sync::RwLock<Vec<String>> = std::sync::RwLock::new(Vec::new());
+/// A program was installed since desktop.conf was written: phai-display writes it again.
+static KEPT_NEW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// At most this many kept (a desktop.conf written by hand stays small; the dock shows what fits).
+pub const MAX_KEPT: usize = 256;
+
+pub fn set_kept(cmds: Vec<String>) {
+    *KEPT.write().unwrap_or_else(|e| e.into_inner()) = cmds;
+}
+
+/// The installed programs' order as it is now, to be written to desktop.conf.
+pub fn kept_cmds() -> Vec<String> {
+    kept().iter().map(|&i| apps()[i].cmd.to_string()).collect()
+}
+
+/// Whether a program was installed since desktop.conf was written (and forget it).
+pub fn kept_changed() -> bool {
+    KEPT_NEW.swap(false, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The programs the person installed, as indices into `apps()`: those past the edition's own.
+pub fn installed_apps() -> Vec<usize> {
+    if server() {
+        return Vec::new();
+    }
+    (desktop_apps().len()..apps().len()).collect()
+}
+
+/// The installed programs on the dock after its line, as indices into `apps()`.
+pub fn kept() -> Vec<usize> {
+    let (list, pins, installed) = (apps(), pinned(), installed_apps());
+    let mut cmds = KEPT.write().unwrap_or_else(|e| e.into_inner());
+    let v = kept_among(list, &cmds, &pins, &installed);
+    let now: Vec<String> = v.iter().map(|&i| list[i].cmd.to_string()).collect();
+    if now.iter().any(|c| !cmds.contains(c)) {
+        KEPT_NEW.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    // a program removed stays in the list until it is written again (it may come back)
+    for c in now {
+        if !cmds.contains(&c) {
+            cmds.push(c);
+        }
+    }
+    v
+}
+
+/// The installed programs `installed` in the order `cmds` keeps them, each once, those pinned left
+/// out (they are main programs), and those not in `cmds` (installed since) at the end.
+pub fn kept_among(list: &[App], cmds: &[String], pins: &[usize], installed: &[usize]) -> Vec<usize> {
+    let mut v: Vec<usize> = Vec::new();
+    let mine = |i: usize| installed.contains(&i) && !pins.contains(&i);
+    for c in cmds {
+        if let Some(i) = list.iter().position(|a| a.cmd == *c) {
+            if mine(i) && !v.contains(&i) && v.len() < MAX_KEPT {
+                v.push(i);
+            }
+        }
+    }
+    for &i in installed {
+        if mine(i) && !v.contains(&i) && v.len() < MAX_KEPT {
+            v.push(i);
+        }
+    }
+    v
+}
+
+/// Where a tile held on the dock goes when it is let go (the owner, 2026-12-14: "ถ้าหยิบ icon เปิดใหม่ มา
+/// วางที่โปรแกรมหลักล่ะ?"): `before` the line, it is a main program at `at` (ไผ่ stays first); after it, an
+/// installed program goes back among the installed at `at`, and another leaves the main programs (open,
+/// it stays on the dock until it is closed). `cmd` is the program; returns the main programs and the
+/// installed ones.
+pub fn dropped(pins: &[String], kept: &[String], cmd: &str, before: bool, at: usize, installed: bool) -> (Vec<String>, Vec<String>) {
+    let (mut p, mut k) = (pins.to_vec(), kept.to_vec());
+    if cmd == "programs" {
+        return (p, k);
+    }
+    p.retain(|c| c != cmd);
+    k.retain(|c| c != cmd);
+    if before {
+        if p.len() < MAX_PINS {
+            p.insert(at.clamp(1, p.len().max(1)), cmd.to_string());
+        } else {
+            k.insert(0, cmd.to_string());
+        }
+    } else if installed {
+        k.insert(at.min(k.len()), cmd.to_string());
+    }
+    (p, k)
+}
+
 /// The pinned list with `cmd` pinned (at the end) or unpinned; ไผ่ is never unpinned.
 pub fn pins_with(cmd: &str, pin: bool) -> Vec<String> {
     let mut v: Vec<String> = pinned().iter().map(|&i| apps()[i].cmd.to_string()).collect();
@@ -483,18 +579,25 @@ pub fn owner(app_id: &str, title: &str) -> Owner {
     Owner::Other(if app_id.is_empty() { title.to_string() } else { app_id.to_string() })
 }
 
-/// The dock's tiles after the everyday programs: every other program with windows open, once
-/// each, in the order given (the order they were opened).
+/// The dock's tiles after its line: every other program with windows open, once each, in the
+/// order given (the order they were opened), then the installed programs, open or not.
 pub fn extras(owners: &[Owner]) -> Vec<Owner> {
+    after_line(owners, &pinned(), &kept()).0
+}
+
+/// The tiles after the line for main programs `pins` and installed `kept`, and how many of them are
+/// the programs open from elsewhere (the first ones).
+pub fn after_line(owners: &[Owner], pins: &[usize], kept: &[usize]) -> (Vec<Owner>, usize) {
     let mut v: Vec<Owner> = Vec::new();
-    let pins = pinned();
     for o in owners {
-        if matches!(o, Owner::App(i) if pins.contains(i)) || v.contains(o) {
+        if matches!(o, Owner::App(i) if pins.contains(i) || kept.contains(i)) || v.contains(o) {
             continue;
         }
         v.push(o.clone());
     }
-    v
+    let open = v.len();
+    v.extend(kept.iter().map(|&i| Owner::App(i)));
+    (v, open)
 }
 
 /// The apps a search finds, by Thai or English name.
@@ -2515,6 +2618,8 @@ pub struct Settings {
     /// The dock's programs by command (`dock = CMD`, one line each, in order); None: the edition's
     /// own. Pinned and unpinned from the right-click menu.
     pub dock: Option<Vec<String>>,
+    /// The installed programs after the dock's line, in order (`installed = CMD`, one line each).
+    pub installed: Vec<String>,
     /// The theme Phai's programs wear on this desktop when people let them follow the system
     /// (`theme = light|dark|phai`, a Studio theme's name; phai-ui's `system_theme` reads it, Phai Office's
     /// ตามระบบ follows it; the owner, 2026-12-13). None: not written, the programs take the Desktop's
@@ -2528,7 +2633,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { thai_layout: 0, language: 0, wine_wayland: true, icon_px: ICON_DEFAULT, text_px: TEXT_DEFAULT, genie: false, screen: None, scale: None, refresh: None, dock: None, theme: None, now: (0, 0), machine: vec![] }
+        Settings { thai_layout: 0, language: 0, wine_wayland: true, icon_px: ICON_DEFAULT, text_px: TEXT_DEFAULT, genie: false, screen: None, scale: None, refresh: None, dock: None, installed: vec![], theme: None, now: (0, 0), machine: vec![] }
     }
 }
 
@@ -2555,6 +2660,11 @@ impl Settings {
                     let d = s.dock.get_or_insert_with(Vec::new);
                     if d.len() < MAX_PINS && !d.iter().any(|c| c == v) {
                         d.push(v.to_string());
+                    }
+                }
+                ("installed", v) if !v.is_empty() => {
+                    if s.installed.len() < MAX_KEPT && !s.installed.iter().any(|c| c == v) {
+                        s.installed.push(v.to_string());
                     }
                 }
                 // one word of letters (a theme's name), as it is: a later Studio's theme is kept, not lost
@@ -2596,6 +2706,9 @@ impl Settings {
             for c in d.iter().filter(|c| c.as_str() != "programs" && !c.contains('\n')) {
                 t.push_str(&format!("dock = {c}\n"));
             }
+        }
+        for c in self.installed.iter().filter(|c| !c.contains('\n')) {
+            t.push_str(&format!("installed = {c}\n"));
         }
         t
     }
@@ -3580,5 +3693,49 @@ timezone = {tz}
         assert_eq!(APPS[..DOCK_APPS].iter().map(|a| a.cmd).collect::<Vec<_>>(), ["programs", "settings", "phai-files"]);
         assert_eq!(APPS[..DOCK_APPS].iter().filter(|a| present(a.cmd, false)).count(), DOCK_APPS);
         assert!(DESK_ICONS.iter().filter(|d| present(d.cmd, false)).all(|d| d.icon != "saphan"));
+    }
+
+    /// The dock after its line (2026-12-14): the programs open from elsewhere first, then the
+    /// installed ones, which stay; a tile dropped before the line is a main program, after it goes
+    /// back; the order is written and read back the same after a restart.
+    #[test]
+    fn the_dock_after_its_line() {
+        let s = |v: &[&str]| v.iter().map(|c| c.to_string()).collect::<Vec<_>>();
+        let list: Vec<App> = ["programs", "settings", "phai-files", "phai-calc", "a", "b", "c"].iter().map(|c| App { th: c, en: c, cmd: c, icon: "app" }).collect();
+        let pins = [0, 1, 2];
+        let installed = [4, 5, 6];
+        // installed in the order kept, the newly installed at the end, a pinned one not twice
+        assert_eq!(kept_among(&list, &s(&["c", "gone", "a", "c"]), &pins, &installed), vec![6, 4, 5]);
+        assert_eq!(kept_among(&list, &s(&["c", "a"]), &[0, 1, 2, 6], &installed), vec![4, 5], "c is a main program now");
+        assert_eq!(kept_among(&list, &[], &pins, &[]), Vec::<usize>::new());
+        // open: the calculator (from the program panel), b (installed) and a stranger
+        let owners = [Owner::App(3), Owner::App(5), Owner::Other("x".into()), Owner::App(3), Owner::App(1)];
+        let (after, open) = after_line(&owners, &pins, &[4, 5, 6]);
+        assert_eq!(after, vec![Owner::App(3), Owner::Other("x".into()), Owner::App(4), Owner::App(5), Owner::App(6)]);
+        assert_eq!(open, 2, "the open ones come first, b stays in its place");
+        // dropped: the calculator before the line, between settings and files
+        let (p, k) = dropped(&s(&["programs", "settings", "phai-files"]), &s(&["a", "b"]), "phai-calc", true, 2, false);
+        assert_eq!((p.clone(), k.clone()), (s(&["programs", "settings", "phai-calc", "phai-files"]), s(&["a", "b"])));
+        // and out again: not installed, it is on no list (open, the dock shows it until it is closed)
+        assert_eq!(dropped(&p, &k, "phai-calc", false, 0, false), (s(&["programs", "settings", "phai-files"]), s(&["a", "b"])));
+        // an installed program to the main ones and back among the installed, at its place
+        let (p, k) = dropped(&p, &k, "b", true, 9, true);
+        assert_eq!((p.clone(), k.clone()), (s(&["programs", "settings", "phai-calc", "phai-files", "b"]), s(&["a"])));
+        assert_eq!(dropped(&p, &k, "b", false, 0, true).1, s(&["b", "a"]));
+        // ไผ่ never moves, nothing goes before it; settings and files may leave
+        assert_eq!(dropped(&p, &k, "programs", false, 0, false).0, p);
+        assert_eq!(dropped(&p, &k, "a", true, 0, true).0[0], "programs");
+        assert_eq!(dropped(&p, &k, "settings", false, 0, false).0, s(&["programs", "phai-calc", "phai-files", "b"]));
+        // full: no more than MAX_PINS main programs
+        let many: Vec<String> = (0..MAX_PINS).map(|i| format!("p{i}")).collect();
+        assert_eq!(dropped(&many, &[], "a", true, 3, true).0.len(), MAX_PINS);
+        // after a restart: desktop.conf gives back the same
+        let mut st = Settings::default();
+        st.dock = Some(s(&["programs", "settings", "b"]));
+        st.installed = s(&["c", "a", "phai-win run x=y,z.app"]);
+        let back = Settings::parse(&st.to_text());
+        assert_eq!((back.dock, back.installed), (st.dock.clone(), st.installed.clone()));
+        let lines: String = (0..10_000).map(|i| format!("installed = p{i}\n")).collect();
+        assert_eq!(Settings::parse(&lines).installed.len(), MAX_KEPT);
     }
 }

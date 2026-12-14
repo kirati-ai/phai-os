@@ -657,9 +657,10 @@ mod desk {
         light_since: Option<(Key, Instant)>,
         quick_hw: (Option<f32>, Option<bool>, Option<bool>),
         quick_drag: Option<u8>,
-        /// A dock tile held: which, where it was pressed, and whether it is being moved (a click
+        /// A dock tile held: which, its program's command (None: a program that is not one of the
+        /// list, which does not move), where it was pressed, and whether it is being moved (a click
         /// opens its program when let go; moved, the dock's new order is kept).
-        dock_held: Option<(usize, (i32, i32), bool)>,
+        dock_held: Option<(phai_display::dock::Tile, Option<String>, (i32, i32), bool)>,
         /// แผงควบคุม's slider being dragged, and the window's content then.
         cp_held: Option<(&'static str, Rect)>,
         night: bool,
@@ -1270,6 +1271,8 @@ mod desk {
         }
         // the dock's programs as pinned (after set_server: the edition's list is known)
         shell::set_pins(d.settings.dock.clone());
+        // and the installed programs after its line, in the order they were left (2026-12-14)
+        shell::set_kept(d.settings.installed.clone());
         // the size as the card lists it (QEMU's width is shown a multiple of 8: phai_drm::width_in_eights)
         d.settings.now = d.screen.listed;
         // the screen size chosen in ตั้งค่า (a VM's window, or a screen that shows more)
@@ -2822,9 +2825,8 @@ mod desk {
                 CtxAct::Uninstall(cmd, name) => self.uninstall(&cmd, &name),
                 CtxAct::Pin(cmd, pin) => {
                     let pins = shell::pins_with(&cmd, pin);
-                    shell::set_pins(Some(pins.clone()));
-                    self.settings.dock = Some(pins);
-                    self.save_settings();
+                    shell::set_pins(Some(pins));
+                    self.keep_dock();
                 }
                 CtxAct::Rename(cmd) => {
                     // แผงควบคุม > โปรแกรม, the program chosen, the keyboard in its new name's box
@@ -6236,6 +6238,27 @@ mod desk {
             }
         }
 
+        /// Tile k after the dock's line clicked: its windows come forward, or (an installed program
+        /// with none open) it opens.
+        fn dock_win_open(&mut self, k: usize) {
+            let owners: Vec<shell::Owner> = self.listed().into_iter().map(|i| self.owner_of(i)).collect();
+            let Some(o) = shell::extras(&owners).get(k).cloned() else { return };
+            if !self.activate(&o) {
+                if let shell::Owner::App(i) = o {
+                    self.launched_from = phai_display::dock::place(&self.dock(), self.w(), self.h(), phai_display::dock::Tile::Win(k)).map(|r| (r, Instant::now()));
+                    self.launch(shell::apps()[i].cmd);
+                }
+            }
+        }
+
+        /// The dock as it is now written to desktop.conf, so the machine started again shows it the
+        /// same (the owner, 2026-12-14: "เปิดเครื่องมาใหม่ ต้องได้แบบก่อนปิดทุกครั้ง").
+        fn keep_dock(&mut self) {
+            self.settings.dock = Some(shell::pinned().iter().map(|&i| shell::apps()[i].cmd.to_string()).collect());
+            self.settings.installed = shell::kept_cmds();
+            self.save_settings();
+        }
+
         fn moved(&mut self) {
             let (x, y) = (self.ptr.0 as i32, self.ptr.1 as i32);
             if (x, y) != self.drawn_ptr {
@@ -6285,15 +6308,21 @@ mod desk {
                 return;
             }
             // a dock tile held and dragged: past 6 pixels it moves, the others making room (ไผ่ stays)
-            if let Some((k, from, moving)) = self.dock_held {
-                let moving = moving || (k > 0 && ((x - from.0).abs() > 6 || (y - from.1).abs() > 6));
+            // either side of the line (the owner, 2026-12-14): before it a main program, after it not
+            if let Some((tile, Some(cmd), from, moving)) = self.dock_held.clone() {
+                let moving = moving || (cmd != "programs" && ((x - from.0).abs() > 6 || (y - from.1).abs() > 6));
                 if moving {
-                    let to = phai_display::dock::slot(&self.dock(), self.w(), self.h(), x).unwrap_or(k);
-                    if to != k {
-                        let cmds: Vec<String> = shell::pinned().iter().map(|&i| shell::apps()[i].cmd.to_string()).collect();
-                        shell::set_pins(Some(shell::pins_moved(&cmds, k, to)));
+                    let owners: Vec<shell::Owner> = self.listed().into_iter().map(|i| self.owner_of(i)).collect();
+                    let (pins, kept) = (shell::pinned(), shell::kept());
+                    let open = shell::after_line(&owners, &pins, &kept).1;
+                    if let Some((before, at)) = phai_display::dock::drop_at(&self.dock(), self.w(), self.h(), x, &cmd, open) {
+                        let installed = shell::apps().iter().position(|a| a.cmd == cmd).is_some_and(|i| shell::installed_apps().contains(&i));
+                        let cmds = |v: &[usize]| v.iter().map(|&i| shell::apps()[i].cmd.to_string()).collect::<Vec<_>>();
+                        let (p, k) = shell::dropped(&cmds(&pins), &cmds(&kept), &cmd, before, at, installed);
+                        shell::set_pins(Some(p));
+                        shell::set_kept(k);
                     }
-                    self.dock_held = Some((to, from, true));
+                    self.dock_held = Some((tile, Some(cmd), from, true));
                     self.full = true;
                     return;
                 }
@@ -6661,13 +6690,14 @@ mod desk {
                 return;
             }
             if !pressed {
-                if let Some((k, _, moving)) = self.dock_held.take() {
+                if let Some((tile, _, _, moving)) = self.dock_held.take() {
                     if moving {
-                        let cmds: Vec<String> = shell::pinned().iter().map(|&i| shell::apps()[i].cmd.to_string()).collect();
-                        self.settings.dock = Some(cmds);
-                        self.save_settings();
+                        self.keep_dock();
                     } else {
-                        self.dock_open(k);
+                        match tile {
+                            phai_display::dock::Tile::App(k) => self.dock_open(k),
+                            phai_display::dock::Tile::Win(k) => self.dock_win_open(k),
+                        }
                     }
                     self.full = true;
                     return;
@@ -6874,17 +6904,28 @@ mod desk {
                 }
                 // held: opened when let go, or moved along the dock (`moved`)
                 Hit::DockApp(k) => {
-                    self.dock_held = Some((k, (x, y), false));
+                    let cmd = shell::pinned().get(k).map(|&i| shell::apps()[i].cmd.to_string());
+                    self.dock_held = Some((phai_display::dock::Tile::App(k), cmd, (x, y), false));
                     self.full = true;
                 }
                 Hit::Lang => self.switch_language(),
                 // the sound and the battery on the menu bar open การตั้งค่าด่วน, as Windows' do
                 Hit::Sound => self.quick_toggle(),
                 Hit::Drive => self.eject(),
+                // a program of the list after the line is held as the main ones are (it may be moved
+                // before the line); another program's windows come forward at once
                 Hit::DockWin(k) => {
                     let owners: Vec<shell::Owner> = self.listed().into_iter().map(|i| self.owner_of(i)).collect();
-                    if let Some(o) = shell::extras(&owners).get(k) {
-                        self.activate(o);
+                    match shell::extras(&owners).get(k) {
+                        Some(shell::Owner::App(i)) => {
+                            let cmd = shell::apps().get(*i).map(|a| a.cmd.to_string());
+                            self.dock_held = Some((phai_display::dock::Tile::Win(k), cmd, (x, y), false));
+                        }
+                        Some(o) => {
+                            let o = o.clone();
+                            self.activate(&o);
+                        }
+                        None => {}
                     }
                     self.full = true;
                 }
@@ -7632,6 +7673,11 @@ mod desk {
         }
 
         fn tick(&mut self) {
+            // a program installed: its tile is on the dock, and so it is after a restart
+            if shell::kept_changed() {
+                self.keep_dock();
+                self.full = true;
+            }
             // ปิดเครื่องตอนนี้ไหม: done by itself when its count runs out; drawn again as it moves
             if let Some(a) = &self.power_ask {
                 let now = Instant::now();

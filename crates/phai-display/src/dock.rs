@@ -104,6 +104,24 @@ pub fn slot(live: &Live, w: i32, h: i32, x: i32) -> Option<usize> {
     sdock::slot(shell::to_surface(area(w, h)), dock(live)?, x)
 }
 
+/// Where the tile of program `held`, dragged along the dock, would be let go at `x`: before the line
+/// (a main program, at its place among them, 1 at least: ไผ่'s place is its own) or after it (at its
+/// place among the installed programs, which come after the `open` programs open from elsewhere).
+/// With no tile after the line, the line is half a tile past the last main program.
+pub fn drop_at(live: &Live, w: i32, h: i32, x: i32, held: &str, open: usize) -> Option<(bool, usize)> {
+    let d = dock(live)?;
+    let tiles = sdock::places(shell::to_surface(area(w, h)), d).1;
+    let n = tiles.len().min(d.items.len());
+    let programs = d.programs.min(n);
+    if programs == 0 {
+        return None;
+    }
+    let last = tiles[programs - 1];
+    let line = if n > programs { (last.x + last.w + tiles[programs].x) / 2 } else { last.x + last.w + last.w / 2 };
+    let before_x = |r: std::ops::Range<usize>| r.filter(|&i| d.items[i].id != held && tiles[i].x + tiles[i].w / 2 < x).count();
+    Some(if x < line { (true, before_x(0..programs).max(1)) } else { (false, before_x((programs + open).min(n)..n)) })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -132,5 +150,15 @@ mod tests {
         assert_eq!(hit(&live, w, h, t.x + 5, t.y + 5), Some(Tile::App(2)));
         assert_eq!(slot(&live, w, h, t.x + 3), Some(2));
         assert_eq!(hit(&live, w, h, 5, 5), None);
+        // dragged: left of the line among the main programs (never before ไผ่), right of it after them
+        let ids: Vec<String> = d.items.iter().map(|i| i.id.clone()).collect();
+        let first = place(&live, w, h, Tile::App(0)).unwrap();
+        assert_eq!(drop_at(&live, w, h, first.x, "phai-calc", 0), Some((true, 1)), "{ids:?}");
+        let other = place(&live, w, h, Tile::Win(0)).unwrap();
+        assert_eq!(drop_at(&live, w, h, other.x + other.w, "phai-calc", 1), Some((false, 0)));
+        let main_last = place(&live, w, h, Tile::App(d.programs - 1)).unwrap();
+        assert_eq!(drop_at(&live, w, h, main_last.x + main_last.w - 2, "phai-calc", 1), Some((true, d.programs)));
+        // the held tile itself is not counted
+        assert_eq!(drop_at(&live, w, h, main_last.x + main_last.w - 2, &ids[d.programs - 1], 1), Some((true, d.programs - 1)));
     }
 }
