@@ -104,9 +104,15 @@ fn main() -> ExitCode {
         (Some("open"), Some(file)) => {
             let _ = FILE.set(file.clone());
             window_for(file).and_then(|mut w| {
-                // a box is Wine's (its own C: and registry): where there is no Wine, เปิดเลย alone
+                // a box is Wine's (its own C: and registry): where there is no Wine, เปิดเลย alone,
+                // and where nothing opens Windows programs (neither Wine nor สะพานไผ่, both off the CDs
+                // since 2026-12-14) the window says so, with no button that would do nothing
                 if !wine_here() {
-                    w.no_install();
+                    if on_path("saphan") {
+                        w.no_install();
+                    } else {
+                        w.cannot(0);
+                    }
                 }
                 sys::show(&mut w)
             })
@@ -549,4 +555,9 @@ mod sys {
         println!("removed {} and its box", app.name);
         Ok(())
     }
+}
+
+/// Whether a program is on PATH.
+fn on_path(name: &str) -> bool {
+    std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(name).is_file()))
 }

@@ -43,7 +43,7 @@ apk pipewire
 apk pipewire-pulse
 apk thunar
 apk weston-clients
-apk wine
+# apk wine: off since 2026-12-14 (the owner: "ไม่เอาโปรแกรมที่ไม่ใช่ linux มาติดตั้งละ", "เอาออกด้วย")
 apk wireplumber
 apk xkbcomp
 apk xkeyboard-config

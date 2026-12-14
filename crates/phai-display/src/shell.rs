@@ -176,6 +176,34 @@ pub const SERVER_APPS: [App; 18] = [
     App { th: "ติดตั้งไผ่", en: "Phai Setup", cmd: "setup", icon: "install" },
 ];
 
+/// Whether a program of the list is on this machine. Wine left the Desktop's CD on 2026-12-14 (the
+/// owner: "ไม่เอาโปรแกรมที่ไม่ใช่ linux มาติดตั้งละ", "เอาออกด้วย"), and nothing was deleted: its entry
+/// (Wine's file manager) shows again wherever `wine` is installed.
+pub fn present(cmd: &str, wine: bool) -> bool {
+    !cmd.starts_with("wine ") || wine
+}
+
+/// Whether `wine` is on this machine (looked at once: installing it takes a new session).
+pub fn wine_here() -> bool {
+    static HERE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *HERE.get_or_init(|| ["/usr/bin/wine", "/usr/local/bin/wine"].iter().any(|p| std::path::Path::new(p).exists()))
+}
+
+/// The Desktop's own programs that are on this machine.
+fn desktop_apps() -> &'static [App] {
+    static LIST: std::sync::OnceLock<Vec<App>> = std::sync::OnceLock::new();
+    LIST.get_or_init(|| {
+        let wine = wine_here();
+        APPS.iter().filter(|a| present(a.cmd, wine)).map(|a| App { th: a.th, en: a.en, cmd: a.cmd, icon: a.icon }).collect()
+    })
+}
+
+/// The dock's first tiles of the Desktop: its first DOCK_APPS programs, less those not here.
+fn desktop_dock() -> usize {
+    let wine = wine_here();
+    APPS[..DOCK_APPS].iter().filter(|a| present(a.cmd, wine)).count()
+}
+
 /// The programs of this edition, the dock's first ones first.
 pub fn apps() -> &'static [App] {
     apps_for(server())
@@ -201,8 +229,11 @@ fn with_windows_apps() -> &'static [App] {
         changed: (Option<SystemTime>, Option<SystemTime>),
         list: &'static [App],
     }
-    static SEEN: Mutex<Seen> = Mutex::new(Seen { looked: None, changed: (None, None), list: &APPS });
-    let Ok(mut seen) = SEEN.lock() else { return &APPS };
+    static SEEN: Mutex<Seen> = Mutex::new(Seen { looked: None, changed: (None, None), list: &[] });
+    let Ok(mut seen) = SEEN.lock() else { return desktop_apps() };
+    if seen.list.is_empty() {
+        seen.list = desktop_apps();
+    }
     if seen.looked.is_some_and(|t| t.elapsed().as_secs() < 1) {
         return seen.list;
     }
@@ -229,7 +260,7 @@ fn with_windows_apps() -> &'static [App] {
         })
         .unwrap_or_default();
     found.sort();
-    let mut list: Vec<App> = APPS.iter().map(|a| App { th: a.th, en: a.en, cmd: a.cmd, icon: a.icon }).collect();
+    let mut list: Vec<App> = desktop_apps().iter().map(|a| App { th: a.th, en: a.en, cmd: a.cmd, icon: a.icon }).collect();
     for (name, id, icon) in found {
         // leaked: a few bytes for each program installed while the desktop runs
         let name: &'static str = Box::leak(name.into_boxed_str());
@@ -308,7 +339,7 @@ pub fn set_pins(cmds: Option<Vec<String>>) {
 pub fn pinned() -> Vec<usize> {
     let pins = PINS.read().unwrap_or_else(|e| e.into_inner());
     // ไผ่, แผงควบคุม, จัดการเซิร์ฟเวอร์, ไฟล์ on a Server (as Windows Server pins Server Manager and Explorer)
-    pins_among(apps(), pins.as_deref(), if server() { 4 } else { DOCK_APPS })
+    pins_among(apps(), pins.as_deref(), if server() { 4 } else { desktop_dock() })
 }
 
 /// `cmds` found among `list`, each once, those no longer there left out, the first (ไผ่) always
@@ -2416,7 +2447,11 @@ pub fn desk_list() -> &'static [DeskIcon] {
     if server() {
         &SERVER_DESK_ICONS
     } else {
-        &DESK_ICONS
+        static LIST: std::sync::OnceLock<Vec<DeskIcon>> = std::sync::OnceLock::new();
+        LIST.get_or_init(|| {
+            let wine = wine_here();
+            DESK_ICONS.iter().filter(|d| present(d.cmd, wine)).map(|d| DeskIcon { label: d.label, icon: d.icon, cmd: d.cmd }).collect()
+        })
     }
 }
 
@@ -3268,7 +3303,11 @@ timezone = {tz}
         let calc = app_index("phai-calc").unwrap();
         assert_eq!(owner("phai-calc", "เครื่องคิดเลข"), Owner::App(calc), "Phai's own calculator (phai-app's app id)");
         assert_eq!(owner("phai-files", "เอกสาร"), Owner::App(app_index("phai-files").unwrap()), "ไฟล์, phai-app's app id");
-        assert_eq!(owner("winefile.exe", "Wine File Manager"), Owner::App(app_index("wine winefile").unwrap()));
+        // Wine's file manager is one of the programs only where Wine is installed (off the CDs since 2026-12-14)
+        match app_index("wine winefile") {
+            Some(i) => assert_eq!(owner("winefile.exe", "Wine File Manager"), Owner::App(i)),
+            None => assert_eq!(owner("winefile.exe", "Wine File Manager"), Owner::Other("winefile.exe".into())),
+        }
         assert_eq!(owner("org.mozilla.firefox", "x"), Owner::Other("org.mozilla.firefox".into()), "not one of Phai's programs");
         assert_eq!(owner("", "weston-flower"), Owner::Other("weston-flower".into()));
         assert_eq!(owner("phai-users", "ผู้ใช้"), Owner::App(app_index("users").unwrap()), "ผู้ใช้ (phai-app's app id)");
@@ -3525,5 +3564,17 @@ timezone = {tz}
         // the lock screen asks for the password, as before
         let l = Login { locked: true, ..Default::default() };
         assert!(l.asks().contains("ล็อก"));
+    }
+
+    #[test]
+    fn without_wine_its_entry_is_not_shown() {
+        // Wine off the CD (2026-12-14): the entry that opens it goes, nothing else
+        let shown: Vec<&str> = APPS.iter().filter(|a| present(a.cmd, false)).map(|a| a.cmd).collect();
+        assert_eq!(shown.len(), APPS.len() - 1);
+        assert!(!shown.contains(&"wine winefile"));
+        assert!(APPS.iter().all(|a| present(a.cmd, true)), "with Wine, all of them");
+        // the dock keeps its eight programs before About, never About's bamboo as a ninth
+        assert_eq!(APPS[..DOCK_APPS].iter().filter(|a| present(a.cmd, false)).count(), DOCK_APPS - 1);
+        assert!(DESK_ICONS.iter().filter(|d| present(d.cmd, false)).all(|d| d.icon != "saphan"));
     }
 }

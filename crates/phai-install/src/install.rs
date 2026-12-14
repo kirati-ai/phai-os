@@ -106,7 +106,8 @@ fn the_role_lists_read() {
         assert!(server.files.contains(&f) && desktop.files.contains(&f), "{f}");
     }
     assert!(server.files.contains(&"/usr/local/bin/phaid") && !desktop.files.contains(&"/usr/local/bin/phaid"));
-    assert!(desktop.apk.contains(&"wine") && !server.apk.contains(&"wine"));
+    // Wine left both editions on 2026-12-14 (the owner: "เอาออกด้วย")
+    assert!(!desktop.apk.contains(&"wine") && !server.apk.contains(&"wine"));
     assert!(server.apk.contains(&"php85") && !desktop.apk.contains(&"php85"));
     assert!(!server.files.contains(&"/etc/phai-release") && !desktop.files.contains(&"/etc/phai-release"), "written for the role, not copied");
     for e in [Edition::Server, Edition::Desktop] {

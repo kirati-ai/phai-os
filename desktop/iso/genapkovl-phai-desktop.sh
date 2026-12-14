@@ -109,7 +109,6 @@ pipewire
 pipewire-pulse
 thunar
 weston-clients
-wine
 wireplumber
 xkbcomp
 xkeyboard-config

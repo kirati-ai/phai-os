@@ -948,6 +948,10 @@ pub fn refresh_in(l: &mut Live, v: &View, lang: &str) {
     } else {
         l.hidden.extend(["c_sysprint", "r_sysprint"].map(String::from));
     }
+    // โปรแกรม Windows only where Wine is installed (off the CDs since 2026-12-14, the owner: "เอาออกด้วย")
+    if !crate::shell::wine_here() {
+        l.hidden.insert("r_windows".into());
+    }
     l.set_text("machine_name", &v.machine);
     l.set_text("machine_model", &v.model);
     // เปลี่ยนชื่อ: the box for the new name and its buttons in its place while it is open
@@ -1224,7 +1228,7 @@ pub fn search(q: &str, server: bool) -> Option<usize> {
         return None;
     }
     // every page, a group's pages too (ระบบ › เสียง); on Phai Server not บลูทูธและอุปกรณ์'s own
-    PAGES.iter().enumerate().position(|(i, (_, name, words))| !(server && matches!(i, 12 | DEVICES)) && (name.to_lowercase().contains(&q) || words.to_lowercase().contains(&q)))
+    PAGES.iter().enumerate().position(|(i, (id, name, words))| !(server && matches!(i, 12 | DEVICES)) && !(*id == "r_windows" && !crate::shell::wine_here()) && (name.to_lowercase().contains(&q) || words.to_lowercase().contains(&q)))
 }
 
 /// What the form's methods asked for (a click, or a combo's new choice by the keys).
@@ -1626,6 +1630,12 @@ mod tests {
             // its row: in the side bar, or on its group's page
             let mut l = Live::default();
             refresh(&mut l, &View { page: parent(i, false), ..View::default() });
+            // โปรแกรม Windows: hidden where Wine is not installed, and its words find no page
+            if *id == "r_windows" && !crate::shell::wine_here() {
+                assert!(l.hidden.contains("r_windows"));
+                assert_eq!(search("wine", false), None);
+                continue;
+            }
             let b = FORM.rect(r, id).unwrap();
             assert_eq!(click(r, &mut l, b.x + 5, b.y + 5), Some(Cp::Page(i)), "{id}");
             for own in ON_PAGE[i] {

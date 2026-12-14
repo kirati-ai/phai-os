@@ -54,9 +54,11 @@ profile_phai_desktop() {
 	# the same); no card, or none of these: the processor draws
 	phai_card="vulkan-loader mesa-vulkan-intel mesa-vulkan-ati"
 	apks="$apks $phai_card"
-	# Windows programs (the owner: "จัดให้หมดเลย"), with Latin fonts. No Firefox, Thunderbird or
-	# LibreOffice (the owner, 2026-12-06: "เราต้องถอดออกทั้งหมด เพราะฉันจะเขียนด้วย rust ทั้งหมด")
-	apks="$apks wine font-noto dbus"
+	# Latin fonts and D-Bus. No Firefox, Thunderbird or LibreOffice (the owner, 2026-12-06: "เราต้อง
+	# ถอดออกทั้งหมด เพราะฉันจะเขียนด้วย rust ทั้งหมด"). No Wine since 2026-12-14 (the owner: "ไม่เอาโปรแกรมที่
+	# ไม่ใช่ linux มาติดตั้งละ", "เอาออกด้วย"); WITH_WINE=1 puts it back
+	apks="$apks font-noto dbus"
+	[ "${WITH_WINE:-}" = 1 ] && apks="$apks wine"
 	# X11 programs on Phai's Wayland (ด8; the owner, 2026-12-11: "อนุญาต ดาวน์โหลดทั้งหมดเลย"):
 	# Xwayland, started by phai-display only when an X program connects (crates/phai-display's
 	# xwayland.rs; phai-display is its window manager, crates/phai-x11); its keymaps need xkbcomp
