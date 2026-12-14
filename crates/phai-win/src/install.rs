@@ -68,7 +68,8 @@ impl Install {
             "note",
             &if missing > 0 { format!("เครื่องนี้ยังขาดอีก {missing} อย่างที่โปรแกรมนี้ใช้") } else { "เครื่องนี้ยังเปิดโปรแกรมแบบนี้ไม่ได้".to_string() },
         );
-        self.live.set_text("note2", "เมื่ออัปเดตระบบแล้ว ลองเปิดใหม่ได้");
+        // an update brings more only while สะพานไผ่ is on the machine (set aside 2026-12-14): no promise without it
+        self.live.set_text("note2", if missing > 0 { "เมื่ออัปเดตระบบแล้ว ลองเปิดใหม่ได้" } else { "" });
         self.live.set_text("cancel", "ปิด");
     }
 
