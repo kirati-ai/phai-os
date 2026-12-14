@@ -7902,11 +7902,16 @@ mod desk {
                     shell::Owner::Other(_) => titles[i].clone(),
                 })
                 .unwrap_or_default();
+            let dock_held = match &self.dock_held {
+                Some((_, Some(c), _, true)) => Some((c.clone(), self.ptr.0 as i32, self.ptr.1 as i32)),
+                _ => None,
+            };
             let scene = Scene {
                 full_screen,
                 cursor: cur.as_ref(),
                 windows: views,
                 tasks,
+                dock_held,
                 app: &app,
                 live: *live && !*trying,
                 icon_px: settings.icon_px,

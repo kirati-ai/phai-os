@@ -73,6 +73,41 @@ pub fn live(tasks: &[Task], held: Option<(&str, i32, i32)>) -> Live {
     live
 }
 
+/// [`live`] with the tile carried put where it will land if let go at the pointer, as [`drop_at`]
+/// decides on the dock at rest (the owner, 2026-12-14: "และมี rect ใน dock ด้วยว่าจะลงตรงไหน"): phai-surface
+/// draws its place as a frame there, the others standing aside, and its icon at the pointer.
+pub fn live_held(tasks: &[Task], held: Option<(&str, i32, i32)>, w: i32, h: i32) -> Live {
+    let mut out = live(tasks, held);
+    let Some((cmd, x, _)) = held else { return out };
+    let rest = live(tasks, None);
+    let owners: Vec<Owner> = tasks.iter().map(|t| t.owner.clone()).collect();
+    let open = shell::after_line(&owners, &shell::pinned(), &shell::kept()).1;
+    let Some((before, at)) = drop_at(&rest, w, h, x, cmd, open) else { return out };
+    if let Some(d) = out.docks.get_mut(ID) {
+        to_landing(d, cmd, before, at, open);
+    }
+    out
+}
+
+/// Moves item `cmd` of dock `d` (with `open` programs open from elsewhere just after its line) to
+/// where [`drop_at`]'s `(before, at)` says: among the main programs at `at` (never before ไผ่), or among
+/// those kept after the line at `at`.
+fn to_landing(d: &mut sdock::Dock, cmd: &str, before: bool, at: usize, open: usize) {
+    let Some(from) = d.items.iter().position(|it| it.id == cmd) else { return };
+    let programs = d.programs.min(d.items.len());
+    let in_open = from >= programs && from < programs + open;
+    let it = d.items.remove(from);
+    let mut programs = if from < programs { programs - 1 } else { programs };
+    let to = if before {
+        programs += 1;
+        at.clamp(1.min(programs - 1), programs - 1)
+    } else {
+        programs + open - usize::from(in_open) + at
+    };
+    d.items.insert(to.min(d.items.len()), it);
+    d.programs = programs;
+}
+
 fn dock(live: &Live) -> Option<&sdock::Dock> {
     live.docks.get(ID)
 }
@@ -176,6 +211,35 @@ mod tests {
     /// A tile dragged along the dock step by step, the dock laid out again at each step as
     /// phai-display does (seen on the VM, 2026-12-14: the calculator dragged before the line, and an
     /// installed program left the main ones).
+    #[test]
+    fn the_carried_tile_where_it_will_land() {
+        let dock = || sdock::Dock { items: ["programs", "settings", "phai-files", "calc", "a", "b"].iter().map(|c| sdock::Item::new(*c, *c)).collect(), programs: 3 };
+        let ids = |d: &sdock::Dock| (d.items.iter().map(|i| i.id.clone()).collect::<Vec<_>>(), d.programs);
+        let s = |v: &[&str], n: usize| (v.iter().map(|c| c.to_string()).collect::<Vec<_>>(), n);
+        // calc is open from elsewhere (open = 1), a and b are kept
+        let mut d = dock();
+        to_landing(&mut d, "phai-files", true, 1, 1);
+        assert_eq!(ids(&d), s(&["programs", "phai-files", "settings", "calc", "a", "b"], 3));
+        let mut d = dock();
+        to_landing(&mut d, "b", true, 1, 1);
+        assert_eq!(ids(&d), s(&["programs", "b", "settings", "phai-files", "calc", "a"], 4), "a main program now");
+        let mut d = dock();
+        to_landing(&mut d, "b", true, 0, 1);
+        assert_eq!(ids(&d).0[0], "programs", "never before ไผ่");
+        let mut d = dock();
+        to_landing(&mut d, "settings", false, 0, 1);
+        assert_eq!(ids(&d), s(&["programs", "phai-files", "calc", "settings", "a", "b"], 2), "out of the main programs, first among the kept");
+        let mut d = dock();
+        to_landing(&mut d, "calc", false, 1, 1);
+        assert_eq!(ids(&d), s(&["programs", "settings", "phai-files", "a", "calc", "b"], 3));
+        let mut d = dock();
+        to_landing(&mut d, "a", false, 9, 1);
+        assert_eq!(ids(&d), s(&["programs", "settings", "phai-files", "calc", "b", "a"], 3), "past the end: last");
+        let mut d = dock();
+        to_landing(&mut d, "nobody", true, 1, 1);
+        assert_eq!(ids(&d), ids(&dock()));
+    }
+
     #[test]
     fn a_drag_step_by_step() {
         let s = |v: &[&str]| v.iter().map(|c| c.to_string()).collect::<Vec<_>>();

@@ -75,6 +75,7 @@ fn main() {
             WinView { title: "ดอกไม้ · weston-flower", rect: Rect::new(520, 130, pw as i32, ph as i32), pic: Some((&pic, pw, Rect::new(0, 0, pw as i32, ph as i32), Rect::new(0, 0, pw as i32, ph as i32))), active: false, lines: &[], setup: None, framed: true, showcase: false, control: None, sudo: None, server: None, extras: vec![], clear: false },
             WinView { title: "เกี่ยวกับเครื่องนี้", rect: Rect::new(700, 330, 460, 200), pic: None, active: true, lines: &lines, setup: None, framed: true, showcase: false, control: None, sudo: None, server: None, extras: vec![], clear: false },
         ],
+        dock_held: None,
         tasks: vec![
             phai_display::shell::Task { title: "ดอกไม้", active: false, owner: phai_display::shell::owner("", "ดอกไม้"), minimized: false },
             phai_display::shell::Task { title: "File System - Thunar", active: false, owner: phai_display::shell::owner("thunar", ""), minimized: false },

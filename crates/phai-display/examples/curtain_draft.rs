@@ -53,6 +53,7 @@ fn main() {
                 cursor: None,
                 windows: vec![],
                 tasks: vec![],
+                dock_held: None,
                 app: "",
                 live: false,
                 icon_px: phai_display::shell::ICON_DEFAULT,
