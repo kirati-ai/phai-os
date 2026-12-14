@@ -11,6 +11,7 @@
 pub mod ipp;
 pub mod printers;
 pub mod raster;
+pub mod access;
 pub mod server;
 pub mod spool;
 

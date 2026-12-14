@@ -1480,11 +1480,14 @@ dependencies = [
 name = "phai-print"
 version = "0.1.0"
 dependencies = [
+ "phai-crypto",
  "phai-discover",
  "phai-font",
  "phai-gzip",
  "phai-http",
+ "phai-ssh",
  "phai-sys",
+ "phai-tls",
 ]
 
 [[package]]

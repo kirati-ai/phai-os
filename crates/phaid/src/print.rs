@@ -24,8 +24,12 @@ find = yes
 
 #[cfg(unix)]
 pub fn ready() -> Result<String, String> {
-    phai_sys::account::system_user(USER, SPOOL)?;
+    let (_, gid) = phai_sys::account::system_user(USER, SPOOL)?;
     let mut notes = Vec::new();
+    // ipps's certificate from the office's authority (พม3); without it the role is plain ipp alone
+    if let Err(e) = crate::https::print_cert(gid) {
+        notes.push(format!("the print certificate: {e}"));
+    }
     if !std::path::Path::new(CONF).exists() {
         let tmp = format!("{CONF}.new");
         std::fs::write(&tmp, FIRST_CONF).and_then(|_| std::fs::rename(&tmp, CONF)).map_err(|e| format!("{CONF}: {e}"))?;
@@ -44,18 +48,24 @@ pub fn ready() -> Result<String, String> {
     Ok(notes.join("; "))
 }
 
-/// What phai-print says it shares, one printer a line (`NAME<TAB>TITLE<TAB>FORMATS<TAB>COLOR<TAB>DUPLEX`),
-/// written by `phai-print serve` into its spool.
+/// What phai-print says it shares, one printer a line
+/// (`NAME<TAB>TITLE<TAB>FORMATS<TAB>COLOR<TAB>DUPLEX[<TAB>SIGN-IN]`), written by `phai-print serve`
+/// into its spool.
 #[cfg_attr(not(unix), allow(dead_code))]
 pub const ANNOUNCE: &str = "/var/spool/phai-print/announce";
 
 /// The office's printers as DNS-SD services (RFC 6763; PWG 5100.14 and Bonjour Printing 1.2's TXT):
-/// `_ipp._tcp` with the `_print` subtype on 631, named "TITLE @ HOST", at most 32 of them.
+/// `_ipp._tcp` with the `_print` subtype on 631, named "TITLE @ HOST", at most 32 of them. A printer
+/// that asks for a sign-in (พม3) is `_ipps._tcp` alone (RFC 7472), with `air=username,password`.
 pub fn services(text: &str, host: &str) -> Vec<phai_discover::Service> {
     let mut out = Vec::new();
     for l in text.lines().take(32) {
         let f: Vec<&str> = l.split('\t').collect();
-        let [name, title, pdl, color, duplex] = f[..] else { continue };
+        let (name, title, pdl, color, duplex, sign_in) = match f[..] {
+            [a, b, c, d, e] => (a, b, c, d, e, false),
+            [a, b, c, d, e, g, ..] => (a, b, c, d, e, g == "T"),
+            _ => continue,
+        };
         if name.is_empty() || !name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') {
             continue;
         }
@@ -73,7 +83,15 @@ pub fn services(text: &str, host: &str) -> Vec<phai_discover::Service> {
             format!("Duplex={}", tf(duplex)),
             "note=".into(),
         ];
-        out.push(phai_discover::Service { kind: "_ipp._tcp".into(), port: 631, txt, instance, subtypes: vec!["_print".into()] });
+        let (kind, txt) = if sign_in {
+            let mut txt = txt;
+            txt.push("air=username,password".into());
+            txt.push("TLS=1.2".into());
+            ("_ipps._tcp", txt)
+        } else {
+            ("_ipp._tcp", txt)
+        };
+        out.push(phai_discover::Service { kind: kind.into(), port: 631, txt, instance, subtypes: vec!["_print".into()] });
     }
     out
 }
@@ -118,6 +136,12 @@ mod tests {
         assert!(s[0].instance.ends_with(" @ phai-server") && s[0].instance.len() <= 63);
         assert_eq!((s[0].kind.as_str(), s[0].port, s[0].subtypes.clone()), ("_ipp._tcp", 631, vec!["_print".to_string()]));
         assert!(s[0].txt.contains(&"rp=printers/office".to_string()) && s[0].txt.contains(&"pdl=image/pwg-raster,application/pdf".to_string()) && s[0].txt.contains(&"Color=T".to_string()));
+        // a printer asking for a sign-in: ipps alone, saying it wants a name and a password
+        let s = super::services("office\tชั้น 2\timage/pwg-raster\tF\tT\tT\n", "phai-server");
+        assert_eq!((s[0].kind.as_str(), s[0].port), ("_ipps._tcp", 631));
+        assert!(s[0].txt.contains(&"air=username,password".to_string()) && s[0].txt.contains(&"Duplex=T".to_string()));
+        let s = super::services("office\tชั้น 2\timage/pwg-raster\tF\tT\tF\n", "phai-server");
+        assert_eq!(s[0].kind, "_ipp._tcp");
         let long = super::services(&format!("a\t{}\t\tF\tF\n", "ก".repeat(40)), "phai");
         assert!(long[0].instance.len() <= 63 && long[0].instance.starts_with('ก') && long[0].instance.ends_with(" @ phai"));
         // never cut inside a Thai letter: the title kept is the start of the whole one, the next

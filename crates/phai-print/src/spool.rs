@@ -62,7 +62,8 @@ pub struct Job {
     pub id: u32,
     pub queue: String,
     pub state: State,
-    /// requesting-user-name as the job came (until พม3 checks it against Phai Directory).
+    /// Who sent it: the person signed in (พม3, when print-server.conf's `allow` asks for a sign-in),
+    /// else requesting-user-name as the job came.
     pub user: String,
     pub name: String,
     pub format: String,
@@ -75,6 +76,12 @@ pub struct Job {
     /// The printer's own job-id once the printer took it (0 before).
     pub remote: i32,
     pub tries: u32,
+    /// Pages the printer said it printed (job-impressions-completed, RFC 8011 5.3.18), 0 when it
+    /// has not said: who printed how many (พม3).
+    pub pages: u32,
+    /// The person signed in when it was sent (`user` is then theirs too); false: a name the
+    /// sender gave, unchecked.
+    pub signed: bool,
 }
 
 /// A line of text from the network made safe for one `key = value` line.
@@ -97,12 +104,14 @@ impl Job {
             reason: String::new(),
             remote: 0,
             tries: 0,
+            pages: 0,
+            signed: false,
         }
     }
 
     fn to_text(&self) -> String {
         format!(
-            "queue = {}\nstate = {}\nuser = {}\nname = {}\nformat = {}\nsize = {}\ncreated = {}\ndone = {}\nreason = {}\nremote = {}\ntries = {}\n",
+            "queue = {}\nstate = {}\nuser = {}\nname = {}\nformat = {}\nsize = {}\ncreated = {}\ndone = {}\nreason = {}\nremote = {}\ntries = {}\npages = {}\nsigned = {}\n",
             self.queue,
             self.state.word(),
             one_line(&self.user, 255),
@@ -113,7 +122,9 @@ impl Job {
             self.done,
             one_line(&self.reason, 255),
             self.remote,
-            self.tries
+            self.tries,
+            self.pages,
+            if self.signed { "yes" } else { "no" }
         )
     }
 
@@ -135,6 +146,9 @@ impl Job {
                 "reason" => j.reason = v.into(),
                 "remote" => j.remote = v.parse().ok()?,
                 "tries" => j.tries = v.parse().ok()?,
+                // written since พม3; a record without them is an older one's
+                "pages" => j.pages = v.parse().unwrap_or(0),
+                "signed" => j.signed = v == "yes",
                 _ => {}
             }
         }

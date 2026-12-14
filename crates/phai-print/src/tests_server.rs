@@ -174,7 +174,7 @@ fn pretend_printer() -> (String, Arc<Mutex<Got>>) {
                     g.lock().unwrap().jobs.push((Message { data: Vec::new(), ..m.clone() }, n, crc));
                     a.groups.push((ipp::JOB, vec![Attr::int_value(ipp::INTEGER, "job-id", 77), Attr::int_value(ipp::ENUM, "job-state", 5)]));
                 }
-                ipp::GET_JOB_ATTRIBUTES => a.groups.push((ipp::JOB, vec![Attr::int_value(ipp::ENUM, "job-state", 9)])),
+                ipp::GET_JOB_ATTRIBUTES => a.groups.push((ipp::JOB, vec![Attr::int_value(ipp::ENUM, "job-state", 9), Attr::int_value(ipp::INTEGER, "job-impressions-completed", 3)])),
                 _ => a.code = status::OPERATION_NOT_SUPPORTED,
             }
             let mut w = c;
@@ -223,7 +223,7 @@ fn a_job_goes_through_the_server_to_the_printer() {
     assert!(s.refresh(&s.conf.queues[0]));
     // what phaid announces: the queue, its title, the printer's formats
     let announce = std::fs::read_to_string(s.conf.spool.join("announce")).unwrap();
-    assert_eq!(announce, "office\tเครื่องพิมพ์ชั้น 2\timage/pwg-raster,application/pdf\tF\tF\n");
+    assert_eq!(announce, "office\tเครื่องพิมพ์ชั้น 2\timage/pwg-raster,application/pdf\tF\tF\tF\n");
     // the server speaks for the printer: its formats and model, the server's own address
     let mut m = Message::request(ipp::GET_PRINTER_ATTRIBUTES, 1, &at);
     m.op(Attr::set(ipp::KEYWORD, "requested-attributes", &["all"]));
@@ -232,7 +232,7 @@ fn a_job_goes_through_the_server_to_the_printer() {
     let text = |n: &str| r.attr(n).map(|a| a.text()).unwrap_or_default();
     assert_eq!(text("printer-make-and-model"), ["Pretend Laser 1000"]);
     assert_eq!(text("printer-info"), ["เครื่องพิมพ์ชั้น 2"]);
-    assert_eq!(text("printer-uri-supported"), [at.clone()]);
+    assert_eq!(text("printer-uri-supported"), [at.as_str()]);
     assert!(text("document-format-supported").contains(&"image/pwg-raster".to_string()));
     assert_eq!(r.attr("printer-state").and_then(|a| a.int()), Some(3));
 
@@ -250,7 +250,7 @@ fn a_job_goes_through_the_server_to_the_printer() {
     assert_eq!(m.attr("requesting-user-name").unwrap().text(), ["somchai"]);
     assert_eq!(m.attr("copies").and_then(|a| a.int()), Some(2));
     assert_eq!(m.attr("sides").unwrap().text(), ["two-sided-long-edge"]);
-    assert_eq!(m.attr("printer-uri").unwrap().text(), [printer.clone()]);
+    assert_eq!(m.attr("printer-uri").unwrap().text(), [printer.as_str()]);
     drop(got);
     // its document is gone from the server; its record is listed among the completed
     assert!(!s.spool.lock().unwrap().doc_path(id as u32).exists());
@@ -344,7 +344,120 @@ fn a_found_printer_s_queue_name() {
     assert_eq!(queue_name_for("Brother HL-L2350DW", &taken), "brother-hl-l2350dw-2");
     assert_eq!(queue_name_for("เครื่องพิมพ์ชั้น 2", &[]), "2");
     assert_eq!(queue_name_for("เครื่องพิมพ์", &[]), "printer");
-    assert_eq!(queue_name_for("  --HP LaserJet Pro M404dn (ห้องบัญชี) with a very long name--  ", &[]).len() <= 32, true);
+    assert!(queue_name_for("  --HP LaserJet Pro M404dn (ห้องบัญชี) with a very long name--  ", &[]).len() <= 32);
     assert!(Config::parse("find = no\n").map(|c| !c.find).unwrap());
     assert!(Config::parse("find = maybe\n").is_err());
+}
+
+/// One request by ipps (TLS from the first byte, RFC 7472), not checking the test's certificate.
+fn ipps(addr: &str, path: &str, auth: Option<(&str, &str)>, m: &Message) -> (u16, Vec<(String, String)>, Option<Message>) {
+    let c = TcpStream::connect(addr).unwrap();
+    c.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    let mut t = phai_tls::Tls::connect(c, "localhost", phai_tls::Verify::None).unwrap();
+    let body = m.to_bytes();
+    let mut head = format!("POST {path} HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/ipp\r\nContent-Length: {}\r\nConnection: close\r\n", body.len());
+    if let Some((u, p)) = auth {
+        head += &format!("Authorization: Basic {}\r\n", crate::access::tests::encode(format!("{u}:{p}").as_bytes()));
+    }
+    head += "\r\n";
+    t.write_all(head.as_bytes()).unwrap();
+    t.write_all(&body).unwrap();
+    t.flush().unwrap();
+    let mut r = BufReader::new(t);
+    let res = phai_http::read_response(&mut r, false).unwrap();
+    let ipp = Message::parse(&res.body).ok();
+    (res.status, res.headers, ipp)
+}
+
+#[test]
+fn ipps_and_who_may_print() {
+    // the people: somchai in the group office, nid not, kob closed
+    let d = dir("people");
+    let hash = phai_crypto::shacrypt::sha512_crypt("รหัสลับ".as_bytes(), b"saltsalt", None);
+    std::fs::write(d.join("passwd"), "somchai:x:1000:1000::/home/somchai:/bin/sh\nnid:x:1001:1001::/home/nid:/bin/sh\nkob:x:1002:1002::/home/kob:/bin/sh\n").unwrap();
+    std::fs::write(d.join("group"), "office:x:2001:somchai,kob\n").unwrap();
+    std::fs::write(d.join("shadow"), format!("somchai:{hash}:20000:0:99999:7:::\nnid:{hash}:20000:0:99999:7:::\nkob:!{hash}:20000:0:99999:7:::\n")).unwrap();
+    // the role's certificate, as phaid makes it: signed by the office's authority
+    let ca_key = phai_tls::x509::key_from([7; 32]);
+    let ca = phai_tls::x509::make_ca("Phai Server CA test", ca_key, [1; 16], 1_800_000_000).unwrap();
+    let made = phai_tls::x509::make_server("Phai Server CA test", &ca_key, phai_tls::x509::key_from([9; 32]), &["localhost".into()], &["127.0.0.1".parse().unwrap()], [2; 16], 1_800_000_000).unwrap();
+    std::fs::write(d.join("print.der"), &made.der).unwrap();
+    std::fs::write(d.join("print.key"), made.key).unwrap();
+    std::fs::write(d.join("ca.der"), &ca.der).unwrap();
+
+    let (printer, got) = pretend_printer();
+    let conf = Config {
+        listen: "127.0.0.1:0".into(),
+        spool: dir("ipps"),
+        queues: vec![Queue { name: "office".into(), title: "เครื่องพิมพ์ชั้น 2".into(), uri: printer }],
+        allow: vec!["office".into()],
+        people: crate::access::Files { passwd: d.join("passwd"), group: d.join("group"), shadow: d.join("shadow") },
+        cert: d.join("print.der"),
+        key: d.join("print.key"),
+        ca: d.join("ca.der"),
+        ..Config::default()
+    };
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap().to_string();
+    let s = Server::new(conf).unwrap();
+    let s2 = Arc::clone(&s);
+    std::thread::spawn(move || s2.serve(l));
+    let s3 = Arc::clone(&s);
+    std::thread::spawn(move || s3.sender(0));
+    assert!(s.refresh(&s.conf.queues[0]));
+    s.announce();
+    assert!(std::fs::read_to_string(s.conf.spool.join("announce")).unwrap().ends_with("\tT\n"), "announced as ipps with a sign-in");
+    let plain = format!("ipp://{addr}/printers/office");
+    let secure = format!("ipps://{addr}/printers/office");
+
+    // the printer's description is anyone's, and says it is reached by ipps with a sign-in
+    let r = crate::send(&plain, &Message::request(ipp::GET_PRINTER_ATTRIBUTES, 1, &plain)).unwrap();
+    assert!(r.ok());
+    assert_eq!(r.attr("printer-uri-supported").unwrap().text(), [secure.as_str()]);
+    assert_eq!(r.attr("uri-security-supported").unwrap().text(), ["tls"]);
+    assert_eq!(r.attr("uri-authentication-supported").unwrap().text(), ["basic"]);
+    let (code, _, r) = ipps(&addr, "/printers/office", None, &Message::request(ipp::GET_PRINTER_ATTRIBUTES, 1, &secure));
+    assert_eq!(code, 200);
+    assert_eq!(r.unwrap().attr("printer-make-and-model").unwrap().text(), ["Pretend Laser 1000"]);
+
+    // printing on plain ipp: told to come by TLS, before any password is sent
+    let doc = vec![0x5a; 300_000];
+    let e = crate::send(&plain, &print_request(&plain, &doc)).unwrap_err();
+    assert!(e.contains("426"), "{e}");
+    // by ipps: no sign-in, a wrong password, a closed account, a person outside the group
+    let (code, h, _) = ipps(&addr, "/printers/office", None, &print_request(&secure, &doc));
+    assert_eq!(code, 401);
+    assert!(h.iter().any(|(k, v)| k.eq_ignore_ascii_case("www-authenticate") && v.starts_with("Basic realm=")));
+    assert_eq!(ipps(&addr, "/printers/office", Some(("somchai", "ผิด")), &print_request(&secure, &doc)).0, 401);
+    assert_eq!(ipps(&addr, "/printers/office", Some(("kob", "รหัสลับ")), &print_request(&secure, &doc)).0, 401, "a closed account");
+    assert_eq!(ipps(&addr, "/printers/office", Some(("nid", "รหัสลับ")), &print_request(&secure, &doc)).0, 403);
+    assert!(got.lock().unwrap().jobs.is_empty(), "nothing went to the printer");
+
+    // the right person: the job is theirs (not the name the request gives), with the pages printed
+    let mut m = print_request(&secure, &doc);
+    m.groups[0].1[2] = Attr::new(ipp::NAME, "requesting-user-name", b"someone-else");
+    let (code, _, r) = ipps(&addr, "/printers/office", Some(("somchai", "รหัสลับ")), &m);
+    assert_eq!(code, 200);
+    let r = r.unwrap();
+    assert!(r.ok(), "0x{:04x}", r.code);
+    let id = r.attr("job-id").and_then(|a| a.int()).unwrap();
+    assert!(r.attr("job-uri").unwrap().text()[0].starts_with("ipps://"));
+    let t = Instant::now();
+    loop {
+        let j = s.spool.lock().unwrap().get(id as u32).cloned().unwrap();
+        if j.state == State::Completed && j.pages == 3 {
+            assert_eq!((j.user.as_str(), j.signed), ("somchai", true));
+            break;
+        }
+        assert!(t.elapsed() < Duration::from_secs(30), "{j:?}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(got.lock().unwrap().jobs[0].1, doc.len());
+    // Get-Job-Attributes needs the sign-in too, and says the pages
+    let mut q = Message::request(ipp::GET_JOB_ATTRIBUTES, 7, &secure);
+    q.op(Attr::int_value(ipp::INTEGER, "job-id", id)).op(Attr::set(ipp::KEYWORD, "requested-attributes", &["job-originating-user-name", "job-impressions-completed"]));
+    assert_eq!(ipps(&addr, "/printers/office", None, &q).0, 401);
+    let r = ipps(&addr, "/printers/office", Some(("somchai", "รหัสลับ")), &q).2.unwrap();
+    assert_eq!(r.attr("job-originating-user-name").unwrap().text(), ["somchai"]);
+    assert_eq!(r.attr("job-impressions-completed").and_then(|a| a.int()), Some(3));
 }

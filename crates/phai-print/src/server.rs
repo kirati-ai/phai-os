@@ -18,16 +18,22 @@
 //! Get-Job-Attributes, Cancel-Job (the set IPP Everywhere's clients use; RFC 8011 4.2, 4.3).
 //! Get-Printer-Attributes answers with what the real printer last said of itself (kept on disk, so
 //! it is known while the printer is off), with this server's own address, queue and state put in.
+//!
+//! พม3: the same port takes `ipps` too (RFC 7472: TLS from the first byte, with the certificate
+//! phaid makes for the role from the office's authority), and `allow = GROUP, GROUP` makes printing
+//! a right of those groups of Phai Directory: the person signs in by HTTP Basic inside TLS only
+//! ([`crate::access`]), a request that needs it over plain `ipp` is told to come by TLS (426), and
+//! the job is recorded as theirs, with the pages the printer says it printed.
 
 use crate::ipp::{self, status, Attr, HeadLimits, Message};
 use crate::spool::{self, Job, Limits, Refuse, Spool, State};
 use std::collections::HashMap;
 use std::io::{self, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Queue {
@@ -47,15 +53,41 @@ pub struct Config {
     /// Share the IPP printers found on the LAN at start too (`find = yes`, the default), so the
     /// role works the moment it is turned on; `no`: only the queues written here.
     pub find: bool,
+    /// The groups of Phai Directory whose people may print (`allow = office, accounting`); empty:
+    /// anyone on the office's networks, with no sign-in.
+    pub allow: Vec<String>,
+    /// Where the people are (the system's files; a test's own).
+    pub people: crate::access::Files,
+    /// ipps's certificate (DER), its P-256 key (32 bytes) and the authority that signed it: made by
+    /// phaid for the role; looked at again when the certificate's file changes.
+    pub cert: PathBuf,
+    pub key: PathBuf,
+    pub ca: PathBuf,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { listen: "0.0.0.0:631".into(), spool: "/var/spool/phai-print".into(), limits: Limits::default(), max_wait: 24 * 3600, queues: Vec::new(), find: true }
+        Config {
+            listen: "0.0.0.0:631".into(),
+            spool: "/var/spool/phai-print".into(),
+            limits: Limits::default(),
+            max_wait: 24 * 3600,
+            queues: Vec::new(),
+            find: true,
+            allow: Vec::new(),
+            people: crate::access::Files::default(),
+            cert: TLS_CERT.into(),
+            key: TLS_KEY.into(),
+            ca: TLS_CA.into(),
+        }
     }
 }
 
 pub const CONFIG: &str = "/etc/phai/print-server.conf";
+/// The role's certificate and key, made by phaid (crates/phaid/src/https.rs, print_cert).
+pub const TLS_CERT: &str = "/etc/phai/tls/print.der";
+pub const TLS_KEY: &str = "/etc/phai/tls/print.key";
+pub const TLS_CA: &str = "/etc/phai/tls/ca.der";
 
 fn queue_name(n: &str) -> bool {
     (1..=32).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') && !n.starts_with('-')
@@ -112,6 +144,12 @@ impl Config {
                         _ => return Err(format!("line {line}: find is yes or no")),
                     }
                 }
+                (None, "allow") => {
+                    c.allow = v.split([',', ' ']).filter(|g| !g.is_empty()).map(String::from).collect();
+                    if let Some(bad) = c.allow.iter().find(|g| g.len() > 32 || !g.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b == b'.')) {
+                        return Err(format!("line {line}: {bad:?} is not a group's name"));
+                    }
+                }
                 (None, "keep_days") => c.limits.keep_secs = num(v, line)?.clamp(1, 3650) * 86400,
                 _ => return Err(format!("line {line}: {k:?} is not known here")),
             }
@@ -149,6 +187,8 @@ pub struct Server {
     pub printers: Mutex<HashMap<String, Printer>>,
     started: u64,
     connections: AtomicUsize,
+    /// ipps's settings and when the certificate's file was last changed.
+    tls: Mutex<Option<(SystemTime, Arc<phai_tls::server::ServerConfig>)>>,
 }
 
 /// How many connections are served at once; more are told 503 and closed.
@@ -172,7 +212,7 @@ impl Server {
             }
             printers.insert(q.name.clone(), p);
         }
-        Ok(Arc::new(Server { conf, spool: Mutex::new(spool), wake: Condvar::new(), printers: Mutex::new(printers), started: spool::now(), connections: AtomicUsize::new(0) }))
+        Ok(Arc::new(Server { conf, spool: Mutex::new(spool), wake: Condvar::new(), printers: Mutex::new(printers), started: spool::now(), connections: AtomicUsize::new(0), tls: Mutex::new(None) }))
     }
 
     fn queue(&self, name: &str) -> Option<&Queue> {
@@ -207,6 +247,12 @@ impl Server {
     /// Answers one IPP request that came to `path` on `host` (the Host header, for the addresses
     /// given back); `doc` is the rest of the body (a Print-Job's document).
     pub fn handle(&self, path: &str, host: &str, req: &Message, doc: &mut dyn Read, expect: u64) -> Message {
+        self.handle_as(path, &format!("ipp://{host}"), req, doc, expect, None)
+    }
+
+    /// [`Server::handle`] for the person `who` signed in (None: no one), the addresses given back
+    /// starting with `base` (`ipp://HOST` or `ipps://HOST`).
+    pub fn handle_as(&self, path: &str, base: &str, req: &Message, doc: &mut dyn Read, expect: u64, who: Option<&str>) -> Message {
         let th = req.op_attr("attributes-natural-language").and_then(|a| a.text().into_iter().next()).is_some_and(|l| l.starts_with("th"));
         let say = |en: &str, thai: &str| if th { thai.to_string() } else { en.to_string() };
         if req.version.0 != 1 && req.version.0 != 2 {
@@ -224,17 +270,17 @@ impl Server {
         let Ok(queue) = self.path_queue(path) else {
             return Message::response(req, status::NOT_FOUND, &say("no such printer here", "ไม่มีเครื่องพิมพ์นี้ที่เซิร์ฟเวอร์"));
         };
-        let base = format!("ipp://{host}");
+        let base = base.to_string();
         match req.code {
             ipp::PRINT_JOB | ipp::VALIDATE_JOB => {
                 let Some(q) = queue else { return Message::response(req, status::NOT_FOUND, "a printer's address is needed") };
-                self.print(req, q, &base, doc, expect, &say)
+                self.print(req, q, &base, doc, expect, &say, who)
             }
             ipp::GET_PRINTER_ATTRIBUTES => {
                 let Some(q) = queue else { return Message::response(req, status::NOT_FOUND, "a printer's address is needed") };
                 self.printer_attributes(req, q, &base)
             }
-            ipp::GET_JOBS => self.get_jobs(req, queue, &base),
+            ipp::GET_JOBS => self.get_jobs(req, queue, &base, who),
             ipp::GET_JOB_ATTRIBUTES | ipp::CANCEL_JOB => {
                 let id = req.op_attr("job-id").and_then(|a| a.int()).or_else(|| {
                     let u = req.op_attr("job-uri")?.text().into_iter().next()?;
@@ -251,8 +297,9 @@ impl Server {
                 if job.state.finished() {
                     return Message::response(req, status::NOT_POSSIBLE, &say("the job has finished already", "งานนี้จบไปแล้ว"));
                 }
-                let who = req.op_attr("requesting-user-name").and_then(|a| a.text().into_iter().next()).unwrap_or_default();
-                if !job.user.is_empty() && job.user != "anonymous" && spool::one_line(&who, 255) != job.user {
+                // the person signed in, else the name the request gives (no sign-in asked)
+                let who = who.map(String::from).unwrap_or_else(|| spool::one_line(&req.op_attr("requesting-user-name").and_then(|a| a.text().into_iter().next()).unwrap_or_default(), 255));
+                if !job.user.is_empty() && (job.signed || job.user != "anonymous") && who != job.user {
                     return Message::response(req, status::FORBIDDEN, &say("only the person who sent it may cancel it", "ยกเลิกได้เฉพาะคนที่สั่งพิมพ์"));
                 }
                 if let Err(e) = self.lock().set(id, |j| {
@@ -272,7 +319,8 @@ impl Server {
         (spool::now().saturating_sub(self.started) as i32).max(1)
     }
 
-    fn print(&self, req: &Message, q: &Queue, base: &str, doc: &mut dyn Read, expect: u64, say: &dyn Fn(&str, &str) -> String) -> Message {
+    #[allow(clippy::too_many_arguments)]
+    fn print(&self, req: &Message, q: &Queue, base: &str, doc: &mut dyn Read, expect: u64, say: &dyn Fn(&str, &str) -> String, who: Option<&str>) -> Message {
         let text = |n: &str| req.op_attr(n).and_then(|a| a.text().into_iter().next());
         let format = text("document-format").unwrap_or_else(|| "application/octet-stream".into());
         if text("compression").is_some_and(|c| c != "none") {
@@ -310,9 +358,10 @@ impl Server {
                 };
             }
         };
-        let user = text("requesting-user-name").unwrap_or_else(|| "anonymous".into());
+        let user = who.map(String::from).or_else(|| text("requesting-user-name")).unwrap_or_else(|| "anonymous".into());
         let name = text("job-name").or_else(|| text("document-name")).unwrap_or_else(|| "untitled".into());
-        let job = Job::new(id, &q.name, &user, &name, &format, size, spool::now());
+        let mut job = Job::new(id, &q.name, &user, &name, &format, size, spool::now());
+        job.signed = who.is_some();
         // the person's choices (copies, sides, media...) go to the printer as they came
         let chosen = Message { version: (2, 0), code: 0, request_id: 0, groups: vec![(ipp::JOB, req.group(ipp::JOB).cloned().unwrap_or_default())], data: Vec::new() };
         let mut sp = self.lock();
@@ -334,6 +383,10 @@ impl Server {
             let s = self.lock();
             (s.accepting(), s.jobs().iter().filter(|j| j.queue == q.name && !j.state.finished()).count())
         };
+        // with a sign-in asked, the printer is only ipps's: its address and how it is reached say so
+        let gate = !self.conf.allow.is_empty();
+        let base = if gate { base.replacen("ipp://", "ipps://", 1) } else { base.to_string() };
+        let tls = base.starts_with("ipps://");
         let uri = format!("{base}/printers/{}", q.name);
         let title = if q.title.is_empty() { q.name.clone() } else { q.title.clone() };
         // the real printer's state, or "stopped, offline" when it did not answer
@@ -350,8 +403,8 @@ impl Server {
         }
         let ours = vec![
             Attr::new(ipp::URI, "printer-uri-supported", uri.as_bytes()),
-            Attr::new(ipp::KEYWORD, "uri-security-supported", b"none"),
-            Attr::new(ipp::KEYWORD, "uri-authentication-supported", b"none"),
+            Attr::new(ipp::KEYWORD, "uri-security-supported", if tls { b"tls".as_slice() } else { b"none".as_slice() }),
+            Attr::new(ipp::KEYWORD, "uri-authentication-supported", if gate { b"basic".as_slice() } else { b"none".as_slice() }),
             Attr::new(ipp::NAME, "printer-name", q.name.as_bytes()),
             Attr::new(ipp::TEXT, "printer-info", title.as_bytes()),
             Attr::new(ipp::TEXT, "printer-make-and-model", p.get("printer-make-and-model").and_then(|a| a.text().into_iter().next()).unwrap_or_else(|| title.clone()).as_bytes()),
@@ -385,14 +438,14 @@ impl Server {
         r
     }
 
-    fn get_jobs(&self, req: &Message, queue: Option<&Queue>, base: &str) -> Message {
+    fn get_jobs(&self, req: &Message, queue: Option<&Queue>, base: &str, signed: Option<&str>) -> Message {
         let which = req.op_attr("which-jobs").and_then(|a| a.text().into_iter().next()).unwrap_or_else(|| "not-completed".into());
         if which != "completed" && which != "not-completed" {
             return Message::response(req, 0x040B, "which-jobs: completed or not-completed");
         }
         let limit = req.op_attr("limit").and_then(|a| a.int()).filter(|l| *l > 0).map_or(usize::MAX, |l| l as usize);
         let mine = req.op_attr("my-jobs").and_then(|a| a.values.first()).is_some_and(|(_, v)| v.first() == Some(&1));
-        let who = spool::one_line(&req.op_attr("requesting-user-name").and_then(|a| a.text().into_iter().next()).unwrap_or_default(), 255);
+        let who = signed.map(String::from).unwrap_or_else(|| spool::one_line(&req.op_attr("requesting-user-name").and_then(|a| a.text().into_iter().next()).unwrap_or_default(), 255));
         let mut want = requested(req);
         if want.is_empty() {
             want = vec!["job-uri".into(), "job-id".into()];
@@ -411,7 +464,8 @@ impl Server {
     }
 
     /// What this server shares, for phaid to announce by DNS-SD (blueprint 10.2, พม2): one printer a
-    /// line, `NAME<TAB>TITLE<TAB>FORMATS<TAB>COLOR<TAB>DUPLEX`, in the spool's `announce`
+    /// line, `NAME<TAB>TITLE<TAB>FORMATS<TAB>COLOR<TAB>DUPLEX<TAB>SIGN-IN` (T: ipps with a sign-in,
+    /// พม3), in the spool's `announce`
     /// (written only when it changed).
     pub fn announce(&self) {
         let printers = self.printers.lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -425,7 +479,8 @@ impl Server {
             let color = p.get("color-supported").and_then(|a| a.values.first()).is_some_and(|(_, v)| v.first() == Some(&1));
             let duplex = p.get("sides-supported").is_some_and(|a| a.text().iter().any(|s| s.starts_with("two-sided")));
             let title = spool::one_line(if q.title.is_empty() { &q.name } else { &q.title }, 120).replace('\t', " ");
-            text += &format!("{}\t{}\t{}\t{}\t{}\n", q.name, title, formats.join(",").replace('\t', " "), if color { "T" } else { "F" }, if duplex { "T" } else { "F" });
+            let secure = !self.conf.allow.is_empty();
+            text += &format!("{}\t{}\t{}\t{}\t{}\t{}\n", q.name, title, formats.join(",").replace('\t', " "), if color { "T" } else { "F" }, if duplex { "T" } else { "F" }, if secure { "T" } else { "F" });
         }
         let path = self.conf.spool.join("announce");
         if std::fs::read_to_string(&path).ok().as_deref() != Some(text.as_str()) {
@@ -476,53 +531,148 @@ impl Server {
     }
 
     fn connection(&self, c: TcpStream) -> io::Result<()> {
-        c.set_read_timeout(Some(Duration::from_secs(60)))?;
         c.set_write_timeout(Some(Duration::from_secs(60)))?;
-        let mut w = c.try_clone()?;
-        let mut r = BufReader::new(c);
-        let answer = |w: &mut TcpStream, res: phai_http::Response| res.write_to(w, spool::now(), false);
+        // ipps on the same port (RFC 7472): a TLS handshake's first byte is 22 (RFC 8446 5.1), an
+        // HTTP request's a letter
+        c.set_read_timeout(Some(Duration::from_secs(10)))?;
+        let mut first = [0u8; 1];
+        let n = c.peek(&mut first)?;
+        c.set_read_timeout(Some(Duration::from_secs(60)))?;
+        if n == 1 && first[0] == 0x16 {
+            // no certificate yet (phaid makes it when the role is turned on): no TLS to offer
+            let Some(cfg) = self.tls_config() else { return Ok(()) };
+            let raw = c.try_clone()?;
+            let r = match phai_tls::Tls::accept(c, &cfg) {
+                Ok(t) => self.exchange(t, true),
+                Err(_) => Ok(()),
+            };
+            let _ = raw.shutdown(Shutdown::Both);
+            return r;
+        }
+        self.exchange(c, false)
+    }
+
+    /// ipps's settings: the role's certificate and key, read again when the certificate changed;
+    /// `None` while there is none (or it does not match its key, being made).
+    fn tls_config(&self) -> Option<Arc<phai_tls::server::ServerConfig>> {
+        let changed = std::fs::metadata(&self.conf.cert).and_then(|m| m.modified()).ok()?;
+        let mut t = self.tls.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((when, cfg)) = t.as_ref() {
+            if *when == changed {
+                return Some(Arc::clone(cfg));
+            }
+        }
+        match load_tls(&self.conf) {
+            Ok(cfg) => {
+                let cfg = Arc::new(cfg);
+                *t = Some((changed, Arc::clone(&cfg)));
+                Some(cfg)
+            }
+            Err(e) => {
+                eprintln!("phai-print: ipps: {e}");
+                t.as_ref().map(|(_, c)| Arc::clone(c))
+            }
+        }
+    }
+
+    /// One HTTP exchange on a plain or TLS connection.
+    fn exchange<S: Read + Write>(&self, s: S, secure: bool) -> io::Result<()> {
+        let mut r = BufReader::new(s);
+        let answer = |r: &mut BufReader<S>, res: phai_http::Response| res.write_to(r.get_mut(), spool::now(), false);
         let head = match phai_http::read_request_head(&mut r, &phai_http::Limits::default()) {
             Ok(Some(h)) => h,
             Ok(None) => return Ok(()),
             Err(e) => {
                 if let Some(res) = phai_http::error_response(&e) {
-                    answer(&mut w, res)?;
+                    answer(&mut r, res)?;
                 }
                 return Ok(());
             }
         };
         if head.method == "GET" || head.method == "HEAD" {
             let list: Vec<String> = self.conf.queues.iter().map(|q| format!("/printers/{}  {}", q.name, q.title)).collect();
-            return answer(&mut w, phai_http::Response::text(200, &format!("งานพิมพ์ไผ่ · Phai Print\n{}\n", list.join("\n"))));
+            return answer(&mut r, phai_http::Response::text(200, &format!("งานพิมพ์ไผ่ · Phai Print\n{}\n", list.join("\n"))));
         }
         if head.method != "POST" {
-            return answer(&mut w, phai_http::Response::text(405, "POST application/ipp\n").with("Allow", "GET, HEAD, POST"));
+            return answer(&mut r, phai_http::Response::text(405, "POST application/ipp\n").with("Allow", "GET, HEAD, POST"));
         }
         if !head.header("content-type").is_some_and(|t| t.to_ascii_lowercase().starts_with("application/ipp")) {
-            return answer(&mut w, phai_http::Response::text(400, "Content-Type: application/ipp\n"));
+            return answer(&mut r, phai_http::Response::text(400, "Content-Type: application/ipp\n"));
         }
-        // a client that waits for 100 Continue before a big body (Windows, CUPS) gets it at once
-        if head.header("expect").is_some_and(|e| e.eq_ignore_ascii_case("100-continue")) {
-            w.write_all(b"HTTP/1.1 100 Continue\r\n\r\n")?;
-        }
+        // who signs in: only inside TLS (a password sent on plain ipp is never looked at)
+        let gate = !self.conf.allow.is_empty();
+        let waits = head.header("expect").is_some_and(|e| e.eq_ignore_ascii_case("100-continue"));
         let framing = match phai_http::request_framing(&head) {
             Ok(f) => f,
-            Err(_) => return answer(&mut w, phai_http::Response::text(400, "bad framing\n")),
+            Err(_) => return answer(&mut r, phai_http::Response::text(400, "bad framing\n")),
         };
-        let (mut body, expect): (Box<dyn Read + '_>, u64) = match framing {
-            phai_http::Framing::Length(n) => (Box::new((&mut r).take(n)), n),
-            phai_http::Framing::Chunked => (Box::new(phai_http::Chunked::new(&mut r)), 0),
-            _ => return answer(&mut w, phai_http::Response::text(400, "an IPP request has a body\n")),
-        };
-        let Ok(req) = Message::read_head(&mut body, HeadLimits::default()) else {
-            return answer(&mut w, phai_http::Response::text(400, "not an IPP request\n"));
-        };
+        let mut who = None;
+        let mut early = None;
+        if gate && secure && head.header("authorization").is_some() {
+            match crate::access::check(&self.conf.people, &self.conf.allow, head.header("authorization"), spool::now() / 86400) {
+                Ok(p) => who = Some(p),
+                Err(crate::access::Refused::NotAllowed(p)) => {
+                    eprintln!("phai-print: {p} signed in but is in none of the groups that may print");
+                    early = Some(phai_http::Response::text(403, "ไม่มีสิทธิ์พิมพ์ที่เครื่องพิมพ์นี้ · not allowed to print here\n"));
+                }
+                Err(_) => {
+                    // a wrong guess costs a second: guessing passwords here is slow
+                    std::thread::sleep(Duration::from_secs(1));
+                    early = Some(unauthorized());
+                }
+            }
+        }
+        if let Some(res) = early {
+            // a client waiting for 100 Continue sends no body; one that sends it at once has it
+            // read and dropped (up to 4 MiB), so it reads the answer rather than a reset
+            if !waits {
+                let mut body: Box<dyn Read + '_> = match framing {
+                    phai_http::Framing::Length(n) => Box::new((&mut r).take(n)),
+                    phai_http::Framing::Chunked => Box::new(phai_http::Chunked::new(&mut r)),
+                    _ => Box::new(io::empty()),
+                };
+                let _ = io::copy(&mut (&mut body).take(4 << 20), &mut io::sink());
+            }
+            return answer(&mut r, res);
+        }
+        // a client that waits for 100 Continue before a big body (Windows, CUPS) gets it at once,
+        // unless it must sign in first: then its body is not wanted
+        if waits && (!gate || who.is_some()) {
+            r.get_mut().write_all(b"HTTP/1.1 100 Continue\r\n\r\n")?;
+        }
         let host = head.header("host").unwrap_or("localhost").to_string();
-        let res = self.handle(&head.path, &host, &req, &mut body, expect);
-        // what the handler did not read (a refused document): up to 4 MiB is read and dropped, so
-        // the sender gets the answer rather than a reset; past that the connection is just closed
-        let _ = io::copy(&mut body.take(4 << 20), &mut io::sink());
-        answer(&mut w, phai_http::Response::new(200).with("Content-Type", "application/ipp").body(res.to_bytes()))
+        let res = {
+            let (mut body, expect): (Box<dyn Read + '_>, u64) = match framing {
+                phai_http::Framing::Length(n) => (Box::new((&mut r).take(n)), n),
+                phai_http::Framing::Chunked => (Box::new(phai_http::Chunked::new(&mut r)), 0),
+                _ => return answer(&mut r, phai_http::Response::text(400, "an IPP request has a body\n")),
+            };
+            let Ok(req) = Message::read_head(&mut body, HeadLimits::default()) else {
+                drop(body);
+                return answer(&mut r, phai_http::Response::text(400, "not an IPP request\n"));
+            };
+            // the printer's description is anyone's; jobs are the signed-in people's
+            let needs = gate && matches!(req.code, ipp::PRINT_JOB | ipp::VALIDATE_JOB | ipp::CANCEL_JOB | ipp::GET_JOBS | ipp::GET_JOB_ATTRIBUTES);
+            let res = if needs && who.is_none() {
+                Err(if secure {
+                    unauthorized()
+                } else {
+                    // RFC 2817 4.2's answer: come again by TLS (ipps), where a password may be sent
+                    phai_http::Response::text(426, "ใช้ ipps:// · use ipps://\n").with("Upgrade", "TLS/1.2, HTTP/1.1").with("Connection", "Upgrade")
+                })
+            } else {
+                let base = format!("{}://{host}", if secure { "ipps" } else { "ipp" });
+                Ok(self.handle_as(&head.path, &base, &req, &mut body, expect, who.as_deref()))
+            };
+            // what the handler did not read (a refused document): up to 4 MiB is read and dropped,
+            // so the sender gets the answer rather than a reset; past that the connection is closed
+            let _ = io::copy(&mut body.take(4 << 20), &mut io::sink());
+            res
+        };
+        match res {
+            Ok(res) => answer(&mut r, phai_http::Response::new(200).with("Content-Type", "application/ipp").body(res.to_bytes())),
+            Err(http) => answer(&mut r, http),
+        }
     }
 
     /// The sender of one queue, for ever: the oldest waiting job to the printer, then the next.
@@ -658,10 +808,17 @@ impl Server {
                 return done(State::Completed, "job-completed-successfully");
             }
             let mut m = Message::request(ipp::GET_JOB_ATTRIBUTES, id, &q.uri);
-            m.op(Attr::int_value(ipp::INTEGER, "job-id", remote)).op(Attr::new(ipp::NAME, "requesting-user-name", b"phai-print")).op(Attr::set(ipp::KEYWORD, "requested-attributes", &["job-state", "job-state-reasons"]));
+            m.op(Attr::int_value(ipp::INTEGER, "job-id", remote)).op(Attr::new(ipp::NAME, "requesting-user-name", b"phai-print")).op(Attr::set(ipp::KEYWORD, "requested-attributes", &["job-state", "job-state-reasons", "job-impressions-completed"]));
             match crate::send(&q.uri, &m) {
                 Ok(r) if r.ok() => {
                     lost_since = None;
+                    // who printed how many (พม3): the printer's count, written when it grows
+                    if let Some(p) = r.attr("job-impressions-completed").and_then(|a| a.int()).filter(|p| *p > 0).map(|p| p as u32) {
+                        let more = self.lock().get(id).is_some_and(|j| p > j.pages);
+                        if more {
+                            let _ = self.lock().set(id, |j| j.pages = j.pages.max(p));
+                        }
+                    }
                     let reasons = r.attr("job-state-reasons").map(|a| a.text().join(",")).unwrap_or_default();
                     match r.attr("job-state").and_then(|a| a.int()) {
                         Some(9) => return done(State::Completed, "job-completed-successfully"),
@@ -688,6 +845,29 @@ enum Sent {
     Taken(i32),
     Later(String),
     Refused(String),
+}
+
+/// 401 asking for a sign-in by Basic (RFC 7617; UTF-8 names and passwords).
+fn unauthorized() -> phai_http::Response {
+    phai_http::Response::text(401, "ลงชื่อเข้าใช้ด้วยบัญชีของสำนักงาน · sign in with your office account\n").with("WWW-Authenticate", "Basic realm=\"Phai Print\", charset=\"UTF-8\"")
+}
+
+/// ipps's certificate and key as phaid wrote them (the authority's after, if there is one).
+fn load_tls(conf: &Config) -> Result<phai_tls::server::ServerConfig, String> {
+    let (cp, kp) = (conf.cert.display(), conf.key.display());
+    let cert = std::fs::read(&conf.cert).map_err(|e| format!("{cp}: {e}"))?;
+    let key = std::fs::read(&conf.key).map_err(|e| format!("{kp}: {e}"))?;
+    let key = <[u8; 32]>::try_from(key.as_slice()).map_err(|_| format!("{kp}: not a P-256 key"))?;
+    let c = phai_tls::cert::Cert::parse(&cert).ok_or_else(|| format!("{cp}: not a certificate"))?;
+    let public = phai_crypto::p256::public_key(&key).ok_or_else(|| format!("{kp}: not a P-256 key"))?;
+    if !matches!(&c.key, phai_tls::cert::Key::P256(k) if k[..] == public[..]) {
+        return Err(format!("{cp} and {kp} do not match (being made?)"));
+    }
+    let mut chain = vec![cert];
+    if let Ok(ca) = std::fs::read(&conf.ca) {
+        chain.push(ca);
+    }
+    Ok(phai_tls::server::ServerConfig { chain, key, alpn: Vec::new() })
 }
 
 /// requested-attributes of a request (RFC 8011 4.2.5.1), empty when it names none.
@@ -720,6 +900,7 @@ pub fn job_attrs(j: &Job, base: &str, want: &[String], uptime: i32) -> Vec<Attr>
         Attr::int_value(ipp::INTEGER, "time-at-creation", j.created.min(i32::MAX as u64) as i32),
         if j.done > 0 { Attr::int_value(ipp::INTEGER, "time-at-completed", j.done.min(i32::MAX as u64) as i32) } else { Attr::new(ipp::NO_VALUE, "time-at-completed", b"") },
         Attr::int_value(ipp::INTEGER, "job-printer-up-time", uptime),
+        Attr::int_value(ipp::INTEGER, "job-impressions-completed", j.pages.min(i32::MAX as u32) as i32),
     ];
     if want.iter().any(|w| w == "all" || w == "job-description" || w == "job-status") {
         return all;
@@ -808,9 +989,19 @@ fn become_own_user(conf: &Config) -> io::Result<()> {
     let spool = conf.spool.to_string_lossy().into_owned();
     let who = phai_sys::account::system_user(USER, &spool).map_err(io::Error::other)?;
     phai_sys::account::own_dir(&spool, who, 0o750)?;
-    phai_sys::account::drop_to(who, &[]).map_err(|e| io::Error::other(format!("could not become {USER}: {e}; not serving")))?;
+    // with a sign-in asked, the group shadow is kept: passwords and closed accounts are read there
+    let groups: Vec<u32> = if conf.allow.is_empty() { Vec::new() } else { group_id("shadow").into_iter().collect() };
+    phai_sys::account::drop_to_with_groups(who, &[], &groups).map_err(|e| io::Error::other(format!("could not become {USER}: {e}; not serving")))?;
     println!("phai-print: port bound; running as {USER} ({}:{}) with no capabilities", who.0, who.1);
     Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn group_id(name: &str) -> Option<u32> {
+    std::fs::read_to_string("/etc/group").ok()?.lines().find_map(|l| {
+        let f: Vec<&str> = l.split(':').collect();
+        (f.len() > 2 && f[0] == name).then(|| f[2].parse().ok())?
+    })
 }
 
 #[cfg(not(target_os = "linux"))]

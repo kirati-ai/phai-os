@@ -11,6 +11,10 @@ license.workspace = true
 phai-http = { path = "../phai-http" }
 phai-font = { path = "../phai-font" }
 phai-gzip = { path = "../phai-gzip" }
+# พม3: ipps (RFC 7472) and who may print, checked against /etc/shadow
+phai-tls = { path = "../phai-tls" }
+phai-ssh = { path = "../phai-ssh" }
+phai-crypto = { path = "../phai-crypto" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 phai-sys = { path = "../phai-sys" }

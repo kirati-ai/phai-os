@@ -440,6 +440,26 @@ fn web_role_certificate(last: &mut (Vec<Option<std::time::SystemTime>>, Instant)
     *last = (files.iter().map(|f| std::fs::metadata(f).and_then(|m| m.modified()).ok()).collect(), Instant::now());
 }
 
+/// While the print role is on: ipps's certificate made again when the machine is renamed, the
+/// office's domain changes, it is taken away or the year runs out (looked at when those files
+/// change, and once an hour), as the web role's is.
+fn print_role_certificate(last: &mut (Vec<Option<std::time::SystemTime>>, Instant)) {
+    let files = ["/etc/hostname", "/etc/phai/dns.conf", "/etc/phai/dhcp.conf", crate::https::PRINT_CERT, crate::https::PRINT_KEY];
+    let seen: Vec<_> = files.iter().map(|f| std::fs::metadata(f).and_then(|m| m.modified()).ok()).collect();
+    if seen == last.0 && last.1.elapsed() < Duration::from_secs(3600) {
+        return;
+    }
+    match phai_sys::account::system_user(crate::print::USER, crate::print::SPOOL) {
+        Ok((_, gid)) => {
+            if let Err(e) = crate::https::print_cert(gid) {
+                eprintln!("phaid: the print role's certificate: {e}");
+            }
+        }
+        Err(e) => eprintln!("phaid: the print role's user: {e}"),
+    }
+    *last = (files.iter().map(|f| std::fs::metadata(f).and_then(|m| m.modified()).ok()).collect(), Instant::now());
+}
+
 /// PHP's service (stage ว3) linked while the web role is on and a site wants it, taken away when
 /// none does. `said`: PHP not on this machine is said once, not every 2 s.
 fn web_role_php(role_on: bool, said: &mut bool) {
@@ -550,10 +570,14 @@ pub fn start(http: Option<&str>, mdns: bool) {
         let _ = std::thread::Builder::new().name("web-role".into()).spawn(|| {
             let mut last = (Vec::new(), Instant::now());
             let mut said = false;
+            let mut print_last = (Vec::new(), Instant::now());
             loop {
                 let on = web_role_on();
                 if on {
                     web_role_certificate(&mut last);
+                }
+                if crate::services::print_on() {
+                    print_role_certificate(&mut print_last);
                 }
                 web_role_php(on, &mut said);
                 yield_ports(on);

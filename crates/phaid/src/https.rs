@@ -176,6 +176,22 @@ pub fn mail_cert(gid: u32) -> io::Result<bool> {
     role_cert(MAIL_CERT, MAIL_KEY, gid, &names, "mail")
 }
 
+/// The print role's certificate (blueprint 10.2, พม3: ipps on 631): the machine's names and
+/// addresses, its key readable by the group `phai-print` only; phai-print reads it again when the
+/// certificate's file changes.
+pub const PRINT_CERT: &str = "/etc/phai/tls/print.der";
+pub const PRINT_KEY: &str = "/etc/phai/tls/print.key";
+
+/// The print role's certificate made when needed; `gid`: the group `phai-print`'s.
+#[cfg(unix)]
+pub fn print_cert(gid: u32) -> io::Result<bool> {
+    static MAKING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = MAKING.lock().unwrap_or_else(|e| e.into_inner());
+    let domain = office_domain();
+    let names = vec![format!("{}.{domain}", hostname())];
+    role_cert(PRINT_CERT, PRINT_KEY, gid, &names, "print")
+}
+
 /// A role's certificate signed by the machine's authority for this machine's own names and
 /// addresses and `extra` names, its key readable by the group `gid` only (0640, root's). Made
 /// again when a name is missing (a site added, the machine renamed), under 30 days are left, the
