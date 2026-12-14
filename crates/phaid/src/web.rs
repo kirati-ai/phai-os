@@ -66,6 +66,10 @@ fn installed_on() -> Option<String> {
 }
 
 impl Work for Machine {
+    fn ca(&self) -> Option<Vec<u8>> {
+        crate::https::ca().ok().map(|(der, _)| der)
+    }
+
     fn status(&self) -> Result<Status, String> {
         let m = phai_sys::Machine::read().map_err(|e| e.to_string())?;
         let me = std::fs::read_to_string("/proc/self/status").unwrap_or_default();

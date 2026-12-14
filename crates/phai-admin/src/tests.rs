@@ -720,6 +720,15 @@ fn http_goes_to_https_once_installed() {
     assert!(a.handle_over(&odd, NOW, IpAddr::V4(Ipv4Addr::LOCALHOST), Over::Http).header("location").unwrap().starts_with("https://phai/"), "the machine's own name");
     let ca = request("GET", "/phai/phai-ca.crt", None, "");
     assert_ne!(a.handle_over(&ca, NOW, IpAddr::V4(Ipv4Addr::LOCALHOST), Over::Http).status, 301);
+    // บร3: /phai/ca and what it loads stay on HTTP (a phone takes the authority before it trusts
+    // HTTPS); the rest of the pages go to HTTPS
+    for path in ["/phai/ca", "/phai/ca-qr.svg", "/phai/style.css", "/phai/glass.js", "/phai/favicon.svg", "/phai/icon-32.png"] {
+        let res = a.handle_over(&request("GET", path, None, ""), NOW, IpAddr::V4(Ipv4Addr::LOCALHOST), Over::Http);
+        assert!(res.status != 301 && res.status != 308, "{path} {}", res.status);
+    }
+    for path in ["/phai/people", "/phai/login", "/phai/icon-32.png.html"] {
+        assert_eq!(a.handle_over(&request("GET", path, None, ""), NOW, IpAddr::V4(Ipv4Addr::LOCALHOST), Over::Http).status, 301, "{path}");
+    }
     // no HTTPS on this machine, or the CD: answered over HTTP as before
     assert_eq!(a.handle_over(&request("GET", "/phai/login", None, ""), NOW, IpAddr::V4(Ipv4Addr::LOCALHOST), Over::HttpOnly).status, 200);
     let cd = admin(false);

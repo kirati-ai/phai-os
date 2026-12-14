@@ -1,0 +1,127 @@
+# ใบรับรองของออฟฟิศ (/phai/ca, blueprint 10.3 บร3) of Phai Server's admin pages: a form for Phai OS,
+# designed in Phai Studio, answered as plain HTML by phaid (phai_surface::html). Anyone in the office
+# opens it, over HTTP too (a phone takes the authority here before it trusts HTTPS); each button
+# posts to /phai/ca and is answered with the file for that kind of machine. phaid puts the
+# fingerprint and the address in; the QR is a picture by the address phaid gives (/phai/ca-qr.svg).
+format = 1
+
+[form]
+name = "Ca"
+title = "ใบรับรองของออฟฟิศ"
+size = [420, 944]
+platform = "phai"
+
+[[control]]
+kind = "label"
+id = "heading"
+text = "ใบรับรองของออฟฟิศ"
+class = "heading"
+image = "key"
+bounds = [16, 12, 388, 48]
+
+[[control]]
+kind = "label"
+id = "intro"
+text = "ติดตั้งใบนี้ในแต่ละเครื่องครั้งเดียว แล้วหน้าเว็บ อีเมล และเครื่องพิมพ์ของออฟฟิศจะไม่เตือนว่าไม่ปลอดภัยอีก ใบนี้ใช้ได้กับชื่อของออฟฟิศและที่อยู่ภายในเท่านั้น ใช้ปลอมเป็นเว็บอื่นไม่ได้ เครื่อง Phai Desktop ที่เข้าร่วมออฟฟิศแล้วได้ใบนี้เองโดยไม่ต้องทำอะไร"
+bounds = [16, 64, 388, 96]
+
+[[control]]
+kind = "label"
+id = "print"
+text = ""
+class = "dim latin"
+bounds = [16, 164, 388, 100]
+
+[[control]]
+kind = "label"
+id = "l_windows"
+text = "Windows 10 และ 11"
+class = "subheading"
+bounds = [16, 274, 240, 32]
+
+[[control]]
+kind = "button"
+id = "windows"
+text = "ดาวน์โหลด"
+image = "install"
+bounds = [264, 274, 140, 32]
+on_click = "windows"
+
+[[control]]
+kind = "label"
+id = "s_windows"
+text = "เปิดไฟล์ที่ได้ › ติดตั้งใบรับรอง › เลือก เครื่องนี้ (Local Machine) › วางใบรับรองในที่เก็บนี้ › Trusted Root Certification Authorities › ถัดไป › เสร็จสิ้น แล้วปิดเบราว์เซอร์และเปิดใหม่"
+class = "dim"
+bounds = [16, 312, 388, 72]
+
+[[control]]
+kind = "label"
+id = "l_apple"
+text = "iPhone, iPad และ Mac"
+class = "subheading"
+bounds = [16, 394, 240, 32]
+
+[[control]]
+kind = "button"
+id = "apple"
+text = "ดาวน์โหลด"
+image = "install"
+bounds = [264, 394, 140, 32]
+on_click = "apple"
+
+[[control]]
+kind = "label"
+id = "s_apple"
+text = "iPhone และ iPad: เปิดหน้านี้ใน Safari แล้วกดดาวน์โหลด › การตั้งค่า › ดาวน์โหลดโปรไฟล์แล้ว › ติดตั้ง จากนั้น ทั่วไป › เกี่ยวกับ › การตั้งค่าความเชื่อถือใบรับรอง แล้วเปิดใบนี้ Mac: เปิดไฟล์ที่ได้ › การตั้งค่าระบบ › โปรไฟล์ › ติดตั้ง"
+class = "dim"
+bounds = [16, 432, 388, 92]
+
+[[control]]
+kind = "label"
+id = "l_android"
+text = "Android"
+class = "subheading"
+bounds = [16, 534, 240, 32]
+
+[[control]]
+kind = "button"
+id = "android"
+text = "ดาวน์โหลด"
+image = "install"
+bounds = [264, 534, 140, 32]
+on_click = "android"
+
+[[control]]
+kind = "label"
+id = "s_android"
+text = "การตั้งค่า › ความปลอดภัย › การเข้ารหัสและข้อมูลเข้าสู่ระบบ › ติดตั้งใบรับรอง › ใบรับรอง CA › ติดตั้งต่อไป แล้วเลือกไฟล์ที่ได้ (ชื่อเมนูต่างกันเล็กน้อยตามยี่ห้อเครื่อง)"
+class = "dim"
+bounds = [16, 572, 388, 72]
+
+[[control]]
+kind = "picture"
+id = "qr"
+text = "QR ของที่อยู่หน้านี้"
+bounds = [130, 664, 160, 160]
+
+[[control]]
+kind = "label"
+id = "scan"
+text = "สแกนเพื่อเปิดหน้านี้บนมือถือ"
+class = "center"
+bounds = [16, 828, 388, 20]
+
+[[control]]
+kind = "label"
+id = "address"
+text = ""
+class = "dim center"
+bounds = [16, 850, 388, 18]
+
+[[control]]
+kind = "label"
+id = "said"
+text = ""
+class = "danger"
+bounds = [16, 884, 388, 40]
+visible = false

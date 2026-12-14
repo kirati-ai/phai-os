@@ -11,6 +11,8 @@ use std::time::Duration;
 
 /// ทางเข้าออฟฟิศ, Phai VPN's gate page (gate.phf), answered by phai-vpn inside the tunnel
 pub mod gate;
+pub mod ca;
+mod ca_ui;
 mod gate_ui;
 mod grove;
 mod icons;
@@ -154,6 +156,10 @@ pub trait Work: Send + Sync {
     fn power(&self, what: Power) -> Result<(), String>;
     /// `apk list --installed`'s text, for the thanks page.
     fn packages(&self) -> String;
+    /// The office's authority (DER), for /phai/ca (blueprint 10.3 บร3); None where there is none.
+    fn ca(&self) -> Option<Vec<u8>> {
+        None
+    }
     /// 16 bytes from the kernel's random source.
     fn random(&self) -> [u8; 16];
     /// The 1 s of a PIN try (docs/admin.md 3); a test does not wait.
@@ -480,7 +486,7 @@ struct Who {
 
 /// A whole page: the head, the menu, `body`; `refresh` seconds for pages that keep themselves current.
 fn page(title: &str, here: &str, who: &Who, body: &str, refresh: Option<u32>) -> String {
-    let mut nav = vec![("/phai/", "สถานะ", "ok")];
+    let mut nav = vec![("/phai/", "สถานะ", "ok"), ("/phai/ca", "ใบรับรอง", "key")];
     if who.recovering {
         nav.push(("/phai/recover", "ตั้งรหัสผ่านใหม่", "key"));
     }
@@ -669,7 +675,10 @@ impl<W: Work> Admin<W> {
     /// HTTP (a phone installs from it before anything trusts the machine). Over HTTPS the session
     /// cookie is `Secure`, so it is never sent over HTTP.
     pub fn handle_over(&self, req: &Request, now: u64, from: IpAddr, over: Over) -> Response {
-        if over == Over::Http && req.path != "/phai/phai-ca.crt" && !matches!(self.work.status(), Ok(Status { installed_on: None, .. })) {
+        // the authority and its page stay on HTTP: a phone takes it there before it trusts HTTPS
+        // (with what the page itself loads: its look, its script and its pictures, nothing private)
+        let for_trust = matches!(req.path.as_str(), "/phai/phai-ca.crt" | "/phai/ca" | "/phai/ca-qr.svg" | "/phai/style.css" | "/phai/glass.js" | "/phai/favicon.svg" | "/phai/grove.svg") || (req.path.starts_with("/phai/icon-") && req.path.ends_with(".png"));
+        if over == Over::Http && !for_trust && !matches!(self.work.status(), Ok(Status { installed_on: None, .. })) {
             let get = req.method == "GET" || req.method == "HEAD";
             return Response::new(if get { 301 } else { 308 }).with("Location", &https_location(req.header("host"), &self.machine_name(""), &req.target));
         }
@@ -739,6 +748,18 @@ impl<W: Work> Admin<W> {
                 let px = path.trim_start_matches("/phai/icon-").trim_end_matches(".png").parse().unwrap_or(32);
                 Response::new(200).with("Content-Type", "image/png").with("Cache-Control", "max-age=3600").body(icons::favicon_png(px))
             }
+            ("/phai/ca", true, _) => html("ใบรับรองของออฟฟิศ", "/phai/ca", ca::body(self.work.ca().as_deref(), &host, None), None),
+            ("/phai/ca", false, "POST") => match (ca::asked(&String::from_utf8_lossy(&req.body)), self.work.ca()) {
+                (Some(kind), Some(der)) => {
+                    let (kind_type, name, bytes) = ca::file(kind, &der, &self.machine_name(""));
+                    Response::new(200).with("Content-Type", kind_type).with("Content-Disposition", &format!("attachment; filename=\"{name}\"")).body(bytes)
+                }
+                (_, der) => html("ใบรับรองของออฟฟิศ", "/phai/ca", ca::body(der.as_deref(), &host, Some("กดปุ่มดาวน์โหลดของเครื่องที่ใช้อยู่")), None),
+            },
+            ("/phai/ca-qr.svg", true, _) => match phai_qr::encode(format!("http://{host}/phai/ca").as_bytes(), phai_qr::Level::M) {
+                Ok(c) => Response::new(200).with("Content-Type", "image/svg+xml").body(c.to_svg(4).into_bytes()),
+                Err(_) => Response::new(404),
+            },
             ("/phai/qr.svg", true, _) => match phai_qr::encode(format!("http://{host}/phai/").as_bytes(), phai_qr::Level::M) {
                 Ok(c) => Response::new(200).with("Content-Type", "image/svg+xml").body(c.to_svg(4).into_bytes()),
                 Err(_) => Response::new(404),

@@ -11,6 +11,8 @@ license.workspace = true
 phai-http = { path = "../phai-http" }
 phai-qr = { path = "../phai-qr" }
 phai-sys = { path = "../phai-sys" }
+# the office authority's fingerprint on /phai/ca (SHA-256)
+phai-crypto = { path = "../phai-crypto" }
 phai-json = { path = "../phai-json" }
 # the installer's checks and words, the same as the screen's installer
 phai-install = { path = "../phai-install" }
