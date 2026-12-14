@@ -3,8 +3,8 @@
 //!
 //! /etc/phai/tls/ holds the machine's own authority (ca.der, ca.key: "Phai Server CA NAME",
 //! 10 years) and the server certificate it signs (server.der, server.key: NAME, NAME.local and
-//! the machine's addresses, 397 days). The server certificate is made again when it is missing,
-//! has under 30 days left, or no longer names this machine. The authority's certificate is at
+//! the machine's addresses, 90 days since บร2). The server certificate is made again when it is missing,
+//! has a third of its life left (บร2), or no longer names this machine. The authority's certificate is at
 //! /phai/phai-ca.crt (over HTTP too), so a phone or a browser can be told to trust it once.
 //! The web role's certificate (web.der, web.key) is made here too, for every site's name.
 //!
@@ -24,6 +24,9 @@ use std::net::IpAddr;
 use std::os::unix::fs::OpenOptionsExt;
 
 pub const DIR: &str = "/etc/phai/tls";
+/// บร2: a role's certificate lasts 90 days and is made again when a third of it is left, so a lost
+/// key is good for weeks, not a year, and a month is left to notice a renewal that fails.
+pub const DAYS: i64 = 90;
 pub const CA_PATH: &str = "/phai/phai-ca.crt";
 
 /// Random bytes for a key or a serial: an error when the kernel has none, never zeros (the
@@ -94,7 +97,7 @@ fn issue(what: &str, names: Vec<String>, ips: Vec<IpAddr>) -> io::Result<x509::M
     }
     let ca_cn = ca_subject_cn(&ca_der).unwrap_or_else(|| format!("Phai Server CA {}", hostname()));
     let serial: [u8; 16] = random()?;
-    let made = x509::make_server(&ca_cn, &ca_key, x509::key_from(random()?), &names, &ips, serial, now()).ok_or_else(|| io::Error::other(format!("making the {what} certificate")))?;
+    let made = x509::make_server_days(&ca_cn, &ca_key, x509::key_from(random()?), &names, &ips, serial, now(), DAYS).ok_or_else(|| io::Error::other(format!("making the {what} certificate")))?;
     let until = phai_tls::cert::Cert::parse(&made.der).map(|c| c.not_after).unwrap_or(0);
     let all: Vec<String> = names.iter().cloned().chain(ips.iter().map(|i| i.to_string())).collect();
     register(&format!("{}\t{until}\t{what}\t{}\n", serial.iter().map(|b| format!("{b:02x}")).collect::<String>(), all.join(",")));
@@ -112,11 +115,16 @@ fn register(line: &str) {
 
 /// Whether a certificate is good under the authority as it is now (signed by it, every name within
 /// its limits: one made before บร1 with an address outside is made again at once), names `names`
-/// and has over 30 days left.
+/// and has over a third of its life left (บร2).
 fn good_under(der: &[u8], ca_der: &[u8], names: &[String], ips: &[IpAddr]) -> bool {
     let (Some(c), Some(ca)) = (phai_tls::cert::Cert::parse(der), phai_tls::cert::Cert::parse(ca_der)) else { return false };
     let host = names.first().cloned().or_else(|| ips.first().map(|i| i.to_string())).unwrap_or_default();
-    c.not_after - now() > 30 * 86400 && names.iter().all(|n| c.names(n)) && phai_tls::cert::check_chain(&[der.to_vec()], &host, &[ca], now()).is_ok()
+    renew_at(c.not_before, c.not_after) > now() && names.iter().all(|n| c.names(n)) && phai_tls::cert::check_chain(&[der.to_vec()], &host, &[ca], now()).is_ok()
+}
+
+/// When a certificate is made again: a third of its life before it ends (30 days of 90).
+pub fn renew_at(not_before: i64, not_after: i64) -> i64 {
+    not_after - (not_after - not_before).max(0) / 3
 }
 
 /// The names within the authority's limits (those a certificate is checked against when it is fresh).

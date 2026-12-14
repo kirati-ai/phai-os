@@ -353,7 +353,10 @@ pub fn serve_https(addr: &str, admin: Arc<Admin<Machine>>, yields: bool) -> io::
         return Ok(());
     }
     let l = listen(addr)?;
-    let cfg = Arc::new(crate::https::config()?);
+    // บร2: the certificate looked at again once an hour and taken when it was made again; a
+    // connection open keeps the one it began with, so no one is cut
+    let mut cfg = Arc::new(crate::https::config()?);
+    let mut looked = Instant::now();
     eprintln!("phaid: admin pages on https://{addr}/phai/");
     let active = Arc::new(AtomicUsize::new(0));
     loop {
@@ -366,6 +369,14 @@ pub fn serve_https(addr: &str, admin: Arc<Admin<Machine>>, yields: bool) -> io::
         };
         if yields && WEB_ON.load(Ordering::SeqCst) {
             return Ok(());
+        }
+        if looked.elapsed() >= Duration::from_secs(3600) {
+            looked = Instant::now();
+            match crate::https::config() {
+                Ok(c) if c.chain != cfg.chain => cfg = Arc::new(c),
+                Ok(_) => {}
+                Err(e) => eprintln!("phaid: the admin pages' certificate: {e}"),
+            }
         }
         active.fetch_add(1, Ordering::SeqCst);
         let (a, n, c) = (admin.clone(), active.clone(), cfg.clone());
@@ -571,7 +582,16 @@ pub fn start(http: Option<&str>, mdns: bool) {
             let mut last = (Vec::new(), Instant::now());
             let mut said = false;
             let mut print_last = (Vec::new(), Instant::now());
+            let mut sql_looked = Instant::now();
             loop {
+                // บร2: the database role's certificate (the admin pages') made again when a third is
+                // left, and phai-sql started again to read it (it reads it only when it starts)
+                if sql_looked.elapsed() >= Duration::from_secs(3600) {
+                    sql_looked = Instant::now();
+                    if crate::sql::office() {
+                        crate::sql::start();
+                    }
+                }
                 let on = web_role_on();
                 if on {
                     web_role_certificate(&mut last);

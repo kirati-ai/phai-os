@@ -252,6 +252,12 @@ pub fn make_ca_limited(cn: &str, key: [u8; 32], serial: [u8; 16], now: i64, limi
 /// The server's certificate, signed by the authority: for these names and addresses,
 /// serverAuth only, 397 days (under the 398 browsers allow).
 pub fn make_server(ca_cn: &str, ca_key: &[u8; 32], key: [u8; 32], names: &[String], ips: &[IpAddr], serial: [u8; 16], now: i64) -> Option<Made> {
+    make_server_days(ca_cn, ca_key, key, names, ips, serial, now, 397)
+}
+
+/// The same for `days` days (บร2: an office's roles take 90, made again when a third is left).
+#[allow(clippy::too_many_arguments)]
+pub fn make_server_days(ca_cn: &str, ca_key: &[u8; 32], key: [u8; 32], names: &[String], ips: &[IpAddr], serial: [u8; 16], now: i64, days: i64) -> Option<Made> {
     let public = p256::public_key(&key)?;
     let ca_public = p256::public_key(ca_key)?;
     let mut san = Vec::new();
@@ -278,7 +284,7 @@ pub fn make_server(ca_cn: &str, ca_key: &[u8; 32], key: [u8; 32], names: &[Strin
         int(&serial),
         ecdsa_sha256(),
         name(ca_cn),
-        seq(&[time(now - 86400), time(now + 397 * 86400)]),
+        seq(&[time(now - 86400), time(now + days.clamp(1, 397) * 86400)]),
         name(&cn),
         spki(&public),
         tlv(0xA3, &exts),
@@ -567,6 +573,11 @@ mod tests {
         let (names, ips, out) = keep_within(Some(&c), vec!["phai-srv".into(), "www.example.com".into(), "phai-srv.local".into()], vec!["192.168.1.10".parse().unwrap(), "203.0.113.5".parse().unwrap()]);
         assert_eq!((names, ips, out), (vec!["phai-srv".to_string(), "phai-srv.local".into()], vec!["192.168.1.10".parse::<IpAddr>().unwrap()], vec!["www.example.com".to_string(), "203.0.113.5".into()]));
         assert_eq!(keep_within(None, vec!["a.com".into()], vec![]).0, ["a.com"]);
+        // บร2's 90 days (from a day before, for a clock a little behind), never past the 397 browsers allow
+        let short = Cert::parse(&make_server_days("Phai Server CA phai-srv", &key, key_from([6; 32]), &["phai-srv".into()], &[], [4; 16], NOW, 90).unwrap().der).unwrap();
+        assert_eq!((short.not_before, short.not_after), (NOW - 86400, NOW + 90 * 86400));
+        let long = Cert::parse(&make_server_days("Phai Server CA phai-srv", &key, key_from([6; 32]), &["phai-srv".into()], &[], [4; 16], NOW, 5000).unwrap().der).unwrap();
+        assert_eq!(long.not_after, NOW + 397 * 86400);
         // what the unlimited authority of the same key and name signed is good under the limited one
         let old = make_ca("Phai Server CA phai-srv", key, [1; 16], NOW - 400 * 86400).unwrap();
         assert_ne!(old.der, limited.der);

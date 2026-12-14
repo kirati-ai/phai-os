@@ -11,8 +11,8 @@
 //! - the firewall's line for port 3306, open to the office's own networks only (`lan`), added to
 //!   /etc/phai/firewall.conf when a machine installed before ฐ2 lacks it.
 //!
-//! [`settle`] does this whenever phaid starts and whenever Phai SQL changes the switch, so a
-//! service file put back by an update, a certificate made again (its 397 days, a new address) or
+//! [`settle`] does this whenever phaid starts, once an hour (บร2) and whenever Phai SQL changes the
+//! switch, so a service file put back by an update, a certificate made again (its 90 days, a new address) or
 //! a lost key are all made right again; the server is started again only when something it reads
 //! has changed: by `phai-init reload` when its service file changed (phai-init keeps each file as
 //! it read it, so `restart` alone would run the old line), by `restart` when only the certificate
