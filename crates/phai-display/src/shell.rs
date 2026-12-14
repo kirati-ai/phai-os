@@ -1993,7 +1993,7 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
     // 2026-12-03: "ตอนติดตั้ง ไม่ควรจะมี icon อะไรพวกนี้")
     if !s.live && !s.full_screen {
         let springs = SWELL.with(|m| phai_surface::Springs { all: m.borrow().iter().map(|(k, v)| (k.clone(), phai_surface::Spring { pos: *v, vel: 0.0, target: *v })).collect() });
-        phai_surface::draw(&mut Surface { c, look }, &crate::dock_ui::FORM, to_surface(crate::dock::area(w, h)), &crate::dock::live(&s.tasks), Some(&springs));
+        phai_surface::draw(&mut Surface { c, look }, &crate::dock_ui::FORM, to_surface(crate::dock::area(w, h)), &crate::dock::live(&s.tasks, None), Some(&springs));
     }
     // the program panel (Windows 11's Start as the example): the form programs.phf, standing on
     // the dock, drawn by phai-surface's launcher

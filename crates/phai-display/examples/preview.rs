@@ -170,7 +170,7 @@ fn main() {
     let unpinned_rows: Vec<(String, &'static str, bool)> = vec![("สลับไปหน้าต่างนี้".into(), "window", true), ("ปักไว้ที่ dock".into(), "pin", true), ("ย่อ".into(), "back", true), ("ขยายเต็มจอ".into(), "add", true), ("ปิด".into(), "close", true)];
     if a.iter().any(|v| v == "pinmenu" || v == "pinmenu2") {
         use phai_display::dock::Tile;
-        let live = phai_display::dock::live(&scene.tasks);
+        let live = phai_display::dock::live(&scene.tasks, None);
         let (rows, tile) = if a.iter().any(|v| v == "pinmenu2") { (&unpinned_rows, Tile::Win(0)) } else { (&pin_rows, Tile::App(1)) };
         let r = phai_display::dock::place(&live, lw, lh, tile).expect("the tile");
         scene.ctx = Some((&rows[..], (r.x + r.w / 2, r.y + 6)));

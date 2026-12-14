@@ -5456,6 +5456,14 @@ mod desk {
 
         /// The dock's state (dock.phf): the pinned programs, then the others with windows open.
         fn dock(&self) -> phai_surface::Live {
+            let held = match &self.dock_held {
+                Some((_, Some(cmd), _, true)) => Some((cmd.as_str(), self.ptr.0 as i32, self.ptr.1 as i32)),
+                _ => None,
+            };
+            self.dock_with(held)
+        }
+
+        fn dock_with(&self, held: Option<(&str, i32, i32)>) -> phai_surface::Live {
             let listed = self.listed();
             let titles: Vec<String> = listed.iter().map(|&i| self.title_of(i)).collect();
             let tasks: Vec<shell::Task> = listed
@@ -5463,7 +5471,7 @@ mod desk {
                 .zip(&titles)
                 .map(|(&i, t)| shell::Task { title: t, active: self.focus == Some((self.wins[i].client, self.wins[i].toplevel)), owner: self.owner_of(i), minimized: self.wins[i].minimized })
                 .collect();
-            phai_display::dock::live(&tasks)
+            phai_display::dock::live(&tasks, held)
         }
 
         /// The water drops: what is under the pointer swells, the rest springs back; while any
@@ -6251,6 +6259,28 @@ mod desk {
             }
         }
 
+        /// The carried tile of program `cmd` let go at `x`: before the dock's line a main program at
+        /// its place, after it back among the installed (or, not installed, open only until closed).
+        fn dock_drop(&mut self, cmd: &str, x: i32) {
+            let owners: Vec<shell::Owner> = self.listed().into_iter().map(|i| self.owner_of(i)).collect();
+            let (pins, kept) = (shell::pinned(), shell::kept());
+            let open = shell::after_line(&owners, &pins, &kept).1;
+            // where, on the dock as it stood (the tile still in its place)
+            let Some((before, at)) = phai_display::dock::drop_at(&self.dock_at_rest(), self.w(), self.h(), x, cmd, open) else { return };
+            let installed = shell::apps().iter().position(|a| a.cmd == cmd).is_some_and(|i| shell::installed_apps().contains(&i));
+            let cmds = |v: &[usize]| v.iter().map(|&i| shell::apps()[i].cmd.to_string()).collect::<Vec<_>>();
+            let (p, k) = shell::dropped(&cmds(&pins), &cmds(&kept), cmd, before, at, installed);
+            eprintln!("dock: {cmd} let go at x {x}: {} {at}; main {p:?}, installed {k:?}", if before { "before the line" } else { "after it" });
+            shell::set_pins(Some(p));
+            shell::set_kept(k);
+            self.keep_dock();
+        }
+
+        /// The dock's state with nothing carried.
+        fn dock_at_rest(&self) -> phai_surface::Live {
+            self.dock_with(None)
+        }
+
         /// The dock as it is now written to desktop.conf, so the machine started again shows it the
         /// same (the owner, 2026-12-14: "เปิดเครื่องมาใหม่ ต้องได้แบบก่อนปิดทุกครั้ง").
         fn keep_dock(&mut self) {
@@ -6308,20 +6338,11 @@ mod desk {
                 return;
             }
             // a dock tile held and dragged: past 6 pixels it moves, the others making room (ไผ่ stays)
-            // either side of the line (the owner, 2026-12-14): before it a main program, after it not
+            // carried along the dock (the owner, 2026-12-14: "เหมือน freeze ตอนหยิบ ให้เห็น ว่าหยิบออกมา แล้ววาง"):
+            // the dock stands still, the tile's icon follows the pointer, and where it goes is decided when let go
             if let Some((tile, Some(cmd), from, moving)) = self.dock_held.clone() {
                 let moving = moving || (cmd != "programs" && ((x - from.0).abs() > 6 || (y - from.1).abs() > 6));
                 if moving {
-                    let owners: Vec<shell::Owner> = self.listed().into_iter().map(|i| self.owner_of(i)).collect();
-                    let (pins, kept) = (shell::pinned(), shell::kept());
-                    let open = shell::after_line(&owners, &pins, &kept).1;
-                    if let Some((before, at)) = phai_display::dock::drop_at(&self.dock(), self.w(), self.h(), x, &cmd, open) {
-                        let installed = shell::apps().iter().position(|a| a.cmd == cmd).is_some_and(|i| shell::installed_apps().contains(&i));
-                        let cmds = |v: &[usize]| v.iter().map(|&i| shell::apps()[i].cmd.to_string()).collect::<Vec<_>>();
-                        let (p, k) = shell::dropped(&cmds(&pins), &cmds(&kept), &cmd, before, at, installed);
-                        shell::set_pins(Some(p));
-                        shell::set_kept(k);
-                    }
                     self.dock_held = Some((tile, Some(cmd), from, true));
                     self.full = true;
                     return;
@@ -6690,9 +6711,11 @@ mod desk {
                 return;
             }
             if !pressed {
-                if let Some((tile, _, _, moving)) = self.dock_held.take() {
+                if let Some((tile, cmd, _, moving)) = self.dock_held.take() {
                     if moving {
-                        self.keep_dock();
+                        if let Some(cmd) = cmd {
+                            self.dock_drop(&cmd, x);
+                        }
                     } else {
                         match tile {
                             phai_display::dock::Tile::App(k) => self.dock_open(k),

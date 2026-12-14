@@ -38,8 +38,9 @@ pub fn area(w: i32, h: i32) -> Rect {
 
 /// The form's state for the windows `tasks` (in the order they were opened): the pinned programs
 /// with their icons and dots, then the others with windows open (a program Phai has no picture
-/// for shows its first letter).
-pub fn live(tasks: &[Task]) -> Live {
+/// for shows its first letter). `held`: the program whose tile is carried and the pointer, the dock
+/// standing still under it until it is let go (the owner, 2026-12-14: "เหมือน freeze ตอนหยิบ").
+pub fn live(tasks: &[Task], held: Option<(&str, i32, i32)>) -> Live {
     let pins = shell::pinned();
     let with = |it: Item, o: &Owner| {
         let mut open = tasks.iter().filter(|t| t.owner == *o).peekable();
@@ -60,6 +61,11 @@ pub fn live(tasks: &[Task]) -> Live {
             Owner::Other(id) => Item::new(id.clone(), tasks.iter().find(|t| t.owner == o).map(|t| t.title).unwrap_or("")),
         };
         items.push(with(it, &o));
+    }
+    if let Some((cmd, x, y)) = held {
+        if let Some(it) = items.iter_mut().find(|it| it.id == cmd) {
+            it.lifted = Some((x, y));
+        }
     }
     let mut live = Live::default();
     crate::dock_ui::set_language(&mut live, &phai_surface::words::language());
@@ -134,7 +140,7 @@ mod tests {
             Task { title: "ไฟล์", active: true, owner: Owner::App(2), minimized: false },
             Task { title: "โปรแกรมอื่น", active: false, owner: Owner::Other("other".into()), minimized: false },
         ];
-        let live = live(&tasks);
+        let live = live(&tasks, None);
         let d = &live.docks[ID];
         assert_eq!(d.programs, shell::pinned().len());
         assert_eq!(d.items.len(), d.programs + 1, "the other program after the pinned");
@@ -149,6 +155,11 @@ mod tests {
         let t = place(&live, w, h, Tile::App(2)).unwrap();
         assert_eq!(hit(&live, w, h, t.x + 5, t.y + 5), Some(Tile::App(2)));
         assert_eq!(slot(&live, w, h, t.x + 3), Some(2));
+        // held: that tile is lifted to the pointer, the others stay
+        let held = super::live(&tasks, Some(("phai-files", 300, 700)));
+        let items = &held.docks[ID].items;
+        assert_eq!(items.iter().filter(|i| i.lifted.is_some()).map(|i| (i.id.as_str(), i.lifted)).collect::<Vec<_>>(), vec![("phai-files", Some((300, 700)))]);
+        assert_eq!(items.len(), d.items.len());
         assert_eq!(hit(&live, w, h, 5, 5), None);
         // dragged: left of the line among the main programs (never before ไผ่), right of it after them
         let ids: Vec<String> = d.items.iter().map(|i| i.id.clone()).collect();
@@ -160,5 +171,38 @@ mod tests {
         assert_eq!(drop_at(&live, w, h, main_last.x + main_last.w - 2, "phai-calc", 1), Some((true, d.programs)));
         // the held tile itself is not counted
         assert_eq!(drop_at(&live, w, h, main_last.x + main_last.w - 2, &ids[d.programs - 1], 1), Some((true, d.programs - 1)));
+    }
+
+    /// A tile dragged along the dock step by step, the dock laid out again at each step as
+    /// phai-display does (seen on the VM, 2026-12-14: the calculator dragged before the line, and an
+    /// installed program left the main ones).
+    #[test]
+    fn a_drag_step_by_step() {
+        let s = |v: &[&str]| v.iter().map(|c| c.to_string()).collect::<Vec<_>>();
+        let (w, h) = (1832, 1104);
+        let mut pins = s(&["programs", "settings", "ep1", "phai-files"]);
+        let mut kept = s(&["ep2"]);
+        let opened = s(&["phai-calc"]);
+        let lay = |pins: &[String], kept: &[String]| {
+            let open: Vec<&String> = opened.iter().filter(|c| !pins.contains(c) && !kept.contains(c)).collect();
+            let items: Vec<sdock::Item> = pins.iter().chain(open.iter().copied()).chain(kept.iter()).map(|c| sdock::Item::new(c.clone(), c.clone())).collect();
+            let mut live = Live::default();
+            live.docks.insert(ID.into(), sdock::Dock { items, programs: pins.len() });
+            (live, open.len())
+        };
+        let (live, _) = lay(&pins, &kept);
+        let from = place(&live, w, h, Tile::Win(0)).unwrap();
+        let to = place(&live, w, h, Tile::App(3)).unwrap();
+        let (x0, x1) = (from.x + from.w / 2, to.x + to.w);
+        for k in 1..=20 {
+            let x = x0 + (x1 - x0) * k / 20;
+            let (live, open) = lay(&pins, &kept);
+            if let Some((before, at)) = drop_at(&live, w, h, x, "phai-calc", open) {
+                (pins, kept) = shell::dropped(&pins, &kept, "phai-calc", before, at, false);
+            }
+            assert!(pins.contains(&"ep1".to_string()), "step {k}, x {x}: {pins:?} {kept:?}");
+        }
+        assert_eq!(pins, s(&["programs", "settings", "ep1", "phai-files", "phai-calc"]));
+        assert_eq!(kept, s(&["ep2"]));
     }
 }
