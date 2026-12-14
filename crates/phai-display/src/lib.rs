@@ -76,7 +76,7 @@ pub const PLEX_BOLD: &[u8] = include_bytes!("../../../assets/fonts/IBMPlexSansTh
 pub const SIGNS: &[u8] = include_bytes!("../../../assets/fonts/google-thai/sarabun/Sarabun-Regular.ttf");
 pub const SIGNS_BOLD: &[u8] = include_bytes!("../../../assets/fonts/google-thai/sarabun/Sarabun-SemiBold.ttf");
 
-const ICONS: [(&str, &str); 92] = [
+const ICONS: [(&str, &str); 95] = [
     ("wifi", include_str!("../../../assets/icons/wifi.svg")),
     ("bluetooth", include_str!("../../../assets/icons/bluetooth.svg")),
     // บลูทูธ's devices (2026-12-11)
@@ -137,6 +137,9 @@ const ICONS: [(&str, &str); 92] = [
     ("settings", include_str!("../../../assets/icons/settings.svg")),
     ("clock", include_str!("../../../assets/icons/clock.svg")),
     ("user", include_str!("../../../assets/icons/user.svg")),
+    ("people", include_str!("../../../assets/icons/people.svg")),
+    ("lock", include_str!("../../../assets/icons/lock.svg")),
+    ("gear", include_str!("../../../assets/icons/gear.svg")),
     ("sound", include_str!("../../../assets/icons/sound.svg")),
     ("mute", include_str!("../../../assets/icons/mute.svg")),
     ("battery", include_str!("../../../assets/icons/battery.svg")),

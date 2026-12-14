@@ -135,7 +135,7 @@ pub struct Files {
     thumb_tx: Option<Sender<(PathBuf, usize)>>,
     thumb_rx: Option<Receiver<Thumb>>,
     /// Each kind's colour icon at a size, made once.
-    icons: HashMap<(&'static str, usize), Picture>,
+    icons: HashMap<(&'static str, usize, phai_surface::Tone), Picture>,
     /// The window's place as last drawn (which rows are in view).
     area: Rect,
     /// What the status says of work, for a moment after it ends.
@@ -386,8 +386,18 @@ impl Files {
 
     /// A kind's colour icon at `px` (device pixels), made once.
     fn icon(&mut self, name: &'static str, px: usize) -> Picture {
-        if let Some(p) = self.icons.get(&(name, px)) {
+        self.icon_toned(name, px, phai_surface::Tone::Mine)
+    }
+
+    /// [`Files::icon`] in the colour of whose it is (Studio's [`phai_surface::Picture::toned`]), made once.
+    fn icon_toned(&mut self, name: &'static str, px: usize, tone: phai_surface::Tone) -> Picture {
+        if let Some(p) = self.icons.get(&(name, px, tone)) {
             return p.clone();
+        }
+        if tone != phai_surface::Tone::Mine {
+            let pic = self.icon(name, px).toned(tone);
+            self.icons.insert((name, px, tone), pic.clone());
+            return pic;
         }
         let pic = phai_display::app_icon(name, px)
             .map(|(argb, w, h)| {
@@ -403,7 +413,7 @@ impl Files {
                 Picture::new(w, h, rgba)
             })
             .unwrap_or_else(|| Picture::new(1, 1, vec![0u8; 4]));
-        self.icons.insert((name, px), pic.clone());
+        self.icons.insert((name, px, phai_surface::Tone::Mine), pic.clone());
         pic
     }
 
@@ -422,6 +432,8 @@ impl Files {
         let px = ((self.picture_px() as f32) * phai_ui::drawn::scale()).round() as usize;
         let shown: Vec<Entry> = self.entries.iter().filter(|e| self.show_hidden || !e.hidden).cloned().collect();
         let mut rows = Vec::with_capacity(shown.len());
+        // whether everyone can pass down to where the tab is (once, not per folder)
+        let reach = self.dir().map(fsys::others_reach).unwrap_or(false);
         // the home's folders by kind in Thai (Documents is เอกสาร), read once for the list
         let kinds = if shown.first().is_some_and(|e| e.path.parent() == Some(self.home.as_path())) { phai_sys::home::folders_of(&self.home) } else { Vec::new() };
         for e in &shown {
@@ -435,9 +447,15 @@ impl Files {
             let from = self.trashed.get(&e.path).map(|(f, _)| f.parent().map(|p| p.display().to_string()).unwrap_or_default());
             let mut r = Row::new(e.path.to_string_lossy(), name);
             let icon = given.map(|g| g.1).or(self.place_icons.get(&e.path).copied()).or(kind.map(|f| fsys::folder_icon(f.1))).unwrap_or(k.icon);
+            // a folder in the colour of whose it is, with badges of who may do what (Studio draws them)
+            let access = if e.dir && *self.at() != Loc::Machine { fsys::access(&e.path, reach) } else { None };
+            let tone = access.as_ref().map(|a| a.0).unwrap_or(phai_surface::Tone::Mine);
+            if let Some((_, badges)) = &access {
+                r.badges = badges.iter().map(|b| b.to_string()).collect();
+            }
             r.picture = Some(match self.thumbs.get(&e.path).filter(|t| t.0 == e.modified && self.picture_px() >= 36 && !self.settings.icons_only) {
                 Some(t) => t.2.clone(),
-                None => self.icon(icon, px),
+                None => self.icon_toned(icon, px, tone),
             });
             match self.view {
                 View::Details => {

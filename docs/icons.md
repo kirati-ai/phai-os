@@ -46,6 +46,9 @@ part of the subset.
 | `update` | อัปเดต | two arrows in a circle |
 | `settings` | ตั้งค่า | three sliders |
 | `user` | ผู้ใช้ | a person |
+| `people` | หลายคน (แชร์) | two people: a folder others can see |
+| `lock` | แม่กุญแจ (ดูได้อย่างเดียว) | a padlock: only to look at |
+| `gear` | ฟันเฟือง (ของระบบ) | a gear: the system's, managed by the machine |
 | `key` | กุญแจ (PIN) | a key |
 | `office` | ออฟฟิศ | a small building |
 | `power` | ปิดเครื่อง | the power sign |

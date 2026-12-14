@@ -537,6 +537,69 @@ pub fn windows_path(typed: &str, drives: &[Drive], home: &Path) -> Option<PathBu
     Some(at)
 }
 
+/// Whose a folder is and who may do what in it, for its colour and badges (docs/people-files.md, ฟ2;
+/// the owner, 2026-12-14: "ทั้ง server และ desktop จะต้องแสดงให้เห็นว่า ใครทำอะไรได้", "folder + ฟันเฟือง หรือ folder +
+/// user หรือ folder + user หลายๆ คน"): the system's (its owner below 1000, or nobody) grey with a gear;
+/// another person's blue with a person, and a lock when this person may only look; the person's own
+/// green, with people when others can reach it and read it (`others_reach`: every folder above lets
+/// everyone through, as a home at 0700 does not). None where it cannot be asked (not Linux).
+#[cfg(unix)]
+pub fn access(path: &Path, others_reach: bool) -> Option<(phai_surface::Tone, Vec<&'static str>)> {
+    use std::os::unix::fs::MetadataExt;
+    use phai_surface::Tone;
+    let m = fs::metadata(path).ok()?;
+    let me = my_uid();
+    let (owner, mode) = (m.uid(), m.mode());
+    let writable = may_write(path);
+    Some(if owner == me {
+        (Tone::Mine, if others_reach && mode & 0o004 != 0 { vec!["people"] } else { vec![] })
+    } else if owner < 1000 || owner == 65534 {
+        (Tone::System, vec!["gear"])
+    } else if writable {
+        (Tone::Others, vec!["user"])
+    } else {
+        (Tone::Others, vec!["user", "lock"])
+    })
+}
+
+#[cfg(not(unix))]
+pub fn access(_path: &Path, _others_reach: bool) -> Option<(phai_surface::Tone, Vec<&'static str>)> {
+    None
+}
+
+/// Whether everyone may pass through every folder from `/` down to `dir` (its search bit for others).
+#[cfg(unix)]
+pub fn others_reach(dir: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    dir.ancestors().all(|a| fs::metadata(a).is_ok_and(|m| m.mode() & 0o001 != 0))
+}
+
+#[cfg(not(unix))]
+pub fn others_reach(_dir: &Path) -> bool {
+    false
+}
+
+#[cfg(unix)]
+fn my_uid() -> u32 {
+    extern "C" {
+        fn getuid() -> u32;
+    }
+    // SAFETY: getuid(2) takes nothing and cannot fail.
+    unsafe { getuid() }
+}
+
+#[cfg(unix)]
+fn may_write(path: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    extern "C" {
+        fn access(path: *const std::ffi::c_char, mode: i32) -> i32;
+    }
+    let Ok(c) = std::ffi::CString::new(path.as_os_str().as_bytes()) else { return false };
+    // W_OK 2 (unistd.h)
+    // SAFETY: `c` is a NUL-terminated path living through the call.
+    unsafe { access(c.as_ptr(), 2) == 0 }
+}
+
 /// Whether the person may open what is at `path` (a folder: read and go in; a file: read), by
 /// access(2) with their own rights. What they may not open is not shown at all (the owner,
 /// 2026-12-14: "หรือไม่มีสิทธ์เลย ก็มองไม่เห็น folder นั้นๆ").
