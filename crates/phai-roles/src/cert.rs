@@ -69,6 +69,17 @@ fn ca_name(c: &phai_tls::cert::Cert) -> String {
     .unwrap_or_default()
 }
 
+/// What the window reads, by size and time: looked at every 2 s, read only when one changed (a
+/// register of thousands of lines is not read again while nothing is added).
+fn stamp() -> Vec<Option<(u64, SystemTime)>> {
+    ["issued", "revoked", "ca.der", "ca-next.der", "ca-old.der", "ca-next-taken"]
+        .iter()
+        .map(|f| format!("{DIR}/{f}"))
+        .chain(std::iter::once("/etc/phai/link/machines".to_string()))
+        .map(|f| std::fs::metadata(f).ok().and_then(|m| Some((m.len(), m.modified().ok()?))))
+        .collect()
+}
+
 impl Seen {
     pub fn read() -> Seen {
         let cert = |f: &str| std::fs::read(format!("{DIR}/{f}")).ok().and_then(|d| phai_tls::cert::Cert::parse(&d));
@@ -92,6 +103,7 @@ impl Seen {
     }
 
     /// A register to draw and test with (Windows, `--picture`).
+    #[cfg_attr(unix, allow(dead_code))]
     pub fn example(now: i64) -> Seen {
         let issued = [
             format!("a6cf328de17ebf67271463e6a6164f5e\t{}\tadmin pages\tphai-server,phai-server.local,192.168.1.10", now - 80 * DAY),
@@ -258,6 +270,7 @@ pub struct Cert {
     seen: Seen,
     real: bool,
     looked: Instant,
+    stamped: Vec<Option<(u64, SystemTime)>>,
     shown_for: (String, bool),
     confirm: Option<String>,
     /// the move's step pressed once, waiting for its confirm
@@ -270,7 +283,8 @@ impl Cert {
         let mut live = Live::default();
         crate::cert_ui::set_language(&mut live, &phai_surface::words::language());
         live.css = crate::cert_ui::sheet();
-        let mut c = Cert { live, seen, real, looked: Instant::now(), shown_for: (String::new(), false), confirm: None, step_confirm: false, job: None };
+        let stamped = if real { stamp() } else { vec![] };
+        let mut c = Cert { live, seen, real, looked: Instant::now(), stamped, shown_for: (String::new(), false), confirm: None, step_confirm: false, job: None };
         c.show();
         c
     }
@@ -320,6 +334,7 @@ impl Cert {
 
     fn read_again(&mut self) {
         if self.real {
+            self.stamped = stamp();
             self.seen = Seen::read();
         } else {
             self.seen.now = now().max(self.seen.now);
@@ -491,10 +506,11 @@ impl Program for Cert {
         }
         if self.real && self.looked.elapsed() >= LOOK_EVERY {
             self.looked = Instant::now();
-            let before = (self.seen.issued.len(), self.seen.revoked.len(), self.seen.phase, self.seen.taken, self.seen.machines);
-            let s = Seen::read();
-            if (s.issued.len(), s.revoked.len(), s.phase, s.taken, s.machines) != before {
-                self.seen = s;
+            let now_stamp = stamp();
+            // and once an hour, for the days left to count down in a window left open
+            if now_stamp != self.stamped || self.seen.now + 3600 <= now() {
+                self.stamped = now_stamp;
+                self.seen = Seen::read();
                 self.show();
                 again = true;
             }

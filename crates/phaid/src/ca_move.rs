@@ -29,9 +29,35 @@ pub fn next_cn(cn: &str) -> String {
     }
 }
 
+/// The revoked serials a revocation list still names (blueprint 10.3 "ออกใบหลายพันใบ"): those whose
+/// certificate has not ended a day ago by the register (`issued`'s `SERIAL<TAB>UNTIL...` lines). One
+/// not in the register stays (a list never forgets what it cannot judge). RFC 5280 3.3: an entry may
+/// leave the list once its certificate has expired; the day is for clocks that are behind.
+pub fn still_listed(revoked: Vec<(Vec<u8>, i64)>, issued: &str, now: i64) -> Vec<(Vec<u8>, i64)> {
+    let until: std::collections::HashMap<String, i64> = issued.lines().filter_map(|l| {
+        let mut f = l.split('\t');
+        Some((f.next()?.to_ascii_lowercase(), f.next()?.parse().ok()?))
+    }).collect();
+    revoked.into_iter().filter(|(serial, _)| {
+        let hex: String = serial.iter().map(|b| format!("{b:02x}")).collect();
+        until.get(&hex).is_none_or(|u| *u + 86_400 > now)
+    }).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_ended_certificate_leaves_the_list() {
+        let now = 1_797_000_000;
+        let issued = format!("a1\t{}\tmachine\td1.local\nb2\t{}\tmachine\td2.local\nC3\t{}\tweb\tx\n", now + 30 * 86_400, now - 2 * 86_400, now - 3_600);
+        let revoked = vec![(vec![0xa1], now - 10), (vec![0xb2], now - 10), (vec![0xc3], now - 10), (vec![0xd4], now - 10)];
+        let kept: Vec<Vec<u8>> = still_listed(revoked, &issued, now).into_iter().map(|(s, _)| s).collect();
+        // a1 still good; b2 ended two days ago; c3 an hour ago (kept a day); d4 not in the register
+        assert_eq!(kept, [vec![0xa1], vec![0xc3], vec![0xd4]]);
+        assert!(still_listed(vec![], "junk\n\t\n", now).is_empty());
+    }
 
     #[test]
     fn the_next_authority_s_name() {

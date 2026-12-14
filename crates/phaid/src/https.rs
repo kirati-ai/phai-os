@@ -434,7 +434,8 @@ pub fn crl() -> io::Result<Vec<u8>> {
     use std::os::unix::fs::PermissionsExt;
     let (ca_der, ca_key) = ca()?;
     let ca_c = phai_tls::cert::Cert::parse(&ca_der).ok_or_else(|| io::Error::other("the authority does not parse"))?;
-    let list = revoked_list(&std::fs::read_to_string(REVOKED).unwrap_or_default());
+    // only what has not ended (a list of every revocation ever would grow without end)
+    let list = crate::ca_move::still_listed(revoked_list(&std::fs::read_to_string(REVOKED).unwrap_or_default()), &std::fs::read_to_string(format!("{DIR}/issued")).unwrap_or_default(), now());
     let old = std::fs::read(CRL_FILE).ok().and_then(|d| phai_tls::cert::Crl::parse(&d));
     if let Some(l) = &old {
         let age = now() - l.this_update;
