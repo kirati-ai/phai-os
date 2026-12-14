@@ -292,6 +292,60 @@ pub fn make_server_days(ca_cn: &str, ca_key: &[u8; 32], key: [u8; 32], names: &[
     Some(Made { der: signed(tbs, ca_key)?, key })
 }
 
+/// A machine's certificate (บร4): clientAuth only, for `name` (its dNSName and common name), the
+/// key the machine made itself (`public`, an uncompressed P-256 point: its private half never
+/// leaves it), `days` days (at most 397).
+#[allow(clippy::too_many_arguments)]
+pub fn make_client(ca_cn: &str, ca_key: &[u8; 32], public: &[u8; 65], name_: &str, serial: [u8; 16], now: i64, days: i64) -> Option<Vec<u8>> {
+    let ca_public = p256::public_key(ca_key)?;
+    // a point on the curve, or nothing is signed (the shared x of 1 times it exists only then)
+    let mut one = [0u8; 32];
+    one[31] = 1;
+    phai_crypto::ecdsa::Curve::p256().shared(&one, public)?;
+    let exts = seq(&[
+        extension("2.5.29.19", true, seq(&[])),
+        extension("2.5.29.15", true, key_usage(&[0])),
+        extension("2.5.29.37", false, seq(&[oid("1.3.6.1.5.5.7.3.2")])),
+        extension("2.5.29.17", false, tlv(0x30, &tlv(0x82, name_.as_bytes()))),
+        extension("2.5.29.14", false, tlv(0x04, &key_id(public))),
+        extension("2.5.29.35", false, seq(&[tlv(0x80, &key_id(&ca_public))])),
+    ]);
+    let tbs = seq(&[
+        tlv(0xA0, &int(&[2])),
+        int(&serial),
+        ecdsa_sha256(),
+        name(ca_cn),
+        seq(&[time(now - 86400), time(now + days.clamp(1, 397) * 86400)]),
+        name(name_),
+        spki(public),
+        tlv(0xA3, &exts),
+    ]);
+    signed(tbs, ca_key)
+}
+
+/// The authority's revocation list (RFC 5280 5.1, v2): `revoked` (serial numbers as written in
+/// the certificates, and when), made `now`, the next by `next`, numbered `number` (cRLNumber, which
+/// only grows), with the authority key identifier (5.2.1).
+pub fn make_crl(ca_cn: &str, ca_key: &[u8; 32], revoked: &[(Vec<u8>, i64)], number: u64, now: i64, next: i64) -> Option<Vec<u8>> {
+    let ca_public = p256::public_key(ca_key)?;
+    let mut tbs = vec![int(&[1]), ecdsa_sha256(), name(ca_cn), time(now), time(next)];
+    if !revoked.is_empty() {
+        let list: Vec<Vec<u8>> = revoked.iter().map(|(s, t)| seq(&[int(s), time(*t)])).collect();
+        tbs.push(seq(&list));
+    }
+    let exts = seq(&[
+        extension("2.5.29.35", false, seq(&[tlv(0x80, &key_id(&ca_public))])),
+        extension("2.5.29.20", false, int(&number.to_be_bytes())),
+    ]);
+    tbs.push(tlv(0xA0, &exts));
+    signed(seq(&tbs), ca_key)
+}
+
+/// PEM for a DER revocation list.
+pub fn pem_crl(der: &[u8]) -> String {
+    armour("X509 CRL", der)
+}
+
 /// PEM for a DER certificate.
 pub fn pem(der: &[u8]) -> String {
     armour("CERTIFICATE", der)
@@ -601,7 +655,7 @@ mod tests {
 mod handshake_tests {
     use super::*;
     use crate::server::ServerConfig;
-    use crate::{cert::Cert, Tls, Verify};
+    use crate::{cert, cert::Cert, Identity, Tls, Verify};
     use std::io::{Read, Write};
     use std::net::{TcpListener, TcpStream};
 
@@ -634,6 +688,78 @@ mod handshake_tests {
         assert_eq!(&back, b"pong:ping!");
         assert_eq!(c.alpn.as_deref(), Some("http/1.1"));
         assert_eq!(server.join().unwrap().as_deref(), Some("http/1.1"));
+    }
+
+    /// บร4: a machine's certificate (its own key, clientAuth) presented when the server asks and
+    /// proven by CertificateVerify; judged by check_client against the CA and its revocation list:
+    /// good, then revoked, then a list from another CA refused; a client with none still connects
+    /// and the server sees no certificate; a certificate whose key the client does not hold fails.
+    #[test]
+    fn a_machine_proves_itself_and_can_be_revoked() {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+        let limits = Limits::office("office.home.arpa", "phai-server");
+        let ca = make_ca_limited("Phai Office CA", key_from([7; 32]), [1; 16], now, Some(&limits)).unwrap();
+        let srv = make_server_days("Phai Office CA", &ca.key, key_from([8; 32]), &["phai-server".into()], &[], [2; 16], now, 90).unwrap();
+        let desk_key = key_from([9; 32]);
+        let desk_pub = p256::public_key(&desk_key).unwrap();
+        let desk = make_client("Phai Office CA", &ca.key, &desk_pub, "desk-01.local", [3; 16], now, 90).unwrap();
+        assert!(make_client("Phai Office CA", &ca.key, &[4; 65], "x.local", [4; 16], now, 90).is_none(), "a point off the curve");
+        let roots = vec![Cert::parse(&ca.der).unwrap()];
+        let parsed = Cert::parse(&desk).unwrap();
+        assert!(parsed.for_clients() && !parsed.is_ca && parsed.dns_names == ["desk-01.local"]);
+        assert_eq!(cert::check_chain(&[desk.clone()], "desk-01.local", &roots, now).err(), Some(cert::Problem::NotAllowed("not for servers (extKeyUsage)")), "a machine's certificate is not a server's");
+        assert_eq!(cert::check_client(&[srv.der.clone()], &roots, None, now).err(), Some(cert::Problem::NotAllowed("not for clients (extKeyUsage)")));
+        // the lists: empty, then naming the machine's certificate
+        let empty = make_crl("Phai Office CA", &ca.key, &[], 1, now, now + 86400).unwrap();
+        let with = make_crl("Phai Office CA", &ca.key, &[(vec![3; 16], now)], 2, now, now + 86400).unwrap();
+        let l0 = cert::Crl::parse(&empty).unwrap();
+        let l1 = cert::Crl::parse(&with).unwrap();
+        assert!(l0.signed_by(&roots[0]) && l1.signed_by(&roots[0]) && l1.number == Some(2) && l1.next_update == Some(now + 86400));
+        assert!(!l0.revokes(&parsed) && l1.revokes(&parsed) && !l1.revokes(&Cert::parse(&srv.der).unwrap()));
+        let other = make_ca("Another CA", key_from([10; 32]), [1; 16], now).unwrap();
+        let foreign = cert::Crl::parse(&make_crl("Phai Office CA", &other.key, &[], 9, now, now + 86400).unwrap()).unwrap();
+        assert!(!foreign.signed_by(&roots[0]), "the same name, another key");
+        let mut bent = with.clone();
+        let at = bent.len() - 5;
+        bent[at] ^= 1;
+        assert!(cert::Crl::parse(&bent).is_none_or(|l| !l.signed_by(&roots[0])));
+
+        let run = |identity: Option<Identity>| {
+            let cfg = ServerConfig { chain: vec![srv.der.clone(), ca.der.clone()], key: srv.key, alpn: vec![] };
+            let l = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = l.local_addr().unwrap();
+            let server = std::thread::spawn(move || {
+                let (s, _) = l.accept().unwrap();
+                let mut t = Tls::accept_asking(s, &cfg)?;
+                let mut b = [0u8; 2];
+                t.read_exact(&mut b).map_err(crate::Error::Io)?;
+                t.write_all(b"ok").map_err(crate::Error::Io)?;
+                Ok::<_, crate::Error>(t.certificates.clone())
+            });
+            let s = TcpStream::connect(addr).unwrap();
+            let roots = vec![Cert::parse(&ca.der).unwrap()];
+            let client = match &identity {
+                Some(id) => Tls::connect_as(s, "phai-server", Verify::Roots(roots), &[], id),
+                None => Tls::connect(s, "phai-server", Verify::Roots(roots)),
+            };
+            if let Ok(mut c) = client {
+                let _ = c.write_all(b"hi");
+                let mut b = [0u8; 2];
+                let _ = c.read_exact(&mut b);
+            }
+            server.join().unwrap()
+        };
+        let seen = run(Some(Identity { chain: vec![desk.clone()], key: desk_key })).expect("the machine's handshake");
+        assert_eq!(seen, vec![desk.clone()]);
+        assert!(cert::check_client(&seen, &roots, Some(&l0), now).is_ok());
+        assert_eq!(cert::check_client(&seen, &roots, Some(&l1), now).err(), Some(cert::Problem::Revoked));
+        assert!(cert::check_client(&seen, &roots, Some(&foreign), now).is_err(), "a list not the CA's is never a pass");
+        assert_eq!(cert::check_client(&seen, &roots, None, now + 91 * 86400).err(), Some(cert::Problem::Expired));
+        assert!(run(None).expect("no certificate, still a handshake").is_empty());
+        assert!(matches!(run(Some(Identity { chain: vec![desk.clone()], key: key_from([11; 32]) })), Err(crate::Error::BadCertificateVerify)), "someone else's certificate");
+        // a name outside the CA's limits is refused although signed
+        let outside = make_client("Phai Office CA", &ca.key, &desk_pub, "bank.example", [5; 16], now, 90).unwrap();
+        assert!(cert::check_client(&[outside], &roots, None, now).is_err());
     }
 
     /// A relay's way of reading (phai-web's HTTPS): `read_one` takes one record and no more, what

@@ -124,6 +124,8 @@ pub enum SigAlg {
 #[derive(Debug, Clone)]
 pub struct Cert {
     pub der: Vec<u8>,
+    /// serialNumber's contents (RFC 5280 4.1.2.2), as a CRL names it.
+    pub serial: Vec<u8>,
     tbs: (usize, usize),
     issuer: (usize, usize),
     subject: (usize, usize),
@@ -398,6 +400,7 @@ impl Cert {
             key: key(spki)?,
             sig_alg: sig_alg(alg)?,
             signature: sig.body.get(1..)?.to_vec(),
+            serial: f.first()?.body.to_vec(),
             is_ca,
             dns_names,
             ip_addrs,
@@ -456,6 +459,11 @@ impl Cert {
     }
 
     /// An extKeyUsage, where there is one, with serverAuth or any purpose.
+    /// May authenticate a client (extKeyUsage clientAuth, RFC 5280 4.2.1.12), when it says.
+    pub fn for_clients(&self) -> bool {
+        self.ext_key_usage.as_ref().is_none_or(|u| u.iter().any(|o| o == "1.3.6.1.5.5.7.3.2" || o == ANY_EKU))
+    }
+
     fn for_servers(&self) -> bool {
         self.ext_key_usage.as_ref().is_none_or(|u| u.iter().any(|o| o == SERVER_AUTH || o == ANY_EKU))
     }
@@ -539,6 +547,8 @@ pub enum Problem {
     /// understood, a CA without keyCertSign or past its pathLenConstraint, not for servers, a name
     /// outside a CA's constraints).
     NotAllowed(&'static str),
+    /// On the CA's revocation list (บร4).
+    Revoked,
 }
 
 /// Checks `chain` (the server's certificates, its own first) for `host` at `now` against `roots`:
@@ -629,4 +639,153 @@ pub fn system_roots() -> Vec<Cert> {
         }
     }
     vec![]
+}
+
+/// A certificate revocation list (RFC 5280 5): who signed it, when it was made and when the next
+/// comes, and the serial numbers it revokes. Only a v2 list with no critical entry or list
+/// extension it does not understand is taken (5.2, 5.3: such a list must not be used).
+#[derive(Debug, Clone)]
+pub struct Crl {
+    pub der: Vec<u8>,
+    tbs: (usize, usize),
+    issuer: (usize, usize),
+    pub sig_alg: SigAlg,
+    pub signature: Vec<u8>,
+    pub this_update: i64,
+    pub next_update: Option<i64>,
+    /// cRLNumber (5.2.3), when it has one.
+    pub number: Option<u64>,
+    /// The serial numbers revoked (their INTEGER contents), with when.
+    pub revoked: Vec<(Vec<u8>, i64)>,
+}
+
+impl Crl {
+    pub fn parse(der_bytes: &[u8]) -> Option<Crl> {
+        let (top, _) = der(der_bytes)?;
+        let parts = items(top.body);
+        let (tbs, alg, sig) = (parts.first()?, parts.get(1)?, parts.get(2)?);
+        let f = items(tbs.body);
+        // version (v2 = 1), signature, issuer, thisUpdate, [nextUpdate], [revoked], [0] extensions
+        let mut i = 0;
+        if f.first()?.tag == 0x02 {
+            i = 1;
+        }
+        let issuer = f.get(i + 1)?;
+        let this_update = time(f.get(i + 2)?)?;
+        let mut rest = &f[i + 3..];
+        let mut next_update = None;
+        if let Some(t) = rest.first().filter(|t| t.tag == 0x17 || t.tag == 0x18) {
+            next_update = Some(time(t)?);
+            rest = &rest[1..];
+        }
+        let mut revoked = Vec::new();
+        let mut number = None;
+        for x in rest {
+            match x.tag {
+                0x30 => {
+                    for r in items(x.body) {
+                        let e = items(r.body);
+                        let serial = e.first().filter(|d| d.tag == 0x02)?;
+                        let when = time(e.get(1)?)?;
+                        // crlEntryExtensions: reasonCode and the like are read past; a critical
+                        // one (certificateIssuer, for an indirect list) is not ours to take
+                        if let Some(exts) = e.get(2) {
+                            for ext in items(exts.body) {
+                                let ep = items(ext.body);
+                                if ep.len() == 3 && ep[1].tag == 0x01 && ep[1].body.first().is_some_and(|&v| v != 0) {
+                                    return None;
+                                }
+                            }
+                        }
+                        revoked.push((serial.body.to_vec(), when));
+                    }
+                }
+                0xa0 => {
+                    let (exts, _) = der(x.body)?;
+                    for ext in items(exts.body) {
+                        let ep = items(ext.body);
+                        let id = oid(ep.first()?.body);
+                        let critical = ep.len() == 3 && ep[1].tag == 0x01 && ep[1].body.first().is_some_and(|&v| v != 0);
+                        match id.as_str() {
+                            "2.5.29.20" => {
+                                let (n, _) = der(ep.last()?.body)?;
+                                if n.body.len() <= 8 {
+                                    number = Some(n.body.iter().fold(0u64, |a, &b| (a << 8) | b as u64));
+                                }
+                            }
+                            "2.5.29.35" => {}
+                            _ if critical => return None,
+                            _ => {}
+                        }
+                    }
+                }
+                _ => return None,
+            }
+        }
+        let base = &der_bytes[..top.raw.len()];
+        Some(Crl {
+            tbs: span(base, tbs.raw),
+            issuer: span(base, issuer.raw),
+            sig_alg: sig_alg(alg)?,
+            signature: sig.body.get(1..)?.to_vec(),
+            this_update,
+            next_update,
+            number,
+            revoked,
+            der: base.to_vec(),
+        })
+    }
+
+    pub fn issuer(&self) -> &[u8] {
+        &self.der[self.issuer.0..self.issuer.1]
+    }
+
+    /// Made by `ca`: its name and its key's signature.
+    pub fn signed_by(&self, ca: &Cert) -> bool {
+        self.issuer() == ca.subject() && verify(&ca.key, self.sig_alg, &self.der[self.tbs.0..self.tbs.1], &self.signature)
+    }
+
+    /// Whether it revokes `c` (one of its issuer's certificates).
+    pub fn revokes(&self, c: &Cert) -> bool {
+        c.issuer() == self.issuer() && self.revoked.iter().any(|(s, _)| strip(s) == strip(&c.serial))
+    }
+}
+
+fn strip(b: &[u8]) -> &[u8] {
+    let n = b.iter().take_while(|&&x| x == 0).count();
+    &b[n.min(b.len().saturating_sub(1))..]
+}
+
+/// Checks a client's certificate (a machine's, บร4) at `now`: issued by one of `roots` directly,
+/// for clients, in its dates, within the CA's name constraints, and not revoked by `crl` (which
+/// must be that CA's, made by it; a list from elsewhere is a refusal, never a pass). The
+/// certificate, and the index of its root.
+pub fn check_client(chain: &[Vec<u8>], roots: &[Cert], crl: Option<&Crl>, now: i64) -> Result<(Cert, usize), Problem> {
+    let first = chain.first().ok_or(Problem::NoCertificate)?;
+    let leaf = Cert::parse(first).ok_or(Problem::Unreadable(0))?;
+    if leaf.unknown_critical.is_some() {
+        return Err(Problem::NotAllowed("a critical extension not understood"));
+    }
+    if leaf.is_ca || !leaf.for_clients() {
+        return Err(Problem::NotAllowed("not for clients (extKeyUsage)"));
+    }
+    if now > leaf.not_after {
+        return Err(Problem::Expired);
+    }
+    if now < leaf.not_before {
+        return Err(Problem::NotYetValid);
+    }
+    let i = roots.iter().position(|r| r.subject() == leaf.issuer() && leaf.signed_by(r)).ok_or(Problem::Untrusted)?;
+    if roots[i].constraints.as_ref().is_some_and(|c| !c.allow(&leaf.dns_names, &leaf.ip_addrs)) {
+        return Err(Problem::NotAllowed("a name outside the CA's constraints"));
+    }
+    if let Some(l) = crl {
+        if !l.signed_by(&roots[i]) {
+            return Err(Problem::NotAllowed("a revocation list not made by the CA"));
+        }
+        if l.revokes(&leaf) {
+            return Err(Problem::Revoked);
+        }
+    }
+    Ok((leaf, i))
 }

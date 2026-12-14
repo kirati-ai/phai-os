@@ -206,6 +206,14 @@ pub struct Tls<S: Read + Write> {
     res_master: Vec<u8>,
 }
 
+/// What a client presents when a server asks (บร4): its certificates, its own first, and the
+/// P-256 private key of the first.
+#[derive(Clone)]
+pub struct Identity {
+    pub chain: Vec<Vec<u8>>,
+    pub key: [u8; 32],
+}
+
 /// A session ticket (RFC 8446 4.6.1): what lets the next connection to the same server skip the
 /// certificate, with a fresh key exchange all the same (psk_dhe_ke). The PSK is a secret: kept in
 /// memory only.
@@ -425,6 +433,15 @@ impl<S: Read + Write> Tls<S> {
         Tls::handshake(io, host, verify, private, rnd, sid, alpn, None)
     }
 
+    /// The same, presenting `identity` when the server asks for a certificate (บร4: a machine's
+    /// certificate and its P-256 key); `certificates` stays the server's.
+    pub fn connect_as(io: S, host: &str, verify: Verify, alpn: &[&str], identity: &Identity) -> Result<Tls<S>, Error> {
+        let private: [u8; 32] = random()?;
+        let rnd: [u8; 32] = random()?;
+        let sid: [u8; 32] = random()?;
+        Tls::handshake_as(io, host, verify, private, rnd, sid, alpn, None, Some(identity))
+    }
+
     /// The same, with the random values given (for tests).
     pub fn connect_with(io: S, host: &str, verify: Verify, private: [u8; 32], rnd: [u8; 32], sid: [u8; 32]) -> Result<Tls<S>, Error> {
         Tls::handshake(io, host, verify, private, rnd, sid, &[], None)
@@ -432,6 +449,11 @@ impl<S: Read + Write> Tls<S> {
 
     #[allow(clippy::too_many_arguments)]
     fn handshake(io: S, host: &str, verify: Verify, private: [u8; 32], rnd: [u8; 32], sid: [u8; 32], alpn: &[&str], resume: Option<&Ticket>) -> Result<Tls<S>, Error> {
+        Tls::handshake_as(io, host, verify, private, rnd, sid, alpn, resume, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn handshake_as(io: S, host: &str, verify: Verify, private: [u8; 32], rnd: [u8; 32], sid: [u8; 32], alpn: &[&str], resume: Option<&Ticket>, identity: Option<&Identity>) -> Result<Tls<S>, Error> {
         let mut leaf: Option<cert::Cert> = None;
         let mut proven = false;
         let mut t = Tls::empty(io, host.to_string());
@@ -648,13 +670,35 @@ impl<S: Read + Write> Tls<S> {
         t.write_keys = Some(Keys::new(suite, &c_hs));
         let mut th_cf = th_sf.clone();
         if let Some(ctx) = asked {
-            // no certificate of ours: the context echoed and an empty certificate_list (4.4.2);
-            // the client's Finished then covers it (4.4.4), the application keys do not (7.1)
-            let mut c = vec![11, 0, 0, (1 + ctx.len() + 3) as u8, ctx.len() as u8];
-            c.extend_from_slice(&ctx);
-            c.extend_from_slice(&[0, 0, 0]);
+            // our certificate when we have one, else an empty certificate_list (4.4.2), the context
+            // echoed; then our CertificateVerify (4.4.3); the client's Finished covers them (4.4.4),
+            // the application keys do not (7.1)
+            let mut list = Vec::new();
+            for c in identity.map(|i| i.chain.as_slice()).unwrap_or(&[]) {
+                list.extend_from_slice(&[(c.len() >> 16) as u8, (c.len() >> 8) as u8, c.len() as u8]);
+                list.extend_from_slice(c);
+                list.extend_from_slice(&[0, 0]);
+            }
+            let mut body = vec![ctx.len() as u8];
+            body.extend_from_slice(&ctx);
+            body.extend_from_slice(&[(list.len() >> 16) as u8, (list.len() >> 8) as u8, list.len() as u8]);
+            body.extend_from_slice(&list);
+            let mut c = vec![11, (body.len() >> 16) as u8, (body.len() >> 8) as u8, body.len() as u8];
+            c.extend_from_slice(&body);
             t.write_record(22, &c, 0x0303)?;
             transcript.update(&c);
+            if let Some(id) = identity.filter(|i| !i.chain.is_empty()) {
+                let mut content = vec![0x20u8; 64];
+                content.extend_from_slice(b"TLS 1.3, client CertificateVerify\0");
+                content.extend_from_slice(&transcript.clone().finish());
+                let (r, s) = phai_crypto::p256::sign(&id.key, &phai_crypto::Sha256::digest(&content)).ok_or(Error::Protocol("our key is not a P-256 key".into()))?;
+                let sig = phai_crypto::p256::der_signature(&r, &s);
+                let mut cv = vec![15, 0, 0, (4 + sig.len()) as u8, 0x04, 0x03];
+                cv.extend_from_slice(&(sig.len() as u16).to_be_bytes());
+                cv.extend_from_slice(&sig);
+                t.write_record(22, &cv, 0x0303)?;
+                transcript.update(&cv);
+            }
             th_cf = transcript.clone().finish();
         }
         let fk = expand_label_with(h, &c_hs, "finished", &[], h.len());
@@ -875,7 +919,7 @@ fn alpn_chosen(b: &[u8]) -> Option<String> {
 }
 
 /// The certificate_list of a Certificate message (4.4.2): each entry's DER.
-fn parse_certificates(b: &[u8]) -> Vec<Vec<u8>> {
+pub(crate) fn parse_certificates(b: &[u8]) -> Vec<Vec<u8>> {
     let mut out = Vec::new();
     if b.is_empty() {
         return out;

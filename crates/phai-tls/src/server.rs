@@ -158,6 +158,17 @@ fn random32() -> std::io::Result<[u8; 32]> {
 impl<S: Read + Write> Tls<S> {
     /// The server's handshake over `io`; a `Tls` for the application data after it.
     pub fn accept(io: S, cfg: &ServerConfig) -> Result<Tls<S>, Error> {
+        Tls::accept_with(io, cfg, false)
+    }
+
+    /// The same, asking the client for its certificate (4.3.2, บร4: a machine's). A client may send
+    /// none; one it sends must be proven by its CertificateVerify (4.4.3), and is then in
+    /// `certificates` for the program to judge (cert::check_client: its CA, dates, revocation).
+    pub fn accept_asking(io: S, cfg: &ServerConfig) -> Result<Tls<S>, Error> {
+        Tls::accept_with(io, cfg, true)
+    }
+
+    fn accept_with(io: S, cfg: &ServerConfig, ask: bool) -> Result<Tls<S>, Error> {
         let mut t = Tls::empty(io, String::new());
         let mut m = t.handshake_message()?;
         let mut ch = parse_client_hello(&m).ok_or(Error::Protocol("a ClientHello that does not parse".into()))?;
@@ -265,6 +276,17 @@ impl<S: Read + Write> Tls<S> {
         let ee = handshake(8, &ee);
         transcript.update(&ee);
         t.write_record(22, &ee, 0x0303)?;
+        // CertificateRequest (4.3.2): an empty context, signature_algorithms ecdsa_secp256r1_sha256
+        if ask {
+            let mut cr_ext = Vec::new();
+            ext(&mut cr_ext, 13, &[0, 2, 0x04, 0x03]);
+            let mut body = vec![0];
+            body.extend_from_slice(&(cr_ext.len() as u16).to_be_bytes());
+            body.extend_from_slice(&cr_ext);
+            let cr = handshake(13, &body);
+            transcript.update(&cr);
+            t.write_record(22, &cr, 0x0303)?;
+        }
         // Certificate (4.4.2): empty context, each certificate with no extensions
         let mut list = Vec::new();
         for c in &cfg.chain {
@@ -302,9 +324,40 @@ impl<S: Read + Write> Tls<S> {
         t.write_keys = Some(Keys::new(suite, &s_ap));
         // the client's Finished, under its handshake keys
         t.read_keys = Some(Keys::new(suite, &c_hs));
-        let cf = t.handshake_message()?;
+        let mut cf = t.handshake_message()?;
+        if ask {
+            if cf.first() != Some(&11) || cf.get(4) != Some(&0) {
+                alert(&mut t, 10); // unexpected_message
+                return Err(Error::Protocol("no Certificate from the client after a CertificateRequest".into()));
+            }
+            let chain = crate::parse_certificates(&cf[4..]);
+            transcript.update(&cf);
+            if !chain.is_empty() {
+                let leaf = crate::cert::Cert::parse(&chain[0]).ok_or_else(|| {
+                    alert(&mut t, 42); // bad_certificate
+                    Error::Protocol("a client certificate that does not parse".into())
+                })?;
+                let cv = t.handshake_message()?;
+                let mut content = vec![0x20u8; 64];
+                content.extend_from_slice(b"TLS 1.3, client CertificateVerify\0");
+                content.extend_from_slice(&transcript.clone().finish());
+                let b = cv.get(4..).unwrap_or(&[]);
+                let ok = cv.first() == Some(&15) && b.len() >= 4 && b[..2] == [0x04, 0x03] && {
+                    let len = u16::from_be_bytes([b[2], b[3]]) as usize;
+                    b.get(4..4 + len).is_some_and(|sig| crate::cert::verify(&leaf.key, crate::cert::SigAlg::Ecdsa(phai_crypto::rsa::Hash::Sha256), &content, sig))
+                };
+                if !ok {
+                    alert(&mut t, 51);
+                    return Err(Error::BadCertificateVerify);
+                }
+                transcript.update(&cv);
+                t.certificates = chain;
+            }
+            cf = t.handshake_message()?;
+        }
+        let th_cf = transcript.clone().finish();
         let fk = expand_label_with(h, &c_hs, "finished", &[], h.len());
-        if cf.first() != Some(&20) || !crate::same(&hmac(h, &fk, &th_sf), cf.get(4..).unwrap_or(&[])) {
+        if cf.first() != Some(&20) || !crate::same(&hmac(h, &fk, &th_cf), cf.get(4..).unwrap_or(&[])) {
             alert(&mut t, 51); // decrypt_error
             return Err(Error::BadFinished);
         }
