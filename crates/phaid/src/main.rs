@@ -57,6 +57,7 @@ fn run(req: &Request, work: &Work) -> Result<Value, Fault> {
 
 mod desk;
 mod dir;
+mod acme;
 mod files;
 mod hostname;
 mod link;

@@ -103,6 +103,7 @@ fn role_words(role: &str) -> String {
         "vpn gate" => "ทางเข้าออฟฟิศ".into(),
         "machine" => "เครื่องในออฟฟิศ".into(),
         "by hand" => "ออกด้วยมือ".into(),
+        "acme" => "ขอเองผ่าน ACME".into(),
         other => other.to_string(),
     }
 }
@@ -137,7 +138,7 @@ pub fn entries(s: &Seen) -> Vec<Entry> {
         let (Some(serial), Some(until), Some(role)) = (f.first(), f.get(1).and_then(|u| u.parse::<i64>().ok()), f.get(2)) else { continue };
         let names = f.get(3).copied().unwrap_or("");
         // a role is one certificate at a time; a machine or a device is one per name
-        let key = if matches!(*role, "machine" | "by hand") { format!("{role}\t{names}") } else { role.to_string() };
+        let key = if matches!(*role, "machine" | "by hand" | "acme") { format!("{role}\t{names}") } else { role.to_string() };
         let newest = seen_keys.insert(key);
         let state = if revoked.contains(serial) {
             State::Revoked

@@ -31,7 +31,7 @@ pub const CA_PATH: &str = "/phai/phai-ca.crt";
 
 /// Random bytes for a key or a serial: an error when the kernel has none, never zeros (the
 /// audit's CRITICAL-01: a CA key made from `[0; 32]` would have been kept for 10 years).
-fn random<const N: usize>() -> io::Result<[u8; N]> {
+pub fn random<const N: usize>() -> io::Result<[u8; N]> {
     let mut b = [0u8; N];
     phai_sys::random::fill(&mut b)?;
     Ok(b)
@@ -435,6 +435,25 @@ pub fn issue_request(csr: &str, days: i64) -> io::Result<(String, String, i64)> 
     if names.is_empty() && r.ip_addrs.is_empty() {
         return Err(io::Error::other("the request names no machine"));
     }
+    issue_for(&r, names, days, "by hand")
+}
+
+/// A certificate for an ACME order (บร5, RFC 8555): the request already proven and its names the
+/// order's, 90 days, in the register as `acme`.
+pub fn issue_acme(csr_der: &[u8], names: &[String]) -> Result<String, String> {
+    let r = phai_tls::cert::Request::parse(csr_der).ok_or("not a certificate request")?;
+    issue_for(&r, names.to_vec(), DAYS, "acme").map(|(pem, _, _)| pem).map_err(|e| e.to_string())
+}
+
+/// Within the authority's name limits (บร1).
+pub fn within_office(name: &str) -> bool {
+    let Ok((ca_der, _)) = ca() else { return false };
+    let c = phai_tls::cert::Cert::parse(&ca_der);
+    let (_, _, out) = x509::keep_within(c.as_ref().and_then(|c| c.constraints.as_ref()), vec![name.to_string()], vec![]);
+    out.is_empty()
+}
+
+fn issue_for(r: &phai_tls::cert::Request, names: Vec<String>, days: i64, role: &str) -> io::Result<(String, String, i64)> {
     if names.len() + r.ip_addrs.len() > 100 {
         return Err(io::Error::other("more than 100 names"));
     }
@@ -450,6 +469,6 @@ pub fn issue_request(csr: &str, days: i64) -> io::Result<(String, String, i64)> 
     let until = phai_tls::cert::Cert::parse(&der).map(|c| c.not_after).unwrap_or(0);
     let hex: String = serial.iter().map(|b| format!("{b:02x}")).collect();
     let all: Vec<String> = names.iter().cloned().chain(r.ip_addrs.iter().map(|i| i.to_string())).collect();
-    register(&format!("{hex}\t{until}\tby hand\t{}\n", all.join(",")));
+    register(&format!("{hex}\t{until}\t{role}\t{}\n", all.join(",")));
     Ok((format!("{}{}", x509::pem(&der), x509::pem(&ca_der)), hex, until))
 }

@@ -248,6 +248,12 @@ impl Work for Machine {
     /// The office's own networks, the networks of this machine's links (an office on public
     /// addresses, IPv6's global ones), and those of `/etc/phai/admin-from`.
     fn office(&self, ip: IpAddr) -> bool {
+        in_office(ip)
+    }
+}
+
+fn in_office(ip: IpAddr) -> bool {
+    {
         let ip = match ip {
             IpAddr::V6(a) => a.to_ipv4_mapped().map(IpAddr::V4).unwrap_or(ip),
             v4 => v4,
@@ -280,6 +286,63 @@ fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
+/// The accounts of ACME's clients, kept over restarts (บร5).
+const ACME_ACCOUNTS: &str = "/etc/phai/tls/acme-accounts";
+
+static ACME: Mutex<Option<crate::acme::Acme>> = Mutex::new(None);
+
+/// What ACME needs from this machine: the authority's limits, http-01 asked over the office's
+/// network (RFC 8555 8.3: port 80, the name's own Host, no redirect followed), the register.
+struct AcmeOffice;
+
+impl crate::acme::Office for AcmeOffice {
+    fn allowed(&self, name: &str) -> bool {
+        crate::https::within_office(name)
+    }
+    fn validate(&self, name: &str, token: &str, key_auth: &str) -> Result<(), String> {
+        let res = phai_http::get(&format!("{name}:80"), &format!("/.well-known/acme-challenge/{token}")).map_err(|e| format!("{name}: {e}"))?;
+        if res.status != 200 {
+            return Err(format!("{name} answered {} at /.well-known/acme-challenge/{token}", res.status));
+        }
+        // the body is the key authorization; white space around it is allowed (8.3)
+        if String::from_utf8_lossy(&res.body).trim() != key_auth {
+            return Err(format!("{name} answered something other than the key authorization"));
+        }
+        Ok(())
+    }
+    fn issue(&self, csr: &[u8], names: &[String]) -> Result<String, String> {
+        crate::https::issue_acme(csr, names)
+    }
+    fn now(&self) -> i64 {
+        now() as i64
+    }
+    fn random(&self) -> [u8; 16] {
+        crate::https::random().unwrap_or_default()
+    }
+}
+
+/// An ACME request: over HTTPS only (RFC 8555 6.1), from the office only; the URLs given back are
+/// made of the Host the client used.
+fn acme(req: &phai_http::Request, peer: IpAddr, over: phai_admin::Over) -> phai_http::Response {
+    let host = req.header("host").unwrap_or("").trim();
+    let host_ok = !host.is_empty() && host.len() <= 260 && host.bytes().all(|b| b.is_ascii_alphanumeric() || b".-:[]".contains(&b));
+    let r = if over != phai_admin::Over::Https || !in_office(peer) || !host_ok {
+        crate::acme::Reply { status: 403, headers: vec![("Content-Type".into(), "text/plain".into())], body: b"ACME: over HTTPS, from the office\n".to_vec() }
+    } else {
+        let mut a = ACME.lock().unwrap_or_else(|e| e.into_inner());
+        let a = a.get_or_insert_with(|| crate::acme::Acme::new(Some(ACME_ACCOUNTS.into())));
+        let path = req.path.strip_prefix(crate::acme::PREFIX).unwrap_or("");
+        let method = if req.method == "HEAD" { "HEAD" } else { req.method.as_str() };
+        a.handle(method, path, &req.body, &format!("https://{host}"), &AcmeOffice)
+    };
+    let mut res = phai_http::Response::new(r.status);
+    for (n, v) in &r.headers {
+        res = res.with(n, v);
+    }
+    res.body = r.body;
+    res
+}
+
 /// What to send back for what was read (the HEAD flag with it); the CA's certificate (ร7) is
 /// answered here, everything else by the admin pages.
 fn response_for(read: Result<Option<phai_http::Request>, phai_http::Error>, admin: &Admin<Machine>, peer: IpAddr, tls: bool) -> Option<(phai_http::Response, bool)> {
@@ -291,6 +354,10 @@ fn response_for(read: Result<Option<phai_http::Request>, phai_http::Error>, admi
                 .with("Content-Disposition", "attachment; filename=\"phai-ca.crt\"");
             res.body = der;
             Some((res, req.method == "HEAD"))
+        }
+        Ok(Some(req)) if req.path == crate::acme::PREFIX || req.path.starts_with(&format!("{}/", crate::acme::PREFIX)) => {
+            let over = over(&req, peer, tls);
+            Some((acme(&req, peer, over), req.method == "HEAD"))
         }
         Ok(Some(req)) => {
             let over = over(&req, peer, tls);
