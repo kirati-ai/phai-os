@@ -112,8 +112,10 @@ impl App {
     }
 }
 
-/// The dock shows the first ones, the programs people use every day; the menu finds them all.
-pub const DOCK_APPS: usize = 9;
+/// The dock's main programs, the first of APPS: โปรแกรม, ตั้งค่าไผ่ and ไฟล์ไผ่ (the owner, 2026-12-14:
+/// "3 ตัวนี้ คือโปรแกรมหลัก"); after them come the programs the person installed, and the program
+/// panel finds them all.
+pub const DOCK_APPS: usize = 3;
 
 /// Phai Server's own desktop (blueprint 7.1 decision 42): set once at start from /etc/phai-release.
 static SERVER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -3193,10 +3195,11 @@ timezone = {tz}
         assert_eq!(d.dock.x + d.dock.w / 2, 640);
         assert_eq!(d.dock.bottom(), 800 - DOCK_GAP);
         assert!(d.wins[0].x > d.apps[6].right() + 10);
-        // seventeen windows open (seen on the VM, 2026-12-03): the dock still fits the screen
-        let d = dock(1280, 800, dock_apps(), 17);
+        // more windows open than fit (seventeen seen on the VM, 2026-12-03, with eight programs then; the
+        // dock has three since 2026-12-14): the dock still fits the screen, the rest in the program panel
+        let d = dock(1280, 800, dock_apps(), 40);
         assert!(d.dock.x >= 20 && d.dock.right() <= 1260, "{:?}", d.dock);
-        assert!(d.wins.len() < 17);
+        assert!(d.wins.len() < 40);
     }
 
     #[test]
@@ -3573,8 +3576,9 @@ timezone = {tz}
         assert_eq!(shown.len(), APPS.len() - 1);
         assert!(!shown.contains(&"wine winefile"));
         assert!(APPS.iter().all(|a| present(a.cmd, true)), "with Wine, all of them");
-        // the dock keeps its eight programs before About, never About's bamboo as a ninth
-        assert_eq!(APPS[..DOCK_APPS].iter().filter(|a| present(a.cmd, false)).count(), DOCK_APPS - 1);
+        // the dock's main three are Phai's own, there with or without Wine
+        assert_eq!(APPS[..DOCK_APPS].iter().map(|a| a.cmd).collect::<Vec<_>>(), ["programs", "settings", "phai-files"]);
+        assert_eq!(APPS[..DOCK_APPS].iter().filter(|a| present(a.cmd, false)).count(), DOCK_APPS);
         assert!(DESK_ICONS.iter().filter(|d| present(d.cmd, false)).all(|d| d.icon != "saphan"));
     }
 }

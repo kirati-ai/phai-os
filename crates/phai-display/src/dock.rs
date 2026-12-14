@@ -128,9 +128,9 @@ mod tests {
         assert_eq!(b.x + b.w / 2, w / 2, "in the middle");
         let t = place(&live, w, h, Tile::Win(0)).unwrap();
         assert_eq!(hit(&live, w, h, t.x + 5, t.y + 5), Some(Tile::Win(0)));
-        let t = place(&live, w, h, Tile::App(3)).unwrap();
-        assert_eq!(hit(&live, w, h, t.x + 5, t.y + 5), Some(Tile::App(3)));
-        assert_eq!(slot(&live, w, h, t.x + 3), Some(3));
+        let t = place(&live, w, h, Tile::App(2)).unwrap();
+        assert_eq!(hit(&live, w, h, t.x + 5, t.y + 5), Some(Tile::App(2)));
+        assert_eq!(slot(&live, w, h, t.x + 3), Some(2));
         assert_eq!(hit(&live, w, h, 5, 5), None);
     }
 }
