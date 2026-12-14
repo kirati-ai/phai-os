@@ -259,7 +259,21 @@ pub fn make_server(ca_cn: &str, ca_key: &[u8; 32], key: [u8; 32], names: &[Strin
 #[allow(clippy::too_many_arguments)]
 pub fn make_server_days(ca_cn: &str, ca_key: &[u8; 32], key: [u8; 32], names: &[String], ips: &[IpAddr], serial: [u8; 16], now: i64, days: i64) -> Option<Made> {
     let public = p256::public_key(&key)?;
+    let der = make_server_for(ca_cn, ca_key, &spki(&public), names, ips, serial, now, days)?;
+    Some(Made { der, key })
+}
+
+/// A server's certificate for a key someone else holds (บร5: from a certificate request; ACME):
+/// `spki` is its SubjectPublicKeyInfo as it came (P-256, P-384, RSA, Ed25519), put in as it is.
+#[allow(clippy::too_many_arguments)]
+pub fn make_server_for(ca_cn: &str, ca_key: &[u8; 32], spki_der: &[u8], names: &[String], ips: &[IpAddr], serial: [u8; 16], now: i64, days: i64) -> Option<Vec<u8>> {
     let ca_public = p256::public_key(ca_key)?;
+    // the key identifier: SHA-256 of the subjectPublicKey's bits (RFC 7093 2), as for our own keys
+    let bits = {
+        let (top, _) = crate::cert::der(spki_der)?;
+        let parts = crate::cert::items(top.body);
+        parts.get(1).filter(|b| b.tag == 0x03)?.body.get(1..)?.to_vec()
+    };
     let mut san = Vec::new();
     for n in names {
         san.extend(tlv(0x82, n.as_bytes())); // dNSName
@@ -275,7 +289,7 @@ pub fn make_server_days(ca_cn: &str, ca_key: &[u8; 32], key: [u8; 32], names: &[
         extension("2.5.29.15", true, key_usage(&[0])),
         extension("2.5.29.37", false, seq(&[oid("1.3.6.1.5.5.7.3.1")])),
         extension("2.5.29.17", false, tlv(0x30, &san)),
-        extension("2.5.29.14", false, tlv(0x04, &key_id(&public))),
+        extension("2.5.29.14", false, tlv(0x04, &Sha256::digest(&bits)[..20])),
         extension("2.5.29.35", false, seq(&[tlv(0x80, &key_id(&ca_public))])),
     ]);
     let cn = names.first().cloned().unwrap_or_else(|| "phai".into());
@@ -286,10 +300,10 @@ pub fn make_server_days(ca_cn: &str, ca_key: &[u8; 32], key: [u8; 32], names: &[
         name(ca_cn),
         seq(&[time(now - 86400), time(now + days.clamp(1, 397) * 86400)]),
         name(&cn),
-        spki(&public),
+        spki_der.to_vec(),
         tlv(0xA3, &exts),
     ]);
-    Some(Made { der: signed(tbs, ca_key)?, key })
+    signed(tbs, ca_key)
 }
 
 /// A machine's certificate (บร4): clientAuth only, for `name` (its dNSName and common name), the
@@ -760,6 +774,43 @@ mod handshake_tests {
         // a name outside the CA's limits is refused although signed
         let outside = make_client("Phai Office CA", &ca.key, &desk_pub, "bank.example", [5; 16], now, 90).unwrap();
         assert!(cert::check_client(&[outside], &roots, None, now).is_err());
+    }
+
+    /// บร5: certificate requests made by OpenSSL 3.5.4 (RSA 2048, P-256, P-384; tests/csr) read
+    /// and proven by their own signature, a changed byte refused; certificates made for their keys
+    /// check under the CA, with the request's key in them and the names asked for.
+    #[test]
+    fn requests_from_other_machines() {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+        let ca = make_ca_limited("Phai Office CA", key_from([12; 32]), [1; 16], now, Some(&Limits::office("office.home.arpa", "phai-server"))).unwrap();
+        let roots = vec![Cert::parse(&ca.der).unwrap()];
+        let files = [
+            ("rsa2048", include_str!("../tests/csr/rsa2048.pem"), Some("nas.office.home.arpa"), vec!["nas.office.home.arpa"], 1),
+            ("p256", include_str!("../tests/csr/p256.pem"), Some("camera-1.local"), vec![], 0),
+            ("p384", include_str!("../tests/csr/p384.pem"), Some("router.home.arpa"), vec!["router.home.arpa", "gw.home.arpa"], 0),
+        ];
+        for (i, (what, pem, cn, dns, ips)) in files.into_iter().enumerate() {
+            let r = cert::Request::from_pem(pem).unwrap_or_else(|| panic!("{what}"));
+            assert_eq!(r.common_name.as_deref(), cn, "{what}");
+            assert_eq!(r.dns_names, dns, "{what}");
+            assert_eq!(r.ip_addrs.len(), ips, "{what}");
+            let mut names = r.dns_names.clone();
+            if names.is_empty() {
+                names.push(r.common_name.clone().unwrap());
+            }
+            let der = make_server_for("Phai Office CA", &ca.key, &r.spki, &names, &r.ip_addrs, [20 + i as u8; 16], now, 397).unwrap();
+            let c = Cert::parse(&der).unwrap();
+            assert_eq!(format!("{:?}", c.key), format!("{:?}", r.key), "{what}: the request's key");
+            assert!(cert::check_chain(&[der.clone()], &names[0], &roots, now).is_ok(), "{what}");
+            // a byte of the request changed: its signature no longer holds
+            let body = cert::base64(pem.split("-----").nth(2).unwrap());
+            let mut bent = body.clone();
+            bent[40] ^= 1;
+            assert!(cert::Request::parse(&bent).is_none(), "{what}: changed");
+            assert!(cert::Request::parse(&body).is_some());
+        }
+        assert!(cert::Request::from_pem("-----BEGIN CERTIFICATE REQUEST-----\nAAAA\n-----END CERTIFICATE REQUEST-----").is_none());
+        assert!(cert::Request::from_pem("nothing").is_none());
     }
 
     /// A relay's way of reading (phai-web's HTTPS): `read_one` takes one record and no more, what

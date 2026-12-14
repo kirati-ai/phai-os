@@ -802,3 +802,86 @@ pub fn check_client(chain: &[Vec<u8>], roots: &[Cert], crl: Option<&Crl>, now: i
     }
     Ok((leaf, i))
 }
+
+/// A certificate request (PKCS #10, RFC 2986), as a router, a NAS or a camera makes one (บร5): its
+/// key (the SubjectPublicKeyInfo as it came, and read), the common name and the names it asks for
+/// (subjectAltName in an extensionRequest, PKCS #9), proven by its own signature.
+#[derive(Debug, Clone)]
+pub struct Request {
+    /// The SubjectPublicKeyInfo, DER as in the request (put as it is in the certificate).
+    pub spki: Vec<u8>,
+    pub key: Key,
+    pub common_name: Option<String>,
+    pub dns_names: Vec<String>,
+    pub ip_addrs: Vec<std::net::IpAddr>,
+}
+
+impl Request {
+    /// Read and checked: a request whose signature does not verify with its own key is none.
+    pub fn parse(der_bytes: &[u8]) -> Option<Request> {
+        let (top, _) = der(der_bytes)?;
+        let parts = items(top.body);
+        let (info, alg, sig) = (parts.first()?, parts.get(1)?, parts.get(2)?);
+        let f = items(info.body);
+        // version 0, subject, subjectPKInfo, [0] attributes
+        if f.first()?.tag != 0x02 || f.first()?.body != [0] {
+            return None;
+        }
+        let subject = f.get(1)?;
+        let spki = f.get(2)?;
+        let key = key(spki)?;
+        let alg = sig_alg(alg)?;
+        if !verify(&key, alg, info.raw, sig.body.get(1..)?) {
+            return None;
+        }
+        let mut common_name = None;
+        for rdn in items(subject.body) {
+            for atv in items(rdn.body) {
+                let a = items(atv.body);
+                if a.len() == 2 && oid(a[0].body) == "2.5.4.3" {
+                    common_name = Some(String::from_utf8_lossy(a[1].body).into_owned());
+                }
+            }
+        }
+        let (mut dns_names, mut ip_addrs) = (Vec::new(), Vec::new());
+        for attrs in f.iter().skip(3).filter(|x| x.tag == 0xa0) {
+            for attr in items(attrs.body) {
+                let a = items(attr.body);
+                if a.len() != 2 || oid(a.first()?.body) != "1.2.840.113549.1.9.14" {
+                    continue;
+                }
+                for exts in items(a[1].body) {
+                    for e in items(exts.body) {
+                        let ep = items(e.body);
+                        if oid(ep.first()?.body) != "2.5.29.17" {
+                            continue;
+                        }
+                        let (seq, _) = der(ep.last()?.body)?;
+                        for n in items(seq.body) {
+                            match (n.tag, n.body.len()) {
+                                (0x82, _) => dns_names.push(String::from_utf8_lossy(n.body).to_ascii_lowercase()),
+                                (0x87, 4) => ip_addrs.push(std::net::IpAddr::from(<[u8; 4]>::try_from(n.body).ok()?)),
+                                (0x87, 16) => ip_addrs.push(std::net::IpAddr::from(<[u8; 16]>::try_from(n.body).ok()?)),
+                                _ => {}
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Some(Request { spki: spki.raw.to_vec(), key, common_name, dns_names, ip_addrs })
+    }
+
+    /// From PEM text (`CERTIFICATE REQUEST`, or `NEW CERTIFICATE REQUEST` as older programs write).
+    pub fn from_pem(text: &str) -> Option<Request> {
+        for label in ["CERTIFICATE REQUEST", "NEW CERTIFICATE REQUEST"] {
+            let begin = format!("-----BEGIN {label}-----");
+            if let Some(a) = text.find(&begin) {
+                let body = &text[a + begin.len()..];
+                let b = body.find(&format!("-----END {label}-----"))?;
+                return Request::parse(&base64(&body[..b]));
+            }
+        }
+        None
+    }
+}
