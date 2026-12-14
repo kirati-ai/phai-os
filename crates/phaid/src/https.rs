@@ -7,6 +7,15 @@
 //! has under 30 days left, or no longer names this machine. The authority's certificate is at
 //! /phai/phai-ca.crt (over HTTP too), so a phone or a browser can be told to trust it once.
 //! The web role's certificate (web.der, web.key) is made here too, for every site's name.
+//!
+//! บร1 (blueprint 10.3): the authority is limited to the office's names (nameConstraints: the
+//! office's domain, this machine's name, localhost, .local, .home.arpa, .internal, and the private
+//! addresses), so its key, were it to leak, could not pass for any name outside on the machines that
+//! trust it. An authority made before บร1 is made again with the limits and the same key and name, so
+//! what it signed stays good and the machines that trust the old certificate trust what it signs;
+//! the old one is kept as ca-unlimited.der. A domain or a machine name set later widens the limits
+//! the same way. A name outside them is left out of the certificates (said in the log). Every
+//! certificate made is written at the end of `issued`, the register (serial, until, role, names).
 
 use phai_tls::server::ServerConfig;
 use phai_tls::x509;
@@ -39,20 +48,82 @@ fn hostname() -> String {
     std::fs::read_to_string("/etc/hostname").ok().map(|h| h.trim().to_string()).filter(|h| !h.is_empty()).unwrap_or_else(|| "phai".into())
 }
 
-/// The authority's certificate (DER), made the first time.
+/// The authority's certificate (DER), made the first time, limited to the office's names.
 pub fn ca() -> io::Result<(Vec<u8>, [u8; 32])> {
     std::fs::create_dir_all(DIR)?;
     let (cert, key) = (format!("{DIR}/ca.der"), format!("{DIR}/ca.key"));
     if let (Ok(c), Ok(k)) = (std::fs::read(&cert), std::fs::read(&key)) {
         if let Ok(k) = <[u8; 32]>::try_from(k.as_slice()) {
-            return Ok((c, k));
+            let constraints = phai_tls::cert::Cert::parse(&c).and_then(|p| p.constraints);
+            let Some(limits) = x509::Limits::needed(constraints.as_ref(), &office_domain(), &hostname()) else { return Ok((c, k)) };
+            // made again with the same key and name: what it signed is still good
+            let cn = ca_subject_cn(&c).unwrap_or_else(|| format!("Phai Server CA {}", hostname()));
+            let Some(made) = x509::make_ca_limited(&cn, k, random()?, now(), Some(&limits)) else { return Ok((c, k)) };
+            if constraints.is_none() {
+                let _ = std::fs::write(format!("{DIR}/ca-unlimited.der"), &c);
+            }
+            write_ca(&made.der)?;
+            eprintln!("phaid: the authority limited to {} and the private addresses", limits.dns.join(", "));
+            return Ok((made.der, k));
         }
     }
-    let made = x509::make_ca(&format!("Phai Server CA {}", hostname()), x509::key_from(random()?), random()?, now()).ok_or_else(|| io::Error::other("making the CA"))?;
+    let limits = x509::Limits::office(&office_domain(), &hostname());
+    let made = x509::make_ca_limited(&format!("Phai Server CA {}", hostname()), x509::key_from(random()?), random()?, now(), Some(&limits)).ok_or_else(|| io::Error::other("making the CA"))?;
     write_secret(&key, &made.key)?;
-    std::fs::write(&cert, &made.der)?;
-    std::fs::write(format!("{DIR}/ca.pem"), x509::pem(&made.der))?;
+    write_ca(&made.der)?;
     Ok((made.der, made.key))
+}
+
+/// ca.der and ca.pem, each written whole and then renamed into place (read by the roles at any time).
+fn write_ca(der: &[u8]) -> io::Result<()> {
+    for (name, bytes) in [("ca.der", der.to_vec()), ("ca.pem", x509::pem(der).into_bytes())] {
+        let tmp = format!("{DIR}/{name}.new");
+        std::fs::write(&tmp, bytes)?;
+        std::fs::rename(&tmp, format!("{DIR}/{name}"))?;
+    }
+    Ok(())
+}
+
+/// A certificate signed by the authority for the names within its limits, written in the register.
+fn issue(what: &str, names: Vec<String>, ips: Vec<IpAddr>) -> io::Result<x509::Made> {
+    let (ca_der, ca_key) = ca()?;
+    let ca = phai_tls::cert::Cert::parse(&ca_der);
+    let (names, ips, out) = x509::keep_within(ca.as_ref().and_then(|c| c.constraints.as_ref()), names, ips);
+    if !out.is_empty() {
+        eprintln!("phaid: outside the office's names, left out of the {what} certificate: {}", out.join(", "));
+    }
+    let ca_cn = ca_subject_cn(&ca_der).unwrap_or_else(|| format!("Phai Server CA {}", hostname()));
+    let serial: [u8; 16] = random()?;
+    let made = x509::make_server(&ca_cn, &ca_key, x509::key_from(random()?), &names, &ips, serial, now()).ok_or_else(|| io::Error::other(format!("making the {what} certificate")))?;
+    let until = phai_tls::cert::Cert::parse(&made.der).map(|c| c.not_after).unwrap_or(0);
+    let all: Vec<String> = names.iter().cloned().chain(ips.iter().map(|i| i.to_string())).collect();
+    register(&format!("{}\t{until}\t{what}\t{}\n", serial.iter().map(|b| format!("{b:02x}")).collect::<String>(), all.join(",")));
+    Ok(made)
+}
+
+/// The register of certificates made, written at its end only.
+fn register(line: &str) {
+    use std::io::Write;
+    let f = std::fs::OpenOptions::new().append(true).create(true).mode(0o644).open(format!("{DIR}/issued"));
+    if let Err(e) = f.and_then(|mut f| f.write_all(line.as_bytes())) {
+        eprintln!("phaid: the certificates' register: {e}");
+    }
+}
+
+/// Whether a certificate is good under the authority as it is now (signed by it, every name within
+/// its limits: one made before บร1 with an address outside is made again at once), names `names`
+/// and has over 30 days left.
+fn good_under(der: &[u8], ca_der: &[u8], names: &[String], ips: &[IpAddr]) -> bool {
+    let (Some(c), Some(ca)) = (phai_tls::cert::Cert::parse(der), phai_tls::cert::Cert::parse(ca_der)) else { return false };
+    let host = names.first().cloned().or_else(|| ips.first().map(|i| i.to_string())).unwrap_or_default();
+    c.not_after - now() > 30 * 86400 && names.iter().all(|n| c.names(n)) && phai_tls::cert::check_chain(&[der.to_vec()], &host, &[ca], now()).is_ok()
+}
+
+/// The names within the authority's limits (those a certificate is checked against when it is fresh).
+fn within_ca(names: Vec<String>, ips: Vec<IpAddr>) -> (Vec<String>, Vec<IpAddr>) {
+    let c = std::fs::read(format!("{DIR}/ca.der")).ok().and_then(|d| phai_tls::cert::Cert::parse(&d)).and_then(|c| c.constraints);
+    let (n, i, _) = x509::keep_within(c.as_ref(), names, ips);
+    (n, i)
 }
 
 /// What the server certificate must name now: the host name, NAME.local, and the addresses.
@@ -74,14 +145,11 @@ pub fn config() -> io::Result<ServerConfig> {
     // the files are written by removing and making them again
     static MAKING: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _one = MAKING.lock().unwrap_or_else(|e| e.into_inner());
-    let (ca_der, ca_key) = ca()?;
+    let (ca_der, _) = ca()?;
     let (cert, key) = (format!("{DIR}/server.der"), format!("{DIR}/server.key"));
-    let (names, ips) = wanted();
-    let fresh = |der: &[u8]| {
-        phai_tls::cert::Cert::parse(der).is_some_and(|c| {
-            c.not_after - now() > 30 * 86400 && names.iter().take(2).all(|n| c.names(n))
-        })
-    };
+    let (all_names, all_ips) = wanted();
+    let (names, ips) = within_ca(all_names.clone(), all_ips.clone());
+    let fresh = |der: &[u8]| good_under(der, &ca_der, &names[..names.len().min(2)], &ips);
     if let (Ok(c), Ok(k)) = (std::fs::read(&cert), std::fs::read(&key)) {
         if let Ok(k) = <[u8; 32]>::try_from(k.as_slice()) {
             if fresh(&c) {
@@ -89,8 +157,7 @@ pub fn config() -> io::Result<ServerConfig> {
             }
         }
     }
-    let ca_cn = ca_subject_cn(&ca_der).unwrap_or_else(|| format!("Phai Server CA {}", hostname()));
-    let made = x509::make_server(&ca_cn, &ca_key, x509::key_from(random()?), &names, &ips, random()?, now()).ok_or_else(|| io::Error::other("making the server certificate"))?;
+    let made = issue("admin pages", all_names, all_ips)?;
     write_secret(&key, &made.key)?;
     std::fs::write(&cert, &made.der)?;
     eprintln!("phaid: a new HTTPS certificate for {}", names.join(", "));
@@ -205,19 +272,20 @@ fn role_cert(cert: &str, key: &str, gid: u32, extra: &[String], what: &str) -> i
             names.push(n.clone());
         }
     }
+    let (ca_der, _) = ca()?;
+    let (all_names, all_ips) = (names, ips);
+    let (names, ips) = within_ca(all_names.clone(), all_ips.clone());
     let key_ok = std::fs::metadata(key).is_ok_and(|m| {
         use std::os::unix::fs::MetadataExt;
         m.gid() == gid && m.permissions().mode() & 0o777 == 0o640
     });
     if let Ok(c) = std::fs::read(cert) {
-        let fresh = phai_tls::cert::Cert::parse(&c).is_some_and(|c| c.not_after - now() > 30 * 86400 && names.iter().all(|n| c.names(n)));
+        let fresh = good_under(&c, &ca_der, &names, &ips);
         if fresh && key_ok {
             return Ok(false);
         }
     }
-    let (ca_der, ca_key) = ca()?;
-    let ca_cn = ca_subject_cn(&ca_der).unwrap_or_else(|| format!("Phai Server CA {}", hostname()));
-    let made = x509::make_server(&ca_cn, &ca_key, x509::key_from(random()?), &names, &ips, random()?, now()).ok_or_else(|| io::Error::other(format!("making the {what} certificate")))?;
+    let made = issue(what, all_names, all_ips)?;
     // the key first, made 0600 and only then given to the group: never readable by others
     write_secret(key, &made.key)?;
     std::os::unix::fs::chown(key, Some(0), Some(gid))?;

@@ -4,6 +4,7 @@
 //! pages once the CA's certificate is installed in it, as with a router's or a printer's own pages.
 //! Keys and signatures: ECDSA P-256 with SHA-256 (phai-crypto p256, constant time).
 
+use crate::cert::Constraints;
 use phai_crypto::{p256, Sha256};
 use std::net::IpAddr;
 
@@ -138,14 +139,103 @@ pub fn key_from(random: [u8; 32]) -> [u8; 32] {
     k
 }
 
+/// The names an office's authority may sign for (RFC 5280 4.2.1.10, nameConstraints; blueprint
+/// 10.3 บร1): its own DNS names and the private address ranges, so that its key, were it to leak,
+/// could not be used to pass for google.com or a bank on the machines that trust it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Limits {
+    /// DNS subtrees: each name and every name under it ("home.arpa": home.arpa and x.home.arpa).
+    pub dns: Vec<String>,
+    /// Address ranges: an address and its prefix length.
+    pub ips: Vec<(IpAddr, u8)>,
+}
+
+impl Limits {
+    /// An office's: its domain (from Phai DNS or DHCP), the machine's own name, localhost, and the
+    /// names no one can buy (`local` RFC 6762, `home.arpa` RFC 8375, `internal` ICANN 2024); the
+    /// private ranges (RFC 1918, RFC 6598's shared 100.64/10, loopback, link-local, RFC 4193's fd00::/8).
+    pub fn office(domain: &str, host: &str) -> Limits {
+        let mut dns: Vec<String> = Vec::new();
+        for n in [domain, host, "localhost", "local", "home.arpa", "internal"] {
+            let n = n.trim().trim_end_matches('.').to_ascii_lowercase();
+            // a name a certificate may carry (letters, digits, - and .), no empty labels
+            let fine = !n.is_empty() && n.len() <= 253 && n.split('.').all(|l| !l.is_empty() && l.len() <= 63 && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'));
+            if fine && !dns.contains(&n) {
+                dns.push(n);
+            }
+        }
+        let v4 = |a: [u8; 4], p: u8| (IpAddr::from(a), p);
+        let mut ips = vec![v4([10, 0, 0, 0], 8), v4([172, 16, 0, 0], 12), v4([192, 168, 0, 0], 16), v4([100, 64, 0, 0], 10), v4([127, 0, 0, 0], 8), v4([169, 254, 0, 0], 16)];
+        ips.push(("fd00::".parse().unwrap(), 8));
+        ips.push(("fe80::".parse().unwrap(), 10));
+        ips.push(("::1".parse().unwrap(), 128));
+        Limits { dns, ips }
+    }
+
+    /// The limits an authority must have now: the office's own, with every name it was limited to
+    /// before (a name it signed stays signable); None when the authority's are enough already.
+    pub fn needed(old: Option<&Constraints>, domain: &str, host: &str) -> Option<Limits> {
+        let mut l = Limits::office(domain, host);
+        let Some(old) = old else { return Some(l) };
+        let new: Vec<String> = l.dns.iter().filter(|d| !old.allow(std::slice::from_ref(*d), &[])).cloned().collect();
+        if new.is_empty() {
+            return None;
+        }
+        l.dns = old.permitted_dns.clone();
+        l.dns.extend(new);
+        Some(l)
+    }
+
+    /// The extension's value: permittedSubtrees only (a GeneralSubtree each, its minimum 0 left out).
+    fn der(&self) -> Vec<u8> {
+        let mut trees = Vec::new();
+        for n in &self.dns {
+            trees.extend(seq(&[tlv(0x82, n.as_bytes())]));
+        }
+        for (ip, prefix) in &self.ips {
+            let bytes = match ip {
+                IpAddr::V4(v) => v.octets().to_vec(),
+                IpAddr::V6(v) => v.octets().to_vec(),
+            };
+            let bits = bytes.len() * 8;
+            let p = (*prefix as usize).min(bits);
+            let mask: Vec<u8> = (0..bytes.len()).map(|i| (0xffu16 << 8 >> (p.saturating_sub(i * 8).min(8))) as u8).collect();
+            let addr: Vec<u8> = bytes.iter().zip(&mask).map(|(a, m)| a & m).collect();
+            trees.extend(seq(&[tlv(0x87, &[addr, mask].concat())]));
+        }
+        seq(&[tlv(0xa0, &trees)])
+    }
+}
+
+/// The names and addresses within the authority's limits, and those left out.
+pub fn keep_within(c: Option<&Constraints>, names: Vec<String>, ips: Vec<IpAddr>) -> (Vec<String>, Vec<IpAddr>, Vec<String>) {
+    let Some(c) = c else { return (names, ips, Vec::new()) };
+    let mut out = Vec::new();
+    let names = names.into_iter().filter(|n| c.allow(std::slice::from_ref(n), &[]) || { out.push(n.clone()); false }).collect();
+    let ips = ips.into_iter().filter(|i| c.allow(&[], &[*i]) || { out.push(i.to_string()); false }).collect();
+    (names, ips, out)
+}
+
 /// The authority: self-signed, CA:TRUE, may sign certificates.
 pub fn make_ca(cn: &str, key: [u8; 32], serial: [u8; 16], now: i64) -> Option<Made> {
+    make_ca_limited(cn, key, serial, now, None)
+}
+
+/// The authority with its names limited (`limits`), the constraint marked critical as RFC 5280
+/// says a CA must: a program that cannot read it refuses the CA rather than trust it unlimited.
+/// Made again with the key of an older authority and its name, it signs as that one did, so the
+/// certificates it signed stay good (บร1's move from the unlimited CA).
+pub fn make_ca_limited(cn: &str, key: [u8; 32], serial: [u8; 16], now: i64, limits: Option<&Limits>) -> Option<Made> {
     let public = p256::public_key(&key)?;
-    let exts = seq(&[
+    let mut parts = vec![
         extension("2.5.29.19", true, seq(&[tlv(0x01, &[0xff])])),
         extension("2.5.29.15", true, key_usage(&[0, 5, 6])),
         extension("2.5.29.14", false, tlv(0x04, &key_id(&public))),
-    ]);
+    ];
+    if let Some(l) = limits {
+        parts.push(extension("2.5.29.30", true, l.der()));
+    }
+    let exts = seq(&parts);
     let tbs = seq(&[
         tlv(0xA0, &int(&[2])),
         int(&serial),
@@ -414,6 +504,77 @@ mod tests {
         let lan = inter(vec![tlv(0x87, &[10, 0, 0, 0, 255, 0, 0, 0])], vec![]);
         assert!(check(vec![leaf(&[], &[&[10, 1, 2, 3]]), lan.clone()], "10.1.2.3").is_ok());
         assert_eq!(check(vec![leaf(&[], &[&[192, 168, 1, 1]]), lan], "192.168.1.1").map(|_| ()), outside);
+    }
+
+    /// บร1: an office's authority signs only its own names and the private addresses, and the
+    /// same authority made again with its name limits keeps what it signed before good.
+    #[test]
+    fn an_offices_authority_is_limited_to_its_names() {
+        let l = Limits::office("Office.Example.", "phai-srv");
+        assert_eq!(l.dns, ["office.example", "phai-srv", "localhost", "local", "home.arpa", "internal"]);
+        // a domain that is no name is left out, never written as a constraint
+        assert_eq!(Limits::office("bad name", "").dns, ["localhost", "local", "home.arpa", "internal"]);
+        let key = key_from([5; 32]);
+        let limited = make_ca_limited("Phai Server CA phai-srv", key, [3; 16], NOW, Some(&l)).unwrap();
+        let root = Cert::parse(&limited.der).unwrap();
+        let c = root.constraints.clone().expect("nameConstraints read back");
+        assert!(c.permitted_ip.contains(&(vec![172, 16, 0, 0], vec![255, 240, 0, 0])), "{:?}", c.permitted_ip);
+        assert!(c.permitted_ip.contains(&(vec![100, 64, 0, 0], vec![255, 192, 0, 0])));
+        let mut fd = vec![0u8; 16];
+        fd[0] = 0xfd;
+        let mut fd_mask = vec![0u8; 16];
+        fd_mask[0] = 0xff;
+        assert!(c.permitted_ip.contains(&(fd, fd_mask)));
+        let leaf = |names: &[&str], ips: &[&str]| {
+            let names: Vec<String> = names.iter().map(|n| n.to_string()).collect();
+            let ips: Vec<IpAddr> = ips.iter().map(|i| i.parse().unwrap()).collect();
+            make_server("Phai Server CA phai-srv", &key, key_from([6; 32]), &names, &ips, [4; 16], NOW).unwrap().der
+        };
+        let check = |der: Vec<u8>, host: &str| cert::check_chain(&[der], host, &[root.clone()], NOW).map(|_| ());
+        for (names, ips, host) in [
+            (&["phai-srv", "phai-srv.local", "localhost"][..], &["192.168.1.10", "127.0.0.1", "::1"][..], "phai-srv.local"),
+            (&["mail.office.example"], &[], "mail.office.example"),
+            (&["office.example"], &[], "office.example"),
+            (&["printer.home.arpa"], &["10.9.0.1", "fd12:3456::1"], "10.9.0.1"),
+            (&["wiki.internal"], &["100.64.1.2"], "wiki.internal"),
+        ] {
+            assert_eq!(check(leaf(names, ips), host), Ok(()), "{names:?} {ips:?}");
+        }
+        let outside = Err(cert::Problem::NotAllowed("a name outside the CA's constraints"));
+        for (names, ips, host) in [
+            (&["www.google.com"][..], &[][..], "www.google.com"),
+            (&["ktb.co.th"], &[], "ktb.co.th"),
+            (&["notoffice.example"], &[], "notoffice.example"),
+            (&["phai-srv.evil.com"], &[], "phai-srv.evil.com"),
+            (&["*.example"], &[], "a.example"),
+            (&[], &["8.8.8.8"], "8.8.8.8"),
+            (&[], &["2001:db8::1"], "2001:db8::1"),
+            // one name outside beside the office's own: the whole certificate is refused
+            (&["phai-srv.local", "www.bank.example"], &[], "phai-srv.local"),
+        ] {
+            assert_eq!(check(leaf(names, ips), host), outside, "{names:?} {ips:?}");
+        }
+        // what must be made again: an unlimited authority; a domain or a machine name set later
+        // (widened, never narrowed: what was signed stays signable); nothing for a name within
+        assert_eq!(Limits::needed(None, "office.example", "phai-srv"), Some(l.clone()));
+        assert_eq!(Limits::needed(Some(&c), "office.example", "phai-srv"), None);
+        assert_eq!(Limits::needed(Some(&c), "branch.office.example", "x.local"), None, "within already");
+        let wider = Limits::needed(Some(&c), "company.co.th", "phai-srv2").unwrap();
+        assert_eq!(wider.dns, ["office.example", "phai-srv", "localhost", "local", "home.arpa", "internal", "company.co.th", "phai-srv2"]);
+        let wider_ca = Cert::parse(&make_ca_limited("Phai Server CA phai-srv", key, [7; 16], NOW, Some(&wider)).unwrap().der).unwrap();
+        assert_eq!(Limits::needed(wider_ca.constraints.as_ref(), "company.co.th", "phai-srv2"), None, "made once, not again each time");
+        // the names a certificate is made for: those outside left out and said
+        let (names, ips, out) = keep_within(Some(&c), vec!["phai-srv".into(), "www.example.com".into(), "phai-srv.local".into()], vec!["192.168.1.10".parse().unwrap(), "203.0.113.5".parse().unwrap()]);
+        assert_eq!((names, ips, out), (vec!["phai-srv".to_string(), "phai-srv.local".into()], vec!["192.168.1.10".parse::<IpAddr>().unwrap()], vec!["www.example.com".to_string(), "203.0.113.5".into()]));
+        assert_eq!(keep_within(None, vec!["a.com".into()], vec![]).0, ["a.com"]);
+        // what the unlimited authority of the same key and name signed is good under the limited one
+        let old = make_ca("Phai Server CA phai-srv", key, [1; 16], NOW - 400 * 86400).unwrap();
+        assert_ne!(old.der, limited.der);
+        assert!(Cert::parse(&old.der).unwrap().constraints.is_none());
+        let signed_before = leaf(&["phai-srv.local"], &["192.168.1.10"]);
+        assert_eq!(check(signed_before.clone(), "phai-srv.local"), Ok(()));
+        // and the machines that still trust the old certificate trust what the limited one signs
+        assert!(cert::check_chain(&[signed_before], "192.168.1.10", &[Cert::parse(&old.der).unwrap()], NOW).is_ok());
     }
 
     /// The same Finished compared in constant time: equal, and unequal at either end or in length.
