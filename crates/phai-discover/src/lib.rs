@@ -31,6 +31,10 @@ pub struct Service {
     pub kind: String,
     pub port: u16,
     pub txt: Vec<String>,
+    /// Its own instance name (a printer's, "เครื่องพิมพ์ชั้น 2 @ phai"); empty: the machine's.
+    pub instance: String,
+    /// Subtypes it is also found by (RFC 6763 7.1): `_print` makes `_print._sub._ipp._tcp`.
+    pub subtypes: Vec<String>,
 }
 
 /// What this machine answers for.
@@ -54,8 +58,8 @@ impl Responder {
             host: host.to_string(),
             instance: format!("Phai Server {host}"),
             services: vec![
-                Service { kind: "_http._tcp".into(), port, txt: vec!["path=/phai/".into()] },
-                Service { kind: "_phai._tcp".into(), port, txt: vec!["path=/phai/".into(), format!("version={version}"), "edition=server".into()] },
+                Service { kind: "_http._tcp".into(), port, txt: vec!["path=/phai/".into()], instance: String::new(), subtypes: vec![] },
+                Service { kind: "_phai._tcp".into(), port, txt: vec!["path=/phai/".into(), format!("version={version}"), "edition=server".into()], instance: String::new(), subtypes: vec![] },
             ],
         }
     }
@@ -65,7 +69,12 @@ impl Responder {
     }
 
     fn instance_name(&self, s: &Service) -> Name {
-        Name::with_instance(&self.instance, &local(&s.kind))
+        Name::with_instance(if s.instance.is_empty() { &self.instance } else { &s.instance }, &local(&s.kind))
+    }
+
+    /// The subtype PTRs of a service: `_print._sub._ipp._tcp.local` to its instance.
+    fn sub_ptrs(&self, s: &Service) -> Vec<Record> {
+        s.subtypes.iter().map(|sub| Record { name: local(&format!("{sub}._sub.{}", s.kind)), flush: false, ttl: TTL_OTHER, data: Data::Ptr(self.instance_name(s)) }).collect()
     }
 
     /// The host's address records: A for IPv4, AAAA for IPv6 (RFC 3596).
@@ -107,6 +116,7 @@ impl Responder {
         let mut out = Vec::new();
         for s in gone {
             out.push(self.ptr(s));
+            out.extend(self.sub_ptrs(s));
             out.extend(self.srv_txt(s));
         }
         for r in &mut out {
@@ -120,8 +130,12 @@ impl Responder {
         let mut out = self.a_records(addrs);
         for s in &self.services {
             out.push(self.ptr(s));
+            out.extend(self.sub_ptrs(s));
             out.extend(self.srv_txt(s));
-            out.push(Record { name: Name::new("_services._dns-sd._udp.local"), flush: false, ttl: TTL_OTHER, data: Data::Ptr(local(&s.kind)) });
+            let meta = Record { name: Name::new("_services._dns-sd._udp.local"), flush: false, ttl: TTL_OTHER, data: Data::Ptr(local(&s.kind)) };
+            if !out.contains(&meta) {
+                out.push(meta);
+            }
         }
         out
     }
@@ -145,14 +159,22 @@ impl Responder {
             return (ans, add);
         }
         if q.name == Name::new("_services._dns-sd._udp.local") && (q.qtype == dns::TYPE_PTR || any) {
+            let mut kinds: Vec<&str> = Vec::new();
             for s in &self.services {
-                ans.push(Record { name: q.name.clone(), flush: false, ttl: TTL_OTHER, data: Data::Ptr(local(&s.kind)) });
+                if !kinds.contains(&s.kind.as_str()) {
+                    kinds.push(&s.kind);
+                    ans.push(Record { name: q.name.clone(), flush: false, ttl: TTL_OTHER, data: Data::Ptr(local(&s.kind)) });
+                }
             }
             return (ans, add);
         }
         for s in &self.services {
             if q.name == local(&s.kind) && (q.qtype == dns::TYPE_PTR || any) {
                 ans.push(self.ptr(s));
+                add.extend(self.srv_txt(s));
+                add.extend(self.a_records(addrs));
+            } else if (q.qtype == dns::TYPE_PTR || any) && self.sub_ptrs(s).iter().any(|r| r.name == q.name) {
+                ans.extend(self.sub_ptrs(s).into_iter().filter(|r| r.name == q.name));
                 add.extend(self.srv_txt(s));
                 add.extend(self.a_records(addrs));
             } else if q.name == self.instance_name(s) {
@@ -480,7 +502,7 @@ mod tests {
     #[test]
     fn a_service_going_says_goodbye() {
         let me = Responder::phai_server("phai", 80, "0.1.0");
-        let smb = Service { kind: "_smb._tcp".into(), port: 445, txt: vec![] };
+        let smb = Service { kind: "_smb._tcp".into(), port: 445, txt: vec![], instance: String::new(), subtypes: vec![] };
         let g = me.goodbye(&[smb]);
         assert!(!g.is_empty() && g.iter().all(|r| r.ttl == 0));
         assert!(g.iter().any(|r| r.name == Name::new("_smb._tcp.local") && matches!(&r.data, Data::Ptr(n) if *n == Name::with_instance("Phai Server phai", &Name::new("_smb._tcp.local")))));

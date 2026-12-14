@@ -21,6 +21,12 @@ pub fn smb_on() -> bool {
     std::fs::symlink_metadata(SMB_ON).is_ok()
 }
 
+/// Is the print role turned on? (phaid's mDNS announces the office's printers while it is.)
+#[cfg_attr(not(unix), allow(dead_code))]
+pub fn print_on() -> bool {
+    std::fs::symlink_metadata(Path::new(RUNLEVEL).join("phai-print")).is_ok()
+}
+
 const SERVICES: &str = "/etc/phai/services";
 const RUNLEVEL: &str = "/etc/runlevels/default";
 

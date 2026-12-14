@@ -511,7 +511,11 @@ pub fn serve_mdns(port: u16) {
         let services = move || {
             let mut v = base.clone();
             if crate::services::smb_on() {
-                v.push(phai_discover::Service { kind: "_smb._tcp".into(), port: 445, txt: vec![] });
+                v.push(phai_discover::Service { kind: "_smb._tcp".into(), port: 445, txt: vec![], instance: String::new(), subtypes: vec![] });
+            }
+            // the office's printers, while the print role is on (blueprint 10.2, พม2)
+            if crate::services::print_on() {
+                v.extend(crate::print::announced(&host));
             }
             Some(v)
         };

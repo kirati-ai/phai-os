@@ -410,6 +410,29 @@ impl Server {
         r
     }
 
+    /// What this server shares, for phaid to announce by DNS-SD (blueprint 10.2, พม2): one printer a
+    /// line, `NAME<TAB>TITLE<TAB>FORMATS<TAB>COLOR<TAB>DUPLEX`, in the spool's `announce`
+    /// (written only when it changed).
+    pub fn announce(&self) {
+        let printers = self.printers.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let mut text = String::new();
+        for q in &self.conf.queues {
+            let p = printers.get(&q.name).cloned().unwrap_or_default();
+            let mut formats = p.formats();
+            if formats.is_empty() {
+                formats.push("application/octet-stream".into());
+            }
+            let color = p.get("color-supported").and_then(|a| a.values.first()).is_some_and(|(_, v)| v.first() == Some(&1));
+            let duplex = p.get("sides-supported").is_some_and(|a| a.text().iter().any(|s| s.starts_with("two-sided")));
+            let title = spool::one_line(if q.title.is_empty() { &q.name } else { &q.title }, 120).replace('\t', " ");
+            text += &format!("{}\t{}\t{}\t{}\t{}\n", q.name, title, formats.join(",").replace('\t', " "), if color { "T" } else { "F" }, if duplex { "T" } else { "F" });
+        }
+        let path = self.conf.spool.join("announce");
+        if std::fs::read_to_string(&path).ok().as_deref() != Some(text.as_str()) {
+            let _ = spool::write_atomic(&path, text.as_bytes());
+        }
+    }
+
     /// Asks the real printer what it is now and keeps the answer (on disk too).
     pub fn refresh(&self, q: &Queue) -> bool {
         let mut m = Message::request(ipp::GET_PRINTER_ATTRIBUTES, 1, &q.uri);
@@ -424,6 +447,8 @@ impl Server {
                 p.reachable = true;
                 let keep = Message { version: (2, 0), code: 0, request_id: 0, groups: vec![(ipp::PRINTER, p.attrs.clone())], data: Vec::new() };
                 let _ = spool::write_atomic(&self.conf.spool.join(format!("{}.printer", q.name)), &keep.to_bytes());
+                drop(printers);
+                self.announce();
                 true
             }
             None => {
@@ -716,6 +741,7 @@ pub fn run(mut conf: Config) -> io::Result<()> {
     }
     become_own_user(&conf)?;
     let server = Server::new(conf)?;
+    server.announce();
     for i in 0..server.conf.queues.len() {
         let s = Arc::clone(&server);
         std::thread::spawn(move || s.sender(i));

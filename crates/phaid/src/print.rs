@@ -44,8 +44,96 @@ pub fn ready() -> Result<String, String> {
     Ok(notes.join("; "))
 }
 
+/// What phai-print says it shares, one printer a line (`NAME<TAB>TITLE<TAB>FORMATS<TAB>COLOR<TAB>DUPLEX`),
+/// written by `phai-print serve` into its spool.
+#[cfg_attr(not(unix), allow(dead_code))]
+pub const ANNOUNCE: &str = "/var/spool/phai-print/announce";
+
+/// The office's printers as DNS-SD services (RFC 6763; PWG 5100.14 and Bonjour Printing 1.2's TXT):
+/// `_ipp._tcp` with the `_print` subtype on 631, named "TITLE @ HOST", at most 32 of them.
+pub fn services(text: &str, host: &str) -> Vec<phai_discover::Service> {
+    let mut out = Vec::new();
+    for l in text.lines().take(32) {
+        let f: Vec<&str> = l.split('\t').collect();
+        let [name, title, pdl, color, duplex] = f[..] else { continue };
+        if name.is_empty() || !name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') {
+            continue;
+        }
+        let title = if title.trim().is_empty() { name } else { title.trim() };
+        let instance = instance_name(title, host);
+        let tf = |v: &str| if v == "T" { "T" } else { "F" };
+        let txt = vec![
+            "txtvers=1".to_string(),
+            "qtotal=1".into(),
+            format!("rp=printers/{name}"),
+            format!("ty={title}"),
+            format!("product=({title})"),
+            format!("pdl={}", pdl.chars().take(200).collect::<String>()),
+            format!("Color={}", tf(color)),
+            format!("Duplex={}", tf(duplex)),
+            "note=".into(),
+        ];
+        out.push(phai_discover::Service { kind: "_ipp._tcp".into(), port: 631, txt, instance, subtypes: vec!["_print".into()] });
+    }
+    out
+}
+
+/// "TITLE @ HOST" in at most 63 bytes (RFC 6763 4.1.1): the title is cut, never the host, and never
+/// inside a Thai letter (no mark left without its consonant, no leading vowel left without one).
+pub fn instance_name(title: &str, host: &str) -> String {
+    let suffix = format!(" @ {host}");
+    let room = 63usize.saturating_sub(suffix.len());
+    let mut t = String::new();
+    for c in title.chars() {
+        if t.len() + c.len_utf8() > room {
+            // a mark above or below, or a leading vowel, belongs with the consonant that was cut
+            while t.ends_with(|c: char| matches!(c, '\u{0E31}' | '\u{0E34}'..='\u{0E3A}' | '\u{0E47}'..='\u{0E4E}' | '\u{0E40}'..='\u{0E44}')) {
+                t.pop();
+            }
+            // and the consonant itself, if a mark of it was cut off
+            if title[t.len()..].starts_with(|c: char| matches!(c, '\u{0E31}' | '\u{0E34}'..='\u{0E3A}' | '\u{0E47}'..='\u{0E4E}')) {
+                t.pop();
+            }
+            break;
+        }
+        t.push(c);
+    }
+    format!("{}{suffix}", t.trim_end())
+}
+
+/// The printers to announce now: phai-print's own list, read each time it is asked.
+#[cfg_attr(not(unix), allow(dead_code))]
+pub fn announced(host: &str) -> Vec<phai_discover::Service> {
+    services(&std::fs::read_to_string(ANNOUNCE).unwrap_or_default(), host)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn printers_as_dns_sd() {
+        let text = "office\tเครื่องพิมพ์ชั้น 2\timage/pwg-raster,application/pdf\tT\tF\nBad Name\tx\t\tF\tF\nshort\n";
+        let s = super::services(text, "phai-server");
+        assert_eq!(s.len(), 1);
+        assert_eq!(s[0].instance, super::instance_name("เครื่องพิมพ์ชั้น 2", "phai-server"));
+        assert!(s[0].instance.ends_with(" @ phai-server") && s[0].instance.len() <= 63);
+        assert_eq!((s[0].kind.as_str(), s[0].port, s[0].subtypes.clone()), ("_ipp._tcp", 631, vec!["_print".to_string()]));
+        assert!(s[0].txt.contains(&"rp=printers/office".to_string()) && s[0].txt.contains(&"pdl=image/pwg-raster,application/pdf".to_string()) && s[0].txt.contains(&"Color=T".to_string()));
+        let long = super::services(&format!("a\t{}\t\tF\tF\n", "ก".repeat(40)), "phai");
+        assert!(long[0].instance.len() <= 63 && long[0].instance.starts_with('ก') && long[0].instance.ends_with(" @ phai"));
+        // never cut inside a Thai letter: the title kept is the start of the whole one, the next
+        // character is not a mark of its last letter, and it does not end in a leading vowel
+        let mark = |c: char| matches!(c, '\u{0E31}' | '\u{0E34}'..='\u{0E3A}' | '\u{0E47}'..='\u{0E4E}');
+        for n in 0..30 {
+            let title = format!("{}เครื่องพิมพ์ชั้นสอง", "x".repeat(n));
+            let i = super::instance_name(&title, "phai-server");
+            assert!(i.len() <= 63 && i.ends_with(" @ phai-server"), "{i}");
+            let t = i.trim_end_matches(" @ phai-server");
+            assert!(title.starts_with(t), "{t}");
+            assert!(!title[t.len()..].starts_with(mark), "{t}");
+            assert!(!t.ends_with(|c: char| matches!(c, '\u{0E40}'..='\u{0E44}')), "{t}");
+        }
+    }
+
     use super::*;
 
     #[test]

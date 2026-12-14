@@ -221,6 +221,9 @@ fn a_job_goes_through_the_server_to_the_printer() {
     let (printer, got) = pretend_printer();
     let (s, at) = server("through", &printer);
     assert!(s.refresh(&s.conf.queues[0]));
+    // what phaid announces: the queue, its title, the printer's formats
+    let announce = std::fs::read_to_string(s.conf.spool.join("announce")).unwrap();
+    assert_eq!(announce, "office\tเครื่องพิมพ์ชั้น 2\timage/pwg-raster,application/pdf\tF\tF\n");
     // the server speaks for the printer: its formats and model, the server's own address
     let mut m = Message::request(ipp::GET_PRINTER_ATTRIBUTES, 1, &at);
     m.op(Attr::set(ipp::KEYWORD, "requested-attributes", &["all"]));
