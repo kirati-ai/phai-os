@@ -316,6 +316,88 @@ fn ca_subject_cn(der: &[u8]) -> Option<String> {
     Some(String::from_utf8_lossy(subj.get(at + 2..at + 2 + len)?).into_owned())
 }
 
+/// บร5ข, เปลี่ยน CA (blueprint 10.3 "ถ้ากุญแจ CA หลุด"): a new authority made beside the old one while
+/// the office moves, in three steps, each from ใบรับรองไผ่:
+/// 1. `prepare`: the new one is made (ca-next.der, its key) and given out beside the current to every
+///    Desktop over phai-link and on /phai/ca, while the current still signs everything;
+/// 2. `switch`: the new one signs from now (ca.der), the old kept trusted (ca-old.der, its own
+///    revocation list ca-old.crl), so what it signed still works; every role's certificate is made
+///    again under the new one at once, and each Desktop's on its next look;
+/// 3. `retire`: the old one is no longer given out or trusted, and what it signed stops working.
+/// The phase is what files are there; a step out of order is refused.
+pub const CA_NEXT: &str = "/etc/phai/tls/ca-next.der";
+const CA_NEXT_KEY: &str = "/etc/phai/tls/ca-next.key";
+pub const CA_OLD: &str = "/etc/phai/tls/ca-old.der";
+const CA_OLD_KEY: &str = "/etc/phai/tls/ca-old.key";
+pub const CRL_OLD: &str = "/etc/phai/tls/ca-old.crl";
+/// The office's machines that took the new authority (a name a line), counted in ใบรับรองไผ่.
+pub const CA_NEXT_TAKEN: &str = "/etc/phai/tls/ca-next-taken";
+
+pub use crate::ca_move::{next_cn, phase_in, Phase};
+
+pub fn phase() -> Phase {
+    phase_in(std::path::Path::new(DIR))
+}
+
+/// The other authority given out beside the current one: the next while prepared, the old while
+/// moved; none when there is one.
+pub fn ca_other() -> Option<Vec<u8>> {
+    match phase() {
+        Phase::Prepared => std::fs::read(CA_NEXT).ok(),
+        Phase::Moved => std::fs::read(CA_OLD).ok(),
+        Phase::One => None,
+    }
+}
+
+/// One step of the move (`prepare`, `switch`, `retire`); the phase after it.
+pub fn ca_step(step: &str) -> io::Result<Phase> {
+    let (ca_der, ca_key) = ca()?;
+    let at = phase();
+    match (step, at) {
+        ("prepare", Phase::One) => {
+            let cn = ca_subject_cn(&ca_der).unwrap_or_else(|| format!("Phai Server CA {}", hostname()));
+            let limits = x509::Limits::office(&office_domain(), &hostname());
+            let made = x509::make_ca_limited(&next_cn(&cn), x509::key_from(random()?), random()?, now(), Some(&limits)).ok_or_else(|| io::Error::other("making the new authority"))?;
+            write_secret(CA_NEXT_KEY, &made.key)?;
+            let tmp = format!("{CA_NEXT}.new");
+            std::fs::write(&tmp, &made.der)?;
+            std::fs::rename(&tmp, CA_NEXT)?;
+            let _ = std::fs::remove_file(CA_NEXT_TAKEN);
+            eprintln!("phaid: a new authority made beside the current one ({}), given out to the office", next_cn(&cn));
+            Ok(Phase::Prepared)
+        }
+        ("switch", Phase::Prepared) => {
+            let next = std::fs::read(CA_NEXT)?;
+            let next_key = std::fs::read(CA_NEXT_KEY)?;
+            if phai_tls::cert::Cert::parse(&next).is_none_or(|c| !c.is_ca) || next_key.len() != 32 {
+                return Err(io::Error::other("the new authority's files are damaged; prepare again after removing ca-next.der"));
+            }
+            // the old one kept, with its own list, before the new one takes its place
+            write_secret(CA_OLD_KEY, &ca_key)?;
+            std::fs::write(format!("{CA_OLD}.new"), &ca_der)?;
+            std::fs::rename(format!("{CA_OLD}.new"), CA_OLD)?;
+            write_secret(&format!("{DIR}/ca.key"), &next_key)?;
+            write_ca(&next)?;
+            let _ = std::fs::remove_file(CA_NEXT);
+            let _ = std::fs::remove_file(CA_NEXT_KEY);
+            let _ = std::fs::remove_file(CRL_FILE);
+            crl()?;
+            renew_roles();
+            eprintln!("phaid: the new authority signs from now; the old one is still trusted until it is retired");
+            Ok(Phase::Moved)
+        }
+        ("retire", Phase::Moved) => {
+            for f in [CA_OLD, CA_OLD_KEY, CRL_OLD] {
+                let _ = std::fs::remove_file(f);
+            }
+            eprintln!("phaid: the old authority retired: no longer given out or trusted");
+            Ok(Phase::One)
+        }
+        ("prepare" | "switch" | "retire", _) => Err(io::Error::other(format!("{step} cannot be done now (the move is at {at:?})"))),
+        _ => Err(io::Error::other("a step is prepare, switch or retire")),
+    }
+}
+
 /// บร4: the authority's revocation list, served at /phai/ca.crl.
 pub const CRL_FILE: &str = "/etc/phai/tls/ca.crl";
 /// The certificates revoked: `SERIAL<TAB>WHEN<TAB>WHY`, a line each, written at its end only.
@@ -368,7 +450,44 @@ pub fn crl() -> io::Result<Vec<u8>> {
     std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o644))?;
     std::fs::rename(&tmp, CRL_FILE)?;
     eprintln!("phaid: the revocation list made again (number {number}, {} revoked)", list.len());
+    crl_old(&list);
     Ok(der)
+}
+
+/// Every role's certificate made again under the authority now (บร5ข's switch), each for the group
+/// its key has now; a role never turned on has no certificate and gets none. The admin pages take
+/// theirs when they see the authority's file changed.
+fn renew_roles() {
+    use std::os::unix::fs::MetadataExt;
+    let gid = |key: &str| std::fs::metadata(key).ok().map(|m| m.gid());
+    let made: [(&str, Option<io::Result<bool>>); 3] = [
+        ("web", gid(WEB_KEY).map(web_cert)),
+        ("mail", gid(MAIL_KEY).map(mail_cert)),
+        ("print", gid(PRINT_KEY).map(print_cert)),
+    ];
+    for (what, r) in made {
+        if let Some(Err(e)) = r {
+            eprintln!("phaid: the {what} role's certificate under the new authority: {e}");
+        }
+    }
+}
+
+/// The old authority's own list while the office moves (บร5ข): what it signed is judged by it.
+fn crl_old(list: &[(Vec<u8>, i64)]) {
+    use std::os::unix::fs::PermissionsExt;
+    let (Ok(der), Ok(key)) = (std::fs::read(CA_OLD), std::fs::read(CA_OLD_KEY)) else { return };
+    let (Some(c), Ok(key)) = (phai_tls::cert::Cert::parse(&der), <[u8; 32]>::try_from(key.as_slice())) else { return };
+    let old = std::fs::read(CRL_OLD).ok().and_then(|d| phai_tls::cert::Crl::parse(&d));
+    if old.as_ref().is_some_and(|l| l.signed_by(&c) && (0..86400).contains(&(now() - l.this_update)) && l.revoked.len() == list.len()) {
+        return;
+    }
+    let number = old.and_then(|l| l.number).unwrap_or(0) + 1;
+    let cn = ca_subject_cn(&der).unwrap_or_default();
+    let Some(made) = x509::make_crl(&cn, &key, list, number, now(), now() + CRL_DAYS * 86400) else { return };
+    let tmp = format!("{CRL_OLD}.new");
+    if std::fs::write(&tmp, &made).and_then(|_| std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o644))).and_then(|_| std::fs::rename(&tmp, CRL_OLD)).is_err() {
+        eprintln!("phaid: the old authority's revocation list could not be written");
+    }
 }
 
 /// Revokes the certificate `serial` (hex, as in the register) for `why`; false when it was already.

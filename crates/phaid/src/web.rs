@@ -69,8 +69,17 @@ impl Work for Machine {
     fn crl(&self) -> Option<Vec<u8>> {
         crate::https::crl().ok()
     }
+    /// The authority people install: the new one while the office prepares to move to it (บร5ข).
     fn ca(&self) -> Option<Vec<u8>> {
-        crate::https::ca().ok().map(|(der, _)| der)
+        let current = crate::https::ca().ok().map(|(der, _)| der);
+        match crate::https::phase() {
+            crate::https::Phase::Prepared => crate::https::ca_other().or(current),
+            _ => current,
+        }
+    }
+
+    fn ca_still(&self) -> Option<Vec<u8>> {
+        (crate::https::phase() == crate::https::Phase::Prepared).then(|| crate::https::ca().ok().map(|(der, _)| der)).flatten()
     }
 
     fn status(&self) -> Result<Status, String> {
@@ -431,6 +440,7 @@ pub fn serve_https(addr: &str, admin: Arc<Admin<Machine>>, yields: bool) -> io::
     // connection open keeps the one it began with, so no one is cut
     let mut cfg = Arc::new(crate::https::config()?);
     let mut looked = Instant::now();
+    let mut ca_seen = std::fs::metadata("/etc/phai/tls/ca.der").and_then(|m| m.modified()).ok();
     eprintln!("phaid: admin pages on https://{addr}/phai/");
     let active = Arc::new(AtomicUsize::new(0));
     loop {
@@ -444,8 +454,11 @@ pub fn serve_https(addr: &str, admin: Arc<Admin<Machine>>, yields: bool) -> io::
         if yields && WEB_ON.load(Ordering::SeqCst) {
             return Ok(());
         }
-        if looked.elapsed() >= Duration::from_secs(3600) {
+        // once an hour, and at once when the authority changes (บร5ข's switch)
+        let ca_now = std::fs::metadata("/etc/phai/tls/ca.der").and_then(|m| m.modified()).ok();
+        if looked.elapsed() >= Duration::from_secs(3600) || ca_now != ca_seen {
             looked = Instant::now();
+            ca_seen = ca_now;
             match crate::https::config() {
                 Ok(c) if c.chain != cfg.chain => cfg = Arc::new(c),
                 Ok(_) => {}

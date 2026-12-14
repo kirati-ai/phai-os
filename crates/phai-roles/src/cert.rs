@@ -27,6 +27,32 @@ pub struct Seen {
     /// The authority's common name and its end.
     pub ca: Option<(String, i64)>,
     pub now: i64,
+    /// บร5ข: where the move to a new authority stands, the other one's name, and how many of the
+    /// office's machines took the new one (of how many).
+    pub phase: Phase,
+    pub other: Option<String>,
+    pub taken: usize,
+    pub machines: usize,
+}
+
+/// The move between authorities, as phaid's files say (crates/phaid/src/ca_move.rs).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Phase {
+    #[default]
+    One,
+    Prepared,
+    Moved,
+}
+
+impl Phase {
+    /// The step that comes next, as phaid's `ca-step` names it, and its button's words.
+    fn step(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Phase::One => ("prepare", "เตรียม CA ใหม่", "ยืนยันเตรียม CA ใหม่"),
+            Phase::Prepared => ("switch", "ใช้ CA ใหม่", "ยืนยันใช้ CA ใหม่"),
+            Phase::Moved => ("retire", "เลิกใช้ CA เก่า", "ยืนยันเลิกใช้ CA เก่า"),
+        }
+    }
 }
 
 fn now() -> i64 {
@@ -45,8 +71,24 @@ fn ca_name(c: &phai_tls::cert::Cert) -> String {
 
 impl Seen {
     pub fn read() -> Seen {
-        let ca = std::fs::read(format!("{DIR}/ca.der")).ok().and_then(|d| phai_tls::cert::Cert::parse(&d)).map(|c| (ca_name(&c), c.not_after));
-        Seen { issued: std::fs::read_to_string(format!("{DIR}/issued")).unwrap_or_default(), revoked: std::fs::read_to_string(format!("{DIR}/revoked")).unwrap_or_default(), ca, now: now() }
+        let cert = |f: &str| std::fs::read(format!("{DIR}/{f}")).ok().and_then(|d| phai_tls::cert::Cert::parse(&d));
+        let ca = cert("ca.der").map(|c| (ca_name(&c), c.not_after));
+        let (phase, other) = match (cert("ca-next.der"), cert("ca-old.der")) {
+            (Some(n), _) => (Phase::Prepared, Some(ca_name(&n))),
+            (None, Some(o)) => (Phase::Moved, Some(ca_name(&o))),
+            _ => (Phase::One, None),
+        };
+        let lines = |f: &str| std::fs::read_to_string(f).unwrap_or_default().lines().filter(|l| !l.trim().is_empty() && !l.starts_with('#')).count();
+        Seen {
+            issued: std::fs::read_to_string(format!("{DIR}/issued")).unwrap_or_default(),
+            revoked: std::fs::read_to_string(format!("{DIR}/revoked")).unwrap_or_default(),
+            ca,
+            now: now(),
+            phase,
+            other,
+            taken: lines(&format!("{DIR}/ca-next-taken")),
+            machines: lines("/etc/phai/link/machines"),
+        }
     }
 
     /// A register to draw and test with (Windows, `--picture`).
@@ -61,7 +103,7 @@ impl Seen {
             format!("a7\t{}\tby hand\tnas.office.home.arpa,192.168.1.20", now + 300 * DAY),
         ]
         .join("\n");
-        Seen { issued, revoked: format!("e5\t{}\tleft the office\n", now - DAY), ca: Some(("Phai Server CA phai-server".into(), now + 3600 * DAY)), now }
+        Seen { issued, revoked: format!("e5\t{}\tleft the office\n", now - DAY), ca: Some(("Phai Server CA phai-server".into(), now + 3600 * DAY)), now, machines: 5, ..Seen::default() }
     }
 }
 
@@ -201,6 +243,16 @@ pub fn ca_words(s: &Seen) -> (String, Option<String>) {
     }
 }
 
+/// Where the move stands, in words, and the line's kind (a warning while the authority nears its end).
+pub fn move_words(s: &Seen) -> String {
+    let other = s.other.as_deref().unwrap_or("");
+    match s.phase {
+        Phase::One => "เปลี่ยน CA ได้ 3 ขั้น โดยออฟฟิศทำงานต่อได้ตลอด ทำเมื่อกุญแจ CA อาจหลุด หรือ CA ใกล้หมดอายุ".into(),
+        Phase::Prepared => format!("ขั้น 1 จาก 3 เสร็จ: แจก {other} แล้ว เครื่องในออฟฟิศรับแล้ว {} จาก {} มือถือและ Windows ให้ลงจากหน้า /phai/ca", s.taken.min(s.machines.max(s.taken)), s.machines.max(s.taken)),
+        Phase::Moved => format!("ขั้น 2 จาก 3 เสร็จ: CA ใหม่ออกใบอยู่ ใบจาก {other} ยังใช้ได้จนกว่าจะเลิกใช้"),
+    }
+}
+
 pub struct Cert {
     live: Live,
     seen: Seen,
@@ -208,6 +260,8 @@ pub struct Cert {
     looked: Instant,
     shown_for: (String, bool),
     confirm: Option<String>,
+    /// the move's step pressed once, waiting for its confirm
+    step_confirm: bool,
     job: Option<std::sync::mpsc::Receiver<(String, Option<String>)>>,
 }
 
@@ -216,7 +270,7 @@ impl Cert {
         let mut live = Live::default();
         crate::cert_ui::set_language(&mut live, &phai_surface::words::language());
         live.css = crate::cert_ui::sheet();
-        let mut c = Cert { live, seen, real, looked: Instant::now(), shown_for: (String::new(), false), confirm: None, job: None };
+        let mut c = Cert { live, seen, real, looked: Instant::now(), shown_for: (String::new(), false), confirm: None, step_confirm: false, job: None };
         c.show();
         c
     }
@@ -232,14 +286,25 @@ impl Cert {
     fn show(&mut self) {
         let (line, warn) = ca_words(&self.seen);
         self.live.set_text("state", line);
-        match warn {
+        // the warning takes the move's place only before a move has begun
+        match warn.filter(|_| self.seen.phase == Phase::One) {
             Some(w) => {
                 self.live.hidden.remove("warn");
+                self.live.hidden.insert("moving".into());
                 self.live.set_text("warn", w);
             }
             None => {
                 self.live.hidden.insert("warn".into());
+                self.live.hidden.remove("moving");
+                self.live.set_text("moving", move_words(&self.seen));
             }
+        }
+        let (_, words, sure) = self.seen.phase.step();
+        self.live.set_text("ca_step", if self.step_confirm { sure } else { words });
+        if self.seen.ca.is_none() {
+            self.live.hidden.insert("ca_step".into());
+        } else {
+            self.live.hidden.remove("ca_step");
         }
         self.live.set_text("revoke", if self.confirm.is_some() { "ยืนยันเพิกถอน" } else { "เพิกถอน" });
         let find = self.text("search");
@@ -273,6 +338,19 @@ impl Cert {
     /// The revoke button asking for its confirm (`--confirm`, for a picture: its longest words).
     pub fn confirming(&mut self) {
         self.confirm = Some(String::new());
+        self.step_confirm = true;
+        self.show();
+    }
+
+    /// The move at a phase (`--phase prepared|moved`, for a picture).
+    pub fn at_phase(&mut self, p: &str) {
+        self.seen.phase = match p {
+            "prepared" => Phase::Prepared,
+            "moved" => Phase::Moved,
+            _ => Phase::One,
+        };
+        self.seen.other = Some(if self.seen.phase == Phase::Prepared { "Phai Server CA phai-server 2" } else { "Phai Server CA phai-server" }.into());
+        self.seen.taken = 3;
         self.show();
     }
 }
@@ -291,6 +369,7 @@ fn ask(cmd: &str, args: Vec<(&str, &str)>) -> Result<phai_json::Value, String> {
             let r = phai_tls::cert::Request::from_pem(csr).ok_or("not a certificate request, or its signature does not hold")?;
             Ok(phai_json::Value::object([("pem", phai_json::Value::from(format!("-----BEGIN CERTIFICATE-----\n({})\n-----END CERTIFICATE-----\n", r.common_name.unwrap_or_default()).as_str())), ("serial", phai_json::Value::from("99"))]))
         }
+        "ca-step" => Ok(phai_json::Value::object([("phase", phai_json::Value::from("prepared"))])),
         _ => Ok(phai_json::Value::object([("revoked", phai_json::Value::from(1u64))])),
     }
 }
@@ -315,6 +394,36 @@ impl CertEvents for Cert {
         self.background(move || match ask("cert-revoke", vec![("serial", &serial), ("why", "revoked in Phai Certificates")]) {
             Ok(_) => ("เพิกถอนแล้ว บริการของออฟฟิศปฏิเสธใบนี้ตั้งแต่ครั้งต่อไป".into(), None),
             Err(e) => (format!("เพิกถอนไม่สำเร็จ: {e}"), None),
+        });
+    }
+
+    /// บร5ข: the move's next step, pressed twice; what each does said before it is done.
+    fn ca_step(&mut self, _sender: &Control) {
+        let phase = self.seen.phase;
+        let (step, _, _) = phase.step();
+        if !self.step_confirm {
+            self.step_confirm = true;
+            self.show();
+            return self.say(match phase {
+                Phase::One => "กดอีกครั้งเพื่อทำ CA ใหม่ไว้คู่กับ CA เดิม แจกให้เครื่องในออฟฟิศเอง ใบที่ใช้อยู่ยังใช้ต่อได้",
+                Phase::Prepared => "กดอีกครั้งเพื่อให้ CA ใหม่ออกใบทั้งหมด ทุกบริการได้ใบใหม่ทันที มือถือที่ยังไม่ลง CA ใหม่จะเตือนเมื่อเปิดหน้าของออฟฟิศ",
+                Phase::Moved => "กดอีกครั้งเพื่อเลิกเชื่อ CA เก่า ใบที่ CA เก่าออกจะใช้ไม่ได้อีก",
+            });
+        }
+        self.step_confirm = false;
+        self.show();
+        self.say("กำลังทำ…");
+        self.background(move || match ask("ca-step", vec![("step", step)]) {
+            Ok(_) => (
+                match phase {
+                    Phase::One => "ทำ CA ใหม่แล้ว เครื่องในออฟฟิศรับเองภายในชั่วโมง ลงในมือถือและ Windows จากหน้า /phai/ca แล้วกด ใช้ CA ใหม่",
+                    Phase::Prepared => "CA ใหม่ออกใบแล้ว ทุกบริการได้ใบใหม่ เครื่องในออฟฟิศได้ใบเครื่องใหม่ภายในชั่วโมง เมื่อทุกเครื่องได้แล้ว กด เลิกใช้ CA เก่า",
+                    Phase::Moved => "เลิกใช้ CA เก่าแล้ว การเปลี่ยน CA เสร็จ",
+                }
+                .into(),
+                None,
+            ),
+            Err(e) => (format!("ทำไม่สำเร็จ: {e}"), None),
         });
     }
 
@@ -352,6 +461,9 @@ impl Program for Cert {
         if c.id != "revoke" && self.confirm.take().is_some() {
             self.show();
         }
+        if c.id != "ca_step" && std::mem::take(&mut self.step_confirm) {
+            self.show();
+        }
         clicked(self, c);
         if c.id == "near" {
             self.show();
@@ -379,9 +491,9 @@ impl Program for Cert {
         }
         if self.real && self.looked.elapsed() >= LOOK_EVERY {
             self.looked = Instant::now();
-            let before = (self.seen.issued.len(), self.seen.revoked.len());
+            let before = (self.seen.issued.len(), self.seen.revoked.len(), self.seen.phase, self.seen.taken, self.seen.machines);
             let s = Seen::read();
-            if (s.issued.len(), s.revoked.len()) != before {
+            if (s.issued.len(), s.revoked.len(), s.phase, s.taken, s.machines) != before {
                 self.seen = s;
                 self.show();
                 again = true;
@@ -441,6 +553,41 @@ mod tests {
         assert!(ca_words(&s).1.unwrap().contains("200 วัน"));
         s.ca = None;
         assert!(ca_words(&s).0.contains("ยังไม่มี"));
+    }
+
+    /// บร5ข: the move's button says the next step, asks once more, and a press elsewhere takes the
+    /// confirm back; the authority's warning gives way to the move once it has begun.
+    #[test]
+    fn the_move_to_a_new_authority_step_by_step() {
+        let mut w = Cert::new(Seen::example(NOW), false);
+        let click = |w: &mut Cert, id: &str| {
+            let c = FORM.controls.iter().find(|c| c.id == id).unwrap();
+            Program::clicked(w, c);
+        };
+        assert_eq!(w.live.text["ca_step"], "เตรียม CA ใหม่");
+        click(&mut w, "ca_step");
+        assert_eq!(w.live.text["ca_step"], "ยืนยันเตรียม CA ใหม่");
+        assert!(w.live.text["said"].starts_with("กดอีกครั้ง"));
+        click(&mut w, "near");
+        assert_eq!(w.live.text["ca_step"], "เตรียม CA ใหม่", "another press takes the confirm back");
+        click(&mut w, "ca_step");
+        click(&mut w, "ca_step");
+        assert!(w.busy(), "asked phaid in the background");
+        w.at_phase("prepared");
+        assert_eq!(w.live.text["ca_step"], "ใช้ CA ใหม่");
+        assert!(w.live.text["moving"].contains("รับแล้ว 3 จาก 5"), "{}", w.live.text["moving"]);
+        w.at_phase("moved");
+        assert_eq!(w.live.text["ca_step"], "เลิกใช้ CA เก่า");
+        // near its end: the warning shows before a move, the move's line after
+        let mut s = Seen::example(NOW);
+        s.ca = Some(("Phai Server CA phai-server".into(), NOW + 100 * DAY));
+        let mut w = Cert::new(s.clone(), false);
+        assert!(!w.live.hidden.contains("warn") && w.live.hidden.contains("moving"));
+        w.at_phase("prepared");
+        assert!(w.live.hidden.contains("warn") && !w.live.hidden.contains("moving"));
+        // no authority yet: nothing to move
+        let w = Cert::new(Seen { ca: None, ..s }, false);
+        assert!(w.live.hidden.contains("ca_step"));
     }
 
     #[test]

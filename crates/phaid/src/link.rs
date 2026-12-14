@@ -210,8 +210,22 @@ impl Here {
                     }
                     // บร3: the office's authority, for the Desktop to trust: it comes over this
                     // link, whose key the Desktop checked, so no one between can give another
+                    // บร5ข: while the office moves to a new authority, the other one comes beside it
+                    // (`also`: the new one while prepared, the old one while moved), and a machine
+                    // that took the new one is noted for ใบรับรองไผ่
                     Some(v) if v.get("do").and_then(Value::as_str) == Some("ca") => match std::fs::read(&self.ca) {
-                        Ok(der) => Value::object([("ok", Value::from(true)), ("der", Value::from(office::hex(&der).as_str()))]).to_json().into_bytes(),
+                        Ok(der) => {
+                            #[cfg_attr(not(unix), allow(unused_mut))]
+                            let mut a = vec![("ok".to_string(), Value::from(true)), ("der".into(), Value::from(office::hex(&der).as_str()))];
+                            #[cfg(unix)]
+                            if let Some(other) = crate::https::ca_other() {
+                                a.push(("also".into(), Value::from(office::hex(&other).as_str())));
+                                if crate::https::phase() == crate::https::Phase::Prepared {
+                                    note_taken(crate::https::CA_NEXT_TAKEN, &machine.name);
+                                }
+                            }
+                            Value::Object(a).to_json().into_bytes()
+                        }
                         Err(_) => br#"{"ok":false,"why":"no-ca"}"#.to_vec(),
                     },
                     // บร4: the machine's certificate, for the key it made (its public half only comes);
@@ -298,6 +312,20 @@ impl Here {
                 Ok(Value::object([("removed", Value::from(removed)), ("revoked", Value::from(revoked as u64))]))
             }
             // บร5: a certificate made by hand for a router, a NAS, a camera, from its request
+            // บร5ข: one step of moving the office to a new authority (prepare, switch, retire)
+            "ca-step" => {
+                let step = crate::text_arg(req, "step").unwrap_or_default();
+                #[cfg(unix)]
+                {
+                    let p = crate::https::ca_step(step).map_err(|e| fault(e.to_string()))?;
+                    Ok(Value::object([("phase", Value::from(format!("{p:?}").to_ascii_lowercase()))]))
+                }
+                #[cfg(not(unix))]
+                {
+                    let _ = step;
+                    Err(fault("the authority is on a Phai Server"))
+                }
+            }
             "cert-issue" => {
                 let csr = crate::text_arg(req, "csr").unwrap_or_default();
                 let days = crate::text_arg(req, "days").and_then(|d| d.trim().parse::<i64>().ok()).unwrap_or(397);
@@ -336,6 +364,17 @@ impl Here {
 }
 
 /// Hex digits in pairs to bytes (at most 4096 of them).
+/// `name` added to the file of names (a line each) once; the file is never longer than the office.
+#[cfg_attr(not(unix), allow(dead_code))]
+fn note_taken(file: &str, name: &str) {
+    let text = std::fs::read_to_string(file).unwrap_or_default();
+    if text.lines().any(|l| l == name) || text.lines().count() >= 100_000 {
+        return;
+    }
+    use std::io::Write;
+    let _ = std::fs::OpenOptions::new().append(true).create(true).open(file).and_then(|mut f| f.write_all(format!("{name}\n").as_bytes()));
+}
+
 pub fn unhex(s: &str) -> Option<Vec<u8>> {
     if !s.len().is_multiple_of(2) || s.len() > 8192 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;

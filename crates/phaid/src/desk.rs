@@ -349,6 +349,38 @@ fn ca_file(desk: &Desk) -> PathBuf {
     desk.etc.join("phai/tls/office-ca.der")
 }
 
+/// The office's other authority while it moves (บร5ข), trusted beside the first.
+fn ca_also_file(desk: &Desk) -> PathBuf {
+    desk.etc.join("phai/tls/office-ca-also.der")
+}
+
+/// A CA's certificate from its hex, or None.
+fn ca_from_hex(hex: &str) -> Option<(Vec<u8>, phai_tls::cert::Cert)> {
+    let der: Vec<u8> = (hex.len() % 2 == 0 && hex.len() <= 16384).then(|| (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok()).collect::<Option<Vec<u8>>>()).flatten()?;
+    let c = phai_tls::cert::Cert::parse(&der)?;
+    Some((der, c))
+}
+
+/// `der` written to `file` whole when it differs (true), or `file` taken away when `der` is None.
+fn keep_file(file: &Path, der: Option<&[u8]>) -> Result<bool, Fault> {
+    let Some(der) = der else {
+        return match std::fs::remove_file(file) {
+            Ok(()) => Ok(true),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(fault(format!("{}: {e}", file.display()))),
+        };
+    };
+    if std::fs::read(file).is_ok_and(|old| old == der) {
+        return Ok(false);
+    }
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| fault(format!("{}: {e}", dir.display())))?;
+    }
+    let tmp = file.with_extension("der.new");
+    std::fs::write(&tmp, der).and_then(|_| std::fs::rename(&tmp, file)).map_err(|e| fault(format!("{}: {e}", file.display())))?;
+    Ok(true)
+}
+
 /// บร3: the office's authority taken from the Server over phai-link (whose key was checked) and
 /// kept where phai-tls's programs trust it beside the system's (/etc/phai/tls/office-ca.der, apart
 /// from the Desktop's own authority, ca.der, which its own pages use): the office's
@@ -361,23 +393,24 @@ pub fn take_ca_at(desk: &Desk, rng: Rng) -> Result<Value, Fault> {
     if v.get("ok").and_then(Value::as_bool) != Some(true) {
         return Ok(answer(false, vec![("why", Value::from(v.get("why").and_then(Value::as_str).unwrap_or("no-ca")))]));
     }
-    let hex = v.get("der").and_then(Value::as_str).unwrap_or("");
-    let der: Option<Vec<u8>> = (hex.len() % 2 == 0 && hex.len() <= 16384).then(|| (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok()).collect::<Option<Vec<u8>>>()).flatten();
-    let Some((der, cert)) = der.and_then(|d| phai_tls::cert::Cert::parse(&d).map(|c| (d, c))) else { return Err(fault("the Server's authority is not a certificate")) };
+    let Some((der, cert)) = ca_from_hex(v.get("der").and_then(Value::as_str).unwrap_or("")) else { return Err(fault("the Server's authority is not a certificate")) };
     if !cert.is_ca {
         return Err(fault("the Server gave a certificate that is not an authority's"));
     }
-    let file = ca_file(desk);
-    let changed = std::fs::read(&file).map_or(true, |old| old != der);
+    // บร5ข: the other authority while the office moves; one that is not a CA's is not kept
+    let also = v.get("also").and_then(Value::as_str).and_then(ca_from_hex).filter(|(d, c)| c.is_ca && *d != der);
+    if v.get("also").is_some() && also.is_none() {
+        eprintln!("phaid: the Server's other authority is not an authority's certificate; not trusted");
+    }
+    let changed = keep_file(&ca_file(desk), Some(&der))?;
     if changed {
-        if let Some(dir) = file.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| fault(format!("{}: {e}", dir.display())))?;
-        }
-        let tmp = file.with_extension("der.new");
-        std::fs::write(&tmp, &der).and_then(|_| std::fs::rename(&tmp, &file)).map_err(|e| fault(format!("{}: {e}", file.display())))?;
         eprintln!("phaid: the office's authority from {} kept ({})", kept.server_name, if cert.constraints.is_some() { "limited to the office's names" } else { "not limited" });
     }
-    Ok(answer(true, vec![("changed", Value::from(changed)), ("limited", Value::from(cert.constraints.is_some()))]))
+    let also_changed = keep_file(&ca_also_file(desk), also.as_ref().map(|(d, _)| d.as_slice()))?;
+    if also_changed {
+        eprintln!("phaid: the office's other authority {}", if also.is_some() { "kept beside it (the office is moving to a new one)" } else { "no longer trusted (the move is over)" });
+    }
+    Ok(answer(true, vec![("changed", Value::from(changed || also_changed)), ("limited", Value::from(cert.constraints.is_some())), ("also", Value::from(also.is_some()))]))
 }
 
 /// The machine's certificate from the office (บร4) and its key, made here and never sent.
@@ -452,9 +485,11 @@ pub fn keep_ca() {
         let wait = match read_kept(&desk) {
             Err(_) => 3600,
             Ok(_) => match take_ca_at(&desk, crate::link::urandom) {
-                Ok(_) => match take_machine_cert_at(&desk, crate::link::urandom, crate::link::now() as i64) {
-                    Ok(_) => 86400,
-                    Err(e) => {
+                // while the office moves to a new authority, looked at hourly (บร5ข)
+                Ok(v) => match (take_machine_cert_at(&desk, crate::link::urandom, crate::link::now() as i64), v.get("also").and_then(Value::as_bool) == Some(true)) {
+                    (Ok(_), true) => 3600,
+                    (Ok(_), false) => 86400,
+                    (Err(e), _) => {
                         eprintln!("phaid: the machine's certificate: {}", e.message);
                         3600
                     }
@@ -502,6 +537,7 @@ pub fn leave_at(desk: &Desk, rng: Rng) -> Result<Value, Fault> {
     // its authority no longer trusted here, and the machine's certificate from it gone (บร4: the
     // Server revokes it too)
     let _ = std::fs::remove_file(ca_file(desk));
+    let _ = std::fs::remove_file(ca_also_file(desk));
     let (cert, key) = machine_files(desk);
     let _ = std::fs::remove_file(cert);
     let _ = std::fs::remove_file(key);
@@ -582,6 +618,28 @@ mod tests {
         assert_eq!((moved.server_name.as_str(), moved.address.as_deref()), ("office", Some("192.168.50.9:7445")));
         assert_eq!(kept_now(&kept, "192.168.50.1:7445", "two words").map(|k| k.server_name), None);
         assert_eq!(kept_now(&kept, "192.168.50.1:7445", ""), None);
+    }
+
+    /// บร5ข: the other authority while the office moves: read from hex only when it is a
+    /// certificate, written whole when it changed, taken away when the Server stops giving it.
+    #[test]
+    fn the_other_authority_while_the_office_moves() {
+        let ca = phai_tls::x509::make_ca_limited("Phai Server CA srv 2", phai_tls::x509::key_from([5; 32]), [5; 16], 1_797_000_000, None).unwrap();
+        let hex: String = ca.der.iter().map(|b| format!("{b:02x}")).collect();
+        let (der, c) = ca_from_hex(&hex).unwrap();
+        assert!(c.is_ca && der == ca.der);
+        assert!(ca_from_hex(&hex[1..]).is_none() && ca_from_hex("zz").is_none() && ca_from_hex("00").is_none());
+        assert!(ca_from_hex(&"00".repeat(9000)).is_none(), "no more than 8 KiB");
+        let d = std::env::temp_dir().join(format!("phaid-ca-also-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let f = d.join("tls/office-ca-also.der");
+        assert!(keep_file(&f, Some(&der)).unwrap(), "made, its folder too");
+        assert!(!keep_file(&f, Some(&der)).unwrap(), "the same: nothing written");
+        assert_eq!(std::fs::read(&f).unwrap(), der);
+        assert!(keep_file(&f, None).unwrap());
+        assert!(!f.exists());
+        assert!(!keep_file(&f, None).unwrap(), "already gone");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// บร3: a Desktop takes the office's authority from its Server over phai-link, keeps it while

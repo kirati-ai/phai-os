@@ -14,7 +14,9 @@ pub static FORM: Form = Form {
     controls: &[
         Control { kind: Kind::Label, id: "title", text: "ใบรับรองของออฟฟิศ", bounds: [24, 16, 592, 36], anchor: 3, class: "heading", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "state", text: "กำลังอ่าน…", bounds: [24, 58, 592, 26], anchor: 3, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Label, id: "warn", text: "", bounds: [24, 88, 592, 48], anchor: 3, class: "danger start-hidden", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "warn", text: "", bounds: [24, 88, 404, 48], anchor: 3, class: "danger wrap start-hidden", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "moving", text: "เปลี่ยน CA ได้ 3 ขั้น โดยออฟฟิศทำงานต่อได้ตลอด", bounds: [24, 88, 404, 48], anchor: 3, class: "dim wrap", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Button, id: "ca_step", text: "เตรียม CA ใหม่", bounds: [440, 94, 176, 34], anchor: 3, class: "", image: "update", font_size: 0, bold: false, on_click: "ca_step" },
         Control { kind: Kind::Label, id: "l_list", text: "ใบที่ออกแล้ว", bounds: [24, 144, 300, 26], anchor: 3, class: "", image: "", font_size: 0, bold: true, on_click: "" },
         Control { kind: Kind::Button, id: "revoke", text: "เพิกถอน", bounds: [456, 140, 160, 34], anchor: 3, class: "", image: "delete", font_size: 0, bold: false, on_click: "revoke" },
         Control { kind: Kind::Edit, id: "search", text: "ค้นหาชื่อเครื่อง หรือบริการ", bounds: [24, 182, 360, 38], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
@@ -35,12 +37,14 @@ pub const LANGUAGES: &[&str] = &["en"];
 
 /// The form's words in en, by key (`ok.Text`, `menu.file.new`), sorted.
 pub static WORDS_EN: phai_surface::words::Table = &[
+    ("ca_step.Text", "Prepare a new CA"),
     ("certs.Text", "No certificate made yet"),
     ("csr.Text", "Paste the request (CSR) beginning -----BEGIN CERTIFICATE REQUEST-----"),
     ("form.Title", "Phai Certificates"),
     ("issue.Text", "Make"),
     ("l_hand.Text", "For another device (router, NAS, camera)"),
     ("l_list.Text", "Certificates made"),
+    ("moving.Text", "The authority can be changed in 3 steps while the office keeps working"),
     ("near.Text", "Near their end only"),
     ("revoke.Text", "Revoke"),
     ("search.Text", "Search a machine or a service"),
@@ -80,6 +84,9 @@ pub fn sheet() -> Option<std::sync::Arc<phai_surface::sheet::Sheet>> {
 /// What its controls do: the method each click calls, given the control clicked (as WinForms'
 /// sender: buttons may share a method). Each does nothing until the program says.
 pub trait CertEvents {
+    fn ca_step(&mut self, sender: &Control) {
+        let _ = sender;
+    }
     fn revoke(&mut self, sender: &Control) {
         let _ = sender;
     }
@@ -91,6 +98,7 @@ pub trait CertEvents {
 /// Calls the method of the control clicked (from `FORM.hit`).
 pub fn clicked<E: CertEvents + ?Sized>(events: &mut E, c: &Control) {
     match c.on_click {
+        "ca_step" => events.ca_step(c),
         "revoke" => events.revoke(c),
         "issue" => events.issue(c),
         _ => {}

@@ -22,14 +22,16 @@ pub fn fingerprint(der: &[u8]) -> String {
 }
 
 /// The page's body: the fingerprint, the address as asked (`host`), and what was wrong, if anything.
-pub fn body(der: Option<&[u8]>, host: &str, said: Option<&str>) -> String {
+pub fn body(der: Option<&[u8]>, moving: bool, host: &str, said: Option<&str>) -> String {
     let mut live = FORM.live();
     match der {
         // 8 pairs a line: a phone's 375 px holds it, and it is read and compared a line at a time
         Some(d) => {
             let pairs: Vec<String> = fingerprint(d).split(':').map(String::from).collect();
             let lines: Vec<String> = pairs.chunks(8).map(|c| c.join(":")).collect();
-            live.set_text("print", format!("ลายนิ้วมือ SHA-256 ของใบนี้ (เทียบกับที่เครื่องแสดงก่อนติดตั้ง):\n{}", lines.join("\n")));
+            // บร5ข: while the office moves, the page gives the new authority, and says so
+            let moving = if moving { "ออฟฟิศกำลังเปลี่ยนเป็นใบรับรองกลางใบใหม่ ลงใบนี้ไว้ เครื่องที่ลงใบเดิมแล้วให้ลงใบนี้เพิ่ม\n" } else { "" };
+            live.set_text("print", format!("{moving}ลายนิ้วมือ SHA-256 ของใบนี้ (เทียบกับที่เครื่องแสดงก่อนติดตั้ง):\n{}", lines.join("\n")));
         }
         None => {
             for id in ["windows", "apple", "android"] {
@@ -96,21 +98,31 @@ fn xml(s: &str) -> String {
 }
 
 /// Apple's configuration profile holding the authority as a trusted root.
-pub fn mobileconfig(der: &[u8], office: &str) -> String {
+pub fn mobileconfig(der: &[u8], also: Option<&[u8]>, office: &str) -> String {
     let name = xml(&format!("ใบรับรองของออฟฟิศ {office}"));
     let id = format!("th.phai.office-ca.{}", fingerprint(der).replace(':', "")[..16].to_ascii_lowercase());
+    // one payload a certificate: the new authority, and while the office moves to it the one still signing
+    let payload = |d: &[u8], n: usize| {
+        format!(
+            "<dict>\n\
+<key>PayloadCertificateFileName</key><string>phai-office-ca{suffix}.cer</string>\n\
+<key>PayloadContent</key><data>{b64}</data>\n\
+<key>PayloadDisplayName</key><string>{name}</string>\n\
+<key>PayloadIdentifier</key><string>{id}.root{suffix}</string>\n\
+<key>PayloadType</key><string>com.apple.security.root</string>\n\
+<key>PayloadUUID</key><string>{u}</string>\n\
+<key>PayloadVersion</key><integer>1</integer>\n\
+</dict>\n",
+            suffix = if n == 0 { String::new() } else { format!("-{n}") },
+            b64 = base64(d),
+            u = uuid(&[d, b"root"].concat()),
+        )
+    };
+    let payloads = std::iter::once(der).chain(also).enumerate().map(|(n, d)| payload(d, n)).collect::<String>();
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
 <plist version=\"1.0\">\n<dict>\n\
-<key>PayloadContent</key>\n<array>\n<dict>\n\
-<key>PayloadCertificateFileName</key><string>phai-office-ca.cer</string>\n\
-<key>PayloadContent</key><data>{b64}</data>\n\
-<key>PayloadDisplayName</key><string>{name}</string>\n\
-<key>PayloadIdentifier</key><string>{id}.root</string>\n\
-<key>PayloadType</key><string>com.apple.security.root</string>\n\
-<key>PayloadUUID</key><string>{u1}</string>\n\
-<key>PayloadVersion</key><integer>1</integer>\n\
-</dict>\n</array>\n\
+<key>PayloadContent</key>\n<array>\n{payloads}</array>\n\
 <key>PayloadDescription</key><string>ให้เครื่องนี้เชื่อหน้าเว็บ อีเมล และเครื่องพิมพ์ของออฟฟิศ ใช้ได้กับชื่อของออฟฟิศเท่านั้น</string>\n\
 <key>PayloadDisplayName</key><string>{name}</string>\n\
 <key>PayloadIdentifier</key><string>{id}</string>\n\
@@ -119,17 +131,15 @@ pub fn mobileconfig(der: &[u8], office: &str) -> String {
 <key>PayloadUUID</key><string>{u2}</string>\n\
 <key>PayloadVersion</key><integer>1</integer>\n\
 </dict>\n</plist>\n",
-        b64 = base64(der),
-        u1 = uuid(&[der, b"root"].concat()),
         u2 = uuid(&[der, b"profile"].concat()),
     )
 }
 
 /// The file for `kind`: its content type, its name and its bytes.
-pub fn file(kind: Kind, der: &[u8], office: &str) -> (&'static str, &'static str, Vec<u8>) {
+pub fn file(kind: Kind, der: &[u8], also: Option<&[u8]>, office: &str) -> (&'static str, &'static str, Vec<u8>) {
     match kind {
         Kind::Windows => ("application/pkix-cert", "phai-office-ca.cer", der.to_vec()),
-        Kind::Apple => ("application/x-apple-aspen-config", "phai-office-ca.mobileconfig", mobileconfig(der, office).into_bytes()),
+        Kind::Apple => ("application/x-apple-aspen-config", "phai-office-ca.mobileconfig", mobileconfig(der, also, office).into_bytes()),
         Kind::Android => ("application/x-x509-ca-cert", "phai-office-ca.crt", der.to_vec()),
     }
 }
@@ -141,23 +151,32 @@ mod tests {
     #[test]
     fn the_page_and_its_files() {
         let der = b"\x30\x03\x02\x01\x07".to_vec();
-        let page = body(Some(&der), "phai-server", None);
+        let page = body(Some(&der), false, "phai-server", None);
         let fp = fingerprint(&der);
         assert!(page.contains(&fp[..23]) && page.contains(&fp[72..]) && !page.contains(&fp[..26]), "8 pairs a line");
         assert!(page.contains("http://phai-server/phai/ca") && page.contains("/phai/ca-qr.svg"), "{page}");
-        assert!(!body(None, "x", None).contains("name=\"button\" value=\"windows\""));
+        assert!(!body(None, false, "x", None).contains("name=\"button\" value=\"windows\""));
         for (k, n) in [(Kind::Windows, "windows"), (Kind::Apple, "apple"), (Kind::Android, "android")] {
             assert_eq!(asked(&format!("button={n}")), Some(k));
         }
         assert_eq!(asked("button=nothing"), None);
         assert_eq!(asked(""), None);
-        assert_eq!(file(Kind::Windows, &der, "o").2, der);
+        assert_eq!(file(Kind::Windows, &der, None, "o").2, der);
         assert_eq!(base64(b"Man"), "TWFu");
         assert_eq!(base64(b"Ma"), "TWE=");
         assert_eq!(base64(b"M"), "TQ==");
-        let p = mobileconfig(&der, "phai-server <&>");
+        let p = mobileconfig(&der, None, "phai-server <&>");
         assert!(p.contains("<data>MAMCAQc=</data>") && p.contains("com.apple.security.root") && p.contains("phai-server &lt;&amp;&gt;"), "{p}");
-        assert_eq!(p, mobileconfig(&der, "phai-server <&>"), "the same certificate, the same profile");
+        assert_eq!(p, mobileconfig(&der, None, "phai-server <&>"), "the same certificate, the same profile");
+        // บร5ข: while the office moves, the page says so, and Apple's profile carries both authorities
+        assert!(body(Some(&der), true, "phai-server", None).contains("กำลังเปลี่ยนเป็นใบรับรองกลางใบใหม่"));
+        assert!(!page.contains("กำลังเปลี่ยน"));
+        let old = b"\x30\x03\x02\x01\x08".to_vec();
+        let both = mobileconfig(&der, Some(&old), "o");
+        assert_eq!(both.matches("com.apple.security.root").count(), 2);
+        assert!(both.contains("<data>MAMCAQc=</data>") && both.contains("<data>MAMCAQg=</data>"));
+        assert!(both.contains(".root</string>") && both.contains(".root-1</string>"), "each payload its own identifier");
+        assert_eq!(p.matches("com.apple.security.root").count(), 1);
         assert!(uuid(b"a").len() == 36 && uuid(b"a") != uuid(b"b"));
     }
 }

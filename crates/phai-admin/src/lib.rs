@@ -164,6 +164,11 @@ pub trait Work: Send + Sync {
     fn crl(&self) -> Option<Vec<u8>> {
         None
     }
+    /// บร5ข: while the office prepares to move to a new authority, the one that still signs (the
+    /// page then gives the new one from `ca`, and Apple's profile carries both).
+    fn ca_still(&self) -> Option<Vec<u8>> {
+        None
+    }
     /// 16 bytes from the kernel's random source.
     fn random(&self) -> [u8; 16];
     /// The 1 s of a PIN try (docs/admin.md 3); a test does not wait.
@@ -752,13 +757,13 @@ impl<W: Work> Admin<W> {
                 let px = path.trim_start_matches("/phai/icon-").trim_end_matches(".png").parse().unwrap_or(32);
                 Response::new(200).with("Content-Type", "image/png").with("Cache-Control", "max-age=3600").body(icons::favicon_png(px))
             }
-            ("/phai/ca", true, _) => html("ใบรับรองของออฟฟิศ", "/phai/ca", ca::body(self.work.ca().as_deref(), &host, None), None),
+            ("/phai/ca", true, _) => html("ใบรับรองของออฟฟิศ", "/phai/ca", ca::body(self.work.ca().as_deref(), self.work.ca_still().is_some(), &host, None), None),
             ("/phai/ca", false, "POST") => match (ca::asked(&String::from_utf8_lossy(&req.body)), self.work.ca()) {
                 (Some(kind), Some(der)) => {
-                    let (kind_type, name, bytes) = ca::file(kind, &der, &self.machine_name(""));
+                    let (kind_type, name, bytes) = ca::file(kind, &der, self.work.ca_still().as_deref(), &self.machine_name(""));
                     Response::new(200).with("Content-Type", kind_type).with("Content-Disposition", &format!("attachment; filename=\"{name}\"")).body(bytes)
                 }
-                (_, der) => html("ใบรับรองของออฟฟิศ", "/phai/ca", ca::body(der.as_deref(), &host, Some("กดปุ่มดาวน์โหลดของเครื่องที่ใช้อยู่")), None),
+                (_, der) => html("ใบรับรองของออฟฟิศ", "/phai/ca", ca::body(der.as_deref(), self.work.ca_still().is_some(), &host, Some("กดปุ่มดาวน์โหลดของเครื่องที่ใช้อยู่")), None),
             },
             // บร4: the revocation list, over plain HTTP as RFC 5280 4.2.1.13 expects of a CRL
             ("/phai/ca.crl", true, _) => match self.work.crl() {

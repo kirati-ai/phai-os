@@ -118,6 +118,9 @@ fn main() {
             #[cfg(not(unix))]
             let (seen, real) = (cert::Seen::example(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() as i64), false);
             let mut w = cert::Cert::new(seen, real);
+            if let Some(p) = after("--phase") {
+                w.at_phase(&p);
+            }
             if args.iter().any(|a| a == "--confirm") {
                 w.confirming();
             }

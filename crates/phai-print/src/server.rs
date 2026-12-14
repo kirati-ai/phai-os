@@ -921,24 +921,34 @@ fn unauthorized() -> phai_http::Response {
 /// but not readable is a refusal, never a pass.
 /// The alert sent with a refusal: 44 certificate_revoked, 45 certificate_expired, 48 unknown_ca,
 /// else 42 bad_certificate (RFC 8446 6.2).
-fn machine_ok(conf: &Config, chain: &[Vec<u8>]) -> Result<String, (u8, String)> {
+pub(crate) fn machine_ok(conf: &Config, chain: &[Vec<u8>]) -> Result<String, (u8, String)> {
     use phai_tls::cert::Problem;
     let ca = std::fs::read(&conf.ca).ok().and_then(|d| phai_tls::cert::Cert::parse(&d)).ok_or((48, "no office authority here".to_string()))?;
-    let crl_file = conf.ca.with_file_name("ca.crl");
-    let crl = match std::fs::read(&crl_file) {
-        Ok(d) => Some(phai_tls::cert::Crl::parse(&d).ok_or_else(|| (42, format!("{}: not a revocation list", crl_file.display())))?),
-        Err(_) => None,
-    };
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
-    phai_tls::cert::check_client(chain, &[ca], crl.as_ref(), now).map(|(c, _)| c.dns_names.join(",")).map_err(|p| {
-        let code = match p {
-            Problem::Revoked => 44,
-            Problem::Expired | Problem::NotYetValid => 45,
-            Problem::Untrusted => 48,
-            _ => 42,
+    let judge = |ca: phai_tls::cert::Cert, crl_file: std::path::PathBuf| -> Result<String, (u8, String)> {
+        let crl = match std::fs::read(&crl_file) {
+            Ok(d) => Some(phai_tls::cert::Crl::parse(&d).ok_or_else(|| (42, format!("{}: not a revocation list", crl_file.display())))?),
+            Err(_) => None,
         };
-        (code, format!("{p:?}"))
-    })
+        phai_tls::cert::check_client(chain, &[ca], crl.as_ref(), now).map(|(c, _)| c.dns_names.join(",")).map_err(|p| {
+            let code = match p {
+                Problem::Revoked => 44,
+                Problem::Expired | Problem::NotYetValid => 45,
+                Problem::Untrusted => 48,
+                _ => 42,
+            };
+            (code, format!("{p:?}"))
+        })
+    };
+    match judge(ca, conf.ca.with_file_name("ca.crl")) {
+        // บร5ข: while the office moves to a new authority, a machine's certificate from the old one
+        // (ca-old.der beside it, judged by its own list ca-old.crl) is still good until it is retired
+        Err((48, why)) => match std::fs::read(conf.ca.with_file_name("ca-old.der")).ok().and_then(|d| phai_tls::cert::Cert::parse(&d)) {
+            Some(old) => judge(old, conf.ca.with_file_name("ca-old.crl")),
+            None => Err((48, why)),
+        },
+        r => r,
+    }
 }
 
 /// ipps's certificate and key as phaid wrote them (the authority's after, if there is one).

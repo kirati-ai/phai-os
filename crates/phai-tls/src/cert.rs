@@ -617,6 +617,9 @@ pub const OWN_CA: &str = "/etc/phai/tls/ca.der";
 /// The office's authority on a Desktop that joined it, taken from its Server over phai-link
 /// (blueprint 10.3 บร3); kept apart from the Desktop's own so neither writes over the other.
 pub const OFFICE_CA: &str = "/etc/phai/tls/office-ca.der";
+/// The office's other authority while it moves to a new one (บร5ข): the new one before it signs,
+/// then the old one until it is retired. Trusted beside OFFICE_CA; gone when there is one.
+pub const OFFICE_CA_ALSO: &str = "/etc/phai/tls/office-ca-also.der";
 
 /// A Desktop's own certificate from the office (บร4: clientAuth) and its key, made by phaid when it
 /// joined; shown to the office's services that ask.
@@ -634,7 +637,7 @@ pub fn machine_identity() -> Option<crate::Identity> {
 /// The roots a Phai program trusts: the system's, this machine's own authority and the office's.
 pub fn office_roots() -> Vec<Cert> {
     let mut r = system_roots();
-    for f in [OWN_CA, OFFICE_CA] {
+    for f in [OWN_CA, OFFICE_CA, OFFICE_CA_ALSO] {
         if let Some(c) = std::fs::read(f).ok().and_then(|d| Cert::parse(&d)) {
             if !r.iter().any(|x| x.der == c.der) {
                 r.push(c);

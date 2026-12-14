@@ -522,3 +522,35 @@ fn the_config_written_again_reads_the_same() {
     c.queues[1].title = "สี #2\nบรรทัดใหม่".into();
     assert_eq!(Config::parse(&c.to_text()).unwrap().queues[1].title, "สี  2 บรรทัดใหม่");
 }
+
+/// บร5ข: while the office moves to a new authority, a machine's certificate from the old one (ca-old.der
+/// beside ca.der) is still taken, judged by the old one's own list; retired, it is refused as unknown.
+#[test]
+fn a_machine_from_the_old_authority_while_the_office_moves() {
+    use phai_tls::x509;
+    let d = dir("ca-move");
+    // machine_ok judges by the real clock
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+    let old = x509::make_ca_limited("Phai Server CA srv", x509::key_from([1; 32]), [1; 16], now, None).unwrap();
+    let new = x509::make_ca_limited("Phai Server CA srv 2", x509::key_from([2; 32]), [2; 16], now, None).unwrap();
+    let pk = phai_crypto::p256::public_key(&x509::key_from([3; 32])).unwrap();
+    let by_old = x509::make_client("Phai Server CA srv", &old.key, &pk, "desk-01.local", [9; 16], now, 90).unwrap();
+    let by_new = x509::make_client("Phai Server CA srv 2", &new.key, &pk, "desk-01.local", [8; 16], now, 90).unwrap();
+    std::fs::write(d.join("ca.der"), &new.der).unwrap();
+    let conf = Config { ca: d.join("ca.der"), ..Config::default() };
+    assert!(crate::server::machine_ok(&conf, &[by_new.clone()]).is_ok());
+    assert_eq!(crate::server::machine_ok(&conf, &[by_old.clone()]).err().map(|e| e.0), Some(48), "the old one not kept: unknown");
+    std::fs::write(d.join("ca-old.der"), &old.der).unwrap();
+    assert_eq!(crate::server::machine_ok(&conf, &[by_old.clone()]).ok().as_deref(), Some("desk-01.local"));
+    // revoked on the old one's list
+    let list = x509::make_crl("Phai Server CA srv", &old.key, &[(vec![9; 16], now)], 1, now, now + 7 * 86400).unwrap();
+    std::fs::write(d.join("ca-old.crl"), &list).unwrap();
+    assert_eq!(crate::server::machine_ok(&conf, &[by_old.clone()]).err().map(|e| e.0), Some(44));
+    // a list signed by the new one never judges the old one's machines as good
+    std::fs::write(d.join("ca-old.crl"), x509::make_crl("Phai Server CA srv 2", &new.key, &[], 1, now, now + 86400).unwrap()).unwrap();
+    assert!(crate::server::machine_ok(&conf, &[by_old.clone()]).is_err());
+    std::fs::remove_file(d.join("ca-old.crl")).unwrap();
+    std::fs::remove_file(d.join("ca-old.der")).unwrap();
+    assert_eq!(crate::server::machine_ok(&conf, &[by_old]).err().map(|e| e.0), Some(48), "retired");
+    let _ = std::fs::remove_dir_all(&d);
+}

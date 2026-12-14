@@ -18,7 +18,7 @@ pub const VERSION: u64 = 1;
 /// The largest body a frame may carry (docs/ipc.md section 2).
 pub const MAX_FRAME: usize = 1 << 20;
 /// The commands of version 1 (docs/ipc.md section 5); anything else is `unknown-command`.
-pub const COMMANDS: [&str; 25] = ["ping", "version", "status", "backup", "restore", "update", "office-pin", "office-machines", "office-remove", "office-join", "office-leave", "office-find", "office-sign-in", "office-sign-out", "office-password", "dir-show", "dir-change", "dir-access", "services", "service-on", "service-off", "net-set", "set-hostname", "cert-revoke", "cert-issue"];
+pub const COMMANDS: [&str; 26] = ["ping", "version", "status", "backup", "restore", "update", "office-pin", "office-machines", "office-remove", "office-join", "office-leave", "office-find", "office-sign-in", "office-sign-out", "office-password", "dir-show", "dir-change", "dir-access", "services", "service-on", "service-off", "net-set", "set-hostname", "cert-revoke", "cert-issue", "ca-step"];
 
 /// The type of an argument (docs/ipc.md section 5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,6 +46,7 @@ pub fn command_args(cmd: &str) -> &'static [(&'static str, Arg)] {
         "net-set" => &[("card", Arg::Text), ("way", Arg::Text), ("address", Arg::Text), ("gateway", Arg::Text)],
         "set-hostname" => &[("name", Arg::Text)],
         "cert-issue" => &[("csr", Arg::Text), ("days", Arg::Text)],
+        "ca-step" => &[("step", Arg::Text)],
         "cert-revoke" => &[("serial", Arg::Text), ("machine", Arg::Text), ("why", Arg::Text)],
         _ => &[],
     }
@@ -66,6 +67,7 @@ pub fn required_args(cmd: &str) -> &'static [&'static str] {
         "net-set" => &["card", "way"],
         "set-hostname" => &["name"],
         "cert-issue" => &["csr"],
+        "ca-step" => &["step"],
         _ => &[],
     }
 }

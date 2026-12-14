@@ -26,14 +26,31 @@ text = "กำลังอ่าน…"
 class = "dim"
 bounds = [24, 58, 592, 26]
 
-# a year or less left: what to do (hidden until then)
+# a year or less left: what to do (hidden until then; in the place of the move's line)
 [[control]]
 kind = "label"
 id = "warn"
 text = ""
-class = "danger"
-bounds = [24, 88, 592, 48]
+class = "danger wrap"
+bounds = [24, 88, 404, 48]
 visible = false
+
+# moving the office to a new authority (บร5ข): where it stands, and the next step's button
+# (เตรียม CA ใหม่, ใช้ CA ใหม่, เลิกใช้ CA เก่า; ยืนยัน… after a first press)
+[[control]]
+kind = "label"
+id = "moving"
+text = "เปลี่ยน CA ได้ 3 ขั้น โดยออฟฟิศทำงานต่อได้ตลอด"
+class = "dim wrap"
+bounds = [24, 88, 404, 48]
+
+[[control]]
+kind = "button"
+id = "ca_step"
+text = "เตรียม CA ใหม่"
+image = "update"
+bounds = [440, 94, 176, 34]
+on_click = "ca_step"
 
 [[control]]
 kind = "label"
