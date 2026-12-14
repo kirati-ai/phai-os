@@ -10,3 +10,4 @@ license.workspace = true
 [dependencies]
 phai-json = { path = "../phai-json" }
 phai-crypto = { path = "../phai-crypto" }
+phai-sys = { path = "../phai-sys" }

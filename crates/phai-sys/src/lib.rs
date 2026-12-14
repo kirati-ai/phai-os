@@ -6,6 +6,7 @@
 //! command, the admin page and the status screen.
 
 pub mod account;
+pub mod acl;
 pub mod clean;
 pub mod home;
 pub mod ifaces;
@@ -13,6 +14,7 @@ pub mod init;
 pub mod medium;
 pub mod packages;
 pub mod random;
+pub mod share;
 pub mod tz;
 
 use std::collections::BTreeMap;

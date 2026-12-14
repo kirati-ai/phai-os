@@ -5,6 +5,9 @@
 //! `phai-files --picture OUT.png [FOLDER]` draws the window to a PNG (on Windows too);
 //! `--view details|l|xl|m|s|list|tiles|content`, `--choose NAME`, `--menu view|sort|new|more`,
 //! `--pane` (the details pane open), `--scale 2` (200 %).
+//! `phai-files คนในเครื่อง` opens at คนในเครื่อง; `phai-files --people view|edit|hide FOLDER` opens a
+//! folder of the person's home to the people of the machine, or closes it (what the right button's
+//! menu does), telling what it did.
 
 mod files;
 mod files_ui;
@@ -20,11 +23,15 @@ use std::path::PathBuf;
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let after = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1).cloned());
-    let valued = ["--picture", "--view", "--choose", "--menu", "--scale"];
+    let valued = ["--picture", "--view", "--choose", "--menu", "--scale", "--people"];
     let folder = args.iter().enumerate().find(|(i, a)| !a.starts_with("--") && !(*i > 0 && valued.contains(&args[i - 1].as_str()))).map(|(_, a)| PathBuf::from(a));
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"));
     // no folder asked for: เครื่องนี้, as Explorer opens at This PC (the owner, 2026-12-14)
-    let start = folder.map(files::Loc::Dir).unwrap_or(files::Loc::Machine);
+    let start = match folder {
+        Some(f) if f.as_os_str() == files::PEOPLE => files::Loc::People,
+        Some(f) => files::Loc::Dir(f),
+        None => files::Loc::Machine,
+    };
     if let Some(s) = after("--scale").and_then(|s| s.parse::<f32>().ok()) {
         phai_ui::drawn::set_scale(s);
     }
@@ -44,6 +51,44 @@ fn main() {
             }
             return;
         }
+    }
+    // at login, as the person (phai-display): what they opened to the people of the machine
+    // settled, สาธารณะ opened to look at the first time (docs/people-files.md 5)
+    if args.iter().any(|a| a == "--people-login") {
+        #[cfg(unix)]
+        if let (Some(h), Some(g)) = (fsys::my_home(), fsys::people_gid()) {
+            let public = phai_sys::home::folders_of(&h).into_iter().find(|f| f.1 == "XDG_PUBLICSHARE_DIR").map(|f| f.0);
+            let stop = std::sync::atomic::AtomicBool::new(false);
+            match phai_sys::share::at_login(&h, g, public.as_deref(), &stop) {
+                Ok(d) => {
+                    for (p, why) in d.failed.iter().take(20) {
+                        eprintln!("phai-files: {}: {why}", p.display());
+                    }
+                }
+                Err(e) => {
+                    eprintln!("phai-files: {}: {e}", h.display());
+                    std::process::exit(1);
+                }
+            }
+        }
+        return;
+    }
+    if let Some(level) = after("--people") {
+        let (Some(level), Some(files::Loc::Dir(dir))) = (phai_sys::share::Level::parse(&level), Some(start.clone())) else {
+            eprintln!("phai-files: --people view|edit|hide FOLDER");
+            std::process::exit(2);
+        };
+        if !fsys::may_open_to_people(&dir) {
+            eprintln!("phai-files: {}: not a folder of this person's home (or no group {})", dir.display(), phai_sys::share::GROUP);
+            std::process::exit(1);
+        }
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let p = fsys::run(fsys::Job::People { dir, level }, fsys::Clash::KeepBoth, &tx, &std::sync::atomic::AtomicBool::new(false));
+        println!("{} ({} items)", p.doing, p.done);
+        for e in &p.errors {
+            println!("  {e}");
+        }
+        std::process::exit(if p.errors.is_empty() { 0 } else { 1 });
     }
     // คุณสมบัติ and ตัวเลือก: windows of their own
     if let Some(i) = args.iter().position(|a| a == "--properties") {

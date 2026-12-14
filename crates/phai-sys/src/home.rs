@@ -14,7 +14,9 @@
 //!   given to the person, never made private; a link as the home itself: nothing is done;
 //! - a file stands where a folder should be: left alone (Phai does not delete a person's file);
 //! - the home is not the person's (a home shared by hand, /root): not made private, nothing made;
-//! - it runs at every login: what is there stays, so the second time does nothing.
+//! - it runs at every login: what is there stays, so the second time does nothing;
+//! - the home has an ACL (folders opened to the people of the machine, crate::share): its mask, the
+//!   mode's group bits, is kept; "other" is still made nothing.
 
 use std::path::{Path, PathBuf};
 
@@ -125,8 +127,13 @@ pub fn make(home: &Path, uid: u32, gid: u32) -> std::io::Result<Made> {
         return Err(std::io::Error::other(format!("{} is not this person's folder", home.display())));
     }
     let mut made = Made::default();
-    if meta.mode() & 0o777 != 0o700 {
-        std::fs::set_permissions(home, std::fs::Permissions::from_mode(0o700))?;
+    // private: nothing for "other"; the group bits only as an ACL's mask (the person opened a
+    // folder to the people of the machine, crate::share: the home lets that group pass, and a
+    // chmod to 0700 would set the mask to nothing and close every way)
+    let acl = crate::acl::get(home, crate::acl::ACCESS).ok().flatten().is_some_and(|e| e.iter().any(|x| x.tag == crate::acl::MASK));
+    let want = if acl { 0o700 | (meta.mode() & 0o070) } else { 0o700 };
+    if meta.mode() & 0o777 != want {
+        std::fs::set_permissions(home, std::fs::Permissions::from_mode(want))?;
         made.private = true;
     }
     let plain_dir = |p: &Path| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir());

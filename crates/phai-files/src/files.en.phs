@@ -93,6 +93,9 @@ menu.item.i_delete = Delete
 menu.item.i_pin = Pin
 # แชร์โฟลเดอร์นี้
 menu.item.i_share = Share this folder
+menu.item.i_people_view = Let people here view
+menu.item.i_people_edit = Let people here view and change
+menu.item.i_people_hide = Hide from people here
 # เปิดในฐานะผู้ดูแลเครื่อง
 menu.item.i_admin = Open as the machine's administrator
 # คุณสมบัติ

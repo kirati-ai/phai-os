@@ -716,6 +716,21 @@ mod desk {
         fn setgid(gid: u32) -> i32;
         fn setuid(uid: u32) -> i32;
         fn kill(pid: i32, sig: i32) -> i32;
+        fn umask(mask: u32) -> u32;
+    }
+
+    /// The group of the people who sign in at the screen (docs/people-files.md 5, phai_sys::share):
+    /// made the first time (a system group, as `addgroup -S`), its id.
+    fn people_group() -> Option<u32> {
+        let read = || phai_sys::share::gid_of(&std::fs::read_to_string("/etc/group").unwrap_or_default());
+        if let Some(g) = read() {
+            return Some(g);
+        }
+        match std::process::Command::new("addgroup").args(["-S", phai_sys::share::GROUP]).status() {
+            Ok(s) if s.success() => {}
+            other => eprintln!("phai-display: addgroup {}: {other:?}", phai_sys::share::GROUP),
+        }
+        read()
     }
 
     /// The person of this desktop: the one the installer named, or on the live CD its own "phai"
@@ -2203,12 +2218,16 @@ mod desk {
                 Some(a) => {
                     c.envs(a.env()).current_dir(&a.home);
                     let (uid, gid, groups) = (a.uid, a.gid, a.groups.clone());
-                    // SAFETY: between fork and exec only these three calls run, each async-signal-safe
+                    // SAFETY: between fork and exec only these four calls run, each async-signal-safe
                     unsafe {
                         c.pre_exec(move || {
                             if setgroups(groups.len(), groups.as_ptr()) != 0 || setgid(gid) != 0 || setuid(uid) != 0 {
                                 return Err(std::io::Error::last_os_error());
                             }
+                            // what the person makes is theirs alone unless a folder says otherwise (a
+                            // default ACL, which the umask does not cut: what they opened to the people
+                            // of the machine, ส่วนกลาง); nothing new left open to "other" by a program
+                            umask(0o077);
                             Ok(())
                         });
                     }
@@ -2256,12 +2275,28 @@ mod desk {
                     let _ = std::fs::remove_file(phai_display::sound::CARDS_CONF);
                 }
             }
+            // the people of the machine (ฟ3): their group, this person in it for the session, ส่วนกลาง
+            let people = people_group();
+            if let (Some(g), Some(a)) = (people, self.person.as_mut()) {
+                if !a.groups.contains(&g) {
+                    a.groups.push(g);
+                }
+                if let Err(e) = phai_sys::share::make_common(g) {
+                    eprintln!("phai-display: {}: {e}", phai_sys::share::COMMON);
+                }
+            }
             let Some(a) = &self.person else { return };
             // the person's home theirs alone, with its seven folders (docs/people-files.md, ฟ1)
             match phai_sys::home::make(std::path::Path::new(&a.home), a.uid, a.gid) {
                 Ok(m) if m != phai_sys::home::Made::default() => eprintln!("phai-display: {}'s home: private {}, folders made {:?}, user-dirs.dirs written {}", a.name, m.private, m.folders, m.dirs_file),
                 Ok(_) => {}
                 Err(e) => eprintln!("phai-display: {}'s home: {e}", a.name),
+            }
+            // what they opened to the people settled, as them (the first time สาธารณะ opened to look at)
+            if people.is_some() {
+                if let Err(e) = self.command("phai-files").arg("--people-login").spawn() {
+                    eprintln!("phai-display: phai-files --people-login: {e}");
+                }
             }
             // a session left from an earlier phai-display (restarted by its supervisor) holds the
             // sockets; two PipeWires at once hung every wpctl (2026-12-03): stop the old one first

@@ -17,29 +17,17 @@
 //! The same list goes in the folder's default ACL, so what is made in it later inherits it.
 //! Read is `r-x` (a folder needs x to be entered), read-write and manage are `rwx`.
 //!
-//! The kernel's form (include/uapi/linux/posix_acl_xattr.h): a u32 version 2, then entries of
-//! u16 tag, u16 perm, u32 id, little-endian, in the order of their tags and then ids.
+//! The kernel's form is phai_sys::acl's (include/uapi/linux/posix_acl_xattr.h), shared with a person's
+//! folders opened to the people of the machine (phai_sys::share).
 
 use crate::{Directory, Level, EVERYONE, OFFICE_GID as USERS_GID};
 use std::collections::BTreeMap;
 
-pub const USER_OBJ: u16 = 0x01;
-pub const USER: u16 = 0x02;
-pub const GROUP_OBJ: u16 = 0x04;
-pub const GROUP: u16 = 0x08;
-pub const MASK: u16 = 0x10;
-pub const OTHER: u16 = 0x20;
-const NO_ID: u32 = u32::MAX;
+pub use phai_sys::acl::{text, to_xattr, Entry, GROUP, GROUP_OBJ, MASK, OTHER, USER, USER_OBJ};
+use phai_sys::acl::NO_ID;
 /// Entries one ACL may hold: ext4 keeps them in the inode or one 4 KiB block; with room for
 /// the default ACL beside it, 8 bytes each, 240 each stays well inside.
 pub const MAX_ENTRIES: usize = 240;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Entry {
-    pub tag: u16,
-    pub id: u32,
-    pub perm: u16,
-}
 
 pub fn perm(l: Level) -> u16 {
     match l {
@@ -85,34 +73,6 @@ pub fn entries(d: &Directory, share: &str, path: &str, now: u64) -> Result<Vec<E
     }
     out.sort();
     Ok(out)
-}
-
-/// The xattr's bytes (`system.posix_acl_access` / `system.posix_acl_default`).
-pub fn to_xattr(entries: &[Entry]) -> Vec<u8> {
-    let mut b = 2u32.to_le_bytes().to_vec();
-    for e in entries {
-        b.extend_from_slice(&e.tag.to_le_bytes());
-        b.extend_from_slice(&e.perm.to_le_bytes());
-        b.extend_from_slice(&e.id.to_le_bytes());
-    }
-    b
-}
-
-/// As `getfacl` writes it, for the log and the tests.
-pub fn text(entries: &[Entry]) -> String {
-    let p = |x: u16| format!("{}{}{}", if x & 4 != 0 { 'r' } else { '-' }, if x & 2 != 0 { 'w' } else { '-' }, if x & 1 != 0 { 'x' } else { '-' });
-    entries
-        .iter()
-        .map(|e| match e.tag {
-            USER_OBJ => format!("user::{}", p(e.perm)),
-            USER => format!("user:{}:{}", e.id, p(e.perm)),
-            GROUP_OBJ => format!("group::{}", p(e.perm)),
-            GROUP => format!("group:{}:{}", e.id, p(e.perm)),
-            MASK => format!("mask::{}", p(e.perm)),
-            _ => format!("other::{}", p(e.perm)),
-        })
-        .collect::<Vec<_>>()
-        .join(",")
 }
 
 /// The folders of a share that get an ACL of their own: the share and each folder a rule names.

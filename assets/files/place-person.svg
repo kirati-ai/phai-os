@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+<!-- a person of the machine: one green person -->
+<circle cx="12" cy="7.8" r="4.2" fill="#16a86c"/>
+<path d="M4.2 20.4a7.8 7.8 0 0 1 15.6 0v0.6a0.9 0.9 0 0 1-0.9 0.9H5.1a0.9 0.9 0 0 1-0.9-0.9z" fill="#16a86c"/>
+<path d="M9.6 6.6a2.6 2.6 0 0 1 4.8 0" stroke="#e9fff4" stroke-width="0.9" stroke-linecap="round" fill="none" opacity="0.6"/>
+</svg>

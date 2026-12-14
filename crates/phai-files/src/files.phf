@@ -81,6 +81,9 @@ items = [
   { separator = true },
   { id = "i_pin", label = "ปักหมุด", glyph = "pin" },
   { id = "i_share", label = "แชร์โฟลเดอร์นี้", glyph = "share" },
+  { id = "i_people_view", label = "ให้คนในเครื่องดูได้", glyph = "people" },
+  { id = "i_people_edit", label = "ให้คนในเครื่องดูและแก้ได้", glyph = "people" },
+  { id = "i_people_hide", label = "ไม่ให้คนในเครื่องเห็น", glyph = "lock" },
   { id = "i_admin", label = "เปิดในฐานะผู้ดูแลเครื่อง", glyph = "key" },
   { id = "i_props", label = "คุณสมบัติ", glyph = "settings" },
 ]

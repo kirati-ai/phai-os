@@ -551,8 +551,14 @@ pub fn access(path: &Path, others_reach: bool) -> Option<(phai_surface::Tone, Ve
     let me = my_uid();
     let (owner, mode) = (m.uid(), m.mode());
     let writable = may_write(path);
+    // ส่วนกลาง: everyone's
+    if path == Path::new(phai_sys::share::COMMON) {
+        return Some((Tone::Mine, vec!["people"]));
+    }
+    // opened to the people of the machine (phai_sys::share): its group entry lets them read
+    let people = people_gid().and_then(|g| phai_sys::share::group_perm(path, g)).is_some_and(|p| p & 4 != 0);
     Some(if owner == me {
-        (Tone::Mine, if others_reach && mode & 0o004 != 0 { vec!["people"] } else { vec![] })
+        (Tone::Mine, if people || (others_reach && mode & 0o004 != 0) { vec!["people"] } else { vec![] })
     } else if owner < 1000 || owner == 65534 {
         (Tone::System, vec!["gear"])
     } else if writable {
@@ -826,6 +832,9 @@ pub enum Job {
     Restore { items: Vec<(PathBuf, PathBuf, PathBuf)> },
     /// Each moved back where it was (an undone move): (where it is, where it was).
     Back { pairs: Vec<(PathBuf, PathBuf)> },
+    /// A folder of the person's home opened to the people of the machine, or closed to them
+    /// (docs/people-files.md 5, phai_sys::share).
+    People { dir: PathBuf, level: phai_sys::share::Level },
 }
 
 /// What to do with a name already there.
@@ -899,8 +908,15 @@ pub fn run(job: Job, clash: Clash, tx: &Sender<Progress>, stop: &AtomicBool) -> 
         let _ = tx.send(p.clone());
     };
     match job {
-        Job::Copy { from, to } => copy_or_move(&from, &to, false, clash, &mut p, &send, stop),
-        Job::Move { from, to } => copy_or_move(&from, &to, true, clash, &mut p, &send, stop),
+        Job::Copy { from, to } => {
+            copy_or_move(&from, &to, false, clash, &mut p, &send, stop);
+            settle_people(&to, &mut p);
+        }
+        Job::Move { from, to } => {
+            copy_or_move(&from, &to, true, clash, &mut p, &send, stop);
+            settle_people(&to, &mut p);
+        }
+        Job::People { dir, level } => people(&dir, level, &mut p, &send, stop),
         Job::Trash { from, trash } => {
             p.total = from.len();
             for f in &from {
@@ -984,6 +1000,143 @@ pub fn run(job: Job, clash: Clash, tx: &Sender<Progress>, stop: &AtomicBool) -> 
     p.doing = if p.errors.is_empty() { "เสร็จแล้ว".into() } else { format!("เสร็จแล้ว มีปัญหา {} รายการ", p.errors.len()) };
     send(&p);
     p
+}
+
+/// The home of the person this program runs as.
+pub fn my_home() -> Option<PathBuf> {
+    std::env::var_os("HOME").map(PathBuf::from).filter(|h| h.is_absolute() && h != Path::new("/"))
+}
+
+/// The id of the people of the machine's group (phai_sys::share::GROUP), when the machine has it.
+/// Read once: phai-display makes the group at login, before any program of the session starts, and
+/// it is asked for every folder drawn.
+pub fn people_gid() -> Option<u32> {
+    static GID: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+    *GID.get_or_init(|| phai_sys::share::gid_of(&fs::read_to_string("/etc/group").unwrap_or_default()))
+}
+
+/// Whether `dir` is one the person may open to the people: a folder of their own home, not the
+/// home itself, not the trash, not a link.
+pub fn may_open_to_people(dir: &Path) -> bool {
+    let Some(home) = my_home() else { return false };
+    dir != home
+        && dir.starts_with(&home)
+        && !dir.starts_with(home_trash(&home))
+        && !dir.strip_prefix(&home).is_ok_and(|r| r.starts_with(".local/share/Trash"))
+        && fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir())
+        && people_gid().is_some()
+}
+
+/// What the people of the machine may do in `dir` by the person's list (None: it is not theirs to say).
+pub fn people_level(dir: &Path) -> Option<phai_sys::share::Level> {
+    let home = my_home()?;
+    let rel = dir.strip_prefix(&home).ok()?;
+    Some(phai_sys::share::level_at(&phai_sys::share::read_list_text(&home), rel).unwrap_or(phai_sys::share::Level::Hide))
+}
+
+/// Another person of the machine and the folders they opened to the people that this person may
+/// open (docs/people-files.md 5, "คนในเครื่อง").
+#[derive(Debug, Clone, PartialEq)]
+pub struct Person {
+    pub login: String,
+    pub full_name: String,
+    pub home: PathBuf,
+    pub folders: Vec<(PathBuf, phai_sys::share::Level)>,
+}
+
+/// The other people of the machine who opened something this person may open, in /etc/passwd's
+/// order: each list read from their home (it opens only when they opened something), each folder
+/// shown only when it is theirs, a folder, not a link, and the kernel lets this person in
+/// (access(2)): the list's word alone shows nothing.
+pub fn people_of_machine() -> Vec<Person> {
+    let passwd = fs::read_to_string("/etc/passwd").unwrap_or_default();
+    let group = fs::read_to_string("/etc/group").unwrap_or_default();
+    let me = my_home();
+    phai_display::account::people(&passwd, &group)
+        .into_iter()
+        .filter(|a| Some(Path::new(&a.home)) != me.as_deref())
+        .filter_map(|a| {
+            let home = PathBuf::from(&a.home);
+            let list = phai_sys::share::read_list_text(&home);
+            let folders: Vec<(PathBuf, phai_sys::share::Level)> = phai_sys::share::opened(&list).into_iter().map(|(rel, l)| (home.join(rel), l)).filter(|(p, _)| owned_folder(p, a.uid) && may_open(p, true)).collect();
+            (!folders.is_empty()).then(|| Person { login: a.name.clone(), full_name: a.full_name.clone(), home, folders })
+        })
+        .collect()
+}
+
+/// Whether `p` is a folder (not a link) of `uid`'s.
+fn owned_folder(p: &Path, uid: u32) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        fs::symlink_metadata(p).is_ok_and(|m| m.is_dir() && m.uid() == uid)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = uid;
+        p.is_dir()
+    }
+}
+
+/// [`Job::People`]: the folder and all in it, and the way down to it, told as it goes.
+fn people(dir: &Path, level: phai_sys::share::Level, p: &mut Progress, send: &dyn Fn(&Progress), stop: &AtomicBool) {
+    use phai_sys::share::Level;
+    let name = name_of(dir);
+    let verb = match level {
+        Level::Hide => "กำลังปิดไม่ให้คนในเครื่องเห็น",
+        Level::View => "กำลังเปิดให้คนในเครื่องดู",
+        Level::Edit => "กำลังเปิดให้คนในเครื่องดูและแก้",
+    };
+    let (Some(home), Some(gid)) = (my_home(), people_gid()) else {
+        p.errors.push(format!("{name}: เครื่องนี้ยังไม่มีกลุ่มคนในเครื่อง (ออกจากระบบแล้วเข้าใหม่)"));
+        return;
+    };
+    p.doing = format!("{verb} {name}…");
+    send(p);
+    #[cfg(unix)]
+    {
+        let mut step = |n: u64| {
+            if n % 200 == 0 {
+                send(&Progress { doing: format!("{verb} {name} ({n} รายการ)"), ..Progress::default() });
+            }
+        };
+        match phai_sys::share::apply(&home, gid, dir, level, stop, &mut step) {
+            Ok(done) => {
+                p.done = done.items as usize;
+                for (path, why) in done.failed.iter().take(50) {
+                    let why = if why.contains("os error 95") { "ดิสก์นี้ไม่รองรับการให้สิทธิ์".to_string() } else if why.contains("os error 1)") || why.contains("os error 13") { "ไม่ใช่ของคุณ".to_string() } else { why.clone() };
+                    p.errors.push(format!("{}: {why}", name_of(path)));
+                }
+                if done.failed.len() > 50 {
+                    p.errors.push(format!("และอีก {} รายการ", done.failed.len() - 50));
+                }
+            }
+            Err(e) => p.errors.push(format!("{name}: {}", thai_error(&e))),
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (home, gid, stop, level);
+        p.errors.push(format!("{name}: ทำได้บน Phai OS เท่านั้น"));
+    }
+}
+
+/// After a copy or a move into `to`: what came in takes the people's word of the folder (opened
+/// with it, or closed), so nothing moved from elsewhere is left open or shut by mistake.
+fn settle_people(to: &Path, p: &mut Progress) {
+    #[cfg(unix)]
+    if let (Some(home), Some(gid)) = (my_home(), people_gid()) {
+        if to.starts_with(&home) {
+            let stop = AtomicBool::new(false);
+            if let Ok(done) = phai_sys::share::settle(&home, gid, to, &stop) {
+                for (path, why) in done.failed.iter().take(10) {
+                    p.errors.push(format!("{}: ให้สิทธิ์คนในเครื่องไม่ได้ ({why})", name_of(path)));
+                }
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = (to, p);
 }
 
 fn name_of(p: &Path) -> String {

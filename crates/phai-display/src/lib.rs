@@ -223,7 +223,7 @@ const APP_SVGS: [(&str, &str); 30] = [
 /// Files' and places' colour icons (assets/files): a page with its kind's badge, the side's
 /// green folders (phai-files, 2026-12-07; the owner: "ให้แสดง icon ของ ไฟล์นามสกุลนั้นๆ ด้วย",
 /// "folder ด้านซ้ายมือ ใช้ icon สีเขียว ด้วย").
-const FILE_SVGS: [(&str, &str); 26] = [
+const FILE_SVGS: [(&str, &str); 28] = [
     ("file-audio", include_str!("../../../assets/files/file-audio.svg")),
     ("file-blank", include_str!("../../../assets/files/file-blank.svg")),
     ("file-code", include_str!("../../../assets/files/file-code.svg")),
@@ -248,6 +248,9 @@ const FILE_SVGS: [(&str, &str); 26] = [
     ("folder-video", include_str!("../../../assets/files/folder-video.svg")),
     ("place-disk", include_str!("../../../assets/files/place-disk.svg")),
     ("place-home", include_str!("../../../assets/files/place-home.svg")),
+    // คนในเครื่อง and one person of the machine (docs/people-files.md 5, 2026-12-15)
+    ("place-people", include_str!("../../../assets/files/place-people.svg")),
+    ("place-person", include_str!("../../../assets/files/place-person.svg")),
     ("place-trash", include_str!("../../../assets/files/place-trash.svg")),
     ("place-usb", include_str!("../../../assets/files/place-usb.svg")),
 ];
