@@ -726,6 +726,10 @@ let mut apk = vec!["apk", "add", "--root", t, "--initdb", "--no-network", "--pro
         ("", Step::Write("/etc/hosts".into(), format!("127.0.0.1\t{h} localhost\n::1\t\tlocalhost\n", h = a.hostname))),
         ("", Step::Write("/etc/timezone".into(), format!("{}\n", a.timezone))),
         ("", run(&["ln", "-sf", &format!("/usr/share/zoneinfo/{}", a.timezone), &format!("{t}/etc/localtime")])),
+        // the hardware clock as the CD's boot found it (phai-init: local where Windows was on a disk,
+        // as it keeps it; the machine may still start Windows, or not yet have had the network to
+        // set it right): kept for phai-init, and for Alpine's hwclock on the way back
+        ("", run(&["sh", "-c", &format!("mkdir -p {t}/etc/phai {t}/etc/conf.d; if [ \"$(cat /run/phai-clock 2>/dev/null)\" = local ]; then echo local > {t}/etc/phai/clock; echo 'clock=\"local\"' > {t}/etc/conf.d/hwclock; else echo utc > {t}/etc/phai/clock; fi")])),
         ("Writing the file system table", Step::Write("/etc/fstab".into(), fstab(edition, sw))),
         ("Turning on the services", Step::Services),
     ]);

@@ -516,5 +516,36 @@ pub fn active_swaps(proc_swaps: &str) -> Vec<String> {
     proc_swaps.lines().skip(1).filter_map(|l| l.split_whitespace().next().map(|n| n.replace("\\040", " "))).collect()
 }
 
+/// What /etc/phai/clock says the hardware clock keeps: `local` → Some(true), `utc` → Some(false),
+/// nothing said → None (then the disks decide). Alpine's `clock="local"` form is read too. Not
+/// Alpine's /etc/conf.d/hwclock itself: it says UTC on every machine, Windows or not.
+pub fn hwclock_local(conf: &str) -> Option<bool> {
+    let mut said = None;
+    for l in conf.lines() {
+        let l = l.trim();
+        let v = l.strip_prefix("clock=").unwrap_or(l);
+        let v = v.split('#').next().unwrap_or("").trim().trim_matches(|c| c == '"' || c == '\'');
+        said = match v.to_ascii_lowercase().as_str() {
+            "local" | "localtime" => Some(true),
+            "utc" | "gmt" => Some(false),
+            _ => said,
+        };
+    }
+    said
+}
+
+/// Whether a volume's first sector is Windows' own: NTFS ("NTFS    " at byte 3) or a BitLocker
+/// volume ("-FVE-FS-"). Windows keeps the hardware clock in local time, so a machine with one
+/// reads its clock as local (the friend's G41, 2026-12-14: 7 hours ahead when read as UTC).
+pub fn windows_volume(sector: &[u8]) -> bool {
+    sector.get(3..11).is_some_and(|s| s == b"NTFS    " || s == b"-FVE-FS-")
+}
+
+/// The block devices worth looking at for Windows: partitions and whole disks, never loops,
+/// RAM disks, CD drives, zram or device-mapper (`name` as in /sys/class/block).
+pub fn disk_worth_reading(name: &str) -> bool {
+    !["loop", "ram", "sr", "zram", "dm-", "md", "fd", "nbd"].iter().any(|p| name.starts_with(p)) && !name.is_empty() && !name.contains('/')
+}
+
 #[cfg(test)]
 mod tests;

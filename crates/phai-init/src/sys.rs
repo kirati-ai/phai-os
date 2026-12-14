@@ -161,6 +161,29 @@ fn root_is_ro() -> bool {
 
 /// Runs a command to its end, at most `limit`; output to `log`. A command still running at the
 /// limit is killed (its whole group).
+/// Whether any disk has a Windows volume: the first sector of each partition, read in a thread
+/// given 3 s in all (a dying disk that never answers must not hold the boot).
+fn windows_on_disks() -> bool {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut names: Vec<String> = std::fs::read_dir("/sys/class/block")
+            .map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect())
+            .unwrap_or_default();
+        names.retain(|n| crate::disk_worth_reading(n));
+        names.sort();
+        for n in names.iter().take(256) {
+            let mut sector = [0u8; 512];
+            let ok = std::fs::File::open(format!("/dev/{n}")).and_then(|mut f| std::io::Read::read_exact(&mut f, &mut sector)).is_ok();
+            if ok && crate::windows_volume(&sector) {
+                let _ = tx.send(true);
+                return;
+            }
+        }
+        let _ = tx.send(false);
+    });
+    rx.recv_timeout(Duration::from_secs(3)).unwrap_or(false)
+}
+
 fn run(cmd: &str, limit: Duration, logfile: &str) -> bool {
     let out = std::fs::OpenOptions::new().create(true).append(true).open(logfile).ok();
     let mut command = Command::new("/bin/sh");
@@ -482,7 +505,14 @@ fn builtin(name: &str) {
             }
         }
         "hwclock" => {
-            run("hwclock -u -s", t(10), STEP_LOG);
+            // UTC unless the machine says local (/etc/phai/clock) or, when it says nothing,
+            // Windows is on a disk (it keeps the clock local). `-l` also tells the kernel, so its
+            // 11-minute writes after phai-ntp keep the clock local too. What was decided is left in
+            // /run/phai-clock for phai-install to keep on the installed system.
+            let conf = std::fs::read_to_string("/etc/phai/clock").unwrap_or_default();
+            let local = crate::hwclock_local(&conf).unwrap_or_else(windows_on_disks);
+            run(if local { "hwclock -l -s" } else { "hwclock -u -s" }, t(10), STEP_LOG);
+            let _ = std::fs::write("/run/phai-clock", if local { "local\n" } else { "utc\n" });
         }
         "modules" => {
             let mut text = std::fs::read_to_string("/etc/modules").unwrap_or_default();

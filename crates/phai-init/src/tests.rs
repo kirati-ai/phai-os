@@ -245,3 +245,30 @@ fn a_restart_asked_for_is_not_a_fall() {
     assert_eq!(falls[9], Ended::GiveUp);
     assert!(STOP_GRACE >= Duration::from_secs(5));
 }
+
+#[test]
+fn the_hardware_clock_local_or_utc() {
+    assert_eq!(hwclock_local("# Alpine\nclock=\"local\"\n"), Some(true));
+    assert_eq!(hwclock_local("clock=\"UTC\"\nclock_hctosys=\"YES\"\n"), Some(false));
+    assert_eq!(hwclock_local("clock='localtime' # Windows here\n"), Some(true));
+    assert_eq!(hwclock_local("clock_systohc=\"YES\"\n"), None);
+    assert_eq!(hwclock_local("clock=\"what\"\n"), None);
+    assert_eq!(hwclock_local(""), None);
+    assert_eq!(hwclock_local("local\n"), Some(true));
+    assert_eq!(hwclock_local("utc\n"), Some(false));
+    let mut ntfs = [0u8; 512];
+    ntfs[3..11].copy_from_slice(b"NTFS    ");
+    assert!(windows_volume(&ntfs));
+    let mut bitlocker = [0u8; 512];
+    bitlocker[3..11].copy_from_slice(b"-FVE-FS-");
+    assert!(windows_volume(&bitlocker));
+    let mut fat = [0u8; 512];
+    fat[3..11].copy_from_slice(b"MSDOS5.0");
+    assert!(!windows_volume(&fat) && !windows_volume(&[0u8; 5]));
+    for yes in ["sda", "sda1", "nvme0n1p3", "mmcblk0p1", "vda2"] {
+        assert!(disk_worth_reading(yes), "{yes}");
+    }
+    for no in ["loop0", "ram1", "sr0", "zram0", "dm-0", "md127", "", "../sda"] {
+        assert!(!disk_worth_reading(no), "{no}");
+    }
+}

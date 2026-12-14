@@ -18,6 +18,7 @@
 #   QEMU_ACCEL=tcg ...                                QEMU's own CPU (slow): sleep wakes, as it cannot on WHPX
 #   QEMU_LAN=PORT ...                                 a second network card, an office LAN that
 #                                                     listens on 127.0.0.1:PORT (a client joins it)
+#   QEMU_EXTRA="-rtc base=localtime" ...              more QEMU options (here a clock kept as Windows keeps it)
 #
 # The Desktop's disk is desktop/out/qemu-disk.qcow2 (20 GB, grows as it fills). SSH to the VM: port
 # 2226. QEMU's monitor on 127.0.0.1:4445 (a picture of the screen: "screendump FILE.ppm"), QMP on 4465.
@@ -81,6 +82,9 @@ set -- "$@" -global ICH9-LPC.noreboot=true
 # QEMU_SOUND_FILE=out.wav: the guest's sound written to a file (proof that a program played), not to the speakers
 if [ -n "${QEMU_SOUND_FILE:-}" ]; then sound="wav,id=snd,path=$(win "$QEMU_SOUND_FILE")"; else sound="dsound,id=snd"; fi
 [ "$edition" = desktop ] && set -- "$@" -audiodev "$sound" -device intel-hda -device hda-duplex,audiodev=snd
+# QEMU_EXTRA: more of QEMU's own options, as words (a test's: "-rtc base=localtime", a second disk)
+# shellcheck disable=SC2086
+[ -n "${QEMU_EXTRA:-}" ] && set -- "$@" $QEMU_EXTRA
 [ -n "${QEMU_LAN:-}" ] && set -- "$@" -netdev "socket,id=lan,listen=127.0.0.1:$QEMU_LAN" -device e1000,netdev=lan,mac=52:54:00:50:00:01
 # installing: the installer's เริ่มเครื่องใหม่ ends QEMU, and the disk is started with qemu-vm.sh (as the
 # install tests do), instead of the CD's machine going on
