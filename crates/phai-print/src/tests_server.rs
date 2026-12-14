@@ -332,3 +332,16 @@ fn a_chunked_job_after_100_continue() {
     let mut rest = Vec::new();
     let _ = r.read_to_end(&mut rest);
 }
+
+#[test]
+fn a_found_printer_s_queue_name() {
+    use crate::server::queue_name_for;
+    let taken = vec!["brother-hl-l2350dw".to_string()];
+    assert_eq!(queue_name_for("Brother HL-L2350DW", &[]), "brother-hl-l2350dw");
+    assert_eq!(queue_name_for("Brother HL-L2350DW", &taken), "brother-hl-l2350dw-2");
+    assert_eq!(queue_name_for("เครื่องพิมพ์ชั้น 2", &[]), "2");
+    assert_eq!(queue_name_for("เครื่องพิมพ์", &[]), "printer");
+    assert_eq!(queue_name_for("  --HP LaserJet Pro M404dn (ห้องบัญชี) with a very long name--  ", &[]).len() <= 32, true);
+    assert!(Config::parse("find = no\n").map(|c| !c.find).unwrap());
+    assert!(Config::parse("find = maybe\n").is_err());
+}

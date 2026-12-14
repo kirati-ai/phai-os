@@ -44,11 +44,14 @@ pub struct Config {
     /// How long a job may wait for its printer before it is given up (seconds).
     pub max_wait: u64,
     pub queues: Vec<Queue>,
+    /// Share the IPP printers found on the LAN at start too (`find = yes`, the default), so the
+    /// role works the moment it is turned on; `no`: only the queues written here.
+    pub find: bool,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { listen: "0.0.0.0:631".into(), spool: "/var/spool/phai-print".into(), limits: Limits::default(), max_wait: 24 * 3600, queues: Vec::new() }
+        Config { listen: "0.0.0.0:631".into(), spool: "/var/spool/phai-print".into(), limits: Limits::default(), max_wait: 24 * 3600, queues: Vec::new(), find: true }
     }
 }
 
@@ -102,6 +105,13 @@ impl Config {
                 (None, "max_spool_mb") => c.limits.spool_bytes = num(v, line)?.min(1 << 24) << 20,
                 (None, "max_jobs") => c.limits.pending = num(v, line)?.clamp(1, 100_000) as usize,
                 (None, "max_wait_hours") => c.max_wait = num(v, line)?.clamp(1, 24 * 30) * 3600,
+                (None, "find") => {
+                    c.find = match v {
+                        "yes" => true,
+                        "no" => false,
+                        _ => return Err(format!("line {line}: find is yes or no")),
+                    }
+                }
                 (None, "keep_days") => c.limits.keep_secs = num(v, line)?.clamp(1, 3650) * 86400,
                 _ => return Err(format!("line {line}: {k:?} is not known here")),
             }
@@ -693,11 +703,18 @@ pub fn job_attrs(j: &Job, base: &str, want: &[String], uptime: i32) -> Vec<Attr>
 }
 
 /// Reads the config and runs: one sender per queue and the listener.
-pub fn run(conf: Config) -> io::Result<()> {
-    if conf.queues.is_empty() {
-        return Err(io::Error::other(format!("no [queue] in {CONFIG}: nothing to share")));
-    }
+pub fn run(mut conf: Config) -> io::Result<()> {
     let listener = TcpListener::bind(&conf.listen)?;
+    if conf.find {
+        for q in found_queues(&conf.queues) {
+            println!("phai-print: sharing {} ({}), found on the network", q.name, q.uri);
+            conf.queues.push(q);
+        }
+    }
+    if conf.queues.is_empty() {
+        println!("phai-print: no printer to share yet (none in {CONFIG}, none found on the network)");
+    }
+    become_own_user(&conf)?;
     let server = Server::new(conf)?;
     for i in 0..server.conf.queues.len() {
         let s = Arc::clone(&server);
@@ -706,4 +723,75 @@ pub fn run(conf: Config) -> io::Result<()> {
     server.serve(listener);
     Ok(())
 }
+
+/// A queue's name made from a printer's name: a-z, 0-9 and `-`, at most 32, not one of `taken`.
+pub fn queue_name_for(printer: &str, taken: &[String]) -> String {
+    let mut n = String::new();
+    for c in printer.chars() {
+        let c = c.to_ascii_lowercase();
+        if c.is_ascii_lowercase() || c.is_ascii_digit() {
+            n.push(c);
+        } else if !n.ends_with('-') && !n.is_empty() {
+            n.push('-');
+        }
+    }
+    let mut n: String = n.trim_end_matches('-').chars().take(28).collect::<String>().trim_end_matches('-').to_string();
+    if n.is_empty() {
+        n = "printer".into();
+    }
+    let mut out = n.clone();
+    let mut k = 2;
+    while taken.contains(&out) {
+        out = format!("{n}-{k}");
+        k += 1;
+    }
+    out
+}
+
+/// The IPP printers on the LAN not yet shared, as queues; a print server's own queues (a path
+/// `/printers/...`, this one's or another Phai Server's) are never shared again.
+#[cfg(unix)]
+fn found_queues(have: &[Queue]) -> Vec<Queue> {
+    let found = crate::printers::find(Duration::from_secs(3)).unwrap_or_default();
+    let mut taken: Vec<String> = have.iter().map(|q| q.name.clone()).collect();
+    let mut out = Vec::new();
+    for p in found {
+        if p.uri.contains("/printers/") || have.iter().any(|q| q.uri == p.uri) || out.iter().any(|q: &Queue| q.uri == p.uri) {
+            continue;
+        }
+        let name = queue_name_for(&p.name, &taken);
+        taken.push(name.clone());
+        out.push(Queue { name, title: p.name.clone(), uri: p.uri.clone() });
+    }
+    out
+}
+
+#[cfg(not(unix))]
+fn found_queues(_: &[Queue]) -> Vec<Queue> {
+    Vec::new()
+}
+
+/// Started as root (for port 631): the role's own user `phai-print` from here on, with no
+/// capability, before any thread; the spool becomes its. Not root: served as whoever started it.
+#[cfg(target_os = "linux")]
+fn become_own_user(conf: &Config) -> io::Result<()> {
+    let root = std::fs::read_to_string("/proc/self/status").ok().and_then(|t| t.lines().find(|l| l.starts_with("Uid:")).map(|l| l.split_whitespace().nth(2) == Some("0"))).unwrap_or(false);
+    if !root {
+        return Ok(());
+    }
+    let spool = conf.spool.to_string_lossy().into_owned();
+    let who = phai_sys::account::system_user(USER, &spool).map_err(io::Error::other)?;
+    phai_sys::account::own_dir(&spool, who, 0o750)?;
+    phai_sys::account::drop_to(who, &[]).map_err(|e| io::Error::other(format!("could not become {USER}: {e}; not serving")))?;
+    println!("phai-print: port bound; running as {USER} ({}:{}) with no capabilities", who.0, who.1);
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn become_own_user(_: &Config) -> io::Result<()> {
+    Ok(())
+}
+
+/// The print role's own user.
+pub const USER: &str = "phai-print";
 

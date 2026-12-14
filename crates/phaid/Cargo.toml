@@ -35,3 +35,5 @@ phai-dns = { path = "../phai-dns" }
 # the database role's service file and firewall line checked with their own readers (sql.rs)
 phai-init = { path = "../phai-init" }
 phai-fw = { path = "../phai-fw" }
+# the print role's first print-server.conf read by its own reader (print.rs)
+phai-print = { path = "../phai-print" }

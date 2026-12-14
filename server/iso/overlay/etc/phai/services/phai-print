@@ -1,0 +1,5 @@
+# Phai Server's เครื่องพิมพ์กลาง role (phai-print serve, docs/blueprint.md 10.2): not in a runlevel until
+# จัดการเซิร์ฟเวอร์ turns it on (phaid's service-on print), which makes its user phai-print, print-server.conf the
+# first time and the firewall's 631 first. It starts as root for port 631 and becomes phai-print, with no capability.
+run = /usr/local/bin/phai-print serve
+after = phaid

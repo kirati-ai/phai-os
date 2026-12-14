@@ -12,5 +12,8 @@ phai-http = { path = "../phai-http" }
 phai-font = { path = "../phai-font" }
 phai-gzip = { path = "../phai-gzip" }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+phai-sys = { path = "../phai-sys" }
+
 [target.'cfg(unix)'.dependencies]
 phai-discover = { path = "../phai-discover" }

@@ -63,6 +63,7 @@ mod link;
 mod mail;
 mod net;
 mod office_fs;
+mod print;
 mod services;
 mod sql;
 mod vpn;

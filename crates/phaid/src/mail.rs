@@ -29,6 +29,12 @@ pub const PORT_LINES: [(u16, &str); 5] = [
 /// The firewall's text with the mail role's ports: None when every port has a line already (any
 /// line, `lan` or not, that is not a comment: a line the owner wrote is left as it is).
 pub fn with_ports(firewall: &str) -> Option<String> {
+    with_lines(firewall, &PORT_LINES)
+}
+
+/// The firewall's text with each of `lines` whose TCP port has no line yet (the mail role's and
+/// the print role's): None when none is missing.
+pub fn with_lines(firewall: &str, lines: &[(u16, &str)]) -> Option<String> {
     let open: Vec<u16> = firewall
         .lines()
         .filter_map(|l| {
@@ -37,7 +43,7 @@ pub fn with_ports(firewall: &str) -> Option<String> {
             (w.first() == Some(&"tcp")).then(|| w.get(1)?.parse::<u16>().ok())?
         })
         .collect();
-    let missing: Vec<&str> = PORT_LINES.iter().filter(|(p, _)| !open.contains(p)).map(|(_, l)| *l).collect();
+    let missing: Vec<&str> = lines.iter().filter(|(p, _)| !open.contains(p)).map(|(_, l)| *l).collect();
     if missing.is_empty() {
         return None;
     }

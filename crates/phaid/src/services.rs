@@ -8,7 +8,7 @@ use phai_json::Value;
 use std::path::Path;
 
 /// (what จัดการเซิร์ฟเวอร์ asks for, the service's file in /etc/phai/services)
-pub const ROLES: [(&str, &str); 7] = [("files", "phai-smb"), ("dhcp", "phai-dhcp-server"), ("dns", "phai-dns"), ("web", "phai-web"), ("sql", "phai-sql"), ("mail", "phai-mail"), ("vpn", "phai-vpn")];
+pub const ROLES: [(&str, &str); 8] = [("files", "phai-smb"), ("dhcp", "phai-dhcp-server"), ("dns", "phai-dns"), ("web", "phai-web"), ("sql", "phai-sql"), ("mail", "phai-mail"), ("vpn", "phai-vpn"), ("print", "phai-print")];
 
 /// The shared folders' service is turned on (phaid's mDNS announces `_smb._tcp` while it is).
 #[cfg_attr(not(unix), allow(dead_code))]
@@ -80,6 +80,13 @@ pub fn command(req: &Request) -> Result<Value, Fault> {
         #[cfg(unix)]
         {
             fixed_note = crate::mail::ready().map_err(|e| Fault::new(Code::Failed, e))?;
+        }
+    }
+    if *role == "print" && on {
+        // its user and spool, print-server.conf the first time, the firewall's 631 (blueprint 10.2)
+        #[cfg(unix)]
+        {
+            fixed_note = crate::print::ready().map_err(|e| Fault::new(Code::Failed, e))?;
         }
     }
     if *role == "vpn" && on {
