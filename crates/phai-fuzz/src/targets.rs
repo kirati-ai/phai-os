@@ -152,6 +152,31 @@ pub fn all() -> Vec<Target> {
             },
         },
         Target {
+            // the print server's reading of a request's head, piece by piece (blueprint 10.2, พม1):
+            // within its limits, and the same message as reading it whole
+            name: "ipp-head",
+            text: false,
+            seeds: || vec![phai_print::ipp::Message::request(0x0002, 1, "ipp://server.local/printers/office").to_bytes()],
+            run: |b| {
+                let mut r = b;
+                if let Ok(head) = phai_print::ipp::Message::read_head(&mut r, phai_print::ipp::HeadLimits { bytes: 4096, values: 64 }) {
+                    let whole = phai_print::ipp::Message::parse(b).expect("read_head took what parse refuses");
+                    assert_eq!(head.groups, whole.groups);
+                    assert_eq!(r, &whole.data[..]);
+                }
+            },
+        },
+        Target {
+            name: "print-server-conf",
+            text: true,
+            seeds: || vec!["listen = 0.0.0.0:631\n[queue]\nname = office\ntitle = ชั้น 2\nuri = ipp://192.168.1.40/ipp/print\n".as_bytes().to_vec()],
+            run: |b| {
+                if let Ok(c) = phai_print::server::Config::parse(&String::from_utf8_lossy(b)) {
+                    assert!(c.queues.iter().all(|q| !q.name.is_empty() && q.name.len() <= 32));
+                }
+            },
+        },
+        Target {
             name: "pwg-raster",
             text: false,
             seeds: || {

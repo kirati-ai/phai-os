@@ -5,10 +5,14 @@
 //! - [`raster`]: PWG Raster (PWG 5102.4), the format every IPP Everywhere printer takes.
 //! - [`test_page`]: a Thai test page, drawn with phai-font (Thai shaped right, or not at all).
 //! - Printers are found on the LAN by DNS-SD (`_ipp._tcp`, RFC 6763) through phai-discover.
+//! - [`server`] and [`spool`]: the office's print server (blueprint 10.2, พม1): IPP's receiving side,
+//!   jobs kept on the disk and passed on to the real printers.
 
 pub mod ipp;
 pub mod printers;
 pub mod raster;
+pub mod server;
+pub mod spool;
 
 use raster::Page;
 
@@ -105,3 +109,6 @@ pub fn test_page_on(dpi: u32, printer: &str, fonts: &[&phai_font::Font], size: (
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod tests_server;

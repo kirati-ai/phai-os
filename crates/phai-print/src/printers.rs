@@ -21,8 +21,7 @@ pub const FILE: &str = "/etc/phai/printers.conf";
 /// No more printers than this are kept: a list a person reads, and a file read at every start.
 pub const MOST: usize = 64;
 
-pub const GET_JOBS: u16 = 0x000A;
-pub const CANCEL_JOB: u16 = 0x0008;
+pub use crate::ipp::{CANCEL_JOB, GET_JOBS};
 
 /// Printing on one side or both (RFC 8011 5.2.8 `sides`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

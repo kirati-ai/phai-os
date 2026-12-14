@@ -784,6 +784,36 @@ pub fn send(addr: &str, method: &str, path: &str, headers: &[(&str, &str)], body
     read_response(&mut io::BufReader::new(s), method == "HEAD")
 }
 
+/// Sends one request whose body is `head` then `length - head.len()` bytes read from `rest`, a
+/// piece at a time (a print job of hundreds of megabytes never sits in memory), and reads the
+/// answer. `rest` ending early is an error, never a short body sent as whole. `wait`: how long the
+/// answer may take once the body is sent (a printer may answer a big job only after taking it).
+pub fn send_from(addr: &str, path: &str, headers: &[(&str, &str)], head: &[u8], rest: &mut dyn Read, length: u64, wait: std::time::Duration) -> Result<Response, Error> {
+    let (to, host) = target(addr, &interface_index)?;
+    let mut s = std::net::TcpStream::connect_timeout(&to, std::time::Duration::from_secs(10))?;
+    s.set_write_timeout(Some(std::time::Duration::from_secs(60)))?;
+    let mut req = format!("POST {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n");
+    for (n, v) in headers {
+        req += &format!("{n}: {v}\r\n");
+    }
+    req += &format!("Content-Length: {length}\r\n\r\n");
+    s.write_all(req.as_bytes())?;
+    s.write_all(head)?;
+    let mut left = length.saturating_sub(head.len() as u64);
+    let mut buf = vec![0u8; 64 * 1024];
+    while left > 0 {
+        let want = buf.len().min(left.min(usize::MAX as u64) as usize);
+        let n = rest.read(&mut buf[..want])?;
+        if n == 0 {
+            return Err(Error::Io(io::Error::new(io::ErrorKind::UnexpectedEof, "the body ended before its length")));
+        }
+        s.write_all(&buf[..n])?;
+        left -= n as u64;
+    }
+    s.set_read_timeout(Some(wait))?;
+    read_response(&mut io::BufReader::new(s), false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

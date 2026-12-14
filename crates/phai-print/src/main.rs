@@ -4,6 +4,7 @@
 //!   phai-print info URI             what a printer says about itself (Get-Printer-Attributes)
 //!   phai-print test URI [--dpi N]   print the Thai test page (PWG Raster, A4)
 //!   phai-print page FILE [--dpi N]  write the Thai test page: FILE.pwg and FILE.png to look at
+//!   phai-print serve [CONFIG]       the office's print server (/etc/phai/print-server.conf)
 
 use phai_print::ipp::{self, Attr, Message};
 use std::process::ExitCode;
@@ -61,8 +62,9 @@ fn main() -> ExitCode {
         (Some("info"), Some(uri)) => info(uri),
         (Some("test"), Some(uri)) => test(uri, dpi),
         (Some("page"), Some(file)) => page(file, dpi),
+        (Some("serve"), conf) => serve(conf.map_or(phai_print::server::CONFIG, String::as_str)),
         _ => {
-            eprintln!("usage: phai-print find | info URI | test URI [--dpi N] | page FILE [--dpi N]");
+            eprintln!("usage: phai-print find | info URI | test URI [--dpi N] | page FILE [--dpi N] | serve [CONFIG]");
             return ExitCode::from(2);
         }
     };
@@ -159,4 +161,11 @@ fn find() -> Result<(), String> {
 #[cfg(not(unix))]
 fn find() -> Result<(), String> {
     Err("finding printers uses mDNS on Linux; `info` and `test` take an address here".into())
+}
+
+fn serve(path: &str) -> Result<(), String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    let conf = phai_print::server::Config::parse(&text).map_err(|e| format!("{path}: {e}"))?;
+    println!("phai-print: serving {} printer(s) on {}", conf.queues.len(), conf.listen);
+    phai_print::server::run(conf).map_err(|e| e.to_string())
 }
