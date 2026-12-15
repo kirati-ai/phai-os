@@ -158,17 +158,10 @@ id = "people"
 bounds = [20, 587, 1240, 104]
 anchor = "left right"
 
-# เริ่มใหม่ and ปิดเครื่อง at the bottom right corner, as Windows' login page has them (the owner, 2026-12-13:
-# "ถ้าอยาก login โดย แอดมินเพื่อเข้าเครื่อง หรือ จะปิดเครื่อง จะทำได้ยังไง?"): round faint keys; each asks
-# first (power_ask.phf). Not on a Server's page (login.rs hides them): its owner logs in to shut it down.
-[[control]]
-kind = "button"
-id = "restart"
-image = "restart"
-class = "soft"
-bounds = [1180, 744, 36, 36]
-anchor = "right bottom"
-
+# One power key at the bottom right corner, as Windows' lock screen has it (the owner, 2026-12-13: "ถ้าอยาก
+# login โดย แอดมินเพื่อเข้าเครื่อง หรือ จะปิดเครื่อง จะทำได้ยังไง?"; 2026-12-15: เริ่มใหม่ and ปิดเครื่อง side
+# by side were one too many): its menu `power` opens above it, พักเครื่อง, เริ่มใหม่, ปิดเครื่อง, the last two
+# asked first (power_ask.phf). Not on a Server's page (login.rs hides it): its owner logs in to shut it down.
 [[control]]
 kind = "button"
 id = "power"
@@ -176,3 +169,12 @@ image = "power"
 class = "soft"
 bounds = [1226, 744, 36, 36]
 anchor = "right bottom"
+
+# the power key's menu, as the Phai menu's own rows (topbar.phf's `start`)
+[[menu]]
+label = "power"
+items = [
+  { id = "sleep", label = "พักเครื่อง", glyph = "night", class = "tile tile-indigo" },
+  { id = "restart", label = "เริ่มใหม่", glyph = "restart", class = "tile tile-blue" },
+  { id = "shutdown", label = "ปิดเครื่อง", glyph = "power", class = "tile tile-red" },
+]

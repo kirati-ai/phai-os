@@ -7,11 +7,13 @@ form.Title = Shut down
 title.Text = Shut down now?
 # โปรแกรมที่ยังเปิดอยู่: สมุดจด, ไฟล์
 line.Text = Still open: Notes, Files
-# บันทึกงานที่ค้างไว้ก่อน แล้วค่อยปิดเครื่อง
-more.Text = Save your work first, then shut down
+# ปิดเครื่อง: แต่ละโปรแกรมจะถามให้บันทึกงานก่อน
+more.Text = Shut down: each program asks to save your work first
 # จะปิดเองใน 60 วินาที
 count.Text = Shutting down by itself in 60 seconds
 # ยกเลิก
 cancel.Text = Cancel
 # ปิดเครื่อง
 go.Text = Shut down
+# บังคับปิด
+force.Text = Force shut down

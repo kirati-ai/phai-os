@@ -28,7 +28,6 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Label, id: "busy", text: "กำลังถามเซิร์ฟเวอร์ของออฟฟิศ...", bounds: [340, 495, 600, 24], anchor: 16, class: "center", image: "", font_size: 10, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "wrong", text: "รหัสผ่านไม่ถูกต้อง", bounds: [340, 495, 600, 24], anchor: 16, class: "center danger", image: "", font_size: 10, bold: false, on_click: "" },
         Control { kind: Kind::List, id: "people", text: "", bounds: [20, 587, 1240, 104], anchor: 5, class: "", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Button, id: "restart", text: "", bounds: [1180, 744, 36, 36], anchor: 12, class: "soft", image: "restart", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Button, id: "power", text: "", bounds: [1226, 744, 36, 36], anchor: 12, class: "soft", image: "power", font_size: 0, bold: false, on_click: "" },
     ],
 };
@@ -45,6 +44,9 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("form.Title", "Log in"),
     ("hint.Text", "Press Enter to log in · ~ switches Thai/English"),
     ("hint_people.Text", "Press Enter to log in · ← → choose who · ~ switches Thai/English"),
+    ("menu.power.restart", "Restart"),
+    ("menu.power.shutdown", "Shut down"),
+    ("menu.power.sleep", "Sleep"),
     ("os_en.Text", "Phai Operating System"),
     ("os_th.Text", "Phai Operating System · Desktop"),
     ("os_ver.Text", "Desktop v. 0.1.0"),
@@ -80,6 +82,43 @@ pub const OWN_CSS: &str = "#time { font-weight: bold }\n#os_en { font-weight: bo
 pub fn sheet() -> Option<std::sync::Arc<phai_surface::sheet::Sheet>> {
     static SHEET: std::sync::OnceLock<Option<std::sync::Arc<phai_surface::sheet::Sheet>>> = std::sync::OnceLock::new();
     SHEET.get_or_init(|| phai_surface::sheet::layered(THEME_CSS, OWN_CSS)).clone()
+}
+
+/// A menu by its name (`file` for `menu_file`), for a menu bar's titles (a panel of class `menubar`),
+/// in English when `english` (`live.english()`).
+pub fn menu_named(name: &str, english: bool) -> Option<Vec<phai_surface::MenuItem>> {
+    menu_named_in(name, if english { words("en") } else { None })
+}
+
+/// A menu by its name in the language of `table` (`live.words`; none: the form's own words).
+pub fn menu_named_in(name: &str, table: Option<phai_surface::words::Table>) -> Option<Vec<phai_surface::MenuItem>> {
+    let _ = table;
+    match name {
+        "power" => Some(menu_power_in(table)),
+        _ => None,
+    }
+}
+
+/// The menu "power" as designed.
+pub fn menu_power() -> Vec<phai_surface::MenuItem> {
+    menu_power_in(None)
+}
+
+/// The menu "power", in English when `english`.
+pub fn menu_power_for(english: bool) -> Vec<phai_surface::MenuItem> {
+    menu_power_in(if english { words("en") } else { None })
+}
+
+/// The menu "power" in the language of `table` (`live.words`; none: the form's own words).
+pub fn menu_power_in(table: Option<phai_surface::words::Table>) -> Vec<phai_surface::MenuItem> {
+    use phai_surface::MenuItem;
+    use phai_surface::words::word;
+    let _ = table;
+    vec![
+        MenuItem::new("sleep", word(table, "menu.power.sleep", "พักเครื่อง")).icon("night").keys("").class("tile tile-indigo"),
+        MenuItem::new("restart", word(table, "menu.power.restart", "เริ่มใหม่")).icon("restart").keys("").class("tile tile-blue"),
+        MenuItem::new("shutdown", word(table, "menu.power.shutdown", "ปิดเครื่อง")).icon("power").keys("").class("tile tile-red"),
+    ]
 }
 
 /// What its controls do: the method each click calls, given the control clicked (as WinForms'

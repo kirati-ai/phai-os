@@ -66,7 +66,11 @@ fn main() {
     let power_demo = a.iter().find_map(|v| v.strip_prefix("ask=")).map(|k| {
         use phai_display::power_ask::{Act, Ask};
         let open: Vec<String> = if k.contains("open") { ["สมุดจด", "ไฟล์", "เพลงไผ่", "ดูรูป"].map(String::from).to_vec() } else { vec![] };
-        Ask::new(if k.starts_with("restart") { Act::Restart } else { Act::Shutdown }, &open, phai_display::shell::server(), std::time::Instant::now() - std::time::Duration::from_secs(3))
+        // `-locked`: asked from the lock screen; `-closing`: the programs asked to close, waited for
+        let mut ask = Ask::new(if k.starts_with("restart") { Act::Restart } else { Act::Shutdown }, &open, phai_display::shell::server(), std::time::Instant::now() - std::time::Duration::from_secs(3));
+        ask.locked = k.contains("locked");
+        ask.closing = k.contains("closing");
+        ask
     });
     let scene = Scene {
         full_screen: false,
@@ -259,6 +263,11 @@ fn main() {
             login.name_done();
             login.password = "ไผ่".into();
         }
+    }
+    // `powermenu`: the power key's menu open above it (พักเครื่อง, เริ่มใหม่, ปิดเครื่อง)
+    if a.iter().any(|v| v == "powermenu") {
+        login.power_menu = phai_display::login::power_menu(lw, lh, &login, true);
+        scene.pointer = (lw - 70, lh - 80);
     }
     if a.iter().any(|v| v == "login" || v == "lock" || v == "curtain" || v == "people" || v.starts_with("other")) {
         scene.login = Some(&login);

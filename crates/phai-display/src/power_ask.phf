@@ -63,6 +63,16 @@ font_size = 10
 bounds = [56, 96, 344, 20]
 anchor = "left top right"
 
+# บังคับปิด, apart at the left (the owner, 2026-12-15: "ถ้ามีเอกสารเปิดอยู่ ต้องมี ปุ่มบังคับปิด ด้วยเลย"): only
+# while programs are open and can still be asked to close; red as everything that ends work is
+[[control]]
+kind = "button"
+id = "force"
+text = "บังคับปิด"
+class = "danger outline"
+bounds = [16, 128, 136, 34]
+anchor = "left bottom"
+
 [[control]]
 kind = "button"
 id = "cancel"
@@ -74,6 +84,6 @@ anchor = "right bottom"
 kind = "button"
 id = "go"
 text = "ปิดเครื่อง"
-class = "primary"
+class = "danger"
 bounds = [304, 128, 100, 34]
 anchor = "right bottom"

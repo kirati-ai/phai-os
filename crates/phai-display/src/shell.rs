@@ -1456,6 +1456,8 @@ pub struct Login {
     /// The curtain is down: the time and the date over the grove, nothing to type in until a key
     /// or a press lifts it (the owner, 2026-12-10, as Windows' lock screen).
     pub curtain: bool,
+    /// The power key's menu open (login.phf's menu `power`, above the key).
+    pub power_menu: Option<phai_surface::menu::Menu>,
 }
 
 /// What the field takes now.
@@ -1953,8 +1955,12 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
     let wallpaper = look.wallpaper.clone();
     c.copy_from(&wallpaper);
     if let Some(l) = s.login {
-        // nothing of the desktop shows, not a window, not a name in the menu bar (login.phf's form)
-        crate::login::draw(&mut Surface { c, look }, w, h, l, &s.when, s.thai);
+        // nothing of the desktop shows, not a window, not a name in the menu bar (login.phf's form);
+        // while ปิดเครื่องตอนนี้ไหม is asked, only it over the grove: not the card, the clock or the names
+        // under it (the owner, 2026-12-15: the question was drawn over the password's card)
+        if s.power_ask.is_none() {
+            crate::login::draw(&mut Surface { c, look }, w, h, l, &s.when, s.thai);
+        }
         if let Some(a) = s.power_ask {
             crate::power_ask::draw(&mut Surface { c, look }, w, h, a, std::time::Instant::now(), None);
         }
@@ -2042,6 +2048,10 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
         // a toast (toast.phf), in place
         if let Some(t) = s.toast {
             crate::toast::draw(&mut Surface { c, look }, w, t, 1.0);
+        }
+        // ปิดเครื่องตอนนี้ไหม, should anything ask it while installing
+        if let Some(a) = s.power_ask {
+            crate::power_ask::draw(&mut Surface { c, look }, w, h, a, std::time::Instant::now(), None);
         }
         draw_cursor(c, s.cursor, s.pointer.0, s.pointer.1);
         return;

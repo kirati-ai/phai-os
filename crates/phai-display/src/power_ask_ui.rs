@@ -18,8 +18,9 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Label, id: "line", text: "โปรแกรมที่ยังเปิดอยู่: สมุดจด, ไฟล์", bounds: [56, 48, 344, 20], anchor: 7, class: "dim", image: "", font_size: 10, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "more", text: "บันทึกงานที่ค้างไว้ก่อน แล้วค่อยปิดเครื่อง", bounds: [56, 70, 344, 20], anchor: 7, class: "dim", image: "", font_size: 10, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "count", text: "จะปิดเองใน 60 วินาที", bounds: [56, 96, 344, 20], anchor: 7, class: "", image: "", font_size: 10, bold: false, on_click: "" },
+        Control { kind: Kind::Button, id: "force", text: "บังคับปิด", bounds: [16, 128, 136, 34], anchor: 9, class: "danger outline", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Button, id: "cancel", text: "ยกเลิก", bounds: [196, 128, 100, 34], anchor: 12, class: "", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Button, id: "go", text: "ปิดเครื่อง", bounds: [304, 128, 100, 34], anchor: 12, class: "primary", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Button, id: "go", text: "ปิดเครื่อง", bounds: [304, 128, 100, 34], anchor: 12, class: "danger", image: "", font_size: 0, bold: false, on_click: "" },
     ],
 };
 
@@ -31,10 +32,11 @@ pub const LANGUAGES: &[&str] = &["en"];
 pub static WORDS_EN: phai_surface::words::Table = &[
     ("cancel.Text", "Cancel"),
     ("count.Text", "Shutting down by itself in 60 seconds"),
+    ("force.Text", "Force shut down"),
     ("form.Title", "Shut down"),
     ("go.Text", "Shut down"),
     ("line.Text", "Still open: Notes, Files"),
-    ("more.Text", "Save your work first, then shut down"),
+    ("more.Text", "Shut down: each program asks to save your work first"),
     ("title.Text", "Shut down now?"),
 ];
 

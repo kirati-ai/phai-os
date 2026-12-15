@@ -21,6 +21,8 @@
     --faint-hover: rgba(255, 255, 255, 0.13);
     --faint-strong: rgba(255, 255, 255, 0.20);
     --wallpaper: #08120c;
+    /* what ends work (power_ask.phf's ปิดเครื่อง and บังคับปิด) */
+    --danger: #dc2626;
 }
 
 /* the right-click menu (the owner, 2026-12-05: "ทำอะไรให้เล็กๆ ดูมินิมอล"): square, the top bar's
@@ -161,3 +163,10 @@ panel.group.soft { background: var(--faint); border-color: var(--accent-glass-ed
    in front, the rim of light over the window in front */
 window { border-radius: 10px; border-color: var(--rim); color: var(--muted); }
 window:focus { color: var(--text); accent-color: var(--accent-glass); }
+
+/* what ends work is red (the owner, 2026-12-15: "ปุ่มปิด ใช้สีแดง"): ปิดเครื่อง, เริ่มใหม่ and บังคับปิด
+   (power_ask.phf); บังคับปิด at the card's left drawn in outline, the act itself solid */
+button.danger { background: var(--danger); color: #ffffff; }
+button.danger:hover { background: #ef4444; }
+button.danger.outline { background: rgba(0, 0, 0, 0); color: #fca5a5; border-color: #f87171; border-width: 1px; }
+button.danger.outline:hover { background: rgba(239, 68, 68, 0.18); }

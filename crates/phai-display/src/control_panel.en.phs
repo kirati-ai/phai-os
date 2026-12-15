@@ -351,3 +351,7 @@ ab_k4.Text = System
 ab_k5.Text = Linux
 # เปิดเครื่องมาแล้ว
 ab_k6.Text = Up for
+# ล็อกหน้าจอหลังจากไม่ได้ใช้
+lbl_lock.Text = Lock the screen after
+# 5 นาที
+lock.Text = 5 min

@@ -25,3 +25,9 @@ hint_people.Text = Press Enter to log in · ← → choose who · ~ switches Tha
 busy.Text = Asking the office's Server...
 # รหัสผ่านไม่ถูกต้อง
 wrong.Text = Wrong password
+# พักเครื่อง
+menu.power.sleep = Sleep
+# เริ่มใหม่
+menu.power.restart = Restart
+# ปิดเครื่อง
+menu.power.shutdown = Shut down

@@ -34,10 +34,34 @@ pub enum Press {
     /// Outside the card and the people under it: the card goes down, the curtain back (the
     /// owner, 2026-12-10: "คลิกนอก box login box จะหายไป").
     Away,
-    /// เริ่มใหม่ at the corner (asked first, power_ask.rs).
-    Restart,
-    /// ปิดเครื่อง at the corner (asked first).
+    /// The power key at the corner: its menu opened or closed.
     Power,
+    /// The power menu's พักเครื่อง.
+    Sleep,
+    /// The power menu's เริ่มใหม่ (asked first, power_ask.rs).
+    Restart,
+    /// The power menu's ปิดเครื่อง (asked first).
+    Shutdown,
+    /// Off the open power menu: it closes, and is only that.
+    MenuOff,
+}
+
+/// The power key's menu for the page `l` on a `w` x `h` screen (login.phf's menu `power`): above the
+/// key, its right edge on the screen; พักเครื่อง left out where the machine cannot sleep.
+pub fn power_menu(w: i32, h: i32, l: &shell::Login, can_sleep: bool) -> Option<phai_surface::menu::Menu> {
+    let mut live = live(l, &ANY_TIME, true);
+    fit(w, h, &mut live);
+    if live.hidden.contains("power") {
+        return None;
+    }
+    let key = place_in(w, h, &live, "power")?;
+    let table = live.words.clone();
+    let items: Vec<_> = crate::login_ui::menu_power_in(table).into_iter().filter(|i| can_sleep || i.id != "sleep").collect();
+    let mut m = phai_surface::menu::Menu::from_bar(items, "", key);
+    // above the key (the corner has no room under it), its right edge at the key's
+    m.above = Some(key.y);
+    m.right = key.right();
+    Some(m)
 }
 
 /// The form fills the `w` x `h` screen; everything in it stays in the middle.
@@ -81,6 +105,7 @@ pub fn live(l: &shell::Login, when: &When, thai: bool) -> Live {
     live.text.insert("os_en".into(), "Phai Operating System".into());
     live.text.insert("os_ver".into(), format!("{en} v. {}", env!("CARGO_PKG_VERSION")));
     live.text.insert("who".into(), l.who.clone());
+    live.menu = l.power_menu.clone();
     live.text.insert("asks".into(), l.asks());
     // the field: a name is no secret (shown, no eye); a password is dots until its eye is pressed
     let field = field_id(l);
@@ -124,7 +149,6 @@ pub fn live(l: &shell::Login, when: &When, thai: bool) -> Live {
     // nothing to type in; the card up: the system's name gives it its room
     // เริ่มใหม่ and ปิดเครื่อง: not on a Server's page (its owner logs in to shut it down)
     if shell::server() {
-        live.hidden.insert("restart".into());
         live.hidden.insert("power".into());
     }
     if l.curtain {
@@ -196,13 +220,37 @@ pub fn draw(p: &mut dyn Painter, w: i32, h: i32, l: &shell::Login, when: &When, 
     let mut live = live(l, when, thai);
     fit(w, h, &mut live);
     chosen_in_view(w, h, &mut live);
-    phai_surface::draw(p, &FORM, shell::to_surface(area_live(w, h, &live)), &live, None);
+    let at = shell::to_surface(area_live(w, h, &live));
+    phai_surface::draw(p, &FORM, at, &live, None);
+    // the power key's menu, over the page
+    if live.menu.is_some() {
+        phai_surface::draw_over(p, &FORM, at, &live, None);
+    }
 }
 
 /// What a press at (x, y) on the page `l` hit, if anything (nothing under the page may be clicked).
 pub fn hit(w: i32, h: i32, l: &shell::Login, x: i32, y: i32) -> Option<Press> {
     let mut live = live(l, &ANY_TIME, true);
     fit(w, h, &mut live);
+    // the power menu open: it alone takes a press (its key closes it again)
+    if let Some(m) = &l.power_menu {
+        use phai_surface::menu::MenuHit;
+        match m.hit(shell::to_surface(area_live(w, h, &live)), x, y) {
+            MenuHit::Item(id) => {
+                return match id.as_str() {
+                    "sleep" => Some(Press::Sleep),
+                    "restart" => Some(Press::Restart),
+                    "shutdown" => Some(Press::Shutdown),
+                    _ => None,
+                }
+            }
+            MenuHit::Part(_) | MenuHit::Inside => return None,
+            MenuHit::Outside => {
+                let on_key = place_in(w, h, &live, "power").is_some_and(|r| r.contains(x, y));
+                return Some(if on_key { Press::Power } else { Press::MenuOff });
+            }
+        }
+    }
     if l.step != Step::Name && place_in(w, h, &live, "password").is_some_and(|r| phai_surface::eye_rect(r).contains(x, y)) {
         return Some(Press::Eye);
     }
@@ -218,9 +266,6 @@ pub fn hit(w: i32, h: i32, l: &shell::Login, x: i32, y: i32) -> Option<Press> {
         return Some(Press::Field);
     }
     let on = |id: &str| !live.hidden.contains(id) && place_in(w, h, &live, id).is_some_and(|r| r.contains(x, y));
-    if on("restart") {
-        return Some(Press::Restart);
-    }
     if on("power") {
         return Some(Press::Power);
     }
@@ -229,6 +274,16 @@ pub fn hit(w: i32, h: i32, l: &shell::Login, x: i32, y: i32) -> Option<Press> {
         return None;
     }
     Some(Press::Away)
+}
+
+/// The pointer at (x, y) over the open power menu: its row lit. True when that changed.
+pub fn menu_point(w: i32, h: i32, l: &mut shell::Login, x: i32, y: i32) -> bool {
+    let Some(mut m) = l.power_menu.take() else { return false };
+    let mut live = live(l, &ANY_TIME, true);
+    fit(w, h, &mut live);
+    let changed = m.point(shell::to_surface(area_live(w, h, &live)), x, y);
+    l.power_menu = Some(m);
+    changed
 }
 
 /// The field being typed in, on a `w` x `h` screen (the pointer is a text cursor over it).
@@ -429,12 +484,29 @@ mod tests {
         assert!(lock.asks().contains("โปรแกรมที่เปิดอยู่ของ รุ่ง จะถูกปิด"), "{}", lock.asks());
         let office = Page::of(vec![], "").with_other(Some("phai-office"));
         assert!(office.other() && office.step == Step::Name && office.asks().contains("phai-office"));
-        // the corner's keys, on a Desktop, once the curtain is up; under it, nothing there
-        for (w, h) in [(1280, 800), (1920, 1080), (800, 600)] {
-            for (id, want) in [("restart", Press::Restart), ("power", Press::Power)] {
-                let r = place(w, h, &home, id).unwrap();
-                assert!(r.right() <= w && r.bottom() <= h, "{id} on {w}x{h}");
-                assert_eq!(hit(w, h, &home, r.x + r.w / 2, r.y + r.h / 2), Some(want), "{id} on {w}x{h}");
+        // the corner's one key, on a Desktop, once the curtain is up; its menu above it, each row its
+        // own; off the menu only closes it; under the curtain, nothing there
+        for (w, h) in [(1280, 800), (1920, 1080), (800, 600), (1024, 600)] {
+            let r = place(w, h, &home, "power").unwrap();
+            assert!(r.right() <= w && r.bottom() <= h, "power on {w}x{h}");
+            assert_eq!(hit(w, h, &home, r.x + r.w / 2, r.y + r.h / 2), Some(Press::Power), "power on {w}x{h}");
+            assert!(place(w, h, &home, "restart").is_none(), "one key, not two");
+            for sleep in [true, false] {
+                let mut open = home.clone();
+                open.power_menu = power_menu(w, h, &home, sleep);
+                let m = open.power_menu.clone().unwrap();
+                let a = shell::to_surface(area(w, h));
+                let (paper, rows) = m.places(a);
+                assert!(paper.bottom() <= r.y && paper.y >= 0 && paper.right() <= w && paper.x >= 0, "above the key, on the screen: {paper:?} {w}x{h}");
+                let mut got = vec![];
+                for (it, row) in m.items.iter().zip(&rows) {
+                    got.push(hit(w, h, &open, row.x + row.w / 2, row.y + row.h / 2).unwrap());
+                    let _ = it;
+                }
+                let want = if sleep { vec![Press::Sleep, Press::Restart, Press::Shutdown] } else { vec![Press::Restart, Press::Shutdown] };
+                assert_eq!(got, want, "{w}x{h} sleep {sleep}");
+                assert_eq!(hit(w, h, &open, 10, 10), Some(Press::MenuOff));
+                assert_eq!(hit(w, h, &open, r.x + r.w / 2, r.y + r.h / 2), Some(Press::Power), "the key closes it");
             }
         }
         let mut down = home.clone();

@@ -376,13 +376,24 @@ mod desk {
     }
 
     /// Where a click lands.
+    /// How ปิดเครื่องตอนนี้ไหม was answered.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum Answer {
+        /// The act's own button (or Enter, or the count run out).
+        Go,
+        /// บังคับปิด: at once, the programs not waited for.
+        Force,
+        /// ยกเลิก, Escape, a press off the card.
+        Cancel,
+    }
+
     #[derive(Debug, Clone, Copy, PartialEq)]
     enum Hit {
         /// A place of the program panel, and where it is.
         Menu(phai_surface::launcher::Item, Rect),
         /// The notice of steps that did not start: 0 its details, 1 close, 2 the card itself.
         Notice(u8),
-        /// ปิดเครื่องตอนนี้ไหม (power_ask.phf): 0 the act, 1 cancel, 2 the card itself, 3 off the card.
+        /// ปิดเครื่องตอนนี้ไหม (power_ask.phf): 0 the act, 1 cancel, 2 the card itself, 3 off the card, 4 บังคับปิด.
         PowerAsk(u8),
         MenuPanel,
         Start,
@@ -1653,6 +1664,10 @@ mod desk {
                 return;
             }
             match press {
+                // Esc with the power menu open: the menu closes, and is only that
+                Some(Press::Key(phai_input::KEY_ESC)) if l.power_menu.is_some() => {
+                    l.power_menu = None;
+                }
                 Some(Press::Char(c)) if !c.is_control() => {
                     l.type_char(c);
                 }
@@ -6217,15 +6232,22 @@ mod desk {
                 }
                 return Hit::Desktop;
             }
-            // ปิดเครื่องตอนนี้ไหม: over everything, it alone takes a press until answered
+            // ปิดเครื่องตอนนี้ไหม: over everything, it alone takes a press until answered; while the
+            // programs close, only its own card (the programs' windows answer their questions)
             if let Some(a) = self.power_ask.as_ref().filter(|_| self.login.is_none()) {
                 use phai_display::power_ask::Press;
-                return Hit::PowerAsk(match phai_display::power_ask::hit(self.w(), self.h(), a, x, y) {
-                    Press::Go => 0,
-                    Press::Cancel => 1,
-                    Press::Card => 2,
-                    Press::Off => 3,
-                });
+                match phai_display::power_ask::hit(self.w(), self.h(), a, x, y) {
+                    Press::Off if a.closing => {}
+                    p => {
+                        return Hit::PowerAsk(match p {
+                            Press::Go => 0,
+                            Press::Cancel => 1,
+                            Press::Card => 2,
+                            Press::Off => 3,
+                            Press::Force => 4,
+                        })
+                    }
+                }
             }
             if let Some(l) = &self.menu {
                 match phai_display::programs::hit(l, self.w(), self.h(), x, y) {
@@ -6423,6 +6445,13 @@ mod desk {
                             self.full = true;
                         }
                     }
+                }
+            }
+            // the lock screen's power menu: the row under the pointer lit
+            let (sw, sh) = (self.w(), self.h());
+            if let Some(l) = self.login.as_mut().filter(|l| l.power_menu.is_some()) {
+                if phai_display::login::menu_point(sw, sh, l, x, y) {
+                    self.full = true;
                 }
             }
             // the Phai menu: รายการล่าสุด's side menu opens and closes as the pointer comes and goes
@@ -6760,8 +6789,9 @@ mod desk {
                     use phai_display::power_ask::Press as P;
                     if pressed {
                         match phai_display::power_ask::hit(sw, sh, a, self.ptr.0 as i32, self.ptr.1 as i32) {
-                            P::Go => self.power_answer(true),
-                            P::Cancel | P::Off => self.power_answer(false),
+                            P::Go => self.power_answer(Answer::Go),
+                            P::Force => self.power_answer(Answer::Force),
+                            P::Cancel | P::Off => self.power_answer(Answer::Cancel),
                             P::Card => {}
                         }
                     }
@@ -6789,9 +6819,33 @@ mod desk {
                         l.choose(i);
                         self.full = true;
                     }
-                    // เริ่มใหม่ and ปิดเครื่อง at the page's corner (not on a Server's: log in first)
-                    Some(phai_display::login::Press::Restart) if pressed && !l.busy => self.ask_power(phai_display::power_ask::Act::Restart),
-                    Some(phai_display::login::Press::Power) if pressed && !l.busy => self.ask_power(phai_display::power_ask::Act::Shutdown),
+                    // the power key at the page's corner (not on a Server's: log in first): its menu,
+                    // พักเครื่อง, เริ่มใหม่, ปิดเครื่อง (the last two asked first)
+                    Some(phai_display::login::Press::Power) if pressed && !l.busy => {
+                        l.power_menu = match l.power_menu {
+                            Some(_) => None,
+                            None => phai_display::login::power_menu(sw, sh, l, self.power.caps.sleep.is_some()),
+                        };
+                        self.full = true;
+                    }
+                    Some(phai_display::login::Press::MenuOff) if pressed => {
+                        l.power_menu = None;
+                        self.full = true;
+                    }
+                    Some(phai_display::login::Press::Sleep) if pressed && !l.busy => {
+                        l.power_menu = None;
+                        self.full = true;
+                        let state = self.power.caps.sleep.unwrap_or("mem");
+                        self.suspend(state);
+                    }
+                    Some(phai_display::login::Press::Restart) if pressed && !l.busy => {
+                        l.power_menu = None;
+                        self.ask_power(phai_display::power_ask::Act::Restart);
+                    }
+                    Some(phai_display::login::Press::Shutdown) if pressed && !l.busy => {
+                        l.power_menu = None;
+                        self.ask_power(phai_display::power_ask::Act::Shutdown);
+                    }
                     // outside the card: it goes down, what was typed forgotten (not while the
                     // Server is being asked)
                     Some(phai_display::login::Press::Away) if pressed && !l.busy => {
@@ -7027,7 +7081,11 @@ mod desk {
                     }
                 }
                 Hit::MenuPanel | Hit::Bar | Hit::Dock | Hit::Desktop | Hit::Notice(2..) | Hit::PowerAsk(2) => {}
-                Hit::PowerAsk(k) => self.power_answer(k == 0),
+                Hit::PowerAsk(k) => self.power_answer(match k {
+                    0 => Answer::Go,
+                    4 => Answer::Force,
+                    _ => Answer::Cancel,
+                }),
                 Hit::Notice(k) => {
                     // the details: phai-init's log in the notes; either way the card goes
                     if k == 0 {
@@ -7399,8 +7457,10 @@ mod desk {
         /// ปิดเครื่องตอนนี้ไหม (the owner, 2026-12-13): asked before shutting down or restarting, with
         /// the programs still open (people's own, not Phai's own panels) named; the menus close.
         fn ask_power(&mut self, act: phai_display::power_ask::Act) {
-            let open: Vec<String> = self.listed().into_iter().filter(|&i| self.wins[i].client != ABOUT).map(|i| self.title_of(i)).collect();
-            self.power_ask = Some(phai_display::power_ask::Ask::new(act, &open, shell::server(), Instant::now()));
+            let mut a = phai_display::power_ask::Ask::new(act, &self.people_open(), shell::server(), Instant::now());
+            // from the lock screen: the programs are behind the lock and cannot be asked to close
+            a.locked = self.login.is_some();
+            self.power_ask = Some(a);
             self.power_ask_drawn = None;
             self.menu = None;
             self.phai_menu = None;
@@ -7408,25 +7468,59 @@ mod desk {
             self.full = true;
         }
 
-        /// The question answered: `go` does the act, else it is put away.
-        fn power_answer(&mut self, go: bool) {
-            let act = self.power_ask.take().map(|a| a.act);
+        /// The people's programs open now (not Phai's own panels), by the names people read.
+        fn people_open(&self) -> Vec<String> {
+            self.listed().into_iter().filter(|&i| self.wins[i].client != ABOUT).map(|i| self.title_of(i)).collect()
+        }
+
+        /// The question answered. ปิดเครื่อง with programs open asks each to close (each asks about its
+        /// unsaved work in its own window) and waits for them ([`Self::power_closing`]); บังคับปิด, or
+        /// ปิดเครื่อง with nothing open, does the act at once; anything else puts it away.
+        fn power_answer(&mut self, ans: Answer) {
             self.power_ask_drawn = None;
             self.full = true;
-            match (go, act) {
-                (true, Some(phai_display::power_ask::Act::Shutdown)) => self.power(),
-                (true, Some(phai_display::power_ask::Act::Restart)) => self.restart(),
+            if ans == Answer::Go && self.power_ask.as_ref().is_some_and(|a| a.go_asks()) {
+                let ask: Vec<usize> = self.listed().into_iter().filter(|&i| self.wins[i].client != ABOUT).collect();
+                // each window asked once, from the last (closing one moves the others' places)
+                for &i in ask.iter().rev() {
+                    self.close(i);
+                }
+                if let Some(a) = self.power_ask.as_mut() {
+                    a.closing = true;
+                }
+                eprintln!("phai-display: {} programs asked to close before the machine stops", ask.len());
+                return;
+            }
+            let act = self.power_ask.take().map(|a| a.act);
+            match (ans, act) {
+                (Answer::Go | Answer::Force, Some(phai_display::power_ask::Act::Shutdown)) => self.power(),
+                (Answer::Go | Answer::Force, Some(phai_display::power_ask::Act::Restart)) => self.restart(),
                 _ => {}
+            }
+        }
+
+        /// While the programs close: the card names those left, and the act is done when none is.
+        fn power_closing(&mut self) {
+            let open = self.people_open();
+            let Some(a) = self.power_ask.as_mut().filter(|a| a.closing) else { return };
+            let before = a.open.len();
+            a.still(&open);
+            if a.open.is_empty() {
+                eprintln!("phai-display: every program closed: the machine stops");
+                self.power_answer(Answer::Force);
+            } else if a.open.len() != before {
+                self.full = true;
             }
         }
 
         fn key(&mut self, code: u16, value: i32) {
             let pressed = value != 0;
-            // ปิดเครื่องตอนนี้ไหม: Escape cancels, Enter does it
-            if value == 1 && self.power_ask.is_some() {
+            // ปิดเครื่องตอนนี้ไหม: Escape cancels, Enter does it (not while the programs close: the keys
+            // are theirs, to answer what they ask)
+            if value == 1 && self.power_ask.as_ref().is_some_and(|a| !a.closing) {
                 match code {
-                    phai_input::KEY_ESC => return self.power_answer(false),
-                    phai_input::KEY_ENTER | 96 => return self.power_answer(true),
+                    phai_input::KEY_ESC => return self.power_answer(Answer::Cancel),
+                    phai_input::KEY_ENTER | 96 => return self.power_answer(Answer::Go),
                     _ => {}
                 }
             }
@@ -7895,12 +7989,13 @@ mod desk {
             if let Some(a) = &self.power_ask {
                 let now = Instant::now();
                 if a.due(now) {
-                    self.power_answer(true);
+                    self.power_answer(Answer::Go);
                 } else if a.left(now) != self.power_ask_drawn {
                     self.power_ask_drawn = a.left(now);
                     self.full = true;
                 }
             }
+            self.power_closing();
             self.look_tick();
             self.power_tick();
             self.login_tick();
@@ -7909,6 +8004,7 @@ mod desk {
             if let Some(l) = self.login.as_mut() {
                 if !l.curtain && !l.busy && self.last_input.elapsed() >= CURTAIN_AFTER {
                     l.curtain = true;
+                    l.power_menu = None;
                     l.show = false;
                     l.password.clear();
                     self.full = true;
