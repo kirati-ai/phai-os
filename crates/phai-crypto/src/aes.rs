@@ -44,6 +44,40 @@ fn sbox() -> &'static [u8; 256] {
     })
 }
 
+/// x * {02} in GF(2^8) (FIPS 197 4.2.1, xtime), by a mask rather than a branch.
+#[inline(always)]
+fn xtime(a: u8) -> u8 {
+    (a << 1) ^ (0x1b & (a >> 7).wrapping_neg())
+}
+
+/// MixColumns (FIPS 197 5.1.3) on the column-major state, with xtime: {03}a = {02}a ^ a.
+#[inline(always)]
+fn mix_columns(t: &mut [u8; 16]) {
+    for c in 0..4 {
+        let [a0, a1, a2, a3] = [t[4 * c], t[4 * c + 1], t[4 * c + 2], t[4 * c + 3]];
+        let all = a0 ^ a1 ^ a2 ^ a3;
+        t[4 * c] = a0 ^ all ^ xtime(a0 ^ a1);
+        t[4 * c + 1] = a1 ^ all ^ xtime(a1 ^ a2);
+        t[4 * c + 2] = a2 ^ all ^ xtime(a2 ^ a3);
+        t[4 * c + 3] = a3 ^ all ^ xtime(a3 ^ a0);
+    }
+}
+
+/// InvMixColumns (FIPS 197 5.3.3): the inverse matrix is MixColumns' times {04}x^2 + {05}, so
+/// each column first gets {04}(a0 ^ a2) and {04}(a1 ^ a3) added, then MixColumns.
+#[inline(always)]
+fn inv_mix_columns(t: &mut [u8; 16]) {
+    for c in 0..4 {
+        let u = xtime(xtime(t[4 * c] ^ t[4 * c + 2]));
+        let v = xtime(xtime(t[4 * c + 1] ^ t[4 * c + 3]));
+        t[4 * c] ^= u;
+        t[4 * c + 1] ^= v;
+        t[4 * c + 2] ^= u;
+        t[4 * c + 3] ^= v;
+    }
+    mix_columns(t);
+}
+
 /// The inverse S-box (FIPS 197 5.3.2), built from the S-box.
 fn inv_sbox() -> &'static [u8; 256] {
     static S: OnceLock<[u8; 256]> = OnceLock::new();
@@ -98,13 +132,7 @@ impl Aes {
                 }
             }
             if round != nr {
-                for c in 0..4 {
-                    let a = [t[4 * c], t[4 * c + 1], t[4 * c + 2], t[4 * c + 3]];
-                    t[4 * c] = gmul(a[0], 2) ^ gmul(a[1], 3) ^ a[2] ^ a[3];
-                    t[4 * c + 1] = a[0] ^ gmul(a[1], 2) ^ gmul(a[2], 3) ^ a[3];
-                    t[4 * c + 2] = a[0] ^ a[1] ^ gmul(a[2], 2) ^ gmul(a[3], 3);
-                    t[4 * c + 3] = gmul(a[0], 3) ^ a[1] ^ a[2] ^ gmul(a[3], 2);
-                }
+                mix_columns(&mut t);
             }
             st = core::array::from_fn(|i| t[i] ^ self.rk[round][i]);
         }
@@ -128,13 +156,7 @@ impl Aes {
                 t[i] ^= self.rk[round][i];
             }
             if round != 0 {
-                for c in 0..4 {
-                    let a = [t[4 * c], t[4 * c + 1], t[4 * c + 2], t[4 * c + 3]];
-                    t[4 * c] = gmul(a[0], 14) ^ gmul(a[1], 11) ^ gmul(a[2], 13) ^ gmul(a[3], 9);
-                    t[4 * c + 1] = gmul(a[0], 9) ^ gmul(a[1], 14) ^ gmul(a[2], 11) ^ gmul(a[3], 13);
-                    t[4 * c + 2] = gmul(a[0], 13) ^ gmul(a[1], 9) ^ gmul(a[2], 14) ^ gmul(a[3], 11);
-                    t[4 * c + 3] = gmul(a[0], 11) ^ gmul(a[1], 13) ^ gmul(a[2], 9) ^ gmul(a[3], 14);
-                }
+                inv_mix_columns(&mut t);
             }
             st = t;
         }
@@ -194,18 +216,21 @@ impl Xts {
         self.run(iv, buf, false)
     }
 
-    /// `buf` encrypted as dm-crypt's aes-xts-plain64 does: sectors of `sector_size` bytes, the
-    /// first numbered `first` (the IV counts in units of `sector_size`, as LUKS2 asks of
-    /// dm-crypt with `iv_large_sectors`; for 512 it is the same).
+    /// `buf` encrypted as dm-crypt's aes-xts-plain64 does: data units of `sector_size` bytes,
+    /// the first at 512-byte sector `first`. The IV counts 512-byte sectors whatever the unit
+    /// (dm-crypt without `iv_large_sectors`, as cryptsetup sets up LUKS2: tried on Alpine,
+    /// crates/phai-luks/tools/interop.sh C), so a 4096-byte unit's IVs step by 8.
     pub fn encrypt_sectors(&self, first: u64, sector_size: usize, buf: &mut [u8]) {
+        let step = (sector_size / 512).max(1) as u64;
         for (i, s) in buf.chunks_mut(sector_size).enumerate() {
-            self.encrypt(&Xts::plain64(first + i as u64), s);
+            self.encrypt(&Xts::plain64(first + i as u64 * step), s);
         }
     }
 
     pub fn decrypt_sectors(&self, first: u64, sector_size: usize, buf: &mut [u8]) {
+        let step = (sector_size / 512).max(1) as u64;
         for (i, s) in buf.chunks_mut(sector_size).enumerate() {
-            self.decrypt(&Xts::plain64(first + i as u64), s);
+            self.decrypt(&Xts::plain64(first + i as u64 * step), s);
         }
     }
 }

@@ -1438,6 +1438,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "phai-luks"
+version = "1.0.0"
+dependencies = [
+ "phai-crypto",
+ "phai-json",
+ "phai-sys",
+]
+
+[[package]]
 name = "phai-mail"
 version = "1.0.0"
 dependencies = [
