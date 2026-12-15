@@ -1,93 +1,14 @@
 //! TOTP two-factor codes from RFC 6238 and HOTP (RFC 4226), with Base32 secrets (RFC 4648 section 6)
 //! and `otpauth://totp/` URIs for `phai-qr` (`password+totp` in `docs/vpn.md`).
 //!
-//! Includes FIPS 180-4 SHA-1 solely for HMAC-SHA-1, which every phone authenticator app requires as
-//! the default `otpauth://` hash.
+//! HMAC-SHA-1 (phai-crypto) because every phone authenticator app requires it as the default
+//! `otpauth://` hash.
 
 const B32_ALPHABET: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
-/// SHA-1 digest (FIPS 180-4 section 6.1), used solely inside HMAC-SHA-1 for RFC 4226 / RFC 6238 TOTP.
-fn sha1(data: &[u8]) -> [u8; 20] {
-    let mut h: [u32; 5] = [0x6745_2301, 0xefcd_ab89, 0x98ba_dcfe, 0x1032_5476, 0xc3d2_e1f0];
-    let bits = (data.len() as u64).wrapping_mul(8);
-    let full_len = data.len() / 64 * 64;
-    let mut tail = data[full_len..].to_vec();
-    tail.push(0x80);
-    while tail.len() % 64 != 56 {
-        tail.push(0);
-    }
-    tail.extend_from_slice(&bits.to_be_bytes());
-
-    for chunk in data[..full_len].chunks_exact(64).chain(tail.chunks_exact(64)) {
-        let mut w = [0u32; 80];
-        for i in 0..16 {
-            w[i] = u32::from_be_bytes([
-                chunk[i * 4],
-                chunk[i * 4 + 1],
-                chunk[i * 4 + 2],
-                chunk[i * 4 + 3],
-            ]);
-        }
-        for i in 16..80 {
-            w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
-        }
-        let [mut a, mut b, mut c, mut d, mut e] = h;
-        for (i, &wi) in w.iter().enumerate() {
-            let (f, k) = match i {
-                0..=19 => ((b & c) | ((!b) & d), 0x5a82_7999u32),
-                20..=39 => (b ^ c ^ d, 0x6ed9_eba1u32),
-                40..=59 => ((b & c) | (b & d) | (c & d), 0x8f1b_bcdc_u32),
-                _ => (b ^ c ^ d, 0xca62_c1d6u32),
-            };
-            let temp = a
-                .rotate_left(5)
-                .wrapping_add(f)
-                .wrapping_add(e)
-                .wrapping_add(k)
-                .wrapping_add(wi);
-            e = d;
-            d = c;
-            c = b.rotate_left(30);
-            b = a;
-            a = temp;
-        }
-        h[0] = h[0].wrapping_add(a);
-        h[1] = h[1].wrapping_add(b);
-        h[2] = h[2].wrapping_add(c);
-        h[3] = h[3].wrapping_add(d);
-        h[4] = h[4].wrapping_add(e);
-    }
-
-    let mut out = [0u8; 20];
-    for (i, word) in h.iter().enumerate() {
-        out[i * 4..i * 4 + 4].copy_from_slice(&word.to_be_bytes());
-    }
-    out
-}
-
-fn hmac_sha1(key: &[u8], data: &[u8]) -> [u8; 20] {
-    let mut k = [0u8; 64];
-    if key.len() > 64 {
-        k[..20].copy_from_slice(&sha1(key));
-    } else {
-        k[..key.len()].copy_from_slice(key);
-    }
-    let mut inner = Vec::with_capacity(64 + data.len());
-    inner.extend(k.iter().map(|b| b ^ 0x36));
-    inner.extend_from_slice(data);
-    let ih = sha1(&inner);
-    inner.fill(0);
-
-    let mut outer = [0u8; 84];
-    for i in 0..64 {
-        outer[i] = k[i] ^ 0x5c;
-    }
-    k.fill(0);
-    outer[64..84].copy_from_slice(&ih);
-    let res = sha1(&outer);
-    outer.fill(0);
-    res
-}
+// SHA-1 and HMAC-SHA-1 are phai-crypto's (md.rs), as every hash of Phai (the owner, 2026-12-15: "ใช้ phai-cryto ด้วย",
+// "ทั้ง vpn, ssh หรืออะไรก็แล้วแต่")
+use phai_crypto::md::hmac_sha1;
 
 /// HOTP value (RFC 4226 section 5.3) truncated to `digits` (6 or 8).
 pub fn hotp(secret: &[u8], counter: u64, digits: u32) -> u32 {
