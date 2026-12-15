@@ -320,7 +320,7 @@ pub fn menu_item_in(table: Option<phai_surface::words::Table>) -> Vec<phai_surfa
         MenuItem::new("i_people_view", word(table, "menu.item.i_people_view", "ให้คนในเครื่องดูได้")).icon("people").keys(""),
         MenuItem::new("i_people_edit", word(table, "menu.item.i_people_edit", "ให้คนในเครื่องดูและแก้ได้")).icon("people").keys(""),
         MenuItem::new("i_people_hide", word(table, "menu.item.i_people_hide", "ไม่ให้คนในเครื่องเห็น")).icon("lock").keys(""),
-        MenuItem::new("i_admin", word(table, "menu.item.i_admin", "เปิดในฐานะผู้ดูแลเครื่อง")).icon("key").keys(""),
+        MenuItem::new("i_admin", word(table, "menu.item.i_admin", "เปิดในฐานะผู้ดูแลเครื่อง")).icon("shield").keys(""),
         MenuItem::new("i_props", word(table, "menu.item.i_props", "คุณสมบัติ")).icon("settings").keys(""),
     ]
 }
@@ -348,7 +348,7 @@ pub fn menu_back_in(table: Option<phai_surface::words::Table>) -> Vec<phai_surfa
         MenuItem::new("b_refresh", word(table, "menu.back.b_refresh", "รีเฟรช")).icon("restart").keys("F5"),
         MenuItem::new("b_select_all", word(table, "menu.back.b_select_all", "เลือกทั้งหมด")).icon("").keys("Ctrl+A"),
         MenuItem::new("b_terminal", word(table, "menu.back.b_terminal", "เปิดในเทอร์มินัล")).icon("terminal").keys(""),
-        MenuItem::new("b_admin", word(table, "menu.back.b_admin", "เปิดในฐานะผู้ดูแลเครื่อง")).icon("key").keys(""),
+        MenuItem::new("b_admin", word(table, "menu.back.b_admin", "เปิดในฐานะผู้ดูแลเครื่อง")).icon("shield").keys(""),
         MenuItem::line(),
         MenuItem::new("b_props", word(table, "menu.back.b_props", "คุณสมบัติ")).icon("settings").keys(""),
     ]

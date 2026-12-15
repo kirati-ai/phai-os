@@ -505,6 +505,7 @@ on_click = "rename"
 [[control]]
 kind = "button"
 id = "open_users"
+class = "owner"
 text = "จัดการผู้ใช้ของเครื่อง"
 image = "user"
 bounds = [260, 152, 260, 38]
@@ -762,6 +763,7 @@ bounds = [262, 400, 400, 22]
 [[control]]
 kind = "button"
 id = "restart"
+class = "owner"
 text = "เริ่มเครื่องใหม่"
 image = "restart"
 on_click = "restart"

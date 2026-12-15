@@ -84,7 +84,7 @@ items = [
   { id = "i_people_view", label = "ให้คนในเครื่องดูได้", glyph = "people" },
   { id = "i_people_edit", label = "ให้คนในเครื่องดูและแก้ได้", glyph = "people" },
   { id = "i_people_hide", label = "ไม่ให้คนในเครื่องเห็น", glyph = "lock" },
-  { id = "i_admin", label = "เปิดในฐานะผู้ดูแลเครื่อง", glyph = "key" },
+  { id = "i_admin", label = "เปิดในฐานะผู้ดูแลเครื่อง", glyph = "shield" },
   { id = "i_props", label = "คุณสมบัติ", glyph = "settings" },
 ]
 
@@ -98,7 +98,7 @@ items = [
   { id = "b_refresh", label = "รีเฟรช", key = "F5", glyph = "restart" },
   { id = "b_select_all", label = "เลือกทั้งหมด", key = "Ctrl+A" },
   { id = "b_terminal", label = "เปิดในเทอร์มินัล", glyph = "terminal" },
-  { id = "b_admin", label = "เปิดในฐานะผู้ดูแลเครื่อง", glyph = "key" },
+  { id = "b_admin", label = "เปิดในฐานะผู้ดูแลเครื่อง", glyph = "shield" },
   { separator = true },
   { id = "b_props", label = "คุณสมบัติ", glyph = "settings" },
 ]

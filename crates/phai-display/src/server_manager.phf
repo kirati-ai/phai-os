@@ -500,7 +500,7 @@ on_click = "backup_now"
 kind = "button"
 id = "restart"
 text = "เริ่มเครื่องใหม่"
-class = "primary"
+class = "primary owner"
 image = "restart"
 bounds = [236, 140, 200, 42]
 on_click = "restart"
@@ -508,6 +508,7 @@ on_click = "restart"
 [[control]]
 kind = "button"
 id = "shutdown"
+class = "owner"
 text = "ปิดเครื่อง"
 image = "power"
 bounds = [456, 140, 200, 42]

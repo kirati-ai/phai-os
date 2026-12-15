@@ -103,7 +103,7 @@ pub fn menu_file_in(table: Option<phai_surface::words::Table>) -> Vec<phai_surfa
         MenuItem::new("new_window", word(table, "menu.file.new_window", "หน้าต่างใหม่")).icon("window").keys("Ctrl+Shift+N"),
         MenuItem::line(),
         MenuItem::new("save", word(table, "menu.file.save", "บันทึก")).icon("ok").keys("Ctrl+S"),
-        MenuItem::new("admin", word(table, "menu.file.admin", "เปิดในฐานะผู้ดูแลเครื่อง")).icon("key").keys(""),
+        MenuItem::new("admin", word(table, "menu.file.admin", "เปิดในฐานะผู้ดูแลเครื่อง")).icon("shield").keys(""),
         MenuItem::line(),
         MenuItem::new("close", word(table, "menu.file.close", "ปิดหน้าต่าง")).icon("").keys("Ctrl+W"),
     ]
