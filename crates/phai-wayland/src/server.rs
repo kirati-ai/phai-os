@@ -436,6 +436,10 @@ pub struct Client {
     /// What this client asked to read from the clipboard: (MIME type, the pipe to write it to).
     pub receives: Vec<(String, RawFd)>,
     next_server_id: u32,
+    /// The highest id this client has made: a request to a missing id at or below it may be to one
+    /// already destroyed (a race the protocol allows: skipped), one above it never existed (an
+    /// error, invalid_object). One number, never a list that grows.
+    high_id: u32,
     /// Where each surface takes input (wl_surface.set_input_region); absent: everywhere.
     pub input: HashMap<u32, Vec<(bool, i32, i32, i32, i32)>>,
     /// wp_viewport per surface: the part of the buffer (x, y, w, h; w < 0 for all) and the size
@@ -510,6 +514,7 @@ impl Client {
             sources_gone: vec![],
             receives: vec![],
             next_server_id: 0xff00_0000,
+            high_id: 1,
             input: HashMap::new(),
             viewports: HashMap::new(),
             seen: Seen::default(),
@@ -571,6 +576,11 @@ impl Client {
                 break;
             }
             let Some(obj) = self.objects.get(&object) else {
+                if object == 0 || object > self.high_id {
+                    // an object this client never made (wayland.xml: wl_display.error invalid_object)
+                    self.fail(1, wl_display::error::INVALID_OBJECT, format!("no object {object}"))?;
+                    return Ok(false);
+                }
                 // a request to an object already gone (a race the protocol allows): skip it
                 self.inbuf.drain(..size.max(8));
                 continue;
@@ -580,12 +590,36 @@ impl Client {
                 self.fail(object, wl_display::error::INVALID_METHOD, format!("{iface} has no request {opcode}"))?;
                 return Ok(false);
             };
-            let (msg, used) = decode(&self.inbuf, &desc.signature()).map_err(|e| io::Error::other(format!("{e:?}")))?;
+            let (msg, used) = match decode(&self.inbuf, &desc.signature()) {
+                Ok(d) => d,
+                // bytes that are not this request (a string not ended, a null where none may be...):
+                // told why before the connection ends, as the protocol asks
+                Err(e) => {
+                    self.fail(object, wl_display::error::INVALID_METHOD, format!("{iface}.{} unreadable: {e:?}", desc.name))?;
+                    return Ok(false);
+                }
+            };
             self.inbuf.drain(..used);
+            // each new object's id: not 0, the client's range (below 0xff000000), not in use
+            for a in &msg.args {
+                if let Arg::NewId(id) = *a {
+                    if id == 0 || id >= 0xff00_0000 || self.objects.contains_key(&id) {
+                        self.fail(object, wl_display::error::INVALID_OBJECT, format!("{iface}.{}: id {id} cannot be a new object", desc.name))?;
+                        return Ok(false);
+                    }
+                    self.high_id = self.high_id.max(id);
+                }
+            }
             let mut fds = Vec::new();
             for a in &msg.args {
                 if *a == Arg::Fd {
-                    fds.push(self.fds.pop_front().ok_or_else(|| io::Error::other("a request wants a descriptor that did not come"))?);
+                    match self.fds.pop_front() {
+                        Some(fd) => fds.push(fd),
+                        None => {
+                            self.fail(object, wl_display::error::INVALID_METHOD, format!("{iface}.{} wants a descriptor that did not come", desc.name))?;
+                            return Ok(false);
+                        }
+                    }
                 }
             }
             // a new object of an interface this compositor only records
@@ -1431,6 +1465,221 @@ mod tests {
         assert_eq!(sum, 0, "zeros were read where the file had gone");
         drop(pool);
         socket::close_fd(fd);
+    }
+
+    /// The client's side of a conversation: requests by name, events read back by interface.
+    struct Peer {
+        s: UnixStream,
+        names: HashMap<u32, &'static str>,
+    }
+
+    impl Peer {
+        fn new(s: UnixStream) -> Peer {
+            s.set_nonblocking(true).unwrap();
+            Peer { s, names: HashMap::from([(1, "wl_display")]) }
+        }
+
+        fn req(&mut self, obj: u32, name: &str, args: Vec<Arg>, fds: &[RawFd]) {
+            let iface = interface(self.names[&obj]).unwrap();
+            let (op, d) = iface.requests.iter().enumerate().find(|(_, d)| d.name == name).unwrap();
+            // new objects take the interface the protocol names (bind: the one asked for)
+            for (k, ad) in d.args.iter().enumerate() {
+                if let (Some(Arg::NewId(id)), Some(i)) = (args.get(k), ad.interface) {
+                    self.names.insert(*id, i);
+                }
+            }
+            if name == "bind" {
+                if let (Some(Arg::String(Some(i))), Some(Arg::NewId(id))) = (args.get(1), args.get(3)) {
+                    self.names.insert(*id, interface(i).unwrap().name);
+                }
+            }
+            let mut out = vec![];
+            encode(&Message { object: obj, opcode: op as u16, args }, &d.signature(), &mut out).unwrap();
+            socket::send(&self.s, &out, fds).unwrap();
+        }
+
+        /// Every event waiting: (object, its interface's event name, arguments).
+        fn events(&mut self) -> Vec<(u32, &'static str, Vec<Arg>)> {
+            let (mut bytes, mut buf, mut fds) = (vec![], [0u8; 65536], vec![]);
+            while let Ok(n) = socket::recv(&self.s, &mut buf, &mut fds) {
+                if n == 0 {
+                    break;
+                }
+                bytes.extend_from_slice(&buf[..n]);
+            }
+            for fd in fds {
+                socket::close_fd(fd);
+            }
+            let mut out = vec![];
+            while let Ok((obj, op, size)) = header(&bytes) {
+                let d = &interface(self.names[&obj]).unwrap().events[op as usize];
+                let (m, _) = decode(&bytes, &d.signature()).unwrap();
+                out.push((obj, d.name, m.args));
+                bytes.drain(..size);
+            }
+            out
+        }
+    }
+
+    /// Everything the program has sent handled, as phai-display does each time the socket can be
+    /// read (bytes sent with a descriptor come as a piece of their own); false: it left or was ended.
+    fn pump(s: &mut Client) -> bool {
+        #[repr(C)]
+        struct PollFd {
+            fd: i32,
+            events: i16,
+            revents: i16,
+        }
+        extern "C" {
+            fn poll(fds: *mut PollFd, n: u64, timeout: i32) -> i32;
+        }
+        loop {
+            let mut p = PollFd { fd: s.fd(), events: 1, revents: 0 };
+            // SAFETY: one pollfd, ours
+            if unsafe { poll(&mut p, 1, 50) } <= 0 {
+                return true;
+            }
+            match s.read() {
+                Ok(true) => {}
+                _ => return false,
+            }
+        }
+    }
+
+    fn pair() -> (Peer, Client) {
+        let (a, b) = UnixStream::pair().unwrap();
+        (Peer::new(a), Client::new(b))
+    }
+
+    /// A whole program's first window, as a toolkit makes it (wayland.xml, xdg-shell.xml): the
+    /// registry, binding, a shared-memory buffer, an xdg toplevel with a Thai title, the initial
+    /// commit and its configure, ack, attach, a frame callback; then what the compositor keeps.
+    #[test]
+    fn a_program_s_first_window() {
+        let (mut c, mut s) = pair();
+        c.req(1, "get_registry", vec![Arg::NewId(2)], &[]);
+        c.req(1, "sync", vec![Arg::NewId(3)], &[]);
+        assert!(pump(&mut s));
+        let ev = c.events();
+        let globals: Vec<String> = ev.iter().filter(|e| e.1 == "global").filter_map(|e| match &e.2[1] { Arg::String(Some(i)) => Some(i.clone()), _ => None }).collect();
+        assert_eq!(globals.len(), GLOBALS.len());
+        for g in ["wl_compositor", "wl_shm", "xdg_wm_base", "wl_seat", "wl_output"] {
+            assert!(globals.iter().any(|x| x == g), "{g}");
+        }
+        assert!(ev.iter().any(|e| e.0 == 3 && e.1 == "done"), "sync answered");
+        assert!(ev.iter().any(|e| e.1 == "delete_id" && e.2 == vec![Arg::Uint(3)]), "and its id given back");
+        let num = |name: &str| GLOBALS.iter().find(|g| g.1 == name).unwrap().0;
+        c.req(2, "bind", vec![Arg::Uint(num("wl_compositor")), Arg::String(Some("wl_compositor".into())), Arg::Uint(4), Arg::NewId(4)], &[]);
+        c.req(2, "bind", vec![Arg::Uint(num("wl_shm")), Arg::String(Some("wl_shm".into())), Arg::Uint(1), Arg::NewId(5)], &[]);
+        c.req(2, "bind", vec![Arg::Uint(num("xdg_wm_base")), Arg::String(Some("xdg_wm_base".into())), Arg::Uint(2), Arg::NewId(6)], &[]);
+        c.req(4, "create_surface", vec![Arg::NewId(7)], &[]);
+        assert!(pump(&mut s));
+        let ev = c.events();
+        assert!(ev.iter().any(|e| e.0 == 5 && e.1 == "format" && e.2 == vec![Arg::Uint(wl_shm::format::ARGB8888)]));
+        assert!(s.error.is_none());
+        // a 4 x 2 picture, ARGB8888, its first pixel green
+        let mut px = vec![0u8; 32];
+        px[..4].copy_from_slice(&0xFF00_8040u32.to_le_bytes());
+        let fd = memory_file("t", &px).unwrap();
+        c.req(5, "create_pool", vec![Arg::NewId(8), Arg::Fd, Arg::Int(32)], &[fd]);
+        socket::close_fd(fd);
+        c.req(8, "create_buffer", vec![Arg::NewId(9), Arg::Int(0), Arg::Int(4), Arg::Int(2), Arg::Int(16), Arg::Uint(wl_shm::format::ARGB8888)], &[]);
+        c.req(6, "get_xdg_surface", vec![Arg::NewId(10), Arg::Object(7)], &[]);
+        c.req(10, "get_toplevel", vec![Arg::NewId(11)], &[]);
+        c.req(11, "set_title", vec![Arg::String(Some("ไฟล์ไผ่ · Phai Files".into()))], &[]);
+        c.req(11, "set_app_id", vec![Arg::String(Some("phai-files".into()))], &[]);
+        c.req(7, "commit", vec![], &[]);
+        assert!(pump(&mut s));
+        assert!(s.error.is_none(), "{:?}", s.error);
+        let ev = c.events();
+        assert!(ev.iter().any(|e| e.0 == 11 && e.1 == "configure"), "the toplevel configured: {ev:?}");
+        let serial = ev.iter().find(|e| e.0 == 10 && e.1 == "configure").map(|e| e.2[0].clone()).expect("xdg_surface.configure");
+        c.req(10, "ack_configure", vec![serial], &[]);
+        c.req(7, "attach", vec![Arg::Object(9), Arg::Int(0), Arg::Int(0)], &[]);
+        c.req(7, "damage", vec![Arg::Int(0), Arg::Int(0), Arg::Int(4), Arg::Int(2)], &[]);
+        c.req(7, "frame", vec![Arg::NewId(12)], &[]);
+        c.req(7, "commit", vec![], &[]);
+        assert!(pump(&mut s));
+        assert!(s.error.is_none(), "{:?}", s.error);
+        assert_eq!(s.windows.len(), 1);
+        assert_eq!((s.windows[0].title.as_str(), s.windows[0].app_id.as_str(), s.windows[0].surface), ("ไฟล์ไผ่ · Phai Files", "phai-files", 7));
+        let p = &s.pictures[&7];
+        assert_eq!((p.w, p.h, p.px[0], p.px[1]), (4, 2, 0xFF00_8040, 0));
+        assert!(s.committed.contains(&7) && s.wants_frame());
+        s.frame_done().unwrap();
+        let ev = c.events();
+        assert!(ev.iter().any(|e| e.0 == 12 && e.1 == "done"), "the frame callback: {ev:?}");
+        assert!(ev.iter().any(|e| e.1 == "delete_id" && e.2 == vec![Arg::Uint(12)]));
+        // the window closed by the program: the compositor lets it go
+        c.req(11, "destroy", vec![], &[]);
+        assert!(pump(&mut s));
+        assert!(s.windows.is_empty() && s.error.is_none());
+        // a request racing its object's end (the surface's damage after the toplevel went) is fine;
+        // the program leaving is seen
+        c.req(10, "destroy", vec![], &[]);
+        c.req(10, "ack_configure", vec![Arg::Uint(1)], &[]);
+        assert!(pump(&mut s) && s.error.is_none(), "{:?}", s.error);
+        drop(c);
+        assert!(!pump(&mut s));
+    }
+
+    /// What wayland.xml calls protocol errors are told to the program (wl_display.error) and end it.
+    #[test]
+    fn protocol_errors_are_said() {
+        let said = |c: &mut Peer| c.events().into_iter().find(|e| e.1 == "error").map(|e| e.2[1].clone());
+        // an object never made
+        let (mut c, mut s) = pair();
+        c.req(1, "get_registry", vec![Arg::NewId(2)], &[]);
+        assert!(pump(&mut s));
+        c.names.insert(40, "wl_surface");
+        c.req(40, "commit", vec![], &[]);
+        assert!(!pump(&mut s));
+        assert_eq!(said(&mut c), Some(Arg::Uint(wl_display::error::INVALID_OBJECT)));
+        // a new object on an id in use, or in the compositor's range
+        for id in [2, 0xff00_0001] {
+            let (mut c, mut s) = pair();
+            c.req(1, "get_registry", vec![Arg::NewId(2)], &[]);
+            c.req(1, "sync", vec![Arg::NewId(id)], &[]);
+            c.names.insert(2, "wl_registry");
+            assert!(!pump(&mut s), "{id}");
+            assert_eq!(said(&mut c), Some(Arg::Uint(wl_display::error::INVALID_OBJECT)), "{id}");
+        }
+        // a request the interface does not have
+        let (mut c, mut s) = pair();
+        let mut out = vec![];
+        encode(&Message { object: 1, opcode: 9, args: vec![] }, &[], &mut out).unwrap();
+        socket::send(&c.s, &out, &[]).unwrap();
+        assert!(!pump(&mut s));
+        assert_eq!(said(&mut c), Some(Arg::Uint(wl_display::error::INVALID_METHOD)));
+        // bytes that are not the request: a string with no end
+        let (mut c, mut s) = pair();
+        c.req(1, "get_registry", vec![Arg::NewId(2)], &[]);
+        assert!(pump(&mut s));
+        let _ = c.events();
+        let mut bad = vec![];
+        bad.extend(2u32.to_ne_bytes());
+        bad.extend(((20u32) << 16).to_ne_bytes()); // bind (opcode 0), 20 bytes
+        bad.extend(1u32.to_ne_bytes());
+        bad.extend(8u32.to_ne_bytes()); // a string said to be 8 bytes, which is not there
+        socket::send(&c.s, &bad[..16], &[]).unwrap();
+        socket::send(&c.s, &[b'a', b'b', b'c', b'd'], &[]).unwrap();
+        pump(&mut s);
+        assert!(s.error.is_some(), "told");
+        // bind above the version offered
+        let (mut c, mut s) = pair();
+        c.req(1, "get_registry", vec![Arg::NewId(2)], &[]);
+        let n = GLOBALS.iter().find(|g| g.1 == "wl_compositor").unwrap();
+        c.req(2, "bind", vec![Arg::Uint(n.0), Arg::String(Some("wl_compositor".into())), Arg::Uint(n.2 + 1), Arg::NewId(3)], &[]);
+        assert!(!pump(&mut s));
+        assert!(said(&mut c).is_some());
+        // a descriptor promised and not sent
+        let (mut c, mut s) = pair();
+        c.req(1, "get_registry", vec![Arg::NewId(2)], &[]);
+        let shm = GLOBALS.iter().find(|g| g.1 == "wl_shm").unwrap();
+        c.req(2, "bind", vec![Arg::Uint(shm.0), Arg::String(Some("wl_shm".into())), Arg::Uint(1), Arg::NewId(3)], &[]);
+        c.req(3, "create_pool", vec![Arg::NewId(4), Arg::Fd, Arg::Int(32)], &[]);
+        assert!(!pump(&mut s));
+        assert_eq!(said(&mut c), Some(Arg::Uint(wl_display::error::INVALID_METHOD)));
     }
 
     #[test]
