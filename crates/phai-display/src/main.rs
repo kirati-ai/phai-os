@@ -395,6 +395,8 @@ mod desk {
         Notice(u8),
         /// ปิดเครื่องตอนนี้ไหม (power_ask.phf): 0 the act, 1 cancel, 2 the card itself, 3 off the card, 4 บังคับปิด.
         PowerAsk(u8),
+        /// The security page (Ctrl+Alt+Delete): it alone takes a press while open.
+        Secure,
         MenuPanel,
         Start,
         DockApp(usize),
@@ -502,6 +504,9 @@ mod desk {
         notice: Option<Vec<String>>,
         /// ปิดเครื่องตอนนี้ไหม, asked (power_ask.rs), and the count last drawn.
         power_ask: Option<phai_display::power_ask::Ask>,
+        /// The security page, Ctrl+Alt+Delete (secure.phf), and the window that had the keyboard.
+        secure: Option<phai_display::secure::Page>,
+        focus_before_secure: Option<Key>,
         power_ask_drawn: Option<u64>,
         pointer_in: Option<(u64, u32)>,
         full: bool,
@@ -1161,6 +1166,8 @@ mod desk {
             breeze_off: false,
             notice: None,
             power_ask: None,
+            secure: None,
+            focus_before_secure: None,
             power_ask_drawn: None,
             fade_in: from_splash.map(|p| (p, Instant::now())),
             ghost_damage: Rect::default(),
@@ -1668,6 +1675,11 @@ mod desk {
                 Some(Press::Key(phai_input::KEY_ESC)) if l.power_menu.is_some() => {
                     l.power_menu = None;
                 }
+                // เปลี่ยนรหัสผ่าน: Escape puts it away, back to the desktop as it was
+                Some(Press::Key(phai_input::KEY_ESC)) if l.changing => {
+                    self.change_password_cancel();
+                    return;
+                }
                 Some(Press::Char(c)) if !c.is_control() => {
                     l.type_char(c);
                 }
@@ -1707,6 +1719,25 @@ mod desk {
             match l.step {
                 Step::Name => {
                     l.name_done();
+                    self.full = true;
+                    return;
+                }
+                // เปลี่ยนรหัสผ่าน of an account of this machine: written here, as phai-users writes it
+                Step::New | Step::Again if l.changing && l.office.is_none() => {
+                    if let Some(new) = l.new_done() {
+                        let login = l.people.first().map(|p| p.0.clone()).unwrap_or_default();
+                        l.old.clear();
+                        if self.set_local_password(&login, &new) {
+                            eprintln!("phai-display: {login} changed their password");
+                            if let Some(a) = self.person.clone() {
+                                self.login_done(a);
+                            }
+                            self.toast("เปลี่ยนรหัสผ่านแล้ว".into());
+                        } else if let Some(l) = self.login.as_mut() {
+                            l.step = shell::Step::Password;
+                            l.note = "เปลี่ยนรหัสผ่านไม่ได้ ลองใหม่อีกครั้ง".into();
+                        }
+                    }
                     self.full = true;
                     return;
                 }
@@ -1781,6 +1812,15 @@ mod desk {
             let shadow = std::fs::read_to_string("/etc/shadow").unwrap_or_default();
             let typed = self.login.as_mut().map(|l| std::mem::take(&mut l.password)).unwrap_or_default();
             let ok = a.as_ref().is_some_and(|a| account::shadow_hash(&shadow, &a.name).is_some_and(|h| phai_crypto::shacrypt::verify(typed.as_bytes(), h)));
+            // เปลี่ยนรหัสผ่าน: the old one was right, now the new one
+            if ok && self.login.as_ref().is_some_and(|l| l.changing) {
+                self.sudo_fails = 0;
+                if let Some(l) = self.login.as_mut() {
+                    l.must_change(typed);
+                }
+                self.full = true;
+                return;
+            }
             let Some(a) = a.filter(|_| ok) else {
                 self.sudo_fails += 1;
                 self.sudo_after = Instant::now() + Duration::from_secs(u64::from(self.sudo_fails.min(30)));
@@ -1847,7 +1887,8 @@ mod desk {
                 eprintln!("phai-display: {cmd} of {login}: {why}");
                 return;
             }
-            if cmd == "office-sign-in" && v.get("must_change").and_then(|x| x.as_bool()) == Some(true) {
+            let changed = l.changing && cmd == "office-password";
+            if cmd == "office-sign-in" && (l.changing || v.get("must_change").and_then(|x| x.as_bool()) == Some(true)) {
                 let old = std::mem::take(&mut l.old);
                 l.must_change(old);
                 return;
@@ -1868,7 +1909,10 @@ mod desk {
                     if v.get("online").and_then(|x| x.as_bool()) == Some(false) {
                         eprintln!("phai-display: {login} signed in from the remembered copy (the Server is away)");
                     }
-                    self.login_done(a)
+                    self.login_done(a);
+                    if changed {
+                        self.toast("เปลี่ยนรหัสผ่านแล้ว".into());
+                    }
                 }
                 None => l.note = "เครื่องนี้หาบัญชีที่เซิร์ฟเวอร์ตอบมาไม่พบ".into(),
             }
@@ -5606,6 +5650,7 @@ mod desk {
                     // the notice's buttons (notice.phf) light as the form lights them
                     Hit::Notice(_) => phai_display::notice::hover_keys(self.w(), self.ptr.0 as i32, self.ptr.1 as i32),
                     Hit::PowerAsk(_) => self.power_ask.as_ref().map(|a| phai_display::power_ask::hover_keys(self.w(), self.h(), a, self.ptr.0 as i32, self.ptr.1 as i32)).unwrap_or_default(),
+                    Hit::Secure => self.secure.as_ref().map(|p| phai_display::secure::hover_keys(self.w(), self.h(), p, self.ptr.0 as i32, self.ptr.1 as i32)).unwrap_or_default(),
                     Hit::Win(i, Part::Close) => vec![format!("light{}.0", self.shown().iter().position(|&s| s == i).unwrap_or(i))],
                     Hit::Win(i, Part::Maximize) => vec![format!("light{}.1", self.shown().iter().position(|&s| s == i).unwrap_or(i))],
                     Hit::Win(i, Part::Minimize) => vec![format!("light{}.2", self.shown().iter().position(|&s| s == i).unwrap_or(i))],
@@ -6232,6 +6277,10 @@ mod desk {
                 }
                 return Hit::Desktop;
             }
+            // the security page: over everything, nothing under it reached
+            if self.secure.is_some() && self.login.is_none() {
+                return Hit::Secure;
+            }
             // ปิดเครื่องตอนนี้ไหม: over everything, it alone takes a press until answered; while the
             // programs close, only its own card (the programs' windows answer their questions)
             if let Some(a) = self.power_ask.as_ref().filter(|_| self.login.is_none()) {
@@ -6798,6 +6847,16 @@ mod desk {
                     return;
                 }
             }
+            // the security page: its rows, ยกเลิก, the power key and its menu; nothing under it
+            if self.secure.is_some() && self.login.is_none() {
+                if pressed && code == phai_input::BTN_LEFT {
+                    let p = self.secure.as_ref().map(|p| phai_display::secure::hit(sw, sh, p, self.ptr.0 as i32, self.ptr.1 as i32));
+                    if let Some(p) = p {
+                        self.secure_do(p);
+                    }
+                }
+                return;
+            }
             if let Some(l) = self.login.as_mut() {
                 // a press (or a touch) lifts the curtain, and is only that
                 if l.curtain {
@@ -7081,6 +7140,8 @@ mod desk {
                     }
                 }
                 Hit::MenuPanel | Hit::Bar | Hit::Dock | Hit::Desktop | Hit::Notice(2..) | Hit::PowerAsk(2) => {}
+                // taken before this (the press handler), as the login page
+                Hit::Secure => {}
                 Hit::PowerAsk(k) => self.power_answer(match k {
                     0 => Answer::Go,
                     4 => Answer::Force,
@@ -7499,6 +7560,179 @@ mod desk {
             }
         }
 
+        /// Ctrl+Alt+Delete: the security page over everything; the window in front lets go of the keyboard
+        /// (it has it back on ยกเลิก).
+        fn secure_open(&mut self) {
+            let Some(a) = self.person.clone() else { return };
+            self.menu = None;
+            self.ctx = None;
+            self.phai_menu = None;
+            self.quick_open = false;
+            self.switcher = None;
+            let keep = self.focus;
+            self.set_focus(None);
+            self.focus_before_secure = keep;
+            let who = if a.full_name.trim().is_empty() { a.name.clone() } else { a.full_name.clone() };
+            self.secure = Some(phai_display::secure::Page::new(&who));
+            eprintln!("phai-display: Ctrl+Alt+Delete: the security page");
+            self.full = true;
+        }
+
+        /// The page put away; `back`: the window that had the keyboard has it again (not when the page
+        /// leads to the lock screen or out of the session).
+        fn secure_close(&mut self, back: bool) {
+            self.secure = None;
+            let keep = self.focus_before_secure.take();
+            if back {
+                if let Some(k) = keep.filter(|k| self.index(*k).is_some()) {
+                    self.set_focus(Some(k));
+                }
+            } else {
+                self.focus_before_lock = keep;
+            }
+            self.full = true;
+        }
+
+        fn secure_step(&mut self, by: i32) {
+            if let Some(p) = self.secure.as_mut() {
+                p.menu = None;
+                p.step(by);
+            }
+            self.full = true;
+        }
+
+        /// What the page's press, key or menu row chose.
+        fn secure_do(&mut self, press: phai_display::secure::Press) {
+            use phai_display::secure::Press as P;
+            let (sw, sh) = (self.w(), self.h());
+            let can_sleep = self.power.caps.sleep.is_some();
+            self.full = true;
+            match press {
+                P::Cancel => self.secure_close(true),
+                P::Nothing => {}
+                P::MenuOff => {
+                    if let Some(p) = self.secure.as_mut() {
+                        p.menu = None;
+                    }
+                }
+                P::Power => {
+                    if let Some(p) = self.secure.as_mut() {
+                        p.menu = match p.menu {
+                            Some(_) => None,
+                            None => phai_display::secure::power_menu(sw, sh, p, can_sleep),
+                        };
+                    }
+                }
+                P::Lock => {
+                    self.secure_close(false);
+                    self.lock();
+                    // an account with no password cannot be locked: the desktop as it was
+                    if self.login.is_none() {
+                        let k = self.focus_before_lock.take();
+                        if let Some(k) = k.filter(|k| self.index(*k).is_some()) {
+                            self.set_focus(Some(k));
+                        }
+                    }
+                }
+                // the screen locked with ผู้ใช้อื่น chosen and the card up, to type another's name (the
+                // card says the first person's programs end if another logs in); an account with no
+                // password cannot be locked: ออกจากระบบ, whose page has everyone on it
+                P::Switch => {
+                    self.secure_close(false);
+                    self.lock();
+                    match self.login.as_mut() {
+                        Some(l) => {
+                            if l.people.len() > 1 {
+                                l.choose(1);
+                            }
+                            l.curtain = false;
+                        }
+                        None => self.logout(),
+                    }
+                }
+                P::Logout => {
+                    self.secure_close(false);
+                    self.logout();
+                }
+                P::Password => {
+                    self.secure_close(false);
+                    self.change_password();
+                }
+                P::Tasks => {
+                    self.secure_close(true);
+                    let (w, h) = (self.w(), self.h());
+                    self.force_quit_list((w / 2 - 120, h / 3));
+                }
+                P::Sleep => {
+                    self.secure_close(true);
+                    let state = self.power.caps.sleep.unwrap_or("mem");
+                    self.suspend(state);
+                }
+                // asked over the desktop, where the programs can answer whether to save
+                P::Restart => {
+                    self.secure_close(true);
+                    self.ask_power(phai_display::power_ask::Act::Restart);
+                }
+                P::Shutdown => {
+                    self.secure_close(true);
+                    self.ask_power(phai_display::power_ask::Act::Shutdown);
+                }
+            }
+        }
+
+        /// เปลี่ยนรหัสผ่าน: the lock screen's card asks the person's old password, then the new one twice
+        /// (the steps an office account that must change its password takes); Escape goes back. Only the
+        /// person whose session it is: no one else is offered.
+        fn change_password(&mut self) {
+            if self.login.is_some() || self.live {
+                return;
+            }
+            let Some(a) = self.person.clone() else { return };
+            let office = std::fs::read_to_string(account::OFFICE_FILE).ok().and_then(|t| account::office_name(&t));
+            let mut l = shell::Login::of(vec![(a.name.clone(), a.full_name.clone())], &a.name);
+            if account::is_office(&a) {
+                l = l.with_office(office.as_deref().unwrap_or(""));
+            }
+            l.locked = true;
+            l.changing = true;
+            // an account with no password yet: straight to the new one
+            let shadow = std::fs::read_to_string("/etc/shadow").unwrap_or_default();
+            if !account::is_office(&a) && account::shadow_hash(&shadow, &a.name).is_none() {
+                l.must_change(String::new());
+            }
+            self.login = Some(l);
+            self.menu = None;
+            self.full = true;
+        }
+
+        /// เปลี่ยนรหัสผ่าน put away (Escape): the desktop as it was, no password asked (the person was at it).
+        fn change_password_cancel(&mut self) {
+            self.login = None;
+            let k = self.focus_before_lock.take();
+            if let Some(k) = k.filter(|k| self.index(*k).is_some()) {
+                self.set_focus(Some(k));
+            }
+            self.full = true;
+        }
+
+        /// A local account's new password: SHA-512 crypt (as phai-users makes it), given to chpasswd -e.
+        fn set_local_password(&mut self, login: &str, new: &str) -> bool {
+            let mut salt = [0u8; 12];
+            let ok = std::fs::File::open("/dev/urandom").and_then(|mut f| std::io::Read::read_exact(&mut f, &mut salt)).is_ok();
+            if !ok {
+                return false;
+            }
+            const ABC: &[u8] = b"./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+            let salt: String = salt.iter().map(|b| ABC[(*b as usize) % 64] as char).collect();
+            let hash = phai_crypto::shacrypt::sha512_crypt(new.as_bytes(), salt.as_bytes(), None);
+            let child = std::process::Command::new("chpasswd").arg("-e").stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn();
+            let Ok(mut child) = child else { return false };
+            if let Some(mut i) = child.stdin.take() {
+                let _ = std::io::Write::write_all(&mut i, format!("{login}:{hash}\n").as_bytes());
+            }
+            child.wait().is_ok_and(|s| s.success())
+        }
+
         /// While the programs close: the card names those left, and the act is done when none is.
         fn power_closing(&mut self) {
             let open = self.people_open();
@@ -7523,6 +7757,32 @@ mod desk {
                     phai_input::KEY_ENTER | 96 => return self.power_answer(Answer::Go),
                     _ => {}
                 }
+            }
+            // Ctrl+Alt+Delete: the security page, over a person's session (phai-display holds the keyboard,
+            // so the kernel never restarts the machine on these keys)
+            if value == 1 && code == phai_input::KEY_DELETE && self.kb.ctrl && self.kb.alt && self.login.is_none() && self.session_started && !self.bare() && self.secure.is_none() && self.power_ask.is_none() {
+                self.secure_open();
+                return;
+            }
+            // while it is open the keys are its own: ↑ ↓ Tab choose a row, Enter does it, Escape goes back
+            if self.secure.is_some() && self.login.is_none() {
+                self.kb.key(code, pressed);
+                if value != 0 {
+                    use phai_display::secure::Press as P;
+                    match code {
+                        phai_input::KEY_ESC => self.secure_do(if self.secure.as_ref().is_some_and(|p| p.menu.is_some()) { P::MenuOff } else { P::Cancel }),
+                        phai_input::KEY_UP => self.secure_step(-1),
+                        phai_input::KEY_DOWN => self.secure_step(1),
+                        phai_input::KEY_TAB => self.secure_step(if self.kb.shift { -1 } else { 1 }),
+                        phai_input::KEY_ENTER | 96 | phai_input::KEY_SPACE if value == 1 => {
+                            if let Some(p) = self.secure.as_ref().and_then(|p| p.enter()) {
+                                self.secure_do(p);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                return;
             }
             // Win alone opens the program panel when let go, as Windows' Start; Win with another key
             // (Win+I, Win+A, Win+L, Win+arrows) does that key's thing only
@@ -8005,6 +8265,15 @@ mod desk {
                 if !l.curtain && !l.busy && self.last_input.elapsed() >= CURTAIN_AFTER {
                     l.curtain = true;
                     l.power_menu = None;
+                    // เปลี่ยนรหัสผ่าน left a minute: the lock screen itself (Escape no longer goes back
+                    // to the desktop without the password)
+                    if l.changing {
+                        l.changing = false;
+                        l.step = shell::Step::Password;
+                        l.old.clear();
+                        l.first.clear();
+                        l.note.clear();
+                    }
                     l.show = false;
                     l.password.clear();
                     self.full = true;
@@ -8195,6 +8464,7 @@ mod desk {
                 toast: toast.as_ref().map(|t| t.0.as_str()),
                 notice: if self.login.is_none() { self.notice.as_deref() } else { None },
                 power_ask: self.power_ask.as_ref(),
+                secure: self.secure.as_ref(),
                 // fading windows are drawn after, over the screen kept without them
                 ghosts: if ghosting { vec![] } else { ghosts.iter().map(|g| (&g.pic[..], g.w, g.h, g.from, g.to, g.step())).collect() },
                 volume: self.volume,

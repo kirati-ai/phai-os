@@ -23,6 +23,8 @@ pub mod notice;
 pub mod notice_ui;
 pub mod power_ask;
 pub mod power_ask_ui;
+pub mod secure;
+pub mod secure_ui;
 pub mod phai_menu;
 pub mod personalize;
 pub mod power;

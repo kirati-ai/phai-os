@@ -72,6 +72,7 @@ fn main() {
                 login: Some(&login),
                 notice: None,
                 power_ask: None,
+                secure: None,
                 toast: None,
                 ghosts: vec![],
                 quick: None,

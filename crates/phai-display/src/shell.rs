@@ -1400,6 +1400,8 @@ pub struct Scene<'a> {
     pub notice: Option<&'a [String]>,
     /// ปิดเครื่องตอนนี้ไหม (power_ask.phf), over everything until answered.
     pub power_ask: Option<&'a crate::power_ask::Ask>,
+    /// The security page, Ctrl+Alt+Delete (secure.phf): over everything but the grove.
+    pub secure: Option<&'a crate::secure::Page>,
     /// Windows fading in or out where they stand, or with the genie chosen, pouring to or from
     /// their dock tile: the picture, its size, the window's place, the tile (None: fading), the
     /// step from 0 (the window) to 1 (gone).
@@ -1458,6 +1460,9 @@ pub struct Login {
     pub curtain: bool,
     /// The power key's menu open (login.phf's menu `power`, above the key).
     pub power_menu: Option<phai_surface::menu::Menu>,
+    /// เปลี่ยนรหัสผ่าน from Ctrl+Alt+Delete: the person's old password, then the new one twice; Escape
+    /// goes back to the desktop. Only the person whose session it is, never anyone else.
+    pub changing: bool,
 }
 
 /// What the field takes now.
@@ -1611,6 +1616,8 @@ impl Login {
             Step::Name if office.is_empty() => "พิมพ์ชื่อเข้าระบบ".into(),
             Step::Name => format!("พิมพ์ชื่อเข้าระบบของออฟฟิศ {office}"),
             // on the lock screen another than the one who locked it: their programs will end
+            Step::Password if self.changing => "เปลี่ยนรหัสผ่าน: ใส่รหัสผ่านเดิมก่อน".into(),
+            Step::New if self.changing => "ตั้งรหัสผ่านใหม่ อย่างน้อย 8 ตัว".into(),
             Step::Password if self.locked && self.chosen > 0 => format!("ใส่รหัสผ่าน · โปรแกรมที่เปิดอยู่ของ {} จะถูกปิด", self.people.first().map(|p| p.1.as_str()).unwrap_or("")),
             Step::New => "บัญชีนี้ต้องตั้งรหัสผ่านใหม่ก่อนใช้ (อย่างน้อย 8 ตัว)".into(),
             Step::Again => "พิมพ์รหัสผ่านใหม่อีกครั้ง".into(),
@@ -1966,6 +1973,17 @@ pub fn draw(c: &mut Canvas, look: &mut Look, s: &Scene) {
         }
         // the pointer, on the login page too (it was left out: the mouse worked unseen; the owner,
         // 2026-12-13: "ใช้เมาส์ไม่ได้ ไม่เห็นเม้าส์น่ะ")
+        draw_cursor(c, s.cursor, s.pointer.0, s.pointer.1);
+        return;
+    }
+    // Ctrl+Alt+Delete: the grove dimmed under the page, nothing of the desktop (secure.phf); ปิดเครื่อง
+    // asked from it over it
+    if let Some(p) = s.secure {
+        let springs = SWELL.with(|m| phai_surface::Springs { all: m.borrow().iter().map(|(k, v)| (k.clone(), phai_surface::Spring { pos: *v, vel: 0.0, target: *v })).collect() });
+        crate::secure::draw(&mut Surface { c, look }, w, h, p, Some(&springs));
+        if let Some(a) = s.power_ask {
+            crate::power_ask::draw(&mut Surface { c, look }, w, h, a, std::time::Instant::now(), Some(&springs));
+        }
         draw_cursor(c, s.cursor, s.pointer.0, s.pointer.1);
         return;
     }

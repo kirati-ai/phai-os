@@ -71,6 +71,13 @@ fn main() {
                 }
                 lid.as_mut().unwrap().switch(phai_input::evdev::SW_LID, rest.trim() == "close").unwrap();
             }
+            // `down 29 56` held, then `key 111`, then `up 56 29`: keys pressed together (Ctrl+Alt+Delete)
+            "down" | "up" => {
+                for n in &nums {
+                    v.key(*n as u16, p[0] == "down").unwrap();
+                    pause();
+                }
+            }
             "key" => {
                 for n in &nums {
                     v.tap(*n as u16).unwrap();

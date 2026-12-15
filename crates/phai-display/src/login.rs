@@ -134,6 +134,8 @@ pub fn live(l: &shell::Login, when: &When, thai: bool) -> Live {
     }
     if !l.note.is_empty() {
         live.text.insert(line.into(), l.note.clone());
+    } else if l.changing {
+        live.text.insert("hint".into(), "กด Enter เพื่อไปต่อ · Esc ยกเลิก · ~ สลับไทย/อังกฤษ".into());
     }
     // everyone who can log in, under the card (not on the lock screen: the one who locked it
     // comes back)
@@ -513,5 +515,31 @@ mod tests {
         down.curtain = true;
         let r = place(1280, 800, &home, "power").unwrap();
         assert_ne!(hit(1280, 800, &down, r.x + r.w / 2, r.y + r.h / 2), Some(Press::Power));
+    }
+
+    #[test]
+    fn changing_the_password_asks_the_old_then_the_new_twice() {
+        let mut l = Page::of(vec![("rung".into(), "รุ่ง".into())], "rung");
+        l.locked = true;
+        l.changing = true;
+        assert!(!l.choosing(), "only the person whose session it is");
+        assert_eq!(l.asks(), "เปลี่ยนรหัสผ่าน: ใส่รหัสผ่านเดิมก่อน");
+        assert!(live(&l, &ANY_TIME, true).text["hint"].contains("Esc ยกเลิก"), "how to go back");
+        l.must_change("เดิม".into());
+        assert_eq!(l.asks(), "ตั้งรหัสผ่านใหม่ อย่างน้อย 8 ตัว");
+        "สั้น".chars().for_each(|c| {
+            l.type_char(c);
+        });
+        assert_eq!(l.new_done(), None);
+        assert!(l.note.contains("อย่างน้อย 8"), "too short told");
+        "ไผ่ไผ่ไผ่ไผ่".chars().for_each(|c| {
+            l.type_char(c);
+        });
+        assert_eq!(l.new_done(), None);
+        assert_eq!(l.asks(), "พิมพ์รหัสผ่านใหม่อีกครั้ง");
+        "ไผ่ไผ่ไผ่ไผ่".chars().for_each(|c| {
+            l.type_char(c);
+        });
+        assert_eq!(l.new_done().as_deref(), Some("ไผ่ไผ่ไผ่ไผ่"));
     }
 }

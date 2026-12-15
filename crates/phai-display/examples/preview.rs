@@ -72,6 +72,17 @@ fn main() {
         ask.closing = k.contains("closing");
         ask
     });
+    // `secure`: the security page (Ctrl+Alt+Delete); `secure=N`: row N chosen by the arrows; with `powermenu`, its menu open
+    let secure_demo = a.iter().find(|v| v.starts_with("secure")).map(|v| {
+        let mut p = phai_display::secure::Page::new("ไผ่ทดสอบ");
+        if let Some(n) = v.strip_prefix("secure=").and_then(|n| n.parse::<usize>().ok()) {
+            p.chosen = Some(n.min(phai_display::secure::ROWS.len() - 1));
+        }
+        if a.iter().any(|v| v == "powermenu") {
+            p.menu = phai_display::secure::power_menu(lw, lh, &p, true);
+        }
+        p
+    });
     let scene = Scene {
         full_screen: false,
         cursor: None,
@@ -105,6 +116,7 @@ fn main() {
         login: None,
         notice: if a.iter().any(|v| v == "notice") { Some(&failed_demo[..]) } else { None },
         power_ask: power_demo.as_ref(),
+        secure: secure_demo.as_ref(),
         toast: if with_menu || a.iter().any(|v| v == "hover") { None } else { Some("ภาษาไทย (เกษมณี)") },
         ghosts: vec![],
         quick: None,

@@ -170,3 +170,6 @@ button.danger { background: var(--danger); color: #ffffff; }
 button.danger:hover { background: #ef4444; }
 button.danger.outline { background: rgba(0, 0, 0, 0); color: #fca5a5; border-color: #f87171; border-width: 1px; }
 button.danger.outline:hover { background: rgba(239, 68, 68, 0.18); }
+
+/* the security page's veil (secure.phf, Ctrl+Alt+Delete): the grove dimmed, square, nothing round it */
+#shade { background: rgba(0, 0, 0, 0.55); backdrop-filter: none; border-radius: 0px; border-width: 0px; box-shadow: none; }
