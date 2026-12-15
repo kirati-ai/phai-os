@@ -57,17 +57,26 @@ pub fn command(req: &Request) -> Result<Value, Fault> {
         sql_user().map_err(|e| Fault::new(Code::Failed, e))?;
         // `office`: may the office's machines reach it (TLS only; docs/sql.md ฐ2)? The service file,
         // certificate and firewall follow; an already running server is started again to see them.
-        if let Some(office) = req.args.iter().find(|(k, _)| k == "office").and_then(|(_, v)| v.as_bool()) {
+        // `ssh`: may the owners and the group phai-sql-ssh reach it through SSH (sshd_config's block)?
+        let flag = |name: &str| req.args.iter().find(|(k, _)| k == name).and_then(|(_, v)| v.as_bool());
+        let (office, ssh) = (flag("office"), flag("ssh"));
+        if office.is_some() || ssh.is_some() {
             #[cfg(unix)]
             {
                 let already = std::fs::symlink_metadata(Path::new(RUNLEVEL).join(svc)).is_ok();
-                let note = crate::sql::set_office(office).map_err(|e| Fault::new(Code::Failed, e))?;
+                let note = crate::sql::set(office, ssh).map_err(|e| Fault::new(Code::Failed, e))?;
                 if already {
-                    return Ok(Value::object([("service", Value::from(*role)), ("on", Value::from(true)), ("office", Value::from(office)), ("note", Value::from(note.as_str()))]));
+                    return Ok(Value::object([
+                        ("service", Value::from(*role)),
+                        ("on", Value::from(true)),
+                        ("office", Value::from(crate::sql::office())),
+                        ("ssh", Value::from(crate::sql::ssh())),
+                        ("note", Value::from(note.as_str())),
+                    ]));
                 }
             }
             #[cfg(not(unix))]
-            let _ = office;
+            let _ = (office, ssh);
         }
     }
     if *role == "web" && on {
@@ -107,6 +116,13 @@ pub fn command(req: &Request) -> Result<Value, Fault> {
         // ports 80 and 443 free before phai-init starts phai-web (docs/web.md)
         #[cfg(unix)]
         crate::web::yield_ports(true);
+    }
+    if *role == "sql" {
+        // the way through SSH only while the database is on (sshd_config's block follows)
+        #[cfg(unix)]
+        if let Err(e) = crate::sql::settle_ssh() {
+            eprintln!("phaid: the database through SSH: {e}");
+        }
     }
     if *role == "dns" {
         // the DHCP role gives clients this server as their name server only while DNS is on

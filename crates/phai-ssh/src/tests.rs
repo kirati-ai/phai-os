@@ -407,3 +407,33 @@ fn the_guard_under_a_flood_of_addresses() {
     drop(held);
     assert!(g.admit(IpAddr::V4(Ipv4Addr::new(9, 9, 9, 9)), 5000).is_ok());
 }
+
+#[test]
+fn a_way_through_only_where_the_config_opens_it() {
+    use crate::auth::policy;
+    let g = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    // Alpine's file: nothing for anyone; OpenSSH's default "any" is not taken
+    assert!(!policy("AllowTcpForwarding no\n").may_open("root", &g(&["root"]), "127.0.0.1", 3306));
+    assert!(!policy("").may_open("root", &[], "127.0.0.1", 22));
+    assert!(!policy("AllowTcpForwarding yes\nPermitOpen any\n").may_open("root", &[], "127.0.0.1", 3306));
+    assert!(!policy("AllowTcpForwarding yes\n").may_open("root", &[], "127.0.0.1", 3306));
+    // ฐานข้อมูลไผ่'s block, as phaid writes it after the file's own lines
+    let f = policy(
+        "PermitRootLogin prohibit-password\nAllowTcpForwarding no\nX11Forwarding no\n\n# ฐานข้อมูลไผ่ through SSH\nMatch Group phai-sql-ssh\n\tAllowTcpForwarding local\n\tPermitOpen 127.0.0.1:3306 LocalHost:3306\n",
+    );
+    assert!(f.may_open("somchai", &g(&["users", "phai-sql-ssh"]), "127.0.0.1", 3306));
+    assert!(f.may_open("somchai", &g(&["phai-sql-ssh"]), "localhost", 3306));
+    assert!(!f.may_open("somchai", &g(&["phai-sql-ssh"]), "127.0.0.1", 22), "only the database");
+    assert!(!f.may_open("somchai", &g(&["phai-sql-ssh"]), "10.0.0.5", 3306), "nowhere else");
+    assert!(!f.may_open("noi", &g(&["users"]), "127.0.0.1", 3306), "not in the group");
+    assert!(f.root == crate::auth::RootLogin::ProhibitPassword, "the rest read as before");
+    // a block Phai cannot match loosens nothing; a later block does not undo the first's value
+    assert!(!policy("Match Address 10.0.0.0/8\nAllowTcpForwarding yes\nPermitOpen 127.0.0.1:3306\n").may_open("a", &[], "127.0.0.1", 3306));
+    assert!(!policy("Match Group !x\nAllowTcpForwarding yes\nPermitOpen 127.0.0.1:3306\n").may_open("a", &[], "127.0.0.1", 3306));
+    let two = policy("Match User a\nAllowTcpForwarding no\nMatch Group g\nAllowTcpForwarding yes\nPermitOpen 127.0.0.1:3306\n");
+    assert!(!two.may_open("a", &g(&["g"]), "127.0.0.1", 3306));
+    assert!(two.may_open("b", &g(&["g"]), "127.0.0.1", 3306));
+    // Match User and Group together: both must hold
+    let both = policy("Match User a Group g\nAllowTcpForwarding local\nPermitOpen [::1]:3306 127.0.0.1:*\n");
+    assert!(both.may_open("a", &g(&["g"]), "::1", 3306) && !both.may_open("a", &[], "::1", 3306) && !both.may_open("a", &g(&["g"]), "127.0.0.1", 3306));
+}

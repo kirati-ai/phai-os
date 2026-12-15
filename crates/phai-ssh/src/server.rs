@@ -158,6 +158,9 @@ struct Channel {
     /// Received and not yet given back by WINDOW_ADJUST.
     consumed: Mutex<u32>,
     closed: Mutex<bool>,
+    /// A way through (direct-tcpip): the socket to the host and port, to shut when the client
+    /// says EOF or goes.
+    tcp: Mutex<Option<TcpStream>>,
 }
 
 struct Pty {
@@ -286,6 +289,9 @@ pub fn serve(stream: TcpStream, cfg: Arc<Config>, ticket: Ticket) {
 fn hang_up(ch: &Channel) {
     *ch.closed.lock().unwrap() = true;
     ch.window_cond.notify_all();
+    if let Some(t) = ch.tcp.lock().unwrap().take() {
+        let _ = t.shutdown(std::net::Shutdown::Both);
+    }
     if let Some(pid) = *ch.pid.lock().unwrap() {
         // SAFETY: kill(2) to the session's process group (the child called setsid).
         unsafe { kill(-pid, 1) }; // SIGHUP, as a terminal hanging up
@@ -435,6 +441,9 @@ impl Conn {
                     // the process sees end of input (with a pty, the terminal stays: as sshd)
                     if ch.pty.lock().unwrap().is_none() {
                         ch.stdin.lock().unwrap().take();
+                    }
+                    if let Some(t) = ch.tcp.lock().unwrap().as_ref() {
+                        let _ = t.shutdown(std::net::Shutdown::Write);
                     }
                 }
                 Ok(())
@@ -711,17 +720,45 @@ impl Conn {
         let remote = r.u32().map_err(e)?;
         let window = r.u32().map_err(e)?;
         let max_packet = r.u32().map_err(e)?;
-        if kind != "session" || self.channels.len() >= 10 {
-            // forwarding is off, as Alpine's sshd_config has it (AllowTcpForwarding no)
+        let refuse = |tx: &Tx, code: u32, why: &str| {
             let mut w = Writer::new(CHANNEL_OPEN_FAILURE);
-            w.u32(remote).u32(1).text("administratively prohibited").text("");
-            return self.tx.send(&w.0);
+            w.u32(remote).u32(code).text(why).text("");
+            tx.send(&w.0)
+        };
+        if self.user.is_none() || self.channels.len() >= 10 {
+            return refuse(&self.tx, 1, "administratively prohibited");
+        }
+        // a way through to a host and port: only where sshd_config opens it for this user
+        // (auth::Policy::may_open; Alpine's file opens none, ฐานข้อมูลไผ่'s block opens 3306)
+        let mut tcp = None;
+        if kind == "direct-tcpip" {
+            let host = r.text().map_err(e)?.to_string();
+            let port = r.u32().map_err(e)?;
+            let u = self.user.clone().unwrap();
+            let policy = auth::policy(&std::fs::read_to_string("/etc/ssh/sshd_config").unwrap_or_default());
+            let groups = auth::groups_of(&std::fs::read_to_string("/etc/group").unwrap_or_default(), &u);
+            let Ok(port) = u16::try_from(port) else { return refuse(&self.tx, 1, "administratively prohibited") };
+            if !policy.may_open(&u.name, &groups, &host, port) {
+                log(&self.peer, &format!("{} may not go through to {}:{port}", auth::for_log(&u.name), auth::for_log(&host)));
+                return refuse(&self.tx, 1, "administratively prohibited");
+            }
+            // the name as the machine knows it, to this machine's own addresses only when it is localhost
+            let target = if host == "localhost" { "127.0.0.1".to_string() } else { host.clone() };
+            let addr = std::net::ToSocketAddrs::to_socket_addrs(&(target.as_str(), port)).ok().and_then(|mut a| a.next());
+            match addr.map(|a| TcpStream::connect_timeout(&a, std::time::Duration::from_secs(5))) {
+                Some(Ok(t)) => {
+                    let _ = t.set_nodelay(true);
+                    log(&self.peer, &format!("{} through to {}:{port}", auth::for_log(&u.name), auth::for_log(&host)));
+                    tcp = Some(t);
+                }
+                _ => return refuse(&self.tx, 2, "connect failed"),
+            }
+        } else if kind != "session" {
+            return refuse(&self.tx, 1, "administratively prohibited");
         }
         let id = self.next_channel;
         self.next_channel += 1;
-        self.channels.insert(
-            id,
-            Arc::new(Channel {
+        let ch = Arc::new(Channel {
                 remote,
                 max_packet: max_packet.clamp(1024, MAX_PACKET_OUT),
                 window: Mutex::new(window as u64),
@@ -732,11 +769,35 @@ impl Conn {
                 pid: Mutex::new(None),
                 consumed: Mutex::new(0),
                 closed: Mutex::new(false),
-            }),
-        );
+                tcp: Mutex::new(None),
+            });
+        self.channels.insert(id, ch.clone());
         let mut w = Writer::new(CHANNEL_OPEN_CONFIRMATION);
         w.u32(remote).u32(id).u32(WINDOW).u32(MAX_PACKET_OUT);
-        self.tx.send(&w.0)
+        self.tx.send(&w.0)?;
+        if let Some(t) = tcp {
+            // the client's data into the socket (as a session's into its process), the socket's
+            // out within the client's window; when the far end closes: EOF and CLOSE
+            let (reader, writer, keep) = (t.try_clone()?, t.try_clone()?, t);
+            *ch.stdin.lock().unwrap() = Some(std::fs::File::from(std::os::fd::OwnedFd::from(writer)));
+            *ch.tcp.lock().unwrap() = Some(keep);
+            let p = pump(self.tx.clone(), ch.clone(), std::fs::File::from(std::os::fd::OwnedFd::from(reader)), None);
+            let tx = self.tx.clone();
+            std::thread::spawn(move || {
+                let _ = p.join();
+                if *ch.closed.lock().unwrap() {
+                    return;
+                }
+                let mut eof = Writer::new(CHANNEL_EOF);
+                eof.u32(ch.remote);
+                let _ = tx.send(&eof.0);
+                *ch.closed.lock().unwrap() = true;
+                let mut close = Writer::new(CHANNEL_CLOSE);
+                close.u32(ch.remote);
+                let _ = tx.send(&close.0);
+            });
+        }
+        Ok(())
     }
 
     fn on_channel_request(&mut self, p: &[u8]) -> io::Result<()> {
@@ -746,7 +807,10 @@ impl Conn {
         let req = r.text().map_err(e)?;
         let want = r.boolean().map_err(e)?;
         let Some(ch) = self.channels.get(&id).cloned() else { return Ok(()) };
+        // a way through carries bytes only: no terminal, shell or command on it
+        let through = ch.tcp.lock().unwrap().is_some() || ch.stdin.lock().unwrap().is_some() && ch.pid.lock().unwrap().is_none();
         let ok = match req.as_str() {
+            _ if through => false,
             "pty-req" => {
                 let term = r.text().map_err(e)?;
                 let (cols, rows, wpx, hpx) = (r.u32().map_err(e)?, r.u32().map_err(e)?, r.u32().map_err(e)?, r.u32().map_err(e)?);

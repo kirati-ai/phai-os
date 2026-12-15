@@ -32,6 +32,7 @@ phai-vpn = { path = "../phai-vpn" }
 phai-dns = { path = "../phai-dns" }
 
 [dev-dependencies]
+phai-ssh = { path = "../phai-ssh" }
 # the database role's service file and firewall line checked with their own readers (sql.rs)
 phai-init = { path = "../phai-init" }
 phai-fw = { path = "../phai-fw" }

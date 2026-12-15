@@ -64,20 +64,44 @@ kind = "label"
 id = "reach"
 text = ""
 class = "dim"
-bounds = [24, 170, 672, 26]
+bounds = [24, 168, 672, 26]
+
+# the database through SSH, no port opened (phaid's service-on sql ssh=yes: sshd_config's block for the
+# owners and the group phai-sql-ssh, to 127.0.0.1:3306 only; 2026-12-15)
+[[control]]
+kind = "checkbox"
+id = "ssh"
+text = "ให้ต่อผ่าน SSH ได้ (เจ้าของเครื่องและกลุ่ม phai-sql-ssh)"
+bounds = [24, 200, 500, 28]
+on_click = "ssh"
+
+[[control]]
+kind = "button"
+id = "keys"
+text = "กุญแจ SSH"
+image = "key"
+bounds = [536, 196, 160, 36]
+on_click = "keys"
+
+[[control]]
+kind = "label"
+id = "ssh_how"
+text = ""
+class = "dim"
+bounds = [24, 230, 672, 26]
 
 [[control]]
 kind = "label"
 id = "l_dbs"
 text = "ฐานข้อมูลในเครื่องนี้"
-bounds = [24, 204, 400, 26]
+bounds = [24, 264, 400, 26]
 bold = true
 
 [[control]]
 kind = "list"
 id = "dbs"
 text = "ยังไม่มีฐานข้อมูล โปรแกรมสร้างเองด้วย CREATE DATABASE หรือนำเข้าไฟล์ dump ที่หน้า นำเข้า"
-bounds = [24, 230, 672, 352]
+bounds = [24, 290, 672, 292]
 
 # ---------------------------------------------------------------- page 2: the users
 

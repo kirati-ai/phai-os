@@ -11,6 +11,12 @@
 //! - the firewall's line for port 3306, open to the office's own networks only (`lan`), added to
 //!   /etc/phai/firewall.conf when a machine installed before ฐ2 lacks it.
 //!
+//! `ssh = yes` (2026-12-15, the owner: "ทำตามข้อเสนอ"): the database reached through SSH, with no
+//! port opened. phaid puts ฐานข้อมูลไผ่'s block at the end of /etc/ssh/sshd_config ([`sshd_with`]):
+//! the machine's owners (group wheel) and the people of the group phai-sql-ssh may go through to
+//! 127.0.0.1:3306 and nowhere else (phai-ssh's `Policy::may_open`; OpenSSH's sshd reads the block
+//! the same way), while the role is on; `ssh = no` or the role off takes the block away. phai-ssh reads the file at each connection.
+//!
 //! [`settle`] does this whenever phaid starts, once an hour (บร2) and whenever Phai SQL changes the
 //! switch, so a service file put back by an update, a certificate made again (its 90 days, a new address) or
 //! a lost key are all made right again; the server is started again only when something it reads
@@ -52,16 +58,64 @@ const PORT_LINE: &str = "lan tcp 3306 the database (phai-sql) when Phai SQL lets
 
 /// `office = yes` in sql.conf's text (`#` starts a comment; yes, true, 1 or on).
 pub fn office_in(conf: &str) -> bool {
-    conf.lines().filter_map(|l| l.split('#').next()?.split_once('=')).any(|(k, v)| k.trim() == "office" && matches!(v.trim(), "yes" | "true" | "1" | "on"))
+    said_yes(conf, "office")
 }
 
-pub fn conf_text(office: bool) -> String {
+/// `ssh = yes` in sql.conf's text: the database through SSH.
+pub fn ssh_in(conf: &str) -> bool {
+    said_yes(conf, "ssh")
+}
+
+fn said_yes(conf: &str, key: &str) -> bool {
+    conf.lines().filter_map(|l| l.split('#').next()?.split_once('=')).any(|(k, v)| k.trim() == key && matches!(v.trim(), "yes" | "true" | "1" | "on"))
+}
+
+pub fn conf_text(office: bool, ssh: bool) -> String {
+    let yn = |b: bool| if b { "yes" } else { "no" };
     format!(
-        "# The database role (docs/sql.md): may the office's machines reach it? Written by Phai SQL through phaid;\n\
-         # phaid writes the service file, the certificate and the firewall's line from it.\n\
-         office = {}\n",
-        if office { "yes" } else { "no" }
+        "# The database role (docs/sql.md): may the office's machines reach it, and through SSH? Written by Phai SQL\n\
+         # through phaid; phaid writes the service file, the certificate, the firewall's line and sshd_config's block from it.\n\
+         office = {}\nssh = {}\n",
+        yn(office),
+        yn(ssh)
     )
+}
+
+/// The group whose people may reach the database through SSH (besides the owners, wheel).
+pub const SSH_GROUP: &str = "phai-sql-ssh";
+pub const SSHD_CONFIG: &str = "/etc/ssh/sshd_config";
+const SSH_BEGIN: &str = "# ฐานข้อมูลไผ่ through SSH (phaid, docs/sql.md): owners and the group phai-sql-ssh reach the database only";
+const SSH_END: &str = "# end of ฐานข้อมูลไผ่ through SSH";
+
+/// sshd_config's text with ฐานข้อมูลไผ่'s block taken away, and put at the end when `on` (a Match
+/// block lasts to the next Match or the file's end, so it must be last). The rest stays as it was.
+pub fn sshd_with(text: &str, on: bool) -> String {
+    let mut out = String::new();
+    let mut inside = false;
+    for l in text.lines() {
+        if l.trim() == SSH_BEGIN {
+            inside = true;
+            continue;
+        }
+        if inside {
+            if l.trim() == SSH_END {
+                inside = false;
+            }
+            continue;
+        }
+        out.push_str(l);
+        out.push('\n');
+    }
+    while out.ends_with("\n\n") {
+        out.pop();
+    }
+    if on {
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        out.push_str(&format!("{SSH_BEGIN}\nMatch Group wheel,{SSH_GROUP}\n\tAllowTcpForwarding local\n\tPermitOpen 127.0.0.1:{PORT} localhost:{PORT}\n{SSH_END}\n"));
+    }
+    out
 }
 
 /// The service file for the switch. `office = no` is, byte for byte, the file on the CD.
@@ -170,9 +224,34 @@ mod on_linux {
         office_in(&std::fs::read_to_string(CONF).unwrap_or_default())
     }
 
+    pub fn ssh() -> bool {
+        ssh_in(&std::fs::read_to_string(CONF).unwrap_or_default())
+    }
+
+    /// sshd_config's block as sql.conf says, and the group when it is on (no restart: phai-ssh
+    /// reads the file at each connection).
+    pub fn settle_ssh() -> Result<(), String> {
+        let on = ssh() && std::fs::symlink_metadata(ON).is_ok();
+        if on && !std::fs::read_to_string("/etc/group").unwrap_or_default().lines().any(|l| l.split(':').next() == Some(SSH_GROUP)) {
+            let o = std::process::Command::new("addgroup").args(["-S", SSH_GROUP]).output().map_err(|e| format!("addgroup: {e}"))?;
+            if !o.status.success() {
+                return Err(format!("addgroup {SSH_GROUP}: {}", String::from_utf8_lossy(&o.stderr).trim()));
+            }
+        }
+        let Ok(text) = std::fs::read_to_string(SSHD_CONFIG) else {
+            return if on { Err(format!("{SSHD_CONFIG}: not there")) } else { Ok(()) };
+        };
+        let want = sshd_with(&text, on);
+        if want != text {
+            put(SSHD_CONFIG, &want, 0o644, None)?;
+        }
+        Ok(())
+    }
+
     /// Everything made to follow sql.conf; what changed of what the server reads (it must start
     /// again to see it).
     pub fn settle() -> Result<Changed, String> {
+        settle_ssh()?;
         let office = office();
         let mut changed = Changed::default();
         if office {
@@ -233,8 +312,9 @@ mod on_linux {
 
     /// The switch set (sql.conf written), then everything made to follow it; the server started
     /// again if it is on and something changed. Says what it did.
-    pub fn set_office(office: bool) -> Result<String, String> {
-        put(CONF, &conf_text(office), 0o644, None)?;
+    /// The switches given set (sql.conf written, the other kept), then everything made to follow.
+    pub fn set(office_now: Option<bool>, ssh_now: Option<bool>) -> Result<String, String> {
+        put(CONF, &conf_text(office_now.unwrap_or_else(office), ssh_now.unwrap_or_else(ssh)), 0o644, None)?;
         Ok(restart(settle()?))
     }
 
@@ -250,7 +330,7 @@ mod on_linux {
 }
 
 #[cfg(unix)]
-pub use on_linux::{office, set_office, start};
+pub use on_linux::{office, set, settle_ssh, ssh, start};
 
 #[cfg(test)]
 mod tests {
@@ -259,8 +339,32 @@ mod tests {
     #[test]
     fn the_switch() {
         assert!(!office_in(""));
-        assert!(office_in(&conf_text(true)) && !office_in(&conf_text(false)));
+        assert!(office_in(&conf_text(true, false)) && !office_in(&conf_text(false, true)));
+        assert!(ssh_in(&conf_text(false, true)) && !ssh_in(&conf_text(true, false)) && !ssh_in("office = yes"));
         assert!(office_in("office=on") && !office_in("# office = yes") && !office_in("office = maybe"));
+    }
+
+    /// ฐานข้อมูลไผ่'s block: put last, taken away, never twice; the rest of the file as it was; and
+    /// phai-ssh reads it as opening the database to the owners and the group only.
+    #[test]
+    fn the_ssh_block() {
+        let alpine = "Include /etc/ssh/sshd_config.d/*.conf\nPermitRootLogin prohibit-password\nAllowTcpForwarding no\n";
+        let on = sshd_with(alpine, true);
+        assert!(on.starts_with(alpine) && on.ends_with(&format!("{SSH_END}\n")));
+        assert_eq!(sshd_with(&on, true), on, "never twice");
+        assert_eq!(sshd_with(&on, false), alpine, "taken away: the file as it was");
+        assert_eq!(sshd_with(alpine, false), alpine);
+        // a block the admin wrote after ours: ours moves to the end again
+        let later = format!("{on}Match User backup\n\tPasswordAuthentication no\n");
+        let again = sshd_with(&later, true);
+        assert!(again.ends_with(&format!("{SSH_END}\n")) && again.contains("Match User backup") && again.matches(SSH_BEGIN).count() == 1);
+        let p = phai_ssh::auth::policy(&on);
+        let g = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(p.may_open("root", &g(&["root", "wheel"]), "127.0.0.1", 3306));
+        assert!(p.may_open("somchai", &g(&[SSH_GROUP]), "localhost", 3306));
+        assert!(!p.may_open("noi", &g(&["users"]), "127.0.0.1", 3306));
+        assert!(!p.may_open("root", &g(&["wheel"]), "127.0.0.1", 22));
+        assert!(!phai_ssh::auth::policy(alpine).may_open("root", &g(&["wheel"]), "127.0.0.1", 3306));
     }
 
     /// Off is the CD's file, byte for byte; on listens for the office with TLS required.

@@ -19,6 +19,10 @@ new.Text = New user
 save.Text = Save
 # the office
 office.Text = Let the office's machines in (over TLS only)
+# ให้ต่อผ่าน SSH ได้ (เจ้าของเครื่องและกลุ่ม phai-sql-ssh)
+ssh.Text = Reach it through SSH (owners and group phai-sql-ssh)
+# กุญแจ SSH
+keys.Text = SSH keys
 # where a user logs in from
 l_from.Text = From
 # the pages

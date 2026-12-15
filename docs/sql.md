@@ -184,6 +184,35 @@ server เปิดอยู่ไม่ได้ (WAL เดิมจะถู�
 ยังไม่ได้ลอง: ฐานข้อมูลที่เข้ารหัสไว้บน Server (ไม่มีให้ลอง; ทางของมันคือข้ามและบอก เหมือนไฟล์เสียที่ลองในเทสต์),
 ดิสก์เต็มระหว่างสำรองจริง (นับที่ว่างก่อนลองแล้ว), ไฟล์ dump ขนาดใกล้ 512 MB
 
+## ฐ4: ต่อผ่าน SSH (2026-12-15, เจ้านาย: "ทำตามข้อเสนอ")
+
+ไม่ต้องเปิดพอร์ต 3306 ให้ใคร: ช่อง **ให้ต่อผ่าน SSH ได้ (เจ้าของเครื่องและกลุ่ม phai-sql-ssh)** ในหน้าต่างฐานข้อมูลไผ่
+(`service-on name=sql ssh=true` ของ phaid) เขียน `ssh = yes` ใน `/etc/phai/sql.conf` และ phaid ต่อท้าย
+`/etc/ssh/sshd_config` ด้วยบล็อกนี้ (เฉพาะตอนบทบาทเปิดอยู่; ปิดช่องหรือปิดบทบาท บล็อกหายไป ไฟล์กลับเป็นเหมือนเดิม):
+
+```text
+# ฐานข้อมูลไผ่ through SSH (phaid, docs/sql.md): owners and the group phai-sql-ssh reach the database only
+Match Group wheel,phai-sql-ssh
+	AllowTcpForwarding local
+	PermitOpen 127.0.0.1:3306 localhost:3306
+# end of ฐานข้อมูลไผ่ through SSH
+```
+
+- phai-ssh เปิดทาง (direct-tcpip, RFC 4254 7.2) เฉพาะที่ `AllowTcpForwarding` เปิด **และ** `PermitOpen` ระบุ host:port นั้นตรงตัว
+  (`any` และค่าเริ่มต้นของ OpenSSH ไม่เปิดอะไรเลย) อ่านต่อคนจาก `Match User` / `Match Group` (`auth::Policy::may_open`);
+  OpenSSH อ่านบล็อกเดียวกันได้ความหมายเดียวกัน ทางอื่น (22, 80, เครื่องอื่น) ยังปฏิเสธ
+- ใครเข้าได้: เจ้าของเครื่อง (กลุ่ม wheel) และคนในกลุ่ม `phai-sql-ssh` (phaid สร้างกลุ่มให้) เข้าด้วยกุญแจจาก กุญแจ SSH ไผ่
+  (ปุ่ม กุญแจ SSH ข้างช่องเปิด กุญแจของ root) แล้วต่อฐานข้อมูลที่ 127.0.0.1:3306 ด้วยผู้ใช้ของฐานข้อมูลตามปกติ
+- สตูดิโอฐานข้อมูลไผ่: แท็บ SSH ของ Add Connection (phai-data ผ่าน client ของ phai-ssh)
+
+### ลองแล้ว (ฐ4, 2026-12-15, QEMU: Server ที่ติดตั้งลงดิสก์)
+- ก่อนเปิดช่อง: client ของ phai-ssh (ทางเดียวกับสตูดิโอฐานข้อมูลไผ่) ถูกปฏิเสธ administratively prohibited
+- เปิดช่อง: root ผ่านไป 127.0.0.1:3306 และ localhost:3306 ได้ greeting `8.0.27-PhaiSQL-0.1.0`; 127.0.0.1:22 และ :80 ถูกปฏิเสธ
+- คน noi นอกกลุ่ม: ถูกปฏิเสธ; `addgroup noi phai-sql-ssh` แล้ว: ผ่าน (ไป 22 ยังไม่ได้)
+- PHP 8.2 mysqli บน Windows ผ่าน `ssh -L` ของ OpenSSH: login, CREATE DATABASE/TABLE, INSERT คำไทย, SELECT กลับมาครบ
+- ปิดช่อง: บล็อกหายและถูกปฏิเสธอีก; เปิดช่องแล้วปิดบทบาท: บล็อกหาย VM คืนสภาพเดิมแล้วปิด
+- ยังไม่ได้ลอง: หน้าต่างสตูดิโอฐานข้อมูลไผ่เอง (repository นั้นมีงานของ session อื่นค้างอยู่ จึงไม่ได้ build)
+
 ## ยังไม่ได้ (ส่งให้ session ของ phai-sql)
 
 - **ลบผู้ใช้**: phai-sql มี `delete_user` (ไม่ลบเจ้าของคนสุดท้าย, ลบสิทธิ์ทีละตารางด้วย) แต่เป็นของภายใน crate

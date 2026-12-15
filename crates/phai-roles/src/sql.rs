@@ -22,6 +22,10 @@
 //! - Passwords: typed twice, 8 to 128 characters, never kept: the boxes are emptied after saving,
 //!   on a new user and on choosing another. The users' file written as root is given back to the
 //!   user phai-sql at once, so the server can still write it.
+//! - Through SSH (2026-12-15): `ให้ต่อผ่าน SSH ได้`, through phaid (`service-on name=sql ssh=yes`):
+//!   sshd_config's block lets the owners (wheel) and the group phai-sql-ssh go through phai-ssh to
+//!   127.0.0.1:3306 only, no port opened; Phai Database Studio's SSH tab reaches it so. กุญแจ SSH opens
+//!   กุญแจ SSH ไผ่ (root's keys, as this window runs as root).
 //! - The office's machines (ฐ2): one switch, `ให้เครื่องในออฟฟิศเข้าได้`, through phaid (`service-on name=sql
 //!   office=yes`: TLS required, the machine's own certificate, the firewall open to the office's
 //!   networks only). Each user says where it may log in from (`เข้าจาก`): this machine only, as a
@@ -62,7 +66,7 @@ const LOOK_EVERY: Duration = Duration::from_secs(3);
 pub const MAX_LISTED: usize = 500;
 /// Each page's controls, in the `page` switch's order; the others are on every page.
 pub const PAGES: [&[&str]; 5] = [
-    &["office", "reach", "l_dbs", "dbs"],
+    &["office", "reach", "ssh", "keys", "ssh_how", "l_dbs", "dbs"],
     &["users", "divider", "l_user", "user", "l_from", "from", "l_role", "role", "l_pass", "pass", "l_again", "again", "new", "save"],
     &["l_who", "who", "l_in", "in_db", "tables", "grant_all", "grant"],
     &["l_nights", "nights", "l_back_db", "back_db", "l_back_note", "backup_now", "restore"],
@@ -99,7 +103,27 @@ impl User {
 
 /// `office = yes` in sql.conf's text, as phaid reads it.
 pub fn office_in(conf: &str) -> bool {
-    conf.lines().filter_map(|l| l.split('#').next()?.split_once('=')).any(|(k, v)| k.trim() == "office" && matches!(v.trim(), "yes" | "true" | "1" | "on"))
+    said_yes(conf, "office")
+}
+
+/// `ssh = yes` in sql.conf's text: the database through SSH.
+pub fn ssh_in(conf: &str) -> bool {
+    said_yes(conf, "ssh")
+}
+
+fn said_yes(conf: &str, key: &str) -> bool {
+    conf.lines().filter_map(|l| l.split('#').next()?.split_once('=')).any(|(k, v)| k.trim() == key && matches!(v.trim(), "yes" | "true" | "1" | "on"))
+}
+
+/// How one reaches it through SSH, under its switch.
+pub fn ssh_words(s: &Seen) -> String {
+    if !s.on {
+        return String::new();
+    }
+    if !s.ssh {
+        return "ไม่ต้องเปิดพอร์ตให้ใคร: เปิดช่องนี้ แล้วต่อผ่าน SSH ด้วยกุญแจ".into();
+    }
+    format!("สตูดิโอฐานข้อมูลไผ่: เลือก ต่อผ่าน SSH ไปที่ {}:22 แล้วต่อฐานข้อมูลที่ 127.0.0.1:3306", s.name)
 }
 
 /// What the window knows of the machine (read, or given in tests and pictures).
@@ -121,6 +145,8 @@ pub struct Seen {
     pub version: String,
     /// The office's machines may come in (sql.conf).
     pub office: bool,
+    /// The owners and the group phai-sql-ssh may reach it through SSH (sql.conf).
+    pub ssh: bool,
     /// This machine's name, as the office reaches it.
     pub name: String,
     /// The tables AI and guest users may read: (user, database, table).
@@ -303,11 +329,12 @@ impl Seen {
         };
         let on = std::fs::symlink_metadata(ON).is_ok();
         let answers = on && ADDR.parse().ok().is_some_and(|a| std::net::TcpStream::connect_timeout(&a, Duration::from_millis(200)).is_ok());
-        let office = office_in(&std::fs::read_to_string(CONF).unwrap_or_default());
+        let conf = std::fs::read_to_string(CONF).unwrap_or_default();
+        let (office, ssh) = (office_in(&conf), ssh_in(&conf));
         let name = std::fs::read_to_string("/etc/hostname").ok().map(|h| h.trim().to_string()).filter(|h| !h.is_empty()).unwrap_or_else(|| "phai".into());
         let grants = sql_data::grants(dir).unwrap_or_default();
         let nights = sql_data::nights(std::path::Path::new(sql_data::BACKUPS));
-        Seen { on, answers, folder, dbs, more, users, users_error, version: String::new(), office, name, grants, nights }
+        Seen { on, answers, folder, dbs, more, users, users_error, version: String::new(), office, ssh, name, grants, nights }
     }
 
     /// An office's Server as an example (a picture of the window on Windows).
@@ -328,6 +355,7 @@ impl Seen {
             users_error: None,
             version: "PhaiSQL 0.1.0".into(),
             office: true,
+            ssh: true,
             name: "office-srv".into(),
             grants: vec![("helper".into(), "erp".into(), "goods".into()), ("helper".into(), "erp".into(), "prices".into())],
             nights: vec![example_night("20261209-190000-nightly", 1_796_842_800, sql_data::Why::Nightly, &[("erp", 25_800_000), ("hr", 1_300_000)], &[("old_stock", "file is encrypted")]), example_night("20261209-081500-hand", 1_796_804_100, sql_data::Why::Hand, &[("erp", 25_700_000)], &[]), example_night("20261208-190000-nightly", 1_796_756_400, sql_data::Why::Nightly, &[("erp", 25_600_000), ("hr", 1_300_000)], &[])],
@@ -550,6 +578,12 @@ impl Sql {
             self.live.checked.remove("office");
         }
         self.live.set_text("reach", reach_words(&self.seen));
+        if self.seen.ssh {
+            self.live.checked.insert("ssh".into());
+        } else {
+            self.live.checked.remove("ssh");
+        }
+        self.live.set_text("ssh_how", ssh_words(&self.seen));
         self.live.off.clear();
         if !self.seen.folder {
             for id in ["user", "role", "from", "pass", "again", "save", "new"] {
@@ -558,6 +592,7 @@ impl Sql {
         }
         if !self.seen.on {
             self.live.off.insert("office".into());
+            self.live.off.insert("ssh".into());
         }
         self.show_rights();
         self.show_copies();
@@ -881,6 +916,39 @@ impl SqlEvents for Sql {
         self.show(false);
     }
 
+    /// The database through SSH, opened or closed, through phaid (sshd_config's block).
+    fn ssh(&mut self, _sender: &Control) {
+        if self.job.is_some() {
+            self.say("กำลังทำอยู่ รอสักครู่");
+            return self.show(false);
+        }
+        if !self.seen.on {
+            self.say("กด เปิดใช้ ก่อน");
+            return self.show(false);
+        }
+        let want = !self.seen.ssh;
+        self.say(if want { "กำลังเปิดให้ต่อผ่าน SSH…" } else { "กำลังปิดทางผ่าน SSH…" });
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.job = Some(rx);
+        let real = self.real;
+        std::thread::spawn(move || {
+            let _ = tx.send(if real { turn_ssh(want) } else { String::new() });
+        });
+        if !real {
+            self.seen.ssh = want;
+        }
+        self.show(false);
+    }
+
+    /// กุญแจ SSH ไผ่, root's keys (this window runs as root, after the owner's password).
+    fn keys(&mut self, _sender: &Control) {
+        if self.real {
+            if let Err(e) = std::process::Command::new("phai-keys").spawn() {
+                self.say(phai_sys::words::io(&e));
+            }
+        }
+    }
+
     fn new_user(&mut self, _sender: &Control) {
         if let Some(l) = self.live.lists.get_mut("users") {
             l.chosen = None;
@@ -988,6 +1056,22 @@ fn turn_office(office: bool) -> String {
 
 #[cfg(not(unix))]
 fn turn_office(_: bool) -> String {
+    String::new()
+}
+
+/// phaid opens or closes the way through SSH (`service-on name=sql ssh=...`): its answer in Thai.
+#[cfg(unix)]
+fn turn_ssh(ssh: bool) -> String {
+    let args = vec![("name".into(), phai_json::Value::from("sql")), ("ssh".into(), phai_json::Value::from(ssh))];
+    match phai_ipc::call_with("service-on", args, Some(Duration::from_secs(60))) {
+        Ok(_) if ssh => "ต่อผ่าน SSH ได้แล้ว เฉพาะเจ้าของเครื่องและกลุ่ม phai-sql-ssh".into(),
+        Ok(_) => "ปิดทางผ่าน SSH แล้ว".into(),
+        Err(e) => format!("ทำไม่สำเร็จ: {e}"),
+    }
+}
+
+#[cfg(not(unix))]
+fn turn_ssh(_: bool) -> String {
     String::new()
 }
 
@@ -1207,6 +1291,24 @@ mod tests {
         assert_eq!(w.live.text["state"], "ทำงานอยู่ · โปรแกรมบนเครื่องนี้ใช้ /run/phai-sql/phai-sql.sock · ผู้ใช้ 3 คน · PhaiSQL 0.1.0");
         assert_eq!(w.live.text["reach"], "เครื่องในออฟฟิศต่อที่ office-srv:3306 ด้วย TLS · ใบรับรองของเครื่องนี้ http://office-srv/phai/phai-ca.crt");
         assert!(w.live.checked.contains("office"));
+        assert!(w.live.checked.contains("ssh"));
+        assert_eq!(w.live.text["ssh_how"], "สตูดิโอฐานข้อมูลไผ่: เลือก ต่อผ่าน SSH ไปที่ office-srv:22 แล้วต่อฐานข้อมูลที่ 127.0.0.1:3306");
+    }
+
+    /// The way through SSH: off and on by its box, only while the role is on; read from sql.conf.
+    #[test]
+    fn the_ssh_switch() {
+        assert!(ssh_in("office = no\nssh = yes\n") && !ssh_in("ssh = no") && !ssh_in("# ssh = yes") && !ssh_in(""));
+        let mut s = Seen::example();
+        s.ssh = false;
+        let mut w = Sql::new(s.clone(), false);
+        assert!(!w.live.checked.contains("ssh") && w.live.text["ssh_how"].contains("ไม่ต้องเปิดพอร์ต"));
+        let c = FORM.get("ssh").unwrap();
+        w.ssh(c);
+        assert!(w.seen.ssh && w.live.checked.contains("ssh"));
+        s.on = false;
+        let w = Sql::new(s, false);
+        assert!(w.live.off.contains("ssh") && w.live.text["ssh_how"].is_empty());
     }
 
     #[test]

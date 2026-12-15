@@ -1759,6 +1759,7 @@ dependencies = [
  "phai-json",
  "phai-link",
  "phai-print",
+ "phai-ssh",
  "phai-sys",
  "phai-tls",
  "phai-update",

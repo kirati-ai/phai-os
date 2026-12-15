@@ -17,9 +17,12 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Label, id: "state", text: "กำลังอ่าน…", bounds: [24, 58, 672, 26], anchor: 3, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Combo, id: "page", text: "ฐานข้อมูล\nผู้ใช้\nสิทธิ์อ่าน\nสำรอง\nนำเข้า", bounds: [24, 92, 672, 36], anchor: 3, class: "segmented", image: "", font_size: 0, bold: false, on_click: "page" },
         Control { kind: Kind::Check, id: "office", text: "ให้เครื่องในออฟฟิศเข้าได้ (ผ่าน TLS เท่านั้น)", bounds: [24, 140, 520, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "office" },
-        Control { kind: Kind::Label, id: "reach", text: "", bounds: [24, 170, 672, 26], anchor: 3, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Label, id: "l_dbs", text: "ฐานข้อมูลในเครื่องนี้", bounds: [24, 204, 400, 26], anchor: 3, class: "", image: "", font_size: 0, bold: true, on_click: "" },
-        Control { kind: Kind::List, id: "dbs", text: "ยังไม่มีฐานข้อมูล โปรแกรมสร้างเองด้วย CREATE DATABASE หรือนำเข้าไฟล์ dump ที่หน้า นำเข้า", bounds: [24, 230, 672, 352], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "reach", text: "", bounds: [24, 168, 672, 26], anchor: 3, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Check, id: "ssh", text: "ให้ต่อผ่าน SSH ได้ (เจ้าของเครื่องและกลุ่ม phai-sql-ssh)", bounds: [24, 200, 500, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "ssh" },
+        Control { kind: Kind::Button, id: "keys", text: "กุญแจ SSH", bounds: [536, 196, 160, 36], anchor: 3, class: "", image: "key", font_size: 0, bold: false, on_click: "keys" },
+        Control { kind: Kind::Label, id: "ssh_how", text: "", bounds: [24, 230, 672, 26], anchor: 3, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "l_dbs", text: "ฐานข้อมูลในเครื่องนี้", bounds: [24, 264, 400, 26], anchor: 3, class: "", image: "", font_size: 0, bold: true, on_click: "" },
+        Control { kind: Kind::List, id: "dbs", text: "ยังไม่มีฐานข้อมูล โปรแกรมสร้างเองด้วย CREATE DATABASE หรือนำเข้าไฟล์ dump ที่หน้า นำเข้า", bounds: [24, 290, 672, 292], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::List, id: "users", text: "ยังไม่มีผู้ใช้ จึงยังไม่มีใครเข้าได้ ตั้งผู้ใช้แรกข้างล่าง", bounds: [24, 140, 672, 294], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Panel, id: "divider", text: "", bounds: [24, 444, 672, 1], anchor: 3, class: "line", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "l_user", text: "ชื่อผู้ใช้", bounds: [24, 460, 110, 26], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
@@ -73,6 +76,7 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("grant_all.Text", "All tables"),
     ("import.Text", "Import"),
     ("into.Text", "Database name, e.g. shop"),
+    ("keys.Text", "SSH keys"),
     ("l_again.Text", "Again"),
     ("l_back_db.Text", "Database"),
     ("l_back_note.Text", "Restore: that database goes back to the backup chosen; it is always backed up as it is first"),
@@ -95,6 +99,7 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("pass.Text", "At least 8 characters"),
     ("restore.Text", "Restore"),
     ("save.Text", "Save"),
+    ("ssh.Text", "Reach it through SSH (owners and group phai-sql-ssh)"),
     ("state.Text", "Reading…"),
     ("tables.Text", "Choose an AI or guest user and a database, then the tables it may read (an owner reads every table already)"),
     ("title.Text", "The office's databases"),
@@ -144,6 +149,12 @@ pub trait SqlEvents {
     fn office(&mut self, sender: &Control) {
         let _ = sender;
     }
+    fn ssh(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn keys(&mut self, sender: &Control) {
+        let _ = sender;
+    }
     fn new_user(&mut self, sender: &Control) {
         let _ = sender;
     }
@@ -179,6 +190,8 @@ pub fn clicked<E: SqlEvents + ?Sized>(events: &mut E, c: &Control) {
         "toggle" => events.toggle(c),
         "page" => events.page(c),
         "office" => events.office(c),
+        "ssh" => events.ssh(c),
+        "keys" => events.keys(c),
         "new_user" => events.new_user(c),
         "save" => events.save(c),
         "pick" => events.pick(c),

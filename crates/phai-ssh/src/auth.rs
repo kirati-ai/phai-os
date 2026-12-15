@@ -8,7 +8,18 @@
 //!   are taken for everyone, those that would loosen are left out;
 //! - PermitRootLogin forced-commands-only is `no` (authorized_keys options such as command= are
 //!   never carried out, and lines with options are skipped);
-//! - an AllowUsers/DenyUsers pattern with `@host` is matched against the client's address.
+//! - an AllowUsers/DenyUsers pattern with `@host` is matched against the client's address;
+//! - a way through to a host and port (direct-tcpip, RFC 4254 7.2) only where `AllowTcpForwarding`
+//!   is yes, local or all AND `PermitOpen` names that very host:port (OpenSSH's default `any`, and
+//!   `any` itself, open nothing here); these two are matched per user in a `Match User` or
+//!   `Match Group` block (nothing else there loosens), so ฐานข้อมูลไผ่'s block (phaid writes it)
+//!   reads the same in OpenSSH's sshd:
+//!
+//!   ```text
+//!   Match Group phai-sql-ssh
+//!       AllowTcpForwarding local
+//!       PermitOpen 127.0.0.1:3306 localhost:3306
+//!   ```
 
 use crate::wire::Writer;
 
@@ -150,6 +161,77 @@ pub struct Policy {
     /// StrictModes: authorized_keys and the folders above it may be changed only by the user
     /// or root (on unless the config says `no`).
     pub strict_modes: bool,
+    /// AllowTcpForwarding and PermitOpen outside any Match block, then each `Match User|Group`
+    /// block's own (in the file's order): who may go through to where.
+    pub forward: Forward,
+    pub forward_blocks: Vec<(Criteria, Forward)>,
+}
+
+/// One place's AllowTcpForwarding and PermitOpen (None: not said there).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Forward {
+    pub allow: Option<bool>,
+    pub open: Option<Vec<(String, u16)>>,
+}
+
+/// What a `Match` line asks of the user; `other` when it asks anything Phai does not match
+/// (Address, Host, LocalPort, a negation...): such a block loosens nothing.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Criteria {
+    pub users: Vec<String>,
+    pub groups: Vec<String>,
+    pub other: bool,
+}
+
+impl Criteria {
+    fn parse(words: &[&str]) -> Criteria {
+        let mut c = Criteria::default();
+        let mut i = 0;
+        while i < words.len() {
+            let k = words[i].to_ascii_lowercase();
+            let Some(v) = words.get(i + 1) else {
+                c.other = true;
+                break;
+            };
+            let list = v.split(',').map(String::from);
+            match k.as_str() {
+                "user" => c.users.extend(list),
+                "group" => c.groups.extend(list),
+                _ => c.other = true,
+            }
+            i += 2;
+        }
+        if c.users.iter().chain(c.groups.iter()).any(|p| p.starts_with('!')) || (c.users.is_empty() && c.groups.is_empty()) {
+            c.other = true;
+        }
+        c
+    }
+
+    /// Every criterion given holds for the user (sshd: all must match).
+    pub fn matches(&self, user: &str, groups: &[String]) -> bool {
+        !self.other
+            && (self.users.is_empty() || self.users.iter().any(|p| pattern_matches(p, user)))
+            && (self.groups.is_empty() || self.groups.iter().any(|p| groups.iter().any(|g| pattern_matches(p, g))))
+    }
+}
+
+/// PermitOpen's words: `host:port` each (an IPv6 address in brackets); `any`, `none`, a port
+/// `*` or what cannot be read open nothing.
+fn permit_open(values: &[&str]) -> Vec<(String, u16)> {
+    values
+        .iter()
+        .filter_map(|v| {
+            let (h, p) = v.rsplit_once(':')?;
+            let h = h.trim_start_matches('[').trim_end_matches(']');
+            let port: u16 = p.parse().ok().filter(|&p| p > 0)?;
+            (!h.is_empty() && !h.contains('*') && !h.contains('?')).then(|| (h.to_ascii_lowercase(), port))
+        })
+        .collect()
+}
+
+fn allow_forward(v: &str) -> bool {
+    // remote alone opens no way in this direction; yes/all/local do
+    matches!(v.to_ascii_lowercase().as_str(), "yes" | "all" | "local")
 }
 
 /// The most failed tries on one connection, whatever the config says.
@@ -168,6 +250,8 @@ impl Default for Policy {
             deny_groups: Vec::new(),
             max_tries: MAX_TRIES,
             strict_modes: true,
+            forward: Forward::default(),
+            forward_blocks: Vec::new(),
         }
     }
 }
@@ -203,6 +287,18 @@ pub fn policy(sshd_config: &str) -> Policy {
         let Some(&v) = values.first() else { continue };
         if k == "match" {
             in_match = true;
+            p.forward_blocks.push((Criteria::parse(&values), Forward::default()));
+            continue;
+        }
+        // the way through, first value of each place wins
+        if k == "allowtcpforwarding" || k == "permitopen" {
+            let f = if in_match { &mut p.forward_blocks.last_mut().unwrap().1 } else { &mut p.forward };
+            if k == "allowtcpforwarding" && f.allow.is_none() {
+                f.allow = Some(allow_forward(v));
+            }
+            if k == "permitopen" && f.open.is_none() {
+                f.open = Some(permit_open(&values));
+            }
             continue;
         }
         let no = v.eq_ignore_ascii_case("no");
@@ -291,6 +387,17 @@ impl Policy {
             m.push("password");
         }
         m
+    }
+
+    /// Whether this user may go through to `host`:`port` (direct-tcpip): each setting from the
+    /// first Match block that is the user's and says it (sshd: a Match block's value over the
+    /// file's), else the file's; both must open it. Fail closed: nothing said is no.
+    pub fn may_open(&self, user: &str, groups: &[String], host: &str, port: u16) -> bool {
+        let mine: Vec<&Forward> = self.forward_blocks.iter().filter(|(c, _)| c.matches(user, groups)).map(|(_, f)| f).collect();
+        let allow = mine.iter().find_map(|f| f.allow).or(self.forward.allow).unwrap_or(false);
+        let open = mine.iter().find_map(|f| f.open.as_ref()).or(self.forward.open.as_ref());
+        let host = host.to_ascii_lowercase();
+        allow && open.is_some_and(|o| o.iter().any(|(h, p)| *h == host && *p == port))
     }
 
     /// AllowUsers, DenyUsers, AllowGroups and DenyGroups, in sshd's order: Deny first, then
