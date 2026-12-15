@@ -44,6 +44,19 @@ fn sbox() -> &'static [u8; 256] {
     })
 }
 
+/// The inverse S-box (FIPS 197 5.3.2), built from the S-box.
+fn inv_sbox() -> &'static [u8; 256] {
+    static S: OnceLock<[u8; 256]> = OnceLock::new();
+    S.get_or_init(|| {
+        let s = sbox();
+        let mut inv = [0u8; 256];
+        for (x, &y) in s.iter().enumerate() {
+            inv[y as usize] = x as u8;
+        }
+        inv
+    })
+}
+
 /// An AES key, expanded: 128 or 256 bits.
 pub struct Aes {
     rk: Vec<[u8; 16]>,
@@ -96,6 +109,104 @@ impl Aes {
             st = core::array::from_fn(|i| t[i] ^ self.rk[round][i]);
         }
         st
+    }
+
+    /// One block decrypted: the inverse cipher (FIPS 197 5.3), for XTS (docs/disk-encryption.md).
+    pub fn decrypt(&self, block: &[u8; 16]) -> [u8; 16] {
+        let si = inv_sbox();
+        let nr = self.rk.len() - 1;
+        let mut st: [u8; 16] = core::array::from_fn(|i| block[i] ^ self.rk[nr][i]);
+        for round in (0..nr).rev() {
+            // InvShiftRows and InvSubBytes
+            let mut t = [0u8; 16];
+            for c in 0..4 {
+                for r in 0..4 {
+                    t[r + 4 * c] = si[st[r + 4 * ((c + 4 - r) % 4)] as usize];
+                }
+            }
+            for i in 0..16 {
+                t[i] ^= self.rk[round][i];
+            }
+            if round != 0 {
+                for c in 0..4 {
+                    let a = [t[4 * c], t[4 * c + 1], t[4 * c + 2], t[4 * c + 3]];
+                    t[4 * c] = gmul(a[0], 14) ^ gmul(a[1], 11) ^ gmul(a[2], 13) ^ gmul(a[3], 9);
+                    t[4 * c + 1] = gmul(a[0], 9) ^ gmul(a[1], 14) ^ gmul(a[2], 11) ^ gmul(a[3], 13);
+                    t[4 * c + 2] = gmul(a[0], 13) ^ gmul(a[1], 9) ^ gmul(a[2], 14) ^ gmul(a[3], 11);
+                    t[4 * c + 3] = gmul(a[0], 11) ^ gmul(a[1], 13) ^ gmul(a[2], 9) ^ gmul(a[3], 14);
+                }
+            }
+            st = t;
+        }
+        st
+    }
+}
+
+/// XTS-AES (IEEE 1619-2018; NIST SP 800-38E) on whole 16-byte blocks, as dm-crypt's
+/// `aes-xts-plain64` uses it: the key is two AES keys of equal length (32 bytes for AES-128,
+/// 64 for AES-256), the first for the data, the second for the tweak; `plain64`'s tweak is the
+/// sector number, little-endian, in 16 bytes. Disk sectors are whole blocks, so ciphertext
+/// stealing is not needed and lengths that are not are refused.
+pub struct Xts {
+    data: Aes,
+    tweak: Aes,
+}
+
+impl Xts {
+    /// None unless the key is 32 or 64 bytes.
+    pub fn new(key: &[u8]) -> Option<Xts> {
+        if key.len() != 32 && key.len() != 64 {
+            return None;
+        }
+        let (k1, k2) = key.split_at(key.len() / 2);
+        Some(Xts { data: Aes::new(k1), tweak: Aes::new(k2) })
+    }
+
+    /// The tweak of `plain64`'s IV for `sector`.
+    pub fn plain64(sector: u64) -> [u8; 16] {
+        let mut iv = [0u8; 16];
+        iv[..8].copy_from_slice(&sector.to_le_bytes());
+        iv
+    }
+
+    fn run(&self, iv: &[u8; 16], buf: &mut [u8], enc: bool) {
+        assert!(buf.len() % 16 == 0, "XTS data unit must be whole 16-byte blocks");
+        let mut t = u128::from_le_bytes(self.tweak.encrypt(iv));
+        for chunk in buf.chunks_exact_mut(16) {
+            let tb = t.to_le_bytes();
+            let x: [u8; 16] = core::array::from_fn(|i| chunk[i] ^ tb[i]);
+            let y = if enc { self.data.encrypt(&x) } else { self.data.decrypt(&x) };
+            for i in 0..16 {
+                chunk[i] = y[i] ^ tb[i];
+            }
+            // multiply by alpha in GF(2^128), little-endian (IEEE 1619 5.2)
+            t = (t << 1) ^ (0x87 & (t >> 127).wrapping_neg());
+        }
+    }
+
+    /// One data unit encrypted in place with tweak `iv`.
+    pub fn encrypt(&self, iv: &[u8; 16], buf: &mut [u8]) {
+        self.run(iv, buf, true)
+    }
+
+    /// One data unit decrypted in place with tweak `iv`.
+    pub fn decrypt(&self, iv: &[u8; 16], buf: &mut [u8]) {
+        self.run(iv, buf, false)
+    }
+
+    /// `buf` encrypted as dm-crypt's aes-xts-plain64 does: sectors of `sector_size` bytes, the
+    /// first numbered `first` (the IV counts in units of `sector_size`, as LUKS2 asks of
+    /// dm-crypt with `iv_large_sectors`; for 512 it is the same).
+    pub fn encrypt_sectors(&self, first: u64, sector_size: usize, buf: &mut [u8]) {
+        for (i, s) in buf.chunks_mut(sector_size).enumerate() {
+            self.encrypt(&Xts::plain64(first + i as u64), s);
+        }
+    }
+
+    pub fn decrypt_sectors(&self, first: u64, sector_size: usize, buf: &mut [u8]) {
+        for (i, s) in buf.chunks_mut(sector_size).enumerate() {
+            self.decrypt(&Xts::plain64(first + i as u64), s);
+        }
     }
 }
 
@@ -330,5 +441,55 @@ mod tests {
         // AES-256 and an empty message
         let e = ccm_seal(&[9; 32], &[4; 11], &[], &[], 16);
         assert_eq!(ccm_open(&[9; 32], &[4; 11], &[], &e, 16), Some(vec![]));
+    }
+
+    /// FIPS 197 Appendix C.1 and C.3: one block each way, AES-128 and AES-256.
+    #[test]
+    fn decrypt_fips197() {
+        let pt: [u8; 16] = core::array::from_fn(|i| (i as u8) * 0x11);
+        for (key, ct) in [
+            ((0..16u8).collect::<Vec<u8>>(), "69c4e0d86a7b0430d8cdb78070b4c55a"),
+            ((0..32u8).collect::<Vec<u8>>(), "8ea2b7ca516745bfeafc49904b496089"),
+        ] {
+            let a = Aes::new(&key);
+            let c = a.encrypt(&pt);
+            assert_eq!(hex(&c), ct);
+            assert_eq!(a.decrypt(&c), pt);
+        }
+    }
+
+    /// IEEE 1619 vectors 1-3 (XTS-AES-128, one 32-byte data unit), and an AES-256 sector of
+    /// 512 bytes against XTS built on OpenSSL's AES-256-ECB with the tweak arithmetic done apart
+    /// (a reference program for the cipher); each decrypts back.
+    #[test]
+    fn xts_ieee1619() {
+        let cases: [(Vec<u8>, u64, [u8; 32], &str); 3] = [
+            (vec![0; 32], 0, [0; 32], "917cf69ebd68b2ec9b9fe9a3eadda692cd43d2f59598ed858c02c2652fbf922e"),
+            ([[0x11u8; 16], [0x22; 16]].concat(), 0x3333333333, [0x44; 32], "c454185e6a16936e39334038acef838bfb186fff7480adc4289382ecd6d394f0"),
+            (
+                [&[0xff, 0xfe, 0xfd, 0xfc, 0xfb, 0xfa, 0xf9, 0xf8, 0xf7, 0xf6, 0xf5, 0xf4, 0xf3, 0xf2, 0xf1, 0xf0][..], &[0x22; 16]].concat(),
+                0x3333333333,
+                [0x44; 32],
+                "af85336b597afc1a900b2eb21ec949d292df4c047e0b21532186a5971a227a89",
+            ),
+        ];
+        for (key, unit, pt, ct) in cases {
+            let x = Xts::new(&key).unwrap();
+            let mut b = pt;
+            x.encrypt(&Xts::plain64(unit), &mut b);
+            assert_eq!(hex(&b), ct);
+            x.decrypt(&Xts::plain64(unit), &mut b);
+            assert_eq!(b, pt);
+        }
+        let key: Vec<u8> = (0..64u8).collect();
+        let data: Vec<u8> = (0..512u32).map(|i| ((i * 13 + 7) % 256) as u8).collect();
+        let x = Xts::new(&key).unwrap();
+        let mut b = data.clone();
+        x.encrypt_sectors(123456789, 512, &mut b);
+        assert_eq!(hex(&b[..16]), "728aa659853b511531262923bae130e4");
+        assert_eq!(hex(&crate::Sha256::digest(&b)), "5f92174210c782f3b0ff94bea510f1934c42e85b6490c776e395e604982a41ca");
+        x.decrypt_sectors(123456789, 512, &mut b);
+        assert_eq!(b, data);
+        assert!(Xts::new(&[0; 48]).is_none());
     }
 }

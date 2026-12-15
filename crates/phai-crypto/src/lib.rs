@@ -5,12 +5,17 @@
 //! `phai-backup`; SHA-512 (FIPS 180-4, 6.4) and Ed25519 (RFC 8032), for signed updates (ก6).
 //! For TLS 1.3 (`phai-tls`): HMAC-SHA-256 and HKDF (RFC 2104, 5869), X25519 (RFC 7748),
 //! ChaCha20-Poly1305 (RFC 8439), AES-128/256 and GCM (FIPS 197, SP 800-38D). For `phai-vpn`:
-//! BLAKE2s (RFC 7693) and XChaCha20-Poly1305 (draft-irtf-cfrg-xchacha).
+//! BLAKE2s (RFC 7693) and XChaCha20-Poly1305 (draft-irtf-cfrg-xchacha). For disk encryption
+//! (docs/disk-encryption.md): BLAKE2b (RFC 7693), Argon2 (RFC 9106), PBKDF2 (RFC 8018), XTS-AES
+//! (IEEE 1619) and LUKS's AF splitter.
 
 #![forbid(unsafe_code)]
 
 pub mod aes;
+pub mod af;
+pub mod argon2;
 pub mod bignum;
+pub mod blake2b;
 pub mod blake2s;
 pub mod chacha;
 pub mod cmac;
@@ -20,6 +25,7 @@ pub mod elligator;
 pub mod mac;
 pub mod md;
 pub mod p256;
+pub mod pbkdf2;
 pub mod rsa;
 pub mod sha512;
 pub mod shacrypt;

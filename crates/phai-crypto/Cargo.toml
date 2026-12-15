@@ -1,6 +1,6 @@
 [package]
 name = "phai-crypto"
-description = "Hashes, signatures and ciphers for Phai's crates, from their specifications (now: SHA-256, FIPS 180-4)"
+description = "Hashes, signatures, ciphers and key derivation for Phai's crates, from their specifications"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
