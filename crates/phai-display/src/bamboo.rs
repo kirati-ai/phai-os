@@ -178,14 +178,19 @@ pub struct Grove {
     beams: Vec<u8>,
     /// The edges' darkening at each pixel, 0..255 of 1.
     vignette: Vec<u8>,
-    /// The screen being put together, kept so no frame allocates it again.
-    work: Buf,
+    /// Each thread's piece of [`PIECE`] rows being put together in f32, kept so no frame allocates
+    /// it again: never the whole screen (at 1280 x 800 that was 12 MB for as long as the login page
+    /// showed; four pieces are 1 MB; the owner, 2026-12-15: phai-display at most 64 MiB).
+    work: Vec<Vec<Rgb>>,
     /// The person's theme's colour (แผงควบคุม › ปรับแต่ง): the grove drawn green, turned to it as
     /// each band is finished ([`phai_surface::look::Tint`]); none for the bamboo's own green.
     tint: phai_surface::look::Tint,
 }
 
 const BEAM_MAX: f32 = 0.45;
+
+/// Rows put together at once in each thread (see [`Grove::work`]).
+const PIECE: usize = 16;
 
 /// The grove at `w` x `h`, 0x00RRGGBB.
 pub fn grove(w: usize, h: usize, seed: u32) -> Vec<u32> {
@@ -198,6 +203,17 @@ pub fn grove(w: usize, h: usize, seed: u32) -> Vec<u32> {
 /// theme switch takes a moment, not the grove's seconds (the owner, 2026-12-12: "สลับ theme ช้า").
 /// One grove is kept, the screen's; another size or seed takes its place.
 pub fn grove_in(w: usize, h: usize, seed: u32, tint: phai_surface::look::Tint) -> Vec<u32> {
+    std::sync::Arc::unwrap_or_clone(grove_shared_in(w, h, seed, tint))
+}
+
+/// [`grove`] shared: in the grove's own green it is the very one kept (no second screen's worth of
+/// memory for the wallpaper, 4 MB at 1280 x 800; the owner, 2026-12-15: phai-display at most 64 MiB);
+/// in another colour a copy of its own, as a theme switch needs the green kept.
+pub fn grove_shared(w: usize, h: usize, seed: u32) -> std::sync::Arc<Vec<u32>> {
+    grove_shared_in(w, h, seed, crate::personalize::tint())
+}
+
+fn grove_shared_in(w: usize, h: usize, seed: u32, tint: phai_surface::look::Tint) -> std::sync::Arc<Vec<u32>> {
     use std::sync::{Arc, Mutex};
     type Kept = Option<(usize, usize, u32, Arc<Vec<u32>>)>;
     static KEPT: Mutex<Kept> = Mutex::new(None);
@@ -214,7 +230,10 @@ pub fn grove_in(w: usize, h: usize, seed: u32, tint: phai_surface::look::Tint) -
             }
         }
     };
-    tint_all((*own).clone(), tint)
+    if tint.is_none() {
+        return own;
+    }
+    Arc::new(tint_all((*own).clone(), tint))
 }
 
 /// `px` turned to `tint`'s colour, in bands on every core.
@@ -411,7 +430,7 @@ impl Grove {
             }
         }
         let sky = sky.c.iter().map(|p| (p[0].clamp(0.0, 255.0) as u32) << 16 | (p[1].clamp(0.0, 255.0) as u32) << 8 | p[2].clamp(0.0, 255.0) as u32).collect();
-        Grove { w, h, s, sky, lights, culms, beams, vignette, work: Buf::screen(w, h), tint }
+        Grove { w, h, s, sky, lights, culms, beams, vignette, work: Vec::new(), tint }
     }
 
     /// Its size, as made.
@@ -515,6 +534,7 @@ impl Grove {
         let cores = cores.max(1);
         let band = h.div_ceil(cores).max(1);
         let Grove { sky, culms, beams, vignette, work, tint, .. } = self;
+        work.resize_with(cores, Vec::new);
         let tint = *tint;
         let job = |y0: usize, c: &mut [Rgb], out: &mut [u32]| {
             let y1 = y0 + c.len() / w;
@@ -595,13 +615,22 @@ impl Grove {
                 }
             }
         };
+        // a band put together a piece of PIECE rows at a time in its thread's own small buffer (the
+        // job sets every pixel of the piece from the sky first, so what it held does not matter)
+        let run = |y0: usize, out: &mut [u32], piece: &mut Vec<Rgb>| {
+            for (k, o) in out.chunks_mut(PIECE * w).enumerate() {
+                let n = o.len();
+                piece.resize(n, [0.0; 3]);
+                job(y0 + k * PIECE, &mut piece[..n], o);
+            }
+        };
         if cores == 1 || w * h < 64 * 64 {
-            job(0, &mut work.c, &mut out);
+            run(0, &mut out, &mut work[0]);
         } else {
             std::thread::scope(|sc| {
-                for (i, (c, o)) in work.c.chunks_mut(band * w).zip(out.chunks_mut(band * w)).enumerate() {
-                    let job = &job;
-                    sc.spawn(move || job(i * band, c, o));
+                for (i, (o, piece)) in out.chunks_mut(band * w).zip(work.iter_mut()).enumerate() {
+                    let run = &run;
+                    sc.spawn(move || run(i * band, o, piece));
                 }
             });
         }

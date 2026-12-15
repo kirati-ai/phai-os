@@ -1330,12 +1330,18 @@ pub fn draw_bands(c: &mut Canvas, look: &mut Look, workers: &mut Vec<(Look, Canv
         draw(c, look, s);
     });
     c.clip = clip;
-    for ((_, wc), band) in workers.iter().zip(parts.iter().skip(1)) {
+    for ((_, wc), band) in workers.iter_mut().zip(parts.iter().skip(1)) {
         let b = c.visible(*band);
         for y in b.y..b.bottom() {
             let a = y as usize * c.w + b.x as usize;
             c.px[a..a + b.w as usize].copy_from_slice(&wc.px[a..a + b.w as usize]);
         }
+        // its canvas given back: a worker's canvas is the whole screen but it writes only its band,
+        // and kept from one redraw to the next the bands came to cover all of it, a screen's memory
+        // for each core for good (12 MB at 1280 x 800 on four; the owner, 2026-12-15: phai-display at
+        // most 64 MiB). Made again at the next large redraw, zeroed pages that cost nothing until its
+        // band is drawn: only a band's memory, only while it is drawn.
+        *wc = Canvas::scaled(0, 0, c.scale);
     }
 }
 

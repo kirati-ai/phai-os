@@ -292,17 +292,19 @@ fn decoded(s: &mut State, path: &str) -> Option<Arc<phai_image::Image>> {
 /// The wallpaper at `w` x `h` (0x00RRGGBB): the grove in the theme's colour, the picture laid as
 /// the look says over its plain colour, or the plain colour; the grove when the picture cannot be
 /// read.
-pub fn wall(w: usize, h: usize) -> Vec<u32> {
+pub fn wall(w: usize, h: usize) -> std::sync::Arc<Vec<u32>> {
+    use std::sync::Arc;
     let (look, pal) = with(|s| (s.look.clone(), sl::palette()));
     let plain = pal.map(|p| p.plain).unwrap_or(phai_surface::sheet::Color::rgb(0x08, 0x12, 0x0c));
     let plain_px = (plain.r as u32) << 16 | (plain.g as u32) << 8 | plain.b as u32;
     match look.wallpaper {
-        Wallpaper::Plain => vec![plain_px; w * h],
+        Wallpaper::Plain => Arc::new(vec![plain_px; w * h]),
         Wallpaper::Picture => match with(|s| decoded(s, &look.picture)) {
-            Some(img) => place(&img, w, h, look.fit, plain_px),
-            None => crate::bamboo::grove(w, h, 0x5EED_0B5),
+            Some(img) => Arc::new(place(&img, w, h, look.fit, plain_px)),
+            None => crate::bamboo::grove_shared(w, h, 0x5EED_0B5),
         },
-        Wallpaper::Grove => crate::bamboo::grove(w, h, 0x5EED_0B5),
+        // the green grove kept for theme switches is the wallpaper itself, not a copy of it
+        Wallpaper::Grove => crate::bamboo::grove_shared(w, h, 0x5EED_0B5),
     }
 }
 

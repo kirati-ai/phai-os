@@ -450,7 +450,7 @@ pub fn look_with(scale: f32, wallpaper: Vec<u32>, frosted: Vec<u32>) -> Look {
 /// Everything to draw with, for a screen of `w` x `h`.
 /// The bamboo grove drawn for a `w` x `h` screen, and the same blurred for the glass (again when
 /// the screen changes size).
-pub fn wallpaper(w: usize, h: usize) -> (Vec<u32>, Vec<u32>) {
+pub fn wallpaper(w: usize, h: usize) -> (std::sync::Arc<Vec<u32>>, Vec<u32>) {
     // the person's look (แผงควบคุม › ปรับแต่ง): the grove in its colour, a picture or a plain colour
     let wallpaper = personalize::wall(w, h);
     let blurred = canvas::blur(&wallpaper, w, h, 14);
