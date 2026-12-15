@@ -12,3 +12,5 @@ phai-crypto = { path = "../phai-crypto" }
 phai-gzip = { path = "../phai-gzip" }
 phai-tar = { path = "../phai-tar" }
 phai-backup = { path = "../phai-backup" }
+phai-sys = { path = "../phai-sys" }
+phai-qr = { path = "../phai-qr" }

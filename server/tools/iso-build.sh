@@ -87,6 +87,14 @@ else
 	CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld 	cargo build --offline --release --target "$arch-unknown-linux-musl" --manifest-path "$sql/Cargo.toml" --target-dir "$root/target/phai-sql" --bin phai-sql-server
 	cp "$root/target/phai-sql/$arch-unknown-linux-musl/release/phai-sql-server" "$server/iso/overlay/usr/local/bin/phai-sql-server"
 fi
+# the update keys a machine trusts (docs/update-format.md 3, docs/security.md rule 10): a CD for people only the
+# release key (server/keys/phai-release.pub; its secret is kept off this computer), a TEST CD the developer's too
+# (the owner, 2026-12-15: "ทำกุญแจออกรุ่น"); made fresh each build, never kept in the overlay in git
+rm -rf "$server/iso/overlay/etc/phai/update-keys"
+mkdir -p "$server/iso/overlay/etc/phai/update-keys"
+[ -s "$root/server/keys/phai-release.pub" ] || die "no release key at server/keys/phai-release.pub"
+cp "$root/server/keys/phai-release.pub" "$server/iso/overlay/etc/phai/update-keys/phai-release.pub"
+[ "${PHAI_TEST_KEY:-}" = 1 ] && cp "$root/server/keys/phai-dev.pub" "$server/iso/overlay/etc/phai/update-keys/phai-dev.pub"
 printf '%s\n' "$version" > "$server/iso/VERSION"
 rm -f "$server/iso/test-key.pub"
 [ -n "$test_build" ] && cp "$KEY.pub" "$server/iso/test-key.pub"

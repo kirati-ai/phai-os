@@ -8,8 +8,10 @@ const USAGE: &str = "\
 phai-update - Phai's signed updates (docs/update-format.md)
 
 Usage:
-  phai-update keygen KEY            make a key pair from /dev/urandom; KEY gets the secret (hex),
-                                    the public key is printed
+  phai-update keygen KEY            make a key pair from the kernel's random; KEY (a new file, never
+                                    one that is there) gets the secret (hex), the public key is printed
+  phai-update paper KEY OUT.html    the key on a page to print and keep (a QR code and its 64 digits),
+                                    for the day the USB stick is lost (docs/update-format.md 3)
   phai-update pubkey KEY            print the public key of the secret in KEY
   phai-update make --key KEY --product server --version V [--from V] --out FILE ROOT
                                     sign every file under ROOT (laid out as on the machine)
@@ -37,6 +39,28 @@ fn read_seed(path: &str) -> Result<[u8; 32], String> {
         s[i] = u8::from_str_radix(&t[i * 2..i * 2 + 2], 16).map_err(|e| e.to_string())?;
     }
     Ok(s)
+}
+
+/// The release key on one printed page: a QR code of its 64 hex digits (what `keygen` wrote), the digits
+/// themselves in groups of eight for a person to type, and its public key to check it by. Thai first.
+fn paper(seed: &[u8; 32], made: &str) -> Result<String, String> {
+    let secret = phai_crypto::hex(seed);
+    let public = phai_crypto::hex(&phai_crypto::ed25519::public_key(seed));
+    let qr = phai_qr::encode(secret.as_bytes(), phai_qr::Level::Q).map_err(|e| format!("QR: {e:?}"))?.to_svg(4);
+    let groups = |h: &str| h.as_bytes().chunks(8).map(|c| String::from_utf8_lossy(c).into_owned()).collect::<Vec<_>>().join(" ");
+    Ok(format!(
+        "<!DOCTYPE html>\n<html lang=\"th\"><head><meta charset=\"utf-8\"><title>กุญแจออกรุ่นของไผ่ · Phai release key</title>\n\
+<style>body{{font-family:'Noto Sans Thai','Leelawadee UI',sans-serif;max-width:640px;margin:24px auto;color:#111}}\
+.qr svg{{width:260px;height:260px}} code{{font-size:18px;letter-spacing:1px}} .warn{{border:2px solid #111;padding:10px 14px}}</style></head><body>\n\
+<h1>กุญแจออกรุ่นของไผ่ · Phai release key</h1>\n\
+<p class=\"warn\"><b>เก็บกระดาษนี้ในที่ปลอดภัย แยกจาก USB</b> ใครได้กระดาษนี้ ส่งอัปเดตให้ทุกเครื่องไผ่ได้ ห้ามถ่ายรูปส่งต่อ ห้ามเก็บในคอม</p>\n\
+<div class=\"qr\">{qr}</div>\n<p>กุญแจลับ (secret) 64 ตัว:<br><code>{}</code></p>\n\
+<p>กุญแจสาธารณะ (public) ใช้ตรวจว่าใช่ตัวนี้:<br><code>{}</code></p>\n<p>ทำเมื่อ {made}</p>\n\
+<p>ถ้า USB หาย: สแกน QR หรือพิมพ์ 64 ตัวข้างบน (ไม่มีช่องว่าง) ลงไฟล์ <code>update-release.key</code> แล้ว\
+<code>phai-update pubkey update-release.key</code> ต้องได้กุญแจสาธารณะตรงกับบรรทัดข้างบน</p>\n</body></html>\n",
+        groups(&secret),
+        groups(&public)
+    ))
 }
 
 fn files_under(root: &Path) -> Result<Vec<(String, u32, Vec<u8>)>, String> {
@@ -70,14 +94,23 @@ fn run(args: &[String]) -> Result<(), String> {
     let path_or = |name: &str, default: &str| PathBuf::from(value(args, name).unwrap_or(default));
     match args.first().map(String::as_str) {
         Some("keygen") if args.len() == 2 => {
-            let mut seed = [0u8; 32];
-            use std::io::Read;
-            std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut seed)).map_err(|e| format!("/dev/urandom: {e} (make the key on Linux)"))?;
-            if seed == [0; 32] {
-                return Err("no random bytes".into());
+            // a key that is there is never written over: a release key lost that way cannot be made again
+            if Path::new(&args[1]).exists() {
+                return Err(format!("{}: there is a key there already; it is never written over", args[1]));
             }
-            std::fs::write(&args[1], format!("{}\n", phai_crypto::hex(&seed))).map_err(|e| format!("{}: {e}", args[1]))?;
+            // the kernel's random (phai_sys::random, getrandom(2) or RtlGenRandom): never zeros or a guess
+            let mut seed = [0u8; 32];
+            phai_sys::random::fill(&mut seed).map_err(|e| format!("no random bytes: {e}"))?;
+            let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&args[1]).map_err(|e| format!("{}: {e}", args[1]))?;
+            use std::io::Write;
+            f.write_all(format!("{}\n", phai_crypto::hex(&seed)).as_bytes()).map_err(|e| format!("{}: {e}", args[1]))?;
             println!("{}", phai_crypto::hex(&phai_crypto::ed25519::public_key(&seed)));
+            Ok(())
+        }
+        Some("paper") if args.len() == 3 => {
+            let seed = read_seed(&args[1])?;
+            std::fs::write(&args[2], paper(&seed, &now_iso())?).map_err(|e| format!("{}: {e}", args[2]))?;
+            println!("{}: print it, keep it where the USB stick is not", args[2]);
             Ok(())
         }
         Some("pubkey") if args.len() == 2 => {
@@ -131,5 +164,50 @@ fn main() -> ExitCode {
             eprintln!("phai-update: {e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("phai-update-test-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_file(&d);
+        d
+    }
+
+    #[test]
+    fn a_key_is_made_once_and_never_written_over() {
+        let k = temp("key");
+        let ks = k.to_string_lossy().into_owned();
+        run(&["keygen".into(), ks.clone()]).unwrap();
+        let first = std::fs::read_to_string(&k).unwrap();
+        assert_eq!(first.trim().len(), 64);
+        assert_ne!(first.trim(), "0".repeat(64));
+        let again = run(&["keygen".into(), ks.clone()]);
+        assert!(again.unwrap_err().contains("never written over"));
+        assert_eq!(std::fs::read_to_string(&k).unwrap(), first, "the key that was there is kept as it was");
+        // two keys made are never the same
+        let k2 = temp("key2");
+        run(&["keygen".into(), k2.to_string_lossy().into_owned()]).unwrap();
+        assert_ne!(std::fs::read_to_string(&k2).unwrap(), first);
+        let _ = (std::fs::remove_file(&k), std::fs::remove_file(&k2));
+    }
+
+    #[test]
+    fn the_paper_holds_the_key_and_what_checks_it() {
+        let seed = [7u8; 32];
+        let page = paper(&seed, "2026-12-15T00:00:00Z").unwrap();
+        let secret = phai_crypto::hex(&seed);
+        let public = phai_crypto::hex(&phai_crypto::ed25519::public_key(&seed));
+        // the digits in groups of eight, so a person can type them back
+        assert!(page.contains(&format!("{} {}", &secret[..8], &secret[8..16])));
+        assert!(page.contains(&public[..8]));
+        assert!(page.contains("<svg"), "the QR code");
+        assert!(page.contains("กุญแจออกรุ่นของไผ่"));
+        // the QR carries exactly the 64 digits a key file holds
+        let qr = phai_qr::encode(secret.as_bytes(), phai_qr::Level::Q).unwrap().to_svg(4);
+        assert!(page.contains(&qr));
     }
 }

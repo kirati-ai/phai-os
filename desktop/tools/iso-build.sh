@@ -79,6 +79,14 @@ cargo run --offline --release -q --manifest-path "$root/Cargo.toml" -p phai-soun
 # against Alpine's musl to load Mesa's Vulkan
 display=$(sh "$desktop/tools/display-gpu.sh") || die "phai-display with the graphics card did not build"
 cp "$display" "$desktop/iso/overlay/usr/local/bin/phai-display"
+# the update keys a machine trusts (docs/update-format.md 3, docs/security.md rule 10): a CD for people only the
+# release key (server/keys/phai-release.pub; its secret is kept off this computer), a TEST CD the developer's too
+# (the owner, 2026-12-15: "ทำกุญแจออกรุ่น"); made fresh each build, never kept in the overlay in git
+rm -rf "$desktop/iso/overlay/etc/phai/update-keys"
+mkdir -p "$desktop/iso/overlay/etc/phai/update-keys"
+[ -s "$root/server/keys/phai-release.pub" ] || die "no release key at server/keys/phai-release.pub"
+cp "$root/server/keys/phai-release.pub" "$desktop/iso/overlay/etc/phai/update-keys/phai-release.pub"
+[ "${PHAI_TEST_KEY:-}" = 1 ] && cp "$root/server/keys/phai-dev.pub" "$desktop/iso/overlay/etc/phai/update-keys/phai-dev.pub"
 printf '%s\n' "$version" > "$desktop/iso/VERSION"
 rm -f "$desktop/iso/test-key.pub"
 if [ "${PHAI_TEST_KEY:-}" = 1 ]; then
