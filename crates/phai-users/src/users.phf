@@ -19,7 +19,16 @@ bounds = [24, 16, 592, 36]
 kind = "list"
 id = "list"
 text = "ยังไม่มีผู้ใช้"
-bounds = [24, 58, 592, 150]
+bounds = [24, 58, 592, 118]
+
+# the chosen person reaches ฐานข้อมูลไผ่ through SSH (the group phai-sql-ssh, phai-os docs/sql.md ฐ4); shown only
+# where the group is (a Server whose database has ให้ต่อผ่าน SSH ได้ turned on once); owners always may
+[[control]]
+kind = "checkbox"
+id = "sql_ssh"
+text = "เข้าฐานข้อมูลผ่าน SSH ได้"
+bounds = [24, 184, 592, 28]
+on_click = "sql_ssh"
 
 [[control]]
 kind = "panel"

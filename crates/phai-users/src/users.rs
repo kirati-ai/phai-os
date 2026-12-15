@@ -10,6 +10,15 @@ use crate::users_ui::{clicked, UsersEvents, FORM};
 use phai_ui::drawn::Program;
 use phai_surface::{Control, Form, List, Live, Row};
 
+/// The group whose people reach ฐานข้อมูลไผ่ through SSH (phaid's sql.rs makes it; owners always may).
+pub const SQL_SSH: &str = "phai-sql-ssh";
+
+/// The members of group `name` in /etc/group's text; None when there is no such group.
+pub fn members<'a>(group: &'a str, name: &str) -> Option<Vec<&'a str>> {
+    let l = group.lines().find(|l| l.split(':').next() == Some(name))?;
+    Some(l.split(':').nth(3).unwrap_or("").split(',').map(str::trim).filter(|m| !m.is_empty()).collect())
+}
+
 /// The groups a new person is put in (phai-install's USER_GROUPS without wheel).
 pub const GROUPS: [&str; 4] = ["audio", "video", "netdev", "cdrom"];
 
@@ -20,12 +29,15 @@ pub struct Person {
     pub full: String,
     pub uid: u32,
     pub owner: bool,
+    /// In the group phai-sql-ssh: reaches the database through SSH.
+    pub sql_ssh: bool,
 }
 
 /// The people from /etc/passwd's and /etc/group's texts: uid 1000-59999 with a shell that is not
 /// nologin or false (as phai-display's login page counts them).
 pub fn people(passwd: &str, group: &str) -> Vec<Person> {
-    let wheel: Vec<&str> = group.lines().find(|l| l.starts_with("wheel:")).and_then(|l| l.split(':').nth(3)).map(|m| m.split(',').map(str::trim).collect()).unwrap_or_default();
+    let wheel = members(group, "wheel").unwrap_or_default();
+    let ssh = members(group, SQL_SSH).unwrap_or_default();
     passwd
         .lines()
         .filter_map(|l| {
@@ -36,7 +48,7 @@ pub fn people(passwd: &str, group: &str) -> Vec<Person> {
                 return None;
             }
             let full = f[4].split(',').next().unwrap_or("");
-            Some(Person { login: f[0].into(), full: if full.is_empty() { f[0].into() } else { full.into() }, uid, owner: wheel.contains(&f[0]) })
+            Some(Person { login: f[0].into(), full: if full.is_empty() { f[0].into() } else { full.into() }, uid, owner: wheel.contains(&f[0]), sql_ssh: ssh.contains(&f[0]) })
         })
         .collect()
 }
@@ -87,6 +99,22 @@ pub fn steps(full: &str, login: &str, hash: &str) -> Vec<Step> {
 pub struct Users {
     live: Live,
     pub people: Vec<Person>,
+    /// The group phai-sql-ssh is on this machine (its box shown only then).
+    sql_group: bool,
+    /// Whether the commands are run (false in tests and pictures).
+    pub real: bool,
+}
+
+/// What a person's row says after the login: their roles (ฟ6), in words.
+pub fn roles(p: &Person, sql_group: bool) -> String {
+    let mut v = vec![p.login.clone()];
+    if p.owner {
+        v.push("เจ้าของเครื่อง".into());
+    }
+    if sql_group && (p.owner || p.sql_ssh) {
+        v.push("เข้าฐานข้อมูลผ่าน SSH".into());
+    }
+    v.join(" · ")
 }
 
 /// The last box: Enter there is เพิ่มผู้ใช้ (Tab between the boxes is phai-app's, Studio's
@@ -100,17 +128,59 @@ impl Users {
         live.css = crate::users_ui::sheet();
         // the first box has the keyboard
         live.focus = Some("full".into());
-        let mut u = Users { live, people: Vec::new() };
-        u.show(people(passwd, group));
+        let mut u = Users { live, people: Vec::new(), sql_group: false, real: true };
+        u.show(people(passwd, group), group);
         u
+    }
+
+    /// Person `i` chosen in the list, as a click does.
+    pub fn choose(&mut self, i: usize) {
+        if let Some(l) = self.live.lists.get_mut("list") {
+            l.chosen = (i < l.rows.len()).then_some(i);
+        }
+        self.quiet();
+    }
+
+    /// The box under the list for the person chosen: hidden without the group, off with no one
+    /// chosen, ticked and off for an owner (owners always may, by wheel).
+    fn quiet(&mut self) {
+        if !self.sql_group {
+            self.live.hidden.insert("sql_ssh".into());
+            return;
+        }
+        self.live.hidden.remove("sql_ssh");
+        match self.live.lists.get("list").and_then(|l| l.chosen).and_then(|i| self.people.get(i)) {
+            Some(p) => {
+                if p.owner || p.sql_ssh {
+                    self.live.checked.insert("sql_ssh".into());
+                } else {
+                    self.live.checked.remove("sql_ssh");
+                }
+                if p.owner {
+                    self.live.off.insert("sql_ssh".into());
+                } else {
+                    self.live.off.remove("sql_ssh");
+                }
+            }
+            None => {
+                self.live.checked.remove("sql_ssh");
+                self.live.off.insert("sql_ssh".into());
+            }
+        }
     }
 
     /// The people in the list (Studio's list: their picture, name, and login name with
     /// "เจ้าของเครื่อง" for an owner).
-    fn show(&mut self, people: Vec<Person>) {
-        let rows = people.iter().map(|a| Row::new(a.login.as_str(), a.full.as_str()).more(if a.owner { format!("{} · เจ้าของเครื่อง", a.login) } else { a.login.clone() }).icon("user")).collect();
-        self.live.lists.insert("list".into(), List::new(rows));
+    fn show(&mut self, people: Vec<Person>, group: &str) {
+        self.sql_group = members(group, SQL_SSH).is_some();
+        let rows = people.iter().map(|a| Row::new(a.login.as_str(), a.full.as_str()).more(roles(a, self.sql_group)).icon("user")).collect();
+        // the one chosen stays chosen (by login) when the list is read again
+        let was = self.live.lists.get("list").and_then(|l| l.chosen).and_then(|i| self.people.get(i)).map(|p| p.login.clone());
+        let mut l = List::new(rows);
+        l.chosen = was.and_then(|w| people.iter().position(|p| p.login == w));
+        self.live.lists.insert("list".into(), l);
         self.people = people;
+        self.quiet();
     }
 
     fn text(&self, id: &str) -> String {
@@ -159,8 +229,31 @@ impl UsersEvents for Users {
             }
         }
         let group = std::fs::read_to_string("/etc/group").unwrap_or_default();
-        self.show(people(&std::fs::read_to_string("/etc/passwd").unwrap_or_default(), &group));
+        self.show(people(&std::fs::read_to_string("/etc/passwd").unwrap_or_default(), &group), &group);
         self.say(&format!("เพิ่ม {} แล้ว เข้าใช้ได้ที่หน้า login", full.trim()));
+    }
+
+    /// The chosen person put in or taken out of phai-sql-ssh (BusyBox's addgroup/delgroup).
+    fn sql_ssh(&mut self, _sender: &Control) {
+        let Some(p) = self.live.lists.get("list").and_then(|l| l.chosen).and_then(|i| self.people.get(i)).cloned() else { return };
+        if p.owner {
+            return self.say("เจ้าของเครื่องเข้าฐานข้อมูลผ่าน SSH ได้อยู่แล้ว");
+        }
+        let want = !p.sql_ssh;
+        if self.real {
+            let st = Step { args: vec![if want { "addgroup" } else { "delgroup" }.into(), p.login.clone(), SQL_SSH.into()], input: None };
+            if let Err(e) = run(&st) {
+                self.quiet();
+                return self.say(&format!("เปลี่ยนไม่สำเร็จ: {e}"));
+            }
+            let group = std::fs::read_to_string("/etc/group").unwrap_or_default();
+            self.show(people(&std::fs::read_to_string("/etc/passwd").unwrap_or_default(), &group), &group);
+        } else if let Some(q) = self.people.iter_mut().find(|q| q.login == p.login) {
+            q.sql_ssh = want;
+            let (people, group) = (self.people.clone(), format!("{SQL_SSH}:x:108:"));
+            self.show(people, &group);
+        }
+        self.say(&if want { format!("{} เข้าฐานข้อมูลผ่าน SSH ได้แล้ว (ด้วยกุญแจ SSH ของตัวเอง)", p.full) } else { format!("{} เข้าฐานข้อมูลผ่าน SSH ไม่ได้แล้ว", p.full) });
     }
 }
 
@@ -201,6 +294,10 @@ impl Program for Users {
         clicked(self, c);
     }
 
+    fn chose(&mut self, _id: &str, _i: usize) {
+        self.quiet();
+    }
+
     /// Enter in the last box is เพิ่มผู้ใช้ (Tab between boxes is phai-app's).
     fn key(&mut self, k: phai_ui::drawn::Key) {
         if k == phai_ui::drawn::Key::Enter && self.live.focus.as_deref() == Some(LAST_BOX) {
@@ -224,6 +321,33 @@ mod tests {
         assert_eq!(p.len(), 2);
         assert_eq!((p[0].full.as_str(), p[0].owner), ("ไผ่ทดสอบ", true));
         assert_eq!((p[1].login.as_str(), p[1].owner), ("noi", false));
+    }
+
+    /// The database through SSH: the box only where the group is, each person's roles in words.
+    #[test]
+    fn who_reaches_the_database_through_ssh() {
+        let mut u = Users::new(PASSWD, GROUP);
+        assert!(u.live.hidden.contains("sql_ssh"), "no group here: no box");
+        let group = format!("{GROUP}{SQL_SSH}:x:108:\n");
+        let mut u2 = Users::new(PASSWD, &group);
+        u2.real = false;
+        assert!(!u2.live.hidden.contains("sql_ssh") && u2.live.off.contains("sql_ssh"), "no one chosen");
+        assert_eq!(u2.live.lists["list"].rows[0].more, "tester · เจ้าของเครื่อง · เข้าฐานข้อมูลผ่าน SSH");
+        assert_eq!(u2.live.lists["list"].rows[1].more, "noi");
+        u2.live.lists.get_mut("list").unwrap().chosen = Some(1);
+        u2.chose("list", 1);
+        assert!(!u2.live.off.contains("sql_ssh") && !u2.live.checked.contains("sql_ssh"));
+        u2.sql_ssh(FORM.get("sql_ssh").unwrap());
+        assert!(u2.people[1].sql_ssh && u2.live.checked.contains("sql_ssh"));
+        assert_eq!(u2.live.lists["list"].rows[1].more, "noi · เข้าฐานข้อมูลผ่าน SSH");
+        assert_eq!(u2.live.lists["list"].chosen, Some(1), "still chosen");
+        // an owner: ticked, and cannot be taken out (wheel)
+        u2.live.lists.get_mut("list").unwrap().chosen = Some(0);
+        u2.chose("list", 0);
+        assert!(u2.live.checked.contains("sql_ssh") && u2.live.off.contains("sql_ssh"));
+        assert_eq!(members("a:x:1:b, c,\n", "a"), Some(vec!["b", "c"]));
+        assert_eq!(members("a:x:1:\n", "b"), None);
+        u.live.hidden.clear();
     }
 
     #[test]

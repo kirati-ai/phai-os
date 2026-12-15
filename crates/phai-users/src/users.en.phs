@@ -23,3 +23,5 @@ l_pw.Text = Password
 l_pw2.Text = Type the password again
 # เพิ่มผู้ใช้
 add.Text = Add user
+# เข้าฐานข้อมูลผ่าน SSH ได้
+sql_ssh.Text = Can reach the database through SSH

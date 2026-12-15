@@ -13,7 +13,8 @@ pub static FORM: Form = Form {
     size: [640, 540],
     controls: &[
         Control { kind: Kind::Label, id: "title", text: "คนที่ใช้เครื่องนี้", bounds: [24, 16, 592, 36], anchor: 3, class: "heading", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::List, id: "list", text: "ยังไม่มีผู้ใช้", bounds: [24, 58, 592, 150], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::List, id: "list", text: "ยังไม่มีผู้ใช้", bounds: [24, 58, 592, 118], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Check, id: "sql_ssh", text: "เข้าฐานข้อมูลผ่าน SSH ได้", bounds: [24, 184, 592, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "sql_ssh" },
         Control { kind: Kind::Panel, id: "divider", text: "", bounds: [24, 218, 592, 1], anchor: 3, class: "line", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "addtitle", text: "เพิ่มผู้ใช้", bounds: [24, 232, 592, 36], anchor: 3, class: "heading", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "l_full", text: "ชื่อที่แสดง", bounds: [24, 284, 200, 26], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
@@ -45,6 +46,7 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("l_pw2.Text", "Type the password again"),
     ("list.Text", "No users yet"),
     ("login.Text", "Small letters and digits, e.g. noi"),
+    ("sql_ssh.Text", "Can reach the database through SSH"),
     ("title.Text", "People who use this computer"),
 ];
 
@@ -80,6 +82,9 @@ pub fn sheet() -> Option<std::sync::Arc<phai_surface::sheet::Sheet>> {
 /// What its controls do: the method each click calls, given the control clicked (as WinForms'
 /// sender: buttons may share a method). Each does nothing until the program says.
 pub trait UsersEvents {
+    fn sql_ssh(&mut self, sender: &Control) {
+        let _ = sender;
+    }
     fn add(&mut self, sender: &Control) {
         let _ = sender;
     }
@@ -88,6 +93,7 @@ pub trait UsersEvents {
 /// Calls the method of the control clicked (from `FORM.hit`).
 pub fn clicked<E: UsersEvents + ?Sized>(events: &mut E, c: &Control) {
     match c.on_click {
+        "sql_ssh" => events.sql_ssh(c),
         "add" => events.add(c),
         _ => {}
     }
