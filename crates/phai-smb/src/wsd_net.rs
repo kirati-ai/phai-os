@@ -324,7 +324,7 @@ fn http(me: &Arc<Device>, l: TcpListener) -> std::io::Error {
             let _ = c.set_write_timeout(Some(Duration::from_secs(10)));
             if let Ok(read) = c.try_clone() {
                 let limits = phai_http::Limits { body: 64 * 1024, ..phai_http::Limits::default() };
-                let res = match phai_http::read_request(&mut BufReader::new(read), &limits) {
+                let res = match phai_http::read_request(&mut BufReader::new(phai_http::Within::new(read, Duration::from_secs(10))), &limits) {
                     Ok(Some(req)) if req.method == "POST" => match std::str::from_utf8(&req.body).ok().and_then(|b| wsd::get_request(b, &me)) {
                         Some(id) => phai_http::Response::new(200).with("Content-Type", "application/soap+xml; charset=utf-8").body(wsd::get_response(&me, &message_id(crate::random), &id).into_bytes()),
                         None => phai_http::Response::text(400, "not a WS-Transfer Get for this machine"),

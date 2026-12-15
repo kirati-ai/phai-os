@@ -1113,3 +1113,36 @@ pub fn read_request_within(stream: &std::net::TcpStream, limits: &Limits, total:
     let mut r = io::BufReader::new(Deadline::new(stream, total));
     read_request(&mut r, limits)
 }
+
+/// Any reader (a TLS connection too) read against a deadline: past `until`, a read fails
+/// `TimedOut`. Each read is bounded by the stream's own per-read timeout, so a message ends at most
+/// one such timeout after `until`. `until` may be moved, e.g. later once the head is read and a
+/// large body streams under its own size limits.
+pub struct Within<R> {
+    pub inner: R,
+    pub until: std::time::Instant,
+}
+
+impl<R: Read> Within<R> {
+    pub fn new(inner: R, total: std::time::Duration) -> Self {
+        Within { inner, until: std::time::Instant::now() + total }
+    }
+}
+
+impl<R: Read> Read for Within<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if std::time::Instant::now() >= self.until {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "the message took longer than its deadline"));
+        }
+        self.inner.read(buf)
+    }
+}
+
+impl<R: Write> Write for Within<R> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.inner.write(buf)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
+}

@@ -635,10 +635,15 @@ impl Server {
 
     /// One HTTP exchange on a plain or TLS connection.
     fn exchange<S: Read + Write>(&self, s: S, secure: bool, local: bool) -> io::Result<()> {
-        let mut r = BufReader::new(s);
-        let answer = |r: &mut BufReader<S>, res: phai_http::Response| res.write_to(r.get_mut(), spool::now(), false);
+        // the head within 30 s whole (phai-http's certificate, limits: a sender a byte at a time is
+        // cut); then the job's body streams under the per-read timeout and its size limits
+        let mut r = BufReader::new(phai_http::Within::new(s, Duration::from_secs(30)));
+        let answer = |r: &mut BufReader<phai_http::Within<S>>, res: phai_http::Response| res.write_to(r.get_mut(), spool::now(), false);
         let head = match phai_http::read_request_head(&mut r, &phai_http::Limits::default()) {
-            Ok(Some(h)) => h,
+            Ok(Some(h)) => {
+                r.get_mut().until = std::time::Instant::now() + Duration::from_secs(24 * 3600);
+                h
+            }
             Ok(None) => return Ok(()),
             Err(e) => {
                 if let Some(res) = phai_http::error_response(&e) {

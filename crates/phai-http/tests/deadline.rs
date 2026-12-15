@@ -44,3 +44,28 @@ fn limits_a_request_in_time_is_read_whole() {
     assert_eq!(r.body, b"ok");
     t.join().unwrap();
 }
+
+#[test]
+fn limits_within_cuts_a_slow_sender_on_any_reader() {
+    use phai_http::{read_request, Within};
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    let slow = thread::spawn(move || {
+        let mut c = TcpStream::connect(addr).unwrap();
+        for b in b"GET / HTTP/1.1\r\nHost: x\r\nX-Long: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\r\n\r\n" {
+            if c.write_all(&[*b]).is_err() {
+                return;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+    });
+    let (s, _) = l.accept().unwrap();
+    s.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
+    let started = Instant::now();
+    let mut r = std::io::BufReader::new(Within::new(&s, Duration::from_millis(600)));
+    assert!(read_request(&mut r, &Limits::default()).is_err());
+    assert!(started.elapsed() < Duration::from_millis(1200), "{:?}", started.elapsed());
+    drop(r);
+    drop(s);
+    let _ = slow.join();
+}

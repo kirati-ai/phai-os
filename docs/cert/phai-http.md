@@ -85,3 +85,4 @@
 
 **ผ่านครบทั้งใบ**: RFC 9112 ทั้งสองฝั่ง 34 test, RFC 9110 11 test, เพดาน 6 ข้อและเพดานเวลา, fuzz 1,000,000 รอบ เวลาคงที่ไม่เกี่ยว
 เซิร์ฟเวอร์ที่ใช้ phai-http ต้องอ่านคำขอด้วย `read_request_within` (หรือ `Deadline`) จึงได้เพดานเวลา
+phaid, phai-web, PHS: a whole-message deadline already (their own Deadline); phai-print (head 30 s) and phai-smb WSD (10 s) now use phai_http::Within.
