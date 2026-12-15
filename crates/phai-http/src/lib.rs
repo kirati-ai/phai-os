@@ -1081,3 +1081,35 @@ mod tests {
         assert!(h.starts_with("HTTP/1.1 101 Switching Protocols\r\n") && !h.contains("Connection: close"));
     }
 }
+
+/// A TCP stream read against one deadline for the whole message, not one per read: a sender that
+/// gives a byte at a time, each just inside a per-read timeout, still runs out of time (the
+/// "slow" attack). Each read waits at most what is left; when nothing is left it fails `TimedOut`.
+pub struct Deadline<'a> {
+    stream: &'a std::net::TcpStream,
+    until: std::time::Instant,
+}
+
+impl<'a> Deadline<'a> {
+    pub fn new(stream: &'a std::net::TcpStream, total: std::time::Duration) -> Self {
+        Deadline { stream, until: std::time::Instant::now() + total }
+    }
+}
+
+impl Read for Deadline<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let left = self.until.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "the message took longer than its deadline"));
+        }
+        self.stream.set_read_timeout(Some(left))?;
+        let mut s = self.stream;
+        s.read(buf)
+    }
+}
+
+/// One request from `stream`, all of it (line, fields, body) within `total`.
+pub fn read_request_within(stream: &std::net::TcpStream, limits: &Limits, total: std::time::Duration) -> Result<Option<Request>, Error> {
+    let mut r = io::BufReader::new(Deadline::new(stream, total));
+    read_request(&mut r, limits)
+}
