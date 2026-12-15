@@ -18,13 +18,21 @@ pub const ID: &str = "programs";
 /// The programs of the panel, from the CD (`live_cd`) or not, for `person`: every one listed
 /// ([`shell::listed_for`]), each found by its Thai and English names and its command, in its
 /// category; ปักหมุด the dock's pins that are listed, the installer first when trying Phai.
+/// Whether opening `cmd` asks for the owner's password first (ผู้ใช้, เทอร์มินัลผู้ดูแล, a Server role's
+/// program): the panel puts a shield on it.
+pub fn asks_owner(cmd: &str) -> bool {
+    matches!(cmd, "users" | "admin-terminal") || cmd.starts_with("phai-roles ")
+}
+
 pub fn launcher_for(live_cd: bool, person: &str) -> Launcher {
     let all = shell::listed_for(live_cd);
     let apps = all
         .iter()
         .map(|&i| {
             let a = &shell::apps()[i];
-            App::new(a.cmd, a.name()).also(a.th).also(a.en).also(a.cmd).icon(a.icon).group(shell::category(a.cmd))
+            let app = App::new(a.cmd, a.name()).also(a.th).also(a.en).also(a.cmd).icon(a.icon).group(shell::category(a.cmd));
+            // Windows' shield: it asks for the owner's password before it opens (main.rs's launch)
+            if asks_owner(a.cmd) { app.badge("shield") } else { app }
         })
         .collect();
     let at = |i: usize| all.iter().position(|&j| j == i);
