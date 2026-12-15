@@ -15,6 +15,7 @@ pub mod medium;
 pub mod packages;
 pub mod random;
 pub mod share;
+pub mod words;
 pub mod tz;
 
 use std::collections::BTreeMap;

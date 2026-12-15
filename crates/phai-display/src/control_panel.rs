@@ -1218,7 +1218,7 @@ pub fn office_error(e: &str) -> String {
     if lower.contains("phaid") || lower.contains("socket") || lower.contains("connect") {
         return "ตัวดูแลระบบของเครื่อง (phaid) ไม่ตอบ ลองใหม่อีกครั้ง".into();
     }
-    format!("ทำไม่สำเร็จ: {e}")
+    format!("ทำไม่สำเร็จ: {}", phai_sys::words::said(e))
 }
 
 /// The page a search finds: the first whose name or words hold what was typed.

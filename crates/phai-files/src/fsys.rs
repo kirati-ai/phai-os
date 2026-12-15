@@ -1145,7 +1145,7 @@ fn people(dir: &Path, level: phai_sys::share::Level, p: &mut Progress, send: &dy
             Ok(done) => {
                 p.done = done.items as usize;
                 for (path, why) in done.failed.iter().take(50) {
-                    let why = if why.contains("os error 95") { "ดิสก์นี้ไม่รองรับการให้สิทธิ์".to_string() } else if why.contains("os error 1)") || why.contains("os error 13") { "ไม่ใช่ของคุณ".to_string() } else { why.clone() };
+                    let why = if why.contains("os error 95") { "ดิสก์นี้ไม่รองรับการให้สิทธิ์".to_string() } else if why.contains("os error 1)") || why.contains("os error 13") { "ไม่ใช่ของคุณ".to_string() } else { phai_sys::words::said(why) };
                     p.errors.push(format!("{}: {why}", name_of(path)));
                 }
                 if done.failed.len() > 50 {
@@ -1186,21 +1186,7 @@ fn name_of(p: &Path) -> String {
 
 /// An error in words people read.
 pub fn thai_error(e: &io::Error) -> String {
-    match e.kind() {
-        io::ErrorKind::PermissionDenied => "ไม่มีสิทธิ์".into(),
-        io::ErrorKind::NotFound => "ไม่พบแล้ว".into(),
-        io::ErrorKind::AlreadyExists => "มีชื่อนี้อยู่แล้ว".into(),
-        io::ErrorKind::StorageFull => "ดิสก์เต็ม".into(),
-        io::ErrorKind::ReadOnlyFilesystem => "ดิสก์นี้เขียนไม่ได้".into(),
-        io::ErrorKind::DirectoryNotEmpty => "โฟลเดอร์ยังมีของอยู่".into(),
-        io::ErrorKind::Interrupted => "ถูกหยุด".into(),
-        _ => match e.raw_os_error() {
-            Some(5) => "อ่านหรือเขียนดิสก์ไม่ได้ (ถอดไดรฟ์ออกหรือเปล่า)".into(),
-            Some(28) => "ดิสก์เต็ม".into(),
-            Some(36) => "ชื่อยาวเกินไป".into(),
-            _ => e.to_string(),
-        },
-    }
+    phai_sys::words::io(e)
 }
 
 /// A rename, else (another drive) a copy then the original removed.

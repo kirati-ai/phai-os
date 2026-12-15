@@ -1020,7 +1020,7 @@ impl Files {
                 self.owner_job = Some(job);
                 self.say(waiting);
             }
-            Err(e) => self.say(format!("ขอสิทธิ์ไม่ได้: {e}")),
+            Err(e) => self.say(format!("ขอสิทธิ์ไม่ได้: {}", phai_sys::words::said(&e.to_string()))),
         }
     }
 

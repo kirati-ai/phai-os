@@ -1960,7 +1960,7 @@ mod desk {
             std::thread::spawn(move || {
                 let _ = tx.send(match phai_ipc::call_with(cmd, args, Some(Duration::from_secs(20))) {
                     Ok(v) => said(&v),
-                    Err(e) => format!("ทำไม่สำเร็จ: {e}"),
+                    Err(e) => format!("ทำไม่สำเร็จ: {}", phai_sys::words::said(&e.to_string())),
                 });
             });
         }
@@ -2018,7 +2018,7 @@ mod desk {
                             let r = phai_ipc::call_with("backup", vec![], Some(Duration::from_secs(600)));
                             let _ = tx.send(match r {
                                 Ok(v) => format!("สำรองเสร็จแล้ว: {}", v.get("file").and_then(|f| f.as_str()).unwrap_or("")),
-                                Err(e) => format!("สำรองไม่สำเร็จ: {e}"),
+                                Err(e) => format!("สำรองไม่สำเร็จ: {}", phai_sys::words::said(&e.to_string())),
                             });
                         });
                     }
@@ -2090,7 +2090,7 @@ mod desk {
                     }
                     self.toast(format!("บันทึกภาพหน้าจอแล้ว: {name}"));
                 }
-                Err(e) => self.toast(format!("บันทึกภาพหน้าจอไม่ได้: {e}")),
+                Err(e) => self.toast(format!("บันทึกภาพหน้าจอไม่ได้: {}", phai_sys::words::said(&e.to_string()))),
             }
         }
 
@@ -2537,7 +2537,7 @@ mod desk {
                         match &self.wifi_seen {
                             None => "Wi-Fi: กำลังดู…".into(),
                             Some(Err(_)) if phai_wifi::wireless_ifaces().is_empty() => "เครื่องนี้ไม่มี Wi-Fi".into(),
-                            Some(Err(e)) => format!("Wi-Fi: {e}"),
+                            Some(Err(e)) => format!("Wi-Fi: {}", phai_sys::words::said(&e.to_string())),
                             Some(Ok((st, nets))) => match st.first() {
                                 None => "เครื่องนี้ไม่มี Wi-Fi".into(),
                                 Some(s) => match s.connected.as_ref().and_then(|p| nets.iter().find(|n| &n.path == p)) {
@@ -4911,7 +4911,7 @@ mod desk {
                     };
                     if let Err(e) = written {
                         self.setup.page = 3;
-                        self.setup.error = vec![format!("{path}: {e}")];
+                        self.setup.error = vec![format!("{path}: {}", phai_sys::words::said(&e.to_string()))];
                         return;
                     }
                     // the language and keyboard chosen go with the system: phai-install copies /etc/phai
@@ -4947,7 +4947,7 @@ mod desk {
                         }
                         Err(e) => {
                             self.setup.page = 3;
-                            self.setup.error = vec![format!("{prog}: {e}")];
+                            self.setup.error = vec![format!("{prog}: {}", phai_sys::words::said(&e.to_string()))];
                         }
                     }
                 }
