@@ -133,6 +133,11 @@ impl ServerManagerEvents for ServerManager {
         self.asked = Some(SrvCtl::Open("phai-roles net"));
     }
 
+    /// ผู้ใช้และ SSH: root's SSH keys, กุญแจ SSH ไผ่ as root (after the owner's password)
+    fn open_keys(&mut self, _sender: &Control) {
+        self.asked = Some(SrvCtl::Open("admin-keys"));
+    }
+
     /// ชื่อเครื่องและเวลา: the name typed becomes the machine's (after the owner's password)
     fn rename_host(&mut self, _sender: &Control) {
         self.asked = Some(SrvCtl::Rename);
@@ -526,6 +531,9 @@ pub fn live(s: &ServerView) -> Live {
     }
     if page != 3 {
         l.hidden.insert("open_net".into());
+    }
+    if page != 5 {
+        l.hidden.insert("open_keys".into());
     }
     if page != 4 {
         l.hidden.extend(RENAME.map(String::from));

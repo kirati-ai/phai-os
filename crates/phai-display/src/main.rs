@@ -2179,6 +2179,11 @@ mod desk {
                 self.ask_owner("เทอร์มินัลผู้ดูแล", "foot");
                 return;
             }
+            // root's SSH keys: กุญแจ SSH ไผ่ as root, after the owner's password
+            if cmd == "admin-keys" {
+                self.ask_owner("กุญแจ SSH ผู้ดูแล", "phai-keys");
+                return;
+            }
             if cmd == "about" {
                 self.open_about();
                 return;
@@ -3281,6 +3286,7 @@ mod desk {
                     self.cp_fill();
                 }
                 Cp::Users => self.ask_owner("ผู้ใช้", "phai-users"),
+                Cp::Keys => self.launch("phai-keys"),
                 Cp::Install => self.launch("phai-center"),
                 Cp::Fonts => self.launch("phai-fonts"),
                 Cp::Restart => self.ask_owner("การเริ่มเครื่องใหม่", "reboot"),

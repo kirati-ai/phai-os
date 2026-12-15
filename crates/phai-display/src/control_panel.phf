@@ -511,6 +511,15 @@ image = "user"
 bounds = [260, 152, 260, 38]
 on_click = "open_users"
 
+# the person's own SSH key and the keys that may log in as them (กุญแจ SSH ไผ่, 2026-12-15)
+[[control]]
+kind = "button"
+id = "open_keys"
+text = "กุญแจ SSH"
+image = "key"
+bounds = [530, 152, 170, 38]
+on_click = "open_keys"
+
 [[control]]
 kind = "label"
 id = "lbl_kb"

@@ -249,7 +249,8 @@ pub fn gather() -> ServerData {
         ("เขตเวลา".into(), std::fs::read_to_string("/etc/timezone").unwrap_or_default().trim().to_string()),
     ];
     d.users = people(&std::fs::read_to_string("/etc/passwd").unwrap_or_default()).into_iter().map(|(n, full)| (full, format!("ชื่อเข้าระบบ {n}"))).collect();
-    let keys = std::fs::read_to_string("/root/.ssh/authorized_keys").unwrap_or_default().lines().filter(|l| l.starts_with("ssh-") || l.starts_with("ecdsa-")).count();
+    // the keys phai-ssh lets in (options and other kinds are not counted), as กุญแจ SSH ไผ่ lists them
+    let keys = std::fs::read_to_string("/root/.ssh/authorized_keys").unwrap_or_default().lines().filter(|l| l.starts_with("ssh-ed25519 ") || l.starts_with("ssh-rsa ")).count();
     d.users.push(("กุญแจ SSH ของผู้ดูแล".into(), format!("{keys} กุญแจ")));
     let mut b: Vec<String> = std::fs::read_dir("/var/backups/phai").into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.ends_with(".phai-backup") || n.contains(".tar")).collect();
     b.sort();

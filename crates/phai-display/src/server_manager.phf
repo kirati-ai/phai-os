@@ -637,6 +637,17 @@ bounds = [236, 470, 200, 38]
 anchor = "left bottom"
 on_click = "open_net"
 
+# ผู้ใช้และ SSH: the server's own (root's) SSH keys in กุญแจ SSH ไผ่, after the owner's password
+[[control]]
+kind = "button"
+id = "open_keys"
+text = "กุญแจ SSH"
+class = "owner"
+image = "key"
+bounds = [236, 470, 200, 38]
+anchor = "left bottom"
+on_click = "open_keys"
+
 # ชื่อเครื่องและเวลา: the machine's name changed after the install (phaid's set-hostname), after the
 # owner's password, below the page's rows (name, .local, time zone)
 [[control]]

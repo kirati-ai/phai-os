@@ -151,7 +151,7 @@ pub fn server() -> bool {
 
 /// Phai Server's programs: a server's tools, not a person's (the owner, 2026-12-03: "ชุดโปรแกรม
 /// ติดตั้ง จะไม่เหมือนกัน เพราะ ต่างใช้คนละหน้าที่").
-pub const SERVER_APPS: [App; 18] = [
+pub const SERVER_APPS: [App; 19] = [
     App { th: "โปรแกรม", en: "Programs", cmd: "programs", icon: "help" },
     App { th: "ตั้งค่าไผ่", en: "Phai Settings", cmd: "settings", icon: "settings" },
     App { th: "จัดการเซิร์ฟเวอร์ไผ่", en: "Phai Server Manager", cmd: "server-manager", icon: "server" },
@@ -176,6 +176,8 @@ pub const SERVER_APPS: [App; 18] = [
     App { th: "เทอร์มินัลผู้ดูแล", en: "Admin terminal", cmd: "admin-terminal", icon: "terminal" },
     App { th: "ล็อกหน้าจอ", en: "Lock screen (Win+L)", cmd: "lock", icon: "key" },
     App { th: "ติดตั้งไผ่", en: "Phai Setup", cmd: "setup", icon: "install" },
+    // the server's own (root's) SSH keys, after the owner's password; a person's own from their desk
+    App { th: "กุญแจ SSH ผู้ดูแล", en: "Admin SSH keys", cmd: "admin-keys", icon: "keys" },
 ];
 
 /// Whether a program of the list is on this machine. Wine left the Desktop's CD on 2026-12-14 (the
@@ -538,7 +540,7 @@ pub fn pins_with(cmd: &str, pin: bool) -> Vec<String> {
 
 // No Firefox, Thunderbird or LibreOffice (the owner, 2026-12-06: "เราต้องถอดออกทั้งหมด เพราะฉันจะเขียนด้วย
 // rust ทั้งหมด"): the web, mail and office come back as Phai's own, in Rust through Phai Studio.
-pub const APPS: [App; 24] = [
+pub const APPS: [App; 26] = [
     App { th: "โปรแกรม", en: "Programs", cmd: "programs", icon: "help" },
     App { th: "ตั้งค่าไผ่", en: "Phai Settings", cmd: "settings", icon: "settings" },
     // ไฟล์ is Phai's own since 2026-12-07 (phai-files, made through Studio), in Thunar's place
@@ -570,6 +572,10 @@ pub const APPS: [App; 24] = [
     App { th: "ฟอนต์ไผ่", en: "Phai Fonts", cmd: "phai-fonts", icon: "fonts" },
     // เพลงไผ่ · Phai Music (phai-music, ด8, 2026-12-11)
     App { th: "เพลงไผ่", en: "Phai Music", cmd: "phai-music", icon: "music" },
+    // กุญแจ SSH ไผ่ (phai-keys, 2026-12-15): the person's own SSH key and the keys that may log in as
+    // them; its root's, after the owner's password (จัดการเซิร์ฟเวอร์ > ผู้ใช้และ SSH)
+    App { th: "กุญแจ SSH ไผ่", en: "Phai SSH Keys", cmd: "phai-keys", icon: "keys" },
+    App { th: "กุญแจ SSH ผู้ดูแล", en: "Admin SSH keys", cmd: "admin-keys", icon: "keys" },
 ];
 
 /// Which of APPS a command line is (by its `cmd`).
@@ -586,7 +592,7 @@ pub enum Owner {
 
 /// Words in an app id (xdg_toplevel.set_app_id) that say which of APPS a window belongs to: the
 /// ids seen on the VM (phai-calc, phai-notes, phai-files, firefox, winefile.exe...).
-const OWNERS: [(&str, &str); 23] = [
+const OWNERS: [(&str, &str); 24] = [
     ("phai-files", "phai-files"),
     ("phai-music", "phai-music"),
     ("phai-player", "phai-player"),
@@ -601,6 +607,7 @@ const OWNERS: [(&str, &str); 23] = [
     ("phai-certificates", "phai-roles cert"),
     ("phai-network", "phai-roles net"),
     ("phai-users", "users"),
+    ("phai-keys", "phai-keys"),
     ("mpv", "mpv --player-operation-mode=pseudo-gui"),
     ("phai-view", "phai-view"),
     ("phai-fonts", "phai-fonts"),
@@ -3104,7 +3111,8 @@ mod tests {
         assert!(find("firefox").is_empty() && find("thunder").is_empty() && find("office").is_empty(), "none of them on Phai (2026-12-06)");
         assert_eq!(find("คลิก"), vec![at("weston-clickdot")]);
         assert_eq!(find("ล็อก"), vec![at("lock")]);
-        assert_eq!(find("ผู้ดูแล"), vec![at("admin-terminal")]);
+        assert_eq!(find("ผู้ดูแล"), vec![at("admin-terminal"), at("admin-keys")]);
+        assert_eq!(find("ssh"), vec![at("phai-keys"), at("admin-keys")]);
         assert_eq!(find("เครื่องคิด"), vec![at("phai-calc")]);
         assert_eq!(find("ไฟล์"), vec![at("phai-files")]);
         assert_eq!(find("").len(), apps().len());

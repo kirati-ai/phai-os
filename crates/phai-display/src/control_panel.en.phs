@@ -49,6 +49,8 @@ new_name.Text = New name
 rename.Text = Rename
 # จัดการผู้ใช้ของเครื่อง
 open_users.Text = Manage this computer's users
+# กุญแจ SSH
+open_keys.Text = SSH keys
 # แป้นพิมพ์ไทย
 lbl_kb.Text = Thai keyboard
 # สลับภาษา: กดปุ่ม ~ (ซ้ายของเลข 1) หรือคลิก ไทย/EN บนแถบเมนู

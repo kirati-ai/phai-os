@@ -77,6 +77,7 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Edit, id: "new_name", text: "ชื่อใหม่", bounds: [606, 576, 230, 38], anchor: 9, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Button, id: "rename", text: "เปลี่ยนชื่อ", bounds: [844, 576, 136, 38], anchor: 9, class: "", image: "edit", font_size: 0, bold: false, on_click: "rename" },
         Control { kind: Kind::Button, id: "open_users", text: "จัดการผู้ใช้ของเครื่อง", bounds: [260, 152, 260, 38], anchor: 3, class: "owner", image: "user", font_size: 0, bold: false, on_click: "open_users" },
+        Control { kind: Kind::Button, id: "open_keys", text: "กุญแจ SSH", bounds: [530, 152, 170, 38], anchor: 3, class: "", image: "key", font_size: 0, bold: false, on_click: "open_keys" },
         Control { kind: Kind::Label, id: "lbl_kb", text: "แป้นพิมพ์ไทย", bounds: [314, 193, 200, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "lbl_switch", text: "สลับภาษา: กดปุ่ม ~ (ซ้ายของเลข 1) หรือคลิก ไทย/EN บนแถบเมนู", bounds: [262, 244, 718, 28], anchor: 3, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "lbl_wine", text: "วาดบนจอของไผ่ (Wayland)", bounds: [314, 77, 400, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
@@ -546,6 +547,7 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("office_pin.Text", "6-digit PIN"),
     ("open_center.Text", "Install Windows programs"),
     ("open_fonts.Text", "Open Fonts"),
+    ("open_keys.Text", "SSH keys"),
     ("open_update.Text", "See updates in the Program Center"),
     ("open_users.Text", "Manage this computer's users"),
     ("p_devices.Text", "Bluetooth & devices"),
@@ -721,6 +723,9 @@ pub trait ControlPanelEvents {
     fn open_users(&mut self, sender: &Control) {
         let _ = sender;
     }
+    fn open_keys(&mut self, sender: &Control) {
+        let _ = sender;
+    }
     fn wine_wayland(&mut self, sender: &Control) {
         let _ = sender;
     }
@@ -882,6 +887,7 @@ pub fn clicked<E: ControlPanelEvents + ?Sized>(events: &mut E, c: &Control) {
         "uninstall" => events.uninstall(c),
         "rename" => events.rename(c),
         "open_users" => events.open_users(c),
+        "open_keys" => events.open_keys(c),
         "wine_wayland" => events.wine_wayland(c),
         "defaults" => events.defaults(c),
         "screen_changed" => events.screen_changed(c),

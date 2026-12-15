@@ -123,3 +123,5 @@ new_hostname.Text = Lower-case letters, digits and -, e.g. office-2
 rename_host.Text = Rename
 # โปรแกรมและเครื่องในออฟฟิศที่ใช้ชื่อเดิมต้องเปลี่ยนเป็นชื่อใหม่ด้วย
 rename_hint.Text = Programs and machines that use the old name must change to the new one
+# กุญแจ SSH
+open_keys.Text = SSH keys

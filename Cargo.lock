@@ -1420,6 +1420,16 @@ name = "phai-json"
 version = "0.1.0"
 
 [[package]]
+name = "phai-keys"
+version = "0.1.0"
+dependencies = [
+ "phai-ssh",
+ "phai-surface",
+ "phai-sys",
+ "phai-ui",
+]
+
+[[package]]
 name = "phai-link"
 version = "0.1.0"
 dependencies = [

@@ -37,6 +37,8 @@ pub enum Cp {
     /// เสียงของระบบ's switch pressed: the person's system sounds on or off (phai-sound on|off).
     Chimes,
     Users,
+    /// กุญแจ SSH ไผ่, the person's own keys
+    Keys,
     /// ฟอนต์ (phai-fonts): the machine's fonts.
     Fonts,
     /// ศูนย์โปรแกรม: to install programs, Windows ones and updates.
@@ -163,7 +165,7 @@ const ON_PAGE: [&[&str]; 19] = [
     // ปรับแต่ง: its three parts' controls are personalize.rs's (MAIN, BACKGROUND, COLOURS)
     &[],
     &["apps", "install_new", "uninstall", "new_name", "rename"],
-    &["g_users", "t_u0", "t_u1", "line0", "line1", "open_users"],
+    &["g_users", "t_u0", "t_u1", "line0", "line1", "open_users", "open_keys"],
     &["g_time", "t_t0", "t_t1", "line0", "line1", "sec_kb", "g_kb", "t_kb", "lbl_kb", "kb_layout", "lbl_switch"],
     &["g_win", "t_w", "lbl_wine", "wine_wayland", "line3", "open_center"],
     &["g_upd", "t_up0", "t_up1", "line0", "line1", "open_update"],
@@ -1414,6 +1416,9 @@ impl ControlPanelEvents for Asked {
     }
     fn open_users(&mut self, _: &Control) {
         self.0 = Some(Cp::Users);
+    }
+    fn open_keys(&mut self, _: &Control) {
+        self.0 = Some(Cp::Keys);
     }
     fn open_fonts(&mut self, _: &Control) {
         self.0 = Some(Cp::Fonts);

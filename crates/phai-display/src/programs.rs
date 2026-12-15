@@ -21,7 +21,7 @@ pub const ID: &str = "programs";
 /// Whether opening `cmd` asks for the owner's password first (ผู้ใช้, เทอร์มินัลผู้ดูแล, a Server role's
 /// program): the panel puts a shield on it.
 pub fn asks_owner(cmd: &str) -> bool {
-    matches!(cmd, "users" | "admin-terminal") || cmd.starts_with("phai-roles ")
+    matches!(cmd, "users" | "admin-terminal" | "admin-keys") || cmd.starts_with("phai-roles ")
 }
 
 pub fn launcher_for(live_cd: bool, person: &str) -> Launcher {
