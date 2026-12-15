@@ -4,8 +4,8 @@
 //! ไฟล์ as Windows' File Explorer is to its people (the owner, 2026-12-07): tabs, ← → ↑ and the
 //! path in parts, the search, ใหม่ / ตัด คัดลอก วาง เปลี่ยนชื่อ แชร์ ลบ / เรียง / มุมมอง / ···, the
 //! places and drives on the left, the files in eight views, the details pane, the status; the
-//! right button's menus, the keys Explorer has (Enter, Backspace, F2, F5, Delete and Shift+Delete,
-//! Ctrl+C X V A, Ctrl+T W L F, Ctrl+Shift+N, Ctrl+Shift+1 to 8), a band to choose many, a name
+//! right button's menus, the keys Explorer has (Enter, Backspace, F2, F3, F4, F5, Delete and Shift+Delete,
+//! Ctrl+C X V A Z, Ctrl+T W L F N, Ctrl+Shift+N, Ctrl+Shift+1 to 8, Alt+Enter, Alt+← → ↑, Alt+D), a band to choose many, a name
 //! typed to jump. Long work goes on its own thread and the status says what it is doing.
 
 use std::collections::HashMap;
@@ -293,6 +293,14 @@ impl Files {
         match self.at() {
             Loc::Dir(p) | Loc::Search(p, _) => Some(p),
             Loc::Trash | Loc::Machine | Loc::People | Loc::Person(_) => None,
+        }
+    }
+
+    /// The address box takes the keyboard, its words chosen (Ctrl+L, Alt+D, F4).
+    fn focus_path(&mut self) {
+        self.live.focus = Some("path".into());
+        if let Some(e) = self.live.edits.get_mut("path") {
+            e.select_all();
         }
     }
 
@@ -2065,13 +2073,8 @@ impl Program for Files {
             K::Ctrl('h', false) => self.command("show_hidden"),
             K::Ctrl('t', false) => self.new_tab(Loc::Dir(self.home.clone())),
             K::Ctrl('w', false) => self.close_tab(self.shown),
-            K::Ctrl('l', false) => {
-                self.live.focus = Some("path".into());
-                if let Some(e) = self.live.edits.get_mut("path") {
-                    e.select_all();
-                }
-            }
-            K::Ctrl('f' | 'e', false) => {
+            K::Ctrl('l', false) | K::F(4) => self.focus_path(),
+            K::Ctrl('f' | 'e', false) | K::F(3) => {
                 self.live.focus = Some("find".into());
                 if let Some(e) = self.live.edits.get_mut("find") {
                     e.select_all();
@@ -2164,6 +2167,21 @@ impl Program for Files {
 
     fn order(&mut self) -> Option<Order> {
         self.order.take()
+    }
+
+    /// Explorer's keys with Alt (the owner, 2026-12-15: "อยากได้ shortcut หรือกดปุ่มต่างๆ เหมือน windows เลย"):
+    /// Alt+Enter คุณสมบัติ, Alt+← → back and forward, Alt+↑ up a folder, Alt+D the address.
+    fn alt(&mut self, a: phai_ui::drawn::Alt) {
+        use phai_ui::drawn::{Alt, Key as K};
+        let Alt::With(k, false, false) = a else { return };
+        match k {
+            K::Enter => self.properties(),
+            K::Left => <Files as FilesEvents>::back(self, &FORM.controls[0]),
+            K::Right => <Files as FilesEvents>::forward(self, &FORM.controls[0]),
+            K::Up => <Files as FilesEvents>::up(self, &FORM.controls[0]),
+            K::Char('d') => self.focus_path(),
+            _ => {}
+        }
     }
 
     fn closing(&mut self) {

@@ -417,6 +417,12 @@ mod desk {
     const KEY_A: u16 = 30;
     /// The I key, for Win+I.
     const KEY_I: u16 = 23;
+    /// E, D, S and R, for Win+E (ไฟล์ไผ่), Win+D (the desktop), Win+S and Win+R (find a program),
+    /// Win+Shift+S (a picture of the screen).
+    const KEY_E: u16 = 18;
+    const KEY_D: u16 = 32;
+    const KEY_S: u16 = 31;
+    const KEY_R: u16 = 19;
     /// Where the settings window keeps what a person chose.
     const SETTINGS_FILE: &str = "/etc/phai/desktop.conf";
 
@@ -652,6 +658,8 @@ mod desk {
         phai_menu: Option<phai_surface::menu::Menu>,
         /// The Win key pressed with no other key yet (let go, it opens the program panel).
         meta_alone: bool,
+        /// Win+D: the windows it put down, to be brought back by Win+D again (as Windows' Show desktop).
+        desktop_shown: Vec<Key>,
         recent: Vec<String>,
         snap_menu: Option<Key>,
         light_since: Option<(Key, Instant)>,
@@ -1217,6 +1225,7 @@ mod desk {
             snap_hint: None,
             phai_menu: None,
             meta_alone: false,
+            desktop_shown: Vec::new(),
             recent: vec![],
             snap_menu: None,
             light_since: None,
@@ -5655,6 +5664,30 @@ mod desk {
             self.ghost_damage = area;
         }
 
+        /// Win+D: every window put down, the desktop in view; again, those same windows back as they
+        /// were (unless one was opened or brought up since: then only putting down, as Windows does).
+        fn show_desktop(&mut self) {
+            let up: Vec<Key> = self.wins.iter().filter(|w| !w.minimized && w.placed && !(w.client == ABOUT && matches!(w.toplevel, SUDO_WIN))).map(|w| (w.client, w.toplevel)).collect();
+            if up.is_empty() && !self.desktop_shown.is_empty() {
+                for key in std::mem::take(&mut self.desktop_shown) {
+                    if let Some(i) = self.index(key) {
+                        self.wins[i].minimized = false;
+                        self.raise(key);
+                        self.set_focus(Some(key));
+                    }
+                }
+            } else {
+                for key in &up {
+                    if let Some(i) = self.index(*key) {
+                        self.wins[i].minimized = true;
+                    }
+                }
+                self.desktop_shown = up;
+                self.set_focus(None);
+            }
+            self.full = true;
+        }
+
         fn minimize(&mut self, i: usize) {
             // it fades where it stands, or pours into its dock tile when the genie is chosen
             let tile = self.dock_tile(i).filter(|_| self.settings.genie);
@@ -7403,10 +7436,27 @@ mod desk {
                 self.snap_key(code);
                 return;
             }
-            // Ctrl+Alt+Esc: บังคับปิดโปรแกรม (as the Mac's Force Quit), in the middle of the screen
-            if value == 1 && code == phai_input::KEY_ESC && self.kb.ctrl && self.kb.alt && !self.bare() {
+            // Ctrl+Alt+Esc: บังคับปิดโปรแกรม (as the Mac's Force Quit), in the middle of the screen; Ctrl+Shift+Esc
+            // too, where Windows' hands look for the Task Manager
+            if value == 1 && code == phai_input::KEY_ESC && self.kb.ctrl && (self.kb.alt || self.kb.shift) && !self.bare() {
                 let (w, h) = (self.w(), self.h());
                 self.force_quit_list((w / 2 - 120, h / 3));
+                return;
+            }
+            // Windows' keys with Win (the owner, 2026-12-15: "อยากได้ shortcut หรือกดปุ่มต่างๆ เหมือน windows เลย"):
+            // Win+E ไฟล์ไผ่, Win+D the desktop and back, Win+S / Win+R the program panel to type a name,
+            // Win+Shift+S a picture of the screen
+            if value == 1 && self.kb.meta && !self.bare() && matches!(code, KEY_E | KEY_D | KEY_S | KEY_R) {
+                match code {
+                    KEY_E => self.launch("phai-files"),
+                    KEY_D => self.show_desktop(),
+                    KEY_S if self.kb.shift => self.screenshot(),
+                    _ => {
+                        if self.menu.is_none() {
+                            self.toggle_menu();
+                        }
+                    }
+                }
                 return;
             }
             // Win+I: แผงควบคุม
