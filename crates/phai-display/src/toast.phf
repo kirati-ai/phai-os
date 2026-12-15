@@ -2,7 +2,8 @@
 # Phai Studio (the owner, 2026-12-08: "ทุกอย่าง ต้องออกจาก phai studio ทั้งหมด"): one button of water,
 # its words in the middle, not bold (the owner, 2026-12-06: the same water as every button). It is not
 # pressed: toast.rs says the words and where it stands (as wide as its words, under the menu bar,
-# dropping in); Studio writes toast_ui.rs.
+# dropping in); Studio writes toast_ui.rs. Class `toast`: the same water, denser (desktop.css), as it drops
+# over a window's title, whose words showed through the clear glass (QEMU Server, 2026-12-15).
 format = 1
 
 [form]
@@ -16,5 +17,6 @@ theme = "desktop.css"
 kind = "button"
 id = "toast"
 text = "ภาษาไทย (เกษมณี)"
+class = "toast"
 bounds = [0, 0, 160, 30]
 anchor = "left top right bottom"

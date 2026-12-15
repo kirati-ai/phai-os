@@ -173,3 +173,5 @@ button.danger.outline:hover { background: rgba(239, 68, 68, 0.18); }
 
 /* the security page's veil (secure.phf, Ctrl+Alt+Delete): the grove dimmed, square, nothing round it */
 #shade { background: rgba(0, 0, 0, 0.55); backdrop-filter: none; border-radius: 0px; border-width: 0px; box-shadow: none; }
+/* a toast (toast.phf): the buttons' water, denser, so a window's title under it does not show through */
+button.toast { background: var(--glass-strong); backdrop-filter: blur(16px); }

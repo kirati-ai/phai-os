@@ -12,7 +12,7 @@ pub static FORM: Form = Form {
     title: "ข้อความสั้น",
     size: [160, 30],
     controls: &[
-        Control { kind: Kind::Button, id: "toast", text: "ภาษาไทย (เกษมณี)", bounds: [0, 0, 160, 30], anchor: 15, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Button, id: "toast", text: "ภาษาไทย (เกษมณี)", bounds: [0, 0, 160, 30], anchor: 15, class: "toast", image: "", font_size: 0, bold: false, on_click: "" },
     ],
 };
 
