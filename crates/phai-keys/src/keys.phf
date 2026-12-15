@@ -33,13 +33,13 @@ bounds = [24, 104, 110, 26]
 [[control]]
 kind = "label"
 id = "v_mine"
-bounds = [140, 104, 556, 26]
+bounds = [140, 104, 400, 26]
 
 [[control]]
 kind = "label"
 id = "v_public"
 class = "dim"
-bounds = [24, 134, 672, 26]
+bounds = [24, 134, 516, 26]
 
 [[control]]
 kind = "button"
@@ -58,30 +58,36 @@ image = "copy"
 on_click = "copy"
 bounds = [24, 168, 230, 38]
 
+# the public key as a QR code, for a phone's SSH program to scan (phai-qr; one module three pixels)
+[[control]]
+kind = "picture"
+id = "qr"
+bounds = [561, 100, 135, 135]
+
 [[control]]
 kind = "panel"
 id = "line1"
 class = "line"
-bounds = [24, 222, 672, 1]
+bounds = [24, 240, 672, 1]
 
 [[control]]
 kind = "label"
 id = "allowed_title"
 text = "กุญแจที่เข้าเครื่องนี้ได้"
 class = "heading"
-bounds = [24, 236, 672, 34]
+bounds = [24, 254, 672, 34]
 
 [[control]]
 kind = "label"
 id = "allowed_note"
 class = "dim wrap"
-bounds = [24, 272, 672, 44]
+bounds = [24, 290, 672, 44]
 
 [[control]]
 kind = "list"
 id = "allowed"
 text = "ยังไม่มีกุญแจที่เข้าเครื่องนี้ได้"
-bounds = [24, 320, 672, 170]
+bounds = [24, 338, 672, 152]
 
 [[control]]
 kind = "button"

@@ -12,3 +12,4 @@ phai-ui = { path = "../../../phai-studio/crates/phai-ui", default-features = fal
 phai-surface = { path = "../../../phai-studio/crates/phai-surface" }
 phai-ssh = { path = "../phai-ssh" }
 phai-sys = { path = "../phai-sys" }
+phai-qr = { path = "../phai-qr" }

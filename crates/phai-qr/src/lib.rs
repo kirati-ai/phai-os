@@ -436,6 +436,23 @@ impl Code {
         format!("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {w} {w}\" shape-rendering=\"crispEdges\"><rect width=\"{w}\" height=\"{w}\" fill=\"#fff\"/><path d=\"{path}\" fill=\"#000\"/></svg>")
     }
 
+    /// Pixels (R G B A), one pixel a module, `quiet` light modules round it: its side and its
+    /// pixels. A screen draws it at its own size by the nearest pixel, so the edges stay sharp
+    /// (lifted from phai-roles' VPN window, 2026-12-15, for กุญแจ SSH ไผ่ too).
+    pub fn to_rgba(&self, quiet: usize) -> (usize, Vec<u8>) {
+        let side = self.size + 2 * quiet;
+        let mut rgba = vec![255u8; side * side * 4];
+        for y in 0..self.size {
+            for x in 0..self.size {
+                if self.get(x, y) {
+                    let i = ((y + quiet) * side + x + quiet) * 4;
+                    rgba[i..i + 3].fill(0);
+                }
+            }
+        }
+        (side, rgba)
+    }
+
     /// Lines for the Linux text console: two rows of modules per line with ▀ ▄ █, light modules
     /// drawn and dark ones left as the console's black, `quiet` light modules around.
     pub fn to_console(&self, quiet: usize) -> Vec<String> {

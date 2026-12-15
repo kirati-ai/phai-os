@@ -57,6 +57,14 @@ impl Keys {
         match store::own_key(&self.home) {
             Some((line, fp)) => {
                 self.live.set_text("v_mine", fp);
+                // the same line as a QR code (version 5-6 for an Ed25519 line; a longer one has none)
+                match phai_qr::encode(line.as_bytes(), phai_qr::Level::L) {
+                    Ok(code) => {
+                        let (side, rgba) = code.to_rgba(4);
+                        self.live.set_image("qr", side, side, rgba);
+                    }
+                    Err(_) => self.live.clear_image("qr"),
+                }
                 self.live.set_text("v_public", line);
                 // one in the place of the other: สร้างกุญแจ until there is one, then คัดลอก
                 self.live.hidden.insert("make".into());
@@ -64,6 +72,7 @@ impl Keys {
             }
             None => {
                 self.live.set_text("v_mine", "ยังไม่มีกุญแจ");
+                self.live.clear_image("qr");
                 self.live.set_text("v_public", "กด สร้างกุญแจ ไผ่สร้างให้ทันที (Ed25519)");
                 self.live.hidden.remove("make");
                 self.live.hidden.insert("copy".into());
@@ -228,10 +237,12 @@ mod tests {
         std::fs::create_dir_all(&home).unwrap();
         let mut k = Keys::open(home.clone(), "tester", "phai");
         assert_eq!(k.live.text["v_mine"], "ยังไม่มีกุญแจ");
+        assert!(!k.live.images.contains_key("qr"));
         assert!(k.live.hidden.contains("copy") && k.live.off.contains("remove"));
         k.make(&FORM.controls[0]);
         assert!(k.live.text["v_mine"].starts_with("SHA256:"));
         assert!(k.live.hidden.contains("make") && !k.live.hidden.contains("copy"), "made: no second one, คัดลอก in its place");
+        assert!(k.live.images["qr"].w >= 37, "its QR code");
         k.copy(&FORM.controls[0]);
         assert!(k.clipboard_out().unwrap().ends_with(" tester@phai"));
         assert_eq!(k.clipboard_out(), None, "copied once");

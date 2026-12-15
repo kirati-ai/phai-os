@@ -223,19 +223,7 @@ pub fn device_name(typed: &str, user: &str, cfg: &VpnConfig) -> Result<String, S
 /// round it: its side in pixels and its pixels (R G B A), one pixel a module; the screen draws it
 /// at its own size by the nearest pixel, so the edges stay sharp. None when it does not fit.
 pub fn qr_picture(text: &str) -> Option<(usize, Vec<u8>)> {
-    let code = phai_qr::encode(text.as_bytes(), phai_qr::Level::L).ok()?;
-    let quiet = 4;
-    let side = code.size + 2 * quiet;
-    let mut rgba = vec![255u8; side * side * 4];
-    for y in 0..code.size {
-        for x in 0..code.size {
-            if code.get(x, y) {
-                let i = ((y + quiet) * side + x + quiet) * 4;
-                rgba[i..i + 3].fill(0);
-            }
-        }
-    }
-    Some((side, rgba))
+    Some(phai_qr::encode(text.as_bytes(), phai_qr::Level::L).ok()?.to_rgba(4))
 }
 
 /// The secret in an otpauth URI (`...?secret=BASE32&...`), for typing into a code app.

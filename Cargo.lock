@@ -1423,6 +1423,7 @@ version = "0.1.0"
 name = "phai-keys"
 version = "0.1.0"
 dependencies = [
+ "phai-qr",
  "phai-ssh",
  "phai-surface",
  "phai-sys",
