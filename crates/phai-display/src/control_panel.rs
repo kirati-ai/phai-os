@@ -207,14 +207,14 @@ const PRINTER_ONLY: &[&str] = &[
 
 /// พลังงานและแบตเตอรี่'s controls.
 const POWER: &[&str] = &[
-    "g_batt", "t_batt", "batt_pct", "batt_state", "batt_health", "lbl_saver_now", "saver_now", "sec_plan", "head_ac", "head_dc", "g_plan", "t_mode", "lbl_mode", "mode_ac", "mode_dc", "l_plan0", "t_off", "lbl_off", "off_ac", "off_dc", "l_plan1", "t_sleep", "lbl_sleep", "sleep_ac",
+    "g_batt", "t_batt", "batt_pct", "batt_state", "batt_health", "lbl_saver_now", "saver_now", "sec_plan", "head_ac", "head_dc", "g_plan", "t_mode", "lbl_mode", "mode_ac", "mode_dc", "l_plan0", "t_lock", "lbl_lock", "lock_ac", "lock_dc", "l_plan4", "t_off", "lbl_off", "off_ac", "off_dc", "l_plan1", "t_sleep", "lbl_sleep", "sleep_ac",
     "sleep_dc", "l_plan2", "t_lid", "lbl_lid", "lid_ac", "lid_dc", "l_plan3", "t_button", "lbl_button", "button_ac", "button_dc", "sec_use", "g_use", "lbl_dim_first", "dim_first", "l_use0", "lbl_keep_full", "keep_full", "l_use1", "lbl_wake_lock", "wake_lock", "l_use2", "power_defaults",
     "sec_batt", "g_battery", "lbl_saver_at", "saver_at", "l_bat0", "lbl_saver_dim", "saver_dim", "l_bat1", "lbl_low", "low_at", "l_bat2", "lbl_crit", "critical_at", "critical_do",
 ];
 
 /// What the battery side of the page is: hidden on a machine with no battery.
 const BATTERY_ONLY: &[&str] = &[
-    "batt_health", "lbl_saver_now", "saver_now", "head_dc", "mode_dc", "off_dc", "sleep_dc", "lid_dc", "button_dc", "sec_batt", "g_battery", "lbl_saver_at", "saver_at", "l_bat0", "lbl_saver_dim", "saver_dim", "l_bat1", "lbl_low", "low_at", "l_bat2", "lbl_crit", "critical_at", "critical_do",
+    "batt_health", "lbl_saver_now", "saver_now", "head_dc", "mode_dc", "lock_dc", "off_dc", "sleep_dc", "lid_dc", "button_dc", "sec_batt", "g_battery", "lbl_saver_at", "saver_at", "l_bat0", "lbl_saver_dim", "saver_dim", "l_bat1", "lbl_low", "low_at", "l_bat2", "lbl_crit", "critical_at", "critical_do",
 ];
 
 /// Always shown: the person, the pages, the search, the page's name.
@@ -274,6 +274,8 @@ pub struct View {
     /// พลังงานและแบตเตอรี่: the settings, what the machine can do, the battery now, the saver on.
     pub power: crate::power::Settings,
     pub power_caps: crate::power::Caps,
+    /// The office's policy for the person logged in: the screen locked after at most this many minutes.
+    pub lock_most: Option<u32>,
     pub battery: Option<crate::power::Reading>,
     pub saver: bool,
     /// เครื่องพิมพ์: the machine's printers; what the chosen one said of itself (its address and
@@ -783,12 +785,16 @@ fn print_page(l: &mut Live, v: &View) {
 
 /// The page's choices read back into settings: what was chosen in each combo and switch; what
 /// cannot be read (a combo the machine does not offer) keeps `old`.
-pub fn power_from(l: &Live, caps: &crate::power::Caps, old: &crate::power::Settings) -> crate::power::Settings {
+pub fn power_from(l: &Live, caps: &crate::power::Caps, most: Option<u32>, old: &crate::power::Settings) -> crate::power::Settings {
     use crate::power::*;
     let mut s = old.clone();
     let pick = |id: &str| l.chosen_index(id);
+    let locks = lock_offered(most);
     for (src, sfx) in [(Source::Plugged, "ac"), (Source::Battery, "dc")] {
         let e = s.each_mut(src);
+        if let Some(m) = pick(&format!("lock_{sfx}")).and_then(|i| locks.get(i)) {
+            e.lock = *m;
+        }
         if caps.modes.any() {
             if let Some(m) = pick(&format!("mode_{sfx}")).and_then(|i| Mode::ALL.get(i)) {
                 e.mode = *m;
@@ -857,6 +863,16 @@ fn power_page(l: &mut Live, v: &View) {
     }
     // the grid, each source's column
     let modes: Vec<String> = if caps.modes.any() { Mode::ALL.iter().map(|m| m.words(en).to_string()).collect() } else { vec![if en { "Set by the machine" } else { "ตามเครื่อง" }.to_string()] };
+    // the lock: under an office's policy only what it allows, and the row says so
+    let locks = lock_offered(v.lock_most);
+    let lock_words: Vec<String> = locks.iter().map(|&m| minutes_words(m, if en { "Never" } else { "ไม่ล็อก" }, en)).collect();
+    if let Some(m) = v.lock_most.filter(|&m| m > 0) {
+        let most = minutes_words(m, "", en);
+        l.set_text("lbl_lock", if en { format!("Lock after (office: at most {most})") } else { format!("ล็อกหน้าจอ (ออฟฟิศกำหนดไม่เกิน {most})") });
+    } else {
+        // the form's own words again (another person, with no policy, logged in since)
+        l.text.remove("lbl_lock");
+    }
     let offs: Vec<String> = MINUTES.iter().map(|&m| minutes_words(m, if en { "Never" } else { "ไม่ปิด" }, en)).collect();
     let sleeps: Vec<String> = if caps.sleep.is_some() { MINUTES.iter().map(|&m| minutes_words(m, if en { "Never" } else { "ไม่พัก" }, en)).collect() } else { vec![if en { "Cannot sleep" } else { "พักเครื่องไม่ได้" }.to_string()] };
     let words = |v: &[Act]| v.iter().map(|a| a.words(en).to_string()).collect::<Vec<_>>();
@@ -864,6 +880,9 @@ fn power_page(l: &mut Live, v: &View) {
         let e = set.each(src);
         l.set_items(&format!("mode_{sfx}"), modes.clone());
         l.choose(&format!("mode_{sfx}"), Some(if caps.modes.any() { Mode::ALL.iter().position(|m| *m == e.mode).unwrap_or(1) } else { 0 }));
+        l.set_items(&format!("lock_{sfx}"), lock_words.clone());
+        let lock = lock_minutes(e.lock, v.lock_most);
+        l.choose(&format!("lock_{sfx}"), locks.iter().position(|&m| m == lock).or(Some(0)));
         l.set_items(&format!("off_{sfx}"), offs.clone());
         l.choose(&format!("off_{sfx}"), MINUTES.iter().position(|&m| m == e.screen_off));
         l.set_items(&format!("sleep_{sfx}"), sleeps.clone());
@@ -1783,10 +1802,31 @@ mod tests {
         assert_eq!(l.combos["off_ac"].items[l.chosen_index("off_ac").unwrap()], "45 นาที");
         assert_eq!(l.combos["sleep_dc"].items[l.chosen_index("sleep_dc").unwrap()], "ไม่พัก");
         assert_eq!(l.combos["saver_at"].items[l.chosen_index("saver_at").unwrap()], "ตลอดเวลา");
-        assert_eq!(power_from(&l, &caps, &Settings::default()), set, "read back the same");
+        assert_eq!(power_from(&l, &caps, None, &Settings::default()), set, "read back the same");
+        assert_eq!(l.combos["lock_ac"].items[l.chosen_index("lock_ac").unwrap()], "5 นาที");
+        assert_eq!(l.combos["lock_dc"].items[0], "ไม่ล็อก");
         // a choice changed in the form is read
         l.choose("button_dc", Some(2));
-        assert_eq!(power_from(&l, &caps, &set).dc.button, Act::Shutdown, "{:?}", l.combos["button_dc"].items);
+        l.choose("lock_dc", Some(0));
+        assert_eq!(power_from(&l, &caps, None, &set).dc.lock, 0, "never");
+        // the office's 10 minutes: only up to them, the row says so, and a later choice shows as theirs
+        let mut set30 = set.clone();
+        set30.ac.lock = 30;
+        let mut lo = Live::default();
+        refresh(&mut lo, &View { page: 10, power: set30.clone(), power_caps: caps.clone(), battery, lock_most: Some(10), ..View::default() });
+        assert_eq!(lo.text["lbl_lock"], "ล็อกหน้าจอ (ออฟฟิศกำหนดไม่เกิน 10 นาที)");
+        assert_eq!(lo.combos["lock_ac"].items, ["1 นาที", "2 นาที", "3 นาที", "5 นาที", "10 นาที"]);
+        assert_eq!(lo.chosen_index("lock_ac"), Some(4));
+        lo.choose("lock_ac", Some(1));
+        assert_eq!(power_from(&lo, &caps, Some(10), &set30).ac.lock, 2);
+        // the policy gone (another person): the form's own words back
+        refresh(&mut lo, &View { page: 10, power: set30, power_caps: caps.clone(), battery, ..View::default() });
+        assert!(!lo.text.contains_key("lbl_lock") && lo.combos["lock_ac"].items[0] == "ไม่ล็อก");
+        // no battery: no battery column, the lock's too
+        let mut lm = Live::default();
+        refresh(&mut lm, &View { page: 10, power: set.clone(), power_caps: caps.clone(), ..View::default() });
+        assert!(lm.hidden.contains("lock_dc") && lm.hidden.contains("off_dc") && !lm.hidden.contains("lock_ac"));
+        assert_eq!(power_from(&l, &caps, None, &set).dc.button, Act::Shutdown, "{:?}", l.combos["button_dc"].items);
         // nothing over another and all inside, among what shows
         let shown: Vec<_> = FORM.controls.iter().filter(|c| POWER.contains(&c.id) && !l.hidden.contains(c.id)).collect();
         for a in &shown {
@@ -1808,7 +1848,7 @@ mod tests {
         assert!(l.hidden.contains("lid_ac") && l.text["lbl_lid"].contains("ไม่มีฝาจอ"));
         assert!(BATTERY_ONLY.iter().all(|id| l.hidden.contains(*id)), "no battery: its side hidden");
         assert_eq!(l.text["batt_pct"], "ใช้ไฟบ้าน");
-        assert_eq!(power_from(&l, &small, &set).dc.lid, Act::Hibernate, "a lid not shown is not read");
+        assert_eq!(power_from(&l, &small, None, &set).dc.lid, Act::Hibernate, "a lid not shown is not read");
         // a machine that cannot sleep says so in its combo
         let mut l = Live::default();
         refresh(&mut l, &View { page: 10, power: set, power_caps: Caps { sleep: None, ..caps }, ..View::default() });

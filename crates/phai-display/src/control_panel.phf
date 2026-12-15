@@ -1575,7 +1575,7 @@ bounds = [824, 148, 142, 22]
 kind = "panel"
 id = "g_plan"
 class = "group"
-bounds = [260, 172, 720, 202]
+bounds = [260, 172, 720, 240]
 
 [[control]]
 kind = "picture"
@@ -1612,199 +1612,232 @@ bounds = [312, 218, 654, 1]
 
 [[control]]
 kind = "picture"
+id = "t_lock"
+class = "tile tile-orange"
+image = "key"
+bounds = [276, 225, 24, 24]
+
+[[control]]
+kind = "label"
+id = "lbl_lock"
+text = "ล็อกหน้าจอหลังจากไม่ได้ใช้"
+bounds = [312, 223, 350, 28]
+
+[[control]]
+kind = "combo"
+id = "lock_ac"
+items = ["5 นาที"]
+on_change = "power_changed"
+bounds = [672, 220, 142, 34]
+
+[[control]]
+kind = "combo"
+id = "lock_dc"
+items = ["3 นาที"]
+on_change = "power_changed"
+bounds = [824, 220, 142, 34]
+
+[[control]]
+kind = "panel"
+id = "l_plan4"
+class = "line"
+bounds = [312, 256, 654, 1]
+
+[[control]]
+kind = "picture"
 id = "t_off"
 class = "tile tile-blue"
 image = "night"
-bounds = [276, 225, 24, 24]
+bounds = [276, 263, 24, 24]
 
 [[control]]
 kind = "label"
 id = "lbl_off"
 text = "ปิดจอหลังจากไม่ได้ใช้"
-bounds = [312, 223, 350, 28]
+bounds = [312, 261, 350, 28]
 
 [[control]]
 kind = "combo"
 id = "off_ac"
 items = ["10 นาที"]
 on_change = "power_changed"
-bounds = [672, 220, 142, 34]
+bounds = [672, 258, 142, 34]
 
 [[control]]
 kind = "combo"
 id = "off_dc"
 items = ["10 นาที"]
 on_change = "power_changed"
-bounds = [824, 220, 142, 34]
+bounds = [824, 258, 142, 34]
 
 [[control]]
 kind = "panel"
 id = "l_plan1"
 class = "line"
-bounds = [312, 256, 654, 1]
+bounds = [312, 294, 654, 1]
 
 [[control]]
 kind = "picture"
 id = "t_sleep"
 class = "tile tile-violet"
 image = "clock"
-bounds = [276, 263, 24, 24]
+bounds = [276, 301, 24, 24]
 
 [[control]]
 kind = "label"
 id = "lbl_sleep"
 text = "พักเครื่องหลังจากไม่ได้ใช้"
-bounds = [312, 261, 350, 28]
+bounds = [312, 299, 350, 28]
 
 [[control]]
 kind = "combo"
 id = "sleep_ac"
 items = ["30 นาที"]
 on_change = "power_changed"
-bounds = [672, 258, 142, 34]
+bounds = [672, 296, 142, 34]
 
 [[control]]
 kind = "combo"
 id = "sleep_dc"
 items = ["30 นาที"]
 on_change = "power_changed"
-bounds = [824, 258, 142, 34]
+bounds = [824, 296, 142, 34]
 
 [[control]]
 kind = "panel"
 id = "l_plan2"
 class = "line"
-bounds = [312, 294, 654, 1]
+bounds = [312, 332, 654, 1]
 
 [[control]]
 kind = "picture"
 id = "t_lid"
 class = "tile tile-teal"
 image = "window"
-bounds = [276, 301, 24, 24]
+bounds = [276, 339, 24, 24]
 
 [[control]]
 kind = "label"
 id = "lbl_lid"
 text = "เมื่อพับจอ"
-bounds = [312, 299, 350, 28]
+bounds = [312, 337, 350, 28]
 
 [[control]]
 kind = "combo"
 id = "lid_ac"
 items = ["พักเครื่อง"]
 on_change = "power_changed"
-bounds = [672, 296, 142, 34]
+bounds = [672, 334, 142, 34]
 
 [[control]]
 kind = "combo"
 id = "lid_dc"
 items = ["พักเครื่อง"]
 on_change = "power_changed"
-bounds = [824, 296, 142, 34]
+bounds = [824, 334, 142, 34]
 
 [[control]]
 kind = "panel"
 id = "l_plan3"
 class = "line"
-bounds = [312, 332, 654, 1]
+bounds = [312, 370, 654, 1]
 
 [[control]]
 kind = "picture"
 id = "t_button"
 class = "tile tile-pink"
 image = "power"
-bounds = [276, 339, 24, 24]
+bounds = [276, 377, 24, 24]
 
 [[control]]
 kind = "label"
 id = "lbl_button"
 text = "เมื่อกดปุ่มเปิดปิด"
-bounds = [312, 337, 350, 28]
+bounds = [312, 375, 350, 28]
 
 [[control]]
 kind = "combo"
 id = "button_ac"
 items = ["พักเครื่อง"]
 on_change = "power_changed"
-bounds = [672, 334, 142, 34]
+bounds = [672, 372, 142, 34]
 
 [[control]]
 kind = "combo"
 id = "button_dc"
 items = ["พักเครื่อง"]
 on_change = "power_changed"
-bounds = [824, 334, 142, 34]
+bounds = [824, 372, 142, 34]
 
 [[control]]
 kind = "label"
 id = "sec_use"
 text = "การใช้งาน"
 class = "section"
-bounds = [262, 386, 340, 22]
+bounds = [262, 424, 340, 22]
 
 [[control]]
 kind = "panel"
 id = "g_use"
 class = "group"
-bounds = [260, 410, 354, 172]
+bounds = [260, 448, 354, 172]
 
 [[control]]
 kind = "label"
 id = "lbl_dim_first"
 text = "หรี่จอก่อนปิดจอ"
-bounds = [276, 424, 270, 28]
+bounds = [276, 462, 270, 28]
 
 [[control]]
 kind = "checkbox"
 id = "dim_first"
 class = "switch"
 on_click = "power_changed"
-bounds = [554, 425, 46, 26]
+bounds = [554, 463, 46, 26]
 
 [[control]]
 kind = "panel"
 id = "l_use0"
 class = "line"
-bounds = [276, 458, 324, 1]
+bounds = [276, 496, 324, 1]
 
 [[control]]
 kind = "label"
 id = "lbl_keep_full"
 text = "ไม่ปิดจอเมื่อโปรแกรมเต็มจอ"
-bounds = [276, 464, 270, 28]
+bounds = [276, 502, 270, 28]
 
 [[control]]
 kind = "checkbox"
 id = "keep_full"
 class = "switch"
 on_click = "power_changed"
-bounds = [554, 465, 46, 26]
+bounds = [554, 503, 46, 26]
 
 [[control]]
 kind = "panel"
 id = "l_use1"
 class = "line"
-bounds = [276, 498, 324, 1]
+bounds = [276, 536, 324, 1]
 
 [[control]]
 kind = "label"
 id = "lbl_wake_lock"
 text = "ถามรหัสผ่านเมื่อตื่นจากการพัก"
-bounds = [276, 504, 270, 28]
+bounds = [276, 542, 270, 28]
 
 [[control]]
 kind = "checkbox"
 id = "wake_lock"
 class = "switch"
 on_click = "power_changed"
-bounds = [554, 505, 46, 26]
+bounds = [554, 543, 46, 26]
 
 [[control]]
 kind = "panel"
 id = "l_use2"
 class = "line"
-bounds = [276, 538, 324, 1]
+bounds = [276, 576, 324, 1]
 
 [[control]]
 kind = "button"
@@ -1813,97 +1846,97 @@ text = "คืนค่าเริ่มต้น"
 class = "flat"
 image = "restore"
 on_click = "power_defaults"
-bounds = [276, 542, 200, 30]
+bounds = [276, 580, 200, 30]
 
 [[control]]
 kind = "label"
 id = "sec_batt"
 text = "แบตเตอรี่"
 class = "section"
-bounds = [628, 386, 340, 22]
+bounds = [628, 424, 340, 22]
 
 [[control]]
 kind = "panel"
 id = "g_battery"
 class = "group"
-bounds = [626, 410, 354, 172]
+bounds = [626, 448, 354, 172]
 
 [[control]]
 kind = "label"
 id = "lbl_saver_at"
 text = "ประหยัดแบตเมื่อเหลือ"
-bounds = [642, 424, 180, 28]
+bounds = [642, 462, 180, 28]
 
 [[control]]
 kind = "combo"
 id = "saver_at"
 items = ["20%"]
 on_change = "power_changed"
-bounds = [826, 421, 140, 34]
+bounds = [826, 459, 140, 34]
 
 [[control]]
 kind = "panel"
 id = "l_bat0"
 class = "line"
-bounds = [642, 458, 324, 1]
+bounds = [642, 496, 324, 1]
 
 [[control]]
 kind = "label"
 id = "lbl_saver_dim"
 text = "ลดแสงจอขณะประหยัดแบต"
-bounds = [642, 464, 260, 28]
+bounds = [642, 502, 260, 28]
 
 [[control]]
 kind = "checkbox"
 id = "saver_dim"
 class = "switch"
 on_click = "power_changed"
-bounds = [920, 465, 46, 26]
+bounds = [920, 503, 46, 26]
 
 [[control]]
 kind = "panel"
 id = "l_bat1"
 class = "line"
-bounds = [642, 498, 324, 1]
+bounds = [642, 536, 324, 1]
 
 [[control]]
 kind = "label"
 id = "lbl_low"
 text = "เตือนเมื่อแบตเหลือ"
-bounds = [642, 504, 180, 28]
+bounds = [642, 542, 180, 28]
 
 [[control]]
 kind = "combo"
 id = "low_at"
 items = ["10%"]
 on_change = "power_changed"
-bounds = [826, 501, 140, 34]
+bounds = [826, 539, 140, 34]
 
 [[control]]
 kind = "panel"
 id = "l_bat2"
 class = "line"
-bounds = [642, 538, 324, 1]
+bounds = [642, 576, 324, 1]
 
 [[control]]
 kind = "label"
 id = "lbl_crit"
 text = "เหลือ"
-bounds = [642, 542, 66, 28]
+bounds = [642, 580, 66, 28]
 
 [[control]]
 kind = "combo"
 id = "critical_at"
 items = ["5%"]
 on_change = "power_changed"
-bounds = [712, 539, 96, 30]
+bounds = [712, 577, 96, 30]
 
 [[control]]
 kind = "combo"
 id = "critical_do"
 items = ["ไฮเบอร์เนต"]
 on_change = "power_changed"
-bounds = [814, 539, 152, 30]
+bounds = [814, 577, 152, 30]
 
 [[control]]
 kind = "button"

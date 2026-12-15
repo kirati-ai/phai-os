@@ -112,6 +112,28 @@ pub const LOW_AT: [u8; 6] = [5, 10, 15, 20, 25, 30];
 /// The critical level, where the critical action is taken.
 pub const CRITICAL_AT: [u8; 8] = [3, 4, 5, 6, 7, 8, 9, 10];
 
+/// The minutes the screen locks after: the person's choice (0 never), no later than the office's
+/// policy when it has one (`most`; the person may choose sooner, never later or never).
+pub fn lock_minutes(person: u32, most: Option<u32>) -> u32 {
+    match most {
+        Some(m) if m > 0 && (person == 0 || person > m) => m,
+        _ => person,
+    }
+}
+
+/// The minutes offered for locking: every one of [`MINUTES`], or under an office's policy only those
+/// up to its most (and the most itself, though it is not one of them), with no "never".
+pub fn lock_offered(most: Option<u32>) -> Vec<u32> {
+    match most {
+        Some(m) if m > 0 => {
+            let mut v: Vec<u32> = MINUTES.iter().copied().filter(|&n| n > 0 && n < m).collect();
+            v.push(m);
+            v
+        }
+        _ => MINUTES.to_vec(),
+    }
+}
+
 /// Minutes in words: "ไม่ปิด" / "5 นาที" / "2 ชั่วโมง".
 pub fn minutes_words(m: u32, never: &'static str, en: bool) -> String {
     match (m, en) {
@@ -127,6 +149,10 @@ pub fn minutes_words(m: u32, never: &'static str, en: bool) -> String {
 /// One source's settings (plugged in, or on battery).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Each {
+    /// The screen locked after this many minutes without input (0: never): the lock screen, the
+    /// person's wallpaper with the clock, shows from then until the screen goes off (the owner,
+    /// 2026-12-15: "wallper จะแสดง หลังจาก ตั้งเวลาไว้ เพื่อ lock screen").
+    pub lock: u32,
     /// The screen off after this many minutes without input (0: never).
     pub screen_off: u32,
     /// Sleep after this many minutes without input (0: never).
@@ -169,8 +195,9 @@ impl Settings {
     /// Windows' defaults, made a little kinder to batteries; the Server never sleeps by itself and
     /// its power button shuts it down (as Windows Server's does).
     pub fn for_edition(server: bool) -> Settings {
-        let ac = Each { screen_off: 10, sleep: if server { 0 } else { 30 }, lid: Act::Sleep, button: if server { Act::Shutdown } else { Act::Sleep }, mode: Mode::Balanced };
-        let dc = Each { screen_off: 5, sleep: if server { 0 } else { 15 }, lid: Act::Sleep, button: ac.button, mode: Mode::Balanced };
+        // locked a while before the screen goes off, so the lock screen is seen
+        let ac = Each { lock: 5, screen_off: 10, sleep: if server { 0 } else { 30 }, lid: Act::Sleep, button: if server { Act::Shutdown } else { Act::Sleep }, mode: Mode::Balanced };
+        let dc = Each { lock: 3, screen_off: 5, sleep: if server { 0 } else { 15 }, lid: Act::Sleep, button: ac.button, mode: Mode::Balanced };
         Settings { ac, dc, saver_at: 20, saver_dim: true, low_at: 10, low_note: true, critical_at: 5, critical: Act::Hibernate, wake_lock: true, dim_first: true, keep_full: true }
     }
 
@@ -201,6 +228,9 @@ impl Settings {
             _ => None,
         });
         for (src, e) in [("ac", &mut s.ac), ("dc", &mut s.dc)] {
+            if let Some(n) = num(&format!("{src}.lock"), &MINUTES) {
+                e.lock = n;
+            }
             if let Some(n) = num(&format!("{src}.screen-off"), &MINUTES) {
                 e.screen_off = n;
             }
@@ -246,7 +276,7 @@ impl Settings {
         let yes = |b: bool| if b { "yes" } else { "no" };
         let mut t = String::from("# Phai OS power settings (แผงควบคุม > พลังงานและแบตเตอรี่); ac = plugged in, dc = on battery.\n# Minutes 0 = never.\n");
         for (src, e) in [("ac", &self.ac), ("dc", &self.dc)] {
-            t += &format!("{src}.screen-off = {}\n{src}.sleep = {}\n{src}.lid = {}\n{src}.button = {}\n{src}.mode = {}\n", e.screen_off, e.sleep, e.lid.key(), e.button.key(), e.mode.key());
+            t += &format!("{src}.lock = {}\n{src}.screen-off = {}\n{src}.sleep = {}\n{src}.lid = {}\n{src}.button = {}\n{src}.mode = {}\n", e.lock, e.screen_off, e.sleep, e.lid.key(), e.button.key(), e.mode.key());
         }
         t += &format!(
             "saver.at = {}\nsaver.dim = {}\nlow.at = {}\nlow.note = {}\ncritical.at = {}\ncritical.do = {}\nwake.lock = {}\ndim.first = {}\nkeep.fullscreen = {}\n",
@@ -537,6 +567,8 @@ pub enum Do {
     Shutdown,
     /// The power menu shown.
     Ask,
+    /// The screen locked (no input for the lock's minutes).
+    Lock,
     /// Battery saver on or off (the CPUs to Efficiency, the backlight lower when `saver_dim`).
     Saver(bool),
     /// The CPUs' mode set.
@@ -580,6 +612,10 @@ pub const AFTER_WAKE_MS: u64 = 60_000;
 pub struct Engine {
     pub set: Settings,
     pub caps: Caps,
+    /// The office's policy: locked after at most this many minutes, whatever the person chose.
+    pub most_lock: Option<u32>,
+    /// Locked in this idle stretch already: once, until the next key, click or move.
+    locked: bool,
     dimmed: bool,
     off: bool,
     /// Battery saver's switch pressed by the person (None: as the settings say); forgotten when
@@ -596,7 +632,7 @@ pub struct Engine {
 
 impl Engine {
     pub fn new(set: Settings, caps: Caps) -> Engine {
-        Engine { set, caps, dimmed: false, off: false, saver_by_hand: None, saver: false, warned: false, critical_done: false, woke_ms: 0, idle_slept: false, mode: None, plugged_before: None }
+        Engine { set, caps, most_lock: None, locked: false, dimmed: false, off: false, saver_by_hand: None, saver: false, warned: false, critical_done: false, woke_ms: 0, idle_slept: false, mode: None, plugged_before: None }
     }
 
     pub fn screen_off(&self) -> bool {
@@ -615,6 +651,7 @@ impl Engine {
     pub fn woke(&mut self, ms: u64) -> Vec<Do> {
         self.woke_ms = ms;
         self.idle_slept = false;
+        self.locked = false;
         self.wake_screen()
     }
 
@@ -634,6 +671,7 @@ impl Engine {
     /// A key, a click or a move: the screen back.
     pub fn input(&mut self) -> Vec<Do> {
         self.idle_slept = false;
+        self.locked = false;
         self.wake_screen()
     }
 
@@ -772,8 +810,15 @@ impl Engine {
                 out.push(Do::Mode(m));
             }
         }
-        // idle: dim, the screen off, then sleep; a window filling the screen keeps it all on
-        if now.full_screen && self.set.keep_full {
+        // idle: locked, dim, the screen off, then sleep; a window filling the screen (a film, a
+        // presentation) keeps it all on and unlocked, except the office's lock, which is for its safety
+        let kept = now.full_screen && self.set.keep_full;
+        let lock = lock_minutes(if kept { 0 } else { each.lock }, self.most_lock);
+        if lock > 0 && !self.locked && !now.installing && now.idle_ms >= lock as u64 * 60_000 {
+            self.locked = true;
+            out.push(Do::Lock);
+        }
+        if kept {
             return out;
         }
         if each.screen_off > 0 {
@@ -1018,7 +1063,9 @@ mod tests {
         let mut e = Engine::new(Settings::default(), caps());
         let at = |idle_min: f64| Now { ms: 3_600_000, idle_ms: (idle_min * 60_000.0) as u64, ..Now::default() };
         assert_eq!(e.tick(&at(0.0), false), [Do::Mode(Mode::Balanced)]);
-        assert!(e.tick(&at(9.0), false).is_empty());
+        assert!(e.tick(&at(4.9), false).is_empty());
+        assert_eq!(e.tick(&at(5.0), false), [Do::Lock], "locked first, the lock screen seen before the screen goes off");
+        assert!(e.tick(&at(9.0), false).is_empty(), "locked once");
         assert_eq!(e.tick(&at(9.8), false), [Do::Dim(true)]);
         assert_eq!(e.tick(&at(10.0), false), [Do::Screen(false)]);
         assert_eq!(e.input(), [Do::Screen(true), Do::Dim(false)]);
@@ -1038,6 +1085,45 @@ mod tests {
         // a machine that cannot sleep: the screen off only
         let mut e = Engine::new(Settings::default(), Caps { sleep: None, ..caps() });
         assert!(!e.tick(&at(60.0), false).contains(&Do::Sleep));
+    }
+
+    /// Locking when idle (the owner, 2026-12-15): each source's own minutes, once an idle stretch,
+    /// never while a window fills the screen (unless the office's policy says), never while
+    /// installing; the office's policy the latest it may be, the person free to choose sooner; the
+    /// file keeps it.
+    #[test]
+    fn locked_when_idle() {
+        let at = |idle_min: f64| Now { ms: 3_600_000, idle_ms: (idle_min * 60_000.0) as u64, ..Now::default() };
+        let locks = |e: &mut Engine, now: Now| e.tick(&now, false).contains(&Do::Lock);
+        let mut e = Engine::new(Settings::default(), caps());
+        assert!(!locks(&mut e, at(4.0)) && locks(&mut e, at(5.0)) && !locks(&mut e, at(6.0)));
+        e.input();
+        assert!(!locks(&mut e, at(1.0)) && locks(&mut e, at(5.5)), "again after the person came back");
+        // on battery, its own minutes
+        let bat = Some(Reading { percent: 80, plugged: false, charging: false, minutes: None, health: None });
+        let mut e = Engine::new(Settings::default(), caps());
+        assert!(locks(&mut e, Now { battery: bat, ..at(3.0) }));
+        // a film: never; installing: never
+        let mut e = Engine::new(Settings::default(), caps());
+        assert!(!locks(&mut e, Now { full_screen: true, ..at(50.0) }));
+        assert!(!locks(&mut e, Now { installing: true, ..at(50.0) }));
+        // never, as chosen; but the office's 10 minutes still lock, a film or not
+        let mut s = Settings::default();
+        s.ac.lock = 0;
+        let mut e = Engine::new(s.clone(), caps());
+        assert!(!locks(&mut e, at(120.0)));
+        e.most_lock = Some(10);
+        assert!(!locks(&mut e, at(9.0)) && locks(&mut e, Now { full_screen: true, ..at(10.0) }));
+        // the person sooner than the office: theirs
+        assert_eq!((lock_minutes(3, Some(10)), lock_minutes(30, Some(10)), lock_minutes(0, Some(10)), lock_minutes(30, None), lock_minutes(0, None)), (3, 10, 10, 30, 0));
+        assert_eq!(lock_offered(Some(7)), [1, 2, 3, 5, 7]);
+        assert_eq!(lock_offered(Some(10)), [1, 2, 3, 5, 10]);
+        assert_eq!(lock_offered(None), MINUTES);
+        // kept in the file; an old file without it takes the default
+        s.dc.lock = 15;
+        assert_eq!(Settings::parse(&s.to_text(), false), s);
+        assert_eq!(Settings::parse("ac.screen-off = 20\n", false).ac.lock, 5);
+        assert_eq!(Settings::parse("ac.lock = 7\n", false).ac.lock, 5, "not one offered");
     }
 
     /// The lid and the power button: each source's own act; another screen plugged in, the lid

@@ -1536,13 +1536,25 @@ mod desk {
 
         /// The screen locked: windows hidden, nothing reaches them until the password.
         fn lock(&mut self) {
+            self.lock_as(true);
+        }
+
+        /// Locked by itself when idle: an account with no password is left as it is, without words
+        /// (nobody asked, and nobody is there to read them).
+        fn lock_quietly(&mut self) {
+            self.lock_as(false);
+        }
+
+        fn lock_as(&mut self, asked: bool) {
             if self.login.is_some() || self.live {
                 return;
             }
             let Some(a) = &self.person else { return };
             let shadow = std::fs::read_to_string("/etc/shadow").unwrap_or_default();
             if account::shadow_hash(&shadow, &a.name).is_none() && !account::is_office(a) {
-                self.toast("บัญชีนี้ไม่มีรหัสผ่าน จึงล็อกไม่ได้".into());
+                if asked {
+                    self.toast("บัญชีนี้ไม่มีรหัสผ่าน จึงล็อกไม่ได้".into());
+                }
                 return;
             }
             // the one who locked it, and someone else typed by name (the owner, 2026-12-13: "น่าจะมี
@@ -2688,6 +2700,7 @@ mod desk {
                 bt_note: self.bt_note.clone(),
                 power: self.power.set.clone(),
                 power_caps: self.power.caps.clone(),
+                lock_most: self.policy.lock_minutes,
                 battery: self.power_battery,
                 saver: self.power.saver_on(),
             };
@@ -3255,7 +3268,7 @@ mod desk {
                 // พลังงานและแบตเตอรี่: the page read, kept in /etc/phai/power.conf (the machine's,
                 // as Windows' power options are), taken at once
                 Cp::PowerChanged | Cp::PowerDefaults => {
-                    let set = if k == Cp::PowerDefaults { phai_display::power::Settings::for_edition(shell::server()) } else { phai_display::control_panel::power_from(&self.cp, &self.power.caps, &self.power.set) };
+                    let set = if k == Cp::PowerDefaults { phai_display::power::Settings::for_edition(shell::server()) } else { phai_display::control_panel::power_from(&self.cp, &self.power.caps, self.policy.lock_minutes, &self.power.set) };
                     if let Err(e) = std::fs::create_dir_all("/etc/phai").and_then(|_| std::fs::write(phai_display::power::SETTINGS_FILE, set.to_text())) {
                         eprintln!("phai-display: {}: {e}", phai_display::power::SETTINGS_FILE);
                         self.toast(format!("บันทึกการตั้งค่าพลังงานไม่ได้ ({e})"));
@@ -7270,6 +7283,8 @@ mod desk {
                 let d = self.power.woke(ms);
                 self.power_do(d);
             }
+            // the office's policy of the person logged in (none at the login page)
+            self.power.most_lock = self.policy.lock_minutes;
             let now = self.power_now();
             let d = self.power.tick(&now, self.english());
             self.power_do(d);
@@ -7328,6 +7343,15 @@ mod desk {
                     }
                     Do::Hibernate => self.suspend("disk"),
                     Do::Shutdown => self.power(),
+                    Do::Lock => {
+                        // no key, click or move for the lock's minutes (แผงควบคุม › พลังงาน, or the
+                        // office's policy): the lock screen, the wallpaper and the clock, until the
+                        // screen goes off; only over a person's session (not the login page or the CD's)
+                        if self.login.is_none() && self.session_started && !self.live {
+                            eprintln!("phai-display: no input for a while: locked");
+                            self.lock_quietly();
+                        }
+                    }
                     Do::Ask => {
                         self.phai_menu = Some(self.open_phai_menu());
                         self.full = true;
@@ -7888,14 +7912,6 @@ mod desk {
                     l.show = false;
                     l.password.clear();
                     self.full = true;
-                }
-            }
-            // the office's policy: locked after so long with no key, mouse or touch
-            if let Some(m) = self.policy.lock_minutes {
-                if self.login.is_none() && self.session_started && !self.live && self.last_input.elapsed() >= Duration::from_secs(u64::from(m) * 60) {
-                    eprintln!("phai-display: no input for {m} minutes: locked (the office's policy)");
-                    self.menu = None;
-                    self.lock();
                 }
             }
             if let Some((k, t)) = self.light_since {
