@@ -122,3 +122,17 @@ menu.trashed.t_restore = Restore
 menu.trashed.t_delete_forever = Delete forever
 # ล้างถังขยะ
 menu.trashed.t_empty_trash = Empty Trash
+# วันที่แก้ไข
+menu.columns.c_date = Date modified
+# ชนิด
+menu.columns.c_kind = Type
+# ขนาด
+menu.columns.c_size = Size
+# วันที่สร้าง
+menu.columns.c_made = Date created
+# เจ้าของ
+menu.columns.c_owner = Owner
+# สิทธิ์
+menu.columns.c_rights = Permissions
+# คืนค่าเริ่มต้น
+menu.columns.c_default = Reset columns

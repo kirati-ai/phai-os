@@ -3,7 +3,7 @@
 //! FOLDER: the person's home.
 //!
 //! `phai-files --picture OUT.png [FOLDER]` draws the window to a PNG (on Windows too);
-//! `--view details|l|xl|m|s|list|tiles|content`, `--choose NAME`, `--menu view|sort|new|more`,
+//! `--view details|l|xl|m|s|list|tiles|content`, `--choose NAME`, `--menu view|sort|new|more|columns`,
 //! `--pane` (the details pane open), `--scale 2` (200 %); `--properties PATH --tab 1` คุณสมบัติ at สิทธิ์.
 //! `phai-files คนในเครื่อง` opens at คนในเครื่อง; `phai-files --people view|edit|hide FOLDER` opens a
 //! folder of the person's home to the people of the machine, or closes it (what the right button's
@@ -143,8 +143,10 @@ fn main() {
         }
         if let Some(m) = after("--menu") {
             let id = format!("{m}_menu");
-            if let Some(c) = files_ui::FORM.controls.iter().find(|c| c.on_click == id) {
-                f.clicked(c);
+            match files_ui::FORM.controls.iter().find(|c| c.on_click == id) {
+                Some(c) => f.clicked(c),
+                // a menu of no button (columns: the header's right button)
+                None => f.menu_at(&m, 300, 96),
             }
         }
         let c = phai_ui::drawn::picture_scaled(&mut f, None);

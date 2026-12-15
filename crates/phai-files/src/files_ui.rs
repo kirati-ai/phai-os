@@ -70,6 +70,13 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("menu.back.b_refresh", "Refresh"),
     ("menu.back.b_select_all", "Select all"),
     ("menu.back.b_terminal", "Open in terminal"),
+    ("menu.columns.c_date", "Date modified"),
+    ("menu.columns.c_default", "Reset columns"),
+    ("menu.columns.c_kind", "Type"),
+    ("menu.columns.c_made", "Date created"),
+    ("menu.columns.c_owner", "Owner"),
+    ("menu.columns.c_rights", "Permissions"),
+    ("menu.columns.c_size", "Size"),
     ("menu.item.i_admin", "Open as the machine's administrator"),
     ("menu.item.i_copy", "Copy"),
     ("menu.item.i_cut", "Cut"),
@@ -167,6 +174,7 @@ pub fn menu_named_in(name: &str, table: Option<phai_surface::words::Table>) -> O
         "more" => Some(menu_more_in(table)),
         "item" => Some(menu_item_in(table)),
         "back" => Some(menu_back_in(table)),
+        "columns" => Some(menu_columns_in(table)),
         "trashed" => Some(menu_trashed_in(table)),
         _ => None,
     }
@@ -343,6 +351,33 @@ pub fn menu_back_in(table: Option<phai_surface::words::Table>) -> Vec<phai_surfa
         MenuItem::new("b_admin", word(table, "menu.back.b_admin", "เปิดในฐานะผู้ดูแลเครื่อง")).icon("key").keys(""),
         MenuItem::line(),
         MenuItem::new("b_props", word(table, "menu.back.b_props", "คุณสมบัติ")).icon("settings").keys(""),
+    ]
+}
+
+/// The menu "columns" as designed.
+pub fn menu_columns() -> Vec<phai_surface::MenuItem> {
+    menu_columns_in(None)
+}
+
+/// The menu "columns", in English when `english`.
+pub fn menu_columns_for(english: bool) -> Vec<phai_surface::MenuItem> {
+    menu_columns_in(if english { words("en") } else { None })
+}
+
+/// The menu "columns" in the language of `table` (`live.words`; none: the form's own words).
+pub fn menu_columns_in(table: Option<phai_surface::words::Table>) -> Vec<phai_surface::MenuItem> {
+    use phai_surface::MenuItem;
+    use phai_surface::words::word;
+    let _ = table;
+    vec![
+        MenuItem::new("c_date", word(table, "menu.columns.c_date", "วันที่แก้ไข")).icon("").keys(""),
+        MenuItem::new("c_kind", word(table, "menu.columns.c_kind", "ชนิด")).icon("").keys(""),
+        MenuItem::new("c_size", word(table, "menu.columns.c_size", "ขนาด")).icon("").keys(""),
+        MenuItem::new("c_made", word(table, "menu.columns.c_made", "วันที่สร้าง")).icon("").keys(""),
+        MenuItem::new("c_owner", word(table, "menu.columns.c_owner", "เจ้าของ")).icon("").keys(""),
+        MenuItem::new("c_rights", word(table, "menu.columns.c_rights", "สิทธิ์")).icon("").keys(""),
+        MenuItem::line(),
+        MenuItem::new("c_default", word(table, "menu.columns.c_default", "คืนค่าเริ่มต้น")).icon("restart").keys(""),
     ]
 }
 

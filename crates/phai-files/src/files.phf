@@ -104,6 +104,19 @@ items = [
 ]
 
 [[menu]]
+label = "columns"
+items = [
+  { id = "c_date", label = "วันที่แก้ไข" },
+  { id = "c_kind", label = "ชนิด" },
+  { id = "c_size", label = "ขนาด" },
+  { id = "c_made", label = "วันที่สร้าง" },
+  { id = "c_owner", label = "เจ้าของ" },
+  { id = "c_rights", label = "สิทธิ์" },
+  { separator = true },
+  { id = "c_default", label = "คืนค่าเริ่มต้น", glyph = "restart" },
+]
+
+[[menu]]
 label = "trashed"
 items = [
   { id = "t_restore", label = "กู้คืน", glyph = "restore" },

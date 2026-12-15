@@ -26,7 +26,7 @@ use std::sync::mpsc::Sender;
 use std::sync::Arc;
 
 /// One thing in a folder.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Entry {
     /// Its name as shown (bad UTF-8 replaced).
     pub name: String,
@@ -40,6 +40,11 @@ pub struct Entry {
     pub modified: i64,
     /// Hidden: a name starting with a dot.
     pub hidden: bool,
+    /// Seconds since 1970 it was made (0: not known; the คอลัมน์ วันที่สร้าง).
+    pub made: i64,
+    /// Whose it is, and its Linux bits (the คอลัมน์ เจ้าของ and สิทธิ์; 0 where they are not known).
+    pub uid: u32,
+    pub mode: u32,
 }
 
 impl Entry {
@@ -57,8 +62,16 @@ pub fn entry(path: &Path) -> io::Result<Entry> {
     // as a file
     let m = if link { fs::metadata(path).unwrap_or(lm) } else { lm };
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.to_string_lossy().into_owned());
-    let modified = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64).unwrap_or(0);
-    Ok(Entry { hidden: name.starts_with('.'), dir: m.is_dir(), link, size: if m.is_dir() { 0 } else { m.len() }, modified, name, path: path.to_path_buf() })
+    let secs = |t: io::Result<std::time::SystemTime>| t.ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64).unwrap_or(0);
+    let (modified, made) = (secs(m.modified()), secs(m.created()));
+    #[cfg(unix)]
+    let (uid, mode) = {
+        use std::os::unix::fs::MetadataExt;
+        (m.uid(), m.mode())
+    };
+    #[cfg(not(unix))]
+    let (uid, mode) = (0, 0);
+    Ok(Entry { hidden: name.starts_with('.'), dir: m.is_dir(), link, size: if m.is_dir() { 0 } else { m.len() }, modified, made, uid, mode, name, path: path.to_path_buf() })
 }
 
 /// Everything in folder `dir` (hidden ones too: the window chooses), in no order. Entries that
@@ -77,7 +90,7 @@ pub fn read_dir(dir: &Path) -> io::Result<Vec<Entry>> {
             Ok(e) => out.push(e),
             Err(_) => {
                 let name = d.file_name().to_string_lossy().into_owned();
-                out.push(Entry { hidden: name.starts_with('.'), name, path: d.path(), dir: false, link: false, size: 0, modified: 0 });
+                out.push(Entry { hidden: name.starts_with('.'), name, path: d.path(), ..Entry::default() });
             }
         }
     }
@@ -270,6 +283,31 @@ pub enum SortBy {
     Date,
     Kind,
     Size,
+    /// วันที่สร้าง.
+    Made,
+    /// เจ้าของ, by their words.
+    Owner,
+    /// สิทธิ์, by the Linux bits.
+    Rights,
+}
+
+/// Whose a uid is, in words (a full name, else the login; the number when there is no such person),
+/// from /etc/passwd read once for the program (a list of thousands asks for each row).
+pub fn owner_words(uid: u32) -> String {
+    static PEOPLE: std::sync::OnceLock<std::collections::HashMap<u32, String>> = std::sync::OnceLock::new();
+    let people = PEOPLE.get_or_init(|| {
+        fs::read_to_string("/etc/passwd")
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|l| {
+                let f: Vec<&str> = l.split(':').collect();
+                let uid = f.get(2)?.parse().ok()?;
+                let full = f.get(4).and_then(|g| g.split(',').next()).map(str::trim).unwrap_or("");
+                Some((uid, if full.is_empty() { f[0].to_string() } else { full.to_string() }))
+            })
+            .collect()
+    });
+    people.get(&uid).cloned().unwrap_or_else(|| if cfg!(unix) { format!("หมายเลข {uid}") } else { String::new() })
 }
 
 /// A name's key for a Thai dictionary's order: a vowel written before its consonant (เ แ โ ใ ไ)
@@ -339,6 +377,9 @@ pub fn sort(entries: &mut [Entry], by: SortBy, desc: bool) {
             SortBy::Date => a.modified.cmp(&b.modified).then_with(|| compare_names(&a.name, &b.name)),
             SortBy::Kind => a.kind().words.cmp(b.kind().words).then_with(|| compare_names(&a.name, &b.name)),
             SortBy::Size => a.size.cmp(&b.size).then_with(|| compare_names(&a.name, &b.name)),
+            SortBy::Made => a.made.cmp(&b.made).then_with(|| compare_names(&a.name, &b.name)),
+            SortBy::Owner => owner_words(a.uid).cmp(&owner_words(b.uid)).then_with(|| compare_names(&a.name, &b.name)),
+            SortBy::Rights => (a.mode & 0o777).cmp(&(b.mode & 0o777)).then_with(|| compare_names(&a.name, &b.name)),
         };
         if desc {
             o.reverse()
@@ -1463,7 +1504,7 @@ mod tests {
         let mut names = vec!["ไฟล์ 10", "ไฟล์ 2", "ก", "เก", "ข", "Banana", "apple", "ไฟล์ 02a", "ค"];
         names.sort_by(|a, b| compare_names(a, b));
         assert_eq!(names, vec!["apple", "Banana", "ก", "เก", "ข", "ค", "ไฟล์ 2", "ไฟล์ 02a", "ไฟล์ 10"]);
-        let e = |n: &str, dir: bool, size: u64| Entry { name: n.into(), path: n.into(), dir, link: false, size, modified: 0, hidden: false };
+        let e = |n: &str, dir: bool, size: u64| Entry { name: n.into(), path: n.into(), dir, size, ..Entry::default() };
         let mut v = vec![e("b.txt", false, 5), e("โฟลเดอร์", true, 0), e("a.txt", false, 50)];
         sort(&mut v, SortBy::Size, true);
         assert_eq!(v.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), vec!["โฟลเดอร์", "a.txt", "b.txt"], "folders first, then the largest");
@@ -1472,7 +1513,7 @@ mod tests {
     /// A hundred thousand names sorted in a moment (n log n).
     #[test]
     fn a_hundred_thousand_names_sort_quickly() {
-        let mut v: Vec<Entry> = (0..100_000).rev().map(|i| Entry { name: format!("ไฟล์ {i}.txt"), path: PathBuf::new(), dir: false, link: false, size: i, modified: 0, hidden: false }).collect();
+        let mut v: Vec<Entry> = (0..100_000).rev().map(|i| Entry { name: format!("ไฟล์ {i}.txt"), size: i, ..Entry::default() }).collect();
         let t = std::time::Instant::now();
         sort(&mut v, SortBy::Name, false);
         assert_eq!(v[0].name, "ไฟล์ 0.txt");

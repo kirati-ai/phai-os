@@ -24,15 +24,21 @@ pub struct Settings {
     pub ask_trash: bool,
     /// One click opens (a folder, a file), as a link does.
     pub single_click: bool,
+    /// The details view's columns after ชื่อ, in order ([`crate::files::COLUMNS`]' keys), as the right
+    /// button on the header chose them (Explorer's).
+    pub columns: Vec<String>,
     /// Lines of the file not known here, kept.
     pub other: Vec<String>,
 }
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { view: "v_l".into(), sort: "name".into(), desc: false, hidden: false, icons_only: false, pane: false, full_path: false, ask_trash: false, single_click: false, other: vec![] }
+        Settings { view: "v_l".into(), sort: "name".into(), desc: false, hidden: false, icons_only: false, pane: false, full_path: false, ask_trash: false, single_click: false, columns: DEFAULT_COLUMNS.iter().map(|c| c.to_string()).collect(), other: vec![] }
     }
 }
+
+/// The details view's columns when none were chosen: Explorer's.
+pub const DEFAULT_COLUMNS: [&str; 3] = ["date", "kind", "size"];
 
 /// Where the settings are kept for the person whose home is `home`.
 pub fn file(home: &Path) -> PathBuf {
@@ -58,7 +64,17 @@ impl Settings {
             let v = v.trim();
             match k.trim() {
                 "view" if crate::files::VIEWS.iter().any(|(id, _)| *id == v) => s.view = v.into(),
-                "sort" if ["name", "date", "kind", "size"].contains(&v) => s.sort = v.into(),
+                "sort" if ["name", "date", "kind", "size", "made", "owner", "rights"].contains(&v) => s.sort = v.into(),
+                // known columns once each, in the order written (none at all is ชื่อ alone)
+                "columns" => {
+                    let mut cols: Vec<String> = vec![];
+                    for c in v.split(',').map(str::trim).filter(|c| crate::files::COLUMNS.iter().any(|k| k.0 == *c)) {
+                        if !cols.iter().any(|x| x == c) {
+                            cols.push(c.to_string());
+                        }
+                    }
+                    s.columns = cols;
+                }
                 "desc" => s.desc = yes(v),
                 "hidden" => s.hidden = yes(v),
                 "icons_only" => s.icons_only = yes(v),
@@ -88,6 +104,7 @@ impl Settings {
             b(self.ask_trash),
             b(self.single_click)
         );
+        out.push_str(&format!("columns={}\n", self.columns.join(",")));
         for l in &self.other {
             out.push_str(l);
             out.push('\n');

@@ -194,6 +194,31 @@ pub const VIEWS: [(&str, View); 8] = [
 
 /// A menu item's id without the prefix that keeps it apart in the form (i_ the item's menu, b_ the
 /// background's, t_ the trash's).
+/// The details view's columns after ชื่อ, as Explorer's (the owner, 2026-12-15): the key ตัวเลือก keeps,
+/// the header's words, its width, what a click on it sorts by, and whether its words stand right. The
+/// right button on the header chooses which are shown (`menu` columns), in this order.
+pub const COLUMNS: [(&str, &str, i32, SortBy, bool); 6] = [
+    ("date", "วันที่แก้ไข", 132, SortBy::Date, false),
+    ("kind", "ชนิด", 96, SortBy::Kind, false),
+    ("size", "ขนาด", 76, SortBy::Size, true),
+    ("made", "วันที่สร้าง", 132, SortBy::Made, false),
+    ("owner", "เจ้าของ", 120, SortBy::Owner, false),
+    ("rights", "สิทธิ์", 92, SortBy::Rights, false),
+];
+
+/// A sort's key in ตัวเลือก's file, and back.
+fn sort_key(by: SortBy) -> &'static str {
+    match by {
+        SortBy::Name => "name",
+        SortBy::Date => "date",
+        SortBy::Kind => "kind",
+        SortBy::Size => "size",
+        SortBy::Made => "made",
+        SortBy::Owner => "owner",
+        SortBy::Rights => "rights",
+    }
+}
+
 fn plain(id: &str) -> &str {
     id.strip_prefix("i_").or_else(|| id.strip_prefix("b_")).or_else(|| id.strip_prefix("t_")).unwrap_or(id)
 }
@@ -258,12 +283,7 @@ impl Files {
         self.settings_time = Settings::time(&self.home);
         let s = &self.settings;
         self.view = VIEWS.iter().find(|(id, _)| *id == s.view).map(|v| v.1).unwrap_or(View::Icons(96));
-        let by = match s.sort.as_str() {
-            "date" => SortBy::Date,
-            "kind" => SortBy::Kind,
-            "size" => SortBy::Size,
-            _ => SortBy::Name,
-        };
+        let by = [SortBy::Date, SortBy::Kind, SortBy::Size, SortBy::Made, SortBy::Owner, SortBy::Rights].into_iter().find(|b| sort_key(*b) == s.sort).unwrap_or(SortBy::Name);
         self.sort = (by, s.desc);
         self.show_hidden = s.hidden;
     }
@@ -271,13 +291,7 @@ impl Files {
     /// The view, the sort and hidden files written to ตัวเลือก (every window opens so).
     fn keep_settings(&mut self) {
         self.settings.view = VIEWS.iter().find(|(_, v)| *v == self.view).map(|v| v.0.to_string()).unwrap_or_else(|| "v_l".into());
-        self.settings.sort = match self.sort.0 {
-            SortBy::Name => "name",
-            SortBy::Date => "date",
-            SortBy::Kind => "kind",
-            SortBy::Size => "size",
-        }
-        .into();
+        self.settings.sort = sort_key(self.sort.0).into();
         self.settings.desc = self.sort.1;
         self.settings.hidden = self.show_hidden;
         if self.settings.save(&self.home).is_ok() {
@@ -444,7 +458,7 @@ impl Files {
         let mut out = Vec::new();
         for p in &self.people {
             self.named.insert(p.home.clone(), (p.full_name.clone(), "place-person"));
-            out.push(Entry { name: p.full_name.clone(), path: p.home.clone(), dir: true, hidden: false, link: false, size: 0, modified: 0 });
+            out.push(Entry { name: p.full_name.clone(), path: p.home.clone(), dir: true, ..Entry::default() });
         }
         out
     }
@@ -507,8 +521,25 @@ impl Files {
         }
     }
 
+    /// The details view's columns shown after ชื่อ (indexes into [`COLUMNS`]), as ตัวเลือก keeps them.
+    fn columns_shown(&self) -> Vec<usize> {
+        self.settings.columns.iter().filter_map(|c| COLUMNS.iter().position(|k| k.0 == c)).collect()
+    }
+
+    /// The column before them that the place adds (ถังขยะ's ที่เดิม, a search's อยู่ที่), if any.
+    fn place_column(&self) -> Option<&'static str> {
+        if !self.trashed.is_empty() {
+            Some("ที่เดิม")
+        } else if matches!(self.at(), Loc::Search(..)) {
+            Some("อยู่ที่")
+        } else {
+            None
+        }
+    }
+
     /// The rows of the files' list, from the entries: their words, picture and cells for the view.
     fn rows(&mut self) {
+        let cols = self.columns_shown();
         let px = ((self.picture_px() as f32) * phai_ui::drawn::scale()).round() as usize;
         let shown: Vec<Entry> = self.entries.iter().filter(|e| self.show_hidden || !e.hidden).cloned().collect();
         let mut rows = Vec::with_capacity(shown.len());
@@ -539,11 +570,24 @@ impl Files {
             });
             match self.view {
                 View::Details => {
-                    r.cells = match (&from, self.at()) {
-                        (Some(f), _) => vec![f.clone(), date, k.words.into(), size],
-                        (None, Loc::Search(..)) => vec![e.path.parent().map(|p| p.display().to_string()).unwrap_or_default(), date, k.words.into(), size],
-                        _ => vec![date, k.words.into(), size],
+                    let mut cells = Vec::with_capacity(cols.len() + 1);
+                    match (&from, self.at()) {
+                        (Some(f), _) => cells.push(f.clone()),
+                        (None, Loc::Search(..)) => cells.push(e.path.parent().map(|p| p.display().to_string()).unwrap_or_default()),
+                        _ => {}
                     }
+                    for &c in &cols {
+                        cells.push(match COLUMNS[c].0 {
+                            "date" => date.clone(),
+                            "kind" => k.words.into(),
+                            "size" => size.clone(),
+                            "made" => fsys::date_words(e.made),
+                            "owner" if e.mode != 0 => fsys::owner_words(e.uid),
+                            "rights" if e.mode != 0 => crate::props::bits_words(e.mode, false).split(' ').next().unwrap_or("").to_string(),
+                            _ => String::new(),
+                        });
+                    }
+                    r.cells = cells;
                 }
                 View::Tiles => {
                     r.more = k.words.into();
@@ -557,31 +601,26 @@ impl Files {
             }
             rows.push(r);
         }
-        let columns = match (self.at(), !self.trashed.is_empty()) {
-            (_, true) => vec![Column::new("ชื่อ", 0), Column::new("ที่เดิม", 160), Column::new("วันที่แก้ไข", 132), Column::new("ชนิด", 96), Column::new("ขนาด", 76).right()],
-            (Loc::Search(..), _) => vec![Column::new("ชื่อ", 0), Column::new("อยู่ที่", 160), Column::new("วันที่แก้ไข", 132), Column::new("ชนิด", 96), Column::new("ขนาด", 76).right()],
-            _ => vec![Column::new("ชื่อ", 0), Column::new("วันที่แก้ไข", 132), Column::new("ชนิด", 96), Column::new("ขนาด", 76).right()],
+        let place = self.place_column();
+        let mut columns = vec![Column::new("ชื่อ", 0)];
+        columns.extend(place.map(|w| Column::new(w, 160)));
+        for &c in &cols {
+            let col = Column::new(COLUMNS[c].1, COLUMNS[c].2);
+            columns.push(if COLUMNS[c].4 { col.right() } else { col });
+        }
+        // where a column sorted by is (none: the sort's column is not shown)
+        let k = match self.sort.0 {
+            SortBy::Name => Some(0),
+            by => cols.iter().position(|&c| COLUMNS[c].3 == by).map(|i| i + 1 + place.is_some() as usize),
         };
         let (view, sort) = (self.view, self.sort);
         let l = self.list_mut();
         l.view = view;
-        if l.columns.len() != columns.len() {
+        // the same columns keep their widths (a person may have dragged them)
+        if l.columns.len() != columns.len() || l.columns.iter().zip(&columns).any(|(a, b)| a.words != b.words) {
             l.columns = columns;
-        } else {
-            for (c, n) in l.columns.iter_mut().zip(columns) {
-                c.words = n.words;
-            }
         }
-        let k = match (sort.0, l.columns.len()) {
-            (SortBy::Name, _) => 0,
-            (SortBy::Date, 4) => 1,
-            (SortBy::Date, _) => 2,
-            (SortBy::Kind, 4) => 2,
-            (SortBy::Kind, _) => 3,
-            (SortBy::Size, 4) => 3,
-            (SortBy::Size, _) => 4,
-        };
-        l.sort = Some((k, sort.1));
+        l.sort = k.map(|k| (k, sort.1));
         l.set_rows(rows);
         self.status();
         self.details();
@@ -1205,7 +1244,7 @@ impl Files {
 
     /// The menu `name` of the form with its rows' state now (the view and sort in force dotted,
     /// วาง off with nothing to paste), at (x, y) (its top-left corner).
-    fn menu_at(&mut self, name: &str, x: i32, y: i32) {
+    pub fn menu_at(&mut self, name: &str, x: i32, y: i32) {
         let Some(items) = menu_named(name, false) else { return };
         let server = fsys::is_server();
         let shared = fsys::shares();
@@ -1239,6 +1278,7 @@ impl Files {
                     "people_view" => people == Some(phai_sys::share::Level::View),
                     "people_edit" => people == Some(phai_sys::share::Level::Edit),
                     "people_hide" => people == Some(phai_sys::share::Level::Hide),
+                    c if c.starts_with("c_") => self.settings.columns.iter().any(|k| k == &c[2..]),
                     v => VIEWS.iter().any(|(k, w)| *k == v && *w == self.view),
                 };
                 let off = match id.as_str() {
@@ -1354,6 +1394,21 @@ impl Files {
     fn command(&mut self, id: &str) {
         if let Some((_, v)) = VIEWS.iter().find(|(k, _)| *k == id) {
             return self.set_view(*v);
+        }
+        // a column shown or taken away (its place: COLUMNS' order), or Explorer's back
+        if let Some(c) = id.strip_prefix("c_") {
+            let mut cols = self.settings.columns.clone();
+            if c == "default" {
+                cols = crate::settings::DEFAULT_COLUMNS.iter().map(|c| c.to_string()).collect();
+            } else if cols.iter().any(|k| k == c) {
+                cols.retain(|k| k != c);
+            } else if COLUMNS.iter().any(|k| k.0 == c) {
+                cols.push(c.to_string());
+                cols.sort_by_key(|k| COLUMNS.iter().position(|x| x.0 == k));
+            }
+            self.settings.columns = cols;
+            self.keep_settings();
+            return self.rows();
         }
         match id {
             "new_folder" => self.new_folder(),
@@ -1908,15 +1963,16 @@ impl Program for Files {
         match hit {
             // a details view's header: sort by it; again, the other way
             ListHit::Head(k) if id == list_id(self.pane) => {
-                let cols = self.list().columns.len();
-                let by = match (k, cols) {
-                    (0, _) => SortBy::Name,
-                    (1, 4) | (2, 5) => SortBy::Date,
-                    (2, 4) | (3, 5) => SortBy::Kind,
-                    (3, 4) | (4, 5) => SortBy::Size,
+                let skip = 1 + self.place_column().is_some() as usize;
+                let by = match k {
+                    0 => SortBy::Name,
+                    k if k >= skip => match self.columns_shown().get(k - skip) {
+                        Some(&c) => COLUMNS[c].3,
+                        None => return,
+                    },
                     _ => return,
                 };
-                let desc = if self.sort.0 == by { !self.sort.1 } else { matches!(by, SortBy::Date | SortBy::Size) };
+                let desc = if self.sort.0 == by { !self.sort.1 } else { matches!(by, SortBy::Date | SortBy::Size | SortBy::Made) };
                 self.set_sort(by, desc);
             }
             // a USB stick's ⏏
@@ -1954,6 +2010,11 @@ impl Program for Files {
 
     fn context(&mut self, on: Option<&str>, x: i32, y: i32) -> bool {
         let files = list_id(self.pane);
+        // the right button on a details view's header: which columns are shown (Explorer's)
+        if on == Some(files) && self.view == View::Details && FORM.rect(self.area, files).is_some_and(|r| y < r.y + phai_surface::list::HEAD_H) {
+            self.menu_at("columns", x, y);
+            return true;
+        }
         if on == Some(files) {
             let any = !self.list().selected().is_empty();
             let name = match (self.at(), any) {
@@ -2367,6 +2428,18 @@ mod tests {
         assert_eq!(f.list().columns.len(), 4);
         f.list_part(list_id(f.pane), ListHit::Head(3));
         assert_eq!(f.sort, (SortBy::Size, true), "a click on ขนาด: the largest first");
+        // the header's right button: เจ้าของ and วันที่สร้าง shown, ชนิด taken away, in COLUMNS' order
+        f.command("c_owner");
+        f.command("c_made");
+        f.command("c_kind");
+        let words: Vec<&str> = f.list().columns.iter().map(|c| c.words.as_str()).collect();
+        assert_eq!(words, ["ชื่อ", "วันที่แก้ไข", "ขนาด", "วันที่สร้าง", "เจ้าของ"]);
+        assert_eq!(f.list().sort, Some((2, true)), "still sorted by ขนาด, now the third");
+        f.list_part(list_id(f.pane), ListHit::Head(3));
+        assert_eq!(f.sort, (SortBy::Made, true), "a click on วันที่สร้าง");
+        assert_eq!(Settings::load(&f.home).columns, ["date", "size", "made", "owner"], "kept for every window");
+        f.command("c_default");
+        assert_eq!(f.list().columns.len(), 4);
         // a new folder, named
         f.new_folder();
         assert!(matches!(f.asking, Some(Ask::Rename(_))));
