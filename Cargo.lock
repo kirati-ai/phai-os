@@ -1548,6 +1548,7 @@ dependencies = [
  "phai-directory",
  "phai-discover",
  "phai-http",
+ "phai-sys",
 ]
 
 [[package]]

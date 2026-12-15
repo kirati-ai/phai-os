@@ -23,9 +23,15 @@
 //!   word in the list wins);
 //! - the folder is moved or renamed: its list line points nowhere; ไฟล์ไผ่ says nothing of it and
 //!   the folder stays open where it went (its ACL moved with it), shown by its badge;
-//! - something is moved in by another program, from a closed place: it keeps the ACL it had. ไฟล์ไผ่
-//!   settles a folder after it moves or copies into it ([`settle`]), and each login settles the
-//!   passages; the session's umask 077 keeps what was made elsewhere closed to "other" meanwhile;
+//! - something is moved in by another program, from a closed place: it would keep the ACL it had.
+//!   For the whole session a ไฟล์ไผ่ started at login as the person watches ([`watch`]: inotify) the
+//!   home, the folders on the way to an opened one and every folder inside one, and sets what is
+//!   moved in, copied in with its ACL kept (`cp -a`), or has its ACL changed, by the list at once
+//!   ([`arrived`]); ไฟล์ไผ่ also settles a folder after it moves or copies into it ([`settle`]), and
+//!   each login settles the passages. What if: more than [`MOST_WATCHED`] folders inside opened ones
+//!   (the rest are settled at the next login, and said in the log), the kernel's queue overflows (all
+//!   settled again), the list changes (watched again by it), a second session of the same person (one
+//!   watcher only: an abstract socket's name taken), a link moved in (never followed);
 //! - an item is not the person's (root's file in their home), or the disk has no ACLs: it is
 //!   counted in [`Done::failed`] and said, never passed over in silence; except another person's file
 //!   they put in a folder opened to edit: only they may change it, and the folder around it decides;
@@ -172,6 +178,24 @@ pub fn opened(list: &[(PathBuf, Level)]) -> Vec<(PathBuf, Level)> {
 /// The list of `home` as it is on the disk, on any machine (none: empty).
 pub fn read_list_text(home: &Path) -> Vec<(PathBuf, Level)> {
     parse_list(&std::fs::read_to_string(home.join(LIST)).unwrap_or_default())
+}
+
+/// The most folders watched at once by [`watch`] (each costs the kernel about 1 KiB).
+pub const MOST_WATCHED: usize = 8192;
+
+/// What [`watch`] watches, by the list: the folders on the way to an opened one (the home first,
+/// as ""), where what is moved in is closed or a passage; and the opened folders, each watched with
+/// every folder inside it. A folder inside an opened one is not given again.
+pub fn watch_set(list: &[(PathBuf, Level)]) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let roots: Vec<PathBuf> = opened(list).into_iter().map(|(p, _)| p).collect();
+    let mut ways: Vec<PathBuf> = vec![PathBuf::new()];
+    for r in &roots {
+        ways.extend(r.ancestors().skip(1).filter(|a| !a.as_os_str().is_empty()).map(Path::to_path_buf));
+    }
+    ways.sort();
+    ways.dedup();
+    ways.retain(|w| !roots.iter().any(|r| w.starts_with(r)));
+    (ways, roots)
 }
 
 /// What a walk did.
@@ -346,6 +370,146 @@ mod fs {
         Ok(w.done)
     }
 
+    /// `path` (in `home`) moved, copied or changed in a watched folder: set by the list, with all in
+    /// it when it is in an opened folder. Its group's word already what the list says: left as it is
+    /// (moved within one level, or our own change coming back as an event).
+    pub fn arrived(home: &Path, gid: u32, path: &Path, stop: &AtomicBool) -> std::io::Result<Done> {
+        let list = read_list(home);
+        if !path.starts_with(home) || path == home || path == home.join(LIST) {
+            return Ok(Done::default());
+        }
+        let m = std::fs::symlink_metadata(path)?;
+        let mut none = |_| {};
+        let mut w = walk(home, gid, &list, stop, &mut none)?;
+        let rel = w.rel(path).to_path_buf();
+        if group_perm(path, gid) == Some(perms(&list, &rel, m.is_dir()).access) {
+            return Ok(w.done);
+        }
+        if m.is_dir() && level_at(&list, &rel).is_some_and(Level::open) {
+            w.all(path);
+        } else {
+            w.one(path);
+        }
+        Ok(w.done)
+    }
+
+    /// The folders below `top` (itself first), no links, not onto another disk, at most `room`.
+    fn folders(top: &Path, room: usize) -> (Vec<PathBuf>, bool) {
+        let dev = std::fs::symlink_metadata(top).map(|m| m.dev()).ok();
+        let (mut out, mut todo) = (vec![], vec![top.to_path_buf()]);
+        while let Some(p) = todo.pop() {
+            match std::fs::symlink_metadata(&p) {
+                Ok(m) if m.is_dir() && Some(m.dev()) == dev => {}
+                _ => continue,
+            }
+            if out.len() >= room {
+                return (out, true);
+            }
+            if let Ok(rd) = std::fs::read_dir(&p) {
+                todo.extend(rd.flatten().map(|e| e.path()));
+            }
+            out.push(p);
+        }
+        (out, false)
+    }
+
+    /// For the whole session, as the person (`phai-files --people-login`): what comes into the
+    /// home's watched folders set by the list at once (see the module's "what if"). `log` is told
+    /// what could not be set. Returns only when inotify cannot be had, or another watcher of this
+    /// person runs already.
+    #[cfg(target_os = "linux")]
+    pub fn watch(home: &Path, gid: u32, stop: &AtomicBool, log: &mut dyn FnMut(&Path, &str)) -> std::io::Result<()> {
+        use crate::notify::*;
+        use std::collections::HashMap;
+        // one watcher per person: a name only one process may hold, let go when it ends
+        let name = format!("phai-share-watch-{}", me());
+        let addr = <std::os::unix::net::SocketAddr as std::os::linux::net::SocketAddrExt>::from_abstract_name(name.as_bytes())?;
+        let _one = match std::os::unix::net::UnixListener::bind_addr(&addr) {
+            Ok(l) => l,
+            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => return Ok(()),
+            Err(e) => return Err(e),
+        };
+        let mask = IN_MOVED_TO | IN_CREATE | IN_ATTRIB | IN_ONLYDIR | IN_DONT_FOLLOW | IN_EXCL_UNLINK;
+        let tell = |d: &Done, log: &mut dyn FnMut(&Path, &str)| {
+            for (p, why) in d.failed.iter().take(20) {
+                log(p, why);
+            }
+        };
+        while !stop.load(Ordering::Relaxed) {
+            let ino = Inotify::new(true).ok_or_else(|| std::io::Error::other("inotify"))?;
+            let list = read_list(home);
+            let (ways, roots) = watch_set(&list);
+            let mut wds: HashMap<i32, (PathBuf, bool)> = HashMap::new();
+            for w in &ways {
+                if let Some(wd) = ino.add(&home.join(w), mask) {
+                    wds.insert(wd, (home.join(w), false));
+                }
+            }
+            let mut full = false;
+            for r in &roots {
+                let (dirs, more) = folders(&home.join(r), MOST_WATCHED.saturating_sub(wds.len()));
+                full |= more;
+                for d in dirs {
+                    if let Some(wd) = ino.add(&d, mask) {
+                        wds.insert(wd, (d, true));
+                    }
+                }
+            }
+            if full {
+                log(home, &format!("more than {MOST_WATCHED} folders opened to the people: the rest are settled at the next login"));
+            }
+            // what came in before the watches were there
+            for (d, _) in wds.values() {
+                tell(&settle(home, gid, d, stop)?, log);
+            }
+            'events: loop {
+                let events = ino.read();
+                if events.is_empty() {
+                    break 'events;
+                }
+                for e in events {
+                    if e.mask & IN_Q_OVERFLOW != 0 {
+                        break 'events;
+                    }
+                    let Some((dir, inside)) = wds.get(&e.wd).cloned() else { continue };
+                    if e.mask & IN_IGNORED != 0 {
+                        wds.remove(&e.wd);
+                        continue;
+                    }
+                    if e.name.is_empty() {
+                        continue;
+                    }
+                    // the list changed (written by a rename): watched again by it
+                    if dir == home && e.name == LIST && e.mask & (IN_MOVED_TO | IN_CREATE) != 0 {
+                        break 'events;
+                    }
+                    let p = dir.join(&e.name);
+                    match arrived(home, gid, &p, stop) {
+                        Ok(d) => tell(&d, log),
+                        Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+                        Err(err) => log(&p, &err.to_string()),
+                    }
+                    // a folder come into an opened one: watched with all in it
+                    if inside && e.mask & IN_ISDIR != 0 && e.mask & (IN_MOVED_TO | IN_CREATE) != 0 {
+                        let (dirs, more) = folders(&p, MOST_WATCHED.saturating_sub(wds.len()));
+                        if more {
+                            log(&p, &format!("more than {MOST_WATCHED} folders watched: the rest are settled at the next login"));
+                        }
+                        for d in dirs {
+                            if let Some(wd) = ino.add(&d, mask) {
+                                wds.insert(wd, (d.clone(), true));
+                            }
+                            if d != p {
+                                tell(&settle(home, gid, &d, stop)?, log);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// At login, as the person: the first time ([`LIST`] not there yet), สาธารณะ (Public) opened to
     /// look at, as on Windows; every time, the passages to what is opened settled.
     pub fn at_login(home: &Path, gid: u32, public: Option<&Path>, stop: &AtomicBool) -> std::io::Result<Done> {
@@ -409,7 +573,9 @@ mod fs {
 }
 
 #[cfg(unix)]
-pub use fs::{apply, at_login, group_perm, make_common, put, read_list, settle, write_list};
+pub use fs::{apply, arrived, at_login, group_perm, make_common, put, read_list, settle, write_list};
+#[cfg(target_os = "linux")]
+pub use fs::watch;
 
 #[cfg(test)]
 mod tests {
@@ -466,6 +632,21 @@ mod tests {
         assert_eq!(with(&v, Path::new("Documents/งาน/b"), Level::Edit), v);
     }
 
+    /// What the session's watcher watches: the way to each opened folder, and the opened ones.
+    #[test]
+    fn what_is_watched() {
+        let v = l(&[("Documents/งาน", Level::View), ("Documents/งาน/ลับ", Level::Hide), ("Pictures/ทริป/2026", Level::Edit), ("Music", Level::Hide)]);
+        let (ways, roots) = watch_set(&v);
+        let p = |s: &[&str]| s.iter().map(PathBuf::from).collect::<Vec<_>>();
+        assert_eq!(ways, p(&["", "Documents", "Pictures", "Pictures/ทริป"]));
+        assert_eq!(roots, p(&["Documents/งาน", "Pictures/ทริป/2026"]));
+        let (ways, roots) = watch_set(&[]);
+        assert_eq!((ways, roots), (p(&[""]), vec![]), "nothing opened: the home alone, for the list");
+        // one opened inside another: through the outer one
+        let (_, roots) = watch_set(&l(&[("A", Level::View), ("A/B", Level::Edit)]));
+        assert_eq!(roots, p(&["A"]));
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn on_the_disk() {
@@ -504,6 +685,20 @@ mod tests {
         std::fs::write(home.join("Documents/new.txt"), "n").unwrap();
         settle(&home, gid, &home.join("Documents"), &stop).unwrap();
         assert_eq!(group_perm(&home.join("Documents/new.txt"), gid), Some(0));
+        // moved in from a closed place keeping its ACL (as mv does), then arrived: set by the list
+        std::fs::create_dir_all(home.join("ปิด/ใน")).unwrap();
+        std::fs::write(home.join("ปิด/ใน/b.txt"), "b").unwrap();
+        settle(&home, gid, &home, &stop).unwrap();
+        assert_eq!(group_perm(&home.join("ปิด"), gid), Some(0));
+        std::fs::rename(home.join("ปิด"), home.join("Documents/งาน/ปิด")).unwrap();
+        assert_eq!(group_perm(&home.join("Documents/งาน/ปิด"), gid), Some(0), "mv keeps the ACL");
+        arrived(&home, gid, &home.join("Documents/งาน/ปิด"), &stop).unwrap();
+        assert_eq!(group_perm(&home.join("Documents/งาน/ปิด"), gid), Some(5));
+        assert_eq!(group_perm(&home.join("Documents/งาน/ปิด/ใน/b.txt"), gid), Some(4), "all in it");
+        // and out again into a passage: closed
+        std::fs::rename(home.join("Documents/งาน/ปิด"), home.join("Documents/ปิด")).unwrap();
+        arrived(&home, gid, &home.join("Documents/ปิด"), &stop).unwrap();
+        assert_eq!(group_perm(&home.join("Documents/ปิด"), gid), Some(0));
         // closed again: no passage left
         apply(&home, gid, &home.join("Documents/งาน"), Level::Hide, &stop, &mut |_| {}).unwrap();
         assert_eq!(group_perm(&home, gid), Some(0));

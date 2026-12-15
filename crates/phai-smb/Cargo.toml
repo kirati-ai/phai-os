@@ -9,6 +9,8 @@ license.workspace = true
 
 [dependencies]
 phai-crypto = { path = "../phai-crypto" }
+# inotify (watch.rs), shared with ไฟล์ไผ่
+phai-sys = { path = "../phai-sys" }
 # every file and folder opened beneath its share, never out of it (openat2), shared with phaid
 phai-beneath = { path = "../phai-beneath" }
 # the shares and who may use them: Phai Directory's file (docs/directory.md)

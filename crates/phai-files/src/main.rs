@@ -70,6 +70,12 @@ fn main() {
                     std::process::exit(1);
                 }
             }
+            // then, for the whole session (ended with it at logout): what is moved or copied into
+            // the folders opened to the people, or on the way to them, set by the list at once
+            #[cfg(target_os = "linux")]
+            if let Err(e) = phai_sys::share::watch(&h, g, &stop, &mut |p, why| eprintln!("phai-files: {}: {why}", p.display())) {
+                eprintln!("phai-files: watching {}: {e}", h.display());
+            }
         }
         return;
     }

@@ -1,5 +1,5 @@
 //! Watching folders for CHANGE_NOTIFY (MS-SMB2 3.3.5.19): the kernel's inotify(7), one per
-//! connection, by raw calls into the C library (no crate). A folder watched by several opens is
+//! connection, by raw calls into the C library (no crate; phai_sys::notify, shared with ไฟล์ไผ่). A folder watched by several opens is
 //! one watch. Elsewhere than Linux nothing is watched (tests give changes by hand).
 //!
 //! What if: a folder renamed or deleted while watched (IN_IGNORED: its watch is gone; the opens
@@ -39,14 +39,7 @@ pub mod filter {
 
 /// An inotify event as a change (None: nothing a client asks about).
 pub fn change_of(dir: &Path, mask: u32, name: &str) -> Option<Change> {
-    const IN_MODIFY: u32 = 0x2;
-    const IN_ATTRIB: u32 = 0x4;
-    const IN_CLOSE_WRITE: u32 = 0x8;
-    const IN_MOVED_FROM: u32 = 0x40;
-    const IN_MOVED_TO: u32 = 0x80;
-    const IN_CREATE: u32 = 0x100;
-    const IN_DELETE: u32 = 0x200;
-    const IN_ISDIR: u32 = 0x4000_0000;
+    use phai_sys::notify::{IN_ATTRIB, IN_CLOSE_WRITE, IN_CREATE, IN_DELETE, IN_ISDIR, IN_MODIFY, IN_MOVED_FROM, IN_MOVED_TO};
     if name.is_empty() {
         return None;
     }
@@ -79,27 +72,16 @@ pub struct Read {
 /// One connection's watches.
 #[derive(Default)]
 pub struct Watcher {
-    fd: Option<i32>,
+    fd: Option<phai_sys::notify::Inotify>,
     /// Watch descriptor to folder, and how many opens watch each folder.
     dirs: HashMap<i32, PathBuf>,
     users: HashMap<PathBuf, (i32, usize)>,
 }
 
-#[cfg(target_os = "linux")]
-mod sys {
-    extern "C" {
-        pub fn inotify_init1(flags: i32) -> i32;
-        pub fn inotify_add_watch(fd: i32, path: *const std::os::raw::c_char, mask: u32) -> i32;
-        pub fn inotify_rm_watch(fd: i32, wd: i32) -> i32;
-        pub fn read(fd: i32, buf: *mut std::ffi::c_void, n: usize) -> isize;
-        pub fn close(fd: i32) -> i32;
-    }
-}
-
 impl Watcher {
     /// The descriptor to wait on (None: nothing watched yet).
     pub fn fd(&self) -> Option<i32> {
-        self.fd
+        self.fd.as_ref().map(|i| i.fd())
     }
 
     /// `dir` (a folder in the share at `root`) watched (once, however many opens ask); false
@@ -111,32 +93,20 @@ impl Watcher {
             *n += 1;
             return true;
         }
-        let fd = match self.fd {
-            Some(fd) => fd,
-            None => {
-                // IN_NONBLOCK | IN_CLOEXEC
-                // SAFETY: no pointers
-                let fd = unsafe { sys::inotify_init1(0o4000 | 0o2000000) };
-                if fd < 0 {
-                    return false;
-                }
-                self.fd = Some(fd);
-                fd
-            }
-        };
+        if self.fd.is_none() {
+            // IN_NONBLOCK | IN_CLOEXEC
+            self.fd = phai_sys::notify::Inotify::new(false);
+        }
+        let Some(ino) = self.fd.as_ref() else { return false };
         // the folder opened beneath the share (openat2), then watched through its descriptor's
         // own name in /proc: the very folder opened, whatever was swapped in since
         let rel = phai_beneath::relative(root, dir).unwrap_or(Path::new(".."));
         let Ok(f) = phai_beneath::open(root, rel, phai_beneath::How { dir: true, ..phai_beneath::How::PATH }) else { return false };
-        let Ok(c) = std::ffi::CString::new(format!("/proc/self/fd/{}", std::os::unix::io::AsRawFd::as_raw_fd(&f))) else { return false };
+        let at = format!("/proc/self/fd/{}", std::os::unix::io::AsRawFd::as_raw_fd(&f));
         // names made, removed, moved, written, closed after writing, their attributes; the
         // folder itself only (IN_ONLYDIR), entries unlinked but open left out (IN_EXCL_UNLINK)
         let mask = 0x2 | 0x4 | 0x8 | 0x40 | 0x80 | 0x100 | 0x200 | 0x0100_0000 | 0x0400_0000;
-        // SAFETY: a NUL-ended path living through the call
-        let wd = unsafe { sys::inotify_add_watch(fd, c.as_ptr(), mask) };
-        if wd < 0 {
-            return false;
-        }
+        let Some(wd) = ino.add(Path::new(&at), mask) else { return false };
         self.dirs.insert(wd, dir.to_path_buf());
         self.users.insert(dir.to_path_buf(), (wd, 1));
         true
@@ -158,10 +128,8 @@ impl Watcher {
         let wd = *wd;
         self.users.remove(dir);
         self.dirs.remove(&wd);
-        #[cfg(target_os = "linux")]
-        if let Some(fd) = self.fd {
-            // SAFETY: no pointers
-            unsafe { sys::inotify_rm_watch(fd, wd) };
+        if let Some(ino) = &self.fd {
+            ino.remove(wd);
         }
     }
 
@@ -178,32 +146,17 @@ impl Watcher {
     #[cfg(target_os = "linux")]
     pub fn read(&mut self) -> Read {
         let mut out = Read::default();
-        let Some(fd) = self.fd else { return out };
-        let mut buf = vec![0u8; 65536];
-        loop {
-            // SAFETY: a buffer of buf.len() bytes
-            let n = unsafe { sys::read(fd, buf.as_mut_ptr().cast(), buf.len()) };
-            if n <= 0 {
-                break;
-            }
-            let mut at = 0usize;
-            while at + 16 <= n as usize {
-                let wd = i32::from_ne_bytes(buf[at..at + 4].try_into().unwrap());
-                let mask = u32::from_ne_bytes(buf[at + 4..at + 8].try_into().unwrap());
-                let len = u32::from_ne_bytes(buf[at + 12..at + 16].try_into().unwrap()) as usize;
-                let raw = buf.get(at + 16..at + 16 + len).unwrap_or(&[]);
-                let name = String::from_utf8_lossy(raw.split(|&b| b == 0).next().unwrap_or(&[])).into_owned();
-                at += 16 + len;
-                if mask & 0x4000 != 0 {
-                    out.overflow = true; // IN_Q_OVERFLOW
-                } else if mask & 0x8000 != 0 {
-                    // IN_IGNORED: the folder went; its watch with it
-                    if let Some(d) = self.dirs.remove(&wd) {
-                        self.users.remove(&d);
-                    }
-                } else if let Some(c) = self.dirs.get(&wd).and_then(|d| change_of(d, mask, &name)) {
-                    out.changes.push(c);
+        let Some(ino) = &self.fd else { return out };
+        for e in ino.read() {
+            if e.mask & phai_sys::notify::IN_Q_OVERFLOW != 0 {
+                out.overflow = true;
+            } else if e.mask & phai_sys::notify::IN_IGNORED != 0 {
+                // the folder went; its watch with it
+                if let Some(d) = self.dirs.remove(&e.wd) {
+                    self.users.remove(&d);
                 }
+            } else if let Some(c) = self.dirs.get(&e.wd).and_then(|d| change_of(d, e.mask, &e.name)) {
+                out.changes.push(c);
             }
         }
         out
@@ -212,16 +165,6 @@ impl Watcher {
     #[cfg(not(target_os = "linux"))]
     pub fn read(&mut self) -> Read {
         Read::default()
-    }
-}
-
-impl Drop for Watcher {
-    fn drop(&mut self) {
-        #[cfg(target_os = "linux")]
-        if let Some(fd) = self.fd {
-            // SAFETY: our own descriptor, closed once
-            unsafe { sys::close(fd) };
-        }
     }
 }
 
