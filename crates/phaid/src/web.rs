@@ -443,6 +443,7 @@ pub fn serve_https(addr: &str, admin: Arc<Admin<Machine>>, yields: bool) -> io::
     let mut ca_seen = std::fs::metadata("/etc/phai/tls/ca.der").and_then(|m| m.modified()).ok();
     eprintln!("phaid: admin pages on https://{addr}/phai/");
     let active = Arc::new(AtomicUsize::new(0));
+    let per = Arc::new(crate::per_address::PerAddress::default());
     loop {
         while active.load(Ordering::SeqCst) >= MAX_CONNECTIONS {
             std::thread::sleep(Duration::from_millis(20));
@@ -465,13 +466,20 @@ pub fn serve_https(addr: &str, admin: Arc<Admin<Machine>>, yields: bool) -> io::
                 Err(e) => eprintln!("phaid: the admin pages' certificate: {e}"),
             }
         }
+        let ip = peer_of(&s);
+        if !per.take(ip) {
+            let _ = s.shutdown(std::net::Shutdown::Both);
+            continue;
+        }
         active.fetch_add(1, Ordering::SeqCst);
-        let (a, n, c) = (admin.clone(), active.clone(), cfg.clone());
+        let (a, n, c, p) = (admin.clone(), active.clone(), cfg.clone(), per.clone());
         let spawned = std::thread::Builder::new().stack_size(512 << 10).spawn(move || {
             answer_tls(s, &a, &c);
+            p.give(ip);
             n.fetch_sub(1, Ordering::SeqCst);
         });
         if spawned.is_err() {
+            per.give(ip);
             active.fetch_sub(1, Ordering::SeqCst);
         }
     }
@@ -589,6 +597,7 @@ pub fn serve_http(addr: &str, admin: Arc<Admin<Machine>>, yields: bool) -> io::R
     let l = listen(addr)?;
     eprintln!("phaid: admin pages on http://{addr}/phai/");
     let active = Arc::new(AtomicUsize::new(0));
+    let per = Arc::new(crate::per_address::PerAddress::default());
     loop {
         while active.load(Ordering::SeqCst) >= MAX_CONNECTIONS {
             std::thread::sleep(Duration::from_millis(20));
@@ -605,13 +614,20 @@ pub fn serve_http(addr: &str, admin: Arc<Admin<Machine>>, yields: bool) -> io::R
             // the web role's turn: this listener (and the port) let go
             return Ok(());
         }
+        let ip = peer_of(&s);
+        if !per.take(ip) {
+            let _ = s.shutdown(std::net::Shutdown::Both);
+            continue;
+        }
         active.fetch_add(1, Ordering::SeqCst);
-        let (a, n) = (admin.clone(), active.clone());
+        let (a, n, p) = (admin.clone(), active.clone(), per.clone());
         let spawned = std::thread::Builder::new().stack_size(256 << 10).spawn(move || {
             answer(s, &a);
+            p.give(ip);
             n.fetch_sub(1, Ordering::SeqCst);
         });
         if spawned.is_err() {
+            per.give(ip);
             active.fetch_sub(1, Ordering::SeqCst);
         }
     }
@@ -731,3 +747,4 @@ pub fn start(http: Option<&str>, mdns: bool) {
         let _ = std::thread::Builder::new().name("mdns".into()).spawn(move || serve_mdns(port));
     }
 }
+
