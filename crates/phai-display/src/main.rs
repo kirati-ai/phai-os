@@ -651,6 +651,9 @@ mod desk {
         quick_open: bool,
         /// Alt+Tab open: each window's picture, title, icon and key, and the one chosen.
         switcher: Option<(Vec<(Option<phai_surface::Picture>, String, &'static str, Key)>, usize)>,
+        /// The switcher opened by Win+Tab: it stays until a card is chosen (Enter, a click) or Esc,
+        /// as Windows' Task View, rather than going when a key is let go.
+        switcher_stays: bool,
         /// Snap: where the window being dragged would go; the window whose green light's menu is
         /// open; since when the pointer rests on a green light (the menu opens after 500 ms).
         snap_hint: Option<shell::Zone>,
@@ -1222,6 +1225,7 @@ mod desk {
             battery: phai_sys::read_battery(),
             quick_open: false,
             switcher: None,
+            switcher_stays: false,
             snap_hint: None,
             phai_menu: None,
             meta_alone: false,
@@ -5982,6 +5986,7 @@ mod desk {
             let n = cards.len();
             let chosen = if n == 1 { 0 } else if back { n - 1 } else { 1 };
             self.switcher = Some((cards, chosen));
+            self.switcher_stays = false;
             self.menu = None;
             self.ctx = None;
             self.quick_open = false;
@@ -6787,6 +6792,25 @@ mod desk {
                 return;
             }
             let (x, y) = (self.ptr.0 as i32, self.ptr.1 as i32);
+            // Win+Tab's cards: a click brings that window, anywhere else goes back
+            if pressed && self.switcher_stays {
+                let (sw, sh) = (self.w(), self.h());
+                if let Some((cards, chosen)) = self.switcher.as_mut() {
+                    match switcher::hit(cards.len(), *chosen, sw, sh, x, y) {
+                        Some(k) => {
+                            *chosen = k;
+                            self.switcher_stays = false;
+                            self.switcher_done();
+                        }
+                        None => {
+                            self.switcher = None;
+                            self.switcher_stays = false;
+                            self.full = true;
+                        }
+                    }
+                    return;
+                }
+            }
             // a release that never came (the screen switched away): a new press lets the tile go
             if pressed {
                 self.dock_held = None;
@@ -7413,6 +7437,34 @@ mod desk {
                 self.lock();
                 return;
             }
+            // Win+Tab: every window as a picture, staying (Task View): Tab and the arrows move, Enter or a
+            // click brings one, Esc goes back
+            if value == 1 && code == phai_input::KEY_TAB && self.kb.meta && !self.bare() && self.login.is_none() && self.switcher.is_none() {
+                self.switcher_open(false);
+                if let Some((_, chosen)) = self.switcher.as_mut() {
+                    *chosen = 0;
+                    self.switcher_stays = true;
+                }
+                return;
+            }
+            if self.switcher.is_some() && self.switcher_stays && value != 0 {
+                use phai_input::{KEY_DOWN, KEY_ENTER, KEY_KPENTER, KEY_LEFT, KEY_RIGHT, KEY_SPACE, KEY_UP};
+                let back = (code == phai_input::KEY_TAB && self.kb.shift) || code == KEY_LEFT || code == KEY_UP;
+                let on = (code == phai_input::KEY_TAB && !self.kb.shift) || code == KEY_RIGHT || code == KEY_DOWN;
+                if back || on {
+                    if let Some((cards, chosen)) = self.switcher.as_mut() {
+                        let n = cards.len();
+                        *chosen = if back { (*chosen + n - 1) % n } else { (*chosen + 1) % n };
+                    }
+                    self.full = true;
+                    return;
+                }
+                if value == 1 && matches!(code, KEY_ENTER | KEY_KPENTER | KEY_SPACE) {
+                    self.switcher_stays = false;
+                    self.switcher_done();
+                    return;
+                }
+            }
             // Alt+Tab (Shift: back): the windows as pictures; letting go of Alt brings the chosen one
             if value != 0 && code == phai_input::KEY_TAB && self.kb.alt && !self.bare() && self.login.is_none() {
                 match self.switcher.as_mut() {
@@ -7463,6 +7515,19 @@ mod desk {
                         }
                     }
                 }
+                return;
+            }
+            // Win+1..9 and Win+0, as Windows' taskbar: the dock's N-th tile after ไผ่ opened, or its
+            // windows brought forward
+            if value == 1 && self.kb.meta && !self.bare() && (phai_input::KEY_1..=phai_input::KEY_0).contains(&code) {
+                let n = if code == phai_input::KEY_0 { 0 } else { (code - phai_input::KEY_1 + 1) as usize };
+                let owners: Vec<shell::Owner> = self.listed().into_iter().map(|i| self.owner_of(i)).collect();
+                match switcher::numbered(n, shell::pinned().len(), shell::extras(&owners).len()) {
+                    Some(phai_display::dock::Tile::App(k)) => self.dock_open(k),
+                    Some(phai_display::dock::Tile::Win(k)) => self.dock_win_open(k),
+                    None => {}
+                }
+                self.full = true;
                 return;
             }
             // Win+I: แผงควบคุม

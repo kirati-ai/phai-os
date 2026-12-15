@@ -33,6 +33,11 @@ pub const KEY_RIGHTALT: u16 = 100;
 pub const KEY_CAPSLOCK: u16 = 58;
 pub const KEY_LEFTMETA: u16 = 125;
 pub const KEY_ENTER: u16 = 28;
+/// The keypad's Enter.
+pub const KEY_KPENTER: u16 = 96;
+/// The number row's 1 to 9 are 2 to 10, and 0 is 11 (linux/input-event-codes.h), for Win+1..9 and Win+0.
+pub const KEY_1: u16 = 2;
+pub const KEY_0: u16 = 11;
 pub const KEY_BACKSPACE: u16 = 14;
 pub const KEY_ESC: u16 = 1;
 pub const KEY_TAB: u16 = 15;

@@ -67,6 +67,32 @@ pub struct Card<'a> {
     pub icon: &'a str,
 }
 
+/// The card under (`x`, `y`) on a `w` x `h` screen with `count` cards, `chosen` kept in view as
+/// [`live`] lays them out (Win+Tab's cards are clicked).
+pub fn hit(count: usize, chosen: usize, w: i32, h: i32, x: i32, y: i32) -> Option<usize> {
+    let rows = (0..count).map(|k| Row::new(k.to_string(), "")).collect();
+    let mut l = List::new(rows);
+    let (cw, ch) = card();
+    l.view = View::Cards(cw, ch);
+    l.chosen = Some(chosen.min(count.saturating_sub(1)));
+    let r = FORM.rect(shell::to_surface(area(w, h, count)), ID)?;
+    list::keep_chosen_in_view(r, &mut l);
+    list::hit(r, &l, x, y)
+}
+
+/// Win+1..9 (Win+0 the tenth), as Windows' taskbar: the dock's tiles in order after ไผ่ (tile 0),
+/// the pinned programs first, then the other programs with windows open; None past the last.
+pub fn numbered(n: usize, pinned: usize, extras: usize) -> Option<crate::dock::Tile> {
+    let k = if n == 0 { 10 } else { n };
+    if k < pinned {
+        Some(crate::dock::Tile::App(k))
+    } else if k - pinned < extras {
+        Some(crate::dock::Tile::Win(k - pinned))
+    } else {
+        None
+    }
+}
+
 /// The form's state on a `w` x `h` screen: the windows as cards in a line, `chosen` ringed and
 /// kept in view.
 pub fn live(cards: &[Card], chosen: usize, w: i32, h: i32) -> Live {
@@ -120,5 +146,25 @@ mod tests {
         assert_eq!((p.w, p.h), (220, 124), "made small once, its shape kept");
         assert_eq!(picture(&big, 1920, 1080, 2.0).map(|p| p.w), Some(440), "sharp on a screen at 200 %");
         assert_eq!(picture(&[], 0, 0, 1.0), None);
+    }
+
+    /// Win+Tab's cards are clicked where live() draws them; Win+N counts the dock's tiles after ไผ่.
+    #[test]
+    fn win_tab_and_win_numbers() {
+        let a = area(1280, 800, 3);
+        let r = FORM.rect(shell::to_surface(a), ID).unwrap();
+        let (cw, ch) = card();
+        assert_eq!(hit(3, 0, 1280, 800, r.x + cw / 2, r.y + ch / 2), Some(0));
+        assert_eq!(hit(3, 0, 1280, 800, r.x + cw + list::CARD_GAP + cw / 2, r.y + ch / 2), Some(1));
+        assert_eq!(hit(3, 0, 1280, 800, 5, 5), None, "outside");
+        use crate::dock::Tile;
+        // ไผ่ + 4 pinned, 2 others open
+        assert_eq!(numbered(1, 5, 2), Some(Tile::App(1)));
+        assert_eq!(numbered(4, 5, 2), Some(Tile::App(4)));
+        assert_eq!(numbered(5, 5, 2), Some(Tile::Win(0)));
+        assert_eq!(numbered(6, 5, 2), Some(Tile::Win(1)));
+        assert_eq!(numbered(7, 5, 2), None);
+        assert_eq!(numbered(0, 5, 2), None, "the tenth");
+        assert_eq!(numbered(0, 11, 0), Some(Tile::App(10)));
     }
 }
