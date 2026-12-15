@@ -1625,17 +1625,10 @@ bounds = [312, 223, 350, 28]
 
 [[control]]
 kind = "combo"
-id = "lock_ac"
+id = "lock"
 items = ["5 นาที"]
 on_change = "power_changed"
 bounds = [672, 220, 142, 34]
-
-[[control]]
-kind = "combo"
-id = "lock_dc"
-items = ["3 นาที"]
-on_change = "power_changed"
-bounds = [824, 220, 142, 34]
 
 [[control]]
 kind = "panel"

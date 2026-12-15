@@ -149,10 +149,6 @@ pub fn minutes_words(m: u32, never: &'static str, en: bool) -> String {
 /// One source's settings (plugged in, or on battery).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Each {
-    /// The screen locked after this many minutes without input (0: never): the lock screen, the
-    /// person's wallpaper with the clock, shows from then until the screen goes off (the owner,
-    /// 2026-12-15: "wallper จะแสดง หลังจาก ตั้งเวลาไว้ เพื่อ lock screen").
-    pub lock: u32,
     /// The screen off after this many minutes without input (0: never).
     pub screen_off: u32,
     /// Sleep after this many minutes without input (0: never).
@@ -167,6 +163,11 @@ pub struct Each {
 pub struct Settings {
     pub ac: Each,
     pub dc: Each,
+    /// The screen locked after this many minutes without input (0: never): the lock screen, the
+    /// person's wallpaper with the clock (the owner, 2026-12-15: "wallper จะแสดง หลังจาก ตั้งเวลาไว้
+    /// เพื่อ lock screen"). One for both sources, as Windows' is: locking is for safety, not power
+    /// (the owner: "มันต้องมีแยก ไฟบ้าน กับ แบตเตอร์รี่ ด้วยไหม" - agreed, one).
+    pub lock: u32,
     /// Battery saver on by itself at this percent (0 never, 100 always on battery).
     pub saver_at: u8,
     /// The screen dimmer while battery saver is on.
@@ -196,9 +197,9 @@ impl Settings {
     /// its power button shuts it down (as Windows Server's does).
     pub fn for_edition(server: bool) -> Settings {
         // locked a while before the screen goes off, so the lock screen is seen
-        let ac = Each { lock: 5, screen_off: 10, sleep: if server { 0 } else { 30 }, lid: Act::Sleep, button: if server { Act::Shutdown } else { Act::Sleep }, mode: Mode::Balanced };
-        let dc = Each { lock: 3, screen_off: 5, sleep: if server { 0 } else { 15 }, lid: Act::Sleep, button: ac.button, mode: Mode::Balanced };
-        Settings { ac, dc, saver_at: 20, saver_dim: true, low_at: 10, low_note: true, critical_at: 5, critical: Act::Hibernate, wake_lock: true, dim_first: true, keep_full: true }
+        let ac = Each { screen_off: 10, sleep: if server { 0 } else { 30 }, lid: Act::Sleep, button: if server { Act::Shutdown } else { Act::Sleep }, mode: Mode::Balanced };
+        let dc = Each { screen_off: 5, sleep: if server { 0 } else { 15 }, lid: Act::Sleep, button: ac.button, mode: Mode::Balanced };
+        Settings { ac, dc, lock: 5, saver_at: 20, saver_dim: true, low_at: 10, low_note: true, critical_at: 5, critical: Act::Hibernate, wake_lock: true, dim_first: true, keep_full: true }
     }
 
     pub fn each(&self, s: Source) -> &Each {
@@ -228,9 +229,6 @@ impl Settings {
             _ => None,
         });
         for (src, e) in [("ac", &mut s.ac), ("dc", &mut s.dc)] {
-            if let Some(n) = num(&format!("{src}.lock"), &MINUTES) {
-                e.lock = n;
-            }
             if let Some(n) = num(&format!("{src}.screen-off"), &MINUTES) {
                 e.screen_off = n;
             }
@@ -246,6 +244,10 @@ impl Settings {
             if let Some(m) = kv.get(format!("{src}.mode").as_str()).and_then(|v| Mode::from_key(v)) {
                 e.mode = m;
             }
+        }
+        // one lock; a file written on 2026-12-15 with one for each source gives its plugged-in one
+        if let Some(n) = num("lock", &MINUTES).or_else(|| num("ac.lock", &MINUTES)) {
+            s.lock = n;
         }
         if let Some(n) = pct("saver.at", &SAVER_AT) {
             s.saver_at = n;
@@ -276,8 +278,9 @@ impl Settings {
         let yes = |b: bool| if b { "yes" } else { "no" };
         let mut t = String::from("# Phai OS power settings (แผงควบคุม > พลังงานและแบตเตอรี่); ac = plugged in, dc = on battery.\n# Minutes 0 = never.\n");
         for (src, e) in [("ac", &self.ac), ("dc", &self.dc)] {
-            t += &format!("{src}.lock = {}\n{src}.screen-off = {}\n{src}.sleep = {}\n{src}.lid = {}\n{src}.button = {}\n{src}.mode = {}\n", e.lock, e.screen_off, e.sleep, e.lid.key(), e.button.key(), e.mode.key());
+            t += &format!("{src}.screen-off = {}\n{src}.sleep = {}\n{src}.lid = {}\n{src}.button = {}\n{src}.mode = {}\n", e.screen_off, e.sleep, e.lid.key(), e.button.key(), e.mode.key());
         }
+        t += &format!("lock = {}\n", self.lock);
         t += &format!(
             "saver.at = {}\nsaver.dim = {}\nlow.at = {}\nlow.note = {}\ncritical.at = {}\ncritical.do = {}\nwake.lock = {}\ndim.first = {}\nkeep.fullscreen = {}\n",
             self.saver_at,
@@ -813,8 +816,11 @@ impl Engine {
         // idle: locked, dim, the screen off, then sleep; a window filling the screen (a film, a
         // presentation) keeps it all on and unlocked, except the office's lock, which is for its safety
         let kept = now.full_screen && self.set.keep_full;
-        let lock = lock_minutes(if kept { 0 } else { each.lock }, self.most_lock);
-        if lock > 0 && !self.locked && !now.installing && now.idle_ms >= lock as u64 * 60_000 {
+        let lock = lock_minutes(if kept { 0 } else { self.set.lock }, self.most_lock);
+        // locked when the screen goes off at the latest (on battery it may go off first): never a
+        // dark screen left unlocked because the lock was set later than it
+        let off = if each.screen_off > 0 && lock > 0 { lock.min(each.screen_off) } else { lock };
+        if off > 0 && !self.locked && !now.installing && now.idle_ms >= off as u64 * 60_000 {
             self.locked = true;
             out.push(Do::Lock);
         }
@@ -1099,17 +1105,22 @@ mod tests {
         assert!(!locks(&mut e, at(4.0)) && locks(&mut e, at(5.0)) && !locks(&mut e, at(6.0)));
         e.input();
         assert!(!locks(&mut e, at(1.0)) && locks(&mut e, at(5.5)), "again after the person came back");
-        // on battery, its own minutes
+        // on battery the same minutes; locked by the time the screen goes off, if that is sooner
         let bat = Some(Reading { percent: 80, plugged: false, charging: false, minutes: None, health: None });
         let mut e = Engine::new(Settings::default(), caps());
-        assert!(locks(&mut e, Now { battery: bat, ..at(3.0) }));
+        assert!(!locks(&mut e, Now { battery: bat, ..at(4.9) }) && locks(&mut e, Now { battery: bat, ..at(5.0) }));
+        let mut s = Settings::default();
+        s.lock = 30;
+        let mut e = Engine::new(s, caps());
+        assert!(!locks(&mut e, Now { battery: bat, ..at(4.0) }) && locks(&mut e, Now { battery: bat, ..at(5.0) }), "with the screen going off at 5");
         // a film: never; installing: never
         let mut e = Engine::new(Settings::default(), caps());
         assert!(!locks(&mut e, Now { full_screen: true, ..at(50.0) }));
         assert!(!locks(&mut e, Now { installing: true, ..at(50.0) }));
         // never, as chosen; but the office's 10 minutes still lock, a film or not
         let mut s = Settings::default();
-        s.ac.lock = 0;
+        s.lock = 0;
+        s.ac.screen_off = 0;
         let mut e = Engine::new(s.clone(), caps());
         assert!(!locks(&mut e, at(120.0)));
         e.most_lock = Some(10);
@@ -1120,10 +1131,11 @@ mod tests {
         assert_eq!(lock_offered(Some(10)), [1, 2, 3, 5, 10]);
         assert_eq!(lock_offered(None), MINUTES);
         // kept in the file; an old file without it takes the default
-        s.dc.lock = 15;
+        s.lock = 15;
         assert_eq!(Settings::parse(&s.to_text(), false), s);
-        assert_eq!(Settings::parse("ac.screen-off = 20\n", false).ac.lock, 5);
-        assert_eq!(Settings::parse("ac.lock = 7\n", false).ac.lock, 5, "not one offered");
+        assert_eq!(Settings::parse("ac.screen-off = 20\n", false).lock, 5);
+        assert_eq!(Settings::parse("lock = 7\n", false).lock, 5, "not one offered");
+        assert_eq!(Settings::parse("ac.lock = 2\ndc.lock = 3\n", false).lock, 2, "the day's file with two");
     }
 
     /// The lid and the power button: each source's own act; another screen plugged in, the lid
