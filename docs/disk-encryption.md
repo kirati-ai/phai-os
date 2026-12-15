@@ -15,11 +15,27 @@
   - เครื่องที่ไม่มี TPM หรือตัวบูตถูกแก้: หน้าไทยของ phai-initramfs ขอรหัส หรือให้ใส่กุญแจกู้คืน
 - **ปิดการเข้ารหัส** ทำได้ที่เดียวกัน
 
+## การเข้ารหัสทั้งหมดใช้ phai-crypto (เจ้านาย: "ใช้ phai-cryto ด้วย")
+
+- งานที่เกี่ยวกับกุญแจทั้งหมดเป็นของ phai-crypto ที่เขียนจากสเปก มีเทสต์ด้วยค่าทดสอบของสเปก และไม่ใช้ OpenSSL หรือ libcryptsetup:
+  - Argon2id และ PBKDF2 ที่แปลงรหัสเป็นกุญแจ
+  - AF splitter
+  - AES-XTS ที่เปิดช่องกุญแจ (keyslot)
+  - digest ของกุญแจ
+  - checksum ของส่วนหัว
+  - กุญแจกู้คืน
+  - การผูกกับ TPM
+- ที่ phai-crypto ยังไม่มี ต้องเขียนเพิ่มก่อน: Argon2id (RFC 9106), BLAKE2b ที่ Argon2 ใช้ (RFC 7693), AES-XTS (IEEE 1619)
+  และ PBKDF2 (RFC 8018)
+- การเข้ารหัสทีละ sector ตอนใช้งานจริงเป็นของ dm-crypt ในเคอร์เนล (blueprint ข้อ 30 ใช้เคอร์เนลตามที่เป็น) เพราะดิสก์ราก
+  ต้องอ่านได้ตั้งแต่บูต และต้องเร็วระดับเคอร์เนล ไผ่ส่งกุญแจให้มันผ่าน ioctl เท่านั้น
+- เทสต์ของ ข1 ต้องแสดงว่า phai-crypto เข้ารหัส sector ได้ไบต์ตรงกับ dm-crypt ทุกไบต์
+
 ## หมุด
 
 | หมุด | ทำอะไร | สเปก | เสร็จเมื่อ |
 |---|---|---|---|
-| ข1 | **phai-luks**: อ่านและเขียนส่วนหัว LUKS2 (ส่วนหัวไบนารีสองชุด, JSON, checksum) และช่องกุญแจ (keyslot): Argon2id, AF splitter, AES-XTS | LUKS2 On-Disk Format, RFC 9106 (Argon2), IEEE 1619 (XTS) | เปิดดิสก์ที่ cryptsetup ทำได้ และ cryptsetup เปิดดิสก์ที่ไผ่ทำได้ (บน Alpine) |
+| ข1 | **phai-crypto ก่อน** (Argon2id, BLAKE2b, AES-XTS, PBKDF2 พร้อมค่าทดสอบของสเปก) แล้วจึง **phai-luks**: อ่านและเขียนส่วนหัว LUKS2 (ส่วนหัวไบนารีสองชุด, JSON, checksum) และช่องกุญแจ (keyslot): Argon2id, AF splitter, AES-XTS | LUKS2 On-Disk Format, RFC 9106 (Argon2), IEEE 1619 (XTS) | เปิดดิสก์ที่ cryptsetup ทำได้ และ cryptsetup เปิดดิสก์ที่ไผ่ทำได้ (บน Alpine) |
 | ข2 | **dm-crypt** ผ่าน ioctl ของ device-mapper (`DM_DEV_CREATE`, ตาราง `crypt`) ไม่ใช้ libdevmapper | linux/dm-ioctl.h, Documentation/admin-guide/device-mapper/dm-crypt.rst | ต่อ /dev/mapper ได้ อ่านและเขียนตรงกับ cryptsetup |
 | ข3 | **ปลดล็อกตอนบูต**: phai-initramfs หน้าไทยขอรหัส หรือกุญแจกู้คืน แล้ว mount root | - | บูต QEMU จากดิสก์ที่เข้ารหัสได้ |
 | ข4 | **เข้ารหัสระหว่างใช้งาน**: ย่อ ext4 ให้มีที่วางส่วนหัว แล้วเข้ารหัสทีละช่วง มีบันทึก (journal) ไฟดับกลางทางแล้วทำต่อได้ ปิดการเข้ารหัสด้วยวิธีเดียวกันย้อนกลับ | LUKS2 reencryption | ดึงปลั๊ก QEMU กลางทางหลายครั้ง แล้วข้อมูลยังครบทุกไบต์ |
