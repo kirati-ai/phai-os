@@ -31,3 +31,11 @@ ok.Text = OK
 cancel.Text = Cancel
 # นำไปใช้
 apply.Text = Apply
+# เจ้าของ
+k_owner.Text = Owner
+# สิทธิ์แบบ Linux
+k_bits.Text = Linux permissions
+# ใครทำอะไรได้
+k_who.Text = Who can do what
+# คนในเครื่อง
+k_people.Text = People here

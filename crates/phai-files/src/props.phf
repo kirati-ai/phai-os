@@ -1,32 +1,41 @@
 # คุณสมบัติ (phai-files --properties PATH...): a file's or a folder's properties, as Windows' Properties
 # window, General (the owner, 2026-12-07, Explorer's picture): its icon and name (renamed with ตกลง),
-# its kind, where, its size and size on disk, what it holds, its dates, read-only and hidden.
+# its kind, where, its size and size on disk, what it holds, its dates, read-only and hidden;
+# สิทธิ์ (Windows' Security tab, the owner 2026-12-15): who may do what, and the people of the machine.
 format = 1
 
 [form]
 name = "Props"
 title = "คุณสมบัติ"
-size = [440, 470]
+size = [440, 520]
 platform = "phai"
+
+[[control]]
+kind = "combo"
+id = "page"
+class = "segmented"
+on_change = "page"
+bounds = [120, 14, 200, 32]
+anchor = "left top"
 
 [[control]]
 kind = "picture"
 id = "icon"
-bounds = [22, 20, 48, 48]
+bounds = [22, 70, 48, 48]
 anchor = "left top"
 
 [[control]]
 kind = "edit"
 id = "name"
 text = "ชื่อ"
-bounds = [86, 26, 332, 36]
+bounds = [86, 76, 332, 36]
 anchor = "left top"
 
 [[control]]
 kind = "panel"
 id = "line1"
 class = "line"
-bounds = [22, 84, 396, 1]
+bounds = [22, 134, 396, 1]
 anchor = "left top"
 
 [[control]]
@@ -34,13 +43,13 @@ kind = "label"
 id = "k_type"
 text = "ชนิด"
 class = "dim"
-bounds = [22, 100, 120, 24]
+bounds = [22, 150, 120, 24]
 anchor = "left top"
 
 [[control]]
 kind = "label"
 id = "v_type"
-bounds = [146, 100, 272, 24]
+bounds = [146, 150, 272, 24]
 anchor = "left top"
 
 [[control]]
@@ -48,13 +57,13 @@ kind = "label"
 id = "k_where"
 text = "ที่อยู่"
 class = "dim"
-bounds = [22, 132, 120, 24]
+bounds = [22, 182, 120, 24]
 anchor = "left top"
 
 [[control]]
 kind = "label"
 id = "v_where"
-bounds = [146, 132, 272, 24]
+bounds = [146, 182, 272, 24]
 anchor = "left top"
 
 [[control]]
@@ -62,13 +71,13 @@ kind = "label"
 id = "k_size"
 text = "ขนาด"
 class = "dim"
-bounds = [22, 164, 120, 24]
+bounds = [22, 214, 120, 24]
 anchor = "left top"
 
 [[control]]
 kind = "label"
 id = "v_size"
-bounds = [146, 164, 272, 24]
+bounds = [146, 214, 272, 24]
 anchor = "left top"
 
 [[control]]
@@ -76,13 +85,13 @@ kind = "label"
 id = "k_disk"
 text = "ขนาดบนดิสก์"
 class = "dim"
-bounds = [22, 196, 120, 24]
+bounds = [22, 246, 120, 24]
 anchor = "left top"
 
 [[control]]
 kind = "label"
 id = "v_disk"
-bounds = [146, 196, 272, 24]
+bounds = [146, 246, 272, 24]
 anchor = "left top"
 
 [[control]]
@@ -90,20 +99,20 @@ kind = "label"
 id = "k_holds"
 text = "มี"
 class = "dim"
-bounds = [22, 228, 120, 24]
+bounds = [22, 278, 120, 24]
 anchor = "left top"
 
 [[control]]
 kind = "label"
 id = "v_holds"
-bounds = [146, 228, 272, 24]
+bounds = [146, 278, 272, 24]
 anchor = "left top"
 
 [[control]]
 kind = "panel"
 id = "line2"
 class = "line"
-bounds = [22, 264, 396, 1]
+bounds = [22, 314, 396, 1]
 anchor = "left top"
 
 [[control]]
@@ -111,13 +120,13 @@ kind = "label"
 id = "k_made"
 text = "สร้างเมื่อ"
 class = "dim"
-bounds = [22, 280, 120, 24]
+bounds = [22, 330, 120, 24]
 anchor = "left top"
 
 [[control]]
 kind = "label"
 id = "v_made"
-bounds = [146, 280, 272, 24]
+bounds = [146, 330, 272, 24]
 anchor = "left top"
 
 [[control]]
@@ -125,13 +134,13 @@ kind = "label"
 id = "k_changed"
 text = "แก้ไขเมื่อ"
 class = "dim"
-bounds = [22, 312, 120, 24]
+bounds = [22, 362, 120, 24]
 anchor = "left top"
 
 [[control]]
 kind = "label"
 id = "v_changed"
-bounds = [146, 312, 272, 24]
+bounds = [146, 362, 272, 24]
 anchor = "left top"
 
 [[control]]
@@ -139,34 +148,98 @@ kind = "label"
 id = "k_opened"
 text = "เปิดล่าสุด"
 class = "dim"
-bounds = [22, 344, 120, 24]
+bounds = [22, 394, 120, 24]
 anchor = "left top"
 
 [[control]]
 kind = "label"
 id = "v_opened"
-bounds = [146, 344, 272, 24]
+bounds = [146, 394, 272, 24]
 anchor = "left top"
 
 [[control]]
 kind = "panel"
 id = "line3"
 class = "line"
-bounds = [22, 380, 396, 1]
+bounds = [22, 430, 396, 1]
 anchor = "left top"
 
 [[control]]
 kind = "checkbox"
 id = "readonly"
 text = "อ่านอย่างเดียว"
-bounds = [22, 392, 180, 28]
+bounds = [22, 442, 180, 28]
 anchor = "left top"
 
 [[control]]
 kind = "checkbox"
 id = "hidden"
 text = "ซ่อน"
-bounds = [210, 392, 140, 28]
+bounds = [210, 442, 140, 28]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "k_owner"
+text = "เจ้าของ"
+class = "dim"
+bounds = [22, 70, 120, 24]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "v_owner"
+bounds = [146, 70, 272, 24]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "k_bits"
+text = "สิทธิ์แบบ Linux"
+class = "dim"
+bounds = [22, 102, 120, 24]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "v_bits"
+bounds = [146, 102, 272, 24]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "k_who"
+text = "ใครทำอะไรได้"
+class = "dim"
+bounds = [22, 136, 396, 24]
+anchor = "left top"
+
+[[control]]
+kind = "list"
+id = "who"
+bounds = [22, 162, 396, 190]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "k_people"
+text = "คนในเครื่อง"
+class = "dim"
+bounds = [22, 372, 120, 28]
+anchor = "left top"
+
+[[control]]
+kind = "combo"
+id = "people"
+on_change = "people"
+bounds = [146, 368, 272, 34]
+anchor = "left top"
+
+[[control]]
+kind = "label"
+id = "n_people"
+class = "dim"
+bounds = [22, 410, 396, 48]
 anchor = "left top"
 
 [[control]]
@@ -175,7 +248,7 @@ id = "ok"
 text = "ตกลง"
 class = "primary"
 on_click = "ok"
-bounds = [106, 428, 100, 32]
+bounds = [106, 478, 100, 32]
 anchor = "right bottom"
 
 [[control]]
@@ -183,7 +256,7 @@ kind = "button"
 id = "cancel"
 text = "ยกเลิก"
 on_click = "cancel"
-bounds = [212, 428, 100, 32]
+bounds = [212, 478, 100, 32]
 anchor = "right bottom"
 
 [[control]]
@@ -191,6 +264,6 @@ kind = "button"
 id = "apply"
 text = "นำไปใช้"
 on_click = "apply"
-bounds = [318, 428, 100, 32]
+bounds = [318, 478, 100, 32]
 anchor = "right bottom"
 

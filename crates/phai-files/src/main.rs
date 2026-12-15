@@ -4,7 +4,7 @@
 //!
 //! `phai-files --picture OUT.png [FOLDER]` draws the window to a PNG (on Windows too);
 //! `--view details|l|xl|m|s|list|tiles|content`, `--choose NAME`, `--menu view|sort|new|more`,
-//! `--pane` (the details pane open), `--scale 2` (200 %).
+//! `--pane` (the details pane open), `--scale 2` (200 %); `--properties PATH --tab 1` คุณสมบัติ at สิทธิ์.
 //! `phai-files คนในเครื่อง` opens at คนในเครื่อง; `phai-files --people view|edit|hide FOLDER` opens a
 //! folder of the person's home to the people of the machine, or closes it (what the right button's
 //! menu does), telling what it did.
@@ -23,7 +23,7 @@ use std::path::PathBuf;
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let after = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1).cloned());
-    let valued = ["--picture", "--view", "--choose", "--menu", "--scale", "--people"];
+    let valued = ["--picture", "--view", "--choose", "--menu", "--scale", "--people", "--tab"];
     let folder = args.iter().enumerate().find(|(i, a)| !a.starts_with("--") && !(*i > 0 && valued.contains(&args[i - 1].as_str()))).map(|(_, a)| PathBuf::from(a));
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"));
     // no folder asked for: เครื่องนี้, as Explorer opens at This PC (the owner, 2026-12-14)
@@ -94,6 +94,10 @@ fn main() {
     if let Some(i) = args.iter().position(|a| a == "--properties") {
         let paths: Vec<PathBuf> = args[i + 1..].iter().take_while(|a| !a.starts_with("--")).map(PathBuf::from).collect();
         let mut p = props::Props::open(paths);
+        // --tab 1: สิทธิ์ first
+        if let Some(n) = after("--tab").and_then(|n| n.parse::<usize>().ok()) {
+            p.start_on(n);
+        }
         return window_or_picture(&mut p, "คุณสมบัติ", after("--picture"));
     }
     if args.iter().any(|a| a == "--options") {
