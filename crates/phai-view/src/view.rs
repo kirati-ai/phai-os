@@ -160,7 +160,7 @@ mod tests {
     fn pictures_fit_and_go_round() {
         assert_eq!(fit(4000, 3000, 800, 500), (667, 500), "a photo fitted by its height");
         assert_eq!(fit(100, 50, 800, 500), (100, 50), "a small picture is not enlarged");
-        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../phai-image/tests/data");
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../phai-studio/crates/phai-image/tests/data");
         let mut v = View::open(&data.join("q90_420.jpg"));
         assert!(v.files.len() >= 8, "the folder's pictures");
         assert_eq!(v.files[v.at].file_name().unwrap(), "q90_420.jpg");

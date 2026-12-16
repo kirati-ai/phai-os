@@ -1355,7 +1355,7 @@ dependencies = [
 
 [[package]]
 name = "phai-gzip"
-version = "1.0.0"
+version = "0.2.26"
 
 [[package]]
 name = "phai-help"
@@ -1372,10 +1372,13 @@ version = "1.0.0"
 [[package]]
 name = "phai-icon"
 version = "0.2.26"
+dependencies = [
+ "phai-gzip",
+]
 
 [[package]]
 name = "phai-image"
-version = "1.0.0"
+version = "0.2.26"
 dependencies = [
  "phai-gzip",
 ]
@@ -1640,6 +1643,7 @@ dependencies = [
  "phai-chart",
  "phai-counter",
  "phai-display",
+ "phai-gzip",
  "phai-icon",
  "phai-input",
  "phai-surface",

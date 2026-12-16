@@ -47,7 +47,7 @@ phai-gzip = { path = "../../../phai-studio/crates/phai-gzip", optional = true }
 phai-tar = { path = "../phai-tar", optional = true }
 phai-update = { path = "../phai-update", optional = true }
 phai-crypto = { path = "../phai-crypto", optional = true }
-phai-image = { path = "../phai-image", optional = true }
+phai-image = { path = "../../../phai-studio/crates/phai-image", optional = true }
 phai-audio = { path = "../phai-audio", optional = true }
 phai-video = { path = "../phai-video", optional = true }
 phai-font = { path = "../phai-font", optional = true }

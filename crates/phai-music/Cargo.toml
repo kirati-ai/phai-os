@@ -12,7 +12,7 @@ phai-ui = { path = "../../../phai-studio/crates/phai-ui", default-features = fal
 phai-surface = { path = "../../../phai-studio/crates/phai-surface" }
 phai-audio = { path = "../phai-audio" }
 phai-sound = { path = "../phai-sound" }
-phai-image = { path = "../phai-image" }
+phai-image = { path = "../../../phai-studio/crates/phai-image" }
 
 [dev-dependencies]
 phai-icon = { path = "../../../phai-studio/crates/phai-icon" }
