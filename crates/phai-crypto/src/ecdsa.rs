@@ -4,8 +4,9 @@
 //! certificates and TLS 1.3's ecdsa_secp256r1_sha256 use. Also ECDH (SP 800-56A), TLS 1.3's
 //! secp256r1 key share, which servers without X25519 (Office 365) ask for.
 //!
-//! The scalar multiplication is not constant-time: right for verifying (public values) and for a
-//! key share used once and thrown away, not for a long-lived private key.
+//! The scalar multiplication here (`twin`) is not constant time: it is for verifying, where
+//! every value is public. Whatever touches a private key (`public`, `shared`) goes through
+//! p256.rs and p384.rs, in constant time.
 
 use crate::bignum::{cmp, from_be, is_zero, to_be, Limbs, Mont};
 
@@ -142,7 +143,8 @@ impl Curve {
         acc
     }
 
-    /// A Jacobian point to affine (x, y) bytes; None at infinity.
+    /// A Jacobian point to affine (x, y) bytes; None at infinity (tests: `public_variable_time`).
+    #[cfg(test)]
     fn affine(&self, (x, y, z): &(Limbs, Limbs, Limbs)) -> Option<(Vec<u8>, Vec<u8>)> {
         if is_zero(z) {
             return None;
@@ -162,45 +164,32 @@ impl Curve {
     }
 
     /// The public key of `secret`: 04 || x || y (SEC 1 2.3.3, uncompressed), as TLS sends it.
-    /// P-256's goes through p256.rs in constant time; P-384's is variable time (twin branches on
-    /// the scalar's bits): no secret of Phai's is on P-384 (docs/cert/phai-crypto.md 2).
+    /// In constant time (p256.rs, p384.rs); empty for a secret outside 1..n-1 or of another length.
     pub fn public(&self, secret: &[u8]) -> Vec<u8> {
-        if let (32, Ok(k)) = (self.bytes, <&[u8; 32]>::try_from(secret)) {
-            if let Some(q) = crate::p256::public_key(k) {
-                return q.to_vec();
-            }
+        match self.bytes {
+            32 => secret.try_into().ok().and_then(crate::p256::public_key).map(|q| q.to_vec()),
+            _ => secret.try_into().ok().and_then(crate::p384::public_key),
         }
+        .unwrap_or_default()
+    }
+
+    /// The public key by the variable-time `twin`: for tests that check p384.rs against it.
+    #[cfg(test)]
+    pub(crate) fn public_variable_time(&self, secret: &[u8]) -> Vec<u8> {
         let g = (self.gx.clone(), self.gy.clone(), self.p.one());
         let zero = vec![0u8; secret.len()];
         let (x, y) = self.affine(&self.twin(secret, &g, &zero)).unwrap_or_default();
-        let mut out = vec![4u8];
-        out.extend_from_slice(&x);
-        out.extend_from_slice(&y);
-        out
+        [vec![4u8], x, y].concat()
     }
 
     /// ECDH (SP 800-56A 5.7.1.2): the x coordinate of secret x Q, Q the peer's public key (04 || x
-    /// || y). None when Q is not a point of the curve (5.6.2.3.4) or the result is infinity.
-    /// P-256 in constant time (p256.rs); P-384 in variable time, as `public` says.
+    /// || y). None when Q is not a point of the curve (5.6.2.3.4), the secret is not one, or the
+    /// result is infinity. In constant time (p256.rs, p384.rs).
     pub fn shared(&self, secret: &[u8], peer: &[u8]) -> Option<Vec<u8>> {
-        let l = self.bytes;
-        if l == 32 {
-            return crate::p256::shared(secret.try_into().ok()?, peer).map(|x| x.to_vec());
+        match self.bytes {
+            32 => crate::p256::shared(secret.try_into().ok()?, peer).map(|x| x.to_vec()),
+            _ => crate::p384::shared(secret.try_into().ok()?, peer).map(|x| x.to_vec()),
         }
-        if peer.len() != 1 + 2 * l || peer[0] != 4 {
-            return None;
-        }
-        let (qx, qy) = (from_be(&peer[1..1 + l], l / 4)?, from_be(&peer[1 + l..], l / 4)?);
-        let lt = |a: &[u32]| cmp(a, &self.p.m) == std::cmp::Ordering::Less;
-        if !lt(&qx) || !lt(&qy) {
-            return None;
-        }
-        let (qx, qy) = (self.p.to(&qx), self.p.to(&qy));
-        if !self.on_curve(&qx, &qy) {
-            return None;
-        }
-        let zero = vec![0u8; secret.len()];
-        self.affine(&self.twin(&zero, &(qx, qy, self.p.one()), secret)).map(|(x, _)| x)
     }
 
     /// Verifies (r, s) over `hash` with the public point (uncompressed: 04 || x || y).

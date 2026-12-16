@@ -25,11 +25,13 @@ pub mod elligator;
 pub mod mac;
 pub mod md;
 pub mod p256;
+pub mod p384;
 pub mod pbkdf2;
 pub mod rsa;
 pub mod sha512;
 pub mod shacrypt;
 pub mod x25519;
+mod weierstrass;
 
 /// SHA-256's constants K (FIPS 180-4, 4.2.2): the first 32 bits of the fractional parts of the
 /// cube roots of the first 64 primes. A test derives them again with whole-number arithmetic.

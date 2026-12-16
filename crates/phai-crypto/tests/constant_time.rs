@@ -2,14 +2,15 @@
 //! secret is. The method is dudect's (Reparaz, Balasch, Verbauwhede, "Dude, is my code constant
 //! time?", 2017): two classes of secret, one fixed and one random, run in random order; the times
 //! of each class are cropped at their 90th percentile (the operating system's interruptions) and
-//! compared with Welch's t-test. |t| above 10 is a leak beyond doubt. A control (P-384's ECDH,
-//! which still branches on the scalar's bits) must show one, so a pass is not a blind test.
+//! compared with Welch's t-test. |t| above 10 is a leak beyond doubt. A control (Mont::pow, which
+//! multiplies only at an exponent's 1 bits, for public exponents) must show one, so a pass is not
+//! a blind test.
 //!
 //! Short by default (about 10 s in debug). More samples: PHAI_CT_ROUNDS=10 (ten times as many).
 //! Run alone, nothing else on the machine: `cargo test -p phai-crypto --test constant_time --
 //! --test-threads=1 --nocapture`.
 
-use phai_crypto::{aes, bignum, chacha, ecdsa, ed25519, p256, x25519};
+use phai_crypto::{aes, bignum, chacha, ecdsa, ed25519, p256, p384, x25519};
 use std::hint::black_box;
 use std::sync::Mutex;
 use std::time::Instant;
@@ -105,17 +106,71 @@ fn constant(name: &str, t: f64) {
 
 // ---------------------------------------------------------------- the control
 
+/// A 512-bit odd modulus and a base for the exponent tests: the control and RSA's.
+fn modulus() -> (bignum::Mont, Vec<u32>) {
+    let mut rng = Rng::new();
+    let mut m = [0u8; 64];
+    rng.fill(&mut m);
+    m[0] |= 0x80;
+    m[63] |= 1;
+    let mont = bignum::Mont::new(bignum::from_be(&m, 16).unwrap());
+    let mut b = [0u8; 64];
+    rng.fill(&mut b);
+    b[0] &= 0x7f;
+    let base = mont.to(&bignum::from_be(&b, 16).unwrap());
+    (mont, base)
+}
+
+/// An exponent of zeros but its last bit, or a random one, the same length.
+fn exponent(fixed: bool, rng: &mut Rng) -> [u8; 64] {
+    let mut e = [0u8; 64];
+    if fixed {
+        e[63] = 1;
+    } else {
+        rng.fill(&mut e);
+    }
+    e
+}
+
 #[test]
-fn the_control_p384_ecdh_still_leaks_so_the_test_can_see_one() {
-    let c = ecdsa::Curve::p384();
-    let peer = c.public(&[0x5a; 48]);
-    // a scalar with only its last byte set skips almost every addition of the variable-time
-    // ladder; a random one adds at three bits in four
+fn the_control_a_variable_time_exponent_leaks_so_the_test_can_see_one() {
+    // bignum::Mont::pow multiplies only at the 1 bits (right for a public exponent, as RSA's
+    // verification has). 1024 bits, an exponent of zeros but its last bit against one of all
+    // ones: 1024 squarings against 1024 squarings and 1024 products, a gap a machine busy with
+    // other work cannot hide (with random bits against zeros at 512 bits, other sessions'
+    // builds beside it gave t = -1.7 to -5.8). The control was P-384's ECDH until p384.rs made
+    // it constant time.
+    let mut rng = Rng::new();
+    let mut m = [0u8; 128];
+    rng.fill(&mut m);
+    m[0] |= 0x80;
+    m[127] |= 1;
+    let mont = bignum::Mont::new(bignum::from_be(&m, 32).unwrap());
+    let mut b = [0u8; 128];
+    rng.fill(&mut b);
+    b[0] &= 0x7f;
+    let base = mont.to(&bignum::from_be(&b, 32).unwrap());
     let t = measure(
-        "control: P-384 ECDH (variable time)",
-        // a random scalar's time varies with its weight: enough runs that the gap stands out of
-        // that and of a busy machine (beside a release fuzz run: 60 gave t = -8.9, 150 gave -11 to -12)
-        rounds(250),
+        "control: Mont::pow (variable time on purpose)",
+        rounds(100),
+        |fixed, _| {
+            let mut e = [if fixed { 0u8 } else { 0xff }; 128];
+            e[127] |= 1;
+            e
+        },
+        |e| {
+            black_box(mont.pow(&base, e));
+        },
+    );
+    assert!(t.abs() >= LEAK, "the control did not leak (t = {t:.2}): this machine is too noisy to judge the others");
+}
+
+#[test]
+fn p384_ecdh_does_not_follow_the_scalar() {
+    let peer = p384::public_key(&[0x5a; 48]).unwrap();
+    let t = measure(
+        "P-384 ECDH (p384::shared)",
+        rounds(100),
         |fixed, rng| {
             let mut k = [0u8; 48];
             if fixed {
@@ -127,10 +182,10 @@ fn the_control_p384_ecdh_still_leaks_so_the_test_can_see_one() {
             k
         },
         |k| {
-            black_box(c.shared(k, &peer));
+            black_box(ecdsa::Curve::p384().shared(k, &peer));
         },
     );
-    assert!(t.abs() >= LEAK, "the control did not leak (t = {t:.2}): this machine is too noisy to judge the others");
+    constant("P-384 ECDH", t);
 }
 
 // ---------------------------------------------------------------- key agreement and signing
@@ -210,30 +265,13 @@ fn ed25519_signing_does_not_follow_the_key() {
 
 #[test]
 fn a_secret_exponent_takes_the_same_steps() {
-    // RSA's d through bignum::Mont::pow_secret: an exponent of zeros against random bits, the
-    // same length, on a 512-bit odd modulus (the steps are the same at 2048, only slower)
-    let mut rng = Rng::new();
-    let mut m = [0u8; 64];
-    rng.fill(&mut m);
-    m[0] |= 0x80;
-    m[63] |= 1;
-    let mont = bignum::Mont::new(bignum::from_be(&m, 16).unwrap());
-    let mut b = [0u8; 64];
-    rng.fill(&mut b);
-    b[0] &= 0x7f;
-    let base = mont.to(&bignum::from_be(&b, 16).unwrap());
+    // RSA's d through bignum::Mont::pow_secret: the control's inputs (the steps are the same at
+    // 2048 bits, only slower)
+    let (mont, base) = modulus();
     let t = measure(
         "RSA's secret exponent (Mont::pow_secret)",
         rounds(150),
-        |fixed, rng| {
-            let mut e = [0u8; 64];
-            if fixed {
-                e[63] = 1;
-            } else {
-                rng.fill(&mut e);
-            }
-            e
-        },
+        exponent,
         |e| {
             black_box(mont.pow_secret(&base, e));
         },
