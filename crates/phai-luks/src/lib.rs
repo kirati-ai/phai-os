@@ -25,6 +25,7 @@ pub mod encrypt;
 pub mod header;
 pub mod luks;
 pub mod meta;
+pub mod swap;
 
 pub use luks::Luks;
 

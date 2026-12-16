@@ -370,6 +370,34 @@ impl Splash {
 /// machine whose disk has changed under it. So its swap's own signature is put back (the image
 /// set aside, as the kernel does when it reads one) before the swap is turned on, and the log
 /// says so. Already on: left. A line it cannot read is left to BusyBox's `swapon -a`, the way back.
+/// The swap partition `path` mapped as /dev/mapper/phai-swap (phai-swapN after the first) with
+/// a new random key (phai_luks::swap), a swap header written on the mapping: its path.
+/// None when it is mapped already (an earlier step of this boot turned it on).
+fn crypt_swap(path: &str, page: usize, n: usize) -> Result<Option<String>, String> {
+    use std::io::Write;
+    let name = if n == 0 { "phai-swap".to_string() } else { format!("phai-swap{n}") };
+    if std::path::Path::new(&format!("/dev/mapper/{name}")).exists() {
+        return Ok(None);
+    }
+    if std::path::Path::new(phai_luks::swap::WIPE_MARK).exists() {
+        // what went to it before the root was encrypted, written over once, its own header kept
+        let t = Instant::now();
+        let n = phai_luks::swap::wipe(path, page as u64).map_err(|e| format!("wiping: {e}"))?;
+        log(&format!("swap {path}: {} MiB written over in {} ms (it held memory from before the disk was encrypted)", n >> 20, t.elapsed().as_millis()));
+    }
+    let (dev, bytes, fresh) = phai_luks::swap::map(path, &name, page as u64).map_err(|e| e.to_string())?;
+    if !fresh {
+        return Ok(None);
+    }
+    // the header's UUID (not a secret): from the kernel's random too
+    let mut u = [0u8; 16];
+    u.copy_from_slice(phai_luks::Secret::random(16).map_err(|e| e.to_string())?.bytes());
+    let head = phai_initramfs::swap::make(page, bytes / page as u64, phai_initramfs::swap::uuid_v4(u), "phai-swap-crypt").map_err(|e| format!("{e:?}"))?;
+    let mut f = std::fs::OpenOptions::new().write(true).open(&dev).map_err(|e| format!("{dev}: {e}"))?;
+    f.write_all(&head).and_then(|_| f.sync_all()).map_err(|e| format!("{dev}: {e}"))?;
+    Ok(Some(dev))
+}
+
 fn swaps_on() {
     use phai_initramfs::swap;
     let fstab = std::fs::read_to_string("/etc/fstab").unwrap_or_default();
@@ -390,6 +418,8 @@ fn swaps_on() {
         std::fs::File::open(d).and_then(|mut f| f.read_exact(&mut h)).ok().map(|_| h)
     });
     let mut left = false;
+    let encrypted_root = std::path::Path::new("/dev/mapper/phai-root").exists();
+    let mut crypted = 0;
     for l in lines {
         let path = match swap::Spec::parse(&l.spec) {
             Some(swap::Spec::Path(p)) => p,
@@ -454,17 +484,41 @@ fn swaps_on() {
             }
         }
         drop(f);
-        let cp = c(&path);
+        // an encrypted root: the swap only through dm-crypt with this boot's own key, or not at all
+        // (memory written to it in the clear would outlive the machine being off)
+        let (on, how) = if encrypted_root {
+            match crypt_swap(&path, page_len, crypted) {
+                Ok(Some(dev)) => {
+                    crypted += 1;
+                    (dev, " (encrypted with a key of this boot)")
+                }
+                // on already, through its mapping
+                Ok(None) => {
+                    crypted += 1;
+                    continue;
+                }
+                Err(e) => {
+                    log(&format!("swap {path}: not encrypted ({e}): left off, as the root is encrypted"));
+                    continue;
+                }
+            }
+        } else {
+            (path.clone(), "")
+        };
+        let cp = c(&on);
         // SAFETY: swapon(2) with a NUL-terminated path that lives for the call, and its flags.
         if unsafe { swapon(cp.as_ptr() as _, crate::swap_flags(&l)) } != 0 {
             let e = std::io::Error::last_os_error();
             // EBUSY: on already
             if e.raw_os_error() != Some(16) {
-                log(&format!("swap {path}: {e}"));
+                log(&format!("swap {on}: {e}"));
             }
         } else {
-            log(&format!("swap {path}: on"));
+            log(&format!("swap {path}: on{how}"));
         }
+    }
+    if crypted > 0 {
+        let _ = std::fs::remove_file(phai_luks::swap::WIPE_MARK);
     }
     if left {
         run("swapon -a", Duration::from_secs(30), STEP_LOG);

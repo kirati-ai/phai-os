@@ -130,6 +130,9 @@ pub fn start(kdf: phai_luks::luks::NewKdf, pass: &Secret) -> Result<ExitCode, St
         why
     };
     service(true).map_err(undo)?;
+    // the swaps hold memory from before: the first boot that maps them encrypted writes them over
+    // through the mapping before using them (phai-init)
+    std::fs::create_dir_all("/var/lib/phai-luks").and_then(|_| linux::write_whole(phai_luks::swap::WIPE_MARK, b"swap written before the root was encrypted\n")).map_err(|e| undo(format!("{}: {e}", phai_luks::swap::WIPE_MARK)))?;
     run("/usr/local/bin/phai-initramfs", &["build", "--luks"]).map_err(undo)?;
     run("/usr/local/bin/phai-install", &["boot-arg", &format!("luks=UUID={}", l.header.uuid)]).map_err(undo)?;
     sync_all();
@@ -148,6 +151,48 @@ fn grow(dev: &str) {
     }
     if let Err(e) = run("/usr/sbin/resize2fs", &[dev]) {
         eprintln!("{dev}: {e}: the file system stays 16 MiB smaller than its partition");
+    }
+}
+
+/// A backstop (phai-init maps the swaps encrypted from the first boot after encrypt-start, and
+/// writes them over then): the swaps still in use on plain partitions turned off and written over (their first page, the
+/// header the boot finds them by, kept): they hold memory from before the encryption. From the
+/// next boot phai-init maps them encrypted. One that cannot be turned off now (memory too full)
+/// is marked, and phai-init writes it over through its mapping before using it.
+fn swaps_wiped() {
+    extern "C" {
+        fn swapoff(path: *const std::ffi::c_char) -> i32;
+    }
+    let swaps = std::fs::read_to_string("/proc/swaps").unwrap_or_default();
+    let mut marked = false;
+    for dev in swaps.lines().skip(1).filter_map(|l| l.split_whitespace().next()).filter(|d| d.starts_with("/dev/") && !d.starts_with("/dev/dm-") && !d.starts_with("/dev/mapper/")) {
+        let Ok(c) = std::ffi::CString::new(dev) else { continue };
+        // SAFETY: swapoff(2) with a NUL-terminated path that lives for the call
+        if unsafe { swapoff(c.as_ptr()) } != 0 {
+            eprintln!("swap {dev}: not turned off now ({}): written over at the next start", std::io::Error::last_os_error());
+            marked = true;
+            continue;
+        }
+        let mut head = vec![0u8; 65536];
+        let page = std::fs::File::open(dev).and_then(|mut f| std::io::Read::read_exact(&mut f, &mut head)).ok().and_then(|_| phai_luks::swap::header_page(&head));
+        let Some(page) = page else {
+            eprintln!("swap {dev}: off, its header not found: written over at the next start");
+            marked = true;
+            continue;
+        };
+        match phai_luks::swap::wipe(dev, page) {
+            Ok(n) => println!("swap {dev}: off, {} MiB written over (memory from before the encryption); encrypted from the next start", n >> 20),
+            Err(e) => {
+                eprintln!("swap {dev}: off, writing over: {e}: again at the next start");
+                marked = true;
+            }
+        }
+    }
+    if marked {
+        let _ = std::fs::create_dir_all("/var/lib/phai-luks");
+        if let Err(e) = linux::write_whole(phai_luks::swap::WIPE_MARK, b"swap written before the root was encrypted\n") {
+            eprintln!("{}: {e}", phai_luks::swap::WIPE_MARK);
+        }
     }
 }
 
@@ -286,6 +331,7 @@ fn finish_encrypt(j: &Journal) -> Result<(), String> {
     cancel_files()?;
     let _ = sys::remove(linux::MOVE);
     sys::unlink_node(linux::MOVE);
+    swaps_wiped();
     let _ = std::fs::write(STATUS, "1000 0 encrypt done\n");
     println!("{part} is encrypted (LUKS2 {})", j.luks_uuid);
     Ok(())

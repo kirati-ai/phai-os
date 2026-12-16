@@ -9,6 +9,7 @@ license.workspace = true
 
 [dependencies]
 
-# the swap's header (sys.rs, Linux only)
+# the swap's header (sys.rs, Linux only); the swap encrypted when the root is (phai-luks)
 [target.'cfg(target_os = "linux")'.dependencies]
 phai-initramfs = { path = "../phai-initramfs" }
+phai-luks = { path = "../phai-luks" }

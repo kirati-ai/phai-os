@@ -1388,6 +1388,7 @@ name = "phai-init"
 version = "1.0.0"
 dependencies = [
  "phai-initramfs",
+ "phai-luks",
 ]
 
 [[package]]
