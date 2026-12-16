@@ -152,66 +152,83 @@ fn with_ms(data: Value, started: std::time::Instant) -> Value {
 #[cfg_attr(not(unix), allow(dead_code))]
 fn job_now(req: &Request) -> Result<Value, Fault> {
     let Ok(_one) = BUSY.try_lock() else { return Err(Fault::new(Code::Failed, "busy: a backup, restore or update is already running")) };
-    let failed = |e: phai_backup::Error| Fault::new(Code::Failed, e.to_string());
     let started = std::time::Instant::now();
     match req.cmd.as_str() {
         "backup" => {
-            let to = text_arg(req, "to").unwrap_or(phai_backup::DEFAULT_DEST);
-            let mut o = phai_backup::Options::machine(to).map_err(failed)?;
             let nightly = arg(req, "nightly").and_then(Value::as_bool) == Some(true);
+            let r = backup_now(req, nightly, started);
             if nightly {
-                o.label = "-nightly".into();
+                // each night's result for the dashboard (history.rs), a failure too
+                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+                history::night_done(std::path::Path::new(history::NIGHTS_FILE), now, &r);
             }
-            let r = phai_backup::backup(&o).map_err(failed)?;
-            let mut v = report_value(&r);
-            if nightly {
-                // the last 7 nights are kept (milestone ก7)
-                let gone = phai_backup::prune(std::path::Path::new(to), "-nightly", phai_backup::NIGHTS).map_err(|e| Fault::new(Code::Failed, format!("{to}: {e}")))?;
-                if let Value::Object(m) = &mut v {
-                    m.push(("removed".into(), Value::Array(gone.iter().map(|p| Value::from(p.to_string_lossy().as_ref())).collect())));
-                }
-            }
-            Ok(with_ms(v, started))
+            r
         }
-        "restore" => {
-            let file = std::path::PathBuf::from(text_arg(req, "file").unwrap_or_default());
-            // the machine's keys, and a recovery key typed for a backup from another machine
-            let keys = backup_keys::opening(std::path::Path::new(phai_backup::seal::KEYS), text_arg(req, "recovery"))?;
-            if arg(req, "check").and_then(Value::as_bool) == Some(true) {
-                let c = phai_backup::check_with(&file, &keys).map_err(failed)?;
-                let data = Value::object([
-                    ("file", Value::from(file.to_string_lossy().as_ref())),
-                    ("made", Value::from(c.info.made.as_str())),
-                    ("host", Value::from(c.info.host.as_str())),
-                    ("files", Value::from(c.files.len() as u64)),
-                    ("dirs", Value::from(c.dirs)),
-                    ("links", Value::from(c.links)),
-                    ("bytes", Value::from(c.bytes)),
-                    ("sealed", Value::from(phai_backup::seal::is_sealed(&file).unwrap_or(false))),
-                ]);
-                return Ok(with_ms(data, started));
-            }
-            let root = std::path::PathBuf::from(text_arg(req, "root").unwrap_or("/"));
-            let to = match text_arg(req, "to") {
-                Some(t) => std::path::PathBuf::from(t),
-                None => file.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| phai_backup::DEFAULT_DEST.into()),
-            };
-            // the backup made first is sealed for this machine's own keys
-            let seal_for = phai_backup::seal::Keyring::with_machine(std::path::Path::new(phai_backup::seal::KEYS)).map_err(|e| Fault::new(Code::Failed, format!("{}: {e}", phai_backup::seal::KEYS)))?.sealing();
-            let r = phai_backup::restore_with(&file, &root, &to, phai_backup::now(), &keys, &seal_for).map_err(failed)?;
-            let data = Value::object([
-                ("file", Value::from(file.to_string_lossy().as_ref())),
-                ("before", report_value(&r.before)),
-                ("files", Value::from(r.files)),
-                ("dirs", Value::from(r.dirs)),
-                ("links", Value::from(r.links)),
-                ("bytes", Value::from(r.bytes)),
-            ]);
-            Ok(with_ms(data, started))
-        }
+        "restore" => restore_now(req, started),
         "update" => update_now(req, started),
         other => Err(Fault::new(Code::UnknownCommand, format!("no command {other:?}"))),
     }
+}
+
+/// `backup`: one now, or the nightly one (labelled, the oldest pruned).
+#[cfg_attr(not(unix), allow(dead_code))]
+fn backup_now(req: &Request, nightly: bool, started: std::time::Instant) -> Result<Value, Fault> {
+    let failed = |e: phai_backup::Error| Fault::new(Code::Failed, e.to_string());
+    let to = text_arg(req, "to").unwrap_or(phai_backup::DEFAULT_DEST);
+    let mut o = phai_backup::Options::machine(to).map_err(failed)?;
+    if nightly {
+        o.label = "-nightly".into();
+    }
+    let r = phai_backup::backup(&o).map_err(failed)?;
+    let mut v = report_value(&r);
+    if nightly {
+        // the last 7 nights are kept (milestone ก7)
+        let gone = phai_backup::prune(std::path::Path::new(to), "-nightly", phai_backup::NIGHTS).map_err(|e| Fault::new(Code::Failed, format!("{to}: {e}")))?;
+        if let Value::Object(m) = &mut v {
+            m.push(("removed".into(), Value::Array(gone.iter().map(|p| Value::from(p.to_string_lossy().as_ref())).collect())));
+        }
+    }
+    Ok(with_ms(v, started))
+}
+
+/// `restore` (or its check).
+#[cfg_attr(not(unix), allow(dead_code))]
+fn restore_now(req: &Request, started: std::time::Instant) -> Result<Value, Fault> {
+    let failed = |e: phai_backup::Error| Fault::new(Code::Failed, e.to_string());
+    let file = std::path::PathBuf::from(text_arg(req, "file").unwrap_or_default());
+    // the machine's keys, and a recovery key typed for a backup from another machine
+    let keys = backup_keys::opening(std::path::Path::new(phai_backup::seal::KEYS), text_arg(req, "recovery"))?;
+    if arg(req, "check").and_then(Value::as_bool) == Some(true) {
+        let c = phai_backup::check_with(&file, &keys).map_err(failed)?;
+        let data = Value::object([
+            ("file", Value::from(file.to_string_lossy().as_ref())),
+            ("made", Value::from(c.info.made.as_str())),
+            ("host", Value::from(c.info.host.as_str())),
+            ("files", Value::from(c.files.len() as u64)),
+            ("dirs", Value::from(c.dirs)),
+            ("links", Value::from(c.links)),
+            ("bytes", Value::from(c.bytes)),
+            ("sealed", Value::from(phai_backup::seal::is_sealed(&file).unwrap_or(false))),
+        ]);
+        return Ok(with_ms(data, started));
+    }
+    let root = std::path::PathBuf::from(text_arg(req, "root").unwrap_or("/"));
+    let to = match text_arg(req, "to") {
+        Some(t) => std::path::PathBuf::from(t),
+        None => file.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| phai_backup::DEFAULT_DEST.into()),
+    };
+    // the backup made first is sealed for this machine's own keys
+    let seal_for = phai_backup::seal::Keyring::with_machine(std::path::Path::new(phai_backup::seal::KEYS)).map_err(|e| Fault::new(Code::Failed, format!("{}: {e}", phai_backup::seal::KEYS)))?.sealing();
+    let r = phai_backup::restore_with(&file, &root, &to, phai_backup::now(), &keys, &seal_for).map_err(failed)?;
+    let data = Value::object([
+        ("file", Value::from(file.to_string_lossy().as_ref())),
+        ("before", report_value(&r.before)),
+        ("files", Value::from(r.files)),
+        ("dirs", Value::from(r.dirs)),
+        ("links", Value::from(r.links)),
+        ("bytes", Value::from(r.bytes)),
+    ]);
+    Ok(with_ms(data, started))
 }
 
 /// `update` (docs/update-format.md 4): everything checked, a backup made, then applied; phaid
