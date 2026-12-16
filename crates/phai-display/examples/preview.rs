@@ -311,7 +311,7 @@ fn main() {
     // `control`: แผงควบคุม's System page; `control-open`: its text-size combo open (Studio's combo);
     // `control-wifi`: its network page with Wi-Fi networks, one chosen, a password typed
     let mut cp = phai_surface::Live::default();
-    if a.iter().any(|v| v == "control" || v == "control-open" || v == "control-wifi" || v == "control-office" || v == "control-office-in" || v == "control-power" || v == "control-power-pc" || v == "control-print" || v == "control-bt" || v == "control-bt-none") {
+    if a.iter().any(|v| v == "control" || v == "control-open" || v == "control-wifi" || v == "control-office" || v == "control-office-in" || v == "control-power" || v == "control-power-pc" || v == "control-print" || v == "control-bt" || v == "control-bt-none" || v.starts_with("control-disk")) {
         let form = &phai_display::control_panel_ui::FORM;
         let (ww, wh) = (form.size[0], form.size[1]);
         let mut v = phai_display::control_panel::View { page: 1, person: "ไผ่ทดสอบ".into(), size: (w as u16, h as u16), auto: true, modes: vec![(w as u16, h as u16), (1920, 1200), (1920, 1080), (1600, 900), (1280, 800), (1024, 768), (800, 600)], scale: (sc * 100.0).round() as u16, volume: Some((40, false)), chimes: true, rates: vec![90, 60], hz: 90, ..Default::default() };
@@ -365,6 +365,46 @@ fn main() {
             cp.lists.get_mut("wifi").unwrap().chosen = Some(1);
             cp.edits.entry("wifi_pass".into()).or_default().text = "ไผ่12345".into();
             cp.focus = Some("wifi_pass".into());
+        }
+        // `control-disk`: เข้ารหัสดิสก์ off; `control-disk=key` its recovery key shown, `=pass` the
+        // password asked, `=working` encrypting at 37 %, `=on` on
+        if let Some(m) = a.iter().find_map(|v| v.strip_prefix("control-disk")) {
+            use phai_display::control_panel::{DiskFor, DiskStep, DISK};
+            v.page = DISK;
+            v.disk.may = true;
+            v.disk.state = "off".into();
+            let key = "045353-412698-000759-286143-610940-133221-500115-071643";
+            match m {
+                "=key" => {
+                    v.disk.step = DiskStep::Key(DiskFor::Encrypt);
+                    v.disk.key = key.into();
+                    let (side, px) = phai_qr::encode(key.as_bytes(), phai_qr::Level::M).unwrap().to_rgba(4);
+                    let k = ((164.0 * sc) as usize / side).max(1);
+                    let n = side * k;
+                    let mut rgba = vec![0u8; n * n * 4];
+                    for y in 0..n {
+                        for x in 0..n {
+                            let i = ((y / k) * side + x / k) * 4;
+                            rgba[(y * n + x) * 4..(y * n + x) * 4 + 4].copy_from_slice(&px[i..i + 4]);
+                        }
+                    }
+                    cp.set_image("disk_qr", n, n, rgba);
+                }
+                "=pass" => {
+                    v.disk.step = DiskStep::Password(DiskFor::Encrypt);
+                    v.disk.note = "ตั้งรหัสผ่านของดิสก์ (อย่างน้อย 8 ตัว) ที่จะขอทุกครั้งที่เปิดเครื่อง".into();
+                    cp.edits.entry("disk_pass".into()).or_default().text = "ไผ่12345".into();
+                    cp.focus = Some("disk_pass2".into());
+                }
+                "=working" => {
+                    v.disk.state = "working".into();
+                    v.disk.permille = 371;
+                    v.disk.seconds_left = 1250;
+                }
+                "=on" => v.disk.state = "on".into(),
+                _ => {}
+            }
+            v.lines = phai_display::control_panel::disk_lines(&v.disk);
         }
         // `control-office`: ออฟฟิศ in no office, two Servers found, one chosen, a PIN typed;
         // `control-office-in`: in one, with ออกจากออฟฟิศ

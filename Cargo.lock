@@ -1247,6 +1247,7 @@ dependencies = [
  "phai-ipc",
  "phai-json",
  "phai-print",
+ "phai-qr",
  "phai-surface",
  "phai-sys",
  "phai-wayland",

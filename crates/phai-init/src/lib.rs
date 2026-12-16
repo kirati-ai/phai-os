@@ -27,6 +27,7 @@ pub const STATE: &str = "/run/phai-init";
 /// env = LANG=C.UTF-8              # more environment (each line)
 /// wait = /dev/dri/card0           # wait up to 10 s for this path before starting
 /// once = yes                      # a task: run once at boot, not kept running
+/// once = background               # a long task: started, not waited for, not started again
 /// log = /var/log/sshd.log         # where its output goes (this is the default)
 /// user = nobody                   # run as this person (before lines still run as root)
 /// ready = /run/sshd.pid           # it is ready when this path exists (the boot waits for it)
@@ -42,6 +43,9 @@ pub struct Service {
     pub env: Vec<(String, String)>,
     pub wait: Option<String>,
     pub once: bool,
+    /// `once = background`: a task the boot does not wait for and no time limit stops (phai-luks's
+    /// encrypt-run, which moves a whole disk while it is used); ended, it is done.
+    pub background: bool,
     pub log: String,
     pub user: Option<String>,
     pub ready: Option<String>,
@@ -66,7 +70,10 @@ impl Service {
                     s.env.push((ek.trim().into(), ev.trim().into()));
                 }
                 "wait" => s.wait = Some(v.into()),
-                "once" => s.once = matches!(v, "yes" | "true" | "1"),
+                "once" => {
+                    s.background = v == "background";
+                    s.once = s.background || matches!(v, "yes" | "true" | "1");
+                }
                 "log" => s.log = v.into(),
                 "user" => s.user = Some(v.into()),
                 "ready" => s.ready = Some(v.into()),

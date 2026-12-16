@@ -284,7 +284,7 @@ lk_w_auto.Text = Theme's
 # เครือข่ายและอินเทอร์เน็ต
 p_network.Text = Network & internet
 # บัญชี
-p_users.Text = Accounts
+p_users.Text = Accounts and security
 # อัปเดตไผ่
 p_update.Text = Phai Update
 # บลูทูธและอุปกรณ์
@@ -355,3 +355,19 @@ ab_k6.Text = Up for
 lbl_lock.Text = Lock the screen after
 # 5 นาที
 lock.Text = 5 min
+r_disk.Text = Disk encryption\nKeep your data safe if the machine or its disk is lost
+disk_on.Text = Turn on encryption
+disk_off.Text = Turn off encryption
+disk_newkey.Text = New recovery key
+disk_restart.Text = Restart
+disk_cancel.Text = Cancel
+sec_key.Text = Recovery key
+disk_qr.Text = The recovery key's QR
+key_note.Text = Write these digits down, photograph the QR or save it on a USB drive, and keep it apart from the machine: it opens the disk if the password is forgotten
+key_usb.Text = Save to USB
+key_kept.Text = I have kept it
+sec_pass.Text = The disk's password
+disk_pass.Text = Password
+disk_pass2.Text = Type it again
+disk_go.Text = Start encrypting
+disk_back.Text = Back

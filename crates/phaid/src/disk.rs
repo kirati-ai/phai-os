@@ -56,6 +56,9 @@ pub fn state(status: Option<&str>, journal: bool, encrypted: bool, failed: Optio
             }
         }
         (_, true, _) => "restart",
+        // decrypted while in use: the root stays mapped (plain now) until the next boot, so the
+        // mapping alone does not say it is encrypted (seen on QEMU 2026-12-16: "on" after the end)
+        (Some(w), false, _) if w.len() == 4 && w[2] == "decrypt" && w[3] == "done" => "off",
         (_, false, true) => "on",
         (_, false, false) => "off",
     };
@@ -365,6 +368,9 @@ mod tests {
         let s = |v: &Value| get(v, "state").and_then(Value::as_str).unwrap().to_string();
         assert_eq!(s(&state(None, false, false, None)), "off");
         assert_eq!(s(&state(None, false, true, None)), "on");
+        // ended while in use: decrypted is off though the root is still mapped, encrypted is on
+        assert_eq!(s(&state(Some("1000 0 decrypt done\n"), false, true, None)), "off");
+        assert_eq!(s(&state(Some("1000 0 encrypt done\n"), false, true, None)), "on");
         // started, the boot not yet: a restart is what it waits for
         assert_eq!(s(&state(Some("0 0 encrypt shrink\n"), true, false, None)), "restart");
         assert_eq!(s(&state(None, true, false, None)), "restart");

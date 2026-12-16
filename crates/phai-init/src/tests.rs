@@ -12,7 +12,10 @@ fn a_service_file() {
     assert!(Service::parse("x", "run = a\nrun_as = b\n").unwrap_err().contains("unknown key"));
     assert!(Service::parse("x", "run = a\nenv = NOEQUALS\n").is_err());
     let t = Service::parse("phai-fw", "run = /usr/local/bin/phai-fw apply\nonce = yes\n").unwrap();
-    assert!(t.once);
+    assert!(t.once && !t.background);
+    let b = Service::parse("phai-encrypt", "run = /usr/local/bin/phai-luks encrypt-run\nonce = background\n").unwrap();
+    assert!(b.once && b.background, "a long task: spawned, ended is done");
+    assert_eq!(ended(false, false, b.once, &mut Backoff::default(), 1.0), Ended::Done);
     // the keys of docs/services.md's 10th section, now there
     let u = Service::parse("samba", "run = /usr/sbin/smbd --foreground --no-process-group\nuser = nobody\nready = /run/samba/smbd.pid\nafter = syslog phai-fw\nafter = phaid\n").unwrap();
     assert_eq!((u.user.as_deref(), u.ready.as_deref()), (Some("nobody"), Some("/run/samba/smbd.pid")));

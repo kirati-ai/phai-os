@@ -31,7 +31,7 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Button, id: "p_network", text: "เครือข่ายและอินเทอร์เน็ต", bounds: [10, 248, 220, 36], anchor: 3, class: "nav tile tile-blue", image: "network", font_size: 0, bold: false, on_click: "page_network" },
         Control { kind: Kind::Button, id: "p_look", text: "ปรับแต่ง", bounds: [10, 290, 220, 36], anchor: 3, class: "nav tile tile-violet", image: "window", font_size: 0, bold: false, on_click: "page_look" },
         Control { kind: Kind::Button, id: "p_programs", text: "โปรแกรม", bounds: [10, 332, 220, 36], anchor: 3, class: "nav tile tile-green", image: "install", font_size: 0, bold: false, on_click: "page_programs" },
-        Control { kind: Kind::Button, id: "p_users", text: "บัญชี", bounds: [10, 374, 220, 36], anchor: 3, class: "nav tile tile-orange", image: "user", font_size: 0, bold: false, on_click: "page_users" },
+        Control { kind: Kind::Button, id: "p_users", text: "บัญชีและความปลอดภัย", bounds: [10, 374, 220, 36], anchor: 3, class: "nav tile tile-orange", image: "user", font_size: 0, bold: false, on_click: "page_users" },
         Control { kind: Kind::Button, id: "p_time", text: "เวลาและภาษา", bounds: [10, 416, 220, 36], anchor: 3, class: "nav tile tile-pink", image: "clock", font_size: 0, bold: false, on_click: "page_time" },
         Control { kind: Kind::Button, id: "p_update", text: "อัปเดตไผ่", bounds: [10, 458, 220, 36], anchor: 3, class: "nav tile tile-indigo", image: "update", font_size: 0, bold: false, on_click: "page_update" },
         Control { kind: Kind::Panel, id: "divider", text: "", bounds: [240, 10, 1, 620], anchor: 11, class: "line", image: "", font_size: 0, bold: false, on_click: "" },
@@ -427,6 +427,30 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Label, id: "ab_v6", text: "", bounds: [490, 350, 470, 28], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Panel, id: "ab_l6", text: "", bounds: [282, 344, 676, 1], anchor: 3, class: "line", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Button, id: "back", text: "‹ ระบบ", bounds: [818, 18, 148, 32], anchor: 6, class: "flat", image: "", font_size: 0, bold: false, on_click: "go_back" },
+        Control { kind: Kind::Panel, id: "c_disk", text: "", bounds: [260, 198, 720, 60], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Button, id: "r_disk", text: "เข้ารหัสดิสก์\nป้องกันข้อมูลเมื่อเครื่องหรือดิสก์หายไป", bounds: [260, 198, 720, 60], anchor: 3, class: "link tile tile-slate", image: "lock", font_size: 0, bold: false, on_click: "page_disk" },
+        Control { kind: Kind::Panel, id: "g_disk", text: "", bounds: [260, 64, 720, 76], anchor: 3, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Picture, id: "t_d0", text: "", bounds: [274, 72, 22, 22], anchor: 3, class: "tile tile-slate", image: "lock", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Picture, id: "t_d1", text: "", bounds: [274, 110, 22, 22], anchor: 3, class: "tile tile-gray", image: "key", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Progress, id: "disk_bar", text: "", bounds: [260, 148, 720, 8], anchor: 7, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Button, id: "disk_on", text: "เปิดการเข้ารหัส", bounds: [260, 164, 220, 38], anchor: 3, class: "primary", image: "lock", font_size: 0, bold: false, on_click: "disk_on" },
+        Control { kind: Kind::Button, id: "disk_off", text: "ปิดการเข้ารหัส", bounds: [260, 164, 220, 38], anchor: 3, class: "", image: "close", font_size: 0, bold: false, on_click: "disk_off" },
+        Control { kind: Kind::Button, id: "disk_newkey", text: "ทำกุญแจกู้คืนใหม่", bounds: [490, 164, 240, 38], anchor: 3, class: "", image: "key", font_size: 0, bold: false, on_click: "disk_newkey" },
+        Control { kind: Kind::Button, id: "disk_restart", text: "เริ่มเครื่องใหม่", bounds: [260, 164, 220, 38], anchor: 3, class: "primary", image: "update", font_size: 0, bold: false, on_click: "restart" },
+        Control { kind: Kind::Button, id: "disk_cancel", text: "ยกเลิก", bounds: [490, 164, 160, 38], anchor: 3, class: "", image: "close", font_size: 0, bold: false, on_click: "disk_cancel" },
+        Control { kind: Kind::Label, id: "sec_key", text: "กุญแจกู้คืน", bounds: [262, 216, 400, 22], anchor: 3, class: "section", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Picture, id: "disk_qr", text: "QR ของกุญแจกู้คืน", bounds: [260, 244, 164, 164], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "key_text", text: "", bounds: [440, 244, 540, 28], anchor: 3, class: "", image: "", font_size: 15, bold: true, on_click: "" },
+        Control { kind: Kind::Label, id: "key_text2", text: "", bounds: [440, 274, 540, 28], anchor: 3, class: "", image: "", font_size: 15, bold: true, on_click: "" },
+        Control { kind: Kind::Label, id: "key_note", text: "จดตัวเลขนี้ ถ่ายรูป QR หรือบันทึกลง USB แล้วเก็บไว้แยกจากเครื่อง ใช้เปิดดิสก์เมื่อลืมรหัสผ่าน", bounds: [440, 308, 540, 48], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Button, id: "key_usb", text: "บันทึกลง USB", bounds: [440, 364, 180, 38], anchor: 3, class: "", image: "usb", font_size: 0, bold: false, on_click: "key_usb" },
+        Control { kind: Kind::Button, id: "key_kept", text: "เก็บแล้ว", bounds: [630, 364, 150, 38], anchor: 3, class: "primary", image: "ok", font_size: 0, bold: false, on_click: "key_kept" },
+        Control { kind: Kind::Label, id: "sec_pass", text: "รหัสผ่านของดิสก์", bounds: [262, 270, 400, 22], anchor: 3, class: "section", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Edit, id: "disk_pass", text: "รหัสผ่าน", bounds: [260, 296, 230, 38], anchor: 3, class: "password", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Edit, id: "disk_pass2", text: "พิมพ์อีกครั้ง", bounds: [500, 296, 230, 38], anchor: 3, class: "password", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Button, id: "disk_go", text: "เริ่มเข้ารหัส", bounds: [740, 296, 200, 38], anchor: 3, class: "primary", image: "forward", font_size: 0, bold: false, on_click: "disk_go" },
+        Control { kind: Kind::Button, id: "disk_back", text: "ย้อนกลับ", bounds: [260, 164, 160, 38], anchor: 3, class: "", image: "back", font_size: 0, bold: false, on_click: "disk_back" },
+        Control { kind: Kind::Label, id: "disk_note", text: "", bounds: [260, 214, 720, 48], anchor: 7, class: "", image: "", font_size: 0, bold: false, on_click: "" },
     ],
 };
 
@@ -463,6 +487,16 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("critical_at.Text", "5%"),
     ("critical_do.Text", "Hibernate"),
     ("defaults.Text", "Restore defaults"),
+    ("disk_back.Text", "Back"),
+    ("disk_cancel.Text", "Cancel"),
+    ("disk_go.Text", "Start encrypting"),
+    ("disk_newkey.Text", "New recovery key"),
+    ("disk_off.Text", "Turn off encryption"),
+    ("disk_on.Text", "Turn on encryption"),
+    ("disk_pass.Text", "Password"),
+    ("disk_pass2.Text", "Type it again"),
+    ("disk_qr.Text", "The recovery key's QR"),
+    ("disk_restart.Text", "Restart"),
     ("form.Title", "Phai Settings"),
     ("go_display.Text", "Display\nResolution, scale and text"),
     ("go_power.Text", "Power & battery\nSleep, screen off and battery"),
@@ -477,6 +511,9 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("job_cancel.Text", "Cancel the chosen job"),
     ("jobs.Text", "No jobs waiting"),
     ("kb_layout.Text", "Kedmanee\nPattachote"),
+    ("key_kept.Text", "I have kept it"),
+    ("key_note.Text", "Write these digits down, photograph the QR or save it on a USB drive, and keep it apart from the machine: it opens the disk if the password is forgotten"),
+    ("key_usb.Text", "Save to USB"),
     ("lbl_btbat.Text", "Battery"),
     ("lbl_button.Text", "Pressing the power button"),
     ("lbl_chime.Text", "System sounds"),
@@ -564,7 +601,7 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("p_system.Text", "System"),
     ("p_time.Text", "Time and language"),
     ("p_update.Text", "Phai Update"),
-    ("p_users.Text", "Accounts"),
+    ("p_users.Text", "Accounts and security"),
     ("person.Text", "User"),
     ("person_sub.Text", "Owner of this computer"),
     ("power_defaults.Text", "Restore defaults"),
@@ -582,6 +619,7 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("r_about.Text", "About\nName, model, memory and system version"),
     ("r_apps.Text", "Installed programs\nInstall, remove and rename"),
     ("r_bt.Text", "Bluetooth\nHeadphones, speakers, mice, keyboards and phones"),
+    ("r_disk.Text", "Disk encryption\nKeep your data safe if the machine or its disk is lost"),
     ("r_display.Text", "Display\nResolution, scale and text"),
     ("r_office.Text", "Office\nJoin your workplace's Phai Server"),
     ("r_power.Text", "Power & battery\nSleep, screen off and battery"),
@@ -602,6 +640,8 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("sec_find.Text", "Servers on this network"),
     ("sec_jobs.Text", "Waiting to print"),
     ("sec_kb.Text", "Keyboard"),
+    ("sec_key.Text", "Recovery key"),
+    ("sec_pass.Text", "The disk's password"),
     ("sec_plan.Text", "Screen, sleep and buttons"),
     ("sec_prefs.Text", "This machine's printing"),
     ("sec_text.Text", "Text"),
@@ -647,7 +687,7 @@ pub fn title_in(table: Option<phai_surface::words::Table>) -> &'static str {
 /// The form's theme as designed (its `theme`, the project's sheet): laid over Phai OS's own look.
 pub const THEME_CSS: &str = "";
 /// The controls' own looks (their properties, their states): over the theme.
-pub const OWN_CSS: &str = "#batt_pct { font-weight: bold }\n#pr_name { font-weight: bold }\n#bt_title { font-weight: bold }\n#btd_name { font-weight: bold }\n#ask_title { font-weight: bold }\n#ask_num { font-weight: bold }\n";
+pub const OWN_CSS: &str = "#batt_pct { font-weight: bold }\n#pr_name { font-weight: bold }\n#bt_title { font-weight: bold }\n#btd_name { font-weight: bold }\n#ask_title { font-weight: bold }\n#ask_num { font-weight: bold }\n#key_text { font-weight: bold }\n#key_text2 { font-weight: bold }\n";
 /// The form's sheet, read once: `live.css = sheet()` (None: Phai OS's own look alone).
 pub fn sheet() -> Option<std::sync::Arc<phai_surface::sheet::Sheet>> {
     static SHEET: std::sync::OnceLock<Option<std::sync::Arc<phai_surface::sheet::Sheet>>> = std::sync::OnceLock::new();
@@ -864,6 +904,33 @@ pub trait ControlPanelEvents {
     fn go_back(&mut self, sender: &Control) {
         let _ = sender;
     }
+    fn page_disk(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn disk_on(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn disk_off(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn disk_newkey(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn disk_cancel(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn key_usb(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn key_kept(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn disk_go(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+    fn disk_back(&mut self, sender: &Control) {
+        let _ = sender;
+    }
 }
 
 /// Calls the method of the control clicked (from `FORM.hit`).
@@ -938,6 +1005,15 @@ pub fn clicked<E: ControlPanelEvents + ?Sized>(events: &mut E, c: &Control) {
         "page_windows" => events.page_windows(c),
         "page_office" => events.page_office(c),
         "go_back" => events.go_back(c),
+        "page_disk" => events.page_disk(c),
+        "disk_on" => events.disk_on(c),
+        "disk_off" => events.disk_off(c),
+        "disk_newkey" => events.disk_newkey(c),
+        "disk_cancel" => events.disk_cancel(c),
+        "key_usb" => events.key_usb(c),
+        "key_kept" => events.key_kept(c),
+        "disk_go" => events.disk_go(c),
+        "disk_back" => events.disk_back(c),
         _ => {}
     }
 }

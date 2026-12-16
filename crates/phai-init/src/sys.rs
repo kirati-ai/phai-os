@@ -1074,7 +1074,7 @@ impl Init {
                 continue;
             }
             match step(&name, service_file(&name).as_deref()) {
-                Ok(Step::Phai(s)) if s.once => {
+                Ok(Step::Phai(s)) if s.once && !s.background => {
                     let ok = run(&s.run, Duration::from_secs(120), &s.log);
                     self.svcs.push(Svc { name, kind: Kind::Phai(s), pid: None, state: if ok { State::Done } else { State::Failed }, backoff: Backoff::default(), restarts: 0, next: None, stopping: None, restarting: false });
                     added += 1;
@@ -1335,7 +1335,7 @@ fn boot(&mut self) {
                         self.svcs.push(Svc { name: b, kind: Kind::Builtin, pid: None, state: State::Done, backoff: Backoff::default(), restarts: 0, next: None, stopping: None, restarting: false });
                     }
                 }
-                Ok(Step::Phai(s)) if s.once => {
+                Ok(Step::Phai(s)) if s.once && !s.background => {
                     for b in &s.before {
                         run(b, Duration::from_secs(60), &s.log);
                     }

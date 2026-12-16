@@ -154,7 +154,7 @@ on_click = "page_programs"
 [[control]]
 kind = "button"
 id = "p_users"
-text = "บัญชี"
+text = "บัญชีและความปลอดภัย"
 class = "nav tile tile-orange"
 image = "user"
 bounds = [10, 374, 220, 36]
@@ -2885,3 +2885,187 @@ bounds = [818, 18, 148, 32]
 anchor = "right top"
 on_click = "go_back"
 
+# เข้ารหัสดิสก์ (docs/disk-encryption.md ข5, 2026-12-16): its row under บัญชีและความปลอดภัย, then the page:
+# where the disk stands, what may be done now, the recovery key (its QR drawn by phai-display) to be
+# kept before anything starts, and the password; control_panel.rs says which part shows when
+
+[[control]]
+kind = "panel"
+id = "c_disk"
+class = "group"
+bounds = [260, 198, 720, 60]
+
+[[control]]
+kind = "button"
+id = "r_disk"
+text = "เข้ารหัสดิสก์\nป้องกันข้อมูลเมื่อเครื่องหรือดิสก์หายไป"
+class = "link tile tile-slate"
+image = "lock"
+bounds = [260, 198, 720, 60]
+on_click = "page_disk"
+
+[[control]]
+kind = "panel"
+id = "g_disk"
+class = "group"
+bounds = [260, 64, 720, 76]
+
+[[control]]
+kind = "picture"
+id = "t_d0"
+class = "tile tile-slate"
+image = "lock"
+bounds = [274, 72, 22, 22]
+
+[[control]]
+kind = "picture"
+id = "t_d1"
+class = "tile tile-gray"
+image = "key"
+bounds = [274, 110, 22, 22]
+
+[[control]]
+kind = "progress"
+id = "disk_bar"
+max = 1000
+bounds = [260, 148, 720, 8]
+anchor = "left top right"
+
+[[control]]
+kind = "button"
+id = "disk_on"
+text = "เปิดการเข้ารหัส"
+class = "primary"
+image = "lock"
+bounds = [260, 164, 220, 38]
+on_click = "disk_on"
+
+[[control]]
+kind = "button"
+id = "disk_off"
+text = "ปิดการเข้ารหัส"
+image = "close"
+bounds = [260, 164, 220, 38]
+on_click = "disk_off"
+
+[[control]]
+kind = "button"
+id = "disk_newkey"
+text = "ทำกุญแจกู้คืนใหม่"
+image = "key"
+bounds = [490, 164, 240, 38]
+on_click = "disk_newkey"
+
+[[control]]
+kind = "button"
+id = "disk_restart"
+text = "เริ่มเครื่องใหม่"
+class = "primary"
+image = "update"
+bounds = [260, 164, 220, 38]
+on_click = "restart"
+
+[[control]]
+kind = "button"
+id = "disk_cancel"
+text = "ยกเลิก"
+image = "close"
+bounds = [490, 164, 160, 38]
+on_click = "disk_cancel"
+
+[[control]]
+kind = "label"
+id = "sec_key"
+text = "กุญแจกู้คืน"
+class = "section"
+bounds = [262, 216, 400, 22]
+
+[[control]]
+kind = "picture"
+id = "disk_qr"
+text = "QR ของกุญแจกู้คืน"
+bounds = [260, 244, 164, 164]
+
+[[control]]
+kind = "label"
+id = "key_text"
+text = ""
+bounds = [440, 244, 540, 28]
+font_size = 15
+bold = true
+
+[[control]]
+kind = "label"
+id = "key_text2"
+text = ""
+bounds = [440, 274, 540, 28]
+font_size = 15
+bold = true
+
+[[control]]
+kind = "label"
+id = "key_note"
+text = "จดตัวเลขนี้ ถ่ายรูป QR หรือบันทึกลง USB แล้วเก็บไว้แยกจากเครื่อง ใช้เปิดดิสก์เมื่อลืมรหัสผ่าน"
+bounds = [440, 308, 540, 48]
+
+[[control]]
+kind = "button"
+id = "key_usb"
+text = "บันทึกลง USB"
+image = "usb"
+bounds = [440, 364, 180, 38]
+on_click = "key_usb"
+
+[[control]]
+kind = "button"
+id = "key_kept"
+text = "เก็บแล้ว"
+class = "primary"
+image = "ok"
+bounds = [630, 364, 150, 38]
+on_click = "key_kept"
+
+[[control]]
+kind = "label"
+id = "sec_pass"
+text = "รหัสผ่านของดิสก์"
+class = "section"
+bounds = [262, 270, 400, 22]
+
+[[control]]
+kind = "edit"
+id = "disk_pass"
+text = "รหัสผ่าน"
+class = "password"
+bounds = [260, 296, 230, 38]
+
+[[control]]
+kind = "edit"
+id = "disk_pass2"
+text = "พิมพ์อีกครั้ง"
+class = "password"
+bounds = [500, 296, 230, 38]
+
+[[control]]
+kind = "button"
+id = "disk_go"
+text = "เริ่มเข้ารหัส"
+class = "primary"
+image = "forward"
+bounds = [740, 296, 200, 38]
+on_click = "disk_go"
+
+[[control]]
+kind = "button"
+id = "disk_back"
+text = "ย้อนกลับ"
+image = "back"
+bounds = [260, 164, 160, 38]
+on_click = "disk_back"
+
+[[control]]
+kind = "label"
+id = "disk_note"
+text = ""
+bounds = [260, 214, 720, 48]
+anchor = "left top right"

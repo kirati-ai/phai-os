@@ -61,7 +61,7 @@ fn service(on: bool) -> Result<(), String> {
             use std::os::unix::fs::PermissionsExt;
             linux::write_whole(p, t.as_bytes()).and_then(|_| std::fs::set_permissions(p, std::fs::Permissions::from_mode(mode))).map_err(|e| format!("{p}: {e}"))
         };
-        w(SERVICE, "# disk encryption carried on (phai-luks, docs/disk-encryption.md ข4); gone when it is done\nrun = /usr/local/bin/phai-luks encrypt-run\nonce = yes\n", 0o644)?;
+        w(SERVICE, "# disk encryption carried on (phai-luks, docs/disk-encryption.md ข4); gone when it is done\nrun = /usr/local/bin/phai-luks encrypt-run\nonce = background\n", 0o644)?;
         w(INIT_D, "#!/sbin/openrc-run\n# disk encryption carried on (phai-luks); gone when it is done\ndescription=\"Phai disk encryption\"\ncommand=/usr/local/bin/phai-luks\ncommand_args=\"encrypt-run\"\ncommand_background=yes\npidfile=/run/phai-encrypt.pid\n", 0o755)?;
         let _ = std::fs::remove_file(RUNLEVEL);
         std::os::unix::fs::symlink(INIT_D, RUNLEVEL).map_err(|e| format!("{RUNLEVEL}: {e}"))?;

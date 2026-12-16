@@ -95,6 +95,17 @@ pub enum Cp {
     /// หน้าแรก's เปลี่ยนชื่อ: the box for the new name shown or put away; the name typed given.
     MachineRename,
     MachineRenameOk,
+    /// เข้ารหัสดิสก์: turn it on (a recovery key made and shown first), off (the password asked),
+    /// a new recovery key, call a start off, save the key on a USB drive, the key kept, the
+    /// password given, a step back.
+    DiskOn,
+    DiskOff,
+    DiskNewKey,
+    DiskCancel,
+    DiskUsb,
+    DiskKept,
+    DiskGo,
+    DiskBack,
     /// A click spent on a combo (its list opened or closed): nothing more to do.
     Nothing,
     /// One of ปรับแต่ง's controls (personalize.rs carries it out in [`click`] and [`drag`]; main sees
@@ -103,7 +114,7 @@ pub enum Cp {
 }
 
 /// The pages: their nav row and name, and the words a search finds them by.
-pub const PAGES: [(&str, &str, &str); 19] = [
+pub const PAGES: [(&str, &str, &str); 20] = [
     ("p_home", "หน้าแรก", "เครื่อง ชื่อ เปลี่ยนชื่อ ธีม"),
     ("r_display", "จอ", "จอ ขนาด ความละเอียด ตัวอักษร ใหญ่ เล็ก ชัด scale dpi รีเฟรช refresh hz display"),
     ("p_network", "เครือข่ายและอินเทอร์เน็ต", "เครือข่าย อินเทอร์เน็ต ไอพี ip wifi สาย network"),
@@ -123,7 +134,8 @@ pub const PAGES: [(&str, &str, &str); 19] = [
     ("p_system", "ระบบ", "ระบบ ปิดเครื่อง เริ่มใหม่ เริ่มเครื่องใหม่ ออกจากระบบ system"),
     ("p_devices", "บลูทูธและอุปกรณ์", "อุปกรณ์ devices"),
     ("p_programs", "โปรแกรม", "programs"),
-    ("p_users", "บัญชี", "บัญชี accounts"),
+    ("p_users", "บัญชีและความปลอดภัย", "บัญชี ความปลอดภัย accounts security"),
+    ("r_disk", "เข้ารหัสดิสก์", "เข้ารหัส ดิสก์ ล็อก ปลอดภัย ความปลอดภัย กุญแจ กู้คืน กุญแจกู้คืน รหัสผ่าน encrypt encryption disk recovery luks"),
 ];
 
 /// The groups' pages.
@@ -131,6 +143,8 @@ pub const SYSTEM: usize = 15;
 pub const DEVICES: usize = 16;
 pub const PROGRAMS: usize = 17;
 pub const ACCOUNTS: usize = 18;
+/// เข้ารหัสดิสก์ (under บัญชีและความปลอดภัย).
+pub const DISK: usize = 19;
 
 /// The group a page is in (the side bar's row lit, the title's first part, ‹ back): a page of a
 /// group's, its group; a group's or one alone (หน้าแรก, ปรับแต่ง...), itself. Phai Server has no
@@ -141,7 +155,7 @@ pub fn parent(page: usize, server: bool) -> usize {
         11 if server => SYSTEM,
         11 | 12 => DEVICES,
         4 | 7 => PROGRAMS,
-        5 | 9 => ACCOUNTS,
+        5 | 9 | DISK => ACCOUNTS,
         p => p.min(PAGES.len() - 1),
     }
 }
@@ -153,11 +167,11 @@ fn rows(ids: &'static [&'static str]) -> impl Iterator<Item = String> {
 const SYSTEM_ROWS: [&str; 5] = ["r_display", "r_sound", "r_power", "r_about", "r_sysprint"];
 const DEVICE_ROWS: [&str; 2] = ["r_bt", "r_print"];
 const PROGRAM_ROWS: [&str; 2] = ["r_apps", "r_windows"];
-const ACCOUNT_ROWS: [&str; 2] = ["r_users", "r_office"];
+const ACCOUNT_ROWS: [&str; 3] = ["r_users", "r_office", "r_disk"];
 
 
 /// Each page's own controls (the rest of the form is hidden while it shows).
-const ON_PAGE: [&[&str]; 19] = [
+const ON_PAGE: [&[&str]; 20] = [
     &["machine_card", "machine_wall", "machine_name", "machine_model", "machine_rename", "machine_note", "c_net", "h_net", "c_upd", "h_upd", "lbl_often", "c_often0", "c_often1", "c_often2", "c_often3", "go_programs", "go_display", "go_users", "go_power", "h_themes", "h_t0", "h_t1", "h_t2", "h_t3", "h_t4", "h_t5", "defaults"],
     // Look 2 (desktop/docs/look2.md): groups of rows, a slider for the text size, a switch for mute
     &["sec_display", "g_display", "t_res", "lbl_size", "screen", "refresh", "l_display", "t_scale", "lbl_scale", "text_scale", "sec_text", "g_text", "t_text", "lbl_text", "text_now", "text_size", "text_sample"],
@@ -180,7 +194,166 @@ const ON_PAGE: [&[&str]; 19] = [
     &[],
     &[],
     &[],
+    DISK_PAGE,
 ];
+
+/// เข้ารหัสดิสก์'s controls ([`disk_refresh`] hides those its state and step do not use).
+const DISK_PAGE: &[&str] = &[
+    "g_disk", "t_d0", "t_d1", "line0", "line1", "disk_bar", "disk_on", "disk_off", "disk_newkey", "disk_restart", "disk_cancel", "sec_key", "disk_qr", "key_text", "key_text2", "key_note", "key_usb", "key_kept", "sec_pass", "disk_pass", "disk_pass2", "disk_go", "disk_back", "disk_note",
+];
+
+/// What the disk's encryption is for, while its steps are gone through.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiskFor {
+    Encrypt,
+    Decrypt,
+    NewKey,
+}
+
+/// Where เข้ารหัสดิสก์ is: its buttons, the recovery key shown, the password asked.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum DiskStep {
+    #[default]
+    Start,
+    Key(DiskFor),
+    Password(DiskFor),
+}
+
+/// The system disk's encryption as phaid's `disk-state` says it, and the page's own state.
+#[derive(Debug, Clone, Default)]
+pub struct Disk {
+    /// off, on, restart, working; empty: not asked yet
+    pub state: String,
+    pub permille: u32,
+    pub seconds_left: u64,
+    pub decrypting: bool,
+    /// Why the last try was called off.
+    pub failed: String,
+    pub step: DiskStep,
+    /// The recovery key shown (48 digits in groups), while a step needs it.
+    pub key: String,
+    /// What is being done or was just done, in words.
+    pub note: String,
+    /// phaid is asked something now: the buttons wait.
+    pub busy: bool,
+    /// The person may change it (one of the machine's owners).
+    pub may: bool,
+}
+
+/// `disk-state`'s answer into [`Disk`] (the page's step, key and note kept).
+pub fn disk_state(d: &mut Disk, v: &phai_json::Value) {
+    let num = |k: &str| v.get(k).and_then(|x| x.as_f64()).unwrap_or(0.0).max(0.0);
+    d.state = v.get("state").and_then(|x| x.as_str()).unwrap_or("off").to_string();
+    d.permille = num("permille").min(1000.0) as u32;
+    d.seconds_left = num("seconds_left") as u64;
+    d.decrypting = v.get("direction").and_then(|x| x.as_str()) == Some("decrypt");
+    d.failed = v.get("failed").and_then(|x| x.as_str()).unwrap_or("").to_string();
+}
+
+/// How long is left, as people say it.
+pub fn time_left(s: u64) -> String {
+    match s {
+        0 => String::new(),
+        1..=59 => " · เหลือไม่ถึงนาที".into(),
+        60..=5399 => format!(" · เหลือราว {} นาที", s.div_ceil(60)),
+        _ => format!(" · เหลือราว {} ชั่วโมง", (s + 1800) / 3600),
+    }
+}
+
+/// The page's two lines: where the disk stands, and what it means.
+/// What the page says once the recovery key is on a USB drive: the drive's name (its folder under
+/// /media/PERSON), not the whole path, which ran out of key_note's one line (seen on QEMU
+/// 2026-12-16); a name longer than a FAT or ext4 label is cut with "…".
+pub fn saved_note(file: &str) -> String {
+    let mut parts = file.rsplit('/');
+    let _file = parts.next();
+    let drive: String = parts.next().filter(|d| !d.is_empty()).unwrap_or("").chars().collect();
+    let drive = if drive.chars().count() > 16 { format!("{}…", drive.chars().take(15).collect::<String>()) } else { drive };
+    if drive.is_empty() {
+        "บันทึกลง USB แล้ว เก็บไว้แยกจากเครื่อง แล้วกด เก็บแล้ว".into()
+    } else {
+        format!("บันทึกลง USB {drive} แล้ว เก็บไว้แยกจากเครื่อง แล้วกด เก็บแล้ว")
+    }
+}
+
+pub fn disk_lines(d: &Disk) -> Vec<String> {
+    let first = match d.state.as_str() {
+        "on" => "เปิดอยู่: ข้อมูลในดิสก์อ่านได้เฉพาะเมื่อใส่รหัสผ่านตอนเปิดเครื่อง".to_string(),
+        "restart" => "พร้อมแล้ว: จะทำต่อเมื่อเริ่มเครื่องใหม่ และขอรหัสผ่านตอนเปิดเครื่อง".to_string(),
+        "working" if d.decrypting => format!("กำลังถอดการเข้ารหัส {} %{}", d.permille / 10, time_left(d.seconds_left)),
+        "working" => format!("กำลังเข้ารหัส {} %{}", d.permille / 10, time_left(d.seconds_left)),
+        "off" => "ปิดอยู่: ถ้าเครื่องหรือดิสก์หายไป คนอื่นอ่านข้อมูลในดิสก์ได้".to_string(),
+        _ => "กำลังดูสถานะของดิสก์".to_string(),
+    };
+    let second = if !d.failed.is_empty() {
+        format!("ครั้งก่อนไม่สำเร็จ ยังไม่ได้เปลี่ยนอะไร ({})", d.failed)
+    } else {
+        match d.state.as_str() {
+            "working" => "ใช้เครื่องต่อได้ ปิดเครื่องกลางทางได้ เปิดใหม่ก็ทำต่อจากที่ค้าง".into(),
+            "on" => "ลืมรหัสผ่าน ใช้กุญแจกู้คืนเปิดแทนได้".into(),
+            "off" => "เปิดแล้วจะขอรหัสผ่านทุกครั้งที่เปิดเครื่อง".into(),
+            "restart" if !d.decrypting => "ยกเลิกได้ ตราบที่ยังไม่ได้เริ่มเครื่องใหม่".into(),
+            _ => String::new(),
+        }
+    };
+    vec![first, second]
+}
+
+/// What the recovery key is for, beside it.
+const KEY_NOTE: &str = "จดตัวเลขนี้ ถ่ายรูป QR หรือบันทึกลง USB แล้วเก็บไว้แยกจากเครื่อง ใช้เปิดดิสก์เมื่อลืมรหัสผ่าน";
+
+/// เข้ารหัสดิสก์'s parts shown for its state and step (the rest of DISK_PAGE hidden).
+fn disk_refresh(l: &mut Live, d: &Disk) {
+    let mut show: Vec<&str> = vec!["g_disk", "t_d0", "t_d1", "line0", "line1", "disk_note"];
+    if d.state == "working" {
+        show.push("disk_bar");
+        l.value.insert("disk_bar".into(), d.permille as f32 / 1000.0);
+    }
+    if d.may && !d.busy {
+        match (d.step, d.state.as_str()) {
+            (DiskStep::Start, "off") => show.push("disk_on"),
+            (DiskStep::Start, "on") => show.extend(["disk_off", "disk_newkey"]),
+            (DiskStep::Start, "restart") => show.extend(["disk_restart", "disk_cancel"]),
+            (DiskStep::Key(_), _) => show.extend(["disk_back", "sec_key", "disk_qr", "key_text", "key_text2", "key_note", "key_usb", "key_kept"]),
+            (DiskStep::Password(f), _) => {
+                show.extend(["disk_back", "sec_pass", "disk_pass", "disk_go"]);
+                if f == DiskFor::Encrypt {
+                    show.push("disk_pass2");
+                }
+                l.set_text(
+                    "disk_go",
+                    match f {
+                        DiskFor::Encrypt => "เริ่มเข้ารหัส",
+                        DiskFor::Decrypt => "ปิดการเข้ารหัส",
+                        DiskFor::NewKey => "ใช้กุญแจนี้",
+                    },
+                );
+            }
+            _ => {}
+        }
+    } else if d.busy && matches!(d.step, DiskStep::Key(_)) {
+        // the key stays in sight while it is saved
+        show.extend(["sec_key", "disk_qr", "key_text", "key_text2", "key_note"]);
+    }
+    // all 48 digits in sight: four groups a line
+    let groups: Vec<&str> = d.key.split('-').collect();
+    let (a, b) = if groups.len() == 8 { (groups[..4].join("-"), groups[4..].join("-")) } else { (d.key.clone(), String::new()) };
+    l.set_text("key_text", a);
+    l.set_text("key_text2", b);
+    let note = if d.may || !d.note.is_empty() { d.note.as_str() } else { "เฉพาะเจ้าของเครื่อง (กลุ่ม wheel) เปลี่ยนการเข้ารหัสได้" };
+    // while the key shows, what was just done is said beside it (the line above is the step's buttons)
+    let key_step = matches!(d.step, DiskStep::Key(_));
+    l.set_text("key_note", if key_step && !note.is_empty() { note } else { KEY_NOTE });
+    l.set_text("disk_note", note);
+    for id in DISK_PAGE {
+        if !show.contains(id) {
+            l.hidden.insert(id.to_string());
+        }
+    }
+    if (d.note.is_empty() && d.may) || key_step {
+        l.hidden.insert("disk_note".into());
+    }
+}
 
 /// บลูทูธ's controls.
 const BT: &[&str] = &[
@@ -291,6 +464,8 @@ pub struct View {
     pub bt_devices: Vec<phai_bluetooth::client::DeviceLine>,
     pub bt_ask: Option<(u16, phai_bluetooth::Address, phai_bluetooth::client::Ask)>,
     pub bt_note: String,
+    /// เข้ารหัสดิสก์.
+    pub disk: Disk,
 }
 
 /// The choices each of the page's combos offers on this machine, in their order (what is shown
@@ -969,6 +1144,9 @@ pub fn refresh_in(l: &mut Live, v: &View, lang: &str) {
     } else {
         l.hidden.extend(["c_sysprint", "r_sysprint"].map(String::from));
     }
+    if page == DISK {
+        disk_refresh(l, &v.disk);
+    }
     // โปรแกรม Windows only where Wine is installed (off the CDs since 2026-12-14, the owner: "เอาออกด้วย")
     if !crate::shell::wine_here() {
         l.hidden.insert("r_windows".into());
@@ -1390,6 +1568,33 @@ impl ControlPanelEvents for Asked {
     }
     fn office_leave(&mut self, _: &Control) {
         self.0 = Some(Cp::OfficeLeave);
+    }
+    fn page_disk(&mut self, _: &Control) {
+        self.0 = Some(Cp::Page(DISK));
+    }
+    fn disk_on(&mut self, _: &Control) {
+        self.0 = Some(Cp::DiskOn);
+    }
+    fn disk_off(&mut self, _: &Control) {
+        self.0 = Some(Cp::DiskOff);
+    }
+    fn disk_newkey(&mut self, _: &Control) {
+        self.0 = Some(Cp::DiskNewKey);
+    }
+    fn disk_cancel(&mut self, _: &Control) {
+        self.0 = Some(Cp::DiskCancel);
+    }
+    fn key_usb(&mut self, _: &Control) {
+        self.0 = Some(Cp::DiskUsb);
+    }
+    fn key_kept(&mut self, _: &Control) {
+        self.0 = Some(Cp::DiskKept);
+    }
+    fn disk_go(&mut self, _: &Control) {
+        self.0 = Some(Cp::DiskGo);
+    }
+    fn disk_back(&mut self, _: &Control) {
+        self.0 = Some(Cp::DiskBack);
     }
     fn screen_changed(&mut self, _: &Control) {
         self.0 = Some(Cp::ScreenChanged);
@@ -2030,5 +2235,58 @@ mod tests {
         assert_eq!(servers_found(&v), vec![("192.168.1.20".into(), "phai-office".into(), "192.168.1.20 · เซิร์ฟเวอร์ไผ่ 0.1.0".into()), ("10.0.0.2".into(), "old".into(), "10.0.0.2".into())]);
         assert!(servers_found(&phai_json::parse("{}").unwrap()).is_empty());
         assert!(office_doing(Some((true, "phai-office"))).contains("phai-office"));
+    }
+
+    /// เข้ารหัสดิสก์: what shows in each state and step, and what it says.
+    #[test]
+    fn disk_page() {
+        let shown = |d: &Disk| {
+            let mut l = Live::default();
+            let v = View { page: DISK, disk: d.clone(), lines: disk_lines(d), ..Default::default() };
+            refresh(&mut l, &v);
+            DISK_PAGE.iter().filter(|id| !l.hidden.contains(**id)).map(|s| s.to_string()).collect::<Vec<_>>()
+        };
+        let mut d = Disk { state: "off".into(), may: true, ..Default::default() };
+        let s = shown(&d);
+        assert!(s.contains(&"disk_on".into()) && !s.contains(&"disk_off".into()) && !s.contains(&"disk_qr".into()), "{s:?}");
+        d.step = DiskStep::Key(DiskFor::Encrypt);
+        d.key = "000011-000022-000033-000044-000055-000066-000077-051260".into();
+        let s = shown(&d);
+        assert!(s.contains(&"disk_qr".into()) && s.contains(&"key_kept".into()) && s.contains(&"key_text2".into()) && !s.contains(&"disk_on".into()), "{s:?}");
+        d.step = DiskStep::Password(DiskFor::Encrypt);
+        let s = shown(&d);
+        assert!(s.contains(&"disk_pass2".into()) && s.contains(&"disk_go".into()) && !s.contains(&"disk_qr".into()), "{s:?}");
+        d.step = DiskStep::Password(DiskFor::Decrypt);
+        assert!(!shown(&d).contains(&"disk_pass2".into()), "one box to turn it off");
+        // waiting on phaid: no button to press twice
+        d.busy = true;
+        assert!(!shown(&d).iter().any(|id| id.starts_with("disk_go") || id == "disk_back"));
+        d = Disk { state: "on".into(), may: true, ..Default::default() };
+        let s = shown(&d);
+        assert!(s.contains(&"disk_off".into()) && s.contains(&"disk_newkey".into()));
+        d.state = "restart".into();
+        assert!(shown(&d).contains(&"disk_restart".into()));
+        assert!(!disk_lines(&d)[1].is_empty(), "the tile beside line 1 never stands alone");
+        assert_eq!(saved_note("/media/tester/PHAIUSB/phai-recovery-phai-server-20261216.txt"), "บันทึกลง USB PHAIUSB แล้ว เก็บไว้แยกจากเครื่อง แล้วกด เก็บแล้ว");
+        assert!(saved_note("/media/t/0123456789abcdef0123456789/k.txt").contains("0123456789abcde…"));
+        assert!(saved_note("").starts_with("บันทึกลง USB แล้ว"));
+        d = Disk { state: "working".into(), permille: 371, seconds_left: 1250, may: true, ..Default::default() };
+        let s = shown(&d);
+        assert!(s.contains(&"disk_bar".into()) && !s.iter().any(|id| id.starts_with("disk_o")), "{s:?}");
+        assert_eq!(disk_lines(&d)[0], "กำลังเข้ารหัส 37 % · เหลือราว 21 นาที");
+        d.decrypting = true;
+        assert!(disk_lines(&d)[0].starts_with("กำลังถอดการเข้ารหัส 37 %"));
+        // someone who may not: told why, nothing to press
+        d = Disk { state: "off".into(), ..Default::default() };
+        let s = shown(&d);
+        assert!(!s.contains(&"disk_on".into()) && s.contains(&"disk_note".into()));
+        d.failed = "resize2fs: no room".into();
+        assert!(disk_lines(&d)[1].contains("resize2fs: no room"));
+        assert_eq!(time_left(0), "");
+        assert_eq!(time_left(30), " · เหลือไม่ถึงนาที");
+        assert_eq!(time_left(7200), " · เหลือราว 2 ชั่วโมง");
+        let mut d = Disk::default();
+        disk_state(&mut d, &phai_json::parse(r#"{"state":"working","permille":5000,"seconds_left":-3,"direction":"decrypt"}"#).unwrap());
+        assert_eq!((d.state.as_str(), d.permille, d.seconds_left, d.decrypting), ("working", 1000, 0, true));
     }
 }

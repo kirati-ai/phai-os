@@ -279,6 +279,16 @@ mod desk {
         Leave(String),
     }
 
+    /// What แผงควบคุม > เข้ารหัสดิสก์ asks phaid (docs/ipc.md `disk-*`), on a thread of its own.
+    enum DiskJob {
+        State,
+        Key(phai_display::control_panel::DiskFor),
+        Kept(phai_display::control_panel::DiskFor),
+        Save,
+        Go(phai_display::control_panel::DiskFor),
+        Cancel,
+    }
+
     /// What แผงควบคุม > เครื่องพิมพ์'s threads answer (phai-print over IPP, each within phai-http's
     /// 10 s): the printers on the LAN; what a printer said of itself and its jobs; a printer added
     /// by its address and what it said; the test page sent (its job); a job cancelled.
@@ -638,6 +648,10 @@ mod desk {
         /// phaid, what is being done or was just done, ออกจากออฟฟิศ pressed once (a second press leaves).
         office_servers: Vec<(String, String, String)>,
         office_rx: Option<std::sync::mpsc::Receiver<(OfficeJob, Result<phai_json::Value, String>)>>,
+        /// เข้ารหัสดิสก์: what the page shows, phaid's answer on its way, when it was last asked.
+        disk: phai_display::control_panel::Disk,
+        disk_rx: Option<std::sync::mpsc::Receiver<(DiskJob, Result<phai_json::Value, String>)>>,
+        disk_asked: Instant,
         /// เครื่องพิมพ์: the machine's printers (/etc/phai/printers.conf); what the chosen one said
         /// and its jobs; what is being done, in words; the threads' channel; what is on its way
         /// (each once: "find", "ask URI", "add", "test URI", "cancel ID"); when it was last asked.
@@ -1223,6 +1237,9 @@ mod desk {
             wifi_noted: Instant::now(),
             office_servers: vec![],
             office_rx: None,
+            disk: Default::default(),
+            disk_rx: None,
+            disk_asked: Instant::now(),
             printers: phai_print::printers::Printers::parse(&std::fs::read_to_string(phai_print::printers::FILE).unwrap_or_default()),
             printer_status: None,
             printer_jobs: vec![],
@@ -1447,6 +1464,7 @@ mod desk {
             d.sound_answer();
             d.wifi_tick();
             d.office_tick();
+            d.disk_tick();
             d.print_tick();
             d.bt_tick();
             d.bounce();
@@ -2657,6 +2675,7 @@ mod desk {
                 7 => {
                     lines = vec![String::new(), String::new(), String::new(), "ปิดเมื่อโปรแกรม Windows ตัวไหนวาดผิด จะวาดผ่าน X11 แทน".into()];
                 }
+                phai_display::control_panel::DISK => lines = phai_display::control_panel::disk_lines(&self.disk),
                 9 => match std::fs::read_to_string(account::OFFICE_FILE).ok().and_then(|t| account::office_of(&t)) {
                     Some((server, mine, at)) => {
                         lines.push(format!("เครื่องนี้อยู่ในออฟฟิศ {server}"));
@@ -2748,6 +2767,7 @@ mod desk {
                 servers: self.office_servers.clone(),
                 office_note: self.office_note.clone(),
                 office_may: self.office_may(),
+                disk: self.disk.clone(),
                 printers: self.printers.clone(),
                 printer_status: self.printer_status.clone(),
                 jobs: self.printer_jobs.clone(),
@@ -3030,6 +3050,14 @@ mod desk {
                     if p == 12 {
                         self.bt_look();
                     }
+                    // เข้ารหัสดิสก์: where the disk stands, asked at once (and again while it works)
+                    if p == phai_display::control_panel::DISK {
+                        self.disk.step = Default::default();
+                        self.disk.note.clear();
+                        self.disk.may = self.office_may();
+                        self.disk_key(None);
+                        self.disk_job(DiskJob::State, vec![]);
+                    }
                     // ออฟฟิศ in no office: the Servers looked for at once
                     if p == 9 && self.office_rx.is_none() && self.office_may() {
                         self.office_note.clear();
@@ -3239,6 +3267,51 @@ mod desk {
                     } else {
                         self.office_sure = false;
                         self.office_job(OfficeJob::Leave(name), vec![]);
+                    }
+                }
+                Cp::DiskOn => self.disk_job(DiskJob::Key(phai_display::control_panel::DiskFor::Encrypt), vec![]),
+                Cp::DiskNewKey => self.disk_job(DiskJob::Key(phai_display::control_panel::DiskFor::NewKey), vec![]),
+                Cp::DiskOff => {
+                    self.disk.step = phai_display::control_panel::DiskStep::Password(phai_display::control_panel::DiskFor::Decrypt);
+                    self.disk.note = "ใส่รหัสผ่านของดิสก์ แล้วกด ปิดการเข้ารหัส ข้อมูลจะถอดกลับระหว่างที่ใช้เครื่องต่อได้".into();
+                    self.cp.focus = Some("disk_pass".into());
+                }
+                Cp::DiskCancel => self.disk_job(DiskJob::Cancel, vec![]),
+                Cp::DiskUsb => self.disk_job(DiskJob::Save, vec![]),
+                Cp::DiskKept => {
+                    if let phai_display::control_panel::DiskStep::Key(f) = self.disk.step {
+                        self.disk_job(DiskJob::Kept(f), vec![]);
+                    }
+                }
+                Cp::DiskBack => {
+                    self.disk.step = Default::default();
+                    self.disk.note.clear();
+                    self.disk_key(None);
+                    self.disk_forget_passwords();
+                }
+                Cp::DiskGo => {
+                    use phai_display::control_panel::{DiskFor, DiskStep};
+                    let DiskStep::Password(f) = self.disk.step else { return };
+                    let pass = self.cp.edits.get("disk_pass").map(|e| e.text.clone()).unwrap_or_default();
+                    let again = self.cp.edits.get("disk_pass2").map(|e| e.text.clone()).unwrap_or_default();
+                    let why = if pass.is_empty() {
+                        Some("ใส่รหัสผ่าน")
+                    } else if f == DiskFor::Encrypt && pass.chars().count() < 8 {
+                        Some("รหัสผ่านของดิสก์ต้องยาวอย่างน้อย 8 ตัว")
+                    } else if f == DiskFor::Encrypt && pass != again {
+                        Some("รหัสผ่านสองช่องไม่ตรงกัน")
+                    } else if pass.contains('\n') {
+                        Some("รหัสผ่านต้องเป็นบรรทัดเดียว")
+                    } else {
+                        None
+                    };
+                    if let Some(w) = why {
+                        self.disk.note = w.into();
+                        self.cp.focus = Some("disk_pass".into());
+                    } else {
+                        // the password is not kept on the screen
+                        self.disk_forget_passwords();
+                        self.disk_job(DiskJob::Go(f), vec![("password".into(), phai_json::Value::from(pass.as_str()))]);
                     }
                 }
                 Cp::WifiForget => match self.wifi_chosen() {
@@ -3612,6 +3685,155 @@ mod desk {
                 let r = phai_ipc::call_with(cmd, args, Some(Duration::from_secs(wait))).map_err(|e| e.to_string());
                 let _ = tx.send((job, r));
             });
+            self.cp_fill();
+            self.full = true;
+        }
+
+        /// A question to phaid for เข้ารหัสดิสก์, one at a time; the buttons wait for it.
+        fn disk_job(&mut self, job: DiskJob, args: Vec<(String, phai_json::Value)>) {
+            use phai_display::control_panel::DiskFor;
+            if self.disk_rx.is_some() {
+                if !matches!(job, DiskJob::State) {
+                    self.toast("กำลังทำอยู่ รอสักครู่".into());
+                }
+                return;
+            }
+            let (cmd, wait, doing) = match &job {
+                DiskJob::State => ("disk-state", 10, ""),
+                DiskJob::Key(_) => ("disk-recovery-key", 20, "กำลังทำกุญแจกู้คืน"),
+                DiskJob::Kept(_) => ("disk-recovery-kept", 10, ""),
+                DiskJob::Save => ("disk-recovery-save", 30, "กำลังบันทึกกุญแจลง USB"),
+                // the start writes the header and the boot files (a minute on a slow disk)
+                DiskJob::Go(DiskFor::Encrypt) => ("disk-encrypt", 300, "กำลังเตรียมการเข้ารหัส อย่าปิดเครื่อง"),
+                DiskJob::Go(DiskFor::Decrypt) => ("disk-decrypt", 150, "กำลังตรวจรหัสผ่านและเริ่มถอดการเข้ารหัส"),
+                DiskJob::Go(DiskFor::NewKey) => ("disk-recovery-new", 120, "กำลังเปลี่ยนกุญแจกู้คืน"),
+                DiskJob::Cancel => ("disk-cancel", 60, "กำลังยกเลิก"),
+            };
+            if !doing.is_empty() {
+                self.disk.note = doing.into();
+                self.disk.busy = true;
+            }
+            self.disk_asked = Instant::now();
+            let (tx, rx) = std::sync::mpsc::channel();
+            self.disk_rx = Some(rx);
+            std::thread::spawn(move || {
+                let r = phai_ipc::call_with(cmd, args, Some(Duration::from_secs(wait))).map_err(|e| e.to_string());
+                let _ = tx.send((job, r));
+            });
+            self.cp_fill();
+            self.full = true;
+        }
+
+        /// The password boxes emptied.
+        fn disk_forget_passwords(&mut self) {
+            for id in ["disk_pass", "disk_pass2"] {
+                self.cp.edits.remove(id);
+            }
+            self.cp.focus = None;
+        }
+
+        /// The recovery key shown (its digits and its QR, drawn at whole pixels for this scale), or
+        /// taken off the page.
+        fn disk_key(&mut self, key: Option<String>) {
+            match key {
+                Some(k) => {
+                    if let Ok(code) = phai_qr::encode(k.as_bytes(), phai_qr::Level::M) {
+                        let (side, px) = code.to_rgba(4);
+                        // the picture is 164 points: whole pixels a module at the scale drawn now
+                        let k_px = ((164 * u32::from(self.cp_view.scale.max(100)) / 100) as usize / side).max(1);
+                        let n = side * k_px;
+                        let mut rgba = vec![0u8; n * n * 4];
+                        for y in 0..n {
+                            for x in 0..n {
+                                let i = ((y / k_px) * side + x / k_px) * 4;
+                                rgba[(y * n + x) * 4..(y * n + x) * 4 + 4].copy_from_slice(&px[i..i + 4]);
+                            }
+                        }
+                        self.cp.set_image("disk_qr", n, n, rgba);
+                    }
+                    self.disk.key = k;
+                }
+                None => {
+                    self.cp.clear_image("disk_qr");
+                    // the key's text written over before it goes
+                    let n = self.disk.key.len();
+                    self.disk.key.clear();
+                    self.disk.key.extend(std::iter::repeat_n(' ', n));
+                    self.disk.key.clear();
+                }
+            }
+        }
+
+        /// phaid's answer to เข้ารหัสดิสก์, in words people read; the state asked again every 2 s
+        /// while the page shows and the disk is being worked on.
+        fn disk_tick(&mut self) {
+            use phai_display::control_panel::{DiskFor, DiskStep, DISK};
+            let Some(rx) = &self.disk_rx else {
+                let working = matches!(self.disk.state.as_str(), "working" | "");
+                if self.cp_view.page == DISK && self.wins.iter().any(|w| (w.client, w.toplevel) == (ABOUT, CONTROL_WIN)) && working && self.disk_asked.elapsed() > Duration::from_secs(2) {
+                    self.disk_job(DiskJob::State, vec![]);
+                }
+                return;
+            };
+            let (job, r) = match rx.try_recv() {
+                Ok(x) => x,
+                Err(std::sync::mpsc::TryRecvError::Empty) => return,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.disk_rx = None;
+                    self.disk.busy = false;
+                    return;
+                }
+            };
+            self.disk_rx = None;
+            self.disk.busy = false;
+            let thai = |e: &str| e.split_once(" | ").map(|(_, th)| th.to_string()).unwrap_or_else(|| "ติดต่อ phaid ไม่ได้ ลองอีกครั้ง".into());
+            match (job, r) {
+                (DiskJob::State, Ok(v)) => phai_display::control_panel::disk_state(&mut self.disk, &v),
+                (DiskJob::Key(f), Ok(v)) => {
+                    let k = v.get("key").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                    self.disk_key(Some(k));
+                    self.disk.step = DiskStep::Key(f);
+                    self.disk.note.clear();
+                }
+                (DiskJob::Save, Ok(v)) => {
+                    let file = v.get("file").and_then(|x| x.as_str()).unwrap_or("");
+                    self.disk.note = phai_display::control_panel::saved_note(file);
+                }
+                (DiskJob::Kept(f), Ok(_)) => {
+                    self.disk.step = DiskStep::Password(f);
+                    self.disk.note = match f {
+                        DiskFor::Encrypt => "ตั้งรหัสผ่านของดิสก์ (อย่างน้อย 8 ตัว) ที่จะขอทุกครั้งที่เปิดเครื่อง".into(),
+                        _ => "ใส่รหัสผ่านของดิสก์ที่ใช้ตอนเปิดเครื่อง".into(),
+                    };
+                    self.cp.focus = Some("disk_pass".into());
+                }
+                (DiskJob::Go(f), Ok(_)) => {
+                    self.disk_key(None);
+                    self.disk.step = DiskStep::Start;
+                    self.disk.note = match f {
+                        DiskFor::Encrypt => "พร้อมแล้ว กด เริ่มเครื่องใหม่ ตอนเปิดเครื่องใส่รหัสผ่านที่ตั้งไว้ แล้วการเข้ารหัสจะทำระหว่างที่ใช้เครื่อง".into(),
+                        DiskFor::Decrypt => "เริ่มถอดการเข้ารหัสแล้ว ใช้เครื่องต่อได้".into(),
+                        DiskFor::NewKey => "เปลี่ยนกุญแจกู้คืนแล้ว กุญแจเก่าเปิดดิสก์ไม่ได้อีก".into(),
+                    };
+                    self.disk_job(DiskJob::State, vec![]);
+                }
+                (DiskJob::Cancel, Ok(_)) => {
+                    self.disk.note = "ยกเลิกแล้ว ดิสก์ยังไม่เข้ารหัส".into();
+                    self.disk_job(DiskJob::State, vec![]);
+                }
+                (DiskJob::State, Err(e)) => eprintln!("phai-display: disk-state: {e}"),
+                (j, Err(e)) => {
+                    eprintln!("phai-display: disk: {}", e.split(" | ").next().unwrap_or(&e));
+                    self.disk.note = thai(&e);
+                    // a refused password: asked again; any other: back to the start
+                    if !matches!(j, DiskJob::Go(_)) || !e.contains("password") {
+                        if !matches!(j, DiskJob::Save) {
+                            self.disk.step = DiskStep::Start;
+                            self.disk_key(None);
+                        }
+                    }
+                }
+            }
             self.cp_fill();
             self.full = true;
         }
