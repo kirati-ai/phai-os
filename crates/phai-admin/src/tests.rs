@@ -869,3 +869,25 @@ fn the_backup_page_says_what_is_sealed() {
         assert!(!page.contains("ยังไม่มีกุญแจกู้คืน"), "{r:?}: no warning");
     }
 }
+
+/// The pages as a browser gets them, written to PHAI_PAGES_OUT (a folder) to be looked at in a browser at 375 px, 100 %
+/// and 200 % (a button's words on one line); the look's files beside them. `cargo test -p phai-admin pages_to_look_at
+/// -- --ignored` with the variable set.
+#[test]
+#[ignore]
+fn pages_to_look_at() {
+    let Ok(out) = std::env::var("PHAI_PAGES_OUT") else { return };
+    let out = std::path::Path::new(&out);
+    std::fs::create_dir_all(out).unwrap();
+    let a = admin(true);
+    let save = |name: &str, r: &Response| std::fs::write(out.join(name), text(r).replace("/phai/style.css", "style.css").replace("/phai/glass.js", "glass.js").replace("/phai/two-step.svg", "two-step.svg")).unwrap();
+    save("style.css", &a.handle(&request("GET", "/phai/style.css", None, ""), NOW));
+    save("glass.js", &a.handle(&request("GET", "/phai/glass.js", None, ""), NOW));
+    save("login.html", &a.handle(&request("GET", "/phai/login", None, ""), NOW));
+    let h = session_of(&a.handle(&request("POST", "/phai/login", None, &format!("login=rung&password={OWNER_PASSWORD}")), NOW));
+    save("code.html", &a.handle(&request("POST", "/phai/login", Some(&h), "way=code&code=000000&button=sign_in"), NOW));
+    a.work().two_step_keep("rung", None).unwrap();
+    let e = session_of(&a.handle(&request("POST", "/phai/login", None, &format!("login=rung&password={OWNER_PASSWORD}")), NOW));
+    save("two-step.html", &a.handle(&request("GET", "/phai/two-step", Some(&e), ""), NOW));
+    save("two-step.svg", &a.handle(&request("GET", "/phai/two-step.svg", Some(&e), ""), NOW));
+}
