@@ -152,7 +152,7 @@ mod linux {
             eprintln!("phaid: the backups keep their recovery key for now (a backup is running); set it again from the backup page");
             return;
         };
-        if let Err(e) = crate::backup_keys::set_recovery(std::path::Path::new(phai_backup::seal::KEYS), std::path::Path::new(phai_backup::DEFAULT_DEST), digits) {
+        if let Err(e) = crate::backup_keys::set_recovery(std::path::Path::new(phai_backup::seal::KEYS), std::path::Path::new(phai_backup::DEFAULT_DEST), std::path::Path::new(crate::backup_keys::SQL_COPIES), digits) {
             eprintln!("phaid: the backups' recovery key was not set: {}", e.message);
         }
     }
@@ -329,7 +329,7 @@ mod linux {
                     None => (pending_key(true)?.bytes().filter(u8::is_ascii_digit).collect(), true),
                 };
                 let _one = crate::BUSY.try_lock().map_err(|_| refused("busy: a backup, restore or update is running", "กำลังสำรองหรือกู้คืนอยู่ ลองอีกครั้งเมื่อเสร็จ"))?;
-                let v = crate::backup_keys::set_recovery(std::path::Path::new(phai_backup::seal::KEYS), std::path::Path::new(phai_backup::DEFAULT_DEST), &digits)?;
+                let v = crate::backup_keys::set_recovery(std::path::Path::new(phai_backup::seal::KEYS), std::path::Path::new(phai_backup::DEFAULT_DEST), std::path::Path::new(crate::backup_keys::SQL_COPIES), &digits)?;
                 if from_page {
                     forget_key();
                 }

@@ -68,6 +68,17 @@ fn main() {
             show(&mut web::Web::new(seen, real), "เว็บเซิร์ฟเวอร์ไผ่ · Phai Web", "phai-web", after("--picture"), after("--scale"))
         }
         // the night's copies of the databases (/etc/periodic/daily/phai-sql): no window
+        // a sealed copy opened by hand in a rescue (sql_data's head)
+        "sql" if args.iter().any(|a| a == "--open-copy") => {
+            let i = args.iter().position(|a| a == "--open-copy").unwrap_or(0);
+            match (args.get(i + 1), args.get(i + 2)) {
+                (Some(f), Some(o)) if !f.starts_with("--") && !o.starts_with("--") => std::process::exit(sql_data::open_copy_command(f, o, args.iter().any(|a| a == "--recovery"))),
+                _ => {
+                    eprintln!("usage: phai-roles sql --open-copy FILE.phdb.sealed OUT.phdb [--recovery]");
+                    std::process::exit(2)
+                }
+            }
+        }
         "sql" if args.iter().any(|a| a == "--backup") => std::process::exit(sql_data::backup_command(after("--backup").as_deref().unwrap_or(""))),
         "sql" => {
             #[cfg(unix)]

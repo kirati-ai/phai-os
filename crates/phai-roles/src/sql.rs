@@ -1109,6 +1109,15 @@ fn set_grants_in(_: &str, _: &str, _: &[String], _: bool) -> Result<(), String> 
     Ok(())
 }
 
+/// The keys the copies are sealed for and opened with (sql_data's head); none on Windows, where
+/// the window is only drawn.
+fn seal_keys() -> Result<Vec<phai_backup::seal::Key>, String> {
+    #[cfg(unix)]
+    return sql_data::keys().map_err(|f| f.th);
+    #[cfg(not(unix))]
+    Ok(Vec::new())
+}
+
 /// A copy of every database now (beside the window): its answer in Thai.
 fn copy_now(doing: std::sync::Arc<std::sync::Mutex<String>>) -> String {
     let (dir, to) = (std::path::Path::new(DIR), std::path::Path::new(sql_data::BACKUPS));
@@ -1116,7 +1125,11 @@ fn copy_now(doing: std::sync::Arc<std::sync::Mutex<String>>) -> String {
         Ok(f) => f,
         Err(e) => return e,
     };
-    let r = sql_data::back_up(dir, to, sql_data::Why::Hand, phai_backup::now(), None, &|k, n, db| {
+    let seal = match seal_keys() {
+        Ok(k) => k,
+        Err(e) => return format!("สำรองไม่ได้: {e}"),
+    };
+    let r = sql_data::back_up(dir, to, sql_data::Why::Hand, phai_backup::now(), None, &seal, &|k, n, db| {
         if let Ok(mut d) = doing.lock() {
             *d = format!("กำลังสำรอง {db} ({k} จาก {n})…");
         }
@@ -1139,7 +1152,11 @@ fn bring_back(night: &str, db: &str) -> String {
         Ok(f) => f,
         Err(e) => return e,
     };
-    let r = sql_data::restore(dir, to, night, db, phai_backup::now());
+    let seal = match seal_keys() {
+        Ok(k) => k,
+        Err(e) => return e,
+    };
+    let r = sql_data::restore(dir, to, night, db, phai_backup::now(), &seal, &seal);
     let _ = sql_data::own(dir);
     sql_data::prune(to, sql_data::Why::Before);
     r.unwrap_or_else(|e| e)
@@ -1152,7 +1169,11 @@ fn bring_in(path: &str, name: &str) -> String {
         Ok(f) => f,
         Err(e) => return e,
     };
-    let r = sql_data::import(dir, to, std::path::Path::new(path), name, ZONE, phai_backup::now());
+    let seal = match seal_keys() {
+        Ok(k) => k,
+        Err(e) => return e,
+    };
+    let r = sql_data::import(dir, to, std::path::Path::new(path), name, ZONE, phai_backup::now(), &seal);
     let _ = sql_data::own(dir);
     sql_data::prune(to, sql_data::Why::Before);
     r.unwrap_or_else(|e| e)

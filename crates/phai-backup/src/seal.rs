@@ -184,13 +184,39 @@ impl Keyring {
         crate::write_whole(path, |w| w.write_all(self.to_text().as_bytes()))
     }
 
-    /// The file's keys, a machine key made and saved first when there is none.
+    /// The file's keys, a machine key made and saved first when there is none. Made under the
+    /// file's lock and looked for again there: two programs at once (phaid's backup, the database
+    /// role's copy) never each make one, where the one written last would leave the other's
+    /// backups sealed for a key nobody has.
     pub fn with_machine(path: &Path) -> io::Result<Keyring> {
-        let mut k = Keyring::load(path)?;
-        if k.machine().is_none() {
-            k.keys.insert(0, Key::machine()?);
-            k.save(path)?;
+        let k = Keyring::load(path)?;
+        if k.machine().is_some() {
+            return Ok(k);
         }
+        Keyring::change(path, |k| {
+            if k.machine().is_none() {
+                k.keys.insert(0, Key::machine()?);
+            }
+            Ok(())
+        })
+    }
+
+    /// The file read, changed by `f` and saved, all under its lock (`.keys.lock` beside it, held
+    /// until saved), so two changes at once never lose one; nothing saved when `f` fails.
+    pub fn change(path: &Path, f: impl FnOnce(&mut Keyring) -> io::Result<()>) -> io::Result<Keyring> {
+        let dir = path.parent().unwrap_or(Path::new("."));
+        fs::create_dir_all(dir)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+        }
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let lock = OpenOptions::new().create(true).truncate(false).write(true).open(dir.join(format!(".{name}.lock")))?;
+        lock.lock()?;
+        let mut k = Keyring::load(path)?;
+        f(&mut k)?;
+        k.save(path)?;
         Ok(k)
     }
 
@@ -749,5 +775,25 @@ mod tests {
         assert_eq!(a.machine().unwrap().id, b.machine().unwrap().id);
         assert!(b.recovery().is_none());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Eight at once asking for the machine key of a file with none: one key made, every one given it.
+    #[test]
+    fn one_machine_key_however_many_ask() {
+        let d = std::env::temp_dir().join(format!("phai-seal-race-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        let path = d.join("keys");
+        let ids: Vec<String> = (0..8)
+            .map(|_| {
+                let p = path.clone();
+                std::thread::spawn(move || Keyring::with_machine(&p).unwrap().machine().unwrap().id_hex())
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|h| h.join().unwrap())
+            .collect();
+        assert!(ids.iter().all(|i| *i == ids[0]), "{ids:?}");
+        assert_eq!(Keyring::load(&path).unwrap().machine().unwrap().id_hex(), ids[0]);
+        let _ = fs::remove_dir_all(&d);
     }
 }

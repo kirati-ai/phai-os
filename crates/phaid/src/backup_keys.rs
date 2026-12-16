@@ -58,24 +58,43 @@ pub fn state(keys: &Path, dest: &Path) -> Value {
     ])
 }
 
-/// The recovery key set to the one with these digits, and every sealed backup in `dest` re-wrapped
-/// for it (the old recovery key no longer opens them).
-pub fn set_recovery(keys: &Path, dest: &Path, digits: &[u8]) -> Result<Value, Fault> {
+/// Where the database role keeps its sealed copies, a folder a time (phai-roles sql_data.rs).
+pub const SQL_COPIES: &str = "/var/backups/phai-sql";
+
+/// The recovery key set to the one with these digits, and every sealed backup in `dest`, and every
+/// sealed database copy in the folders of `sql`, re-wrapped for it (the old recovery key no
+/// longer opens them). Folders being made (`.making-`) and files being written (`.NAME.part`) start
+/// with a dot and are left: they are sealed for the keys their writer read.
+pub fn set_recovery(keys: &Path, dest: &Path, sql: &Path, digits: &[u8]) -> Result<Value, Fault> {
     let failed = |e: std::io::Error| Fault::new(Code::Failed, format!("{}: {e}", keys.display()));
-    let mut ring = Keyring::with_machine(keys).map_err(failed)?;
     let key = Key::recovery(digits);
-    ring.set_recovery(key.clone());
-    ring.save(keys).map_err(failed)?;
+    let ring = Keyring::change(keys, |r| {
+        if r.machine().is_none() {
+            r.keys.insert(0, Key::machine()?);
+        }
+        r.set_recovery(key.clone());
+        Ok(())
+    })
+    .map_err(failed)?;
     let machine = ring.machine().cloned().ok_or_else(|| Fault::new(Code::Failed, "no machine key"))?;
     let (mut done, mut bad) = (0u64, vec![]);
+    let mut files: Vec<std::path::PathBuf> = vec![];
     if let Ok(d) = std::fs::read_dir(dest) {
-        let mut files: Vec<_> = d.flatten().map(|e| e.path()).filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("phai-backup-") && n.to_string_lossy().ends_with(seal::SUFFIX))).collect();
+        files = d.flatten().map(|e| e.path()).filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("phai-backup-") && n.to_string_lossy().ends_with(seal::SUFFIX))).collect();
         files.sort();
-        for p in files {
-            match seal::rewrap(&p, &machine, Some(&key)) {
-                Ok(()) => done += 1,
-                Err(e) => bad.push(Value::from(e.as_str())),
+    }
+    // the database role's copies: at most 500 folders, as phai-roles reads them
+    if let Ok(nights) = std::fs::read_dir(sql) {
+        for n in nights.flatten().filter(|e| !e.file_name().to_string_lossy().starts_with('.') && e.file_type().is_ok_and(|t| t.is_dir())).take(500) {
+            if let Ok(rd) = std::fs::read_dir(n.path()) {
+                files.extend(rd.flatten().map(|e| e.path()).filter(|p| p.file_name().is_some_and(|f| !f.to_string_lossy().starts_with('.') && f.to_string_lossy().ends_with(".phdb.sealed"))));
             }
+        }
+    }
+    for p in files {
+        match seal::rewrap(&p, &machine, Some(&key)) {
+            Ok(()) => done += 1,
+            Err(e) => bad.push(Value::from(e.as_str())),
         }
     }
     Ok(Value::object([("set", Value::from(true)), ("rewrapped", Value::from(done)), ("failed", Value::Array(bad))]))
@@ -110,15 +129,27 @@ mod tests {
             s.finish().unwrap();
         }
         std::fs::write(dest.join("phai-backup-x-20261215-000000.tar"), b"plain").unwrap();
+        // a database copy of the role's, and one being made (left alone)
+        let sql = t.join("sql");
+        let db = sql.join("20261216-000000-nightly/shop.phdb.sealed");
+        for f in [&db, &sql.join(".making-x/erp.phdb.sealed")] {
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            let mut out = std::fs::File::create(f).unwrap();
+            let mut s = seal::Sealer::new(&mut out, &ring.sealing()).unwrap();
+            std::io::Write::write_all(&mut s, b"a database").unwrap();
+            s.finish().unwrap();
+        }
         let st = state(&keys, &dest);
         assert_eq!(st.get("recovery").and_then(Value::as_bool), Some(false));
         assert_eq!((st.get("sealed").and_then(Value::as_u64), st.get("plain").and_then(Value::as_u64)), (Some(1), Some(1)));
         // set: the backup opens with the paper alone now
         let digits = phai_crypto::recovery::from_bytes(&[9; 16]);
-        let v = set_recovery(&keys, &dest, &digits).unwrap();
-        assert_eq!(v.get("rewrapped").and_then(Value::as_u64), Some(1));
-        let opened = seal::Opener::new(std::fs::File::open(&file).unwrap(), &[Key::recovery(&digits)]);
-        assert!(opened.is_ok());
+        let v = set_recovery(&keys, &dest, &sql, &digits).unwrap();
+        assert_eq!(v.get("rewrapped").and_then(Value::as_u64), Some(2), "the backup and the database copy");
+        for f in [&file, &db] {
+            assert!(seal::Opener::new(std::fs::File::open(f).unwrap(), &[Key::recovery(&digits)]).is_ok(), "{}", f.display());
+        }
+        assert!(seal::Opener::new(std::fs::File::open(sql.join(".making-x/erp.phdb.sealed")).unwrap(), &[Key::recovery(&digits)]).is_err(), "one being made is left");
         assert_eq!(state(&keys, &dest).get("recovery").and_then(Value::as_bool), Some(true));
         // typed with dashes; a wrong group named in Thai
         let text = phai_crypto::recovery::text(&digits);

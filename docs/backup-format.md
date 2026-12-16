@@ -108,6 +108,13 @@ machine (a USB drive, a share) must say nothing to whoever finds it. Every backu
 - A key's **id** is the first 8 bytes of SHA-256(`phai-backup key id` || key). The key file has
   one line per key, `machine ID HEX` or `recovery ID HEX`; the newest recovery line is the one new
   backups use, and older ones still open older backups until they are re-wrapped (6.4).
+- The key file is changed only under its lock (`.keys.lock` beside it): the machine key is made
+  once even when phaid's backup and the database role's copy ask for it at the same moment, and
+  setting the recovery key never loses a machine key made meanwhile.
+- **Other backups use the same seal and keys**: the database role's copies
+  (`/var/backups/phai-sql/FOLDER/NAME.phdb.sealed`, docs/sql.md), each database file sealed whole.
+  Setting the recovery key re-wraps them with the machine's backups; `phai-roles sql --open-copy
+  FILE OUT [--recovery]` opens one by hand.
 
 ### 6.2 The file
 

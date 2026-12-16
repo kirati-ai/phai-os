@@ -775,6 +775,58 @@ pub fn check_with(archive: &Path, keys: &[seal::Key]) -> Result<Checked, Error> 
 
 // ---------------------------------------------------------------- plain backups sealed
 
+/// The file `plain` sealed for `keys` into `to` (written whole, 0600), then read back through the
+/// seal and its SHA-256 compared; `plain` is left for the caller to remove. Used for the old plain
+/// backups and for other files kept as backups (phai-roles' database copies).
+pub fn seal_file(plain: &Path, to: &Path, keys: &[seal::Key]) -> io::Result<()> {
+    let mut sum = Sha256::new();
+    write_whole(to, |out| {
+        let mut s = seal::Sealer::new(&mut *out, keys)?;
+        let mut r = BufReader::with_capacity(1 << 18, File::open(plain)?);
+        let mut buf = vec![0u8; 1 << 16];
+        loop {
+            let n = r.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            sum.update(&buf[..n]);
+            s.write_all(&buf[..n])?;
+        }
+        s.finish()
+    })?;
+    // read back through the seal before the plain one may go
+    let back = open_file_sum(to, None, keys)?;
+    if back != sum.finish() {
+        let _ = fs::remove_file(to);
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "the sealed copy reads back differently"));
+    }
+    Ok(())
+}
+
+/// The sealed file `sealed` opened with `keys` into `to` (written whole, 0600; renamed into place
+/// only when every chunk opened), giving its SHA-256. A key that does not open it, or a chunk
+/// changed, cut or added, is `InvalidData` with the seal's reason, and `to` is not made.
+pub fn open_file(sealed: &Path, to: &Path, keys: &[seal::Key]) -> io::Result<[u8; 32]> {
+    write_whole(to, |out| open_file_sum(sealed, Some(out), keys))
+}
+
+fn open_file_sum(sealed: &Path, mut out: Option<&mut BufWriter<File>>, keys: &[seal::Key]) -> io::Result<[u8; 32]> {
+    let mut sum = Sha256::new();
+    let mut o = seal::Opener::new(BufReader::with_capacity(1 << 18, File::open(sealed)?), keys).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
+    let mut buf = vec![0u8; 1 << 16];
+    loop {
+        let n = o.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        sum.update(&buf[..n]);
+        if let Some(w) = out.as_mut() {
+            w.write_all(&buf[..n])?;
+        }
+    }
+    Ok(sum.finish())
+}
+
 /// The plain `.tar` backups in `dest` (made before section 6), each sealed for `keys` beside it,
 /// read back and compared byte for byte through the seal, and only then removed. The sealed
 /// files made; a plain one that fails is left as it is and named in the second list.
@@ -794,36 +846,7 @@ pub fn seal_plain(dest: &Path, keys: &[seal::Key]) -> io::Result<(Vec<PathBuf>, 
             if seal::is_sealed(&p)? {
                 return Err(io::Error::other("named .tar but already sealed"));
             }
-            let mut sum = Sha256::new();
-            write_whole(&to, |out| {
-                let mut s = seal::Sealer::new(&mut *out, keys)?;
-                let mut r = BufReader::with_capacity(1 << 18, File::open(&p)?);
-                let mut buf = vec![0u8; 1 << 16];
-                loop {
-                    let n = r.read(&mut buf)?;
-                    if n == 0 {
-                        break;
-                    }
-                    sum.update(&buf[..n]);
-                    s.write_all(&buf[..n])?;
-                }
-                s.finish()
-            })?;
-            // read back through the seal before the plain one goes
-            let mut back = Sha256::new();
-            let mut o = seal::Opener::new(BufReader::new(File::open(&to)?), keys).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
-            let mut buf = vec![0u8; 1 << 16];
-            loop {
-                let n = o.read(&mut buf)?;
-                if n == 0 {
-                    break;
-                }
-                back.update(&buf[..n]);
-            }
-            if back.finish() != sum.finish() {
-                let _ = fs::remove_file(&to);
-                return Err(io::Error::new(io::ErrorKind::InvalidData, "the sealed copy reads back differently"));
-            }
+            seal_file(&p, &to, keys)?;
             fs::remove_file(&p)
         })();
         match one {

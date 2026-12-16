@@ -6,8 +6,12 @@
 //! `phai-roles sql --backup nightly` (/etc/periodic/daily/phai-sql).
 //!
 //! The copies live in [`BACKUPS`], one folder a time (`20261209-190000-nightly`, UTC), each
-//! database a `.phdb` file anyone's SQLite or phai-sql opens by hand in a rescue, and `info`: when,
-//! why, each copy's SHA-256 and size, what was left out and why, `end N` last. Not in the machine's
+//! database a `.phdb.sealed` file and `info`: when, why, each copy's SHA-256 and size (of the
+//! database inside the seal), what was left out and why, `end N` last. A copy is sealed as the
+//! machine's backups are (docs/backup-format.md 6: the machine key and the recovery key, the same
+//! 48 digits as the disk), so the users' password hashes and the data never lie on the disk in the
+//! clear (security.md hole 3). In a rescue, `phai-roles sql --open-copy FILE.phdb.sealed OUT.phdb
+//! [--recovery]` gives back the `.phdb` anyone's SQLite or phai-sql opens by hand. Not in the machine's
 //! own backup (`phai backup`): a database is never written over a running server's file by
 //! renaming, only through phai-sql's restore, which other connections see whole or not at all.
 //!
@@ -29,6 +33,10 @@
 //! - A dump: all of it or nothing (phai-sql's import); a database there already is copied first
 //!   (`before`); at most [`MOST_DUMP`] bytes (phai-sql reads the whole script at once), `.sql.gz`
 //!   unpacked within the same limit; not UTF-8 refused with a word on how to export it.
+//! - Copies made before sealing (`.phdb`): sealed by the next copy, read back first, then removed.
+//! - A sealed copy brought back: opened into `.open-NAME.phdb` beside the folders (0600, written
+//!   whole), its SHA-256 checked, restored from, removed; one left by a cut is removed by the next
+//!   restore. A key that does not open it, or a chunk changed, is refused before anything changes.
 //! - Root's writes: every file of the role's folder is given back to the user phai-sql
 //!   ([`own`]), or the server could not write what root made (`-shm`, a new database).
 
@@ -57,6 +65,43 @@ const DUMP_LOOKS: usize = 20_000;
 pub const MOST_DUMPS: usize = 200;
 /// Space kept free beyond the copies.
 const SPARE: u64 = 16 << 20;
+/// A sealed copy's name after the database's.
+pub const SEALED: &str = ".phdb.sealed";
+
+/// The keys copies are sealed for: this machine's (made on the first copy) and the recovery key
+/// when one is set (docs/backup-format.md 6.1).
+#[cfg(unix)]
+pub fn keys() -> Result<Vec<phai_backup::seal::Key>, Failed> {
+    phai_backup::seal::Keyring::with_machine(Path::new(phai_backup::seal::KEYS))
+        .map(|r| r.sealing())
+        .map_err(|e| Failed::new(format!("ทำกุญแจของเครื่องไม่ได้ ({e}) จึงไม่ได้สำรอง"), format!("no machine key ({e}), so no copy made")))
+}
+
+/// The copies sealed before sealing came: each `.phdb` in the folders of `to` sealed beside it,
+/// read back, then removed. How many were sealed, and those that could not be (left as they are).
+pub fn seal_old(to: &Path, keys: &[phai_backup::seal::Key]) -> (usize, Vec<String>) {
+    let (mut done, mut failed) = (0, Vec::new());
+    if keys.is_empty() {
+        return (0, failed);
+    }
+    let folders = std::fs::read_dir(to).map(|rd| rd.flatten().filter(|e| !e.file_name().to_string_lossy().starts_with('.') && e.file_type().is_ok_and(|t| t.is_dir())).take(MOST_NIGHTS).map(|e| e.path()).collect::<Vec<_>>()).unwrap_or_default();
+    for f in folders {
+        let Ok(rd) = std::fs::read_dir(&f) else { continue };
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') || !name.ends_with(".phdb") || !e.file_type().is_ok_and(|t| t.is_file()) {
+                continue;
+            }
+            let p = e.path();
+            let s = side(&p, ".sealed");
+            match phai_backup::seal_file(&p, &s, keys).and_then(|_| std::fs::remove_file(&p)) {
+                Ok(()) => done += 1,
+                Err(e) => failed.push(format!("{}: {e}", p.display())),
+            }
+        }
+    }
+    (done, failed)
+}
 
 /// Why a copy was made.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -326,8 +371,9 @@ impl From<String> for Failed {
 }
 
 /// Copies of the role's databases in `dir` (all, or `only` one) into a new folder of `to`, made at
-/// `now`; `doing` hears each database as it starts (k of n). The caller holds [`lock`].
-pub fn back_up(dir: &Path, to: &Path, why: Why, now: u64, only: Option<&str>, doing: &dyn Fn(usize, usize, &str)) -> Result<Night, Failed> {
+/// `now`, sealed for `seal` (none: plain, as before sealing; only tests); `doing` hears each
+/// database as it starts (k of n). The caller holds [`lock`].
+pub fn back_up(dir: &Path, to: &Path, why: Why, now: u64, only: Option<&str>, seal: &[phai_backup::seal::Key], doing: &dyn Fn(usize, usize, &str)) -> Result<Night, Failed> {
     // what a run that died left half made
     if let Ok(rd) = std::fs::read_dir(to) {
         for e in rd.flatten() {
@@ -343,7 +389,10 @@ pub fn back_up(dir: &Path, to: &Path, why: Why, now: u64, only: Option<&str>, do
             None => Failed::new("ยังไม่มีฐานข้อมูลให้สำรอง".into(), "no database to copy yet".into()),
         });
     }
-    let need: u64 = src.iter().map(|(_, p)| [p.clone(), side(p, "-wal")].iter().filter_map(|f| std::fs::metadata(f).ok()).map(|m| m.len()).sum::<u64>()).sum();
+    let sizes: Vec<u64> = src.iter().map(|(_, p)| [p.clone(), side(p, "-wal")].iter().filter_map(|f| std::fs::metadata(f).ok()).map(|m| m.len()).sum::<u64>()).collect();
+    // sealing: each copy is there twice for a moment (plain, then sealed), and a seal's chunks add 20 bytes in 64 KiB
+    let largest = if seal.is_empty() { 0 } else { sizes.iter().copied().max().unwrap_or(0) };
+    let need: u64 = sizes.iter().sum::<u64>() + largest + sizes.iter().map(|b| b / phai_backup::seal::CHUNK as u64 * 20 + 1024).sum::<u64>();
     if let Some(free) = phai_backup::free_bytes(to) {
         if need + SPARE > free {
             return Err(Failed::new(
@@ -374,6 +423,13 @@ pub fn back_up(dir: &Path, to: &Path, why: Why, now: u64, only: Option<&str>, do
             match copied {
                 Ok(()) => {
                     let (sha, bytes) = sha_of(&out).map_err(|e| format!("{}: {e}", out.display()))?;
+                    if !seal.is_empty() {
+                        // sealed, read back, and only then the plain copy removed: a copy is never left plain
+                        let sealed = making.join(format!("{db}{SEALED}"));
+                        let r = phai_backup::seal_file(&out, &sealed, seal);
+                        let _ = std::fs::remove_file(&out);
+                        r.map_err(|e| Failed::new(format!("เข้ารหัสสำเนา {db} ไม่ได้ ({e}) สำรองเดิมยังอยู่ครบ"), format!("sealing {db}'s copy failed ({e}); the older copies are all kept")))?;
+                    }
                     night.copies.push(Copied { db: db.clone(), bytes, sha });
                 }
                 Err(e) => {
@@ -403,6 +459,15 @@ pub fn back_up(dir: &Path, to: &Path, why: Why, now: u64, only: Option<&str>, do
     })();
     if r.is_err() {
         let _ = std::fs::remove_dir_all(&making);
+    }
+    if r.is_ok() {
+        let (sealed, failed) = seal_old(to, seal);
+        if sealed > 0 {
+            eprintln!("phai-sql backup: sealed {sealed} older copies");
+        }
+        for f in failed {
+            eprintln!("phai-sql backup: could not seal an older copy: {f}");
+        }
     }
     r
 }
@@ -453,8 +518,9 @@ pub fn prune(to: &Path, why: Why) -> Vec<String> {
 /// checked; the database as it is now copied first (`before`); then phai-sql's restore into the
 /// open file (the server's connections see the old or the new, never a mix). A database that is
 /// gone is made again from the copy; one phai-sql cannot open (broken) is moved aside, not
-/// deleted. Its answer in Thai. The caller holds [`lock`].
-pub fn restore(dir: &Path, to: &Path, night: &str, db: &str, now: u64) -> Result<String, String> {
+/// deleted. A sealed copy is opened with `open` first; the copy made before is sealed for `seal`.
+/// Its answer in Thai. The caller holds [`lock`].
+pub fn restore(dir: &Path, to: &Path, night: &str, db: &str, now: u64, open: &[phai_backup::seal::Key], seal: &[phai_backup::seal::Key]) -> Result<String, String> {
     if db == USERS {
         return Err("ไฟล์ผู้ใช้คืนจากหน้าต่างไม่ได้ (คืนด้วยมือ ดู docs/sql.md)".into());
     }
@@ -462,7 +528,26 @@ pub fn restore(dir: &Path, to: &Path, night: &str, db: &str, now: u64) -> Result
     let folder = to.join(night);
     let n = Night::parse(night, &std::fs::read_to_string(folder.join("info")).map_err(|e| format!("{}: {e}", folder.display()))?)?;
     let c = n.copies.iter().find(|c| c.db == db).ok_or_else(|| format!("ไม่มี {db} ในสำรองนี้"))?;
-    let copy = folder.join(format!("{db}.phdb"));
+    // what a restore that was cut left opened
+    if let Ok(rd) = std::fs::read_dir(to) {
+        for e in rd.flatten() {
+            if e.file_name().to_string_lossy().starts_with(".open-") {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
+    // declared before the database read from it, so removed after that is closed
+    let _opened = Opened(to.join(format!(".open-{db}.phdb")));
+    let sealed = folder.join(format!("{db}{SEALED}"));
+    let copy = if sealed.is_file() {
+        phai_backup::open_file(&sealed, &_opened.0, open).map_err(|e| match e.kind() {
+            std::io::ErrorKind::InvalidData => format!("เปิดสำเนา {db} ไม่ได้ ({e}) จึงไม่ได้คืนค่า"),
+            _ => format!("{}: {e}", sealed.display()),
+        })?;
+        _opened.0.clone()
+    } else {
+        folder.join(format!("{db}.phdb"))
+    };
     let (sha, bytes) = sha_of(&copy).map_err(|e| format!("{}: {e}", copy.display()))?;
     if sha != c.sha || bytes != c.bytes {
         return Err(format!("สำเนา {db} ในสำรองนี้ไม่ตรงกับที่บันทึกไว้ (เสียหรือถูกแก้) จึงไม่ได้คืนค่า"));
@@ -474,7 +559,7 @@ pub fn restore(dir: &Path, to: &Path, night: &str, db: &str, now: u64) -> Result
         // opened once to see it is a database, then copied (one handle at a time on the file),
         // then opened to be written
         if phai_sql::Database::open(&live).is_ok() {
-            let before = back_up(dir, to, Why::Before, now, Some(db), &|_, _, _| {}).map_err(|f| f.th)?;
+            let before = back_up(dir, to, Why::Before, now, Some(db), seal, &|_, _, _| {}).map_err(|f| f.th)?;
             let d = phai_sql::Database::open_writable(&live).map_err(|e| format!("{}: {e}", live.display()))?;
             d.restore_from(&src).map_err(|e| format!("คืนค่า {db} ไม่ได้: {e} (ของเดิมยังอยู่ และสำรองไว้ที่ {})", before.dir))?;
             // short: the line beside the buttons is 350 wide (the copy made before is listed)
@@ -495,6 +580,15 @@ pub fn restore(dir: &Path, to: &Path, night: &str, db: &str, now: u64) -> Result
         let _ = d.execute("PRAGMA journal_mode = WAL", &[]);
     }
     Ok(format!("{db} กลับมาจากสำรองของ {when} แล้ว"))
+}
+
+/// A sealed copy opened for a restore: removed when the restore ends, however it ends.
+struct Opened(PathBuf);
+
+impl Drop for Opened {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
 }
 
 /// A dump found: where, its bytes, when it changed.
@@ -556,14 +650,14 @@ pub fn read_dump(path: &Path) -> Result<String, String> {
 /// A dump imported into the database `name` of `dir` (made if not there), as phai-sql-server's
 /// own `--import` does (lifted from it): all of it or nothing; a database there already copied
 /// first (`before`, into `to`); a new one in WAL mode with `zone`, removed again when the import
-/// fails. Its answer in Thai. The caller holds [`lock`].
-pub fn import(dir: &Path, to: &Path, file: &Path, name: &str, zone: i32, now: u64) -> Result<String, String> {
+/// fails; the copy made first sealed for `seal`. Its answer in Thai. The caller holds [`lock`].
+pub fn import(dir: &Path, to: &Path, file: &Path, name: &str, zone: i32, now: u64, seal: &[phai_backup::seal::Key]) -> Result<String, String> {
     db_name_ok(name)?;
     let script = read_dump(file)?;
     let path = dir.join(format!("{name}.phdb"));
     let made = !path.exists();
     if !made {
-        back_up(dir, to, Why::Before, now, Some(name), &|_, _, _| {}).map_err(|f| f.th)?;
+        back_up(dir, to, Why::Before, now, Some(name), seal, &|_, _, _| {}).map_err(|f| f.th)?;
     }
     let db = if made {
         phai_sql::Database::create(&path).and_then(|d| d.execute("PRAGMA journal_mode = WAL", &[]).map(|_| d))
@@ -706,7 +800,17 @@ pub fn backup_command(why: &str) -> i32 {
         }
     };
     let started = std::time::Instant::now();
-    let r = back_up(dir, to, why, phai_backup::now(), None, &|_, _, _| {});
+    #[cfg(unix)]
+    let seal = match keys() {
+        Ok(k) => k,
+        Err(e) => {
+            eprintln!("phai-sql backup: failed: {}", e.en);
+            return 1;
+        }
+    };
+    #[cfg(not(unix))]
+    let seal: Vec<phai_backup::seal::Key> = Vec::new();
+    let r = back_up(dir, to, why, phai_backup::now(), None, &seal, &|_, _, _| {});
     let _ = own(dir);
     match r {
         Ok(n) => {
@@ -722,6 +826,49 @@ pub fn backup_command(why: &str) -> i32 {
         }
         Err(e) => {
             eprintln!("phai-sql backup: failed: {}", e.en);
+            1
+        }
+    }
+}
+
+/// `phai-roles sql --open-copy FILE.phdb.sealed OUT.phdb [--recovery]`: a sealed copy opened into
+/// a plain database file in a rescue (on this machine with its key, or anywhere with the recovery
+/// key, typed on standard input, never an argument). OUT is never written over. 0 when done.
+pub fn open_copy_command(file: &str, out: &str, recovery: bool) -> i32 {
+    let out = Path::new(out);
+    if out.exists() {
+        eprintln!("phai-roles sql --open-copy: {} is there already (it is never written over)", out.display());
+        return 2;
+    }
+    let keys = if recovery {
+        eprint!("Recovery key (48 digits): ");
+        let mut line = String::new();
+        // a key and its dashes are 55 characters: more is not a key
+        let _ = std::io::BufRead::read_line(&mut std::io::BufReader::new(std::io::stdin().take(512)), &mut line);
+        match phai_crypto::recovery::digits(line.trim()) {
+            Some(d) => vec![phai_backup::seal::Key::recovery(&d)],
+            None => {
+                eprintln!("phai-roles sql --open-copy: not a recovery key (48 digits, each group of 6 a multiple of 11)");
+                return 2;
+            }
+        }
+    } else {
+        match phai_backup::seal::Keyring::load(Path::new(phai_backup::seal::KEYS)) {
+            Ok(r) => r.sealing(),
+            Err(e) => {
+                eprintln!("phai-roles sql --open-copy: {}: {e}", phai_backup::seal::KEYS);
+                return 1;
+            }
+        }
+    };
+    match phai_backup::open_file(Path::new(file), out, &keys) {
+        Ok(sum) => {
+            let hex: String = sum.iter().map(|b| format!("{b:02x}")).collect();
+            println!("opened {file} into {} (sha256 {hex}, as the folder's info says)", out.display());
+            0
+        }
+        Err(e) => {
+            eprintln!("phai-roles sql --open-copy: {file}: {e}");
             1
         }
     }
@@ -802,7 +949,7 @@ mod tests {
         assert!(lock_wait(&to, std::time::Duration::from_millis(300), &|| told.set(told.get() + 1)).unwrap().is_none());
         assert!(t.elapsed() >= std::time::Duration::from_millis(300) && told.get() == 1, "waited, and said so once");
         let heard = std::cell::RefCell::new(Vec::new());
-        let n = back_up(&dir, &to, Why::Nightly, 1_796_842_800, None, &|k, of, db| heard.borrow_mut().push(format!("{k}/{of} {db}"))).unwrap();
+        let n = back_up(&dir, &to, Why::Nightly, 1_796_842_800, None, &[], &|k, of, db| heard.borrow_mut().push(format!("{k}/{of} {db}"))).unwrap();
         assert_eq!(heard.borrow().as_slice(), ["1/4 _users", "2/4 broken", "3/4 erp", "4/4 shop"]);
         assert_eq!(n.copies.iter().map(|c| c.db.as_str()).collect::<Vec<_>>(), ["_users", "erp", "shop"]);
         assert_eq!(n.skipped.len(), 1, "the broken file left out and said");
@@ -810,30 +957,30 @@ mod tests {
         assert_eq!(words(&to.join(&n.dir), "erp"), ["หนึ่ง", "สอง"], "the copy opens as a database of its own");
         // a night with something left out never removes the older ones
         for d in 1..=8u64 {
-            back_up(&dir, &to, Why::Nightly, 1_796_842_800 - d * 86_400, Some("shop"), &|_, _, _| {}).unwrap();
+            back_up(&dir, &to, Why::Nightly, 1_796_842_800 - d * 86_400, Some("shop"), &[], &|_, _, _| {}).unwrap();
         }
         assert_eq!(nights(&to).len(), 9);
         assert!(prune(&to, Why::Nightly).is_empty());
         std::fs::remove_file(dir.join("broken.phdb")).unwrap();
-        let newest = back_up(&dir, &to, Why::Nightly, 1_796_842_900, None, &|_, _, _| {}).unwrap();
+        let newest = back_up(&dir, &to, Why::Nightly, 1_796_842_900, None, &[], &|_, _, _| {}).unwrap();
         assert!(newest.skipped.is_empty());
         assert_eq!(prune(&to, Why::Nightly).len(), 3);
         let left = nights(&to);
         assert_eq!(left.len(), KEEP);
         assert_eq!(left[0].dir, newest.dir, "newest first");
         // the same second twice: a second folder
-        let again = back_up(&dir, &to, Why::Hand, 1_796_842_900, Some("erp"), &|_, _, _| {}).unwrap();
+        let again = back_up(&dir, &to, Why::Hand, 1_796_842_900, Some("erp"), &[], &|_, _, _| {}).unwrap();
         assert_eq!(again.dir, "20261209-190140-hand");
-        assert_eq!(back_up(&dir, &to, Why::Hand, 1_796_842_900, Some("erp"), &|_, _, _| {}).unwrap().dir, "20261209-190140-hand-2");
+        assert_eq!(back_up(&dir, &to, Why::Hand, 1_796_842_900, Some("erp"), &[], &|_, _, _| {}).unwrap().dir, "20261209-190140-hand-2");
         // a half-made one from a run that died: gone at the next, never listed
         std::fs::create_dir_all(to.join(".making-x")).unwrap();
-        back_up(&dir, &to, Why::Hand, 1_796_842_950, Some("erp"), &|_, _, _| {}).unwrap();
+        back_up(&dir, &to, Why::Hand, 1_796_842_950, Some("erp"), &[], &|_, _, _| {}).unwrap();
         assert!(!to.join(".making-x").exists());
 
         // changed since: brought back, and what it was copied first
         phai_sql::Database::open_writable(dir.join("erp.phdb")).unwrap().execute("DELETE FROM notes", &[]).unwrap();
         assert!(words(&dir, "erp").is_empty());
-        let said = restore(&dir, &to, &newest.dir, "erp", 1_796_843_000).unwrap();
+        let said = restore(&dir, &to, &newest.dir, "erp", 1_796_843_000, &[], &[]).unwrap();
         assert!(said.starts_with("erp กลับเป็นของ 2026-12-10 02:01"), "{said}");
         assert_eq!(words(&dir, "erp"), ["หนึ่ง", "สอง"]);
         let before = nights(&to).into_iter().find(|n| n.why == Why::Before).unwrap();
@@ -842,12 +989,12 @@ mod tests {
         for ext in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(dir.join(format!("shop.phdb{ext}")));
         }
-        assert!(restore(&dir, &to, &newest.dir, "shop", 1_796_843_100).unwrap().starts_with("shop กลับมาจากสำรอง"));
+        assert!(restore(&dir, &to, &newest.dir, "shop", 1_796_843_100, &[], &[]).unwrap().starts_with("shop กลับมาจากสำรอง"));
         assert_eq!(words(&dir, "shop"), ["a"]);
         // broken: moved aside, not deleted, then made again
         std::fs::write(dir.join("shop.phdb"), vec![9u8; 4096]).unwrap();
         let _ = std::fs::remove_file(dir.join("shop.phdb-wal"));
-        restore(&dir, &to, &newest.dir, "shop", 1_796_843_200).unwrap();
+        restore(&dir, &to, &newest.dir, "shop", 1_796_843_200, &[], &[]).unwrap();
         assert_eq!(words(&dir, "shop"), ["a"]);
         assert!(std::fs::read_dir(&dir).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with("shop.phdb.broken-")));
         // a copy changed since it was made: refused, nothing touched
@@ -856,10 +1003,10 @@ mod tests {
         let last = b.len() - 1;
         b[last] ^= 1;
         std::fs::write(&copy, b).unwrap();
-        assert!(restore(&dir, &to, &newest.dir, "erp", 1_796_843_300).unwrap_err().contains("ไม่ตรงกับที่บันทึกไว้"));
+        assert!(restore(&dir, &to, &newest.dir, "erp", 1_796_843_300, &[], &[]).unwrap_err().contains("ไม่ตรงกับที่บันทึกไว้"));
         // the users' file and names out of the folder: never
-        assert!(restore(&dir, &to, &newest.dir, USERS, 1).is_err());
-        assert!(restore(&dir, &to, &newest.dir, "../x", 1).is_err());
+        assert!(restore(&dir, &to, &newest.dir, USERS, 1, &[], &[]).is_err());
+        assert!(restore(&dir, &to, &newest.dir, "../x", 1, &[], &[]).is_err());
         drop(_held);
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&to);
@@ -877,21 +1024,21 @@ mod tests {
         std::fs::write(dumps.join("shop2.sql.gz"), phai_gzip::gzip(dump.as_bytes())).unwrap();
         std::fs::write(dumps.join("bad.sql"), "CREATE TABLE x (id int);\nINSERT INTO nowhere VALUES (1);\n").unwrap();
         std::fs::write(dumps.join("latin.sql"), b"INSERT INTO x VALUES ('\xe9');").unwrap();
-        let said = import(&dir, &to, &dumps.join("shop.sql"), "shop", 7 * 3600, 1_796_842_800).unwrap();
+        let said = import(&dir, &to, &dumps.join("shop.sql"), "shop", 7 * 3600, 1_796_842_800, &[]).unwrap();
         assert!(said.starts_with("นำเข้าลง shop แล้ว") && said.contains(" คำสั่ง "), "{said}");
         assert!(nights(&to).is_empty(), "a new database: nothing to copy first");
         assert_eq!(tables_of(&dir, "shop").unwrap(), ["goods"]);
         // there already: copied first
-        import(&dir, &to, &dumps.join("shop2.sql.gz"), "shop", 7 * 3600, 1_796_842_900).unwrap();
+        import(&dir, &to, &dumps.join("shop2.sql.gz"), "shop", 7 * 3600, 1_796_842_900, &[]).unwrap();
         assert_eq!(nights(&to).iter().filter(|n| n.why == Why::Before).count(), 1);
         let d = phai_sql::Database::open(dir.join("shop.phdb")).unwrap();
         assert_eq!(d.query("SELECT count(*) FROM goods", &[]).unwrap().rows[0][0], phai_sql::Value::Integer(2));
         drop(d);
         // a failing dump into a new name: no file left
-        assert!(import(&dir, &to, &dumps.join("bad.sql"), "bad", 0, 1).unwrap_err().starts_with("นำเข้าไม่ได้"));
+        assert!(import(&dir, &to, &dumps.join("bad.sql"), "bad", 0, 1, &[]).unwrap_err().starts_with("นำเข้าไม่ได้"));
         assert!(!dir.join("bad.phdb").exists());
-        assert!(import(&dir, &to, &dumps.join("latin.sql"), "latin", 0, 1).unwrap_err().contains("UTF-8"));
-        assert!(import(&dir, &to, &dumps.join("shop.sql"), "_users", 0, 1).is_err());
+        assert!(import(&dir, &to, &dumps.join("latin.sql"), "latin", 0, 1, &[]).unwrap_err().contains("UTF-8"));
+        assert!(import(&dir, &to, &dumps.join("shop.sql"), "_users", 0, 1, &[]).is_err());
         // found where people put them, newest first
         std::fs::create_dir_all(dumps.join("a/b/c/d")).unwrap();
         std::fs::write(dumps.join("a/b/c/d/too-deep.sql"), "x").unwrap();
@@ -922,5 +1069,80 @@ mod tests {
         set_grant(&dir, "bot", "erp", "nothing", false).unwrap();
         assert_eq!(grants(&dir).unwrap().len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Sealed copies: no plain database left in the folder, brought back with the machine key or
+    /// the recovery key, refused with another key or a byte changed (nothing changed then); old
+    /// plain copies sealed by the next copy; a rescue's open gives the same SHA-256 as info.
+    #[test]
+    fn sealed_copies() {
+        use phai_backup::seal::{Key, Kind};
+        let (dir, to) = (folder("sealed-dir"), folder("sealed-to"));
+        database(&dir, "shop", &["first"]);
+        // a copy from before sealing
+        let old = back_up(&dir, &to, Why::Hand, 1_796_842_700, None, &[], &|_, _, _| {}).unwrap();
+        assert!(to.join(&old.dir).join("shop.phdb").is_file());
+        let machine = Key::new(Kind::Machine, [5; 32]);
+        let rk = Key::recovery(&phai_crypto::recovery::from_bytes(&[9; 16]));
+        let both = [machine.clone(), rk.clone()];
+        let n = back_up(&dir, &to, Why::Nightly, 1_796_842_800, None, &both, &|_, _, _| {}).unwrap();
+        let f = to.join(&n.dir);
+        assert!(f.join("shop.phdb.sealed").is_file() && !f.join("shop.phdb").exists(), "sealed, nothing plain");
+        assert!(phai_backup::seal::is_sealed(&f.join("shop.phdb.sealed")).unwrap());
+        // the older plain copy was sealed too
+        assert!(to.join(&old.dir).join("shop.phdb.sealed").is_file() && !to.join(&old.dir).join("shop.phdb").exists());
+        let mut found = vec![];
+        for e in walk(&to) {
+            if e.extension().is_some_and(|x| x == "phdb") {
+                found.push(e);
+            }
+        }
+        assert!(found.is_empty(), "no plain copy anywhere: {found:?}");
+        // the database changed, then brought back by the recovery key alone
+        change(&dir, "shop", "second");
+        let other = Key::new(Kind::Machine, [6; 32]);
+        let e = restore(&dir, &to, &n.dir, "shop", 1_796_842_900, std::slice::from_ref(&other), std::slice::from_ref(&other)).unwrap_err();
+        assert!(e.starts_with("เปิดสำเนา shop ไม่ได้"), "{e}");
+        assert!(words(&dir, "shop").contains(&"second".to_string()), "nothing changed");
+        restore(&dir, &to, &n.dir, "shop", 1_796_842_900, std::slice::from_ref(&rk), &both).unwrap();
+        assert_eq!(words(&dir, "shop"), ["first"]);
+        assert!(!std::fs::read_dir(&to).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with(".open-")), "the opened copy removed");
+        // the copy made before the restore was sealed as well
+        let before = nights(&to).into_iter().find(|x| x.why == Why::Before).unwrap();
+        assert!(to.join(&before.dir).join("shop.phdb.sealed").is_file());
+        // the old copy, sealed afterwards, still opens and matches its info
+        restore(&dir, &to, &old.dir, "shop", 1_796_843_000, std::slice::from_ref(&machine), &both).unwrap();
+        // a byte changed in the sealed copy: refused, nothing changed
+        change(&dir, "shop", "third");
+        let p = f.join("shop.phdb.sealed");
+        let mut b = std::fs::read(&p).unwrap();
+        let k = b.len() - 30;
+        b[k] ^= 1;
+        std::fs::write(&p, b).unwrap();
+        assert!(restore(&dir, &to, &n.dir, "shop", 1_796_843_100, &both, &both).unwrap_err().starts_with("เปิดสำเนา shop ไม่ได้"));
+        assert_eq!(words(&dir, "shop"), ["third"]);
+        // the rescue's open: the same sum as info
+        let q = to.join(&before.dir).join("shop.phdb.sealed");
+        let out = to.join("rescued.phdb");
+        let sum = phai_backup::open_file(&q, &out, std::slice::from_ref(&rk)).unwrap();
+        let hex: String = sum.iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(hex, before.copies.iter().find(|c| c.db == "shop").unwrap().sha);
+    }
+
+    fn change(dir: &Path, name: &str, word: &str) {
+        let d = phai_sql::Database::open_writable(dir.join(format!("{name}.phdb"))).unwrap();
+        d.execute("UPDATE notes SET words = ?1", &[phai_sql::Value::Text(word.to_string())]).unwrap();
+    }
+
+    fn walk(d: &Path) -> Vec<PathBuf> {
+        let mut out = vec![];
+        for e in std::fs::read_dir(d).unwrap().flatten() {
+            if e.file_type().unwrap().is_dir() {
+                out.extend(walk(&e.path()));
+            } else {
+                out.push(e.path());
+            }
+        }
+        out
     }
 }
