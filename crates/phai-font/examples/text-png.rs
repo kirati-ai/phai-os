@@ -24,6 +24,6 @@ fn main() {
             }
         }
     });
-    let png = phai_icon::png::encode(&phai_icon::draw::Image { width: iw, height: ih, rgba });
+    let png = phai_image::png::encode(&phai_icon::draw::Image { width: iw, height: ih, rgba });
     std::fs::write(&a[4], png).expect("write");
 }

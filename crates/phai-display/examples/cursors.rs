@@ -31,7 +31,7 @@ fn main() {
         }
     }
     let rgba: Vec<u8> = c.px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255]).collect();
-    std::fs::write(&out, phai_icon::png::encode(&phai_icon::draw::Image { width: w, height: h, rgba })).unwrap();
+    std::fs::write(&out, phai_image::png::encode(&phai_icon::draw::Image { width: w, height: h, rgba })).unwrap();
     for (i, (n, _)) in set24.iter().enumerate() {
         eprint!("{n}{}", if i % cols == cols - 1 { "\n" } else { " | " });
     }

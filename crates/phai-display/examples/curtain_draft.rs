@@ -97,7 +97,7 @@ fn main() {
             }).collect()
         };
         let rgba: Vec<u8> = px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255]).collect();
-        std::fs::write(out.join(format!("{f:04}.png")), phai_icon::png::encode(&phai_icon::draw::Image { width: w, height: h, rgba })).expect("write");
+        std::fs::write(out.join(format!("{f:04}.png")), phai_image::png::encode(&phai_icon::draw::Image { width: w, height: h, rgba })).expect("write");
         if f % 20 == 0 {
             eprintln!("frame {f}/{frames}: {:.0} ms (grove {tw:.0}, frost {tf:.0})", t0.elapsed().as_secs_f64() * 1000.0);
         }

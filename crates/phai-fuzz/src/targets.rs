@@ -317,7 +317,7 @@ pub fn all() -> Vec<Target> {
                 let rgba: Vec<u8> = (0..16 * 16 * 4).map(|i| (i * 7) as u8).collect();
                 let d = |b: &[u8]| b.to_vec();
                 vec![
-                    phai_icon::png::encode(&phai_icon::draw::Image { width: 16, height: 16, rgba }),
+                    phai_image::png::encode(&phai_icon::draw::Image { width: 16, height: 16, rgba }),
                     d(include_bytes!("../../../../phai-studio/crates/phai-image/tests/data/gray1.png")),
                     d(include_bytes!("../../../../phai-studio/crates/phai-image/tests/data/gray8.png")),
                     d(include_bytes!("../../../../phai-studio/crates/phai-image/tests/data/gray16.png")),

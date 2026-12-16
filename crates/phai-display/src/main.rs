@@ -2167,7 +2167,7 @@ mod desk {
         fn screenshot(&mut self) {
             let c = &self.canvas;
             let rgba: Vec<u8> = c.px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255]).collect();
-            let png = phai_icon::png::encode(&phai_icon::draw::Image { width: c.w, height: c.h, rgba });
+            let png = phai_image::png::encode(&phai_icon::draw::Image { width: c.w, height: c.h, rgba });
             let (home, ids) = match &self.person {
                 Some(a) => (std::path::PathBuf::from(&a.home), Some((a.uid, a.gid))),
                 None => (std::path::PathBuf::from("/root"), None),

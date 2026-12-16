@@ -1120,6 +1120,7 @@ dependencies = [
  "phai-directory",
  "phai-http",
  "phai-icon",
+ "phai-image",
  "phai-install",
  "phai-json",
  "phai-qr",
@@ -1286,6 +1287,7 @@ version = "1.0.0"
 dependencies = [
  "phai-crypto",
  "phai-icon",
+ "phai-image",
 ]
 
 [[package]]
@@ -1375,7 +1377,7 @@ version = "1.0.0"
 name = "phai-icon"
 version = "0.2.26"
 dependencies = [
- "phai-gzip",
+ "phai-image",
 ]
 
 [[package]]
@@ -1658,6 +1660,7 @@ dependencies = [
  "phai-display",
  "phai-gzip",
  "phai-icon",
+ "phai-image",
  "phai-input",
  "phai-surface",
  "phai-theme",

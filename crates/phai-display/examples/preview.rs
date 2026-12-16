@@ -648,5 +648,5 @@ fn main() {
         phai_display::shell::switcher(&mut c, &mut look, &cards, 1);
     }
     let rgba: Vec<u8> = c.px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255]).collect();
-    std::fs::write(&out, phai_icon::png::encode(&phai_icon::draw::Image { width: w, height: h, rgba })).expect("write");
+    std::fs::write(&out, phai_image::png::encode(&phai_icon::draw::Image { width: w, height: h, rgba })).expect("write");
 }

@@ -22,14 +22,14 @@ fn main() {
         let ms = t.elapsed().as_secs_f64() * 1000.0;
         let rgba: Vec<u8> = c.px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255]).collect();
         let out = format!("{dir}/boot-{}.png", (k * 100.0) as i32);
-        std::fs::write(&out, phai_icon::png::encode(&phai_icon::draw::Image { width: w, height: h, rgba })).expect("write");
+        std::fs::write(&out, phai_image::png::encode(&phai_icon::draw::Image { width: w, height: h, rgba })).expect("write");
         eprintln!("{out}: a frame in {ms:.1} ms");
     }
     // the trouble page, as phai-splash shows it when the desktop does not come
     c.copy_from(&ground);
     phai_display::shell::boot_trouble(&mut c, &mut look, "เข้าเดสก์ท็อปไม่สำเร็จ", &["networking".to_string(), "phai-display".to_string()], false);
     let rgba: Vec<u8> = c.px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255]).collect();
-    std::fs::write(format!("{dir}/boot-trouble.png"), phai_icon::png::encode(&phai_icon::draw::Image { width: w, height: h, rgba })).expect("write");
+    std::fs::write(format!("{dir}/boot-trouble.png"), phai_image::png::encode(&phai_icon::draw::Image { width: w, height: h, rgba })).expect("write");
     // the disk's lock (ข3), as `phai-splash --unlock` shows it: typing, then a wrong try, then waiting,
     // then a boot the TPM would not open
     let disk = phai_display::unlock::disk_line("phai-root", 20_000_000_000);
@@ -43,6 +43,6 @@ fn main() {
         c.copy_from(&ground);
         phai_display::unlock::draw(&mut c, &mut look, &u);
         let rgba: Vec<u8> = c.px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255]).collect();
-        std::fs::write(format!("{dir}/unlock-{name}.png"), phai_icon::png::encode(&phai_icon::draw::Image { width: w, height: h, rgba })).expect("write");
+        std::fs::write(format!("{dir}/unlock-{name}.png"), phai_image::png::encode(&phai_icon::draw::Image { width: w, height: h, rgba })).expect("write");
     }
 }

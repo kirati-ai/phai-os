@@ -30,7 +30,7 @@ pub fn favicon_png(px: usize) -> Vec<u8> {
         return p.clone();
     }
     let png = match phai_icon::read(FAVICON_SVG, phai_icon::Kind::Mark) {
-        Ok(i) => phai_icon::png::encode(&phai_icon::draw::draw(&i, px, px, (255, 255, 255))),
+        Ok(i) => phai_image::png::encode(&phai_icon::draw::draw(&i, px, px, (255, 255, 255))),
         Err(_) => Vec::new(),
     };
     c.push((px, png.clone()));

@@ -539,7 +539,7 @@ mod file_icon_tests {
     #[test]
     fn a_windows_program_s_own_icon_with_its_badge() {
         let rgba: Vec<u8> = std::iter::repeat([220u8, 30, 30, 255]).take(32 * 32).flatten().collect();
-        let png = phai_icon::png::encode(&phai_icon::draw::Image { width: 32, height: 32, rgba });
+        let png = phai_image::png::encode(&phai_icon::draw::Image { width: 32, height: 32, rgba });
         let path = std::env::temp_dir().join(format!("phai-display-icon-{}.png", std::process::id()));
         std::fs::write(&path, png).unwrap();
         let (img, w, h) = super::file_icon(&path.to_string_lossy(), 40).unwrap();

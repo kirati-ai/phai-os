@@ -388,7 +388,7 @@ mod sys {
         let info = phai_win::pe::read(&std::fs::read(file).ok()?)?;
         let png = match (&info.icon_png, &info.icon_rgba) {
             (Some(p), _) => p.clone(),
-            (None, Some((w, h, rgba))) => phai_icon::png::encode(&phai_icon::draw::Image { width: *w, height: *h, rgba: rgba.clone() }),
+            (None, Some((w, h, rgba))) => phai_image::png::encode(&phai_icon::draw::Image { width: *w, height: *h, rgba: rgba.clone() }),
             _ => return None,
         };
         std::fs::write(to, png).ok()?;
