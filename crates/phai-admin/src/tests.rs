@@ -19,12 +19,20 @@ struct Fake {
     accounts: Mutex<Vec<(String, String, String, bool)>>,
     /// The passwords set with the PIN.
     resets: Mutex<Vec<(String, String)>>,
+    /// Each admin's second step (secret, the step used last), as phaid keeps it.
+    two_steps: Mutex<Vec<(String, Vec<u8>, Option<u64>)>>,
+    /// How many times random was asked: each answer differs, as the kernel's.
+    rolls: AtomicU64,
 }
+
+/// The owner's second step in the tests (RFC 6238's own secret).
+const SECRET: &[u8] = b"12345678901234567890";
 
 impl Fake {
     fn new(installed: bool) -> Fake {
         let accounts = vec![("rung".into(), "รุ่ง".into(), OWNER_PASSWORD.into(), true), ("noi".into(), "น้อย".into(), "password1".into(), false)];
-        Fake { installed, accounts: Mutex::new(accounts), ..Fake::default() }
+        let two_steps = Mutex::new(vec![("rung".to_string(), SECRET.to_vec(), None)]);
+        Fake { installed, accounts: Mutex::new(accounts), two_steps, ..Fake::default() }
     }
 }
 
@@ -70,7 +78,21 @@ impl Work for Fake {
         "busybox-1.37.0-r30 x86_64 {busybox} (GPL-2.0-only) [installed]\nmusl-1.2.5-r21 x86_64 {musl} (MIT) [installed]\n".into()
     }
     fn random(&self) -> [u8; 16] {
-        [7; 16]
+        let n = self.rolls.fetch_add(1, Ordering::SeqCst);
+        let mut r = [7; 16];
+        r[..8].copy_from_slice(&n.to_be_bytes());
+        r
+    }
+    fn two_step(&self, login: &str) -> Option<(Vec<u8>, Option<u64>)> {
+        self.two_steps.lock().unwrap().iter().find(|t| t.0 == login).map(|t| (t.1.clone(), t.2))
+    }
+    fn two_step_keep(&self, login: &str, kept: Option<(&[u8], u64)>) -> Result<(), String> {
+        let mut t = self.two_steps.lock().unwrap();
+        t.retain(|x| x.0 != login);
+        if let Some((secret, used)) = kept {
+            t.push((login.to_string(), secret.to_vec(), Some(used)));
+        }
+        Ok(())
     }
     fn pause(&self, d: Duration) {
         self.pauses.fetch_add(d.as_secs(), Ordering::SeqCst);
@@ -148,8 +170,15 @@ fn text(r: &Response) -> String {
 /// Signs in: with the owner's name and password on an installed machine, with the PIN on the CD;
 /// the session token.
 fn sign_in(a: &Admin<Fake>) -> String {
-    let body = if a.work().installed { format!("login=rung&password={OWNER_PASSWORD}") } else { format!("pin={PIN}") };
-    session_of(&a.handle(&request("POST", "/phai/login", None, &body), NOW))
+    if !a.work().installed {
+        return session_of(&a.handle(&request("POST", "/phai/login", None, &format!("pin={PIN}")), NOW));
+    }
+    // the password, then the phone's code (a code counts once: the last used forgotten, so a test may sign in twice)
+    a.work().two_step_keep("rung", Some((SECRET, 0))).unwrap();
+    let half = a.handle(&request("POST", "/phai/login", None, &format!("login=rung&password={OWNER_PASSWORD}")), NOW);
+    assert_eq!(half.header("location"), Some("/phai/login"), "the code is asked next");
+    let h = session_of(&half);
+    session_of(&a.handle(&request("POST", "/phai/login", Some(&h), &format!("way=code&code={}&button=sign_in", phai_crypto::otp::totp(SECRET, NOW))), NOW))
 }
 
 /// The token a sign-in's answer sets.
@@ -272,7 +301,7 @@ fn the_pin() {
     assert!(wrong.header("set-cookie").is_none());
     assert_eq!(a.work().pauses.load(Ordering::SeqCst), 1, "every try takes a second");
     let s = sign_in(&a);
-    assert_eq!(s, "07".repeat(16), "128 random bits");
+    assert_eq!(s, format!("{}{}", "00".repeat(8), "07".repeat(8)), "128 random bits: the first the kernel gave");
     assert!(a.work().logged.lock().unwrap().iter().any(|l| l.contains("the PIN was used")), "every use of the PIN is in the log");
     let page = a.handle(&request("GET", "/phai/backup", Some(&s), ""), NOW);
     assert_eq!(page.status, 200);
@@ -574,6 +603,70 @@ fn an_admin_signs_in_with_their_own_password() {
     let page = text(&a.handle(&request("GET", "/phai/backup", Some(&s), ""), NOW));
     assert!(page.contains("title=\"เข้าระบบอยู่ในชื่อ รุ่ง\">") && page.contains("ออกจากระบบ</button>") && page.contains("href=\"/phai/people\"") && !page.contains("/phai/recover"), "{page}");
     assert!(a.work().logged.lock().unwrap().iter().any(|l| l == "phaid: rung signed in to the admin pages"));
+}
+
+/// The second step (docs/decisions.md 2026-12-16): a right password alone opens nothing; the phone's code then does,
+/// once; wrong codes end the step after five; an admin with no code sets one up from a QR first; a new password with
+/// the PIN clears it (a lost phone).
+#[test]
+fn the_phones_code_after_the_password() {
+    let a = admin(true);
+    let half = a.handle(&request("POST", "/phai/login", None, &format!("login=rung&password={OWNER_PASSWORD}")), NOW);
+    let h = session_of(&half);
+    assert_eq!(half.header("location"), Some("/phai/login"));
+    // nothing opens with the password alone
+    for p in ["/phai/power", "/phai/backup", "/phai/people"] {
+        assert_eq!(a.handle(&request("GET", p, Some(&h), ""), NOW).header("location"), Some("/phai/login"), "{p}");
+    }
+    let page = text(&a.handle(&request("GET", "/phai/login", Some(&h), ""), NOW));
+    assert!(page.contains("name=\"code\"") && !page.contains("name=\"password\""), "{page}");
+    // a wrong code: said, counted, the step goes on
+    let r = a.handle(&request("POST", "/phai/login", Some(&h), "way=code&code=000000&button=sign_in"), NOW);
+    assert!(r.status == 403 && text(&r).contains("รหัสไม่ถูกต้อง") && r.header("set-cookie").is_none());
+    // right: in, every page
+    let code = phai_crypto::otp::totp(SECRET, NOW);
+    let s = session_of(&a.handle(&request("POST", "/phai/login", Some(&h), &format!("way=code&code={code}&button=sign_in")), NOW));
+    assert_ne!(s, h, "a new session for the admin");
+    assert_eq!(a.handle(&request("GET", "/phai/power", Some(&s), ""), NOW).status, 200);
+    assert_eq!(a.handle(&request("GET", "/phai/power", Some(&h), ""), NOW).status, 303, "the half session ended");
+    // the same code again (watched over a shoulder): refused
+    let h2 = session_of(&a.handle(&request("POST", "/phai/login", None, &format!("login=rung&password={OWNER_PASSWORD}")), NOW));
+    let r = a.handle(&request("POST", "/phai/login", Some(&h2), &format!("way=code&code={code}&button=sign_in")), NOW);
+    assert_eq!(r.status, 403, "a code counts once");
+    // five wrong: the step ends, the password is asked again
+    for _ in 0..3 {
+        a.handle(&request("POST", "/phai/login", Some(&h2), "way=code&code=111111&button=sign_in"), NOW);
+    }
+    let r = a.handle(&request("POST", "/phai/login", Some(&h2), "way=code&code=111111&button=sign_in"), NOW);
+    assert!(text(&r).contains("ใส่รหัสผิด 5 ครั้ง") && text(&r).contains("name=\"password\""), "{}", text(&r));
+    let next = phai_crypto::otp::totp(SECRET, NOW + 30);
+    assert_eq!(a.handle(&request("POST", "/phai/login", Some(&h2), &format!("way=code&code={next}&button=sign_in")), NOW + 30).status, 403, "ended: even a right code");
+    // the step lasts 5 minutes
+    let h3 = session_of(&a.handle(&request("POST", "/phai/login", None, &format!("login=rung&password={OWNER_PASSWORD}")), NOW));
+    let late = phai_crypto::otp::totp(SECRET, NOW + STEP_SECONDS + 60);
+    assert_eq!(a.handle(&request("POST", "/phai/login", Some(&h3), &format!("way=code&code={late}&button=sign_in")), NOW + STEP_SECONDS + 60).status, 403);
+
+    // no code yet: the QR first, for that session only
+    a.work().two_step_keep("rung", None).unwrap();
+    let e = a.handle(&request("POST", "/phai/login", None, &format!("login=rung&password={OWNER_PASSWORD}")), NOW);
+    assert_eq!(e.header("location"), Some("/phai/two-step"));
+    let e = session_of(&e);
+    let page = text(&a.handle(&request("GET", "/phai/two-step", Some(&e), ""), NOW));
+    assert!(page.contains("src=\"/phai/two-step.svg\"") && page.contains("name=\"code\""), "{page}");
+    let qr = a.handle(&request("GET", "/phai/two-step.svg", Some(&e), ""), NOW);
+    assert!(qr.status == 200 && qr.header("cache-control") == Some("no-store") && text(&qr).starts_with("<svg"));
+    assert_eq!(a.handle(&request("GET", "/phai/two-step.svg", None, ""), NOW).status, 404, "nobody else's QR");
+    assert_eq!(a.handle(&request("GET", "/phai/backup", Some(&e), ""), NOW).header("location"), Some("/phai/two-step"));
+    // the secret on the page is the one the QR carries: its code confirms it
+    let grouped = page.split("class=\"phai-label mono\" dir=\"auto\">").nth(1).and_then(|r| r.split('<').next()).unwrap().to_string();
+    let secret = phai_crypto::otp::from_base32(&grouped).unwrap();
+    assert_eq!(secret.len(), 20);
+    let r = a.handle(&request("POST", "/phai/two-step", Some(&e), "code=999999"), NOW);
+    assert!(r.status == 403 && text(&r).contains("รหัสไม่ถูกต้อง") && text(&r).contains(&grouped), "the same secret shown again");
+    let s = session_of(&a.handle(&request("POST", "/phai/two-step", Some(&e), &format!("code={}", phai_crypto::otp::totp(&secret, NOW))), NOW));
+    assert_eq!(a.handle(&request("GET", "/phai/backup", Some(&s), ""), NOW).status, 200);
+    assert_eq!(a.work().two_step("rung").map(|t| t.0), Some(secret), "kept for the next sign-in");
+    assert!(a.work().logged.lock().unwrap().iter().any(|l| l == "phaid: rung signed in to the admin pages (the second step set up)"));
 }
 
 #[test]

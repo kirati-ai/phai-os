@@ -24,6 +24,7 @@ pub mod ecdsa;
 pub mod ed25519;
 pub mod elligator;
 pub mod mac;
+pub mod otp;
 pub mod md;
 pub mod p256;
 pub mod p384;

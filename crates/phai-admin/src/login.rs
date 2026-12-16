@@ -16,6 +16,8 @@ pub enum Way {
     Password,
     /// The PIN; `on_cd`: the only way, nothing to go back to.
     Pin { on_cd: bool },
+    /// The password was right: the 6-digit code of the phone's authenticator app (docs/decisions.md 2026-12-16).
+    Code,
 }
 
 /// What a POST asks.
@@ -43,6 +45,17 @@ fn live(way: Way, said: Option<(bool, &str)>, login: &str) -> Live {
         live.hidden.remove("note");
         live.set_text("note", "PIN เปลี่ยนทุกครั้งที่เปิดเครื่อง เห็นได้ที่จอของเครื่องเท่านั้น");
     }
+    if way == Way::Code {
+        for id in ["l_login", "login", "l_password", "password", "forgot"] {
+            live.hidden.insert(id.into());
+        }
+        for id in ["why", "l_code", "code", "by_password"] {
+            live.hidden.remove(id);
+        }
+        live.set_text("why", "ใส่รหัส 6 หลักที่แอปยืนยันตัวตนในมือถือแสดงอยู่ตอนนี้");
+        live.set_text("by_password", "เริ่มใหม่ด้วยชื่อและรหัสผ่าน");
+        live.set_text("note", "รหัสเปลี่ยนทุก 30 วินาที ใช้ได้ครั้งเดียว");
+    }
     live.edits.insert("login".into(), Edit::new(login));
     if let Some((good, words)) = said {
         let id = if good { "done" } else { "said" };
@@ -55,7 +68,11 @@ fn live(way: Way, said: Option<(bool, &str)>, login: &str) -> Live {
 /// The page's body: signing in `way`, with `said` (done, or what was wrong) on top and the name
 /// typed before kept.
 pub fn body(way: Way, said: Option<(bool, &str)>, login: &str) -> String {
-    let step = if matches!(way, Way::Pin { .. }) { "pin" } else { "password" };
+    let step = match way {
+        Way::Pin { .. } => "pin",
+        Way::Code => "code",
+        Way::Password => "password",
+    };
     html::page_with_icons(&FORM, &live(way, said, login), "/phai/login", &[("way", step)], |n| crate::icons::icon(n, 20))
 }
 
@@ -83,7 +100,13 @@ pub fn asked(form: &[(String, String)], raw: &str, on_cd: bool) -> Asked {
     if field("button").is_none() {
         return Asked::SignIn;
     }
-    let way = if on_cd || field("way") == Some("pin") { Way::Pin { on_cd } } else { Way::Password };
+    let way = if on_cd || field("way") == Some("pin") {
+        Way::Pin { on_cd }
+    } else if field("way") == Some("code") {
+        Way::Code
+    } else {
+        Way::Password
+    };
     let mut step = Step { on_cd, then: Asked::Page(way) };
     let mut live = live(way, None, "");
     if let Some(c) = html::post(&FORM, &mut live, raw) {
@@ -120,5 +143,12 @@ mod tests {
         // a crafted request presses only what its way shows
         assert_eq!(ask("way=password&button=by_password", false), Asked::Page(Way::Password));
         assert_eq!(ask("way=pin&button=forgot", true), Asked::Page(Way::Pin { on_cd: true }));
+        // the second step: the code alone, a way back to the password, no PIN
+        let c = body(Way::Code, None, "");
+        assert!(c.contains("name=\"code\"") && c.contains("autocomplete=\"one-time-code\"") && c.contains("value=\"code\""));
+        assert!(!c.contains("name=\"password\"") && !c.contains("name=\"pin\"") && c.contains("เริ่มใหม่ด้วยชื่อและรหัสผ่าน"));
+        assert_eq!(ask("way=code&code=123456&button=sign_in", false), Asked::SignIn);
+        assert_eq!(ask("way=code&button=by_password", false), Asked::Page(Way::Password));
+        assert_eq!(ask("way=code&button=forgot", false), Asked::Page(Way::Code), "forgot is not on the code's page");
     }
 }

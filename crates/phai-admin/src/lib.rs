@@ -27,6 +27,8 @@ mod install;
 mod install_ui;
 mod login;
 mod login_ui;
+mod two_step;
+mod two_step_ui;
 mod power;
 mod power_ui;
 mod progress;
@@ -204,6 +206,16 @@ pub trait Work: Send + Sync {
     fn admins(&self) -> Vec<(String, String)> {
         Vec::new()
     }
+    /// The second step of `login` (docs/decisions.md 2026-12-16): its TOTP secret and the step used last (a code
+    /// counts once); None: not set up yet.
+    fn two_step(&self, _login: &str) -> Option<(Vec<u8>, Option<u64>)> {
+        None
+    }
+    /// Keeps `login`'s second step: its secret and the step used last; None clears it (set up again at the next
+    /// sign-in: a new password with the PIN does this, for a lost phone).
+    fn two_step_keep(&self, _login: &str, _kept: Option<(&[u8], u64)>) -> Result<(), String> {
+        Err("no accounts here".into())
+    }
     /// A new password for one of [`Work::admins`], set at the machine with the PIN.
     fn reset_password(&self, _login: &str, _password: &str) -> Result<(), String> {
         Err("no accounts here".into())
@@ -349,7 +361,26 @@ enum Role {
     /// Someone with the PIN of the machine's screen: on the CD every page (there are no accounts
     /// yet); on an installed machine only a new password for an admin, or the first admin.
     Pin,
+    /// An admin whose password was right, waiting for the code of their phone (`tries` wrong ones so far).
+    Code { login: String, tries: u8 },
+    /// An admin whose password was right and who has no code yet: setting it up with `secret`.
+    Enrol { login: String, secret: Vec<u8>, tries: u8 },
 }
+
+impl Role {
+    /// The admin it is about, if any.
+    fn login(&self) -> Option<&str> {
+        match self {
+            Role::Admin(l) | Role::Code { login: l, .. } | Role::Enrol { login: l, .. } => Some(l),
+            Role::Pin => None,
+        }
+    }
+}
+
+/// How long the step between a right password and a right code may take.
+pub const STEP_SECONDS: u64 = 300;
+/// Wrong codes before that step ends (the password is asked again).
+pub const CODE_TRIES: u8 = 5;
 
 struct State {
     pin: String,
@@ -588,7 +619,7 @@ impl<W: Work> Admin<W> {
             st.sessions.retain(|(_, until, _)| *until > now);
             st.sessions.iter().find(|(t, _, _)| same(t, &token)).map(|(_, _, r)| r.clone())?
         };
-        if let Role::Admin(login) = &role {
+        if let Some(login) = role.login() {
             if !self.work.admins().iter().any(|(l, _)| l == login) {
                 self.work.log(&format!("phaid: {login} is no longer an admin; their session on the pages ended"));
                 self.end(&token);
@@ -600,14 +631,78 @@ impl<W: Work> Admin<W> {
 
     /// A new session for `role`: its token.
     fn begin(&self, role: Role, now: u64) -> String {
+        self.begin_for(role, now, SESSION_SECONDS)
+    }
+
+    /// A new session for `role` lasting `secs`.
+    fn begin_for(&self, role: Role, now: u64, secs: u64) -> String {
         let token = hex(&self.work.random());
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         st.sessions.retain(|(_, until, _)| *until > now);
         if st.sessions.len() >= MAX_SESSIONS {
             st.sessions.remove(0);
         }
-        st.sessions.push((token.clone(), now + SESSION_SECONDS, role));
+        st.sessions.push((token.clone(), now + secs, role));
         token
+    }
+
+    /// The session `token` given `role` (a wrong code counted), its time unchanged.
+    fn set_role(&self, token: &str, role: Role) {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(s) = st.sessions.iter_mut().find(|(t, _, _)| same(t, token)) {
+            s.2 = role;
+        }
+    }
+
+    /// The step after a right password: the code's page when `login` has one, else setting one up (its secret, 20
+    /// bytes from the kernel). The session's token, and where to go.
+    fn after_password(&self, login: String, now: u64) -> (String, &'static str) {
+        if self.work.two_step(&login).is_some() {
+            (self.begin_for(Role::Code { login, tries: 0 }, now, STEP_SECONDS), "/phai/login")
+        } else {
+            let mut secret = self.work.random().to_vec();
+            secret.extend_from_slice(&self.work.random()[..4]);
+            (self.begin_for(Role::Enrol { login, secret, tries: 0 }, now, STEP_SECONDS), "/phai/two-step")
+        }
+    }
+
+    /// A code typed in session `token` (`role`, Code or Enrol): one try at a time for the whole machine, each 1 s; a
+    /// right one counted once (kept as used) and the admin's session begun (its token); a wrong one counted, the
+    /// step ended at [`CODE_TRIES`] (Err's bool: ended).
+    fn try_code(&self, token: &str, role: Role, typed: &str, now: u64) -> Result<String, (bool, String)> {
+        let _one = self.trying.lock().unwrap_or_else(|e| e.into_inner());
+        self.work.pause(Duration::from_secs(1));
+        let (login, secret, last, tries) = match &role {
+            Role::Code { login, tries } => match self.work.two_step(login) {
+                Some((secret, last)) => (login.clone(), secret, last, *tries),
+                None => return Err((true, "ยังไม่ได้ตั้งรหัส 6 หลัก เข้าสู่ระบบใหม่อีกครั้ง".into())),
+            },
+            Role::Enrol { login, secret, tries } => (login.clone(), secret.clone(), None, *tries),
+            _ => return Err((true, "ต้องเข้าสู่ระบบก่อน".into())),
+        };
+        if let Some(step) = phai_crypto::otp::check(&secret, typed, now, last) {
+            // kept as used before anyone is let in: a code that cannot be kept could be used again
+            if let Err(e) = self.work.two_step_keep(&login, Some((&secret, step))) {
+                self.work.log(&format!("phaid: the second step of {login} could not be kept: {e}"));
+                return Err((false, "บันทึกรหัส 6 หลักไม่สำเร็จ ดูรายละเอียดได้ใน /var/log/phaid.log".into()));
+            }
+            self.end(token);
+            let set_up = matches!(role, Role::Enrol { .. });
+            self.work.log(&format!("phaid: {login} signed in to the admin pages{}", if set_up { " (the second step set up)" } else { "" }));
+            return Ok(self.begin(Role::Admin(login), now));
+        }
+        let tries = tries.saturating_add(1);
+        if tries >= CODE_TRIES {
+            self.end(token);
+            self.work.log(&format!("phaid: {CODE_TRIES} wrong codes for {login}; the password is asked again"));
+            return Err((true, format!("ใส่รหัสผิด {CODE_TRIES} ครั้ง เข้าสู่ระบบใหม่ด้วยรหัสผ่าน")));
+        }
+        self.set_role(token, match role {
+            Role::Code { login, .. } => Role::Code { login, tries },
+            Role::Enrol { login, secret, .. } => Role::Enrol { login, secret, tries },
+            r => r,
+        });
+        Err((false, "รหัสไม่ถูกต้อง หรือหมดเวลาแล้ว ดูรหัสใหม่ในแอปแล้วลองอีกครั้ง".into()))
     }
 
     fn end(&self, token: &str) {
@@ -616,7 +711,7 @@ impl<W: Work> Admin<W> {
 
     /// Checks an admin's name and password (docs/admin.md 3): one try at a time for the whole
     /// machine, each taking 1 s; the count of wrong ones for each name is phaid's.
-    fn try_password(&self, login: &str, password: &str, now: u64) -> Result<(String, String), String> {
+    fn try_password(&self, login: &str, password: &str) -> Result<String, String> {
         let _one = self.trying.lock().unwrap_or_else(|e| e.into_inner());
         self.work.pause(Duration::from_secs(1));
         if login.is_empty() || login.len() > 32 || password.is_empty() || password.len() > 1024 {
@@ -624,8 +719,8 @@ impl<W: Work> Admin<W> {
         }
         match self.work.sign_in(login, password) {
             Ok(s) if s.admin => {
-                self.work.log(&format!("phaid: {login} signed in to the admin pages"));
-                Ok((self.begin(Role::Admin(s.login), now), s.display))
+                self.work.log(&format!("phaid: {login}'s password was right; the second step is asked"));
+                Ok(s.login)
             }
             Ok(_) => {
                 self.work.log(&format!("phaid: {login} is not an admin; not let in to the admin pages"));
@@ -728,6 +823,9 @@ impl<W: Work> Admin<W> {
         // with the PIN: everything on the CD; on an installed machine only /phai/recover
         let signed_in = matches!(role, Some(Role::Admin(_))) || (role == Some(Role::Pin) && on_cd);
         let recovering = role == Some(Role::Pin) && !on_cd;
+        // the password was right, the code not yet (docs/decisions.md 2026-12-16)
+        let coding = matches!(role, Some(Role::Code { .. }));
+        let enrolling = matches!(role, Some(Role::Enrol { .. }));
         let name = match &role {
             Some(Role::Admin(login)) => self.work.admins().into_iter().find(|(l, _)| l == login).map(|(l, d)| if d.is_empty() { l } else { d }).unwrap_or_default(),
             _ => String::new(),
@@ -746,7 +844,13 @@ impl<W: Work> Admin<W> {
         // installed machine goes to its one page
         let needs_session = matches!(path, "/phai/people" | "/phai/shares" | "/phai/backup" | "/phai/install" | "/phai/install/progress" | "/phai/power");
         if needs_session && !signed_in {
-            let to = if recovering { "/phai/recover" } else { "/phai/login" };
+            let to = if recovering {
+                "/phai/recover"
+            } else if enrolling {
+                "/phai/two-step"
+            } else {
+                "/phai/login"
+            };
             return if get { Response::see_other(to) } else { Response::html(403, page("ไม่อนุญาต", "", &who, &done_body("ต้องเข้าสู่ระบบก่อน"), None)) };
         }
         if (path == "/phai/recover" && !recovering) || (path == "/phai/logout" && role.is_none()) {
@@ -798,6 +902,10 @@ impl<W: Work> Admin<W> {
                     Response::see_other("/phai/")
                 } else if recovering {
                     Response::see_other("/phai/recover")
+                } else if enrolling {
+                    Response::see_other("/phai/two-step")
+                } else if coding && !req.query.split('&').any(|p| p == "pin" || p == "again") {
+                    html("เข้าสู่ระบบ", "/phai/login", login::body(login::Way::Code, None, ""), None)
                 } else {
                     let with_pin = req.query.split('&').any(|p| p == "pin" || p.starts_with("pin="));
                     let way = if with_pin || on_cd { login::Way::Pin { on_cd } } else { login::Way::Password };
@@ -818,10 +926,56 @@ impl<W: Work> Admin<W> {
                         Err(why) => Response::html(403, page("เข้าสู่ระบบ", "/phai/login", &who, &login::body(login::Way::Pin { on_cd }, Some((false, &why)), ""), None)),
                     };
                 }
+                // the second step: the code of the phone, in the session the password began
+                if let (Some(typed), Some(r @ Role::Code { .. }), Some(token)) = (raw("code"), role.clone(), req.cookie(COOKIE)) {
+                    return match self.try_code(&token, r, &typed, now) {
+                        Ok(admin) => Response::see_other("/phai/").with("Set-Cookie", &cookie(&admin)),
+                        Err((true, why)) => Response::html(403, page("เข้าสู่ระบบ", "/phai/login", &who, &login::body(login::Way::Password, Some((false, &why)), ""), None)),
+                        Err((false, why)) => Response::html(403, page("เข้าสู่ระบบ", "/phai/login", &who, &login::body(login::Way::Code, Some((false, &why)), ""), None)),
+                    };
+                }
                 let login = raw("login").unwrap_or_default().trim().to_string();
-                match self.try_password(&login, &raw("password").unwrap_or_default(), now) {
-                    Ok((token, _)) => Response::see_other("/phai/").with("Set-Cookie", &cookie(&token)),
+                match self.try_password(&login, &raw("password").unwrap_or_default()) {
+                    Ok(login) => {
+                        // a session of before (a code not typed, a setup left) ends with this new start
+                        if let Some(t) = req.cookie(COOKIE) {
+                            self.end(&t);
+                        }
+                        let (token, to) = self.after_password(login, now);
+                        Response::see_other(to).with("Set-Cookie", &cookie(&token))
+                    }
                     Err(why) => Response::html(403, page("เข้าสู่ระบบ", "/phai/login", &who, &login::body(login::Way::Password, Some((false, &why)), &login), None)),
+                }
+            }
+            ("/phai/two-step", true, _) => match &role {
+                Some(Role::Enrol { secret, .. }) => html("ตั้งรหัส 6 หลัก", "", two_step::body(secret, "/phai/two-step.svg", None), None),
+                _ => Response::see_other("/phai/login"),
+            },
+            // the QR of the secret: for its own session only, never kept by a cache
+            ("/phai/two-step.svg", true, _) => match &role {
+                Some(Role::Enrol { login, secret, .. }) => match phai_qr::encode(two_step::uri(&self.machine_name(&host), login, secret).as_bytes(), phai_qr::Level::M) {
+                    Ok(c) => Response::new(200).with("Content-Type", "image/svg+xml").with("Cache-Control", "no-store").body(c.to_svg(4).into_bytes()),
+                    Err(_) => Response::new(404),
+                },
+                _ => Response::new(404),
+            },
+            ("/phai/two-step", false, "POST") => {
+                let form = req.form();
+                let typed = form.iter().find(|(n, _)| n == "code").map(|(_, v)| v.clone()).unwrap_or_default();
+                let cookie = |token: &str| format!("{COOKIE}={token}; Path=/phai/; Max-Age={SESSION_SECONDS}; HttpOnly; SameSite=Strict");
+                match (role.clone(), req.cookie(COOKIE)) {
+                    (Some(r @ Role::Enrol { .. }), Some(token)) => {
+                        let secret = match &r {
+                            Role::Enrol { secret, .. } => secret.clone(),
+                            _ => Vec::new(),
+                        };
+                        match self.try_code(&token, r, &typed, now) {
+                            Ok(admin) => Response::see_other("/phai/").with("Set-Cookie", &cookie(&admin)),
+                            Err((true, why)) => Response::html(403, page("เข้าสู่ระบบ", "/phai/login", &who, &login::body(login::Way::Password, Some((false, &why)), ""), None)),
+                            Err((false, why)) => Response::html(403, page("ตั้งรหัส 6 หลัก", "", &who, &two_step::body(&secret, "/phai/two-step.svg", Some(&why)), None)),
+                        }
+                    }
+                    _ => Response::see_other("/phai/login"),
                 }
             }
             ("/phai/logout", false, "POST") => {
@@ -874,6 +1028,10 @@ impl<W: Work> Admin<W> {
                     Ok(()) => {
                         // the PIN did its work: its session ends, the admin signs in with the new password
                         self.work.log(&format!("phaid: a new password for {login}, set with the PIN at the machine"));
+                        // a lost phone: the code is set up again at the next sign-in
+                        if let Err(e) = self.work.two_step_keep(&login, None) {
+                            self.work.log(&format!("phaid: clearing the second step of {login}: {e}"));
+                        }
                         if let Some(t) = req.cookie(COOKIE) {
                             self.end(&t);
                         }

@@ -258,6 +258,14 @@ impl Work for Machine {
         crate::dir::page_reset(&crate::dir::place(), login, password, now())
     }
 
+    fn two_step(&self, login: &str) -> Option<(Vec<u8>, Option<u64>)> {
+        crate::two_step::get(login)
+    }
+
+    fn two_step_keep(&self, login: &str, kept: Option<(&[u8], u64)>) -> Result<(), String> {
+        crate::two_step::keep(login, kept)
+    }
+
     /// The office's own networks, the networks of this machine's links (an office on public
     /// addresses, IPv6's global ones), and those of `/etc/phai/admin-from`.
     fn office(&self, ip: IpAddr) -> bool {

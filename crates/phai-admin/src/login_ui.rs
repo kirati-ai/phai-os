@@ -22,6 +22,8 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Edit, id: "password", text: "", bounds: [16, 212, 388, 32], anchor: 3, class: "password", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "l_pin", text: "PIN", bounds: [16, 250, 388, 20], anchor: 3, class: "start-hidden", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Edit, id: "pin", text: "", bounds: [16, 272, 388, 32], anchor: 3, class: "numeric start-hidden", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "l_code", text: "รหัส 6 หลักจากแอปในมือถือ", bounds: [16, 250, 388, 20], anchor: 3, class: "start-hidden", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Edit, id: "code", text: "", bounds: [16, 272, 388, 32], anchor: 3, class: "numeric one-time-code start-hidden", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Button, id: "sign_in", text: "เข้าสู่ระบบ", bounds: [16, 316, 180, 40], anchor: 3, class: "primary", image: "key", font_size: 0, bold: false, on_click: "sign_in" },
         Control { kind: Kind::Label, id: "note", text: "สำหรับผู้ดูแลออฟฟิศ และผู้ใช้ที่ติดตั้งเครื่องนี้", bounds: [16, 364, 388, 20], anchor: 3, class: "muted note", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Button, id: "forgot", text: "ลืมรหัสผ่าน", bounds: [16, 388, 180, 28], anchor: 3, class: "flat", image: "", font_size: 0, bold: false, on_click: "forgot" },

@@ -240,6 +240,12 @@ pub fn command_at(req: &Request, place: &Place, now: u64) -> Result<Value, Fault
             if let Some(Err(e)) = kept {
                 eprintln!("phaid: smb-users: {e}");
             }
+            // the person gone: their second step at the admin pages too (two_step.rs)
+            if let (Some("remove-person"), Some(etc)) = (v.get("op").and_then(Value::as_str), place.etc.as_deref()) {
+                if let Err(e) = crate::two_step::forget(etc, login) {
+                    eprintln!("phaid: the second step of {login}: {e}");
+                }
+            }
             Ok(done)
         }
         other => Err(Fault::new(Code::UnknownCommand, format!("no command {other:?}"))),

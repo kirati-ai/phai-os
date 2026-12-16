@@ -79,6 +79,24 @@ what has no account to sign in with.
   for 10 minutes (an admin's own password still signs in meanwhile). Guessing then takes about a
   year on average; and the PIN no longer opens the machine's work on an installed machine.
 
+### 3.1 The second step: the phone's 6-digit code (docs/decisions.md 2026-12-16)
+
+On an installed machine an admin's right password opens nothing by itself: a session of 5 minutes (`STEP_SECONDS`)
+asks for the 6-digit code of their phone's authenticator app (TOTP, RFC 6238: HMAC-SHA-1, 30 s; any app of the
+standard reads it, Google's and Microsoft's alike, with no network). phai-crypto's `otp` (RFC 4226, 6238, 4648 with
+their own vectors) checks it.
+
+- No code yet: the same session shows ตั้งรหัส 6 หลัก (two_step.phf) with a QR of an `otpauth://` address
+  (/phai/two-step.svg, for that session only, `no-store`) and the secret in groups of four; the first code the app
+  shows confirms it, and only then is the secret kept.
+- Kept by phaid in /etc/phai/two-step (root's, 0600, written whole): each admin's secret and the step used last.
+  A code counts once (one watched over a shoulder is refused), the step before and after count (a phone 30 s off).
+- Each try takes 1 s, one at a time for the machine; 5 wrong codes end the step and the password is asked again.
+- A lost phone: a new password set with the PIN at the machine (/phai/recover) clears that admin's code, set up again
+  at the next sign-in. A person removed from the directory takes their line away (a new person of the same name never
+  takes the old phone's codes).
+- On the CD (no accounts) the PIN alone, as before.
+
 ## 4. Safety
 
 - Every change is a POST from a form on these pages, with the session cookie. `SameSite=Strict`
