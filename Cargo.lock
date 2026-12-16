@@ -1554,6 +1554,7 @@ dependencies = [
  "phai-print",
  "phai-qr",
  "phai-sql",
+ "phai-ssh",
  "phai-surface",
  "phai-sys",
  "phai-tls",

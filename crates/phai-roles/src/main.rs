@@ -8,6 +8,7 @@
 //! - `phai-roles mail`: **Phai Mail** (mail.phf), อีเมลของออฟฟิศ (`phai-mail serve`, docs/mail.md);
 //! - `phai-roles vpn`: **Phai VPN** (vpn.phf), ทางเข้าออฟฟิศ (`phai-vpn serve`, docs/vpn.md วพ4);
 //! - `phai-roles print`: **Phai Print** (print.phf), งานพิมพ์ของออฟฟิศ (`phai-print serve`, blueprint 10.2 พม4);
+//! - `phai-roles ssh`: **Phai SSH** (ssh.phf), who may come in by SSH and how (sshd_config);
 //! - `phai-roles time`: **Phai Clock** (time.phf), the clock kept by phai-ntp and the servers it asks;
 //! - `phai-roles fw`: **Phai Firewall** (fw.phf), the ports open to the network (`phai-fw apply`);
 //! - `phai-roles net`: **Phai Network** (net.phf), the server's network cards, each from DHCP or
@@ -33,6 +34,8 @@ mod fw;
 mod fw_ui;
 mod time;
 mod time_ui;
+mod ssh;
+mod ssh_ui;
 mod mail;
 mod mail_ui;
 mod net;
@@ -173,7 +176,15 @@ fn main() {
             }
             show(&mut w, "นาฬิกาไผ่ · Phai Clock", "phai-clock", after("--picture"), after("--scale"))
         }
-        _ => Err("usage: phai-roles dhcp|dns|web|sql|mail|vpn|print|cert|net|fw|time [--picture OUT.png [--scale 2]]".to_string()),
+        "ssh" => {
+            #[cfg(unix)]
+            let (seen, real) = (ssh::Seen::read(), true);
+            #[cfg(not(unix))]
+            let (seen, real) = (ssh::Seen::example(), false);
+            let mut w = ssh::Ssh::new(seen, real);
+            show(&mut w, "รีโมทคำสั่งไผ่ · Phai SSH", "phai-ssh", after("--picture"), after("--scale"))
+        }
+        _ => Err("usage: phai-roles dhcp|dns|web|sql|mail|vpn|print|cert|net|fw|time|ssh [--picture OUT.png [--scale 2]]".to_string()),
     };
     if let Err(e) = r {
         eprintln!("phai-roles: {e}");

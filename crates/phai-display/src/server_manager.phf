@@ -657,6 +657,16 @@ bounds = [236, 470, 200, 38]
 anchor = "left bottom"
 on_click = "open_clock"
 
+# ผู้ใช้และ SSH: who may come in by SSH and how, in its own program
+[[control]]
+kind = "button"
+id = "open_ssh"
+text = "รีโมทคำสั่งไผ่"
+image = "people"
+bounds = [448, 470, 200, 38]
+anchor = "left bottom"
+on_click = "open_ssh"
+
 # ผู้ใช้และ SSH: the server's own (root's) SSH keys in กุญแจ SSH ไผ่, after the owner's password
 [[control]]
 kind = "button"

@@ -16,6 +16,8 @@ phai-dns = { path = "../phai-dns" }
 phai-fw = { path = "../phai-fw" }
 # Phai Time reads and writes ntp.conf with phai-ntp's own reader
 phai-ntp = { path = "../phai-ntp" }
+# Phai SSH decides who comes in with phai-ssh's own rules
+phai-ssh = { path = "../phai-ssh" }
 phai-discover = { path = "../phai-discover" }
 phai-ipc = { path = "../phai-ipc" }
 phai-json = { path = "../phai-json" }

@@ -1,0 +1,21 @@
+# Ssh (Phai SSH) in en: key = words, a line each (Phai Studio, docs/phaiform.md "ตารางคำ").
+# An empty one shows the form's own words. \n is a new line.
+
+# รีโมทคำสั่งไผ่ · Phai SSH
+form.Title = Phai SSH
+# เข้าเครื่องนี้ด้วย SSH
+title.Text = Coming into this machine by SSH
+# กำลังอ่าน…
+state.Text = Reading…
+# ใครเข้าได้
+l_who.Text = Who may come in
+# ไม่มีบัญชีที่เข้าด้วย SSH ได้
+people.Text = No account may come in by SSH
+# วิธีเข้า
+l_how.Text = How
+# ใช้รหัสผ่านเข้าได้
+password.Text = Passwords may be used
+# ผู้ดูแล (root)
+l_root.Text = Administrator (root)
+# กุญแจของแต่ละคนทำได้ในกุญแจ SSH ไผ่ ใช้กุญแจปลอดภัยกว่ารหัสผ่าน
+keys_hint.Text = Each person's keys are made in Phai SSH Keys; keys are safer than passwords

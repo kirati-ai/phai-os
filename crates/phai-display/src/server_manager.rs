@@ -143,6 +143,11 @@ impl ServerManagerEvents for ServerManager {
         self.asked = Some(SrvCtl::Open("phai-roles time"));
     }
 
+    /// ผู้ใช้และ SSH: who may come in and how, Phai SSH
+    fn open_ssh(&mut self, _sender: &Control) {
+        self.asked = Some(SrvCtl::Open("phai-roles ssh"));
+    }
+
     /// ผู้ใช้และ SSH: root's SSH keys, กุญแจ SSH ไผ่ as root (after the owner's password)
     fn open_keys(&mut self, _sender: &Control) {
         self.asked = Some(SrvCtl::Open("admin-keys"));
@@ -543,7 +548,7 @@ pub fn live(s: &ServerView) -> Live {
         l.hidden.extend(["open_net", "open_fw"].map(String::from));
     }
     if page != 5 {
-        l.hidden.insert("open_keys".into());
+        l.hidden.extend(["open_keys", "open_ssh"].map(String::from));
     }
     if page != 4 {
         l.hidden.extend(RENAME.map(String::from));
@@ -717,6 +722,18 @@ mod tests {
         assert!(b.bottom() <= r.bottom() - 24);
         s.page = 2;
         assert!(live(&s).hidden.contains("open_net"));
+    }
+
+    /// ผู้ใช้และ SSH: รีโมทคำสั่งไผ่ beside กุญแจ SSH, on that page only.
+    #[test]
+    fn the_ssh_page_opens_phai_ssh() {
+        let r = Rect::new(100, 50, 860, 540);
+        let mut s = ServerView { read: true, page: 5, ..ServerView::default() };
+        let (k, b) = (FORM.rect(r, "open_keys").unwrap(), FORM.rect(r, "open_ssh").unwrap());
+        assert!(!live(&s).hidden.contains("open_ssh") && b.x >= k.x + k.w);
+        assert_eq!(click(r, &s, b.x + 5, b.y + 5), Some(SrvCtl::Open("phai-roles ssh")));
+        s.page = 3;
+        assert!(live(&s).hidden.contains("open_ssh"));
     }
 
     /// ชื่อเครื่องและเวลา: the name box and เปลี่ยนชื่อ on that page only, below its rows; what is
