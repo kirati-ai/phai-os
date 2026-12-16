@@ -8,7 +8,7 @@ use super::{Error, DIST_BASE, DIST_EXTRA, LEN_BASE, LEN_EXTRA};
 use std::io::{self, Read};
 
 const FAST: u32 = 10;
-const IN_CAP: usize = 1 << 16;
+pub(crate) const IN_CAP: usize = 1 << 16;
 const OUT_CAP: usize = 1 << 17;
 const WINDOW: usize = 32768;
 
@@ -91,28 +91,128 @@ impl Table {
     }
 }
 
-/// The input side: a buffer filled from the source, and a bit buffer over it.
-struct Input<R> {
-    src: R,
+/// The input side: a buffer filled from the source, and a bit buffer over it. Bits are read low
+/// first (RFC 1951 3.1.1, RFC 7932 2); the bits above `nbits` are zero or the input's next bits.
+/// Brotli, zlib and Zstandard read through it too.
+pub(crate) struct Input<R> {
+    pub(crate) src: R,
     buf: Box<[u8]>,
     at: usize,
     end: usize,
     /// Bytes taken from the source so far.
     fed: u64,
     eof: bool,
-    io_err: Option<io::Error>,
-    bitbuf: u64,
-    nbits: u32,
+    pub(crate) io_err: Option<io::Error>,
+    pub(crate) bitbuf: u64,
+    pub(crate) nbits: u32,
 }
 
 impl<R: Read> Input<R> {
+    pub(crate) fn new(src: R) -> Input<R> {
+        Input { src, buf: vec![0; IN_CAP + 8].into_boxed_slice(), at: 0, end: 0, fed: 0, eof: false, io_err: None, bitbuf: 0, nbits: 0 }
+    }
+
+    /// Drops the bits up to the next byte boundary; true when they were all zero.
+    pub(crate) fn align(&mut self) -> bool {
+        let n = self.nbits % 8;
+        let zero = self.bitbuf & ((1u64 << n) - 1) == 0;
+        self.bitbuf >>= n;
+        self.nbits -= n;
+        zero
+    }
+
+    /// Fills `dst` with the next whole bytes; the bits read so far must end on a byte boundary.
+    pub(crate) fn bytes(&mut self, dst: &mut [u8]) -> Result<(), Error> {
+        debug_assert!(self.nbits % 8 == 0);
+        let mut i = 0;
+        while i < dst.len() && self.nbits >= 8 {
+            dst[i] = self.bitbuf as u8;
+            self.bitbuf >>= 8;
+            self.nbits -= 8;
+            i += 1;
+        }
+        if i == dst.len() {
+            self.bitbuf &= (1u64 << self.nbits) - 1;
+            return Ok(());
+        }
+        // the bit buffer is empty: what lies above its bits is input, taken from the buffer now
+        self.bitbuf = 0;
+        self.nbits = 0;
+        while i < dst.len() {
+            if self.at == self.end {
+                self.more();
+                if self.at == self.end {
+                    return Err(Error::Short);
+                }
+            }
+            let k = (dst.len() - i).min(self.end - self.at);
+            dst[i..i + k].copy_from_slice(&self.buf[self.at..self.at + k]);
+            self.at += k;
+            i += k;
+        }
+        Ok(())
+    }
+
+    /// Skips `n` whole bytes (on a byte boundary), however many, in no more memory.
+    pub(crate) fn skip(&mut self, mut n: u64) -> Result<(), Error> {
+        let mut scratch = [0u8; 256];
+        while n > 0 {
+            let k = n.min(scratch.len() as u64) as usize;
+            self.bytes(&mut scratch[..k])?;
+            n -= k as u64;
+        }
+        Ok(())
+    }
+
+    /// True when nothing is left: no whole byte in the bit buffer and the source has ended.
+    pub(crate) fn at_end(&mut self) -> bool {
+        if self.nbits >= 8 {
+            return false;
+        }
+        if self.at == self.end {
+            self.more();
+        }
+        self.at == self.end
+    }
+
+    /// The next `n` (at most 8) bytes without taking them, fewer if the source ends first; the
+    /// bits read so far must be none.
+    pub(crate) fn peek(&mut self, n: usize) -> &[u8] {
+        debug_assert!(self.nbits % 8 == 0 && n <= 8);
+        self.unread();
+        if self.end - self.at < n {
+            self.more();
+        }
+        &self.buf[self.at..self.end.min(self.at + n)]
+    }
+
+    /// Puts the whole bytes of the bit buffer back in front of the input buffer (they came from
+    /// just before `at`, so this writes them where they were).
+    fn unread(&mut self) {
+        let k = (self.nbits / 8) as usize;
+        if k == 0 {
+            return;
+        }
+        if self.at < k {
+            self.buf.copy_within(self.at..self.end, k);
+            self.end += k - self.at;
+            self.at = k;
+        }
+        self.at -= k;
+        for i in 0..k {
+            self.buf[self.at + i] = (self.bitbuf >> (8 * i)) as u8;
+        }
+        self.bitbuf = 0;
+        self.nbits = 0;
+    }
+
     /// Moves what is left to the front and reads more, until 8 bytes are there or the source ends.
-    fn more(&mut self) {
+    pub(crate) fn more(&mut self) {
         self.buf.copy_within(self.at..self.end, 0);
         self.end -= self.at;
         self.at = 0;
         while self.end < 8 && !self.eof {
-            match self.src.read(&mut self.buf[self.end..]) {
+            match self.src.read(&mut self.buf[self.end..IN_CAP]) {
                 Ok(0) => self.eof = true,
                 Ok(n) => {
                     self.end += n;
@@ -129,7 +229,7 @@ impl<R: Read> Input<R> {
 
     /// At least 56 bits in the bit buffer, unless the input has ended.
     #[inline]
-    fn refill(&mut self) {
+    pub(crate) fn refill(&mut self) {
         if self.end - self.at < 8 {
             self.more();
         }
@@ -148,7 +248,7 @@ impl<R: Read> Input<R> {
     }
 
     #[inline]
-    fn consume(&mut self, n: u32) -> Result<(), Error> {
+    pub(crate) fn consume(&mut self, n: u32) -> Result<(), Error> {
         if n > self.nbits {
             return Err(Error::Short);
         }
@@ -159,7 +259,7 @@ impl<R: Read> Input<R> {
 
     /// `n` (at most 32) bits, the first one read the lowest (3.1.1).
     #[inline]
-    fn get(&mut self, n: u32) -> Result<u32, Error> {
+    pub(crate) fn get(&mut self, n: u32) -> Result<u32, Error> {
         if self.nbits < n {
             self.refill();
         }
@@ -169,8 +269,13 @@ impl<R: Read> Input<R> {
     }
 
     /// Bytes of the source not used yet (the whole bytes still in the bit buffer count as unused).
-    fn unused(&self) -> u64 {
+    pub(crate) fn unused(&self) -> u64 {
         (self.end - self.at) as u64 + (self.nbits / 8) as u64
+    }
+
+    /// Bytes taken from the source so far.
+    pub(crate) fn fed(&self) -> u64 {
+        self.fed
     }
 }
 
@@ -184,13 +289,16 @@ enum State {
 
 /// DEFLATE as a `Read`: the decompressed bytes of the stream in `src`.
 pub struct InflateReader<R> {
-    inp: Input<R>,
+    pub(crate) inp: Input<R>,
     out: Vec<u8>,
     pos: usize,
     len: usize,
     /// Total bytes decoded minus `len` (wraps): the place of `out[0]` in the whole output.
     origin: u64,
     limit: u64,
+    /// The place in the whole output where this stream began: distances never reach before it
+    /// (a gzip member after another one starts afresh).
+    floor: u64,
     last: bool,
     state: State,
     lit: Box<Table>,
@@ -214,12 +322,13 @@ impl<R: Read> InflateReader<R> {
     /// As `new`, but more than `limit` bytes of output is `Error::TooBig` (a "zip bomb" stops here).
     pub fn with_limit(src: R, limit: u64) -> InflateReader<R> {
         InflateReader {
-            inp: Input { src, buf: vec![0; IN_CAP].into_boxed_slice(), at: 0, end: 0, fed: 0, eof: false, io_err: None, bitbuf: 0, nbits: 0 },
+            inp: Input::new(src),
             out: vec![0; OUT_CAP],
             pos: 0,
             len: 0,
             origin: 0,
             limit,
+            floor: 0,
             last: false,
             state: State::Header,
             lit: Table::new(),
@@ -249,6 +358,35 @@ impl<R: Read> InflateReader<R> {
     /// The source back.
     pub fn into_inner(self) -> R {
         self.inp.src
+    }
+
+    /// True when the last block has been decoded (some of it may not be handed out yet).
+    pub(crate) fn ended(&self) -> bool {
+        matches!(self.state, State::Done)
+    }
+
+    /// Starts another DEFLATE stream after this one, in the same output: its distances cannot
+    /// reach into what came before.
+    pub(crate) fn restart(&mut self) {
+        self.floor = self.total_out();
+        self.last = false;
+        self.state = State::Header;
+    }
+
+    /// The bytes waiting to be handed out.
+    pub(crate) fn pending(&self) -> &[u8] {
+        &self.out[self.pos..self.len]
+    }
+
+    /// Marks `n` of the waiting bytes as handed out.
+    pub(crate) fn handed_out(&mut self, n: usize) {
+        self.pos += n;
+    }
+
+    /// Decodes until there is something to hand out or the stream is done; nothing may be waiting.
+    pub(crate) fn step(&mut self) -> Result<(), Error> {
+        debug_assert!(self.pos == self.len);
+        self.advance()
     }
 
     /// Decodes until there is something to hand out or the stream is done. `pos == len` on entry.
@@ -404,7 +542,7 @@ impl<R: Read> InflateReader<R> {
 
     /// Literals and matches of a Huffman block, until the buffer is nearly full or the block ends.
     fn codes(&mut self) -> Result<(), Error> {
-        let Self { inp, out, len, origin, limit, lit, dist, .. } = self;
+        let Self { inp, out, len, origin, limit, floor, lit, dist, .. } = self;
         let mut end_of_block = false;
         while *len + MAX_STEP <= OUT_CAP {
             inp.refill();
@@ -439,7 +577,7 @@ impl<R: Read> InflateReader<R> {
             let d = DIST_BASE[ds] as usize + (inp.bitbuf & ((1 << extra) - 1)) as usize;
             inp.consume(extra)?;
             let so_far = origin.wrapping_add(*len as u64);
-            if d as u64 > so_far {
+            if d as u64 > so_far.wrapping_sub(*floor) {
                 return Err(Error::Bad("a distance before the start"));
             }
             if so_far.checked_add(length as u64).is_none_or(|t| t > *limit) {

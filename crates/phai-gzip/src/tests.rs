@@ -593,3 +593,33 @@ fn the_crc_in_pieces_is_the_crc_of_the_whole() {
     assert_eq!(c.value(), crc32(d));
     assert_eq!(Crc32::new().value(), 0);
 }
+
+#[test]
+fn the_brotli_dictionary_is_rfc_7932s() {
+    // Appendix A: 122,784 bytes (SHA-256 20e42eb1...35c70 when it was taken from the RFC's text)
+    let d = &crate::brotli::DICTIONARY[..];
+    assert_eq!(d.len(), 122_784);
+    assert_eq!(crate::brotli::DOFFSET[25] as usize, d.len(), "the words of every length fill it exactly");
+    assert_eq!(crc32(d), 0x5136_cb04);
+    assert_eq!(&d[..16], b"timedownlifeleft");
+}
+
+#[test]
+fn the_word_transforms_are_appendix_bs() {
+    use crate::brotli::transform_for_tests as t;
+    assert_eq!(t(b"time", 0), b"time");
+    assert_eq!(t(b"time", 1), b"time ");
+    assert_eq!(t(b"time", 3), b"ime"); // omit first 1
+    assert_eq!(t(b"time", 4), b"Time "); // upper first, " "
+    assert_eq!(t(b"time", 5), b"time the ");
+    assert_eq!(t(b"time", 12), b"tim"); // omit last 1
+    assert_eq!(t(b"time", 44), b"TIME"); // upper all
+    assert_eq!(t(b"time", 9), b"Time");
+    // omitting more than the word leaves only the prefix and suffix
+    assert_eq!(t(b"time", 54), b""); // omit first 9
+    // the simple upper case of two- and three-byte characters (Appendix B's ToUpperCase)
+    assert_eq!(t("é".as_bytes(), 44), [0xc3, 0xa9 ^ 32]);
+    assert_eq!(t("ไผ่".as_bytes(), 44), [0xe0, 0xb9, 0x84 ^ 5, 0xe0, 0xb8, 0x9c ^ 5, 0xe0, 0xb9, 0x88 ^ 5]);
+    // a character cut short at the word's end changes nothing past it
+    assert_eq!(t(&[b'a', 0xe0, 0xb9], 44), [b'A', 0xe0, 0xb9]);
+}

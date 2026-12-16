@@ -1,6 +1,6 @@
 [package]
 name = "phai-gzip"
-description = "DEFLATE (RFC 1951) and gzip (RFC 1952): inflate every block type, deflate with LZ77 and the fixed codes"
+description = "Phai's compression from the RFCs: DEFLATE (1951), zlib (1950), gzip (1952) both ways; Brotli (7932) and Zstandard (8878) decoded; every reader a stream with a limit"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true

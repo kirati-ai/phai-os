@@ -1,17 +1,38 @@
-//! DEFLATE (RFC 1951) and gzip (RFC 1952), written from the RFCs: [`inflate`] and
-//! [`InflateReader`] read every block type (stored, fixed and dynamic Huffman codes); [`deflate`],
-//! [`deflate_level`] and [`Deflater`] write LZ77 matches in blocks, each stored, with the fixed
-//! codes or with codes of its own, whichever is smallest; [`Crc32`] sums in pieces; [`gunzip`] /
-//! [`gzip`] add the gzip member around them (header, CRC-32, length). Updates
-//! (docs/update-format.md) are gzip files; PNG, ZIP (Phai Office) and apk use the same code.
+//! Phai's compression, written from the RFCs: DEFLATE (RFC 1951), zlib (RFC 1950), gzip
+//! (RFC 1952), Brotli (RFC 7932) and Zstandard (RFC 8878).
+//!
+//! [`inflate`] and [`InflateReader`] read every DEFLATE block type (stored, fixed and dynamic
+//! Huffman codes); [`deflate`], [`deflate_level`] and [`Deflater`] write LZ77 matches in blocks,
+//! each stored, with the fixed codes or with codes of its own, whichever is smallest; [`Crc32`] sums
+//! in pieces; [`gunzip`] / [`gzip`] add the gzip member around them (header, CRC-32, length), and
+//! [`zlib`] / [`unzlib`] the zlib wrapper (Adler-32). Updates (docs/update-format.md) are gzip
+//! files; PNG, ZIP (Phai Office) and apk use the same code.
+//!
+//! The readers are streams: [`GzipReader`], [`ZlibReader`], [`BrotliReader`] and [`ZstdReader`]
+//! read from any `Read` (an HTTP body as it arrives, in pieces of any size) and are a `Read`
+//! themselves, in fixed memory (the format's window and a buffer), each with a limit on the output
+//! the caller gives. [`Coding`] and [`decoder`] pick the reader for HTTP's Content-Encoding.
+//! Broken input is an [`Error`], never a panic.
 
 #![forbid(unsafe_code)]
 
+mod brotli;
+mod coding;
 mod deflate;
+mod huffman;
 mod inflate;
+mod window;
+mod xxhash;
+mod zlib;
+mod zstd;
 
+pub use brotli::{unbrotli, BrotliReader};
+pub use coding::{decoder, Coding};
 pub use deflate::{deflate_level, Deflater};
 pub use inflate::{inflate, InflateReader};
+pub use xxhash::{xxh64, Xxh64};
+pub use zlib::{adler32, is_zlib_header, unzlib, zlib, zlib_level, Adler32, GzipReader, ZlibReader};
+pub use zstd::{unzstd, ZstdReader, DEFAULT_MAX_WINDOW};
 #[cfg(test)]
 use deflate::{code_lengths, run_lengths, Writer};
 
@@ -33,7 +54,8 @@ pub enum Error {
     Bad(&'static str),
     /// More than the limit given: a "zip bomb" stops here.
     TooBig,
-    /// gzip only: the CRC-32 or the length at the end does not match.
+    /// A check of the data does not match: gzip's CRC-32 or length, zlib's Adler-32,
+    /// Zstandard's XXH64.
     Check(&'static str),
 }
 
@@ -45,7 +67,7 @@ impl std::fmt::Display for Error {
             Error::Short => f.write_str("the compressed data ends too soon"),
             Error::Bad(why) => write!(f, "bad compressed data: {why}"),
             Error::TooBig => f.write_str("the data would be larger than allowed"),
-            Error::Check(why) => write!(f, "gzip check failed: {why}"),
+            Error::Check(why) => write!(f, "the data's check failed: {why}"),
         }
     }
 }

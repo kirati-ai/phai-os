@@ -41,6 +41,10 @@ opt-level = 3
 [profile.dev.package.phai-crypto]
 opt-level = 3
 
+# Brotli and Zstandard decoded unoptimized are slow enough to put phai-gzip's tests over 10 s.
+[profile.dev.package.phai-gzip]
+opt-level = 3
+
 # Deflating is bulk work (Phai Office saves workbooks with it): speed over size.
 [profile.release.package.phai-gzip]
 opt-level = 3
