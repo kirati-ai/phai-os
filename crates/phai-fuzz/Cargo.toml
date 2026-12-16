@@ -43,7 +43,7 @@ phai-ssh = { path = "../phai-ssh", optional = true }
 phai-link = { path = "../phai-link", optional = true }
 phai-smb = { path = "../phai-smb", optional = true }
 phai-wayland = { path = "../phai-wayland", optional = true }
-phai-gzip = { path = "../phai-gzip", optional = true }
+phai-gzip = { path = "../../../phai-studio/crates/phai-gzip", optional = true }
 phai-tar = { path = "../phai-tar", optional = true }
 phai-update = { path = "../phai-update", optional = true }
 phai-crypto = { path = "../phai-crypto", optional = true }

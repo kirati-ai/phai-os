@@ -32,4 +32,4 @@ phai-backup = { path = "../phai-backup" }
 phai-crypto = { path = "../phai-crypto" }
 # ใบรับรองไผ่ (บร5): the office's authority read for its name and end
 phai-tls = { path = "../phai-tls" }
-phai-gzip = { path = "../phai-gzip" }
+phai-gzip = { path = "../../../phai-studio/crates/phai-gzip" }
