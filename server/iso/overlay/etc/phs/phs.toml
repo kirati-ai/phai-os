@@ -1,0 +1,4 @@
+# /etc/phs/phs.toml: phs serve's own settings (every one may be left out)
+# state = "/var/lib/phs"   # sites/*.phsa, run/, data/<site>
+# log = "/var/log/phs"     # <site>.log, turned over past log_max_mb
+# log_max_mb = 10

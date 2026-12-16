@@ -1,0 +1,11 @@
+# ภาษาไผ่ · PHS (Phai Hypertext Server, ../phai-phs; docs/decisions.md 2026-12-16: "รันเลย"): `phs serve`, every PHS site of
+# this machine, each from its /etc/phs/sites/NAME.toml and /var/lib/phs/sites/NAME.phsa (phai-phs docs/start.md 4).
+# Not in a runlevel: phaid links it while /etc/phs/sites has a site and takes the link away when none is left
+# (crates/phaid/src/services.rs, phs_wanted), making the user phs first. phs serve itself runs as root, as PHS's own
+# OpenRC script has it, only to start each site as its own user (never root) with a data folder of its own; files it
+# makes are its own (umask 0077); every connection waiting is an open file (65,536, as PHS's script).
+# The phs on this CD and the version it is, in /usr/share/phai/phs.version (server/tools/iso-build.sh).
+before = mkdir -p /etc/phs/sites /var/lib/phs/sites /var/lib/phs/run /var/lib/phs/data /var/log/phs && chmod 0755 /etc/phs /etc/phs/sites /var/lib/phs /var/lib/phs/sites /var/lib/phs/run /var/lib/phs/data /var/log/phs
+run = sh -c "umask 0077; ulimit -n 65536; exec /usr/local/bin/phs serve --config /etc/phs"
+log = /var/log/phs/phs.log
+after = phaid

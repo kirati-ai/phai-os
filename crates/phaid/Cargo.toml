@@ -23,13 +23,14 @@ phai-directory = { path = "../phai-directory" }
 # files opened beneath a share, never out of it (openat2), shared with phai-smb
 phai-beneath = { path = "../phai-beneath" }
 phai-fuse = { path = "../phai-fuse" }
-phai-dhcp = { path = "../phai-dhcp" }
 # the VPN role reads and writes vpn.conf with phai-vpn's own reader (vpn.rs)
 phai-vpn = { path = "../phai-vpn" }
 
 # set-hostname reads the DNS role's hosts with its own reader (hostname.rs, Linux only)
 [target.'cfg(unix)'.dependencies]
 phai-dns = { path = "../phai-dns" }
+# the DHCP role's client and server state (net.rs, services.rs, hostname.rs: Linux only)
+phai-dhcp = { path = "../phai-dhcp" }
 
 [dev-dependencies]
 phai-ssh = { path = "../phai-ssh" }

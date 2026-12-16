@@ -42,6 +42,8 @@ CLAUDE.md
 /server/iso/overlay/usr/local/bin/phai-notes
 /server/iso/overlay/usr/local/bin/phai-splash
 /server/iso/overlay/usr/local/bin/phai-sql-server
+/server/iso/overlay/usr/local/bin/phs
+/server/iso/overlay/usr/share/phai/phs.version
 /server/iso/overlay/usr/local/bin/phai-vpn
 /server/iso/overlay/usr/local/bin/phai-keys
 /desktop/iso/overlay/usr/share/fonts/office

@@ -230,6 +230,50 @@ pub fn php_service(on: bool) -> Result<String, String> {
     Ok(String::from_utf8_lossy(if o.status.success() { &o.stdout } else { &o.stderr }).trim().to_string())
 }
 
+/// ภาษาไผ่ · PHS's service (docs/decisions.md 2026-12-16; /etc/phai/services/phai-phs): `phs serve` for every site
+/// in [`PHS_SITES`], linked by phaid while one is there, taken away when none is left. Its sites run as the user
+/// `phs` (phs serve starts them so, never as root), made before the link.
+pub const PHS_SERVICE: &str = "phai-phs";
+const PHS_USER: &str = "phs";
+#[cfg_attr(not(unix), allow(dead_code))]
+pub const PHS: &str = "/usr/local/bin/phs";
+#[cfg_attr(not(unix), allow(dead_code))]
+pub const PHS_SITES: &str = "/etc/phs/sites";
+
+/// Does a folder holding `names` have a PHS site: a `NAME.toml` with a name (phai-phs's own sites folder; a
+/// `.toml.off`, a hidden file, an editor's `~` copy or a bare `.toml` is none)?
+#[cfg_attr(not(unix), allow(dead_code))]
+pub fn phs_wanted<S: AsRef<str>>(names: impl IntoIterator<Item = S>) -> bool {
+    names.into_iter().any(|n| {
+        let n = n.as_ref();
+        n.strip_suffix(".toml").is_some_and(|stem| !stem.is_empty() && !stem.starts_with('.'))
+    })
+}
+
+/// PHS's sites folder read for [`phs_wanted`]: none, or unreadable, is no site. At most 4,096 names are
+/// looked at (a folder of millions costs no more than that every 2 s).
+#[cfg_attr(not(unix), allow(dead_code))]
+pub fn phs_sites_here() -> bool {
+    std::fs::read_dir(PHS_SITES).is_ok_and(|d| phs_wanted(d.take(4096).filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned())))
+}
+
+/// Is phai-phs linked into the runlevel?
+#[cfg_attr(not(unix), allow(dead_code))]
+pub fn phs_linked() -> bool {
+    std::fs::symlink_metadata(Path::new(RUNLEVEL).join(PHS_SERVICE)).is_ok()
+}
+
+/// PHS turned on (its sites' user made, the link) or off, then phai-init told; what phai-init said.
+#[cfg_attr(not(unix), allow(dead_code))]
+pub fn phs_service(on: bool) -> Result<String, String> {
+    if on {
+        system_user(PHS_USER, "/var/lib/phs")?;
+    }
+    switch(Path::new(SERVICES), Path::new(RUNLEVEL), PHS_SERVICE, on)?;
+    let o = std::process::Command::new("phai-init").arg("reload").output().map_err(|e| format!("phai-init reload: {e}"))?;
+    Ok(String::from_utf8_lossy(if o.status.success() { &o.stdout } else { &o.stderr }).trim().to_string())
+}
+
 /// A system user with its own group, no login and no shell (BusyBox's addgroup/adduser -S):
 /// phai-sys's, which the roles' daemons use too when they make their own users at start.
 #[cfg(unix)]
@@ -345,6 +389,20 @@ fn link_to(_target: &Path, link: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// PHS is wanted by a site's NAME.toml only: phai-phs's example (`.toml.off`), hidden files, an
+    /// editor's copy, a bare `.toml` and an empty folder are none; Thai names count.
+    #[test]
+    fn phs_is_wanted_by_a_site_only() {
+        assert!(!phs_wanted(Vec::<String>::new()));
+        assert!(!phs_wanted([".keep", "example.toml.off", ".toml", ".shop.toml", "shop.toml~", "shop.phsa"]));
+        assert!(phs_wanted([".keep", "phai-admin.toml"]));
+        assert!(phs_wanted(["ร้าน.toml"]));
+        // the service file on the CD is phai-init's to read: its run line one command, its user made by phaid
+        let file = include_str!("../../../server/iso/overlay/etc/phai/services/phai-phs");
+        assert!(!file.lines().any(|l| l.starts_with("user")), "phs serve is root's, its sites are phs's");
+        assert!(file.contains("exec /usr/local/bin/phs serve --config /etc/phs") && PHS == "/usr/local/bin/phs");
+    }
 
     #[test]
     fn a_service_is_switched_by_its_link() {

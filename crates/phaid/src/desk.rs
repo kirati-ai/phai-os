@@ -71,6 +71,7 @@ fn refused(why: &str, thai: &str) -> Value {
 
 /// The addresses to try for `kept`'s Server, the kept one first.
 fn addresses(kept: &Kept, browse: bool) -> Vec<SocketAddr> {
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut out: Vec<SocketAddr> = kept.address.iter().filter_map(|a| where_to(a).to_socket_addrs().ok()).flatten().collect();
     if browse {
         #[cfg(unix)]

@@ -592,6 +592,29 @@ fn web_role_php(role_on: bool, said: &mut bool) {
     }
 }
 
+/// PHS's service linked while /etc/phs/sites has a site, taken away when none is left (whether the web role is on
+/// or not: a site of PHS may answer on its own port, and the admin pages will be one). `said`: PHS not on this
+/// machine is said once, not every 2 s.
+fn phs_sites(said: &mut bool) {
+    use crate::services::{phs_linked, phs_service, phs_sites_here, PHS};
+    let want = phs_sites_here();
+    if want == phs_linked() {
+        return;
+    }
+    if want && !Path::new(PHS).exists() {
+        if !*said {
+            eprintln!("phaid: /etc/phs/sites has a site, but PHS is not on this machine ({PHS})");
+            *said = true;
+        }
+        return;
+    }
+    *said = false;
+    match phs_service(want) {
+        Ok(note) => eprintln!("phaid: PHS {}{}{note}", if want { "on" } else { "off" }, if note.is_empty() { "" } else { ": " }),
+        Err(e) => eprintln!("phaid: PHS: {e}"),
+    }
+}
+
 /// The admin pages on `addr` until the process ends: a thread per connection, at most 32 at once.
 /// `yields`: a listener on port 80, given up while the web role is on (then Ok is returned).
 pub fn serve_http(addr: &str, admin: Arc<Admin<Machine>>, yields: bool) -> io::Result<()> {
@@ -688,6 +711,7 @@ pub fn start(http: Option<&str>, mdns: bool) {
         let _ = std::thread::Builder::new().name("web-role".into()).spawn(|| {
             let mut last = (Vec::new(), Instant::now());
             let mut said = false;
+            let mut phs_said = false;
             let mut print_last = (Vec::new(), Instant::now());
             let mut sql_looked = Instant::now();
             loop {
@@ -711,6 +735,7 @@ pub fn start(http: Option<&str>, mdns: bool) {
                     print_role_certificate(&mut print_last);
                 }
                 web_role_php(on, &mut said);
+                phs_sites(&mut phs_said);
                 yield_ports(on);
                 std::thread::sleep(Duration::from_secs(2));
             }

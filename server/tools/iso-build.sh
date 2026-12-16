@@ -87,6 +87,27 @@ else
 	CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld 	cargo build --offline --release --target "$arch-unknown-linux-musl" --manifest-path "$sql/Cargo.toml" --target-dir "$root/target/phai-sql" --bin phai-sql-server
 	cp "$root/target/phai-sql/$arch-unknown-linux-musl/release/phai-sql-server" "$server/iso/overlay/usr/local/bin/phai-sql-server"
 fi
+# ภาษาไผ่ · PHS (docs/decisions.md 2026-12-16): phs from phai-phs's repository (only read), built into phai-os's target
+# folder, its version checked every time (the owner: "ต้อง import แบบ เช็คเวอร์ชั่นตลอด นะ เพราะจะมีเวอร์ชั่นใหม่ตลอด"):
+# always phai-phs's newest commit, never its uncommitted changes (PHAI_PHS_DIRTY=1 for a TEST CD only); the version
+# and commit written on the CD (/usr/share/phai/phs.version) and said beside the last CD's. Every PHS site on the CD
+# is built by this same phs.
+phs_dir=${PHAI_PHS:-$root/../phai-phs}
+[ -f "$phs_dir/Cargo.toml" ] || die "no phai-phs at $phs_dir (PHS for the CD needs it; PHAI_PHS=its folder)"
+phs_ver=$(sed -n '/^\[workspace.package\]/,/^\[/ s/^version *= *"\(.*\)"/\1/p' "$phs_dir/Cargo.toml")
+[ -n "$phs_ver" ] || die "no version in $phs_dir/Cargo.toml"
+phs_commit=$(git -C "$phs_dir" rev-parse --short=12 HEAD) || die "phai-phs at $phs_dir is not a git repository"
+if [ -n "$(git -C "$phs_dir" status --porcelain --untracked-files=no)" ]; then
+	[ "${PHAI_PHS_DIRTY:-}" = 1 ] && [ -n "$test_build" ] || die "phai-phs has uncommitted changes: a CD carries only its committed PHS (PHAI_PHS_DIRTY=1 with a TEST build to try them)"
+	phs_commit="$phs_commit+changes"
+fi
+phs_was=$(cat "$server/iso/overlay/usr/share/phai/phs.version" 2>/dev/null || echo "none")
+echo ">>> phs $phs_ver ($phs_commit) from $phs_dir; the last CD's: $phs_was"
+CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld cargo build --offline --release --target "$arch-unknown-linux-musl" --manifest-path "$phs_dir/Cargo.toml" --target-dir "$root/target/phai-phs" -p phs-cli --bin phs || die "phs was not built"
+cp "$root/target/phai-phs/$arch-unknown-linux-musl/release/phs" "$server/iso/overlay/usr/local/bin/phs"
+chmod 0755 "$server/iso/overlay/usr/local/bin/phs"
+mkdir -p "$server/iso/overlay/usr/share/phai"
+printf 'phs %s %s\n' "$phs_ver" "$phs_commit" > "$server/iso/overlay/usr/share/phai/phs.version"
 # the update keys a machine trusts (docs/update-format.md 3, docs/security.md rule 10): a CD for people only the
 # release key (server/keys/phai-release.pub; its secret is kept off this computer), a TEST CD the developer's too
 # (the owner, 2026-12-15: "ทำกุญแจออกรุ่น"); made fresh each build, never kept in the overlay in git
