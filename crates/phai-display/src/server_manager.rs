@@ -148,6 +148,11 @@ impl ServerManagerEvents for ServerManager {
         self.asked = Some(SrvCtl::Open("phai-roles cron"));
     }
 
+    /// แชร์ไฟล์: the office's people, groups and their rights on the shared folders, Phai Directory
+    fn open_dir(&mut self, _sender: &Control) {
+        self.asked = Some(SrvCtl::Open("phai-roles dir"));
+    }
+
     /// ผู้ใช้และ SSH: who may come in and how, Phai SSH
     fn open_ssh(&mut self, _sender: &Control) {
         self.asked = Some(SrvCtl::Open("phai-roles ssh"));
@@ -555,6 +560,9 @@ pub fn live(s: &ServerView) -> Live {
     if page != 5 {
         l.hidden.extend(["open_keys", "open_ssh"].map(String::from));
     }
+    if page != 10 {
+        l.hidden.insert("open_dir".into());
+    }
     if page != 4 {
         l.hidden.extend(RENAME.map(String::from));
         l.hidden.extend(["open_clock", "open_cron"].map(String::from));
@@ -806,8 +814,12 @@ mod tests {
         assert_eq!(live(&s).text.get("share_toggle").map(String::as_str), Some("ปิดแชร์ไฟล์"));
         s.confirm = Some("files".into());
         assert_eq!(live(&s).text.get("share_toggle").map(String::as_str), Some("ยืนยันปิด"));
+        // who may open which folder: ไดเรกทอรีไผ่, beside the switch
+        let d = FORM.rect(r, "open_dir").unwrap();
+        assert!(!live(&s).hidden.contains("open_dir") && d.x >= b.x + b.w && d.y == b.y);
+        assert_eq!(click(r, &s, d.x + 5, d.y + 5), Some(SrvCtl::Open("phai-roles dir")));
         s.page = 2;
-        assert!(live(&s).hidden.contains("share_toggle"));
+        assert!(live(&s).hidden.contains("share_toggle") && live(&s).hidden.contains("open_dir"));
         assert_eq!(click(r, &s, b.x + 5, b.y + 5), None);
     }
     /// The pages' bodies are the form's: on each page what it shows lies inside the window and

@@ -123,6 +123,7 @@ open_clock.Text = Phai Clock
 open_ssh.Text = Phai SSH
 # ตั้งเวลาไผ่
 open_cron.Text = Phai Schedule
+open_dir.Text = Phai Directory
 # เปลี่ยนชื่อเครื่อง
 rename_title.Text = Rename this machine
 # ภาษาอังกฤษตัวเล็ก ตัวเลข และ - เช่น office-2

@@ -20,6 +20,10 @@ phai-ntp = { path = "../phai-ntp" }
 phai-ssh = { path = "../phai-ssh" }
 # Phai Schedule reads crontabs and plans the next run with phai-cron's own reader and planner
 phai-cron = { path = "../phai-cron" }
+# Phai Directory shows the admin pages' form people.phf and reads its buttons as the page does
+phai-admin = { path = "../phai-admin" }
+# its directory in memory on Windows and in tests, changed by the same apply as phaid's
+phai-directory = { path = "../phai-directory" }
 phai-discover = { path = "../phai-discover" }
 phai-ipc = { path = "../phai-ipc" }
 phai-json = { path = "../phai-json" }

@@ -677,6 +677,15 @@ bounds = [448, 470, 200, 38]
 anchor = "left bottom"
 on_click = "open_cron"
 
+# แชร์ไฟล์: who may open which shared folder, in ไดเรกทอรีไผ่ (the page /phai/people's form)
+[[control]]
+kind = "button"
+id = "open_dir"
+text = "ไดเรกทอรีไผ่"
+image = "people"
+bounds = [436, 116, 190, 36]
+on_click = "open_dir"
+
 # ผู้ใช้และ SSH: the server's own (root's) SSH keys in กุญแจ SSH ไผ่, after the owner's password
 [[control]]
 kind = "button"

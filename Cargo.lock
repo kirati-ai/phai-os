@@ -1540,10 +1540,12 @@ dependencies = [
 name = "phai-roles"
 version = "1.0.0"
 dependencies = [
+ "phai-admin",
  "phai-backup",
  "phai-cron",
  "phai-crypto",
  "phai-dhcp",
+ "phai-directory",
  "phai-discover",
  "phai-dns",
  "phai-fw",

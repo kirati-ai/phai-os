@@ -48,6 +48,7 @@ Edition: D = Desktop, S = Server. Icon: where it is today; "draw" means nothing 
 | เครือข่ายไผ่ · Phai Network | `phai-roles net` | Network Connections | S | `assets/apps/net.svg` (drawn 2026-12-12) |
 | ไฟร์วอลล์ไผ่ · Phai Firewall | `phai-roles fw` | Windows Defender Firewall | S | `assets/apps/fw.svg` (a wall with one opening, drawn 2026-12-16) |
 | ตั้งเวลาไผ่ · Phai Schedule | `phai-roles cron` (phai-cron's window) | Task Scheduler | S | `assets/apps/cron.svg` (drawn 2026-12-16) |
+| ไดเรกทอรีไผ่ · Phai Directory | `phai-roles dir` (phaid's directory; the form of /phai/people) | Active Directory Users and Computers | S | `assets/apps/dir.svg` (drawn 2026-12-16) |
 | รีโมทคำสั่งไผ่ · Phai SSH | `phai-roles ssh` (phai-ssh's window) | OpenSSH Server settings | S | `assets/apps/ssh.svg` (drawn 2026-12-16) |
 | นาฬิกาไผ่ · Phai Clock | `phai-roles time` (phai-ntp's window) | Date and Time, w32tm | S | `assets/apps/clock.svg` (drawn 2026-12-16) |
 | ทางเข้าออฟฟิศ · Phai VPN | `phai-roles vpn` | Remote Access (VPN) | S | `assets/apps/vpn.svg` (a shield with a way in; chosen by the owner of three drafts, 2026-12-13) |

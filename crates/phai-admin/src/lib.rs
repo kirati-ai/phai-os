@@ -37,7 +37,7 @@ mod status;
 #[allow(clippy::single_match)] // Studio writes a one-button form's click as a match
 mod status_ui;
 mod message_ui;
-mod people_ui;
+pub mod people_ui;
 mod recover_ui;
 mod shares_ui;
 pub use icons::{icon, FAVICON_SVG};
@@ -1021,7 +1021,7 @@ impl<W: Work> Admin<W> {
     }
 }
 
-mod people;
+pub mod people;
 mod shares;
 #[cfg(test)]
 mod tests;

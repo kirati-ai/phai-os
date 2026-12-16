@@ -190,13 +190,25 @@ fn live(dir: &Value) -> (Live, Names) {
     (live, names)
 }
 
+/// The form filled from the directory `dir`: the page's, and the window's (ไดเรกทอรีไผ่, `phai-roles
+/// dir`), which shows the same form on the Server's screen.
+pub fn filled(dir: &Value) -> Live {
+    live(dir).0
+}
+
+/// `words` on top of the form: done (`good`) or refused; the other line hidden.
+pub fn say(live: &mut Live, good: bool, words: &str) {
+    let (id, other) = if good { ("done", "said") } else { ("said", "done") };
+    live.hidden.remove(id);
+    live.hidden.insert(other.into());
+    live.set_text(id, words);
+}
+
 /// The page, with `message` (done or refused) on top.
 pub fn body(dir: &Value, message: Option<(bool, &str)>) -> String {
     let (mut live, _) = live(dir);
     if let Some((good, words)) = message {
-        let id = if good { "done" } else { "said" };
-        live.hidden.remove(id);
-        live.set_text(id, words);
+        say(&mut live, good, words);
     }
     html::page_with_icons(&FORM, &live, "/phai/people", &[], |n| crate::icons::icon(n, 20))
 }
@@ -216,19 +228,26 @@ pub enum Asked {
 /// A POST of the page read back into the form filled from `dir`: the button pressed and the rows,
 /// choices and words it acts on.
 pub fn asked(dir: &Value, raw: &str) -> Asked {
-    let (mut live, names) = live(dir);
+    let (mut live, _) = live(dir);
     let Some(c) = html::post(&FORM, &mut live, raw) else { return Asked::Page };
+    act(dir, &live, c.on_click)
+}
+
+/// What the button whose `on_click` is given asks of the form as it is (`live`: filled from `dir`,
+/// then chosen and typed in, on the page or in the window): the same `op` and keys either way.
+pub fn act(dir: &Value, live: &Live, on_click: &str) -> Asked {
+    let names = self::live(dir).1;
     let chosen = |live: &Live, id: &str| live.lists.get(id).and_then(|l| l.chosen.map(|i| l.rows[i].id.clone()));
     let picked = |id: &str, names: &[String]| live.combos.get(id).and_then(|k| k.chosen).and_then(|i| names.get(i).cloned());
     let typed = |id: &str| live.edits.get(id).map(|e| e.text.clone()).unwrap_or_default();
     let trimmed = |id: &str| typed(id).trim().to_string();
     let change = |pairs: &[(&str, String)]| Asked::Change(pairs.iter().map(|(k, v)| (k.to_string(), v.clone())).collect());
-    let person = chosen(&live, "people");
-    let group = chosen(&live, "groups");
-    match c.on_click {
+    let person = chosen(live, "people");
+    let group = chosen(live, "groups");
+    match on_click {
         "enable" | "disable" | "remove_person" | "set_password" => {
             let Some(login) = person else { return Asked::Problem("เลือกคนในรายการก่อน") };
-            match c.on_click {
+            match on_click {
                 "enable" => change(&[("op", "set-person".into()), ("login", login), ("enabled", "true".into())]),
                 "disable" => change(&[("op", "set-person".into()), ("login", login), ("enabled", "false".into())]),
                 "remove_person" => change(&[("op", "remove-person".into()), ("login", login)]),
@@ -238,14 +257,14 @@ pub fn asked(dir: &Value, raw: &str) -> Asked {
         "add_person" => change(&[("op", "add-person".into()), ("display", trimmed("person_display")), ("login", trimmed("person_login")), ("password", typed("person_password"))]),
         "add_member" | "remove_member" | "remove_group" => {
             let Some(group) = group else { return Asked::Problem("เลือกกลุ่มในรายการก่อน") };
-            if c.on_click == "remove_group" {
+            if on_click == "remove_group" {
                 return change(&[("op", "remove-group".into()), ("name", group)]);
             }
             let Some(member) = picked("member", &names.member) else { return Asked::Problem("เลือกคนหรือกลุ่มที่จะใส่ก่อน") };
-            change(&[("op", c.on_click.replace('_', "-")), ("group", group), ("member", member)])
+            change(&[("op", on_click.replace('_', "-")), ("group", group), ("member", member)])
         }
         "add_group" => change(&[("op", "add-group".into()), ("display", trimmed("group_display")), ("name", trimmed("group_name"))]),
-        "remove_policy" => match chosen(&live, "policies") {
+        "remove_policy" => match chosen(live, "policies") {
             Some(who) => change(&[("op", "set-policy".into()), ("who", who)]),
             None => Asked::Problem("เลือกนโยบายในรายการก่อน"),
         },
@@ -253,13 +272,13 @@ pub fn asked(dir: &Value, raw: &str) -> Asked {
             let who = picked("policy_who", &names.policy_who).unwrap_or_else(|| "*".into());
             change(&[("op", "set-policy".into()), ("who", who), ("password_min", trimmed("policy_min")), ("lock_minutes", trimmed("policy_lock")), ("deny_programs", trimmed("policy_deny"))])
         }
-        "remove_rule" => match chosen(&live, "rules").and_then(|id| <[String; 3]>::try_from(id.split('\t').map(str::to_string).collect::<Vec<String>>()).ok()) {
+        "remove_rule" => match chosen(live, "rules").and_then(|id| <[String; 3]>::try_from(id.split('\t').map(str::to_string).collect::<Vec<String>>()).ok()) {
             Some([share, path, who]) => change(&[("op", "grant".into()), ("share", share), ("path", path), ("who", who), ("level", "none".into())]),
             None => Asked::Problem("เลือกสิทธิ์ในรายการก่อน"),
         },
         "grant" | "remove_share" => {
             let Some(share) = picked("rule_share", &names.rule_share) else { return Asked::Problem("เพิ่มโฟลเดอร์ที่แชร์ก่อน") };
-            if c.on_click == "remove_share" {
+            if on_click == "remove_share" {
                 return change(&[("op", "remove-share".into()), ("name", share)]);
             }
             let who = picked("rule_who", &names.rule_who).unwrap_or_else(|| "*".into());
@@ -271,27 +290,44 @@ pub fn asked(dir: &Value, raw: &str) -> Asked {
     }
 }
 
+/// A delete's question, for the page's confirm.phf and the window: its title ("ลบคน “...” ?"), what
+/// it does, and what goes with it (none for a share: its folder's files stay).
+pub fn sure(dir: &Value, form: &[(String, String)]) -> (String, &'static str, Vec<String>) {
+    let get = |k: &str| form.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str()).unwrap_or("");
+    let op = get("op");
+    let (name, what) = match op {
+        "remove-person" => (get("login"), "คน"),
+        "remove-group" => (get("name"), "กลุ่ม"),
+        _ => (get("name"), "การแชร์โฟลเดอร์"),
+    };
+    let title = format!("ลบ{what} “{}” ?", who_text(dir, name));
+    let goes = if op == "remove-share" { vec![] } else { uses(dir, name) };
+    let words = if op == "remove-share" {
+        "เลิกแชร์และลบสิทธิ์ทั้งหมดของโฟลเดอร์นี้ ไฟล์ในโฟลเดอร์ไม่ถูกลบ ยังอยู่ในเครื่อง"
+    } else if goes.is_empty() {
+        "ไม่ได้ผูกอยู่กับกลุ่มหรือสิทธิ์ใด"
+    } else {
+        "สิ่งที่จะหายไปพร้อมกัน:"
+    };
+    (title, words, goes)
+}
+
 /// "Sure?" before a delete: what it is, what goes with it, and the button that does it; the
 /// change rides in hidden fields, pressed with `sure` (or `sure=yes`, as before the form).
 pub fn confirm_body(dir: &Value, form: &[(String, String)]) -> String {
     let get = |k: &str| form.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str()).unwrap_or("");
     let op = get("op");
-    let (key, name, what) = match op {
-        "remove-person" => ("login", get("login"), "คน"),
-        "remove-group" => ("name", get("name"), "กลุ่ม"),
-        _ => ("name", get("name"), "การแชร์โฟลเดอร์"),
+    let (key, name) = match op {
+        "remove-person" => ("login", get("login")),
+        _ => ("name", get("name")),
     };
     let mut live = confirm_ui::FORM.live();
-    live.set_text("title", format!("ลบ{what} “{}” ?", who_text(dir, name)));
-    let goes = uses(dir, name);
-    if op == "remove-share" {
-        live.set_text("what", "เลิกแชร์และลบสิทธิ์ทั้งหมดของโฟลเดอร์นี้ ไฟล์ในโฟลเดอร์ไม่ถูกลบ ยังอยู่ในเครื่อง");
-        live.hidden.insert("goes".into());
-    } else if goes.is_empty() {
-        live.set_text("what", "ไม่ได้ผูกอยู่กับกลุ่มหรือสิทธิ์ใด");
+    let (title, words, goes) = sure(dir, form);
+    live.set_text("title", title);
+    live.set_text("what", words);
+    if goes.is_empty() {
         live.hidden.insert("goes".into());
     } else {
-        live.set_text("what", "สิ่งที่จะหายไปพร้อมกัน:");
         let rows = goes.into_iter().enumerate().map(|(i, g)| Row { id: i.to_string(), words: g, ..Row::default() }).collect();
         live.lists.insert("goes".into(), List::new(rows));
         live.off.insert("goes".into());

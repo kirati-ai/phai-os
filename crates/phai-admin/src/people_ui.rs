@@ -31,8 +31,8 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Label, id: "l_groups", text: "กลุ่ม", bounds: [16, 644, 568, 26], anchor: 3, class: "section", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::List, id: "groups", text: "ยังไม่มีกลุ่ม", bounds: [16, 678, 568, 140], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Combo, id: "member", text: "", bounds: [16, 826, 280, 32], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Button, id: "add_member", text: "ใส่ในกลุ่มที่เลือก", bounds: [304, 826, 136, 32], anchor: 3, class: "flat", image: "add", font_size: 0, bold: false, on_click: "add_member" },
-        Control { kind: Kind::Button, id: "remove_member", text: "เอาออกจากกลุ่ม", bounds: [448, 826, 136, 32], anchor: 3, class: "flat", image: "close", font_size: 0, bold: false, on_click: "remove_member" },
+        Control { kind: Kind::Button, id: "add_member", text: "ใส่ในกลุ่ม", bounds: [304, 826, 136, 32], anchor: 3, class: "flat", image: "add", font_size: 0, bold: false, on_click: "add_member" },
+        Control { kind: Kind::Button, id: "remove_member", text: "เอาออก", bounds: [448, 826, 136, 32], anchor: 3, class: "flat", image: "close", font_size: 0, bold: false, on_click: "remove_member" },
         Control { kind: Kind::Button, id: "remove_group", text: "ลบกลุ่ม", bounds: [16, 906, 568, 36], anchor: 3, class: "flat danger", image: "delete", font_size: 0, bold: false, on_click: "remove_group" },
         Control { kind: Kind::Edit, id: "group_display", text: "ชื่อกลุ่ม เช่น ฝ่ายขาย", bounds: [16, 950, 276, 32], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Edit, id: "group_name", text: "ชื่อในระบบ เช่น sales", bounds: [300, 950, 284, 32], anchor: 3, class: "latin", image: "", font_size: 0, bold: false, on_click: "" },
@@ -45,7 +45,7 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Edit, id: "policy_lock", text: "ล็อกจอเมื่อไม่ใช้ (นาที)", bounds: [300, 1270, 284, 32], anchor: 3, class: "numeric", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Edit, id: "policy_deny", text: "โปรแกรมที่ห้ามใช้ เช่น foot", bounds: [16, 1310, 568, 32], anchor: 3, class: "latin", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Button, id: "set_policy", text: "ตั้งนโยบาย", bounds: [16, 1350, 568, 36], anchor: 3, class: "primary", image: "settings", font_size: 0, bold: false, on_click: "set_policy" },
-        Control { kind: Kind::Label, id: "policy_note", text: "ตั้งใหม่แทนนโยบายเดิมของกลุ่มนั้นทั้งหมด คนที่อยู่หลายกลุ่มได้ข้อที่เข้มที่สุด (รหัสยาวที่สุด ล็อกเร็วที่สุด ห้ามทุกโปรแกรมที่กลุ่มใดห้าม) เครื่องเดสก์ท็อปไผ่ได้นโยบายตอนลงชื่อ", bounds: [16, 1394, 568, 40], anchor: 3, class: "muted note", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "policy_note", text: "ตั้งใหม่แทนนโยบายเดิมของกลุ่มนั้นทั้งหมด คนที่อยู่หลายกลุ่มได้ข้อที่เข้มที่สุด (รหัสยาวที่สุด ล็อกเร็วที่สุด ห้ามทุกโปรแกรมที่กลุ่มใดห้าม) เครื่องเดสก์ท็อปไผ่ได้นโยบายตอนลงชื่อ", bounds: [16, 1394, 568, 40], anchor: 3, class: "muted note wrap", image: "", font_size: 9, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "l_shares", text: "โฟลเดอร์ที่แชร์", bounds: [16, 1442, 568, 26], anchor: 3, class: "section", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::List, id: "rules", text: "ยังไม่มีใครมีสิทธิ์ในโฟลเดอร์ที่แชร์", bounds: [16, 1476, 568, 140], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Button, id: "remove_rule", text: "เอาสิทธิ์ที่เลือกออก", bounds: [16, 1624, 568, 36], anchor: 3, class: "flat", image: "close", font_size: 0, bold: false, on_click: "remove_rule" },
@@ -58,7 +58,7 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Edit, id: "share_display", text: "ชื่อที่แสดง เช่น เอกสารบริษัท", bounds: [16, 1792, 276, 32], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Edit, id: "share_name", text: "ชื่อแชร์ เช่น Docs", bounds: [300, 1792, 284, 32], anchor: 3, class: "latin", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Button, id: "add_share", text: "เพิ่มโฟลเดอร์ที่แชร์", bounds: [16, 1832, 568, 36], anchor: 3, class: "primary", image: "add", font_size: 0, bold: false, on_click: "add_share" },
-        Control { kind: Kind::Label, id: "note", text: "“ห้าม” ชนะทุกสิทธิ์ โฟลเดอร์ย่อยได้สิทธิ์ของโฟลเดอร์ข้างบนด้วย ระบบไฟล์ของเครื่องบังคับตามนี้อีกชั้น ทุกการเปลี่ยนถูกบันทึกไว้ใน /var/lib/phai/directory.log", bounds: [16, 1876, 568, 40], anchor: 3, class: "muted note", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "note", text: "“ห้าม” ชนะทุกสิทธิ์ โฟลเดอร์ย่อยได้สิทธิ์ของโฟลเดอร์ข้างบนด้วย ระบบไฟล์ของเครื่องบังคับตามนี้อีกชั้น ทุกการเปลี่ยนถูกบันทึกไว้ใน /var/lib/phai/directory.log", bounds: [16, 1876, 568, 40], anchor: 3, class: "muted note wrap", image: "", font_size: 9, bold: false, on_click: "" },
     ],
 };
 
