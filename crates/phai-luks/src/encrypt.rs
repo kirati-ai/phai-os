@@ -249,14 +249,18 @@ pub fn targets(j: &Journal, cipher: &str, key: &Secret, device: &str, sector_siz
 }
 
 /// A new LUKS2 header for encrypting in place: its bytes (all that goes in front of the data,
-/// [`SHIFT`] of them) with the person's password in keyslot 0 and [`REQUIREMENT`] set, the
-/// header read back, and the volume key.
-pub fn new_header(opts: &FormatOptions, passphrase: &[u8]) -> Result<(Vec<u8>, Luks, Secret)> {
+/// [`SHIFT`] of them) with the person's password in keyslot 0, the recovery key (when given, with
+/// its key derivation) in the next at priority 2, and [`REQUIREMENT`] set, the header read back,
+/// and the volume key.
+pub fn new_header(opts: &FormatOptions, passphrase: &[u8], recovery: Option<(&[u8], crate::luks::NewKdf)>) -> Result<(Vec<u8>, Luks, Secret)> {
     if opts.data_offset != SHIFT {
         return Err(Error::Unsupported("the data offset must be the shift".into()));
     }
     let mut disk = vec![0u8; (SHIFT + 1024 * 1024) as usize];
     let (mut l, key) = Luks::format(&mut disk, opts, passphrase)?;
+    if let Some((r, kdf)) = recovery {
+        l.add_keyslot(&mut disk, &key, r, kdf, Some(2))?;
+    }
     set_requirement(&mut l, &mut disk, true)?;
     disk.truncate(SHIFT as usize);
     Ok((disk, l, key))
@@ -895,7 +899,9 @@ mod tests {
     #[test]
     fn the_header_file() {
         let opts = FormatOptions { kdf: crate::luks::NewKdf::Pbkdf2 { hash: phai_crypto::pbkdf2::Hash::Sha256, iterations: 1000 }, digest_iterations: 1000, label: "phai-root".into(), ..FormatOptions::default() };
-        let (bytes, l, key) = new_header(&opts, b"phai-\xe0\xb9\x84\xe0\xb8\x9c\xe0\xb9\x88").unwrap();
+        let rk = crate::recovery::from_bytes(&[7; 16]);
+        let kdf = crate::luks::NewKdf::Pbkdf2 { hash: phai_crypto::pbkdf2::Hash::Sha256, iterations: 1000 };
+        let (bytes, l, key) = new_header(&opts, b"phai-\xe0\xb9\x84\xe0\xb8\x9c\xe0\xb9\x88", Some((rk.bytes(), kdf))).unwrap();
         assert_eq!(bytes.len() as u64, SHIFT);
         assert_eq!(l.meta.config.requirements, vec![REQUIREMENT.to_string()]);
         assert!(l.meta.unknown_requirements().is_empty());
@@ -905,6 +911,9 @@ mod tests {
         v.resize((SHIFT + (1 << 20)) as usize, 0);
         let (_, k2) = back.unlock(&mut v, "phai-ไผ่".as_bytes(), &crate::luks::Limits::default()).unwrap();
         assert_eq!(k2.bytes(), key.bytes());
+        // the recovery key opens it too, from its own keyslot
+        let (slot, k3) = back.unlock(&mut v, rk.bytes(), &crate::luks::Limits::default()).unwrap();
+        assert_eq!((slot, k3.bytes()), (1, key.bytes()));
         assert!(check_header_file(&bytes, "00000000-0000-0000-0000-000000000000").is_err());
         assert!(check_header_file(&bytes[..4096], &l.header.uuid).is_err());
         set_requirement(&mut back, &mut v, false).unwrap();

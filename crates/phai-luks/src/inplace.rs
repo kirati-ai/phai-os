@@ -90,7 +90,10 @@ fn status(j: &Journal, left: u64) {
 /// `encrypt-start`: the header file (the password from standard input in keyslot 0), the
 /// journal, the service, the initramfs with the disk's lock and the boot entries' `luks=`. The
 /// next boot makes room and the work begins.
-pub fn start(kdf: phai_luks::luks::NewKdf, pass: &Secret) -> Result<ExitCode, String> {
+pub fn start(kdf: phai_luks::luks::NewKdf, pass: &Secret, recovery: Option<(&Secret, phai_luks::luks::NewKdf)>) -> Result<ExitCode, String> {
+    if let Some((r, _)) = recovery {
+        phai_luks::recovery::check(r.bytes()).map_err(|_| "the second line is not a recovery key (48 digits, phai-luks recovery-new makes one)")?;
+    }
     esp_ok()?;
     if linux::read_journal(ESP).is_some() {
         return Err("an encryption or decryption is already going on (phai-luks encrypt-status)".into());
@@ -120,7 +123,7 @@ pub fn start(kdf: phai_luks::luks::NewKdf, pass: &Secret) -> Result<ExitCode, St
         }
     }
     let opts = FormatOptions { kdf, label: "phai-root".into(), ..FormatOptions::default() };
-    let (bytes, l, key) = encrypt::new_header(&opts, pass.bytes()).map_err(|e| e.to_string())?;
+    let (bytes, l, key) = encrypt::new_header(&opts, pass.bytes(), recovery.map(|(r, k)| (r.bytes(), k))).map_err(|e| e.to_string())?;
     drop(key);
     let j = Journal::new(Direction::Encrypt, &partuuid, &l.header.uuid, part_bytes).map_err(|e| e.to_string())?;
     linux::write_whole(&format!("{ESP}/{HEADER_FILE}"), &bytes).map_err(|e| format!("{ESP}/{HEADER_FILE}: {e}"))?;
@@ -369,7 +372,7 @@ fn finish_decrypt(j: &Journal) -> Result<(), String> {
 
 /// `decrypt-start`: the header copied into the file first (its place is written over), the
 /// journal, phai-move from the root's key, the service; then the work begins at once.
-pub fn decrypt() -> Result<ExitCode, String> {
+pub fn decrypt(pass: Option<&Secret>) -> Result<ExitCode, String> {
     esp_ok()?;
     if linux::read_journal(ESP).is_some() {
         return Err("an encryption or decryption is already going on (phai-luks encrypt-status)".into());
@@ -405,6 +408,13 @@ pub fn decrypt() -> Result<ExitCode, String> {
     if !l.verify_key(key.bytes()) {
         return Err("phai-root's key is not this header's".into());
     }
+    // asked from a window: only with the disk's password (or its recovery key)
+    if let Some(pass) = pass {
+        let (_, k) = l.unlock(&mut v, pass.bytes(), &phai_luks::luks::Limits::for_this_machine()).map_err(|_| "the password is not this disk's: nothing was changed")?;
+        if k.bytes() != key.bytes() {
+            return Err("the password opens another key: nothing was changed".into());
+        }
+    }
     encrypt::set_requirement(&mut l, &mut v, true).map_err(|e| e.to_string())?;
     v.truncate(SHIFT as usize);
     let partuuid = linux::partuuid(part.trim_start_matches("/dev/")).map_err(|e| e.to_string())?;
@@ -430,4 +440,30 @@ pub fn decrypt() -> Result<ExitCode, String> {
     status(&j, 0);
     println!("decrypting {part} ({} chunks of {} MiB)", fs_bytes.div_ceil(CHUNK), CHUNK >> 20);
     carry_on()
+}
+
+/// `recovery-new`: the encrypted root's recovery key replaced (the old one lost or seen by someone):
+/// the disk's password opens the header in front, the new key (its 48 digits) is added at priority
+/// 2 first, then every other recovery keyslot is removed, so the disk never has none. Not while an
+/// encryption or decryption goes on (the keys are then in the header file, which ends it anyway).
+pub fn recovery_new(pass: &Secret, new: &Secret, kdf: phai_luks::luks::NewKdf) -> Result<ExitCode, String> {
+    phai_luks::recovery::check(new.bytes()).map_err(|_| "the second line is not a recovery key (48 digits)")?;
+    if linux::read_journal(ESP).is_some() {
+        return Err("an encryption or decryption is going on: the recovery key is changed after it".into());
+    }
+    let part = linux::root_partition().map_err(|_| "the root is not on /dev/mapper/phai-root: not encrypted by Phai")?;
+    let mut f = std::fs::OpenOptions::new().read(true).write(true).open(&part).map_err(|e| format!("{part}: {e}"))?;
+    let mut l = Luks::read(&mut f).map_err(|e| format!("{part}: {e}"))?;
+    let (slot, key) = l.unlock(&mut f, pass.bytes(), &phai_luks::luks::Limits::for_this_machine()).map_err(|_| "the password is not this disk's: nothing was changed")?;
+    if l.meta.keyslots.iter().any(|k| k.id == slot && k.priority == 2) {
+        return Err("that is the recovery key: type the disk's password".into());
+    }
+    let old: Vec<u32> = l.meta.keyslots.iter().filter(|k| k.priority == 2).map(|k| k.id).collect();
+    let added = l.add_keyslot(&mut f, &key, new.bytes(), kdf, Some(2)).map_err(|e| e.to_string())?;
+    for id in old {
+        l.remove_keyslot(&mut f, id, false).map_err(|e| format!("the new key is in keyslot {added}, the old one in {id} could not be removed: {e}"))?;
+    }
+    f.sync_all().map_err(|e| format!("{part}: {e}"))?;
+    println!("the recovery key replaced (keyslot {added})");
+    Ok(ExitCode::SUCCESS)
 }

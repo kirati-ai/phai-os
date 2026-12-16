@@ -18,7 +18,7 @@ pub const VERSION: u64 = 1;
 /// The largest body a frame may carry (docs/ipc.md section 2).
 pub const MAX_FRAME: usize = 1 << 20;
 /// The commands of version 1 (docs/ipc.md section 5); anything else is `unknown-command`.
-pub const COMMANDS: [&str; 26] = ["ping", "version", "status", "backup", "restore", "update", "office-pin", "office-machines", "office-remove", "office-join", "office-leave", "office-find", "office-sign-in", "office-sign-out", "office-password", "dir-show", "dir-change", "dir-access", "services", "service-on", "service-off", "net-set", "set-hostname", "cert-revoke", "cert-issue", "ca-step"];
+pub const COMMANDS: [&str; 34] = ["ping", "version", "status", "backup", "restore", "update", "office-pin", "office-machines", "office-remove", "office-join", "office-leave", "office-find", "office-sign-in", "office-sign-out", "office-password", "dir-show", "dir-change", "dir-access", "services", "service-on", "service-off", "net-set", "set-hostname", "cert-revoke", "cert-issue", "ca-step", "disk-state", "disk-recovery-key", "disk-recovery-kept", "disk-recovery-save", "disk-encrypt", "disk-decrypt", "disk-recovery-new", "disk-cancel"];
 
 /// The type of an argument (docs/ipc.md section 5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,6 +48,8 @@ pub fn command_args(cmd: &str) -> &'static [(&'static str, Arg)] {
         "cert-issue" => &[("csr", Arg::Text), ("days", Arg::Text)],
         "ca-step" => &[("step", Arg::Text)],
         "cert-revoke" => &[("serial", Arg::Text), ("machine", Arg::Text), ("why", Arg::Text)],
+        "disk-recovery-save" => &[("to", Arg::Text)],
+        "disk-encrypt" | "disk-decrypt" | "disk-recovery-new" => &[("password", Arg::Text)],
         _ => &[],
     }
 }
@@ -68,6 +70,7 @@ pub fn required_args(cmd: &str) -> &'static [&'static str] {
         "set-hostname" => &["name"],
         "cert-issue" => &["csr"],
         "ca-step" => &["step"],
+        "disk-encrypt" | "disk-decrypt" | "disk-recovery-new" => &["password"],
         _ => &[],
     }
 }

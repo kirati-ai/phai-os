@@ -16,7 +16,10 @@
 //!   phai-luks encrypt-run                    the service's: carries the work on (each boot)
 //!   phai-luks encrypt-status                 PERMILLE SECONDS_LEFT DIRECTION STAGE, or none
 //!   phai-luks encrypt-cancel                 only before the boot has begun it
-//!   phai-luks decrypt-start                  the encrypted root back to plain, at once
+//!   phai-luks encrypt-start ...              a second line on stdin: the recovery key (recovery-key)
+//!   phai-luks decrypt-start [--password-stdin]   the encrypted root back to plain, at once
+//!   phai-luks recovery-key                   a new recovery key printed (48 digits, 8 groups)
+//!   phai-luks recovery-new                   stdin: the password, the new recovery key: replaced
 //!
 //! A passphrase is the first line of standard input (without its newline), or the whole of
 //! `--key-file FILE`. It is never an argument (arguments are visible to every process).
@@ -31,7 +34,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 fn usage() -> ExitCode {
-    eprintln!("usage: phai-luks format|dump|open|close|add-key|remove-key|check|xts|encrypt-start|encrypt-run|encrypt-status|encrypt-cancel|decrypt-start ... (see the source's head)");
+    eprintln!("usage: phai-luks format|dump|open|close|add-key|remove-key|check|xts|encrypt-start|encrypt-run|encrypt-status|encrypt-cancel|decrypt-start|recovery-key|recovery-new ... (see the source's head)");
     ExitCode::from(64)
 }
 
@@ -238,9 +241,27 @@ fn run() -> Result<ExitCode, String> {
         }
         #[cfg(target_os = "linux")]
         ("encrypt-start", 1) => {
-            let input = Input::read(&args, 1).map_err(|e| e.to_string())?;
+            let input = Input::read(&args, 2).map_err(|e| e.to_string())?;
             let pass = input.lines.first().ok_or("no password on standard input")?;
-            inplace::start(new_kdf(&args, false)?, pass)
+            let recovery = match input.lines.get(1) {
+                Some(r) => Some((r, new_kdf(&args, true)?)),
+                None => None,
+            };
+            inplace::start(new_kdf(&args, false)?, pass, recovery)
+        }
+        ("recovery-key", 1) => {
+            // a new key to show and keep before it is given to encrypt-start or recovery-new
+            println!("{}", phai_luks::recovery::text(&phai_luks::recovery::new().map_err(err)?));
+            Ok(ExitCode::SUCCESS)
+        }
+        #[cfg(target_os = "linux")]
+        ("recovery-new", 1) => {
+            let input = Input::read(&args, 2).map_err(|e| e.to_string())?;
+            let (Some(pass), Some(new)) = (input.lines.first(), input.lines.get(1)) else {
+                return Err("the password and the new recovery key on standard input, a line each".into());
+            };
+            let digits = Secret::new(new.bytes().iter().copied().filter(u8::is_ascii_digit).collect());
+            inplace::recovery_new(pass, &digits, new_kdf(&args, true)?)
         }
         #[cfg(target_os = "linux")]
         ("encrypt-run", 1) => inplace::carry_on(),
@@ -249,7 +270,15 @@ fn run() -> Result<ExitCode, String> {
         #[cfg(target_os = "linux")]
         ("encrypt-cancel", 1) => inplace::cancel(),
         #[cfg(target_os = "linux")]
-        ("decrypt-start", 1) => inplace::decrypt(),
+        ("decrypt-start", 1) => {
+            // --password-stdin: from a window, the disk's password checked first
+            if args.flag("password-stdin") {
+                let input = Input::read(&args, 1).map_err(|e| e.to_string())?;
+                inplace::decrypt(Some(input.lines.first().ok_or("no password on standard input")?))
+            } else {
+                inplace::decrypt(None)
+            }
+        }
         ("open", 3) => open(&args),
         ("close", 2) => close(&args.words[1]),
         _ => Ok(usage()),
