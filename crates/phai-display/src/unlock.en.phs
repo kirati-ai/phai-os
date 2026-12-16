@@ -1,0 +1,17 @@
+# Unlock (ปลดล็อกดิสก์) in en: key = words, a line each (Phai Studio, docs/phaiform.md "ตารางคำ").
+# An empty one shows the form's own words. \n is a new line.
+
+# ปลดล็อกดิสก์
+form.Title = Unlock the disk
+# ดิสก์นี้เข้ารหัสไว้
+title.Text = This disk is encrypted
+# ใส่รหัสผ่านของดิสก์ หรือกุญแจกู้คืน
+asks.Text = Type the disk's password or its recovery key
+# กด Enter เพื่อปลดล็อก · ~ สลับไทย/อังกฤษ
+hint.Text = Press Enter to unlock · ~ switches Thai/English
+# กำลังตรวจรหัส...
+busy.Text = Checking...
+# รหัสไม่ถูกต้อง ลองอีกครั้ง
+wrong.Text = Wrong password, try again
+# ดิสก์ของระบบ · 20 GB
+disk.Text = The system's disk · 20 GB

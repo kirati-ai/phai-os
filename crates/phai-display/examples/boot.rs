@@ -30,4 +30,16 @@ fn main() {
     phai_display::shell::boot_trouble(&mut c, &mut look, "เข้าเดสก์ท็อปไม่สำเร็จ", &["networking".to_string(), "phai-display".to_string()], false);
     let rgba: Vec<u8> = c.px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255]).collect();
     std::fs::write(format!("{dir}/boot-trouble.png"), phai_icon::png::encode(&phai_icon::draw::Image { width: w, height: h, rgba })).expect("write");
+    // the disk's lock (ข3), as `phai-splash --unlock` shows it: typing, then a wrong try, then waiting
+    let disk = phai_display::unlock::disk_line("phai-root", 20_000_000_000);
+    for (name, u) in [
+        ("typing", phai_display::unlock::Unlock { typed: 9, disk: disk.clone(), ..Default::default() }),
+        ("wrong", phai_display::unlock::Unlock { wrong: true, thai: true, disk: disk.clone(), ..Default::default() }),
+        ("wait", phai_display::unlock::Unlock { wrong: true, wait: 16, disk: disk.clone(), ..Default::default() }),
+    ] {
+        c.copy_from(&ground);
+        phai_display::unlock::draw(&mut c, &mut look, &u);
+        let rgba: Vec<u8> = c.px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255]).collect();
+        std::fs::write(format!("{dir}/unlock-{name}.png"), phai_icon::png::encode(&phai_icon::draw::Image { width: w, height: h, rgba })).expect("write");
+    }
 }

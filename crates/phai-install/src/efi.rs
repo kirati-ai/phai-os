@@ -72,6 +72,82 @@ pub fn description_of(option: &[u8]) -> Option<String> {
     String::from_utf16(&words).ok()
 }
 
+/// The command line an EFI_LOAD_OPTION carries (its optional data, UCS-2); None when it has none
+/// or it is not text.
+pub fn cmdline_of(option: &[u8]) -> Option<String> {
+    let path_len = u16::from_le_bytes(option.get(4..6)?.try_into().ok()?) as usize;
+    let desc_words = option.get(6..)?.as_chunks::<2>().0.iter().position(|c| *c == [0, 0])?;
+    let data = option.get(6 + (desc_words + 1) * 2 + path_len..)?;
+    let words: Vec<u16> = data.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).take_while(|w| *w != 0).collect();
+    if words.is_empty() {
+        return None;
+    }
+    String::from_utf16(&words).ok()
+}
+
+/// The same EFI_LOAD_OPTION (attributes, description, device path kept) with `cmdline` as its
+/// command line.
+pub fn with_cmdline(option: &[u8], cmdline: &str) -> Option<Vec<u8>> {
+    let path_len = u16::from_le_bytes(option.get(4..6)?.try_into().ok()?) as usize;
+    let desc_words = option.get(6..)?.as_chunks::<2>().0.iter().position(|c| *c == [0, 0])?;
+    let keep = 6 + (desc_words + 1) * 2 + path_len;
+    let mut b = option.get(..keep)?.to_vec();
+    b.extend(cmdline.encode_utf16().flat_map(|u| u.to_le_bytes()));
+    b.extend_from_slice(&[0, 0]);
+    Some(b)
+}
+
+/// `key=value`, or `key` alone for a flag (an empty value: `quiet`).
+fn arg(key: &str, value: &str) -> String {
+    if value.is_empty() { key.to_string() } else { format!("{key}={value}") }
+}
+
+/// `line` with the argument `key=...` set to `value` (in its place, or added at the end), or
+/// taken out (`None`); an encrypted root (`luks`) is booted by Phai's initramfs only (mkinitfs's
+/// cannot open it), so its entries' initramfs becomes Phai's.
+pub fn set_arg(line: &str, key: &str, value: Option<&str>) -> String {
+    let mut words: Vec<String> = Vec::new();
+    let mut placed = false;
+    for w in line.split_whitespace() {
+        if w == key || w.split_once('=').is_some_and(|(k, _)| k == key) {
+            if let (Some(v), false) = (value, placed) {
+                words.push(arg(key, v));
+                placed = true;
+            }
+            continue;
+        }
+        words.push(w.to_string());
+    }
+    if let (Some(v), false) = (value, placed) {
+        words.push(arg(key, v));
+    }
+    let mut out = words.join(" ");
+    if key == "luks" && value.is_some() {
+        out = out.replace("\\initramfs-lts", "\\initramfs-phai").replace("/initramfs-lts", "/initramfs-phai");
+    }
+    out
+}
+
+/// syslinux's extlinux.conf with `key` set (or taken out) on every APPEND line, and Phai's
+/// initramfs on every INITRD line when the root is encrypted (as [`set_arg`]).
+pub fn extlinux_set_arg(conf: &str, key: &str, value: Option<&str>) -> String {
+    let mut out = String::with_capacity(conf.len() + 64);
+    for l in conf.split_inclusive('\n') {
+        let body = l.trim_end_matches(['\r', '\n']);
+        let end = &l[body.len()..];
+        let indent = &body[..body.len() - body.trim_start().len()];
+        let t = body.trim_start();
+        if let Some(args) = t.strip_prefix("APPEND ").or_else(|| (t == "APPEND").then_some("")) {
+            out += &format!("{indent}APPEND {}{end}", set_arg(args, key, value));
+        } else if t.starts_with("INITRD ") && key == "luks" && value.is_some() {
+            out += &format!("{}{end}", body.replace("/initramfs-lts", "/initramfs-phai"));
+        } else {
+            out += l;
+        }
+    }
+    out
+}
+
 /// The kernel's command line on a UEFI machine: the initrds the EFI stub loads from the same
 /// partition (paths with backslashes, from its root), then the system's own arguments.
 pub fn cmdline(initrds: &[&str], args: &str) -> String {
@@ -166,6 +242,44 @@ mod linux {
         Ok(n)
     }
 
+    /// `key` set to `value` (or taken out) on the command line of every boot entry of Phai's
+    /// (its kernel \\vmlinuz-lts with a root= on its line); what each became, by number.
+    pub fn set_boot_arg(key: &str, value: Option<&str>) -> io::Result<Vec<(u16, String)>> {
+        if std::fs::read_dir(EFIVARS).map(|mut d| d.next().is_none()).unwrap_or(true) {
+            let _ = std::process::Command::new("mount").args(["-t", "efivarfs", "efivarfs", EFIVARS]).status();
+        }
+        let mut done = Vec::new();
+        let mut names: Vec<String> = std::fs::read_dir(EFIVARS)?.flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+        names.sort();
+        for name in names {
+            let Some(hex) = name.strip_prefix("Boot").and_then(|r| r.strip_suffix(&format!("-{GLOBAL}"))) else { continue };
+            let Ok(n) = u16::from_str_radix(hex, 16) else { continue };
+            if hex.len() != 4 {
+                continue;
+            }
+            let Some(opt) = read_var(&format!("Boot{hex}")) else { continue };
+            let Some(line) = cmdline_of(&opt) else { continue };
+            let path: Vec<u16> = vmlinuz_utf16();
+            // the file path's words start at an even byte (after the attributes, the length and
+            // the UCS-2 description)
+            let ours = opt.as_chunks::<2>().0.windows(path.len()).any(|w| w.iter().map(|c| u16::from_le_bytes(*c)).eq(path.iter().copied()));
+            if !ours || !line.split_whitespace().any(|w| w.starts_with("root=")) {
+                continue;
+            }
+            let new = set_arg(&line, key, value);
+            if new != line {
+                let Some(o) = with_cmdline(&opt, &new) else { continue };
+                write_var(&format!("Boot{hex}"), &o)?;
+            }
+            done.push((n, new));
+        }
+        Ok(done)
+    }
+
+    fn vmlinuz_utf16() -> Vec<u16> {
+        "\\vmlinuz-lts".encode_utf16().collect()
+    }
+
     /// The machine was started by UEFI (Linux has /sys/firmware/efi then).
     pub fn booted_by_uefi() -> bool {
         std::path::Path::new("/sys/firmware/efi").exists()
@@ -192,7 +306,7 @@ mod linux {
 }
 
 #[cfg(target_os = "linux")]
-pub use linux::{add_entry, booted_by_uefi, partition_of};
+pub use linux::{add_entry, booted_by_uefi, partition_of, set_boot_arg};
 
 #[cfg(not(target_os = "linux"))]
 pub fn add_entry(_: &str, _: &[u8], _: bool) -> io::Result<u16> {
@@ -238,6 +352,44 @@ mod tests {
         let opt = &o[desc_end + path_len..];
         let words: Vec<u16> = opt.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|w| *w != 0).collect();
         assert_eq!(String::from_utf16(&words).unwrap(), cmd);
+    }
+
+    /// ข3/ข4: an entry's command line read back and changed, the rest of the entry kept; an
+    /// argument put in its place or added, taken out, never twice; an encrypted root's entries
+    /// booted by Phai's initramfs.
+    #[test]
+    fn a_boot_entrys_command_line_changed() {
+        let line = cmdline(&["/amd-ucode.img", "/initramfs-lts"], "root=LABEL=phai-root quiet");
+        let o = load_option("Phai Server (recovery)", &part(), "\\vmlinuz-lts", &line);
+        assert_eq!(cmdline_of(&o).as_deref(), Some(line.as_str()));
+        let u = "0b3f7c2e-1d4a-4f6b-9c8d-7e6f5a4b3c2d";
+        let new = set_arg(&line, "luks", Some(&format!("UUID={u}")));
+        assert_eq!(new, format!("initrd=\\amd-ucode.img initrd=\\initramfs-phai root=LABEL=phai-root quiet luks=UUID={u}"));
+        let o2 = with_cmdline(&o, &new).unwrap();
+        assert_eq!(cmdline_of(&o2).as_deref(), Some(new.as_str()));
+        assert_eq!(description_of(&o2).as_deref(), Some("Phai Server (recovery)"));
+        assert_eq!(&o2[..o2.len() - (new.len() + 1) * 2], &o[..o.len() - (line.len() + 1) * 2], "attributes, description and path kept");
+        // again: in its place, once
+        let again = set_arg(&new, "luks", Some("UUID=x"));
+        assert_eq!(again.matches("luks=").count(), 1);
+        assert!(again.ends_with("quiet luks=UUID=x"));
+        assert_eq!(set_arg("luks=a root=b luks=c", "luks", Some("d")), "luks=d root=b");
+        // out
+        assert_eq!(set_arg(&new, "luks", None), "initrd=\\amd-ucode.img initrd=\\initramfs-phai root=LABEL=phai-root quiet");
+        assert_eq!(set_arg("luksx=1 luks", "luks", None), "luksx=1");
+        assert_eq!(set_arg("root=a", "quiet", Some("")), "root=a quiet");
+        assert_eq!(cmdline_of(&load_option("x", &part(), "\\vmlinuz-lts", "")), None);
+        assert_eq!(cmdline_of(&[1, 0]), None);
+    }
+
+    #[test]
+    fn extlinux_entries_changed() {
+        let conf = "DEFAULT phai-initramfs\nLABEL phai\n  LINUX /vmlinuz-lts\n  INITRD /amd-ucode.img,/initramfs-lts\n  APPEND root=LABEL=phai-root quiet\nLABEL phai-initramfs\n  INITRD /amd-ucode.img,/initramfs-phai\n  APPEND root=LABEL=phai-root quiet luks=old\n";
+        let c = extlinux_set_arg(conf, "luks", Some("UUID=u"));
+        assert_eq!(c, "DEFAULT phai-initramfs\nLABEL phai\n  LINUX /vmlinuz-lts\n  INITRD /amd-ucode.img,/initramfs-phai\n  APPEND root=LABEL=phai-root quiet luks=UUID=u\nLABEL phai-initramfs\n  INITRD /amd-ucode.img,/initramfs-phai\n  APPEND root=LABEL=phai-root quiet luks=UUID=u\n");
+        let back = extlinux_set_arg(&c, "luks", None);
+        assert!(!back.contains("luks") && back.contains("INITRD /amd-ucode.img,/initramfs-phai"));
+        assert_eq!(extlinux_set_arg("APPEND\r\n", "luks", Some("u")), "APPEND luks=u\r\n");
     }
 
     #[test]

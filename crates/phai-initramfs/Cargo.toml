@@ -9,3 +9,5 @@ license.workspace = true
 
 [dependencies]
 phai-gzip = { path = "../phai-gzip" }
+phai-input = { path = "../phai-input" }
+phai-luks = { path = "../phai-luks" }

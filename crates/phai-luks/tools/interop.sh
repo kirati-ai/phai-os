@@ -16,6 +16,12 @@
 set -u
 DEV=${1:?the disk to destroy}
 PL=${2:-/root/phai-luks}
+# never the system's disk: disks' names change between boots (sda and sdb swapped on the VM)
+name=${DEV#/dev/}
+if grep -q "^/dev/$name" /proc/mounts || grep -q "^/dev/$name" /proc/swaps || ls /sys/class/block/"$name"/holders/* >/dev/null 2>&1 \
+	|| [ "$(ls -d /sys/class/block/"$name"/"$name"* 2>/dev/null)" ]; then
+	echo "$DEV is in use or has partitions: not a test disk"; exit 2
+fi
 pass=0 fail=0
 ok() { echo "PASS $*"; pass=$((pass + 1)); }
 no() { echo "FAIL $*"; fail=$((fail + 1)); }

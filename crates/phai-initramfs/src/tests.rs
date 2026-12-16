@@ -288,3 +288,42 @@ fn a_swap_files_file_system_found_by_its_uuid() {
     assert_eq!(swap::find(&sys, &dev, &swap::Spec::Label("phai-root".into()), 4096).unwrap().name, "vda2");
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// ข3: the encrypted root's disk on the command line, by its LUKS2 UUID (as `UUID=` or alone) or
+/// its path; anything else is no disk (the boot then looks for the root as usual and says so).
+#[test]
+fn the_encrypted_roots_disk_on_the_command_line() {
+    let u = "0B3F7C2E-1D4A-4F6B-9C8D-7E6F5A4B3C2D";
+    assert_eq!(parse_cmdline(&format!("root=LABEL=phai-root luks=UUID={u} quiet")).luks, Some(Luks::Uuid(u.to_ascii_lowercase())));
+    assert_eq!(parse_cmdline(&format!("luks={u}")).luks, Some(Luks::Uuid(u.to_ascii_lowercase())));
+    assert_eq!(parse_cmdline("luks=/dev/nvme0n1p2").luks, Some(Luks::Path("/dev/nvme0n1p2".into())));
+    for bad in ["luks=", "luks=UUID=1234", "luks=/dev/../etc/shadow", "luks=sda2"] {
+        assert_eq!(parse_cmdline(bad).luks, None, "{bad}");
+    }
+    assert_eq!(parse_cmdline("root=LABEL=phai-root").luks, None);
+}
+
+/// Wrong passwords: two slips free, then the wait doubles to a minute and stays there, however
+/// many (no overflow at the four-billionth).
+#[test]
+fn the_wait_after_wrong_passwords() {
+    let w: Vec<u32> = (0..10).map(wait_after).collect();
+    assert_eq!(w, [0, 0, 0, 2, 4, 8, 16, 32, 60, 60]);
+    assert_eq!(wait_after(u32::MAX), 60);
+    assert_eq!(wait_after(40), 60);
+}
+
+/// A recovery key as people type it: groups with spaces or dashes, Thai digits, or the Thai
+/// layout's number row (Kedmanee's ๅ/-ภถุึคตจ are 1 to 0); a password with a letter in it, or
+/// digits alone, is left as typed.
+#[test]
+fn a_recovery_key_as_people_type_it() {
+    assert_eq!(recovery_form("123456-789012-345678").as_deref(), Some(&b"123456789012345678"[..]));
+    assert_eq!(recovery_form("1234 5678 9012").as_deref(), Some(&b"123456789012"[..]));
+    assert_eq!(recovery_form("๑๒๓๔๕๖๗๘๙๐").as_deref(), Some(&b"1234567890"[..]));
+    assert_eq!(recovery_form("ๅ/-ภถุึคตจ").as_deref(), Some(&b"1234567890"[..]));
+    assert_eq!(recovery_form("1234567890"), None);
+    assert_eq!(recovery_form("pass word-1"), None);
+    assert_eq!(recovery_form("12-34"), None, "too short to be a key");
+    assert_eq!(recovery_form(""), None);
+}

@@ -205,8 +205,18 @@ pub mod sys {
         fn ioctl(fd: i32, req: u64, arg: *mut u8) -> i32;
     }
 
+    /// device-mapper's control node; dm-crypt loaded first when it is not there yet (on a running
+    /// system, by modprobe; Phai's initramfs loads it itself, and has no modprobe). Said plainly
+    /// when there is still none.
     fn control() -> io::Result<std::fs::File> {
-        OpenOptions::new().read(true).write(true).open("/dev/mapper/control")
+        let open = || OpenOptions::new().read(true).write(true).open("/dev/mapper/control");
+        match open() {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                let _ = std::process::Command::new("modprobe").arg("dm_crypt").stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
+                open().map_err(|_| io::Error::new(io::ErrorKind::NotFound, "device-mapper is not loaded (no /dev/mapper/control: the dm_mod and dm_crypt modules)"))
+            }
+            r => r,
+        }
     }
 
     /// One ioctl on device-mapper's control device; the buffer gets the kernel's answer.

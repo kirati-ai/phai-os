@@ -77,13 +77,7 @@ impl Input {
 
 /// The most Argon2 may take here: three quarters of the memory, at most 4 GiB.
 fn limits() -> Limits {
-    let mut l = Limits::default();
-    if let Ok(m) = std::fs::read_to_string("/proc/meminfo") {
-        if let Some(kib) = m.lines().find(|x| x.starts_with("MemTotal:")).and_then(|x| x.split_whitespace().nth(1)).and_then(|x| x.parse::<u64>().ok()) {
-            l.max_argon2_kib = (kib * 3 / 4).min(l.max_argon2_kib as u64) as u32;
-        }
-    }
-    l
+    Limits::for_this_machine()
 }
 
 fn new_kdf(args: &Args, recovery: bool) -> Result<NewKdf, String> {
@@ -110,6 +104,27 @@ fn open_rw(path: &str) -> std::io::Result<std::fs::File> {
     std::fs::OpenOptions::new().read(true).write(true).open(path)
 }
 
+/// The device for `format`, which destroys it: opened exclusively (O_EXCL on a block device), so
+/// the kernel refuses one that is mounted, swapped on, a mapping's or a RAID's (EBUSY). The disks'
+/// names change between boots (sda and sdb swapped on the test VM, 2026-12-16): a name typed from
+/// an earlier boot must not wipe the system's own disk.
+fn open_exclusive(path: &str) -> Result<std::fs::File, String> {
+    let mut o = std::fs::OpenOptions::new();
+    o.read(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.custom_flags(0o200); // O_EXCL
+    }
+    o.open(path).map_err(|e| {
+        if e.raw_os_error() == Some(16) {
+            format!("{path} is in use (mounted, swap, or held by a mapping): not formatted")
+        } else {
+            format!("{path}: {e}")
+        }
+    })
+}
+
 fn run() -> Result<ExitCode, String> {
     let args = parse_args();
     let Some(cmd) = args.words.first().map(String::as_str) else { return Ok(usage()) };
@@ -134,7 +149,7 @@ fn run() -> Result<ExitCode, String> {
             }
             let input = Input::read(&args, 1).map_err(|e| e.to_string())?;
             let pass = input.lines.first().ok_or("no passphrase on standard input")?;
-            let mut f = open_rw(&args.words[1]).map_err(|e| format!("{}: {e}", args.words[1]))?;
+            let mut f = open_exclusive(&args.words[1])?;
             let (l, _key) = Luks::format(&mut f, &opts, pass.bytes()).map_err(err)?;
             println!("formatted {} as LUKS2, UUID {}", args.words[1], l.header.uuid);
             Ok(ExitCode::SUCCESS)

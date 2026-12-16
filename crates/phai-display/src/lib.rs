@@ -42,6 +42,8 @@ pub mod setup_end;
 pub mod setup_end_ui;
 pub mod setup_machine;
 pub mod setup_machine_ui;
+pub mod unlock;
+pub mod unlock_ui;
 pub mod setup_person;
 pub mod setup_person_ui;
 pub mod setup_progress;

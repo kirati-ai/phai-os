@@ -1392,6 +1392,8 @@ name = "phai-initramfs"
 version = "1.0.0"
 dependencies = [
  "phai-gzip",
+ "phai-input",
+ "phai-luks",
 ]
 
 [[package]]

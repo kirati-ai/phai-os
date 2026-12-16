@@ -14,6 +14,9 @@ Usage:
                                  with no network; everything on that disk is lost
   phai-install gpt TARGET        write Phai's partition table on TARGET (a disk image file,
                                  or a whole disk); everything on it is lost
+  phai-install boot-arg KEY=VALUE | -KEY
+                                 set KEY on every Phai boot entry's command line (UEFI's and syslinux's),
+                                 or take it out (luks=UUID=... for an encrypted root, docs/disk-encryption.md)
   phai-install --version
 ";
 
@@ -23,6 +26,7 @@ fn main() -> ExitCode {
         ["check", file] => check(file),
         ["gpt", target] => write_gpt(target),
         ["disk", file] => install_disk(file),
+        ["boot-arg", arg] => boot_arg(arg),
         ["--version"] | ["-V"] => {
             println!("phai-install {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
@@ -32,6 +36,54 @@ fn main() -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+/// `boot-arg KEY=VALUE` or `boot-arg -KEY`: the boot entries' command lines changed, UEFI's
+/// variables and /boot/extlinux.conf alike (whichever this machine has).
+fn boot_arg(arg: &str) -> ExitCode {
+    let (key, value) = match arg.strip_prefix('-') {
+        Some(k) => (k, None),
+        None => match arg.split_once('=') {
+            Some((k, v)) => (k, Some(v)),
+            None => (arg, Some("")),
+        },
+    };
+    if key.is_empty() || !key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.' || c == '-') || value.is_some_and(|v| v.chars().any(|c| c.is_whitespace() || c.is_control())) {
+        eprintln!("phai-install: boot-arg {arg}: a KEY of letters, digits, _ . -, and a VALUE without spaces");
+        return ExitCode::from(2);
+    }
+    let mut changed = 0;
+    #[cfg(target_os = "linux")]
+    if phai_install::efi::booted_by_uefi() {
+        match phai_install::efi::set_boot_arg(key, value) {
+            Ok(done) => {
+                for (n, line) in &done {
+                    println!("Boot{n:04X}: {line}");
+                }
+                changed += done.len();
+            }
+            Err(e) => {
+                eprintln!("phai-install: UEFI variables: {e}");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+    let conf = "/boot/extlinux.conf";
+    if let Ok(old) = std::fs::read_to_string(conf) {
+        let new = phai_install::efi::extlinux_set_arg(&old, key, value);
+        let tmp = format!("{conf}.new");
+        if let Err(e) = std::fs::write(&tmp, &new).and_then(|_| std::fs::File::open(&tmp)?.sync_all()).and_then(|_| std::fs::rename(&tmp, conf)) {
+            eprintln!("phai-install: {conf}: {e}");
+            return ExitCode::FAILURE;
+        }
+        println!("{conf}: {} APPEND lines", new.lines().filter(|l| l.trim_start().starts_with("APPEND")).count());
+        changed += 1;
+    }
+    if changed == 0 {
+        eprintln!("phai-install: no boot entry of Phai's found (no UEFI entry, no {conf})");
+        return ExitCode::FAILURE;
+    }
+    ExitCode::SUCCESS
 }
 
 fn check(file: &str) -> ExitCode {

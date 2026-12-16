@@ -118,6 +118,14 @@ fn run() -> Result<(), String> {
     if args.get(1).map(String::as_str) == Some("--down") {
         return down(args.get(2).map(String::as_str).unwrap_or("poweroff"));
     }
+    if args.get(1).map(String::as_str) == Some("--unlock") {
+        // the disk's label and size, named for people by phai_display::unlock::disk_line
+        let disk = match args.get(3).and_then(|b| b.parse::<u64>().ok()) {
+            Some(bytes) if bytes > 0 => phai_display::unlock::disk_line(args.get(2).map(String::as_str).unwrap_or(""), bytes),
+            _ => String::new(),
+        };
+        return unlock(&disk);
+    }
     let begun = Instant::now();
     // the card's node may come a moment after its driver
     // a real driver's card, the firmware's (UEFI) after 1 s without one: the boot screen shows
@@ -271,6 +279,160 @@ fn run() -> Result<(), String> {
     std::thread::sleep(Duration::from_secs(3));
     eprintln!("phai-splash: ended after {:.1} s", begun.elapsed().as_secs_f32());
     Ok(())
+}
+
+/// `phai-splash --unlock LABEL BYTES`: the disk's lock at boot (docs/disk-encryption.md ข3), started by
+/// Phai's initramfs with pipes for stdin and stdout. It draws unlock.phf (phai_display::unlock) on
+/// the firmware's screen (simpledrm: no graphics driver is in the initramfs) and reads the
+/// keyboards itself (US, Grave for Kedmanee, as the login does). Enter sends the typed password
+/// as one line on stdout; the initramfs answers on stdin (`phai_splash::answer`): `ok` ends the
+/// page, `wrong`, or `wait N` after several wrong tries. Ends with 1 at once when there is no
+/// screen, so the initramfs asks on the text console instead.
+///
+/// The password is kept in one buffer reserved up front (no copy left behind by its growing),
+/// wiped when sent and when the page ends; the form is given only its dots.
+#[cfg(target_os = "linux")]
+fn unlock(disk: &str) -> Result<(), String> {
+    use phai_display::canvas::Canvas;
+    use phai_display::unlock::Unlock;
+    use phai_input::{Keyboard, Press};
+    use phai_splash::{answer, Answer};
+    use std::io::{BufRead, Write};
+    use std::time::{Duration, Instant};
+
+    const MAX: usize = 1024;
+    let begun = Instant::now();
+    let card = phai_drm::card::find(Duration::from_secs(2)).ok_or("no screen (no /dev/dri/card*)")?;
+    let mut screen = phai_drm::card::Screen::open(&card).map_err(|e| format!("{card}: {e}"))?;
+    let (w, h) = (screen.width, screen.height);
+    let chosen = phai_display::shell::Settings::parse(&std::fs::read_to_string("/etc/phai/desktop.conf").unwrap_or_default()).scale;
+    let pct = phai_display::shell::start_scale(false, chosen, w as u32, h as u32, screen.size_mm().map(|m| m.0).unwrap_or(0));
+    let sc = pct as f32 / 100.0;
+    let ground = phai_display::boot_ground(w, h);
+    let mut look = phai_display::look_with(sc, ground.clone(), ground.clone());
+    let mut canvas = Canvas::scaled(w, h, sc);
+    eprintln!("phai-splash --unlock: {w}x{h} at {pct} %, ready in {} ms", begun.elapsed().as_millis());
+
+    // the initramfs's answers, read on a thread of their own (stdin blocks)
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lock().lines() {
+            let Ok(line) = line else { break };
+            if tx.send(answer(&line)).is_err() {
+                break;
+            }
+        }
+    });
+
+    let mut typed = String::with_capacity(MAX * 4);
+    let wipe = |t: &mut String| {
+        let mut b = std::mem::take(t).into_bytes();
+        b.fill(0);
+        std::hint::black_box(&b);
+        drop(b);
+        *t = String::with_capacity(MAX * 4);
+    };
+    let mut u = Unlock { disk: disk.to_string(), ..Default::default() };
+    let mut kb = Keyboard::default();
+    let mut keys: Vec<phai_input::evdev::Device> = Vec::new();
+    let mut known: Vec<String> = Vec::new();
+    let mut scanned = Instant::now() - Duration::from_secs(10);
+    let mut wait_until: Option<Instant> = None;
+    let mut drawn: Option<Unlock> = None;
+    let mut out = std::io::stdout();
+    let mut gone: Option<String> = None;
+    let result = loop {
+        // keyboards come as their drivers find them (USB a moment later): looked for each second
+        if scanned.elapsed() >= Duration::from_secs(1) {
+            scanned = Instant::now();
+            for p in phai_input::evdev::list() {
+                if !known.contains(&p) {
+                    if let Ok(d) = phai_input::evdev::Device::open(&p) {
+                        keys.push(d);
+                    }
+                    known.push(p);
+                }
+            }
+        }
+        let mut end = false;
+        loop {
+            match rx.try_recv() {
+                Ok(Some(Answer::Open)) => end = true,
+                Ok(Some(Answer::Wrong)) => {
+                    u.busy = false;
+                    u.wrong = true;
+                }
+                Ok(Some(Answer::Wait(n))) => {
+                    u.busy = false;
+                    u.wrong = true;
+                    wait_until = Some(Instant::now() + Duration::from_secs(n as u64));
+                }
+                Ok(None) => {}
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                // the initramfs closed its end (it asks on the console now, or the disk is open)
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    end = true;
+                    break;
+                }
+            }
+        }
+        if end {
+            break Ok(());
+        }
+        u.wait = wait_until.map(|t| t.saturating_duration_since(Instant::now()).as_secs_f32().ceil() as u32).unwrap_or(0);
+        if u.wait == 0 {
+            wait_until = None;
+        }
+        for d in keys.iter_mut() {
+            for e in d.events().unwrap_or_default() {
+                if e.kind != phai_input::evdev::EV_KEY || e.value == 2 && !matches!(e.code, phai_input::KEY_BACKSPACE) {
+                    continue;
+                }
+                match kb.key(e.code, e.value != 0) {
+                    Some(Press::Char(c)) if !u.busy && typed.chars().count() < MAX && typed.len() + 4 <= typed.capacity() => {
+                        typed.push(c);
+                        u.wrong = u.wait > 0 && u.wrong;
+                    }
+                    Some(Press::Switch(g)) => u.thai = g == 1,
+                    Some(Press::Key(phai_input::KEY_BACKSPACE)) if !u.busy => {
+                        typed.pop();
+                    }
+                    Some(Press::Key(phai_input::KEY_ESC)) if !u.busy => wipe(&mut typed),
+                    Some(Press::Key(phai_input::KEY_ENTER | phai_input::KEY_KPENTER)) if !u.busy && u.wait == 0 && !typed.is_empty() => {
+                        let mut line = typed.clone().into_bytes();
+                        line.push(b'\n');
+                        let sent = out.write_all(&line).and_then(|_| out.flush());
+                        line.fill(0);
+                        std::hint::black_box(&line);
+                        wipe(&mut typed);
+                        if let Err(e) = sent {
+                            gone = Some(e.to_string());
+                        }
+                        u.busy = true;
+                        u.wrong = false;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if let Some(e) = gone.take() {
+            break Err(format!("the initramfs no longer listens: {e}"));
+        }
+        u.typed = typed.chars().count();
+        // drawn when something changed: the check's Argon2 takes every core, so no frames are
+        // spent on a still page
+        if drawn.as_ref() != Some(&u) {
+            canvas.clip = canvas.logical();
+            canvas.copy_from(&ground);
+            phai_display::unlock::draw(&mut canvas, &mut look, &u);
+            show(&mut screen, &canvas);
+            drawn = Some(u.clone());
+        }
+        std::thread::sleep(Duration::from_millis(if u.busy { 100 } else { 20 }));
+    };
+    wipe(&mut typed);
+    eprintln!("phai-splash --unlock: ended after {:.1} s", begun.elapsed().as_secs_f32());
+    result
 }
 
 /// The R and F2 keys (Linux input-event-codes.h).

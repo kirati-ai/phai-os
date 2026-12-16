@@ -24,6 +24,27 @@ pub fn recovery_entry(list: &str) -> Option<String> {
     })
 }
 
+/// A line from Phai's initramfs to `phai-splash --unlock` (docs/disk-encryption.md ข3): what became
+/// of the password last sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answer {
+    /// The disk is open: the page ends.
+    Open,
+    /// Not the password; try again.
+    Wrong,
+    /// Wrong too many times: the next try after this many seconds.
+    Wait(u32),
+}
+
+pub fn answer(line: &str) -> Option<Answer> {
+    let line = line.trim_end_matches(['\r', '\n']);
+    match line {
+        "ok" => Some(Answer::Open),
+        "wrong" => Some(Answer::Wrong),
+        _ => line.strip_prefix("wait ").and_then(|n| n.trim().parse().ok()).map(|n: u32| Answer::Wait(n.min(3600))),
+    }
+}
+
 pub fn parse(line: &str) -> Option<Msg> {
     let line = line.trim_end_matches(['\r', '\n']);
     match line {
@@ -65,6 +86,17 @@ impl Bar {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_initramfs_answers() {
+        assert_eq!(answer("ok\n"), Some(Answer::Open));
+        assert_eq!(answer("wrong"), Some(Answer::Wrong));
+        assert_eq!(answer("wait 16\n"), Some(Answer::Wait(16)));
+        assert_eq!(answer("wait 99999"), Some(Answer::Wait(3600)));
+        assert_eq!(answer("wait x"), None);
+        assert_eq!(answer("hello"), None);
+    }
+
     use super::*;
 
     #[test]

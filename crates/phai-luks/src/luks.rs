@@ -35,6 +35,21 @@ impl Default for Limits {
     }
 }
 
+impl Limits {
+    /// The default, with Argon2's memory at most 3/4 of this machine's (/proc/meminfo's
+    /// MemTotal): a keyslot asking more is refused before anything is allocated, never left to
+    /// the kernel's out-of-memory killer (at boot, that would be the initramfs).
+    pub fn for_this_machine() -> Limits {
+        let mut l = Limits::default();
+        if let Ok(m) = std::fs::read_to_string("/proc/meminfo") {
+            if let Some(kib) = m.lines().find(|x| x.starts_with("MemTotal:")).and_then(|x| x.split_whitespace().nth(1)).and_then(|x| x.parse::<u64>().ok()) {
+                l.max_argon2_kib = (kib * 3 / 4).min(l.max_argon2_kib as u64) as u32;
+            }
+        }
+        l
+    }
+}
+
 /// The KDF a new keyslot is made with.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum NewKdf {

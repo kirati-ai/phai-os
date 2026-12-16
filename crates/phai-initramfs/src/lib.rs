@@ -185,6 +185,72 @@ pub struct Cmdline {
     pub resume_offset: Option<u64>,
     /// `noresume` (or `hibernate=noresume`): no image is looked for.
     pub noresume: bool,
+    /// `luks=UUID=...` (or `luks=` the UUID alone, or `luks=/dev/...`): the root is inside this
+    /// LUKS2 disk, unlocked first (docs/disk-encryption.md ข3) and mapped as /dev/mapper/phai-root.
+    pub luks: Option<Luks>,
+}
+
+/// Which LUKS2 disk holds the root.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Luks {
+    /// The header's UUID, lower case with its dashes, as LUKS2 writes it.
+    Uuid(String),
+    Path(String),
+}
+
+/// The name the unlocked root is mapped under.
+pub const LUKS_NAME: &str = "phai-root";
+
+impl Luks {
+    pub fn parse(v: &str) -> Option<Luks> {
+        let u = v.strip_prefix("UUID=").unwrap_or(v);
+        if parse_uuid(u).is_some() {
+            Some(Luks::Uuid(u.to_ascii_lowercase()))
+        } else if v.starts_with("/dev/") && !v.contains("..") {
+            Some(Luks::Path(v.into()))
+        } else {
+            None
+        }
+    }
+}
+
+/// How many seconds the next try waits after `wrong` wrong passwords in a row: none for the first
+/// two (a slip), then 2, 4, 8... up to a minute, so a guesser at the keyboard gets a few tries a
+/// minute on top of what Argon2 costs each (docs/security.md: attacks slowed and noticed).
+pub fn wait_after(wrong: u32) -> u32 {
+    if wrong < 3 {
+        0
+    } else {
+        1u32.checked_shl(wrong - 2).unwrap_or(u32::MAX).min(60)
+    }
+}
+
+/// A recovery key typed with its groups' separators, or with the Thai layout on (Thai digits, or
+/// Kedmanee's and Pattachote's number row): its digits alone, as the recovery keyslot was made
+/// with. None when it is not one (a letter in it, or nothing but digits already: tried as typed).
+pub fn recovery_form(typed: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(typed.len());
+    let mut changed = false;
+    // typed on a Thai layout's number row: its 3 key is `-` (Kedmanee), so `-` is a digit there
+    // and only spaces part the groups
+    let thai_row = typed.chars().any(|c| c != '-' && !c.is_ascii_digit() && !('๐'..='๙').contains(&c) && phai_input::digit_of(c).is_some());
+    for c in typed.chars() {
+        if c == ' ' || c == '-' && !thai_row {
+            changed = true;
+        } else if let Some(d) = phai_input::digit_of(c) {
+            changed |= d != c;
+            out.push(d as u8);
+        } else {
+            out.fill(0);
+            return None;
+        }
+    }
+    if changed && out.len() >= 8 {
+        Some(out)
+    } else {
+        out.fill(0);
+        None
+    }
 }
 
 /// A UUID written as 8-4-4-4-12 hexadecimal digits, to its 16 bytes.
@@ -224,6 +290,7 @@ pub fn parse_cmdline(text: &str) -> Cmdline {
             "resume" => c.resume = swap::Spec::parse(v),
             "resume_offset" => c.resume_offset = v.parse().ok(),
             "noresume" => c.noresume = true,
+            "luks" => c.luks = Luks::parse(v),
             "hibernate" if v == "noresume" || v == "no" => c.noresume = true,
             _ => {}
         }
@@ -256,6 +323,13 @@ pub fn ext4_label(start: &[u8]) -> Option<String> {
 pub const ROOT_MODULES: [&str; 22] = [
     "ext4", "vfat", "nls_cp437", "nls_iso8859_1", "sd_mod", "ahci", "ata_piix", "ata_generic", "pata_acpi", "nvme", "virtio_pci", "virtio_blk", "virtio_scsi", "mptspi", "usb_storage", "uas", "xhci_pci", "ehci_pci", "ohci_pci", "mmc_block", "sdhci_pci", "sdhci_acpi",
 ];
+
+/// What an encrypted root needs besides (docs/disk-encryption.md ข3): device-mapper and dm-crypt;
+/// XTS and AES ahead of time (the kernel would ask modprobe for them, and there is none here;
+/// those built in are simply not found and skipped); and the keyboards and their events for the
+/// password page (evdev, USB and Bluetooth-less HID, QEMU's virtio keyboard). No graphics driver:
+/// the page is drawn on the firmware's screen (simpledrm).
+pub const LUKS_MODULES: [&str; 11] = ["dm_mod", "dm_crypt", "xts", "aes_generic", "aesni_intel", "aes_neon_bs", "evdev", "usbhid", "hid_generic", "virtio_input", "atkbd"];
 
 #[cfg(test)]
 mod tests;
