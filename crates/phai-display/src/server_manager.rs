@@ -133,6 +133,11 @@ impl ServerManagerEvents for ServerManager {
         self.asked = Some(SrvCtl::Open("phai-roles net"));
     }
 
+    /// เครือข่าย: the ports open to the network, Phai Firewall
+    fn open_fw(&mut self, _sender: &Control) {
+        self.asked = Some(SrvCtl::Open("phai-roles fw"));
+    }
+
     /// ผู้ใช้และ SSH: root's SSH keys, กุญแจ SSH ไผ่ as root (after the owner's password)
     fn open_keys(&mut self, _sender: &Control) {
         self.asked = Some(SrvCtl::Open("admin-keys"));
@@ -530,7 +535,7 @@ pub fn live(s: &ServerView) -> Live {
         l.hidden.extend(["tools", "open_dhcp", "open_dns", "open_web", "open_sql", "open_mail", "open_vpn", "open_print", "open_cert"].map(String::from));
     }
     if page != 3 {
-        l.hidden.insert("open_net".into());
+        l.hidden.extend(["open_net", "open_fw"].map(String::from));
     }
     if page != 5 {
         l.hidden.insert("open_keys".into());
@@ -699,6 +704,9 @@ mod tests {
         s.data.network = (0..crate::server::NETWORK_ROWS).map(|i| (format!("eth{i}"), "กำหนดเอง 192.168.1.1/24 · สายต่ออยู่".to_string())).collect();
         let b = FORM.rect(r, "open_net").unwrap();
         assert!(!live(&s).hidden.contains("open_net"));
+        let f = FORM.rect(r, "open_fw").unwrap();
+        assert!(!live(&s).hidden.contains("open_fw") && f.x >= b.x + b.w, "beside เครือข่ายไผ่");
+        assert_eq!(click(r, &s, f.x + 5, f.y + 5), Some(SrvCtl::Open("phai-roles fw")));
         assert_eq!(click(r, &s, b.x + 5, b.y + 5), Some(SrvCtl::Open("phai-roles net")));
         assert!(b.bottom() <= r.bottom() - 24);
         s.page = 2;

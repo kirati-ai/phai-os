@@ -637,6 +637,16 @@ bounds = [236, 470, 200, 38]
 anchor = "left bottom"
 on_click = "open_net"
 
+# เครือข่าย: the ports open to the network, in their own program
+[[control]]
+kind = "button"
+id = "open_fw"
+text = "ไฟร์วอลล์ไผ่"
+image = "shield"
+bounds = [448, 470, 200, 38]
+anchor = "left bottom"
+on_click = "open_fw"
+
 # ผู้ใช้และ SSH: the server's own (root's) SSH keys in กุญแจ SSH ไผ่, after the owner's password
 [[control]]
 kind = "button"

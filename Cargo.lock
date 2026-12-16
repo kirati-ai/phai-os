@@ -1545,6 +1545,7 @@ dependencies = [
  "phai-dhcp",
  "phai-discover",
  "phai-dns",
+ "phai-fw",
  "phai-gzip",
  "phai-ipc",
  "phai-json",

@@ -12,6 +12,8 @@ phai-ui = { path = "../../../phai-studio/crates/phai-ui", default-features = fal
 phai-surface = { path = "../../../phai-studio/crates/phai-surface" }
 phai-dhcp = { path = "../phai-dhcp" }
 phai-dns = { path = "../phai-dns" }
+# Phai Firewall reads firewall.conf with phai-fw's own reader (phai-fw applies it)
+phai-fw = { path = "../phai-fw" }
 phai-discover = { path = "../phai-discover" }
 phai-ipc = { path = "../phai-ipc" }
 phai-json = { path = "../phai-json" }

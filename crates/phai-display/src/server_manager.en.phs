@@ -115,6 +115,8 @@ open_print.Text = Phai Print
 open_cert.Text = Certificates
 # เครือข่ายไผ่
 open_net.Text = Phai Network
+# ไฟร์วอลล์ไผ่
+open_fw.Text = Phai Firewall
 # เปลี่ยนชื่อเครื่อง
 rename_title.Text = Rename this machine
 # ภาษาอังกฤษตัวเล็ก ตัวเลข และ - เช่น office-2

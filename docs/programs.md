@@ -46,6 +46,7 @@ Edition: D = Desktop, S = Server. Icon: where it is today; "draw" means nothing 
 | เว็บเซิร์ฟเวอร์ไผ่ · Phai Web | `phai-roles web` | IIS Manager | S | `assets/apps/web.svg` (free since Firefox left) |
 | ฐานข้อมูลไผ่ · Phai SQL | `phai-roles sql` | SQL Server's manager | S | `assets/apps/sql-logo.svg` (phai-sql's mark, as phai-browser `assets/family/phai-sql.svg` keeps it) |
 | เครือข่ายไผ่ · Phai Network | `phai-roles net` | Network Connections | S | `assets/apps/net.svg` (drawn 2026-12-12) |
+| ไฟร์วอลล์ไผ่ · Phai Firewall | `phai-roles fw` | Windows Defender Firewall | S | `assets/apps/fw.svg` (a wall with one opening, drawn 2026-12-16) |
 | ทางเข้าออฟฟิศ · Phai VPN | `phai-roles vpn` | Remote Access (VPN) | S | `assets/apps/vpn.svg` (a shield with a way in; chosen by the owner of three drafts, 2026-12-13) |
 | งานพิมพ์ไผ่ · Phai Print | `phai-roles print` | Print Management | S | `assets/apps/print-logo.svg` (Studio's `ribbon-icons/print.svg`, 2026-12-14) |
 | ใบรับรองไผ่ · Phai Certificates | `phai-roles cert` | Certification Authority | S | `assets/apps/cert-logo.svg` (Studio's `ribbon-icons/signed.svg`, 2026-12-14) |
