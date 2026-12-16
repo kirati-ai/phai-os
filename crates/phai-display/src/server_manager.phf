@@ -667,6 +667,16 @@ bounds = [448, 470, 200, 38]
 anchor = "left bottom"
 on_click = "open_ssh"
 
+# ชื่อเครื่องและเวลา: the jobs run at their times, in their own program
+[[control]]
+kind = "button"
+id = "open_cron"
+text = "ตั้งเวลาไผ่"
+image = "clock"
+bounds = [448, 470, 200, 38]
+anchor = "left bottom"
+on_click = "open_cron"
+
 # ผู้ใช้และ SSH: the server's own (root's) SSH keys in กุญแจ SSH ไผ่, after the owner's password
 [[control]]
 kind = "button"

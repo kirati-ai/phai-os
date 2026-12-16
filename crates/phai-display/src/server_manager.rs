@@ -143,6 +143,11 @@ impl ServerManagerEvents for ServerManager {
         self.asked = Some(SrvCtl::Open("phai-roles time"));
     }
 
+    /// ชื่อเครื่องและเวลา: the jobs run at their times, Phai Schedule
+    fn open_cron(&mut self, _sender: &Control) {
+        self.asked = Some(SrvCtl::Open("phai-roles cron"));
+    }
+
     /// ผู้ใช้และ SSH: who may come in and how, Phai SSH
     fn open_ssh(&mut self, _sender: &Control) {
         self.asked = Some(SrvCtl::Open("phai-roles ssh"));
@@ -552,7 +557,7 @@ pub fn live(s: &ServerView) -> Live {
     }
     if page != 4 {
         l.hidden.extend(RENAME.map(String::from));
-        l.hidden.insert("open_clock".into());
+        l.hidden.extend(["open_clock", "open_cron"].map(String::from));
     }
     // the name box as it was left: its words and caret, and the keyboard in it
     l.edits.insert(NAME_BOX.into(), s.name_edit.clone());
@@ -751,6 +756,9 @@ mod tests {
         let c = FORM.rect(r, "open_clock").unwrap();
         assert!(!l.hidden.contains("open_clock") && c.y > b.bottom(), "นาฬิกาไผ่ below เปลี่ยนชื่อ");
         assert_eq!(click(r, &s, c.x + 5, c.y + 5), Some(SrvCtl::Open("phai-roles time")));
+        let j = FORM.rect(r, "open_cron").unwrap();
+        assert!(!l.hidden.contains("open_cron") && j.x >= c.x + c.w, "ตั้งเวลาไผ่ beside นาฬิกาไผ่");
+        assert_eq!(click(r, &s, j.x + 5, j.y + 5), Some(SrvCtl::Open("phai-roles cron")));
         // below the three rows (the last at r.y + 158), inside the window
         let boxr = FORM.rect(r, NAME_BOX).unwrap();
         assert!(boxr.y > r.y + 158 + 10 && b.bottom() <= r.bottom() - 24);

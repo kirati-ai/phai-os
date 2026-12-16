@@ -1541,6 +1541,7 @@ name = "phai-roles"
 version = "1.0.0"
 dependencies = [
  "phai-backup",
+ "phai-cron",
  "phai-crypto",
  "phai-dhcp",
  "phai-discover",

@@ -18,6 +18,8 @@ phai-fw = { path = "../phai-fw" }
 phai-ntp = { path = "../phai-ntp" }
 # Phai SSH decides who comes in with phai-ssh's own rules
 phai-ssh = { path = "../phai-ssh" }
+# Phai Schedule reads crontabs and plans the next run with phai-cron's own reader and planner
+phai-cron = { path = "../phai-cron" }
 phai-discover = { path = "../phai-discover" }
 phai-ipc = { path = "../phai-ipc" }
 phai-json = { path = "../phai-json" }

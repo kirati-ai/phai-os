@@ -121,6 +121,8 @@ open_fw.Text = Phai Firewall
 open_clock.Text = Phai Clock
 # รีโมทคำสั่งไผ่
 open_ssh.Text = Phai SSH
+# ตั้งเวลาไผ่
+open_cron.Text = Phai Schedule
 # เปลี่ยนชื่อเครื่อง
 rename_title.Text = Rename this machine
 # ภาษาอังกฤษตัวเล็ก ตัวเลข และ - เช่น office-2
