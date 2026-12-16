@@ -1,13 +1,30 @@
-//! phai-image: pictures read from their specifications, for ดูรูป (phai-view) and every Phai
-//! program that shows one: PNG (ISO/IEC 15948) and JPEG (ITU-T T.81 with JFIF's colours). Each is
-//! checked against what the reference programs (libpng and libjpeg, through Pillow) decode the
-//! same files to (tests/data/README.md).
+//! phai-image: pictures read from their specifications, for ดูรูป (phai-view), Phai Browser and
+//! every Phai program that shows one: PNG with APNG (ISO/IEC 15948, W3C PNG Third Edition), JPEG
+//! (ITU-T T.81 with JFIF's colours), GIF (GIF89a) and WebP (RFC 9649: lossless VP8L, lossy VP8
+//! key frames from RFC 6386, alpha, animation), with the EXIF orientation and ICC profile read
+//! (meta.rs). Each is checked against what the reference programs (libpng, libjpeg, libwebp and
+//! Pillow's GIF reader) decode the same files to (tests/data/README.md).
+//!
+//! Nothing a file says is trusted: sizes are checked against the caller's [`Limits`] before
+//! memory is taken, a broken or cut file gives an [`Error`] (or, for GIF and APNG, what browsers
+//! show of it), never a panic. Moving pictures come one frame at a time ([`frames`]), so a long
+//! one costs the memory of one canvas.
 
 // a reader of text and bytes: no unsafe (docs/blueprint.md 2.8 rule 6)
 #![forbid(unsafe_code)]
 
+mod anim;
+pub mod gif;
 pub mod jpeg;
+pub mod meta;
 pub mod png;
+mod vp8;
+mod vp8_tables;
+mod vp8l;
+pub mod webp;
+
+pub use anim::{Animation, Frame};
+pub use meta::{info, oriented, Info};
 
 /// The most pixels a picture may have here (2^27, 134 million: 512 MiB as RGBA; a 200-million
 /// pixel camera's photo is past it). A header asking for more is refused before any memory is
@@ -42,15 +59,138 @@ impl std::fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-/// Reads a picture, PNG or JPEG, by what its bytes say it is.
-pub fn decode(bytes: &[u8]) -> Result<Image, Error> {
-    if png::is_png(bytes) {
-        png::decode(bytes)
-    } else if bytes.starts_with(&[0xFF, 0xD8]) {
-        jpeg::decode(bytes)
-    } else {
-        Err(Error::Bad("not a PNG or a JPEG"))
+/// How much a picture may ask for, given by the program that reads it (a browser gives less to
+/// a page than a picture viewer to a file the person opened).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    /// The most pixels of one picture or canvas (never more than [`MOST_PIXELS`]).
+    pub pixels: usize,
+    /// The most frames [`decode_animation`] keeps.
+    pub frames: usize,
+    /// The most pixels of all the frames [`decode_animation`] keeps, together.
+    pub all_pixels: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Limits {
+        Limits { pixels: MOST_PIXELS, frames: 100_000, all_pixels: MOST_PIXELS }
     }
+}
+
+/// Reads a picture, by what its bytes say it is: PNG (its still picture), JPEG, GIF or WebP (the
+/// first frame of a moving one).
+pub fn decode(bytes: &[u8]) -> Result<Image, Error> {
+    decode_with(bytes, &Limits::default())
+}
+
+/// [`decode`] within `limits`.
+pub fn decode_with(bytes: &[u8], limits: &Limits) -> Result<Image, Error> {
+    if png::is_png(bytes) {
+        png::decode_with(bytes, limits)
+    } else if bytes.starts_with(&[0xFF, 0xD8]) {
+        jpeg::decode_with(bytes, limits.pixels)
+    } else if gif::is_gif(bytes) {
+        frames(bytes, limits)?.next().ok_or(Error::Short)?.map(|f| f.image)
+    } else if webp::is_webp(bytes) {
+        webp::decode_with(bytes, limits)
+    } else {
+        Err(Error::Bad("not a picture read here (PNG, JPEG, GIF, WebP)"))
+    }
+}
+
+enum Source<'a> {
+    Still(Option<Image>),
+    Png(png::Png<'a>),
+    Gif(gif::Gif<'a>),
+    Webp(webp::Anim<'a>),
+}
+
+/// The frames of a picture, one at a time, each the whole canvas as it shows then. A still
+/// picture has one frame. After an error no more frames come.
+pub struct Frames<'a> {
+    source: Source<'a>,
+    canvas: anim::Canvas,
+    limits: Limits,
+    /// How many times it plays through: 0 is for ever.
+    pub loops: u32,
+    /// How many frames the file says it has.
+    pub count: usize,
+    failed: bool,
+}
+
+impl Frames<'_> {
+    pub fn width(&self) -> usize {
+        self.canvas.w
+    }
+
+    pub fn height(&self) -> usize {
+        self.canvas.h
+    }
+}
+
+/// The frames of a moving picture (GIF, APNG, animated WebP), or a still one's one frame.
+pub fn frames<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Frames<'a>, Error> {
+    let (source, w, h, loops, count) = if png::is_png(bytes) {
+        let p = png::Png::new(bytes, limits)?;
+        let (w, h, l, n) = (p.width, p.height, p.loops, p.frame_count());
+        (Source::Png(p), w, h, l, n)
+    } else if gif::is_gif(bytes) {
+        let g = gif::Gif::new(bytes, limits)?;
+        let (w, h, l, n) = (g.width, g.height, g.loops, g.frame_count());
+        (Source::Gif(g), w, h, l, n)
+    } else if webp::is_webp(bytes) && webp::Anim::new(bytes, limits).is_ok() {
+        let a = webp::Anim::new(bytes, limits)?;
+        let (w, h, l, n) = (a.width, a.height, a.loops, a.frame_count());
+        (Source::Webp(a), w, h, l, n)
+    } else {
+        let img = decode_with(bytes, limits)?;
+        let (w, h) = (img.width, img.height);
+        (Source::Still(Some(img)), w, h, 1, 1)
+    };
+    Ok(Frames { source, canvas: anim::Canvas::new(w, h, limits)?, limits: *limits, loops, count, failed: false })
+}
+
+impl Iterator for Frames<'_> {
+    type Item = Result<Frame, Error>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.failed {
+            return None;
+        }
+        let patch = match &mut self.source {
+            Source::Still(img) => {
+                return img.take().map(|image| Ok(Frame { image, delay_ms: 0 }));
+            }
+            Source::Png(p) => p.next_patch()?,
+            Source::Gif(g) => g.next_patch(&self.limits)?,
+            Source::Webp(a) => a.next_patch(&self.limits)?,
+        };
+        Some(match patch {
+            Ok(p) => Ok(self.canvas.draw(&p)),
+            Err(e) => {
+                self.failed = true;
+                Err(e)
+            }
+        })
+    }
+}
+
+/// Every frame of a picture at once, within `limits` (its frames and all their pixels): for a
+/// long animation [`frames`] keeps less in memory.
+pub fn decode_animation(bytes: &[u8], limits: &Limits) -> Result<Animation, Error> {
+    let fr = frames(bytes, limits)?;
+    let (width, height, loops) = (fr.width(), fr.height(), fr.loops);
+    let mut out = Vec::new();
+    let mut total = 0usize;
+    for f in fr {
+        let f = f?;
+        total += width * height;
+        if out.len() >= limits.frames || total > limits.all_pixels {
+            return Err(Error::Bad("an animation larger than allowed"));
+        }
+        out.push(f);
+    }
+    Ok(Animation { width, height, loops, frames: out })
 }
 
 /// `img` scaled to `w` x `h`: each new pixel the average of the pixels it covers when smaller (a
@@ -112,7 +252,7 @@ pub fn rotate(img: &Image) -> Image {
 /// Whether a file name is a picture this reads.
 pub fn is_picture(name: &str) -> bool {
     let n = name.to_lowercase();
-    [".png", ".jpg", ".jpeg", ".jpe", ".jfif"].iter().any(|e| n.ends_with(e))
+    [".png", ".apng", ".jpg", ".jpeg", ".jpe", ".jfif", ".gif", ".webp"].iter().any(|e| n.ends_with(e))
 }
 
 #[cfg(test)]
@@ -165,13 +305,13 @@ mod tests {
         assert_eq!(big.rgba[0], img.rgba[0], "the corner stays");
         let r = rotate(&img);
         assert_eq!((r.width, r.height), (29, 37));
-        assert_eq!(&r.rgba[(0 * 29 + 28) * 4..(0 * 29 + 28) * 4 + 4], &img.rgba[0..4], "the top-left goes to the top-right");
+        assert_eq!(&r.rgba[28 * 4..28 * 4 + 4], &img.rgba[0..4], "the top-left goes to the top-right");
         assert_eq!(rotate(&rotate(&rotate(&rotate(&img)))), img);
     }
 
     #[test]
     fn what_is_not_a_picture_is_refused() {
-        assert_eq!(decode(b"hello"), Err(Error::Bad("not a PNG or a JPEG")));
+        assert_eq!(decode(b"hello"), Err(Error::Bad("not a picture read here (PNG, JPEG, GIF, WebP)")));
         assert!(decode(&data("rgb8.png")[..60]).is_err(), "cut short");
         assert!(is_picture("รูป.JPG") && !is_picture("note.txt"));
     }

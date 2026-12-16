@@ -75,9 +75,10 @@ impl Bits<'_> {
         (0..n).fold(0, |v, _| v << 1 | self.bit())
     }
 
-    /// A value of `s` bits, extended to its sign (T.81 F.2.2.1).
+    /// A value of `s` bits, extended to its sign (T.81 F.2.2.1). A size past 16 cannot be (8-bit
+    /// samples have at most 11; a broken table may say 255): its bits give 0.
     fn receive_extend(&mut self, s: u32) -> i32 {
-        if s == 0 {
+        if s == 0 || s > 16 {
             return 0;
         }
         let v = self.bits(s) as i32;
@@ -129,7 +130,13 @@ struct Component {
 }
 
 /// Decodes a JPEG to RGBA.
+/// Decodes a JPEG to RGBA, refusing more than [`crate::MOST_PIXELS`].
 pub fn decode(bytes: &[u8]) -> Result<Image, Error> {
+    decode_with(bytes, crate::MOST_PIXELS)
+}
+
+/// Decodes a JPEG to RGBA, refusing a frame of more than `most_pixels` before taking memory for it.
+pub fn decode_with(bytes: &[u8], most_pixels: usize) -> Result<Image, Error> {
     if !bytes.starts_with(&[0xFF, 0xD8]) {
         return Err(Error::Bad("not a JPEG"));
     }
@@ -224,7 +231,7 @@ pub fn decode(bytes: &[u8]) -> Result<Image, Error> {
                 vmax = comps.iter().map(|c| c.v).max().unwrap_or(1);
                 mcux = w.div_ceil(8 * hmax);
                 mcuy = h.div_ceil(8 * vmax);
-                if w * h > crate::MOST_PIXELS {
+                if w * h > most_pixels.min(crate::MOST_PIXELS) {
                     return Err(Error::Bad("JPEG larger than Phai reads"));
                 }
                 // every block of every component has its DC coefficient coded in some scan, with
@@ -270,7 +277,7 @@ pub fn decode(bytes: &[u8]) -> Result<Image, Error> {
                     let bi = by * c.bw + bx;
                     if !progressive {
                         let t = bits.decode(&dc[td])? as u32;
-                        c.dc_pred += bits.receive_extend(t);
+                        c.dc_pred = c.dc_pred.wrapping_add(bits.receive_extend(t));
                         let blk = &mut c.coef[bi];
                         blk[0] = c.dc_pred;
                         let mut k = 1;
@@ -297,8 +304,8 @@ pub fn decode(bytes: &[u8]) -> Result<Image, Error> {
                         // DC, first scan or refinement (T.81 G.1.2.1)
                         if ah == 0 {
                             let t = bits.decode(&dc[td])? as u32;
-                            c.dc_pred += bits.receive_extend(t);
-                            c.coef[bi][0] = c.dc_pred << al;
+                            c.dc_pred = c.dc_pred.wrapping_add(bits.receive_extend(t));
+                            c.coef[bi][0] = c.dc_pred.wrapping_shl(al);
                         } else if bits.bit() == 1 {
                             c.coef[bi][0] |= 1 << al;
                         }
@@ -327,7 +334,7 @@ pub fn decode(bytes: &[u8]) -> Result<Image, Error> {
                             if k > 63 {
                                 break;
                             }
-                            blk[ZZ[k]] = bits.receive_extend(s) * (1 << al);
+                            blk[ZZ[k]] = bits.receive_extend(s).wrapping_mul(1 << al);
                             k += 1;
                         }
                         return Ok(());
