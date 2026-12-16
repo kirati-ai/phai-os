@@ -46,6 +46,7 @@ fn run(req: &Request, work: &Work) -> Result<Value, Fault> {
         "ping" => Ok(Value::Object(vec![])),
         "version" => Ok(Value::object([("phaid", Value::from(env!("CARGO_PKG_VERSION"))), ("protocol", Value::from(phai_ipc::VERSION))])),
         "status" => (work.machine)().map_err(|e| Fault::new(Code::Failed, e)),
+        "history" => Ok(history::json()),
         "backup" | "restore" | "update" => (work.job)(req),
         "office-pin" | "office-machines" | "office-remove" | "office-join" | "office-sign-in" | "office-password" | "office-leave" | "office-find" | "office-sign-out" | "cert-revoke" | "cert-issue" | "ca-step" => (work.office)(req),
         "dir-show" | "dir-change" | "dir-access" => (work.dir)(req),
@@ -65,6 +66,7 @@ mod disk;
 mod acme;
 mod ca_move;
 mod files;
+mod history;
 mod hostname;
 mod link;
 mod mail;
@@ -384,6 +386,8 @@ fn main() -> std::process::ExitCode {
             Some(a) => link::start(a),
             None => link::start(&format!("[::]:{}", link::PORT)),
         }
+        // the dashboard's charts: the last hour, a minute (history.rs)
+        history::start();
         // a Desktop in an office keeps its authority fresh (บร3)
         desk::keep_ca();
         // the database role's service file, certificate and firewall line as sql.conf says (docs/sql.md)
