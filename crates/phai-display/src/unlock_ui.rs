@@ -17,6 +17,7 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Picture, id: "lock", text: "", bounds: [628, 314, 24, 24], anchor: 16, class: "success", image: "lock", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "title", text: "ดิสก์นี้เข้ารหัสไว้", bounds: [440, 344, 400, 30], anchor: 16, class: "center", image: "", font_size: 15, bold: true, on_click: "" },
         Control { kind: Kind::Label, id: "asks", text: "ใส่รหัสผ่านของดิสก์ หรือกุญแจกู้คืน", bounds: [440, 376, 400, 24], anchor: 16, class: "center dim", image: "", font_size: 10, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "changed", text: "เครื่องนี้บูตต่างจากเดิม จึงต้องใส่รหัสผ่าน", bounds: [440, 376, 400, 24], anchor: 16, class: "center dim", image: "", font_size: 10, bold: false, on_click: "" },
         Control { kind: Kind::Edit, id: "password", text: "", bounds: [470, 414, 340, 36], anchor: 16, class: "password", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "hint", text: "กด Enter เพื่อปลดล็อก · ~ สลับไทย/อังกฤษ", bounds: [440, 462, 400, 24], anchor: 16, class: "center muted", image: "", font_size: 10, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "busy", text: "กำลังตรวจรหัส...", bounds: [440, 462, 400, 24], anchor: 16, class: "center", image: "", font_size: 10, bold: false, on_click: "" },
@@ -34,6 +35,7 @@ pub const LANGUAGES: &[&str] = &["en"];
 pub static WORDS_EN: phai_surface::words::Table = &[
     ("asks.Text", "Type the disk's password or its recovery key"),
     ("busy.Text", "Checking..."),
+    ("changed.Text", "This machine started differently: type the password"),
     ("disk.Text", "The system's disk · 20 GB"),
     ("form.Title", "Unlock the disk"),
     ("hint.Text", "Press Enter to unlock · ~ switches Thai/English"),

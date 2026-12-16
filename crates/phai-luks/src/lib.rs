@@ -27,6 +27,7 @@ pub mod luks;
 pub mod meta;
 pub mod recovery;
 pub mod swap;
+pub mod tpm;
 
 pub use luks::Luks;
 
@@ -52,6 +53,8 @@ pub enum Error {
     NoSpace,
     /// Argon2 could not run (its costs, or the machine's memory).
     Kdf(String),
+    /// The TPM did not seal or give back a key (ข6); the text says why.
+    Tpm(String),
 }
 
 impl fmt::Display for Error {
@@ -65,6 +68,7 @@ impl fmt::Display for Error {
             Error::WrongPassphrase => write!(f, "no keyslot opens with this passphrase"),
             Error::NoSpace => write!(f, "no room left in the keyslots area"),
             Error::Kdf(s) => write!(f, "{s}"),
+            Error::Tpm(s) => write!(f, "TPM: {s}"),
         }
     }
 }

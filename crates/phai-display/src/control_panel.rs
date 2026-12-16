@@ -238,6 +238,9 @@ pub struct Disk {
     pub busy: bool,
     /// The person may change it (one of the machine's owners).
     pub may: bool,
+    /// On a machine with a TPM (ข6): "sealed" (it opens the disk by itself), "next" (sealed at
+    /// the next boot's password); empty: no TPM.
+    pub tpm: String,
 }
 
 /// `disk-state`'s answer into [`Disk`] (the page's step, key and note kept).
@@ -248,6 +251,7 @@ pub fn disk_state(d: &mut Disk, v: &phai_json::Value) {
     d.seconds_left = num("seconds_left") as u64;
     d.decrypting = v.get("direction").and_then(|x| x.as_str()) == Some("decrypt");
     d.failed = v.get("failed").and_then(|x| x.as_str()).unwrap_or("").to_string();
+    d.tpm = v.get("tpm").and_then(|x| x.as_str()).unwrap_or("").to_string();
 }
 
 /// How long is left, as people say it.
@@ -278,6 +282,7 @@ pub fn saved_note(file: &str) -> String {
 
 pub fn disk_lines(d: &Disk) -> Vec<String> {
     let first = match d.state.as_str() {
+        "on" if d.tpm == "sealed" => "เปิดอยู่: ชิป TPM ของเครื่องนี้เปิดดิสก์ให้เอง ถ้าตัวบูตไม่ถูกแก้".to_string(),
         "on" => "เปิดอยู่: ข้อมูลในดิสก์อ่านได้เฉพาะเมื่อใส่รหัสผ่านตอนเปิดเครื่อง".to_string(),
         "restart" => "พร้อมแล้ว: จะทำต่อเมื่อเริ่มเครื่องใหม่ และขอรหัสผ่านตอนเปิดเครื่อง".to_string(),
         "working" if d.decrypting => format!("กำลังถอดการเข้ารหัส {} %{}", d.permille / 10, time_left(d.seconds_left)),
@@ -290,6 +295,8 @@ pub fn disk_lines(d: &Disk) -> Vec<String> {
     } else {
         match d.state.as_str() {
             "working" => "ใช้เครื่องต่อได้ ปิดเครื่องกลางทางได้ เปิดใหม่ก็ทำต่อจากที่ค้าง".into(),
+            "on" if d.tpm == "sealed" => "บูตถูกแก้หรือดิสก์ย้ายไปเครื่องอื่น ต้องใส่รหัสผ่านหรือกุญแจกู้คืน".into(),
+            "on" if d.tpm == "next" => "ใส่รหัสอีกครั้งตอนเปิดเครื่องครั้งหน้า หลังจากนั้นชิป TPM เปิดให้เอง".into(),
             "on" => "ลืมรหัสผ่าน ใช้กุญแจกู้คืนเปิดแทนได้".into(),
             "off" => "เปิดแล้วจะขอรหัสผ่านทุกครั้งที่เปิดเครื่อง".into(),
             "restart" if !d.decrypting => "ยกเลิกได้ ตราบที่ยังไม่ได้เริ่มเครื่องใหม่".into(),
@@ -2267,6 +2274,15 @@ mod tests {
         d.state = "restart".into();
         assert!(shown(&d).contains(&"disk_restart".into()));
         assert!(!disk_lines(&d)[1].is_empty(), "the tile beside line 1 never stands alone");
+        // a TPM (ข6): what the two lines say once it is on
+        let mut t = Disk { state: "on".into(), tpm: "sealed".into(), may: true, ..Default::default() };
+        assert!(disk_lines(&t)[0].contains("TPM"));
+        t.tpm = "next".into();
+        assert!(disk_lines(&t)[1].contains("ครั้งหน้า"));
+        disk_state(&mut t, &phai_json::parse(r#"{"state":"on","tpm":"sealed"}"#).unwrap());
+        assert_eq!(t.tpm, "sealed");
+        disk_state(&mut t, &phai_json::parse(r#"{"state":"on"}"#).unwrap());
+        assert_eq!(t.tpm, "");
         assert_eq!(saved_note("/media/tester/PHAIUSB/phai-recovery-phai-server-20261216.txt"), "บันทึกลง USB PHAIUSB แล้ว เก็บไว้แยกจากเครื่อง แล้วกด เก็บแล้ว");
         assert!(saved_note("/media/t/0123456789abcdef0123456789/k.txt").contains("0123456789abcde…"));
         assert!(saved_note("").starts_with("บันทึกลง USB แล้ว"));

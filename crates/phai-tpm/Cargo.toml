@@ -1,0 +1,12 @@
+[package]
+name = "phai-tpm"
+description = "Phai's TPM 2.0 (docs/disk-encryption.md ข6): commands from the TCG TPM 2.0 Library specification, salted and encrypted sessions, a secret sealed to PCRs; no tpm2-tss"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+phai-crypto = { path = "../phai-crypto" }
+phai-sys = { path = "../phai-sys" }

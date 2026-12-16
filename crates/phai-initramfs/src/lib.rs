@@ -400,9 +400,10 @@ pub const ROOT_MODULES: [&str; 22] = [
 /// those built in are simply not found and skipped); and the keyboards and their events for the
 /// password page (evdev, USB and Bluetooth-less HID, QEMU's virtio keyboard); UTF-8 names on the
 /// boot partition, where an encryption in place keeps its journal (Alpine's vfat takes utf8 by
-/// default and will not mount without it). No graphics driver:
+/// default and will not mount without it); the TPM's drivers, which give the key back by
+/// themselves when the boot is unchanged (ข6: the core, its TIS and CRB interfaces). No graphics driver:
 /// the page is drawn on the firmware's screen (simpledrm).
-pub const LUKS_MODULES: [&str; 12] = ["dm_mod", "dm_crypt", "xts", "aes_generic", "aesni_intel", "aes_neon_bs", "evdev", "usbhid", "hid_generic", "virtio_input", "atkbd", "nls_utf8"];
+pub const LUKS_MODULES: [&str; 16] = ["dm_mod", "dm_crypt", "xts", "aes_generic", "aesni_intel", "aes_neon_bs", "evdev", "usbhid", "hid_generic", "virtio_input", "atkbd", "nls_utf8", "tpm", "tpm_tis_core", "tpm_tis", "tpm_crb"];
 
 #[cfg(test)]
 mod tests;

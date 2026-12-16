@@ -26,6 +26,9 @@ pub struct Unlock {
     pub thai: bool,
     /// Which disk: its label and size, as `disk_line` writes them.
     pub disk: String,
+    /// The TPM did not give the key, though it holds one (ข6): the boot is not the one it was
+    /// sealed to (an update, or someone changed it), and the page says so in place of `asks`.
+    pub changed: bool,
 }
 
 /// The disk named for people: the system's disk, or its label, and its size.
@@ -64,6 +67,7 @@ pub fn live(u: &Unlock) -> Live {
             l.hidden.insert(id.into());
         }
     }
+    l.hidden.insert(if u.changed { "asks" } else { "changed" }.into());
     if u.disk.is_empty() {
         l.hidden.insert("disk".into());
     } else {
@@ -91,7 +95,7 @@ mod tests {
             let area = Rect::new(0, 0, w, h);
             let card = FORM.rect(area, "card").unwrap();
             assert_eq!(card.x + card.w / 2, w / 2, "{w}x{h}");
-            for id in ["lock", "title", "asks", "password", "hint", "busy", "prepare", "wrong", "disk"] {
+            for id in ["lock", "title", "asks", "changed", "password", "hint", "busy", "prepare", "wrong", "disk"] {
                 let r = FORM.rect(area, id).unwrap();
                 assert!(r.x >= card.x && r.right() <= card.right() && r.y >= card.y && r.bottom() <= card.bottom(), "{id} at {w}x{h}");
             }
@@ -102,6 +106,9 @@ mod tests {
         let l = live(&u);
         assert_eq!(l.edits["password"].text, "•••••");
         assert!(!l.hidden.contains("hint") && l.hidden.contains("busy") && l.hidden.contains("wrong"));
+        assert!(!l.hidden.contains("asks") && l.hidden.contains("changed"));
+        let c = live(&Unlock { changed: true, ..u.clone() });
+        assert!(c.hidden.contains("asks") && !c.hidden.contains("changed"), "a changed boot says why the password is asked");
         assert_eq!(l.text["disk"], "ดิสก์ของระบบ · 20 GB");
         let l = live(&Unlock { busy: true, wrong: true, ..u.clone() });
         assert!(!l.hidden.contains("busy") && l.hidden.contains("wrong") && l.hidden.contains("hint") && l.hidden.contains("prepare"));

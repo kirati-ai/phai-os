@@ -39,7 +39,7 @@ fn refused(en: &str, th: &str) -> Fault {
 /// Where the work stands, from the status file's line (`PERMILLE SECONDS DIRECTION STAGE`), whether
 /// a journal is on the boot partition, whether the root is mapped encrypted, and the reason a try
 /// was called off (`phai-encrypt.failed`).
-pub fn state(status: Option<&str>, journal: bool, encrypted: bool, failed: Option<&str>) -> Value {
+pub fn state(status: Option<&str>, journal: bool, encrypted: bool, failed: Option<&str>, tpm: Option<&str>) -> Value {
     let mut v: Vec<(String, Value)> = Vec::new();
     let line = status.and_then(|s| s.lines().next()).map(|l| l.split_whitespace().collect::<Vec<_>>());
     let state = match (&line, journal, encrypted) {
@@ -63,6 +63,15 @@ pub fn state(status: Option<&str>, journal: bool, encrypted: bool, failed: Optio
         (_, false, false) => "off",
     };
     v.insert(0, ("state".into(), Value::from(state)));
+    // on, with a TPM (phai-luks tpm-state, ข6): the key sealed to it, or sealed at the next boot
+    // (the first password boot after encrypting seals it)
+    if state == "on" {
+        // one line, "tpm yes sealed no" (phaid's luks() keeps the last line of what it prints)
+        let says = |k: &str| tpm.is_some_and(|t| t.split_whitespace().collect::<Vec<_>>().windows(2).any(|w| w[0] == k && w[1] == "yes"));
+        if says("tpm") {
+            v.push(("tpm".into(), Value::from(if says("sealed") { "sealed" } else { "next" })));
+        }
+    }
     if let Some(f) = failed.map(str::trim).filter(|f| !f.is_empty()) {
         v.push(("failed".into(), Value::from(f)));
     }
@@ -233,7 +242,8 @@ mod linux {
             "disk-state" => {
                 let journal = (0..2).any(|i| std::path::Path::new(&format!("{ESP}/phai-encrypt.{i}")).exists());
                 let encrypted = std::path::Path::new("/dev/mapper/phai-root").exists();
-                Ok(state(std::fs::read_to_string(STATUS).ok().as_deref(), journal, encrypted, std::fs::read_to_string(format!("{ESP}/phai-encrypt.failed")).ok().as_deref()))
+                let tpm = if encrypted && !journal { luks(&["tpm-state"], b"", Duration::from_secs(10)).ok() } else { None };
+                Ok(state(std::fs::read_to_string(STATUS).ok().as_deref(), journal, encrypted, std::fs::read_to_string(format!("{ESP}/phai-encrypt.failed")).ok().as_deref(), tpm.as_deref()))
             }
             "disk-recovery-key" => {
                 let key = luks(&["recovery-key"], b"", Duration::from_secs(10))?;
@@ -366,31 +376,39 @@ mod tests {
     #[test]
     fn where_the_disk_stands() {
         let s = |v: &Value| get(v, "state").and_then(Value::as_str).unwrap().to_string();
-        assert_eq!(s(&state(None, false, false, None)), "off");
-        assert_eq!(s(&state(None, false, true, None)), "on");
+        assert_eq!(s(&state(None, false, false, None, None)), "off");
+        assert_eq!(s(&state(None, false, true, None, None)), "on");
         // ended while in use: decrypted is off though the root is still mapped, encrypted is on
-        assert_eq!(s(&state(Some("1000 0 decrypt done\n"), false, true, None)), "off");
-        assert_eq!(s(&state(Some("1000 0 encrypt done\n"), false, true, None)), "on");
+        assert_eq!(s(&state(Some("1000 0 decrypt done\n"), false, true, None, None)), "off");
+        assert_eq!(s(&state(Some("1000 0 encrypt done\n"), false, true, None, None)), "on");
         // started, the boot not yet: a restart is what it waits for
-        assert_eq!(s(&state(Some("0 0 encrypt shrink\n"), true, false, None)), "restart");
-        assert_eq!(s(&state(None, true, false, None)), "restart");
-        let w = state(Some("371 1200 encrypt move\n"), true, true, None);
+        assert_eq!(s(&state(Some("0 0 encrypt shrink\n"), true, false, None, None)), "restart");
+        assert_eq!(s(&state(None, true, false, None, None)), "restart");
+        let w = state(Some("371 1200 encrypt move\n"), true, true, None, None);
         assert_eq!(s(&w), "working");
         assert_eq!(get(&w, "permille").and_then(Value::as_f64), Some(371.0));
         assert_eq!(get(&w, "seconds_left").and_then(Value::as_f64), Some(1200.0));
         assert_eq!(get(&w, "direction").and_then(Value::as_str), Some("encrypt"));
-        let d = state(Some("400 60 decrypt move\n"), true, true, None);
+        let d = state(Some("400 60 decrypt move\n"), true, true, None, None);
         assert_eq!(get(&d, "direction").and_then(Value::as_str), Some("decrypt"));
         // done, the journal gone: on; a stale line with no journal is not "working"
-        assert_eq!(s(&state(Some("1000 0 encrypt done\n"), false, true, None)), "on");
-        assert_eq!(s(&state(Some("500 9 encrypt move\n"), false, false, None)), "off");
+        assert_eq!(s(&state(Some("1000 0 encrypt done\n"), false, true, None, None)), "on");
+        assert_eq!(s(&state(Some("500 9 encrypt move\n"), false, false, None, None)), "off");
         // nonsense in the file: no figure over 1000, nothing taken as working without four words
-        let odd = state(Some("99999 x encrypt move"), true, true, None);
+        let odd = state(Some("99999 x encrypt move"), true, true, None, None);
         assert_eq!(get(&odd, "permille").and_then(Value::as_f64), Some(1000.0));
-        assert_eq!(s(&state(Some("garbage"), true, true, None)), "restart");
-        let f = state(None, false, false, Some("resize2fs failed\n"));
+        assert_eq!(s(&state(Some("garbage"), true, true, None, None)), "restart");
+        let f = state(None, false, false, Some("resize2fs failed\n"), None);
         assert_eq!(get(&f, "failed").and_then(Value::as_str), Some("resize2fs failed"));
-        assert!(get(&state(None, false, false, Some("  \n")), "failed").is_none());
+        assert!(get(&state(None, false, false, Some("  \n"), None), "failed").is_none());
+        // a TPM (ข6): said only while it is on; sealed, or sealed at the next boot
+        let t = |x: Option<&str>| get(&state(None, false, true, None, x), "tpm").and_then(Value::as_str).map(str::to_string);
+        assert_eq!(t(Some("tpm yes sealed yes")).as_deref(), Some("sealed"));
+        assert_eq!(t(Some("tpm yes sealed no")).as_deref(), Some("next"));
+        assert_eq!(t(Some("tpm no sealed no")), None);
+        assert_eq!(t(None), None);
+        assert_eq!(t(Some("tpm no sealed yes")), None, "a key sealed to a TPM that is not here says nothing");
+        assert!(get(&state(None, false, false, None, Some("tpm yes sealed yes")), "tpm").is_none(), "off says nothing of it");
     }
 
     #[test]

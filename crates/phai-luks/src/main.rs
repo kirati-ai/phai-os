@@ -20,6 +20,8 @@
 //!   phai-luks decrypt-start [--password-stdin]   the encrypted root back to plain, at once
 //!   phai-luks recovery-key                   a new recovery key printed (48 digits, 8 groups)
 //!   phai-luks recovery-new                   stdin: the password, the new recovery key: replaced
+//!   phai-luks tpm-check DEV                  whether the TPM gives DEV's key now (nothing written)
+//!   phai-luks tpm-state                      one line, "tpm yes|no sealed yes|no" (the root's key in the TPM)
 //!
 //! A passphrase is the first line of standard input (without its newline), or the whole of
 //! `--key-file FILE`. It is never an argument (arguments are visible to every process).
@@ -34,7 +36,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 fn usage() -> ExitCode {
-    eprintln!("usage: phai-luks format|dump|open|close|add-key|remove-key|check|xts|encrypt-start|encrypt-run|encrypt-status|encrypt-cancel|decrypt-start|recovery-key|recovery-new ... (see the source's head)");
+    eprintln!("usage: phai-luks format|dump|open|close|add-key|remove-key|check|xts|encrypt-start|encrypt-run|encrypt-status|encrypt-cancel|decrypt-start|recovery-key|recovery-new|tpm-state|tpm-check ... (see the source's head)");
     ExitCode::from(64)
 }
 
@@ -248,6 +250,28 @@ fn run() -> Result<ExitCode, String> {
                 None => None,
             };
             inplace::start(new_kdf(&args, false)?, pass, recovery)
+        }
+        #[cfg(target_os = "linux")]
+        ("tpm-state", 1) => {
+            // for the settings page (phaid's disk-state): whether the machine has a TPM, and
+            // whether the running root's key is sealed to it
+            let tpm = phai_tpm::dev::Device::present();
+            let sealed = phai_luks::tpm::root_device().and_then(|d| std::fs::File::open(d).ok()).and_then(|mut f| Luks::read(&mut f).ok()).is_some_and(|l| !phai_luks::tpm::tokens(&l).is_empty());
+            println!("tpm {} sealed {}", if tpm { "yes" } else { "no" }, if sealed { "yes" } else { "no" });
+            Ok(ExitCode::SUCCESS)
+        }
+        #[cfg(target_os = "linux")]
+        ("tpm-check", 2) => {
+            // whether the TPM gives DEV's key now (it should not once the boot has opened it:
+            // PCR 9 is extended then); nothing is written
+            let mut f = std::fs::File::open(&args.words[1]).map_err(|e| format!("{}: {e}", args.words[1]))?;
+            let l = Luks::read(&mut f).map_err(err)?;
+            let mut t = phai_tpm::Tpm::new(phai_tpm::dev::Device::open().map_err(|e| e.to_string())?);
+            match phai_luks::tpm::unlock(&l, &mut f, &mut t, &limits()) {
+                Ok((slot, _)) => println!("the TPM gives the key (keyslot {slot})"),
+                Err(e) => println!("the TPM does not give the key: {e}"),
+            }
+            Ok(ExitCode::SUCCESS)
         }
         ("recovery-key", 1) => {
             // a new key to show and keep before it is given to encrypt-start or recovery-new

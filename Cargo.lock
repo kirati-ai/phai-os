@@ -1399,6 +1399,7 @@ dependencies = [
  "phai-gzip",
  "phai-input",
  "phai-luks",
+ "phai-tpm",
 ]
 
 [[package]]
@@ -1451,6 +1452,7 @@ dependencies = [
  "phai-crypto",
  "phai-json",
  "phai-sys",
+ "phai-tpm",
 ]
 
 [[package]]
@@ -1636,6 +1638,14 @@ name = "phai-tls"
 version = "1.0.0"
 dependencies = [
  "phai-crypto",
+]
+
+[[package]]
+name = "phai-tpm"
+version = "1.0.0"
+dependencies = [
+ "phai-crypto",
+ "phai-sys",
 ]
 
 [[package]]

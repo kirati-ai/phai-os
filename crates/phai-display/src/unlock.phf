@@ -57,6 +57,15 @@ bounds = [440, 376, 400, 24]
 anchor = "none"
 
 [[control]]
+kind = "label"
+id = "changed"
+text = "เครื่องนี้บูตต่างจากเดิม จึงต้องใส่รหัสผ่าน"
+class = "center dim"
+font_size = 10
+bounds = [440, 376, 400, 24]
+anchor = "none"
+
+[[control]]
 kind = "edit"
 id = "password"
 class = "password"

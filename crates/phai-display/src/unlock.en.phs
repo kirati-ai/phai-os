@@ -7,6 +7,7 @@ form.Title = Unlock the disk
 title.Text = This disk is encrypted
 # ใส่รหัสผ่านของดิสก์ หรือกุญแจกู้คืน
 asks.Text = Type the disk's password or its recovery key
+changed.Text = This machine started differently: type the password
 # กด Enter เพื่อปลดล็อก · ~ สลับไทย/อังกฤษ
 hint.Text = Press Enter to unlock · ~ switches Thai/English
 # กำลังตรวจรหัส...

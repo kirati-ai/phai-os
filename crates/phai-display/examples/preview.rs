@@ -367,7 +367,8 @@ fn main() {
             cp.focus = Some("wifi_pass".into());
         }
         // `control-disk`: เข้ารหัสดิสก์ off; `control-disk=key` its recovery key shown, `=pass` the
-        // password asked, `=working` encrypting at 37 %, `=on` on
+        // password asked, `=working` encrypting at 37 %, `=on` on, `=tpm` on and sealed to the TPM,
+        // `=tpm-next` on, to be sealed at the next boot
         if let Some(m) = a.iter().find_map(|v| v.strip_prefix("control-disk")) {
             use phai_display::control_panel::{DiskFor, DiskStep, DISK};
             v.page = DISK;
@@ -402,6 +403,10 @@ fn main() {
                     v.disk.seconds_left = 1250;
                 }
                 "=on" => v.disk.state = "on".into(),
+                "=tpm" | "=tpm-next" => {
+                    v.disk.state = "on".into();
+                    v.disk.tpm = if m == "=tpm" { "sealed" } else { "next" }.into();
+                }
                 _ => {}
             }
             v.lines = phai_display::control_panel::disk_lines(&v.disk);

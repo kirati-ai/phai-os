@@ -124,7 +124,8 @@ fn run() -> Result<(), String> {
             Some(bytes) if bytes > 0 => phai_display::unlock::disk_line(args.get(2).map(String::as_str).unwrap_or(""), bytes),
             _ => String::new(),
         };
-        return unlock(&disk);
+        // `changed`: the TPM holds the key but did not give it (ข6), and the page says why
+        return unlock(&disk, args.get(4).map(String::as_str) == Some("changed"));
     }
     let begun = Instant::now();
     // the card's node may come a moment after its driver
@@ -281,7 +282,7 @@ fn run() -> Result<(), String> {
     Ok(())
 }
 
-/// `phai-splash --unlock LABEL BYTES`: the disk's lock at boot (docs/disk-encryption.md ข3), started by
+/// `phai-splash --unlock LABEL BYTES [changed]`: the disk's lock at boot (docs/disk-encryption.md ข3), started by
 /// Phai's initramfs with pipes for stdin and stdout. It draws unlock.phf (phai_display::unlock) on
 /// the firmware's screen (simpledrm: no graphics driver is in the initramfs) and reads the
 /// keyboards itself (US, Grave for Kedmanee, as the login does). Enter sends the typed password
@@ -292,7 +293,7 @@ fn run() -> Result<(), String> {
 /// The password is kept in one buffer reserved up front (no copy left behind by its growing),
 /// wiped when sent and when the page ends; the form is given only its dots.
 #[cfg(target_os = "linux")]
-fn unlock(disk: &str) -> Result<(), String> {
+fn unlock(disk: &str, changed: bool) -> Result<(), String> {
     use phai_display::canvas::Canvas;
     use phai_display::unlock::Unlock;
     use phai_input::{Keyboard, Press};
@@ -332,7 +333,7 @@ fn unlock(disk: &str) -> Result<(), String> {
         drop(b);
         *t = String::with_capacity(MAX * 4);
     };
-    let mut u = Unlock { disk: disk.to_string(), ..Default::default() };
+    let mut u = Unlock { disk: disk.to_string(), changed, ..Default::default() };
     let mut kb = Keyboard::default();
     let mut keys: Vec<phai_input::evdev::Device> = Vec::new();
     let mut known: Vec<String> = Vec::new();

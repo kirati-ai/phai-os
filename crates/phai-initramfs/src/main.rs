@@ -519,9 +519,9 @@ mod boot {
         tell: std::process::ChildStdin,
     }
 
-    fn page(label: &str, bytes: u64) -> Option<Page> {
+    fn page(label: &str, bytes: u64, changed: bool) -> Option<Page> {
         use std::process::{Command, Stdio};
-        let mut child = Command::new("/bin/phai-splash").args(["--unlock", label, &bytes.to_string()]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit()).env_clear().spawn().map_err(|e| say(&format!("the password page: {e}; asking on the console"))).ok()?;
+        let mut child = Command::new("/bin/phai-splash").args(["--unlock", label, &bytes.to_string(), if changed { "changed" } else { "" }]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit()).env_clear().spawn().map_err(|e| say(&format!("the password page: {e}; asking on the console"))).ok()?;
         let out = std::io::BufReader::new(child.stdout.take()?);
         let tell = child.stdin.take()?;
         Some(Page { child, out, tell })
@@ -563,8 +563,9 @@ mod boot {
         };
         match found {
             Found::Raw(dev) => {
-                let mut f = std::fs::File::open(&dev).unwrap_or_else(|e| stuck(&format!("{dev}: {e}")));
-                let l = phai_luks::Luks::read(&mut f).unwrap_or_else(|e| stuck(&format!("{dev}: not a disk Phai can open: {e}")));
+                // read-write, for the TPM's keyslot to be written (ข6); read-only where it cannot be
+                let mut f = std::fs::OpenOptions::new().read(true).write(true).open(&dev).or_else(|_| std::fs::File::open(&dev)).unwrap_or_else(|e| stuck(&format!("{dev}: {e}")));
+                let mut l = phai_luks::Luks::read(&mut f).unwrap_or_else(|e| stuck(&format!("{dev}: not a disk Phai can open: {e}")));
                 if let Some(r) = l.meta.unknown_requirements().first() {
                     stuck(&format!("{dev} needs what this Phai does not know ({r}): start a newer Phai"));
                 }
@@ -572,10 +573,48 @@ mod boot {
                     stuck(&format!("{dev} is being encrypted in place, and its journal is not on any boot partition"));
                 }
                 let bytes = phai_luks::Disk::size(&mut f).unwrap_or(0);
-                let (key, ui) = ask(&l, &mut f, &dev, bytes);
+                // the TPM first (ข6): no page at all when it gives the key back
+                let mut tpm = tpm_open();
+                let mut from_tpm = None;
+                let mut changed = false;
+                if let Some(t) = tpm.as_mut().filter(|_| !phai_luks::tpm::tokens(&l).is_empty()) {
+                    let t1 = Instant::now();
+                    match phai_luks::tpm::unlock(&l, &mut f, t, &phai_luks::luks::Limits::for_this_machine()) {
+                        Ok((slot, key)) => {
+                            say(&format!("keyslot {slot} opened by the TPM in {} ms", t1.elapsed().as_millis()));
+                            from_tpm = Some(key);
+                        }
+                        Err(e) => {
+                            // it holds the key and would not give it: the page says the boot changed
+                            say(&format!("the TPM did not open {dev} ({e}); asking for the password"));
+                            changed = true;
+                        }
+                    }
+                }
+                let by_tpm = from_tpm.is_some();
+                let (key, ui) = match from_tpm {
+                    Some(k) => (k, None),
+                    None => ask(&l, &mut f, &dev, bytes, changed),
+                };
                 if let Err(e) = phai_luks::luks::activate(&l, &mut f, &dev, phai_initramfs::LUKS_NAME, &key, false) {
                     stuck(&format!("mapping {dev} as {mapped}: {e}"));
                 }
+                if let Some(t) = tpm.as_mut() {
+                    // opened by a password or a recovery key on a machine with a TPM: the key is
+                    // sealed to this boot, so the next one opens by itself (the old seal removed)
+                    if !by_tpm {
+                        let t1 = Instant::now();
+                        match phai_luks::tpm::enroll(&mut l, &mut f, &key, t) {
+                            Ok(slot) => say(&format!("sealed to this machine's TPM as keyslot {slot} in {} ms; the next boot opens by itself", t1.elapsed().as_millis())),
+                            Err(e) => say(&format!("not sealed to the TPM: {e}")),
+                        }
+                    }
+                    // nothing later in this boot can unseal it again
+                    if let Err(e) = phai_luks::tpm::close(t) {
+                        say(&format!("PCR {} not extended: {e}", phai_luks::tpm::OPENED_PCR));
+                    }
+                }
+                drop(tpm);
                 drop(key);
                 close(ui);
                 say(&format!("{dev} unlocked as {mapped} after {} s", t0.elapsed().as_secs()));
@@ -617,7 +656,7 @@ mod boot {
         if size != j.part_bytes {
             stuck(&format!("{part} is {size} bytes, its journal says {}: not touched", j.part_bytes));
         }
-        let (key, mut ui) = ask(&l, &mut disk, part, size);
+        let (key, mut ui) = ask(&l, &mut disk, part, size, false);
         let mut j = j;
         if j.stage == Stage::Shrink && j.direction == Direction::Encrypt {
             tell(&mut ui, "prepare");
@@ -696,13 +735,38 @@ mod boot {
         let _ = std::fs::File::open(ESP).and_then(|d| d.sync_all());
     }
 
+    /// The machine's TPM 2.0, if it has one: its driver may still be probing when the disk is
+    /// found, so a TPM the firmware lists (ACPI MSFT0101) is waited for up to 3 s.
+    fn tpm_open() -> Option<phai_tpm::Tpm<phai_tpm::dev::Device>> {
+        let listed = std::fs::read_dir("/sys/bus/acpi/devices").map(|d| d.flatten().any(|e| e.file_name().to_string_lossy().starts_with("MSFT0101"))).unwrap_or(false);
+        let until = Instant::now() + Duration::from_secs(if listed { 3 } else { 0 });
+        loop {
+            if phai_tpm::dev::Device::present() {
+                return match phai_tpm::dev::Device::open() {
+                    Ok(d) => Some(phai_tpm::Tpm::new(d)),
+                    Err(e) => {
+                        say(&format!("{e}"));
+                        None
+                    }
+                };
+            }
+            if Instant::now() >= until {
+                if listed {
+                    say("the firmware lists a TPM, but no /dev/tpmrm0 appeared");
+                }
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
     /// The password (or recovery key) asked until one opens `l`: on the page, else the console.
     /// The volume key, and the page still up (to be told `prepare` or `ok`).
-    fn ask(l: &phai_luks::Luks, disk: &mut dyn phai_luks::Disk, dev: &str, bytes: u64) -> (phai_luks::Secret, Option<Page>) {
+    fn ask(l: &phai_luks::Luks, disk: &mut dyn phai_luks::Disk, dev: &str, bytes: u64, changed: bool) -> (phai_luks::Secret, Option<Page>) {
         use std::io::BufRead;
         let limits = phai_luks::luks::Limits::for_this_machine();
         say(&format!("{dev} is encrypted (LUKS2, {} keyslots); asking for its password", l.meta.keyslots.len()));
-        let mut ui = page(&l.header.label, bytes);
+        let mut ui = page(&l.header.label, bytes, changed);
         let mut con: Option<std::fs::File> = None;
         let mut wrong = 0u32;
         let mut not_before = Instant::now();
