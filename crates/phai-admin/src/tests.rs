@@ -880,9 +880,11 @@ fn pages_to_look_at() {
     let out = std::path::Path::new(&out);
     std::fs::create_dir_all(out).unwrap();
     let a = admin(true);
-    let save = |name: &str, r: &Response| std::fs::write(out.join(name), text(r).replace("/phai/style.css", "style.css").replace("/phai/glass.js", "glass.js").replace("/phai/two-step.svg", "two-step.svg")).unwrap();
+    let save = |name: &str, r: &Response| std::fs::write(out.join(name), text(r).replace("/phai/style.css", "style.css").replace("/phai/glass.js", "glass.js").replace("/phai/two-step.svg", "two-step.svg").replace("/phai/favicon.svg", "favicon.svg").replace("/phai/grove.svg", "grove.svg")).unwrap();
     save("style.css", &a.handle(&request("GET", "/phai/style.css", None, ""), NOW));
     save("glass.js", &a.handle(&request("GET", "/phai/glass.js", None, ""), NOW));
+    save("favicon.svg", &a.handle(&request("GET", "/phai/favicon.svg", None, ""), NOW));
+    save("grove.svg", &a.handle(&request("GET", "/phai/grove.svg", None, ""), NOW));
     save("login.html", &a.handle(&request("GET", "/phai/login", None, ""), NOW));
     let h = session_of(&a.handle(&request("POST", "/phai/login", None, &format!("login=rung&password={OWNER_PASSWORD}")), NOW));
     save("code.html", &a.handle(&request("POST", "/phai/login", Some(&h), "way=code&code=000000&button=sign_in"), NOW));
@@ -890,4 +892,13 @@ fn pages_to_look_at() {
     let e = session_of(&a.handle(&request("POST", "/phai/login", None, &format!("login=rung&password={OWNER_PASSWORD}")), NOW));
     save("two-step.html", &a.handle(&request("GET", "/phai/two-step", Some(&e), ""), NOW));
     save("two-step.svg", &a.handle(&request("GET", "/phai/two-step.svg", Some(&e), ""), NOW));
+    // every other page with a note, signed in
+    let s = sign_in(&a);
+    for (name, path) in [("status.html", "/phai/"), ("backup.html", "/phai/backup"), ("people.html", "/phai/people"), ("shares.html", "/phai/shares"), ("power.html", "/phai/power")] {
+        save(name, &a.handle(&request("GET", path, Some(&s), ""), NOW));
+    }
+    save("recover.html", &a.handle(&request("GET", "/phai/login?pin", None, ""), NOW));
+    let cd = admin(false);
+    let c = sign_in(&cd);
+    save("install.html", &cd.handle(&request("GET", "/phai/install", Some(&c), ""), NOW));
 }

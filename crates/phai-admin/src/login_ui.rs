@@ -27,7 +27,7 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Button, id: "sign_in", text: "เข้าสู่ระบบ", bounds: [16, 316, 180, 40], anchor: 3, class: "primary", image: "key", font_size: 0, bold: false, on_click: "sign_in" },
         Control { kind: Kind::Label, id: "note", text: "สำหรับผู้ดูแลออฟฟิศ และผู้ใช้ที่ติดตั้งเครื่องนี้", bounds: [16, 364, 388, 20], anchor: 3, class: "muted note", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Button, id: "forgot", text: "ลืมรหัสผ่าน", bounds: [16, 388, 180, 28], anchor: 3, class: "flat", image: "", font_size: 0, bold: false, on_click: "forgot" },
-        Control { kind: Kind::Button, id: "by_password", text: "เข้าสู่ระบบด้วยชื่อและรหัสผ่าน", bounds: [208, 388, 196, 28], anchor: 3, class: "flat start-hidden", image: "", font_size: 0, bold: false, on_click: "by_password" },
+        Control { kind: Kind::Button, id: "by_password", text: "ใช้รหัสผ่าน", bounds: [208, 388, 196, 28], anchor: 3, class: "flat start-hidden", image: "", font_size: 0, bold: false, on_click: "by_password" },
     ],
 };
 

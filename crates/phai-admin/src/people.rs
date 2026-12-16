@@ -107,6 +107,9 @@ fn combo(live: &mut Live, id: &str, items: Vec<String>) {
 /// The form filled from the directory `dir`.
 fn live(dir: &Value) -> (Live, Names) {
     let mut live = FORM.live();
+    // a button's words on one line at 200 % on a phone: the whole of them its tooltip
+    live.set_tooltip("remove_policy", "เอานโยบายที่เลือกออก");
+    live.set_tooltip("add_share", "เพิ่มโฟลเดอร์ที่แชร์");
     let people = list(dir, "people");
     let groups = list(dir, "groups");
     let shares = list(dir, "shares");

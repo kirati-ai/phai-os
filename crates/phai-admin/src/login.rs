@@ -40,6 +40,8 @@ fn live(way: Way, said: Option<(bool, &str)>, login: &str) -> Live {
         }
         if !on_cd {
             live.hidden.remove("by_password");
+            // one line on a phone at 200 %: the whole of it is the tooltip
+            live.set_tooltip("by_password", "เข้าสู่ระบบด้วยชื่อและรหัสผ่าน");
             live.set_text("why", "ลืมรหัสผ่าน: ใช้ PIN 6 หลักที่แสดงบนจอของเครื่อง เพื่อตั้งรหัสผ่านใหม่ให้ผู้ดูแล");
         }
         live.hidden.remove("note");
@@ -53,7 +55,9 @@ fn live(way: Way, said: Option<(bool, &str)>, login: &str) -> Live {
             live.hidden.remove(id);
         }
         live.set_text("why", "ใส่รหัส 6 หลักที่แอปยืนยันตัวตนในมือถือแสดงอยู่ตอนนี้");
-        live.set_text("by_password", "เริ่มใหม่ด้วยชื่อและรหัสผ่าน");
+        // one line on a phone at 200 %: the whole of it is the tooltip
+        live.set_text("by_password", "เริ่มใหม่");
+        live.set_tooltip("by_password", "เริ่มใหม่ด้วยชื่อและรหัสผ่าน");
         live.set_text("note", "รหัสเปลี่ยนทุก 30 วินาที ใช้ได้ครั้งเดียว");
     }
     live.edits.insert("login".into(), Edit::new(login));
@@ -146,7 +150,7 @@ mod tests {
         // the second step: the code alone, a way back to the password, no PIN
         let c = body(Way::Code, None, "");
         assert!(c.contains("name=\"code\"") && c.contains("autocomplete=\"one-time-code\"") && c.contains("value=\"code\""));
-        assert!(!c.contains("name=\"password\"") && !c.contains("name=\"pin\"") && c.contains("เริ่มใหม่ด้วยชื่อและรหัสผ่าน"));
+        assert!(!c.contains("name=\"password\"") && !c.contains("name=\"pin\"") && c.contains("title=\"เริ่มใหม่ด้วยชื่อและรหัสผ่าน\">") && c.contains(">เริ่มใหม่</button>"), "{c}");
         assert_eq!(ask("way=code&code=123456&button=sign_in", false), Asked::SignIn);
         assert_eq!(ask("way=code&button=by_password", false), Asked::Page(Way::Password));
         assert_eq!(ask("way=code&button=forgot", false), Asked::Page(Way::Code), "forgot is not on the code's page");

@@ -220,7 +220,7 @@ bounds = [16, 1068, 568, 110]
 [[control]]
 kind = "button"
 id = "remove_policy"
-text = "เอานโยบายที่เลือกออก"
+text = "เอานโยบายออก"
 class = "flat"
 image = "close"
 bounds = [16, 1186, 568, 36]
@@ -350,7 +350,7 @@ bounds = [300, 1792, 284, 32]
 [[control]]
 kind = "button"
 id = "add_share"
-text = "เพิ่มโฟลเดอร์ที่แชร์"
+text = "เพิ่มแชร์"
 class = "primary"
 image = "add"
 bounds = [16, 1832, 568, 36]
