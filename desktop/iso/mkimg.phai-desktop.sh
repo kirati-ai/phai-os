@@ -45,7 +45,7 @@ profile_phai_desktop() {
 	apks="$apks iwd iwd-openrc dbus-openrc"
 	# a test CD only (PHAI_TEST_KEY=1 in desktop/tools/iso-build.sh): an SSH server for the tests
 	# What installing to a hard disk offline needs (phai-install, the installer window)
-	apks="$apks linux-lts linux-firmware-none mkinitfs grub grub-efi grub-bios efibootmgr dosfstools e2fsprogs"
+	apks="$apks linux-lts linux-firmware-none mkinitfs grub grub-efi grub-bios efibootmgr dosfstools e2fsprogs e2fsprogs-extra"
 	# Programs to show in windows until Phai's own come from Phai Studio (temporary: Alpine's C
 	# programs, decision 38). Their fonts: Noto Sans Thai.
 	apks="$apks weston-clients font-noto-thai"

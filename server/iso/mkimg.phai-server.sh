@@ -44,7 +44,7 @@ profile_phai_server() {
 	apks="$apks dhcpcd ifupdown-ng openssh chrony nftables nftables-openrc tzdata lsblk"
 	# What installing to a hard disk offline will need (stage 2)
 	apks="$apks linux-lts linux-firmware-none mkinitfs
-		grub grub-efi efibootmgr dosfstools"
+		grub grub-efi efibootmgr dosfstools e2fsprogs e2fsprogs-extra"
 	# Hardware support for real mini PCs and servers: their LAN (Realtek; Broadcom NetXtreme and
 	# NetXtreme II, Chelsio, QLogic, Intel's old e100) and graphics (Intel, AMD); the owner,
 	# 2026-12-09: "เพิ่มใน firmware เลย". Keep crates/phai-install's SERVER_FIRMWARE the same

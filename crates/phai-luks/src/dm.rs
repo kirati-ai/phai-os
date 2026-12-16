@@ -203,6 +203,29 @@ pub mod sys {
 
     extern "C" {
         fn ioctl(fd: i32, req: u64, arg: *mut u8) -> i32;
+        fn mlockall(flags: i32) -> i32;
+        fn statvfs(path: *const u8, buf: *mut u64) -> i32;
+    }
+
+    /// This process's memory kept in RAM, now and later (mlockall MCL_CURRENT | MCL_FUTURE): a
+    /// program that suspends the device its own file is on must never wait for a page from it.
+    pub fn lock_memory() -> io::Result<()> {
+        // SAFETY: mlockall(2) takes flags only
+        if unsafe { mlockall(1 | 2) } == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+    }
+
+    /// The bytes a person may still write on the file system at `path` (statvfs: f_bavail
+    /// blocks of f_frsize).
+    pub fn free_bytes(path: &str) -> io::Result<u64> {
+        let p = std::ffi::CString::new(path).map_err(io::Error::other)?;
+        // struct statvfs (musl and glibc on 64-bit): f_bsize, f_frsize, f_blocks, f_bfree,
+        // f_bavail first, all 64-bit; the rest fits in what is left
+        let mut b = [0u64; 32];
+        // SAFETY: a NUL-terminated path and a buffer larger than struct statvfs (112 bytes)
+        if unsafe { statvfs(p.as_ptr() as *const u8, b.as_mut_ptr()) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(b[4].saturating_mul(b[1]))
     }
 
     /// device-mapper's control node; dm-crypt loaded first when it is not there yet (on a running

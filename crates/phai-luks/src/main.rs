@@ -11,8 +11,18 @@
 //!   phai-luks check DEVICE                   does the passphrase open (exit 0) or not (exit 2)
 //!   phai-luks xts KEYHEX SECTOR [UNIT]       stdin encrypted as dm-crypt's aes-xts-plain64 (SECTOR in 512s)
 //!
+//! The system's own disk, in place while it runs (docs/disk-encryption.md ข4; inplace.rs):
+//!   phai-luks encrypt-start [--pbkdf2 N | --argon2 T,MIB,CPUS]   the password on stdin; restart after
+//!   phai-luks encrypt-run                    the service's: carries the work on (each boot)
+//!   phai-luks encrypt-status                 PERMILLE SECONDS_LEFT DIRECTION STAGE, or none
+//!   phai-luks encrypt-cancel                 only before the boot has begun it
+//!   phai-luks decrypt-start                  the encrypted root back to plain, at once
+//!
 //! A passphrase is the first line of standard input (without its newline), or the whole of
 //! `--key-file FILE`. It is never an argument (arguments are visible to every process).
+
+#[cfg(target_os = "linux")]
+mod inplace;
 
 use phai_luks::luks::{FormatOptions, Limits, NewKdf};
 use phai_luks::{Error, Luks, Secret};
@@ -21,7 +31,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 fn usage() -> ExitCode {
-    eprintln!("usage: phai-luks format|dump|open|close|add-key|remove-key|check|xts ... (see the source's head)");
+    eprintln!("usage: phai-luks format|dump|open|close|add-key|remove-key|check|xts|encrypt-start|encrypt-run|encrypt-status|encrypt-cancel|decrypt-start ... (see the source's head)");
     ExitCode::from(64)
 }
 
@@ -226,6 +236,20 @@ fn run() -> Result<ExitCode, String> {
             std::io::stdout().write_all(&data).map_err(|e| e.to_string())?;
             Ok(ExitCode::SUCCESS)
         }
+        #[cfg(target_os = "linux")]
+        ("encrypt-start", 1) => {
+            let input = Input::read(&args, 1).map_err(|e| e.to_string())?;
+            let pass = input.lines.first().ok_or("no password on standard input")?;
+            inplace::start(new_kdf(&args, false)?, pass)
+        }
+        #[cfg(target_os = "linux")]
+        ("encrypt-run", 1) => inplace::carry_on(),
+        #[cfg(target_os = "linux")]
+        ("encrypt-status", 1) => inplace::show(),
+        #[cfg(target_os = "linux")]
+        ("encrypt-cancel", 1) => inplace::cancel(),
+        #[cfg(target_os = "linux")]
+        ("decrypt-start", 1) => inplace::decrypt(),
         ("open", 3) => open(&args),
         ("close", 2) => close(&args.words[1]),
         _ => Ok(usage()),

@@ -24,7 +24,7 @@ pub const KERNEL_ARGS: &str = "root=LABEL=phai-root rootfstype=ext4 modules=sd-m
 /// Packages the installed system has beyond the CD's running set (`/etc/apk/world`): the kernel,
 /// which a CD boots straight from its own files, the microcode, the boot loaders and the file
 /// tools; and the firmware its role's list names (roles/*.list).
-pub const EXTRA_PACKAGES: [&str; 9] = [
+pub const EXTRA_PACKAGES: [&str; 10] = [
     "linux-lts",
     "linux-firmware-none",
     "intel-ucode",
@@ -33,6 +33,10 @@ pub const EXTRA_PACKAGES: [&str; 9] = [
     "syslinux",
     "grub-efi",
     "e2fsprogs",
+    // resize2fs: the boot makes the root's file system room for its header when the disk is
+    // encrypted in place (docs/disk-encryption.md ข4; the owner allowed it, 2026-12-16; Alpine's,
+    // a temporary path until Phai's own ext4 resizing)
+    "e2fsprogs-extra",
     "dosfstools",
 ];
 /// The graphics card's drivers, so the login page's grove is laid by the card (phai-display's
@@ -978,7 +982,8 @@ mod tests {
         assert!(!runs.iter().any(|r| r.contains("dosfstools") && !r.starts_with("apk add --root")), "the CD gets no file tools before installing");
         let apk = runs.iter().find(|r| r.starts_with("apk add --root")).unwrap();
         assert!(apk.contains("--no-network") && apk.contains("--repository /media/cdrom/apks") && apk.contains("alpine-base openssh e2fsprogs chrony") && apk.contains("linux-lts linux-firmware-none") && apk.contains("syslinux grub-efi") && apk.contains(" php85 ") && apk.contains(" nftables "), "{apk}");
-        assert_eq!(apk.matches("e2fsprogs").count(), 1, "a package once");
+        assert_eq!(apk.split_whitespace().filter(|w| *w == "e2fsprogs").count(), 1, "a package once");
+        assert_eq!(apk.split_whitespace().filter(|w| *w == "e2fsprogs-extra").count(), 1, "resize2fs, for encrypting in place");
         assert!(s.iter().any(|(_, x)| *x == Step::Write("/etc/hostname".into(), "office\n".into())));
         assert!(s.iter().any(|(_, x)| matches!(x, Step::Write(p, k) if p == "/root/.ssh/authorized_keys" && k.starts_with("ssh-ed25519 "))));
         let no_key = steps_for(Arch::X86_64, Edition::Server, &answers::parse("disk = /dev/sda\nerase = yes\n").unwrap(), "0.1.0", &world, 1);

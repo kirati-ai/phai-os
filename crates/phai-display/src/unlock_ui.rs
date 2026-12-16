@@ -20,6 +20,7 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Edit, id: "password", text: "", bounds: [470, 414, 340, 36], anchor: 16, class: "password", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "hint", text: "กด Enter เพื่อปลดล็อก · ~ สลับไทย/อังกฤษ", bounds: [440, 462, 400, 24], anchor: 16, class: "center muted", image: "", font_size: 10, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "busy", text: "กำลังตรวจรหัส...", bounds: [440, 462, 400, 24], anchor: 16, class: "center", image: "", font_size: 10, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "prepare", text: "กำลังเตรียมดิสก์เพื่อเข้ารหัส อย่าปิดเครื่อง", bounds: [440, 462, 400, 24], anchor: 16, class: "center", image: "", font_size: 10, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "wrong", text: "รหัสไม่ถูกต้อง ลองอีกครั้ง", bounds: [440, 462, 400, 24], anchor: 16, class: "center danger", image: "", font_size: 10, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "disk", text: "ดิสก์ของระบบ · 20 GB", bounds: [440, 500, 400, 22], anchor: 16, class: "center muted", image: "", font_size: 9, bold: false, on_click: "" },
     ],
@@ -36,6 +37,7 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("disk.Text", "The system's disk · 20 GB"),
     ("form.Title", "Unlock the disk"),
     ("hint.Text", "Press Enter to unlock · ~ switches Thai/English"),
+    ("prepare.Text", "Getting the disk ready to encrypt; keep the power on"),
     ("title.Text", "This disk is encrypted"),
     ("wrong.Text", "Wrong password, try again"),
 ];

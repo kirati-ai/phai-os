@@ -18,6 +18,8 @@ pub struct Unlock {
     pub busy: bool,
     /// The last try was wrong.
     pub wrong: bool,
+    /// The disk is open and the boot is making room for its encryption (ข4).
+    pub prepare: bool,
     /// Seconds still to wait before the next try (after several wrong ones).
     pub wait: u32,
     /// Thai is being typed (Grave switches).
@@ -45,7 +47,9 @@ pub fn live(u: &Unlock) -> Live {
         // no caret while it is checked
         l.phase = 0.4;
     }
-    let line = if u.busy {
+    let line = if u.prepare {
+        "prepare"
+    } else if u.busy {
         "busy"
     } else if u.wait > 0 {
         l.set_text("wrong", format!("ผิดหลายครั้ง รออีก {} วินาที", u.wait));
@@ -55,7 +59,7 @@ pub fn live(u: &Unlock) -> Live {
     } else {
         "hint"
     };
-    for id in ["hint", "busy", "wrong"] {
+    for id in ["hint", "busy", "prepare", "wrong"] {
         if id != line {
             l.hidden.insert(id.into());
         }
@@ -87,7 +91,7 @@ mod tests {
             let area = Rect::new(0, 0, w, h);
             let card = FORM.rect(area, "card").unwrap();
             assert_eq!(card.x + card.w / 2, w / 2, "{w}x{h}");
-            for id in ["lock", "title", "asks", "password", "hint", "busy", "wrong", "disk"] {
+            for id in ["lock", "title", "asks", "password", "hint", "busy", "prepare", "wrong", "disk"] {
                 let r = FORM.rect(area, id).unwrap();
                 assert!(r.x >= card.x && r.right() <= card.right() && r.y >= card.y && r.bottom() <= card.bottom(), "{id} at {w}x{h}");
             }
@@ -100,7 +104,9 @@ mod tests {
         assert!(!l.hidden.contains("hint") && l.hidden.contains("busy") && l.hidden.contains("wrong"));
         assert_eq!(l.text["disk"], "ดิสก์ของระบบ · 20 GB");
         let l = live(&Unlock { busy: true, wrong: true, ..u.clone() });
-        assert!(!l.hidden.contains("busy") && l.hidden.contains("wrong") && l.hidden.contains("hint"));
+        assert!(!l.hidden.contains("busy") && l.hidden.contains("wrong") && l.hidden.contains("hint") && l.hidden.contains("prepare"));
+        let l = live(&Unlock { busy: true, prepare: true, ..u.clone() });
+        assert!(!l.hidden.contains("prepare") && l.hidden.contains("busy") && l.hidden.contains("wrong") && l.hidden.contains("hint"));
         let l = live(&Unlock { wrong: true, ..u.clone() });
         assert!(!l.hidden.contains("wrong") && l.hidden.contains("hint"));
         let l = live(&Unlock { wrong: true, wait: 8, ..u.clone() });

@@ -105,11 +105,14 @@ fn build(args: &[String]) -> Result<(), String> {
         let splash = std::fs::read(SPLASH).map_err(|e| format!("{SPLASH}: {e} (the page that asks for the disk's password)"))?;
         c.dir("bin");
         c.file("bin/phai-splash", 0o755, &splash);
+        c.dir("etc");
         if let Ok(conf) = std::fs::read("/etc/phai/desktop.conf") {
-            c.dir("etc");
             c.dir("etc/phai");
             c.file("etc/phai/desktop.conf", 0o644, &conf);
         }
+    }
+    if luks && in_place_going_on() {
+        room_tools(&mut c)?;
     }
     let mut dirs: Vec<String> = Vec::new();
     let mut bytes = 0usize;
@@ -138,10 +141,82 @@ fn build(args: &[String]) -> Result<(), String> {
     c.file("modules.order", 0o644, format!("{version}\n{}\n", kept.join("\n")).as_bytes());
     let archive = c.finish();
     let gz = phai_gzip::gzip(&archive);
-    let tmp = format!("{out}.new");
-    std::fs::write(&tmp, &gz).map_err(|e| format!("{tmp}: {e}"))?;
-    std::fs::rename(&tmp, &out).map_err(|e| format!("{out}: {e}"))?;
+    // whole or not at all, and on the disk before this says so (the boot partition is vfat: a
+    // power cut after an unsynced rename kept the old image, 2026-12-16)
+    write_whole(&out, &gz).map_err(|e| format!("{out}: {e}"))?;
     println!("{out}: kernel {version}, {} modules ({} KiB), cpio {} KiB, gzip {} KiB{}", order.len(), bytes / 1024, archive.len() / 1024, gz.len() / 1024, if luks { ", with the disk's lock" } else { "" });
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn write_whole(path: &str, bytes: &[u8]) -> std::io::Result<()> {
+    phai_luks::encrypt::linux::write_whole(path, bytes)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn write_whole(path: &str, bytes: &[u8]) -> std::io::Result<()> {
+    let tmp = format!("{path}.new");
+    std::fs::write(&tmp, bytes)?;
+    std::fs::rename(&tmp, path)
+}
+
+/// An encryption in place has been started on this machine (its journal on the boot partition):
+/// the boot may have to make room, with the file system's tools.
+fn in_place_going_on() -> bool {
+    phai_luks::encrypt::JOURNAL.iter().any(|f| std::path::Path::new(&format!("/boot/{f}")).exists())
+}
+
+/// e2fsck and resize2fs put in the image where they are on the system, with the interpreter and
+/// libraries each needs (read from their ELF headers, then theirs), links kept as links.
+fn room_tools(c: &mut phai_initramfs::Cpio) -> Result<(), String> {
+    let mut todo: Vec<String> = phai_initramfs::ROOM_TOOLS.iter().map(|s| s.to_string()).collect();
+    let mut done: Vec<String> = Vec::new();
+    // made by build already (etc/phai only with desktop.conf: no tool lives there)
+    let mut made: Vec<String> = ["lib", "bin", "etc"].iter().map(|s| s.to_string()).collect();
+    let mut size = 0usize;
+    while let Some(path) = todo.pop() {
+        if done.contains(&path) || done.len() > 64 {
+            continue;
+        }
+        done.push(path.clone());
+        let rel = path.trim_start_matches('/').to_string();
+        let mut d = String::new();
+        for part in rel.split('/').take(rel.split('/').count() - 1) {
+            d = if d.is_empty() { part.to_string() } else { format!("{d}/{part}") };
+            if !made.contains(&d) {
+                made.push(d.clone());
+                c.dir(&d);
+            }
+        }
+        if let Ok(target) = std::fs::read_link(&path) {
+            let t = target.to_string_lossy().into_owned();
+            let abs = if t.starts_with('/') { t.clone() } else { format!("{}/{t}", std::path::Path::new(&path).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()) };
+            c.symlink(&rel, &t);
+            todo.push(abs);
+            continue;
+        }
+        let data = match std::fs::read(&path) {
+            Ok(d) => d,
+            // a tool this system lacks: the file system fits already (phai-luks encrypt-start
+            // checked), or the boot says it cannot make room and calls the work off
+            Err(e) if phai_initramfs::ROOM_TOOLS.contains(&path.as_str()) => {
+                println!("{path}: {e}, not put in the image");
+                continue;
+            }
+            Err(e) => return Err(format!("{path}: {e} (needed by e2fsck or resize2fs)")),
+        };
+        let (interp, needed) = phai_initramfs::elf_needs(&data).ok_or_else(|| format!("{path}: not a program this can read"))?;
+        todo.extend(interp);
+        for n in needed {
+            let found = ["/lib", "/usr/lib"].iter().map(|d| format!("{d}/{n}")).find(|p| std::path::Path::new(p).exists()).ok_or_else(|| format!("{path} needs {n}, not in /lib or /usr/lib"))?;
+            todo.push(found);
+        }
+        size += data.len();
+        c.file(&rel, 0o755, &data);
+    }
+    // e2fsprogs asks /etc/mtab what is mounted
+    c.symlink("etc/mtab", "/proc/mounts");
+    println!("with e2fsck and resize2fs for the encryption in place ({} files, {} KiB)", done.len(), size / 1024);
     Ok(())
 }
 
@@ -293,21 +368,78 @@ mod boot {
         None
     }
 
-    /// The LUKS2 disk the line names, waited for as the root is.
-    fn find_luks(spec: &Luks) -> Option<String> {
+    /// Where the boot partition is mounted while the boot looks for an encryption in place.
+    const ESP: &str = "/esp";
+
+    /// What the line's `luks=` names, as it was found.
+    enum Found {
+        /// A LUKS2 disk with its header in front (ข3).
+        Raw(String),
+        /// A disk being encrypted or decrypted in place (ข4): its journal on the boot partition
+        /// (mounted at [`ESP`]) and the partition it names.
+        InPlace(phai_luks::encrypt::Journal, String),
+    }
+
+    /// The LUKS2 disk the line names, waited for as the root is. A journal for it on a boot
+    /// partition comes first (the header in front may be half gone, or not there yet).
+    fn find_luks(spec: &Luks, notes: &mut Vec<String>) -> Option<Found> {
+        use phai_luks::encrypt::linux;
         let t0 = Instant::now();
+        let mut looked: Vec<String> = Vec::new();
+        let mut journal: Option<phai_luks::encrypt::Journal> = None;
+        let _ = std::fs::create_dir(ESP);
         while t0.elapsed() < Duration::from_secs(20) {
             match spec {
-                Luks::Path(p) if std::path::Path::new(p).exists() => return Some(p.clone()),
+                Luks::Path(p) if std::path::Path::new(p).exists() => return Some(Found::Raw(p.clone())),
                 Luks::Path(_) => {}
                 Luks::Uuid(u) => {
                     let mut names: Vec<String> = std::fs::read_dir("/sys/class/block").map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default();
                     names.sort();
-                    for n in names {
+                    // the boot partitions first, each once
+                    for n in &names {
+                        if journal.is_some() || looked.contains(n) {
+                            continue;
+                        }
                         let dev = format!("/dev/{n}");
-                        let Ok(mut f) = std::fs::File::open(&dev) else { continue };
-                        if phai_luks::header::Header::read(&mut f).is_ok_and(|h| h.uuid.eq_ignore_ascii_case(u)) {
-                            return Some(dev);
+                        let mut head = vec![0u8; 512];
+                        if std::fs::File::open(&dev).and_then(|mut f| f.read_exact(&mut head)).is_err() {
+                            continue;
+                        }
+                        looked.push(n.clone());
+                        if !phai_initramfs::is_fat(&head) {
+                            continue;
+                        }
+                        if let Err(e) = mnt(&dev, ESP, "vfat", MS_NOSUID | MS_NOEXEC) {
+                            notes.push(format!("{n}: FAT, not mounted ({e})"));
+                            continue;
+                        }
+                        match linux::read_journal(ESP) {
+                            Some(j) if j.luks_uuid.eq_ignore_ascii_case(u) => {
+                                say(&format!("{dev} holds the journal of an encryption in place ({:.1} % done)", j.done() * 100.0));
+                                notes.push(format!("{n}: the journal, for partition {}", j.partuuid));
+                                journal = Some(j);
+                            }
+                            Some(_) => {
+                                notes.push(format!("{n}: a journal for another disk"));
+                                umount(ESP);
+                            }
+                            None => {
+                                notes.push(format!("{n}: FAT, no journal"));
+                                umount(ESP);
+                            }
+                        }
+                    }
+                    if let Some(j) = &journal {
+                        if let Some(part) = linux::find_partition(&j.partuuid) {
+                            return Some(Found::InPlace(j.clone(), part));
+                        }
+                    } else {
+                        for n in &names {
+                            let dev = format!("/dev/{n}");
+                            let Ok(mut f) = std::fs::File::open(&dev) else { continue };
+                            if phai_luks::header::Header::read(&mut f).is_ok_and(|h| h.uuid.eq_ignore_ascii_case(u)) {
+                                return Some(Found::Raw(dev));
+                            }
                         }
                     }
                 }
@@ -315,6 +447,15 @@ mod boot {
             std::thread::sleep(Duration::from_millis(100));
         }
         None
+    }
+
+    fn umount(path: &str) {
+        extern "C" {
+            fn umount2(target: *const c_char, flags: c_int) -> c_int;
+        }
+        let p = c(path);
+        // SAFETY: a NUL-terminated path
+        unsafe { umount2(p.as_ptr(), 0) };
     }
 
     /// Where a person reads and types when there is no screen to draw on: tty1, the screen
@@ -386,24 +527,179 @@ mod boot {
         Some(Page { child, out, tell })
     }
 
-    /// The root's LUKS2 disk unlocked and mapped as /dev/mapper/phai-root (ข3), or the boot stops
-    /// saying why. Asks until the right password or recovery key comes.
-    fn unlock(spec: &Luks) {
-        use std::io::BufRead;
-        let t0 = Instant::now();
-        let Some(dev) = find_luks(spec) else { stuck(&format!("the encrypted disk ({spec:?}) did not appear in 20 s")) };
-        let mut f = match std::fs::File::open(&dev) {
-            Ok(f) => f,
-            Err(e) => stuck(&format!("{dev}: {e}")),
-        };
-        let l = match phai_luks::Luks::read(&mut f) {
-            Ok(l) => l,
-            Err(e) => stuck(&format!("{dev}: not a disk Phai can open: {e}")),
-        };
-        if let Some(r) = l.meta.unknown_requirements().first() {
-            stuck(&format!("{dev} needs what this Phai does not know ({r}): start a newer Phai"));
+    /// The page told something (`prepare`), if it is there.
+    fn tell(ui: &mut Option<Page>, what: &str) {
+        if let Some(p) = ui.as_mut() {
+            let _ = p.tell.write_all(format!("{what}\n").as_bytes());
         }
-        let bytes = phai_luks::Disk::size(&mut f).unwrap_or(0);
+    }
+
+    /// The page told the disk is open, and gone.
+    fn close(ui: Option<Page>) {
+        if let Some(mut p) = ui {
+            let _ = p.tell.write_all(b"ok\n");
+            drop(p.tell);
+            let _ = p.child.wait();
+        }
+    }
+
+    /// The root's LUKS2 disk unlocked and mapped as /dev/mapper/phai-root (ข3; ข4 while it is
+    /// encrypted or decrypted in place), or the boot stops saying why. The device the root is
+    /// mounted from: phai-root, or the plain partition when making room for an encryption failed.
+    fn unlock(spec: &Luks, root: Option<&Root>) -> String {
+        let mapped = format!("/dev/mapper/{}", phai_initramfs::LUKS_NAME);
+        let t0 = Instant::now();
+        let mut notes = Vec::new();
+        let Some(found) = find_luks(spec, &mut notes) else {
+            let why = format!("the encrypted disk ({spec:?}) did not appear in 20 s{}{}", if notes.is_empty() { "" } else { "; looked at " }, notes.join("; "));
+            // an encryption whose start was cut short (luks= written, its journal and header not):
+            // nothing is encrypted, the plain root the line names boots, and the system takes
+            // luks= back (phai-luks encrypt-run)
+            if let Some(dev) = root.and_then(|r| find_root(r)) {
+                say(&format!("{why}; {dev} is a plain ext4 root, booting it"));
+                return dev;
+            }
+            stuck(&why)
+        };
+        match found {
+            Found::Raw(dev) => {
+                let mut f = std::fs::File::open(&dev).unwrap_or_else(|e| stuck(&format!("{dev}: {e}")));
+                let l = phai_luks::Luks::read(&mut f).unwrap_or_else(|e| stuck(&format!("{dev}: not a disk Phai can open: {e}")));
+                if let Some(r) = l.meta.unknown_requirements().first() {
+                    stuck(&format!("{dev} needs what this Phai does not know ({r}): start a newer Phai"));
+                }
+                if !l.meta.config.requirements.is_empty() {
+                    stuck(&format!("{dev} is being encrypted in place, and its journal is not on any boot partition"));
+                }
+                let bytes = phai_luks::Disk::size(&mut f).unwrap_or(0);
+                let (key, ui) = ask(&l, &mut f, &dev, bytes);
+                if let Err(e) = phai_luks::luks::activate(&l, &mut f, &dev, phai_initramfs::LUKS_NAME, &key, false) {
+                    stuck(&format!("mapping {dev} as {mapped}: {e}"));
+                }
+                drop(key);
+                close(ui);
+                say(&format!("{dev} unlocked as {mapped} after {} s", t0.elapsed().as_secs()));
+                mapped
+            }
+            Found::InPlace(j, part) => {
+                let r = in_place(j, &part, &mapped);
+                umount(ESP);
+                say(&format!("{part} unlocked after {} s", t0.elapsed().as_secs()));
+                r
+            }
+        }
+    }
+
+    /// A disk being encrypted or decrypted in place (ข4): the header file on the boot partition
+    /// asks the password; while encrypting has not begun the file system is made smaller here
+    /// (it is not mounted anywhere yet); then phai-root is mapped half plain, half encrypted, at
+    /// the journal's boundary, and the system carries the work on (phai-luks encrypt-run).
+    fn in_place(j: phai_luks::encrypt::Journal, part: &str, mapped: &str) -> String {
+        use phai_luks::encrypt::{self, linux, Direction, Stage, HEADER_FILE, SHIFT};
+        let file = format!("{ESP}/{HEADER_FILE}");
+        let header = std::fs::read(&file).map_err(|e| e.to_string()).and_then(|b| {
+            let l = encrypt::check_header_file(&b, &j.luks_uuid).map_err(|e| e.to_string())?;
+            let layout = encrypt::layout(&l).map_err(|e| e.to_string())?;
+            Ok((b, l, layout))
+        });
+        let (bytes, l, (cipher, sector)) = match header {
+            Ok(h) => h,
+            // nothing has moved yet: the work is called off and the plain disk boots
+            Err(e) if j.stage == Stage::Shrink && j.direction == Direction::Encrypt => {
+                give_up(&format!("{file}: {e}"));
+                return part.to_string();
+            }
+            Err(e) => stuck(&format!("{file}: {e} (the encrypted disk's header is kept there until the work is done)")),
+        };
+        let mut disk = bytes;
+        disk.resize((SHIFT + (1 << 20)) as usize, 0);
+        let size = std::fs::File::open(part).and_then(|mut f| phai_luks::Disk::size(&mut f).map_err(std::io::Error::other)).unwrap_or(0);
+        if size != j.part_bytes {
+            stuck(&format!("{part} is {size} bytes, its journal says {}: not touched", j.part_bytes));
+        }
+        let (key, mut ui) = ask(&l, &mut disk, part, size);
+        let mut j = j;
+        if j.stage == Stage::Shrink && j.direction == Direction::Encrypt {
+            tell(&mut ui, "prepare");
+            match make_room(part, &j) {
+                Ok(()) => {
+                    let next = encrypt::Journal { seq: j.seq + 1, stage: Stage::Move, ..j.clone() };
+                    if let Err(e) = linux::JournalFiles::open(ESP).and_then(|mut f| f.write(&next)) {
+                        give_up(&format!("the journal on the boot partition: {e}"));
+                        close(ui);
+                        return part.to_string();
+                    }
+                    j = next;
+                }
+                Err(why) => {
+                    give_up(&why);
+                    close(ui);
+                    return part.to_string();
+                }
+            }
+        }
+        if let Err(e) = linux::activate(&j, &cipher, &key, part, sector) {
+            stuck(&format!("mapping {part} as {mapped} at {:.1} %: {e}", j.done() * 100.0));
+        }
+        drop(key);
+        close(ui);
+        say(&format!("{part} mapped as {mapped}, {} {:.1} % done; the system carries it on", if j.direction == Direction::Encrypt { "encryption" } else { "decryption" }, j.done() * 100.0));
+        mapped.to_string()
+    }
+
+    /// The file system made smaller by the shift (e2fsck first, as resize2fs wants), checked.
+    fn make_room(part: &str, j: &phai_luks::encrypt::Journal) -> Result<(), String> {
+        use std::process::Command;
+        let t0 = Instant::now();
+        let mut head = vec![0u8; 2048];
+        std::fs::File::open(part).and_then(|mut f| f.read_exact(&mut head)).map_err(|e| format!("{part}: {e}"))?;
+        match phai_initramfs::ext4_bytes(&head) {
+            Some(n) if n <= j.fs_bytes => {
+                say(&format!("{part}'s file system ({} MiB) leaves room for the header already", n >> 20));
+                return Ok(());
+            }
+            Some(_) => {}
+            None => return Err(format!("{part} has no ext4 at its start")),
+        }
+        say(&format!("making room for the header: {part}'s file system to {} MiB", j.fs_bytes >> 20));
+        let [fsck, resize] = phai_initramfs::ROOM_TOOLS;
+        match Command::new(fsck).args(["-fy", part]).status() {
+            // 0 clean, 1 and 2 mended (2: "reboot", which concerns a mounted root only)
+            Ok(st) if st.code().is_some_and(|c| c <= 2) => {}
+            Ok(st) => return Err(format!("e2fsck {part}: {st}")),
+            Err(e) => return Err(format!("{fsck}: {e}")),
+        }
+        match Command::new(resize).args([part, &format!("{}K", j.fs_bytes / 1024)]).status() {
+            Ok(st) if st.success() => {}
+            Ok(st) => return Err(format!("resize2fs {part}: {st}")),
+            Err(e) => return Err(format!("{resize}: {e}")),
+        }
+        let mut head = vec![0u8; 2048];
+        std::fs::File::open(part).and_then(|mut f| f.read_exact(&mut head)).map_err(|e| format!("{part}: {e}"))?;
+        match phai_initramfs::ext4_bytes(&head) {
+            Some(n) if n <= j.fs_bytes => {
+                say(&format!("{part}'s file system is {} MiB, in {} s", n >> 20, t0.elapsed().as_secs()));
+                Ok(())
+            }
+            n => Err(format!("{part}'s file system is {n:?} bytes after resize2fs, not at most {}", j.fs_bytes)),
+        }
+    }
+
+    /// Making room failed: nothing moved, so the work is called off (the journal and the header
+    /// file gone, why written for the system to say) and the plain root boots.
+    fn give_up(why: &str) {
+        use phai_luks::encrypt::{linux, HEADER_FILE};
+        say(&format!("the encryption cannot begin: {why}; booting the disk as it is"));
+        let _ = std::fs::write(format!("{ESP}/{}", "phai-encrypt.failed"), format!("{why}\n"));
+        let _ = linux::remove_journal(ESP);
+        let _ = std::fs::remove_file(format!("{ESP}/{HEADER_FILE}"));
+        let _ = std::fs::File::open(ESP).and_then(|d| d.sync_all());
+    }
+
+    /// The password (or recovery key) asked until one opens `l`: on the page, else the console.
+    /// The volume key, and the page still up (to be told `prepare` or `ok`).
+    fn ask(l: &phai_luks::Luks, disk: &mut dyn phai_luks::Disk, dev: &str, bytes: u64) -> (phai_luks::Secret, Option<Page>) {
+        use std::io::BufRead;
         let limits = phai_luks::luks::Limits::for_this_machine();
         say(&format!("{dev} is encrypted (LUKS2, {} keyslots); asking for its password", l.meta.keyslots.len()));
         let mut ui = page(&l.header.label, bytes);
@@ -449,10 +745,10 @@ mod boot {
             // the wait after wrong tries holds here too, not only on the page
             std::thread::sleep(not_before.saturating_duration_since(Instant::now()));
             let tried = Instant::now();
-            let mut r = l.unlock(&mut f, &typed, &limits);
+            let mut r = l.unlock(disk, &typed, &limits);
             if matches!(r, Err(phai_luks::Error::WrongPassphrase)) {
                 if let Some(mut digits) = std::str::from_utf8(&typed).ok().and_then(phai_initramfs::recovery_form) {
-                    r = l.unlock(&mut f, &digits, &limits);
+                    r = l.unlock(disk, &digits, &limits);
                     digits.fill(0);
                 }
             }
@@ -461,17 +757,7 @@ mod boot {
             match r {
                 Ok((slot, key)) => {
                     say(&format!("keyslot {slot} opened in {} ms", tried.elapsed().as_millis()));
-                    if let Err(e) = phai_luks::luks::activate(&l, &mut f, &dev, phai_initramfs::LUKS_NAME, &key, false) {
-                        stuck(&format!("mapping {dev} as /dev/mapper/{}: {e}", phai_initramfs::LUKS_NAME));
-                    }
-                    drop(key);
-                    if let Some(mut p) = ui.take() {
-                        let _ = p.tell.write_all(b"ok\n");
-                        drop(p.tell);
-                        let _ = p.child.wait();
-                    }
-                    say(&format!("{dev} unlocked as /dev/mapper/{} after {} s", phai_initramfs::LUKS_NAME, t0.elapsed().as_secs()));
-                    return;
+                    return (key, ui);
                 }
                 Err(e) => {
                     wrong = wrong.saturating_add(1);
@@ -481,9 +767,7 @@ mod boot {
                     // system keeps once it is up
                     say(&format!("wrong password ({wrong} in a row{}): {e}", if w > 0 { format!(", next in {w} s") } else { String::new() }));
                     if from_page {
-                        if let Some(p) = ui.as_mut() {
-                            let _ = p.tell.write_all(if w > 0 { format!("wait {w}\n") } else { "wrong\n".into() }.as_bytes());
-                        }
+                        tell(&mut ui, &if w > 0 { format!("wait {w}") } else { "wrong".into() });
                     } else if let Some(c) = con.as_mut() {
                         let _ = c.write_all(if w > 0 { format!("Wrong password. Try again in {w} s.\n") } else { "Wrong password.\n".into() }.as_bytes());
                     }
@@ -592,8 +876,11 @@ mod boot {
         let _ = std::fs::remove_dir_all("/lib");
         let _ = std::fs::remove_file("/modules.order");
         let _ = std::fs::remove_file("/init");
-        let _ = std::fs::remove_dir_all("/bin");
-        let _ = std::fs::remove_dir_all("/etc");
+        for d in ["/bin", "/etc", "/sbin", "/usr"] {
+            let _ = std::fs::remove_dir_all(d);
+        }
+        // only when empty: were the boot partition still mounted there, its files must stay
+        let _ = std::fs::remove_dir("/esp");
     }
 
     pub fn run() -> ! {
@@ -604,11 +891,15 @@ mod boot {
         say("Phai's initramfs");
         let cmd = parse_cmdline(&std::fs::read_to_string("/proc/cmdline").unwrap_or_default());
         load_modules();
-        if let Some(spec) = &cmd.luks {
-            unlock(spec);
-        }
-        let Some(root) = cmd.root.clone() else { stuck("the command line names no root= (UUID=, LABEL= or /dev/...)") };
-        let Some(dev) = find_root(&root) else { stuck(&format!("the root disk ({root:?}) did not appear in 20 s")) };
+        // an encrypted root is mounted only from what unlocking gives: while it is encrypted in
+        // place the partition itself still has the same file system's label at its start
+        let dev = match &cmd.luks {
+            Some(spec) => unlock(spec, cmd.root.as_ref()),
+            None => {
+                let Some(root) = cmd.root.clone() else { stuck("the command line names no root= (UUID=, LABEL= or /dev/...)") };
+                find_root(&root).unwrap_or_else(|| stuck(&format!("the root disk ({root:?}) did not appear in 20 s")))
+            }
+        };
         // hibernation's image, before any file system is mounted (swsusp.rst): the root's disk
         // is there by now (found, not mounted), so its image can be checked against it
         if cmd.luks.is_some() {

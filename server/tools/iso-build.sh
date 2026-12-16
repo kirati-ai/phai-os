@@ -61,7 +61,7 @@ if [ "${PHAI_SAPHAN:-}" = 1 ] && [ "$arch" = x86_64 ] && [ -f "$root/../phai-sap
 	cp "$root/../phai-saphan/target/x86_64-unknown-linux-musl/release/saphan" "$server/iso/overlay/usr/local/bin/saphan"
 	chmod 0755 "$server/iso/overlay/usr/local/bin/saphan"
 fi
-for p in phai phaid phai-install phai-display phai-files phai-notes phai-win phai-ntp phai-cron phai-dhcp phai-dns phai-roles phai-web phai-fw phai-ssh phai-keys phai-smb phai-mail phai-vpn phai-print phai-init phai-rc phai-initramfs phai-splash phai-sound; do
+for p in phai phaid phai-install phai-display phai-files phai-notes phai-win phai-ntp phai-cron phai-dhcp phai-dns phai-roles phai-web phai-fw phai-ssh phai-keys phai-smb phai-mail phai-vpn phai-print phai-init phai-rc phai-initramfs phai-splash phai-luks phai-sound; do
 	cp "$root/target/$arch-unknown-linux-musl/release/$p" "$server/iso/overlay/usr/local/bin/$p"
 done
 # เสียงของระบบ (phai-sound's chime.rs; the owner chose ลมผ่านป่าไผ่ with the strong bass, 2026-12-13):

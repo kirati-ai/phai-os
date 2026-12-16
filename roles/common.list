@@ -25,6 +25,7 @@ apk tzdata
 /usr/local/sbin/rc-status
 /usr/local/bin/phai-initramfs
 /usr/local/bin/phai-splash
+/usr/local/bin/phai-luks
 /usr/local/bin/phai-keys
 /usr/local/bin/phai-ntp
 /etc/init.d/phai-ntp

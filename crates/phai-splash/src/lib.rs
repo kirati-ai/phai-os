@@ -34,6 +34,8 @@ pub enum Answer {
     Wrong,
     /// Wrong too many times: the next try after this many seconds.
     Wait(u32),
+    /// Open, and the boot is making room to encrypt it (ข4): the page says so until `ok`.
+    Prepare,
 }
 
 pub fn answer(line: &str) -> Option<Answer> {
@@ -41,6 +43,7 @@ pub fn answer(line: &str) -> Option<Answer> {
     match line {
         "ok" => Some(Answer::Open),
         "wrong" => Some(Answer::Wrong),
+        "prepare" => Some(Answer::Prepare),
         _ => line.strip_prefix("wait ").and_then(|n| n.trim().parse().ok()).map(|n: u32| Answer::Wait(n.min(3600))),
     }
 }
@@ -93,6 +96,7 @@ mod tests {
         assert_eq!(answer("wrong"), Some(Answer::Wrong));
         assert_eq!(answer("wait 16\n"), Some(Answer::Wait(16)));
         assert_eq!(answer("wait 99999"), Some(Answer::Wait(3600)));
+        assert_eq!(answer("prepare\n"), Some(Answer::Prepare));
         assert_eq!(answer("wait x"), None);
         assert_eq!(answer("hello"), None);
     }

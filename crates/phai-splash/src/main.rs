@@ -358,6 +358,10 @@ fn unlock(disk: &str) -> Result<(), String> {
         loop {
             match rx.try_recv() {
                 Ok(Some(Answer::Open)) => end = true,
+                Ok(Some(Answer::Prepare)) => {
+                    u.prepare = true;
+                    u.busy = true;
+                }
                 Ok(Some(Answer::Wrong)) => {
                     u.busy = false;
                     u.wrong = true;

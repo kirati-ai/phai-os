@@ -21,6 +21,7 @@
 
 pub mod base64;
 pub mod dm;
+pub mod encrypt;
 pub mod header;
 pub mod luks;
 pub mod meta;

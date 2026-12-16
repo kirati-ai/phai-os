@@ -317,6 +317,77 @@ pub fn ext4_label(start: &[u8]) -> Option<String> {
     Some(String::from_utf8_lossy(&raw[..end]).into_owned())
 }
 
+/// The bytes an ext2/3/4 file system covers (phai-luks's, which the encryption in place reads).
+pub use phai_luks::encrypt::ext4_bytes;
+
+/// A FAT file system's boot sector (the boot partition): 0x55AA at 510, a jump at 0, and "FAT"
+/// where FAT12/16 (0x36) or FAT32 (0x52) name themselves.
+pub fn is_fat(start: &[u8]) -> bool {
+    start.len() >= 512 && start[510] == 0x55 && start[511] == 0xAA && matches!(start[0], 0xEB | 0xE9) && (&start[0x36..0x39] == b"FAT" || &start[0x52..0x55] == b"FAT")
+}
+
+/// What a dynamic ELF64 program needs to start (the System V gABI, chapter 5): its interpreter
+/// (`PT_INTERP`) and the libraries its `PT_DYNAMIC` names by `DT_NEEDED` in `DT_STRTAB` (an
+/// address, turned into a place in the file through the `PT_LOAD` that holds it). None for a file
+/// that is not a little-endian ELF64 or does not hold together; (None, []) for a static one.
+pub fn elf_needs(f: &[u8]) -> Option<(Option<String>, Vec<String>)> {
+    if f.len() < 64 || &f[..4] != b"\x7fELF" || f[4] != 2 || f[5] != 1 {
+        return None;
+    }
+    let u16_at = |o: usize| f.get(o..o + 2).map(|b| u16::from_le_bytes(b.try_into().unwrap()));
+    let u32_at = |o: usize| f.get(o..o + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap()));
+    let u64_at = |o: usize| f.get(o..o + 8).map(|b| u64::from_le_bytes(b.try_into().unwrap()));
+    let phoff = u64_at(0x20)? as usize;
+    let phentsize = u16_at(0x36)? as usize;
+    let phnum = u16_at(0x38)? as usize;
+    if phentsize < 56 || phnum > 256 {
+        return None;
+    }
+    let cstr = |at: usize| -> Option<String> {
+        let rest = f.get(at..)?;
+        let end = rest.iter().take(4096).position(|b| *b == 0)?;
+        String::from_utf8(rest[..end].to_vec()).ok()
+    };
+    let mut interp = None;
+    let mut dynamic = None;
+    let mut loads = Vec::new();
+    for i in 0..phnum {
+        let h = phoff.checked_add(i.checked_mul(phentsize)?)?;
+        let (kind, off, vaddr, filesz) = (u32_at(h)?, u64_at(h + 8)?, u64_at(h + 16)?, u64_at(h + 32)?);
+        match kind {
+            1 => loads.push((vaddr, off, filesz)),
+            2 => dynamic = Some((off as usize, filesz as usize)),
+            3 => interp = Some(cstr(off as usize)?),
+            _ => {}
+        }
+    }
+    let Some((doff, dsize)) = dynamic else { return Some((interp, Vec::new())) };
+    let mut needed = Vec::new();
+    let mut strtab = None;
+    for k in 0..dsize.min(1 << 16) / 16 {
+        let at = doff.checked_add(k * 16)?;
+        let (tag, val) = (u64_at(at)?, u64_at(at + 8)?);
+        match tag {
+            0 => break,
+            1 => needed.push(val),
+            5 => strtab = Some(val),
+            _ => {}
+        }
+    }
+    if needed.is_empty() {
+        return Some((interp, Vec::new()));
+    }
+    let s = strtab?;
+    let (va, off, _) = loads.iter().find(|(va, _, sz)| s >= *va && s - *va < *sz)?;
+    let base = (s - va).checked_add(*off)? as usize;
+    let names = needed.iter().map(|n| cstr(base.checked_add(*n as usize)?)).collect::<Option<Vec<_>>>()?;
+    names.iter().all(|n| !n.is_empty() && !n.contains("..")).then_some((interp, names))
+}
+
+/// The file system tools the boot runs to make room for an encryption in place (ข4; e2fsprogs,
+/// Alpine's, a temporary path): put into the image with what they need while one is going on.
+pub const ROOM_TOOLS: [&str; 2] = ["/sbin/e2fsck", "/usr/sbin/resize2fs"];
+
 /// The drivers a root disk may need, by kind (what Alpine's `features="ata base ide scsi usb
 /// virtio ext4"` stands for, named here by module): the file systems, the disk controllers of
 /// PCs and VMs, USB disks, SD cards.
@@ -327,9 +398,11 @@ pub const ROOT_MODULES: [&str; 22] = [
 /// What an encrypted root needs besides (docs/disk-encryption.md ข3): device-mapper and dm-crypt;
 /// XTS and AES ahead of time (the kernel would ask modprobe for them, and there is none here;
 /// those built in are simply not found and skipped); and the keyboards and their events for the
-/// password page (evdev, USB and Bluetooth-less HID, QEMU's virtio keyboard). No graphics driver:
+/// password page (evdev, USB and Bluetooth-less HID, QEMU's virtio keyboard); UTF-8 names on the
+/// boot partition, where an encryption in place keeps its journal (Alpine's vfat takes utf8 by
+/// default and will not mount without it). No graphics driver:
 /// the page is drawn on the firmware's screen (simpledrm).
-pub const LUKS_MODULES: [&str; 11] = ["dm_mod", "dm_crypt", "xts", "aes_generic", "aesni_intel", "aes_neon_bs", "evdev", "usbhid", "hid_generic", "virtio_input", "atkbd"];
+pub const LUKS_MODULES: [&str; 12] = ["dm_mod", "dm_crypt", "xts", "aes_generic", "aesni_intel", "aes_neon_bs", "evdev", "usbhid", "hid_generic", "virtio_input", "atkbd", "nls_utf8"];
 
 #[cfg(test)]
 mod tests;

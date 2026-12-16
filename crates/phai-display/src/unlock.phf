@@ -83,6 +83,15 @@ anchor = "none"
 
 [[control]]
 kind = "label"
+id = "prepare"
+text = "กำลังเตรียมดิสก์เพื่อเข้ารหัส อย่าปิดเครื่อง"
+class = "center"
+font_size = 10
+bounds = [440, 462, 400, 24]
+anchor = "none"
+
+[[control]]
+kind = "label"
 id = "wrong"
 text = "รหัสไม่ถูกต้อง ลองอีกครั้ง"
 class = "center danger"

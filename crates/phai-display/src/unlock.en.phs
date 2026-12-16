@@ -11,6 +11,8 @@ asks.Text = Type the disk's password or its recovery key
 hint.Text = Press Enter to unlock · ~ switches Thai/English
 # กำลังตรวจรหัส...
 busy.Text = Checking...
+# กำลังเตรียมดิสก์เพื่อเข้ารหัส อย่าปิดเครื่อง
+prepare.Text = Getting the disk ready to encrypt; keep the power on
 # รหัสไม่ถูกต้อง ลองอีกครั้ง
 wrong.Text = Wrong password, try again
 # ดิสก์ของระบบ · 20 GB

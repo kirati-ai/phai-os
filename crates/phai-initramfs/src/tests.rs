@@ -327,3 +327,82 @@ fn a_recovery_key_as_people_type_it() {
     assert_eq!(recovery_form("12-34"), None, "too short to be a key");
     assert_eq!(recovery_form(""), None);
 }
+
+/// ext4's size from its superblock, 32- and 64-bit; a FAT boot sector told from others.
+#[test]
+fn the_sizes_and_kinds_the_encryption_in_place_reads() {
+    let mut d = vec![0u8; 2048];
+    d[1024 + 0x38..1024 + 0x3A].copy_from_slice(&0xEF53u16.to_le_bytes());
+    d[1024 + 0x68] = 1; // a uuid not all zero
+    d[1024 + 0x04..1024 + 0x08].copy_from_slice(&5_000_000u32.to_le_bytes());
+    d[1024 + 0x18] = 2; // 4096
+    assert!(ext4_uuid(&d).is_some());
+    {
+        assert_eq!(ext4_bytes(&d), Some(5_000_000 * 4096));
+        d[1024 + 0x150] = 1;
+        assert_eq!(ext4_bytes(&d), Some(5_000_000 * 4096), "hi without INCOMPAT_64BIT");
+        d[1024 + 0x60] = 0x80;
+        assert_eq!(ext4_bytes(&d), Some(((1u64 << 32) + 5_000_000) * 4096));
+        d[1024 + 0x18] = 40;
+        assert_eq!(ext4_bytes(&d), None);
+    }
+    assert_eq!(ext4_bytes(&[0u8; 2048]), None);
+    let mut f = vec![0u8; 512];
+    f[0] = 0xEB;
+    f[510] = 0x55;
+    f[511] = 0xAA;
+    assert!(!is_fat(&f));
+    f[0x52..0x5A].copy_from_slice(b"FAT32   ");
+    assert!(is_fat(&f));
+    f[0] = 0;
+    assert!(!is_fat(&f));
+    assert!(!is_fat(&f[..100]));
+}
+
+/// A dynamic ELF64 put together by hand: its interpreter and needed libraries read through the
+/// PT_LOAD that holds DT_STRTAB; a static one needs nothing; broken ones are refused, not panicked.
+#[test]
+fn what_a_program_needs_to_start() {
+    let mut f = vec![0u8; 0x400];
+    f[..4].copy_from_slice(b"\x7fELF");
+    f[4] = 2;
+    f[5] = 1;
+    f[0x20..0x28].copy_from_slice(&64u64.to_le_bytes());
+    f[0x36..0x38].copy_from_slice(&56u16.to_le_bytes());
+    f[0x38..0x3A].copy_from_slice(&3u16.to_le_bytes());
+    let ph = |f: &mut Vec<u8>, i: usize, kind: u32, off: u64, va: u64, sz: u64| {
+        let h = 64 + i * 56;
+        f[h..h + 4].copy_from_slice(&kind.to_le_bytes());
+        f[h + 8..h + 16].copy_from_slice(&off.to_le_bytes());
+        f[h + 16..h + 24].copy_from_slice(&va.to_le_bytes());
+        f[h + 32..h + 40].copy_from_slice(&sz.to_le_bytes());
+    };
+    ph(&mut f, 0, 3, 0x200, 0x200, 26);
+    f[0x200..0x21A].copy_from_slice(b"/lib/ld-musl-x86_64.so.1\0\0");
+    ph(&mut f, 1, 1, 0, 0x10000, 0x400);
+    ph(&mut f, 2, 2, 0x300, 0x10300, 64);
+    let dynent = |f: &mut Vec<u8>, k: usize, tag: u64, val: u64| {
+        let at = 0x300 + k * 16;
+        f[at..at + 8].copy_from_slice(&tag.to_le_bytes());
+        f[at + 8..at + 16].copy_from_slice(&val.to_le_bytes());
+    };
+    dynent(&mut f, 0, 1, 1);
+    dynent(&mut f, 1, 1, 16);
+    dynent(&mut f, 2, 5, 0x10280);
+    dynent(&mut f, 3, 0, 0);
+    f[0x280..0x2A0].copy_from_slice(b"\0libext2fs.so.2\0libc.musl.so.1\0\0");
+    let (interp, needed) = elf_needs(&f).unwrap();
+    assert_eq!(interp.as_deref(), Some("/lib/ld-musl-x86_64.so.1"));
+    assert_eq!(needed, ["libext2fs.so.2", "libc.musl.so.1"]);
+    // a name leaving its folder is refused
+    f[0x281..0x283].copy_from_slice(b"..");
+    assert_eq!(elf_needs(&f), None);
+    // cut anywhere: never a panic
+    for n in 0..f.len() {
+        let _ = elf_needs(&f[..n]);
+    }
+    let mut st = f.clone();
+    st[0x38] = 0;
+    assert_eq!(elf_needs(&st), Some((None, vec![])));
+    assert_eq!(elf_needs(b"#!/bin/sh\n"), None);
+}

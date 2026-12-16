@@ -72,7 +72,17 @@ fn boot_arg(arg: &str) -> ExitCode {
     if let Ok(old) = std::fs::read_to_string(conf) {
         let new = phai_install::efi::extlinux_set_arg(&old, key, value);
         let tmp = format!("{conf}.new");
-        if let Err(e) = std::fs::write(&tmp, &new).and_then(|_| std::fs::File::open(&tmp)?.sync_all()).and_then(|_| std::fs::rename(&tmp, conf)) {
+        // synced again under its new name and the folder too: on vfat the renamed file's size
+        // reaches its new directory entry only then (a power cut after a rename left a header
+        // file 0 bytes long, 2026-12-16)
+        let write = || -> std::io::Result<()> {
+            std::fs::write(&tmp, &new)?;
+            std::fs::File::open(&tmp)?.sync_all()?;
+            std::fs::rename(&tmp, conf)?;
+            std::fs::OpenOptions::new().write(true).open(conf)?.sync_all()?;
+            std::fs::File::open("/boot")?.sync_all()
+        };
+        if let Err(e) = write() {
             eprintln!("phai-install: {conf}: {e}");
             return ExitCode::FAILURE;
         }
