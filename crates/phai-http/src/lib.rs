@@ -695,7 +695,13 @@ pub fn read_response_head<R: BufRead>(r: &mut R) -> Result<Response, Error> {
 
 /// A response as the asking side reads it (RFC 9112 4, 6.3).
 pub fn read_response<R: BufRead>(r: &mut R, head: bool) -> Result<Response, Error> {
-    let limits = Limits { line: 8192, header_bytes: 64 * 1024, headers: 200, body: 256 << 20 };
+    read_response_upto(r, head, 256 << 20)
+}
+
+/// [`read_response`] with a body of at most `most` bytes ([`Error::BodyTooLarge`] past it, never
+/// held whole first): a server that answers for another takes no more than it will pass on.
+pub fn read_response_upto<R: BufRead>(r: &mut R, head: bool, most: usize) -> Result<Response, Error> {
+    let limits = Limits { line: 8192, header_bytes: 64 * 1024, headers: 200, body: most };
     let line = read_line(r, limits.line, || Error::UriTooLong)?.ok_or_else(|| Error::Io(io::ErrorKind::UnexpectedEof.into()))?;
     let text = String::from_utf8_lossy(&line);
     let mut parts = text.splitn(3, ' ');
@@ -953,6 +959,12 @@ mod tests {
         assert_eq!((r.status, r.body.as_slice()), (404, &b"not here"[..]));
         let no_content = b"HTTP/1.1 204 No Content\r\n\r\n";
         assert!(read_response(&mut io::BufReader::new(&no_content[..]), false).unwrap().body.is_empty());
+        // a ceiling: by length, by chunks, to the close; at the ceiling itself, taken
+        let long = b"HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\nhello world";
+        assert!(matches!(read_response_upto(&mut io::BufReader::new(&long[..]), false, 10), Err(Error::BodyTooLarge)));
+        assert_eq!(read_response_upto(&mut io::BufReader::new(&long[..]), false, 11).unwrap().body, b"hello world");
+        assert!(matches!(read_response_upto(&mut io::BufReader::new(&chunked[..]), false, 2), Err(Error::BodyTooLarge)));
+        assert!(matches!(read_response_upto(&mut io::BufReader::new(&to_close[..]), false, 3), Err(Error::BodyTooLarge)));
     }
 
     #[test]

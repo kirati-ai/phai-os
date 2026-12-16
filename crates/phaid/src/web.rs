@@ -271,6 +271,11 @@ impl Work for Machine {
     fn office(&self, ip: IpAddr) -> bool {
         in_office(ip)
     }
+
+    /// The admin pages' PHS site on 127.0.0.1 (site.rs).
+    fn site(&self, ask: &phai_admin::SiteAsk) -> Option<phai_http::Response> {
+        crate::site::pass(ask)
+    }
 }
 
 fn in_office(ip: IpAddr) -> bool {
@@ -303,7 +308,7 @@ impl<R: Read> Read for Deadline<R> {
     }
 }
 
-fn now() -> u64 {
+pub(crate) fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
@@ -700,6 +705,9 @@ pub fn start(http: Option<&str>, mdns: bool) {
     let Some(addr) = http else { return };
     let port = addr.rsplit(':').next().and_then(|p| p.parse().ok()).unwrap_or(80);
     let admin = Arc::new(Admin::new(Machine::new(), boot_pin()));
+    // the admin pages' site asks phaid on a socket of its own, each question with its session (site.rs)
+    #[cfg(unix)]
+    crate::site::start(admin.clone());
     if let Ok(t) = std::fs::read_to_string(ADMIN_FROM) {
         for bad in phai_admin::parse_networks(&t).1 {
             eprintln!("phaid: {ADMIN_FROM}: {bad}");

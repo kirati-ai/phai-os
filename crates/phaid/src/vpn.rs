@@ -16,7 +16,9 @@
 
 #![cfg_attr(not(unix), allow(dead_code))]
 
-use phai_vpn::conf::{format_ipv4, Ipv4Net, Reach, VpnConfig};
+use phai_vpn::conf::{format_ipv4, Ipv4Net, VpnConfig};
+#[cfg(any(unix, test))]
+use phai_vpn::conf::Reach;
 
 pub const USER: &str = "phai-vpn";
 pub const CONF: &str = "/etc/phai/vpn.conf";

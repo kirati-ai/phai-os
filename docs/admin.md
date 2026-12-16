@@ -114,6 +114,11 @@ their own vectors) checks it.
 - `phai-http`'s limits: request line 8 KiB, header 16 KiB in 64 lines, body 1 MiB; 10 s to send a
   request; at most 32 connections at once (more wait their turn in the kernel's queue).
 - Everything shown is escaped HTML (`&<>"'`).
+- Every answer carries its guards (`phai_admin::GUARDS`, since 2026-12-16): a Content-Security-Policy of its own
+  files only (no script or style written in the page, no plug-in, forms post only here, no `<base>`),
+  `frame-ancestors 'none'` and `X-Frame-Options: DENY` (no other site may frame a page and trick a click),
+  `nosniff`, `Referrer-Policy: same-origin`. The pages have no inline script, style or handler, and glass.js only
+  draws with WebGL, so nothing of theirs is refused.
 
 ## 5. Tests
 
@@ -131,3 +136,23 @@ their own vectors) checks it.
 - On the VM: `server/tools/iso-test.sh` G5a-G5g (milestone ก5, docs/blueprint.md section 4).
 - With a real phone on the same LAN (the owner): `http://<name>.local/phai/` opens, and the QR on
   the screen installs.
+
+## 6. The site: the pages as a PHS site (docs/decisions.md 2026-12-16)
+
+The dashboard, and in time each page here, is a PHS site of Studio forms (server/sites/phai-admin, as it comes).
+phaid stays the door: the ports, TLS, the office's addresses, signing in with its two steps, the limits.
+
+- **The way in.** `/phai/dash` and what is under it (`SITE_PREFIX`) is passed to the site at 127.0.0.1:9180 (its
+  toml: `fastcgi = false`, `user = "phai-admin"`) only for an admin's whole session (the password and the code;
+  never a half session or the PIN's); anyone else is sent to sign in. phaid sends the method (GET, HEAD, POST),
+  the path and query, the body's type and length, and `Phai-Session`: the session itself. Nothing else of the
+  asker's, and never who they are.
+- **What comes back** (`from_site`): a plain status (else 502), a type a page has (HTML, text, CSS, JSON, SVG, PNG,
+  JPEG, WebP: never a script), Cache-Control, a `Location` under `/phai/dash`; no cookie, nothing else. 8 MiB at
+  most (`SITE_MOST`, read no further), 30 s in all. phaid's guards on it, whatever it said. No site: 503 in Thai.
+- **Who is asking.** The site never believes a header about a person. It asks phaid on `/run/phai-admin.sock`
+  (root and the group phai-admin, 0660; the caller's uid checked as root or phai-admin), a phai-ipc frame
+  `{"id":N,"cmd":C,"session":S}`; phaid answers only for a whole admin session still alive whose person is still an
+  admin (`Admin::admin_of`), so a page that made up a session, or a program on the machine that reached the site's
+  port, gets nothing. Commands: `whoami` (login, name), `status`, `history`, all read only; one that changes the
+  machine is added with its own check when a page needs it. 16 connections at a time, 5 s a frame.

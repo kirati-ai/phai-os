@@ -159,6 +159,14 @@ before the plain one went); `seal_failed`: those that could not be, left as they
 Each new command is added to this list (with its arguments and data) before it is written, and the
 protocol version stays 1 while every change only adds a command.
 
+## 5.1 The admin pages' site's socket
+
+`/run/phai-admin.sock` is a second socket of phaid's, for the admin pages' PHS site alone (docs/admin.md 6): the
+same frames, a request `{"id":N,"cmd":C,"session":S}` with no `args`, the same replies. Root and the group
+phai-admin may open it (0660, the caller's uid checked). Its commands are `whoami`, `status` and `history`, each
+answered only for a session the admin pages gave an admin who is still one; any other command, or any other
+session, is an error (`unknown-command`, `bad-args`). phaid's own commands are never reached from it.
+
 ## 6. Tests
 
 - `phai-json`: RFC 8259's own examples, every escape, numbers at their edges, and what the RFC

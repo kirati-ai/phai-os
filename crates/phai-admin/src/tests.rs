@@ -23,6 +23,9 @@ struct Fake {
     two_steps: Mutex<Vec<(String, Vec<u8>, Option<u64>)>>,
     /// How many times random was asked: each answer differs, as the kernel's.
     rolls: AtomicU64,
+    /// What the site was asked, and what it answers (None: no site).
+    site_asked: Mutex<Vec<SiteAsk>>,
+    site_says: Mutex<Option<Response>>,
 }
 
 /// The owner's second step in the tests (RFC 6238's own secret).
@@ -85,6 +88,10 @@ impl Work for Fake {
     }
     fn two_step(&self, login: &str) -> Option<(Vec<u8>, Option<u64>)> {
         self.two_steps.lock().unwrap().iter().find(|t| t.0 == login).map(|t| (t.1.clone(), t.2))
+    }
+    fn site(&self, ask: &SiteAsk) -> Option<Response> {
+        self.site_asked.lock().unwrap().push(ask.clone());
+        self.site_says.lock().unwrap().clone()
     }
     fn two_step_keep(&self, login: &str, kept: Option<(&[u8], u64)>) -> Result<(), String> {
         let mut t = self.two_steps.lock().unwrap();
@@ -159,8 +166,10 @@ fn request(method: &str, path: &str, cookie: Option<&str>, body: &str) -> Reques
     if method == "POST" {
         headers.push(("content-type".into(), "application/x-www-form-urlencoded".into()));
     }
+    // the target as a browser sends it, its query too
+    let target = path.to_string();
     let (path, query) = path.split_once('?').unwrap_or((path, ""));
-    Request { method: method.into(), target: path.into(), path: path.into(), query: query.into(), minor: 1, headers, body: body.as_bytes().to_vec() }
+    Request { method: method.into(), target, path: path.into(), query: query.into(), minor: 1, headers, body: body.as_bytes().to_vec() }
 }
 
 fn text(r: &Response) -> String {
@@ -901,4 +910,64 @@ fn pages_to_look_at() {
     let cd = admin(false);
     let c = sign_in(&cd);
     save("install.html", &cd.handle(&request("GET", "/phai/install", Some(&c), ""), NOW));
+}
+
+/// The site's door (docs/admin.md 6): only an admin's whole session reaches it, it is given that session and
+/// nothing that says who someone is, and what it answers is filtered: no cookie, no way elsewhere, no odd status;
+/// every answer, its pages' too, carries the guards. phaid's socket knows the session for as long as it lives.
+#[test]
+fn the_sites_door() {
+    let a = admin(true);
+    // nobody, a half session (the code not given yet), the PIN's: no site
+    assert_eq!(a.handle(&request("GET", "/phai/dash", None, ""), NOW).header("location"), Some("/phai/login"));
+    let half = session_of(&a.handle(&request("POST", "/phai/login", None, &format!("login=rung&password={OWNER_PASSWORD}")), NOW));
+    assert_eq!(a.handle(&request("GET", "/phai/dash", Some(&half), ""), NOW).header("location"), Some("/phai/login"));
+    assert_eq!(a.admin_of(&half, NOW), None, "a half session is nobody to the socket");
+    assert!(a.work().site_asked.lock().unwrap().is_empty());
+    // an admin: no site yet, said in Thai
+    let s = sign_in(&a);
+    let r = a.handle(&request("GET", "/phai/dash", Some(&s), ""), NOW);
+    assert!(r.status == 503 && text(&r).contains("หน้าภาพรวมยังไม่พร้อม"), "{}", text(&r));
+    // the site answers: passed on, its session given, the person's name never
+    let mut said = Response::html(200, "<p>ภาพรวม</p>").with("Set-Cookie", "phs=1").with("Server-Timing", "x;dur=1").with("Content-Security-Policy", "default-src *").with("Cache-Control", "no-store");
+    *a.work().site_says.lock().unwrap() = Some(said.clone());
+    let r = a.handle(&request("GET", "/phai/dash/cpu?h=1", Some(&s), ""), NOW);
+    assert!(r.status == 200 && text(&r) == "<p>ภาพรวม</p>");
+    assert!(r.header("set-cookie").is_none() && r.header("server-timing").is_none(), "{:?}", r.headers);
+    assert_eq!(r.header("cache-control"), Some("no-store"));
+    assert_eq!(r.header("content-security-policy"), Some(GUARDS[0].1), "the site cannot loosen the guard");
+    let asked = a.work().site_asked.lock().unwrap().last().cloned().unwrap();
+    assert_eq!((asked.method.as_str(), asked.target.as_str(), asked.session.as_str()), ("GET", "/phai/dash/cpu?h=1", s.as_str()));
+    // the socket's question: who is this session? the admin, while they are one
+    assert_eq!(a.admin_of(&s, NOW).map(|w| w.0), Some("rung".to_string()));
+    assert_eq!(a.admin_of(&s.to_uppercase().replace('A', "a"), NOW).is_some(), s.to_uppercase().replace('A', "a") == s);
+    for bad in ["", "x", &"0".repeat(32), &format!("{s}0"), &s[..31]] {
+        assert_eq!(a.admin_of(bad, NOW), None, "{bad:?}");
+    }
+    // a way out, an odd status: not passed on
+    said = Response::new(303).with("Location", "https://elsewhere.example/");
+    *a.work().site_says.lock().unwrap() = Some(said);
+    assert_eq!(a.handle(&request("GET", "/phai/dash", Some(&s), ""), NOW).status, 502);
+    *a.work().site_says.lock().unwrap() = Some(Response::new(303).with("Location", "/phai/dash/backups"));
+    assert_eq!(a.handle(&request("POST", "/phai/dash", Some(&s), "a=1"), NOW).header("location"), Some("/phai/dash/backups"));
+    *a.work().site_says.lock().unwrap() = Some(Response::new(101));
+    assert_eq!(a.handle(&request("GET", "/phai/dash", Some(&s), ""), NOW).status, 502);
+    *a.work().site_says.lock().unwrap() = Some(Response::new(200).with("Content-Type", "text/javascript").body(b"alert(1)".to_vec()));
+    assert!(a.handle(&request("GET", "/phai/dash/x.js", Some(&s), ""), NOW).header("content-type").is_none(), "no script from the site");
+    // /phai/dashboard is not the site
+    assert_ne!(a.work().site_asked.lock().unwrap().len(), 0);
+    let n = a.work().site_asked.lock().unwrap().len();
+    a.handle(&request("GET", "/phai/dashboard", Some(&s), ""), NOW);
+    assert_eq!(a.work().site_asked.lock().unwrap().len(), n);
+    // its time over: nobody
+    let s2 = sign_in(&a);
+    assert_eq!(a.admin_of(&s2, NOW + SESSION_SECONDS + 1), None, "ended with its time");
+    // no longer an admin: the socket says nobody, at once
+    a.work().accounts.lock().unwrap()[0].3 = false;
+    assert_eq!(a.admin_of(&s, NOW), None);
+    // the guards on phaid's own pages too
+    let r = a.handle(&request("GET", "/phai/login", None, ""), NOW);
+    for (n, v) in GUARDS {
+        assert_eq!(r.header(n), Some(v), "{n}");
+    }
 }

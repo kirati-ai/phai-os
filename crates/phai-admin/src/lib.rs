@@ -225,6 +225,71 @@ pub trait Work: Send + Sync {
     fn office(&self, ip: IpAddr) -> bool {
         office_address(ip)
     }
+    /// The admin pages' PHS site (docs/admin.md 6): `ask` passed to it on this machine, its answer as it
+    /// came (filtered by [`Admin`] before anyone sees it); None: no site, or it did not answer.
+    fn site(&self, _ask: &SiteAsk) -> Option<Response> {
+        None
+    }
+}
+
+/// A request for the admin pages' site (docs/admin.md 6), as phaid passes it on: what was asked, and the
+/// session phaid gave (`Phai-Session`), which the site shows phaid back on its socket for each thing it
+/// asks; the site never learns who someone is from anything else.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SiteAsk {
+    pub method: String,
+    /// The path and query, `/phai/dash...` as asked.
+    pub target: String,
+    pub content_type: Option<String>,
+    pub body: Vec<u8>,
+    pub session: String,
+}
+
+/// Where the site's pages are, under phaid's own.
+pub const SITE_PREFIX: &str = "/phai/dash";
+/// The most a site's answer may hold.
+pub const SITE_MOST: usize = 8 << 20;
+
+/// Every answer's guard (docs/admin.md 4): its own files only, no script or style written in the page, no
+/// other site may frame it (clickjacking) or be posted to; a site's pages get the same, whatever they say.
+pub const GUARDS: [(&str, &str); 4] = [
+    ("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"),
+    ("X-Content-Type-Options", "nosniff"),
+    ("X-Frame-Options", "DENY"),
+    ("Referrer-Policy", "same-origin"),
+];
+
+/// The site's answer as the asker gets it: its status if a plain one (else 502), and only the fields that
+/// cannot reach beyond its pages: a type of the kinds a page has, Cache-Control, a Location under
+/// [`SITE_PREFIX`]. A cookie, a script's way out, a header of phaid's own: dropped.
+fn from_site(got: Response) -> Response {
+    let status = match got.status {
+        200 | 201 | 204 | 303 | 304 | 400 | 403 | 404 | 409 | 413 | 422 | 500 | 503 => got.status,
+        _ => 502,
+    };
+    if status == 502 {
+        return Response::text(502, "the site's answer was not one phaid passes on");
+    }
+    let mut out = Response::new(status);
+    for (n, v) in &got.headers {
+        let kept = match n.to_ascii_lowercase().as_str() {
+            "content-type" => {
+                let t = v.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+                matches!(t.as_str(), "text/html" | "text/plain" | "text/css" | "application/json" | "image/svg+xml" | "image/png" | "image/jpeg" | "image/webp")
+            }
+            "cache-control" => true,
+            "location" => v == SITE_PREFIX || v.starts_with(&format!("{SITE_PREFIX}/")) || v.starts_with(&format!("{SITE_PREFIX}?")),
+            _ => false,
+        };
+        if kept && !v.contains(['\r', '\n']) {
+            out = out.with(n, v);
+        }
+    }
+    if status == 303 && out.header("location").is_none() {
+        return Response::text(502, "the site sent the asker elsewhere");
+    }
+    out.body = got.body;
+    out
 }
 
 /// The addresses of an office's own networks, whatever the machine's links: loopback, IPv4's
@@ -629,6 +694,31 @@ impl<W: Work> Admin<W> {
         Some(role)
     }
 
+    /// The admin a session token belongs to (login, the name shown), when it is a whole one: the password and
+    /// the phone's code both given, still alive, the person still an admin. phaid's socket for the site asks
+    /// this before each answer (docs/admin.md 6); a half session (the code not yet given) or the PIN's is none.
+    pub fn admin_of(&self, token: &str, now: u64) -> Option<(String, String)> {
+        if token.len() != 32 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        let login = {
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            st.sessions.retain(|(_, until, _)| *until > now);
+            match st.sessions.iter().find(|(t, _, _)| same(t, token)).map(|(_, _, r)| r.clone())? {
+                Role::Admin(l) => l,
+                _ => return None,
+            }
+        };
+        match self.work.admins().into_iter().find(|(l, _)| *l == login) {
+            Some((l, d)) => Some((l, d)),
+            None => {
+                self.work.log(&format!("phaid: {login} is no longer an admin; their session on the pages ended"));
+                self.end(token);
+                None
+            }
+        }
+    }
+
     /// A new session for `role`: its token.
     fn begin(&self, role: Role, now: u64) -> String {
         self.begin_for(role, now, SESSION_SECONDS)
@@ -810,6 +900,16 @@ impl<W: Work> Admin<W> {
     /// The answer to one request from `from` ([`asker`]) at `now`. Only the look's files are
     /// answered to an address outside the office (docs/admin.md 1).
     pub fn handle_from(&self, req: &Request, now: u64, from: IpAddr) -> Response {
+        let mut res = self.answer(req, now, from);
+        for (n, v) in GUARDS {
+            res.headers.retain(|(h, _)| !h.eq_ignore_ascii_case(n));
+            res.headers.push((n.to_string(), v.to_string()));
+        }
+        res
+    }
+
+    /// [`Admin::handle_from`]'s answer before its guards.
+    fn answer(&self, req: &Request, now: u64, from: IpAddr) -> Response {
         let method = req.method.as_str();
         let path = req.path.as_str();
         let look = matches!(path, "/phai/style.css" | "/phai/glass.js" | "/phai/grove.svg" | "/phai/favicon.svg" | "/phai/logo.svg" | "/phai/icon-32.png" | "/phai/icon-180.png" | "/phai/icon-192.png");
@@ -842,7 +942,17 @@ impl<W: Work> Admin<W> {
         }
         // pages that need a session send the asker to sign in first; the PIN's session on an
         // installed machine goes to its one page
-        let needs_session = matches!(path, "/phai/people" | "/phai/shares" | "/phai/backup" | "/phai/install" | "/phai/install/progress" | "/phai/power");
+        let to_site = path == SITE_PREFIX || path.starts_with(&format!("{SITE_PREFIX}/"));
+        // the site: an admin's whole session only (the PIN's on the CD is no person to show it to)
+        if to_site && matches!(role, Some(Role::Admin(_))) {
+            let token = req.cookie(COOKIE).unwrap_or_default();
+            let ask = SiteAsk { method: method.to_string(), target: req.target.clone(), content_type: req.header("content-type").map(str::to_string), body: req.body.clone(), session: token };
+            return match self.work.site(&ask) {
+                Some(got) => from_site(got),
+                None => Response::html(503, page("ภาพรวม", "", &who, &done_body("หน้าภาพรวมยังไม่พร้อม ลองใหม่อีกครั้งในอีกสักครู่"), None)),
+            };
+        }
+        let needs_session = to_site || matches!(path, "/phai/people" | "/phai/shares" | "/phai/backup" | "/phai/install" | "/phai/install/progress" | "/phai/power");
         if needs_session && !signed_in {
             let to = if recovering {
                 "/phai/recover"

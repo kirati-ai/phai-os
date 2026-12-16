@@ -11,6 +11,7 @@ use phai_json::Value;
 
 /// What answers `status` (the machine now) and what does `backup` and `restore` (the real
 /// work, or a stand-in in the tests).
+#[cfg_attr(not(unix), allow(dead_code))]
 struct Work<'a> {
     machine: &'a dyn Fn() -> Result<Value, String>,
     job: &'a dyn Fn(&Request) -> Result<Value, Fault>,
@@ -28,6 +29,7 @@ struct Work<'a> {
 }
 
 /// The reply to one request's body: what the protocol and the command make of it.
+#[cfg_attr(not(unix), allow(dead_code))]
 fn answer(body: &str, work: &Work) -> String {
     let req = match phai_ipc::parse_request(body) {
         Ok(r) => r,
@@ -41,6 +43,7 @@ fn answer(body: &str, work: &Work) -> String {
 
 /// One command of docs/ipc.md section 5. `parse_request` has refused every other name already;
 /// the last arm stays so a name added to the list without its code is an error, never a guess.
+#[cfg_attr(not(unix), allow(dead_code))]
 fn run(req: &Request, work: &Work) -> Result<Value, Fault> {
     match req.cmd.as_str() {
         "ping" => Ok(Value::Object(vec![])),
@@ -75,6 +78,7 @@ mod office_fs;
 mod per_address;
 mod print;
 mod services;
+mod site;
 mod sql;
 mod two_step;
 mod vpn;
