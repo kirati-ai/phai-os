@@ -8,6 +8,7 @@
 //! - `phai-roles mail`: **Phai Mail** (mail.phf), อีเมลของออฟฟิศ (`phai-mail serve`, docs/mail.md);
 //! - `phai-roles vpn`: **Phai VPN** (vpn.phf), ทางเข้าออฟฟิศ (`phai-vpn serve`, docs/vpn.md วพ4);
 //! - `phai-roles print`: **Phai Print** (print.phf), งานพิมพ์ของออฟฟิศ (`phai-print serve`, blueprint 10.2 พม4);
+//! - `phai-roles time`: **Phai Clock** (time.phf), the clock kept by phai-ntp and the servers it asks;
 //! - `phai-roles fw`: **Phai Firewall** (fw.phf), the ports open to the network (`phai-fw apply`);
 //! - `phai-roles net`: **Phai Network** (net.phf), the server's network cards, each from DHCP or
 //!   fixed (phaid's `net-set`): the LAN card the DHCP role serves on gets its fixed address here.
@@ -30,6 +31,8 @@ mod dns;
 mod dns_ui;
 mod fw;
 mod fw_ui;
+mod time;
+mod time_ui;
 mod mail;
 mod mail_ui;
 mod net;
@@ -159,7 +162,18 @@ fn main() {
             }
             show(&mut w, "ไฟร์วอลล์ไผ่ · Phai Firewall", "phai-firewall", after("--picture"), after("--scale"))
         }
-        _ => Err("usage: phai-roles dhcp|dns|web|sql|mail|vpn|print|cert|net|fw [--picture OUT.png [--scale 2]]".to_string()),
+        "time" => {
+            #[cfg(unix)]
+            let (seen, real) = (time::Seen::read(), true);
+            #[cfg(not(unix))]
+            let (seen, real) = (time::Seen::example(), false);
+            let mut w = time::Time::new(seen, real);
+            if let Some(s) = after("--typing") {
+                w.typing(&s);
+            }
+            show(&mut w, "นาฬิกาไผ่ · Phai Clock", "phai-clock", after("--picture"), after("--scale"))
+        }
+        _ => Err("usage: phai-roles dhcp|dns|web|sql|mail|vpn|print|cert|net|fw|time [--picture OUT.png [--scale 2]]".to_string()),
     };
     if let Err(e) = r {
         eprintln!("phai-roles: {e}");

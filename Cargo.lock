@@ -1550,6 +1550,7 @@ dependencies = [
  "phai-ipc",
  "phai-json",
  "phai-mail",
+ "phai-ntp",
  "phai-print",
  "phai-qr",
  "phai-sql",

@@ -1,0 +1,91 @@
+# Phai Clock (`phai-roles time`): the machine's clock kept by phai-ntp (/etc/phai/ntp.conf): how well it
+# keeps time and from whom, the time servers it asks (added and removed), and whether it answers the
+# office's machines. A form for Phai OS, designed in Phai Studio; Studio writes time_ui.rs.
+format = 1
+
+[form]
+name = "Time"
+title = "นาฬิกาไผ่ · Phai Clock"
+size = [640, 600]
+platform = "phai"
+
+[[control]]
+kind = "label"
+id = "now"
+text = "--:--:--"
+class = "heading"
+bounds = [24, 16, 592, 36]
+
+[[control]]
+kind = "label"
+id = "state"
+text = "กำลังอ่าน…"
+class = "dim"
+bounds = [24, 58, 592, 26]
+
+[[control]]
+kind = "label"
+id = "l_servers"
+text = "ถามเวลาจาก"
+bounds = [24, 96, 592, 26]
+bold = true
+
+[[control]]
+kind = "list"
+id = "servers"
+text = "ไม่ได้ถามใคร ใช้นาฬิกาของเครื่องเอง"
+bounds = [24, 126, 592, 190]
+
+[[control]]
+kind = "label"
+id = "remove_hint"
+text = "เลือกเซิร์ฟเวอร์ในรายการเพื่อลบ"
+class = "dim"
+bounds = [24, 333, 430, 26]
+
+[[control]]
+kind = "button"
+id = "remove"
+text = "ลบออก"
+image = "delete"
+bounds = [466, 326, 150, 40]
+on_click = "remove"
+
+[[control]]
+kind = "edit"
+id = "server"
+text = "เช่น time.navy.mi.th"
+bounds = [24, 380, 430, 38]
+
+[[control]]
+kind = "button"
+id = "add"
+text = "เพิ่ม"
+image = "add"
+bounds = [466, 379, 150, 40]
+on_click = "add"
+
+[[control]]
+kind = "panel"
+id = "divider"
+text = ""
+class = "line"
+bounds = [24, 436, 592, 1]
+
+[[control]]
+kind = "checkbox"
+id = "serve"
+text = "ให้เครื่องในออฟฟิศตั้งเวลาจากเครื่องนี้"
+bounds = [24, 454, 592, 28]
+
+[[control]]
+kind = "checkbox"
+id = "find"
+text = "ถามเวลาจาก Phai Server เครื่องอื่นในวงแลนด้วย"
+bounds = [24, 490, 592, 28]
+
+[[control]]
+kind = "label"
+id = "said"
+bounds = [24, 548, 592, 26]
+anchor = "left bottom"

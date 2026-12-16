@@ -475,8 +475,10 @@ mod tests {
     use super::*;
 
     fn wait(f: &mut Fw) {
+        // a pause each round: spinning would starve the job's thread on a one-CPU machine
         while f.busy() {
             f.tick();
+            std::thread::sleep(std::time::Duration::from_millis(5));
         }
     }
 

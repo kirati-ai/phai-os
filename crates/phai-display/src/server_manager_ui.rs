@@ -89,6 +89,7 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Button, id: "open_cert", text: "ใบรับรองไผ่", bounds: [700, 470, 136, 38], anchor: 9, class: "", image: "key", font_size: 0, bold: false, on_click: "open_cert" },
         Control { kind: Kind::Button, id: "open_net", text: "เครือข่ายไผ่", bounds: [236, 470, 200, 38], anchor: 9, class: "", image: "network", font_size: 0, bold: false, on_click: "open_net" },
         Control { kind: Kind::Button, id: "open_fw", text: "ไฟร์วอลล์ไผ่", bounds: [448, 470, 200, 38], anchor: 9, class: "", image: "shield", font_size: 0, bold: false, on_click: "open_fw" },
+        Control { kind: Kind::Button, id: "open_clock", text: "นาฬิกาไผ่", bounds: [236, 470, 200, 38], anchor: 9, class: "", image: "clock", font_size: 0, bold: false, on_click: "open_clock" },
         Control { kind: Kind::Button, id: "open_keys", text: "กุญแจ SSH", bounds: [236, 470, 200, 38], anchor: 9, class: "owner", image: "key", font_size: 0, bold: false, on_click: "open_keys" },
         Control { kind: Kind::Label, id: "rename_title", text: "เปลี่ยนชื่อเครื่อง", bounds: [236, 196, 600, 26], anchor: 3, class: "dim", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Edit, id: "new_hostname", text: "ภาษาอังกฤษตัวเล็ก ตัวเลข และ - เช่น office-2", bounds: [236, 226, 340, 36], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
@@ -123,6 +124,7 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("office.Text", "Office"),
     ("office_none.Text", "phai-link is not running here, so other machines cannot join the office yet"),
     ("open_cert.Text", "Certificates"),
+    ("open_clock.Text", "Phai Clock"),
     ("open_dhcp.Text", "Phai DHCP"),
     ("open_dns.Text", "Phai DNS"),
     ("open_fw.Text", "Phai Firewall"),
@@ -280,6 +282,9 @@ pub trait ServerManagerEvents {
     fn open_fw(&mut self, sender: &Control) {
         let _ = sender;
     }
+    fn open_clock(&mut self, sender: &Control) {
+        let _ = sender;
+    }
     fn open_keys(&mut self, sender: &Control) {
         let _ = sender;
     }
@@ -319,6 +324,7 @@ pub fn clicked<E: ServerManagerEvents + ?Sized>(events: &mut E, c: &Control) {
         "open_cert" => events.open_cert(c),
         "open_net" => events.open_net(c),
         "open_fw" => events.open_fw(c),
+        "open_clock" => events.open_clock(c),
         "open_keys" => events.open_keys(c),
         "rename_host" => events.rename_host(c),
         _ => {}

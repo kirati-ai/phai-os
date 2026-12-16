@@ -647,6 +647,16 @@ bounds = [448, 470, 200, 38]
 anchor = "left bottom"
 on_click = "open_fw"
 
+# ชื่อเครื่องและเวลา: the clock and the time servers, in their own program
+[[control]]
+kind = "button"
+id = "open_clock"
+text = "นาฬิกาไผ่"
+image = "clock"
+bounds = [236, 470, 200, 38]
+anchor = "left bottom"
+on_click = "open_clock"
+
 # ผู้ใช้และ SSH: the server's own (root's) SSH keys in กุญแจ SSH ไผ่, after the owner's password
 [[control]]
 kind = "button"

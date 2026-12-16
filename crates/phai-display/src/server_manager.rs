@@ -138,6 +138,11 @@ impl ServerManagerEvents for ServerManager {
         self.asked = Some(SrvCtl::Open("phai-roles fw"));
     }
 
+    /// ชื่อเครื่องและเวลา: the clock and its servers, Phai Clock
+    fn open_clock(&mut self, _sender: &Control) {
+        self.asked = Some(SrvCtl::Open("phai-roles time"));
+    }
+
     /// ผู้ใช้และ SSH: root's SSH keys, กุญแจ SSH ไผ่ as root (after the owner's password)
     fn open_keys(&mut self, _sender: &Control) {
         self.asked = Some(SrvCtl::Open("admin-keys"));
@@ -542,6 +547,7 @@ pub fn live(s: &ServerView) -> Live {
     }
     if page != 4 {
         l.hidden.extend(RENAME.map(String::from));
+        l.hidden.insert("open_clock".into());
     }
     // the name box as it was left: its words and caret, and the keyboard in it
     l.edits.insert(NAME_BOX.into(), s.name_edit.clone());
@@ -725,6 +731,9 @@ mod tests {
         assert!(RENAME.iter().all(|id| !l.hidden.contains(*id)));
         let b = FORM.rect(r, "rename_host").unwrap();
         assert_eq!(click(r, &s, b.x + 5, b.y + 5), Some(SrvCtl::Rename));
+        let c = FORM.rect(r, "open_clock").unwrap();
+        assert!(!l.hidden.contains("open_clock") && c.y > b.bottom(), "นาฬิกาไผ่ below เปลี่ยนชื่อ");
+        assert_eq!(click(r, &s, c.x + 5, c.y + 5), Some(SrvCtl::Open("phai-roles time")));
         // below the three rows (the last at r.y + 158), inside the window
         let boxr = FORM.rect(r, NAME_BOX).unwrap();
         assert!(boxr.y > r.y + 158 + 10 && b.bottom() <= r.bottom() - 24);
