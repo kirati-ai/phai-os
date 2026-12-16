@@ -13,6 +13,10 @@
 //! themselves, in fixed memory (the format's window and a buffer), each with a limit on the output
 //! the caller gives. [`Coding`] and [`decoder`] pick the reader for HTTP's Content-Encoding.
 //! Broken input is an [`Error`], never a panic.
+//!
+//! In place of `miniz_oxide`: `compress_to_vec(data, level)` is [`deflate_level`]`(data, level)`, and
+//! `decompress_to_vec_with_limit(packed, max)` is [`inflate`]`(packed, max)` (it also says how many
+//! bytes of `packed` it used; more than `max` is [`Error::TooBig`]).
 
 #![forbid(unsafe_code)]
 

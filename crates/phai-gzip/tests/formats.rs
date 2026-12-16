@@ -322,3 +322,23 @@ fn a_window_over_the_allowed_is_refused() {
     let r = ZstdReader::new(&z[..]).with_max_window(1 << 30);
     assert!(drain(r, 100).unwrap().is_empty());
 }
+
+#[test]
+fn what_phai_pack_needs_in_place_of_miniz_oxide() {
+    // phai-pack (Phai Studio) packs each file with miniz_oxide's compress_to_vec(data, 8) and unpacks
+    // with decompress_to_vec_with_limit(packed, size): raw DEFLATE both ways, the size it wrote
+    // as the limit. phai-gzip does the same with deflate_level(data, 8) and inflate(packed, size).
+    let t = text();
+    for data in [&t[..], &binary()[..], b"", b"a"] {
+        let packed = deflate_level(data, 8);
+        let (back, used) = inflate(&packed, data.len()).unwrap();
+        assert!(back == data && used == packed.len());
+        if !data.is_empty() {
+            assert_eq!(inflate(&packed, data.len() - 1), Err(Error::TooBig), "a size written smaller than the file");
+        }
+    }
+    // and what zlib writes raw (the body of a zlib stream: the same DEFLATE miniz_oxide reads)
+    let zz = file("text.l9.zz");
+    let (back, used) = inflate(&zz[2..zz.len() - 4], t.len()).unwrap();
+    assert!(back == t && used == zz.len() - 6);
+}
