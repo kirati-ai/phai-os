@@ -1,8 +1,10 @@
 //! Whole numbers of fixed size modulo an odd number, in Montgomery form (P. Montgomery, "Modular
 //! multiplication without trial division", 1985; the CIOS loop of Koc, Acar and Kaliski, 1996):
-//! the arithmetic under RSA (RFC 8017) and the NIST curves (FIPS 186-5). Not constant-time: for
-//! public values (verification); RSA's private side (rsa.rs) blinds what it raises to its secret
-//! exponent, so the time taken does not follow the message.
+//! the arithmetic under RSA (RFC 8017) and the NIST curves (FIPS 186-5). `mul`, `pow`, `add`,
+//! `sub` are not constant-time: for public values (verification). Secrets go through `mul_ct`
+//! and `pow_secret` (the same steps whatever the bits): RSA's private side (rsa.rs) raises to
+//! its secret exponent with them, and blinds the base, so the time follows neither d nor the
+//! message.
 
 /// A number as 32-bit limbs, least significant first.
 pub type Limbs = Vec<u32>;
@@ -165,6 +167,63 @@ impl Mont {
         if carry == 1 || cmp(x, &self.m) != std::cmp::Ordering::Less {
             sub_in(x, &self.m);
         }
+    }
+
+    /// a * b / R mod m with the final subtraction chosen by a mask, not a branch: for values that
+    /// are secret (RSA signing). The multiplication itself has no branch on the limbs' values.
+    pub fn mul_ct(&self, a: &[u32], b: &[u32]) -> Limbs {
+        let (r, top) = self.mul_raw(a, b);
+        let mut d = r.clone();
+        let borrow = sub_in(&mut d, &self.m);
+        // keep d when the top limb carried or r >= m (no borrow); top and borrow are 0 or 1
+        let keep_d = (top | (borrow ^ 1)).wrapping_neg();
+        r.iter().zip(&d).map(|(&x, &y)| (y & keep_d) | (x & !keep_d)).collect()
+    }
+
+    /// base^exp with the same multiplications whatever exp's bits are (each bit squares, multiplies,
+    /// and keeps the product by a mask): for a secret exponent (RSA's d). base in Montgomery form.
+    pub fn pow_secret(&self, base: &[u32], exp: &[u8]) -> Limbs {
+        let mut acc = self.one();
+        for &byte in exp {
+            for bit in (0..8).rev() {
+                acc = self.mul_ct(&acc, &acc);
+                let t = self.mul_ct(&acc, base);
+                let keep_t = (((byte >> bit) & 1) as u32).wrapping_neg();
+                acc = acc.iter().zip(&t).map(|(&x, &y)| (y & keep_t) | (x & !keep_t)).collect();
+            }
+        }
+        acc
+    }
+
+    /// CIOS without the final subtraction: t[..n] and the top limb (0 or 1).
+    fn mul_raw(&self, a: &[u32], b: &[u32]) -> (Limbs, u32) {
+        let n = self.n;
+        let mut t = vec![0u32; n + 2];
+        for i in 0..n {
+            let mut c = 0u64;
+            for j in 0..n {
+                let s = t[j] as u64 + a[j] as u64 * b[i] as u64 + c;
+                t[j] = s as u32;
+                c = s >> 32;
+            }
+            let s = t[n] as u64 + c;
+            t[n] = s as u32;
+            t[n + 1] = (s >> 32) as u32;
+            let q = t[0].wrapping_mul(self.m0);
+            let s = t[0] as u64 + q as u64 * self.m[0] as u64;
+            let mut c = s >> 32;
+            for j in 1..n {
+                let s = t[j] as u64 + q as u64 * self.m[j] as u64 + c;
+                t[j - 1] = s as u32;
+                c = s >> 32;
+            }
+            let s = t[n] as u64 + c;
+            t[n - 1] = s as u32;
+            t[n] = t[n + 1] + (s >> 32) as u32;
+        }
+        let top = t[n];
+        t.truncate(n);
+        (t, top)
     }
 
     /// a * b / R mod m (CIOS).

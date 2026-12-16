@@ -162,7 +162,14 @@ impl Curve {
     }
 
     /// The public key of `secret`: 04 || x || y (SEC 1 2.3.3, uncompressed), as TLS sends it.
+    /// P-256's goes through p256.rs in constant time; P-384's is variable time (twin branches on
+    /// the scalar's bits): no secret of Phai's is on P-384 (docs/cert/phai-crypto.md 2).
     pub fn public(&self, secret: &[u8]) -> Vec<u8> {
+        if let (32, Ok(k)) = (self.bytes, <&[u8; 32]>::try_from(secret)) {
+            if let Some(q) = crate::p256::public_key(k) {
+                return q.to_vec();
+            }
+        }
         let g = (self.gx.clone(), self.gy.clone(), self.p.one());
         let zero = vec![0u8; secret.len()];
         let (x, y) = self.affine(&self.twin(secret, &g, &zero)).unwrap_or_default();
@@ -174,8 +181,12 @@ impl Curve {
 
     /// ECDH (SP 800-56A 5.7.1.2): the x coordinate of secret x Q, Q the peer's public key (04 || x
     /// || y). None when Q is not a point of the curve (5.6.2.3.4) or the result is infinity.
+    /// P-256 in constant time (p256.rs); P-384 in variable time, as `public` says.
     pub fn shared(&self, secret: &[u8], peer: &[u8]) -> Option<Vec<u8>> {
         let l = self.bytes;
+        if l == 32 {
+            return crate::p256::shared(secret.try_into().ok()?, peer).map(|x| x.to_vec());
+        }
         if peer.len() != 1 + 2 * l || peer[0] != 4 {
             return None;
         }
@@ -229,27 +240,47 @@ impl Curve {
     }
 }
 
-/// An ECDSA signature in DER (SEQUENCE of two INTEGERs) to (r, s) bytes.
+/// An ECDSA signature in DER (SEQUENCE of two INTEGERs, SEC 1 C.5) to (r, s) bytes, as the
+/// INTEGERs hold them (a leading 00 kept). Only DER is taken (X.690 10.1, 8.3.2): definite
+/// lengths in their shortest form, the SEQUENCE exactly as long as the bytes, nothing after s,
+/// INTEGERs non-empty, positive and without extra leading zeros. A lenient reader lets one
+/// signature be written many ways (Wycheproof's ecdsa_*_test cases 8-62, 84, 128).
 pub fn der_signature(der: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
-    if der.len() < 8 || der[0] != 0x30 {
-        return None;
+    /// A DER length at `p`: the length and where its contents start.
+    fn length(der: &[u8], p: usize) -> Option<(usize, usize)> {
+        match *der.get(p)? {
+            n @ 0..=0x7f => Some((n as usize, p + 1)),
+            // one length byte: only for 128..=255 (otherwise the short form is the shortest)
+            0x81 => der.get(p + 1).filter(|&&n| n >= 0x80).map(|&n| (n as usize, p + 2)),
+            // a signature's SEQUENCE is under 256 bytes for every curve here (P-521's: 139)
+            _ => None,
+        }
     }
-    let mut p = 2;
-    if der[1] & 0x80 != 0 {
-        p += (der[1] & 0x7f) as usize;
-    }
-    let take = |p: &mut usize| -> Option<Vec<u8>> {
+    fn integer(der: &[u8], p: &mut usize) -> Option<Vec<u8>> {
         if *der.get(*p)? != 0x02 {
             return None;
         }
-        let len = *der.get(*p + 1)? as usize;
-        let v = der.get(*p + 2..*p + 2 + len)?.to_vec();
-        *p += 2 + len;
-        Some(v)
-    };
-    let r = take(&mut p)?;
-    let s = take(&mut p)?;
-    Some((r, s))
+        let (len, start) = length(der, *p + 1)?;
+        let v = der.get(start..start.checked_add(len)?)?;
+        match v {
+            [] => return None,
+            [b, ..] if b & 0x80 != 0 => return None,
+            [0, b, ..] if b & 0x80 == 0 => return None,
+            _ => {}
+        }
+        *p = start + len;
+        Some(v.to_vec())
+    }
+    if *der.first()? != 0x30 {
+        return None;
+    }
+    let (len, mut p) = length(der, 1)?;
+    if der.len() - p != len {
+        return None;
+    }
+    let r = integer(der, &mut p)?;
+    let s = integer(der, &mut p)?;
+    (p == der.len()).then_some((r, s))
 }
 
 #[cfg(test)]

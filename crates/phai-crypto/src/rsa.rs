@@ -62,8 +62,15 @@ impl PublicKey {
         if cmp(&s, &n) != std::cmp::Ordering::Less {
             return None;
         }
+        // e: odd, 3 <= e < 2^32 (RFC 8017 3.1 asks 3 <= e < n; 65537 is what keys have). A key
+        // from outside (a DKIM record, a certificate) with a longer e would make one verification
+        // take as many squarings as e has bits (docs/cert/phai-crypto.md 3).
+        let e = &self.e[self.e.iter().position(|&b| b != 0).unwrap_or(self.e.len())..];
+        if e.is_empty() || e.len() > 4 || e[e.len() - 1] & 1 == 0 || (e.len() == 1 && e[0] < 3) {
+            return None;
+        }
         let m = Mont::new(n);
-        let em = m.from(&m.pow(&m.to(&s), &self.e));
+        let em = m.from(&m.pow(&m.to(&s), e));
         Some(to_be(&em, k))
     }
 
@@ -336,9 +343,11 @@ impl PrivateKey {
         bignum::sub_in(&mut q1, &[1]);
         let mut phi1 = bignum::mul(&p1, &q1);
         bignum::sub_in(&mut phi1, &[1]);
-        let r_inv = m.pow(&r, &to_be(&phi1, phi1.len() * 4));
-        let blinded = m.mul(&msg_rep, &m.pow(&r, &self.e));
-        let s = m.mul(&m.pow(&blinded, &self.d), &r_inv);
+        // d and phi are secret: their powers take the same steps whatever their bits
+        // (docs/cert/phai-crypto.md 2); e is public
+        let r_inv = m.pow_secret(&r, &to_be(&phi1, phi1.len() * 4));
+        let blinded = m.mul_ct(&msg_rep, &m.pow(&r, &self.e));
+        let s = m.mul_ct(&m.pow_secret(&blinded, &self.d), &r_inv);
         let sig = to_be(&m.from(&s), k);
         public.verify_pkcs1(hash, msg, &sig).then_some(sig)
     }

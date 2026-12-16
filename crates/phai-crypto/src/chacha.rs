@@ -35,8 +35,14 @@ pub fn block(key: &[u8; 32], counter: u32, nonce: &[u8; 12]) -> [u8; 64] {
     out
 }
 
+/// The most bytes one nonce encrypts from block 1 on: 2^32 - 1 blocks of 64 (RFC 8439 2.8).
+pub const MAX_LEN: u64 = ((1u64 << 32) - 1) * 64;
+
 /// ChaCha20 over `data` in place, the key stream starting at block `counter` (RFC 8439 2.4).
+/// The 32-bit block counter never wraps: more data than it can count is refused (a panic: the
+/// caller asked for a key stream used twice).
 pub fn xor(key: &[u8; 32], counter: u32, nonce: &[u8; 12], data: &mut [u8]) {
+    assert!(data.len().div_ceil(64) as u64 <= (1u64 << 32) - counter as u64, "ChaCha20: more data than the block counter can count");
     for (i, chunk) in data.chunks_mut(64).enumerate() {
         let ks = block(key, counter.wrapping_add(i as u32), nonce);
         for (b, k) in chunk.iter_mut().zip(ks) {
@@ -169,7 +175,7 @@ pub fn seal(key: &[u8; 32], nonce: &[u8; 12], aad: &[u8], plain: &[u8]) -> Vec<u
 
 /// Opening: the plaintext, or None when the tag is wrong (nothing is decrypted then).
 pub fn open(key: &[u8; 32], nonce: &[u8; 12], aad: &[u8], sealed: &[u8]) -> Option<Vec<u8>> {
-    if sealed.len() < 16 {
+    if sealed.len() < 16 || (sealed.len() - 16) as u64 > MAX_LEN {
         return None;
     }
     let (ct, tag) = sealed.split_at(sealed.len() - 16);

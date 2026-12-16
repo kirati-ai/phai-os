@@ -293,6 +293,33 @@ fn reduce_n(x: &L) -> L {
     select(borrow.wrapping_neg(), x, &d)
 }
 
+/// ECDH (SP 800-56A 5.7.1.2) in constant time: the x coordinate of `private` x Q, Q the peer's
+/// point (04 || x || y, SEC 1 2.3.4). The peer's point is public and is checked in variable time
+/// (5.6.2.3.4: coordinates below p, on the curve); the scalar goes only through the ladder.
+/// None for a point that is not one, a scalar outside 1..n-1, or a result at infinity.
+pub fn shared(private: &[u8; 32], peer: &[u8]) -> Option<[u8; 32]> {
+    let d = from_be(private);
+    if is_zero(&d) || !lt(&d, &N) || peer.len() != 65 || peer[0] != 4 {
+        return None;
+    }
+    let qx = from_be(peer[1..33].try_into().ok()?);
+    let qy = from_be(peer[33..65].try_into().ok()?);
+    if !lt(&qx, &P) || !lt(&qy, &P) {
+        return None;
+    }
+    let c = Curve::new();
+    let f = &c.f;
+    let (x, y) = (f.to(&qx), f.to(&qy));
+    // y^2 = x^3 - 3x + b
+    let x3 = f.mul(&f.mul(&x, &x), &x);
+    let three_x = f.add(&f.add(&x, &x), &x);
+    if f.mul(&y, &y) != f.add(&f.sub(&x3, &three_x), &c.b) {
+        return None;
+    }
+    let q = Point { x, y, z: f.to(&[1, 0, 0, 0]) };
+    c.affine(&c.mul(&d, &q)).map(|(x, _)| to_be(&x))
+}
+
 /// The public key (uncompressed SEC 1 point, 65 bytes) of a private scalar, or None for a
 /// scalar outside 1..n-1.
 pub fn public_key(private: &[u8; 32]) -> Option<[u8; 65]> {

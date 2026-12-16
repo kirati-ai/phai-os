@@ -96,6 +96,9 @@ pub fn hkdf_extract_with(h: Hash, salt: &[u8], ikm: &[u8]) -> Vec<u8> {
 
 /// HKDF-Expand with the hash `h`: `len` bytes (at most 255 blocks).
 pub fn hkdf_expand_with(h: Hash, prk: &[u8], info: &[u8], len: usize) -> Vec<u8> {
+    // RFC 5869 2.3: L <= 255 HashLen. More cannot be made; giving fewer bytes than asked would
+    // pass unseen, so asking is the caller's mistake (a panic), never outside input's.
+    assert!(len <= 255 * h.len(), "HKDF-Expand: at most 255 hash lengths");
     let mut out = Vec::with_capacity(len);
     let mut t: Vec<u8> = Vec::new();
     let mut i = 1u8;
@@ -136,6 +139,7 @@ pub fn hkdf_extract(salt: &[u8], ikm: &[u8]) -> [u8; 32] {
 
 /// HKDF-Expand (RFC 5869 2.3): `len` bytes (at most 255 x 32) from a pseudorandom key and `info`.
 pub fn hkdf_expand(prk: &[u8], info: &[u8], len: usize) -> Vec<u8> {
+    assert!(len <= 255 * 32, "HKDF-Expand: at most 255 hash lengths");
     let mut out = Vec::with_capacity(len);
     let mut t: Vec<u8> = Vec::new();
     let mut i = 1u8;

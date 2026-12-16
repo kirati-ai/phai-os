@@ -1,9 +1,13 @@
 //! AES (FIPS 197) and GCM (NIST SP 800-38D): TLS_AES_128_GCM_SHA256, the cipher every TLS 1.3
-//! server must accept (RFC 8446 9.1). The S-box is built at first use from its definition (the
-//! inverse in GF(2^8) and the affine map), not typed in. Tables in memory: not hardened against
-//! cache timing on shared machines; ChaCha20-Poly1305 is preferred where that matters.
-
-use std::sync::OnceLock;
+//! server must accept (RFC 8446 9.1).
+//!
+//! Constant time, with no table ("bitsliced"): the state is held as bit planes (plane i holds
+//! bit i of every byte, one byte per lane of a u64) from the first round key to the last, so a
+//! lookup indexed by a secret byte, which a cache can tell, never happens. The S-box is Boyar and
+//! Peralta's circuit of 113 gates, checked against FIPS 197 5.1.1's definition (the inverse in
+//! GF(2^8), then the affine map) for every byte; ShiftRows and MixColumns are turns and masks of
+//! the planes. Up to four blocks go through at once (CTR, XTS); nothing branches on the state or
+//! the key (docs/cert/phai-crypto.md 2).
 
 /// a b in GF(2^8), eight steps whatever the bytes, by masks rather than branches (a is the
 /// state, a secret: phai-ssh's audit, 2026-12-09).
@@ -18,87 +22,305 @@ fn gmul(mut a: u8, mut b: u8) -> u8 {
     p
 }
 
-fn sbox() -> &'static [u8; 256] {
-    static S: OnceLock<[u8; 256]> = OnceLock::new();
-    S.get_or_init(|| {
-        let mut s = [0u8; 256];
-        for (x, out) in s.iter_mut().enumerate() {
-            // the multiplicative inverse (0 for 0): x^254
-            let mut inv = 1u8;
-            let mut p = x as u8;
-            let mut e = 254u32;
-            while e > 0 {
-                if e & 1 == 1 {
-                    inv = gmul(inv, p);
-                }
-                p = gmul(p, p);
-                e >>= 1;
-            }
-            if x == 0 {
-                inv = 0;
-            }
-            let b = inv;
-            *out = b ^ b.rotate_left(1) ^ b.rotate_left(2) ^ b.rotate_left(3) ^ b.rotate_left(4) ^ 0x63;
+/// Bit planes: plane i, lane j = bit i of byte j (up to 64 bytes).
+type Planes = [u64; 8];
+
+/// The 8x8 bit matrix in a u64 (row k = byte k, bit b of it at 8k + b) transposed: bit 8k + b
+/// goes to 8b + k (Hacker's Delight 7-3, three swaps of blocks across the diagonal).
+#[inline(always)]
+fn transpose8(mut x: u64) -> u64 {
+    let t = (x ^ (x >> 7)) & 0x00aa_00aa_00aa_00aa;
+    x ^= t ^ (t << 7);
+    let t = (x ^ (x >> 14)) & 0x0000_cccc_0000_cccc;
+    x ^= t ^ (t << 14);
+    let t = (x ^ (x >> 28)) & 0x0000_0000_f0f0_f0f0;
+    x ^= t ^ (t << 28);
+    x
+}
+
+/// Bytes (at most 64) to planes: each 8 bytes transposed, its row i is plane i's 8 lanes.
+#[inline(always)]
+fn pack(bytes: &[u8]) -> Planes {
+    let mut p = [0u64; 8];
+    for (g, chunk) in bytes.chunks(8).enumerate() {
+        let mut w = [0u8; 8];
+        w[..chunk.len()].copy_from_slice(chunk);
+        let t = transpose8(u64::from_le_bytes(w)).to_le_bytes();
+        for (i, plane) in p.iter_mut().enumerate() {
+            *plane |= (t[i] as u64) << (8 * g);
         }
-        s
-    })
+    }
+    p
 }
 
-/// x * {02} in GF(2^8) (FIPS 197 4.2.1, xtime), by a mask rather than a branch.
+/// Planes back to bytes (as many as `out` has).
 #[inline(always)]
-fn xtime(a: u8) -> u8 {
-    (a << 1) ^ (0x1b & (a >> 7).wrapping_neg())
-}
-
-/// MixColumns (FIPS 197 5.1.3) on the column-major state, with xtime: {03}a = {02}a ^ a.
-#[inline(always)]
-fn mix_columns(t: &mut [u8; 16]) {
-    for c in 0..4 {
-        let [a0, a1, a2, a3] = [t[4 * c], t[4 * c + 1], t[4 * c + 2], t[4 * c + 3]];
-        let all = a0 ^ a1 ^ a2 ^ a3;
-        t[4 * c] = a0 ^ all ^ xtime(a0 ^ a1);
-        t[4 * c + 1] = a1 ^ all ^ xtime(a1 ^ a2);
-        t[4 * c + 2] = a2 ^ all ^ xtime(a2 ^ a3);
-        t[4 * c + 3] = a3 ^ all ^ xtime(a3 ^ a0);
+fn unpack(p: &Planes, out: &mut [u8]) {
+    for (g, chunk) in out.chunks_mut(8).enumerate() {
+        let t: [u8; 8] = core::array::from_fn(|i| (p[i] >> (8 * g)) as u8);
+        let w = transpose8(u64::from_le_bytes(t)).to_le_bytes();
+        chunk.copy_from_slice(&w[..chunk.len()]);
     }
 }
 
-/// InvMixColumns (FIPS 197 5.3.3): the inverse matrix is MixColumns' times {04}x^2 + {05}, so
-/// each column first gets {04}(a0 ^ a2) and {04}(a1 ^ a3) added, then MixColumns.
+/// The S-box on every lane (FIPS 197 5.1.1).
 #[inline(always)]
-fn inv_mix_columns(t: &mut [u8; 16]) {
-    for c in 0..4 {
-        let u = xtime(xtime(t[4 * c] ^ t[4 * c + 2]));
-        let v = xtime(xtime(t[4 * c + 1] ^ t[4 * c + 3]));
-        t[4 * c] ^= u;
-        t[4 * c + 1] ^= v;
-        t[4 * c + 2] ^= u;
-        t[4 * c + 3] ^= v;
-    }
-    mix_columns(t);
+fn plane_sbox(x: &Planes) -> Planes {
+    plane_sbox_circuit(x)
 }
 
-/// The inverse S-box (FIPS 197 5.3.2), built from the S-box.
-fn inv_sbox() -> &'static [u8; 256] {
-    static S: OnceLock<[u8; 256]> = OnceLock::new();
-    S.get_or_init(|| {
-        let s = sbox();
-        let mut inv = [0u8; 256];
-        for (x, &y) in s.iter().enumerate() {
-            inv[y as usize] = x as u8;
-        }
-        inv
+/// The S-box as one circuit of 113 gates (32 AND, 77 XOR, 4 XNOR): J. Boyar and R. Peralta,
+/// "A depth-16 circuit for the AES S-box" (2011), its top linear layer, the shared inversion in
+/// the middle, and the bottom layer that holds the affine map. U0 and S0 are the bytes' top
+/// bits. Checked against FIPS 197's definition for all 256 bytes (the tests below).
+#[inline(always)]
+fn plane_sbox_circuit(x: &Planes) -> Planes {
+    let (u0, u1, u2, u3, u4, u5, u6, u7) = (x[7], x[6], x[5], x[4], x[3], x[2], x[1], x[0]);
+    // top linear layer
+    let t1 = u0 ^ u3;
+    let t2 = u0 ^ u5;
+    let t3 = u0 ^ u6;
+    let t4 = u3 ^ u5;
+    let t5 = u4 ^ u6;
+    let t6 = t1 ^ t5;
+    let t7 = u1 ^ u2;
+    let t8 = u7 ^ t6;
+    let t9 = u7 ^ t7;
+    let t10 = t6 ^ t7;
+    let t11 = u1 ^ u5;
+    let t12 = u2 ^ u5;
+    let t13 = t3 ^ t4;
+    let t14 = t6 ^ t11;
+    let t15 = t5 ^ t11;
+    let t16 = t5 ^ t12;
+    let t17 = t9 ^ t16;
+    let t18 = u3 ^ u7;
+    let t19 = t7 ^ t18;
+    let t20 = t1 ^ t19;
+    let t21 = u6 ^ u7;
+    let t22 = t7 ^ t21;
+    let t23 = t2 ^ t22;
+    let t24 = t2 ^ t10;
+    let t25 = t20 ^ t17;
+    let t26 = t3 ^ t16;
+    let t27 = t1 ^ t12;
+    let d = u7;
+    // the nonlinear middle
+    let m1 = t13 & t6;
+    let m2 = t23 & t8;
+    let m3 = t14 ^ m1;
+    let m4 = t19 & d;
+    let m5 = m4 ^ m1;
+    let m6 = t3 & t16;
+    let m7 = t22 & t9;
+    let m8 = t26 ^ m6;
+    let m9 = t20 & t17;
+    let m10 = m9 ^ m6;
+    let m11 = t1 & t15;
+    let m12 = t4 & t27;
+    let m13 = m12 ^ m11;
+    let m14 = t2 & t10;
+    let m15 = m14 ^ m11;
+    let m16 = m3 ^ m2;
+    let m17 = m5 ^ t24;
+    let m18 = m8 ^ m7;
+    let m19 = m10 ^ m15;
+    let m20 = m16 ^ m13;
+    let m21 = m17 ^ m15;
+    let m22 = m18 ^ m13;
+    let m23 = m19 ^ t25;
+    let m24 = m22 ^ m23;
+    let m25 = m22 & m20;
+    let m26 = m21 ^ m25;
+    let m27 = m20 ^ m21;
+    let m28 = m23 ^ m25;
+    let m29 = m28 & m27;
+    let m30 = m26 & m24;
+    let m31 = m20 & m23;
+    let m32 = m27 & m31;
+    let m33 = m27 ^ m25;
+    let m34 = m21 & m22;
+    let m35 = m24 & m34;
+    let m36 = m24 ^ m25;
+    let m37 = m21 ^ m29;
+    let m38 = m32 ^ m33;
+    let m39 = m23 ^ m30;
+    let m40 = m35 ^ m36;
+    let m41 = m38 ^ m40;
+    let m42 = m37 ^ m39;
+    let m43 = m37 ^ m38;
+    let m44 = m39 ^ m40;
+    let m45 = m42 ^ m41;
+    let m46 = m44 & t6;
+    let m47 = m40 & t8;
+    let m48 = m39 & d;
+    let m49 = m43 & t16;
+    let m50 = m38 & t9;
+    let m51 = m37 & t17;
+    let m52 = m42 & t15;
+    let m53 = m45 & t27;
+    let m54 = m41 & t10;
+    let m55 = m44 & t13;
+    let m56 = m40 & t23;
+    let m57 = m39 & t19;
+    let m58 = m43 & t3;
+    let m59 = m38 & t22;
+    let m60 = m37 & t20;
+    let m61 = m42 & t1;
+    let m62 = m45 & t4;
+    let m63 = m41 & t2;
+    // bottom linear layer
+    let l0 = m61 ^ m62;
+    let l1 = m50 ^ m56;
+    let l2 = m46 ^ m48;
+    let l3 = m47 ^ m55;
+    let l4 = m54 ^ m58;
+    let l5 = m49 ^ m61;
+    let l6 = m62 ^ l5;
+    let l7 = m46 ^ l3;
+    let l8 = m51 ^ m59;
+    let l9 = m52 ^ m53;
+    let l10 = m53 ^ l4;
+    let l11 = m60 ^ l2;
+    let l12 = m48 ^ m51;
+    let l13 = m50 ^ l0;
+    let l14 = m52 ^ m61;
+    let l15 = m55 ^ l1;
+    let l16 = m56 ^ l0;
+    let l17 = m57 ^ l1;
+    let l18 = m58 ^ l8;
+    let l19 = m63 ^ l4;
+    let l20 = l0 ^ l1;
+    let l21 = l1 ^ l7;
+    let l22 = l3 ^ l12;
+    let l23 = l18 ^ l2;
+    let l24 = l15 ^ l9;
+    let l25 = l6 ^ l10;
+    let l26 = l7 ^ l9;
+    let l27 = l8 ^ l10;
+    let l28 = l11 ^ l14;
+    let l29 = l11 ^ l17;
+    let s0 = l6 ^ l24;
+    let s1 = !(l16 ^ l26);
+    let s2 = !(l19 ^ l28);
+    let s3 = l6 ^ l21;
+    let s4 = l20 ^ l22;
+    let s5 = l25 ^ l29;
+    let s6 = !(l13 ^ l27);
+    let s7 = !(l6 ^ l23);
+    [s7, s6, s5, s4, s3, s2, s1, s0]
+}
+
+/// The inverse affine map with its constant: b = A^-1 (y + 0x63) = A^-1 y + 0x05, bit by bit
+/// b_i = y_(i+2) + y_(i+5) + y_(i+7) + d_i (FIPS 197 5.3.2).
+#[inline(always)]
+fn plane_inv_affine(y: &Planes) -> Planes {
+    core::array::from_fn(|i| {
+        let d = ((0x05u8 >> i) & 1) as u64;
+        y[(i + 2) % 8] ^ y[(i + 5) % 8] ^ y[(i + 7) % 8] ^ d.wrapping_neg()
     })
+}
+
+/// The inverse S-box (FIPS 197 5.3.2) from the S-box's circuit: S(w) = A w^-1 + c, so with
+/// w = A^-1 (y + c), w^-1 = A^-1 (S(w) + c): the inverse affine map, the S-box, and it again.
+#[inline(always)]
+fn plane_inv_sbox(y: &Planes) -> Planes {
+    plane_inv_affine(&plane_sbox(&plane_inv_affine(y)))
+}
+
+/// SubBytes on up to 64 bytes in place.
+#[inline(always)]
+fn sub_bytes(bytes: &mut [u8]) {
+    let p = plane_sbox(&pack(bytes));
+    unpack(&p, bytes);
+}
+
+/// InvSubBytes on up to 64 bytes in place (the cipher works on planes; the tests check the
+/// inverse S-box byte by byte with it).
+#[cfg(test)]
+fn inv_sub_bytes(bytes: &mut [u8]) {
+    let p = plane_inv_sbox(&pack(bytes));
+    unpack(&p, bytes);
+}
+
+/// Lanes of one row in each 16-lane block: lane r + 4c is row r, column c.
+const ROW: [u64; 4] = [0x1111_1111_1111_1111, 0x2222_2222_2222_2222, 0x4444_4444_4444_4444, 0x8888_8888_8888_8888];
+const ALL_LANES: u64 = 0x0001_0001_0001_0001;
+
+/// Each 16-lane block (one AES state) turned right by k lanes, k in 1..16 (public).
+#[inline(always)]
+fn rotr16(x: u64, k: u32) -> u64 {
+    let low = (0xffffu64 >> k) * ALL_LANES;
+    let high = ((0xffffu64 << (16 - k)) & 0xffff) * ALL_LANES;
+    ((x >> k) & low) | ((x << (16 - k)) & high)
+}
+
+/// ShiftRows (FIPS 197 5.1.2) on every plane: row r turns left by r columns, i.e. lane
+/// r + 4c takes lane r + 4(c + r).
+#[inline(always)]
+fn plane_shift_rows(p: &mut Planes) {
+    for x in p.iter_mut() {
+        *x = (*x & ROW[0]) | rotr16(*x & ROW[1], 4) | rotr16(*x & ROW[2], 8) | rotr16(*x & ROW[3], 12);
+    }
+}
+
+/// InvShiftRows (FIPS 197 5.3.1): row r turns right by r columns.
+#[inline(always)]
+fn plane_inv_shift_rows(p: &mut Planes) {
+    for x in p.iter_mut() {
+        *x = (*x & ROW[0]) | rotr16(*x & ROW[1], 12) | rotr16(*x & ROW[2], 8) | rotr16(*x & ROW[3], 4);
+    }
+}
+
+/// Within each column (4 lanes), the byte k rows further down: lane r takes lane r + k (mod 4).
+#[inline(always)]
+fn down(x: u64, k: u32) -> u64 {
+    let low = (0xfu64 >> k) * 0x1111_1111_1111_1111;
+    let high = ((0xfu64 << (4 - k)) & 0xf) * 0x1111_1111_1111_1111;
+    ((x >> k) & low) | ((x << (4 - k)) & high)
+}
+
+/// xtime on planes: times x, then x^8 = x^4 + x^3 + x + 1 (FIPS 197 4.2.1).
+#[inline(always)]
+fn plane_xtime(z: &Planes) -> Planes {
+    [z[7], z[0] ^ z[7], z[1], z[2] ^ z[7], z[3] ^ z[7], z[4], z[5], z[6]]
+}
+
+/// MixColumns (FIPS 197 5.1.3) on planes: a_r' = a_r + all + xtime(a_r + a_(r+1)), all the
+/// column's four bytes added (2 a_r + 3 a_(r+1) + a_(r+2) + a_(r+3)).
+#[inline(always)]
+fn plane_mix_columns(p: &mut Planes) {
+    let next: Planes = core::array::from_fn(|i| down(p[i], 1));
+    let pair: Planes = core::array::from_fn(|i| p[i] ^ next[i]);
+    let xt = plane_xtime(&pair);
+    for i in 0..8 {
+        let all = pair[i] ^ down(pair[i], 2);
+        p[i] ^= all ^ xt[i];
+    }
+}
+
+/// InvMixColumns (FIPS 197 5.3.3): each byte first gets {04}(a_r + a_(r+2)), then MixColumns.
+#[inline(always)]
+fn plane_inv_mix_columns(p: &mut Planes) {
+    let half: Planes = core::array::from_fn(|i| p[i] ^ down(p[i], 2));
+    let four = plane_xtime(&plane_xtime(&half));
+    for i in 0..8 {
+        p[i] ^= four[i];
+    }
+    plane_mix_columns(p);
 }
 
 /// An AES key, expanded: 128 or 256 bits.
 pub struct Aes {
-    rk: Vec<[u8; 16]>,
+    /// Each round key as planes, the same in all four 16-lane blocks.
+    rk: Vec<Planes>,
 }
 
 impl Aes {
+    /// The key expansion (FIPS 197 5.2) of a 16-, 24- or 32-byte key; any other length is the
+    /// caller's mistake (a panic). SubWord goes through the same planes as the state.
     pub fn new(key: &[u8]) -> Aes {
-        let s = sbox();
+        assert!(matches!(key.len(), 16 | 24 | 32), "AES: a key of 16, 24 or 32 bytes");
         let nk = key.len() / 4;
         let nr = nk + 6;
         let mut w: Vec<[u8; 4]> = key.chunks(4).map(|c| [c[0], c[1], c[2], c[3]]).collect();
@@ -106,61 +328,97 @@ impl Aes {
         for i in nk..4 * (nr + 1) {
             let mut t = w[i - 1];
             if i % nk == 0 {
-                t = [s[t[1] as usize] ^ rcon, s[t[2] as usize], s[t[3] as usize], s[t[0] as usize]];
+                t = [t[1], t[2], t[3], t[0]];
+                sub_bytes(&mut t);
+                t[0] ^= rcon;
                 rcon = gmul(rcon, 2);
             } else if nk > 6 && i % nk == 4 {
-                t = t.map(|b| s[b as usize]);
+                sub_bytes(&mut t);
             }
             let p = w[i - nk];
             w.push([p[0] ^ t[0], p[1] ^ t[1], p[2] ^ t[2], p[3] ^ t[3]]);
         }
-        let rk = w.chunks(4).map(|c| core::array::from_fn(|i| c[i / 4][i % 4])).collect();
+        let rk = w
+            .chunks(4)
+            .map(|c| {
+                let bytes: [u8; 16] = core::array::from_fn(|i| c[i / 4][i % 4]);
+                pack(&bytes).map(|x| x * ALL_LANES)
+            })
+            .collect();
         Aes { rk }
     }
 
     /// One block encrypted (FIPS 197 5.1).
     pub fn encrypt(&self, block: &[u8; 16]) -> [u8; 16] {
-        let s = sbox();
-        let nr = self.rk.len() - 1;
-        let mut st: [u8; 16] = core::array::from_fn(|i| block[i] ^ self.rk[0][i]);
-        for round in 1..=nr {
-            // SubBytes and ShiftRows (column-major state: byte r + 4c)
-            let mut t = [0u8; 16];
-            for c in 0..4 {
-                for r in 0..4 {
-                    t[r + 4 * c] = s[st[r + 4 * ((c + r) % 4)] as usize];
-                }
-            }
-            if round != nr {
-                mix_columns(&mut t);
-            }
-            st = core::array::from_fn(|i| t[i] ^ self.rk[round][i]);
-        }
+        let mut st = *block;
+        self.cipher(&mut st);
         st
     }
 
     /// One block decrypted: the inverse cipher (FIPS 197 5.3), for XTS (docs/disk-encryption.md).
     pub fn decrypt(&self, block: &[u8; 16]) -> [u8; 16] {
-        let si = inv_sbox();
+        let mut st = *block;
+        self.inv_cipher(&mut st);
+        st
+    }
+
+    /// Whole blocks encrypted in place, four at a time (their 64 bytes share one pass of the
+    /// S-box): CTR and XTS, where blocks do not wait on each other. `data`'s length must be a
+    /// multiple of 16.
+    pub fn encrypt_blocks(&self, data: &mut [u8]) {
+        assert!(data.len() % 16 == 0, "AES: whole 16-byte blocks");
+        for chunk in data.chunks_mut(64) {
+            self.cipher(chunk);
+        }
+    }
+
+    /// Whole blocks decrypted in place, four at a time.
+    pub fn decrypt_blocks(&self, data: &mut [u8]) {
+        assert!(data.len() % 16 == 0, "AES: whole 16-byte blocks");
+        for chunk in data.chunks_mut(64) {
+            self.inv_cipher(chunk);
+        }
+    }
+
+    /// The cipher on 1 to 4 blocks side by side: in planes from the first round key to the last
+    /// (column-major state: lane r + 4c of each block's 16).
+    fn cipher(&self, st: &mut [u8]) {
         let nr = self.rk.len() - 1;
-        let mut st: [u8; 16] = core::array::from_fn(|i| block[i] ^ self.rk[nr][i]);
-        for round in (0..nr).rev() {
-            // InvShiftRows and InvSubBytes
-            let mut t = [0u8; 16];
-            for c in 0..4 {
-                for r in 0..4 {
-                    t[r + 4 * c] = si[st[r + 4 * ((c + 4 - r) % 4)] as usize];
-                }
+        let mut p = pack(st);
+        for (x, k) in p.iter_mut().zip(&self.rk[0]) {
+            *x ^= k;
+        }
+        for round in 1..=nr {
+            p = plane_sbox(&p);
+            plane_shift_rows(&mut p);
+            if round != nr {
+                plane_mix_columns(&mut p);
             }
-            for i in 0..16 {
-                t[i] ^= self.rk[round][i];
+            for (x, k) in p.iter_mut().zip(&self.rk[round]) {
+                *x ^= k;
+            }
+        }
+        unpack(&p, st);
+    }
+
+    /// The inverse cipher on 1 to 4 blocks side by side (FIPS 197 5.3).
+    fn inv_cipher(&self, st: &mut [u8]) {
+        let nr = self.rk.len() - 1;
+        let mut p = pack(st);
+        for (x, k) in p.iter_mut().zip(&self.rk[nr]) {
+            *x ^= k;
+        }
+        for round in (0..nr).rev() {
+            plane_inv_shift_rows(&mut p);
+            p = plane_inv_sbox(&p);
+            for (x, k) in p.iter_mut().zip(&self.rk[round]) {
+                *x ^= k;
             }
             if round != 0 {
-                inv_mix_columns(&mut t);
+                plane_inv_mix_columns(&mut p);
             }
-            st = t;
         }
-        st
+        unpack(&p, st);
     }
 }
 
@@ -194,15 +452,28 @@ impl Xts {
     fn run(&self, iv: &[u8; 16], buf: &mut [u8], enc: bool) {
         assert!(buf.len() % 16 == 0, "XTS data unit must be whole 16-byte blocks");
         let mut t = u128::from_le_bytes(self.tweak.encrypt(iv));
-        for chunk in buf.chunks_exact_mut(16) {
-            let tb = t.to_le_bytes();
-            let x: [u8; 16] = core::array::from_fn(|i| chunk[i] ^ tb[i]);
-            let y = if enc { self.data.encrypt(&x) } else { self.data.decrypt(&x) };
-            for i in 0..16 {
-                chunk[i] = y[i] ^ tb[i];
+        // four blocks at a time: their tweaks first (each the one before times alpha), then one
+        // pass of the cipher over all four
+        for chunk in buf.chunks_mut(64) {
+            let mut tweaks = [[0u8; 16]; 4];
+            for (tw, block) in tweaks.iter_mut().zip(chunk.chunks_exact_mut(16)) {
+                *tw = t.to_le_bytes();
+                for (b, x) in block.iter_mut().zip(*tw) {
+                    *b ^= x;
+                }
+                // multiply by alpha in GF(2^128), little-endian (IEEE 1619 5.2)
+                t = (t << 1) ^ (0x87 & (t >> 127).wrapping_neg());
             }
-            // multiply by alpha in GF(2^128), little-endian (IEEE 1619 5.2)
-            t = (t << 1) ^ (0x87 & (t >> 127).wrapping_neg());
+            if enc {
+                self.data.encrypt_blocks(chunk);
+            } else {
+                self.data.decrypt_blocks(chunk);
+            }
+            for (tw, block) in tweaks.iter().zip(chunk.chunks_exact_mut(16)) {
+                for (b, x) in block.iter_mut().zip(tw) {
+                    *b ^= x;
+                }
+            }
         }
     }
 
@@ -263,11 +534,16 @@ fn ghash(h: u128, aad: &[u8], ct: &[u8]) -> u128 {
 
 fn ctr(aes: &Aes, j0: [u8; 16], data: &mut [u8]) {
     let mut ctrv = u32::from_be_bytes([j0[12], j0[13], j0[14], j0[15]]);
-    for chunk in data.chunks_mut(16) {
-        ctrv = ctrv.wrapping_add(1);
-        let mut cb = j0;
-        cb[12..].copy_from_slice(&ctrv.to_be_bytes());
-        let ks = aes.encrypt(&cb);
+    // four counter blocks at a time through one pass of the S-box
+    for chunk in data.chunks_mut(64) {
+        let mut ks = [0u8; 64];
+        let blocks = chunk.len().div_ceil(16);
+        for cb in ks[..16 * blocks].chunks_exact_mut(16) {
+            ctrv = ctrv.wrapping_add(1);
+            cb.copy_from_slice(&j0);
+            cb[12..].copy_from_slice(&ctrv.to_be_bytes());
+        }
+        aes.encrypt_blocks(&mut ks[..16 * blocks]);
         for (b, k) in chunk.iter_mut().zip(ks) {
             *b ^= k;
         }
@@ -287,8 +563,14 @@ fn j0(nonce: &[u8; 12]) -> [u8; 16] {
     j
 }
 
-/// AES-GCM sealing with a 96-bit nonce: ciphertext then the 16-byte tag.
+/// The most bytes one GCM nonce encrypts: 2^32 - 2 blocks (SP 800-38D 5.2.1.1, 2^39 - 256 bits),
+/// so the 32-bit counter after J0 never wraps.
+pub const GCM_MAX_LEN: u64 = ((1u64 << 32) - 2) * 16;
+
+/// AES-GCM sealing with a 96-bit nonce: ciphertext then the 16-byte tag. More than
+/// [`GCM_MAX_LEN`] bytes is the caller's mistake (a panic: the key stream would repeat).
 pub fn gcm_seal(key: &[u8], nonce: &[u8; 12], aad: &[u8], plain: &[u8]) -> Vec<u8> {
+    assert!(plain.len() as u64 <= GCM_MAX_LEN, "AES-GCM: more than 2^39 - 256 bits under one nonce");
     let aes = Aes::new(key);
     let j = j0(nonce);
     let mut out = plain.to_vec();
@@ -300,7 +582,7 @@ pub fn gcm_seal(key: &[u8], nonce: &[u8; 12], aad: &[u8], plain: &[u8]) -> Vec<u
 
 /// Opening: the plaintext, or None when the tag is wrong.
 pub fn gcm_open(key: &[u8], nonce: &[u8; 12], aad: &[u8], sealed: &[u8]) -> Option<Vec<u8>> {
-    if sealed.len() < 16 {
+    if sealed.len() < 16 || (sealed.len() - 16) as u64 > GCM_MAX_LEN {
         return None;
     }
     let aes = Aes::new(key);
@@ -357,8 +639,13 @@ fn ccm_block(nonce: &[u8], i: u64) -> [u8; 16] {
 }
 
 fn ccm_ctr(aes: &Aes, nonce: &[u8], data: &mut [u8]) {
-    for (i, chunk) in data.chunks_mut(16).enumerate() {
-        let ks = aes.encrypt(&ccm_block(nonce, i as u64 + 1));
+    for (g, chunk) in data.chunks_mut(64).enumerate() {
+        let mut ks = [0u8; 64];
+        let blocks = chunk.len().div_ceil(16);
+        for (i, cb) in ks[..16 * blocks].chunks_exact_mut(16).enumerate() {
+            cb.copy_from_slice(&ccm_block(nonce, (4 * g + i) as u64 + 1));
+        }
+        aes.encrypt_blocks(&mut ks[..16 * blocks]);
         for (b, k) in chunk.iter_mut().zip(ks) {
             *b ^= k;
         }
@@ -410,10 +697,79 @@ mod tests {
     use super::*;
     use crate::hex;
 
+    /// The S-box as FIPS 197 5.1.1 defines it, one byte at a time (x^254 by square-and-multiply,
+    /// then the affine map): the reference the planes are checked against, for all 256 bytes.
+    fn sbox_by_definition(x: u8) -> u8 {
+        let mut inv = 1u8;
+        let (mut p, mut e) = (x, 254u32);
+        while e > 0 {
+            if e & 1 == 1 {
+                inv = gmul(inv, p);
+            }
+            p = gmul(p, p);
+            e >>= 1;
+        }
+        inv ^ inv.rotate_left(1) ^ inv.rotate_left(2) ^ inv.rotate_left(3) ^ inv.rotate_left(4) ^ 0x63
+    }
+
     #[test]
-    fn the_sbox_from_its_definition() {
-        let s = sbox();
-        assert_eq!((s[0x00], s[0x01], s[0x53], s[0xff]), (0x63, 0x7c, 0xed, 0x16));
+    fn the_planes_give_the_sbox_of_its_definition_for_every_byte() {
+        // FIPS 197 figure 7's corners, and 5.1.1's example {53} -> {ed}
+        let mut b = [0x00u8, 0x01, 0x53, 0xff];
+        sub_bytes(&mut b);
+        assert_eq!(b, [0x63, 0x7c, 0xed, 0x16]);
+        // every byte, 64 lanes at a time and in shorter runs (1, 4, 16, 63 bytes)
+        let all: Vec<u8> = (0..=255).collect();
+        for n in [64, 63, 16, 4, 1] {
+            for chunk in all.chunks(n) {
+                let mut s = chunk.to_vec();
+                sub_bytes(&mut s);
+                let want: Vec<u8> = chunk.iter().map(|&x| sbox_by_definition(x)).collect();
+                assert_eq!(s, want, "{n} lanes");
+                inv_sub_bytes(&mut s);
+                assert_eq!(s, chunk, "the inverse, {n} lanes");
+            }
+        }
+    }
+
+    #[test]
+    fn the_circuit_is_the_sbox_for_every_byte() {
+        let all: Vec<u8> = (0..=255).collect();
+        for chunk in all.chunks(64) {
+            let mut got = vec![0u8; 64];
+            unpack(&plane_sbox_circuit(&pack(chunk)), &mut got);
+            let want: Vec<u8> = chunk.iter().map(|&x| sbox_by_definition(x)).collect();
+            assert_eq!(got, want);
+        }
+    }
+
+    #[test]
+    fn planes_pack_and_unpack_bit_by_bit() {
+        let bytes: Vec<u8> = (0..64u32).map(|i| (i * 37 + 11) as u8).collect();
+        let p = pack(&bytes);
+        for (j, &b) in bytes.iter().enumerate() {
+            for (i, plane) in p.iter().enumerate() {
+                assert_eq!((plane >> j) & 1, ((b >> i) & 1) as u64, "byte {j} bit {i}");
+            }
+        }
+        let mut back = vec![0u8; 64];
+        unpack(&p, &mut back);
+        assert_eq!(back, bytes);
+    }
+
+    #[test]
+    fn four_blocks_at_once_are_four_blocks_one_by_one() {
+        for key in [vec![1u8; 16], vec![2u8; 24], vec![3u8; 32]] {
+            let aes = Aes::new(&key);
+            let data: Vec<u8> = (0..112u32).map(|i| (i * 7) as u8).collect(); // 7 blocks: 4 + 3
+            let mut many = data.clone();
+            aes.encrypt_blocks(&mut many);
+            for (i, b) in data.chunks(16).enumerate() {
+                assert_eq!(aes.encrypt(b.try_into().unwrap()), many[16 * i..16 * i + 16], "block {i}");
+            }
+            aes.decrypt_blocks(&mut many);
+            assert_eq!(many, data);
+        }
     }
 
     #[test]
