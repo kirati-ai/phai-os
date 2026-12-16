@@ -5,7 +5,7 @@ format = 1
 [form]
 name = "Backup"
 title = "สำรองข้อมูล"
-size = [420, 380]
+size = [420, 450]
 platform = "phai"
 
 [[control]]
@@ -58,6 +58,17 @@ bounds = [16, 164, 388, 160]
 [[control]]
 kind = "label"
 id = "note"
-text = "เก็บไว้ที่ /var/backups/phai ในเครื่องนี้ กู้คืนด้วยคำสั่ง phai restore"
+text = "เก็บไว้ที่ /var/backups/phai ในเครื่องนี้ เข้ารหัสทุกไฟล์ กู้คืนด้วยคำสั่ง phai restore"
 class = "muted note"
 bounds = [16, 336, 388, 36]
+
+# the backups have no recovery key yet (docs/backup-format.md 6): set at the machine's own screen,
+# never shown on a web page
+[[control]]
+kind = "label"
+id = "nokey"
+text = "ยังไม่มีกุญแจกู้คืน ถ้าเครื่องเสียจะเปิดไฟล์สำรองไม่ได้ ตั้งได้ที่หน้าจอของเครื่อง: ตั้งค่าไผ่ > บัญชีและความปลอดภัย > เข้ารหัสดิสก์"
+class = "danger"
+image = "warning"
+bounds = [16, 380, 388, 60]
+visible = false

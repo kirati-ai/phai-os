@@ -18,7 +18,7 @@ pub const VERSION: u64 = 1;
 /// The largest body a frame may carry (docs/ipc.md section 2).
 pub const MAX_FRAME: usize = 1 << 20;
 /// The commands of version 1 (docs/ipc.md section 5); anything else is `unknown-command`.
-pub const COMMANDS: [&str; 34] = ["ping", "version", "status", "backup", "restore", "update", "office-pin", "office-machines", "office-remove", "office-join", "office-leave", "office-find", "office-sign-in", "office-sign-out", "office-password", "dir-show", "dir-change", "dir-access", "services", "service-on", "service-off", "net-set", "set-hostname", "cert-revoke", "cert-issue", "ca-step", "disk-state", "disk-recovery-key", "disk-recovery-kept", "disk-recovery-save", "disk-encrypt", "disk-decrypt", "disk-recovery-new", "disk-cancel"];
+pub const COMMANDS: [&str; 36] = ["ping", "version", "status", "backup", "restore", "update", "office-pin", "office-machines", "office-remove", "office-join", "office-leave", "office-find", "office-sign-in", "office-sign-out", "office-password", "dir-show", "dir-change", "dir-access", "services", "service-on", "service-off", "net-set", "set-hostname", "cert-revoke", "cert-issue", "ca-step", "disk-state", "disk-recovery-key", "disk-recovery-kept", "disk-recovery-save", "disk-encrypt", "disk-decrypt", "disk-recovery-new", "disk-cancel", "backup-keys", "backup-recovery-set"];
 
 /// The type of an argument (docs/ipc.md section 5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,7 +31,8 @@ pub enum Arg {
 pub fn command_args(cmd: &str) -> &'static [(&'static str, Arg)] {
     match cmd {
         "backup" => &[("to", Arg::Text), ("nightly", Arg::Bool)],
-        "restore" => &[("file", Arg::Text), ("to", Arg::Text), ("root", Arg::Text), ("check", Arg::Bool)],
+        "restore" => &[("file", Arg::Text), ("to", Arg::Text), ("root", Arg::Text), ("check", Arg::Bool), ("recovery", Arg::Text)],
+        "backup-recovery-set" => &[("recovery", Arg::Text)],
         "update" => &[("file", Arg::Text), ("check", Arg::Bool)],
         "office-pin" => &[("new", Arg::Bool), ("cancel", Arg::Bool), ("look", Arg::Bool)],
         "office-remove" => &[("name", Arg::Text)],

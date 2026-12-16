@@ -101,6 +101,8 @@ pub enum Cp {
     DiskOn,
     DiskOff,
     DiskNewKey,
+    /// A recovery key for the backups alone, when the disk is not encrypted (docs/backup-format.md 6).
+    DiskBackupKey,
     DiskCancel,
     DiskUsb,
     DiskKept,
@@ -199,7 +201,7 @@ const ON_PAGE: [&[&str]; 20] = [
 
 /// เข้ารหัสดิสก์'s controls ([`disk_refresh`] hides those its state and step do not use).
 const DISK_PAGE: &[&str] = &[
-    "g_disk", "t_d0", "t_d1", "line0", "line1", "disk_bar", "disk_on", "disk_off", "disk_newkey", "disk_restart", "disk_cancel", "sec_key", "disk_qr", "key_text", "key_text2", "key_note", "key_usb", "key_kept", "sec_pass", "disk_pass", "disk_pass2", "disk_go", "disk_back", "disk_note",
+    "g_disk", "t_d0", "t_d1", "line0", "line1", "disk_bar", "disk_on", "disk_off", "disk_newkey", "disk_bkey", "disk_restart", "disk_cancel", "sec_key", "disk_qr", "key_text", "key_text2", "key_note", "key_usb", "key_kept", "sec_pass", "disk_pass", "disk_pass2", "disk_go", "disk_back", "disk_note",
 ];
 
 /// What the disk's encryption is for, while its steps are gone through.
@@ -208,6 +210,8 @@ pub enum DiskFor {
     Encrypt,
     Decrypt,
     NewKey,
+    /// The backups' recovery key (the disk not encrypted): no password, set when kept.
+    Backups,
 }
 
 /// Where เข้ารหัสดิสก์ is: its buttons, the recovery key shown, the password asked.
@@ -241,6 +245,8 @@ pub struct Disk {
     /// On a machine with a TPM (ข6): "sealed" (it opens the disk by itself), "next" (sealed at
     /// the next boot's password); empty: no TPM.
     pub tpm: String,
+    /// The backups have a recovery key (docs/backup-format.md 6.1); None: phaid did not say.
+    pub backup_key: Option<bool>,
 }
 
 /// `disk-state`'s answer into [`Disk`] (the page's step, key and note kept).
@@ -252,6 +258,7 @@ pub fn disk_state(d: &mut Disk, v: &phai_json::Value) {
     d.decrypting = v.get("direction").and_then(|x| x.as_str()) == Some("decrypt");
     d.failed = v.get("failed").and_then(|x| x.as_str()).unwrap_or("").to_string();
     d.tpm = v.get("tpm").and_then(|x| x.as_str()).unwrap_or("").to_string();
+    d.backup_key = v.get("backup_recovery").and_then(|x| x.as_bool());
 }
 
 /// How long is left, as people say it.
@@ -297,7 +304,11 @@ pub fn disk_lines(d: &Disk) -> Vec<String> {
             "working" => "ใช้เครื่องต่อได้ ปิดเครื่องกลางทางได้ เปิดใหม่ก็ทำต่อจากที่ค้าง".into(),
             "on" if d.tpm == "sealed" => "บูตถูกแก้หรือดิสก์ย้ายไปเครื่องอื่น ต้องใส่รหัสผ่านหรือกุญแจกู้คืน".into(),
             "on" if d.tpm == "next" => "ใส่รหัสอีกครั้งตอนเปิดเครื่องครั้งหน้า หลังจากนั้นชิป TPM เปิดให้เอง".into(),
+            // one key for the disk and the backups: a disk encrypted before the backups were sealed
+            // gives its key to them by a new one
+            "on" if d.backup_key == Some(false) => "ไฟล์สำรองยังไม่มีกุญแจกู้คืน กด ทำกุญแจกู้คืนใหม่ ใช้ร่วมกับดิสก์".into(),
             "on" => "ลืมรหัสผ่าน ใช้กุญแจกู้คืนเปิดแทนได้".into(),
+            "off" if d.backup_key == Some(false) => "ไฟล์สำรองยังไม่มีกุญแจกู้คืน ถ้าเครื่องเสียจะเปิดไฟล์สำรองไม่ได้".into(),
             "off" => "เปิดแล้วจะขอรหัสผ่านทุกครั้งที่เปิดเครื่อง".into(),
             "restart" if !d.decrypting => "ยกเลิกได้ ตราบที่ยังไม่ได้เริ่มเครื่องใหม่".into(),
             _ => String::new(),
@@ -308,6 +319,8 @@ pub fn disk_lines(d: &Disk) -> Vec<String> {
 
 /// What the recovery key is for, beside it.
 const KEY_NOTE: &str = "จดตัวเลขนี้ ถ่ายรูป QR หรือบันทึกลง USB แล้วเก็บไว้แยกจากเครื่อง ใช้เปิดดิสก์เมื่อลืมรหัสผ่าน";
+/// The same, when it is for the backups alone.
+const KEY_NOTE_BACKUPS: &str = "จดตัวเลขนี้ ถ่ายรูป QR หรือบันทึกลง USB แล้วเก็บไว้แยกจากเครื่อง ใช้เปิดไฟล์สำรองบนเครื่องใหม่";
 
 /// เข้ารหัสดิสก์'s parts shown for its state and step (the rest of DISK_PAGE hidden).
 fn disk_refresh(l: &mut Live, d: &Disk) {
@@ -318,7 +331,12 @@ fn disk_refresh(l: &mut Live, d: &Disk) {
     }
     if d.may && !d.busy {
         match (d.step, d.state.as_str()) {
-            (DiskStep::Start, "off") => show.push("disk_on"),
+            (DiskStep::Start, "off") => {
+                show.push("disk_on");
+                if d.backup_key == Some(false) {
+                    show.push("disk_bkey");
+                }
+            }
             (DiskStep::Start, "on") => show.extend(["disk_off", "disk_newkey"]),
             (DiskStep::Start, "restart") => show.extend(["disk_restart", "disk_cancel"]),
             (DiskStep::Key(_), _) => show.extend(["disk_back", "sec_key", "disk_qr", "key_text", "key_text2", "key_note", "key_usb", "key_kept"]),
@@ -332,7 +350,7 @@ fn disk_refresh(l: &mut Live, d: &Disk) {
                     match f {
                         DiskFor::Encrypt => "เริ่มเข้ารหัส",
                         DiskFor::Decrypt => "ปิดการเข้ารหัส",
-                        DiskFor::NewKey => "ใช้กุญแจนี้",
+                        DiskFor::NewKey | DiskFor::Backups => "ใช้กุญแจนี้",
                     },
                 );
             }
@@ -350,7 +368,8 @@ fn disk_refresh(l: &mut Live, d: &Disk) {
     let note = if d.may || !d.note.is_empty() { d.note.as_str() } else { "เฉพาะเจ้าของเครื่อง (กลุ่ม wheel) เปลี่ยนการเข้ารหัสได้" };
     // while the key shows, what was just done is said beside it (the line above is the step's buttons)
     let key_step = matches!(d.step, DiskStep::Key(_));
-    l.set_text("key_note", if key_step && !note.is_empty() { note } else { KEY_NOTE });
+    let what_for = if d.step == DiskStep::Key(DiskFor::Backups) { KEY_NOTE_BACKUPS } else { KEY_NOTE };
+    l.set_text("key_note", if key_step && !note.is_empty() { note } else { what_for });
     l.set_text("disk_note", note);
     for id in DISK_PAGE {
         if !show.contains(id) {
@@ -1588,6 +1607,9 @@ impl ControlPanelEvents for Asked {
     fn disk_newkey(&mut self, _: &Control) {
         self.0 = Some(Cp::DiskNewKey);
     }
+    fn disk_bkey(&mut self, _: &Control) {
+        self.0 = Some(Cp::DiskBackupKey);
+    }
     fn disk_cancel(&mut self, _: &Control) {
         self.0 = Some(Cp::DiskCancel);
     }
@@ -2256,6 +2278,18 @@ mod tests {
         let mut d = Disk { state: "off".into(), may: true, ..Default::default() };
         let s = shown(&d);
         assert!(s.contains(&"disk_on".into()) && !s.contains(&"disk_off".into()) && !s.contains(&"disk_qr".into()), "{s:?}");
+        assert!(!s.contains(&"disk_bkey".into()), "phaid has not said the backups lack a key");
+        // the backups without a recovery key (backup-format.md 6): a button for one, and why
+        d.backup_key = Some(false);
+        assert!(shown(&d).contains(&"disk_bkey".into()));
+        assert!(disk_lines(&d)[1].contains("ไฟล์สำรอง"));
+        d.backup_key = Some(true);
+        assert!(!shown(&d).contains(&"disk_bkey".into()));
+        let mut on = Disk { state: "on".into(), may: true, backup_key: Some(false), ..Default::default() };
+        assert!(disk_lines(&on)[1].contains("ทำกุญแจกู้คืนใหม่"));
+        disk_state(&mut on, &phai_json::parse(r#"{"state":"on","backup_recovery":true}"#).unwrap());
+        assert_eq!(on.backup_key, Some(true));
+        d.backup_key = None;
         d.step = DiskStep::Key(DiskFor::Encrypt);
         d.key = "000011-000022-000033-000044-000055-000066-000077-051260".into();
         let s = shown(&d);

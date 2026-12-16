@@ -77,6 +77,37 @@ pub fn all() -> Vec<Target> {
                 let _ = phai_sys::parse_os_release(&s);
                 let _ = phai_sys::parse_status(&s);
                 let _ = phai_backup::parse_manifest(&s);
+                let _ = phai_backup::seal::Keyring::parse(&s);
+            },
+        },
+        Target {
+            // a sealed backup (docs/backup-format.md 6): every chunk checked, nothing given that
+            // did not open; the key is the fuzz's own, so changed inputs reach the chunks
+            name: "backup-seal",
+            text: false,
+            seeds: || {
+                use std::io::Write;
+                let key = phai_backup::seal::Key::new(phai_backup::seal::Kind::Machine, [7; 32]);
+                [0usize, 10, 70_000].iter().map(|&n| {
+                    let mut out = vec![];
+                    let mut s = phai_backup::seal::Sealer::new(&mut out, std::slice::from_ref(&key)).expect("random");
+                    s.write_all(&vec![0x5a; n]).expect("memory");
+                    s.finish().expect("memory");
+                    drop(s);
+                    out
+                }).collect()
+            },
+            run: |b| {
+                use std::io::Read;
+                let key = phai_backup::seal::Key::new(phai_backup::seal::Kind::Machine, [7; 32]);
+                if let Ok(mut o) = phai_backup::seal::Opener::new(b, std::slice::from_ref(&key)) {
+                    let mut sink = [0u8; 4096];
+                    while let Ok(n) = o.read(&mut sink) {
+                        if n == 0 {
+                            break;
+                        }
+                    }
+                }
             },
         },
         Target {

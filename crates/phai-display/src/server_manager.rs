@@ -392,7 +392,7 @@ fn body(l: &mut Live, s: &ServerView, page: usize) {
         4 => put(l, s, "name_rows", pairs(&d.name_time)),
         5 => put(l, s, "rows", pairs(&d.users)),
         6 => {
-            l.set_text("intro", "ไฟล์สำรองใน /var/backups/phai (ทุกคืนเวลา 02:00 เก็บไว้ 7 วัน)");
+            l.set_text("intro", "ไฟล์สำรองใน /var/backups/phai เข้ารหัสทุกไฟล์ (ทุกคืนเวลา 02:00 เก็บไว้ 7 วัน)");
             l.set_text("rows", "ยังไม่มีไฟล์สำรอง");
             put(l, s, "rows", d.backups.iter().map(|b| Row::new(b.as_str(), b.as_str()).icon("backup")).collect());
         }

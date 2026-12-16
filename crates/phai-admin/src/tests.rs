@@ -412,6 +412,10 @@ fn small_helpers() {
     assert_eq!(days_from_civil(1970, 1, 1), 0);
     assert_eq!(days_from_civil(2026, 12, 2), 20_789);
     assert_eq!(backup_time("other.tar"), None);
+    // sealed (docs/backup-format.md 6): the same time from its name
+    assert_eq!(backup_time("phai-backup-my-host-20261231-170000-nightly.tar.sealed"), Some(("1 ม.ค. 2570 00:00".into(), false)));
+    assert_eq!(backup_time("phai-backup-h-20261201-201510-pre-restore.tar.sealed").map(|t| t.1), Some(true));
+    assert_eq!(backup_time("phai-backup-h-20261201-201510.sealed"), None);
     assert!(good_hostname("phai-1") && !good_hostname("phai_1") && !good_hostname("") && !good_hostname(&"a".repeat(64)));
     assert_eq!(size_text(999), "999 ไบต์");
 }
@@ -759,4 +763,16 @@ fn the_status_page_warns() {
     assert!(t.contains("id=\"warn\"") && !t.contains("id=\"fine\""), "{t}");
     assert!(t.contains("หน่วยความจำใกล้เต็ม<br>เครื่องทำงานหนักมาตลอด 5 นาที"), "{t}");
     assert!(t.contains("รันจากแผ่น ยังไม่ได้ติดตั้ง") && t.contains("http://x&lt;y/phai/"), "the Host escaped: {t}");
+}
+
+#[test]
+fn the_backup_page_says_what_is_sealed() {
+    let files = [BackupFile { name: "phai-backup-phai-20261216-020000-nightly.tar.sealed".into(), bytes: 1_000_000 }, BackupFile { name: "phai-backup-phai-20261201-201500.tar".into(), bytes: 1_000 }];
+    let page = crate::backup::body(&files, None, Some(false));
+    assert!(page.contains("· เข้ารหัส") && page.contains("· ยังไม่เข้ารหัส"));
+    assert!(page.contains("ยังไม่มีกุญแจกู้คืน"), "the warning shows without a recovery key");
+    for r in [Some(true), None] {
+        let page = crate::backup::body(&files, None, r);
+        assert!(!page.contains("ยังไม่มีกุญแจกู้คืน"), "{r:?}: no warning");
+    }
 }

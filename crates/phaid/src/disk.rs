@@ -81,14 +81,16 @@ pub fn state(status: Option<&str>, journal: bool, encrypted: bool, failed: Optio
 /// The text of the file a recovery key is saved in (Thai first: people read it).
 pub fn key_file(key: &str, host: &str, when: &str) -> String {
     format!(
-        "กุญแจกู้คืนของดิสก์ไผ่ · Phai disk recovery key\n\
+        "กุญแจกู้คืนของไผ่ · Phai recovery key\n\
          เครื่อง (machine): {host}\n\
          ทำเมื่อ (made): {when}\n\n\
          {key}\n\n\
          ใช้เมื่อลืมรหัสผ่านของดิสก์: พิมพ์ตัวเลข 48 ตัวนี้ในหน้าปลดล็อกตอนเปิดเครื่อง\n\
-         เก็บไว้ในที่ปลอดภัย แยกจากเครื่อง ใครมีกุญแจนี้ก็เปิดดิสก์ได้\n\
+         ใช้เปิดไฟล์สำรองบนเครื่องใหม่: phai restore FILE --recovery\n\
+         เก็บไว้ในที่ปลอดภัย แยกจากเครื่อง ใครมีกุญแจนี้ก็เปิดดิสก์และไฟล์สำรองได้\n\
          If the disk's password is forgotten, type these 48 digits at the unlock page.\n\
-         Keep it safe and apart from the machine: whoever has it can open the disk.\n"
+         To open this machine's backups on another one: phai restore FILE --recovery\n\
+         Keep it safe and apart from the machine: whoever has it can open the disk and the backups.\n"
     )
 }
 
@@ -140,6 +142,18 @@ mod linux {
             Some(k) if need_kept && !k.kept => Err(refused("the recovery key was not kept", "ต้องเก็บกุญแจกู้คืนก่อน")),
             Some(k) => Ok(k.key.clone()),
             None => Err(refused("no recovery key made", "ยังไม่มีกุญแจกู้คืน")),
+        }
+    }
+
+    /// The backups' recovery key set to the disk's (a failure is logged: the disk's own step is
+    /// done, and the backup page offers it again).
+    fn same_key_for_backups(digits: &[u8]) {
+        let Ok(_one) = crate::BUSY.try_lock() else {
+            eprintln!("phaid: the backups keep their recovery key for now (a backup is running); set it again from the backup page");
+            return;
+        };
+        if let Err(e) = crate::backup_keys::set_recovery(std::path::Path::new(phai_backup::seal::KEYS), std::path::Path::new(phai_backup::DEFAULT_DEST), digits) {
+            eprintln!("phaid: the backups' recovery key was not set: {}", e.message);
         }
     }
 
@@ -243,7 +257,13 @@ mod linux {
                 let journal = (0..2).any(|i| std::path::Path::new(&format!("{ESP}/phai-encrypt.{i}")).exists());
                 let encrypted = std::path::Path::new("/dev/mapper/phai-root").exists();
                 let tpm = if encrypted && !journal { luks(&["tpm-state"], b"", Duration::from_secs(10)).ok() } else { None };
-                Ok(state(std::fs::read_to_string(STATUS).ok().as_deref(), journal, encrypted, std::fs::read_to_string(format!("{ESP}/phai-encrypt.failed")).ok().as_deref(), tpm.as_deref()))
+                let mut v = state(std::fs::read_to_string(STATUS).ok().as_deref(), journal, encrypted, std::fs::read_to_string(format!("{ESP}/phai-encrypt.failed")).ok().as_deref(), tpm.as_deref());
+                // the backups share the recovery key (backup-format.md 6.1): whether they have one
+                let has = phai_backup::seal::Keyring::load(std::path::Path::new(phai_backup::seal::KEYS)).is_ok_and(|r| r.recovery().is_some());
+                if let Value::Object(m) = &mut v {
+                    m.push(("backup_recovery".into(), Value::from(has)));
+                }
+                Ok(v)
             }
             "disk-recovery-key" => {
                 let key = luks(&["recovery-key"], b"", Duration::from_secs(10))?;
@@ -296,8 +316,24 @@ mod linux {
                 let r = luks(&["encrypt-start"], &input, Duration::from_secs(300));
                 input.fill(0);
                 r?;
+                // one recovery key for the machine: its backups take it too (backup-format.md 6.4)
+                same_key_for_backups(digits.as_bytes());
                 forget_key();
                 Ok(Value::object([("restart", Value::from(true))]))
+            }
+            "backup-keys" => Ok(crate::backup_keys::state(std::path::Path::new(phai_backup::seal::KEYS), std::path::Path::new(phai_backup::DEFAULT_DEST))),
+            "backup-recovery-set" => {
+                // typed (the same paper again, on a new machine), or the key this page made and kept
+                let (digits, from_page) = match text("recovery") {
+                    Some(t) => (crate::backup_keys::typed(t)?, false),
+                    None => (pending_key(true)?.bytes().filter(u8::is_ascii_digit).collect(), true),
+                };
+                let _one = crate::BUSY.try_lock().map_err(|_| refused("busy: a backup, restore or update is running", "กำลังสำรองหรือกู้คืนอยู่ ลองอีกครั้งเมื่อเสร็จ"))?;
+                let v = crate::backup_keys::set_recovery(std::path::Path::new(phai_backup::seal::KEYS), std::path::Path::new(phai_backup::DEFAULT_DEST), &digits)?;
+                if from_page {
+                    forget_key();
+                }
+                Ok(v)
             }
             "disk-recovery-new" => {
                 let pass = text("password").filter(|p| !p.is_empty() && !p.contains('\n')).ok_or_else(|| refused("no password", "ใส่รหัสผ่านของดิสก์"))?;
@@ -306,6 +342,8 @@ mod linux {
                 let r = luks(&["recovery-new"], &input, Duration::from_secs(120));
                 input.fill(0);
                 r?;
+                let digits: Vec<u8> = key.bytes().filter(u8::is_ascii_digit).collect();
+                same_key_for_backups(&digits);
                 forget_key();
                 Ok(Value::object([("replaced", Value::from(true))]))
             }
@@ -414,7 +452,9 @@ mod tests {
     #[test]
     fn a_kept_recovery_key() {
         let t = key_file("000011-000022", "office-pc", "2026-12-16 10:00 UTC");
-        assert!(t.starts_with("กุญแจกู้คืนของดิสก์ไผ่") && t.contains("\n000011-000022\n") && t.contains("office-pc"));
+        assert!(t.starts_with("กุญแจกู้คืนของไผ่") && t.contains("\n000011-000022\n") && t.contains("office-pc"));
+        // one key for the disk and the backups: the paper says both (backup-format.md 6.1)
+        assert!(t.contains("phai restore FILE --recovery") && t.contains("ไฟล์สำรอง"));
         assert_eq!(key_file_name("office-pc", "20261216"), "phai-recovery-office-pc-20261216.txt");
         assert_eq!(key_file_name("ไผ่/../x", "20261216"), "phai-recovery-x-20261216.txt");
         assert_eq!(key_file_name("", "20261216"), "phai-recovery-machine-20261216.txt");

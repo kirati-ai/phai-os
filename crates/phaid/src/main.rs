@@ -52,11 +52,13 @@ fn run(req: &Request, work: &Work) -> Result<Value, Fault> {
         "services" | "service-on" | "service-off" => (work.services)(req),
         "net-set" => (work.net)(req),
         "set-hostname" => (work.host)(req),
-        "disk-state" | "disk-recovery-key" | "disk-recovery-kept" | "disk-recovery-save" | "disk-encrypt" | "disk-decrypt" | "disk-recovery-new" | "disk-cancel" => (work.disk)(req),
+        // the backups' keys share the recovery key the disk page makes and keeps (disk.rs)
+        "disk-state" | "disk-recovery-key" | "disk-recovery-kept" | "disk-recovery-save" | "disk-encrypt" | "disk-decrypt" | "disk-recovery-new" | "disk-cancel" | "backup-keys" | "backup-recovery-set" => (work.disk)(req),
         other => Err(Fault::new(Code::UnknownCommand, format!("no command {other:?}"))),
     }
 }
 
+mod backup_keys;
 mod desk;
 mod dir;
 mod disk;
@@ -121,6 +123,9 @@ fn report_value(r: &phai_backup::Report) -> Value {
         ("size", Value::from(r.size)),
         ("skipped", Value::Array(skipped)),
         ("changed", Value::Array(r.changed.iter().map(|c| Value::from(c.as_str())).collect())),
+        ("sealed", Value::from(r.file.to_string_lossy().ends_with(phai_backup::seal::SUFFIX))),
+        ("sealed_old", Value::Array(r.sealed_old.iter().map(|p| Value::from(p.to_string_lossy().as_ref())).collect())),
+        ("seal_failed", Value::Array(r.seal_failed.iter().map(|c| Value::from(c.as_str())).collect())),
     ])
 }
 
@@ -145,7 +150,7 @@ fn job_now(req: &Request) -> Result<Value, Fault> {
     match req.cmd.as_str() {
         "backup" => {
             let to = text_arg(req, "to").unwrap_or(phai_backup::DEFAULT_DEST);
-            let mut o = phai_backup::Options::machine(to);
+            let mut o = phai_backup::Options::machine(to).map_err(failed)?;
             let nightly = arg(req, "nightly").and_then(Value::as_bool) == Some(true);
             if nightly {
                 o.label = "-nightly".into();
@@ -163,8 +168,10 @@ fn job_now(req: &Request) -> Result<Value, Fault> {
         }
         "restore" => {
             let file = std::path::PathBuf::from(text_arg(req, "file").unwrap_or_default());
+            // the machine's keys, and a recovery key typed for a backup from another machine
+            let keys = backup_keys::opening(std::path::Path::new(phai_backup::seal::KEYS), text_arg(req, "recovery"))?;
             if arg(req, "check").and_then(Value::as_bool) == Some(true) {
-                let c = phai_backup::check(&file).map_err(failed)?;
+                let c = phai_backup::check_with(&file, &keys).map_err(failed)?;
                 let data = Value::object([
                     ("file", Value::from(file.to_string_lossy().as_ref())),
                     ("made", Value::from(c.info.made.as_str())),
@@ -173,6 +180,7 @@ fn job_now(req: &Request) -> Result<Value, Fault> {
                     ("dirs", Value::from(c.dirs)),
                     ("links", Value::from(c.links)),
                     ("bytes", Value::from(c.bytes)),
+                    ("sealed", Value::from(phai_backup::seal::is_sealed(&file).unwrap_or(false))),
                 ]);
                 return Ok(with_ms(data, started));
             }
@@ -181,7 +189,9 @@ fn job_now(req: &Request) -> Result<Value, Fault> {
                 Some(t) => std::path::PathBuf::from(t),
                 None => file.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| phai_backup::DEFAULT_DEST.into()),
             };
-            let r = phai_backup::restore(&file, &root, &to, phai_backup::now()).map_err(failed)?;
+            // the backup made first is sealed for this machine's own keys
+            let seal_for = phai_backup::seal::Keyring::with_machine(std::path::Path::new(phai_backup::seal::KEYS)).map_err(|e| Fault::new(Code::Failed, format!("{}: {e}", phai_backup::seal::KEYS)))?.sealing();
+            let r = phai_backup::restore_with(&file, &root, &to, phai_backup::now(), &keys, &seal_for).map_err(failed)?;
             let data = Value::object([
                 ("file", Value::from(file.to_string_lossy().as_ref())),
                 ("before", report_value(&r.before)),
@@ -226,7 +236,7 @@ fn update_now(req: &Request, started: std::time::Instant) -> Result<Value, Fault
         return Ok(info(vec![]));
     }
     // back up first, always (blueprint section 4, ก6)
-    let mut o = phai_backup::Options::machine(phai_backup::DEFAULT_DEST);
+    let mut o = phai_backup::Options::machine(phai_backup::DEFAULT_DEST).map_err(|e| failed(format!("the backup before updating failed, nothing changed: {e}")))?;
     o.label = "-pre-update".into();
     let before = phai_backup::backup(&o).map_err(|e| failed(format!("the backup before updating failed, nothing changed: {e}")))?;
     phai_update::apply(&u, std::path::Path::new("/"), std::path::Path::new(phai_update::STATE_DIR), None).map_err(|e| failed(e.to_string()))?;

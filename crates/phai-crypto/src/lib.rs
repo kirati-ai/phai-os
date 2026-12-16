@@ -7,7 +7,8 @@
 //! ChaCha20-Poly1305 (RFC 8439), AES-128/256 and GCM (FIPS 197, SP 800-38D). For `phai-vpn`:
 //! BLAKE2s (RFC 7693) and XChaCha20-Poly1305 (draft-irtf-cfrg-xchacha). For disk encryption
 //! (docs/disk-encryption.md): BLAKE2b (RFC 7693), Argon2 (RFC 9106), PBKDF2 (RFC 8018), XTS-AES
-//! (IEEE 1619) and LUKS's AF splitter.
+//! (IEEE 1619) and LUKS's AF splitter; the recovery key's digits, shared by the disk and the
+//! backups (`recovery`).
 
 #![forbid(unsafe_code)]
 
@@ -27,6 +28,7 @@ pub mod md;
 pub mod p256;
 pub mod p384;
 pub mod pbkdf2;
+pub mod recovery;
 pub mod rsa;
 pub mod sha512;
 pub mod shacrypt;

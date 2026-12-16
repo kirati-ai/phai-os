@@ -26,13 +26,17 @@ Usage:
                        thanks page counts them
   phai backup [--to DIR]
                        back up this machine's settings and files (etc, root, home, srv,
-                       var/lib/phai) into one file in DIR (/var/backups/phai);
+                       var/lib/phai) into one file in DIR (/var/backups/phai), sealed for
+                       this machine's key and its recovery key (docs/backup-format.md 6);
                        --nightly: labelled -nightly, and only the last 7 kept (cron runs it)
   phai restore FILE [--to DIR] [--root DIR]
                        check FILE, back up the machine as it is now into DIR (FILE's
                        folder), then put FILE's files back under DIR of --root (/)
   phai restore FILE --check
                        only check FILE (docs/backup-format.md); nothing is written
+  phai restore FILE --recovery
+                       a sealed backup from another machine (or one whose keys are lost):
+                       asks for its recovery key, the 48 digits on paper
   phai update FILE [--check]
                        check FILE (docs/update-format.md), back up, then apply it; phaid
                        starts again afterwards. --check only checks
@@ -156,9 +160,17 @@ fn main() -> ExitCode {
             Ok(_) => usage_error("phai backup takes no file; use --to DIR"),
             Err(e) => usage_error(&e),
         },
-        ["restore", rest @ ..] => match options(rest, &["--to", "--root"], &["--check"]) {
+        ["restore", rest @ ..] => match options(rest, &["--to", "--root"], &["--check", "--recovery"]) {
             Ok((free, mut args)) if free.len() == 1 => {
                 args.push(("file".to_string(), phai_json::Value::from(absolute(free[0]).as_str())));
+                if let Some(i) = args.iter().position(|(n, _)| n == "recovery") {
+                    // the key is asked here, read from the terminal (or a pipe), never an argument
+                    // that a process list would show
+                    match ask_recovery(thai) {
+                        Some(k) => args[i].1 = phai_json::Value::from(k.as_str()),
+                        None => return usage_error("no recovery key was typed"),
+                    }
+                }
                 job("restore", args, thai, json)
             }
             Ok(_) => usage_error("phai restore needs exactly one backup FILE"),
@@ -304,6 +316,16 @@ fn options<'a>(words: &[&'a str], valued: &[&str], flags: &[&str]) -> Result<(Ve
     Ok((free, args))
 }
 
+/// The recovery key, one line from standard input after a prompt on standard error.
+fn ask_recovery(thai: bool) -> Option<String> {
+    eprint!("{}", if thai { "กุญแจกู้คืน (ตัวเลข 48 ตัว): " } else { "Recovery key (48 digits): " });
+    let mut line = String::new();
+    // a key and its dashes are 55 characters: more is not a key
+    std::io::BufRead::read_line(&mut std::io::BufReader::new(std::io::Read::take(std::io::stdin(), 512)), &mut line).ok()?;
+    let t = line.trim().to_string();
+    (!t.is_empty()).then_some(t)
+}
+
 #[cfg_attr(not(unix), allow(dead_code))]
 fn mib(bytes: u64) -> String {
     format!("{:.1} MiB", bytes as f64 / (1u64 << 20) as f64)
@@ -385,6 +407,19 @@ fn job(cmd: &str, args: Vec<(String, phai_json::Value)>, thai: bool, json: bool)
     }
     if cmd == "backup" {
         print_backup(&v, if thai { "ไฟล์สำรอง  " } else { "Backup  " });
+        let sealed = v.get("sealed").and_then(Value::as_bool) == Some(true);
+        println!("{}", match (sealed, thai) {
+            (true, true) => "เข้ารหัสแล้ว  เปิดได้ด้วยกุญแจของเครื่องนี้ หรือกุญแจกู้คืน",
+            (true, false) => "Sealed    opens with this machine's key or the recovery key",
+            (false, true) => "ไม่ได้เข้ารหัส",
+            (false, false) => "Not sealed",
+        });
+        for r in v.get("sealed_old").and_then(Value::as_array).map(|a| a.to_vec()).unwrap_or_default() {
+            println!("{}  {}", if thai { "เข้ารหัสไฟล์สำรองเก่าแล้ว" } else { "Sealed an older one" }, r.as_str().unwrap_or(""));
+        }
+        for r in v.get("seal_failed").and_then(Value::as_array).map(|a| a.to_vec()).unwrap_or_default() {
+            println!("{}  {}", if thai { "เข้ารหัสไฟล์สำรองเก่าไม่ได้" } else { "Could not seal" }, r.as_str().unwrap_or(""));
+        }
         for r in v.get("removed").and_then(Value::as_array).map(|a| a.to_vec()).unwrap_or_default() {
             println!("{}  {}", if thai { "ลบของเก่าเกิน 7 คืน" } else { "Removed" }, r.as_str().unwrap_or(""));
         }

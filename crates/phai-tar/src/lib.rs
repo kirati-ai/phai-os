@@ -350,6 +350,11 @@ impl<R: Read> Reader<R> {
         Reader { input, left: 0, pad: 0, done: false }
     }
 
+    /// The input, to read what follows the archive's end (a sealed backup checks its own end there).
+    pub fn into_inner(self) -> R {
+        self.input
+    }
+
     fn skip(&mut self, mut n: u64) -> io::Result<()> {
         let mut buf = [0u8; 8192];
         while n > 0 {

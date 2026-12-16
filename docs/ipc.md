@@ -85,9 +85,11 @@ by `code`.
 | `ping` | none | `{}` |
 | `version` | none | `{"phaid": "0.1.0", "protocol": 1}` |
 | `status` | none | the machine now, below |
-| `backup` | `to`: text, optional (`/var/backups/phai`); `nightly`: true/false, optional (a `-nightly` file, and only the last 7 of them kept) | the backup made (docs/backup-format.md), below; with `nightly`, `removed` too: the older nightly files deleted |
+| `backup` | `to`: text, optional (`/var/backups/phai`); `nightly`: true/false, optional (a `-nightly` file, and only the last 7 of them kept) | the backup made (docs/backup-format.md), sealed for the machine key and the recovery key (section 6), below; with `nightly`, `removed` too: the older nightly files deleted |
 | `update` | `file`: text, required; `check`: true/false, optional | the update applied (docs/update-format.md 4), below; with `check` true only checked |
-| `restore` | `file`: text, required; `to`: text, optional (the folder of `file`), where the backup made first goes; `root`: text, optional (`/`); `check`: true/false, optional | the restore, below; with `check` true only the check, nothing written |
+| `restore` | `file`: text, required; `to`: text, optional (the folder of `file`), where the backup made first goes; `root`: text, optional (`/`); `check`: true/false, optional; `recovery`: text, optional (the 48 digits, dashes and spaces allowed: a sealed backup this machine's keys do not open) | the restore, below; with `check` true only the check, nothing written; a sealed backup no key given opens is refused `sealed for another key (it opens with the machine or the recovery key)` |
+| `backup-keys` | none | the keys backups are sealed for (docs/backup-format.md 6.1): `{"machine": true/false, "recovery": true/false, "sealed": N, "plain": N}`, the backups in /var/backups/phai by kind |
+| `backup-recovery-set` | `recovery`: text, optional (typed); without it, the key `disk-recovery-key` made and the window had kept | the backups' recovery key set, and the sealed backups in /var/backups/phai wrapped for it in place: `{"set": true, "rewrapped": N, "failed": [...]}`; a key with a wrong digit refused `refused (not a recovery key) \| กุญแจกู้คืนกลุ่มที่ N ไม่ถูกต้อง ...` before anything changes. `disk-encrypt` and `disk-recovery-new` set it too: one recovery key for the machine |
 | `office-pin` | `new`: true/false, optional (another PIN in place of the open one); `cancel`: true/false, optional; `look`: true/false, optional (only shown: none is made, `{"pin": null, ...}` when none is open) | a Server's PIN for joining (docs/link.md): `{"pin": "042913", "seconds": 600, "wrong": 0, "server": NAME, "port": 7419}`, the open one if there is one; with `cancel`, `{"pin": null}` |
 | `office-machines` | none | `{"server": NAME, "key": HEX, "machines": [{"name", "key", "joined"}]}`, the machines that joined |
 | `office-remove` | `name`: text, required | `{"removed": true/false, "revoked": N}`; a removed machine must join with a new PIN, and its certificates are revoked (บร4) |
@@ -107,7 +109,7 @@ by `code`.
 | `service-on`, `service-off` | `name`: text, required, a role's name (`files`; any other name is `bad-args`, never a service named by the request); `service-on` only: `office`: bool, for `sql` only (docs/sql.md ฐ2) | the role's service linked into the default runlevel or unlinked, as `rc-update add\|del` does, then `phai-init reload` starts or stops it: `{"service", "on", "note"}`; `failed` when its service file is not on this machine. With `office` on `sql`: /etc/phai/sql.conf set and the service file, certificate and firewall made to follow it; a role already on is started again only when something changed and answers `{"service", "on", "office", "note"}` |
 | `net-set` | `card`: text, required (a card in /sys/class/net, not `lo`); `way`: text, required, `dhcp` or `fixed`; `address`: text, `A.B.C.D/P`, required with `fixed`; `gateway`: text, optional (`fixed` only: this card is the way out) | the card set in /etc/network/interfaces (phai-sys `ifaces`: its `inet` stanza written again, an `auto` line added when none names it, the file before kept as `interfaces.phai-old`) and brought to it now: the DHCP client on it stopped, its IPv4 addresses taken away, then the fixed address (and default route) put on, or the client started; the roles told (SIGHUP to `phai-dhcp serve` and `phai-dns serve`): `{"card", "way", "address", "note"}`. Refused as `failed` with `refused (English) \| Thai`, nothing changed: a card not on this machine, an address that cannot be a machine's, a gateway outside the card's network, a network another card has, an address another machine answers for (ARP, RFC 5227), DHCP on the card the DHCP role serves. One at a time. |
 | `set-hostname` | `name`: text, required: one label of a-z, 0-9 and `-`, 1-63, not starting or ending with `-`, not all digits (phai-ipc `machine_name_ok`; anything else `bad-args`) | the machine renamed (`crates/phaid/src/hostname.rs`): /etc/hosts (the old name and its `old.domain` forms made the new one, or the new one put on `127.0.0.1`'s line), /etc/hostname, the kernel's name; Phai DNS told (SIGHUP); then, after the answer, /etc/issue drawn again (`/etc/local.d/phai.start`), แชร์ไฟล์ started again while it is on, and phaid started again, so mDNS probes and announces the new name, the admin pages' certificate and Phai SQL's are made for it and phai-link's hello says it (a joined Desktop keeps the new name): `{"name", "old", "changed": true, "dns", "files", "web", "sql"}`, each role `true` while it is on (`sql`: open to the office). The same name: `{"name", "old", "changed": false}`, nothing done. Refused as `failed` with `refused (English) \| Thai`, nothing changed: a Desktop of the office, a machine Phai DHCP named, or a host of Phai DNS has the name, or a machine answers for `NAME.local` (mDNS, 1.5 s); a file that cannot be written (what was written put back). One at a time. |
-| `disk-state` | none | the system disk's encryption (`crates/phaid/src/disk.rs`, docs/disk-encryption.md ข5): `{"state": "off" \| "on" \| "restart" \| "working"}`, while working also `permille`, `seconds_left`, `direction` (`encrypt`/`decrypt`) and `stage`; `failed` with the reason when the last try was called off |
+| `disk-state` | none | the system disk's encryption (`crates/phaid/src/disk.rs`, docs/disk-encryption.md ข5): `{"state": "off" \| "on" \| "restart" \| "working"}`, while working also `permille`, `seconds_left`, `direction` (`encrypt`/`decrypt`) and `stage`; `failed` with the reason when the last try was called off; `tpm` (`sealed`/`next`) while on with a TPM (ข6); `backup_recovery`: whether the backups have a recovery key |
 | `disk-recovery-key` | none | a new recovery key (`phai-luks recovery-key`): `{"key": "48 digits in 8 groups"}`, kept by phaid 30 minutes, one at a time (a new one replaces it) |
 | `disk-recovery-kept` | none | the window has shown the key and been told it is kept (written down, the QR photographed): `{"kept": true}` |
 | `disk-recovery-save` | `to`: text, a folder (else the first USB drive mounted) | the kept key written to `phai-recovery-HOST-YYYYMMDD.txt` (Thai and English), synced and read back: `{"file"}`; counts as kept |
@@ -127,14 +129,18 @@ answers other connections meanwhile, and a second of them gets `failed` with
 `backup` data:
 
 ```json
-{"file": "/var/backups/phai/phai-backup-phai-20261202-031500.tar", "files": 474, "dirs": 78,
+{"file": "/var/backups/phai/phai-backup-phai-20261202-031500.tar.sealed", "files": 474, "dirs": 78,
  "links": 35, "bytes": 52012345, "size": 52500000,
- "skipped": [{"path": "/srv/x\ny", "why": "strange name"}], "changed": [], "ms": 1300}
+ "skipped": [{"path": "/srv/x\ny", "why": "strange name"}], "changed": [], "sealed": true,
+ "sealed_old": [], "seal_failed": [], "ms": 1300}
 ```
+
+`sealed_old`: plain backups from before section 6 that this backup sealed beside it (each read back
+before the plain one went); `seal_failed`: those that could not be, left as they were, with why.
 
 `restore` data: `{"file", "before": <backup data of the backup made first>, "files", "dirs",
 "links", "bytes", "ms"}`; with `check`: `{"file", "made", "host", "files", "dirs", "links",
-"bytes", "ms"}`.
+"bytes", "sealed", "ms"}`.
 
 `status` data:
 

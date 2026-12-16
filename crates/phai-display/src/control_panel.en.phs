@@ -359,6 +359,7 @@ r_disk.Text = Disk encryption\nKeep your data safe if the machine or its disk is
 disk_on.Text = Turn on encryption
 disk_off.Text = Turn off encryption
 disk_newkey.Text = New recovery key
+disk_bkey.Text = Make a recovery key
 disk_restart.Text = Restart
 disk_cancel.Text = Cancel
 sec_key.Text = Recovery key

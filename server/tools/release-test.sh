@@ -28,7 +28,7 @@ until $SSH '[ $(cut -d. -f1 /proc/uptime) -ge 60 ]' 2> /dev/null; do sleep 3; do
 c=$($SSH 'grep -c "periodic/daily" /etc/crontabs/root; [ -x /etc/periodic/daily/phai-backup ] && echo runs; phai-cron status | grep -c "run-parts /etc/periodic/daily"' 2>&1 | tr '\n' ' ')
 [ "$c" = "1 runs 1 " ] && pass "phai-cron runs /etc/periodic/daily every night, with phai-backup in it" || fail "cron: $c"
 # nine nights in a row, a second apart (the names carry the time)
-$SSH 'rm -f /var/backups/phai/*-nightly*.tar; for i in 1 2 3 4 5 6 7 8 9; do /etc/periodic/daily/phai-backup; sleep 1; done'
+$SSH 'rm -f /var/backups/phai/*-nightly*.tar /var/backups/phai/*-nightly*.tar.sealed; for i in 1 2 3 4 5 6 7 8 9; do /etc/periodic/daily/phai-backup; sleep 1; done'
 n=$($SSH 'ls /var/backups/phai | grep -c -- -nightly' 2>&1)
 first=$($SSH 'ls /var/backups/phai | grep -- -nightly | head -n 1' 2>&1)
 [ "$n" = 7 ] && pass "nine nightly backups made, the last 7 kept" || fail "$n nightly backups kept"

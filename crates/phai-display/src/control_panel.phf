@@ -2958,6 +2958,14 @@ on_click = "disk_newkey"
 
 [[control]]
 kind = "button"
+id = "disk_bkey"
+text = "ทำกุญแจกู้คืน"
+image = "key"
+bounds = [490, 164, 200, 38]
+on_click = "disk_bkey"
+
+[[control]]
+kind = "button"
 id = "disk_restart"
 text = "เริ่มเครื่องใหม่"
 class = "primary"

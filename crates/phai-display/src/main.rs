@@ -3271,6 +3271,7 @@ mod desk {
                 }
                 Cp::DiskOn => self.disk_job(DiskJob::Key(phai_display::control_panel::DiskFor::Encrypt), vec![]),
                 Cp::DiskNewKey => self.disk_job(DiskJob::Key(phai_display::control_panel::DiskFor::NewKey), vec![]),
+                Cp::DiskBackupKey => self.disk_job(DiskJob::Key(phai_display::control_panel::DiskFor::Backups), vec![]),
                 Cp::DiskOff => {
                     self.disk.step = phai_display::control_panel::DiskStep::Password(phai_display::control_panel::DiskFor::Decrypt);
                     self.disk.note = "ใส่รหัสผ่านของดิสก์ แล้วกด ปิดการเข้ารหัส ข้อมูลจะถอดกลับระหว่างที่ใช้เครื่องต่อได้".into();
@@ -3707,6 +3708,8 @@ mod desk {
                 DiskJob::Go(DiskFor::Encrypt) => ("disk-encrypt", 300, "กำลังเตรียมการเข้ารหัส อย่าปิดเครื่อง"),
                 DiskJob::Go(DiskFor::Decrypt) => ("disk-decrypt", 150, "กำลังตรวจรหัสผ่านและเริ่มถอดการเข้ารหัส"),
                 DiskJob::Go(DiskFor::NewKey) => ("disk-recovery-new", 120, "กำลังเปลี่ยนกุญแจกู้คืน"),
+                // every backup in /var/backups/phai re-wrapped for it (a few ms each)
+                DiskJob::Go(DiskFor::Backups) => ("backup-recovery-set", 120, "กำลังตั้งกุญแจกู้คืนให้ไฟล์สำรอง"),
                 DiskJob::Cancel => ("disk-cancel", 60, "กำลังยกเลิก"),
             };
             if !doing.is_empty() {
@@ -3799,6 +3802,11 @@ mod desk {
                     let file = v.get("file").and_then(|x| x.as_str()).unwrap_or("");
                     self.disk.note = phai_display::control_panel::saved_note(file);
                 }
+                (DiskJob::Kept(DiskFor::Backups), Ok(_)) => {
+                    // no password: the disk is not touched
+                    self.disk_job(DiskJob::Go(DiskFor::Backups), vec![]);
+                    return;
+                }
                 (DiskJob::Kept(f), Ok(_)) => {
                     self.disk.step = DiskStep::Password(f);
                     self.disk.note = match f {
@@ -3807,10 +3815,13 @@ mod desk {
                     };
                     self.cp.focus = Some("disk_pass".into());
                 }
-                (DiskJob::Go(f), Ok(_)) => {
+                (DiskJob::Go(f), Ok(v)) => {
                     self.disk_key(None);
                     self.disk.step = DiskStep::Start;
+                    let n = v.get("rewrapped").and_then(|x| x.as_u64()).unwrap_or(0);
                     self.disk.note = match f {
+                        DiskFor::Backups if n > 0 => format!("ตั้งกุญแจกู้คืนแล้ว ไฟล์สำรอง {n} ไฟล์เปิดด้วยกุญแจนี้ได้"),
+                        DiskFor::Backups => "ตั้งกุญแจกู้คืนแล้ว ไฟล์สำรองต่อจากนี้เปิดด้วยกุญแจนี้ได้".into(),
                         DiskFor::Encrypt => "พร้อมแล้ว กด เริ่มเครื่องใหม่ ตอนเปิดเครื่องใส่รหัสผ่านที่ตั้งไว้ แล้วการเข้ารหัสจะทำระหว่างที่ใช้เครื่อง".into(),
                         DiskFor::Decrypt => "เริ่มถอดการเข้ารหัสแล้ว ใช้เครื่องต่อได้".into(),
                         DiskFor::NewKey => "เปลี่ยนกุญแจกู้คืนแล้ว กุญแจเก่าเปิดดิสก์ไม่ได้อีก".into(),

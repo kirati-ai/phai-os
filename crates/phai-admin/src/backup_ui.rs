@@ -10,7 +10,7 @@ use phai_surface::{Control, Form, Kind};
 pub static FORM: Form = Form {
     name: "Backup",
     title: "สำรองข้อมูล",
-    size: [420, 380],
+    size: [420, 450],
     controls: &[
         Control { kind: Kind::Label, id: "title", text: "สำรองข้อมูล", bounds: [16, 12, 388, 36], anchor: 3, class: "heading", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::Label, id: "done", text: "", bounds: [16, 52, 388, 24], anchor: 3, class: "success start-hidden", image: "yes", font_size: 0, bold: false, on_click: "" },
@@ -18,7 +18,8 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Button, id: "backup_now", text: "สำรองตอนนี้", bounds: [16, 84, 180, 40], anchor: 3, class: "primary", image: "backup", font_size: 0, bold: false, on_click: "backup_now" },
         Control { kind: Kind::Label, id: "l_files", text: "ไฟล์สำรองในเครื่องนี้", bounds: [16, 136, 388, 24], anchor: 3, class: "section", image: "", font_size: 0, bold: false, on_click: "" },
         Control { kind: Kind::List, id: "files", text: "ยังไม่มีไฟล์สำรองในเครื่องนี้", bounds: [16, 164, 388, 160], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
-        Control { kind: Kind::Label, id: "note", text: "เก็บไว้ที่ /var/backups/phai ในเครื่องนี้ กู้คืนด้วยคำสั่ง phai restore", bounds: [16, 336, 388, 36], anchor: 3, class: "muted note", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "note", text: "เก็บไว้ที่ /var/backups/phai ในเครื่องนี้ เข้ารหัสทุกไฟล์ กู้คืนด้วยคำสั่ง phai restore", bounds: [16, 336, 388, 36], anchor: 3, class: "muted note", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Label, id: "nokey", text: "ยังไม่มีกุญแจกู้คืน ถ้าเครื่องเสียจะเปิดไฟล์สำรองไม่ได้ ตั้งได้ที่หน้าจอของเครื่อง: ตั้งค่าไผ่ > บัญชีและความปลอดภัย > เข้ารหัสดิสก์", bounds: [16, 380, 388, 60], anchor: 3, class: "danger start-hidden", image: "warning", font_size: 0, bold: false, on_click: "" },
     ],
 };
 

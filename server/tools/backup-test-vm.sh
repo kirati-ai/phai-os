@@ -45,7 +45,7 @@ note "$(wc -l < $W/before.sums) files, $(du -sm /etc /root /home /srv /var/lib/p
 echo ">>> phai backup"
 if phai backup > $W/backup.out 2>&1; then pass "phai backup exit 0"; else fail "phai backup: $(cat $W/backup.out)"; fi
 sed 's/^/      /' $W/backup.out
-B=$(ls $D/phai-backup-*.tar 2> /dev/null | head -1)
+B=$(ls $D/phai-backup-*.tar $D/phai-backup-*.tar.sealed 2> /dev/null | head -1)
 [ -n "$B" ] && [ "$(stat -c %a "$B")" = 600 ] && pass "the backup $B is mode 600" || fail "no backup file, or not mode 600"
 grep -q 'bad\\nname (strange name)' $W/backup.out && grep -q 'strange name' $W/backup.out && [ "$(grep -c 'strange name' $W/backup.out)" = 2 ] &&
 	pass "both strange names were refused and listed" || fail "strange names not listed as refused"
@@ -125,7 +125,7 @@ wait
 left=$(ls -A /mnt/small | grep -v '^filler$' | grep -v '^lost+found$')
 case "$left" in
 	'') pass "no half file in /mnt/small" ;;
-	phai-backup-*.tar) phai restore "/mnt/small/$left" --check > /dev/null 2>&1 && pass "only a whole backup in /mnt/small" || fail "a broken $left" ;;
+	phai-backup-*.tar|phai-backup-*.tar.sealed) phai restore "/mnt/small/$left" --check > /dev/null 2>&1 && pass "only a whole backup in /mnt/small" || fail "a broken $left" ;;
 	*) fail "left in /mnt/small: $left" ;;
 esac
 umount /mnt/small

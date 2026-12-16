@@ -368,7 +368,8 @@ fn main() {
         }
         // `control-disk`: เข้ารหัสดิสก์ off; `control-disk=key` its recovery key shown, `=pass` the
         // password asked, `=working` encrypting at 37 %, `=on` on, `=tpm` on and sealed to the TPM,
-        // `=tpm-next` on, to be sealed at the next boot
+        // `=tpm-next` on, to be sealed at the next boot, `=backups` off with the backups lacking a
+        // recovery key, `=backups-key` that key shown
         if let Some(m) = a.iter().find_map(|v| v.strip_prefix("control-disk")) {
             use phai_display::control_panel::{DiskFor, DiskStep, DISK};
             v.page = DISK;
@@ -376,8 +377,8 @@ fn main() {
             v.disk.state = "off".into();
             let key = "045353-412698-000759-286143-610940-133221-500115-071643";
             match m {
-                "=key" => {
-                    v.disk.step = DiskStep::Key(DiskFor::Encrypt);
+                "=key" | "=backups-key" => {
+                    v.disk.step = DiskStep::Key(if m == "=key" { DiskFor::Encrypt } else { DiskFor::Backups });
                     v.disk.key = key.into();
                     let (side, px) = phai_qr::encode(key.as_bytes(), phai_qr::Level::M).unwrap().to_rgba(4);
                     let k = ((164.0 * sc) as usize / side).max(1);
@@ -403,6 +404,8 @@ fn main() {
                     v.disk.seconds_left = 1250;
                 }
                 "=on" => v.disk.state = "on".into(),
+                // the disk off and the backups without a recovery key (docs/backup-format.md 6)
+                "=backups" => v.disk.backup_key = Some(false),
                 "=tpm" | "=tpm-next" => {
                     v.disk.state = "on".into();
                     v.disk.tpm = if m == "=tpm" { "sealed" } else { "next" }.into();

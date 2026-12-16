@@ -1,8 +1,8 @@
 # phai-backup: Phai's backup file
 
-Phai's own specification (docs/blueprint.md 2.2 and milestone ก4). Version 1, 2026-12-02.
-The code is `crates/phai-backup`, on `crates/phai-tar` (POSIX ustar) and `crates/phai-crypto`
-(SHA-256, FIPS 180-4). `phaid` runs it; `phai backup` and `phai restore` ask `phaid` (docs/ipc.md).
+Phai's own specification (docs/blueprint.md 2.2 and milestone ก4). Version 1, 2026-12-02; sealed
+(section 6) 2026-12-16. The code is `crates/phai-backup`, on `crates/phai-tar` (POSIX ustar) and
+`crates/phai-crypto` (SHA-256, FIPS 180-4; XChaCha20-Poly1305 and HKDF for section 6). `phaid` runs it; `phai backup` and `phai restore` ask `phaid` (docs/ipc.md).
 
 ## 1. What is backed up
 
@@ -83,3 +83,77 @@ and how much is free. If the disk still fills while writing (something else wrot
 unfinished file is removed and the message says the destination is full. A backup is written as
 `.NAME.part` and renamed to its name only when it is complete and synced, so a file named
 `phai-backup-*.tar` is always whole.
+
+## 6. Sealed: the backup encrypted (security.md hole 3)
+
+A backup holds `/etc/shadow`, the office's `ca.key` and everyone's files, so a copy that leaves the
+machine (a USB drive, a share) must say nothing to whoever finds it. Every backup `phaid` makes is
+**sealed**: the ustar archive of sections 2-5, unchanged, encrypted as one stream. Its name ends in
+`.tar.sealed` in place of `.tar`. A plain `.tar` (version 1, before this) is still read.
+
+### 6.1 Keys
+
+- **The data key**: 32 random bytes from the kernel, new for each backup, never stored in the clear.
+- It is **wrapped** (encrypted) for each key that may open the backup, in 4 slots of fixed size
+  (so a wrap is written again in place, 6.4):
+  - **the machine key**: 32 random bytes made the first time a backup is sealed, kept in
+    `/var/lib/phai-backup/keys` (root, 0600, its folder 0700). That folder is outside every source,
+    so a restore never replaces it. It opens the machine's own backups with nothing typed, and a
+    disk taken from a dead machine still opens them (the key file is on that disk).
+  - **the recovery key**: the same 48 digits as the disk's (docs/disk-encryption.md ข5), one key
+    for the machine to keep. The wrapping key is HKDF-SHA-256 (RFC 5869) of the digits:
+    salt `phai-backup recovery key 1`, info `wrap`, 32 bytes. The machine keeps this derived key
+    (never the digits) in the same file, so new backups are wrapped for it; a new machine that has
+    only the paper opens them by typing the digits.
+- A key's **id** is the first 8 bytes of SHA-256(`phai-backup key id` || key). The key file has
+  one line per key, `machine ID HEX` or `recovery ID HEX`; the newest recovery line is the one new
+  backups use, and older ones still open older backups until they are re-wrapped (6.4).
+
+### 6.2 The file
+
+| bytes | what |
+|---|---|
+| 0-15 | `PHAI-BACKUP-SEAL` |
+| 16 | version, 1 |
+| 17 | log2 of the chunk size, 16 (64 KiB) |
+| 18 | how many wrap slots, 4 |
+| 19 | 0 |
+| 20-35 | the stream's nonce prefix, 16 random bytes |
+| 36 + 96 i | slot i (0-3): kind (0 empty, 1 machine, 2 recovery), 7 zero bytes, the key's id (8), a random nonce (24), the data key sealed by XChaCha20-Poly1305 (32 + 16), 8 zero bytes; an empty slot is 96 zero bytes |
+
+The first 36 bytes are the **fixed header**. A wrap is sealed with its key, its nonce, and as
+associated data the fixed header followed by its kind and id. Then the **chunks**, in order from 0:
+4 bytes big-endian, the chunk's plain length with the top bit set on the last chunk, then the
+chunk sealed by XChaCha20-Poly1305 with the data key, the nonce prefix followed by the chunk's
+number as 8 bytes big-endian, and as associated data the fixed header followed by those 4 bytes.
+Every chunk but the last holds exactly 64 KiB; the last holds 0 to 64 KiB.
+
+### 6.3 Opening
+
+Refused with the first reason, before anything is believed:
+
+- the magic, version, chunk size, slot count or a zero byte is not as above, an empty slot is not
+  all zero, or no slot is filled;
+- no wrap has the id of a key given, or the wrap with it does not open (a changed header);
+- a chunk does not open (changed, moved, or from another backup), a length is out of range, a chunk
+  before the last is short, the file ends before the last chunk (cut short), or anything follows it.
+
+A key checks only its own slot: a slot changed for another key stops only that key (no slot can
+be made without its key, and the chunks open only with the data key the real slots hold).
+
+Then the archive inside is checked by section 3 as before, so a sealed backup is restored only when
+both the seal and the manifest hold. Without the key nobody can make a backup this machine accepts:
+the wraps are sealed, not signed by anything public.
+
+### 6.4 When...
+
+| when | then |
+|---|---|
+| no recovery key yet | sealed with the machine key alone; the backup pages say so and offer to make one |
+| a recovery key is set (the backup page, or the disk page's ข5 steps) | its derived key goes in the key file; the backups in `/var/backups/phai` are re-wrapped for it in place (the data key opened by the machine key, the recovery wrap written again, synced) |
+| a new recovery key replaces the old | the same re-wrap, and the old recovery line is removed: a lost paper no longer opens the backups on the machine (copies elsewhere still open with it, and the page says so) |
+| plain `.tar` backups from before | sealed the next time a backup is made, each checked and read back before the plain one is removed |
+| the machine is new and only the paper is left | `phai restore FILE --recovery` asks for the digits; the backup made before restoring is sealed with the new machine's keys |
+| the disk is taken from a dead machine | its `/var/lib/phai-backup/keys` opens its backups (`phai-backup check FILE --keys PATH`) |
+| the key file is lost and no recovery key was set | those backups are lost; that is why the pages ask for a recovery key |
+

@@ -3,7 +3,11 @@
 //! [`backup`] writes the machine's state (`etc`, `root`, `home`, `srv`, `var/lib/phai`) into one
 //! ustar file with a SHA-256 manifest; [`check`] reads a backup through and refuses it unless
 //! every rule of the format holds; [`restore`] checks, backs up first, then writes each file
-//! whole or not at all. `phaid` runs these; `phai backup` and `phai restore` ask it.
+//! whole or not at all. `phaid` runs these; `phai backup` and `phai restore` ask it. Every backup
+//! `phaid` makes is sealed ([`seal`], docs/backup-format.md section 6): [`Options::seal`] names the
+//! keys it is wrapped for, and [`check_with`] and [`restore_with`] take the keys that open it.
+
+pub mod seal;
 
 use phai_crypto::{hex, Sha256};
 use phai_tar::{Header, Kind, Reader, Writer};
@@ -29,12 +33,14 @@ pub enum Error {
     Refused(String),
     /// Anything else the system said.
     Io(String),
+    /// The backup is sealed and none of the keys given opens it; the message says which would.
+    NeedsKey(String),
 }
 
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Error::Full(m) | Error::Refused(m) | Error::Io(m) => f.write_str(m),
+            Error::Full(m) | Error::Refused(m) | Error::Io(m) | Error::NeedsKey(m) => f.write_str(m),
         }
     }
 }
@@ -419,12 +425,17 @@ pub struct Options {
     /// `-pre-restore` for the backup a restore makes first; empty otherwise.
     pub label: String,
     pub now: u64,
+    /// The keys the backup is sealed for (docs/backup-format.md 6.1), the machine key first; none:
+    /// a plain `.tar` (version 1, for tests and a rescue by hand).
+    pub seal: Vec<seal::Key>,
 }
 
 impl Options {
-    /// The machine's own backup to `dest`.
-    pub fn machine(dest: impl Into<PathBuf>) -> Options {
-        Options { root: PathBuf::from("/"), sources: SOURCES.iter().map(|s| s.to_string()).collect(), dest: dest.into(), label: String::new(), now: now() }
+    /// The machine's own backup to `dest`, sealed for the keys in [`seal::KEYS`] (a machine key
+    /// made first when there is none).
+    pub fn machine(dest: impl Into<PathBuf>) -> Result<Options, Error> {
+        let ring = seal::Keyring::with_machine(Path::new(seal::KEYS)).map_err(|e| io_err(seal::KEYS, e))?;
+        Ok(Options { root: PathBuf::from("/"), sources: SOURCES.iter().map(|s| s.to_string()).collect(), dest: dest.into(), label: String::new(), now: now(), seal: ring.sealing() })
     }
 }
 
@@ -442,6 +453,10 @@ pub struct Report {
     pub skipped: Vec<Skipped>,
     /// Files that were shorter when read than when listed (written padded with zeros).
     pub changed: Vec<String>,
+    /// Plain backups from before (section 6.4) sealed in the same folder, and those that could not
+    /// be (left as they were, with the reason).
+    pub sealed_old: Vec<PathBuf>,
+    pub seal_failed: Vec<String>,
 }
 
 fn host_of(root: &Path) -> String {
@@ -467,7 +482,7 @@ pub fn prune(dest: &Path, label: &str, keep: usize) -> io::Result<Vec<PathBuf>> 
     let mut found: Vec<PathBuf> = Vec::new();
     for e in fs::read_dir(dest)?.flatten() {
         let n = e.file_name().to_string_lossy().into_owned();
-        let stem = n.strip_suffix(".tar").unwrap_or("");
+        let stem = n.strip_suffix(seal::SUFFIX).or_else(|| n.strip_suffix(".tar")).unwrap_or("");
         let labelled = stem.ends_with(label) || stem.rsplit_once('-').is_some_and(|(s, k)| s.ends_with(label) && k.bytes().all(|b| b.is_ascii_digit()));
         if n.starts_with("phai-backup-") && labelled && e.file_type().map(|t| t.is_file()).unwrap_or(false) {
             found.push(e.path());
@@ -506,7 +521,10 @@ pub fn backup(o: &Options) -> Result<Report, Error> {
     // The room it needs: every header, every file rounded to blocks, the manifest, the end.
     let files: Vec<&Entry> = entries.iter().filter(|e| e.what == What::File).collect();
     let manifest_guess: u64 = files.iter().map(|e| 64 + 22 + e.rel.len() as u64 + 2).sum::<u64>() + 64;
-    let need = 512 * (entries.len() as u64 + 2) + files.iter().map(|e| rounded(e.stat.size)).sum::<u64>() + rounded(info.len() as u64) + rounded(manifest_guess) + 1024;
+    let mut need = 512 * (entries.len() as u64 + 2) + files.iter().map(|e| rounded(e.stat.size)).sum::<u64>() + rounded(info.len() as u64) + rounded(manifest_guess) + 1024;
+    if !o.seal.is_empty() {
+        need += (seal::HEADER + seal::PER_CHUNK) as u64 + need.div_ceil(seal::CHUNK as u64) * seal::PER_CHUNK as u64;
+    }
     if let Some(free) = free_bytes(&dest) {
         if need > free {
             return Err(Error::Full(format!(
@@ -518,10 +536,11 @@ pub fn backup(o: &Options) -> Result<Report, Error> {
         }
     }
 
-    let mut file = dest.join(format!("phai-backup-{host}-{}{}.tar", stamp(o.now), o.label));
+    let ext = if o.seal.is_empty() { ".tar" } else { seal::SUFFIX };
+    let mut file = dest.join(format!("phai-backup-{host}-{}{}{ext}", stamp(o.now), o.label));
     let mut n = 2;
     while file.exists() {
-        file = dest.join(format!("phai-backup-{host}-{}{}-{n}.tar", stamp(o.now), o.label));
+        file = dest.join(format!("phai-backup-{host}-{}{}-{n}{ext}", stamp(o.now), o.label));
         n += 1;
     }
     let users = names_of(&fs::read_to_string(root.join("etc/passwd")).unwrap_or_default());
@@ -530,8 +549,8 @@ pub fn backup(o: &Options) -> Result<Report, Error> {
     let mut changed = vec![];
     let mut listed = vec![];
     let mut vanished = vec![];
-    let written = write_whole(&file, |out| {
-        let mut w = Writer::new(&mut *out);
+    let mut fill = |sink: &mut dyn Write| -> io::Result<()> {
+        let mut w = Writer::new(sink);
         let mut h = Header::new(INFO, Kind::File);
         h.mode = 0o600;
         h.mtime = o.now;
@@ -596,6 +615,14 @@ pub fn backup(o: &Options) -> Result<Report, Error> {
         w.member(&h, manifest_text(&listed).as_bytes())?;
         w.finish()?;
         Ok(())
+    };
+    let written = write_whole(&file, |out| {
+        if o.seal.is_empty() {
+            return fill(out);
+        }
+        let mut s = seal::Sealer::new(&mut *out, &o.seal)?;
+        fill(&mut s)?;
+        s.finish()
     });
     if let Err(e) = written {
         return Err(if is_full(&e) {
@@ -607,7 +634,11 @@ pub fn backup(o: &Options) -> Result<Report, Error> {
     let mut skipped = skipped;
     skipped.extend(vanished);
     let count = |w: What| entries.iter().filter(|e| e.what == w).count() as u64;
+    // plain backups left from before sealing began: sealed now, beside this one (6.4)
+    let (sealed_old, seal_failed) = if o.seal.is_empty() { (vec![], vec![]) } else { seal_plain(&dest, &o.seal).unwrap_or_else(|e| (vec![], vec![format!("{}: {e}", dest.display())])) };
     Ok(Report {
+        sealed_old,
+        seal_failed,
         size: fs::metadata(&file).map(|m| m.len()).unwrap_or(0),
         file,
         files: listed.len() as u64,
@@ -644,10 +675,28 @@ fn read_small(r: &mut impl Read, size: u64, limit: u64, what: &str) -> Result<St
     String::from_utf8(s).map_err(|_| refused(format!("{what} is not UTF-8")))
 }
 
-/// Reads the whole backup and checks it; writes nothing.
-pub fn check(archive: &Path) -> Result<Checked, Error> {
+/// The archive's bytes: a plain `.tar` as it is, a sealed one through [`seal::Opener`] with `keys`.
+fn input(archive: &Path, keys: &[seal::Key]) -> Result<Box<dyn Read>, Error> {
     let f = File::open(archive).map_err(|e| io_err(archive.display(), e))?;
-    let mut r = Reader::new(BufReader::with_capacity(1 << 18, f));
+    let r = BufReader::with_capacity(1 << 18, f);
+    if !seal::is_sealed(archive).map_err(|e| io_err(archive.display(), e))? {
+        return Ok(Box::new(r));
+    }
+    match seal::Opener::new(r, keys) {
+        Ok(o) => Ok(Box::new(o)),
+        Err(seal::Refused::NoKey(k)) => Err(Error::NeedsKey(format!("{}: {}", archive.display(), seal::Refused::NoKey(k)))),
+        Err(e) => Err(refused(format!("{} is damaged: {e}", archive.display()))),
+    }
+}
+
+/// Reads the whole backup and checks it; writes nothing. A sealed one needs [`check_with`].
+pub fn check(archive: &Path) -> Result<Checked, Error> {
+    check_with(archive, &[])
+}
+
+/// [`check`], a sealed backup opened by one of `keys` (docs/backup-format.md 6.3).
+pub fn check_with(archive: &Path, keys: &[seal::Key]) -> Result<Checked, Error> {
+    let mut r = Reader::new(input(archive, keys)?);
     let bad = |e: io::Error| refused(format!("{} is damaged: {e}", archive.display()));
     let first = r.next_header().map_err(bad)?.ok_or_else(|| refused("the archive is empty"))?;
     if first.path != INFO.as_bytes() || first.kind != Kind::File {
@@ -708,6 +757,9 @@ pub fn check(archive: &Path) -> Result<Checked, Error> {
     if r.next_header().map_err(bad)?.is_some() {
         return Err(refused("refused: members after the manifest"));
     }
+    // read to the very end: a sealed backup's last chunk, and nothing after it, is only seen there
+    // (a plain one's padding after its end blocks is ustar's own)
+    io::copy(&mut r.into_inner(), &mut io::sink()).map_err(bad)?;
     let listed = parse_manifest(&manifest).map_err(refused)?;
     if listed.len() != files.len() {
         return Err(refused(format!("refused: the manifest lists {} files, the backup holds {}", listed.len(), files.len())));
@@ -719,6 +771,67 @@ pub fn check(archive: &Path) -> Result<Checked, Error> {
     }
     let bytes = files.iter().map(|f| f.size).sum();
     Ok(Checked { info, files, dirs, links: nlinks, bytes })
+}
+
+// ---------------------------------------------------------------- plain backups sealed
+
+/// The plain `.tar` backups in `dest` (made before section 6), each sealed for `keys` beside it,
+/// read back and compared byte for byte through the seal, and only then removed. The sealed
+/// files made; a plain one that fails is left as it is and named in the second list.
+pub fn seal_plain(dest: &Path, keys: &[seal::Key]) -> io::Result<(Vec<PathBuf>, Vec<String>)> {
+    let mut done = vec![];
+    let mut failed = vec![];
+    let mut plain: Vec<PathBuf> = fs::read_dir(dest)?
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .map(|e| e.path())
+        .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("phai-backup-") && n.to_string_lossy().ends_with(".tar")))
+        .collect();
+    plain.sort();
+    for p in plain {
+        let to = seal::sealed_name(&p);
+        let one = (|| -> io::Result<()> {
+            if seal::is_sealed(&p)? {
+                return Err(io::Error::other("named .tar but already sealed"));
+            }
+            let mut sum = Sha256::new();
+            write_whole(&to, |out| {
+                let mut s = seal::Sealer::new(&mut *out, keys)?;
+                let mut r = BufReader::with_capacity(1 << 18, File::open(&p)?);
+                let mut buf = vec![0u8; 1 << 16];
+                loop {
+                    let n = r.read(&mut buf)?;
+                    if n == 0 {
+                        break;
+                    }
+                    sum.update(&buf[..n]);
+                    s.write_all(&buf[..n])?;
+                }
+                s.finish()
+            })?;
+            // read back through the seal before the plain one goes
+            let mut back = Sha256::new();
+            let mut o = seal::Opener::new(BufReader::new(File::open(&to)?), keys).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
+            let mut buf = vec![0u8; 1 << 16];
+            loop {
+                let n = o.read(&mut buf)?;
+                if n == 0 {
+                    break;
+                }
+                back.update(&buf[..n]);
+            }
+            if back.finish() != sum.finish() {
+                let _ = fs::remove_file(&to);
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "the sealed copy reads back differently"));
+            }
+            fs::remove_file(&p)
+        })();
+        match one {
+            Ok(()) => done.push(to),
+            Err(e) => failed.push(format!("{}: {e}", p.display())),
+        }
+    }
+    Ok((done, failed))
 }
 
 // ---------------------------------------------------------------- restore
@@ -766,10 +879,15 @@ fn make_link(target: &[u8], at: &Path) -> io::Result<()> {
 }
 
 /// Checks `archive`, backs up the same sources of `root` into `before_dest` first, then writes
-/// the backup's members under `root`.
+/// the backup's members under `root`. A sealed backup needs [`restore_with`].
 pub fn restore(archive: &Path, root: &Path, before_dest: &Path, now: u64) -> Result<Restored, Error> {
-    let checked = check(archive)?;
-    let before = backup(&Options { root: root.to_path_buf(), sources: checked.info.sources.clone(), dest: before_dest.to_path_buf(), label: "-pre-restore".into(), now })
+    restore_with(archive, root, before_dest, now, &[], &[])
+}
+
+/// [`restore`], the backup opened by one of `open`, the backup made first sealed for `seal`.
+pub fn restore_with(archive: &Path, root: &Path, before_dest: &Path, now: u64, open: &[seal::Key], seal: &[seal::Key]) -> Result<Restored, Error> {
+    let checked = check_with(archive, open)?;
+    let before = backup(&Options { root: root.to_path_buf(), sources: checked.info.sources.clone(), dest: before_dest.to_path_buf(), label: "-pre-restore".into(), now, seal: seal.to_vec() })
         .map_err(|e| match e {
             Error::Full(m) => Error::Full(format!("the backup before restoring could not be made, nothing was restored: {m}")),
             other => Error::Io(format!("the backup before restoring could not be made, nothing was restored: {other}")),
@@ -779,8 +897,7 @@ pub fn restore(archive: &Path, root: &Path, before_dest: &Path, now: u64) -> Res
         let m = if is_full(&e) { format!("{}: the disk is full", what.display()) } else { format!("{}: {e}", what.display()) };
         later(m)
     };
-    let f = File::open(archive).map_err(|e| io_err(archive.display(), e))?;
-    let mut r = Reader::new(BufReader::with_capacity(1 << 18, f));
+    let mut r = Reader::new(input(archive, open).map_err(|e| later(e.to_string()))?);
     let mut file_no = 0usize;
     let mut dirs_done: Vec<(PathBuf, Header)> = vec![];
     let temp_name = format!(".phai-restore-{}", std::process::id());
@@ -949,7 +1066,7 @@ mod tests {
         machine(&root);
         let dest = t.join("backups");
         let before = sums(&root);
-        let o = Options { root: root.clone(), sources: sources(), dest: dest.clone(), label: String::new(), now: 1_764_640_000 };
+        let o = Options { root: root.clone(), sources: sources(), dest: dest.clone(), label: String::new(), now: 1_764_640_000, seal: vec![] };
         let rep = backup(&o).unwrap();
         assert_eq!(rep.file.file_name().unwrap().to_string_lossy(), "phai-backup-phai-test-20251202-014640.tar");
         assert_eq!((rep.files, rep.dirs), (5, 5)); // etc, etc/phai, srv, srv/ไฟล์งาน, srv/ไฟล์งาน/ลึก
@@ -983,11 +1100,112 @@ mod tests {
         let root = t.join("root");
         machine(&root);
         let dest = root.join("srv/backups");
-        let o = Options { root: root.clone(), sources: sources(), dest: dest.clone(), label: String::new(), now: 1 };
+        let o = Options { root: root.clone(), sources: sources(), dest: dest.clone(), label: String::new(), now: 1, seal: vec![] };
         let first = backup(&o).unwrap();
         let second = backup(&o).unwrap();
         assert_ne!(first.file, second.file, "same second: a -2 name");
         assert!(check(&second.file).unwrap().files.iter().all(|f| !f.path.starts_with("srv/backups")));
+        let _ = fs::remove_dir_all(&t);
+    }
+
+    #[test]
+    fn sealed_backups_open_with_their_keys_only() {
+        use seal::{Key, Kind};
+        let t = temp("sealed");
+        let root = t.join("root");
+        machine(&root);
+        let dest = t.join("dest");
+        let m = Key::new(Kind::Machine, [7; 32]);
+        let digits = phai_crypto::recovery::from_bytes(&[5; 16]);
+        let r = Key::recovery(&digits);
+        let o = Options { root: root.clone(), sources: sources(), dest: dest.clone(), label: String::new(), now: 1_764_640_000, seal: vec![m.clone(), r.clone()] };
+        let made = backup(&o).unwrap();
+        let name = made.file.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(name.ends_with(".tar.sealed"), "{name}");
+        // the person's words and the machine's secrets are not in it
+        let raw = fs::read(&made.file).unwrap();
+        assert!(!raw.windows("ยอดยกมา".len()).any(|w| w == "ยอดยกมา".as_bytes()));
+        assert!(!raw.windows(INFO.len()).any(|w| w == INFO.as_bytes()));
+        // opened by either key, refused with neither, saying which would
+        let a = check_with(&made.file, std::slice::from_ref(&m)).unwrap();
+        assert_eq!(a.files.len() as u64, made.files);
+        assert_eq!(check_with(&made.file, std::slice::from_ref(&r)).unwrap(), a);
+        match check(&made.file) {
+            Err(Error::NeedsKey(why)) => assert!(why.contains("machine") && why.contains("recovery"), "{why}"),
+            other => panic!("{other:?}"),
+        }
+        // one byte more after its last chunk, or its last chunk cut off: refused
+        let mut more = raw.clone();
+        more.push(b'x');
+        let mf = t.join("more.tar.sealed");
+        fs::write(&mf, &more).unwrap();
+        assert!(matches!(check_with(&mf, std::slice::from_ref(&m)), Err(Error::Refused(_))), "a byte after the end");
+        let last = raw.len() - (raw.len() - seal::HEADER) % (seal::CHUNK + seal::PER_CHUNK);
+        if last < raw.len() {
+            fs::write(&mf, &raw[..last]).unwrap();
+            assert!(matches!(check_with(&mf, std::slice::from_ref(&m)), Err(Error::Refused(_))), "the last chunk cut off");
+        }
+        // a byte changed deep in it: refused before anything is written
+        let mut bad = raw.clone();
+        let at = bad.len() / 2;
+        bad[at] ^= 1;
+        let badf = t.join("bad.tar.sealed");
+        fs::write(&badf, &bad).unwrap();
+        assert!(matches!(check_with(&badf, std::slice::from_ref(&m)), Err(Error::Refused(_))));
+        // a new machine with only the paper: restored by the recovery key, its own backup first sealed
+        // for its own key
+        fs::write(root.join("srv/ไฟล์งาน/บัญชี.txt"), "เปลี่ยนแล้ว\n").unwrap();
+        let m2 = Key::new(Kind::Machine, [8; 32]);
+        let before_dest = t.join("before");
+        let done = restore_with(&made.file, &root, &before_dest, 1_764_650_000, &[Key::recovery(&digits)], std::slice::from_ref(&m2)).unwrap();
+        assert_eq!(fs::read_to_string(root.join("srv/ไฟล์งาน/บัญชี.txt")).unwrap(), "ยอดยกมา 1,000 บาท\n");
+        assert!(done.before.file.to_string_lossy().ends_with("-pre-restore.tar.sealed"));
+        assert!(check_with(&done.before.file, std::slice::from_ref(&m2)).is_ok());
+        assert!(matches!(check_with(&done.before.file, std::slice::from_ref(&m)), Err(Error::NeedsKey(_))));
+        // restoring a sealed backup with no key writes nothing and makes no backup first
+        let empty = t.join("none");
+        assert!(matches!(restore_with(&made.file, &root, &empty, 1, &[], std::slice::from_ref(&m2)), Err(Error::NeedsKey(_))));
+        assert!(!empty.exists());
+        let _ = fs::remove_dir_all(&t);
+    }
+
+    #[test]
+    fn plain_backups_are_sealed_and_kept_seven_nights() {
+        use seal::{Key, Kind};
+        let t = temp("seal-plain");
+        let root = t.join("root");
+        machine(&root);
+        let dest = t.join("dest");
+        let m = Key::new(Kind::Machine, [7; 32]);
+        // two plain backups from before, and one sealed
+        let mut o = Options { root: root.clone(), sources: sources(), dest: dest.clone(), label: "-nightly".into(), now: 1_764_640_000, seal: vec![] };
+        let p1 = backup(&o).unwrap().file;
+        o.now += 86_400;
+        let p2 = backup(&o).unwrap().file;
+        let before = check(&p1).unwrap();
+        o.now += 86_400;
+        o.seal = vec![m.clone()];
+        // the first sealed backup seals the plain ones beside it
+        let r = backup(&o).unwrap();
+        assert_eq!(r.sealed_old.len(), 2, "{:?}", r.seal_failed);
+        assert!(r.seal_failed.is_empty());
+        assert!(!p1.exists() && !p2.exists(), "the plain ones are gone");
+        // a file named .tar that is not a backup's tar is left with its reason
+        fs::write(dest.join("phai-backup-x-20261201-000000.tar"), b"PHAI-BACKUP-SEAL not really").unwrap();
+        let (sealed, failed) = seal_plain(&dest, std::slice::from_ref(&m)).unwrap();
+        assert!(sealed.is_empty());
+        assert_eq!(failed.len(), 1);
+        assert_eq!(check_with(&seal::sealed_name(&p1), std::slice::from_ref(&m)).unwrap(), before, "the same backup inside");
+        fs::remove_file(dest.join("phai-backup-x-20261201-000000.tar")).unwrap();
+        // prune counts sealed ones and plain ones alike
+        for _ in 0..8 {
+            o.now += 86_400;
+            backup(&o).unwrap();
+        }
+        let gone = prune(&dest, "-nightly", NIGHTS).unwrap();
+        assert_eq!(gone.len(), 4);
+        assert_eq!(fs::read_dir(&dest).unwrap().count(), NIGHTS);
+        assert_eq!(gone[0].file_name(), seal::sealed_name(&p1).file_name(), "the oldest went first");
         let _ = fs::remove_dir_all(&t);
     }
 

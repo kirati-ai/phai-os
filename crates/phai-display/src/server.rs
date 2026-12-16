@@ -252,7 +252,7 @@ pub fn gather() -> ServerData {
     // the keys phai-ssh lets in (options and other kinds are not counted), as กุญแจ SSH ไผ่ lists them
     let keys = std::fs::read_to_string("/root/.ssh/authorized_keys").unwrap_or_default().lines().filter(|l| l.starts_with("ssh-ed25519 ") || l.starts_with("ssh-rsa ")).count();
     d.users.push(("กุญแจ SSH ของผู้ดูแล".into(), format!("{keys} กุญแจ")));
-    let mut b: Vec<String> = std::fs::read_dir("/var/backups/phai").into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.ends_with(".phai-backup") || n.contains(".tar")).collect();
+    let mut b: Vec<String> = std::fs::read_dir("/var/backups/phai").into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| backup_listed(n)).collect();
     b.sort();
     b.reverse();
     d.backups = b;
@@ -496,5 +496,22 @@ mod tests {
             q.add(Raw { cpu_busy: i, cpu_total: i * 2, ..a }, 1.0);
         }
         assert_eq!(q.cpu.len(), PERF_SECONDS, "a minute kept");
+    }
+}
+
+/// A backup's file name as จัดการเซิร์ฟเวอร์ lists it: whole ones, plain (`.tar`) or sealed
+/// (`.tar.sealed`, docs/backup-format.md 6); never the `.NAME.part` a backup is being written to.
+pub fn backup_listed(name: &str) -> bool {
+    name.starts_with("phai-backup-") && (name.ends_with(".tar") || name.ends_with(".tar.sealed"))
+}
+
+#[cfg(test)]
+mod backup_names {
+    #[test]
+    fn whole_backups_only() {
+        assert!(super::backup_listed("phai-backup-s-20261216-020000-nightly.tar.sealed"));
+        assert!(super::backup_listed("phai-backup-s-20261201-020000.tar"));
+        assert!(!super::backup_listed(".phai-backup-s-20261216-020000.tar.sealed.part"), "being written");
+        assert!(!super::backup_listed("notes.tar"));
     }
 }

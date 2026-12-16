@@ -94,7 +94,7 @@ impl Work for Machine {
             for e in dir.flatten() {
                 let name = e.file_name().to_string_lossy().into_owned();
                 let Ok(meta) = e.metadata() else { continue };
-                if name.starts_with("phai-backup-") && name.ends_with(".tar") && meta.is_file() {
+                if name.starts_with("phai-backup-") && (name.ends_with(".tar") || name.ends_with(phai_backup::seal::SUFFIX)) && meta.is_file() {
                     out.push((meta.modified().unwrap_or(std::time::UNIX_EPOCH), BackupFile { name, bytes: meta.len() }));
                 }
             }
@@ -106,8 +106,12 @@ impl Work for Machine {
     fn backup(&self) -> Result<BackupDone, String> {
         let Ok(_one) = crate::BUSY.try_lock() else { return Err("busy: a backup or restore is already running".into()) };
         let started = Instant::now();
-        let r = phai_backup::backup(&phai_backup::Options::machine(phai_backup::DEFAULT_DEST)).map_err(|e| e.to_string())?;
+        let r = phai_backup::backup(&phai_backup::Options::machine(phai_backup::DEFAULT_DEST).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
         Ok(BackupDone { name: r.file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), files: r.files, bytes: r.bytes, ms: started.elapsed().as_millis() as u64 })
+    }
+
+    fn backup_recovery(&self) -> Option<bool> {
+        Some(phai_backup::seal::Keyring::load(std::path::Path::new(phai_backup::seal::KEYS)).is_ok_and(|r| r.recovery().is_some()))
     }
 
     fn disks(&self) -> Vec<Disk> {

@@ -150,6 +150,10 @@ pub trait Work: Send + Sync {
     fn status(&self) -> Result<Status, String>;
     fn backups(&self) -> Vec<BackupFile>;
     fn backup(&self) -> Result<BackupDone, String>;
+    /// Whether the backups have a recovery key (docs/backup-format.md 6.1); None: not known.
+    fn backup_recovery(&self) -> Option<bool> {
+        None
+    }
     fn disks(&self) -> Vec<Disk>;
     fn start_install(&self, disk: &str, hostname: &str, person: &Person) -> Result<(), String>;
     fn install_progress(&self) -> Option<Progress>;
@@ -419,10 +423,11 @@ pub fn thai_time(unix: u64) -> String {
 }
 
 /// When a backup was made, from its name (`phai-backup-HOST-20261201-201500[-pre-restore][-2].tar`,
+/// or `.tar.sealed`,
 /// the time in UTC, docs/backup-format.md), in Thailand's time, and whether it is the backup
 /// made before a restore. `None` for a name not of that shape.
 pub fn backup_time(name: &str) -> Option<(String, bool)> {
-    let stem = name.strip_suffix(".tar")?;
+    let stem = name.strip_suffix(".tar.sealed").or_else(|| name.strip_suffix(".tar"))?;
     let b = stem.as_bytes();
     // the last "-YYYYMMDD-HHMMSS"
     let at = (0..b.len().saturating_sub(15)).rev().find(|&i| {
@@ -879,7 +884,7 @@ impl<W: Work> Admin<W> {
                     Err(why) => html("ตั้งรหัสผ่านใหม่", "/phai/recover", recover::body(&self.work.admins(), Some((false, &why)), &form), None),
                 }
             }
-            ("/phai/backup", true, _) => html("สำรองข้อมูล", "/phai/backup", backup::body(&self.work.backups(), None), None),
+            ("/phai/backup", true, _) => html("สำรองข้อมูล", "/phai/backup", backup::body(&self.work.backups(), None, self.work.backup_recovery()), None),
             ("/phai/backup", false, "POST") => {
                 let done = match self.work.backup() {
                     Ok(d) => (true, format!("สำรองเสร็จแล้ว {} ไฟล์ {} ใช้เวลา {:.1} วินาที", d.files, size_text(d.bytes), d.ms as f64 / 1000.0)),
@@ -888,7 +893,7 @@ impl<W: Work> Admin<W> {
                         (false, backup_failed(&e))
                     }
                 };
-                html("สำรองข้อมูล", "/phai/backup", backup::body(&self.work.backups(), Some((done.0, &done.1))), None)
+                html("สำรองข้อมูล", "/phai/backup", backup::body(&self.work.backups(), Some((done.0, &done.1)), self.work.backup_recovery()), None)
             }
             ("/phai/install", _, _) | ("/phai/install/progress", _, _) if !on_cd => html("ติดตั้ง", "", done_body("เครื่องนี้ติดตั้งลงดิสก์แล้ว"), None),
             ("/phai/install", true, _) => match self.work.install_progress() {

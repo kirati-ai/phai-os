@@ -436,6 +436,7 @@ pub static FORM: Form = Form {
         Control { kind: Kind::Button, id: "disk_on", text: "เปิดการเข้ารหัส", bounds: [260, 164, 220, 38], anchor: 3, class: "primary", image: "lock", font_size: 0, bold: false, on_click: "disk_on" },
         Control { kind: Kind::Button, id: "disk_off", text: "ปิดการเข้ารหัส", bounds: [260, 164, 220, 38], anchor: 3, class: "", image: "close", font_size: 0, bold: false, on_click: "disk_off" },
         Control { kind: Kind::Button, id: "disk_newkey", text: "ทำกุญแจกู้คืนใหม่", bounds: [490, 164, 240, 38], anchor: 3, class: "", image: "key", font_size: 0, bold: false, on_click: "disk_newkey" },
+        Control { kind: Kind::Button, id: "disk_bkey", text: "ทำกุญแจกู้คืน", bounds: [490, 164, 200, 38], anchor: 3, class: "", image: "key", font_size: 0, bold: false, on_click: "disk_bkey" },
         Control { kind: Kind::Button, id: "disk_restart", text: "เริ่มเครื่องใหม่", bounds: [260, 164, 220, 38], anchor: 3, class: "primary", image: "update", font_size: 0, bold: false, on_click: "restart" },
         Control { kind: Kind::Button, id: "disk_cancel", text: "ยกเลิก", bounds: [490, 164, 160, 38], anchor: 3, class: "", image: "close", font_size: 0, bold: false, on_click: "disk_cancel" },
         Control { kind: Kind::Label, id: "sec_key", text: "กุญแจกู้คืน", bounds: [262, 216, 400, 22], anchor: 3, class: "section", image: "", font_size: 0, bold: false, on_click: "" },
@@ -488,6 +489,7 @@ pub static WORDS_EN: phai_surface::words::Table = &[
     ("critical_do.Text", "Hibernate"),
     ("defaults.Text", "Restore defaults"),
     ("disk_back.Text", "Back"),
+    ("disk_bkey.Text", "Make a recovery key"),
     ("disk_cancel.Text", "Cancel"),
     ("disk_go.Text", "Start encrypting"),
     ("disk_newkey.Text", "New recovery key"),
@@ -916,6 +918,9 @@ pub trait ControlPanelEvents {
     fn disk_newkey(&mut self, sender: &Control) {
         let _ = sender;
     }
+    fn disk_bkey(&mut self, sender: &Control) {
+        let _ = sender;
+    }
     fn disk_cancel(&mut self, sender: &Control) {
         let _ = sender;
     }
@@ -1009,6 +1014,7 @@ pub fn clicked<E: ControlPanelEvents + ?Sized>(events: &mut E, c: &Control) {
         "disk_on" => events.disk_on(c),
         "disk_off" => events.disk_off(c),
         "disk_newkey" => events.disk_newkey(c),
+        "disk_bkey" => events.disk_bkey(c),
         "disk_cancel" => events.disk_cancel(c),
         "key_usb" => events.key_usb(c),
         "key_kept" => events.key_kept(c),
