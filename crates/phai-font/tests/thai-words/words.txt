@@ -1,0 +1,93 @@
+# Phai OS ด4's Thai test words (docs/blueprint.md ด4: upper and lower vowels, stacked tone marks, SARA AM),
+# one a line; shaped by every font of tests/thai-words and compared with the reference program's glyphs.
+# upper vowels, on short and tall letters
+กิ
+กี
+กึ
+กื
+กั
+ปิ
+ฝี
+ฟึ
+ฬื
+ปั
+# lower vowels, letters with tails
+กุ
+กู
+ญุ
+ฐู
+ฎุ
+ฏู
+รุ
+ฤ
+ฦ
+# tone marks alone, on short and tall letters
+ก่
+ก้
+ก๊
+ก๋
+ป่
+ฝ้
+ฟ๊
+ฬ๋
+# tone marks over upper vowels
+กิ่
+กี้
+กึ๊
+กื๋
+กั่
+ปี่
+ฟื้
+ปั๊
+ฝั่
+# lower vowel and tone mark
+กุ่
+ปู้
+ญู่
+ฐุ้
+# SARA AM
+กำ
+ทำ
+น้ำ
+ค่ำ
+ซ้ำ
+ป่ำ
+ฟ้ำ
+ปำ
+# THANTHAKHAT, MAITAIKHU, NIKHAHIT, YAMAKKAN, PHINTHU
+ก์
+ก็
+เป็น
+ศักดิ์
+สิทธิ์
+จันทร์
+ศิลป์
+พุทธ
+# everyday words
+ที่นี่
+สวัสดี
+ภาษาไทย
+ฟื้นฟู
+ญาติ
+ฐานะ
+กฎหมาย
+ปฏิบัติ
+ภูมิ
+ฤดู
+ฤๅษี
+กตัญญู
+เปลี่ยน
+กิ๊ฟ
+ฟุ้งซ่าน
+ปั๊มน้ำ
+ปั้นจั่น
+ฝั่ง
+ผู้ใหญ่
+ไผ่
+ระบบติดตั้งเสร็จแล้ว
+กรุณาใส่รหัสผ่านอีกครั้ง
+สำรองข้อมูลเสร็จแล้วครับ
+เปิดไฟล์จากแฟลชไดรฟ์
+ๆ ฯ ฯลฯ ๑๒๓ ฿
+# mixed with Latin and digits
+Phai OS ไผ่ 1.0

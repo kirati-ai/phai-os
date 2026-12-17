@@ -1,0 +1,17 @@
+# Words of other scripts (Latin with ligatures and kerning, accents, Greek, Cyrillic, Vietnamese, digits,
+# punctuation, invisible characters), shaped left to right and compared with the reference program.
+office
+fifty affluent waffle
+AVATAR Tow LTA WAVE
+Yo! "quoted" (paren) [brack] {brace}
+naïve café résumé
+Zoë Ångström Æsir œuvre
+Ελληνικά αβγδε
+Русский язык Привет
+Tiếng Việt có dấu
+1234567890 3.14 1,000 50% $9.99 €12
+a­b
+a‍b a‌b
+x̂ y̆ n̈
+e⃝
+— – … ‘’ “” • © ® ™

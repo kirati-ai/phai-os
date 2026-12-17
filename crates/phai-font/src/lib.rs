@@ -4,6 +4,10 @@
 //! curves), `GDEF`, and the layout tables `GSUB` and `GPOS` (ot.rs) that put Thai vowels and tone
 //! marks in their places (shape.rs). Glyphs are drawn to coverage maps (raster.rs). A malformed
 //! font never panics: reads past the end give zero.
+//!
+//! For any text, as a browser engine needs it: Unicode's properties (ucd.rs), where lines may break
+//! (linebreak.rs, UAX #14 with Thai by its dictionary), grapheme clusters (grapheme.rs, UAX #29), and
+//! shaping in HarfBuzz's form for any script, direction and features (shaper.rs).
 
 // a reader of text and bytes: no unsafe (docs/blueprint.md 2.8 rule 6)
 #![forbid(unsafe_code)]
@@ -15,6 +19,10 @@ pub mod private;
 pub mod substitute;
 pub mod system;
 pub mod install;
+pub mod ucd;
+pub mod linebreak;
+pub mod grapheme;
+pub mod shaper;
 
 use std::collections::HashMap;
 
@@ -56,6 +64,35 @@ impl LineMetrics {
     pub fn height(&self) -> f32 {
         self.ascent + self.descent + self.gap
     }
+}
+
+/// A font's measures, in font units, as its tables give them ([`Font::metrics`]); None where the font
+/// does not say (a caller takes CSS's fallbacks: x-height half the em, the strike-out through the middle).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Metrics {
+    pub units_per_em: u16,
+    /// `hhea`'s ascender (above the baseline), descender (below: negative) and line gap.
+    pub ascender: i16,
+    pub descender: i16,
+    pub line_gap: i16,
+    /// `OS/2`'s typographic ascender, descender, line gap.
+    pub typo: Option<(i16, i16, i16)>,
+    /// `OS/2` fsSelection USE_TYPO_METRICS: the typographic ones are the font's line.
+    pub use_typo_metrics: bool,
+    /// `OS/2`'s usWinAscent, usWinDescent (both positive).
+    pub win: Option<(u16, u16)>,
+    pub x_height: Option<i16>,
+    pub cap_height: Option<i16>,
+    /// `post`: where the underline's top is (negative: below the baseline) and how thick.
+    pub underline_position: Option<i16>,
+    pub underline_thickness: Option<i16>,
+    /// `OS/2`: where the strike-out's top is, and how thick.
+    pub strikeout_position: Option<i16>,
+    pub strikeout_size: Option<i16>,
+    /// `hhea` advanceWidthMax.
+    pub max_advance: u16,
+    /// `OS/2` xAvgCharWidth.
+    pub average_advance: Option<i16>,
 }
 
 #[derive(Debug)]
@@ -357,9 +394,73 @@ impl Font {
         LineMetrics { ascent: wa as f32 / em, descent: wd as f32 / em, gap: (self.line_gap as i32 - extra).max(0) as f32 / em }
     }
 
+    /// The glyph for a character, or None when the font has none (the missing glyph, 0).
+    pub fn glyph_index(&self, c: char) -> Option<u16> {
+        Some(self.glyph(c)).filter(|&g| g != 0)
+    }
+
+    /// A glyph's advance down a vertical line (`vmtx`), in font units; None when the font has no
+    /// vertical metrics (a caller takes the line's height).
+    pub fn v_advance(&self, g: u16) -> Option<u16> {
+        let vhea = self.table(b"vhea")?;
+        let vmtx = self.table(b"vmtx")?;
+        let n = u16be(vhea, 34).max(1) as usize;
+        let at = 4 * (g as usize).min(n - 1);
+        (vmtx.len() >= at + 2).then(|| u16be(vmtx, at))
+    }
+
+    /// A glyph's box (`glyf`'s xMin, yMin, xMax, yMax), in font units; None for a glyph with no
+    /// outline (a space) or a font whose outlines are not `glyf` (CFF).
+    pub fn glyph_bounds(&self, g: u16) -> Option<[i16; 4]> {
+        let d = self.glyph_data(g);
+        if d.len() < 10 {
+            return None;
+        }
+        let b = [i16be(d, 2), i16be(d, 4), i16be(d, 6), i16be(d, 8)];
+        (b[0] <= b[2] && b[1] <= b[3]).then_some(b)
+    }
+
+    /// Everything a page's layout reads of a font's size, in font units ([`Metrics`]).
+    pub fn metrics(&self) -> Metrics {
+        let os2 = self.table(b"OS/2").unwrap_or(&[]);
+        let post = self.table(b"post").unwrap_or(&[]);
+        let hhea = self.table(b"hhea").unwrap_or(&[]);
+        let has = |n: usize| os2.len() >= n;
+        let nonzero = |v: i16| (v != 0).then_some(v);
+        Metrics {
+            units_per_em: self.units_per_em,
+            ascender: self.ascender,
+            descender: self.descender,
+            line_gap: self.line_gap,
+            typo: has(74).then(|| (i16be(os2, 68), i16be(os2, 70), i16be(os2, 72))),
+            use_typo_metrics: has(64) && u16be(os2, 62) & 0x80 != 0,
+            win: has(78).then(|| (u16be(os2, 74), u16be(os2, 76))),
+            x_height: if has(88) && u16be(os2, 0) >= 2 { nonzero(i16be(os2, 86)) } else { None },
+            cap_height: if has(90) && u16be(os2, 0) >= 2 { nonzero(i16be(os2, 88)) } else { None },
+            underline_position: if post.len() >= 12 { nonzero(i16be(post, 8)) } else { None },
+            underline_thickness: if post.len() >= 12 { nonzero(i16be(post, 10)) } else { None },
+            strikeout_position: if has(30) { nonzero(i16be(os2, 28)) } else { None },
+            strikeout_size: if has(30) { nonzero(i16be(os2, 26)) } else { None },
+            max_advance: u16be(hhea, 10),
+            average_advance: if has(4) { nonzero(i16be(os2, 2)) } else { None },
+        }
+    }
+
     /// The face's weight (`OS/2` usWeightClass: 400 regular, 700 bold; 400 when it does not say).
     pub fn weight(&self) -> u16 {
         self.table(b"OS/2").map(|t| u16be(t, 4)).filter(|&w| (1..=1000).contains(&w)).unwrap_or(400)
+    }
+
+    /// The face's width (`OS/2` usWidthClass: 1 ultra-condensed to 9 ultra-expanded, 5 normal; 5 when it does
+    /// not say), for CSS `font-stretch` (50 % to 200 %: [`width_percent`](Font::width_percent)).
+    pub fn width_class(&self) -> u16 {
+        self.table(b"OS/2").filter(|t| t.len() >= 8).map(|t| u16be(t, 6)).filter(|w| (1..=9).contains(w)).unwrap_or(5)
+    }
+
+    /// The width as CSS's `font-stretch` percentage (OpenType's usWidthClass table: 50, 62.5, 75, 87.5, 100,
+    /// 112.5, 125, 150, 200).
+    pub fn width_percent(&self) -> f32 {
+        [50.0, 62.5, 75.0, 87.5, 100.0, 112.5, 125.0, 150.0, 200.0][self.width_class() as usize - 1]
     }
 
     /// Whether the face is slanted (`OS/2` fsSelection ITALIC or OBLIQUE, else `head` macStyle italic).

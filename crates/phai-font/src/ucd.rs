@@ -1,0 +1,274 @@
+//! The Unicode character properties text needs (Unicode 18): Line_Break (UAX #14), Grapheme_Cluster_Break
+//! and Indic_Conjunct_Break (UAX #29), East_Asian_Width, the few General_Categories the rules name,
+//! Extended_Pictographic, Default_Ignorable_Code_Point, Script (UAX #24), Bidi_Mirroring_Glyph, and
+//! for normalization (UAX #15) Canonical_Combining_Class and the canonical decompositions and compositions.
+//!
+//! The tables (`ucd_tables.rs`) are runs: the code point where a value starts, and the value, found by
+//! binary search (log of about 3,600 runs: 12 steps). They were read once out of the character
+//! database by `tools/ucd` (its README says how to make them again for a newer Unicode); the data is
+//! Unicode's (`ucd-LICENSE.txt`).
+
+#[allow(clippy::all)]
+#[rustfmt::skip]
+mod tables {
+    include!("ucd_tables.rs");
+}
+use tables::*;
+
+fn find<T: Copy>(starts: &[u32], vals: &[T], c: char) -> T {
+    let i = starts.partition_point(|&s| s <= c as u32);
+    vals[i.saturating_sub(1)]
+}
+
+/// Line_Break classes (UAX #14 table 1), in the tables' order.
+pub mod lb {
+    pub const XX: u8 = 0;
+    pub const AI: u8 = 1;
+    pub const AK: u8 = 2;
+    pub const AL: u8 = 3;
+    pub const AP: u8 = 4;
+    pub const AS: u8 = 5;
+    pub const B2: u8 = 6;
+    pub const BA: u8 = 7;
+    pub const BB: u8 = 8;
+    pub const BK: u8 = 9;
+    pub const CB: u8 = 10;
+    pub const CJ: u8 = 11;
+    pub const CL: u8 = 12;
+    pub const CM: u8 = 13;
+    pub const CP: u8 = 14;
+    pub const CR: u8 = 15;
+    pub const EB: u8 = 16;
+    pub const EM: u8 = 17;
+    pub const EX: u8 = 18;
+    pub const GL: u8 = 19;
+    pub const H2: u8 = 20;
+    pub const H3: u8 = 21;
+    pub const HH: u8 = 22;
+    pub const HL: u8 = 23;
+    pub const HY: u8 = 24;
+    pub const ID: u8 = 25;
+    pub const IN: u8 = 26;
+    pub const IS: u8 = 27;
+    pub const JL: u8 = 28;
+    pub const JT: u8 = 29;
+    pub const JV: u8 = 30;
+    pub const LF: u8 = 31;
+    pub const NL: u8 = 32;
+    pub const NS: u8 = 33;
+    pub const NU: u8 = 34;
+    pub const OP: u8 = 35;
+    pub const PO: u8 = 36;
+    pub const PR: u8 = 37;
+    pub const QU: u8 = 38;
+    pub const RI: u8 = 39;
+    pub const SA: u8 = 40;
+    pub const SG: u8 = 41;
+    pub const SP: u8 = 42;
+    pub const SY: u8 = 43;
+    pub const VF: u8 = 44;
+    pub const VI: u8 = 45;
+    pub const WJ: u8 = 46;
+    pub const ZW: u8 = 47;
+    pub const ZWJ: u8 = 48;
+}
+
+/// Grapheme_Cluster_Break values (UAX #29 table 2), in the tables' order.
+pub mod gcb {
+    pub const XX: u8 = 0;
+    pub const CN: u8 = 1;
+    pub const CR: u8 = 2;
+    pub const EX: u8 = 3;
+    pub const L: u8 = 4;
+    pub const LF: u8 = 5;
+    pub const LV: u8 = 6;
+    pub const LVT: u8 = 7;
+    pub const PP: u8 = 8;
+    pub const RI: u8 = 9;
+    pub const SM: u8 = 10;
+    pub const T: u8 = 11;
+    pub const V: u8 = 12;
+    pub const ZWJ: u8 = 13;
+}
+
+/// The character's Line_Break class as written in the database (XX for unassigned).
+pub fn line_break(c: char) -> u8 {
+    find(&LB_START, &LB_VAL, c)
+}
+
+pub fn grapheme_break(c: char) -> u8 {
+    find(&GCB_START, &GCB_VAL, c)
+}
+
+fn flags(c: char) -> u16 {
+    find(&FLAGS_START, &FLAGS_VAL, c)
+}
+
+/// East_Asian_Width F, W or H.
+pub fn east_asian_wide(c: char) -> bool {
+    flags(c) & 1 != 0
+}
+/// General_Category Pi (an opening quotation mark).
+pub fn initial_punctuation(c: char) -> bool {
+    flags(c) & 2 != 0
+}
+/// General_Category Pf (a closing quotation mark).
+pub fn final_punctuation(c: char) -> bool {
+    flags(c) & 4 != 0
+}
+/// General_Category Cn (not assigned).
+pub fn unassigned(c: char) -> bool {
+    flags(c) & 8 != 0
+}
+pub fn extended_pictographic(c: char) -> bool {
+    flags(c) & 16 != 0
+}
+/// Indic_Conjunct_Break: 1 Consonant, 2 Extend, 3 Linker, 0 None.
+pub fn conjunct_break(c: char) -> u8 {
+    match flags(c) & (32 | 64 | 128) {
+        32 => 1,
+        64 => 2,
+        128 => 3,
+        _ => 0,
+    }
+}
+/// Default_Ignorable_Code_Point: drawn as nothing when a font has no glyph for it (ZWJ, ZWNJ, soft
+/// hyphen, variation selectors...).
+pub fn default_ignorable(c: char) -> bool {
+    flags(c) & 256 != 0
+}
+/// General_Category Mn or Me: a mark with no width of its own.
+pub fn nonspacing_mark(c: char) -> bool {
+    flags(c) & 512 != 0
+}
+/// General_Category Mn, Me or Mc: any combining mark.
+pub fn mark(c: char) -> bool {
+    flags(c) & (512 | 1024) != 0
+}
+/// General_Category Zs: a space.
+pub fn space_separator(c: char) -> bool {
+    flags(c) & 2048 != 0
+}
+
+/// The character's Script, as its ISO 15924 code (`Thai`, `Latn`, `Zyyy` common, `Zinh` inherited, `Zzzz` unknown).
+pub fn script(c: char) -> [u8; 4] {
+    *SCRIPT_NAMES[find(&SCRIPT_START, &SCRIPT_VAL, c) as usize]
+}
+
+/// The character a right-to-left run draws in this one's place (Bidi_Mirroring_Glyph: `(` for `)`).
+pub fn mirror(c: char) -> Option<char> {
+    let i = MIRROR.binary_search_by_key(&(c as u32), |m| m.0).ok()?;
+    char::from_u32(MIRROR[i].1)
+}
+
+/// Canonical_Combining_Class: 0 a starter, else the order marks sort into (220 below, 230 above...).
+pub fn combining_class(c: char) -> u8 {
+    find(&CCC_START, &CCC_VAL, c)
+}
+
+const S_BASE: u32 = 0xAC00;
+const L_BASE: u32 = 0x1100;
+const V_BASE: u32 = 0x1161;
+const T_BASE: u32 = 0x11A7;
+const T_COUNT: u32 = 28;
+const N_COUNT: u32 = 588;
+const S_COUNT: u32 = 11172;
+
+/// One step of a character's canonical decomposition (UAX #15; Hangul syllables by Unicode 3.12's
+/// arithmetic): the one or two characters it is made of, or None.
+pub fn decompose(c: char) -> Option<(char, Option<char>)> {
+    let s = (c as u32).wrapping_sub(S_BASE);
+    if s < S_COUNT {
+        let t = s % T_COUNT;
+        return if t == 0 {
+            Some((char::from_u32(L_BASE + s / N_COUNT)?, char::from_u32(V_BASE + (s % N_COUNT) / T_COUNT)))
+        } else {
+            Some((char::from_u32(S_BASE + s - t)?, char::from_u32(T_BASE + t)))
+        };
+    }
+    let i = DECOMPOSE.binary_search_by_key(&(c as u32), |d| d.0).ok()?;
+    let (_, a, b) = DECOMPOSE[i];
+    Some((char::from_u32(a)?, if b == 0 { None } else { char::from_u32(b) }))
+}
+
+/// The character `a` and `b` compose into (canonical composition, its exclusions left out), or None.
+pub fn compose(a: char, b: char) -> Option<char> {
+    let (ua, ub) = (a as u32, b as u32);
+    if (L_BASE..L_BASE + 19).contains(&ua) && (V_BASE..V_BASE + 21).contains(&ub) {
+        return char::from_u32(S_BASE + ((ua - L_BASE) * 21 + (ub - V_BASE)) * T_COUNT);
+    }
+    let s = ua.wrapping_sub(S_BASE);
+    if s < S_COUNT && s % T_COUNT == 0 && (T_BASE + 1..T_BASE + T_COUNT).contains(&ub) {
+        return char::from_u32(ua + (ub - T_BASE));
+    }
+    let i = COMPOSE.binary_search_by_key(&(ua, ub), |c| (c.0, c.1)).ok()?;
+    char::from_u32(COMPOSE[i].2)
+}
+
+/// The OpenType script tag for an ISO 15924 code (OpenType's script tag registry): most are the code in
+/// lower case; a few differ. `DFLT` for common, inherited and unknown.
+pub fn opentype_script(iso: [u8; 4]) -> [u8; 4] {
+    match &iso {
+        b"Zyyy" | b"Zinh" | b"Zzzz" => *b"DFLT",
+        b"Hira" | b"Kana" | b"Hrkt" => *b"kana",
+        b"Laoo" => *b"lao ",
+        b"Yiii" => *b"yi  ",
+        b"Nkoo" => *b"nko ",
+        b"Vaii" => *b"vai ",
+        b"Hani" => *b"hani",
+        _ => iso.map(|b| b.to_ascii_lowercase()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn properties_of_known_characters() {
+        assert_eq!(line_break('a'), lb::AL);
+        assert_eq!(line_break(' '), lb::SP);
+        assert_eq!(line_break('ก'), lb::SA);
+        assert_eq!(line_break('\u{0E48}'), lb::SA, "Thai tone marks are SA, not CM");
+        assert_eq!(line_break('('), lb::OP);
+        assert_eq!(line_break('中'), lb::ID);
+        assert_eq!(line_break('\u{10FFFF}'), lb::XX);
+        assert_eq!(grapheme_break('\u{0E31}'), gcb::EX);
+        assert_eq!(grapheme_break('\u{0E33}'), gcb::SM, "SARA AM is a spacing mark");
+        assert_eq!(grapheme_break('\u{AC00}'), gcb::LV);
+        assert!(east_asian_wide('中') && !east_asian_wide('a'));
+        assert!(initial_punctuation('“') && final_punctuation('”'));
+        assert!(extended_pictographic('😀'));
+        assert!(default_ignorable('\u{200D}') && default_ignorable('\u{00AD}'));
+        assert!(nonspacing_mark('\u{0E48}') && !nonspacing_mark('ก'));
+        assert_eq!(&script('ก'), b"Thai");
+        assert_eq!(&script('1'), b"Zyyy");
+        assert_eq!(mirror('('), Some(')'));
+        assert_eq!(mirror('a'), None);
+        assert_eq!(&opentype_script(*b"Thai"), b"thai");
+        assert_eq!(conjunct_break('\u{094D}'), 3, "DEVANAGARI SIGN VIRAMA links");
+        assert_eq!(combining_class('\u{0301}'), 230);
+        assert_eq!(combining_class('\u{0E38}'), 103);
+        assert_eq!(combining_class('\u{0E48}'), 107);
+        assert_eq!(decompose('é'), Some(('e', Some('\u{0301}'))));
+        assert_eq!(decompose('ế'), Some(('ê', Some('\u{0301}'))));
+        assert_eq!(decompose('\u{212B}'), Some(('Å', None)), "ANGSTROM SIGN is a singleton");
+        assert_eq!(decompose('\u{0E33}'), None, "SARA AM decomposes only by compatibility");
+        assert_eq!(decompose('각'), Some(('가', Some('\u{11A8}'))));
+        assert_eq!(compose('e', '\u{0301}'), Some('é'));
+        assert_eq!(compose('가', '\u{11A8}'), Some('각'));
+        assert_eq!(compose('\u{1100}', '\u{1161}'), Some('가'));
+        assert_eq!(compose('A', '\u{030A}'), Some('Å'), "not the excluded ANGSTROM SIGN");
+    }
+
+    #[test]
+    fn tables_are_sorted_and_cover_everything() {
+        for s in [&LB_START[..], &GCB_START[..], &FLAGS_START[..], &SCRIPT_START[..], &CCC_START[..]] {
+            assert_eq!(s[0], 0);
+            assert!(s.windows(2).all(|w| w[0] < w[1]));
+        }
+        assert!(MIRROR.windows(2).all(|w| w[0].0 < w[1].0));
+        assert!(DECOMPOSE.windows(2).all(|w| w[0].0 < w[1].0));
+        assert!(COMPOSE.windows(2).all(|w| (w[0].0, w[0].1) < (w[1].0, w[1].1)));
+    }
+}

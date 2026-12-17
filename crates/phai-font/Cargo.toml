@@ -1,6 +1,6 @@
 [package]
 name = "phai-font"
-description = "Fonts as Phai reads them: TrueType/OpenType tables, glyph outlines drawn to coverage, Thai shaping through GSUB and GPOS, caret stops and Thai word breaks (Phai Desktop stage 4)"
+description = "Fonts as Phai reads them: TrueType/OpenType tables, glyph outlines drawn to coverage, shaping through GSUB and GPOS (Thai first, any script), Unicode line breaks (UAX #14, Thai by dictionary), grapheme clusters (UAX #29), caret stops (Phai Desktop stage 4, Phai Browser ช2)"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true

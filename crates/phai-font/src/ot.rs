@@ -144,6 +144,11 @@ pub struct Table<'a> {
     /// multiply without end stops here instead of running for ever (found by phai-fuzz).
     ops: std::cell::Cell<usize>,
     max_len: std::cell::Cell<usize>,
+    /// The alternate an alternate substitution takes (the feature's value, 1 the first).
+    alt: std::cell::Cell<u32>,
+    /// Invisible characters' glyphs (cluster, glyph), sorted: skipped over when matching, as if not
+    /// there (a soft hyphen between a kerning pair).
+    hidden: Vec<(usize, u16)>,
 }
 
 /// Steps and growth one shaping may take per glyph of text, and at least (the factors HarfBuzz
@@ -154,7 +159,14 @@ const LEAST: usize = 16384;
 
 impl<'a> Table<'a> {
     pub fn new(t: &'a [u8], gdef: &'a [u8], gpos: bool) -> Table<'a> {
-        Table { t, gdef: Gdef(gdef), gpos, ops: std::cell::Cell::new(usize::MAX), max_len: std::cell::Cell::new(usize::MAX) }
+        Table { t, gdef: Gdef(gdef), gpos, ops: std::cell::Cell::new(usize::MAX), max_len: std::cell::Cell::new(usize::MAX), alt: std::cell::Cell::new(1), hidden: Vec::new() }
+    }
+
+    /// Glyphs (cluster, glyph) to skip over when matching: invisible characters.
+    pub fn with_hidden(mut self, mut hidden: Vec<(usize, u16)>) -> Self {
+        hidden.sort_unstable();
+        self.hidden = hidden;
+        self
     }
 
     /// The limits set from the text's glyphs, the first time a buffer is seen.
@@ -178,11 +190,20 @@ impl<'a> Table<'a> {
     /// The lookups that the `features` of `script` (or DFLT, or the first script) use, in the
     /// order the lookup list gives them.
     pub fn lookups(&self, script: &[u8; 4], features: &[&[u8; 4]]) -> Vec<u16> {
+        let f: Vec<([u8; 4], u32)> = features.iter().map(|t| (**t, 1)).collect();
+        self.lookups_for(&[*script], None, &f).into_iter().map(|l| l.0).collect()
+    }
+
+    /// The lookups that `features` use (each with its value: 1 on, n the n-th alternate) in the first of
+    /// `scripts` the font has (else DFLT, `latn`, its first script), language system `lang` when the
+    /// script has it (else its default), in the order the lookup list gives them. A feature asked
+    /// twice takes the last value; value 0 is off.
+    pub fn lookups_for(&self, scripts: &[[u8; 4]], lang: Option<[u8; 4]>, features: &[([u8; 4], u32)]) -> Vec<(u16, u32)> {
         let sl = from(self.t, u16be(self.t, 4) as usize);
         let fl = from(self.t, u16be(self.t, 6) as usize);
         let n = u16be(sl, 0) as usize;
         let mut pick = None;
-        for want in [script, b"DFLT", b"latn"] {
+        for want in scripts.iter().chain([b"DFLT", b"latn"]) {
             for i in 0..n {
                 if sl.get(2 + i * 6..6 + i * 6) == Some(&want[..]) {
                     pick = Some(u16be(sl, 6 + i * 6) as usize);
@@ -195,7 +216,15 @@ impl<'a> Table<'a> {
         }
         let Some(so) = pick.or(if n > 0 { Some(u16be(sl, 6) as usize) } else { None }) else { return vec![] };
         let script_t = from(sl, so);
-        let ls_off = u16be(script_t, 0) as usize;
+        let mut ls_off = u16be(script_t, 0) as usize;
+        if let Some(lang) = lang {
+            for i in 0..u16be(script_t, 2) as usize {
+                if script_t.get(4 + i * 6..8 + i * 6) == Some(&lang[..]) {
+                    ls_off = u16be(script_t, 8 + i * 6) as usize;
+                    break;
+                }
+            }
+        }
         if ls_off == 0 {
             return vec![];
         }
@@ -210,26 +239,70 @@ impl<'a> Table<'a> {
         // stays within the table's own bytes
         let mut seen_feature = vec![false; 1 << 16];
         let mut seen_table = std::collections::HashSet::new();
-        let mut wanted = vec![false; 1 << 16];
+        let mut wanted = vec![0u32; 1 << 16];
+        let swapped = self.feature_variations(&[]);
         for fi in idx {
             if std::mem::replace(&mut seen_feature[fi as usize], true) {
                 continue;
             }
             let r = 2 + fi as usize * 6;
             let Some(tag) = fl.get(r..r + 4) else { continue };
-            if req != fi && !features.iter().any(|f| &f[..] == tag) {
+            let value = if req == fi { 1 } else { features.iter().rev().find(|f| &f.0[..] == tag).map(|f| f.1).unwrap_or(0) };
+            if value == 0 {
                 continue;
             }
             let off = u16be(fl, r + 4) as usize;
-            if !seen_table.insert(off) {
+            let ft = match swapped.iter().find(|s| s.0 == fi) {
+                Some(s) => s.1,
+                None => from(fl, off),
+            };
+            if !seen_table.insert(ft.as_ptr() as usize) {
                 continue;
             }
-            let ft = from(fl, off);
             for k in 0..u16be(ft, 2) as usize {
-                wanted[u16be(ft, 4 + k * 2) as usize] = true;
+                let w = &mut wanted[u16be(ft, 4 + k * 2) as usize];
+                *w = (*w).max(value);
             }
         }
-        (0..=u16::MAX).filter(|&i| wanted[i as usize]).collect()
+        (0..=u16::MAX).filter(|&i| wanted[i as usize] != 0).map(|i| (i, wanted[i as usize])).collect()
+    }
+
+
+    /// FeatureVariations (GSUB and GPOS 1.1): the feature tables a variable font's instance takes in place
+    /// of the default ones. `coords` are the instance's normalized coordinates (F2Dot14, by axis; missing
+    /// ones 0: the default instance). The first record whose conditions all hold wins.
+    fn feature_variations(&self, coords: &[i16]) -> Vec<(u16, &'a [u8])> {
+        if u16be(self.t, 0) != 1 || u16be(self.t, 2) < 1 {
+            return vec![];
+        }
+        let fv = u32be(self.t, 10) as usize;
+        if fv == 0 {
+            return vec![];
+        }
+        let v = from(self.t, fv);
+        // records at most as many as the table can hold (8 bytes each)
+        let n = (u32be(v, 4) as usize).min(v.len() / 8);
+        for k in 0..n {
+            let (cs, fs) = (u32be(v, 8 + k * 8) as usize, u32be(v, 12 + k * 8) as usize);
+            let holds = cs == 0 || {
+                let c = from(v, cs);
+                (0..u16be(c, 0) as usize).all(|j| {
+                    let t = from(c, u32be(c, 2 + 4 * j) as usize);
+                    // format 1: an axis's range; another format is not understood, so not met
+                    let at = coords.get(u16be(t, 2) as usize).copied().unwrap_or(0);
+                    u16be(t, 0) == 1 && i16be(t, 4) <= at && at <= i16be(t, 6)
+                })
+            };
+            if !holds {
+                continue;
+            }
+            if fs == 0 {
+                return vec![];
+            }
+            let st = from(v, fs);
+            return (0..u16be(st, 4) as usize).map(|j| (u16be(st, 6 + 6 * j), from(st, u32be(st, 8 + 6 * j) as usize))).collect();
+        }
+        vec![]
     }
 
     pub fn lookup(&self, i: u16) -> Option<Lookup<'a>> {
@@ -266,6 +339,9 @@ impl<'a> Table<'a> {
     }
 
     fn skip(&self, l: &Lookup, g: &Info) -> bool {
+        if !self.hidden.is_empty() && self.hidden.binary_search(&(g.cluster, g.id)).is_ok() {
+            return true;
+        }
         let c = g.class;
         (l.flag & 2 != 0 && c == 1)
             || (l.flag & 4 != 0 && c == 2)
@@ -417,11 +493,29 @@ impl<'a> Table<'a> {
 
     /// Runs a substitution lookup over the whole buffer.
     pub fn substitute(&self, li: u16, buf: &mut Vec<Info>) {
+        self.substitute_value(li, buf, 1, &|_| true);
+    }
+
+    /// The same with the feature's value (an alternate substitution takes alternate `value`, counted
+    /// from 1), on the glyphs `on` lets it touch (a feature for some glyphs only: Arabic's joining forms).
+    pub fn substitute_value(&self, li: u16, buf: &mut Vec<Info>, value: u32, on: &dyn Fn(&Info) -> bool) {
         self.budget(buf.len());
         let Some(l) = self.lookup(li) else { return };
+        self.alt.set(value.max(1));
+        if l.kind == 8 {
+            // reverse chaining single substitution: from the end to the start, one glyph each
+            let mut i = buf.len();
+            while i > 0 && self.ops.get() > 0 {
+                i -= 1;
+                if !self.skip(&l, &buf[i]) && on(&buf[i]) {
+                    self.subst_at(&l, buf, i, 0);
+                }
+            }
+            return;
+        }
         let mut i = 0;
         while i < buf.len() && self.ops.get() > 0 {
-            if self.skip(&l, &buf[i]) {
+            if self.skip(&l, &buf[i]) || !on(&buf[i]) {
                 i += 1;
                 continue;
             }
@@ -445,6 +539,54 @@ impl<'a> Table<'a> {
                     let Some(ci) = coverage(from(s, u16be(s, 2) as usize), g) else { continue };
                     let ng = if fmt == 1 { g.wrapping_add(i16be(s, 4) as u16) } else { u16be(s, 6 + ci * 2) };
                     buf[i] = self.info(ng, buf[i].cluster);
+                    return Some(i + 1);
+                }
+                3 => {
+                    // alternate substitution: the alternate the feature's value names (1 the first)
+                    let Some(ci) = coverage(from(s, u16be(s, 2) as usize), g) else { continue };
+                    let set = from(s, u16be(s, 6 + ci * 2) as usize);
+                    let n = u16be(set, 0) as u32;
+                    let k = self.alt.get();
+                    if n == 0 || k > n {
+                        return Some(i + 1);
+                    }
+                    buf[i] = self.info(u16be(set, 2 + (k as usize - 1) * 2), buf[i].cluster);
+                    return Some(i + 1);
+                }
+                8 => {
+                    // reverse chaining contextual single substitution (format 1)
+                    let Some(ci) = coverage(from(s, u16be(s, 2) as usize), g) else { continue };
+                    let nb = u16be(s, 4) as usize;
+                    let ab = 6 + nb * 2;
+                    let na = u16be(s, ab) as usize;
+                    let sb = ab + 2 + na * 2;
+                    let ns = u16be(s, sb) as usize;
+                    let cov = |at: usize, gg: u16| coverage(from(s, u16be(s, at) as usize), gg).is_some();
+                    let mut j = i;
+                    let mut ok = true;
+                    for k in 0..nb {
+                        match self.prev(l, buf, j) {
+                            Some(p) if cov(6 + k * 2, buf[p].id) => j = p,
+                            _ => {
+                                ok = false;
+                                break;
+                            }
+                        }
+                    }
+                    let mut j = i;
+                    for k in 0..na {
+                        if !ok {
+                            break;
+                        }
+                        match self.next(l, buf, j) {
+                            Some(p) if cov(ab + 2 + k * 2, buf[p].id) => j = p,
+                            _ => ok = false,
+                        }
+                    }
+                    if !ok || ci >= ns {
+                        continue;
+                    }
+                    buf[i] = self.info(u16be(s, sb + 2 + ci * 2), buf[i].cluster);
                     return Some(i + 1);
                 }
                 2 => {
@@ -612,7 +754,8 @@ impl<'a> Table<'a> {
                                 break None;
                             }
                             j -= 1;
-                            if buf[j].class != 3 {
+                            // the letter before: not a mark, nor an invisible character between
+                            if buf[j].class != 3 && self.hidden.binary_search(&(buf[j].cluster, buf[j].id)).is_err() {
                                 break Some(j);
                             }
                         }
