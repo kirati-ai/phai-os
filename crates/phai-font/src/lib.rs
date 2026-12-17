@@ -31,6 +31,7 @@ pub(crate) mod indic;
 pub(crate) mod khmer;
 pub(crate) mod myanmar;
 mod indic_table;
+mod hangul;
 mod use_shaper;
 mod use_table;
 mod var;
@@ -46,6 +47,26 @@ pub(crate) fn i16be(d: &[u8], o: usize) -> i16 {
 pub(crate) fn u32be(d: &[u8], o: usize) -> u32 {
     d.get(o..o + 4).map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]])).unwrap_or(0)
 }
+/// `VORG`'s vertical origin for glyph `g`: its own record (sorted by glyph, found by halves), else the
+/// table's default. Records past the table's end are not read.
+pub(crate) fn vorg_y(v: &[u8], g: u16) -> i32 {
+    let n = (u16be(v, 6) as usize).min(v.len().saturating_sub(8) / 4);
+    let (mut lo, mut hi) = (0, n);
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        let id = u16be(v, 8 + mid * 4);
+        if id == g {
+            return i16be(v, 10 + mid * 4) as i32;
+        }
+        if id < g {
+            lo = mid + 1
+        } else {
+            hi = mid
+        }
+    }
+    i16be(v, 4) as i32
+}
+
 /// The part of `d` from `o` on (empty when past the end).
 pub(crate) fn from(d: &[u8], o: usize) -> &[u8] {
     d.get(o..).unwrap_or(&[])
@@ -548,6 +569,48 @@ impl Font {
         let n = u16be(vhea, 34).max(1) as usize;
         let at = 4 * (g as usize).min(n - 1);
         (vmtx.len() >= at + 2).then(|| u16be(vmtx, at))
+    }
+
+    /// The line HarfBuzz sets glyphs against: `OS/2`'s typographic ascender and descender with
+    /// USE_TYPO_METRICS, else `hhea`'s; 0.8 and -0.2 em when both are zero.
+    pub fn shaping_line(&self) -> (i32, i32) {
+        let os2 = self.table(b"OS/2").unwrap_or(&[]);
+        let (mut a, mut d) = (self.ascender as i32, self.descender as i32);
+        if os2.len() >= 72 && u16be(os2, 62) & 0x80 != 0 && i16be(os2, 68) != 0 {
+            (a, d) = (i16be(os2, 68) as i32, i16be(os2, 70) as i32);
+        }
+        if a == 0 && d == 0 {
+            let em = self.units_per_em as i32;
+            a = (em as f64 * 0.8).round() as i32;
+            d = a - em;
+        }
+        (a, d)
+    }
+
+    /// Glyph `g`'s vertical origin's height, in font units: what `VORG` says; with `vmtx` and `glyf`,
+    /// the glyph's top (its box's yMax, 0 with no outline) and its top side bearing (TrueType's top
+    /// phantom point); else its ink centred in the line, or the ascender for a glyph the font does not
+    /// have.
+    pub fn v_origin(&self, g: u16) -> i32 {
+        if let Some(v) = self.table(b"VORG") {
+            return vorg_y(v, g);
+        }
+        let glyf = self.table(b"glyf").is_some() && self.table(b"loca").is_some();
+        if let (Some(vhea), Some(vmtx), true) = (self.table(b"vhea"), self.table(b"vmtx"), glyf) {
+            if g < self.num_glyphs {
+                let n = (u16be(vhea, 34) as usize).max(1);
+                let at = if (g as usize) < n { 4 * g as usize + 2 } else { 4 * n + 2 * (g as usize - n) };
+                let d = self.glyph_data(g);
+                let top = if d.len() >= 10 { i16be(d, 8) as i32 } else { 0 };
+                return top + i16be(vmtx, at) as i32;
+            }
+        }
+        let (asc, desc) = self.shaping_line();
+        match self.extents(g) {
+            // top + (line height - ink height) / 2, the half rounded down (HarfBuzz's whole units)
+            Some((_, top, _, h)) => top.saturating_add((asc - desc).saturating_add(h) >> 1),
+            None => asc,
+        }
     }
 
     /// A glyph's box (`glyf`'s xMin, yMin, xMax, yMax), in font units; None for a glyph with no

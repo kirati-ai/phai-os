@@ -26,15 +26,16 @@
 //! each); Khmer (`khmer.rs`) and Myanmar (`myanmar.rs`); the Universal Shaping Engine (`use_shaper.rs`)
 //! for Tibetan, Javanese, Balinese, Mongolian and its other scripts, and Indic in fonts made for it
 //! (`dev3`...); Thai and Lao fonts without Thai GSUB by Apple's `morx` or Windows' private-use forms
-//! (`thai.rs`); every other script as above. Indic and Khmer marks keep their widths (Myanmar's and the
+//! (`thai.rs`); Korean by Hangul's shaper (`hangul.rs`: syllables composed or split as the font draws them,
+//! the jamo's features); every other script as above. Indic and Khmer marks keep their widths (Myanmar's and the
 //! USE's are zeroed before GPOS); with no GPOS, marks are placed by their outlines (`fallback.rs`). The stages and their lookups are
 //! worked out once per font, script, language, direction and features (`Compiled`, kept in the font).
 //! A letter and a variation selector take the font's variant glyph (`cmap` format 14).
 //!
 //! Offsets are HarfBuzz's: from the pen where the glyph is drawn, y up, in font units; a glyph's
-//! advance moves the pen after it. Not done yet (written in HANDOFF, and [`can_shape`] says no to them):
-//! Hangul's own shaper, and of a variable font's instance (`Font::set_variations`: HVAR's advances, GDEF's
-//! deltas in GPOS, feature variations) the advances `gvar` alone changes and VVAR.
+//! advance moves the pen after it. A variable font's instance (`Font::set_variations`) takes HVAR's
+//! advances, GDEF's deltas in GPOS and its feature variations. Not done yet (written in HANDOFF, and
+//! [`can_shape`] says no to them): the advances `gvar` alone changes, and VVAR.
 
 use crate::ot::{Feat, Info, Pos, Table};
 use crate::{indic, khmer, myanmar, ucd, Font};
@@ -108,7 +109,7 @@ fn script_tags(iso: [u8; 4]) -> Vec<[u8; 4]> {
 /// the combining grapheme joiner.
 pub(crate) fn ignorable_bits(c: char) -> u8 {
     use crate::ot::{IGN_DEFAULT, IGN_HIDDEN, IGN_ZWJ, IGN_ZWNJ};
-    if !ucd::default_ignorable(c) {
+    if !ucd::shaping_ignorable(c) {
         return 0;
     }
     IGN_DEFAULT
@@ -154,7 +155,6 @@ pub fn can_shape(font: &Font, script: [u8; 4]) -> bool {
 
 /// [`can_shape`] for a run's own options (its script, direction, language and features). No for what is
 /// not written yet:
-/// - Hangul's own shaper (old Hangul's jamo);
 /// - a variable font's instance (`Font::set_variations`) whose advances only `gvar` changes (no HVAR),
 ///   set top to bottom (VVAR), or with marks placed by their boxes; Apple's older `mort`, `kerx`, and
 ///   `trak` (applied by HarfBuzz when the font has `STAT`);
@@ -181,7 +181,7 @@ pub fn can_shape_with(font: &Font, o: &ShapeOptions) -> bool {
     if plan.fallback_marks && (!has(b"glyf") || varied) {
         return false;
     }
-    plan.kind != Kind::Hangul
+    true
 }
 
 /// Shapes one run of `text` in `font` (see the module's notes for what is done).
@@ -238,6 +238,7 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
             indic::vowel_constraints(&iso, &mut chars);
             NormRules { mode: NormMode::ComposedNoShortCircuit, arabic: false, hebrew: false, decompose: ucd::decompose, compose: crate::use_shaper::compose }
         }
+        Complex::None if plan.kind == Kind::Hangul => NormRules { mode: NormMode::None, arabic: false, hebrew: false, decompose: ucd::decompose, compose: ucd::compose },
         Complex::None => NormRules { mode: NormMode::Composed, arabic: plan.joining, hebrew: plan.hebrew, decompose: ucd::decompose, compose: if plan.hebrew_forms { hebrew_compose } else { ucd::compose } },
     };
     let syllabic = !matches!(plan.complex, Complex::None);
@@ -246,6 +247,11 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
     if plan.thai && &iso == b"Thai" && !font_has_script(font, &[*b"thai"]) {
         crate::thai::pua_shape(font, &mut chars, &mut mapped);
     }
+    // Hangul: syllables composed and split as the font draws them, the jamo marked for their features
+    let hangul = (plan.kind == Kind::Hangul).then(|| {
+        let tags = crate::hangul::preprocess(font, &mut chars);
+        (chars.clone(), tags)
+    });
     normalize(font, &mut chars, &mut mapped, &rules);
     // a letter and the variation selector after it: the font's variant glyph for the pair, when its
     // cmap has one (format 14), else both kept (the selector hidden later)
@@ -277,7 +283,11 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
     }
     // glyphs (4)
     let has_classes = crate::u16be(gdef, 4) != 0;
-    let forms = if plan.joining { joining_forms(&chars) } else { vec![0; chars.len()] };
+    let forms = match &hangul {
+        Some((pre, tags)) => crate::hangul::masks(pre, tags, &chars),
+        None if plan.joining => joining_forms(&chars),
+        None => vec![0; chars.len()],
+    };
     // what each character is, for its kind and class: a private-use form is the Thai one it stands for
     let props: Vec<(char, usize)> = chars.iter().enumerate().map(|(k, &(c, cl))| (props_of(c, mapped.get(k).copied().unwrap_or(false)), cl)).collect();
     let mut buf: Vec<Info> = chars
@@ -287,7 +297,7 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
         .zip(&variant)
         .map(|(((&(g, cl), &(c, _)), &mask), &var)| {
             let id = var.unwrap_or_else(|| font.glyph(g));
-            let class = if has_classes { crate::ot::Gdef(gdef).class(id) } else if ucd::mn(c) && !ucd::default_ignorable(c) { 3 } else { 1 };
+            let class = if has_classes { crate::ot::Gdef(gdef).class(id) } else if ucd::mn(c) && !ucd::shaping_ignorable(c) { 3 } else { 1 };
             // invisible glyphs skipped over by GPOS's matching, and by GSUB's but ZWJ and ZWNJ
             let ign = ignorable_bits(c);
             let (cat, ipos) = match &plan.complex {
@@ -436,16 +446,17 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
         };
     }
     let half = |id: u16| font.varied_advance(id) / 2;
-    let asc = font.ascender as i32;
     order
         .into_iter()
         .filter(|&i| keep[i])
         .map(|i| {
             let (mut xo, mut yo) = (abs[i].0 - pen[i].0, abs[i].1 - pen[i].1);
-            if vertical {
-                // from the glyph's vertical origin (the middle of its width, the ascender above)
+            // an invisible character has no origin (HarfBuzz zeroes it after taking the origins away)
+            if vertical && buf[i].ign & crate::ot::IGN_DEFAULT == 0 {
+                // from the glyph's vertical origin (the middle of its width; VORG, its top phantom point,
+                // or its ink centred in the line)
                 xo -= half(buf[i].id);
-                yo -= asc;
+                yo -= font.v_origin(buf[i].id);
             }
             ShapedGlyph { id: buf[i].id, cluster: buf[i].cluster, x_advance: pos[i].x_adv, y_advance: pos[i].y_adv, x_offset: xo, y_offset: yo }
         })
@@ -470,6 +481,8 @@ pub(crate) enum NormMode {
     Composed,
     /// Every letter is decomposed when the font draws its parts (Indic, Khmer, Myanmar, USE).
     ComposedNoShortCircuit,
+    /// What the font draws is kept whole, marks too, and nothing is composed (Hangul).
+    None,
 }
 
 /// HarfBuzz's "modified" combining classes: Hebrew's points in the order of the SBL Hebrew manual,
@@ -577,7 +590,8 @@ pub(crate) fn normalize(font: &Font, chars: &mut Vec<(char, usize)>, mapped: &mu
             v.push(Nc { c, cl, cc: modified_class(c), m: false });
         }
     };
-    let short = mode == NormMode::Composed;
+    let short = mode != NormMode::ComposedNoShortCircuit;
+    let always = mode == NormMode::None;
     let mut idx = 0;
     while idx < n {
         // letters with no marks after them, but the last (the marks' letter)
@@ -605,7 +619,7 @@ pub(crate) fn normalize(font: &Font, chars: &mut Vec<(char, usize)>, mapped: &mu
             v.extend((idx..end).map(|k| Nc { c: chars[k].0, cl: chars[k].1, cc: modified_class(props_of(chars[k].0, m_at(k))), m: m_at(k) }));
         } else {
             for k in idx..end {
-                decompose_one(&mut v, chars[k], m_at(k), false);
+                decompose_one(&mut v, chars[k], m_at(k), always);
             }
         }
         idx = end;
@@ -645,6 +659,13 @@ pub(crate) fn normalize(font: &Font, chars: &mut Vec<(char, usize)>, mapped: &mu
             i = end + 1;
         }
         // compose: a mark with the letter before it, when nothing between blocks it
+        if always {
+            *chars = v.iter().map(|x| (x.c, x.cl)).collect();
+            if tagged {
+                *mapped = v.iter().map(|x| x.m).collect();
+            }
+            return;
+        }
         let mut w = 0usize;
         let mut starter: Option<usize> = None;
         for r in 0..v.len() {
@@ -1170,6 +1191,7 @@ fn compile(font: &Font, iso: [u8; 4], rtl: bool, vertical: bool, o: &ShapeOption
         Complex::Khmer(_) => khmer_plan(o.features),
         Complex::Myanmar => myanmar_plan(o.features),
         Complex::Use { .. } => use_plan(rtl, vertical, o.features),
+        Complex::None if kind == Kind::Hangul => hangul_plan(rtl, vertical, o.features),
         Complex::None => gsub_plan(joining, rtl, vertical, o.features),
     };
     let stages = match &gsub {
@@ -1335,6 +1357,23 @@ fn indic_plan(user: &[([u8; 4], u32)]) -> Vec<Stage> {
 /// The Myanmar shaper's stages: syllables found after the direction's features; `locl` and `ccmp`;
 /// reordering; `rphf`, `pref`, `blwf` and `pstf` each alone within its syllable (ZWJ matched as written);
 /// the presentation features with the common ones.
+/// Hangul's stages: the jamo's features (`ljmo`, `vjmo`, `tjmo`, each on the jamo the shaper marked) with
+/// the common ones, `calt` on all but jamo.
+fn hangul_plan(rtl: bool, vertical: bool, user: &[([u8; 4], u32)]) -> Vec<Stage> {
+    use crate::hangul::{M_CALT, M_LJMO, M_TJMO, M_VJMO};
+    let mut plan = gsub_plan(false, rtl, vertical, &[]);
+    let first = &mut plan[1].feats;
+    first.splice(2..2, [spec(b"ljmo", M_LJMO), spec(b"vjmo", M_VJMO), spec(b"tjmo", M_TJMO)]);
+    for f in first.iter_mut().filter(|f| &f.tag == b"calt") {
+        f.feat.mask = M_CALT;
+    }
+    if vertical {
+        first.push(spec(b"calt", M_CALT));
+    }
+    add_user(&mut plan, user);
+    plan
+}
+
 /// The USE's stages (HarfBuzz's): clusters found after the direction's features; `locl`, `ccmp`,
 /// `nukt`, `akhn` within the cluster; `rphf` on its first glyphs, the reph recorded; `pref`, recorded;
 /// the basic features; the reordering; the joining forms; the presentation features with the common ones.

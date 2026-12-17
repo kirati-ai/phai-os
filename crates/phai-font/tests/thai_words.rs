@@ -272,7 +272,7 @@ fn can_shape_says_what_is_done() {
     assert!(can_shape(&deva, *b"Deva"));
     // a font made for no script in particular (DFLT): HarfBuzz's default shaper, done
     assert!(can_shape(&noto, *b"Tibt"));
-    // the Universal Shaping Engine's scripts in a font not made for DFLT: done; Hangul's shaper: not yet
+    // the Universal Shaping Engine's scripts in a font not made for DFLT, and Hangul's shaper: done
     let mut bytes = std::fs::read(dir.join("../../assets/fonts/NotoSansThai-Regular.ttf")).unwrap();
     for i in 0..bytes.len() - 3 {
         if &bytes[i..i + 4] == b"GSUB" {
@@ -283,7 +283,7 @@ fn can_shape_says_what_is_done() {
     assert!(can_shape(&bare, *b"Tibt"));
     assert!(can_shape(&bare, *b"Java"));
     assert!(can_shape(&bare, *b"Thai"));
-    assert!(!can_shape(&noto, *b"Hang"));
+    assert!(can_shape(&noto, *b"Hang"));
     // a variable font's instance: yes with HVAR across the line, not top to bottom (VVAR)
     if let Ok(bytes) = std::fs::read("C:/Windows/Fonts/bahnschrift.ttf") {
         let mut bahn = Font::parse(bytes).unwrap();
@@ -348,6 +348,28 @@ fn variable_instances_match_the_reference() {
             ("cascadia-wght200", "C:/Windows/Fonts/CascadiaCode.ttf@wght=200", L),
             ("cascadia-wght700", "C:/Windows/Fonts/CascadiaCode.ttf@wght=700", L),
             ("cascadia-wght457", "C:/Windows/Fonts/CascadiaCode.ttf@wght=457", L),
+        ],
+    );
+    assert!(bad.is_empty(), "{} of {words} differ:\n{}", bad.len(), bad.iter().take(30).cloned().collect::<Vec<_>>().join("\n"));
+}
+
+/// Hangul's shaper (tests/hangul-words): modern and old Hangul in Malgun Gothic (regular, bold, top to
+/// bottom, GSUB hidden) and in Arial (no Korean): syllables composed from jamo and split into them, an
+/// LV syllable with a trailing consonant, old jamo for `ljmo`/`vjmo`/`tjmo`, tone marks before their
+/// syllable or on a dotted circle, fillers, marks on syllables. Against HarfRust.
+#[test]
+fn hangul_matches_the_reference() {
+    use phai_font::shaper::Direction::*;
+    let nogsub = "C:/Windows/Fonts/malgun.ttf|GSUB>XSUB";
+    let (words, bad) = compare(
+        "hangul-words",
+        &[
+            ("malgun", "C:/Windows/Fonts/malgun.ttf", LeftToRight),
+            ("malgunbd", "C:/Windows/Fonts/malgunbd.ttf", LeftToRight),
+            ("malgun-ttb", "C:/Windows/Fonts/malgun.ttf", TopToBottom),
+            ("malgun-nogsub", nogsub, LeftToRight),
+            ("arial", "C:/Windows/Fonts/arial.ttf", LeftToRight),
+            ("arial-ttb", "C:/Windows/Fonts/arial.ttf", TopToBottom),
         ],
     );
     assert!(bad.is_empty(), "{} of {words} differ:\n{}", bad.len(), bad.iter().take(30).cloned().collect::<Vec<_>>().join("\n"));

@@ -149,6 +149,14 @@ pub fn conjunct_break(c: char) -> u8 {
 pub fn default_ignorable(c: char) -> bool {
     flags(c) & 256 != 0
 }
+/// The invisible characters a shaper hides, HarfBuzz's choice from Default_Ignorable_Code_Point: the
+/// Hangul fillers (U+115F, U+1160, U+3164, U+FFA0) are drawn (old Hangul shows them), and so are the
+/// shorthand format controls; noncharacters and unassigned ignorables of planes 0 and 14 hidden.
+pub fn shaping_ignorable(c: char) -> bool {
+    matches!(c as u32,
+        0x00AD | 0x034F | 0x061C | 0x17B4..=0x17B5 | 0x180B..=0x180F | 0x200B..=0x200F | 0x202A..=0x202E
+        | 0x2060..=0x206F | 0xFE00..=0xFE0F | 0xFEFF | 0xFFF0..=0xFFF8 | 0x1D173..=0x1D17A | 0xE0000..=0xE0FFF)
+}
 /// General_Category Mn or Me: a mark with no width of its own.
 pub fn nonspacing_mark(c: char) -> bool {
     flags(c) & 512 != 0
