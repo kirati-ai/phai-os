@@ -58,7 +58,7 @@ pub fn shape_run(font: &Font, text: &str, base: usize) -> Vec<(Info, Pos)> {
             let id = font.glyph(c);
             // no GDEF: a Thai mark is still a mark
             let k = class(id);
-            Info { id, cluster: cl, class: if k == 0 && is_thai_mark(c) { 3 } else { k } }
+            Info { id, cluster: cl, class: if k == 0 && is_thai_mark(c) { 3 } else { k }, ..Default::default() }
         })
         .collect();
     let script = if text.chars().any(|c| ('\u{0E00}'..='\u{0E7F}').contains(&c)) { b"thai" } else { b"latn" };

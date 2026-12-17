@@ -205,6 +205,37 @@ pub fn compose(a: char, b: char) -> Option<char> {
     char::from_u32(COMPOSE[i].2)
 }
 
+/// Joining_Type (Unicode 9.2, ArabicShaping.txt): how a letter of a joining script joins its neighbours.
+pub mod jt {
+    /// Non_Joining.
+    pub const U: u8 = 0;
+    /// Transparent: marks, skipped over when joining.
+    pub const T: u8 = 1;
+    /// Join_Causing (ZWJ, TATWEEL's kin).
+    pub const C: u8 = 2;
+    /// Dual_Joining.
+    pub const D: u8 = 3;
+    /// Left_Joining: joins the letter after it only.
+    pub const L: u8 = 4;
+    /// Right_Joining: joins the letter before it only.
+    pub const R: u8 = 5;
+}
+
+pub fn joining_type(c: char) -> u8 {
+    find(&JT_START, &JT_VAL, c)
+}
+
+/// Joining_Group as Syriac's final forms need it: 1 ALAPH, 2 DALATH RISH, 0 any other.
+pub fn joining_group(c: char) -> u8 {
+    find(&JG_START, &JG_VAL, c)
+}
+
+/// Indic_Syllabic_Category (IndicSyllabicCategory.txt), by its long name: `Consonant`, `Virama`,
+/// `Vowel_Dependent`, `Nukta`, `Other`...
+pub fn indic_category(c: char) -> &'static str {
+    INSC_NAMES[find(&INSC_START, &INSC_VAL, c) as usize]
+}
+
 /// The OpenType script tag for an ISO 15924 code (OpenType's script tag registry): most are the code in
 /// lower case; a few differ. `DFLT` for common, inherited and unknown.
 pub fn opentype_script(iso: [u8; 4]) -> [u8; 4] {
@@ -259,11 +290,21 @@ mod tests {
         assert_eq!(compose('가', '\u{11A8}'), Some('각'));
         assert_eq!(compose('\u{1100}', '\u{1161}'), Some('가'));
         assert_eq!(compose('A', '\u{030A}'), Some('Å'), "not the excluded ANGSTROM SIGN");
+        assert_eq!(joining_type('\u{0628}'), jt::D, "BEH");
+        assert_eq!(joining_type('\u{0627}'), jt::R, "ALEF");
+        assert_eq!(joining_type('\u{064E}'), jt::T, "FATHA");
+        assert_eq!(joining_type('\u{200D}'), jt::C, "ZWJ");
+        assert_eq!(joining_type('a'), jt::U);
+        assert_eq!(joining_group('\u{0710}'), 1, "SYRIAC ALAPH");
+        assert_eq!(indic_category('\u{0915}'), "Consonant");
+        assert_eq!(indic_category('\u{094D}'), "Virama");
+        assert_eq!(indic_category('\u{093F}'), "Vowel_Dependent");
+        assert_eq!(indic_category('a'), "Other");
     }
 
     #[test]
     fn tables_are_sorted_and_cover_everything() {
-        for s in [&LB_START[..], &GCB_START[..], &FLAGS_START[..], &SCRIPT_START[..], &CCC_START[..]] {
+        for s in [&LB_START[..], &GCB_START[..], &FLAGS_START[..], &SCRIPT_START[..], &CCC_START[..], &JT_START[..], &JG_START[..], &INSC_START[..]] {
             assert_eq!(s[0], 0);
             assert!(s.windows(2).all(|w| w[0] < w[1]));
         }

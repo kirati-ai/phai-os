@@ -89,6 +89,32 @@ fn script_tags(iso: [u8; 4]) -> Vec<[u8; 4]> {
     v
 }
 
+/// Invisible characters GSUB still matches (HarfBuzz's): ZWNJ and ZWJ, which joining and ligatures
+/// read; Mongolian's free variation selectors; tag characters; the combining grapheme joiner.
+fn visible_to_gsub(c: char) -> bool {
+    matches!(c, '\u{200C}' | '\u{200D}' | '\u{180B}'..='\u{180D}' | '\u{180F}' | '\u{E0020}'..='\u{E007F}' | '\u{034F}')
+}
+
+/// A combining grapheme joiner that keeps no marks apart (the class before it no more than the one
+/// after, or no mark after) is skipped by GSUB like any invisible character.
+fn unhide_cgj(chars: &[(char, usize)], buf: &mut [Info]) {
+    for i in 1..chars.len().saturating_sub(1) {
+        if chars[i].0 == '\u{034F}' {
+            let (last, next) = (modified_class(chars[i - 1].0), modified_class(chars[i + 1].0));
+            if next == 0 || last <= next {
+                buf[i].ign = 3;
+            }
+        }
+    }
+}
+
+/// The font's GSUB names one of these scripts.
+fn font_has_script(font: &Font, tags: &[[u8; 4]]) -> bool {
+    let Some(t) = font.table(b"GSUB") else { return false };
+    let list = crate::from(t, crate::u16be(t, 4) as usize);
+    (0..crate::u16be(list, 0) as usize).any(|k| list.get(2 + k * 6..6 + k * 6).is_some_and(|tag| tags.iter().any(|w| w[..] == *tag)))
+}
+
 /// The run's script: the first character with a script of its own (not common or inherited).
 pub fn script_of(text: &str) -> [u8; 4] {
     text.chars().map(ucd::script).find(|s| !matches!(s, b"Zyyy" | b"Zinh" | b"Zzzz")).unwrap_or(*b"Zyyy")
@@ -133,44 +159,30 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
             _ => chars.push((c, i)),
         }
     }
-    normalize(font, &mut chars);
+    let scripts = script_tags(iso);
+    // joining scripts are joined when set horizontally, and (but Arabic) when the font knows the script
+    let joining = JOINING_SCRIPTS.contains(&&iso) && !vertical && (iso == *b"Arab" || font_has_script(font, &scripts));
+    normalize(font, &mut chars, NormMode::Composed, joining);
     // glyphs (4)
     let gdef = font.table(b"GDEF").unwrap_or(&[]);
     let has_classes = crate::u16be(gdef, 4) != 0;
-    let mut hidden_clusters: Vec<usize> = chars.iter().filter(|c| ucd::default_ignorable(c.0)).map(|c| c.1).collect();
-    hidden_clusters.sort_unstable();
-    // invisible glyphs skipped over by GSUB's matching (but ZWJ and ZWNJ, which ligatures and joining read)
-    // and by GPOS's (all)
-    let hide_gsub: Vec<(usize, u16)> = chars.iter().filter(|c| ucd::default_ignorable(c.0) && !matches!(c.0, '\u{200C}' | '\u{200D}')).map(|c| (c.1, font.glyph(c.0))).collect();
+    let forms = if joining { joining_forms(&chars) } else { vec![0; chars.len()] };
     let mut buf: Vec<Info> = chars
         .iter()
-        .map(|&(c, cl)| {
+        .zip(&forms)
+        .map(|(&(c, cl), &mask)| {
             let id = font.glyph(c);
             let class = if has_classes { crate::ot::Gdef(gdef).class(id) } else if ucd::nonspacing_mark(c) { 3 } else { 1 };
-            Info { id, cluster: cl, class }
+            // invisible glyphs skipped over by GPOS's matching, and by GSUB's but ZWJ and ZWNJ
+            let ign = if !ucd::default_ignorable(c) { 0 } else if visible_to_gsub(c) { 1 } else { 3 };
+            Info { id, cluster: cl, class, mask, ign, ..Default::default() }
         })
         .collect();
-    // the glyph each character had, to know a hidden one still stands alone after GSUB
-    let scripts = script_tags(iso);
-    let mut feats: Vec<([u8; 4], u32)> = Vec::new();
-    let on = |t: &[u8; 4]| (*t, 1u32);
-    feats.extend([b"rvrn", b"ccmp", b"locl", b"rlig"].map(on));
-    if rtl {
-        feats.extend([b"rtla", b"rtlm"].map(on));
-    } else {
-        feats.extend([b"ltra", b"ltrm"].map(on));
-    }
-    if vertical {
-        feats.extend([b"vert", b"vrt2"].map(on));
-    } else {
-        feats.extend([b"rclt", b"calt", b"clig", b"liga"].map(on));
-    }
-    feats.extend_from_slice(o.features);
+    unhide_cgj(&chars, &mut buf);
+    let plan = gsub_plan(joining, rtl, vertical, o.features);
     if let Some(t) = font.table(b"GSUB") {
-        let gsub = Table::new(t, gdef, false).with_hidden(hide_gsub);
-        for (l, v) in gsub.lookups_for(&scripts, o.language, &feats) {
-            gsub.substitute_value(l, &mut buf, v, &|_| true);
-        }
+        let gsub = Table::new(t, gdef, false).right_to_left(rtl);
+        apply_stages(&gsub, &scripts, o.language, &plan, &mut buf);
     }
     // positions (6)
     let line = font.ascender as i32 - font.descender as i32;
@@ -178,17 +190,17 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
         .iter()
         .map(|g| if vertical { Pos { y_adv: -font.v_advance(g.id).map(i32::from).unwrap_or(line), ..Default::default() } } else { Pos { x_adv: font.advance(g.id) as i32, ..Default::default() } })
         .collect();
+    let on = |t: &[u8; 4]| (*t, 1u32);
     let mut gfeats: Vec<([u8; 4], u32)> = [b"abvm", b"blwm", b"mark", b"mkmk"].map(on).to_vec();
     if vertical {
         gfeats.push(on(b"vkrn"));
     } else {
-        gfeats.extend([b"kern", b"dist"].map(on));
+        gfeats.extend([b"kern", b"dist", b"curs"].map(on));
     }
     gfeats.extend_from_slice(o.features);
-    let hide_gpos: Vec<(usize, u16)> = buf.iter().filter(|g| is_hidden(g, &hidden_clusters, text, font)).map(|g| (g.cluster, g.id)).collect();
     let mut gpos_kerns = false;
     if let Some(t) = font.table(b"GPOS") {
-        let gpos = Table::new(t, gdef, true).with_hidden(hide_gpos.clone());
+        let gpos = Table::new(t, gdef, true).right_to_left(rtl);
         gpos_kerns = !gpos.lookups_for(&scripts, o.language, &[(*b"kern", 1)]).is_empty();
         for (l, _) in gpos.lookups_for(&scripts, o.language, &gfeats) {
             gpos.position(l, &buf, &mut pos);
@@ -198,7 +210,7 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
     let kern_on = !vertical && gfeats.iter().rev().find(|f| &f.0 == b"kern").is_some_and(|f| f.1 != 0);
     if !gpos_kerns && kern_on {
         if let Some(t) = font.table(b"kern") {
-            kern_table(t, &buf, &mut pos, &|g: &Info| g.class == 3 || hide_gpos.binary_search(&(g.cluster, g.id)).is_ok());
+            kern_table(t, &buf, &mut pos, &|g: &Info| g.class == 3 || g.ign & 1 != 0);
         }
     }
     // marks without advances (7)
@@ -214,7 +226,7 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
     let space = font.glyph(' ');
     let mut keep = vec![true; buf.len()];
     for (k, g) in buf.iter_mut().enumerate() {
-        if is_hidden(g, &hidden_clusters, text, font) {
+        if g.ign & 1 != 0 {
             if space != 0 {
                 g.id = space;
                 pos[k] = Pos { attach: None, ..Default::default() };
@@ -235,6 +247,11 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
         pen[i] = (x, y);
         x += pos[i].x_adv;
         y += pos[i].y_adv;
+    }
+    // cursive chains: each glyph's y rides on its parent's
+    let mut done = vec![false; n];
+    for i in 0..n {
+        cursive_y(&mut pos, &mut done, i, 0);
     }
     let mut abs = vec![(0i32, 0i32); n];
     for i in 0..n {
@@ -260,85 +277,238 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
         .collect()
 }
 
-/// A glyph that is still an invisible character alone: its cluster is one, and it is the glyph the font's
-/// `cmap` gives that character (not taken into a ligature).
-fn is_hidden(g: &Info, hidden_clusters: &[usize], text: &str, font: &Font) -> bool {
-    hidden_clusters.binary_search(&g.cluster).is_ok() && text.get(g.cluster..).and_then(|t| t.chars().next()).is_some_and(|c| ucd::default_ignorable(c) && font.glyph(c) == g.id)
+/// How marks are normalized (HarfBuzz's modes, which Servo's text expects).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum NormMode {
+    /// A letter the font draws is kept whole unless marks follow it (most scripts).
+    Composed,
+    /// Every letter is decomposed when the font draws its parts (Indic, Khmer, Myanmar, USE).
+    ComposedNoShortCircuit,
 }
 
-/// Canonical decomposition all the way down (at most 8 steps: Unicode's are 4 at most).
-fn full_decompose(c: char, out: &mut Vec<char>, depth: u32) {
-    match ucd::decompose(c) {
-        Some((a, b)) if depth < 8 => {
-            full_decompose(a, out, depth + 1);
-            if let Some(b) = b {
-                full_decompose(b, out, depth + 1);
-            }
-        }
-        _ => out.push(c),
+/// HarfBuzz's "modified" combining classes: Hebrew's points in the order of the SBL Hebrew manual,
+/// Arabic's SHADDA first (Unicode's normalization FAQ 8, 9), Telugu's length marks before the virama,
+/// Thai's SARA U and UU before PHINTHU, Tibetan's sign u before sign i. Others as Unicode says.
+pub(crate) fn modified_class(c: char) -> u8 {
+    const HEBREW_ARABIC: [u8; 27] = [22, 15, 16, 17, 23, 18, 19, 20, 21, 14, 24, 12, 25, 13, 10, 11, 26, 28, 29, 30, 31, 32, 33, 27, 34, 35, 36];
+    match ucd::combining_class(c) {
+        k @ 10..=36 => HEBREW_ARABIC[(k - 10) as usize],
+        84 => 4,
+        91 => 5,
+        103 => 3,
+        130 => 132,
+        132 => 131,
+        k => k,
     }
 }
 
-/// HarfBuzz's normalization for fonts (its "composed diacritics" mode, from UAX #15): a character the
-/// font cannot draw is decomposed when the font draws all its parts; marks are put in combining-class
-/// order (their clusters made one when they move); a mark is composed with its letter when the font
-/// draws the composite. Linear: a run of marks is sorted only when out of order, at most 32 at a time.
-fn normalize(font: &Font, chars: &mut Vec<(char, usize)>) {
-    let mut out: Vec<(char, usize)> = Vec::with_capacity(chars.len());
-    let mut parts = Vec::new();
-    for &(c, cl) in chars.iter() {
-        if font.has(c) || ucd::decompose(c).is_none() {
-            out.push((c, cl));
-            continue;
+/// Arabic's modifier combining marks (UAX #53 table 1): moved before the other marks of their class.
+const ARABIC_MCM: [char; 14] = ['\u{0654}', '\u{0655}', '\u{0658}', '\u{06DC}', '\u{06E3}', '\u{06E7}', '\u{06E8}', '\u{08CA}', '\u{08CB}', '\u{08CD}', '\u{08CE}', '\u{08CF}', '\u{08D3}', '\u{08F3}'];
+
+fn is_variation_selector(c: char) -> bool {
+    matches!(c, '\u{180B}'..='\u{180D}' | '\u{180F}' | '\u{FE00}'..='\u{FE0F}' | '\u{E0100}'..='\u{E01EF}')
+}
+
+/// One character being normalized: itself, its cluster, its (modified) combining class.
+#[derive(Clone, Copy)]
+struct Nc {
+    c: char,
+    cl: usize,
+    cc: u8,
+}
+
+/// Decomposes `ab` into `out` the way HarfBuzz does: the second part must be in the font; the first is
+/// taken whole when the font has it and `shortest`, else decomposed further if it can be. The parts
+/// written, 0 for none.
+fn decompose_into(font: &Font, ab: char, cl: usize, shortest: bool, out: &mut Vec<Nc>, depth: u32) -> usize {
+    let Some((a, b)) = ucd::decompose(ab).filter(|_| depth < 8) else { return 0 };
+    if b.is_some_and(|b| !font.has(b)) {
+        return 0;
+    }
+    let push = |out: &mut Vec<Nc>, c: char| out.push(Nc { c, cl, cc: modified_class(c) });
+    let has_a = font.has(a);
+    if shortest && has_a {
+        push(out, a);
+        b.map(|b| push(out, b));
+        return 1 + b.is_some() as usize;
+    }
+    let mark = out.len();
+    let n = decompose_into(font, a, cl, shortest, out, depth + 1);
+    if n > 0 {
+        b.map(|b| push(out, b));
+        return n + b.is_some() as usize;
+    }
+    out.truncate(mark);
+    if has_a {
+        push(out, a);
+        b.map(|b| push(out, b));
+        return 1 + b.is_some() as usize;
+    }
+    0
+}
+
+/// HarfBuzz's normalization for fonts (UAX #15 shaped for what a font draws): a letter is decomposed
+/// when the font draws its parts (when marks follow it, or always in `ComposedNoShortCircuit`; alone
+/// only when the font lacks it); runs of marks are put in (modified) combining-class order, the
+/// clusters of what moved made one; Arabic's modifier marks go first (UAX #53); then a mark is composed
+/// with its letter when the font draws the composite, the clusters between made one. Linear: a run of
+/// more than 32 marks is left as it is.
+pub(crate) fn normalize(font: &Font, chars: &mut Vec<(char, usize)>, mode: NormMode, arabic: bool) {
+    let n = chars.len();
+    let is_mark = |i: usize| ucd::mark(chars[i].0);
+    let mut v: Vec<Nc> = Vec::with_capacity(n + n / 4);
+    let mut all_simple = true;
+    let decompose_one = |v: &mut Vec<Nc>, (c, cl): (char, usize), shortest: bool| {
+        if shortest && font.has(c) {
+            v.push(Nc { c, cl, cc: modified_class(c) });
+        } else if decompose_into(font, c, cl, shortest, v, 0) == 0 {
+            v.push(Nc { c, cl, cc: modified_class(c) });
         }
-        parts.clear();
-        full_decompose(c, &mut parts, 0);
-        if parts.iter().all(|&p| font.has(p)) {
-            out.extend(parts.iter().map(|&p| (p, cl)));
+    };
+    let short = mode == NormMode::Composed;
+    let mut idx = 0;
+    while idx < n {
+        // letters with no marks after them, but the last (the marks' letter)
+        let mut end = idx + 1;
+        while end < n && !is_mark(end) {
+            end += 1;
+        }
+        if end < n {
+            end -= 1;
+        }
+        while idx < end {
+            decompose_one(&mut v, chars[idx], short);
+            idx += 1;
+        }
+        if idx == n {
+            break;
+        }
+        all_simple = false;
+        // a letter and its marks: decomposed so the marks can find their places
+        end = idx + 1;
+        while end < n && is_mark(end) {
+            end += 1;
+        }
+        if chars[idx..end].iter().any(|c| is_variation_selector(c.0)) {
+            v.extend(chars[idx..end].iter().map(|&(c, cl)| Nc { c, cl, cc: modified_class(c) }));
         } else {
-            out.push((c, cl));
-        }
-    }
-    let mut i = 0;
-    while i < out.len() {
-        if ucd::combining_class(out[i].0) == 0 {
-            i += 1;
-            continue;
-        }
-        let mut e = i;
-        while e < out.len() && e - i < 32 && ucd::combining_class(out[e].0) != 0 {
-            e += 1;
-        }
-        if out[i..e].windows(2).any(|w| ucd::combining_class(w[0].0) > ucd::combining_class(w[1].0)) {
-            out[i..e].sort_by_key(|c| ucd::combining_class(c.0));
-            let low = out[i..e].iter().map(|c| c.1).min().unwrap_or(0);
-            for c in &mut out[i..e] {
-                c.1 = low;
+            for k in idx..end {
+                decompose_one(&mut v, chars[k], false);
             }
         }
-        i = e.max(i + 1);
+        idx = end;
     }
-    let mut res: Vec<(char, usize)> = Vec::with_capacity(out.len());
-    let mut starter: Option<usize> = None;
-    for (c, cl) in out {
-        let cc = ucd::combining_class(c);
-        if let Some(si) = starter {
-            let last = res.len() - 1;
-            let unblocked = last == si || ucd::combining_class(res[last].0) < cc;
-            if ucd::mark(c) && unblocked {
-                if let Some(k) = ucd::compose(res[si].0, c).filter(|&k| font.has(k)) {
-                    res[si].0 = k;
-                    res[si].1 = res[si].1.min(cl);
-                    continue;
+    if !all_simple {
+        let cl: fn(&mut Nc) -> &mut usize = |x| &mut x.cl;
+        let mut i = 0;
+        while i < v.len() {
+            if v[i].cc == 0 {
+                i += 1;
+                continue;
+            }
+            let mut end = i + 1;
+            while end < v.len() && v[end].cc != 0 {
+                end += 1;
+            }
+            if end - i <= 32 {
+                // a stable insertion sort; what moves takes the clusters it passed into its own
+                for k in i + 1..end {
+                    let item = v[k];
+                    let mut j = k;
+                    while j > i && v[j - 1].cc > item.cc {
+                        j -= 1;
+                    }
+                    if j != k {
+                        crate::ot::merge_by(&mut v, j, k + 1, cl);
+                        v[j..=k].rotate_right(1);
+                    }
+                }
+                if arabic {
+                    reorder_arabic_mcm(&mut v, i, end);
                 }
             }
+            i = end + 1;
         }
-        if cc == 0 {
-            starter = Some(res.len());
+        // compose: a mark with the letter before it, when nothing between blocks it
+        let mut w = 0usize;
+        let mut starter: Option<usize> = None;
+        for r in 0..v.len() {
+            let cur = v[r];
+            if let Some(s) = starter.filter(|_| ucd::mark(cur.c)) {
+                if s == w - 1 || v[w - 1].cc < cur.cc {
+                    if let Some(k) = ucd::compose(v[s].c, cur.c).filter(|&k| font.has(k)) {
+                        v[w] = cur;
+                        merge_out(&mut v, s, w + 1, r + 1);
+                        v[s].c = k;
+                        v[s].cc = modified_class(k);
+                        continue;
+                    }
+                }
+            }
+            v[w] = cur;
+            w += 1;
+            if cur.cc == 0 {
+                starter = Some(w - 1);
+            }
         }
-        res.push((c, cl));
+        v.truncate(w);
     }
-    *chars = res;
+    chars.clear();
+    chars.extend(v.iter().map(|x| (x.c, x.cl)));
+}
+
+/// While composing: the written `v[start..end]` (the last being the mark composed away) made one
+/// cluster, reaching into the unread `v[rest..]` and back over the written ones that share an end's.
+fn merge_out(v: &mut [Nc], mut start: usize, end: usize, rest: usize) {
+    let low = v[start..end].iter().map(|x| x.cl).min().unwrap_or(0);
+    let last = v[end - 1].cl;
+    let mut k = rest;
+    while k < v.len() && v[k].cl == last {
+        v[k].cl = low;
+        k += 1;
+    }
+    if v[start].cl != low {
+        while start > 0 && v[start - 1].cl == v[start].cl {
+            start -= 1;
+        }
+    }
+    for x in &mut v[start..end] {
+        x.cl = low;
+    }
+}
+
+/// Arabic's modifier combining marks of class 220 or 230 moved to the front of the run of marks
+/// (UAX #53, "Arabic Mark Rendering"), their clusters made one with what they passed; the marks before
+/// them take classes 25 and 26 (HarfBuzz's) so the run is still in order.
+fn reorder_arabic_mcm(v: &mut [Nc], mut start: usize, end: usize) {
+    let mut i = start;
+    for cc in [220u8, 230] {
+        while i < end && v[i].cc < cc {
+            i += 1;
+        }
+        if i == end {
+            break;
+        }
+        if v[i].cc > cc {
+            continue;
+        }
+        let mut j = i;
+        while j < end && v[j].cc == cc && ARABIC_MCM.contains(&v[j].c) {
+            j += 1;
+        }
+        if i == j {
+            continue;
+        }
+        crate::ot::merge_by(v, start, j, |x: &mut Nc| &mut x.cl);
+        v[start..j].rotate_left(i - start);
+        let new_start = start + j - i;
+        let new_cc = if cc == 220 { 25 } else { 26 };
+        for x in &mut v[start..new_start] {
+            x.cc = new_cc;
+        }
+        start = new_start;
+        i = j;
+    }
 }
 
 /// The `kern` table (OpenType 1.9, Microsoft's version 0; subtables of format 0, horizontal, not
@@ -492,5 +662,176 @@ mod tests {
         assert_eq!(language_tag(""), None);
         assert_eq!(&script_of("12 ไผ่"), b"Thai");
         assert_eq!(&script_of("12 !"), b"Zyyy");
+    }
+
+    fn forms(t: &str) -> Vec<u32> {
+        joining_forms(&t.char_indices().map(|(i, c)| (c, i)).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn joining_forms_by_the_state_machine() {
+        // Arabic: BEH alone, two, three; a mark passed over; ALEF joins back only; LAM-ALEF; ZWNJ breaks
+        assert_eq!(forms("ب"), [ISOL]);
+        assert_eq!(forms("بب"), [INIT, FINA]);
+        assert_eq!(forms("ببب"), [INIT, MEDI, FINA]);
+        assert_eq!(forms("بَب"), [INIT, 0, FINA]);
+        assert_eq!(forms("ابا"), [ISOL, INIT, FINA]);
+        assert_eq!(forms("ب\u{200C}ب"), [ISOL, 0, ISOL]);
+        assert_eq!(forms("ب\u{200D}"), [INIT, FINA]);
+        assert_eq!(forms("b ب"), [0, 0, ISOL]);
+        // Syriac ALAPH (Unicode 9.3): after a joining letter final then MED2, alone FIN2, after DALATH FIN3
+        assert_eq!(forms("ܐ"), [ISOL]);
+        assert_eq!(forms("ܒܐ"), [INIT, FINA]);
+        assert_eq!(forms("ܒܐܒ"), [INIT, MED2, ISOL]);
+        assert_eq!(forms("ܐܐ"), [ISOL, FIN2]);
+        assert_eq!(forms("ܕܐ"), [ISOL, FIN3]);
+        // Mongolian: a free variation selector takes its letter's form
+        assert_eq!(forms("ᠭ\u{180B}ᠠ"), [INIT, INIT, FINA]);
+    }
+}
+
+/// Scripts whose letters join (HarfBuzz's Arabic shaper serves them): Arabic, Syriac, Mongolian, N'Ko,
+/// Phags-pa, Mandaic, Manichaean, Psalter Pahlavi, Adlam, Hanifi Rohingya, Sogdian, Chorasmian, Old Uyghur.
+const JOINING_SCRIPTS: [&[u8; 4]; 13] = [b"Arab", b"Syrc", b"Mong", b"Nkoo", b"Phag", b"Mand", b"Mani", b"Phlp", b"Adlm", b"Rohg", b"Sogd", b"Chrs", b"Ougr"];
+
+/// The joining forms' masks, one bit a feature.
+const ISOL: u32 = 1;
+const FINA: u32 = 2;
+const FIN2: u32 = 4;
+const FIN3: u32 = 8;
+const MEDI: u32 = 16;
+const MED2: u32 = 32;
+const INIT: u32 = 64;
+const FORM_FEATURES: [(&[u8; 4], u32); 7] = [(b"isol", ISOL), (b"fina", FINA), (b"fin2", FIN2), (b"fin3", FIN3), (b"medi", MEDI), (b"med2", MED2), (b"init", INIT)];
+
+/// Each character's joining form (Unicode 9.2, "Cursive Joining", and 9.3's Syriac ALAPH forms), by
+/// the state machine HarfBuzz uses: a letter joins the one before it when that one joins forward
+/// (D, L, C) and it joins back (D, R, C); marks (T) are passed over. The bit of the form's feature, 0
+/// for none.
+fn joining_forms(chars: &[(char, usize)]) -> Vec<u32> {
+    use ucd::jt;
+    const NONE: u32 = 0;
+    // [state][column] = (the previous letter's form, this one's, next state); columns: U, L, R, D,
+    // ALAPH, DALATH/RISH; C counts as D
+    #[rustfmt::skip]
+    const TABLE: [[(u32, u32, u8); 6]; 7] = [
+        // 0: the letter before does not join
+        [(NONE, NONE, 0), (NONE, ISOL, 2), (NONE, ISOL, 1), (NONE, ISOL, 2), (NONE, ISOL, 1), (NONE, ISOL, 6)],
+        // 1: R, ALAPH or DALATH/RISH, not joining forward
+        [(NONE, NONE, 0), (NONE, ISOL, 2), (NONE, ISOL, 1), (NONE, ISOL, 2), (NONE, FIN2, 5), (NONE, ISOL, 6)],
+        // 2: D or L, isolated so far, joining forward
+        [(NONE, NONE, 0), (NONE, ISOL, 2), (INIT, FINA, 1), (INIT, FINA, 3), (INIT, FINA, 4), (INIT, FINA, 6)],
+        // 3: D, final so far, joining forward
+        [(NONE, NONE, 0), (NONE, ISOL, 2), (MEDI, FINA, 1), (MEDI, FINA, 3), (MEDI, FINA, 4), (MEDI, FINA, 6)],
+        // 4: a final ALAPH
+        [(NONE, NONE, 0), (NONE, ISOL, 2), (MED2, ISOL, 1), (MED2, ISOL, 2), (MED2, FIN2, 5), (MED2, ISOL, 6)],
+        // 5: an ALAPH of form FIN2 or FIN3
+        [(NONE, NONE, 0), (NONE, ISOL, 2), (ISOL, ISOL, 1), (ISOL, ISOL, 2), (ISOL, FIN2, 5), (ISOL, ISOL, 6)],
+        // 6: DALATH or RISH
+        [(NONE, NONE, 0), (NONE, ISOL, 2), (NONE, ISOL, 1), (NONE, ISOL, 2), (NONE, FIN3, 5), (NONE, ISOL, 6)],
+    ];
+    let mut forms = vec![NONE; chars.len()];
+    let mut state = 0usize;
+    let mut prev: Option<usize> = None;
+    for (i, &(c, _)) in chars.iter().enumerate() {
+        let col = match (ucd::joining_type(c), ucd::joining_group(c)) {
+            (jt::T, _) => continue,
+            (_, 1) => 4,
+            (_, 2) => 5,
+            (jt::L, _) => 1,
+            (jt::R, _) => 2,
+            (jt::D | jt::C, _) => 3,
+            _ => 0,
+        };
+        let (before, this, next) = TABLE[state][col];
+        if let (Some(p), true) = (prev, before != NONE) {
+            forms[p] = before;
+        }
+        forms[i] = this;
+        prev = Some(i);
+        state = next as usize;
+    }
+    // Mongolian's free variation selectors take the form of the letter before them
+    for i in 1..chars.len() {
+        if matches!(chars[i].0, '\u{180B}'..='\u{180D}' | '\u{180F}') {
+            forms[i] = forms[i - 1];
+        }
+    }
+    forms
+}
+
+/// A stage of GSUB features: (tag, value, the forms it applies to: 0 all glyphs).
+type Stage = Vec<([u8; 4], u32, u32)>;
+
+/// GSUB's features in the stages HarfBuzz applies them (OpenType's "Shaping and layout" order): `rvrn`
+/// alone first; then the run's direction; for joining scripts `ccmp`, `locl`, each joining form in its own
+/// stage, `rlig`; then the rest with the caller's. A feature named again stays in its first stage; the
+/// caller's value is the one kept.
+fn gsub_plan(joining: bool, rtl: bool, vertical: bool, user: &[([u8; 4], u32)]) -> Vec<Stage> {
+    let g = |t: &[u8; 4]| (*t, 1u32, 0u32);
+    let mut plan: Vec<Stage> = vec![vec![g(b"rvrn")]];
+    let mut first = if rtl { vec![g(b"rtla"), g(b"rtlm")] } else { vec![g(b"ltra"), g(b"ltrm")] };
+    if joining {
+        first.push(g(b"stch"));
+        plan.push(first);
+        plan.push(vec![g(b"ccmp"), g(b"locl")]);
+        for (t, m) in FORM_FEATURES {
+            plan.push(vec![(*t, 1, m)]);
+        }
+        plan.push(vec![g(b"rlig")]);
+        plan.push(vec![g(b"calt"), g(b"rclt"), g(b"liga"), g(b"clig"), g(b"mset")]);
+    } else {
+        first.extend([g(b"ccmp"), g(b"locl"), g(b"rlig")]);
+        if vertical {
+            first.extend([g(b"vert"), g(b"vrt2")]);
+        } else {
+            first.extend([g(b"rclt"), g(b"calt"), g(b"clig"), g(b"liga")]);
+        }
+        plan.push(first);
+    }
+    for &(t, v) in user {
+        match plan.iter_mut().flatten().find(|f| f.0 == t) {
+            Some(f) => f.1 = v,
+            None => plan.last_mut().unwrap().push((t, v, 0)),
+        }
+    }
+    plan
+}
+
+/// Runs each stage's lookups, in the lookup list's order within the stage, each on the glyphs its
+/// features' forms allow.
+fn apply_stages(gsub: &Table, scripts: &[[u8; 4]], lang: Option<[u8; 4]>, plan: &[Stage], buf: &mut Vec<Info>) {
+    for stage in plan {
+        // lookup -> (value, forms: 0 all)
+        let mut lookups: std::collections::BTreeMap<u16, (u32, u32)> = std::collections::BTreeMap::new();
+        for &(tag, value, forms) in stage {
+            if value == 0 {
+                continue;
+            }
+            for (l, v) in gsub.lookups_for(scripts, lang, &[(tag, value)]) {
+                let e = lookups.entry(l).or_insert((v, forms));
+                e.0 = e.0.max(v);
+                e.1 = if e.1 == 0 || forms == 0 { 0 } else { e.1 | forms };
+            }
+        }
+        for (l, (v, forms)) in lookups {
+            if forms == 0 {
+                gsub.substitute_value(l, buf, v, &|_| true);
+            } else {
+                gsub.substitute_value(l, buf, v, &|g: &Info| g.mask & forms != 0);
+            }
+        }
+    }
+}
+
+/// A glyph's y offset with its cursive parents' added (once each; a chain longer than 64 or a loop stops).
+fn cursive_y(pos: &mut [Pos], done: &mut [bool], i: usize, depth: u32) {
+    if done[i] || depth > 64 {
+        return;
+    }
+    done[i] = true;
+    if let Some(p) = pos[i].cursive.filter(|&p| p < pos.len() && p != i) {
+        cursive_y(pos, done, p, depth + 1);
+        pos[i].y_off += pos[p].y_off;
     }
 }

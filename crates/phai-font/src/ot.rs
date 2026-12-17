@@ -7,13 +7,24 @@
 use crate::{from, i16be, u16be, u32be};
 
 /// A glyph being shaped.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Info {
     pub id: u16,
     /// Where its text starts (a byte offset).
     pub cluster: usize,
     /// GDEF class: 1 base, 2 ligature, 3 mark, 4 component; 0 unknown.
     pub class: u16,
+    /// Which glyph-specific features apply to it (Arabic's joining forms: the shaper's bits); kept
+    /// through substitutions.
+    pub mask: u32,
+    /// The ligature it is part of (0 none) and, for a mark inside one, the component it sits on (1 the
+    /// first; 0 the ligature itself): mark-to-ligature takes that component's anchor.
+    pub lig_id: u16,
+    pub lig_comp: u8,
+    /// An invisible character's glyph not yet substituted (Unicode's Default_Ignorable_Code_Point):
+    /// bit 1 skipped by GPOS's matching and hidden at the end, bit 2 also by GSUB's (all but ZWJ and
+    /// ZWNJ, which ligatures and joining read). A substitution clears it.
+    pub ign: u8,
 }
 
 /// A glyph's placement, in font units.
@@ -25,6 +36,8 @@ pub struct Pos {
     pub y_off: i32,
     /// Attached to an earlier glyph: (its index, dx, dy) from that glyph's origin.
     pub attach: Option<(usize, i32, i32)>,
+    /// Joined by cursive attachment (GPOS 3) to this glyph: its y offset rides on that glyph's.
+    pub cursive: Option<usize>,
 }
 
 pub fn coverage(t: &[u8], g: u16) -> Option<usize> {
@@ -146,9 +159,10 @@ pub struct Table<'a> {
     max_len: std::cell::Cell<usize>,
     /// The alternate an alternate substitution takes (the feature's value, 1 the first).
     alt: std::cell::Cell<u32>,
-    /// Invisible characters' glyphs (cluster, glyph), sorted: skipped over when matching, as if not
-    /// there (a soft hyphen between a kerning pair).
-    hidden: Vec<(usize, u16)>,
+    /// The run goes right to left (cursive attachment adjusts the other side).
+    rtl: bool,
+    /// The last ligature id given.
+    lig_ids: std::cell::Cell<u16>,
 }
 
 /// Steps and growth one shaping may take per glyph of text, and at least (the factors HarfBuzz
@@ -159,13 +173,12 @@ const LEAST: usize = 16384;
 
 impl<'a> Table<'a> {
     pub fn new(t: &'a [u8], gdef: &'a [u8], gpos: bool) -> Table<'a> {
-        Table { t, gdef: Gdef(gdef), gpos, ops: std::cell::Cell::new(usize::MAX), max_len: std::cell::Cell::new(usize::MAX), alt: std::cell::Cell::new(1), hidden: Vec::new() }
+        Table { t, gdef: Gdef(gdef), gpos, ops: std::cell::Cell::new(usize::MAX), max_len: std::cell::Cell::new(usize::MAX), alt: std::cell::Cell::new(1), rtl: false, lig_ids: std::cell::Cell::new(0) }
     }
 
-    /// Glyphs (cluster, glyph) to skip over when matching: invisible characters.
-    pub fn with_hidden(mut self, mut hidden: Vec<(usize, u16)>) -> Self {
-        hidden.sort_unstable();
-        self.hidden = hidden;
+    /// A run right to left.
+    pub fn right_to_left(mut self, rtl: bool) -> Self {
+        self.rtl = rtl;
         self
     }
 
@@ -237,12 +250,12 @@ impl<'a> Table<'a> {
         // each feature, and each feature table, read once: a broken font may name one feature
         // 65535 times or point every feature at one long table (found by phai-fuzz), so the work
         // stays within the table's own bytes
-        let mut seen_feature = vec![false; 1 << 16];
+        let mut seen_feature = std::collections::HashSet::new();
         let mut seen_table = std::collections::HashSet::new();
-        let mut wanted = vec![0u32; 1 << 16];
+        let mut wanted: std::collections::BTreeMap<u16, u32> = std::collections::BTreeMap::new();
         let swapped = self.feature_variations(&[]);
         for fi in idx {
-            if std::mem::replace(&mut seen_feature[fi as usize], true) {
+            if !seen_feature.insert(fi) {
                 continue;
             }
             let r = 2 + fi as usize * 6;
@@ -260,11 +273,11 @@ impl<'a> Table<'a> {
                 continue;
             }
             for k in 0..u16be(ft, 2) as usize {
-                let w = &mut wanted[u16be(ft, 4 + k * 2) as usize];
+                let w = wanted.entry(u16be(ft, 4 + k * 2)).or_insert(0);
                 *w = (*w).max(value);
             }
         }
-        (0..=u16::MAX).filter(|&i| wanted[i as usize] != 0).map(|i| (i, wanted[i as usize])).collect()
+        wanted.into_iter().collect()
     }
 
 
@@ -338,10 +351,14 @@ impl<'a> Table<'a> {
         Some(Lookup { kind, flag, filter, subs })
     }
 
+    /// Skipped over while matching the glyphs after (or before) the first: the lookup's flags, and
+    /// invisible characters, as if not there (a soft hyphen between a kerning pair).
     fn skip(&self, l: &Lookup, g: &Info) -> bool {
-        if !self.hidden.is_empty() && self.hidden.binary_search(&(g.cluster, g.id)).is_ok() {
-            return true;
-        }
+        g.ign & if self.gpos { 1 } else { 2 } != 0 || self.skip_props(l, g)
+    }
+
+    /// Left out by the lookup's flags (the glyph a lookup starts at is only checked by these).
+    fn skip_props(&self, l: &Lookup, g: &Info) -> bool {
         let c = g.class;
         (l.flag & 2 != 0 && c == 1)
             || (l.flag & 4 != 0 && c == 2)
@@ -371,8 +388,10 @@ impl<'a> Table<'a> {
         None
     }
 
-    fn info(&self, id: u16, cluster: usize) -> Info {
-        Info { id, cluster, class: self.gdef.class(id) }
+    /// `old` become glyph `id`: its class from GDEF (kept when GDEF has none), the rest kept.
+    fn swap(&self, old: &Info, id: u16) -> Info {
+        let class = if u16be(self.gdef.0, 4) == 0 { old.class } else { self.gdef.class(id) };
+        Info { id, class, ign: 0, ..*old }
     }
 
     /// A context or chained context subtable (GSUB 5/6, GPOS 7/8, formats 1-3) at `i`: the input
@@ -507,7 +526,7 @@ impl<'a> Table<'a> {
             let mut i = buf.len();
             while i > 0 && self.ops.get() > 0 {
                 i -= 1;
-                if !self.skip(&l, &buf[i]) && on(&buf[i]) {
+                if !self.skip_props(&l, &buf[i]) && on(&buf[i]) {
                     self.subst_at(&l, buf, i, 0);
                 }
             }
@@ -515,7 +534,7 @@ impl<'a> Table<'a> {
         }
         let mut i = 0;
         while i < buf.len() && self.ops.get() > 0 {
-            if self.skip(&l, &buf[i]) || !on(&buf[i]) {
+            if self.skip_props(&l, &buf[i]) || !on(&buf[i]) {
                 i += 1;
                 continue;
             }
@@ -538,7 +557,7 @@ impl<'a> Table<'a> {
                 1 => {
                     let Some(ci) = coverage(from(s, u16be(s, 2) as usize), g) else { continue };
                     let ng = if fmt == 1 { g.wrapping_add(i16be(s, 4) as u16) } else { u16be(s, 6 + ci * 2) };
-                    buf[i] = self.info(ng, buf[i].cluster);
+                    buf[i] = self.swap(&buf[i], ng);
                     return Some(i + 1);
                 }
                 3 => {
@@ -550,7 +569,7 @@ impl<'a> Table<'a> {
                     if n == 0 || k > n {
                         return Some(i + 1);
                     }
-                    buf[i] = self.info(u16be(set, 2 + (k as usize - 1) * 2), buf[i].cluster);
+                    buf[i] = self.swap(&buf[i], u16be(set, 2 + (k as usize - 1) * 2));
                     return Some(i + 1);
                 }
                 8 => {
@@ -586,7 +605,7 @@ impl<'a> Table<'a> {
                     if !ok || ci >= ns {
                         continue;
                     }
-                    buf[i] = self.info(u16be(s, sb + 2 + ci * 2), buf[i].cluster);
+                    buf[i] = self.swap(&buf[i], u16be(s, sb + 2 + ci * 2));
                     return Some(i + 1);
                 }
                 2 => {
@@ -596,8 +615,8 @@ impl<'a> Table<'a> {
                     if buf.len() + n > self.max_len.get() {
                         return None;
                     }
-                    let c = buf[i].cluster;
-                    let new: Vec<Info> = (0..n).map(|k| self.info(u16be(seq, 2 + k * 2), c)).collect();
+                    let old = buf[i];
+                    let new: Vec<Info> = (0..n).map(|k| self.swap(&old, u16be(seq, 2 + k * 2))).collect();
                     buf.splice(i..i + 1, new);
                     return Some(i + n);
                 }
@@ -620,7 +639,33 @@ impl<'a> Table<'a> {
                             pos.push(n);
                             j = n;
                         }
-                        buf[i] = self.info(lg, buf[i].cluster);
+                        // a new ligature: the marks between its components remember which one they sit on
+                        let id = self.lig_ids.get().wrapping_add(1).max(1);
+                        self.lig_ids.set(id);
+                        let last = pos.last().copied().unwrap_or(i);
+                        let mut comp = 1u8;
+                        let mut next_comp = pos.iter().peekable();
+                        for k in i + 1..last {
+                            if next_comp.peek() == Some(&&k) {
+                                next_comp.next();
+                                comp = comp.saturating_add(1);
+                            } else if buf[k].class == 3 {
+                                buf[k].lig_id = id;
+                                buf[k].lig_comp = comp;
+                            }
+                        }
+                        merge_clusters(buf, i, last + 1);
+                        let mut lig = self.swap(&buf[i], lg);
+                        lig.lig_id = id;
+                        lig.lig_comp = 0;
+                        buf[i] = lig;
+                        // marks right after the last component sit on it
+                        let mut k = last + 1;
+                        while k < buf.len() && buf[k].class == 3 && buf[k].lig_id == 0 {
+                            buf[k].lig_id = id;
+                            buf[k].lig_comp = nc.min(255) as u8;
+                            k += 1;
+                        }
                         for &p in pos.iter().rev() {
                             buf.remove(p);
                         }
@@ -640,7 +685,7 @@ impl<'a> Table<'a> {
                         let Some(&at) = pos.get(seq as usize) else { continue };
                         let Some(nl) = self.lookup(lk) else { continue };
                         let before = buf.len();
-                        if at < buf.len() && !self.skip(&nl, &buf[at]) {
+                        if at < buf.len() && !self.skip_props(&nl, &buf[at]) {
                             self.subst_at(&nl, buf, at, depth + 1);
                         }
                         let grew = buf.len() as isize - before as isize;
@@ -668,7 +713,7 @@ impl<'a> Table<'a> {
             if self.ops.get() == 0 {
                 break;
             }
-            if !self.skip(&l, &buf[i]) {
+            if !self.skip_props(&l, &buf[i]) {
                 self.pos_at(&l, buf, pos, i, 0);
             }
         }
@@ -738,12 +783,56 @@ impl<'a> Table<'a> {
                         return true;
                     }
                 }
+                3 => {
+                    // cursive attachment: the glyph before's exit anchor meets this one's entry anchor
+                    let cov = from(s, u16be(s, 2) as usize);
+                    let Some(ci) = coverage(cov, g) else { continue };
+                    let n = u16be(s, 4) as usize;
+                    let rec = |k: usize, entry: bool| -> Option<(i32, i32)> {
+                        if k >= n {
+                            return None;
+                        }
+                        let o = u16be(s, 6 + k * 4 + if entry { 0 } else { 2 }) as usize;
+                        (o != 0).then(|| Self::anchor(from(s, o)))
+                    };
+                    let Some((nx, ny)) = rec(ci, true) else { return false };
+                    let Some(p) = self.prev(l, buf, i) else { return false };
+                    let Some((ex, ey)) = coverage(cov, buf[p].id).and_then(|pc| rec(pc, false)) else { return false };
+                    if self.rtl {
+                        let d = ex + pos[p].x_off;
+                        pos[p].x_adv -= d;
+                        pos[p].x_off -= d;
+                        pos[i].x_adv = nx + pos[i].x_off;
+                    } else {
+                        pos[p].x_adv = ex + pos[p].x_off;
+                        let d = nx + pos[i].x_off;
+                        pos[i].x_adv -= d;
+                        pos[i].x_off -= d;
+                    }
+                    // across the line: the child sits on its parent (right to left lookups: the glyph before
+                    // on this one, else this one on the glyph before)
+                    let (child, parent, dy) = if l.flag & 1 != 0 { (p, i, ny - ey) } else { (i, p, ey - ny) };
+                    // a chain the other way between the two is undone first (no loops)
+                    if pos[parent].cursive == Some(child) {
+                        pos[parent].cursive = None;
+                        pos[parent].y_off = 0;
+                    }
+                    pos[child].cursive = Some(parent);
+                    pos[child].y_off = dy;
+                    return true;
+                }
                 4 | 5 | 6 => {
                     let Some(mi) = coverage(from(s, u16be(s, 2) as usize), g) else { continue };
                     // the glyph it attaches to: the base before any marks (4, 5), or the mark just before (6)
                     let j = if l.kind == 6 {
                         let Some(j) = self.prev(l, buf, i) else { continue };
                         if buf[j].class != 3 {
+                            continue;
+                        }
+                        // two marks join only on the same component of a ligature (or one being a ligature)
+                        let (a, b) = (&buf[i], &buf[j]);
+                        let same = if a.lig_id == b.lig_id { a.lig_id == 0 || a.lig_comp == b.lig_comp } else { (a.lig_id > 0 && a.lig_comp == 0) || (b.lig_id > 0 && b.lig_comp == 0) };
+                        if !same {
                             continue;
                         }
                         j
@@ -755,7 +844,7 @@ impl<'a> Table<'a> {
                             }
                             j -= 1;
                             // the letter before: not a mark, nor an invisible character between
-                            if buf[j].class != 3 && self.hidden.binary_search(&(buf[j].cluster, buf[j].id)).is_err() {
+                            if buf[j].class != 3 && buf[j].ign & 1 == 0 {
                                 break Some(j);
                             }
                         }
@@ -770,13 +859,15 @@ impl<'a> Table<'a> {
                     let ba = from(s, u16be(s, 10) as usize);
                     let (mclass, manchor) = (u16be(ma, 2 + mi * 4) as usize, u16be(ma, 4 + mi * 4) as usize);
                     let base_anchor = if l.kind == 5 {
-                        // a ligature: its last component's anchor
+                        // a ligature: the anchor of the component the mark sits on (the last when not known)
                         let la = from(ba, u16be(ba, 2 + bi * 2) as usize);
                         let comps = u16be(la, 0) as usize;
                         if comps == 0 {
                             continue;
                         }
-                        let o = u16be(la, 2 + ((comps - 1) * nclass + mclass) * 2) as usize;
+                        let (m, b) = (&buf[i], &buf[j]);
+                        let comp = if b.lig_id != 0 && m.lig_id == b.lig_id && m.lig_comp > 0 { (m.lig_comp as usize).min(comps) - 1 } else { comps - 1 };
+                        let o = u16be(la, 2 + (comp * nclass + mclass) * 2) as usize;
                         if o == 0 {
                             continue;
                         }
@@ -803,7 +894,7 @@ impl<'a> Table<'a> {
                             break;
                         }
                         let (Some(&at), Some(nl)) = (p.get(seq as usize), self.lookup(lk)) else { continue };
-                        if !self.skip(&nl, &buf[at]) {
+                        if !self.skip_props(&nl, &buf[at]) {
                             self.pos_at(&nl, buf, pos, at, depth + 1);
                         }
                     }
@@ -813,5 +904,33 @@ impl<'a> Table<'a> {
             }
         }
         false
+    }
+}
+
+/// The glyphs `start..end` made one cluster, the lowest of theirs; neighbours that shared a cluster
+/// with either end go with it (HarfBuzz's cluster merging, which Servo's text runs read).
+pub fn merge_clusters(buf: &mut [Info], start: usize, end: usize) {
+    merge_by(buf, start, end, |g| &mut g.cluster);
+}
+
+/// `merge_clusters` for any item with a cluster.
+pub fn merge_by<T>(v: &mut [T], mut start: usize, mut end: usize, cl: fn(&mut T) -> &mut usize) {
+    end = end.min(v.len());
+    if end <= start + 1 {
+        return;
+    }
+    let low = v[start..end].iter_mut().map(|g| *cl(g)).min().unwrap_or(0);
+    if *cl(&mut v[end - 1]) != low {
+        while end < v.len() && *cl(&mut v[end - 1]) == *cl(&mut v[end]) {
+            end += 1;
+        }
+    }
+    if *cl(&mut v[start]) != low {
+        while start > 0 && *cl(&mut v[start - 1]) == *cl(&mut v[start]) {
+            start -= 1;
+        }
+    }
+    for g in &mut v[start..end] {
+        *cl(g) = low;
     }
 }

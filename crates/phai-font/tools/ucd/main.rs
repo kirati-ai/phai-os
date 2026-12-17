@@ -42,6 +42,9 @@ fn main() {
         "ep" => for (c, s) in runs(|c| (ep.contains32(c) as u8).to_string()) { writeln!(out, "{c:X} {s}").unwrap(); },
         "di" => for (c, s) in runs(|c| (di.contains32(c) as u8).to_string()) { writeln!(out, "{c:X} {s}").unwrap(); },
         "mir" => for c in 0..=0x10FFFFu32 { let m = mir.get32(c); if let Some(g) = m.mirroring_glyph { writeln!(out, "{c:X} {:X}", g as u32).unwrap(); } },
+        "jt" => { let m = CodePointMapData::<JoiningType>::new(); let n = PropertyNamesShort::<JoiningType>::new(); for (c, s) in runs(|c| name(n.get(m.get32(c)))) { writeln!(out, "{c:X} {s}").unwrap(); } },
+        "jg" => { let m = CodePointMapData::<JoiningGroup>::new(); let n = PropertyNamesShort::<JoiningGroup>::new(); for (c, s) in runs(|c| name(n.get(m.get32(c)))) { writeln!(out, "{c:X} {s}").unwrap(); } },
+        "insc" => { let m = CodePointMapData::<IndicSyllabicCategory>::new(); let n = PropertyNamesShort::<IndicSyllabicCategory>::new(); for (c, s) in runs(|c| name(n.get(m.get32(c)))) { writeln!(out, "{c:X} {s}").unwrap(); } },
         "ccc" => { let m = CodePointMapData::<CanonicalCombiningClass>::new(); for (c, s) in runs(|c| m.get32(c).to_icu4c_value().to_string()) { writeln!(out, "{c:X} {s}").unwrap(); } },
         "dec" => {
             use icu_normalizer::properties::{CanonicalDecompositionBorrowed, CanonicalCompositionBorrowed, Decomposed};

@@ -6,7 +6,7 @@ icu_normalizer_data 2.4.0, already in the cargo cache: nothing downloaded), by t
 workspace:
 
 1. `main.rs` (its manifest is `Cargo.toml.txt`: copy both into an empty folder as `Cargo.toml` and
-   `src/main.rs`, then `cargo build --offline`) prints one property's runs: `ucdgen lb|gcb|ea|gc|incb|sc|ep|di|mir|ccc|dec`
+   `src/main.rs`, then `cargo build --offline`) prints one property's runs: `ucdgen lb|gcb|ea|gc|incb|sc|ep|di|mir|ccc|dec|jt|jg|insc`
    into `out/NAME.txt`.
 2. `python gen.py PATH/src/ucd_tables.rs` writes the tables from `out/`.
 

@@ -58,7 +58,13 @@ fn compare(dir_name: &str, fixtures: &[(&str, &str, phai_font::shaper::Direction
     let mut words = 0;
     let mut bad = vec![];
     for &(name, path, direction) in fixtures {
-        let font = Font::parse(std::fs::read(dir.join("../../assets/fonts").join(path)).unwrap()).unwrap();
+        // a font of the machine's (an absolute path) may be missing: its words are skipped
+        let Ok(bytes) = std::fs::read(dir.join("../../assets/fonts").join(path)) else {
+            assert!(std::path::Path::new(path).is_absolute(), "{path} missing");
+            eprintln!("skipped: {path} is not on this machine");
+            continue;
+        };
+        let font = Font::parse(bytes).unwrap();
         let want = std::fs::read_to_string(dir.join("tests").join(dir_name).join(format!("{name}.hb.txt"))).unwrap();
         for line in want.lines() {
             let (w, glyphs) = line.split_once('\t').unwrap();
@@ -95,5 +101,29 @@ fn other_scripts_match_the_reference() {
             ("LiberationSerif-Regular.rtl", "office/liberation/LiberationSerif-Regular.ttf", RightToLeft),
         ],
     );
+    assert!(bad.is_empty(), "{} of {words} differ:\n{}", bad.len(), bad.iter().take(40).cloned().collect::<Vec<_>>().join("\n"));
+}
+
+/// Arabic, Persian and Urdu right to left (tests/arabic-words): joining forms, LAM-ALEF, harakat and
+/// shadda on their letters, Quranic marks, modifier marks (UAX #53), cursive attachment, TATWEEL, ZWJ and
+/// ZWNJ; Mongolian (left to right, its variation selectors) and N'Ko and Adlam (Windows' Mongolian Baiti and
+/// Ebrima). Scheherazade (SIL, OFL) is kept in
+/// tests/fonts; Windows' Arial, Times New Roman, Tahoma and Segoe UI are used when the machine has them.
+#[test]
+fn arabic_matches_the_reference() {
+    use phai_font::shaper::Direction::*;
+    let (words, bad) = compare(
+        "arabic-words",
+        &[
+            ("Scheherazade-Regular", "../../crates/phai-font/tests/fonts/scheherazade/Scheherazade-Regular.ttf", RightToLeft),
+            ("arial", "C:/Windows/Fonts/arial.ttf", RightToLeft),
+            ("times", "C:/Windows/Fonts/times.ttf", RightToLeft),
+            ("tahoma", "C:/Windows/Fonts/tahoma.ttf", RightToLeft),
+            ("segoeui", "C:/Windows/Fonts/segoeui.ttf", RightToLeft),
+            ("monbaiti", "C:/Windows/Fonts/monbaiti.ttf", LeftToRight),
+            ("ebrima", "C:/Windows/Fonts/ebrima.ttf", RightToLeft),
+        ],
+    );
+    assert!(words >= 44, "{words}");
     assert!(bad.is_empty(), "{} of {words} differ:\n{}", bad.len(), bad.iter().take(40).cloned().collect::<Vec<_>>().join("\n"));
 }

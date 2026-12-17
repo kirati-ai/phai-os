@@ -59,5 +59,20 @@ dec=[l.split() for l in open("out/dec.txt")]
 out.append(f"pub(crate) static DECOMPOSE: [(u32, u32, u32); {len(dec)}] = [" + ",".join("(%d,%d,%d)"%(int(c,16),int(a,16),int(b,16)) for c,a,b,_ in dec) + "];\n")
 comp=sorted((int(a,16),int(b,16),int(c,16)) for c,a,b,f in dec if f=="1")
 out.append(f"pub(crate) static COMPOSE: [(u32, u32, u32); {len(comp)}] = [" + ",".join("(%d,%d,%d)"%x for x in comp) + "];\n")
+JT=["U","T","C","D","L","R"]
+jt=load("jt")
+out.append(f"pub(crate) static JT_START: [u32; {len(jt)}] = [" + ",".join(str(s) for s,_ in jt) + "];\n")
+out.append(f"pub(crate) static JT_VAL: [u8; {len(jt)}] = [" + ",".join(str(JT.index(v)) for _,v in jt) + "];\n")
+jg=[(s,{"Alaph":1,"Dalath_Rish":2}.get(v,0)) for s,v in load("jg")]
+jgr=[]
+for s_,v in jg:
+    if not jgr or jgr[-1][1]!=v: jgr.append((s_,v))
+out.append(f"pub(crate) static JG_START: [u32; {len(jgr)}] = [" + ",".join(str(s) for s,_ in jgr) + "];\n")
+out.append(f"pub(crate) static JG_VAL: [u8; {len(jgr)}] = [" + ",".join(str(v) for _,v in jgr) + "];\n")
+insc=load("insc"); names=sorted(set(v for _,v in insc))
+assert names.index("Other")>=0
+out.append("pub(crate) static INSC_NAMES: [&str; %d] = [%s];\n" % (len(names), ",".join('"%s"'%n for n in names)))
+out.append(f"pub(crate) static INSC_START: [u32; {len(insc)}] = [" + ",".join(str(s) for s,_ in insc) + "];\n")
+out.append(f"pub(crate) static INSC_VAL: [u8; {len(insc)}] = [" + ",".join(str(names.index(v)) for _,v in insc) + "];\n")
 open(sys.argv[1],"w",newline="\n").write("".join(out))
 print(len(lb),len(gcb),len(fr),len(sc),len(mir),len(names),len(ccc),len(dec),len(comp))

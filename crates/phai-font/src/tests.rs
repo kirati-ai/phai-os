@@ -313,7 +313,7 @@ fn every_extension_subtable_is_followed() {
     t.extend(&p2);
     let gpos = crate::ot::Table::new(&t, &[], true);
     for (a, b, want) in [(1, 2, -50), (3, 4, -70), (1, 4, 0)] {
-        let buf = [crate::ot::Info { id: a, cluster: 0, class: 1 }, crate::ot::Info { id: b, cluster: 1, class: 1 }];
+        let buf = [crate::ot::Info { id: a, cluster: 0, class: 1, ..Default::default() }, crate::ot::Info { id: b, cluster: 1, class: 1, ..Default::default() }];
         let mut pos = vec![crate::ot::Pos::default(); 2];
         gpos.position(0, &buf, &mut pos);
         assert_eq!(pos[0].x_adv, want, "{a} then {b}");
