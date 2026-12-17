@@ -1,18 +1,25 @@
 //! PBKDF2 (RFC 8018 section 5.2) over HMAC-SHA-1, -SHA-256 or -SHA-512, and the hashes LUKS
 //! names by their strings ("sha1", "sha256", "sha512"): LUKS2's key digest and pbkdf2 keyslots,
 //! and LUKS1's (docs/disk-encryption.md, ข1). SHA-1 is here only to read old LUKS1 headers
-//! (LUKS2 4.6 asks for it); nothing new is made with it.
+//! (LUKS2 4.6 asks for it); nothing new is made with it. SHA-384 for PKCS #12 files whose MAC or
+//! PBES2 names it (PHS's openssl_pkcs12_read). [`MAX_ITERATIONS`] is the most a file read from
+//! outside may ask for.
 
 use crate::sha512::Sha512;
 use crate::Sha256;
 
-/// A hash a LUKS header names.
+/// A hash a LUKS header or a PKCS #12 file names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Hash {
     Sha1,
     Sha256,
+    Sha384,
     Sha512,
 }
+
+/// The most PBKDF2 iterations a reader of outside files takes: a file asking more (a page or a
+/// login held for hours) is refused by the reader before it calls [`pbkdf2`].
+pub const MAX_ITERATIONS: u32 = 10_000_000;
 
 impl Hash {
     /// The hash a header's string names, or None for one Phai does not have.
@@ -20,6 +27,7 @@ impl Hash {
         match name {
             "sha1" => Some(Hash::Sha1),
             "sha256" => Some(Hash::Sha256),
+            "sha384" => Some(Hash::Sha384),
             "sha512" => Some(Hash::Sha512),
             _ => None,
         }
@@ -29,6 +37,7 @@ impl Hash {
         match self {
             Hash::Sha1 => "sha1",
             Hash::Sha256 => "sha256",
+            Hash::Sha384 => "sha384",
             Hash::Sha512 => "sha512",
         }
     }
@@ -38,6 +47,7 @@ impl Hash {
         match self {
             Hash::Sha1 => 20,
             Hash::Sha256 => 32,
+            Hash::Sha384 => 48,
             Hash::Sha512 => 64,
         }
     }
@@ -45,7 +55,7 @@ impl Hash {
     fn block(self) -> usize {
         match self {
             Hash::Sha1 | Hash::Sha256 => 64,
-            Hash::Sha512 => 128,
+            Hash::Sha384 | Hash::Sha512 => 128,
         }
     }
 
@@ -60,6 +70,13 @@ impl Hash {
                 }
                 s.finish().to_vec()
             }
+            Hash::Sha384 => {
+                let mut s = Sha512::new384();
+                for p in parts {
+                    s.update(p);
+                }
+                s.finish()[..48].to_vec()
+            }
             Hash::Sha512 => {
                 let mut s = Sha512::new();
                 for p in parts {
@@ -68,6 +85,11 @@ impl Hash {
                 s.finish().to_vec()
             }
         }
+    }
+
+    /// The block length HMAC pads its key to (public: PKCS #12's own KDF, RFC 7292 B.2, needs it).
+    pub fn block_len(self) -> usize {
+        self.block()
     }
 }
 
@@ -100,8 +122,8 @@ impl Mac {
                 outer.update(&opad);
                 Mac::Sha256 { inner, outer }
             }
-            Hash::Sha512 => {
-                let (mut inner, mut outer) = (Sha512::new(), Sha512::new());
+            Hash::Sha384 | Hash::Sha512 => {
+                let (mut inner, mut outer) = if h == Hash::Sha384 { (Sha512::new384(), Sha512::new384()) } else { (Sha512::new(), Sha512::new()) };
                 inner.update(&ipad);
                 outer.update(&opad);
                 Mac::Sha512 { inner, outer }
@@ -133,15 +155,27 @@ impl Mac {
                 out.copy_from_slice(&o.finish());
             }
             Mac::Sha512 { inner, outer } => {
+                // SHA-384 is SHA-512's steps cut to `out`'s 48 bytes
                 let mut i = inner.clone();
                 for p in parts {
                     i.update(p);
                 }
-                let d = i.finish();
+                let mut d = i.finish();
                 let mut o = outer.clone();
-                o.update(&d);
-                out.copy_from_slice(&o.finish());
+                o.update(&d[..out.len()]);
+                out.copy_from_slice(&o.finish()[..out.len()]);
+                crate::zeroize(&mut d);
             }
+        }
+    }
+}
+
+/// The Sha1 pads are the key itself, xored: wiped (the SHA-256/512 states wipe themselves).
+impl Drop for Mac {
+    fn drop(&mut self) {
+        if let Mac::Sha1 { ipad, opad } = self {
+            crate::zeroize(ipad);
+            crate::zeroize(opad);
         }
     }
 }
@@ -190,6 +224,31 @@ mod tests {
         let mut out = vec![0u8; len];
         pbkdf2(h, p, s, c, &mut out);
         hex(&out)
+    }
+
+    /// SHA-384 and SHA-512 as PHP 8.2's hash_pbkdf2 and hash_hmac give them (a Thai password),
+    /// HMAC-SHA-384 as RFC 4231 test case 2 gives it.
+    #[test]
+    fn sha384_and_php() {
+        assert_eq!(
+            run(Hash::Sha512, "ไผ่".as_bytes(), b"salt", 1000, 64),
+            "b781ae38263e69784c15a499d9d8a047f45585bd69f5372b418a93e316b5317cc124ecd1f6d4b1eab937dc1a1af06d9e24ed74046e5bc2f205a72ebc4f9f645b"
+        );
+        assert_eq!(
+            hex(&hmac(Hash::Sha512, b"key", b"data")),
+            "3c5953a18f7303ec653ba170ae334fafa08e3846f2efe317b87efce82376253cb52a8c31ddcde5a3a2eee183c2b34cb91f85e64ddbc325f7692b199473579c58"
+        );
+        assert_eq!(
+            hex(&hmac(Hash::Sha384, b"Jefe", b"what do ya want for nothing?")),
+            "af45d2e376484031617f78d2b58a6b1b9c7ef464f5a01b47e42ec3736322445e8e2240ca5e69e2c78b3239ecfab21649"
+        );
+        assert_eq!(Hash::from_name("sha384"), Some(Hash::Sha384));
+        assert_eq!(Hash::Sha384.len(), 48);
+        assert_eq!(hex(&Hash::Sha384.digest(&[b"a", b"bc"])), "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7");
+        // PBKDF2-HMAC-SHA-384 against HMAC-SHA-384 by its definition: one round is U1
+        let mut u1 = b"salt".to_vec();
+        u1.extend_from_slice(&1u32.to_be_bytes());
+        assert_eq!(run(Hash::Sha384, b"pw", b"salt", 1, 48), hex(&hmac(Hash::Sha384, b"pw", &u1)));
     }
 
     /// RFC 6070's PBKDF2-HMAC-SHA1 vectors (the long 16,777,216-round one left out: too slow

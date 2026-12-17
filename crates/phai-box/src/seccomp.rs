@@ -19,12 +19,17 @@ pub struct Insn {
 const LD_ABS: u16 = 0x20; // BPF_LD | BPF_W | BPF_ABS
 const JEQ: u16 = 0x15; // BPF_JMP | BPF_JEQ | BPF_K
 const JGE: u16 = 0x35; // BPF_JMP | BPF_JGE | BPF_K
+const JSET: u16 = 0x45; // BPF_JMP | BPF_JSET | BPF_K
 const RET: u16 = 0x06; // BPF_RET | BPF_K
 
 const RET_KILL_PROCESS: u32 = 0x8000_0000;
 const RET_ERRNO: u32 = 0x0005_0000;
 const RET_ALLOW: u32 = 0x7fff_0000;
 const EPERM: u32 = 1;
+const ENOSYS: u32 = 38;
+/// clone's flags that make new namespaces (CLONE_NEWNS, NEWCGROUP, NEWUTS, NEWIPC, NEWUSER,
+/// NEWPID, NEWNET): refused as unshare is (Fable's review F-13, 2026-12-13).
+const CLONE_NEW_ANY: u32 = 0x0002_0000 | 0x0200_0000 | 0x0400_0000 | 0x0800_0000 | 0x1000_0000 | 0x2000_0000 | 0x4000_0000;
 
 // struct seccomp_data: nr, arch, instruction_pointer, args[6]
 const OFF_NR: u32 = 0;
@@ -34,9 +39,7 @@ const OFF_ARG0: u32 = 16;
 /// x32 system calls on x86_64 carry this bit: refused, as nothing of Phai uses them.
 const X32_BIT: u32 = 0x4000_0000;
 const AF_UNIX: u32 = 1;
-#[cfg(test)]
 const AF_INET: u32 = 2;
-#[cfg(test)]
 const AF_INET6: u32 = 10;
 
 /// The architecture the filter is for.
@@ -123,7 +126,17 @@ const ALWAYS_DENIED: &[Call] = &[
     call(432, 432), // fsmount
     call(433, 433), // fspick
     call(442, 442), // mount_setattr
+    // Fable's review F-13: another process's files and memory, the kernel's log
+    call(438, 438), // pidfd_getfd
+    call(312, 272), // kcmp
+    call(440, 440), // process_madvise
+    call(103, 116), // syslog
 ];
+
+/// clone3 passes its flags in memory, out of a filter's reach: answered ENOSYS, so the C library
+/// falls back to clone, whose flags are read.
+const CLONE3: Call = call(435, 435);
+const CLONE: Call = call(56, 220);
 
 /// Starting a program (a site's process never starts one).
 const EXEC: &[Call] = &[call(59, 221), call(322, 281)]; // execve, execveat
@@ -135,7 +148,7 @@ pub struct Deny {
     /// execve and execveat.
     pub programs: bool,
     /// Internet sockets (AF_INET, AF_INET6); local ones (AF_UNIX) stay, for the process's own
-    /// channel to its parent.
+    /// channel to its parent. Every other family is refused either way.
     pub network: bool,
 }
 
@@ -143,6 +156,9 @@ enum To {
     Next,
     Deny,
     Allow,
+    NoSys,
+    /// Over this many instructions after the next.
+    Over(u8),
 }
 
 /// The filter for `arch`: every call is checked against the list, top to bottom.
@@ -169,17 +185,28 @@ pub fn program(arch: Arch, deny: Deny) -> Vec<Insn> {
     for n in list {
         p.push((JEQ, n, To::Deny, To::Next));
     }
+    p.push((JEQ, nr(&CLONE3), To::NoSys, To::Next));
+    // clone making a namespace: refused; any other clone (a thread, a child) allowed
+    p.push((JEQ, nr(&CLONE), To::Next, To::Over(2)));
+    p.push((LD_ABS, OFF_ARG0, To::Next, To::Next));
+    p.push((JSET, CLONE_NEW_ANY, To::Deny, To::Allow));
+    p.push((JEQ, nr(&SOCKET), To::Next, To::Allow));
+    p.push((LD_ABS, OFF_ARG0, To::Next, To::Next));
+    // local sockets only: not AF_INET(6) alone but every other family too - AF_NETLINK
+    // (the machine's routes and devices), AF_PACKET, AF_VSOCK, Bluetooth... (the audit of
+    // 2026-12-10, MEDIUM-10). With the network allowed, the internet's two families as well and
+    // still none of the others: they reach the kernel, not the network (PHAI-BOX-01)
     if deny.network {
-        p.push((JEQ, nr(&SOCKET), To::Next, To::Allow));
-        p.push((LD_ABS, OFF_ARG0, To::Next, To::Next));
-        // local sockets only: not AF_INET(6) alone but every other family too - AF_NETLINK
-        // (the machine's routes and devices), AF_PACKET, AF_VSOCK, Bluetooth... (the audit of
-        // 2026-12-10, MEDIUM-10)
         p.push((JEQ, AF_UNIX, To::Allow, To::Deny));
+    } else {
+        p.push((JEQ, AF_UNIX, To::Allow, To::Next));
+        p.push((JEQ, AF_INET, To::Allow, To::Next));
+        p.push((JEQ, AF_INET6, To::Allow, To::Deny));
     }
     p.push((RET, RET_ALLOW, To::Next, To::Next));
     p.push((RET, RET_ERRNO | EPERM, To::Next, To::Next));
-    let (allow, deny_at) = (p.len() - 2, p.len() - 1);
+    p.push((RET, RET_ERRNO | ENOSYS, To::Next, To::Next));
+    let (allow, deny_at, nosys) = (p.len() - 3, p.len() - 2, p.len() - 1);
     let mut out: Vec<Insn> = p
         .iter()
         .enumerate()
@@ -188,6 +215,8 @@ pub fn program(arch: Arch, deny: Deny) -> Vec<Insn> {
                 To::Next => 0,
                 To::Deny => (deny_at - i - 1) as u8,
                 To::Allow => (allow - i - 1) as u8,
+                To::NoSys => (nosys - i - 1) as u8,
+                To::Over(n) => *n,
             };
             Insn { code: *code, jt: rel(t), jf: rel(f), k: *k }
         })
@@ -214,6 +243,7 @@ pub fn run(prog: &[Insn], arch_audit: u32, nr: u32, arg0: u32) -> u32 {
             }
             JEQ => pc += 1 + if a == i.k { i.jt } else { i.jf } as usize,
             JGE => pc += 1 + if a >= i.k { i.jt } else { i.jf } as usize,
+            JSET => pc += 1 + if a & i.k != 0 { i.jt } else { i.jf } as usize,
             RET => return i.k,
             _ => return RET_KILL_PROCESS,
         }
@@ -250,6 +280,25 @@ mod tests {
     const A: u32 = 0xC000_00B7;
 
     #[test]
+    fn namespaces_by_clone_and_the_rest_of_the_review() {
+        // Fable's review F-13
+        for (arch, audit, clone, clone3, kcmp) in [(Arch::X86_64, X, 56, 435, 312), (Arch::Aarch64, A, 220, 435, 272)] {
+            let p = program(arch, Deny { programs: true, network: false });
+            assert_eq!(run(&p, audit, clone, 0x0001_0f00), RET_ALLOW, "a thread");
+            assert_eq!(run(&p, audit, clone, 0x0000_0011), RET_ALLOW, "fork as clone(SIGCHLD)");
+            assert_eq!(run(&p, audit, clone, 0x1000_0011), RET_ERRNO | EPERM, "CLONE_NEWUSER");
+            assert_eq!(run(&p, audit, clone, 0x4000_0011), RET_ERRNO | EPERM, "CLONE_NEWNET");
+            assert_eq!(run(&p, audit, clone3, 0), RET_ERRNO | ENOSYS, "clone3: the library falls back to clone");
+            assert_eq!(run(&p, audit, kcmp, 0), RET_ERRNO | EPERM, "kcmp");
+            assert_eq!(run(&p, audit, 438, 0), RET_ERRNO | EPERM, "pidfd_getfd");
+            assert_eq!(run(&p, audit, 440, 0), RET_ERRNO | EPERM, "process_madvise");
+            // the socket rules still hold after the clone check
+            assert_eq!(run(&p, audit, if arch == Arch::X86_64 { 41 } else { 198 }, 2), RET_ALLOW, "AF_INET with the network");
+            assert_eq!(run(&p, audit, if arch == Arch::X86_64 { 41 } else { 198 }, 16), RET_ERRNO | EPERM, "AF_NETLINK");
+        }
+    }
+
+    #[test]
     fn what_is_refused_and_what_is_not() {
         let p = program(Arch::X86_64, Deny { programs: true, network: true });
         let denied = RET_ERRNO | EPERM;
@@ -274,7 +323,22 @@ mod tests {
         let p = program(Arch::X86_64, Deny::default());
         assert_eq!(run(&p, X, 59, 0), RET_ALLOW);
         assert_eq!(run(&p, X, 41, AF_INET), RET_ALLOW);
+        assert_eq!(run(&p, X, 41, AF_INET6), RET_ALLOW);
+        assert_eq!(run(&p, X, 41, AF_UNIX), RET_ALLOW);
         assert_eq!(run(&p, X, 101, 0), RET_ERRNO | EPERM);
+        assert_eq!(run(&p, X, 0, AF_INET), RET_ALLOW, "read's first argument is not a family");
+    }
+
+    /// PHAI-BOX-01: the network allowed is the internet's two families, not the kernel's others.
+    #[test]
+    fn with_the_network_no_other_family() {
+        for (arch, audit, socket) in [(Arch::X86_64, X, 41), (Arch::Aarch64, A, 198)] {
+            let p = program(arch, Deny { programs: true, network: false });
+            for (family, name) in [(16, "AF_NETLINK"), (17, "AF_PACKET"), (40, "AF_VSOCK"), (31, "AF_BLUETOOTH"), (38, "AF_ALG"), (0, "AF_UNSPEC"), (0xFFFF_FFFF, "a number no family has")] {
+                assert_eq!(run(&p, audit, socket, family), RET_ERRNO | EPERM, "{name}");
+            }
+            assert!(p.len() < 255, "every jump fits in a byte");
+        }
     }
 
     #[test]
@@ -287,5 +351,38 @@ mod tests {
         assert_eq!(run(&p, A, 198, AF_UNIX), RET_ALLOW, "AF_UNIX");
         assert_eq!(run(&p, A, 63, 0), RET_ALLOW, "read is 63 there");
         assert!(p.len() < 255, "every jump fits in a byte");
+    }
+
+    /// On the machine itself (Alpine-Phai): with the network allowed, the filter refuses netlink and
+    /// still lets a name be looked up (musl's getaddrinfo needs no netlink) and a local socket open.
+    /// The filter goes on one thread only (prctl without TSYNC), so the other tests are not walled.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_network_still_finds_names_without_netlink() {
+        std::thread::spawn(|| {
+            extern "C" {
+                fn prctl(option: i32, ...) -> i32;
+                fn socket(domain: i32, ty: i32, proto: i32) -> i32;
+                fn close(fd: i32) -> i32;
+            }
+            const PR_SET_NO_NEW_PRIVS: i32 = 38;
+            let Some(arch) = Arch::this() else { return };
+            // SAFETY: plain calls with constant arguments; the descriptors are closed at once
+            unsafe { assert_eq!(prctl(PR_SET_NO_NEW_PRIVS, 1usize, 0usize, 0usize, 0usize), 0) };
+            install(&program(arch, Deny { programs: true, network: false })).unwrap();
+            let netlink = unsafe { socket(16, 2, 0) };
+            assert!(netlink < 0, "netlink is refused");
+            assert_eq!(std::io::Error::last_os_error().raw_os_error(), Some(1), "EPERM");
+            use std::net::ToSocketAddrs;
+            let found: Vec<_> = ("localhost", 80).to_socket_addrs().expect("getaddrinfo works").collect();
+            assert!(!found.is_empty());
+            let udp = std::net::UdpSocket::bind("127.0.0.1:0").expect("AF_INET is allowed");
+            drop(udp);
+            let fd = unsafe { socket(1, 1, 0) };
+            assert!(fd >= 0, "AF_UNIX is allowed");
+            unsafe { close(fd) };
+        })
+        .join()
+        .unwrap();
     }
 }

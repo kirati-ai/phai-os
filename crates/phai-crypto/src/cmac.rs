@@ -37,7 +37,13 @@ pub fn aes_cmac(key: &[u8], msg: &[u8]) -> [u8; 16] {
         k2
     };
     let blk: [u8; 16] = core::array::from_fn(|j| x[j] ^ last[j] ^ sub[j]);
-    aes.encrypt(&blk)
+    let tag = aes.encrypt(&blk);
+    // the subkeys come from the key (the round keys are wiped when `aes` is dropped)
+    let (mut k1, mut k2, mut sub) = (k1, k2, sub);
+    crate::zeroize(&mut k1);
+    crate::zeroize(&mut k2);
+    crate::zeroize(&mut sub);
+    tag
 }
 
 /// SP 800-108's KDF in counter mode with HMAC-SHA256, `bits` long (128 or 256), as SMB 3 makes

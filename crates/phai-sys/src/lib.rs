@@ -11,6 +11,7 @@ pub mod clean;
 pub mod home;
 pub mod ifaces;
 pub mod init;
+pub mod listen;
 pub mod medium;
 pub mod notify;
 pub mod packages;
@@ -18,6 +19,7 @@ pub mod perf;
 pub mod random;
 pub mod share;
 pub mod words;
+pub mod signal;
 pub mod tz;
 
 use std::collections::BTreeMap;

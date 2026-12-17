@@ -107,7 +107,7 @@ fn constant(name: &str, t: f64) {
 // ---------------------------------------------------------------- the control
 
 /// A 512-bit odd modulus and a base for the exponent tests: the control and RSA's.
-fn modulus() -> (bignum::Mont, Vec<u32>) {
+fn modulus() -> (bignum::Mont, bignum::Limbs) {
     let mut rng = Rng::new();
     let mut m = [0u8; 64];
     rng.fill(&mut m);

@@ -50,6 +50,7 @@ extern "system" {
     fn AssignProcessToJobObject(job: Handle, process: Handle) -> i32;
     fn GetCurrentProcess() -> Handle;
     fn SetProcessMitigationPolicy(policy: i32, buffer: *const c_void, size: usize) -> i32;
+    fn CloseHandle(h: Handle) -> i32;
 }
 
 /// Whether this process runs in an AppContainer (its token says so).
@@ -58,9 +59,6 @@ pub fn in_container() -> bool {
     extern "system" {
         fn OpenProcessToken(process: Handle, access: u32, token: *mut Handle) -> i32;
         fn GetTokenInformation(token: Handle, class: u32, info: *mut c_void, size: u32, needed: *mut u32) -> i32;
-    }
-    extern "system" {
-        fn CloseHandle(h: Handle) -> i32;
     }
     // SAFETY: this process's token, queried for a u32 (TokenIsAppContainer, 29)
     unsafe {
@@ -126,6 +124,8 @@ pub fn enter(programs: bool, memory_limit: usize) -> Walls {
                 w.job = true;
             } else {
                 w.missing.push(format!("job object: {}", last()));
+                // not ours to keep: the process is not in it (PHAI-BOX-01)
+                CloseHandle(job);
             }
         }
         for (policy, flags, name) in [

@@ -45,7 +45,25 @@ pub fn x25519(k: &[u8; 32], u: &[u8; 32]) -> [u8; 32] {
     }
     cswap(swap, &mut x2, &mut x3);
     cswap(swap, &mut z2, &mut z3);
-    x2.mul(z2.invert()).to_bytes()
+    let mut zi = z2.invert();
+    let out = x2.mul(zi).to_bytes();
+    // the copy of the private key, and the ladder that follows its bits; then the stack where
+    // each step's temporaries (a, b, da, cb... and the limbs inside them) were kept
+    crate::zeroize(&mut k);
+    for f in [&mut x2, &mut z2, &mut x3, &mut z3, &mut zi] {
+        crate::wipe(&mut f.0);
+    }
+    crate::wipe_stack();
+    out
+}
+
+/// The shared secret of X25519 key agreement (RFC 7748 6.1), or None when it is all zeros: the
+/// peer sent a point of small order, so the secret does not depend on our key. TLS 1.3 must
+/// refuse it (RFC 8446 7.4.2). The check reads every byte whatever they hold.
+pub fn shared(private: &[u8; 32], peer: &[u8; 32]) -> Option<[u8; 32]> {
+    let out = x25519(private, peer);
+    let any = out.iter().fold(0u8, |a, &b| a | b);
+    (any != 0).then_some(out)
 }
 
 /// The public key of a private one: X25519(k, 9).
@@ -83,5 +101,21 @@ mod tests {
         let s2 = x25519(&b, &public(&a));
         assert_eq!(s1, s2);
         assert_eq!(hex(&s1), "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742");
+    }
+
+    #[test]
+    fn small_order_points_are_refused() {
+        let k = b32("a546e36bf0527c9d3b16154b82465edd62144c0ac1fc5a18506a2244ba449ac4");
+        // u = 0, u = 1, a point of order 8, and p - 1 (order 2)
+        let mut one = [0u8; 32];
+        one[0] = 1;
+        let order8 = b32("e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800");
+        let p_1 = b32("ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f");
+        for u in [[0u8; 32], one, order8, p_1] {
+            assert_eq!(x25519(&k, &u), [0; 32]);
+            assert_eq!(shared(&k, &u), None);
+        }
+        let b = b32("5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb");
+        assert_eq!(shared(&k, &public(&b)), Some(x25519(&k, &public(&b))));
     }
 }

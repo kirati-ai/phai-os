@@ -12,14 +12,14 @@
 //! and `abi` says which.
 
 use crate::rules::{Access, Rule};
-use std::ffi::CString;
-use std::os::raw::{c_char, c_int, c_long};
+use std::os::raw::{c_int, c_long};
+use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::io::AsRawFd;
 
 // every argument of syscall(2) is passed as a long: musl reads them so
 extern "C" {
     fn syscall(n: c_long, ...) -> c_long;
     fn prctl(option: c_int, ...) -> c_int;
-    fn open(path: *const c_char, flags: c_int, ...) -> c_int;
     fn close(fd: c_int) -> c_int;
 }
 
@@ -31,7 +31,6 @@ const CREATE_RULESET_VERSION: u32 = 1;
 const RULE_PATH_BENEATH: c_int = 1;
 const PR_SET_NO_NEW_PRIVS: c_int = 38;
 const O_PATH: c_int = 0o10000000;
-const O_CLOEXEC: c_int = 0o2000000;
 
 // LANDLOCK_ACCESS_FS_*: what a rule can allow
 const EXECUTE: u64 = 1 << 0;
@@ -61,6 +60,9 @@ const NET_BIND_TCP: u64 = 1 << 0;
 const NET_CONNECT_TCP: u64 = 1 << 1;
 /// ABI 6: signals to processes outside the domain.
 const SCOPE_SIGNAL: u64 = 1 << 1;
+/// ABI 6: abstract unix sockets made outside the domain (a desktop's D-Bus, X11): with the signals
+/// (Fable's review F-13, 2026-12-13).
+const SCOPE_ABSTRACT_UNIX_SOCKET: u64 = 1 << 0;
 
 /// landlock_ruleset_attr, as long as the kernel's ABI knows it (it is given its size).
 #[repr(C)]
@@ -130,7 +132,8 @@ impl Wall {
     }
 
     /// As `new`, and with `no_tcp` no TCP port bound or connected to (ABI 4 and later), and with
-    /// `own_signals` no signal sent outside the wall (ABI 6 and later).
+    /// `own_signals` no signal sent, and no abstract unix socket reached, outside the wall (ABI 6
+    /// and later).
     pub fn with(rules: &[Rule], no_tcp: bool, own_signals: bool) -> Result<Wall, String> {
         let abi = abi().ok_or("this kernel has no Landlock")?;
         if abi < 2 {
@@ -138,7 +141,7 @@ impl Wall {
         }
         let h = handled(abi);
         let net = if no_tcp && abi >= 4 { NET_BIND_TCP | NET_CONNECT_TCP } else { 0 };
-        let scoped = if own_signals && abi >= 6 { SCOPE_SIGNAL } else { 0 };
+        let scoped = if own_signals && abi >= 6 { SCOPE_SIGNAL | SCOPE_ABSTRACT_UNIX_SOCKET } else { 0 };
         let attr = RulesetAttr { handled_access_fs: h, handled_access_net: net, scoped };
         // the size this kernel knows (an older one refuses fields it does not)
         let size = if abi >= 6 { 24 } else if abi >= 4 { 16 } else { 8 };
@@ -149,23 +152,20 @@ impl Wall {
         }
         let wall = Wall { fd, abi };
         for r in rules {
-            let Ok(path) = CString::new(r.path.as_str()) else { continue };
-            let Ok(meta) = std::fs::metadata(&r.path) else { continue };
+            // opened once (O_PATH opens nothing but the name; std adds O_CLOEXEC), and what it
+            // is asked of that very descriptor: a path swapped between a look and the open
+            // cannot give a file a folder's rights (PHAI-BOX-01)
+            let Ok(file) = std::fs::OpenOptions::new().read(true).custom_flags(O_PATH).open(&r.path) else { continue };
+            let Ok(meta) = file.metadata() else { continue };
             let mut allowed = rights(r.access, h);
             if !meta.is_dir() {
                 allowed &= FILE_RIGHTS;
             }
-            // SAFETY: a NUL-terminated path; O_PATH opens nothing but the name
-            let pfd = unsafe { open(path.as_ptr(), O_PATH | O_CLOEXEC) };
-            if pfd < 0 {
-                continue;
-            }
-            let attr = PathBeneathAttr { allowed_access: allowed, parent_fd: pfd };
+            let attr = PathBeneathAttr { allowed_access: allowed, parent_fd: file.as_raw_fd() };
             // SAFETY: attr is a valid landlock_path_beneath_attr; the fds are ours
             let rc = unsafe { syscall(SYS_ADD_RULE, wall.fd as c_long, RULE_PATH_BENEATH as c_long, &attr as *const PathBeneathAttr as c_long, 0 as c_long) };
             let err = std::io::Error::last_os_error();
-            // SAFETY: our own fd from open above
-            unsafe { close(pfd) };
+            drop(file);
             if rc != 0 {
                 return Err(format!("landlock_add_rule {}: {err}", r.path));
             }

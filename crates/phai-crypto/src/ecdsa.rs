@@ -70,7 +70,7 @@ impl Curve {
     fn double(&self, (x, y, z): &(Limbs, Limbs, Limbs)) -> (Limbs, Limbs, Limbs) {
         let f = &self.p;
         if is_zero(z) || is_zero(y) {
-            return (f.one(), f.one(), vec![0; f.limbs()]);
+            return (f.one(), f.one(), Limbs::zero(f.limbs()));
         }
         let delta = f.mul(z, z);
         let gamma = f.mul(y, y);
@@ -108,7 +108,7 @@ impl Curve {
         let h = f.sub(&u2, &u1);
         let rr = f.sub(&s2, &s1);
         if is_zero(&h) {
-            return if is_zero(&rr) { self.double(p1) } else { (f.one(), f.one(), vec![0; f.limbs()]) };
+            return if is_zero(&rr) { self.double(p1) } else { (f.one(), f.one(), Limbs::zero(f.limbs())) };
         }
         let h2 = f.add(&h, &h);
         let i = f.mul(&h2, &h2);
@@ -123,21 +123,27 @@ impl Curve {
         (x3, y3, z3)
     }
 
-    /// u1 G + u2 Q (scalars big-endian), Shamir's trick.
+    /// u1 G + u2 Q (scalars big-endian), Shamir's trick. For ECDH one scalar is the secret: each
+    /// accumulator, and each step's temporaries, wipe themselves when dropped ([`Limbs`]).
     fn twin(&self, u1: &[u8], q: &(Limbs, Limbs, Limbs), u2: &[u8]) -> (Limbs, Limbs, Limbs) {
         let f = &self.p;
         let g = (self.gx.clone(), self.gy.clone(), f.one());
         let gq = self.add(&g, q);
-        let mut acc = (f.one(), f.one(), vec![0; f.limbs()]);
+        let mut acc = (f.one(), f.one(), Limbs::zero(f.limbs()));
         for i in 0..u1.len() * 8 {
-            acc = self.double(&acc);
+            let doubled = self.double(&acc);
             let b1 = (u1[i / 8] >> (7 - i % 8)) & 1;
             let b2 = (u2[i / 8] >> (7 - i % 8)) & 1;
-            acc = match (b1, b2) {
-                (1, 1) => self.add(&acc, &gq),
-                (1, 0) => self.add(&acc, &g),
-                (0, 1) => self.add(&acc, q),
-                _ => acc,
+            let plus = match (b1, b2) {
+                (1, 1) => Some(&gq),
+                (1, 0) => Some(&g),
+                (0, 1) => Some(q),
+                _ => None,
+            };
+            // the replaced accumulator (and `doubled`, when added to) are dropped, so wiped
+            acc = match plus {
+                Some(p) => self.add(&doubled, p),
+                None => doubled,
             };
         }
         acc
@@ -150,17 +156,22 @@ impl Curve {
             return None;
         }
         let f = &self.p;
+        // Z belongs to a point made from a secret in ECDH: these wipe themselves when dropped
         let zi = f.inv(z);
         let zi2 = f.mul(&zi, &zi);
         let zi3 = f.mul(&zi2, &zi);
-        Some((to_be(&f.from(&f.mul(x, &zi2)), self.bytes), to_be(&f.from(&f.mul(y, &zi3)), self.bytes)))
+        let (xm, ym) = (f.mul(x, &zi2), f.mul(y, &zi3));
+        let (xa, ya) = (f.from(&xm), f.from(&ym));
+        Some((to_be(&xa, self.bytes), to_be(&ya, self.bytes)))
     }
 
     /// A private key from random bytes (as many as the curve's size), when they make one: not 0
     /// and below n (SP 800-56A 5.6.1.2.2, "testing candidates"); otherwise draw again.
     pub fn secret(&self, random: &[u8]) -> Option<Vec<u8>> {
+        // k wipes itself when dropped
         let k = from_be(random, self.bytes / 4).filter(|_| random.len() == self.bytes)?;
-        (!is_zero(&k) && cmp(&k, &self.n.m) == std::cmp::Ordering::Less).then(|| random.to_vec())
+        let good = !is_zero(&k) && cmp(&k, &self.n.m) == std::cmp::Ordering::Less;
+        good.then(|| random.to_vec())
     }
 
     /// The public key of `secret`: 04 || x || y (SEC 1 2.3.3, uncompressed), as TLS sends it.
@@ -311,6 +322,23 @@ mod tests {
         assert_eq!(c.secret(&to_be(&c.n.m, 32)), None);
     }
 
+    /// The variable-time steps wipe what they make: thousands of numbers (every temporary of
+    /// every double-and-add step), each one wiped as it is dropped ([`Limbs`]). ECDH with a
+    /// private key goes through p256.rs/p384.rs, whose own wipes lib.rs's tests count.
+    #[test]
+    fn twin_wipes_its_numbers() {
+        let c = Curve::p256();
+        let zero = vec![0u8; 32];
+        let g = (c.gx.clone(), c.gy.clone(), c.p.one());
+        let before = crate::tests::WIPES.with(|n| n.get());
+        let p = c.twin(&[0x11; 32], &g, &zero);
+        let wipes = crate::tests::WIPES.with(|n| n.get()) - before;
+        assert!(!is_zero(&p.2));
+        // 256 doublings of about 20 numbers each, plus the additions
+        assert!(wipes >= 256 * 20, "{wipes} wipes");
+        assert!(c.shared(&[0x11; 32], &c.public(&[0x22; 32])).is_some());
+    }
+
     #[test]
     fn n_times_g_is_infinity() {
         // the order of G: n G is the point at infinity, (n-1) G has G's x
@@ -320,5 +348,33 @@ mod tests {
         let g = (c.gx.clone(), c.gy.clone(), c.p.one());
         let (_, _, z) = c.twin(&n, &g, &zero);
         assert!(is_zero(&z));
+    }
+
+    #[test]
+    fn der_signatures_are_strict() {
+        let ok = [0x30, 6, 0x02, 1, 0x05, 0x02, 1, 0x07];
+        assert_eq!(der_signature(&ok), Some((vec![5], vec![7])));
+        let padded = [0x30, 7, 0x02, 2, 0x00, 0x80, 0x02, 1, 0x07];
+        assert_eq!(der_signature(&padded), Some((vec![0, 0x80], vec![7])), "00 before a high bit is needed");
+        // INTEGER 0 is DER (X.690 8.3.2): ECDSA's verify refuses r or s of zero, not the reader
+        assert_eq!(der_signature(&[0x30, 6, 0x02, 1, 0x00, 0x02, 1, 0x07]), Some((vec![0], vec![7])));
+        let bad: [&[u8]; 8] = [
+            &[0x30, 6, 0x02, 1, 0x05, 0x02, 1, 0x07, 0x00],       // a byte after the SEQUENCE
+            &[0x30, 7, 0x02, 1, 0x05, 0x02, 1, 0x07, 0x00],       // the SEQUENCE's length takes it in
+            &[0x30, 9, 0x02, 1, 0x05, 0x02, 1, 0x07],             // too long a SEQUENCE
+            &[0x30, 0x81, 6, 0x02, 1, 0x05, 0x02, 1, 0x07],       // long form for a short length
+            &[0x30, 7, 0x02, 2, 0x00, 0x05, 0x02, 1, 0x07],       // 00 not needed
+            &[0x30, 6, 0x02, 1, 0x85, 0x02, 1, 0x07],             // negative
+            &[0x30, 6, 0x02, 0, 0x02, 0x02, 2, 0x07, 0x07][..8], // empty INTEGER
+            &[0x30, 6, 0x03, 1, 0x05, 0x02, 1, 0x07],             // not an INTEGER
+        ];
+        for (i, b) in bad.iter().enumerate() {
+            assert_eq!(der_signature(b), None, "case {i}");
+        }
+        // P-521 sized: SEQUENCE length in the 81 form, INTEGERs of 66 bytes
+        let int = |b: u8| [vec![0x02, 66, 0x01], vec![b; 65]].concat();
+        let body = [int(1), int(2)].concat();
+        let der = [vec![0x30, 0x81, body.len() as u8], body].concat();
+        assert_eq!(der_signature(&der).map(|(r, s)| (r.len(), s.len())), Some((66, 66)));
     }
 }

@@ -110,6 +110,12 @@ pub fn sha512_crypt(password: &[u8], salt: &[u8], rounds: Option<u32>) -> String
         i += 1;
     }
     put(0, 0, c[63], 2);
+    // everything derived from the password (the hashes wipe their own state when dropped)
+    let (mut b, mut a, mut dp, mut p2) = (b, a, dp, p2);
+    crate::zeroize(&mut b);
+    crate::zeroize(&mut a);
+    crate::zeroize(&mut dp);
+    crate::zeroize(&mut p2);
     out
 }
 

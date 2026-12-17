@@ -32,6 +32,10 @@ pub fn block(key: &[u8; 32], counter: u32, nonce: &[u8; 12]) -> [u8; 64] {
     for i in 0..16 {
         out[i * 4..i * 4 + 4].copy_from_slice(&s[i].wrapping_add(start[i]).to_le_bytes());
     }
+    // the state held the key
+    let mut start = start;
+    crate::wipe(&mut s);
+    crate::wipe(&mut start);
     out
 }
 
@@ -44,10 +48,11 @@ pub const MAX_LEN: u64 = ((1u64 << 32) - 1) * 64;
 pub fn xor(key: &[u8; 32], counter: u32, nonce: &[u8; 12], data: &mut [u8]) {
     assert!(data.len().div_ceil(64) as u64 <= (1u64 << 32) - counter as u64, "ChaCha20: more data than the block counter can count");
     for (i, chunk) in data.chunks_mut(64).enumerate() {
-        let ks = block(key, counter.wrapping_add(i as u32), nonce);
+        let mut ks = block(key, counter.wrapping_add(i as u32), nonce);
         for (b, k) in chunk.iter_mut().zip(ks) {
             *b ^= k;
         }
+        crate::zeroize(&mut ks);
     }
 }
 
@@ -149,7 +154,9 @@ pub fn poly1305(key: &[u8; 32], msg: &[u8]) -> [u8; 16] {
 }
 
 fn aead_tag(key: &[u8; 32], nonce: &[u8; 12], aad: &[u8], ct: &[u8]) -> [u8; 16] {
-    let otk: [u8; 32] = block(key, 0, nonce)[..32].try_into().unwrap_or([0; 32]);
+    let mut first = block(key, 0, nonce);
+    let mut otk: [u8; 32] = first[..32].try_into().unwrap_or([0; 32]);
+    crate::zeroize(&mut first);
     let pad = |v: &mut Vec<u8>| {
         while v.len() % 16 != 0 {
             v.push(0);
@@ -161,7 +168,10 @@ fn aead_tag(key: &[u8; 32], nonce: &[u8; 12], aad: &[u8], ct: &[u8]) -> [u8; 16]
     pad(&mut m);
     m.extend_from_slice(&(aad.len() as u64).to_le_bytes());
     m.extend_from_slice(&(ct.len() as u64).to_le_bytes());
-    poly1305(&otk, &m)
+    let tag = poly1305(&otk, &m);
+    // the one-time key is used once and wiped
+    crate::zeroize(&mut otk);
+    tag
 }
 
 /// ChaCha20-Poly1305 sealing (RFC 8439 2.8): the ciphertext with its 16-byte tag after it.

@@ -1,6 +1,6 @@
 //! HMAC (RFC 2104, FIPS 198-1) with SHA-256 or SHA-384, and HKDF (RFC 5869): the key derivation
 //! TLS 1.3 builds its whole key schedule on (RFC 8446 section 7.1), over the hash of the cipher
-//! suite (SHA-384 for TLS_AES_256_GCM_SHA384).
+//! suite (SHA-384 for TLS_AES_256_GCM_SHA384). The keys, the pads and each step are wiped.
 
 use crate::sha512::Sha512;
 use crate::Sha256;
@@ -70,17 +70,24 @@ impl Digest {
 pub fn hmac(h: Hash, key: &[u8], data: &[u8]) -> Vec<u8> {
     let mut k = vec![0u8; h.block()];
     if key.len() > k.len() {
-        let d = h.digest(key);
+        let mut d = h.digest(key);
         k[..d.len()].copy_from_slice(&d);
+        crate::zeroize(&mut d);
     } else {
         k[..key.len()].copy_from_slice(key);
     }
+    // the key and its two pads are wiped before they are freed (the hashes wipe their own state)
+    let mut ipad: Vec<u8> = k.iter().map(|b| b ^ 0x36).collect();
+    let mut opad: Vec<u8> = k.iter().map(|b| b ^ 0x5c).collect();
+    crate::zeroize(&mut k);
     let mut inner = Digest::new(h);
-    inner.update(&k.iter().map(|b| b ^ 0x36).collect::<Vec<u8>>());
+    inner.update(&ipad);
+    crate::zeroize(&mut ipad);
     inner.update(data);
     let ih = inner.finish();
     let mut outer = Digest::new(h);
-    outer.update(&k.iter().map(|b| b ^ 0x5c).collect::<Vec<u8>>());
+    outer.update(&opad);
+    crate::zeroize(&mut opad);
     outer.update(&ih);
     outer.finish()
 }
@@ -99,17 +106,24 @@ pub fn hkdf_expand_with(h: Hash, prk: &[u8], info: &[u8], len: usize) -> Vec<u8>
     // RFC 5869 2.3: L <= 255 HashLen. More cannot be made; giving fewer bytes than asked would
     // pass unseen, so asking is the caller's mistake (a panic), never outside input's.
     assert!(len <= 255 * h.len(), "HKDF-Expand: at most 255 hash lengths");
-    let mut out = Vec::with_capacity(len);
+    let mut out = Vec::with_capacity(len + h.len()); // room for the last block: never moved
     let mut t: Vec<u8> = Vec::new();
     let mut i = 1u8;
     while out.len() < len && i != 0 {
-        let mut m = t.clone();
+        let mut m = Vec::with_capacity(t.len() + info.len() + 1); // never moved
+        m.extend_from_slice(&t);
         m.extend_from_slice(info);
         m.push(i);
+        crate::zeroize(&mut t);
         t = hmac(h, prk, &m);
+        crate::zeroize(&mut m);
         out.extend_from_slice(&t);
         i = i.wrapping_add(1);
     }
+    crate::zeroize(&mut t);
+    // the bytes past `len` are key material too
+    let cut = len.min(out.len());
+    crate::zeroize(&mut out[cut..]);
     out.truncate(len);
     out
 }
@@ -118,16 +132,24 @@ pub fn hkdf_expand_with(h: Hash, prk: &[u8], info: &[u8], len: usize) -> Vec<u8>
 pub fn hmac_sha256(key: &[u8], data: &[u8]) -> [u8; 32] {
     let mut k = [0u8; 64];
     if key.len() > 64 {
-        k[..32].copy_from_slice(&Sha256::digest(key));
+        let mut d = Sha256::digest(key);
+        k[..32].copy_from_slice(&d);
+        crate::zeroize(&mut d);
     } else {
         k[..key.len()].copy_from_slice(key);
     }
+    // the key and its two pads are wiped (the hashes wipe their own state when dropped)
+    let mut ipad = k.map(|b| b ^ 0x36);
+    let mut opad = k.map(|b| b ^ 0x5c);
+    crate::zeroize(&mut k);
     let mut inner = Sha256::new();
-    inner.update(&k.map(|b| b ^ 0x36));
+    inner.update(&ipad);
+    crate::zeroize(&mut ipad);
     inner.update(data);
     let ih = inner.finish();
     let mut outer = Sha256::new();
-    outer.update(&k.map(|b| b ^ 0x5c));
+    outer.update(&opad);
+    crate::zeroize(&mut opad);
     outer.update(&ih);
     outer.finish()
 }
@@ -140,17 +162,22 @@ pub fn hkdf_extract(salt: &[u8], ikm: &[u8]) -> [u8; 32] {
 /// HKDF-Expand (RFC 5869 2.3): `len` bytes (at most 255 x 32) from a pseudorandom key and `info`.
 pub fn hkdf_expand(prk: &[u8], info: &[u8], len: usize) -> Vec<u8> {
     assert!(len <= 255 * 32, "HKDF-Expand: at most 255 hash lengths");
-    let mut out = Vec::with_capacity(len);
+    let mut out = Vec::with_capacity(len + 32); // room for the last block: never moved
     let mut t: Vec<u8> = Vec::new();
     let mut i = 1u8;
     while out.len() < len && i != 0 {
         let mut m = t.clone();
         m.extend_from_slice(info);
         m.push(i);
+        crate::zeroize(&mut t);
         t = hmac_sha256(prk, &m).to_vec();
+        crate::zeroize(&mut m);
         out.extend_from_slice(&t);
         i = i.wrapping_add(1);
     }
+    crate::zeroize(&mut t);
+    let cut = len.min(out.len());
+    crate::zeroize(&mut out[cut..]);
     out.truncate(len);
     out
 }
@@ -195,4 +222,5 @@ mod tests {
         assert_eq!(hex(&prk), "19ef24a32c717b167f33a91d6f648bdf96596776afdb6377ac434c1c293ccb04");
         assert_eq!(hex(&hkdf_expand(&prk, &[], 42)), "8da4e775a563c18f715f802a063c5a31b8a11f5c5ee1879ec3454e5f3c738d2d9d201395faa4b61a96c8");
     }
+
 }

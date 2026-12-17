@@ -17,10 +17,10 @@ fn phais_ports_come_after_the_base() {
     let ports = conf::default_ports();
     assert_eq!(
         ports.iter().map(|p| (p.proto, p.port)).collect::<Vec<_>>(),
-        vec![(TCP, 22), (TCP, 80), (TCP, 443), (UDP, 5353), (TCP, 7419), (UDP, 123), (TCP, 445), (UDP, 3702), (TCP, 5357), (UDP, 67), (UDP, 53), (TCP, 53), (TCP, 3306), (TCP, 25), (TCP, 143), (TCP, 993), (TCP, 587), (TCP, 465)]
+        vec![(TCP, 22), (TCP, 80), (TCP, 443), (UDP, 5353), (TCP, 7419), (UDP, 123), (TCP, 445), (UDP, 3702), (TCP, 5357), (UDP, 67), (UDP, 53), (TCP, 53), (TCP, 3306), (TCP, 25), (TCP, 143), (TCP, 993), (TCP, 587), (TCP, 465), (TCP, 631)]
     );
     let r = input_rules(&ports);
-    assert_eq!(r.len(), 92, "24 of the base, 6 ports, 445, 3702 and 5357 six times each (the office's networks only), 67, 53 twice six times, 3306 six times, 25, then the people's mail ports six times each");
+    assert_eq!(r.len(), 98, "24 of the base, 6 ports, 445, 3702 and 5357 six times each (the office's networks only), 67, 53 twice six times, 3306 six times, 25, then the people's mail ports and the printers' IPP six times each");
     assert!(r[30..48].iter().all(|r| matches!(r.matches[0], Match::Nfproto(_))), "445, 3702, 5357 never without their source");
     assert!(!matches!(r[48].matches[0], Match::Nfproto(_)), "DHCP from anywhere: its asks come from 0.0.0.0");
     assert!(r[49..67].iter().all(|r| matches!(r.matches[0], Match::Nfproto(_))), "DNS and the database never without their source");

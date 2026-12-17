@@ -152,6 +152,16 @@ pub struct PrivateKey {
     pub q: Vec<u8>,
 }
 
+/// The secret parts wiped when the key is dropped (the numbers made from them wipe themselves:
+/// bignum's [`Limbs`]).
+impl Drop for PrivateKey {
+    fn drop(&mut self) {
+        crate::zeroize(&mut self.d);
+        crate::zeroize(&mut self.p);
+        crate::zeroize(&mut self.q);
+    }
+}
+
 impl std::fmt::Debug for PrivateKey {
     /// Never the secret parts in a log.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -175,7 +185,7 @@ fn small_primes() -> Vec<u32> {
 /// Miller-Rabin (FIPS 186-5 B.3.1) of an odd n with `rounds` bases from `rand`.
 fn probably_prime(n: &[u32], rounds: usize, rand: &mut dyn FnMut(&mut [u8])) -> bool {
     let limbs = n.len();
-    let m = Mont::new(n.to_vec());
+    let m = Mont::new(Limbs::from_slice(n));
     let mut n1 = n.to_vec();
     bignum::sub_in(&mut n1, &[1]);
     // n - 1 = 2^s d
@@ -317,6 +327,10 @@ impl PrivateKey {
         em.extend_from_slice(&t);
         let limbs = k.div_ceil(4);
         let n = from_be(&self.n, limbs)?;
+        // Montgomery needs an odd modulus: an even n comes only from a damaged or made-up key
+        if n[0] & 1 == 0 {
+            return None;
+        }
         let m = Mont::new(n.clone());
         let msg_rep = m.to(&from_be(&em, limbs)?);
         // r: random below n, prime to n (it is, unless it shares p or q: then another)
@@ -394,14 +408,35 @@ impl PrivateKey {
             return None;
         }
         let pad = |v: &[u8], len: usize| -> Option<Vec<u8>> { (v.len() <= len).then(|| [vec![0; len - v.len()], v.to_vec()].concat()) };
-        Some(PrivateKey { n: ints[1].clone(), e: ints[2].clone(), d: pad(&ints[3], k)?, p: pad(&ints[4], k / 2)?, q: pad(&ints[5], k / 2)? })
+        let key = PrivateKey { n: ints[1].clone(), e: ints[2].clone(), d: pad(&ints[3], k)?, p: pad(&ints[4], k / 2)?, q: pad(&ints[5], k / 2)? };
+        for mut v in ints {
+            crate::zeroize(&mut v);
+        }
+        Some(key)
+    }
+
+    /// PrivateKeyInfo (PKCS #8, RFC 5208 5: what `BEGIN PRIVATE KEY` holds) of rsaEncryption:
+    /// what PHP's openssl and PKCS #12 files hold (PHS's openssl_pkey_get_private).
+    pub fn from_pkcs8(b: &[u8]) -> Option<PrivateKey> {
+        let (body, rest) = der::take(b, 0x30)?;
+        if !rest.is_empty() {
+            return None;
+        }
+        let (_version, r) = der::take(body, 0x02)?;
+        let (alg, r) = der::take(r, 0x30)?;
+        let (oid, _) = der::take(alg, 0x06)?;
+        if oid != [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01] {
+            return None;
+        }
+        let (key, _) = der::take(r, 0x04)?;
+        PrivateKey::from_der(key)
     }
 }
 
 /// x mod m for any m (schoolbook shift and subtract, bit by bit: for keys made once, not hot).
 fn long_mod(x: &[u32], m: &[u32]) -> Limbs {
     let m = bignum::trim(m);
-    let mut r = vec![0u32; m.len() + 1];
+    let mut r = Limbs::zero(m.len() + 1);
     for i in (0..bignum::bits(x)).rev() {
         // r = 2r + bit
         let mut carry = (x[i / 32] >> (i % 32)) & 1;
@@ -414,8 +449,7 @@ fn long_mod(x: &[u32], m: &[u32]) -> Limbs {
             bignum::sub_in(&mut r, &m);
         }
     }
-    r.truncate(m.len());
-    r
+    Limbs::from_slice(&r[..m.len()])
 }
 
 impl PublicKey {
@@ -573,6 +607,31 @@ mod private_tests {
         std::fs::write(dir.join("sig"), sig).unwrap();
     }
 
+    fn unhex(s: &str) -> Vec<u8> {
+        let s = s.trim();
+        (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
+    }
+
+    /// A 2048-bit key PHP 8.2's openssl made (PKCS #8) and its RSA-SHA512 signature of a Thai
+    /// message: PKCS #1 v1.5 is deterministic, so the signature made here is the same bytes,
+    /// whatever blinding r comes. An even modulus is refused, not looped on.
+    #[test]
+    fn signs_as_openssl_signs() {
+        let key = PrivateKey::from_pkcs8(&unhex(include_str!("../testdata/rsa-php-key.hex"))).expect("PHP's key read");
+        let want = unhex(include_str!("../testdata/rsa-php-sig-sha512.hex"));
+        let msg = "ไผ่ phai e-Tax".as_bytes();
+        for seed in [1u8, 2, 3] {
+            assert_eq!(key.sign_pkcs1(Hash::Sha512, msg, &mut stream(seed)).expect("signed"), want, "seed {seed}");
+        }
+        assert!(key.public().verify_pkcs1(Hash::Sha512, msg, &want));
+        assert!(PrivateKey::from_pkcs8(b"\x30\x03\x02\x01\x00").is_none(), "cut short");
+        assert!(format!("{key:?}").starts_with("PrivateKey(2048"), "no secret in a log");
+        let mut even = key.clone();
+        let last = even.n.len() - 1;
+        even.n[last] &= 0xfe;
+        assert_eq!(even.sign_pkcs1(Hash::Sha512, msg, &mut stream(1)), None);
+    }
+
     #[test]
     fn known_primes_and_composites() {
         let mut rand = stream(2);
@@ -583,6 +642,6 @@ mod private_tests {
         assert!(!probably_prime(&carmichael, 8, &mut rand));
         let p = [104_729u32]; // the 10000th prime
         assert!(probably_prime(&p, 8, &mut rand));
-        assert_eq!(long_mod(&[100, 1], &[7]), vec![(((1u64 << 32) + 100) % 7) as u32]);
+        assert_eq!(&long_mod(&[100, 1], &[7])[..], &[(((1u64 << 32) + 100) % 7) as u32]);
     }
 }

@@ -12,12 +12,18 @@
 //! HelloRetryRequest (4.1.4): a server that wants secp384r1, or a cookie, gets a second ClientHello.
 //! Session tickets (4.6.1) and resumption with a PSK and a new key exchange (2.2, psk_dhe_ke):
 //! `tickets` gathers what the server gives, `Tls::resume` uses one.
-//! Not yet: 0-RTT; client certificates of our own; revocation.
+//! Not yet: 0-RTT; client certificates of our own; revocation (`client` checks it: see there).
 
 pub mod cert;
+pub mod client;
 pub mod server;
 pub mod x509;
 pub mod starttls;
+
+// The asking side with TLS 1.2 for older servers and revocation (OCSP stapled or asked, CRLs),
+// on the machine's roots (Windows' ROOT store too): `phai_tls::connect(tcp, host, &Config)`.
+pub use client::revoke::Revocation;
+pub use client::{connect, Config, Stream, Suite};
 
 use phai_crypto::ecdsa::Curve;
 use phai_crypto::mac::{hkdf_expand_with, hkdf_extract_with, hmac, Digest, Hash};

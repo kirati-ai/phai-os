@@ -181,6 +181,15 @@ pub(crate) struct Point<const W: usize> {
     z: L<W>,
 }
 
+impl<const W: usize> Point<W> {
+    /// Zeros over the coordinates: a point made from a secret scalar (d G, k G, the ladder's).
+    pub(crate) fn wipe(&mut self) {
+        for c in [&mut self.x, &mut self.y, &mut self.z] {
+            crate::wipe(c);
+        }
+    }
+}
+
 /// One of the curves: its field and b, both in Montgomery form, and its base point.
 pub(crate) struct Curve<const W: usize> {
     pub(crate) f: Mont<W>,
@@ -273,7 +282,8 @@ impl<const W: usize> Curve<W> {
         Point { x: x3, y: y3, z: z3 }
     }
 
-    /// k * P by a Montgomery ladder: the same additions whatever k's bits are.
+    /// k * P by a Montgomery ladder: the same additions whatever k's bits are. The second rung
+    /// is wiped; the caller wipes the point it gets when k is secret.
     pub(crate) fn mul(&self, k: &L<W>, p: &Point<W>) -> Point<W> {
         let mut r0 = self.infinity();
         let mut r1 = *p;
@@ -285,24 +295,36 @@ impl<const W: usize> Curve<W> {
             r0 = self.add(&r0, &r0);
             cswap(m, &mut r0, &mut r1);
         }
+        r1.wipe();
         r0
     }
 
-    /// The affine x and y (normal form), or None for the point at infinity.
+    /// The affine x and y (normal form), or None for the point at infinity. 1/Z is wiped (Z
+    /// belongs to k G when signing).
     pub(crate) fn affine(&self, p: &Point<W>) -> Option<(L<W>, L<W>)> {
-        let zi = self.f.inv(&p.z);
+        let mut zi = self.f.inv(&p.z);
         let x = self.f.from(&self.f.mul(&p.x, &zi));
         let y = self.f.from(&self.f.mul(&p.y, &zi));
+        crate::wipe(&mut zi);
         (!is_zero(&p.z)).then_some((x, y))
     }
 
     /// 04 || x || y of k G, or None for k outside 1..n-1 (n given in normal form).
     pub(crate) fn public_key(&self, n: &L<W>, private: &[u8]) -> Option<Vec<u8>> {
-        let d = from_be::<W>(private)?;
-        if is_zero(&d) || !lt(&d, n) {
-            return None;
-        }
-        let (x, y) = self.affine(&self.mul(&d, &self.g()))?;
+        let mut d = from_be::<W>(private)?;
+        let ok = !is_zero(&d) && lt(&d, n);
+        let point = if ok {
+            let mut dg = self.mul(&d, &self.g());
+            let xy = self.affine(&dg);
+            dg.wipe();
+            xy
+        } else {
+            None
+        };
+        // the private scalar, then the stack the ladder's field steps used
+        crate::wipe(&mut d);
+        crate::wipe_stack();
+        let (x, y) = point?;
         Some([vec![4u8], to_be(&x), to_be(&y)].concat())
     }
 
@@ -310,12 +332,20 @@ impl<const W: usize> Curve<W> {
     /// and checked in variable time; the scalar goes only through the ladder. None for a point
     /// that is not one, a scalar outside 1..n-1, or a result at infinity.
     pub(crate) fn shared(&self, n: &L<W>, private: &[u8], peer: &[u8]) -> Option<Vec<u8>> {
-        let d = from_be::<W>(private)?;
-        if is_zero(&d) || !lt(&d, n) {
-            return None;
-        }
-        let q = self.point(peer)?;
-        self.affine(&self.mul(&d, &q)).map(|(x, _)| to_be(&x))
+        let mut d = from_be::<W>(private)?;
+        let q = if !is_zero(&d) && lt(&d, n) { self.point(peer) } else { None };
+        let out = q.and_then(|q| {
+            let mut dq = self.mul(&d, &q);
+            let xy = self.affine(&dq);
+            dq.wipe();
+            xy.map(|(x, mut y)| {
+                crate::wipe(&mut y);
+                to_be(&x)
+            })
+        });
+        crate::wipe(&mut d);
+        crate::wipe_stack();
+        out
     }
 }
 

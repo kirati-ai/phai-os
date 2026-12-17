@@ -3,8 +3,9 @@
 //! puts that in front of it (Apache today, Phai's own TLS 1.3 later).
 //!
 //! The server side reads one request with hard limits ([`Limits`]) and answers with a
-//! [`Response`]; every connection is closed after its answer (`Connection: close`, RFC 9112 9.6),
-//! which keeps a small server simple and is always allowed. The asking side ([`read_response`],
+//! [`Response`]; a connection is closed after its answer (`Connection: close`, RFC 9112 9.6),
+//! which keeps a small server simple and is always allowed, unless the server keeps it for the
+//! next request ([`Response::head_framed_kept`], RFC 9112 9.3: PHS, 2026-12-12). The asking side ([`read_response`],
 //! [`get`]) is for tests and for Phai machines asking each other.
 
 // a reader of text and bytes: no unsafe (docs/blueprint.md 2.8 rule 6)
@@ -111,6 +112,13 @@ impl Request {
         self.headers.iter().find(|(n, _)| *n == name).map(|(_, v)| v.as_str())
     }
 
+    /// Every field of that name, in the order sent (a field may be sent on several lines, which
+    /// mean one list joined by commas, RFC 9110 5.3; `Set-Cookie`-like fields are kept apart).
+    pub fn header_values<'a>(&'a self, name: &str) -> impl DoubleEndedIterator<Item = &'a str> + 'a {
+        let name = name.to_ascii_lowercase();
+        self.headers.iter().filter(move |(n, _)| *n == name).map(|(_, v)| v.as_str())
+    }
+
     /// A cookie's value (RFC 6265 4.2: `Cookie: a=b; c=d`).
     pub fn cookie(&self, name: &str) -> Option<String> {
         for (_, v) in self.headers.iter().filter(|(n, _)| n == "cookie") {
@@ -148,6 +156,27 @@ fn is_tchar(b: u8) -> bool {
 
 fn is_token(s: &[u8]) -> bool {
     !s.is_empty() && s.iter().all(|&b| is_tchar(b))
+}
+
+/// A control character a field value may not hold: field-vchar is VCHAR or obs-text, with SP and
+/// HTAB between (RFC 9110 5.5), so every other byte below 0x20, and DEL, is out (CR, LF and NUL too).
+/// `n` in decimal, onto the end of `out`.
+fn push_decimal(out: &mut Vec<u8>, mut n: u64) {
+    let mut buf = [0u8; 20];
+    let mut at = buf.len();
+    loop {
+        at -= 1;
+        buf[at] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    out.extend_from_slice(&buf[at..]);
+}
+
+fn is_field_ctl(b: u8) -> bool {
+    (b < 0x20 && b != b'\t') || b == 0x7f
 }
 
 /// One line without its end: CRLF, or a lone LF (RFC 9112 2.2 allows a recipient to take it).
@@ -212,7 +241,7 @@ fn read_fields<R: BufRead>(r: &mut R, limits: &Limits) -> Result<Vec<(String, St
             return Err(Error::Bad("a header name that is not a token"));
         }
         let value = trim_ows(value);
-        if value.iter().any(|&b| b == 0 || b == b'\n' || b == b'\r') {
+        if value.iter().any(|&b| is_field_ctl(b)) {
             return Err(Error::Bad("a control character in a header value"));
         }
         let name = String::from_utf8_lossy(name).to_ascii_lowercase();
@@ -258,20 +287,29 @@ fn parse_request_line(line: &[u8]) -> Result<(String, String, u8), Error> {
 /// The path and query of a target in origin-form (`/a?b`) or absolute-form (`http://h/a?b`);
 /// `*` for OPTIONS (RFC 9112 3.2).
 fn split_target(method: &str, target: &str) -> Result<(String, String), Error> {
+    // No form of request-target holds a fragment (RFC 9112 3.2: absolute-path [ "?" query ], or an
+    // absolute-URI, RFC 3986 4.3): a `#` is refused, never cut off, so a proxy in front and this
+    // server cannot see two different paths in one target.
+    if target.contains('#') {
+        return Err(Error::Bad("a fragment in the request target"));
+    }
+    let scheme_end = |s: &str| ["http://", "https://"].iter().find(|p| s.len() >= p.len() && s.as_bytes()[..p.len()].eq_ignore_ascii_case(p.as_bytes())).map(|p| p.len());
     let rest = if target.starts_with('/') {
         target
     } else if target == "*" && method == "OPTIONS" {
         return Ok(("*".into(), String::new()));
-    } else if let Some(after) = target.strip_prefix("http://").or_else(|| target.strip_prefix("https://")) {
-        match after.find('/') {
-            Some(i) => &after[i..],
+    } else if let Some(n) = scheme_end(target) {
+        // the scheme in any case (RFC 3986 3.1); the authority ends at the first `/` or `?` (3.2)
+        let after = &target[n..];
+        match after.find(['/', '?']) {
+            Some(i) if after.as_bytes()[i] == b'/' => &after[i..],
+            Some(i) => return Ok(("/".into(), after[i + 1..].to_string())),
             None => "/",
         }
     } else {
         return Err(Error::Bad("a target that is not a path"));
     };
     let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
-    let path = path.split('#').next().unwrap_or("");
     Ok((path.to_string(), query.to_string()))
 }
 
@@ -347,8 +385,9 @@ fn read_body<R: BufRead>(r: &mut R, headers: &[(String, String)], minor: u8, lim
             if n > limits.body as u64 {
                 return Err(Error::BodyTooLarge);
             }
-            let mut body = vec![0; n as usize];
-            r.read_exact(&mut body)?;
+            // memory grows with the bytes that come, never with the number alone
+            let mut body = Vec::with_capacity((n as usize).min(64 * 1024));
+            read_exactly(r, n, &mut body)?;
             Ok(body)
         }
         Framing::None | Framing::Close => Ok(Vec::new()),
@@ -460,6 +499,15 @@ impl<W: Write> Write for ChunkedWriter<'_, W> {
     }
 }
 
+/// Appends exactly `n` bytes from `r` to `out`; fewer (the connection ended) is an error.
+fn read_exactly<R: Read>(r: &mut R, n: u64, out: &mut Vec<u8>) -> Result<(), Error> {
+    let got = r.take(n).read_to_end(out)?;
+    if (got as u64) < n {
+        return Err(Error::Io(io::Error::new(io::ErrorKind::UnexpectedEof, "the connection ended inside the body")));
+    }
+    Ok(())
+}
+
 /// chunked (RFC 9112 7.1): sizes in hexadecimal, extensions ignored, trailer fields read and dropped.
 fn read_chunked<R: BufRead>(r: &mut R, max: usize, limits: &Limits) -> Result<Vec<u8>, Error> {
     let mut body = Vec::new();
@@ -475,12 +523,11 @@ fn read_chunked<R: BufRead>(r: &mut R, max: usize, limits: &Limits) -> Result<Ve
             read_fields(r, limits)?;
             return Ok(body);
         }
-        if body.len() + size > max {
+        // checked: 8 hex digits overflow a 32-bit usize
+        if body.len().checked_add(size).is_none_or(|t| t > max) {
             return Err(Error::BodyTooLarge);
         }
-        let start = body.len();
-        body.resize(start + size, 0);
-        r.read_exact(&mut body[start..])?;
+        read_exactly(r, size as u64, &mut body)?;
         let mut end = [0u8; 2];
         r.read_exact(&mut end[..1])?;
         if end[0] == b'\r' {
@@ -574,6 +621,15 @@ pub fn reason(status: u16) -> &'static str {
     }
 }
 
+/// `status` when it is a status code (100..=599, RFC 9110 15), otherwise 500.
+pub fn valid_status(status: u16) -> u16 {
+    if (100..=599).contains(&status) {
+        status
+    } else {
+        500
+    }
+}
+
 /// An answer.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Response {
@@ -583,8 +639,12 @@ pub struct Response {
 }
 
 impl Response {
+    /// An empty answer with `status`. A status outside 100..=599 (RFC 9110 15: the only codes
+    /// there are; 1000 would not even be three digits, and [`read_response_head`] refuses them)
+    /// becomes 500: a program's mistake, said as one. [`Response::head_framed_kept`] does the
+    /// same for a `status` field set afterwards.
     pub fn new(status: u16) -> Response {
-        Response { status, headers: Vec::new(), body: Vec::new() }
+        Response { status: valid_status(status), headers: Vec::new(), body: Vec::new() }
     }
 
     /// A page: UTF-8 HTML.
@@ -620,7 +680,8 @@ impl Response {
     /// response's own fields, then the body (none for HEAD, 204 and 304, RFC 9110 9.3.2, 6.4.1).
     /// A `Server` field among the response's own replaces the default (`phaid`).
     pub fn to_bytes(&self, now_unix: u64, head: bool) -> Vec<u8> {
-        let no_body = self.status == 204 || self.status == 304 || (100..200).contains(&self.status);
+        let status = valid_status(self.status);
+        let no_body = status == 204 || status == 304 || (100..200).contains(&status);
         let mut out = self.head_bytes(now_unix, self.body.len() as u64);
         if !head && !no_body {
             out.extend_from_slice(&self.body);
@@ -639,35 +700,92 @@ impl Response {
     /// connection does), `None` (no body field). Always `Connection: close`, except a 101 (the
     /// connection goes on as the other protocol).
     pub fn head_framed(&self, now_unix: u64, body: Framing) -> Vec<u8> {
-        let mut out = format!("HTTP/1.1 {} {}\r\n", self.status, reason(self.status)).into_bytes();
-        let no_body = self.status == 204 || self.status == 304 || (100..200).contains(&self.status);
-        let mut fields = vec![("Date".to_string(), date::imf_fixdate(now_unix))];
-        if self.header("Server").is_none() {
-            fields.push(("Server".to_string(), "phaid".to_string()));
-        }
-        if !no_body {
-            match body {
-                Framing::Length(n) => fields.push(("Content-Length".to_string(), n.to_string())),
-                Framing::Chunked => fields.push(("Transfer-Encoding".to_string(), "chunked".to_string())),
-                Framing::Close | Framing::None => {}
-            }
-        }
-        if self.status != 101 {
-            fields.push(("Connection".to_string(), "close".to_string()));
-        }
-        for (n, v) in fields.iter().chain(self.headers.iter()) {
-            // a value never carries a line break into the message
-            let v: String = v.chars().filter(|c| *c != '\r' && *c != '\n').collect();
-            out.extend_from_slice(format!("{n}: {v}\r\n").as_bytes());
-        }
-        out.extend_from_slice(b"\r\n");
+        self.head_framed_kept(now_unix, body, false)
+    }
+
+    /// The same, the connection kept for the next request when `keep` (no `Connection: close`;
+    /// HTTP/1.1 keeps a connection unless one side says close, RFC 9112 9.3). A body framed by
+    /// `Close` ends only when the connection does, so it is never kept.
+    pub fn head_framed_kept(&self, now_unix: u64, body: Framing, keep: bool) -> Vec<u8> {
+        let mut out = Vec::with_capacity(256 + self.headers.iter().map(|(n, v)| n.len() + v.len() + 4).sum::<usize>());
+        self.head_framed_kept_into(now_unix, body, keep, &mut out);
         out
+    }
+
+    /// [`Response::head_framed_kept`] written onto the end of `out`: the head is made in place,
+    /// field by field, with nothing allocated on the way (it runs for every answer).
+    pub fn head_framed_kept_into(&self, now_unix: u64, body: Framing, keep: bool, out: &mut Vec<u8>) {
+        head_fields_into(self.status, self.headers.iter().map(|(n, v)| (n.as_str(), v.as_str())), now_unix, body, keep, out)
     }
 
     pub fn write_to<W: Write>(&self, w: &mut W, now_unix: u64, head: bool) -> io::Result<()> {
         w.write_all(&self.to_bytes(now_unix, head))?;
         w.flush()
     }
+}
+
+/// [`Response::head_framed_kept_into`] for fields the caller keeps (borrowed, nothing copied): the
+/// same rules, the same bytes. `fields` is walked twice (once to see whether it has a `Server`).
+pub fn head_fields_into<'f, F>(status: u16, fields: F, now_unix: u64, body: Framing, keep: bool, out: &mut Vec<u8>)
+where
+    F: Iterator<Item = (&'f str, &'f str)> + Clone,
+{
+    let keep = keep && !matches!(body, Framing::Close);
+    // the `status` field may have been set after `new`: checked again (outside 100..=599: 500)
+    let status = valid_status(status);
+    out.extend_from_slice(b"HTTP/1.1 ");
+    push_decimal(out, status as u64);
+    out.push(b' ');
+    out.extend_from_slice(reason(status).as_bytes());
+    out.extend_from_slice(b"\r\n");
+    let no_body = status == 204 || status == 304 || (100..200).contains(&status);
+    out.extend_from_slice(b"Date: ");
+    date::push_imf_fixdate(out, now_unix);
+    out.extend_from_slice(b"\r\n");
+    if !fields.clone().any(|(n, _)| n.eq_ignore_ascii_case("Server")) {
+        out.extend_from_slice(b"Server: phaid\r\n");
+    }
+    if !no_body {
+        match body {
+            Framing::Length(n) => {
+                out.extend_from_slice(b"Content-Length: ");
+                push_decimal(out, n);
+                out.extend_from_slice(b"\r\n");
+            }
+            Framing::Chunked => out.extend_from_slice(b"Transfer-Encoding: chunked\r\n"),
+            Framing::Close | Framing::None => {}
+        }
+    }
+    let writes_connection = status != 101 && !keep;
+    if writes_connection {
+        out.extend_from_slice(b"Connection: close\r\n");
+    }
+    for (n, v) in fields {
+        // a name that is not a token could end the line or the head (RFC 9110 5.1): left out
+        if !is_token(n.as_bytes()) {
+            continue;
+        }
+        // The framing is the `body` argument's alone: a second Content-Length or a
+        // Transfer-Encoding beside it is how response smuggling starts (RFC 9112 6.3). Date is
+        // the server's clock (RFC 9110 6.6.1), sent once; a Connection beside our `close` would
+        // contradict it (a 101's or a kept connection's own `Connection: Upgrade` goes through).
+        let is = |w: &str| n.eq_ignore_ascii_case(w);
+        if is("content-length") || is("transfer-encoding") || is("date") || (is("connection") && writes_connection) {
+            continue;
+        }
+        out.extend_from_slice(n.as_bytes());
+        out.extend_from_slice(b": ");
+        // a value never carries a line break, NUL or other control into the message (RFC 9110
+        // 5.5); bytes of 0x80 and up are parts of UTF-8 characters, never controls
+        let v = v.as_bytes();
+        if v.iter().any(|b| is_field_ctl(*b)) {
+            out.extend(v.iter().filter(|b| !is_field_ctl(**b)));
+        } else {
+            out.extend_from_slice(v);
+        }
+        out.extend_from_slice(b"\r\n");
+    }
+    out.extend_from_slice(b"\r\n");
 }
 
 /// The answer to a request that could not be read, if one can be sent.
@@ -773,10 +891,18 @@ fn interface_index(name: &str) -> Option<u32> {
 }
 
 /// Sends one request with `headers` and `body` (Content-Length added) and reads the answer.
+/// The method, path, Host and fields must each be one piece of the request (RFC 9112 3, 3.2; RFC
+/// 9110 5.1, 5.5), or nothing is sent: `Error::Bad`. Host, Content-Length and Transfer-Encoding are
+/// written here, so they may not come in `headers`.
 pub fn send(addr: &str, method: &str, path: &str, headers: &[(&str, &str)], body: &[u8]) -> Result<Response, Error> {
+    check_request(method, path, headers)?;
     let (to, host) = target(addr, &interface_index)?;
+    if host.is_empty() || host.bytes().any(|b| b <= b' ' || b >= 0x7f || b == b'/' || b == b'#' || b == b'?') {
+        return Err(Error::Bad("a host that is not one piece"));
+    }
     let mut s = std::net::TcpStream::connect_timeout(&to, std::time::Duration::from_secs(10))?;
     s.set_read_timeout(Some(std::time::Duration::from_secs(10)))?;
+    s.set_write_timeout(Some(std::time::Duration::from_secs(10)))?;
     let mut req = format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n");
     for (n, v) in headers {
         req += &format!("{n}: {v}\r\n");
@@ -795,6 +921,7 @@ pub fn send(addr: &str, method: &str, path: &str, headers: &[(&str, &str)], body
 /// answer. `rest` ending early is an error, never a short body sent as whole. `wait`: how long the
 /// answer may take once the body is sent (a printer may answer a big job only after taking it).
 pub fn send_from(addr: &str, path: &str, headers: &[(&str, &str)], head: &[u8], rest: &mut dyn Read, length: u64, wait: std::time::Duration) -> Result<Response, Error> {
+    check_request("POST", path, headers)?;
     let (to, host) = target(addr, &interface_index)?;
     let mut s = std::net::TcpStream::connect_timeout(&to, std::time::Duration::from_secs(10))?;
     s.set_write_timeout(Some(std::time::Duration::from_secs(60)))?;
@@ -818,6 +945,29 @@ pub fn send_from(addr: &str, path: &str, headers: &[(&str, &str)], head: &[u8], 
     }
     s.set_read_timeout(Some(wait))?;
     read_response(&mut io::BufReader::new(s), false)
+}
+
+/// What [`send`] and [`send_from`] check before they connect.
+fn check_request(method: &str, path: &str, headers: &[(&str, &str)]) -> Result<(), Error> {
+    if !is_token(method.as_bytes()) {
+        return Err(Error::Bad("the method is not a token"));
+    }
+    // the target as parse_request_line takes it, and no fragment (RFC 9112 3.2)
+    if path.is_empty() || path.bytes().any(|b| b <= b' ' || b >= 0x7f || b == b'#') {
+        return Err(Error::Bad("the target has a space, a control character or a fragment"));
+    }
+    for (n, v) in headers {
+        if !is_token(n.as_bytes()) {
+            return Err(Error::Bad("a header name that is not a token"));
+        }
+        if ["host", "content-length", "transfer-encoding"].iter().any(|w| n.eq_ignore_ascii_case(w)) {
+            return Err(Error::Bad("a header send writes itself"));
+        }
+        if v.bytes().any(is_field_ctl) {
+            return Err(Error::Bad("a control character in a header value"));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -876,8 +1026,8 @@ mod tests {
 
     #[test]
     fn absolute_form_and_asterisk() {
-        let r = req(b"GET http://phai.local/phai/?a=b#frag HTTP/1.1\r\nHost: phai.local\r\n\r\n").unwrap().unwrap();
-        assert_eq!((r.path.as_str(), r.query.as_str()), ("/phai/", "a=b#frag"));
+        let r = req(b"GET http://phai.local/phai/?a=b HTTP/1.1\r\nHost: phai.local\r\n\r\n").unwrap().unwrap();
+        assert_eq!((r.path.as_str(), r.query.as_str()), ("/phai/", "a=b"));
         assert_eq!(req(b"OPTIONS * HTTP/1.1\r\nHost: h\r\n\r\n").unwrap().unwrap().path, "*");
         assert_eq!(status_of(b"GET * HTTP/1.1\r\nHost: h\r\n\r\n"), Some(400));
         assert_eq!(status_of(b"GET phai HTTP/1.1\r\nHost: h\r\n\r\n"), Some(400));
@@ -1091,6 +1241,151 @@ mod tests {
         assert!(!h.contains("Content-Length") && !h.contains("Transfer-Encoding"));
         let h = String::from_utf8(Response::new(101).with("Upgrade", "websocket").head_framed(0, Framing::None)).unwrap();
         assert!(h.starts_with("HTTP/1.1 101 Switching Protocols\r\n") && !h.contains("Connection: close"));
+    }
+
+    /// PHAI-HTTP-01: a length in the head is not memory taken before its bytes come. Before the
+    /// fix these asked for a terabyte (Content-Length) and 4 GiB (a chunk) at once and aborted.
+    #[test]
+    fn a_large_number_takes_no_memory_until_its_bytes_come() {
+        let roomy = Limits { body: 1 << 40, ..Limits::default() };
+        let r = read_request(&mut &b"POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 1099511627776\r\n\r\nab"[..], &roomy);
+        assert!(matches!(r, Err(Error::Io(ref e)) if e.kind() == io::ErrorKind::UnexpectedEof), "{r:?}");
+        let r = read_request(&mut &b"POST / HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\nFFFFFFFF\r\nab"[..], &roomy);
+        assert!(matches!(r, Err(Error::Io(ref e)) if e.kind() == io::ErrorKind::UnexpectedEof), "{r:?}");
+        // the asking side: 256 MiB promised in 35 bytes
+        let r = read_response(&mut &b"HTTP/1.1 200 OK\r\nContent-Length: 268435456\r\n\r\nab"[..], false);
+        assert!(matches!(r, Err(Error::Io(_))), "{r:?}");
+        // over the limit, and the sum that would wrap a usize, are 413 before any byte is read
+        let small = Limits { body: 8, ..Limits::default() };
+        assert!(matches!(read_request(&mut &b"POST / HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nabcd\r\nFFFFFFFF\r\n"[..], &small), Err(Error::BodyTooLarge)));
+        // leading zeros are digits (RFC 9110 8.6); a sign is not
+        assert_eq!(req(b"POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 0003\r\n\r\nabc").unwrap().unwrap().body, b"abc");
+        assert_eq!(status_of(b"POST / HTTP/1.1\r\nHost: h\r\nContent-Length: -1\r\n\r\n"), Some(400));
+        // whole bodies still come whole, a byte at a time too
+        let bytes = b"POST / HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n";
+        let r = read_request(&mut io::BufReader::with_capacity(1, Drip(bytes)), &Limits::default()).unwrap().unwrap();
+        assert_eq!(r.body, b"abcde");
+    }
+
+    /// PHAI-HTTP-02: what a page puts in a reply's fields never adds a line, a second framing, a
+    /// second Date or a Connection against ours.
+    #[test]
+    fn a_replys_own_fields_cannot_split_or_reframe_it() {
+        let r = Response::new(200)
+            .with("X-A\r\nInjected", "1")
+            .with("Bad Name", "1")
+            .with("", "1")
+            .with("Content-Length", "999")
+            .with("transfer-encoding", "chunked")
+            .with("Date", "yesterday")
+            .with("Connection", "keep-alive")
+            .with("X-Ctl", "a\0b\x1bc\x7fd\te\r\nf")
+            .with("X-Thai", "ไผ่");
+        for (framing, keep) in [(Framing::Length(5), false), (Framing::Chunked, false), (Framing::Chunked, true), (Framing::Close, false)] {
+            let h = String::from_utf8(r.head_framed_kept(0, framing, keep)).unwrap();
+            let lines: Vec<&str> = h.trim_end().split("\r\n").collect();
+            let count = |name: &str| lines.iter().filter(|l| l.to_ascii_lowercase().starts_with(&format!("{name}:"))).count();
+            assert!(!h.contains("Injected") && !h.contains("Bad Name") && !h.contains("\r\n: "), "{h}");
+            assert_eq!(count("content-length") + count("transfer-encoding"), usize::from(framing != Framing::Close), "{h}");
+            assert!(!h.contains("999") && !h.contains("yesterday"), "{h}");
+            assert_eq!(count("date"), 1);
+            // ours when we close (theirs left out); theirs alone when the connection is kept
+            assert_eq!(count("connection"), 1, "{h}");
+            assert_eq!(h.contains("Connection: close\r\n"), !keep, "{h}");
+            assert!(h.contains("X-Ctl: abcd\tef\r\n") && h.contains("X-Thai: ไผ่\r\n"), "{h}");
+            // read back by this crate's own reader: one framing, no error
+            let back = read_response_head(&mut h.as_bytes()).unwrap();
+            assert!(response_framing(&back, false).is_ok());
+        }
+        // a 101's own Connection goes through (it is the upgrade); a `close` beside ours does not double
+        let h = String::from_utf8(Response::new(101).with("Upgrade", "websocket").with("Connection", "Upgrade").head_framed(0, Framing::None)).unwrap();
+        assert!(h.contains("Connection: Upgrade\r\n") && !h.contains("close"), "{h}");
+        let h = String::from_utf8(Response::new(200).with("Connection", "close").head_framed(0, Framing::Length(0))).unwrap();
+        assert_eq!(h.matches("Connection").count(), 1, "{h}");
+    }
+
+    /// PHAI-HTTP-02: send() refuses a request that would not be the one asked for, before connecting.
+    #[test]
+    fn send_refuses_what_would_split_its_request() {
+        assert!(check_request("GET", "/a?b=c", &[("X-A", "1\t2"), ("Cookie", "a=ไผ่")]).is_ok());
+        for (m, p, h) in [
+            ("GET /x HTTP/1.1\r\nX:", "/", ("A", "1")),
+            ("", "/", ("A", "1")),
+            ("GET", "/a HTTP/1.1\r\nHost: evil\r\n\r\nGET /b", ("A", "1")),
+            ("GET", "/a b", ("A", "1")),
+            ("GET", "/a#frag", ("A", "1")),
+            ("GET", "", ("A", "1")),
+            ("GET", "/", ("A\r\nB", "1")),
+            ("GET", "/", ("A B", "1")),
+            ("GET", "/", ("A", "1\r\nB: 2")),
+            ("GET", "/", ("A", "1\0")),
+            ("GET", "/", ("Content-Length", "0")),
+            ("GET", "/", ("host", "other")),
+            ("GET", "/", ("Transfer-Encoding", "chunked")),
+        ] {
+            assert!(matches!(check_request(m, p, &[h]), Err(Error::Bad(_))), "{m:?} {p:?} {h:?}");
+        }
+        // nothing is connected for a refused one: the port here listens nowhere
+        assert!(matches!(send("127.0.0.1:1", "GET", "/a\r\nX: y", &[], &[]), Err(Error::Bad(_))));
+    }
+
+    /// PHAI-HTTP-03: controls in a field value, and a fragment in the target, are 400; absolute-form
+    /// in any case and with a query straight after the authority.
+    #[test]
+    fn controls_and_fragments_are_refused() {
+        for ctl in [1u8, 8, 0x0b, 0x0c, 0x1b, 0x1f, 0x7f, 0] {
+            let mut bytes = b"GET / HTTP/1.1\r\nHost: h\r\nX-A: a".to_vec();
+            bytes.push(ctl);
+            bytes.extend_from_slice(b"b\r\n\r\n");
+            assert_eq!(status_of(&bytes), Some(400), "0x{ctl:02x}");
+        }
+        let r = req("GET / HTTP/1.1\r\nHost: h\r\nX-A: a\tb ไผ่\r\n\r\n".as_bytes()).unwrap().unwrap();
+        assert_eq!(r.header("x-a"), Some("a\tb ไผ่"), "HTAB, SP and obs-text are field content");
+        for bad in [&b"GET /admin#x HTTP/1.1\r\nHost: h\r\n\r\n"[..], b"GET /a?b#c HTTP/1.1\r\nHost: h\r\n\r\n", b"GET http://h/a#b HTTP/1.1\r\nHost: h\r\n\r\n", b"GET /# HTTP/1.1\r\nHost: h\r\n\r\n"] {
+            assert_eq!(status_of(bad), Some(400), "{}", String::from_utf8_lossy(bad));
+        }
+        let r = req(b"GET HTTP://H/x?y HTTP/1.1\r\nHost: h\r\n\r\n").unwrap().unwrap();
+        assert_eq!((r.path.as_str(), r.query.as_str()), ("/x", "y"));
+        let r = req(b"GET http://h?a=/b HTTP/1.1\r\nHost: h\r\n\r\n").unwrap().unwrap();
+        assert_eq!((r.path.as_str(), r.query.as_str()), ("/", "a=/b"), "the authority ends at ?, the query keeps its /");
+        let r = req(b"GET https://h HTTP/1.1\r\nHost: h\r\n\r\n").unwrap().unwrap();
+        assert_eq!((r.path.as_str(), r.query.as_str()), ("/", ""));
+    }
+
+    /// Every line of a field sent on several lines, in order.
+    #[test]
+    fn every_value_of_one_name() {
+        let r = req(b"GET / HTTP/1.1\r\nHost: h\r\nAccept: a\r\nX: 1\r\naccept: b, c\r\n\r\n").unwrap().unwrap();
+        assert_eq!(r.header_values("ACCEPT").collect::<Vec<_>>(), ["a", "b, c"]);
+        assert_eq!(r.header_values("accept").next_back(), Some("b, c"));
+        assert_eq!(r.header_values("none").count(), 0);
+        // thousands of lines: refused by count, never scanned as a square
+        let mut many = b"GET / HTTP/1.1\r\nHost: h\r\n".to_vec();
+        for _ in 0..5000 {
+            many.extend_from_slice(b"A: 1\r\n");
+        }
+        many.extend_from_slice(b"\r\n");
+        assert_eq!(status_of(&many), Some(431));
+    }
+
+    /// A status outside 100..=599 never reaches the wire: 1000 was written as "HTTP/1.1 1000 ",
+    /// not a status line; given to `new` or set on the field afterwards, it is sent as 500.
+    #[test]
+    fn a_status_out_of_range_is_sent_as_500() {
+        for bad in [0u16, 1, 99, 600, 999, 1000, 65535] {
+            assert_eq!(Response::new(bad).status, 500, "{bad}");
+            let mut r = Response::new(200);
+            r.status = bad;
+            let wire = r.body(b"x".to_vec()).to_bytes(0, false);
+            assert!(wire.starts_with(b"HTTP/1.1 500 Internal Server Error\r\n"), "{bad}: {}", String::from_utf8_lossy(&wire));
+            let back = read_response(&mut io::BufReader::new(&wire[..]), false).unwrap();
+            assert_eq!((back.status, back.body.as_slice()), (500, &b"x"[..]));
+        }
+        for good in [100u16, 101, 200, 204, 404, 599] {
+            assert_eq!(Response::new(good).status, good);
+            let wire = Response::new(good).head_framed_kept(0, Framing::None, true);
+            assert!(wire.starts_with(format!("HTTP/1.1 {good} ").as_bytes()));
+        }
     }
 }
 

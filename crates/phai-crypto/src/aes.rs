@@ -310,20 +310,36 @@ fn plane_inv_mix_columns(p: &mut Planes) {
     plane_mix_columns(p);
 }
 
-/// An AES key, expanded: 128 or 256 bits.
+/// An AES key, expanded: 128, 192 or 256 bits. Its round keys are wiped when it is dropped.
 pub struct Aes {
     /// Each round key as planes, the same in all four 16-lane blocks.
     rk: Vec<Planes>,
 }
 
+impl Drop for Aes {
+    fn drop(&mut self) {
+        crate::wipe(self.rk.as_flattened_mut());
+    }
+}
+
 impl Aes {
     /// The key expansion (FIPS 197 5.2) of a 16-, 24- or 32-byte key; any other length is the
-    /// caller's mistake (a panic). SubWord goes through the same planes as the state.
+    /// caller's mistake (a panic); [`Aes::try_new`] says None instead.
     pub fn new(key: &[u8]) -> Aes {
-        assert!(matches!(key.len(), 16 | 24 | 32), "AES: a key of 16, 24 or 32 bytes");
+        Aes::try_new(key).expect("AES: a key of 16, 24 or 32 bytes")
+    }
+
+    /// The key expanded (FIPS 197 5.2), or None when it is not 16, 24 or 32 bytes. SubWord goes
+    /// through the same planes as the state.
+    pub fn try_new(key: &[u8]) -> Option<Aes> {
+        if !matches!(key.len(), 16 | 24 | 32) {
+            return None;
+        }
         let nk = key.len() / 4;
         let nr = nk + 6;
-        let mut w: Vec<[u8; 4]> = key.chunks(4).map(|c| [c[0], c[1], c[2], c[3]]).collect();
+        // all its room at once: a Vec that grows leaves copies of the key in what it gave back
+        let mut w: Vec<[u8; 4]> = Vec::with_capacity(4 * (nr + 1));
+        w.extend(key.chunks(4).map(|c| [c[0], c[1], c[2], c[3]]));
         let mut rcon = 1u8;
         for i in nk..4 * (nr + 1) {
             let mut t = w[i - 1];
@@ -345,7 +361,8 @@ impl Aes {
                 pack(&bytes).map(|x| x * ALL_LANES)
             })
             .collect();
-        Aes { rk }
+        crate::zeroize(w.as_flattened_mut());
+        Some(Aes { rk })
     }
 
     /// One block encrypted (FIPS 197 5.1).
@@ -580,12 +597,12 @@ pub fn gcm_seal(key: &[u8], nonce: &[u8; 12], aad: &[u8], plain: &[u8]) -> Vec<u
     out
 }
 
-/// Opening: the plaintext, or None when the tag is wrong.
+/// Opening: the plaintext, or None when the tag is wrong (or the key is not 16, 24 or 32 bytes).
 pub fn gcm_open(key: &[u8], nonce: &[u8; 12], aad: &[u8], sealed: &[u8]) -> Option<Vec<u8>> {
     if sealed.len() < 16 || (sealed.len() - 16) as u64 > GCM_MAX_LEN {
         return None;
     }
-    let aes = Aes::new(key);
+    let aes = Aes::try_new(key)?;
     let j = j0(nonce);
     let (ct, t) = sealed.split_at(sealed.len() - 16);
     let want = tag(&aes, j, aad, ct);
@@ -615,7 +632,7 @@ pub fn ccm_open(key: &[u8], nonce: &[u8], aad: &[u8], sealed: &[u8], tag_len: us
     if !(7..=13).contains(&nonce.len()) || !(4..=16).contains(&tag_len) || tag_len % 2 != 0 || sealed.len() < tag_len {
         return None;
     }
-    let aes = Aes::new(key);
+    let aes = Aes::try_new(key)?;
     let (ct, t) = sealed.split_at(sealed.len() - tag_len);
     let mut out = ct.to_vec();
     ccm_ctr(&aes, nonce, &mut out);
@@ -692,10 +709,95 @@ fn ccm_mac(aes: &Aes, nonce: &[u8], aad: &[u8], plain: &[u8], tag_len: usize) ->
     x
 }
 
+/// AES-CBC decryption (SP 800-38A 6.2) and the PKCS #7 padding taken off (RFC 5652 6.3), as
+/// PKCS #5's PBES2 encrypts: only to read old PKCS #12 files (PHS's openssl_pkcs12_read), never
+/// to make anything new (docs/security.md section 5). None when the key is not AES's, the length
+/// not whole blocks or the padding wrong (a wrong password, mostly). The padding is checked in
+/// the same steps whatever it holds, and the plaintext wiped when it is refused.
+pub fn cbc_decrypt(key: &[u8], iv: &[u8; 16], data: &[u8]) -> Option<Vec<u8>> {
+    let aes = Aes::try_new(key)?;
+    if data.is_empty() || data.len() % 16 != 0 {
+        return None;
+    }
+    let mut out = data.to_vec();
+    aes.decrypt_blocks(&mut out);
+    for i in (0..out.len()).rev() {
+        out[i] ^= if i < 16 { iv[i] } else { data[i - 16] };
+    }
+    // the last byte says how many: 1..=16, and that many bytes each hold it
+    let pad = out[out.len() - 1];
+    let mut bad = (pad == 0) as u8 | (pad > 16) as u8;
+    let tail = &out[out.len() - 16..];
+    for (j, &b) in tail.iter().rev().enumerate() {
+        let inside = ((j as u8) < pad) as u8;
+        bad |= inside & ((b != pad) as u8);
+    }
+    if bad != 0 {
+        crate::zeroize(&mut out);
+        return None;
+    }
+    let keep = out.len() - pad as usize;
+    crate::zeroize(&mut out[keep..]);
+    out.truncate(keep);
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::hex;
+
+    #[test]
+    fn wrong_key_sizes_are_refused() {
+        for n in [0, 1, 15, 17, 20, 31, 33, 64] {
+            assert!(Aes::try_new(&vec![7; n]).is_none(), "{n} bytes");
+            assert_eq!(gcm_open(&vec![7; n], &[0; 12], &[], &[0; 32]), None);
+            assert_eq!(ccm_open(&vec![7; n], &[1; 11], &[], &[0; 32], 16), None);
+            assert_eq!(cbc_decrypt(&vec![7; n], &[0; 16], &[0; 32]), None);
+        }
+        assert!(std::panic::catch_unwind(|| Aes::new(&[0; 20])).is_err());
+        // AES-192 (FIPS 197 C.2)
+        let k: Vec<u8> = (0..24).collect();
+        let pt: [u8; 16] = core::array::from_fn(|i| (i as u8) * 0x11);
+        assert_eq!(hex(&Aes::try_new(&k).unwrap().encrypt(&pt)), "dda97ca4864cdfe06eaf70a0ec0d7191");
+    }
+
+    /// AES-256-CBC of SP 800-38A F.2.6 (its first block) and of PHP 8.2's openssl
+    /// (`openssl_encrypt(..., 'aes-256-cbc')`, PKCS #7 padded) decrypted; a wrong key, cut data and
+    /// every wrong padding: None.
+    #[test]
+    fn cbc_decrypts_as_sp800_38a_and_openssl() {
+        let h = |s: &str| -> Vec<u8> { (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect() };
+        let key = h("603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4");
+        let iv: [u8; 16] = h("000102030405060708090a0b0c0d0e0f").try_into().unwrap();
+        let a = Aes::new(&key);
+        let x: Vec<u8> = h("6bc1bee22e409f96e93d7e117393172a").iter().zip(iv.iter()).map(|(p, v)| p ^ v).collect();
+        let c1 = a.encrypt(&x.clone().try_into().unwrap());
+        assert_eq!(c1.to_vec(), h("f58c4c04d6e5f1ba779eabfb5f7bfbd6"));
+        assert_eq!(a.decrypt(&c1).to_vec(), x);
+        let php = h("89c29489531fce41fc3f526588d75cb05afd481ad5160b43b956637d73235744b528641ddd61ce983c0eaaea02d8fbbe80ef3cae94c05da7ed2b14d8c5fd9ba7");
+        assert_eq!(cbc_decrypt(&key, &iv, &php).unwrap(), "ไผ่ PKCS#12 test, more than one block long.".as_bytes());
+        let mut wrong = key.clone();
+        wrong[0] ^= 1;
+        assert_eq!(cbc_decrypt(&wrong, &iv, &php), None, "a wrong key's padding is wrong");
+        assert_eq!(cbc_decrypt(&key, &iv, &php[..20]), None, "not whole blocks");
+        assert_eq!(cbc_decrypt(&key, &iv, &[]), None, "nothing");
+        // every padding byte from 0 to 255 in a last block made to decrypt to it
+        for pad in 0..=255u8 {
+            for fill in [pad, pad ^ 1] {
+                let mut plain = [fill; 16];
+                plain[15] = pad;
+                let ct = a.encrypt(&core::array::from_fn(|i| plain[i] ^ iv[i]));
+                let good = (1..=16).contains(&pad) && fill == pad;
+                let got = cbc_decrypt(&key, &iv, &ct);
+                if (1..=16).contains(&pad) && pad == 1 {
+                    assert_eq!(got.map(|v| v.len()), Some(15), "pad 1 whatever comes before");
+                } else {
+                    assert_eq!(got.is_some(), good, "pad {pad}, fill {fill}");
+                }
+            }
+        }
+    }
 
     /// The S-box as FIPS 197 5.1.1 defines it, one byte at a time (x^254 by square-and-multiply,
     /// then the affine map): the reference the planes are checked against, for all 256 bytes.

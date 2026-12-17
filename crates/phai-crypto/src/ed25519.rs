@@ -185,6 +185,13 @@ struct Point {
 impl Point {
     const IDENTITY: Point = Point { x: Fe::ZERO, y: Fe::ONE, z: Fe::ONE, t: Fe::ZERO };
 
+    /// Zeros over the coordinates: a point made from a secret scalar ([r]B before encoding).
+    fn wipe(&mut self) {
+        for f in [&mut self.x, &mut self.y, &mut self.z, &mut self.t] {
+            crate::wipe(&mut f.0);
+        }
+    }
+
     /// 5.1.4, addition.
     fn add(&self, o: &Point, c: &Consts) -> Point {
         let a = self.y.sub(self.x).mul(o.y.sub(o.x));
@@ -207,24 +214,30 @@ impl Point {
         Point { x: e.mul(f), y: g.mul(h), t: e.mul(h), z: f.mul(g) }
     }
 
-    /// [k]P, k little-endian; every step adds and then keeps or drops the sum.
+    /// [k]P, k little-endian; every step adds and then keeps or drops the sum. The last sum
+    /// (it follows k's bits) is wiped; the caller wipes the point it gets when k is secret.
     fn mul(&self, k: &[u8; 32], c: &Consts) -> Point {
         let mut q = Point::IDENTITY;
+        let mut s = Point::IDENTITY;
         for i in (0..256).rev() {
             q = q.double();
-            let s = q.add(self, c);
+            s = q.add(self, c);
             let bit = k[i / 8] >> (i % 8) & 1 == 1;
             q = Point { x: Fe::select(q.x, s.x, bit), y: Fe::select(q.y, s.y, bit), z: Fe::select(q.z, s.z, bit), t: Fe::select(q.t, s.t, bit) };
         }
+        s.wipe();
         q
     }
 
     /// 5.1.2: y, with x's lowest bit in the top bit.
     fn encode(&self) -> [u8; 32] {
-        let zi = self.z.invert();
-        let x = self.x.mul(zi);
+        let mut zi = self.z.invert();
+        let mut x = self.x.mul(zi);
         let mut out = self.y.mul(zi).to_bytes();
         out[31] |= (x.is_negative() as u8) << 7;
+        // 1/Z belongs to a point made from a secret when signing
+        crate::wipe(&mut zi.0);
+        crate::wipe(&mut x.0);
         out
     }
 
@@ -280,6 +293,7 @@ const L: [u64; 4] = [0x5812_631a_5cf5_d3ed, 0x14de_f9de_a2f7_9cd6, 0, 0x1000_000
 /// k s + r, where s is the secret scalar (a branch per step had leaked it, phai-ssh's audit
 /// 2026-12-09).
 fn reduce(mut n: [u64; 8]) -> [u8; 32] {
+    let mut d = [0u64; 8];
     for shift in (0..=259).rev() {
         // L << shift
         let mut m = [0u64; 8];
@@ -296,7 +310,6 @@ fn reduce(mut n: [u64; 8]) -> [u8; 32] {
             }
         }
         // d = n - m, and n takes it when there was no borrow out of the top (n >= m)
-        let mut d = [0u64; 8];
         let mut borrow = 0u64;
         for i in 0..8 {
             let (d1, b1) = n[i].overflowing_sub(m[i]);
@@ -313,6 +326,9 @@ fn reduce(mut n: [u64; 8]) -> [u8; 32] {
     for i in 0..4 {
         out[i * 8..i * 8 + 8].copy_from_slice(&n[i].to_le_bytes());
     }
+    // n is k s + r, or the hash that becomes the nonce r: wiped with the last difference
+    crate::wipe(&mut n);
+    crate::wipe(&mut d);
     out
 }
 
@@ -326,9 +342,10 @@ fn words(b: &[u8]) -> [u64; 8] {
     w
 }
 
-/// (a b + c) mod L, all 32-byte little-endian.
+/// (a b + c) mod L, all 32-byte little-endian. Signing gives it the secret scalar and the
+/// nonce: every copy of them, and the product, is wiped.
 fn mul_add(a: &[u8; 32], b: &[u8; 32], c: &[u8; 32]) -> [u8; 32] {
-    let (a, b, c) = (words(a), words(b), words(c));
+    let (mut a, mut b, mut c) = (words(a), words(b), words(c));
     let mut r = [0u128; 9];
     for i in 0..4 {
         for j in 0..4 {
@@ -347,20 +364,32 @@ fn mul_add(a: &[u8; 32], b: &[u8; 32], c: &[u8; 32]) -> [u8; 32] {
         n[i] = v as u64;
         carry = v >> 64;
     }
-    reduce(n)
+    let out = reduce(n);
+    for w in [&mut a, &mut b, &mut c, &mut n] {
+        crate::wipe(w);
+    }
+    crate::wipe(&mut r);
+    out
 }
 
+/// SHA-512 of the parts, mod L. When signing, the parts are the secret prefix and the message,
+/// and the result is the nonce r: the digest and its words are wiped.
 fn hash_mod_l(parts: &[&[u8]]) -> [u8; 32] {
     let mut h = Sha512::new();
     for p in parts {
         h.update(p);
     }
-    reduce(words(&h.finish()))
+    let mut digest = h.finish();
+    let mut n = words(&digest);
+    let out = reduce(n);
+    crate::zeroize(&mut digest);
+    crate::wipe(&mut n);
+    out
 }
 
 /// What a 32-byte secret seed expands to (5.1.5): the clamped scalar, the prefix, the public key.
 fn expand(seed: &[u8; 32], c: &Consts) -> ([u8; 32], [u8; 32], [u8; 32]) {
-    let h = Sha512::digest(seed);
+    let mut h = Sha512::digest(seed);
     let mut s = [0u8; 32];
     s.copy_from_slice(&h[..32]);
     s[0] &= 248;
@@ -368,23 +397,38 @@ fn expand(seed: &[u8; 32], c: &Consts) -> ([u8; 32], [u8; 32], [u8; 32]) {
     s[31] |= 64;
     let mut prefix = [0u8; 32];
     prefix.copy_from_slice(&h[32..]);
-    let a = base(c).mul(&s, c).encode();
+    crate::zeroize(&mut h);
+    let mut sb = base(c).mul(&s, c);
+    let a = sb.encode();
+    sb.wipe();
     (s, prefix, a)
 }
 
 /// The public key of a secret seed (5.1.5).
 pub fn public_key(seed: &[u8; 32]) -> [u8; 32] {
-    expand(seed, &consts()).2
+    let (mut s, mut prefix, a) = expand(seed, &consts());
+    crate::zeroize(&mut s);
+    crate::zeroize(&mut prefix);
+    crate::wipe_stack();
+    a
 }
 
 /// The signature of `msg` with the secret `seed` (5.1.6).
 pub fn sign(seed: &[u8; 32], msg: &[u8]) -> [u8; 64] {
     let c = consts();
-    let (s, prefix, a) = expand(seed, &c);
-    let r = hash_mod_l(&[&prefix, msg]);
-    let big_r = base(&c).mul(&r, &c).encode();
+    let (mut s, mut prefix, a) = expand(seed, &c);
+    let mut r = hash_mod_l(&[&prefix, msg]);
+    crate::zeroize(&mut prefix);
+    let mut rb = base(&c).mul(&r, &c);
+    let big_r = rb.encode();
+    rb.wipe();
     let k = hash_mod_l(&[&big_r, &a, msg]);
     let big_s = mul_add(&k, &s, &r);
+    // the secret scalar and the nonce r (whoever learns r learns s) are wiped, then the stack
+    // the field steps used
+    crate::zeroize(&mut s);
+    crate::zeroize(&mut r);
+    crate::wipe_stack();
     let mut sig = [0u8; 64];
     sig[..32].copy_from_slice(&big_r);
     sig[32..].copy_from_slice(&big_s);
