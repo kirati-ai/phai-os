@@ -362,6 +362,7 @@ impl<S: Read + Write> Tls<S> {
             return Err(Error::BadFinished);
         }
         t.read_keys = Some(Keys::new(suite, &c_ap));
+        t.hs_done = true;
         t.read_secret = c_ap;
         t.write_secret = s_ap;
         t.alpn = chosen;

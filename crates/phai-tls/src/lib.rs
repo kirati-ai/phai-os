@@ -38,13 +38,38 @@ pub enum Verify {
     None,
     /// Checked against these roots, at the current time.
     Roots(Vec<cert::Cert>),
+    /// Checked against the machine's roots (`cert::system_roots`, read once and kept).
+    System,
 }
 
 impl Verify {
-    /// The roots this machine trusts (Alpine's bundle).
+    /// The roots this machine trusts (Windows' ROOT store, or the system's bundle).
     pub fn system() -> Verify {
-        Verify::Roots(cert::system_roots())
+        Verify::System
     }
+
+    /// The roots to check against: none when nothing is checked.
+    fn roots(&self) -> Option<&[cert::Cert]> {
+        match self {
+            Verify::None => None,
+            Verify::Roots(r) => Some(r),
+            Verify::System => Some(client::roots::system()),
+        }
+    }
+}
+
+/// How the asking side connects: what it checks and offers. `Tls::connect*` ask for TLS 1.3 alone
+/// with no revocation check, as they always have; `phai_tls::connect` sets them from its `Config`.
+pub(crate) struct Ask<'a> {
+    pub verify: Verify,
+    pub alpn: &'a [&'a str],
+    /// The time certificates are checked at (seconds since 1970) instead of now: for tests.
+    pub now: Option<i64>,
+    /// Whether to ask if the server's certificate was revoked (its stapled OCSP answer first).
+    pub revocation: Option<client::revoke::Revocation>,
+    pub versions: Versions,
+    pub resume: Option<&'a Ticket>,
+    pub identity: Option<&'a Identity>,
 }
 
 #[derive(Debug)]
@@ -72,8 +97,8 @@ impl std::fmt::Display for Error {
             Error::Io(e) => write!(f, "{e}"),
             Error::Protocol(s) => write!(f, "TLS: {s}"),
             Error::Alert(l, d) => write!(f, "TLS alert {d} (level {l})"),
-            Error::BadRecord => write!(f, "TLS: a record failed its check"),
-            Error::BadFinished => write!(f, "TLS: the server's Finished does not match"),
+            Error::BadRecord => write!(f, "TLS: a record failed its check (bad_record_mac)"),
+            Error::BadFinished => write!(f, "TLS: the server's Finished does not match (decrypt_error)"),
             Error::Certificate(p) => write!(f, "TLS: the server's certificate: {p:?}"),
             Error::BadCertificateVerify => write!(f, "TLS: the server's CertificateVerify does not verify"),
             Error::StartTls(s) => write!(f, "STARTTLS: {s}"),
@@ -95,6 +120,20 @@ pub const AES_128_GCM_SHA256: u16 = 0x1301;
 pub const AES_256_GCM_SHA384: u16 = 0x1302;
 pub const CHACHA20_POLY1305_SHA256: u16 = 0x1303;
 const SUITES: [u16; 3] = [AES_128_GCM_SHA256, AES_256_GCM_SHA384, CHACHA20_POLY1305_SHA256];
+/// TLS 1.2's suites (ECDHE and AEAD only: RFC 5289, RFC 7905), ECDSA before RSA of each cipher.
+const SUITES12: [u16; 6] = [0xc02b, 0xc02f, 0xcca9, 0xcca8, 0xc02c, 0xc030];
+/// The extensions a TLS 1.2 ServerHello may answer ours with: server_name, status_request,
+/// ec_point_formats, ALPN, extended_master_secret, renegotiation_info.
+const TLS12_ANSWERS: [u16; 6] = [0, 5, 11, 16, 23, 0xff01];
+
+/// The TLS 1.3 suite with the same AEAD and hash as a TLS 1.2 suite (its records and PRF).
+fn suite13_of(suite12: u16) -> u16 {
+    match suite12 {
+        0xc02c | 0xc030 => AES_256_GCM_SHA384,
+        0xcca8 | 0xcca9 => CHACHA20_POLY1305_SHA256,
+        _ => AES_128_GCM_SHA256,
+    }
+}
 const X25519_GROUP: u16 = 0x001d;
 const SECP256R1_GROUP: u16 = 0x0017;
 const SECP384R1_GROUP: u16 = 0x0018;
@@ -144,6 +183,10 @@ struct Keys {
     key: Vec<u8>,
     iv: [u8; 12],
     seq: u64,
+    /// TLS 1.2's records (RFC 5246 6.2.3.3): the type in the header, the sequence number and the
+    /// header in the AAD; GCM's nonce is 4 fixed bytes and 8 sent with each record (RFC 5288 3),
+    /// ChaCha20's 12 bytes XORed with the sequence number (RFC 7905 2).
+    v12: bool,
 }
 
 impl Keys {
@@ -151,7 +194,52 @@ impl Keys {
         let h = suite_hash(suite);
         let klen = if suite == AES_128_GCM_SHA256 { 16 } else { 32 };
         let iv: [u8; 12] = expand_label_with(h, secret, "iv", &[], 12).try_into().unwrap_or([0; 12]);
-        Keys { suite, key: expand_label_with(h, secret, "key", &[], klen), iv, seq: 0 }
+        Keys { suite, key: expand_label_with(h, secret, "key", &[], klen), iv, seq: 0, v12: false }
+    }
+
+    /// TLS 1.2's keys from the key block: `suite` as the TLS 1.3 suite of the same AEAD, `fixed`
+    /// GCM's 4 bytes (the rest zero, so the nonce is they and the sequence number) or ChaCha20's 12.
+    fn v12(suite: u16, key: Vec<u8>, fixed: &[u8]) -> Keys {
+        let mut iv = [0u8; 12];
+        iv[..fixed.len()].copy_from_slice(fixed);
+        Keys { suite, key, iv, seq: 0, v12: true }
+    }
+
+    /// TLS 1.2: seals one record of type `typ`: what follows its header (GCM's explicit nonce first).
+    fn seal12(&mut self, typ: u8, plain: &[u8]) -> Vec<u8> {
+        let seq = self.seq;
+        let mut aad = seq.to_be_bytes().to_vec();
+        aad.extend_from_slice(&[typ, 3, 3, (plain.len() >> 8) as u8, plain.len() as u8]);
+        let sealed = self.seal(&aad, plain);
+        if self.suite == CHACHA20_POLY1305_SHA256 {
+            sealed
+        } else {
+            [&seq.to_be_bytes()[..], &sealed].concat()
+        }
+    }
+
+    /// TLS 1.2: opens one record of type `typ` (the nonce GCM's sender chose, as it came).
+    fn open12(&mut self, typ: u8, body: &[u8]) -> Option<Vec<u8>> {
+        let seq = self.seq;
+        let mut n = self.iv;
+        let ct = if self.suite == CHACHA20_POLY1305_SHA256 {
+            for (i, b) in seq.to_be_bytes().iter().enumerate() {
+                n[4 + i] ^= b;
+            }
+            body
+        } else {
+            n[4..].copy_from_slice(body.get(..8)?);
+            &body[8..]
+        };
+        let len = ct.len().checked_sub(16)?;
+        let mut aad = seq.to_be_bytes().to_vec();
+        aad.extend_from_slice(&[typ, 3, 3, (len >> 8) as u8, len as u8]);
+        self.seq += 1;
+        if self.suite == CHACHA20_POLY1305_SHA256 {
+            chacha::open(&self.key.clone().try_into().ok()?, &n, &aad, ct)
+        } else {
+            aes::gcm_open(&self.key, &n, &aad, ct)
+        }
     }
 
     /// The per-record nonce (5.3): the IV with the sequence number in its last 8 bytes.
@@ -213,6 +301,12 @@ pub struct Tls<S: Read + Write> {
     pub resumed: bool,
     host: String,
     res_master: Vec<u8>,
+    /// 0x0304 for TLS 1.3, 0x0303 for TLS 1.2 (asking side only).
+    pub version: u16,
+    /// TLS 1.2: the server's keys, taken up at its change_cipher_spec (RFC 5246 7.1).
+    read_next: Option<Keys>,
+    /// The handshake is over: a change_cipher_spec now is an unexpected record (RFC 8446 5).
+    hs_done: bool,
 }
 
 /// What a client presents when a server asks (บร4): its certificates, its own first, and the
@@ -294,13 +388,27 @@ pub fn hello(host: &str, random: &[u8; 32], session_id: &[u8; 32], shares: &[(u1
 /// psk_dhe_ke and pre_shared_key, the last extension (4.2.11), its binder left as zeros: the
 /// binder is the last `hash length` bytes, computed over all that comes before it (`binder_patch`).
 pub fn hello_psk(host: &str, random: &[u8; 32], session_id: &[u8; 32], shares: &[(u16, &[u8])], alpn: &[&str], cookie: Option<&[u8]>, psk: Option<(&[u8], u32, usize)>) -> Vec<u8> {
+    hello_full(host, random, session_id, shares, alpn, cookie, psk, Versions::Only13, false)
+}
+
+/// The one ClientHello: TLS 1.3, 1.2 or both (`versions`), asking for a stapled OCSP answer when
+/// `staple` (RFC 6066 8). With 1.2 offered: its suites, uncompressed points (RFC 8422 5.1.2), the
+/// extended master secret (RFC 7627) and renegotiation_info of a first handshake (RFC 5746 3.4);
+/// 1.2 alone sends no supported_versions (RFC 8446 4.2.1).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn hello_full(host: &str, random: &[u8; 32], session_id: &[u8; 32], shares: &[(u16, &[u8])], alpn: &[&str], cookie: Option<&[u8]>, psk: Option<(&[u8], u32, usize)>, versions: Versions, staple: bool) -> Vec<u8> {
+    let suites: Vec<u16> = match versions {
+        Versions::Only13 => SUITES.to_vec(),
+        Versions::Both => SUITES.iter().chain(SUITES12.iter()).copied().collect(),
+        Versions::Only12 => SUITES12.to_vec(),
+    };
     let mut b = Vec::new();
     b.extend_from_slice(&[0x03, 0x03]);
     b.extend_from_slice(random);
     b.push(32);
     b.extend_from_slice(session_id);
-    b.extend_from_slice(&((SUITES.len() * 2) as u16).to_be_bytes());
-    for c in SUITES {
+    b.extend_from_slice(&((suites.len() * 2) as u16).to_be_bytes());
+    for c in suites {
         b.extend_from_slice(&c.to_be_bytes());
     }
     b.extend_from_slice(&[1, 0]); // compression: null
@@ -314,16 +422,29 @@ pub fn hello_psk(host: &str, random: &[u8; 32], session_id: &[u8; 32], shares: &
         sn.extend_from_slice(host.as_bytes());
         ext(&mut e, 0, &sn);
     }
+    if staple {
+        ext(&mut e, 5, &[1, 0, 0, 0, 0]); // status_request: ocsp, no responder ids, no extensions
+    }
     ext(&mut e, 10, &[0, 6, 0x00, 0x1d, 0x00, 0x17, 0x00, 0x18]); // supported_groups: x25519, secp256r1, secp384r1
-    // signature_algorithms: ecdsa_secp256r1_sha256, rsa_pss_rsae_sha256, rsa_pkcs1_sha256, ed25519,
-    // ecdsa_secp384r1_sha384, rsa_pss_rsae_sha384
-    let sigs: [u16; 6] = [0x0403, 0x0804, 0x0401, 0x0807, 0x0503, 0x0805];
+    // signature_algorithms: what CertificateVerify (and 1.2's ServerKeyExchange) may use, and what
+    // certificates are signed with: ECDSA P-256/P-384, RSA-PSS, Ed25519, RSA PKCS #1 v1.5
+    // (certificates, and 1.2), ecdsa_secp521r1_sha512 (certificates and 1.2 only)
+    let sigs: [u16; 10] = [0x0403, 0x0503, 0x0804, 0x0805, 0x0806, 0x0807, 0x0401, 0x0501, 0x0601, 0x0603];
     let mut s = ((sigs.len() * 2) as u16).to_be_bytes().to_vec();
     for g in sigs {
         s.extend_from_slice(&g.to_be_bytes());
     }
     ext(&mut e, 13, &s);
-    ext(&mut e, 43, &[2, 0x03, 0x04]); // supported_versions: TLS 1.3
+    match versions {
+        Versions::Only13 => ext(&mut e, 43, &[2, 0x03, 0x04]), // supported_versions: TLS 1.3
+        Versions::Both => ext(&mut e, 43, &[4, 0x03, 0x04, 0x03, 0x03]),
+        Versions::Only12 => {}
+    }
+    if versions != Versions::Only13 {
+        ext(&mut e, 11, &[1, 0]);
+        ext(&mut e, 23, &[]);
+        ext(&mut e, 0xff01, &[0]);
+    }
     if !alpn.is_empty() {
         // application_layer_protocol_negotiation (RFC 7301 3.1): names of 1-255 bytes
         let mut list = Vec::new();
@@ -455,7 +576,7 @@ fn random<const N: usize>() -> io::Result<[u8; N]> {
 impl<S: Read + Write> Tls<S> {
     /// A connection with no keys yet: the start of either side's handshake.
     fn empty(io: S, host: String) -> Tls<S> {
-        Tls { io, read_keys: None, write_keys: None, hs_buf: vec![], app_buf: vec![], closed: false, suite: 0, certificates: vec![], root: None, group: 0, alpn: None, read_secret: vec![], write_secret: vec![], updates: (0, 0), tickets: vec![], resumed: false, host, res_master: vec![] }
+        Tls { io, read_keys: None, write_keys: None, hs_buf: vec![], app_buf: vec![], closed: false, suite: 0, certificates: vec![], root: None, group: 0, alpn: None, read_secret: vec![], write_secret: vec![], updates: (0, 0), tickets: vec![], resumed: false, host, res_master: vec![], version: 0x0304, read_next: None, hs_done: false }
     }
 
     /// Opens TLS 1.3 to `host` over `io` (a connected TCP stream).
@@ -508,6 +629,16 @@ impl<S: Read + Write> Tls<S> {
 
     #[allow(clippy::too_many_arguments)]
     fn handshake_as(io: S, host: &str, verify: Verify, private: [u8; 32], rnd: [u8; 32], sid: [u8; 32], alpn: &[&str], resume: Option<&Ticket>, identity: Option<&Identity>) -> Result<Tls<S>, Error> {
+        let ask = Ask { verify, alpn, now: None, revocation: None, versions: Versions::Only13, resume, identity };
+        Tls::handshake_ask(io, host, ask, private, rnd, sid)
+    }
+
+    /// The one asking side's handshake: TLS 1.3 (RFC 8446 4), or 1.2 (`tls12`) when the server
+    /// answers so and `ask.versions` allows it.
+    pub(crate) fn handshake_ask(io: S, host: &str, ask: Ask, private: [u8; 32], rnd: [u8; 32], sid: [u8; 32]) -> Result<Tls<S>, Error> {
+        let Ask { verify, alpn, now, revocation, versions, resume, identity } = ask;
+        let staple = revocation.is_some();
+        let now = now.unwrap_or_else(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0));
         let mut leaf: Option<cert::Cert> = None;
         let mut proven = false;
         let mut t = Tls::empty(io, host.to_string());
@@ -525,7 +656,7 @@ impl<S: Read + Write> Tls<S> {
             })
             .ok_or(Error::Protocol("no secp256r1 key".into()))?;
         let p256_public = p256.public(&p256_secret);
-        let mut ch = client_hello(host, &rnd, &sid, &share, &p256_public, alpn);
+        let mut ch = hello_full(host, &rnd, &sid, &[(X25519_GROUP, &share[..]), (SECP256R1_GROUP, &p256_public[..])], alpn, None, None, versions, staple);
         // a P-384 key (48 bytes) from the same fresh random, as the P-256 one: made when a server
         // asks for it (HelloRetryRequest), or at once when resuming with a server that chose it
         let p384 = Curve::p384();
@@ -553,7 +684,7 @@ impl<S: Read + Write> Tls<S> {
             let age = (tk.issued.elapsed().as_millis() as u32).wrapping_add(tk.age_add);
             // the key share the server chose last time, so it needs no retry
             let shares: Vec<(u16, &[u8])> = if p384_first.is_empty() { vec![(X25519_GROUP, &share[..]), (SECP256R1_GROUP, &p256_public[..])] } else { vec![(X25519_GROUP, &share[..]), (SECP384R1_GROUP, &p384_first[..])] };
-            ch = hello_psk(host, &rnd, &sid, &shares, alpn, None, Some((&tk.ticket, age, h.len())));
+            ch = hello_full(host, &rnd, &sid, &shares, alpn, None, Some((&tk.ticket, age, h.len())), versions, staple);
             let early = hkdf_extract_with(h, &[], &tk.psk);
             binder_patch(&mut ch, h, &early);
             (h, early)
@@ -561,7 +692,14 @@ impl<S: Read + Write> Tls<S> {
         t.write_record(22, &ch, 0x0301)?;
         // ServerHello, or a HelloRetryRequest (4.1.4) asking for another key share or a cookie
         let mut sh = t.handshake_message()?;
-        let mut info = server_hello(&sh)?;
+        let mut info = server_hello(&sh, &sid, versions, staple, !alpn.is_empty())?;
+        if info.version == 0x0303 {
+            if resume.is_some() {
+                return proto("a TLS 1.2 answer to a ticket: connect without it");
+            }
+            let ask = Ask { verify, alpn, now: Some(now), revocation, versions, resume: None, identity: None };
+            return t.tls12(ch, sh, info, &rnd, host, ask);
+        }
         // the messages before the second ServerHello, when there is a retry: the first ClientHello
         // as its hash (message_hash, 4.4.1), the HelloRetryRequest, the second ClientHello
         let mut before: Vec<Vec<u8>> = vec![ch.clone()];
@@ -585,14 +723,14 @@ impl<S: Read + Write> Tls<S> {
                 // 4.1.4: a group not offered, or one whose share was already sent, is an error
                 Some(g) => return proto(&format!("HelloRetryRequest asks for group {g:04x}, which this client cannot or already sent")),
             };
-            let ch2 = hello(host, &rnd, &sid, &shares, alpn, info.cookie.as_deref());
+            let ch2 = hello_full(host, &rnd, &sid, &shares, alpn, info.cookie.as_deref(), None, versions, staple);
             t.write_record(22, &ch2, 0x0303)?;
             before = vec![synthetic, sh.clone(), ch2];
             let first = info;
             sh = t.handshake_message()?;
-            info = server_hello(&sh)?;
-            if info.retry {
-                return proto("a second HelloRetryRequest");
+            info = server_hello(&sh, &sid, versions, staple, !alpn.is_empty())?;
+            if info.retry || info.version != 0x0304 {
+                return proto("a second HelloRetryRequest, or TLS 1.2 after one");
             }
             if info.suite != first.suite || first.selected.is_some_and(|g| info.share.as_ref().map(|s| s.0) != Some(g)) {
                 return proto("the ServerHello after a retry does not match the HelloRetryRequest");
@@ -650,31 +788,22 @@ impl<S: Read + Write> Tls<S> {
             match m[0] {
                 8 => {
                     // EncryptedExtensions (4.3.1): the protocol chosen by ALPN, one of ours
-                    if let Some(name) = alpn_chosen(&m[4..]) {
-                        if !alpn.contains(&name.as_str()) {
-                            return proto("the server chose a protocol not offered (ALPN)");
-                        }
-                        t.alpn = Some(name);
-                    }
+                    t.alpn = encrypted_extensions(&m[4..], alpn)?;
                 }
                 13 => {
                     let n = *m.get(4).unwrap_or(&0) as usize;
                     asked = Some(m.get(5..5 + n).ok_or(Error::Protocol("a CertificateRequest too short".into()))?.to_vec());
                 }
                 11 => {
-                    t.certificates = parse_certificates(&m[4..]);
-                    if let Verify::Roots(roots) = &verify {
-                        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
-                        let (l, root) = cert::check_chain(&t.certificates, host, roots, now).map_err(Error::Certificate)?;
-                        t.root = Some(roots[root].der.clone());
-                        leaf = Some(l);
-                    }
+                    let (certs, staple) = certificates_and_staple(&m[4..])?;
+                    t.certificates = certs;
+                    leaf = prove(&t.certificates, host, &verify, now, revocation, staple.as_deref(), &mut t.root)?;
                 }
                 15 => {
                     if let Some(l) = &leaf {
                         // 4.4.3: 64 spaces, the context string, a zero, the transcript hash so far
                         let mut content = vec![0x20u8; 64];
-                        content.extend_from_slice(b"TLS 1.3, server CertificateVerify ");
+                        content.extend_from_slice(b"TLS 1.3, server CertificateVerify\0");
                         content.extend_from_slice(&transcript.clone().finish());
                         let b = &m[4..];
                         if b.len() < 4 {
@@ -691,7 +820,7 @@ impl<S: Read + Write> Tls<S> {
                     }
                 }
                 20 => {
-                    if matches!(verify, Verify::Roots(_)) && !proven && !accepted {
+                    if verify.roots().is_some() && !proven && !accepted {
                         return Err(Error::BadCertificateVerify);
                     }
                     let fk = expand_label_with(h, &s_hs, "finished", &[], h.len());
@@ -758,7 +887,138 @@ impl<S: Read + Write> Tls<S> {
         t.write_keys = Some(Keys::new(suite, &c_ap));
         t.read_secret = s_ap;
         t.write_secret = c_ap;
+        t.hs_done = true;
         Ok(t)
+    }
+
+    /// TLS 1.2 after its ServerHello (RFC 5246 7.3): the server's certificate, its signed ECDHE
+    /// share (RFC 8422), our share, the keys from the (extended, RFC 7627) master secret, and both
+    /// Finished messages. Lifted from the asking side PHS brought (client/mod.rs).
+    fn tls12(mut self, ch: Vec<u8>, sh: Vec<u8>, hello: ServerHello, client_random: &[u8; 32], host: &str, ask: Ask) -> Result<Tls<S>, Error> {
+        // a server that speaks 1.3 and still answers 1.2 says so in its random (RFC 8446 4.1.3):
+        // someone between us took 1.3 out of our hello (a hello of 1.2 alone is answered so by
+        // every 1.3 server, and is not fooled)
+        if ask.versions != Versions::Only12 && (hello.random[24..] == *b"DOWNGRD\x01" || hello.random[24..] == *b"DOWNGRD\x00") {
+            return proto("a downgrade to TLS 1.2 was forced (RFC 8446 4.1.3)");
+        }
+        let h = if matches!(hello.suite, 0xc02c | 0xc030) { Hash::Sha384 } else { Hash::Sha256 };
+        self.version = 0x0303;
+        self.suite = suite13_of(hello.suite);
+        if let Some(a) = &hello.alpn12 {
+            self.alpn = Some(alpn_answer(a, ask.alpn)?);
+        }
+        let now = ask.now.unwrap_or(0);
+        let mut transcript = [ch, sh].concat();
+        let mut leaf: Option<cert::Cert> = None;
+        let mut certs: Vec<Vec<u8>> = Vec::new();
+        let mut staple: Option<Vec<u8>> = None;
+        let mut share: Option<(u16, Vec<u8>)> = None;
+        let mut asked = false;
+        loop {
+            let m = self.handshake_message()?;
+            let mut r = Cur(&m[4..]);
+            match m[0] {
+                11 if certs.is_empty() && share.is_none() => {
+                    let mut list = Cur(r.v24()?);
+                    r.end()?;
+                    while !list.0.is_empty() {
+                        certs.push(list.v24()?.to_vec());
+                    }
+                    if certs.is_empty() {
+                        return proto("an empty Certificate");
+                    }
+                }
+                // CertificateStatus (RFC 6066 8), after the Certificate
+                22 if !certs.is_empty() && share.is_none() => staple = ocsp_of(&m[4..]),
+                12 if share.is_none() => {
+                    if r.u8()? != 3 {
+                        return proto("an unnamed curve (RFC 8422 5.4)");
+                    }
+                    let group = r.u16()?;
+                    let point = r.v8()?.to_vec();
+                    let params = &m[4..4 + 4 + point.len()];
+                    let scheme = r.u16()?;
+                    let sig = r.v16()?;
+                    r.end()?;
+                    if ask.verify.roots().is_some() {
+                        // the chain first: the key that signs must be proven (7.4.3)
+                        if leaf.is_none() {
+                            if certs.is_empty() {
+                                return proto("ServerKeyExchange before the server's certificate (RFC 5246 7.4.3)");
+                            }
+                            leaf = prove(&certs, host, &ask.verify, now, None, None, &mut self.root)?;
+                        }
+                        let key = &leaf.as_ref().expect("proven").key;
+                        let mut content = client_random.to_vec();
+                        content.extend_from_slice(&hello.random);
+                        content.extend_from_slice(params);
+                        if !signature_alg(key, scheme, true).is_some_and(|a| cert::verify(key, a, &content, sig)) {
+                            return Err(Error::BadCertificateVerify);
+                        }
+                    }
+                    share = Some((group, point));
+                }
+                13 if share.is_some() => asked = true,
+                14 if share.is_some() => {
+                    r.end()?;
+                    transcript.extend_from_slice(&m);
+                    break;
+                }
+                t => return proto(&format!("unexpected handshake message {t} (TLS 1.2)")),
+            }
+            transcript.extend_from_slice(&m);
+        }
+        if ask.verify.roots().is_some() && leaf.is_none() {
+            return proto("the server showed no certificate");
+        }
+        if ask.verify.roots().is_some() && ask.revocation.is_some_and(|m| m != client::revoke::Revocation::Off) {
+            // revocation, now that a stapled answer may have come
+            prove(&certs, host, &ask.verify, now, ask.revocation, staple.as_deref(), &mut self.root)?;
+        }
+        self.certificates = certs;
+        let (group, peer) = share.ok_or(Error::Protocol("no ECDHE key exchange (RSA key transport is refused)".into()))?;
+        let mine = Share::new(group).ok_or(Error::Protocol(format!("a key exchange group not offered ({group:04x})")))?;
+        let mut pre = mine.shared(&peer).ok_or(Error::Protocol("the server's key share is not on its curve".into()))?;
+        self.group = group;
+        if asked {
+            // no client certificate (RFC 5246 7.4.6: an empty list)
+            let c = [11u8, 0, 0, 3, 0, 0, 0];
+            self.write_record(22, &c, 0x0303)?;
+            transcript.extend_from_slice(&c);
+        }
+        let n = mine.public.len() + 1;
+        let mut cke = vec![16, 0, (n >> 8) as u8, n as u8, mine.public.len() as u8];
+        cke.extend_from_slice(&mine.public);
+        self.write_record(22, &cke, 0x0303)?;
+        transcript.extend_from_slice(&cke);
+        let master = if hello.ems {
+            client::prf(h, &pre, "extended master secret", &h.digest(&transcript), 48)
+        } else {
+            // RFC 7627 5.3: without it, no resumption and no renegotiation, which phai-tls never does
+            client::prf(h, &pre, "master secret", &[&client_random[..], &hello.random[..]].concat(), 48)
+        };
+        phai_crypto::zeroize(&mut pre);
+        let (kl, il) = (if self.suite == AES_128_GCM_SHA256 { 16 } else { 32 }, if self.suite == CHACHA20_POLY1305_SHA256 { 12 } else { 4 });
+        let mut kb = client::prf(h, &master, "key expansion", &[&hello.random[..], &client_random[..]].concat(), 2 * kl + 2 * il);
+        let ours = Keys::v12(self.suite, kb[..kl].to_vec(), &kb[2 * kl..2 * kl + il]);
+        let theirs = Keys::v12(self.suite, kb[kl..2 * kl].to_vec(), &kb[2 * kl + il..]);
+        phai_crypto::zeroize(&mut kb);
+        self.write_raw(20, &[1], 0x0303)?;
+        self.write_keys = Some(ours);
+        let mut fin = vec![20, 0, 0, 12];
+        fin.extend_from_slice(&client::prf(h, &master, "client finished", &h.digest(&transcript), 12));
+        self.write_record(22, &fin, 0x0303)?;
+        transcript.extend_from_slice(&fin);
+        self.read_next = Some(theirs);
+        let m = self.handshake_message()?;
+        if self.read_next.is_some() || m[0] != 20 {
+            return proto("no Finished after the server's change_cipher_spec");
+        }
+        if !same(m.get(4..).unwrap_or(&[]), &client::prf(h, &master, "server finished", &h.digest(&transcript), 12)) {
+            return Err(Error::BadFinished);
+        }
+        self.hs_done = true;
+        Ok(self)
     }
 
     fn write_raw(&mut self, kind: u8, body: &[u8], version: u16) -> io::Result<()> {
@@ -777,6 +1037,12 @@ impl<S: Read + Write> Tls<S> {
                 r.extend_from_slice(&version.to_be_bytes());
                 r.extend_from_slice(&(body.len() as u16).to_be_bytes());
                 r.extend_from_slice(body);
+                self.io.write_all(&r)
+            }
+            Some(k) if k.v12 => {
+                let sealed = k.seal12(kind, body);
+                let mut r = vec![kind, 3, 3, (sealed.len() >> 8) as u8, sealed.len() as u8];
+                r.extend_from_slice(&sealed);
                 self.io.write_all(&r)
             }
             Some(k) => {
@@ -803,9 +1069,26 @@ impl<S: Read + Write> Tls<S> {
         let mut body = vec![0u8; len];
         self.io.read_exact(&mut body)?;
         let (kind, data) = match (h[0], self.read_keys.as_mut()) {
-            // ChangeCipherSpec (5, D.4): ignored, when it is the one byte 1 and unprotected
-            (20, _) if body == [1] => return Ok(()),
+            // ChangeCipherSpec (5, D.4): the one byte 1, unprotected, only during the handshake;
+            // in TLS 1.2 the server's keys begin with it (RFC 5246 7.1)
+            (20, _) if body == [1] && !self.hs_done => {
+                if let Some(k) = self.read_next.take() {
+                    if !self.hs_buf.is_empty() {
+                        return proto("handshake data across a key change");
+                    }
+                    self.read_keys = Some(k);
+                }
+                return Ok(());
+            }
+            (20, _) if body == [1] => return proto("a change_cipher_spec after the handshake"),
             (20, _) => return proto("a change_cipher_spec that is not the byte 1"),
+            (21..=23, Some(k)) if k.v12 => {
+                let data = k.open12(h[0], &body).ok_or(Error::BadRecord)?;
+                if data.len() > 16384 {
+                    return proto("a record too long");
+                }
+                (h[0], data)
+            }
             (23, Some(k)) => {
                 let inner = k.open(&h, &body).ok_or(Error::BadRecord)?;
                 inner_plaintext(inner).ok_or(Error::BadRecord)?
@@ -892,6 +1175,12 @@ impl<S: Read + Write> Tls<S> {
         &self.io
     }
 
+    /// Says goodbye (close_notify) and keeps the connection: reading gives what is still sent.
+    pub fn send_close(&mut self) -> io::Result<()> {
+        self.write_record(21, &[1, 0], 0x0303)?;
+        self.io.flush()
+    }
+
     /// Says goodbye (close_notify) and gives the stream back.
     pub fn close(mut self) -> io::Result<S> {
         let _ = self.write_record(21, &[1, 0], 0x0303);
@@ -902,7 +1191,11 @@ impl<S: Read + Write> Tls<S> {
 /// What a ServerHello (or HelloRetryRequest) says.
 struct ServerHello {
     retry: bool,
+    /// The suite chosen: a TLS 1.3 one, or (`version` 0x0303) a TLS 1.2 one.
     suite: u16,
+    /// 0x0304, or 0x0303 for a server that answered TLS 1.2.
+    version: u16,
+    random: [u8; 32],
     /// The server's key share: group, public key (ServerHello).
     share: Option<(u16, Vec<u8>)>,
     /// The group a HelloRetryRequest asks for, and its cookie extension's body.
@@ -910,73 +1203,280 @@ struct ServerHello {
     cookie: Option<Vec<u8>>,
     /// The ticket the server took (pre_shared_key's selected_identity).
     psk_selected: Option<u16>,
+    /// TLS 1.2: the extended master secret agreed (RFC 7627), and ALPN's answer (RFC 7301 3.1).
+    ems: bool,
+    alpn12: Option<Vec<u8>>,
 }
 
-/// Reads a ServerHello message (4.1.3): TLS 1.3 and an offered suite, or it is refused.
-fn server_hello(m: &[u8]) -> Result<ServerHello, Error> {
+/// A key share of ours for TLS 1.2's ECDHE (RFC 8422): the group, our secret, what we send.
+struct Share {
+    group: u16,
+    secret: Vec<u8>,
+    public: Vec<u8>,
+}
+
+impl Share {
+    fn new(group: u16) -> Option<Share> {
+        match group {
+            X25519_GROUP => {
+                let s: [u8; 32] = random().ok()?;
+                Some(Share { group, public: x25519::public(&s).to_vec(), secret: s.to_vec() })
+            }
+            SECP256R1_GROUP | SECP384R1_GROUP => {
+                let (c, n) = if group == SECP256R1_GROUP { (Curve::p256(), 32) } else { (Curve::p384(), 48) };
+                for _ in 0..64 {
+                    let mut r = vec![0u8; n];
+                    client::fill_random(&mut r);
+                    if let Some(s) = c.secret(&r) {
+                        phai_crypto::zeroize(&mut r);
+                        return Some(Share { group, public: c.public(&s), secret: s });
+                    }
+                }
+                None
+            }
+            _ => None,
+        }
+    }
+
+    fn shared(&self, peer: &[u8]) -> Option<Vec<u8>> {
+        match self.group {
+            X25519_GROUP => x25519::shared(&self.secret.as_slice().try_into().ok()?, &peer.try_into().ok()?).map(|x| x.to_vec()),
+            SECP256R1_GROUP => Curve::p256().shared(&self.secret, peer),
+            SECP384R1_GROUP => Curve::p384().shared(&self.secret, peer),
+            _ => None,
+        }
+    }
+}
+
+impl Drop for Share {
+    fn drop(&mut self) {
+        phai_crypto::zeroize(&mut self.secret);
+    }
+}
+
+/// A cursor over a message's bytes: each read refused past the end (decode_error).
+struct Cur<'a>(&'a [u8]);
+
+impl<'a> Cur<'a> {
+    fn take(&mut self, n: usize) -> Result<&'a [u8], Error> {
+        if self.0.len() < n {
+            return proto("a message cut short");
+        }
+        let (a, b) = self.0.split_at(n);
+        self.0 = b;
+        Ok(a)
+    }
+    fn u8(&mut self) -> Result<u8, Error> {
+        Ok(self.take(1)?[0])
+    }
+    fn u16(&mut self) -> Result<u16, Error> {
+        let b = self.take(2)?;
+        Ok(u16::from_be_bytes([b[0], b[1]]))
+    }
+    fn v8(&mut self) -> Result<&'a [u8], Error> {
+        let n = self.u8()? as usize;
+        self.take(n)
+    }
+    fn v16(&mut self) -> Result<&'a [u8], Error> {
+        let n = self.u16()? as usize;
+        self.take(n)
+    }
+    fn v24(&mut self) -> Result<&'a [u8], Error> {
+        let b = self.take(3)?;
+        self.take(u24(b))
+    }
+    fn end(&self) -> Result<(), Error> {
+        if self.0.is_empty() { Ok(()) } else { proto("bytes after the end of a message") }
+    }
+}
+
+/// Reads a ServerHello (RFC 8446 4.1.3; RFC 5246 7.4.1.3): the version, suite and extensions the
+/// client offered, each extension once (4.2), only those a ServerHello carries; in TLS 1.3 our
+/// session id echoed; TLS 1.1 and older refused (RFC 8996). `staple` and `alpn`: whether
+/// status_request and ALPN were offered (TLS 1.2 answers them here).
+fn server_hello(m: &[u8], sid: &[u8], versions: Versions, staple: bool, alpn: bool) -> Result<ServerHello, Error> {
     if m.first() != Some(&2) {
         return proto("expected ServerHello");
     }
-    let body = &m[4..];
-    if body.len() < 38 {
-        return proto("a ServerHello too short");
+    let mut r = Cur(m.get(4..).unwrap_or(&[]));
+    let legacy = r.u16()?;
+    let random: [u8; 32] = r.take(32)?.try_into().expect("32 bytes");
+    let retry = random == HRR_RANDOM;
+    let echoed = r.v8()? == sid;
+    let suite = r.u16()?;
+    if r.u8()? != 0 {
+        return proto("the server chose compression");
     }
-    let retry = body[2..34] == HRR_RANDOM;
-    let sid_len = body[34] as usize;
-    let mut p = 35 + sid_len;
-    if p + 5 > body.len() {
-        return proto("a ServerHello too short");
-    }
-    let suite = u16::from_be_bytes([body[p], body[p + 1]]);
-    if !SUITES.contains(&suite) {
-        return proto("the server chose a cipher suite not offered");
-    }
-    p += 3;
-    let elen = u16::from_be_bytes([body[p], body[p + 1]]) as usize;
-    p += 2;
-    let mut sh = ServerHello { retry, suite, share: None, selected: None, cookie: None, psk_selected: None };
-    let mut version_ok = false;
-    let end = (p + elen).min(body.len());
-    while p + 4 <= end {
-        let kind = u16::from_be_bytes([body[p], body[p + 1]]);
-        let len = u16::from_be_bytes([body[p + 2], body[p + 3]]) as usize;
-        let d = &body[p + 4..(p + 4 + len).min(end)];
+    let mut e = Cur(if r.0.is_empty() { &[] } else { r.v16()? });
+    r.end()?;
+    let mut sh = ServerHello { retry, suite, version: 0, random, share: None, selected: None, cookie: None, psk_selected: None, ems: false, alpn12: None };
+    let mut types: Vec<u16> = Vec::new();
+    let mut version = None;
+    while !e.0.is_empty() {
+        let kind = e.u16()?;
+        let body = e.v16()?;
+        if types.contains(&kind) {
+            return proto(&format!("extension {kind} twice in a ServerHello"));
+        }
+        types.push(kind);
+        let mut d = Cur(body);
         match kind {
-            43 => version_ok = d == [0x03, 0x04],
-            51 if retry && d.len() == 2 => sh.selected = Some(u16::from_be_bytes([d[0], d[1]])),
-            51 if d.len() >= 4 => {
-                let (group, len) = (u16::from_be_bytes([d[0], d[1]]), u16::from_be_bytes([d[2], d[3]]) as usize);
-                sh.share = Some((group, d[4..(4 + len).min(d.len())].to_vec()));
+            43 => {
+                version = Some(d.u16()?);
+                d.end()?;
             }
-            44 if retry => sh.cookie = Some(d.to_vec()),
-            41 if !retry && d.len() == 2 => sh.psk_selected = Some(u16::from_be_bytes([d[0], d[1]])),
+            51 if retry => {
+                sh.selected = Some(d.u16()?);
+                d.end()?;
+            }
+            51 => {
+                let g = d.u16()?;
+                sh.share = Some((g, d.v16()?.to_vec()));
+                d.end()?;
+            }
+            44 => sh.cookie = Some(body.to_vec()),
+            41 => {
+                sh.psk_selected = Some(d.u16()?);
+                d.end()?;
+            }
+            23 => {
+                d.end()?;
+                sh.ems = true;
+            }
+            11 => {
+                // ec_point_formats: uncompressed among them (RFC 8422 5.2)
+                if !d.v8()?.contains(&0) {
+                    return proto("ec_point_formats without uncompressed points");
+                }
+            }
+            16 => sh.alpn12 = Some(body.to_vec()),
+            0xff01 => {
+                // RFC 5746 3.4: on a first handshake renegotiated_connection is empty
+                if body != [0] {
+                    return proto("renegotiation_info not empty on a first handshake");
+                }
+            }
             _ => {}
         }
-        p += 4 + len;
     }
-    if !version_ok {
-        return proto("the server did not choose TLS 1.3");
+    match version {
+        Some(0x0304) if versions != Versions::Only12 => {
+            // 4.2: an extension a ServerHello (or HelloRetryRequest) may not carry, or one not offered
+            let allowed: &[u16] = if retry { &[43, 51, 44] } else { &[43, 51, 41] };
+            if let Some(t) = types.iter().find(|t| !allowed.contains(t)) {
+                return proto(&format!("extension {t} in a TLS 1.3 ServerHello (unsupported_extension)"));
+            }
+            if !echoed {
+                return proto("the session id is not echoed (illegal_parameter)");
+            }
+            if !SUITES.contains(&suite) {
+                return proto("the server chose a cipher suite not offered");
+            }
+            sh.version = 0x0304;
+            Ok(sh)
+        }
+        Some(_) => proto("the server chose a version not offered (supported_versions)"),
+        None if legacy == 0x0303 && !retry && versions != Versions::Only13 => {
+            for t in &types {
+                let offered = TLS12_ANSWERS.contains(t) && (*t != 5 || staple) && (*t != 16 || alpn);
+                if !offered {
+                    return proto(&format!("extension {t} not asked for in a TLS 1.2 ServerHello (unsupported_extension)"));
+                }
+            }
+            if !SUITES12.contains(&suite) {
+                return proto("the server chose a cipher suite not offered");
+            }
+            sh.version = 0x0303;
+            Ok(sh)
+        }
+        None if legacy == 0x0303 => proto("the server speaks only TLS 1.2 and 1.3 alone was asked for"),
+        None => proto("the server speaks only TLS 1.1 or older (RFC 8996)"),
     }
-    Ok(sh)
 }
 
 /// The random a HelloRetryRequest carries instead (4.1.3).
 const HRR_RANDOM: [u8; 32] = [0xCF, 0x21, 0xAD, 0x74, 0xE5, 0x9A, 0x61, 0x11, 0xBE, 0x1D, 0x8C, 0x02, 0x1E, 0x65, 0xB8, 0x91, 0xC2, 0xA2, 0x11, 0x16, 0x7A, 0xBB, 0x8C, 0x5E, 0x07, 0x9E, 0x09, 0xE2, 0xC8, 0xA8, 0x33, 0x9C];
 
-/// The protocol in an EncryptedExtensions body's ALPN extension (RFC 7301 3.1: exactly one name).
-fn alpn_chosen(b: &[u8]) -> Option<String> {
-    let end = 2 + u16::from_be_bytes([*b.first()?, *b.get(1)?]) as usize;
-    let mut p = 2;
-    while p + 4 <= end.min(b.len()) {
-        let kind = u16::from_be_bytes([b[p], b[p + 1]]);
-        let len = u16::from_be_bytes([b[p + 2], b[p + 3]]) as usize;
-        let d = b.get(p + 4..p + 4 + len)?;
-        if kind == 16 && d.len() >= 3 && d[2] as usize + 3 == d.len() {
-            return String::from_utf8(d[3..].to_vec()).ok();
-        }
-        p += 4 + len;
+/// The server's certificates proven for `host` at `now` (with `verify`'s roots; nothing checked when
+/// there are none) and, when asked, not revoked (`staple` first): the server's certificate, the
+/// root kept in `root`.
+fn prove(certs: &[Vec<u8>], host: &str, verify: &Verify, now: i64, revocation: Option<client::revoke::Revocation>, staple: Option<&[u8]>, root: &mut Option<Vec<u8>>) -> Result<Option<cert::Cert>, Error> {
+    let Some(roots) = verify.roots() else { return Ok(None) };
+    if roots.is_empty() {
+        return proto("no root certificates on this machine (PHAI_TLS_CA_FILE may name a bundle)");
     }
-    None
+    let path = cert::check_path(certs, host, roots, now).map_err(Error::Certificate)?;
+    if let (Some(mode), [leaf, issuer, ..]) = (revocation, path.as_slice()) {
+        client::revoke::check(leaf, issuer, staple, now, mode).map_err(Error::Protocol)?;
+    }
+    *root = path.last().map(|r| r.der.clone());
+    Ok(path.into_iter().next())
+}
+
+/// The protocol an ALPN extension's body names (RFC 7301 3.1): exactly one name, one offered (3.2).
+fn alpn_answer(body: &[u8], offered: &[&str]) -> Result<String, Error> {
+    let mut b = Cur(body);
+    let mut list = Cur(b.v16()?);
+    b.end()?;
+    let name = list.v8()?;
+    list.end()?;
+    match std::str::from_utf8(name) {
+        Ok(n) if !n.is_empty() && offered.contains(&n) => Ok(n.to_string()),
+        _ => proto("the server chose a protocol not offered (ALPN)"),
+    }
+}
+
+/// An EncryptedExtensions body (4.3.1): each extension once; ALPN's answer, when there is one.
+fn encrypted_extensions(b: &[u8], offered: &[&str]) -> Result<Option<String>, Error> {
+    let mut r = Cur(b);
+    let mut e = Cur(r.v16()?);
+    r.end()?;
+    let mut seen = Vec::new();
+    let mut chosen = None;
+    while !e.0.is_empty() {
+        let kind = e.u16()?;
+        let body = e.v16()?;
+        if seen.contains(&kind) {
+            return proto(&format!("extension {kind} twice in EncryptedExtensions"));
+        }
+        seen.push(kind);
+        // 4.2: what only a ServerHello, a Certificate or a client carries may not come here
+        if [41, 42, 43, 44, 45, 47, 49, 50, 51].contains(&kind) {
+            return proto(&format!("extension {kind} in EncryptedExtensions (illegal_parameter)"));
+        }
+        if kind == 16 {
+            chosen = Some(alpn_answer(body, offered)?);
+        }
+    }
+    Ok(chosen)
+}
+
+/// A Certificate message's list (4.4.2) with the first entry's stapled OCSP answer
+/// (status_request in its extensions, RFC 8446 4.4.2.1).
+fn certificates_and_staple(b: &[u8]) -> Result<(Vec<Vec<u8>>, Option<Vec<u8>>), Error> {
+    let mut r = Cur(b);
+    r.v8()?; // the request context
+    let mut list = Cur(r.v24()?);
+    r.end()?;
+    let (mut certs, mut staple) = (Vec::new(), None);
+    while !list.0.is_empty() {
+        certs.push(list.v24()?.to_vec());
+        let mut exts = Cur(list.v16()?);
+        while !exts.0.is_empty() {
+            let kind = exts.u16()?;
+            let body = exts.v16()?;
+            if kind == 5 && certs.len() == 1 {
+                staple = ocsp_of(body);
+            }
+        }
+    }
+    Ok((certs, staple))
+}
+
+/// A CertificateStatus (RFC 6066 8): its OCSPResponse.
+fn ocsp_of(body: &[u8]) -> Option<Vec<u8>> {
+    let mut r = Cur(body);
+    (r.u8().ok()? == 1).then(|| r.v24().ok().map(<[u8]>::to_vec)).flatten()
 }
 
 /// The certificate_list of a Certificate message (4.4.2): each entry's DER.
@@ -1133,12 +1633,23 @@ mod tests {
         body.extend_from_slice(&exts);
         let mut m = vec![2, 0, 0, body.len() as u8];
         m.extend_from_slice(&body);
-        let h = server_hello(&m).unwrap();
+        let h = server_hello(&m, &[], Versions::Only13, false, false).unwrap();
         assert!(h.retry);
         assert_eq!((h.suite, h.selected, h.cookie.clone()), (0x1302, Some(0x0018), Some(vec![0, 3, 7, 8, 9])));
         let p384 = Curve::p384();
         let key = p384.public(&p384.secret(&[5; 48]).unwrap());
         let ch2 = hello("example.com", &[1; 32], &[2; 32], &[(0x0018, &key)], &[], h.cookie.as_deref());
+        // the session id not echoed in a ServerHello is refused (4.1.3)
+        assert!(server_hello(&m, &[1; 32], Versions::Only13, false, false).is_err());
+        // a second extension of the same type, and one a HelloRetryRequest may not carry (4.2)
+        let twice = [&m[..], &[0, 44, 0, 2, 0, 0]].concat();
+        let mut twice = twice;
+        let n = twice.len() - 4;
+        twice[1..4].copy_from_slice(&[0, 0, n as u8]);
+        let el = 4 + 2 + 32 + 1 + 2 + 1;
+        let e = u16::from_be_bytes([twice[el], twice[el + 1]]) + 6;
+        twice[el..el + 2].copy_from_slice(&e.to_be_bytes());
+        assert!(server_hello(&twice, &[], Versions::Only13, false, false).is_err(), "cookie twice");
         let s = hex(&ch2);
         assert!(s.contains("002c000500030708 09".replace(' ', "").as_str()), "the cookie given back");
         assert!(s.contains(&format!("00330067 0065 00180061{}", hex(&key)).replace(' ', "")), "one share, for secp384r1");
@@ -1147,7 +1658,7 @@ mod tests {
         let n = old.len();
         assert_eq!(old[n - 16], 4, "the version's last byte");
         old[n - 16] = 3;
-        assert!(server_hello(&old).is_err());
+        assert!(server_hello(&old, &[], Versions::Only13, false, false).is_err());
     }
 
     /// A ticket offered (RFC 8446 4.2.11): pre_shared_key is the last extension, and the binder is
@@ -1177,8 +1688,15 @@ mod tests {
     fn alpn_and_key_update_by_their_specifications() {
         // EncryptedExtensions with ALPN "http/1.1" (RFC 7301 3.1) and another extension around it
         let ee = [&[0u8, 0x13][..], &[0, 0, 0, 0], &[0, 16, 0, 11, 0, 9, 8], b"http/1.1"].concat();
-        assert_eq!(alpn_chosen(&ee).as_deref(), Some("http/1.1"));
-        assert_eq!(alpn_chosen(&[0, 0]), None);
+        assert_eq!(encrypted_extensions(&ee, &["h2", "http/1.1"]).unwrap().as_deref(), Some("http/1.1"));
+        assert_eq!(encrypted_extensions(&[0, 0], &["h2"]).unwrap(), None);
+        assert!(encrypted_extensions(&ee, &["h2"]).is_err(), "a protocol not offered");
+        // two names, an empty one, the extension twice, one that belongs in a ServerHello, bytes after
+        assert!(encrypted_extensions(&[&[0u8, 0x0b][..], &[0, 16, 0, 7, 0, 5, 2], b"h2", &[1, b'x']].concat(), &["h2", "x"]).is_err(), "two names");
+        assert!(encrypted_extensions(&[0, 6, 0, 16, 0, 2, 0, 0], &["h2"]).is_err());
+        assert!(encrypted_extensions(&[0, 8, 0, 1, 0, 0, 0, 1, 0, 0], &[]).is_err());
+        assert!(encrypted_extensions(&[0, 6, 0, 43, 0, 2, 3, 4], &[]).is_err());
+        assert!(encrypted_extensions(&[0, 0, 7], &[]).is_err());
         // RFC 8446 7.2: the next secret is HKDF-Expand-Label(secret, "traffic upd", "", Hash.length)
         let s = [7u8; 32];
         assert_eq!(expand_label_with(Hash::Sha256, &s, "traffic upd", &[], 32), expand_label(&s, "traffic upd", &[], 32));

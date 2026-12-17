@@ -308,61 +308,68 @@ fn certificates_say_where_to_ask() {
     assert!(req.starts_with(&[0x30]) && req.ends_with(&[0x02, 0x01, 0x42]));
 }
 
-/// RFC 8448 3's records through this side's own record layer (`Stream`): the server's encrypted
-/// flight read, the client's Finished and data written to the RFC's bytes, then a ticket, data
-/// and close_notify read as `Read` gives them.
+/// RFC 8448 3's records through the one record layer (`Tls`, which `Stream` wraps): the server's
+/// encrypted flight read, the client's Finished and data written to the RFC's bytes, then a
+/// ticket, data and close_notify read as `Read` gives them.
 #[test]
 fn rfc8448_3_records_through_the_asking_sides_stream() {
     use crate::rfc8448tests::{records, v};
-    use super::{Keys, Stream, Suite};
-    use std::io::{Read, Write};
+    use crate::{Keys, Tls, AES_128_GCM_SHA256};
     use std::io::Cursor;
+    use std::io::{Read, Write};
     let secret = |s: &str| v("3", &format!("server derive secret \"tls13 {s}\""), "expanded");
-    let stream = |bytes: Vec<u8>, rd: Option<Keys>, wr: Option<Keys>| Stream { sock: Cursor::new(bytes), rd, wr, rd_next: None, hs: Vec::new(), plain: Vec::new(), at: 0, eof: false, suite: Suite::Aes128Gcm, alpn: None, version: 0x0304 };
+    let stream = |bytes: Vec<u8>, rd: Option<&str>, wr: Option<&str>| {
+        let mut t = Tls::empty(Cursor::new(bytes), String::new());
+        t.read_keys = rd.map(|s| Keys::new(AES_128_GCM_SHA256, &secret(s)));
+        t.write_keys = wr.map(|s| Keys::new(AES_128_GCM_SHA256, &secret(s)));
+        t.hs_done = rd == Some("s ap traffic") || wr == Some("c ap traffic");
+        t
+    };
     let recs = records("3");
     let (server, client): (Vec<_>, Vec<_>) = recs.iter().partition(|r| r.0);
 
     // the server's EncryptedExtensions to Finished, one protected record
-    let mut st = stream(server[1].2.clone(), Some(Keys::new(Suite::Aes128Gcm, secret("s hs traffic"))), None);
-    let (typ, body) = st.read_record().expect("the RFC's record reads");
-    assert_eq!((typ, &body), (22, &server[1].1));
+    let mut st = stream(server[1].2.clone(), Some("s hs traffic"), None);
+    st.read_record().expect("the RFC's record reads");
+    assert_eq!(st.hs_buf, server[1].1);
 
     // the client's Finished under its handshake keys, then its data under the application keys
-    let mut st = stream(Vec::new(), None, Some(Keys::new(Suite::Aes128Gcm, secret("c hs traffic"))));
-    st.send_record(22, &client[1].1).unwrap();
-    assert_eq!(st.sock.get_ref(), &client[1].2, "the client's Finished record");
-    let mut st = stream(Vec::new(), None, Some(Keys::new(Suite::Aes128Gcm, secret("c ap traffic"))));
+    let mut st = stream(Vec::new(), None, Some("c hs traffic"));
+    st.write_record(22, &client[1].1, 0x0303).unwrap();
+    assert_eq!(st.io.get_ref(), &client[1].2, "the client's Finished record");
+    let mut st = stream(Vec::new(), None, Some("c ap traffic"));
     st.write_all(&client[2].1).unwrap();
-    st.close().unwrap();
+    st.send_close().unwrap();
     let mut want = client[2].2.clone();
     want.extend_from_slice(&client[3].2);
-    assert_eq!(st.sock.get_ref(), &want, "the client's data and close_notify records");
+    assert_eq!(st.io.get_ref(), &want, "the client's data and close_notify records");
 
     // the server's ticket, data and close_notify, as a program reads them
     let mut bytes = Vec::new();
     for r in &server[2..] {
         bytes.extend_from_slice(&r.2);
     }
-    let mut st = stream(bytes, Some(Keys::new(Suite::Aes128Gcm, secret("s ap traffic"))), None);
+    let mut st = stream(bytes, Some("s ap traffic"), None);
     let mut got = Vec::new();
     st.read_to_end(&mut got).expect("read to close_notify");
     assert_eq!(got, server[3].1, "the server's application data, the ticket and the alert taken aside");
 }
 
-/// RFC 8446 5 on this side too: a plain record after the keys changed is refused, not taken as
-/// the end of the data (found 2026-12-17).
+/// RFC 8446 5: a plain record after the keys changed is refused, not taken as the end of the data
+/// (found 2026-12-17); a change_cipher_spec after the handshake too.
 #[test]
 fn an_unprotected_record_after_the_keys_changed_is_refused() {
     use crate::rfc8448tests::{records, v};
-    use super::{Keys, Stream, Suite};
+    use crate::{Keys, Tls, AES_128_GCM_SHA256};
     use std::io::{Cursor, Read};
     let server: Vec<_> = records("3").into_iter().filter(|r| r.0).collect();
     for forged in [vec![21u8, 3, 3, 0, 2, 1, 0], vec![22, 3, 3, 0, 5, 24, 0, 0, 1, 0], vec![20, 3, 3, 0, 1, 1]] {
         let mut bytes = server[2].2.clone();
         bytes.extend_from_slice(&forged);
-        let keys = Keys::new(Suite::Aes128Gcm, v("3", "server derive secret \"tls13 s ap traffic\"", "expanded"));
-        let mut st = Stream { sock: Cursor::new(bytes), rd: Some(keys), wr: None, rd_next: None, hs: Vec::new(), plain: Vec::new(), at: 0, eof: false, suite: Suite::Aes128Gcm, alpn: None, version: 0x0304 };
+        let mut t = Tls::empty(Cursor::new(bytes), String::new());
+        t.read_keys = Some(Keys::new(AES_128_GCM_SHA256, &v("3", "server derive secret \"tls13 s ap traffic\"", "expanded")));
+        t.hs_done = true;
         let mut got = Vec::new();
-        assert!(st.read_to_end(&mut got).is_err(), "{forged:02x?} was taken");
+        assert!(t.read_to_end(&mut got).is_err(), "{forged:02x?} was taken");
     }
 }

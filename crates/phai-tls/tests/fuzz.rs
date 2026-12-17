@@ -502,17 +502,33 @@ fn the_asking_side_phai_tls_connect_deep() {
     for (flight, versions, name, seed) in [(Flight::Tls13, Versions::Both, "phai_tls::connect (TLS 1.3)", 0x5851f42d4c957f2du64), (Flight::Tls12, Versions::Only12, "phai_tls::connect (TLS 1.2)", 0x14057b7ef767814f)] {
         let cfg = Config { roots: Some(vec![cert::Cert::parse(&ca).unwrap()]), revocation: Revocation::Off, versions, ..Default::default() };
         let mut passed = 0;
+        // PHAI_FUZZ_WHY=1: why the others were refused, most often first (to tell a stricter reader
+        // from one that refuses good handshakes)
+        let mut why: std::collections::BTreeMap<String, usize> = Default::default();
         fuzz(name, rounds(), seed, Duration::from_secs(5), |rng, i| {
             let mut f = Fake::new(flight, rng.next() ^ i as u64);
-            if let Ok(mut t) = phai_tls::connect(&mut f, "localhost", &cfg) {
-                passed += 1;
-                let mut b = [0u8; 16];
-                let _ = t.read(&mut b);
+            match phai_tls::connect(&mut f, "localhost", &cfg) {
+                Ok(mut t) => {
+                    passed += 1;
+                    let mut b = [0u8; 16];
+                    let _ = t.read(&mut b);
+                }
+                Err(e) => {
+                    let e = e.to_string();
+                    *why.entry(e.split(" / ").last().unwrap_or(&e).chars().take(90).collect()).or_default() += 1;
+                }
             }
         });
         // the rounds left as they were must pass, or the fake is not reaching deep
         assert!(passed > 0, "{name}: no handshake passed: the fake server is wrong");
         println!("  {passed} handshakes passed whole");
+        if std::env::var_os("PHAI_FUZZ_WHY").is_some() {
+            let mut w: Vec<_> = why.into_iter().collect();
+            w.sort_by(|a, b| b.1.cmp(&a.1));
+            for (e, n) in w.iter().take(25) {
+                println!("    {n:6} {e}");
+            }
+        }
     }
 }
 

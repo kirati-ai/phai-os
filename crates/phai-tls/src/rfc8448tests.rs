@@ -191,10 +191,10 @@ fn replay(sec: &str) -> usize {
                     let mut synthetic = vec![254, 0, 0, 32];
                     synthetic.extend_from_slice(&h.digest(&transcript));
                     transcript = synthetic;
-                    assert_eq!(server_hello(&m).expect("our client reads the RFC's HelloRetryRequest").retry, true);
+                    assert_eq!(server_hello(&m, &m[39..39 + m[38] as usize], Versions::Only13, false, false).expect("our client reads the RFC's HelloRetryRequest").retry, true);
                 }
                 (true, 2) => {
-                    let info = server_hello(&m).expect("our client reads the RFC's ServerHello");
+                    let info = server_hello(&m, &m[39..39 + m[38] as usize], Versions::Only13, false, false).expect("our client reads the RFC's ServerHello");
                     assert_eq!(info.suite, AES_128_GCM_SHA256);
                     eq("the server's share as our client reads it", &info.share.expect("a key share").1, sp.clone());
                     transcript.extend_from_slice(&m);
@@ -365,6 +365,9 @@ fn reading(bytes: Vec<u8>, keys: Option<Keys>) -> Tls<std::io::Cursor<Vec<u8>>> 
         resumed: false,
         host: String::new(),
         res_master: Vec::new(),
+        version: 0x0304,
+        read_next: None,
+        hs_done: true,
     }
 }
 

@@ -113,11 +113,14 @@ fn main() {
     let roots: Vec<cert::Cert> = cert::system_roots();
     println!("roots: {} (one reader for both sides)", roots.len());
     println!();
-    let (mut n13, mut n12, mut ntls, mut answered, mut none12) = (0, 0, 0, 0, 0);
+    let (mut n13, mut n12, mut ntls, mut answered, mut none12, mut nboth) = (0, 0, 0, 0, 0, 0);
     for host in &sites {
         let r13 = by_connect(host, 443, Versions::Only13);
         let r12 = by_connect(host, 443, Versions::Only12);
         let rt = by_tls(host, 443, &roots);
+        // both offered in one hello, as PHS and the browser connect (Config's default)
+        let rb = by_connect(host, 443, Versions::Both);
+        nboth += rb.is_ok() as usize;
         let dns = matches!(&r13, Err(e) if e.starts_with("DNS") || e.starts_with("TCP"));
         if !dns {
             answered += 1;
@@ -128,10 +131,10 @@ fn main() {
         if !dns && r12.as_ref().is_err_and(|e| e.contains("protocol_version") || e.contains("handshake_failure")) {
             none12 += 1;
         }
-        println!("{host}\n  1.3 connect   {}\n  1.2 connect   {}\n  1.3 Tls       {}", short(&r13), short(&r12), short(&rt));
+        println!("{host}\n  1.3 connect   {}\n  1.2 connect   {}\n  1.3 Tls       {}\n  both          {}", short(&r13), short(&r12), short(&rt), short(&rb));
     }
     println!();
-    println!("sites: {} asked, {answered} answered; TLS 1.3 by connect {n13}, by Tls {ntls}; TLS 1.2 by connect {n12} ({none12} servers refuse 1.2 itself)", sites.len());
+    println!("sites: {} asked, {answered} answered; TLS 1.3 by connect {n13}, by Tls {ntls}; TLS 1.2 by connect {n12} ({none12} servers refuse 1.2 itself); both offered {nboth}", sites.len());
     if !args.is_empty() {
         return;
     }
@@ -141,12 +144,15 @@ fn main() {
         // each case by both versions: refused means refused by both; opens means opens by one
         let r13 = by_connect(host, port, Versions::Only13);
         let r12 = by_connect(host, port, Versions::Only12);
-        let opened = r13.is_ok() || r12.is_ok();
+        let rb = by_connect(host, port, Versions::Both);
+        // offering both opens exactly when one of them alone opens
+        let opened = (r13.is_ok() || r12.is_ok()) && rb.is_ok();
+        let agree = rb.is_ok() == (r13.is_ok() || r12.is_ok());
         let dns = matches!(&r12, Err(e) if e.starts_with("DNS") || e.starts_with("TCP")) && matches!(&r13, Err(e) if e.starts_with("DNS") || e.starts_with("TCP"));
         all += 1;
-        let ok = opened == should;
+        let ok = opened == should && agree;
         right += ok as usize;
-        println!("{} {host}:{port} must {}\n  1.3 {}\n  1.2 {}", if ok { "RIGHT" } else if dns { "NO ANSWER" } else { "WRONG" }, if should { "open" } else { "be refused" }, short(&r13), short(&r12));
+        println!("{} {host}:{port} must {}\n  1.3  {}\n  1.2  {}\n  both {}", if ok { "RIGHT" } else if dns { "NO ANSWER" } else { "WRONG" }, if should { "open" } else { "be refused" }, short(&r13), short(&r12), short(&rb));
     }
     println!();
     println!("badssl.com: {right} of {all} as they must be");

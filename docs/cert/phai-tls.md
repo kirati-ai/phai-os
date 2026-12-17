@@ -1,19 +1,22 @@
 # ใบรับรอง: phai-tls
 
-phai-tls มีสองฝั่งขอ: `phai_tls::connect` (`client/`, TLS 1.3 และ 1.2, ตรวจการเพิกถอน; ทางของ Phai Browser และ PHS) และ
-`Tls::connect` (`lib.rs`, TLS 1.3, ตั๋ว, ใบรับรองของเครื่อง; ทางของเมลและ Phai Server) กับฝั่งตอบหนึ่งฝั่ง `Tls::accept` (`server.rs`, TLS 1.3)
-ใบนี้ตรวจทั้งสามฝั่ง ที่ฝั่งใดไม่ได้ตรวจเขียนไว้ตรงแถวนั้น
+phai-tls มีฝั่งขอเดียว (2026-12-18): handshake ของ `Tls` (`lib.rs`, `handshake_ask`) พูด TLS 1.3 และ 1.2 (`tls12`) ด้วย record layer เดียว
+(`Keys` ของ 1.3 และ 1.2) ทางเข้ามีสองชื่อแต่เป็นเครื่องเดียวกัน: `phai_tls::connect` (`client/`: `Config` และ `Stream` ที่ PHS และ Phai Browser ใช้
+ค่าเริ่มต้นเสนอ 1.3 และ 1.2 ใน hello เดียว ตรวจการเพิกถอน) และ `Tls::connect*` (1.3 อย่างเดียว ตั๋ว ใบรับรองของเครื่อง; ทางของเมลและ Phai Server)
+ใบรับรองอ่านด้วยตัวอ่านเดียว (`cert.rs`) ลายเซ็นของแต่ละ scheme ตรวจที่เดียว (`signature_alg` + `cert::verify`) ฝั่งตอบ `Tls::accept`
+(`server.rs`, TLS 1.3) ใช้ record layer เดียวกัน
 
-ชุดทดสอบ (`cargo test -p phai-tls`, 2026-12-17: lib 48, rfc8446 10, rfc5246 21, fuzz 6 ผ่านทั้งหมด):
+ชุดทดสอบ (`cargo test -p phai-tls`, 2026-12-18: lib 54, rfc8446 10, rfc5246 21, fuzz 6 ผ่านทั้งหมด):
 
 | ไฟล์ | อะไร |
 |---|---|
 | `src/rfc8448tests.rs` | RFC 8448 ส่วน 3-7 เล่นซ้ำทุกค่า (ข้างล่าง 1.0) และกติกาของ record (5, 5.4) บนกุญแจของ RFC |
-| `src/client/tests.rs` | record ของ RFC 8448 ผ่าน `Stream` ของฝั่งขอ `connect`, record ที่ไม่เข้ารหัสหลังเปลี่ยนกุญแจ |
+| `src/client/tests.rs` | record ของ RFC 8448 ผ่าน record layer เดียว (ที่ `Stream` หุ้ม), record ที่ไม่เข้ารหัสหลังเปลี่ยนกุญแจ, OCSP และ CRL, scheme คู่กับกุญแจ |
 | `tests/rfc8446.rs` | TLS 1.3 ข้อต่อข้อ บน TCP loopback |
 | `tests/rfc5246.rs` | TLS 1.2 ฝั่งขอ ข้อต่อข้อ กับเซิร์ฟเวอร์ 1.2 ที่เขียนใน test จาก RFC และบิดทีละข้อ |
 | `tests/fuzz.rs` | fuzz (ส่วนที่ 4) และเพดาน |
 | `examples/tls-sites.rs` | เว็บจริง (ส่วนที่ 1.2) |
+| `examples/tls-serve.rs`, `tools/serve-clients.sh` | ฝั่งตอบกับ OpenSSL และ Schannel ของ Windows (ส่วนที่ 1.3) |
 
 ## 1.0 ค่าทดสอบของสเปก: RFC 8448 (Example Handshake Traces for TLS 1.3)
 
@@ -23,12 +26,12 @@ https://www.rfc-editor.org/rfc/rfc8448.txt (SHA-256 6564d137…7fba, โหล�
 
 | ส่วน | อะไร | test |
 |---|---|---|
-| 3 | handshake เต็ม: X25519 สองทาง, early/handshake/master secret, c/s hs traffic, กุญแจและ IV ทุกชุด, EncryptedExtensions ถึง Finished ใน record เดียว, ใบรับรอง RSA ที่ทั้งตัวอ่านของ lib และของ client อ่านได้, CertificateVerify (RSA-PSS) ถูก และผิดเมื่อ transcript เปลี่ยน, Finished ทั้งสองฝั่ง, c/s ap traffic, exporter, resumption master, PSK ของตั๋ว, NewSessionTicket ข้อมูล และ alert | `rfc8448_3_a_full_handshake_replayed` |
+| 3 | handshake เต็ม: X25519 สองทาง, early/handshake/master secret, c/s hs traffic, กุญแจและ IV ทุกชุด, EncryptedExtensions ถึง Finished ใน record เดียว, ใบรับรอง RSA (ตัวอ่านเดียว `cert.rs`), CertificateVerify (RSA-PSS) ถูก และผิดเมื่อ transcript เปลี่ยน, Finished ทั้งสองฝั่ง, c/s ap traffic, exporter, resumption master, PSK ของตั๋ว, NewSessionTicket ข้อมูล และ alert | `rfc8448_3_a_full_handshake_replayed` |
 | 4 | resumption: PSK ของส่วน 3 = IKM ของส่วน 4, binder ที่ `binder_patch` เขียนลง ClientHello ตรงกับ RFC, กุญแจ 0-RTT, EndOfEarlyData | `rfc8448_4_...` |
 | 5 | HelloRetryRequest ไป P-256: message_hash แทน ClientHello แรก (4.4.1), ECDH P-256 สองทาง | `rfc8448_5_...` |
 | 6 | ฝั่งขอพิสูจน์ตัวด้วยใบรับรอง: CertificateRequest, Certificate และ CertificateVerify ของฝั่งขอ | `rfc8448_6_...` |
 | 7 | middlebox compatibility: session id, change_cipher_spec | `rfc8448_7_...` |
-| 3 ผ่าน `Stream` | ฝั่งขอ `connect` อ่าน record ของเซิร์ฟเวอร์ และเขียน Finished, ข้อมูล, close_notify ได้ไบต์ของ RFC | `rfc8448_3_records_through_the_asking_sides_stream` |
+| 3 ผ่าน record layer เดียว | อ่าน record ของเซิร์ฟเวอร์ และเขียน Finished, ข้อมูล, close_notify ได้ไบต์ของ RFC | `rfc8448_3_records_through_the_asking_sides_stream` |
 
 ## 1. มาตรฐาน: RFC 8446 (TLS 1.3) และที่ใช้ร่วม
 
@@ -43,7 +46,11 @@ https://www.rfc-editor.org/rfc/rfc8448.txt (SHA-256 6564d137…7fba, โหล�
 | 4.4.3 | CertificateVerify ที่ผิด | ปฏิเสธ | `rfc8448_*` (ลายเซ็นบน transcript อื่นไม่ผ่าน), fuzz |
 | 4.4.4 | Finished ที่ผิด (ผิดหนึ่งบิต) | ปฏิเสธ, เทียบแบบเวลาคงที่ | `rfc8448_*`, `compares_and_padding_take_the_same_steps` |
 | RFC 6125 | ชื่อในใบไม่ตรงกับเครื่องที่ต่อ | ฝั่งขอปฏิเสธ | `rfc6125_...another_name_...`, badssl.com `wrong.host` |
-| RFC 7301 3.2 | ALPN: เซิร์ฟเวอร์เลือกจากรายการของฝั่งขอ; ฝั่งขอต้องตรวจว่าเป็นชื่อที่เสนอ | ทั้งสองฝั่งขอตรวจ (ฝั่ง `connect` ตรวจตั้งแต่ 2026-12-17) | `rfc7301_...` ทั้งสองไฟล์ |
+| RFC 7301 3.1, 3.2 | ALPN: ชื่อเดียว ไม่ว่าง เป็นชื่อที่ฝั่งขอเสนอ | ตรวจทั้งหมด (`alpn_answer`, 1.3 และ 1.2) | `rfc7301_...` ทั้งสองไฟล์, `alpn_and_key_update_...` |
+| 4.2 | ส่วนขยายซ้ำ; ส่วนขยายที่ ServerHello หรือ HelloRetryRequest ห้ามมี (เช่น ALPN ใน ServerHello); ส่วนขยายของ ServerHello, Certificate หรือฝั่งขอใน EncryptedExtensions | ยุติ (2026-12-18: เดิม `Tls` ไม่ตรวจข้อใดเลย) | `a_hello_retry_request`, `alpn_and_key_update_...` |
+| 4.1.3 | ServerHello ต้องส่ง legacy_session_id ของฝั่งขอกลับ | ยุติเมื่อไม่ตรง (2026-12-18: เดิม `Tls` ไม่ตรวจ) | `a_hello_retry_request` |
+| 4.2.3 | ecdsa_secp256r1_sha256 ใช้ได้กับกุญแจ P-256 เท่านั้น, secp384r1 กับ P-384 | ตรวจ (2026-12-17) | `rfc8446_4_2_3_a_scheme_goes_with_its_key` |
+| 4.6.3 | KeyUpdate update_requested: ต้องส่ง KeyUpdate ของตัวเองกลับ | ฝั่งตอบส่งกลับ (OpenSSL เห็น) | ส่วนที่ 1.3 |
 | 5 | หลังเปลี่ยนกุญแจ ทุก record ต้องเข้ารหัส | ปฏิเสธ record ที่ไม่เข้ารหัส (แก้ 2026-12-17) | `rfc8446_5_an_unprotected_record_...` |
 | 5, D.4 | change_cipher_spec คือไบต์ 1 เท่านั้น | ปฏิเสธค่าอื่น | `rfc8446_5_...` |
 | 5.1, 5.2 | record ยาวเกิน 2^14 + 256 | ยุติ | `s5_1_a_record_over_the_limit_...` |
@@ -51,12 +58,12 @@ https://www.rfc-editor.org/rfc/rfc8448.txt (SHA-256 6564d137…7fba, โหล�
 | 5 | ข้อมูลขยะ hello ที่ขาด record ชนิดผิด | ยุติด้วย error ไม่ค้าง | `s5_garbage_and_truncated_...`, fuzz |
 | 7.1 | ตารางกุญแจ | ตรงกับ RFC 8448 ทุกค่า | 1.0 ข้างบน |
 
-ยังไม่อยู่ในตาราง: 4.2.10 early data ฝั่งส่ง (ไม่ทำ), 6 alert ทุกตัวตามตาราง, ส่วนขยายที่รู้จักแต่ไม่ควรอยู่ใน ServerHello ของ 1.3 (4.2: illegal_parameter)
-ยังไม่ตรวจ; ฝั่งเซิร์ฟเวอร์ไม่มี TLS 1.2 (ไม่ทำ, security.md ช่อง 7)
+ยังไม่อยู่ในตาราง: 4.2.10 early data ฝั่งส่ง (ไม่ทำ), 6 ชื่อ alert ที่ส่งกลับในทุกกรณี (phai-tls ยุติด้วย error ของตัวเอง ไม่ได้ส่ง alert
+ทุกตัวตามตาราง); ฝั่งเซิร์ฟเวอร์ไม่มี TLS 1.2 (ไม่ทำ, security.md ช่อง 7)
 
 ## 1.1 มาตรฐาน: RFC 5246 (TLS 1.2) ฝั่งขอเท่านั้น (`tests/rfc5246.rs`, 21 test ผ่าน)
 
-ฝั่งขอ `phai_tls::connect` พูด 1.2 กับเซิร์ฟเวอร์ที่ยังไม่มี 1.3 (โค้ดยกมาจาก phai-phs แล้ว) เซิร์ฟเวอร์ใน test เขียนจาก RFC
+ฝั่งขอพูด 1.2 กับเซิร์ฟเวอร์ที่ยังไม่มี 1.3 (โค้ดที่ยกมาจาก phai-phs ย้ายเข้า `Tls::tls12` วันที่ 2026-12-18 ทั้ง 21 test ผ่านเหมือนเดิม) เซิร์ฟเวอร์ใน test เขียนจาก RFC
 (ECDHE_ECDSA, AES-GCM, ChaCha20-Poly1305, EMS) บน TCP loopback แต่ละ test บิดหนึ่งข้อ
 
 | ข้อ | RFC บอก | ไผ่ทำ | test |
@@ -77,25 +84,45 @@ https://www.rfc-editor.org/rfc/rfc8448.txt (SHA-256 6564d137…7fba, โหล�
 | RFC 8996 | ไม่มี TLS 1.1, 1.0, SSL 3 | ยุติ | `rfc8996_...` |
 | `Versions::Only13` | ไม่รับเซิร์ฟเวอร์ 1.2 | ยุติ | `only_1_3_refuses_a_1_2_server` |
 
-## 1.2 ของจริง: เว็บที่คนใช้ (`examples/tls-sites.rs`, 2026-12-17, Windows 11, root จาก ROOT store ของ Windows 82 ใบ)
+## 1.2 ของจริง: เว็บที่คนใช้ (`examples/tls-sites.rs`, Windows 11, root จาก ROOT store ของ Windows 82 ใบ)
 
-ผลเต็ม: `docs/cert/phai-tls-sites-2026-12-17.txt` ทุกครั้งตรวจสายใบรับรองถึง root ของเครื่องและชื่อโฮสต์เต็ม แล้ว `GET /`
+ผลเต็ม: `docs/cert/phai-tls-sites-2026-12-17.txt` และหลังรวมฝั่งขอ `docs/cert/phai-tls-sites-2026-12-18.txt` (ได้เท่าเดิมทุกตัว และเพิ่มแถว
+"both": เสนอ 1.3 และ 1.2 ใน hello เดียว อย่างที่ PHS และ Phai Browser ต่อ) ทุกครั้งตรวจสายใบรับรองถึง root ของเครื่องและชื่อโฮสต์เต็ม แล้ว `GET /`
 
 - เว็บใน phai-browser `docs/sites.md` 13 ชื่อ: ตอบ 12 (www.gov.go.th ไม่มีชื่อใน DNS วันนี้ ตรงกับที่ sites.md จดไว้)
   - TLS 1.3 ด้วย `connect`: **11/12**, ด้วย `Tls::connect`: **11/12** ตัวที่ไม่ผ่านคือ www.rd.go.th ซึ่งไม่มี TLS 1.3 (ตอบ handshake_failure ทั้งสองฝั่งขอ)
   - TLS 1.2 ด้วย `connect` (เสนอ 1.2 อย่างเดียว): **12/12** รวม rd.go.th (ECDHE_AES_256_GCM_SHA384, 307)
-  - ค่าเริ่มต้น (`Versions::Both`) จึงต่อได้ **12/12**
+  - ค่าเริ่มต้น (`Versions::Both`, hello เดียว) **12/12** (2026-12-18 วัดจริง: rd.go.th ได้ 1.2 ในครั้งเดียว อีก 11 ได้ 1.3)
 - badssl.com (เว็บที่ทำไว้ทดสอบโปรแกรม): **22/22 ตามที่ควร** ปฏิเสธ: หมดอายุ, ชื่ออื่น (`wrong.host`), self-signed, root ที่ไม่รู้จัก,
   ถูกเพิกถอน (`revoked`, รู้จาก CRL), TLS 1.0, TLS 1.1, RC4, 3DES, NULL, DHE, RSA key transport; เปิด: TLS 1.2 only, ECDSA P-256, P-384,
   RSA 2048, 4096, SHA-256 ส่วน rsa8192, sha384, sha512 ของ badssl เองหมดอายุแล้ว Schannel ของ Windows ปฏิเสธด้วย SEC_E_CERT_EXPIRED เหมือนกัน
-  (badssl.com ไม่มี TLS 1.3 ทุกตัวจึงผ่านทาง 1.2)
-- ฝั่งตอบกับโปรแกรมจริง: OpenSSL s_client และ CryptoAPI ของ Windows ตามที่ บร1-บร4 จดไว้ใน server/HANDOFF (ไม่ได้รันใหม่วันนี้)
+  (badssl.com ไม่มี TLS 1.3 ทุกตัวจึงผ่านทาง 1.2) 2026-12-18: ทั้ง 22 ตัวตอบแบบเสนอสองรุ่นใน hello เดียวตรงกับเมื่อเสนอทีละรุ่น
+
+## 1.3 ของจริง: ฝั่งตอบกับโปรแกรมที่คนใช้ (2026-12-18, `tools/serve-clients.sh`)
+
+`examples/tls-serve.rs` ทำผู้ออกใบรับรองและใบของ `localhost` กับ 127.0.0.1 ใหม่ทุกครั้ง (กุญแจจาก random ของระบบ) แล้วรับด้วย `Tls::accept`
+บน loopback ตอบหน้า HTTP ที่บอกว่าตกลงอะไร ผลเต็ม: `docs/cert/phai-tls-clients-2026-12-18.txt` **15 จาก 15 ตามที่ควร**
+
+| โปรแกรม | กรณี | ผล |
+|---|---|---|
+| OpenSSL 3.5.4 `s_client` (ตรวจใบด้วย CA ของ test และชื่อเต็ม) | AES-128-GCM + X25519 + ALPN http/1.1, AES-256-GCM, ChaCha20-Poly1305, P-256 | ต่อได้ Verify return code 0 ทุกตัว ALPN ตรง |
+| | ส่วนแบ่ง P-384 ก่อน (ฝั่งตอบไม่รับ P-384): HelloRetryRequest ไป X25519 | ต่อได้ |
+| | ค่าเริ่มต้นของ OpenSSL 3.5 (X25519MLKEM768 ก่อน) | ต่อได้ด้วย X25519 ที่ส่งมาด้วย |
+| | ตรวจด้วย IP (`-verify_ip 127.0.0.1`, SAN iPAddress) | ต่อได้ |
+| | KeyUpdate `k` (update_not_requested) และ `K` (update_requested) | รับกุญแจใหม่; `K` ฝั่งตอบส่ง KeyUpdate กลับ (4.6.3) |
+| | `-tls1_2` | ฝั่งตอบปฏิเสธ alert 70 protocol_version (4.2.1) |
+| | ชื่ออื่น (`other.example`) | OpenSSL ปฏิเสธใบ (hostname mismatch) แล้วส่ง alert แบบไม่เข้ารหัส ฝั่งตอบยุติ (RFC 8446 5) |
+| curl 8.17 กับ Schannel ของ Windows 11 | ค่าเริ่มต้น และ `--tlsv1.3` | TLS 1.3 AES-256-GCM, ALPN http/1.1 |
+| | `--tls-max 1.2` | ฝั่งตอบปฏิเสธ (SEC_E_UNSUPPORTED_FUNCTION ที่ Schannel) |
+
+Schannel ถามสถานะการเพิกถอนเสมอ ใบของ test ไม่มี CRL จึงใช้ `--ssl-no-revoke` (การเพิกถอนของใบออฟฟิศทดสอบแล้วใน บร4, server/HANDOFF)
+ก่อนหน้านี้: OpenSSL s_client และ CryptoAPI ของ Windows กับใบของออฟฟิศตามที่ บร1-บร4 จดไว้ใน server/HANDOFF
 
 ## 2. เวลาคงที่
 
 | จุดที่แตะความลับ | อ่านโค้ด | วัด | test |
 |---|---|---|---|
-| เทียบ Finished (1.3 ทั้งสามฝั่ง, 1.2) | `crate::same`: OR ของ XOR ทุกไบต์ ไม่หยุดก่อน (ฝั่ง `connect` เดิมใช้ `!=` ทั้ง 1.3 และ 1.2 แก้ 2026-12-17) | 64 KiB ต่างที่ไบต์แรกเทียบกับไบต์สุดท้าย: 0.95-1.01 เท่า (สามรอบ); ตัวควบคุม `==` (memcmp) 31-46 เท่า | `compares_and_padding_take_the_same_steps` |
+| เทียบ Finished (1.3 ทั้งสองฝั่ง, 1.2) | `crate::same`: OR ของ XOR ทุกไบต์ ไม่หยุดก่อน (ฝั่ง `connect` เดิมใช้ `!=` ทั้ง 1.3 และ 1.2 แก้ 2026-12-17; หลังรวมเหลือที่เดียว) | 64 KiB ต่างที่ไบต์แรกเทียบกับไบต์สุดท้าย: 0.95-1.01 เท่า (สามรอบ); ตัวควบคุม `==` (memcmp) 31-46 เท่า | `compares_and_padding_take_the_same_steps` |
 | หาชนิดของ record 1.3 ใต้ padding | `inner_plaintext`: ผ่านทุกไบต์ เลือกด้วย mask (เดิม `pop` ทีละศูนย์ ทั้งสองฝั่ง) | padding 16,000 เทียบ 1 ไบต์: 0.98-1.10 เท่า | เดียวกัน, `rfc8446_5_4_padding_...` |
 | AEAD, ECDHE, ลายเซ็น, HKDF/PRF | phai-crypto (docs/cert/phai-crypto.md ส่วนที่ 2) | ตามใบของ phai-crypto | |
 | PSK binder | HMAC ของ phai-crypto; ฝั่งตอบไม่รับ PSK | | |
@@ -107,7 +134,7 @@ https://www.rfc-editor.org/rfc/rfc8448.txt (SHA-256 6564d137…7fba, โหล�
 | เพดาน | ค่า | test |
 |---|---|---|
 | ความยาว record | 2^14 + 256 | `s5_1_a_record_over_the_limit_...` |
-| ข้อความ handshake หนึ่งข้อความ | 1 MiB ทั้งสามฝั่ง (เดิม `Tls` รวมได้ถึง 16 MiB ต่อการเชื่อมต่อ รวมฝั่งเซิร์ฟเวอร์ แก้ 2026-12-17; ฝั่ง `connect` หลัง handshake ก็ไม่มีเพดาน แก้วันเดียวกัน) | `a_handshake_message_that_never_ends_is_cut_at_the_ceiling`: อ่านไม่เกิน 2 MiB แล้วยุติ ทั้งสามฝั่ง |
+| ข้อความ handshake หนึ่งข้อความ | 1 MiB ทั้งสองฝั่ง (หลังรวม: record layer เดียว) (เดิม `Tls` รวมได้ถึง 16 MiB ต่อการเชื่อมต่อ รวมฝั่งเซิร์ฟเวอร์ แก้ 2026-12-17; ฝั่ง `connect` หลัง handshake ก็ไม่มีเพดาน แก้วันเดียวกัน) | `a_handshake_message_that_never_ends_is_cut_at_the_ceiling`: อ่านไม่เกิน 2 MiB แล้วยุติ ทั้งสามฝั่ง |
 | เวลา | ของ socket ที่ผู้เรียกตั้ง (read timeout) | |
 
 ## 4. fuzz (`tests/fuzz.rs`)
@@ -118,7 +145,7 @@ DER, ClientHello ที่ฝั่งตอบอ่าน
 CertificateVerify, Finished ใต้กุญแจ handshake) แล้วแก้หนึ่งส่วนก่อนปิดผนึก การแก้จึงถึงตัวอ่านหลัง AEAD ของทั้ง `Tls::connect` และ `connect`
 (1.3 และ 1.2) และฝั่งตอบ `Tls::accept` ได้ ClientHello ที่ถูกแก้ ของ 1.2 เซิร์ฟเวอร์ปลอมตอบอีกรอบเมื่อ client ส่ง key exchange มา:
 change_cipher_spec, Finished, ข้อมูล, close_notify ใต้กุญแจที่ถูก (extended master secret, AES-128-GCM) แก้หนึ่งส่วนก่อนปิดผนึก
-ทุกตัวต้องมีรอบที่ไม่ได้แก้แล้ว handshake ผ่านครบ (assert) เพื่อรู้ว่าเซิร์ฟเวอร์ปลอมถึงจริง
+ทุกตัวต้องมีรอบที่ไม่ได้แก้แล้ว handshake ผ่านครบ (assert) เพื่อรู้ว่าเซิร์ฟเวอร์ปลอมถึงจริง `PHAI_FUZZ_WHY=1` นับเหตุที่ปฏิเสธรอบที่เหลือ
 
 ผล:
 - ค่าเริ่มต้น (debug, 250 รอบต่อ handshake): 6 test ผ่าน (1.2 ผ่านครบ 22 รอบ, 1.3 11 รอบ)
@@ -134,11 +161,27 @@ change_cipher_spec, Finished, ข้อมูล, close_notify ใต้กุ�
 | `connect` (1.2, ถึง Finished และข้อมูล) | 20,000 | 167 ms | 349.4 s | 1,417 |
 | เพดาน: ข้อความ handshake ไม่รู้จบ | ทั้งสามฝั่งหยุดก่อน 2 MiB | | | |
 
+- หลังรวมฝั่งขอ (2026-12-18, release, `PHAI_FUZZ_ROUNDS=20000`, seed เดิม, เครื่องมีงานของ session อื่นเต็ม 100 %): **ทั้งหกไม่ล้ม ไม่ค้าง**
+
+| เป้า | input | ช้าสุดต่อ input | เวลารวม | handshake ผ่านครบ |
+|---|---|---|---|---|
+| ClientHello (parse_client_hello) | 400,000 | 8.4 ms | 1.1 s | - |
+| X.509 + CRL + PKCS #10 + OCSP + DER | 80,000 | 216 ms | 121.0 s | - |
+| `Tls::accept` | 80,000 | 31.8 ms | 18.7 s | - |
+| `Tls::connect` (1.3) | 20,000 | 877 ms | 636.2 s | 956 |
+| `connect` (1.3 เสนอทั้งสองรุ่น) | 20,000 | 438 ms | 595.9 s | 921 |
+| `connect` (1.2, ถึง Finished และข้อมูล) | 20,000 | 598 ms | 770.1 s | 727 |
+
+  1.2 ผ่านครบน้อยลง (1,417 → 727) เพราะตัวอ่านเดียวเข้มกว่าของเดิม: `PHAI_FUZZ_WHY=1` 4,000 รอบ ทุกเหตุคือข้อความที่ผิดรูปจริง ที่มากคือ
+  ข้อความขาด (1,039), ไบต์เกินท้ายข้อความ (394: ServerHelloDone ที่ไม่ว่าง, Certificate หรือ ServerKeyExchange ที่มีของต่อท้าย ซึ่งของเดิมรับ),
+  ข้อความ handshake ข้ามการเปลี่ยนกุญแจ (50), ec_point_formats ที่ไม่มีแบบไม่บีบอัด (9) ส่วน handshake ที่ถูกยังผ่านทุกครั้ง (rfc5246 21 test, เว็บจริง 12/12)
+  ช้าสุดต่อ input สูงกว่าวันก่อนเพราะเครื่องยุ่ง (ทุกตัวต่ำกว่าเพดาน 5 วินาทีต่อ input มาก)
+
   รอบแรกของ 1.2 (ก่อนเพิ่มคำตอบรอบสอง) 20,000 input ไม่ล้ม แต่ไม่มีรอบใดผ่านครบ: เซิร์ฟเวอร์ปลอมหยุดหลัง flight แรก ทางที่อ่าน record
   เข้ารหัสของ 1.2 จึงยังไม่ถูก fuzz: เจอแล้วแก้ในงานเดียวกัน
 
-## ผล (2026-12-17)
+## ผล (2026-12-18)
 
-ส่วนที่ 1 ผ่าน (RFC 8448 ทุกค่า, RFC 8446 และ 5246 ข้อต่อข้อ, เว็บจริง 12/12 และ badssl 22/22), ส่วนที่ 2 ผ่านที่ phai-tls ถือเอง
-(อาศัยใบของ phai-crypto ส่วนที่ 2), ส่วนที่ 3 ผ่าน, ส่วนที่ 4 ผ่าน
-ที่ยังเหลือ: ดูรายการท้าย docs/security.md ช่อง 4
+ส่วนที่ 1 ผ่าน (RFC 8448 ทุกค่า, RFC 8446 และ 5246 ข้อต่อข้อ, เว็บจริง 12/12 และ badssl 22/22, ฝั่งตอบกับ OpenSSL และ Schannel 15/15),
+ส่วนที่ 2 ผ่านที่ phai-tls ถือเอง (อาศัยใบของ phai-crypto ส่วนที่ 2), ส่วนที่ 3 ผ่าน, ส่วนที่ 4 ผ่าน (รอบยาวบนโค้ดหลังรวม)
+ฝั่งขอเหลือชุดเดียว ตัวอ่านใบรับรองเหลือตัวเดียว ที่ยังเหลือ: ดูรายการท้าย docs/security.md ช่อง 4
