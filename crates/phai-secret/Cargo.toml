@@ -1,0 +1,18 @@
+# phai-secret: the system's keeper of secrets behind one interface that names no OS, for every Phai
+# program that keeps something secret on disk (Phai Browser's sign-ins and cookies first).
+# Its own workspace for now: phai-os's Cargo.lock had another session's work in it, not committed,
+# when this crate was made (2026-12-17); it joins phai-os's members when that is committed.
+[package]
+name = "phai-secret"
+description = "The system's keeper of secrets (DPAPI on Windows, the kernel keyring on Linux) behind one interface: seal, unseal, a random key"
+version = "1.0.0"
+edition = "2021"
+publish = false
+authors = ["Phai Family by Monrak Net (Kirati Kittikhun)"]
+license-file = "../../LICENSE"
+
+[dependencies]
+phai-crypto = { path = "../phai-crypto" }
+phai-sys = { path = "../phai-sys" }
+
+[workspace]
