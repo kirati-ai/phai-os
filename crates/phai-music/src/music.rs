@@ -1936,10 +1936,11 @@ impl Program for Music {
             "settings_menu" => self.page_settings(&c),
             "about" => {
                 self.asking = Some(Ask::Nothing);
+                // the licence and the signature from the one place every Phai program reads (phai_ui::license)
                 let msg = self.w(
-                    "เพลงไผ่ · Phai Music\nเครื่องเล่นเพลงของ Phai Desktop\nเล่นได้: MP3, AAC, M4A, FLAC, Ogg Vorbis, Opus, WAV\nเสียงออกทาง PipeWire หรือการ์ดเสียงโดยตรง\nสัญญาอนุญาต MIT",
-                    "Phai Music (เพลงไผ่)\nPhai Desktop's music player\nPlays MP3, AAC, M4A, FLAC, Ogg Vorbis, Opus and WAV\nSound through PipeWire or the sound card itself\nMIT licence",
-                );
+                    "เพลงไผ่ · Phai Music\nเครื่องเล่นเพลงของ Phai Desktop\nเล่นได้: MP3, AAC, M4A, FLAC, Ogg Vorbis, Opus, WAV\nเสียงออกทาง PipeWire หรือการ์ดเสียงโดยตรง",
+                    "Phai Music (เพลงไผ่)\nPhai Desktop's music player\nPlays MP3, AAC, M4A, FLAC, Ogg Vorbis, Opus and WAV\nSound through PipeWire or the sound card itself",
+                ) + "\n" + phai_ui::license::NAME + "\n" + phai_ui::license::COPYRIGHT;
                 self.live.dialog = Some(Dialog::alert(&self.w("เกี่ยวกับเพลงไผ่", "About Phai Music"), &msg, &self.w("ตกลง", "OK")));
             }
             "quit" => self.order = Some(Order::Close),

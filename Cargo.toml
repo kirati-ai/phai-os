@@ -9,7 +9,7 @@ version = "1.0.0"
 edition = "2021"
 publish = false
 authors = ["Phai Family by Monrak Net (Kirati Kittikhun)"]
-license = "MIT"
+license-file = "LICENSE"
 
 # Small programs for the ISO (phai is about 430 KB).
 [profile.release]

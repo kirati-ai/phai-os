@@ -32,4 +32,4 @@ Run from the repository's root. The second command makes a static Linux program 
 with no C toolchain. How to run it on the Alpine VM is in [CLAUDE.md](../CLAUDE.md); the plan is
 in [docs/plan.md](docs/plan.md).
 
-© 2026 Phai Family by Monrak Net (Kirati Kittikhun). MIT licence ([LICENSE](../LICENSE)); the Phai name and logo are not covered by it.
+© 2026 Phai Family by Monrak Net (Kirati Kittikhun). ใบอนุญาตไผ่ 1.0 · Phai License 1.0 ([LICENSE](../LICENSE)): ใช้ เรียน แก้ และแบ่งปันได้ฟรี ของที่คุณสร้างด้วยมันเป็นของคุณ การเอาตัวโครงการไปขายต้องมีหนังสืออนุญาตที่ กีรติ กิจติคุณ ลงนาม / free to use, learn from, change and share; what you make with it is yours; selling the project itself needs a licence signed by Kirati Kittikhun. Parts by others keep their own licences ([NOTICE](../NOTICE)); what was made before 2026-12-17 came under MIT.
