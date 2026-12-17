@@ -156,3 +156,14 @@ phaid stays the door: the ports, TLS, the office's addresses, signing in with it
   admin (`Admin::admin_of`), so a page that made up a session, or a program on the machine that reached the site's
   port, gets nothing. Commands: `whoami` (login, name), `status`, `history`, all read only; one that changes the
   machine is added with its own check when a page needs it. 16 connections at a time, 5 s a frame.
+- **The site itself** (server/sites/phai-admin, a Phai Studio project `phai-admin.phj`): `phs new --form`'s shape without
+  a database (its pages need none). Its one page is the form `pages/phai/dash.phf` (`platform = "phs"`, so its address
+  is `/phai/dash`); Studio writes `dash_ui.rs` and `dash.phs` from it, and `dash.rs` fills it: `status` and `history`
+  asked with the session `ui.header("Phai-Session")` gives (phs-form, phai-phs ad0fee0), each at most 5 s; the line of
+  facts over the charts, and four charts: the machine's last hour (CPU and memory in %), the network (KB a second),
+  today's people by the hour, the last 7 nights' backups (MiB, a failed night empty with its words under the chart).
+  Without a session, or when phaid does not answer, nothing of the machine is shown, only words saying so. Its look:
+  the layout links the admin pages' `/phai/style.css` and header, and its `theme.css` is Studio's `phai:dark`, written
+  by Studio into `public/phai/dash/phai-form.css` (Cargo.toml's `base = "/phai/dash"`: the only path phaid passes).
+  Built and packed by `phs pack . --target x86_64-unknown-linux-musl`; its toml `/etc/phs/sites/phai-admin.toml`
+  (`listen = "127.0.0.1:9180"`, `fastcgi = false`, `user = "phai-admin"`, `package = "phai-admin-site"`).

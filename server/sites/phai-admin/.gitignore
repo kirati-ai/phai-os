@@ -1,0 +1,5 @@
+/target
+/data
+# written by phs on every build from pages/
+/src/phs_site.rs
+/pages/**/*_page.rs

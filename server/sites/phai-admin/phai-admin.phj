@@ -1,0 +1,6 @@
+# Phai Studio project: a website of ภาษาไผ่ · PHS (docs/phaiproject.md in phai-studio).
+language = "phs"
+name = "ภาพรวม · Phai Server"
+about = "แดชบอร์ดของหน้าหลังบ้าน Phai Server: เว็บฟอร์มไผ่ที่ phaid ส่งต่อให้ที่ /phai/dash"
+cargo = "Cargo.toml"
+open = "pages/phai/dash.phf"

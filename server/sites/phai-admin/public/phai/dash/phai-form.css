@@ -1,0 +1,269 @@
+/* phai-form.css: written by Phai Studio from the site's theme.css on every save of a web form - do not change it; change theme.css (or web.css for the web alone). */
+.phai-form { box-sizing: border-box; display: flex; flex-direction: column; gap: 12px; max-width: 48rem; margin: 0 auto; padding: 16px; font: 15px/1.55 "Segoe UI", "Leelawadee UI", "Noto Sans Thai", system-ui, sans-serif; color: var(--text, #1b1b1b); }
+.phai-form * { box-sizing: border-box; }
+.phai-label { margin: 0; overflow-wrap: anywhere; }
+.phai-label.heading { font-size: 1.6em; font-weight: 650; line-height: 1.25; }
+.phai-label.section { font-size: 1.2em; font-weight: 600; margin-top: 8px; }
+.phai-label.dim { color: var(--muted, #5f5f5f); }
+.phai-label.danger { color: var(--danger, #c42b1c); }
+.phai-label.success { color: var(--success, #0f7b0f); }
+.phai-label:empty { display: none; }
+.phai-edit { display: flex; align-items: center; min-height: 40px; padding: 0 10px; border: 1px solid var(--border, #d1d1d1); border-radius: var(--radius-m, 6px); background: var(--raised, #fff); }
+.phai-edit input { flex: 1; min-width: 0; padding: 8px 0; border: 0; outline: 0; background: transparent; font: inherit; color: inherit; }
+.phai-edit:focus-within, .phai-text:focus { border-color: var(--accent, #12855f); box-shadow: 0 0 0 1px var(--accent, #12855f); outline: 0; }
+.phai-text { min-height: 120px; padding: 8px 10px; border: 1px solid var(--border, #d1d1d1); border-radius: var(--radius-m, 6px); background: var(--raised, #fff); font: inherit; color: inherit; resize: vertical; }
+.phai-button { align-self: flex-start; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 40px; padding: 0 18px; border: 1px solid var(--border, #d1d1d1); border-radius: var(--radius-m, 6px); background: var(--surface, #fff); color: var(--text, #1b1b1b); font: inherit; white-space: nowrap; cursor: pointer; }
+.phai-button:hover { background: var(--hover, #f3f3f3); }
+.phai-button.primary { background: var(--accent, #12855f); border-color: var(--accent, #12855f); color: var(--on-accent, #fff); }
+.phai-button.primary:hover { background: var(--accent-hover, #0f7352); }
+.phai-button.danger { color: var(--danger, #c42b1c); }
+.phai-button:disabled { opacity: .5; cursor: default; }
+.phai-combo { min-height: 40px; padding: 0 8px; border: 1px solid var(--border, #d1d1d1); border-radius: var(--radius-m, 6px); background: var(--raised, #fff); font: inherit; color: inherit; }
+.phai-check { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.phai-check input { width: 18px; height: 18px; margin: 0; accent-color: var(--phai-check, var(--accent, #12855f)); }
+.phai-slider { display: flex; align-items: center; gap: 10px; }
+.phai-slider input { flex: 1; accent-color: var(--accent, #12855f); }
+.phai-progress progress { width: 100%; accent-color: var(--accent, #12855f); }
+.phai-list { margin: 0; padding: 0; list-style: none; }
+ul.phai-list li { padding: 6px 0; border-bottom: 1px solid var(--border, #e5e5e5); }
+table.phai-list { width: 100%; border-collapse: collapse; background: var(--surface, #fff); border: 1px solid var(--border, #e5e5e5); border-radius: var(--radius-m, 6px); overflow: hidden; }
+table.phai-list th, table.phai-list td { padding: 8px 12px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--border, #e5e5e5); }
+table.phai-list th[scope=col] { color: var(--muted, #5f5f5f); font-weight: 500; background: var(--canvas, #fafafa); }
+table.phai-list th[scope=row] { font-weight: 400; }
+table.phai-list tr:last-child th, table.phai-list tr:last-child td { border-bottom: 0; }
+table.phai-list.empty td { color: var(--muted, #5f5f5f); text-align: center; }
+table.phai-list td.empty { color: var(--muted, #5f5f5f); text-align: center; }
+table.phai-list td input { width: 100%; min-width: 6em; min-height: 34px; padding: 4px 8px; border: 1px solid var(--border, #d1d1d1); border-radius: var(--radius-s, 4px); background: var(--raised, #fff); font: inherit; color: inherit; }
+table.phai-list td input:focus { border-color: var(--accent, #12855f); outline: 0; box-shadow: 0 0 0 1px var(--accent, #12855f); }
+table.phai-list tr.editing td, table.phai-list tr.adding td { background: var(--accent-tint, #e7f3ef); }
+table.phai-list tr.deleting td { background: var(--danger-tint, #fde7e9); }
+.phai-row-do { width: 1%; white-space: nowrap; text-align: right; }
+.phai-row-do .phai-button, .phai-grid-do .phai-button { display: inline-flex; min-height: 32px; padding: 0 10px; }
+.phai-button.flat { background: transparent; border-color: transparent; }
+.phai-button.flat:hover { background: var(--hover, #f3f3f3); }
+.phai-grid-do { margin: -4px 0 0; }
+.phai-default { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); border: 0; padding: 0; }
+.phai-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.phai-pager { display: flex; align-items: center; justify-content: center; gap: 12px; margin-top: -4px; }
+.phai-pager .phai-button { align-self: center; min-height: 34px; padding: 0 12px; }
+.phai-pager span { color: var(--muted, #5f5f5f); white-space: nowrap; }
+.phai-chart { display: block; max-width: 100%; height: auto; }
+.phai-panel { border: 0; border-top: 1px solid var(--border, #e5e5e5); margin: 4px 0; }
+@media (max-width: 480px) { .phai-form { padding: 12px; } .phai-button { align-self: stretch; } .phai-pager .phai-button, .phai-row-do .phai-button, .phai-grid-do .phai-button { align-self: center; } table.phai-list { display: block; overflow-x: auto; } table.phai-list th, table.phai-list td { padding: 6px 8px; } }
+/* the site's theme */
+:root { --brand: #12855f; --secondary: #5f6b7a; --danger: #c42b1c; --success: #0f7b0f; --warning: #9d5d00; --info: #0067c0; --surface: #ffffff; --raised: #ffffff; --text: #1b1b1b; --muted: #5f5f5f; --border: #d4d4d4; --border-strong: #8a8a8a; --rule: #e5e5e5; --hover: #f3f3f3; --canvas: #f3f3f3; --bar: var(--surface); --track: var(--rule); --disabled-bg: #f5f5f5; --disabled-border: #e5e5e5; --disabled-text: #a0a0a0; --icon: #3c3c3c; --radius-s: 3px; --radius-m: 4px; --radius-l: 8px; --radius-pill: 999px; --text-s: 8pt; --text-m: 9pt; --text-l: 11pt; --text-xl: 14pt; --elevation-0: none; --elevation-1: 0 1px 2px rgba(0, 0, 0, 0.12); --elevation-2: 0 2px 6px rgba(0, 0, 0, 0.16); --elevation-3: 0 8px 20px rgba(0, 0, 0, 0.22); --motion-fast: 100ms ease-out; --motion-normal: 200ms ease-out }
+:root { --secondary: #9aa5b4; --danger: #ff99a4; --success: #6ccb5f; --warning: #fce100; --info: #60cdff; --surface: #202020; --raised: #2b2b2b; --text: #f0f0f0; --muted: #a8a8a8; --border: #3f3f3f; --border-strong: #8a8a8a; --rule: #333333; --hover: #2a2a2a; --canvas: #191919; --bar: #1c1c1c; --track: var(--border); --disabled-bg: #262626; --disabled-border: #333333; --disabled-text: #6e6e6e; --icon: #d6d6d6; --elevation-1: 0 1px 2px rgba(0, 0, 0, 0.4); --elevation-2: 0 2px 6px rgba(0, 0, 0, 0.5); --elevation-3: 0 8px 20px rgba(0, 0, 0, 0.6) }
+:root.contrast { --brand: #ffd800; --secondary: #ffffff; --danger: #ff6b6b; --success: #3ff23f; --warning: #ffd800; --info: #1aebff; --surface: #000000; --raised: #000000; --text: #ffffff; --muted: #ffffff; --border: #ffffff; --border-strong: #ffffff; --rule: #ffffff; --hover: #1a1a1a; --canvas: #000000; --bar: #000000; --track: #3a3a3a; --disabled-bg: #000000; --disabled-border: #8f8f8f; --disabled-text: #8f8f8f; --icon: #ffffff }
+.phai-window, body { background: var(--surface); color: var(--text) }
+.phai-menubar { background: var(--surface); color: var(--text) }
+.phai-menubar:hover { background: var(--hover) }
+.phai-menubar.disabled { color: var(--disabled-text) }
+.phai-canvas { background: var(--canvas) }
+.phai-label { color: var(--text) }
+.phai-label.muted { color: var(--muted) }
+.phai-label.disabled { color: var(--disabled-text) }
+.phai-button { background: var(--raised); color: var(--text); border-color: var(--border); border-radius: var(--radius-m); border-style: solid; border-width: 1px }
+.phai-button:hover { background: var(--accent-tint); border-color: var(--accent); color: var(--accent-text) }
+.phai-button:active { background: var(--accent-tint-pressed); border-color: var(--accent); color: var(--accent-text) }
+.phai-button:focus-within { border-color: var(--accent) }
+.phai-button.disabled { background: var(--disabled-bg); border-color: var(--disabled-border); color: var(--disabled-text) }
+.phai-button.solid { background: var(--accent); border-color: var(--accent); color: var(--on-accent) }
+.phai-button.primary, .phai-button.solid.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent) }
+.phai-button.secondary, .phai-button.solid.secondary { background: var(--secondary); border-color: var(--secondary); color: var(--on-secondary) }
+.phai-button.danger, .phai-button.solid.danger { background: var(--danger); border-color: var(--danger); color: var(--on-danger) }
+.phai-button.success, .phai-button.solid.success { background: var(--success); border-color: var(--success); color: var(--on-success) }
+.phai-button.warning, .phai-button.solid.warning { background: var(--warning); border-color: var(--warning); color: var(--on-warning) }
+.phai-button.info, .phai-button.solid.info { background: var(--info); border-color: var(--info); color: var(--on-info) }
+.phai-button.solid:hover { background: var(--accent-hover); border-color: var(--accent-hover); color: var(--on-accent) }
+.phai-button.primary:hover, .phai-button.solid.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); color: var(--on-accent) }
+.phai-button.secondary:hover, .phai-button.solid.secondary:hover { background: var(--secondary-hover); border-color: var(--secondary-hover); color: var(--on-secondary) }
+.phai-button.danger:hover, .phai-button.solid.danger:hover { background: var(--danger-hover); border-color: var(--danger-hover); color: var(--on-danger) }
+.phai-button.success:hover, .phai-button.solid.success:hover { background: var(--success-hover); border-color: var(--success-hover); color: var(--on-success) }
+.phai-button.warning:hover, .phai-button.solid.warning:hover { background: var(--warning-hover); border-color: var(--warning-hover); color: var(--on-warning) }
+.phai-button.info:hover, .phai-button.solid.info:hover { background: var(--info-hover); border-color: var(--info-hover); color: var(--on-info) }
+.phai-button.solid:active { background: var(--accent-pressed); border-color: var(--accent-pressed); color: var(--on-accent) }
+.phai-button.primary:active, .phai-button.solid.primary:active { background: var(--accent-pressed); border-color: var(--accent-pressed); color: var(--on-accent) }
+.phai-button.secondary:active, .phai-button.solid.secondary:active { background: var(--secondary-pressed); border-color: var(--secondary-pressed); color: var(--on-secondary) }
+.phai-button.danger:active, .phai-button.solid.danger:active { background: var(--danger-pressed); border-color: var(--danger-pressed); color: var(--on-danger) }
+.phai-button.success:active, .phai-button.solid.success:active { background: var(--success-pressed); border-color: var(--success-pressed); color: var(--on-success) }
+.phai-button.warning:active, .phai-button.solid.warning:active { background: var(--warning-pressed); border-color: var(--warning-pressed); color: var(--on-warning) }
+.phai-button.info:active, .phai-button.solid.info:active { background: var(--info-pressed); border-color: var(--info-pressed); color: var(--on-info) }
+.phai-button.soft { background: var(--accent-tint); border-color: var(--accent-tint); color: var(--accent-text) }
+.phai-button.soft.primary { background: var(--accent-tint); border-color: var(--accent-tint); color: var(--accent-text) }
+.phai-button.soft.secondary { background: var(--secondary-tint); border-color: var(--secondary-tint); color: var(--secondary-text) }
+.phai-button.soft.danger { background: var(--danger-tint); border-color: var(--danger-tint); color: var(--danger-text) }
+.phai-button.soft.success { background: var(--success-tint); border-color: var(--success-tint); color: var(--success-text) }
+.phai-button.soft.warning { background: var(--warning-tint); border-color: var(--warning-tint); color: var(--warning-text) }
+.phai-button.soft.info { background: var(--info-tint); border-color: var(--info-tint); color: var(--info-text) }
+.phai-button.soft:hover { background: var(--accent-tint-pressed); border-color: var(--accent-tint-pressed); color: var(--accent-text) }
+.phai-button.soft.primary:hover { background: var(--accent-tint-pressed); border-color: var(--accent-tint-pressed); color: var(--accent-text) }
+.phai-button.soft.secondary:hover { background: var(--secondary-tint-pressed); border-color: var(--secondary-tint-pressed); color: var(--secondary-text) }
+.phai-button.soft.danger:hover { background: var(--danger-tint-pressed); border-color: var(--danger-tint-pressed); color: var(--danger-text) }
+.phai-button.soft.success:hover { background: var(--success-tint-pressed); border-color: var(--success-tint-pressed); color: var(--success-text) }
+.phai-button.soft.warning:hover { background: var(--warning-tint-pressed); border-color: var(--warning-tint-pressed); color: var(--warning-text) }
+.phai-button.soft.info:hover { background: var(--info-tint-pressed); border-color: var(--info-tint-pressed); color: var(--info-text) }
+.phai-button.soft:active { background: var(--accent-tint-pressed); border-color: var(--accent); color: var(--accent-text) }
+.phai-button.soft.primary:active { background: var(--accent-tint-pressed); border-color: var(--accent); color: var(--accent-text) }
+.phai-button.soft.secondary:active { background: var(--secondary-tint-pressed); border-color: var(--secondary); color: var(--secondary-text) }
+.phai-button.soft.danger:active { background: var(--danger-tint-pressed); border-color: var(--danger); color: var(--danger-text) }
+.phai-button.soft.success:active { background: var(--success-tint-pressed); border-color: var(--success); color: var(--success-text) }
+.phai-button.soft.warning:active { background: var(--warning-tint-pressed); border-color: var(--warning); color: var(--warning-text) }
+.phai-button.soft.info:active { background: var(--info-tint-pressed); border-color: var(--info); color: var(--info-text) }
+.phai-button.outline { background: var(--raised); border-color: var(--accent); color: var(--accent-text) }
+.phai-button.outline.primary { background: var(--raised); border-color: var(--accent); color: var(--accent-text) }
+.phai-button.outline.secondary { background: var(--raised); border-color: var(--secondary); color: var(--secondary-text) }
+.phai-button.outline.danger { background: var(--raised); border-color: var(--danger); color: var(--danger-text) }
+.phai-button.outline.success { background: var(--raised); border-color: var(--success); color: var(--success-text) }
+.phai-button.outline.warning { background: var(--raised); border-color: var(--warning); color: var(--warning-text) }
+.phai-button.outline.info { background: var(--raised); border-color: var(--info); color: var(--info-text) }
+.phai-button.outline:hover { background: var(--accent-tint); border-color: var(--accent); color: var(--accent-text) }
+.phai-button.outline.primary:hover { background: var(--accent-tint); border-color: var(--accent); color: var(--accent-text) }
+.phai-button.outline.secondary:hover { background: var(--secondary-tint); border-color: var(--secondary); color: var(--secondary-text) }
+.phai-button.outline.danger:hover { background: var(--danger-tint); border-color: var(--danger); color: var(--danger-text) }
+.phai-button.outline.success:hover { background: var(--success-tint); border-color: var(--success); color: var(--success-text) }
+.phai-button.outline.warning:hover { background: var(--warning-tint); border-color: var(--warning); color: var(--warning-text) }
+.phai-button.outline.info:hover { background: var(--info-tint); border-color: var(--info); color: var(--info-text) }
+.phai-button.outline:active { background: var(--accent-tint-pressed); border-color: var(--accent-pressed); color: var(--accent-text) }
+.phai-button.outline.primary:active { background: var(--accent-tint-pressed); border-color: var(--accent-pressed); color: var(--accent-text) }
+.phai-button.outline.secondary:active { background: var(--secondary-tint-pressed); border-color: var(--secondary-pressed); color: var(--secondary-text) }
+.phai-button.outline.danger:active { background: var(--danger-tint-pressed); border-color: var(--danger-pressed); color: var(--danger-text) }
+.phai-button.outline.success:active { background: var(--success-tint-pressed); border-color: var(--success-pressed); color: var(--success-text) }
+.phai-button.outline.warning:active { background: var(--warning-tint-pressed); border-color: var(--warning-pressed); color: var(--warning-text) }
+.phai-button.outline.info:active { background: var(--info-tint-pressed); border-color: var(--info-pressed); color: var(--info-text) }
+.phai-button.ghost { background: transparent; border-color: transparent; color: var(--accent-text) }
+.phai-button.ghost.primary { background: transparent; border-color: transparent; color: var(--accent-text) }
+.phai-button.ghost.secondary { background: transparent; border-color: transparent; color: var(--secondary-text) }
+.phai-button.ghost.danger { background: transparent; border-color: transparent; color: var(--danger-text) }
+.phai-button.ghost.success { background: transparent; border-color: transparent; color: var(--success-text) }
+.phai-button.ghost.warning { background: transparent; border-color: transparent; color: var(--warning-text) }
+.phai-button.ghost.info { background: transparent; border-color: transparent; color: var(--info-text) }
+.phai-button.ghost:hover { background: var(--accent-tint); border-color: var(--accent-tint); color: var(--accent-text) }
+.phai-button.ghost.primary:hover { background: var(--accent-tint); border-color: var(--accent-tint); color: var(--accent-text) }
+.phai-button.ghost.secondary:hover { background: var(--secondary-tint); border-color: var(--secondary-tint); color: var(--secondary-text) }
+.phai-button.ghost.danger:hover { background: var(--danger-tint); border-color: var(--danger-tint); color: var(--danger-text) }
+.phai-button.ghost.success:hover { background: var(--success-tint); border-color: var(--success-tint); color: var(--success-text) }
+.phai-button.ghost.warning:hover { background: var(--warning-tint); border-color: var(--warning-tint); color: var(--warning-text) }
+.phai-button.ghost.info:hover { background: var(--info-tint); border-color: var(--info-tint); color: var(--info-text) }
+.phai-button.ghost:active { background: var(--accent-tint-pressed); border-color: var(--accent-tint-pressed); color: var(--accent-text) }
+.phai-button.ghost.primary:active { background: var(--accent-tint-pressed); border-color: var(--accent-tint-pressed); color: var(--accent-text) }
+.phai-button.ghost.secondary:active { background: var(--secondary-tint-pressed); border-color: var(--secondary-tint-pressed); color: var(--secondary-text) }
+.phai-button.ghost.danger:active { background: var(--danger-tint-pressed); border-color: var(--danger-tint-pressed); color: var(--danger-text) }
+.phai-button.ghost.success:active { background: var(--success-tint-pressed); border-color: var(--success-tint-pressed); color: var(--success-text) }
+.phai-button.ghost.warning:active { background: var(--warning-tint-pressed); border-color: var(--warning-tint-pressed); color: var(--warning-text) }
+.phai-button.ghost.info:active { background: var(--info-tint-pressed); border-color: var(--info-tint-pressed); color: var(--info-text) }
+.phai-button.glass { background: var(--accent-glass); border-color: var(--accent-glass-edge); color: var(--accent-text); box-shadow: var(--elevation-1) }
+.phai-button.glass.primary { background: var(--accent-glass); border-color: var(--accent-glass-edge); color: var(--accent-text); box-shadow: var(--elevation-1) }
+.phai-button.glass.secondary { background: var(--secondary-glass); border-color: var(--secondary-glass-edge); color: var(--secondary-text); box-shadow: var(--elevation-1) }
+.phai-button.glass.danger { background: var(--danger-glass); border-color: var(--danger-glass-edge); color: var(--danger-text); box-shadow: var(--elevation-1) }
+.phai-button.glass.success { background: var(--success-glass); border-color: var(--success-glass-edge); color: var(--success-text); box-shadow: var(--elevation-1) }
+.phai-button.glass.warning { background: var(--warning-glass); border-color: var(--warning-glass-edge); color: var(--warning-text); box-shadow: var(--elevation-1) }
+.phai-button.glass.info { background: var(--info-glass); border-color: var(--info-glass-edge); color: var(--info-text); box-shadow: var(--elevation-1) }
+.phai-button.glass:hover { background: var(--accent-glass-edge); border-color: var(--accent); color: var(--accent-text) }
+.phai-button.glass.primary:hover { background: var(--accent-glass-edge); border-color: var(--accent); color: var(--accent-text) }
+.phai-button.glass.secondary:hover { background: var(--secondary-glass-edge); border-color: var(--secondary); color: var(--secondary-text) }
+.phai-button.glass.danger:hover { background: var(--danger-glass-edge); border-color: var(--danger); color: var(--danger-text) }
+.phai-button.glass.success:hover { background: var(--success-glass-edge); border-color: var(--success); color: var(--success-text) }
+.phai-button.glass.warning:hover { background: var(--warning-glass-edge); border-color: var(--warning); color: var(--warning-text) }
+.phai-button.glass.info:hover { background: var(--info-glass-edge); border-color: var(--info); color: var(--info-text) }
+.phai-button.glass:active { background: var(--accent-glass-edge); border-color: var(--accent-pressed); color: var(--accent-text); box-shadow: var(--elevation-0) }
+.phai-button.glass.primary:active { background: var(--accent-glass-edge); border-color: var(--accent-pressed); color: var(--accent-text); box-shadow: var(--elevation-0) }
+.phai-button.glass.secondary:active { background: var(--secondary-glass-edge); border-color: var(--secondary-pressed); color: var(--secondary-text); box-shadow: var(--elevation-0) }
+.phai-button.glass.danger:active { background: var(--danger-glass-edge); border-color: var(--danger-pressed); color: var(--danger-text); box-shadow: var(--elevation-0) }
+.phai-button.glass.success:active { background: var(--success-glass-edge); border-color: var(--success-pressed); color: var(--success-text); box-shadow: var(--elevation-0) }
+.phai-button.glass.warning:active { background: var(--warning-glass-edge); border-color: var(--warning-pressed); color: var(--warning-text); box-shadow: var(--elevation-0) }
+.phai-button.glass.info:active { background: var(--info-glass-edge); border-color: var(--info-pressed); color: var(--info-text); box-shadow: var(--elevation-0) }
+.phai-button.solid.disabled, .phai-button.soft.disabled, .phai-button.outline.disabled, .phai-button.ghost.disabled, .phai-button.glass.disabled { background: var(--disabled-bg); border-color: var(--disabled-border); color: var(--disabled-text); box-shadow: none }
+.phai-button.primary.disabled, .phai-button.solid.primary.disabled, .phai-button.soft.primary.disabled, .phai-button.outline.primary.disabled, .phai-button.ghost.primary.disabled, .phai-button.glass.primary.disabled { background: var(--disabled-bg); border-color: var(--disabled-border); color: var(--disabled-text); box-shadow: none }
+.phai-button.secondary.disabled, .phai-button.solid.secondary.disabled, .phai-button.soft.secondary.disabled, .phai-button.outline.secondary.disabled, .phai-button.ghost.secondary.disabled, .phai-button.glass.secondary.disabled { background: var(--disabled-bg); border-color: var(--disabled-border); color: var(--disabled-text); box-shadow: none }
+.phai-button.danger.disabled, .phai-button.solid.danger.disabled, .phai-button.soft.danger.disabled, .phai-button.outline.danger.disabled, .phai-button.ghost.danger.disabled, .phai-button.glass.danger.disabled { background: var(--disabled-bg); border-color: var(--disabled-border); color: var(--disabled-text); box-shadow: none }
+.phai-button.success.disabled, .phai-button.solid.success.disabled, .phai-button.soft.success.disabled, .phai-button.outline.success.disabled, .phai-button.ghost.success.disabled, .phai-button.glass.success.disabled { background: var(--disabled-bg); border-color: var(--disabled-border); color: var(--disabled-text); box-shadow: none }
+.phai-button.warning.disabled, .phai-button.solid.warning.disabled, .phai-button.soft.warning.disabled, .phai-button.outline.warning.disabled, .phai-button.ghost.warning.disabled, .phai-button.glass.warning.disabled { background: var(--disabled-bg); border-color: var(--disabled-border); color: var(--disabled-text); box-shadow: none }
+.phai-button.info.disabled, .phai-button.solid.info.disabled, .phai-button.soft.info.disabled, .phai-button.outline.info.disabled, .phai-button.ghost.info.disabled, .phai-button.glass.info.disabled { background: var(--disabled-bg); border-color: var(--disabled-border); color: var(--disabled-text); box-shadow: none }
+.phai.sm { font-size: var(--text-s) }
+.phai.md { font-size: var(--text-m) }
+.phai.lg { font-size: var(--text-l) }
+.phai-button.sm { border-radius: var(--radius-s) }
+.phai-button.lg { border-radius: var(--radius-l) }
+.phai-button.pager { background: var(--accent); border-color: var(--accent); color: var(--on-accent); border-radius: 6px; font-weight: bold }
+.phai-button.pager:hover { background: var(--accent-hover); border-color: var(--accent-hover); color: var(--on-accent) }
+.phai-button.pager:active { background: var(--accent-pressed); border-color: var(--accent-pressed); color: var(--on-accent) }
+.phai-button.pager.disabled { background: var(--accent-tint-pressed); border-color: var(--accent-tint-pressed); color: var(--accent-text) }
+.phai-button.pager-page { background: var(--surface); border-color: var(--border); color: var(--accent-text); border-radius: 6px }
+.phai-button.pager-page:hover { background: var(--accent-tint); border-color: var(--accent); color: var(--accent-text) }
+.phai-button.pager-current { background: var(--accent); border-color: var(--accent); color: var(--on-accent); border-radius: 6px; font-weight: bold }
+.phai-button.pager-current.disabled { background: var(--accent); border-color: var(--accent); color: var(--on-accent) }
+.phai-button.pager-gap { background: var(--surface); border-color: var(--surface); color: var(--muted) }
+.phai-button.pager-gap.disabled { background: var(--surface); border-color: var(--surface); color: var(--muted) }
+.phai-checkbox, .phai-radio, .phai-check { --phai-check: var(--raised); color: var(--text); border-color: var(--border-strong); border-radius: var(--radius-s) }
+.phai-checkbox:hover, .phai-radio:hover, .phai-check:hover { border-color: var(--accent); --phai-check: var(--accent-tint) }
+.phai-checkbox:has(input:checked), .phai-radio:has(input:checked), .phai-check:has(input:checked) { --phai-check: var(--accent); border-color: var(--accent) }
+.phai-checkbox:has(input:checked):hover, .phai-radio:has(input:checked):hover, .phai-check:has(input:checked):hover { --phai-check: var(--accent-hover); border-color: var(--accent-hover) }
+.phai-checkbox.disabled, .phai-radio.disabled, .phai-check.disabled { border-color: var(--disabled-border); color: var(--disabled-text); --phai-check: var(--disabled-bg) }
+.phai-checkbox.primary:has(input:checked), .phai-radio.primary:has(input:checked), .phai-check.primary:has(input:checked) { --phai-check: var(--accent); border-color: var(--accent) }
+.phai-checkbox.secondary:has(input:checked), .phai-radio.secondary:has(input:checked), .phai-check.secondary:has(input:checked) { --phai-check: var(--secondary); border-color: var(--secondary) }
+.phai-checkbox.danger:has(input:checked), .phai-radio.danger:has(input:checked), .phai-check.danger:has(input:checked) { --phai-check: var(--danger); border-color: var(--danger) }
+.phai-checkbox.success:has(input:checked), .phai-radio.success:has(input:checked), .phai-check.success:has(input:checked) { --phai-check: var(--success); border-color: var(--success) }
+.phai-checkbox.warning:has(input:checked), .phai-radio.warning:has(input:checked), .phai-check.warning:has(input:checked) { --phai-check: var(--warning); border-color: var(--warning) }
+.phai-checkbox.info:has(input:checked), .phai-radio.info:has(input:checked), .phai-check.info:has(input:checked) { --phai-check: var(--info); border-color: var(--info) }
+.phai-edit, .phai-text { background: var(--raised); color: var(--text); border-color: var(--border) }
+.phai-edit:hover, .phai-text:hover { border-color: var(--border-strong) }
+.phai-edit:focus-within, .phai-text:focus-within { border-color: var(--accent) }
+.phai-edit.disabled, .phai-text.disabled { background: var(--disabled-bg); color: var(--disabled-text); border-color: var(--disabled-border) }
+.phai-edit.primary, .phai-edit.primary:hover, .phai-edit.primary:focus-within, .phai-text.primary, .phai-text.primary:hover, .phai-text.primary:focus-within { border-color: var(--accent) }
+.phai-edit.secondary, .phai-edit.secondary:hover, .phai-edit.secondary:focus-within, .phai-text.secondary, .phai-text.secondary:hover, .phai-text.secondary:focus-within { border-color: var(--secondary) }
+.phai-edit.danger, .phai-edit.danger:hover, .phai-edit.danger:focus-within, .phai-text.danger, .phai-text.danger:hover, .phai-text.danger:focus-within { border-color: var(--danger) }
+.phai-edit.success, .phai-edit.success:hover, .phai-edit.success:focus-within, .phai-text.success, .phai-text.success:hover, .phai-text.success:focus-within { border-color: var(--success) }
+.phai-edit.warning, .phai-edit.warning:hover, .phai-edit.warning:focus-within, .phai-text.warning, .phai-text.warning:hover, .phai-text.warning:focus-within { border-color: var(--warning) }
+.phai-edit.info, .phai-edit.info:hover, .phai-edit.info:focus-within, .phai-text.info, .phai-text.info:hover, .phai-text.info:focus-within { border-color: var(--info) }
+.phai-label.primary { color: var(--accent-text) }
+.phai-label.secondary { color: var(--secondary-text) }
+.phai-label.danger { color: var(--danger-text) }
+.phai-label.success { color: var(--success-text) }
+.phai-label.warning { color: var(--warning-text) }
+.phai-label.info { color: var(--info-text) }
+.phai-combo { background: var(--raised); color: var(--text); border-color: var(--border) }
+.phai-list { background: var(--surface); color: var(--text); border-color: var(--rule) }
+.phai-list.selected { background: var(--accent-tint); color: var(--accent-text) }
+.phai-group { color: var(--muted); border-color: var(--rule); border-radius: 6px }
+.phai-group.primary { color: var(--accent-text); border-color: var(--accent) }
+.phai-group.secondary { color: var(--secondary-text); border-color: var(--secondary) }
+.phai-group.danger { color: var(--danger-text); border-color: var(--danger) }
+.phai-group.success { color: var(--success-text); border-color: var(--success) }
+.phai-group.warning { color: var(--warning-text); border-color: var(--warning) }
+.phai-group.info { color: var(--info-text); border-color: var(--info) }
+.phai-tabs { background: var(--surface); color: var(--muted); border-color: var(--rule); accent-color: var(--accent) }
+.phai-tabs.selected { color: var(--text) }
+.phai-date { background: var(--raised); color: var(--text); border-color: var(--border); accent-color: var(--accent) }
+.phai-calendar { background: var(--raised); color: var(--text); accent-color: var(--accent) }
+.phai-chart { transition: 400ms ease-out }
+.phai-progress { background: var(--track); accent-color: var(--accent); border-radius: var(--radius-s) }
+.phai-slider { background: var(--border); color: var(--text); accent-color: var(--accent); border-color: var(--border-strong) }
+.phai-slider:hover { accent-color: var(--accent-hover) }
+.phai-slider.disabled { accent-color: var(--disabled-text) }
+.phai-progress.primary, .phai-slider.primary { accent-color: var(--accent) }
+.phai-progress.secondary, .phai-slider.secondary { accent-color: var(--secondary) }
+.phai-progress.danger, .phai-slider.danger { accent-color: var(--danger) }
+.phai-progress.success, .phai-slider.success { accent-color: var(--success) }
+.phai-progress.warning, .phai-slider.warning { accent-color: var(--warning) }
+.phai-progress.info, .phai-slider.info { accent-color: var(--info) }
+.phai-toolbar { border-color: var(--rule) }
+.phai-statusbar { background: var(--bar); color: var(--muted); border-color: var(--rule) }
+.phai-statusbar.primary { background: var(--accent-tint); color: var(--accent-text) }
+.phai-statusbar.secondary { background: var(--secondary-tint); color: var(--secondary-text) }
+.phai-statusbar.danger { background: var(--danger-tint); color: var(--danger-text) }
+.phai-statusbar.success { background: var(--success-tint); color: var(--success-text) }
+.phai-statusbar.warning { background: var(--warning-tint); color: var(--warning-text) }
+.phai-statusbar.info { background: var(--info-tint); color: var(--info-text) }
+.phai-panel.card { background: var(--surface); border-color: var(--border); border-radius: var(--radius-l) }
+.phai-panel.card.primary { background: var(--accent-tint); border-color: var(--accent); border-style: solid; border-width: 2px }
+.phai-panel.card.secondary { background: var(--secondary-tint); border-color: var(--secondary); border-style: solid; border-width: 2px }
+.phai-panel.card.danger { background: var(--danger-tint); border-color: var(--danger); border-style: solid; border-width: 2px }
+.phai-panel.card.success { background: var(--success-tint); border-color: var(--success); border-style: solid; border-width: 2px }
+.phai-panel.card.warning { background: var(--warning-tint); border-color: var(--warning); border-style: solid; border-width: 2px }
+.phai-panel.card.info { background: var(--info-tint); border-color: var(--info); border-style: solid; border-width: 2px }
+.phai-panel.line { background: var(--rule) }
+.phai-tree { background: var(--surface); color: var(--text) }
+.phai-tree:hover { background: var(--hover) }
+.phai-tree.selected { background: var(--accent-tint); color: var(--accent-text) }
+:root { --accent: #1bc88f; --accent-glass: #1bc88f33; --accent-glass-edge: #1bc88f4d; --accent-hover: #32ce9a; --accent-pressed: #17aa7a; --accent-text: #82e1c1; --accent-tint: #1f3931; --accent-tint-pressed: #1f4538; --brand-100: #bbf6e2; --brand-200: #85eecb; --brand-300: #48e6b2; --brand-400: #1bc88f; --brand-50: #d9faef; --brand-500: #12855f; --brand-600: #107554; --brand-700: #0e6548; --brand-800: #0c553d; --brand-900: #0a4733; --danger-glass: #ff99a433; --danger-glass-edge: #ff99a44d; --danger-hover: #ffa3ad; --danger-pressed: #d9828b; --danger-text: #ffc7cd; --danger-tint: #413234; --danger-tint-pressed: #513b3d; --info-glass: #60cdff33; --info-glass-edge: #60cdff4d; --info-hover: #70d2ff; --info-pressed: #52aed9; --info-text: #a8e4ff; --info-tint: #2a3a41; --info-tint-pressed: #2e4651; --on-accent: #05281d; --on-danger: #331f21; --on-info: #132933; --on-secondary: #1f2124; --on-success: #162913; --on-warning: #322d00; --secondary-glass: #9aa5b433; --secondary-glass-edge: #9aa5b44d; --secondary-hover: #a4aebc; --secondary-pressed: #838c99; --secondary-text: #c7ced6; --secondary-tint: #323436; --secondary-tint-pressed: #3b3d41; --success-glass: #6ccb5f33; --success-glass-edge: #6ccb5f4d; --success-hover: #7bd06f; --success-pressed: #5cad51; --success-text: #aee2a7; --success-tint: #2b3a29; --success-tint-pressed: #31462e; --warning-glass: #fce10033; --warning-glass-edge: #fce1004d; --warning-hover: #fce41a; --warning-pressed: #d6bf00; --warning-text: #fdef73; --warning-tint: #413d1b; --warning-tint-pressed: #504a19 }
+:root.contrast { --accent: #ffe035; --accent-glass: #ffe03533; --accent-glass-edge: #ffe0354d; --accent-hover: #ffe349; --accent-pressed: #d9be2d; --accent-text: #ffee90; --accent-tint: #262208; --accent-tint-pressed: #38310c; --brand-100: #fff6c5; --brand-200: #ffef99; --brand-300: #ffe869; --brand-400: #ffe035; --brand-50: #fffadd; --brand-500: #ffd800; --brand-600: #dab900; --brand-700: #b69a00; --brand-800: #917b00; --brand-900: #705f00; --danger-glass: #ff6b6b33; --danger-glass-edge: #ff6b6b4d; --danger-hover: #ff7a7a; --danger-pressed: #d95b5b; --danger-text: #ffaeae; --danger-tint: #261010; --danger-tint-pressed: #381818; --info-glass: #1aebff33; --info-glass-edge: #1aebff4d; --info-hover: #31edff; --info-pressed: #16c8d9; --info-text: #81f4ff; --info-tint: #042326; --info-tint-pressed: #063438; --on-accent: #332d0b; --on-danger: #331515; --on-info: #052f33; --on-secondary: #333333; --on-success: #0d300d; --on-warning: #332b00; --secondary-glass: #ffffff33; --secondary-glass-edge: #ffffff4d; --secondary-hover: #ffffff; --secondary-pressed: #d9d9d9; --secondary-text: #ffffff; --secondary-tint: #262626; --secondary-tint-pressed: #383838; --success-glass: #3ff23f33; --success-glass-edge: #3ff23f4d; --success-hover: #52f352; --success-pressed: #36ce36; --success-text: #95f895; --success-tint: #092409; --success-tint-pressed: #0e350e; --warning-glass: #ffd80033; --warning-glass-edge: #ffd8004d; --warning-hover: #ffdc1a; --warning-pressed: #d9b800; --warning-text: #ffea73; --warning-tint: #262000; --warning-tint-pressed: #383000 }

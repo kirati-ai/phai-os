@@ -1,0 +1,71 @@
+# ภาพรวม: Phai Server's dashboard (docs/admin.md 6), a web form of ภาษาไผ่ shown at /phai/dash for a signed-in admin.
+# The charts' data are the program's (dash.rs, from phaid's `history`); the rows here only show the design in Studio.
+format = 1
+
+[form]
+name = "Dash"
+title = "ภาพรวม"
+size = [600, 1240]
+platform = "phs"
+
+[[control]]
+kind = "label"
+id = "title"
+text = "ภาพรวมเครื่อง"
+class = "heading"
+bounds = [16, 12, 568, 36]
+
+[[control]]
+kind = "label"
+id = "said"
+text = ""
+class = "danger"
+bounds = [16, 56, 568, 24]
+visible = false
+
+[[control]]
+kind = "label"
+id = "facts"
+text = "เปิดมา 3 วัน · โหลด 0.12 · หน่วยความจำ 12 %"
+bounds = [16, 56, 568, 24]
+
+[[control]]
+kind = "chart"
+id = "machine"
+text = "เครื่องในชั่วโมงล่าสุด (%)"
+chart_type = "line"
+items = ["เวลา, CPU, หน่วยความจำ", "10:00, 12, 40", "10:01, 30, 41", "10:02, 18, 41"]
+bounds = [16, 92, 568, 260]
+
+[[control]]
+kind = "chart"
+id = "net"
+text = "เครือข่าย (KB ต่อวินาที)"
+chart_type = "area"
+items = ["เวลา, รับและส่ง", "10:00, 12", "10:01, 80", "10:02, 20"]
+bounds = [16, 364, 568, 260]
+
+[[control]]
+kind = "chart"
+id = "people"
+text = "คนเข้าระบบวันนี้ (คน)"
+chart_type = "column"
+legend = false
+items = ["ชั่วโมง, คน", "08, 12", "09, 20", "10, 6"]
+bounds = [16, 636, 568, 260]
+
+[[control]]
+kind = "chart"
+id = "nights"
+text = "สำรองข้อมูล 7 คืนล่าสุด (MiB)"
+chart_type = "column"
+items = ["คืน, สำเร็จ, ไม่สำเร็จ", "15 ธ.ค., 261, 0", "16 ธ.ค., 262, 0", "17 ธ.ค., 0, 1"]
+bounds = [16, 908, 568, 260]
+
+[[control]]
+kind = "label"
+id = "nights_said"
+text = ""
+class = "danger"
+bounds = [16, 1180, 568, 48]
+visible = false
