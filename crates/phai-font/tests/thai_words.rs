@@ -239,6 +239,35 @@ fn thai_without_gsub_matches_the_reference() {
     assert!(bad.is_empty(), "{} of {words} differ:\n{}", bad.len(), bad.iter().take(30).cloned().collect::<Vec<_>>().join("\n"));
 }
 
+/// A variable font top to bottom (tests/var-vertical, fonts made by its make.py): advances down by
+/// `VVAR`, origins by `VORG` and `VVAR`'s delta, at five instances of a CFF2 font and across too; the
+/// glyf one at its default (origins from the top phantom point). Against HarfRust.
+#[test]
+fn variable_vertical_matches_the_reference() {
+    use phai_font::shaper::{can_shape, can_shape_with, Direction::*};
+    let at = |w: u32, ttb| {
+        let name: &'static str = Box::leak(if ttb { format!("cff2-{w}") } else { format!("cff2-ltr-{w}") }.into_boxed_str());
+        let path: &'static str = Box::leak(format!("../../crates/phai-font/tests/var-vertical/VarVert-CFF2.otf@wght={w}").into_boxed_str());
+        (name, path, if ttb { TopToBottom } else { LeftToRight })
+    };
+    let mut fixtures: Vec<_> = [400, 433, 550, 617, 700].iter().flat_map(|&w| [at(w, true), at(w, false)]).collect();
+    fixtures.push(("glyf-default", "../../crates/phai-font/tests/var-vertical/VarVert-glyf.ttf", TopToBottom));
+    let (words, bad) = compare("var-vertical", &fixtures);
+    assert!(words >= 66, "{words}");
+    assert!(bad.is_empty(), "{} of {words} differ:\n{}", bad.len(), bad.iter().take(30).cloned().collect::<Vec<_>>().join("\n"));
+    // can_shape: yes for the CFF2 font's instances top to bottom; not yet for the glyf one's (gvar's
+    // phantom points), yes at its default
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/var-vertical");
+    let ttb = ShapeOptions { script: Some(*b"Latn"), direction: TopToBottom, ..Default::default() };
+    let mut cff2 = Font::parse(std::fs::read(dir.join("VarVert-CFF2.otf")).unwrap()).unwrap();
+    cff2.set_variations(&[(*b"wght", 600.0)]);
+    assert!(can_shape_with(&cff2, &ttb));
+    let mut glyf = Font::parse(std::fs::read(dir.join("VarVert-glyf.ttf")).unwrap()).unwrap();
+    assert!(can_shape_with(&glyf, &ttb));
+    glyf.set_variations(&[(*b"wght", 600.0)]);
+    assert!(!can_shape_with(&glyf, &ttb) && can_shape(&glyf, *b"Latn"));
+}
+
 /// Features asked of a font shaped by `morx` (tests/morx-feature-words): TH Sarabun PSK's `feat` has
 /// Ligatures, its chains a setting to turn them off (ฤๅ, fi, ffi); `liga` off, on, both (the first asked
 /// kept, as HarfBuzz), and tags its `feat` has no type for. Against HarfRust.
@@ -318,7 +347,7 @@ fn can_shape_says_what_is_done() {
     assert!(can_shape(&bare, *b"Java"));
     assert!(can_shape(&bare, *b"Thai"));
     assert!(can_shape(&noto, *b"Hang"));
-    // a variable font's instance: yes with HVAR across the line, not top to bottom (VVAR)
+    // a variable font's instance: yes with HVAR across the line; top to bottom not (its origins from gvar's outlines)
     if let Ok(bytes) = std::fs::read("C:/Windows/Fonts/bahnschrift.ttf") {
         let mut bahn = Font::parse(bytes).unwrap();
         bahn.set_variations(&[(*b"wght", 700.0)]);

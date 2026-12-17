@@ -593,7 +593,11 @@ impl Font {
     /// have.
     pub fn v_origin(&self, g: u16) -> i32 {
         if let Some(v) = self.table(b"VORG") {
-            return vorg_y(v, g);
+            // at an instance, with VVAR's vertical origin delta (none without its map)
+            return match self.table(b"VVAR") {
+                Some(vv) if !self.coords.is_empty() => var::varied_value(vorg_y(v, g), var::metrics_delta(vv, g, &self.coords, 20, false)),
+                _ => vorg_y(v, g),
+            };
         }
         let glyf = self.table(b"glyf").is_some() && self.table(b"loca").is_some();
         if let (Some(vhea), Some(vmtx), true) = (self.table(b"vhea"), self.table(b"vmtx"), glyf) {
@@ -611,6 +615,15 @@ impl Font {
             Some((_, top, _, h)) => top.saturating_add((asc - desc).saturating_add(h) >> 1),
             None => asc,
         }
+    }
+
+    /// [`Font::v_advance`] at the font's instance: `vmtx` and `VVAR`'s delta.
+    pub fn varied_v_advance(&self, g: u16) -> Option<i32> {
+        let units = self.v_advance(g)? as i32;
+        Some(match self.table(b"VVAR") {
+            Some(v) if !self.coords.is_empty() && g < self.num_glyphs => var::varied_advance(units, var::metrics_delta(v, g, &self.coords, 8, true)),
+            _ => units,
+        })
     }
 
     /// A glyph's box (`glyf`'s xMin, yMin, xMax, yMax), in font units; None for a glyph with no

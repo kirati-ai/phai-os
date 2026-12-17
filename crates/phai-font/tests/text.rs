@@ -63,40 +63,44 @@ fn hard_breaks_and_options() {
     assert!(line_breaks("", &LineBreakOptions::default()).is_empty());
 }
 
-/// Time for `f` on text of `n` and `2n` repeats: the second at most about twice the first (3x allowed
-/// for noise), so the work is linear. Each the fastest of three runs: a machine busy with other work
-/// slows one run by 2-4x (seen while other builds ran), never all three, and work that grows as the
-/// square stays 4x in every run.
+/// Time for `f` on text of `n` repeats eight times over, against once on text of `8n`: the same work
+/// if it is linear (about 1x, seen up to 2.3x), eight times as much if it grows as the square; the
+/// limit is 3x. Equal
+/// work, timed in turns and the fastest of three rounds each, so both see the same machine: other
+/// sessions' builds keep its CPUs busy, and a short run fitting in one time slice against a long one
+/// cut many times measured a one-pass scan at 11-36x (2026-12-18), though it took the same time a
+/// byte at every size from 33 KB to 1 MB.
 fn linear(name: &str, unit: &str, n: usize, f: impl Fn(&str)) {
     let small = unit.repeat(n);
-    let big = unit.repeat(2 * n);
+    let big = unit.repeat(8 * n);
     f(&small); // warm
-    let best = |text: &str| {
-        (0..3)
-            .map(|_| {
-                let t = std::time::Instant::now();
-                f(text);
-                t.elapsed().as_secs_f64()
-            })
-            .fold(f64::MAX, f64::min)
+    let time = |text: &str, times: usize| {
+        let t = std::time::Instant::now();
+        for _ in 0..times {
+            f(text);
+        }
+        t.elapsed().as_secs_f64()
     };
-    let a = best(&small);
-    let b = best(&big);
-    eprintln!("{name}: {} bytes {:.1} ms, {} bytes {:.1} ms", small.len(), a * 1e3, big.len(), b * 1e3);
-    assert!(b < a * 3.0 + 0.02, "{name}: {a} s then {b} s for twice the text");
+    let (mut a, mut b) = (f64::MAX, f64::MAX);
+    for _ in 0..3 {
+        a = a.min(time(&small, 8));
+        b = b.min(time(&big, 1));
+    }
+    eprintln!("{name}: {} bytes 8 times {:.1} ms, {} bytes once {:.1} ms", small.len(), a * 1e3, big.len(), b * 1e3);
+    assert!(b < a * 3.0 + 0.02, "{name}: {a} s then {b} s for the same text in one piece");
 }
 
 #[test]
 fn long_text_is_linear() {
     let unit = "ระบบติดตั้งเสร็จแล้ว น้ำที่นี่ Phai OS 1.0, (ok) 中文 👩‍👩‍👧\n";
-    linear("line_breaks", unit, 1000, |t| {
+    linear("line_breaks", unit, 50, |t| {
         let _ = line_breaks(t, &LineBreakOptions::default());
     });
-    linear("graphemes", unit, 1000, |t| {
+    linear("graphemes", unit, 125, |t| {
         let _ = phai_font::grapheme::boundaries(t);
     });
     let font = Font::parse(std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/fonts/NotoSansThai-Regular.ttf")).unwrap()).unwrap();
-    linear("shape", "ปั๊มน้ำที่นี่ ภาษาไทย ฟื้นฟู ", 600, |t| {
+    linear("shape", "ปั๊มน้ำที่นี่ ภาษาไทย ฟื้นฟู ", 20, |t| {
         let _ = shape(&font, t, &ShapeOptions::default());
     });
 }

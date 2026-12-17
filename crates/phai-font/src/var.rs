@@ -143,13 +143,34 @@ pub(crate) fn to_f32(d: i64) -> f32 {
 
 /// HVAR's change to glyph `g`'s advance, in 16.16 (an implicit map for a font with no advance map).
 pub(crate) fn hvar_delta(hvar: &[u8], g: u16, coords: &[i16]) -> i64 {
-    if coords.is_empty() || u16be(hvar, 0) != 1 {
+    metrics_delta(hvar, g, coords, 8, true)
+}
+
+/// A delta of `HVAR` or `VVAR` (OpenType 1.9: their store at 4, then their maps' offsets) for glyph
+/// `g`, by the map whose offset is at `map_at`: with none, the glyph's own row of the first set when
+/// `implicit` (the advances), else nothing (VVAR's vertical origins).
+pub(crate) fn metrics_delta(t: &[u8], g: u16, coords: &[i16], map_at: usize, implicit: bool) -> i64 {
+    if coords.is_empty() || u16be(t, 0) != 1 {
         return 0;
     }
-    let store = Store(from(hvar, u32be(hvar, 4) as usize));
-    let map = u32be(hvar, 8) as usize;
-    let (outer, inner) = if map == 0 { (0, g) } else { map_index(from(hvar, map), g as u32) };
+    let store = Store(from(t, u32be(t, 4) as usize));
+    let (outer, inner) = match u32be(t, map_at) as usize {
+        0 if !implicit => return 0,
+        0 => (0, g),
+        map => map_index(from(t, map), g as u32),
+    };
     store.delta(outer, inner, coords)
+}
+
+/// A value of `units` with a 16.16 `delta`, as HarfRust scales it: a whole number as it is, a fraction
+/// rounded half away from zero by way of f32.
+pub(crate) fn varied_value(units: i32, delta: i64) -> i32 {
+    let v = ((units as i64) << 16).saturating_add(delta);
+    if v & 0xFFFF == 0 {
+        (v >> 16) as i32
+    } else {
+        to_f32(v).round() as i32
+    }
 }
 
 /// An advance of `units` with a 16.16 `delta`, as HarfRust gives it: never below zero, a whole number
@@ -374,5 +395,24 @@ mod tests {
         for n in 0..s.len() {
             Store(&s[..n]).delta(0, 0, &[16384]);
         }
+        // a VVAR around it (header 24 bytes, the store at 24): with no maps, the advance is glyph 0's own
+        // row and the vertical origin has none
+        let mut vvar = vec![0, 1, 0, 0, 0, 0, 0, 24];
+        vvar.extend([0u8; 16]);
+        vvar.extend(&s);
+        assert_eq!(metrics_delta(&vvar, 0, &[16384], 8, true), 100 << 16);
+        assert_eq!(metrics_delta(&vvar, 0, &[16384], 20, false), 0);
+        assert_eq!(metrics_delta(&vvar, 1, &[16384], 8, true), 0);
+        assert_eq!(metrics_delta(&vvar, 0, &[], 8, true), 0);
+        // a map for the origins (format 0, entry format 0 = one byte, inner bits 1: glyph 0 → (0, 0))
+        let mut with_map = vvar.clone();
+        with_map[20..24].copy_from_slice(&((24 + s.len()) as u32).to_be_bytes());
+        with_map.extend([0, 0, 0, 1, 0]);
+        assert_eq!(metrics_delta(&with_map, 0, &[16384], 20, false), 100 << 16);
+        for n in 0..with_map.len() {
+            metrics_delta(&with_map[..n], 0, &[16384], 20, false);
+        }
+        // values: whole as they are, fractions rounded by way of f32, below zero kept
+        assert_eq!((varied_value(880, 20 << 16), varied_value(880, ONE as i64 / 2), varied_value(0, -(3 << 15))), (900, 881, -2));
     }
 }

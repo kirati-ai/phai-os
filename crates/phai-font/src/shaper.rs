@@ -155,18 +155,33 @@ pub fn can_shape(font: &Font, script: [u8; 4]) -> bool {
 
 /// [`can_shape`] for a run's own options (its script, direction, language and features). No for what is
 /// not written yet:
-/// - a variable font's instance (`Font::set_variations`) whose advances only `gvar` changes (no HVAR),
-///   set top to bottom (VVAR), or with marks placed by their boxes; Apple's older `mort`, `kerx`, and
+/// - a variable font's instance (`Font::set_variations`) whose advances only `gvar` changes (no HVAR or,
+///   top to bottom, no VVAR), whose vertical origins come from its outlines (gvar's top phantom point,
+///   the ink at an instance) or whose line `MVAR` changes, or with marks placed by their boxes;
+/// - top to bottom, a font with neither `VORG` nor `glyf` (its origins from CFF outlines' boxes);
+/// - Apple's older `mort`, `kerx`, and
 ///   `trak` (applied by HarfBuzz when the font has `STAT`);
 /// - a font shaped by `morx` with language settings (`ltag`);
 /// - marks placed by their boxes in a font with no `glyf` (CFF outlines' boxes).
 pub fn can_shape_with(font: &Font, o: &ShapeOptions) -> bool {
     let has = |t: &[u8; 4]| font.table(t).is_some();
-    // a variable font's instance: advances by HVAR (not yet by gvar's phantom points), not top to
-    // bottom (VVAR), marks not placed by their boxes (gvar's outlines)
+    // a variable font's instance: advances by HVAR and VVAR (not yet by gvar's phantom points), marks
+    // not placed by their boxes (gvar's outlines)
     let varied = !font.coords().is_empty();
-    if varied && ((!has(b"HVAR") && has(b"gvar")) || o.direction == Direction::TopToBottom) {
+    let moved = |t: &[u8; 4]| varied && has(t);
+    if moved(b"gvar") && !has(b"HVAR") {
         return false;
+    }
+    if o.direction == Direction::TopToBottom {
+        let vmtx = has(b"vmtx") && has(b"vhea");
+        // down the line: vmtx (VVAR at an instance), else the line's height
+        let advances = if vmtx { !moved(b"gvar") || has(b"VVAR") } else { !moved(b"MVAR") };
+        // the origins: VORG (VVAR's delta), else glyf's top phantom point (vmtx) or its ink in the line
+        let glyf = has(b"glyf") && has(b"loca") && !moved(b"gvar");
+        let origins = has(b"VORG") || (glyf && (vmtx || !moved(b"MVAR")));
+        if !advances || !origins {
+            return false;
+        }
     }
     if has(b"kerx") || (has(b"mort") && !has(b"morx")) || (has(b"trak") && has(b"STAT")) {
         return false;
@@ -362,7 +377,7 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
     let line = font.ascender as i32 - font.descender as i32;
     let mut pos: Vec<Pos> = buf
         .iter()
-        .map(|g| if vertical { Pos { y_adv: -font.v_advance(g.id).map(i32::from).unwrap_or(line), ..Default::default() } } else { Pos { x_adv: font.varied_advance(g.id), ..Default::default() } })
+        .map(|g| if vertical { Pos { y_adv: -font.varied_v_advance(g.id).unwrap_or(line), ..Default::default() } } else { Pos { x_adv: font.varied_advance(g.id), ..Default::default() } })
         .collect();
     // marks lose their widths before GPOS (Myanmar, USE) or after it (most), or keep them (Indic, Khmer,
     // morx's scripts); moved back by their width when nothing else places them, as HarfBuzz does
