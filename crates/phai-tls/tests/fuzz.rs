@@ -16,7 +16,6 @@
 use phai_crypto::mac::{hkdf_extract_with, hmac, Hash};
 use phai_crypto::{aes, ecdsa::Curve, p256, x25519, Sha256};
 use phai_tls::client::prf;
-use phai_tls::client::x509::Cert as ClientCert;
 use phai_tls::server::{parse_client_hello, ServerConfig};
 use phai_tls::x509::{make_ca, make_crl, make_server};
 use phai_tls::{cert, derive_secret_with, expand_label_with, Config, Revocation, Tls, Verify, Versions};
@@ -141,9 +140,8 @@ fn certificates_crls_requests_and_der() {
         .collect();
     let seeds: Vec<&[u8]> = vec![&p.ca, &p.leaf, &crl, &req_der, &real[0], &real[1], &real[2]];
     let roots = vec![cert::Cert::parse(&p.ca).unwrap()];
-    let client_roots = vec![ClientCert::parse(&p.ca).unwrap()];
-    let issuer = ClientCert::parse(&p.ca).unwrap();
-    let leaf = ClientCert::parse(&p.leaf).unwrap();
+    let issuer = cert::Cert::parse(&p.ca).unwrap();
+    let leaf = cert::Cert::parse(&p.leaf).unwrap();
     fuzz("x509 + CRL + PKCS#10 + OCSP + DER", rounds() * 4, 0x9e3779b97f4a7c15, Duration::from_secs(2), |rng, _| {
         let k = rng.below(seeds.len());
         let b = input(rng, seeds[k]);
@@ -157,11 +155,11 @@ fn certificates_crls_requests_and_der() {
             let _ = c.signed_by(&roots[0]);
         }
         let _ = cert::Request::parse(&b);
-        if let Some(c) = ClientCert::parse(&b) {
-            let _ = c.name();
-            let _ = c.for_host("localhost");
+        if let Some(c) = cert::Cert::parse(&b) {
+            let _ = (c.name(), c.issuer_name(), c.key_bits().len());
+            let _ = c.ocsp.len() + c.crl.len();
         }
-        let _ = phai_tls::client::x509::check_chain(&[b.clone()], "localhost", now(), &client_roots);
+        let _ = cert::check_path(&[b.clone()], "localhost", &roots, now());
         let _ = phai_tls::client::revoke::ocsp_status(&b, &leaf, &issuer, now());
         let _ = phai_tls::client::revoke::crl_serials(&b, &issuer, now());
         let _ = phai_tls::client::der::items(&b);
@@ -502,7 +500,7 @@ fn the_asking_side_tls_connect_deep() {
 fn the_asking_side_phai_tls_connect_deep() {
     let ca = pki().ca;
     for (flight, versions, name, seed) in [(Flight::Tls13, Versions::Both, "phai_tls::connect (TLS 1.3)", 0x5851f42d4c957f2du64), (Flight::Tls12, Versions::Only12, "phai_tls::connect (TLS 1.2)", 0x14057b7ef767814f)] {
-        let cfg = Config { roots: Some(vec![ClientCert::parse(&ca).unwrap()]), revocation: Revocation::Off, versions, ..Default::default() };
+        let cfg = Config { roots: Some(vec![cert::Cert::parse(&ca).unwrap()]), revocation: Revocation::Off, versions, ..Default::default() };
         let mut passed = 0;
         fuzz(name, rounds(), seed, Duration::from_secs(5), |rng, i| {
             let mut f = Fake::new(flight, rng.next() ^ i as u64);

@@ -8,7 +8,7 @@
 //!
 //! `cargo run -p phai-tls --example tls-sites [HOST...]` (no hosts: the lists below)
 
-use phai_tls::{cert, client, Config, Tls, Verify, Versions};
+use phai_tls::{cert, Config, Tls, Verify, Versions};
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant};
@@ -110,8 +110,8 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let sites: Vec<&str> = if args.is_empty() { SITES.to_vec() } else { args.iter().map(String::as_str).collect() };
     // the machine's roots for both sides (Windows' ROOT store, or the system's bundle)
-    let roots: Vec<cert::Cert> = client::roots::system().iter().filter_map(|c| cert::Cert::parse(&c.der)).collect();
-    println!("roots: {} for phai_tls::connect, {} read by Tls::connect", client::roots::system().len(), roots.len());
+    let roots: Vec<cert::Cert> = cert::system_roots();
+    println!("roots: {} (one reader for both sides)", roots.len());
     println!();
     let (mut n13, mut n12, mut ntls, mut answered, mut none12) = (0, 0, 0, 0, 0);
     for host in &sites {

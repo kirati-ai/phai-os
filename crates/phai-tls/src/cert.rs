@@ -123,6 +123,9 @@ pub enum SigAlg {
     RsaPssWith(Hash, Hash, u16),
     Ecdsa(Hash),
     Ed25519,
+    /// An algorithm this reader does not verify (SHA-1, MD5, P-521...): the certificate is read (a
+    /// root's own signature is never checked, RFC 5280 6.1.1 d), but nothing signed so is proven.
+    Unsupported,
 }
 
 #[derive(Debug, Clone)]
@@ -153,6 +156,12 @@ pub struct Cert {
     /// An extension marked critical that this reader does not understand (4.2: such a
     /// certificate must be refused).
     pub unknown_critical: Option<String>,
+    /// Where to ask whether it was revoked: OCSP responders (authorityInfoAccess, 4.2.2.1) and
+    /// CRLs (cRLDistributionPoints, 4.2.1.13), as URIs.
+    pub ocsp: Vec<String>,
+    pub crl: Vec<String>,
+    /// subjectPublicKey's bits (without the unused-bits count): OCSP's CertID hashes them.
+    spki_bits: (usize, usize),
 }
 
 /// A CA's name constraints: the names below it must be within a permitted subtree of their kind
@@ -384,6 +393,7 @@ impl Cert {
         let mut dns_names = Vec::new();
         let mut ip_addrs = Vec::new();
         let (mut path_len, mut cert_sign, mut ext_key_usage, mut constraints, mut unknown_critical) = (None, None, None, None, None);
+        let (mut ocsp, mut crl) = (Vec::new(), Vec::new());
         for x in f.iter().skip(6).filter(|x| x.tag == 0xa3) {
             let (exts, _) = der(x.body)?;
             for e in items(exts.body) {
@@ -416,6 +426,18 @@ impl Cert {
                         ext_key_usage = Some(items(seq.body).iter().filter(|o| o.tag == 0x06).map(|o| oid(o.body)).collect());
                     }
                     "2.5.29.30" => constraints = Some(Constraints::parse(val)?),
+                    "1.3.6.1.5.5.7.1.1" => {
+                        // AccessDescription { accessMethod, accessLocation }: id-ad-ocsp's URIs
+                        if let Some((seq, _)) = der(val) {
+                            for ad in items(seq.body) {
+                                let a = items(ad.body);
+                                if a.len() == 2 && oid(a[0].body) == "1.3.6.1.5.5.7.48.1" && a[1].tag == 0x86 {
+                                    ocsp.push(String::from_utf8_lossy(a[1].body).into_owned());
+                                }
+                            }
+                        }
+                    }
+                    "2.5.29.31" => uris(val, 0, &mut crl),
                     "2.5.29.17" => {
                         if let Some((seq, _)) = der(val) {
                             for n in items(seq.body) {
@@ -437,14 +459,18 @@ impl Cert {
         }
         let owned = der_bytes[..top.raw.len()].to_vec();
         let base = &der_bytes[..top.raw.len()];
+        let bits = items(spki.body).get(1).filter(|b| b.tag == 0x03 && !b.body.is_empty()).map(|b| b.body)?;
         Some(Cert {
+            ocsp,
+            crl,
+            spki_bits: span(base, &bits[1..]),
             tbs: span(base, tbs.raw),
             issuer: span(base, issuer.raw),
             subject: span(base, subject.raw),
             not_before: time(validity.first()?)?,
             not_after: time(validity.get(1)?)?,
             key: key(spki)?,
-            sig_alg: sig_alg(alg)?,
+            sig_alg: sig_alg(alg).unwrap_or(SigAlg::Unsupported),
             signature: sig.body.get(1..)?.to_vec(),
             serial: f.first()?.body.to_vec(),
             is_ca,
@@ -465,6 +491,21 @@ impl Cert {
 
     pub fn subject(&self) -> &[u8] {
         &self.der[self.subject.0..self.subject.1]
+    }
+
+    /// subjectPublicKey's bits (OCSP's CertID hashes the issuer's, RFC 6960 4.1.1).
+    pub fn key_bits(&self) -> &[u8] {
+        &self.der[self.spki_bits.0..self.spki_bits.1]
+    }
+
+    /// The subject's commonName, or its first DNS name, for people to read.
+    pub fn name(&self) -> String {
+        common_name(self.subject()).or_else(|| self.dns_names.first().cloned()).unwrap_or_else(|| "?".into())
+    }
+
+    /// The issuer's commonName.
+    pub fn issuer_name(&self) -> String {
+        common_name(self.issuer()).unwrap_or_else(|| "?".into())
     }
 
     /// Whether `issuer`'s key signed this certificate.
@@ -517,14 +558,62 @@ impl Cert {
     /// The server's name against the certificate's DNS names.
     pub fn names(&self, host: &str) -> bool {
         let host = host.trim_end_matches('.').to_ascii_lowercase();
-        self.dns_names.iter().any(|n| {
-            if let Some(rest) = n.strip_prefix("*.") {
-                host.split_once('.').is_some_and(|(first, tail)| !first.is_empty() && tail == rest)
-            } else {
-                *n == host
-            }
-        })
+        self.dns_names.iter().any(|n| name_matches(n, &host))
     }
+}
+
+/// Whether a certificate's DNS name (`*.example.com` allowed) matches `host` (both lower case):
+/// a `*` only as the whole leftmost label, standing for one label, and never over a suffix of one
+/// label (`*.com`) (RFC 6125 6.4.3).
+pub fn name_matches(pattern: &str, host: &str) -> bool {
+    if pattern.is_empty() || host.is_empty() {
+        return false;
+    }
+    match pattern.strip_prefix("*.") {
+        Some(rest) => {
+            let Some((first, tail)) = host.split_once('.') else { return false };
+            !first.is_empty() && tail == rest && rest.contains('.') && !rest.contains('*')
+        }
+        None => !pattern.contains('*') && pattern == host,
+    }
+}
+
+/// Every URI (GeneralName [6]) inside a DER value, however deep (cRLDistributionPoints' fullName),
+/// at most 16 of them and 8 levels down.
+fn uris(b: &[u8], depth: u8, out: &mut Vec<String>) {
+    if depth > 8 {
+        return;
+    }
+    let mut rest = b;
+    while let Some((d, more)) = der(rest) {
+        if d.tag == 0x86 && out.len() < 16 {
+            out.push(String::from_utf8_lossy(d.body).into_owned());
+        } else if d.tag & 0x20 != 0 {
+            uris(d.body, depth + 1, out);
+        }
+        rest = more;
+    }
+}
+
+/// A Name's commonName (2.5.4.3), when it has one.
+fn common_name(name: &[u8]) -> Option<String> {
+    let (n, _) = der(name)?;
+    for rdn in items(n.body) {
+        for atv in items(rdn.body) {
+            let a = items(atv.body);
+            if a.len() == 2 && oid(a[0].body) == "2.5.4.3" {
+                return Some(String::from_utf8_lossy(a[1].body).into_owned());
+            }
+        }
+    }
+    None
+}
+
+/// A signature by the AlgorithmIdentifier whose contents are `alg_body` (as an OCSP answer or a
+/// CRL names it): the same algorithms and parameters a certificate may use.
+pub fn verify_by(alg_body: &[u8], key: &Key, msg: &[u8], sig: &[u8]) -> bool {
+    let d = Der { tag: 0x30, raw: alg_body, body: alg_body };
+    sig_alg(&d).is_some_and(|a| verify(key, a, msg, sig))
 }
 
 /// A signature over `msg` with `key`, by `alg`.
@@ -598,9 +687,33 @@ pub enum Problem {
     Revoked,
 }
 
+impl std::fmt::Display for Problem {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Problem::NoCertificate => write!(f, "เครื่องปลายทางไม่ส่งใบรับรองมา / no certificate was sent"),
+            Problem::Unreadable(i) => write!(f, "อ่านใบรับรองใบที่ {} ไม่ได้ / certificate {} unreadable", i + 1, i + 1),
+            Problem::WrongName => write!(f, "ใบรับรองไม่ใช่ของชื่อที่ขอ / the certificate is not for this name"),
+            Problem::Expired => write!(f, "ใบรับรองหมดอายุแล้ว / a certificate has expired"),
+            Problem::NotYetValid => write!(f, "ใบรับรองยังไม่ถึงเวลาใช้ / a certificate is not valid yet"),
+            Problem::Untrusted => write!(f, "ไม่รู้จักผู้ออกใบรับรองในรากของเครื่องนี้ หรือลายเซ็นไม่ถูก / no chain to a trusted root"),
+            Problem::NotAllowed(why) => write!(f, "ใบรับรองในสายนี้ใช้อย่างนี้ไม่ได้ / not allowed: {why}"),
+            Problem::Revoked => write!(f, "ใบรับรองถูกเพิกถอนแล้ว / the certificate was revoked"),
+        }
+    }
+}
+
 /// Checks `chain` (the server's certificates, its own first) for `host` at `now` against `roots`:
 /// the server's certificate, and the index of the root the chain ends at.
 pub fn check_chain(chain: &[Vec<u8>], host: &str, roots: &[Cert], now: i64) -> Result<(Cert, usize), Problem> {
+    let path = check_path(chain, host, roots, now)?;
+    let root = path.last().expect("a path ends at a root");
+    let i = roots.iter().position(|r| r.der == root.der).expect("the root is one of the roots");
+    Ok((path[0].clone(), i))
+}
+
+/// As check_chain, the path proven: the server's certificate, each CA above it, the root (the
+/// server's certificate alone when it is itself a root). Revocation asks about path[0] of path[1].
+pub fn check_path(chain: &[Vec<u8>], host: &str, roots: &[Cert], now: i64) -> Result<Vec<Cert>, Problem> {
     let first = chain.first().ok_or(Problem::NoCertificate)?;
     let leaf = Cert::parse(first).ok_or(Problem::Unreadable(0))?;
     // an address is checked against the certificate's addresses, never skipped (CRITICAL-02)
@@ -625,6 +738,7 @@ pub fn check_chain(chain: &[Vec<u8>], host: &str, roots: &[Cert], now: i64) -> R
         others.push(Cert::parse(c).ok_or(Problem::Unreadable(i))?);
     }
     let mut cur = leaf.clone();
+    let mut path = vec![leaf.clone()];
     // CAs between the one at hand and the server's certificate
     let mut below = 0u32;
     for _ in 0..8 {
@@ -634,15 +748,16 @@ pub fn check_chain(chain: &[Vec<u8>], host: &str, roots: &[Cert], now: i64) -> R
         if now < cur.not_before {
             return Err(Problem::NotYetValid);
         }
-        if let Some(i) = roots.iter().position(|r| r.der == cur.der) {
-            return Ok((leaf, i));
+        if roots.iter().any(|r| r.der == cur.der) {
+            return Ok(path);
         }
         if let Some(i) = roots.iter().position(|r| r.subject() == cur.issuer() && cur.signed_by(r)) {
             // a root is trusted as it is; its own name constraints, if it has them, still hold
             if roots[i].constraints.as_ref().is_some_and(|c| !c.allow(&dns, &ips)) {
                 return Err(Problem::NotAllowed("a name outside the CA's constraints"));
             }
-            return Ok((leaf, i));
+            path.push(roots[i].clone());
+            return Ok(path);
         }
         match others.iter().find(|o| o.is_ca && o.subject() == cur.issuer() && cur.signed_by(o)) {
             Some(next) => {
@@ -652,6 +767,7 @@ pub fn check_chain(chain: &[Vec<u8>], host: &str, roots: &[Cert], now: i64) -> R
                 }
                 below += 1;
                 cur = next.clone();
+                path.push(cur.clone());
             }
             None => return Err(Problem::Untrusted),
         }
@@ -694,14 +810,10 @@ pub fn office_roots() -> Vec<Cert> {
     r
 }
 
-/// The roots this machine trusts (Alpine's ca-certificates bundle).
+/// The roots this machine trusts: PHAI_TLS_CA_FILE, Windows' ROOT store, or the system's bundle
+/// (Alpine's ca-certificates first; client/roots.rs, read once).
 pub fn system_roots() -> Vec<Cert> {
-    for p in ["/etc/ssl/certs/ca-certificates.crt", "/etc/ssl/cert.pem"] {
-        if let Ok(t) = std::fs::read_to_string(p) {
-            return pem_certificates(&t).iter().filter_map(|d| Cert::parse(d)).collect();
-        }
-    }
-    vec![]
+    crate::client::roots::system().to_vec()
 }
 
 /// A certificate revocation list (RFC 5280 5): who signed it, when it was made and when the next
@@ -1016,5 +1128,31 @@ mod pss_tests {
         // a hash with parameters other than NULL
         let odd = t(0xa0, &t(0x30, &[t(0x06, SHA256), t(0x02, &[1])].concat()));
         assert_eq!(read(&t(0x30, &[odd, m].concat())), None);
+    }
+}
+
+#[cfg(test)]
+mod unsupported_tests {
+    use super::*;
+    use crate::x509::{key_from, make_ca};
+
+    /// Old roots in Windows' store and in Alpine's bundle sign themselves with SHA-1: they must be
+    /// read (a root is trusted as it is), and nothing signed with an algorithm not verified here
+    /// may pass.
+    #[test]
+    fn a_certificate_signed_with_an_algorithm_not_verified_is_read_and_proves_nothing() {
+        let ca = make_ca("Old Root", key_from([1; 32]), [9; 16], 1_800_000_000).unwrap().der;
+        let good = Cert::parse(&ca).unwrap();
+        assert!(good.signed_by(&good));
+        // ecdsa-with-SHA256 (1.2.840.10045.4.3.2) after the tbs becomes ecdsa-with-SHA224 (...4.3.1)
+        let oid = [0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02];
+        let at = ca.windows(oid.len()).rposition(|w| w == oid).unwrap();
+        let mut old = ca.clone();
+        old[at + oid.len() - 1] = 0x01;
+        let c = Cert::parse(&old).expect("read");
+        assert_eq!(c.sig_alg, SigAlg::Unsupported);
+        assert_eq!(c.name(), "Old Root");
+        assert!(!c.signed_by(&good), "a signature by an unsupported algorithm proves nothing");
+        assert!(!verify(&good.key, SigAlg::Unsupported, b"x", &[0; 64]));
     }
 }

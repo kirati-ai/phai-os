@@ -620,7 +620,7 @@ mod tests {
             (&["ktb.co.th"], &[], "ktb.co.th"),
             (&["notoffice.example"], &[], "notoffice.example"),
             (&["phai-srv.evil.com"], &[], "phai-srv.evil.com"),
-            (&["*.example"], &[], "a.example"),
+            (&["*.evil.example"], &[], "a.evil.example"),
             (&[], &["8.8.8.8"], "8.8.8.8"),
             (&[], &["2001:db8::1"], "2001:db8::1"),
             // one name outside beside the office's own: the whole certificate is refused
@@ -628,6 +628,8 @@ mod tests {
         ] {
             assert_eq!(check(leaf(names, ips), host), outside, "{names:?} {ips:?}");
         }
+        // a wildcard over a suffix of one label is no name at all (RFC 6125 6.4.3)
+        assert_eq!(check(leaf(&["*.example"], &[]), "a.example"), Err(cert::Problem::WrongName));
         // what must be made again: an unlimited authority; a domain or a machine name set later
         // (widened, never narrowed: what was signed stays signable); nothing for a name within
         assert_eq!(Limits::needed(None, "office.example", "phai-srv"), Some(l.clone()));

@@ -1,4 +1,31 @@
-use super::x509::{name_matches, ip_bytes};
+use crate::cert::name_matches;
+
+/// RFC 8446 4.2.3: in TLS 1.3 an ECDSA scheme names its curve and RSA signs with PSS only; TLS 1.2
+/// (RFC 5246 7.4.1.4.1) names only the hash and allows PKCS #1 v1.5.
+#[test]
+fn rfc8446_4_2_3_a_scheme_goes_with_its_key() {
+    use crate::cert::{Key, SigAlg};
+    use crate::signature_alg as alg;
+    use phai_crypto::rsa::{Hash, PublicKey};
+    let (p256, p384) = (Key::P256(vec![4; 65]), Key::P384(vec![4; 97]));
+    let rsa = Key::Rsa(PublicKey { n: vec![0xc5; 256], e: vec![1, 0, 1] });
+    let ed = Key::Ed25519([9; 32]);
+    assert_eq!(alg(&p256, 0x0403, false), Some(SigAlg::Ecdsa(Hash::Sha256)));
+    assert_eq!(alg(&p384, 0x0503, false), Some(SigAlg::Ecdsa(Hash::Sha384)));
+    assert_eq!(alg(&p384, 0x0403, false), None, "P-384 under ecdsa_secp256r1_sha256");
+    assert_eq!(alg(&p256, 0x0503, false), None, "P-256 under ecdsa_secp384r1_sha384");
+    assert_eq!(alg(&p256, 0x0603, false), None, "P-521's scheme");
+    assert_eq!(alg(&rsa, 0x0401, false), None, "PKCS #1 v1.5 in a 1.3 CertificateVerify");
+    assert_eq!(alg(&rsa, 0x0804, false), Some(SigAlg::RsaPss(Hash::Sha256)));
+    assert_eq!(alg(&p256, 0x0804, false), None);
+    assert_eq!(alg(&ed, 0x0807, false), Some(SigAlg::Ed25519));
+    assert_eq!(alg(&rsa, 0x0807, false), None);
+    // TLS 1.2: the hash alone
+    assert_eq!(alg(&p384, 0x0403, true), Some(SigAlg::Ecdsa(Hash::Sha256)));
+    assert_eq!(alg(&p256, 0x0603, true), Some(SigAlg::Ecdsa(Hash::Sha512)));
+    assert_eq!(alg(&rsa, 0x0401, true), Some(SigAlg::RsaPkcs1(Hash::Sha256)));
+    assert_eq!(alg(&rsa, 0x0403, true), None);
+}
 use super::expand_label;
 
 #[test]
@@ -10,9 +37,7 @@ fn names_match_as_rfc_6125_says() {
     assert!(!name_matches("*.com", "example.com"), "never over a one-label suffix");
     assert!(!name_matches("w*.example.com", "www.example.com"), "only the whole leftmost label");
     assert!(!name_matches("", ""));
-    assert_eq!(ip_bytes("127.0.0.1"), Some(vec![127, 0, 0, 1]));
-    assert_eq!(ip_bytes("[::1]").map(|v| v.len()), Some(16));
-    assert_eq!(ip_bytes("example.com"), None);
+    assert!(!name_matches("*.*.example.com", "a.b.example.com"));
 }
 
 #[test]
@@ -31,7 +56,12 @@ fn expand_label_is_built_as_7_1_says() {
 
 // ---- chains made here, signed with P-256, every refusal tried -------------------------------
 
-use super::x509::{check_chain, Cert, ChainError};
+use crate::cert::{Cert, Problem};
+
+/// The one chain check (cert.rs), as this file has always called it.
+fn check_chain(certs: &[Vec<u8>], host: &str, now: i64, roots: &[Cert]) -> Result<Vec<Cert>, Problem> {
+    crate::cert::check_path(certs, host, roots, now)
+}
 
 fn der(tag: u8, body: &[u8]) -> Vec<u8> {
     let mut v = vec![tag];
@@ -101,18 +131,19 @@ fn a_chain_is_checked_link_by_link() {
     assert!(check_chain(&[leaf.clone(), mid.clone()], "www.shop.example", NOW, &roots).is_ok());
     assert!(check_chain(&[leaf.clone(), root.clone(), mid.clone()], "shop.example", NOW, &roots).is_ok());
     // the wrong name
-    assert!(matches!(check_chain(&[leaf.clone(), mid.clone()], "bank.example", NOW, &roots), Err(ChainError::WrongHost(..))));
-    assert!(matches!(check_chain(&[leaf.clone(), mid.clone()], "a.b.shop.example", NOW, &roots), Err(ChainError::WrongHost(..))));
+    assert!(matches!(check_chain(&[leaf.clone(), mid.clone()], "bank.example", NOW, &roots), Err(Problem::WrongName)));
+    assert!(matches!(check_chain(&[leaf.clone(), mid.clone()], "a.b.shop.example", NOW, &roots), Err(Problem::WrongName)));
     // too early, too late
-    assert!(matches!(check_chain(&[leaf.clone(), mid.clone()], "shop.example", 1_700_000_000, &roots), Err(ChainError::NotYet(_))));
-    assert!(matches!(check_chain(&[leaf.clone(), mid.clone()], "shop.example", 1_900_000_000, &roots), Err(ChainError::Expired(_))));
+    assert!(matches!(check_chain(&[leaf.clone(), mid.clone()], "shop.example", 1_700_000_000, &roots), Err(Problem::NotYetValid)));
+    assert!(matches!(check_chain(&[leaf.clone(), mid.clone()], "shop.example", 1_900_000_000, &roots), Err(Problem::Expired)));
     // the middle link missing: its issuer unknown
-    assert!(matches!(check_chain(&[leaf.clone()], "shop.example", NOW, &roots), Err(ChainError::UnknownIssuer(n)) if n == "Phai Mid"));
+    assert!(matches!(check_chain(&[leaf.clone()], "shop.example", NOW, &roots), Err(Problem::Untrusted)));
+    assert_eq!(Cert::parse(&leaf).unwrap().issuer_name(), "Phai Mid");
     // no roots, or another root
-    assert!(matches!(check_chain(&[leaf.clone(), mid.clone()], "shop.example", NOW, &[]), Err(ChainError::UnknownIssuer(_))));
+    assert!(matches!(check_chain(&[leaf.clone(), mid.clone()], "shop.example", NOW, &[]), Err(Problem::Untrusted)));
     // a middle link signed by someone else under the same name: refused
     let fake_mid = cert("Phai Mid", "Phai Root", &mid_k, &other_k, true, &[], FROM, TO);
-    assert!(matches!(check_chain(&[leaf.clone(), fake_mid], "shop.example", NOW, &roots), Err(ChainError::BadSignature(_))));
+    assert!(matches!(check_chain(&[leaf.clone(), fake_mid], "shop.example", NOW, &roots), Err(Problem::Untrusted)));
     // one byte of the server's certificate changed: its signature no longer holds
     let mut bent = leaf.clone();
     let at = bent.windows(12).position(|w| w == b"shop.example").unwrap();
@@ -120,13 +151,13 @@ fn a_chain_is_checked_link_by_link() {
     assert!(check_chain(&[bent, mid.clone()], "shop.example", NOW, &roots).is_err());
     // a server certificate used as a CA: refused
     let leaf_as_ca = cert("x.example", "shop.example", &other_k, &leaf_k, false, &["x.example"], FROM, TO);
-    assert!(matches!(check_chain(&[leaf_as_ca, leaf.clone(), mid.clone()], "x.example", NOW, &roots), Err(ChainError::NotCa(_))));
+    assert!(matches!(check_chain(&[leaf_as_ca, leaf.clone(), mid.clone()], "x.example", NOW, &roots), Err(Problem::Untrusted)));
     // a self-signed server certificate
     let own = cert("self.example", "self.example", &other_k, &other_k, false, &["self.example"], FROM, TO);
-    assert!(matches!(check_chain(&[own], "self.example", NOW, &roots), Err(ChainError::UnknownIssuer(_))));
+    assert!(matches!(check_chain(&[own], "self.example", NOW, &roots), Err(Problem::Untrusted)));
     // nothing, or garbage
-    assert_eq!(check_chain(&[], "shop.example", NOW, &roots).err(), Some(ChainError::Empty));
-    assert_eq!(check_chain(&[vec![0x30, 0x03, 1, 2]], "shop.example", NOW, &roots).err(), Some(ChainError::Unreadable(0)));
+    assert_eq!(check_chain(&[], "shop.example", NOW, &roots).err(), Some(Problem::NoCertificate));
+    assert_eq!(check_chain(&[vec![0x30, 0x03, 1, 2]], "shop.example", NOW, &roots).err(), Some(Problem::Unreadable(0)));
 }
 
 #[test]
@@ -185,7 +216,7 @@ fn gt(t: &str) -> Vec<u8> {
 /// An OCSPResponse about `leaf` (status bytes as given), signed with `key`, with `certs` inside.
 fn ocsp(leaf: &Cert, issuer: &Cert, status: Vec<u8>, this: &str, next: &str, key: &[u8; 32], certs: Vec<Vec<u8>>) -> Vec<u8> {
     let sha1 = |b: &[u8]| phai_crypto::md::sha1(b).to_vec();
-    let id = seq(&[seq(&[der(0x06, &[0x2b, 0x0e, 0x03, 0x02, 0x1a]), vec![5, 0]]), der(0x04, &sha1(&leaf.issuer)), der(0x04, &sha1(&issuer.key_bits)), der(0x02, &leaf.serial)]);
+    let id = seq(&[seq(&[der(0x06, &[0x2b, 0x0e, 0x03, 0x02, 0x1a]), vec![5, 0]]), der(0x04, &sha1(leaf.issuer())), der(0x04, &sha1(issuer.key_bits())), der(0x02, &leaf.serial)]);
     let single = seq(&[id, status, gt(this), der(0xa0, &gt(next))]);
     let tbs = seq(&[der(0xa1, &name("Phai Root")), gt(this), seq(&[single])]);
     let mut basic = signed(tbs, key);
@@ -272,7 +303,7 @@ fn certificates_say_where_to_ask() {
     assert_eq!(c.ocsp, ["http://ocsp.example/"]);
     assert_eq!(c.crl, ["http://crl.example/1.crl"]);
     assert_eq!(c.serial, [0x42]);
-    assert_eq!(c.key_bits.len(), 65);
+    assert_eq!(c.key_bits().len(), 65);
     let req = revoke::ocsp_request(&c, &c);
     assert!(req.starts_with(&[0x30]) && req.ends_with(&[0x02, 0x01, 0x42]));
 }

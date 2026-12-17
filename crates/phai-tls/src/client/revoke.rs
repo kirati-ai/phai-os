@@ -14,7 +14,10 @@
 //! cached until their nextUpdate, at most 256 of each, the oldest dropped).
 
 use crate::client::der::{items, take, time, tlv, whole};
-use crate::client::x509::{self, Cert};
+use crate::cert::{self, Cert};
+
+/// id-kp-OCSPSigning (RFC 6960 4.2.2.2).
+const OCSP_SIGNING: &str = "1.3.6.1.5.5.7.3.9";
 use phai_crypto::mac::Hash;
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
@@ -127,7 +130,7 @@ fn remember<V>(c: &Cache<(V, i64)>, k: String, v: (V, i64)) {
 }
 
 fn cache_key(leaf: &Cert, issuer: &Cert) -> String {
-    let h = Hash::Sha256.digest(&[&issuer.key_bits[..], &leaf.serial[..]].concat());
+    let h = Hash::Sha256.digest(&[issuer.key_bits(), &leaf.serial[..]].concat());
     h.iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -148,8 +151,8 @@ fn der(tag: u8, body: &[u8]) -> Vec<u8> {
 /// The CertID of `leaf` (RFC 6960 4.1.1) with SHA-1, as every responder takes it.
 fn cert_id(leaf: &Cert, issuer: &Cert) -> Vec<u8> {
     let alg = der(0x30, &[der(0x06, SHA1), vec![0x05, 0x00]].concat());
-    let name = der(0x04, &phai_crypto::md::sha1(&leaf.issuer));
-    let key = der(0x04, &phai_crypto::md::sha1(&issuer.key_bits));
+    let name = der(0x04, &phai_crypto::md::sha1(leaf.issuer()));
+    let key = der(0x04, &phai_crypto::md::sha1(issuer.key_bits()));
     der(0x30, &[alg, name, key, der(0x02, &leaf.serial)].concat())
 }
 
@@ -177,11 +180,11 @@ pub fn ocsp_status(resp: &[u8], leaf: &Cert, issuer: &Cert, now: i64) -> Option<
     let (basic, _) = take(basic, 0x30)?;
     let (tbs_whole, r) = whole(basic)?;
     let (alg, r) = take(r, 0x30)?;
-    let (alg_oid, _) = take(alg, 0x06)?;
+    take(alg, 0x06)?;
     let (sig, r) = take(r, 0x03)?;
     let sig = sig.get(1..)?;
     // who signed: the issuer, or a certificate it issued for OCSP signing
-    let mut ok = x509::verify_signed(alg_oid, tbs_whole, sig, &issuer.key);
+    let mut ok = cert::verify_by(alg, &issuer.key, tbs_whole, sig);
     if !ok {
         if let Some((certs, _)) = take(r, 0xa0) {
             let (list, _) = take(certs, 0x30)?;
@@ -189,8 +192,8 @@ pub fn ocsp_status(resp: &[u8], leaf: &Cert, issuer: &Cert, now: i64) -> Option<
             while let Some((one, more)) = whole(rest) {
                 rest = more;
                 let Some(c) = Cert::parse(one) else { continue };
-                let delegated = c.issuer == issuer.subject && c.signed_by(&issuer.key) && c.eku.as_ref().is_some_and(|e| e.iter().any(|o| o == x509::OCSP_SIGNING)) && now >= c.not_before - LEEWAY && now <= c.not_after + LEEWAY;
-                if delegated && x509::verify_signed(alg_oid, tbs_whole, sig, &c.key) {
+                let delegated = c.issuer() == issuer.subject() && c.signed_by(issuer) && c.ext_key_usage.as_ref().is_some_and(|e| e.iter().any(|o| o == OCSP_SIGNING)) && now >= c.not_before - LEEWAY && now <= c.not_after + LEEWAY;
+                if delegated && cert::verify_by(alg, &c.key, tbs_whole, sig) {
                     ok = true;
                     break;
                 }
@@ -252,7 +255,7 @@ fn same_cert(id: &[u8], leaf: &Cert, issuer: &Cert) -> bool {
         let (name, r) = take(r, 0x04)?;
         let (key, r) = take(r, 0x04)?;
         let (serial, _) = take(r, 0x02)?;
-        Some(serial == leaf.serial.as_slice() && name == h(&leaf.issuer).as_slice() && key == h(&issuer.key_bits).as_slice())
+        Some(serial == leaf.serial.as_slice() && name == h(leaf.issuer()).as_slice() && key == h(issuer.key_bits()).as_slice())
     };
     f().unwrap_or(false)
 }
@@ -262,9 +265,9 @@ pub fn crl_serials(crl: &[u8], issuer: &Cert, now: i64) -> Option<(HashSet<Vec<u
     let (body, _) = take(crl, 0x30)?;
     let (tbs_whole, r) = whole(body)?;
     let (alg, r) = take(r, 0x30)?;
-    let (alg_oid, _) = take(alg, 0x06)?;
+    take(alg, 0x06)?;
     let (sig, _) = take(r, 0x03)?;
-    if !x509::verify_signed(alg_oid, tbs_whole, sig.get(1..)?, &issuer.key) {
+    if !cert::verify_by(alg, &issuer.key, tbs_whole, sig.get(1..)?) {
         return None;
     }
     let (tbs, _) = take(tbs_whole, 0x30)?;
@@ -274,7 +277,7 @@ pub fn crl_serials(crl: &[u8], issuer: &Cert, now: i64) -> Option<(HashSet<Vec<u
     }
     r = tlv(r)?.2; // signature algorithm
     let (name, r) = whole(r)?;
-    if name != issuer.subject.as_slice() {
+    if name != issuer.subject() {
         return None;
     }
     let (tt, t, r) = tlv(r)?;

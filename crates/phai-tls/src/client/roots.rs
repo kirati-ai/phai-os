@@ -3,7 +3,7 @@
 //! (Alpine and Debian /etc/ssl/certs/ca-certificates.crt, Fedora /etc/pki/tls/certs/ca-bundle.crt,
 //! BSD and macOS /etc/ssl/cert.pem...). Read once, kept for the program's life.
 
-use crate::client::x509::Cert;
+use crate::cert::Cert;
 use std::sync::OnceLock;
 
 /// The bundles looked for, in order.

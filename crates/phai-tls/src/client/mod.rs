@@ -16,14 +16,13 @@
 pub mod der;
 pub mod revoke;
 pub mod roots;
-pub mod x509;
 #[cfg(test)]
 mod tests;
 
-use x509::{Cert, Key};
+use crate::cert::{Cert, Key};
 use phai_crypto::ecdsa::Curve;
 use phai_crypto::mac::{self, Hash};
-use phai_crypto::{aes, chacha, rsa, x25519};
+use phai_crypto::{aes, chacha, x25519};
 use std::io::{self, Read, Write};
 
 /// How to connect.
@@ -593,7 +592,7 @@ fn ext(out: &mut Vec<u8>, typ: u16, body: &[u8]) {
 
 fn client_hello(host: &str, random: &[u8; 32], session: &[u8; 32], share: &Share, cookie: Option<&[u8]>, cfg: &Config) -> Vec<u8> {
     let mut e = Vec::new();
-    if x509::ip_bytes(host).is_none() {
+    if host.parse::<std::net::IpAddr>().is_err() {
         // server_name (RFC 6066 3)
         let mut b = Vec::new();
         put16(&mut b, host.len() + 3);
@@ -796,14 +795,7 @@ fn server_hello(m: &[u8], session: &[u8; 32]) -> io::Result<Hello> {
 
 /// Whether the server's signature in CertificateVerify (4.4.3) holds.
 fn verify_cv(key: &Key, scheme: u16, content: &[u8], sig: &[u8]) -> bool {
-    match (scheme, key) {
-        (0x0403, Key::Ec(256, _)) => x509::ec_verify(key, &rsa::Hash::Sha256.digest(content), sig),
-        (0x0503, Key::Ec(384, _)) => x509::ec_verify(key, &rsa::Hash::Sha384.digest(content), sig),
-        (0x0804, Key::Rsa(k)) => k.verify_pss(rsa::Hash::Sha256, content, sig),
-        (0x0805, Key::Rsa(k)) => k.verify_pss(rsa::Hash::Sha384, content, sig),
-        (0x0806, Key::Rsa(k)) => k.verify_pss(rsa::Hash::Sha512, content, sig),
-        _ => false,
-    }
+    crate::signature_alg(key, scheme, false).is_some_and(|a| crate::cert::verify(key, a, content, sig))
 }
 
 /// Connects over `sock` (already connected to `host`) and proves the server: the encrypted
@@ -996,7 +988,7 @@ fn server_key_of(certs: &[Vec<u8>], host: &str, cfg: &Config, roots: &[Cert], no
     if roots.is_empty() {
         return Err(err("ไม่พบใบรับรองรากของเครื่องนี้ (ตั้ง PHAI_TLS_CA_FILE ได้) / no root certificates on this machine"));
     }
-    let path = x509::check_path(certs, host, now, roots).map_err(|e| err(e.to_string()))?;
+    let path = crate::cert::check_path(certs, host, roots, now).map_err(|e| err(format!("{host}: {e}")))?;
     Ok((Some(path[0].key.clone()), path))
 }
 
@@ -1017,16 +1009,7 @@ fn revoked(path: &[Cert], staple: Option<&[u8]>, now: i64, cfg: &Config) -> io::
 /// Whether the server's signature over its ECDHE share (RFC 5246 7.4.3) holds: RSA PKCS #1 v1.5 is
 /// taken here as TLS 1.2 allows, besides what 1.3 takes.
 fn verify_ske(key: &Key, scheme: u16, content: &[u8], sig: &[u8]) -> bool {
-    match (scheme, key) {
-        (0x0401, Key::Rsa(k)) => k.verify_pkcs1(rsa::Hash::Sha256, content, sig),
-        (0x0501, Key::Rsa(k)) => k.verify_pkcs1(rsa::Hash::Sha384, content, sig),
-        (0x0601, Key::Rsa(k)) => k.verify_pkcs1(rsa::Hash::Sha512, content, sig),
-        // in TLS 1.2 an ECDSA scheme names only the hash; the curve is the certificate's
-        (0x0403, Key::Ec(..)) => x509::ec_verify(key, &rsa::Hash::Sha256.digest(content), sig),
-        (0x0503, Key::Ec(..)) => x509::ec_verify(key, &rsa::Hash::Sha384.digest(content), sig),
-        (0x0603, Key::Ec(..)) => x509::ec_verify(key, &rsa::Hash::Sha512.digest(content), sig),
-        _ => verify_cv(key, scheme, content, sig),
-    }
+    crate::signature_alg(key, scheme, true).is_some_and(|a| crate::cert::verify(key, a, content, sig))
 }
 
 /// TLS 1.2 after its ServerHello (RFC 5246 7.3): the server's certificate, its signed ECDHE

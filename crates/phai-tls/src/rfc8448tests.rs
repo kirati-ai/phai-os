@@ -215,7 +215,7 @@ fn replay(sec: &str) -> usize {
                     let list = parse_certificates(&m[4..]);
                     assert_eq!(list.len(), 1, "{sec}: one certificate");
                     let c = cert::Cert::parse(&list[0]).expect("our reader takes the RFC's certificate");
-                    assert!(client::x509::Cert::parse(&list[0]).is_some(), "the asking side's reader takes it too");
+                    assert!(crate::cert::Cert::parse(&list[0]).is_some(), "the one reader takes it");
                     if from {
                         server_cert = Some(c);
                     } else {

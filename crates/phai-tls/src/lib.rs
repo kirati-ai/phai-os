@@ -386,6 +386,33 @@ fn binder_patch(ch: &mut [u8], h: Hash, early: &[u8]) {
 /// padding. Found by a pass over every byte that takes the same steps whatever the padding is,
 /// so the time does not tell how much padding the sender chose (5.4 asks for this). None when the
 /// record is all zeros.
+/// What a TLS SignatureScheme (RFC 8446 4.2.3) means with this key, or None when the two do not
+/// go together. In TLS 1.3 an ECDSA scheme names its curve (0x0403 P-256, 0x0503 P-384; P-521 is
+/// not taken) and RSA signs only with PSS; in TLS 1.2 (RFC 5246 7.4.1.4.1) an ECDSA scheme names
+/// only the hash, and RSA PKCS #1 v1.5 is allowed too.
+pub(crate) fn signature_alg(key: &cert::Key, scheme: u16, tls12: bool) -> Option<cert::SigAlg> {
+    use cert::{Key, SigAlg};
+    use phai_crypto::rsa::Hash;
+    let ec = |want384: bool| match key {
+        Key::P256(_) => tls12 || !want384,
+        Key::P384(_) => tls12 || want384,
+        _ => false,
+    };
+    Some(match (scheme, key) {
+        (0x0403, _) if ec(false) => SigAlg::Ecdsa(Hash::Sha256),
+        (0x0503, _) if ec(true) => SigAlg::Ecdsa(Hash::Sha384),
+        (0x0603, Key::P256(_) | Key::P384(_)) if tls12 => SigAlg::Ecdsa(Hash::Sha512),
+        (0x0804, Key::Rsa(_)) => SigAlg::RsaPss(Hash::Sha256),
+        (0x0805, Key::Rsa(_)) => SigAlg::RsaPss(Hash::Sha384),
+        (0x0806, Key::Rsa(_)) => SigAlg::RsaPss(Hash::Sha512),
+        (0x0807, Key::Ed25519(_)) => SigAlg::Ed25519,
+        (0x0401, Key::Rsa(_)) if tls12 => SigAlg::RsaPkcs1(Hash::Sha256),
+        (0x0501, Key::Rsa(_)) if tls12 => SigAlg::RsaPkcs1(Hash::Sha384),
+        (0x0601, Key::Rsa(_)) if tls12 => SigAlg::RsaPkcs1(Hash::Sha512),
+        _ => return None,
+    })
+}
+
 pub(crate) fn inner_plaintext(mut inner: Vec<u8>) -> Option<(u8, Vec<u8>)> {
     let mut end = 0usize; // one past the type byte
     for (i, &b) in inner.iter().enumerate() {
@@ -656,15 +683,7 @@ impl<S: Read + Write> Tls<S> {
                         let scheme = u16::from_be_bytes([b[0], b[1]]);
                         let len = u16::from_be_bytes([b[2], b[3]]) as usize;
                         let sig = b.get(4..4 + len).ok_or(Error::BadCertificateVerify)?;
-                        use phai_crypto::rsa::Hash;
-                        let alg = match scheme {
-                            0x0403 | 0x0503 | 0x0603 => cert::SigAlg::Ecdsa(match scheme { 0x0403 => Hash::Sha256, 0x0503 => Hash::Sha384, _ => Hash::Sha512 }),
-                            0x0804 => cert::SigAlg::RsaPss(Hash::Sha256),
-                            0x0805 => cert::SigAlg::RsaPss(Hash::Sha384),
-                            0x0806 => cert::SigAlg::RsaPss(Hash::Sha512),
-                            0x0807 => cert::SigAlg::Ed25519,
-                            _ => return Err(Error::BadCertificateVerify),
-                        };
+                        let alg = signature_alg(&l.key, scheme, false).ok_or(Error::BadCertificateVerify)?;
                         if !cert::verify(&l.key, alg, &content, sig) {
                             return Err(Error::BadCertificateVerify);
                         }

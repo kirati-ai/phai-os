@@ -10,7 +10,7 @@ use phai_crypto::ecdsa::Curve;
 use phai_crypto::mac::Hash;
 use phai_crypto::{aes, chacha, p256, x25519};
 use phai_tls::client::prf;
-use phai_tls::client::x509::Cert;
+use phai_tls::cert::Cert;
 use phai_tls::x509::{make_ca, make_server};
 use phai_tls::{Config, Revocation, Versions};
 use std::io::{Read, Write};
