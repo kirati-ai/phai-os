@@ -1,0 +1,31 @@
+# phai-crypto constant_time, 2026-12-18 ~03:30, Windows 11, debug (cargo test -p phai-crypto --test constant_time -- --test-threads=1 --nocapture)
+## normal round
+RSA's secret exponent (Mont::pow_secret): 150 + 150 runs, mean 1200.3 / 1124.9 us (fixed / random), t = 1.39
+AES-CCM tag (ccm_open): 3000 + 3000 runs, mean 5.5 / 5.3 us (fixed / random), t = -0.27
+AES-256 key + encrypt (bitsliced): 2000 + 2000 runs, mean 2.0 / 2.0 us (fixed / random), t = -1.76
+AES-GCM tag (gcm_open): 3000 + 3000 runs, mean 3.5 / 3.5 us (fixed / random), t = -1.08
+ChaCha20-Poly1305 tag (open): 3000 + 3000 runs, mean 0.4 / 0.4 us (fixed / random), t = 0.57
+Ed25519 sign: 200 + 200 runs, mean 1040.7 / 1030.7 us (fixed / random), t = 1.76
+P-256 ECDH (p256::shared): 150 + 150 runs, mean 369.5 / 368.6 us (fixed / random), t = -0.43
+P-256 sign (p256::sign): 100 + 100 runs, mean 434.5 / 442.6 us (fixed / random), t = -0.42
+P-384 ECDH (p384::shared): 100 + 100 runs, mean 1154.7 / 1102.0 us (fixed / random), t = 1.33
+control: Mont::pow (variable time on purpose): 100 + 100 runs, mean 3697.4 / 7626.9 us (fixed / random), t = -16.34
+X25519: 300 + 300 runs, mean 284.4 / 304.7 us (fixed / random), t = -2.61
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.10s
+## PHAI_CT_ROUNDS=10
+RSA's secret exponent (Mont::pow_secret): 1500 + 1500 runs, mean 2031.9 / 2095.2 us (fixed / random), t = -0.69
+AES-CCM tag (ccm_open): 30000 + 30000 runs, mean 9.2 / 9.3 us (fixed / random), t = 2.80
+AES-256 key + encrypt (bitsliced): 20000 + 20000 runs, mean 3.8 / 3.9 us (fixed / random), t = -6.02
+AES-GCM tag (gcm_open): 30000 + 30000 runs, mean 9.8 / 9.8 us (fixed / random), t = -0.59
+ChaCha20-Poly1305 tag (open): 30000 + 30000 runs, mean 1.2 / 1.2 us (fixed / random), t = 2.20
+Ed25519 sign: 2000 + 2000 runs, mean 1526.2 / 1644.4 us (fixed / random), t = -3.55
+P-256 ECDH (p256::shared): 1500 + 1500 runs, mean 550.4 / 520.7 us (fixed / random), t = 0.85
+P-256 sign (p256::sign): 1000 + 1000 runs, mean 715.3 / 698.5 us (fixed / random), t = 0.37
+P-384 ECDH (p384::shared): 1000 + 1000 runs, mean 2049.8 / 1947.9 us (fixed / random), t = 0.42
+control: Mont::pow (variable time on purpose): 1000 + 1000 runs, mean 5096.2 / 11160.0 us (fixed / random), t = -35.55
+X25519: 3000 + 3000 runs, mean 313.4 / 315.1 us (fixed / random), t = 0.87
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 39.89s
+## AES-256 alone again at 10x (the -6.02 above): load 6 % t = 1.87; load 100 % t = 1.01; load 100 % t = 1.08
+## phai-tls compares_and_padding_take_the_same_steps
+compare: same() late/early 0.97, memcmp late/early 40.0
+padding: 16,000 bytes / 1 byte 0.97
