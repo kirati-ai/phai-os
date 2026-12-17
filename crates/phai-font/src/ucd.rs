@@ -15,9 +15,64 @@ mod tables {
 }
 use tables::*;
 
+/// The value of the run `c` falls in: `starts` are the runs' first code points, ascending.
+#[cfg(test)]
 fn find<T: Copy>(starts: &[u32], vals: &[T], c: char) -> T {
     let i = starts.partition_point(|&s| s <= c as u32);
     vals[i.saturating_sub(1)]
+}
+
+/// A table as a two-step trie: code points in blocks of 128, each block's values stored once however
+/// many blocks share them (most are one value throughout), so a lookup is two reads instead of a
+/// search through thousands of runs (~110 ns). Built from the runs on first use, a few milliseconds.
+pub(crate) struct Trie<T> {
+    blocks: Box<[u16]>,
+    data: Box<[T]>,
+}
+
+const BLOCK: usize = 128;
+
+impl<T: Copy + Eq + std::hash::Hash + Default> Trie<T> {
+    fn build(starts: &[u32], vals: &[T]) -> Trie<T> {
+        let n = 0x110000 / BLOCK;
+        let (mut blocks, mut data) = (Vec::with_capacity(n), Vec::new());
+        let mut seen: std::collections::HashMap<Vec<T>, u16> = std::collections::HashMap::new();
+        let mut run = 0;
+        let mut block = vec![T::default(); BLOCK];
+        for b in 0..n {
+            for (k, v) in block.iter_mut().enumerate() {
+                let c = (b * BLOCK + k) as u32;
+                while run + 1 < starts.len() && starts[run + 1] <= c {
+                    run += 1;
+                }
+                *v = vals.get(run).copied().unwrap_or_default();
+            }
+            let at = *seen.entry(block.clone()).or_insert_with(|| {
+                data.extend_from_slice(&block);
+                (data.len() / BLOCK - 1) as u16
+            });
+            blocks.push(at);
+        }
+        Trie { blocks: blocks.into(), data: data.into() }
+    }
+
+    fn get(&self, c: char) -> T {
+        let c = c as usize;
+        self.data[self.blocks[c / BLOCK] as usize * BLOCK + c % BLOCK]
+    }
+}
+
+/// `find`, through `trie` (built on first use): the same answer for every code point.
+fn find_ix<T: Copy + Eq + std::hash::Hash + Default>(trie: &std::sync::OnceLock<Trie<T>>, starts: &[u32], vals: &[T], c: char) -> T {
+    trie.get_or_init(|| Trie::build(starts, vals)).get(c)
+}
+
+/// `find_ix` with an index of its own for each table.
+macro_rules! find {
+    ($t:ty; $starts:expr, $vals:expr, $c:expr) => {{
+        static IX: std::sync::OnceLock<Trie<$t>> = std::sync::OnceLock::new();
+        find_ix(&IX, &$starts, &$vals, $c)
+    }};
 }
 
 /// Line_Break classes (UAX #14 table 1), in the tables' order.
@@ -93,27 +148,27 @@ pub mod gcb {
 
 /// The character's Line_Break class as written in the database (XX for unassigned).
 pub fn line_break(c: char) -> u8 {
-    find(&LB_START, &LB_VAL, c)
+    find!(u8; LB_START, LB_VAL, c)
 }
 
 pub fn grapheme_break(c: char) -> u8 {
-    find(&GCB_START, &GCB_VAL, c)
+    find!(u8; GCB_START, GCB_VAL, c)
 }
 
 /// A character's Indic shaping category and position (`indic::cat`, `indic::pos`): X and END for one
 /// the Indic shaper does not know.
 pub fn indic(c: char) -> (u8, u8) {
-    let v = find(&crate::indic_table::INDIC_START, &crate::indic_table::INDIC_VAL, c);
+    let v = find!(u16; crate::indic_table::INDIC_START, crate::indic_table::INDIC_VAL, c);
     ((v >> 8) as u8, v as u8)
 }
 
 /// A character's category for the Universal Shaping Engine (`use_shaper::cat`): O for one it does not know.
 pub fn use_category(c: char) -> u8 {
-    find(&crate::use_table::USE_START, &crate::use_table::USE_VAL, c)
+    find!(u8; crate::use_table::USE_START, crate::use_table::USE_VAL, c)
 }
 
 fn flags(c: char) -> u16 {
-    find(&FLAGS_START, &FLAGS_VAL, c)
+    find!(u16; FLAGS_START, FLAGS_VAL, c)
 }
 
 /// East_Asian_Width F, W or H.
@@ -149,6 +204,44 @@ pub fn conjunct_break(c: char) -> u8 {
 pub fn default_ignorable(c: char) -> bool {
     flags(c) & 256 != 0
 }
+/// The kinds of space a font without a glyph for one draws with its space glyph (HarfBuzz's
+/// `space_t`): EM..EM_16 a fraction of the em (1/1 .. 1/16), EM_4_18 four eighteenths.
+pub mod space_kind {
+    pub const EM: u8 = 1;
+    pub const EM_2: u8 = 2;
+    pub const EM_3: u8 = 3;
+    pub const EM_4: u8 = 4;
+    pub const EM_5: u8 = 5;
+    pub const EM_6: u8 = 6;
+    pub const EM_16: u8 = 16;
+    pub const EM_4_18: u8 = 17;
+    pub const SPACE: u8 = 18;
+    pub const FIGURE: u8 = 19;
+    pub const PUNCTUATION: u8 = 20;
+    pub const NARROW: u8 = 21;
+}
+
+/// Which kind of space (`space_kind`) a space separator is, as HarfBuzz reads Unicode's names for
+/// them; 0 for the rest (OGHAM SPACE MARK, which has ink, and what is not a space).
+pub fn space_fallback(c: char) -> u8 {
+    use space_kind::*;
+    match c as u32 {
+        0x0020 | 0x00A0 => SPACE,
+        0x2000 | 0x2002 => EM_2,
+        0x2001 | 0x2003 | 0x3000 => EM,
+        0x2004 => EM_3,
+        0x2005 => EM_4,
+        0x2006 => EM_6,
+        0x2007 => FIGURE,
+        0x2008 => PUNCTUATION,
+        0x2009 => EM_5,
+        0x200A => EM_16,
+        0x202F => NARROW,
+        0x205F => EM_4_18,
+        _ => 0,
+    }
+}
+
 /// The invisible characters a shaper hides, HarfBuzz's choice from Default_Ignorable_Code_Point: the
 /// Hangul fillers (U+115F, U+1160, U+3164, U+FFA0) are drawn (old Hangul shows them), and so are the
 /// shorthand format controls; noncharacters and unassigned ignorables of planes 0 and 14 hidden.
@@ -182,7 +275,7 @@ pub fn letter_mark_or_format(c: char) -> bool {
 
 /// The character's Script, as its ISO 15924 code (`Thai`, `Latn`, `Zyyy` common, `Zinh` inherited, `Zzzz` unknown).
 pub fn script(c: char) -> [u8; 4] {
-    *SCRIPT_NAMES[find(&SCRIPT_START, &SCRIPT_VAL, c) as usize]
+    *SCRIPT_NAMES[find!(u8; SCRIPT_START, SCRIPT_VAL, c) as usize]
 }
 
 /// The character a right-to-left run draws in this one's place (Bidi_Mirroring_Glyph: `(` for `)`).
@@ -193,7 +286,7 @@ pub fn mirror(c: char) -> Option<char> {
 
 /// Canonical_Combining_Class: 0 a starter, else the order marks sort into (220 below, 230 above...).
 pub fn combining_class(c: char) -> u8 {
-    find(&CCC_START, &CCC_VAL, c)
+    find!(u8; CCC_START, CCC_VAL, c)
 }
 
 const S_BASE: u32 = 0xAC00;
@@ -252,18 +345,18 @@ pub mod jt {
 }
 
 pub fn joining_type(c: char) -> u8 {
-    find(&JT_START, &JT_VAL, c)
+    find!(u8; JT_START, JT_VAL, c)
 }
 
 /// Joining_Group as Syriac's final forms need it: 1 ALAPH, 2 DALATH RISH, 0 any other.
 pub fn joining_group(c: char) -> u8 {
-    find(&JG_START, &JG_VAL, c)
+    find!(u8; JG_START, JG_VAL, c)
 }
 
 /// Indic_Syllabic_Category (IndicSyllabicCategory.txt), by its long name: `Consonant`, `Virama`,
 /// `Vowel_Dependent`, `Nukta`, `Other`...
 pub fn indic_category(c: char) -> &'static str {
-    INSC_NAMES[find(&INSC_START, &INSC_VAL, c) as usize]
+    INSC_NAMES[find!(u8; INSC_START, INSC_VAL, c) as usize]
 }
 
 /// The OpenType script tag for an ISO 15924 code (OpenType's script tag registry): most are the code in
@@ -284,6 +377,23 @@ pub fn opentype_script(iso: [u8; 4]) -> [u8; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The block index gives every code point the same value as searching all the runs, for every table.
+    #[test]
+    fn the_block_index_answers_as_the_full_search() {
+        for c in (0..=0x10FFFFu32).filter_map(char::from_u32) {
+            assert_eq!(find!(u8; LB_START, LB_VAL, c), find(&LB_START, &LB_VAL, c), "{c:?}");
+            assert_eq!(find!(u8; GCB_START, GCB_VAL, c), find(&GCB_START, &GCB_VAL, c), "{c:?}");
+            assert_eq!(find!(u16; crate::indic_table::INDIC_START, crate::indic_table::INDIC_VAL, c), find(&crate::indic_table::INDIC_START, &crate::indic_table::INDIC_VAL, c), "{c:?}");
+            assert_eq!(find!(u8; crate::use_table::USE_START, crate::use_table::USE_VAL, c), find(&crate::use_table::USE_START, &crate::use_table::USE_VAL, c), "{c:?}");
+            assert_eq!(find!(u16; FLAGS_START, FLAGS_VAL, c), find(&FLAGS_START, &FLAGS_VAL, c), "{c:?}");
+            assert_eq!(find!(u8; SCRIPT_START, SCRIPT_VAL, c), find(&SCRIPT_START, &SCRIPT_VAL, c), "{c:?}");
+            assert_eq!(find!(u8; CCC_START, CCC_VAL, c), find(&CCC_START, &CCC_VAL, c), "{c:?}");
+            assert_eq!(find!(u8; JT_START, JT_VAL, c), find(&JT_START, &JT_VAL, c), "{c:?}");
+            assert_eq!(find!(u8; JG_START, JG_VAL, c), find(&JG_START, &JG_VAL, c), "{c:?}");
+            assert_eq!(find!(u8; INSC_START, INSC_VAL, c), find(&INSC_START, &INSC_VAL, c), "{c:?}");
+        }
+    }
 
     #[test]
     fn properties_of_known_characters() {

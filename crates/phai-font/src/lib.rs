@@ -36,7 +36,6 @@ mod use_shaper;
 mod use_table;
 mod var;
 
-use std::collections::HashMap;
 
 pub(crate) fn u16be(d: &[u8], o: usize) -> u16 {
     d.get(o..o + 2).map(|b| u16::from_be_bytes([b[0], b[1]])).unwrap_or(0)
@@ -135,7 +134,9 @@ pub enum Error {
 
 pub struct Font {
     data: Vec<u8>,
-    tables: HashMap<[u8; 4], (usize, usize)>,
+    /// The table directory: tag (as a big-endian number), offset, length; sorted by tag, each once (the
+    /// last listed). Looked up on every glyph, so by halves on numbers rather than hashed.
+    tables: Vec<(u32, usize, usize)>,
     pub units_per_em: u16,
     pub ascender: i16,
     pub descender: i16,
@@ -152,6 +153,9 @@ pub struct Font {
     /// A variable font's instance: normalized coordinates (F2Dot14, `fvar`'s axis order); empty for
     /// the default instance (`set_variations`).
     coords: Vec<i16>,
+    /// GSUB's and GPOS's lookups read once, with the glyphs each subtable can start at, the first time
+    /// they are needed (`lookups`).
+    lookups: [std::sync::OnceLock<Vec<Option<ot::LookupInfo>>>; 2],
 }
 
 /// At most this many shaping plans are kept per font (scripts × languages × feature sets a page uses).
@@ -199,6 +203,14 @@ impl Font {
         }
     }
 
+    /// `GSUB`'s (`gpos` false) or `GPOS`'s lookups, read once (`ot::lookup_infos`).
+    pub(crate) fn lookups(&self, gpos: bool) -> &[Option<ot::LookupInfo>] {
+        self.lookups[gpos as usize].get_or_init(|| match self.table(if gpos { b"GPOS" } else { b"GSUB" }) {
+            Some(t) => ot::lookup_infos(t, gpos),
+            None => vec![],
+        })
+    }
+
     /// The shaping plan for `key`, made by `make` the first time; the oldest is let go when more than
     /// `MAX_PLANS` are kept. Made outside the lock, so a slow plan never holds other threads.
     pub(crate) fn plan(&self, key: shaper::PlanKey, make: impl FnOnce() -> shaper::Compiled) -> std::sync::Arc<shaper::Compiled> {
@@ -243,24 +255,30 @@ impl Font {
             return Err(Error::NotAFont);
         }
         let n = u16be(&data, dir + 4) as usize;
-        let mut tables = HashMap::new();
+        let mut tables = Vec::with_capacity(n.min(64));
         for i in 0..n {
             let r = dir + 12 + i * 16;
-            let Some(tag) = data.get(r..r + 4) else { break };
+            if data.len() < r + 16 {
+                break;
+            }
             let (off, len) = (u32be(&data, r + 8) as usize, u32be(&data, r + 12) as usize);
             if off.checked_add(len).is_some_and(|e| e <= data.len()) {
-                tables.insert([tag[0], tag[1], tag[2], tag[3]], (off, len));
+                tables.push((u32be(&data, r), off, len));
             }
         }
-        let mut f = Font { data, tables, units_per_em: 1000, ascender: 0, descender: 0, line_gap: 0, num_glyphs: 0, num_hmetrics: 0, loca_long: false, cmap: (0, 0), cmap_format: 0, uvs: (0, 0), plans: Default::default(), coords: vec![] };
+        // a tag listed twice: the last one, as before
+        tables.reverse();
+        tables.sort_by_key(|t| t.0);
+        tables.dedup_by_key(|t| t.0);
+        let mut f = Font { data, tables, units_per_em: 1000, ascender: 0, descender: 0, line_gap: 0, num_glyphs: 0, num_hmetrics: 0, loca_long: false, cmap: (0, 0), cmap_format: 0, uvs: (0, 0), plans: Default::default(), coords: vec![], lookups: Default::default() };
         let (upem, long) = f.table(b"head").map(|h| (u16be(h, 18).max(16), i16be(h, 50) == 1)).ok_or(Error::Missing("head"))?;
         (f.units_per_em, f.loca_long) = (upem, long);
         let m = f.table(b"hhea").map(|h| (i16be(h, 4), i16be(h, 6), i16be(h, 8), u16be(h, 34))).ok_or(Error::Missing("hhea"))?;
         (f.ascender, f.descender, f.line_gap, f.num_hmetrics) = m;
         f.num_glyphs = f.table(b"maxp").map(|t| u16be(t, 4)).ok_or(Error::Missing("maxp"))?;
         // cmap: Unicode full (3,10) format 12, else BMP (3,1) or (0,x) format 4
-        let (coff, _) = *f.tables.get(b"cmap").ok_or(Error::Missing("cmap"))?;
-        let cmap = f.data[coff..coff + f.tables[b"cmap"].1].to_vec();
+        let (coff, clen) = f.table_at(b"cmap").ok_or(Error::Missing("cmap"))?;
+        let cmap = f.data[coff..coff + clen].to_vec();
         let cmap = &cmap[..];
         let mut best: Option<(u32, usize)> = None;
         for i in 0..u16be(cmap, 2) as usize {
@@ -287,7 +305,13 @@ impl Font {
     }
 
     pub fn table(&self, tag: &[u8; 4]) -> Option<&[u8]> {
-        self.tables.get(tag).map(|&(o, l)| &self.data[o..o + l])
+        self.table_at(tag).map(|(o, l)| &self.data[o..o + l])
+    }
+
+    /// Where table `tag` is in the file: offset and length.
+    fn table_at(&self, tag: &[u8; 4]) -> Option<(usize, usize)> {
+        let t = u32::from_be_bytes(*tag);
+        self.tables.binary_search_by_key(&t, |e| e.0).ok().map(|k| (self.tables[k].1, self.tables[k].2))
     }
 
     /// The glyph for a character followed by a variation selector (U+FE00..FE0F, U+E0100..E01EF, Mongolian's

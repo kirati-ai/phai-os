@@ -242,7 +242,7 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
         }
     }
     let gdef = font.table(b"GDEF").unwrap_or(&[]);
-    let gsub = font.table(b"GSUB").map(|t| Table::new(t, gdef, false).with_coords(font.coords()).right_to_left(rtl));
+    let gsub = font.table(b"GSUB").map(|t| Table::new(t, gdef, false).with_coords(font.coords()).with_lookups(font.lookups(false)).right_to_left(rtl));
     let rules = match &plan.complex {
         Complex::Indic(_) => {
             indic::vowel_constraints(&iso, &mut chars);
@@ -312,7 +312,10 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
         .zip(&forms)
         .zip(&variant)
         .map(|(((&(g, cl), &(c, _)), &mask), &var)| {
-            let id = var.unwrap_or_else(|| font.glyph(g));
+            let (id, space) = match var {
+                Some(v) => (v, 0),
+                None => glyph_or_stand_in(font, g),
+            };
             let class = if has_classes { crate::ot::Gdef(gdef).class(id) } else if ucd::mn(c) && !ucd::shaping_ignorable(c) { 3 } else { 1 };
             // invisible glyphs skipped over by GPOS's matching, and by GSUB's but ZWJ and ZWNJ
             let ign = ignorable_bits(c);
@@ -324,7 +327,7 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
             // a mark's class for placing it by its box (none for what is not a mark)
             let (umark, mn) = (ucd::mark(c), ucd::mn(c));
             let cc = if !umark { 0 } else if plan.fallback_marks && mn { crate::fallback::recategorize(c, modified_class(c)) } else { modified_class(c) };
-            Info { id, cluster: cl, class, mask, ign, cat, ipos, letter: ucd::letter_mark_or_format(c), cc, umark, mn, ..Default::default() }
+            Info { id, cluster: cl, class, mask, ign, cat, ipos, letter: ucd::letter_mark_or_format(c), cc, umark, mn, space, ..Default::default() }
         })
         .collect();
     unhide_cgj(&props, &mut buf);
@@ -338,8 +341,10 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
     }
     for (lookups, pause) in &plan.stages {
         if let Some(g) = &gsub {
+            // the glyphs' digest, made again after a lookup that ran (the pauses come after)
+            let mut held = None;
             for &(l, v, feat) in lookups {
-                g.substitute_value(l, &mut buf, v, &feat);
+                g.substitute_in(l, &mut buf, v, &feat, &mut held);
             }
         }
         // the pauses run with no GSUB too (syllables, reordering, dotted circles)
@@ -379,6 +384,10 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
         .iter()
         .map(|g| if vertical { Pos { y_adv: -font.varied_v_advance(g.id).unwrap_or(line), ..Default::default() } } else { Pos { x_adv: font.varied_advance(g.id), ..Default::default() } })
         .collect();
+    // spaces drawn with the space glyph take their own widths (not a ligature's)
+    if buf.iter().any(|g| g.space != 0) {
+        fallback_spaces(font, &buf, &mut pos, vertical, line);
+    }
     // marks lose their widths before GPOS (Myanmar, USE) or after it (most), or keep them (Indic, Khmer,
     // morx's scripts); moved back by their width when nothing else places them, as HarfBuzz does
     let adjust = plan.adjust && !rtl;
@@ -398,9 +407,10 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
         zero(&buf, &mut pos);
     }
     if let Some(t) = font.table(b"GPOS") {
-        let gpos = Table::new(t, gdef, true).with_coords(font.coords()).right_to_left(rtl);
+        let gpos = Table::new(t, gdef, true).with_coords(font.coords()).with_lookups(font.lookups(true)).right_to_left(rtl);
+        let held = crate::ot::buffer_digest(&buf);
         for &l in &plan.gpos {
-            gpos.position(l, &buf, &mut pos);
+            gpos.position_in(l, &buf, &mut pos, &crate::ot::Feat::default(), &held);
         }
     }
     // a font with no kerning in GPOS: its `kern` table, if kerning is on
@@ -462,17 +472,29 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
         };
     }
     let half = |id: u16| font.varied_advance(id) / 2;
+    // top to bottom, from each glyph's vertical origin (the middle of its width; VORG, its top phantom
+    // point, or its ink centred in the line); an invisible character has none (HarfBuzz zeroes it after
+    // taking the origins away). A mark attached to a glyph takes that glyph's origin, not its own: its
+    // offset is the anchors' difference from the glyph it sits on (HarfBuzz sets it so, over the mark's
+    // own origin, then adds the base's offset)
+    let mut origin = vec![(0i32, 0i32); if vertical { n } else { 0 }];
+    if vertical {
+        for i in 0..n {
+            origin[i] = match pos[i].attach {
+                Some((j, _, _)) if j < i => origin[j],
+                _ if buf[i].ign & crate::ot::IGN_DEFAULT != 0 => (0, 0),
+                _ => (half(buf[i].id), font.v_origin(buf[i].id)),
+            };
+        }
+    }
     order
         .into_iter()
         .filter(|&i| keep[i])
         .map(|i| {
             let (mut xo, mut yo) = (abs[i].0 - pen[i].0, abs[i].1 - pen[i].1);
-            // an invisible character has no origin (HarfBuzz zeroes it after taking the origins away)
-            if vertical && buf[i].ign & crate::ot::IGN_DEFAULT == 0 {
-                // from the glyph's vertical origin (the middle of its width; VORG, its top phantom point,
-                // or its ink centred in the line)
-                xo -= half(buf[i].id);
-                yo -= font.v_origin(buf[i].id);
+            if vertical {
+                xo -= origin[i].0;
+                yo -= origin[i].1;
             }
             ShapedGlyph { id: buf[i].id, cluster: buf[i].cluster, x_advance: pos[i].x_adv, y_advance: pos[i].y_adv, x_offset: xo, y_offset: yo }
         })
@@ -1323,6 +1345,75 @@ fn add_user(plan: &mut [Stage], user: &[([u8; 4], u32)]) {
     }
 }
 
+/// The glyph for character `c`, or HarfBuzz's stand-in when the font has none (and nothing decomposed
+/// it): a space (Zs) with a width of its own drawn with the font's space glyph, its kind returned for
+/// [`fallback_spaces`]; U+2011 NON-BREAKING HYPHEN drawn with U+2010 HYPHEN's glyph.
+fn glyph_or_stand_in(font: &Font, c: char) -> (u16, u8) {
+    let id = font.glyph(c);
+    if id != 0 {
+        return (id, 0);
+    }
+    let kind = ucd::space_fallback(c);
+    if kind != 0 {
+        let space = font.glyph(' ');
+        if space != 0 {
+            return (space, kind);
+        }
+    }
+    if c == '\u{2011}' {
+        return (font.glyph('\u{2010}'), 0);
+    }
+    (0, 0)
+}
+
+/// The widths of spaces drawn with the space glyph (HarfBuzz's `fallback_spaces`): a fraction of the em,
+/// 4/18 em, a digit's width, a full stop's (or a comma's), half the space; the space itself as it is.
+fn fallback_spaces(font: &Font, buf: &[Info], pos: &mut [Pos], vertical: bool, line: i32) {
+    use ucd::space_kind as k;
+    let em = font.units_per_em as i32;
+    let width_of = |g: u16| if vertical { -font.varied_v_advance(g).unwrap_or(line) } else { font.varied_advance(g) };
+    for (g, p) in buf.iter().zip(pos.iter_mut()) {
+        if g.space == 0 || g.done & crate::ot::LIGATED != 0 {
+            continue;
+        }
+        let set = |p: &mut Pos, length: i32| if vertical { p.y_adv = -length } else { p.x_adv = length };
+        match g.space {
+            k::EM | k::EM_2 | k::EM_3 | k::EM_4 | k::EM_5 | k::EM_6 | k::EM_16 => set(p, (em + g.space as i32 / 2) / g.space as i32),
+            k::EM_4_18 => set(p, (em as i64 * 4 / 18) as i32),
+            k::FIGURE => {
+                if let Some(d) = ('0'..='9').map(|d| font.glyph(d)).find(|&d| d != 0) {
+                    let w = width_of(d);
+                    if vertical { p.y_adv = w } else { p.x_adv = w }
+                }
+            }
+            k::PUNCTUATION => {
+                let d = Some(font.glyph('.')).filter(|&d| d != 0).or(Some(font.glyph(',')).filter(|&d| d != 0));
+                if let Some(d) = d {
+                    let w = width_of(d);
+                    if vertical { p.y_adv = w } else { p.x_adv = w }
+                }
+            }
+            k::NARROW => {
+                if vertical { p.y_adv /= 2 } else { p.x_adv /= 2 }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A shaper's own value for feature `t`, over the caller's (HarfBuzz's `override_features`): set where
+/// the plan has it, added to the last stage when it has not and the value turns it on.
+fn force(plan: &mut [Stage], t: &[u8; 4], value: u32) {
+    let mut found = false;
+    for f in plan.iter_mut().flat_map(|s| s.feats.iter_mut()).filter(|f| &f.tag == t) {
+        f.value = value;
+        found = true;
+    }
+    if !found && value != 0 {
+        plan.last_mut().unwrap().feats.push(Spec { tag: *t, value, feat: Feat::default() });
+    }
+}
+
 /// GSUB's features in the stages HarfBuzz applies them (OpenType's "Shaping and layout" order): `rvrn`
 /// alone first; then the run's direction; for joining scripts `ccmp`, `locl`, each joining form in its own
 /// stage, `rlig`; then the rest with the caller's. A feature named again stays in its first stage; the
@@ -1369,6 +1460,9 @@ fn indic_plan(user: &[([u8; 4], u32)]) -> Vec<Stage> {
     last.extend([g(b"rlig"), g(b"calt"), g(b"clig"), g(b"rclt")]);
     plan.push(Stage { feats: last, pause: Pause::Clear });
     add_user(&mut plan, user);
+    // HarfBuzz's override, after the caller's: no `liga` (a caller's `liga=1`, as a browser always
+    // asks, is not applied)
+    force(&mut plan, b"liga", 0);
     plan
 }
 
@@ -1462,6 +1556,10 @@ fn khmer_plan(user: &[([u8; 4], u32)]) -> Vec<Stage> {
         stage(last),
     ];
     add_user(&mut plan, user);
+    // HarfBuzz's overrides, after the caller's: `clig` always (the Khmer specification's required
+    // ligatures, also when a browser turns ligatures off for letter-spacing), `liga` never
+    force(&mut plan, b"clig", 1);
+    force(&mut plan, b"liga", 0);
     plan
 }
 

@@ -29,6 +29,9 @@ pub struct Info {
     /// The syllable it belongs to (Indic, Khmer, Myanmar: a feature applied per syllable matches
     /// within it); 0 none.
     pub syllable: u8,
+    /// A space the font has no glyph for, drawn with its space glyph: which width it takes
+    /// (`ucd::space_fallback`); 0 none.
+    pub space: u8,
     /// What GSUB did to it: `SUBSTITUTED`, `LIGATED`, `MULTIPLIED` (a ligature's glyph, one of a
     /// multiple substitution's).
     pub done: u8,
@@ -198,7 +201,46 @@ pub struct Lookup<'a> {
     pub kind: u16,
     flag: u16,
     filter: u16,
-    subs: Vec<&'a [u8]>,
+    /// The table the subtables' offsets count from.
+    t: &'a [u8],
+    subs: Subs<'a>,
+}
+
+/// A lookup's subtables: read once for the font, with digests, or read now (no digests).
+enum Subs<'a> {
+    Cached(&'a [Sub]),
+    Read(Vec<&'a [u8]>),
+}
+
+/// One subtable of a lookup: where it is in the table (after an extension), and the glyphs it can start at.
+#[derive(Debug, Clone, Copy)]
+pub struct Sub {
+    off: u32,
+    digest: Digest,
+}
+
+impl<'a> Lookup<'a> {
+    /// The subtables with their digests.
+    fn subtables(&self) -> impl Iterator<Item = (&'a [u8], Digest)> + '_ {
+        let n = match &self.subs {
+            Subs::Cached(c) => c.len(),
+            Subs::Read(v) => v.len(),
+        };
+        (0..n).map(move |k| match &self.subs {
+            Subs::Cached(c) => (from(self.t, c[k].off as usize), c[k].digest),
+            Subs::Read(v) => (v[k], Digest::ALL),
+        })
+    }
+}
+
+/// A lookup read once for a font (`lookup_infos`): its kind, flags, digest and subtables.
+#[derive(Debug, Clone)]
+pub struct LookupInfo {
+    kind: u16,
+    flag: u16,
+    filter: u16,
+    digest: Digest,
+    subs: Vec<Sub>,
 }
 
 /// GSUB or GPOS.
@@ -222,6 +264,157 @@ pub struct Table<'a> {
     syl: std::cell::Cell<u8>,
     /// A variable font's instance (normalized, `fvar`'s order; empty: the default instance).
     coords: &'a [i16],
+    /// Each lookup read once (`lookup_infos`; empty or None: read when asked, every subtable tried).
+    infos: &'a [Option<LookupInfo>],
+}
+
+/// Which glyphs a set may hold, as HarfBuzz's set digest: three 64-bit masks over the glyph id shifted by
+/// 4, 0 and 9 bits; a glyph whose three bits are all set may be in it, any other is surely not. Made
+/// from the coverage tables, asked before a lookup is tried, so most are passed over at once.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Digest([u64; 3]);
+
+const DIGEST_SHIFTS: [u32; 3] = [4, 0, 9];
+
+impl Digest {
+    /// Everything (a table that could not be read).
+    pub const ALL: Digest = Digest([u64::MAX; 3]);
+
+    pub fn add(&mut self, g: u16) {
+        for (m, s) in self.0.iter_mut().zip(DIGEST_SHIFTS) {
+            *m |= 1u64 << ((g as u32 >> s) & 63);
+        }
+    }
+
+    /// Glyphs `a` to `b` (inclusive).
+    pub fn add_range(&mut self, a: u16, b: u16) {
+        if b < a {
+            return;
+        }
+        for (m, s) in self.0.iter_mut().zip(DIGEST_SHIFTS) {
+            let (lo, hi) = (a as u32 >> s, b as u32 >> s);
+            if hi - lo >= 63 {
+                *m = u64::MAX;
+            } else {
+                let (lo, hi) = (lo & 63, hi & 63);
+                // the bits from lo to hi, around the end of the mask when hi < lo
+                let upto = |k: u32| if k == 63 { u64::MAX } else { (1u64 << (k + 1)) - 1 };
+                *m |= if lo <= hi { upto(hi) & !((1u64 << lo) - 1) } else { upto(hi) | !((1u64 << lo) - 1) };
+            }
+        }
+    }
+
+    pub fn may_have(&self, g: u16) -> bool {
+        self.0.iter().zip(DIGEST_SHIFTS).all(|(m, s)| m & (1u64 << ((g as u32 >> s) & 63)) != 0)
+    }
+
+    /// Whether the two may hold a glyph in common.
+    pub fn may_meet(&self, o: &Digest) -> bool {
+        self.0.iter().zip(o.0).all(|(a, b)| a & b != 0)
+    }
+
+    pub fn union(&mut self, o: &Digest) {
+        for (a, b) in self.0.iter_mut().zip(o.0) {
+            *a |= b;
+        }
+    }
+
+    /// A coverage table's glyphs (formats 1 and 2); everything for another format.
+    fn add_coverage(&mut self, t: &[u8], work: &mut usize) {
+        let n = u16be(t, 2) as usize;
+        match u16be(t, 0) {
+            1 => {
+                let n = n.min(t.len().saturating_sub(4) / 2);
+                *work = work.saturating_sub(n);
+                for k in 0..n {
+                    self.add(u16be(t, 4 + k * 2));
+                }
+            }
+            2 => {
+                let n = n.min(t.len().saturating_sub(4) / 6);
+                *work = work.saturating_sub(n);
+                for k in 0..n {
+                    self.add_range(u16be(t, 4 + k * 6), u16be(t, 6 + k * 6));
+                }
+            }
+            _ => *self = Digest::ALL,
+        }
+    }
+}
+
+/// Each lookup of a GSUB or GPOS table read once: its subtables (extensions followed) and the glyphs
+/// each can start at (its coverage; a context's first input coverage), the lookup's digest their union.
+/// What cannot be read is everything. Past a budget of work proportional to the table's size (a hostile
+/// font sharing one huge coverage, or one lookup's thousands of subtables, between thousands of
+/// lookups), the lookups left are None: read when asked, as without this.
+pub fn lookup_infos(t: &[u8], gpos: bool) -> Vec<Option<LookupInfo>> {
+    let ll = from(t, u16be(t, 8) as usize);
+    let n = (u16be(ll, 0) as usize).min(ll.len().saturating_sub(2) / 2);
+    let mut work = t.len().max(1 << 16) * 4;
+    let ext = if gpos { 9 } else { 7 };
+    let (context, chained) = if gpos { (7, 8) } else { (5, 6) };
+    let base = ll.as_ptr() as usize - t.as_ptr() as usize;
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let lo = u16be(ll, 2 + i * 2) as usize;
+        let l = from(ll, lo);
+        let (mut kind, flag, listed) = (u16be(l, 0), u16be(l, 2), u16be(l, 4) as usize);
+        let filter = if flag & 0x10 != 0 { u16be(l, 6 + listed * 2) } else { 0 };
+        // offsets past the lookup's end are not read (`lookup` reads them as 0: the lookup itself)
+        let subs = listed.min(l.len().saturating_sub(6) / 2);
+        if work < subs + 1 {
+            work = 0;
+            out.push(None);
+            continue;
+        }
+        work -= subs + 1;
+        let is_ext = kind == ext;
+        let mut info = LookupInfo { kind, flag, filter, digest: Digest::default(), subs: Vec::with_capacity(subs) };
+        for k in 0..subs {
+            let mut off = base + lo + u16be(l, 6 + k * 2) as usize;
+            let mut real = kind;
+            if is_ext {
+                let e = from(t, off);
+                real = u16be(e, 2);
+                off = off.saturating_add(u32be(e, 4) as usize);
+                if k == 0 {
+                    kind = real;
+                    info.kind = real;
+                } else if real != kind {
+                    continue; // as `lookup`: the spec says they are all one kind
+                }
+            }
+            if off > t.len() || off > u32::MAX as usize {
+                continue;
+            }
+            let s = from(t, off);
+            let cov = match (real, u16be(s, 0)) {
+                (k, 3) if k == context => u16be(s, 6),
+                (k, 3) if k == chained => u16be(s, 6 + u16be(s, 2) as usize * 2),
+                (k, 1 | 2) if (1..=8).contains(&k) && k != ext => u16be(s, 2),
+                _ => 0,
+            };
+            let mut d = Digest::default();
+            if cov == 0 || work == 0 {
+                d = Digest::ALL;
+            } else {
+                d.add_coverage(from(s, cov as usize), &mut work);
+            }
+            info.digest.union(&d);
+            info.subs.push(Sub { off: off as u32, digest: d });
+        }
+        out.push(Some(info));
+    }
+    out
+}
+
+/// The digest of the glyphs in `buf`.
+pub(crate) fn buffer_digest(buf: &[Info]) -> Digest {
+    let mut d = Digest::default();
+    for g in buf {
+        d.add(g.id);
+    }
+    d
 }
 
 /// Steps and growth one shaping may take per glyph of text, and at least (the factors HarfBuzz
@@ -232,11 +425,26 @@ const LEAST: usize = 16384;
 
 impl<'a> Table<'a> {
     pub fn new(t: &'a [u8], gdef: &'a [u8], gpos: bool) -> Table<'a> {
-        Table { t, gdef: Gdef(gdef), gpos, ops: std::cell::Cell::new(usize::MAX), max_len: std::cell::Cell::new(usize::MAX), alt: std::cell::Cell::new(1), rtl: false, lig_ids: std::cell::Cell::new(0), feat: std::cell::Cell::new(Feat::default()), syl: std::cell::Cell::new(0), coords: &[] }
+        Table { t, gdef: Gdef(gdef), gpos, ops: std::cell::Cell::new(usize::MAX), max_len: std::cell::Cell::new(usize::MAX), alt: std::cell::Cell::new(1), rtl: false, lig_ids: std::cell::Cell::new(0), feat: std::cell::Cell::new(Feat::default()), syl: std::cell::Cell::new(0), coords: &[], infos: &[] }
     }
 
     /// At a variable font's instance: its feature variations, and GPOS's deltas from GDEF's item
     /// variation store.
+    /// With each lookup read once (`Font::lookups`): lookups and subtables passed over for the glyphs
+    /// they cannot apply to. `infos` must have been read from this same table.
+    pub fn with_lookups(mut self, infos: &'a [Option<LookupInfo>]) -> Self {
+        self.infos = infos;
+        self
+    }
+
+    /// The digest of lookup `li` (everything when it was not read before).
+    fn digest(&self, li: u16) -> Digest {
+        match self.infos.get(li as usize) {
+            Some(Some(l)) => l.digest,
+            _ => Digest::ALL,
+        }
+    }
+
     pub fn with_coords(mut self, coords: &'a [i16]) -> Self {
         self.coords = coords;
         self
@@ -379,6 +587,15 @@ impl<'a> Table<'a> {
     }
 
     pub fn lookup(&self, i: u16) -> Option<Lookup<'a>> {
+        if let Some(Some(l)) = self.infos.get(i as usize) {
+            // the steps reading it would have taken, so a broken font's budget runs out as before
+            for _ in 0..l.subs.len() {
+                if !self.step() {
+                    break;
+                }
+            }
+            return Some(Lookup { kind: l.kind, flag: l.flag, filter: l.filter, t: self.t, subs: Subs::Cached(&l.subs) });
+        }
         let ll = from(self.t, u16be(self.t, 8) as usize);
         if i >= u16be(ll, 0) {
             return None;
@@ -408,7 +625,7 @@ impl<'a> Table<'a> {
             }
             subs.push(s);
         }
-        Some(Lookup { kind, flag, filter, subs })
+        Some(Lookup { kind, flag, filter, t: self.t, subs: Subs::Read(subs) })
     }
 
     /// Whether a glyph is passed over while matching after (or before) the first: 2 yes (the lookup's
@@ -499,18 +716,25 @@ impl<'a> Table<'a> {
         let g = buf[i].id;
         // reads a rule: backtrack, input (first glyph already matched), lookahead, records
         let run = |back: &dyn Fn(usize, u16) -> bool, nb: usize, input: &dyn Fn(usize, u16) -> bool, ni: usize, ahead: &dyn Fn(usize, u16) -> bool, na: usize| -> Option<Vec<usize>> {
-            let mut pos = vec![i];
+            // matched first, the input's places kept only when the whole rule matches (most rules tried do
+            // not: no allocation for them); `find` gives the same places the second time
+            let mut last = i;
             for k in 1..ni {
-                let j = self.find(l, buf, *pos.last()?, true, false, Some(&|g| input(k, g)))?;
-                pos.push(j);
+                last = self.find(l, buf, last, true, false, Some(&|g| input(k, g)))?;
             }
             let mut j = i;
             for k in 0..nb {
                 j = self.find(l, buf, j, false, true, Some(&|g| back(k, g)))?;
             }
-            let mut j = *pos.last()?;
+            let mut j = last;
             for k in 0..na {
                 j = self.find(l, buf, j, true, true, Some(&|g| ahead(k, g)))?;
+            }
+            let mut pos = Vec::with_capacity(ni.max(1));
+            pos.push(i);
+            for k in 1..ni {
+                let j = self.find(l, buf, *pos.last()?, true, false, Some(&|g| input(k, g)))?;
+                pos.push(j);
             }
             Some(pos)
         };
@@ -609,7 +833,7 @@ impl<'a> Table<'a> {
         let Some(&g0) = glyphs.first() else { return false };
         let n = glyphs.len();
         let cov = |s: &[u8], at: usize, g: u16| coverage(from(s, u16be(s, at) as usize), g).is_some();
-        l.subs.iter().any(|s| {
+        let any = l.subtables().any(|(s, _)| {
             let fmt = u16be(s, 0);
             match (l.kind, fmt) {
                 (1..=3, _) | (8, _) => n == 1 && cov(s, 2, g0),
@@ -659,7 +883,8 @@ impl<'a> Table<'a> {
                 }
                 _ => false,
             }
-        })
+        });
+        any
     }
 
     /// The language system the font's table has for the first of `scripts` it knows (else DFLT, dflt,
@@ -714,7 +939,18 @@ impl<'a> Table<'a> {
     /// The same with the feature's value (an alternate substitution takes alternate `value`, counted
     /// from 1), applied as `feat` says (the glyphs it is on: Arabic's joining forms, Indic's half forms...).
     pub fn substitute_value(&self, li: u16, buf: &mut Vec<Info>, value: u32, feat: &Feat) {
+        self.substitute_in(li, buf, value, feat, &mut None);
+    }
+
+    /// `substitute_value` with the buffer's digest kept between lookups: made when None, cleared when
+    /// this lookup ran (its glyphs may have changed). Whoever changes `buf` otherwise clears it too.
+    pub fn substitute_in(&self, li: u16, buf: &mut Vec<Info>, value: u32, feat: &Feat, held: &mut Option<Digest>) {
         self.budget(buf.len());
+        let digest = self.digest(li);
+        if !digest.may_meet(held.get_or_insert_with(|| buffer_digest(buf))) {
+            return;
+        }
+        *held = None;
         let Some(l) = self.lookup(li) else { return };
         self.alt.set(value.max(1));
         self.feat.set(*feat);
@@ -725,7 +961,7 @@ impl<'a> Table<'a> {
             let mut i = buf.len();
             while i > 0 && self.ops.get() > 0 {
                 i -= 1;
-                if !self.skip_props(&l, &buf[i]) && on(&buf[i]) {
+                if digest.may_have(buf[i].id) && !self.skip_props(&l, &buf[i]) && on(&buf[i]) {
                     self.subst_at(&l, buf, i, 0);
                 }
             }
@@ -733,7 +969,7 @@ impl<'a> Table<'a> {
         }
         let mut i = 0;
         while i < buf.len() && self.ops.get() > 0 {
-            if self.skip_props(&l, &buf[i]) || !on(&buf[i]) {
+            if !digest.may_have(buf[i].id) || self.skip_props(&l, &buf[i]) || !on(&buf[i]) {
                 i += 1;
                 continue;
             }
@@ -748,7 +984,10 @@ impl<'a> Table<'a> {
         }
         self.syl.set(if self.feat.get().per_syllable { buf[i].syllable } else { 0 });
         let g = buf[i].id;
-        for s in &l.subs {
+        for (s, d) in l.subtables() {
+            if !d.may_have(g) {
+                continue;
+            }
             if !self.step() {
                 return None;
             }
@@ -948,7 +1187,16 @@ impl<'a> Table<'a> {
 
     /// The same applied as `feat` says.
     pub fn position_with(&self, li: u16, buf: &[Info], pos: &mut [Pos], feat: &Feat) {
+        self.position_in(li, buf, pos, feat, &buffer_digest(buf));
+    }
+
+    /// `position_with` given the digest of `buf`'s glyphs (positioning does not change them).
+    pub fn position_in(&self, li: u16, buf: &[Info], pos: &mut [Pos], feat: &Feat, held: &Digest) {
         self.budget(buf.len());
+        let digest = self.digest(li);
+        if !digest.may_meet(held) {
+            return;
+        }
         let Some(l) = self.lookup(li) else { return };
         self.feat.set(*feat);
         let f = *feat;
@@ -956,7 +1204,7 @@ impl<'a> Table<'a> {
             if self.ops.get() == 0 {
                 break;
             }
-            if !self.skip_props(&l, &buf[i]) && (f.mask == u32::MAX || buf[i].mask & f.mask != 0) {
+            if digest.may_have(buf[i].id) && !self.skip_props(&l, &buf[i]) && (f.mask == u32::MAX || buf[i].mask & f.mask != 0) {
                 self.pos_at(&l, buf, pos, i, 0);
             }
         }
@@ -1016,7 +1264,10 @@ impl<'a> Table<'a> {
         }
         self.syl.set(if self.feat.get().per_syllable { buf[i].syllable } else { 0 });
         let g = buf[i].id;
-        for s in &l.subs {
+        for (s, d) in l.subtables() {
+            if !d.may_have(g) {
+                continue;
+            }
             if !self.step() {
                 return false;
             }

@@ -292,6 +292,63 @@ fn morx_features_match_the_reference() {
     assert!(bad.is_empty(), "{} of {words} differ:\n{}", bad.len(), bad.iter().take(30).cloned().collect::<Vec<_>>().join("\n"));
 }
 
+/// Spaces and a hyphen the font lacks (tests/space-words, from WPT css-text's failing tests): U+2000-200A,
+/// 202F, 205F and 3000 drawn with the space glyph at their own widths (an em's fraction, a digit's, a
+/// full stop's, half a space), U+2011 with U+2010's glyph, as HarfBuzz; across and top to bottom.
+/// Against HarfRust.
+#[test]
+fn spaces_the_font_lacks_match_the_reference() {
+    use phai_font::shaper::Direction::*;
+    let (words, bad) = compare(
+        "space-words",
+        &[
+            ("noto", "NotoSansThai-Regular.ttf", LeftToRight),
+            ("noto-ttb", "NotoSansThai-Regular.ttf", TopToBottom),
+            ("leelawui", "C:/Windows/Fonts/LeelawUI.ttf", LeftToRight),
+            ("arial", "C:/Windows/Fonts/arial.ttf", LeftToRight),
+        ],
+    );
+    assert!(words >= 100, "{words}");
+    assert!(bad.is_empty(), "{} of {words} differ:\n{}", bad.len(), bad.iter().take(30).cloned().collect::<Vec<_>>().join("\n"));
+}
+
+/// Thai top to bottom (tests/thai-vertical-words, ด4's words): each glyph from its vertical origin, and a
+/// mark from the origin of the glyph it sits on (a tone mark on a vowel on a letter: the letter's), as
+/// HarfBuzz. In six fonts, one variable. Against HarfRust.
+#[test]
+fn thai_top_to_bottom_matches_the_reference() {
+    use phai_font::shaper::Direction::*;
+    let (words, bad) = compare(
+        "thai-vertical-words",
+        &[
+            ("noto", "NotoSansThai-Regular.ttf", TopToBottom),
+            ("sarabun", "google-thai/sarabun/Sarabun-Regular.ttf", TopToBottom),
+            ("kanit", "google-thai/kanit/Kanit-Regular.ttf", TopToBottom),
+            ("notoserif", "google-thai/notoserifthai/NotoSerifThai[wdth,wght].ttf", TopToBottom),
+            ("leelawui", "C:/Windows/Fonts/LeelawUI.ttf", TopToBottom),
+            ("tahoma", "C:/Windows/Fonts/tahoma.ttf", TopToBottom),
+        ],
+    );
+    assert!(words >= 4 * 80, "{words}");
+    assert!(bad.is_empty(), "{} of {words} differ:\n{}", bad.len(), bad.iter().take(30).cloned().collect::<Vec<_>>().join("\n"));
+}
+
+/// Khmer with the features Servo asks (liga and clig on) and with ligatures turned off (CSS
+/// font-variant-ligatures: none): HarfBuzz's Khmer shaper forces clig on and liga off over what is
+/// asked (tests/khmer-feature-words, from WPT's letter-spacing-ligatures). Against HarfRust.
+#[test]
+fn khmer_features_asked_match_the_reference() {
+    use phai_font::shaper::Direction::*;
+    let (words, bad) = compare(
+        "khmer-feature-words",
+        &[
+            ("leelawui-off", "C:/Windows/Fonts/LeelawUI.ttf!liga=0,clig=0,dlig=0,hlig=0,calt=0", LeftToRight),
+            ("leelawui-servo", "C:/Windows/Fonts/LeelawUI.ttf!liga=1,clig=1", LeftToRight),
+        ],
+    );
+    assert!(bad.is_empty(), "{} of {words} differ:\n{}", bad.len(), bad.iter().take(30).cloned().collect::<Vec<_>>().join("\n"));
+}
+
 /// Marks in fonts with no GPOS to place them (tests/mark-fallback-words): placed by their boxes as
 /// HarfBuzz does (above, below, beside, stacked, on a ligature's component), by the default, Hebrew and
 /// Arabic shapers; Thai's keeps them where the font draws them. Fonts with GPOS hidden (and once GDEF, so

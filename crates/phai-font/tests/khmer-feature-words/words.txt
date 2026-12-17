@@ -1,0 +1,10 @@
+# Khmer words where HarfBuzz forces clig on and liga off over what is asked (its Khmer shaper's override features)
+ស
+សា
+សាហ
+សាហា
+ហ
+ហា
+ា
+ាហ
+ាហា
