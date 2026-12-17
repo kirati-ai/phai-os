@@ -1580,6 +1580,10 @@ impl<S: Read + Write> Read for Tls<S> {
                 Err(Error::Io(e)) if e.kind() == io::ErrorKind::UnexpectedEof => {
                     self.closed = true;
                 }
+                // nothing more to read now, kept as its kind so a caller that feeds the records
+                // itself can wait and call again. Safe only when the source gives whole records
+                // (a record cut by a timeout would be lost): phai-browser's bridge does so.
+                Err(Error::Io(e)) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted) => return Err(e),
                 Err(e) => return Err(io::Error::other(e.to_string())),
             }
         }

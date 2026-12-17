@@ -109,3 +109,29 @@ fn an_accepted_certificate_opens_only_its_host_and_only_its_bytes() {
     let addr = serve(thief);
     assert!(matches!(connect_tls(sock(&addr), "localhost", &c), Err(Error::BadCertificateVerify)));
 }
+
+#[test]
+fn nothing_to_read_now_is_said_as_would_block_and_the_stream_goes_on() {
+    let p = pki("localhost");
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap().to_string();
+    let cfg_s = p.cfg.clone();
+    let (go_tx, go_rx) = std::sync::mpsc::channel::<()>();
+    thread::spawn(move || {
+        let (s, _) = l.accept().unwrap();
+        let mut t = Tls::accept(s, &cfg_s).unwrap();
+        go_rx.recv().unwrap();
+        t.write_all(b"ping").unwrap();
+        t.flush().unwrap();
+        thread::sleep(Duration::from_millis(500));
+    });
+    let mut s = connect_tls(sock(&addr), "localhost", &cfg(vec![Cert::parse(&p.ca).unwrap()])).unwrap();
+    s.get_ref().set_nonblocking(true).unwrap();
+    let mut b = [0u8; 16];
+    let e = s.read(&mut b).unwrap_err();
+    assert_eq!(e.kind(), std::io::ErrorKind::WouldBlock, "{e}");
+    go_tx.send(()).unwrap();
+    thread::sleep(Duration::from_millis(200));
+    let n = s.read(&mut b).unwrap();
+    assert_eq!(&b[..n], b"ping");
+}
