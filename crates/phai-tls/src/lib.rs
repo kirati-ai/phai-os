@@ -23,7 +23,7 @@ pub mod starttls;
 // The asking side with TLS 1.2 for older servers and revocation (OCSP stapled or asked, CRLs),
 // on the machine's roots (Windows' ROOT store too): `phai_tls::connect(tcp, host, &Config)`.
 pub use client::revoke::Revocation;
-pub use client::{connect, Config, Stream, Suite};
+pub use client::{connect, Config, Stream, Suite, Versions};
 
 use phai_crypto::ecdsa::Curve;
 use phai_crypto::mac::{hkdf_expand_with, hkdf_extract_with, hmac, Digest, Hash};
@@ -98,6 +98,9 @@ const SUITES: [u16; 3] = [AES_128_GCM_SHA256, AES_256_GCM_SHA384, CHACHA20_POLY1
 const X25519_GROUP: u16 = 0x001d;
 const SECP256R1_GROUP: u16 = 0x0017;
 const SECP384R1_GROUP: u16 = 0x0018;
+
+/// The longest handshake message taken (a certificate chain is some kilobytes; 4.4.2 allows 16 MiB).
+const MAX_HANDSHAKE: usize = 1 << 20;
 
 /// The hash a cipher suite's key schedule runs on (B.4).
 pub fn suite_hash(suite: u16) -> Hash {
@@ -377,6 +380,24 @@ fn binder_patch(ch: &mut [u8], h: Hash, early: &[u8]) {
     let b = hmac(h, &fk, &h.digest(&ch[..truncated]));
     let n = ch.len();
     ch[n - hl..].copy_from_slice(&b);
+}
+
+/// TLSInnerPlaintext (5.2, 5.4): the content and its real type, the last byte that is not zero
+/// padding. Found by a pass over every byte that takes the same steps whatever the padding is,
+/// so the time does not tell how much padding the sender chose (5.4 asks for this). None when the
+/// record is all zeros.
+pub(crate) fn inner_plaintext(mut inner: Vec<u8>) -> Option<(u8, Vec<u8>)> {
+    let mut end = 0usize; // one past the type byte
+    for (i, &b) in inner.iter().enumerate() {
+        let nonzero = ((b as usize) | (b as usize).wrapping_neg()) >> (usize::BITS - 1);
+        end ^= (end ^ (i + 1)) & nonzero.wrapping_neg();
+    }
+    if end == 0 {
+        return None;
+    }
+    let kind = inner[end - 1];
+    inner.truncate(end - 1);
+    Some((kind, inner))
 }
 
 /// Two MACs compared in time that does not depend on where they differ (the audit's CRITICAL-02:
@@ -763,19 +784,27 @@ impl<S: Read + Write> Tls<S> {
         let mut body = vec![0u8; len];
         self.io.read_exact(&mut body)?;
         let (kind, data) = match (h[0], self.read_keys.as_mut()) {
-            (20, _) => return Ok(()), // ChangeCipherSpec: ignored (5)
+            // ChangeCipherSpec (5, D.4): ignored, when it is the one byte 1 and unprotected
+            (20, _) if body == [1] => return Ok(()),
+            (20, _) => return proto("a change_cipher_spec that is not the byte 1"),
             (23, Some(k)) => {
-                let mut inner = k.open(&h, &body).ok_or(Error::BadRecord)?;
-                while inner.last() == Some(&0) {
-                    inner.pop();
-                }
-                let kind = inner.pop().ok_or(Error::BadRecord)?;
-                (kind, inner)
+                let inner = k.open(&h, &body).ok_or(Error::BadRecord)?;
+                inner_plaintext(inner).ok_or(Error::BadRecord)?
             }
-            (k, _) => (k, body),
+            // 5: once keys are in use every record is protected; a plain handshake message or
+            // alert then is someone else's (a forged close_notify would cut the data short unseen)
+            (_, Some(_)) => return proto("an unprotected record after the keys changed"),
+            (k, None) => (k, body),
         };
         match kind {
-            22 => self.hs_buf.extend_from_slice(&data),
+            22 => {
+                self.hs_buf.extend_from_slice(&data);
+                // a message that claims up to 16 MiB would be gathered record by record: the
+                // ceiling is checked as soon as its length is known (server and client alike)
+                if self.hs_buf.len() >= 4 && u24(&self.hs_buf[1..4]) > MAX_HANDSHAKE {
+                    return proto("a handshake message too long");
+                }
+            }
             23 => self.app_buf.extend_from_slice(&data),
             21 => {
                 if data.len() >= 2 && data[1] == 0 {
@@ -1140,3 +1169,5 @@ mod tests {
 
 #[cfg(test)]
 mod certtests;
+#[cfg(test)]
+pub(crate) mod rfc8448tests;

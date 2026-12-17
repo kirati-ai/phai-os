@@ -304,12 +304,12 @@ fn ecdsa_secp384r1_sha384_p1363() {
     ecdsa_file("ecdsa_secp384r1_sha384_p1363", ecdsa::Curve::p384(), 48, sha384, true);
 }
 
-fn rsa_hash(name: &str) -> rsa::Hash {
+fn rsa_hash(name: &str) -> Option<rsa::Hash> {
     match name {
-        "SHA-256" => rsa::Hash::Sha256,
-        "SHA-384" => rsa::Hash::Sha384,
-        "SHA-512" => rsa::Hash::Sha512,
-        h => panic!("hash {h}"),
+        "SHA-256" => Some(rsa::Hash::Sha256),
+        "SHA-384" => Some(rsa::Hash::Sha384),
+        "SHA-512" => Some(rsa::Hash::Sha512),
+        _ => None,
     }
 }
 
@@ -319,7 +319,10 @@ fn rsa_file(file: &str, pss: bool) {
     for (g, c) in cases(&j) {
         let k = g.get("publicKey");
         let key = rsa::PublicKey { n: k.hex("modulus"), e: k.hex("publicExponent") };
-        let h = rsa_hash(g.get("sha").str());
+        let Some(h) = rsa_hash(g.get("sha").str()) else {
+            t.skip(c, "a hash rsa does not take (SHA-1, SHA-224, SHA-512/t; TLS signs with none of them)");
+            continue;
+        };
         if pss {
             let h_len = h.digest(&[]).len();
             if g.get("mgfSha").str() != g.get("sha").str() || g.get("sLen").num() != h_len {
@@ -362,6 +365,63 @@ fn rsa_pss_2048_sha384() {
 #[test]
 fn rsa_pss_4096_sha512() {
     rsa_file("rsa_pss_4096_sha512_mgf1_64", true);
+}
+
+// ---------------------------------------------------------------- what TLS certificates also use (2026-12-17)
+// A certificate's signature names its hash apart from its key's curve or size (a P-384 key over
+// SHA-256, RSA-8192): phai-tls checks chains with these.
+
+fn sha512(m: &[u8]) -> Vec<u8> {
+    sha512::Sha512::digest(m).to_vec()
+}
+
+#[test]
+fn ecdsa_secp256r1_sha512_der() {
+    ecdsa_file("ecdsa_secp256r1_sha512", ecdsa::Curve::p256(), 32, sha512, false);
+}
+
+#[test]
+fn ecdsa_secp256r1_sha512_p1363() {
+    ecdsa_file("ecdsa_secp256r1_sha512_p1363", ecdsa::Curve::p256(), 32, sha512, true);
+}
+
+#[test]
+fn ecdsa_secp384r1_sha256_der() {
+    ecdsa_file("ecdsa_secp384r1_sha256", ecdsa::Curve::p384(), 48, sha256, false);
+}
+
+#[test]
+fn ecdsa_secp384r1_sha512_der() {
+    ecdsa_file("ecdsa_secp384r1_sha512", ecdsa::Curve::p384(), 48, sha512, false);
+}
+
+#[test]
+fn ecdsa_secp384r1_sha512_p1363() {
+    ecdsa_file("ecdsa_secp384r1_sha512_p1363", ecdsa::Curve::p384(), 48, sha512, true);
+}
+
+#[test]
+fn rsa_pkcs1_every_size_and_hash_tls_uses() {
+    for f in [
+        "rsa_signature_2048_sha384",
+        "rsa_signature_2048_sha512",
+        "rsa_signature_3072_sha256",
+        "rsa_signature_3072_sha512",
+        "rsa_signature_4096_sha256",
+        "rsa_signature_4096_sha384",
+        "rsa_signature_8192_sha256",
+        "rsa_signature_8192_sha384",
+        "rsa_signature_8192_sha512",
+    ] {
+        rsa_file(f, false);
+    }
+}
+
+#[test]
+fn rsa_pss_every_size_and_hash_tls_uses() {
+    for f in ["rsa_pss_3072_sha256_mgf1_32", "rsa_pss_4096_sha256_mgf1_32", "rsa_pss_4096_sha384_mgf1_48", "rsa_pss_misc"] {
+        rsa_file(f, true);
+    }
 }
 
 /// The JSON reader itself: escapes, nesting, and that it refuses what is not JSON.

@@ -40,11 +40,26 @@ pub struct Config {
     pub now: Option<i64>,
     /// Whether to ask if the server's certificate was revoked (OCSP, CRL): revoke.rs.
     pub revocation: crate::client::revoke::Revocation,
+    /// The versions offered: both (the default), or one alone (to test a server, or to refuse
+    /// 1.2 where every server is known to speak 1.3).
+    pub versions: Versions,
+}
+
+/// Which TLS versions a connection may use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Versions {
+    /// TLS 1.3, and 1.2 with a server that speaks nothing newer.
+    #[default]
+    Both,
+    /// TLS 1.3 only: a server that answers 1.2 is refused.
+    Only13,
+    /// TLS 1.2 only (no supported_versions sent): for testing servers' 1.2.
+    Only12,
 }
 
 impl Default for Config {
     fn default() -> Config {
-        Config { alpn: Vec::new(), verify: true, roots: None, now: None, revocation: Default::default() }
+        Config { alpn: Vec::new(), verify: true, roots: None, now: None, revocation: Default::default(), versions: Versions::Both }
     }
 }
 
@@ -322,16 +337,15 @@ impl<S: Read + Write> Stream<S> {
             return Ok((head[0], plain));
         }
         if head[0] != 23 {
-            return Ok((head[0], body));
+            // RFC 8446 5: once keys are in use every record is protected; a plain handshake message
+            // or alert then is someone else's (a forged close_notify would cut the data short unseen)
+            return Err(err(format!("ได้ record ชนิด {} ที่ไม่เข้ารหัสหลังเปลี่ยนกุญแจ / an unprotected record after the keys changed", head[0])));
         }
         let k = self.rd.as_mut().expect("read keys");
         let nonce = k.nonce();
-        let mut plain = k.suite.open(&k.key, &nonce, &head, &body).ok_or_else(|| err("ถอดรหัสข้อมูลจากปลายทางไม่ได้ (bad_record_mac) / a record did not decrypt"))?;
-        // the real type: the last byte that is not padding (5.4)
-        while plain.last() == Some(&0) {
-            plain.pop();
-        }
-        let typ = plain.pop().ok_or_else(|| err("record ว่างทั้งก้อน / a record of padding only"))?;
+        let plain = k.suite.open(&k.key, &nonce, &head, &body).ok_or_else(|| err("ถอดรหัสข้อมูลจากปลายทางไม่ได้ (bad_record_mac) / a record did not decrypt"))?;
+        // the real type: the last byte that is not padding (5.4), found in steps that do not follow it
+        let (typ, plain) = crate::inner_plaintext(plain).ok_or_else(|| err("record ว่างทั้งก้อน / a record of padding only"))?;
         if plain.len() > MAX_PLAIN {
             return Err(err("record ยาวเกิน / record too long"));
         }
@@ -382,6 +396,7 @@ impl<S: Read + Write> Stream<S> {
             }
             match typ {
                 22 => self.hs.extend_from_slice(&body),
+                20 if body != [1] => return Err(err("change_cipher_spec ที่ไม่ใช่ไบต์ 1 / a bad change_cipher_spec")),
                 20 => {
                     // TLS 1.2: the server's keys begin here (RFC 5246 7.1)
                     if let Some(k) = self.rd_next.take() {
@@ -439,6 +454,10 @@ impl<S: Read + Write> Read for Stream<S> {
                     self.hs.extend_from_slice(&body);
                     while self.hs.len() >= 4 {
                         let len = (self.hs[1] as usize) << 16 | (self.hs[2] as usize) << 8 | self.hs[3] as usize;
+                        if len > MAX_HANDSHAKE {
+                            // a message that claims 16 MiB would be gathered record by record
+                            return Err(err("ข้อความ handshake ยาวเกิน / handshake message too long"));
+                        }
                         if self.hs.len() < 4 + len {
                             break;
                         }
@@ -458,7 +477,9 @@ impl<S: Read + Write> Read for Stream<S> {
                         }
                     }
                 }
-                _ => {}
+                // RFC 8446 5, RFC 5246 6.2.1: a record type not known, or change_cipher_spec after the
+                // handshake, ends the connection (unexpected_message)
+                t => return Err(err(format!("ได้ record ชนิด {t} หลัง handshake / unexpected record"))),
             }
         }
         let n = buf.len().min(self.plain.len() - self.at);
@@ -603,7 +624,12 @@ fn client_hello(host: &str, random: &[u8; 32], session: &[u8; 32], share: &Share
         b.extend_from_slice(&list);
         ext(&mut e, 16, &b);
     }
-    ext(&mut e, 43, &[4, 3, 4, 3, 3]);
+    match cfg.versions {
+        Versions::Both => ext(&mut e, 43, &[4, 3, 4, 3, 3]),
+        Versions::Only13 => ext(&mut e, 43, &[2, 3, 4]),
+        // no supported_versions: a hello of TLS 1.2 (RFC 8446 4.2.1)
+        Versions::Only12 => {}
+    }
     // for TLS 1.2: uncompressed points (RFC 8422 5.1.2), the extended master secret (RFC 7627),
     // and that this is a first handshake (RFC 5746 3.4)
     ext(&mut e, 11, &[1, 0]);
@@ -627,7 +653,12 @@ fn client_hello(host: &str, random: &[u8; 32], session: &[u8; 32], share: &Share
     body.extend_from_slice(random);
     body.push(32);
     body.extend_from_slice(session);
-    body.extend_from_slice(&[0, 18, 0x13, 0x01, 0x13, 0x03, 0x13, 0x02, 0xc0, 0x2b, 0xc0, 0x2f, 0xcc, 0xa9, 0xcc, 0xa8, 0xc0, 0x2c, 0xc0, 0x30]);
+    let suites: &[u8] = match cfg.versions {
+        Versions::Both => &[0, 18, 0x13, 0x01, 0x13, 0x03, 0x13, 0x02, 0xc0, 0x2b, 0xc0, 0x2f, 0xcc, 0xa9, 0xcc, 0xa8, 0xc0, 0x2c, 0xc0, 0x30],
+        Versions::Only13 => &[0, 6, 0x13, 0x01, 0x13, 0x03, 0x13, 0x02],
+        Versions::Only12 => &[0, 12, 0xc0, 0x2b, 0xc0, 0x2f, 0xcc, 0xa9, 0xcc, 0xa8, 0xc0, 0x2c, 0xc0, 0x30],
+    };
+    body.extend_from_slice(suites);
     body.extend_from_slice(&[1, 0]);
     put16(&mut body, e.len());
     body.extend_from_slice(&e);
@@ -683,6 +714,26 @@ struct Hello {
     share: Option<(u16, Vec<u8>)>,
     group: Option<u16>,
     cookie: Option<Vec<u8>>,
+    /// The extensions' types, in order (TLS 1.2 checks them: RFC 5246 7.4.1.4).
+    types: Vec<u16>,
+    /// TLS 1.2: the protocol chosen by ALPN in the ServerHello (RFC 7301 3.1).
+    alpn: Option<Vec<u8>>,
+    /// TLS 1.2: renegotiation_info's body (RFC 5746 3.4).
+    reneg: Option<Vec<u8>>,
+}
+
+/// The extensions a TLS 1.2 ServerHello may answer ours with: server_name, status_request,
+/// ec_point_formats, ALPN, extended_master_secret, renegotiation_info.
+const TLS12_ANSWERS: [u16; 6] = [0, 5, 11, 16, 23, 0xff01];
+
+/// The protocol a server chose by ALPN (RFC 7301 3.1): exactly one name, one we offered (3.2).
+fn alpn_answer(body: &[u8], cfg: &Config) -> io::Result<Vec<u8>> {
+    let mut l = R(R(body).v16()?);
+    let name = l.v8()?.to_vec();
+    if !l.0.is_empty() || name.is_empty() || !cfg.alpn.contains(&name) {
+        return Err(err("ปลายทางเลือกโปรโตคอลที่ไม่ได้เสนอ (ALPN) / the server chose a protocol not offered"));
+    }
+    Ok(name)
 }
 
 fn server_hello(m: &[u8], session: &[u8; 32]) -> io::Result<Hello> {
@@ -695,12 +746,20 @@ fn server_hello(m: &[u8], session: &[u8; 32]) -> io::Result<Hello> {
     if r.u8()? != 0 {
         return Err(err("ปลายทางเลือกการบีบอัด / the server chose compression"));
     }
-    let mut h = Hello { retry, random: random.try_into().expect("32"), ems: false, suite: Suite::Aes128Gcm, version: None, share: None, group: None, cookie: None };
+    let mut h = Hello { retry, random: random.try_into().expect("32"), ems: false, suite: Suite::Aes128Gcm, version: None, share: None, group: None, cookie: None, types: Vec::new(), alpn: None, reneg: None };
     let mut e = R(if r.0.is_empty() { &[] } else { r.v16()? });
     while !e.0.is_empty() {
-        let typ = e.u16()?;
-        let mut b = R(e.v16()?);
+        let typ = e.u16()? as u16;
+        let body = e.v16()?;
+        let mut b = R(body);
+        if h.types.contains(&typ) {
+            // RFC 8446 4.2, RFC 5246 7.4.1.4: no extension twice
+            return Err(err(format!("ปลายทางส่งส่วนขยาย {typ} ซ้ำ / an extension twice")));
+        }
+        h.types.push(typ);
         match typ {
+            16 => h.alpn = Some(body.to_vec()),
+            0xff01 => h.reneg = Some(body.to_vec()),
             43 => h.version = Some(b.u16()? as u16),
             51 if retry => h.group = Some(b.u16()? as u16),
             51 => {
@@ -713,6 +772,14 @@ fn server_hello(m: &[u8], session: &[u8; 32]) -> io::Result<Hello> {
         }
     }
     if h.version.is_none() && legacy == 0x0303 && !retry {
+        if let Some(t) = h.types.iter().find(|t| !TLS12_ANSWERS.contains(t)) {
+            // 7.4.1.4: an extension we did not send, or not one a ServerHello carries
+            return Err(err(format!("ปลายทางตอบส่วนขยาย {t} ที่ไม่ได้ขอ (unsupported_extension) / an extension not asked for")));
+        }
+        if h.reneg.as_deref().is_some_and(|r| r != [0]) {
+            // RFC 5746 3.4: on a first handshake renegotiated_connection is empty
+            return Err(err("renegotiation_info ของปลายทางไม่ว่าง (handshake_failure) / renegotiation_info not empty"));
+        }
         h.version = Some(0x0303);
         h.suite = Suite::from12(id).ok_or_else(|| err(format!("ปลายทางเลือก cipher suite ที่ไม่ได้เสนอ {id:04x} / an unoffered cipher suite")))?;
         return Ok(h);
@@ -777,6 +844,9 @@ pub fn connect<S: Read + Write>(sock: S, host: &str, cfg: &Config) -> io::Result
         }
     }
     if hello.version == Some(0x0303) {
+        if cfg.versions == Versions::Only13 {
+            return Err(err("ปลายทางพูดแค่ TLS 1.2 แต่ตั้งไว้ให้ใช้ 1.3 เท่านั้น / the server speaks only TLS 1.2"));
+        }
         transcript.extend_from_slice(&sh_msg);
         return tls12(st, transcript, hello, &rand, host, cfg);
     }
@@ -819,10 +889,9 @@ pub fn connect<S: Read + Write>(sock: S, host: &str, cfg: &Config) -> io::Result
                 let mut e = R(r.v16()?);
                 while !e.0.is_empty() {
                     let typ = e.u16()?;
-                    let mut b = R(e.v16()?);
+                    let b = R(e.v16()?);
                     if typ == 16 {
-                        let mut l = R(b.v16()?);
-                        st.alpn = Some(l.v8()?.to_vec());
+                        st.alpn = Some(alpn_answer(b.0, cfg)?);
                     }
                 }
                 transcript.extend_from_slice(&m);
@@ -876,7 +945,7 @@ pub fn connect<S: Read + Write>(sock: S, host: &str, cfg: &Config) -> io::Result
                 }
                 let fk = expand_label(h, &s_hs, "finished", b"", h.len());
                 let want = mac::hmac(h, &fk, &h.digest(&transcript));
-                if m[4..] != want[..] {
+                if !crate::same(&m[4..], &want) {
                     return Err(err("Finished ของปลายทางไม่ตรง (decrypt_error) / the server's Finished is wrong"));
                 }
                 transcript.extend_from_slice(&m);
@@ -965,13 +1034,17 @@ fn verify_ske(key: &Key, scheme: u16, content: &[u8], sig: &[u8]) -> bool {
 fn tls12<S: Read + Write>(mut st: Stream<S>, mut transcript: Vec<u8>, hello: Hello, client_random: &[u8; 32], host: &str, cfg: &Config) -> io::Result<Stream<S>> {
     // a server that speaks 1.3 and still answers 1.2 says so in its random (RFC 8446 4.1.3):
     // someone between us took 1.3 out of our hello
-    if hello.random[24..] == *b"DOWNGRD\x01" || hello.random[24..] == *b"DOWNGRD\x00" {
+    // (a client that offered only 1.2 is answered so by every 1.3 server, and is not fooled)
+    if cfg.versions != Versions::Only12 && (hello.random[24..] == *b"DOWNGRD\x01" || hello.random[24..] == *b"DOWNGRD\x00") {
         return Err(err("มีผู้แทรกกลางทางบังคับให้ลดรุ่น TLS (downgrade) / a downgrade to TLS 1.2 was forced"));
     }
     let suite = hello.suite;
     let h = suite.hash();
     st.suite = suite;
     st.version = 0x0303;
+    if let Some(a) = &hello.alpn {
+        st.alpn = Some(alpn_answer(a, cfg)?);
+    }
     let (roots, now) = trust(cfg);
     let mut server_key: Option<Key> = None;
     let mut seen_cert = false;
@@ -1066,7 +1139,7 @@ fn tls12<S: Read + Write>(mut st: Stream<S>, mut transcript: Vec<u8>, hello: Hel
     if st.rd.is_none() || m[0] != 20 {
         return Err(err("ปลายทางไม่ส่ง Finished หลังเปลี่ยนกุญแจ / no Finished after ChangeCipherSpec"));
     }
-    if m[4..] != prf(h, &master, "server finished", &h.digest(&transcript), 12)[..] {
+    if !crate::same(&m[4..], &prf(h, &master, "server finished", &h.digest(&transcript), 12)) {
         return Err(err("Finished ของปลายทางไม่ตรง (decrypt_error) / the server's Finished is wrong"));
     }
     Ok(st)
