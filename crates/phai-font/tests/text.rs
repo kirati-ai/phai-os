@@ -64,17 +64,24 @@ fn hard_breaks_and_options() {
 }
 
 /// Time for `f` on text of `n` and `2n` repeats: the second at most about twice the first (3x allowed
-/// for noise), so the work is linear.
+/// for noise), so the work is linear. Each the fastest of three runs: a machine busy with other work
+/// slows one run by 2-4x (seen while other builds ran), never all three, and work that grows as the
+/// square stays 4x in every run.
 fn linear(name: &str, unit: &str, n: usize, f: impl Fn(&str)) {
     let small = unit.repeat(n);
     let big = unit.repeat(2 * n);
     f(&small); // warm
-    let t = std::time::Instant::now();
-    f(&small);
-    let a = t.elapsed().as_secs_f64();
-    let t = std::time::Instant::now();
-    f(&big);
-    let b = t.elapsed().as_secs_f64();
+    let best = |text: &str| {
+        (0..3)
+            .map(|_| {
+                let t = std::time::Instant::now();
+                f(text);
+                t.elapsed().as_secs_f64()
+            })
+            .fold(f64::MAX, f64::min)
+    };
+    let a = best(&small);
+    let b = best(&big);
     eprintln!("{name}: {} bytes {:.1} ms, {} bytes {:.1} ms", small.len(), a * 1e3, big.len(), b * 1e3);
     assert!(b < a * 3.0 + 0.02, "{name}: {a} s then {b} s for twice the text");
 }

@@ -158,7 +158,7 @@ pub fn can_shape(font: &Font, script: [u8; 4]) -> bool {
 /// - a variable font's instance (`Font::set_variations`) whose advances only `gvar` changes (no HVAR),
 ///   set top to bottom (VVAR), or with marks placed by their boxes; Apple's older `mort`, `kerx`, and
 ///   `trak` (applied by HarfBuzz when the font has `STAT`);
-/// - features asked of a font shaped by `morx` (mapping them to Apple's feature types and settings);
+/// - a font shaped by `morx` with language settings (`ltag`);
 /// - marks placed by their boxes in a font with no `glyf` (CFF outlines' boxes).
 pub fn can_shape_with(font: &Font, o: &ShapeOptions) -> bool {
     let has = |t: &[u8; 4]| font.table(t).is_some();
@@ -175,7 +175,8 @@ pub fn can_shape_with(font: &Font, o: &ShapeOptions) -> bool {
     let rtl = o.direction == Direction::RightToLeft;
     let vertical = o.direction == Direction::TopToBottom;
     let plan = font.plan((iso, o.direction as u8, o.language, o.features.to_vec()), || compile(font, iso, rtl, vertical, o));
-    if plan.morx && !o.features.is_empty() {
+    // a morx font's language settings (`ltag`) are not read yet
+    if plan.morx && has(b"ltag") {
         return false;
     }
     if plan.fallback_marks && (!has(b"glyf") || varied) {
@@ -316,7 +317,7 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
     if plan.morx {
         if let Some(t) = font.table(b"morx") {
             let classes = has_classes.then_some(crate::ot::Gdef(gdef));
-            crate::morx::apply(t, &mut buf, font.num_glyphs, rtl, vertical, classes);
+            crate::morx::apply(t, &mut buf, font.num_glyphs, rtl, vertical, classes, &plan.morx_asked);
             crate::morx::remove_deleted(&mut buf);
         }
     }
@@ -1062,8 +1063,9 @@ pub(crate) struct Compiled {
     gpos: Vec<u16>,
     /// The `kern` table is applied (no kerning in GPOS, kerning on, a shaper that places by fallback).
     kern: bool,
-    /// Shaped by `morx` (GSUB and the script's own shaper off).
+    /// Shaped by `morx` (GSUB and the script's own shaper off), with the features asked as `feat`'s settings.
     morx: bool,
+    morx_asked: Vec<crate::morx::Setting>,
     /// HarfBuzz's Thai shaper: SARA AM split, the private-use forms of a font without Thai GSUB.
     thai: bool,
     zero: Zero,
@@ -1236,7 +1238,8 @@ fn compile(font: &Font, iso: [u8; 4], rtl: bool, vertical: bool, o: &ShapeOption
     let fallback_marks = adjust && fallback_position;
     // (Apple Color Emoji's sequences: no moving back when morx shapes)
     let adjust = adjust && !morx;
-    Compiled { joining, complex, stages, gpos, kern: apply_kern && kern_on, morx, thai: kind == Kind::Thai, zero, adjust, fallback_marks, hebrew: kind == Kind::Hebrew, hebrew_forms: kind == Kind::Hebrew && !gpos_mark, kind }
+    let morx_asked = if morx { crate::morx::requested(font.table(b"feat"), o.features) } else { vec![] };
+    Compiled { joining, complex, stages, gpos, kern: apply_kern && kern_on, morx, morx_asked, thai: kind == Kind::Thai, zero, adjust, fallback_marks, hebrew: kind == Kind::Hebrew, hebrew_forms: kind == Kind::Hebrew && !gpos_mark, kind }
 }
 
 /// The shapers that reorder syllables.

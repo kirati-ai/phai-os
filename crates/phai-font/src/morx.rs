@@ -7,8 +7,10 @@
 //!
 //! Distrusted: every offset and count is checked against the table; a state machine that goes nowhere
 //! (`DONT_ADVANCE` forever) stops after a budget of steps, insertions after a limit on the run's length.
-//! Not done yet: features asked of the font by name (the `feat` table's types and settings: a chain runs
-//! with its default flags), the `ltag` language settings, the older `mort` table.
+//! Features asked by their OpenType tags are mapped to the font's own types and settings, as HarfBuzz
+//! does: [`requested`] turns them into the `feat` table's settings, and each chain's feature entries
+//! then turn its default flags on and off. Not done yet: the `ltag` language settings, the older
+//! `mort` table.
 
 use crate::ot::{merge_clusters, Gdef, Info};
 use crate::{u16be, u32be};
@@ -159,7 +161,102 @@ impl Run<'_> {
 
 /// Runs the font's `morx` over `buf` (in the run's logical order); `rtl` for a right-to-left run.
 /// Deleted glyphs are left with the id `DELETED` for `remove_deleted`.
-pub(crate) fn apply(morx: &[u8], buf: &mut Vec<Info>, num_glyphs: u16, rtl: bool, vertical: bool, gdef: Option<Gdef>) {
+/// OpenType's feature tags and the AAT feature each turns on or off: tag, type, setting to turn it on,
+/// setting to turn it off. HarfBuzz's table (`hb-aat-layout.cc`, by way of HarfRust 0.15, MIT; see
+/// NOTICE), sorted by tag.
+#[rustfmt::skip]
+const FEATURE_MAP: &[([u8; 4], u16, u16, u16)] = &[(*b"afrc", 11, 1, 0), (*b"c2pc", 38, 2, 0), (*b"c2sc", 38, 1, 0), (*b"calt", 36, 0, 1), (*b"case", 33, 0, 1), (*b"clig", 1, 18, 19), (*b"cpsp", 33, 2, 3), (*b"cswh", 36, 4, 5), (*b"dlig", 1, 4, 5), (*b"expt", 20, 10, 16), (*b"frac", 11, 2, 0), (*b"fwid", 22, 1, 7), (*b"halt", 22, 6, 7), (*b"hist", 40, 0, 1), (*b"hkna", 34, 0, 1), (*b"hlig", 1, 20, 21), (*b"hngl", 23, 1, 0), (*b"hojo", 20, 12, 16), (*b"hwid", 22, 2, 7), (*b"ital", 32, 2, 3), (*b"jp04", 20, 11, 16), (*b"jp78", 20, 2, 16), (*b"jp83", 20, 3, 16), (*b"jp90", 20, 4, 16), (*b"liga", 1, 2, 3), (*b"lnum", 21, 1, 2), (*b"mgrk", 15, 10, 11), (*b"nlck", 20, 13, 16), (*b"onum", 21, 0, 2), (*b"ordn", 10, 3, 0), (*b"palt", 22, 5, 7), (*b"pcap", 37, 2, 0), (*b"pkna", 22, 0, 7), (*b"pnum", 6, 1, 4), (*b"pwid", 22, 0, 7), (*b"qwid", 22, 4, 7), (*b"rlig", 1, 0, 1), (*b"ruby", 28, 2, 3), (*b"sinf", 10, 4, 0), (*b"smcp", 37, 1, 0), (*b"smpl", 20, 1, 16), (*b"ss01", 35, 2, 3), (*b"ss02", 35, 4, 5), (*b"ss03", 35, 6, 7), (*b"ss04", 35, 8, 9), (*b"ss05", 35, 10, 11), (*b"ss06", 35, 12, 13), (*b"ss07", 35, 14, 15), (*b"ss08", 35, 16, 17), (*b"ss09", 35, 18, 19), (*b"ss10", 35, 20, 21), (*b"ss11", 35, 22, 23), (*b"ss12", 35, 24, 25), (*b"ss13", 35, 26, 27), (*b"ss14", 35, 28, 29), (*b"ss15", 35, 30, 31), (*b"ss16", 35, 32, 33), (*b"ss17", 35, 34, 35), (*b"ss18", 35, 36, 37), (*b"ss19", 35, 38, 39), (*b"ss20", 35, 40, 41), (*b"subs", 10, 2, 0), (*b"sups", 10, 1, 0), (*b"swsh", 36, 2, 3), (*b"titl", 19, 4, 0), (*b"tnam", 20, 14, 16), (*b"tnum", 6, 0, 4), (*b"trad", 20, 0, 16), (*b"twid", 22, 3, 7), (*b"unic", 3, 14, 15), (*b"valt", 22, 5, 7), (*b"vert", 4, 0, 1), (*b"vhal", 22, 6, 7), (*b"vkna", 34, 2, 3), (*b"vpal", 22, 5, 7), (*b"vrt2", 4, 0, 1), (*b"vrtr", 4, 2, 3), (*b"zero", 14, 4, 5)];
+
+const CHARACTER_ALTERNATIVES: u16 = 17;
+const LOWER_CASE: u16 = 37;
+const LOWER_CASE_SMALL_CAPS: u16 = 1;
+const LETTER_CASE: u16 = 3;
+const SMALL_CAPS: u16 = 3;
+
+/// A setting asked of the font's `feat`: its type, its setting, and whether the type is exclusive (one
+/// setting of it at a time) or a pair of on (even) and off (odd).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Setting {
+    pub kind: u16,
+    pub setting: u16,
+    pub exclusive: bool,
+}
+
+/// `feat`'s record for a feature type (sorted by type, found by halves): its settings' count and flags.
+fn feat_find(feat: &[u8], kind: u16) -> Option<(u16, u16)> {
+    let n = (u16be(feat, 4) as usize).min(feat.len().saturating_sub(12) / 12);
+    let (mut lo, mut hi) = (0, n);
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        let r = 12 + mid * 12;
+        let k = u16be(feat, r);
+        if k == kind {
+            return Some((u16be(feat, r + 2), u16be(feat, r + 8)));
+        }
+        if k < kind {
+            lo = mid + 1
+        } else {
+            hi = mid
+        }
+    }
+    None
+}
+
+/// The features asked (tag and value, 0 off) as the font's settings, as HarfBuzz's AAT map: each tag
+/// the font's `feat` has a type for (Lower Case's small capitals falling back to Letter Case's), `aalt`
+/// as a Character Alternatives setting by number; then sorted by type and setting, and the same type
+/// (an exclusive one) or the same pair kept once, the first asked.
+pub(crate) fn requested(feat: Option<&[u8]>, features: &[([u8; 4], u32)]) -> Vec<Setting> {
+    let Some(feat) = feat.filter(|f| f.len() >= 12) else { return vec![] };
+    let mut out = vec![];
+    for &(tag, value) in features.iter().take(4096) {
+        if &tag == b"aalt" {
+            if feat_find(feat, CHARACTER_ALTERNATIVES).is_some_and(|(n, _)| n != 0) {
+                out.push(Setting { kind: CHARACTER_ALTERNATIVES, setting: value.min(0xFFFF) as u16, exclusive: true });
+            }
+            continue;
+        }
+        let Ok(i) = FEATURE_MAP.binary_search_by(|m| m.0.cmp(&tag)) else { continue };
+        let (_, kind, on, off) = FEATURE_MAP[i];
+        let mut name = feat_find(feat, kind).filter(|&(n, _)| n != 0);
+        if name.is_none() && kind == LOWER_CASE && on == LOWER_CASE_SMALL_CAPS {
+            name = feat_find(feat, LETTER_CASE);
+        }
+        if let Some((_, flags)) = name.filter(|&(n, _)| n != 0) {
+            out.push(Setting { kind, setting: if value != 0 { on } else { off }, exclusive: flags & 0x8000 != 0 });
+        }
+    }
+    // a stable sort: a type, then (not exclusive) a pair of settings
+    out.sort_by_key(|s| (s.kind, if s.exclusive { 0 } else { s.setting & !1 }));
+    let mut kept: Vec<Setting> = vec![];
+    for s in out {
+        match kept.last() {
+            Some(j) if j.kind == s.kind && !(!s.exclusive && (s.setting & !1) != (j.setting & !1)) => {}
+            _ => kept.push(s),
+        }
+    }
+    kept
+}
+
+/// A chain's flags with the settings asked: its defaults, then each of its feature entries that is
+/// asked (Letter Case's small capitals by Lower Case's) taking its flags off and on, in the chain's order.
+fn chain_flags(chain: &[u8], nfeat: usize, asked: &[Setting]) -> u32 {
+    let mut flags = u32be(chain, 0);
+    if asked.is_empty() {
+        return flags;
+    }
+    let has = |kind: u16, setting: u16| asked.binary_search_by(|p| p.kind.cmp(&kind).then(p.setting.cmp(&setting))).is_ok();
+    for k in 0..nfeat.min(chain.len().saturating_sub(16) / 12) {
+        let e = 16 + k * 12;
+        let (kind, setting) = (u16be(chain, e), u16be(chain, e + 2));
+        if has(kind, setting) || (kind == LETTER_CASE && setting == SMALL_CAPS && has(LOWER_CASE, LOWER_CASE_SMALL_CAPS)) {
+            flags = (flags & u32be(chain, e + 8)) | u32be(chain, e + 4);
+        }
+    }
+    flags
+}
+
+pub(crate) fn apply(morx: &[u8], buf: &mut Vec<Info>, num_glyphs: u16, rtl: bool, vertical: bool, gdef: Option<Gdef>, asked: &[Setting]) {
     let version = u16be(morx, 0);
     if !(2..=3).contains(&version) || buf.is_empty() {
         return;
@@ -171,11 +268,12 @@ pub(crate) fn apply(morx: &[u8], buf: &mut Vec<Info>, num_glyphs: u16, rtl: bool
     let mut at = 8usize;
     for _ in 0..u32be(morx, 4).min(1024) {
         let Some(chain) = morx.get(at..) else { break };
-        let (flags, len, nfeat, nsub) = (u32be(chain, 0), u32be(chain, 4) as usize, u32be(chain, 8) as usize, u32be(chain, 12) as usize);
+        let (len, nfeat, nsub) = (u32be(chain, 4) as usize, u32be(chain, 8) as usize, u32be(chain, 12) as usize);
         if len < 16 || len > chain.len() {
             break;
         }
         let chain = &chain[..len];
+        let flags = chain_flags(chain, nfeat, asked);
         let mut s = 16usize.saturating_add(nfeat.saturating_mul(12));
         for _ in 0..nsub {
             let Some(sub) = chain.get(s..) else { break };
@@ -505,4 +603,66 @@ pub(crate) fn remove_deleted(buf: &mut Vec<Info>) {
         }
     }
     *buf = out;
+}
+
+#[cfg(test)]
+mod feature_tests {
+    use super::*;
+
+    /// A `feat` table with records (type, settings, flags), sorted by type.
+    fn feat(records: &[(u16, u16, u16)]) -> Vec<u8> {
+        let mut t = vec![0, 1, 0, 0, 0, records.len() as u8, 0, 0, 0, 0, 0, 0];
+        for &(k, n, f) in records {
+            for v in [k, n, 0, 0, f, 256] {
+                t.extend(v.to_be_bytes());
+            }
+        }
+        t
+    }
+
+    #[test]
+    fn tags_become_settings() {
+        // Ligatures (1, pairs), Letter Case (3, exclusive), Character Alternatives (17, exclusive)
+        let f = feat(&[(1, 4, 0), (3, 2, 0x8000), (17, 3, 0x8000)]);
+        let s = |k, v, e| Setting { kind: k, setting: v, exclusive: e };
+        // liga off and dlig on: two pairs of one type, sorted by setting; liga's second ask dropped
+        assert_eq!(requested(Some(&f), &[(*b"dlig", 1), (*b"liga", 0), (*b"liga", 1)]), [s(1, 3, false), s(1, 4, false)]);
+        // smcp by Letter Case when there is no Lower Case; aalt by number; a tag with no type: nothing
+        assert_eq!(requested(Some(&f), &[(*b"smcp", 1), (*b"aalt", 2), (*b"onum", 1)]), [s(17, 2, true), s(37, 1, true)]);
+        // an exclusive type kept once: the first asked
+        assert_eq!(requested(Some(&f), &[(*b"aalt", 1), (*b"aalt", 2)]), [s(17, 1, true)]);
+        // no feat, or one too short: nothing asked
+        assert!(requested(None, &[(*b"liga", 0)]).is_empty() && requested(Some(&f[..8]), &[(*b"liga", 0)]).is_empty());
+        // a count larger than the table: only the records there
+        let mut long = f.clone();
+        long[5] = 200;
+        assert_eq!(requested(Some(&long), &[(*b"aalt", 1)]), [s(17, 1, true)]);
+        for k in 0..f.len() {
+            requested(Some(&f[..k]), &[(*b"liga", 0), (*b"smcp", 1), (*b"aalt", 9)]);
+        }
+        // every tag in the map, sorted for the search
+        assert!(FEATURE_MAP.windows(2).all(|w| w[0].0 < w[1].0) && FEATURE_MAP.len() == 78);
+    }
+
+    #[test]
+    fn chain_flags_turn_on_and_off() {
+        // defaults 0b0111; entries: (1, 3) takes bit 1 off; (3, 3) sets bit 3; (1, 2) sets bit 1
+        let mut c = vec![];
+        c.extend(0b0111u32.to_be_bytes());
+        c.extend([0u8; 12]);
+        for (k, v, on, off) in [(1u16, 3u16, 0u32, !0b10u32), (3, 3, 0b1000, !0), (1, 2, 0b10, !0)] {
+            c.extend(k.to_be_bytes());
+            c.extend(v.to_be_bytes());
+            c.extend(on.to_be_bytes());
+            c.extend(off.to_be_bytes());
+        }
+        let s = |k, v| Setting { kind: k, setting: v, exclusive: false };
+        assert_eq!(chain_flags(&c, 3, &[]), 0b0111);
+        assert_eq!(chain_flags(&c, 3, &[s(1, 3)]), 0b0101);
+        // Letter Case's small capitals by Lower Case's
+        assert_eq!(chain_flags(&c, 3, &[s(1, 3), s(37, 1)]), 0b1101);
+        // entries past the chain are not read
+        assert_eq!(chain_flags(&c, 300, &[s(1, 3)]), 0b0101);
+        assert_eq!(chain_flags(&c[..40], 3, &[s(1, 3)]), 0b0101);
+    }
 }

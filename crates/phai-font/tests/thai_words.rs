@@ -62,6 +62,16 @@ fn compare(dir_name: &str, fixtures: &[(&str, &str, phai_font::shaper::Direction
         // "FILE|AAAA>BBBB|...": the font with its bytes AAAA made BBBB (a script tag hidden, to reach the
         // old Indic specification in a font made for both; a table hidden, as GSUB and morx)
         // "FILE@wght=700,opsz=8": a variable font's instance
+        // "FILE!liga=0,dlig": features asked
+        let (path, feats) = path.split_once('!').unwrap_or((path, ""));
+        let feats: Vec<([u8; 4], u32)> = feats
+            .split(',')
+            .filter(|v| !v.is_empty())
+            .map(|v| {
+                let (t, x) = v.split_once('=').unwrap_or((v, "1"));
+                (t.as_bytes().try_into().unwrap(), x.parse().unwrap())
+            })
+            .collect();
         let (path, vars) = path.split_once('@').unwrap_or((path, ""));
         let vars: Vec<([u8; 4], f32)> = vars
             .split(',')
@@ -98,7 +108,7 @@ fn compare(dir_name: &str, fixtures: &[(&str, &str, phai_font::shaper::Direction
         for line in want.lines() {
             let (w, glyphs) = line.split_once('\t').unwrap();
             words += 1;
-            let got = shape(&font, w, &ShapeOptions { direction, ..Default::default() })
+            let got = shape(&font, w, &ShapeOptions { direction, features: &feats, ..Default::default() })
                 .iter()
                 .map(|g| format!("{}:{}:{}:{}:{}:{}", g.id, g.cluster, g.x_advance, g.y_advance, g.x_offset, g.y_offset))
                 .collect::<Vec<_>>()
@@ -229,6 +239,30 @@ fn thai_without_gsub_matches_the_reference() {
     assert!(bad.is_empty(), "{} of {words} differ:\n{}", bad.len(), bad.iter().take(30).cloned().collect::<Vec<_>>().join("\n"));
 }
 
+/// Features asked of a font shaped by `morx` (tests/morx-feature-words): TH Sarabun PSK's `feat` has
+/// Ligatures, its chains a setting to turn them off (ฤๅ, fi, ffi); `liga` off, on, both (the first asked
+/// kept, as HarfBuzz), and tags its `feat` has no type for. Against HarfRust.
+#[test]
+fn morx_features_match_the_reference() {
+    use phai_font::shaper::Direction::*;
+    let psk = "gpl/th-sarabun-psk/THSarabunPSK";
+    let (words, bad) = compare(
+        "morx-feature-words",
+        &[
+            ("regular-liga0", &format!("{psk}-Regular.ttf!liga=0"), LeftToRight),
+            ("bold-liga0", &format!("{psk}-Bold.ttf!liga=0"), LeftToRight),
+            ("regular-liga01", &format!("{psk}-Regular.ttf!liga=0,liga=1"), LeftToRight),
+            ("regular-other", &format!("{psk}-Regular.ttf!dlig,smcp,aalt=2,c2sc,clig=0,kern=0"), LeftToRight),
+            ("italic-liga1", &format!("{psk}-Italic.ttf!liga=1"), LeftToRight),
+        ]
+        .iter()
+        .map(|(n, p, d)| (*n, p.as_str(), *d))
+        .collect::<Vec<_>>(),
+    );
+    assert!(words >= 600, "{words}");
+    assert!(bad.is_empty(), "{} of {words} differ:\n{}", bad.len(), bad.iter().take(30).cloned().collect::<Vec<_>>().join("\n"));
+}
+
 /// Marks in fonts with no GPOS to place them (tests/mark-fallback-words): placed by their boxes as
 /// HarfBuzz does (above, below, beside, stacked, on a ligature's component), by the default, Hebrew and
 /// Arabic shapers; Thai's keeps them where the font draws them. Fonts with GPOS hidden (and once GDEF, so
@@ -295,9 +329,9 @@ fn can_shape_says_what_is_done() {
         bahn.set_variations(&[]);
         assert!(bahn.coords().is_empty() && can_shape_with(&bahn, &ttb));
     }
-    // features asked of a morx font: not yet; of an OpenType font: yes
+    // features asked of a morx font (by its feat) and of an OpenType font: yes
     let liga_off = [(*b"liga", 0)];
-    assert!(!can_shape_with(&psk, &ShapeOptions { script: Some(*b"Thai"), features: &liga_off, ..Default::default() }));
+    assert!(can_shape_with(&psk, &ShapeOptions { script: Some(*b"Thai"), features: &liga_off, ..Default::default() }));
     assert!(can_shape_with(&noto, &ShapeOptions { script: Some(*b"Thai"), features: &liga_off, ..Default::default() }));
 }
 
