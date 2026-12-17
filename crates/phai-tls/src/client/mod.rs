@@ -41,6 +41,14 @@ pub struct Config {
     /// The versions offered: both (the default), or one alone (to test a server, or to refuse
     /// 1.2 where every server is known to speak 1.3).
     pub versions: Versions,
+    /// Server certificates a person accepted after a refusal ("accept the risk"): (host, the
+    /// server's own certificate as DER, from `Error::Certificate`'s list). Only these exact bytes,
+    /// only for that host; the server must still sign the handshake with its key. Never revoked ones.
+    pub accept: Vec<(String, Vec<u8>)>,
+    /// A ticket from an earlier connection to the same host (`Stream::tickets`), to resume
+    /// (RFC 8446 2.2, TLS 1.3 only; with a fresh key exchange). Used only when its host is this one
+    /// and it is still fresh.
+    pub ticket: Option<crate::Ticket>,
 }
 
 /// Which TLS versions a connection may use.
@@ -57,7 +65,7 @@ pub enum Versions {
 
 impl Default for Config {
     fn default() -> Config {
-        Config { alpn: Vec::new(), verify: true, roots: None, now: None, revocation: Default::default(), versions: Versions::Both }
+        Config { alpn: Vec::new(), verify: true, roots: None, now: None, revocation: Default::default(), versions: Versions::Both, accept: Vec::new(), ticket: None }
     }
 }
 
@@ -148,6 +156,17 @@ impl<S: Read + Write> Stream<S> {
     pub fn tls(&self) -> &Tls<S> {
         &self.tls
     }
+
+    /// The tickets the server gave so far (they come after the handshake, with the first reads):
+    /// one goes in `Config::ticket` of the next connection to this host.
+    pub fn tickets(&self) -> &[crate::Ticket] {
+        &self.tls.tickets
+    }
+
+    /// Whether this connection resumed a ticket (no certificate was shown).
+    pub fn resumed(&self) -> bool {
+        self.tls.resumed
+    }
 }
 
 impl<S: Read + Write> Read for Stream<S> {
@@ -171,6 +190,12 @@ impl<S: Read + Write> Write for Stream<S> {
 /// Connects over `sock` (already connected to `host`) and proves the server: the encrypted
 /// stream, or why not, Thai first.
 pub fn connect<S: Read + Write>(sock: S, host: &str, cfg: &Config) -> io::Result<Stream<S>> {
+    connect_tls(sock, host, cfg).map_err(|e| err(said(&e)))
+}
+
+/// The same, the refusal as its kind (`Error`): a browser shows a certificate's `Problem` on its
+/// own page and offers to accept the certificates it carries (`Config::accept`).
+pub fn connect_tls<S: Read + Write>(sock: S, host: &str, cfg: &Config) -> Result<Stream<S>, Error> {
     let host = host.trim_start_matches('[').trim_end_matches(']');
     let names: Vec<String> = cfg.alpn.iter().map(|a| String::from_utf8_lossy(a).into_owned()).collect();
     let alpn: Vec<&str> = names.iter().map(String::as_str).collect();
@@ -179,10 +204,14 @@ pub fn connect<S: Read + Write>(sock: S, host: &str, cfg: &Config) -> io::Result
         (Some(r), true) => Verify::Roots(r.clone()),
         (None, true) => Verify::System,
     };
-    let ask = Ask { verify, alpn: &alpn, now: cfg.now, revocation: Some(cfg.revocation), versions: cfg.versions, resume: None, identity: None };
+    // a ticket stands for the server proven when it was given: with checking on, only one from a
+    // proven connection (its root kept) or from a certificate this person accepted for this host
+    let proven = |t: &crate::Ticket| !cfg.verify || t.root.is_some() || t.certificates.first().is_some_and(|c| cfg.accept.iter().any(|(h, d)| h.eq_ignore_ascii_case(host) && d == c));
+    let resume = cfg.ticket.as_ref().filter(|t| t.host.eq_ignore_ascii_case(host) && t.fresh() && cfg.versions != Versions::Only12 && proven(t));
+    let ask = Ask { verify, alpn: &alpn, now: cfg.now, revocation: Some(cfg.revocation), versions: cfg.versions, resume, identity: None, accept: &cfg.accept };
     let (mut private, rnd, sid) = ([0u8; 32], random(), random());
     fill_random(&mut private);
-    let tls = Tls::handshake_ask(sock, host, ask, private, rnd, sid).map_err(|e| err(said(&e)))?;
+    let tls = Tls::handshake_ask(sock, host, ask, private, rnd, sid)?;
     phai_crypto::zeroize(&mut private);
     let suite = match tls.suite {
         crate::AES_256_GCM_SHA384 => Suite::Aes256Gcm,
@@ -222,7 +251,7 @@ fn said(e: &Error) -> String {
         Error::BadRecord => "ถอดรหัสข้อมูลจากปลายทางไม่ได้ (bad_record_mac) / a record did not decrypt".into(),
         Error::BadFinished => "Finished ของปลายทางไม่ตรง (decrypt_error) / the server's Finished is wrong".into(),
         Error::BadCertificateVerify => "ลายเซ็นของเครื่องปลายทางไม่ถูก / the server's signature is wrong".into(),
-        Error::Certificate(p) => p.to_string(),
+        Error::Certificate(p, _) => p.to_string(),
         Error::Protocol(s) if !s.is_ascii() => s.clone(),
         Error::Protocol(s) => format!("ปลายทางตอบผิดข้อกำหนด TLS / the server broke TLS: {s}"),
         Error::StartTls(s) => s.clone(),

@@ -89,6 +89,29 @@ fn by_connect(host: &str, port: u16, versions: Versions) -> Result<String, Strin
     Ok(format!("{} ({} ms) {status}", st.describe(), hs.as_millis()))
 }
 
+/// Twice by `connect_tls` (both versions offered, h2 and http/1.1 as a browser offers): the first
+/// connection's ticket given to the second, which must resume (TLS 1.3 servers that give tickets).
+fn resumed(host: &str, port: u16) -> Result<String, String> {
+    let alpn = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+    let cfg = Config { alpn: alpn.clone(), ..Default::default() };
+    let mut st = phai_tls::client::connect_tls(tcp(host, port)?, host, &cfg).map_err(|e| e.to_string())?;
+    let chose = st.alpn.clone().map(|a| String::from_utf8_lossy(&a).into_owned());
+    // tickets come after the handshake: read until one has (or a second passes)
+    st.get_ref().set_read_timeout(Some(std::time::Duration::from_secs(1))).ok();
+    let mut b = [0u8; 1];
+    let deadline = Instant::now();
+    while st.tickets().is_empty() && deadline.elapsed().as_secs() < 2 {
+        if st.read(&mut b).is_err() {
+            break;
+        }
+    }
+    let Some(ticket) = st.tickets().last().cloned() else { return Ok(format!("ALPN {chose:?}; no ticket given")) };
+    let cfg = Config { alpn, ticket: Some(ticket), ..Default::default() };
+    let t = Instant::now();
+    let st2 = phai_tls::client::connect_tls(tcp(host, port)?, host, &cfg).map_err(|e| e.to_string())?;
+    Ok(format!("ALPN {chose:?}; second connection resumed: {} ({} ms)", st2.resumed(), t.elapsed().as_millis()))
+}
+
 /// `Tls::connect` (TLS 1.3 only) on the same roots.
 fn by_tls(host: &str, port: u16, roots: &[cert::Cert]) -> Result<String, String> {
     let t = Instant::now();
@@ -113,13 +136,15 @@ fn main() {
     let roots: Vec<cert::Cert> = cert::system_roots();
     println!("roots: {} (one reader for both sides)", roots.len());
     println!();
-    let (mut n13, mut n12, mut ntls, mut answered, mut none12, mut nboth) = (0, 0, 0, 0, 0, 0);
+    let (mut n13, mut n12, mut ntls, mut answered, mut none12, mut nboth, mut nresumed) = (0, 0, 0, 0, 0, 0, 0);
     for host in &sites {
         let r13 = by_connect(host, 443, Versions::Only13);
         let r12 = by_connect(host, 443, Versions::Only12);
         let rt = by_tls(host, 443, &roots);
         // both offered in one hello, as PHS and the browser connect (Config's default)
         let rb = by_connect(host, 443, Versions::Both);
+        let rr = resumed(host, 443);
+        nresumed += rr.as_ref().is_ok_and(|s| s.contains("resumed: true")) as usize;
         nboth += rb.is_ok() as usize;
         let dns = matches!(&r13, Err(e) if e.starts_with("DNS") || e.starts_with("TCP"));
         if !dns {
@@ -131,10 +156,10 @@ fn main() {
         if !dns && r12.as_ref().is_err_and(|e| e.contains("protocol_version") || e.contains("handshake_failure")) {
             none12 += 1;
         }
-        println!("{host}\n  1.3 connect   {}\n  1.2 connect   {}\n  1.3 Tls       {}\n  both          {}", short(&r13), short(&r12), short(&rt), short(&rb));
+        println!("{host}\n  1.3 connect   {}\n  1.2 connect   {}\n  1.3 Tls       {}\n  both          {}\n  resume        {}", short(&r13), short(&r12), short(&rt), short(&rb), short(&rr));
     }
     println!();
-    println!("sites: {} asked, {answered} answered; TLS 1.3 by connect {n13}, by Tls {ntls}; TLS 1.2 by connect {n12} ({none12} servers refuse 1.2 itself); both offered {nboth}", sites.len());
+    println!("sites: {} asked, {answered} answered; TLS 1.3 by connect {n13}, by Tls {ntls}; TLS 1.2 by connect {n12} ({none12} servers refuse 1.2 itself); both offered {nboth}; resumed by a ticket {nresumed}", sites.len());
     if !args.is_empty() {
         return;
     }

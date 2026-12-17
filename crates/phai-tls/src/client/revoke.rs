@@ -53,8 +53,9 @@ const MAX_CRL: usize = 32 << 20;
 const MAX_CACHE: usize = 256;
 
 /// Checks `leaf` (issued by `issuer`) with what is at hand: the server's stapled answer first,
-/// then its responders, then its CRLs. Err with why, Thai first.
-pub fn check(leaf: &Cert, issuer: &Cert, staple: Option<&[u8]>, now: i64, mode: Revocation) -> Result<(), String> {
+/// then its responders, then its CRLs. Err: `Problem::Revoked`, or (Hard) `Problem::RevocationUnknown`
+/// when nobody could be asked; what was asked and answered goes to PHAI_TLS_DEBUG's log.
+pub fn check(leaf: &Cert, issuer: &Cert, staple: Option<&[u8]>, now: i64, mode: Revocation) -> Result<(), crate::cert::Problem> {
     if mode == Revocation::Off {
         return Ok(());
     }
@@ -63,7 +64,10 @@ pub fn check(leaf: &Cert, issuer: &Cert, staple: Option<&[u8]>, now: i64, mode: 
             eprintln!("phai-tls revocation {}: {m}", leaf.name());
         }
     };
-    let revoked = |how: &str| Err(format!("ใบรับรอง {} ถูกเพิกถอนแล้ว ({how}) / certificate {} has been revoked", leaf.name(), leaf.name()));
+    let revoked = |how: &str| {
+        say(format!("revoked ({how})"));
+        Err(crate::cert::Problem::Revoked)
+    };
     let mut asked = false;
     if let Some(st) = staple.and_then(|s| ocsp_status(s, leaf, issuer, now)) {
         say(format!("stapled {:?}", st.0));
@@ -108,7 +112,7 @@ pub fn check(leaf: &Cert, issuer: &Cert, staple: Option<&[u8]>, now: i64, mode: 
     }
     say(format!("nobody answered (OCSP {:?}, CRL {:?}, asked {asked})", leaf.ocsp, leaf.crl));
     match mode {
-        Revocation::Hard => Err(format!("ตรวจไม่ได้ว่าใบรับรอง {} ถูกเพิกถอนหรือไม่ / revocation of {} could not be checked", leaf.name(), leaf.name())),
+        Revocation::Hard => Err(crate::cert::Problem::RevocationUnknown),
         _ => Ok(()),
     }
 }

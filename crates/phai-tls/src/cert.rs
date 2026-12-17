@@ -683,8 +683,11 @@ pub enum Problem {
     /// understood, a CA without keyCertSign or past its pathLenConstraint, not for servers, a name
     /// outside a CA's constraints).
     NotAllowed(&'static str),
-    /// On the CA's revocation list (บร4).
+    /// Revoked: on the CA's revocation list (บร4), or so by OCSP.
     Revoked,
+    /// Whether it was revoked could not be learnt, and the caller asked to refuse then
+    /// (`Revocation::Hard`).
+    RevocationUnknown,
 }
 
 impl std::fmt::Display for Problem {
@@ -698,6 +701,7 @@ impl std::fmt::Display for Problem {
             Problem::Untrusted => write!(f, "ไม่รู้จักผู้ออกใบรับรองในรากของเครื่องนี้ หรือลายเซ็นไม่ถูก / no chain to a trusted root"),
             Problem::NotAllowed(why) => write!(f, "ใบรับรองในสายนี้ใช้อย่างนี้ไม่ได้ / not allowed: {why}"),
             Problem::Revoked => write!(f, "ใบรับรองถูกเพิกถอนแล้ว / the certificate was revoked"),
+            Problem::RevocationUnknown => write!(f, "ตรวจไม่ได้ว่าใบรับรองถูกเพิกถอนหรือไม่ / whether the certificate was revoked could not be checked"),
         }
     }
 }

@@ -268,12 +268,11 @@ fn ocsp_answers_are_believed_only_when_they_should_be() {
     // the whole check: stapled answers, the modes
     let rev = ocsp(&leaf, &root, revoked, this, next, &root_k, vec![]);
     assert!(revoke::check(&leaf, &root, Some(&good), NOW, Revocation::Soft).is_ok());
-    let e = revoke::check(&leaf, &root, Some(&rev), NOW, Revocation::Soft).unwrap_err();
-    assert!(e.contains("เพิกถอน") && e.contains("shop.example"), "{e}");
+    assert_eq!(revoke::check(&leaf, &root, Some(&rev), NOW, Revocation::Soft), Err(crate::cert::Problem::Revoked));
     assert!(revoke::check(&leaf, &root, Some(&rev), NOW, Revocation::Off).is_ok());
     // nowhere to ask (the test certificates name no responder, no CRL)
     assert!(revoke::check(&leaf, &root, None, NOW, Revocation::Soft).is_ok());
-    assert!(revoke::check(&leaf, &root, None, NOW, Revocation::Hard).is_err());
+    assert_eq!(revoke::check(&leaf, &root, None, NOW, Revocation::Hard), Err(crate::cert::Problem::RevocationUnknown));
 }
 
 #[test]
