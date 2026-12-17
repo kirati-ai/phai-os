@@ -19,8 +19,14 @@
 //! - Elsewhere: no keeper; [`available`] is false and nothing is sealed.
 //!
 //! Random bytes come only from the kernel (phai-sys). Nothing here logs.
+//!
+//! [`close_folder`] closes a folder of secrets to everyone but its owner (a Windows DACL of the
+//! person and SYSTEM alone, not inherited; 0700 on Linux), and says whether it was open.
 
 use std::io;
+
+mod folder;
+pub use folder::{close_folder, Closed};
 
 /// One sealed blob of this crate on Linux begins with this (Windows blobs are DPAPI's own).
 #[cfg(target_os = "linux")]
