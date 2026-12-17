@@ -66,6 +66,8 @@ fn main() {
                 Data::A(a) => format!("A {a}"),
                 Data::Aaaa(a) => format!("AAAA {a}"),
                 Data::Ptr(p) => format!("PTR {}", p.to_text()),
+                Data::Cname(c) => format!("CNAME {}", c.to_text()),
+                Data::Mx { preference, exchange } => format!("MX {preference} {}", exchange.to_text()),
                 Data::Srv { port, target, .. } => format!("SRV {}:{port}", target.to_text()),
                 Data::Txt(t) => format!("TXT {:?}", t.iter().map(|x| String::from_utf8_lossy(x).into_owned()).collect::<Vec<_>>()),
                 Data::Other(t, b) => format!("type {t}, {} bytes", b.len()),

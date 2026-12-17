@@ -25,6 +25,8 @@ use phai_discover::dns::{question, ttl_places, Data, Message, Name, Question, Re
 use std::collections::{BTreeSet, HashMap};
 use std::net::Ipv4Addr;
 
+pub mod stub;
+
 pub const PORT: u16 = 53;
 
 /// The role's own user: phai-dns becomes it once port 53 is bound (it makes it when it is not
@@ -584,6 +586,9 @@ impl Cache {
             return;
         }
         let Ok(places) = ttl_places(resp) else { return };
+        if !ttls_stand_apart(resp, &places) {
+            return;
+        }
         let ttl = places.iter().map(|&at| u32::from_be_bytes([resp[at], resp[at + 1], resp[at + 2], resp[at + 3]])).min();
         let ttl = match ttl {
             Some(t) => t.min(TTL_MAX),
@@ -603,6 +608,24 @@ impl Cache {
         let until = now + ttl as u64;
         self.order.insert((until, key.clone()));
         self.map.insert(key, (resp.to_vec(), now, until));
+    }
+}
+
+/// Do the TTLs at `places` stand apart from the rest of the message: does it read the same with
+/// them changed (the TTLs aside)? A name may point anywhere earlier in its message, a TTL's bytes
+/// too (found by fuzzing, 2026-12-18); lowering that TTL in the cache would change the name, so
+/// such an answer is not kept.
+fn ttls_stand_apart(resp: &[u8], places: &[usize]) -> bool {
+    let mut probe = resp.to_vec();
+    for &at in places {
+        for b in &mut probe[at..at + 4] {
+            *b ^= 0xFF;
+        }
+    }
+    let flat = |m: Message| -> Vec<Record> { m.answers.into_iter().chain(m.authority).chain(m.additional).map(|r| Record { ttl: 0, ..r }).collect() };
+    match (phai_discover::dns::parse(resp), phai_discover::dns::parse(&probe)) {
+        (Ok(a), Ok(b)) => a.questions == b.questions && flat(a) == flat(b),
+        _ => false,
     }
 }
 

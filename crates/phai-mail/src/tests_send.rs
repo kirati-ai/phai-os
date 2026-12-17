@@ -368,6 +368,9 @@ fn where_mail_goes() {
     let many = Message { flags: 0x8180, answers: (0..300).map(|i| rec(i, &format!("h{i}.x.example"))).collect(), ..Message::default() };
     assert!(matches!(resolve::mx_from(&many, "x.example"), Mx::Hosts(h) if h.len() == 10));
     let a = Message { flags: 0x8180, answers: vec![Record { name: Name::new("h"), flush: false, ttl: 1, data: Data::A("127.0.0.1".parse().unwrap()) }, Record { name: Name::new("h"), flush: false, ttl: 1, data: Data::A("203.0.113.5".parse().unwrap()) }], ..Message::default() };
-    assert_eq!(resolve::addresses_from(&a), vec!["203.0.113.5".parse::<IpAddr>().unwrap()]);
+    assert_eq!(resolve::addresses_from(&a, "h"), vec!["203.0.113.5".parse::<IpAddr>().unwrap()]);
+    // an address for a name the question did not ask for is not taken (a forged extra record)
+    assert_eq!(resolve::addresses_from(&a, "other"), Vec::<IpAddr>::new());
+    assert_eq!(resolve::addresses(&[], "localhost"), Vec::<IpAddr>::new(), "a name's loopback is left out");
     assert_eq!(resolve::addresses(&[], "[192.0.2.1]"), vec!["192.0.2.1".parse::<IpAddr>().unwrap()]);
 }

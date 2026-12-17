@@ -5,6 +5,8 @@
 use std::net::{Ipv4Addr, Ipv6Addr};
 
 pub const TYPE_A: u16 = 1;
+/// RFC 1035 3.3.1: the canonical name of an alias.
+pub const TYPE_CNAME: u16 = 5;
 pub const TYPE_PTR: u16 = 12;
 /// RFC 1035 3.3.9: where a domain's mail goes.
 pub const TYPE_MX: u16 = 15;
@@ -68,6 +70,8 @@ pub enum Data {
     /// RFC 3596 2.2: an IPv6 address.
     Aaaa(Ipv6Addr),
     Ptr(Name),
+    /// RFC 1035 3.3.1: the name this one is an alias of.
+    Cname(Name),
     /// RFC 2782.
     Srv { priority: u16, weight: u16, port: u16, target: Name },
     /// RFC 1035 3.3.14: strings of at most 255 bytes each.
@@ -83,6 +87,7 @@ impl Data {
             Data::A(_) => TYPE_A,
             Data::Aaaa(_) => TYPE_AAAA,
             Data::Ptr(_) => TYPE_PTR,
+            Data::Cname(_) => TYPE_CNAME,
             Data::Srv { .. } => TYPE_SRV,
             Data::Txt(_) => TYPE_TXT,
             Data::Mx { .. } => TYPE_MX,
@@ -140,7 +145,7 @@ impl Message {
             match &r.data {
                 Data::A(ip) => rdata.extend_from_slice(&ip.octets()),
                 Data::Aaaa(ip) => rdata.extend_from_slice(&ip.octets()),
-                Data::Ptr(n) => n.write(&mut rdata),
+                Data::Ptr(n) | Data::Cname(n) => n.write(&mut rdata),
                 Data::Srv { priority, weight, port, target } => {
                     for v in [priority, weight, port] {
                         rdata.extend_from_slice(&v.to_be_bytes());
@@ -264,6 +269,7 @@ impl<'a> Reader<'a> {
                 Data::Aaaa(Ipv6Addr::from(b))
             }
             TYPE_PTR => Data::Ptr(self.name()?),
+            TYPE_CNAME => Data::Cname(self.name()?),
             TYPE_MX if len >= 3 => Data::Mx { preference: self.u16()?, exchange: self.name()? },
             TYPE_SRV if len >= 7 => Data::Srv { priority: self.u16()?, weight: self.u16()?, port: self.u16()?, target: self.name()? },
             TYPE_TXT => {
@@ -466,5 +472,22 @@ mod tests {
         assert_eq!(m.answers[0].data, Data::Mx { preference: 10, exchange: Name::new("mx.example.co.th") });
         let back = parse(&m.to_bytes()).unwrap();
         assert_eq!(back.answers[0].data, m.answers[0].data);
+    }
+
+    #[test]
+    fn a_cname_whose_name_points_back_into_the_message() {
+        // www.example.com CNAME example.com (a pointer to offset 16), then example.com A 192.0.2.1
+        let mut b = vec![0x12, 0x34, 0x81, 0x80, 0, 1, 0, 2, 0, 0, 0, 0];
+        b.extend_from_slice(b"\x03www\x07example\x03com\x00\x00\x01\x00\x01");
+        b.extend_from_slice(&[0xC0, 12, 0, 5, 0, 1, 0, 0, 0, 60, 0, 2, 0xC0, 16]);
+        b.extend_from_slice(&[0xC0, 16, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 192, 0, 2, 1]);
+        let m = parse(&b).unwrap();
+        assert_eq!(m.answers[0].data, Data::Cname(Name::new("example.com")));
+        assert_eq!(m.answers[1].name, Name::new("example.com"));
+        assert_eq!(parse(&m.to_bytes()).unwrap().answers, m.answers);
+        // a CNAME whose data runs past its length is refused
+        let mut bad = b.clone();
+        bad[12 + 21 + 11] = 1;
+        assert!(parse(&bad).is_err());
     }
 }

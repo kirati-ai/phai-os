@@ -9,6 +9,8 @@ license-file.workspace = true
 
 [dependencies]
 phai-discover = { path = "../phai-discover" }
+# the one stub resolver (phai-dns::stub): kernel-random ids, CNAME, TCP when cut
+phai-dns = { path = "../phai-dns" }
 phai-sys = { path = "../phai-sys" }
 phai-ssh = { path = "../phai-ssh" }
 # DKIM (RFC 6376): RSA and Ed25519 signatures, SHA-256

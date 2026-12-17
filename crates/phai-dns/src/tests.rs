@@ -353,3 +353,26 @@ fn the_mail_roles_dkim_records() {
     let off = Zone::new("home.arpa", ("office-srv", srv.0), &[], &nets).with_own(&[srv]).with_mail(false).with_dkim(&file);
     assert_eq!(ask_in(&off, "phai._domainkey.home.arpa", phai_discover::dns::TYPE_TXT).flags & 0xf, 3, "the role off: none");
 }
+
+#[test]
+fn an_answer_whose_name_points_into_a_ttl_is_not_kept() {
+    // two A records for x.example; the second's name is a pointer to the first record's TTL bytes
+    // (offset 12 + 15 question + 2 name + 4 type and class = 33), which read as a label "\x00\x01\x2c"...
+    let mut b = vec![0, 7, 0x81, 0x80, 0, 1, 0, 2, 0, 0, 0, 0];
+    b.extend_from_slice(b"\x01x\x07example\x00\x00\x01\x00\x01");
+    // first: name pointer to the question's name, A, IN, TTL 0 0 1 44 ... read as labels: len 0 ends it
+    b.extend_from_slice(&[0xC0, 12, 0, 1, 0, 1, 1, b'a', 0, 44, 0, 4, 192, 0, 2, 1]);
+    // second: its name is a pointer to the TTL (offset 33): label "a" then root
+    b.extend_from_slice(&[0xC0, 33, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 192, 0, 2, 2]);
+    let m = phai_discover::dns::parse(&b).expect("it reads as it came");
+    assert_eq!(m.answers[1].name.to_text(), "a");
+    let key = Key { name: "x.example".into(), qtype: 1, class: 1, edns: false, dnssec: false };
+    let mut c = Cache::new(10);
+    c.put(key.clone(), &b, 100);
+    assert!(c.get(&key, 101).is_none(), "not kept: lowering the TTL would change a name");
+    // the same answer without the pointer into a TTL is kept
+    let mut ok = b.clone();
+    ok[12 + 15 + 16 + 1] = 12;
+    c.put(key.clone(), &ok, 100);
+    assert!(c.get(&key, 101).is_some());
+}
