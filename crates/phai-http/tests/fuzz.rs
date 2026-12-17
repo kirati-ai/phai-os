@@ -3,7 +3,25 @@
 //! generator is a fixed xorshift, so a failure is found again by its iteration number. More rounds:
 //! PHAI_FUZZ_ROUNDS=1000000 cargo test -p phai-http --release --test fuzz
 
+use phai_http::client::Conn;
 use phai_http::{read_request, read_response, Limits};
+use std::io::{Cursor, Read, Write};
+
+/// The asking side's connection over the fuzzed bytes; what it writes goes nowhere.
+struct Wire(Cursor<Vec<u8>>);
+impl Read for Wire {
+    fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
+        self.0.read(b)
+    }
+}
+impl Write for Wire {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        Ok(b.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
 use std::time::{Duration, Instant};
 
 struct Rng(u64);
@@ -25,6 +43,9 @@ const SEEDS: &[&[u8]] = &[
     b"POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n3;e=1\r\nabc\r\n0\r\nT: 1\r\n\r\n",
     b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok",
     b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nok\r\n0\r\n\r\n",
+    // the asking side's connection: interim answers, one connection carrying several, HTTP/1.0
+    b"HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 103 Early Hints\r\nLink: </a>\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nokHTTP/1.1 304 Not Modified\r\nETag: \"a\"\r\n\r\nHTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nx\r\n0\r\n\r\n",
+    b"HTTP/1.0 200 OK\r\nConnection: keep-alive\r\nContent-Length: 1\r\n\r\nxHTTP/1.1 200 OK\r\nConnection: close\r\n\r\nrest",
 ];
 
 /// Bytes that matter to the grammar, picked more often than chance would.
@@ -73,6 +94,19 @@ fn no_input_panics_or_spins() {
             let _ = read_response(&mut r, false);
             let mut r: &[u8] = &input;
             let _ = read_response(&mut r, true);
+            // up to five requests on one connection, while it may be reused; after an error it never is
+            let mut c = Conn::new(Wire(Cursor::new(input.clone())));
+            for k in 0..5 {
+                let method = if k % 3 == 1 { "HEAD" } else { "GET" };
+                match c.exchange(method, "/", "h", &[], b"") {
+                    Ok(_) if c.reusable() => continue,
+                    Ok(_) => break,
+                    Err(_) => {
+                        assert!(!c.reusable(), "a connection used again after an error");
+                        break;
+                    }
+                }
+            }
         });
         assert!(outcome.is_ok(), "round {i} panicked on {:?}", String::from_utf8_lossy(&input));
         slowest = slowest.max(started.elapsed());

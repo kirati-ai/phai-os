@@ -1,0 +1,40 @@
+phai-erp.monrak.net
+  ok: GET 200 chunked, gzip 7561 -> 30549 bytes (108 ms); HEAD 200 on the same connection (39 ms)
+www.thairath.co.th
+  ok: GET 302 length, - 0 -> 0 bytes (19 ms); HEAD 302 on the same connection (16 ms)
+pantip.com
+  ok: GET 200 chunked, gzip 25023 -> 151763 bytes (561 ms); HEAD 200 on the same connection (227 ms)
+www.sanook.com
+  ok: GET 200 chunked, gzip 54585 -> 370014 bytes (131 ms); HEAD 200 on the same connection (15 ms)
+www.gov.go.th
+  FAILED: No such host is known. (os error 11001)
+www.rd.go.th
+  ok: GET 307 length, - 0 -> 0 bytes (57 ms); HEAD 307 on the same connection (33 ms)
+www.youtube.com
+  ok: GET 200 chunked, gzip 264365 -> 922270 bytes (236 ms); HEAD 200 on the same connection (186 ms)
+shopee.co.th
+  ok: GET 200 chunked, gzip 28784 -> 210505 bytes (199 ms); HEAD 200 on the same connection (38 ms)
+www.lazada.co.th
+  ok: GET 200 chunked, gzip 82521 -> 468222 bytes (422 ms); HEAD 200 on the same connection (12 ms)
+line.me
+  ok: GET 302 length, - 142 -> 142 bytes (225 ms); HEAD 302 on the same connection (92 ms)
+www.kasikornbank.com
+  ok: GET 403 length, - 372 -> 372 bytes (265 ms); the server closed the connection
+www.scb.co.th
+  ok: GET 301 length, - 0 -> 0 bytes (178 ms); HEAD 301 on the same connection (106 ms)
+th.wikipedia.org
+  ok: GET 301 length, - 0 -> 0 bytes (112 ms); HEAD 301 on the same connection (37 ms)
+www.google.com
+  ok: GET 200 chunked, gzip 31333 -> 91857 bytes (113 ms); HEAD 200 on the same connection (38 ms)
+github.com
+  ok: GET 200 chunked, gzip 93558 -> 532472 bytes (245 ms); HEAD 200 on the same connection (45 ms)
+sites: 15 asked, 14 answered; a second request on the same connection 13; bodies with a content coding decoded 8
+www.cloudflare.com
+  ok: GET 200 chunked, br 157041 -> 1374958 bytes (238 ms); HEAD 200 on the same connection (85 ms)
+www.facebook.com
+  ok: GET 200 chunked, zstd 90123 -> 409833 bytes (845 ms); HEAD 200 on the same connection (311 ms)
+developer.mozilla.org
+  ok: GET 302 length, - 97 -> 97 bytes (150 ms); HEAD 302 on the same connection (10 ms)
+www.instagram.com
+  ok: GET 200 chunked, zstd 104006 -> 465410 bytes (591 ms); HEAD 200 on the same connection (270 ms)
+sites: 4 asked, 4 answered; a second request on the same connection 4; bodies with a content coding decoded 3

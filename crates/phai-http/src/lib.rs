@@ -13,6 +13,7 @@
 
 use std::io::{self, BufRead, Read, Write};
 
+pub mod client;
 pub mod date;
 pub mod url;
 
