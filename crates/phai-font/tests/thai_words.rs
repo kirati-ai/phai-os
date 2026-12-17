@@ -261,7 +261,7 @@ fn can_shape_says_what_is_done() {
     assert!(can_shape(&deva, *b"Deva"));
     // a font made for no script in particular (DFLT): HarfBuzz's default shaper, done
     assert!(can_shape(&noto, *b"Tibt"));
-    // the Universal Shaping Engine's scripts in a font not made for DFLT, and Hangul's shaper: not yet
+    // the Universal Shaping Engine's scripts in a font not made for DFLT: done; Hangul's shaper: not yet
     let mut bytes = std::fs::read(dir.join("../../assets/fonts/NotoSansThai-Regular.ttf")).unwrap();
     for i in 0..bytes.len() - 3 {
         if &bytes[i..i + 4] == b"GSUB" {
@@ -269,12 +269,37 @@ fn can_shape_says_what_is_done() {
         }
     }
     let bare = Font::parse(bytes).unwrap();
-    assert!(!can_shape(&bare, *b"Tibt"));
-    assert!(!can_shape(&bare, *b"Java"));
+    assert!(can_shape(&bare, *b"Tibt"));
+    assert!(can_shape(&bare, *b"Java"));
     assert!(can_shape(&bare, *b"Thai"));
     assert!(!can_shape(&noto, *b"Hang"));
     // features asked of a morx font: not yet; of an OpenType font: yes
     let liga_off = [(*b"liga", 0)];
     assert!(!can_shape_with(&psk, &ShapeOptions { script: Some(*b"Thai"), features: &liga_off, ..Default::default() }));
     assert!(can_shape_with(&noto, &ShapeOptions { script: Some(*b"Thai"), features: &liga_off, ..Default::default() }));
+}
+
+/// The Universal Shaping Engine (tests/use-words): Tibetan, Javanese, Mongolian, Phags-pa, N'Ko, Chakma,
+/// Meetei Mayek, Brahmi, Kharoshthi and Egyptian hieroglyphs in
+/// Windows' fonts for them, clusters of every shape the grammar knows (made from the categories, a few
+/// of each) and real words. Against HarfRust; skipped where the fonts are missing.
+#[test]
+fn use_scripts_match_the_reference() {
+    use phai_font::shaper::Direction::*;
+    let (words, bad) = compare(
+        "use-words",
+        &[
+            ("himalaya", "C:/Windows/Fonts/himalaya.ttf", LeftToRight),
+            ("javatext", "C:/Windows/Fonts/javatext.ttf", LeftToRight),
+            ("monbaiti", "C:/Windows/Fonts/monbaiti.ttf", LeftToRight),
+            ("phagspa", "C:/Windows/Fonts/phagspa.ttf", LeftToRight),
+            ("ebrima-nko", "C:/Windows/Fonts/ebrima.ttf", RightToLeft),
+            ("nirmala-chakma", "C:/Windows/Fonts/Nirmala.ttc#0", LeftToRight),
+            ("nirmala-meetei", "C:/Windows/Fonts/Nirmala.ttc#0", LeftToRight),
+            ("seguihis-brahmi", "C:/Windows/Fonts/seguihis.ttf", LeftToRight),
+            ("seguihis-kharoshthi", "C:/Windows/Fonts/seguihis.ttf", RightToLeft),
+            ("seguihis-egyptian", "C:/Windows/Fonts/seguihis.ttf", LeftToRight),
+        ],
+    );
+    assert!(bad.is_empty(), "{} of {words} differ:\n{}", bad.len(), bad.iter().take(30).cloned().collect::<Vec<_>>().join("\n"));
 }

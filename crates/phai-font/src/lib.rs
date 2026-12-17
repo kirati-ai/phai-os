@@ -31,6 +31,8 @@ pub(crate) mod indic;
 pub(crate) mod khmer;
 pub(crate) mod myanmar;
 mod indic_table;
+mod use_shaper;
+mod use_table;
 
 use std::collections::HashMap;
 

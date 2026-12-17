@@ -107,6 +107,11 @@ pub fn indic(c: char) -> (u8, u8) {
     ((v >> 8) as u8, v as u8)
 }
 
+/// A character's category for the Universal Shaping Engine (`use_shaper::cat`): O for one it does not know.
+pub fn use_category(c: char) -> u8 {
+    find(&crate::use_table::USE_START, &crate::use_table::USE_VAL, c)
+}
+
 fn flags(c: char) -> u16 {
     find(&FLAGS_START, &FLAGS_VAL, c)
 }

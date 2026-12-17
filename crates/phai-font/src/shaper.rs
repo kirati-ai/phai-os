@@ -23,16 +23,17 @@
 //! The shaper is chosen by script and font as HarfBuzz chooses it: Arabic and the joining scripts
 //! (joining forms by Unicode's state machine, each form its own GSUB stage, cursive attachment); the nine
 //! Indic scripts (`indic.rs`: syllables, initial and final reordering, the basic features one stage
-//! each); Khmer (`khmer.rs`) and Myanmar (`myanmar.rs`); every other script as above. Indic, Khmer and
-//! Myanmar marks keep their widths (Myanmar's are zeroed before GPOS). The stages and their lookups are
+//! each); Khmer (`khmer.rs`) and Myanmar (`myanmar.rs`); the Universal Shaping Engine (`use_shaper.rs`)
+//! for Tibetan, Javanese, Balinese, Mongolian and its other scripts, and Indic in fonts made for it
+//! (`dev3`...); Thai and Lao fonts without Thai GSUB by Apple's `morx` or Windows' private-use forms
+//! (`thai.rs`); every other script as above. Indic and Khmer marks keep their widths (Myanmar's and the
+//! USE's are zeroed before GPOS); with no GPOS, marks are placed by their outlines (`fallback.rs`). The stages and their lookups are
 //! worked out once per font, script, language, direction and features (`Compiled`, kept in the font).
 //! A letter and a variation selector take the font's variant glyph (`cmap` format 14).
 //!
 //! Offsets are HarfBuzz's: from the pen where the glyph is drawn, y up, in font units; a glyph's
-//! advance moves the pen after it. Not done yet (written in HANDOFF): the Universal Shaping Engine (fonts
-//! with `dev3`-style tags, Tibetan, Sinhala, Balinese and the rest go through the default shaper), Thai
-//! fonts without GSUB (Windows' private-use forms), marks placed by their outlines when a font has no
-//! GPOS, and variable fonts' instances.
+//! advance moves the pen after it. Not done yet (written in HANDOFF, and [`can_shape`] says no to them):
+//! Hangul's own shaper, and variable fonts' instances.
 
 use crate::ot::{Feat, Info, Pos, Table};
 use crate::{indic, khmer, myanmar, ucd, Font};
@@ -152,8 +153,7 @@ pub fn can_shape(font: &Font, script: [u8; 4]) -> bool {
 
 /// [`can_shape`] for a run's own options (its script, direction, language and features). No for what is
 /// not written yet:
-/// - the scripts of the Universal Shaping Engine (Tibetan, Javanese, Balinese, Mongolian and 80 more),
-///   and Indic in fonts made for it (`dev3`...); Hangul's own shaper (old Hangul's jamo);
+/// - Hangul's own shaper (old Hangul's jamo);
 /// - variable fonts (`fvar`: their instances), Apple's older `mort`, `kerx`, and `trak` (applied by
 ///   HarfBuzz when the font has `STAT`);
 /// - features asked of a font shaped by `morx` (mapping them to Apple's feature types and settings);
@@ -173,7 +173,7 @@ pub fn can_shape_with(font: &Font, o: &ShapeOptions) -> bool {
     if plan.fallback_marks && !has(b"glyf") {
         return false;
     }
-    !matches!(plan.kind, Kind::Use | Kind::Hangul)
+    plan.kind != Kind::Hangul
 }
 
 /// Shapes one run of `text` in `font` (see the module's notes for what is done).
@@ -226,6 +226,10 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
         }
         Complex::Khmer(_) => NormRules { mode: NormMode::ComposedNoShortCircuit, arabic: false, hebrew: false, decompose: khmer::decompose, compose: khmer::compose },
         Complex::Myanmar => NormRules { mode: NormMode::ComposedNoShortCircuit, arabic: false, hebrew: false, decompose: ucd::decompose, compose: ucd::compose },
+        Complex::Use { .. } => {
+            indic::vowel_constraints(&iso, &mut chars);
+            NormRules { mode: NormMode::ComposedNoShortCircuit, arabic: false, hebrew: false, decompose: ucd::decompose, compose: crate::use_shaper::compose }
+        }
         Complex::None => NormRules { mode: NormMode::Composed, arabic: plan.joining, hebrew: plan.hebrew, decompose: ucd::decompose, compose: if plan.hebrew_forms { hebrew_compose } else { ucd::compose } },
     };
     let syllabic = !matches!(plan.complex, Complex::None);
@@ -278,7 +282,11 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
             let class = if has_classes { crate::ot::Gdef(gdef).class(id) } else if ucd::mn(c) && !ucd::default_ignorable(c) { 3 } else { 1 };
             // invisible glyphs skipped over by GPOS's matching, and by GSUB's but ZWJ and ZWNJ
             let ign = ignorable_bits(c);
-            let (cat, ipos) = if syllabic { ucd::indic(c) } else { (0, 0) };
+            let (cat, ipos) = match &plan.complex {
+                Complex::Use { .. } => (ucd::use_category(c), 0),
+                _ if syllabic => ucd::indic(c),
+                _ => (0, 0),
+            };
             // a mark's class for placing it by its box (none for what is not a mark)
             let (umark, mn) = (ucd::mark(c), ucd::mn(c));
             let cc = if !umark { 0 } else if plan.fallback_marks && mn { crate::fallback::recategorize(c, modified_class(c)) } else { modified_class(c) };
@@ -312,6 +320,14 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
                 indic::find_syllables(myanmar::machine(), &mut buf);
             }
             (Pause::Reorder, Complex::Myanmar) => myanmar::reorder(font, &mut buf),
+            (Pause::Syllables, Complex::Use { topographical }) => {
+                crate::use_shaper::find_syllables(&mut buf);
+                crate::use_shaper::setup_masks(&mut buf, topographical.then_some([ISOL, INIT, MEDI, FINA]));
+            }
+            (Pause::ClearSubst, _) => crate::use_shaper::clear_substituted(&mut buf),
+            (Pause::RecordRphf, _) => crate::use_shaper::record_rphf(&mut buf),
+            (Pause::RecordPref, _) => crate::use_shaper::record_pref(&mut buf),
+            (Pause::Reorder, Complex::Use { .. }) => crate::use_shaper::reorder(font, &mut buf),
             (Pause::Initial, Complex::Indic(ip)) => ip.initial_reordering(font, gsub.as_ref(), &mut buf),
             (Pause::Final, Complex::Indic(ip)) => ip.final_reordering(&mut buf),
             (Pause::Reorder, Complex::Khmer(kp)) => kp.reorder(font, &mut buf),
@@ -1107,15 +1123,13 @@ fn compile(font: &Font, iso: [u8; 4], rtl: bool, vertical: bool, o: &ShapeOption
     // table is passed over (HarfBuzz's list: AALMAGHRIBI.ttf, by the lengths of its morx, GSUB and GDEF)
     let morx = font.table(b"morx").is_some_and(|m| (m.len(), gsub_t.map_or(0, |t| t.len()), gdef.len()) != (19892, 2794, 340)) && (!vertical || gsub_t.is_none());
     let gsub = gsub_t.filter(|_| !morx).map(|t| Table::new(t, gdef, false).right_to_left(rtl));
-    // joining scripts are joined when set horizontally, and (but Arabic) when the font knows the script
-    let joining = !morx && JOINING_SCRIPTS.contains(&&iso) && !vertical && (iso == *b"Arab" || font_has_script(font, &scripts));
     // Indic scripts take the Indic shaper unless the font was made for no script (DFLT, latn) or for
-    // the Universal Shaping Engine (dev3...: not here yet, so shaped as other scripts)
+    // the Universal Shaping Engine (dev3...)
     let chosen = gsub_t.map(|t| Table::new(t, gdef, false)).and_then(|g| g.chosen_script(&scripts));
     let generic = chosen.is_some_and(|t| &t == b"DFLT" || &t == b"latn");
     let kind = match &iso {
         b"Arab" if !vertical => Kind::Arabic,
-        b"Syrc" if !vertical && chosen.is_some_and(|t| &t != b"DFLT") => Kind::Arabic,
+        b"Syrc" if !vertical && chosen != Some(*b"DFLT") => Kind::Arabic,
         b"Thai" | b"Laoo" => Kind::Thai,
         b"Hang" => Kind::Hangul,
         b"Hebr" => Kind::Hebrew,
@@ -1128,8 +1142,12 @@ fn compile(font: &Font, iso: [u8; 4], rtl: bool, vertical: bool, o: &ShapeOption
         s if (USE_SCRIPTS.contains(&s) || USE_SCRIPTS_2.contains(&s)) && !generic => Kind::Use,
         _ => Kind::Default,
     };
+    // the scripts that join as Arabic does are joined by Arabic's shaper and the USE's
+    let joining = !morx && JOINING_SCRIPTS.contains(&&iso) && matches!(kind, Kind::Arabic | Kind::Use);
     let complex = if morx {
         Complex::None
+    } else if kind == Kind::Use {
+        Complex::Use { topographical: !joining }
     } else if indic::serves(&iso) && !chosen.is_some_and(|t| &t == b"DFLT" || &t == b"latn" || t[3] == b'3') {
         Complex::Indic(indic::Plan::new(font, gsub.as_ref(), iso, &scripts, o.language))
     } else if iso == *b"Khmr" {
@@ -1143,6 +1161,7 @@ fn compile(font: &Font, iso: [u8; 4], rtl: bool, vertical: bool, o: &ShapeOption
         Complex::Indic(_) => indic_plan(o.features),
         Complex::Khmer(_) => khmer_plan(o.features),
         Complex::Myanmar => myanmar_plan(o.features),
+        Complex::Use { .. } => use_plan(rtl, vertical, o.features),
         Complex::None => gsub_plan(joining, rtl, vertical, o.features),
     };
     let stages = match &gsub {
@@ -1193,6 +1212,9 @@ fn compile(font: &Font, iso: [u8; 4], rtl: bool, vertical: bool, o: &ShapeOption
 /// The shapers that reorder syllables.
 pub(crate) enum Complex {
     None,
+    /// The Universal Shaping Engine; `topographical`: joining forms by the clusters' places (a script
+    /// that does not join as Arabic does).
+    Use { topographical: bool },
     Indic(indic::Plan),
     Khmer(khmer::Plan),
     Myanmar,
@@ -1224,6 +1246,12 @@ pub(crate) enum Pause {
     Reorder,
     /// Syllables forgotten.
     Clear,
+    /// USE: which glyphs were changed, forgotten.
+    ClearSubst,
+    /// USE: a glyph `rphf` changed is a repha.
+    RecordRphf,
+    /// USE: a glyph `pref` changed is drawn before the base.
+    RecordPref,
 }
 
 /// A stage of GSUB features, and what runs after it.
@@ -1299,6 +1327,38 @@ fn indic_plan(user: &[([u8; 4], u32)]) -> Vec<Stage> {
 /// The Myanmar shaper's stages: syllables found after the direction's features; `locl` and `ccmp`;
 /// reordering; `rphf`, `pref`, `blwf` and `pstf` each alone within its syllable (ZWJ matched as written);
 /// the presentation features with the common ones.
+/// The USE's stages (HarfBuzz's): clusters found after the direction's features; `locl`, `ccmp`,
+/// `nukt`, `akhn` within the cluster; `rphf` on its first glyphs, the reph recorded; `pref`, recorded;
+/// the basic features; the reordering; the joining forms; the presentation features with the common ones.
+fn use_plan(rtl: bool, vertical: bool, user: &[([u8; 4], u32)]) -> Vec<Stage> {
+    let g = |t: &[u8; 4]| spec(t, u32::MAX);
+    let syl = |t: &[u8; 4], mask: u32, manual: bool| Spec { tag: *t, value: 1, feat: Feat { mask, auto_zwj: !manual, auto_zwnj: true, per_syllable: true } };
+    let manual = |t: &[u8; 4]| Spec { tag: *t, value: 1, feat: Feat { mask: u32::MAX, auto_zwj: false, auto_zwnj: true, per_syllable: false } };
+    let first = if rtl { vec![g(b"rtla"), g(b"rtlm")] } else { vec![g(b"ltra"), g(b"ltrm")] };
+    let mut last: Vec<Spec> = crate::use_shaper::OTHER.iter().map(|t| manual(t)).collect();
+    last.push(g(b"rlig"));
+    if vertical {
+        last.push(g(b"vert"));
+    } else {
+        last.extend([g(b"calt"), g(b"clig"), g(b"liga"), g(b"rclt")]);
+    }
+    let forms = [ISOL, INIT, MEDI, FINA];
+    let mut plan = vec![
+        stage(vec![g(b"rvrn")]),
+        Stage { feats: first, pause: Pause::Syllables },
+        Stage { feats: vec![syl(b"locl", u32::MAX, false), syl(b"ccmp", u32::MAX, false), syl(b"nukt", u32::MAX, false), syl(b"akhn", u32::MAX, true)], pause: Pause::ClearSubst },
+        Stage { feats: vec![syl(b"rphf", crate::use_shaper::M_RPHF, true)], pause: Pause::RecordRphf },
+        Stage { feats: vec![], pause: Pause::ClearSubst },
+        Stage { feats: vec![syl(b"pref", u32::MAX, true)], pause: Pause::RecordPref },
+        Stage { feats: crate::use_shaper::BASIC.iter().map(|t| syl(t, u32::MAX, true)).collect(), pause: Pause::Reorder },
+        Stage { feats: vec![], pause: Pause::Clear },
+        stage(crate::use_shaper::TOPOGRAPHICAL.iter().zip(forms).map(|(t, m)| spec(t, m)).collect()),
+        stage(last),
+    ];
+    add_user(&mut plan, user);
+    plan
+}
+
 fn myanmar_plan(user: &[([u8; 4], u32)]) -> Vec<Stage> {
     let g = |t: &[u8; 4]| spec(t, u32::MAX);
     let zwj = |t: &[u8; 4], per_syllable: bool| Spec { tag: *t, value: 1, feat: Feat { auto_zwj: false, per_syllable, ..Default::default() } };
