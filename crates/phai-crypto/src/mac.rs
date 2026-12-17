@@ -10,6 +10,8 @@ use crate::Sha256;
 pub enum Hash {
     Sha256,
     Sha384,
+    /// SHA-512 (FIPS 180-4 6.4): HMAC-SHA-512 (RFC 4231) and HKDF-SHA-512.
+    Sha512,
 }
 
 impl Hash {
@@ -18,6 +20,7 @@ impl Hash {
         match self {
             Hash::Sha256 => 32,
             Hash::Sha384 => 48,
+            Hash::Sha512 => 64,
         }
     }
 
@@ -25,7 +28,7 @@ impl Hash {
     fn block(self) -> usize {
         match self {
             Hash::Sha256 => 64,
-            Hash::Sha384 => 128,
+            Hash::Sha384 | Hash::Sha512 => 128,
         }
     }
 
@@ -41,6 +44,7 @@ impl Hash {
 pub enum Digest {
     Sha256(Sha256),
     Sha384(Sha512),
+    Sha512(Sha512),
 }
 
 impl Digest {
@@ -48,13 +52,14 @@ impl Digest {
         match h {
             Hash::Sha256 => Digest::Sha256(Sha256::new()),
             Hash::Sha384 => Digest::Sha384(Sha512::new384()),
+            Hash::Sha512 => Digest::Sha512(Sha512::new()),
         }
     }
 
     pub fn update(&mut self, data: &[u8]) {
         match self {
             Digest::Sha256(s) => s.update(data),
-            Digest::Sha384(s) => s.update(data),
+            Digest::Sha384(s) | Digest::Sha512(s) => s.update(data),
         }
     }
 
@@ -62,6 +67,7 @@ impl Digest {
         match self {
             Digest::Sha256(s) => s.finish().to_vec(),
             Digest::Sha384(s) => s.finish()[..48].to_vec(),
+            Digest::Sha512(s) => s.finish().to_vec(),
         }
     }
 }

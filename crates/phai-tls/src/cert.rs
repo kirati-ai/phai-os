@@ -116,7 +116,11 @@ pub enum Key {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SigAlg {
     RsaPkcs1(Hash),
+    /// RSASSA-PSS as TLS 1.3 signs (RFC 8446 4.2.3): MGF1 with the same hash, the salt as long as it.
     RsaPss(Hash),
+    /// RSASSA-PSS with the parameters a certificate names (RFC 4055 3.1): the hash, MGF1's hash,
+    /// the salt's length.
+    RsaPssWith(Hash, Hash, u16),
     Ecdsa(Hash),
     Ed25519,
 }
@@ -259,23 +263,65 @@ const UNDERSTOOD: [&str; 7] = [
 const SERVER_AUTH: &str = "1.3.6.1.5.5.7.3.1";
 const ANY_EKU: &str = "2.5.29.37.0";
 
-fn pss_hash(params: &[u8]) -> Hash {
-    // RSASSA-PSS-params: [0] hashAlgorithm; SHA-1 by default, which is not accepted - the common
-    // profiles all name SHA-256 or longer
-    for it in items(params) {
-        if it.tag == 0xa0 {
-            if let Some((alg, _)) = der(it.body) {
-                if let Some(o) = items(alg.body).first() {
-                    return match oid(o.body).as_str() {
-                        "2.16.840.1.101.3.4.2.2" => Hash::Sha384,
-                        "2.16.840.1.101.3.4.2.3" => Hash::Sha512,
-                        _ => Hash::Sha256,
-                    };
+/// A hash's AlgorithmIdentifier: SHA-256, -384 or -512 (their parameters NULL or absent, RFC 5754 2).
+fn hash_alg(alg: &[u8]) -> Option<Hash> {
+    let parts = items(alg);
+    if parts.len() > 2 || parts.get(1).is_some_and(|p| p.tag != 0x05 || !p.body.is_empty()) {
+        return None;
+    }
+    match oid(parts.first()?.body).as_str() {
+        "2.16.840.1.101.3.4.2.1" => Some(Hash::Sha256),
+        "2.16.840.1.101.3.4.2.2" => Some(Hash::Sha384),
+        "2.16.840.1.101.3.4.2.3" => Some(Hash::Sha512),
+        _ => None,
+    }
+}
+
+/// RSASSA-PSS-params (RFC 4055 3.1): [0] hashAlgorithm, [1] maskGenAlgorithm (MGF1 and its hash),
+/// [2] saltLength, [3] trailerField (1 only). An absent field takes its default: SHA-1 for the
+/// hashes, which is refused (None) as every SHA-1 signature is, 20 for the salt.
+fn pss_params(params: Option<&Der>) -> Option<SigAlg> {
+    let params = params?;
+    if params.tag != 0x30 {
+        return None;
+    }
+    let (mut hash, mut mgf, mut salt) = (None, None, 20u16);
+    let mut last = None;
+    for it in items(params.body) {
+        // each field at most once, in order (DER)
+        if last.is_some_and(|l| it.tag <= l) {
+            return None;
+        }
+        last = Some(it.tag);
+        let (inner, rest) = der(it.body)?;
+        if !rest.is_empty() {
+            return None;
+        }
+        match it.tag {
+            0xa0 => hash = Some(hash_alg(inner.body)?),
+            0xa1 => {
+                let p = items(inner.body);
+                if p.len() != 2 || oid(p[0].body) != "1.2.840.113549.1.1.8" || p[1].tag != 0x30 {
+                    return None;
+                }
+                mgf = Some(hash_alg(p[1].body)?);
+            }
+            0xa2 => {
+                if inner.tag != 0x02 || inner.body.is_empty() || inner.body.len() > 2 || inner.body[0] & 0x80 != 0 {
+                    return None;
+                }
+                salt = inner.body.iter().fold(0u16, |a, &b| a << 8 | b as u16);
+            }
+            0xa3 => {
+                if inner.tag != 0x02 || inner.body != [1] {
+                    return None;
                 }
             }
+            _ => return None,
         }
     }
-    Hash::Sha256
+    let (h, m) = (hash?, mgf?);
+    Some(if m == h && salt as usize == h.digest(&[]).len() { SigAlg::RsaPss(h) } else { SigAlg::RsaPssWith(h, m, salt) })
 }
 
 fn sig_alg(alg: &Der) -> Option<SigAlg> {
@@ -285,7 +331,7 @@ fn sig_alg(alg: &Der) -> Option<SigAlg> {
         "1.2.840.113549.1.1.11" => SigAlg::RsaPkcs1(Hash::Sha256),
         "1.2.840.113549.1.1.12" => SigAlg::RsaPkcs1(Hash::Sha384),
         "1.2.840.113549.1.1.13" => SigAlg::RsaPkcs1(Hash::Sha512),
-        "1.2.840.113549.1.1.10" => SigAlg::RsaPss(parts.get(1).map(|p| pss_hash(p.body)).unwrap_or(Hash::Sha256)),
+        "1.2.840.113549.1.1.10" => pss_params(parts.get(1))?,
         "1.2.840.10045.4.3.2" => SigAlg::Ecdsa(Hash::Sha256),
         "1.2.840.10045.4.3.3" => SigAlg::Ecdsa(Hash::Sha384),
         "1.2.840.10045.4.3.4" => SigAlg::Ecdsa(Hash::Sha512),
@@ -486,6 +532,7 @@ pub fn verify(key: &Key, alg: SigAlg, msg: &[u8], sig: &[u8]) -> bool {
     match (key, alg) {
         (Key::Rsa(k), SigAlg::RsaPkcs1(h)) => k.verify_pkcs1(h, msg, sig),
         (Key::Rsa(k), SigAlg::RsaPss(h)) => k.verify_pss(h, msg, sig),
+        (Key::Rsa(k), SigAlg::RsaPssWith(h, m, s)) => k.verify_pss_with(h, m, s as usize, msg, sig),
         (Key::P256(q), SigAlg::Ecdsa(h)) => der_signature(sig).is_some_and(|(r, s)| Curve::p256().verify(q, &h.digest(msg), &r, &s)),
         (Key::P384(q), SigAlg::Ecdsa(h)) => der_signature(sig).is_some_and(|(r, s)| Curve::p384().verify(q, &h.digest(msg), &r, &s)),
         (Key::Ed25519(k), SigAlg::Ed25519) => sig.try_into().is_ok_and(|s: [u8; 64]| phai_crypto::ed25519::verify(k, msg, &s)),
@@ -886,5 +933,88 @@ impl Request {
             }
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod pss_tests {
+    use super::*;
+
+    /// DER: a tag and its body (short lengths only: enough for these parameters).
+    fn t(tag: u8, body: &[u8]) -> Vec<u8> {
+        [&[tag, body.len() as u8][..], body].concat()
+    }
+    fn alg(oid_body: &[u8], null: bool) -> Vec<u8> {
+        let mut b = t(0x06, oid_body);
+        if null {
+            b.extend(t(0x05, &[]));
+        }
+        t(0x30, &b)
+    }
+    const SHA256: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01];
+    const SHA384: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x02];
+    const SHA1: &[u8] = &[0x2b, 0x0e, 0x03, 0x02, 0x1a];
+    const MGF1: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x08];
+
+    fn params(hash: Option<&[u8]>, mgf: Option<&[u8]>, salt: Option<&[u8]>, trailer: Option<u8>) -> Vec<u8> {
+        let mut b = Vec::new();
+        if let Some(h) = hash {
+            b.extend(t(0xa0, &alg(h, true)));
+        }
+        if let Some(m) = mgf {
+            b.extend(t(0xa1, &t(0x30, &[t(0x06, MGF1), alg(m, true)].concat())));
+        }
+        if let Some(s) = salt {
+            b.extend(t(0xa2, &t(0x02, s)));
+        }
+        if let Some(x) = trailer {
+            b.extend(t(0xa3, &t(0x02, &[x])));
+        }
+        t(0x30, &b)
+    }
+    fn read(p: &[u8]) -> Option<SigAlg> {
+        let (d, rest) = der(p)?;
+        assert!(rest.is_empty());
+        pss_params(Some(&d))
+    }
+
+    #[test]
+    fn rfc4055_3_1_the_tls_profile_is_rsa_pss() {
+        assert_eq!(read(&params(Some(SHA256), Some(SHA256), Some(&[32]), None)), Some(SigAlg::RsaPss(Hash::Sha256)));
+        assert_eq!(read(&params(Some(SHA384), Some(SHA384), Some(&[48]), Some(1))), Some(SigAlg::RsaPss(Hash::Sha384)));
+    }
+
+    #[test]
+    fn rfc4055_3_1_other_salts_and_mgf_hashes_are_kept() {
+        // saltLength absent: 20 (the default), not the hash's length
+        assert_eq!(read(&params(Some(SHA256), Some(SHA256), None, None)), Some(SigAlg::RsaPssWith(Hash::Sha256, Hash::Sha256, 20)));
+        assert_eq!(read(&params(Some(SHA256), Some(SHA384), Some(&[0]), None)), Some(SigAlg::RsaPssWith(Hash::Sha256, Hash::Sha384, 0)));
+        assert_eq!(read(&params(Some(SHA384), Some(SHA384), Some(&[1, 0]), None)), Some(SigAlg::RsaPssWith(Hash::Sha384, Hash::Sha384, 256)));
+    }
+
+    #[test]
+    fn rfc4055_3_1_sha1_by_default_or_named_is_refused() {
+        // no parameters, an empty SEQUENCE (both hashes SHA-1), SHA-1 named, and the hash absent
+        assert_eq!(pss_params(None), None);
+        assert_eq!(read(&t(0x30, &[])), None);
+        assert_eq!(read(&params(Some(SHA1), Some(SHA256), Some(&[32]), None)), None);
+        assert_eq!(read(&params(Some(SHA256), Some(SHA1), Some(&[32]), None)), None);
+        assert_eq!(read(&params(None, Some(SHA256), Some(&[32]), None)), None);
+        assert_eq!(read(&params(Some(SHA256), None, Some(&[32]), None)), None);
+    }
+
+    #[test]
+    fn rfc4055_3_1_odd_fields_are_refused() {
+        // trailerField other than 1, a negative salt, fields out of order or twice, an unknown field
+        assert_eq!(read(&params(Some(SHA256), Some(SHA256), Some(&[32]), Some(2))), None);
+        assert_eq!(read(&params(Some(SHA256), Some(SHA256), Some(&[0x80]), None)), None);
+        let h = t(0xa0, &alg(SHA256, true));
+        let m = t(0xa1, &t(0x30, &[t(0x06, MGF1), alg(SHA256, true)].concat()));
+        assert_eq!(read(&t(0x30, &[m.clone(), h.clone()].concat())), None);
+        assert_eq!(read(&t(0x30, &[h.clone(), h.clone(), m.clone()].concat())), None);
+        assert_eq!(read(&t(0x30, &[h.clone(), m.clone(), t(0xa4, &t(0x05, &[]))].concat())), None);
+        // a hash with parameters other than NULL
+        let odd = t(0xa0, &t(0x30, &[t(0x06, SHA256), t(0x02, &[1])].concat()));
+        assert_eq!(read(&t(0x30, &[odd, m].concat())), None);
     }
 }

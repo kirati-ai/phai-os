@@ -43,7 +43,7 @@ fn cases(text: &str, trigger: &[&str]) -> Vec<Fields> {
     let mut out = Vec::new();
     let mut context = Fields::new();
     let mut run = Fields::new();
-    let mut flush = |run: &mut Fields, context: &mut Fields, out: &mut Vec<Fields>| {
+    let flush = |run: &mut Fields, context: &mut Fields, out: &mut Vec<Fields>| {
         if run.is_empty() {
             return;
         }
@@ -178,8 +178,9 @@ fn hmac_hmacvs() {
             "20" => md::hmac_sha1(&key, &msg).to_vec(),
             "32" => mac::hmac(mac::Hash::Sha256, &key, &msg),
             "48" => mac::hmac(mac::Hash::Sha384, &key, &msg),
+            "64" => mac::hmac(mac::Hash::Sha512, &key, &msg),
             _ => {
-                t.skip("HMAC over SHA-224 or SHA-512: not in phai-crypto's HMAC (no TLS suite or Phai program uses them)");
+                t.skip("HMAC over SHA-224: not in phai-crypto (no TLS suite or Phai program uses it)");
                 continue;
             }
         };
@@ -306,11 +307,8 @@ fn rsa_sigver(name: &str, pss: bool) {
         sig.extend_from_slice(&s);
         // NIST writes an empty salt as 00
         let salt = if c.get("SaltVal").is_some_and(|v| v != "00") { hex(&c["SaltVal"]).len() } else { 0 };
-        if pss && salt != h.digest(&[]).len() {
-            t.skip("PSS with a salt not as long as the hash: verify_pss takes what TLS 1.3 requires (RFC 8446 4.2.3)");
-            continue;
-        }
-        let ok = if pss { key.verify_pss(h, &msg, &sig) } else { key.verify_pkcs1(h, &msg, &sig) };
+        // PSS: MGF1 with the message's hash, the salt as long as SaltVal (186-3's PSS vectors)
+        let ok = if pss { key.verify_pss_with(h, h, salt, &msg, &sig) } else { key.verify_pkcs1(h, &msg, &sig) };
         let want = c["Result"].starts_with('P');
         t.case(ok == want, || format!("mod {} {} Result {}", c["mod"], c["SHAAlg"], c["Result"]));
     }

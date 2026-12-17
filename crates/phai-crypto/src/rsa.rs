@@ -92,6 +92,13 @@ impl PublicKey {
     /// RSASSA-PSS verification, MGF1 with the same hash, salt as long as the hash (as TLS 1.3 and
     /// the common certificate profiles use).
     pub fn verify_pss(&self, hash: Hash, msg: &[u8], sig: &[u8]) -> bool {
+        self.verify_pss_with(hash, hash, hash.digest(&[]).len(), msg, sig)
+    }
+
+    /// RSASSA-PSS verification with every parameter RFC 8017 (9.1.2, B.2.1) and RFC 4055's
+    /// RSASSA-PSS-params allow: the message hash, MGF1's own hash and the salt's length in bytes
+    /// (0 too). A certificate signed with PSS names all three in its algorithm's parameters.
+    pub fn verify_pss_with(&self, hash: Hash, mgf: Hash, s_len: usize, msg: &[u8], sig: &[u8]) -> bool {
         let Some(em_full) = self.open(sig) else { return false };
         let nbits = {
             let n = &self.n[self.n.iter().position(|&b| b != 0).unwrap_or(0)..];
@@ -104,8 +111,7 @@ impl PublicKey {
             return false;
         }
         let h_len = hash.digest(&[]).len();
-        let s_len = h_len;
-        if em_len < h_len + s_len + 2 || em[em_len - 1] != 0xbc {
+        if em_len < h_len.saturating_add(s_len).saturating_add(2) || em[em_len - 1] != 0xbc {
             return false;
         }
         let (masked, rest) = em.split_at(em_len - h_len - 1);
@@ -120,7 +126,7 @@ impl PublicKey {
         while mask.len() < masked.len() {
             let mut x = h.to_vec();
             x.extend_from_slice(&c.to_be_bytes());
-            mask.extend(hash.digest(&x));
+            mask.extend(mgf.digest(&x));
             c += 1;
         }
         let mut db: Vec<u8> = masked.iter().zip(&mask).map(|(a, b)| a ^ b).collect();

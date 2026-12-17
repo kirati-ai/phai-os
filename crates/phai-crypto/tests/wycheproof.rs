@@ -169,6 +169,13 @@ fn hmac_sha384() {
     mac_file("hmac_sha384", |_| None, |k, m| mac::hmac(mac::Hash::Sha384, k, m));
 }
 
+#[test]
+fn hmac_sha512() {
+    // both HMACs over SHA-512: mac's (HKDF, TLS) and pbkdf2's (PBKDF2, PKCS #12)
+    mac_file("hmac_sha512", |_| None, |k, m| mac::hmac(mac::Hash::Sha512, k, m));
+    mac_file("hmac_sha512", |_| None, |k, m| phai_crypto::pbkdf2::hmac(phai_crypto::pbkdf2::Hash::Sha512, k, m));
+}
+
 fn hkdf(file: &str, h: mac::Hash) {
     let j = wycheproof(file);
     let mut t = Tally::new(file);
@@ -195,6 +202,11 @@ fn hkdf_sha256() {
 #[test]
 fn hkdf_sha384() {
     hkdf("hkdf_sha384", mac::Hash::Sha384);
+}
+
+#[test]
+fn hkdf_sha512() {
+    hkdf("hkdf_sha512", mac::Hash::Sha512);
 }
 
 // ---------------------------------------------------------------- key agreement
@@ -324,12 +336,16 @@ fn rsa_file(file: &str, pss: bool) {
             continue;
         };
         if pss {
-            let h_len = h.digest(&[]).len();
-            if g.get("mgfSha").str() != g.get("sha").str() || g.get("sLen").num() != h_len {
-                t.skip(c, "PSS with another MGF hash or salt length: verify_pss takes MGF1 with the same hash and a salt as long as it");
+            let Some(mgf) = rsa_hash(g.get("mgfSha").str()) else {
+                t.skip(c, "MGF1 over a hash rsa does not take (SHA-1, SHA-224, SHA-512/t)");
                 continue;
+            };
+            let s_len = g.get("sLen").num();
+            if mgf == h && s_len == h.digest(&[]).len() {
+                // the common case goes through verify_pss itself as well
+                assert_eq!(key.verify_pss(h, &c.hex("msg"), &c.hex("sig")), key.verify_pss_with(h, mgf, s_len, &c.hex("msg"), &c.hex("sig")));
             }
-            t.case(c, key.verify_pss(h, &c.hex("msg"), &c.hex("sig")));
+            t.case(c, key.verify_pss_with(h, mgf, s_len, &c.hex("msg"), &c.hex("sig")));
         } else {
             t.case(c, key.verify_pkcs1(h, &c.hex("msg"), &c.hex("sig")));
         }
