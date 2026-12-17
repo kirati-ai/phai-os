@@ -393,6 +393,42 @@ pub fn all() -> Vec<Target> {
             },
         },
         Target {
+            name: "font-shape",
+            text: false,
+            seeds: || vec![include_bytes!("../../../assets/fonts/NotoSansThai-Regular.ttf").to_vec()],
+            run: |b| {
+                use phai_font::shaper::{shape, Direction, ShapeOptions};
+                if let Ok(f) = phai_font::Font::parse(b.to_vec()) {
+                    let _ = f.metrics();
+                    for g in 0..f.num_glyphs.min(64) {
+                        let _ = (f.glyph_bounds(g), f.v_advance(g));
+                    }
+                    let feats = [(*b"liga", 0), (*b"salt", 2), (*b"smcp", 1)];
+                    for (t, d) in [("ไผ่ที่นี่ ก้ำ น้ำ Phai office", Direction::LeftToRight), ("(שלום) עִבְרִית", Direction::RightToLeft), ("縦書き ไทย", Direction::TopToBottom)] {
+                        let _ = shape(&f, t, &ShapeOptions { direction: d, features: &feats, ..Default::default() });
+                    }
+                }
+            },
+        },
+        Target {
+            name: "text-break",
+            text: true,
+            seeds: || vec!["ระบบติดตั้งเสร็จแล้ว hello, world! (1.5%) 中文 \u{200D}👩‍👩‍👧 🇹🇭🇹🇭 क्षि\r\n".as_bytes().to_vec()],
+            run: |b| {
+                use phai_font::linebreak::{line_breaks, LineBreakOptions, Strictness, WordOption};
+                let t = String::from_utf8_lossy(b);
+                let g = phai_font::grapheme::boundaries(&t);
+                assert!(g.windows(2).all(|w| w[0] < w[1]) && t.is_char_boundary(*g.last().unwrap()));
+                for strictness in [Strictness::Normal, Strictness::Strict, Strictness::Loose, Strictness::Anywhere] {
+                    for word in [WordOption::Normal, WordOption::BreakAll, WordOption::KeepAll] {
+                        let l = line_breaks(&t, &LineBreakOptions { strictness, word, dictionary: true });
+                        assert!(l.windows(2).all(|w| w[0].at < w[1].at) && l.iter().all(|x| x.at > 0 && t.is_char_boundary(x.at)));
+                    }
+                }
+                let _ = phai_font::shaper::script_of(&t);
+            },
+        },
+        Target {
             name: "pe",
             text: false,
             seeds: || {
