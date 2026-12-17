@@ -21,10 +21,50 @@ pub struct Info {
     /// first; 0 the ligature itself): mark-to-ligature takes that component's anchor.
     pub lig_id: u16,
     pub lig_comp: u8,
-    /// An invisible character's glyph not yet substituted (Unicode's Default_Ignorable_Code_Point):
-    /// bit 1 skipped by GPOS's matching and hidden at the end, bit 2 also by GSUB's (all but ZWJ and
-    /// ZWNJ, which ligatures and joining read). A substitution clears it.
+    /// A ligature's number of components (0: not a ligature a GSUB lookup made).
+    pub lig_n: u8,
+    /// An invisible character's glyph not yet substituted: `IGN_*` bits (Unicode's
+    /// Default_Ignorable_Code_Point, and which one it is). A substitution clears them.
     pub ign: u8,
+    /// The syllable it belongs to (Indic, Khmer, Myanmar: a feature applied per syllable matches
+    /// within it); 0 none.
+    pub syllable: u8,
+    /// What GSUB did to it: `SUBSTITUTED`, `LIGATED`, `MULTIPLIED` (a ligature's glyph, one of a
+    /// multiple substitution's).
+    pub done: u8,
+    /// The shaper's own: Indic's category and position of its character.
+    pub cat: u8,
+    pub ipos: u8,
+    /// Its character is a letter, a mark or a format character (`ucd::letter_mark_or_format`).
+    pub letter: bool,
+}
+
+pub const SUBSTITUTED: u8 = 1;
+pub const LIGATED: u8 = 2;
+pub const MULTIPLIED: u8 = 4;
+
+/// A default ignorable character: skipped over while matching, hidden at the end.
+pub const IGN_DEFAULT: u8 = 1;
+/// ... and it is ZWNJ, ZWJ, or one GSUB still sees (Mongolian's variation selectors, tags, CGJ).
+pub const IGN_ZWNJ: u8 = 2;
+pub const IGN_ZWJ: u8 = 4;
+pub const IGN_HIDDEN: u8 = 8;
+
+/// How a feature's lookups apply (HarfBuzz's feature flags): the glyphs it is on (`Info::mask` bits;
+/// `u32::MAX` all), whether ZWJ and ZWNJ are passed over by themselves, whether matching stays in one
+/// syllable.
+#[derive(Debug, Clone, Copy)]
+pub struct Feat {
+    pub mask: u32,
+    pub auto_zwj: bool,
+    pub auto_zwnj: bool,
+    pub per_syllable: bool,
+}
+
+impl Default for Feat {
+    fn default() -> Feat {
+        Feat { mask: u32::MAX, auto_zwj: true, auto_zwnj: true, per_syllable: false }
+    }
 }
 
 /// A glyph's placement, in font units.
@@ -163,6 +203,9 @@ pub struct Table<'a> {
     rtl: bool,
     /// The last ligature id given.
     lig_ids: std::cell::Cell<u16>,
+    /// The feature being applied, and the syllable of the glyph its lookup started at (0: any).
+    feat: std::cell::Cell<Feat>,
+    syl: std::cell::Cell<u8>,
 }
 
 /// Steps and growth one shaping may take per glyph of text, and at least (the factors HarfBuzz
@@ -173,7 +216,7 @@ const LEAST: usize = 16384;
 
 impl<'a> Table<'a> {
     pub fn new(t: &'a [u8], gdef: &'a [u8], gpos: bool) -> Table<'a> {
-        Table { t, gdef: Gdef(gdef), gpos, ops: std::cell::Cell::new(usize::MAX), max_len: std::cell::Cell::new(usize::MAX), alt: std::cell::Cell::new(1), rtl: false, lig_ids: std::cell::Cell::new(0) }
+        Table { t, gdef: Gdef(gdef), gpos, ops: std::cell::Cell::new(usize::MAX), max_len: std::cell::Cell::new(usize::MAX), alt: std::cell::Cell::new(1), rtl: false, lig_ids: std::cell::Cell::new(0), feat: std::cell::Cell::new(Feat::default()), syl: std::cell::Cell::new(0) }
     }
 
     /// A run right to left.
@@ -208,42 +251,20 @@ impl<'a> Table<'a> {
     }
 
     /// The lookups that `features` use (each with its value: 1 on, n the n-th alternate) in the first of
-    /// `scripts` the font has (else DFLT, `latn`, its first script), language system `lang` when the
+    /// `scripts` the font has (else DFLT, dflt, `latn`; else none), language system `lang` when the
     /// script has it (else its default), in the order the lookup list gives them. A feature asked
     /// twice takes the last value; value 0 is off.
     pub fn lookups_for(&self, scripts: &[[u8; 4]], lang: Option<[u8; 4]>, features: &[([u8; 4], u32)]) -> Vec<(u16, u32)> {
-        let sl = from(self.t, u16be(self.t, 4) as usize);
+        self.lookups_with(scripts, lang, features, true)
+    }
+
+    /// `lookups_for`, the language system's required feature taken (`required`) or not: a staged plan
+    /// takes it once, in its first stage.
+    pub fn lookups_with(&self, scripts: &[[u8; 4]], lang: Option<[u8; 4]>, features: &[([u8; 4], u32)], required: bool) -> Vec<(u16, u32)> {
         let fl = from(self.t, u16be(self.t, 6) as usize);
-        let n = u16be(sl, 0) as usize;
-        let mut pick = None;
-        for want in scripts.iter().chain([b"DFLT", b"latn"]) {
-            for i in 0..n {
-                if sl.get(2 + i * 6..6 + i * 6) == Some(&want[..]) {
-                    pick = Some(u16be(sl, 6 + i * 6) as usize);
-                    break;
-                }
-            }
-            if pick.is_some() {
-                break;
-            }
-        }
-        let Some(so) = pick.or(if n > 0 { Some(u16be(sl, 6) as usize) } else { None }) else { return vec![] };
-        let script_t = from(sl, so);
-        let mut ls_off = u16be(script_t, 0) as usize;
-        if let Some(lang) = lang {
-            for i in 0..u16be(script_t, 2) as usize {
-                if script_t.get(4 + i * 6..8 + i * 6) == Some(&lang[..]) {
-                    ls_off = u16be(script_t, 8 + i * 6) as usize;
-                    break;
-                }
-            }
-        }
-        if ls_off == 0 {
-            return vec![];
-        }
-        let ls = from(script_t, ls_off);
+        let Some(ls) = self.langsys(scripts, lang) else { return vec![] };
         let mut idx: Vec<u16> = (0..u16be(ls, 4) as usize).map(|i| u16be(ls, 6 + i * 2)).collect();
-        let req = u16be(ls, 2);
+        let req = if required { u16be(ls, 2) } else { 0xFFFF };
         if req != 0xFFFF {
             idx.push(req);
         }
@@ -351,10 +372,23 @@ impl<'a> Table<'a> {
         Some(Lookup { kind, flag, filter, subs })
     }
 
-    /// Skipped over while matching the glyphs after (or before) the first: the lookup's flags, and
-    /// invisible characters, as if not there (a soft hyphen between a kerning pair).
-    fn skip(&self, l: &Lookup, g: &Info) -> bool {
-        g.ign & if self.gpos { 1 } else { 2 } != 0 || self.skip_props(l, g)
+    /// Whether a glyph is passed over while matching after (or before) the first: 2 yes (the lookup's
+    /// flags leave it out), 1 maybe (an invisible character: taken if it is the one wanted), 0 no.
+    /// `context`: the backtrack or lookahead, where ZWJ (and with auto ZWNJ, ZWNJ) are passed over too.
+    fn may_skip(&self, l: &Lookup, g: &Info, context: bool) -> u8 {
+        if self.skip_props(l, g) {
+            return 2;
+        }
+        if g.ign & IGN_DEFAULT != 0 {
+            let f = self.feat.get();
+            let zwnj = self.gpos || (context && f.auto_zwnj) || g.ign & IGN_ZWNJ == 0;
+            let zwj = context || f.auto_zwj || g.ign & IGN_ZWJ == 0;
+            let hidden = self.gpos || g.ign & IGN_HIDDEN == 0;
+            if zwnj && zwj && hidden {
+                return 1;
+            }
+        }
+        0
     }
 
     /// Left out by the lookup's flags (the glyph a lookup starts at is only checked by these).
@@ -367,31 +401,56 @@ impl<'a> Table<'a> {
             || (c == 3 && l.flag & 0x10 != 0 && !self.gdef.in_set(l.filter, g.id))
     }
 
-    fn next(&self, l: &Lookup, buf: &[Info], mut i: usize) -> Option<usize> {
-        i += 1;
-        while i < buf.len() {
-            if !self.skip(l, &buf[i]) {
-                return Some(i);
-            }
-            i += 1;
-        }
-        None
+    /// The feature's glyphs: on its mask and, applied per syllable, in the first glyph's syllable.
+    fn on(&self, g: &Info) -> bool {
+        let f = self.feat.get();
+        (f.mask == u32::MAX || g.mask & f.mask != 0) && (self.syl.get() == 0 || g.syllable == self.syl.get())
     }
 
-    fn prev(&self, l: &Lookup, buf: &[Info], mut i: usize) -> Option<usize> {
-        while i > 0 {
-            i -= 1;
-            if !self.skip(l, &buf[i]) {
+    /// The next (or previous) glyph from `i` that matches `want` (None: any not passed over), passing
+    /// over what the lookup leaves out (HarfBuzz's skipping iterator). The input is held to the
+    /// feature's glyphs; the backtrack and lookahead (`context`) are not.
+    fn find(&self, l: &Lookup, buf: &[Info], mut i: usize, forward: bool, context: bool, want: Option<&dyn Fn(u16) -> bool>) -> Option<usize> {
+        loop {
+            if forward {
+                i += 1;
+                if i >= buf.len() {
+                    return None;
+                }
+            } else {
+                if i == 0 {
+                    return None;
+                }
+                i -= 1;
+            }
+            let g = &buf[i];
+            let skip = self.may_skip(l, g, context);
+            if skip == 2 {
+                continue;
+            }
+            let fits = context || self.on(g);
+            let matched = fits && want.map_or(skip == 0, |w| w(g.id));
+            if matched {
                 return Some(i);
             }
+            if skip == 0 {
+                return None;
+            }
         }
-        None
+    }
+
+    fn next(&self, l: &Lookup, buf: &[Info], i: usize) -> Option<usize> {
+        self.find(l, buf, i, true, false, None)
+    }
+
+    fn prev(&self, l: &Lookup, buf: &[Info], i: usize) -> Option<usize> {
+        self.find(l, buf, i, false, false, None)
     }
 
     /// `old` become glyph `id`: its class from GDEF (kept when GDEF has none), the rest kept.
     fn swap(&self, old: &Info, id: u16) -> Info {
         let class = if u16be(self.gdef.0, 4) == 0 { old.class } else { self.gdef.class(id) };
-        Info { id, class, ign: 0, ..*old }
+        Info { id, class, ign: 0, done: old.done | SUBSTITUTED, ..*old }
     }
 
     /// A context or chained context subtable (GSUB 5/6, GPOS 7/8, formats 1-3) at `i`: the input
@@ -403,25 +462,16 @@ impl<'a> Table<'a> {
         let run = |back: &dyn Fn(usize, u16) -> bool, nb: usize, input: &dyn Fn(usize, u16) -> bool, ni: usize, ahead: &dyn Fn(usize, u16) -> bool, na: usize| -> Option<Vec<usize>> {
             let mut pos = vec![i];
             for k in 1..ni {
-                let j = self.next(l, buf, *pos.last()?)?;
-                if !input(k, buf[j].id) {
-                    return None;
-                }
+                let j = self.find(l, buf, *pos.last()?, true, false, Some(&|g| input(k, g)))?;
                 pos.push(j);
             }
             let mut j = i;
             for k in 0..nb {
-                j = self.prev(l, buf, j)?;
-                if !back(k, buf[j].id) {
-                    return None;
-                }
+                j = self.find(l, buf, j, false, true, Some(&|g| back(k, g)))?;
             }
             let mut j = *pos.last()?;
             for k in 0..na {
-                j = self.next(l, buf, j)?;
-                if !ahead(k, buf[j].id) {
-                    return None;
-                }
+                j = self.find(l, buf, j, true, true, Some(&|g| ahead(k, g)))?;
             }
             Some(pos)
         };
@@ -510,17 +560,127 @@ impl<'a> Table<'a> {
         }
     }
 
+    /// Whether substitution lookup `li` would apply to exactly `glyphs` (HarfBuzz's `would_apply`: Indic
+    /// asks whether a feature would form a reph, a below-base form...). With `zero_context`, chained rules
+    /// that need a backtrack or lookahead do not count. The first glyph must be in the subtable's
+    /// coverage, as the specification says (HarfBuzz asks a looser filter for formats 2 and 3: a glyph
+    /// the filter lets through by chance makes it say yes where this says no).
+    pub fn would_apply(&self, li: u16, glyphs: &[u16], zero_context: bool) -> bool {
+        let Some(l) = self.lookup(li) else { return false };
+        let Some(&g0) = glyphs.first() else { return false };
+        let n = glyphs.len();
+        let cov = |s: &[u8], at: usize, g: u16| coverage(from(s, u16be(s, at) as usize), g).is_some();
+        l.subs.iter().any(|s| {
+            let fmt = u16be(s, 0);
+            match (l.kind, fmt) {
+                (1..=3, _) | (8, _) => n == 1 && cov(s, 2, g0),
+                (4, _) => {
+                    let Some(ci) = coverage(from(s, u16be(s, 2) as usize), g0) else { return false };
+                    let set = from(s, u16be(s, 6 + ci * 2) as usize);
+                    (0..u16be(set, 0) as usize).any(|k| {
+                        let lig = from(set, u16be(set, 2 + k * 2) as usize);
+                        u16be(lig, 2) as usize == n && (1..n).all(|c| u16be(lig, 4 + (c - 1) * 2) == glyphs[c])
+                    })
+                }
+                (5, 1) | (5, 2) | (6, 1) | (6, 2) => {
+                    let chained = l.kind == 6;
+                    let set_at = match (chained, fmt) {
+                        (false, 1) => coverage(from(s, u16be(s, 2) as usize), g0).map(|ci| 6 + ci * 2),
+                        (false, _) => cov(s, 2, g0).then(|| 8 + class_of(from(s, u16be(s, 4) as usize), g0) as usize * 2),
+                        (true, 1) => coverage(from(s, u16be(s, 2) as usize), g0).map(|ci| 6 + ci * 2),
+                        (true, _) => cov(s, 2, g0).then(|| 12 + class_of(from(s, u16be(s, 6) as usize), g0) as usize * 2),
+                    };
+                    let Some(set_at) = set_at else { return false };
+                    if set_at + 2 > s.len() || u16be(s, set_at) == 0 {
+                        return false;
+                    }
+                    let icd = if chained { from(s, u16be(s, 6) as usize) } else { from(s, u16be(s, 4) as usize) };
+                    let set = from(s, u16be(s, set_at) as usize);
+                    (0..u16be(set, 0) as usize).any(|r| {
+                        let rule = from(set, u16be(set, 2 + r * 2) as usize);
+                        let (nb, ib) = if chained { (u16be(rule, 0) as usize, 2 + u16be(rule, 0) as usize * 2) } else { (0, 0) };
+                        let ni = u16be(rule, ib) as usize;
+                        let na = if chained { u16be(rule, ib + 2 + ni.saturating_sub(1) * 2) as usize } else { 0 };
+                        let first = if chained { ib + 2 } else { 4 };
+                        (!zero_context || (nb == 0 && na == 0))
+                            && ni == n
+                            && (1..n).all(|k| {
+                                let v = u16be(rule, first + (k - 1) * 2);
+                                if fmt == 1 { glyphs[k] == v } else { class_of(icd, glyphs[k]) == v }
+                            })
+                    })
+                }
+                (5, 3) => u16be(s, 2) as usize == n && (0..n).all(|k| cov(s, 6 + k * 2, glyphs[k])),
+                (6, 3) => {
+                    let nb = u16be(s, 2) as usize;
+                    let ib = 4 + nb * 2;
+                    let ni = u16be(s, ib) as usize;
+                    let na = u16be(s, ib + 2 + ni * 2) as usize;
+                    (!zero_context || (nb == 0 && na == 0)) && ni == n && (0..n).all(|k| cov(s, ib + 2 + k * 2, glyphs[k]))
+                }
+                _ => false,
+            }
+        })
+    }
+
+    /// The language system the font's table has for the first of `scripts` it knows (else DFLT, dflt,
+    /// `latn`; none of them: none, as HarfBuzz), language `lang` when the script has it, else its default.
+    fn langsys(&self, scripts: &[[u8; 4]], lang: Option<[u8; 4]>) -> Option<&'a [u8]> {
+        let sl = from(self.t, u16be(self.t, 4) as usize);
+        let n = u16be(sl, 0) as usize;
+        let so = scripts.iter().chain([b"DFLT", b"dflt", b"latn"]).find_map(|want| (0..n).find(|&i| sl.get(2 + i * 6..6 + i * 6) == Some(&want[..])).map(|i| u16be(sl, 6 + i * 6) as usize))?;
+        let script_t = from(sl, so);
+        let mut ls_off = u16be(script_t, 0) as usize;
+        if let Some(lang) = lang {
+            for i in 0..u16be(script_t, 2) as usize {
+                if script_t.get(4 + i * 6..8 + i * 6) == Some(&lang[..]) {
+                    ls_off = u16be(script_t, 8 + i * 6) as usize;
+                    break;
+                }
+            }
+        }
+        (ls_off != 0).then(|| from(script_t, ls_off))
+    }
+
+    /// The language system's required feature: its tag and its lookups.
+    pub fn required_feature(&self, scripts: &[[u8; 4]], lang: Option<[u8; 4]>) -> Option<([u8; 4], Vec<u16>)> {
+        let fl = from(self.t, u16be(self.t, 6) as usize);
+        let ls = self.langsys(scripts, lang)?;
+        let req = u16be(ls, 2);
+        let r = 2 + req as usize * 6;
+        let tag: [u8; 4] = fl.get(r..r + 4).filter(|_| req != 0xFFFF)?.try_into().ok()?;
+        Some((tag, self.lookups_with(scripts, lang, &[], true).into_iter().map(|l| l.0).collect()))
+    }
+
+    /// The language system lists a feature `tag` (with lookups or none).
+    pub fn has_feature(&self, scripts: &[[u8; 4]], lang: Option<[u8; 4]>, tag: &[u8; 4]) -> bool {
+        let fl = from(self.t, u16be(self.t, 6) as usize);
+        let Some(ls) = self.langsys(scripts, lang) else { return false };
+        (0..u16be(ls, 4) as usize).map(|i| u16be(ls, 6 + i * 2)).chain([u16be(ls, 2)]).any(|fi| fi != 0xFFFF && fl.get(2 + fi as usize * 6..6 + fi as usize * 6) == Some(&tag[..]))
+    }
+
+    /// The script tag the font's table has of `scripts` (else DFLT, `latn`), as `lookups_for` picks it;
+    /// None when it falls back to the table's first script or has none.
+    pub fn chosen_script(&self, scripts: &[[u8; 4]]) -> Option<[u8; 4]> {
+        let sl = from(self.t, u16be(self.t, 4) as usize);
+        let n = u16be(sl, 0) as usize;
+        scripts.iter().chain([b"DFLT", b"dflt", b"latn"]).find(|want| (0..n).any(|i| sl.get(2 + i * 6..6 + i * 6) == Some(&want[..]))).copied()
+    }
+
     /// Runs a substitution lookup over the whole buffer.
     pub fn substitute(&self, li: u16, buf: &mut Vec<Info>) {
-        self.substitute_value(li, buf, 1, &|_| true);
+        self.substitute_value(li, buf, 1, &Feat::default());
     }
 
     /// The same with the feature's value (an alternate substitution takes alternate `value`, counted
-    /// from 1), on the glyphs `on` lets it touch (a feature for some glyphs only: Arabic's joining forms).
-    pub fn substitute_value(&self, li: u16, buf: &mut Vec<Info>, value: u32, on: &dyn Fn(&Info) -> bool) {
+    /// from 1), applied as `feat` says (the glyphs it is on: Arabic's joining forms, Indic's half forms...).
+    pub fn substitute_value(&self, li: u16, buf: &mut Vec<Info>, value: u32, feat: &Feat) {
         self.budget(buf.len());
         let Some(l) = self.lookup(li) else { return };
         self.alt.set(value.max(1));
+        self.feat.set(*feat);
+        let f = *feat;
+        let on = |g: &Info| f.mask == u32::MAX || g.mask & f.mask != 0;
         if l.kind == 8 {
             // reverse chaining single substitution: from the end to the start, one glyph each
             let mut i = buf.len();
@@ -547,6 +707,7 @@ impl<'a> Table<'a> {
         if !self.step() {
             return None;
         }
+        self.syl.set(if self.feat.get().per_syllable { buf[i].syllable } else { 0 });
         let g = buf[i].id;
         for s in &l.subs {
             if !self.step() {
@@ -584,8 +745,8 @@ impl<'a> Table<'a> {
                     let mut j = i;
                     let mut ok = true;
                     for k in 0..nb {
-                        match self.prev(l, buf, j) {
-                            Some(p) if cov(6 + k * 2, buf[p].id) => j = p,
+                        match self.find(l, buf, j, false, true, Some(&|gg| cov(6 + k * 2, gg))) {
+                            Some(p) => j = p,
                             _ => {
                                 ok = false;
                                 break;
@@ -597,8 +758,8 @@ impl<'a> Table<'a> {
                         if !ok {
                             break;
                         }
-                        match self.next(l, buf, j) {
-                            Some(p) if cov(ab + 2 + k * 2, buf[p].id) => j = p,
+                        match self.find(l, buf, j, true, true, Some(&|gg| cov(ab + 2 + k * 2, gg))) {
+                            Some(p) => j = p,
                             _ => ok = false,
                         }
                     }
@@ -616,7 +777,19 @@ impl<'a> Table<'a> {
                         return None;
                     }
                     let old = buf[i];
-                    let new: Vec<Info> = (0..n).map(|k| self.swap(&old, u16be(seq, 2 + k * 2))).collect();
+                    let new: Vec<Info> = (0..n)
+                        .map(|k| {
+                            let mut g = self.swap(&old, u16be(seq, 2 + k * 2));
+                            if n > 1 {
+                                // one of several: remembers it was, and which (as a ligature's component)
+                                g.done |= MULTIPLIED;
+                                g.lig_id = 0;
+                                g.lig_comp = k.min(15) as u8;
+                                g.lig_n = 0;
+                            }
+                            g
+                        })
+                        .collect();
                     buf.splice(i..i + 1, new);
                     return Some(i + n);
                 }
@@ -632,39 +805,63 @@ impl<'a> Table<'a> {
                         let mut pos = vec![];
                         let mut j = i;
                         for c in 1..nc {
-                            let Some(n) = self.next(l, buf, j) else { continue 'lig };
-                            if buf[n].id != u16be(lig, 4 + (c - 1) * 2) {
-                                continue 'lig;
-                            }
+                            let want = u16be(lig, 4 + (c - 1) * 2);
+                            let Some(n) = self.find(l, buf, j, true, false, Some(&|gg| gg == want)) else { continue 'lig };
                             pos.push(n);
                             j = n;
                         }
-                        // a new ligature: the marks between its components remember which one they sit on
-                        let id = self.lig_ids.get().wrapping_add(1).max(1);
-                        self.lig_ids.set(id);
+                        // HarfBuzz's ligate_input: a ligature of a base and marks, or of marks only, takes no
+                        // ligature id; otherwise the marks between its components remember which one they sit
+                        // on (counting a component that is itself a ligature by its components), and marks
+                        // after it that sat on its last component, if that was a ligature, move onto it
                         let last = pos.last().copied().unwrap_or(i);
-                        let mut comp = 1u8;
+                        let is_mark = |g: &Info| g.class == 3;
+                        let all_marks = pos.iter().all(|&p| is_mark(&buf[p]));
+                        let base_lig = buf[i].class == 1 && all_marks;
+                        let mark_lig = is_mark(&buf[i]) && all_marks;
+                        let is_lig = !base_lig && !mark_lig;
+                        let comps = |g: &Info| if g.lig_n > 0 && g.lig_comp == 0 { g.lig_n as usize } else { 1 };
+                        let total: usize = comps(&buf[i]) + pos.iter().map(|&p| comps(&buf[p])).sum::<usize>();
+                        let id = if is_lig {
+                            let id = self.lig_ids.get().wrapping_add(1).max(1);
+                            self.lig_ids.set(id);
+                            id
+                        } else {
+                            0
+                        };
+                        let (mut last_id, mut last_n) = (buf[i].lig_id, comps(&buf[i]));
+                        let mut so_far = last_n;
                         let mut next_comp = pos.iter().peekable();
-                        for k in i + 1..last {
+                        for k in i + 1..=last {
                             if next_comp.peek() == Some(&&k) {
                                 next_comp.next();
-                                comp = comp.saturating_add(1);
-                            } else if buf[k].class == 3 {
+                                last_id = buf[k].lig_id;
+                                last_n = comps(&buf[k]);
+                                so_far += last_n;
+                            } else if is_lig {
+                                let this = if buf[k].lig_comp == 0 { last_n } else { buf[k].lig_comp as usize };
                                 buf[k].lig_id = id;
-                                buf[k].lig_comp = comp;
+                                buf[k].lig_comp = (so_far - last_n + this.min(last_n)).min(255) as u8;
+                                buf[k].lig_n = 0;
                             }
                         }
                         merge_clusters(buf, i, last + 1);
                         let mut lig = self.swap(&buf[i], lg);
-                        lig.lig_id = id;
-                        lig.lig_comp = 0;
+                        if is_lig {
+                            lig.lig_id = id;
+                            lig.lig_comp = 0;
+                            lig.lig_n = total.min(255) as u8;
+                        }
+                        lig.done = (lig.done | LIGATED) & !MULTIPLIED;
                         buf[i] = lig;
-                        // marks right after the last component sit on it
-                        let mut k = last + 1;
-                        while k < buf.len() && buf[k].class == 3 && buf[k].lig_id == 0 {
-                            buf[k].lig_id = id;
-                            buf[k].lig_comp = nc.min(255) as u8;
-                            k += 1;
+                        if !mark_lig && last_id != 0 {
+                            let mut k = last + 1;
+                            while k < buf.len() && buf[k].lig_id == last_id && buf[k].lig_comp != 0 {
+                                let this = buf[k].lig_comp as usize;
+                                buf[k].lig_id = id;
+                                buf[k].lig_comp = (so_far - last_n + this.min(last_n)).min(255) as u8;
+                                k += 1;
+                            }
                         }
                         for &p in pos.iter().rev() {
                             buf.remove(p);
@@ -707,13 +904,20 @@ impl<'a> Table<'a> {
 
     /// Runs a positioning lookup over the whole buffer.
     pub fn position(&self, li: u16, buf: &[Info], pos: &mut [Pos]) {
+        self.position_with(li, buf, pos, &Feat::default());
+    }
+
+    /// The same applied as `feat` says.
+    pub fn position_with(&self, li: u16, buf: &[Info], pos: &mut [Pos], feat: &Feat) {
         self.budget(buf.len());
         let Some(l) = self.lookup(li) else { return };
+        self.feat.set(*feat);
+        let f = *feat;
         for i in 0..buf.len() {
             if self.ops.get() == 0 {
                 break;
             }
-            if !self.skip_props(&l, &buf[i]) {
+            if !self.skip_props(&l, &buf[i]) && (f.mask == u32::MAX || buf[i].mask & f.mask != 0) {
                 self.pos_at(&l, buf, pos, i, 0);
             }
         }
@@ -743,6 +947,7 @@ impl<'a> Table<'a> {
         if !self.step() {
             return false;
         }
+        self.syl.set(if self.feat.get().per_syllable { buf[i].syllable } else { 0 });
         let g = buf[i].id;
         for s in &l.subs {
             if !self.step() {
@@ -844,7 +1049,7 @@ impl<'a> Table<'a> {
                             }
                             j -= 1;
                             // the letter before: not a mark, nor an invisible character between
-                            if buf[j].class != 3 && buf[j].ign & 1 == 0 {
+                            if buf[j].class != 3 && buf[j].ign & IGN_DEFAULT == 0 {
                                 break Some(j);
                             }
                         }
@@ -880,8 +1085,8 @@ impl<'a> Table<'a> {
                         Self::anchor(from(ba, o))
                     };
                     let m = Self::anchor(from(ma, manchor));
+                    // the mark keeps its advance (zeroed or not by the shaper, as HarfBuzz)
                     pos[i].attach = Some((j, base_anchor.0 - m.0, base_anchor.1 - m.1));
-                    pos[i].x_adv = 0;
                     return true;
                 }
                 7 | 8 => {

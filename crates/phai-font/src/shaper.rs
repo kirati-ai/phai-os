@@ -20,14 +20,22 @@
 //!    space glyph with no width, or gone when the font has no space;
 //! 8. right to left, the glyphs come out in the order they are drawn (left to right), clusters descending.
 //!
+//! The shaper is chosen by script and font as HarfBuzz chooses it: Arabic and the joining scripts
+//! (joining forms by Unicode's state machine, each form its own GSUB stage, cursive attachment); the nine
+//! Indic scripts (`indic.rs`: syllables, initial and final reordering, the basic features one stage
+//! each); Khmer (`khmer.rs`) and Myanmar (`myanmar.rs`); every other script as above. Indic, Khmer and
+//! Myanmar marks keep their widths (Myanmar's are zeroed before GPOS). The stages and their lookups are
+//! worked out once per font, script, language, direction and features (`Compiled`, kept in the font).
+//! A letter and a variation selector take the font's variant glyph (`cmap` format 14).
+//!
 //! Offsets are HarfBuzz's: from the pen where the glyph is drawn, y up, in font units; a glyph's
-//! advance moves the pen after it. Not done yet (written in HANDOFF): Arabic joining (`init`, `medi`,
-//! `fina`, `isol`) and cursive attachment, the Indic and Khmer reordering shapers, Thai fonts without
-//! GSUB (Windows' private-use forms), marks placed by their outlines when a font has no GPOS, and
-//! variable fonts' instances.
+//! advance moves the pen after it. Not done yet (written in HANDOFF): the Universal Shaping Engine (fonts
+//! with `dev3`-style tags, Tibetan, Sinhala, Balinese and the rest go through the default shaper), Thai
+//! fonts without GSUB (Windows' private-use forms), marks placed by their outlines when a font has no
+//! GPOS, and variable fonts' instances.
 
-use crate::ot::{Info, Pos, Table};
-use crate::{ucd, Font};
+use crate::ot::{Feat, Info, Pos, Table};
+use crate::{indic, khmer, myanmar, ucd, Font};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Direction {
@@ -83,16 +91,31 @@ fn script_tags(iso: [u8; 4]) -> Vec<[u8; 4]> {
     };
     let mut v = Vec::new();
     if let Some(n) = new {
+        // the Universal Shaping Engine's tag (dev3...) before the second Indic specification's
+        if n != b"mym2" {
+            v.push([n[0], n[1], n[2], b'3']);
+        }
         v.push(*n);
     }
     v.push(ucd::opentype_script(iso));
     v
 }
 
-/// Invisible characters GSUB still matches (HarfBuzz's): ZWNJ and ZWJ, which joining and ligatures
-/// read; Mongolian's free variation selectors; tag characters; the combining grapheme joiner.
-fn visible_to_gsub(c: char) -> bool {
-    matches!(c, '\u{200C}' | '\u{200D}' | '\u{180B}'..='\u{180D}' | '\u{180F}' | '\u{E0020}'..='\u{E007F}' | '\u{034F}')
+/// An invisible character's `IGN_*` bits: ZWNJ and ZWJ (passed over or not as the feature says);
+/// those GSUB still matches (HarfBuzz's "hidden"): Mongolian's free variation selectors, tag characters,
+/// the combining grapheme joiner.
+pub(crate) fn ignorable_bits(c: char) -> u8 {
+    use crate::ot::{IGN_DEFAULT, IGN_HIDDEN, IGN_ZWJ, IGN_ZWNJ};
+    if !ucd::default_ignorable(c) {
+        return 0;
+    }
+    IGN_DEFAULT
+        | match c {
+            '\u{200C}' => IGN_ZWNJ,
+            '\u{200D}' => IGN_ZWJ,
+            '\u{180B}'..='\u{180D}' | '\u{180F}' | '\u{E0020}'..='\u{E007F}' | '\u{034F}' => IGN_HIDDEN,
+            _ => 0,
+        }
 }
 
 /// A combining grapheme joiner that keeps no marks apart (the class before it no more than the one
@@ -102,7 +125,7 @@ fn unhide_cgj(chars: &[(char, usize)], buf: &mut [Info]) {
         if chars[i].0 == '\u{034F}' {
             let (last, next) = (modified_class(chars[i - 1].0), modified_class(chars[i + 1].0));
             if next == 0 || last <= next {
-                buf[i].ign = 3;
+                buf[i].ign &= !crate::ot::IGN_HIDDEN;
             }
         }
     }
@@ -159,30 +182,87 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
             _ => chars.push((c, i)),
         }
     }
-    let scripts = script_tags(iso);
-    // joining scripts are joined when set horizontally, and (but Arabic) when the font knows the script
-    let joining = JOINING_SCRIPTS.contains(&&iso) && !vertical && (iso == *b"Arab" || font_has_script(font, &scripts));
-    normalize(font, &mut chars, NormMode::Composed, joining);
-    // glyphs (4)
+    let plan = font.plan((iso, o.direction as u8, o.language, o.features.to_vec()), || compile(font, iso, rtl, vertical, o));
     let gdef = font.table(b"GDEF").unwrap_or(&[]);
+    let gsub = font.table(b"GSUB").map(|t| Table::new(t, gdef, false).right_to_left(rtl));
+    let rules = match &plan.complex {
+        Complex::Indic(_) => {
+            indic::vowel_constraints(&iso, &mut chars);
+            NormRules { mode: NormMode::ComposedNoShortCircuit, arabic: false, decompose: |c| if indic::keep_whole(c) { None } else { ucd::decompose(c) }, compose: indic::compose }
+        }
+        Complex::Khmer(_) => NormRules { mode: NormMode::ComposedNoShortCircuit, arabic: false, decompose: khmer::decompose, compose: khmer::compose },
+        Complex::Myanmar => NormRules { mode: NormMode::ComposedNoShortCircuit, arabic: false, decompose: ucd::decompose, compose: ucd::compose },
+        Complex::None => NormRules { mode: NormMode::Composed, arabic: plan.joining, decompose: ucd::decompose, compose: ucd::compose },
+    };
+    let syllabic = !matches!(plan.complex, Complex::None);
+    normalize(font, &mut chars, &rules);
+    // a letter and the variation selector after it: the font's variant glyph for the pair, when its
+    // cmap has one (format 14), else both kept (the selector hidden later)
+    let mut variant: Vec<Option<u16>> = vec![None; chars.len()];
+    if chars.iter().any(|c| is_variation_selector(c.0)) {
+        let (mut out, mut vo) = (Vec::with_capacity(chars.len()), Vec::with_capacity(chars.len()));
+        let mut k = 0;
+        while k < chars.len() {
+            if k + 1 < chars.len() && is_variation_selector(chars[k + 1].0) && !is_variation_selector(chars[k].0) {
+                if let Some(g) = font.variation_glyph(chars[k].0, chars[k + 1].0) {
+                    out.push((chars[k].0, chars[k].1.min(chars[k + 1].1)));
+                    vo.push(Some(g));
+                    k += 2;
+                    continue;
+                }
+            }
+            out.push(chars[k]);
+            vo.push(None);
+            k += 1;
+        }
+        chars = out;
+        variant = vo;
+    }
+    // glyphs (4)
     let has_classes = crate::u16be(gdef, 4) != 0;
-    let forms = if joining { joining_forms(&chars) } else { vec![0; chars.len()] };
+    let forms = if plan.joining { joining_forms(&chars) } else { vec![0; chars.len()] };
     let mut buf: Vec<Info> = chars
         .iter()
         .zip(&forms)
-        .map(|(&(c, cl), &mask)| {
-            let id = font.glyph(c);
+        .zip(&variant)
+        .map(|((&(c, cl), &mask), &var)| {
+            let id = var.unwrap_or_else(|| font.glyph(c));
             let class = if has_classes { crate::ot::Gdef(gdef).class(id) } else if ucd::nonspacing_mark(c) { 3 } else { 1 };
             // invisible glyphs skipped over by GPOS's matching, and by GSUB's but ZWJ and ZWNJ
-            let ign = if !ucd::default_ignorable(c) { 0 } else if visible_to_gsub(c) { 1 } else { 3 };
-            Info { id, cluster: cl, class, mask, ign, ..Default::default() }
+            let ign = ignorable_bits(c);
+            let (cat, ipos) = if syllabic { ucd::indic(c) } else { (0, 0) };
+            Info { id, cluster: cl, class, mask, ign, cat, ipos, letter: ucd::letter_mark_or_format(c), ..Default::default() }
         })
         .collect();
     unhide_cgj(&chars, &mut buf);
-    let plan = gsub_plan(joining, rtl, vertical, o.features);
-    if let Some(t) = font.table(b"GSUB") {
-        let gsub = Table::new(t, gdef, false).right_to_left(rtl);
-        apply_stages(&gsub, &scripts, o.language, &plan, &mut buf);
+    for (lookups, pause) in &plan.stages {
+        if let Some(g) = &gsub {
+            for &(l, v, feat) in lookups {
+                g.substitute_value(l, &mut buf, v, &feat);
+            }
+        }
+        // the pauses run with no GSUB too (syllables, reordering, dotted circles)
+        match (pause, &plan.complex) {
+            (Pause::Syllables, Complex::Indic(_)) => {
+                indic::find_syllables(indic::machine(), &mut buf);
+            }
+            (Pause::Syllables, Complex::Khmer(_)) => {
+                indic::find_syllables(khmer::machine(), &mut buf);
+            }
+            (Pause::Syllables, Complex::Myanmar) => {
+                indic::find_syllables(myanmar::machine(), &mut buf);
+            }
+            (Pause::Reorder, Complex::Myanmar) => myanmar::reorder(font, &mut buf),
+            (Pause::Initial, Complex::Indic(ip)) => ip.initial_reordering(font, gsub.as_ref(), &mut buf),
+            (Pause::Final, Complex::Indic(ip)) => ip.final_reordering(&mut buf),
+            (Pause::Reorder, Complex::Khmer(kp)) => kp.reorder(font, &mut buf),
+            (Pause::Clear, _) => {
+                for g in buf.iter_mut() {
+                    g.syllable = 0;
+                }
+            }
+            _ => {}
+        }
     }
     // positions (6)
     let line = font.ascender as i32 - font.descender as i32;
@@ -190,32 +270,33 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
         .iter()
         .map(|g| if vertical { Pos { y_adv: -font.v_advance(g.id).map(i32::from).unwrap_or(line), ..Default::default() } } else { Pos { x_adv: font.advance(g.id) as i32, ..Default::default() } })
         .collect();
-    let on = |t: &[u8; 4]| (*t, 1u32);
-    let mut gfeats: Vec<([u8; 4], u32)> = [b"abvm", b"blwm", b"mark", b"mkmk"].map(on).to_vec();
-    if vertical {
-        gfeats.push(on(b"vkrn"));
-    } else {
-        gfeats.extend([b"kern", b"dist", b"curs"].map(on));
+    // Myanmar's marks lose their widths before GPOS (moved back by their width when no GPOS places them)
+    if matches!(plan.complex, Complex::Myanmar) && !vertical {
+        let adjust = font.table(b"GPOS").is_none() && !rtl;
+        for (g, p) in buf.iter().zip(pos.iter_mut()) {
+            if g.class == 3 {
+                if adjust {
+                    p.x_off -= p.x_adv;
+                }
+                p.x_adv = 0;
+            }
+        }
     }
-    gfeats.extend_from_slice(o.features);
-    let mut gpos_kerns = false;
     if let Some(t) = font.table(b"GPOS") {
         let gpos = Table::new(t, gdef, true).right_to_left(rtl);
-        gpos_kerns = !gpos.lookups_for(&scripts, o.language, &[(*b"kern", 1)]).is_empty();
-        for (l, _) in gpos.lookups_for(&scripts, o.language, &gfeats) {
+        for &l in &plan.gpos {
             gpos.position(l, &buf, &mut pos);
         }
     }
     // a font with no kerning in GPOS: its `kern` table, if kerning is on
-    let kern_on = !vertical && gfeats.iter().rev().find(|f| &f.0 == b"kern").is_some_and(|f| f.1 != 0);
-    if !gpos_kerns && kern_on {
+    if !plan.gpos_kerns && plan.kern_on {
         if let Some(t) = font.table(b"kern") {
-            kern_table(t, &buf, &mut pos, &|g: &Info| g.class == 3 || g.ign & 1 != 0);
+            kern_table(t, &buf, &mut pos, &|g: &Info| g.class == 3 || g.ign & crate::ot::IGN_DEFAULT != 0);
         }
     }
-    // marks without advances (7)
+    // marks without advances (7); Indic's keep theirs
     for (g, p) in buf.iter().zip(pos.iter_mut()) {
-        if g.class == 3 && !vertical {
+        if g.class == 3 && !vertical && !syllabic {
             if p.attach.is_none() && !rtl {
                 p.x_off -= p.x_adv;
             }
@@ -226,7 +307,7 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
     let space = font.glyph(' ');
     let mut keep = vec![true; buf.len()];
     for (k, g) in buf.iter_mut().enumerate() {
-        if g.ign & 1 != 0 {
+        if g.ign & crate::ot::IGN_DEFAULT != 0 {
             if space != 0 {
                 g.id = space;
                 pos[k] = Pos { attach: None, ..Default::default() };
@@ -277,6 +358,15 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
         .collect()
 }
 
+/// A shaper's normalization: its mode, Arabic's mark reordering, and its own decomposition and
+/// composition (Indic keeps some letters whole and never puts split matras together again).
+pub(crate) struct NormRules {
+    pub mode: NormMode,
+    pub arabic: bool,
+    pub decompose: fn(char) -> Option<(char, Option<char>)>,
+    pub compose: fn(char, char) -> Option<char>,
+}
+
 /// How marks are normalized (HarfBuzz's modes, which Servo's text expects).
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum NormMode {
@@ -320,8 +410,8 @@ struct Nc {
 /// Decomposes `ab` into `out` the way HarfBuzz does: the second part must be in the font; the first is
 /// taken whole when the font has it and `shortest`, else decomposed further if it can be. The parts
 /// written, 0 for none.
-fn decompose_into(font: &Font, ab: char, cl: usize, shortest: bool, out: &mut Vec<Nc>, depth: u32) -> usize {
-    let Some((a, b)) = ucd::decompose(ab).filter(|_| depth < 8) else { return 0 };
+fn decompose_into(font: &Font, dec: fn(char) -> Option<(char, Option<char>)>, ab: char, cl: usize, shortest: bool, out: &mut Vec<Nc>, depth: u32) -> usize {
+    let Some((a, b)) = dec(ab).filter(|_| depth < 8) else { return 0 };
     if b.is_some_and(|b| !font.has(b)) {
         return 0;
     }
@@ -333,7 +423,7 @@ fn decompose_into(font: &Font, ab: char, cl: usize, shortest: bool, out: &mut Ve
         return 1 + b.is_some() as usize;
     }
     let mark = out.len();
-    let n = decompose_into(font, a, cl, shortest, out, depth + 1);
+    let n = decompose_into(font, dec, a, cl, shortest, out, depth + 1);
     if n > 0 {
         b.map(|b| push(out, b));
         return n + b.is_some() as usize;
@@ -353,7 +443,8 @@ fn decompose_into(font: &Font, ab: char, cl: usize, shortest: bool, out: &mut Ve
 /// clusters of what moved made one; Arabic's modifier marks go first (UAX #53); then a mark is composed
 /// with its letter when the font draws the composite, the clusters between made one. Linear: a run of
 /// more than 32 marks is left as it is.
-pub(crate) fn normalize(font: &Font, chars: &mut Vec<(char, usize)>, mode: NormMode, arabic: bool) {
+pub(crate) fn normalize(font: &Font, chars: &mut Vec<(char, usize)>, rules: &NormRules) {
+    let (mode, arabic, dec) = (rules.mode, rules.arabic, rules.decompose);
     let n = chars.len();
     let is_mark = |i: usize| ucd::mark(chars[i].0);
     let mut v: Vec<Nc> = Vec::with_capacity(n + n / 4);
@@ -361,7 +452,7 @@ pub(crate) fn normalize(font: &Font, chars: &mut Vec<(char, usize)>, mode: NormM
     let decompose_one = |v: &mut Vec<Nc>, (c, cl): (char, usize), shortest: bool| {
         if shortest && font.has(c) {
             v.push(Nc { c, cl, cc: modified_class(c) });
-        } else if decompose_into(font, c, cl, shortest, v, 0) == 0 {
+        } else if decompose_into(font, dec, c, cl, shortest, v, 0) == 0 {
             v.push(Nc { c, cl, cc: modified_class(c) });
         }
     };
@@ -436,7 +527,7 @@ pub(crate) fn normalize(font: &Font, chars: &mut Vec<(char, usize)>, mode: NormM
             let cur = v[r];
             if let Some(s) = starter.filter(|_| ucd::mark(cur.c)) {
                 if s == w - 1 || v[w - 1].cc < cur.cc {
-                    if let Some(k) = ucd::compose(v[s].c, cur.c).filter(|&k| font.has(k)) {
+                    if let Some(k) = (rules.compose)(v[s].c, cur.c).filter(|&k| font.has(k)) {
                         v[w] = cur;
                         merge_out(&mut v, s, w + 1, r + 1);
                         v[s].c = k;
@@ -760,26 +851,141 @@ fn joining_forms(chars: &[(char, usize)]) -> Vec<u32> {
     forms
 }
 
-/// A stage of GSUB features: (tag, value, the forms it applies to: 0 all glyphs).
-type Stage = Vec<([u8; 4], u32, u32)>;
+/// A shaping plan's key: script, direction, language, the caller's features.
+pub(crate) type PlanKey = ([u8; 4], u8, Option<[u8; 4]>, Vec<([u8; 4], u32)>);
+
+/// What shaping a run needs that depends only on the font, the script, the language, the direction and
+/// the features: the shaper, each GSUB stage's lookups and pause, GPOS's lookups. Worked out once and
+/// kept with the font (`Font::plan`), as a browser shapes thousands of runs with few such keys.
+pub(crate) struct Compiled {
+    joining: bool,
+    complex: Complex,
+    stages: Vec<(Vec<(u16, u32, Feat)>, Pause)>,
+    gpos: Vec<u16>,
+    gpos_kerns: bool,
+    kern_on: bool,
+}
+
+fn compile(font: &Font, iso: [u8; 4], rtl: bool, vertical: bool, o: &ShapeOptions) -> Compiled {
+    let scripts = script_tags(iso);
+    // joining scripts are joined when set horizontally, and (but Arabic) when the font knows the script
+    let joining = JOINING_SCRIPTS.contains(&&iso) && !vertical && (iso == *b"Arab" || font_has_script(font, &scripts));
+    let gdef = font.table(b"GDEF").unwrap_or(&[]);
+    let gsub = font.table(b"GSUB").map(|t| Table::new(t, gdef, false).right_to_left(rtl));
+    // Indic scripts take the Indic shaper unless the font was made for no script (DFLT, latn) or for
+    // the Universal Shaping Engine (dev3...: not here yet, so shaped as other scripts)
+    let chosen = gsub.as_ref().and_then(|g| g.chosen_script(&scripts));
+    let complex = if indic::serves(&iso) && !chosen.is_some_and(|t| &t == b"DFLT" || &t == b"latn" || t[3] == b'3') {
+        Complex::Indic(indic::Plan::new(font, gsub.as_ref(), iso, &scripts, o.language))
+    } else if iso == *b"Khmr" {
+        Complex::Khmer(khmer::Plan::new(gsub.as_ref(), &scripts, o.language))
+    } else if iso == *b"Mymr" && !chosen.is_some_and(|t| &t == b"DFLT" || &t == b"latn" || &t == b"mymr") {
+        Complex::Myanmar
+    } else {
+        Complex::None
+    };
+    let plan = match &complex {
+        Complex::Indic(_) => indic_plan(o.features),
+        Complex::Khmer(_) => khmer_plan(o.features),
+        Complex::Myanmar => myanmar_plan(o.features),
+        Complex::None => gsub_plan(joining, rtl, vertical, o.features),
+    };
+    let stages = match &gsub {
+        Some(g) => stage_lookups(g, &scripts, o.language, &plan),
+        None => plan.iter().map(|st| (vec![], st.pause)).collect(),
+    };
+    let on = |t: &[u8; 4]| (*t, 1u32);
+    let mut gfeats: Vec<([u8; 4], u32)> = [b"abvm", b"blwm", b"mark", b"mkmk"].map(on).to_vec();
+    if vertical {
+        gfeats.push(on(b"vkrn"));
+    } else {
+        gfeats.extend([b"kern", b"dist", b"curs"].map(on));
+    }
+    gfeats.extend_from_slice(o.features);
+    let (mut gpos, mut gpos_kerns) = (vec![], false);
+    if let Some(t) = font.table(b"GPOS") {
+        let g = Table::new(t, gdef, true);
+        gpos_kerns = !g.lookups_for(&scripts, o.language, &[(*b"kern", 1)]).is_empty();
+        gpos = g.lookups_for(&scripts, o.language, &gfeats).into_iter().map(|l| l.0).collect();
+    }
+    let kern_on = !vertical && gfeats.iter().rev().find(|f| &f.0 == b"kern").is_some_and(|f| f.1 != 0);
+    Compiled { joining, complex, stages, gpos, gpos_kerns, kern_on }
+}
+
+/// The shapers that reorder syllables.
+pub(crate) enum Complex {
+    None,
+    Indic(indic::Plan),
+    Khmer(khmer::Plan),
+    Myanmar,
+}
+
+/// One feature in a stage: its value, the glyphs it is on (`mask`: u32::MAX all), and how it matches.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Spec {
+    tag: [u8; 4],
+    value: u32,
+    feat: Feat,
+}
+
+fn spec(tag: &[u8; 4], mask: u32) -> Spec {
+    Spec { tag: *tag, value: 1, feat: Feat { mask, ..Default::default() } }
+}
+
+/// What a shaper does to the glyphs between two stages.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum Pause {
+    None,
+    /// Indic: the syllables found.
+    Syllables,
+    /// Indic: initial reordering.
+    Initial,
+    /// Indic: final reordering.
+    Final,
+    /// Khmer: dotted circles, COENG RO and pre-base vowels to the front.
+    Reorder,
+    /// Syllables forgotten.
+    Clear,
+}
+
+/// A stage of GSUB features, and what runs after it.
+pub(crate) struct Stage {
+    feats: Vec<Spec>,
+    pause: Pause,
+}
+
+fn stage(feats: Vec<Spec>) -> Stage {
+    Stage { feats, pause: Pause::None }
+}
+
+/// The caller's features: a feature already planned takes the caller's value (0 turns it off), one not
+/// planned goes in the last stage. A feature named twice stays in its first stage, as first planned.
+fn add_user(plan: &mut [Stage], user: &[([u8; 4], u32)]) {
+    for &(t, v) in user {
+        match plan.iter_mut().flat_map(|s| s.feats.iter_mut()).find(|f| f.tag == t) {
+            Some(f) => f.value = v,
+            None => plan.last_mut().unwrap().feats.push(Spec { tag: t, value: v, feat: Feat::default() }),
+        }
+    }
+}
 
 /// GSUB's features in the stages HarfBuzz applies them (OpenType's "Shaping and layout" order): `rvrn`
 /// alone first; then the run's direction; for joining scripts `ccmp`, `locl`, each joining form in its own
 /// stage, `rlig`; then the rest with the caller's. A feature named again stays in its first stage; the
 /// caller's value is the one kept.
 fn gsub_plan(joining: bool, rtl: bool, vertical: bool, user: &[([u8; 4], u32)]) -> Vec<Stage> {
-    let g = |t: &[u8; 4]| (*t, 1u32, 0u32);
-    let mut plan: Vec<Stage> = vec![vec![g(b"rvrn")]];
+    let g = |t: &[u8; 4]| spec(t, u32::MAX);
+    let mut plan: Vec<Stage> = vec![stage(vec![g(b"rvrn")])];
     let mut first = if rtl { vec![g(b"rtla"), g(b"rtlm")] } else { vec![g(b"ltra"), g(b"ltrm")] };
     if joining {
         first.push(g(b"stch"));
-        plan.push(first);
-        plan.push(vec![g(b"ccmp"), g(b"locl")]);
+        plan.push(stage(first));
+        plan.push(stage(vec![g(b"ccmp"), g(b"locl")]));
         for (t, m) in FORM_FEATURES {
-            plan.push(vec![(*t, 1, m)]);
+            plan.push(stage(vec![spec(t, m)]));
         }
-        plan.push(vec![g(b"rlig")]);
-        plan.push(vec![g(b"calt"), g(b"rclt"), g(b"liga"), g(b"clig"), g(b"mset")]);
+        plan.push(stage(vec![g(b"rlig")]));
+        plan.push(stage(vec![g(b"calt"), g(b"rclt"), g(b"liga"), g(b"clig"), g(b"mset")]));
     } else {
         first.extend([g(b"ccmp"), g(b"locl"), g(b"rlig")]);
         if vertical {
@@ -787,41 +993,110 @@ fn gsub_plan(joining: bool, rtl: bool, vertical: bool, user: &[([u8; 4], u32)]) 
         } else {
             first.extend([g(b"rclt"), g(b"calt"), g(b"clig"), g(b"liga")]);
         }
-        plan.push(first);
+        plan.push(stage(first));
     }
-    for &(t, v) in user {
-        match plan.iter_mut().flatten().find(|f| f.0 == t) {
-            Some(f) => f.1 = v,
-            None => plan.last_mut().unwrap().push((t, v, 0)),
-        }
-    }
+    add_user(&mut plan, user);
     plan
 }
 
-/// Runs each stage's lookups, in the lookup list's order within the stage, each on the glyphs its
-/// features' forms allow.
-fn apply_stages(gsub: &Table, scripts: &[[u8; 4]], lang: Option<[u8; 4]>, plan: &[Stage], buf: &mut Vec<Info>) {
-    for stage in plan {
-        // lookup -> (value, forms: 0 all)
-        let mut lookups: std::collections::BTreeMap<u16, (u32, u32)> = std::collections::BTreeMap::new();
-        for &(tag, value, forms) in stage {
-            if value == 0 {
+/// The Indic shaper's stages: syllables found after the direction's features; `locl` and `ccmp`; initial
+/// reordering; each basic feature alone, within its syllable (those for some glyphs only on the glyphs
+/// reordering marked, ZWJ and ZWNJ matched as written); final reordering; the presentation features
+/// with the common ones (no `liga`).
+fn indic_plan(user: &[([u8; 4], u32)]) -> Vec<Stage> {
+    let syl = |t: &[u8; 4], mask: u32, manual: bool| Spec { tag: *t, value: 1, feat: Feat { mask, auto_zwj: !manual, auto_zwnj: !manual, per_syllable: true } };
+    let g = |t: &[u8; 4]| spec(t, u32::MAX);
+    let mut plan = vec![stage(vec![g(b"rvrn")]), Stage { feats: vec![g(b"ltra"), g(b"ltrm")], pause: Pause::Syllables }, Stage { feats: vec![syl(b"locl", u32::MAX, false), syl(b"ccmp", u32::MAX, false)], pause: Pause::Initial }];
+    for (t, m) in indic::BASIC {
+        plan.push(stage(vec![syl(t, m, true)]));
+    }
+    plan.last_mut().unwrap().pause = Pause::Final;
+    let mut last: Vec<Spec> = indic::PRESENTATION.iter().map(|&(t, m)| syl(t, m, true)).collect();
+    last.extend([g(b"rlig"), g(b"calt"), g(b"clig"), g(b"rclt")]);
+    plan.push(Stage { feats: last, pause: Pause::Clear });
+    add_user(&mut plan, user);
+    plan
+}
+
+/// The Myanmar shaper's stages: syllables found after the direction's features; `locl` and `ccmp`;
+/// reordering; `rphf`, `pref`, `blwf` and `pstf` each alone within its syllable (ZWJ matched as written);
+/// the presentation features with the common ones.
+fn myanmar_plan(user: &[([u8; 4], u32)]) -> Vec<Stage> {
+    let g = |t: &[u8; 4]| spec(t, u32::MAX);
+    let zwj = |t: &[u8; 4], per_syllable: bool| Spec { tag: *t, value: 1, feat: Feat { auto_zwj: false, per_syllable, ..Default::default() } };
+    let syl = |t: &[u8; 4]| Spec { tag: *t, value: 1, feat: Feat { per_syllable: true, ..Default::default() } };
+    let mut plan = vec![stage(vec![g(b"rvrn")]), Stage { feats: vec![g(b"ltra"), g(b"ltrm")], pause: Pause::Syllables }, Stage { feats: vec![syl(b"locl"), syl(b"ccmp")], pause: Pause::Reorder }];
+    for t in myanmar::BASIC {
+        plan.push(stage(vec![zwj(t, true)]));
+    }
+    plan.last_mut().unwrap().pause = Pause::Clear;
+    let mut last: Vec<Spec> = myanmar::PRESENTATION.iter().map(|t| zwj(t, false)).collect();
+    last.extend([g(b"rlig"), g(b"calt"), g(b"clig"), g(b"liga"), g(b"rclt")]);
+    plan.push(stage(last));
+    add_user(&mut plan, user);
+    plan
+}
+
+/// The Khmer shaper's stages: syllables found after the direction's features; reordering; `locl`,
+/// `ccmp` and the masked features together, within each syllable; the presentation features with the
+/// common ones (`clig`, no `liga`).
+fn khmer_plan(user: &[([u8; 4], u32)]) -> Vec<Stage> {
+    let g = |t: &[u8; 4]| spec(t, u32::MAX);
+    let manual = |t: &[u8; 4], mask: u32, per_syllable: bool| Spec { tag: *t, value: 1, feat: Feat { mask, auto_zwj: false, auto_zwnj: false, per_syllable } };
+    let mut third = vec![manual(b"locl", u32::MAX, true), manual(b"ccmp", u32::MAX, true)];
+    for f in &mut third {
+        f.feat.auto_zwj = true;
+        f.feat.auto_zwnj = true;
+    }
+    third.extend(khmer::BASIC.iter().map(|&(t, m)| manual(t, m, true)));
+    let mut last: Vec<Spec> = khmer::PRESENTATION.iter().map(|t| manual(t, u32::MAX, false)).collect();
+    last.extend([g(b"rlig"), g(b"calt"), g(b"clig"), g(b"rclt")]);
+    let mut plan = vec![
+        stage(vec![g(b"rvrn")]),
+        Stage { feats: vec![g(b"ltra"), g(b"ltrm")], pause: Pause::Syllables },
+        Stage { feats: vec![], pause: Pause::Reorder },
+        Stage { feats: third, pause: Pause::Clear },
+        stage(last),
+    ];
+    add_user(&mut plan, user);
+    plan
+}
+
+/// Each stage's lookups, in the lookup list's order within the stage (a lookup two features share runs
+/// once, on the glyphs of both), and its pause. The language system's required feature runs in the
+/// stage of its tag, else the first.
+fn stage_lookups(gsub: &Table, scripts: &[[u8; 4]], lang: Option<[u8; 4]>, plan: &[Stage]) -> Vec<(Vec<(u16, u32, Feat)>, Pause)> {
+    let required = gsub.required_feature(scripts, lang);
+    let req_stage = required.as_ref().and_then(|(t, _)| plan.iter().position(|s| s.feats.iter().any(|f| &f.tag == t))).unwrap_or(0);
+    let mut seen: Vec<[u8; 4]> = vec![];
+    let mut out = vec![];
+    for (k, st) in plan.iter().enumerate() {
+        // lookup -> (value, how)
+        let mut lookups: std::collections::BTreeMap<u16, (u32, Feat)> = std::collections::BTreeMap::new();
+        if k == req_stage {
+            for &l in required.iter().flat_map(|r| r.1.iter()) {
+                lookups.insert(l, (1, Feat::default()));
+            }
+        }
+        for f in &st.feats {
+            if seen.contains(&f.tag) {
                 continue;
             }
-            for (l, v) in gsub.lookups_for(scripts, lang, &[(tag, value)]) {
-                let e = lookups.entry(l).or_insert((v, forms));
+            seen.push(f.tag);
+            if f.value == 0 {
+                continue;
+            }
+            for (l, v) in gsub.lookups_with(scripts, lang, &[(f.tag, f.value)], false) {
+                let e = lookups.entry(l).or_insert((v, f.feat));
                 e.0 = e.0.max(v);
-                e.1 = if e.1 == 0 || forms == 0 { 0 } else { e.1 | forms };
+                e.1.mask |= f.feat.mask;
+                e.1.auto_zwj &= f.feat.auto_zwj;
+                e.1.auto_zwnj &= f.feat.auto_zwnj;
             }
         }
-        for (l, (v, forms)) in lookups {
-            if forms == 0 {
-                gsub.substitute_value(l, buf, v, &|_| true);
-            } else {
-                gsub.substitute_value(l, buf, v, &|g: &Info| g.mask & forms != 0);
-            }
-        }
+        out.push((lookups.into_iter().map(|(l, (v, f))| (l, v, f)).collect(), st.pause));
     }
+    out
 }
 
 /// A glyph's y offset with its cursive parents' added (once each; a chain longer than 64 or a loop stops).

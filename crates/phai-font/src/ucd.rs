@@ -100,6 +100,13 @@ pub fn grapheme_break(c: char) -> u8 {
     find(&GCB_START, &GCB_VAL, c)
 }
 
+/// A character's Indic shaping category and position (`indic::cat`, `indic::pos`): X and END for one
+/// the Indic shaper does not know.
+pub fn indic(c: char) -> (u8, u8) {
+    let v = find(&crate::indic_table::INDIC_START, &crate::indic_table::INDIC_VAL, c);
+    ((v >> 8) as u8, v as u8)
+}
+
 fn flags(c: char) -> u16 {
     find(&FLAGS_START, &FLAGS_VAL, c)
 }
@@ -148,6 +155,12 @@ pub fn mark(c: char) -> bool {
 /// General_Category Zs: a space.
 pub fn space_separator(c: char) -> bool {
     flags(c) & 2048 != 0
+}
+
+/// A letter, a mark, or a format, unassigned, private-use or surrogate code point (General_Category
+/// Cf..Mn in HarfBuzz's order): a left matra after one is not at a word's start.
+pub fn letter_mark_or_format(c: char) -> bool {
+    flags(c) & 4096 != 0
 }
 
 /// The character's Script, as its ISO 15924 code (`Thai`, `Latn`, `Zyyy` common, `Zinh` inherited, `Zzzz` unknown).

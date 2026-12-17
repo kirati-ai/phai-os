@@ -23,6 +23,11 @@ pub mod ucd;
 pub mod linebreak;
 pub mod grapheme;
 pub mod shaper;
+pub(crate) mod syllable;
+pub(crate) mod indic;
+pub(crate) mod khmer;
+pub(crate) mod myanmar;
+mod indic_table;
 
 use std::collections::HashMap;
 
@@ -113,9 +118,32 @@ pub struct Font {
     loca_long: bool,
     cmap: (usize, usize),
     cmap_format: u16,
+    /// The cmap's Unicode Variation Sequences subtable (format 14), as (start, length); length 0 none.
+    uvs: (usize, usize),
+    /// Shaping plans made for this font, the latest last (`plan`).
+    plans: std::sync::Mutex<Vec<(shaper::PlanKey, std::sync::Arc<shaper::Compiled>)>>,
 }
 
+/// At most this many shaping plans are kept per font (scripts × languages × feature sets a page uses).
+const MAX_PLANS: usize = 32;
+
 impl Font {
+    /// The shaping plan for `key`, made by `make` the first time; the oldest is let go when more than
+    /// `MAX_PLANS` are kept. Made outside the lock, so a slow plan never holds other threads.
+    pub(crate) fn plan(&self, key: shaper::PlanKey, make: impl FnOnce() -> shaper::Compiled) -> std::sync::Arc<shaper::Compiled> {
+        let lock = || self.plans.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(p) = lock().iter().find(|p| p.0 == key) {
+            return p.1.clone();
+        }
+        let made = std::sync::Arc::new(make());
+        let mut plans = lock();
+        if plans.len() >= MAX_PLANS {
+            plans.remove(0);
+        }
+        plans.push((key, made.clone()));
+        made
+    }
+
     /// The font file's bytes, as given to [`Font::parse`].
     pub fn data(&self) -> &[u8] {
         &self.data
@@ -153,7 +181,7 @@ impl Font {
                 tables.insert([tag[0], tag[1], tag[2], tag[3]], (off, len));
             }
         }
-        let mut f = Font { data, tables, units_per_em: 1000, ascender: 0, descender: 0, line_gap: 0, num_glyphs: 0, num_hmetrics: 0, loca_long: false, cmap: (0, 0), cmap_format: 0 };
+        let mut f = Font { data, tables, units_per_em: 1000, ascender: 0, descender: 0, line_gap: 0, num_glyphs: 0, num_hmetrics: 0, loca_long: false, cmap: (0, 0), cmap_format: 0, uvs: (0, 0), plans: Default::default() };
         let (upem, long) = f.table(b"head").map(|h| (u16be(h, 18).max(16), i16be(h, 50) == 1)).ok_or(Error::Missing("head"))?;
         (f.units_per_em, f.loca_long) = (upem, long);
         let m = f.table(b"hhea").map(|h| (i16be(h, 4), i16be(h, 6), i16be(h, 8), u16be(h, 34))).ok_or(Error::Missing("hhea"))?;
@@ -168,6 +196,10 @@ impl Font {
             let r = 4 + i * 8;
             let (pid, eid, off) = (u16be(cmap, r), u16be(cmap, r + 2), u32be(cmap, r + 4) as usize);
             let fmt = u16be(cmap, off);
+            if (pid, eid, fmt) == (0, 5, 14) && off < cmap.len() {
+                let len = (u32be(cmap, off + 2) as usize).min(cmap.len() - off);
+                f.uvs = (coff + off, len);
+            }
             let score = match (pid, eid, fmt) {
                 (3, 10, 12) | (0, 4, 12) | (0, 6, 12) => 3,
                 (3, 1, 4) | (0, _, 4) => 2,
@@ -185,6 +217,65 @@ impl Font {
 
     pub fn table(&self, tag: &[u8; 4]) -> Option<&[u8]> {
         self.tables.get(tag).map(|&(o, l)| &self.data[o..o + l])
+    }
+
+    /// The glyph for a character followed by a variation selector (U+FE00..FE0F, U+E0100..E01EF, Mongolian's
+    /// FVS), from the cmap's format 14 subtable: its own glyph for the pair, or the character's usual
+    /// glyph when the font says the pair is drawn so; None when the font knows nothing of the pair.
+    pub fn variation_glyph(&self, c: char, vs: char) -> Option<u16> {
+        let t = &self.data[self.uvs.0..self.uvs.0 + self.uvs.1];
+        let u24 = |o: usize| -> u32 { t.get(o..o + 3).map(|b| (b[0] as u32) << 16 | (b[1] as u32) << 8 | b[2] as u32).unwrap_or(u32::MAX) };
+        let n = (u32be(t, 6) as usize).min(t.len().saturating_sub(10) / 11);
+        // the selector's record, by binary search (records are sorted by selector)
+        let (mut lo, mut hi) = (0, n);
+        let rec = loop {
+            if lo >= hi {
+                return None;
+            }
+            let m = (lo + hi) / 2;
+            let v = u24(10 + m * 11);
+            if (vs as u32) < v {
+                hi = m;
+            } else if (vs as u32) > v {
+                lo = m + 1;
+            } else {
+                break 10 + m * 11;
+            }
+        };
+        let (def, non) = (u32be(t, rec + 3) as usize, u32be(t, rec + 7) as usize);
+        let c = c as u32;
+        if non != 0 && non < t.len() {
+            let k = (u32be(t, non) as usize).min((t.len() - non).saturating_sub(4) / 5);
+            let (mut lo, mut hi) = (0, k);
+            while lo < hi {
+                let m = (lo + hi) / 2;
+                let v = u24(non + 4 + m * 5);
+                if c < v {
+                    hi = m;
+                } else if c > v {
+                    lo = m + 1;
+                } else {
+                    return Some(u16be(t, non + 4 + m * 5 + 3)).filter(|&g| g != 0);
+                }
+            }
+        }
+        if def != 0 && def < t.len() {
+            let k = (u32be(t, def) as usize).min((t.len() - def).saturating_sub(4) / 4);
+            let (mut lo, mut hi) = (0, k);
+            while lo < hi {
+                let m = (lo + hi) / 2;
+                let start = u24(def + 4 + m * 4);
+                let extra = t.get(def + 4 + m * 4 + 3).copied().unwrap_or(0) as u32;
+                if c < start {
+                    hi = m;
+                } else if c > start + extra {
+                    lo = m + 1;
+                } else {
+                    return Some(self.glyph(char::from_u32(c)?)).filter(|&g| g != 0);
+                }
+            }
+        }
+        None
     }
 
     /// The glyph for a character (0, the missing glyph, if none).

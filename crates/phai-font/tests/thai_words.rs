@@ -59,12 +59,31 @@ fn compare(dir_name: &str, fixtures: &[(&str, &str, phai_font::shaper::Direction
     let mut bad = vec![];
     for &(name, path, direction) in fixtures {
         // a font of the machine's (an absolute path) may be missing: its words are skipped
+        // "FILE|AAAA>BBBB": the font with its bytes AAAA made BBBB (a script tag hidden, to reach the old
+        // Indic specification in a font made for both)
+        let (path, swap) = match path.split_once('|') {
+            Some((p, w)) => (p, w.split_once('>')),
+            None => (path, None),
+        };
+        // "FILE#N": the N-th font of a collection
+        let (path, index) = match path.split_once('#') {
+            Some((p, n)) => (p, n.parse().unwrap()),
+            None => (path, 0),
+        };
         let Ok(bytes) = std::fs::read(dir.join("../../assets/fonts").join(path)) else {
             assert!(std::path::Path::new(path).is_absolute(), "{path} missing");
             eprintln!("skipped: {path} is not on this machine");
             continue;
         };
-        let font = Font::parse(bytes).unwrap();
+        let mut bytes = bytes;
+        if let Some((from, to)) = swap {
+            for i in 0..bytes.len().saturating_sub(3) {
+                if &bytes[i..i + 4] == from.as_bytes() {
+                    bytes[i..i + 4].copy_from_slice(to.as_bytes());
+                }
+            }
+        }
+        let font = Font::parse_index(bytes, index).unwrap();
         let want = std::fs::read_to_string(dir.join("tests").join(dir_name).join(format!("{name}.hb.txt"))).unwrap();
         for line in want.lines() {
             let (w, glyphs) = line.split_once('\t').unwrap();
@@ -125,5 +144,56 @@ fn arabic_matches_the_reference() {
         ],
     );
     assert!(words >= 44, "{words}");
+    assert!(bad.is_empty(), "{} of {words} differ:\n{}", bad.len(), bad.iter().take(40).cloned().collect::<Vec<_>>().join("\n"));
+}
+
+/// Indic scripts (tests/indic-words) against HarfRust: conjuncts, reph, half forms, nukta, the left
+/// matra, ZWJ and ZWNJ, broken clusters with their dotted circle, look-alike vowels. Noto Sans
+/// Devanagari is in tests/fonts, read twice: as it is (the second specification, dev2) and with dev2 hidden
+/// (the first, deva); Windows' Nirmala UI is used when the machine has it, for all nine scripts and 900
+/// random sequences of their characters.
+#[test]
+fn indic_matches_the_reference() {
+    use phai_font::shaper::Direction::*;
+    let (words, bad) = compare(
+        "indic-words",
+        &[
+            ("NotoSansDevanagari-Regular", "../../crates/phai-font/tests/fonts/noto-devanagari/NotoSansDevanagari-Regular.ttf", LeftToRight),
+            ("NotoSansDevanagari-old", "../../crates/phai-font/tests/fonts/noto-devanagari/NotoSansDevanagari-Regular.ttf|dev2>dxv2", LeftToRight),
+            ("Nirmala", "C:/Windows/Fonts/Nirmala.ttc#0", LeftToRight),
+            ("Nirmala-others", "C:/Windows/Fonts/Nirmala.ttc#0", LeftToRight),
+            ("Nirmala-random", "C:/Windows/Fonts/Nirmala.ttc#0", LeftToRight),
+        ],
+    );
+    assert!(words >= 164, "{words}");
+    assert!(bad.is_empty(), "{} of {words} differ:\n{}", bad.len(), bad.iter().take(40).cloned().collect::<Vec<_>>().join("\n"));
+}
+
+/// Khmer (tests/khmer-words) against HarfRust: COENG subscripts, COENG RO moved to the left, pre-base and
+/// split vowels, ROBAT, register shifters, broken clusters with their dotted circle, and 300 random
+/// sequences of Khmer characters. Windows' Leelawadee UI, when the machine has it.
+#[test]
+fn khmer_matches_the_reference() {
+    use phai_font::shaper::Direction::*;
+    let (words, bad) = compare("khmer-words", &[("LeelawUI", "C:/Windows/Fonts/LeelawUI.ttf", LeftToRight), ("LeelawUI-random", "C:/Windows/Fonts/LeelawUI.ttf", LeftToRight)]);
+    assert!(bad.is_empty(), "{} of {words} differ:\n{}", bad.len(), bad.iter().take(40).cloned().collect::<Vec<_>>().join("\n"));
+}
+
+/// Myanmar (tests/myanmar-words) against HarfRust: medials, kinzi, the pre-base vowel, asat, stacked
+/// consonants, Mon and Shan letters and tones, broken clusters, and 300 random sequences of Myanmar
+/// characters. Windows' Myanmar Text (a `mym2` font), when the machine has it.
+#[test]
+fn myanmar_matches_the_reference() {
+    use phai_font::shaper::Direction::*;
+    let (words, bad) = compare("myanmar-words", &[("mmrtext", "C:/Windows/Fonts/mmrtext.ttf", LeftToRight), ("mmrtext-random", "C:/Windows/Fonts/mmrtext.ttf", LeftToRight)]);
+    assert!(bad.is_empty(), "{} of {words} differ:\n{}", bad.len(), bad.iter().take(40).cloned().collect::<Vec<_>>().join("\n"));
+}
+
+/// Lao (tests/lao-words) against HarfRust: vowels above and below, tone marks, SARA AM split after them, the
+/// ligature-like digraphs, Pali letters. Windows' Leelawadee UI, when the machine has it.
+#[test]
+fn lao_matches_the_reference() {
+    use phai_font::shaper::Direction::*;
+    let (words, bad) = compare("lao-words", &[("LeelawUI", "C:/Windows/Fonts/LeelawUI.ttf", LeftToRight)]);
     assert!(bad.is_empty(), "{} of {words} differ:\n{}", bad.len(), bad.iter().take(40).cloned().collect::<Vec<_>>().join("\n"));
 }

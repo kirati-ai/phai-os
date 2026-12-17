@@ -39,6 +39,8 @@ def flags(c):
     if g in ("Mn","Me"): v|=512
     if g=="Mc": v|=1024
     if g=="Zs": v|=2048
+    # a letter, a mark, or Cf/Cn/Co/Cs (Indic's word start: the character before a left matra is not one)
+    if g in ("Cf","Cn","Co","Cs","Ll","Lm","Lo","Lt","Lu","Mc","Me","Mn"): v|=4096
     return v
 fr=[]
 for b in bounds:

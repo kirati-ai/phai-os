@@ -395,7 +395,13 @@ pub fn all() -> Vec<Target> {
         Target {
             name: "font-shape",
             text: false,
-            seeds: || vec![include_bytes!("../../../assets/fonts/NotoSansThai-Regular.ttf").to_vec()],
+            seeds: || {
+                vec![
+                    include_bytes!("../../../assets/fonts/NotoSansThai-Regular.ttf").to_vec(),
+                    include_bytes!("../../phai-font/tests/fonts/noto-devanagari/NotoSansDevanagari-Regular.ttf").to_vec(),
+                    include_bytes!("../../phai-font/tests/fonts/scheherazade/Scheherazade-Regular.ttf").to_vec(),
+                ]
+            },
             run: |b| {
                 use phai_font::shaper::{shape, Direction, ShapeOptions};
                 if let Ok(f) = phai_font::Font::parse(b.to_vec()) {
@@ -404,9 +410,39 @@ pub fn all() -> Vec<Target> {
                         let _ = (f.glyph_bounds(g), f.v_advance(g));
                     }
                     let feats = [(*b"liga", 0), (*b"salt", 2), (*b"smcp", 1)];
-                    for (t, d) in [("ไผ่ที่นี่ ก้ำ น้ำ Phai office", Direction::LeftToRight), ("(שלום) עִבְרִית", Direction::RightToLeft), ("縦書き ไทย", Direction::TopToBottom)] {
+                    for (t, d) in [
+                        ("ไผ่ที่นี่ ก้ำ น้ำ Phai office", Direction::LeftToRight),
+                        ("(שלום) עִבְרִית", Direction::RightToLeft),
+                        ("縦書き ไทย", Direction::TopToBottom),
+                        ("हिन्दी र्कि क्‍ष ि अा कार्यक्रम", Direction::LeftToRight),
+                        ("بِسْمِ ٱللَّهِ لا", Direction::RightToLeft),
+                    ] {
                         let _ = shape(&f, t, &ShapeOptions { direction: d, features: &feats, ..Default::default() });
                     }
+                }
+            },
+        },
+        Target {
+            // any text through the Indic, Khmer, Myanmar, Arabic and Thai shapers (syllables, reordering, dotted circles,
+            // joining), the script forced so that every character meets each shaper
+            name: "shape-text",
+            text: true,
+            seeds: || vec!["हिन्दी र्कि क्‍ष ि अा ಕನ್ನಡ ರ್‍ಕ മലയാളം കൊ ন্দ্রনাথ ஸ்ரீ ព្រះ កើត မြန်မာ မင်္ဂလာ بِسْمِ ٱللَّهِ ไผ่ก้ำ".as_bytes().to_vec()],
+            run: |b| {
+                use phai_font::shaper::{shape, Direction, ShapeOptions};
+                use std::sync::OnceLock;
+                static DEVA: OnceLock<phai_font::Font> = OnceLock::new();
+                static ARAB: OnceLock<phai_font::Font> = OnceLock::new();
+                let deva = DEVA.get_or_init(|| phai_font::Font::parse(include_bytes!("../../phai-font/tests/fonts/noto-devanagari/NotoSansDevanagari-Regular.ttf").to_vec()).unwrap());
+                let arab = ARAB.get_or_init(|| phai_font::Font::parse(include_bytes!("../../phai-font/tests/fonts/scheherazade/Scheherazade-Regular.ttf").to_vec()).unwrap());
+                let t = String::from_utf8_lossy(b);
+                for script in [*b"Deva", *b"Beng", *b"Knda", *b"Mlym", *b"Taml", *b"Telu", *b"Khmr", *b"Mymr"] {
+                    let g = shape(deva, &t, &ShapeOptions { script: Some(script), ..Default::default() });
+                    assert!(g.iter().all(|g| g.cluster <= t.len() && t.is_char_boundary(g.cluster)));
+                }
+                for (script, d) in [(*b"Arab", Direction::RightToLeft), (*b"Thai", Direction::LeftToRight)] {
+                    let g = shape(arab, &t, &ShapeOptions { script: Some(script), direction: d, ..Default::default() });
+                    assert!(g.iter().all(|g| g.cluster <= t.len() && t.is_char_boundary(g.cluster)));
                 }
             },
         },
