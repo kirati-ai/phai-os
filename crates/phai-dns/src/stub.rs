@@ -70,17 +70,54 @@ pub fn nameservers(text: &str) -> Vec<IpAddr> {
         .collect()
 }
 
-/// This machine's name servers: /etc/resolv.conf on Linux, the network settings on Windows
-/// (IPv4 servers, GetNetworkParams). The only part that is bound to an OS.
-pub fn system_servers() -> Vec<IpAddr> {
+/// The name servers of a resolv.conf with port 53, a link-local IPv6 address's zone (`%eth0` or
+/// `%3`) made its scope id by `index_of` (an interface's index by its name); a zone that names no
+/// interface leaves that server out (it could not be reached anyway).
+pub fn nameserver_addrs(text: &str, index_of: &dyn Fn(&str) -> Option<u32>) -> Vec<SocketAddr> {
+    text.lines()
+        .filter_map(|l| {
+            let mut w = l.split_whitespace();
+            if w.next() != Some("nameserver") {
+                return None;
+            }
+            let a = w.next()?;
+            let (ip, zone) = a.split_once('%').map_or((a, None), |(i, z)| (i, Some(z)));
+            match (ip.parse::<IpAddr>().ok()?, zone) {
+                (IpAddr::V6(v6), Some(z)) => {
+                    let scope = z.parse::<u32>().ok().or_else(|| index_of(z))?;
+                    Some(SocketAddr::V6(std::net::SocketAddrV6::new(v6, 53, 0, scope)))
+                }
+                (ip, _) => Some(SocketAddr::new(ip, 53)),
+            }
+        })
+        .take(3)
+        .collect()
+}
+
+/// This machine's name servers with their ports (and an IPv6 link-local one's scope): /etc/resolv.conf
+/// on Linux, the network settings of the adapters that are up on Windows (IPv4 and IPv6,
+/// GetAdaptersAddresses). The only part that is bound to an OS.
+pub fn system_server_addrs() -> Vec<SocketAddr> {
     #[cfg(windows)]
     {
         windows::dns_servers()
     }
     #[cfg(not(windows))]
     {
-        nameservers(&std::fs::read_to_string("/etc/resolv.conf").unwrap_or_default())
+        let index_of = |name: &str| -> Option<u32> {
+            // a Linux interface name only: no path in it
+            if name.is_empty() || name.len() > 15 || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)) || name.starts_with('.') {
+                return None;
+            }
+            std::fs::read_to_string(format!("/sys/class/net/{name}/ifindex")).ok()?.trim().parse().ok()
+        };
+        nameserver_addrs(&std::fs::read_to_string("/etc/resolv.conf").unwrap_or_default(), &index_of)
     }
+}
+
+/// [`system_server_addrs`] without ports and scopes.
+pub fn system_servers() -> Vec<IpAddr> {
+    system_server_addrs().into_iter().map(|a| a.ip()).collect()
 }
 
 /// Is `name` one that may be asked: ASCII letters, digits, `-` and `_`, labels of 1 to 63 bytes,
@@ -127,49 +164,110 @@ pub fn ask_bytes(servers: &[IpAddr], name: &str, qtype: u16) -> Result<(Message,
     ask_at(&at, WAIT, name, qtype)
 }
 
-/// [`ask_bytes`] to servers at any port, each waited for `wait`.
+/// The UDP size this stub says it takes (RFC 6891 6.2.5; DNS Flag Day 2020: 1232 bytes, so no
+/// answer is fragmented on the way). An answer bigger than that comes cut, then over TCP.
+pub const EDNS_SIZE: u16 = 1232;
+
+/// The query with an EDNS(0) OPT record (RFC 6891 6.1.2): root name, type 41, class = the UDP
+/// size taken, extended RCODE 0, version 0, no DO bit, no options.
+pub fn with_edns(q: &[u8]) -> Vec<u8> {
+    let mut b = q.to_vec();
+    let ar = u16::from_be_bytes([b[10], b[11]]).saturating_add(1);
+    b[10..12].copy_from_slice(&ar.to_be_bytes());
+    b.push(0);
+    b.extend_from_slice(&41u16.to_be_bytes());
+    b.extend_from_slice(&EDNS_SIZE.to_be_bytes());
+    b.extend_from_slice(&[0, 0, 0, 0, 0, 0]);
+    b
+}
+
+/// The EDNS(0) state of an answer (RFC 6891 6.1.1, 6.1.3): `Ok(true)` with one OPT record of
+/// version 0 and extended RCODE 0, `Ok(false)` without; more than one OPT, an OPT not at the root,
+/// or a non-zero extended RCODE (BADVERS...) is an error.
+pub fn edns_of(m: &Message) -> Result<bool, String> {
+    let opts: Vec<_> = m.additional.iter().filter(|r| r.data.rtype() == 41).collect();
+    match opts.as_slice() {
+        [] => Ok(false),
+        [o] if !o.name.0.is_empty() => Err("an OPT record not at the root".into()),
+        [o] if o.ttl >> 24 != 0 => Err(format!("EDNS extended RCODE {}", o.ttl >> 24)),
+        [_] => Ok(true),
+        _ => Err("more than one OPT record".into()),
+    }
+}
+
+/// [`ask_bytes`] to servers at any port, each waited for `wait`. Asked with EDNS(0) first; a
+/// server that answers FORMERR or NOTIMP without an OPT record (one from before RFC 6891) is
+/// asked again without it (6891 7).
 pub fn ask_at(servers: &[SocketAddr], wait: Duration, name: &str, qtype: u16) -> Result<(Message, Vec<u8>), String> {
     if servers.is_empty() {
         return Err("no name server is set".into());
     }
     let query = Message { id: random_id(), flags: 0x0100, questions: vec![Question { name: Name::new(name), qtype, unicast: false }], ..Message::default() };
-    let q = query.to_bytes();
+    let plain = query.to_bytes();
+    let edns = with_edns(&plain);
     let mut last = String::from("no answer");
     for _round in 0..2 {
         for &server in servers.iter().take(3) {
-            let ip = server.ip();
-            let bind: SocketAddr = if ip.is_ipv4() { (Ipv4Addr::UNSPECIFIED, 0).into() } else { (Ipv6Addr::UNSPECIFIED, 0).into() };
-            // a new socket each time: a new port the kernel picks (RFC 5452 9.2)
-            let Ok(sock) = UdpSocket::bind(bind) else { continue };
-            let _ = sock.set_read_timeout(Some(wait));
-            if sock.connect(server).and_then(|_| sock.send(&q)).is_err() {
-                continue;
-            }
-            let mut buf = [0u8; 4096];
-            for _ in 0..8 {
-                let Ok(n) = sock.recv(&mut buf) else { break };
-                let Ok(m) = dns::parse(&buf[..n]) else { continue };
-                if !answers(&query, &m) {
-                    continue;
-                }
-                if m.flags & 0x0200 != 0 {
-                    // cut short (TC): the whole answer over TCP (RFC 7766 5)
-                    match over_tcp(server, wait, &q, &query) {
-                        Ok(r) => return Ok(r),
-                        Err(e) => last = e,
+            for q in [&edns, &plain] {
+                match once(server, wait, q, &query) {
+                    Once::Answer(m, b) => return Ok((m, b)),
+                    Once::Old(why) if q == &edns => last = why,
+                    Once::Old(why) | Once::Failed(why) => {
+                        last = why;
+                        break;
                     }
-                    break;
                 }
-                let rcode = m.flags & 0x000f;
-                if rcode == 0 || rcode == 3 {
-                    return Ok((m, buf[..n].to_vec()));
-                }
-                last = format!("the name server answered with code {rcode}");
-                break;
             }
         }
     }
     Err(last)
+}
+
+enum Once {
+    Answer(Message, Vec<u8>),
+    /// FORMERR or NOTIMP without an OPT record: a server that may not know EDNS.
+    Old(String),
+    Failed(String),
+}
+
+/// One query to one server over UDP (TCP when the answer is cut).
+fn once(server: SocketAddr, wait: Duration, q: &[u8], query: &Message) -> Once {
+    let ip = server.ip();
+    let bind: SocketAddr = if ip.is_ipv4() { (Ipv4Addr::UNSPECIFIED, 0).into() } else { (Ipv6Addr::UNSPECIFIED, 0).into() };
+    // a new socket each time: a new port the kernel picks (RFC 5452 9.2)
+    let Ok(sock) = UdpSocket::bind(bind) else { return Once::Failed("no UDP socket".into()) };
+    let _ = sock.set_read_timeout(Some(wait));
+    if let Err(e) = sock.connect(server).and_then(|_| sock.send(q)) {
+        return Once::Failed(e.to_string());
+    }
+    let mut buf = [0u8; 4096];
+    for _ in 0..8 {
+        let Ok(n) = sock.recv(&mut buf) else { break };
+        let Ok(m) = dns::parse(&buf[..n]) else { continue };
+        if !answers(query, &m) {
+            continue;
+        }
+        let (m, bytes) = if m.flags & 0x0200 != 0 {
+            // cut short (TC): the whole answer over TCP (RFC 7766 5)
+            match over_tcp(server, wait, q, query) {
+                Ok(r) => r,
+                Err(e) => return Once::Failed(e),
+            }
+        } else {
+            (m, buf[..n].to_vec())
+        };
+        let opt = match edns_of(&m) {
+            Ok(o) => o,
+            Err(e) => return Once::Failed(e),
+        };
+        let rcode = m.flags & 0x000f;
+        return match rcode {
+            0 | 3 => Once::Answer(m, bytes),
+            1 | 4 if !opt => Once::Old(format!("the name server answered with code {rcode}")),
+            _ => Once::Failed(format!("the name server answered with code {rcode}")),
+        };
+    }
+    Once::Failed("no answer".into())
 }
 
 /// [`ask_bytes`] without the bytes.
@@ -235,7 +333,7 @@ impl Stub {
 
     /// A stub asking this machine's name servers ([`system_servers`]).
     pub fn system() -> Stub {
-        Stub::new(system_servers())
+        Stub::at(system_server_addrs())
     }
 
     /// Answers kept now.
@@ -320,70 +418,131 @@ pub fn now() -> u64 {
 
 #[cfg(windows)]
 mod windows {
-    //! GetNetworkParams (iphlpapi): the IPv4 DNS servers Windows uses.
-    use std::net::IpAddr;
+    //! GetAdaptersAddresses (iphlpapi): the DNS servers, IPv4 and IPv6, of the adapters that are up.
+    //! Only the head of IP_ADAPTER_ADDRESSES is read (its layout has been the same since Windows XP;
+    //! the rest of the structure is never touched).
+    use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
 
     #[repr(C)]
-    struct IpAddrString {
-        next: *const IpAddrString,
-        address: [u8; 16],
-        mask: [u8; 16],
-        context: u32,
+    struct SocketAddress {
+        sockaddr: *const u8,
+        len: i32,
     }
 
     #[repr(C)]
-    struct FixedInfo {
-        host_name: [u8; 132],
-        domain_name: [u8; 132],
-        current_dns_server: *const IpAddrString,
-        dns_server_list: IpAddrString,
-        node_type: u32,
-        scope_id: [u8; 260],
-        enable_routing: u32,
-        enable_proxy: u32,
-        enable_dns: u32,
+    struct DnsServer {
+        length: u32,
+        reserved: u32,
+        next: *const DnsServer,
+        address: SocketAddress,
+    }
+
+    #[repr(C)]
+    struct Adapter {
+        length: u32,
+        if_index: u32,
+        next: *const Adapter,
+        adapter_name: *const u8,
+        first_unicast: *const u8,
+        first_anycast: *const u8,
+        first_multicast: *const u8,
+        first_dns_server: *const DnsServer,
+        dns_suffix: *const u16,
+        description: *const u16,
+        friendly_name: *const u16,
+        physical_address: [u8; 8],
+        physical_address_length: u32,
+        flags: u32,
+        mtu: u32,
+        if_type: u32,
+        oper_status: u32,
     }
 
     #[link(name = "iphlpapi", kind = "raw-dylib")]
     extern "system" {
-        fn GetNetworkParams(info: *mut FixedInfo, len: *mut u32) -> u32;
+        fn GetAdaptersAddresses(family: u32, flags: u32, reserved: *mut u8, addresses: *mut Adapter, len: *mut u32) -> u32;
     }
 
-    fn text(b: &[u8; 16]) -> Option<IpAddr> {
-        let end = b.iter().position(|&c| c == 0).unwrap_or(16);
-        std::str::from_utf8(&b[..end]).ok()?.parse().ok()
-    }
+    const AF_UNSPEC: u32 = 0;
+    const AF_INET: u16 = 2;
+    const AF_INET6: u16 = 23;
+    // skip unicast, anycast, multicast and friendly names: only the DNS servers are wanted
+    const FLAGS: u32 = 0x1 | 0x2 | 0x4 | 0x20;
+    const ERROR_BUFFER_OVERFLOW: u32 = 111;
+    const IF_OPER_STATUS_UP: u32 = 1;
 
-    pub fn dns_servers() -> Vec<IpAddr> {
-        let mut len: u32 = 0;
-        // SAFETY: a null buffer with length 0 only asks for the size it needs (ERROR_BUFFER_OVERFLOW).
-        unsafe { GetNetworkParams(std::ptr::null_mut(), &mut len) };
-        if len == 0 || len > 1 << 20 {
-            return Vec::new();
+    /// A SOCKADDR (ws2def.h) of `len` bytes at `p`, read by bytes: IPv4 or IPv6, port 53.
+    ///
+    /// SAFETY: `p` points at `len` readable bytes.
+    unsafe fn read_sockaddr(p: *const u8, len: usize) -> Option<SocketAddr> {
+        if p.is_null() || len < 2 {
+            return None;
         }
-        // u64s, so the buffer is aligned for the pointers in it
-        let mut buf = vec![0u64; (len as usize).div_ceil(8).max(std::mem::size_of::<FixedInfo>().div_ceil(8))];
-        let mut len = (buf.len() * 8) as u32;
-        let info = buf.as_mut_ptr() as *mut FixedInfo;
-        // SAFETY: the buffer is `len` bytes, aligned to 8, as large as the function asked for.
-        if unsafe { GetNetworkParams(info, &mut len) } != 0 {
-            return Vec::new();
-        }
-        let mut out = Vec::new();
-        // SAFETY: on success the list's nodes are inside `buf` (which outlives this loop) and the
-        // last one's `next` is null; at most 16 nodes are walked.
-        unsafe {
-            let mut node: *const IpAddrString = &(*info).dns_server_list;
-            while !node.is_null() && out.len() < 16 {
-                if let Some(ip) = text(&(*node).address) {
-                    if !ip.is_unspecified() && !out.contains(&ip) {
-                        out.push(ip);
-                    }
-                }
-                node = (*node).next;
+        let b = std::slice::from_raw_parts(p, len);
+        match u16::from_le_bytes([b[0], b[1]]) {
+            AF_INET if len >= 8 => Some(SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::new(b[4], b[5], b[6], b[7]), 53))),
+            AF_INET6 if len >= 28 => {
+                let ip: [u8; 16] = b[8..24].try_into().ok()?;
+                let scope = u32::from_le_bytes(b[24..28].try_into().ok()?);
+                Some(SocketAddr::V6(SocketAddrV6::new(Ipv6Addr::from(ip), 53, 0, scope)))
             }
+            _ => None,
         }
-        out.truncate(3);
-        out
+    }
+
+    pub fn dns_servers() -> Vec<SocketAddr> {
+        let mut len: u32 = 16 * 1024;
+        for _ in 0..3 {
+            // u64s, so the buffer is aligned for the pointers in it
+            let mut buf = vec![0u64; (len as usize).div_ceil(8)];
+            let mut have = (buf.len() * 8) as u32;
+            let first = buf.as_mut_ptr() as *mut Adapter;
+            // SAFETY: the buffer is `have` bytes, aligned to 8; the function writes within it.
+            let r = unsafe { GetAdaptersAddresses(AF_UNSPEC, FLAGS, std::ptr::null_mut(), first, &mut have) };
+            if r == ERROR_BUFFER_OVERFLOW && have > len && have <= 4 << 20 {
+                len = have;
+                continue;
+            }
+            if r != 0 {
+                return Vec::new();
+            }
+            let mut out = Vec::new();
+            // SAFETY: on success the adapters and their DNS server lists are inside `buf`, which
+            // outlives the walk, each list ending with a null `next`; at most 64 adapters and 16
+            // servers each are walked.
+            unsafe {
+                let mut a: *const Adapter = first;
+                let mut adapters = 0;
+                while !a.is_null() && adapters < 64 {
+                    adapters += 1;
+                    if (*a).oper_status == IF_OPER_STATUS_UP {
+                        let mut d = (*a).first_dns_server;
+                        let mut n = 0;
+                        while !d.is_null() && n < 16 {
+                            n += 1;
+                            if let Some(sa) = read_sockaddr((*d).address.sockaddr, (*d).address.len.max(0) as usize) {
+                                if usable(&sa) && !out.contains(&sa) {
+                                    out.push(sa);
+                                }
+                            }
+                            d = (*d).next;
+                        }
+                    }
+                    a = (*a).next;
+                }
+            }
+            out.truncate(3);
+            return out;
+        }
+        Vec::new()
+    }
+
+    /// Leaves out what is no name server: unspecified, and the site-local fec0:0:0:ffff::1-3
+    /// Windows lists by default on IPv6 adapters with no server set (deprecated, RFC 3879).
+    fn usable(sa: &SocketAddr) -> bool {
+        match sa.ip() {
+            std::net::IpAddr::V4(v4) => !v4.is_unspecified(),
+            std::net::IpAddr::V6(v6) => !v6.is_unspecified() && (v6.segments()[0] & 0xffc0) != 0xfec0,
+        }
     }
 }

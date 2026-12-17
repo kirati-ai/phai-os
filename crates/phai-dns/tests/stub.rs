@@ -232,3 +232,65 @@ fn chain_takes_only_the_type_asked() {
     let q = Message { id: 1, flags: 0x8180, questions: vec![dns::Question { name: Name::new("x.example"), qtype: dns::TYPE_A, unicast: false }], answers: vec![rec("x.example", 60, Data::Aaaa("2001:db8::1".parse().unwrap()))], ..Message::default() };
     assert_eq!(chain(&q, &Name::new("x.example"), dns::TYPE_A), Ok((vec![], None)));
 }
+
+#[test]
+fn rfc6891_edns0_asked_with_its_size_and_dropped_for_old_servers() {
+    use phai_dns::stub::{edns_of, with_edns, EDNS_SIZE};
+    // the OPT record as written: root, type 41, class 1232, TTL 0, no data
+    let q = Message { id: 1, flags: 0x0100, questions: vec![dns::Question { name: Name::new("a.example"), qtype: 1, unicast: false }], ..Message::default() }.to_bytes();
+    let e = with_edns(&q);
+    assert_eq!(&e[10..12], &[0, 1]);
+    assert_eq!(&e[q.len()..], &[0, 0, 41, (EDNS_SIZE >> 8) as u8, EDNS_SIZE as u8, 0, 0, 0, 0, 0, 0]);
+    let m = dns::parse(&e).unwrap();
+    assert_eq!(edns_of(&m), Ok(true));
+
+    // a server that knows EDNS sees it on every question
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let s2 = seen.clone();
+    let s = server(move |q| {
+        s2.lock().unwrap().push(q.additional.iter().any(|r| r.data.rtype() == 41));
+        vec![reply(q, 0, vec![rec("a.example", 60, a([192, 0, 2, 3]))])]
+    });
+    assert_eq!(stub(&s).addresses_of("a.example", dns::TYPE_A, 0).unwrap(), vec![v4([192, 0, 2, 3])]);
+    assert_eq!(*seen.lock().unwrap(), vec![true]);
+
+    // an old server: FORMERR without OPT to a question with OPT; asked again without, and answers
+    let s = server(|q| {
+        if q.additional.iter().any(|r| r.data.rtype() == 41) {
+            vec![reply(q, 1, vec![])]
+        } else {
+            vec![reply(q, 0, vec![rec("old.example", 60, a([192, 0, 2, 4]))])]
+        }
+    });
+    assert_eq!(stub(&s).addresses_of("old.example", dns::TYPE_A, 0).unwrap(), vec![v4([192, 0, 2, 4])]);
+    assert_eq!(s.asked.load(Ordering::SeqCst), 2);
+
+    // BADVERS (extended RCODE 1 in the OPT's TTL) and two OPT records are failures, not answers
+    let opt = |ttl| Record { name: Name(vec![]), flush: false, ttl, data: Data::Other(41, vec![]) };
+    for extra in [vec![opt(1 << 24)], vec![opt(0), opt(0)]] {
+        let s = server(move |q| vec![Message { id: q.id, flags: 0x8180, questions: q.questions.clone(), answers: vec![rec("x.example", 60, a([6, 6, 6, 6]))], additional: extra.clone(), ..Message::default() }.to_bytes()]);
+        assert!(matches!(stub(&s).addresses_of("x.example", dns::TYPE_A, 0), Err(Problem::NoAnswer(_))));
+    }
+}
+
+#[test]
+fn ipv6_servers_and_their_zones() {
+    use phai_dns::stub::nameserver_addrs;
+    let index = |n: &str| (n == "eth0").then_some(2);
+    let got = nameserver_addrs("nameserver 192.0.2.53\nnameserver fe80::1%eth0\nnameserver fe80::2%7\nnameserver fe80::3%nope\nnameserver 2001:db8::53\n", &index);
+    let want: Vec<SocketAddr> = vec!["192.0.2.53:53".parse().unwrap(), "[fe80::1%2]:53".parse().unwrap(), "[fe80::2%7]:53".parse().unwrap()];
+    assert_eq!(got, want, "a zone naming no interface leaves that server out; at most three");
+    // a server on IPv6 loopback answers the stub (IPv6 sockets, the same checks)
+    let Ok(udp) = UdpSocket::bind("[::1]:0") else { return }; // no IPv6 on this machine
+    let at = udp.local_addr().unwrap();
+    thread::spawn(move || {
+        let mut buf = [0u8; 2048];
+        while let Ok((n, from)) = udp.recv_from(&mut buf) {
+            let Ok(q) = dns::parse(&buf[..n]) else { continue };
+            let _ = udp.send_to(&reply(&q, 0, vec![rec("six.example", 60, Data::Aaaa("2001:db8::6".parse().unwrap()))]), from);
+        }
+    });
+    let mut st = Stub::at(vec![at]);
+    st.wait = Duration::from_millis(300);
+    assert_eq!(st.addresses_of("six.example", dns::TYPE_AAAA, 0).unwrap(), vec!["2001:db8::6".parse::<IpAddr>().unwrap()]);
+}

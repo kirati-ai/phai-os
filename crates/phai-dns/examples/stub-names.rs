@@ -2,7 +2,7 @@
 //! (`stub::system_servers`: /etc/resolv.conf, or Windows' network settings). One line per name.
 //! `cargo run -p phai-dns --example stub-names [NAME...]`
 
-use phai_dns::stub::{now, system_servers, Stub};
+use phai_dns::stub::{now, system_server_addrs, Stub};
 use std::net::ToSocketAddrs;
 use std::time::Instant;
 
@@ -30,9 +30,9 @@ const NAMES: &[&str] = &[
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let names: Vec<&str> = if args.is_empty() { NAMES.to_vec() } else { args.iter().map(String::as_str).collect() };
-    let servers = system_servers();
+    let servers = system_server_addrs();
     println!("this machine's name servers: {servers:?}");
-    let mut st = Stub::new(servers);
+    let mut st = Stub::at(servers);
     let (mut agree, mut answered) = (0, 0);
     for name in &names {
         let t = Instant::now();

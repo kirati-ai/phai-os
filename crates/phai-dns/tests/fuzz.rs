@@ -5,7 +5,7 @@
 //! PHAI_FUZZ_ROUNDS=1000000 cargo test -p phai-dns --release --test fuzz
 
 use phai_discover::dns::{self, Data, Message, Name, Question, Record};
-use phai_dns::stub::{answers, chain};
+use phai_dns::stub::{answers, chain, edns_of, with_edns};
 use phai_dns::{Cache, Key};
 use std::net::Ipv4Addr;
 use std::time::{Duration, Instant};
@@ -86,6 +86,8 @@ fn no_answer_panics_or_spins() {
             let Some(q0) = m.questions.first() else { return true };
             let query = Message { id: m.id, flags: 0x0100, questions: vec![q0.clone()], ..Message::default() };
             let _ = answers(&query, &m);
+            let _ = edns_of(&m);
+            let _ = dns::parse(&with_edns(&input));
             for t in [dns::TYPE_A, dns::TYPE_AAAA] {
                 let _ = chain(&m, &q0.name, t);
             }
