@@ -1,5 +1,7 @@
 //! The bamboo grove in the wind, frame by frame, as raw pictures for a moving background elsewhere
-//! (phai-os.monrak.net's welcome): `cargo run --release --example grove_frames -- W H FPS SECONDS OUT`.
+//! (phai-os.monrak.net's welcome): `cargo run --release --example grove_frames -- W H FPS SECONDS OUT [THEME]`.
+//! THEME is one of Phai OS's themes by id (grove, morning, ocean, sunset, royal, graphite: look::PRESETS),
+//! the grove recoloured as the desktop does it; left out, the grove's own green.
 //! OUT gets W*H*4 bytes per frame (B, G, R, A from the screen's 0xAARRGGBB), one after another.
 //! The same grove and wind as Phai Desktop's login curtain (bamboo.rs), with nothing drawn over it.
 
@@ -8,8 +10,8 @@ use std::io::Write;
 
 fn main() {
     let a: Vec<String> = std::env::args().collect();
-    if a.len() != 6 {
-        eprintln!("usage: grove_frames W H FPS SECONDS OUT");
+    if a.len() != 6 && a.len() != 7 {
+        eprintln!("usage: grove_frames W H FPS SECONDS OUT [THEME]");
         std::process::exit(2);
     }
     let num = |i: usize, most: f32| -> f32 {
@@ -26,7 +28,18 @@ fn main() {
     let (w, h) = (num(1, 3840.0) as usize, num(2, 2160.0) as usize);
     let (fps, secs) = (num(3, 60.0), num(4, 60.0));
     let frames = (fps * secs).round() as usize;
-    let mut grove = Grove::new_tinted(w, h, 0x5EED, phai_surface::look::Tint::NONE);
+    let tint = match a.get(6) {
+        None => phai_surface::look::Tint::NONE,
+        Some(id) => match phai_surface::look::PRESETS.iter().find(|p| p.id == id.as_str()) {
+            Some(p) => phai_surface::look::Tint::new(p.hue, p.sat, p.light),
+            None => {
+                let ids: Vec<&str> = phai_surface::look::PRESETS.iter().map(|p| p.id).collect();
+                eprintln!("grove_frames: no theme {id} (one of {})", ids.join(", "));
+                std::process::exit(2)
+            }
+        },
+    };
+    let mut grove = Grove::new_tinted(w, h, 0x5EED, tint);
     let mut out = std::io::BufWriter::new(std::fs::File::create(&a[5]).unwrap_or_else(|e| {
         eprintln!("grove_frames: {}: {e}", a[5]);
         std::process::exit(1)
