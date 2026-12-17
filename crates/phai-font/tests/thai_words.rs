@@ -217,3 +217,30 @@ fn thai_without_gsub_matches_the_reference() {
     assert!(words >= 500, "{words}");
     assert!(bad.is_empty(), "{} of {words} differ:\n{}", bad.len(), bad.iter().take(30).cloned().collect::<Vec<_>>().join("\n"));
 }
+
+/// Marks in fonts with no GPOS to place them (tests/mark-fallback-words): placed by their boxes as
+/// HarfBuzz does (above, below, beside, stacked, on a ligature's component), by the default, Hebrew and
+/// Arabic shapers; Thai's keeps them where the font draws them. Fonts with GPOS hidden (and once GDEF, so
+/// the classes come from Unicode), and Ink Free, which has none. Against HarfRust.
+#[test]
+fn marks_without_gpos_match_the_reference() {
+    use phai_font::shaper::Direction::*;
+    let plex = "IBMPlexSansThai-Latin-Regular.ttf|GPOS>XPOS";
+    let (words, bad) = compare(
+        "mark-fallback-words",
+        &[
+            ("plex-latin", plex, LeftToRight),
+            ("plex-thai", plex, LeftToRight),
+            ("plex-nogdef-latin", "IBMPlexSansThai-Latin-Regular.ttf|GPOS>XPOS|GDEF>XDEF", LeftToRight),
+            ("scheherazade-arabic", "../../crates/phai-font/tests/fonts/scheherazade/Scheherazade-Regular.ttf|GPOS>XPOS", RightToLeft),
+            ("arial-latin", "C:/Windows/Fonts/arial.ttf|GPOS>XPOS", LeftToRight),
+            ("arial-hebrew", "C:/Windows/Fonts/arial.ttf|GPOS>XPOS", RightToLeft),
+            ("arial-arabic", "C:/Windows/Fonts/arial.ttf|GPOS>XPOS", RightToLeft),
+            // with its GPOS: not made for Hebrew, so not used for it
+            ("arial-gpos-hebrew", "C:/Windows/Fonts/arial.ttf", RightToLeft),
+            ("inkfree-latin", "C:/Windows/Fonts/Inkfree.ttf", LeftToRight),
+        ],
+    );
+    assert!(words >= 100, "{words}");
+    assert!(bad.is_empty(), "{} of {words} differ:\n{}", bad.len(), bad.iter().take(30).cloned().collect::<Vec<_>>().join("\n"));
+}

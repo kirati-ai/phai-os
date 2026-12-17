@@ -189,11 +189,11 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
     let rules = match &plan.complex {
         Complex::Indic(_) => {
             indic::vowel_constraints(&iso, &mut chars);
-            NormRules { mode: NormMode::ComposedNoShortCircuit, arabic: false, decompose: |c| if indic::keep_whole(c) { None } else { ucd::decompose(c) }, compose: indic::compose }
+            NormRules { mode: NormMode::ComposedNoShortCircuit, arabic: false, hebrew: false, decompose: |c| if indic::keep_whole(c) { None } else { ucd::decompose(c) }, compose: indic::compose }
         }
-        Complex::Khmer(_) => NormRules { mode: NormMode::ComposedNoShortCircuit, arabic: false, decompose: khmer::decompose, compose: khmer::compose },
-        Complex::Myanmar => NormRules { mode: NormMode::ComposedNoShortCircuit, arabic: false, decompose: ucd::decompose, compose: ucd::compose },
-        Complex::None => NormRules { mode: NormMode::Composed, arabic: plan.joining, decompose: ucd::decompose, compose: ucd::compose },
+        Complex::Khmer(_) => NormRules { mode: NormMode::ComposedNoShortCircuit, arabic: false, hebrew: false, decompose: khmer::decompose, compose: khmer::compose },
+        Complex::Myanmar => NormRules { mode: NormMode::ComposedNoShortCircuit, arabic: false, hebrew: false, decompose: ucd::decompose, compose: ucd::compose },
+        Complex::None => NormRules { mode: NormMode::Composed, arabic: plan.joining, hebrew: plan.hebrew, decompose: ucd::decompose, compose: if plan.hebrew_forms { hebrew_compose } else { ucd::compose } },
     };
     let syllabic = !matches!(plan.complex, Complex::None);
     // Thai in a font whose GSUB has no Thai: the font's private-use forms (thai.rs), before normalization
@@ -329,6 +329,12 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
     if plan.zero == Zero::Late {
         zero(&buf, &mut pos);
     }
+    // invisible characters take no room (before the marks around them are placed)
+    for (g, p) in buf.iter().zip(pos.iter_mut()) {
+        if g.ign & crate::ot::IGN_DEFAULT != 0 {
+            *p = Pos { attach: p.attach, ..Default::default() };
+        }
+    }
     // no GPOS: marks placed by their boxes
     if plan.fallback_marks {
         let lig_rtl = if vertical { RTL_SCRIPTS.contains(&&iso) } else { rtl };
@@ -394,6 +400,8 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
 pub(crate) struct NormRules {
     pub mode: NormMode,
     pub arabic: bool,
+    /// Hebrew's patah or qamats, sheva or hiriq, meteg: the last two swapped (HarfBuzz's Hebrew shaper).
+    pub hebrew: bool,
     pub decompose: fn(char) -> Option<(char, Option<char>)>,
     pub compose: fn(char, char) -> Option<char>,
 }
@@ -573,6 +581,9 @@ pub(crate) fn normalize(font: &Font, chars: &mut Vec<(char, usize)>, mapped: &mu
                 if arabic {
                     reorder_arabic_mcm(&mut v, i, end);
                 }
+                if rules.hebrew {
+                    reorder_hebrew(&mut v, i, end);
+                }
             }
             i = end + 1;
         }
@@ -633,6 +644,53 @@ fn merge_out(v: &mut [Nc], mut start: usize, end: usize, rest: usize) {
 /// Arabic's modifier combining marks of class 220 or 230 moved to the front of the run of marks
 /// (UAX #53, "Arabic Mark Rendering"), their clusters made one with what they passed; the marks before
 /// them take classes 25 and 26 (HarfBuzz's) so the run is still in order.
+/// Hebrew points in old fonts' order: a patah or qamats, then a sheva or hiriq, then a meteg or another
+/// mark below: the meteg goes before the sheva or hiriq (the first such three only), their clusters one.
+fn reorder_hebrew(v: &mut [Nc], start: usize, end: usize) {
+    let m = modify_class;
+    let found = (start..end.saturating_sub(2)).find(|&k| {
+        [m(17), m(18)].contains(&v[k].cc) && [m(10), m(14)].contains(&v[k + 1].cc) && [m(22), 220].contains(&v[k + 2].cc)
+    });
+    if let Some(k) = found {
+        crate::ot::merge_by(v, k + 1, k + 3, |x| &mut x.cl);
+        v.swap(k + 1, k + 2);
+    }
+}
+
+/// Hebrew's composition for fonts whose GPOS cannot place the points: Unicode's, and then the
+/// presentation forms Unicode leaves out of composition (letters with dagesh, yod with hiriq, alef with
+/// patah or qamats, vav with holam, the rafe letters, shin and sin with their dots), as old fonts draw them.
+fn hebrew_compose(a: char, b: char) -> Option<char> {
+    if let Some(c) = ucd::compose(a, b) {
+        return Some(c);
+    }
+    // the letters with dagesh, alef to tav (none for het, final mem, final nun, ayin, final tsadi)
+    const DAGESH: [u32; 27] = [
+        0xFB30, 0xFB31, 0xFB32, 0xFB33, 0xFB34, 0xFB35, 0xFB36, 0, 0xFB38, 0xFB39, 0xFB3A, 0xFB3B, 0xFB3C, 0, 0xFB3E, 0, 0xFB40, 0xFB41, 0, 0xFB43,
+        0xFB44, 0, 0xFB46, 0xFB47, 0xFB48, 0xFB49, 0xFB4A,
+    ];
+    let r = match (b as u32, a as u32) {
+        (0x05B4, 0x05D9) => 0xFB1D,
+        // Yiddish yod-yod with patah (Unicode: FB1F = 05F2 05B7)
+        (0x05B7, 0x05F2) => 0xFB1F,
+        (0x05B7, 0x05D0) => 0xFB2E,
+        (0x05B8, 0x05D0) => 0xFB2F,
+        (0x05B9, 0x05D5) => 0xFB4B,
+        (0x05BC, a @ 0x05D0..=0x05EA) => DAGESH[(a - 0x05D0) as usize],
+        (0x05BC, 0xFB2A) => 0xFB2C,
+        (0x05BC, 0xFB2B) => 0xFB2D,
+        (0x05BF, 0x05D1) => 0xFB4C,
+        (0x05BF, 0x05DB) => 0xFB4D,
+        (0x05BF, 0x05E4) => 0xFB4E,
+        (0x05C1, 0x05E9) => 0xFB2A,
+        (0x05C1, 0xFB49) => 0xFB2C,
+        (0x05C2, 0x05E9) => 0xFB2B,
+        (0x05C2, 0xFB49) => 0xFB2D,
+        _ => 0,
+    };
+    char::from_u32(r).filter(|_| r != 0)
+}
+
 fn reorder_arabic_mcm(v: &mut [Nc], mut start: usize, end: usize) {
     let mut i = start;
     for cc in [220u8, 230] {
@@ -935,6 +993,9 @@ pub(crate) struct Compiled {
     adjust: bool,
     /// Marks placed by their boxes (no GPOS).
     fallback_marks: bool,
+    /// Hebrew's shaper: its mark order, and its presentation forms when GPOS has no `mark`.
+    hebrew: bool,
+    hebrew_forms: bool,
 }
 
 /// When marks lose their widths.
@@ -1062,11 +1123,16 @@ fn compile(font: &Font, iso: [u8; 4], rtl: bool, vertical: bool, o: &ShapeOption
         gfeats.extend([b"kern", b"dist", b"curs"].map(on));
     }
     gfeats.extend_from_slice(o.features);
-    let (mut gpos, mut gpos_kerns) = (vec![], false);
+    let (mut gpos, mut gpos_kerns, mut gpos_mark, mut gpos_off) = (vec![], false, false, false);
     if let Some(t) = font.table(b"GPOS") {
         let g = Table::new(t, gdef, true);
         gpos_kerns = !g.lookups_for(&scripts, o.language, &[(*b"kern", 1)]).is_empty();
-        gpos = g.lookups_for(&scripts, o.language, &gfeats).into_iter().map(|l| l.0).collect();
+        gpos_mark = !g.lookups_for(&scripts, o.language, &[(*b"mark", 1)]).is_empty();
+        // Hebrew's shaper uses GPOS only when it was made for Hebrew (HarfBuzz)
+        gpos_off = kind == Kind::Hebrew && g.chosen_script(&scripts) != Some(*b"hebr");
+        if !gpos_off {
+            gpos = g.lookups_for(&scripts, o.language, &gfeats).into_iter().map(|l| l.0).collect();
+        }
     }
     let kern_on = !vertical && gfeats.iter().rev().find(|f| &f.0 == b"kern").is_some_and(|f| f.1 != 0);
     // which of HarfBuzz's shapers, and what it does around the tables
@@ -1078,7 +1144,7 @@ fn compile(font: &Font, iso: [u8; 4], rtl: bool, vertical: bool, o: &ShapeOption
         Kind::Myanmar | Kind::Use => (Zero::Early, false),
         Kind::Indic | Kind::Khmer | Kind::Dumber => (Zero::None, false),
     };
-    let apply_gpos = font.table(b"GPOS").is_some();
+    let apply_gpos = font.table(b"GPOS").is_some() && !gpos_off;
     let kern_t = font.table(b"kern");
     let (machine, cross) = kern_t.map(kern_kinds).unwrap_or((false, false));
     let apply_kern = kern_t.is_some() && !(gpos_kerns && apply_gpos) && fallback_position;
@@ -1087,7 +1153,7 @@ fn compile(font: &Font, iso: [u8; 4], rtl: bool, vertical: bool, o: &ShapeOption
     let fallback_marks = adjust && fallback_position;
     // (Apple Color Emoji's sequences: no moving back when morx shapes)
     let adjust = adjust && !morx;
-    Compiled { joining, complex, stages, gpos, kern: apply_kern && kern_on, morx, thai: kind == Kind::Thai, zero, adjust, fallback_marks }
+    Compiled { joining, complex, stages, gpos, kern: apply_kern && kern_on, morx, thai: kind == Kind::Thai, zero, adjust, fallback_marks, hebrew: kind == Kind::Hebrew, hebrew_forms: kind == Kind::Hebrew && !gpos_mark }
 }
 
 /// The shapers that reorder syllables.
