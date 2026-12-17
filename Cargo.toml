@@ -31,6 +31,10 @@ opt-level = 3
 [profile.release.package.phai-video]
 opt-level = 3
 
+# phai-av1 (Phai Studio's since 2026-12-17): AV1 decoded for speed, as phai-video was
+[profile.release.package.phai-av1]
+opt-level = 3
+
 # Argon2 fills up to a gigabyte several times to open a disk, and XTS reads keyslots and checks
 # sectors: speed over size (docs/disk-encryption.md).
 [profile.release.package.phai-crypto]

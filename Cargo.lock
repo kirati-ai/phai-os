@@ -1133,6 +1133,10 @@ name = "phai-audio"
 version = "1.0.0"
 
 [[package]]
+name = "phai-av1"
+version = "0.2.27"
+
+[[package]]
 name = "phai-backup"
 version = "1.0.0"
 dependencies = [
@@ -1384,6 +1388,7 @@ dependencies = [
 name = "phai-image"
 version = "0.2.27"
 dependencies = [
+ "phai-av1",
  "phai-gzip",
 ]
 
@@ -1703,6 +1708,7 @@ name = "phai-video"
 version = "1.0.0"
 dependencies = [
  "phai-audio",
+ "phai-av1",
  "phai-crypto",
 ]
 

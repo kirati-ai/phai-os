@@ -202,7 +202,7 @@ pub fn kind_of(name: &str, dir: bool) -> Kind {
     match ext.as_str() {
         "png" => Kind { picture: true, ..k("รูป PNG", "file-image", Opener::View) },
         "jpg" | "jpeg" => Kind { picture: true, ..k("รูป JPEG", "file-image", Opener::View) },
-        "gif" | "bmp" | "webp" | "tif" | "tiff" | "ico" | "cur" | "dds" | "jxr" | "wdp" | "hdp" => k("รูป", "file-image", Opener::View),
+        "gif" | "bmp" | "webp" | "avif" | "tif" | "tiff" | "ico" | "cur" | "dds" | "jxr" | "wdp" | "hdp" => k("รูป", "file-image", Opener::View),
         // a camera's raw: ดูรูป opens it (phai-image, Studio's docs/dng.md); no thumbnail drawn,
         // as a whole raw is seconds to make
         "dng" => k("รูปดิบจากกล้อง", "file-image", Opener::View),
@@ -1466,7 +1466,7 @@ mod tests {
         assert_eq!(kind_of("หน้าเข้าระบบ.PNG", false).words, "รูป PNG");
         assert!(kind_of("a.jpg", false).picture);
         // every kind phai-image reads opens in ดูรูป
-        for name in ["a.JXR", "b.dds", "c.cur", "d.dng"] {
+        for name in ["a.JXR", "b.dds", "c.cur", "d.dng", "e.AVIF"] {
             assert_eq!(kind_of(name, false).opener, Opener::View, "{name}");
         }
         assert_eq!(kind_of("IMG_0001.DNG", false).words, "รูปดิบจากกล้อง");
