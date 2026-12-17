@@ -65,6 +65,9 @@ Usage:
                        what LOGIN may do there
   phai find [TYPE] [--json]  the Phai machines on this network (mDNS, 2 seconds); TYPE another
                        DNS-SD service, e.g. _smb._tcp (the machines sharing folders)
+  phai versions [--json]
+                       Phai's programs from their own repositories on this machine (phs,
+                       phai-sql...), each with its version and the commit it was built from
   phai qr TEXT         draw TEXT as a QR code on the console
   phai issue [ROWS COLS]
                        the login screen (/etc/issue) for this boot, with the admin page's
@@ -120,6 +123,18 @@ fn main() -> ExitCode {
             Err(e) => usage_error(&e),
         },
         ["pin"] => pin(),
+        ["versions"] => {
+            let text = versions_in(std::path::Path::new(VERSIONS_DIR));
+            if json {
+                let rows = parse_versions(&text).into_iter().map(|(n, v, c)| phai_json::Value::object([("name", phai_json::Value::from(n.as_str())), ("version", phai_json::Value::from(v.as_str())), ("commit", phai_json::Value::from(c.as_str()))])).collect();
+                println!("{}", phai_json::Value::Array(rows).to_json());
+            } else {
+                for (n, v, c) in parse_versions(&text) {
+                    println!("{n:<16} {v:<10} {c}");
+                }
+            }
+            ExitCode::SUCCESS
+        }
         ["dir", rest @ ..] => dir::run(rest, thai, json),
         ["office"] => office::call("office-machines", vec![], thai, json),
         ["office", "pin", rest @ ..] => match options(rest, &[], &["--new", "--cancel"]) {
@@ -261,6 +276,28 @@ fn find(kind: &str, json: bool) -> ExitCode {
 fn find(_kind: &str, _json: bool) -> ExitCode {
     eprintln!("phai find runs on Linux");
     ExitCode::FAILURE
+}
+
+/// Where the CD's build writes each program's version (server/tools/iso-build.sh `stamp`).
+const VERSIONS_DIR: &str = "/usr/share/phai";
+
+/// The `*.version` files in `dir` joined, in name order; at most 64 files of 4 KiB each read.
+fn versions_in(dir: &std::path::Path) -> String {
+    let mut names: Vec<std::path::PathBuf> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "version")).collect();
+    names.sort();
+    names.truncate(64);
+    names.iter().filter_map(|p| std::fs::read(p).ok()).map(|b| String::from_utf8_lossy(&b[..b.len().min(4096)]).into_owned()).collect::<Vec<_>>().join("\n")
+}
+
+/// Lines `NAME VERSION COMMIT` (what `stamp` writes); other lines are skipped, a word cut to 64 characters.
+fn parse_versions(text: &str) -> Vec<(String, String, String)> {
+    let cut = |w: &str| w.chars().filter(|c| !c.is_control()).take(64).collect::<String>();
+    text.lines()
+        .filter_map(|l| {
+            let w: Vec<&str> = l.split_whitespace().collect();
+            (w.len() == 3).then(|| (cut(w[0]), cut(w[1]), cut(w[2])))
+        })
+        .collect()
 }
 
 fn usage_error(why: &str) -> ExitCode {
@@ -606,5 +643,27 @@ mod ask_tests {
         assert_eq!(j, ["login=\"somchai\"", "password=\"ความลับ\"", "new=true", "n=12", "pin=\"012345678901234567\""]);
         assert!(ask_args(&["nokey"], &mut stdin).is_err());
         assert!(ask_args(&[], &mut stdin).unwrap().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod versions_tests {
+    use super::*;
+
+    /// The CD's version files read: one program a line, anything else skipped, nothing odd let through.
+    #[test]
+    fn versions_read() {
+        let v = parse_versions("phai-phs 0.2.0 ad0fee02232b\nphai-sql 0.2.0 363c314abcd0+changes\n\ngarbage\nx 1 2 3\nevil\u{1b}[2J 1 2\n");
+        assert_eq!(v.len(), 3);
+        assert_eq!(v[1], ("phai-sql".into(), "0.2.0".into(), "363c314abcd0+changes".into()));
+        assert_eq!(v[2].0, "evil[2J", "no terminal control from a file");
+        let dir = std::env::temp_dir().join(format!("phai-versions-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("phai-sql.version"), "phai-sql 0.2.0 b\n").unwrap();
+        std::fs::write(dir.join("phai-phs.version"), "phai-phs 0.2.0 a\n").unwrap();
+        std::fs::write(dir.join("other.txt"), "x 1 2\n").unwrap();
+        let names: Vec<String> = parse_versions(&versions_in(&dir)).into_iter().map(|r| r.0).collect();
+        assert_eq!(names, ["phai-phs", "phai-sql"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

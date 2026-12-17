@@ -74,40 +74,86 @@ if [ "$arch" = x86_64 ]; then
 	display=$(sh "$root/desktop/tools/display-gpu.sh") || die "phai-display with the graphics card did not build"
 	cp "$display" "$server/iso/overlay/usr/local/bin/phai-display"
 fi
-# the database role (decision 50, role 4; docs/sql.md): phai-sql's own server, built from its repository
-# into phai-os's target folder (its repository is only read)
+# Phai's own programs from their own repositories (only read, built into phai-os's target folder), each version
+# checked every build (the owner, 2026-12-16: "ต้อง import แบบ เช็คเวอร์ชั่นตลอด นะ เพราะจะมีเวอร์ชั่นใหม่ตลอด";
+# 2026-12-17: phai-phs, phai-sql, phai-dbstudio "แบบเช็ค version", "และ phai-browser ด้วย"): always the repository's
+# newest commit, never its uncommitted changes (PHAI_<NAME>_DIRTY=1 for a TEST CD only); its version and commit written
+# on the CD (/usr/share/phai/NAME.version, read by `phai versions`) and said beside the last CD's.
+versions="$server/iso/overlay/usr/share/phai"
+mkdir -p "$versions"
+musl_build() { # MANIFEST TARGET_DIR ARGS...: a static Linux build with Rust's own linker
+	m=$1 t=$2; shift 2
+	CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld \
+		cargo build --offline --release --target "$arch-unknown-linux-musl" --manifest-path "$m" --target-dir "$t" "$@"
+}
+checked() { # NAME DIR DIRTY_VALUE [CARGO_TOML]: sets repo_ver and repo_commit, or stops the build; the version is
+	# CARGO_TOML's (DIR/Cargo.toml when not given): its [workspace.package] version, else its [package] one
+	name=$1 dir=$2 dirty_ok=$3 manifest=${4:-$2/Cargo.toml}
+	[ -f "$dir/Cargo.toml" ] || die "no $name at $dir"
+	repo_ver=$(sed -n '/^\[workspace.package\]/,/^\[/ s/^version *= *"\(.*\)"/\1/p' "$manifest" | head -1)
+	[ -n "$repo_ver" ] || repo_ver=$(sed -n '/^\[package\]/,/^\[/ s/^version *= *"\(.*\)"/\1/p' "$manifest" | head -1)
+	[ -n "$repo_ver" ] || die "no version in $manifest"
+	repo_commit=$(git -C "$dir" rev-parse --short=12 HEAD) || die "$name at $dir is not a git repository"
+	if [ -n "$(git -C "$dir" status --porcelain --untracked-files=no)" ]; then
+		[ "$dirty_ok" = 1 ] && [ -n "$test_build" ] || die "$name has uncommitted changes: a CD carries only what is committed (PHAI_$(echo "$name" | tr 'a-z-' 'A-Z_' | sed 's/^PHAI_//')_DIRTY=1 with a TEST build to try them)"
+		repo_commit="$repo_commit+changes"
+	fi
+	was=$(cat "$versions/$name.version" 2>/dev/null || echo "none")
+	echo ">>> $name $repo_ver ($repo_commit) from $dir; the last CD's: $was"
+}
+stamp() { # NAME: the version file, once the program is in the overlay
+	printf '%s %s %s\n' "$1" "$repo_ver" "$repo_commit" > "$versions/$1.version"
+}
+# the database role (decision 50, role 4; docs/sql.md): phai-sql's own server
 # PHAI_SQL_KEEP=1: the phai-sql-server already in the overlay (from the last build) goes on the CD as it is,
 # not built again (the owner, 2026-12-13, for a CD to boot on a friend's machine: "ไม่เอา ฐานข้อมูล")
 if [ "${PHAI_SQL_KEEP:-}" = 1 ] && [ -f "$server/iso/overlay/usr/local/bin/phai-sql-server" ]; then
-	echo ">>> phai-sql-server kept from the last build (PHAI_SQL_KEEP=1)"
+	echo ">>> phai-sql-server kept from the last build (PHAI_SQL_KEEP=1): $(cat "$versions/phai-sql.version" 2>/dev/null || echo "version not known")"
 else
 	sql=${PHAI_SQL:-$root/../phai-sql}
-	[ -f "$sql/Cargo.toml" ] || die "no phai-sql at $sql (the database role needs it; PHAI_SQL=its folder)"
-	echo ">>> phai-sql-server from $sql"
-	CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld 	cargo build --offline --release --target "$arch-unknown-linux-musl" --manifest-path "$sql/Cargo.toml" --target-dir "$root/target/phai-sql" --bin phai-sql-server
+	checked phai-sql "$sql" "${PHAI_SQL_DIRTY:-}"
+	musl_build "$sql/Cargo.toml" "$root/target/phai-sql" --bin phai-sql-server || die "phai-sql-server was not built"
 	cp "$root/target/phai-sql/$arch-unknown-linux-musl/release/phai-sql-server" "$server/iso/overlay/usr/local/bin/phai-sql-server"
+	stamp phai-sql
 fi
-# ภาษาไผ่ · PHS (docs/decisions.md 2026-12-16): phs from phai-phs's repository (only read), built into phai-os's target
-# folder, its version checked every time (the owner: "ต้อง import แบบ เช็คเวอร์ชั่นตลอด นะ เพราะจะมีเวอร์ชั่นใหม่ตลอด"):
-# always phai-phs's newest commit, never its uncommitted changes (PHAI_PHS_DIRTY=1 for a TEST CD only); the version
-# and commit written on the CD (/usr/share/phai/phs.version) and said beside the last CD's. Every PHS site on the CD
-# is built by this same phs.
+# ภาษาไผ่ · PHS (docs/decisions.md 2026-12-16): every PHS site on the CD is built by this same phs
 phs_dir=${PHAI_PHS:-$root/../phai-phs}
-[ -f "$phs_dir/Cargo.toml" ] || die "no phai-phs at $phs_dir (PHS for the CD needs it; PHAI_PHS=its folder)"
-phs_ver=$(sed -n '/^\[workspace.package\]/,/^\[/ s/^version *= *"\(.*\)"/\1/p' "$phs_dir/Cargo.toml")
-[ -n "$phs_ver" ] || die "no version in $phs_dir/Cargo.toml"
-phs_commit=$(git -C "$phs_dir" rev-parse --short=12 HEAD) || die "phai-phs at $phs_dir is not a git repository"
-if [ -n "$(git -C "$phs_dir" status --porcelain --untracked-files=no)" ]; then
-	[ "${PHAI_PHS_DIRTY:-}" = 1 ] && [ -n "$test_build" ] || die "phai-phs has uncommitted changes: a CD carries only its committed PHS (PHAI_PHS_DIRTY=1 with a TEST build to try them)"
-	phs_commit="$phs_commit+changes"
-fi
-phs_was=$(cat "$server/iso/overlay/usr/share/phai/phs.version" 2>/dev/null || echo "none")
-echo ">>> phs $phs_ver ($phs_commit) from $phs_dir; the last CD's: $phs_was"
-CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld cargo build --offline --release --target "$arch-unknown-linux-musl" --manifest-path "$phs_dir/Cargo.toml" --target-dir "$root/target/phai-phs" -p phs-cli --bin phs || die "phs was not built"
+checked phai-phs "$phs_dir" "${PHAI_PHS_DIRTY:-}"
+musl_build "$phs_dir/Cargo.toml" "$root/target/phai-phs" -p phs-cli --bin phs || die "phs was not built"
 cp "$root/target/phai-phs/$arch-unknown-linux-musl/release/phs" "$server/iso/overlay/usr/local/bin/phs"
 chmod 0755 "$server/iso/overlay/usr/local/bin/phs"
-mkdir -p "$server/iso/overlay/usr/share/phai"
-printf 'phs %s %s\n' "$phs_ver" "$phs_commit" > "$server/iso/overlay/usr/share/phai/phs.version"
+stamp phai-phs
+rm -f "$versions/phs.version"
+# Phai's programs with windows on the Server's desktop: สตูดิโอฐานข้อมูลไผ่ · Phai DB Studio and เบราว์เซอร์ไผ่ · Phai
+# Browser (decision 50: the browser in the Server's dock). Each will run on both systems, Windows and Linux, from one
+# source, but not yet: they wait for Phai Studio's Linux work (the owner, 2026-12-17: "ทำ phai จะรันได้ 2 os แต่ยังไม่ใช่
+# ตอนนี้ รอ phai studio แก้อยู่"). Until then a CD takes one only when asked, its version checked as the others':
+#   PHAI_DBSTUDIO_BUILD=1    phai-dbstudio built here from its repository (PHAI_DBSTUDIO: its folder)
+#   PHAI_BROWSER_BIN=FILE    phai-browser's Linux program, built by phai-browser's own tools (PHAI_BROWSER: its folder)
+# Without one, the CD has no such program, said here, and the dock leaves it out (shell.rs `present`).
+rm -f "$server/iso/overlay/usr/local/bin/phai-dbstudio" "$versions/phai-dbstudio.version" \
+	"$server/iso/overlay/usr/local/bin/phai-browser" "$versions/phai-browser.version"
+if [ "${PHAI_DBSTUDIO_BUILD:-}" = 1 ]; then
+	dbs=${PHAI_DBSTUDIO:-$root/../phai-database-studio}
+	checked phai-dbstudio "$dbs" "${PHAI_DBSTUDIO_DIRTY:-}"
+	musl_build "$dbs/Cargo.toml" "$root/target/phai-dbstudio" --bin phai-dbstudio || die "phai-dbstudio was not built"
+	cp "$root/target/phai-dbstudio/$arch-unknown-linux-musl/release/phai-dbstudio" "$server/iso/overlay/usr/local/bin/phai-dbstudio"
+	chmod 0755 "$server/iso/overlay/usr/local/bin/phai-dbstudio"
+	stamp phai-dbstudio
+else
+	echo ">>> phai-dbstudio: waits for Phai Studio's Linux work (PHAI_DBSTUDIO_BUILD=1 takes it): this CD has none"
+fi
+if [ -n "${PHAI_BROWSER_BIN:-}" ]; then
+	br=${PHAI_BROWSER:-$root/../phai-browser}
+	checked phai-browser "$br" "${PHAI_BROWSER_DIRTY:-}" "$br/crates/phai-browser/Cargo.toml"
+	[ -f "$PHAI_BROWSER_BIN" ] || die "no Phai Browser at $PHAI_BROWSER_BIN"
+	head -c 4 "$PHAI_BROWSER_BIN" | grep -q "ELF" || die "$PHAI_BROWSER_BIN is not a Linux program"
+	cp "$PHAI_BROWSER_BIN" "$server/iso/overlay/usr/local/bin/phai-browser"
+	chmod 0755 "$server/iso/overlay/usr/local/bin/phai-browser"
+	stamp phai-browser
+else
+	echo ">>> phai-browser: waits for its Linux build and Phai Studio's Linux work (PHAI_BROWSER_BIN takes one): this CD has none"
+fi
 # the update keys a machine trusts (docs/update-format.md 3, docs/security.md rule 10): a CD for people only the
 # release key (server/keys/phai-release.pub; its secret is kept off this computer), a TEST CD the developer's too
 # (the owner, 2026-12-15: "ทำกุญแจออกรุ่น"); made fresh each build, never kept in the overlay in git
