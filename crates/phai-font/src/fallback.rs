@@ -136,7 +136,7 @@ fn around(font: &Font, buf: &[Info], pos: &mut [Pos], base: usize, end: usize, d
         return;
     };
     // the base's advance for its width (works for glyphs with no ink too), its box from x = 0
-    let base_ext = Ext { x: 0, y: by + pos[base].y_off, w: font.advance(b.id) as i32, h: bh };
+    let base_ext = Ext { x: 0, y: by + pos[base].y_off, w: font.varied_advance(b.id), h: bh };
     let comps = (b.lig_n as i32).max(1);
     let rtl = d.backward;
     let (mut x_off, mut y_off) = if rtl { (0, 0) } else { (-pos[base].x_adv, -pos[base].y_adv) };

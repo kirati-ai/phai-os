@@ -33,7 +33,8 @@
 //!
 //! Offsets are HarfBuzz's: from the pen where the glyph is drawn, y up, in font units; a glyph's
 //! advance moves the pen after it. Not done yet (written in HANDOFF, and [`can_shape`] says no to them):
-//! Hangul's own shaper, and variable fonts' instances.
+//! Hangul's own shaper, and of a variable font's instance (`Font::set_variations`: HVAR's advances, GDEF's
+//! deltas in GPOS, feature variations) the advances `gvar` alone changes and VVAR.
 
 use crate::ot::{Feat, Info, Pos, Table};
 use crate::{indic, khmer, myanmar, ucd, Font};
@@ -154,13 +155,20 @@ pub fn can_shape(font: &Font, script: [u8; 4]) -> bool {
 /// [`can_shape`] for a run's own options (its script, direction, language and features). No for what is
 /// not written yet:
 /// - Hangul's own shaper (old Hangul's jamo);
-/// - variable fonts (`fvar`: their instances), Apple's older `mort`, `kerx`, and `trak` (applied by
-///   HarfBuzz when the font has `STAT`);
+/// - a variable font's instance (`Font::set_variations`) whose advances only `gvar` changes (no HVAR),
+///   set top to bottom (VVAR), or with marks placed by their boxes; Apple's older `mort`, `kerx`, and
+///   `trak` (applied by HarfBuzz when the font has `STAT`);
 /// - features asked of a font shaped by `morx` (mapping them to Apple's feature types and settings);
 /// - marks placed by their boxes in a font with no `glyf` (CFF outlines' boxes).
 pub fn can_shape_with(font: &Font, o: &ShapeOptions) -> bool {
     let has = |t: &[u8; 4]| font.table(t).is_some();
-    if has(b"fvar") || has(b"kerx") || (has(b"mort") && !has(b"morx")) || (has(b"trak") && has(b"STAT")) {
+    // a variable font's instance: advances by HVAR (not yet by gvar's phantom points), not top to
+    // bottom (VVAR), marks not placed by their boxes (gvar's outlines)
+    let varied = !font.coords().is_empty();
+    if varied && ((!has(b"HVAR") && has(b"gvar")) || o.direction == Direction::TopToBottom) {
+        return false;
+    }
+    if has(b"kerx") || (has(b"mort") && !has(b"morx")) || (has(b"trak") && has(b"STAT")) {
         return false;
     }
     let iso = o.script.unwrap_or(*b"Zyyy");
@@ -170,7 +178,7 @@ pub fn can_shape_with(font: &Font, o: &ShapeOptions) -> bool {
     if plan.morx && !o.features.is_empty() {
         return false;
     }
-    if plan.fallback_marks && !has(b"glyf") {
+    if plan.fallback_marks && (!has(b"glyf") || varied) {
         return false;
     }
     plan.kind != Kind::Hangul
@@ -218,7 +226,7 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
         }
     }
     let gdef = font.table(b"GDEF").unwrap_or(&[]);
-    let gsub = font.table(b"GSUB").map(|t| Table::new(t, gdef, false).right_to_left(rtl));
+    let gsub = font.table(b"GSUB").map(|t| Table::new(t, gdef, false).with_coords(font.coords()).right_to_left(rtl));
     let rules = match &plan.complex {
         Complex::Indic(_) => {
             indic::vowel_constraints(&iso, &mut chars);
@@ -343,7 +351,7 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
     let line = font.ascender as i32 - font.descender as i32;
     let mut pos: Vec<Pos> = buf
         .iter()
-        .map(|g| if vertical { Pos { y_adv: -font.v_advance(g.id).map(i32::from).unwrap_or(line), ..Default::default() } } else { Pos { x_adv: font.advance(g.id) as i32, ..Default::default() } })
+        .map(|g| if vertical { Pos { y_adv: -font.v_advance(g.id).map(i32::from).unwrap_or(line), ..Default::default() } } else { Pos { x_adv: font.varied_advance(g.id), ..Default::default() } })
         .collect();
     // marks lose their widths before GPOS (Myanmar, USE) or after it (most), or keep them (Indic, Khmer,
     // morx's scripts); moved back by their width when nothing else places them, as HarfBuzz does
@@ -364,7 +372,7 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
         zero(&buf, &mut pos);
     }
     if let Some(t) = font.table(b"GPOS") {
-        let gpos = Table::new(t, gdef, true).right_to_left(rtl);
+        let gpos = Table::new(t, gdef, true).with_coords(font.coords()).right_to_left(rtl);
         for &l in &plan.gpos {
             gpos.position(l, &buf, &mut pos);
         }
@@ -427,7 +435,7 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
             _ => (pen[i].0 + pos[i].x_off, pen[i].1 + pos[i].y_off),
         };
     }
-    let half = |id: u16| font.advance(id) as i32 / 2;
+    let half = |id: u16| font.varied_advance(id) / 2;
     let asc = font.ascender as i32;
     order
         .into_iter()
@@ -1122,10 +1130,10 @@ fn compile(font: &Font, iso: [u8; 4], rtl: bool, vertical: bool, o: &ShapeOption
     // Apple's `morx` shapes the font when it has one, horizontally (or with no GSUB); one broken font's
     // table is passed over (HarfBuzz's list: AALMAGHRIBI.ttf, by the lengths of its morx, GSUB and GDEF)
     let morx = font.table(b"morx").is_some_and(|m| (m.len(), gsub_t.map_or(0, |t| t.len()), gdef.len()) != (19892, 2794, 340)) && (!vertical || gsub_t.is_none());
-    let gsub = gsub_t.filter(|_| !morx).map(|t| Table::new(t, gdef, false).right_to_left(rtl));
+    let gsub = gsub_t.filter(|_| !morx).map(|t| Table::new(t, gdef, false).with_coords(font.coords()).right_to_left(rtl));
     // Indic scripts take the Indic shaper unless the font was made for no script (DFLT, latn) or for
     // the Universal Shaping Engine (dev3...)
-    let chosen = gsub_t.map(|t| Table::new(t, gdef, false)).and_then(|g| g.chosen_script(&scripts));
+    let chosen = gsub_t.map(|t| Table::new(t, gdef, false).with_coords(font.coords())).and_then(|g| g.chosen_script(&scripts));
     let generic = chosen.is_some_and(|t| &t == b"DFLT" || &t == b"latn");
     let kind = match &iso {
         b"Arab" if !vertical => Kind::Arabic,
@@ -1178,7 +1186,7 @@ fn compile(font: &Font, iso: [u8; 4], rtl: bool, vertical: bool, o: &ShapeOption
     gfeats.extend_from_slice(o.features);
     let (mut gpos, mut gpos_kerns, mut gpos_mark, mut gpos_off) = (vec![], false, false, false);
     if let Some(t) = font.table(b"GPOS") {
-        let g = Table::new(t, gdef, true);
+        let g = Table::new(t, gdef, true).with_coords(font.coords());
         gpos_kerns = !g.lookups_for(&scripts, o.language, &[(*b"kern", 1)]).is_empty();
         gpos_mark = !g.lookups_for(&scripts, o.language, &[(*b"mark", 1)]).is_empty();
         // Hebrew's shaper uses GPOS only when it was made for Hebrew (HarfBuzz)

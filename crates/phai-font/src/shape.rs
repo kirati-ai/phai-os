@@ -63,14 +63,14 @@ pub fn shape_run(font: &Font, text: &str, base: usize) -> Vec<(Info, Pos)> {
         .collect();
     let script = if text.chars().any(|c| ('\u{0E00}'..='\u{0E7F}').contains(&c)) { b"thai" } else { b"latn" };
     if let Some(t) = font.table(b"GSUB") {
-        let gsub = Table::new(t, gdef, false);
+        let gsub = Table::new(t, gdef, false).with_coords(font.coords());
         for l in gsub.lookups(script, &GSUB_FEATURES) {
             gsub.substitute(l, &mut buf);
         }
     }
-    let mut pos: Vec<Pos> = buf.iter().map(|g| Pos { x_adv: if g.class == 3 { 0 } else { font.advance(g.id) as i32 }, ..Default::default() }).collect();
+    let mut pos: Vec<Pos> = buf.iter().map(|g| Pos { x_adv: if g.class == 3 { 0 } else { font.varied_advance(g.id) }, ..Default::default() }).collect();
     if let Some(t) = font.table(b"GPOS") {
-        let gpos = Table::new(t, gdef, true);
+        let gpos = Table::new(t, gdef, true).with_coords(font.coords());
         for l in gpos.lookups(script, &GPOS_FEATURES) {
             gpos.position(l, &buf, &mut pos);
         }

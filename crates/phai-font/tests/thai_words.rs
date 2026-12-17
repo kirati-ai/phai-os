@@ -61,6 +61,16 @@ fn compare(dir_name: &str, fixtures: &[(&str, &str, phai_font::shaper::Direction
         // a font of the machine's (an absolute path) may be missing: its words are skipped
         // "FILE|AAAA>BBBB|...": the font with its bytes AAAA made BBBB (a script tag hidden, to reach the
         // old Indic specification in a font made for both; a table hidden, as GSUB and morx)
+        // "FILE@wght=700,opsz=8": a variable font's instance
+        let (path, vars) = path.split_once('@').unwrap_or((path, ""));
+        let vars: Vec<([u8; 4], f32)> = vars
+            .split(',')
+            .filter(|v| !v.is_empty())
+            .map(|v| {
+                let (t, x) = v.split_once('=').unwrap();
+                (t.as_bytes().try_into().unwrap(), x.parse().unwrap())
+            })
+            .collect();
         let mut parts = path.split('|');
         let path = parts.next().unwrap();
         let swaps: Vec<(&str, &str)> = parts.map(|w| w.split_once('>').unwrap()).collect();
@@ -82,7 +92,8 @@ fn compare(dir_name: &str, fixtures: &[(&str, &str, phai_font::shaper::Direction
                 }
             }
         }
-        let font = Font::parse_index(bytes, index).unwrap();
+        let mut font = Font::parse_index(bytes, index).unwrap();
+        font.set_variations(&vars);
         let want = std::fs::read_to_string(dir.join("tests").join(dir_name).join(format!("{name}.hb.txt"))).unwrap();
         for line in want.lines() {
             let (w, glyphs) = line.split_once('\t').unwrap();
@@ -273,6 +284,17 @@ fn can_shape_says_what_is_done() {
     assert!(can_shape(&bare, *b"Java"));
     assert!(can_shape(&bare, *b"Thai"));
     assert!(!can_shape(&noto, *b"Hang"));
+    // a variable font's instance: yes with HVAR across the line, not top to bottom (VVAR)
+    if let Ok(bytes) = std::fs::read("C:/Windows/Fonts/bahnschrift.ttf") {
+        let mut bahn = Font::parse(bytes).unwrap();
+        bahn.set_variations(&[(*b"wght", 700.0)]);
+        assert!(!bahn.coords().is_empty());
+        assert!(can_shape(&bahn, *b"Latn"));
+        let ttb = ShapeOptions { script: Some(*b"Latn"), direction: phai_font::shaper::Direction::TopToBottom, ..Default::default() };
+        assert!(!can_shape_with(&bahn, &ttb));
+        bahn.set_variations(&[]);
+        assert!(bahn.coords().is_empty() && can_shape_with(&bahn, &ttb));
+    }
     // features asked of a morx font: not yet; of an OpenType font: yes
     let liga_off = [(*b"liga", 0)];
     assert!(!can_shape_with(&psk, &ShapeOptions { script: Some(*b"Thai"), features: &liga_off, ..Default::default() }));
@@ -299,6 +321,33 @@ fn use_scripts_match_the_reference() {
             ("seguihis-brahmi", "C:/Windows/Fonts/seguihis.ttf", LeftToRight),
             ("seguihis-kharoshthi", "C:/Windows/Fonts/seguihis.ttf", RightToLeft),
             ("seguihis-egyptian", "C:/Windows/Fonts/seguihis.ttf", LeftToRight),
+        ],
+    );
+    assert!(bad.is_empty(), "{} of {words} differ:\n{}", bad.len(), bad.iter().take(30).cloned().collect::<Vec<_>>().join("\n"));
+}
+
+/// A variable font's instances (tests/var-words): Bahnschrift (wght, wdth), Segoe UI Variable (wght, opsz),
+/// Sitka (opsz, wght) and Cascadia Code (wght, its feature variations), each at instances between and at
+/// the axes' ends, Latin, Greek and Cyrillic with kerning, marks on anchors and ligatures. Advances by
+/// HVAR, GPOS moved by GDEF's deltas, the feature tables the instance takes. Against HarfRust.
+#[test]
+fn variable_instances_match_the_reference() {
+    use phai_font::shaper::Direction::LeftToRight as L;
+    let (words, bad) = compare(
+        "var-words",
+        &[
+            ("bahnschrift-default", "C:/Windows/Fonts/bahnschrift.ttf", L),
+            ("bahnschrift-wght300", "C:/Windows/Fonts/bahnschrift.ttf@wght=300", L),
+            ("bahnschrift-wght700", "C:/Windows/Fonts/bahnschrift.ttf@wght=700", L),
+            ("bahnschrift-wght550-wdth80", "C:/Windows/Fonts/bahnschrift.ttf@wght=550,wdth=80", L),
+            ("seguivar-wght350-opsz8", "C:/Windows/Fonts/SegUIVar.ttf@wght=350,opsz=8", L),
+            ("seguivar-wght700-opsz36", "C:/Windows/Fonts/SegUIVar.ttf@wght=700,opsz=36", L),
+            ("seguivar-wght612.5", "C:/Windows/Fonts/SegUIVar.ttf@wght=612.5", L),
+            ("sitka-opsz27.5-wght700", "C:/Windows/Fonts/SitkaVF.ttf@opsz=27.5,wght=700", L),
+            ("sitka-opsz6", "C:/Windows/Fonts/SitkaVF.ttf@opsz=6", L),
+            ("cascadia-wght200", "C:/Windows/Fonts/CascadiaCode.ttf@wght=200", L),
+            ("cascadia-wght700", "C:/Windows/Fonts/CascadiaCode.ttf@wght=700", L),
+            ("cascadia-wght457", "C:/Windows/Fonts/CascadiaCode.ttf@wght=457", L),
         ],
     );
     assert!(bad.is_empty(), "{} of {words} differ:\n{}", bad.len(), bad.iter().take(30).cloned().collect::<Vec<_>>().join("\n"));

@@ -169,6 +169,14 @@ impl Gdef<'_> {
         let o = u16be(self.0, 10) as usize;
         if o == 0 { 0 } else { class_of(from(self.0, o), g) }
     }
+    /// The item variation store (GDEF 1.3).
+    fn store(&self) -> Option<crate::var::Store<'_>> {
+        if u32be(self.0, 0) < 0x0001_0003 {
+            return None;
+        }
+        let o = u32be(self.0, 14) as usize;
+        (o != 0).then(|| crate::var::Store(from(self.0, o)))
+    }
     fn in_set(&self, set: u16, g: u16) -> bool {
         if u32be(self.0, 0) < 0x0001_0002 {
             return false;
@@ -212,6 +220,8 @@ pub struct Table<'a> {
     /// The feature being applied, and the syllable of the glyph its lookup started at (0: any).
     feat: std::cell::Cell<Feat>,
     syl: std::cell::Cell<u8>,
+    /// A variable font's instance (normalized, `fvar`'s order; empty: the default instance).
+    coords: &'a [i16],
 }
 
 /// Steps and growth one shaping may take per glyph of text, and at least (the factors HarfBuzz
@@ -222,7 +232,30 @@ const LEAST: usize = 16384;
 
 impl<'a> Table<'a> {
     pub fn new(t: &'a [u8], gdef: &'a [u8], gpos: bool) -> Table<'a> {
-        Table { t, gdef: Gdef(gdef), gpos, ops: std::cell::Cell::new(usize::MAX), max_len: std::cell::Cell::new(usize::MAX), alt: std::cell::Cell::new(1), rtl: false, lig_ids: std::cell::Cell::new(0), feat: std::cell::Cell::new(Feat::default()), syl: std::cell::Cell::new(0) }
+        Table { t, gdef: Gdef(gdef), gpos, ops: std::cell::Cell::new(usize::MAX), max_len: std::cell::Cell::new(usize::MAX), alt: std::cell::Cell::new(1), rtl: false, lig_ids: std::cell::Cell::new(0), feat: std::cell::Cell::new(Feat::default()), syl: std::cell::Cell::new(0), coords: &[] }
+    }
+
+    /// At a variable font's instance: its feature variations, and GPOS's deltas from GDEF's item
+    /// variation store.
+    pub fn with_coords(mut self, coords: &'a [i16]) -> Self {
+        self.coords = coords;
+        self
+    }
+
+    /// The delta of a ValueRecord's or an anchor's device offset `o` (from `base`), in font units: only
+    /// a VariationIndex table moves anything (device tables are for hinting, which shaping does not do).
+    fn var_delta(&self, base: &[u8], o: usize) -> f32 {
+        if o == 0 || self.coords.is_empty() {
+            return 0.0;
+        }
+        let d = from(base, o);
+        if u16be(d, 4) != 0x8000 {
+            return 0.0;
+        }
+        match self.gdef.store() {
+            Some(st) => crate::var::to_f32(st.delta(u16be(d, 0), u16be(d, 2), self.coords)),
+            None => 0.0,
+        }
     }
 
     /// A run right to left.
@@ -280,7 +313,7 @@ impl<'a> Table<'a> {
         let mut seen_feature = std::collections::HashSet::new();
         let mut seen_table = std::collections::HashSet::new();
         let mut wanted: std::collections::BTreeMap<u16, u32> = std::collections::BTreeMap::new();
-        let swapped = self.feature_variations(&[]);
+        let swapped = self.feature_variations(self.coords);
         for fi in idx {
             if !seen_feature.insert(fi) {
                 continue;
@@ -943,10 +976,38 @@ impl<'a> Table<'a> {
         p.y_off += take(2);
         p.x_adv += take(4);
         p.y_adv += take(8);
+        if vf & 0xF0 == 0 || self.coords.is_empty() {
+            return;
+        }
+        // the device offsets, each delta rounded alone (HarfBuzz's)
+        let mut dev = |bit: u16| -> i32 {
+            if vf & bit != 0 {
+                o += 2;
+                self.var_delta(s, u16be(s, o - 2) as usize).round() as i32
+            } else {
+                0
+            }
+        };
+        p.x_off += dev(0x10);
+        p.y_off += dev(0x20);
+        p.x_adv += dev(0x40);
+        p.y_adv += dev(0x80);
     }
 
-    fn anchor(t: &[u8]) -> (i32, i32) {
-        (i16be(t, 2) as i32, i16be(t, 4) as i32)
+    /// An anchor's point, with its deltas at the instance (format 3), not rounded.
+    fn anchor_f(&self, t: &[u8]) -> (f32, f32) {
+        let (mut x, mut y) = (i16be(t, 2) as f32, i16be(t, 4) as f32);
+        if u16be(t, 0) == 3 && !self.coords.is_empty() {
+            x += self.var_delta(t, u16be(t, 6) as usize);
+            y += self.var_delta(t, u16be(t, 8) as usize);
+        }
+        (x, y)
+    }
+
+    /// An anchor's point, rounded.
+    fn anchor(&self, t: &[u8]) -> (i32, i32) {
+        let (x, y) = self.anchor_f(t);
+        (x.round() as i32, y.round() as i32)
     }
 
     fn pos_at(&self, l: &Lookup, buf: &[Info], pos: &mut [Pos], i: usize, depth: u32) -> bool {
@@ -1004,7 +1065,7 @@ impl<'a> Table<'a> {
                             return None;
                         }
                         let o = u16be(s, 6 + k * 4 + if entry { 0 } else { 2 }) as usize;
-                        (o != 0).then(|| Self::anchor(from(s, o)))
+                        (o != 0).then(|| self.anchor(from(s, o)))
                     };
                     let Some((nx, ny)) = rec(ci, true) else { return false };
                     let Some(p) = self.prev(l, buf, i) else { return false };
@@ -1082,17 +1143,18 @@ impl<'a> Table<'a> {
                         if o == 0 {
                             continue;
                         }
-                        Self::anchor(from(la, o))
+                        self.anchor_f(from(la, o))
                     } else {
                         let o = u16be(ba, 2 + (bi * nclass + mclass) * 2) as usize;
                         if o == 0 {
                             continue;
                         }
-                        Self::anchor(from(ba, o))
+                        self.anchor_f(from(ba, o))
                     };
-                    let m = Self::anchor(from(ma, manchor));
-                    // the mark keeps its advance (zeroed or not by the shaper, as HarfBuzz)
-                    pos[i].attach = Some((j, base_anchor.0 - m.0, base_anchor.1 - m.1));
+                    let m = self.anchor_f(from(ma, manchor));
+                    // the mark keeps its advance (zeroed or not by the shaper, as HarfBuzz); the
+                    // difference rounded once
+                    pos[i].attach = Some((j, (base_anchor.0 - m.0).round() as i32, (base_anchor.1 - m.1).round() as i32));
                     return true;
                 }
                 7 | 8 => {

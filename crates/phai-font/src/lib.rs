@@ -33,6 +33,7 @@ pub(crate) mod myanmar;
 mod indic_table;
 mod use_shaper;
 mod use_table;
+mod var;
 
 use std::collections::HashMap;
 
@@ -127,12 +128,56 @@ pub struct Font {
     uvs: (usize, usize),
     /// Shaping plans made for this font, the latest last (`plan`).
     plans: std::sync::Mutex<Vec<(shaper::PlanKey, std::sync::Arc<shaper::Compiled>)>>,
+    /// A variable font's instance: normalized coordinates (F2Dot14, `fvar`'s axis order); empty for
+    /// the default instance (`set_variations`).
+    coords: Vec<i16>,
 }
 
 /// At most this many shaping plans are kept per font (scripts × languages × feature sets a page uses).
 const MAX_PLANS: usize = 32;
 
 impl Font {
+    /// Makes this font the instance at user coordinates (CSS `font-variation-settings`, `font-weight`
+    /// on a variable font: `(*b"wght", 700.0)`), by `fvar` and `avar`; axes not named take their
+    /// defaults, and an empty list is the default instance. Nothing for a font with no `fvar`. Shaping
+    /// then takes the instance's advances (HVAR), GPOS positions (the item variation store in GDEF) and
+    /// feature variations; see `shaper::can_shape` for what is not done yet.
+    pub fn set_variations(&mut self, user: &[([u8; 4], f32)]) {
+        let coords = match self.table(b"fvar") {
+            Some(fvar) => var::normalize(fvar, self.table(b"avar"), user),
+            None => vec![],
+        };
+        self.set_coords(&coords);
+    }
+
+    /// Makes this font the instance at normalized coordinates (F2Dot14, -16384 to 16384, in `fvar`'s
+    /// axis order; missing ones 0, extra ones dropped).
+    pub fn set_coords(&mut self, coords: &[i16]) {
+        let n = self.table(b"fvar").map_or(0, |f| u16be(f, 8) as usize);
+        let mut c: Vec<i16> = coords.iter().take(n).map(|&v| v.clamp(-16384, 16384)).collect();
+        if c.iter().all(|&v| v == 0) {
+            c.clear();
+        }
+        if c != self.coords {
+            self.coords = c;
+            self.plans.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        }
+    }
+
+    /// The instance's normalized coordinates (empty: the default instance).
+    pub fn coords(&self) -> &[i16] {
+        &self.coords
+    }
+
+    /// Glyph `g`'s advance at this instance, in font units: `hmtx`'s, moved by HVAR.
+    pub fn varied_advance(&self, g: u16) -> i32 {
+        let units = self.advance(g) as i32;
+        match self.table(b"HVAR") {
+            Some(h) if !self.coords.is_empty() && g < self.num_glyphs => var::varied_advance(units, var::hvar_delta(h, g, &self.coords)),
+            _ => units,
+        }
+    }
+
     /// The shaping plan for `key`, made by `make` the first time; the oldest is let go when more than
     /// `MAX_PLANS` are kept. Made outside the lock, so a slow plan never holds other threads.
     pub(crate) fn plan(&self, key: shaper::PlanKey, make: impl FnOnce() -> shaper::Compiled) -> std::sync::Arc<shaper::Compiled> {
@@ -186,7 +231,7 @@ impl Font {
                 tables.insert([tag[0], tag[1], tag[2], tag[3]], (off, len));
             }
         }
-        let mut f = Font { data, tables, units_per_em: 1000, ascender: 0, descender: 0, line_gap: 0, num_glyphs: 0, num_hmetrics: 0, loca_long: false, cmap: (0, 0), cmap_format: 0, uvs: (0, 0), plans: Default::default() };
+        let mut f = Font { data, tables, units_per_em: 1000, ascender: 0, descender: 0, line_gap: 0, num_glyphs: 0, num_hmetrics: 0, loca_long: false, cmap: (0, 0), cmap_format: 0, uvs: (0, 0), plans: Default::default(), coords: vec![] };
         let (upem, long) = f.table(b"head").map(|h| (u16be(h, 18).max(16), i16be(h, 50) == 1)).ok_or(Error::Missing("head"))?;
         (f.units_per_em, f.loca_long) = (upem, long);
         let m = f.table(b"hhea").map(|h| (i16be(h, 4), i16be(h, 6), i16be(h, 8), u16be(h, 34))).ok_or(Error::Missing("hhea"))?;
