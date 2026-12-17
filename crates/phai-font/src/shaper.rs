@@ -143,6 +143,39 @@ pub fn script_of(text: &str) -> [u8; 4] {
     text.chars().map(ucd::script).find(|s| !matches!(s, b"Zyyy" | b"Zinh" | b"Zzzz")).unwrap_or(*b"Zyyy")
 }
 
+/// Whether `shape` gives what HarfBuzz gives for runs of `script` (ISO 15924, as `*b"Thai"`) in `font`,
+/// with no features asked: a caller with another shaper uses it for the runs this says no to. See
+/// [`can_shape_with`].
+pub fn can_shape(font: &Font, script: [u8; 4]) -> bool {
+    can_shape_with(font, &ShapeOptions { script: Some(script), ..Default::default() })
+}
+
+/// [`can_shape`] for a run's own options (its script, direction, language and features). No for what is
+/// not written yet:
+/// - the scripts of the Universal Shaping Engine (Tibetan, Javanese, Balinese, Mongolian and 80 more),
+///   and Indic in fonts made for it (`dev3`...); Hangul's own shaper (old Hangul's jamo);
+/// - variable fonts (`fvar`: their instances), Apple's older `mort`, `kerx`, and `trak` (applied by
+///   HarfBuzz when the font has `STAT`);
+/// - features asked of a font shaped by `morx` (mapping them to Apple's feature types and settings);
+/// - marks placed by their boxes in a font with no `glyf` (CFF outlines' boxes).
+pub fn can_shape_with(font: &Font, o: &ShapeOptions) -> bool {
+    let has = |t: &[u8; 4]| font.table(t).is_some();
+    if has(b"fvar") || has(b"kerx") || (has(b"mort") && !has(b"morx")) || (has(b"trak") && has(b"STAT")) {
+        return false;
+    }
+    let iso = o.script.unwrap_or(*b"Zyyy");
+    let rtl = o.direction == Direction::RightToLeft;
+    let vertical = o.direction == Direction::TopToBottom;
+    let plan = font.plan((iso, o.direction as u8, o.language, o.features.to_vec()), || compile(font, iso, rtl, vertical, o));
+    if plan.morx && !o.features.is_empty() {
+        return false;
+    }
+    if plan.fallback_marks && !has(b"glyf") {
+        return false;
+    }
+    !matches!(plan.kind, Kind::Use | Kind::Hangul)
+}
+
 /// Shapes one run of `text` in `font` (see the module's notes for what is done).
 pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
     if text.is_empty() {
@@ -996,6 +1029,7 @@ pub(crate) struct Compiled {
     /// Hebrew's shaper: its mark order, and its presentation forms when GPOS has no `mark`.
     hebrew: bool,
     hebrew_forms: bool,
+    kind: Kind,
 }
 
 /// When marks lose their widths.
@@ -1153,7 +1187,7 @@ fn compile(font: &Font, iso: [u8; 4], rtl: bool, vertical: bool, o: &ShapeOption
     let fallback_marks = adjust && fallback_position;
     // (Apple Color Emoji's sequences: no moving back when morx shapes)
     let adjust = adjust && !morx;
-    Compiled { joining, complex, stages, gpos, kern: apply_kern && kern_on, morx, thai: kind == Kind::Thai, zero, adjust, fallback_marks, hebrew: kind == Kind::Hebrew, hebrew_forms: kind == Kind::Hebrew && !gpos_mark }
+    Compiled { joining, complex, stages, gpos, kern: apply_kern && kern_on, morx, thai: kind == Kind::Thai, zero, adjust, fallback_marks, hebrew: kind == Kind::Hebrew, hebrew_forms: kind == Kind::Hebrew && !gpos_mark, kind }
 }
 
 /// The shapers that reorder syllables.

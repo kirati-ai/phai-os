@@ -244,3 +244,37 @@ fn marks_without_gpos_match_the_reference() {
     assert!(words >= 100, "{words}");
     assert!(bad.is_empty(), "{} of {words} differ:\n{}", bad.len(), bad.iter().take(30).cloned().collect::<Vec<_>>().join("\n"));
 }
+
+/// What `can_shape` says: yes for what matches the reference above, no for what is not written yet.
+#[test]
+fn can_shape_says_what_is_done() {
+    use phai_font::shaper::{can_shape, can_shape_with, ShapeOptions};
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let load = |p: &str| Font::parse(std::fs::read(dir.join(p)).unwrap()).unwrap();
+    let noto = load("../../assets/fonts/NotoSansThai-Regular.ttf");
+    let psk = load("../../assets/fonts/gpl/th-sarabun-psk/THSarabunPSK-Regular.ttf");
+    let deva = load("tests/fonts/noto-devanagari/NotoSansDevanagari-Regular.ttf");
+    for s in [b"Thai", b"Latn", b"Grek", b"Cyrl", b"Hebr", b"Arab", b"Hani", b"Laoo", b"Khmr", b"Mymr", b"Zyyy"] {
+        assert!(can_shape(&noto, *s), "{}", String::from_utf8_lossy(s));
+    }
+    assert!(can_shape(&psk, *b"Thai"));
+    assert!(can_shape(&deva, *b"Deva"));
+    // a font made for no script in particular (DFLT): HarfBuzz's default shaper, done
+    assert!(can_shape(&noto, *b"Tibt"));
+    // the Universal Shaping Engine's scripts in a font not made for DFLT, and Hangul's shaper: not yet
+    let mut bytes = std::fs::read(dir.join("../../assets/fonts/NotoSansThai-Regular.ttf")).unwrap();
+    for i in 0..bytes.len() - 3 {
+        if &bytes[i..i + 4] == b"GSUB" {
+            bytes[i..i + 4].copy_from_slice(b"XSUB");
+        }
+    }
+    let bare = Font::parse(bytes).unwrap();
+    assert!(!can_shape(&bare, *b"Tibt"));
+    assert!(!can_shape(&bare, *b"Java"));
+    assert!(can_shape(&bare, *b"Thai"));
+    assert!(!can_shape(&noto, *b"Hang"));
+    // features asked of a morx font: not yet; of an OpenType font: yes
+    let liga_off = [(*b"liga", 0)];
+    assert!(!can_shape_with(&psk, &ShapeOptions { script: Some(*b"Thai"), features: &liga_off, ..Default::default() }));
+    assert!(can_shape_with(&noto, &ShapeOptions { script: Some(*b"Thai"), features: &liga_off, ..Default::default() }));
+}
