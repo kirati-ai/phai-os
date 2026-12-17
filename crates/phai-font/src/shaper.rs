@@ -71,8 +71,8 @@ pub struct ShapedGlyph {
     pub y_offset: i32,
 }
 
-const THAI_ABOVE: fn(char) -> bool = |c| matches!(c as u32, 0x0E31 | 0x0E34..=0x0E37 | 0x0E47..=0x0E4E);
-const LAO_ABOVE: fn(char) -> bool = |c| matches!(c as u32, 0x0EB1 | 0x0EB4..=0x0EB7 | 0x0EBB | 0x0EC8..=0x0ECE);
+const THAI_ABOVE: fn(char) -> bool = |c| matches!(c as u32, 0x0E31 | 0x0E34..=0x0E37 | 0x0E3B | 0x0E47..=0x0E4E);
+const LAO_ABOVE: fn(char) -> bool = |c| matches!(c as u32, 0x0EB1 | 0x0EB4..=0x0EB7 | 0x0EBB | 0x0EC7..=0x0ECE);
 
 /// The OpenType script tags to try for a script, newest first.
 fn script_tags(iso: [u8; 4]) -> Vec<[u8; 4]> {
@@ -151,9 +151,11 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
     let iso = o.script.unwrap_or_else(|| script_of(text));
     let rtl = o.direction == Direction::RightToLeft;
     let vertical = o.direction == Direction::TopToBottom;
+    let plan = font.plan((iso, o.direction as u8, o.language, o.features.to_vec()), || compile(font, iso, rtl, vertical, o));
     // characters (2, 3)
     let mut chars: Vec<(char, usize)> = Vec::with_capacity(text.len());
     let am = match &iso {
+        _ if !plan.thai => None,
         b"Thai" => Some(('\u{0E33}', '\u{0E4D}', '\u{0E32}', THAI_ABOVE)),
         b"Laoo" => Some(('\u{0EB3}', '\u{0ECD}', '\u{0EB2}', LAO_ABOVE)),
         _ => None,
@@ -182,7 +184,6 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
             _ => chars.push((c, i)),
         }
     }
-    let plan = font.plan((iso, o.direction as u8, o.language, o.features.to_vec()), || compile(font, iso, rtl, vertical, o));
     let gdef = font.table(b"GDEF").unwrap_or(&[]);
     let gsub = font.table(b"GSUB").map(|t| Table::new(t, gdef, false).right_to_left(rtl));
     let rules = match &plan.complex {
@@ -195,46 +196,71 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
         Complex::None => NormRules { mode: NormMode::Composed, arabic: plan.joining, decompose: ucd::decompose, compose: ucd::compose },
     };
     let syllabic = !matches!(plan.complex, Complex::None);
-    normalize(font, &mut chars, &rules);
+    // Thai in a font whose GSUB has no Thai: the font's private-use forms (thai.rs), before normalization
+    let mut mapped: Vec<bool> = vec![];
+    if plan.thai && &iso == b"Thai" && !font_has_script(font, &[*b"thai"]) {
+        crate::thai::pua_shape(font, &mut chars, &mut mapped);
+    }
+    normalize(font, &mut chars, &mut mapped, &rules);
     // a letter and the variation selector after it: the font's variant glyph for the pair, when its
     // cmap has one (format 14), else both kept (the selector hidden later)
     let mut variant: Vec<Option<u16>> = vec![None; chars.len()];
     if chars.iter().any(|c| is_variation_selector(c.0)) {
-        let (mut out, mut vo) = (Vec::with_capacity(chars.len()), Vec::with_capacity(chars.len()));
+        let (mut out, mut vo, mut mo) = (Vec::with_capacity(chars.len()), Vec::with_capacity(chars.len()), vec![]);
         let mut k = 0;
         while k < chars.len() {
+            let m = mapped.get(k).copied().unwrap_or(false);
             if k + 1 < chars.len() && is_variation_selector(chars[k + 1].0) && !is_variation_selector(chars[k].0) {
                 if let Some(g) = font.variation_glyph(chars[k].0, chars[k + 1].0) {
                     out.push((chars[k].0, chars[k].1.min(chars[k + 1].1)));
                     vo.push(Some(g));
+                    mo.push(m);
                     k += 2;
                     continue;
                 }
             }
             out.push(chars[k]);
             vo.push(None);
+            mo.push(m);
             k += 1;
         }
         chars = out;
         variant = vo;
+        if !mapped.is_empty() {
+            mapped = mo;
+        }
     }
     // glyphs (4)
     let has_classes = crate::u16be(gdef, 4) != 0;
     let forms = if plan.joining { joining_forms(&chars) } else { vec![0; chars.len()] };
+    // what each character is, for its kind and class: a private-use form is the Thai one it stands for
+    let props: Vec<(char, usize)> = chars.iter().enumerate().map(|(k, &(c, cl))| (props_of(c, mapped.get(k).copied().unwrap_or(false)), cl)).collect();
     let mut buf: Vec<Info> = chars
         .iter()
+        .zip(&props)
         .zip(&forms)
         .zip(&variant)
-        .map(|((&(c, cl), &mask), &var)| {
-            let id = var.unwrap_or_else(|| font.glyph(c));
-            let class = if has_classes { crate::ot::Gdef(gdef).class(id) } else if ucd::nonspacing_mark(c) { 3 } else { 1 };
+        .map(|(((&(g, cl), &(c, _)), &mask), &var)| {
+            let id = var.unwrap_or_else(|| font.glyph(g));
+            let class = if has_classes { crate::ot::Gdef(gdef).class(id) } else if ucd::mn(c) && !ucd::default_ignorable(c) { 3 } else { 1 };
             // invisible glyphs skipped over by GPOS's matching, and by GSUB's but ZWJ and ZWNJ
             let ign = ignorable_bits(c);
             let (cat, ipos) = if syllabic { ucd::indic(c) } else { (0, 0) };
-            Info { id, cluster: cl, class, mask, ign, cat, ipos, letter: ucd::letter_mark_or_format(c), ..Default::default() }
+            // a mark's class for placing it by its box (none for what is not a mark)
+            let (umark, mn) = (ucd::mark(c), ucd::mn(c));
+            let cc = if !umark { 0 } else if plan.fallback_marks && mn { crate::fallback::recategorize(c, modified_class(c)) } else { modified_class(c) };
+            Info { id, cluster: cl, class, mask, ign, cat, ipos, letter: ucd::letter_mark_or_format(c), cc, umark, mn, ..Default::default() }
         })
         .collect();
-    unhide_cgj(&chars, &mut buf);
+    unhide_cgj(&props, &mut buf);
+    // a font with Apple's `morx` is shaped by it, GSUB left alone (as HarfBuzz and Core Text)
+    if plan.morx {
+        if let Some(t) = font.table(b"morx") {
+            let classes = has_classes.then_some(crate::ot::Gdef(gdef));
+            crate::morx::apply(t, &mut buf, font.num_glyphs, rtl, vertical, classes);
+            crate::morx::remove_deleted(&mut buf);
+        }
+    }
     for (lookups, pause) in &plan.stages {
         if let Some(g) = &gsub {
             for &(l, v, feat) in lookups {
@@ -270,17 +296,23 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
         .iter()
         .map(|g| if vertical { Pos { y_adv: -font.v_advance(g.id).map(i32::from).unwrap_or(line), ..Default::default() } } else { Pos { x_adv: font.advance(g.id) as i32, ..Default::default() } })
         .collect();
-    // Myanmar's marks lose their widths before GPOS (moved back by their width when no GPOS places them)
-    if matches!(plan.complex, Complex::Myanmar) && !vertical {
-        let adjust = font.table(b"GPOS").is_none() && !rtl;
+    // marks lose their widths before GPOS (Myanmar, USE) or after it (most), or keep them (Indic, Khmer,
+    // morx's scripts); moved back by their width when nothing else places them, as HarfBuzz does
+    let adjust = plan.adjust && !rtl;
+    let zero = |buf: &[Info], pos: &mut [Pos]| {
         for (g, p) in buf.iter().zip(pos.iter_mut()) {
             if g.class == 3 {
                 if adjust {
                     p.x_off -= p.x_adv;
+                    p.y_off -= p.y_adv;
                 }
                 p.x_adv = 0;
+                p.y_adv = 0;
             }
         }
+    };
+    if plan.zero == Zero::Early {
+        zero(&buf, &mut pos);
     }
     if let Some(t) = font.table(b"GPOS") {
         let gpos = Table::new(t, gdef, true).right_to_left(rtl);
@@ -289,19 +321,18 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
         }
     }
     // a font with no kerning in GPOS: its `kern` table, if kerning is on
-    if !plan.gpos_kerns && plan.kern_on {
+    if plan.kern {
         if let Some(t) = font.table(b"kern") {
             kern_table(t, &buf, &mut pos, &|g: &Info| g.class == 3 || g.ign & crate::ot::IGN_DEFAULT != 0);
         }
     }
-    // marks without advances (7); Indic's keep theirs
-    for (g, p) in buf.iter().zip(pos.iter_mut()) {
-        if g.class == 3 && !vertical && !syllabic {
-            if p.attach.is_none() && !rtl {
-                p.x_off -= p.x_adv;
-            }
-            p.x_adv = 0;
-        }
+    if plan.zero == Zero::Late {
+        zero(&buf, &mut pos);
+    }
+    // no GPOS: marks placed by their boxes
+    if plan.fallback_marks {
+        let lig_rtl = if vertical { RTL_SCRIPTS.contains(&&iso) } else { rtl };
+        crate::fallback::position_marks(font, &buf, &mut pos, crate::fallback::Dir { backward: rtl, horizontal: !vertical, lig_rtl, adjust });
     }
     // invisible characters: a glyph that is still one such character alone
     let space = font.glyph(' ');
@@ -380,8 +411,13 @@ pub(crate) enum NormMode {
 /// Arabic's SHADDA first (Unicode's normalization FAQ 8, 9), Telugu's length marks before the virama,
 /// Thai's SARA U and UU before PHINTHU, Tibetan's sign u before sign i. Others as Unicode says.
 pub(crate) fn modified_class(c: char) -> u8 {
+    modify_class(ucd::combining_class(c))
+}
+
+/// `modified_class` of a combining class.
+pub(crate) fn modify_class(ccc: u8) -> u8 {
     const HEBREW_ARABIC: [u8; 27] = [22, 15, 16, 17, 23, 18, 19, 20, 21, 14, 24, 12, 25, 13, 10, 11, 26, 28, 29, 30, 31, 32, 33, 27, 34, 35, 36];
-    match ucd::combining_class(c) {
+    match ccc {
         k @ 10..=36 => HEBREW_ARABIC[(k - 10) as usize],
         84 => 4,
         91 => 5,
@@ -399,12 +435,24 @@ fn is_variation_selector(c: char) -> bool {
     matches!(c, '\u{180B}'..='\u{180D}' | '\u{180F}' | '\u{FE00}'..='\u{FE0F}' | '\u{E0100}'..='\u{E01EF}')
 }
 
-/// One character being normalized: itself, its cluster, its (modified) combining class.
+/// One character being normalized: itself, its cluster, its (modified) combining class, and whether it
+/// stands for another (a Thai private-use form: its class and kind are the other's).
 #[derive(Clone, Copy)]
 struct Nc {
     c: char,
     cl: usize,
     cc: u8,
+    m: bool,
+}
+
+/// The character whose properties `c` has: itself, or for a Thai private-use form put there by the
+/// shaper (`mapped`), the Thai character it stands for.
+pub(crate) fn props_of(c: char, mapped: bool) -> char {
+    if mapped {
+        crate::thai::origin(c).unwrap_or(c)
+    } else {
+        c
+    }
 }
 
 /// Decomposes `ab` into `out` the way HarfBuzz does: the second part must be in the font; the first is
@@ -415,7 +463,7 @@ fn decompose_into(font: &Font, dec: fn(char) -> Option<(char, Option<char>)>, ab
     if b.is_some_and(|b| !font.has(b)) {
         return 0;
     }
-    let push = |out: &mut Vec<Nc>, c: char| out.push(Nc { c, cl, cc: modified_class(c) });
+    let push = |out: &mut Vec<Nc>, c: char| out.push(Nc { c, cl, cc: modified_class(c), m: false });
     let has_a = font.has(a);
     if shortest && has_a {
         push(out, a);
@@ -443,17 +491,25 @@ fn decompose_into(font: &Font, dec: fn(char) -> Option<(char, Option<char>)>, ab
 /// clusters of what moved made one; Arabic's modifier marks go first (UAX #53); then a mark is composed
 /// with its letter when the font draws the composite, the clusters between made one. Linear: a run of
 /// more than 32 marks is left as it is.
-pub(crate) fn normalize(font: &Font, chars: &mut Vec<(char, usize)>, rules: &NormRules) {
+///
+/// `mapped` (empty, or one flag per character) marks Thai private-use forms the shaper put there: they
+/// keep their place by their origin's class (`props_of`); it is reordered with the characters.
+pub(crate) fn normalize(font: &Font, chars: &mut Vec<(char, usize)>, mapped: &mut Vec<bool>, rules: &NormRules) {
     let (mode, arabic, dec) = (rules.mode, rules.arabic, rules.decompose);
     let n = chars.len();
-    let is_mark = |i: usize| ucd::mark(chars[i].0);
+    let tagged = mapped.len() == n && mapped.iter().any(|&m| m);
+    let m_at = |i: usize| tagged && mapped[i];
+    let is_mark = |i: usize| ucd::mark(props_of(chars[i].0, m_at(i)));
     let mut v: Vec<Nc> = Vec::with_capacity(n + n / 4);
     let mut all_simple = true;
-    let decompose_one = |v: &mut Vec<Nc>, (c, cl): (char, usize), shortest: bool| {
-        if shortest && font.has(c) {
-            v.push(Nc { c, cl, cc: modified_class(c) });
+    let decompose_one = |v: &mut Vec<Nc>, (c, cl): (char, usize), m: bool, shortest: bool| {
+        if m {
+            // a private-use form: never decomposed, its origin's class
+            v.push(Nc { c, cl, cc: modified_class(props_of(c, true)), m: true });
+        } else if shortest && font.has(c) {
+            v.push(Nc { c, cl, cc: modified_class(c), m: false });
         } else if decompose_into(font, dec, c, cl, shortest, v, 0) == 0 {
-            v.push(Nc { c, cl, cc: modified_class(c) });
+            v.push(Nc { c, cl, cc: modified_class(c), m: false });
         }
     };
     let short = mode == NormMode::Composed;
@@ -468,7 +524,7 @@ pub(crate) fn normalize(font: &Font, chars: &mut Vec<(char, usize)>, rules: &Nor
             end -= 1;
         }
         while idx < end {
-            decompose_one(&mut v, chars[idx], short);
+            decompose_one(&mut v, chars[idx], m_at(idx), short);
             idx += 1;
         }
         if idx == n {
@@ -481,10 +537,10 @@ pub(crate) fn normalize(font: &Font, chars: &mut Vec<(char, usize)>, rules: &Nor
             end += 1;
         }
         if chars[idx..end].iter().any(|c| is_variation_selector(c.0)) {
-            v.extend(chars[idx..end].iter().map(|&(c, cl)| Nc { c, cl, cc: modified_class(c) }));
+            v.extend((idx..end).map(|k| Nc { c: chars[k].0, cl: chars[k].1, cc: modified_class(props_of(chars[k].0, m_at(k))), m: m_at(k) }));
         } else {
             for k in idx..end {
-                decompose_one(&mut v, chars[k], false);
+                decompose_one(&mut v, chars[k], m_at(k), false);
             }
         }
         idx = end;
@@ -525,9 +581,9 @@ pub(crate) fn normalize(font: &Font, chars: &mut Vec<(char, usize)>, rules: &Nor
         let mut starter: Option<usize> = None;
         for r in 0..v.len() {
             let cur = v[r];
-            if let Some(s) = starter.filter(|_| ucd::mark(cur.c)) {
+            if let Some(s) = starter.filter(|_| ucd::mark(props_of(cur.c, cur.m)) && !cur.m) {
                 if s == w - 1 || v[w - 1].cc < cur.cc {
-                    if let Some(k) = (rules.compose)(v[s].c, cur.c).filter(|&k| font.has(k)) {
+                    if let Some(k) = (rules.compose)(v[s].c, cur.c).filter(|&k| !v[s].m && font.has(k)) {
                         v[w] = cur;
                         merge_out(&mut v, s, w + 1, r + 1);
                         v[s].c = k;
@@ -546,6 +602,12 @@ pub(crate) fn normalize(font: &Font, chars: &mut Vec<(char, usize)>, rules: &Nor
     }
     chars.clear();
     chars.extend(v.iter().map(|x| (x.c, x.cl)));
+    if tagged {
+        mapped.clear();
+        mapped.extend(v.iter().map(|x| x.m));
+    } else {
+        mapped.clear();
+    }
 }
 
 /// While composing: the written `v[start..end]` (the last being the mark composed away) made one
@@ -862,20 +924,118 @@ pub(crate) struct Compiled {
     complex: Complex,
     stages: Vec<(Vec<(u16, u32, Feat)>, Pause)>,
     gpos: Vec<u16>,
-    gpos_kerns: bool,
-    kern_on: bool,
+    /// The `kern` table is applied (no kerning in GPOS, kerning on, a shaper that places by fallback).
+    kern: bool,
+    /// Shaped by `morx` (GSUB and the script's own shaper off).
+    morx: bool,
+    /// HarfBuzz's Thai shaper: SARA AM split, the private-use forms of a font without Thai GSUB.
+    thai: bool,
+    zero: Zero,
+    /// Marks moved back by their width when zeroed (nothing else places them).
+    adjust: bool,
+    /// Marks placed by their boxes (no GPOS).
+    fallback_marks: bool,
+}
+
+/// When marks lose their widths.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum Zero {
+    None,
+    Early,
+    Late,
+}
+
+/// HarfBuzz's shapers, for what each does around GSUB and GPOS.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Kind {
+    Default,
+    Arabic,
+    Thai,
+    Hebrew,
+    Hangul,
+    Indic,
+    Khmer,
+    Myanmar,
+    Use,
+    /// What a script's own shaper becomes when `morx` shapes it.
+    Dumber,
+}
+
+/// The scripts of the Universal Shaping Engine.
+const USE_SCRIPTS: [&[u8; 4]; 87] = [
+    b"Tibt", b"Mong", b"Sinh", b"Buhd", b"Hano", b"Tglg", b"Tagb", b"Limb", b"Tale", b"Bugi", b"Khar", b"Sylo", b"Tfng", b"Bali", b"Nkoo",
+    b"Phag", b"Cham", b"Kali", b"Lepc", b"Rjng", b"Saur", b"Sund", b"Egyp", b"Java", b"Kthi", b"Mtei", b"Lana", b"Tavt", b"Batk", b"Brah",
+    b"Mand", b"Cakm", b"Plrd", b"Shrd", b"Takr", b"Dupl", b"Gran", b"Khoj", b"Sind", b"Mahj", b"Mani", b"Modi", b"Hmng", b"Phlp", b"Sidd",
+    b"Tirh", b"Ahom", b"Mult", b"Adlm", b"Bhks", b"Marc", b"Newa", b"Gonm", b"Soyo", b"Zanb", b"Dogr", b"Gong", b"Rohg", b"Maka", b"Medf",
+    b"Sogo", b"Sogd", b"Elym", b"Nand", b"Hmnp", b"Wcho", b"Chrs", b"Diak", b"Kits", b"Yezi", b"Cpmn", b"Ougr", b"Tnsa", b"Toto", b"Vith",
+    b"Kawi", b"Nagm", b"Gara", b"Gukh", b"Krai", b"Onao", b"Sunu", b"Todr", b"Tutg", b"Berf", b"Sidt", b"Tayo",
+];
+/// The rest of them (Unicode 17 and 18).
+const USE_SCRIPTS_2: [&[u8; 4]; 4] = [b"Tols", b"Jurc", b"Pcun", b"Seal"];
+
+/// Scripts written right to left: for a ligature's components in a vertical run.
+const RTL_SCRIPTS: [&[u8; 4]; 34] = [
+    b"Arab", b"Hebr", b"Syrc", b"Thaa", b"Cprt", b"Khar", b"Phnx", b"Nkoo", b"Lydi", b"Avst", b"Armi", b"Phli", b"Prti", b"Sarb", b"Orkh",
+    b"Samr", b"Mand", b"Merc", b"Mero", b"Mani", b"Mend", b"Nbat", b"Narb", b"Palm", b"Phlp", b"Hatr", b"Adlm", b"Rohg", b"Sogo", b"Sogd",
+    b"Elym", b"Chrs", b"Yezi", b"Ougr",
+];
+
+/// The `kern` table's subtables: (any a state machine, any across the line).
+fn kern_kinds(t: &[u8]) -> (bool, bool) {
+    use crate::u16be;
+    let (mut machine, mut cross) = (false, false);
+    if u16be(t, 0) == 0 {
+        let mut at = 4;
+        for _ in 0..u16be(t, 2).min(64) {
+            let (len, coverage) = (u16be(t, at + 2) as usize, u16be(t, at + 4));
+            machine |= coverage >> 8 == 1;
+            cross |= coverage & 4 != 0;
+            at += len.max(6);
+        }
+    } else if crate::u32be(t, 0) == 0x0001_0000 {
+        let mut at = 8;
+        for _ in 0..crate::u32be(t, 4).min(64) {
+            let (len, coverage) = (crate::u32be(t, at) as usize, u16be(t, at + 4));
+            machine |= coverage & 0xFF == 1;
+            cross |= coverage & 0x4000 != 0;
+            at += len.max(8);
+        }
+    }
+    (machine, cross)
 }
 
 fn compile(font: &Font, iso: [u8; 4], rtl: bool, vertical: bool, o: &ShapeOptions) -> Compiled {
     let scripts = script_tags(iso);
-    // joining scripts are joined when set horizontally, and (but Arabic) when the font knows the script
-    let joining = JOINING_SCRIPTS.contains(&&iso) && !vertical && (iso == *b"Arab" || font_has_script(font, &scripts));
     let gdef = font.table(b"GDEF").unwrap_or(&[]);
-    let gsub = font.table(b"GSUB").map(|t| Table::new(t, gdef, false).right_to_left(rtl));
+    let gsub_t = font.table(b"GSUB");
+    // Apple's `morx` shapes the font when it has one, horizontally (or with no GSUB); one broken font's
+    // table is passed over (HarfBuzz's list: AALMAGHRIBI.ttf, by the lengths of its morx, GSUB and GDEF)
+    let morx = font.table(b"morx").is_some_and(|m| (m.len(), gsub_t.map_or(0, |t| t.len()), gdef.len()) != (19892, 2794, 340)) && (!vertical || gsub_t.is_none());
+    let gsub = gsub_t.filter(|_| !morx).map(|t| Table::new(t, gdef, false).right_to_left(rtl));
+    // joining scripts are joined when set horizontally, and (but Arabic) when the font knows the script
+    let joining = !morx && JOINING_SCRIPTS.contains(&&iso) && !vertical && (iso == *b"Arab" || font_has_script(font, &scripts));
     // Indic scripts take the Indic shaper unless the font was made for no script (DFLT, latn) or for
     // the Universal Shaping Engine (dev3...: not here yet, so shaped as other scripts)
-    let chosen = gsub.as_ref().and_then(|g| g.chosen_script(&scripts));
-    let complex = if indic::serves(&iso) && !chosen.is_some_and(|t| &t == b"DFLT" || &t == b"latn" || t[3] == b'3') {
+    let chosen = gsub_t.map(|t| Table::new(t, gdef, false)).and_then(|g| g.chosen_script(&scripts));
+    let generic = chosen.is_some_and(|t| &t == b"DFLT" || &t == b"latn");
+    let kind = match &iso {
+        b"Arab" if !vertical => Kind::Arabic,
+        b"Syrc" if !vertical && chosen.is_some_and(|t| &t != b"DFLT") => Kind::Arabic,
+        b"Thai" | b"Laoo" => Kind::Thai,
+        b"Hang" => Kind::Hangul,
+        b"Hebr" => Kind::Hebrew,
+        b"Khmr" => Kind::Khmer,
+        b"Mymr" if generic || chosen.is_some_and(|t| &t == b"mymr") => Kind::Default,
+        b"Mymr" => Kind::Myanmar,
+        s if indic::serves(s) && generic => Kind::Default,
+        s if indic::serves(s) && chosen.is_some_and(|t| t[3] == b'3') => Kind::Use,
+        s if indic::serves(s) => Kind::Indic,
+        s if (USE_SCRIPTS.contains(&s) || USE_SCRIPTS_2.contains(&s)) && !generic => Kind::Use,
+        _ => Kind::Default,
+    };
+    let complex = if morx {
+        Complex::None
+    } else if indic::serves(&iso) && !chosen.is_some_and(|t| &t == b"DFLT" || &t == b"latn" || t[3] == b'3') {
         Complex::Indic(indic::Plan::new(font, gsub.as_ref(), iso, &scripts, o.language))
     } else if iso == *b"Khmr" {
         Complex::Khmer(khmer::Plan::new(gsub.as_ref(), &scripts, o.language))
@@ -909,7 +1069,25 @@ fn compile(font: &Font, iso: [u8; 4], rtl: bool, vertical: bool, o: &ShapeOption
         gpos = g.lookups_for(&scripts, o.language, &gfeats).into_iter().map(|l| l.0).collect();
     }
     let kern_on = !vertical && gfeats.iter().rev().find(|f| &f.0 == b"kern").is_some_and(|f| f.1 != 0);
-    Compiled { joining, complex, stages, gpos, gpos_kerns, kern_on }
+    // which of HarfBuzz's shapers, and what it does around the tables
+    let kind = if morx && kind != Kind::Default { Kind::Dumber } else { kind };
+    let (zero, fallback_position) = match kind {
+        Kind::Default | Kind::Arabic | Kind::Hebrew => (Zero::Late, true),
+        Kind::Thai => (Zero::Late, false),
+        Kind::Hangul => (Zero::None, true),
+        Kind::Myanmar | Kind::Use => (Zero::Early, false),
+        Kind::Indic | Kind::Khmer | Kind::Dumber => (Zero::None, false),
+    };
+    let apply_gpos = font.table(b"GPOS").is_some();
+    let kern_t = font.table(b"kern");
+    let (machine, cross) = kern_t.map(kern_kinds).unwrap_or((false, false));
+    let apply_kern = kern_t.is_some() && !(gpos_kerns && apply_gpos) && fallback_position;
+    let zero = if apply_kern && machine { Zero::None } else { zero };
+    let adjust = !apply_gpos && (!apply_kern || !cross);
+    let fallback_marks = adjust && fallback_position;
+    // (Apple Color Emoji's sequences: no moving back when morx shapes)
+    let adjust = adjust && !morx;
+    Compiled { joining, complex, stages, gpos, kern: apply_kern && kern_on, morx, thai: kind == Kind::Thai, zero, adjust, fallback_marks }
 }
 
 /// The shapers that reorder syllables.

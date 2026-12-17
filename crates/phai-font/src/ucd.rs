@@ -148,6 +148,10 @@ pub fn default_ignorable(c: char) -> bool {
 pub fn nonspacing_mark(c: char) -> bool {
     flags(c) & 512 != 0
 }
+/// General_Category Mn alone: what HarfBuzz takes for a mark when a font has no glyph classes.
+pub fn mn(c: char) -> bool {
+    flags(c) & 8192 != 0
+}
 /// General_Category Mn, Me or Mc: any combining mark.
 pub fn mark(c: char) -> bool {
     flags(c) & (512 | 1024) != 0

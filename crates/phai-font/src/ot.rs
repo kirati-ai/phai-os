@@ -37,6 +37,12 @@ pub struct Info {
     pub ipos: u8,
     /// Its character is a letter, a mark or a format character (`ucd::letter_mark_or_format`).
     pub letter: bool,
+    /// Its character's (modified) combining class, and whether it is a combining mark (Mn, Mc, Me): for
+    /// placing marks by their boxes when the font has no GPOS.
+    pub cc: u8,
+    pub umark: bool,
+    /// Its character is a nonspacing mark (General_Category Mn).
+    pub mn: bool,
 }
 
 pub const SUBSTITUTED: u8 = 1;

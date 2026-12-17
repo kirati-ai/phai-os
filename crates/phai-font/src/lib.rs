@@ -24,6 +24,9 @@ pub mod linebreak;
 pub mod grapheme;
 pub mod shaper;
 pub(crate) mod syllable;
+mod fallback;
+mod morx;
+mod thai;
 pub(crate) mod indic;
 pub(crate) mod khmer;
 pub(crate) mod myanmar;
@@ -509,6 +512,33 @@ impl Font {
         }
         let b = [i16be(d, 2), i16be(d, 4), i16be(d, 6), i16be(d, 8)];
         (b[0] <= b[2] && b[1] <= b[3]).then_some(b)
+    }
+
+    /// A glyph's left side bearing from `hmtx` (0 when the table has none for it).
+    pub fn left_bearing(&self, g: u16) -> i16 {
+        let Some(h) = self.table(b"hmtx") else { return 0 };
+        let n = self.num_hmetrics as usize;
+        let g = g as usize;
+        if g < n {
+            i16be(h, 4 * g + 2)
+        } else {
+            i16be(h, 4 * n + 2 * (g - n))
+        }
+    }
+
+    /// Where a glyph's ink is, as HarfBuzz gives it: (x bearing, y bearing, width, height), y up, height
+    /// below zero; the x bearing is `hmtx`'s left side bearing, the rest the `glyf` header's box. A glyph
+    /// with no outline has zero extents; None for a glyph the font does not have or a font without `glyf`.
+    pub fn extents(&self, g: u16) -> Option<(i32, i32, i32, i32)> {
+        if g >= self.num_glyphs || self.table(b"glyf").is_none() || self.table(b"loca").is_none() {
+            return None;
+        }
+        let d = self.glyph_data(g);
+        if d.len() < 10 || i16be(d, 0) == 0 {
+            return Some((0, 0, 0, 0));
+        }
+        let (x0, y0, x1, y1) = (i16be(d, 2) as i32, i16be(d, 4) as i32, i16be(d, 6) as i32, i16be(d, 8) as i32);
+        Some((self.left_bearing(g) as i32, y0.max(y1), (x1 - x0).abs(), y0.min(y1) - y0.max(y1)))
     }
 
     /// Everything a page's layout reads of a font's size, in font units ([`Metrics`]).

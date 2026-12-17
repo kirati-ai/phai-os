@@ -59,12 +59,11 @@ fn compare(dir_name: &str, fixtures: &[(&str, &str, phai_font::shaper::Direction
     let mut bad = vec![];
     for &(name, path, direction) in fixtures {
         // a font of the machine's (an absolute path) may be missing: its words are skipped
-        // "FILE|AAAA>BBBB": the font with its bytes AAAA made BBBB (a script tag hidden, to reach the old
-        // Indic specification in a font made for both)
-        let (path, swap) = match path.split_once('|') {
-            Some((p, w)) => (p, w.split_once('>')),
-            None => (path, None),
-        };
+        // "FILE|AAAA>BBBB|...": the font with its bytes AAAA made BBBB (a script tag hidden, to reach the
+        // old Indic specification in a font made for both; a table hidden, as GSUB and morx)
+        let mut parts = path.split('|');
+        let path = parts.next().unwrap();
+        let swaps: Vec<(&str, &str)> = parts.map(|w| w.split_once('>').unwrap()).collect();
         // "FILE#N": the N-th font of a collection
         let (path, index) = match path.split_once('#') {
             Some((p, n)) => (p, n.parse().unwrap()),
@@ -76,7 +75,7 @@ fn compare(dir_name: &str, fixtures: &[(&str, &str, phai_font::shaper::Direction
             continue;
         };
         let mut bytes = bytes;
-        if let Some((from, to)) = swap {
+        for &(from, to) in &swaps {
             for i in 0..bytes.len().saturating_sub(3) {
                 if &bytes[i..i + 4] == from.as_bytes() {
                     bytes[i..i + 4].copy_from_slice(to.as_bytes());
@@ -196,4 +195,25 @@ fn lao_matches_the_reference() {
     use phai_font::shaper::Direction::*;
     let (words, bad) = compare("lao-words", &[("LeelawUI", "C:/Windows/Fonts/LeelawUI.ttf", LeftToRight)]);
     assert!(bad.is_empty(), "{} of {words} differ:\n{}", bad.len(), bad.iter().take(40).cloned().collect::<Vec<_>>().join("\n"));
+}
+
+/// Thai in a font with no Thai GSUB (tests/thai-pua-words): TH Sarabun PSK, the font of Thai government
+/// documents, shapes Thai by Apple's `morx` (its shifted tone marks, tail-less letters); with that hidden
+/// too, by Windows' private-use glyphs chosen by the shaper (Microsoft's "Developing OpenType Fonts for
+/// Thai Script", the PUA table). Against HarfRust.
+#[test]
+fn thai_without_gsub_matches_the_reference() {
+    use phai_font::shaper::Direction::*;
+    let (words, bad) = compare(
+        "thai-pua-words",
+        &[
+            ("THSarabunPSK-Regular", "gpl/th-sarabun-psk/THSarabunPSK-Regular.ttf", LeftToRight),
+            ("THSarabunPSK-Bold", "gpl/th-sarabun-psk/THSarabunPSK-Bold.ttf", LeftToRight),
+            // the same with neither GSUB nor morx: the shaper's private-use forms alone
+            ("THSarabunPSK-Regular-pua", "gpl/th-sarabun-psk/THSarabunPSK-Regular.ttf|GSUB>XSUB|morx>xorx", LeftToRight),
+            ("THSarabunPSK-Bold-pua", "gpl/th-sarabun-psk/THSarabunPSK-Bold.ttf|GSUB>XSUB|morx>xorx", LeftToRight),
+        ],
+    );
+    assert!(words >= 500, "{words}");
+    assert!(bad.is_empty(), "{} of {words} differ:\n{}", bad.len(), bad.iter().take(30).cloned().collect::<Vec<_>>().join("\n"));
 }
