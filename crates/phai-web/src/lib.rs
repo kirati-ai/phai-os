@@ -665,6 +665,8 @@ pub fn mime(path: &str) -> &'static str {
         "gif" => "image/gif",
         "webp" => "image/webp",
         "avif" => "image/avif",
+        "heic" => "image/heic",
+        "heif" => "image/heif",
         "ico" => "image/vnd.microsoft.icon",
         "pdf" => "application/pdf",
         "zip" => "application/zip",

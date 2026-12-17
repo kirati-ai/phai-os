@@ -202,7 +202,7 @@ pub fn kind_of(name: &str, dir: bool) -> Kind {
     match ext.as_str() {
         "png" => Kind { picture: true, ..k("รูป PNG", "file-image", Opener::View) },
         "jpg" | "jpeg" => Kind { picture: true, ..k("รูป JPEG", "file-image", Opener::View) },
-        "gif" | "bmp" | "webp" | "avif" | "tif" | "tiff" | "ico" | "cur" | "dds" | "jxr" | "wdp" | "hdp" => k("รูป", "file-image", Opener::View),
+        "gif" | "bmp" | "webp" | "avif" | "heic" | "heif" | "hif" | "tif" | "tiff" | "ico" | "cur" | "dds" | "jxr" | "wdp" | "hdp" => k("รูป", "file-image", Opener::View),
         // a camera's raw: ดูรูป opens it (phai-image, Studio's docs/dng.md); no thumbnail drawn,
         // as a whole raw is seconds to make
         "dng" => k("รูปดิบจากกล้อง", "file-image", Opener::View),
@@ -1470,6 +1470,7 @@ mod tests {
             assert_eq!(kind_of(name, false).opener, Opener::View, "{name}");
         }
         assert_eq!(kind_of("IMG_0001.DNG", false).words, "รูปดิบจากกล้อง");
+        assert_eq!(kind_of("IMG_0002.HEIC", false).opener, Opener::View);
         assert_eq!(kind_of("งบ 2570.xlsx", false).opener, Opener::Calc);
         assert_eq!(kind_of("setup.exe", false).opener, Opener::Windows);
         // Phai's own program first, a temporary one when it is missing, none: its name told
