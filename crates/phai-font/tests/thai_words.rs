@@ -494,3 +494,19 @@ fn hangul_matches_the_reference() {
     );
     assert!(bad.is_empty(), "{} of {words} differ:\n{}", bad.len(), bad.iter().take(30).cloned().collect::<Vec<_>>().join("\n"));
 }
+
+/// `shape_into` gives what `shape` gives, into a vector reused from run to run (emptied first, whatever
+/// it held), and nothing for no text.
+#[test]
+fn shape_into_a_reused_vector_matches_shape() {
+    use phai_font::shaper::shape_into;
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let font = Font::parse(std::fs::read(dir.join("../../assets/fonts/NotoSansThai-Regular.ttf")).unwrap()).unwrap();
+    let words = std::fs::read_to_string(dir.join("tests/thai-words/words.txt")).unwrap();
+    let mut out = Vec::new();
+    let o = ShapeOptions::default();
+    for w in words.lines().filter(|l| !l.is_empty() && !l.starts_with('#')).chain(["", "ภาษาไทย ภาษาไทย ภาษาไทย"]) {
+        shape_into(&font, w, &o, &mut out);
+        assert_eq!(out, shape(&font, w, &o), "{w}");
+    }
+}

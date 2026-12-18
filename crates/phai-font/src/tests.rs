@@ -324,6 +324,55 @@ fn every_extension_subtable_is_followed() {
     }
 }
 
+/// The coverages kept as tables indexed by glyph answer every glyph as the search over the coverage,
+/// for every subtable of GSUB and GPOS in the fonts at hand; a coverage that is not well formed, or
+/// spans too many glyphs, gets no table (and is searched as before).
+#[test]
+fn every_coverage_table_answers_as_the_search() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts");
+    let mut fonts: Vec<std::path::PathBuf> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "ttf" || e == "otf")).collect();
+    fonts.extend(["C:/Windows/Fonts/arial.ttf", "C:/Windows/Fonts/LeelawUI.ttf", "C:/Windows/Fonts/tahoma.ttf"].map(std::path::PathBuf::from).into_iter().filter(|p| p.exists()));
+    let mut tables = 0;
+    for path in &fonts {
+        let f = Font::parse(std::fs::read(path).unwrap()).unwrap();
+        for (tag, gpos) in [(b"GSUB", false), (b"GPOS", true)] {
+            if let Some(t) = f.table(tag) {
+                tables += crate::ot::check_dense(t, gpos);
+            }
+        }
+    }
+    assert!(tables > 100, "{tables} tables in {} fonts", fonts.len());
+    // format 1: glyphs 5, 7, 9; format 2: 10-12 from 0, 20-21 from 3
+    let f1 = [0, 1, 0, 3, 0, 5, 0, 7, 0, 9];
+    let f2 = [0, 2, 0, 2, 0, 10, 0, 12, 0, 0, 0, 20, 0, 21, 0, 3];
+    for t in [&f1[..], &f2[..]] {
+        let d = crate::ot::dense_of(t).unwrap();
+        for g in 0..=u16::MAX {
+            assert_eq!(d[g as usize], crate::ot::coverage(t, g), "glyph {g}");
+        }
+    }
+    // not rising, the same glyph twice, ranges overlapping or backwards, too wide, a lying count, a short
+    // table: no table
+    assert!(crate::ot::dense_of(&[0, 1, 0, 2, 0, 9, 0, 5]).is_none());
+    assert!(crate::ot::dense_of(&[0, 1, 0, 2, 0, 9, 0, 9]).is_none());
+    assert!(crate::ot::dense_of(&[0, 2, 0, 2, 0, 10, 0, 12, 0, 0, 0, 12, 0, 13, 0, 3]).is_none());
+    assert!(crate::ot::dense_of(&[0, 2, 0, 1, 0, 12, 0, 10, 0, 0]).is_none());
+    assert!(crate::ot::dense_of(&[0, 1, 0, 2, 0, 1, 0x20, 1]).is_none()); // 8,193 glyphs wide
+    assert!(crate::ot::dense_of(&[0, 1, 0, 2, 0, 1, 0x20, 0]).is_some());
+    assert!(crate::ot::dense_of(&[0, 2, 0, 1, 0, 0, 0, 1, 0xFF, 0xFF]).is_none());
+    assert_eq!(crate::ot::dense_of(&[0, 1, 0xFF, 0xFF, 0, 4]).map(|d| d[4]), Some(Some(0)));
+    assert!(crate::ot::dense_of(&[0, 1, 0, 0]).is_none());
+    // class definitions of format 2: 10-12 class 4, 20 class 1; too wide, overlapping, format 1: none
+    let cd = [0, 2, 0, 2, 0, 10, 0, 12, 0, 4, 0, 20, 0, 20, 0, 1];
+    let d = crate::ot::dense_classes_of(&cd).unwrap();
+    for g in 0..=u16::MAX {
+        assert_eq!(d[g as usize], crate::ot::class_of(&cd, g), "glyph {g}");
+    }
+    assert!(crate::ot::dense_classes_of(&[0, 2, 0, 1, 0, 0, 0xFF, 0xFF, 0, 1]).is_none());
+    assert!(crate::ot::dense_classes_of(&[0, 2, 0, 2, 0, 10, 0, 12, 0, 4, 0, 11, 0, 20, 0, 1]).is_none());
+    assert!(crate::ot::dense_classes_of(&[0, 1, 0, 10, 0, 1, 0, 3]).is_none());
+}
+
 /// GDEF's classes kept for each glyph (`Font::gdef_classes`) are what the class definitions give, for
 /// every glyph.
 #[test]

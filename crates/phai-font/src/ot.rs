@@ -178,33 +178,148 @@ pub struct Lookup<'a> {
     filter: u16,
     /// The table the subtables' offsets count from.
     t: &'a [u8],
-    subs: Subs<'a>,
+    /// Its subtables: read once for the font, with digests and coverage tables, or read now (each
+    /// digest everything, no tables).
+    subs: std::borrow::Cow<'a, [Sub]>,
+    /// The coverage tables of the subtables (`Sub::dense`).
+    pool: &'a [u16],
 }
 
-/// A lookup's subtables: read once for the font, with digests, or read now (no digests).
-enum Subs<'a> {
-    Cached(&'a [Sub]),
-    Read(Vec<&'a [u8]>),
+/// A coverage as a table indexed by glyph (`dense`): index `g - lo` holds the coverage index, or
+/// `u16::MAX` for a glyph not covered. Empty: not made, the coverage itself is searched.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Dense<'a> {
+    lo: u16,
+    idx: &'a [u16],
+}
+
+impl Dense<'_> {
+    /// The coverage index of `g` in the coverage `t` (whose table this is, when there is one).
+    #[inline]
+    fn find(self, t: &[u8], g: u16) -> Option<usize> {
+        if self.idx.is_empty() {
+            return coverage(t, g);
+        }
+        match self.idx.get(g.wrapping_sub(self.lo) as usize) {
+            Some(&k) if k != u16::MAX => Some(k as usize),
+            _ => None,
+        }
+    }
+
+    /// The class of `g` in the class definitions `t` (whose table this is, when there is one).
+    #[inline]
+    fn class(self, t: &[u8], g: u16) -> u16 {
+        if self.idx.is_empty() {
+            return class_of(t, g);
+        }
+        self.idx.get(g.wrapping_sub(self.lo) as usize).copied().unwrap_or(0)
+    }
+}
+
+/// The widest coverage or class definition made a table (glyphs from the first to the last), and the
+/// most entries of all a GSUB's or GPOS's tables together: four for each byte of the table, at least
+/// `DENSE_LEAST` (a small table's marks need them all) and at most `DENSE_ALL` (512 KB).
+const DENSE_SPAN: usize = 8192;
+const DENSE_LEAST: usize = 1 << 16;
+const DENSE_ALL: usize = 1 << 18;
+
+/// Coverage `t` as a table (`Dense`) appended to `pool`: (lo, len, start), or None when it is not well
+/// formed (glyphs or ranges not strictly rising), spans more than `DENSE_SPAN` glyphs, or the pool would
+/// pass `room` entries. A well-formed coverage's table answers every glyph as the binary search over it
+/// does.
+fn make_dense(t: &[u8], pool: &mut Vec<u16>, room: usize, work: &mut usize) -> Option<(u16, u16, u32)> {
+    let n = u16be(t, 2) as usize;
+    let mut set: Vec<(u16, u16, usize)> = Vec::new(); // (first, last, index of first)
+    match u16be(t, 0) {
+        1 => {
+            let n = n.min(t.len().saturating_sub(4) / 2);
+            for k in 0..n {
+                let g = u16be(t, 4 + k * 2);
+                set.push((g, g, k));
+            }
+        }
+        2 => set = ranges(t)?,
+        _ => return None,
+    }
+    // an index past u16 (a lying count) cannot be kept: searched instead
+    if set.iter().any(|&(a, b, i)| i + (b - a) as usize >= u16::MAX as usize) {
+        return None;
+    }
+    fill(&set, u16::MAX, |(a, _, i), g| (i + (g - a) as usize) as u16, pool, room, work)
+}
+
+/// Class definitions `t` of format 2 as a table (`Dense::class`), as `make_dense` (format 1 is a table
+/// already, read as it is).
+fn make_dense_classes(t: &[u8], pool: &mut Vec<u16>, room: usize, work: &mut usize) -> Option<(u16, u16, u32)> {
+    if u16be(t, 0) != 2 {
+        return None;
+    }
+    fill(&ranges(t)?, 0, |(_, _, class), _| class as u16, pool, room, work)
+}
+
+/// The ranges (first, last, value) of a coverage or class definitions of format 2, as many as the table
+/// holds; None when one runs backwards.
+fn ranges(t: &[u8]) -> Option<Vec<(u16, u16, usize)>> {
+    let n = (u16be(t, 2) as usize).min(t.len().saturating_sub(4) / 6);
+    (0..n)
+        .map(|k| {
+            let (a, b, v) = (u16be(t, 4 + k * 6), u16be(t, 6 + k * 6), u16be(t, 8 + k * 6) as usize);
+            (a <= b).then_some((a, b, v))
+        })
+        .collect()
+}
+
+/// The table of `set` (rising, not overlapping: else None) in `pool`, `none` for the glyphs between.
+fn fill(set: &[(u16, u16, usize)], none: u16, value: impl Fn((u16, u16, usize), u16) -> u16, pool: &mut Vec<u16>, room: usize, work: &mut usize) -> Option<(u16, u16, u32)> {
+    // rising first, so the last ends after the first starts
+    if set.windows(2).any(|w| w[1].0 <= w[0].1) {
+        return None;
+    }
+    let (&(lo, _, _), &(_, hi, _)) = (set.first()?, set.last()?);
+    let span = (hi - lo) as usize + 1;
+    if span > DENSE_SPAN || pool.len() + span > room || *work < span {
+        return None;
+    }
+    *work -= span;
+    let start = pool.len();
+    pool.resize(start + span, none);
+    for &r in set {
+        for g in r.0..=r.1 {
+            pool[start + (g - lo) as usize] = value(r, g);
+        }
+    }
+    Some((lo, span as u16, start as u32))
 }
 
 /// One subtable of a lookup: where it is in the table (after an extension), and the glyphs it can start at.
 #[derive(Debug, Clone, Copy)]
 pub struct Sub {
+    /// Where it is in the table (u32::MAX: nowhere, read as empty).
     off: u32,
     digest: Digest,
+    /// The coverage at offset 2 and, for mark attachment, the one at 4 (the bases'), or for pairs of
+    /// format 2 their two class definitions (at 8 and 10, the second here third), as tables in the
+    /// lookup's pool: (lo, len, start); len 0 none.
+    dense: [(u16, u16, u32); 3],
 }
 
 impl<'a> Lookup<'a> {
-    /// The subtables with their digests.
-    fn subtables(&self) -> impl Iterator<Item = (&'a [u8], Digest)> + '_ {
-        let n = match &self.subs {
-            Subs::Cached(c) => c.len(),
-            Subs::Read(v) => v.len(),
-        };
-        (0..n).map(move |k| match &self.subs {
-            Subs::Cached(c) => (from(self.t, c[k].off as usize), c[k].digest),
-            Subs::Read(v) => (v[k], Digest::ALL),
-        })
+    /// The subtables.
+    fn subtables(&self) -> impl Iterator<Item = &'a [u8]> + '_ {
+        self.subs.iter().map(|sub| from(self.t, sub.off as usize))
+    }
+
+    /// Subtable `sub`'s data.
+    #[inline]
+    fn data(&self, sub: &Sub) -> &'a [u8] {
+        from(self.t, sub.off as usize)
+    }
+
+    /// Subtable `sub`'s coverage table `k` (`Sub::dense`; none: empty).
+    #[inline]
+    fn dense(&self, sub: &Sub, k: usize) -> Dense<'a> {
+        let (lo, len, at) = sub.dense[k];
+        Dense { lo, idx: self.pool.get(at as usize..at as usize + len as usize).unwrap_or(&[]) }
     }
 }
 
@@ -215,7 +330,13 @@ pub struct LookupInfo {
     flag: u16,
     filter: u16,
     digest: Digest,
+    /// For mark attachment, the glyphs a mark can attach to (the union of the bases', ligatures' or
+    /// marks' coverages at 4): a run with none of them has nothing for the lookup to do. Everything for
+    /// other kinds.
+    second: Digest,
     subs: Vec<Sub>,
+    /// The coverage tables of its subtables (`Sub::dense`).
+    pool: Box<[u16]>,
 }
 
 /// GSUB or GPOS.
@@ -319,6 +440,58 @@ impl Digest {
     }
 }
 
+/// For tests: every coverage table made for `t`'s lookups answers every glyph as the search over the
+/// coverage itself; the number of tables checked.
+#[cfg(test)]
+pub(crate) fn check_dense(t: &[u8], gpos: bool) -> usize {
+    let mut n = 0;
+    for info in lookup_infos(t, gpos).iter().flatten() {
+        for sub in &info.subs {
+            let s = from(t, sub.off as usize);
+            for (k, &(lo, len, at)) in sub.dense.iter().enumerate() {
+                if len == 0 {
+                    continue;
+                }
+                let d = Dense { lo, idx: &info.pool[at as usize..at as usize + len as usize] };
+                // its span and a little either side (past those both say no), and the ends
+                let span = lo.saturating_sub(3)..=lo.saturating_add(len).saturating_add(3);
+                // a pair table of format 2 keeps its class definitions second and third
+                if gpos && info.kind == 2 && u16be(s, 0) == 2 && k > 0 {
+                    let cd = from(s, u16be(s, if k == 1 { 8 } else { 10 }) as usize);
+                    for g in span.chain([0, u16::MAX]) {
+                        assert_eq!(d.class(cd, g), class_of(cd, g), "glyph {g}");
+                    }
+                } else {
+                    let cov = from(s, u16be(s, 2 + k * 2) as usize);
+                    for g in span.chain([0, u16::MAX]) {
+                        assert_eq!(d.find(cov, g), coverage(cov, g), "glyph {g}");
+                    }
+                }
+                n += 1;
+            }
+        }
+    }
+    n
+}
+
+/// For tests: the table `make_dense_classes` makes of class definitions `t`, asked for every glyph.
+#[cfg(test)]
+pub(crate) fn dense_classes_of(t: &[u8]) -> Option<Vec<u16>> {
+    let mut pool = vec![];
+    let (lo, len, at) = make_dense_classes(t, &mut pool, DENSE_ALL, &mut usize::MAX.clone())?;
+    let d = Dense { lo, idx: &pool[at as usize..at as usize + len as usize] };
+    Some((0..=u16::MAX).map(|g| d.class(t, g)).collect())
+}
+
+/// For tests: the table `make_dense` makes of coverage `t` (empty: none), searched for every glyph.
+#[cfg(test)]
+pub(crate) fn dense_of(t: &[u8]) -> Option<Vec<Option<usize>>> {
+    let mut pool = vec![];
+    let (lo, len, at) = make_dense(t, &mut pool, DENSE_ALL, &mut usize::MAX.clone())?;
+    let d = Dense { lo, idx: &pool[at as usize..at as usize + len as usize] };
+    Some((0..=u16::MAX).map(|g| d.find(t, g)).collect())
+}
+
 /// Each lookup of a GSUB or GPOS table read once: its subtables (extensions followed) and the glyphs
 /// each can start at (its coverage; a context's first input coverage), the lookup's digest their union.
 /// What cannot be read is everything. Past a budget of work proportional to the table's size (a hostile
@@ -332,6 +505,7 @@ pub fn lookup_infos(t: &[u8], gpos: bool) -> Vec<Option<LookupInfo>> {
     let (context, chained) = if gpos { (7, 8) } else { (5, 6) };
     let base = ll.as_ptr() as usize - t.as_ptr() as usize;
     let mut out = Vec::with_capacity(n);
+    let mut dense_all = 0usize;
     for i in 0..n {
         let lo = u16be(ll, 2 + i * 2) as usize;
         let l = from(ll, lo);
@@ -346,7 +520,8 @@ pub fn lookup_infos(t: &[u8], gpos: bool) -> Vec<Option<LookupInfo>> {
         }
         work -= subs + 1;
         let is_ext = kind == ext;
-        let mut info = LookupInfo { kind, flag, filter, digest: Digest::default(), subs: Vec::with_capacity(subs) };
+        let mut info = LookupInfo { kind, flag, filter, digest: Digest::default(), second: Digest::default(), subs: Vec::with_capacity(subs), pool: Box::new([]) };
+        let mut pool = Vec::new();
         for k in 0..subs {
             let mut off = base + lo + u16be(l, 6 + k * 2) as usize;
             let mut real = kind;
@@ -378,8 +553,43 @@ pub fn lookup_infos(t: &[u8], gpos: bool) -> Vec<Option<LookupInfo>> {
                 d.add_coverage(from(s, cov as usize), &mut work);
             }
             info.digest.union(&d);
-            info.subs.push(Sub { off: off as u32, digest: d });
+            if gpos && (4..=6).contains(&real) && work > 0 {
+                let mut d2 = Digest::default();
+                d2.add_coverage(from(s, u16be(s, 4) as usize), &mut work);
+                info.second.union(&d2);
+            } else {
+                info.second = Digest::ALL;
+            }
+            // the coverages read at every glyph as tables: the first (at 2) of the kinds that have it there,
+            // and the bases' (at 4) of mark attachment
+            let mut dense = [(0, 0, 0); 3];
+            let first_at_2 = match (real, u16be(s, 0)) {
+                (k, 3) if k == context || k == chained => false,
+                (k, 1 | 2) if k == context || k == chained => true,
+                (k, _) => (1..=if gpos { 6 } else { 4 }).contains(&k),
+            };
+            let room = (t.len().saturating_mul(4)).clamp(DENSE_LEAST, DENSE_ALL).saturating_sub(dense_all);
+            if first_at_2 {
+                if let Some(d) = make_dense(from(s, u16be(s, 2) as usize), &mut pool, room, &mut work) {
+                    dense[0] = d;
+                }
+                if gpos && (4..=6).contains(&real) {
+                    if let Some(d) = make_dense(from(s, u16be(s, 4) as usize), &mut pool, room, &mut work) {
+                        dense[1] = d;
+                    }
+                }
+                if gpos && real == 2 && u16be(s, 0) == 2 {
+                    for (k, at) in [(1, 8), (2, 10)] {
+                        if let Some(d) = make_dense_classes(from(s, u16be(s, at) as usize), &mut pool, room, &mut work) {
+                            dense[k] = d;
+                        }
+                    }
+                }
+            }
+            info.subs.push(Sub { off: off as u32, digest: d, dense });
         }
+        dense_all += pool.len();
+        info.pool = pool.into_boxed_slice();
         out.push(Some(info));
     }
     out
@@ -436,7 +646,19 @@ impl<'a> Table<'a> {
         }
     }
 
+    /// Whether lookup `li` may apply to glyphs whose digest is `held`: asked before calling
+    /// `substitute_in` or `position_in`, so the many lookups with none of a short run's glyphs cost one
+    /// test each.
+    #[inline]
+    pub fn may_apply(&self, li: u16, held: &Digest) -> bool {
+        match self.infos.get(li as usize) {
+            Some(Some(l)) => l.digest.may_meet(held) && l.second.may_meet(held),
+            _ => true,
+        }
+    }
+
     /// The digest of lookup `li` (everything when it was not read before).
+    #[inline]
     fn digest(&self, li: u16) -> Digest {
         match self.infos.get(li as usize) {
             Some(Some(l)) => l.digest,
@@ -592,7 +814,7 @@ impl<'a> Table<'a> {
             if n != usize::MAX {
                 self.ops.set(n.saturating_sub(l.subs.len()));
             }
-            return Some(Lookup { kind: l.kind, flag: l.flag, filter: l.filter, t: self.t, subs: Subs::Cached(&l.subs) });
+            return Some(Lookup { kind: l.kind, flag: l.flag, filter: l.filter, t: self.t, subs: std::borrow::Cow::Borrowed(&l.subs), pool: &l.pool });
         }
         let ll = from(self.t, u16be(self.t, 8) as usize);
         if i >= u16be(ll, 0) {
@@ -621,9 +843,11 @@ impl<'a> Table<'a> {
                     continue; // the spec says they are all one kind; one that is not is left out
                 }
             }
-            subs.push(s);
+            // as an offset into the table (`from` gives every subtable up to the table's end)
+            let off = if s.is_empty() { u32::MAX } else { (s.as_ptr() as usize - self.t.as_ptr() as usize) as u32 };
+            subs.push(Sub { off, digest: Digest::ALL, dense: [(0, 0, 0); 3] });
         }
-        Some(Lookup { kind, flag, filter, t: self.t, subs: Subs::Read(subs) })
+        Some(Lookup { kind, flag, filter, t: self.t, subs: std::borrow::Cow::Owned(subs), pool: &[] })
     }
 
     /// Whether a glyph is passed over while matching after (or before) the first: 2 yes (the lookup's
@@ -831,7 +1055,7 @@ impl<'a> Table<'a> {
         let Some(&g0) = glyphs.first() else { return false };
         let n = glyphs.len();
         let cov = |s: &[u8], at: usize, g: u16| coverage(from(s, u16be(s, at) as usize), g).is_some();
-        let any = l.subtables().any(|(s, _)| {
+        let any = l.subtables().any(|s| {
             let fmt = u16be(s, 0);
             match (l.kind, fmt) {
                 (1..=3, _) | (8, _) => n == 1 && cov(s, 2, g0),
@@ -948,7 +1172,6 @@ impl<'a> Table<'a> {
         if !digest.may_meet(held.get_or_insert_with(|| buffer_digest(buf))) {
             return;
         }
-        *held = None;
         let Some(l) = self.lookup(li) else { return };
         self.alt.set(value.max(1));
         self.feat.set(*feat);
@@ -959,8 +1182,8 @@ impl<'a> Table<'a> {
             let mut i = buf.len();
             while i > 0 && self.ops.get() > 0 {
                 i -= 1;
-                if digest.may_have(buf[i].id) && !self.skip_props(&l, &buf[i]) && on(&buf[i]) {
-                    self.subst_at(&l, buf, i, 0);
+                if digest.may_have(buf[i].id) && !self.skip_props(&l, &buf[i]) && on(&buf[i]) && self.subst_at(&l, buf, i, 0).is_some() {
+                    *held = None; // the glyphs changed: their digest made again when next asked
                 }
             }
             return;
@@ -971,7 +1194,13 @@ impl<'a> Table<'a> {
                 i += 1;
                 continue;
             }
-            i = self.subst_at(&l, buf, i, 0).unwrap_or(i + 1);
+            i = match self.subst_at(&l, buf, i, 0) {
+                Some(next) => {
+                    *held = None; // the glyphs changed: their digest made again when next asked
+                    next
+                }
+                None => i + 1,
+            };
         }
     }
 
@@ -982,24 +1211,25 @@ impl<'a> Table<'a> {
         }
         self.syl.set(if self.feat.get().per_syllable { buf[i].syllable } else { 0 });
         let g = buf[i].id;
-        for (s, d) in l.subtables() {
-            if !d.may_have(g) {
+        for sub in l.subs.iter() {
+            if !sub.digest.may_have(g) {
                 continue;
             }
+            let (s, c1) = (l.data(sub), l.dense(sub, 0));
             if !self.step() {
                 return None;
             }
             let fmt = u16be(s, 0);
             match l.kind {
                 1 => {
-                    let Some(ci) = coverage(from(s, u16be(s, 2) as usize), g) else { continue };
+                    let Some(ci) = c1.find(from(s, u16be(s, 2) as usize), g) else { continue };
                     let ng = if fmt == 1 { g.wrapping_add(i16be(s, 4) as u16) } else { u16be(s, 6 + ci * 2) };
                     buf[i] = self.swap(&buf[i], ng);
                     return Some(i + 1);
                 }
                 3 => {
                     // alternate substitution: the alternate the feature's value names (1 the first)
-                    let Some(ci) = coverage(from(s, u16be(s, 2) as usize), g) else { continue };
+                    let Some(ci) = c1.find(from(s, u16be(s, 2) as usize), g) else { continue };
                     let set = from(s, u16be(s, 6 + ci * 2) as usize);
                     let n = u16be(set, 0) as u32;
                     let k = self.alt.get();
@@ -1046,7 +1276,7 @@ impl<'a> Table<'a> {
                     return Some(i + 1);
                 }
                 2 => {
-                    let Some(ci) = coverage(from(s, u16be(s, 2) as usize), g) else { continue };
+                    let Some(ci) = c1.find(from(s, u16be(s, 2) as usize), g) else { continue };
                     let seq = from(s, u16be(s, 6 + ci * 2) as usize);
                     let n = u16be(seq, 0) as usize;
                     if buf.len() + n > self.max_len.get() {
@@ -1070,7 +1300,7 @@ impl<'a> Table<'a> {
                     return Some(i + n);
                 }
                 4 => {
-                    let Some(ci) = coverage(from(s, u16be(s, 2) as usize), g) else { continue };
+                    let Some(ci) = c1.find(from(s, u16be(s, 2) as usize), g) else { continue };
                     let set = from(s, u16be(s, 6 + ci * 2) as usize);
                     'lig: for k in 0..u16be(set, 0) as usize {
                         if !self.step() {
@@ -1263,24 +1493,25 @@ impl<'a> Table<'a> {
         }
         self.syl.set(if self.feat.get().per_syllable { buf[i].syllable } else { 0 });
         let g = buf[i].id;
-        for (s, d) in l.subtables() {
-            if !d.may_have(g) {
+        for sub in l.subs.iter() {
+            if !sub.digest.may_have(g) {
                 continue;
             }
+            let (s, c1) = (l.data(sub), l.dense(sub, 0));
             if !self.step() {
                 return false;
             }
             let fmt = u16be(s, 0);
             match l.kind {
                 1 => {
-                    let Some(ci) = coverage(from(s, u16be(s, 2) as usize), g) else { continue };
+                    let Some(ci) = c1.find(from(s, u16be(s, 2) as usize), g) else { continue };
                     let vf = u16be(s, 4);
                     let at = if fmt == 1 { 6 } else { 8 + ci * vf.count_ones() as usize * 2 };
                     self.value(s, at, vf, &mut pos[i]);
                     return true;
                 }
                 2 => {
-                    let Some(ci) = coverage(from(s, u16be(s, 2) as usize), g) else { continue };
+                    let Some(ci) = c1.find(from(s, u16be(s, 2) as usize), g) else { continue };
                     let Some(j) = self.next(l, buf, i) else { return false };
                     let (vf1, vf2) = (u16be(s, 4), u16be(s, 6));
                     let (s1, s2) = (vf1.count_ones() as usize * 2, vf2.count_ones() as usize * 2);
@@ -1297,7 +1528,7 @@ impl<'a> Table<'a> {
                             }
                         }
                     } else {
-                        let (c1, c2) = (class_of(from(s, u16be(s, 8) as usize), g) as usize, class_of(from(s, u16be(s, 10) as usize), buf[j].id) as usize);
+                        let (c1, c2) = (l.dense(sub, 1).class(from(s, u16be(s, 8) as usize), g) as usize, l.dense(sub, 2).class(from(s, u16be(s, 10) as usize), buf[j].id) as usize);
                         let n2 = u16be(s, 14) as usize;
                         let r = 16 + (c1 * n2 + c2) * (s1 + s2);
                         self.value(s, r, vf1, &mut pos[i]);
@@ -1308,7 +1539,7 @@ impl<'a> Table<'a> {
                 3 => {
                     // cursive attachment: the glyph before's exit anchor meets this one's entry anchor
                     let cov = from(s, u16be(s, 2) as usize);
-                    let Some(ci) = coverage(cov, g) else { continue };
+                    let Some(ci) = c1.find(cov, g) else { continue };
                     let n = u16be(s, 4) as usize;
                     let rec = |k: usize, entry: bool| -> Option<(i32, i32)> {
                         if k >= n {
@@ -1319,7 +1550,7 @@ impl<'a> Table<'a> {
                     };
                     let Some((nx, ny)) = rec(ci, true) else { return false };
                     let Some(p) = self.prev(l, buf, i) else { return false };
-                    let Some((ex, ey)) = coverage(cov, buf[p].id).and_then(|pc| rec(pc, false)) else { return false };
+                    let Some((ex, ey)) = c1.find(cov, buf[p].id).and_then(|pc| rec(pc, false)) else { return false };
                     if self.rtl {
                         let d = ex + pos[p].x_off;
                         pos[p].x_adv -= d;
@@ -1344,7 +1575,7 @@ impl<'a> Table<'a> {
                     return true;
                 }
                 4 | 5 | 6 => {
-                    let Some(mi) = coverage(from(s, u16be(s, 2) as usize), g) else { continue };
+                    let Some(mi) = c1.find(from(s, u16be(s, 2) as usize), g) else { continue };
                     // the glyph it attaches to: the base before any marks (4, 5), or the mark just before (6)
                     let j = if l.kind == 6 {
                         let Some(j) = self.prev(l, buf, i) else { continue };
@@ -1375,7 +1606,7 @@ impl<'a> Table<'a> {
                     if j == usize::MAX {
                         continue;
                     }
-                    let Some(bi) = coverage(from(s, u16be(s, 4) as usize), buf[j].id) else { continue };
+                    let Some(bi) = l.dense(sub, 1).find(from(s, u16be(s, 4) as usize), buf[j].id) else { continue };
                     let nclass = u16be(s, 6) as usize;
                     let ma = from(s, u16be(s, 8) as usize);
                     let ba = from(s, u16be(s, 10) as usize);

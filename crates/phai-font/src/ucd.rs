@@ -262,6 +262,13 @@ pub fn mn(c: char) -> bool {
 pub fn mark(c: char) -> bool {
     flags(c) & (512 | 1024) != 0
 }
+/// What a shaper asks of every character, from one reading of its flags: (`mark`, `mn`,
+/// `letter_mark_or_format`).
+pub fn mark_mn_letter(c: char) -> (bool, bool, bool) {
+    let f = flags(c);
+    (f & (512 | 1024) != 0, f & 8192 != 0, f & 4096 != 0)
+}
+
 /// General_Category Zs: a space.
 pub fn space_separator(c: char) -> bool {
     flags(c) & 2048 != 0
@@ -407,6 +414,14 @@ pub fn opentype_script(iso: [u8; 4]) -> [u8; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `mark_mn_letter` answers as the three questions it stands for, for every code point.
+    #[test]
+    fn mark_mn_letter_answers_as_its_three() {
+        for c in (0..=0x10FFFFu32).filter_map(char::from_u32) {
+            assert_eq!(mark_mn_letter(c), (mark(c), mn(c), letter_mark_or_format(c)), "{c:?}");
+        }
+    }
 
     /// The quick checks before the searches change no answer: every code point's decomposition, and
     /// composition with every character that is ever a pair's second, as the plain searches give them.

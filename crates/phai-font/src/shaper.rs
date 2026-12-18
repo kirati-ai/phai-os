@@ -202,8 +202,17 @@ pub fn can_shape_with(font: &Font, o: &ShapeOptions) -> bool {
 
 /// Shapes one run of `text` in `font` (see the module's notes for what is done).
 pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
+    let mut out = Vec::new();
+    shape_into(font, text, o, &mut out);
+    out
+}
+
+/// [`shape`] into `out`, emptied first: a caller shaping run after run keeps one vector and allocates
+/// nothing per run (Servo's text runs).
+pub fn shape_into(font: &Font, text: &str, o: &ShapeOptions, out: &mut Vec<ShapedGlyph>) {
+    out.clear();
     if text.is_empty() {
-        return vec![];
+        return;
     }
     let iso = o.script.unwrap_or_else(|| script_of(text));
     let rtl = o.direction == Direction::RightToLeft;
@@ -326,7 +335,8 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
                 Some(v) => (v, 0),
                 None => glyph_or_stand_in(font, g),
             };
-            let class = if has_classes { font.glyph_class(id) } else if ucd::mn(c) && !ucd::shaping_ignorable(c) { 3 } else { 1 };
+            let (umark, mn, letter) = ucd::mark_mn_letter(c);
+            let class = if has_classes { font.glyph_class(id) } else if mn && !ucd::shaping_ignorable(c) { 3 } else { 1 };
             // invisible glyphs skipped over by GPOS's matching, and by GSUB's but ZWJ and ZWNJ
             let ign = ignorable_bits(c);
             let (cat, ipos) = match &plan.complex {
@@ -335,9 +345,8 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
                 _ => (0, 0),
             };
             // a mark's class for placing it by its box (none for what is not a mark)
-            let (umark, mn) = (ucd::mark(c), ucd::mn(c));
             let cc = if !umark { 0 } else if plan.fallback_marks && mn { crate::fallback::recategorize(c, modified_class(c)) } else { modified_class(c) };
-            Info { id, cluster: cl, class, mask, ign, cat, ipos, letter: ucd::letter_mark_or_format(c), cc, umark, mn, space, ..Default::default() }
+            Info { id, cluster: cl, class, mask, ign, cat, ipos, letter, cc, umark, mn, space, ..Default::default() }
         }));
     unhide_cgj(&props, &mut buf);
     // a font with Apple's `morx` is shaped by it, GSUB left alone (as HarfBuzz and Core Text)
@@ -353,7 +362,9 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
             // the glyphs' digest, made again after a lookup that ran (the pauses come after)
             let mut held = None;
             for &(l, v, feat) in lookups {
-                g.substitute_in(l, &mut buf, v, &feat, &mut held);
+                if g.may_apply(l, held.get_or_insert_with(|| crate::ot::buffer_digest(&buf))) {
+                    g.substitute_in(l, &mut buf, v, &feat, &mut held);
+                }
             }
         }
         // the pauses run with no GSUB too (syllables, reordering, dotted circles)
@@ -417,7 +428,9 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
         let gpos = Table::new(t, gdef, true).with_coords(font.coords()).with_lookups(font.lookups(true)).with_classes(font.gdef_classes()).right_to_left(rtl);
         let held = crate::ot::buffer_digest(&buf);
         for &l in &plan.gpos {
-            gpos.position_in(l, &buf, &mut pos, &crate::ot::Feat::default(), &held);
+            if gpos.may_apply(l, &held) {
+                gpos.position_in(l, &buf, &mut pos, &crate::ot::Feat::default(), &held);
+            }
         }
     }
     // a font with no kerning in GPOS: its `kern` table, if kerning is on
@@ -504,19 +517,14 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
             };
         }
     }
-    let out = order
-        .iter()
-        .copied()
-        .filter(|&i| keep[i])
-        .map(|i| {
-            let (mut xo, mut yo) = (abs[i].0 - pen[i].0, abs[i].1 - pen[i].1);
-            if vertical {
-                xo -= origin[i].0;
-                yo -= origin[i].1;
-            }
-            ShapedGlyph { id: buf[i].id, cluster: buf[i].cluster, x_advance: pos[i].x_adv, y_advance: pos[i].y_adv, x_offset: xo, y_offset: yo }
-        })
-        .collect();
+    out.extend(order.iter().copied().filter(|&i| keep[i]).map(|i| {
+        let (mut xo, mut yo) = (abs[i].0 - pen[i].0, abs[i].1 - pen[i].1);
+        if vertical {
+            xo -= origin[i].0;
+            yo -= origin[i].1;
+        }
+        ShapedGlyph { id: buf[i].id, cluster: buf[i].cluster, x_advance: pos[i].x_adv, y_advance: pos[i].y_adv, x_offset: xo, y_offset: yo }
+    }));
     // the vectors kept for the next call, but none grown past a long text's (`give_back`)
     give_back(&mut sc.chars, chars);
     give_back(&mut sc.variant, variant);
@@ -536,7 +544,6 @@ pub fn shape(font: &Font, text: &str, o: &ShapeOptions) -> Vec<ShapedGlyph> {
         sc.norm = Vec::new();
     }
     SCRATCH.with(|c| c.set(Some(sc)));
-    out
 }
 
 /// Each thread's vectors for shaping, kept from one call to the next.
@@ -696,6 +703,15 @@ fn normalize(font: &Font, chars: &mut Vec<(char, usize)>, mapped: &mut Vec<bool>
     let tagged = mapped.len() == n && mapped.iter().any(|&m| m);
     let m_at = |i: usize| tagged && mapped[i];
     let is_mark = |i: usize| ucd::mark(props_of(chars[i].0, m_at(i)));
+    let short = mode != NormMode::ComposedNoShortCircuit;
+    // no marks, and every character in the font (or a private-use form, never decomposed): each is
+    // kept as it is (below, `decompose_one` with `short`), nothing to reorder or compose
+    if short && (0..n).all(|i| !is_mark(i) && (m_at(i) || font.has(chars[i].0))) {
+        if !tagged {
+            mapped.clear();
+        }
+        return;
+    }
     let mut v = reuse(kept);
     v.reserve(n + n / 4);
     let mut all_simple = true;
@@ -709,7 +725,6 @@ fn normalize(font: &Font, chars: &mut Vec<(char, usize)>, mapped: &mut Vec<bool>
             v.push(Nc { c, cl, cc: modified_class(c), m: false });
         }
     };
-    let short = mode != NormMode::ComposedNoShortCircuit;
     let always = mode == NormMode::None;
     let mut idx = 0;
     while idx < n {

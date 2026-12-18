@@ -143,6 +143,8 @@ pub struct Font {
     pub line_gap: i16,
     pub num_glyphs: u16,
     num_hmetrics: u16,
+    /// Where `hmtx` is (offset, length; empty: none): asked for every glyph's advance.
+    hmtx: (usize, usize),
     loca_long: bool,
     cmap: (usize, usize),
     cmap_format: u16,
@@ -204,6 +206,9 @@ impl Font {
     /// Glyph `g`'s advance at this instance, in font units: `hmtx`'s, moved by HVAR.
     pub fn varied_advance(&self, g: u16) -> i32 {
         let units = self.advance(g) as i32;
+        if self.coords.is_empty() {
+            return units; // the default instance: the table not looked for, glyph after glyph
+        }
         match self.table(b"HVAR") {
             Some(h) if !self.coords.is_empty() && g < self.num_glyphs => var::varied_advance(units, var::hvar_delta(h, g, &self.coords)),
             _ => units,
@@ -300,11 +305,12 @@ impl Font {
         tables.reverse();
         tables.sort_by_key(|t| t.0);
         tables.dedup_by_key(|t| t.0);
-        let mut f = Font { data, tables, units_per_em: 1000, ascender: 0, descender: 0, line_gap: 0, num_glyphs: 0, num_hmetrics: 0, loca_long: false, cmap: (0, 0), cmap_format: 0, uvs: (0, 0), plans: Default::default(), coords: vec![], lookups: Default::default(), glyph_cache: (0..GLYPH_CACHE).map(|_| std::sync::atomic::AtomicU64::new(0)).collect(), gdef_classes: Default::default() };
+        let mut f = Font { data, tables, units_per_em: 1000, ascender: 0, descender: 0, line_gap: 0, num_glyphs: 0, num_hmetrics: 0, hmtx: (0, 0), loca_long: false, cmap: (0, 0), cmap_format: 0, uvs: (0, 0), plans: Default::default(), coords: vec![], lookups: Default::default(), glyph_cache: (0..GLYPH_CACHE).map(|_| std::sync::atomic::AtomicU64::new(0)).collect(), gdef_classes: Default::default() };
         let (upem, long) = f.table(b"head").map(|h| (u16be(h, 18).max(16), i16be(h, 50) == 1)).ok_or(Error::Missing("head"))?;
         (f.units_per_em, f.loca_long) = (upem, long);
         let m = f.table(b"hhea").map(|h| (i16be(h, 4), i16be(h, 6), i16be(h, 8), u16be(h, 34))).ok_or(Error::Missing("hhea"))?;
         (f.ascender, f.descender, f.line_gap, f.num_hmetrics) = m;
+        f.hmtx = f.table_at(b"hmtx").unwrap_or((0, 0));
         f.num_glyphs = f.table(b"maxp").map(|t| u16be(t, 4)).ok_or(Error::Missing("maxp"))?;
         // cmap: Unicode full (3,10) format 12, else BMP (3,1) or (0,x) format 4
         let (coff, clen) = f.table_at(b"cmap").ok_or(Error::Missing("cmap"))?;
@@ -480,7 +486,7 @@ impl Font {
 
     /// The advance width of a glyph, in font units.
     pub fn advance(&self, g: u16) -> u16 {
-        let Some(h) = self.table(b"hmtx") else { return 0 };
+        let h = &self.data[self.hmtx.0..self.hmtx.0 + self.hmtx.1];
         let n = self.num_hmetrics.max(1) as usize;
         u16be(h, 4 * (g as usize).min(n - 1))
     }
@@ -695,6 +701,9 @@ impl Font {
     /// [`Font::v_advance`] at the font's instance: `vmtx` and `VVAR`'s delta.
     pub fn varied_v_advance(&self, g: u16) -> Option<i32> {
         let units = self.v_advance(g)? as i32;
+        if self.coords.is_empty() {
+            return Some(units);
+        }
         Some(match self.table(b"VVAR") {
             Some(v) if !self.coords.is_empty() && g < self.num_glyphs => var::varied_advance(units, var::metrics_delta(v, g, &self.coords, 8, true)),
             _ => units,

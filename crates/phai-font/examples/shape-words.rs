@@ -11,7 +11,7 @@
 //! Each word's script is its own (as Servo's runs), or none for common characters only. A word the
 //! shaper would hand to another (`can_shape_with` says no) is marked `\t[no]` after its glyphs.
 
-use phai_font::shaper::{can_shape_with, language_tag, script_of, shape, Direction, ShapeOptions};
+use phai_font::shaper::{shape_into, can_shape_with, language_tag, script_of, shape, Direction, ShapeOptions};
 use phai_font::Font;
 
 fn main() {
@@ -62,10 +62,13 @@ fn main() {
         let opts: Vec<ShapeOptions> = list.iter().map(|w| options(w)).collect();
         // the fastest pass over the list: what other programs on the machine take is left out
         let mut best = f64::MAX;
+        let mut out = Vec::new();
         for _ in 0..n {
             let t = std::time::Instant::now();
             for (w, o) in list.iter().zip(&opts) {
-                std::hint::black_box(shape(&font, w, o));
+                // as Servo shapes run after run: one output vector, reused
+                shape_into(&font, w, o, &mut out);
+                std::hint::black_box(&out);
             }
             best = best.min(t.elapsed().as_secs_f64());
         }
