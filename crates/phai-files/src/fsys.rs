@@ -140,9 +140,9 @@ pub fn openers(o: Opener) -> &'static [(&'static str, &'static [&'static str])] 
     match o {
         Opener::View => &[("phai-view", &[])],
         Opener::Notes => &[("phai-notes", &[])],
-        Opener::Writer => &[("phai-bai", &[]), ("libreoffice", &["--writer"])],
-        Opener::Calc => &[("phai-plong", &[]), ("libreoffice", &["--calc"])],
-        Opener::Impress => &[("phai-khlui", &[]), ("libreoffice", &["--impress"])],
+        Opener::Writer => &[("phai-docs", &[]), ("phai-bai", &[]), ("libreoffice", &["--writer"])],
+        Opener::Calc => &[("phai-sheet", &[]), ("phai-plong", &[]), ("libreoffice", &["--calc"])],
+        Opener::Impress => &[("phai-show", &[]), ("phai-khlui", &[]), ("libreoffice", &["--impress"])],
         Opener::Web => &[("phai-browser", &[]), ("firefox", &[])],
         Opener::Music => &[("phai-music", &[])],
         Opener::Media => &[("phai-player", &[]), ("mpv", &["--force-window", "--player-operation-mode=pseudo-gui"])],
@@ -1475,7 +1475,10 @@ mod tests {
         assert_eq!(kind_of("setup.exe", false).opener, Opener::Windows);
         // Phai's own program first, a temporary one when it is missing, none: its name told
         let have = |list: &'static [&'static str]| move |c: &str| list.contains(&c);
+        assert_eq!(pick_opener(Opener::Writer, &have(&["libreoffice", "phai-docs"])).map(|o| o.0), Some("phai-docs"));
+        // A machine that still has Phai Office 0.1 under its old program names opens them too.
         assert_eq!(pick_opener(Opener::Writer, &have(&["libreoffice", "phai-bai"])).map(|o| o.0), Some("phai-bai"));
+        assert_eq!(pick_opener(Opener::Writer, &have(&["phai-bai", "phai-docs"])).map(|o| o.0), Some("phai-docs"));
         assert_eq!(pick_opener(Opener::Writer, &have(&["libreoffice"])), Some(("libreoffice", &["--writer"][..])));
         assert_eq!(pick_opener(Opener::Web, &have(&[])), None);
         assert_eq!(opener_name(Opener::Web), "เบราว์เซอร์ไผ่ · Phai Browser");
