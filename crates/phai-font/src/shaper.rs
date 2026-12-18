@@ -469,6 +469,39 @@ pub fn shape_into(font: &Font, text: &str, o: &ShapeOptions, out: &mut Vec<Shape
     }
     // draw order (8) and offsets from the pen
     let n = buf.len();
+    // across, nothing attached to anything and no cursive chain (most Latin, Cyrillic, Greek): each
+    // glyph's offset is its own, in the order drawn; the rest below gives the same then
+    if !vertical && pos.iter().all(|p| p.attach.is_none() && p.cursive.is_none()) {
+        let one = |i: usize| ShapedGlyph { id: buf[i].id, cluster: buf[i].cluster, x_advance: pos[i].x_adv, y_advance: pos[i].y_adv, x_offset: pos[i].x_off, y_offset: pos[i].y_off };
+        if rtl {
+            out.extend((0..n).rev().filter(|&i| keep[i]).map(one));
+        } else {
+            out.extend((0..n).filter(|&i| keep[i]).map(one));
+        }
+    } else {
+        offsets(font, &buf, &mut pos, &keep, rtl, vertical, &mut sc, out);
+    }
+    // the vectors kept for the next call, but none grown past a long text's (`give_back`)
+    give_back(&mut sc.chars, chars);
+    give_back(&mut sc.variant, variant);
+    if plan.kind != Kind::Hangul && !plan.joining {
+        give_back(&mut sc.forms, forms);
+    }
+    give_back(&mut sc.props, props);
+    give_back(&mut sc.buf, buf);
+    give_back(&mut sc.pos, pos);
+    give_back(&mut sc.keep, keep);
+    if sc.norm.capacity() > SCRATCH_MAX {
+        sc.norm = Vec::new();
+    }
+    SCRATCH.with(|c| c.set(Some(sc)));
+}
+
+/// The glyphs out, in the order drawn, with their offsets from the pen: marks on what they attach to,
+/// cursive chains, and top to bottom each glyph's vertical origin taken away (`shape_into`'s last step).
+#[allow(clippy::too_many_arguments)]
+fn offsets(font: &Font, buf: &[Info], pos: &mut [Pos], keep: &[bool], rtl: bool, vertical: bool, sc: &mut Scratch, out: &mut Vec<ShapedGlyph>) {
+    let n = buf.len();
     let mut order = reuse(&mut sc.order);
     if rtl {
         order.extend((0..n).rev());
@@ -490,7 +523,7 @@ pub fn shape_into(font: &Font, text: &str, o: &ShapeOptions, out: &mut Vec<Shape
     let mut done = reuse(&mut sc.done);
     done.resize(n, false);
     for i in 0..n {
-        cursive_y(&mut pos, &mut done, i, 0);
+        cursive_y(pos, &mut done, i, 0);
     }
     let mut abs = reuse(&mut sc.abs);
     abs.resize(n, (0, 0));
@@ -525,25 +558,11 @@ pub fn shape_into(font: &Font, text: &str, o: &ShapeOptions, out: &mut Vec<Shape
         }
         ShapedGlyph { id: buf[i].id, cluster: buf[i].cluster, x_advance: pos[i].x_adv, y_advance: pos[i].y_adv, x_offset: xo, y_offset: yo }
     }));
-    // the vectors kept for the next call, but none grown past a long text's (`give_back`)
-    give_back(&mut sc.chars, chars);
-    give_back(&mut sc.variant, variant);
-    if plan.kind != Kind::Hangul && !plan.joining {
-        give_back(&mut sc.forms, forms);
-    }
-    give_back(&mut sc.props, props);
-    give_back(&mut sc.buf, buf);
-    give_back(&mut sc.pos, pos);
-    give_back(&mut sc.keep, keep);
     give_back(&mut sc.order, order);
     give_back(&mut sc.pen, pen);
     give_back(&mut sc.done, done);
     give_back(&mut sc.abs, abs);
     give_back(&mut sc.origin, origin);
-    if sc.norm.capacity() > SCRATCH_MAX {
-        sc.norm = Vec::new();
-    }
-    SCRATCH.with(|c| c.set(Some(sc)));
 }
 
 /// Each thread's vectors for shaping, kept from one call to the next.

@@ -206,8 +206,30 @@ impl Dense<'_> {
         }
     }
 
-    /// The class of `g` in the class definitions `t` (whose table this is, when there is one).
+    /// The coverage index of `g` in the coverage at offset `at` of subtable `s` (whose table this is,
+    /// when there is one: then the subtable is not read).
     #[inline]
+    fn find_at(self, s: &[u8], at: usize, g: u16) -> Option<usize> {
+        if self.idx.is_empty() {
+            return coverage(from(s, u16be(s, at) as usize), g);
+        }
+        match self.idx.get(g.wrapping_sub(self.lo) as usize) {
+            Some(&k) if k != u16::MAX => Some(k as usize),
+            _ => None,
+        }
+    }
+
+    /// The class of `g` in the class definitions at offset `at` of subtable `s`, as `find_at`.
+    #[inline]
+    fn class_at(self, s: &[u8], at: usize, g: u16) -> u16 {
+        if self.idx.is_empty() {
+            return class_of(from(s, u16be(s, at) as usize), g);
+        }
+        self.idx.get(g.wrapping_sub(self.lo) as usize).copied().unwrap_or(0)
+    }
+
+    /// The class of `g` in the class definitions `t` (whose table this is, when there is one).
+    #[cfg(test)]
     fn class(self, t: &[u8], g: u16) -> u16 {
         if self.idx.is_empty() {
             return class_of(t, g);
@@ -702,6 +724,7 @@ impl<'a> Table<'a> {
     }
 
     /// One lookup step taken; false when none is left.
+    #[inline]
     fn step(&self) -> bool {
         let n = self.ops.get();
         if n == 0 || n == usize::MAX {
@@ -853,6 +876,7 @@ impl<'a> Table<'a> {
     /// Whether a glyph is passed over while matching after (or before) the first: 2 yes (the lookup's
     /// flags leave it out), 1 maybe (an invisible character: taken if it is the one wanted), 0 no.
     /// `context`: the backtrack or lookahead, where ZWJ (and with auto ZWNJ, ZWNJ) are passed over too.
+    #[inline]
     fn may_skip(&self, l: &Lookup, g: &Info, context: bool) -> u8 {
         if self.skip_props(l, g) {
             return 2;
@@ -870,7 +894,12 @@ impl<'a> Table<'a> {
     }
 
     /// Left out by the lookup's flags (the glyph a lookup starts at is only checked by these).
+    #[inline]
     fn skip_props(&self, l: &Lookup, g: &Info) -> bool {
+        // no flag that skips glyphs (bases, ligatures, marks, a mark class or set): none skipped
+        if l.flag & 0xFF1E == 0 {
+            return false;
+        }
         let c = g.class;
         (l.flag & 2 != 0 && c == 1)
             || (l.flag & 4 != 0 && c == 2)
@@ -880,6 +909,7 @@ impl<'a> Table<'a> {
     }
 
     /// The feature's glyphs: on its mask and, applied per syllable, in the first glyph's syllable.
+    #[inline]
     fn on(&self, g: &Info) -> bool {
         let f = self.feat.get();
         (f.mask == u32::MAX || g.mask & f.mask != 0) && (self.syl.get() == 0 || g.syllable == self.syl.get())
@@ -917,10 +947,12 @@ impl<'a> Table<'a> {
         }
     }
 
+    #[inline]
     fn next(&self, l: &Lookup, buf: &[Info], i: usize) -> Option<usize> {
         self.find(l, buf, i, true, false, None)
     }
 
+    #[inline]
     fn prev(&self, l: &Lookup, buf: &[Info], i: usize) -> Option<usize> {
         self.find(l, buf, i, false, false, None)
     }
@@ -1222,14 +1254,14 @@ impl<'a> Table<'a> {
             let fmt = u16be(s, 0);
             match l.kind {
                 1 => {
-                    let Some(ci) = c1.find(from(s, u16be(s, 2) as usize), g) else { continue };
+                    let Some(ci) = c1.find_at(s, 2, g) else { continue };
                     let ng = if fmt == 1 { g.wrapping_add(i16be(s, 4) as u16) } else { u16be(s, 6 + ci * 2) };
                     buf[i] = self.swap(&buf[i], ng);
                     return Some(i + 1);
                 }
                 3 => {
                     // alternate substitution: the alternate the feature's value names (1 the first)
-                    let Some(ci) = c1.find(from(s, u16be(s, 2) as usize), g) else { continue };
+                    let Some(ci) = c1.find_at(s, 2, g) else { continue };
                     let set = from(s, u16be(s, 6 + ci * 2) as usize);
                     let n = u16be(set, 0) as u32;
                     let k = self.alt.get();
@@ -1276,7 +1308,7 @@ impl<'a> Table<'a> {
                     return Some(i + 1);
                 }
                 2 => {
-                    let Some(ci) = c1.find(from(s, u16be(s, 2) as usize), g) else { continue };
+                    let Some(ci) = c1.find_at(s, 2, g) else { continue };
                     let seq = from(s, u16be(s, 6 + ci * 2) as usize);
                     let n = u16be(seq, 0) as usize;
                     if buf.len() + n > self.max_len.get() {
@@ -1300,7 +1332,7 @@ impl<'a> Table<'a> {
                     return Some(i + n);
                 }
                 4 => {
-                    let Some(ci) = c1.find(from(s, u16be(s, 2) as usize), g) else { continue };
+                    let Some(ci) = c1.find_at(s, 2, g) else { continue };
                     let set = from(s, u16be(s, 6 + ci * 2) as usize);
                     'lig: for k in 0..u16be(set, 0) as usize {
                         if !self.step() {
@@ -1439,6 +1471,7 @@ impl<'a> Table<'a> {
         }
     }
 
+    #[inline]
     fn value(&self, s: &[u8], at: usize, vf: u16, p: &mut Pos) {
         let mut o = at;
         let mut take = |bit: u16| -> i32 {
@@ -1504,14 +1537,14 @@ impl<'a> Table<'a> {
             let fmt = u16be(s, 0);
             match l.kind {
                 1 => {
-                    let Some(ci) = c1.find(from(s, u16be(s, 2) as usize), g) else { continue };
+                    let Some(ci) = c1.find_at(s, 2, g) else { continue };
                     let vf = u16be(s, 4);
                     let at = if fmt == 1 { 6 } else { 8 + ci * vf.count_ones() as usize * 2 };
                     self.value(s, at, vf, &mut pos[i]);
                     return true;
                 }
                 2 => {
-                    let Some(ci) = c1.find(from(s, u16be(s, 2) as usize), g) else { continue };
+                    let Some(ci) = c1.find_at(s, 2, g) else { continue };
                     let Some(j) = self.next(l, buf, i) else { return false };
                     let (vf1, vf2) = (u16be(s, 4), u16be(s, 6));
                     let (s1, s2) = (vf1.count_ones() as usize * 2, vf2.count_ones() as usize * 2);
@@ -1528,7 +1561,7 @@ impl<'a> Table<'a> {
                             }
                         }
                     } else {
-                        let (c1, c2) = (l.dense(sub, 1).class(from(s, u16be(s, 8) as usize), g) as usize, l.dense(sub, 2).class(from(s, u16be(s, 10) as usize), buf[j].id) as usize);
+                        let (c1, c2) = (l.dense(sub, 1).class_at(s, 8, g) as usize, l.dense(sub, 2).class_at(s, 10, buf[j].id) as usize);
                         let n2 = u16be(s, 14) as usize;
                         let r = 16 + (c1 * n2 + c2) * (s1 + s2);
                         self.value(s, r, vf1, &mut pos[i]);
@@ -1575,7 +1608,7 @@ impl<'a> Table<'a> {
                     return true;
                 }
                 4 | 5 | 6 => {
-                    let Some(mi) = c1.find(from(s, u16be(s, 2) as usize), g) else { continue };
+                    let Some(mi) = c1.find_at(s, 2, g) else { continue };
                     // the glyph it attaches to: the base before any marks (4, 5), or the mark just before (6)
                     let j = if l.kind == 6 {
                         let Some(j) = self.prev(l, buf, i) else { continue };
@@ -1606,7 +1639,7 @@ impl<'a> Table<'a> {
                     if j == usize::MAX {
                         continue;
                     }
-                    let Some(bi) = l.dense(sub, 1).find(from(s, u16be(s, 4) as usize), buf[j].id) else { continue };
+                    let Some(bi) = l.dense(sub, 1).find_at(s, 4, buf[j].id) else { continue };
                     let nclass = u16be(s, 6) as usize;
                     let ma = from(s, u16be(s, 8) as usize);
                     let ba = from(s, u16be(s, 10) as usize);
