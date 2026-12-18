@@ -10,6 +10,7 @@
 
 use crate::bignum::{cmp, from_be, is_zero, to_be, Limbs, Mont};
 
+#[derive(Clone)]
 pub struct Curve {
     pub name: &'static str,
     bytes: usize,
@@ -33,7 +34,14 @@ impl Curve {
         Curve { name, bytes, b: f(b), gx: f(gx), gy: f(gy), p: pm, n: nm }
     }
 
+    /// P-256: made once (its Montgomery constants cost more than a handshake's key share now)
+    /// and copied for each caller.
     pub fn p256() -> Curve {
+        static C: std::sync::LazyLock<Curve> = std::sync::LazyLock::new(Curve::make_p256);
+        C.clone()
+    }
+
+    fn make_p256() -> Curve {
         Curve::make(
             "P-256",
             32,
@@ -45,7 +53,13 @@ impl Curve {
         )
     }
 
+    /// P-384, made once as P-256.
     pub fn p384() -> Curve {
+        static C: std::sync::LazyLock<Curve> = std::sync::LazyLock::new(Curve::make_p384);
+        C.clone()
+    }
+
+    fn make_p384() -> Curve {
         Curve::make(
             "P-384",
             48,
@@ -203,8 +217,20 @@ impl Curve {
         }
     }
 
-    /// Verifies (r, s) over `hash` with the public point (uncompressed: 04 || x || y).
+    /// Verifies (r, s) over `hash` with the public point (uncompressed: 04 || x || y): on
+    /// p256.rs's and p384.rs's 64-bit arithmetic with G's table (about 6 times faster than the
+    /// `twin` below, which stays as the second opinion the tests compare against).
     pub fn verify(&self, public: &[u8], hash: &[u8], r: &[u8], s: &[u8]) -> bool {
+        match self.bytes {
+            32 => crate::p256::verify(public, hash, r, s),
+            _ => crate::p384::verify(public, hash, r, s),
+        }
+    }
+
+    /// The first verification, on `bignum` and Jacobian coordinates (Shamir's trick): kept as
+    /// the reference `verify` is tested against.
+    #[doc(hidden)]
+    pub fn verify_reference(&self, public: &[u8], hash: &[u8], r: &[u8], s: &[u8]) -> bool {
         let l = self.bytes;
         if public.len() != 1 + 2 * l || public[0] != 4 {
             return false;

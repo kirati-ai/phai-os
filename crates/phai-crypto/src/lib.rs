@@ -14,9 +14,13 @@
 //! Secrets are wiped when they are no longer needed ([`zeroize`]): key schedules, hash states,
 //! HMAC pads, the scalars and nonces of signing, and the stack below the signing paths.
 
-#![forbid(unsafe_code)]
+// `unsafe` is denied in every file but one: aes_ni.rs, whose calls into the processor's AES
+// and carry-less multiply are made only after the processor was seen to have them (its header
+// says why that is sound; docs/security.md rule 4). The test below keeps it that way.
+#![deny(unsafe_code)]
 
 pub mod aes;
+pub mod aes_ni;
 pub mod af;
 pub mod argon2;
 pub mod des;
@@ -79,7 +83,7 @@ impl Word for u128 {
 /// Zeros over every element of `buf` (bytes, or the words of a key schedule, a hash state or a
 /// field element), then the buffer handed to [`std::hint::black_box`] and a compiler fence: the
 /// optimizer must assume the zeros are read, so it cannot drop them as dead stores, even just
-/// before the buffer is freed or goes out of scope. Safe Rust (the crate forbids `unsafe`): a
+/// before the buffer is freed or goes out of scope. Safe Rust (the crate denies `unsafe`, aes_ni.rs's calls into the processor aside): a
 /// volatile write would be the language's own promise, `black_box` is the compiler's best
 /// effort, which rustc keeps today (an opaque use the optimizer cannot see through).
 pub(crate) fn wipe<T: Word>(buf: &mut [T]) {
@@ -278,10 +282,12 @@ mod tests {
         lo
     }
 
-    /// The wipe clears bytes and words, and the crate has no `unsafe` at all: `forbid`, and no
-    /// `allow` of it anywhere (the wipe is safe Rust, kept by `black_box`).
+    /// The wipe clears bytes and words, and `unsafe` is denied in the crate and allowed in one
+    /// file only: aes_ni.rs, on its three functions that call into the processor after the
+    /// processor was seen to have the instructions, one `unsafe` block each (the wipe is safe
+    /// Rust, kept by `black_box`).
     #[test]
-    fn the_wipe_clears_and_the_crate_forbids_unsafe() {
+    fn the_wipe_clears_and_unsafe_is_only_in_aes_ni() {
         let mut b = [0xa5u8; 37];
         zeroize(&mut b);
         assert!(b.iter().all(|&x| x == 0));
@@ -293,13 +299,22 @@ mod tests {
         assert!(v.iter().all(|&x| x == 0));
         wipe::<u8>(&mut []);
         let src = include_str!("lib.rs");
-        assert!(src.contains(concat!("#![forbid(", "unsafe_code)]")));
+        assert!(src.contains(concat!("#![deny(", "unsafe_code)]")));
         // the sources are read where they are: a test program run on another machine (Alpine-Phai) has none
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let Ok(files) = std::fs::read_dir(dir) else { return };
         for e in files {
-            let text = std::fs::read_to_string(e.unwrap().path()).unwrap();
-            assert!(!text.contains(concat!("#[allow(", "unsafe_code)]")) && !text.contains(concat!("unsafe", " {")));
+            let path = e.unwrap().path();
+            let text = std::fs::read_to_string(&path).unwrap();
+            let allows = text.matches(concat!("#[allow(", "unsafe_code)]")).count();
+            let blocks = text.matches(concat!("unsafe", " {")).count();
+            assert!(!text.contains(concat!("#![allow(", "unsafe_code)]")), "{path:?}");
+            if path.file_name().is_some_and(|n| n == "aes_ni.rs") {
+                assert_eq!((allows, blocks), (3, 3), "aes_ni.rs: three allowed functions, one block each");
+                assert_eq!(text.matches("SAFETY:").count(), 3);
+            } else {
+                assert_eq!((allows, blocks), (0, 0), "{path:?} holds unsafe");
+            }
         }
     }
 

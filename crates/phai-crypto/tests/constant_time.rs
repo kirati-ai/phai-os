@@ -295,6 +295,21 @@ fn aes_does_not_follow_the_key_or_the_block() {
     constant("AES", t);
 }
 
+#[test]
+fn aes_gcm_does_not_follow_the_key_or_the_data() {
+    // gcm_seal as TLS calls it: on AES-NI and PCLMULQDQ where the processor has them
+    // (aes_ni.rs), else the portable code; zeros against random key, nonce and 64 bytes
+    let t = measure(
+        if phai_crypto::aes_ni::available() { "AES-128-GCM seal (AES-NI)" } else { "AES-128-GCM seal (portable)" },
+        rounds(2000),
+        |fixed, rng| if fixed { ([0u8; 16], [0u8; 12], [0u8; 64]) } else { (rng.bytes::<16>(), rng.bytes::<12>(), rng.bytes::<64>()) },
+        |(key, nonce, data)| {
+            black_box(aes::gcm_seal(key, nonce, b"", data));
+        },
+    );
+    constant("AES-GCM", t);
+}
+
 // ---------------------------------------------------------------- tags
 
 /// A wrong tag's first byte against its last: an early-exit comparison would answer sooner for

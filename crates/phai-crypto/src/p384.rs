@@ -12,8 +12,27 @@ const B: L = [0x2a85_c8ed_d3ec_2aef, 0xc656_398d_8a2e_d19d, 0x0314_088f_5013_875
 const GX: L = [0x3a54_5e38_7276_0ab7, 0x5502_f25d_bf55_296c, 0x59f7_41e0_8254_2a38, 0x6e1d_3b62_8ba7_9b98, 0x8eb1_c71e_f320_ad74, 0xaa87_ca22_be8b_0537];
 const GY: L = [0x7a43_1d7c_90ea_0e5f, 0x0a60_b1ce_1d7e_819d, 0xe9da_3113_b5f0_b8c0, 0xf8f4_1dbd_289a_147c, 0x5d9e_98bf_9292_dc29, 0x3617_de4a_9626_2c6f];
 
-fn curve() -> w::Curve<6> {
-    w::Curve::new(P, &B, &GX, &GY)
+/// The curve, with G's table, made once.
+static CURVE: std::sync::LazyLock<w::Curve<6>> = std::sync::LazyLock::new(|| w::Curve::new(P, &B, &GX, &GY));
+
+fn curve() -> &'static w::Curve<6> {
+    &CURVE
+}
+
+#[cfg(test)]
+pub(crate) fn test_curve() -> &'static w::Curve<6> {
+    &CURVE
+}
+
+#[cfg(test)]
+pub(crate) fn test_n() -> L {
+    N
+}
+
+/// ECDSA verification (FIPS 186-5 6.4.2) of (r, s) over `hash` with the public point
+/// (04 || x || y): G's table and the window, on 64-bit limbs. Public values: variable time.
+pub fn verify(public: &[u8], hash: &[u8], r: &[u8], s: &[u8]) -> bool {
+    curve().verify(&N, public, hash, r, s)
 }
 
 /// ECDH in constant time: the x coordinate (48 bytes) of `private` x Q, Q the peer's point

@@ -29,8 +29,27 @@ const B: L = [0x3bce_3c3e_27d2_604b, 0x651d_06b0_cc53_b0f6, 0xb3eb_bd55_7698_86b
 const GX: L = [0xf4a1_3945_d898_c296, 0x7703_7d81_2deb_33a0, 0xf8bc_e6e5_63a4_40f2, 0x6b17_d1f2_e12c_4247];
 const GY: L = [0xcbb6_4068_37bf_51f5, 0x2bce_3357_6b31_5ece, 0x8ee7_eb4a_7c0f_9e16, 0x4fe3_42e2_fe1a_7f9b];
 
-fn curve() -> Curve {
-    Curve::new(P, &B, &GX, &GY)
+/// The curve, with G's table, made once (the table: about a thousand additions).
+static CURVE: std::sync::LazyLock<Curve> = std::sync::LazyLock::new(|| Curve::new(P, &B, &GX, &GY));
+
+fn curve() -> &'static Curve {
+    &CURVE
+}
+
+#[cfg(test)]
+pub(crate) fn test_curve() -> &'static Curve {
+    &CURVE
+}
+
+#[cfg(test)]
+pub(crate) fn test_n() -> L {
+    N
+}
+
+/// ECDSA verification (FIPS 186-5 6.4.2) of (r, s) over `hash` with the public point
+/// (04 || x || y): G's table and the window, on 64-bit limbs. Public values: variable time.
+pub fn verify(public: &[u8], hash: &[u8], r: &[u8], s: &[u8]) -> bool {
+    curve().verify(&N, public, hash, r, s)
 }
 
 /// x mod n for x < 2^256 (one subtraction suffices: n > 2^255).
@@ -108,7 +127,7 @@ pub fn sign(private: &[u8; 32], h: &[u8; 32]) -> Option<([u8; 32], [u8; 32])> {
     };
     loop {
         let mut k = from_be(&kb);
-        let mut kg = c.mul(&k, &c.g());
+        let mut kg = c.mul_g(&k);
         let affine = c.affine(&kg);
         kg.wipe();
         let Some((x, mut y)) = affine else {

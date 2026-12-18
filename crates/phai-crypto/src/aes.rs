@@ -332,6 +332,25 @@ impl Aes {
     /// The key expanded (FIPS 197 5.2), or None when it is not 16, 24 or 32 bytes. SubWord goes
     /// through the same planes as the state.
     pub fn try_new(key: &[u8]) -> Option<Aes> {
+        let mut w = expand_key(key)?;
+        let rk = w
+            .chunks(4)
+            .map(|c| {
+                let bytes: [u8; 16] = core::array::from_fn(|i| c[i / 4][i % 4]);
+                pack(&bytes).map(|x| x * ALL_LANES)
+            })
+            .collect();
+        crate::zeroize(w.as_flattened_mut());
+        Some(Aes { rk })
+    }
+
+    // (the key expansion itself is expand_key, below, shared with the AES-NI path)
+}
+
+/// The key expansion (FIPS 197 5.2): the words of every round key, 4 * (Nr + 1) of them, or None
+/// for a key that is not 16, 24 or 32 bytes. The caller wipes what it is given.
+pub(crate) fn expand_key(key: &[u8]) -> Option<Vec<[u8; 4]>> {
+    {
         if !matches!(key.len(), 16 | 24 | 32) {
             return None;
         }
@@ -354,17 +373,11 @@ impl Aes {
             let p = w[i - nk];
             w.push([p[0] ^ t[0], p[1] ^ t[1], p[2] ^ t[2], p[3] ^ t[3]]);
         }
-        let rk = w
-            .chunks(4)
-            .map(|c| {
-                let bytes: [u8; 16] = core::array::from_fn(|i| c[i / 4][i % 4]);
-                pack(&bytes).map(|x| x * ALL_LANES)
-            })
-            .collect();
-        crate::zeroize(w.as_flattened_mut());
-        Some(Aes { rk })
+        Some(w)
     }
+}
 
+impl Aes {
     /// One block encrypted (FIPS 197 5.1).
     pub fn encrypt(&self, block: &[u8; 16]) -> [u8; 16] {
         let mut st = *block;
@@ -536,6 +549,12 @@ fn gf_mul(x: u128, y: u128) -> u128 {
     z
 }
 
+/// GCM's field multiply, portable (for the differential test).
+#[doc(hidden)]
+pub fn gf_mul_portable(x: u128, y: u128) -> u128 {
+    gf_mul(x, y)
+}
+
 fn ghash(h: u128, aad: &[u8], ct: &[u8]) -> u128 {
     let mut y = 0u128;
     for part in [aad, ct] {
@@ -585,8 +604,20 @@ fn j0(nonce: &[u8; 12]) -> [u8; 16] {
 pub const GCM_MAX_LEN: u64 = ((1u64 << 32) - 2) * 16;
 
 /// AES-GCM sealing with a 96-bit nonce: ciphertext then the 16-byte tag. More than
-/// [`GCM_MAX_LEN`] bytes is the caller's mistake (a panic: the key stream would repeat).
+/// [`GCM_MAX_LEN`] bytes is the caller's mistake (a panic: the key stream would repeat). On the
+/// processor's AES and carry-less multiply when it has them (`aes_ni.rs`), else portable.
 pub fn gcm_seal(key: &[u8], nonce: &[u8; 12], aad: &[u8], plain: &[u8]) -> Vec<u8> {
+    assert!(plain.len() as u64 <= GCM_MAX_LEN, "AES-GCM: more than 2^39 - 256 bits under one nonce");
+    if let Some(out) = crate::aes_ni::seal(key, &j0(nonce), aad, plain) {
+        return out;
+    }
+    gcm_seal_portable(key, nonce, aad, plain)
+}
+
+/// [`gcm_seal`] on the portable constant-time code alone: the reference the AES-NI path is
+/// tested against.
+#[doc(hidden)]
+pub fn gcm_seal_portable(key: &[u8], nonce: &[u8; 12], aad: &[u8], plain: &[u8]) -> Vec<u8> {
     assert!(plain.len() as u64 <= GCM_MAX_LEN, "AES-GCM: more than 2^39 - 256 bits under one nonce");
     let aes = Aes::new(key);
     let j = j0(nonce);
@@ -599,6 +630,19 @@ pub fn gcm_seal(key: &[u8], nonce: &[u8; 12], aad: &[u8], plain: &[u8]) -> Vec<u
 
 /// Opening: the plaintext, or None when the tag is wrong (or the key is not 16, 24 or 32 bytes).
 pub fn gcm_open(key: &[u8], nonce: &[u8; 12], aad: &[u8], sealed: &[u8]) -> Option<Vec<u8>> {
+    if sealed.len() < 16 || (sealed.len() - 16) as u64 > GCM_MAX_LEN {
+        return None;
+    }
+    let (ct, t) = sealed.split_at(sealed.len() - 16);
+    if let Some(answer) = crate::aes_ni::open(key, &j0(nonce), aad, ct, t) {
+        return answer;
+    }
+    gcm_open_portable(key, nonce, aad, sealed)
+}
+
+/// [`gcm_open`] on the portable code alone (the reference).
+#[doc(hidden)]
+pub fn gcm_open_portable(key: &[u8], nonce: &[u8; 12], aad: &[u8], sealed: &[u8]) -> Option<Vec<u8>> {
     if sealed.len() < 16 || (sealed.len() - 16) as u64 > GCM_MAX_LEN {
         return None;
     }

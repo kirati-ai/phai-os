@@ -9,7 +9,12 @@
 //!   addition formulas for prime order elliptic curves" (2016), Algorithm 4 (a = -3): one
 //!   formula for every pair of points, the point at infinity and doubling included, so there
 //!   are no special cases to branch on;
-//! - the scalar multiplication is a Montgomery ladder with masked swaps.
+//! - doubling is the same paper's Algorithm 6 (a = -3), also exception-free;
+//! - a scalar multiplication k P is a fixed 4-bit window: the 16 multiples of P made first, then
+//!   for each four bits of k (all of them, from the top) four doublings and one addition of the
+//!   multiple those bits name, read by a masked scan of all 16 (no index on k);
+//! - k G uses a table made once per curve: 16 multiples of 16^w G for every window w, so k G is
+//!   one addition per window and no doubling, the multiple read by the same masked scan.
 //!
 //! Inversions use Fermat (x^(m-2)) with the public exponent m-2.
 
@@ -190,19 +195,57 @@ impl<const W: usize> Point<W> {
     }
 }
 
-/// One of the curves: its field and b, both in Montgomery form, and its base point.
+/// One of the curves: its field and b, both in Montgomery form, its base point, and the table
+/// of G's multiples (public: made from G alone).
 pub(crate) struct Curve<const W: usize> {
     pub(crate) f: Mont<W>,
     b: L<W>,
     gx: L<W>,
     gy: L<W>,
+    /// For each 4-bit window w (16 W of them, the lowest first): i 16^w G for i in 0..16.
+    g_table: Vec<[Point<W>; 16]>,
+}
+
+/// The four bits of k at window w (bits 4w..4w+3).
+fn nibble<const W: usize>(k: &L<W>, w: usize) -> u64 {
+    (k[w / 16] >> (4 * (w % 16))) & 15
+}
+
+/// table[i] for a secret i in 0..16, read without an index on i: every entry is read and kept
+/// or dropped by a mask.
+fn select_point<const W: usize>(table: &[Point<W>; 16], i: u64) -> Point<W> {
+    let mut out = Point { x: [0; W], y: [0; W], z: [0; W] };
+    for (j, e) in table.iter().enumerate() {
+        // all ones when j == i: (x - 1) >> 63 is 1 only for x = 0 (x below 2^63)
+        let m = ((j as u64 ^ i).wrapping_sub(1) >> 63).wrapping_neg();
+        for (o, v) in [(&mut out.x, &e.x), (&mut out.y, &e.y), (&mut out.z, &e.z)] {
+            for t in 0..W {
+                o[t] |= v[t] & m;
+            }
+        }
+    }
+    out
 }
 
 impl<const W: usize> Curve<W> {
-    /// The curve from p, b and G in normal form.
+    /// The curve from p, b and G in normal form, with G's table (16 W windows of 16 points; for
+    /// P-256 1,024 points, 96 KiB, about a thousand additions once: the callers keep the curve).
     pub(crate) fn new(p: L<W>, b: &L<W>, gx: &L<W>, gy: &L<W>) -> Curve<W> {
         let f = Mont::new(p);
-        Curve { b: f.to(b), gx: f.to(gx), gy: f.to(gy), f }
+        let mut c = Curve { b: f.to(b), gx: f.to(gx), gy: f.to(gy), f, g_table: Vec::new() };
+        let mut base = c.g();
+        let mut table = Vec::with_capacity(16 * W);
+        for _ in 0..16 * W {
+            let mut row = [c.infinity(); 16];
+            row[1] = base;
+            for i in 2..16 {
+                row[i] = c.add(&row[i - 1], &base);
+            }
+            base = c.add(&row[15], &base);
+            table.push(row);
+        }
+        c.g_table = table;
+        c
     }
 
     pub(crate) fn infinity(&self) -> Point<W> {
@@ -282,21 +325,121 @@ impl<const W: usize> Curve<W> {
         Point { x: x3, y: y3, z: z3 }
     }
 
-    /// k * P by a Montgomery ladder: the same additions whatever k's bits are. The second rung
-    /// is wiped; the caller wipes the point it gets when k is secret.
+    /// Renes-Costello-Batina 2016, Algorithm 6: exception-free doubling for a = -3 (the same
+    /// point as add(p, p), fewer steps).
+    pub(crate) fn double(&self, p: &Point<W>) -> Point<W> {
+        let f = &self.f;
+        let (x, y, z) = (&p.x, &p.y, &p.z);
+        let mut t0 = f.mul(x, x); // 1
+        let t1 = f.mul(y, y); // 2
+        let mut t2 = f.mul(z, z); // 3
+        let mut t3 = f.mul(x, y); // 4
+        t3 = f.add(&t3, &t3); // 5
+        let mut z3 = f.mul(x, z); // 6
+        z3 = f.add(&z3, &z3); // 7
+        let mut y3 = f.mul(&self.b, &t2); // 8
+        y3 = f.sub(&y3, &z3); // 9
+        let mut x3 = f.add(&y3, &y3); // 10
+        y3 = f.add(&x3, &y3); // 11
+        x3 = f.sub(&t1, &y3); // 12
+        y3 = f.add(&t1, &y3); // 13
+        y3 = f.mul(&x3, &y3); // 14
+        x3 = f.mul(&x3, &t3); // 15
+        t3 = f.add(&t2, &t2); // 16
+        t2 = f.add(&t2, &t3); // 17
+        z3 = f.mul(&self.b, &z3); // 18
+        z3 = f.sub(&z3, &t2); // 19
+        z3 = f.sub(&z3, &t0); // 20
+        t3 = f.add(&z3, &z3); // 21
+        z3 = f.add(&z3, &t3); // 22
+        t3 = f.add(&t0, &t0); // 23
+        t0 = f.add(&t3, &t0); // 24
+        t0 = f.sub(&t0, &t2); // 25
+        t0 = f.mul(&t0, &z3); // 26
+        y3 = f.add(&y3, &t0); // 27
+        t0 = f.mul(y, z); // 28
+        t0 = f.add(&t0, &t0); // 29
+        z3 = f.mul(&t0, &z3); // 30
+        x3 = f.sub(&x3, &z3); // 31
+        z3 = f.mul(&t0, &t1); // 32
+        z3 = f.add(&z3, &z3); // 33
+        z3 = f.add(&z3, &z3); // 34
+        Point { x: x3, y: y3, z: z3 }
+    }
+
+    /// k * P by a fixed 4-bit window: P's 16 multiples, then for every window from the top four
+    /// doublings and one addition of the multiple its bits name (a masked scan): the same steps
+    /// whatever k is. The multiples and the working point are wiped; the caller wipes the point
+    /// it gets when k is secret.
     pub(crate) fn mul(&self, k: &L<W>, p: &Point<W>) -> Point<W> {
-        let mut r0 = self.infinity();
-        let mut r1 = *p;
-        for i in (0..64 * W).rev() {
-            let bit = (k[i / 64] >> (i % 64)) & 1;
-            let m = bit.wrapping_neg();
-            cswap(m, &mut r0, &mut r1);
-            r1 = self.add(&r0, &r1);
-            r0 = self.add(&r0, &r0);
-            cswap(m, &mut r0, &mut r1);
+        let mut t = [self.infinity(); 16];
+        t[1] = *p;
+        for i in 2..16 {
+            t[i] = if i % 2 == 0 { self.double(&t[i / 2]) } else { self.add(&t[i - 1], p) };
         }
-        r1.wipe();
-        r0
+        let mut r = self.infinity();
+        for w in (0..16 * W).rev() {
+            for _ in 0..4 {
+                r = self.double(&r);
+            }
+            let mut e = select_point(&t, nibble(k, w));
+            r = self.add(&r, &e);
+            e.wipe();
+        }
+        for e in t.iter_mut() {
+            e.wipe();
+        }
+        r
+    }
+
+    /// k * G from G's table: one addition per window, the multiple read by a masked scan. The
+    /// caller wipes the point it gets when k is secret.
+    pub(crate) fn mul_g(&self, k: &L<W>) -> Point<W> {
+        let mut r = self.infinity();
+        for (w, row) in self.g_table.iter().enumerate() {
+            let mut e = select_point(row, nibble(k, w));
+            r = self.add(&r, &e);
+            e.wipe();
+        }
+        r
+    }
+
+    /// ECDSA verification (FIPS 186-5 6.4.2): (r, s), as the signature's INTEGERs hold them
+    /// (leading zeros allowed), over `hash` with the public point (04 || x || y), n the group's
+    /// order in normal form. Everything here is public; the time it takes may vary.
+    pub(crate) fn verify(&self, n: &L<W>, public: &[u8], hash: &[u8], r: &[u8], s: &[u8]) -> bool {
+        let scalar = |b: &[u8]| -> Option<L<W>> {
+            let b = &b[b.iter().take_while(|&&x| x == 0).count()..];
+            if b.len() > 8 * W {
+                return None;
+            }
+            let mut full = vec![0u8; 8 * W - b.len()];
+            full.extend_from_slice(b);
+            from_be::<W>(&full)
+        };
+        let (Some(r), Some(s), Some(q)) = (scalar(r), scalar(s), self.point(public)) else { return false };
+        if is_zero(&r) || is_zero(&s) || !lt(&r, n) || !lt(&s, n) {
+            return false;
+        }
+        // e: the leftmost bits of the hash (6.4.1 step 2), as many as n has (whole bytes on
+        // these curves), then mod n: e < 2^(64 W) < 2n, one subtraction
+        let mut eb = hash[..hash.len().min(8 * W)].to_vec();
+        while eb.len() < 8 * W {
+            eb.insert(0, 0);
+        }
+        let reduce = |x: &L<W>| {
+            let (d, borrow) = sub_raw(x, n);
+            select(borrow.wrapping_neg(), x, &d)
+        };
+        let Some(e) = from_be::<W>(&eb) else { return false };
+        let e = reduce(&e);
+        let nm = Mont::new(*n);
+        let w = nm.inv(&nm.to(&s));
+        let u1 = nm.from(&nm.mul(&nm.to(&e), &w));
+        let u2 = nm.from(&nm.mul(&nm.to(&r), &w));
+        let x = self.add(&self.mul_g(&u1), &self.mul(&u2, &q));
+        let Some((xa, _)) = self.affine(&x) else { return false };
+        reduce(&xa) == r
     }
 
     /// The affine x and y (normal form), or None for the point at infinity. 1/Z is wiped (Z
@@ -314,7 +457,7 @@ impl<const W: usize> Curve<W> {
         let mut d = from_be::<W>(private)?;
         let ok = !is_zero(&d) && lt(&d, n);
         let point = if ok {
-            let mut dg = self.mul(&d, &self.g());
+            let mut dg = self.mul_g(&d);
             let xy = self.affine(&dg);
             dg.wipe();
             xy
@@ -349,12 +492,116 @@ impl<const W: usize> Curve<W> {
     }
 }
 
-fn cswap<const W: usize>(mask: u64, a: &mut Point<W>, b: &mut Point<W>) {
-    for (u, v) in [(&mut a.x, &mut b.x), (&mut a.y, &mut b.y), (&mut a.z, &mut b.z)] {
-        for i in 0..W {
-            let t = (u[i] ^ v[i]) & mask;
-            u[i] ^= t;
-            v[i] ^= t;
+
+
+#[cfg(test)]
+mod tests {
+    //! The window, G's table, the doubling and verify against the plainest forms of each: the
+    //! complete addition alone (k P as additions one bit at a time), and ecdsa.rs's first
+    //! verification on bignum (`verify_reference`).
+    use super::*;
+    use crate::ecdsa;
+
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+        fn scalar<const W: usize>(&mut self, n: &L<W>) -> L<W> {
+            loop {
+                let k: L<W> = core::array::from_fn(|_| self.next());
+                if !is_zero(&k) && lt(&k, n) {
+                    return k;
+                }
+            }
+        }
+    }
+
+    fn same<const W: usize>(c: &Curve<W>, a: &Point<W>, b: &Point<W>) -> bool {
+        c.affine(a) == c.affine(b)
+    }
+
+    /// k P by double-and-add on the complete addition alone (no window, no doubling formula).
+    fn plain<const W: usize>(c: &Curve<W>, k: &L<W>, p: &Point<W>) -> Point<W> {
+        let mut r = c.infinity();
+        for i in (0..64 * W).rev() {
+            r = c.add(&r, &r);
+            if (k[i / 64] >> (i % 64)) & 1 == 1 {
+                r = c.add(&r, p);
+            }
+        }
+        r
+    }
+
+    fn check<const W: usize>(c: &Curve<W>, n: &L<W>, rounds: usize) {
+        let mut r = Rng(0x9e37_79b9_7f4a_7c15 ^ W as u64);
+        let g = c.g();
+        // doubling: G, infinity, and random multiples
+        assert!(same(c, &c.double(&c.infinity()), &c.infinity()));
+        assert!(c.affine(&c.double(&c.infinity())).is_none());
+        for _ in 0..rounds {
+            let k = r.scalar(n);
+            let p = plain(c, &k, &g);
+            assert!(same(c, &c.double(&p), &c.add(&p, &p)), "double");
+            assert!(same(c, &c.mul(&k, &g), &p), "window");
+            assert!(same(c, &c.mul_g(&k), &p), "G's table");
+            let k2 = r.scalar(n);
+            assert!(same(c, &c.mul(&k2, &p), &plain(c, &k2, &p)), "window on another point");
+        }
+        // the ends: 0, 1, n - 1, n, small values
+        let one: L<W> = one();
+        let (nm1, _) = sub_raw(n, &one);
+        for k in [[0; W], one, nm1, *n] {
+            assert!(same(c, &c.mul(&k, &g), &plain(c, &k, &g)));
+            assert!(same(c, &c.mul_g(&k), &plain(c, &k, &g)));
+        }
+        for small in 2..40u64 {
+            let mut k = [0u64; W];
+            k[0] = small;
+            assert!(same(c, &c.mul_g(&k), &plain(c, &k, &g)), "{small} G");
+        }
+    }
+
+    #[test]
+    fn the_window_the_table_and_the_doubling_agree_with_plain_addition() {
+        check(&crate::p256::test_curve(), &crate::p256::test_n(), 24);
+        check(&crate::p384::test_curve(), &crate::p384::test_n(), 8);
+    }
+
+    /// verify against verify_reference on signatures made here, each changed in r, s, the hash
+    /// or the key, and on random (r, s).
+    #[test]
+    fn verify_agrees_with_the_reference() {
+        let mut rng = Rng(77);
+        let curve = ecdsa::Curve::p256();
+        for i in 0..40 {
+            let x: [u8; 32] = core::array::from_fn(|_| rng.next() as u8);
+            let h: [u8; 32] = core::array::from_fn(|_| rng.next() as u8);
+            let (Some(pk), Some((r, s))) = (crate::p256::public_key(&x), crate::p256::sign(&x, &h)) else { continue };
+            let both = |pk: &[u8], h: &[u8], r: &[u8], s: &[u8]| {
+                let a = curve.verify(pk, h, r, s);
+                assert_eq!(a, curve.verify_reference(pk, h, r, s), "case {i}");
+                a
+            };
+            assert!(both(&pk, &h, &r, &s));
+            let mut h2 = h;
+            h2[i % 32] ^= 1;
+            assert!(!both(&pk, &h2, &r, &s));
+            let mut r2 = r;
+            r2[31 - i % 32] ^= 0x80;
+            assert!(!both(&pk, &h, &r2, &s));
+            let mut s2 = s;
+            s2[i % 32] ^= 4;
+            assert!(!both(&pk, &h, &r, &s2));
+            let rnd: [u8; 32] = core::array::from_fn(|_| rng.next() as u8);
+            assert!(!both(&pk, &h, &rnd, &s));
+            // leading zeros on r: the same answer
+            let mut r0 = vec![0u8, 0];
+            r0.extend_from_slice(&r);
+            assert!(both(&pk, &h, &r0, &s));
         }
     }
 }
