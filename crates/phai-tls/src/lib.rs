@@ -124,10 +124,10 @@ pub const AES_256_GCM_SHA384: u16 = 0x1302;
 pub const CHACHA20_POLY1305_SHA256: u16 = 0x1303;
 const SUITES: [u16; 3] = [AES_128_GCM_SHA256, AES_256_GCM_SHA384, CHACHA20_POLY1305_SHA256];
 /// TLS 1.2's suites (ECDHE and AEAD only: RFC 5289, RFC 7905), ECDSA before RSA of each cipher.
-const SUITES12: [u16; 6] = [0xc02b, 0xc02f, 0xcca9, 0xcca8, 0xc02c, 0xc030];
+const SUITES12: [u16; 6] = [0xc02b, 0xc02f, 0xc02c, 0xc030, 0xcca9, 0xcca8];
 /// The extensions a TLS 1.2 ServerHello may answer ours with: server_name, status_request,
 /// ec_point_formats, ALPN, extended_master_secret, renegotiation_info.
-const TLS12_ANSWERS: [u16; 6] = [0, 5, 11, 16, 23, 0xff01];
+const TLS12_ANSWERS: [u16; 8] = [0, 5, 11, 16, 18, 23, 35, 0xff01];
 
 /// The TLS 1.3 suite with the same AEAD and hash as a TLS 1.2 suite (its records and PRF).
 fn suite13_of(suite12: u16) -> u16 {
@@ -302,6 +302,8 @@ pub struct Tls<S: Read + Write> {
     pub tickets: Vec<Ticket>,
     /// This connection was resumed from a ticket (no certificate was sent this time).
     pub resumed: bool,
+    /// The server's certificates came compressed (RFC 8879, Brotli).
+    pub certificate_compressed: bool,
     host: String,
     res_master: Vec<u8>,
     /// 0x0304 for TLS 1.3, 0x0303 for TLS 1.2 (asking side only).
@@ -391,15 +393,62 @@ pub fn hello(host: &str, random: &[u8; 32], session_id: &[u8; 32], shares: &[(u1
 /// psk_dhe_ke and pre_shared_key, the last extension (4.2.11), its binder left as zeros: the
 /// binder is the last `hash length` bytes, computed over all that comes before it (`binder_patch`).
 pub fn hello_psk(host: &str, random: &[u8; 32], session_id: &[u8; 32], shares: &[(u16, &[u8])], alpn: &[&str], cookie: Option<&[u8]>, psk: Option<(&[u8], u32, usize)>) -> Vec<u8> {
-    hello_full(host, random, session_id, shares, alpn, cookie, psk, Versions::Only13, false)
+    hello_full(host, random, session_id, shares, alpn, cookie, psk, Versions::Only13, cookie.is_some())
 }
 
-/// The one ClientHello: TLS 1.3, 1.2 or both (`versions`), asking for a stapled OCSP answer when
-/// `staple` (RFC 6066 8). With 1.2 offered: its suites, uncompressed points (RFC 8422 5.1.2), the
-/// extended master secret (RFC 7627) and renegotiation_info of a first handshake (RFC 5746 3.4);
-/// 1.2 alone sends no supported_versions (RFC 8446 4.2.1).
+/// A GREASE value (RFC 8701 2): 0x0A0A, 0x1A1A ... 0xFAFA, by the low half of `seed`.
+fn grease(seed: u8) -> u16 {
+    let n = (seed & 0x0f) as u16;
+    (n << 12) | 0x0a00 | (n << 4) | 0x0a
+}
+
+/// The extensions a ClientHello carries, in the order of the hello made from `random` (with
+/// GREASE as 0x0A0A, padding and pre_shared_key where they fall): for tests, and for a reader
+/// that wants to compare hellos.
+pub fn hello_extensions(ch: &[u8]) -> Option<Vec<u16>> {
+    let mut r = Cur(ch.get(4..)?);
+    r.take(2 + 32).ok()?;
+    r.v8().ok()?;
+    r.v16().ok()?;
+    r.v8().ok()?;
+    let mut e = Cur(r.v16().ok()?);
+    let mut kinds = Vec::new();
+    while !e.0.is_empty() {
+        let k = e.u16().ok()?;
+        e.v16().ok()?;
+        kinds.push(if k & 0x0f0f == 0x0a0a && k >> 12 == (k >> 4) & 0x0f { 0x0a0a } else { k });
+    }
+    Some(kinds)
+}
+
+/// The one ClientHello: TLS 1.3, 1.2 or both (`versions`), shaped as a browser's (the extensions
+/// people's browsers send, GREASE (RFC 8701) in the suites, groups, key shares, versions and two
+/// extensions, the extensions in an order drawn per connection, padding (RFC 7685) as BoringSSL
+/// pads), so a site that tells browsers from programs by the hello sees a browser; it offers only
+/// what phai-tls does. Everything drawn comes from `random` (the kernel's), so the second hello
+/// after a HelloRetryRequest (`retry`) keeps the same GREASE values and order. A stapled OCSP
+/// answer and certificate timestamps are always asked (read only when revocation is asked);
+/// certificates may come compressed by Brotli (RFC 8879); ECH is GREASE (no ECH config: a server's
+/// retry_configs are ignored). With 1.2 offered: its suites, uncompressed points (RFC 8422 5.1.2),
+/// the extended master secret (RFC 7627), renegotiation_info of a first handshake (RFC 5746 3.4),
+/// session tickets (RFC 5077, taken and not kept: phai-tls resumes TLS 1.3 only); 1.2 alone sends
+/// no supported_versions (RFC 8446 4.2.1).
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn hello_full(host: &str, random: &[u8; 32], session_id: &[u8; 32], shares: &[(u16, &[u8])], alpn: &[&str], cookie: Option<&[u8]>, psk: Option<(&[u8], u32, usize)>, versions: Versions, staple: bool) -> Vec<u8> {
+pub(crate) fn hello_full(host: &str, random: &[u8; 32], session_id: &[u8; 32], shares: &[(u16, &[u8])], alpn: &[&str], cookie: Option<&[u8]>, psk: Option<(&[u8], u32, usize)>, versions: Versions, retry: bool) -> Vec<u8> {
+    let drawn = {
+        let mut h = Sha256::new();
+        h.update(random);
+        h.update(b"phai-tls hello shape");
+        h.finish()
+    };
+    let g_suite = grease(drawn[0]);
+    let g_first = grease(drawn[1]);
+    let mut g_last = grease(drawn[2]);
+    if g_last == g_first {
+        g_last ^= 0x1010;
+    }
+    let g_group = grease(drawn[3]);
+    let g_version = grease(drawn[4]);
     let suites: Vec<u16> = match versions {
         Versions::Only13 => SUITES.to_vec(),
         Versions::Both => SUITES.iter().chain(SUITES12.iter()).copied().collect(),
@@ -410,12 +459,22 @@ pub(crate) fn hello_full(host: &str, random: &[u8; 32], session_id: &[u8; 32], s
     b.extend_from_slice(random);
     b.push(32);
     b.extend_from_slice(session_id);
-    b.extend_from_slice(&((suites.len() * 2) as u16).to_be_bytes());
+    b.extend_from_slice(&((suites.len() * 2 + 2) as u16).to_be_bytes());
+    b.extend_from_slice(&g_suite.to_be_bytes());
     for c in suites {
         b.extend_from_slice(&c.to_be_bytes());
     }
     b.extend_from_slice(&[1, 0]); // compression: null
-    let mut e = Vec::new();
+    let u16s = |list: &[u16], len_bytes: usize| -> Vec<u8> {
+        let n = list.len() * 2;
+        let mut v = if len_bytes == 1 { vec![n as u8] } else { (n as u16).to_be_bytes().to_vec() };
+        for x in list {
+            v.extend_from_slice(&x.to_be_bytes());
+        }
+        v
+    };
+    // the extensions whose order is drawn
+    let mut exts: Vec<(u16, Vec<u8>)> = Vec::new();
     if !host.is_empty() && host.parse::<std::net::IpAddr>().is_err() {
         // server_name (RFC 6066 3)
         let mut sn = Vec::new();
@@ -423,31 +482,13 @@ pub(crate) fn hello_full(host: &str, random: &[u8; 32], session_id: &[u8; 32], s
         sn.push(0);
         sn.extend_from_slice(&(host.len() as u16).to_be_bytes());
         sn.extend_from_slice(host.as_bytes());
-        ext(&mut e, 0, &sn);
+        exts.push((0, sn));
     }
-    if staple {
-        ext(&mut e, 5, &[1, 0, 0, 0, 0]); // status_request: ocsp, no responder ids, no extensions
-    }
-    ext(&mut e, 10, &[0, 6, 0x00, 0x1d, 0x00, 0x17, 0x00, 0x18]); // supported_groups: x25519, secp256r1, secp384r1
-    // signature_algorithms: what CertificateVerify (and 1.2's ServerKeyExchange) may use, and what
-    // certificates are signed with: ECDSA P-256/P-384, RSA-PSS, Ed25519, RSA PKCS #1 v1.5
-    // (certificates, and 1.2), ecdsa_secp521r1_sha512 (certificates and 1.2 only)
-    let sigs: [u16; 10] = [0x0403, 0x0503, 0x0804, 0x0805, 0x0806, 0x0807, 0x0401, 0x0501, 0x0601, 0x0603];
-    let mut s = ((sigs.len() * 2) as u16).to_be_bytes().to_vec();
-    for g in sigs {
-        s.extend_from_slice(&g.to_be_bytes());
-    }
-    ext(&mut e, 13, &s);
-    match versions {
-        Versions::Only13 => ext(&mut e, 43, &[2, 0x03, 0x04]), // supported_versions: TLS 1.3
-        Versions::Both => ext(&mut e, 43, &[4, 0x03, 0x04, 0x03, 0x03]),
-        Versions::Only12 => {}
-    }
-    if versions != Versions::Only13 {
-        ext(&mut e, 11, &[1, 0]);
-        ext(&mut e, 23, &[]);
-        ext(&mut e, 0xff01, &[0]);
-    }
+    exts.push((23, Vec::new())); // extended_master_secret
+    exts.push((0xff01, vec![0])); // renegotiation_info, a first handshake
+    exts.push((10, u16s(&[g_group, X25519_GROUP, SECP256R1_GROUP, SECP384R1_GROUP], 2))); // supported_groups
+    exts.push((11, vec![1, 0])); // ec_point_formats: uncompressed
+    exts.push((35, Vec::new())); // session_ticket (RFC 5077), none held
     if !alpn.is_empty() {
         // application_layer_protocol_negotiation (RFC 7301 3.1): names of 1-255 bytes
         let mut list = Vec::new();
@@ -457,12 +498,16 @@ pub(crate) fn hello_full(host: &str, random: &[u8; 32], session_id: &[u8; 32], s
         }
         let mut body = (list.len() as u16).to_be_bytes().to_vec();
         body.extend_from_slice(&list);
-        ext(&mut e, 16, &body);
+        exts.push((16, body));
     }
-    if let Some(c) = cookie {
-        ext(&mut e, 44, c); // cookie: the server's own bytes, given back as they came
-    }
+    exts.push((5, vec![1, 0, 0, 0, 0])); // status_request: ocsp, no responder ids, no extensions
+    // signature_algorithms: a browser's eight first (ECDSA P-256, RSA-PSS, PKCS #1 v1.5 by
+    // strength), then Ed25519 and ecdsa_secp521r1_sha512 (Phai's own machines, certificates)
+    exts.push((13, u16s(&[0x0403, 0x0804, 0x0401, 0x0503, 0x0805, 0x0501, 0x0806, 0x0601, 0x0807, 0x0603], 2)));
+    exts.push((18, Vec::new())); // signed_certificate_timestamp (RFC 6962 3.3.1)
     let mut entries = Vec::new();
+    entries.extend_from_slice(&g_group.to_be_bytes());
+    entries.extend_from_slice(&[0, 1, 0]); // GREASE's key share: one byte (RFC 8701 3)
     for &(group, key) in shares {
         entries.extend_from_slice(&group.to_be_bytes());
         entries.extend_from_slice(&(key.len() as u16).to_be_bytes());
@@ -470,10 +515,59 @@ pub(crate) fn hello_full(host: &str, random: &[u8; 32], session_id: &[u8; 32], s
     }
     let mut ks = (entries.len() as u16).to_be_bytes().to_vec();
     ks.extend_from_slice(&entries);
-    ext(&mut e, 51, &ks); // key_share
+    exts.push((51, ks)); // key_share
     // psk_key_exchange_modes, psk_dhe_ke, always: a server sends tickets only to a client that
     // lists it (4.2.9; Google, Cloudflare and Office 365 sent none without it)
-    ext(&mut e, 45, &[1, 1]);
+    exts.push((45, vec![1, 1]));
+    match versions {
+        Versions::Only13 => exts.push((43, u16s(&[g_version, 0x0304], 1))), // supported_versions
+        Versions::Both => exts.push((43, u16s(&[g_version, 0x0304, 0x0303], 1))),
+        Versions::Only12 => {}
+    }
+    if versions != Versions::Only12 {
+        exts.push((27, vec![2, 0, 2])); // compress_certificate (RFC 8879 3): brotli
+        // encrypted_client_hello as GREASE (draft-ietf-tls-esni 6.2): outer, HKDF-SHA256 with
+        // AES-128-GCM, a drawn config id and key, a payload of a drawn size; after a retry the
+        // same suite and id, no key, a new payload of the same size
+        let mut more = Sha256::new();
+        more.update(&drawn);
+        more.update(if retry { &b"ech 2"[..] } else { &b"ech 1"[..] });
+        let mut fill = more.finish().to_vec();
+        let payload_len = 144 + 32 * (drawn[5] as usize & 3);
+        let mut i = 0u32;
+        while fill.len() < 32 + payload_len {
+            let mut h = Sha256::new();
+            h.update(&fill[..32]);
+            h.update(&i.to_be_bytes());
+            fill.extend_from_slice(&h.finish());
+            i += 1;
+        }
+        let mut ech = vec![0, 0, 1, 0, 1, drawn[6]];
+        if retry {
+            ech.extend_from_slice(&[0, 0]);
+        } else {
+            ech.extend_from_slice(&[0, 32]);
+            ech.extend_from_slice(&fill[..32]);
+        }
+        ech.extend_from_slice(&(payload_len as u16).to_be_bytes());
+        ech.extend_from_slice(&fill[32..32 + payload_len]);
+        exts.push((0xfe0d, ech));
+    }
+    if let Some(c) = cookie {
+        exts.push((44, c.to_vec())); // cookie: the server's own bytes, given back as they came
+    }
+    // the order, drawn (Fisher-Yates) as a browser draws it per connection
+    for k in (1..exts.len()).rev() {
+        let j = drawn[8 + k % 24] as usize % (k + 1);
+        exts.swap(k, j);
+    }
+    let mut e = Vec::new();
+    ext(&mut e, g_first, &[]);
+    for (kind, body) in &exts {
+        ext(&mut e, *kind, body);
+    }
+    ext(&mut e, g_last, &[0]);
+    let mut psk_ext = Vec::new();
     if let Some((id, age, hlen)) = psk {
         let mut ids = Vec::new();
         ids.extend_from_slice(&(id.len() as u16).to_be_bytes());
@@ -484,8 +578,16 @@ pub(crate) fn hello_full(host: &str, random: &[u8; 32], session_id: &[u8; 32], s
         body.extend_from_slice(&((1 + hlen) as u16).to_be_bytes());
         body.push(hlen as u8);
         body.extend_from_slice(&vec![0u8; hlen]);
-        ext(&mut e, 41, &body); // pre_shared_key, always last
+        ext(&mut psk_ext, 41, &body); // pre_shared_key, always last
     }
+    // padding (RFC 7685) as BoringSSL: a hello of 256-511 bytes made 512 (some servers hang on them)
+    let size = 4 + b.len() + 2 + e.len() + psk_ext.len();
+    if (0x100..0x200).contains(&size) {
+        let pad = 0x200 - size;
+        let pad = if pad >= 5 { pad - 4 } else { 1 };
+        ext(&mut e, 21, &vec![0u8; pad]);
+    }
+    e.extend_from_slice(&psk_ext);
     b.extend_from_slice(&(e.len() as u16).to_be_bytes());
     b.extend_from_slice(&e);
     let mut msg = vec![1];
@@ -579,7 +681,7 @@ fn random<const N: usize>() -> io::Result<[u8; N]> {
 impl<S: Read + Write> Tls<S> {
     /// A connection with no keys yet: the start of either side's handshake.
     fn empty(io: S, host: String) -> Tls<S> {
-        Tls { io, read_keys: None, write_keys: None, hs_buf: vec![], app_buf: vec![], closed: false, suite: 0, certificates: vec![], root: None, group: 0, alpn: None, read_secret: vec![], write_secret: vec![], updates: (0, 0), tickets: vec![], resumed: false, host, res_master: vec![], version: 0x0304, read_next: None, hs_done: false }
+        Tls { io, read_keys: None, write_keys: None, hs_buf: vec![], app_buf: vec![], closed: false, suite: 0, certificates: vec![], root: None, group: 0, alpn: None, read_secret: vec![], write_secret: vec![], updates: (0, 0), tickets: vec![], resumed: false, certificate_compressed: false, host, res_master: vec![], version: 0x0304, read_next: None, hs_done: false }
     }
 
     /// Opens TLS 1.3 to `host` over `io` (a connected TCP stream).
@@ -640,7 +742,8 @@ impl<S: Read + Write> Tls<S> {
     /// answers so and `ask.versions` allows it.
     pub(crate) fn handshake_ask(io: S, host: &str, ask: Ask, private: [u8; 32], rnd: [u8; 32], sid: [u8; 32]) -> Result<Tls<S>, Error> {
         let Ask { verify, alpn, now, revocation, versions, resume, identity, accept } = ask;
-        let staple = revocation.is_some();
+        // every hello asks for a stapled answer, as browsers' do; it is read only when revocation is
+        let staple = true;
         let now = now.unwrap_or_else(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0));
         let mut leaf: Option<cert::Cert> = None;
         let mut proven = false;
@@ -659,7 +762,7 @@ impl<S: Read + Write> Tls<S> {
             })
             .ok_or(Error::Protocol("no secp256r1 key".into()))?;
         let p256_public = p256.public(&p256_secret);
-        let mut ch = hello_full(host, &rnd, &sid, &[(X25519_GROUP, &share[..]), (SECP256R1_GROUP, &p256_public[..])], alpn, None, None, versions, staple);
+        let mut ch = hello_full(host, &rnd, &sid, &[(X25519_GROUP, &share[..]), (SECP256R1_GROUP, &p256_public[..])], alpn, None, None, versions, false);
         // a P-384 key (48 bytes) from the same fresh random, as the P-256 one: made when a server
         // asks for it (HelloRetryRequest), or at once when resuming with a server that chose it
         let p384 = Curve::p384();
@@ -687,7 +790,7 @@ impl<S: Read + Write> Tls<S> {
             let age = (tk.issued.elapsed().as_millis() as u32).wrapping_add(tk.age_add);
             // the key share the server chose last time, so it needs no retry
             let shares: Vec<(u16, &[u8])> = if p384_first.is_empty() { vec![(X25519_GROUP, &share[..]), (SECP256R1_GROUP, &p256_public[..])] } else { vec![(X25519_GROUP, &share[..]), (SECP384R1_GROUP, &p384_first[..])] };
-            ch = hello_full(host, &rnd, &sid, &shares, alpn, None, Some((&tk.ticket, age, h.len())), versions, staple);
+            ch = hello_full(host, &rnd, &sid, &shares, alpn, None, Some((&tk.ticket, age, h.len())), versions, false);
             let early = hkdf_extract_with(h, &[], &tk.psk);
             binder_patch(&mut ch, h, &early);
             (h, early)
@@ -726,7 +829,7 @@ impl<S: Read + Write> Tls<S> {
                 // 4.1.4: a group not offered, or one whose share was already sent, is an error
                 Some(g) => return proto(&format!("HelloRetryRequest asks for group {g:04x}, which this client cannot or already sent")),
             };
-            let ch2 = hello_full(host, &rnd, &sid, &shares, alpn, info.cookie.as_deref(), None, versions, staple);
+            let ch2 = hello_full(host, &rnd, &sid, &shares, alpn, info.cookie.as_deref(), None, versions, true);
             t.write_record(22, &ch2, 0x0303)?;
             before = vec![synthetic, sh.clone(), ch2];
             let first = info;
@@ -797,8 +900,21 @@ impl<S: Read + Write> Tls<S> {
                     let n = *m.get(4).unwrap_or(&0) as usize;
                     asked = Some(m.get(5..5 + n).ok_or(Error::Protocol("a CertificateRequest too short".into()))?.to_vec());
                 }
-                11 => {
-                    let (certs, staple) = certificates_and_staple(&m[4..])?;
+                11 | 25 => {
+                    // a CompressedCertificate (RFC 8879 4) is the Certificate once uncompressed; the
+                    // transcript keeps the message as it came
+                    let plain;
+                    let body = if m[0] == 25 {
+                        if versions == Versions::Only12 {
+                            return proto("a CompressedCertificate not asked for");
+                        }
+                        plain = uncompressed_certificate(&m[4..])?;
+                        t.certificate_compressed = true;
+                        &plain[..]
+                    } else {
+                        &m[4..]
+                    };
+                    let (certs, staple) = certificates_and_staple(body)?;
                     t.certificates = certs;
                     leaf = prove(&t.certificates, host, &verify, now, revocation, staple.as_deref(), &mut t.root, accept)?;
                 }
@@ -1013,7 +1129,13 @@ impl<S: Read + Write> Tls<S> {
         self.write_record(22, &fin, 0x0303)?;
         transcript.extend_from_slice(&fin);
         self.read_next = Some(theirs);
-        let m = self.handshake_message()?;
+        let mut m = self.handshake_message()?;
+        if m[0] == 4 && hello.ticket12 && self.read_next.is_some() {
+            // NewSessionTicket (RFC 5077 3.3), before the server's change_cipher_spec: in the
+            // transcript of the server's Finished, the ticket itself not kept (phai-tls resumes 1.3 only)
+            transcript.extend_from_slice(&m);
+            m = self.handshake_message()?;
+        }
         if self.read_next.is_some() || m[0] != 20 {
             return proto("no Finished after the server's change_cipher_spec");
         }
@@ -1209,6 +1331,8 @@ struct ServerHello {
     /// TLS 1.2: the extended master secret agreed (RFC 7627), and ALPN's answer (RFC 7301 3.1).
     ems: bool,
     alpn12: Option<Vec<u8>>,
+    /// TLS 1.2: the server will send a NewSessionTicket (session_ticket in its ServerHello, RFC 5077 3.2).
+    ticket12: bool,
 }
 
 /// A key share of ours for TLS 1.2's ECDHE (RFC 8422): the group, our secret, what we send.
@@ -1312,7 +1436,7 @@ fn server_hello(m: &[u8], sid: &[u8], versions: Versions, staple: bool, alpn: bo
     }
     let mut e = Cur(if r.0.is_empty() { &[] } else { r.v16()? });
     r.end()?;
-    let mut sh = ServerHello { retry, suite, version: 0, random, share: None, selected: None, cookie: None, psk_selected: None, ems: false, alpn12: None };
+    let mut sh = ServerHello { retry, suite, version: 0, random, share: None, selected: None, cookie: None, psk_selected: None, ems: false, alpn12: None, ticket12: false };
     let mut types: Vec<u16> = Vec::new();
     let mut version = None;
     while !e.0.is_empty() {
@@ -1353,6 +1477,10 @@ fn server_hello(m: &[u8], sid: &[u8], versions: Versions, staple: bool, alpn: bo
                 }
             }
             16 => sh.alpn12 = Some(body.to_vec()),
+            35 => {
+                d.end()?;
+                sh.ticket12 = true;
+            }
             0xff01 => {
                 // RFC 5746 3.4: on a first handshake renegotiated_connection is empty
                 if body != [0] {
@@ -1470,6 +1598,26 @@ fn encrypted_extensions(b: &[u8], offered: &[&str]) -> Result<Option<String>, Er
         }
     }
     Ok(chosen)
+}
+
+/// A CompressedCertificate's body (RFC 8879 4): Brotli, the one algorithm offered, its stated
+/// length at most MAX_HANDSHAKE and exactly what the stream gives (bad_certificate otherwise).
+fn uncompressed_certificate(b: &[u8]) -> Result<Vec<u8>, Error> {
+    let mut r = Cur(b);
+    if r.u16()? != 2 {
+        return proto("a certificate compressed by an algorithm not offered (bad_certificate)");
+    }
+    let len = u24(r.take(3)?);
+    let data = r.v24()?;
+    r.end()?;
+    if len == 0 || len > MAX_HANDSHAKE {
+        return proto("a compressed certificate's length out of bounds (bad_certificate)");
+    }
+    let out = phai_gzip::unbrotli(data, len).map_err(|e| Error::Protocol(format!("a compressed certificate that does not decompress: {e} (bad_certificate)")))?;
+    if out.len() != len {
+        return proto("a compressed certificate not of its stated length (bad_certificate)");
+    }
+    Ok(out)
 }
 
 /// A Certificate message's list (4.4.2) with the first entry's stapled OCSP answer
@@ -1626,6 +1774,28 @@ mod tests {
         assert_eq!(derive_secret_with(Hash::Sha256, &early, "derived", &Sha256::digest(&[])), derived.to_vec());
     }
 
+    /// An extension's body in a ClientHello, by its type.
+    fn ext_body(ch: &[u8], kind: u16) -> Option<Vec<u8>> {
+        let mut r = Cur(&ch[4..]);
+        r.take(34).ok()?;
+        r.v8().ok()?;
+        r.v16().ok()?;
+        r.v8().ok()?;
+        let mut e = Cur(r.v16().ok()?);
+        while !e.0.is_empty() {
+            let k = e.u16().ok()?;
+            let b = e.v16().ok()?;
+            if k == kind {
+                return Some(b.to_vec());
+            }
+        }
+        None
+    }
+
+    fn is_grease(v: u16) -> bool {
+        v & 0x0f0f == 0x0a0a && v >> 12 == (v >> 4) & 0x0f
+    }
+
     #[test]
     fn hello_is_well_formed() {
         let p256 = Curve::p256();
@@ -1633,16 +1803,139 @@ mod tests {
         let ch = client_hello("example.com", &[1; 32], &[2; 32], &[3; 32], &key, &["h2", "http/1.1"]);
         assert_eq!(ch[0], 1);
         assert_eq!(u24(&ch[1..4]), ch.len() - 4);
-        let s = hex(&ch);
-        assert!(s.contains("0006130113021303"), "the three suites");
-        assert!(s.contains("000a00080006001d00170018"), "x25519, secp256r1 and secp384r1");
-        assert!(s.contains(&format!("0033006b 0069 001d0020{} 00170041{}", hex(&[3; 32]), hex(&key)).replace(' ', "")), "a key share for each");
-        assert!(s.contains("002b00030203 04".replace(' ', "").as_str()), "TLS 1.3 offered");
-        assert!(s.contains(&hex(b"example.com")), "the server's name");
-        assert!(s.contains("002d00020101"), "psk_dhe_ke listed, so servers give tickets");
+        // the suites: GREASE, then the three
+        let suites = &ch[4 + 2 + 32 + 1 + 32..];
+        assert_eq!(&suites[..2], &[0, 8]);
+        assert!(is_grease(u16::from_be_bytes([suites[2], suites[3]])));
+        assert_eq!(hex(&suites[4..10]), "130113021303", "the three suites");
+        let groups = ext_body(&ch, 10).unwrap();
+        assert!(is_grease(u16::from_be_bytes([groups[2], groups[3]])));
+        assert_eq!(hex(&groups[4..]), "001d00170018", "x25519, secp256r1 and secp384r1");
+        let ks = ext_body(&ch, 51).unwrap();
+        assert!(is_grease(u16::from_be_bytes([ks[2], ks[3]])) && ks[4..7] == [0, 1, 0], "GREASE's one-byte share first");
+        assert_eq!(hex(&ks[7..]), format!("001d0020{}00170041{}", hex(&[3; 32]), hex(&key)), "a key share for each");
+        assert_eq!(&ks[..2], &((ks.len() - 2) as u16).to_be_bytes());
+        let sv = ext_body(&ch, 43).unwrap();
+        assert!(sv[0] == 4 && is_grease(u16::from_be_bytes([sv[1], sv[2]])) && sv[3..] == [3, 4], "TLS 1.3 offered");
+        assert!(hex(&ext_body(&ch, 0).unwrap()).contains(&hex(b"example.com")), "the server's name");
+        assert_eq!(ext_body(&ch, 45).unwrap(), [1, 1], "psk_dhe_ke listed, so servers give tickets");
         // RFC 7301 3.1: extension 16, a list of length-prefixed names
-        assert!(s.contains(&format!("0010000e000c02{}08{}", hex(b"h2"), hex(b"http/1.1"))), "ALPN");
-        assert!(!hex(&client_hello("example.com", &[1; 32], &[2; 32], &[3; 32], &key, &[])).contains(&hex(b"http/1.1")), "no ALPN when none is asked");
+        assert_eq!(hex(&ext_body(&ch, 16).unwrap()), format!("000c02{}08{}", hex(b"h2"), hex(b"http/1.1")), "ALPN");
+        assert!(ext_body(&client_hello("example.com", &[1; 32], &[2; 32], &[3; 32], &key, &[]), 16).is_none(), "no ALPN when none is asked");
+    }
+
+    /// The hello is a browser's (phai-browser, 2026-12-18: a site sent phai-tls to its bot check):
+    /// this set of extensions, GREASE first and last, padding and pre_shared_key after them, the
+    /// order drawn from the random (another random, another order; the same random after a
+    /// retry, the same order), and nothing else.
+    #[test]
+    fn the_hello_has_a_browsers_extensions() {
+        let p256 = Curve::p256();
+        let key = p256.public(&p256.secret(&[9; 32]).unwrap());
+        let shares: [(u16, &[u8]); 2] = [(X25519_GROUP, &[3; 32]), (SECP256R1_GROUP, &key)];
+        let make = |rnd: [u8; 32], versions, psk: Option<(&[u8], u32, usize)>, retry| hello_full("example.com", &rnd, &[2; 32], &shares, &["h2", "http/1.1"], None, psk, versions, retry);
+        let mut chrome_like: Vec<u16> = vec![0, 5, 10, 11, 13, 16, 18, 23, 27, 35, 43, 45, 51, 0xfe0d, 0xff01];
+        chrome_like.sort();
+        let mut orders = std::collections::HashSet::new();
+        for i in 0..64u8 {
+            let rnd = [i; 32];
+            let ch = make(rnd, Versions::Both, None, false);
+            let kinds = hello_extensions(&ch).unwrap();
+            assert_eq!(kinds[0], 0x0a0a, "GREASE first");
+            let mut rest: Vec<u16> = kinds[1..].iter().copied().filter(|&k| k != 21).collect();
+            assert_eq!(rest.pop(), Some(0x0a0a), "GREASE last (before padding)");
+            orders.insert(rest.clone());
+            rest.sort();
+            assert_eq!(rest, chrome_like, "the browser's set, no more");
+            // a hello of 256-511 bytes is padded to 512 (RFC 7685, as BoringSSL)
+            let size = ch.len();
+            assert!(!(0x100..0x200).contains(&size), "{size} bytes, unpadded");
+            if kinds.contains(&21) {
+                assert_eq!(size, 0x200, "padded to 512");
+            }
+            // after a retry: the same order, a new ECH payload of the same size and no key
+            let ch2 = make(rnd, Versions::Both, None, true);
+            assert_eq!(hello_extensions(&ch2).unwrap().iter().filter(|&&k| k != 21).collect::<Vec<_>>(), kinds.iter().filter(|&&k| k != 21).collect::<Vec<_>>());
+            let (e1, e2) = (ext_body(&ch, 0xfe0d).unwrap(), ext_body(&ch2, 0xfe0d).unwrap());
+            assert_eq!(e1[..6], e2[..6], "the same suite and config id");
+            assert_eq!(&e1[6..8], &[0, 32]);
+            assert_eq!(&e2[6..8], &[0, 0], "no key after a retry");
+            assert_eq!(e1.len() - 32, e2.len());
+            assert!([144, 176, 208, 240].contains(&(e2.len() - 10)), "payload {}", e2.len() - 10);
+            // with a ticket, pre_shared_key is last of all
+            let ch3 = make(rnd, Versions::Only13, Some((b"TICKET", 1, 32)), false);
+            assert_eq!(hello_extensions(&ch3).unwrap().last(), Some(&41));
+        }
+        assert!(orders.len() > 50, "the order is drawn: {} orders of 64", orders.len());
+        // the two GREASE extensions differ, and so the hello reads as one
+        for i in 0..=255u8 {
+            let ch = make([i; 32], Versions::Both, None, false);
+            let mut r = Cur(&ch[4 + 2 + 32 + 1 + 32..]);
+            let suites = r.v16().unwrap();
+            assert!(is_grease(u16::from_be_bytes([suites[0], suites[1]])));
+            r.v8().unwrap();
+            let mut e = Cur(r.v16().unwrap());
+            let mut greases = Vec::new();
+            while !e.0.is_empty() {
+                let k = e.u16().unwrap();
+                e.v16().unwrap();
+                if is_grease(k) {
+                    greases.push(k);
+                }
+            }
+            assert_eq!(greases.len(), 2);
+            assert_ne!(greases[0], greases[1]);
+        }
+        // TLS 1.2 alone: no supported_versions, no ECH, no compressed certificates
+        let only12 = hello_extensions(&make([7; 32], Versions::Only12, None, false)).unwrap();
+        assert!(!only12.contains(&43) && !only12.contains(&0xfe0d) && !only12.contains(&27));
+    }
+
+    /// A CompressedCertificate (RFC 8879) is read when it is Brotli of its stated length, and only then.
+    #[test]
+    fn compressed_certificates() {
+        // the Brotli stream of 'phai' as one uncompressed meta-block (RFC 7932 9.2), then the empty last
+        let brotli = |data: &[u8]| -> Vec<u8> {
+            // WBITS 16 (one bit 0), ISLAST 0, MNIBBLES 4, MLEN-1, ISUNCOMPRESSED 1, aligned, the data, ISLAST 1 ISEMPTY 1
+            let n = data.len() - 1;
+            let mut bits: Vec<u8> = vec![0, 0, 0, 0];
+            for b in 0..16 {
+                bits.push(((n >> b) & 1) as u8);
+            }
+            bits.push(1);
+            let mut out = Vec::new();
+            let mut cur = 0u8;
+            for (i, bit) in bits.iter().enumerate() {
+                cur |= bit << (i % 8);
+                if i % 8 == 7 {
+                    out.push(cur);
+                    cur = 0;
+                }
+            }
+            if bits.len() % 8 != 0 {
+                out.push(cur);
+            }
+            out.extend_from_slice(data);
+            out.push(0b11);
+            out
+        };
+        let plain = b"phai certificate list";
+        let stream = brotli(plain);
+        assert_eq!(phai_gzip::unbrotli(&stream, 100).unwrap(), plain, "the test's stream is Brotli");
+        let msg = |alg: u16, len: usize, data: &[u8]| {
+            let mut m = alg.to_be_bytes().to_vec();
+            m.extend_from_slice(&(len as u32).to_be_bytes()[1..]);
+            m.extend_from_slice(&(data.len() as u32).to_be_bytes()[1..]);
+            m.extend_from_slice(data);
+            m
+        };
+        assert_eq!(uncompressed_certificate(&msg(2, plain.len(), &stream)).unwrap(), plain);
+        assert!(uncompressed_certificate(&msg(1, plain.len(), &stream)).is_err(), "zlib was not offered");
+        assert!(uncompressed_certificate(&msg(2, plain.len() + 1, &stream)).is_err(), "longer than stated");
+        assert!(uncompressed_certificate(&msg(2, plain.len() - 1, &stream)).is_err(), "shorter than stated");
+        assert!(uncompressed_certificate(&msg(2, MAX_HANDSHAKE + 1, &stream)).is_err(), "too long a statement");
+        assert!(uncompressed_certificate(&msg(2, 0, &[])).is_err());
+        assert!(uncompressed_certificate(&[&msg(2, plain.len(), &stream)[..], &[0]].concat()).is_err(), "bytes after it");
     }
 
     /// A HelloRetryRequest (RFC 8446 4.1.4, the layout of its 4.1.3) is read as one, with the group
@@ -1675,9 +1968,8 @@ mod tests {
         let e = u16::from_be_bytes([twice[el], twice[el + 1]]) + 6;
         twice[el..el + 2].copy_from_slice(&e.to_be_bytes());
         assert!(server_hello(&twice, &[], Versions::Only13, false, false).is_err(), "cookie twice");
-        let s = hex(&ch2);
-        assert!(s.contains("002c000500030708 09".replace(' ', "").as_str()), "the cookie given back");
-        assert!(s.contains(&format!("00330067 0065 00180061{}", hex(&key)).replace(' ', "")), "one share, for secp384r1");
+        assert_eq!(ext_body(&ch2, 44).unwrap(), [0, 3, 7, 8, 9], "the cookie given back");
+        assert_eq!(hex(&ext_body(&ch2, 51).unwrap()[7..]), format!("00180061{}", hex(&key)), "one share, for secp384r1 (after GREASE's)");
         // a ServerHello that is not TLS 1.3 is refused
         let mut old = m.clone();
         let n = old.len();

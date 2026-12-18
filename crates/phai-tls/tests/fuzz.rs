@@ -296,6 +296,21 @@ fn der_sig(r: &[u8], s: &[u8]) -> Vec<u8> {
     [&[0x30, body.len() as u8][..], &body].concat()
 }
 
+/// `data` as a Brotli stream of one uncompressed meta-block (RFC 7932 9.2), then the empty last one.
+fn brotli_stored(data: &[u8]) -> Vec<u8> {
+    let n = data.len() - 1;
+    let mut bits: Vec<u8> = vec![0, 0, 0, 0]; // WBITS 16, ISLAST 0, MNIBBLES 4
+    bits.extend((0..16).map(|b| ((n >> b) & 1) as u8));
+    bits.push(1); // ISUNCOMPRESSED
+    let mut out = vec![0u8; bits.len().div_ceil(8)];
+    for (i, bit) in bits.iter().enumerate() {
+        out[i / 8] |= bit << (i % 8);
+    }
+    out.extend_from_slice(data);
+    out.push(0b11); // ISLAST, ISLASTEMPTY
+    out
+}
+
 /// The client's X25519 share in its hello (none: zeros, and the flight will not decrypt).
 fn x25519_share(ch: &[u8]) -> [u8; 32] {
     parse_client_hello(ch).and_then(|h| h.shares.into_iter().find(|(g, _)| *g == 0x1d)).and_then(|(_, k)| k.try_into().ok()).unwrap_or([0; 32])
@@ -338,6 +353,14 @@ fn flight13(rng: &mut Rng, ch: &[u8], pki: &Pki) -> Vec<u8> {
     let s_hs = derive_secret_with(h, &hs, "s hs traffic", &Sha256::digest(&transcript));
     let ee = msg(8, &v16(&[]));
     let cert = msg(11, &[&[0][..], &v24(&[v24(&pki.leaf), vec![0, 0]].concat())].concat());
+    // a third of the flights send it compressed (RFC 8879, Brotli), as the hello asks
+    let cert = if rng.below(3) == 0 {
+        let body = &cert[4..];
+        let stream = brotli_stored(body);
+        msg(25, &[&[0, 2][..], &(body.len() as u32).to_be_bytes()[1..], &v24(&stream)].concat())
+    } else {
+        cert
+    };
     transcript.extend_from_slice(&ee);
     transcript.extend_from_slice(&cert);
     let mut content = vec![0x20u8; 64];

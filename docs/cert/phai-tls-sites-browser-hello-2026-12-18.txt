@@ -1,0 +1,173 @@
+roots: 82 (one reader for both sides)
+
+phai-erp.monrak.net
+  1.3 connect   ok: TLS 1.3 TLS_AES_256_GCM_SHA384 (207 ms) HTTP/1.1 200 OK
+  1.2 connect   ok: TLS 1.2 ECDHE_CHACHA20_POLY1305_SHA256 (132 ms) HTTP/1.1 200 OK
+  1.3 Tls       ok: TLS 1.3 1302 (30 ms) HTTP/1.1 200 OK
+  both          ok: TLS 1.3 TLS_AES_256_GCM_SHA384 (48 ms) HTTP/1.1 200 OK
+  resume        ok: ALPN Some("http/1.1"); second connection resumed: true (35 ms)
+www.thairath.co.th
+  1.3 connect   ok: TLS 1.3 TLS_AES_128_GCM_SHA256 (45 ms) HTTP/1.1 302 Found
+  1.2 connect   ok: TLS 1.2 ECDHE_AES_128_GCM_SHA256 (72 ms) HTTP/1.1 302 Found
+  1.3 Tls       ok: TLS 1.3 1301 (39 ms) HTTP/1.1 302 Found
+  both          ok: TLS 1.3 TLS_AES_128_GCM_SHA256 (51 ms) HTTP/1.1 302 Found
+  resume        ok: ALPN Some("h2"); second connection resumed: true (20 ms)
+pantip.com
+  1.3 connect   ok: TLS 1.3 TLS_AES_256_GCM_SHA384 (154 ms) HTTP/1.1 200 OK
+  1.2 connect   ok: TLS 1.2 ECDHE_AES_256_GCM_SHA384 (129 ms) HTTP/1.1 200 OK
+  1.3 Tls       ok: TLS 1.3 1302 (62 ms) HTTP/1.1 200 OK
+  both          ok: TLS 1.3 TLS_AES_256_GCM_SHA384 (86 ms) HTTP/1.1 200 OK
+  resume        ok: ALPN Some("h2"); second connection resumed: true (35 ms)
+www.sanook.com
+  1.3 connect   ok: TLS 1.3 TLS_AES_256_GCM_SHA384 (186 ms) HTTP/1.1 200 OK
+  1.2 connect   ok: TLS 1.2 ECDHE_AES_256_GCM_SHA384 (52 ms) HTTP/1.1 200 OK
+  1.3 Tls       ok: TLS 1.3 1302 (40 ms) HTTP/1.1 200 OK
+  both          ok: TLS 1.3 TLS_AES_256_GCM_SHA384 (33 ms) HTTP/1.1 200 OK
+  resume        ok: ALPN Some("h2"); second connection resumed: true (36 ms)
+www.gov.go.th
+  1.3 connect   REFUSED: DNS: No such host is known. (os error 11001)
+  1.2 connect   REFUSED: DNS: No such host is known. (os error 11001)
+  1.3 Tls       REFUSED: DNS: No such host is known. (os error 11001)
+  both          REFUSED: DNS: No such host is known. (os error 11001)
+  resume        REFUSED: DNS: No such host is known. (os error 11001)
+www.rd.go.th
+  1.3 connect   REFUSED: ปลายทางปฏิเสธ: handshake_failure (40) / the server sent an alert
+  1.2 connect   ok: TLS 1.2 ECDHE_AES_256_GCM_SHA384 (513 ms) HTTP/1.1 307 Temporary Redirect
+  1.3 Tls       REFUSED: TLS alert 40 (level 2)
+  both          ok: TLS 1.2 ECDHE_AES_256_GCM_SHA384 (108 ms) HTTP/1.1 307 Temporary Redirect
+  resume        ok: ALPN Some("http/1.1"); no ticket given
+www.youtube.com
+  1.3 connect   ok: TLS 1.3 TLS_AES_128_GCM_SHA256 (269 ms) HTTP/1.1 200 OK
+  1.2 connect   ok: TLS 1.2 ECDHE_AES_128_GCM_SHA256 (118 ms) HTTP/1.1 200 OK
+  1.3 Tls       ok: TLS 1.3 1301 (95 ms) HTTP/1.1 200 OK
+  both          ok: TLS 1.3 TLS_AES_128_GCM_SHA256 (78 ms) HTTP/1.1 200 OK
+  resume        ok: ALPN Some("h2"); second connection resumed: true (73 ms)
+shopee.co.th
+  1.3 connect   ok: TLS 1.3 TLS_AES_256_GCM_SHA384 (162 ms) HTTP/1.1 200 OK
+  1.2 connect   ok: TLS 1.2 ECDHE_AES_128_GCM_SHA256 (213 ms) HTTP/1.1 200 OK
+  1.3 Tls       ok: TLS 1.3 1302 (113 ms) HTTP/1.1 200 OK
+  both          ok: TLS 1.3 TLS_AES_256_GCM_SHA384 (100 ms) HTTP/1.1 200 OK
+  resume        ok: ALPN Some("h2"); second connection resumed: true (80 ms)
+www.lazada.co.th
+  1.3 connect   ok: TLS 1.3 TLS_AES_128_GCM_SHA256 (38 ms) HTTP/1.1 200 OK
+  1.2 connect   ok: TLS 1.2 ECDHE_AES_128_GCM_SHA256 (70 ms) HTTP/1.1 200 OK
+  1.3 Tls       ok: TLS 1.3 1301 (21 ms) HTTP/1.1 200 OK
+  both          ok: TLS 1.3 TLS_AES_128_GCM_SHA256 (36 ms) HTTP/1.1 200 OK
+  resume        ok: ALPN Some("h2"); second connection resumed: true (24 ms)
+line.me
+  1.3 connect   ok: TLS 1.3 TLS_AES_128_GCM_SHA256 (238 ms) HTTP/1.1 302 Moved Temporarily
+  1.2 connect   ok: TLS 1.2 ECDHE_AES_128_GCM_SHA256 (463 ms) HTTP/1.1 302 Moved Temporarily
+  1.3 Tls       ok: TLS 1.3 1301 (218 ms) HTTP/1.1 302 Moved Temporarily
+  both          ok: TLS 1.3 TLS_AES_128_GCM_SHA256 (224 ms) HTTP/1.1 302 Moved Temporarily
+  resume        ok: ALPN Some("http/1.1"); second connection resumed: false (231 ms)
+www.kasikornbank.com
+  1.3 connect   ok: TLS 1.3 TLS_AES_256_GCM_SHA384 (130 ms) HTTP/1.1 403 Forbidden
+  1.2 connect   ok: TLS 1.2 ECDHE_AES_256_GCM_SHA384 (265 ms) HTTP/1.1 403 Forbidden
+  1.3 Tls       ok: TLS 1.3 1302 (110 ms) HTTP/1.1 403 Forbidden
+  both          ok: TLS 1.3 TLS_AES_256_GCM_SHA384 (134 ms) HTTP/1.1 403 Forbidden
+  resume        ok: ALPN Some("h2"); second connection resumed: true (85 ms)
+www.scb.co.th
+  1.3 connect   ok: TLS 1.3 TLS_AES_128_GCM_SHA256 (49 ms) HTTP/1.1 301 Moved Permanently
+  1.2 connect   ok: TLS 1.2 ECDHE_AES_128_GCM_SHA256 (100 ms) HTTP/1.1 301 Moved Permanently
+  1.3 Tls       ok: TLS 1.3 1301 (50 ms) HTTP/1.1 301 Moved Permanently
+  both          ok: TLS 1.3 TLS_AES_128_GCM_SHA256 (46 ms) HTTP/1.1 301 Moved Permanently
+  resume        ok: ALPN Some("h2"); second connection resumed: true (20 ms)
+th.wikipedia.org
+  1.3 connect   ok: TLS 1.3 TLS_AES_128_GCM_SHA256 (206 ms) HTTP/1.1 301 Moved Permanently
+  1.2 connect   ok: TLS 1.2 ECDHE_AES_256_GCM_SHA384 (273 ms) HTTP/1.1 301 Moved Permanently
+  1.3 Tls       ok: TLS 1.3 1301 (111 ms) HTTP/1.1 301 Moved Permanently
+  both          ok: TLS 1.3 TLS_AES_128_GCM_SHA256 (114 ms) HTTP/1.1 301 Moved Permanently
+  resume        ok: ALPN Some("h2"); second connection resumed: true (78 ms)
+
+sites: 13 asked, 12 answered; TLS 1.3 by connect 11, by Tls 11; TLS 1.2 by connect 12 (0 servers refuse 1.2 itself); both offered 12; resumed by a ticket 10
+
+RIGHT expired.badssl.com:443 must be refused
+  1.3  REFUSED: ปลายทางปฏิเสธ: handshake_failure (40) / the server sent an alert
+  1.2  REFUSED: ใบรับรองหมดอายุแล้ว / a certificate has expired
+  both REFUSED: ใบรับรองหมดอายุแล้ว / a certificate has expired
+RIGHT wrong.host.badssl.com:443 must be refused
+  1.3  REFUSED: ปลายทางปฏิเสธ: handshake_failure (40) / the server sent an alert
+  1.2  REFUSED: ใบรับรองไม่ใช่ของชื่อที่ขอ / the certificate is not for this name
+  both REFUSED: ใบรับรองไม่ใช่ของชื่อที่ขอ / the certificate is not for this name
+RIGHT self-signed.badssl.com:443 must be refused
+  1.3  REFUSED: ปลายทางปฏิเสธ: handshake_failure (40) / the server sent an alert
+  1.2  REFUSED: TCP: connection timed out
+  both REFUSED: ไม่รู้จักผู้ออกใบรับรองในรากของเครื่องนี้ หรือลายเซ็นไม่ถูก / no chain to a trusted root
+RIGHT untrusted-root.badssl.com:443 must be refused
+  1.3  REFUSED: ปลายทางปฏิเสธ: handshake_failure (40) / the server sent an alert
+  1.2  REFUSED: ไม่รู้จักผู้ออกใบรับรองในรากของเครื่องนี้ หรือลายเซ็นไม่ถูก / no chain to a trusted root
+  both REFUSED: TCP: connection timed out
+RIGHT revoked.badssl.com:443 must be refused
+  1.3  REFUSED: ปลายทางปฏิเสธ: handshake_failure (40) / the server sent an alert
+  1.2  REFUSED: ใบรับรองถูกเพิกถอนแล้ว / the certificate was revoked
+  both REFUSED: ใบรับรองถูกเพิกถอนแล้ว / the certificate was revoked
+RIGHT no-subject.badssl.com:443 must be refused
+  1.3  REFUSED: ปลายทางปฏิเสธ: handshake_failure (40) / the server sent an alert
+  1.2  REFUSED: ใบรับรองหมดอายุแล้ว / a certificate has expired
+  both REFUSED: ใบรับรองหมดอายุแล้ว / a certificate has expired
+RIGHT tls-v1-0.badssl.com:1010 must be refused
+  1.3  REFUSED: ปลายทางปฏิเสธ: handshake_failure (40) / the server sent an alert
+  1.2  REFUSED: ปลายทางปฏิเสธ: handshake_failure (40) / the server sent an alert
+  both REFUSED: ปลายทางปฏิเสธ: handshake_failure (40) / the server sent an alert
+RIGHT tls-v1-1.badssl.com:1011 must be refused
+  1.3  REFUSED: ปลายทางปฏิเสธ: handshake_failure (40) / the server sent an alert
+  1.2  REFUSED: ปลายทางปฏิเสธ: handshake_failure (40) / the server sent an alert
+  both REFUSED: ปลายทางปฏิเสธ: handshake_failure (40) / the server sent an alert
+RIGHT rc4.badssl.com:443 must be refused
+  1.3  REFUSED: ปลายทางปฏิเสธ: handshake_failure (40) / the server sent an alert
+  1.2  REFUSED: ปลายทางปฏิเสธ: handshake_failure (40) / the server sent an alert
+  both REFUSED: ปลายทางปฏิเสธ: handshake_failure (40) / the server sent an alert
+RIGHT 3des.badssl.com:443 must be refused
+  1.3  REFUSED: TCP: connection timed out
+  1.2  REFUSED: TCP: connection timed out
+  both REFUSED: TCP: connection timed out
+RIGHT null.badssl.com:443 must be refused
+  1.3  REFUSED: ปลายทางปฏิเสธ: handshake_failure (40) / the server sent an alert
+  1.2  REFUSED: ปลายทางปฏิเสธ: handshake_failure (40) / the server sent an alert
+  both REFUSED: ปลายทางปฏิเสธ: handshake_failure (40) / the server sent an alert
+RIGHT dh2048.badssl.com:443 must be refused
+  1.3  REFUSED: ปลายทางปฏิเสธ: handshake_failure (40) / the server sent an alert
+  1.2  REFUSED: ปลายทางปฏิเสธ: handshake_failure (40) / the server sent an alert
+  both REFUSED: TCP: connection timed out
+RIGHT static-rsa.badssl.com:443 must be refused
+  1.3  REFUSED: ปลายทางปฏิเสธ: handshake_failure (40) / the server sent an alert
+  1.2  REFUSED: ปลายทางปฏิเสธ: handshake_failure (40) / the server sent an alert
+  both REFUSED: ปลายทางปฏิเสธ: handshake_failure (40) / the server sent an alert
+RIGHT tls-v1-2.badssl.com:1012 must open
+  1.3  REFUSED: ปลายทางปฏิเสธ: handshake_failure (40) / the server sent an alert
+  1.2  ok: TLS 1.2 ECDHE_AES_256_GCM_SHA384 (1110 ms) HTTP/1.1 200 OK
+  both ok: TLS 1.2 ECDHE_AES_256_GCM_SHA384 (972 ms) HTTP/1.1 200 OK
+RIGHT ecc256.badssl.com:443 must open
+  1.3  REFUSED: TCP: connection timed out
+  1.2  ok: TLS 1.2 ECDHE_AES_128_GCM_SHA256 (2973 ms) HTTP/1.1 200 OK
+  both ok: TLS 1.2 ECDHE_AES_128_GCM_SHA256 (1195 ms) HTTP/1.1 200 OK
+RIGHT ecc384.badssl.com:443 must open
+  1.3  REFUSED: ปลายทางปฏิเสธ: handshake_failure (40) / the server sent an alert
+  1.2  ok: TLS 1.2 ECDHE_AES_128_GCM_SHA256 (4273 ms) HTTP/1.1 200 OK
+  both ok: TLS 1.2 ECDHE_AES_128_GCM_SHA256 (1228 ms) HTTP/1.1 200 OK
+RIGHT rsa2048.badssl.com:443 must open
+  1.3  REFUSED: ปลายทางปฏิเสธ: handshake_failure (40) / the server sent an alert
+  1.2  ok: TLS 1.2 ECDHE_AES_128_GCM_SHA256 (2501 ms) HTTP/1.1 200 OK
+  both ok: TLS 1.2 ECDHE_AES_128_GCM_SHA256 (1661 ms) HTTP/1.1 200 OK
+RIGHT rsa4096.badssl.com:443 must open
+  1.3  REFUSED: ปลายทางปฏิเสธ: handshake_failure (40) / the server sent an alert
+  1.2  ok: TLS 1.2 ECDHE_AES_128_GCM_SHA256 (4294 ms) HTTP/1.1 200 OK
+  both ok: TLS 1.2 ECDHE_AES_128_GCM_SHA256 (1142 ms) HTTP/1.1 200 OK
+RIGHT rsa8192.badssl.com:443 must be refused
+  1.3  REFUSED: TCP: connection timed out
+  1.2  REFUSED: ใบรับรองหมดอายุแล้ว / a certificate has expired
+  both REFUSED: ใบรับรองหมดอายุแล้ว / a certificate has expired
+RIGHT sha256.badssl.com:443 must open
+  1.3  REFUSED: ปลายทางปฏิเสธ: handshake_failure (40) / the server sent an alert
+  1.2  ok: TLS 1.2 ECDHE_AES_128_GCM_SHA256 (1089 ms) HTTP/1.1 200 OK
+  both ok: TLS 1.2 ECDHE_AES_128_GCM_SHA256 (4139 ms) HTTP/1.1 200 OK
+RIGHT sha384.badssl.com:443 must be refused
+  1.3  REFUSED: ปลายทางปฏิเสธ: handshake_failure (40) / the server sent an alert
+  1.2  REFUSED: TCP: connection timed out
+  both REFUSED: ใบรับรองหมดอายุแล้ว / a certificate has expired
+RIGHT sha512.badssl.com:443 must be refused
+  1.3  REFUSED: ปลายทางปฏิเสธ: handshake_failure (40) / the server sent an alert
+  1.2  REFUSED: ใบรับรองหมดอายุแล้ว / a certificate has expired
+  both REFUSED: ใบรับรองหมดอายุแล้ว / a certificate has expired
+
+badssl.com: 22 of 22 as they must be

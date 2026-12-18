@@ -38,6 +38,8 @@ struct Twist {
     hello_request: bool,
     tamper_data: bool,
     alert_instead: Option<u8>,
+    /// A NewSessionTicket (RFC 5077 3.3) before the server's change_cipher_spec.
+    ticket: bool,
 }
 
 const NOW: i64 = 1_780_000_000; // 2026
@@ -318,6 +320,12 @@ fn server(s: &mut TcpStream, pki: &Pki, tw: &Twist) -> Seen {
         return seen;
     }
     transcript.extend_from_slice(&fin);
+    if tw.ticket {
+        // lifetime hint, then an opaque ticket (RFC 5077 3.3), in the transcript of the Finished
+        let t = msg(4, &[&[0, 0, 0x1c, 0x20][..], &[0, 6], b"TICKET"].concat());
+        let _ = s.write_all(&plain(22, &t));
+        transcript.extend_from_slice(&t);
+    }
     let mut sfin = prf(h, &master, "server finished", &h.digest(&transcript), 12);
     if tw.bad_finished {
         sfin[11] ^= 1;
@@ -408,7 +416,8 @@ fn rfc7905_chacha20_poly1305_and_an_x25519_key_exchange() {
 fn rfc5246_7_4_1_2_the_hello_offers_only_ecdhe_with_aead_and_what_1_2_needs() {
     let (_, seen) = run(Twist::default(), Config::default());
     // no RSA key transport, no CBC, no RC4: every 1.2 suite offered is ECDHE with an AEAD
-    for s in &seen.hello_suites {
+    // GREASE (RFC 8701) values aside, never chosen
+    for s in seen.hello_suites.iter().filter(|s| *s & 0x0f0f != 0x0a0a) {
         assert!(matches!(s, 0x1301..=0x1303 | 0xc02b | 0xc02c | 0xc02f | 0xc030 | 0xcca8 | 0xcca9), "suite {s:04x} offered");
     }
     // ec_point_formats (RFC 8422 5.1.2), extended_master_secret (RFC 7627), renegotiation_info (RFC 5746)
@@ -454,10 +463,21 @@ fn rfc5246_7_4_1_3_a_suite_not_offered_is_refused() {
 
 #[test]
 fn rfc5246_7_4_1_4_an_extension_not_asked_for_is_refused() {
-    // session_ticket (35) and heartbeat (15) were never offered
-    for t in [35u16, 15, 0x3374] {
+    // heartbeat (15), padding (21, the client's own) and an unknown one were never offered
+    for t in [15u16, 21, 0x3374] {
         assert!(refused(Twist { extra: Some((t, vec![])), ..Default::default() }).contains("unsupported_extension"), "{t}");
     }
+}
+
+#[test]
+fn rfc5077_a_session_ticket_offered_is_taken_and_counted_in_the_finished() {
+    // the hello offers session_ticket as browsers do; the server's ticket comes before its
+    // change_cipher_spec and is in the transcript of its Finished
+    let (_, seen) = run(Twist::default(), Config::default());
+    assert!(seen.hello_types.contains(&35));
+    ok(Twist { extra: Some((35, vec![])), ticket: true, ..Default::default() });
+    // a ticket the server did not announce in its ServerHello is refused
+    assert!(refused(Twist { ticket: true, ..Default::default() }).contains("Finished"));
 }
 
 #[test]

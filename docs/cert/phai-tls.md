@@ -181,6 +181,22 @@ change_cipher_spec, Finished, ข้อมูล, close_notify ใต้กุ�
   รอบแรกของ 1.2 (ก่อนเพิ่มคำตอบรอบสอง) 20,000 input ไม่ล้ม แต่ไม่มีรอบใดผ่านครบ: เซิร์ฟเวอร์ปลอมหยุดหลัง flight แรก ทางที่อ่าน record
   เข้ารหัสของ 1.2 จึงยังไม่ถูก fuzz: เจอแล้วแก้ในงานเดียวกัน
 
+## 1.4 ClientHello แบบเบราว์เซอร์ (2026-12-18, phai-browser: Shopee ส่ง phai-tls ไปหน้าตรวจบอท)
+
+ClientHello มีชุดส่วนขยายที่เบราว์เซอร์ส่ง (`hello_full`): GREASE (RFC 8701) ใน suite, กลุ่ม, key share (1 ไบต์), รุ่น และส่วนขยาย 2 ตัว
+(หัวและท้าย ค่าไม่ซ้ำกัน), ลำดับส่วนขยายสุ่มทุกการเชื่อมต่อจาก random ของเคอร์เนล (ลำดับเดิมหลัง HelloRetryRequest), padding (RFC 7685) แบบ
+BoringSSL, ขอ OCSP staple และ SCT ทุกครั้ง (อ่าน staple เฉพาะเมื่อขอตรวจการเพิกถอน), session_ticket ของ 1.2 (รับ NewSessionTicket ก่อน
+ChangeCipherSpec ของเซิร์ฟเวอร์และนับเข้า Finished แต่ไม่เก็บ: phai-tls resume เฉพาะ 1.3), compress_certificate แบบ Brotli (RFC 8879:
+`uncompressed_certificate`, ความยาวที่บอกต้องไม่เกิน MAX_HANDSHAKE และต้องตรงกับที่คลายได้ทุกไบต์, phai-gzip เป็นตัวคลาย), ECH แบบ GREASE
+(ไม่มี ECH config; retry_configs ของเซิร์ฟเวอร์ไม่สนใจ) เสนอเฉพาะสิ่งที่ phai-tls ทำได้จริง: ไม่เสนอ suite แบบ CBC หรือ RSA key transport ที่
+Chrome ยังเสนอ (ไม่ปลอดภัยพอ), ยังไม่มี X25519MLKEM768 (ML-KEM, FIPS 203: ส่วนใหม่ รอ blueprint), ไม่มี ALPS
+
+หลักฐาน: `the_hello_has_a_browsers_extensions` (ชุดส่วนขยายตรึงไว้ 15 ตัว + GREASE 2, 64 random: ลำดับต่างกัน >50 แบบ, หลัง retry ลำดับเดิม,
+ECH หลัง retry ไม่มี key), `compressed_certificates`, rfc5246 `rfc5077_a_session_ticket_offered_is_taken_and_counted_in_the_finished`;
+fuzz 20,000 รอบต่อตัว (หนึ่งในสามของ flight 1.3 ส่งใบรับรองแบบบีบอัด) ไม่มี panic; เว็บจริงชุดเดิมผลเท่าเดิม (12 ตอบ, 1.3 11, 1.2 12, resume 10,
+badssl 22/22: phai-tls-sites-browser-hello-2026-12-18.txt); Cloudflare และ Facebook ส่งใบรับรองแบบ Brotli จริงและผ่าน (examples/probe.rs);
+servo-net tests/main 401/401 กับเซิร์ฟเวอร์ทดสอบของ rustls
+
 ## ผล (2026-12-18)
 
 ส่วนที่ 1 ผ่าน (RFC 8448 ทุกค่า, RFC 8446 และ 5246 ข้อต่อข้อ, เว็บจริง 12/12 และ badssl 22/22, ฝั่งตอบกับ OpenSSL และ Schannel 15/15),
