@@ -237,7 +237,7 @@ pub fn web_cert(gid: u32) -> io::Result<bool> {
 /// the office's domain (the MX record's target), `mail` and `mail.DOMAIN`, and each mail domain's
 /// `mail.` and the server name mail.conf gives (crate::mail::names); its key readable by the group
 /// `phai-mail` only.
-/// phai-mail reads it again within 2 s.
+/// phai-mail-server reads it again within 2 s.
 pub const MAIL_CERT: &str = "/etc/phai/tls/mail.der";
 pub const MAIL_KEY: &str = "/etc/phai/tls/mail.key";
 const MAIL_CONF: &str = "/etc/phai/mail.conf";

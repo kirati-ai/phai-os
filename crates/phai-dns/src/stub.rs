@@ -1,5 +1,5 @@
 //! The asking side of DNS for Phai's programs (a stub resolver, RFC 1034 5.3.1): the browser's
-//! names, mail's MX and TXT. Lifted from phai-mail's resolver and phai-dns's own forwarding: the
+//! names, mail's MX and TXT. Lifted from phai-mail-server's resolver and phai-dns's own forwarding: the
 //! machine's name servers asked over UDP from a port the kernel picks at random, TCP when the
 //! answer was cut (RFC 7766), the query id from the kernel's random bytes (RFC 5452 9.2), and the
 //! answers kept in phai-dns's [`Cache`] as long as their TTLs say.

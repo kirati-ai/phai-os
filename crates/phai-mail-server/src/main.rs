@@ -1,12 +1,12 @@
-//! `phai-mail serve`: the office's mail server (docs/mail.md): mail taken in on port 25 (SMTP),
+//! `phai-mail-server serve`: the office's mail server (docs/mail.md): mail taken in on port 25 (SMTP),
 //! read on 143 (IMAP with STARTTLS) and 993 (IMAP in TLS), sent by the office's people on 587
 //! (submission with STARTTLS) and 465 (in TLS), and sent out from the queue when `send-out = yes`. Starts as root to take the ports,
-//! becomes its own user `phai-mail` (with the `shadow` group, to see who is closed) before the
+//! becomes its own user `phai-mail` (the user keeps the role's first name, as phai-dhcp-server's is phai-dhcp; with the `shadow` group, to see who is closed) before the
 //! first connection, and answers each connection in a thread of its own, at most 100 at once
 //! and 10 waiting from one address (phai-ssh's guard). Every 2 s the settings, the people
 //! (passwd, group, shadow) and the certificate are looked at again when their files changed.
 //!
-//! `phai-mail send --to ADDRESS [--from ADDRESS] [--server HOST:PORT] [--starttls | --tls]
+//! `phai-mail-server send --to ADDRESS [--from ADDRESS] [--server HOST:PORT] [--starttls | --tls]
 //! [--user NAME]`: a message from standard input given to a server, for trying the role (no swaks
 //! on the CD). `--tls` is TLS from the start (465); `--user` logs in (AUTH PLAIN) with the password
 //! in the environment's PHAI_MAIL_PASSWORD (never on the command line, where `ps` shows it).
@@ -20,18 +20,18 @@ fn main() -> ExitCode {
         Some("send") => send(&args[1..]),
         Some("mx") if args.len() == 2 => mx(&args[1]),
         Some("--version") => {
-            println!("phai-mail {}", env!("CARGO_PKG_VERSION"));
+            println!("phai-mail-server {}", env!("CARGO_PKG_VERSION"));
             return ExitCode::SUCCESS;
         }
         _ => {
-            eprintln!("usage: phai-mail serve\n       phai-mail send --to ADDRESS [--from ADDRESS] [--server HOST:PORT] [--starttls | --tls] [--user NAME] < MESSAGE\n       phai-mail mx DOMAIN");
+            eprintln!("usage: phai-mail-server serve\n       phai-mail-server send --to ADDRESS [--from ADDRESS] [--server HOST:PORT] [--starttls | --tls] [--user NAME] < MESSAGE\n       phai-mail-server mx DOMAIN");
             return ExitCode::from(2);
         }
     };
     match r {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("phai-mail: {e}");
+            eprintln!("phai-mail-server: {e}");
             ExitCode::FAILURE
         }
     }
@@ -39,7 +39,7 @@ fn main() -> ExitCode {
 
 /// Where a domain's mail would go, as the queue sees it: the MX hosts in order and their addresses.
 fn mx(domain: &str) -> Result<(), String> {
-    use phai_mail::resolve::{self, Mx};
+    use phai_mail_server::resolve::{self, Mx};
     let servers = resolve::nameservers(&std::fs::read_to_string("/etc/resolv.conf").unwrap_or_default());
     println!("name servers: {servers:?}");
     match resolve::mx(&servers, domain)? {
@@ -150,7 +150,7 @@ fn send(args: &[String]) -> Result<(), String> {
     }
     if let Some(u) = &user {
         let pass = std::env::var("PHAI_MAIL_PASSWORD").map_err(|_| "--user needs PHAI_MAIL_PASSWORD in the environment".to_string())?;
-        let token = phai_mail::dsn::b64(format!("\0{u}\0{pass}").as_bytes());
+        let token = phai_mail_server::dsn::b64(format!("\0{u}\0{pass}").as_bytes());
         io.write_all(format!("AUTH PLAIN {token}\r\n").as_bytes()).map_err(|e| e.to_string())?;
         println!("> AUTH PLAIN (hidden)");
         if talk(io, None)? != 235 {
@@ -217,22 +217,22 @@ fn reply(io: &mut dyn ReadWrite) -> Result<(u16, Vec<String>), String> {
 #[cfg(not(target_os = "linux"))]
 mod linux {
     pub fn serve() -> Result<(), String> {
-        Err("phai-mail serve runs on Linux".into())
+        Err("phai-mail-server serve runs on Linux".into())
     }
 }
 
 #[cfg(target_os = "linux")]
 mod linux {
-    use phai_mail::book::Book;
-    use phai_mail::client::{self, Client, Outcome};
-    use phai_mail::imap;
-    use phai_mail::outbound::{self, Net, Work};
-    use phai_mail::queue;
-    use phai_mail::resolve::{self, Mx};
-    use phai_mail::mailbox::Locks;
-    use phai_mail::maildir::{self, FsStore};
-    use phai_mail::settings::Settings;
-    use phai_mail::smtp::{self, Conn, Ctx, End, Submit};
+    use phai_mail_server::book::Book;
+    use phai_mail_server::client::{self, Client, Outcome};
+    use phai_mail_server::imap;
+    use phai_mail_server::outbound::{self, Net, Work};
+    use phai_mail_server::queue;
+    use phai_mail_server::resolve::{self, Mx};
+    use phai_mail_server::mailbox::Locks;
+    use phai_mail_server::maildir::{self, FsStore};
+    use phai_mail_server::settings::Settings;
+    use phai_mail_server::smtp::{self, Conn, Ctx, End, Submit};
     use std::collections::HashSet;
     use phai_ssh::guard::{Guard, Refused};
     use std::fs::File;
@@ -247,9 +247,9 @@ mod linux {
     const DNS_SETTINGS: &str = "/etc/phai/dns.conf";
     const DHCP_SETTINGS: &str = "/etc/phai/dhcp.conf";
     const BOXES: &str = "/var/lib/phai-mail";
-    const RUN: &str = "/run/phai-mail";
-    const STATUS: &str = "/run/phai-mail/status";
-    const LOG: &str = "/var/log/phai-mail.log";
+    const RUN: &str = "/run/phai-mail-server";
+    const STATUS: &str = "/run/phai-mail-server/status";
+    const LOG: &str = "/var/log/phai-mail-server.log";
     const LOG_MAX: u64 = 1 << 20;
     /// The mail role's certificate (phaid makes it when the role is turned on, ม4), and the
     /// office's authority after it.
@@ -285,7 +285,7 @@ mod linux {
     }
 
     fn say(s: &str) {
-        eprintln!("{} phai-mail: {s}", phai_dhcp::stamp(now()));
+        eprintln!("{} phai-mail-server: {s}", phai_dhcp::stamp(now()));
     }
 
     struct Known {
@@ -309,7 +309,7 @@ mod linux {
         /// Queued messages being sent now (one sender each).
         sending: Mutex<HashSet<String>>,
         /// Each of the office's domains' DKIM key, once read or made (docs/mail.md ม5).
-        signers: Mutex<std::collections::HashMap<String, Arc<phai_mail::dkim::Signer>>>,
+        signers: Mutex<std::collections::HashMap<String, Arc<phai_mail_server::dkim::Signer>>>,
         /// The keys are being made (at the start, or after the domains changed).
         making_keys: AtomicBool,
     }
@@ -697,15 +697,15 @@ mod linux {
         let logged_in = || shared.guard.logged_in(&mut ticket.borrow_mut());
         // mail from outside checked by SPF, DKIM and DMARC; the office's own programs on loopback not
         let judge = |helo: &str, from: &str, open: &mut dyn FnMut() -> std::io::Result<Box<dyn Read>>| {
-            let servers = phai_mail::resolve::nameservers(&std::fs::read_to_string("/etc/resolv.conf").unwrap_or_default());
-            let dns = phai_mail::auth::Dns { servers, until: std::time::Instant::now() + phai_mail::auth::DEADLINE };
+            let servers = phai_mail_server::resolve::nameservers(&std::fs::read_to_string("/etc/resolv.conf").unwrap_or_default());
+            let dns = phai_mail_server::auth::Dns { servers, until: std::time::Instant::now() + phai_mail_server::auth::DEADLINE };
             let mut b = [0u8; 1];
             urandom(&mut b);
-            phai_mail::auth::judge(&dns, &k.settings.hostname, peer.ip(), helo, from, open, now(), (b[0] as u16 * 100 / 256) as u8)
+            phai_mail_server::auth::judge(&dns, &k.settings.hostname, peer.ip(), helo, from, open, now(), (b[0] as u16 * 100 / 256) as u8)
         };
         let outside = kind == Kind::Smtp && !peer.ip().is_loopback() && !peer.ip().to_canonical().is_loopback();
         let ctx = |tls_ready| Ctx {
-            judge: outside.then_some(&judge as phai_mail::smtp::Judge),
+            judge: outside.then_some(&judge as phai_mail_server::smtp::Judge),
             settings: &k.settings,
             book: &k.book,
             store: &shared.store,
@@ -868,21 +868,21 @@ mod linux {
         settings: &'a Settings,
         log: &'a dyn Fn(&str),
         /// The DKIM key for a From's domain, when it is one of the office's.
-        sign: &'a dyn Fn(&str) -> Option<Arc<phai_mail::dkim::Signer>>,
+        sign: &'a dyn Fn(&str) -> Option<Arc<phai_mail_server::dkim::Signer>>,
     }
 
     /// Random bytes from the kernel (getrandom's device): DKIM keys and their signatures' blinding.
     fn urandom(buf: &mut [u8]) {
         if File::open("/dev/urandom").and_then(|mut f| f.read_exact(buf)).is_err() {
             // never a key from a weak source: the process stops rather than go on
-            say("phai-mail: /dev/urandom could not be read");
+            say("phai-mail-server: /dev/urandom could not be read");
             std::process::exit(1);
         }
     }
 
     /// The DKIM key of `domain` when it is one of the office's: kept, else read or made (a new
     /// one takes a few seconds; the lock is not held meanwhile).
-    fn signer_for(shared: &Shared, settings: &Settings, domain: &str) -> Option<Arc<phai_mail::dkim::Signer>> {
+    fn signer_for(shared: &Shared, settings: &Settings, domain: &str) -> Option<Arc<phai_mail_server::dkim::Signer>> {
         let domain = domain.to_ascii_lowercase();
         if !settings.domains.contains(&domain) {
             return None;
@@ -890,7 +890,7 @@ mod linux {
         if let Some(s) = shared.signers.lock().unwrap_or_else(|e| e.into_inner()).get(&domain) {
             return Some(s.clone());
         }
-        match phai_mail::dkim::signer(std::path::Path::new(BOXES), &domain, &mut urandom) {
+        match phai_mail_server::dkim::signer(std::path::Path::new(BOXES), &domain, &mut urandom) {
             Ok(Some(s)) => {
                 let s = Arc::new(s);
                 shared.signers.lock().unwrap_or_else(|e| e.into_inner()).insert(domain, s.clone());
@@ -905,7 +905,7 @@ mod linux {
     }
 
     /// Every domain's key ready (made when missing), then their DNS records written to
-    /// /run/phai-mail/dkim for Phai Mail to show: in a thread of its own, one at a time.
+    /// /run/phai-mail-server/dkim for Phai Mail to show: in a thread of its own, one at a time.
     fn make_keys(shared: &Arc<Shared>) {
         if shared.making_keys.swap(true, Ordering::SeqCst) {
             return;
@@ -922,7 +922,7 @@ mod linux {
             }
             let tmp = format!("{RUN}/dkim.new");
             if std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, format!("{RUN}/dkim"))).is_err() {
-                sh.log("DKIM: /run/phai-mail/dkim could not be written");
+                sh.log("DKIM: /run/phai-mail-server/dkim could not be written");
             }
             sh.making_keys.store(false, Ordering::SeqCst);
         });
@@ -1045,7 +1045,7 @@ mod linux {
             }
             // as it leaves: without Return-Path, signed by DKIM when the From is the office's
             let _ = size;
-            let (mut f, size) = match phai_mail::dkim::outgoing(message, self.sign, now(), &mut urandom) {
+            let (mut f, size) = match phai_mail_server::dkim::outgoing(message, self.sign, now(), &mut urandom) {
                 Ok(x) => x,
                 Err(e) => return Tried::Done(all(rcpts.len(), Outcome::Later(format!("4.3.0 the queued message: {e}"), 0))),
             };

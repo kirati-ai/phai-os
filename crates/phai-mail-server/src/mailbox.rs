@@ -4,7 +4,7 @@
 //! `uid name` per message) and `phai-keywords` (up to 26 keywords, letters a-z in file names);
 //! flags are the Maildir letters after `:2,` (D draft, F flagged, R answered, S seen, T deleted).
 //!
-//! Everything here is done under the person's lock (the caller's): one phai-mail process serves
+//! Everything here is done under the person's lock (the caller's): one phai-mail-server process serves
 //! every connection, so the lock is a Mutex per person ([`Locks`]). SMTP only adds to `new/`,
 //! which [`Folder::sync`] moves into `cur/`. Nothing is quadratic: a folder is a list sorted by
 //! UID, found by binary search; names by a HashMap while syncing.

@@ -121,7 +121,7 @@ id = "send_via"
 text = "ว่างไว้: ส่งตรงตามระเบียน MX"
 bounds = [210, 490, 406, 38]
 
-# DKIM (ม5): the TXT record each domain needs, made by phai-mail; read and copied, never typed
+# DKIM (ม5): the TXT record each domain needs, made by phai-mail-server; read and copied, never typed
 [[control]]
 kind = "label"
 id = "l_dkim"

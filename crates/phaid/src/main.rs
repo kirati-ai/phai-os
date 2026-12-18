@@ -363,6 +363,7 @@ mod serve {
     pub fn main(path: &str) -> io::Result<()> {
         let l = listen(path)?;
         eprintln!("phaid {}: listening on {path}", env!("CARGO_PKG_VERSION"));
+        crate::services::rename_old_names();
         for conn in l.incoming() {
             match conn {
                 // Each connection on its own thread, so `status` answers while a backup runs.

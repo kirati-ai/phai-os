@@ -65,9 +65,9 @@ mod linux {
     /// that was killed leaves its file behind).
     const WEB_ON: &str = "/etc/runlevels/default/phai-web";
     /// The mail role is turned on: the domain's MX is this server (docs/mail.md ม4).
-    const MAIL_ON: &str = "/etc/runlevels/default/phai-mail";
-    /// The mail role's DKIM records, written by phai-mail (docs/mail.md ม5).
-    const MAIL_DKIM: &str = "/run/phai-mail/dkim";
+    const MAIL_ON: &str = "/etc/runlevels/default/phai-mail-server";
+    /// The mail role's DKIM records, written by phai-mail-server (docs/mail.md ม5).
+    const MAIL_DKIM: &str = "/run/phai-mail-server/dkim";
     use phai_dns::{SAVED, STATUS};
     /// Where an older phai-dns (root's) wrote its status.
     const OLD_STATUS: &str = "/run/phai-dns.status";

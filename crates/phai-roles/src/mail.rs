@@ -1,10 +1,10 @@
 //! Mail: what its controls do. Phai Studio made this file once; it is yours.
 //! The form itself is in mail_ui.rs, which Phai Studio writes from mail.phf.
 //!
-//! Phai Mail (จดหมายไผ่), the management program of Phai Server's อีเมล role (`phai-mail serve`,
+//! Phai Mail (จดหมายไผ่), the management program of Phai Server's อีเมล role (`phai-mail-server serve`,
 //! docs/mail.md ม4; blueprint 7.1 decision 55, role 1). It says how the role is and what people put
 //! in their mail programs, shows the mail waiting to go out of the office, and writes only the
-//! role's settings, `/etc/phai/mail.conf`, a line at a time (phai-mail reads it again within 2 s).
+//! role's settings, `/etc/phai/mail.conf`, a line at a time (phai-mail-server reads it again within 2 s).
 //! Turning it on and off is phaid's (`service-on name=mail`), which also makes the role's user, its
 //! certificate and its firewall lines, and tells Phai DNS to answer the domain's MX.
 //!
@@ -22,18 +22,18 @@
 #![cfg_attr(not(unix), allow(dead_code))]
 
 use crate::mail_ui::{clicked, MailEvents, FORM};
-use phai_mail::queue::{Entry, State};
-use phai_mail::settings::{Settings, MAX_MIB};
+use phai_mail_server::queue::{Entry, State};
+use phai_mail_server::settings::{Settings, MAX_MIB};
 use phai_surface::{Control, Form, List, Live, Row};
 use phai_ui::drawn::Program;
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant, SystemTime};
 
 pub const SETTINGS: &str = "/etc/phai/mail.conf";
-const STATUS: &str = "/run/phai-mail/status";
-const DKIM: &str = "/run/phai-mail/dkim";
+const STATUS: &str = "/run/phai-mail-server/status";
+const DKIM: &str = "/run/phai-mail-server/dkim";
 /// The role is on: its runlevel link (the link itself; it points at /etc/init.d).
-const ON: &str = "/etc/runlevels/default/phai-mail";
+const ON: &str = "/etc/runlevels/default/phai-mail-server";
 const QUEUE: &str = "/var/lib/phai-mail/.queue";
 const DNS_SETTINGS: &str = "/etc/phai/dns.conf";
 const DHCP_SETTINGS: &str = "/etc/phai/dhcp.conf";
@@ -59,7 +59,7 @@ pub struct Seen {
     pub queued: usize,
     /// When it was read (seconds since 1970).
     pub now: u64,
-    /// phai-mail's /run/phai-mail/dkim: `NAME TXT VALUE` for each domain (ม5).
+    /// phai-mail-server's /run/phai-mail-server/dkim: `NAME TXT VALUE` for each domain (ม5).
     pub dkim: String,
 }
 
@@ -102,7 +102,7 @@ impl Seen {
             tries,
             next,
             warned: false,
-            to: to.iter().map(|(a, s, said)| phai_mail::queue::Rcpt { addr: (*a).into(), state: *s, said: (*said).into() }).collect(),
+            to: to.iter().map(|(a, s, said)| phai_mail_server::queue::Rcpt { addr: (*a).into(), state: *s, said: (*said).into() }).collect(),
         };
         Seen {
             settings: "send-out = yes\n".into(),
@@ -410,7 +410,7 @@ impl Mail {
         self.show(boxes);
     }
 
-    /// The settings written (whole, then renamed into place); phai-mail reads them within 2 s.
+    /// The settings written (whole, then renamed into place); phai-mail-server reads them within 2 s.
     /// `names`: a domain or the server's name changed, so the certificate is made again (phaid).
     fn write(&mut self, text: &str, done: &str, names: bool) {
         if let Err(why) = parsed(text, &self.seen.domain, &self.seen.host) {
@@ -583,7 +583,7 @@ mod tests {
         assert!(typed("", "", "", false, "smtp isp").is_err());
         let many = (0..17).map(|i| format!("d{i}.example")).collect::<Vec<_>>().join(" ");
         assert!(typed(&many, "", "", false, "").is_err());
-        // every value typed is one phai-mail's own parser takes
+        // every value typed is one phai-mail-server's own parser takes
         let t = typed("example.co.th", "mx1.example.co.th", "100", true, "relay.example:2525").unwrap();
         let s = Settings::parse(&with_typed("", &t), "home.arpa", "srv").unwrap();
         assert_eq!((s.hostname.as_str(), s.max_size, s.send_out, s.send_via), ("mx1.example.co.th", 100 << 20, true, Some(("relay.example".to_string(), 2525))));

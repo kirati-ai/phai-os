@@ -618,7 +618,7 @@ const OWNERS: [(&str, &str); 29] = [
     ("phai-dns", "phai-roles dns"),
     ("phai-web", "phai-roles web"),
     ("phai-sql", "phai-roles sql"),
-    ("phai-mail", "phai-roles mail"),
+    ("phai-mail-server", "phai-roles mail"),
     ("phai-vpn", "phai-roles vpn"),
     ("phai-print", "phai-roles print"),
     ("phai-certificates", "phai-roles cert"),

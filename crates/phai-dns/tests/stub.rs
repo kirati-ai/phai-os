@@ -65,9 +65,13 @@ fn server(answer: impl Fn(&Message) -> Vec<Vec<u8>> + Send + Sync + 'static) -> 
     Server { at, asked, ids }
 }
 
+/// A stub asking the test's server. The wait is long enough for a busy machine (the server's
+/// thread may not run for a while when several builds share the cores: 300 ms failed 6 of these
+/// 10 tests so on 2026-12-18); an answering server costs nothing of it, and the test that wants a
+/// silence waits on its own.
 fn stub(s: &Server) -> Stub {
     let mut st = Stub::at(vec![s.at]);
-    st.wait = Duration::from_millis(300);
+    st.wait = Duration::from_secs(2);
     st
 }
 
@@ -291,6 +295,6 @@ fn ipv6_servers_and_their_zones() {
         }
     });
     let mut st = Stub::at(vec![at]);
-    st.wait = Duration::from_millis(300);
+    st.wait = Duration::from_secs(2);
     assert_eq!(st.addresses_of("six.example", dns::TYPE_AAAA, 0).unwrap(), vec!["2001:db8::6".parse::<IpAddr>().unwrap()]);
 }

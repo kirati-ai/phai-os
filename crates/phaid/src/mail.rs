@@ -1,6 +1,6 @@
 //! The mail role (docs/mail.md ม4; blueprint 7.1 decision 55, role 1): what phaid does when
 //! จัดการเซิร์ฟเวอร์ or Phai Mail turns it on (services.rs, `service-on name=mail`):
-//! - the user `phai-mail` (no login, no shell), which phai-mail becomes after taking its ports and
+//! - the user `phai-mail` (no login, no shell), which phai-mail-server becomes after taking its ports and
 //!   which owns the mail boxes in /var/lib/phai-mail;
 //! - its certificate from the office's authority (crate::https::mail_cert), the key readable by
 //!   the group phai-mail only;
@@ -9,7 +9,7 @@
 //!   people's own ports (143, 993, 587, 465) open to the office's networks only (people away come in
 //!   by the office's VPN, role 8).
 //!
-//! Turning it off stops phai-mail and keeps everything: the mail, the settings, the certificate.
+//! Turning it off stops phai-mail-server and keeps everything: the mail, the settings, the certificate.
 
 #![cfg_attr(not(unix), allow(dead_code))]
 
@@ -19,11 +19,11 @@ const FIREWALL: &str = "/etc/phai/firewall.conf";
 
 /// The firewall's lines (phai-fw's format), a port each.
 pub const PORT_LINES: [(u16, &str); 5] = [
-    (25, "tcp 25   mail coming in (phai-mail): from other mail servers, when the router sends port 25 here"),
-    (143, "lan tcp 143  reading mail by IMAP with STARTTLS (phai-mail), from the office's own networks only"),
-    (993, "lan tcp 993  reading mail by IMAP in TLS (phai-mail), from the office's own networks only"),
-    (587, "lan tcp 587  people sending mail, STARTTLS and a login (phai-mail), from the office's own networks only"),
-    (465, "lan tcp 465  people sending mail in TLS with a login (phai-mail), from the office's own networks only"),
+    (25, "tcp 25   mail coming in (phai-mail-server): from other mail servers, when the router sends port 25 here"),
+    (143, "lan tcp 143  reading mail by IMAP with STARTTLS (phai-mail-server), from the office's own networks only"),
+    (993, "lan tcp 993  reading mail by IMAP in TLS (phai-mail-server), from the office's own networks only"),
+    (587, "lan tcp 587  people sending mail, STARTTLS and a login (phai-mail-server), from the office's own networks only"),
+    (465, "lan tcp 465  people sending mail in TLS with a login (phai-mail-server), from the office's own networks only"),
 ];
 
 /// The firewall's text with the mail role's ports: None when every port has a line already (any
@@ -95,7 +95,7 @@ pub fn names(conf: &str, domain: &str, host: &str) -> Vec<String> {
 }
 
 /// Before the role starts: its user, its certificate, its firewall lines. What could not be made
-/// is said; the certificate missing leaves the role on port 25 alone (phai-mail says so).
+/// is said; the certificate missing leaves the role on port 25 alone (phai-mail-server says so).
 #[cfg(unix)]
 pub fn ready() -> Result<String, String> {
     let (_, gid) = phai_sys::account::system_user(USER, BOXES)?;

@@ -5,7 +5,7 @@
 //! - `phai-roles dns`: **Phai DNS** (dns.phf), ชื่อเครื่องในออฟฟิศ (`phai-dns serve`);
 //! - `phai-roles web`: **Phai Web** (web.phf), เว็บเซิร์ฟเวอร์ (`phai-web serve`, docs/web.md);
 //! - `phai-roles sql`: **Phai SQL** (sql.phf), เซิร์ฟเวอร์ฐานข้อมูล (`phai-sql-server`, docs/sql.md);
-//! - `phai-roles mail`: **Phai Mail** (mail.phf), อีเมลของออฟฟิศ (`phai-mail serve`, docs/mail.md);
+//! - `phai-roles mail`: **Phai Mail** (mail.phf), อีเมลของออฟฟิศ (`phai-mail-server serve`, docs/mail.md);
 //! - `phai-roles vpn`: **Phai VPN** (vpn.phf), ทางเข้าออฟฟิศ (`phai-vpn serve`, docs/vpn.md วพ4);
 //! - `phai-roles print`: **Phai Print** (print.phf), งานพิมพ์ของออฟฟิศ (`phai-print serve`, blueprint 10.2 พม4);
 //! - `phai-roles dir`: **Phai Directory** (phai-admin's people.phf, the page /phai/people's form,
@@ -112,7 +112,7 @@ fn main() {
             let (seen, real) = (mail::Seen::read(), true);
             #[cfg(not(unix))]
             let (seen, real) = (mail::Seen::example(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs()), false);
-            show(&mut mail::Mail::new(seen, real), "จดหมายไผ่ · Phai Mail", "phai-mail", after("--picture"), after("--scale"))
+            show(&mut mail::Mail::new(seen, real), "จดหมายไผ่ · Phai Mail", "phai-mail-server", after("--picture"), after("--scale"))
         }
         "vpn" => {
             #[cfg(unix)]

@@ -342,7 +342,7 @@ fn the_mail_roles_dkim_records() {
     let pc = Ipv4Addr::new(192, 168, 50, 100);
     let ask_in = |z: &Zone, name: &str, qtype: u16| phai_discover::dns::parse(&reply(handle(&query(name, qtype, 1, None), pc, z, &mut Cache::new(1), T))).unwrap();
     let key = format!("v=DKIM1; k=rsa; p={}", "A".repeat(392));
-    let file = format!("# made by phai-mail\nphai._domainkey.home.arpa TXT {key}\nphai._domainkey.elsewhere.example TXT v=DKIM1; p=B\nbroken\n");
+    let file = format!("# made by phai-mail-server\nphai._domainkey.home.arpa TXT {key}\nphai._domainkey.elsewhere.example TXT v=DKIM1; p=B\nbroken\n");
     let on = Zone::new("home.arpa", ("office-srv", srv.0), &[], &nets).with_own(&[srv]).with_mail(true).with_dkim(&file);
     let m = ask_in(&on, "phai._domainkey.home.arpa", phai_discover::dns::TYPE_TXT);
     let Data::Txt(parts) = &m.answers[0].data else { panic!("{m:?}") };

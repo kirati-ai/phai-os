@@ -1,7 +1,7 @@
 # ใบรับรอง: ตัวถามชื่อ (phai-dns `stub`, ช11 (ก) 2)
 
 ตัวถามชื่อของโปรแกรมไผ่ (stub resolver, RFC 1034 5.3.1): ชื่อที่เบราว์เซอร์จะไป, MX และ TXT ของจดหมาย
-ยกจากตัวถามของ phai-mail และการส่งต่อของ phai-dns (ไม่เขียนใหม่) ทำแล้ว 2026-12-18 (phai-browser's side session)
+ยกจากตัวถามของ phai-mail-server และการส่งต่อของ phai-dns (ไม่เขียนใหม่) ทำแล้ว 2026-12-18 (phai-browser's side session)
 ใช้: `phai_dns::stub::Stub::system().lookup(host, now())` ได้ที่อยู่ IPv4 แล้ว IPv6, `Problem` บอกเหตุ (ไทยก่อน)
 
 ## 1. มาตรฐาน (`crates/phai-dns/tests/stub.rs`, 10 test ผ่าน)
@@ -53,4 +53,4 @@ test `an_answer_whose_name_points_into_a_ttl_is_not_kept`)
 ## ผล (2026-12-18)
 
 **ผ่านครบทั้งใบ** สำหรับตัวถามชื่อ: มาตรฐาน 10 test, เพดานทุกตัวมี test, fuzz 1,000,000 รอบ, ชื่อจริง 18/18 ตรงกับระบบ
-phai-mail ใช้ตัวนี้แล้ว (`resolve::ask` เดิมเอา id จากนาฬิกา: แก้; `addresses_from` เดิมรับที่อยู่ของชื่ออื่นในคำตอบ: แก้)
+phai-mail-server ใช้ตัวนี้แล้ว (`resolve::ask` เดิมเอา id จากนาฬิกา: แก้; `addresses_from` เดิมรับที่อยู่ของชื่ออื่นในคำตอบ: แก้)

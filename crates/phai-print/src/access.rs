@@ -1,6 +1,6 @@
 //! Who may print (blueprint 10.2, พม3): the people of Phai Directory's groups named by `allow` in
 //! print-server.conf, signed in by HTTP Basic (RFC 7617) inside TLS only (RFC 8011 5.4.2, RFC 7472),
-//! checked against /etc/shadow as phai-mail and phai-vpn check them. No `allow`: anyone on the
+//! checked against /etc/shadow as phai-mail-server and phai-vpn check them. No `allow`: anyone on the
 //! office's networks prints, with no sign-in, as before.
 
 use std::path::PathBuf;

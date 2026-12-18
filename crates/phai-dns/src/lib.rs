@@ -226,7 +226,7 @@ impl Zone {
         self
     }
 
-    /// The mail role's DKIM records, as phai-mail writes them (/run/phai-mail/dkim: `NAME TXT
+    /// The mail role's DKIM records, as phai-mail-server writes them (/run/phai-mail-server/dkim: `NAME TXT
     /// TEXT` a line): those under this domain are answered (docs/mail.md ม5). At most 20.
     pub fn with_dkim(mut self, file: &str) -> Zone {
         let suffix = format!("._domainkey.{}", self.domain.join("."));

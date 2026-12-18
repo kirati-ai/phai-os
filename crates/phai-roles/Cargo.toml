@@ -29,8 +29,8 @@ phai-ipc = { path = "../phai-ipc" }
 phai-json = { path = "../phai-json" }
 phai-sys = { path = "../phai-sys" }
 phai-web = { path = "../phai-web" }
-# Phai Mail reads mail.conf and the queue with phai-mail's own readers
-phai-mail = { path = "../phai-mail" }
+# Phai Mail reads mail.conf and the queue with phai-mail-server's own readers
+phai-mail-server = { path = "../phai-mail-server" }
 # Phai VPN reads and writes vpn.conf with phai-vpn's own reader and writer
 phai-vpn = { path = "../phai-vpn" }
 # Phai Print reads and writes print-server.conf and reads the jobs with phai-print's own readers

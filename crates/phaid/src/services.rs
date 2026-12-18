@@ -8,7 +8,7 @@ use phai_json::Value;
 use std::path::Path;
 
 /// (what จัดการเซิร์ฟเวอร์ asks for, the service's file in /etc/phai/services)
-pub const ROLES: [(&str, &str); 8] = [("files", "phai-smb"), ("dhcp", "phai-dhcp-server"), ("dns", "phai-dns"), ("web", "phai-web"), ("sql", "phai-sql"), ("mail", "phai-mail"), ("vpn", "phai-vpn"), ("print", "phai-print")];
+pub const ROLES: [(&str, &str); 8] = [("files", "phai-smb"), ("dhcp", "phai-dhcp-server"), ("dns", "phai-dns"), ("web", "phai-web"), ("sql", "phai-sql"), ("mail", "phai-mail-server"), ("vpn", "phai-vpn"), ("print", "phai-print")];
 
 /// The shared folders' service is turned on (phaid's mDNS announces `_smb._tcp` while it is).
 #[cfg_attr(not(unix), allow(dead_code))]
@@ -354,6 +354,36 @@ pub fn fixed(text: &str, iface: &str, addr: std::net::Ipv4Addr, prefix: u8, gate
     found.then_some(out)
 }
 
+/// Services whose name changed (the old name, the new one): the mail role's `phai-mail` became
+/// `phai-mail-server` on 2026-12-18 (phai-office's mail program keeps `phai-mail`).
+pub const RENAMED: [(&str, &str); 1] = [("phai-mail", "phai-mail-server")];
+
+/// A machine that turned a service on by its old name keeps it on under the new one: the old link
+/// removed from the runlevel and the new one made (only when the new service's file is here; the old
+/// link is left alone otherwise, so nothing is turned off by an update that has not come yet).
+/// Called once when phaid starts. Returns what was moved.
+pub fn rename_links(services: &Path, runlevel: &Path) -> Vec<String> {
+    let mut moved = vec![];
+    for (old, new) in RENAMED {
+        let old_link = runlevel.join(old);
+        if std::fs::symlink_metadata(&old_link).is_err() || !services.join(new).is_file() {
+            continue;
+        }
+        if switch(services, runlevel, new, true).is_ok() && std::fs::remove_file(&old_link).is_ok() {
+            moved.push(format!("{old} -> {new}"));
+        }
+    }
+    moved
+}
+
+/// At phaid's start: [`rename_links`] on the machine's own folders, said in the log.
+#[cfg_attr(not(unix), allow(dead_code))]
+pub fn rename_old_names() {
+    for m in rename_links(Path::new(SERVICES), Path::new(RUNLEVEL)) {
+        eprintln!("phaid: the service {m}, kept on");
+    }
+}
+
 /// The runlevel's link for `svc` made or removed; Ok when it already is as asked.
 pub fn switch(services: &Path, runlevel: &Path, svc: &str, on: bool) -> Result<(), String> {
     let file = services.join(svc);
@@ -389,6 +419,33 @@ fn link_to(_target: &Path, link: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A service turned on by its old name stays on by its new one; one never on, or whose new
+    /// file is not here yet, is left as it was; a second start changes nothing.
+    #[test]
+    fn a_renamed_service_stays_on() {
+        let root = std::env::temp_dir().join(format!("phaid-rename-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (services, runlevel) = (root.join("services"), root.join("runlevel"));
+        std::fs::create_dir_all(&services).unwrap();
+        std::fs::create_dir_all(&runlevel).unwrap();
+        // the old link, the new file not here yet: left alone
+        std::fs::write(runlevel.join("phai-mail"), "").unwrap();
+        assert!(rename_links(&services, &runlevel).is_empty());
+        assert!(runlevel.join("phai-mail").exists());
+        // the new file here: moved
+        std::fs::write(services.join("phai-mail-server"), "run = /usr/local/bin/phai-mail-server serve\n").unwrap();
+        assert_eq!(rename_links(&services, &runlevel), ["phai-mail -> phai-mail-server"]);
+        assert!(std::fs::symlink_metadata(runlevel.join("phai-mail-server")).is_ok());
+        assert!(std::fs::symlink_metadata(runlevel.join("phai-mail")).is_err());
+        // again: nothing to do
+        assert!(rename_links(&services, &runlevel).is_empty());
+        // never on: not turned on
+        let _ = std::fs::remove_file(runlevel.join("phai-mail-server"));
+        assert!(rename_links(&services, &runlevel).is_empty());
+        assert!(std::fs::symlink_metadata(runlevel.join("phai-mail-server")).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     /// PHS is wanted by a site's NAME.toml only: phai-phs's example (`.toml.off`), hidden files, an
     /// editor's copy, a bare `.toml` and an empty folder are none; Thai names count.

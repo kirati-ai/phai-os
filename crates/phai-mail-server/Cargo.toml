@@ -1,5 +1,5 @@
 [package]
-name = "phai-mail"
+name = "phai-mail-server"
 description = "Phai Server's mail role (อีเมลของออฟฟิศ, blueprint 7.1 decisions 50 and 55; docs/mail.md): SMTP from RFC 5321 into the office's Maildir boxes, the directory's people and groups as addresses"
 version.workspace = true
 edition.workspace = true
