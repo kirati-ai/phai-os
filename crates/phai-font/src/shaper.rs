@@ -280,12 +280,13 @@ pub fn shape_into(font: &Font, text: &str, o: &ShapeOptions, out: &mut Vec<Shape
         let tags = crate::hangul::preprocess(font, &mut chars);
         (chars.clone(), tags)
     });
-    normalize(font, &mut chars, &mut mapped, &rules, &mut sc.norm);
+    normalize(font, &mut chars, &mut mapped, &rules, &mut sc.norm, &mut sc.gids);
     // a letter and the variation selector after it: the font's variant glyph for the pair, when its
     // cmap has one (format 14), else both kept (the selector hidden later)
     let mut variant = reuse(&mut sc.variant);
     variant.resize(chars.len(), None);
     if chars.iter().any(|c| is_variation_selector(c.0)) {
+        sc.gids.clear();
         let (mut out, mut vo, mut mo) = (Vec::with_capacity(chars.len()), Vec::with_capacity(chars.len()), vec![]);
         let mut k = 0;
         while k < chars.len() {
@@ -325,14 +326,20 @@ pub fn shape_into(font: &Font, text: &str, o: &ShapeOptions, out: &mut Vec<Shape
     let mut props = reuse(&mut sc.props);
     props.extend(chars.iter().enumerate().map(|(k, &(c, cl))| (props_of(c, mapped.get(k).copied().unwrap_or(false)), cl)));
     let mut buf = reuse(&mut sc.buf);
+    // the glyphs normalization found, for the characters as they are now (0: look it up)
+    if sc.gids.len() != chars.len() {
+        sc.gids.clear();
+    }
     buf.extend(chars
         .iter()
         .zip(&props)
         .zip(&forms)
         .zip(&variant)
-        .map(|(((&(g, cl), &(c, _)), &mask), &var)| {
+        .zip(sc.gids.iter().copied().chain(std::iter::repeat(0)))
+        .map(|((((&(g, cl), &(c, _)), &mask), &var), found)| {
             let (id, space) = match var {
                 Some(v) => (v, 0),
+                None if found != 0 => (found, 0),
                 None => glyph_or_stand_in(font, g),
             };
             let (umark, mn, letter) = ucd::mark_mn_letter(c);
@@ -491,6 +498,9 @@ pub fn shape_into(font: &Font, text: &str, o: &ShapeOptions, out: &mut Vec<Shape
     give_back(&mut sc.buf, buf);
     give_back(&mut sc.pos, pos);
     give_back(&mut sc.keep, keep);
+    if sc.gids.capacity() > SCRATCH_MAX {
+        sc.gids = Vec::new();
+    }
     if sc.norm.capacity() > SCRATCH_MAX {
         sc.norm = Vec::new();
     }
@@ -581,6 +591,9 @@ struct Scratch {
     abs: Vec<(i32, i32)>,
     origin: Vec<(i32, i32)>,
     norm: Vec<Nc>,
+    /// The characters' glyphs as normalization's quick path found them (empty when it did not run, or
+    /// the characters changed after it)
+    gids: Vec<u16>,
 }
 
 thread_local! {
@@ -716,7 +729,9 @@ fn decompose_into(font: &Font, dec: fn(char) -> Option<(char, Option<char>)>, ab
 ///
 /// `mapped` (empty, or one flag per character) marks Thai private-use forms the shaper put there: they
 /// keep their place by their origin's class (`props_of`); it is reordered with the characters.
-fn normalize(font: &Font, chars: &mut Vec<(char, usize)>, mapped: &mut Vec<bool>, rules: &NormRules, kept: &mut Vec<Nc>) {
+/// `gids`: when every character is kept as it is (the quick path), each one's glyph (0 for a private-use
+/// form), so the glyphs need not be looked up again; else empty.
+fn normalize(font: &Font, chars: &mut Vec<(char, usize)>, mapped: &mut Vec<bool>, rules: &NormRules, kept: &mut Vec<Nc>, gids: &mut Vec<u16>) {
     let (mode, arabic, dec) = (rules.mode, rules.arabic, rules.decompose);
     let n = chars.len();
     let tagged = mapped.len() == n && mapped.iter().any(|&m| m);
@@ -725,12 +740,20 @@ fn normalize(font: &Font, chars: &mut Vec<(char, usize)>, mapped: &mut Vec<bool>
     let short = mode != NormMode::ComposedNoShortCircuit;
     // no marks, and every character in the font (or a private-use form, never decomposed): each is
     // kept as it is (below, `decompose_one` with `short`), nothing to reorder or compose
-    if short && (0..n).all(|i| !is_mark(i) && (m_at(i) || font.has(chars[i].0))) {
+    gids.clear();
+    if short
+        && (0..n).all(|i| {
+            let g = if m_at(i) { 0 } else { font.glyph(chars[i].0) };
+            gids.push(g);
+            !is_mark(i) && (m_at(i) || g != 0)
+        })
+    {
         if !tagged {
             mapped.clear();
         }
         return;
     }
+    gids.clear();
     let mut v = reuse(kept);
     v.reserve(n + n / 4);
     let mut all_simple = true;

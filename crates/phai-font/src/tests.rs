@@ -395,6 +395,28 @@ fn a_pair_that_moves_its_second_glyph_is_not_followed_by_one_starting_there() {
     }
 }
 
+/// A pair of format 2 whose glyph has a class past the subtable's counts is not that subtable's: the
+/// next subtable is tried (HarfBuzz's PairPos), where the record read would be the bytes after the
+/// records. Glyphs 1 then 2: the first subtable gives glyph 2 class 5 of 1; the second kerns them -40.
+#[test]
+fn a_pair_class_past_the_counts_leaves_it_to_the_next_subtable() {
+    let be = |v: &[u16]| v.iter().flat_map(|x| x.to_be_bytes()).collect::<Vec<u8>>();
+    // format 2: coverage at 18, x advance of the first, class definitions at 24 and 32, 1 x 1 classes,
+    // the one record -10; coverage of glyph 1; glyph 1 class 0; glyph 2 class 5
+    let f2 = [be(&[2, 18, 4, 0, 24, 32, 1, 1]), be(&[(-10i16) as u16]), be(&[1, 1, 1]), be(&[1, 1, 1, 0]), be(&[1, 2, 1, 5])].concat();
+    // format 1: one pair set at 12, (2, -40); coverage of glyph 1 at 18
+    let f1 = [be(&[1, 18, 4, 0, 1, 12]), be(&[1, 2, (-40i16) as u16]), be(&[1, 1, 1])].concat();
+    // version 1.0, no scripts or features, lookups at 10: one at 4, kind 2 with both subtables
+    let t = [be(&[1, 0, 0, 0, 10, 1, 4, 2, 0, 2, 10, 10 + f2.len() as u16]), f2, f1].concat();
+    let infos = crate::ot::lookup_infos(&t, true);
+    for table in [crate::ot::Table::new(&t, &[], true), crate::ot::Table::new(&t, &[], true).with_lookups(&infos)] {
+        let buf = [crate::ot::Info { id: 1, cluster: 0, class: 1, ..Default::default() }, crate::ot::Info { id: 2, cluster: 1, class: 1, ..Default::default() }];
+        let mut pos = vec![crate::ot::Pos::default(); 2];
+        table.position(0, &buf, &mut pos);
+        assert_eq!((pos[0].x_adv, pos[1].x_adv), (-40, 0));
+    }
+}
+
 /// The coverages kept as tables indexed by glyph answer every glyph as the search over the coverage,
 /// for every subtable of GSUB and GPOS in the fonts at hand; a coverage that is not well formed, or
 /// spans too many glyphs, gets no table (and is searched as before).

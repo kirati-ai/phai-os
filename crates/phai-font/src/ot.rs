@@ -904,10 +904,12 @@ impl<'a> Table<'a> {
         if l.flag & 0xFF1E == 0 {
             return false;
         }
-        let c = g.class;
-        (l.flag & 2 != 0 && c == 1)
-            || (l.flag & 4 != 0 && c == 2)
-            || (l.flag & 8 != 0 && c == 3)
+        // the classes base, ligature and mark (1, 2, 3) are skipped by the flag bits 2, 4 and 8: one test
+        let c = g.class as u32;
+        if !(1..=3).contains(&c) {
+            return false;
+        }
+        l.flag as u32 & (1 << c) != 0
             || (c == 3 && l.flag & 0xFF00 != 0 && self.mark_class(g.id) != l.flag >> 8)
             || (c == 3 && l.flag & 0x10 != 0 && !self.gdef.in_set(l.filter, g.id))
     }
@@ -1464,6 +1466,10 @@ impl<'a> Table<'a> {
         let Some(l) = self.lookup(li) else { return };
         self.feat.set(*feat);
         let f = *feat;
+        if l.kind == 2 {
+            self.pairs_in(&l, buf, pos, f, &digest);
+            return;
+        }
         let mut i = 0;
         while i < buf.len() {
             if self.ops.get() == 0 {
@@ -1533,6 +1539,86 @@ impl<'a> Table<'a> {
         (x.round() as i32, y.round() as i32)
     }
 
+    /// A pair lookup (GPOS 2) along the line: as `pos_at` at every glyph, with the second glyph looked
+    /// for once for all the subtables, and the lookup going on where the pair leaves it (`pair`).
+    fn pairs_in(&self, l: &Lookup, buf: &[Info], pos: &mut [Pos], f: Feat, digest: &Digest) {
+        let mut i = 0;
+        while i < buf.len() {
+            if self.ops.get() == 0 {
+                break;
+            }
+            let g = &buf[i];
+            if !((f.mask == u32::MAX || g.mask & f.mask != 0) && digest.may_have(g.id) && !self.skip_props(l, g)) {
+                i += 1;
+                continue;
+            }
+            if !self.step() {
+                break;
+            }
+            self.syl.set(if f.per_syllable { g.syllable } else { 0 });
+            // the second glyph: not looked for yet (None), none (Some(None)), or where
+            let mut second: Option<Option<usize>> = None;
+            let mut on = i + 1;
+            for sub in l.subs.iter() {
+                if !sub.digest.may_have(g.id) {
+                    continue;
+                }
+                if !self.step() {
+                    break;
+                }
+                let Some(j) = *second.get_or_insert_with(|| self.next(l, buf, i)) else { break };
+                if let Some(at) = self.pair(l, sub, buf, pos, i, j) {
+                    on = at;
+                    break;
+                }
+            }
+            i = on;
+        }
+    }
+
+    /// Pair subtable `sub` on glyph `i` and its second `j`: where the lookup goes on when it applied (the
+    /// second glyph, or past it when the pair moved that glyph too, as HarfBuzz), else None.
+    #[inline]
+    fn pair(&self, l: &Lookup, sub: &Sub, buf: &[Info], pos: &mut [Pos], i: usize, j: usize) -> Option<usize> {
+        let s = l.data(sub);
+        let ci = l.dense(sub, 0).find_at(s, 2, buf[i].id)?;
+        let (vf1, vf2) = (u16be(s, 4), u16be(s, 6));
+        let (s1, s2) = (vf1.count_ones() as usize * 2, vf2.count_ones() as usize * 2);
+        // the records' device offsets count from the pair set (format 1), or the subtable (format 2)
+        let (base, r) = if u16be(s, 0) == 1 {
+            // the pair set's records are in the order of their second glyphs (the spec): searched by
+            // halves, as HarfBuzz (a set out of order finds what halving finds); no more records than
+            // the set's bytes hold
+            let set = from(s, u16be(s, 10 + ci * 2) as usize);
+            let rec = 2 + s1 + s2;
+            let (mut lo, mut hi) = (0, (u16be(set, 0) as usize).min(set.len().saturating_sub(2) / rec));
+            let want = buf[j].id;
+            loop {
+                if lo >= hi {
+                    return None;
+                }
+                let mid = (lo + hi) / 2;
+                let r = 2 + mid * rec;
+                match u16be(set, r).cmp(&want) {
+                    std::cmp::Ordering::Less => lo = mid + 1,
+                    std::cmp::Ordering::Greater => hi = mid,
+                    std::cmp::Ordering::Equal => break (set, r + 2),
+                }
+            }
+        } else {
+            let (c1, c2) = (l.dense(sub, 1).class_at(s, 8, buf[i].id) as usize, l.dense(sub, 2).class_at(s, 10, buf[j].id) as usize);
+            // a class past the counts: not this subtable's (HarfBuzz goes on to the next)
+            let (n1, n2) = (u16be(s, 12) as usize, u16be(s, 14) as usize);
+            if c1 >= n1 || c2 >= n2 {
+                return None;
+            }
+            (s, 16 + (c1 * n2 + c2) * (s1 + s2))
+        };
+        self.value(base, r, vf1, &mut pos[i]);
+        self.value(base, r + s1, vf2, &mut pos[j]);
+        Some(if vf2 != 0 { j + 1 } else { j })
+    }
+
     fn pos_at(&self, l: &Lookup, buf: &[Info], pos: &mut [Pos], i: usize, depth: u32) -> bool {
         if !self.step() {
             return false;
@@ -1557,40 +1643,12 @@ impl<'a> Table<'a> {
                     return true;
                 }
                 2 => {
-                    let Some(ci) = c1.find_at(s, 2, g) else { continue };
+                    if c1.find_at(s, 2, g).is_none() {
+                        continue;
+                    }
                     let Some(j) = self.next(l, buf, i) else { return false };
-                    let (vf1, vf2) = (u16be(s, 4), u16be(s, 6));
-                    let (s1, s2) = (vf1.count_ones() as usize * 2, vf2.count_ones() as usize * 2);
-                    if fmt == 1 {
-                        // the pair set's records are in the order of their second glyphs (the spec):
-                        // searched by halves, as HarfBuzz (a set out of order finds what halving finds)
-                        let set = from(s, u16be(s, 10 + ci * 2) as usize);
-                        let rec = 2 + s1 + s2;
-                        // no more records than the set's bytes hold
-                        let (mut lo, mut hi) = (0, (u16be(set, 0) as usize).min(set.len().saturating_sub(2) / rec));
-                        let want = buf[j].id;
-                        while lo < hi {
-                            let mid = (lo + hi) / 2;
-                            let r = 2 + mid * rec;
-                            let got = u16be(set, r);
-                            if got < want {
-                                lo = mid + 1;
-                            } else if got > want {
-                                hi = mid;
-                            } else {
-                                self.value(set, r + 2, vf1, &mut pos[i]);
-                                self.value(set, r + 2 + s1, vf2, &mut pos[j]);
-                                self.resume.set(if vf2 != 0 { j + 1 } else { j });
-                                return true;
-                            }
-                        }
-                    } else {
-                        let (c1, c2) = (l.dense(sub, 1).class_at(s, 8, g) as usize, l.dense(sub, 2).class_at(s, 10, buf[j].id) as usize);
-                        let n2 = u16be(s, 14) as usize;
-                        let r = 16 + (c1 * n2 + c2) * (s1 + s2);
-                        self.value(s, r, vf1, &mut pos[i]);
-                        self.value(s, r + s1, vf2, &mut pos[j]);
-                        self.resume.set(if vf2 != 0 { j + 1 } else { j });
+                    if let Some(at) = self.pair(l, sub, buf, pos, i, j) {
+                        self.resume.set(at);
                         return true;
                     }
                 }
