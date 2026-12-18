@@ -1,0 +1,58 @@
+# phai-crypto: RSA verification speed, RSAVP1 old (bignum.rs, 32-bit limbs) and new (mont64.rs, 64-bit limbs)
+# commit: 1f59c45 with crates/phai-crypto/src/{mont64.rs (new), rsa.rs, lib.rs} uncommitted (committed with this file)
+# command: cargo run --release --offline --example both (a scratch crate outside the repository; its source is at the end of this file)
+# machine: Intel(R) Core(TM) Ultra 7 155H, 22 threads, Windows 11, rustc 1.100.0
+# profile: release, opt-level 3
+# unit: this thread's own CPU cycles (QueryThreadCycleTime), best of 7 rounds of 300, old and new interleaved
+# the machine was busy (CPU 100 %: Servo builds of another session): the ratio is what counts, not the absolute cycles
+
+rsa-2048: RSAVP1 old 2936 k cycles, new 486 k cycles (6.0x); verify_pkcs1 (new, with SHA-256 and the padding check) 491 k cycles
+rsa-3072: RSAVP1 old 7440 k cycles, new 1124 k cycles (6.6x); verify_pkcs1 (new, with SHA-256 and the padding check) 1146 k cycles
+rsa-4096: RSAVP1 old 13163 k cycles, new 2044 k cycles (6.4x); verify_pkcs1 (new, with SHA-256 and the padding check) 2219 k cycles
+
+# the parts of the new path, 2048 bits (examples/parts.rs, same unit, after the doubling budget): Mont64::new 150 k, pow 364 k
+
+# ---- source: examples/both.rs ----
+// RSAVP1 (s^65537 mod n) the old way (bignum.rs, 32-bit limbs, R^2 by 2 x 64n doublings) and the
+// new (mont64.rs), interleaved round by round on the same thread so a busy machine slows both alike.
+// Unit: this thread's own cycles (QueryThreadCycleTime), best of 7 rounds of 300.
+use phai_crypto::{bignum, mont64, rsa};
+include!("../cyc_fn.rs");
+fn main() {
+    let mut seed = 0x9e3779b97f4a7c15u64;
+    let mut rand = |b: &mut [u8]| for x in b { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; *x = seed as u8; };
+    for bits in [2048usize, 3072, 4096] {
+        let key = rsa::PrivateKey::generate(bits, &mut rand);
+        let sig = key.sign_pkcs1(rsa::Hash::Sha256, b"phai", &mut rand).unwrap();
+        let p = key.public();
+        let k = bits / 8;
+        let old = || {
+            let l = k.div_ceil(4);
+            let m = bignum::Mont::new(bignum::from_be(&p.n, l).unwrap());
+            let s = bignum::from_be(&sig, l).unwrap();
+            bignum::to_be(&m.from(&m.pow(&m.to(&s), &[1, 0, 1])), k)
+        };
+        let new = || mont64::rsavp1(&p.n, &sig, 65537, k).unwrap();
+        assert_eq!(old(), new());
+        let (mut bo, mut bn, mut bv) = (u64::MAX, u64::MAX, u64::MAX);
+        let r = 300;
+        for _ in 0..7 {
+            let t = cycles(); for _ in 0..r { std::hint::black_box(old()); } bo = bo.min((cycles() - t) / r);
+            let t = cycles(); for _ in 0..r { std::hint::black_box(new()); } bn = bn.min((cycles() - t) / r);
+            let t = cycles(); for _ in 0..r { std::hint::black_box(p.verify_pkcs1(rsa::Hash::Sha256, b"phai", &sig)); } bv = bv.min((cycles() - t) / r);
+        }
+        println!("rsa-{bits}: RSAVP1 old {:.0} k cycles, new {:.0} k cycles ({:.1}x); verify_pkcs1 (new, with SHA-256 and the padding check) {:.0} k cycles",
+            bo as f64 / 1e3, bn as f64 / 1e3, bo as f64 / bn as f64, bv as f64 / 1e3);
+    }
+}
+# ---- source: cyc_fn.rs ----
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn GetCurrentThread() -> isize;
+    fn QueryThreadCycleTime(t: isize, c: *mut u64) -> i32;
+}
+fn cycles() -> u64 {
+    let mut c = 0;
+    unsafe { QueryThreadCycleTime(GetCurrentThread(), &mut c) };
+    c
+}

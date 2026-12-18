@@ -36,6 +36,7 @@ pub mod mac;
 pub mod otp;
 pub mod rc2;
 pub mod md;
+pub mod mont64;
 pub mod p256;
 pub mod p384;
 pub mod pbkdf2;

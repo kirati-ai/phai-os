@@ -1,0 +1,23 @@
+# phai-crypto aes_gcm_paths, 2026-12-18 17:58:14 +0700
+# commit: 1f59c45 (changed and not committed:  M crates/phai-crypto/src/lib.rs  M crates/phai-crypto/src/rsa.rs ?? crates/phai-crypto/src/mont64.rs )
+# command: cargo test --offline -p phai-crypto --test aes_gcm_paths -- --nocapture 
+# machine: Microsoft Windows 11 Home Single Language,  Intel(R) Core(TM) Ultra 7 155H, 22 threads
+# profile: debug (test)
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.83s
+     Running tests\aes_gcm_paths.rs (target\debug\build\phai-crypto/3905abb6a9a4b384\out\aes_gcm_paths-3905abb6a9a4b384.exe)
+
+running 5 tests
+AES-GCM on this machine: AES-NI + PCLMULQDQ
+test which_path_this_machine_takes ... ok
+aes_gcm both paths: 197 cases equal, 119 with another nonce size skipped
+test every_wycheproof_case_the_same_on_both_paths ... ok
+test random_lengths_and_alignments_the_same_on_both_paths ... ok
+test eight_block_batches_and_their_tails ... ok
+test the_field_multiply_agrees ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.68s
+
+
+# exit code: 0
+# took: 5 s

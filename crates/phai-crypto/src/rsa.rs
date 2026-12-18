@@ -53,15 +53,6 @@ impl PublicKey {
         if sig.len() != k || k < 128 || k > 1024 {
             return None;
         }
-        let limbs = k.div_ceil(4);
-        let n = from_be(&self.n, limbs)?;
-        if n[0] & 1 == 0 {
-            return None;
-        }
-        let s = from_be(sig, limbs)?;
-        if cmp(&s, &n) != std::cmp::Ordering::Less {
-            return None;
-        }
         // e: odd, 3 <= e < 2^32 (RFC 8017 3.1 asks 3 <= e < n; 65537 is what keys have). A key
         // from outside (a DKIM record, a certificate) with a longer e would make one verification
         // take as many squarings as e has bits (docs/cert/phai-crypto.md 3).
@@ -69,9 +60,9 @@ impl PublicKey {
         if e.is_empty() || e.len() > 4 || e[e.len() - 1] & 1 == 0 || (e.len() == 1 && e[0] < 3) {
             return None;
         }
-        let m = Mont::new(n);
-        let em = m.from(&m.pow(&m.to(&s), e));
-        Some(to_be(&em, k))
+        // public numbers, on 64-bit limbs (mont64.rs): an even n and s >= n are refused there
+        let e = e.iter().fold(0u32, |a, &b| (a << 8) | b as u32);
+        crate::mont64::rsavp1(&self.n, sig, e, k)
     }
 
     /// RSASSA-PKCS1-v1_5 verification.
