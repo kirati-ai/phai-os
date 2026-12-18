@@ -82,31 +82,55 @@ impl Acc {
 
 /// Draws an outline at `scale` pixels per font unit, the pen at x = `dx` (a fraction of a pixel).
 pub fn rasterize(cmds: &[Cmd], scale: f32, dx: f32) -> Bitmap {
-    // the outline in pixels, y down, and its bounds
+    rasterize_affine(cmds, [scale, 0.0, 0.0, scale, dx, 0.0])
+}
+
+/// A bitmap is never wider or taller than this many pixels, nor larger than `MAX_AREA` (a glyph asked
+/// at an absurd size or matrix gives an empty bitmap, not gigabytes).
+pub const MAX_SIDE: usize = 8192;
+/// See [`MAX_SIDE`].
+pub const MAX_AREA: usize = 1 << 24;
+
+/// Where an outline lands in pixels under `m` (font units to pixels, y up: x' = m[0] x + m[2] y + m[4],
+/// y' = m[1] x + m[3] y + m[5]): the bitmap's left, top (y down from the pen's baseline), width and
+/// height, whole pixels around every point (control points too); None for no outline, a point not
+/// finite, or past [`MAX_SIDE`] / [`MAX_AREA`]. What [`rasterize_affine`] gives, without drawing.
+pub fn bounds_affine(cmds: &[Cmd], m: [f32; 6]) -> Option<(i32, i32, usize, usize)> {
     let (mut xmin, mut ymin, mut xmax, mut ymax) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    let mut finite = true;
     let mut see = |x: f32, y: f32| {
-        xmin = xmin.min(x);
-        xmax = xmax.max(x);
-        ymin = ymin.min(y);
-        ymax = ymax.max(y);
+        let (px, py) = (m[0] * x + m[2] * y + m[4], -(m[1] * x + m[3] * y + m[5]));
+        finite &= px.is_finite() && py.is_finite();
+        xmin = xmin.min(px);
+        xmax = xmax.max(px);
+        ymin = ymin.min(py);
+        ymax = ymax.max(py);
     };
     for c in cmds {
         match *c {
-            Cmd::Move(x, y) | Cmd::Line(x, y) => see(x * scale + dx, -y * scale),
+            Cmd::Move(x, y) | Cmd::Line(x, y) => see(x, y),
             Cmd::Quad(a, b, x, y) => {
-                see(a * scale + dx, -b * scale);
-                see(x * scale + dx, -y * scale);
+                see(a, b);
+                see(x, y);
             }
             Cmd::Close => {}
         }
     }
-    if xmin > xmax {
-        return Bitmap::default();
+    if !finite || xmin > xmax || xmax - xmin > MAX_SIDE as f32 || ymax - ymin > MAX_SIDE as f32 {
+        return None;
     }
     let (left, top) = (xmin.floor() as i32, ymin.floor() as i32);
     let (w, h) = ((xmax.ceil() as i32 - left).max(1) as usize, (ymax.ceil() as i32 - top).max(1) as usize);
+    (w <= MAX_SIDE && h <= MAX_SIDE && w * h <= MAX_AREA).then_some((left, top, w, h))
+}
+
+/// Draws an outline under `m` (font units to pixels, y up; see [`bounds_affine`]): rotated, slanted,
+/// mirrored and moved by a fraction of a pixel in x and y. An empty bitmap for what `bounds_affine`
+/// refuses.
+pub fn rasterize_affine(cmds: &[Cmd], m: [f32; 6]) -> Bitmap {
+    let Some((left, top, w, h)) = bounds_affine(cmds, m) else { return Bitmap::default() };
     let mut acc = Acc { w, h, a: vec![0.0; (w + 2) * h + 1] };
-    let px = |x: f32, y: f32| (x * scale + dx - left as f32, -y * scale - top as f32);
+    let px = |x: f32, y: f32| (m[0] * x + m[2] * y + m[4] - left as f32, -(m[1] * x + m[3] * y + m[5]) - top as f32);
     let (mut start, mut cur) = ((0.0, 0.0), (0.0, 0.0));
     for c in cmds {
         match *c {
@@ -157,4 +181,45 @@ pub fn rasterize(cmds: &[Cmd], scale: f32, dx: f32) -> Bitmap {
         }
     }
     Bitmap { left, top, w, h, cov }
+}
+
+/// How a glyph is drawn ([`draw_glyph`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GlyphStyle {
+    /// Pixels an em: the font's size on the screen (CSS px times the device's scale).
+    pub size: f32,
+    /// Applied to the glyph at its size, x right and y up: x' = m[0] x + m[2] y, y' = m[1] x + m[3] y
+    /// (rotated, slanted, mirrored or stretched text); `[1.0, 0.0, 0.0, 1.0]` for upright text.
+    pub matrix: [f32; 4],
+    /// Where the pen sits in its pixel, x right and y up (a fraction of a pixel, the glyph's
+    /// position less its whole pixels; any value is taken).
+    pub offset: (f32, f32),
+}
+
+impl GlyphStyle {
+    /// Upright at `size` pixels an em, the pen at a pixel's corner.
+    pub fn new(size: f32) -> GlyphStyle {
+        GlyphStyle { size, matrix: [1.0, 0.0, 0.0, 1.0], offset: (0.0, 0.0) }
+    }
+
+    /// Font units to pixels for `font`.
+    fn affine(&self, font: &crate::Font) -> [f32; 6] {
+        let s = self.size / font.units_per_em.max(1) as f32;
+        let m = self.matrix;
+        [m[0] * s, m[1] * s, m[2] * s, m[3] * s, self.offset.0, self.offset.1]
+    }
+}
+
+/// Glyph `g` of `font` (at the font's instance, `Font::set_variations`) drawn as `style` says: its
+/// coverage, unhinted, every pixel the outline's own area in it (non-zero filling). The bitmap's
+/// `left` and `top` are from the pen (`top` y down: WebRender's top is `-top`). Empty for a glyph
+/// with no outline (a space), and for a size or matrix past [`MAX_SIDE`] / [`MAX_AREA`].
+pub fn draw_glyph(font: &crate::Font, g: u16, style: &GlyphStyle) -> Bitmap {
+    rasterize_affine(&font.outline(g), style.affine(font))
+}
+
+/// The box [`draw_glyph`] gives (left, top, width, height), without drawing it (WebRender asks it
+/// before it asks the pixels); None when `draw_glyph` gives an empty bitmap.
+pub fn glyph_box(font: &crate::Font, g: u16, style: &GlyphStyle) -> Option<(i32, i32, usize, usize)> {
+    bounds_affine(&font.outline(g), style.affine(font))
 }

@@ -35,6 +35,7 @@ mod hangul;
 mod use_shaper;
 mod use_table;
 mod var;
+mod gvar;
 
 
 pub(crate) fn u16be(d: &[u8], o: usize) -> u16 {
@@ -183,6 +184,9 @@ thread_local! {
 
 /// Slots in a font's cache of characters' glyphs (8 KB).
 const GLYPH_CACHE: usize = 1024;
+
+/// A composite glyph's components read at most (a font may say "more" forever).
+const MAX_COMPONENTS: usize = 1024;
 
 /// At most this many shaping plans are kept per font (scripts × languages × feature sets a page uses).
 const MAX_PLANS: usize = 32;
@@ -586,20 +590,30 @@ impl Font {
             };
             let xs = coords(2, 16, &mut p);
             let ys = coords(4, 32, &mut p);
+            let mut at: Vec<(i32, i32)> = xs.iter().zip(&ys).map(|(&x, &y)| (x, y)).collect();
+            // at an instance: the points moved by gvar (the phantom points after them only to be read)
+            if let (false, Some(gv)) = (self.coords.is_empty(), self.table(b"gvar")) {
+                let mut orig = at.clone();
+                orig.extend(self.phantom(g, d));
+                if let Some(dd) = gvar::glyph_deltas(gv, g, &self.coords, &orig, &ends) {
+                    at.iter_mut().zip(&dd).for_each(|(p, d)| *p = (p.0.saturating_add(d.0), p.1.saturating_add(d.1)));
+                }
+            }
             let mut s = 0;
             for &e in &ends {
-                if e < s || e >= flags.len() {
+                if e < s || e >= flags.len() || e >= at.len() {
                     break;
                 }
                 let pts: Vec<(f32, f32, bool)> = (s..=e).map(|i| {
-                    let (x, y) = tf(xs[i] as f32, ys[i] as f32);
+                    let (x, y) = tf(at[i].0 as f32, at[i].1 as f32);
                     (x, y, flags[i] & 1 != 0)
                 }).collect();
                 contour(&pts, out);
                 s = e + 1;
             }
         } else {
-            // composite (glyf: component flags)
+            // composite (glyf: component flags): the components read first, so gvar can move their offsets
+            let mut parts: Vec<(u16, u16, [f32; 6])> = Vec::new();
             let mut p = 10;
             loop {
                 let fl = u16be(d, p);
@@ -626,8 +640,27 @@ impl Font {
                 } else {
                     (1.0, 0.0, 0.0, 1.0)
                 };
+                parts.push((fl, gi, [a, b, c, dd, dx, dy]));
+                if fl & 0x20 == 0 || p >= d.len() || parts.len() > MAX_COMPONENTS {
+                    break;
+                }
+            }
+            if let (false, Some(gv)) = (self.coords.is_empty(), self.table(b"gvar")) {
+                // one point a component (its offset), then the phantom points
+                let mut orig: Vec<(i32, i32)> = parts.iter().map(|q| (q.2[4] as i32, q.2[5] as i32)).collect();
+                orig.extend(self.phantom(g, d));
+                if let Some(dd) = gvar::glyph_deltas(gv, g, &self.coords, &orig, &[]) {
+                    for (q, d) in parts.iter_mut().zip(&dd) {
+                        // only an offset given as x and y moves (not one given as two points to match)
+                        if q.0 & 2 != 0 {
+                            q.2[4] += d.0 as f32;
+                            q.2[5] += d.1 as f32;
+                        }
+                    }
+                }
+            }
+            for &(_, gi, cm) in &parts {
                 // component matrix, then this glyph's
-                let cm = [a, b, c, dd, dx, dy];
                 let mm = [
                     m[0] * cm[0] + m[2] * cm[1],
                     m[1] * cm[0] + m[3] * cm[1],
@@ -637,11 +670,29 @@ impl Font {
                     m[1] * cm[4] + m[3] * cm[5] + m[5],
                 ];
                 self.outline_into(gi, mm, depth + 1, out);
-                if fl & 0x20 == 0 || p >= d.len() {
-                    break;
-                }
             }
         }
+    }
+
+    /// Glyph `g`'s four phantom points (TrueType: left, right, top, bottom), in font units, from its box
+    /// (`d`, its `glyf` data) and its metrics: the left at xMin less the left side bearing, the right an
+    /// advance after it; the top at yMax plus the top side bearing (`vmtx`; without it the shaping
+    /// line's top), the bottom a vertical advance under it (without one, the line's height).
+    fn phantom(&self, g: u16, d: &[u8]) -> [(i32, i32); 4] {
+        let (xmin, ymax) = if d.len() >= 10 { (i16be(d, 2) as i32, i16be(d, 8) as i32) } else { (0, 0) };
+        let left = xmin - self.left_bearing(g) as i32;
+        let right = left + self.advance(g) as i32;
+        let (asc, desc) = self.shaping_line();
+        let top = match (self.table(b"vhea"), self.table(b"vmtx")) {
+            (Some(vhea), Some(vmtx)) if g < self.num_glyphs => {
+                let n = (u16be(vhea, 34) as usize).max(1);
+                let at = if (g as usize) < n { 4 * g as usize + 2 } else { 4 * n + 2 * (g as usize - n) };
+                ymax + i16be(vmtx, at) as i32
+            }
+            _ => asc,
+        };
+        let bottom = top - self.v_advance(g).map_or(asc - desc, |v| v as i32);
+        [(left, 0), (right, 0), (0, top), (0, bottom)]
     }
 
     /// How tall a line of this font is, as Word on Windows sets a line of single spacing (in

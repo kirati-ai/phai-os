@@ -417,6 +417,79 @@ fn a_pair_class_past_the_counts_leaves_it_to_the_next_subtable() {
     }
 }
 
+/// `raster::draw_glyph`: what `rasterize` drew for upright text, the box `glyph_box` says, the same
+/// pixels turned a quarter, mirrored or moved down a whole pixel, nothing for absurd sizes, and the
+/// font's instance.
+#[test]
+fn glyphs_drawn_upright_turned_mirrored_and_moved() {
+    use crate::raster::{draw_glyph, glyph_box, rasterize, GlyphStyle};
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts");
+    let f = Font::parse(std::fs::read(dir.join("NotoSansThai-Regular.ttf")).unwrap()).unwrap();
+    let at = |b: &crate::raster::Bitmap, x: i32, y: i32| -> i32 {
+        let (u, v) = (x - b.left, y - b.top);
+        if u < 0 || v < 0 || u >= b.w as i32 || v >= b.h as i32 { 0 } else { b.cov[v as usize * b.w + u as usize] as i32 }
+    };
+    for c in "กฎฐญปฝฟำ่้๊๋ิีุู็์ั๙".chars() {
+        let g = f.glyph(c);
+        assert_ne!(g, 0, "{c}");
+        for size in [11.0, 16.0, 33.5] {
+            let mut st = GlyphStyle::new(size);
+            st.offset = (0.25, 0.0);
+            let b = draw_glyph(&f, g, &st);
+            let r = rasterize(&f.outline(g), size / f.units_per_em as f32, 0.25);
+            assert_eq!((b.left, b.top, b.w, b.h, &b.cov), (r.left, r.top, r.w, r.h, &r.cov), "{c} at {size}");
+            // the box without drawing, for every style
+            for m in [[1.0, 0.0, 0.0, 1.0], [0.0, 1.0, -1.0, 0.0], [-1.0, 0.0, 0.0, 1.0], [1.0, 0.0, 0.2, 1.0], [0.7, 0.7, -0.7, 0.7]] {
+                for off in [(0.0, 0.0), (0.5, 0.25), (-0.75, 3.5)] {
+                    let st = GlyphStyle { size, matrix: m, offset: off };
+                    let d = draw_glyph(&f, g, &st);
+                    assert_eq!(glyph_box(&f, g, &st), Some((d.left, d.top, d.w, d.h)), "{c} {m:?} {off:?}");
+                }
+            }
+            let up = draw_glyph(&f, g, &GlyphStyle::new(size));
+            // a quarter turn to the left (x' = -y, y' = x): pixel (x, y) of the upright glyph is at (y, -x - 1)
+            let turned = draw_glyph(&f, g, &GlyphStyle { size, matrix: [0.0, 1.0, -1.0, 0.0], offset: (0.0, 0.0) });
+            // mirrored: (x, y) at (-x - 1, y)
+            let mirrored = draw_glyph(&f, g, &GlyphStyle { size, matrix: [-1.0, 0.0, 0.0, 1.0], offset: (0.0, 0.0) });
+            // a whole pixel down: (x, y) at (x, y + 1)
+            let down = draw_glyph(&f, g, &GlyphStyle { size, matrix: [1.0, 0.0, 0.0, 1.0], offset: (0.0, -1.0) });
+            let mut ink = 0;
+            for y in up.top..up.top + up.h as i32 {
+                for x in up.left..up.left + up.w as i32 {
+                    let v = at(&up, x, y);
+                    ink += v;
+                    assert!((at(&turned, y, -x - 1) - v).abs() <= 2, "{c} at {size}: turned ({x}, {y})");
+                    assert!((at(&mirrored, -x - 1, y) - v).abs() <= 1, "{c} at {size}: mirrored ({x}, {y})");
+                    assert!((at(&down, x, y + 1) - v).abs() <= 1, "{c} at {size}: down ({x}, {y})");
+                }
+            }
+            assert!(ink > 0, "{c}");
+        }
+    }
+    // a space: nothing; absurd sizes and matrices: nothing, at once
+    let space = f.glyph(' ');
+    assert_eq!(draw_glyph(&f, space, &GlyphStyle::new(16.0)).w, 0);
+    assert_eq!(glyph_box(&f, space, &GlyphStyle::new(16.0)), None);
+    let g = f.glyph('ก');
+    for st in [GlyphStyle::new(1e9), GlyphStyle::new(f32::NAN), GlyphStyle::new(f32::INFINITY), GlyphStyle { size: 16.0, matrix: [1e6, 0.0, 0.0, 1.0], offset: (0.0, 0.0) }, GlyphStyle { size: 16.0, matrix: [1.0, 0.0, 0.0, 1.0], offset: (f32::NAN, 0.0) }] {
+        let t = std::time::Instant::now();
+        assert_eq!(draw_glyph(&f, g, &st).w, 0, "{st:?}");
+        assert_eq!(glyph_box(&f, g, &st), None, "{st:?}");
+        assert!(t.elapsed().as_millis() < 100);
+    }
+    // the largest allowed is drawn (4096 pixels an em)
+    assert!(draw_glyph(&f, g, &GlyphStyle::new(4096.0)).w > 1000);
+    // the font's instance: Segoe UI Variable's bold inks more than its default
+    if let Ok(v) = std::fs::read("C:/Windows/Fonts/SegUIVar.ttf") {
+        let mut v = Font::parse(v).unwrap();
+        let g = v.glyph('W');
+        let ink = |f: &Font| draw_glyph(f, g, &GlyphStyle::new(32.0)).cov.iter().map(|&c| c as u32).sum::<u32>();
+        let regular = ink(&v);
+        v.set_variations(&[(*b"wght", 700.0)]);
+        assert!(ink(&v) as f32 > regular as f32 * 1.3, "{} vs {regular}", ink(&v));
+    }
+}
+
 /// A thread's last plan is never another font's: two fonts asked in turns with the same script, language
 /// and features, a font parsed again from the same bytes, and a variable font moved to another instance
 /// and back, each shape as on a thread of its own that never shaped before.
