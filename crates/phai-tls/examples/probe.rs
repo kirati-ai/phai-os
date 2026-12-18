@@ -12,11 +12,17 @@ fn main() {
     let path = args.get(2).cloned().unwrap_or("/".into());
     let tcp = TcpStream::connect((host.as_str(), 443)).expect("connect");
     tcp.set_read_timeout(Some(Duration::from_secs(15))).ok();
-    let cfg = phai_tls::client::Config { alpn: vec![b"http/1.1".to_vec()], ..Default::default() };
+    let alpn: Vec<Vec<u8>> = args.get(3).map(|a| a.split(',').map(|p| p.as_bytes().to_vec()).collect()).unwrap_or(vec![b"http/1.1".to_vec()]);
+    let h2 = alpn.first().is_some_and(|a| a == b"h2");
+    let cfg = phai_tls::client::Config { alpn, ..Default::default() };
     let mut s = match phai_tls::client::connect_tls(tcp, &host, &cfg) {
         Ok(s) => s,
         Err(e) => return println!("{host}: handshake: {e}"),
     };
+    if h2 {
+        // only what the server chose: an h2 connection needs its own client
+        return println!("{host}: ALPN chose {:?}, TLS {:x}", s.alpn.as_deref().map(String::from_utf8_lossy), s.version);
+    }
     let req = format!(
         "GET {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36\r\nAccept: text/html,application/xhtml+xml,*/*;q=0.8\r\nAccept-Language: th,en;q=0.8\r\nConnection: close\r\n\r\n"
     );
