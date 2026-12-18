@@ -12,7 +12,7 @@
 //!
 //! **Where:** for the person alone in [`person_folder`] (`$XDG_DATA_HOME/fonts`, else
 //! `~/.local/share/fonts`); for everyone on the machine in [`MACHINE`] (`/usr/local/share/fonts`,
-//! written as root after the owner's password, by `phai-fonts --for-all`). The CD's own fonts in
+//! written as root after the owner's password, by `phai-font-manager --for-all`). The CD's own fonts in
 //! `/usr/share/fonts` are never written or taken out.
 //!
 //! **What-ifs:** a family already installed is not installed again ([`Refusal::Already`]); the
