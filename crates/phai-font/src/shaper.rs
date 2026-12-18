@@ -10,7 +10,7 @@
 //!    (Microsoft, "Developing OpenType Fonts for Thai Script"), their clusters merged as HarfBuzz does;
 //! 4. each character its glyph (`cmap`); with no GDEF glyph classes a nonspacing mark (Mn, Me) is a mark;
 //! 5. GSUB's default features (`rvrn`, `ltra`/`rtla`, `ltrm`/`rtlm`, `ccmp`, `locl`, `rlig`, `rclt`,
-//!    `calt`, `clig`, `liga`; top to bottom `vert`, `vrt2` instead of the ones for a horizontal line) and
+//!    `calt`, `clig`, `liga`; top to bottom `vert` (from any script, as HarfBuzz) instead of the ones for a horizontal line) and
 //!    the caller's (`liga` 0 turns ligatures off, `salt` 2 takes the second alternate), every lookup in
 //!    the lookup list's order;
 //! 6. advances from `hmtx` (top to bottom `vmtx`, else the line's height), then GPOS's default
@@ -158,11 +158,13 @@ pub fn can_shape(font: &Font, script: [u8; 4]) -> bool {
 /// - a variable font's instance (`Font::set_variations`) whose advances only `gvar` changes (no HVAR or,
 ///   top to bottom, no VVAR), whose vertical origins come from its outlines (gvar's top phantom point,
 ///   the ink at an instance) or whose line `MVAR` changes, or with marks placed by their boxes;
-/// - top to bottom, a font with neither `VORG` nor `glyf` (its origins from CFF outlines' boxes);
+/// - top to bottom, a font with neither `VORG` nor outlines (`glyf`, `CFF `, `CFF2`) to find its origins by;
 /// - Apple's older `mort`, `kerx`, and
 ///   `trak` (applied by HarfBuzz when the font has `STAT`);
 /// - a font shaped by `morx` with language settings (`ltag`);
-/// - marks placed by their boxes in a font with no `glyf` (CFF outlines' boxes).
+/// - marks placed by their boxes in a font with no outlines to measure them by.
+/// - Arabic in a font without `isol`, `fina`, `medi` and `init` but with presentation forms (HarfBuzz
+///   joins it by them).
 pub fn can_shape_with(font: &Font, o: &ShapeOptions) -> bool {
     let has = |t: &[u8; 4]| font.table(t).is_some();
     // a variable font's instance: advances by HVAR and VVAR (not yet by gvar's phantom points), marks
@@ -178,7 +180,9 @@ pub fn can_shape_with(font: &Font, o: &ShapeOptions) -> bool {
         let advances = if vmtx { !moved(b"gvar") || has(b"VVAR") } else { !moved(b"MVAR") };
         // the origins: VORG (VVAR's delta), else glyf's top phantom point (vmtx) or its ink in the line
         let glyf = has(b"glyf") && has(b"loca") && !moved(b"gvar");
-        let origins = has(b"VORG") || (glyf && (vmtx || !moved(b"MVAR")));
+        // CFF's ink from the charstrings (CFF2 at the instance), centred in the line with vmtx too
+        let cff = !has(b"glyf") && font.has_outlines();
+        let origins = has(b"VORG") || (glyf && (vmtx || !moved(b"MVAR"))) || (cff && !moved(b"MVAR"));
         if !advances || !origins {
             return false;
         }
@@ -190,11 +194,16 @@ pub fn can_shape_with(font: &Font, o: &ShapeOptions) -> bool {
     let rtl = o.direction == Direction::RightToLeft;
     let vertical = o.direction == Direction::TopToBottom;
     let plan = font.plan((iso, o.direction as u8, o.language, o.features), || compile(font, iso, rtl, vertical, o));
+    // Arabic joined by presentation forms (HarfBuzz's fallback shaping), not written yet
+    if plan.arabic_fallback {
+        return false;
+    }
     // a morx font's language settings (`ltag`) are not read yet
     if plan.morx && has(b"ltag") {
         return false;
     }
-    if plan.fallback_marks && (!has(b"glyf") || varied) {
+    // marks placed by their boxes: glyf's (not yet at a gvar instance), or CFF's charstrings
+    if plan.fallback_marks && ((has(b"glyf") && varied) || !font.has_outlines()) {
         return false;
     }
     true
@@ -406,7 +415,12 @@ pub fn shape_into(font: &Font, text: &str, o: &ShapeOptions, out: &mut Vec<Shape
         }
     }
     // positions (6)
-    let line = font.ascender as i32 - font.descender as i32;
+    // down the line without vmtx: the line HarfBuzz sets glyphs against (OS/2's typographic line with
+    // USE_TYPO_METRICS, else hhea's), as the vertical origins take it
+    let line = {
+        let (a, d) = font.shaping_line();
+        a - d
+    };
     let mut pos = reuse(&mut sc.pos);
     pos.extend(buf.iter().map(|g| if vertical { Pos { y_adv: -font.varied_v_advance(g.id).unwrap_or(line), ..Default::default() } } else { Pos { x_adv: font.varied_advance(g.id), ..Default::default() } }));
     // spaces drawn with the space glyph take their own widths (not a ligature's)
@@ -548,14 +562,14 @@ fn offsets(font: &Font, buf: &[Info], pos: &mut [Pos], keep: &[bool], rtl: bool,
     // point, or its ink centred in the line); an invisible character has none (HarfBuzz zeroes it after
     // taking the origins away). A mark attached to a glyph takes that glyph's origin, not its own: its
     // offset is the anchors' difference from the glyph it sits on (HarfBuzz sets it so, over the mark's
-    // own origin, then adds the base's offset)
+    // own origin, then adds the base's offset); a mark placed by its box stands from its base's origin
     let mut origin = reuse(&mut sc.origin);
     origin.resize(if vertical { n } else { 0 }, (0, 0));
     if vertical {
         for i in 0..n {
             origin[i] = match pos[i].attach {
                 Some((j, _, _)) if j < i => origin[j],
-                _ if buf[i].ign & crate::ot::IGN_DEFAULT != 0 => (0, 0),
+                _ if buf[i].ign & crate::ot::IGN_DEFAULT != 0 || pos[i].boxed => (0, 0),
                 _ => (half(buf[i].id), font.v_origin(buf[i].id)),
             };
         }
@@ -1260,6 +1274,9 @@ pub(crate) struct Compiled {
     hebrew: bool,
     hebrew_forms: bool,
     kind: Kind,
+    /// Arabic in a font with none of `isol`, `fina`, `medi`, `init` but with presentation forms in its
+    /// cmap: HarfBuzz joins it by those forms (its fallback shaping), not written here yet.
+    arabic_fallback: bool,
 }
 
 /// When marks lose their widths.
@@ -1422,7 +1439,12 @@ fn compile(font: &Font, iso: [u8; 4], rtl: bool, vertical: bool, o: &ShapeOption
     // (Apple Color Emoji's sequences: no moving back when morx shapes)
     let adjust = adjust && !morx;
     let morx_asked = if morx { crate::morx::requested(font.table(b"feat"), o.features) } else { vec![] };
-    Compiled { joining, complex, stages, gpos, kern: apply_kern && kern_on, morx, morx_asked, thai: kind == Kind::Thai, zero, adjust, fallback_marks, hebrew: kind == Kind::Hebrew, hebrew_forms: kind == Kind::Hebrew && !gpos_mark, kind }
+    let arabic_fallback = kind == Kind::Arabic && iso == *b"Arab" && !morx && {
+        let forms = [(*b"isol", 1), (*b"fina", 1), (*b"medi", 1), (*b"init", 1)];
+        gsub.as_ref().is_none_or(|g| g.lookups_for(&scripts, o.language, &forms).is_empty())
+            && (0xFB50..=0xFDFF).chain(0xFE70..=0xFEFC).filter_map(char::from_u32).any(|c| font.glyph(c) != 0)
+    };
+    Compiled { joining, complex, stages, gpos, kern: apply_kern && kern_on, morx, morx_asked, thai: kind == Kind::Thai, zero, adjust, fallback_marks, hebrew: kind == Kind::Hebrew, hebrew_forms: kind == Kind::Hebrew && !gpos_mark, kind, arabic_fallback }
 }
 
 /// The shapers that reorder syllables.
@@ -1580,7 +1602,8 @@ fn gsub_plan(joining: bool, rtl: bool, vertical: bool, user: &[([u8; 4], u32)]) 
     } else {
         first.extend([g(b"ccmp"), g(b"locl"), g(b"rlig")]);
         if vertical {
-            first.extend([g(b"vert"), g(b"vrt2")]);
+            // `vert` alone (HarfBuzz leaves `vrt2` to be asked for), found in any script
+            first.push(g(b"vert"));
         } else {
             first.extend([g(b"rclt"), g(b"calt"), g(b"clig"), g(b"liga")]);
         }

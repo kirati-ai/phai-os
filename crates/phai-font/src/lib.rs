@@ -596,8 +596,12 @@ impl Font {
         self.glyph(c) != 0
     }
 
-    /// The advance width of a glyph, in font units.
+    /// The advance width of a glyph, in font units (0 for a glyph past the font's count, which a
+    /// broken cmap can name: as HarfRust gives it; WPT's ahem-visible-zwnj maps A to glyph 35 of 3).
     pub fn advance(&self, g: u16) -> u16 {
+        if g >= self.num_glyphs {
+            return 0;
+        }
         let h = &self.data[self.hmtx.0..self.hmtx.0 + self.hmtx.1];
         let n = self.num_hmetrics.max(1) as usize;
         u16be(h, 4 * (g as usize).min(n - 1))
@@ -914,20 +918,22 @@ impl Font {
         (vmtx.len() >= at + 2).then(|| u16be(vmtx, at))
     }
 
-    /// The line HarfBuzz sets glyphs against: `OS/2`'s typographic ascender and descender with
-    /// USE_TYPO_METRICS, else `hhea`'s; 0.8 and -0.2 em when both are zero.
+    /// The line HarfBuzz sets glyphs against (HarfRust's, by read-fonts' rule), each end read by its
+    /// size alone (some fonts store the descender above zero): `OS/2`'s typographic line with
+    /// USE_TYPO_METRICS; else `hhea`'s if either end is not zero; else the typographic line if either end
+    /// is not zero; else `OS/2`'s clipping line (usWinAscent, usWinDescent); else `hhea`'s zeros.
     pub fn shaping_line(&self) -> (i32, i32) {
-        let os2 = self.table(b"OS/2").unwrap_or(&[]);
-        let (mut a, mut d) = (self.ascender as i32, self.descender as i32);
-        if os2.len() >= 72 && u16be(os2, 62) & 0x80 != 0 && i16be(os2, 68) != 0 {
-            (a, d) = (i16be(os2, 68) as i32, i16be(os2, 70) as i32);
+        let os2 = self.table(b"OS/2").filter(|t| t.len() >= 78);
+        let hhea = (self.ascender as i32, self.descender as i32);
+        let typo = os2.map(|t| (i16be(t, 68) as i32, i16be(t, 70) as i32));
+        let sized = |(a, d): (i32, i32)| (a.abs(), -d.abs());
+        match (os2, typo) {
+            (Some(t), Some(typo)) if u16be(t, 62) & 0x80 != 0 => sized(typo),
+            _ if hhea != (0, 0) => sized(hhea),
+            (_, Some(typo)) if typo != (0, 0) => sized(typo),
+            (Some(t), _) => (u16be(t, 74) as i32, -(u16be(t, 76) as i32)),
+            _ => hhea,
         }
-        if a == 0 && d == 0 {
-            let em = self.units_per_em as i32;
-            a = (em as f64 * 0.8).round() as i32;
-            d = a - em;
-        }
-        (a, d)
     }
 
     /// Glyph `g`'s vertical origin's height, in font units: what `VORG` says; with `vmtx` and `glyf`,
@@ -999,7 +1005,13 @@ impl Font {
     /// below zero; the x bearing is `hmtx`'s left side bearing, the rest the `glyf` header's box. A glyph
     /// with no outline has zero extents; None for a glyph the font does not have or a font without `glyf`.
     pub fn extents(&self, g: u16) -> Option<(i32, i32, i32, i32)> {
-        if g >= self.num_glyphs || self.table(b"glyf").is_none() || self.table(b"loca").is_none() {
+        if g >= self.num_glyphs {
+            return None;
+        }
+        if self.cff().is_some() {
+            return Some(self.cff_extents(g));
+        }
+        if self.table(b"glyf").is_none() || self.table(b"loca").is_none() {
             return None;
         }
         let d = self.glyph_data(g);
@@ -1008,6 +1020,30 @@ impl Font {
         }
         let (x0, y0, x1, y1) = (i16be(d, 2) as i32, i16be(d, 4) as i32, i16be(d, 6) as i32, i16be(d, 8) as i32);
         Some((self.left_bearing(g) as i32, y0.max(y1), (x1 - x0).abs(), y0.min(y1) - y0.max(y1)))
+    }
+
+    /// A CFF or CFF2 glyph's extents as HarfBuzz takes them from the charstring (at the font's
+    /// instance): the box of every point drawn, control points too (a moveto alone is not drawn), each
+    /// side rounded half away from zero (x bearing, then the width from it; y bearing, then the height);
+    /// zeros for a glyph with no outline.
+    fn cff_extents(&self, g: u16) -> (i32, i32, i32, i32) {
+        let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+        for c in self.outline(g) {
+            let _ = c.map(|x, y| {
+                (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+                (x, y)
+            });
+        }
+        let (mut xb, mut w, mut yb, mut h) = (0, 0, 0, 0);
+        if x0 < x1 {
+            xb = x0.round() as i32;
+            w = (x1 - xb as f32).round() as i32;
+        }
+        if y0 < y1 {
+            yb = y1.round() as i32;
+            h = (y0 - yb as f32).round() as i32;
+        }
+        (xb, yb, w, h)
     }
 
     /// Everything a page's layout reads of a font's size, in font units ([`Metrics`]).

@@ -77,8 +77,9 @@ struct Ext {
     h: i32,
 }
 
-fn place(font: &Font, d: Dir, glyph: u16, p: &mut Pos, base: &mut Ext, class: u8) {
-    let Some((mx, my, mw, mh)) = font.extents(glyph) else { return };
+/// Whether the mark had a box to place it by (without one it stays where it was).
+fn place(font: &Font, d: Dir, glyph: u16, p: &mut Pos, base: &mut Ext, class: u8) -> bool {
+    let Some((mx, my, mw, mh)) = font.extents(glyph) else { return false };
     let y_gap = font.units_per_em as i32 / 16;
     p.x_off = 0;
     p.y_off = 0;
@@ -120,6 +121,7 @@ fn place(font: &Font, d: Dir, glyph: u16, p: &mut Pos, base: &mut Ext, class: u8
         }
         _ => {}
     }
+    true
 }
 
 /// The marks after the base at `base` up to `end` placed around it.
@@ -136,7 +138,9 @@ fn around(font: &Font, buf: &[Info], pos: &mut [Pos], base: usize, end: usize, d
         return;
     };
     // the base's advance for its width (works for glyphs with no ink too), its box from x = 0
-    let base_ext = Ext { x: 0, y: by + pos[base].y_off, w: font.varied_advance(b.id), h: bh };
+    // top to bottom, from the base's vertical origin (HarfBuzz has taken it from the base's offset by now)
+    let origin = if d.horizontal { 0 } else { font.v_origin(b.id) };
+    let base_ext = Ext { x: 0, y: by + pos[base].y_off - origin, w: font.varied_advance(b.id), h: bh };
     let comps = (b.lig_n as i32).max(1);
     let rtl = d.backward;
     let (mut x_off, mut y_off) = if rtl { (0, 0) } else { (-pos[base].x_adv, -pos[base].y_adv) };
@@ -165,7 +169,7 @@ fn around(font: &Font, buf: &[Info], pos: &mut [Pos], base: usize, end: usize, d
                 last_class = class;
                 cluster_ext = comp_ext;
             }
-            place(font, d, buf[k].id, &mut pos[k], &mut cluster_ext, class);
+            pos[k].boxed = place(font, d, buf[k].id, &mut pos[k], &mut cluster_ext, class);
             pos[k].x_adv = 0;
             pos[k].y_adv = 0;
             pos[k].x_off += x_off;

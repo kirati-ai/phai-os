@@ -76,6 +76,10 @@ impl Default for Feat {
     }
 }
 
+/// Features looked for in the whole feature list when the language system has none (HarfBuzz's
+/// F_GLOBAL_SEARCH, which it gives `vert` alone).
+const GLOBAL_SEARCH: [[u8; 4]; 1] = [*b"vert"];
+
 /// A glyph's placement, in font units.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Pos {
@@ -87,6 +91,9 @@ pub struct Pos {
     pub attach: Option<(usize, i32, i32)>,
     /// Joined by cursive attachment (GPOS 3) to this glyph: its y offset rides on that glyph's.
     pub cursive: Option<usize>,
+    /// A mark placed by its box on its base's (no GPOS): top to bottom its offset already stands
+    /// from its base's vertical origin, and no origin of its own is taken away (as HarfBuzz).
+    pub boxed: bool,
 }
 
 pub fn coverage(t: &[u8], g: u16) -> Option<usize> {
@@ -757,11 +764,23 @@ impl<'a> Table<'a> {
     /// takes it once, in its first stage.
     pub fn lookups_with(&self, scripts: &[[u8; 4]], lang: Option<[u8; 4]>, features: &[([u8; 4], u32)], required: bool) -> Vec<(u16, u32)> {
         let fl = from(self.t, u16be(self.t, 6) as usize);
-        let Some(ls) = self.langsys(scripts, lang) else { return vec![] };
+        let ls = self.langsys(scripts, lang).unwrap_or(&[]);
         let mut idx: Vec<u16> = (0..u16be(ls, 4) as usize).map(|i| u16be(ls, 6 + i * 2)).collect();
-        let req = if required { u16be(ls, 2) } else { 0xFFFF };
+        let req = if required && ls.len() >= 4 { u16be(ls, 2) } else { 0xFFFF };
         if req != 0xFFFF {
             idx.push(req);
+        }
+        // `vert` wanted anywhere in the font: when the language system (or the script) has none, the
+        // first `vert` of the feature list, under whatever script it is listed or under none (HarfBuzz's
+        // global search, for fonts that list it under one script alone)
+        for tag in GLOBAL_SEARCH {
+            let wanted = features.iter().rev().find(|f| f.0 == tag).is_some_and(|f| f.1 != 0);
+            let tag_of = |fi: u16| fl.get(2 + fi as usize * 6..6 + fi as usize * 6);
+            if wanted && !idx.iter().any(|&fi| tag_of(fi) == Some(&tag[..])) {
+                if let Some(fi) = (0..u16be(fl, 0)).find(|&fi| tag_of(fi) == Some(&tag[..])) {
+                    idx.push(fi);
+                }
+            }
         }
         // each feature, and each feature table, read once: a broken font may name one feature
         // 65535 times or point every feature at one long table (found by phai-fuzz), so the work
@@ -1817,5 +1836,66 @@ pub fn merge_by<T>(v: &mut [T], mut start: usize, mut end: usize, cl: fn(&mut T)
     }
     for g in &mut v[start..end] {
         *cl(g) = low;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A GSUB whose scripts `kana` and `latn` each have one feature (`kana`'s is `vert`, `latn`'s `liga`;
+    /// `both` gives `latn` the `vert` too, a second one, at lookup 2).
+    fn gsub(both: bool) -> Vec<u8> {
+        let mut t = vec![0, 1, 0, 0, 0, 10, 0, 0, 0, 0];
+        let lsys = |fs: &[u16]| {
+            let mut s = vec![0, 4, 0, 0, 0, 0, 0xFF, 0xFF];
+            s.extend((fs.len() as u16).to_be_bytes());
+            fs.iter().for_each(|f| s.extend(f.to_be_bytes()));
+            s
+        };
+        let (kana, latn) = (lsys(&[1]), lsys(if both { &[0, 2] } else { &[0] }));
+        // the script list
+        t.extend([0, 2]);
+        t.extend(b"kana");
+        t.extend(14u16.to_be_bytes());
+        t.extend(b"latn");
+        t.extend((14 + kana.len() as u16).to_be_bytes());
+        t.extend(&kana);
+        t.extend(&latn);
+        // the feature list: liga (lookup 0), vert (1), vert (2)
+        let fl = t.len() as u16;
+        t[6..8].copy_from_slice(&fl.to_be_bytes());
+        t.extend([0, 3]);
+        for (k, tag) in [b"liga", b"vert", b"vert"].iter().enumerate() {
+            t.extend(*tag);
+            t.extend((20 + 6 * k as u16).to_be_bytes());
+        }
+        for k in 0..3u16 {
+            t.extend([0, 0, 0, 1]);
+            t.extend(k.to_be_bytes());
+        }
+        let ll = t.len() as u16;
+        t[8..10].copy_from_slice(&ll.to_be_bytes());
+        t.extend([0, 0]);
+        t
+    }
+
+    #[test]
+    fn vert_is_found_under_any_script() {
+        let t = gsub(false);
+        let g = Table::new(&t, &[], false);
+        let vert = [(*b"vert", 1)];
+        // latn has no vert: the font's first (HarfBuzz's global search), as kana lists it
+        assert_eq!(g.lookups_for(&[*b"latn"], None, &vert), vec![(1, 1)]);
+        assert_eq!(g.lookups_for(&[*b"kana"], None, &vert), vec![(1, 1)]);
+        // a script the font does not have: still found
+        assert_eq!(g.lookups_for(&[*b"thai"], None, &vert), vec![(1, 1)]);
+        // turned off: nothing; other features are not looked for so
+        assert!(g.lookups_for(&[*b"latn"], None, &[(*b"vert", 0)]).is_empty());
+        assert!(g.lookups_for(&[*b"kana"], None, &[(*b"liga", 1)]).is_empty());
+        // a language system with its own vert keeps it
+        let t = gsub(true);
+        let g = Table::new(&t, &[], false);
+        assert_eq!(g.lookups_for(&[*b"latn"], None, &vert), vec![(2, 1)]);
     }
 }

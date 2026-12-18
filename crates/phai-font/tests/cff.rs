@@ -124,3 +124,41 @@ fn a_cubic_circle_covers_its_area() {
     let want = std::f32::consts::PI * r * r;
     assert!((area - want).abs() / want < 0.005, "{area} vs {want}");
 }
+
+/// CFF fonts shaped across and down the line as HarfRust shapes them: glyph boxes from the charstrings
+/// (marks placed by them, vertical origins), the line from OS/2 or hhea read by its size alone (a
+/// descender stored above zero), marks placed from their base's vertical origin, `vert` alone.
+#[test]
+fn cff_fonts_shape_as_harfrust() {
+    use phai_font::shaper::{can_shape_with, script_of, shape, Direction, ShapeOptions};
+    let refs = std::fs::read_to_string(dir().join("cff/harfrust-shape.txt")).unwrap();
+    let mut fonts = std::collections::HashMap::new();
+    let (mut n, mut bad) = (0, vec![]);
+    for line in refs.lines().filter(|l| !l.starts_with('#') && !l.is_empty()) {
+        let f: Vec<&str> = line.split('\t').collect();
+        let font = fonts.entry(f[0]).or_insert_with(|| Font::parse(std::fs::read(dir().join("cff").join(f[0])).unwrap()).unwrap());
+        let direction = if f[1] == "ttb" { Direction::TopToBottom } else { Direction::LeftToRight };
+        let o = ShapeOptions { direction, script: Some(script_of(f[2])), ..Default::default() };
+        assert!(can_shape_with(font, &o), "{} {} {}", f[0], f[1], f[2]);
+        let got: Vec<String> = shape(font, f[2], &o).iter().map(|g| format!("{}:{}:{}:{}:{}:{}", g.id, g.cluster, g.x_advance, g.y_advance, g.x_offset, g.y_offset)).collect();
+        n += 1;
+        if got.join(" ") != f[3] {
+            bad.push(format!("{} {} {}\n  harfrust {}\n  ours     {}", f[0], f[1], f[2], f[3], got.join(" ")));
+        }
+    }
+    assert!(n >= 90, "{n} runs");
+    assert!(bad.is_empty(), "{} of {n} differ:\n{}", bad.len(), bad.join("\n"));
+}
+
+/// Arabic in a font with presentation forms but no joining features: HarfBuzz joins it by those forms,
+/// which phai-font does not yet, so it says no (and Servo shapes it with HarfRust); other scripts yes.
+#[test]
+fn arabic_by_presentation_forms_is_declined() {
+    use phai_font::shaper::{can_shape_with, Direction, ShapeOptions};
+    let font = Font::parse(std::fs::read(dir().join("cff/CSSFWOrientationTest.otf")).unwrap()).unwrap();
+    assert_ne!(font.glyph('\u{FE8D}'), 0, "the font has ALEF's isolated form");
+    let arab = ShapeOptions { script: Some(*b"Arab"), direction: Direction::RightToLeft, ..Default::default() };
+    assert!(!can_shape_with(&font, &arab));
+    assert!(can_shape_with(&font, &ShapeOptions { script: Some(*b"Latn"), ..Default::default() }));
+    assert!(can_shape_with(&font, &ShapeOptions { script: Some(*b"Jpan"), direction: Direction::TopToBottom, ..Default::default() }));
+}
