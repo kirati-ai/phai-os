@@ -11,6 +11,12 @@ publish = false
 authors = ["Phai Family by Monrak Net (Kirati Kittikhun)"]
 license-file = "LICENSE"
 
+# Debug builds keep line numbers (errors and panics say where), not every variable: target about half
+# the size. Phai Studio's rule for its projects (phai-studio docs/decisions.md 2026-12-18); F5 in Studio
+# builds the program it runs with its variables all the same.
+[profile.dev]
+debug = "line-tables-only"
+
 # Small programs for the ISO (phai is about 430 KB).
 [profile.release]
 opt-level = "s"
