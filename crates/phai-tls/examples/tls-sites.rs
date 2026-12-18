@@ -89,6 +89,14 @@ fn by_connect(host: &str, port: u16, versions: Versions) -> Result<String, Strin
     Ok(format!("{} ({} ms) {status}", st.describe(), hs.as_millis()))
 }
 
+/// `phai_tls::connect` with revocation Hard: the responder asked before the handshake ends.
+fn by_connect_hard(host: &str, port: u16) -> Result<String, String> {
+    let s = tcp(host, port)?;
+    let cfg = Config { alpn: vec![b"http/1.1".to_vec()], revocation: phai_tls::Revocation::Hard, ..Default::default() };
+    let st = phai_tls::connect(s, host, &cfg).map_err(|e| e.to_string())?;
+    Ok(st.describe())
+}
+
 /// Twice by `connect_tls` (both versions offered, h2 and http/1.1 as a browser offers): the first
 /// connection's ticket given to the second, which must resume (TLS 1.3 servers that give tickets).
 fn resumed(host: &str, port: u16) -> Result<String, String> {
@@ -166,6 +174,19 @@ fn main() {
     println!();
     let (mut right, mut all) = (0, 0);
     for &(host, port, should) in BADSSL {
+        // revocation, Soft (the default): a first connection does not wait for the responder and
+        // may go through while it is asked on the side; once it has answered, every connection
+        // is refused. Hard waits and refuses the first one already.
+        if host.starts_with("revoked.") {
+            let first = by_connect(host, port, Versions::Both);
+            let settled = phai_tls::client::revoke::settle(std::time::Duration::from_secs(20));
+            let hard = by_connect_hard(host, port);
+            println!("{host}: first Soft connection {} (answer on the side {}), Hard {}", short(&first), if settled { "came" } else { "still waited for" }, short(&hard));
+            all += 1;
+            let hard_ok = matches!(&hard, Err(e) if e.contains("revoked"));
+            right += hard_ok as usize;
+            println!("{} {host}:{port} Hard refuses at once", if hard_ok { "RIGHT" } else { "WRONG" });
+        }
         // each case by both versions: refused means refused by both; opens means opens by one
         let r13 = by_connect(host, port, Versions::Only13);
         let r12 = by_connect(host, port, Versions::Only12);

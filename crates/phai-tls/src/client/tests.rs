@@ -372,3 +372,99 @@ fn an_unprotected_record_after_the_keys_changed_is_refused() {
         assert!(t.read_to_end(&mut got).is_err(), "{forged:02x?} was taken");
     }
 }
+
+/// A responder on 127.0.0.1 answering every POST with `answer` after `delay`; how many it was
+/// asked is counted.
+fn responder(answer: Vec<u8>, delay: std::time::Duration) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    use std::io::{Read, Write};
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://127.0.0.1:{}/ocsp", l.local_addr().unwrap().port());
+    let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = asked.clone();
+    std::thread::spawn(move || {
+        for s in l.incoming() {
+            let Ok(mut s) = s else { continue };
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let answer = answer.clone();
+            std::thread::spawn(move || {
+                let mut got = Vec::new();
+                let mut buf = [0u8; 4096];
+                // the head, then the body its Content-Length says
+                while let Ok(n) = s.read(&mut buf) {
+                    if n == 0 {
+                        break;
+                    }
+                    got.extend_from_slice(&buf[..n]);
+                    let text = String::from_utf8_lossy(&got).to_ascii_lowercase();
+                    if let Some(end) = text.find("\r\n\r\n") {
+                        let len = text.lines().find_map(|l| l.strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap_or(0))).unwrap_or(0);
+                        if got.len() >= end + 4 + len {
+                            break;
+                        }
+                    }
+                }
+                std::thread::sleep(delay);
+                let head = format!("HTTP/1.1 200 OK\r\nContent-Type: application/ocsp-response\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", answer.len());
+                let _ = s.write_all(&[head.as_bytes(), &answer].concat());
+            });
+        }
+    });
+    (url, asked)
+}
+
+/// Authority Information Access (RFC 5280 4.2.2.1) naming one OCSP responder.
+fn aia(url: &str) -> Vec<u8> {
+    let desc = seq(&[der(0x06, &[0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x30, 0x01]), der(0x86, url.as_bytes())]);
+    seq(&[der(0x06, &[0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x01, 0x01]), der(0x04, &seq(&[desc]))])
+}
+
+/// Soft does not wait for the responder: the first connection goes on at once, the responder is
+/// asked once on the side however many connections come meanwhile, and its answer (revoked)
+/// refuses the next ones. Hard waits and refuses the first one already.
+#[test]
+fn soft_asks_on_the_side_and_hard_waits() {
+    let (root_k, leaf_k) = ([1u8; 32], [3u8; 32]);
+    let root = Cert::parse(&cert("Phai Root", "Phai Root", &root_k, &root_k, true, &[], FROM, TO)).unwrap();
+    let (this, next) = ("20270115000000Z", "20270122000000Z");
+    let revoked = der(0xa1, &gt("20270110000000Z"));
+    let delay = std::time::Duration::from_millis(300);
+    let make = |serial: u8, url: &str| Cert::parse(&cert_x("side.example", "Phai Root", &leaf_k, &root_k, false, &["side.example"], FROM, TO, vec![aia(url)], serial)).unwrap();
+    // the answer is about the certificate's serial and issuer, not its URL: made from a twin
+    let twin = make(77, "http://127.0.0.1:1/");
+    let (url, asked) = responder(ocsp(&twin, &root, revoked.clone(), this, next, &root_k, vec![]), delay);
+    let leaf = make(77, &url);
+
+    let start = std::time::Instant::now();
+    for _ in 0..50 {
+        assert!(revoke::check(&leaf, &root, None, NOW, Revocation::Soft).is_ok());
+    }
+    assert!(start.elapsed() < delay, "Soft waited for the responder: {:?}", start.elapsed());
+    assert!(revoke::settle(std::time::Duration::from_secs(20)));
+    assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1, "one question for fifty connections");
+    assert_eq!(revoke::check(&leaf, &root, None, NOW, Revocation::Soft), Err(crate::cert::Problem::Revoked));
+    // a stapled answer is read first, as before: it carries the CA's own signature
+    let good = ocsp(&leaf, &root, GOOD.to_vec(), this, next, &root_k, vec![]);
+    assert!(revoke::check(&leaf, &root, Some(&good), NOW, Revocation::Soft).is_ok());
+
+    // Hard: another certificate, the responder asked there and then
+    let twin2 = make(78, "http://127.0.0.1:1/");
+    let (url2, asked2) = responder(ocsp(&twin2, &root, revoked, this, next, &root_k, vec![]), std::time::Duration::ZERO);
+    let leaf2 = make(78, &url2);
+    assert_eq!(revoke::check(&leaf2, &root, None, NOW, Revocation::Hard), Err(crate::cert::Problem::Revoked));
+    assert_eq!(asked2.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+    // a responder answering nonsense: Soft lets it through and remembers "nobody answered" for 10
+    // minutes (not asked again meanwhile); Hard asks and refuses
+    let (url3, asked3) = responder(b"not an OCSP answer".to_vec(), std::time::Duration::ZERO);
+    let leaf3 = make(79, &url3);
+    assert!(revoke::check(&leaf3, &root, None, NOW, Revocation::Soft).is_ok());
+    assert!(revoke::settle(std::time::Duration::from_secs(20)));
+    assert!(revoke::check(&leaf3, &root, None, NOW, Revocation::Soft).is_ok());
+    assert!(revoke::settle(std::time::Duration::from_secs(20)));
+    assert_eq!(asked3.load(std::sync::atomic::Ordering::SeqCst), 1, "asked again within 10 minutes");
+    assert!(revoke::check(&leaf3, &root, None, NOW + 601, Revocation::Soft).is_ok());
+    assert!(revoke::settle(std::time::Duration::from_secs(20)));
+    assert_eq!(asked3.load(std::sync::atomic::Ordering::SeqCst), 2, "asked again after 10 minutes");
+    assert_eq!(revoke::check(&leaf3, &root, None, NOW, Revocation::Hard), Err(crate::cert::Problem::RevocationUnknown));
+    assert_eq!(asked3.load(std::sync::atomic::Ordering::SeqCst), 3);
+}

@@ -363,6 +363,7 @@ fn reading(bytes: Vec<u8>, keys: Option<Keys>) -> Tls<std::io::Cursor<Vec<u8>>> 
         updates: (0, 0),
         tickets: Vec::new(),
         resumed: false,
+        certificate_compressed: false,
         host: String::new(),
         res_master: Vec::new(),
         version: 0x0304,

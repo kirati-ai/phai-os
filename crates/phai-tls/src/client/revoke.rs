@@ -7,6 +7,17 @@
 //! network, a responder down, a CRL too big), [`Revocation::Soft`] lets it through as browsers do,
 //! [`Revocation::Hard`] refuses it. The server's own certificate is checked, not the CAs above it.
 //!
+//! In order: the stapled answer, then what is already known (an OCSP answer or a CRL kept until
+//! its nextUpdate). Past that, [`Revocation::Hard`] asks the responder and the CRL there and then
+//! (the handshake waits); [`Revocation::Soft`] does not wait: it lets this connection through and
+//! asks on a thread of its own, and the answer, kept until its nextUpdate, decides the next
+//! connections to that certificate (a revoked one is refused from then on). A browser's handshake
+//! is not held up by a responder (on real sites the online question cost 37 ms a connection).
+//! What if: a thousand connections at once to one site (one question in flight per certificate),
+//! to a thousand sites (at most 8 questions at once; the rest are asked by a later connection),
+//! a responder that never answers (8 s, on its own thread), nobody answering (remembered for 10
+//! minutes, then asked again).
+//!
 //! What if: a responder that never answers (3 s to connect, 4 s a read, 8 s in all for each), an
 //! answer that is old (thisUpdate in the future or nextUpdate past, 5 minutes' leeway) or about
 //! another certificate or signed by someone else (not taken), a CRL of tens of megabytes (32 MB at
@@ -30,7 +41,8 @@ use std::time::{Duration, Instant};
 pub enum Revocation {
     /// Not asked.
     Off,
-    /// Revoked refuses; nobody to ask lets it through (as browsers do).
+    /// Revoked (stapled or already known) refuses; otherwise the connection goes on and the
+    /// responder is asked on the side for the next ones (as browsers do: no handshake waits).
     #[default]
     Soft,
     /// Revoked refuses, and so does nobody to ask.
@@ -52,8 +64,9 @@ const BASIC: &[u8] = &[0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x30, 0x01, 0x01];
 const MAX_CRL: usize = 32 << 20;
 const MAX_CACHE: usize = 256;
 
-/// Checks `leaf` (issued by `issuer`) with what is at hand: the server's stapled answer first,
-/// then its responders, then its CRLs. Err: `Problem::Revoked`, or (Hard) `Problem::RevocationUnknown`
+/// Checks `leaf` (issued by `issuer`): the server's stapled answer first, then what the caches
+/// know, then (Hard) its responders and CRLs asked now, or (Soft) asked on the side for the next
+/// connection while this one goes on. Err: `Problem::Revoked`, or (Hard) `Problem::RevocationUnknown`
 /// when nobody could be asked; what was asked and answered goes to PHAI_TLS_DEBUG's log.
 pub fn check(leaf: &Cert, issuer: &Cert, staple: Option<&[u8]>, now: i64, mode: Revocation) -> Result<(), crate::cert::Problem> {
     if mode == Revocation::Off {
@@ -68,7 +81,6 @@ pub fn check(leaf: &Cert, issuer: &Cert, staple: Option<&[u8]>, now: i64, mode: 
         say(format!("revoked ({how})"));
         Err(crate::cert::Problem::Revoked)
     };
-    let mut asked = false;
     if let Some(st) = staple.and_then(|s| ocsp_status(s, leaf, issuer, now)) {
         say(format!("stapled {:?}", st.0));
         match st.0 {
@@ -77,21 +89,124 @@ pub fn check(leaf: &Cert, issuer: &Cert, staple: Option<&[u8]>, now: i64, mode: 
             Status::Unknown => {}
         }
     }
+    // what is already known: an OCSP answer, or the CRL, kept until their nextUpdate
+    match known(leaf, issuer, now) {
+        Some(Status::Revoked) => return revoked("known"),
+        Some(Status::Good) => return Ok(()),
+        _ => {}
+    }
+    if mode == Revocation::Soft {
+        if !NOBODY.lock().is_ok_and(|n| n.get(&cache_key(leaf, issuer)).is_some_and(|until| *until > now)) {
+            ask_later(leaf, issuer, now);
+        }
+        say("not known yet: let through, asked on the side".into());
+        return Ok(());
+    }
+    match ask(leaf, issuer, now) {
+        Some(Status::Revoked) => revoked("asked"),
+        Some(Status::Good) => Ok(()),
+        _ => {
+            say(format!("nobody answered (OCSP {:?}, CRL {:?})", leaf.ocsp, leaf.crl));
+            Err(crate::cert::Problem::RevocationUnknown)
+        }
+    }
+}
+
+/// What the caches say of the certificate: the OCSP answer kept for it, or its CRL (when one of
+/// the CRLs it names is kept). None when neither is known or both are past their nextUpdate.
+fn known(leaf: &Cert, issuer: &Cert, now: i64) -> Option<Status> {
     let key = cache_key(leaf, issuer);
     if let Some(st) = OCSP_CACHE.lock().ok().and_then(|c| c.get(&key).filter(|(_, until)| *until > now).map(|(s, _)| *s)) {
-        return if st == Status::Revoked { revoked("OCSP") } else { Ok(()) };
+        if st != Status::Unknown {
+            return Some(st);
+        }
     }
+    for url in &leaf.crl {
+        let hit = CRL_CACHE.lock().ok().and_then(|c| c.get(url).filter(|(_, until)| *until > now).map(|(set, _)| set.contains(&leaf.serial)));
+        if let Some(listed) = hit {
+            return Some(if listed { Status::Revoked } else { Status::Good });
+        }
+    }
+    None
+}
+
+/// Most questions asked on the side at once.
+const MOST_ASKING: usize = 8;
+/// How long "nobody answered" is remembered before a later connection asks again.
+const NOBODY_FOR: i64 = 600;
+
+/// Certificates being asked about on the side (their cache keys), and when nobody answered.
+static ASKING: std::sync::LazyLock<Mutex<HashSet<String>>> = std::sync::LazyLock::new(|| Mutex::new(HashSet::new()));
+static NOBODY: Cache<i64> = std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// The certificate asked about on a thread of its own, unless it is already being asked or 8
+/// questions are in flight; the answer goes into the caches.
+fn ask_later(leaf: &Cert, issuer: &Cert, now: i64) {
+    let key = cache_key(leaf, issuer);
+    {
+        let Ok(mut asking) = ASKING.lock() else { return };
+        if asking.contains(&key) || asking.len() >= MOST_ASKING {
+            return;
+        }
+        asking.insert(key.clone());
+    }
+    let (leaf, issuer) = (leaf.clone(), issuer.clone());
+    let spawned = std::thread::Builder::new().name("phai-tls revocation".into()).spawn(move || {
+        if ask(&leaf, &issuer, now).is_none_or(|s| s == Status::Unknown) {
+            if let Ok(mut n) = NOBODY.lock() {
+                if n.len() >= MAX_CACHE {
+                    n.retain(|_, until| *until > now);
+                    if n.len() >= MAX_CACHE {
+                        n.clear();
+                    }
+                }
+                n.insert(cache_key(&leaf, &issuer), now + NOBODY_FOR);
+            }
+        }
+        if let Ok(mut asking) = ASKING.lock() {
+            asking.remove(&cache_key(&leaf, &issuer));
+        }
+    });
+    if spawned.is_err() {
+        if let Ok(mut asking) = ASKING.lock() {
+            asking.remove(&key);
+        }
+    }
+}
+
+/// For tests: waits until no question is in flight on the side (true), or `limit` passes.
+#[doc(hidden)]
+pub fn settle(limit: Duration) -> bool {
+    let start = Instant::now();
+    while start.elapsed() < limit {
+        if ASKING.lock().is_ok_and(|a| a.is_empty()) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    false
+}
+
+/// The responders, then the CRLs, asked now: Revoked or Good when one of them answered
+/// (remembered in the caches), Unknown when a responder said it does not know, None when nobody
+/// answered.
+fn ask(leaf: &Cert, issuer: &Cert, now: i64) -> Option<Status> {
+    let say = |m: String| {
+        if crate::client::debug() {
+            eprintln!("phai-tls revocation {}: {m}", leaf.name());
+        }
+    };
+    let key = cache_key(leaf, issuer);
+    let mut unknown = false;
     for url in &leaf.ocsp {
         let Some(answer) = fetch(url, Some(&ocsp_request(leaf, issuer)), 64 << 10) else { continue };
-        asked = true;
         let got = ocsp_status(&answer, leaf, issuer, now);
         say(format!("OCSP {url}: {:?}", got.map(|g| g.0)));
         if let Some((st, until)) = got {
             remember(&OCSP_CACHE, key.clone(), (st, until.unwrap_or(now + 3600)));
             match st {
-                Status::Good => return Ok(()),
-                Status::Revoked => return revoked("OCSP"),
-                Status::Unknown => {}
+                Status::Unknown => unknown = true,
+                st => return Some(st),
             }
         }
     }
@@ -108,13 +223,9 @@ pub fn check(leaf: &Cert, issuer: &Cert, staple: Option<&[u8]>, now: i64, mode: 
             }
         };
         say(format!("CRL {url}: {}", if in_list { "listed" } else { "not listed" }));
-        return if in_list { revoked("CRL") } else { Ok(()) };
+        return Some(if in_list { Status::Revoked } else { Status::Good });
     }
-    say(format!("nobody answered (OCSP {:?}, CRL {:?}, asked {asked})", leaf.ocsp, leaf.crl));
-    match mode {
-        Revocation::Hard => Err(crate::cert::Problem::RevocationUnknown),
-        _ => Ok(()),
-    }
+    unknown.then_some(Status::Unknown)
 }
 
 type Cache<V> = std::sync::LazyLock<Mutex<HashMap<String, V>>>;
