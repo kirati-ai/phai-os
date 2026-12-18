@@ -227,7 +227,7 @@ fn words(html: &str, data: &[&str]) -> Vec<String> {
 }
 
 /// English a page may hold: names and units (docs/admin.md 5), languages among the names, and the licence's
-/// own name (ใบอนุญาตไผ่ 1.0 · Phai License 1.0, Thai first, on the thanks page).
+/// own name (ใบอนุญาตไผ่ 1.1 · Phai License 1.1, Thai first, on the thanks page).
 const ALLOWED: [&str; 16] = ["GPL", "Rust", "C", "Phai", "Server", "PIN", "MiB", "KiB", "MB", "GB", "KB", "http", "phai", "var", "backups", "License"];
 
 fn thai_only(html: &str, data: &[&str]) {

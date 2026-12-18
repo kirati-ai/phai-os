@@ -51,7 +51,7 @@ pub fn body(packages: &[Package], phai: &[String]) -> String {
     let gpl = l.gpl;
     let mut out = String::from("<h1>ขอบคุณ</h1>\
 <p>เซิร์ฟเวอร์ไผ่สร้างขึ้นบนงานของโครงการซอฟต์แวร์เสรีเหล่านี้ ขอบคุณทุกคนที่เขียนและดูแลมันมา</p>\
-<table><tr><th>ส่วนของไผ่เอง</th><td>phai, phaid, phai-install, หน้าแอดมิน: ใบอนุญาตไผ่ 1.0 · Phai License 1.0 (ไฟล์ LICENSE)<br><small>รุ่นก่อน 2026-12-17 เป็น MIT · ชื่อและเครื่องหมาย Phai สงวนไว้</small></td></tr></table>");
+<table><tr><th>ส่วนของไผ่เอง</th><td>phai, phaid, phai-install, หน้าแอดมิน: ใบอนุญาตไผ่ 1.1 · Phai License 1.1 (ไฟล์ LICENSE)<br><small>รุ่นระหว่าง 2026-12-17 ถึง 2026-12-18 เป็นใบอนุญาตไผ่ 1.0 · รุ่นก่อน 2026-12-17 เป็น MIT · ชื่อและเครื่องหมาย Phai สงวนไว้</small></td></tr></table>");
     // blueprint 2.8: every piece's level, the same numbers as `phai status --clean`
     out += &format!(
         "<h2>ความสะอาดของเครื่องนี้</h2><table><tr><th>ระดับ 1</th><td>ของไผ่ Rust เขียนจากสเปก</td><td>{}</td></tr><tr><th>ระดับ 2</th><td>โปรแกรมเสรีของคนอื่นที่เป็น Rust</td><td>{}</td></tr><tr><th>ระดับ 3</th><td>โปรแกรมเสรีของคนอื่นที่เป็น C / C++</td><td>{}</td></tr><tr><th>ระดับ 4</th><td>โปรแกรมที่ผู้ผลิตไม่เปิดซอร์ส (เฟิร์มแวร์)</td><td>{}</td></tr></table>",
@@ -101,5 +101,7 @@ not a package line\n";
         assert!(b.contains(&format!("<th>ระดับ 1</th><td>ของไผ่ Rust เขียนจากสเปก</td><td>{}</td>", l.phai)));
         assert!(b.contains(&format!("<th>ระดับ 3</th><td>โปรแกรมเสรีของคนอื่นที่เป็น C / C++</td><td>{}</td>", l.c)));
         assert!(b.contains("phai, phaid"));
+        // Phai's own parts: the one licence by its name, Thai first, and what came out under the older ones
+        assert!(b.contains("ใบอนุญาตไผ่ 1.1 · Phai License 1.1") && b.contains("2026-12-18 เป็นใบอนุญาตไผ่ 1.0"), "{b}");
     }
 }
