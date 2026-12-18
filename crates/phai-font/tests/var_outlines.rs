@@ -14,6 +14,7 @@ fn text(cmds: &[Cmd]) -> String {
             Cmd::Move(x, y) => format!("M{} {}", n(x), n(y)),
             Cmd::Line(x, y) => format!("L{} {}", n(x), n(y)),
             Cmd::Quad(a, b, x, y) => format!("Q{} {} {} {}", n(a), n(b), n(x), n(y)),
+            Cmd::Cubic(a, b, c, d, x, y) => format!("C{} {} {} {} {} {}", n(a), n(b), n(c), n(d), n(x), n(y)),
             Cmd::Close => "Z".into(),
         })
         .collect::<Vec<_>>()

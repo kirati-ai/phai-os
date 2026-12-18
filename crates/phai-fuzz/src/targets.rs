@@ -410,6 +410,31 @@ pub fn all() -> Vec<Target> {
             },
         },
         Target {
+            // CFF and CFF2 outlines: the INDEXes, DICTs, FDSelect, charset and Type 2 charstrings
+            // (subroutines, seac, blend) read from changed bytes, then drawn
+            name: "font-cff",
+            text: false,
+            seeds: || {
+                vec![
+                    include_bytes!("../../phai-font/tests/cff/NotoSansJP-cjk-kerning-test-subset.otf").to_vec(),
+                    include_bytes!("../../phai-font/tests/cff/FontWithFeatures2.otf").to_vec(),
+                    include_bytes!("../../phai-font/tests/var-vertical/VarVert-CFF2.otf").to_vec(),
+                ]
+            },
+            run: |b| {
+                use phai_font::raster::{draw_glyph, GlyphStyle};
+                if let Ok(mut f) = phai_font::Font::parse(b.to_vec()) {
+                    for g in 0..f.num_glyphs.min(64) {
+                        let _ = draw_glyph(&f, g, &GlyphStyle::new(12.0));
+                    }
+                    f.set_variations(&[(*b"wght", 600.0)]);
+                    for g in 0..f.num_glyphs.min(16) {
+                        let _ = f.outline(g);
+                    }
+                }
+            },
+        },
+        Target {
             name: "font-shape",
             text: false,
             seeds: || {

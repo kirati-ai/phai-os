@@ -25,6 +25,7 @@ fn hash(cmds: &[Cmd]) -> u32 {
                 pts.push((t(a), t(b)));
                 pts.push((t(x), t(y)));
             }
+            Cmd::Cubic(a, b, c, d, x, y) => pts.extend([(t(a), t(b)), (t(c), t(d)), (t(x), t(y))]),
             Cmd::Close => pts.push((i32::MIN, 0)),
         }
     }
@@ -130,7 +131,7 @@ fn thai_heights_land_on_pixels() {
     let ys = |cmds: &[Cmd]| -> Vec<f32> {
         cmds.iter()
             .filter_map(|c| match *c {
-                Cmd::Move(_, y) | Cmd::Line(_, y) | Cmd::Quad(_, _, _, y) => Some(y),
+                Cmd::Move(_, y) | Cmd::Line(_, y) | Cmd::Quad(_, _, _, y) | Cmd::Cubic(_, _, _, _, _, y) => Some(y),
                 Cmd::Close => None,
             })
             .collect()
@@ -154,12 +155,7 @@ fn another_fonts_glyphs_are_not_hinted_by_this_ones_state() {
     let h = Hinter::new(&a, 13.0);
     let g = a.glyph_index('ก').unwrap();
     let k = 13.0 / b.units_per_em as f32;
-    let plain: Vec<Cmd> = b.outline(g).into_iter().map(|c| match c {
-        Cmd::Move(x, y) => Cmd::Move(x * k, y * k),
-        Cmd::Line(x, y) => Cmd::Line(x * k, y * k),
-        Cmd::Quad(p, q, x, y) => Cmd::Quad(p * k, q * k, x * k, y * k),
-        Cmd::Close => Cmd::Close,
-    }).collect();
+    let plain: Vec<Cmd> = b.outline(g).into_iter().map(|c| c.map(|x, y| (x * k, y * k))).collect();
     assert_eq!(h.outline(&b, g), plain);
     assert_ne!(h.outline(&a, g), plain);
 }

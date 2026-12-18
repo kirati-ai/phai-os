@@ -333,14 +333,7 @@ pub const OBLIQUE: f32 = 0.2126;
 /// An outline leaned right as a made-up italic ([`OBLIQUE`]), for a family with no italic face.
 pub fn oblique(cmds: &[Cmd]) -> Vec<Cmd> {
     let k = OBLIQUE;
-    cmds.iter()
-        .map(|c| match *c {
-            Cmd::Move(x, y) => Cmd::Move(x + k * y, y),
-            Cmd::Line(x, y) => Cmd::Line(x + k * y, y),
-            Cmd::Quad(a, b, x, y) => Cmd::Quad(a + k * b, b, x + k * y, y),
-            Cmd::Close => Cmd::Close,
-        })
-        .collect()
+    cmds.iter().map(|c| c.map(|x, y| (x + k * y, y))).collect()
 }
 
 /// A glyph's coverage made heavier as a made-up bold, for a family with no bold face: each row

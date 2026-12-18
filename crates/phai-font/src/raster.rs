@@ -113,6 +113,11 @@ pub fn bounds_affine(cmds: &[Cmd], m: [f32; 6]) -> Option<(i32, i32, usize, usiz
                 see(a, b);
                 see(x, y);
             }
+            Cmd::Cubic(a, b, c, d, x, y) => {
+                see(a, b);
+                see(c, d);
+                see(x, y);
+            }
             Cmd::Close => {}
         }
     }
@@ -156,6 +161,24 @@ pub fn rasterize_affine(cmds: &[Cmd], m: [f32; 6]) -> Bitmap {
                     let t = i as f32 / n as f32;
                     let u = 1.0 - t;
                     let q = (u * u * cur.0 + 2.0 * u * t * c1.0 + t * t * p.0, u * u * cur.1 + 2.0 * u * t * c1.1 + t * t * p.1);
+                    acc.line(last, q);
+                    last = q;
+                }
+                cur = p;
+            }
+            Cmd::Cubic(a, b, c, d, x, y) => {
+                let (c1, c2, p) = (px(a, b), px(c, d), px(x, y));
+                // segments so the curve strays under 0.1 px: the largest second difference dd bounds
+                // the error by 3 dd / (4 n^2)
+                let d1 = ((cur.0 - 2.0 * c1.0 + c2.0).powi(2) + (cur.1 - 2.0 * c1.1 + c2.1).powi(2)).sqrt();
+                let d2 = ((c1.0 - 2.0 * c2.0 + p.0).powi(2) + (c1.1 - 2.0 * c2.1 + p.1).powi(2)).sqrt();
+                let n = ((d1.max(d2) * 7.5).sqrt().ceil() as usize).clamp(1, 100);
+                let mut last = cur;
+                for i in 1..=n {
+                    let t = i as f32 / n as f32;
+                    let u = 1.0 - t;
+                    let (w0, w1, w2, w3) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
+                    let q = (w0 * cur.0 + w1 * c1.0 + w2 * c2.0 + w3 * p.0, w0 * cur.1 + w1 * c1.1 + w2 * c2.1 + w3 * p.1);
                     acc.line(last, q);
                     last = q;
                 }

@@ -36,6 +36,7 @@ mod use_shaper;
 mod use_table;
 mod var;
 mod gvar;
+mod cff;
 pub mod hint;
 
 
@@ -80,7 +81,42 @@ pub enum Cmd {
     Line(f32, f32),
     /// A quadratic curve: control point, end point.
     Quad(f32, f32, f32, f32),
+    /// A cubic curve (CFF and CFF2 outlines): first control point, second, end point.
+    Cubic(f32, f32, f32, f32, f32, f32),
     Close,
+}
+
+impl Cmd {
+    /// The command with every point (x, y) given to `f`.
+    pub fn map(self, mut f: impl FnMut(f32, f32) -> (f32, f32)) -> Cmd {
+        match self {
+            Cmd::Move(x, y) => {
+                let (x, y) = f(x, y);
+                Cmd::Move(x, y)
+            }
+            Cmd::Line(x, y) => {
+                let (x, y) = f(x, y);
+                Cmd::Line(x, y)
+            }
+            Cmd::Quad(a, b, x, y) => {
+                let ((a, b), (x, y)) = (f(a, b), f(x, y));
+                Cmd::Quad(a, b, x, y)
+            }
+            Cmd::Cubic(a, b, c, d, x, y) => {
+                let ((a, b), (c, d), (x, y)) = (f(a, b), f(c, d), f(x, y));
+                Cmd::Cubic(a, b, c, d, x, y)
+            }
+            Cmd::Close => Cmd::Close,
+        }
+    }
+
+    /// The end point (None for Close).
+    pub fn end(&self) -> Option<(f32, f32)> {
+        match *self {
+            Cmd::Move(x, y) | Cmd::Line(x, y) | Cmd::Quad(_, _, x, y) | Cmd::Cubic(_, _, _, _, x, y) => Some((x, y)),
+            Cmd::Close => None,
+        }
+    }
 }
 
 /// A line's room in a font, in fractions of the em ([`Font::line_metrics`]): above the baseline,
@@ -167,6 +203,8 @@ pub struct Font {
     glyph_cache: Box<[std::sync::atomic::AtomicU64]>,
     /// GDEF's classes of each glyph, made once (`gdef_classes`).
     gdef_classes: std::sync::OnceLock<Box<[[u8; 2]]>>,
+    /// The `CFF ` or `CFF2` table read once, for a font without `glyf` (`cff`).
+    cff: std::sync::OnceLock<Option<cff::Cff>>,
 }
 
 /// The next font's or instance's `id`.
@@ -379,7 +417,7 @@ impl Font {
         tables.reverse();
         tables.sort_by_key(|t| t.0);
         tables.dedup_by_key(|t| t.0);
-        let mut f = Font { data, tables, units_per_em: 1000, ascender: 0, descender: 0, line_gap: 0, num_glyphs: 0, num_hmetrics: 0, hmtx: (0, 0), loca_long: false, cmap: (0, 0), cmap_format: 0, uvs: (0, 0), id: next_font_id(), plans: Default::default(), coords: vec![], lookups: Default::default(), glyph_cache: (0..GLYPH_CACHE).map(|_| std::sync::atomic::AtomicU64::new(0)).collect(), gdef_classes: Default::default() };
+        let mut f = Font { data, tables, units_per_em: 1000, ascender: 0, descender: 0, line_gap: 0, num_glyphs: 0, num_hmetrics: 0, hmtx: (0, 0), loca_long: false, cmap: (0, 0), cmap_format: 0, uvs: (0, 0), id: next_font_id(), plans: Default::default(), coords: vec![], lookups: Default::default(), glyph_cache: (0..GLYPH_CACHE).map(|_| std::sync::atomic::AtomicU64::new(0)).collect(), gdef_classes: Default::default(), cff: Default::default() };
         let (upem, long) = f.table(b"head").map(|h| (u16be(h, 18).max(16), i16be(h, 50) == 1)).ok_or(Error::Missing("head"))?;
         (f.units_per_em, f.loca_long) = (upem, long);
         let m = f.table(b"hhea").map(|h| (i16be(h, 4), i16be(h, 6), i16be(h, 8), u16be(h, 34))).ok_or(Error::Missing("hhea"))?;
@@ -575,23 +613,40 @@ impl Font {
         &glyf[a..b]
     }
 
-    /// The glyph's outline in font units.
+    /// The font's CFF or CFF2 outlines, read the first time (None: a `glyf` font, or one whose
+    /// CFF cannot be read).
+    fn cff(&self) -> Option<(&cff::Cff, &[u8])> {
+        let (table, cff2) = match (self.table(b"glyf"), self.table(b"CFF2"), self.table(b"CFF ")) {
+            (Some(_), _, _) => return None,
+            (None, Some(t), _) => (t, true),
+            (None, None, Some(t)) => (t, false),
+            _ => return None,
+        };
+        self.cff.get_or_init(|| cff::Cff::parse(table, cff2, self.units_per_em)).as_ref().map(|c| (c, table))
+    }
+
+    /// Does the font have outlines it can draw (`glyf`, or a CFF or CFF2 table that reads)?
+    pub fn has_outlines(&self) -> bool {
+        (self.table(b"glyf").is_some() && self.table(b"loca").is_some()) || self.cff().is_some()
+    }
+
+    /// The glyph's outline in font units: quadratic curves from `glyf`, cubic ones from CFF and
+    /// CFF2 (at the font's instance).
     pub fn outline(&self, g: u16) -> Vec<Cmd> {
         let mut out = Vec::new();
+        if let Some((c, table)) = self.cff() {
+            if g < self.num_glyphs {
+                c.outline(table, g as u32, &self.coords, &mut out);
+            }
+            return out;
+        }
         // the origin is the left phantom point (xMin less hmtx's side bearing; 0 in most fonts), as
         // every rasterizer places a glyph
         let left = self.outline_into(g, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], 0, &mut out);
         if left != 0 {
             let dx = left as f32;
             for c in &mut out {
-                match c {
-                    Cmd::Move(x, _) | Cmd::Line(x, _) => *x -= dx,
-                    Cmd::Quad(a, _, x, _) => {
-                        *a -= dx;
-                        *x -= dx;
-                    }
-                    Cmd::Close => {}
-                }
+                *c = c.map(|x, y| (x - dx, y));
             }
         }
         out

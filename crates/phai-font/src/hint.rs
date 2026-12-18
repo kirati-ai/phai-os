@@ -431,14 +431,10 @@ impl Hinter {
     /// made for (the same `Font`, at the same instance); another gives its outline scaled, unhinted.
     pub fn outline(&self, font: &Font, g: u16) -> Vec<Cmd> {
         let mut out = Vec::new();
-        if font.id != self.font_id {
+        // another font, or one without `glyf` (CFF: its hints are not TrueType instructions)
+        if font.id != self.font_id || font.table(b"glyf").is_none() {
             let k = self.size() / font.units_per_em.max(1) as f32;
-            return font.outline(g).into_iter().map(|c| match c {
-                Cmd::Move(x, y) => Cmd::Move(x * k, y * k),
-                Cmd::Line(x, y) => Cmd::Line(x * k, y * k),
-                Cmd::Quad(a, b, x, y) => Cmd::Quad(a * k, b * k, x * k, y * k),
-                Cmd::Close => Cmd::Close,
-            }).collect();
+            return font.outline(g).into_iter().map(|c| c.map(|x, y| (x * k, y * k))).collect();
         }
         let z = self.load(font, g, 0);
         let n = z.cur.len().saturating_sub(4);

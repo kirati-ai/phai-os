@@ -97,6 +97,34 @@ impl Store<'_> {
     }
 }
 
+impl Store<'_> {
+    /// The regions item variation data `outer` uses (CFF2's `vsindex`): how many.
+    pub(crate) fn region_count(&self, outer: u16) -> usize {
+        let s = self.0;
+        if u16be(s, 0) != 1 || outer >= u16be(s, 6) {
+            return 0;
+        }
+        u16be(from(s, u32be(s, 8 + outer as usize * 4) as usize), 4) as usize
+    }
+
+    /// The scalar (16.16) of each region item variation data `outer` uses, at `coords`, in its
+    /// order (CFF2's `blend`); 0 for a region the list does not have.
+    pub(crate) fn scalars(&self, outer: u16, coords: &[i16]) -> Vec<i32> {
+        let s = self.0;
+        let n = self.region_count(outer);
+        if n == 0 {
+            return Vec::new();
+        }
+        let d = from(s, u32be(s, 8 + outer as usize * 4) as usize);
+        let list = from(s, u32be(s, 2) as usize);
+        let (axes, count) = (u16be(list, 0) as usize, u16be(list, 2));
+        (0..n).map(|k| {
+            let r = u16be(d, 6 + k * 2);
+            if r >= count { 0 } else { region_scalar(from(list, 4 + r as usize * axes * 6), axes, coords) }
+        }).collect()
+    }
+}
+
 /// How much a region counts at `coords`, in 16.16 (1 at its peak, 0 outside it); an axis whose peak
 /// is 0, or whose start, peak and end are out of order or cross zero, does not narrow it.
 fn region_scalar(r: &[u8], axes: usize, coords: &[i16]) -> i32 {
